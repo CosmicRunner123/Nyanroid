@@ -1119,15 +1119,11 @@ void Renderer::captureScreens(const std::vector<diesel::DrawItem>& items) {
         }
         if (!d.capture && d.screenPicture && d.screenPicture.get() != st.picture && d.screenPicture->width == screenW_ &&
             d.screenPicture->height == screenH_) {
-            // The picture's rows are from the top; the captures' textures hold the bottom row first.
+            // The picture's rows are from the top, as the captures' textures keep them (copied from
+            // the back buffer, whose row 0 is the top of the picture).
             glBindTexture(GL_TEXTURE_2D, st.tex);
-            const size_t row = static_cast<size_t>(screenW_) * 4;
-            std::vector<uint8_t> flipped(d.screenPicture->rgba.size());
-            for (int y = 0; y < screenH_; ++y) {
-                std::memcpy(flipped.data() + static_cast<size_t>(y) * row,
-                            d.screenPicture->rgba.data() + static_cast<size_t>(screenH_ - 1 - y) * row, row);
-            }
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, screenW_, screenH_, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, screenW_, screenH_, GL_RGBA, GL_UNSIGNED_BYTE,
+                            d.screenPicture->rgba.data());
             st.taken = true;
             st.picture = d.screenPicture.get();
         }
@@ -1174,15 +1170,15 @@ bool Renderer::readFramebuffer(GLuint fbo, int screenW, int screenH, int width, 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, screenW, screenH, GL_RGBA, GL_UNSIGNED_BYTE, full.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    // The device's stretch copy (linear: Fitted), at pixel centres. The read rows begin at the
-    // bottom of the picture.
+    // The device's stretch copy (linear: Fitted), at pixel centres. The read rows begin at the top
+    // of the picture: the back buffer, the captures and the targets keep row 0 at the top (as D3D's
+    // textures do, so the saved pictures are the PC's way up).
     rgba.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
     for (int y = 0; y < height; ++y) {
         float fy = std::clamp((static_cast<float>(y) + 0.5f) * static_cast<float>(screenH) / static_cast<float>(height) - 0.5f,
                               0.0f, static_cast<float>(screenH - 1));
         int y0 = static_cast<int>(fy), y1 = std::min(y0 + 1, screenH - 1);
         float ty = fy - static_cast<float>(y0);
-        y0 = screenH - 1 - y0, y1 = screenH - 1 - y1;
         for (int x = 0; x < width; ++x) {
             float fx = std::clamp((static_cast<float>(x) + 0.5f) * static_cast<float>(screenW) / static_cast<float>(width) - 0.5f,
                                   0.0f, static_cast<float>(screenW - 1));

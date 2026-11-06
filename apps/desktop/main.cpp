@@ -182,7 +182,13 @@ std::string defaultSaveDir(const std::string& gameDir) {
 void savePng(const std::string& path, int w, int h) {
     std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    stbi_flip_vertically_on_write(1);
+    // GL's rows start at the bottom. Turned over here, not with stbi_flip_vertically_on_write: that
+    // switch is global and would turn over every PNG the games write after it (save thumbnails).
+    const size_t row = static_cast<size_t>(w) * 4;
+    for (int y = 0; y < h / 2; ++y) {
+        std::swap_ranges(px.begin() + static_cast<ptrdiff_t>(y * row), px.begin() + static_cast<ptrdiff_t>((y + 1) * row),
+                         px.begin() + static_cast<ptrdiff_t>((h - 1 - y) * row));
+    }
     stbi_write_png(path.c_str(), w, h, 4, px.data(), w * 4);
 }
 
