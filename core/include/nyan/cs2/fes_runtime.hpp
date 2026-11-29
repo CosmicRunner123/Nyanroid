@@ -540,6 +540,12 @@ private:
         float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     } wipe_;
     bool wiping(uint64_t frame) const { return wipe_.frames > 0 && frame < wipe_.start + wipe_.frames; }
+    // A plane's `draw` makes the script's DRAW object, one at a time: a `draw` while it is there does
+    // nothing, on any plane (grisaia.exe 0x5e30ed-0x5e30fb, amakanoPE.exe 0x61f6e4, cs2.exe 0x70478f).
+    // The update that deletes it (0: none yet), the last update it holds a bare `wait`, and the
+    // update its fade starts (see the `draw` method).
+    uint64_t drawObjGone_ = 0, drawObjHold_ = 0, drawObjStart_ = 0;
+    bool drawObjThere(uint64_t frame) const { return drawObjGone_ != 0 && frame <= drawObjGone_; }
     mutable const std::string* drawOnly_ = nullptr;  // drawContainer's plane
     bool exited_ = false;
     bool startedUp_ = false;

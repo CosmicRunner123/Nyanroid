@@ -1566,6 +1566,76 @@ void testLooseFolders() {
 // (0x728fb0: comments, spaces and empty lines dropped, `#name(r,g,b)` then its pictures, the first
 // of a name counting) and a CHTABLE3's sections (0x729c50), whose choices build a name part by part
 // (0x72a230). The lists here are made up.
+// A plane's `draw` as grisaia.exe, amakanoPE.exe and cs2.exe have it: one DRAW object per script at a
+// time (a `draw` while it lives does nothing), living the `draw`'s update + frames + 3, or + frames +
+// 2 when it follows the last one at once (stepped twice); a bare `wait` holds until it is deleted;
+// a skip lets the wait go on as for any motion. Fruit's load screen draws a plane with 0 frames
+// every frame.
+void testFesPlaneDraw() {
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+    } host;
+    const nyan::cs2::AssetIndex assets;
+    auto wipeStart = [](const std::vector<nyan::cs2::FesQuad>& quads) -> long long {
+        for (const auto& q : quads) {
+            if (q.texture.rfind("@wipe:", 0) == 0) return std::stoll(q.texture.substr(6));
+        }
+        return -1;
+    };
+    {
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 64,64 100 1 0,0\n"
+            "#START\n"
+            "pl draw 30\n"
+            "wait\n"
+            "$1 = _FRAME_\n"
+            "pl draw 5\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "pl draw 0\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        std::map<uint64_t, long long> starts;
+        for (uint64_t f = 1; f <= 60; ++f) {
+            fes->tick(f);
+            starts[f] = wipeStart(fes->draw(f));
+        }
+        CHECK_EQ(vars.get(1), 36);  // deleted at 34: the wait sees it gone at 35, goes on at 36
+        for (uint64_t f = 1; f <= 30; ++f) CHECK_EQ(starts[f], 1LL);
+        for (uint64_t f = 31; f <= 35; ++f) CHECK_EQ(starts[f], -1LL);
+        for (uint64_t f = 36; f <= 40; ++f) CHECK_EQ(starts[f], 36LL);
+        for (uint64_t f = 41; f <= 44; ++f) CHECK_EQ(starts[f], -1LL);  // ignored until 44
+        // Then one every 4 frames: each follows the last at once.
+        for (uint64_t f : {45, 49, 53, 57}) CHECK_EQ(starts[f], static_cast<long long>(f));
+        for (uint64_t f : {46, 47, 48, 50, 51, 52, 54, 55, 56}) CHECK_EQ(starts[f], -1LL);
+    }
+    {
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 64,64 100 1 0,0\n"
+            "#START\n"
+            "pl draw 120\n"
+            "wait\n"
+            "$2 = _FRAME_\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        uint64_t f = 1;
+        for (; f <= 9; ++f) fes->tick(f);
+        fes->pressSkip();
+        for (; f <= 13; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(2), 12);  // skipped at 10: still at 11, on at 12
+    }
+}
+
 void testFesTables() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("nyan-tables-" + std::to_string(::getpid()));
@@ -2157,6 +2227,7 @@ int main() {
     testKifSeedSearch();
     testLooseFolders();
     testFesTables();
+    testFesPlaneDraw();
     testSjis();
     testEngineDetection();
     if (failures) {

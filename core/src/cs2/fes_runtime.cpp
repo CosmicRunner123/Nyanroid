@@ -807,7 +807,10 @@ bool FesInstance::moving(const Object& o, uint64_t at, int depth) const {
 }
 
 bool FesInstance::animating(uint64_t at) const {
-    if (wiping(at)) return true;
+    // A plane's DRAW counts as moving until the update that deletes it: its mot.int `dummy` motion
+    // runs until then (started with it, grisaia.exe 0x5c56d0 after 0x5e317c; the bare wait asks the
+    // motions through the children, 0x5d1500 case -1 -> 0x5c5790).
+    if (wiping(at) || at < drawObjHold_) return true;
     for (const auto& o : objects_) {
         if (moving(o, at, 8)) return true;
     }
@@ -1925,20 +1928,45 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         return;
     }
     if (o.container() && o.type != "STRING" && o.type != "NVSTRING" && o.type != "LOGSTRING" && m == "draw") {
-        // `draw [frames]` (amakanoPE.exe 0x61f640). A hidden plane appears, fading in over the
-        // frames. On a PLANE (type 4, 0x61f6c6) the engine adds a DRAW object (type 7, named
-        // `__drawobj__`) to it, which takes the plane from how it was last drawn to what it holds
-        // now over the frames (default 30, at least 1); nothing while one is there. It is the plane's
-        // counterpart of `rdraw` (an RDRAW, type 26, on the screen), so the screen's fade stands in
-        // for it inside the plane's box (fitted: what else changes in the box fades with it).
-        // Amakano 1's title comes back from white this way, and its save screen leaves to white; both
-        // were shown at once.
+        // `draw [frames]` (the FE table's `draw`: grisaia.exe 0x5e3050, amakanoPE.exe 0x61f640,
+        // cs2.exe 0x7046e0; the same in all three). On a PLANE (0x5e30d6 / 0x61f6c6 / 0x70476a) the
+        // engine adds a DRAW object (type 7, `__drawobj__`) to it, over 30 frames by default and at
+        // least 1 (`draw 0` is 1), whether the plane is shown or not, and does nothing while the
+        // script already has one (drawObjGone_). The DRAW takes the plane's box from the script's
+        // own picture there, as last rendered, to what the box holds now (Task_Eff2D_Fade on the FE
+        // layer's surface: grisaia.exe 0x4f71db / 0x4bf840, amakanoPE.exe 0x52dcbb / 0x4f5cb0, cs2.exe
+        // 0x5b3e94 / 0x581ee0). The screen's fade stands in for it inside the plane's box. Fitted:
+        // - it starts from the screen as last shown, so whatever else changes in the box fades too;
+        // - it runs from the `draw`'s own update, where the engine's fade starts one or two later;
+        // - outside the box the engine holds the FE layer's last picture until the DRAW is gone.
+        // Amakano 1's title comes back from white this way, and its save screen leaves to white.
+        // Fruit's load screen draws its plane with 0 frames every frame: one DRAW after another over
+        // the menu already shown. Restarting the fade each frame kept the picture from before the
+        // menu, black at the title.
+        // Fitted, in no exe read: a hidden container appears, fading in over the frames (none of the
+        // three exes reads or sets its display here). Fruit's in-game save screen relies on it (its
+        // plane starts hidden and is never shown otherwise); how grisaia.exe shows it is not found.
+        const bool makesDraw = o.type == "PLANE" && !drawObjThere(frame_);
+        if (makesDraw) {
+            // The engine's DRAW: set up in the update after its `draw`, started in the next, the
+            // new picture `frames` updates later, deleted in the update after that once its
+            // statements have run (grisaia.exe 0x51fe80 -> 0x5d1370 at 0x51ff2a; amakanoPE.exe
+            // 0x558f30 -> 0x60dca0; cs2.exe 0x5ed700 -> 0x6ef2f0): the `draw`'s update + frames + 3.
+            // One made in the update right after the last one went is stepped twice per update
+            // (the old record, kept until its lookup fails, finds the new object of the same name:
+            // grisaia.exe 0x4f7ce7 / 0x4fb63d / 0x4fb6d5; cs2.exe 0x5b3470 / 0x5b8b70): + frames + 2.
+            const uint32_t frames = static_cast<uint32_t>(std::max(1, arg(0, 30)));
+            const bool twice = drawObjGone_ != 0 && frame_ == drawObjGone_ + 1;
+            drawObjStart_ = frame_ + (twice ? 1 : 2);
+            drawObjGone_ = frame_ + frames + (twice ? 2 : 3);
+            drawObjHold_ = drawObjGone_;
+        }
         if (!o.disp) {
             o.disp = true;
             int32_t frames = std::max(0, arg(0, 0));
             int32_t to = o.alpha.to;
             o.alpha = frames ? Tween{0, to, frame_, static_cast<uint32_t>(frames)} : Tween::constant(to);
-        } else if (o.type == "PLANE" && !wiping(frame_)) {
+        } else if (makesDraw && !wiping(frame_)) {
             wipe_ = ScreenWipe{};
             wipe_.start = frame_;
             wipe_.frames = static_cast<uint32_t>(std::max(1, arg(0, 30)));
@@ -4056,6 +4084,14 @@ void FesInstance::skipMotions() {
         o.delay = 0;
     }
     wipe_.frames = 0;
+    if (drawObjThere(frame_)) {
+        // A plane's DRAW: its `dummy` motion ends in this update's motion run (grisaia.exe dummy.kcs,
+        // native 0x26 once the stop flag is up), so it holds a bare wait no longer; the fade ends
+        // at once (0xfa at 0x51ff6b; amakanoPE.exe 0xfd, cs2.exe 0x108), but not before it has
+        // started, and the DRAW is deleted the update after.
+        drawObjHold_ = std::min(drawObjHold_, frame_);
+        drawObjGone_ = std::min(drawObjGone_, std::max(frame_ + 1, drawObjStart_ + 2));
+    }
 }
 
 }  // namespace nyan::cs2

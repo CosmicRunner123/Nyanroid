@@ -3258,7 +3258,12 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uin
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(wipeProgram_);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, wipeFromSnapshot_ ? lastFrame_.tex : prev_.tex);
+    // Without a recent frame: an `rdraw` / `rwipe` from the stage before its last change; a plane's
+    // `draw` (boxed) from the stage as it stands, under the script's own empty picture there (the
+    // engine's DRAW starts from the FE layer's last composite, never the story before it; prev_
+    // still holds the last story picture after the story ended, which flashed for a frame).
+    const GLuint from = wipeFromSnapshot_ ? lastFrame_.tex : w->clip ? display_.tex : prev_.tex;
+    glBindTexture(GL_TEXTURE_2D, from);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, m ? m->id : lastFrame_.tex);
     glUniform1i(uWipePrev_, 0);
