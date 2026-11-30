@@ -327,7 +327,7 @@ void SoundPlayer::start(const SoundEvent& e) {
     // A free channel of the bus, else the one that started longest ago.
     auto bus = busFor(e.type);
     int channel = -1;
-    for (int c = 0; c < audio::Mixer::kChannelsPerBus && channel < 0; ++c) {
+    for (int c = 0; c < 16 && channel < 0; ++c) {  // the pool as it was before the mixer grew to 32
         bool used = false;
         for (const auto& [k, pl] : playing_) used = used || (pl.bus == static_cast<int>(bus) && pl.channel == c);
         if (!used) channel = c;

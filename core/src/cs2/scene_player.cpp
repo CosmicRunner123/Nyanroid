@@ -3747,7 +3747,10 @@ std::vector<std::string> ScenePlayer::spriteParts(const AssetIndex& assets, cons
         if (assets.find(spec + ".hg3")) parts.push_back(spec);
         return parts;
     }
-    // `Base,a,b,c` -> Base_a, Base_0b, Base_00c, ... (argument k zero-padded to k digits)
+    // `Base,a,b,c` -> Base_a, Base_0b, Base_00c, ... (argument k zero-padded to k digits). Commas in
+    // a row count as one (the tokenizer, Amakano 2's cs2.exe 0x63b290, ends a token only after a
+    // character that is not a comma, then 0x72c2e0 numbers the tokens): `Base,,1,2` is Base_1,
+    // Base_02. The scenes agree (Hatsumira's and Cyanotype's stands named so exist only that way).
     std::string base = spec.substr(0, comma);
     size_t k = 1;
     size_t pos = comma + 1;
@@ -3755,13 +3758,14 @@ std::vector<std::string> ScenePlayer::spriteParts(const AssetIndex& assets, cons
         size_t next = spec.find(',', pos);
         if (next == std::string::npos) next = spec.size();
         std::string arg = spec.substr(pos, next - pos);
-        if (!arg.empty() && arg != "0") {
+        pos = next + 1;
+        if (arg.empty()) continue;
+        if (arg != "0") {
             std::string padded = arg.size() < k ? std::string(k - arg.size(), '0') + arg : arg;
             std::string name = base + "_" + padded;
             if (assets.find(name + ".hg3")) parts.push_back(name);
         }
         ++k;
-        pos = next + 1;
     }
     return parts;
 }

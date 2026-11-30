@@ -322,6 +322,13 @@ void GameSession::step() {
     // window's state (speaker, colours) as the frame will show it.
     game_->syncWindowEvents();
     syncRenderer();
+    // Presses held for the hover (mouseButton) go in now, after this step's update saw it, with the
+    // moves that came after them in their order.
+    for (const HeldButton& h : std::exchange(heldButtons_, {})) {
+        if (h.move) applyPointer(h.x, h.y);
+        else deliverButton(h.button, h.down, h.x, h.y);
+    }
+    pointerMoved_ = false;
 }
 
 void GameSession::syncRenderer() {
@@ -446,7 +453,18 @@ const Session::Cursor* GameSession::cursor() {
 }
 
 void GameSession::pointerMove(float x, float y) {
+    // Behind a held press a move waits too, so the screen sees move, update, press, move.
+    if (!heldButtons_.empty()) {
+        heldButtons_.push_back({0, false, x, y, true});
+        return;
+    }
+    applyPointer(x, y);
+}
+
+void GameSession::applyPointer(float x, float y) {
+    const float vx = mouseVX_, vy = mouseVY_;
     renderer_->toVirtual(x, y, mouseVX_, mouseVY_);
+    if (mouseVX_ != vx || mouseVY_ != vy) pointerMoved_ = true;
     if (auto* screen = activeScreen()) {
         screen->pointerMove(mouseVX_, mouseVY_);
         return;
@@ -456,7 +474,26 @@ void GameSession::pointerMove(float x, float y) {
 }
 
 void GameSession::mouseButton(int button, bool down, float x, float y) {
-    pointerMove(x, y);
+    if (!heldButtons_.empty()) {  // behind a held press: in order
+        heldButtons_.push_back({button, down, x, y});
+        return;
+    }
+    applyPointer(x, y);
+    // On PC the pointer always rests over a button for an update or more before a click reaches it:
+    // the FE update's hover tracker (amakanoPlus.exe 0x6141c0) runs FOCUS, the screen's statements
+    // see the hover (the birthday calendar reads the day under the pointer while focused), and the
+    // press comes as an input of its own (0x616530, 0x702010). A touch brings the pointer and the
+    // press together, so a press that came with the pointer's move (and what follows it) waits for
+    // the end of the next step, after one update with the hover (fitted: the engine has no touch).
+    if (activeScreen() && !game_->movie() && down && pointerMoved_) {
+        heldButtons_.push_back({button, down, x, y});
+        return;
+    }
+    deliverButton(button, down, x, y);
+}
+
+void GameSession::deliverButton(int button, bool down, float x, float y) {
+    applyPointer(x, y);
     bool right = button == KeyMap::RightButton;
     if (auto* mv = game_->movie()) {
         // A movie takes the clicks: its mode says which end it (2 left, 1 right).
@@ -688,6 +725,8 @@ void GameSession::captureThumbnail() {
 
 void GameSession::cancelPress() {
     mousePending_ = 0;
+    // A held press goes with the gesture; a release held after it is no click either.
+    heldButtons_.clear();
     if (auto* screen = activeScreen()) screen->cancelPress();
     game_->windowScript().cancelPress();
 }

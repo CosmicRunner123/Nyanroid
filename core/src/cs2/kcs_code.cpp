@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "nyan/common/zlib_util.hpp"
 
@@ -37,19 +39,24 @@ constexpr std::array<int8_t, 256> kOperands = [] {
     return t;
 }();
 
-}  // namespace
+struct Instruction {
+    uint8_t op;
+    uint8_t type[3];
+    int32_t value[3];
+};
 
-size_t kcsNativeCallSites(ByteSpan kcs, int32_t native) {
-    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return 0;
+// The code's instructions in order (bytes that are no opcode skipped, as the disassembler does).
+std::vector<Instruction> instructions(ByteSpan kcs) {
+    std::vector<Instruction> out;
+    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return out;
     const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
-    if (codeAt < 0x34 || codeAt > kcs.size()) return 0;
+    if (codeAt < 0x34 || codeAt > kcs.size()) return out;
     Bytes code;
     try {
         code = zlibInflatePrefix(kcs.subspan(codeAt), codeSize);
     } catch (...) {
-        return 0;
+        return out;
     }
-    size_t n = 0;
     for (size_t ip = 0; ip < code.size();) {
         const uint8_t op = code[ip];
         const int8_t args = kOperands[op];
@@ -57,10 +64,47 @@ size_t kcsNativeCallSites(ByteSpan kcs, int32_t native) {
             ++ip;
             continue;
         }
-        if (op == 0x2b && ip + 6 <= code.size() && static_cast<int32_t>(readLE32(&code[ip + 2])) == native) ++n;
+        if (ip + 1 + 5 * static_cast<size_t>(args) > code.size()) break;
+        Instruction in{op, {}, {}};
+        for (int a = 0; a < args && a < 3; ++a) {
+            in.type[a] = code[ip + 1 + 5 * a];
+            in.value[a] = static_cast<int32_t>(readLE32(&code[ip + 2 + 5 * a]));
+        }
+        out.push_back(in);
         ip += 1 + 5 * static_cast<size_t>(args);
     }
+    return out;
+}
+
+// An operand that is a number in the code (neither the stack, 0x40, nor memory, 0x10).
+bool immediate(const Instruction& in, int a) { return (in.type[a] & 0x50) == 0; }
+
+}  // namespace
+
+size_t kcsNativeCallSites(ByteSpan kcs, int32_t native) {
+    size_t n = 0;
+    for (const Instruction& in : instructions(kcs)) n += in.op == 0x2b && in.value[0] == native;
     return n;
+}
+
+std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
+    // push <key>, local, push <size>, callidx 254 (the global record into a buffer), jz, push <var>,
+    // local, callidx 276 (the buffer into the string variable).
+    std::vector<std::pair<uint32_t, int32_t>> out;
+    const std::vector<Instruction> code = instructions(kcs);
+    for (size_t i = 7; i < code.size(); ++i) {
+        const Instruction& set = code[i];
+        if (set.op != 0x2b || set.value[0] != 276) continue;
+        if (code[i - 1].op != 0x3d || code[i - 2].op != 0x25 || !immediate(code[i - 2], 0) || code[i - 3].op != 0x27 ||
+            code[i - 4].op != 0x2b || code[i - 4].value[0] != 254 || code[i - 5].op != 0x25 || code[i - 6].op != 0x3d ||
+            code[i - 7].op != 0x25 || !immediate(code[i - 7], 0)) {
+            continue;
+        }
+        const uint32_t key = static_cast<uint32_t>(code[i - 7].value[0]);
+        if ((key & 0xffffff00u) != 0x30000000u) continue;
+        out.emplace_back(key, code[i - 2].value[0]);
+    }
+    return out;
 }
 
 }  // namespace nyan::cs2

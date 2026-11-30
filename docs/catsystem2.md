@@ -110,7 +110,7 @@ that bytecode; it reimplements the behaviour of the scene commands natively
   `mcrot px py pz` act on all three axes: positive z turns clockwise, and x/y tilts are drawn
   flat (a 90 degree y turn is edge-on, 180 mirrors), as the engine's orthographic 2D view does. Plane `m2scale`/`m2rot`/`m2fade`/`arc` animate like the image ones.
 - Choices: `fselect` runs the window theme's `<fselect>` script (images in `$str920..`), with the
-  choice texts in `$str<fsstr>+i` (adv.xml), their count in `\0`; it exits with the one picked.
+  choice texts in `$str<sysstr/fsstr>+i` (adv.xml), their count in `\0`; it exits with the one picked.
   `(<condition>:<text>)` prompts are offered only while the condition holds. Games without one
   get Nyanroid's own buttons. FES strings take `\f<size>` size changes.
 - Read text: startup.xml colours are Windows order (0xAABBGGRR): `GAME/read/color` 0xffffe2b0 is

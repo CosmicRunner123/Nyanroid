@@ -112,6 +112,18 @@ private:
     bool windowHidden_ = false;
     float mouseVX_ = 0, mouseVY_ = 0;
     int mousePending_ = 0;
+    // A press that came with the pointer's arrival (a touch) waits one update, so the FE screen
+    // under it has seen the hover first, as with a mouse (see mouseButton).
+    bool pointerMoved_ = false;
+    struct HeldButton {
+        int button;
+        bool down;
+        float x, y;
+        bool move = false;  // a pointer move that came after a held press
+    };
+    std::vector<HeldButton> heldButtons_;
+    void deliverButton(int button, bool down, float x, float y);
+    void applyPointer(float x, float y);
     uint32_t skipWait_ = 0;  // frames until the next skipped message  // story: button pressed, acting on its release
     std::chrono::steady_clock::time_point last_;
     double accumulator_ = 0;

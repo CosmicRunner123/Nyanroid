@@ -523,8 +523,15 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         const cs2::HgImage& img = *keep;
         size_t index = 0;
         bool found = frameId < 0;
+        // Two frames with one id: the first, as the FE frame data (FesInstance::frameInfo) places it.
+        // The HG-3 loader walks the frames from the start and stops at the first with the id (Amakano
+        // 2's cs2.exe 0x635f20). English releases keep both languages' labels so, the English first
+        // (Fruit's and Eden's dialogs showed the Japanese ones).
         for (size_t i = 0; frameId >= 0 && i < img.frames().size(); ++i) {
-            if (img.frames()[i].id == frameId) index = i, found = true;
+            if (img.frames()[i].id == frameId) {
+                index = i, found = true;
+                break;
+            }
         }
         if (!found) {
             // A frame id the image doesn't have (an .anm step past its last frame) is no image,
@@ -3196,7 +3203,25 @@ void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
                       static_cast<GLsizei>(std::max(0.0f, std::ceil(x1 - x0))),
                       static_cast<GLsizei>(std::max(0.0f, std::ceil(y1 - y0))));
         }
+        // A quad of a plane with a MASK object: drawn through that picture's alpha over its rectangle.
+        const GLuint maskWas = screenMask_;
+        const Rect maskRectWas = screenMaskRect_;
+        bool masked = false;
+        if (!q.mask.empty()) {
+            if (const Texture* m = texture(q.mask)) {
+                flush();
+                screenMask_ = m->id;
+                screenMaskRect_ = {viewX_ + q.maskX * viewScale_, viewY_ + q.maskY * viewScale_, q.maskW * viewScale_,
+                                   q.maskH * viewScale_};
+                masked = true;
+            }
+        }
         auto unclip = [&] {
+            if (masked) {
+                flush();
+                screenMask_ = maskWas;
+                screenMaskRect_ = maskRectWas;
+            }
             if (!q.clip) return;
             flush();
             setFrameScissor();

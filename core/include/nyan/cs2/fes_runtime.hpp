@@ -62,6 +62,10 @@ struct FesQuad {
     // Drawn only inside this screen rectangle (virtual pixels): its container's VIEWPORT.
     bool clip = false;
     float clipX = 0, clipY = 0, clipW = 0, clipH = 0;
+    // Drawn through this image's alpha ("<image>#<frame id>") laid over the screen rectangle
+    // (virtual pixels): the MASK object of its plane.
+    std::string mask;
+    float maskX = 0, maskY = 0, maskW = 0, maskH = 0;
 };
 
 // A running FE script: its objects, variables and control flow. Driven at 60 frames per second.
@@ -108,6 +112,8 @@ public:
         // Whether a CG gallery entry has been recorded (the engine's records, which sscript writes
         // into the global data, native 424).
         virtual bool cgEntrySeen(const std::string&) { return false; }
+        // startup.xml SYSTEMVOICE/ch<nn> names character n (`sysvoice` picks only named ones).
+        virtual bool systemVoiceNamed(int32_t) { return true; }
         // The engine's glossary (adv.xml <dictionary>), for the FE `dic_*` commands; null if none.
         virtual class Dictionary* dictionary() { return nullptr; }
         // Whether music still plays on a BGM channel (a music-room track ending).
@@ -178,6 +184,7 @@ public:
         Tween x, y;          // POS
         int32_t baseX = 0, baseY = 0;
         bool baseSet = false;  // BASE or `base` has set it
+        bool baseSinceLoad = false;  // `base` came after the image's last `load` (BTYPE 1 keeps it)
         // `delay <n>` (cs2.exe 0x748620, +0x28): motions the object starts from now on begin n
         // frames later (each start passes it on, 0x748510); `stop` clears it (0x748540).
         int32_t delay = 0;
@@ -186,6 +193,10 @@ public:
         // the image's base, no extra offset); 0, the default, keeps the canvas at the position.
         int32_t btype = 0;
         int32_t width = 0, height = 0;
+        // A button's hit rectangle as the last picture that loaded left it (cs2.exe 0x5edc10 sets the
+        // offset on each load that finds its frame and the size from the first; a frame the image
+        // lacks loads nothing and changes neither). x, y, base: the last such frame; w, h: the first.
+        int32_t hitX = 0, hitY = 0, hitW = -1, hitH = -1, hitBaseX = 0, hitBaseY = 0;
         int32_t vramX = -1, vramY = -1;  // VRAM: where a plane's surface lies in video memory
         Tween alpha = Tween::constant(255);
         Tween scaleX = Tween::constant(100), scaleY = Tween::constant(100);
@@ -329,6 +340,11 @@ public:
     bool mouseUp(float x, float y, bool right = false);
     // Forgets a press without releasing it (the touch turned into a gesture).
     void cancelPress();
+    // The engine's FE sleep (`_FES_SLEEP_`, FE message 0x15c): sscript puts a `fex` screen to sleep
+    // while an in-story menu runs from it and wakes it as the fade back to the story starts.
+    // Asleep, its update does nothing and it takes no input.
+    void setAsleep(bool on);
+    bool asleep() const { return asleep_; }
     // Press + release at one point.
     bool click(float x, float y, bool right = false);
     // A Confirm key press: as a left press for the click flag (see keyskipOn_), on the topmost script.
@@ -452,6 +468,8 @@ private:
 
     struct FrameInfo {
         int32_t x = 0, y = 0, w = 0, h = 0, baseX = 0, baseY = 0;
+        // The frame's attribute points (HG-3 "ats"): id, x, y, width, height, colour.
+        std::vector<std::array<int32_t, 6>> attrs;
     };
     const FrameInfo* frameInfo(const std::string& file, int32_t id) const;
 
@@ -465,6 +483,8 @@ private:
     void jump(const std::string& label, bool call);
     void skipBlock(bool toElse);
     void method(Object& o, const std::string& name, const std::vector<std::string>& args);
+    static bool soundIsBgm(const Object& o);
+    int32_t soundChannel(const Object& o) const;
     void primitive(Object& o, const std::string& prim, const std::vector<std::string>& args);
     // Whether anything moves (cs2.exe 0x601be0: a motion of the object, or of an object inside it,
     // whose running flag +0x9c is still up; mot.int's loops lower it only when stopped), as the
@@ -487,7 +507,8 @@ private:
         Affine operator*(const Affine& o) const;
         void apply(float x, float y, float& ox, float& oy) const;
     };
-    Affine transform(const Object& o, uint64_t frame) const;
+    // `kept`: the frame to place it by instead of its current one (a button's kept hit rectangle).
+    Affine transform(const Object& o, uint64_t frame, const FrameInfo* kept = nullptr) const;
     Affine worldTransform(const Object& o, uint64_t frame, int depth = 0) const;
     float worldAlpha(const Object& o, uint64_t frame, int depth = 0) const;
     void drawSavePanel(const Object& o, const Affine& world, float alpha, uint64_t frame,
@@ -548,6 +569,7 @@ private:
     bool drawObjThere(uint64_t frame) const { return drawObjGone_ != 0 && frame <= drawObjGone_; }
     mutable const std::string* drawOnly_ = nullptr;  // drawContainer's plane
     bool exited_ = false;
+    bool asleep_ = false;  // setAsleep
     bool startedUp_ = false;
     int32_t exitCode_ = -1;
     Object* current_ = nullptr;  // `@`: object of the running event handler
@@ -637,12 +659,16 @@ private:
         std::string prefix;  // `baseopt` (0x72a750): put before the name's first comma
     };
     std::map<std::string, TableData> tables_;
+    std::map<std::string, std::map<int32_t, std::vector<std::string>>> strTables_;  // STRTABLE files, by name
     void loadTable(Object& o);
     // A table object's own commands; false for the ones every image kind takes.
     bool tableMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
-    // The pictures an image object shows: a CHTABLE3's name may stand for several (its parts).
+    // The pictures an image object shows: a CHTABLE3's name, or a name with commas, may stand for
+    // several (its parts).
     std::vector<std::string> pictures(const Object& o) const;
-    mutable std::unordered_map<std::string, std::vector<std::string>> parts_;  // by CHTABLE3 name
+    std::vector<std::string> pictures(const std::string& file) const;  // a name's parts
+    bool composite(const Object& o) const;  // an image kind whose name has commas
+    mutable std::unordered_map<std::string, std::vector<std::string>> parts_;  // by name
     // `cgreg_init`'s table (the FE task's +0x6cc, amakanoPE.exe 0x62c8b0): the groups of the list
     // it named (empty if that list is missing). None before cgreg_init: the gallery commands
     // answer 0. The records are the engine's (Host::cgEntrySeen).

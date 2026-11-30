@@ -1636,6 +1636,123 @@ void testFesPlaneDraw() {
     }
 }
 
+// Amakano player reports (2026-11-29): rules read from the exes, on made-up scripts.
+void testFesEngineRules() {
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+    } host;
+    const nyan::cs2::AssetIndex assets;
+    // The corner of the first solid quad with this colour.
+    auto corner = [](const std::vector<nyan::cs2::FesQuad>& quads, uint32_t color, float& x, float& y) {
+        for (const auto& q : quads) {
+            if (q.texture.empty() && q.text.empty() && q.color == color) {
+                x = q.x[0], y = q.y[0];
+                return true;
+            }
+        }
+        return false;
+    };
+    {
+        // Two arcs started together add up (each its own motion); a `pos` while an arc runs
+        // overwrites what it adds.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "CIMAGE a\n"
+            "CIMAGE b\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 1 0,0\n"
+            "#OBJECT COLOR SIZE POS DISP PRI PL\n"
+            "a 0xffff0000 4,4 100,100 1 10 pl\n"
+            "b 0xff00ff00 4,4 200,200 1 11 pl\n"
+            "#START\n"
+            "a pos @-40 @-10\n"
+            "a arc 10 90 0 40 0\n"
+            "a arc 10 180 270 0 10\n"
+            "b arc 20 90 0 50 0\n"
+            "wait 5\n"
+            "b pos 300 300\n"
+            "next HOLD\n"
+            "#HOLD\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        float x = -1, y = -1;
+        for (uint64_t f = 1; f <= 4; ++f) fes->tick(f);
+        CHECK_EQ(corner(fes->draw(4), 0xffff0000, x, y), true);
+        CHECK_EQ(x > 60.5f && x < 99.5f, true);  // under way on both axes
+        CHECK_EQ(y > 90.5f && y < 99.5f, true);
+        for (uint64_t f = 5; f <= 30; ++f) fes->tick(f);
+        CHECK_EQ(corner(fes->draw(30), 0xffff0000, x, y), true);
+        CHECK_EQ(static_cast<int>(std::lround(x)), 100);
+        CHECK_EQ(static_cast<int>(std::lround(y)), 100);
+        CHECK_EQ(corner(fes->draw(30), 0xff00ff00, x, y), true);
+        CHECK_EQ(static_cast<int>(std::lround(x)), 300);
+        CHECK_EQ(static_cast<int>(std::lround(y)), 300);
+    }
+    {
+        // `next` in a called block does not come back to the caller; `\NAME` never defined is \0.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#START\n"
+            "\\UNDEFINED = 7\n"
+            "$6 = \\0\n"
+            "call A\n"
+            "$3 = 1\n"
+            "next B\n"
+            "#A\n"
+            "next C\n"
+            "#C\n"
+            "$4 += 1\n"
+            "#B\n"
+            "$5 = 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        for (uint64_t f = 1; f <= 5; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(6), 7);
+        CHECK_EQ(vars.get(3), 0);
+        CHECK_EQ(vars.get(5), 0);
+        CHECK_EQ(vars.get(4) >= 3, true);  // C polls
+        // Asleep, the script does nothing and takes no input; awake, it goes on.
+        const int32_t before = vars.get(4);
+        fes->setAsleep(true);
+        for (uint64_t f = 6; f <= 9; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(4), before);
+        CHECK_EQ(!fes->mouseDown(10, 10), true);
+        fes->setAsleep(false);
+        fes->tick(10);
+        CHECK_EQ(vars.get(4), before + 1);
+    }
+    {
+        // A SOUND object's sound that ended by itself runs its STOP; `stop` does not.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SOUND se\n"
+            "SOUND se2\n"
+            "#OBJECT CHANNEL STYPE FILE\n"
+            "se 20 1 SE_TEST\n"
+            "se2 21 1 SE_TEST\n"
+            "#START\n"
+            "se play 1\n"
+            "se2 play 1\n"
+            "se2 stop\n"
+            "next W\n"
+            "#W\n"
+            "#se.STOP\n"
+            "$8 += 1\n"
+            "#se2.STOP\n"
+            "$9 = 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        for (uint64_t f = 1; f <= 5; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(8), 1);
+        CHECK_EQ(vars.get(9), 0);
+    }
+}
+
 void testFesTables() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("nyan-tables-" + std::to_string(::getpid()));
@@ -1664,7 +1781,7 @@ void testFesTables() {
     const std::string cl = "#_TOP_\r\n@ p1\r\n@ p2\r\n#p1\r\nbase1 w1\r\nbase2  w1 \r\n#w1\r\n@,a f1\r\n@,b\r\n"
                            "#f1\r\n@,@,@\r\n@,@,c x\r\n#p2\r\nother\r\n";
     std::ofstream(dir / "config.int", std::ios::binary)
-        << kif({{"bg.csv", csv}, {"tone.tbl", tone}, {"ch.cl", cl}});
+        << kif({{"bg.csv", csv}, {"tone.tbl", tone}, {"ch.cl", cl}, {"q.csv", "001\tQ1\tA\r\n002\t\"Q2\tx\"\tB,c\r\n001\tdup\r\n"}});
     {
         nyan::DirectoryGameFolder folder(dir.string());
         const auto assets = nyan::cs2::AssetIndex::load(folder);
@@ -1728,6 +1845,245 @@ void testFesTables() {
         fes->tick(2);
         CHECK_EQ(fes->objectFile("ch"), std::string("base2L,a,c"));
     }
+    {
+        // STRTABLE: tab-separated rows by their first field (the first of a key kept; a quoted field
+        // keeps its tab, a comma is a character), `get <key> <column> <string> [<flag>]`.
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = nyan::cs2::AssetIndex::load(folder);
+        nyan::cs2::VarStore vars;
+        vars.setStr(33, "kept");
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "STRTABLE tbl\n"
+            "#OBJECT FILE\n"
+            "tbl q.csv\n"
+            "#START\n"
+            "tbl get 1 0 30 40\n"
+            "tbl get 2 0 31\n"
+            "tbl get 2 1 32 41\n"
+            "tbl get 3 0 33 42\n"
+            "tbl get 1 1 34 43\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0);
+        fes->tick(1);
+        CHECK_EQ(vars.str(30), std::string("Q1"));
+        CHECK_EQ(vars.get(40), 1);
+        CHECK_EQ(vars.str(31), std::string("Q2\tx"));
+        CHECK_EQ(vars.str(32), std::string("B,c"));
+        CHECK_EQ(vars.get(41), 1);
+        CHECK_EQ(vars.str(33), std::string("kept"));  // no row 3
+        CHECK_EQ(vars.get(42), 0);
+        CHECK_EQ(vars.str(34), std::string("A"));  // the first row 001, not "dup"
+        CHECK_EQ(vars.get(43), 1);
+    }
+    fs::remove_all(dir);
+}
+
+// Pictures in FE screens: names with commas (parts; commas in a row count once), `attr`, a plane's
+// MASK object, BTYPE 1 with a `base` after the load, and a button whose index has no frame.
+void testFesPictures() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-pictures-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto put = [](std::string& out, uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i))); };
+    struct Frame {
+        uint32_t id;
+        int32_t x, y;
+        uint32_t w, h;
+        int32_t bx, by;
+        std::vector<std::array<int32_t, 6>> ats;  // id x y w h colour
+    };
+    // An HG-3 file of frame headers only (stdinfo, ats): enough for the FE runtime's frame data.
+    auto hg3 = [&](const std::vector<Frame>& frames) {
+        std::string out = "HG-3";
+        put(out, 12);
+        put(out, 0x300);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const Frame& f = frames[i];
+            std::string tags;
+            auto tag = [&](std::string name, const std::string& body, bool last) {
+                name.resize(8, '\0');
+                tags += name;
+                put(tags, last ? 0 : static_cast<uint32_t>(16 + body.size()));
+                put(tags, static_cast<uint32_t>(body.size()));
+                tags += body;
+            };
+            std::string info;
+            for (uint32_t v : {f.w, f.h, 32u, static_cast<uint32_t>(f.x), static_cast<uint32_t>(f.y), 1280u, 720u, 1u,
+                               static_cast<uint32_t>(f.bx), static_cast<uint32_t>(f.by)}) {
+                put(info, v);
+            }
+            tag("stdinfo", info, f.ats.empty());
+            for (size_t k = 0; k < f.ats.size(); ++k) {
+                char name[16];
+                std::snprintf(name, sizeof name, "ats%04d", f.ats[k][0]);
+                std::string body;
+                for (int j = 1; j < 6; ++j) put(body, static_cast<uint32_t>(f.ats[k][j]));
+                tag(name, body, k + 1 == f.ats.size());
+            }
+            put(out, i + 1 == frames.size() ? 0 : static_cast<uint32_t>(8 + tags.size()));
+            put(out, f.id);
+            out += tags;
+        }
+        return out;
+    };
+    auto kif = [&](const std::vector<std::pair<std::string, std::string>>& files) {
+        std::string out = std::string("KIF\0", 4);
+        put(out, static_cast<uint32_t>(files.size()));
+        uint32_t offset = 8 + 72 * static_cast<uint32_t>(files.size());
+        for (const auto& [name, data] : files) {
+            std::string n = name;
+            n.resize(64, '\0');
+            out += n;
+            put(out, offset);
+            put(out, static_cast<uint32_t>(data.size()));
+            offset += static_cast<uint32_t>(data.size());
+        }
+        for (const auto& f : files) out += f.second;
+        return out;
+    };
+    std::ofstream(dir / "image.int", std::ios::binary) << kif({
+        {"pc_1.hg3", hg3({{0, 5, 5, 10, 10, 50, 60, {{100, 30, 40, 2, 2, 0x7f00ff00}}}})},
+        {"pc_01.hg3", hg3({{0, 40, 2, 20, 8, 0, 0, {}}})},
+        {"pc_000.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pm.hg3", hg3({{0, 100, 200, 40, 30, 0, 0, {}}})},
+        {"pb.hg3", hg3({{0, 100, 100, 10, 10, 5, 5, {}}})},
+    });
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+    } host;
+    nyan::DirectoryGameFolder folder(dir.string());
+    const auto assets = nyan::cs2::AssetIndex::load(folder);
+    nyan::cs2::VarStore vars;
+    auto script = nyan::cs2::FesScript::parse(
+        "#SUBCOMMAND\n"
+        "oneshot base pBase BX[0] BY[0] BZ[0] : [0] [1] [2]\n"
+        "#DEFINE\n"
+        "PLANE pl\n"
+        "PLANE pl2\n"
+        "IMAGE img\n"
+        "IMAGE ch\n"
+        "IMAGE m\n"
+        "BUTTON btn\n"
+        "#OBJECT SIZE PRI DISP VRAM POS\n"
+        "pl 1280,720 100 1 0,0 0,0\n"
+        "pl2 1280,720 200 1 0,0 0,0\n"
+        "#OBJECT DISP PRI PL\n"
+        "img 1 10 pl\n"
+        "#OBJECT DISP PRI PL BTYPE POS\n"
+        "ch 1 11 pl2 1 300,300\n"
+        "#OBJECT FILE ID.0 DISP PL PRI MASK\n"
+        "m pm 0 1 pl2 160 4\n"
+        "#OBJECT FILE PRI DISP BTYPE\n"
+        "btn pb 50 1 1\n"
+        "#START\n"
+        "$32 = -5\n"
+        "img load pc,1,,1,0\n"
+        "img getsize 20 21\n"
+        "ch load pc_1\n"
+        "ch attr 100 30 31\n"
+        "ch attr 7 32 33\n"
+        "next HOLD\n"
+        "#HOLD\n"
+        "#BASE\n"
+        "ch base $30 $31\n"
+        "next HOLD\n"
+        "#RELOAD\n"
+        "ch load pc_1\n"
+        "next HOLD\n"
+        "#btn.FOCUS\n"
+        "$40 += 1\n"
+        "@ setid 1\n"
+        "#btn.UNFOCUS\n"
+        "$41 += 1\n"
+        "#btn.PUSH_L\n"
+        "$42 = 1\n"
+        "#END\n");
+    auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+    fes->tick(1);
+    auto quad = [](const std::vector<nyan::cs2::FesQuad>& quads, const std::string& texture) -> const nyan::cs2::FesQuad* {
+        for (const auto& q : quads) {
+            if (q.texture == texture) return &q;
+        }
+        return nullptr;
+    };
+    // `pc,1,,1,0`: pc_1 and pc_01 (the doubled comma one, the "0" none: not pc_000), the size their
+    // union's.
+    auto quads = fes->draw(1);
+    CHECK_EQ(quad(quads, "pc_1#0") != nullptr, true);
+    CHECK_EQ(quad(quads, "pc_01#0") != nullptr, true);
+    CHECK_EQ(quad(quads, "pc_000#0") == nullptr, true);
+    // The MASK object masks only its own plane's images.
+    int unmasked = 0;
+    for (const auto& q : quads) unmasked += (q.texture == "pc_1#0" || q.texture == "pc_01#0") && q.mask.empty();
+    CHECK_EQ(unmasked, 2);
+    CHECK_EQ(vars.get(20), 55);  // x 5..60
+    CHECK_EQ(vars.get(21), 13);  // y 2..15
+    // `attr`: the point's x y; a point the picture lacks leaves the variables alone.
+    CHECK_EQ(vars.get(30), 30);
+    CHECK_EQ(vars.get(31), 40);
+    CHECK_EQ(vars.get(32), -5);
+    // BTYPE 1 places the picture by its HG base; the plane's MASK object is not drawn but cuts what
+    // the plane shows to its picture's rectangle.
+    const nyan::cs2::FesQuad* c = nullptr;
+    for (const auto& q : quads) {
+        if (q.texture == "pc_1#0" && !q.mask.empty()) c = &q;
+    }
+    CHECK_EQ(c != nullptr, true);
+    if (c) {
+        CHECK_EQ(static_cast<int>(std::lround(c->x[0])), 300 - 50 + 5);
+        CHECK_EQ(static_cast<int>(std::lround(c->y[0])), 300 - 60 + 5);
+        CHECK_EQ(c->mask, std::string("pm#0"));
+        CHECK_EQ(static_cast<int>(std::lround(c->maskX)), 100);
+        CHECK_EQ(static_cast<int>(std::lround(c->maskY)), 200);
+        CHECK_EQ(static_cast<int>(std::lround(c->maskW)), 40);
+        CHECK_EQ(static_cast<int>(std::lround(c->maskH)), 30);
+    }
+    CHECK_EQ(quad(quads, "pm#0") == nullptr, true);
+    // A `base` after the load moves BTYPE 1's base: the attribute point now sits at the position.
+    fes->invoke("BASE");
+    fes->tick(2);
+    quads = fes->draw(2);
+    c = nullptr;
+    for (const auto& q : quads) {
+        if (q.texture == "pc_1#0" && !q.mask.empty()) c = &q;
+    }
+    CHECK_EQ(c != nullptr, true);
+    if (c) {
+        CHECK_EQ(static_cast<int>(std::lround(c->x[0])), 300 - 30 + 5);
+        CHECK_EQ(static_cast<int>(std::lround(c->y[0])), 300 - 40 + 5);
+    }
+    // A later `load` takes the HG base again.
+    fes->invoke("RELOAD");
+    fes->tick(3);
+    quads = fes->draw(3);
+    c = nullptr;
+    for (const auto& q : quads) {
+        if (q.texture == "pc_1#0" && !q.mask.empty()) c = &q;
+    }
+    CHECK_EQ(c != nullptr, true);
+    if (c) CHECK_EQ(static_cast<int>(std::lround(c->x[0])), 300 - 50 + 5);
+    // A hover's `setid 1` on a one-frame BTYPE 1 button: the picture goes, the rectangle of frame 0
+    // stays (95..105: its HG base 5,5 kept too), so the pointer stays on it and a click lands.
+    fes->pointerMove(100, 100);
+    fes->tick(4);
+    fes->pointerMove(97, 97);
+    fes->tick(5);
+    fes->pointerMove(95.5f, 95.5f);
+    fes->tick(6);
+    CHECK_EQ(vars.get(40), 1);
+    CHECK_EQ(vars.get(41), 0);
+    fes->mouseDown(95.5f, 95.5f);
+    fes->tick(7);
+    fes->mouseUp(95.5f, 95.5f);
+    fes->tick(8);
+    CHECK_EQ(vars.get(42), 1);
+    fes->pointerMove(105.5f, 100);  // past the right edge
+    fes->tick(9);
+    CHECK_EQ(vars.get(41), 1);
     fs::remove_all(dir);
 }
 
@@ -2227,7 +2583,9 @@ int main() {
     testKifSeedSearch();
     testLooseFolders();
     testFesTables();
+    testFesPictures();
     testFesPlaneDraw();
+    testFesEngineRules();
     testSjis();
     testEngineDetection();
     if (failures) {

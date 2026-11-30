@@ -55,7 +55,10 @@ public:
             size_t start = pos_;
             while (pos_ < s_.size() && (std::isalnum(static_cast<unsigned char>(s_[pos_])) || s_[pos_] == '_')) ++pos_;
             if (auto v = (*ctx_.idents)(s_.substr(start, pos_ - start))) return VarRef{store, *v};
-            error("unknown variable name '" + std::string(s_.substr(start, pos_ - start)) + "'");
+            // A name the script never defined is 0: the FE macro pass leaves it as it is and the
+            // evaluator's name lookup finds nothing (amakanoPlus.exe 0x70f800; 0x6e7350 case 7 ->
+            // 0x6e84d0 returns 0), so `\NAME` is local 0 and `$NAME` global 0.
+            return VarRef{store, 0};
         }
         if (pos_ >= s_.size() || !(std::isdigit(static_cast<unsigned char>(s_[pos_])) || s_[pos_] == '-')) {
             error("expected variable number");

@@ -17,6 +17,11 @@
 #include "nyan/common/xml.hpp"
 
 namespace nyan::cs2 {
+
+namespace {
+// Marks global data whose system voices started from startup.xml (see setSaveDirectory).
+constexpr const char* kSysplayMark = "sysplay defaults";
+}  // namespace
 namespace {
 
 // FileVersion of a Windows executable (from VS_FIXEDFILEINFO in its .rsrc section), packed as
@@ -100,6 +105,12 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // image load (0x06f5a0), every later one from its per-frame step too (Happiness 2 0x08abbf), the
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
     if (assets_.find("sscript.kcs")) player_.setModeEachFrame(kcsNativeCallSites(assets_.read("sscript.kcs"), 737) != 1);
+    // The string variables main.kcs reads back from the global data at boot (the player's
+    // names in Amakano+ and Amakano 2; Cyanotype's, Happiness 2's and Yukikoi's main.kcs read the
+    // same two records, which nothing there uses), which sscript writes with the global flags.
+    if (assets_.find("main.kcs")) {
+        for (const auto& [key, var] : kcsGlobalStringReads(assets_.read("main.kcs"))) globalStrings_.push_back(var);
+    }
     // `\t` text styles: read in the 2.6.1.90 exes (Yukikoi 0x5eaac0, Amakano 2, Cyanotype) and
     // Happiness 2's; Nekopara's 2.6.1.76 and Amakano 1's 2.6.1.73 have none. 2.6.1.80 (Hatsumira, LSG)
     // is not read; no game before 2.6.1.90 writes `\t` in its text.
@@ -143,8 +154,14 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // First-launch engine defaults: every sound group and character voice on, full volume.
     for (int g = 0; g < 3; ++g) engineConfig_["play " + std::to_string(g)] = 1;
     for (int c = 0; c < 32; ++c) engineConfig_["play 3 " + std::to_string(c)] = 1;
-    engineConfig_["sysplay 0"] = 1;
-    for (int c = 1; c < 8; ++c) engineConfig_["sysplay " + std::to_string(c)] = 0;
+    // The system voices: startup.xml SYSTEMVOICE/ch<nn>/play where the game has the section
+    // (amakanoPlus.exe 0x6dcc80, the saved config's playNN over it, 0x6ddf70), else the first one.
+    if (!systemVoices_.empty()) {
+        for (size_t c = 0; c < systemVoices_.size(); ++c) engineConfig_["sysplay " + std::to_string(c)] = systemVoices_[c].second ? 1 : 0;
+    } else {
+        engineConfig_["sysplay 0"] = 1;
+        for (int c = 1; c < 8; ++c) engineConfig_["sysplay " + std::to_string(c)] = 0;
+    }
     for (const char* k : {"vol_master", "vol_bgm", "vol_se", "vol_voice", "vol_play"}) engineConfig_[k] = 100;
     // Reading settings: the engine's defaults (grisaia.exe 0x5aa7a0: messpd 4, autospd 4 with its
     // autopriset pause, waitpcm 1, contauto 0). With no autopriset the pause is the 50 / 50 the
@@ -229,7 +246,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
             restoreSave_ = doc->intValue("etc/meswnd_restore/save", 1) != 0;
             logRetFlag_ = doc->intValue("sysflag/logret_pathindex", logRetFlag_);
             saveNewQuickFlag_ = doc->intValue("sysflag/savenew_quick", saveNewQuickFlag_);
-            fsstrBase_ = doc->intValue("fsstr", fsstrBase_);
+            // sysstr/fsstr: the first string variable of the choice texts. main.kcs reads it with 0
+            // as the default (native 592) into the system memory sscript's fselect writes from
+            // (Amakano+ main.kcs 0x004bde, sscript 0x07b72c: $str[fsstr + i] = the option's text).
+            fsstrBase_ = doc->intValue("sysstr/fsstr", 0);
             autoStart_ = doc->intValue("save/autosave/start", autoStart_);
             autoCount_ = doc->intValue("save/autosave/count", autoCount_);
             quickStart_ = doc->intValue("save/quicksave/start", quickStart_);
@@ -361,6 +381,22 @@ void Game::loadConfig() {
     const XmlNode* doc = root->child("document");
     if (!doc) return;
     rawTitle_ = config_.title = doc->value("APP/title").value_or("");
+    // SYSTEMVOICE/ch00..ch47: name, play, int (amakanoPlus.exe 0x6dcc80, the 'ch%02d' loop). The
+    // settings start with all 48 on (0x6db420: `rep stosd` of 1 over the play slots at +0x10260)
+    // and an entry without <play> keeps that. A section with no entries at all (Ikinari's is
+    // commented out) counts as none, as before: its 2011 exe is packed and can't be checked.
+    systemVoices_.clear();
+    if (doc->child("SYSTEMVOICE")) {
+        bool any = false;
+        for (int c = 0; c < 48; ++c) {
+            char key[32];
+            std::snprintf(key, sizeof key, "SYSTEMVOICE/ch%02d", c);
+            const std::string k = key;
+            any = any || doc->value(k + "/name") || doc->value(k + "/play");
+            systemVoices_.emplace_back(!doc->value(k + "/name").value_or("").empty(), doc->intValue(k + "/play", 1) != 0);
+        }
+        if (!any) systemVoices_.clear();
+    }
     // <CURSOR> (Nekopara cs2.exe 0x71d67f..0x71d6ce: type, default, hx, hy, mode; grisaia.exe
     // 0x5ab6a8 reads no mode). The mode is the config's cursor_mode (1 at start, 0x71ce74).
     cursorType_ = doc->intValue("CURSOR/type", 0);
@@ -692,6 +728,23 @@ void Game::setSaveDirectory(const std::string& dir) {
     if (loadedGlobal_) {
         for (const auto& [k, v] : loadedGlobal_->config) engineConfig_[k] = v;
         if (auto f = loadedGlobal_->configText.find("font"); f != loadedGlobal_->configText.end()) setConfigFont(f->second);
+        // Global data from before the system voices came from startup.xml has Fruit's first-launch
+        // ones (only the first voice on): a game whose startup.xml says otherwise takes its own once,
+        // unless the player has changed them since (the values saved are no longer those). The mark
+        // is written with the next save either way. Fitted: a one-time Nyanroid migration.
+        if (!systemVoices_.empty() && !loadedGlobal_->configText.count(kSysplayMark)) {
+            bool fruits = systemVoices_[0].second;
+            for (size_t c = 1; c < systemVoices_.size(); ++c) fruits = fruits && !systemVoices_[c].second;
+            bool untouched = true;
+            for (const auto& [k, v] : loadedGlobal_->config) {
+                if (!k.starts_with("sysplay ")) continue;
+                const int c = std::atoi(k.c_str() + 8);
+                untouched = untouched && c < 8 && v == (c == 0 ? 1 : 0);
+            }
+            if (!fruits && untouched) {
+                for (size_t c = 0; c < systemVoices_.size(); ++c) engineConfig_["sysplay " + std::to_string(c)] = systemVoices_[c].second ? 1 : 0;
+            }
+        }
         read_ = loadedGlobal_->read;
         player_.cgSeen() = loadedGlobal_->cgSeen;
         std::map<std::string, Dictionary::State> dic;
@@ -861,8 +914,11 @@ GlobalData Game::collectGlobal() const {
     for (const auto& [i, v] : vars_.ints()) {
         if (i >= globalFrom_ && i < globalTo_) g.flags[i] = v;
     }
+    // Each a 128-byte record (sscript 0x0aafe5, native 244): at most 127 bytes and the end.
+    for (int32_t i : globalStrings_) g.strings[i] = vars_.str(i).substr(0, 127);
     g.config = engineConfig_;
     if (configFontSet_) g.configText["font"] = configFont_;
+    if (!systemVoices_.empty()) g.configText[kSysplayMark] = "startup.xml";
     g.read = read_;
     g.cgSeen = const_cast<ScenePlayer&>(player_).cgSeen();
     for (const auto& [k, d] : dictionary_.state()) g.dictionary[k] = {d.appear, d.updated, d.fresh};
@@ -871,7 +927,7 @@ GlobalData Game::collectGlobal() const {
 
 void Game::saveGlobal() {
     GlobalData g = collectGlobal();
-    if (g.flags == persisted_.flags && g.config == persisted_.config && g.read == persisted_.read &&
+    if (g.flags == persisted_.flags && g.strings == persisted_.strings && g.config == persisted_.config && g.read == persisted_.read &&
         g.cgSeen == persisted_.cgSeen && g.dictionary == persisted_.dictionary) {
         return;
     }
@@ -1281,6 +1337,11 @@ void Game::openMenu(const std::string& name) {
         open();
         return;
     }
+    // A `fex` screen up (sscript states 20 / 21) sleeps as the menu starts (native 647 with 1:
+    // Amakano 2 sscript 0x0f3871 / 0x0f38bf / 0x0f390d for requests 1004 / 1000 / 1001, 0x0f3341 /
+    // 0x0f3444 / 0x0f381d for 19 / 20 / 23; Amakano 1 0x0d9edd..; Amakano+ 0x0dc617..): its script
+    // goes on only once the menu is closed (menuClosed).
+    if (player_.fexScreen()) player_.overlay()->setAsleep(true);
     // Both ways the window goes first (Cyanotype's state 19 steps 1 and 5: m[0x84ba4] = whether it
     // is up, MES_SHOW with 0) and comes back at the end (step 14: MES_SHOW with 1 if it was).
     window_->setMenuHidden(true);
@@ -1327,6 +1388,10 @@ void Game::menuClosed(bool save, int32_t code) {
     // Back to the story: black at once (step 7, message 4), the fade from it two steps on (step 9).
     // A load goes through its own fade (state 5), quitting and the title leave the story.
     const bool back = sceneRunning_ && !quitRequested_ && !restartFlow_ && !(save && code >= 0 && loading());
+    // Back to the story, a sleeping `fex` screen wakes as the fade back starts (native 647 with 0:
+    // Amakano 2 sscript 0x0d425a at 0x0d451b, config 0x0df1e8 at 0x0df524; Amakano 1 0x0c52d5 /
+    // 0x0cf9f5; Amakano+ 0x0c77f5 / 0x0d1f50). A load ends it with the story.
+    if (back && player_.overlay()) player_.overlay()->setAsleep(false);
     if (back && (save ? eraseSave_ : eraseConfig_)) {
         menuStep_ = MenuStep::In;
         menuFrame_ = 0;
@@ -2279,6 +2344,9 @@ void Game::tick() {
             if (code >= 0 && wasSave && !logScreen_ && sceneRunning_ && saves_.exists(code)) {
                 loadThroughFade([this, code] {
                     if (auto r = saves_.resume(code, player_.frame())) player_.load(*r, globalFrom_, globalTo_);
+                    // A save that can't be read after all leaves the screen under the menu as it
+                    // was: awake again (fitted; menuClosed left it asleep for the load).
+                    else if (player_.overlay()) player_.overlay()->setAsleep(false);
                 });
             }
             logScreen_ = false;

@@ -113,8 +113,9 @@ std::vector<std::string> pieces(const std::string& s, char sep) {
 // A CSV file (0x6c02b0, comma mode): rows end at a line break; a field (0x6c0a40) ends at a comma,
 // or is quoted ("" for a quote, commas and line breaks inside it; the breaks are dropped), and
 // anything after its closing quote up to the next comma is skipped. An empty line is a row with
-// no fields.
-std::vector<std::vector<std::string>> parseCsv(const std::string& s) {
+// no fields. In tab mode (a STRTABLE's file, amakanoPlus.exe 0x6e53b0) a tab ends a field and a
+// comma is a character like any other.
+std::vector<std::vector<std::string>> parseCsv(const std::string& s, char sep = ',') {
     std::vector<std::vector<std::string>> rows;
     size_t i = 0;
     const size_t n = s.size();
@@ -143,14 +144,14 @@ std::vector<std::vector<std::string>> parseCsv(const std::string& s) {
                 } else if (c == '"') {
                     if (i + 1 < n && s[i + 1] == '"') field += '"', i += 2;
                     else done = true, ++i;
-                } else if (c == ',' && !quoted) {
+                } else if (c == sep && !quoted) {
                     break;
                 } else {
                     field += c, ++i;
                 }
             }
             while (i < n && s[i] != '\0' && s[i] != '\r' && s[i] != '\n') {
-                if (s[i++] == ',') break;
+                if (s[i++] == sep) break;
             }
             row.push_back(std::move(field));
         }
@@ -568,6 +569,33 @@ float FesInstance::percent(const std::string& e, float current) {
 
 const FesInstance::FrameInfo* FesInstance::frameInfo(const std::string& file, int32_t id) const {
     if (file.empty()) return nullptr;
+    if (file.find(',') != std::string::npos) {
+        // A name with commas is a picture made of parts (`Base,a,b`: Base_a, Base_0b, a "0" skipped;
+        // cs2.exe's image-kind loader 0x5b6e50 hands it to the composite builder 0x604c10): one image
+        // the size of the parts' union (0x618350, 0x61caf0), its offset the union's corner, its base
+        // the first part's (0x620c00). The same in amakanoPE.exe 0x5305a0 -> 0x564740, amakanoPlus.exe
+        // 0x615e50 -> 0x658340 and grisaia.exe 0x4f9a90 -> 0x52a780.
+        auto& m = frames_[file];
+        if (auto f = m.find(id); f != m.end()) return &f->second;
+        bool any = false;
+        int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0, bx = 0, by = 0;
+        std::vector<std::array<int32_t, 6>> attrs;
+        for (const std::string& part : pictures(file)) {
+            const FrameInfo* f = frameInfo(part, id);
+            if (!f) {
+                frameInfo(part, 0);
+                auto fit = frames_.find(part);
+                if (fit == frames_.end() || fit->second.empty()) continue;
+                f = &fit->second.begin()->second;
+            }
+            if (!any) x0 = f->x, y0 = f->y, x1 = f->x + f->w, y1 = f->y + f->h, bx = f->baseX, by = f->baseY, attrs = f->attrs;
+            x0 = std::min(x0, f->x), y0 = std::min(y0, f->y);
+            x1 = std::max(x1, f->x + f->w), y1 = std::max(y1, f->y + f->h);
+            any = true;
+        }
+        if (!any) return nullptr;
+        return &(frames_[file][id] = FrameInfo{x0, y0, x1 - x0, y1 - y0, bx, by, std::move(attrs)});
+    }
     auto it = frames_.find(file);
     if (it == frames_.end()) {
         std::map<int32_t, FrameInfo> m;
@@ -575,8 +603,12 @@ const FesInstance::FrameInfo* FesInstance::frameInfo(const std::string& file, in
             try {
                 HgImage img = HgImage::parse(ref->archive->read(*ref->entry));
                 for (const auto& f : img.frames()) {
-                    m.emplace(static_cast<int32_t>(f.id), FrameInfo{f.offsetX, f.offsetY, static_cast<int32_t>(f.width),
-                                                                    static_cast<int32_t>(f.height), f.baseX, f.baseY});
+                    FrameInfo fi{f.offsetX, f.offsetY, static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.baseX, f.baseY, {}};
+                    for (const HgAttribute& a : f.attributes) {
+                        fi.attrs.push_back({static_cast<int32_t>(a.id), a.x, a.y, static_cast<int32_t>(a.width),
+                                            static_cast<int32_t>(a.height), static_cast<int32_t>(a.color)});
+                    }
+                    m.emplace(static_cast<int32_t>(f.id), std::move(fi));
                 }
             } catch (const Error&) {
             }
@@ -752,8 +784,15 @@ void FesInstance::jump(const std::string& target, bool call) {
         return;
     }
     if (log && std::getenv("NYAN_FES_TRACE")) log("fes " + name_ + ": " + (call ? "call " : "next ") + label);
-    if (call) callStack_.emplace_back(pc_, end_);
-    else blockStart_ = start, blockEnd_ = end;
+    if (call) {
+        callStack_.emplace_back(pc_, end_);
+    } else {
+        // `next` empties the call stack before it jumps (amakanoPlus.exe 0x720990 -> 0x807170,
+        // amakanoPE.exe 0x62bea0 -> 0x5f90e0, grisaia.exe 0x5ef290 -> 0x5bcc30, cs2.exe 0x714a90):
+        // a `next` inside a called block does not come back to its caller; the new block polls.
+        blockStart_ = start, blockEnd_ = end;
+        callStack_.clear();
+    }
     if (!call && label != "START") startedUp_ = true;
     pc_ = start;
     end_ = end;
@@ -822,6 +861,9 @@ void FesInstance::tick(uint64_t frame) {
     if (!frameBase_) frameBase_ = frame - 1;
     if (child_) child_->tick(frame);
     if (exited_) return;
+    // Asleep (see setAsleep), the update does nothing (cs2.exe 0x5b4d0c: `CMP [EDI+0x454],0; JNZ`):
+    // no statements, no waits checked; a `wait N` falls due by the clock once it wakes.
+    if (asleep_) return;
     // A music-room track that ended by itself: its table's STOP event (the script moves on).
     for (auto& o : objects_) {
         if (o.type != "SNDTABLE" || !o.playing || o.repeat || frame_ < o.playFrom + 30) continue;
@@ -875,8 +917,13 @@ void FesInstance::tick(uint64_t frame) {
     const bool objectSkip = skipClick_ && (!skipHeld_ || keyskipCtrl_ || keyskipOn_);
     // Sounds that ended (cs2.exe 0x6285b0, each update: the sound task asked with message 0xb9).
     // From the frame after their `play`, when the engine has started them.
+    // A SOUND object's sound that ended by itself runs its `.STOP` (amakanoPlus.exe 0x613010 ->
+    // 0x702770 with 1; `stop` clears the flag without it, 0x714600).
     for (auto& o : objects_) {
-        if (o.soundOn && frame_ > o.playFrom && !(host_ && host_->soundPlaying(o.soundKind, o.soundChannel))) o.soundOn = false;
+        if (o.soundOn && frame_ > o.playFrom && !(host_ && host_->soundPlaying(o.soundKind, o.soundChannel))) {
+            o.soundOn = false;
+            if (o.type == "SOUND") fireEvent(o, "STOP");
+        }
     }
     if (state_ == State::WaitSound) {
         auto objs = resolve(waitSound_);
@@ -894,6 +941,15 @@ void FesInstance::tick(uint64_t frame) {
     // has typically just hidden itself after fading to black, and the new screen covers the gap
     // (Hatsumira's settings tabs) instead of the game showing through for a frame.
     if (child_ && child_.get() != before) child_->tick(frame);
+    // The objects' refresh after the statements (cs2.exe 0x5b8b70 -> 0x5ebfd0 / 0x5edc10): a
+    // button's picture loads, and a frame that is there sets the rectangle it is hit in.
+    for (auto& o : objects_) {
+        if (o.type != "BUTTON" || str(o.file).empty()) continue;
+        if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) {
+            o.hitX = f->x, o.hitY = f->y, o.hitBaseX = f->baseX, o.hitBaseY = f->baseY;
+            if (o.hitW < 0 || o.hitH < 0) o.hitW = f->w, o.hitH = f->h;
+        }
+    }
     // A click identifier lasts until the script has looked at it. A click that arrives while the
     // script is busy elsewhere (a hover handler's `wait 1`: a touch tap delivers hover and click
     // together) is kept a few frames for the loop that polls it, then dropped. Not the engine's:
@@ -1213,10 +1269,12 @@ bool FesInstance::execute(const FesScript::Statement& st) {
     }
     if (k == "sysvoice" && t.size() >= 2) {
         // `sysvoice <var> [c...]` (cs2.exe 0x716cf0): one of the listed characters (all 48 when
-        // none are) whose system voice is on (config `sysplay <c>`), at random; -1 for none.
+        // none are) whose system voice is on (config `sysplay <c>`) and who has a startup.xml
+        // SYSTEMVOICE name (amakanoPlus.exe 0x7229a0), at random; -1 for none.
         std::vector<int32_t> pick;
         auto on = [&](int32_t c) {
             if (!config_ || c < 0 || c >= 48) return false;
+            if (host_ && !host_->systemVoiceNamed(c)) return false;
             auto it = config_->find("sysplay " + std::to_string(c));
             return it != config_->end() && it->second != 0;
         };
@@ -1448,6 +1506,21 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         globals_.set(num(t[2]), v.value_or(0));
         return true;
     }
+    if (k == "gettime") {
+        // `gettime <year> <month> <day> <weekday> <hour> <minute> <second>` (cs2.exe 0x782870:
+        // GetLocalTime): each variable given gets its field. Any script, one without a host too
+        // (a scene's `fesds` display script; amakanoPlus.exe 0x7289c0 needs no save store).
+        std::time_t now = std::time(nullptr);
+        std::tm tm{};
+#if defined(_WIN32)
+        localtime_s(&tm, &now);
+#else
+        localtime_r(&now, &tm);
+#endif
+        const int32_t fields[7] = {tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_wday, tm.tm_hour, tm.tm_min, tm.tm_sec};
+        for (size_t i = 0; i < 7 && i + 1 < t.size(); ++i) globals_.set(num(t[i + 1]), fields[i]);
+        return true;
+    }
     if (SaveStore* saves = host_ ? host_->saveStore() : nullptr) {
         // Save slots. `newsave <var> <from> <to>`: newest existing slot in range (-1 if none).
         if (k == "newsave" && t.size() >= 4) {
@@ -1486,20 +1559,6 @@ bool FesInstance::execute(const FesScript::Statement& st) {
                 text += raw[i] == '_' ? ' ' : raw[i];
             }
             saves->appendString(num(t[1]), static_cast<uint32_t>(num(t[2])), sjisToUtf8(text));
-            return true;
-        }
-        if (k == "gettime") {
-            // `gettime <year> <month> <day> <weekday> <hour> <minute> <second>` (cs2.exe 0x782870:
-            // GetLocalTime): each variable given gets its field.
-            std::time_t now = std::time(nullptr);
-            std::tm tm{};
-#if defined(_WIN32)
-            localtime_s(&tm, &now);
-#else
-            localtime_r(&now, &tm);
-#endif
-            const int32_t fields[7] = {tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_wday, tm.tm_hour, tm.tm_min, tm.tm_sec};
-            for (size_t i = 0; i < 7 && i + 1 < t.size(); ++i) globals_.set(num(t[i + 1]), fields[i]);
             return true;
         }
         if (k == "saveget_str" && t.size() >= 4) {
@@ -1713,7 +1772,14 @@ bool FesInstance::execute(const FesScript::Statement& st) {
             globals_.set(num(args[0]), any ? 1 : 0);
             return true;
         }
-        for (Object* o : targets) method(*o, t[1], args);
+        // `draw` on a plane array named without [n] (index -1) makes no DRAW: the PLANE case runs
+        // only for an index other than -1 (amakanoPlus.exe 0x713b20, amakanoPE.exe 0x61f6e4,
+        // grisaia.exe 0x5e30ed, cs2.exe 0x70478f). Amakano+'s title fade-out: its buttons go at once.
+        const bool wholeArray = k.find('[') == std::string::npos && !byName_.count(k);
+        for (Object* o : targets) {
+            if (wholeArray && t[1] == "draw" && o->type == "PLANE") continue;
+            method(*o, t[1], args);
+        }
         return true;
     }
     // `bgm stop` / `se stop` in a script without such an object: the engine's own channels.
@@ -1725,6 +1791,28 @@ bool FesInstance::execute(const FesScript::Statement& st) {
     // Engine services (config, saves, other scripts, KCS) are not modelled yet.
     unhandled(k);
     return true;
+}
+
+// A SOUND / SNDTABLE object is music when its group is "bgm", or it has none and STYPE 0
+// (`#OBJECT CHANNEL STYPE` / `bgm 30 0`; Happiness 2 cs2.exe 0x567690 tests STYPE 0 for music).
+bool FesInstance::soundIsBgm(const Object& o) {
+    return o.group == "bgm" || (o.group.empty() && o.stype == 0);
+}
+
+// The mixer channel of a sound object's own sound. Each object plays on a channel of its own: its
+// CHANNEL, or one its group hands out (Happiness 2 cs2.exe 0x567690: CHANNEL +0x130 is the sound's
+// handle, a group's message 0xd2 gives one). Nyanroid gives the sound-effect ones the SE bus's
+// channels from 16 up, in the order the script declares them, clear of sscript's ten SE slots
+// (Amakano+'s minigames' voices, shots and hits cut each other off on one shared channel). Music
+// and voice objects, and SNDTABLEs, keep channel 7.
+int32_t FesInstance::soundChannel(const Object& o) const {
+    if (o.type != "SOUND" || soundIsBgm(o) || o.group == "voice") return 7;
+    int32_t k = 0;
+    for (const Object& s : objects_) {
+        if (&s == &o) break;
+        if (s.type == "SOUND" && !soundIsBgm(s) && s.group != "voice") ++k;
+    }
+    return 16 + k % 16;
 }
 
 void FesInstance::method(Object& o, const std::string& m, const std::vector<std::string>& args) {
@@ -1760,9 +1848,9 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // title music out this way before starting the game.
         if (o.type == "SOUND" && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
             using K = MediaCommand::Kind;
-            bool bgm = o.group == "bgm" || (o.group.empty() && o.stype == 0);
             bool fade = sc->second.primitive == "motFade";
-            MediaCommand c{bgm ? K::BgmVolume : K::SeVolume, 7};
+            // On the object's own channel and bus, as its `play` (see soundChannel).
+            MediaCommand c{o.group == "voice" ? K::VoiceVolume : soundIsBgm(o) ? K::BgmVolume : K::SeVolume, soundChannel(o)};
             if (fade) {
                 c.fadeFrames = static_cast<uint32_t>(std::max(0, num(prim.size() > 0 ? prim[0] : "0")));
                 c.fromVolume = std::clamp(num(prim.size() > 1 ? prim[1] : "0"), 0, 100);
@@ -1770,6 +1858,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             } else {
                 c.volume = std::clamp(num(prim.size() > 0 ? prim[0] : "0"), 0, 100);
             }
+            o.soundVolume = c.volume;
             media_.push_back(c);
             return;
         }
@@ -1779,7 +1868,13 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
     if ((o.type == "BGTABLE2" || o.type == "CHTABLE3") && tableMethod(o, m, args)) return;
     if (m == "arc" || m == "mcarc") {
         // `arc <frames> <deg0> <deg1> <radiusX> <radiusY>`: move along a sine arc, holding the end.
-        // Defaults 30 frames, the rest 0 (cs2.exe 0x623f40 / mcarc 0x6241d0, motArc).
+        // Defaults 30 frames, the rest 0 (amakanoPE.exe 0x623f40 / mcarc 0x6241d0, motArc). Each call
+        // queues a motion of its own beside the running ones: the motion list's add (0x601b20 ->
+        // 0x63a0e0) keys every motion by a counter and replaces none, and the per-frame step
+        // (0x601b80 -> 0x63a5f0) runs them all on one block, where motArc adds its offset, so two
+        // arcs started together (one sideways, one up) add up. The same in cs2.exe 0x709440 /
+        // 0x724c60 / 0x725160, amakanoPlus.exe 0x718490 / 0x72ea00 / 0x72ef10 and grisaia.exe
+        // 0x5e7810 / 0x5fcdb0 / 0x5fd2c0.
         Motion mo;
         mo.kind = Motion::Kind::Arc;
         mo.loop = m == "mcarc";
@@ -1789,9 +1884,39 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         mo.a[1] = static_cast<float>(arg(2, 0));
         mo.a[2] = static_cast<float>(arg(3));
         mo.a[3] = static_cast<float>(arg(4));
-        std::erase_if(o.motions, [](const Motion& x) { return x.kind == Motion::Kind::Arc; });
         o.motions.push_back(mo);
         return;
+    }
+    if (o.type == "STRTABLE") {
+        // kcFEScriptObjStrTable (amakanoPlus.exe vtable 0x867248): its FILE, read once (0x7045e0 ->
+        // 0x712020 -> 0x70d350) as a tab-separated table of rows keyed by their first field (the
+        // first row of a key kept), the text as the file has it. `get <key> <column> <string var>
+        // [<flag var>]` (0x71f9e0, 0x70d780): the row's field after the key, flag 1; no such field,
+        // the string as it was and flag 0.
+        if (m == "get" && args.size() >= 3) {
+            const std::string file = str(o.file);
+            auto it = strTables_.find(file);
+            if (it == strTables_.end()) {
+                std::map<int32_t, std::vector<std::string>> rows;
+                if (auto data = readFile(file)) {
+                    const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+                    for (auto& row : parseCsv(text, '\t')) {
+                        if (row.empty()) continue;
+                        const int32_t key = std::atoi(row[0].c_str());
+                        rows.emplace(key, std::vector<std::string>(row.begin() + 1, row.end()));
+                    }
+                } else {
+                    unhandled("missing table " + file);
+                }
+                it = strTables_.emplace(file, std::move(rows)).first;
+            }
+            const auto row = it->second.find(arg(0));
+            const int32_t col = arg(1);
+            const bool found = row != it->second.end() && col >= 0 && static_cast<size_t>(col) < row->second.size();
+            if (found) globals_.setStr(arg(2), row->second[static_cast<size_t>(col)]);
+            if (args.size() >= 4) globals_.set(arg(3), found ? 1 : 0);
+            return;
+        }
     }
     if (o.type == "SNDTABLE") {
         // The music room's track list (`#OBJECT CHANNEL GROUP ...`: a BGM channel).
@@ -1866,11 +1991,11 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
     if (o.type == "SOUND" || o.type == "SNDTABLE") {
         using K = MediaCommand::Kind;
         // A BGM object: in the bgm group, or of sound type 0 (`#OBJECT CHANNEL STYPE` / `bgm 30 0`).
-        bool bgm = o.group == "bgm" || (o.group.empty() && o.stype == 0), voice = o.group == "voice";
-        int32_t ch = bgm ? 7 : 7;
+        bool bgm = soundIsBgm(o), voice = o.group == "voice";
         // The object has one sound of its own (the sound sync 0x662630 starts it with message 0xc8
         // on the object's handle); the group only picks the part its level comes from. So a voice
         // object's sound is a voice, once, and leaves the scene's voices playing.
+        const int32_t ch = soundChannel(o);
         const K playKind = voice ? K::PlayVoice : bgm ? K::PlayBgm : K::PlaySe;
         if (m == "load" && !args.empty()) o.file = args[0];
         else if (m == "play" && !o.file.empty()) {
@@ -2227,8 +2352,32 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
     else if (m == "enable") o.enable = arg(0, 1) != 0;
     else if (m == "blend") o.alpha = Tween::constant(std::clamp(arg(0, 255), 0, 255));
     else if (m == "pos") {
-        if (!args.empty()) o.x = Tween::constant(numAt(args[0], o.x.value(frame_)));
-        if (args.size() > 1) o.y = Tween::constant(numAt(args[1], o.y.value(frame_)));
+        // `pos <x> [<y>]` queues mot.int's pPos after the running motions (amakanoPE.exe 0x6226c0;
+        // cs2.exe 0x707b10, amakanoPlus.exe 0x716c10, grisaia.exe 0x5e6020). pPos sets the block's
+        // position outright, and every queued motion runs each frame until none moves (0x601b80 ->
+        // 0x63a4b0), so what the motions queued before it add is overwritten for as long as they
+        // run: their offsets are dropped here (they keep their time, for `wait` / `ismot`); later
+        // motions add on top again. A coordinate left out is the drawn one (0x602520).
+        bool moving = false;
+        for (const Motion& mo : o.motions) {
+            moving |= (mo.kind == Motion::Kind::Arc || mo.kind == Motion::Kind::Move) && mo.active(frame_);
+        }
+        if (!moving) {
+            if (!args.empty()) o.x = Tween::constant(numAt(args[0], o.x.value(frame_)));
+            if (args.size() > 1) o.y = Tween::constant(numAt(args[1], o.y.value(frame_)));
+        } else {
+            const MotionState ms = evaluate(o.motions, frame_);
+            const int32_t dx = static_cast<int32_t>(std::lround((ms.hasPos ? ms.x : static_cast<float>(o.x.value(frame_))) + ms.dx));
+            const int32_t dy = static_cast<int32_t>(std::lround((ms.hasPos ? ms.y : static_cast<float>(o.y.value(frame_))) + ms.dy));
+            const int32_t x = args.empty() ? dx : numAt(args[0], o.x.value(frame_));
+            const int32_t y = args.size() < 2 ? dy : numAt(args[1], o.y.value(frame_));
+            o.x = Tween::constant(x);
+            o.y = Tween::constant(y);
+            for (Motion& mo : o.motions) {
+                if (mo.kind == Motion::Kind::Arc) mo.a[2] = mo.a[3] = 0;
+                if (mo.kind == Motion::Kind::Move) mo.a[0] = mo.a[2] = static_cast<float>(x), mo.a[1] = mo.a[3] = static_cast<float>(y);
+            }
+        }
     } else if (m == "pos2" && args.size() >= 2) {
         if (const FrameInfo* f = frameInfo(str(args[0]), arg(1))) o.x = Tween::constant(f->x), o.y = Tween::constant(f->y);
     } else if (m == "load" && (o.type == "IMAGE" || o.type == "BUTTON" || o.type == "PANEL" || o.type == "SAVEPANEL" ||
@@ -2237,10 +2386,12 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // given, through setid's setter.
         o.file = args.empty() ? std::string() : args[0];
         o.setIndex(args.size() >= 2 ? arg(1) : 0);
+        o.baseSinceLoad = false;
     } else if (m == "load" && o.type == "PLANE") {
         // A plane ignores `load` (Fruit's staff roll empties its planes with a bare one).
     } else if (m == "load" && !args.empty()) {
         o.file = args[0];
+        o.baseSinceLoad = false;
     } else if (m == "delete") {
         o.disp = false;
     } else if (m == "stop") {
@@ -2291,6 +2442,21 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         }
         globals_.set(arg(0), std::max(0, w));
         globals_.set(arg(1), std::max(0, h));
+    } else if (m == "attr" && !args.empty()) {
+        // `attr <id> [<x> <y> <w> <h> <colour> vars]` (Happiness 2 cs2.exe 0x685c10, the FE method
+        // table's "attr"): for an image kind with a picture, its sprite's attribute point with that
+        // id (0x593cf0: the HG frame's "ats" record, x y w h colour) into the variables given; a
+        // picture without that point leaves them as they were. A picture made of parts reads its
+        // first part's points (untraced: the composite's own attribute list).
+        if (!isImageKind(o.type) || o.file.empty()) return;
+        const FrameInfo* f = frameInfo(str(o.file), o.frame());
+        if (!f) return;
+        const int32_t id = arg(0);
+        for (const auto& a : f->attrs) {
+            if (a[0] != id) continue;
+            for (size_t i = 1; i < args.size() && i <= 5; ++i) globals_.set(arg(i), a[i]);
+            break;
+        }
     } else if (m == "getbase" || m == "getoffset") {
         // `getbase <x var> <y var> [<z var>]` / `getoffset ...` (cs2.exe 0x686da0 / 0x686f70). The
         // image kinds' base (+0xe0) is set when their image loads (0x5625e0): BTYPE 0 takes the HG
@@ -2398,6 +2564,7 @@ void FesInstance::primitive(Object& o, const std::string& p, const std::vector<s
         o.baseX = num(at(0));
         o.baseY = num(at(1));
         o.baseSet = true;
+        o.baseSinceLoad = true;
     } else if (p == "pDepth") {
         o.pri = num(at(0));
     } else if (p == "pScale") {
@@ -2479,7 +2646,7 @@ void FesInstance::primitive(Object& o, const std::string& p, const std::vector<s
     }
 }
 
-FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame) const {
+FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, const FrameInfo* kept) const {
     MotionState ms = evaluate(o.motions, frame);
     float px = (ms.hasPos ? ms.x : static_cast<float>(o.x.value(frame))) + ms.dx;
     float py = (ms.hasPos ? ms.y : static_cast<float>(o.y.value(frame))) + ms.dy;
@@ -2501,8 +2668,11 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame) cons
         const auto p = pictures(o);
         return p.empty() ? std::string() : p.front();
     }() : str(o.file);
-    if (o.btype == 1 && !file.empty()) {
-        if (const FrameInfo* f = frameInfo(file, o.frame())) bx = static_cast<float>(f->baseX), by = static_cast<float>(f->baseY);
+    // BTYPE 1 takes the HG base when the image loads; a `base` after that load moves it (both write
+    // the object's base, +0xe0, and the draw reads that: Happiness 2's voice settings re-base each
+    // character on an attribute point of its picture, read with `attr`, then set with `base`).
+    if (o.btype == 1 && !file.empty() && !o.baseSinceLoad) {
+        if (const FrameInfo* f = kept ? kept : frameInfo(file, o.frame())) bx = static_cast<float>(f->baseX), by = static_cast<float>(f->baseY);
     } else if (!o.baseSet && !file.empty() && isImageKind(o.type)) {
         // BTYPE 0, the default: the image's load (cs2.exe 0x5625e0) makes the HG base less the
         // frame's offset its base and moves the offset into the object, so the picture stays where
@@ -2510,7 +2680,7 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame) cons
         // amakanoPE.exe 0x601030: position, rotation and scale about the base less the offset).
         // Amakano 1's title snowflakes (frames with their base at their centre, `mcrot`) spin in
         // place; Nyanroid turned them about the canvas corner, across the screen.
-        if (const FrameInfo* f = frameInfo(file, o.frame())) {
+        if (const FrameInfo* f = kept ? kept : frameInfo(file, o.frame())) {
             bx = shiftX = static_cast<float>(f->baseX);
             by = shiftY = static_cast<float>(f->baseY);
         }
@@ -2786,9 +2956,15 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             size_t first;
             const Object* vp;
             uint64_t frame;
+            std::string mask;
+            float maskX = 0, maskY = 0, maskW = 0, maskH = 0;
             ~ClipAfter() {
-                if (!vp) return;
                 for (size_t k = first; k < out.size(); ++k) {
+                    if (!mask.empty()) {
+                        out[k].mask = mask;
+                        out[k].maskX = maskX, out[k].maskY = maskY, out[k].maskW = maskW, out[k].maskH = maskH;
+                    }
+                    if (!vp) continue;
                     out[k].clip = true;
                     out[k].clipX = static_cast<float>(vp->x.value(frame));
                     out[k].clipY = static_cast<float>(vp->y.value(frame));
@@ -2809,6 +2985,31 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         float calpha = loose ? 1.0f : worldAlpha(*c, frame);
         if (calpha <= 0) continue;
         Affine world = loose ? Affine{} : worldTransform(*c, frame);
+        // A MASK object in the plane (column 0x3c, Happiness 2 cs2.exe 0x667cc0 -> object +0x288 ->
+        // the sprite's draw mode, 0x594d50; the scripts give 4) is not drawn itself: the plane's
+        // other images show through its picture's alpha, as the message window's face plane does
+        // (fitted from PC screenshots; what the draw mode draws is not traced). Happiness 2's voice
+        // settings cut each character's picture to its portrait box this way.
+        if (!loose) {
+            for (const Object& mo : objects_) {
+                if (!mo.mask || mo.plane != c->name || !mo.disp || mo.file.empty()) continue;
+                const std::string mfile = str(mo.file);
+                const FrameInfo* mf = frameInfo(mfile, mo.frame());
+                if (!mf || mf->w <= 0 || mf->h <= 0) continue;
+                const Affine mt = world * transform(mo, frame);
+                float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                const float xs[4] = {0, 1, 1, 0}, ys[4] = {0, 0, 1, 1};
+                for (int k = 0; k < 4; ++k) {
+                    float px, py;
+                    mt.apply(static_cast<float>(mf->x + xs[k] * mf->w), static_cast<float>(mf->y + ys[k] * mf->h), px, py);
+                    if (k == 0) x0 = x1 = px, y0 = y1 = py;
+                    x0 = std::min(x0, px), y0 = std::min(y0, py), x1 = std::max(x1, px), y1 = std::max(y1, py);
+                }
+                clipAfter.mask = mfile + "#" + std::to_string(mo.frame());
+                clipAfter.maskX = x0, clipAfter.maskY = y0, clipAfter.maskW = x1 - x0, clipAfter.maskH = y1 - y0;
+                break;
+            }
+        }
         if (!loose && c->colorFill) {
             solid(world, static_cast<float>(c->width), static_cast<float>(c->height), c->color, calpha);
         }
@@ -2922,9 +3123,9 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             const std::array<int16_t, 3> tone{static_cast<int16_t>(std::clamp(img->tone[0], 0, 10000)),
                                               static_cast<int16_t>(std::clamp(img->tone[1], 0, 10000)),
                                               static_cast<int16_t>(std::clamp(img->tone[2], 0, 10000))};
-            if (img->type == "BGTABLE2" || img->type == "CHTABLE3") {
-                // A table's picture (a CHTABLE3's parts, each where the canvas puts it): its frame of
-                // the object's index, else its first.
+            if (img->type == "BGTABLE2" || img->type == "CHTABLE3" || composite(*img)) {
+                // A table's picture (a CHTABLE3's parts, each where the canvas puts it; also a picture
+                // named with commas, see frameInfo): its frame of the object's index, else its first.
                 const float alpha = calpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f;
                 if (alpha <= 0) continue;
                 const Affine t = world * transform(*img, frame);
@@ -3351,6 +3552,7 @@ uint32_t FesInstance::stringColor(const std::string& object, const std::string& 
 }
 
 void FesInstance::scroll(int kind) {
+    if (asleep_) return;
     if (child_ && !child_->exited()) {
         child_->scroll(kind);
         return;
@@ -3478,8 +3680,19 @@ const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
             sized.w = o.width, sized.h = o.height;
             f = &sized;
         }
+        // An index whose frame the image lacks (a hover's `setid 1` on a one-frame hit map) empties
+        // the picture but keeps the rectangle the last load set: the button update builds it from
+        // the object's position, offset and size (cs2.exe 0x5ebfd0), which 0x5edc10 changes only on
+        // a load that finds its frame; the input manager tests only that rectangle (0x578a20,
+        // 0x578740). The same in amakanoPE.exe 0x5579f0 / 0x559040, amakanoPlus.exe 0x640f30 /
+        // 0x6428b0 and grisaia.exe 0x51e950 / 0x51ff90.
+        const FrameInfo* kept = nullptr;
+        if (!f && o.hitW >= 0 && o.hitH >= 0) {
+            sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}};
+            f = kept = &sized;
+        }
         if (!f) continue;
-        Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_) : transform(o, frame_);
+        Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, kept) : transform(o, frame_, kept);
         float x0, y0, x1, y1;
         t.apply(static_cast<float>(f->x), static_cast<float>(f->y), x0, y0);
         t.apply(static_cast<float>(f->x + f->w), static_cast<float>(f->y + f->h), x1, y1);
@@ -3537,6 +3750,11 @@ bool FesInstance::childBlocks(float x, float y) const {
 // page (its #WAIT loop and tab / sys handlers only run then). Priorities are one space (see draw):
 // the button on the higher plane takes the click, else the child's, then the parent's.
 void FesInstance::pointerMove(float x, float y) {
+    if (asleep_) {  // a sleeping script handles no input (see setAsleep), but the wake's re-hover
+        mouseX_ = x, mouseY_ = y;  // looks where the pointer is then
+        pointerSeen_ = true;
+        return;
+    }
     if (childTakes(x, y)) {
         child_->pointerMove(x, y);
         if (child_->hovering() || childBlocks(x, y)) {
@@ -3818,9 +4036,17 @@ bool FesInstance::tableMethod(Object& o, const std::string& m, const std::vector
 
 std::vector<std::string> FesInstance::pictures(const Object& o) const {
     const std::string file = str(o.file);
-    if (o.type != "CHTABLE3") return {file};
-    // A CHTABLE3's name is a stand's parts on one canvas (Base,a,b,...), loaded as the scene's
-    // stand images are.
+    if (o.type != "CHTABLE3" && !composite(o)) return {file};
+    return pictures(file);
+}
+
+bool FesInstance::composite(const Object& o) const {
+    return isImageKind(o.type) && str(o.file).find(',') != std::string::npos;
+}
+
+std::vector<std::string> FesInstance::pictures(const std::string& file) const {
+    // A CHTABLE3's name, and any image kind's name with commas (see frameInfo), is parts on one
+    // canvas (Base,a,b,...), loaded as the scene's stand images are.
     auto it = parts_.find(file);
     if (it == parts_.end()) it = parts_.emplace(file, ScenePlayer::spriteParts(assets_, file)).first;
     return it->second;
@@ -3959,6 +4185,7 @@ void FesInstance::dragTo(Object& o, float x) {
 }
 
 bool FesInstance::mouseDown(float x, float y, bool right) {
+    if (asleep_) return false;
     if (childTakes(x, y) && (child_->mouseDown(x, y, right) || childBlocks(x, y))) return true;
     mouseX_ = x;
     mouseY_ = y;
@@ -3999,6 +4226,7 @@ bool FesInstance::mouseDown(float x, float y, bool right) {
 }
 
 bool FesInstance::mouseUp(float x, float y, bool right) {
+    if (asleep_) return false;
     if (childTakes(x, y) && (child_->mouseUp(x, y, right) || childBlocks(x, y))) return true;
     mouseX_ = x;
     mouseY_ = y;
@@ -4022,6 +4250,26 @@ bool FesInstance::mouseUp(float x, float y, bool right) {
     return hit != nullptr;
 }
 
+void FesInstance::setAsleep(bool on) {
+    // FE message 0x15c (cs2.exe 0x5b72b0 case 0x15c, 0x5b9330; amakanoPE.exe 0x531ae2, 0x5327f0):
+    // the flag at +0x454 the update and the input handlers test (0x5b4d0c; 0x5b75cf, 0x5b7ced,
+    // 0x5b7e72, 0x5b7f4e pass input on), the script's `_FES_SLEEP_` / `_FES_WAKE_` run, and the
+    // buttons off while it sleeps (their enables back on waking; here the hover is dropped and
+    // looked at again).
+    if (on == asleep_ || exited_) return;
+    if (on) {
+        if (hasLabel("_FES_SLEEP_")) invoke("_FES_SLEEP_");
+        clearHover();
+        pressed_ = nullptr;
+        dragging_ = nullptr;
+        asleep_ = true;
+    } else {
+        asleep_ = false;
+        if (hasLabel("_FES_WAKE_")) invoke("_FES_WAKE_");
+        rehover_ = true;
+    }
+}
+
 void FesInstance::clearHover() {
     if (child_) child_->clearHover();
     if (hovered_) fireEvent(*std::exchange(hovered_, nullptr), "UNFOCUS");
@@ -4042,6 +4290,7 @@ bool FesInstance::click(float x, float y, bool right) {
 }
 
 void FesInstance::pressSkip() {
+    if (asleep_) return;
     if (child_ && !child_->exited()) {
         child_->pressSkip();
         return;

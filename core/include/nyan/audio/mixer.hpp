@@ -18,7 +18,8 @@ namespace nyan::audio {
 class Mixer {
 public:
     enum class Bus : uint8_t { Bgm, Se, Voice, Movie };
-    static constexpr int kChannelsPerBus = 16;  // sscript keeps 10 SE slots (`se 8 loop ...`)
+    // sscript keeps 10 SE slots (`se 8 loop ...`); FE sound objects take 16 and up (FesInstance).
+    static constexpr int kChannelsPerBus = 32;
 
     explicit Mixer(int outputRate = 48000);
     ~Mixer();

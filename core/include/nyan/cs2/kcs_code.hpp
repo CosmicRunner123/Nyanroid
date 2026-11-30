@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include "nyan/common/bytes.hpp"
 
@@ -17,5 +19,11 @@ namespace nyan::cs2 {
 // Fruit's sscript calls native 737 (an image's colour conversion) only from its image load, the later
 // ones from their per-frame step too (see ScenePlayer::setModeEachFrame).
 size_t kcsNativeCallSites(ByteSpan kcs, int32_t native);
+// The global string records a main.kcs reads back at boot: each `callidx 254` that reads the global
+// record <key> (0x3000000n) whose `callidx 276` then sets string variable <var>, as (key, var).
+// Amakano+'s main.kcs keeps the player's family and given names so (0x001ef7..0x001f73), as does
+// Amakano 2's; Cyanotype's, Happiness 2's and Yukikoi's read the same two records, unused there.
+// sscript writes them with the global flags (0x0aafe5).
+std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs);
 
 }  // namespace nyan::cs2

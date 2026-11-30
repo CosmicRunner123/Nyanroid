@@ -100,6 +100,9 @@ public:
     void configSet(const std::string& key) override;
     uint64_t engineFileVersion() const override { return engineVersion_; }
     bool cgEntrySeen(const std::string& entry) override;
+    bool systemVoiceNamed(int32_t c) override {
+        return systemVoices_.empty() || (c >= 0 && static_cast<size_t>(c) < systemVoices_.size() && systemVoices_[static_cast<size_t>(c)].first);
+    }
     Dictionary* dictionary() override { return dictionary_.loaded() ? &dictionary_ : nullptr; }
     bool bgmPlaying(int32_t channel) override;
     bool soundPlaying(int kind, int32_t channel) override;
@@ -451,7 +454,10 @@ private:
     bool choiceScreen_ = false;     // the open system screen is the choice screen
     bool choiceScreenFailed_ = false;  // no usable choice screen for this choice: the generic one shows
     int32_t chosen_ = -1;
-    int32_t fsstrBase_ = 700;  // adv.xml fsstr: first string variable of the choice texts
+    // startup.xml SYSTEMVOICE ch00..ch47: (has a name, play), empty when the section is absent.
+    std::vector<std::pair<bool, bool>> systemVoices_;
+    std::vector<int32_t> globalStrings_;  // string variables kept in the global data (main.kcs)
+    int32_t fsstrBase_ = 0;  // adv.xml sysstr/fsstr: first string variable of the choice texts
     bool openChoiceScreen();
     std::vector<ScenePlayer::LogEntry> backlogView_;
     // FileVersion of the game's engine executable (major.minor.build.revision, 16 bits each), 0 if unknown.
