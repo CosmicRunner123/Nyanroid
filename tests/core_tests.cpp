@@ -1726,6 +1726,150 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(4), before + 1);
     }
     {
+        // A focused button that is disabled loses the focus without UNFOCUS, and the pointer
+        // leaving it does nothing; re-enabled under the resting pointer it gets FOCUS at the next
+        // update; `enable 0` then `enable 1` in one run changes nothing.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "BUTTON b\n"
+            "#OBJECT SIZE POS\n"
+            "b 10,10 0,0\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#DIS\n"
+            "b enable 0\n"
+            "next WAIT\n"
+            "#EN\n"
+            "b enable 1\n"
+            "next WAIT\n"
+            "#FLIP\n"
+            "b enable 0\n"
+            "b enable 1\n"
+            "next WAIT\n"
+            "#b.FOCUS\n"
+            "$1 += 1\n"
+            "#b.UNFOCUS\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(1), 1);
+        fes->invoke("DIS");
+        fes->tick(2);
+        fes->pointerMove(50, 50);  // leaves the disabled button: nothing
+        fes->pointerMove(5, 5);    // back over it: nothing either
+        fes->tick(3);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(2), 0);
+        // A label the host runs syncs when it ends: the re-test comes at the next update.
+        fes->invoke("EN");
+        CHECK_EQ(vars.get(1), 1);
+        fes->tick(4);  // the re-test, the pointer resting on it
+        CHECK_EQ(vars.get(1), 2);
+        fes->tick(5);
+        fes->invoke("FLIP");
+        fes->tick(6);
+        fes->tick(7);
+        CHECK_EQ(vars.get(1), 2);  // still focused: no new FOCUS
+        fes->pointerMove(50, 50);
+        CHECK_EQ(vars.get(2), 1);  // and its UNFOCUS when the pointer leaves
+        // While another screen takes the input, the re-test waits.
+        fes->invoke("DIS");
+        fes->pointerMove(5, 5);  // over it while disabled: nothing
+        CHECK_EQ(vars.get(1), 2);
+        fes->setInputOff(true);
+        fes->invoke("EN");
+        fes->tick(8);
+        CHECK_EQ(vars.get(1), 2);
+        fes->setInputOff(false);
+        fes->tick(9);
+        CHECK_EQ(vars.get(1), 3);
+    }
+    {
+        // The engine's one pointer comes from the host. A script that takes the input again (the
+        // window shown after a hide, a screen closed over it) tests the hover where it is now: the
+        // button it had focused before hears the pointer has gone.
+        struct PointerHost final : nyan::cs2::FesInstance::Host {
+            float px = 5, py = 5;
+            void execKcs(const std::string&) override {}
+            void endKcs(const std::string&) override {}
+            int32_t kcsExitCode(const std::string&) override { return -1; }
+            bool pointer(float& x, float& y) override { return x = px, y = py, true; }
+        } phost;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "BUTTON b\n"
+            "#OBJECT SIZE POS\n"
+            "b 10,10 0,0\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#b.FOCUS\n"
+            "$1 += 1\n"
+            "#b.UNFOCUS\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &phost);
+        fes->tick(1);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(1), 1);
+        fes->setInputOff(true);
+        phost.px = 50;  // moved while another screen had the input: not heard
+        fes->tick(2);
+        CHECK_EQ(vars.get(2), 0);
+        fes->setInputOff(false);
+        fes->tick(3);
+        CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // `automove` moves the pointer onto the object's key point (its size less 16, 8 from its
+        // top left, or `keypos`) and fires nothing: the next update's hover test focuses it, once
+        // it is enabled.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "BUTTON a\n"
+            "BUTTON b\n"
+            "#OBJECT SIZE POS ENABLE\n"
+            "a 100,40 0,0 1\n"
+            "b 100,40 0,100 0\n"
+            "#START\n"
+            "automove b\n"
+            "$5 = _MOUSE_X_\n"
+            "$6 = _MOUSE_Y_\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#EN\n"
+            "b enable 1\n"
+            "next WAIT\n"
+            "#KEY\n"
+            "a keypos 1 10 10\n"
+            "automove a\n"
+            "next WAIT\n"
+            "#a.FOCUS\n"
+            "$1 += 1\n"
+            "#b.FOCUS\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(5), 84);   // 0 + 100 - 16
+        CHECK_EQ(vars.get(6), 132);  // 100 + 40 - 8
+        fes->tick(2);
+        CHECK_EQ(vars.get(2), 0);  // b is disabled: no FOCUS
+        fes->invoke("EN");
+        fes->tick(3);
+        CHECK_EQ(vars.get(2), 1);  // enabled under the moved pointer
+        fes->invoke("KEY");
+        CHECK_EQ(vars.get(1), 0);  // nothing at once
+        fes->tick(4);
+        CHECK_EQ(vars.get(1), 1);
+    }
+    {
         // A SOUND object's sound that ended by itself runs its STOP; `stop` does not.
         nyan::cs2::VarStore vars;
         auto script = nyan::cs2::FesScript::parse(

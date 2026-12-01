@@ -114,6 +114,10 @@ public:
         virtual bool cgEntrySeen(const std::string&) { return false; }
         // startup.xml SYSTEMVOICE/ch<nn> names character n (`sysvoice` picks only named ones).
         virtual bool systemVoiceNamed(int32_t) { return true; }
+        // The engine's one pointer (virtual-screen pixels), which every script's input side tests:
+        // false until a pointer has been seen. `automove` moves it (the engine moves the cursor).
+        virtual bool pointer(float&, float&) { return false; }
+        virtual void warpPointer(float, float) {}
         // The engine's glossary (adv.xml <dictionary>), for the FE `dic_*` commands; null if none.
         virtual class Dictionary* dictionary() { return nullptr; }
         // Whether music still plays on a BGM channel (a music-room track ending).
@@ -176,6 +180,8 @@ public:
         bool dispCommanded = false;  // a `disp` command has set it (not just the #OBJECT row)
         bool dispColumn = false;     // its #OBJECT row gave DISP
         bool enable = true;
+        int8_t enableSynced = -1;  // the enable the input side last heard (syncEnables); -1 not yet
+        std::optional<std::pair<int32_t, int32_t>> keypos;  // `keypos 1 <x> <y>` (else the size's default)
         int32_t pri = 0;
         std::string plane;   // PL: container this image is drawn in
         std::string viewport;  // VIEWPORT: the VIEWPORT object whose rectangle clips it
@@ -331,6 +337,11 @@ public:
     bool dragging() const { return dragging_ || (child_ && !child_->exited() && child_->dragging()); }
     void clearHover();  // the pointer left this script's buttons (UNFOCUS)
     void pointerMove(float x, float y);
+    // Another screen takes the input (a system screen over this one, a hidden window): the script's
+    // own hover test after an enable change waits until it takes the input again, and taking it
+    // again tests the hover (fitted: the engine's one input side tests every script's buttons
+    // together by priority, and buttons coming back, 0x88, ask it to test again).
+    void setInputOff(bool off);
     // Mouse buttons: PUSH on press, RELEASE on release, slider dragging. _CLICK_L_ / _CLICK_R_ are
     // set on the release, where the engine sets them on the press (0x60e480 event 2, cleared by the
     // release, event 4): kept by the user's decision (2026-11-02) for touch, where a finger going
@@ -595,13 +606,26 @@ private:
     // The engine's skip (0x601c10 on the root: every motion of every object gets its stop flag,
     // 0x63b700), as the scenes' `stop`.
     void skipMotions();
+    // The hover tested again at the next update where the script takes input (`resetactive`, a
+    // wake, an enable change, `automove`): see tick().
+    bool rehover_ = false;
+    bool inTick_ = false;     // tick() is running (an event outside it was raised by input or the host)
+    int eventDepth_ = 0;      // labels run outside tick(), nested (the outermost syncs)
+    bool inputOff_ = false;   // another screen takes the input (setInputOff)
+    FesInstance* parent_ = nullptr;  // the script that started this one (`execfes`)
+    // The buttons' enable as the object update hands it to the input side (see the definition).
+    void syncEnables(bool fromInput);
+    void runLabel(const std::string& label, const std::vector<int32_t>& args);
+    // The pointer the engine's one input side has: the host's, else this script's last.
+    bool pointerAt(float& x, float& y) const;
+    // `automove`'s point: the object's place on the screen plus its `keypos` (see the definition).
+    bool keyPoint(const Object& o, float& x, float& y) const;
     // The task's full-screen "low button" (cs2.exe: created by the FE task's update 0x629840, kept
     // at +0x1a4): clicks that reach no button land on it. `deletebgbutton` removes it,
     // `enablebgbutton` turns it off or on, `basebtnpri <n>` sets its priority (-1, the default:
     // the task's depth, under every button). `sendbtn <n>` (+0x820) is what the task answers for
     // an input event its script leaves unhandled (message 0x5e); with 0 the low button keeps
     // the click, so a dialog raised over its parent is modal.
-    bool rehover_ = false;  // `resetactive`: focus what is under the pointer at the next update
     bool lowButton_ = true, lowButtonEnabled_ = true;
     std::optional<int32_t> lowButtonPri_;
     int32_t sendBtn_ = 1;

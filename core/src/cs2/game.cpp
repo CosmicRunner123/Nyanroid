@@ -1114,6 +1114,7 @@ void Game::execKcs(const std::string& name) {
             if (!systemScreen_) {
                 configScreen_ = saveScreen_ = logScreen_ = false;
                 systemScreen_ = FesInstance::load(assets_, vars_, "config", player_.frame(), &engineConfig_, this);
+                if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
                 if (systemScreen_) {
                     systemScreen_->log = [this](const std::string& m) {
                         if (player_.log) player_.log(m);
@@ -1279,6 +1280,7 @@ void Game::openSystemScreen(const std::string& name) {
     vars_.set(slModeFlag_, 1);  // opened in game
     pendingSave_ = captureSave();  // what `datasave ... _SAVEOBJ_` writes
     systemScreen_ = FesInstance::load(assets_, vars_, name, player_.frame(), &engineConfig_, this);
+    if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
     if (!systemScreen_) {
         if (player_.log) player_.log("system screen not found: " + name);
         return;
@@ -1306,6 +1308,7 @@ bool Game::openChoiceScreen() {
     const std::string& own = player_.stage().choiceScript;
     if (!own.empty() && assets_.find(own + ".fes")) script = own;
     systemScreen_ = FesInstance::load(assets_, vars_, script, player_.frame(), &engineConfig_, this);
+    if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
     if (!systemScreen_) return false;
     systemScreen_->setLocal(0, static_cast<int32_t>(choices.size()));
     systemScreen_->log = [this](const std::string& m) {
@@ -2108,6 +2111,7 @@ bool Game::openLog() {
     if (!L || L->logScript.empty()) return false;
     for (int i = 0; i < 3; ++i) vars_.setStr(910 + i, L->logImages[i]);
     systemScreen_ = FesInstance::load(assets_, vars_, L->logScript, player_.frame(), &engineConfig_, this);
+    if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
     if (!systemScreen_) return false;
     systemScreen_->setLocal(0, 1);  // `log setlog \0`: the engine's backlog
     logScreen_ = true;

@@ -124,6 +124,7 @@ private:
     std::vector<HeldButton> heldButtons_;
     void deliverButton(int button, bool down, float x, float y);
     void applyPointer(float x, float y);
+    void markInputTargets();
     uint32_t skipWait_ = 0;  // frames until the next skipped message  // story: button pressed, acting on its release
     std::chrono::steady_clock::time_point last_;
     double accumulator_ = 0;

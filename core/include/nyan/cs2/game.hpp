@@ -100,6 +100,14 @@ public:
     void configSet(const std::string& key) override;
     uint64_t engineFileVersion() const override { return engineVersion_; }
     bool cgEntrySeen(const std::string& entry) override;
+    // The one pointer the scripts' input side sees (GameSession::applyPointer; `automove` moves it).
+    bool pointer(float& x, float& y) override {
+        if (!pointerKnown_) return false;
+        x = pointerX_, y = pointerY_;
+        return true;
+    }
+    void warpPointer(float x, float y) override { notePointer(x, y); }
+    void notePointer(float x, float y) { pointerX_ = x, pointerY_ = y, pointerKnown_ = true; }
     bool systemVoiceNamed(int32_t c) override {
         return systemVoices_.empty() || (c >= 0 && static_cast<size_t>(c) < systemVoices_.size() && systemVoices_[static_cast<size_t>(c)].first);
     }
@@ -457,6 +465,8 @@ private:
     // startup.xml SYSTEMVOICE ch00..ch47: (has a name, play), empty when the section is absent.
     std::vector<std::pair<bool, bool>> systemVoices_;
     std::vector<int32_t> globalStrings_;  // string variables kept in the global data (main.kcs)
+    float pointerX_ = 0, pointerY_ = 0;
+    bool pointerKnown_ = false;
     int32_t fsstrBase_ = 0;  // adv.xml sysstr/fsstr: first string variable of the choice texts
     bool openChoiceScreen();
     std::vector<ScenePlayer::LogEntry> backlogView_;

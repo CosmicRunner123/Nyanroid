@@ -56,6 +56,11 @@ public:
 
     // Pointer input in virtual coordinates; click returns true if the window consumed it.
     void pointerMove(float x, float y);
+    // The window takes no input (a screen over it, hidden): its scripts' hover re-tests wait.
+    void setInputOff(bool off) {
+        if (instance_) instance_->setInputOff(off || !shown_);
+        for (auto& side : side_) side->setInputOff(off || !sideShown_);
+    }
     bool click(float x, float y);
     std::vector<FesInstance::Send> takeSends();
     // Tells the window the read mode (0 normal, 1 auto, 2 skip) via its MES_MODE callback.

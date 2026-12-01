@@ -468,8 +468,12 @@ FesInstance::FesInstance(const AssetIndex& assets, VarStore& globals, std::strin
             if (scrollFlags_[k]) clickRead_ = true;
             return scrollFlags_[k];
         }
-        if (s == "_MOUSE_X_") return static_cast<int32_t>(mouseX_);
-        if (s == "_MOUSE_Y_") return static_cast<int32_t>(mouseY_);
+        if (s == "_MOUSE_X_" || s == "_MOUSE_Y_") {
+            // The engine's one pointer (where `automove` put it, too).
+            float px = mouseX_, py = mouseY_;
+            pointerAt(px, py);
+            return static_cast<int32_t>(s == "_MOUSE_X_" ? px : py);
+        }
         if (auto m = script_.macros.find(s); m != script_.macros.end()) {
             try {
                 return expr_.eval(m->second);
@@ -861,9 +865,28 @@ void FesInstance::tick(uint64_t frame) {
     if (!frameBase_) frameBase_ = frame - 1;
     if (child_) child_->tick(frame);
     if (exited_) return;
+    struct InTick {
+        bool& flag;
+        ~InTick() { flag = false; }
+    } inTick{inTick_ = true};
     // Asleep (see setAsleep), the update does nothing (cs2.exe 0x5b4d0c: `CMP [EDI+0x454],0; JNZ`):
     // no statements, no waits checked; a `wait N` falls due by the clock once it wakes.
     if (asleep_) return;
+    // The hover tested again where the pointer is (the input side's update, before the statements:
+    // its task updates first). It waits while another screen takes the input (setInputOff). A
+    // script started by another is tested through it, as the one input side sees them together
+    // (the parent's move routing gives its own focused button the UNFOCUS): the child ticks first,
+    // so the parent's test comes later in this same update.
+    if (rehover_ && parent_) {
+        parent_->rehover_ = true;
+        rehover_ = false;
+    }
+    if (rehover_ && !inputOff_) {
+        rehover_ = false;
+        float px, py;
+        if (pointerAt(px, py)) pointerMove(px, py);
+        syncEnables(true);  // the re-test is the input side's update (see syncEnables)
+    }
     // A music-room track that ended by itself: its table's STOP event (the script moves on).
     for (auto& o : objects_) {
         if (o.type != "SNDTABLE" || !o.playing || o.repeat || frame_ < o.playFrom + 30) continue;
@@ -871,10 +894,6 @@ void FesInstance::tick(uint64_t frame) {
             o.playing = false;
             fireEvent(o, "STOP");
         }
-    }
-    if (rehover_) {
-        rehover_ = false;
-        if (pointerSeen_) pointerMove(mouseX_, mouseY_);
     }
     // The Force Skip key, asked at the start of each update (cs2.exe 0x52eb1b, before the step at
     // 0x52ebd3). A change is the input handler's event 0x13 (held: `_CLICK_L_` -1, the click flag
@@ -941,6 +960,7 @@ void FesInstance::tick(uint64_t frame) {
     // has typically just hidden itself after fading to black, and the new screen covers the gap
     // (Hatsumira's settings tabs) instead of the game showing through for a frame.
     if (child_ && child_.get() != before) child_->tick(frame);
+    syncEnables(false);
     // The objects' refresh after the statements (cs2.exe 0x5b8b70 -> 0x5ebfd0 / 0x5edc10): a
     // button's picture loads, and a frame that is there sets the rectangle it is hit in.
     for (auto& o : objects_) {
@@ -1240,6 +1260,8 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         child_ = load(assets_, globals_, t[1], frame_, config_, host_);
         if (child_) {
             child_->log = log;
+            child_->parent_ = this;
+            child_->setInputOff(inputOff_);
             for (size_t i = 2; i < t.size() && i < 18; ++i) child_->setLocal(static_cast<int32_t>(i - 2), num(t[i]));
         } else {
             unhandled("missing script " + t[1]);
@@ -1647,14 +1669,21 @@ bool FesInstance::execute(const FesScript::Statement& st) {
     }
     if (k == "wndmenu") return true;  // 0x77fad0: message 0x1b, the window's full-screen / window menu
     if (k == "automove" && t.size() >= 2) {
-        // `automove <object>`: the engine moves the mouse cursor onto the object (to its `keypos`
-        // point), so it takes the focus and its FOCUS handler runs: Himawari's choice screen puts its
-        // arrow on the first choice this way. The real pointer takes over at its next move.
+        // `automove <object>` (Amakano 2's cs2.exe 0x716210; image kinds 1, 2, 6, 0xb, 0xc, 0x16):
+        // the point is the object's place plus its key point (0x6df1b0) and its plane's place, sent
+        // as request 9 (0x714830), which moves the cursor there. It fires nothing itself: the input
+        // side's next update finds the pointer moved and focuses the enabled button there, so its
+        // FOCUS runs then (Himawari's choice screen puts its arrow on the first choice this way). A
+        // button still disabled gets its FOCUS once it is enabled (the re-test of syncEnables):
+        // Happiness 2's choice screen enables its choices after the automove.
+        // The real pointer takes over at its next move.
         auto objs = resolve(t[1]);
-        if (!objs.empty() && objs.front() != hovered_) {
-            if (hovered_) fireEvent(*std::exchange(hovered_, nullptr), "UNFOCUS");
-            hovered_ = objs.front();
-            fireEvent(*objs.front(), "FOCUS");
+        float px, py;
+        if (!objs.empty() && keyPoint(*objs.front(), px, py)) {
+            mouseX_ = px, mouseY_ = py;
+            pointerSeen_ = true;
+            if (host_) host_->warpPointer(px, py);
+            rehover_ = true;
         }
         return true;
     }
@@ -2550,7 +2579,12 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // `tone <r> <g> <b>` (Amakano 2's cs2.exe 0x70a040, Fruit's 0x5e8320): an image kind's
         // colour scale in percent, 100 for each not given (0x6df270, applied by the sprite).
         if (isImageKind(o.type)) o.tone = {arg(0, 100), arg(1, 100), arg(2, 100)};
-    } else if (m == "lock" || m == "noact" || m == "keypos") {
+    } else if (m == "keypos") {
+        // `keypos 1 <x> <y>` (cs2.exe 0x709070 -> 0x6df1d0): the point `automove` puts the cursor on,
+        // from the object's place; the scripts use only this form (0 recomputes it from the size).
+        if (arg(0, 0) != 0 && args.size() >= 3) o.keypos = std::pair{arg(1), arg(2)};
+        else o.keypos.reset();
+    } else if (m == "lock" || m == "noact") {
         // Input/animation details not modelled yet.
     } else {
         unhandled(o.type + "." + m);
@@ -3611,6 +3645,16 @@ std::vector<std::string> FesInstance::objectNames() const {
 }
 
 void FesInstance::invoke(const std::string& label, const std::vector<int32_t>& args) {
+    // A label the host runs (the window's MES_*, a resident's command, `_FES_SLEEP_` / `_FES_WAKE_`:
+    // FE messages from sscript) syncs the objects when its lines have run, as an event does; its
+    // enable changes then have the hover tested again (they come from no input update).
+    ++eventDepth_;
+    runLabel(label, args);
+    --eventDepth_;
+    if (!inTick_ && eventDepth_ == 0) syncEnables(false);
+}
+
+void FesInstance::runLabel(const std::string& label, const std::vector<int32_t>& args) {
     size_t start, end;
     if (!script_.block(label, start, end)) return;
     if (log && std::getenv("NYAN_FES_TRACE") && std::string(std::getenv("NYAN_FES_TRACE")) == "3") {
@@ -3659,8 +3703,69 @@ void FesInstance::fireEvent(const Object& o, const std::string& event) {
     if (!hasLabel(label)) return;
     Object* saved = current_;
     current_ = &objects_[byName_.at(o.name)];
-    invoke(label);
+    ++eventDepth_;
+    runLabel(label, {});
+    --eventDepth_;
     current_ = saved;
+    // An event the input raised syncs the objects when its lines have run (cs2.exe 0x5b7f36 after
+    // FOCUS / UNFOCUS, 0x5b7cdf after a press; grisaia.exe 0x4faab6 / 0x4fa8c4); one raised inside
+    // another's lines (`react`, `automove`) leaves it to the outer one.
+    if (!inTick_ && eventDepth_ == 0) syncEnables(true);
+}
+
+void FesInstance::setInputOff(bool off) {
+    if (inputOff_ && !off) rehover_ = true;
+    inputOff_ = off;
+    if (child_) child_->setInputOff(off);
+}
+
+bool FesInstance::pointerAt(float& x, float& y) const {
+    if (host_ && host_->pointer(x, y)) return true;
+    x = mouseX_, y = mouseY_;
+    return pointerSeen_;
+}
+
+// The object's place on the screen (its picture's top left: an image kind's load moves the frame's
+// offset into the object) plus its key point: `keypos`, else the size less 16 across and 8 down
+// (0x6debd0, set with the size: the cursor lands inside the bottom right).
+bool FesInstance::keyPoint(const Object& o, float& x, float& y) const {
+    const FrameInfo* f = frameInfo(str(o.file), o.frame());
+    FrameInfo sized{};
+    if (!f && o.hitW >= 0 && o.hitH >= 0) sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}}, f = &sized;
+    if (!f && o.width > 0 && o.height > 0) sized = FrameInfo{0, 0, o.width, o.height, 0, 0, {}}, f = &sized;
+    if (!f) return false;
+    const int32_t w = o.width > 0 ? o.width : f->w, h = o.height > 0 ? o.height : f->h;
+    const auto key = o.keypos ? *o.keypos : std::pair{w - 16, h - 8};
+    auto pit = byName_.find(o.plane);
+    const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
+    const Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, f == &sized ? f : nullptr)
+                       : transform(o, frame_, f == &sized ? f : nullptr);
+    t.apply(static_cast<float>(f->x + key.first), static_cast<float>(f->y + key.second), x, y);
+    return true;
+}
+
+// The object update hands a button's enable to the input side (Amakano 2's cs2.exe: the BUTTON
+// update 0x5ebfd0 sends 0x5d, the button 0x56f950 sends the input 0x87, and 0x85(0) for a disable;
+// amakanoPlus.exe 0x640f30 -> 0x5cb810; grisaia.exe 0x51e950 -> 0x4afead), at the end of the
+// update's statements or of an input event's lines, so only the value then counts (`enable 0` and
+// `enable 1` in one run change nothing). A focused button that is disabled loses the focus without
+// UNFOCUS (0x85 clears its hover flag and sends nothing; the FE forgets its record at the next
+// update, 0x5b4f49), so a disabled button keeps the look its handlers gave it: Amakano 2's config
+// tab, Fruit's mode tabs and page arrows. Disabled, it takes no part in the hover (the tracker
+// 0x578a20 skips it): no FOCUS, no UNFOCUS when the pointer leaves. Any change asks the input side
+// to test the hover again at its next update without the pointer moving (+0x1490), which gives a
+// button re-enabled under the pointer its FOCUS; a change made in the input side's own update (an
+// event it raised) is lost, as the flag is cleared at its end (0x5778f5; grisaia.exe 0x4b801b).
+void FesInstance::syncEnables(bool fromInput) {
+    for (Object& o : objects_) {
+        if (o.type != "BUTTON") continue;
+        const int8_t e = o.enable ? 1 : 0;
+        if (o.enableSynced == e) continue;
+        const bool registered = o.enableSynced >= 0;  // a new button's first state is no change
+        o.enableSynced = e;
+        if (!o.enable && hovered_ == &o) hovered_ = nullptr;
+        if (registered && !fromInput) rehover_ = true;
+    }
 }
 
 const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
@@ -3668,7 +3773,8 @@ const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
     int64_t bestPri = INT64_MIN;
     for (const auto& o : objects_) {
         // Hidden-but-enabled buttons are clickable: scripts use them as hit maps over visible labels.
-        if (o.type != "BUTTON" || !o.enable || unmade(o)) continue;
+        // The input side knows the enable the last object sync gave it (syncEnables).
+        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable) || unmade(o)) continue;
         // Buttons outside any plane are invisible hit maps in screen coordinates.
         auto pit = byName_.find(o.plane);
         const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
@@ -3750,11 +3856,11 @@ bool FesInstance::childBlocks(float x, float y) const {
 // page (its #WAIT loop and tab / sys handlers only run then). Priorities are one space (see draw):
 // the button on the higher plane takes the click, else the child's, then the parent's.
 void FesInstance::pointerMove(float x, float y) {
-    if (asleep_) {  // a sleeping script handles no input (see setAsleep), but the wake's re-hover
-        mouseX_ = x, mouseY_ = y;  // looks where the pointer is then
-        pointerSeen_ = true;
-        return;
-    }
+    // Where the pointer is, whoever takes the move (the wake's and an enable change's re-test look
+    // there; a host without its own pointer leaves it to this copy).
+    mouseX_ = x, mouseY_ = y;
+    pointerSeen_ = true;
+    if (asleep_) return;  // a sleeping script handles no input (see setAsleep)
     if (childTakes(x, y)) {
         child_->pointerMove(x, y);
         if (child_->hovering() || childBlocks(x, y)) {
@@ -3764,9 +3870,6 @@ void FesInstance::pointerMove(float x, float y) {
     } else if (child_ && !child_->exited()) {
         child_->clearHover();
     }
-    mouseX_ = x;
-    mouseY_ = y;
-    pointerSeen_ = true;
     if (dragging_ && dragging_->type == "SCROLL2") {
         // Dragging the thumb (message 6): it follows the pointer within its travel and the value is
         // the nearest step; a change is posted to the script (0x631f50: SCRL_P).

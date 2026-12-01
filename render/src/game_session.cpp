@@ -274,11 +274,14 @@ void GameSession::step() {
                game_->autoDue()) {
         p.advance();
     }
+    markInputTargets();
     game_->tick();
     screenModes();
     // A pick on the game's own choice screen goes the same way as a click on our choice buttons.
     if (int32_t c = game_->takeChoice(); c >= 0 && p.state() == State::Choice) choose(static_cast<size_t>(c));
-    renderer_->setChoicesHidden(game_->choiceScreenOpen());
+    // Our own choice buttons stay hidden for the step in which the game's screen gave its pick (the
+    // story leaves the choice at the next step).
+    renderer_->setChoicesHidden(game_->choiceScreenOpen() || choicePending_ >= 0);
     State st = p.state();
     if (fast) {
         // Skip to Next Option runs many lines per frame; skip modes one per skip_speed interval.
@@ -300,6 +303,7 @@ void GameSession::step() {
             }
             p.advance();
             if (i + 1 < bursts) {
+                markInputTargets();
                 game_->tick();
                 screenModes();
                 if (!skipping_ && !jumping_ && !forceSkip_) break;
@@ -461,10 +465,23 @@ void GameSession::pointerMove(float x, float y) {
     applyPointer(x, y);
 }
 
+// Only the screen that takes the input tests its hover again after an enable change; the others
+// wait until they take it again (FesInstance::setInputOff).
+void GameSession::markInputTargets() {
+    cs2::FesInstance* active = activeScreen();
+    if (auto* sys = game_->systemScreen()) sys->setInputOff(sys != active);
+    if (auto* fl = game_->flow()) fl->setInputOff(fl != active);
+    if (auto* ov = game_->player().overlay()) ov->setInputOff(ov != active);
+    game_->windowScript().setInputOff(active != nullptr || windowHidden_);
+}
+
 void GameSession::applyPointer(float x, float y) {
-    const float vx = mouseVX_, vy = mouseVY_;
+    // Moved from where the scripts' one pointer is (an `automove` may have put it elsewhere).
+    float vx = mouseVX_, vy = mouseVY_;
+    const bool known = game_->pointer(vx, vy);
     renderer_->toVirtual(x, y, mouseVX_, mouseVY_);
-    if (mouseVX_ != vx || mouseVY_ != vy) pointerMoved_ = true;
+    game_->notePointer(mouseVX_, mouseVY_);  // the scripts' one pointer
+    if (!known || mouseVX_ != vx || mouseVY_ != vy) pointerMoved_ = true;
     if (auto* screen = activeScreen()) {
         screen->pointerMove(mouseVX_, mouseVY_);
         return;
