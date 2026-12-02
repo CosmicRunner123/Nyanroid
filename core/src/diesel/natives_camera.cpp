@@ -119,6 +119,7 @@ struct CameraObject final : NativeObject, FrameTask {
             if (shake->shaking()) shake->update(h.clock);
             else shake.reset();
         }
+        view->shaking = shake != nullptr;
         apply();
     }
 };

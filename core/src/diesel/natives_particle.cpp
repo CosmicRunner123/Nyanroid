@@ -157,6 +157,9 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
     // the object draws on.
     void emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) override {
         if (!system || renderingScene) return;
+        // Smooth motion's preview: the hand-over and the system's build write what the next update
+        // reads, so particles are not laid out again (they stay as the frame drew them).
+        if (h.previewing) return;
         resolveNodes();
         auto batch = system->build(h.layoutWidth, h.layoutHeight);
         if (!batch || batch->vertices.empty()) return;

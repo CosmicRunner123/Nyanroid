@@ -487,6 +487,7 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
         saves = impl_->ownSaves.get();
     }
     impl_->saves = saves;
+    if (const char* p = std::getenv("NYAN_DIESEL_PREVIEW"); p && *p == '1') impl_->previewEnabled = true;
     std::string root = game.settings->get("App", "SAVE_PATH").value_or("dev/Save");
     for (char& c : root) {
         if (c == '\\') c = '/';
@@ -761,6 +762,7 @@ void ScriptHost::Impl::finishFrame() {
     h.postedCursor = h.cursor;
     h.cursor = 1;
     h.screenFade.fade.step(h.clock);  // the app's fade sprite, last (0x42e6f0: vtable +0x38)
+    if (h.previewEnabled) h.buildPreview();  // smooth motion: the state the updates left, laid out
 }
 
 std::optional<ScriptHost::MessageBox> ScriptHost::messageBox() const {
@@ -858,6 +860,20 @@ const std::string& ScriptHost::windowTitle() const { return impl_->windowTitle; 
 int ScriptHost::cursor() const { return impl_->shownCursor; }
 const std::vector<DrawItem>& ScriptHost::drawItems() const { return impl_->drawItems; }
 const std::vector<RenderTarget>& ScriptHost::renderTargets() const { return impl_->renderTargets; }
+void ScriptHost::setPreview(bool on) {
+    impl_->previewEnabled = on;
+    if (!on) {
+        impl_->previewItems.clear();
+        impl_->previewTargets.clear();
+        impl_->previewSerial = 0;
+    }
+}
+bool ScriptHost::previewReady() const {
+    return impl_->previewEnabled && impl_->layoutSerial != 0 && impl_->previewSerial == impl_->layoutSerial;
+}
+const std::vector<DrawItem>& ScriptHost::previewItems() const { return impl_->previewItems; }
+const std::vector<RenderTarget>& ScriptHost::previewTargets() const { return impl_->previewTargets; }
+uint64_t ScriptHost::layoutSerial() const { return impl_->layoutSerial; }
 std::vector<SoundEvent> ScriptHost::takeSoundEvents() { return std::exchange(impl_->soundEvents, {}); }
 std::vector<SoundVoice> ScriptHost::soundVoices() const {
     std::vector<SoundVoice> out;

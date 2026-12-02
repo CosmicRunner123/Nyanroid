@@ -3,6 +3,7 @@
 // The script host's insides, shared by the native implementations (natives_*.cpp). Not a public
 // header: it exposes Squirrel's API.
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -56,6 +57,16 @@ struct Drawable {
     // A render target or a mask this object is (its id, else 0): set*'s lookups by name.
     virtual uint32_t targetId() const { return 0; }
     virtual bool isMask() const { return false; }
+    // Smooth motion's name for the object (DrawItem::smoothId): unique for the process, so a freed
+    // object's address taken by a new one never pairs them (a copy keeps it: the renderer pairs no
+    // name that comes twice). Nothing else reads it.
+    uint64_t smoothId = nextSmoothId();
+
+private:
+    static uint64_t nextSmoothId() {
+        static std::atomic<uint64_t> next{0};
+        return ++next;
+    }
 };
 
 // A native object the engine updates once per frame (the exes' CTaskObject: its vtable slot 14),
@@ -151,6 +162,23 @@ struct ScriptHost::Impl {
     int layoutWidth = 0, layoutHeight = 0;    // the target the object being laid out draws into
     void layout();
     void emitBlur(SpriteImage& im, const DrawItem& d, std::vector<DrawItem>& out);
+    // Smooth motion (presentation only). With `previewEnabled`, the end of each frame lays out again
+    // the state the task updates left (buildPreview: into previewItems / previewTargets): what the
+    // next frame draws wherever its script changes nothing. While `previewing`, layout() and the
+    // objects' emit() change nothing: no hit-test quad, blur history, typing state, node, particle
+    // hand-over, target clear or screen capture is written, and no id is taken. `layoutSerial`
+    // counts the frame's own layouts; `previewSerial` is the one the preview follows.
+    bool previewEnabled = false;
+    bool previewing = false;
+    uint64_t layoutSerial = 0;
+    uint64_t previewSerial = 0;
+    std::vector<DrawItem> previewItems;
+    std::vector<RenderTarget> previewTargets;
+    void buildPreview();
+    // Why an object's items must stay as the frame drew them (DrawItem::kHold*), from its state and
+    // its parents' (`after`: the state the task updates left, else the frame's before them).
+    uint8_t smoothHold(const SpriteImage* im, bool after) const;
+    uint8_t tweenHold(const Tween& t, bool after) const;
     int screenWidth() const { return game.screenWidth(); }
     int screenHeight() const { return game.screenHeight(); }
 

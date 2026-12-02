@@ -23,6 +23,8 @@ struct CameraView {
     // shake moves only as drawn).
     std::array<float, 3> eye{}, at{0.0f, 0.0f, 1.0f}, up{0.0f, 1.0f, 0.0f};
     std::array<float, 3> target{0.0f, 0.0f, 1.0f};
+    // A shake ran in the camera's last update (smooth motion holds what it draws; nothing else reads it).
+    bool shaking = false;
 };
 
 }  // namespace nyan::diesel

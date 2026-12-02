@@ -350,6 +350,7 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         TextImage& t = *img;
         float fade = std::clamp(t.fade.now[0] * t.fade.power, 0.0f, 1.0f);
         if (static_cast<int>(fade * 255.0f) <= 0) {
+            if (h.previewing) return;  // smooth motion's preview writes nothing
             for (uint32_t e : t.layout.pool) {
                 TextChar& c = t.layout.at(e);
                 c.shown = t.typingComplete ? 255.0f : std::min(255.0f, c.typingStart + t.typedUnits());
@@ -357,7 +358,14 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             return;
         }
         int sw = h.layoutWidth, sh = h.layoutHeight;  // the target it draws into
-        t.syncNode();
+        // (The preview leaves the node alone: the update synced it, and world() reads the placement.)
+        if (!h.previewing) t.syncNode();
+        // Smooth motion: the text's holds (its shake, its tweens, what it hangs from), each glyph
+        // adding its own character's.
+        uint8_t textHold = 0;
+        if (t.shake && t.shake->shaking()) textHold |= DrawItem::kHoldShake;
+        t.forEachTween([&](Tween& tw) { textHold |= h.tweenHold(tw, h.previewing); });
+        textHold |= h.smoothHold(t.node.parent, h.previewing);
         Mat4 world = t.world(sw, sh);
         float halfW = static_cast<float>(t.settings.fieldWidth) * 0.5f;
         float halfH = static_cast<float>(t.settings.fieldHeight) * 0.5f;
@@ -366,7 +374,7 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         for (uint32_t e : t.layout.pool) {
             TextChar& c = t.layout.at(e);
             float units = t.typingComplete ? 255.0f : std::min(255.0f, c.typingStart + typed);
-            c.shown = units;
+            if (!h.previewing) c.shown = units;
             float a = t.typingThreshold < 0 ? units * 0.003921568859368563f
                                             : (units < static_cast<float>(t.typingThreshold) ? 0.0f : 1.0f);
             a = std::clamp(a, 0.0f, 1.0f);
@@ -417,6 +425,14 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             }
             DrawItem d;
             d.kind = DrawItem::Kind::Glyph;
+            d.smoothId = smoothId;
+            d.smoothPart = 1u + (static_cast<uint32_t>(e) << 1 | (c.ruby ? 1u : 0u));
+            d.smoothHold = textHold;
+            if (c.shake && c.shake->shaking()) d.smoothHold |= DrawItem::kHoldShake;
+            for (const Tween* tw : {&c.fade, &c.move, &c.scale, &c.rotate}) d.smoothHold |= h.tweenHold(*tw, h.previewing);
+            if (c.colorSet) {
+                for (const auto& tw : c.color) d.smoothHold |= h.tweenHold(tw, h.previewing);
+            }
             d.glyph = c.image;
             d.srcW = c.image->pitch;
             d.srcH = c.image->rows;
@@ -463,6 +479,15 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         };
         for (size_t k = 0; k < 2; ++k) {
             auto& frames = t.blurFrames[k];
+            if (h.previewing) {
+                // Smooth motion's preview: this frame's glyphs only (a trail's ghosts are the history's
+                // frames: held).
+                for (const auto& g : current[k]) {
+                    put(g, fade);
+                    if (t.blur.levels > 0) glyphs.back().smoothHold |= DrawItem::kHoldTrail;
+                }
+                continue;
+            }
             if (t.blur.levels <= 0) {
                 frames.clear();
                 for (const auto& g : current[k]) put(g, fade);
@@ -485,7 +510,12 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             auto pick = blurPicks(t.blur, size, same);
             for (size_t i = 0; i < pick.size(); ++i) {
                 float mul = pick[i] == size - 1 ? fade : std::clamp(fade * blurWeight(t.blur, i, pick.size()), 0.0f, 1.0f);
-                for (const auto& g : frames[pick[i]]) put(g, mul);
+                for (const auto& g : frames[pick[i]]) {
+                    put(g, mul);
+                    // A trail: held; its ghosts (older frames' glyphs) are never paired.
+                    glyphs.back().smoothHold |= DrawItem::kHoldTrail;
+                    if (pick[i] != size - 1) glyphs.back().smoothPart |= 0x80000000u;
+                }
             }
         }
         if (glyphs.empty()) return;
@@ -507,6 +537,9 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             d.kind = DrawItem::Kind::Shadow;
             d.shadow = std::move(batch);
             d.blendMode = 1;
+            d.smoothId = smoothId;
+            d.smoothPart = 0xFFFFFFF0u;  // its glyphs pair by their own parts
+            d.smoothHold = textHold;
             if (t.shadowDither && t.dither) {
                 d.dither = true;
                 d.ditherTexture = t.ditherFile;

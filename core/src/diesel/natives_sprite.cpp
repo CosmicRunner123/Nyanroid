@@ -2387,6 +2387,13 @@ bool sameFrame(const SpriteImage::BlurFrame& a, const SpriteImage::BlurFrame& b)
 // alpha the fade's times power (times 1 − its place / their number with `fade`); this frame keeps
 // its own.
 void ScriptHost::Impl::emitBlur(SpriteImage& im, const DrawItem& d, std::vector<DrawItem>& out) {
+    if (previewing) {
+        // Smooth motion's preview: the history is the frames' own; this frame's quad only, held.
+        DrawItem copy = d;
+        copy.smoothHold |= DrawItem::kHoldTrail;
+        out.push_back(std::move(copy));
+        return;
+    }
     auto& b = im.blur;
     SpriteImage::BlurFrame now;
     now.quad = d.quad;
@@ -2399,6 +2406,8 @@ void ScriptHost::Impl::emitBlur(SpriteImage& im, const DrawItem& d, std::vector<
     for (size_t i = 0; i < pick.size(); ++i) {
         DrawItem copy = d;
         size_t idx = pick[i];
+        copy.smoothHold |= DrawItem::kHoldTrail;
+        if (idx != size - 1) copy.smoothPart = 0x40000000u + static_cast<uint32_t>(i);  // a ghost: never paired
         if (idx != size - 1) {
             float a = std::clamp(alpha * blurWeight(b, i, pick.size()), 0.0f, 1.0f);
             copy.quad = b.history[idx].quad;
@@ -2453,6 +2462,7 @@ static TextureFilter textureFilter(const SpriteImage& im) {
 void ScriptHost::Impl::layout() {
     drawItems.clear();
     renderTargets.clear();
+    if (!previewing) ++layoutSerial;
     int sw = screenWidth(), sh = screenHeight();
     // The targets' sizes: a render target's own; a mask's, that of the target it is on (0x4a6ce0).
     std::map<uint32_t, std::array<int, 2>> sizes;
@@ -2488,16 +2498,24 @@ void ScriptHost::Impl::layout() {
         if (!im) {
             if (!obj->erase && drawn) obj->emit(*this, drawItems);
         } else if (!drawn || !shown) {
-            im->drawnQuad.reset();
+            if (!previewing) im->drawnQuad.reset();
         } else if (obj->erase) {
             // An erased sprite is not drawn, but a clickable one still has its vertex build run
             // (SQSprite's draw: muramasa_en.exe 0x50d2c0, totono_en.exe 0x4defc0), so its hit tests
             // go on: Muramasa's quick menu opens over an erased strip at the screen's right edge.
-            if (im->clickable) im->drawnQuad = spriteQuad(*im, tw, th);
-            else im->drawnQuad.reset();
+            if (previewing) {
+            } else if (im->clickable) {
+                im->drawnQuad = spriteQuad(*im, tw, th);
+            } else {
+                im->drawnQuad.reset();
+            }
         } else {
-            im->drawnQuad = spriteQuad(*im, tw, th);
-            if (im->drawnQuad && im->source != SpriteImage::Source::None && im->source != SpriteImage::Source::Scene) {
+            // The quad the hit tests use until the next draw (not while previewing: smooth motion's
+            // preview keeps its own).
+            std::optional<SpriteQuad> previewQuad;
+            std::optional<SpriteQuad>& quad = previewing ? previewQuad : im->drawnQuad;
+            quad = spriteQuad(*im, tw, th);
+            if (quad && im->source != SpriteImage::Source::None && im->source != SpriteImage::Source::Scene) {
                 DrawItem d;
                 switch (im->source) {
                 case SpriteImage::Source::Color: d.kind = DrawItem::Kind::Color; break;
@@ -2512,7 +2530,9 @@ void ScriptHost::Impl::layout() {
                 d.textureWidth = im->textureWidth;
                 d.textureHeight = im->textureHeight;
                 d.srcX = im->srcX, d.srcY = im->srcY, d.srcW = im->srcW, d.srcH = im->srcH;
-                d.quad = *im->drawnQuad;
+                d.quad = *quad;
+                d.smoothId = obj->smoothId;
+                d.smoothHold = smoothHold(im, previewing);
                 // The alpha is the fade's (now times power: 0x456400); the corners' colours clamp to 0..1.
                 float alpha = std::clamp(im->fade.now[0] * im->fade.power, 0.0f, 1.0f);
                 for (size_t i = 0; i < 4; ++i) {
@@ -2557,10 +2577,12 @@ void ScriptHost::Impl::layout() {
                     // A split sprite draws its pieces (0x456400's split branch): each corner's
                     // colour the corners' colours mixed by where it is in the picture.
                     float w = static_cast<float>(im->srcW), h = static_cast<float>(im->srcH);
+                    uint32_t piece = 0;
                     for (const auto& pq : splitPieceQuads(*im, tw, th)) {
                         DrawItem p = d;
                         p.quad = pq.quad;
                         p.partUv = true;
+                        p.smoothPart = ++piece;
                         for (size_t k = 0; k < 4; ++k) {
                             float u = w > 0.0f ? pq.pixel[k][0] / w : 0.0f, v = h > 0.0f ? pq.pixel[k][1] / h : 0.0f;
                             p.uv[k] = {u, v};
@@ -2575,7 +2597,7 @@ void ScriptHost::Impl::layout() {
                 } else if (im->blur.levels > 0) {
                     emitBlur(*im, d, drawItems);
                 } else {
-                    im->blur.history.clear();
+                    if (!previewing) im->blur.history.clear();
                     drawItems.push_back(std::move(d));
                 }
             }
@@ -2613,14 +2635,14 @@ void ScriptHost::Impl::layout() {
             t.reset = o->capture && !o->copyFrom;
             t.clear = o->clearRequested && !o->erase;
             t.clearColor = o->clearColor;
-            if (t.clear) o->clearRequested = false;
+            if (t.clear && !previewing) o->clearRequested = false;
         }
         renderTargets.push_back(t);
     }
     // The app's screen fade over everything, while its alpha is above 0 (0x42e7e0); a capture asked
     // for is taken by this draw whether or not it shows.
     auto& f = screenFade;
-    bool take = f.captureRequested;
+    bool take = f.captureRequested && !previewing;
     if (take) {
         f.captureRequested = false;
         f.colour = false;
@@ -2639,8 +2661,58 @@ void ScriptHost::Impl::layout() {
         float alpha = std::clamp(f.fade.now[0] * f.fade.power, 0.0f, 1.0f);
         for (auto& c : d.color) c = {f.colour ? f.rgb[0] : 1.0f, f.colour ? f.rgb[1] : 1.0f, f.colour ? f.rgb[2] : 1.0f, alpha};
         d.blendMode = 1;
+        d.smoothId = ~uint64_t{0};  // the app's own fade sprite
         drawItems.push_back(std::move(d));
     }
+}
+
+void ScriptHost::Impl::buildPreview() {
+    previewing = true;
+    std::swap(drawItems, previewItems);
+    std::swap(renderTargets, previewTargets);
+    layout();
+    std::swap(drawItems, previewItems);
+    std::swap(renderTargets, previewTargets);
+    previewing = false;
+    previewSerial = layoutSerial;
+}
+
+// A tween whose next (or last) step a straight line would draw badly: shorter than 50 ms (an
+// eyelid's blink, a burst), or bending away from the chord through its two frames by more than a
+// quarter of their distance (elastic and bounce curves near their ends, sharp eases). The step is
+// the one the task update takes (Tween::step: the frame's milliseconds within the step limit).
+uint8_t ScriptHost::Impl::tweenHold(const Tween& t, bool after) const {
+    if (!t.active) return 0;
+    if (t.actionTime <= 50.0f) return DrawItem::kHoldTween;
+    float dt = clock.frameSpeed * 16.66666603088379f * t.timeScale;
+    float step = 0.0f;
+    if (dt >= 0.0f) step = std::min(dt, std::max(clock.maxFrameTime, 0.0f));
+    float a = after ? t.timer - step : t.timer;
+    float b = after ? t.timer : t.timer + step;
+    a = std::clamp(a, 0.0f, t.actionTime);
+    b = std::clamp(b, 0.0f, t.actionTime);
+    float m = (a + b) * 0.5f;
+    for (int i = 0; i < t.n; ++i) {
+        float va = easing(t.tempo, t.src[i], t.dst[i], t.actionTime, a);
+        float vb = easing(t.tempo, t.src[i], t.dst[i], t.actionTime, b);
+        float vm = easing(t.tempo, t.src[i], t.dst[i], t.actionTime, m);
+        float range = std::fabs(t.dst[i] - t.src[i]);
+        if (std::fabs(vm - (va + vb) * 0.5f) > 0.25f * std::fabs(vb - va) + 1e-4f * range + 1e-6f) return DrawItem::kHoldTween;
+    }
+    return 0;
+}
+
+// The holds of a sprite and of everything it hangs from (smooth motion only: reads, writes nothing).
+uint8_t ScriptHost::Impl::smoothHold(const SpriteImage* im, bool after) const {
+    uint8_t hold = 0;
+    for (int depth = 0; im && depth < 64; im = im->parent, ++depth) {
+        if (im->shake && im->shake->shaking()) hold |= DrawItem::kHoldShake;
+        if (im->camera && im->camera->shaking) hold |= DrawItem::kHoldShake;
+        // forEachTween is the update's own walk; the lambda only reads.
+        const_cast<SpriteImage*>(im)->forEachTween([&](Tween& t) { hold |= tweenHold(t, after); });
+        if (hold == (DrawItem::kHoldShake | DrawItem::kHoldTween)) break;
+    }
+    return hold;
 }
 
 bool ScriptHost::Impl::textureSize(const std::string& path, int& w, int& h) {

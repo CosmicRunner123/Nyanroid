@@ -63,6 +63,21 @@ public:
     // The game's frame counter (60 Hz), which captures and scripted input are timed by.
     virtual uint64_t frameNumber() const = 0;
 
+    // Smooth motion: at each display refresh between two of the game's frames, frame() shows the
+    // picture that far between them (the engine's own states, not an image guess), so motion follows
+    // the display's rate (90, 120, 144 Hz ...). Presentation only: the game steps, decides and saves
+    // exactly as without it. Off by default; an engine without it says so and ignores the switch.
+    virtual bool supportsSmoothMotion() const { return false; }
+    virtual void setSmoothMotion(bool on) { (void)on; }
+    virtual bool smoothMotion() const { return false; }
+    // Draws the state `f` (0 .. 1) of the way from the current frame towards the next, as smooth
+    // motion shows it between frames (without smooth motion, or at 0: renderFrame). For captures and
+    // tests; it never advances the game.
+    virtual void renderBetween(int width, int height, float f, GLuint target = 0) {
+        (void)f;
+        renderFrame(width, height, target);
+    }
+
     // Raw device input, interpreted through the game's own key bindings. Coordinates are
     // framebuffer pixels. Mouse buttons use engine codes: 1 left, 3 right.
     virtual void pointerMove(float x, float y) = 0;

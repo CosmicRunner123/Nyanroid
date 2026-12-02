@@ -409,6 +409,61 @@ struct Eval {
     std::string code;
 };
 
+// NYAN_DIESEL_HASH=1 (boot): each frame's draw list and render targets hashed bit for bit (FNV-1a
+// over every field that reaches the screen; pictures by their size and contents), for comparing
+// runs (smooth motion's preview must leave every frame the same). Smooth motion's own fields are
+// left out.
+struct DrawHash {
+    uint64_t h = 1469598103934665603ull;
+    void bytes(const void* p, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    }
+    template <typename T>
+    void pod(const T& v) { bytes(&v, sizeof v); }
+    void str(const std::string& s) {
+        pod(s.size());
+        bytes(s.data(), s.size());
+    }
+    void item(const DrawItem& d) {
+        pod(d.kind);
+        str(d.texture);
+        if (d.picture) pod(d.picture->width), pod(d.picture->height), bytes(d.picture->rgba.data(), d.picture->rgba.size());
+        pod(d.subresource), pod(d.subRect);
+        if (d.glyph) pod(d.glyph->codepoint), pod(d.glyph->left), pod(d.glyph->top), pod(d.glyph->pitch), pod(d.glyph->rows);
+        if (d.shadow) {
+            pod(d.shadow->glyphs.size());
+            for (const auto& g : d.shadow->glyphs) item(g);
+            for (const auto& o : d.shadow->offsets) pod(o.size()), bytes(o.data(), o.size() * sizeof o[0]);
+            pod(d.shadow->color);
+        }
+        if (d.particles) {
+            str(d.particles->texture);
+            pod(d.particles->textureWidth), pod(d.particles->textureHeight), pod(d.particles->blendMode), pod(d.particles->colorMode);
+            for (const auto& v : d.particles->vertices) pod(v.x), pod(v.y), pod(v.z), pod(v.w), pod(v.u), pod(v.v), pod(v.color);
+        }
+        pod(d.textureWidth), pod(d.textureHeight), pod(d.srcX), pod(d.srcY), pod(d.srcW), pod(d.srcH);
+        pod(d.quad.corner), pod(d.partUv), pod(d.uv), pod(d.color), pod(d.blendMode), pod(d.filtering);
+        pod(d.uvOffsetX), pod(d.uvOffsetY);
+        const auto& f = d.filter;
+        pod(f.radialCenter), pod(f.radialPower), pod(f.directional), pod(f.directionalPower), pod(f.rippleCenter);
+        pod(f.ripplePhase), pod(f.rippleFrequency), pod(f.ripplePower), pod(f.rasterRotate), pod(f.rasterPhase);
+        pod(f.rasterFrequency), pod(f.rasterPower), pod(f.lensCenter), pod(f.lensRadius), pod(f.lensDistance), pod(f.wrap);
+        pod(f.shadingPower), pod(f.shadingLevel), pod(f.shadingDensity), pod(f.negaposi), pod(f.monochrome), pod(f.sepia);
+        pod(f.colorLevel), pod(f.hsv);
+        str(d.transitionRule), pod(d.transitionNow), pod(d.transitionRate);
+        pod(d.dither), str(d.ditherTexture), pod(d.ditherX), pod(d.ditherY);
+        pod(d.displacementMap), pod(d.displacementScaleX), pod(d.displacementScaleY);
+        pod(d.target), pod(d.mask), pod(d.maskInverse), pod(d.renderTarget), pod(d.screen), pod(d.capture), pod(d.takeLastFrame);
+        if (d.screenPicture) pod(d.screenPicture->width), pod(d.screenPicture->height), bytes(d.screenPicture->rgba.data(), d.screenPicture->rgba.size());
+        pod(d.movie), pod(d.movieTime), pod(d.moviePass), pod(d.movieAlpha);
+    }
+    void target(const RenderTarget& t) {
+        pod(t.id), pod(t.width), pod(t.height), pod(t.mask), pod(t.reset), pod(t.draw), pod(t.clear), pod(t.clearColor);
+        pod(t.copyFrom), pod(t.delayed);
+    }
+};
+
 // The texture filters a draw item runs (DrawItem::filter), for --draw and --watch.
 std::string filterText(const TextureFilter& f) {
     std::string out;
@@ -502,6 +557,8 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
             [&](const std::string& p) { return host.openGameFile(p); });
     }
     std::vector<float> mixed;
+    const char* hashEnv = std::getenv("NYAN_DIESEL_HASH");
+    const bool hashFrames = hashEnv && *hashEnv == '1';
     host.start();
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < static_cast<uint64_t>(frames)) {
         uint64_t f = host.frameNumber();
@@ -566,6 +623,13 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
                         m->caption.c_str(), m->text.c_str(), m->type);
             host.answerMessageBox(1);
             host.frame();
+        }
+        if (hashFrames) {
+            DrawHash dh;
+            for (const auto& d : host.drawItems()) dh.item(d);
+            for (const auto& t : host.renderTargets()) dh.target(t);
+            std::printf("== hash %llu %016llx %zu\n", static_cast<unsigned long long>(f), static_cast<unsigned long long>(dh.h),
+                        host.drawItems().size());
         }
         // g_App.exit() (or the close button with no close callback): the exe's window closes here;
         // after Totono's RebootRequest the game starts again (the Diesel session does that; here a
