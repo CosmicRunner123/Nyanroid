@@ -45,6 +45,11 @@ object NativeBridge {
     external fun setSkip(handle: Long, skip: Boolean)
     external fun setAuto(handle: Long, auto: Boolean)
     external fun pauseAudio(handle: Long, paused: Boolean)
+    /** Whether the game's engine can show pictures between its frames (smooth motion). */
+    external fun supportsSmoothMotion(handle: Long): Boolean
+    /** Smooth motion on or off: at each display refresh between two of the game's frames, the
+     *  picture that far between them. Presentation only; off by default. */
+    external fun setSmoothMotion(handle: Long, on: Boolean)
     /** Writes global data (settings, global flags) now; saves themselves are written as they are made. */
     external fun flush(handle: Long)
 

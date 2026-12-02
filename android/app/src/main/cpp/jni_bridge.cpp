@@ -194,6 +194,25 @@ JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_pauseAudio(JNIEnv*, jobjec
     if (auto& a = from(h)->audio) a->setPaused(paused);
 }
 
+// Smooth motion: pictures between the game's frames at the display's own rate (presentation only).
+JNIEXPORT jboolean JNICALL Java_dev_nyanroid_NativeBridge_supportsSmoothMotion(JNIEnv*, jobject, jlong h) {
+    try {
+        return from(h)->session->supportsSmoothMotion() ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& e) {
+        LOGE("supportsSmoothMotion: %s", e.what());
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_setSmoothMotion(JNIEnv*, jobject, jlong h, jboolean on) {
+    try {
+        from(h)->session->setSmoothMotion(on);
+        LOGI("smooth motion %s", on ? "on" : "off");
+    } catch (const std::exception& e) {
+        LOGE("setSmoothMotion: %s", e.what());
+    }
+}
+
 // ---- The app's menu (Back) ----
 
 JNIEXPORT jboolean JNICALL Java_dev_nyanroid_NativeBridge_inStory(JNIEnv*, jobject, jlong h) {
