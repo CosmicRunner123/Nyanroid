@@ -202,7 +202,8 @@ void ScenePlayer::start(const std::string& scene) {
     callStack_.clear();
     log_.clear();
     se_.clear();
-    pendingVoice_.clear();
+    blockVoices_.clear();
+    messageVoices_.clear();
     windowEvents_.clear();
     residentCalls_.clear();
     lastChoice_.reset();
@@ -326,10 +327,18 @@ void ScenePlayer::block(State s) {
 void ScenePlayer::logMessage() {
     logCurrent_ = true;
     const auto& w = shown_.window;
-    LogEntry e{w.name, w.text.plain(), std::exchange(pendingVoice_, std::string()), w.speaker, w.subText.plain()};
-    // A continued message (`\@`, novel pages) grows the previous entry instead of adding one.
-    if (!log_.empty() && !log_.back().text.empty() && e.text.starts_with(log_.back().text) && log_.back().name == e.name) {
-        if (e.voice.empty()) e.voice = log_.back().voice;
+    LogEntry e{w.name, w.text.plain(), std::exchange(blockVoices_, {}), w.speaker, w.subText.plain()};
+    // A message the last input left on screen (novel pages, text that continues) grows the previous
+    // entry instead of adding one; after an input that cleared the window it is an entry of its own,
+    // even if it repeats the last one ("......", then "......!"), as the exes log each step and open
+    // a block for each named one (YukikoiMelt.exe 0x68c550, grisaia.exe 0x5ba250). `inputClears_`
+    // is still the last input's here. The merged entry keeps the voices of its first step that has
+    // any, the step its backlog point returns to: the exes resolve a block to the record that opened
+    // it (0x68c410, grisaia.exe 0x5ba150), and the backlog's button plays that one step's `pcm`
+    // lines (0xc216f, Fruit 0x090ac5). Which record opens a nameless novel page's block is not decoded.
+    if (!inputClears_ && !log_.empty() && !log_.back().text.empty() && e.text.starts_with(log_.back().text) &&
+        log_.back().name == e.name) {
+        if (!log_.back().voices.empty()) e.voices = std::move(log_.back().voices);
         e.id = log_.back().id;
         e.point = std::move(log_.back().point);
         log_.back() = std::move(e);
@@ -410,7 +419,8 @@ void ScenePlayer::load(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     keySkip_ = 1;
     skipFlag_ = frameoffHidden_ = false;
     log_.clear();
-    pendingVoice_.clear();
+    blockVoices_.clear();
+    messageVoices_.clear();
     windowEvents_.clear();
     residentCalls_.clear();
     lastChoice_.reset();
@@ -441,7 +451,8 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
     // As a load: the scene runs on from the message (sscript replays to it in mode 2).
     keySkip_ = 1;
     skipFlag_ = frameoffHidden_ = false;
-    pendingVoice_.clear();
+    blockVoices_.clear();
+    messageVoices_.clear();
     windowEvents_.clear();
     residentCalls_.clear();
     choiceShown_.reset();
@@ -453,6 +464,12 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
     messageOpen_ = false;
     restore(f.resume, keepFrom, keepTo);
     logCurrent_ = state_ == State::Input;  // the entry is the message on screen again
+    // Fitted: the engine replays the entry's step after a return (state 25), so its `pcm` lines run
+    // again and refill the list; Nyanroid restores a snapshot without them, so the list comes from
+    // the entry (the window's replay button keeps working on the message, as it did before).
+    if (logCurrent_) {
+        for (const auto& [ch, name] : log_.back().voices) messageVoices_[ch] = name;
+    }
     return true;
 }
 
@@ -784,6 +801,7 @@ void ScenePlayer::advance() {
             w.revealed = w.revealTotal();
         } else {
             logCurrent_ = false;  // the message becomes history
+            messageVoices_.clear();  // sscript's voice list and its button flag (0xcf05a)
             // Leaving a message stops every bank's lip sync, whether its voice plays on or not:
             // sscript's advance (0x0893bd..0x089434) calls 0xc8613, PlayLip(bank, 0) for the
             // E-mote banks 67-78; the next line's voice starts them again.
@@ -2567,7 +2585,9 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         c.volume = level;
         c.spareVoices = spare;
         media_.push_back(c);
-        pendingVoice_ = name;  // only a voice that exists makes the line voiced
+        // Only a voice that exists makes the line voiced (0xa90be, native 284).
+        blockVoices_.emplace_back(ch, name);
+        messageVoices_[ch] = name;
         lastVoice_ = name;
         lastVoiceFrame_ = frame_;
         voiceChannels_[ch] = {name, frame_};
@@ -2632,7 +2652,11 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
     if (op == "vol") {
         // 0x0572be: the level (100 without a number) at once, for the channel or every channel of the
         // kind; it stays the channel's level for its later sounds (+208).
-        const int32_t v = argNum(args, at + 1, 100);
+        // The number is read by native 213 (YukikoiMelt.exe 0x59b200), which cuts a trailing '%'
+        // first (0x59b26e): `pcm 0 vol 35%` is 35 (Yukikoi's opening uses such levels).
+        std::vector<std::string> a = args;
+        if (at + 1 < a.size() && a[at + 1].size() > 1 && a[at + 1].back() == '%') a[at + 1].pop_back();
+        const int32_t v = argNum(a, at + 1, 100);
         MediaCommand c{volumeKind, ch};
         c.volume = v;
         media_.push_back(c);
@@ -2836,6 +2860,29 @@ Motion ScenePlayer::mcFade(const std::vector<std::string>& args, uint64_t at, in
     return m;
 }
 
+// `shake` / `mcshake <frames> <count> <x> <y> <z> [<hold>]` on an image or a plane (Yukikoi's
+// sscript: shake 0x02ed1c, mcshake 0x036d34, both reached for planes too): the numbers left out are
+// 30 and then 0 (native 519 finds no word, so the defaults stay). motShake makes a length under 1 one
+// frame (Himawari's `pl 0 shake -1 ...` is not endless; mcShake has no such clamp, but no scene
+// gives it a length under 1 or a negative hold) and adds x, y times native 42's triangle
+// wave with period 2 * frames / count; mcShake does so over and over, and where its kcs takes six
+// parameters (setShakeHold) each sway of <frames> is followed by <hold> frames still (t = time mod
+// (frames + hold), the wave only while t < frames). z is not drawn here.
+Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint64_t at) {
+    Motion m;
+    m.kind = Motion::Kind::Shake;
+    m.loop = loop;
+    m.start = at;
+    const int32_t frames = std::max(1, argNum(args, 3, 30));
+    const int32_t hold = loop && shakeHold_ ? std::max(0, argNum(args, 8, 0)) : 0;
+    m.period = static_cast<uint32_t>(frames + hold);
+    m.a[2] = static_cast<float>(argNum(args, 4, 0));
+    m.a[0] = static_cast<float>(argNum(args, 5, 0));
+    m.a[1] = static_cast<float>(argNum(args, 6, 0));
+    m.a[3] = static_cast<float>(hold);
+    return m;
+}
+
 // `mcdisp <frames>...` (sscript 0x044063 builds mcDisp's parameters: the count, the sum, then each
 // argument as a whole number of frames, and starts it with native 535): shown for the first,
 // hidden for the next, and so on, over and over (mot.int's mcDisp).
@@ -2895,9 +2942,10 @@ void stopMotions(T& o, uint64_t now) {
 // (Yukikoi 0x01baff; every game's the same, Fruit 0x015fdb / 0x017513) calls native 313 with 1 on
 // the object's motion controller (record +108) before it reads the load's arguments: for an image
 // slot (0x01bc81), and for a plane (0x01d525) on every form that is not a subcommand (a name, the
-// size form, `$colour`); `video` and `veff` too (0x047a28 / 0x049d1d). Native 313 (cs2.exe
-// 0x551620 -> 0x699aa0) sets the stop flag (0x69a460, `stop`'s) on each motion whose group, native
-// 535's 7th argument (kept at +0x5c of its entry, 0x699250), is 1: every mc* and m2* motion
+// size form, `$colour`); `video` and `veff` too (0x047a28 / 0x049d1d). Native 313 (YukikoiMelt.exe
+// 0x5a0b60 -> 0x6e9130) sets the stop flag (0x6e9af0: [motion+0xa0], which `stop`'s native 314
+// sets on every motion) on each motion whose group, native 535's 7th argument (0x5a0750 ->
+// 0x6e88e0 keeps it at +0x5c of its entry), is 1: every mc* and m2* motion
 // (Yukikoi's 168 motion starts: mcShake, mcFade, ..., m2move 1; move, fade, shake, pos, ... 0).
 // So `cg 0 mcshake ...` sways until the next image goes into cg 0.
 bool groupOne(const Motion& m) { return m.group == 1 || m.loop; }
@@ -3482,7 +3530,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         // `arc <frames> <deg0> <deg1> <radiusX> <radiusY>`, as for images.
         Motion m = motion(Motion::Kind::Arc, what == "mcarc", static_cast<uint32_t>(std::max(1, argNum(args, 3, 30))));
         m.a[0] = static_cast<float>(argNum(args, 4, 0));
-        m.a[1] = static_cast<float>(argNum(args, 5, 180));
+        m.a[1] = static_cast<float>(argNum(args, 5, 0));  // end angle 0 if left out (sscript 0x0253c7)
         m.a[2] = static_cast<float>(argNum(args, 6, 0));
         m.a[3] = static_cast<float>(argNum(args, 7, 0));
         p.motions.push_back(m);
@@ -3555,13 +3603,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
                                      static_cast<float>(p.y.value(at))));
         p.motions.back().start = at;
     } else if (what == "shake" || what == "m2shake" || what == "quake" || what == "mcshake") {
-        // `shake <frames> <count> <ampX> <ampY> ...`; motShake makes a length under 1 one frame
-        // (Himawari's `pl 0 shake -1 ...` is not endless).
-        Motion m = motion(Motion::Kind::Shake, what == "mcshake", static_cast<uint32_t>(std::max(1, argNum(args, 3, 15))));
-        m.a[2] = static_cast<float>(argNum(args, 4, 1));
-        m.a[0] = static_cast<float>(argNum(args, 5, 0));
-        m.a[1] = static_cast<float>(argNum(args, 6, 0));
-        p.motions.push_back(m);
+        p.motions.push_back(shake(args, what == "mcshake", at));
     } else if (what == "pend" || what == "mcpend") {
         p.motions.push_back(pendulum(args, what == "mcpend", at));
     } else if (what == "mcscale") {
@@ -5079,7 +5121,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // leaves the image where it ends.
         Motion m = motion(Motion::Kind::Arc, what == "mcarc", static_cast<uint32_t>(std::max(1, argNum(args, 3, 30))));
         m.a[0] = static_cast<float>(argNum(args, 4, 0));
-        m.a[1] = static_cast<float>(argNum(args, 5, 180));
+        m.a[1] = static_cast<float>(argNum(args, 5, 0));  // end angle 0 if left out (sscript 0x0253c7)
         m.a[2] = static_cast<float>(argNum(args, 6, 0));
         m.a[3] = static_cast<float>(argNum(args, 7, 0));
         img->motions.push_back(m);
@@ -5118,12 +5160,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
                                         static_cast<float>(img->y.value(at))));
         img->motions.back().start = at;
     } else if (what == "shake" || what == "quake" || what == "mcshake" || what == "m2shake") {
-        // `shake <frames> <count> <ampX> <ampY> ...`
-        Motion m = motion(Motion::Kind::Shake, what == "mcshake", static_cast<uint32_t>(std::max(1, argNum(args, 3, 15))));
-        m.a[2] = static_cast<float>(argNum(args, 4, 1));
-        m.a[0] = static_cast<float>(argNum(args, 5, 0));
-        m.a[1] = static_cast<float>(argNum(args, 6, 0));
-        img->motions.push_back(m);
+        img->motions.push_back(shake(args, what == "mcshake", at));
     } else if (what == "attr" || what == "attpos") {
         // `cg 0 attr <n> <xvar> <yvar> [<wvar> <hvar> <colourvar>]`: attribute n of the slot's image
         // (sscript 0x042a2a; Happiness 2 0x044a4c; planes and E-mote banks return at once): its x,

@@ -29,5 +29,10 @@ bool kcsHasString(ByteSpan kcs, std::string_view text);
 // Amakano 2's; Cyanotype's, Happiness 2's and Yukikoi's read the same two records, unused there.
 // sscript writes them with the global flags (0x0aafe5).
 std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs);
+// How many start parameters a motion script (mot.int's mot*.kcs / mc*.kcs) reads: one more than the
+// highest k of its parameter reads, `mul 4, k` then `index` into the parameter block (m[0x8000009c],
+// where the motion's start copies them). Two mcShake.kcs exist: Fruit's, Labyrinth's, REBELLIONS'
+// and Ikinari's reads 5 (frames, count, x, y, z), the others' 6 (and a hold after each sway).
+int32_t kcsMotionParameters(ByteSpan kcs);
 
 }  // namespace nyan::cs2

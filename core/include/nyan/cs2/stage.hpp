@@ -63,7 +63,8 @@ struct Motion {
     // Move: fromX, fromY, toX, toY.  Arc: angle0, angle1 (deg), radiusX, radiusY.
     // ScaleCos: fromX%, fromY%, toX%, toY%.  Rotate: frames per turn about z, x, y (a[0], a[1],
     // a[2]; negative turns the other way, 0 not at all).
-    // Shake: amplitudeX, amplitudeY, oscillations per period.
+    // Shake: amplitudeX, amplitudeY, count (the wave's period 2 * frames / count), hold (a[3]: the
+    // still frames after each sway of a six-parameter mcShake, else 0); `period` is frames + hold.
     // Settle: an animated change already applied to the target: starting scale factors x, y and
     // rotation offsets (deg; a[2] z, a[3] x, a[4] y), easing to none over the period along the
     // curve a[5] (Tween::ease: 0 linear, 1-3 motAScale1-3).

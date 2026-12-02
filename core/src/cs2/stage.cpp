@@ -190,7 +190,12 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
         case Motion::Kind::Shake: {
             // motShake: the motion engine's triangle wave (native 42) with period 2 * frames / count,
             // so <count> straight half-swings out and back over the shake (a sharp jolt, not a sine).
-            float w = m.a[2] > 0 ? triangle(p * static_cast<float>(m.period), 2.0f * static_cast<float>(m.period) / m.a[2]) : 0.0f;
+            // An mcShake with a hold (a[3]) runs its cycle over frames + hold and is still after the
+            // sway (mcShake.kcs: t = time mod (frames + hold), the wave while t < frames).
+            const float cycle = static_cast<float>(m.period);
+            const float frames = std::max(1.0f, cycle - m.a[3]);
+            const float t = p * cycle;
+            float w = m.a[2] > 0 && t < frames ? triangle(t, 2.0f * frames / m.a[2]) : 0.0f;
             s.dx += m.a[0] * w;
             s.dy += m.a[1] * w;
             break;

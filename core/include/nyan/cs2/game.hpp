@@ -168,7 +168,7 @@ public:
     using TextArea = std::function<std::optional<std::pair<float, float>>(const FesQuad&)>;
     void setTextArea(TextArea f) { textArea_ = std::move(f); }
     void setTextMeasure(TextMeasure f) { textMeasure_ = std::move(f); }
-    bool currentHasVoice() const { return !player_.currentVoice().empty(); }
+    bool currentHasVoice() const { return !player_.messageVoices().empty(); }
 
     // Reading modes as the front end runs them (getexvar SKIP / AUTO / SKIP_FORCE).
     void setModes(bool skip, bool autoMode, bool forceSkip);
@@ -530,7 +530,12 @@ private:
     mutable bool configFontSet_ = false;
     std::vector<std::string> fontDirs_;
     std::string logNameFirst_, logNameLast_;  // GAME/log/nameformat: around backlog names (e.g. 【 】)
-    void playVoiceFile(const std::string& voice);
+    // Plays one voice file on voice channel `channel` at `level` (1 = the channel's full level) times
+    // its character's volume; `stopFirst` stops every voice before it. False if it was not started
+    // (no such file, or the sound configuration turns it off).
+    bool playVoiceFile(const std::string& voice, int32_t channel = 0, float level = 1.0f, bool stopFirst = true);
+    // Whether the config lets voice `voice` be heard (sscript's mute test: Yukikoi 0xa7ae0 / 0xc2d8b).
+    bool voiceAudible(const std::string& voice);
     void loadNameTable();
     uint32_t readColor_ = 0xFFB0E2FF;         // startup.xml GAME/read/color, as ARGB
     bool readEnabled_ = false;                // GAME/read/enable: enable_readcol's starting value

@@ -1176,6 +1176,26 @@ void testKcsNativeCalls() {
     CHECK_EQ(kcsHasString(kcs, "a/two/three"), true);
     CHECK_EQ(kcsHasString(kcs, "a/two"), false);
     CHECK_EQ(kcsHasString(std::vector<uint8_t>(8, 0), "a/one"), false);
+
+    // A motion script's parameters: `mul 4, k` then `index` into the block at m[0x8000009c]; a
+    // product that goes elsewhere does not count.
+    code.clear();
+    ins(0x03, {4, 0});
+    ins(0x3e, {0x8000009cu, 0});
+    ins(0x03, {4, 5});
+    ins(0x3e, {0x8000009cu, 0});
+    ins(0x03, {4, 7});
+    ins(0x25, {1});
+    kcs.assign(0x34, 0);
+    std::copy_n("KCS", 4, kcs.begin());
+    kcs[4 + 2 * 4] = 0x34;
+    kcs[4 + 3 * 4] = static_cast<uint8_t>(code.size());
+    size = compressBound(static_cast<uLong>(code.size()));
+    z.assign(size, 0);
+    CHECK_EQ(compress(z.data(), &size, code.data(), static_cast<uLong>(code.size())), Z_OK);
+    kcs.insert(kcs.end(), z.begin(), z.begin() + static_cast<std::ptrdiff_t>(size));
+    CHECK_EQ(kcsMotionParameters(kcs), 6);
+    CHECK_EQ(kcsMotionParameters(std::vector<uint8_t>(8, 0)), 0);
 }
 
 void testSArrow() {
@@ -2664,6 +2684,111 @@ std::string cstFile(const std::vector<std::pair<nyan::cs2::CstLineType, std::str
     return out + body;
 }
 
+void testVoicesAndShake() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-voices-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"va.ogg", std::string("x")},
+        {"vb.ogg", std::string("x")},
+        {"vc.ogg", std::string("x")},
+        {"vo.cst", cstFile({{T::Command, "pcm va"},
+                            {T::Command, "pcm vb"},
+                            {T::Command, "pcm vc"},
+                            {T::Command, "pcm vmissing"},
+                            {T::Name, "ABC"},
+                            {T::Message, "Three"},
+                            {T::Input, ""},
+                            {T::Command, "pcm 7 vol 35%"},
+                            {T::Command, "pcm 7 va"},
+                            {T::Command, "pcm 7 vb"},
+                            {T::Message, "Two"},
+                            {T::Input, ""},
+                            {T::Message, "None"},
+                            {T::Input, ""},
+                            {T::Command, "pcm va"},
+                            {T::Name, "ABC"},
+                            {T::Message, "Same"},
+                            {T::Input, ""},
+                            {T::Command, "pcm vb"},
+                            {T::Name, "ABC"},
+                            {T::Message, "Same!"},
+                            {T::Input, ""},
+                            {T::Command, "pcm vc"},
+                            {T::Message, "Go\\@"},
+                            {T::Input, ""},
+                            {T::Command, "pcm va"},
+                            {T::Message, " on"},
+                            {T::Input, ""}})},
+        {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        auto names = [](const auto& list) {
+            std::string out;
+            for (const auto& [ch, name] : list) out += name + " ";
+            return out;
+        };
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("vo");
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        // Every voice of the message, by channel (one missing file is not listed), for the window's
+        // button; the backlog entry keeps them all.
+        CHECK_EQ(names(p.messageVoices()), std::string("va vb vc "));
+        CHECK_EQ(p.messageVoices().size(), size_t{3});
+        CHECK_EQ(names(p.backlog().back().voices), std::string("va vb vc "));
+        p.revealAll();
+        p.advance();
+        p.tick();
+        // The advance clears the list; two voices on one channel leave the second for the button,
+        // both for the backlog. `vol 35%` is 35.
+        CHECK_EQ(names(p.messageVoices()), std::string("vb "));
+        CHECK_EQ(p.messageVoices().begin()->first, 7);
+        CHECK_EQ(names(p.backlog().back().voices), std::string("va vb "));
+        CHECK_EQ(p.channelLevel(2, 7), 35);
+        p.revealAll();
+        p.advance();
+        p.tick();
+        CHECK_EQ(p.messageVoices().empty(), true);
+        CHECK_EQ(p.backlog().back().voices.empty(), true);
+        // A line that repeats the last one after a cleared window is an entry of its own, with its
+        // own voice; text the input leaves on screen grows the entry, which keeps its first step's.
+        const size_t before = p.backlog().size();
+        for (int i = 0; i < 4; ++i) {
+            p.revealAll();
+            p.advance();
+            p.tick();
+        }
+        CHECK_EQ(p.backlog().size(), before + 3);
+        CHECK_EQ(names(p.backlog()[before].voices), std::string("va "));
+        CHECK_EQ(names(p.backlog()[before + 1].voices), std::string("vb "));
+        CHECK_EQ(names(p.backlog()[before + 2].voices), std::string("vc "));
+        CHECK_EQ(names(p.messageVoices()), std::string("va "));
+
+        // mcshake's hold: 10 frames of sway, then 20 still, over and over; without the hold (the
+        // five-parameter mcShake.kcs) the sway never pauses.
+        for (const bool hold : {true, false}) {
+            ScenePlayer q(assets, vars);
+            q.setShakeHold(hold);
+            q.start("sh");
+            q.tick();
+            const auto& img = q.stage().layer(Layer::Cg).at(0);
+            CHECK_EQ(img.motions.size(), size_t{1});
+            const uint64_t at = img.motions.front().start;
+            CHECK_EQ(evaluate(img.motions, at + 5).dx, 5.0f);
+            CHECK_EQ(evaluate(img.motions, at + 15).dx, hold ? 0.0f : 5.0f);
+            CHECK_EQ(evaluate(img.motions, at + 35).dx, 5.0f);
+        }
+    }
+    fs::remove_all(dir);
+}
+
 void testSceneFlow() {
     using namespace nyan::cs2;
     using T = CstLineType;
@@ -3011,6 +3136,7 @@ int main() {
     testSceneTranslation();
     testSceneTranslationJoins();
     testSceneFlow();
+    testVoicesAndShake();
     testKeyOrder();
     testHgImageOpen();
     testFesEmptyLabels();

@@ -130,6 +130,9 @@ public:
     // `mode` on a loaded image applies on the next frame (every sscript after Fruit's; Fruit's applies
     // it only at a load): read from the game's sscript (kcsNativeCallSites).
     void setModeEachFrame(bool on) { modeEachFrame_ = on; }
+    // `mcshake`'s sixth number, a hold after each sway: read where the game's mcShake.kcs takes six
+    // parameters (kcsMotionParameters).
+    void setShakeHold(bool on) { shakeHold_ = on; }
     // Development: particle plugins updated every n frames, n frames at a time (the DLLs' Update
     // takes the time since the last one), as the original updates them on a machine running at
     // 60 / n frames a second (the PC harness under software OpenGL runs at about 13).
@@ -341,7 +344,10 @@ public:
     struct LogEntry {
         std::string name;   // speaker (UTF-8), empty for narration
         std::string text;   // message (UTF-8)
-        std::string voice;  // voice file played with it, if any
+        // Every voice its step's `pcm` lines started, in order, with its channel: the backlog's
+        // voice button plays them all at once (Yukikoi 0xc216f walks the entry's step and plays
+        // each `pcm`; Fruit 0x090ac5 the same).
+        std::vector<std::pair<int32_t, std::string>> voices;
         std::string speaker;  // the name line as the scene writes it (WindowState::speaker)
         std::string sub;      // the message in the sub language (UTF-8), empty if none
         // The log screen's way back here (`pathinfo`, then `exit -2`): cs2.exe keeps a path record
@@ -353,10 +359,18 @@ public:
     const std::vector<LogEntry>& backlog() const { return log_; }
     // True while the last backlog entry is the message on screen (the log screen leaves it out).
     bool lastEntryOnScreen() const { return logCurrent_ && !log_.empty(); }
-    // Voice of the message on screen ("" if none): the window's voice-replay button. sscript's flag
-    // (Nekopara m[0x2870c]) goes up as the `pcm` command starts a voice (0x055954) and down at the
-    // click (0xc605c), so a message still in its waits (`\@`) has its voice before it is logged.
-    std::string currentVoice() const { return lastEntryOnScreen() ? log_.back().voice : pendingVoice_; }
+    // The voices of the message on screen, by channel (empty if none): the window's voice-replay
+    // button replays them all. sscript keeps one name per voice channel (Yukikoi m[0x2ba54], 10 x 32
+    // bytes; a second `pcm` on a channel replaces the first), set as each `pcm` starts an existing
+    // voice (0x0571e6..0x05726a), with the button's flag m[0x2ba50]; both are cleared at the
+    // advance from an input or page wait (0xcf05a: 0x0cf24c, 0x0cf07e) and at a load (0x0b513d).
+    // So a message still in its waits (`\@`) has its voices before it is logged.
+    const std::map<int32_t, std::string>& messageVoices() const { return messageVoices_; }
+    // The `vol` level a sound channel is at (100 if none was set): kind 0 bgm, 1 se, 2 pcm.
+    int32_t channelLevel(int kind, int32_t channel) const {
+        auto it = channelVolume_.find({kind, channel});
+        return it != channelVolume_.end() ? it->second : 100;
+    }
     void clearLog() { log_.clear(); }
     // Back to the backlog entry `id` (cs2.exe native 994: the path history is cut there and the
     // scene replayed to it): its message is on screen again and later entries leave the log.
@@ -517,6 +531,7 @@ private:
     // `<obj> mcfade <period> <from> <to> [hold]` (args from index 3): the mcFade motion.
     Motion mcFade(const std::vector<std::string>& args, uint64_t at, int32_t current);
     Motion mcDisp(const std::vector<std::string>& args, uint64_t at);
+    Motion shake(const std::vector<std::string>& args, bool loop, uint64_t at);
     // `pend`/`m2pend <frames> <half swings> <x> <y> <z deg>` and `mcpend <frames> <x> <y> <z deg>`.
     Motion pendulum(const std::vector<std::string>& args, bool loop, uint64_t at);
     // `tone <r%> <g%> <b%>` / `tone <name>` (config.int/bgtone.tbl) / bare `tone` (100%).
@@ -696,6 +711,7 @@ private:
     int32_t autoChannel_ = 0;
     bool olderSound_ = false;
     bool modeEachFrame_ = true;
+    bool shakeHold_ = false;
     int32_t particleEvery_ = 1;
     bool textStyles_ = false;
     // The sound records' `vol` levels (+164 while +208 is set), keyed (kind, channel): a new sound on
@@ -768,7 +784,8 @@ private:
         int32_t pan = 0;
     };
     std::map<std::pair<int, int32_t>, SoundPosition> soundPos_;  // kind 0 bgm, 1 se, 2 pcm
-    std::string pendingVoice_;  // voice played since the last logged message
+    std::vector<std::pair<int32_t, std::string>> blockVoices_;  // voices started since the last logged message
+    std::map<int32_t, std::string> messageVoices_;              // see messageVoices()
     size_t inputPc_ = 0;        // the input line the player is waiting at
     bool autosaveRequested_ = false;
     bool globalSaveRequested_ = false;

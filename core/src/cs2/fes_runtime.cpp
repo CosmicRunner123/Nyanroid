@@ -3073,7 +3073,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 const auto& entry = (*log)[e];
                 // Colours: voiced entries use the v* set; blockcolor 1 = highlighted (a*), 2 = playing (p*).
                 int32_t mode = c->blockColor.count(i) ? c->blockColor.at(i) : 0;
-                std::string key = std::string(entry.voice.empty() ? "" : "v") + (mode == 1 ? "a" : mode == 2 ? "p" : "") + "color";
+                std::string key = std::string(entry.voices.empty() ? "" : "v") + (mode == 1 ? "a" : mode == 2 ? "p" : "") + "color";
                 auto col = c->colors.find(key);
                 if (col == c->colors.end()) col = c->colors.find("color");
                 // Block i is frame (POS2 id + i) of the layout image when it has one, else stacked below.
@@ -3504,7 +3504,7 @@ void FesInstance::logMethod(Object& o, const std::string& m, const std::vector<s
         // values, each into its variable unless that is -1; the fourth is its flags & 4, set when
         // it has a voice (the backlogs show the voice button on it). The scripts ask only that one.
         int32_t i = arg(0);
-        bool voiced = log && i >= 0 && i < entries && !(*log)[static_cast<size_t>(i)].voice.empty();
+        bool voiced = log && i >= 0 && i < entries && !(*log)[static_cast<size_t>(i)].voices.empty();
         if (args.size() >= 5 && arg(4) != -1) globals_.set(arg(4), voiced ? 4 : 0);
     } else if (m == "pathinfo" && args.size() >= 3) {
         // `pathinfo <entry> <path var> <step var>` (0x778fa0 -> 0x75e9b0 -> 0x72e7f0): where the
@@ -3522,11 +3522,17 @@ void FesInstance::logMethod(Object& o, const std::string& m, const std::vector<s
         // The entries keep the text of the language they were shown in.
         o.logSub = arg(1, -1) >= 0;
     } else if (m == "lineinfo" && args.size() >= 3) {
-        // lineinfo <entry> <string var> <var>: the entry's voice file, and whether it has one.
+        // lineinfo <entry> <string var> <var>: where the entry's message is (cs2.exe 0x6d51e0 ->
+        // 0x68c310: its scene name and step), for the play-voice request, which plays every `pcm`
+        // of that step. Here the string is the entry's voices, one per line (only the requests
+        // 0xfffe0000 / 0xfffe0003 read it), and the number whether it has any.
         int32_t i = arg(0);
-        std::string voice = log && i >= 0 && i < entries ? (*log)[static_cast<size_t>(i)].voice : std::string();
-        globals_.setStr(arg(1), voice);
-        globals_.set(arg(2), voice.empty() ? 0 : 1);
+        std::string voices;
+        if (log && i >= 0 && i < entries) {
+            for (const auto& [ch, name] : (*log)[static_cast<size_t>(i)].voices) voices += (voices.empty() ? "" : "\n") + name;
+        }
+        globals_.setStr(arg(1), voices);
+        globals_.set(arg(2), voices.empty() ? 0 : 1);
     } else {
         unhandled("LOGSTRING." + m);
     }

@@ -105,6 +105,9 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // image load (0x06f5a0), every later one from its per-frame step too (Happiness 2 0x08abbf), the
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
     if (assets_.find("sscript.kcs")) player_.setModeEachFrame(kcsNativeCallSites(assets_.read("sscript.kcs"), 737) != 1);
+    // mcShake's hold: the six-parameter mcShake.kcs (Yukikoi, Eden, Nekopara, Amakano 2, ...) waits
+    // <hold> frames after each sway; Fruit's, Labyrinth's, REBELLIONS' and Ikinari's takes five.
+    if (assets_.find("mcShake.kcs")) player_.setShakeHold(kcsMotionParameters(assets_.read("mcShake.kcs")) >= 6);
     // The string variables main.kcs reads back from the global data at boot (the player's
     // names in Amakano+ and Amakano 2; Cyanotype's, Happiness 2's and Yukikoi's main.kcs read the
     // same two records, which nothing there uses), which sscript writes with the global flags.
@@ -1894,10 +1897,30 @@ bool Game::request(int64_t code, int32_t a, int32_t b) {
         return i >= 0 && static_cast<size_t>(i) < log.size() ? &log[static_cast<size_t>(i)] : nullptr;
     };
     switch (code) {
-    case 0xfffe0000:  // play voice: the file named in string variable `a`
-    case 0xfffe0003:  // (newer engines: the same, "CV" variant)
-        playVoiceFile(vars_.str(a));
+    case 0xfffe0000:  // play voice: the entry's voices, named in string variable `a` (`log lineinfo`)
+    case 0xfffe0003: {  // (newer engines: the same, "CV" variant)
+        // sscript plays every `pcm` of the entry's step at once (Yukikoi 0xef779 -> 0xc216f; Fruit
+        // 0x090ac5): each voice that loads gets a log voice slot at 100 x its character's volume
+        // (0xc295a) and plays; the first one also stops the scene's voices and the log's earlier
+        // ones (0xa8b93, native 156). The CV variant leaves out a voice the config mutes (0xc2d8b
+        // with 1), and if it leaves out every one nothing stops.
+        std::vector<std::string> voices;
+        const std::string list = vars_.str(a);
+        for (size_t at = 0; at <= list.size();) {
+            size_t nl = list.find('\n', at);
+            if (nl == std::string::npos) nl = list.size();
+            if (nl > at) voices.push_back(list.substr(at, nl - at));
+            at = nl + 1;
+        }
+        std::erase_if(voices, [&](const std::string& v) { return !assets_.find(v + ".ogg") || (code == 0xfffe0003 && !voiceAudible(v)); });
+        if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("log voices: " + std::to_string(voices.size()));
+        bool first = true;
+        for (size_t i = 0; i < voices.size(); ++i) {
+            playVoiceFile(voices[i], static_cast<int32_t>(i), 1.0f, first);
+            first = false;
+        }
         return true;
+    }
     case 0xfffe0001:  // speaker name of entry `a` into string variable `b`, in GAME/log/nameformat
         vars_.setStr(b, entry(a) && !entry(a)->name.empty() ? logNameFirst_ + entry(a)->name + logNameLast_
                                                              : std::string());
@@ -2062,25 +2085,54 @@ const std::vector<ScenePlayer::LogEntry>* Game::backlog() {
     return &backlogView_;
 }
 
-void Game::playVoiceFile(const std::string& voice) {
-    if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("play voice '" + voice + "'");
-    if (voice.empty() || !mixer_) return;
-    mixer_->stop(audio::Mixer::Bus::Voice, -1);
-    if (auto ref = assets_.find(voice + ".ogg")) {
-        if (soundConf_) {
-            const PartPath& path = filePath(voice);
-            if (!path.empty() && !soundValue(*path.back().first, path.back().second, "play")) return;
-            mixer_->play(audio::Mixer::Bus::Voice, 0, ref->archive->read(*ref->entry), false, 0, 1.0f);
-            startSound(static_cast<int>(audio::Mixer::Bus::Voice), 0, voice);
-            return;
-        }
-        mixer_->play(audio::Mixer::Bus::Voice, 0, ref->archive->read(*ref->entry), false, 0, volumeFor(2, voiceFor(voice)));
+bool Game::playVoiceFile(const std::string& voice, int32_t channel, float level, bool stopFirst) {
+    if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("play voice '" + voice + "' ch " + std::to_string(channel));
+    if (voice.empty() || !mixer_) return false;
+    if (stopFirst) mixer_->stop(audio::Mixer::Bus::Voice, -1);
+    auto ref = assets_.find(voice + ".ogg");
+    if (!ref) return false;
+    if (soundConf_) {
+        const PartPath& path = filePath(voice);
+        if (!path.empty() && !soundValue(*path.back().first, path.back().second, "play")) return false;
+        mixer_->play(audio::Mixer::Bus::Voice, channel, ref->archive->read(*ref->entry), false, 0, level);
+        startSound(static_cast<int>(audio::Mixer::Bus::Voice), channel, voice);
+        return true;
     }
+    mixer_->play(audio::Mixer::Bus::Voice, channel, ref->archive->read(*ref->entry), false, 0, volumeFor(2, voiceFor(voice)) * level);
+    return true;
+}
+
+bool Game::voiceAudible(const std::string& voice) {
+    // Yukikoi 0xa7ae0 / 0xc2d8b: with a soundconf its part's play switch (native 938 -> 944), else
+    // the scene's voiceoff entry (native 844) and the config's switch for the character (native 606:
+    // `play 3 <c>`). A volume slider at 0 does not mute: the voice still loads and plays silent.
+    if (soundConf_) {
+        const PartPath& path = filePath(voice);
+        return path.empty() || soundValue(*path.back().first, path.back().second, "play");
+    }
+    const VoiceEntry* v = voiceFor(voice);
+    if (!v) return true;
+    if (player_.voiceMuted(static_cast<size_t>(v - voices_.data()))) return false;
+    if (v->character >= 0) {
+        auto it = engineConfig_.find("play 3 " + std::to_string(v->character));
+        if (it != engineConfig_.end() && it->second == 0) return false;
+    }
+    return true;
 }
 
 void Game::replayVoice() {
-    if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("replay voice " + player_.currentVoice());
-    playVoiceFile(player_.currentVoice());
+    // The window's voice button (request 29, and 18; Yukikoi 0xa66ad, Fruit 0x07b5dd, the same in
+    // every sscript): every voice stops (native 159 on records 12-22), then each voice listed for
+    // the message starts in the same call, on the channel it was played on (strcpy into the
+    // record, 0xa3801, native 157), at the channel's `vol` level times its character's volume (as
+    // the line played it). Request 29 leaves out a voice the config mutes (0xa7ae0); Fruit's has
+    // no such test, and a muted voice plays silent here.
+    const auto& voices = player_.messageVoices();
+    if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("replay voices: " + std::to_string(voices.size()));
+    if (mixer_) mixer_->stop(audio::Mixer::Bus::Voice, -1);
+    for (const auto& [ch, name] : voices) {
+        playVoiceFile(name, ch, static_cast<float>(std::clamp(player_.channelLevel(2, ch), 0, 100)) / 100.0f, false);
+    }
 }
 
 void Game::loadNameTable() {

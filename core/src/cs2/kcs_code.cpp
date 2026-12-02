@@ -1,5 +1,6 @@
 #include "nyan/cs2/kcs_code.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <string>
@@ -101,6 +102,20 @@ bool kcsHasString(ByteSpan kcs, std::string_view text) {
     } catch (...) {
         return false;
     }
+}
+
+int32_t kcsMotionParameters(ByteSpan kcs) {
+    const std::vector<Instruction> code = instructions(kcs);
+    int32_t n = 0;
+    for (size_t i = 0; i + 1 < code.size(); ++i) {
+        const Instruction& mul = code[i];
+        const Instruction& index = code[i + 1];
+        if (mul.op == 0x03 && immediate(mul, 0) && immediate(mul, 1) && mul.value[0] == 4 && mul.value[1] >= 0 &&
+            mul.value[1] < 64 && index.op == 0x3e && static_cast<uint32_t>(index.value[0]) == 0x8000009cu) {
+            n = std::max(n, mul.value[1] + 1);
+        }
+    }
+    return n;
 }
 
 std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
