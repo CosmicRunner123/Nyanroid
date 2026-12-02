@@ -108,8 +108,21 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // The string variables main.kcs reads back from the global data at boot (the player's
     // names in Amakano+ and Amakano 2; Cyanotype's, Happiness 2's and Yukikoi's main.kcs read the
     // same two records, which nothing there uses), which sscript writes with the global flags.
+    bool advAutoLeft = false;
     if (assets_.find("main.kcs")) {
-        for (const auto& [key, var] : kcsGlobalStringReads(assets_.read("main.kcs"))) globalStrings_.push_back(var);
+        const Bytes main = assets_.read("main.kcs");
+        for (const auto& [key, var] : kcsGlobalStringReads(main)) globalStrings_.push_back(var);
+        // `autoleft` is adv.xml's where main.kcs reads it (Amakano 1 0x00503a -> m[0x800058a8], which
+        // request 2 tests at 0x0d42af; Amakano+, REBELLIONS, Hatsumira, Eden, Labyrinth, Himawari),
+        // else a setting (Nekopara's sscript 0x0a6496) or not there (Fruit, Ikinari).
+        advAutoLeft = kcsHasString(main, "etc/autoleft");
+    }
+    // How a translated message's parts go back together (CstlJoin): by the .cstl reader in the
+    // engine's own executable.
+    if (engineVersion_ != 0) {
+        player_.setTranslationJoin(assets_.vcodes() && assets_.vcodes()->cstlBreaks ? CstlJoin::ByLineBreaks
+                                   : engineVersion_ < 0x000200060001005Aull         ? CstlJoin::Together
+                                                                                    : CstlJoin::ByLine);
     }
     // `\t` text styles: read in the 2.6.1.90 exes (Yukikoi 0x5eaac0, Amakano 2, Cyanotype) and
     // Happiness 2's; Nekopara's 2.6.1.76 and Amakano 1's 2.6.1.73 have none. 2.6.1.80 (Hatsumira, LSG)
@@ -236,6 +249,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
             window_->setButtonMode(doc->intValue("etc/mesbtn/btnmode", 0) != 0);
             // etc/automag: pressing Auto while auto runs speeds it up (see stepAutoLevel).
             autoMag_ = doc->intValue("etc/automag", 0) != 0;
+            if (advAutoLeft) autoLeft_ = doc->intValue("etc/autoleft", 0) != 0;
             // etc/erase: the menus' black fade (see openMenu); main.kcs reads both, 1 when absent.
             eraseConfig_ = doc->intValue("etc/erase/config", 1) != 0;
             eraseSave_ = doc->intValue("etc/erase/save", 1) != 0;
@@ -298,8 +312,13 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
 
 void Game::loadEngineVersion() {
     // The engine is the game's main executable (sometimes shipped as .bin behind a small launcher):
-    // the largest top-level program with a version resource. Launchers, boot menus and uninstallers
-    // are far smaller.
+    // the one the archive codes came from (Happiness 2 ships a far larger updater), else the largest
+    // top-level program with a version resource. Launchers, boot menus and uninstallers are far
+    // smaller.
+    if (const auto& codes = assets_.vcodes()) {
+        if (auto f = folder_->open(codes->sourceFile)) engineVersion_ = peFileVersion(*f);
+        if (engineVersion_) return;
+    }
     uint64_t best = 0;
     for (const auto& n : folder_->list()) {
         std::string l = toLowerAscii(n);
@@ -461,6 +480,10 @@ void Game::loadConfig() {
     if (const XmlNode* g = doc->find("GAME/flag/global0")) {
         globalFrom_ = g->intValue("start", globalFrom_);
         globalTo_ = globalFrom_ + g->intValue("count", globalTo_ - globalFrom_);
+    }
+    if (const XmlNode* g = doc->find("GAME/flag/local0")) {
+        localFrom_ = g->intValue("start", localFrom_);
+        localTo_ = localFrom_ + g->intValue("count", localTo_ - localFrom_);
     }
     // <VOICE>: v00.. in order; entries of the voice group are numbered as characters.
     if (const XmlNode* voice = doc->child("VOICE")) {
@@ -1099,10 +1122,14 @@ void Game::execKcs(const std::string& name) {
     if (program != "sscript") {
         if (program == "movie" || program == "call_config") kcsExit_ = 0;
         if (program == "movie") {
-            // adv.xml: the file in sysstr/movie, its volume in sysflag/movie_vol, whether a
-            // click may cancel it in sysflag/movie_cancel.
+            // adv.xml: the file in sysstr/movie, its volume in sysflag/movie_vol, what may cancel it
+            // in sysflag/movie_cancel: bit 1 request 0 (Confirm: a left click, Enter), bit 2 request 1
+            // (Cancel: a right click, Esc) (movie.kcs 0x000086 / 0x0000b5, 0x000742, the same file in
+            // Amakano 2, Cyanotype and Happiness 2 and alike in Nekopara). REBELLIONS' movie.kcs
+            // reads no flag, and its adv.xml names none: either ends it (0x000522).
             int32_t volume = std::clamp(vars_.get(movieVolFlag_), 0, 100);
-            int32_t skip = vars_.get(movieCancelFlag_) ? 2 : 0;
+            const int32_t cancel = movieCancelFlag_ >= 0 ? vars_.get(movieCancelFlag_) : 3;
+            const int32_t skip = (cancel & 1 ? 2 : 0) | (cancel & 2 ? 1 : 0);  // Movie::skipMode's bits
             if (startMovie(vars_.str(movieStr_), skip, volume)) kcsMovie_ = true, kcsExit_ = -1;
             else if (player_.log) player_.log("execkcs movie: cannot play '" + vars_.str(movieStr_) + "'");
         } else if (program == "call_config" && assets_.find("call_config.kcs")) {
@@ -1141,6 +1168,13 @@ void Game::execKcs(const std::string& name) {
     viewing_ = mode == -5;
     std::string scene = vars_.str(bootString_);
     if (scene.empty()) scene = "start";
+    // Every sscript's start, whatever the mode, then puts the per-save flags (startup.xml
+    // GAME/flag/local0) back to 0, one by one (natives 790 with 0, 0, then 211: Cyanotype
+    // 0x0fb3d0, Nekopara 0x0e6b01, Fruit 0x0a7f55, Amakano 2 0x0fa49f, Labyrinth 0x0df60d, the same
+    // loop in the others); a load then brings its own. local1 (1024 on), the global flags and the
+    // strings stay. Without it a New Game after another story in one run kept its route flags:
+    // Cyanotype went on into another case, Happiness 2 stayed on the first route.
+    vars_.clearRange(localFrom_, localTo_);
     if (vars_.get(955) == 0) vars_.set(955, config_.height);  // sprite baseline: bottom of the screen
     sceneRunning_ = true;
     baseImage_.clear();  // see GameSession::renderFrame (`baseimg`)
@@ -1310,7 +1344,13 @@ bool Game::openChoiceScreen() {
     systemScreen_ = FesInstance::load(assets_, vars_, script, player_.frame(), &engineConfig_, this);
     if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
     if (!systemScreen_) return false;
+    // sscript's screen start (natives 645, then 448): local 0 the number of options, local 100 + i
+    // option i's id (Cyanotype 0x0e1a3f; every sscript: Fruit 0x09f5df, Nekopara 0x0d6f24, ...).
+    // Cyanotype's screen enables only options with an id, Happiness 2's dims and locks id 99.
+    // Not set: 150 + i (the read-option colour, in the newest sscripts) and 200 + i (the text word
+    // as a number), which no screen's buttons depend on.
     systemScreen_->setLocal(0, static_cast<int32_t>(choices.size()));
+    for (size_t i = 0; i < choices.size() && i < 50; ++i) systemScreen_->setLocal(100 + static_cast<int32_t>(i), choices[i].id);
     systemScreen_->log = [this](const std::string& m) {
         if (player_.log) player_.log(m);
     };
@@ -1395,6 +1435,11 @@ void Game::menuClosed(bool save, int32_t code) {
     // Amakano 2 sscript 0x0d425a at 0x0d451b, config 0x0df1e8 at 0x0df524; Amakano 1 0x0c52d5 /
     // 0x0cf9f5; Amakano+ 0x0c77f5 / 0x0d1f50). A load ends it with the story.
     if (back && player_.overlay()) player_.overlay()->setAsleep(false);
+    // Config's way back shows the window with etc/meswnd_restore/config on, whether it was up or
+    // the player had hidden it (Labyrinth 0x0d060d from steps 0x0cf869 / 0x0cf90b, Amakano 2
+    // 0x0df982: MES_SHOW 1 with no test of what it was; Fruit 0x09e3da always). The save / load
+    // state shows it only if it was up (Labyrinth 0x0c535b).
+    if (back && !save && restoreConfig_) configShowsWindow_ = true;
     if (back && (save ? eraseSave_ : eraseConfig_)) {
         menuStep_ = MenuStep::In;
         menuFrame_ = 0;
@@ -2332,7 +2377,10 @@ void Game::tick() {
             // (Amakano's sscript 0x0de969: native 9 posts the window's quit message; Labyrinth's
             // config.fes turns its save screen's -3 into -2).
             // Leaving the story keeps an autosave of where it was (the title's Continue).
-            if (code == -3 || (code == -2 && wasConfig)) {
+            // The config state (19) quits only on -2 (Fruit's sscript 0x09e1d2, Nekopara 0x0d4dbe,
+            // Amakano 2 0x0de969, Labyrinth 0x0cf78d: `eq -2`, then native 9); any other code goes
+            // back to the story. Fruit's config exits -3 whenever its menu closes.
+            if ((code == -3 && !wasConfig) || (code == -2 && wasConfig)) {
                 if (sceneRunning_) autosave();
                 quitRequested_ = true;
             }

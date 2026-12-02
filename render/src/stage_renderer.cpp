@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "font.hpp"
+#include "frame_ahead.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/font_select.hpp"
@@ -17,6 +18,9 @@
 
 namespace nyan::render {
 namespace {
+
+// How many of an animation's coming frames are decoded ahead (as many as the engine decodes first).
+constexpr size_t kDecodeAhead = 6;
 
 const char* kQuadVs = R"(#version 300 es
 layout(location = 0) in vec2 aPos;
@@ -380,7 +384,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     glBindVertexArray(0);
     glGenVertexArrays(1, &emptyVao_);
 
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
         glGenTextures(1, &t->tex);
         glBindTexture(GL_TEXTURE_2D, t->tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, opt_.virtualWidth, opt_.virtualHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -414,7 +418,7 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &surface_.fbo);
         glDeleteTextures(1, &surface_.tex);
     }
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
         if (t->stencil) glDeleteRenderbuffers(1, &t->stencil);
@@ -436,6 +440,7 @@ void StageRenderer::trimCache() {
     textures_.clear();
     lru_.clear();
     textureBytes_ = 0;
+    if (ahead_) ahead_->clear();
 }
 
 void StageRenderer::evict() {
@@ -451,7 +456,25 @@ void StageRenderer::evict() {
     }
 }
 
+bool StageRenderer::captureBase() {
+    if (!displayed_) return false;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, display_.fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, base_.fbo);
+    glBlitFramebuffer(0, 0, opt_.virtualWidth, opt_.virtualHeight, 0, 0, opt_.virtualWidth, opt_.virtualHeight, GL_COLOR_BUFFER_BIT,
+                      GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    haveBase_ = true;
+    return true;
+}
+
 const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
+    if (name == kBaseTexture) {
+        if (!haveBase_) return nullptr;
+        baseTexture_.id = base_.tex;
+        baseTexture_.width = opt_.virtualWidth;
+        baseTexture_.height = opt_.virtualHeight;
+        return &baseTexture_;
+    }
     auto it = textures_.find(name);
     if (it != textures_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second.lru);
@@ -512,14 +535,8 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     }
     Texture t;
     try {
-        // A frame of a multi-frame image keeps the parsed file for the next one (an animated event
-        // CG's frames, 14 MB each file, are asked for one per tick until they are all cached).
-        if (frameId < 0 || file != parsedFile_ || !parsed_) {
-            parsed_ = std::make_shared<cs2::HgImage>(cs2::HgImage::parse(ref->archive->read(*ref->entry)));
-            parsedFile_ = frameId < 0 ? std::string() : file;
-        }
-        std::shared_ptr<const cs2::HgImage> keep = parsed_;
-        if (frameId < 0) parsed_.reset();
+        const std::shared_ptr<const cs2::HgImage> keep =
+            frameId >= 0 ? sheet(*ref) : std::make_shared<cs2::HgImage>(cs2::HgImage::parse(ref->archive->read(*ref->entry)));
         const cs2::HgImage& img = *keep;
         size_t index = 0;
         bool found = frameId < 0;
@@ -539,8 +556,25 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
             missingTextures_[name] = true;
             return nullptr;
         }
-        cs2::RgbaImage px = img.decode(index);
         const cs2::HgFrame& f = img.frames()[index];
+        // A large animation's frames (Nekopara's animated event CGs: a full-screen JPEG for each frame
+        // drawn) are decoded ahead on another thread, the next ones of the file that aren't loaded.
+        cs2::RgbaImage px;
+        const size_t frames = img.frames().size();
+        if (frameId >= 0 && frames >= 6 && static_cast<uint64_t>(f.width) * f.height >= 512 * 512 && animation(file)) {
+            if (!ahead_) ahead_ = std::make_unique<FrameAhead>();
+            auto early = ahead_->take(img, index);
+            px = early ? std::move(*early) : img.decode(index);
+            const std::string suffix = name.substr(std::min(name.find('|'), name.size()));
+            std::vector<size_t> next;
+            for (size_t k = 1; k <= kDecodeAhead && k < frames; ++k) {
+                const size_t i = (index + k) % frames;
+                if (!textures_.count(file + "#" + std::to_string(img.frames()[i].id) + suffix)) next.push_back(i);
+            }
+            ahead_->want(keep, next);
+        } else {
+            px = img.decode(index);
+        }
         t.offsetX = f.offsetX;
         t.offsetY = f.offsetY;
         if (blurX > 0 || blurY > 0) {
@@ -589,6 +623,18 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     auto& stored = textures_.emplace(name, t).first->second;
     evict();
     return &stored;
+}
+
+std::shared_ptr<const cs2::HgImage> StageRenderer::sheet(const cs2::AssetRef& ref) {
+    auto it = std::find_if(sheets_.begin(), sheets_.end(), [&](const auto& s) { return s.first == ref.entry; });
+    if (it == sheets_.end()) {
+        auto img = std::make_shared<const cs2::HgImage>(cs2::HgImage::open(ref.archive->openEntry(*ref.entry)));
+        if (sheets_.size() >= 16) sheets_.pop_back();
+        sheets_.insert(sheets_.begin(), {ref.entry, std::move(img)});
+    } else if (it != sheets_.begin()) {
+        std::rotate(sheets_.begin(), it, it + 1);
+    }
+    return sheets_.front().second;
 }
 
 const StageRenderer::Texture* StageRenderer::userGlyph(uint32_t cp) {
@@ -1431,6 +1477,16 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
         return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
     };
     std::vector<std::pair<float, int32_t>> order;
+    // The FE screens under the story (setUnderQuads), one entry per run of one depth. They were there
+    // before the story's planes, so they stay under those of the same depth.
+    constexpr int32_t kUnderKey = -3000000;
+    std::vector<size_t> underRuns;
+    for (size_t i = 0; i < underQuads_.size(); ++i) {
+        if (i > 0 && underQuads_[i].layer == underQuads_[i - 1].layer) continue;
+        order.push_back({static_cast<float>(underQuads_[i].layer), kUnderKey - static_cast<int32_t>(underRuns.size())});
+        underRuns.push_back(i);
+    }
+    underRuns.push_back(underQuads_.size());
     for (auto& [n, items] : byPlane) {
         std::stable_sort(items.begin(), items.end(),
                          [&](const PlaneItem& x, const PlaneItem& y) { return imageDepth(x) < imageDepth(y); });
@@ -1461,6 +1517,11 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
     }
     std::stable_sort(order.begin(), order.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
     for (const auto& [d, n] : order) {
+        if (n <= kUnderKey) {
+            const auto run = static_cast<size_t>(kUnderKey - n);
+            drawUnder(underRuns[run], underRuns[run + 1]);
+            continue;
+        }
         if (n <= kParticleKey) {
             drawParticles(stage, stage.particles.at(kParticleKey - n), frame);
             continue;
@@ -1485,6 +1546,17 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
         it = planeVideos_.erase(it);
     }
     flush();
+}
+
+void StageRenderer::drawUnder(size_t from, size_t to) {
+    // In the scene's own pixels (the target is bound, begin() done).
+    flush();
+    const float x = viewX_, y = viewY_, scale = viewScale_;
+    viewX_ = viewY_ = 0;
+    viewScale_ = 1;
+    drawQuads({underQuads_.begin() + static_cast<std::ptrdiff_t>(from), underQuads_.begin() + static_cast<std::ptrdiff_t>(to)});
+    flush();
+    viewX_ = x, viewY_ = y, viewScale_ = scale;
 }
 
 void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame) {
@@ -2264,19 +2336,24 @@ void StageRenderer::drawText(const std::string& text, float x, float y, float si
 std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::MessageText& text, const Rect& area,
                                                                    const float sizes[5], float lineHeight,
                                                                    const Rect* alignBox) const {
-    // Work in window pixels so wrapping matches the rasterised glyph metrics exactly.
+    // In the game's own pixels, the result placed on the screen at the end: the engine measures and
+    // lays out its text at the game's size whatever the window's (grisaia.exe 0x548670 / 0x548430,
+    // Nekopara 0x693240, Amakano 2 0x625b00: the glyph's size +0x1c into the measure, no window
+    // scale), so a line breaks at the same place on every screen, also where a word ends exactly at
+    // the edge. Measured at the screen's size, rounding made Fruit's letters 4% too wide at
+    // 1280x720, and a full page took a fifth line, off the screen.
     std::vector<LaidGlyph> out;
-    float left = viewX_ + area.x * viewScale_;
-    float right = left + area.w * viewScale_;
-    float lineH = lineHeight * viewScale_;
+    const float left = area.x;
+    const float right = left + area.w;
+    const float lineH = lineHeight;
     float penX = left;
-    float penY = viewY_ + area.y * viewScale_;
+    float penY = area.y;
     const float startY = penY;
     size_t lineStart = 0;  // index in `out` of the first glyph on the current line
 
     struct Item {
         uint32_t cp;
-        int px;
+        int px;         // the size in the game's pixels
         float size;
         uint32_t color;
         uint8_t align;
@@ -2289,7 +2366,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         // `\f<n>`: pixels outright; `\f+<n>` / `\f-<n>`: from the level's size (cs2.exe 0x6937a0).
         float size = span.px >= 0 ? static_cast<float>(span.px)
                                   : std::max(1.0f, sizes[std::clamp(static_cast<int>(span.size) + 2, 0, 4)] + span.dpx);
-        int px = std::max(1, static_cast<int>(std::lround(size * viewScale_)));
+        int px = std::max(1, static_cast<int>(std::lround(size)));
         for (size_t i = 0; i < span.text.size();) {
             const uint32_t cp = nextCodepoint(span.text, i);
             items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic});
@@ -2300,21 +2377,20 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     // the font size, a half-width (ASCII/half-width kana) character half a cell. Glyphs are
     // centred in their cell.
     auto cellOf = [&](const Item& it) {
-        float cell = it.size * viewScale_;
         // Proportional text (`layout fontfix 0`): each glyph its own advance, rounded to whole pixels
         // as the engine's FreeType renderer does (Yukikoi's English lines measure exactly so).
         if (proportional_ && !isUserGlyph(it.cp)) return std::round(cur_->glyph(it.cp, it.px).advance);
         // A double-byte character is `size` wide in fixed mode, whatever its glyph's width (grisaia.exe
         // 0x546a30, the GDI measure): Amakano 1's ’ in Meiryo takes a whole cell on PC.
-        if (isWide(it.cp) || it.dbcs || isUserGlyph(it.cp)) return cell;
+        if (isWide(it.cp) || it.dbcs || isUserGlyph(it.cp)) return it.size;
         // A single-byte character in fixed mode: its own width, at least (size + 1) / 2 whole pixels
         // (grisaia.exe 0x546a30, the GDI measure: GetTextExtentPoint32 raised to that minimum). GDI's
         // widths are the hinted advances, the scaled ones rounded to whole pixels: Amakano 1's Meiryo
         // lines on PC run 9-10 pixels longer than floored widths give (MS Gothic's and Grisaia's
         // half-width letters are the same either way).
-        return std::max(std::floor((it.size + 1.0f) / 2.0f) * viewScale_, std::round(cur_->glyph(it.cp, it.px).advance));
+        return std::max(std::floor((it.size + 1.0f) / 2.0f), std::round(cur_->glyph(it.cp, it.px).advance));
     };
-    auto advanceOf = [&](const Item& it) { return cellOf(it) + letterSpacing_ * viewScale_; };
+    auto advanceOf = [&](const Item& it) { return cellOf(it) + letterSpacing_; };
     // `layout indent` (grisaia.exe 0x54a670 with 0x549ba0 / 0x549af0): when the text opens with a
     // bracket, every later line (wrapped or after a newline) starts that bracket's width in, unless
     // it begins with a bracket itself. The engine's sets: （［｛「『([{｢, and the same without 『.
@@ -2331,19 +2407,21 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     auto lineLeft = [&](size_t next) { return next < items.size() && opensBracket(items[next].cp) ? left : left + hang; };
 
     // Line breaks (cs2.exe 0x695640 with 0x694b90 / 0x694c50 / 0x694ec0; grisaia.exe 0x54a670 with
-    // 0x549c80 / 0x549d40 / 0x549fb0). A glyph that would end past width - margin right ends the
-    // line, and the break is then adjusted with the text object's sets (cs2::FesInstance::
-    // kKinsokuDefaults, or the script's `layout prof`):
+    // 0x549c80 / 0x549d40 / 0x549fb0; ported in engineBreak below). A glyph that would end past
+    // width - margin right ends the line, and the break is then adjusted with the text object's sets
+    // (cs2::FesInstance::kKinsokuDefaults, or the script's `layout prof`), in short:
     // - an opener (set 1) is not left at a line's end: it moves down (0x694b90);
     // - a no-line-start character (set 0) that overflows stays on the line when it fits in the box's
     //   full width (the right margin is room for it; a full-width space always stays), else it pulls
     //   up to three characters back down with it so the next line does not start with it (0x694c50);
     // - a group the break falls inside stays whole on the line when its rest fits in the full width,
-    //   else it moves down whole (0x694ec0; set 2's …‥― runs too). The engine's groups are `[...]`
+    //   and so do the set 0 characters right after it, the plain space among them, else it moves down
+    //   whole (0x694ec0, the characters after it from 0x695081 and back to before the group at
+    //   0x69516b; set 2's …‥― runs too). The engine's groups are `[...]`
     //   (0x696010 / 0x692a60); English text breaks only between words on PC, so each run of
     //   characters other than spaces holding a single-byte one (with the punctuation on it) is a
     //   group here (fitted: Nekopara 3 and Yukikoi's English lines against PC screenshots).
-    const float fullRight = right + wrapSlack_ * viewScale_;
+    const float fullRight = right + wrapSlack_;
     std::u32string sets[3];
     static const std::u32string punct = [] {
         std::u32string all;
@@ -2373,6 +2451,15 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     // text also keeps unbracketed words whole (Fitted: Nekopara's and Yukikoi's English, all
     // proportional, break only between words on PC, by a mechanism not found; fixed-pitch text
     // breaks inside them, as Amakano 1's translation does on PC).
+    // A proportional word (fitted, above): the attached run from i holding a single-byte character;
+    // i itself when there is none.
+    auto wordEnd = [&](size_t i) {
+        size_t j = i;
+        bool narrow = false;
+        while (proportional_ && j < items.size() && items[j].group < 0 && items[j].cp != ' ' && items[j].cp != '\n' && attaches(items[j].cp))
+            narrow |= !isWide(items[j++].cp);
+        return narrow ? j : i;
+    };
     auto unitEnd = [&](size_t i) {
         const uint32_t cp = items[i].cp;
         if (items[i].group >= 0) {
@@ -2381,27 +2468,139 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             return j;
         }
         if (cp == ' ' || cp == '\n') return i + 1;
-        size_t j = i;
-        bool narrow = false;
-        while (proportional_ && j < items.size() && items[j].group < 0 && items[j].cp != ' ' && items[j].cp != '\n' && attaches(items[j].cp))
-            narrow |= !isWide(items[j++].cp);
-        if (narrow) return j;
+        if (const size_t j = wordEnd(i); j > i) return j;
         if (inSet(2, cp)) {
-            j = i;
+            size_t j = i;
             while (j < items.size() && inSet(2, items[j].cp)) ++j;
             return j;
         }
         return i + 1;
     };
+    // Where each proportional word starts (for a break that would split one).
+    std::vector<size_t> wordStart(items.size(), SIZE_MAX);
+    for (size_t i = 0; i < items.size();) {
+        const size_t j = items[i].group < 0 ? wordEnd(i) : i;
+        for (size_t k = i; k < j; ++k) wordStart[k] = i;
+        i = std::max(j, i + 1);
+    }
+    // The engine's adjustment of a break when item `over` would end past the margin, the pen then at
+    // x (cs2.exe 0x695640 -> 0x694b90, 0x694c50, then 0x694ec0 when that returns 1; grisaia.exe
+    // 0x54a670 -> 0x549c80, 0x549d40, 0x549fb0; REBELLIONS.exe 0x545dce). Returns the last item kept
+    // on the line. R is the room in the full width from x. In order:
+    // - an opener (set 1) does not end a line: the break moves back over openers;
+    // - no-line-start characters (set 0) from `over` on hang while each is narrower than the room
+    //   left (a full-width space always), the room losing each one's width and letter spacing; after
+    //   a hung 。 the next one does not hang, and the group step is skipped. One that does not fit
+    //   pulls the break back over up to three set-0 characters before it and the character before
+    //   them, so that character opens the next line; with four or more the break stays;
+    // - a run the break now splits (a [..] group or a run of one set-2 character) stays whole on the
+    //   line if the rest of it is narrower than R, and the set-0 characters after it (line breaks
+    //   passed over) fit in what is left, bare widths each; otherwise it moves down whole.
+    auto engineBreak = [&](size_t over, float x) {
+        const size_t first = lineStart;
+        const float R = fullRight - x;
+        size_t end = over - 1;
+        while (end > first && inSet(1, items[end].cp)) --end;
+        bool groups = items[end].cp != '\n';
+        if (groups) {
+            float room = R;
+            uint32_t prev = 0;
+            for (size_t j = end + 1; j < items.size(); ++j) {
+                const uint32_t cp = items[j].cp;
+                if (cp == '\n') {
+                    end = j;
+                    break;
+                }
+                if (!inSet(0, cp)) break;
+                if (prev == 0x3002 && cp != 0x3002) {
+                    groups = false;
+                    break;
+                }
+                if (room <= cellOf(items[j]) && cp != 0x3000) {
+                    const size_t keep = end;
+                    for (int n = 0; end > first; ++n) {
+                        if (n > 3) {
+                            end = keep;
+                            break;
+                        }
+                        if (items[end].cp != '\n' && !inSet(0, items[end].cp)) {
+                            --end;
+                            break;
+                        }
+                        --end;
+                    }
+                    break;
+                }
+                end = j;
+                room -= advanceOf(items[j]);
+                prev = cp;
+            }
+        }
+        if (!groups) return end;
+        size_t k = end;
+        int32_t group = -1;
+        uint32_t code = 0;
+        bool run = false;
+        for (; k > first; --k) {
+            const Item& t = items[k];
+            if (t.cp == '\n') continue;
+            if (!inSet(2, t.cp)) {
+                if (t.group < 0 || (group >= 0 && t.group != group)) break;
+                group = t.group;
+            }
+            run = true;
+            code = t.cp;
+        }
+        if (!run) return end;
+        size_t u = end + 1;
+        bool splits = false;
+        for (; u < items.size(); ++u) {
+            if (items[u].cp == '\n') continue;
+            if (group < 0 ? items[u].cp != code : items[u].group != group) break;
+            splits = true;
+        }
+        if (!splits) return end;
+        float rest = 0;
+        for (size_t v = end + 1; v < u; ++v) rest += items[v].cp == '\n' ? 0.0f : cellOf(items[v]);
+        if (rest >= R) return k;
+        end = u - 1;
+        float room = R - rest;
+        for (size_t v = u; v < items.size(); ++v) {
+            if (items[v].cp == '\n') {
+                end = v;
+                continue;
+            }
+            if (!inSet(0, items[v].cp)) break;
+            if (cellOf(items[v]) > room) return k;
+            end = v;
+            room -= cellOf(items[v]);
+        }
+        return end;
+    };
     size_t unit = 0;  // the end of the unit being placed
+    size_t forced = SIZE_MAX;  // a break decided ahead: the line ends after this item
     for (size_t i = 0; i < items.size(); ++i) {
         const Item& it = items[i];
+        if (forced != SIZE_MAX && i > forced) {
+            if (items[forced].cp != '\n') {
+                penX = lineLeft(i);
+                penY += lineH;
+                lineStart = out.size();
+            }
+            forced = SIZE_MAX;
+            unit = i;
+        }
         if (it.cp == '\n') {
             out.push_back({0, penX, penY, it.size, it.color, -1, penX, 0, it.align});
+            // Before a forced end the break stays on the line with no width, and the line goes on
+            // to that end (cs2.exe 0x695640, grisaia.exe 0x54a670 give every item up to it one line;
+            // a break only gets a position).
+            if (forced != SIZE_MAX && i < forced) continue;
             penX = lineLeft(i + 1);
             penY += lineH;
             lineStart = out.size();
             unit = i + 1;
+            if (forced == i) forced = SIZE_MAX;
             continue;
         }
         if (i >= unit) {
@@ -2410,33 +2609,28 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             float w = 0;
             for (size_t j = i; j < unit; ++j) w += advanceOf(items[j]);
             size_t breakAt = SIZE_MAX;  // the item the next line starts with
-            if (it.cp != ' ' && out.size() > lineStart && penX + w > right) {
-                const bool group = unit - i > 1 || !isWide(it.cp);
-                if (group) {
+            if (forced == SIZE_MAX && it.cp != ' ' && out.size() > lineStart && penX + w > right) {
+                if (wordEnd(i) == unit && unit > i && (unit - i > 1 || !inSet(0, it.cp))) {
+                    // A proportional word (fitted): whole on the line if its first glyph fits within
+                    // the margin and all of it within the full width, else down.
                     if (!(penX + advanceOf(it) <= right && penX + w < fullRight)) breakAt = i;
-                } else if (inSet(0, it.cp)) {
-                    if (it.cp != 0x3000 && penX + w >= fullRight) {
-                        // It does not fit: up to three characters before it come down too, so the
-                        // line below starts with one that may.
-                        breakAt = i;
-                        for (size_t e = i, n = 0; e > lineStart + 1 && n <= 3; ++n) {
-                            --e;
-                            const uint32_t c = items[e].cp;
-                            if (c != ' ' && !inSet(0, c)) {
-                                breakAt = e;
-                                break;
-                            }
-                        }
-                    }
+                    while (breakAt != SIZE_MAX && breakAt > lineStart + 1 && inSet(1, items[breakAt - 1].cp)) --breakAt;
                 } else {
-                    breakAt = i;
+                    size_t o = i;
+                    float x = penX;
+                    while (o < unit && x + cellOf(items[o]) <= right) x += advanceOf(items[o++]);
+                    if (o < unit) {
+                        // The end may lie past a line break: 0x694ec0's set-0 scan passes it
+                        // (cs2.exe 0x695081, grisaia.exe 0x54a1be: a break moves the end on).
+                        size_t end = engineBreak(o, x);
+                        // Nor does a break split a proportional word (fitted, as above).
+                        if (end + 1 < items.size() && wordStart[end + 1] != SIZE_MAX && wordStart[end + 1] == wordStart[end] &&
+                            wordStart[end] > lineStart)
+                            end = wordStart[end] - 1;
+                        if (end < i) breakAt = end + 1;
+                        else forced = end;
+                    }
                 }
-                // An opener never ends a line.
-                while (breakAt != SIZE_MAX && breakAt > lineStart + 1 && inSet(1, items[breakAt - 1].cp)) --breakAt;
-                // A break pulled back into a group goes before the group (0x694ec0 moves it down).
-                while (breakAt != SIZE_MAX && breakAt > lineStart + 1 && items[breakAt].group >= 0 &&
-                       items[breakAt - 1].group == items[breakAt].group)
-                    --breakAt;
             }
             if (breakAt != SIZE_MAX) {
                 out.resize(breakAt);
@@ -2470,8 +2664,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     // left to right in runs of one alignment. A centred run moves into the middle of the room left
     // on the line, a right-aligned run to its end; text after a run follows it. A run that starts
     // the line measures its room from the align box.
-    const float boxLeft = alignBox ? viewX_ + alignBox->x * viewScale_ : left;
-    const float boxRight = alignBox ? boxLeft + alignBox->w * viewScale_ : right;
+    const float boxLeft = alignBox ? alignBox->x : left;
+    const float boxRight = alignBox ? boxLeft + alignBox->w : right;
     for (size_t a = 0; a < out.size();) {
         size_t b = a;
         while (b < out.size() && out[b].y == out[a].y) ++b;
@@ -2497,6 +2691,12 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             r = e;
         }
         a = b;
+    }
+    for (LaidGlyph& g : out) {
+        g.x = viewX_ + g.x * viewScale_;
+        g.y = viewY_ + g.y * viewScale_;
+        g.pen = viewX_ + g.pen * viewScale_;
+        g.adv *= viewScale_;
     }
     return out;
 }
@@ -2776,7 +2976,8 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                     // layout and font, from the top of the main text's last line.
                     float subSizes[5];
                     for (int i = 0; i < 5; ++i) subSizes[i] = static_cast<float>(subLayout_.sizes[i]);
-                    const float endY = glyphs.empty() ? 0.0f : glyphs.back().y - glyphs.back().size - static_cast<float>(L->text.y);
+                    // In game pixels (layoutMessage gives the screen's).
+                    const float endY = glyphs.empty() ? 0.0f : (glyphs.back().y - viewY_) / viewScale_ - glyphs.back().size - static_cast<float>(L->text.y);
                     const int32_t sl = subLayout_.margin[0] >= 0 ? subLayout_.margin[0] : 0;
                     const int32_t st = subLayout_.margin[1] >= 0 ? subLayout_.margin[1] : 0;
                     const int32_t sr = subLayout_.margin[2] >= 0 ? subLayout_.margin[2] : 0;
@@ -2881,6 +3082,8 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
 StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
     // Text laid out on the engine's cell grid (full-width = size, half-width = size / 2), wrapped
     // at the line width, cut after `maxLines`, aligned per line; glyphs start at the line's top.
+    // Widths are measured at the game's own size, as the engine does (see layoutMessage), so the
+    // lines are the same on every screen. (Fitted: the half-width cells' floor.)
     BoxLayout L;
     const float size = q.textSize > 0 ? q.textSize : 12;
     L.boxW = q.x[2] - q.x[0];
@@ -2905,14 +3108,14 @@ StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
         cps.push_back(nextCodepoint(q.text, i));
         sizes.push_back(curSize);
     }
-    auto pxOf = [&](size_t i) { return std::max(1, static_cast<int>(std::lround(sizes[i] * viewScale_))); };
+    auto pxOf = [&](size_t i) { return std::max(1, static_cast<int>(std::lround(sizes[i]))); };
     L.cells.assign(cps.size(), 0.0f);
     for (size_t i = 0; i < cps.size(); ++i) {
         const uint32_t cp = cps[i];
         if (cp == '\n') continue;
-        if (q.proportional && !isUserGlyph(cp)) L.cells[i] = std::round(cur_->glyph(cp, pxOf(i)).advance) / viewScale_;
+        if (q.proportional && !isUserGlyph(cp)) L.cells[i] = std::round(cur_->glyph(cp, pxOf(i)).advance);
         else if (isWide(cp) || isUserGlyph(cp)) L.cells[i] = sizes[i];
-        else L.cells[i] = std::max(sizes[i] / 2, std::floor(cur_->glyph(cp, pxOf(i)).advance) / viewScale_);
+        else L.cells[i] = std::max(sizes[i] / 2, std::floor(cur_->glyph(cp, pxOf(i)).advance));
     }
 
     // Break into lines: [begin, end) code point ranges and their widths.
@@ -3317,6 +3520,19 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
                            const std::vector<cs2::FesQuad>* top) {
     windowQuads_ = window;
     lastOverlay_ = overlay;
+    // As a story starts over a menu that stays up, the menu is what was on screen, so it is what the
+    // story's first transition starts from. Its first frame drawn may be past that transition's
+    // start (a late frame runs several updates), which would fade from the last story's picture.
+    if (!underQuads_.empty() && !hadUnder_) {
+        glBindFramebuffer(GL_FRAMEBUFFER, display_.fbo);
+        glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        begin(opt_.virtualWidth, opt_.virtualHeight);
+        drawUnder(0, underQuads_.size());
+        displayed_ = true;
+    }
+    hadUnder_ = !underQuads_.empty();
     drawScene(stage, frame);
     composite(stage, frame);
 

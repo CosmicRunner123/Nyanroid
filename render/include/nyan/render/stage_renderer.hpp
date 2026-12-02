@@ -34,6 +34,8 @@ struct Rect {
 
 // Draws a cs2::Stage with OpenGL ES 3.0. Must be created, used and destroyed
 // on the thread that owns the GL context.
+class FrameAhead;
+
 class StageRenderer {
 public:
     struct Options {
@@ -142,6 +144,20 @@ public:
     void setWindowTextLayer(int32_t layer) { windowTextLayer_ = layer; }
     // Black over the whole game frame, 0..1 (the fade around a load).
     void setScreenFade(float a) { screenFade_ = a; }
+    // FE screens that stay up under the story (the menu Nekopara's movie player leaves open while
+    // its scenes run), drawn among its planes by their `layer`. The engine has one list of planes,
+    // its FE screens' and the story's, sorted by depth (a lower one is under; equal ones keep their
+    // order: Nekopara's cs2.exe 0x67b800, 0x678ee0, 0x678f90): an FE PLANE's is its PRI (0x65cca0),
+    // story plane n's 5000 + 1000 n (sscript 0x08d50b, native 88).
+    void setUnderQuads(std::vector<cs2::FesQuad> quads) { underQuads_ = std::move(quads); }
+    // The frame last shown (the story's picture), kept as the texture kBaseTexture names (a scene's
+    // `baseimg`); false before anything was shown.
+    bool captureBase();
+    static constexpr const char* kBaseTexture = "@base";
+    // Where the split between these and the screens over the story is made (fitted: the engine
+    // has none): the top of what its screen effects take (0 to 45000), past every story plane and
+    // below the window (60000).
+    static constexpr int32_t kUnderStory = 45000;
     // The story (the stage, its overlays and the window) not drawn: black under the top screen
     // (an in-game menu's, Game::menuHidesStory).
     void setStoryHidden(bool on) { storyHidden_ = on; }
@@ -390,6 +406,9 @@ private:
     bool multiply_ = false;  // the current batch blends as an E-mote multiply layer
     bool alphaTest_ = false;  // the current batch discards alpha <= 64/255 (E-mote stencil masks)
     std::vector<cs2::FesQuad> sideQuads_;
+    std::vector<cs2::FesQuad> underQuads_;
+    bool hadUnder_ = false;  // they were there at the last frame
+    void drawUnder(size_t from, size_t to);
     std::array<float, 3> tone_{1, 1, 1};  // colour scale for quads being emitted (an image's `tone`)
     GLint uPrev_ = -1, uNext_ = -1, uMask_ = -1, uT_ = -1, uKind_ = -1, uHasMask_ = -1, uHard_ = -1;
     // An FE script's `rwipe` / `rdraw` over the whole screen: the frame as last shown, drawn over the
@@ -409,6 +428,9 @@ private:
         GLuint stencil = 0;  // scene target only: plane shapes are stencilled
     };
     Target scene_, prev_, display_;
+    Target base_;  // captureBase
+    bool haveBase_ = false;
+    Texture baseTexture_;  // what texture() hands out for kBaseTexture
     Target surface_;  // a plane drawn flat for `raster`, sized to its mesh
     // A plane's own cross-fade (`draw ... <plane>`): its images before and after, and their mix.
     std::optional<std::pair<int32_t, int32_t>> novelEnd_;
@@ -456,8 +478,12 @@ private:
 
     std::unordered_map<std::string, Texture> textures_;
     std::unordered_map<std::string, bool> missingTextures_;
-    std::shared_ptr<cs2::HgImage> parsed_;  // the multi-frame image last read (see texture)
-    std::string parsedFile_;
+    // The multi-frame images last used, newest first: their frame headers (and the whole file of a
+    // small one, see cs2::HgImage::open), so going from one to another and back costs nothing. The
+    // engine keeps each loaded image's frames too (cs2.exe 0x745ba0).
+    std::vector<std::pair<const cs2::KifEntry*, std::shared_ptr<const cs2::HgImage>>> sheets_;
+    std::shared_ptr<const cs2::HgImage> sheet(const cs2::AssetRef& ref);
+    std::unique_ptr<FrameAhead> ahead_;  // an animation's coming frames
     std::unordered_map<std::string, std::shared_ptr<const cs2::AnmScript>> animations_;
     const cs2::AnmScript* animation(const std::string& part);
     // A part's script for an image the scene player hasn't stepped yet (it makes the image's own

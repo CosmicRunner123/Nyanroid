@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -22,6 +23,9 @@ public:
         return it == strs_.end() ? empty : it->second;
     }
     void setStr(int32_t index, std::string value) { strs_[index] = std::move(value); }
+
+    // Every number in [from, to) back to 0.
+    void clearRange(int32_t from, int32_t to) { ints_.erase(ints_.lower_bound(from), ints_.lower_bound(std::max(from, to))); }
 
     const std::map<int32_t, int32_t>& ints() const { return ints_; }
     const std::map<int32_t, std::string>& strs() const { return strs_; }

@@ -174,6 +174,11 @@ public:
     void setModes(bool skip, bool autoMode, bool forceSkip);
     // adv.xml etc/automag (read by main.kcs: Yukikoi 0x0055d0 -> m[0x80005990]; 0 when missing).
     bool autoMagEnabled() const { return autoMag_; }
+    // A config menu went back to the story showing the window (Game::menuClosed): a window the
+    // player hid comes back too.
+    bool takeConfigShowsWindow() { return std::exchange(configShowsWindow_, false); }
+    // A click in auto mode reads on and leaves auto running (GameSession::storyAction).
+    bool autoLeft() const { return autoLeft_ ? *autoLeft_ : conf("autoleft", 0) != 0; }
     // The Auto request (window request 14, or the key) while auto runs, with automag on (Yukikoi's
     // sscript 0x0ed7c5), and the speed keys (requests 24 / 25, 0x0ee3a1 / 0x0ee433): the auto level
     // (m[0x84444]) doubles up to 32 or halves down to 1, and the wait is timed again.
@@ -240,7 +245,13 @@ public:
     // its own task message 0x1d with 1 (native 694, Amakano 1 0x0cf1b7 / 0x0c4bed) just before it
     // opens the screen and with 0 when the screen exits (0x0cee17 / 0x0c479d). The screen's task is
     // a child too, made after. On PC the black stays from the fade until the screen's own fade-in.
-    bool menuHidesStory() const { return menuStep_ == MenuStep::Open && systemScreen_ != nullptr; }
+    // Only with adv.xml's etc/erase on for that menu: the block that takes the story's images off and
+    // hides its planes runs only then (Labyrinth's config 0x0cfc25 tests erase/config, save / load
+    // 0x0c565b erase/save). Labyrinth's right-click menu (erase off) cross-fades from the story on PC
+    // (frame means 61 to 23 and back, no black), so the story stays under it.
+    bool menuHidesStory() const {
+        return menuStep_ == MenuStep::Open && systemScreen_ != nullptr && (menuScreen_ == "saveload" ? eraseSave_ : eraseConfig_);
+    }
     float menuFade() const;
     bool hasLastChoice() const { return player_.lastChoice().has_value(); }
 
@@ -409,7 +420,7 @@ private:
     int32_t bootFlag_ = 512;     // adv.xml sysflag/boot: how sscript starts (-1 new game, >=0 load slot)
     int32_t bootString_ = 200;   // adv.xml sysstr/boot: first scene name
     int32_t movieVolFlag_ = 514;     // adv.xml sysflag/movie_vol: a screen script's movie volume
-    int32_t movieCancelFlag_ = 515;  // adv.xml sysflag/movie_cancel: a click may end it
+    int32_t movieCancelFlag_ = -1;  // adv.xml sysflag/movie_cancel: which clicks may end it (-1: none given)
     int32_t movieStr_ = 500;         // adv.xml sysstr/movie: its file
     bool kcsMovie_ = false;          // movie.kcs is playing (execkcs movie)
     // The open system screen is a kcs program's (call_config.kcs's config.fes): it stays open with
@@ -437,6 +448,7 @@ private:
     bool quitRequested_ = false;
     void startFlow();   // adv.xml sysflag/sltype: 0 save screen, 1 load screen   // adv.xml sysflag/slmode: 0 from the title, 1 in game
     int32_t globalFrom_ = 512, globalTo_ = 1024;  // startup.xml GAME/flag/global0: kept across loads
+    int32_t localFrom_ = 0, localTo_ = 512;  // GAME/flag/local0: 0 at every story start (execKcs)
     std::unique_ptr<FesInstance> systemScreen_;
     // Touch mode's states (m[0x28bc4] in mode 27): 0 setup, 1 idle, 4 play, 5 playing, 2 stop,
     // 3 stopping.
@@ -528,6 +540,8 @@ private:
     bool currentRead_ = false;
     bool skipMode_ = false, autoMode_ = false, forceSkip_ = false;
     bool autoMag_ = false;
+    std::optional<bool> autoLeft_;  // adv.xml etc/autoleft, where main.kcs reads it
+    bool configShowsWindow_ = false;
     int32_t autoLevel_ = 1;          // sscript m[0x84444] (Fruit m[0x47498]): 1, 2, 4 ... 32
     bool autoQuietStop_ = false;
     int32_t autoResumeLevel_ = 0;

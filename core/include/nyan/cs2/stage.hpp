@@ -409,6 +409,9 @@ struct ParticleLayer {
 struct Choice {
     std::string target;  // scene to jump to
     std::string prompt;  // UTF-8
+    // The option's id word through the calculator, for its screen (local 100 + i; see
+    // ScenePlayer::chooseOption). Not saved: a load reads the option lines again.
+    int32_t id = 0;
 };
 
 struct MessageWindow {
@@ -505,6 +508,19 @@ struct Stage {
 
     std::map<int32_t, StageImage>& layer(Layer l) { return layers[static_cast<size_t>(l)]; }
     const std::map<int32_t, StageImage>& layer(Layer l) const { return layers[static_cast<size_t>(l)]; }
+
+    // What is left of it under a screen the scene runs (ScenePlayer::screenHidesStory): no images,
+    // planes, E-mote banks or transition; the particle layers, the camera they follow, the window.
+    Stage withoutPictures() const {
+        Stage s;
+        s.particles = particles;
+        if (auto camera = planes.find(kCameraPlane); camera != planes.end()) s.planes.insert(*camera);
+        s.window = window;
+        s.choices = choices;
+        s.choiceScript = choiceScript;
+        s.transition.id = transition.id;
+        return s;
+    }
 };
 
 }  // namespace nyan::cs2

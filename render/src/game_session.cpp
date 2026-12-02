@@ -83,22 +83,22 @@ void GameSession::systemRequest(int32_t n) {
     auto log = [&](const std::string& m) {
         if (game_->player().log) game_->player().log(m);
     };
-    // `send 0xffff0003 0 <n>` from the message window: the engine's story commands.
+    // `send 0xffff0003 0 <n>` from the message window: the engine's story commands, as the keys'.
     switch (n) {
-    case 3: windowHidden_ = true; break;
-    case 15: storyAction(KeyMap::MessageLog, true); break;
+    case 3: storyAction(KeyMap::HideWindow); break;
+    case 15: storyAction(KeyMap::MessageLog); break;
     case 18:
     case 29: game_->replayVoice(); break;  // replay voice (29: newer engines' "CV" button)
     case 13: skipping_ = !skipping_; break;
     case 14: autoRequest(); break;
-    case 16: storyAction(KeyMap::NextOption, true); break;
-    case 17: storyAction(KeyMap::PrevOption, true); break;
-    case 21: storyAction(KeyMap::QuickSave, true); break;
-    case 22: storyAction(KeyMap::QuickLoad, true); break;
+    case 16: storyAction(KeyMap::NextOption); break;
+    case 17: storyAction(KeyMap::PrevOption); break;
+    case 21: storyAction(KeyMap::QuickSave); break;
+    case 22: storyAction(KeyMap::QuickLoad); break;
     case 23:
-        // The window's settings button: sscript's config request (its own state, apart from save
-        // and load) opens the game's config script (Love's Sweet Garnish's Game Settings; Fruit's
-        // Menu). Right-click stays the save/load script.
+        // The window's settings button and the settings key: sscript's config request (its own
+        // state, apart from save and load) opens the game's config script (Love's Sweet Garnish's
+        // Game Settings; Fruit's Menu).
         skipping_ = jumping_ = false;
         captureThumbnail();
         game_->openMenu("config");  // through sscript's fade (state 19)
@@ -322,6 +322,28 @@ void GameSession::step() {
     }
     // A movie that couldn't start has already let the story go on; one playing holds it in Movie.
     if (!game_->flow() && p.state() == State::Ended) game_->startNewGame();  // no flow script: loop the story
+    if (game_->takeConfigShowsWindow()) windowHidden_ = false;
+    // A scene's `baseimg`: the screen as last shown (ScenePlayer::takeBaseImageRequest).
+    if (const int32_t r = p.takeBaseImageRequest(); r >= 0) {
+        std::vector<cs2::FesQuad> base;
+        if (r == 1 && renderer_->captureBase()) {
+            cs2::FesQuad q;
+            q.texture = StageRenderer::kBaseTexture;
+            const float W = static_cast<float>(game_->config().width), H = static_cast<float>(game_->config().height);
+            const float xs[4] = {0, W, W, 0}, ys[4] = {0, 0, H, H};
+            for (int n = 0; n < 4; ++n) q.x[n] = xs[n], q.y[n] = ys[n];
+            q.v0 = 1, q.v1 = 0;  // a framebuffer's rows, bottom up
+            q.layer = 1000;      // the base plane's depth (cs2.exe 0x5f3c80)
+            base.push_back(std::move(q));
+        }
+        game_->baseImage(std::move(base));
+    }
+    // A message going up shows the window, hidden or not (sscript's display step: MES_SHOW 1 unless
+    // `frameoff` keeps it away, Nekopara 0x085d47, Fruit 0x063e61): auto may have read on behind it.
+    if (const auto& w = p.stage().window; w.wipeStart != textStart_) {
+        textStart_ = w.wipeStart;
+        if (!w.text.empty()) windowHidden_ = false;
+    }
     // Skip's bursts ran lines after the tick: the window hears them now, and the renderer takes the
     // window's state (speaker, colours) as the frame will show it.
     game_->syncWindowEvents();
@@ -407,25 +429,39 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
         auto q = p.overlay()->draw(p.frame());
         overlay.insert(overlay.end(), q.begin(), q.end());
     }
+    std::vector<cs2::FesQuad> under;
+    // The base image while a story runs: on its own plane at depth 1000, under the story's planes
+    // (cs2.exe 0x5f3c80), so it shows where nothing covers it (under a `fes` screen).
+    if (game_->sceneRunning()) under = game_->baseImage();
     if (auto* flow = game_->flow()) {
-        auto screens = flow->draw(p.frame());  // title/menu screens over the story
-        overlay.insert(overlay.end(), screens.begin(), screens.end());
+        // Title and menu screens: over the story, but for those that stay up under it while it runs
+        // (StageRenderer::setUnderQuads; a wipe of their own covers the whole screen).
+        for (auto& q : flow->draw(p.frame())) {
+            const bool low = game_->sceneRunning() && q.layer < StageRenderer::kUnderStory && !q.texture.starts_with("@wipe:");
+            (low ? under : overlay).push_back(std::move(q));
+        }
     }
+    renderer_->setUnderQuads(std::move(under));
     std::vector<cs2::FesQuad> top;
     if (auto* sys = game_->systemScreen()) top = sys->draw(p.frame());
     renderer_->setScreenFade(std::max({game_->screenFade(), jumpFade(), game_->menuFade()}));
     renderer_->setStoryHidden(game_->menuHidesStory());
+    // Under a `fes` / `fesjs` screen the story's planes, images and E-mote banks are off (the screen
+    // itself and its own wipes are not, so setStoryHidden would not do).
+    cs2::Stage bare;
+    if (p.screenHidesStory()) bare = p.stage().withoutPictures();
+    const cs2::Stage& stage = p.screenHidesStory() ? bare : p.stage();
     auto& ws = game_->windowScript();
     if (ws.active() && game_->sceneRunning()) {
         float a = std::clamp(p.stage().window.alpha.value(p.frame()), 0, 255) / 255.0f;
         auto window = windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.draw(p.frame(), a);
         renderer_->setSideQuads(windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.drawSide(p.frame()));
         renderer_->setWindowTextLayer(ws.textLayer());
-        renderer_->render(p.stage(), p.frame(), width, height, target, overlay, &window, &top);
+        renderer_->render(stage, p.frame(), width, height, target, overlay, &window, &top);
         if (auto end = renderer_->novelTextEnd()) ws.setTextEnd(end->first, end->second);
     } else {
         renderer_->setSideQuads({});
-        renderer_->render(p.stage(), p.frame(), width, height, target, overlay, nullptr, &top);
+        renderer_->render(stage, p.frame(), width, height, target, overlay, nullptr, &top);
     }
 }
 
@@ -574,6 +610,16 @@ void GameSession::wheel(int steps) {
 
 void GameSession::key(int vk, bool down) {
     const auto& km = game_->keyMap();
+    if (auto* mv = game_->movie()) {
+        // Force Skip is still a held key while a movie plays: sscript asks for it each frame
+        // (0x0153f4), so a press or release here counts once the movie is over.
+        if (km.keySlot(KeyMap::ForceSkip, vk)) forceSkip_ = down;
+        // A movie takes the keys as its clicks: Confirm is request 0, which the left click's bit
+        // allows, Cancel request 1, the right click's (movie.kcs 0x000742).
+        if (down &&((km.keySlot(KeyMap::Confirm, vk) && (mv->skipMode & 2)) || (km.keySlot(KeyMap::Cancel, vk) && (mv->skipMode & 1))))
+            game_->endMovie();
+        return;
+    }
     // Releasing the Force Skip key ends it wherever input is going now: it may have been pressed in
     // the story before a menu or screen came up (or the story ended) while it was held.
     if (!down && km.keySlot(KeyMap::ForceSkip, vk)) forceSkip_ = false;
@@ -594,101 +640,141 @@ void GameSession::key(int vk, bool down) {
 }
 
 void GameSession::storyInput(int code, bool mouse, bool down) {
-    // The story's actions, in the engine's table order; the binding with the best slot wins
-    // (e.g. Esc/right button: Options In Game, slot 1, over Hide Message Window, slot 2).
-    static const std::vector<KeyMap::Action> story = {
-        KeyMap::AdvanceText, KeyMap::HideWindow, KeyMap::ForceSkip, KeyMap::SkipMode,
-        KeyMap::AutoMode, KeyMap::MessageLog, KeyMap::NextOption, KeyMap::PrevOption,
-        KeyMap::ReplayVoice, KeyMap::QuickSave, KeyMap::QuickLoad, KeyMap::OptionsInGame,
-        KeyMap::AutoSpeedUp, KeyMap::AutoSpeedDown,
-    };
-    // sscript gets the clicks before the key table (requests 2 left, 1 right; 0x0dbbdd): in the
-    // extras' viewer (boot -5) a right click goes to its `cancellabel` scene (0x0dbcd0).
-    if (mouse && down && code == KeyMap::RightButton && game_->cancelViewer()) return;
-    int action = game_->keyMap().pick(story, code, mouse);
-    if (action < 0) return;
-    // A hidden window comes back with the next press of a reading key; nothing else happens.
-    if (windowHidden_ && down &&
-        (action == KeyMap::AdvanceText || action == KeyMap::HideWindow || action == KeyMap::OptionsInGame)) {
-        windowHidden_ = false;
-        return;
+    // The engine tries the input's bindings one by one until something takes it (KeyMap::actions).
+    // To sscript each is the request of its number; one it has nothing to do with it passes on
+    // (native 108 on its full-screen button: cs2.exe 0x648940, grisaia.exe 0x51b8e0). So in
+    // Grisaia, where a right click is request 19, then 23, then 3, it opens the menu, but in auto or
+    // skip (19's and 23's buttons off) it stops that.
+    const std::vector<int> actions = game_->keyMap().actions(code, mouse);
+    for (int action : actions) {
+        if (action == KeyMap::ForceSkip) {  // held, not pressed: sscript asks for it each frame (0x0153f4)
+            forceSkip_ = down;
+            return;
+        }
+        if (!down) continue;
+        if (action == KeyMap::Cancel) {
+            // Request 1 (0x0dbcd0) only acts in the extras' viewer (boot -5): to its `cancellabel`.
+            if (game_->cancelViewer()) return;
+            continue;
+        }
+        if (slotOn(action) && storyAction(action)) return;
     }
-    storyAction(action, down);
 }
 
-void GameSession::storyAction(int action, bool down) {
-    auto& p = game_->player();
-    if (action == KeyMap::ForceSkip) {
-        forceSkip_ = down;
-        return;
+bool GameSession::slotOn(int action) const {
+    int slot = -1;
+    switch (action) {
+    case KeyMap::SkipMode: slot = 0; break;
+    case KeyMap::AutoMode: slot = 1; break;
+    case KeyMap::MessageLog: slot = 2; break;
+    case KeyMap::NextOption: slot = 3; break;
+    case KeyMap::PrevOption: slot = 4; break;
+    case KeyMap::OptionsInGame: slot = 5; break;
+    case KeyMap::SaveMenu: slot = 6; break;
+    case KeyMap::LoadMenu: slot = 7; break;
+    case KeyMap::ReplayVoice:
+    case KeyMap::ReplayVoice2: slot = 9; break;
+    case KeyMap::QuickSave: slot = 10; break;
+    case KeyMap::QuickLoad: slot = 11; break;
+    default: return true;  // the rest have no button, or test it themselves (HideWindow)
     }
+    // While the window is hidden, however that came about, saving and loading are off; the settings
+    // and the hide button stay (Nekopara 0x0a9a43..0x0a9e28, Fruit 0x080825..0x080c0a; not at a
+    // choice, 0x07de7c).
+    const auto& p = game_->player();
+    if ((slot == 6 || slot == 7 || slot == 10 || slot == 11) && p.state() != cs2::ScenePlayer::State::Choice &&
+        (windowHidden_ || !p.stage().window.visible)) {
+        return false;
+    }
+    return game_->windowScript().slotOn(slot);
+}
+
+bool GameSession::storyAction(int action) {
+    auto& p = game_->player();
     // Nothing reads input while a load or Skip to Next Option fades.
-    if (!down || game_->loading() || game_->menuFading() || jumpPhase_ != JumpPhase::None) return;
-    auto log = [&](const std::string& m) {
-        if (p.log) p.log(m);
-    };
+    if (game_->loading() || game_->menuFading() || jumpPhase_ != JumpPhase::None) return true;
     switch (action) {
     case KeyMap::AdvanceText:
         // sscript's handler for the advance action (request 2, Nekopara 0x0dbd9c; the action is
         // KEYCUSTOMIZE key02, a click or Enter): while skip runs it only stops skip; while auto runs
-        // it stops auto, unless the autoleft setting is on (m[0x800059b0], from the config block at
-        // 0x0a64a1), when the text moves on and auto keeps going. A click that stops a mode does
-        // not advance. In Nekopara the window's buttons are all off in auto (its SETBUTTON's
-        // `btn enable 0`), so a click on the auto button comes here too.
+        // it stops auto, unless autoleft is on (Game::autoLeft; Fruit's 0x0a0239 always stops it),
+        // when the text moves on and auto keeps going, the window hidden or not. A click that stops
+        // a mode does not advance, and the window comes back (MES_SHOW 1); without a mode a click
+        // on a hidden window only brings it back. In Nekopara the window's buttons are all off in
+        // auto (its SETBUTTON's `btn enable 0`), so a click on the auto button comes here too.
         if (skipping_ || jumping_) {
-            skipping_ = jumping_ = false;
-            return;
+            skipping_ = jumping_ = windowHidden_ = false;
+            return true;
         }
-        if (auto_ && !game_->conf("autoleft", 0)) {
-            auto_ = false;
-            return;
+        if (auto_ && !game_->autoLeft()) {
+            auto_ = windowHidden_ = false;
+            return true;
+        }
+        if (windowHidden_ && !auto_) {
+            windowHidden_ = false;
+            return true;
         }
         if (p.state() != cs2::ScenePlayer::State::Choice) advance();
-        break;
+        return true;
     case KeyMap::HideWindow:
-        if (p.stage().window.visible) windowHidden_ = true;
-        break;
-    case KeyMap::SkipMode: skipping_ = !skipping_; break;
-    case KeyMap::AutoMode: autoRequest(); break;
+        // Request 3 (Nekopara 0x0dca57; the same in all 15 sscripts): it stops skip, else auto
+        // whatever autoleft is, and the window comes back (MES_SHOW 1). Only without a mode, and
+        // with its button (slot 8) on, does it hide the window or show it again, but not while
+        // `frameoff` keeps it away. With autoleft on, a right click, Esc or Space (as the game's
+        // keys have it) is the only way out of auto in Nekopara, whose window buttons are off then.
+        if (skipping_ || jumping_) {
+            skipping_ = jumping_ = windowHidden_ = false;
+            return true;
+        }
+        if (auto_) {
+            auto_ = windowHidden_ = false;
+            return true;
+        }
+        if (!game_->windowScript().slotOn(8)) return false;
+        windowHidden_ = !windowHidden_ && p.stage().window.visible;
+        return true;
+    case KeyMap::SkipMode: skipping_ = !skipping_; return true;
+    case KeyMap::AutoMode: autoRequest(); return true;
     case KeyMap::AutoSpeedUp:
     case KeyMap::AutoSpeedDown:
         // Requests 24 / 25 (Yukikoi's sscript 0x0ee3a1 / 0x0ee433): with adv.xml etc/automag, while
         // auto runs, its level doubles or halves. Their default keys F4 / Z are Auto's too, which
         // wins them (the earlier action); F5 / X slow auto down.
         if (auto_ && game_->autoMagEnabled()) game_->stepAutoLevel(action == KeyMap::AutoSpeedUp);
-        break;
+        return true;
     case KeyMap::NextOption:
         if (p.state() != cs2::ScenePlayer::State::Choice && jumpPhase_ == JumpPhase::None) {
             skipping_ = auto_ = false;
             jumpPhase_ = JumpPhase::Hold;
             jumpFrame_ = 0;
         }
-        break;
+        return true;
     case KeyMap::PrevOption:
         skipping_ = jumping_ = false;
         game_->returnToLastChoice();
-        break;
+        return true;
     case KeyMap::QuickSave:
         captureThumbnail();
         if (game_->quickSave()) game_->windowScript().quickSaved();
-        break;
+        return true;
     case KeyMap::QuickLoad:
         skipping_ = jumping_ = false;
         game_->quickLoad();
-        break;
+        return true;
+    case KeyMap::SaveMenu:
+    case KeyMap::LoadMenu:
     case KeyMap::OptionsInGame:
-        // sscript opens the save/load script in game; it captures the save object and shows the
-        // game's menu (directly in some games, via config.fes in others).
-        skipping_ = jumping_ = false;
-        captureThumbnail();
-        game_->openSystemScreen("saveload");
-        break;
-    case KeyMap::ReplayVoice: game_->replayVoice(); break;
+        // Requests 19 and 20 open the save / load script (state 7: Nekopara 0x0dc5ea / 0x0dc6b2), 23
+        // `config` (state 19: 0x0dcc1a, 0x0d54c9), as the window's buttons do.
+        systemRequest(action);
+        return true;
+    case KeyMap::ReplayVoice:
+    case KeyMap::ReplayVoice2: game_->replayVoice(); return true;
     case KeyMap::MessageLog:
         skipping_ = jumping_ = false;
         game_->openLog();
-        break;
-    default: break;
+        return true;
+    default: return false;
     }
 }
 
@@ -778,10 +864,15 @@ bool GameSession::returnToTitle() {
 
 bool GameSession::openSettings() {
     // The original menu bar's settings open the engine's own Windows dialogs (cs2conf); the game's
-    // in-game system menu, where its options live, is what stands in (the options key's action).
-    if (!game_->sceneRunning() || game_->systemScreen()) return false;
-    storyAction(KeyMap::OptionsInGame, true);
-    return game_->systemScreen() != nullptr;
+    // own options stand in (fitted): its settings request, or the menu a right click opens where it
+    // opens one (the Grisaia games', Hatsumira's, Himawari's and Yukikoi's system menu, request 19:
+    // the `config` of all but Fruit only opens it in a replay). In auto too, when a game's own
+    // settings button may be off.
+    if (!game_->sceneRunning() || game_->systemScreen() || game_->menuFading() || game_->loading() ||
+        jumpPhase_ != JumpPhase::None)
+        return false;
+    systemRequest(game_->keyMap().mouseSlot(KeyMap::SaveMenu, KeyMap::RightButton) ? 19 : 23);
+    return game_->systemScreen() != nullptr || game_->menuFading();
 }
 
 std::vector<std::string> GameSession::languages() const {

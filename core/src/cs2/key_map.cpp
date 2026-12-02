@@ -1,6 +1,8 @@
 #include "nyan/cs2/key_map.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <utility>
 
 #include "nyan/common/xml.hpp"
 
@@ -28,7 +30,7 @@ KeyMap::KeyMap() {
     set(MessageLog, {119, 9, 33}, {WheelUp});
     set(NextOption, {118});
     set(PrevOption, {117});
-    set(Options, {27}, {RightButton});
+    set(SaveMenu, {27}, {RightButton});
     set(QuickSave, {112});
     set(QuickLoad, {113});
     set(OptionsInGame, {27}, {RightButton});
@@ -83,16 +85,16 @@ int KeyMap::mouseSlot(Action a, int code) const {
     return slotIn(actions_[a].mice, code);
 }
 
-int KeyMap::pick(const std::vector<Action>& candidates, int code, bool mouse) const {
-    int best = -1, bestSlot = 0;
-    for (Action a : candidates) {
-        int s = mouse ? mouseSlot(a, code) : keySlot(a, code);
-        if (s > 0 && (best < 0 || s < bestSlot)) {
-            best = a;
-            bestSlot = s;
-        }
+std::vector<int> KeyMap::actions(int code, bool mouse) const {
+    std::vector<std::pair<int, int>> found;  // slot, action
+    for (int a = 0; a < Count; ++a) {
+        const int slot = mouse ? mouseSlot(static_cast<Action>(a), code) : keySlot(static_cast<Action>(a), code);
+        if (slot > 0) found.emplace_back(slot, a);
     }
-    return best;
+    std::sort(found.begin(), found.end());
+    std::vector<int> out;
+    for (const auto& [slot, a] : found) out.push_back(a);
+    return out;
 }
 
 }  // namespace nyan::cs2

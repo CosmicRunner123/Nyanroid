@@ -68,6 +68,8 @@ std::optional<VCodes> findVCodes(const GameFolder& folder) {
         try {
             if (auto codes = readVCodes(image); codes && !codes->vcode2.empty()) {
                 codes->sourceFile = name;
+                static constexpr uint8_t kBreaks[] = {'c', 's', 't', 'l', 0, 0, 0, 0, '\\', 'n', 0, 0, '\\', 'n', 0, 0};
+                codes->cstlBreaks = std::search(image.begin(), image.end(), std::begin(kBreaks), std::end(kBreaks)) != image.end();
                 return codes;
             }
         } catch (const Error&) {

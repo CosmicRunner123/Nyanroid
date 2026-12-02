@@ -92,6 +92,8 @@ public:
     // adv.xml etc/mesbtn/btnmode (main.kcs puts it in m[0x80005b5c]; only Nekopara sets it, to 1):
     // the buttons keep their usual states while skip or auto runs.
     void setButtonMode(bool on) { buttonMode_ = on; }
+    // Whether a command's slot is on, as MES_SETSTATE gives it to the script (0-11; see sendState).
+    bool slotOn(int slot) const;
     // MES_SETNAME: the speaker of the message now shown (name-table id, -1 = none), name in $str1001.
     void setName(int32_t id, const std::string& nameSjis);
     // The click that ended a wait for input, before the lines after it run (ScenePlayer::
@@ -177,6 +179,7 @@ private:
     int mode_ = 0;
     bool buttonMode_ = false;
     Availability avail_;
+    std::vector<int32_t> slots() const;
     bool stateDirty_ = false;
     bool modeDirty_ = false, availDirty_ = false;  // setMode / setAvailability, sent by update()
     int32_t mag_ = 10, autoIndex_ = -1;            // setMag, sent by update()

@@ -21,6 +21,7 @@
 #include "nyan/cs2/emote_profile.hpp"
 #include "nyan/cs2/expr.hpp"
 #include "nyan/cs2/hg_image.hpp"
+#include "nyan/cs2/scene_text.hpp"
 #include "nyan/cs2/stage.hpp"
 #include "nyan/cs2/vars.hpp"
 
@@ -135,6 +136,8 @@ public:
     void setParticleEvery(int32_t n) { particleEvery_ = n; }
     // The message escape reader has `\t` (bold / italic): the 2.6.1.90 engines (parseMessage).
     void setTextStyles(bool on) { textStyles_ = on; }
+    // How this engine joins a translated message's parts (scene_text.hpp).
+    void setTranslationJoin(CstlJoin join) { translationJoin_ = join; }
     int32_t mplFaceFrom() const { return layout_.mplFaceFrom; }
 
     void start(const std::string& scene);
@@ -196,6 +199,12 @@ public:
     // The running screen came from `fex` (`fex sel mapselect`): sscript puts itself in that mode
     // (Fruit 0x05d947, Amakano 0x07d8c4: modes 20-22), which ends skipping and Skip to Next Option.
     bool fexScreen() const { return overlay_ && overlayFex_; }
+    // A `fes` / `fesjs` screen is up, over black: opening it hides every plane and E-mote bank and
+    // takes the images off the screen (state 14's open step, all 15 sscripts: Nekopara 0x0cc32a,
+    // natives 258 and 0x08ee74 / 0x0c142d with 0; Fruit 0x09685f), and closing it puts them back
+    // reset (resetAfterScreen). Particle layers are not among them (Nekopara's and Fruit's open and
+    // close leave the objects 59-66 alone). `fex` (states 20 / 21) hides nothing.
+    bool screenHidesStory() const { return overlay_ && overlayKind_ == ScreenKind::Fes; }
     // A screen the scene ran opening or closing, for the story modes around it (GameSession):
     // `fes` / `fesjs` (sscript's state 14) turn skip and auto off as the screen opens; `fex`
     // (states 20 / 21) keeps them for its return, `fex sel` (20) giving auto back only with
@@ -374,6 +383,8 @@ public:
     bool takeGlobalSaveRequest() { return std::exchange(globalSaveRequested_, false); }
     // `jumpstop` (a new scene's start): Skip to Next Option stops here.
     bool takeJumpStop() { return std::exchange(jumpStop_, false); }
+    // A scene's `baseimg`: 1 take the screen as the base image, 0 clear it, -1 none.
+    int32_t takeBaseImageRequest() { return std::exchange(baseImageRequest_, -1); }
     // `skipstop`: skip mode stops here (GameSession).
     bool takeSkipStop() { return std::exchange(skipStop_, false); }
     // `callmestag <label>`: labels of the message window's script to run (see Game::tick).
@@ -490,7 +501,9 @@ private:
     std::optional<float> lipFlowValue(const StageImage& img, const EmotePlayer* player);
     const std::vector<float>& voiceLevels(const std::string& voice);
     void setImage(Layer layer, int32_t index, const std::string& spec, const std::vector<std::string>& args, size_t argStart);
-    static bool isChoiceOption(const CstLine& line);  // "<n> <scene> <prompt>" after `fselect`
+    static bool isChoiceOption(const CstLine& line);  // "<id> <scene> <prompt>" after `fselect`
+    void chooseOption(const std::vector<std::string>& words);  // such a line, kept as a choice
+    void rereadChoices();  // the options before pc_ again, after a load at a choice
     void soundCommand(const std::string& kind, const std::vector<std::string>& args);
     void soundPlay(int kind, int32_t ch, bool given, std::string name, const std::vector<std::string>& args, size_t next);
     void soundSub(int kind, int32_t ch, const std::string& op, const std::vector<std::string>& args, size_t at);
@@ -531,6 +544,8 @@ private:
     Plane& plane(int32_t index);
     // `pl N`'s reset, keeping what the plane's group-0 engine motions still drive (planeCommand).
     void resetPlane(int32_t index);
+    void closeScreen();  // the running screen and the display slots, at a start, a load or the end
+    void resetAfterScreen();
     void markImageGroups(Layer layer, int32_t index, const std::string& word, bool m2);
     void finishClassicMotions(Stage& st);
     void noteValueMotion(Plane& p, const std::string& what, bool m2, uint64_t at, const std::vector<std::string>& args);
@@ -709,6 +724,8 @@ private:
     std::string pendingName_;
     std::string pendingSpeaker_;  // the name line as the scene writes it (WindowState::speaker)
     bool haveName_ = false;
+    CstlJoin translationJoin_ = CstlJoin::Breaks;
+    int32_t baseImageRequest_ = -1;
     bool collectingChoices_ = false;
     bool autoMode_ = false;
     bool forceMesDel_ = false;  // `forcemesdel`

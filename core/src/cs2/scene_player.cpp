@@ -195,6 +195,7 @@ bool ScenePlayer::cancelToLabel() {
 }
 
 void ScenePlayer::start(const std::string& scene) {
+    closeScreen();
     keySkip_ = 1;
     skipFlag_ = frameoffHidden_ = false;
     cancelLabel_.clear();
@@ -225,15 +226,19 @@ void ScenePlayer::start(const std::string& scene) {
     jump(scene);
 }
 
+void ScenePlayer::closeScreen() {
+    overlay_.reset();
+    for (auto& d : displayScripts_) d.reset();  // the slots are not saved; a load starts without them
+    overlayLine_ = SIZE_MAX;
+    overlayChoice_ = false;
+    overlayKind_ = screenOpened_ = screenClosed_ = ScreenKind::None;
+}
+
 void ScenePlayer::stop() {
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
-    overlay_.reset();
-    for (auto& d : displayScripts_) d.reset();
-    overlayLine_ = SIZE_MAX;
-    overlayChoice_ = false;
-    overlayKind_ = screenOpened_ = screenClosed_ = ScreenKind::None;
+    closeScreen();
     scene_.reset();
     callStack_.clear();
     bgm_.clear();
@@ -276,7 +281,7 @@ CstScene ScenePlayer::loadScene(const AssetRef& ref) {
         try {
             SceneTranslations table = SceneTranslations::parse(t->archive->read(*t->entry));
             localizeScene(scene, table, table.languageIndex(language_),
-                          subLanguage_.empty() ? -1 : table.languageIndex(subLanguage_));
+                          subLanguage_.empty() ? -1 : table.languageIndex(subLanguage_), translationJoin_);
         } catch (const Error& e) {
             if (log) log("bad translation table " + name + ": " + e.what());
         }
@@ -454,11 +459,7 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
 void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     using K = MediaCommand::Kind;
     ++restoreCount_;
-    overlay_.reset();
-    for (auto& d : displayScripts_) d.reset();  // the slots are not saved; a load starts without them
-    overlayLine_ = SIZE_MAX;
-    overlayChoice_ = false;
-    overlayKind_ = screenOpened_ = screenClosed_ = ScreenKind::None;
+    closeScreen();
     callStack_.clear();
     jump(r.scene);
     if (state_ == State::Ended) return;
@@ -484,7 +485,12 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     title_ = r.title;
     collectingChoices_ = false;
     state_ = r.state;
-    if (state_ == State::Choice) choiceShown_ = r;
+    if (state_ == State::Choice) {
+        rereadChoices();
+        choiceShown_ = r;
+        choiceShown_->pending.choices = pending_.choices;
+        choiceShown_->shown.choices = shown_.choices;
+    }
     // The restored message is the one waited at (read-text key, the auto deadline from now).
     if (state_ == State::Input && r.pc > 0) inputPc_ = r.pc - 1, inputFrame_ = frame_;
     if (state_ == State::WaitKey) waitKeyFrame_ = frame_;
@@ -565,13 +571,21 @@ void ScenePlayer::tick() {
             if (overlayKind_ == ScreenKind::FexSel && overlay_->exitCode() != -1) vars_.set(fexVar_, overlay_->exitCode());
             screenClosed_ = std::exchange(overlayKind_, ScreenKind::None);
             // Both `fex` returns lower the click's skip flag (Yukikoi's sscript 0x0e0056 / 0x0e059d:
-            // m[0x800000a0]).
-            if (screenClosed_ == ScreenKind::FexSel || screenClosed_ == ScreenKind::Fex) setSkipFlag(false, "fex return");
+            // m[0x800000a0]), and so does the close of `fes` / `fesjs` (Nekopara 0x0cccc3, Fruit
+            // 0x096f8c).
+            setSkipFlag(false, "screen closed");
             overlay_.reset();
             overlayLine_ = SIZE_MAX;
             overlayChoice_ = false;
-            if (state_ == State::Fes) state_ = State::Running;
+            if (screenClosed_ == ScreenKind::Fes) resetAfterScreen();  // the scene goes on the next update
+            else if (state_ == State::Fes) state_ = State::Running;
         }
+    } else if (state_ == State::Fes) {
+        // State 14 closes a `fes` / `fesjs` screen in one update (step 3) and hands back to the
+        // story in it (main state 1, step 4: Nekopara 0x0cc2bf, Fruit 0x0967f4), whose next line
+        // runs in the one after. So the cleared screen is up for a frame, and a transition the scene
+        // starts then begins from it.
+        state_ = State::Running;
     }
     stepDisplayScripts();
 
@@ -702,6 +716,11 @@ void ScenePlayer::stepView() {
         break;
     case 4:  // t1
         viewSince_ = now;
+        // MES_SHOW 1 (Nekopara 0x0d457f, Fruit 0x09d9ab, Labyrinth 0x0cef4e), which only `frameoff`
+        // keeps at 0 (0x000c78): a window a screen hid, or none shown yet, comes back to fade in.
+        if (!frameoffHidden_) {
+            for (Stage* st : {&pending_, &shown_}) st->window.visible = true;
+        }
         fade(0, 255, now, 30);
         viewStep_ = 5;
         break;
@@ -1017,7 +1036,7 @@ bool ScenePlayer::isChoiceOption(const CstLine& line) {
     // fselect's option loop (Nekopara 0x07d4a4): debug lines are passed over; every command line
     // is an option, `<id> <target> <text>` after an optional `if (<condition>)` (false: the line
     // is skipped and the loop reads on; Cyanotype's chapter menus). The id is read as a number
-    // (a non-numeric id, as one of Yukikoi's, is option 0). A line without its target or text
+    // (a non-numeric id, as one of Yukikoi's, is 0; chooseOption). A line without its target or text
     // (Himawari ends a list with a `next` line), or any other line, ends the options and runs after the choice.
     if (line.type == CstLineType::ScriptName || line.type == CstLineType::LineNumber) return true;
     if (line.type != CstLineType::Command) return false;
@@ -1036,6 +1055,67 @@ bool ScenePlayer::isChoiceOption(const CstLine& line) {
         t = t.substr(at + 1);
     }
     return splitArgs(t).size() >= 3;
+}
+
+void ScenePlayer::chooseOption(const std::vector<std::string>& words) {
+    // `<id> <target> <text>` after `fselect`. The id word goes through the calculator (native 213;
+    // every sscript: Cyanotype 0x07f9b0, Nekopara, Fruit, ...), so it may be a variable: the choice
+    // screen gets each kept option's id in local 100 + i (Game::openChoiceScreen). Cyanotype's and
+    // Happiness 2's sscript (the same file) leaves an option whose id is 999 out (0x07fcc7): the
+    // finished cases and locked answers of Cyanotype's menus, each line written a second time with
+    // 999 under the opposite `if`. No other game has that id. 99 is an ordinary id there:
+    // Happiness 2's screen dims and locks such an option itself.
+    const int32_t id = engineCalc(words[0], vars_, calcPrivate_);
+    if (id == 999) return;
+    std::string prompt;
+    for (size_t i = 2; i < words.size(); ++i) prompt += (i > 2 ? " " : "") + words[i];
+    // `(<condition>:<text>)`: a choice offered only while the condition holds (empty: always).
+    if (prompt.size() >= 3 && prompt.front() == '(' && prompt.back() == ')') {
+        if (size_t colon = prompt.find(':'); colon != std::string::npos) {
+            std::string cond = prompt.substr(1, colon - 1);
+            prompt = prompt.substr(colon + 1, prompt.size() - colon - 2);
+            if (!cond.empty()) {
+                bool keep = true;
+                try {
+                    keep = num(cond) != 0;
+                } catch (const Error&) {
+                }
+                if (!keep) return;
+            }
+        }
+    }
+    std::string utf8 = lineUtf8_ ? prompt : sjisToUtf8(prompt);
+    // Full-width spaces separate words in translated prompts.
+    for (size_t p; (p = utf8.find("\xE3\x80\x80")) != std::string::npos;) utf8.replace(p, 3, " ");
+    std::replace(utf8.begin(), utf8.end(), '_', ' ');
+    std::replace(utf8.begin(), utf8.end(), '|', ' ');
+    pending_.choices.push_back({words[1], cleanLabel(utf8, true), id});
+}
+
+void ScenePlayer::rereadChoices() {
+    // sscript's load plays the scene again up to where it was saved, so it reads the options again
+    // with the loaded variables. Nyanroid keeps the options it showed; reading their lines again
+    // gives what a save lacks: their ids, and the options an older version got wrong.
+    if (!scene_) return;
+    const auto& lines = scene_->lines();
+    const size_t end = std::min(pc_, lines.size());
+    size_t from = end;
+    for (;; --from) {
+        if (from == 0) return;  // no fselect above: the saved list stays
+        const CstLine& line = lines[from - 1];
+        // fselect first: `fselect <screen> <n>` has an option's three words too.
+        if (line.type == CstLineType::Command) {
+            const auto words = splitArgs(line.text);
+            if (!words.empty() && words[0] == "fselect") break;
+        }
+        if (!isChoiceOption(line)) return;
+    }
+    const auto saved = std::exchange(pending_.choices, {});
+    collectingChoices_ = true;
+    for (size_t i = from; i < end; ++i) execute(lines[i]);
+    collectingChoices_ = false;
+    if (pending_.choices.empty()) pending_.choices = saved;
+    shown_.choices = pending_.choices;
 }
 
 void ScenePlayer::execute(const CstLine& line) {
@@ -1452,6 +1532,16 @@ void ScenePlayer::command(const std::string& text) {
         }
     }
 
+    if (collectingChoices_ && text[0] != '%') {
+        // fselect reads the lines after it itself (isChoiceOption), so an id that looks like an
+        // assignment or a parenthesis is still an id: Happiness 2 has `#<n> <scene> <text>` options.
+        const auto words = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text));
+        if (words.size() >= 3) {
+            chooseOption(words);
+            return;
+        }
+    }
+
     if (text[0] == '(') {
         // `(#<n> = 1)` (Amakano 2, after an `if`): a parenthesised assignment.
         size_t close = text.rfind(')');
@@ -1490,34 +1580,6 @@ void ScenePlayer::command(const std::string& text) {
     const std::string& cmd = args[0];
     // `%command`: a line the authors switched off (no window script or engine command answers it).
     if (cmd[0] == '%') return;
-
-    // Choice entries following `fselect`: "<n> <scene> <prompt>" (see isChoiceOption)
-    if (collectingChoices_ && args.size() >= 3) {
-        std::string prompt;
-        for (size_t i = 2; i < args.size(); ++i) prompt += (i > 2 ? " " : "") + args[i];
-        // `(<condition>:<text>)`: a choice offered only while the condition holds (empty: always).
-        if (prompt.size() >= 3 && prompt.front() == '(' && prompt.back() == ')') {
-            if (size_t colon = prompt.find(':'); colon != std::string::npos) {
-                std::string cond = prompt.substr(1, colon - 1);
-                prompt = prompt.substr(colon + 1, prompt.size() - colon - 2);
-                if (!cond.empty()) {
-                    bool keep = true;
-                    try {
-                        keep = num(cond) != 0;
-                    } catch (const Error&) {
-                    }
-                    if (!keep) return;
-                }
-            }
-        }
-        std::string utf8 = lineUtf8_ ? prompt : sjisToUtf8(prompt);
-        // Full-width spaces separate words in translated prompts.
-        for (size_t p; (p = utf8.find("\xE3\x80\x80")) != std::string::npos;) utf8.replace(p, 3, " ");
-        std::replace(utf8.begin(), utf8.end(), '_', ' ');
-        std::replace(utf8.begin(), utf8.end(), '|', ' ');
-        pending_.choices.push_back({args[1], cleanLabel(utf8, true)});
-        return;
-    }
 
     if (auto layer = layerFromWord(cmd)) {
         imageCommand(*layer, args);
@@ -1876,7 +1938,15 @@ void ScenePlayer::command(const std::string& text) {
     }
     if (cmd == "next") {
         callStack_.clear();
-        if (args.size() >= 2) jump(args[1]);
+        if (args.size() >= 2) {
+            jump(args[1]);
+            return;
+        }
+        // Without a target the story ends (every sscript: exit code 1000, native 453, then mode 0;
+        // Cyanotype 0x070823, Fruit 0x050e97, Nekopara 0x06e4b5). The end of Cyanotype's last
+        // scene: the lines after it used to run and lead back to that scene for ever.
+        commit();
+        block(State::Ended);
         return;
     }
     if (cmd == "call" && args.size() >= 2) {
@@ -2202,6 +2272,16 @@ void ScenePlayer::command(const std::string& text) {
             return;
         }
         overlay_->log = log;
+        if (cmd != "fex") {
+            // The open step also hides the window (MES_SHOW 0: Nekopara 0x0cc557, Fruit 0x096970)
+            // until a message or `frameon` shows it again, and ends the running transitions
+            // (0x0b7976, Fruit 0x08b57c: every effect record).
+            for (Stage* st : {&pending_, &shown_}) {
+                st->window.visible = false;
+                st->window.alpha = Tween::constant(0);
+                st->transition.frames = 0;
+            }
+        }
         // `fesjs <script> <n>...`: up to 16 numbers for the script's \0, \1, ... (sscript 0x0774d9
         // keeps them for the screen it starts; Nekopara's 18 eyecatches pick their picture with
         // `cg setid \0`).
@@ -2297,11 +2377,18 @@ void ScenePlayer::command(const std::string& text) {
         cancelLabel_ = args.size() >= 2 ? args[1] : std::string();
         return;
     }
-    // `baseimg <n>` (53, 0x077683): copies the screen under plane 27 + n (its place and size, less
-    // its shift) into the base image that FE scripts start from (native 455). Nekopara calls it on
-    // the white screen before each eyecatch, whose script wipes away from it (`rwipe`); our FE wipes
-    // start from the frame last shown, that same screen.
-    if (cmd == "baseimg") return;
+    // `baseimg <n>` (53, 0x077683; Happiness 2 0x079987): the screen as last shown under plane 27 + n
+    // (native 261, the render manager's surface) becomes the FE screen's base image (native 455:
+    // cs2.exe 0x5f41fa puts it on the "base plane", depth 1000, under every story plane); bare, or a
+    // plane out of range, clears it. So it shows under a `fes` screen, which hides the story:
+    // Happiness 2's ending keeps its last picture under the white that fades in. GameSession takes
+    // the request. Fitted: the whole screen, not the plane's own rectangle (plane 0 in all but
+    // three uses, which their screen clears at once).
+    if (cmd == "baseimg") {
+        const int32_t n = args.size() >= 2 ? argNum(args, 1, -1) : -1;
+        baseImageRequest_ = n >= 0 && n < 32 ? 1 : 0;
+        return;
+    }
     // `sceneskip <scene> [label]` / `sceneskip end` (Amakano's sscript 0x084b5f): notes a scene the
     // player may skip to and, when the `use_sceneskip` setting is on (native 1078), stops for the
     // scene-skip offer (request state 29). Only debug scenes use it.
@@ -3730,6 +3817,23 @@ void ScenePlayer::resetPlane(int32_t index) {
     }
 }
 
+void ScenePlayer::resetAfterScreen() {
+    // The close of a `fes` / `fesjs` screen (state 14 step 3: Fruit 0x096e30, Nekopara 0x0ccb01, the
+    // same in all 15 sscripts, Ikinari's older one included) deletes the screen and empties the
+    // stage: every image slot back to its defaults, its picture released, its tone back to 100
+    // (0x007545; Nekopara 0x0085b3), every plane 0-31 as by `pl <n>` (0x0692f8 / 0x08c20d) and, in
+    // the sscripts with E-mote, every bank as by `mpl <n>` (0x0bf8ce, whose tones stay). The camera
+    // (object 79 in the newest) and the particle layers are left alone. Scenes count on it: Fruit
+    // dims its opening with a half-black sheet that only the eyecatch takes away. Nyanroid used to
+    // go on with the old stage, so the whole scene stayed dark.
+    for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) pending_.layer(layer).clear();
+    std::erase_if(pending_.slotTones, [](const auto& t) { return t.first.first != static_cast<int32_t>(Layer::Mpl); });
+    emoteCommand({"mpl"});
+    for (int32_t i = 0; i < 32; ++i) resetPlane(i);
+    nextTransition_ = Transition{};
+    commit();
+}
+
 std::vector<std::string> ScenePlayer::resolveSprite(const std::string& spec) {
     auto it = spriteCache_.find(spec);
     if (it != spriteCache_.end()) return it->second;
@@ -3776,7 +3880,7 @@ const ImageGeometry* ScenePlayer::geometry(const std::string& asset) {
         std::optional<ImageGeometry> g;
         if (auto ref = assets_.find(asset + ".hg3")) {
             try {
-                HgImage img = HgImage::parse(ref->archive->read(*ref->entry));
+                HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
                 const HgFrame& f = img.frames().front();
                 g = ImageGeometry{static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.offsetX, f.offsetY,
                                   f.baseX, f.baseY, f.attributes};
@@ -5318,7 +5422,7 @@ void ScenePlayer::startParticles(ParticleLayer& p, int32_t slot) {
     // The texture's size as the engine loads it: the image's canvas.
     if (auto ref = assets_.find(p.texture + ".hg3")) {
         try {
-            HgImage img = HgImage::parse(assets_.read(p.texture + ".hg3"));
+            HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
             if (!img.frames().empty()) {
                 params.texW = static_cast<float>(img.frames()[0].totalWidth);
                 params.texH = static_cast<float>(img.frames()[0].totalHeight);

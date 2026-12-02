@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -19,6 +20,9 @@ namespace nyan::cs2 {
 // Fruit's sscript calls native 737 (an image's colour conversion) only from its image load, the later
 // ones from their per-frame step too (see ScenePlayer::setModeEachFrame).
 size_t kcsNativeCallSites(ByteSpan kcs, int32_t native);
+// Whether the script's data (after the code; the tenth header word is its end) has this string
+// constant, such as the adv.xml path of a setting it reads.
+bool kcsHasString(ByteSpan kcs, std::string_view text);
 // The global string records a main.kcs reads back at boot: each `callidx 254` that reads the global
 // record <key> (0x3000000n) whose `callidx 276` then sets string variable <var>, as (key, var).
 // Amakano+'s main.kcs keeps the player's family and given names so (0x001ef7..0x001f73), as does

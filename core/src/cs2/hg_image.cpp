@@ -83,6 +83,44 @@ uint32_t strideFor(uint32_t width, uint32_t depthBytes) {
     return (width * depthBytes + 3) & ~3u;
 }
 
+// What the frame headers need of ByteReader, over a file: a little read at each place they jump to.
+class FileReader {
+public:
+    explicit FileReader(const RandomAccessFile& file) : file_(file), size_(static_cast<size_t>(file.size())) {}
+
+    size_t size() const { return size_; }
+    size_t pos() const { return pos_; }
+    void seek(size_t pos) {
+        if (pos > size_) fail("Unexpected end of HG image at offset " + std::to_string(pos));
+        pos_ = pos;
+    }
+    void skip(size_t n) { take(n); }
+    uint16_t u16() { return readLE16(take(2)); }
+    uint32_t u32() { return readLE32(take(4)); }
+    int32_t i32() { return static_cast<int32_t>(u32()); }
+    std::string fixedString(size_t n) {
+        const auto* s = reinterpret_cast<const char*>(take(n));
+        return std::string(s, std::find(s, s + n, '\0'));
+    }
+
+private:
+    const uint8_t* take(size_t n) {
+        if (n > size_ - pos_) fail("Unexpected end of HG image at offset " + std::to_string(pos_));
+        if (pos_ < at_ || pos_ + n > at_ + window_.size()) {
+            at_ = pos_;
+            window_.resize(std::min(std::max<size_t>(n, 512), size_ - pos_));
+            file_.readAt(at_, window_.data(), window_.size());
+        }
+        const uint8_t* p = window_.data() + (pos_ - at_);
+        pos_ += n;
+        return p;
+    }
+
+    const RandomAccessFile& file_;
+    size_t size_, pos_ = 0, at_ = 0;
+    Bytes window_;
+};
+
 }  // namespace
 
 Bytes hgProcessImage(ByteSpan rleData, ByteSpan rleCmd, uint32_t width, uint32_t height, uint32_t depthBytes) {
@@ -125,6 +163,22 @@ HgImage HgImage::parse(Bytes data) {
     HgImage img;
     img.data_ = std::move(data);
     ByteReader r(img.data_, "HG image");
+    parseFrames(img, r);
+    return img;
+}
+
+HgImage HgImage::open(std::shared_ptr<const RandomAccessFile> file) {
+    if (!file) fail("Cannot open the HG image");
+    if (file->size() <= 256 * 1024) return parse(file->readAll());
+    HgImage img;
+    img.file_ = std::move(file);
+    FileReader r(*img.file_);
+    parseFrames(img, r);
+    return img;
+}
+
+template <class Reader>
+void HgImage::parseFrames(HgImage& img, Reader& r) {
     std::string sig = r.fixedString(4);
     uint32_t headerSize = r.u32();
     uint32_t version = r.u32();
@@ -140,10 +194,10 @@ HgImage HgImage::parse(Bytes data) {
         fail("Not an HG-2/HG-3 image");
     }
     if (img.frames_.empty()) fail("HG image has no frames");
-    return img;
 }
 
-void HgImage::parseHg3(HgImage& img, ByteReader& r) {
+template <class Reader>
+void HgImage::parseHg3(HgImage& img, Reader& r) {
     for (size_t frameStart = r.pos();;) {
         r.seek(frameStart);
         uint32_t frameNext = r.u32();
@@ -225,7 +279,8 @@ void HgImage::parseHg3(HgImage& img, ByteReader& r) {
     }
 }
 
-void HgImage::parseHg2(HgImage& img, ByteReader& r, uint32_t type) {
+template <class Reader>
+void HgImage::parseHg2(HgImage& img, Reader& r, uint32_t type) {
     if (type != 0x10 && type != 0x20 && type != 0x25) fail("Unknown HG-2 version " + std::to_string(type));
     for (size_t frameStart = r.pos();;) {
         r.seek(frameStart);
@@ -267,10 +322,13 @@ void HgImage::parseHg2(HgImage& img, ByteReader& r, uint32_t type) {
 RgbaImage HgImage::decode(size_t frameIndex) const {
     if (frameIndex >= frames_.size()) fail("HG frame index out of range");
     const HgFrame& f = frames_[frameIndex];
-    ByteSpan all(data_);
-    auto slice = [&](size_t off, size_t len) {
-        if (off > all.size() || len > all.size() - off) fail("HG frame data runs past end of file");
-        return all.subspan(off, len);
+    Bytes held;  // what was read of the file last
+    auto slice = [&](size_t off, size_t len) -> ByteSpan {
+        const size_t size = file_ ? static_cast<size_t>(file_->size()) : data_.size();
+        if (off > size || len > size - off) fail("HG frame data runs past end of file");
+        if (!file_) return ByteSpan(data_).subspan(off, len);
+        held = file_->readAt(off, len);
+        return held;
     };
 
     RgbaImage out;
@@ -307,8 +365,8 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
         bool ok = static_cast<uint32_t>(w) == f.width && static_cast<uint32_t>(h) == f.height;
         // The engine copies its JPEG decoder's bytes straight into its BGRA image (cs2.exe
         // 0x6a1330), so the files hold blue first: as plain RGB the channels come out swapped
-        // (Nekopara's CG3_04a_anime frames against CG3_04a, the same picture in img0000: R / B
-        // 182 / 212 against 212 / 182).
+        // (one of Nekopara's animated event pictures against its still, the same picture in its
+        // ordinary frame: red and blue swapped).
         if (ok) {
             for (size_t i = 0; i < out.pixels.size(); i += 4) {
                 out.pixels[i] = px[i + 2];

@@ -605,7 +605,7 @@ const FesInstance::FrameInfo* FesInstance::frameInfo(const std::string& file, in
         std::map<int32_t, FrameInfo> m;
         if (auto ref = assets_.find(file + ".hg3")) {
             try {
-                HgImage img = HgImage::parse(ref->archive->read(*ref->entry));
+                HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
                 for (const auto& f : img.frames()) {
                     FrameInfo fi{f.offsetX, f.offsetY, static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.baseX, f.baseY, {}};
                     for (const HgAttribute& a : f.attributes) {

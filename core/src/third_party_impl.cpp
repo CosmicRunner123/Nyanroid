@@ -1,5 +1,10 @@
 // Single translation unit holding the stb and pl_mpeg implementations used by the core.
 
+// stb_image uses SSE2 by itself but NEON only when asked, or every phone and tablet decodes JPEGs
+// with its plain C code (Nekopara's animated event CGs take one for each frame drawn).
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#define STBI_NEON
+#endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG

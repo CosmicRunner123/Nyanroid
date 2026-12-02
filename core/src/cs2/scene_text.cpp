@@ -1,7 +1,5 @@
 #include "nyan/cs2/scene_text.hpp"
 
-#include <cctype>
-
 #include "nyan/common/file_source.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/message_text.hpp"
@@ -29,7 +27,8 @@ bool endsWithContinue(std::string_view s) {
     return s.size() >= 2 && s.substr(s.size() - 2) == "\\@";
 }
 
-// Table text as scene markup: 0x1F (and a stray newline) become `\n`.
+// Table text as scene markup: 0x1F (and a stray newline) become `\n` (a message's parts are
+// joined in localizeScene).
 std::string toMarkup(std::string_view text) {
     std::string out;
     out.reserve(text.size());
@@ -46,8 +45,8 @@ std::string comparable(std::string s) {
     return s;
 }
 
-// Offset of a choice line's prompt ("<n> <scene> <prompt>", after any `if (...)` conditions), or
-// npos if the command is not a choice entry.
+// Offset of a choice line's prompt ("<id> <scene> <prompt>", after any `if (...)` conditions; the id
+// may be a variable, see ScenePlayer::chooseOption), or npos if the command is not a choice entry.
 size_t choicePromptOffset(std::string_view text) {
     size_t i = 0;
     auto skipSpace = [&] {
@@ -67,7 +66,6 @@ size_t choicePromptOffset(std::string_view text) {
         if (close >= text.size()) return std::string_view::npos;
         i = close + 1;
     }
-    if (i >= text.size() || !std::isdigit(static_cast<unsigned char>(text[i]))) return std::string_view::npos;
     for (int token = 0; token < 2; ++token) {
         while (i < text.size() && text[i] != ' ' && text[i] != '\t') ++i;
         skipSpace();
@@ -107,7 +105,7 @@ int SceneTranslations::languageIndex(std::string_view prefix) const {
     return -1;
 }
 
-bool localizeScene(CstScene& scene, const SceneTranslations& table, int language, int sub) {
+bool localizeScene(CstScene& scene, const SceneTranslations& table, int language, int sub, CstlJoin join) {
     if (language < 0 || static_cast<size_t>(language) >= table.languages.size()) language = -1;
     if (sub < 0 || static_cast<size_t>(sub) >= table.languages.size() || sub == language) sub = -1;
     if (language < 0 && sub < 0) return false;
@@ -122,6 +120,10 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
     bool inChoices = false;
     for (size_t i = 0; i < lines.size(); ++i) {
         const CstLine& line = lines[i];
+        if (line.type == CstLineType::Name || line.type == CstLineType::Message || line.type == CstLineType::Input ||
+            line.type == CstLineType::Page) {
+            inChoices = false;
+        }
         switch (line.type) {
         case CstLineType::Name:
             if (!open || hasText) current = next++, open = true, hasText = false;
@@ -149,7 +151,10 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
             }
             if (!inChoices) break;
             size_t p = choicePromptOffset(t);
-            if (p == std::string_view::npos) break;
+            if (p == std::string_view::npos) {
+                inChoices = false;
+                break;
+            }
             std::string prompt(t.substr(p));
             auto [it, added] = blockPrompts.emplace(prompt, next);
             if (added) ++next;
@@ -167,12 +172,37 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
         return static_cast<size_t>(lang) < row.size() ? &row[static_cast<size_t>(lang)] : nullptr;
     };
     auto entry = [&](int32_t e) { return entryIn(e, language); };
+    // Each entry's message lines, and its text with the parts joined as the engine does (CstlJoin).
+    std::map<int32_t, std::vector<size_t>> messageLines;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].type == CstLineType::Message && entryOf[i] >= 0) messageLines[entryOf[i]].push_back(i);
+    }
+    auto joined = [&](int32_t e, const std::string& text) {
+        if (join == CstlJoin::Breaks) return toMarkup(text);
+        const std::vector<size_t>& at = messageLines[e];
+        std::string out;
+        for (size_t k = 0, from = 0; from <= text.size(); ++k) {
+            size_t to = text.find('\x1F', from);
+            if (to == std::string::npos) to = text.size();
+            const std::string part = toMarkup(std::string_view(text).substr(from, to - from));
+            if (part.empty() && join == CstlJoin::Together) break;
+            // A part past the message's lines is not shown by the last two kinds; it is kept here
+            // (a few entries, where the numbering is not certain).
+            if (k > 0 && !part.empty() && join == CstlJoin::ByLineBreaks &&
+                (k >= at.size() || lines[at[k] - 1].type == CstLineType::Message)) {
+                out += "\\n";
+            }
+            out += part;
+            from = to + 1;
+        }
+        return out;
+    };
     bool changed = false;
     if (sub >= 0) {
         for (size_t i = 0; i < lines.size(); ++i) {
             if (lines[i].type != CstLineType::Message || !firstText[i]) continue;
             if (const auto* x = entryIn(entryOf[i], sub); x && !x->text.empty()) {
-                lines[i].sub = toMarkup(x->text);
+                lines[i].sub = joined(entryOf[i], x->text);
                 changed = true;
             }
         }
@@ -188,7 +218,7 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
         }
         size_t same = 0;
         for (const auto& [e, text] : own) {
-            if (const auto* x = entry(e); x && comparable(toMarkup(x->text)) == comparable(text)) ++same;
+            if (const auto* x = entry(e); x && comparable(joined(e, x->text)) == comparable(text)) ++same;
         }
         if (!own.empty() && same * 2 > own.size()) return changed;
     }
@@ -209,7 +239,7 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
             // The message's text goes in its first line; later lines (continuations) keep only
             // their `\@`, so the script still pauses where it did.
             bool cont = endsWithContinue(line.text);
-            std::string text = firstText[i] ? toMarkup(x->text) : std::string();
+            std::string text = firstText[i] ? joined(entryOf[i], x->text) : std::string();
             if (cont && !endsWithContinue(text)) text += "\\@";
             line.text = std::move(text);
             line.utf8 = true;

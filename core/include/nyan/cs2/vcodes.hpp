@@ -13,6 +13,10 @@ struct VCodes {
     std::string vcode;   // V_CODE: game validation
     std::string vcode2;  // V_CODE2: KIF archive table-of-contents key
     std::string sourceFile;  // executable the codes were read from
+    // That executable's .cstl reader adds line breaks between a message's parts (CstlJoin): its
+    // `\n` strings sit right after the "cstl" file type (Amakano 2, Cyanotype, Happiness 2; not in
+    // Nekopara's, Love's Sweet Garnish's or Yukikoi's).
+    bool cstlBreaks = false;
 
     // Seed used to unobfuscate KIF entry file names.
     uint32_t tocSeed() const;

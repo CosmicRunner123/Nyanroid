@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/common/file_source.hpp"
 
 namespace nyan::cs2 {
 
@@ -53,10 +55,13 @@ struct HgFrame {
 };
 
 // An HG-2 or HG-3 image file. Parsing only reads frame headers; pixels are
-// decoded on demand per frame.
+// decoded on demand per frame (from any thread).
 class HgImage {
 public:
     static HgImage parse(Bytes data);
+    // The same image, reading its frame headers now and a frame's data when it is decoded: an
+    // animation's file can be 14 MB, its frames 200 KB each. Small files are read whole.
+    static HgImage open(std::shared_ptr<const RandomAccessFile> file);
 
     int version() const { return version_; }  // 2 or 3
     const std::vector<HgFrame>& frames() const { return frames_; }
@@ -67,10 +72,15 @@ public:
     RgbaImage decodeFull(size_t frameIndex) const;
 
 private:
-    static void parseHg3(HgImage& img, ByteReader& r);
-    static void parseHg2(HgImage& img, ByteReader& r, uint32_t type);
+    template <class Reader>
+    static void parseFrames(HgImage& img, Reader& r);
+    template <class Reader>
+    static void parseHg3(HgImage& img, Reader& r);
+    template <class Reader>
+    static void parseHg2(HgImage& img, Reader& r, uint32_t type);
 
     Bytes data_;
+    std::shared_ptr<const RandomAccessFile> file_;  // instead of data_
     int version_ = 0;
     std::vector<HgFrame> frames_;
 };

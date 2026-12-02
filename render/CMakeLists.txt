@@ -4,6 +4,7 @@
 
 add_library(nyan_render STATIC
   src/font.cpp
+  src/frame_ahead.cpp
   src/session.cpp
   src/stage_renderer.cpp
   src/game_session.cpp

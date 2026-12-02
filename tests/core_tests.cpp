@@ -21,7 +21,9 @@
 #include "nyan/cs2/expr.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/fes_script.hpp"
+#include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kcs_code.hpp"
+#include "nyan/cs2/key_map.hpp"
 #include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/message_text.hpp"
 #include "nyan/cs2/kif_archive.hpp"
@@ -33,6 +35,7 @@
 #include "nyan/cs2/scene_text.hpp"
 #include "nyan/cs2/vars.hpp"
 #include "nyan/cs2/vcodes.hpp"
+#include "nyan/common/xml.hpp"
 
 // stb_truetype, a private copy for this file (the renderer and the Diesel fonts build their own).
 #pragma GCC diagnostic push
@@ -1158,6 +1161,21 @@ void testKcsNativeCalls() {
     CHECK_EQ(kcsNativeCallSites(kcs, 736), size_t{1});
     CHECK_EQ(kcsNativeCallSites(kcs, 13), size_t{0});
     CHECK_EQ(kcsNativeCallSites(std::vector<uint8_t>(8, 0), 737), size_t{0});  // not a .kcs
+
+    // The string constants after the code, whole ones only (the header's tenth word is their end).
+    std::vector<uint8_t> all = code;
+    for (char c : std::string("\0a/one\0a/two/three\0", 19)) all.push_back(static_cast<uint8_t>(c));
+    size = compressBound(static_cast<uLong>(all.size()));
+    z.assign(size, 0);
+    CHECK_EQ(compress(z.data(), &size, all.data(), static_cast<uLong>(all.size())), Z_OK);
+    kcs.resize(0x34);
+    const uint32_t end = 0x34 + static_cast<uint32_t>(all.size());
+    for (int b = 0; b < 4; ++b) kcs[4 + 9 * 4 + static_cast<size_t>(b)] = static_cast<uint8_t>(end >> (8 * b));
+    kcs.insert(kcs.end(), z.begin(), z.begin() + static_cast<std::ptrdiff_t>(size));
+    CHECK_EQ(kcsHasString(kcs, "a/one"), true);
+    CHECK_EQ(kcsHasString(kcs, "a/two/three"), true);
+    CHECK_EQ(kcsHasString(kcs, "a/two"), false);
+    CHECK_EQ(kcsHasString(std::vector<uint8_t>(8, 0), "a/one"), false);
 }
 
 void testSArrow() {
@@ -2559,6 +2577,316 @@ void testSceneTranslation() {
     CHECK_EQ(own.lines()[0].text, std::string("j0"));
 }
 
+// How a message's parts go back together (CstlJoin), and where an option list ends.
+void testSceneTranslationJoins() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    SceneTranslations t;
+    t.languages = {"en"};
+    auto row = [&](const std::string& text) { t.entries.push_back({{"", text}}); };
+    row("One\x1F\\nTwo");           // the second message line follows the first at once
+    row("Three \x1F" "four");        // a command between the two lines
+    row("Five\x1F\x1FSix");          // an empty part
+    auto make = [] {
+        CstScene scene;
+        scene.lines() = {{T::Message, "a"}, {T::Message, "b"}, {T::Input, ""},
+                         {T::Message, "c\\@"}, {T::Command, "wait"}, {T::Message, "d"}, {T::Input, ""},
+                         {T::Message, "e"}, {T::Message, "f"}, {T::Message, "g"}, {T::Input, ""}};
+        return scene;
+    };
+    auto texts = [&](CstlJoin join) {
+        CstScene scene = make();
+        CHECK_EQ(localizeScene(scene, t, 0, -1, join), true);
+        return std::vector<std::string>{scene.lines()[0].text, scene.lines()[3].text, scene.lines()[7].text};
+    };
+    CHECK_EQ(texts(CstlJoin::Together), (std::vector<std::string>{"One\\nTwo", "Three four\\@", "Five"}));
+    CHECK_EQ(texts(CstlJoin::ByLine), (std::vector<std::string>{"One\\nTwo", "Three four\\@", "FiveSix"}));
+    CHECK_EQ(texts(CstlJoin::ByLineBreaks), (std::vector<std::string>{"One\\n\\nTwo", "Three four\\@", "Five\\nSix"}));
+    CHECK_EQ(texts(CstlJoin::Breaks), (std::vector<std::string>{"One\\n\\nTwo", "Three \\nfour\\@", "Five\\n\\nSix"}));
+
+    // Options take a row each whatever their id (the two of a pair share one); the first line that
+    // is none ends them, so an assignment further on takes no row.
+    SceneTranslations o;
+    o.languages = {"en"};
+    for (const char* text : {"First", "Second", "Third"}) o.entries.push_back({{"", text}});
+    CstScene scene;
+    scene.lines() = {{T::Command, "fselect"},           {T::Command, "#150 s1 A"},
+                     {T::Command, "if (#1 == 0) 2 s2 B"}, {T::Command, "if (#1 != 0) 999 s2 B"},
+                     {T::Command, "q s3 C"},            {T::Input, ""},
+                     {T::Command, "#150 = 1"}};
+    CHECK_EQ(localizeScene(scene, o, 0), true);
+    CHECK_EQ(scene.lines()[1].text, std::string("#150 s1 First"));
+    CHECK_EQ(scene.lines()[2].text, std::string("if (#1 == 0) 2 s2 Second"));
+    CHECK_EQ(scene.lines()[3].text, std::string("if (#1 != 0) 999 s2 Second"));
+    CHECK_EQ(scene.lines()[4].text, std::string("q s3 Third"));
+    CHECK_EQ(scene.lines()[6].text, std::string("#150 = 1"));
+}
+
+// The bytes of a KIF archive (not encrypted) and of a .cst scene (not compressed).
+void putLE32(std::string& out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i)));
+}
+
+std::string kifFile(const std::vector<std::pair<std::string, std::string>>& files) {
+    std::string out("KIF\0", 4);
+    putLE32(out, static_cast<uint32_t>(files.size()));
+    uint32_t offset = 8 + 72 * static_cast<uint32_t>(files.size());
+    for (const auto& [name, data] : files) {
+        std::string n = name;
+        n.resize(64, '\0');
+        out += n;
+        putLE32(out, offset);
+        putLE32(out, static_cast<uint32_t>(data.size()));
+        offset += static_cast<uint32_t>(data.size());
+    }
+    for (const auto& f : files) out += f.second;
+    return out;
+}
+
+std::string cstFile(const std::vector<std::pair<nyan::cs2::CstLineType, std::string>>& lines) {
+    std::string offsets, strings;
+    for (const auto& [type, text] : lines) {
+        putLE32(offsets, static_cast<uint32_t>(strings.size()));
+        strings += '\x01';
+        strings += static_cast<char>(type);
+        strings += text;
+        strings += '\0';
+    }
+    std::string body;
+    putLE32(body, static_cast<uint32_t>(12 + offsets.size() + strings.size()));
+    putLE32(body, 0);  // no inputs listed
+    putLE32(body, 0);
+    putLE32(body, static_cast<uint32_t>(offsets.size()));
+    body += offsets + strings;
+    std::string out = "CatScene";
+    putLE32(out, 0);
+    putLE32(out, static_cast<uint32_t>(body.size()));
+    return out + body;
+}
+
+void testSceneFlow() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-scenes-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"opt.cst", cstFile({{T::Command, "#150 = 99"},
+                             {T::Command, "fselect scr 0"},
+                             {T::Command, "#150 s1 First"},
+                             {T::Command, "if (#1 == 0) 10 s2 Second"},
+                             {T::Command, "if (#1 != 0) 999 s2 Second"},
+                             {T::Command, "q s3 Third"},
+                             {T::Command, "(4+3) s4 Fourth"},
+                             {T::Command, "wait"},
+                             {T::Command, "#9 = 1"}})},
+        {"s3.cst", cstFile({{T::Command, "#7 = 1"}, {T::Command, "next"}, {T::Command, "#7 = 2"}, {T::Command, "next s3"}})},
+        {"ec.cst", cstFile({{T::Message, "Hello"},
+                            {T::Input, ""},
+                            {T::Command, "eg 5 $80000000 100 100 0 0"},
+                            {T::Command, "cg 2 $ff0000ff 10 10 0 0"},
+                            {T::Command, "fg 1 tone 50 60 70"},
+                            {T::Command, "pl 3 scale 50% 50%"},
+                            {T::Command, "fesjs card"},
+                            {T::Command, "eg 1 $ffffffff 5 5 0 0"},
+                            {T::Input, ""}})},
+        {"fx.cst", cstFile({{T::Command, "eg 5 $80000000 100 100 0 0"}, {T::Command, "fex 0 card"}, {T::Input, ""}})},
+        {"vw.cst", cstFile({{T::Message, "Hi"},
+                            {T::Input, ""},
+                            {T::Command, "baseimg 0"},
+                            {T::Command, "fesjs card"},
+                            {T::Command, "view 0 meswnd"},
+                            {T::Command, "baseimg"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        auto ids = [](const ScenePlayer& p) {
+            std::string out;
+            for (const auto& c : p.stage().choices) out += c.target + "=" + std::to_string(c.id) + " ";
+            return out;
+        };
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("opt");
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+            CHECK_EQ(ids(p), std::string("s1=99 s2=10 s3=0 s4=7 "));  // a variable, a number, a name, a sum
+            CHECK_EQ(vars.get(9), 0);                                // the line after them waits
+            vars.set(1, 1);  // 999: left out, as the line under the other `if`
+            p.start("opt");
+            p.tick();
+            CHECK_EQ(ids(p), std::string("s1=99 s3=0 s4=7 "));
+
+            // A save made at a choice has no ids (nor, from an older version, the right options):
+            // the load reads the lines again.
+            auto r = p.capture();
+            CHECK_EQ(r.has_value(), true);
+            r->pending.choices = {{"s2", "Second"}};
+            r->shown.choices = r->pending.choices;
+            p.load(*r, 512, 1024);
+            CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+            CHECK_EQ(ids(p), std::string("s1=99 s3=0 s4=7 "));
+            // A `next` without a target ends the story; the lines after it don't run.
+            p.choose(1);
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Ended);
+            CHECK_EQ(p.sceneName(), std::string("s3"));
+            CHECK_EQ(vars.get(7), 1);
+        }
+        for (const bool fex : {false, true}) {
+            // `fesjs`: the window goes, the story is hidden; then the stage is reset, for one update
+            // with nothing else, before the scene goes on. `fex` does none of it.
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setFesLoader([&](const std::string& name, uint64_t frame) {
+                return FesInstance::create(assets, vars, name, FesScript::parse("#START\nwait 3\nexit 0\n#END\n"), frame);
+            });
+            p.start(fex ? "fx" : "ec");
+            p.tick();
+            if (!fex) {
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                CHECK_EQ(p.stage().window.visible, true);
+                p.revealAll();  // a first click would only show the whole text
+                p.advance();
+                p.tick();
+            }
+            CHECK_EQ(p.overlay() != nullptr, true);
+            CHECK_EQ(p.screenHidesStory(), !fex);
+            CHECK_EQ(p.stage().layer(Layer::Eg).count(5), size_t{1});
+            if (!fex) CHECK_EQ(p.stage().window.visible, false);
+            const Stage bare = p.stage().withoutPictures();
+            CHECK_EQ(bare.layer(Layer::Eg).empty() && bare.planes.empty() && bare.transition.id == p.stage().transition.id, true);
+            for (int k = 0; k < 20 && p.overlay(); ++k) p.tick();
+            CHECK_EQ(p.overlay() == nullptr, true);
+            CHECK_EQ(p.stage().layer(Layer::Eg).count(5), size_t(fex ? 1 : 0));
+            if (fex) {
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                continue;
+            }
+            CHECK_EQ(p.state(), ScenePlayer::State::Fes);
+            CHECK_EQ(p.stage().layer(Layer::Cg).empty() && p.stage().planes.empty() && p.stage().slotTones.empty(), true);
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            CHECK_EQ(p.stage().layer(Layer::Eg).count(1), size_t{1});
+            CHECK_EQ(p.stage().window.visible, false);  // until a message or `frameon`
+        }
+        {
+            // After the screen, `view` shows the window again as it fades in (MES_SHOW 1, unless
+            // `frameoff` put it away), and `baseimg` asks for the base image and clears it.
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setFesLoader([&](const std::string& name, uint64_t frame) {
+                return FesInstance::create(assets, vars, name, FesScript::parse("#START\nwait 2\nexit 0\n#END\n"), frame);
+            });
+            p.start("vw");
+            p.tick();
+            p.revealAll();
+            p.advance();
+            CHECK_EQ(p.takeBaseImageRequest(), 1);
+            CHECK_EQ(p.takeBaseImageRequest(), -1);
+            bool seen = false, shownAgain = false;
+            for (int k = 0; k < 120 && p.state() != ScenePlayer::State::Input; ++k) {
+                p.tick();
+                seen = seen || p.overlay() != nullptr;
+                shownAgain = shownAgain || (seen && !p.overlay() && p.stage().window.visible);
+            }
+            CHECK_EQ(seen, true);
+            CHECK_EQ(shownAgain, true);
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            CHECK_EQ(p.takeBaseImageRequest(), 0);
+        }
+    }
+    fs::remove_all(dir);
+
+    VarStore vars;
+    for (int32_t i : {0, 511, 512, 1024}) vars.set(i, 5);
+    vars.clearRange(0, 512);
+    CHECK_EQ(vars.get(0) + vars.get(511), 0);
+    CHECK_EQ(vars.get(512) + vars.get(1024), 10);
+}
+
+void testKeyOrder() {
+    using nyan::cs2::KeyMap;
+    // The first slot's bindings by action number, then the second's: a right click is the save menu,
+    // then the settings, then hiding the window (the order the Grisaia games' keys give).
+    auto doc = nyan::parseXml(
+        "<document><KEYCUSTOMIZE>"
+        "<key01><keyboard1>27</keyboard1><mouse1>3</mouse1></key01>"
+        "<key03><keyboard1>32</keyboard1><keyboard2>27</keyboard2><mouse1>0</mouse1><mouse2>3</mouse2></key03>"
+        "<key19><keyboard1>27</keyboard1><mouse1>3</mouse1></key19>"
+        "<key23><keyboard1>27</keyboard1><mouse1>3</mouse1></key23>"
+        "<key29><keyboard1>119</keyboard1></key29>"
+        "<key15><keyboard1>9</keyboard1><keyboard2>0</keyboard2><keyboard3>119</keyboard3></key15>"
+        "</KEYCUSTOMIZE></document>");
+    const KeyMap m = KeyMap::parse(doc->child("document"));
+    CHECK_EQ(m.actions(KeyMap::RightButton, true), (std::vector<int>{1, 19, 23, 3}));
+    CHECK_EQ(m.actions(27, false), (std::vector<int>{1, 19, 23, 3}));
+    CHECK_EQ(m.actions(32, false), (std::vector<int>{3}));
+    CHECK_EQ(m.actions(119, false), (std::vector<int>{29, 15}));
+    CHECK_EQ(m.actions(0, true).empty(), true);
+}
+
+// An image opened from a file reads the same frame headers as one parsed whole.
+void testHgImageOpen() {
+    using namespace nyan::cs2;
+    struct Memory final : nyan::RandomAccessFile {
+        explicit Memory(std::string d) : data(std::move(d)) {}
+        uint64_t size() const override { return data.size(); }
+        void readAt(uint64_t offset, void* dst, size_t length) const override {
+            if (offset + length > data.size()) throw nyan::Error("past the end");
+            std::copy_n(data.data() + offset, length, static_cast<char*>(dst));
+            read += length;
+        }
+        std::string data;
+        mutable size_t read = 0;
+    };
+    std::string file = "HG-3";
+    putLE32(file, 12);
+    putLE32(file, 0x300);
+    for (uint32_t i = 0; i < 3; ++i) {
+        std::string tags;
+        auto tag = [&](std::string name, const std::string& body, bool last) {
+            name.resize(8, '\0');
+            tags += name;
+            putLE32(tags, last ? 0 : static_cast<uint32_t>(16 + body.size()));
+            putLE32(tags, static_cast<uint32_t>(body.size()));
+            tags += body;
+        };
+        std::string info, at;
+        for (uint32_t v : {64u, 32u, 32u, i, 2 * i, 100u, 50u, 1u, 7u, 8u}) putLE32(info, v);
+        for (uint32_t v : {i, 9u, 1u, 1u, 0xff00ff00u}) putLE32(at, v);
+        tag("stdinfo", info, false);
+        tag("img_jpg", std::string(200 * 1024, 'x'), false);
+        tag("ats0100", at, true);
+        putLE32(file, i == 2 ? 0 : static_cast<uint32_t>(8 + tags.size()));
+        putLE32(file, 10 + i);
+        file += tags;
+    }
+    const HgImage whole = HgImage::parse(nyan::Bytes(file.begin(), file.end()));
+    auto memory = std::make_shared<Memory>(file);
+    const HgImage opened = HgImage::open(memory);
+    CHECK_EQ(memory->read < 8192, true);  // not the 600 KB of pictures
+    CHECK_EQ(opened.frames().size(), size_t{3});
+    for (size_t i = 0; i < 3 && i < whole.frames().size() && i < opened.frames().size(); ++i) {
+        const HgFrame &a = whole.frames()[i], &b = opened.frames()[i];
+        CHECK_EQ(a.id == b.id && a.offsetX == b.offsetX && a.offsetY == b.offsetY && a.baseX == b.baseX, true);
+        CHECK_EQ(a.blobOffset == b.blobOffset && a.blobLength == b.blobLength && a.encoding == b.encoding, true);
+        CHECK_EQ(a.attributes.size() == 1 && b.attributes.size() == 1 && a.attributes[0].x == b.attributes[0].x, true);
+    }
+    file.resize(file.size() - 10);  // cut off: refused either way
+    bool refused = false;
+    try {
+        HgImage::open(std::make_shared<Memory>(file));
+    } catch (const nyan::Error&) {
+        refused = true;
+    }
+    CHECK_EQ(refused, true);
+}
+
 void testFesEmptyLabels() {
     // Labels one after another are separate empty blocks, not aliases of the code below.
     auto s = nyan::cs2::FesScript::parse("#START\n#SLEEP\n#btn.FOCUS\n$1 = 1\n#END\n");
@@ -2681,6 +3009,10 @@ int main() {
     testCff2Font();
     testCgKey();
     testSceneTranslation();
+    testSceneTranslationJoins();
+    testSceneFlow();
+    testKeyOrder();
+    testHgImageOpen();
     testFesEmptyLabels();
     testFesWaitTiming();
     testUtf8ToSjis();

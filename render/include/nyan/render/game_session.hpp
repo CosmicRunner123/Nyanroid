@@ -75,7 +75,9 @@ private:
     const cs2::CursorImage* cursorFrom_ = nullptr;
     // Where input goes: an engine/menu FE screen, or the story (message window and scene).
     cs2::FesInstance* activeScreen();
-    void storyAction(int action, bool down);
+    // Does what sscript does with the story's request of this number; false if it passes it on.
+    bool storyAction(int action);
+    bool slotOn(int action) const;  // the window button behind the action (sscript's slots) is on
     void storyInput(int code, bool mouse, bool down);
     void systemRequest(int32_t n);
     // The Auto button / key: starts auto, or speeds it up (adv.xml etc/automag), or stops it.
@@ -110,6 +112,7 @@ private:
     void stepJump();
     float jumpFade() const;
     bool windowHidden_ = false;
+    uint64_t textStart_ = 0;  // when the text now shown went up: a new message shows the window again
     float mouseVX_ = 0, mouseVY_ = 0;
     int mousePending_ = 0;
     // A press that came with the pointer's arrival (a touch) waits one update, so the FE screen

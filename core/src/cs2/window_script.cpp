@@ -318,8 +318,12 @@ void WindowScript::applyName() {
     if (shown_ && instance_->hasLabel("MES_DRAW")) instance_->invoke("MES_DRAW", {0});
 }
 
-void WindowScript::sendState() {
-    if (!instance_) return;
+bool WindowScript::slotOn(int slot) const {
+    const std::vector<int32_t> state = slots();
+    return slot < 0 || slot >= static_cast<int>(state.size()) || state[static_cast<size_t>(slot)] != 0;
+}
+
+std::vector<int32_t> WindowScript::slots() const {
     // Command availability, as sscript computes it (Amakano 0x0aa460, Fruit 0x07da53: the same
     // rules). Slots: 0 skip, 1 auto, 2 always, 3 next choice, 4 previous choice, 5-7 and 10/11
     // the save / load group (11 quick load), 8 always, 9 voice. While skip runs only slot 0 stays
@@ -347,7 +351,12 @@ void WindowScript::sendState() {
     for (size_t i = 0; i < state.size() && i < avail_.buttons.size(); ++i) {
         if (!avail_.buttons[i]) state[i] = 0;
     }
-    instance_->invoke("MES_SETSTATE", state);
+    return state;
+}
+
+void WindowScript::sendState() {
+    if (!instance_) return;
+    instance_->invoke("MES_SETSTATE", slots());
     // The toggles that are running show pushed: sscript's MES_PUSH <button> <on> (Nekopara 0x002756,
     // 27 calls: 0 skip, 1 auto, 3 Skip to Next Option), which the scripts keep in \(250 + button)
     // for their buttons' pushed frame (Amakano 2's _SETBUTTON: `setid 3`).

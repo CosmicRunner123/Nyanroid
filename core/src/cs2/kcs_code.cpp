@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -85,6 +86,21 @@ size_t kcsNativeCallSites(ByteSpan kcs, int32_t native) {
     size_t n = 0;
     for (const Instruction& in : instructions(kcs)) n += in.op == 0x2b && in.value[0] == native;
     return n;
+}
+
+bool kcsHasString(ByteSpan kcs, std::string_view text) {
+    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return false;
+    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
+    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
+    if (codeAt < 0x34 || codeAt > kcs.size() || end < codeAt || end - codeAt < codeSize || end > 64u * 1024 * 1024) return false;
+    try {
+        const Bytes all = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
+        if (all.size() < codeSize) return false;
+        const std::string_view data(reinterpret_cast<const char*>(all.data()) + codeSize, all.size() - codeSize);
+        return data.find(std::string("\0", 1) + std::string(text) + std::string("\0", 1)) != std::string_view::npos;
+    } catch (...) {
+        return false;
+    }
 }
 
 std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
