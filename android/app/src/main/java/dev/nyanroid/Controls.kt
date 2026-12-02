@@ -112,6 +112,12 @@ class Controls(context: Context) {
 
     val cursorSpeed: Float get() = if (fastCursor) 2f else 1f
 
+    /** Smooth motion (the app menu's switch, for games whose engine has it): pictures between the
+     *  game's frames at the display's highest refresh rate. Off by default. */
+    var smoothMotion: Boolean
+        get() = prefs.getBoolean("smooth_motion", false)
+        set(on) = prefs.edit().putBoolean("smooth_motion", on).apply()
+
     /** The gestures back to their defaults (the cursor settings stay). */
     fun reset() {
         prefs.edit().apply { Gesture.values().forEach { remove(it.key) } }.apply()

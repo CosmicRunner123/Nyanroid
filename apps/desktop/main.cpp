@@ -5,6 +5,10 @@
 //     (CatSystem2) at each input with its message shown, waits --settle frames (30), saves
 //     <scene>_<input index>.png and clicks on, for n pages, so that captures of the original game at
 //     the same inputs compare page by page.
+//   --smooth: smooth motion on (engines that have it): at each display refresh between two of the
+//     game's frames, the picture that far between them. With --capture, --between <K> (K >= 2) also
+//     saves, after each captured frame, the K-1 pictures between it and the next at 1/K .. (K-1)/K
+//     as frame_<n>_b<i>.png.
 //
 // Controls: the game's own key and mouse bindings (CatSystem2: startup.xml KEYCUSTOMIZE), e.g.
 // click/Enter advance, right click/Esc options, Space hide window, Ctrl skip. F11 toggles fullscreen.
@@ -76,6 +80,8 @@ struct Options {
     std::string scene;
     bool autoAdvance = false;
     bool mix = false;  // --mix: captures keep the mixer, rendered silently in step with the frames
+    bool smooth = false;  // --smooth: smooth motion on (pictures between the game's frames)
+    int between = 0;      // --between <K>: captures also save the K-1 pictures between frames
     std::string captureDir;
     uint64_t captureEvery = 0;
     uint64_t maxFrames = 0;
@@ -121,6 +127,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--settle") o.settle = std::stoull(next());
         else if (a == "--saves") o.saveDir = next();
         else if (a == "--mix") o.mix = true;
+        else if (a == "--smooth") o.smooth = true;
+        else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
         else if (a == "--no-bundled-fonts") o.noBundledFonts = true;
         else if (a == "--fes") o.fes = next();
@@ -197,7 +205,7 @@ void savePng(const std::string& path, int w, int h) {
 int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
-        std::fprintf(stderr, "usage: nyan-desktop <game-dir> [scene] [--auto] [--capture dir --every N --frames N]\n");
+        std::fprintf(stderr, "usage: nyan-desktop <game-dir> [scene] [--auto] [--smooth] [--capture dir --every N --frames N [--between K]]\n");
         return 2;
     }
     bool capture = !opt.captureDir.empty();
@@ -320,6 +328,20 @@ int main(int argc, char** argv) {
         if (!opt.fes.empty()) catSystem2->game().openSystemScreen(opt.fes);
     }
     session->setAuto(opt.autoAdvance);
+    if (opt.smooth) {
+        if (session->supportsSmoothMotion()) {
+            session->setSmoothMotion(true);
+            std::printf("smooth motion on\n");
+        } else {
+            std::fprintf(stderr, "--smooth: this game's engine has no smooth motion: ignored\n");
+        }
+    }
+    if (opt.between && (!capture || opt.between < 2)) {
+        std::fprintf(stderr, "--between is for captures (--capture), with K >= 2: ignored\n");
+        opt.between = 0;
+    } else if (opt.between && !session->smoothMotion()) {
+        std::fprintf(stderr, "--between without smooth motion (--smooth): the pictures between are the frame itself\n");
+    }
     if (catSystem2) catSystem2->game().player().setParticleEvery(opt.particleEvery);
     if (catSystem2 && opt.skipToInput >= 0) {
         // Skip quickly until the starting scene waits at that input (the PC harness counts pages
@@ -392,14 +414,21 @@ int main(int argc, char** argv) {
     }
 
     GLuint capFbo = 0, capTex = 0;
+    // --between: the pictures between frames have a target of their own, so that the frame's target
+    // still holds the frame for the captures that read it afterwards (--pages).
+    GLuint betweenFbo = 0, betweenTex = 0;
     if (capture) {
         std::filesystem::create_directories(opt.captureDir);
-        glGenTextures(1, &capTex);
-        glBindTexture(GL_TEXTURE_2D, capTex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, capW, capH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glGenFramebuffers(1, &capFbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, capFbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, capTex, 0);
+        auto makeTarget = [&](GLuint& fbo, GLuint& tex) {
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, capW, capH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glGenFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        };
+        if (opt.between) makeTarget(betweenFbo, betweenTex);
+        makeTarget(capFbo, capTex);  // last, so that it stays bound as before
     }
     std::unique_ptr<PulseOutput> audioOut;
     if (!capture) audioOut = std::make_unique<PulseOutput>(mixer);
@@ -511,6 +540,13 @@ int main(int argc, char** argv) {
                 glBindFramebuffer(GL_FRAMEBUFFER, capFbo);
                 savePng(opt.captureDir + name, capW, capH);
                 ++shots;
+                // --between: the pictures smooth motion shows between this frame and the next.
+                for (int i = 1; i < opt.between; ++i) {
+                    session->renderBetween(capW, capH, static_cast<float>(i) / static_cast<float>(opt.between), betweenFbo);
+                    std::snprintf(name, sizeof(name), "/frame_%07llu_b%d.png", static_cast<unsigned long long>(f), i);
+                    glBindFramebuffer(GL_FRAMEBUFFER, betweenFbo);
+                    savePng(opt.captureDir + name, capW, capH);
+                }
             }
             if (catSystem2 && opt.pages) {
                 auto& player = catSystem2->game().player();

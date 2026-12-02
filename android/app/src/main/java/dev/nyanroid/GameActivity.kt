@@ -5,8 +5,12 @@ import android.app.AlertDialog
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.util.Log
+import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
@@ -74,11 +78,17 @@ class GameActivity : Activity() {
                         runOnUiThread { showError(msg) }
                     } else {
                         val size = NativeBridge.screenSize(handle)
+                        // Smooth motion: whether the game's engine has it (asked once), and the
+                        // player's choice applied to it.
+                        val smooth = NativeBridge.supportsSmoothMotion(handle)
+                        if (smooth && smoothMotion) NativeBridge.setSmoothMotion(handle, true)
                         runOnUiThread {
                             cursorView.screenWidth = size[0]
                             cursorView.screenHeight = size[1]
                             cursorView.placePicture()
                             applyCursorMode(recentre = true)
+                            smoothSupported = smooth
+                            applyFrameRate()
                         }
                     }
                 }
@@ -108,6 +118,15 @@ class GameActivity : Activity() {
                     }
                 }
             })
+            // Smooth motion's refresh rate is asked for each surface: a surface made anew (back
+            // from the background) has no request of its own.
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) = applyFrameRate()
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = applyFrameRate()
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    surfaceRate = 0f
+                }
+            })
         }
         cursorView = CursorView(this)
         setContentView(android.widget.FrameLayout(this).apply {
@@ -131,6 +150,7 @@ class GameActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         virtualCursor = controls.virtualCursor
         cursorSpeed = controls.cursorSpeed
+        smoothMotion = controls.smoothMotion
         hideSystemBars()
         // Back opens the app menu (the original's window menu bar: title, settings, language) with
         // Press ESC and Exit Game.
@@ -196,6 +216,17 @@ class GameActivity : Activity() {
         // Android's on-screen keyboard, for games typed on (Mojika's typing game) without a
         // hardware keyboard.
         items += "Keyboard: " + (if (keyboardWanted) "On" else "Off") to { keyboardWanted = !keyboardWanted }
+        // Smooth motion: pictures between the game's frames at the display's own rate, for
+        // engines that have it.
+        if (smoothSupported) {
+            items += "Smooth motion: " + (if (smoothMotion) "On" else "Off") to {
+                smoothMotion = !smoothMotion
+                controls.smoothMotion = smoothMotion
+                val on = smoothMotion
+                native { NativeBridge.setSmoothMotion(it, on) }
+                applyFrameRate()
+            }
+        }
         items += "Press ESC" to {
             native {
                 NativeBridge.key(it, 0x1B, true)
@@ -260,6 +291,53 @@ class GameActivity : Activity() {
             }
         }
     }
+
+    // ---- Smooth motion -------------------------------------------------------------------------
+    // The game still steps at its own rate; at each display refresh between two of its frames the
+    // engine shows the picture that far between them. While it is on, Android is asked for the
+    // display's highest refresh rate; while it is off (the default) nothing is asked.
+
+    @Volatile private var smoothMotion = false  // the player's choice (app menu), one for every game
+    private var smoothSupported = false         // the game's engine has it (asked once it is loaded)
+    private var surfaceRate = 0f                // the rate asked for the current surface (0: none)
+
+    /** Asks for the display's highest refresh rate while smooth motion is on, and takes the
+     *  request back once it is off. */
+    private fun applyFrameRate() {
+        val mode = if (smoothMotion && smoothSupported) fastestMode() else null
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val rate = mode?.refreshRate ?: 0f
+            val surface = view.holder.surface
+            if (rate == surfaceRate || surface == null || !surface.isValid) return
+            try {
+                surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                surfaceRate = rate
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "setFrameRate($rate): $e")
+            }
+        } else {
+            // Android 8.1-10: the window's preferred display mode (0: no preference).
+            val id = mode?.modeId ?: 0
+            val attributes = window.attributes
+            if (attributes.preferredDisplayModeId != id) {
+                attributes.preferredDisplayModeId = id
+                window.attributes = attributes
+            }
+        }
+    }
+
+    /** The display's mode with the highest refresh rate at its current resolution. */
+    private fun fastestMode(): Display.Mode? {
+        val d = gameDisplay() ?: return null
+        val now = d.mode
+        return d.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun gameDisplay(): Display? =
+        if (android.os.Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
 
     private fun hideSystemBars() {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -782,6 +860,7 @@ class GameActivity : Activity() {
 
     companion object {
         const val EXTRA_FOLDER = "folder"
+        private const val TAG = "nyanroid"
         private const val HOLD_MS = 500L
         private const val HOVER_LOCK_MS = 1000L  // from the touch: a hover kept still this long is locked
         private const val TAP_MS = 400L
