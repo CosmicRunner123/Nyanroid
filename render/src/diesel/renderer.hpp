@@ -34,6 +34,24 @@ public:
     void draw(const std::vector<diesel::DrawItem>& items);
     // With the frame's render targets and masks (ScriptHost::renderTargets()).
     void draw(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets);
+    // Smooth motion (presentation only): draws, into a display buffer of its own, the frame draw()
+    // last drew (`from`, with its `targets`) moved `f` (0 .. 1) of the way towards `to`, the host's
+    // preview of the next frame. Items pair by DrawItem::smoothId / smoothPart; a pair whose looks
+    // match, that no hold names and that a straight line can follow is mixed (quad, colours, UV
+    // offset, threshold, filter values); every other item is drawn as in `from`, and one only in `to`
+    // is not drawn. Render targets and masks the frame redraws from scratch are drawn again into
+    // copies of their own; screen captures, kept pictures and the readbacks stay draw()'s: nothing
+    // draw() keeps is written. present() shows this picture until the next draw().
+    void drawBetween(const std::vector<diesel::DrawItem>& from, const std::vector<diesel::RenderTarget>& targets,
+                     const std::vector<diesel::DrawItem>& to, float f);
+    // A display refresh that draws nothing new (smooth motion between two frames): the idle counts
+    // that draw() keeps (textures, movies) go on per refresh as they did when every refresh drew.
+    void tick();
+    // present() shows draw()'s picture again (after drawBetween's).
+    void showDrawn() { showDisplay_ = false; }
+    // Whether drawBetween can show this frame: not while it takes a screen capture, copies the last
+    // frame (the app's fade) or copies a target into another (those are draw()'s pictures).
+    static bool canDrawBetween(const std::vector<diesel::DrawItem>& from, const std::vector<diesel::RenderTarget>& targets);
     // The back buffer scaled to fit `width` x `height` of framebuffer `target`, black around it.
     void present(int width, int height, GLuint target);
     // Where the back buffer lands in a `width` x `height` framebuffer: x, y, w, h (y from the top).
@@ -169,6 +187,12 @@ private:
     std::map<const diesel::Image*, PictureTexture> pictures_;
     std::set<int> unsupportedModes_;
     uint64_t draws_ = 0;
+    // Smooth motion: inside drawBetween's pass (nothing draw() keeps is written), and whether
+    // present() shows its picture; the display buffer and the targets' display copies.
+    bool display_ = false;
+    bool showDisplay_ = false;
+    GLuint displayTex_ = 0, displayFbo_ = 0;
+    std::map<uint32_t, TargetTexture> displayTargets_;
 };
 
 }  // namespace nyan::render::dieselr

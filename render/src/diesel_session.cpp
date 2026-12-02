@@ -57,6 +57,32 @@ std::vector<DevEval> devEvals() {
 // rate the game sets, its draw list (sprites, text, movies) drawn each frame, its sounds and movies'
 // sound through the mixer, the platform's input fed to Mware's keyboard and mouse, the app menu's
 // entries through the game's own keys.
+// Display pacing: the time since the last call, given out in whole display refreshes (the refresh
+// period measured from the calls themselves), so the game's frames fall evenly on the display's
+// cadence instead of wherever the call's timing jitters (a frame shown twice, the next one never);
+// what the rounding leaves is carried, so over time the game keeps the real clock's pace (sound and
+// movie sound run on it). A stall of more than a quarter second passes as it is (the steps are
+// capped there, as before).
+struct FramePacer {
+    double period = 0.0;  // seconds per refresh, measured
+    double carry = 0.0;   // real time not given out yet
+    double next(double raw) {
+        if (raw <= 0.0) return 0.0;
+        if (raw > 0.25) {
+            carry = 0.0;
+            return raw;
+        }
+        if (period <= 0.0) period = raw;
+        else if (raw > period * 0.5 && raw < period * 1.5) period += (raw - period) * 0.05;
+        carry += raw;
+        double n = std::floor(carry / period + 0.5);
+        if (n < 0.0) n = 0.0;
+        double dt = n * period;
+        carry -= dt;
+        return dt;
+    }
+};
+
 class DieselSession final : public Session {
 public:
     DieselSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer, Options options)
@@ -84,7 +110,7 @@ public:
 
     void frame(int width, int height, GLuint target) override {
         auto now = std::chrono::steady_clock::now();
-        double dt = std::chrono::duration<double>(now - last_).count();
+        double dt = pacer_.next(std::chrono::duration<double>(now - last_).count());
         last_ = now;
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;
@@ -95,7 +121,27 @@ public:
             accumulator_ = 0;
         }
         for (int i = 0; i < steps; ++i) step();
-        renderFrame(width, height, target);
+        if (smooth_) presentSmooth(width, height, target, static_cast<float>(accumulator_ * rate));
+        else renderFrame(width, height, target);
+    }
+
+    // Smooth motion (presentation only: the steps above are the same with it off).
+    bool supportsSmoothMotion() const override { return true; }
+    bool smoothMotion() const override { return smooth_; }
+    void setSmoothMotion(bool on) override {
+        smooth_ = on;
+        host_->setPreview(on);
+        drawnSerial_ = 0;
+    }
+    void renderBetween(int width, int height, float f, GLuint target) override {
+        if (!canShowBetween(f)) {
+            renderFrame(width, height, target);
+            return;
+        }
+        renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
+        renderer_->present(width, height, target);
+        viewW_ = width;
+        viewH_ = height;
     }
 
     void step() override {
@@ -105,11 +151,16 @@ public:
             if (--rebootSteps_ == 0) reboot();
             return;
         }
+        // Smooth motion shows nothing in between after a frame that laid nothing out (a message box,
+        // settings applying, the script ended): the picture stays the frame's until one does.
+        frozen_ = true;
         if (host_->state() != diesel::ScriptHost::State::Suspended) return;
         for (const auto& e : evals_) {
             if (e.frame == frameNumber()) log("eval " + e.code + " -> " + host_->evaluate(e.code));
         }
+        const uint64_t laidOut = host_->layoutSerial();
         host_->frame();
+        frozen_ = host_->layoutSerial() == laidOut;
         if (host_->quitRequested() && host_->rebootRequested()) {
             closeForReboot();
             return;
@@ -140,6 +191,16 @@ public:
     }
 
     void renderFrame(int width, int height, GLuint target) override {
+        ensureRenderer();
+        if (rebootSteps_ > 0) renderer_->draw({}, {});  // no window: black
+        else renderer_->draw(host_->drawItems(), host_->renderTargets());
+        drawnSerial_ = rebootSteps_ > 0 ? 0 : host_->layoutSerial();
+        renderer_->present(width, height, target);
+        viewW_ = width;
+        viewH_ = height;
+    }
+
+    void ensureRenderer() {
         if (freshRenderer_) {  // a new process's device: no textures, render targets or captures
             renderer_.reset();
             freshRenderer_ = false;
@@ -150,8 +211,33 @@ public:
                 [this](const std::string& s) { log(s); },
                 [this](const std::string& path) { return host_->openGameFile(path); });
         }
-        if (rebootSteps_ > 0) renderer_->draw({}, {});  // no window: black
-        else renderer_->draw(host_->drawItems(), host_->renderTargets());
+    }
+
+    // Whether the picture `f` of the way to the next frame can be shown: the host has the preview of
+    // the frame on screen, the last step laid it out, and the frame takes no screen capture, last-frame
+    // copy or target copy (those are the frame's own pictures). Near 0 the frame itself is shown.
+    bool canShowBetween(float f) const {
+        return smooth_ && rebootSteps_ == 0 && renderer_ && !freshRenderer_ && !frozen_ && f >= 1.0f / 64.0f &&
+               host_->previewReady() && drawnSerial_ == host_->layoutSerial() &&
+               dieselr::Renderer::canDrawBetween(host_->drawItems(), host_->renderTargets());
+    }
+
+    // Smooth motion's refresh: the frame drawn as always when it is new (captures, kept targets and
+    // the readbacks come from that picture only), the idle counts kept per refresh otherwise, then the
+    // picture `f` of the way to the next frame when it can be shown.
+    void presentSmooth(int width, int height, GLuint target, float f) {
+        if (rebootSteps_ > 0 || freshRenderer_ || !renderer_) {
+            renderFrame(width, height, target);
+            return;
+        }
+        if (drawnSerial_ != host_->layoutSerial()) {
+            renderer_->draw(host_->drawItems(), host_->renderTargets());
+            drawnSerial_ = host_->layoutSerial();
+        } else {
+            renderer_->tick();
+        }
+        if (canShowBetween(f)) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
+        else renderer_->showDrawn();
         renderer_->present(width, height, target);
         viewW_ = width;
         viewH_ = height;
@@ -423,6 +509,8 @@ private:
     // The exe's start: a fresh VM over the game's archives and the save folder, its scripts started.
     void startHost() {
         host_ = std::make_unique<diesel::ScriptHost>(*game_, [this](const std::string& s) { log(s); }, saves_.get());
+        if (smooth_) host_->setPreview(true);
+        drawnSerial_ = 0;
         addSystemFonts();
         // The exes seed their generator with time(0) (muramasa_en.exe 0x490aa7).
         host_->seedRandom(static_cast<int32_t>(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now())));
@@ -513,7 +601,12 @@ private:
     std::vector<DevEval> evals_ = devEvals();
     std::function<void(const std::string&)> log_;
     std::chrono::steady_clock::time_point last_;
+    FramePacer pacer_;
     double accumulator_ = 0;
+    // Smooth motion: on; the layout the renderer last drew (0: none); the last step laid nothing out.
+    bool smooth_ = false;
+    uint64_t drawnSerial_ = 0;
+    bool frozen_ = true;
     int viewW_ = 0, viewH_ = 0;
     bool reportedFailure_ = false;
     Cursor hand_, hidden_;
