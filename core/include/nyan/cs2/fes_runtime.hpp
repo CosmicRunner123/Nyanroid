@@ -208,6 +208,15 @@ public:
         // offset on each load that finds its frame and the size from the first; a frame the image
         // lacks loads nothing and changes neither). x, y, base: the last such frame; w, h: the first.
         int32_t hitX = 0, hitY = 0, hitW = -1, hitH = -1, hitBaseX = 0, hitBaseY = 0;
+        // A BUTTON's TYPE (column 0x37, the row parser 0x705310 -> object +0x260, set on the button
+        // as +0x60c by 0x6f90d0; amakanoPlus.exe and amakano2SPlus.exe, the same addresses): other
+        // than 0, the input side tests the pointer against the picture's shape (see hitShape).
+        int32_t hitType = 0;
+        // The picture whose shape is tested: the last that loaded (file and frame; -1: none yet).
+        std::string hitFile;
+        int32_t hitFrame = -1;
+        std::string shapeSyncedFile;  // the shape the input side last heard (syncEnables)
+        int32_t shapeSyncedFrame = -1;
         int32_t vramX = -1, vramY = -1;  // VRAM: where a plane's surface lies in video memory
         Tween alpha = Tween::constant(255);
         Tween scaleX = Tween::constant(100), scaleY = Tween::constant(100);
@@ -730,6 +739,8 @@ private:
     // A button's rectangle on the screen as the input side tests it, and its priority (the last
     // value); false if the hit test passes it by (see hitTest).
     bool inputRect(const Object& o, std::array<double, 5>& r) const;
+    // Whether the pointer is on an opaque pixel of a TYPE button's picture (see Object::hitType).
+    bool hitShape(const Object& o, const std::array<double, 5>& r, float x, float y) const;
     // Whether a press at a point that hits the button `hit` (or none) goes to this SCROLL instead.
     bool scrollTakes(const Object& o, float x, float y, const Object* hit) const;
     void fireEvent(const Object& o, const std::string& event);
@@ -745,6 +756,12 @@ private:
     std::map<std::string, size_t> unhandled_;
     std::set<std::string> scriptErrors_;
     mutable std::unordered_map<std::string, std::map<int32_t, FrameInfo>> frames_;
+    // The hit shapes of TYPE buttons' pictures: a frame's pixels with alpha other than 0, by file and id.
+    struct HitMask {
+        int32_t w = 0, h = 0;
+        std::vector<uint8_t> bits;
+    };
+    mutable std::unordered_map<std::string, std::map<int32_t, HitMask>> hitMasks_;
 };
 
 }  // namespace nyan::cs2

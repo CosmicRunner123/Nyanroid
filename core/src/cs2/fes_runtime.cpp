@@ -738,7 +738,9 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             }
         }
         else if (col == "TABLE") o.table = v;
-        // TYPE: not needed for drawing yet.
+        // TYPE (column 0x37): a BUTTON's hit test by its picture's shape (Object::hitType); the
+        // other kinds' TYPE (a sound table's, a scroll bar's) is not read here.
+        else if (col == "TYPE") o.hitType = num(v);
     }
     // A table object reads its lists when its row names them (0x701c80 / 0x701d80, the TABLE
     // column's flag 0x8000000).
@@ -968,6 +970,7 @@ void FesInstance::tick(uint64_t frame) {
         if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) {
             o.hitX = f->x, o.hitY = f->y, o.hitBaseX = f->baseX, o.hitBaseY = f->baseY;
             if (o.hitW < 0 || o.hitH < 0) o.hitW = f->w, o.hitH = f->h;
+            o.hitFile = str(o.file), o.hitFrame = o.frame();
         }
     }
     syncEnables(false);
@@ -3791,6 +3794,10 @@ void FesInstance::syncEnables(bool fromInput) {
             o.inputSynced = now;
             changed = true;
         }
+        if (o.hitType != 0 && (o.hitFrame != o.shapeSyncedFrame || o.hitFile != o.shapeSyncedFile)) {
+            o.shapeSyncedFile = o.hitFile, o.shapeSyncedFrame = o.hitFrame;  // a new mask (message 0x90)
+            changed = true;
+        }
         if (changed && !fromInput) rehover_ = true;
     }
 }
@@ -3840,12 +3847,61 @@ const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
         if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
         std::array<double, 5> r{};
         if (!inputRect(o, r)) continue;
-        if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) {
+        if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3] && hitShape(o, r, x, y)) {
             const auto pri = static_cast<int64_t>(r[4]);
             if (pri > bestPri) bestPri = pri, hit = &o;
         }
     }
     return hit;
+}
+
+// A button whose TYPE is not 0 is hit only where its picture is not clear. Each update that
+// finds the button's picture changed sends it to the input side when TYPE is set (amakano2SPlus.exe
+// and amakanoPlus.exe 0x640f30 at 0x641218: 0x6f90e0 reads TYPE, message 0x5f to the button task
+// 0x5cb810, passed on as 0x90 to kcTaskInput 0x5d3d30), which keeps a one-bit mask of the pixels
+// whose alpha is not 0 (0x5d33e0) for that entry. The hover (0x5d4c10) then tests the mask instead
+// of the rectangle and a press (0x5d4930) both; the entries are in priority order, so a pointer on
+// a clear part of the top button goes on to the ones under it. The mask's origin is the hit
+// rectangle's corner and the pointer is not scaled (0x5d4760). The same in grisaia.exe (0x51e950
+// sends 0x5f; kcTaskInput 0x4b8270 case 0x90 -> 0x4b7920) and Amakano 2's cs2.exe (0x577b80, the
+// mask built in its case 0x93). A picture that does not load sends nothing, so the last mask stays
+// (here: the last picture that loaded, hitFile / hitFrame). The mask is the frame as stored: the
+// picture load (0x6428b0, load mode 0) moves the frame's offset into the object (0x6f6580) and
+// makes the image the frame alone (0x6718c0 offset 0, 0x6718e0 size; grisaia.exe 0x51ff90), so the
+// mask's corner is the rectangle's, as here.
+bool FesInstance::hitShape(const Object& o, const std::array<double, 5>& r, float x, float y) const {
+    if (o.hitType == 0 || o.hitFrame < 0) return true;
+    const std::string& file = o.hitFile;
+    // A composite picture (comma-named) keeps the rectangle: not the engine's, no TYPE button uses one.
+    if (file.empty() || file.find(',') != std::string::npos) return true;
+    auto& m = hitMasks_[file];
+    auto it = m.find(o.hitFrame);
+    if (it == m.end()) {
+        HitMask mask;
+        if (auto ref = assets_.find(file + ".hg3")) {
+            try {
+                HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
+                const auto& frames = img.frames();
+                for (size_t i = 0; i < frames.size(); ++i) {
+                    if (static_cast<int32_t>(frames[i].id) != o.hitFrame) continue;
+                    RgbaImage px = img.decode(i);
+                    mask.w = static_cast<int32_t>(px.width), mask.h = static_cast<int32_t>(px.height);
+                    mask.bits.assign(static_cast<size_t>(mask.w) * mask.h, 0);
+                    for (size_t p = 0; p < mask.bits.size() && p * 4 + 3 < px.pixels.size(); ++p) {
+                        mask.bits[p] = px.pixels[p * 4 + 3] != 0;
+                    }
+                    break;
+                }
+            } catch (const Error&) {
+            }
+        }
+        it = m.emplace(o.hitFrame, std::move(mask)).first;
+    }
+    const HitMask& mask = it->second;
+    if (mask.bits.empty()) return true;  // no picture decoded: the rectangle alone
+    const auto u = static_cast<int32_t>(std::floor(x - r[0])), v = static_cast<int32_t>(std::floor(y - r[1]));
+    if (u < 0 || v < 0 || u >= mask.w || v >= mask.h) return false;
+    return mask.bits[static_cast<size_t>(v) * mask.w + u] != 0;
 }
 
 int32_t FesInstance::layerOf(const Object& o) const {
