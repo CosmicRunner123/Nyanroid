@@ -118,6 +118,38 @@ int32_t kcsMotionParameters(ByteSpan kcs) {
     return n;
 }
 
+size_t kcsCaseSites(ByteSpan kcs, int32_t value) {
+    size_t n = 0;
+    for (const Instruction& in : instructions(kcs)) n += in.op == 0x34 && immediate(in, 0) && in.value[0] == value;
+    return n;
+}
+
+bool kcsSkipTestReadsAutoNumber(ByteSpan kcs) {
+    const std::vector<Instruction> code = instructions(kcs);
+    auto memory = [](const Instruction& in, int a) { return (in.type[a] & 0x50) == 0x10; };
+    // `push 12`, `callidx 285`: is the Force Skip key (key action 12) held.
+    auto keyAsk = [&](size_t i) {
+        return code[i].op == 0x25 && immediate(code[i], 0) && code[i].value[0] == 12 && code[i + 1].op == 0x2b &&
+               code[i + 1].value[0] == 285;
+    };
+    for (size_t i = 0; i + 4 < code.size(); ++i) {
+        if (code[i].op != 0x33) continue;
+        bool cases = code[i + 4].op != 0x34;
+        for (int k = 0; k < 3; ++k) cases = cases && code[i + 1 + k].op == 0x34 && code[i + 1 + k].value[0] == k;
+        if (!cases) continue;
+        size_t end = i + 4, asks = 0, last = 0;
+        for (; end + 1 < code.size() && !(code[end].op == 0x2c && code[end].value[0] == 0 && code[end].value[1] == 0); ++end) {
+            if (keyAsk(end)) ++asks, last = end;
+        }
+        if (asks < 2) continue;  // another switch on 0 / 1 / 2
+        for (size_t k = last + 2; k + 1 < end; ++k) {
+            if (code[k].op == 0x0c && memory(code[k], 0) && code[k + 1].op == 0x0d && memory(code[k + 1], 0)) return true;
+        }
+        return false;
+    }
+    return false;
+}
+
 std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
     // push <key>, local, push <size>, callidx 254 (the global record into a buffer), jz, push <var>,
     // local, callidx 276 (the buffer into the string variable).

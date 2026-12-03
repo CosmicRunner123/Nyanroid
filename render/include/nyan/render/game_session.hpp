@@ -49,7 +49,9 @@ public:
     bool quitRequested() const override { return game_->quitRequested(); }
 
     void setSkip(bool on) override { skipping_ = on; }
-    void setForceSkip(bool on) override { forceSkip_ = on; }
+    // The front end's own force skip (the desktop app's --skip-to), not the game's key: it passes
+    // everything, whatever sscript's skip test would say (see forceSkipOn).
+    void setForceSkip(bool on) override { frontForceSkip_ = on; }
     void setAuto(bool on) override { auto_ = on; }
 
     // The story is the scene engine running (not the flow's title and menu screens).
@@ -57,11 +59,13 @@ public:
     // System > Return to Title: the story ends and the game's flow shows its title.
     bool returnToTitle() override;
     void releaseHeld() override;
+    // The game window gaining or losing the focus (WM_ACTIVATE on PC; see the .cpp).
+    void windowActive(bool active) override;
     // Autosaves the story's place and writes global data.
     void suspend() override;
     // The game's in-game system menu (where its options are).
     bool openSettings() override;
-    bool skipping() const { return skipping_ || forceSkip_ || jumping_; }
+    bool skipping() const { return skipModeOn() || forceSkipOn() || jumping_; }
 
     // startup.xml <language>. The one in use is the story text's (`lang_text_main`); choosing one
     // sets both languages and writes global data.
@@ -78,6 +82,12 @@ private:
     // Does what sscript does with the story's request of this number; false if it passes it on.
     bool storyAction(int action);
     bool slotOn(int action) const;  // the window button behind the action (sscript's slots) is on
+    // The held Force Skip key as sscript's skip test counts it now (Game::forceSkipCounts), or the
+    // front end's own force skip.
+    bool forceSkipOn() const;
+    // Skip mode as the same test counts it now (Game::skipModeCounts): where it does not, skip mode
+    // stays on without skipping.
+    bool skipModeOn() const;
     void storyInput(int code, bool mouse, bool down);
     void systemRequest(int32_t n);
     // The Auto button / key: starts auto, or speeds it up (adv.xml etc/automag), or stops it.
@@ -92,6 +102,8 @@ private:
     bool skipping_ = false;
     bool auto_ = false;
     bool forceSkip_ = false;   // Force Skip key held
+    bool frontForceSkip_ = false;  // setForceSkip
+    bool focusLost_ = false;   // the window lost the focus: the next step stops skip and auto
     // What a `fex` screen keeps for its return (sscript's m[0x84454] skip, m[0x2ba38] auto, the
     // auto level m[0x84444]).
     bool fexSkip_ = false, fexAuto_ = false;

@@ -101,7 +101,9 @@ that bytecode; it reimplements the behaviour of the scene commands natively
   `pl N <mesh>` names a KX2 mesh (`kx2.int`: bounding box, then triangles of x, y, z, colour) the
   plane is drawn through, in its own coordinates (split screens, circular cut-ins; stencilled).
   The `raster_*` meshes are distortion grids for `pl N raster`, not modelled. `blur <x> <y>` is the
-  engine's blur of the image as it loads (a tent of that radius, rows then columns). `mode
+  engine's blur of the image as it loads (a tent of that radius, rows then columns); `blur <x>`
+  alone blurs across only. `<slot> <n> 0 ...` is a load of a picture named 0, which no game has:
+  the slot loses its picture and keeps its blur, scale, opacity and mode for the next one. `mode
   mono|sepia|np` rewrites the image's pixels as the engine does (its own grey weights; sepia
   R+30/G+5/B-35; np inverts); changes stack and bare `mode` leaves them. `mcfade P from to [hold]`
   pulses the opacity from -> to -> from every P frames (then `hold` frames at `from`) until

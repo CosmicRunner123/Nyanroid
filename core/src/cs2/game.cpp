@@ -104,7 +104,23 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // `mode` on a loaded image: Fruit's sscript calls native 737 (the colour conversion) only from its
     // image load (0x06f5a0), every later one from its per-frame step too (Happiness 2 0x08abbf), the
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
-    if (assets_.find("sscript.kcs")) player_.setModeEachFrame(kcsNativeCallSites(assets_.read("sscript.kcs"), 737) != 1);
+    if (assets_.find("sscript.kcs")) {
+        const Bytes sscript = assets_.read("sscript.kcs");
+        player_.setModeEachFrame(kcsNativeCallSites(sscript, 737) != 1);
+        // The pick map's read (native 897) is in the choice screen's start of the sscripts that give
+        // the options their read flags (local 150 + i; see openChoiceScreen): once each in
+        // Cyanotype's / Happiness 2's, Amakano 2's and Yukikoi's, in no other sscript.
+        choiceReadFlags_ = kcsNativeCallSites(sscript, 897) != 0;
+        // The Force Skip key and skip mode under the scene's `auto on` (autoHoldsSkip) and the focus
+        // loss (GameSession::windowActive), as the game's own sscript has them.
+        sceneAutoKeepsSkip_ = kcsSkipTestReadsAutoNumber(sscript);
+        focusMessage_ = kcsCaseSites(sscript, static_cast<int32_t>(0xffff0019u)) != 0;
+    }
+    // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
+    // front end last gave them.
+    player_.skipTest = [this] {
+        return (skipMode_ && skipModeCounts(autoMode_)) || (forceSkipKey_ && forceSkipCounts(autoMode_));
+    };
     // mcShake's hold: the six-parameter mcShake.kcs (Yukikoi, Eden, Nekopara, Amakano 2, ...) waits
     // <hold> frames after each sway; Fruit's, Labyrinth's, REBELLIONS' and Ikinari's takes five.
     if (assets_.find("mcShake.kcs")) player_.setShakeHold(kcsMotionParameters(assets_.read("mcShake.kcs")) >= 6);
@@ -199,6 +215,12 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // config's MESSAGE/enable_read comes after, 0x720600): on in Cyanotype, Grisaia, Hatsumira,
     // Himawari and Yukikoi, off in Amakano, LSG and Nekopara (Fruit's flow turns it on as well).
     engineConfig_["enable_readcol"] = readEnabled_ ? 1 : 0;
+    // The read colour of choices (the choice screen's `getconf enable_readselcol`, Cyanotype's alone)
+    // starts as startup.xml's GAME/readsel/enable says (Cyanotype cs2.exe 0x62b4bf..0x62b4f4 reads it
+    // into the settings' +0x138a4, 0 from 0x6282bb; getconf reads it at 0x68d146 as +0x1348c of the
+    // running copy, which is that block + 0x418, 0x61e5a4; the saved config's MESSAGE/enable_read_sel
+    // comes after, 0x62cb0e): 1 in Cyanotype, absent elsewhere.
+    engineConfig_["enable_readselcol"] = readSelEnabled_ ? 1 : 0;
     engineConfig_["effcut"] = 0;
     engineConfig_["enable_sceneanm"] = 1;
     engineConfig_["stillread"] = 1;
@@ -461,6 +483,7 @@ void Game::loadConfig() {
     // The launcher's settings (cs2conf.dll) offer a font choice (CONFIG_B lists the options it shows).
     launcherFontChoice_ = doc->intValue("CONFIG_B/font", 0) != 0;
     readEnabled_ = doc->intValue("GAME/read/enable", 0) != 0;
+    readSelEnabled_ = doc->intValue("GAME/readsel/enable", 0) != 0;
     fontProportional_ = doc->intValue("FONT/proportional", 1) != 0;  // 0x62c3e0, default 1
     // FONT/bold (Nekopara cs2.exe 0x7202f0, startup settings +0xfd18, 0 unless given): the default
     // of getconf / setconf `fontweight` (the running copy +0xf900; see textWeight).
@@ -751,6 +774,7 @@ void Game::applyScriptDefaults() {
 void Game::setSaveDirectory(const std::string& dir) {
     saves_ = SaveStore(dir);
     loadedGlobal_ = saves_.loadGlobal();
+    choicePicked_ = loadedGlobal_ && loadedGlobal_->choicePicked;
     if (loadedGlobal_) {
         for (const auto& [k, v] : loadedGlobal_->config) engineConfig_[k] = v;
         if (auto f = loadedGlobal_->configText.find("font"); f != loadedGlobal_->configText.end()) setConfigFont(f->second);
@@ -948,13 +972,14 @@ GlobalData Game::collectGlobal() const {
     g.read = read_;
     g.cgSeen = const_cast<ScenePlayer&>(player_).cgSeen();
     for (const auto& [k, d] : dictionary_.state()) g.dictionary[k] = {d.appear, d.updated, d.fresh};
+    g.choicePicked = choicePicked_;
     return g;
 }
 
 void Game::saveGlobal() {
     GlobalData g = collectGlobal();
     if (g.flags == persisted_.flags && g.strings == persisted_.strings && g.config == persisted_.config && g.read == persisted_.read &&
-        g.cgSeen == persisted_.cgSeen && g.dictionary == persisted_.dictionary) {
+        g.cgSeen == persisted_.cgSeen && g.dictionary == persisted_.dictionary && g.choicePicked == persisted_.choicePicked) {
         return;
     }
     saves_.saveGlobal(g);
@@ -1327,12 +1352,23 @@ void Game::openSystemScreen(const std::string& name) {
     };
 }
 
+const WindowLayout* Game::choiceLayout() const {
+    const WindowLayout* L = theme_.find(player_.stage().window.style);
+    if (!L || L->selectScript.empty()) L = theme_.find("default");
+    return L && !L->selectScript.empty() ? L : nullptr;
+}
+
+bool Game::choiceScreenDue() const {
+    // What tick() tests before it opens the choice screen.
+    return player_.state() == ScenePlayer::State::Choice && sceneRunning_ && !choiceScreen_ && !choiceScreenFailed_ &&
+           !systemScreen_ && chosen_ < 0 && !player_.stage().choices.empty() && choiceLayout();
+}
+
 bool Game::openChoiceScreen() {
     const auto& choices = player_.stage().choices;
     if (systemScreen_ || choices.empty()) return false;
-    const WindowLayout* L = theme_.find(player_.stage().window.style);
-    if (!L || L->selectScript.empty()) L = theme_.find("default");
-    if (!L || L->selectScript.empty()) return false;
+    const WindowLayout* L = choiceLayout();
+    if (!L) return false;
     // The engine hands the script the choice texts ($str<fsstr>+i), its images ($str920..) and
     // the number of choices (\0); the script exits with the one picked.
     for (size_t i = 0; i < choices.size() && i < 100; ++i) {
@@ -1350,10 +1386,23 @@ bool Game::openChoiceScreen() {
     // sscript's screen start (natives 645, then 448): local 0 the number of options, local 100 + i
     // option i's id (Cyanotype 0x0e1a3f; every sscript: Fruit 0x09f5df, Nekopara 0x0d6f24, ...).
     // Cyanotype's screen enables only options with an id, Happiness 2's dims and locks id 99.
-    // Not set: 150 + i (the read-option colour, in the newest sscripts) and 200 + i (the text word
-    // as a number), which no screen's buttons depend on.
+    // Cyanotype's / Happiness 2's, Amakano 2's and Yukikoi's sscripts also set 150 + i to the pick
+    // map's entry for the option record's key (native 897: Cyanotype 0x0e1a16 -> 0x0e1a8f, Amakano 2
+    // 0x0e0cd9, Yukikoi 0x0e0a8e). No sscript writes that key, so every option gets the one entry the
+    // picks set (GlobalData::choicePicked): 1 once any choice has been picked with this global data.
+    // Cyanotype's screen draws such options in its read colour while enable_readselcol is on.
+    // Not set: 200 + i (the text word as a number), which no screen reads.
     systemScreen_->setLocal(0, static_cast<int32_t>(choices.size()));
-    for (size_t i = 0; i < choices.size() && i < 50; ++i) systemScreen_->setLocal(100 + static_cast<int32_t>(i), choices[i].id);
+    for (size_t i = 0; i < choices.size() && i < 50; ++i) {
+        systemScreen_->setLocal(100 + static_cast<int32_t>(i), choices[i].id);
+        if (choiceReadFlags_) systemScreen_->setLocal(150 + static_cast<int32_t>(i), choicePicked_ ? 1 : 0);
+    }
+    if (player_.log && std::getenv("NYAN_FES_TRACE")) {
+        std::string ids;
+        for (const auto& c : choices) ids += " " + std::to_string(c.id);
+        player_.log("choice screen " + script + ": ids" + ids +
+                    (choiceReadFlags_ ? std::string(", read flags ") + (choicePicked_ ? "1" : "0") : std::string()));
+    }
     systemScreen_->log = [this](const std::string& m) {
         if (player_.log) player_.log(m);
     };
@@ -1399,6 +1448,10 @@ void Game::openMenu(const std::string& name) {
         menuStep_ = MenuStep::Out;  // steps 1-2: the screen opens once the fade reports done
         return;
     }
+    // The step that opens the screen first hides the `fesds` slots (state 7 step 5: Amakano 1
+    // 0x0c4bd5 at 0x0c4ccc; config, state 19 steps 2 / 6: 0x0cf19f at 0x0cf296; Happiness 2
+    // 0x0d4b10 / 0x0dfa35, Amakano 2 0x0d3ef9 / 0x0dedca), with etc/erase on or off.
+    player_.showDisplayScripts(false);
     open();
     if (!systemScreen_) menuClosed(save, -1);
 }
@@ -1415,9 +1468,11 @@ void Game::stepMenu() {
     menuBlack_ = false;
     if (menuStep_ == MenuStep::Out) {
         if (++menuFrame_ < kMenuFadeOut) return;
-        // Step 2 opens the screen, under the black (one step a frame, state 19).
+        // Step 2 opens the screen, under the black (one step a frame, state 19), the `fesds` slots
+        // hidden first (see openMenu).
         menuStep_ = MenuStep::Open;
         menuBlack_ = true;
+        player_.showDisplayScripts(false);
         if (menuScreen_ == "saveload") openSaveScreen(menuLoad_);
         else openSystemScreen(menuScreen_);
         if (!systemScreen_) menuClosed(menuScreen_ == "saveload", -1);
@@ -1438,6 +1493,10 @@ void Game::menuClosed(bool save, int32_t code) {
     // Amakano 2 sscript 0x0d425a at 0x0d451b, config 0x0df1e8 at 0x0df524; Amakano 1 0x0c52d5 /
     // 0x0cf9f5; Amakano+ 0x0c77f5 / 0x0d1f50). A load ends it with the story.
     if (back && player_.overlay()) player_.overlay()->setAsleep(false);
+    // The same step shows the `fesds` slots again (Amakano 1 save / load 0x0c501b at 0x0c5549,
+    // config 0x0cf690 at 0x0cfc56; Happiness 2 0x0d53f3 / 0x0e043d, Amakano 2 0x0d47b2 /
+    // 0x0df7a8). A load (state 5) and leaving the story skip it.
+    if (back) player_.showDisplayScripts(true);
     // Config's way back shows the window with etc/meswnd_restore/config on, whether it was up or
     // the player had hidden it (Labyrinth 0x0d060d from steps 0x0cf869 / 0x0cf90b, Amakano 2
     // 0x0df982: MES_SHOW 1 with no test of what it was; Fruit 0x09e3da always). The save / load
@@ -1531,9 +1590,48 @@ uint64_t Game::autoWaitStart() const {
     return player_.state() == ScenePlayer::State::WaitKey ? player_.waitKeyFrame() : player_.inputFrame();
 }
 
-void Game::setModes(bool skip, bool autoMode, bool forceSkip) {
+bool Game::forceSkipCounts(bool autoMode) const {
+    // sscript's skip test, which the story asks each frame whether it skips (Nekopara 0x0153f4;
+    // Fruit 0x01137b, Labyrinth 0x013755; every sscript has one). It asks for the held key by the
+    // scene's `keyskip` (the switch on m[0x28708]): never under `keyskip off` (case 0), under on or
+    // `ctrl` while the window has not turned it off (m[0x61170], by its message 0x300; not modelled).
+    if (player_.keySkip() == 0) return false;
+    // In Nekopara, Amakano 2, Cyanotype, Happiness 2, LSG and Yukikoi only where the text is read or
+    // the ctrlmode setting is off (0x01549d / 0x015571: `call 0x0aa30e || !m[0x800059b4]`, the
+    // config's offset 60; 0x0aa30e is the read test skip mode stops by, 0x012572). Nyanroid knows read
+    // text by message, as for skip mode: an unread message holds the key back. The setting is 0 (the
+    // engine's default, cs2.exe 0x71d1dd) unless a game's config sets it, which only Nekopara's does.
+    if (conf("ctrlmode", 0) != 0 && player_.state() == ScenePlayer::State::Input && !messageRead()) return false;
+    return !autoHoldsSkip(autoMode);
+}
+
+bool Game::skipModeCounts(bool autoMode) const {
+    // The same skip test ORs skip mode (Nekopara m[0x80000098], Fruit m[0x80000090]) in under
+    // `keyskip` on alone (case 1: Nekopara 0x0154dd, Fruit 0x0113f0 / 0x011419), not under `keyskip
+    // off` (case 0) nor `keyskip ctrl` (case 2, the key alone: 0x015588, Fruit 0x011484); ctrlmode
+    // does not apply (skip mode stops by the read test itself, 0x012572). Then the same auto tests.
+    // The input wait goes on by the test alone (Nekopara 0x0864a8, Fruit 0x0644a8: `keyskip` not 0
+    // and the test), so skip mode stays on, the window showing it, and does not skip there.
+    if (player_.keySkip() != 1) return false;
+    return !autoHoldsSkip(autoMode);
+}
+
+bool Game::autoHoldsSkip(bool autoMode) const {
+    // The skip test's auto tests (Nekopara 0x0155c9..0x01565d): the player's auto (m[0x800000a4])
+    // holds skipping back unless autoleft is on (Labyrinth 0x013899 tests adv.xml's; Fruit 0x0114bf
+    // and Ikinari test no autoleft, and theirs stays 0); the scene's `auto on` (m[0x28854]) holds it
+    // back unless the fifth number of its `auto` is set (m[0x28860], 1 unless given; Amakano 2 gives
+    // 0 in places; ScenePlayer::sceneAutoNumber), whose test the older sscripts don't have
+    // (kcsSkipTestReadsAutoNumber; Fruit, Ikinari, Labyrinth, Eden, Himawari, Amakano 1,
+    // REBELLIONS: held back whatever).
+    if (autoMode && !autoLeft()) return true;
+    return player_.sceneAuto() && !(sceneAutoKeepsSkip_ && player_.sceneAutoNumber() != 0);
+}
+
+void Game::setModes(bool skip, bool autoMode, bool skipping, bool forceSkipKey) {
     skipMode_ = skip;
-    forceSkip_ = forceSkip;
+    skipping_ = skipping;
+    forceSkipKey_ = forceSkipKey;
     if (autoMode != autoMode_) {
         // Auto starting or stopping puts the level back to 1 and tells the window MES_SETMAG 10 and
         // MES_AUTOMAG 0 when it starts (Yukikoi's sscript 0x0ed86b), -1 when a click or the engine
@@ -1743,7 +1841,7 @@ void Game::updateSoundGains() {
     // when set. A change is faded in over 8 frames (native 163). Settings changed from the config
     // screen reach playing sounds the same way.
     const bool voice = voicePlaying();
-    const bool skipping = skipMode_ || forceSkip_;
+    const bool skipping = skipping_;  // the skip test (0x0a3945 calls it), or a jump
     for (auto it = playingSounds_.begin(); it != playingSounds_.end();) {
         const auto bus = static_cast<audio::Mixer::Bus>(it->first.first);
         if (!mixer_->isPlaying(bus, it->first.second)) {
@@ -1884,7 +1982,7 @@ void Game::markRead(const std::string& key) {
 std::optional<int32_t> Game::exVar(const std::string& name) {
     if (name == "SKIP") return skipMode_ ? 1 : 0;
     if (name == "AUTO") return autoMode_ ? 1 : 0;
-    if (name == "SKIP_FORCE") return forceSkip_ ? 1 : 0;
+    if (name == "SKIP_FORCE") return forceSkipKey_ ? 1 : 0;  // the key itself (Hatsumira 0x0057e3)
     if (name == "STILL_READ") return currentRead_ ? 1 : 0;
     if (name == "NAME") return player_.stage().window.name.empty() ? 0 : 1;
     return std::nullopt;
@@ -1946,8 +2044,8 @@ bool Game::request(int64_t code, int32_t a, int32_t b) {
 }
 
 bool Game::request(FesInstance& from, int64_t code, int32_t a, int32_t b) {
-    // touch.fes's requests (`_SYS_EX_OSAWARI*`): sscript's attach (0x0112ee), enter (the story
-    // mode's 0x0dbbb5: mode 27, state 0) and mode 27's handler (0x0e39b5).
+    // The touch script's requests (`_SYS_EX_OSAWARI*`): sscript's attach (0x0112ee), enter (the
+    // story mode's 0x0dbbb5: mode 27, state 0) and mode 27's handler (0x0e39b5).
     const bool ready = touch_.state == TouchState::Idle || touch_.state == TouchState::Playing;
     switch (code) {
     case 0x780:
@@ -2212,6 +2310,9 @@ bool Game::openLog() {
     if (!systemScreen_) return false;
     systemScreen_->setLocal(0, 1);  // `log setlog \0`: the engine's backlog
     logScreen_ = true;
+    // The log's state (4) hides the `fesds` slots as it opens (step 0: Amakano 1 0x0c317f at
+    // 0x0c3363, Happiness 2 0x0d2e50, Amakano 2 0x0d2239, Nekopara 0x0c8f7e).
+    player_.showDisplayScripts(false);
     systemScreen_->log = [this](const std::string& m) {
         if (player_.log) player_.log(m);
     };
@@ -2257,6 +2358,10 @@ bool Game::quickLoad() {
 
 bool Game::returnToLastChoice() {
     if (!player_.lastChoice() || !sceneRunning_ || loading()) return false;
+    // The return (state 25) hides the `fesds` slots at its step 0 (Amakano 1 0x0d2c3e at 0x0d2e28,
+    // Happiness 2 0x0e3ef3, Amakano 2 0x0e308a) and never shows them again: its load restarts
+    // slots 0 and 1 as the point kept them (ScenePlayer::restore); 2 and 3 run on hidden.
+    player_.showDisplayScripts(false);
     loadThroughFade([this] {
         if (!player_.lastChoice()) return;
         ScenePlayer::Resume r = *player_.lastChoice();
@@ -2370,7 +2475,7 @@ void Game::tick() {
         // the skip state in \0 as it changes (0x0cfa4b), RS_LOAD after a load (0x0d3502, 0x0d422f),
         // RS_JUMP after a jump (here a return to a backlog entry), RS_REDRAW when a system screen
         // closes (fitted: sscript sends it at five points around the FE tasks' sleep, native 647).
-        const int32_t skip = skipMode_ || forceSkip_ ? 1 : 0;
+        const int32_t skip = skipping_ ? 1 : 0;  // the skip test's answer (Happiness 2 0x0cfa40)
         if (skip != residentSkip_) {
             residentSkip_ = skip;
             residentLabel("RS_SKIP", {skip});
@@ -2441,9 +2546,15 @@ void Game::tick() {
             // 0x0de905: the config screen's code only matters when it is -2, Game End).
             // The log screen's -2 goes back to the entry `log pathinfo` named (sscript 0x0c8784:
             // the path index from logret_pathindex, then a 16-frame fade out and back in).
+            // The way back to the story shows the `fesds` slots again (state 4 step 6: Amakano 1
+            // 0x0c2f0f, Happiness 2 0x0d29fc, Amakano 2 0x0d1de5); the jump to a line ends them
+            // instead (step 9, 0x0c304c: native 67 on all four), before its load.
             if (code == -2 && logScreen_ && logRetFlag_ >= 0 && sceneRunning_) {
                 const auto id = static_cast<uint32_t>(vars_.get(logRetFlag_));
+                player_.endDisplayScripts();
                 loadThroughFade([this, id] { player_.returnToLog(id, globalFrom_, globalTo_); });
+            } else if (logScreen_ && sceneRunning_) {
+                player_.showDisplayScripts(true);
             }
             if (code >= 0 && wasSave && !logScreen_ && sceneRunning_ && saves_.exists(code)) {
                 loadThroughFade([this, code] {
@@ -2463,6 +2574,9 @@ void Game::tick() {
         saveGlobal();
     }
     syncWindowEvents();
+    // A pick sets the pick map's entry (sscript's state 23: native 896, Cyanotype 0x0e1d3a), before
+    // the next choice screen reads it.
+    if (player_.takeChoicePicked()) choicePicked_ = true;
     // Autosave when a choice comes up (and on the scene's `autosave` command).
     bool atChoice = player_.state() == ScenePlayer::State::Choice;
     // Choices show on the game's own choice screen where its window theme has one.
@@ -2476,7 +2590,8 @@ void Game::tick() {
             choiceScreen_ = false;
         }
     }
-    if (atChoice && !choiceSeen_) autosaveRequested_ = true;
+    // The choice screen's start autosaves while the reader's flag is up (ScenePlayer::choiceAutosave).
+    if (atChoice && !choiceSeen_ && player_.choiceAutosave()) autosaveRequested_ = true;
     choiceSeen_ = atChoice;
     if (player_.takeAutosaveRequest()) autosaveRequested_ = true;
     if (player_.takeGlobalSaveRequest() && !restartFlow_) saveGlobal();  // `end_of_kaisou`
@@ -2493,8 +2608,8 @@ void Game::tick() {
             if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("window: str skip, the whole message shown");
             player_.revealAll();
         }
-        // The paw (sscript 0x0c53e3, each frame outside touch mode once touch.fes is attached): up
-        // while the story runs and some character bank can be touched.
+        // The paw (sscript 0x0c53e3, each frame outside touch mode once the touch script is
+        // attached): up while the story runs and some character bank can be touched.
         if (touchAttached_ && !touchMode()) {
             touchEnabled_ = !systemScreen_ && !loading() && !player_.touchBanks().empty();
             window_->setTouchEnable(touchEnabled_);

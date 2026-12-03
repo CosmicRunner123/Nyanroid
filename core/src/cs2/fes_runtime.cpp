@@ -691,7 +691,7 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             int n = c != '\0' && st != std::string::npos ? static_cast<int>(st) : std::atoi(col.c_str() + 3);
             if (n >= 0 && n < 32) o.ids[n] = num(v), o.idTable = true;
         }
-        else if (col == "PRI") o.pri = num(v);
+        else if (col == "PRI") o.pri = o.rowPri = num(v);
         else if (col == "DISP") o.disp = num(v) != 0, o.dispColumn = true;
         else if (col == "ENABLE") o.enable = num(v) != 0;
         // The object's opacity, 0..255 (as `blend`): objects declared see-through are faded in by
@@ -960,9 +960,9 @@ void FesInstance::tick(uint64_t frame) {
     // has typically just hidden itself after fading to black, and the new screen covers the gap
     // (Hatsumira's settings tabs) instead of the game showing through for a frame.
     if (child_ && child_.get() != before) child_->tick(frame);
-    syncEnables(false);
     // The objects' refresh after the statements (cs2.exe 0x5b8b70 -> 0x5ebfd0 / 0x5edc10): a
-    // button's picture loads, and a frame that is there sets the rectangle it is hit in.
+    // button's picture loads, and a frame that is there sets the rectangle it is hit in; the
+    // update then hands the rectangle and the enable to the input side (syncEnables).
     for (auto& o : objects_) {
         if (o.type != "BUTTON" || str(o.file).empty()) continue;
         if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) {
@@ -970,6 +970,7 @@ void FesInstance::tick(uint64_t frame) {
             if (o.hitW < 0 || o.hitH < 0) o.hitW = f->w, o.hitH = f->h;
         }
     }
+    syncEnables(false);
     // A click identifier lasts until the script has looked at it. A click that arrives while the
     // script is busy elsewhere (a hover handler's `wait 1`: a touch tap delivers hover and click
     // together) is kept a few frames for the loop that polls it, then dropped. Not the engine's:
@@ -3762,16 +3763,72 @@ bool FesInstance::keyPoint(const Object& o, float& x, float& y) const {
 // to test the hover again at its next update without the pointer moving (+0x1490), which gives a
 // button re-enabled under the pointer its FOCUS; a change made in the input side's own update (an
 // event it raised) is lost, as the flag is cleared at its end (0x5778f5; grisaia.exe 0x4b801b).
+// The rectangle goes the same way, and so does a new button: the update that makes one registers
+// it (0x5a -> input 0x7f, no flag of its own) and then sends its rectangle (0x82) and its enable
+// (0x5d -> 0x87), and an update of a changed button sends both again (0x65 -> 0x82, 0x5d), each
+// setting the flag (the input side 0x577b80). A button is changed when it or any plane it is in
+// changes (the setters mark the object and everything in it, 0x6dda30), so a button that appears,
+// moves or comes into view under a resting pointer gets its FOCUS at the next input update.
+// grisaia.exe: register 0x7c, rectangle 0x7f, enable 0x84 (0x4b8270), sent by 0x51e950, marked by
+// 0x5c55a0; amakanoPE.exe 0x5579f0, marked by 0x6019f0; Nekopara's cs2.exe: register 0x7e,
+// rectangle 0x81, enable 0x86 (0x5e6f40), sent by 0x65c220, marked by 0x7483e0. A re-test that
+// finds what the last one found changes nothing, so here only a change of what the hit test sees
+// (the rectangle on the screen, the priority, whether it is tested at all) asks for one.
 void FesInstance::syncEnables(bool fromInput) {
     for (Object& o : objects_) {
         if (o.type != "BUTTON") continue;
         const int8_t e = o.enable ? 1 : 0;
-        if (o.enableSynced == e) continue;
-        const bool registered = o.enableSynced >= 0;  // a new button's first state is no change
-        o.enableSynced = e;
-        if (!o.enable && hovered_ == &o) hovered_ = nullptr;
-        if (registered && !fromInput) rehover_ = true;
+        bool changed = o.enableSynced < 0;  // a new button
+        if (o.enableSynced != e) {
+            o.enableSynced = e;
+            changed = true;
+            if (!o.enable && hovered_ == &o) hovered_ = nullptr;
+        }
+        std::array<double, 5> r{};
+        const std::optional<std::array<double, 5>> now =
+            inputRect(o, r) ? std::optional<std::array<double, 5>>(r) : std::nullopt;
+        if (now != o.inputSynced) {
+            o.inputSynced = now;
+            changed = true;
+        }
+        if (changed && !fromInput) rehover_ = true;
     }
+}
+
+bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
+    if (o.type != "BUTTON" || unmade(o)) return false;
+    // Buttons outside any plane are invisible hit maps in screen coordinates.
+    auto pit = byName_.find(o.plane);
+    const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
+    if (c && worldAlpha(*c, frame_) <= 0) return false;
+    // A button with no image is its SIZE (a full-screen hit map, say).
+    const FrameInfo* f = frameInfo(str(o.file), o.frame());
+    FrameInfo sized{};
+    if (!f && str(o.file).empty() && o.width > 0 && o.height > 0) {
+        sized.w = o.width, sized.h = o.height;
+        f = &sized;
+    }
+    // An index whose frame the image lacks (a hover's `setid 1` on a one-frame hit map) empties
+    // the picture but keeps the rectangle the last load set: the button update builds it from
+    // the object's position, offset and size (cs2.exe 0x5ebfd0), which 0x5edc10 changes only on
+    // a load that finds its frame; the input manager tests only that rectangle (0x578a20,
+    // 0x578740). The same in amakanoPE.exe 0x5579f0 / 0x559040, amakanoPlus.exe 0x640f30 /
+    // 0x6428b0 and grisaia.exe 0x51e950 / 0x51ff90.
+    const FrameInfo* kept = nullptr;
+    if (!f && o.hitW >= 0 && o.hitH >= 0) {
+        sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}};
+        f = kept = &sized;
+    }
+    if (!f) return false;
+    Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, kept) : transform(o, frame_, kept);
+    float x0, y0, x1, y1;
+    t.apply(static_cast<float>(f->x), static_cast<float>(f->y), x0, y0);
+    t.apply(static_cast<float>(f->x + f->w), static_cast<float>(f->y + f->h), x1, y1);
+    // The button's own priority decides (hit maps sit above their visible labels); the container's
+    // priority only breaks ties.
+    r = {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1),
+         static_cast<double>(o.pri) * 1000000 + (c ? c->pri : 0)};
+    return true;
 }
 
 const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
@@ -3780,38 +3837,11 @@ const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
     for (const auto& o : objects_) {
         // Hidden-but-enabled buttons are clickable: scripts use them as hit maps over visible labels.
         // The input side knows the enable the last object sync gave it (syncEnables).
-        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable) || unmade(o)) continue;
-        // Buttons outside any plane are invisible hit maps in screen coordinates.
-        auto pit = byName_.find(o.plane);
-        const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
-        if (c && worldAlpha(*c, frame_) <= 0) continue;
-        // A button with no image is its SIZE (touch.fes's full-screen `btn_all 1280,720`).
-        const FrameInfo* f = frameInfo(str(o.file), o.frame());
-        FrameInfo sized{};
-        if (!f && str(o.file).empty() && o.width > 0 && o.height > 0) {
-            sized.w = o.width, sized.h = o.height;
-            f = &sized;
-        }
-        // An index whose frame the image lacks (a hover's `setid 1` on a one-frame hit map) empties
-        // the picture but keeps the rectangle the last load set: the button update builds it from
-        // the object's position, offset and size (cs2.exe 0x5ebfd0), which 0x5edc10 changes only on
-        // a load that finds its frame; the input manager tests only that rectangle (0x578a20,
-        // 0x578740). The same in amakanoPE.exe 0x5579f0 / 0x559040, amakanoPlus.exe 0x640f30 /
-        // 0x6428b0 and grisaia.exe 0x51e950 / 0x51ff90.
-        const FrameInfo* kept = nullptr;
-        if (!f && o.hitW >= 0 && o.hitH >= 0) {
-            sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}};
-            f = kept = &sized;
-        }
-        if (!f) continue;
-        Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, kept) : transform(o, frame_, kept);
-        float x0, y0, x1, y1;
-        t.apply(static_cast<float>(f->x), static_cast<float>(f->y), x0, y0);
-        t.apply(static_cast<float>(f->x + f->w), static_cast<float>(f->y + f->h), x1, y1);
-        if (x >= std::min(x0, x1) && x < std::max(x0, x1) && y >= std::min(y0, y1) && y < std::max(y0, y1)) {
-            // The button's own priority decides (hit maps sit above their visible labels);
-            // the container's priority only breaks ties.
-            int64_t pri = static_cast<int64_t>(o.pri) * 1000000 + (c ? c->pri : 0);
+        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
+        std::array<double, 5> r{};
+        if (!inputRect(o, r)) continue;
+        if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) {
+            const auto pri = static_cast<int64_t>(r[4]);
             if (pri > bestPri) bestPri = pri, hit = &o;
         }
     }
@@ -3848,10 +3878,25 @@ bool FesInstance::childTakes(float x, float y) const {
     return !own || (theirs && *theirs >= layerOf(*own));
 }
 
+std::optional<int32_t> FesInstance::descendantBlockingLayer() const {
+    std::optional<int32_t> best;
+    for (const FesInstance* c = child_.get(); c && !c->exited(); c = c->child_.get()) {
+        if (auto low = c->blockingLayer(); low && (!best || *low > *best)) best = low;
+    }
+    return best;
+}
+
 bool FesInstance::childBlocks(float x, float y) const {
-    // A child whose low button keeps clicks takes everything under it, buttons or not.
-    if (!child_ || child_->exited()) return false;
-    auto low = child_->blockingLayer();
+    // A child whose low button keeps clicks takes everything under it, buttons or not. The input
+    // side holds every script's buttons, the low buttons among them, in one list by priority
+    // (Amakano 2's cs2.exe 0x577b80 message 0x7f, sorted by 0x576e40); the hover goes to the
+    // first enabled entry whose rectangle holds the pointer (0x578a20) and a press to the first
+    // that takes it (0x578740). A low button is such an entry, the whole screen at its task's
+    // depth or at `basebtnpri` (the FE update 0x5b4d70 -> 0x5a, 0x5d), so a dialog started by a
+    // dialog keeps the pointer from every script under it, not just from the one that started it
+    // (Happiness 2's yes / no dialog over its text settings, which its config started).
+    // grisaia.exe 0x4b8270 / 0x4b9150 / 0x4b8e70, the same.
+    auto low = descendantBlockingLayer();
     if (!low) return false;
     const Object* own = hitTest(x, y);
     return !own || *low >= layerOf(*own);
@@ -4268,9 +4313,48 @@ FesInstance::Object* FesInstance::scroll2At(float x, float y, float& along, floa
     return best;
 }
 
-const FesInstance::Object* FesInstance::sliderAt(float x, float y) const {
+bool FesInstance::scrollTakes(const Object& o, float x, float y, const Object* hit) const {
+    // kcTaskCtrlScroll (grisaia.exe 0x4fc9c0, set up by message 0x159 from the FE's SCROLL update
+    // 0x523fe0) puts its parts on the input side as buttons of their own: the whole picture at
+    // priority p, the track at p + 1, the arrows at p + 2 and p + 3, the thumb at p + 4, where p is
+    // the PRI column + 20 (0x5c9f80 from 0x5e0be0); a FE button's is its PRI + 20 + 100 (0x5c6460,
+    // 0x51e950). The track starts at frame 1000's top and is frames 1000, 1001 and 1002's heights
+    // long (0x4fcebf..0x4fd146), the thumb travelling inside it. A press on the track or the thumb
+    // is the scroll's (0x4fd8f0, message 9); one on the rest of the picture is passed on (0x5c
+    // with 1: not taken), and the input side offers a press to its entries by priority (0x4b8e70),
+    // so the button under it gets it, and a button above the scroll's priority gets it first
+    // (Fruit's backlog arrow above the track: the picture's top is the arrow's, not the scroll's).
+    // Across, the POS2 frame as before (the width the layer gives the track was not traced).
+    const std::string file = str(o.file);
+    const FrameInfo* a = frameInfo(file, 1000);
+    const FrameInfo* b = frameInfo(file, 1001);
+    const FrameInfo* c = frameInfo(file, 1002);
+    if (!a || !b || !c) return false;
+    Affine t;  // scroll bars without a plane are placed on the screen
+    if (auto pit = byName_.find(o.plane); pit != byName_.end()) {
+        const Object& pl = objects_[pit->second];
+        if (worldAlpha(pl, frame_) <= 0) return false;
+        t = worldTransform(pl, frame_);
+    }
+    const auto ox = static_cast<float>(o.x.value(frame_)), oy = static_cast<float>(o.y.value(frame_));
+    const float top = oy + static_cast<float>(a->y);
+    float x0, y0, x1, y1;
+    t.apply(ox, top, x0, y0);
+    t.apply(ox + static_cast<float>(o.width), top + static_cast<float>(a->h + b->h + c->h), x1, y1);
+    if (x < std::min(x0, x1) || x >= std::max(x0, x1) || y < std::min(y0, y1) || y >= std::max(y0, y1)) return false;
+    // The track's priority against the button's (an array row's PRI also adds the element's index
+    // there, not kept here; equal priorities go to the button).
+    return !hit || o.rowPri + 1 > hit->pri + 100;
+}
+
+const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object* hit) const {
     for (const auto& o : objects_) {
         if ((o.type != "SLIDER" && o.type != "SCROLL") || !o.disp || !o.enable) continue;
+        const std::string file = str(o.file);
+        if (o.type == "SCROLL" && frameInfo(file, 1000) && frameInfo(file, 1001) && frameInfo(file, 1002)) {
+            if (scrollTakes(o, x, y, hit)) return &o;
+            continue;
+        }
         float x0, x1, y0, y1;
         if (!sliderTrack(o, x0, x1, y0, y1)) continue;
         if (x >= std::min(x0, x1) && x < std::max(x0, x1) && y >= std::min(y0, y1) - 6 && y < std::max(y0, y1) + 6) {
@@ -4323,7 +4407,7 @@ bool FesInstance::mouseDown(float x, float y, bool right) {
             fireEvent(*sc, "SCRL_P");
             return true;
         }
-        if (const Object* sl = sliderAt(x, y)) {
+        if (const Object* sl = sliderAt(x, y, hitTest(x, y))) {
             dragging_ = &objects_[byName_.at(sl->name)];
             dragTo(*dragging_, x);
             return true;

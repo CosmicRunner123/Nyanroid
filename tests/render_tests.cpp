@@ -1,0 +1,421 @@
+// Unit tests for nyan_render's message layout, on made-up text, and for GameSession's story modes,
+// on a made-up game. The renderer needs an OpenGL ES 3 context: SDL's offscreen video driver gives
+// one (ctest sets it); without one the tests are skipped. Run via `ctest`.
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <SDL3/SDL.h>
+#include <unistd.h>
+#include <zlib.h>
+
+#include "nyan/common/file_source.hpp"
+#include "nyan/cs2/asset_index.hpp"
+#include "nyan/cs2/cst_scene.hpp"
+#include "nyan/cs2/message_text.hpp"
+#include "nyan/render/game_session.hpp"
+#include "nyan/render/stage_renderer.hpp"
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                 \
+        }                                                               \
+    } while (0)
+
+#define CHECK_EQ(actual, expected) CHECK((actual) == (expected))
+
+// tools/gen/layout_test_font.py: a TrueType font of only a blank .notdef 500 units wide (1000 per
+// em). At size 20 every character is 10 pixels wide in proportional text; in fixed pitch a
+// single-byte one is 10 and a double-byte one 20.
+const char kLayoutFont[] =
+    "\x00\x01\x00\x00\x00\x07\x00\x40\x00\x02\x00\x30\x63\x6d\x61\x70\x00\x0c\x00\x46"
+    "\x00\x00\x00\xfc\x00\x00\x00\x2c\x67\x6c\x79\x66\x00\x00\x00\x00\x00\x00\x01\x2c"
+    "\x00\x00\x00\x01\x68\x65\x61\x64\x5f\x16\x40\xe0\x00\x00\x00\x7c\x00\x00\x00\x36"
+    "\x68\x68\x65\x61\x03\x22\x01\x2e\x00\x00\x00\xb4\x00\x00\x00\x24\x68\x6d\x74\x78"
+    "\x01\xf4\x00\x00\x00\x00\x00\xf8\x00\x00\x00\x04\x6c\x6f\x63\x61\x00\x00\x00\x00"
+    "\x00\x00\x01\x28\x00\x00\x00\x04\x6d\x61\x78\x70\x00\x02\x00\x02\x00\x00\x00\xd8"
+    "\x00\x00\x00\x20\x00\x01\x00\x00\x00\x01\x00\x00\x0b\x4c\x31\xbb\x5f\x0f\x3c\xf5"
+    "\x00\x03\x03\xe8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x02\x00\x00\x00\x00\x00\x00"
+    "\x00\x01\x00\x00\x03\x20\xff\x38\x00\x00\x01\xf4\x00\x00\x00\x00\x00\x00\x00\x01"
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00"
+    "\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00"
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x01\xf4\x00\x00\x00\x00\x00\x02\x00\x00\x00\x03"
+    "\x00\x00\x00\x14\x00\x03\x00\x01\x00\x00\x00\x14\x00\x04\x00\x18\x00\x00\x00\x02"
+    "\x00\x02\x00\x00\x00\x00\xff\xff\x00\x00\xff\xff\x00\x01\x00\x00\x00\x00\x00\x00"
+    "\x00\x00\x00\x00";
+
+}  // namespace
+
+namespace nyan::render {
+
+// Reaches StageRenderer::layoutMessage and the layout settings drawUi sets before it (a friend).
+struct StageRendererTest {
+    struct Laid {
+        std::vector<int> line;  // each item's line, from 0
+        std::vector<int> pen;   // and where its cell starts, from the box's left
+    };
+    // `raw` (message markup, UTF-8) at size 20, lines 30 apart, in a box `width` wide whose right
+    // margin leaves `slack` more room at a line's end; the given line-break sets (null: the engine's
+    // defaults).
+    static Laid layout(StageRenderer& r, const std::string& raw, float width, float slack, bool proportional,
+                       const std::string* sets = nullptr) {
+        r.proportional_ = proportional;
+        r.wrapSlack_ = slack;
+        r.letterSpacing_ = 0;
+        r.hanging_ = false;
+        r.kinsoku_ = sets;
+        const float sizes[5] = {20, 20, 20, 20, 20};
+        const auto glyphs = r.layoutMessage(cs2::parseMessage(raw, true), {0, 0, width, 400}, sizes, 30);
+        r.kinsoku_ = nullptr;
+        Laid out;
+        for (const auto& g : glyphs) {
+            out.line.push_back(static_cast<int>(std::lround(g.y / 30)));
+            out.pen.push_back(static_cast<int>(std::lround(g.pen)));
+        }
+        return out;
+    }
+};
+
+}  // namespace nyan::render
+
+namespace {
+
+using nyan::render::StageRendererTest;
+using Lines = std::vector<int>;
+
+// The line loop's break steps also run at the end of the text, with the last item (cs2.exe
+// 0x6958b2 -> 0x6958e0 -> 0x694b90). Fixed pitch, size 20: a double-byte character 20 pixels.
+void testEndOfText(nyan::render::StageRenderer& r) {
+    // An opener ending the text goes to a line of its own,
+    auto l = StageRendererTest::layout(r, "あいう「", 400, 0, false);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 1}));
+    CHECK_EQ(l.pen.back(), 0);
+    // several one to a line (the step keeps a line's first item, and that line ends the text too),
+    l = StageRendererTest::layout(r, "あいう「「", 400, 0, false);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 1, 2}));
+    // and one alone stays.
+    l = StageRendererTest::layout(r, "「", 400, 0, false);
+    CHECK_EQ(l.line, (Lines{0}));
+    // A line break ends its line itself: the step then looks at the break, not at the opener.
+    l = StageRendererTest::layout(r, "あ「\\nい", 400, 0, false);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 1}));
+    // An opener that overflows goes down there, and the line it opens keeps it.
+    l = StageRendererTest::layout(r, "あああああ「", 100, 0, false);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 1}));
+    // Proportional text the same; an opener on the end of a word stays with it (fitted: words whole).
+    l = StageRendererTest::layout(r, "abc (", 400, 0, true);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 1}));
+    l = StageRendererTest::layout(r, "abc(", 400, 0, true);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0}));
+}
+
+// A plain space opening a later line keeps its width; only a full-width space placed first there
+// has none (cs2.exe 0x69585f-0x69587d: the line's first item sets the flag the test reads).
+void testLineStartSpace(nyan::render::StageRenderer& r) {
+    // After a line break,
+    auto l = StageRendererTest::layout(r, "ab\\n cd", 400, 0, false);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 1, 1, 1}));
+    CHECK_EQ(l.pen[4], 10);
+    // and after a wrap: four full stops hang and the space after them does not fit; with more than
+    // three no-line-start characters to pull back over, the break stays after the stops (0x694c50),
+    // and the next line starts with the space.
+    l = StageRendererTest::layout(r, "あああああ.... x", 100, 50, false);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1}));
+    CHECK_EQ(l.pen[10], 10);
+    // A full-width space opening a later line takes no room,
+    l = StageRendererTest::layout(r, "ab\\n　cd", 400, 0, false);
+    CHECK_EQ(l.pen[4], 0);
+    // but only as the line's first item: after a plain space it keeps its width,
+    l = StageRendererTest::layout(r, "ab\\n 　c", 400, 0, false);
+    CHECK_EQ(l.pen[5], 30);
+    // and so does a second one, the first being placed too (with no width),
+    l = StageRendererTest::layout(r, "ab\\n　　c", 400, 0, false);
+    CHECK_EQ(l.pen[4], 0);
+    CHECK_EQ(l.pen[5], 20);
+    // also on a line a wrap opens (sets without the full-width space, so it does not hang);
+    const std::string none[3] = {"", "", ""};
+    l = StageRendererTest::layout(r, "ああああ　　い", 80, 0, false, none);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 1, 1, 1}));
+    CHECK_EQ(l.pen[5], 0);
+    CHECK_EQ(l.pen[6], 20);
+    // and the first line keeps them all.
+    l = StageRendererTest::layout(r, "　　c", 400, 0, false);
+    CHECK_EQ(l.pen[2], 40);
+}
+
+// Proportional text keeps words whole (fitted); a run with no ASCII letter, digit or quote mark is
+// no word, whatever sets the script loads, so its characters take the engine's break: set-0 ones
+// hang at a line's end while they fit in the full width (cs2.exe 0x694c50). Every character is 10
+// pixels; the box is 100 wide with 40 more at a line's end.
+void testPunctuationRuns(nyan::render::StageRenderer& r) {
+    auto l = StageRendererTest::layout(r, "aaaaaaaaa ♪」", 100, 40, true);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    CHECK_EQ(l.pen[10], 100);
+    // A run holding a letter or a digit is a word and goes down whole.
+    l = StageRendererTest::layout(r, "aaaaaaaaa abc", 100, 40, true);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1}));
+    l = StageRendererTest::layout(r, "aaaaaaaaa 1」", 100, 40, true);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1}));
+    // So does a quote mark: ♪" stays whole within the full width (♪ alone would leave " to the next
+    // line).
+    l = StageRendererTest::layout(r, "aaaaaaaa ♪\"", 100, 40, true);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    // Where a script empties the sets (only the full-width space left in set 0), nothing hangs and
+    // the break stays at the overflow (0x6958e0 -> 0x694b90 / 0x694c50 / 0x694ec0 move nothing):
+    // ～ ends the line and ♪ opens the next,
+    const std::string emptied[3] = {"\xE3\x80\x80", "", ""};
+    l = StageRendererTest::layout(r, "aaaaaaaa ～♪", 100, 0, true, emptied);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}));
+    // 」 after …… goes down alone, though the run would fit in the full width,
+    l = StageRendererTest::layout(r, "aaaaaaa ……」", 100, 40, true, emptied);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}));
+    // ASCII no-line-start punctuation makes no word though the sets leave it out: ! does not hang,
+    l = StageRendererTest::layout(r, "aaaaaaaa !!!", 100, 40, true, emptied);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1}));
+    // and a word still goes down whole.
+    l = StageRendererTest::layout(r, "aaaaaaaaa abc", 100, 40, true, emptied);
+    CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1}));
+}
+
+// The bytes of a KIF archive (not encrypted) and of a .cst scene (not compressed), as core_tests
+// writes them.
+void putLE32(std::string& out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i)));
+}
+
+std::string kifFile(const std::vector<std::pair<std::string, std::string>>& files) {
+    std::string out("KIF\0", 4);
+    putLE32(out, static_cast<uint32_t>(files.size()));
+    uint32_t offset = 8 + 72 * static_cast<uint32_t>(files.size());
+    for (const auto& [name, data] : files) {
+        std::string n = name;
+        n.resize(64, '\0');
+        out += n;
+        putLE32(out, offset);
+        putLE32(out, static_cast<uint32_t>(data.size()));
+        offset += static_cast<uint32_t>(data.size());
+    }
+    for (const auto& f : files) out += f.second;
+    return out;
+}
+
+std::string cstFile(const std::vector<std::pair<nyan::cs2::CstLineType, std::string>>& lines) {
+    std::string offsets, strings;
+    for (const auto& [type, text] : lines) {
+        putLE32(offsets, static_cast<uint32_t>(strings.size()));
+        strings += '\x01';
+        strings += static_cast<char>(type);
+        strings += text;
+        strings += '\0';
+    }
+    std::string body;
+    putLE32(body, static_cast<uint32_t>(12 + offsets.size() + strings.size()));
+    putLE32(body, 0);
+    putLE32(body, 0);
+    putLE32(body, static_cast<uint32_t>(offsets.size()));
+    body += offsets + strings;
+    std::string out = "CatScene";
+    putLE32(out, 0);
+    putLE32(out, static_cast<uint32_t>(body.size()));
+    return out + body;
+}
+
+// A made-up sscript.kcs holding only a skip test (a switch on `keyskip` with cases 0, 1 and 2, two
+// asks for key 12, then the auto tests up to `ret 0, 0`), with or without the test of `auto`'s fifth
+// number (see core_tests' testStoryInputModes). Operand types: 3 a number, 0x33 memory.
+std::string kcsFile(bool autoNumber) {
+    std::string code;
+    auto ins = [&](uint8_t op, std::initializer_list<std::pair<uint8_t, uint32_t>> args) {
+        code.push_back(static_cast<char>(op));
+        for (auto [type, v] : args) {
+            code.push_back(static_cast<char>(type));
+            putLE32(code, v);
+        }
+    };
+    const uint8_t num = 3, mem = 0x33, sp = 0x63;
+    ins(0x25, {{mem, 0x28708}});
+    ins(0x33, {});
+    for (uint32_t k = 0; k < 3; ++k) ins(0x34, {{num, k}, {num, 100}});
+    ins(0x29, {{num, 100}});
+    for (int k = 0; k < 2; ++k) ins(0x25, {{num, 12}}), ins(0x2b, {{num, 285}, {num, 4}});
+    if (autoNumber) {
+        ins(0x0c, {{mem, 0x28860}});
+        ins(0x0d, {{mem, 0x28854}, {sp, 0}});
+    } else {
+        ins(0x0e, {{mem, 0x20b70}, {mem, 0x8000009cu}});
+    }
+    ins(0x2c, {{num, 4}, {num, 0}});
+    ins(0x2c, {{num, 0}, {num, 0}});
+    std::string out(0x34, '\0');
+    std::copy_n("KCS", 4, out.begin());
+    out[4 + 2 * 4] = 0x34;
+    for (int b = 0; b < 4; ++b) out[4 + 3 * 4 + static_cast<size_t>(b)] = static_cast<char>(code.size() >> (8 * b));
+    uLongf size = compressBound(static_cast<uLong>(code.size()));
+    std::string z(size, '\0');
+    compress(reinterpret_cast<Bytef*>(z.data()), &size, reinterpret_cast<const Bytef*>(code.data()), static_cast<uLong>(code.size()));
+    return out + z.substr(0, size);
+}
+
+// GameSession's story modes, with the older sscript (no fifth-number test) and the newer one: the
+// window's commands while the Force Skip key is held (counted or not) and under the scene's `auto
+// on`, and skip mode, which stays on but skips only where the skip test counts it.
+void testStoryModes(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using State = nyan::cs2::ScenePlayer::State;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-modes-" + std::to_string(::getpid()));
+    for (const bool newer : {false, true}) {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+            {"sscript.kcs", kcsFile(newer)},
+            {"start.cst", cstFile({{T::Message, "One"},       // 0
+                                   {T::Input, ""},            // 1
+                                   {T::Command, "auto on"},   // 2
+                                   {T::Message, "Two"},       // 3
+                                   {T::Input, ""},            // 4
+                                   {T::Command, "auto off"},  // 5
+                                   {T::Command, "keyskip off"},
+                                   {T::Message, "Three"},     // 7
+                                   {T::Input, ""},            // 8
+                                   {T::Command, "keyskip"},
+                                   {T::Message, "Four"},      // 10
+                                   {T::Input, ""},            // 11
+                                   {T::Message, "Five"},      // 12
+                                   {T::Input, ""},            // 13
+                                   {T::Command, "keyskip off"},
+                                   {T::Message, "Six"},       // 15
+                                   {T::Input, ""}})},         // 16
+        });
+        nyan::render::Session::Options o;
+        o.fallbackFont = font;
+        nyan::render::GameSession s(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        auto& game = s.game();
+        auto& p = game.player();
+        const auto& w = game.windowScript();
+        auto& conf = game.config_store();
+        auto steps = [&](int n) {
+            for (int k = 0; k < n; ++k) s.step();
+        };
+        // The input line the story waits at (-1: not at one).
+        auto at = [&] { return p.state() == State::Input ? static_cast<int>(p.lineIndex()) : -1; };
+        auto slots = [&] {
+            std::string out;
+            for (int k = 0; k < 12; ++k) out += w.slotOn(k) ? '1' : '0';
+            return out;
+        };
+        auto clickTo = [&](int line) {
+            for (int k = 0; k < 20 && at() != line; ++k) {
+                s.advance();
+                s.step();
+            }
+        };
+        steps(3);
+        const int one = at();
+        CHECK(one >= 0);
+        const std::string usual = slots();
+        CHECK_EQ(usual.substr(1, 1) + usual.substr(8, 1), std::string("11"));  // auto, hide
+        // The key held where it does not count (ctrlmode, unread text): the story stays, and every
+        // command is off while it is held (not mode 0, all on).
+        conf["ctrlmode"] = 1;
+        s.key(17, true);
+        steps(3);
+        CHECK_EQ(at(), one);
+        CHECK_EQ(slots(), std::string("000000000000"));
+        s.key(17, false);
+        steps(1);
+        CHECK_EQ(slots(), usual);
+        conf["ctrlmode"] = 0;
+        // The scene's `auto on`: every command off, the player's auto too.
+        clickTo(one + 3);
+        steps(1);  // the commands as the step after the line sees them
+        CHECK_EQ(at(), one + 3);
+        CHECK(p.sceneAuto());
+        CHECK_EQ(slots(), std::string("000000000000"));
+        s.setAuto(true);
+        steps(1);
+        CHECK_EQ(slots(), std::string("000000000000"));
+        s.setAuto(false);
+        // Skip mode there (text read or not): the window shows it (slot 0), but only where the skip
+        // test lets it does it pass the forced auto's message; the older test never does.
+        conf["fullskip"] = 1;
+        s.setSkip(true);
+        steps(5);
+        CHECK_EQ(slots().substr(0, 1), std::string("1"));
+        if (newer) {
+            CHECK_EQ(at(), one + 7);  // on to the `keyskip off` stretch, where skip mode holds
+        } else {
+            CHECK_EQ(at(), one + 3);
+            s.setSkip(false);
+            clickTo(one + 7);
+            s.setSkip(true);
+        }
+        // `keyskip off`: skip mode stays on and does not skip.
+        steps(5);
+        CHECK_EQ(at(), one + 7);
+        CHECK_EQ(slots().substr(0, 1), std::string("1"));
+        s.setSkip(false);
+        clickTo(one + 10);
+        CHECK_EQ(at(), one + 10);
+        // The key held where it counts: no skip mode for the window either (its slot 0 off too).
+        s.key(17, true);
+        s.step();
+        CHECK_EQ(slots(), std::string("000000000000"));
+        s.key(17, false);
+        // `keyskip` on again: skip mode passes the messages up to the next `keyskip off`.
+        s.setSkip(true);
+        steps(5);
+        CHECK_EQ(at(), one + 15);
+    }
+    fs::remove_all(dir);
+}
+
+}  // namespace
+
+int main() {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::printf("render tests skipped: SDL_Init: %s\n", SDL_GetError());
+        return 0;
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_Window* window = SDL_CreateWindow("nyan_render_tests", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    SDL_GLContext ctx = window ? SDL_GL_CreateContext(window) : nullptr;
+    if (!ctx) {
+        std::printf("render tests skipped: no OpenGL ES 3 context: %s\n", SDL_GetError());
+        if (window) SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 0;
+    }
+    {
+        nyan::cs2::AssetIndex assets;
+        const auto* data = reinterpret_cast<const uint8_t*>(kLayoutFont);
+        nyan::render::StageRenderer renderer(assets, nyan::Bytes(data, data + sizeof(kLayoutFont) - 1), {});
+        testEndOfText(renderer);
+        testLineStartSpace(renderer);
+        testPunctuationRuns(renderer);
+        testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+    }
+    SDL_GL_DestroyContext(ctx);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    if (failures) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::puts("render tests passed");
+    return 0;
+}

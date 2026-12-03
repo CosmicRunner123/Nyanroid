@@ -182,6 +182,7 @@ public:
     void trimCache();
 
 private:
+    friend struct StageRendererTest;  // tests/render_tests.cpp
     int32_t mplFaceFrom_ = 10;
     bool facesShown_ = true;
     bool windowHidden_ = false;

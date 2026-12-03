@@ -181,8 +181,13 @@ public:
         bool dispColumn = false;     // its #OBJECT row gave DISP
         bool enable = true;
         int8_t enableSynced = -1;  // the enable the input side last heard (syncEnables); -1 not yet
+        // The rectangle and priority the input side last heard (syncEnables; empty: not hit).
+        std::optional<std::array<double, 5>> inputSynced;
         std::optional<std::pair<int32_t, int32_t>> keypos;  // `keypos 1 <x> <y>` (else the size's default)
         int32_t pri = 0;
+        // The PRI column as written. A SCROLL's `pri` holds PRI_P (its plane's draw priority); its
+        // input parts are registered from PRI (see scrollTakes).
+        int32_t rowPri = 0;
         std::string plane;   // PL: container this image is drawn in
         std::string viewport;  // VIEWPORT: the VIEWPORT object whose rectangle clips it
         bool originPlane = false;  // no PL: drawn in the plane over video memory's origin
@@ -644,7 +649,7 @@ private:
     uint64_t scrollAt_ = 0;
     void logMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
     void layoutMethod(Object& o, const std::vector<std::string>& args);
-    const Object* sliderAt(float x, float y) const;
+    const Object* sliderAt(float x, float y, const Object* hit) const;
     static bool sliderUpright(const Object& o);
     static int32_t sliderTop(const Object& o);  // the highest value the bar can take
     // SCROLL2 (kcTaskCtrlScroll2): a thumb of three pieces on the POS2 frame's track.
@@ -719,7 +724,14 @@ private:
     std::optional<int32_t> hitLayerAt(float x, float y) const;
     bool childTakes(float x, float y) const;
     bool childBlocks(float x, float y) const;
+    // The highest blocking low button among the scripts started from this one, at any depth.
+    std::optional<int32_t> descendantBlockingLayer() const;
     const Object* hitTest(float x, float y) const;
+    // A button's rectangle on the screen as the input side tests it, and its priority (the last
+    // value); false if the hit test passes it by (see hitTest).
+    bool inputRect(const Object& o, std::array<double, 5>& r) const;
+    // Whether a press at a point that hits the button `hit` (or none) goes to this SCROLL instead.
+    bool scrollTakes(const Object& o, float x, float y, const Object* hit) const;
     void fireEvent(const Object& o, const std::string& event);
 
     // Click identifiers: 0 = no click this frame, -1 = clicked empty space, else the object's uid.

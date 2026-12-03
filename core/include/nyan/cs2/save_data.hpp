@@ -48,6 +48,10 @@ struct GlobalData {
     std::map<std::string, DictionaryState> dictionary;
     // Text config values (`setconf <str> font`: the face strings start with).
     std::map<std::string, std::string> configText;
+    // sscript's pick map (Cyanotype m[0x84e88], kept in savegen.dat as record 0x30000001): a pick
+    // sets its option's entry to 1 (native 896, 0x0e1d3a), keyed by the option record's +4, which no
+    // sscript writes. So the map has one entry: whether a choice has ever been picked.
+    bool choicePicked = false;
 };
 Bytes encodeGlobal(const GlobalData& g);
 GlobalData decodeGlobal(const Bytes& data);

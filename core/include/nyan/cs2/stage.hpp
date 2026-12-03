@@ -92,7 +92,8 @@ struct Motion {
 
     bool active(uint64_t now) const { return kind != Kind::None && (loop || now < start + period); }
     // The engine motion's group (sscript passes it to native 535): 1 for mc* and m2* ones, 0 for the
-    // classic ones. `marked`: the group is set (planes only; neither is saved).
+    // classic ones. `marked`: the group is set. Both are saved (from save version 39), so a running
+    // m2* one-shot is still group 1 after a load or a return from the backlog.
     uint8_t group = 0;
     bool marked = false;
     // 0..1 progress through the current cycle.
@@ -164,7 +165,7 @@ struct StageImage {
     // later instant `move` is an offset that travels along. INT32_MIN: unknown (use the position).
     int32_t loadX = INT32_MIN, loadY = INT32_MIN;
     // The engine motion group (1: m2* commands) of the last motion on the position, the opacity and
-    // the scale tweens: skipping finishes group 0 at once (see ScenePlayer::setSkipping). Not saved.
+    // the scale tweens: skipping finishes group 0 at once (see ScenePlayer::setSkipping). Saved.
     uint8_t posGroup = 0, alphaGroup = 0, scaleGroup = 0;
     // `base <x> <y>`: the point of the image's canvas that lands on its position, in place of the
     // HG base point. INT32_MIN: the image's own base.
@@ -355,7 +356,7 @@ struct Plane {
     // 535), a property set (pos, scale, blend, ...) being one that applies at the next update and
     // ends, in group 0 like the classic motions; mc* and m2* ones are group 1. For each value (pos,
     // alpha, scale, rotation, colour, base, depth): the group of the last one and the frame it ends.
-    // A bare `pl N` keeps what group 0 still drives (ScenePlayer::planeCommand). Not saved.
+    // A bare `pl N` keeps what group 0 still drives (ScenePlayer::planeCommand). Saved.
     struct ValueMotion {
         bool set = false;
         uint8_t group = 0;
