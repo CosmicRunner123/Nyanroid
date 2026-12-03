@@ -59,6 +59,13 @@ struct DisplacementMap {
 // SQSprite.create / createColor / createScreen / createMovie / createSubresource / createScene; base
 // set up at muramasa_en.exe 0x450960). Field comments give CSprite offsets. What is not here yet:
 // the page curl.
+// Smooth motion: what an object other than a sprite (a text) holds for the items hanging from its
+// node (DrawItem::kHold*), read-only. `after`: for the state the task updates left.
+struct SmoothHoldSource {
+    virtual ~SmoothHoldSource() = default;
+    virtual uint8_t smoothHold(const void* host, bool after) const = 0;
+};
+
 struct SpriteImage {
     // Scene: createScene's picture of the 3D scene (no scene renders yet: nothing is drawn).
     enum class Source { None, Texture, Color, Screen, Movie, Target, Scene };
@@ -164,6 +171,9 @@ struct SpriteImage {
     std::optional<SpriteQuad> drawnQuad;
 
     SpriteImage* parent = nullptr;  // link(): another sprite's image (null: the task's root)
+    // Smooth motion only (nothing else reads it): the object this image is the node of, whose own
+    // holds (a text's shake and tweens) pass to what hangs from it.
+    const struct SmoothHoldSource* smoothSource = nullptr;
     std::vector<SpriteImage*> children;
 
     Tween fade{1, 1.0f};                     // +0x13c: alpha

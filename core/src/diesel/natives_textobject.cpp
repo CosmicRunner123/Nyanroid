@@ -31,7 +31,13 @@ struct PoolFont final : TextFont {
     int maxWidth() const override { return font->cellWidth(); }
 };
 
-struct TextImage {
+struct TextImage final : SmoothHoldSource {
+    TextImage() { node.smoothSource = this; }
+    TextImage(const TextImage&) = delete;
+    TextImage& operator=(const TextImage&) = delete;
+    // Smooth motion only: the text's own holds (its shake, its tweens), which also go to what hangs
+    // from its node; the walk up its parents is the caller's.
+    uint8_t smoothHold(const void* host, bool after) const override;
     int32_t type = 0;                    // initialize(): 0 CText, 1 English, 2 vertical
     std::string font, rubyFont;          // +0xbc / +0xd4
     std::string text;                    // +0xec: what create / print gave
@@ -231,6 +237,15 @@ struct TextImage {
     }
 };
 
+uint8_t TextImage::smoothHold(const void* host, bool after) const {
+    const auto& h = *static_cast<const ScriptHost::Impl*>(host);
+    uint8_t hold = 0;
+    if (shake && shake->shaking()) hold |= DrawItem::kHoldShake;
+    // forEachTween is the update's own walk; the lambda only reads.
+    const_cast<TextImage*>(this)->forEachTween([&](Tween& tw) { hold |= h.tweenHold(tw, after); });
+    return hold;
+}
+
 // A colour channel as CText packs it (0x4d3960's updates, 0x4d94a0): (char)(int)(clamp(v) x 255).
 float packed(float v) {
     return static_cast<float>(static_cast<uint8_t>(static_cast<int32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f))) / 255.0f;
@@ -362,10 +377,7 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         if (!h.previewing) t.syncNode();
         // Smooth motion: the text's holds (its shake, its tweens, what it hangs from), each glyph
         // adding its own character's.
-        uint8_t textHold = 0;
-        if (t.shake && t.shake->shaking()) textHold |= DrawItem::kHoldShake;
-        t.forEachTween([&](Tween& tw) { textHold |= h.tweenHold(tw, h.previewing); });
-        textHold |= h.smoothHold(t.node.parent, h.previewing);
+        const uint8_t textHold = h.previewEnabled ? t.smoothHold(&h, h.previewing) | h.smoothHold(t.node.parent, h.previewing) : 0;
         Mat4 world = t.world(sw, sh);
         float halfW = static_cast<float>(t.settings.fieldWidth) * 0.5f;
         float halfH = static_cast<float>(t.settings.fieldHeight) * 0.5f;
@@ -428,10 +440,12 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             d.smoothId = smoothId;
             d.smoothPart = 1u + (static_cast<uint32_t>(e) << 1 | (c.ruby ? 1u : 0u));
             d.smoothHold = textHold;
-            if (c.shake && c.shake->shaking()) d.smoothHold |= DrawItem::kHoldShake;
-            for (const Tween* tw : {&c.fade, &c.move, &c.scale, &c.rotate}) d.smoothHold |= h.tweenHold(*tw, h.previewing);
-            if (c.colorSet) {
-                for (const auto& tw : c.color) d.smoothHold |= h.tweenHold(tw, h.previewing);
+            if (h.previewEnabled) {
+                if (c.shake && c.shake->shaking()) d.smoothHold |= DrawItem::kHoldShake;
+                for (const Tween* tw : {&c.fade, &c.move, &c.scale, &c.rotate}) d.smoothHold |= h.tweenHold(*tw, h.previewing);
+                if (c.colorSet) {
+                    for (const auto& tw : c.color) d.smoothHold |= h.tweenHold(tw, h.previewing);
+                }
             }
             d.glyph = c.image;
             d.srcW = c.image->pitch;
@@ -521,7 +535,24 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         if (glyphs.empty()) return;
         if (t.shadowType != 0) {
             auto batch = std::make_shared<ShadowBatch>();
-            auto main = TextImage::poolFont(h, t.font), ruby = TextImage::poolFont(h, t.rubyFont);
+            // (The preview makes no font instance: one the frame's own layout did not make is left
+            // out, and the shadow with it: the frame drew none, so nothing pairs with it.)
+            bool fontsReady = true;
+            auto peek = [&](const std::string& n) -> std::shared_ptr<FontInstance> {
+                if (h.fonts.find(n) == h.fonts.end()) return nullptr;
+                auto it = h.fontInstances.find(n);
+                if (it == h.fontInstances.end()) {
+                    fontsReady = false;
+                    return nullptr;
+                }
+                return it->second;
+            };
+            auto main = h.previewing ? peek(t.font) : TextImage::poolFont(h, t.font);
+            auto ruby = h.previewing ? peek(t.rubyFont) : TextImage::poolFont(h, t.rubyFont);
+            if (!fontsReady) {
+                for (auto& d : glyphs) out.push_back(std::move(d));
+                return;
+            }
             auto mainOffsets = shadowOffsets(t.shadowType, t.shadowGap, main ? main->height() : 0);
             auto rubyOffsets = shadowOffsets(t.shadowType, t.shadowGap, ruby ? ruby->height() : 0);
             for (size_t i = 0; i < glyphs.size(); ++i) {

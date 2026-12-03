@@ -430,7 +430,12 @@ struct DrawHash {
         str(d.texture);
         if (d.picture) pod(d.picture->width), pod(d.picture->height), bytes(d.picture->rgba.data(), d.picture->rgba.size());
         pod(d.subresource), pod(d.subRect);
-        if (d.glyph) pod(d.glyph->codepoint), pod(d.glyph->left), pod(d.glyph->top), pod(d.glyph->pitch), pod(d.glyph->rows);
+        if (d.glyph) {
+            pod(d.glyph->codepoint), pod(d.glyph->left), pod(d.glyph->top), pod(d.glyph->pitch), pod(d.glyph->rows);
+            pod(d.glyph->cellWidth), pod(d.glyph->cellHeight);
+            bytes(d.glyph->alpha.data(), d.glyph->alpha.size());
+            bytes(d.glyph->levels.data(), d.glyph->levels.size());
+        }
         if (d.shadow) {
             pod(d.shadow->glyphs.size());
             for (const auto& g : d.shadow->glyphs) item(g);

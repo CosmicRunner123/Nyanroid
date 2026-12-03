@@ -53,36 +53,32 @@ std::vector<DevEval> devEvals() {
     return out;
 }
 
+// Smooth motion: the display's refresh period, as the median of the last calls' intervals (it
+// follows a rate change within a few dozen refreshes). Only used to tell whether the display is
+// faster than the game: if not, there is nothing to show between frames, and each refresh shows the
+// frame itself.
+struct RefreshMeter {
+    std::array<double, 31> samples{};
+    size_t count = 0, next = 0;
+    void add(double interval) {
+        if (!(interval > 0.0) || interval > 0.25) return;
+        samples[next] = interval;
+        next = (next + 1) % samples.size();
+        count = std::min(count + 1, samples.size());
+    }
+    // 0 until enough intervals were seen.
+    double period() const {
+        if (count < 8) return 0.0;
+        std::array<double, 31> sorted = samples;
+        std::sort(sorted.begin(), sorted.begin() + static_cast<long>(count));
+        return sorted[count / 2];
+    }
+};
+
 // A Diesel Engine game's Session: the exe's MAIN task (the scripts on Squirrel) stepped at the frame
 // rate the game sets, its draw list (sprites, text, movies) drawn each frame, its sounds and movies'
 // sound through the mixer, the platform's input fed to Mware's keyboard and mouse, the app menu's
 // entries through the game's own keys.
-// Display pacing: the time since the last call, given out in whole display refreshes (the refresh
-// period measured from the calls themselves), so the game's frames fall evenly on the display's
-// cadence instead of wherever the call's timing jitters (a frame shown twice, the next one never);
-// what the rounding leaves is carried, so over time the game keeps the real clock's pace (sound and
-// movie sound run on it). A stall of more than a quarter second passes as it is (the steps are
-// capped there, as before).
-struct FramePacer {
-    double period = 0.0;  // seconds per refresh, measured
-    double carry = 0.0;   // real time not given out yet
-    double next(double raw) {
-        if (raw <= 0.0) return 0.0;
-        if (raw > 0.25) {
-            carry = 0.0;
-            return raw;
-        }
-        if (period <= 0.0) period = raw;
-        else if (raw > period * 0.5 && raw < period * 1.5) period += (raw - period) * 0.05;
-        carry += raw;
-        double n = std::floor(carry / period + 0.5);
-        if (n < 0.0) n = 0.0;
-        double dt = n * period;
-        carry -= dt;
-        return dt;
-    }
-};
-
 class DieselSession final : public Session {
 public:
     DieselSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer, Options options)
@@ -110,8 +106,9 @@ public:
 
     void frame(int width, int height, GLuint target) override {
         auto now = std::chrono::steady_clock::now();
-        double dt = pacer_.next(std::chrono::duration<double>(now - last_).count());
+        double dt = std::chrono::duration<double>(now - last_).count();
         last_ = now;
+        refresh_.add(dt);
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;
         int steps = static_cast<int>(accumulator_ * rate);
@@ -134,8 +131,16 @@ public:
         drawnSerial_ = 0;
     }
     void renderBetween(int width, int height, float f, GLuint target) override {
-        if (!canShowBetween(f)) {
-            renderFrame(width, height, target);
+        if (!canShowBetween(f, false)) {
+            // The frame itself: drawn already unless nothing has been drawn for it yet.
+            if (renderer_ && !freshRenderer_ && rebootSteps_ == 0 && drawnSerial_ == host_->layoutSerial()) {
+                renderer_->showDrawn();
+                renderer_->present(width, height, target);
+                viewW_ = width;
+                viewH_ = height;
+            } else {
+                renderFrame(width, height, target);
+            }
             return;
         }
         renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
@@ -215,8 +220,15 @@ public:
 
     // Whether the picture `f` of the way to the next frame can be shown: the host has the preview of
     // the frame on screen, the last step laid it out, and the frame takes no screen capture, last-frame
-    // copy or target copy (those are the frame's own pictures). Near 0 the frame itself is shown.
-    bool canShowBetween(float f) const {
+    // copy or target copy (those are the frame's own pictures). Near 0 the frame itself is shown, and
+    // so it is on every refresh of a display no faster than the game (`checkRate`: measured from the
+    // calls; a 60 Hz display shows exactly what it shows with smooth motion off).
+    bool canShowBetween(float f, bool checkRate) const {
+        if (checkRate) {
+            double period = refresh_.period();
+            int rate = std::max(1, host_->frameRate());
+            if (period <= 0.0 || period * rate >= 0.9) return false;
+        }
         return smooth_ && rebootSteps_ == 0 && renderer_ && !freshRenderer_ && !frozen_ && f >= 1.0f / 64.0f &&
                host_->previewReady() && drawnSerial_ == host_->layoutSerial() &&
                dieselr::Renderer::canDrawBetween(host_->drawItems(), host_->renderTargets());
@@ -226,7 +238,9 @@ public:
     // the readbacks come from that picture only), the idle counts kept per refresh otherwise, then the
     // picture `f` of the way to the next frame when it can be shown.
     void presentSmooth(int width, int height, GLuint target, float f) {
-        if (rebootSteps_ > 0 || freshRenderer_ || !renderer_) {
+        // No new frame is coming (a message box, settings applying, the script ended) or there is no
+        // renderer yet: each refresh draws the frame, as it does with smooth motion off.
+        if (rebootSteps_ > 0 || freshRenderer_ || !renderer_ || frozen_) {
             renderFrame(width, height, target);
             return;
         }
@@ -236,7 +250,7 @@ public:
         } else {
             renderer_->tick();
         }
-        if (canShowBetween(f)) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
+        if (canShowBetween(f, true)) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
         else renderer_->showDrawn();
         renderer_->present(width, height, target);
         viewW_ = width;
@@ -601,7 +615,7 @@ private:
     std::vector<DevEval> evals_ = devEvals();
     std::function<void(const std::string&)> log_;
     std::chrono::steady_clock::time_point last_;
-    FramePacer pacer_;
+    RefreshMeter refresh_;
     double accumulator_ = 0;
     // Smooth motion: on; the layout the renderer last drew (0: none); the last step laid nothing out.
     bool smooth_ = false;

@@ -2532,7 +2532,7 @@ void ScriptHost::Impl::layout() {
                 d.srcX = im->srcX, d.srcY = im->srcY, d.srcW = im->srcW, d.srcH = im->srcH;
                 d.quad = *quad;
                 d.smoothId = obj->smoothId;
-                d.smoothHold = smoothHold(im, previewing);
+                if (previewEnabled) d.smoothHold = smoothHold(im, previewing);
                 // The alpha is the fade's (now times power: 0x456400); the corners' colours clamp to 0..1.
                 float alpha = std::clamp(im->fade.now[0] * im->fade.power, 0.0f, 1.0f);
                 for (size_t i = 0; i < 4; ++i) {
@@ -2662,18 +2662,27 @@ void ScriptHost::Impl::layout() {
         for (auto& c : d.color) c = {f.colour ? f.rgb[0] : 1.0f, f.colour ? f.rgb[1] : 1.0f, f.colour ? f.rgb[2] : 1.0f, alpha};
         d.blendMode = 1;
         d.smoothId = ~uint64_t{0};  // the app's own fade sprite
+        if (previewEnabled) d.smoothHold = tweenHold(f.fade, previewing);
         drawItems.push_back(std::move(d));
     }
 }
 
 void ScriptHost::Impl::buildPreview() {
-    previewing = true;
-    std::swap(drawItems, previewItems);
-    std::swap(renderTargets, previewTargets);
+    // The frame's list is set aside while the preview is laid out, and put back however that ends.
+    struct Guard {
+        Impl& h;
+        explicit Guard(Impl& i) : h(i) {
+            h.previewing = true;
+            std::swap(h.drawItems, h.previewItems);
+            std::swap(h.renderTargets, h.previewTargets);
+        }
+        ~Guard() {
+            std::swap(h.drawItems, h.previewItems);
+            std::swap(h.renderTargets, h.previewTargets);
+            h.previewing = false;
+        }
+    } guard(*this);
     layout();
-    std::swap(drawItems, previewItems);
-    std::swap(renderTargets, previewTargets);
-    previewing = false;
     previewSerial = layoutSerial;
 }
 
@@ -2707,7 +2716,11 @@ uint8_t ScriptHost::Impl::smoothHold(const SpriteImage* im, bool after) const {
     uint8_t hold = 0;
     for (int depth = 0; im && depth < 64; im = im->parent, ++depth) {
         if (im->shake && im->shake->shaking()) hold |= DrawItem::kHoldShake;
-        if (im->camera && im->camera->shaking) hold |= DrawItem::kHoldShake;
+        if (im->camera) {
+            if (im->camera->shaking) hold |= DrawItem::kHoldShake;
+            hold |= after ? im->camera->holdAfter : im->camera->holdNext;
+        }
+        if (im->smoothSource) hold |= im->smoothSource->smoothHold(this, after);
         // forEachTween is the update's own walk; the lambda only reads.
         const_cast<SpriteImage*>(im)->forEachTween([&](Tween& t) { hold |= tweenHold(t, after); });
         if (hold == (DrawItem::kHoldShake | DrawItem::kHoldTween)) break;
