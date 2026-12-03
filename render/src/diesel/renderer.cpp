@@ -711,10 +711,16 @@ Renderer::Texture* Renderer::texture(const std::string& path, const std::array<i
             }
             img = std::move(part);
         }
+        // The upload leaves the active unit's texture as it was: a rule or dither picture loads while
+        // the item's own texture is bound to unit 0 (bindTransition, bindDither), and binding the new
+        // one there drew the item with the rule's picture on the frame the rule first showed.
+        GLint bound = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
         glGenTextures(1, &t.tex);
         glBindTexture(GL_TEXTURE_2D, t.tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bound));
         t.w = img.width;
         t.h = img.height;
     } catch (const std::exception& e) {
