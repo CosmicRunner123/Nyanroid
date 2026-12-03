@@ -109,6 +109,13 @@ struct CameraObject final : NativeObject, FrameTask {
 
     // The task update (0x52af20): the tweens, the bezier, the timeline's three splines, the view.
     void update(ScriptHost::Impl& h) override {
+        // Smooth motion: the step about to be taken, read before it (a tween the script started this
+        // frame and this step ends is no longer active after it).
+        uint8_t taking = 0;
+        if (h.previewEnabled) {
+            for (const Tween* t : {&move, &rotate, &bezier.t, &moveLine.t, &rotateLine.t, &fovLine.t})
+                taking |= h.tweenHold(*t, false);
+        }
         move.step(h.clock);
         rotate.step(h.clock);
         if (bezier.step(h.clock)) placeMove(bezier.point);
@@ -121,7 +128,8 @@ struct CameraObject final : NativeObject, FrameTask {
         }
         view->shaking = shake != nullptr;
         if (h.previewEnabled) {  // smooth motion: read-only checks of the steps just taken and next
-            view->holdAfter = view->holdNext = 0;
+            view->holdAfter = taking;
+            view->holdNext = 0;
             for (const Tween* t : {&move, &rotate, &bezier.t, &moveLine.t, &rotateLine.t, &fovLine.t}) {
                 view->holdAfter |= h.tweenHold(*t, true);
                 view->holdNext |= h.tweenHold(*t, false);
