@@ -641,7 +641,11 @@ void FesInstance::createObjects() {
         }
     }
     for (const auto& row : script_.rows) {
-        for (Object* o : resolve(row.object)) applyRow(*o, row.values);  // resolve marks an element it names
+        const bool wholeArray = row.object.find('[') == std::string::npos;
+        for (Object* o : resolve(row.object)) {
+            applyRow(*o, row.values);  // resolve marks an element it names
+            if (row.values.count("PRI")) o->priIndex = wholeArray && o->element ? o->index : 0;
+        }
     }
     // An image or button without a PL has no plane of its own (the engine leaves the name empty). In
     // the newer engines (2.6.1.80 on) it draws at the origin of video memory: a plane whose VRAM is
@@ -3834,7 +3838,7 @@ bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
     // The button's own priority decides (hit maps sit above their visible labels); the container's
     // priority only breaks ties.
     r = {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1),
-         static_cast<double>(o.pri) * 1000000 + (c ? c->pri : 0)};
+         static_cast<double>(entryPri(o)) * 1000000 + (c ? c->pri : 0)};
     return true;
 }
 
@@ -3904,14 +3908,23 @@ bool FesInstance::hitShape(const Object& o, const std::array<double, 5>& r, floa
     return mask.bits[static_cast<size_t>(v) * mask.w + u] != 0;
 }
 
-int32_t FesInstance::layerOf(const Object& o) const {
-    auto pit = byName_.find(o.plane);
-    return pit == byName_.end() ? o.pri : objects_[pit->second].pri;
-}
+// The input side keeps one list of entries for every script's buttons, sorted by priority (kcTaskInput
+// amakano2SPlus.exe / amakanoPlus.exe 0x5d3d30: case 0x7c adds an entry with the priority it is
+// sent, the merge 0x5d2de0 keeps the list in descending order; hover 0x5d4c10 and press 0x5d4930
+// walk it from the head and stop at the first enabled entry the pointer is in). A button's entry
+// priority is its object's +0x120 (0x6f6b30) plus 100, sent by the button update 0x640f30 as
+// message 0x57 (button task 0x5cb810 -> 0x7c); +0x120 is the row's PRI (+ the index for an array
+// row without one) + 20 (0x6f6b00, from 0x710e10 / 0x7045e0). Nothing of the button's plane or of
+// its script goes into it, so a child script's button over a parent's is ranked by the two
+// buttons' PRI alone. The same in Amakano 2's cs2.exe (0x5ebfd0: 0x6deb10 + 100) and grisaia.exe
+// (0x51e950: 0x5c6490 + 100), REBELLIONS.exe (0x49786a: 0x4d1010 + 100). The entry's other gate ([0xb], 1 when added; message 0x60 -> 0x85)
+// is changed only by a script native (0x637cc0, in the natives table 0x95d948 of the task 0x5d5530),
+// never by an FE command.
+int32_t FesInstance::entryPri(const Object& o) const { return o.pri + o.priIndex; }
 
 std::optional<int32_t> FesInstance::hitLayerAt(float x, float y) const {
     std::optional<int32_t> best;
-    if (const Object* h = hitTest(x, y)) best = layerOf(*h);
+    if (const Object* h = hitTest(x, y)) best = entryPri(*h);
     if (auto low = blockingLayer(); low && (!best || *low > *best)) best = low;
     if (child_ && !child_->exited()) {
         if (auto c = child_->hitLayerAt(x, y); c && (!best || *c > *best)) best = c;
@@ -3920,10 +3933,11 @@ std::optional<int32_t> FesInstance::hitLayerAt(float x, float y) const {
 }
 
 std::optional<int32_t> FesInstance::blockingLayer() const {
-    // Engine priorities are an object's pri + 20 (0x749160), the low button's its own value, so
-    // in script terms it sits 20 below `basebtnpri` (65000: just under the dialog's own buttons).
+    // A button's input entry is its PRI + 20 + 100 (see entryPri), the low button's `basebtnpri`
+    // itself (Amakano 2's cs2.exe 0x5b4d70, case 0xe: message 0x81 with the value), so in PRI terms
+    // it sits 120 below it.
     if (!lowButton_ || !lowButtonEnabled_ || !lowButtonPri_ || sendBtn_ != 0) return std::nullopt;
-    return *lowButtonPri_ - 20;
+    return *lowButtonPri_ - 120;
 }
 
 bool FesInstance::childTakes(float x, float y) const {
@@ -3931,7 +3945,7 @@ bool FesInstance::childTakes(float x, float y) const {
     if (child_->dragging()) return true;  // a slider drag stays with its script
     const Object* own = hitTest(x, y);
     auto theirs = child_->hitLayerAt(x, y);
-    return !own || (theirs && *theirs >= layerOf(*own));
+    return !own || (theirs && *theirs >= entryPri(*own));
 }
 
 std::optional<int32_t> FesInstance::descendantBlockingLayer() const {
@@ -3955,13 +3969,13 @@ bool FesInstance::childBlocks(float x, float y) const {
     auto low = descendantBlockingLayer();
     if (!low) return false;
     const Object* own = hitTest(x, y);
-    return !own || *low >= layerOf(*own);
+    return !own || *low >= entryPri(*own);
 }
 
 // A script started with execfes runs beside its parent, and both take input: Amakano 2's config.fes
 // keeps its page tabs and Back / Title / Quit buttons while config_basic / _sound / _etc show the
-// page (its #WAIT loop and tab / sys handlers only run then). Priorities are one space (see draw):
-// the button on the higher plane takes the click, else the child's, then the parent's.
+// page (its #WAIT loop and tab / sys handlers only run then). The input entries are one list (see
+// entryPri): the button with the higher PRI takes the pointer, on a tie the child's, then the parent's.
 void FesInstance::pointerMove(float x, float y) {
     // Where the pointer is, whoever takes the move (the wake's and an enable change's re-test look
     // there; a host without its own pointer leaves it to this copy).
@@ -4398,9 +4412,9 @@ bool FesInstance::scrollTakes(const Object& o, float x, float y, const Object* h
     t.apply(ox, top, x0, y0);
     t.apply(ox + static_cast<float>(o.width), top + static_cast<float>(a->h + b->h + c->h), x1, y1);
     if (x < std::min(x0, x1) || x >= std::max(x0, x1) || y < std::min(y0, y1) || y >= std::max(y0, y1)) return false;
-    // The track's priority against the button's (an array row's PRI also adds the element's index
-    // there, not kept here; equal priorities go to the button).
-    return !hit || o.rowPri + 1 > hit->pri + 100;
+    // The track's priority against the button's (an array row's PRI also adds the element's index,
+    // entryPri; equal priorities go to the button).
+    return !hit || o.rowPri + o.priIndex + 1 > entryPri(*hit) + 100;
 }
 
 const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object* hit) const {

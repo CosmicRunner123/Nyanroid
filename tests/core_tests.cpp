@@ -2812,6 +2812,16 @@ void testVoicesAndShake() {
                             {T::Message, " on"},
                             {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
+        // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
+        {"sr.cst", cstFile({{T::Command, "pl 1 rot 0 0 10"},
+                            {T::Command, "pl 1 m2spline_r 10,0,0,30 10,0,0,40"},
+                            {T::Command, "cg 0 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 0 mcspline_s 10,100%,100% 10,150%,150%"},
+                            {T::Command, "cg 0 pl 2"},
+                            {T::Command, "cg 1 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 1 pl 3"},
+                            {T::Command, "cg 1 pl"},
+                            {T::Input, ""}})},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -2872,6 +2882,33 @@ void testVoicesAndShake() {
             CHECK_EQ(evaluate(img.motions, at + 5).dx, 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 15).dx, hold ? 0.0f : 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 35).dx, 5.0f);
+        }
+
+        // `spline_r` (motSpline_r): from the plane's angle (10) through 30 and 40 degrees on z; the
+        // end goes into the plane's own angle, the motion adds the rest of the curve.
+        {
+            ScenePlayer q(assets, vars);
+            q.start("sr");
+            q.tick();
+            const auto& pl = q.stage().planes.at(1);
+            CHECK_EQ(pl.rotation, 40.0f);
+            CHECK_EQ(pl.motions.size(), size_t{1});
+            const uint64_t at = pl.motions.front().start;
+            CHECK_EQ(evaluate(pl.motions, at).rotation, -30.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 10).rotation, -10.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 20).rotation, 0.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 50).rotation, 0.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 10).rotX, 0.0f);
+            // `mcspline_s`: round the keys (150% at time 0, then 100%, 150%, ...), again and again.
+            const auto& img = q.stage().layer(Layer::Cg).at(0);
+            const uint64_t s0 = img.motions.front().start;
+            CHECK_EQ(img.motions.front().loop, true);
+            CHECK_EQ(evaluate(img.motions, s0 + 10).setScaleX, 1.0f);
+            CHECK_EQ(evaluate(img.motions, s0 + 20).setScaleX, 1.5f);
+            CHECK_EQ(evaluate(img.motions, s0 + 50).setScaleY, 1.0f);
+            // `<type> <n> pl [<plane>]`: the slot's plane, or without a number its default.
+            CHECK_EQ(img.plane, 2);
+            CHECK_EQ(q.stage().layer(Layer::Cg).at(1).plane, 0);
         }
     }
     fs::remove_all(dir);

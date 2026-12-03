@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <set>
 #include <cctype>
 
@@ -3165,10 +3166,17 @@ float percent(const std::string& s, float fallback) {
 }
 
 // `spline_s <frames>,<sx%>,<sy%>[,<sz%>] ...` (motSpline_s): motSpline's curve through scales,
-// starting from the current one.
-Motion scaleSpline(const std::vector<std::string>& args, size_t from, float curX, float curY, uint64_t at) {
+// starting from the current one. `mcspline_s` (`loop`) is the same table run round as `mcspline`'s:
+// amakano2SPlus.exe's sscript (the same code in amakanoPlus.exe's, Amakano 2's at 0x037bd1) has
+// `spline_s` (0x024289) and `mcspline_s` (0x034617) the same handler but for the key parser,
+// 0x015e35 for the one-shot and mcspline's 0x016916 (two laps) for the loop, the motion
+// (motSpline_s / mcSpline_s) and native 535's group (0 / 1); mcSpline_s.kcs is mcSpline.kcs writing
+// the scale fields (m[0x80000064]) where mcSpline writes the position (m[0x80000018]).
+Motion scaleSpline(const std::vector<std::string>& args, size_t from, float curX, float curY, uint64_t at,
+                   bool loop = false) {
     Motion m;
     m.kind = Motion::Kind::Path;
+    m.loop = loop;
     m.start = at;
     m.a[0] = 1;
     m.a[1] = curX, m.a[2] = curY;
@@ -3193,6 +3201,65 @@ Motion scaleSpline(const std::vector<std::string>& args, size_t from, float curX
     }
     m.period = std::max<uint32_t>(1, total);
     return m;
+}
+
+// `spline_r <frames>,<rx>,<ry>,<rz> ...` (motSpline_r), `mcspline_r` (mcSpline_r, `loop`) and
+// `m2spline_r`: the spline through angles. amakano2SPlus.exe's sscript (`spline_r` 0x0248e4,
+// `mcspline_r` 0x0340ac, `m2spline_r` 0x03b814; amakanoPlus.exe's the same, Amakano 2's cs2.exe
+// 0x027740) reads the object's live angles (0x095181 with 3), passes them in degrees (native 63,
+// amakano2SPlus.exe 0x63fa80: x 180 / pi) to the key parser (0x015e35, or 0x016916 for the loop)
+// as the value of a field left out or `@`, then turns each key after the first into radians
+// (native 62, 0x62f6c0: x pi / 180) less the live angle; the first key stays 0 at time 0. Native
+// 320 makes the spline per axis and native 535 starts the motion. motSpline_r.kcs (mcSpline_r.kcs
+// for the loop) evaluates it as motSpline does, without its rounding, and adds the three values
+// to the angle fields (m[0x80000074] +0 / +4 / +8, x y z as mcRot's) and the object's turn
+// (native 23 on m[0x80000024]). So each axis goes from where it is through the keys' angles.
+// One Path motion per axis that moves (a[3] = 2, a[4] the axis: 0 x, 1 y, 2 z), keys in degrees
+// from the live angle; `end` gets each axis's last key (the change a one-shot leaves).
+std::vector<Motion> rotationSpline(const std::vector<std::string>& args, size_t from, const float cur[3], bool loop,
+                                   uint64_t at, float end[3],
+                                   const std::function<int32_t(const std::string&, int32_t)>& value) {
+    std::vector<std::array<float, 2>> keys[3];
+    uint32_t total = 0;
+    for (size_t i = from; i < args.size(); ++i) {
+        std::vector<std::string> f;
+        for (size_t st = 0, c; st <= args[i].size(); st = c + 1) {
+            c = args[i].find(',', st);
+            if (c == std::string::npos) c = args[i].size();
+            f.push_back(args[i].substr(st, c - st));
+        }
+        int32_t frames = 0;
+        try {
+            frames = std::max(0, std::stoi(f[0]));
+        } catch (...) {
+        }
+        total += static_cast<uint32_t>(frames);
+        for (int a = 0; a < 3; ++a) {
+            // The calculator's whole number (`value`); `@` the live angle (degrees), as is a field
+            // left out.
+            const int32_t here = static_cast<int32_t>(std::lround(cur[a]));
+            float v = cur[a];
+            if (f.size() > static_cast<size_t>(a) + 1 && !f[a + 1].empty()) v = static_cast<float>(value(f[a + 1], here));
+            keys[a].push_back({static_cast<float>(frames), v - cur[a]});
+        }
+    }
+    std::vector<Motion> out;
+    for (int a = 0; a < 3; ++a) {
+        end[a] = keys[a].empty() ? 0.0f : keys[a].back()[1];
+        if (std::none_of(keys[a].begin(), keys[a].end(), [](const auto& k) { return k[1] != 0; })) continue;
+        Motion m;
+        m.kind = Motion::Kind::Path;
+        m.loop = loop;
+        m.start = at;
+        m.period = std::max<uint32_t>(1, total);
+        m.a[0] = 1;
+        m.a[2] = loop ? 0.0f : end[a];  // a one-shot's end is already in the object's angle
+        m.a[3] = 2;
+        m.a[4] = static_cast<float>(a);
+        for (const auto& k : keys[a]) m.keys.push_back({k[0], k[1], 0});
+        out.push_back(m);
+    }
+    return out;
 }
 
 // `ascale1-3 <frames> <sx> <sy>` run motAScale1-3: motAMove1-3's curves on the scale.
@@ -3689,7 +3756,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         p.scaleX += m.a[0];
         p.scaleY += m.a[1];
         if (frames > 0) p.motions.push_back(m);
-        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
+        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
     } else if (what == "arc" || what == "mcarc") {
         // `arc <frames> <deg0> <deg1> <radiusX> <radiusY>`, as for images.
         Motion m = motion(Motion::Kind::Arc, what == "mcarc", static_cast<uint32_t>(std::max(1, argNum(args, 3, 30))));
@@ -3756,9 +3823,20 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         m.a[2] = percent(args.size() > 9 ? args[9] : "", 100);
         m.a[3] = percent(args.size() > 10 ? args[10] : "", 100);
         p.motions.push_back(m);
-    } else if ((what == "spline_s" || what == "m2spline_s") && args.size() > 3) {
-        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
-        p.motions.push_back(scaleSpline(args, 3, p.scaleX * 100, p.scaleY * 100, at));
+    } else if ((what == "spline_s" || what == "m2spline_s" || what == "mcspline_s") && args.size() > 3) {
+        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
+        p.motions.push_back(scaleSpline(args, 3, p.scaleX * 100, p.scaleY * 100, at, what == "mcspline_s"));
+    } else if ((what == "spline_r" || what == "m2spline_r" || what == "mcspline_r") && args.size() > 3) {
+        // The live angles: the plane's own and what its running motions add.
+        const MotionState live = evaluate(p.motions, at);
+        const float cur[3] = {p.rotX + live.rotX, p.rotY + live.rotY, p.rotation + live.rotation};
+        float end[3] = {0, 0, 0};
+        const bool loop = what == "mcspline_r";
+        auto value = [&](const std::string& t, int32_t here) { return argNum({t}, 0, here, here); };
+        for (auto& m : rotationSpline(args, 3, cur, loop, at, end, value)) p.motions.push_back(std::move(m));
+        // A one-shot leaves its last keys' angles (with `stop` too: motSpline_r then takes its end
+        // time). They go into the plane's own angles now; the motion adds the rest of its curve.
+        if (!loop) p.rotX += end[0], p.rotY += end[1], p.rotation += end[2];
     } else if ((what == "quake" || what == "mcquake" || what == "spline" || what == "mcspline" || what == "m2spline" ||
                 what == "m2quake") &&
                args.size() > 3 && args[3].find(',') != std::string::npos) {
@@ -4045,7 +4123,27 @@ std::vector<std::string> ScenePlayer::resolveSprite(const std::string& spec) {
     if (it != spriteCache_.end()) return it->second;
 
     std::vector<std::string> parts = spriteParts(assets_, spec);
-    if (parts.empty()) missing(spec + ".hg3");
+    // A name whose part words are all "0" (`<base>,0`, `<base>,0,0,0`) opens no file: the composite
+    // builder (amakano2SPlus.exe and amakanoPlus.exe 0x658340, Amakano 2's cs2.exe 0x604c10,
+    // Cyanotype's cs2.exe 0x579430) skips each "0" token, opens no file, and with its rectangle
+    // left empty (0x66afe0) makes no picture. A name with no part word at all loads the whole name
+    // as one file, so it still asks for one. Only a name that asks for a file is missing when none
+    // is found.
+    auto asksForFile = [&] {
+        const size_t comma = spec.find(',');
+        if (comma == std::string::npos) return true;
+        bool zero = false;
+        for (size_t pos = comma + 1; pos <= spec.size();) {
+            size_t next = spec.find(',', pos);
+            if (next == std::string::npos) next = spec.size();
+            const std::string arg = spec.substr(pos, next - pos);
+            if (!arg.empty() && arg != "0") return true;
+            zero = zero || arg == "0";
+            pos = next + 1;
+        }
+        return !zero;
+    };
+    if (parts.empty() && asksForFile()) missing(spec + ".hg3");
     spriteCache_[spec] = parts;
     return parts;
 }
@@ -5292,11 +5390,11 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
             img->scaleX = {bx, bx + dx, at, frames, scaleEase(what)};
             img->scaleY = {by, by + dy, at, frames, scaleEase(what)};
         }
-        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
-    } else if ((what == "spline_s" || what == "m2spline_s") && args.size() > 3) {
-        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
+        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
+    } else if ((what == "spline_s" || what == "m2spline_s" || what == "mcspline_s") && args.size() > 3) {
+        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
         img->motions.push_back(scaleSpline(args, 3, static_cast<float>(img->scaleX.value(at)),
-                                           static_cast<float>(img->scaleY.value(at)), at));
+                                           static_cast<float>(img->scaleY.value(at)), at, what == "mcspline_s"));
     } else if (what == "arc" || what == "mcarc") {
         // `arc <frames> <deg0> <deg1> <radiusX> <radiusY>`: along a circle (motArc); a one-shot arc
         // leaves the image where it ends.
@@ -5428,6 +5526,16 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         m.a[4] = static_cast<float>(std::max(1, argNum(args, 3, 1)));
         m.a[5] = static_cast<float>(std::max(1, argNum(args, 4, 1)));
         img->motions.push_back(m);
+    } else if (what == "pl" && layer != Layer::Mpl) {
+        // `<type> <n> pl [<plane>]` (image keyword 110: amakano2SPlus.exe's sscript 0x01eb20 ->
+        // 0x044b66; amakanoPlus.exe's the same, Amakano 2's 0x0218ba -> 0x04813c): the slot's plane
+        // (record +264) becomes the calculator's value of the word (native 213; `@` is +264 - 27,
+        // native 212), or without one the slot's default (+268: vram.xml's `pl`, copied at start,
+        // 0x009a02); 0x08e779 then puts the record into the engine object. A name is 0 there, so a
+        // `bg pl <name> ...` line puts every bg slot on plane 0, and the rest of the line is not read.
+        auto def = layout_.imagePlane.find({layer, index});
+        const int32_t fallback = def == layout_.imagePlane.end() ? 0 : def->second;
+        img->plane = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane - 27) : fallback;
     } else {
         unhandled(std::string(toString(layer)) + " " + what);
     }

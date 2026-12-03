@@ -188,6 +188,10 @@ public:
         // The PRI column as written. A SCROLL's `pri` holds PRI_P (its plane's draw priority); its
         // input parts are registered from PRI (see scrollTakes).
         int32_t rowPri = 0;
+        // An array row that names no element adds each element's index to its PRI for the input
+        // entry (0x710e10, the row's flag 0xda; see entryPri). Not traced for a later `pri` command,
+        // which leaves it as it is.
+        int32_t priIndex = 0;
         std::string plane;   // PL: container this image is drawn in
         std::string viewport;  // VIEWPORT: the VIEWPORT object whose rectangle clips it
         bool originPlane = false;  // no PL: drawn in the plane over video memory's origin
@@ -729,7 +733,7 @@ private:
     size_t blockStart_ = 0;  // start of the main block, re-run every frame when it ends
     size_t blockEnd_ = 0;    // and its end (an empty block, `#WAIT` right above `#EXIT`, stays empty)
     int32_t exitCodeOfLaunched();
-    int32_t layerOf(const Object& o) const;  // the priority of the plane it is drawn on
+    int32_t entryPri(const Object& o) const;  // its input entry's priority, in script terms
     std::optional<int32_t> hitLayerAt(float x, float y) const;
     bool childTakes(float x, float y) const;
     bool childBlocks(float x, float y) const;

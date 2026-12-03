@@ -143,8 +143,11 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
         if (m.kind == Motion::Kind::None) continue;
         // Not started yet (`delay`): only a settle (the eased tail of mrot/mscale) and the relative
         // motions already show, holding the old value.
+        // A one-shot angle spline too: its end is already in the object's angle, so before it
+        // starts it adds the way back to where the object was (the exe holds the old angle).
+        const bool heldTurn = m.kind == Motion::Kind::Path && m.a[3] == 2 && !m.loop;
         if (now < m.start && m.kind != Motion::Kind::Settle && m.kind != Motion::Kind::AddPos &&
-            m.kind != Motion::Kind::AddScale) {
+            m.kind != Motion::Kind::AddScale && !heldTurn) {
             continue;
         }
         // Finished one-shot motions hold their end state (phase clamps to 1): a 0->90 degree
@@ -246,10 +249,19 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
                     add(0, {0, m.a[1], m.a[2]});
                     for (const auto& k : m.keys) add(tx += std::max(0.0f, k[0]), k);
                 }
-                float tf = static_cast<float>(now - m.start);
+                float tf = now < m.start ? 0.0f : static_cast<float>(now - m.start);
                 if (m.loop && xs.size() >= 3) {
                     float lapEnd = xs[xs.size() - 2], period = xs[(xs.size() - 1) / 2];
                     if (period > 0 && tf >= std::floor(lapEnd)) tf = std::fmod(tf, period) + period;
+                }
+                if (m.a[3] == 2) {
+                    // motSpline_r / mcSpline_r: the angle (degrees from where the object was) on
+                    // axis a[4]; a one-shot's end (a[2]) is already in the object's own angle.
+                    const float v = fmmSpline(xs, px, tf) - (m.loop ? 0.0f : m.a[2]);
+                    if (m.a[4] == 0) s.rotX += v;
+                    else if (m.a[4] == 1) s.rotY += v;
+                    else s.rotation += v;
+                    break;
                 }
                 if (m.a[3] != 0) {
                     s.setScaleX = fmmSpline(xs, px, tf) / 100.0f;
