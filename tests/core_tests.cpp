@@ -1766,6 +1766,46 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(4), before + 1);
     }
     {
+        // A bare name nothing defines is 0 (so `getsize` with undefined names fills variable 0, the
+        // third word's 0 last); `\\N` is the local numbered by local N; `$$N` is local N; a call to a
+        // label the script lacks comes straight back, and a `next` to one idles.
+        nyan::cs2::VarStore vars;
+        vars.set(0, 99);
+        auto script = nyan::cs2::FesScript::parse(
+            "#MACRO\n"
+            "SLOT 8\n"
+            "#DEFINE\n"
+            "CIMAGE c\n"
+            "#OBJECT COLOR SIZE\n"
+            "c 0xffffffff 40,20\n"
+            "#START\n"
+            "$1 = NOTHING + 5\n"
+            "c getsize W H Z\n"
+            "$2 = $W\n"
+            "c getsize 10 11 12\n"
+            "\\SLOT = 3\n"
+            "\\\\SLOT = 42\n"
+            "$13 = \\3\n"
+            "$$4 = 6\n"
+            "$14 = \\4\n"
+            "call MISSING\n"
+            "$15 = 1\n"
+            "next NOWHERE\n"
+            "$16 = 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        for (uint64_t f = 1; f <= 3; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(1), 5);
+        CHECK_EQ(vars.get(2), 0);
+        CHECK_EQ(vars.get(10), 40);
+        CHECK_EQ(vars.get(11), 20);
+        CHECK_EQ(vars.get(12), 0);
+        CHECK_EQ(vars.get(13), 42);
+        CHECK_EQ(vars.get(14), 6);
+        CHECK_EQ(vars.get(15), 1);
+        CHECK_EQ(vars.get(16), 0);  // a `next` to a missing label leaves the script idle there
+    }
+    {
         // A focused button that is disabled loses the focus without UNFOCUS, and the pointer
         // leaving it does nothing; re-enabled under the resting pointer it gets FOCUS at the next
         // update; `enable 0` then `enable 1` in one run changes nothing.
@@ -1864,6 +1904,56 @@ void testFesEngineRules() {
         fes->setInputOff(false);
         fes->tick(3);
         CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // Two buttons at one entry priority: the older entry takes the pointer, whatever their
+        // planes' priorities; a `pri` re-sends an entry, behind its equals. A whole-array row adds
+        // the element's index, a later `pri` does not.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#SUBCOMMAND\n"
+            "oneshot pri pDepth BZ[5000] : [0]\n"
+            "#DEFINE\n"
+            "PLANE lo\n"
+            "PLANE hi\n"
+            "BUTTON a\n"
+            "BUTTON b\n"
+            "BUTTON c[2]\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "lo 1024,768 100 1 0,0\n"
+            "hi 1024,768 200 1 0,0\n"
+            "#OBJECT SIZE POS PRI PL\n"
+            "a 10,10 0,0 50 lo\n"
+            "b 10,10 0,0 50 hi\n"
+            "c 10,10 100,0 60 lo\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#REPRI\n"
+            "a pri 50\n"
+            "c[0] pri 61\n"
+            "next WAIT\n"
+            "#a.FOCUS\n"
+            "$1 += 1\n"
+            "#b.FOCUS\n"
+            "$2 += 1\n"
+            "#c.FOCUS\n"
+            "$3 = @ + 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(1), 1);  // a: added first, though b's plane is higher
+        CHECK_EQ(vars.get(2), 0);
+        fes->pointerMove(105, 5);
+        CHECK_EQ(vars.get(3), 2);  // c[1] at 61 over c[0] at 60
+        fes->pointerMove(500, 500);
+        fes->invoke("REPRI");
+        fes->tick(2);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(2), 1);  // a re-sent behind b
+        fes->pointerMove(105, 5);
+        CHECK_EQ(vars.get(3), 2);  // c[0] at 61 is c[1]'s equal now, and the newer: c[1] still
     }
     {
         // `automove` moves the pointer onto the object's key point (its size less 16, 8 from its
@@ -2131,6 +2221,9 @@ void testFesPictures() {
         {"pc_1.hg3", hg3({{0, 5, 5, 10, 10, 50, 60, {{100, 30, 40, 2, 2, 0x7f00ff00}}}})},
         {"pc_01.hg3", hg3({{0, 40, 2, 20, 8, 0, 0, {}}})},
         {"pc_000.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pc_2.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pc_23.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pc_002.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
         {"pm.hg3", hg3({{0, 100, 200, 40, 30, 0, 0, {}}})},
         {"pb.hg3", hg3({{0, 100, 100, 10, 10, 5, 5, {}}})},
     });
@@ -2141,6 +2234,18 @@ void testFesPictures() {
     } host;
     nyan::DirectoryGameFolder folder(dir.string());
     const auto assets = nyan::cs2::AssetIndex::load(folder);
+    // The composite builder keeps each word's first character only (amakano2SPlus.exe 0x736670,
+    // grisaia.exe 0x6028e0: MOVSX of the word's first byte): `pc,23` is pc_2, never pc_23; a word
+    // starting with '0' is skipped but keeps its position, so `pc,1,05,2` is pc_1 and pc_002.
+    auto joined = [&](const std::string& spec) {
+        std::string out;
+        for (const auto& n : nyan::cs2::ScenePlayer::spriteParts(assets, spec)) out += n + " ";
+        return out;
+    };
+    CHECK_EQ(joined("pc,23"), std::string("pc_2 "));
+    CHECK_EQ(joined("pc,1,05,2"), std::string("pc_1 pc_002 "));
+    CHECK_EQ(joined("pc,,1,1"), std::string("pc_1 pc_01 "));
+    CHECK_EQ(joined("pc,0,0"), std::string());
     nyan::cs2::VarStore vars;
     auto script = nyan::cs2::FesScript::parse(
         "#SUBCOMMAND\n"
@@ -2821,6 +2926,13 @@ void testVoicesAndShake() {
                             {T::Command, "cg 1 $ff0000ff 10 10 0 0"},
                             {T::Command, "cg 1 pl 3"},
                             {T::Command, "cg 1 pl"},
+                            // On an empty slot `pl` waits in the record for the next load; a clear
+                            // puts the default back.
+                            {T::Command, "cg 2 pl 4"},
+                            {T::Command, "cg 2 $ff0000ff 10 10"},
+                            {T::Command, "cg 3 pl 5"},
+                            {T::Command, "cg 3"},
+                            {T::Command, "cg 3 $ff0000ff 10 10"},
                             {T::Input, ""}})},
     });
     {
@@ -2909,6 +3021,8 @@ void testVoicesAndShake() {
             // `<type> <n> pl [<plane>]`: the slot's plane, or without a number its default.
             CHECK_EQ(img.plane, 2);
             CHECK_EQ(q.stage().layer(Layer::Cg).at(1).plane, 0);
+            CHECK_EQ(q.stage().layer(Layer::Cg).at(2).plane, 4);
+            CHECK_EQ(q.stage().layer(Layer::Cg).at(3).plane, 0);
         }
     }
     fs::remove_all(dir);

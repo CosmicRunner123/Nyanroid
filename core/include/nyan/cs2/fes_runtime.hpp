@@ -66,6 +66,12 @@ struct FesQuad {
     // (virtual pixels): the MASK object of its plane.
     std::string mask;
     float maskX = 0, maskY = 0, maskW = 0, maskH = 0;
+    // A record of a PARTICLE object's layer: each corner's own colour and opacity (ARGB, in the
+    // corner order above) instead of `alpha`, drawn with the layer's blend (ParticleEffect::blend:
+    // 0 alpha, 1 additive, ...). `texture` is then "<image>|canvas".
+    bool corners = false;
+    std::array<uint32_t, 4> cornerColor{};
+    int8_t blend = 0;
 };
 
 // A running FE script: its objects, variables and control flow. Driven at 60 frames per second.
@@ -158,6 +164,9 @@ public:
         virtual void setConfigFont(const std::string&) {}
         // Frames a glyph takes at text speed `speed` (messpd's scale; startup.xml strframe_frame).
         virtual float framesPerGlyph(int32_t speed) { return static_cast<float>(speed) * 0.5f; }
+        // The game's screen size (startup.xml), which the particle layers of PARTICLE objects work
+        // in; 0, 0 when unknown (no layer then starts).
+        virtual std::array<int32_t, 2> screenSize() const { return {0, 0}; }
     };
 
     struct Object {
@@ -189,9 +198,13 @@ public:
         // input parts are registered from PRI (see scrollTakes).
         int32_t rowPri = 0;
         // An array row that names no element adds each element's index to its PRI for the input
-        // entry (0x710e10, the row's flag 0xda; see entryPri). Not traced for a later `pri` command,
-        // which leaves it as it is.
+        // entry (0x710e10, the row's flag 0xda; see entryPri). A later `pri` command sets the value
+        // alone (0x71e7e0 -> 0x6f6b00, no index), so it clears this.
         int32_t priIndex = 0;
+        // A button's input entry's age (see entryRank): the entry list keeps equal priorities in
+        // the order they were added, so a lower number wins a tie. Set when the script makes its
+        // objects and again when `pri` re-sends the entry; 0 for other objects.
+        uint64_t entrySeq = 0;
         std::string plane;   // PL: container this image is drawn in
         std::string viewport;  // VIEWPORT: the VIEWPORT object whose rectangle clips it
         bool originPlane = false;  // no PL: drawn in the plane over video memory's origin
@@ -236,6 +249,27 @@ public:
         bool anmPlaying = false;
         uint64_t anmStart = 0;
         std::shared_ptr<AnmPlayer> anmPlayer;
+        // PARTICLE (kcFEScriptObjParticle, type 23; see particleMethod and syncParticle): what
+        // `init` and `param` stored in the object (+0x34 .. +0x13c), the opacity `blend` set
+        // (+0x140), the requests the update passes on (+0x24 load, +0x10 floats and opacity, +0x144
+        // start, +0x148 stop), and its layer (a kcTaskParticle) as those messages left it.
+        struct Particle {
+            int32_t kind = 0;  // 0: a script, ptcl/<name>.kcs; otherwise a plugin, ptclpi/<name>.ppi
+            std::string name, texture;
+            int32_t count = 0, depth = 0;
+            std::array<float, 32> f{};
+            int32_t alpha = 255;
+            bool load = false, dirty = false, start = false, stop = false;
+            // The layer: loaded (0x135), its floats (+0x18c), opacity (+0x354, 0x100 from its
+            // constructor), running (+0x340) and the effect a start made.
+            bool loaded = false, running = false;
+            int32_t layerKind = 0, layerCount = 0, layerDepth = 0;
+            std::string layerName, layerTexture;
+            std::array<float, 32> layerF{};
+            int32_t layerAlpha = 0x100;
+            std::shared_ptr<ParticleEffect> effect;
+        };
+        Particle particle;
         bool colorFill = false; // CPLANE/CIMAGE with COLOR: solid rectangle of SIZE
         uint32_t color = 0;
         std::string group;      // SOUND: bgm / se / voice
@@ -515,6 +549,12 @@ private:
     static bool soundIsBgm(const Object& o);
     int32_t soundChannel(const Object& o) const;
     void primitive(Object& o, const std::string& prim, const std::vector<std::string>& args);
+    // PARTICLE's own keywords (init, param, start; stop and blend's PARTICLE case), and the
+    // update's hand-over of what they asked to the object's layer, then the layer's update.
+    bool particleMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
+    void syncParticle(Object& o);
+    void stepParticles();
+    void particleQuads(const Object& o, std::vector<FesQuad>& out) const;
     // Whether anything moves (cs2.exe 0x601be0: a motion of the object, or of an object inside it,
     // whose running flag +0x9c is still up; mot.int's loops lower it only when stopped), as the
     // update before the frame `at` left it.
@@ -646,8 +686,16 @@ private:
     // the click, so a dialog raised over its parent is modal.
     bool lowButton_ = true, lowButtonEnabled_ = true;
     std::optional<int32_t> lowButtonPri_;
+    uint64_t lowButtonSeq_ = 0;  // its entry's age (see entryRank)
     int32_t sendBtn_ = 1;
-    std::optional<int32_t> blockingLayer() const;  // the low button's layer when it keeps clicks
+    // An input entry's place in the one list every script's buttons share: its priority, then its
+    // age among equal priorities (the older first).
+    struct EntryRank {
+        int32_t pri = 0;
+        uint64_t seq = 0;
+        bool above(const EntryRank& o) const { return pri > o.pri || (pri == o.pri && seq < o.seq); }
+    };
+    std::optional<EntryRank> blockingLayer() const;  // the low button's entry when it keeps clicks
     bool drawStrings_ = true;
     std::set<std::string> hostStrings_;
     std::set<std::string> hostSkipped_;
@@ -734,11 +782,12 @@ private:
     size_t blockEnd_ = 0;    // and its end (an empty block, `#WAIT` right above `#EXIT`, stays empty)
     int32_t exitCodeOfLaunched();
     int32_t entryPri(const Object& o) const;  // its input entry's priority, in script terms
-    std::optional<int32_t> hitLayerAt(float x, float y) const;
+    EntryRank entryRank(const Object& o) const { return {entryPri(o), o.entrySeq}; }
+    std::optional<EntryRank> hitLayerAt(float x, float y) const;
     bool childTakes(float x, float y) const;
     bool childBlocks(float x, float y) const;
     // The highest blocking low button among the scripts started from this one, at any depth.
-    std::optional<int32_t> descendantBlockingLayer() const;
+    std::optional<EntryRank> descendantBlockingLayer() const;
     const Object* hitTest(float x, float y) const;
     // A button's rectangle on the screen as the input side tests it, and its priority (the last
     // value); false if the hit test passes it by (see hitTest).

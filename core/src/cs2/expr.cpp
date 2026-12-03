@@ -43,12 +43,26 @@ public:
         // `$str50` is a string variable, not an integer one.
         if (store == ctx_.vars && s_.substr(pos_ + 1, 3) == "str") return std::nullopt;
         ++pos_;
+        // `$$` is one token of its own, a local variable like `\` (the FE calculator's lexer
+        // amakano2SPlus.exe / amakanoPlus.exe 0x807790: `$$` type 3, `$` 2, `\` 4; the evaluator
+        // 0x6e7350 cases 3 and 4 make a local reference, 1 and 2 a global one).
+        if (store == ctx_.vars && ctx_.locals && ctx_.sigil == '$' && pos_ < s_.size() && s_[pos_] == '$') {
+            store = ctx_.locals;
+            ++pos_;
+        }
         skipWs();
         if (pos_ < s_.size() && s_[pos_] == '(') {
             ++pos_;
             int32_t idx = logicalOr();
             expect(')');
             return VarRef{store, idx};
+        }
+        // A variable's operand may be another variable: `\\NAME` is the local numbered by local NAME's
+        // value (an Amakano+ minigame's slip). The sigil is a unary operator whose operand is any
+        // term, taken by value (0x6e7350 cases 1-4 -> 0x6e8490; Amakano 2 cs2.exe lexer 0x8cfd00,
+        // evaluator 0x6c2d10). FE expressions only (the ones with locals).
+        if (ctx_.locals && pos_ < s_.size() && (s_[pos_] == ctx_.sigil || s_[pos_] == ctx_.localSigil)) {
+            if (auto inner = variable()) return VarRef{store, inner->store->get(inner->index)};
         }
         // `$NAME`: a macro naming the variable number (FE scripts).
         if (ctx_.idents && pos_ < s_.size() && (std::isalpha(static_cast<unsigned char>(s_[pos_])) || s_[pos_] == '_')) {
@@ -152,7 +166,14 @@ private:
                 if (close != std::string_view::npos) pos_ = close + 1;
             }
             if (auto v = (*ctx_.idents)(s_.substr(start, pos_ - start))) return *v;
-            error("unknown identifier '" + std::string(s_.substr(start, pos_ - start)) + "'");
+            // A name neither the script nor the engine defined is 0: the line's macro pass leaves it
+            // as written (0x70f800) and the evaluator's name case (0x6e7350 case 7 -> 0x6e84d0) finds
+            // it in no table of the script's (each FE script has its own, selected by 0x6e5bc0) and
+            // returns 0; the same in amakano2SPlus.exe and amakanoPlus.exe, amakanoPE.exe (0x5f3210
+            // case 7 -> 0x5f4390) and grisaia.exe (0x5b6db0 case 7 -> 0x5b7f30). Names another script
+            // declares are not seen (the music rooms of Amakano 1, Amakano+ and Second Season+ use some
+            // only other screens declare).
+            return 0;
         }
         if (c == '@') {
             ++pos_;

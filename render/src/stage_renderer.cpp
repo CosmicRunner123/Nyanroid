@@ -3492,7 +3492,21 @@ void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
             continue;
         }
         const Texture* t = texture(q.texture);
-        if (t) {
+        if (t && q.corners) {
+            // A PARTICLE object's record (cs2::FesInstance::particleQuads): each corner its own colour
+            // and alpha, with the layer's blend, as drawParticles draws a scene's.
+            const uint8_t before = blendMode_;
+            const uint8_t blend = static_cast<uint8_t>(std::clamp<int>(q.blend, 0, 5));
+            if (blend != before) {
+                flush();
+                setBlendMode(blend);
+            }
+            quadCorners(Mode::Texture, t->id, c, q.u0, q.v0, q.u1, q.v1, q.cornerColor.data());
+            if (blend != before) {
+                flush();
+                setBlendMode(before);
+            }
+        } else if (t) {
             // The image's `tone`: each channel scaled; over 100% saturates (the target clamps).
             const auto was = tone_;
             for (int k = 0; k < 3; ++k) tone_[k] = q.tone[k] / 100.0f;

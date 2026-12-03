@@ -4123,9 +4123,9 @@ std::vector<std::string> ScenePlayer::resolveSprite(const std::string& spec) {
     if (it != spriteCache_.end()) return it->second;
 
     std::vector<std::string> parts = spriteParts(assets_, spec);
-    // A name whose part words are all "0" (`<base>,0`, `<base>,0,0,0`) opens no file: the composite
+    // A name whose part words all start with '0' (`<base>,0`, `<base>,0,0,0`) opens no file: the composite
     // builder (amakano2SPlus.exe and amakanoPlus.exe 0x658340, Amakano 2's cs2.exe 0x604c10,
-    // Cyanotype's cs2.exe 0x579430) skips each "0" token, opens no file, and with its rectangle
+    // Cyanotype's cs2.exe 0x579430) skips each token starting with '0', opens no file, and with its rectangle
     // left empty (0x66afe0) makes no picture. A name with no part word at all loads the whole name
     // as one file, so it still asks for one. Only a name that asks for a file is missing when none
     // is found.
@@ -4137,8 +4137,8 @@ std::vector<std::string> ScenePlayer::resolveSprite(const std::string& spec) {
             size_t next = spec.find(',', pos);
             if (next == std::string::npos) next = spec.size();
             const std::string arg = spec.substr(pos, next - pos);
-            if (!arg.empty() && arg != "0") return true;
-            zero = zero || arg == "0";
+            if (!arg.empty() && arg[0] != '0') return true;
+            zero = zero || !arg.empty();
             pos = next + 1;
         }
         return !zero;
@@ -4155,12 +4155,21 @@ std::vector<std::string> ScenePlayer::spriteParts(const AssetIndex& assets, cons
         if (assets.find(spec + ".hg3")) parts.push_back(spec);
         return parts;
     }
-    // `Base,a,b,c` -> Base_a, Base_0b, Base_00c, ... (argument k zero-padded to k digits). Commas in
-    // a row count as one (the tokenizer, Amakano 2's cs2.exe 0x63b290, ends a token only after a
-    // character that is not a comma, then 0x72c2e0 numbers the tokens): `Base,,1,2` is Base_1,
-    // Base_02. The scenes agree (Hatsumira's and Cyanotype's stands named so exist only that way).
+    // `Base,a,b,c` -> Base_a, Base_0b, Base_00c: the composite builder (amakano2SPlus.exe and
+    // amakanoPlus.exe 0x658340; Amakano 2's cs2.exe 0x604c10; grisaia.exe 0x52a780; Amakano 1's
+    // amakanoPE.exe 0x564740; Nekopara's cs2.exe 0x59a7f0; REBELLIONS.exe 0x52c890; Cyanotype's
+    // cs2.exe 0x579430; Happiness 2's cs2.exe 0x578e80; YukikoiMelt.exe 0x5c9850, the last three
+    // with wide strings) names part i (from 0) "<base>_" + i zeros + its word + ".". The splitter
+    // (amakano2SPlus.exe 0x736670 at 0x736700; grisaia.exe 0x6028e0 at 0x602970; Amakano 2
+    // 0x72c2e0 at 0x72c370; the same `MOVSX EAX, byte ptr [EAX]` in every one listed) keeps only
+    // each word's first character, sign-extended into a 4-byte slot whose fourth byte the builder
+    // clears, so `Base,12` asks for Base_1, and a word starting with '0' is skipped (the slot is
+    // 0x30) while still taking its position. Commas in a row count as one (the tokenizer, Amakano
+    // 2's cs2.exe 0x63b290, ends a token only after a character that is not a comma, then 0x72c2e0
+    // numbers the tokens): `Base,,1,2` is Base_1, Base_02. The scenes agree (Hatsumira's and
+    // Cyanotype's stands named so exist only that way).
     std::string base = spec.substr(0, comma);
-    size_t k = 1;
+    size_t k = 0;
     size_t pos = comma + 1;
     while (pos <= spec.size()) {
         size_t next = spec.find(',', pos);
@@ -4168,9 +4177,8 @@ std::vector<std::string> ScenePlayer::spriteParts(const AssetIndex& assets, cons
         std::string arg = spec.substr(pos, next - pos);
         pos = next + 1;
         if (arg.empty()) continue;
-        if (arg != "0") {
-            std::string padded = arg.size() < k ? std::string(k - arg.size(), '0') + arg : arg;
-            std::string name = base + "_" + padded;
+        if (arg[0] != '0') {
+            std::string name = base + "_" + std::string(k, '0') + arg[0];
             if (assets.find(name + ".hg3")) parts.push_back(name);
         }
         ++k;
@@ -5163,6 +5171,14 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // (`mpl m2body 5,5,...`: every bank).
         std::vector<int32_t> indices;
         for (const auto& [i, img] : slots) indices.push_back(i);
+        if (a1 == "pl" && layer != Layer::Mpl) {
+            // The bare form's slot list is every slot of the type, loaded or not (amakano2SPlus.exe's
+            // sscript 0x0182ff -> 0x018b53, by the type's first slot: six for bg / cg / fg / eg, as
+            // vram.xml lists them), and `pl` sets the empty ones' records too (see imageCommand).
+            for (const auto& [key, pl] : layout_.imagePlane) {
+                if (key.first == layer && !slots.contains(key.second)) indices.push_back(key.second);
+            }
+        }
         for (int32_t i : indices) {
             std::vector<std::string> one = args;
             one.insert(one.begin() + 1, std::to_string(i));
@@ -5242,7 +5258,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
     // Properties apply to the slot and persist when an image is (re)loaded into it, so
     // scripts may set them first (`fg 0 blend 0` / `fg 0 scale 30%` / `fg 0 parts_x ...`).
     bool creates = what == "blend" || what == "scale" || what == "disp" || what == "mode" || what == "blur" ||
-                   what == "tone" || what == "pri" || what == "pos";
+                   what == "tone" || what == "pri" || what == "pos" || (what == "pl" && layer != Layer::Mpl);
     StageImage* img = slot(layer, index, creates);
     dirty_ = true;
     if (!img && what != "attr") return;  // effects on empty slots are no-ops
@@ -5533,6 +5549,12 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // native 212), or without one the slot's default (+268: vram.xml's `pl`, copied at start,
         // 0x009a02); 0x08e779 then puts the record into the engine object. A name is 0 there, so a
         // `bg pl <name> ...` line puts every bg slot on plane 0, and the rest of the line is not read.
+        // 0x044b66 does not ask whether the slot holds a picture, so on an empty slot the value waits
+        // in the record for the next load: the load starts from +264 (0x01915f, Amakano 2 0x01bc44)
+        // and writes it back after its numbers (0x01a6a2 / 0x01d187), and only a clear puts the
+        // default back (0x00e584 at 0x00ea43, Amakano 2 0x00f0e0 at 0x00f79c: vram.xml's pl). Here the
+        // empty slot is kept as a record without a picture (`creates`), which a load fills and a clear
+        // erases.
         auto def = layout_.imagePlane.find({layer, index});
         const int32_t fallback = def == layout_.imagePlane.end() ? 0 : def->second;
         img->plane = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane - 27) : fallback;
