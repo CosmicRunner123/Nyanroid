@@ -99,6 +99,7 @@ public:
     std::optional<int32_t> exVar(const std::string& name) override;
     void configSet(const std::string& key) override;
     uint64_t engineFileVersion() const override { return engineVersion_; }
+    std::array<int32_t, 2> screenSize() const override { return {config_.width, config_.height}; }
     bool cgEntrySeen(const std::string& entry) override;
     // The one pointer the scripts' input side sees (GameSession::applyPointer; `automove` moves it).
     bool pointer(float& x, float& y) override {
@@ -114,7 +115,8 @@ public:
     Dictionary* dictionary() override { return dictionary_.loaded() ? &dictionary_ : nullptr; }
     bool bgmPlaying(int32_t channel) override;
     bool soundPlaying(int kind, int32_t channel) override;
-    bool forceSkipHeld() override { return forceSkip_; }
+    // The FE screens ask for the key itself (the exe's input), whatever sscript's skip test says.
+    bool forceSkipHeld() override { return forceSkipKey_; }
     std::optional<int32_t> soundConf(const std::string& field, const std::string& name,
                                      const std::vector<int32_t>& ids) override;
     bool setSoundConf(const std::string& field, const std::string& name, const std::vector<int32_t>& ids,
@@ -152,8 +154,8 @@ public:
     // The extras' viewer (boot -5) cancelled by a right click: to its `cancellabel` scene, if set.
     bool cancelViewer() { return viewing_ && sceneRunning_ && player_.cancelToLabel(); }
 
-    // Touch mode (Nekopara's おさわり; sscript mode 27, 0x0da518): the paw button beside the window
-    // (touch.fes) enters it; a click on a character plays one of its reactions; a right click or
+    // Touch mode (Nekopara's おさわり; sscript mode 27, 0x0da518): the paw button (a script beside
+    // the window) enters it; a click on a character plays one of its reactions; a right click or
     // the paw leaves. The story waits meanwhile.
     bool touchMode() const { return touch_.state != TouchState::Off; }
     // Draws one bank alone, as the platform's renderer does, into an ARGB picture of the virtual
@@ -170,8 +172,18 @@ public:
     void setTextMeasure(TextMeasure f) { textMeasure_ = std::move(f); }
     bool currentHasVoice() const { return !player_.messageVoices().empty(); }
 
-    // Reading modes as the front end runs them (getexvar SKIP / AUTO / SKIP_FORCE).
-    void setModes(bool skip, bool autoMode, bool forceSkip);
+    // Reading modes as the front end runs them (getexvar SKIP / AUTO / SKIP_FORCE): `skip` skip mode
+    // (or Skip to Next Option), `skipping` whether the story skips now (sscript's skip test: skip
+    // mode as skipModeCounts and the Force Skip key as forceSkipCounts have it, or a jump; skipvol,
+    // RS_SKIP), `forceSkipKey` the key held.
+    void setModes(bool skip, bool autoMode, bool skipping, bool forceSkipKey);
+    // Whether the held Force Skip key skips now, as sscript's skip test counts it (see game.cpp).
+    bool forceSkipCounts(bool autoMode) const;
+    // Whether skip mode skips now, as the same test counts it: it stays on where it does not.
+    bool skipModeCounts(bool autoMode) const;
+    // Losing the window's focus stops skip and auto (the activewindow setting off, where sscript
+    // takes the engine's message; see GameSession::windowActive).
+    bool focusLossStopsModes() const { return focusMessage_ && conf("activewindow", 1) == 0; }
     // adv.xml etc/automag (read by main.kcs: Yukikoi 0x0055d0 -> m[0x80005990]; 0 when missing).
     bool autoMagEnabled() const { return autoMag_; }
     // A config menu went back to the story showing the window (Game::menuClosed): a window the
@@ -205,6 +217,8 @@ public:
     bool openExtraButton(int32_t n);
     // The game's own choice screen (window theme <fselect>) is up for the current choice.
     bool choiceScreenOpen() const { return choiceScreen_; }
+    // The story is at a choice whose screen the next tick() opens (Nyanroid's own list stays hidden).
+    bool choiceScreenDue() const;
     // The choice the player made on it, once (-1: none yet).
     int32_t takeChoice() {
         int32_t c = chosen_;
@@ -459,7 +473,7 @@ private:
         std::map<int32_t, std::vector<uint32_t>> hit;  // bank -> its hit surface (m[400220 + 4 k])
         bool voice = false;                           // a reaction's voice was played (m[0x61b8c])
     } touch_;
-    bool touchAttached_ = false;  // touch.fes said it is there (0x783)
+    bool touchAttached_ = false;  // the touch script said it is there (0x783)
     bool touchEnabled_ = false;   // the paw is up (MES_TOUCH_ENABLE 1)
     BankCapture bankCapture_;
     TextMeasure textMeasure_;
@@ -474,6 +488,9 @@ private:
     bool choiceScreen_ = false;     // the open system screen is the choice screen
     bool choiceScreenFailed_ = false;  // no usable choice screen for this choice: the generic one shows
     int32_t chosen_ = -1;
+    bool choiceReadFlags_ = false;  // the sscript gives the choice screen local 150 + i (openChoiceScreen)
+    bool choicePicked_ = false;     // GlobalData::choicePicked
+    const WindowLayout* choiceLayout() const;  // the window style whose <fselect> shows the choices
     // startup.xml SYSTEMVOICE ch00..ch47: (has a name, play), empty when the section is absent.
     std::vector<std::pair<bool, bool>> systemVoices_;
     std::vector<int32_t> globalStrings_;  // string variables kept in the global data (main.kcs)
@@ -539,11 +556,18 @@ private:
     void loadNameTable();
     uint32_t readColor_ = 0xFFB0E2FF;         // startup.xml GAME/read/color, as ARGB
     bool readEnabled_ = false;                // GAME/read/enable: enable_readcol's starting value
+    bool readSelEnabled_ = false;             // GAME/readsel/enable: enable_readselcol's starting value
     std::map<std::string, std::vector<uint8_t>> read_;  // scene -> read lines (bitset)
     std::string currentKey_;
     std::string sentSpeaker_, sentName_;  // the speaker last sent to the window (sendSpeaker)
     bool currentRead_ = false;
-    bool skipMode_ = false, autoMode_ = false, forceSkip_ = false;
+    bool skipMode_ = false, autoMode_ = false, skipping_ = false, forceSkipKey_ = false;
+    // From the game's sscript (kcsSkipTestReadsAutoNumber, kcsCaseSites): its skip test lets the
+    // scene's `auto on` keep the Force Skip key and skip mode (its fifth number, unless 0), and it
+    // takes the engine's focus-loss message 0xffff0019.
+    bool sceneAutoKeepsSkip_ = true, focusMessage_ = false;
+    // The skip test's auto tests, after its switch: whether auto holds skipping back (game.cpp).
+    bool autoHoldsSkip(bool autoMode) const;
     bool autoMag_ = false;
     std::optional<bool> autoLeft_;  // adv.xml etc/autoleft, where main.kcs reads it
     bool configShowsWindow_ = false;

@@ -198,6 +198,13 @@ void GameSession::step() {
             }
         }
     }
+    if (std::exchange(focusLost_, false)) {
+        // The focus lost (windowActive): sscript's update stops skip mode, then auto whatever
+        // autoleft says, each showing the window again (Nekopara 0x010c82, Cyanotype 0x011031).
+        // Skip to Next Option (its state 2) goes on.
+        if (skipping_) skipping_ = windowHidden_ = false;
+        if (auto_) auto_ = windowHidden_ = false;
+    }
     bool menuOpen = game_->systemScreen() != nullptr || game_->menuFading();
     p.setDrama(auto_ && game_->conf("motcut", 0) != 0);  // ScenePlayer::setDrama
     if (game_->loading()) skipping_ = jumping_ = auto_ = false;  // sscript: a load ends skip and auto
@@ -206,17 +213,29 @@ void GameSession::step() {
     if (p.takeJumpStop()) jumping_ = false;  // a new scene: Skip to Next Option stops
     if (p.takeSkipStop()) skipping_ = false;  // `skipstop`
     p.setJumping(jumping_);
-    game_->setModes(skipping_ || jumping_, auto_, forceSkip_);
+    // The held Force Skip key and skip mode skip only where sscript's skip test lets them
+    // (forceSkipOn, skipModeOn).
+    const bool forceSkip = forceSkipOn();
+    game_->setModes(skipping_ || jumping_, auto_, skipModeOn() || forceSkip || jumping_, forceSkip_ || frontForceSkip_);
     // Skip mode passes only text read before, unless "skip unread" (fullskip) is on; Skip to Next
-    // Option always stops at unread text (sscript 0x091e99 checks the read flag alone).
+    // Option always stops at unread text (sscript 0x091e99 checks the read flag alone). Skip mode
+    // stops so whether the skip test counts it or not (Nekopara 0x01255b).
     if ((skipping_ || jumping_) && p.state() == State::Input && !game_->messageRead() &&
         (jumping_ || !game_->conf("fullskip", 0))) {
         skipping_ = jumping_ = false;
     }
-    bool fast = (skipping_ || forceSkip_ || jumping_) && !menuOpen;
+    bool fast = (skipModeOn() || forceSkip || jumping_) && !menuOpen;
     p.setSkipping(fast);  // the engine's skip flag: classic motions end at once
-    // Force skip (held key) is skip mode while held: the window hears MES_MODE on press and release.
-    game_->windowScript().setMode(skipping_ || jumping_ || (forceSkip_ && !menuOpen) ? 2 : auto_ ? 1 : 0);
+    // The skip test alone: a line this frame may turn it off (the scene's `auto on`, `keyskip off`;
+    // ScenePlayer::skipsNow).
+    p.setSkipTested(fast && !jumping_ && !frontForceSkip_);
+    // The window hears skip mode (also where the skip test holds it back: its rule tests skip mode
+    // itself, Nekopara 0x0a762f) and the player's auto, but no mode for the held Force Skip key:
+    // sscript never sends MES_MODE or MES_PUSH for it (none of its asks for the key does: Nekopara
+    // 0x005cac getexvar, 0x0154b4..0x015588 the skip test, 0x0a8f30 the window's rule, 0x0cd4f6;
+    // Fruit 0x0113df..0x011484, 0x07fe09, 0x0976fb). The window's rule turns every command off while
+    // the key is held (Availability::forceKeyHeld).
+    game_->windowScript().setMode(skipping_ || jumping_ ? 2 : auto_ ? 1 : 0);
     {
         // Skip and Skip-to-next-choice only pass text read before, unless "skip unread" is on.
         bool readOk = game_->messageRead() || game_->conf("fullskip", 0) != 0;
@@ -232,6 +251,11 @@ void GameSession::step() {
         a.voice = game_->currentHasVoice();
         a.quickLoad = game_->hasQuickSave();
         a.buttons = game_->player().systemButtons();
+        a.keySkipOff = p.keySkip() == 0;
+        a.frameOff = p.frameoffHidden();
+        a.sceneAuto = p.sceneAuto();
+        // The key itself, counted or not (the front end's own force skip is no key).
+        a.forceKeyHeld = forceSkip_ && !menuOpen;
         game_->windowScript().setAvailability(a);
     }
     {
@@ -279,9 +303,6 @@ void GameSession::step() {
     screenModes();
     // A pick on the game's own choice screen goes the same way as a click on our choice buttons.
     if (int32_t c = game_->takeChoice(); c >= 0 && p.state() == State::Choice) choose(static_cast<size_t>(c));
-    // Our own choice buttons stay hidden for the step in which the game's screen gave its pick (the
-    // story leaves the choice at the next step).
-    renderer_->setChoicesHidden(game_->choiceScreenOpen() || choicePending_ >= 0);
     State st = p.state();
     if (fast) {
         // Skip to Next Option runs many lines per frame; skip modes one per skip_speed interval.
@@ -297,20 +318,27 @@ void GameSession::step() {
             // A screen the scene runs plays at its own pace: opening it ended skip mode and the jump
             // (screenModes), and a held Force Skip it hears itself (FesInstance::tick).
             if (st == State::Choice || st == State::Ended || st == State::Fes) break;
-            if (st == State::Input && !game_->messageRead() && (jumping_ || (!game_->conf("fullskip", 0) && !forceSkip_))) {
+            if (st == State::Input && !game_->messageRead() && (jumping_ || (!game_->conf("fullskip", 0) && !forceSkipOn()))) {
                 skipping_ = jumping_ = false;  // unread text: reading resumes here
                 break;
             }
+            // The skip test asked again: the lines just run may have turned it off (`auto on`,
+            // `keyskip off`), skip mode staying on.
+            if (!jumping_ && !skipModeOn() && !forceSkipOn()) break;
             p.advance();
             if (i + 1 < bursts) {
                 markInputTargets();
                 game_->tick();
                 screenModes();
-                if (!skipping_ && !jumping_ && !forceSkip_) break;
             }
         }
         st = p.state();
     }
+    // Our own choice buttons stay hidden while the game's screen has the choice, in the step in which
+    // it gave its pick (the story leaves the choice at the next step), and in a step whose skip burst
+    // ran into a choice whose screen the next tick opens (set before the burst, they showed for that
+    // one frame).
+    renderer_->setChoicesHidden(game_->choiceScreenOpen() || choicePending_ >= 0 || game_->choiceScreenDue());
     if (jumping_ && (st == State::Choice || st == State::Ended || !game_->sceneRunning() ||
                      (st == State::Fes && p.fexScreen()))) {
         jumping_ = false;
@@ -567,7 +595,7 @@ void GameSession::deliverButton(int button, bool down, float x, float y) {
     if (!windowHidden_ && (down ? ws.mouseDown(mouseVX_, mouseVY_, right) : ws.mouseUp(mouseVX_, mouseVY_, right))) {
         return;
     }
-    if (game_->touchMode()) return;  // touch.fes has the clicks (its full-screen button)
+    if (game_->touchMode()) return;  // the touch script has the clicks (its full-screen button)
     if (!right && !down && game_->player().state() == cs2::ScenePlayer::State::Choice && !windowHidden_ &&
         !game_->choiceScreenOpen()) {
         int idx = renderer_->choiceAt(game_->player().stage(), mouseVX_, mouseVY_);
@@ -747,6 +775,9 @@ bool GameSession::storyAction(int action) {
             skipping_ = auto_ = false;
             jumpPhase_ = JumpPhase::Hold;
             jumpFrame_ = 0;
+            // Its first step hides the `fesds` slots (sscript state 2 step 0: Amakano 1 0x0c1a2f at
+            // 0x0c1b7a, Happiness 2 0x0d15dd, Amakano 2 0x0d0a1a, Nekopara 0x0c7795).
+            p.showDisplayScripts(false);
         }
         return true;
     case KeyMap::PrevOption:
@@ -799,6 +830,9 @@ void GameSession::stepJump() {
             jumping_ = true;
         } else {
             jumpPhase_ = JumpPhase::None;
+            // The last step, after the fade back, shows them again (step 11: Amakano 1 0x0c198e,
+            // Happiness 2 0x0d13eb, Amakano 2 0x0d0828, Nekopara 0x0c75a3).
+            game_->player().showDisplayScripts(true);
         }
         return;
     case JumpPhase::Run:
@@ -838,11 +872,33 @@ void GameSession::advance() {
     advancePending_ = true;  // run by the next step, before its tick (see step())
 }
 
+bool GameSession::forceSkipOn() const {
+    return frontForceSkip_ || (forceSkip_ && game_->forceSkipCounts(auto_));
+}
+
+bool GameSession::skipModeOn() const {
+    return skipping_ && game_->skipModeCounts(auto_);
+}
+
 void GameSession::releaseHeld() {
     forceSkip_ = false;
 }
 
+void GameSession::windowActive(bool active) {
+    // cs2.exe's window procedure at WM_ACTIVATE (Nekopara 0x5316a0, Cyanotype 0x441e2c): losing the
+    // focus does nothing while the activewindow setting is on, the engine's default (0x53181c tests
+    // the field setconf's activewindow writes, 0x77e6c6). With it off the engine notes the master
+    // volume, which it sets back unchanged when the focus returns (0x531830 / 0x5317fd), and sends
+    // its script message 0x1f (0x531854), which sscript keeps for its next update (0xffff0019 at
+    // 0x011755; see step()). Input is left alone. Only Nekopara's, Amakano 2's, Cyanotype's,
+    // Happiness 2's, LSG's and Yukikoi's sscripts take the message, and only Cyanotype's config
+    // offers the setting.
+    if (!active && game_->focusLossStopsModes()) focusLost_ = true;
+}
+
 void GameSession::suspend() {
+    // Going to the background (Android) is the window losing the focus.
+    windowActive(false);
     // The app is closing or going to the background: the story's place is kept as an autosave (the
     // title's Continue picks it up, as after quitting the original), and global data is written.
     if (game_->sceneRunning() && !game_->systemScreen()) {

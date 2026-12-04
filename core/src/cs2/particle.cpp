@@ -6686,6 +6686,112 @@ private:
     std::array<std::array<float, 2>, 100> from_{};           // m[0x98], m[0x228]
 };
 
+// flame2 (REBELLIONS's title screen: two PARTICLE objects, 5 and 3 records, additive, ported from
+// the script's bytecode): embers rising from the bottom, swaying, warming up and fading. Records
+// past 255 are left alone. f0: size (percent of 256); f1: the middle of the start's x (+-750); f2:
+// the start's y (+0-5); f3 f4: rising speed (tenths); f5: the speed's growth each tick
+// (thousandths); f6 f7: sway width; f8 f9: sway speed (tenths of a degree a tick); f10: depth
+// spread (thousandths, +-); f11: the y above which an ember fades out; f13 non-zero: additive.
+// Init: a random alpha (black), the quad 256 x 256 (its corners 1 and 3 at x 256, 2 and 3 at y
+// 256), centred, scaled by f0 / 100; the width 0 (spent); then with 9 chances in 10 a start, the
+// ember then raised by f11 x rand.
+// A start: the speed (f3 + (f4 - f3) rand) / 10, x f1 + 1500 rand - 750 (kept as the base), y
+// f2 + 5 rand, z rand x f10 (2 rand - 1) / 500, the width f6 + (f7 - f6) rand, the sway speed in
+// radians of (f8 + (f9 - f8) rand) / 10 degrees, the sway's phase 2 pi rand, the colour 0xffffaa,
+// its step 2 x int(-2 rand) (0 or -2), alpha 0 and its step 2.5 + 1.5 rand.
+// Update: spent (width 0) or faded out (alpha <= 0) above y 500, it is spent (white, alpha 0) and
+// starts again with a chance of 2 in 100 each run. Otherwise each tick: x the base plus width x
+// sin(phase), y up by the speed, the speed times f5 / 1000, the phase on by the sway speed, the
+// colour on by its step (over 0xffffff: & 0xffffff; under 0xffff88: & 0xffff88), alpha up by its
+// step to 255 while y is over f11, else down by twice it to 0; the corners take the colour with
+// that alpha. Its opcode 0x1c is `&=` (Happiness 2's cs2.exe VM, handler table 0x99d430[0x1c] =
+// 0x830310: AND, then store).
+class Flame2Script final : public ScriptParticle2 {
+public:
+    using ScriptParticle2::ScriptParticle2;
+
+private:
+    void init(size_t i) override {
+        if (i >= 255) return;
+        ParticleRecord& r = records_[i];
+        if (i == 0 && p(13) != 0.0f) setBlend(1);
+        colour(r, static_cast<uint32_t>(static_cast<int32_t>(rand() * 255.0f)) << 24);
+        const float size = 256.0f;
+        r.v[1].x = size;
+        r.v[3].x = size;
+        r.v[2].y = size;
+        r.v[3].y = size;
+        const float hw = (r.v[1].x - r.v[0].x) / 2.0f, hh = (r.v[2].y - r.v[0].y) / 2.0f;
+        shift(r, -hw, -hh, 0.0f);
+        const float k = p(0) * 0.01f;
+        stretch(r, k, k, 1.0f);
+        width_[i] = 0.0f;
+        if (rand() < 0.9f) {
+            start(i);
+            r.pos[1] -= p(11) * rand();
+        }
+    }
+
+    void start(size_t i) {
+        ParticleRecord& r = records_[i];
+        speed_[i] = ((p(4) - p(3)) * rand() + p(3)) * 0.1f;
+        const float spread = (rand() * 2.0f - 1.0f) * p(10) * 0.002f;
+        r.pos[0] = (rand() * 1500.0f + p(1)) - 750.0f;
+        r.pos[1] = rand() * 5.0f + p(2);
+        r.pos[2] = rand() * spread;
+        width_[i] = (p(7) - p(6)) * rand() + p(6);
+        swaySpeed_[i] = radians(((p(9) - p(8)) * rand() + p(8)) * 0.1f);
+        phase_[i] = rand() * 2.0f * 3.14159265f;
+        step_[i] = static_cast<int32_t>(rand() * -2.0f) * 2;
+        fade_[i] = rand() * 1.5f + 2.5f;
+        colour_[i] = 0xffffaa;
+        base_[i] = r.pos[0];
+        alpha_[i] = 0.0f;
+    }
+
+    static void colour(ParticleRecord& r, uint32_t c) {
+        for (auto& v : r.v) {
+            v.alpha = static_cast<uint8_t>(c >> 24);
+            v.r = static_cast<uint8_t>(c >> 16);
+            v.g = static_cast<uint8_t>(c >> 8);
+            v.b = static_cast<uint8_t>(c);
+        }
+    }
+
+    void update(int32_t last, int32_t now, size_t i) override {
+        if (i >= 255) return;
+        ParticleRecord& r = records_[i];
+        if (width_[i] == 0.0f || (alpha_[i] <= 0.0f && r.pos[1] < 500.0f)) {
+            width_[i] = 0.0f;
+            colour(r, 0xffffff);
+            if (rand() < 0.02f) start(i);
+            return;
+        }
+        for (int32_t t = last; t < now; ++t) {
+            r.pos[0] = width_[i] * sine(phase_[i]) + base_[i];
+            r.pos[1] -= speed_[i];
+            speed_[i] += speed_[i] * p(5) * 0.001f - speed_[i];
+            phase_[i] += swaySpeed_[i];
+            colour_[i] += step_[i];
+            if (colour_[i] > 0xffffff) colour_[i] &= 0xffffff;
+            if (colour_[i] < 0xffff88) colour_[i] &= 0xffff88;
+            if (r.pos[1] > p(11)) {
+                alpha_[i] += fade_[i];
+                if (alpha_[i] > 255.0f) alpha_[i] = 255.0f;
+            } else {
+                alpha_[i] -= fade_[i] * 2.0f;
+                if (alpha_[i] < 0.0f) alpha_[i] = 0.0f;
+            }
+            colour(r, static_cast<uint32_t>(colour_[i]) + (static_cast<uint32_t>(static_cast<int32_t>(alpha_[i])) << 24));
+        }
+    }
+
+    // m[0x98] speed, 0x494 width, 0x890 sway speed, 0xc8c base x, 0x1088 phase, 0x1484 colour step,
+    // 0x1880 colour, 0x1c7c alpha, 0x2078 alpha step.
+    std::array<float, 255> speed_{}, width_{}, swaySpeed_{}, base_{}, phase_{}, alpha_{}, fade_{};
+    std::array<int32_t, 255> step_{}, colour_{};
+};
+
 }  // namespace
 
 ParticleEffect::ParticleEffect(const ParticleParams& params, uint32_t seed)
@@ -6720,7 +6826,7 @@ bool ParticleEffect::known(const std::string& name) {
 
 bool ParticleEffect::knownScript(const std::string& name) {
     const std::string n = lower(name);
-    return n == "p_fall2" || n == "burst03" || n == "wind2" || n == "snow" || n == "rain" || n == "spark";
+    return n == "p_fall2" || n == "burst03" || n == "wind2" || n == "snow" || n == "rain" || n == "spark" || n == "flame2";
 }
 
 std::unique_ptr<ParticleEffect> ParticleEffect::createScript(const std::string& name, const ParticleParams& params, uint32_t seed) {
@@ -6731,6 +6837,7 @@ std::unique_ptr<ParticleEffect> ParticleEffect::createScript(const std::string& 
     if (n == "snow") return std::make_unique<SnowScript>(params, seed);
     if (n == "rain") return std::make_unique<RainScript>(params, seed);
     if (n == "spark") return std::make_unique<SparkScript>(params, seed);
+    if (n == "flame2") return std::make_unique<Flame2Script>(params, seed);
     return nullptr;
 }
 

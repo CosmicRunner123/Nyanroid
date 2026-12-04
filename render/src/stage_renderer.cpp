@@ -2419,8 +2419,9 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     //   whole (0x694ec0, the characters after it from 0x695081 and back to before the group at
     //   0x69516b; set 2's …‥― runs too). The engine's groups are `[...]`
     //   (0x696010 / 0x692a60); English text breaks only between words on PC, so each run of
-    //   characters other than spaces holding a single-byte one (with the punctuation on it) is a
-    //   group here (fitted: Nekopara 3 and Yukikoi's English lines against PC screenshots).
+    //   characters other than spaces holding an ASCII letter, digit or quote mark (with the
+    //   punctuation on it) is a group here (fitted: Nekopara 3 and Yukikoi's English lines against
+    //   PC screenshots; see wordEnd).
     const float fullRight = right + wrapSlack_;
     std::u32string sets[3];
     static const std::u32string punct = [] {
@@ -2451,14 +2452,32 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     // text also keeps unbracketed words whole (Fitted: Nekopara's and Yukikoi's English, all
     // proportional, break only between words on PC, by a mechanism not found; fixed-pitch text
     // breaks inside them, as Amakano 1's translation does on PC).
-    // A proportional word (fitted, above): the attached run from i holding a single-byte character;
-    // i itself when there is none.
+    // A proportional word (fitted, above): the attached run from i holding an ASCII character other
+    // than a space or the engine's no-line-start punctuation (!),.:;?]}, the ASCII of its default
+    // set 0): a letter, a digit, or a quote mark, bracket or dash going with them, so English runs
+    // such as `♡"` stay whole; i itself when there is none. The class is the character's, whatever
+    // sets the script loads, so a run of other punctuation (♪」, ①」, !?」, ……」, ～♪) is never a
+    // word. The engine has no word groups outside `[...]` and hangs set-0 characters while each is
+    // narrower than the room (cs2.exe 0x694c50, 0x694d42-0x694d45; grisaia.exe 0x549d40,
+    // 0x549e3a-0x549e3d): such a run takes its break as a lone character does, with the text
+    // object's sets (where a script empties them but for the full-width space, as Nekopara's
+    // Japanese and Chinese windows do, nothing else hangs and the break stays at the overflow:
+    // 0x6958e0 -> 0x694b90 / 0x694c50 / 0x694ec0 find nothing to move).
+    static const std::u32string asciiStops = [] {
+        std::u32string s;
+        const std::string t = cs2::FesInstance::kKinsokuDefaults[0];
+        for (size_t p = 0; p < t.size();) {
+            if (const uint32_t cp = nextCodepoint(t, p); cp < 0x80) s.push_back(cp);
+        }
+        return s;
+    }();
+    auto wordChar = [](uint32_t cp) { return cp > ' ' && cp < 0x80 && asciiStops.find(cp) == std::u32string::npos; };
     auto wordEnd = [&](size_t i) {
         size_t j = i;
-        bool narrow = false;
+        bool word = false;
         while (proportional_ && j < items.size() && items[j].group < 0 && items[j].cp != ' ' && items[j].cp != '\n' && attaches(items[j].cp))
-            narrow |= !isWide(items[j++].cp);
-        return narrow ? j : i;
+            word |= wordChar(items[j++].cp);
+        return word ? j : i;
     };
     auto unitEnd = [&](size_t i) {
         const uint32_t cp = items[i].cp;
@@ -2485,8 +2504,9 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     }
     // The engine's adjustment of a break when item `over` would end past the margin, the pen then at
     // x (cs2.exe 0x695640 -> 0x694b90, 0x694c50, then 0x694ec0 when that returns 1; grisaia.exe
-    // 0x54a670 -> 0x549c80, 0x549d40, 0x549fb0; REBELLIONS.exe 0x545dce). Returns the last item kept
-    // on the line. R is the room in the full width from x. In order:
+    // 0x54a670 -> 0x549c80, 0x549d40, 0x549fb0; REBELLIONS.exe 0x545dce), or at the end of the text
+    // (`over` one past the last item). Returns the last item kept on the line. R is the room in the
+    // full width from x. In order:
     // - an opener (set 1) does not end a line: the break moves back over openers;
     // - no-line-start characters (set 0) from `over` on hang while each is narrower than the room
     //   left (a full-width space always), the room losing each one's width and letter spacing; after
@@ -2579,7 +2599,27 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     };
     size_t unit = 0;  // the end of the unit being placed
     size_t forced = SIZE_MAX;  // a break decided ahead: the line ends after this item
-    for (size_t i = 0; i < items.size(); ++i) {
+    for (size_t i = 0;; ++i) {
+        if (i == items.size()) {
+            // When the items run out, the line loop runs the same steps with the last item (cs2.exe
+            // 0x6958b2-0x6958b6, then 0x6958e0-0x6958f8; grisaia.exe 0x54a8f2 -> 0x54a920-0x54a938;
+            // REBELLIONS.exe 0x545e90 -> 0x545f0c-0x545f2b; amakanoPE.exe and Amakano 2's cs2.exe
+            // 0x585ea2 -> 0x585ed0-0x585ee8; amakanoPlus.exe 0x679b32 -> 0x679b60-0x679b78). Past
+            // the end nothing hangs or splits, so only the opener step acts: openers (set 1) ending
+            // the text go to a line of their own, the line keeping at least its first item
+            // (0x694b90), and that line is checked in turn. A line that a forced end closed on the
+            // last item had its steps at the overflow, as did one ended by a line break.
+            if (forced != SIZE_MAX || lineStart >= items.size()) break;
+            const size_t end = engineBreak(items.size(), penX);
+            // A proportional word keeps an opener on its end whole (fitted, as above).
+            if (end + 1 >= items.size() || (wordStart[end + 1] != SIZE_MAX && wordStart[end + 1] == wordStart[end])) break;
+            out.resize(end + 1);
+            i = end + 1;
+            penX = lineLeft(i);
+            penY += lineH;
+            lineStart = out.size();
+            unit = i;
+        }
         const Item& it = items[i];
         if (forced != SIZE_MAX && i > forced) {
             if (items[forced].cp != '\n') {
@@ -2610,7 +2650,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             for (size_t j = i; j < unit; ++j) w += advanceOf(items[j]);
             size_t breakAt = SIZE_MAX;  // the item the next line starts with
             if (forced == SIZE_MAX && it.cp != ' ' && out.size() > lineStart && penX + w > right) {
-                if (wordEnd(i) == unit && unit > i && (unit - i > 1 || !inSet(0, it.cp))) {
+                if (wordEnd(i) == unit && unit > i) {
                     // A proportional word (fitted): whole on the line if its first glyph fits within
                     // the margin and all of it within the full width, else down.
                     if (!(penX + advanceOf(it) <= right && penX + w < fullRight)) breakAt = i;
@@ -2642,16 +2682,21 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             }
         }
         const Item& g = items[i];
-        if (g.cp == ' ' && out.size() == lineStart && !out.empty()) {
-            out.push_back({0, penX, penY, g.size, g.color, -1, penX, 0, g.align});  // swallow leading space after a wrap
-            continue;
-        }
         float cellW = advanceOf(g);
-        // A full-width space opening a line other than the first takes no room (cs2.exe 0x695640:
-        // before any glyph of the line, a 0x8140's width is set to 0; the first line keeps it):
-        // Yukikoi's novel pages centre such a second line without it.
-        if (g.cp == 0x3000 && penY > startY &&
-            std::all_of(out.begin() + static_cast<long>(lineStart), out.end(), [](const LaidGlyph& lg) { return lg.cp == 0; })) {
+        // A full-width space placed first on a line other than the first takes no room. The line
+        // loop's flag (set on the first line, clear at a later one's start) is set by each item the
+        // line measures, the zeroed space too, so only the line's first item can be a 0x8140 whose
+        // width goes to 0, and a second one keeps its width (cs2.exe 0x69585f-0x69587d, grisaia.exe
+        // 0x54a89f-0x54a8bd, Grisaia2.bin / Grisaia3.bin / Himawari.exe 0x54d55f-0x54d57d,
+        // REBELLIONS.exe 0x545df6-0x545e6b, amakanoPE.exe 0x585e4f-0x585e6d, Amakano 2's cs2.exe
+        // 0x627f4f-0x627f7d, Cyanotype's cs2.exe 0x59c6bf-0x59c6ed, YukikoiMelt.exe
+        // 0x5ec81f-0x5ec84d). Yukikoi's novel pages centre such a second line without it. The
+        // engine's `\pl` / `\pc` / `\pr` are items measured the same way (codes 1-3: the
+        // positioning loop reads them where +0x24 is 0, 0x695ab0-0x695acd), so one opening a line
+        // sets the flag; here they are span attributes, and a space after one still takes no room.
+        // A plain space opening a line, after a wrap or a line break, keeps its width: 0x8140 is
+        // the only code the line loops test there, and the positioning gives every item its width.
+        if (g.cp == 0x3000 && penY > startY && out.size() == lineStart) {
             out.push_back({0, penX, penY, g.size, g.color, -1, penX, 0, g.align});
             continue;
         }
@@ -3002,7 +3047,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
         }
         if (L && windowQuads_) drawWindowQuads(true);  // what the script puts over its text
     }
-    // The scripts beside the window (touch.fes's paw) show and hide themselves.
+    // The scripts beside the window (touch mode's paw) show and hide themselves.
     drawQuads(sideQuads_);
 
     float textSize = H * 0.042f;
@@ -3447,7 +3492,21 @@ void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
             continue;
         }
         const Texture* t = texture(q.texture);
-        if (t) {
+        if (t && q.corners) {
+            // A PARTICLE object's record (cs2::FesInstance::particleQuads): each corner its own colour
+            // and alpha, with the layer's blend, as drawParticles draws a scene's.
+            const uint8_t before = blendMode_;
+            const uint8_t blend = static_cast<uint8_t>(std::clamp<int>(q.blend, 0, 5));
+            if (blend != before) {
+                flush();
+                setBlendMode(blend);
+            }
+            quadCorners(Mode::Texture, t->id, c, q.u0, q.v0, q.u1, q.v1, q.cornerColor.data());
+            if (blend != before) {
+                flush();
+                setBlendMode(before);
+            }
+        } else if (t) {
             // The image's `tone`: each channel scaled; over 100% saturates (the target clamps).
             const auto was = tone_;
             for (int k = 0; k < 3; ++k) tone_[k] = q.tone[k] / 100.0f;

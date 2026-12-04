@@ -106,6 +106,9 @@ public:
     virtual void suspend() = 0;
     // Forgets keys and buttons held when input went elsewhere (the app menu took over the touch).
     virtual void releaseHeld() = 0;
+    // The game's window gained or lost the focus (the desktop window; on Android, suspend() is the
+    // app going to the background). Engines that don't care ignore it.
+    virtual void windowActive(bool active) { (void)active; }
     // True once the game asked to quit (Quit Game on its title screen).
     virtual bool quitRequested() const = 0;
 

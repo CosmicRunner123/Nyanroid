@@ -40,6 +40,15 @@ if(BUILD_TESTING)
   add_executable(nyan_diesel_tests tests/diesel_tests.cpp)
   target_link_libraries(nyan_diesel_tests PRIVATE nyan_core)
   add_test(NAME nyan_diesel_tests COMMAND nyan_diesel_tests)
+
+  # The renderer's message layout, on made-up text: an OpenGL ES context from SDL's offscreen
+  # driver (the desktop player's SDL); without one the tests are skipped.
+  if(TARGET nyan_render AND TARGET SDL3::SDL3-static)
+    add_executable(nyan_render_tests tests/render_tests.cpp)
+    target_link_libraries(nyan_render_tests PRIVATE nyan_render SDL3::SDL3-static ${CMAKE_DL_LIBS})
+    add_test(NAME nyan_render_tests COMMAND nyan_render_tests)
+    set_tests_properties(nyan_render_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
+  endif()
 endif()
 
 # A companion folder of your own, git-ignored: tests and tools that need the games themselves.

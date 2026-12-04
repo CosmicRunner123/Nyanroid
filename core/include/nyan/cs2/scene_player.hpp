@@ -126,6 +126,8 @@ public:
     void setWaitTagFrames(int32_t n) { waitTagFrames_ = n; }
     // The sound command of the sscripts before 2.6.1.72 (Fruit's): `end` keeps the channel's `vol`
     // level, and two or three numbers after a sound's name are its position, not a pan and a time.
+    // Their line runner also drops every channel's `vol` level, looping or not (forgetChannelLevels),
+    // and the end of a sound's motions leaves it (soundMotionEnd_).
     void setOlderSoundCommand(bool on) { olderSound_ = on; }
     // `mode` on a loaded image applies on the next frame (every sscript after Fruit's; Fruit's applies
     // it only at a load): read from the game's sscript (kcsNativeCallSites).
@@ -182,6 +184,14 @@ public:
     // transition is running (0x0b984d), so classic motions land on their end values at once and
     // mc* / m2* ones run on.
     void setSkipping(bool on) { skipping_ = on; }
+    // The skipping (and the text at once) comes from sscript's skip test alone: skip mode and the
+    // held Force Skip key, not Skip to Next Option. sscript asks the test at each use (Nekopara
+    // 0x0153f4), so a line run since that turns it off (the scene's `auto on` where it holds
+    // skipping back, `keyskip off`, `keyskip ctrl` for skip mode, an unread message under ctrlmode
+    // for the key) takes the skipping back for the rest of the frame: skipTest (Game's, from
+    // forceSkipCounts and skipModeCounts).
+    void setSkipTested(bool on) { skipTested_ = on; }
+    std::function<bool()> skipTest;
     void choose(size_t index);
     // Called by the platform when a requested movie finishes (or is skipped).
     void movieFinished();
@@ -199,6 +209,16 @@ public:
     // `fesds` display slots: FE scripts running beside the story (Amakano 1's date card, Happiness
     // 2's place card), drawn over the stage; empty where nothing runs.
     const std::array<std::unique_ptr<FesInstance>, 4>& displayScripts() const { return displayScripts_; }
+    // sscript's `_SYS_SHOW` to the slots' scripts: for each slot whose script runs, native 645 puts
+    // 0 or 1 in its \0 and native 630 runs the label (Amakano 1 0x0c1a2f; the same loop in every
+    // sscript that has `fesds`). 0 as Skip to Next Option, the message log, a save / load or config
+    // screen, a `fes` / `fesjs` screen or a return to the Previous Option starts, 1 as each but the
+    // last hands back to the story (Game and GameSession call it at those points). The cards stop
+    // their motion and hide (`pl stop`, `pl disp \0`); Happiness 2's goes out at 0.
+    void showDisplayScripts(bool on);
+    // Every slot's script ends (native 67): the message log's jump to a line (state 4 step 9,
+    // Amakano 1 0x0c304c), before the jump's load.
+    void endDisplayScripts();
     // The running screen came from `fex` (`fex sel mapselect`): sscript puts itself in that mode
     // (Fruit 0x05d947, Amakano 0x07d8c4: modes 20-22), which ends skipping and Skip to Next Option.
     bool fexScreen() const { return overlay_ && overlayFex_; }
@@ -328,6 +348,13 @@ public:
     bool sceneAuto() const { return autoMode_; }
     int32_t sceneAutoBase() const { return autoBase_; }
     int32_t sceneAutoChar() const { return autoChar_; }
+    // The `auto` command's fifth number (see the command), 1 unless a scene gives another.
+    int32_t sceneAutoNumber() const { return autoMode_ ? autoNumber_ : 1; }
+    // The scene's `keyskip` (0 off, 1 on, 2 ctrl) and whether `frameoff` has put the window away
+    // (m[0x2866c] in Nekopara's sscript): together they turn every window command off (Fruit's
+    // sscript 0x07f941; see WindowScript::slots).
+    int32_t keySkip() const { return keySkip_; }
+    bool frameoffHidden() const { return frameoffHidden_; }
     // The current input wait: the frame it began and the characters shown since the last click
     // (sscript m[0x20a18], counted from each `[message]` line's text with native 47).
     uint64_t inputFrame() const { return inputFrame_; }
@@ -393,6 +420,10 @@ public:
     bool inputReady() const { return state_ == State::Input && shown_.window.revealed >= shown_.window.revealTotal(); }
     // `autosave` scene command since the last call.
     bool takeAutosaveRequest() { return std::exchange(autosaveRequested_, false); }
+    // Whether the choice up now autosaves as its screen starts: `fselect`'s third word (see command).
+    bool choiceAutosave() const { return choiceAutosave_; }
+    // A choice was picked (choose) since the last call: sscript's pick map (Game::openChoiceScreen).
+    bool takeChoicePicked() { return std::exchange(choicePicked_, false); }
     // `end_of_kaisou` since the last call: the global data is written at once.
     bool takeGlobalSaveRequest() { return std::exchange(globalSaveRequested_, false); }
     // `jumpstop` (a new scene's start): Skip to Next Option stops here.
@@ -435,6 +466,16 @@ public:
     };
     std::vector<WindowEvent> takeWindowEvents() { return std::exchange(windowEvents_, {}); }
 
+    // A `fesds` slot's record (Amakano 1's sscript: 140 bytes a slot at 0x5bda8): the script's name,
+    // a (with 0 it neither starts during Skip to Next Option nor comes back with a load), b (the
+    // layer: the window's with 1, the screens' with 0; not modelled) and the 16 numbers for its \0..
+    struct DisplaySlot {
+        std::string script;
+        int32_t a = 0, b = 0;
+        std::array<int32_t, 16> numbers{};
+        bool operator==(const DisplaySlot&) const = default;
+    };
+
     // A point the story can be resumed from: a message waiting for input or a choice on screen.
     // Used for quick save/load and "return to last option".
     struct Resume {
@@ -457,6 +498,8 @@ public:
         // `voiceoff`: the voice entries muted (bit n: startup.xml's <VOICE> entry n; REBELLIONS's
         // sscript saves its table, 0x098220, and loads it, 0x09cf1b).
         uint64_t voiceMuted = 0;
+        // The records of `fesds` slots 0 and 1 whose script was running (see restore).
+        std::map<int32_t, DisplaySlot> displaySlots;
     };
     // Captures the current point; empty unless waiting for input or a choice.
     std::optional<Resume> capture() const;
@@ -522,6 +565,9 @@ private:
     void soundPlay(int kind, int32_t ch, bool given, std::string name, const std::vector<std::string>& args, size_t next);
     void soundSub(int kind, int32_t ch, const std::string& op, const std::vector<std::string>& args, size_t at);
     void placeSound(int kind, int32_t ch, const std::vector<std::string>& args, size_t from, bool position);
+    void forgetChannelLevels();  // the line runner's first step (see run())
+    void soundMotion(int kind, int32_t ch, uint64_t frames);  // see soundMotionEnd_
+    void endSoundMotions(uint64_t before);
     void planeCommand(const std::vector<std::string>& args);
     void cameraCommand(const std::vector<std::string>& args);
 
@@ -707,7 +753,14 @@ private:
     int32_t textMag_ = 10;
     int32_t kaisouBase_ = 900;
     bool replaying_ = false;
-    // sscript m[0x2c628] (Fruit m[0x22914]): the channel a `bgm` / `se` / `pcm` without one plays on.
+    // sscript m[0x2c628] (Fruit m[0x22914], Yukikoi m[0x2f9a8], Amakano 2 m[0x2f9a4], Labyrinth
+    // m[0x29c94]): the channel a `bgm` / `se` / `pcm` without one plays on, one counter for the three
+    // kinds (see soundPlay). Every sscript sets it back to 0 at the advance from an input or a page
+    // (Yukikoi 0x0cf096 in 0xcf05a, Fruit 0x091a37, Amakano 2 0x0cf2e1, Labyrinth 0x0c1036, Nekopara
+    // 0x0c6098); at the start and the end of state 2, a load's jump (0x008577) and Skip to Next
+    // Option (request 16, 0x0ed9e3; Yukikoi 0x0cf4c2, 0x0cfef8; Fruit 0x091db5, 0x092658); and in
+    // state 25, the return to the Previous Option (request 17, 0x0edaf5) and the backlog's jump
+    // (Yukikoi 0x0e1d3e, 0x0e2672; Amakano 2 0x0e1f89, 0x0e28bd). Here restore() does the last two.
     int32_t autoChannel_ = 0;
     bool olderSound_ = false;
     bool modeEachFrame_ = true;
@@ -715,9 +768,27 @@ private:
     int32_t particleEvery_ = 1;
     bool textStyles_ = false;
     // The sound records' `vol` levels (+164 while +208 is set), keyed (kind, channel): a new sound on
-    // the channel starts at it; `end` (newer sscripts) and starting play go back to 100, a load
-    // brings back the saved ones.
+    // the channel starts at it, at 100 without one (the start sets +164 to 100 while +208 is clear,
+    // Yukikoi 0x0a3c9a); `end` (newer sscripts), the end of the channel's motions (newer sscripts,
+    // soundMotionEnd_), the line runner (forgetChannelLevels) and a new story drop them, a load brings
+    // back the saved ones.
     std::map<std::pair<int, int32_t>, int32_t> channelVolume_;
+    // The sscripts from 2.6.1.72 on (not olderSound_): when a sound record's motions are all over,
+    // the frame's sound update clears its `vol` flag (Yukikoi 0x08c992: native 311 at 0x08cd74, then
+    // +208 = 0 at 0x08cf97; Labyrinth / Eden 0x08669b, Cyanotype 0x08db55, Amakano 2 0x08d0bf), after
+    // the frame's lines and sound starts (0x089a95 calls the starts 0x08a106 before 0x08c992). Every
+    // sub-command that moves the sound queues a motion on the record (+72, native 304 with mot.int's
+    // routine by name): `vol` pColor (Yukikoi 0x05905f, all channels 0x058e29), `fade` motFade
+    // (0x05997c), `end`'s fade-out (`pos` pPos and `move` motMove too, which Nyanroid's sound
+    // sub-commands do not reach). pColor ends at its first step
+    // (mot.int's pColor calls native 38, cs2.exe 0x78b220: the motion's running flag +0x9c = 0, which
+    // native 311 reads), motFade when its frames are up. So a level set by `vol` lasts for the
+    // sounds started in its frame, and longer only when a start on the channel, its `loop` or its
+    // stop came after it: those reset the record (Yukikoi 0xa495a from 0x0569ab, 0x05b0b4, 0x05634c),
+    // which removes its motions (native 296) and keeps the flag. A start without a channel does not
+    // (0x056a41). The frame whose update ends the channel's last motion, keyed as channelVolume_.
+    std::map<std::pair<int, int32_t>, uint64_t> soundMotionEnd_;
+    uint64_t soundBatchFrame_ = UINT64_MAX;  // the frame the last batch of lines started in
     // `keyskip` (Nekopara's sscript 0x06e894; every game's the same, Fruit 0x0511e4): 1 on (the
     // default), 0 `off`, 2 `ctrl`; each `keyskip` also lowers the skip flag.
     int32_t keySkip_ = 1;
@@ -730,6 +801,10 @@ private:
     bool skipFlag_ = false;
     bool frameoffHidden_ = false;  // m[0x2866c]: the window put off by `frameoff` (frameon, a message: 0)
     bool skipping_ = false;
+    bool skipTested_ = false;  // setSkipTested
+    // Skipping as the lines run now: not when it comes from the skip test alone and the test no
+    // longer counts it (setSkipTested).
+    bool skipsNow() const { return !skipTested_ || !skipTest || skipTest(); }
     std::vector<CgGroup> cgList_;
     std::string cgRegLetters_;  // adv.xml etc/cgreg/r00...: first letters of names a shown image registers
     Dictionary* dictionary_ = nullptr;
@@ -743,10 +818,13 @@ private:
     CstlJoin translationJoin_ = CstlJoin::Breaks;
     int32_t baseImageRequest_ = -1;
     bool collectingChoices_ = false;
+    bool choiceAutosave_ = true;  // the last `fselect`'s third word (choiceAutosave)
+    bool choicePicked_ = false;   // see takeChoicePicked
     bool autoMode_ = false;
     bool forceMesDel_ = false;  // `forcemesdel`
     bool autoFace_ = false;     // `autoface`
     int32_t autoBase_ = 15, autoChar_ = 5;  // sscript 0x0574ef: the `auto` command's defaults
+    int32_t autoNumber_ = 1;                 // its fifth number (sceneAutoNumber)
     size_t pageChars_ = 0, inputChars_ = 0;
     uint64_t inputFrame_ = 0;
     int32_t textFrame_ = 4, strframeTenths_ = 5;
@@ -800,6 +878,8 @@ private:
     bool startPointPending_ = false;  // an `undo`: the next message becomes the Previous Option point
     std::unique_ptr<FesInstance> overlay_;
     std::array<std::unique_ptr<FesInstance>, 4> displayScripts_;  // sscript's records at 0x5bda8 (Amakano 1)
+    std::array<DisplaySlot, 4> displaySlots_;                     // what each slot's script was started with
+    void startDisplayScript(size_t slot);
     void stepDisplayScripts();
     std::map<std::string, size_t> unhandled_;
     std::map<std::string, size_t> missing_;

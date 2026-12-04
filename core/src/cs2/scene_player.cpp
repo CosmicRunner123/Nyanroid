@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <set>
 #include <cctype>
 
@@ -196,6 +197,7 @@ bool ScenePlayer::cancelToLabel() {
 
 void ScenePlayer::start(const std::string& scene) {
     closeScreen();
+    endDisplayScripts();
     keySkip_ = 1;
     skipFlag_ = frameoffHidden_ = false;
     cancelLabel_.clear();
@@ -213,6 +215,8 @@ void ScenePlayer::start(const std::string& scene) {
     startPointPending_ = false;
     bgm_.clear();
     channelVolume_.clear();
+    soundMotionEnd_.clear();
+    autoChannel_ = 0;
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
@@ -229,7 +233,6 @@ void ScenePlayer::start(const std::string& scene) {
 
 void ScenePlayer::closeScreen() {
     overlay_.reset();
-    for (auto& d : displayScripts_) d.reset();  // the slots are not saved; a load starts without them
     overlayLine_ = SIZE_MAX;
     overlayChoice_ = false;
     overlayKind_ = screenOpened_ = screenClosed_ = ScreenKind::None;
@@ -240,6 +243,7 @@ void ScenePlayer::stop() {
     shown_ = Stage{};
     nextTransition_ = Transition{};
     closeScreen();
+    endDisplayScripts();  // sscript's tasks end with it
     scene_.reset();
     callStack_.clear();
     bgm_.clear();
@@ -248,6 +252,7 @@ void ScenePlayer::stop() {
     bgmVolume_.clear();
     seVolume_.clear();
     channelVolume_.clear();
+    soundMotionEnd_.clear();
     lastChoice_.reset();
     choiceShown_.reset();
     startPointPending_ = false;
@@ -407,10 +412,18 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
     r.bgmVolume = bgmVolume_;
     r.seVolume = seVolume_;
     r.channelVolume = channelVolume_;
+    // A restored point has its sound motions over (restore sets the playing levels), and so their
+    // end has cleared those channels' `vol` flags (see soundMotionEnd_).
+    for (const auto& [key, end] : soundMotionEnd_) r.channelVolume.erase(key);
     r.vars = vars_;
     r.transitionDefaults = {drawDefFrames_, drawDefPlane_, wipeDefFrames_, wipeDefPlane_};
     r.autoFace = autoFace_;
     r.voiceMuted = voiceMuted_;
+    // sscript's save keeps the four slot records (0x0a9549, native 244); its load reads back slots 0
+    // and 1 (see restore), so those are kept here, where a script runs.
+    for (size_t i = 0; i < 2; ++i) {
+        if (displayScripts_[i]) r.displaySlots[static_cast<int32_t>(i)] = displaySlots_[i];
+    }
     return r;
 }
 
@@ -477,7 +490,20 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     using K = MediaCommand::Kind;
     ++restoreCount_;
     closeScreen();
+    // The load's last part (Amakano 1's sscript 0x0ae924, called last by the load 0x0a96de; Amakano+
+    // 0x0b0e44, Amakano 2 0x0b7ff2, Cyanotype / Happiness 2 0x0b8abd, Nekopara 0x0b36e1, Labyrinth
+    // 0x0af449 the same): slots 0 and 1 end (native 67), then their records come back from the save
+    // (native 254, 280 bytes: the two of the four records 0x0a9549 writes, 560 bytes) and each with
+    // a != 0 whose script was running starts again from its start, with its b and numbers
+    // (natives 66, 449, 447, 645, 448), the rest stay empty. Slots 2 and 3 are not touched: their
+    // scripts run on. Before, a load ended all four.
+    for (size_t i = 0; i < 2; ++i) displayScripts_[i].reset();
     callStack_.clear();
+    // Its callers are the engine's state 2 (a load's jump) and state 25 (the return to the Previous
+    // Option and the backlog's jump), which set the counter for sounds without a channel to 0
+    // (Yukikoi 0x0cf4c2 / 0x0cfef8 and 0x0e1d3e / 0x0e2672, Fruit 0x091db5, Amakano 2 0x0e1f89).
+    autoChannel_ = 0;
+    soundMotionEnd_.clear();
     jump(r.scene);
     if (state_ == State::Ended) return;
     pc_ = r.pc;
@@ -545,10 +571,17 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
         soundPos_.clear();  // not kept in saves: sounds come back centred
         bgmVolume_ = r.bgmVolume;
     }
+    // The slots 0 and 1 the save brings back (see the top), after the rest of the load as there.
+    for (const auto& [slot, d] : r.displaySlots) {
+        if (slot < 0 || slot >= 2 || d.a == 0) continue;
+        displaySlots_[static_cast<size_t>(slot)] = d;
+        startDisplayScript(static_cast<size_t>(slot));
+    }
 }
 
 void ScenePlayer::tick() {
     ++frame_;
+    endSoundMotions(frame_);  // the last frame's sound update
     dropFinishedArcs(pending_, frame_);
     dropFinishedArcs(shown_, frame_);
     // The images' ANM scripts run after the frame's script lines (an image loaded now starts now).
@@ -594,8 +627,13 @@ void ScenePlayer::tick() {
             overlay_.reset();
             overlayLine_ = SIZE_MAX;
             overlayChoice_ = false;
-            if (screenClosed_ == ScreenKind::Fes) resetAfterScreen();  // the scene goes on the next update
-            else if (state_ == State::Fes) state_ = State::Running;
+            if (screenClosed_ == ScreenKind::Fes) {
+                resetAfterScreen();  // the scene goes on the next update
+                // The close (state 14 step 3, Amakano 1 0x0c6ba1 at 0x0c6e89) shows the slots again.
+                showDisplayScripts(true);
+            } else if (state_ == State::Fes) {
+                state_ = State::Running;
+            }
         }
     } else if (state_ == State::Fes) {
         // State 14 closes a `fes` / `fesjs` screen in one update (step 3) and hands back to the
@@ -622,7 +660,7 @@ void ScenePlayer::tick() {
     // update 0x0888aa calls 0x08a765 while the flag is up), unless a render transition holds them
     // (0x0b984d reads only the render effects' records, kinds 2-8, by their phase; fitted: any
     // part of one while it runs). A 2D `draw` / `wipe` does not.
-    if (((skipping_ && keySkip_ != 0) || skipFlag_) && !(shown_.transition.active(frame_) && shown_.transition.render)) {
+    if (((skipping_ && keySkip_ != 0 && skipsNow()) || skipFlag_) && !(shown_.transition.active(frame_) && shown_.transition.render)) {
         finishClassicMotions(pending_);
         finishClassicMotions(shown_);
     }
@@ -782,7 +820,7 @@ void ScenePlayer::updateReveal() {
     auto& w = shown_.window;
     const size_t total = w.revealTotal();
     const int64_t per = static_cast<int64_t>(strframeTenths_) * textFrame_;
-    if (textInstant_ || per <= 0) {
+    if ((textInstant_ && skipsNow()) || per <= 0) {
         w.revealed = total;
         return;
     }
@@ -802,6 +840,7 @@ void ScenePlayer::advance() {
         } else {
             logCurrent_ = false;  // the message becomes history
             messageVoices_.clear();  // sscript's voice list and its button flag (0xcf05a)
+            autoChannel_ = 0;        // and the counter for sounds without a channel (0x0cf096)
             // Leaving a message stops every bank's lip sync, whether its voice plays on or not:
             // sscript's advance (0x0893bd..0x089434) calls 0xc8613, PlayLip(bank, 0) for the
             // E-mote banks 67-78; the next line's voice starts them again.
@@ -875,6 +914,7 @@ void ScenePlayer::choose(size_t index) {
     if (choiceShown_) lastChoice_ = std::move(choiceShown_);
     choiceShown_.reset();
     std::string target = shown_.choices[index].target;
+    choicePicked_ = true;
     pending_.choices.clear();
     shown_.choices.clear();
     jump(target);
@@ -1009,6 +1049,9 @@ void ScenePlayer::commit() {
 }
 
 void ScenePlayer::run() {
+    // sscript's line runner (Yukikoi 0x012c26, run whenever the story goes on: after a click, a
+    // wait, a choice) first drops the sound records' `vol` flags (0x012c62 -> 0xa9970).
+    if (state_ == State::Running) forgetChannelLevels();
     uint32_t guard = 0;
     while (state_ == State::Running) {
         if (scene_ && pc_ >= scene_->lines().size() && !callStack_.empty()) {
@@ -1121,10 +1164,14 @@ void ScenePlayer::rereadChoices() {
     for (;; --from) {
         if (from == 0) return;  // no fselect above: the saved list stays
         const CstLine& line = lines[from - 1];
-        // fselect first: `fselect <screen> <n>` has an option's three words too.
+        // fselect first: `fselect <screen> <n>` has an option's three words too. Its reader runs
+        // again in the replay too, so its third word gives the choice's autosave again.
         if (line.type == CstLineType::Command) {
             const auto words = splitArgs(line.text);
-            if (!words.empty() && words[0] == "fselect") break;
+            if (!words.empty() && words[0] == "fselect") {
+                choiceAutosave_ = words.size() < 3 || engineCalc(words[2], vars_, calcPrivate_) != 0;
+                break;
+            }
         }
         if (!isChoiceOption(line)) return;
     }
@@ -1941,12 +1988,15 @@ void ScenePlayer::command(const std::string& text) {
     if (cmd == "auto") {
         // sscript 0x0574e3: `auto on [base] [char]` sets the pause the scene's auto mode waits
         // (defaults 15 and 5, in autospd_b / autospd_c units); `auto off` ends it.
-        // A 5th number (Yukikoi 0x076b16 -> m[0x2bba4], 1 by default and on every `auto`) only acts
-        // at 0 (0x01614a, 0x0887c8, 0x088acf, ... test `scene auto && !it`); the one user, Yukikoi,
-        // passes 1 (`auto on 0 0 0 1`), so it is not kept.
+        // A 5th number (Yukikoi 0x076b16 -> m[0x2bba4], Nekopara 0x0752a2 -> m[0x28860], Amakano 2
+        // 0x076c22 -> m[0x2bba0]; each `auto` sets 1 unless it gives one) only acts at 0 (0x01614a,
+        // 0x0887c8, 0x088acf, ... test `scene auto && !it`): Yukikoi gives 1 (`auto on 0 0 0 1`),
+        // Amakano 2 1 or, by a flag, 0 (with `keyskip off`). Kept for the skip test (Game's
+        // autoHoldsSkip); its tests of the click's flag are not modelled.
         autoMode_ = args.size() >= 2 && args[1] == "on";
         autoBase_ = autoMode_ && args.size() >= 3 ? argNum(args, 2, 15) : 15;
         autoChar_ = autoMode_ && args.size() >= 4 ? argNum(args, 3, 5) : 5;
+        autoNumber_ = autoMode_ && args.size() >= 6 ? argNum(args, 5, 1) : 1;
         // The 4th argument (0x075245, Yukikoi 0x076aa8 the same) is the window's text speed:
         // `auto on 0 0 0 1` shows the text at once until `auto off` puts messpd back. Without it
         // the speed stays as it was.
@@ -1991,6 +2041,14 @@ void ScenePlayer::command(const std::string& text) {
         collectingChoices_ = true;
         pending_.choices.clear();
         pending_.choiceScript = args.size() >= 2 ? args[1] : std::string();
+        // `fselect <screen> <n>`: the reader sets the flag for the autosave the choice screen's start
+        // makes, then clears it if a third word is there and the calculator (native 213) gives 0
+        // (Cyanotype 0x07f723 / 0x07f7d9 m[0x2ba3c], tested at the start 0x0e1bb7, which calls the
+        // autosave 0x0b0087; Nekopara 0x07d3be / 0x07d474, Labyrinth = Eden = Himawari 0x079bd2 /
+        // 0x079c88, Hatsumira, Amakano 1 / 2 / +, LSG, REBELLIONS and Yukikoi the same). Hatsumira,
+        // Himawari, Eden and Yukikoi turn it off at some choices. Fruit's and Ikinari's readers set the
+        // flag and read no third word (0x05e9e7, 0x05ddc1); none of their scenes has one.
+        choiceAutosave_ = args.size() < 3 || engineCalc(args[2], vars_, calcPrivate_) != 0;
         return;
     }
     if (cmd == "scenetitle") {
@@ -2096,20 +2154,24 @@ void ScenePlayer::command(const std::string& text) {
         // beside the story until it exits: Amakano 1 slides a date card in this way for 90 frames,
         // Happiness 2 a place card. Its start runs now, before the
         // scene goes on (Amakano 2's costume checks set the face parts the next line draws). It
-        // used to run that once and stop, so neither card showed.
+        // used to run that once and stop, so neither card showed. The record stays for the save
+        // (see restore). The layer: with b != 0 the message window's (the `sysimglist` object
+        // 0x0b8855 makes from vram.xml's system area, which the window's task is put on at
+        // 0x0005e5), with 0 m[0x272c4], the save / load and `fes` screens' (0x0c4ebe, 0x0c5e8b).
+        // Not modelled (how the exe orders the two is not decoded): every slot draws over the
+        // stage, under the window; the cards (b = 1) do not reach the window and the b = 0 scripts
+        // (Amakano 2's checks) draw nothing.
         const int32_t slot = argNum(args, 1, -1);
         if (slot < 0 || slot >= static_cast<int32_t>(displayScripts_.size())) return;
         displayScripts_[static_cast<size_t>(slot)].reset();
         if (jumping_ && argNum(args, 2, 0) == 0) return;
-        if (auto ds = FesInstance::load(assets_, vars_, args[4], frame_)) {
-            ds->log = log;
-            for (size_t k = 5; k < args.size() && k < 5 + 16; ++k) ds->setLocal(static_cast<int32_t>(k - 5), argNum(args, k, 0));
-            ds->tick(frame_);
-            for (auto& m : ds->takeMedia()) media_.push_back(std::move(m));
-            if (!ds->exited()) displayScripts_[static_cast<size_t>(slot)] = std::move(ds);
-        } else {
-            missing(args[4] + ".fes");
-        }
+        DisplaySlot& d = displaySlots_[static_cast<size_t>(slot)];
+        d.script = args[4];
+        d.a = argNum(args, 2, 0);
+        d.b = argNum(args, 3, 0);
+        d.numbers.fill(0);
+        for (size_t k = 5; k < args.size() && k < 5 + 16; ++k) d.numbers[k - 5] = argNum(args, k, 0);
+        startDisplayScript(static_cast<size_t>(slot));
         return;
     }
     if (cmd == "setfbit" || cmd == "clearfbit") {
@@ -2291,6 +2353,10 @@ void ScenePlayer::command(const std::string& text) {
         }
         overlay_->log = log;
         if (cmd != "fex") {
+            // `fes` / `fesjs` open at state 14 step 0, which hides the slots (Amakano 1 0x0c63ca at
+            // 0x0c64d2, Happiness 2 0x0d638e, Amakano 2 0x0d574d, Nekopara 0x0cc432); `fex` (states
+            // 20 / 21) does not.
+            showDisplayScripts(false);
             // The open step also hides the window (MES_SHOW 0: Nekopara 0x0cc557, Fruit 0x096970)
             // until a message or `frameon` shows it again, and ends the running transitions
             // (0x0b7976, Fruit 0x08b57c: every effect record).
@@ -2496,6 +2562,10 @@ void ScenePlayer::soundCommand(const std::string& kind, const std::vector<std::s
             if (ch >= 0) soundUntil_.erase({k, ch});
             else std::erase_if(soundUntil_, [&](const auto& e) { return e.first.first == k; });
         }
+        // The stop resets the record (Yukikoi 0xa495a from 0x05634c, every channel 0x05646c): its
+        // motions go, its `vol` flag stays.
+        if (ch >= 0) soundMotionEnd_.erase({k, ch});
+        else std::erase_if(soundMotionEnd_, [&](const auto& e) { return e.first.first == k; });
         if (k == 2) {
             if (ch < 0) voiceChannels_.clear();
             else voiceChannels_.erase(ch);
@@ -2522,10 +2592,18 @@ void ScenePlayer::soundCommand(const std::string& kind, const std::vector<std::s
 }
 
 // sscript 0x054c20 (Fruit 0x0383e3): a sound by name on a channel. With the channel given, the
-// counter moves on to the next one (not for voices) and the channel stops first (0x0a0b08: its
-// sound and motions end, its `vol` level stays); without one, the counter's channel is taken and the
-// counter moves on (after 9, back to 0). A name starting with a digit is `bgm_%02d` (no game has
-// such files: the channel only stops). A BGM already playing on its channel is left to play on.
+// channel stops first (0x0a0b08: its sound and motions end, its `vol` level stays), and only a voice
+// moves the counter: to the channel after its own, or to 0 when the counter is at 9 or more (kind 12
+// only: Nekopara 0x054d64, Fruit 0x038550, Yukikoi 0x05662a, Amakano 2 0x056736, Labyrinth
+// 0x051712; every sscript the same). Without one, the counter's channel is taken and the counter
+// moves on, after 9 back to 0 (Nekopara 0x055181..0x0551d3), before the file is looked for, so a
+// missing file moves it too. The engine's record is the kind's first record + the counter: a `bgm`
+// with the counter past 1 would land on an SE record and an `se` past 9 on a voice record, which no
+// game's lines reach (each advance sets the counter back to 0, see autoChannel_). A sound started
+// there ends the channel's loop: the start lets the record's old sound go (Yukikoi 0x0a3b48,
+// native 156) and a sound that is not a BGM plays once (+184 = 1, Yukikoi 0x0571cf). A name
+// starting with a digit is `bgm_%02d` (no game has such files: the channel only stops). A BGM
+// already playing on its channel is left to play on.
 // BGM loops (+184 = 0), the others play once. A number after the name is its pan (0x09fdf2: the
 // position (p / 100, 0, sqrt(1 - (p / 100)^2)) in front, panned 100 sin(atan2(x, z)) as `pos`); the
 // newer sscripts read a second number into +240 (frames, handed on in milliseconds to the sound task;
@@ -2535,10 +2613,14 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
                             size_t next) {
     using K = MediaCommand::Kind;
     if (given) {
-        if (k != 2) autoChannel_ = autoChannel_ >= 9 ? 0 : ch + 1;
+        if (k == 2) autoChannel_ = autoChannel_ >= 9 ? 0 : ch + 1;
     } else {
         ch = autoChannel_;
         autoChannel_ = autoChannel_ >= 9 ? 0 : autoChannel_ + 1;
+        if (k == 1) {
+            se_.erase(ch);
+            soundUntil_.erase({1, ch});
+        }
     }
     if (!name.empty() && std::isdigit(static_cast<unsigned char>(name[0]))) {
         char buf[32];
@@ -2552,11 +2634,13 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
     const bool exists = assets_.find(name + ".ogg").has_value();
     if (!exists) missing(name + ".ogg");
     if (given) {
-        // The channel stops before its new sound (a voice's channel too, even if the file is missing).
+        // The channel stops before its new sound (a voice's channel too, even if the file is missing),
+        // and its motions go without clearing its `vol` flag (see soundMotionEnd_).
         media_.push_back({k == 0 ? K::StopBgm : k == 1 ? K::StopSe : K::StopVoice, ch});
         if (k == 0) bgm_.erase(ch);
         if (k == 1) se_.erase(ch);
         soundUntil_.erase({k, ch});
+        soundMotionEnd_.erase({k, ch});
     }
     soundPos_.erase({k, ch});  // a new sound starts centred
     auto lv = channelVolume_.find({k, ch});
@@ -2623,6 +2707,49 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
     placeSound(k, ch, args, next, olderSound_ && args.size() > next + 1);
 }
 
+// The line runner's first step: the sound records lose their `vol` flag (+208), so their next sound
+// starts at 100 (see channelVolume_), and a level holds only for the sounds started in the same
+// batch of lines as the `vol`. The sscripts before 2.6.1.72 clear all 22 records (Fruit 0x07d73e
+// from the runner's 0x00fcd7, REBELLIONS 0x090ea8, Ikinari 0x07b599); the later ones keep a record
+// that holds a looping sound, +184 = 0 and a name (Yukikoi 0xa9970, Labyrinth / Eden / Himawari
+// 0x0a1b11, Amakano 2 0x0a9a53, Nekopara 0x0a5aeb, Cyanotype 0x0aa512): a BGM (every BGM play sets
+// +184 = 0, Yukikoi 0x057196) or a `loop` (0x05b228) that no stop has reset since (0xa495a empties
+// the name). So a voice channel's `vol` set for one message's voice does not carry over to the
+// next message's voice on that channel.
+void ScenePlayer::forgetChannelLevels() {
+    // A batch of lines comes a frame after the last one at the soonest, after that frame's sound
+    // update: a batch run here in the same frame as the last (an advance before the next tick) first
+    // ends the motions that frame's update would.
+    endSoundMotions(soundBatchFrame_ == frame_ ? frame_ + 1 : frame_);
+    soundBatchFrame_ = frame_;
+    std::erase_if(channelVolume_, [&](const auto& e) {
+        if (olderSound_) return true;
+        const auto& [k, ch] = e.first;
+        if (k == 0) return bgm_.count(ch) == 0;
+        if (k == 1) return se_.count(ch) == 0;
+        auto u = soundUntil_.find({2, ch});
+        return u == soundUntil_.end() || u->second != UINT64_MAX;
+    });
+}
+
+// A sub-command queues a motion of `frames` on the channel's record (see soundMotionEnd_): the
+// record's motions are over at the update of the frame the last of them ends in.
+void ScenePlayer::soundMotion(int k, int32_t ch, uint64_t frames) {
+    if (olderSound_) return;  // Fruit's sound update has no such clear (its only +208 writes: `vol`, the runner)
+    auto& end = soundMotionEnd_[{k, ch}];
+    end = std::max(end, frame_ + frames);
+}
+
+// The sound updates of the frames before `before`: the channels whose motions ended there lose
+// their `vol` level (+208 = 0, Yukikoi 0x08cf97).
+void ScenePlayer::endSoundMotions(uint64_t before) {
+    std::erase_if(soundMotionEnd_, [&](const auto& e) {
+        if (e.second >= before) return false;
+        channelVolume_.erase(e.first);
+        return true;
+    });
+}
+
 // Where a sound sits from the numbers at `from`: one is a pan (0x09fdf2), `position` reads up to
 // three as x, y, z (Fruit's play, every sscript's `loop` with a third number).
 void ScenePlayer::placeSound(int k, int32_t ch, const std::vector<std::string>& args, size_t from, bool position) {
@@ -2651,7 +2778,10 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
     auto* volumes = k == 0 ? &bgmVolume_ : k == 1 ? &seVolume_ : nullptr;
     if (op == "vol") {
         // 0x0572be: the level (100 without a number) at once, for the channel or every channel of the
-        // kind; it stays the channel's level for its later sounds (+208).
+        // kind; it stays the channel's level for its later sounds (+208), until the line runner drops
+        // it (forgetChannelLevels) or, in the newer sscripts, the end of the channel's motions does
+        // (soundMotionEnd_: the frame's own end unless a start, a `loop` or a stop on the channel
+        // came after it).
         // The number is read by native 213 (YukikoiMelt.exe 0x59b200), which cuts a trailing '%'
         // first (0x59b26e): `pcm 0 vol 35%` is 35 (Yukikoi's opening uses such levels).
         std::vector<std::string> a = args;
@@ -2663,6 +2793,7 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         for (int32_t c2 = ch < 0 ? 0 : ch; c2 <= (ch < 0 ? count - 1 : ch); ++c2) {
             channelVolume_[{k, c2}] = v;
             if (volumes) (*volumes)[c2] = v;
+            soundMotion(k, c2, 0);  // mot.int's pColor, over at this frame's update
         }
     } else if (op == "fade") {
         // 0x057da7: motFade over <frames> (100) from <a> (0) to <b> (0); the sound keeps playing at
@@ -2674,6 +2805,10 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         c.volume = std::clamp(argNum(args, at + 3, 0), 0, 100);
         media_.push_back(c);
         if (volumes) (*volumes)[ch] = c.volume;
+        // Its end clears the channel's `vol` level in the newer sscripts (soundMotionEnd_); a start,
+        // `loop` or stop on the channel before then ends it without. Cyanotype starts a loop silent
+        // with `vol` and fades it up: once the fade is over, the next sound on the channel is at 100.
+        soundMotion(k, ch, c.fadeFrames);
     } else if (op == "end") {
         // 0x059eb7: the channel fades out over <frames> (30) and stops; the newer sscripts also drop
         // its `vol` level (+208 = 0). A channel is needed.
@@ -2686,6 +2821,7 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         if (k == 2) voiceChannels_.erase(ch);
         if (volumes) volumes->erase(ch);
         if (!olderSound_) channelVolume_.erase({k, ch});
+        soundMotion(k, ch, static_cast<uint64_t>(std::max(0, argNum(args, at + 1, 30))));  // the fade-out
     } else if (op == "loop") {
         // 0x059755 (the same in every sscript): the channel stops; <name> plays on it looping, at the
         // channel's level; one number after it is a pan, three a position. Without a channel the
@@ -2696,6 +2832,7 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         if (k == 1) se_.erase(ch);
         soundUntil_.erase({k, ch});
         soundPos_.erase({k, ch});
+        soundMotionEnd_.erase({k, ch});  // the stop resets the record (0x05b0b4 -> 0xa495a)
         if (args.size() <= at + 1 || args[at + 1].empty() || std::isdigit(static_cast<unsigned char>(args[at + 1][0]))) return;
         const std::string& name = args[at + 1];
         if (!assets_.find(name + ".ogg")) missing(name + ".ogg");
@@ -2759,6 +2896,34 @@ void ScenePlayer::stepSoundPositions() {
         media_.push_back(c);
         if (log) log(std::string(key.first == 0 ? "bgm " : key.first == 1 ? "se " : "pcm ") + std::to_string(key.second) + " pan " + std::to_string(pan));
     }
+}
+
+void ScenePlayer::startDisplayScript(size_t slot) {
+    const DisplaySlot& d = displaySlots_[slot];
+    auto ds = FesInstance::load(assets_, vars_, d.script, frame_);
+    if (!ds) {
+        missing(d.script + ".fes");
+        return;
+    }
+    ds->log = log;
+    for (size_t k = 0; k < d.numbers.size(); ++k) ds->setLocal(static_cast<int32_t>(k), d.numbers[k]);
+    ds->tick(frame_);
+    for (auto& m : ds->takeMedia()) media_.push_back(std::move(m));
+    if (!ds->exited()) displayScripts_[slot] = std::move(ds);
+}
+
+void ScenePlayer::showDisplayScripts(bool on) {
+    for (auto& d : displayScripts_) {
+        // Native 630 asks the task to run the label; a script without it does nothing.
+        if (!d || !d->hasLabel("_SYS_SHOW")) continue;
+        if (log && std::getenv("NYAN_FES_TRACE")) log("fesds " + d->name() + ": _SYS_SHOW " + (on ? "1" : "0"));
+        d->invoke("_SYS_SHOW", {on ? 1 : 0});
+        for (auto& m : d->takeMedia()) media_.push_back(std::move(m));
+    }
+}
+
+void ScenePlayer::endDisplayScripts() {
+    for (auto& d : displayScripts_) d.reset();
 }
 
 void ScenePlayer::stepDisplayScripts() {
@@ -3001,10 +3166,17 @@ float percent(const std::string& s, float fallback) {
 }
 
 // `spline_s <frames>,<sx%>,<sy%>[,<sz%>] ...` (motSpline_s): motSpline's curve through scales,
-// starting from the current one.
-Motion scaleSpline(const std::vector<std::string>& args, size_t from, float curX, float curY, uint64_t at) {
+// starting from the current one. `mcspline_s` (`loop`) is the same table run round as `mcspline`'s:
+// amakano2SPlus.exe's sscript (the same code in amakanoPlus.exe's, Amakano 2's at 0x037bd1) has
+// `spline_s` (0x024289) and `mcspline_s` (0x034617) the same handler but for the key parser,
+// 0x015e35 for the one-shot and mcspline's 0x016916 (two laps) for the loop, the motion
+// (motSpline_s / mcSpline_s) and native 535's group (0 / 1); mcSpline_s.kcs is mcSpline.kcs writing
+// the scale fields (m[0x80000064]) where mcSpline writes the position (m[0x80000018]).
+Motion scaleSpline(const std::vector<std::string>& args, size_t from, float curX, float curY, uint64_t at,
+                   bool loop = false) {
     Motion m;
     m.kind = Motion::Kind::Path;
+    m.loop = loop;
     m.start = at;
     m.a[0] = 1;
     m.a[1] = curX, m.a[2] = curY;
@@ -3029,6 +3201,65 @@ Motion scaleSpline(const std::vector<std::string>& args, size_t from, float curX
     }
     m.period = std::max<uint32_t>(1, total);
     return m;
+}
+
+// `spline_r <frames>,<rx>,<ry>,<rz> ...` (motSpline_r), `mcspline_r` (mcSpline_r, `loop`) and
+// `m2spline_r`: the spline through angles. amakano2SPlus.exe's sscript (`spline_r` 0x0248e4,
+// `mcspline_r` 0x0340ac, `m2spline_r` 0x03b814; amakanoPlus.exe's the same, Amakano 2's cs2.exe
+// 0x027740) reads the object's live angles (0x095181 with 3), passes them in degrees (native 63,
+// amakano2SPlus.exe 0x63fa80: x 180 / pi) to the key parser (0x015e35, or 0x016916 for the loop)
+// as the value of a field left out or `@`, then turns each key after the first into radians
+// (native 62, 0x62f6c0: x pi / 180) less the live angle; the first key stays 0 at time 0. Native
+// 320 makes the spline per axis and native 535 starts the motion. motSpline_r.kcs (mcSpline_r.kcs
+// for the loop) evaluates it as motSpline does, without its rounding, and adds the three values
+// to the angle fields (m[0x80000074] +0 / +4 / +8, x y z as mcRot's) and the object's turn
+// (native 23 on m[0x80000024]). So each axis goes from where it is through the keys' angles.
+// One Path motion per axis that moves (a[3] = 2, a[4] the axis: 0 x, 1 y, 2 z), keys in degrees
+// from the live angle; `end` gets each axis's last key (the change a one-shot leaves).
+std::vector<Motion> rotationSpline(const std::vector<std::string>& args, size_t from, const float cur[3], bool loop,
+                                   uint64_t at, float end[3],
+                                   const std::function<int32_t(const std::string&, int32_t)>& value) {
+    std::vector<std::array<float, 2>> keys[3];
+    uint32_t total = 0;
+    for (size_t i = from; i < args.size(); ++i) {
+        std::vector<std::string> f;
+        for (size_t st = 0, c; st <= args[i].size(); st = c + 1) {
+            c = args[i].find(',', st);
+            if (c == std::string::npos) c = args[i].size();
+            f.push_back(args[i].substr(st, c - st));
+        }
+        int32_t frames = 0;
+        try {
+            frames = std::max(0, std::stoi(f[0]));
+        } catch (...) {
+        }
+        total += static_cast<uint32_t>(frames);
+        for (int a = 0; a < 3; ++a) {
+            // The calculator's whole number (`value`); `@` the live angle (degrees), as is a field
+            // left out.
+            const int32_t here = static_cast<int32_t>(std::lround(cur[a]));
+            float v = cur[a];
+            if (f.size() > static_cast<size_t>(a) + 1 && !f[a + 1].empty()) v = static_cast<float>(value(f[a + 1], here));
+            keys[a].push_back({static_cast<float>(frames), v - cur[a]});
+        }
+    }
+    std::vector<Motion> out;
+    for (int a = 0; a < 3; ++a) {
+        end[a] = keys[a].empty() ? 0.0f : keys[a].back()[1];
+        if (std::none_of(keys[a].begin(), keys[a].end(), [](const auto& k) { return k[1] != 0; })) continue;
+        Motion m;
+        m.kind = Motion::Kind::Path;
+        m.loop = loop;
+        m.start = at;
+        m.period = std::max<uint32_t>(1, total);
+        m.a[0] = 1;
+        m.a[2] = loop ? 0.0f : end[a];  // a one-shot's end is already in the object's angle
+        m.a[3] = 2;
+        m.a[4] = static_cast<float>(a);
+        for (const auto& k : keys[a]) m.keys.push_back({k[0], k[1], 0});
+        out.push_back(m);
+    }
+    return out;
 }
 
 // `ascale1-3 <frames> <sx> <sy>` run motAScale1-3: motAMove1-3's curves on the scale.
@@ -3525,7 +3756,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         p.scaleX += m.a[0];
         p.scaleY += m.a[1];
         if (frames > 0) p.motions.push_back(m);
-        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
+        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
     } else if (what == "arc" || what == "mcarc") {
         // `arc <frames> <deg0> <deg1> <radiusX> <radiusY>`, as for images.
         Motion m = motion(Motion::Kind::Arc, what == "mcarc", static_cast<uint32_t>(std::max(1, argNum(args, 3, 30))));
@@ -3592,9 +3823,20 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         m.a[2] = percent(args.size() > 9 ? args[9] : "", 100);
         m.a[3] = percent(args.size() > 10 ? args[10] : "", 100);
         p.motions.push_back(m);
-    } else if ((what == "spline_s" || what == "m2spline_s") && args.size() > 3) {
-        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
-        p.motions.push_back(scaleSpline(args, 3, p.scaleX * 100, p.scaleY * 100, at));
+    } else if ((what == "spline_s" || what == "m2spline_s" || what == "mcspline_s") && args.size() > 3) {
+        std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
+        p.motions.push_back(scaleSpline(args, 3, p.scaleX * 100, p.scaleY * 100, at, what == "mcspline_s"));
+    } else if ((what == "spline_r" || what == "m2spline_r" || what == "mcspline_r") && args.size() > 3) {
+        // The live angles: the plane's own and what its running motions add.
+        const MotionState live = evaluate(p.motions, at);
+        const float cur[3] = {p.rotX + live.rotX, p.rotY + live.rotY, p.rotation + live.rotation};
+        float end[3] = {0, 0, 0};
+        const bool loop = what == "mcspline_r";
+        auto value = [&](const std::string& t, int32_t here) { return argNum({t}, 0, here, here); };
+        for (auto& m : rotationSpline(args, 3, cur, loop, at, end, value)) p.motions.push_back(std::move(m));
+        // A one-shot leaves its last keys' angles (with `stop` too: motSpline_r then takes its end
+        // time). They go into the plane's own angles now; the motion adds the rest of its curve.
+        if (!loop) p.rotX += end[0], p.rotY += end[1], p.rotation += end[2];
     } else if ((what == "quake" || what == "mcquake" || what == "spline" || what == "mcspline" || what == "m2spline" ||
                 what == "m2quake") &&
                args.size() > 3 && args[3].find(',') != std::string::npos) {
@@ -3881,7 +4123,27 @@ std::vector<std::string> ScenePlayer::resolveSprite(const std::string& spec) {
     if (it != spriteCache_.end()) return it->second;
 
     std::vector<std::string> parts = spriteParts(assets_, spec);
-    if (parts.empty()) missing(spec + ".hg3");
+    // A name whose part words all start with '0' (`<base>,0`, `<base>,0,0,0`) opens no file: the composite
+    // builder (amakano2SPlus.exe and amakanoPlus.exe 0x658340, Amakano 2's cs2.exe 0x604c10,
+    // Cyanotype's cs2.exe 0x579430) skips each token starting with '0', opens no file, and with its rectangle
+    // left empty (0x66afe0) makes no picture. A name with no part word at all loads the whole name
+    // as one file, so it still asks for one. Only a name that asks for a file is missing when none
+    // is found.
+    auto asksForFile = [&] {
+        const size_t comma = spec.find(',');
+        if (comma == std::string::npos) return true;
+        bool zero = false;
+        for (size_t pos = comma + 1; pos <= spec.size();) {
+            size_t next = spec.find(',', pos);
+            if (next == std::string::npos) next = spec.size();
+            const std::string arg = spec.substr(pos, next - pos);
+            if (!arg.empty() && arg[0] != '0') return true;
+            zero = zero || !arg.empty();
+            pos = next + 1;
+        }
+        return !zero;
+    };
+    if (parts.empty() && asksForFile()) missing(spec + ".hg3");
     spriteCache_[spec] = parts;
     return parts;
 }
@@ -3893,12 +4155,21 @@ std::vector<std::string> ScenePlayer::spriteParts(const AssetIndex& assets, cons
         if (assets.find(spec + ".hg3")) parts.push_back(spec);
         return parts;
     }
-    // `Base,a,b,c` -> Base_a, Base_0b, Base_00c, ... (argument k zero-padded to k digits). Commas in
-    // a row count as one (the tokenizer, Amakano 2's cs2.exe 0x63b290, ends a token only after a
-    // character that is not a comma, then 0x72c2e0 numbers the tokens): `Base,,1,2` is Base_1,
-    // Base_02. The scenes agree (Hatsumira's and Cyanotype's stands named so exist only that way).
+    // `Base,a,b,c` -> Base_a, Base_0b, Base_00c: the composite builder (amakano2SPlus.exe and
+    // amakanoPlus.exe 0x658340; Amakano 2's cs2.exe 0x604c10; grisaia.exe 0x52a780; Amakano 1's
+    // amakanoPE.exe 0x564740; Nekopara's cs2.exe 0x59a7f0; REBELLIONS.exe 0x52c890; Cyanotype's
+    // cs2.exe 0x579430; Happiness 2's cs2.exe 0x578e80; YukikoiMelt.exe 0x5c9850, the last three
+    // with wide strings) names part i (from 0) "<base>_" + i zeros + its word + ".". The splitter
+    // (amakano2SPlus.exe 0x736670 at 0x736700; grisaia.exe 0x6028e0 at 0x602970; Amakano 2
+    // 0x72c2e0 at 0x72c370; the same `MOVSX EAX, byte ptr [EAX]` in every one listed) keeps only
+    // each word's first character, sign-extended into a 4-byte slot whose fourth byte the builder
+    // clears, so `Base,12` asks for Base_1, and a word starting with '0' is skipped (the slot is
+    // 0x30) while still taking its position. Commas in a row count as one (the tokenizer, Amakano
+    // 2's cs2.exe 0x63b290, ends a token only after a character that is not a comma, then 0x72c2e0
+    // numbers the tokens): `Base,,1,2` is Base_1, Base_02. The scenes agree (Hatsumira's and
+    // Cyanotype's stands named so exist only that way).
     std::string base = spec.substr(0, comma);
-    size_t k = 1;
+    size_t k = 0;
     size_t pos = comma + 1;
     while (pos <= spec.size()) {
         size_t next = spec.find(',', pos);
@@ -3906,9 +4177,8 @@ std::vector<std::string> ScenePlayer::spriteParts(const AssetIndex& assets, cons
         std::string arg = spec.substr(pos, next - pos);
         pos = next + 1;
         if (arg.empty()) continue;
-        if (arg != "0") {
-            std::string padded = arg.size() < k ? std::string(k - arg.size(), '0') + arg : arg;
-            std::string name = base + "_" + padded;
+        if (arg[0] != '0') {
+            std::string name = base + "_" + std::string(k, '0') + arg[0];
             if (assets.find(name + ".hg3")) parts.push_back(name);
         }
         ++k;
@@ -4901,6 +5171,14 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // (`mpl m2body 5,5,...`: every bank).
         std::vector<int32_t> indices;
         for (const auto& [i, img] : slots) indices.push_back(i);
+        if (a1 == "pl" && layer != Layer::Mpl) {
+            // The bare form's slot list is every slot of the type, loaded or not (amakano2SPlus.exe's
+            // sscript 0x0182ff -> 0x018b53, by the type's first slot: six for bg / cg / fg / eg, as
+            // vram.xml lists them), and `pl` sets the empty ones' records too (see imageCommand).
+            for (const auto& [key, pl] : layout_.imagePlane) {
+                if (key.first == layer && !slots.contains(key.second)) indices.push_back(key.second);
+            }
+        }
         for (int32_t i : indices) {
             std::vector<std::string> one = args;
             one.insert(one.begin() + 1, std::to_string(i));
@@ -4922,7 +5200,24 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         unhandled(std::string(toString(layer)) + " " + a1);
         return;
     }
-    if (args.size() == 2 || args[2] == "0") {  // `cg 0` / `eg 0 0 0 0`: clear slot and its properties
+    // `cg 0`: clear the slot and its properties. Only a missing third word clears: every sscript's
+    // image function sends a third word that is not a subcommand to the load whenever it is not
+    // empty (the test on its first byte: Fruit 0x0156e3, function / load / clear 0x01534f /
+    // 0x015e59 / 0x00d2ac; Labyrinth, Eden and Himawari 0x018489, 0x0180f5 / 0x018d5e / 0x00e522;
+    // Hatsumira 0x0184be; Amakano 1 0x01844d; Amakano+ 0x018693; Nekopara 0x01a2de, 0x019f4a /
+    // 0x01ac6e / 0x00ef1d; LSG 0x01a3b2; Amakano 2 0x01ae73, 0x01aadf / 0x01ba4d / 0x00f0e0;
+    // Yukikoi 0x01af25; Cyanotype and Happiness 2 0x01b623; REBELLIONS 0x017445; Ikinari 0x014ca1).
+    // A run of spaces is one break (native 519's split writes one end at the first space after a
+    // word: grisaia.exe 0x5136e0 -> 0x5560f0; Labyrinth's and Eden's 0x50d910 -> 0x558dc0;
+    // Hatsumira's 0x5f37c0 -> 0x648eb0), so no blank name comes from two spaces in a row.
+    // So `<slot> <n> 0 [x y]` (Fruit's usual way to empty a slot) loads a picture named "0", which
+    // no game has. No load tests for it (each only tells `0x` colours apart): it takes the
+    // coordinates and stops the group 1 motions as any load does, and the commit releases the old
+    // picture and finds no file (native 710 gives no handle: Fruit 0x06e95c, Amakano 2 0x095108),
+    // leaving the record as it was. The picture goes; the blur, scale, opacity, mode, ... stay for
+    // the next picture loaded there (setImage). E-mote banks keep the clear: their load was not
+    // traced, and no scene gives a bank "0".
+    if (args.size() == 2 || (layer == Layer::Mpl && args[2] == "0")) {
         slots.erase(index);
         dirty_ = true;
         return;
@@ -4963,7 +5258,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
     // Properties apply to the slot and persist when an image is (re)loaded into it, so
     // scripts may set them first (`fg 0 blend 0` / `fg 0 scale 30%` / `fg 0 parts_x ...`).
     bool creates = what == "blend" || what == "scale" || what == "disp" || what == "mode" || what == "blur" ||
-                   what == "tone" || what == "pri" || what == "pos";
+                   what == "tone" || what == "pri" || what == "pos" || (what == "pl" && layer != Layer::Mpl);
     StageImage* img = slot(layer, index, creates);
     dirty_ = true;
     if (!img && what != "attr") return;  // effects on empty slots are no-ops
@@ -5111,11 +5406,11 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
             img->scaleX = {bx, bx + dx, at, frames, scaleEase(what)};
             img->scaleY = {by, by + dy, at, frames, scaleEase(what)};
         }
-        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
-    } else if ((what == "spline_s" || what == "m2spline_s") && args.size() > 3) {
-        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] != 0; });
+        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
+    } else if ((what == "spline_s" || what == "m2spline_s" || what == "mcspline_s") && args.size() > 3) {
+        std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
         img->motions.push_back(scaleSpline(args, 3, static_cast<float>(img->scaleX.value(at)),
-                                           static_cast<float>(img->scaleY.value(at)), at));
+                                           static_cast<float>(img->scaleY.value(at)), at, what == "mcspline_s"));
     } else if (what == "arc" || what == "mcarc") {
         // `arc <frames> <deg0> <deg1> <radiusX> <radiusY>`: along a circle (motArc); a one-shot arc
         // leaves the image where it ends.
@@ -5218,8 +5513,14 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         setImageMode(*img, m == "mono" ? 1 : m == "sepia" ? 2 : m == "np" ? 3 : 0, modeEachFrame_ && image);
     } else if (what == "blur") {
         // `blur <x> <y>`: soften the image by that many pixels; `blur 0 0` (or none) sharp again.
+        // sscript's `blur` starts both radii at 0 and reads each number on its own into the record
+        // (+748 / +752), so `blur 3` softens across only, radii 3 and 0 (Fruit 0x035862: 0x0358a8 /
+        // 0x0358ba; Labyrinth, Eden and Himawari 0x04020a; Hatsumira 0x04023f; Amakano 1 0x03ff2e;
+        // Amakano+ 0x0418ea; Nekopara 0x04364e; LSG 0x043722; Amakano 2 0x044ec0: 0x044f06 /
+        // 0x044f18; Yukikoi 0x044f14; Cyanotype and Happiness 2 0x045670; REBELLIONS 0x03e444;
+        // Ikinari 0x034e20). The load blurs when either radius is above 0 (Fruit 0x06ef57).
         img->blurX = static_cast<int16_t>(std::clamp(argNum(args, 3, 0), 0, 255));
-        img->blurY = static_cast<int16_t>(std::clamp(argNum(args, 4, img->blurX), 0, 255));
+        img->blurY = static_cast<int16_t>(std::clamp(argNum(args, 4, 0), 0, 255));
     } else if (what == "pri") {
         // `pri <depth>` (`@+n` relative): the image's place in the draw order; bare: the default.
         float cur = std::isnan(img->depth) ? defaultDepth(layer, index, layout_.mplFaceFrom) : img->depth;
@@ -5241,6 +5542,22 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         m.a[4] = static_cast<float>(std::max(1, argNum(args, 3, 1)));
         m.a[5] = static_cast<float>(std::max(1, argNum(args, 4, 1)));
         img->motions.push_back(m);
+    } else if (what == "pl" && layer != Layer::Mpl) {
+        // `<type> <n> pl [<plane>]` (image keyword 110: amakano2SPlus.exe's sscript 0x01eb20 ->
+        // 0x044b66; amakanoPlus.exe's the same, Amakano 2's 0x0218ba -> 0x04813c): the slot's plane
+        // (record +264) becomes the calculator's value of the word (native 213; `@` is +264 - 27,
+        // native 212), or without one the slot's default (+268: vram.xml's `pl`, copied at start,
+        // 0x009a02); 0x08e779 then puts the record into the engine object. A name is 0 there, so a
+        // `bg pl <name> ...` line puts every bg slot on plane 0, and the rest of the line is not read.
+        // 0x044b66 does not ask whether the slot holds a picture, so on an empty slot the value waits
+        // in the record for the next load: the load starts from +264 (0x01915f, Amakano 2 0x01bc44)
+        // and writes it back after its numbers (0x01a6a2 / 0x01d187), and only a clear puts the
+        // default back (0x00e584 at 0x00ea43, Amakano 2 0x00f0e0 at 0x00f79c: vram.xml's pl). Here the
+        // empty slot is kept as a record without a picture (`creates`), which a load fills and a clear
+        // erases.
+        auto def = layout_.imagePlane.find({layer, index});
+        const int32_t fallback = def == layout_.imagePlane.end() ? 0 : def->second;
+        img->plane = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane - 27) : fallback;
     } else {
         unhandled(std::string(toString(layer)) + " " + what);
     }
@@ -5315,11 +5632,17 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
         img->solidWidth = layout_.screenWidth;
         img->solidHeight = layout_.screenHeight;
     } else {
-        img->parts = resolveSprite(spec);
+        // "0" is Fruit's way to empty a slot (see imageCommand): the engine's commit just goes on
+        // without a picture (Fruit 0x06e967 -> 0x06f8d5), so it is not reported as a missing file.
+        img->parts = spec == "0" ? spriteParts(assets_, spec) : resolveSprite(spec);
         // sscript's image load (Nekopara 0x01b321 -> 0x095511): a name starting with one of the
         // etc/cgreg letters main.kcs read from adv.xml (case as written) goes to native 422.
         if (!spec.empty() && cgRegLetters_.find(spec[0]) != std::string::npos) registerCg(spec);
     }
+    // The commit releases the old picture before it opens the new one (Fruit 0x06e1b6, called at
+    // 0x06e61a), so a load that leaves no picture ("0") takes the old one's ANM scripts with it:
+    // the next picture's scripts start afresh, as after a clear.
+    if (img->parts.empty()) img->anm.reset();
     // sscript's load queues pPos only for coordinates it is given; otherwise the object keeps its
     // position and the motions running on it (fw 0 alone goes back to its default).
     if (layer == Layer::Fw && index == 0) img->x = Tween::constant(px), img->y = Tween::constant(py);

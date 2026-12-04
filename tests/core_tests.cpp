@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <filesystem>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "nyan/cs2/expr.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/fes_script.hpp"
+#include "nyan/cs2/game.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kcs_code.hpp"
 #include "nyan/cs2/key_map.hpp"
@@ -1764,6 +1766,46 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(4), before + 1);
     }
     {
+        // A bare name nothing defines is 0 (so `getsize` with undefined names fills variable 0, the
+        // third word's 0 last); `\\N` is the local numbered by local N; `$$N` is local N; a call to a
+        // label the script lacks comes straight back, and a `next` to one idles.
+        nyan::cs2::VarStore vars;
+        vars.set(0, 99);
+        auto script = nyan::cs2::FesScript::parse(
+            "#MACRO\n"
+            "SLOT 8\n"
+            "#DEFINE\n"
+            "CIMAGE c\n"
+            "#OBJECT COLOR SIZE\n"
+            "c 0xffffffff 40,20\n"
+            "#START\n"
+            "$1 = NOTHING + 5\n"
+            "c getsize W H Z\n"
+            "$2 = $W\n"
+            "c getsize 10 11 12\n"
+            "\\SLOT = 3\n"
+            "\\\\SLOT = 42\n"
+            "$13 = \\3\n"
+            "$$4 = 6\n"
+            "$14 = \\4\n"
+            "call MISSING\n"
+            "$15 = 1\n"
+            "next NOWHERE\n"
+            "$16 = 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        for (uint64_t f = 1; f <= 3; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(1), 5);
+        CHECK_EQ(vars.get(2), 0);
+        CHECK_EQ(vars.get(10), 40);
+        CHECK_EQ(vars.get(11), 20);
+        CHECK_EQ(vars.get(12), 0);
+        CHECK_EQ(vars.get(13), 42);
+        CHECK_EQ(vars.get(14), 6);
+        CHECK_EQ(vars.get(15), 1);
+        CHECK_EQ(vars.get(16), 0);  // a `next` to a missing label leaves the script idle there
+    }
+    {
         // A focused button that is disabled loses the focus without UNFOCUS, and the pointer
         // leaving it does nothing; re-enabled under the resting pointer it gets FOCUS at the next
         // update; `enable 0` then `enable 1` in one run changes nothing.
@@ -1862,6 +1904,56 @@ void testFesEngineRules() {
         fes->setInputOff(false);
         fes->tick(3);
         CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // Two buttons at one entry priority: the older entry takes the pointer, whatever their
+        // planes' priorities; a `pri` re-sends an entry, behind its equals. A whole-array row adds
+        // the element's index, a later `pri` does not.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#SUBCOMMAND\n"
+            "oneshot pri pDepth BZ[5000] : [0]\n"
+            "#DEFINE\n"
+            "PLANE lo\n"
+            "PLANE hi\n"
+            "BUTTON a\n"
+            "BUTTON b\n"
+            "BUTTON c[2]\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "lo 1024,768 100 1 0,0\n"
+            "hi 1024,768 200 1 0,0\n"
+            "#OBJECT SIZE POS PRI PL\n"
+            "a 10,10 0,0 50 lo\n"
+            "b 10,10 0,0 50 hi\n"
+            "c 10,10 100,0 60 lo\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#REPRI\n"
+            "a pri 50\n"
+            "c[0] pri 61\n"
+            "next WAIT\n"
+            "#a.FOCUS\n"
+            "$1 += 1\n"
+            "#b.FOCUS\n"
+            "$2 += 1\n"
+            "#c.FOCUS\n"
+            "$3 = @ + 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(1), 1);  // a: added first, though b's plane is higher
+        CHECK_EQ(vars.get(2), 0);
+        fes->pointerMove(105, 5);
+        CHECK_EQ(vars.get(3), 2);  // c[1] at 61 over c[0] at 60
+        fes->pointerMove(500, 500);
+        fes->invoke("REPRI");
+        fes->tick(2);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(2), 1);  // a re-sent behind b
+        fes->pointerMove(105, 5);
+        CHECK_EQ(vars.get(3), 2);  // c[0] at 61 is c[1]'s equal now, and the newer: c[1] still
     }
     {
         // `automove` moves the pointer onto the object's key point (its size less 16, 8 from its
@@ -2129,6 +2221,9 @@ void testFesPictures() {
         {"pc_1.hg3", hg3({{0, 5, 5, 10, 10, 50, 60, {{100, 30, 40, 2, 2, 0x7f00ff00}}}})},
         {"pc_01.hg3", hg3({{0, 40, 2, 20, 8, 0, 0, {}}})},
         {"pc_000.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pc_2.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pc_23.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
+        {"pc_002.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
         {"pm.hg3", hg3({{0, 100, 200, 40, 30, 0, 0, {}}})},
         {"pb.hg3", hg3({{0, 100, 100, 10, 10, 5, 5, {}}})},
     });
@@ -2139,6 +2234,18 @@ void testFesPictures() {
     } host;
     nyan::DirectoryGameFolder folder(dir.string());
     const auto assets = nyan::cs2::AssetIndex::load(folder);
+    // The composite builder keeps each word's first character only (amakano2SPlus.exe 0x736670,
+    // grisaia.exe 0x6028e0: MOVSX of the word's first byte): `pc,23` is pc_2, never pc_23; a word
+    // starting with '0' is skipped but keeps its position, so `pc,1,05,2` is pc_1 and pc_002.
+    auto joined = [&](const std::string& spec) {
+        std::string out;
+        for (const auto& n : nyan::cs2::ScenePlayer::spriteParts(assets, spec)) out += n + " ";
+        return out;
+    };
+    CHECK_EQ(joined("pc,23"), std::string("pc_2 "));
+    CHECK_EQ(joined("pc,1,05,2"), std::string("pc_1 pc_002 "));
+    CHECK_EQ(joined("pc,,1,1"), std::string("pc_1 pc_01 "));
+    CHECK_EQ(joined("pc,0,0"), std::string());
     nyan::cs2::VarStore vars;
     auto script = nyan::cs2::FesScript::parse(
         "#SUBCOMMAND\n"
@@ -2465,7 +2572,19 @@ void testSaveRoundTrip() {
     m.start = 990;
     m.a[2] = 1.5f;
     img.motions.push_back(m);
+    Motion oneShot;  // an m2* one-shot: engine group 1
+    oneShot.kind = Motion::Kind::Shake;
+    oneShot.start = 1000;
+    oneShot.period = 300;
+    oneShot.group = 1;
+    oneShot.marked = true;
+    img.motions.push_back(oneShot);
+    img.alphaGroup = 1;  // an m2fade
     s.resume.shown.layer(Layer::Cg)[3] = img;
+    Plane pl;
+    pl.valueMotions[0] = {true, 1, 1030, true};   // an m2move, 20 frames to go
+    pl.valueMotions[1] = {true, 0, 1010, false};  // a `blend` given on the save frame
+    s.resume.shown.planes[2] = pl;
     s.resume.shown.window.text.spans.push_back({"line", TextSize::Large, 0xFF00FF00, 12, 0, 1});
     s.resume.shown.choices.push_back({"next", "Go"});
 
@@ -2490,11 +2609,82 @@ void testSaveRoundTrip() {
     CHECK_EQ(di.x.start, uint64_t{0});  // 1000 - 1010 + 10
     CHECK_EQ(di.motions.at(0).start, uint64_t{0});  // 990 - 1010 + 10 clamps at 0
     CHECK_EQ(di.motions.at(0).a[2], 1.5f);
+    // The engine motion groups come back (version 39), so the next advance leaves the m2* one-shot
+    // running and the next image load stops it.
+    CHECK_EQ(di.motions.at(0).group, uint8_t{0});
+    CHECK_EQ(di.motions.at(1).group, uint8_t{1});
+    CHECK_EQ(di.motions.at(1).marked, true);
+    CHECK_EQ(di.motions.at(1).start, uint64_t{0});  // 1000 - 1010 + 10
+    CHECK_EQ(di.alphaGroup, uint8_t{1});
+    CHECK_EQ(di.posGroup, uint8_t{0});
+    const auto& dp = d.resume.shown.planes.at(2);
+    CHECK_EQ(dp.valueMotions[0].group, uint8_t{1});
+    CHECK_EQ(dp.valueMotions[0].until, uint64_t{30});  // 1030 - 1010 + 10
+    CHECK_EQ(dp.valueMotions[0].running(29), true);
+    CHECK_EQ(dp.valueMotions[1].running(10), true);  // still to be applied, as on the save frame
+    CHECK_EQ(dp.valueMotions[1].running(11), false);
+    CHECK_EQ(dp.valueMotions[2].set, false);
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).text, std::string("line"));
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).size, TextSize::Large);
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).px, int16_t{12});
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).align, uint8_t{1});
     CHECK_EQ(d.resume.shown.choices.at(0).prompt, std::string("Go"));
+
+    // A version 38 save (no groups) still loads, every motion and value in group 0: the same save
+    // with the new bytes taken out (after a motion's last key, the image's rotation and the plane's
+    // video start, their fields before the groups).
+    {
+        SaveFile o;
+        StageImage oi;
+        oi.rotation = 12.375f;
+        Motion om;
+        om.kind = Motion::Kind::Shake;
+        om.keys.push_back({1.25f, 2.5f, 7.625f});
+        om.group = 1;
+        om.marked = true;
+        oi.motions.push_back(om);
+        oi.posGroup = 1;
+        o.resume.shown.layer(Layer::Cg)[0] = oi;
+        Plane op;
+        op.videoStart = 0x0123456789abcdefull;
+        op.valueMotions[0] = {true, 1, 1020, true};
+        o.resume.shown.planes[2] = op;
+        o.resume.shown.choices.push_back({"next", "Go"});
+        o.resume.voiceMuted = 0x1122334455667788ull;  // marks where version 39's slot records start
+        nyan::Bytes b = encodeSave(o, 1000);
+        auto le = [](uint64_t v, size_t n) {
+            nyan::Bytes out;
+            for (size_t k = 0; k < n; ++k) out.push_back(static_cast<uint8_t>(v >> (8 * k)));
+            return out;
+        };
+        auto bits = [](float f) {
+            uint32_t u;
+            std::memcpy(&u, &f, 4);
+            return uint64_t{u};
+        };
+        auto cut = [&](const nyan::Bytes& marker, size_t n) {
+            auto at = std::search(b.begin(), b.end(), marker.begin(), marker.end());
+            CHECK_EQ(at != b.end(), true);
+            if (at == b.end()) return;
+            at += static_cast<std::ptrdiff_t>(marker.size());
+            b.erase(at, at + static_cast<std::ptrdiff_t>(n));
+        };
+        cut(le(bits(7.625f), 4), 2);                // group, marked
+        cut(le(bits(12.375f), 4), 3);               // position, opacity and scale groups
+        cut(le(0x0123456789abcdefull, 8), 7 * 11);  // 7 x (set, group, until, timed)
+        cut(le(0x1122334455667788ull, 8), 4);       // the count of `fesds` slot records (0)
+        b[4] = 38;  // the version word's low byte (a later version's own fields must be cut too)
+        SaveFile od = decodeSave(b, 1000);
+        const auto& odi = od.resume.shown.layer(Layer::Cg).at(0);
+        CHECK_EQ(odi.rotation, 12.375f);
+        CHECK_EQ(odi.motions.at(0).keys.at(0)[2], 7.625f);
+        CHECK_EQ(odi.motions.at(0).group, uint8_t{0});
+        CHECK_EQ(odi.motions.at(0).marked, false);
+        CHECK_EQ(odi.posGroup, uint8_t{0});
+        CHECK_EQ(od.resume.shown.planes.at(2).videoStart, op.videoStart);
+        CHECK_EQ(od.resume.shown.planes.at(2).valueMotions[0].set, false);
+        CHECK_EQ(od.resume.shown.choices.at(0).prompt, std::string("Go"));
+    }
 
     GlobalData g;
     g.flags[517] = 3;
@@ -2502,6 +2692,9 @@ void testSaveRoundTrip() {
     auto gd = decodeGlobal(encodeGlobal(g));
     CHECK_EQ(gd.flags[517], 3);
     CHECK_EQ(gd.config["play 3 1"], 0);
+    CHECK_EQ(gd.choicePicked, false);
+    g.choicePicked = true;  // the pick map's one entry (version 39)
+    CHECK_EQ(decodeGlobal(encodeGlobal(g)).choicePicked, true);
 }
 
 // An ANM script as cs2.exe runs it (0x849840): a mouth that opens while variable 0 is set.
@@ -2724,6 +2917,23 @@ void testVoicesAndShake() {
                             {T::Message, " on"},
                             {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
+        // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
+        {"sr.cst", cstFile({{T::Command, "pl 1 rot 0 0 10"},
+                            {T::Command, "pl 1 m2spline_r 10,0,0,30 10,0,0,40"},
+                            {T::Command, "cg 0 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 0 mcspline_s 10,100%,100% 10,150%,150%"},
+                            {T::Command, "cg 0 pl 2"},
+                            {T::Command, "cg 1 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 1 pl 3"},
+                            {T::Command, "cg 1 pl"},
+                            // On an empty slot `pl` waits in the record for the next load; a clear
+                            // puts the default back.
+                            {T::Command, "cg 2 pl 4"},
+                            {T::Command, "cg 2 $ff0000ff 10 10"},
+                            {T::Command, "cg 3 pl 5"},
+                            {T::Command, "cg 3"},
+                            {T::Command, "cg 3 $ff0000ff 10 10"},
+                            {T::Input, ""}})},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -2785,6 +2995,359 @@ void testVoicesAndShake() {
             CHECK_EQ(evaluate(img.motions, at + 15).dx, hold ? 0.0f : 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 35).dx, 5.0f);
         }
+
+        // `spline_r` (motSpline_r): from the plane's angle (10) through 30 and 40 degrees on z; the
+        // end goes into the plane's own angle, the motion adds the rest of the curve.
+        {
+            ScenePlayer q(assets, vars);
+            q.start("sr");
+            q.tick();
+            const auto& pl = q.stage().planes.at(1);
+            CHECK_EQ(pl.rotation, 40.0f);
+            CHECK_EQ(pl.motions.size(), size_t{1});
+            const uint64_t at = pl.motions.front().start;
+            CHECK_EQ(evaluate(pl.motions, at).rotation, -30.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 10).rotation, -10.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 20).rotation, 0.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 50).rotation, 0.0f);
+            CHECK_EQ(evaluate(pl.motions, at + 10).rotX, 0.0f);
+            // `mcspline_s`: round the keys (150% at time 0, then 100%, 150%, ...), again and again.
+            const auto& img = q.stage().layer(Layer::Cg).at(0);
+            const uint64_t s0 = img.motions.front().start;
+            CHECK_EQ(img.motions.front().loop, true);
+            CHECK_EQ(evaluate(img.motions, s0 + 10).setScaleX, 1.0f);
+            CHECK_EQ(evaluate(img.motions, s0 + 20).setScaleX, 1.5f);
+            CHECK_EQ(evaluate(img.motions, s0 + 50).setScaleY, 1.0f);
+            // `<type> <n> pl [<plane>]`: the slot's plane, or without a number its default.
+            CHECK_EQ(img.plane, 2);
+            CHECK_EQ(q.stage().layer(Layer::Cg).at(1).plane, 0);
+            CHECK_EQ(q.stage().layer(Layer::Cg).at(2).plane, 4);
+            CHECK_EQ(q.stage().layer(Layer::Cg).at(3).plane, 0);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+// Image slot commands as every sscript runs them: `<slot> <n> 0 ...` loads a picture named "0",
+// which no game has, so the picture goes and the slot's properties stay; `blur` with one number
+// blurs across only; and the motion groups come through a save.
+void testImageSlotLoads() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-slots-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"zl.cst", cstFile({{T::Command, "bg 0 $ff0000ff 10 10 0 0"},
+                            {T::Command, "bg 0 blur 5 5"},
+                            {T::Command, "bg 0 blend 100"},
+                            {T::Command, "bg 0 0 0 0"},
+                            {T::Command, "eg 1 blur 3"},
+                            {T::Command, "eg 2 blur 4 6"},
+                            {T::Command, "cg 2 $ff00ff00 10 10 0 0"},
+                            {T::Command, "cg 2 pos 30 40"},
+                            {T::Command, "cg 2 0"},
+                            {T::Command, "fg 3 $ff00ff00 10 10 0 0"},
+                            {T::Command, "fg 3 blur 2 2"},
+                            {T::Command, "fg 3"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 0xff00ff00"},
+                            {T::Input, ""}})},
+        {"mg.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 0 m2shake 300 1 5 0 0"},
+                            {T::Command, "cg 0 m2fade 300 255 0"},
+                            {T::Command, "cg 1 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 1 shake 300 1 5 0 0"},
+                            {T::Input, ""},
+                            {T::Input, ""},
+                            {T::Command, "cg 0 $ff00ff00 10 10 0 0"},
+                            {T::Input, ""}})},
+        {"pic.hg3", std::string("x")},
+        {"an.cst", cstFile({{T::Command, "bg 0 pic 0 0"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 0 0 0"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 pic 0 0"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+
+        // A load of "0" takes the picture's ANM scripts with it: the same picture loaded after it
+        // starts its own.
+        ScenePlayer n(assets, vars);
+        n.start("an");
+        n.tick();
+        const auto& nbg = n.stage().layer(Layer::Bg);
+        const std::shared_ptr<StageAnm> first = nbg.count(0) ? nbg.at(0).anm : nullptr;
+        CHECK_EQ(first != nullptr, true);
+        for (int k = 0; k < 2; ++k) {
+            n.revealAll();
+            n.advance();
+            n.tick();
+            CHECK_EQ(n.state(), ScenePlayer::State::Input);
+            CHECK_EQ(nbg.count(0) ? nbg.at(0).parts.size() : size_t{9}, k == 0 ? size_t{0} : size_t{1});
+        }
+        CHECK_EQ(nbg.count(0) && nbg.at(0).anm && nbg.at(0).anm != first, true);
+
+        ScenePlayer p(assets, vars);
+        std::string logged;
+        p.log = [&](const std::string& s) { logged += s + "\n"; };
+        p.start("zl");
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        const auto& bg = p.stage().layer(Layer::Bg);
+        CHECK_EQ(bg.count(0), size_t{1});
+        if (bg.count(0)) {
+            // The colour is gone; its blur and opacity wait for the next picture; the load's
+            // coordinates place the slot.
+            const StageImage& b = bg.at(0);
+            CHECK_EQ(b.solid, false);
+            CHECK_EQ(b.parts.empty(), true);
+            CHECK_EQ(b.blurX, int16_t{5});
+            CHECK_EQ(b.blurY, int16_t{5});
+            CHECK_EQ(b.alpha.value(p.frame()), 100);
+            CHECK_EQ(b.x.value(p.frame()), 0);
+        }
+        CHECK_EQ(logged.find("0.hg3"), std::string::npos);  // not reported as a missing file
+        const auto& eg = p.stage().layer(Layer::Eg);
+        CHECK_EQ(eg.count(1) ? eg.at(1).blurX : int16_t{-1}, int16_t{3});
+        CHECK_EQ(eg.count(1) ? eg.at(1).blurY : int16_t{-1}, int16_t{0});
+        CHECK_EQ(eg.count(2) ? eg.at(2).blurY : int16_t{-1}, int16_t{6});
+        // Without coordinates the slot stays where it was.
+        const auto& cg = p.stage().layer(Layer::Cg);
+        CHECK_EQ(cg.count(2) ? cg.at(2).x.value(p.frame()) : -1, 30);
+        CHECK_EQ(cg.count(2) ? cg.at(2).solid : true, false);
+        CHECK_EQ(p.stage().layer(Layer::Fg).count(3), size_t{0});  // a bare slot number clears
+        p.revealAll();
+        p.advance();
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        CHECK_EQ(bg.count(0) ? bg.at(0).solid : false, true);  // the next picture, still blurred
+        CHECK_EQ(bg.count(0) ? bg.at(0).blurX : int16_t{-1}, int16_t{5});
+
+        // Saved and loaded at an input, an m2* one-shot (group 1) runs on through the next advance,
+        // which ends the classic one (group 0); the next image load stops it.
+        ScenePlayer a(assets, vars);
+        a.start("mg");
+        a.tick();
+        CHECK_EQ(a.state(), ScenePlayer::State::Input);
+        auto r = a.capture();
+        CHECK_EQ(r.has_value(), true);
+        if (r) {
+            SaveFile f;
+            f.resume = *r;
+            ScenePlayer q(assets, vars);
+            for (int i = 0; i < 5; ++i) q.tick();
+            q.load(decodeSave(encodeSave(f, a.frame()), q.frame()).resume, 0, 0);
+            q.tick();
+            CHECK_EQ(q.state(), ScenePlayer::State::Input);
+            q.revealAll();
+            q.advance();
+            q.tick();
+            CHECK_EQ(q.state(), ScenePlayer::State::Input);
+            const auto& qcg = q.stage().layer(Layer::Cg);
+            CHECK_EQ(qcg.count(0) ? qcg.at(0).motions.size() : size_t{0}, size_t{1});
+            CHECK_EQ(qcg.count(0) ? qcg.at(0).alpha.done(q.frame()) : true, false);
+            CHECK_EQ(qcg.count(1) ? qcg.at(1).motions.size() : size_t{1}, size_t{0});
+            q.revealAll();
+            q.advance();
+            q.tick();
+            CHECK_EQ(qcg.count(0) ? qcg.at(0).motions.size() : size_t{1}, size_t{0});
+        }
+    }
+    fs::remove_all(dir);
+}
+
+// The counter for sounds without a channel and the channels' `vol` levels (sscript's sound command,
+// its advance, its load and its line runner).
+void testSoundChannels() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using K = MediaCommand::Kind;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-sounds-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"va.ogg", std::string("x")},
+        {"vb.ogg", std::string("x")},
+        {"sa.ogg", std::string("x")},
+        {"ba.ogg", std::string("x")},
+        {"bb.ogg", std::string("x")},
+        {"sn.cst", cstFile({{T::Command, "pcm va"},
+                            {T::Command, "se 4 sa"},
+                            {T::Command, "se sa"},
+                            {T::Command, "pcm 5 vb"},
+                            {T::Command, "pcm vmissing"},
+                            {T::Command, "pcm va"},
+                            {T::Command, "pcm 8 vb"},
+                            {T::Command, "pcm va"},
+                            {T::Command, "pcm vb"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "pcm vb"},
+                            {T::Command, "pcm 0 vol 50"},
+                            {T::Command, "pcm 0 va"},
+                            {T::Command, "bgm 0 vol 40"},
+                            {T::Command, "bgm 0 ba"},
+                            {T::Command, "se 1 vol 30"},
+                            {T::Command, "se 1 loop sa"},
+                            {T::Command, "se 2 vol 20"},
+                            {T::Command, "se 2 sa"},
+                            {T::Command, "wait 1"},
+                            {T::Command, "se sa"},
+                            {T::Command, "pcm 0 va"},
+                            {T::Command, "bgm 0 bb"},
+                            {T::Command, "se 2 sa"},
+                            {T::Command, "wait 1"},
+                            {T::Command, "se 1 sa"},
+                            {T::Command, "bgm 0"},
+                            {T::Command, "wait 1"},
+                            {T::Command, "bgm 0 ba"},
+                            {T::Message, "Two"},
+                            {T::Input, ""}})},
+        {"ch.cst", cstFile({{T::Command, "pcm va"},
+                            {T::Command, "pcm vb"},
+                            {T::Command, "fselect scr 0"},
+                            {T::Command, "1 ca First"},
+                            {T::Command, "2 ca Second"}})},
+        {"ca.cst", cstFile({{T::Command, "pcm va"}, {T::Message, "After"}, {T::Input, ""}})},
+        {"fd.cst", cstFile({{T::Command, "se 0 vol 0"},
+                            {T::Command, "se 0 loop sa"},
+                            {T::Command, "se 0 fade 30 0 30"},
+                            {T::Command, "bgm 0 ba"},
+                            {T::Command, "bgm 0 vol 60"},
+                            {T::Command, "pcm 0 vol 40"},
+                            {T::Command, "pcm va"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "se 0 loop sa"},
+                            {T::Message, "Two"},
+                            {T::Input, ""},
+                            {T::Command, "se 0 sa"},
+                            {T::Command, "bgm 0 bb"},
+                            {T::Message, "Three"},
+                            {T::Input, ""}})},
+        {"sf.cst", cstFile({{T::Command, "bgm 0 ba"},
+                            {T::Command, "bgm 0 vol 60"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "bgm 0 bb"},
+                            {T::Message, "Two"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        auto plays = [](const std::vector<MediaCommand>& media) {
+            std::string out;
+            for (const auto& m : media) {
+                if (m.kind != K::PlayBgm && m.kind != K::PlaySe && m.kind != K::PlayVoice) continue;
+                out += std::string(m.kind == K::PlayBgm ? "b" : m.kind == K::PlaySe ? "s" : "p") + std::to_string(m.channel) + ":" +
+                       std::to_string(m.volume) + " ";
+            }
+            return out;
+        };
+        for (const bool older : {false, true}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setOlderSoundCommand(older);
+            p.start("sn");
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            // One counter for the three kinds. A given channel moves it only for a voice, to the
+            // channel after it (`pcm 8` sends the next one to 9, from where it goes back to 0); the
+            // missing voice takes channel 6 without playing.
+            CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 s4:100 s1:100 p5:100 p7:100 p8:100 p9:100 p0:100 "));
+            p.revealAll();
+            p.advance();
+            // The advance sets the counter back to 0; a `vol` level holds for the sounds of its batch.
+            CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 p0:50 b0:40 s1:30 s2:20 "));
+            // After a wait the line runner has dropped the levels: every one in the sscripts before
+            // 2.6.1.72; in the later ones those of channels without a looping sound (the BGM and the
+            // SE loop keep theirs). The wait leaves the counter: `se sa` takes SE channel 1 and ends
+            // its loop, whose level goes at the next batch.
+            p.tick();
+            CHECK_EQ(plays(p.takeMedia()), older ? std::string("s1:100 p0:100 b0:100 s2:100 ") : std::string("s1:30 p0:100 b0:40 s2:100 "));
+            p.tick();
+            CHECK_EQ(plays(p.takeMedia()), std::string("s1:100 "));
+            // A stopped BGM channel loses its level too.
+            p.tick();
+            CHECK_EQ(plays(p.takeMedia()), std::string("b0:100 "));
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        }
+        // A choice keeps the counter; a load (its jump, state 2) sets it back to 0, and so does the
+        // return to the Previous Option (state 25: Game::returnToLastChoice restores the choice).
+        for (const int how : {0, 1, 2}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("ch");
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+            CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 p1:100 "));
+            if (how == 1) {
+                auto r = p.capture();
+                CHECK_EQ(r.has_value(), true);
+                p.load(*r, 512, 1024);
+                p.takeMedia();
+            }
+            p.choose(0);
+            CHECK_EQ(plays(p.takeMedia()), std::string(how == 1 ? "p0:100 " : "p2:100 "));
+            if (how == 2) {
+                p.tick();
+                CHECK_EQ(p.lastChoice().has_value(), true);
+                const ScenePlayer::Resume r = *p.lastChoice();
+                p.restore(r, 512, 1024);
+                CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+                p.takeMedia();
+                p.choose(0);
+                CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 "));
+            }
+        }
+        // The end of a channel's motions drops its `vol` level in the newer sscripts: `vol` is an
+        // instant motion over at its frame's sound update unless a start, `loop` or stop on the
+        // channel came after it (the BGM and the voice here: their next sounds start at 100); `fade`
+        // is over when its frames are; a start or `loop` before then ends it and keeps the level.
+        // The older sscripts keep a level to the next batch of lines.
+        for (const bool older : {false, true}) {
+            for (const bool early : {false, true}) {
+                VarStore vars;
+                ScenePlayer p(assets, vars);
+                p.setOlderSoundCommand(older);
+                p.start("fd");
+                p.tick();
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                CHECK_EQ(plays(p.takeMedia()), std::string("s0:0 b0:100 p0:40 "));
+                p.tick();
+                CHECK_EQ(p.channelLevel(0, 0), older ? 60 : 100);
+                CHECK_EQ(p.channelLevel(2, 0), older ? 40 : 100);
+                CHECK_EQ(p.channelLevel(1, 0), 0);  // the fade runs on
+                for (int i = 0; i < (early ? 5 : 40); ++i) p.tick();
+                CHECK_EQ(p.channelLevel(1, 0), early || older ? 0 : 100);
+                p.revealAll();
+                p.advance();
+                CHECK_EQ(plays(p.takeMedia()), std::string(early && !older ? "s0:0 " : "s0:100 "));
+                for (int i = 0; i < 40; ++i) p.tick();
+                p.revealAll();
+                p.advance();
+                CHECK_EQ(plays(p.takeMedia()), std::string(early && !older ? "s0:0 b0:100 " : "s0:100 b0:100 "));
+            }
+        }
+        // An advance in the frame of the last batch still comes after that frame's sound update.
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("sf");
+            p.tick();
+            CHECK_EQ(plays(p.takeMedia()), std::string("b0:100 "));
+            p.revealAll();
+            p.advance();
+            CHECK_EQ(plays(p.takeMedia()), std::string("b0:100 "));
+        }
     }
     fs::remove_all(dir);
 }
@@ -2806,6 +3369,9 @@ void testSceneFlow() {
                              {T::Command, "(4+3) s4 Fourth"},
                              {T::Command, "wait"},
                              {T::Command, "#9 = 1"}})},
+        // `fselect`'s third word: the calculator's 0 turns the choice's autosave off.
+        {"as.cst", cstFile({{T::Command, "fselect scr #20"}, {T::Command, "1 s3 A"}, {T::Command, "2 s3 B"}, {T::Command, "wait"}})},
+        {"an.cst", cstFile({{T::Command, "fselect"}, {T::Command, "1 s3 A"}, {T::Command, "wait"}})},
         {"s3.cst", cstFile({{T::Command, "#7 = 1"}, {T::Command, "next"}, {T::Command, "#7 = 2"}, {T::Command, "next s3"}})},
         {"ec.cst", cstFile({{T::Message, "Hello"},
                             {T::Input, ""},
@@ -2839,6 +3405,7 @@ void testSceneFlow() {
             p.start("opt");
             p.tick();
             CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+            CHECK_EQ(p.choiceAutosave(), false);  // `fselect scr 0`
             CHECK_EQ(ids(p), std::string("s1=99 s2=10 s3=0 s4=7 "));  // a variable, a number, a name, a sum
             CHECK_EQ(vars.get(9), 0);                                // the line after them waits
             vars.set(1, 1);  // 999: left out, as the line under the other `if`
@@ -2852,15 +3419,31 @@ void testSceneFlow() {
             CHECK_EQ(r.has_value(), true);
             r->pending.choices = {{"s2", "Second"}};
             r->shown.choices = r->pending.choices;
+            p.start("an");  // a choice that autosaves
+            p.tick();
+            CHECK_EQ(p.choiceAutosave(), true);
             p.load(*r, 512, 1024);
             CHECK_EQ(p.state(), ScenePlayer::State::Choice);
             CHECK_EQ(ids(p), std::string("s1=99 s3=0 s4=7 "));
+            CHECK_EQ(p.choiceAutosave(), false);  // the load reads the fselect line again
+            // A pick is told once (the pick map, Game::openChoiceScreen); a load is none.
+            CHECK_EQ(p.takeChoicePicked(), false);
             // A `next` without a target ends the story; the lines after it don't run.
             p.choose(1);
+            CHECK_EQ(p.takeChoicePicked(), true);
+            CHECK_EQ(p.takeChoicePicked(), false);
             p.tick();
             CHECK_EQ(p.state(), ScenePlayer::State::Ended);
             CHECK_EQ(p.sceneName(), std::string("s3"));
             CHECK_EQ(vars.get(7), 1);
+            // The third word is calculated: a variable's value; any value but 0 keeps the autosave.
+            for (const int32_t v : {0, 1, 5}) {
+                vars.set(20, v);
+                p.start("as");
+                p.tick();
+                CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+                CHECK_EQ(p.choiceAutosave(), v != 0);
+            }
         }
         for (const bool fex : {false, true}) {
             // `fesjs`: the window goes, the story is hidden; then the stage is reset, for one update
@@ -2934,6 +3517,142 @@ void testSceneFlow() {
     CHECK_EQ(vars.get(512) + vars.get(1024), 10);
 }
 
+// An FE script file as the archives keep it: "FES", the two sizes, then the zlib text.
+std::string fesFile(const std::string& text) {
+    uLongf size = compressBound(static_cast<uLong>(text.size()));
+    std::string z(size, '\0');
+    compress(reinterpret_cast<Bytef*>(z.data()), &size, reinterpret_cast<const Bytef*>(text.data()), static_cast<uLong>(text.size()));
+    z.resize(size);
+    std::string out("FES\0", 4);
+    putLE32(out, static_cast<uint32_t>(z.size()));
+    putLE32(out, static_cast<uint32_t>(text.size()));
+    putLE32(out, 0);
+    return out + z;
+}
+
+// `fesds` slots: sscript's `_SYS_SHOW` around the screens, the slot records a save keeps and what a
+// load does with them (slots 0 and 1 again where a != 0, 2 and 3 untouched).
+void testDisplaySlots() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-fesds-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // The card adds its \0 to $600 as it starts; each `_SYS_SHOW` adds 1 to $601, and 100 more for 1
+    // (flags the loads below keep: 512-1023).
+    const std::string card = "#START\n$600 = $600 + \\0\nnext WAIT\n#WAIT\n#_SYS_SHOW\n$601 = $601 + 1 + \\0 * 100\n#END\n";
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"card.fes", fesFile(card)},
+        {"quick.fes", fesFile("#START\n$602 = $602 + 1\nexit 0\n#END\n")},
+        // As Happiness 2's place card: hidden, it goes out (its `next` takes the script's flow).
+        {"goes.fes", fesFile("#START\nnext WAIT\n#WAIT\n#OUT\n$603 = 1\nexit 0\n#_SYS_SHOW\nif (\\0==0)\nnext OUT\nendif\n#END\n")},
+        {"go.cst", cstFile({{T::Command, "fesds 0 0 1 goes"}, {T::Message, "Go"}, {T::Input, ""}})},
+        {"ds.cst", cstFile({{T::Command, "fesds 0 1 1 card 7"},
+                            {T::Command, "fesds 1 0 1 card 8 3"},
+                            {T::Command, "fesds 2 1 0 card 9"},
+                            {T::Command, "fesds 3 1 0 quick"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "fesjs scr"},
+                            {T::Message, "Two"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.setFesLoader([&](const std::string& name, uint64_t frame) {
+            return FesInstance::create(assets, vars, name, FesScript::parse("#START\nwait 3\nexit 0\n#END\n"), frame);
+        });
+        p.start("ds");
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        CHECK_EQ(vars.get(600), 7 + 8 + 9);
+        CHECK_EQ(vars.get(602), 1);  // its start ran; it exited, so the slot is empty
+        const auto& ds = p.displayScripts();
+        CHECK_EQ(ds[0] && ds[1] && ds[2] && !ds[3], true);
+
+        // Every running script hears it (\0 = 0, then 1).
+        p.showDisplayScripts(false);
+        CHECK_EQ(vars.get(601), 3);
+        p.showDisplayScripts(true);
+        CHECK_EQ(vars.get(601), 3 + 303);
+
+        // The save keeps slots 0 and 1, as started.
+        auto r = p.capture();
+        CHECK_EQ(r.has_value(), true);
+        CHECK_EQ(r->displaySlots.size(), size_t{2});
+        const auto& s1 = r->displaySlots.at(1);
+        CHECK_EQ(s1.script, std::string("card"));
+        CHECK_EQ(s1.a, 0);
+        CHECK_EQ(s1.b, 1);
+        CHECK_EQ(s1.numbers[0], 8);
+        CHECK_EQ(s1.numbers[1], 3);
+        CHECK_EQ(s1.numbers[2], 0);
+        SaveFile f;
+        f.resume = *r;
+        SaveFile g = decodeSave(encodeSave(f, p.frame()), p.frame());
+        CHECK_EQ(g.resume.displaySlots == r->displaySlots, true);
+
+        // A load: slot 0 (a = 1) starts again, slot 1 (a = 0) stays empty, slot 2 runs on.
+        const FesInstance* third = ds[2].get();
+        vars.set(600, 0);
+        p.load(g.resume, 512, 1024);
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        CHECK_EQ(vars.get(600), 7);
+        CHECK_EQ(ds[0] != nullptr && !ds[1] && ds[2].get() == third, true);
+
+        // A `fes` / `fesjs` screen hides them as it opens and shows them as it closes.
+        vars.set(601, 0);
+        p.revealAll();
+        p.advance();
+        p.tick();
+        CHECK_EQ(p.overlay() != nullptr, true);
+        CHECK_EQ(vars.get(601), 2);
+        for (int k = 0; k < 20 && p.overlay(); ++k) p.tick();
+        CHECK_EQ(p.overlay() == nullptr, true);
+        CHECK_EQ(vars.get(601), 2 + 202);
+
+        // The log's jump ends them all; the story's end too.
+        p.endDisplayScripts();
+        CHECK_EQ(!ds[0] && !ds[1] && !ds[2] && !ds[3], true);
+        p.start("ds");
+        p.tick();
+        p.stop();
+        CHECK_EQ(!ds[0] && !ds[1] && !ds[2] && !ds[3], true);
+
+        p.start("go");
+        p.tick();
+        CHECK_EQ(ds[0] != nullptr, true);
+        p.showDisplayScripts(true);
+        p.tick();
+        CHECK_EQ(ds[0] != nullptr && vars.get(603) == 0, true);
+        p.showDisplayScripts(false);
+        p.tick();
+        CHECK_EQ(ds[0] == nullptr && vars.get(603) == 1, true);
+    }
+    fs::remove_all(dir);
+
+    // A save from before version 39 has no slot records.
+    SaveFile s;
+    s.resume.scene = "op";
+    s.resume.voiceMuted = 0x1122334455667788ull;
+    auto data = encodeSave(s, 0);
+    const uint8_t mark[8] = {0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11};
+    auto at = std::search(data.begin(), data.end(), std::begin(mark), std::end(mark));
+    CHECK_EQ(at != data.end(), true);
+    if (at != data.end()) {
+        data.erase(at + 8, at + 12);  // the count of slot records (0)
+        data[4] = 38;
+        SaveFile old = decodeSave(data, 0);
+        CHECK_EQ(old.resume.voiceMuted, 0x1122334455667788ull);
+        CHECK_EQ(old.resume.displaySlots.empty(), true);
+        CHECK_EQ(old.resume.scene, std::string("op"));
+    }
+}
+
 void testKeyOrder() {
     using nyan::cs2::KeyMap;
     // The first slot's bindings by action number, then the second's: a right click is the save menu,
@@ -2953,6 +3672,273 @@ void testKeyOrder() {
     CHECK_EQ(m.actions(32, false), (std::vector<int>{3}));
     CHECK_EQ(m.actions(119, false), (std::vector<int>{29, 15}));
     CHECK_EQ(m.actions(0, true).empty(), true);
+}
+
+// The story's reading modes as each sscript has them: the held Force Skip key under `keyskip`,
+// ctrlmode, auto and the scene's `auto on`; the focus loss; key skip off with `frameoff` turning every
+// window command off.
+void testStoryInputModes() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    // A made-up sscript: the skip test (a switch on `keyskip` with cases 0, 1, 2, two asks for key 12,
+    // then the auto tests up to `ret 0, 0`), and a message case. Operand types: 3 a number, 0x33 memory.
+    auto kcs = [](bool autoNumber, bool focusCase) {
+        std::string code;
+        auto ins = [&](uint8_t op, std::initializer_list<std::pair<uint8_t, uint32_t>> args) {
+            code.push_back(static_cast<char>(op));
+            for (auto [type, v] : args) {
+                code.push_back(static_cast<char>(type));
+                putLE32(code, v);
+            }
+        };
+        const uint8_t num = 3, mem = 0x33, sp = 0x63;
+        ins(0x25, {{mem, 0x28708}});
+        ins(0x33, {});
+        for (uint32_t k = 0; k < 3; ++k) ins(0x34, {{num, k}, {num, 100}});
+        ins(0x29, {{num, 100}});
+        for (int k = 0; k < 2; ++k) ins(0x25, {{num, 12}}), ins(0x2b, {{num, 285}, {num, 4}});
+        ins(0x25, {{mem, 0x800059b0u}});
+        ins(0x27, {{num, 100}});
+        if (autoNumber) {
+            ins(0x0c, {{mem, 0x28860}});
+            ins(0x0d, {{mem, 0x28854}, {sp, 0}});
+        } else {
+            ins(0x0e, {{mem, 0x20b70}, {mem, 0x8000009cu}});
+        }
+        ins(0x2c, {{num, 4}, {num, 0}});
+        ins(0x2c, {{num, 0}, {num, 0}});
+        // After the function's end: not its tests.
+        ins(0x0c, {{mem, 0x28860}});
+        ins(0x0d, {{mem, 0x28854}, {sp, 0}});
+        ins(0x25, {{num, 0xffff0019u}});  // a push, not a case
+        if (focusCase) ins(0x34, {{num, 0xffff0019u}, {num, 100}});
+        std::string out(0x34, '\0');
+        std::copy_n("KCS", 4, out.begin());
+        out[4 + 2 * 4] = 0x34;
+        for (int b = 0; b < 4; ++b) out[4 + 3 * 4 + static_cast<size_t>(b)] = static_cast<char>(code.size() >> (8 * b));
+        uLongf size = compressBound(static_cast<uLong>(code.size()));
+        std::string z(size, '\0');
+        compress(reinterpret_cast<Bytef*>(z.data()), &size, reinterpret_cast<const Bytef*>(code.data()), static_cast<uLong>(code.size()));
+        return out + z.substr(0, size);
+    };
+    auto bytes = [](const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); };
+    CHECK_EQ(kcsSkipTestReadsAutoNumber(bytes(kcs(true, true))), true);
+    CHECK_EQ(kcsSkipTestReadsAutoNumber(bytes(kcs(false, true))), false);  // the later lnot / land are past its end
+    CHECK_EQ(kcsSkipTestReadsAutoNumber(std::vector<uint8_t>(8, 0)), false);
+    CHECK_EQ(kcsCaseSites(bytes(kcs(true, true)), static_cast<int32_t>(0xffff0019u)), size_t{1});
+    CHECK_EQ(kcsCaseSites(bytes(kcs(true, false)), static_cast<int32_t>(0xffff0019u)), size_t{0});
+
+    // Window commands: key skip off with `frameoff` turns them all off, after the skip, auto and
+    // Skip to Next Option rules and not at a choice; with btnmode those two rules are not there.
+    {
+        const AssetIndex assets;
+        VarStore vars;
+        WindowTheme theme;
+        FesInstance::Config config;
+        WindowScript w(assets, vars, theme, config);
+        auto on = [&] {
+            std::string s;
+            for (int k = 0; k < 12; ++k) s += w.slotOn(k) ? '1' : '0';
+            return s;
+        };
+        WindowScript::Availability a;
+        a.keySkipOff = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("111101111010"));  // the window up: as usual (no previous choice, voice, quick save)
+        a.frameOff = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("000000000000"));
+        w.setMode(1);
+        CHECK_EQ(on(), std::string("010000000000"));  // auto's rule comes first
+        w.setMode(2);
+        CHECK_EQ(on(), std::string("100000000000"));
+        w.setButtonMode(true);
+        CHECK_EQ(on(), std::string("000000000000"));
+        w.setButtonMode(false);
+        w.setMode(0);
+        a.choice = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("001001111010"));  // the choice's rule
+        a.choice = false;
+        a.jumping = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("000100000000"));
+        a.jumping = false;
+        a.keySkipOff = a.frameOff = false;
+        // The Force Skip key held (counted or not): every command off, after the other rules.
+        a.forceKeyHeld = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("000000000000"));
+        w.setMode(1);
+        CHECK_EQ(on(), std::string("010000000000"));  // auto's rule first
+        w.setMode(2);
+        CHECK_EQ(on(), std::string("100000000000"));  // skip mode's
+        w.setMode(0);
+        w.setButtonMode(true);
+        CHECK_EQ(on(), std::string("111101111010"));  // no such rule with btnmode
+        w.setButtonMode(false);
+        a.choice = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("001001111010"));  // the choice's rule first
+        a.choice = false;
+        a.forceKeyHeld = false;
+        // The scene's `auto on`: auto's rule, whose own button is off too.
+        a.sceneAuto = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("000000000000"));
+        w.setMode(1);
+        CHECK_EQ(on(), std::string("000000000000"));  // the player's auto as well
+        w.setMode(2);
+        CHECK_EQ(on(), std::string("100000000000"));  // skip mode's rule comes before
+        w.setMode(0);
+        w.setButtonMode(true);
+        CHECK_EQ(on(), std::string("111101111010"));
+        w.setButtonMode(false);
+        a.choice = true;
+        w.setAvailability(a);
+        CHECK_EQ(on(), std::string("001001111010"));
+        a.choice = a.sceneAuto = false;
+        w.setAvailability(a);
+        w.setMode(1);
+        CHECK_EQ(on(), std::string("010000000000"));  // the player's auto alone keeps its button
+        w.setMode(0);
+        CHECK_EQ(on(), std::string("111101111010"));
+    }
+
+    const fs::path dir = fs::temp_directory_path() / ("nyan-modes-" + std::to_string(::getpid()));
+    for (const bool newer : {true, false}) {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+            {"sscript.kcs", kcs(newer, newer)},
+            {"fs.cst", cstFile({{T::Message, "One"},
+                                {T::Input, ""},
+                                {T::Command, "keyskip off"},
+                                {T::Command, "frameoff"},
+                                {T::Message, "Two"},
+                                {T::Input, ""},
+                                {T::Command, "keyskip ctrl"},
+                                {T::Message, "Three"},
+                                {T::Input, ""},
+                                {T::Command, "keyskip"},
+                                {T::Command, "auto on"},
+                                {T::Message, "Four"},
+                                {T::Input, ""},
+                                {T::Command, "auto off"},
+                                {T::Message, "Five"},
+                                {T::Input, ""},
+                                {T::Command, "keyskip ctrl"},
+                                {T::Message, "Six"},
+                                {T::Input, ""},
+                                {T::Command, "keyskip"},
+                                {T::Command, "auto on 3 2 -1 0"},
+                                {T::Message, "Seven"},
+                                {T::Input, ""},
+                                {T::Command, "auto on 3 2 -1 1"},
+                                {T::Message, "Eight"},
+                                {T::Input, ""}})},
+        });
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        auto& conf = game.config_store();
+        auto next = [&] {
+            p.revealAll();
+            p.advance();
+            game.tick();
+        };
+        game.playScene("fs");
+        game.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        CHECK_EQ(p.keySkip(), 1);
+        CHECK_EQ(game.forceSkipCounts(false), true);
+        CHECK_EQ(game.forceSkipCounts(true), false);  // in auto with autoleft off
+        conf["autoleft"] = 1;
+        CHECK_EQ(game.forceSkipCounts(true), true);
+        conf["autoleft"] = 0;
+        conf["ctrlmode"] = 1;
+        CHECK_EQ(game.forceSkipCounts(false), false);  // unread text
+        conf["ctrlmode"] = 0;
+        CHECK_EQ(game.focusLossStopsModes(), false);  // activewindow 1
+        conf["activewindow"] = 0;
+        CHECK_EQ(game.focusLossStopsModes(), newer);  // only where sscript takes the message
+        conf["activewindow"] = 1;
+        // Skip mode counts under `keyskip` on, out of auto (or with autoleft), and not by ctrlmode.
+        CHECK_EQ(game.skipModeCounts(false), true);
+        CHECK_EQ(game.skipModeCounts(true), false);
+        conf["autoleft"] = 1;
+        CHECK_EQ(game.skipModeCounts(true), true);
+        conf["autoleft"] = 0;
+        conf["ctrlmode"] = 1;
+        CHECK_EQ(game.skipModeCounts(false), true);
+        conf["ctrlmode"] = 0;
+        next();
+        CHECK_EQ(p.keySkip(), 0);
+        CHECK_EQ(p.frameoffHidden(), false);  // the message brought the window back
+        CHECK_EQ(game.forceSkipCounts(false), false);  // keyskip off
+        CHECK_EQ(game.skipModeCounts(false), false);
+        next();
+        CHECK_EQ(p.keySkip(), 2);
+        CHECK_EQ(game.forceSkipCounts(false), true);
+        CHECK_EQ(game.skipModeCounts(false), false);  // keyskip ctrl: the key alone
+        // Skipping by the key alone: the scene's `auto on` run on the way takes it back at once (where
+        // it holds the key back), so the next message is not shown at once.
+        game.setModes(false, false, true, true);
+        p.setSkipping(true);
+        p.setTextTiming(4, 10, true);
+        p.setSkipTested(true);
+        next();
+        CHECK_EQ(p.sceneAuto(), true);
+        CHECK_EQ(game.forceSkipCounts(false), newer);  // the scene's auto: only with the fifth number's test
+        CHECK_EQ(game.skipModeCounts(false), newer);
+        CHECK_EQ(p.stage().window.revealed == p.stage().window.revealTotal(), newer);
+        // Skip mode alone, the same way: `auto off` leaves it skipping, `keyskip ctrl` (the key's
+        // alone) takes it back.
+        game.setModes(true, false, true, false);
+        p.setSkipTested(true);
+        next();
+        CHECK_EQ(p.stage().window.revealed == p.stage().window.revealTotal(), true);
+        next();
+        CHECK_EQ(p.keySkip(), 2);
+        CHECK_EQ(p.stage().window.revealed == p.stage().window.revealTotal(), false);
+        p.setSkipTested(false);
+        p.setSkipping(false);
+        game.setModes(false, false, false, false);
+        // The scene's auto whose fifth number is 0 holds both back with the newer test too.
+        next();
+        CHECK_EQ(p.sceneAutoNumber(), 0);
+        CHECK_EQ(game.forceSkipCounts(false), false);
+        CHECK_EQ(game.skipModeCounts(false), false);
+        next();
+        CHECK_EQ(p.sceneAutoNumber(), 1);
+        CHECK_EQ(game.forceSkipCounts(false), newer);
+        CHECK_EQ(game.skipModeCounts(false), newer);
+        // Read text: the first message, seen before.
+        game.playScene("fs");
+        game.tick();
+        CHECK_EQ(game.messageRead(), true);
+        conf["ctrlmode"] = 1;
+        CHECK_EQ(game.forceSkipCounts(false), true);
+    }
+    fs::remove_all(dir);
+    {
+        // `frameoff` puts the window away until a message or `frameon`.
+        fs::create_directories(dir);
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+            {"fo.cst", cstFile({{T::Command, "keyskip off"}, {T::Command, "frameoff"}, {T::Command, "wait 5"}, {T::Command, "frameon"}, {T::Command, "wait 5"}})},
+        });
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("fo");
+        p.tick();
+        CHECK_EQ(p.keySkip(), 0);
+        CHECK_EQ(p.frameoffHidden(), true);
+        for (int k = 0; k < 8; ++k) p.tick();
+        CHECK_EQ(p.frameoffHidden(), false);
+        fs::remove_all(dir);
+    }
 }
 
 // An image opened from a file reads the same frame headers as one parsed whole.
@@ -3128,6 +4114,238 @@ void testEngineDetection() {
     CHECK_EQ(std::string(nyan::engineName(Engine::CatSystem2)), std::string("CatSystem2"));
 }
 
+// The input side's one list: a dialog started by a dialog blocks every script under it; a button
+// that is made, moves or comes into view under a resting pointer is tested again; a scroll bar's
+// press goes by its parts and priorities.
+void testFesFocusRules() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-focus-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // An FE script file as the archives hold it (zlib).
+    auto fesFile = [](const std::string& text) {
+        std::string z(compressBound(static_cast<uLong>(text.size())), '\0');
+        uLongf size = static_cast<uLongf>(z.size());
+        compress(reinterpret_cast<Bytef*>(z.data()), &size, reinterpret_cast<const Bytef*>(text.data()),
+                 static_cast<uLong>(text.size()));
+        z.resize(size);
+        std::string out("FES\0", 4);
+        putLE32(out, static_cast<uint32_t>(z.size()));
+        putLE32(out, static_cast<uint32_t>(text.size()));
+        putLE32(out, 0);
+        return out + z;
+    };
+    // An HG-3 file of frame headers only: id, x, y, w, h.
+    auto hg3 = [](const std::vector<std::array<int32_t, 5>>& frames) {
+        std::string out = "HG-3";
+        putLE32(out, 12);
+        putLE32(out, 0x300);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const auto& f = frames[i];
+            std::string tag = std::string("stdinfo", 7) + '\0';
+            putLE32(tag, 0);
+            putLE32(tag, 40);
+            for (int32_t v : {f[3], f[4], 32, f[1], f[2], 1280, 720, 1, f[1], f[2]}) putLE32(tag, static_cast<uint32_t>(v));
+            putLE32(out, i + 1 == frames.size() ? 0 : static_cast<uint32_t>(8 + tag.size()));
+            putLE32(out, static_cast<uint32_t>(f[0]));
+            out += tag;
+        }
+        return out;
+    };
+    struct PointerHost final : nyan::cs2::FesInstance::Host {
+        float px = 5, py = 5;
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+        bool pointer(float& x, float& y) override { return x = px, y = py, true; }
+    };
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"p.fes", fesFile("#DEFINE\n"
+                          "BUTTON b\n"
+                          "#OBJECT SIZE POS\n"
+                          "b 100,100 0,0\n"
+                          "#START\n"
+                          "execfes c\n"
+                          "next WAIT\n"
+                          "#WAIT\n"
+                          "#b.FOCUS\n"
+                          "$1 += 1\n"
+                          "#b.PUSH_L\n"
+                          "$3 += 1\n"
+                          "#END\n")},
+        {"c.fes", fesFile("#DEFINE\n"
+                          "BUTTON n\n"
+                          "#OBJECT SIZE POS\n"
+                          "n 10,10 600,600\n"
+                          "#START\n"
+                          "execfes g\n"
+                          "next WAIT\n"
+                          "#WAIT\n"
+                          "#END\n")},
+        {"g.fes", fesFile("#DEFINE\n"
+                          "BUTTON y\n"
+                          "#OBJECT SIZE POS PRI\n"
+                          "y 10,10 500,500 65100\n"
+                          "#START\n"
+                          "basebtnpri 65000\n"
+                          "sendbtn 0\n"
+                          "next WAIT\n"
+                          "#WAIT\n"
+                          "#END\n")},
+    });
+    std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
+        {"lay.hg3", hg3({{5, 100, 100, 20, 410}})},
+        {"sk.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
+                        {100, 4, 14, 12, 386}})},
+    });
+    nyan::DirectoryGameFolder folder(dir.string());
+    const auto assets = nyan::cs2::AssetIndex::load(folder);
+    {
+        // A modal dialog (its low button at `basebtnpri` keeping clicks) two levels down: the first
+        // script's button under it hears neither the pointer nor the press.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto fes = nyan::cs2::FesInstance::load(assets, vars, "p", 0, nullptr, &host);
+        CHECK_EQ(fes != nullptr, true);
+        if (fes) {
+            fes->tick(1);
+            fes->tick(2);
+            fes->pointerMove(5, 5);
+            CHECK_EQ(vars.get(1), 0);
+            CHECK_EQ(fes->click(5, 5, false), true);  // the dialog took it
+            CHECK_EQ(vars.get(3), 0);
+        }
+    }
+    {
+        // A button made under the resting pointer gets FOCUS at the next update, one that moves
+        // away its UNFOCUS, one that comes back FOCUS again; one in a plane that shows FOCUS too.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "BUTTON b\n"
+            "BUTTON q\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 0 0,0\n"
+            "#OBJECT SIZE POS\n"
+            "b 10,10 0,0\n"
+            "#OBJECT SIZE POS PL\n"
+            "q 10,10 200,200 pl\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#AWAY\n"
+            "b pos 100 100\n"
+            "next WAIT\n"
+            "#BACK\n"
+            "b pos 0 0\n"
+            "next WAIT\n"
+            "#SHOW\n"
+            "pl disp 1\n"
+            "next WAIT\n"
+            "#b.FOCUS\n"
+            "$1 += 1\n"
+            "#b.UNFOCUS\n"
+            "$2 += 1\n"
+            "#q.FOCUS\n"
+            "$4 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(1), 0);
+        fes->tick(2);  // the re-test after the registration
+        CHECK_EQ(vars.get(1), 1);
+        fes->invoke("AWAY");
+        fes->tick(3);
+        CHECK_EQ(vars.get(2), 1);
+        fes->invoke("BACK");
+        fes->tick(4);
+        CHECK_EQ(vars.get(1), 2);
+        host.px = host.py = 205;
+        fes->pointerMove(205, 205);  // over q while its plane is hidden: nothing
+        CHECK_EQ(vars.get(4), 0);
+        fes->invoke("SHOW");
+        fes->tick(5);
+        CHECK_EQ(vars.get(4), 1);
+        fes->tick(6);
+        CHECK_EQ(vars.get(4), 1);  // nothing changed: no new FOCUS
+    }
+    {
+        // A move made by an event the input side raised is heard in its own update and lost: the
+        // button its FOCUS moves away keeps the focus until the pointer moves.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "BUTTON b\n"
+            "#OBJECT SIZE POS\n"
+            "b 10,10 0,0\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#b.FOCUS\n"
+            "$1 += 1\n"
+            "b pos 100 100\n"
+            "#b.UNFOCUS\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        CHECK_EQ(vars.get(1), 1);
+        fes->tick(3);
+        fes->tick(4);
+        CHECK_EQ(vars.get(2), 0);
+        fes->pointerMove(6, 6);
+        CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // A scroll bar's press: on its track (frame 1000's top, frames 1000-1002 long) unless a
+        // button with a higher priority is there; the rest of its picture passes it on.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SCROLL s\n"
+            "BUTTON up\n"
+            "BUTTON hi\n"
+            "BUTTON lo\n"
+            "#OBJECT FILE PRI PRI_P DISP POS2\n"
+            "s sk 500 41000 1 lay:5\n"
+            "#OBJECT SIZE POS PRI\n"
+            "up 20,25 100,83 100\n"
+            "hi 20,20 100,200 450\n"
+            "lo 20,20 100,300 300\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 50\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#up.PUSH_L\n"
+            "$1 += 1\n"
+            "#s.SCRL_P\n"
+            "$2 += 1\n"
+            "#hi.PUSH_L\n"
+            "$3 += 1\n"
+            "#lo.PUSH_L\n"
+            "$4 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0);
+        fes->tick(1);
+        fes->click(110, 100, false);  // the arrow's lower part, over the picture's top
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(2), 0);
+        fes->click(110, 150, false);  // the track
+        CHECK_EQ(vars.get(2), 1);
+        fes->click(110, 210, false);  // a button above the scroll's priority
+        CHECK_EQ(vars.get(3), 1);
+        fes->click(110, 310, false);  // one under it
+        CHECK_EQ(vars.get(4), 0);
+        CHECK_EQ(vars.get(2), 2);
+    }
+    fs::remove_all(dir);
+}
+
 int main() {
     testAnm();
     testFontStyle();
@@ -3136,8 +4354,12 @@ int main() {
     testSceneTranslation();
     testSceneTranslationJoins();
     testSceneFlow();
+    testDisplaySlots();
     testVoicesAndShake();
+    testImageSlotLoads();
+    testSoundChannels();
     testKeyOrder();
+    testStoryInputModes();
     testHgImageOpen();
     testFesEmptyLabels();
     testFesWaitTiming();
@@ -3188,6 +4410,7 @@ int main() {
     testFesPictures();
     testFesPlaneDraw();
     testFesEngineRules();
+    testFesFocusRules();
     testSjis();
     testEngineDetection();
     if (failures) {

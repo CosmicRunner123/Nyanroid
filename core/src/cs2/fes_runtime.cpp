@@ -11,6 +11,7 @@
 #include "nyan/cs2/save_data.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <cctype>
 #include <cmath>
@@ -20,6 +21,7 @@
 
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/hg_image.hpp"
+#include "nyan/cs2/particle.hpp"
 #include "nyan/cs2/window_theme.hpp"
 
 namespace nyan::cs2 {
@@ -27,6 +29,8 @@ namespace {
 
 constexpr uint32_t kMaxStatementsPerTick = 20000;
 constexpr uint64_t kClickFrames = 10;  // how long an unread click identifier is kept
+// Input entries in the order they were added, across every script (see FesInstance::entryRank).
+std::atomic<uint64_t> gEntrySeq{0};
 
 bool isContainerType(const std::string& t) {
     return t == "PLANE" || t == "CPLANE" || t == "STRING" || t == "NVSTRING" || t == "LOGSTRING";
@@ -641,8 +645,18 @@ void FesInstance::createObjects() {
         }
     }
     for (const auto& row : script_.rows) {
-        for (Object* o : resolve(row.object)) applyRow(*o, row.values);  // resolve marks an element it names
+        const bool wholeArray = row.object.find('[') == std::string::npos;
+        for (Object* o : resolve(row.object)) {
+            applyRow(*o, row.values);  // resolve marks an element it names
+            if (row.values.count("PRI")) o->priIndex = wholeArray && o->element ? o->index : 0;
+        }
     }
+    // The input entries: each button's is added by its first update (see entryRank), in the
+    // order the objects are made here; the low button's with them.
+    for (auto& o : objects_) {
+        if (o.type == "BUTTON") o.entrySeq = ++gEntrySeq;
+    }
+    lowButtonSeq_ = ++gEntrySeq;
     // An image or button without a PL has no plane of its own (the engine leaves the name empty). In
     // the newer engines (2.6.1.80 on) it draws at the origin of video memory: a plane whose VRAM is
     // 0,0 shows that area, so such objects appear in it, above or below its images by priority (the
@@ -691,7 +705,7 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             int n = c != '\0' && st != std::string::npos ? static_cast<int>(st) : std::atoi(col.c_str() + 3);
             if (n >= 0 && n < 32) o.ids[n] = num(v), o.idTable = true;
         }
-        else if (col == "PRI") o.pri = num(v);
+        else if (col == "PRI") o.pri = o.rowPri = num(v);
         else if (col == "DISP") o.disp = num(v) != 0, o.dispColumn = true;
         else if (col == "ENABLE") o.enable = num(v) != 0;
         // The object's opacity, 0..255 (as `blend`): objects declared see-through are faded in by
@@ -738,7 +752,9 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             }
         }
         else if (col == "TABLE") o.table = v;
-        // TYPE: not needed for drawing yet.
+        // TYPE (column 0x37): a BUTTON's hit test by its picture's shape (Object::hitType); the
+        // other kinds' TYPE (a sound table's, a scroll bar's) is not read here.
+        else if (col == "TYPE") o.hitType = num(v);
     }
     // A table object reads its lists when its row names them (0x701c80 / 0x701d80, the TABLE
     // column's flag 0x8000000).
@@ -784,8 +800,17 @@ void FesInstance::jump(const std::string& target, bool call) {
     const std::string label = target.starts_with("$str") ? str(target) : target;
     size_t start, end;
     if (!script_.block(label, start, end)) {
+        // A label the script lacks is an empty block: `call` and `next` only set the label to run
+        // (amakano2SPlus.exe / amakanoPlus.exe 0x721d00 / 0x720990), and the runner (0x702d50) gets
+        // no line for it (0x712080 -> 0x70ee00 fails), so the block ends at once: a call returns to
+        // its caller, a `next` leaves the script on that label, doing nothing but its handlers.
+        // grisaia.exe's `next` (0x5ef290) is the same shape (it clears the stack, 0x5bcc30, and
+        // copies the label); its runner was not traced. A `next` there is still logged, so a label
+        // Nyanroid failed to read does not idle unseen.
+        if (log && std::getenv("NYAN_FES_TRACE")) log("fes " + name_ + ": " + (call ? "call " : "next ") + label + " (no such label)");
+        if (call) return;
         unhandled("label " + label);
-        return;
+        start = end = script_.code.size();
     }
     if (log && std::getenv("NYAN_FES_TRACE")) log("fes " + name_ + ": " + (call ? "call " : "next ") + label);
     if (call) {
@@ -832,6 +857,10 @@ void FesInstance::skipBlock(bool toElse) {
 }
 
 bool FesInstance::moving(const Object& o, uint64_t at, int depth) const {
+    // A PARTICLE is busy while its layer runs: `ismot` (amakano2SPlus.exe / amakanoPlus.exe 0x71e110:
+    // type 0x17 asks 0x6fd210) and `wait <object>` (0x7019c0 case -4) read +0x158, which the update
+    // 0x645c90 sets after a start and clears once the layer reports it stopped (message 0x139).
+    if (o.type == "PARTICLE") return o.particle.running;
     // A motion's running flag (+0x9c) is up from its start (0x63b480) until its script ends itself
     // (native 38, 0x63c340): a one-shot in the update that gives it its end value ("time >= frames
     // or stopped"), a loop (mcMove, mcRot, ...) only once stopped, by `stop` or a skip. The
@@ -855,6 +884,10 @@ bool FesInstance::animating(uint64_t at) const {
     // motions through the children, 0x5d1500 case -1 -> 0x5c5790).
     if (wiping(at) || at < drawObjHold_) return true;
     for (const auto& o : objects_) {
+        // A PARTICLE's running flag is read by `ismot` and `wait <object>` only (amakano2SPlus.exe
+        // 0x7019c0 case -4); the bare wait (case -1) asks the motions, which a particle layer has
+        // none of (Happiness 2's staff roll starts its petals, then waits on its fades).
+        if (o.type == "PARTICLE") continue;
         if (moving(o, at, 8)) return true;
     }
     return false;
@@ -871,6 +904,8 @@ void FesInstance::tick(uint64_t frame) {
     } inTick{inTick_ = true};
     // Asleep (see setAsleep), the update does nothing (cs2.exe 0x5b4d0c: `CMP [EDI+0x454],0; JNZ`):
     // no statements, no waits checked; a `wait N` falls due by the clock once it wakes.
+    // PARTICLE objects' layers are tasks of their own: they update whatever the script does.
+    stepParticles();
     if (asleep_) return;
     // The hover tested again where the pointer is (the input side's update, before the statements:
     // its task updates first). It waits while another screen takes the input (setInputOff). A
@@ -960,16 +995,23 @@ void FesInstance::tick(uint64_t frame) {
     // has typically just hidden itself after fading to black, and the new screen covers the gap
     // (Hatsumira's settings tabs) instead of the game showing through for a frame.
     if (child_ && child_.get() != before) child_->tick(frame);
-    syncEnables(false);
     // The objects' refresh after the statements (cs2.exe 0x5b8b70 -> 0x5ebfd0 / 0x5edc10): a
-    // button's picture loads, and a frame that is there sets the rectangle it is hit in.
+    // button's picture loads, and a frame that is there sets the rectangle it is hit in; the
+    // update then hands the rectangle and the enable to the input side (syncEnables).
     for (auto& o : objects_) {
         if (o.type != "BUTTON" || str(o.file).empty()) continue;
         if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) {
             o.hitX = f->x, o.hitY = f->y, o.hitBaseX = f->baseX, o.hitBaseY = f->baseY;
             if (o.hitW < 0 || o.hitH < 0) o.hitW = f->w, o.hitH = f->h;
+            o.hitFile = str(o.file), o.hitFrame = o.frame();
         }
     }
+    // PARTICLE objects hand what their keywords asked to their layers (amakano2SPlus.exe 0x645c90,
+    // from the objects' update 0x617a10).
+    for (auto& o : objects_) {
+        if (o.type == "PARTICLE") syncParticle(o);
+    }
+    syncEnables(false);
     // A click identifier lasts until the script has looked at it. A click that arrives while the
     // script is busy elsewhere (a hover handler's `wait 1`: a touch tap delivers hover and click
     // together) is kept a few frames for the loop that polls it, then dropped. Not the engine's:
@@ -1861,6 +1903,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         return;
     }
 
+    if (particleMethod(o, m, args)) return;
     if (auto sc = script_.subcommands.find(m); sc != script_.subcommands.end()) {
         // Expand the subcommand's argument mapping with the call's arguments or the defaults.
         std::vector<std::string> prim;
@@ -2469,8 +2512,14 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         if ((w <= 0 || h <= 0) && !o.file.empty()) {
             if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) w = f->w, h = f->h;
         }
-        globals_.set(arg(0), std::max(0, w));
-        globals_.set(arg(1), std::max(0, h));
+        // A third variable gets 0 (a depth). Each word is evaluated, and one that gives -1 is left
+        // out (amakano2SPlus.exe / amakanoPlus.exe 0x717600, Amakano 2 cs2.exe 0x708550, amakanoPE.exe
+        // 0x6230b0). A word
+        // naming nothing is variable 0, so every one of them lands there and the last, 0, stays.
+        const int32_t vw = arg(0), vh = arg(1), vz = args.size() >= 3 ? arg(2) : -1;
+        if (vw != -1) globals_.set(vw, std::max(0, w));
+        if (vh != -1) globals_.set(vh, std::max(0, h));
+        if (vz != -1) globals_.set(vz, 0);
     } else if (m == "attr" && !args.empty()) {
         // `attr <id> [<x> <y> <w> <h> <colour> vars]` (Happiness 2 cs2.exe 0x685c10, the FE method
         // table's "attr"): for an image kind with a picture, its sprite's attribute point with that
@@ -2601,6 +2650,13 @@ void FesInstance::primitive(Object& o, const std::string& p, const std::vector<s
         o.baseSinceLoad = true;
     } else if (p == "pDepth") {
         o.pri = num(at(0));
+        // A button's `pri` (amakano2SPlus.exe / amakanoPlus.exe 0x71e7e0 -> 0x6f6b00) sets +0x120 to
+        // the value + 20, the index of an array row no longer added, and marks it changed; the
+        // button's next update re-sends the entry at that priority (0x640f30 at 0x6414e2, message
+        // 0x7e), which the input side moves behind its equals (see entryRank). Fitted: the entry is
+        // re-aged when the command runs, in the command's element order; the order of the re-sends
+        // (each button's next update) was not traced.
+        if (o.type == "BUTTON") o.priIndex = 0, o.entrySeq = ++gEntrySeq;
     } else if (p == "pScale") {
         o.scaleX = {o.scaleX.value(motionAt_), static_cast<int32_t>(percent(at(0), 100)), motionAt_, 0};
         o.scaleY = {o.scaleY.value(motionAt_), static_cast<int32_t>(percent(at(1), 100)), motionAt_, 0};
@@ -2753,6 +2809,209 @@ float FesInstance::worldAlpha(const Object& o, uint64_t frame, int depth) const 
     return a;
 }
 
+// PARTICLE (kcFEScriptObjParticle, object type 23; amakano2SPlus.exe and amakanoPlus.exe share the
+// addresses; Happiness 2's cs2.exe in brackets): a particle layer, the kcTaskParticle that scenes'
+// `particle` / `particle2` / `particle3` load, run from the script. The object is made with its task
+// (0x613c01 [0x52ac8a]: "FE Particle"), and its keywords only store into the object:
+//   init <kind> <name> <texture> <count> <depth> (0x71c6c0 -> 0x6fd060 [0x684670 -> 0x65a9b0]): the
+//     five, each number an expression; the load request up (+0x24). Kind 0 is a script,
+//     ptcl/<name>.kcs, anything else a plugin, ptclpi/<name>.ppi (0x645d2e: the folder).
+//   param <n>... (0x71c810 -> 0x6fd0b0 [0x6847c0 -> 0x65aa00]): up to 32 numbers (expressions,
+//     whole numbers made floats) until the first missing one, the rest 0; the object's change flag
+//     up (+0x10, 0x6f5a20).
+//   start (0x71c940 -> 0x6fd150 [0x6848f0 -> 0x65aaa0]), stop (0x714600's case 23 -> 0x6fd180
+//     [0x67a2b0 -> 0x65aad0]): their requests up.
+//   blend [a] (0x7146d0's case 23 -> 0x6fd100 [0x67a390]): the opacity (255 without one), the change
+//     flag up.
+// `attach <plane>` (0x718250: message 0x13c, the plane the plugin follows) is used by no game's
+// script and not ported. The objects' update (0x645c90 [0x566170]) then sends the layer, in this
+// order: the load (0x135 [0x140]) with the object's five and floats of 0; on a change, the floats
+// (0x13a [0x145]) and the opacity (0x13b [0x146]); the start (0x136 [0x141]); the stop (0x137
+// [0x142]). So a start and a stop asked in one update leave it stopped.
+bool FesInstance::particleMethod(Object& o, const std::string& m, const std::vector<std::string>& args) {
+    if (o.type != "PARTICLE") return false;
+    auto& p = o.particle;
+    auto arg = [&](size_t i) { return i < args.size() ? num(args[i]) : 0; };
+    auto word = [&](size_t i) { return i < args.size() ? args[i] : std::string(); };
+    if (m == "init") {
+        p.kind = arg(0);
+        p.name = word(1);
+        p.texture = word(2);
+        p.count = arg(3);
+        p.depth = arg(4);
+        p.load = true;
+        // The layer's render node sits at that depth (0x5e0c90 -> 0x6618b0), among the FE planes,
+        // which sit at their PRI (Nekopara 176): drawn among the screen's containers by it.
+        o.pri = p.depth;
+        return true;
+    }
+    if (m == "param") {
+        p.f = {};
+        for (size_t i = 0; i < args.size() && i < p.f.size(); ++i) p.f[i] = static_cast<float>(num(args[i]));
+        p.dirty = true;
+        return true;
+    }
+    if (m == "start") {
+        p.start = true;
+        return true;
+    }
+    if (m == "stop") {
+        p.stop = true;
+        return true;
+    }
+    if (m == "blend") {
+        p.alpha = args.empty() ? 255 : arg(0);
+        p.dirty = true;
+        return true;
+    }
+    return false;
+}
+
+void FesInstance::syncParticle(Object& o) {
+    auto& p = o.particle;
+    if (p.load) {
+        // 0x135 (kcTaskParticle 0x5e11e0): the block copied in, its floats 0, then the old layer freed
+        // (0x5e0c90 -> 0x5e02b0, its draw taken off) and the new one loaded. It draws again only after
+        // a start (not traced: a load while running keeps +0x340 up, but nothing draws it).
+        p.load = false;
+        p.loaded = true;
+        p.running = false;
+        p.effect.reset();
+        p.layerKind = p.kind;
+        p.layerName = p.name;
+        p.layerTexture = p.texture;
+        p.layerCount = p.count;
+        p.layerDepth = p.depth;
+        p.layerF = {};
+    }
+    if (p.dirty) {
+        // 0x13a: the 32 floats, which a script reads each run (native 35) and a plugin's Init gets;
+        // 0x13b: the opacity, 255 and over made 0x100.
+        p.dirty = false;
+        p.layerF = p.f;
+        p.layerAlpha = p.alpha > 0xfe ? 0x100 : p.alpha;
+        if (p.effect) p.effect->setFloats(p.layerF);
+    }
+    if (p.start) {
+        // 0x136: the records back to their defaults (0x5e1570), the clock from the start (+0x34c 0: the
+        // next update is a script's first run, clock 0), a plugin's Init, the draw callback on
+        // (0x5e0620): a fresh layer, as made here.
+        p.start = false;
+        p.running = false;
+        p.effect.reset();
+        const std::array<int32_t, 2> screen = host_ ? host_->screenSize() : std::array<int32_t, 2>{0, 0};
+        if (p.loaded && screen[0] > 0 && screen[1] > 0) {
+            ParticleParams params;
+            params.count = p.layerCount;
+            params.depth = static_cast<float>(p.layerDepth);
+            params.screenW = static_cast<float>(screen[0]);
+            params.screenH = static_cast<float>(screen[1]);
+            // The texture's canvas (0x5e0c90: 256 x 256 when it does not load).
+            params.texW = params.texH = 256;
+            if (auto ref = assets_.find(p.layerTexture + ".hg3")) {
+                try {
+                    HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
+                    if (!img.frames().empty()) {
+                        params.texW = static_cast<float>(img.frames()[0].totalWidth);
+                        params.texH = static_cast<float>(img.frames()[0].totalHeight);
+                    }
+                } catch (const Error&) {
+                }
+            }
+            params.f = p.layerF;
+            params.readFile = [this](const std::string& name) {
+                if (!assets_.find(name)) return std::string();
+                const Bytes b = assets_.read(name);
+                return std::string(b.begin(), b.end());
+            };
+            // The engine seeds its generators from the clock; a fixed seed per object and start keeps
+            // runs repeatable.
+            const uint32_t seed = static_cast<uint32_t>(frame_ * 2654435761u) ^ static_cast<uint32_t>(o.uid);
+            std::unique_ptr<ParticleEffect> e = p.layerKind == 0 ? ParticleEffect::createScript(p.layerName, params, seed)
+                                                                 : ParticleEffect::create(p.layerName, params, seed);
+            if (log && std::getenv("NYAN_PTCL_TRACE")) {
+                std::string fs;
+                for (float v : p.layerF) fs += " " + std::to_string(static_cast<int32_t>(v));
+                log("fes " + name_ + " " + o.name + " start " + (p.layerKind == 0 ? "ptcl/" : "ptclpi/") + p.layerName + " " +
+                    p.layerTexture + " n" + std::to_string(p.layerCount) + " depth " + std::to_string(p.layerDepth) + " alpha " +
+                    std::to_string(p.layerAlpha) + " tex " + std::to_string(static_cast<int32_t>(params.texW)) + "x" +
+                    std::to_string(static_cast<int32_t>(params.texH)) + " @" + std::to_string(frame_) + fs.substr(0, 100));
+            }
+            if (e) {
+                p.effect = std::move(e);
+                p.running = true;
+                // Its first update (clock 0). Not traced: whether the particle task updates after the
+                // FE task in the same frame; taken so.
+                p.effect->step(1);
+            } else {
+                unhandled(o.name + (p.layerKind == 0 ? ": particle script not reimplemented: " : ": particle plugin not reimplemented: ") +
+                          p.layerName);
+            }
+        }
+    }
+    if (p.stop) {
+        // 0x137: not running, the draw callback off (the node hidden); a plugin's end.
+        if (log && std::getenv("NYAN_PTCL_TRACE") && p.running) log("fes " + name_ + " " + o.name + " stop @" + std::to_string(frame_));
+        p.stop = false;
+        p.running = false;
+        p.effect.reset();
+    }
+}
+
+void FesInstance::stepParticles() {
+    // The layer's update (0x5e0a40) while running: one frame of its clock.
+    for (auto& o : objects_) {
+        if (o.type != "PARTICLE" || !o.particle.running || !o.particle.effect) continue;
+        o.particle.effect->step(1);
+        // NYAN_PTCL_TRACE: every 60 frames, how many records the draw would show and how many
+        // of them on the screen.
+        if (log && std::getenv("NYAN_PTCL_TRACE") && host_ && frame_ % 60 == 0) {
+            const std::array<int32_t, 2> screen = host_->screenSize();
+            const auto quads = projectParticles(*o.particle.effect, static_cast<float>(screen[0]), static_cast<float>(screen[1]),
+                                                std::clamp(o.particle.layerAlpha, 0, 0x100));
+            size_t shown = 0, onScreen = 0;
+            for (const auto& q : quads) {
+                if ((q.alpha[0] | q.alpha[1] | q.alpha[2] | q.alpha[3]) == 0) continue;
+                ++shown;
+                const float x = (q.c[0][0] + q.c[3][0]) * 0.5f, y = (q.c[0][1] + q.c[3][1]) * 0.5f;
+                if (x >= 0 && y >= 0 && x < screen[0] && y < screen[1]) ++onScreen;
+            }
+            log("fes " + name_ + " " + o.name + " @" + std::to_string(frame_) + " records " + std::to_string(quads.size()) +
+                " shown " + std::to_string(shown) + " on screen " + std::to_string(onScreen) + " blend " +
+                std::to_string(o.particle.effect->blend()) + " pri " + std::to_string(o.pri));
+        }
+    }
+}
+
+void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out) const {
+    // The layer's draw callback (0x5e0620): nothing at opacity 0; each record projected about the
+    // screen's centre (projectParticles), its corners' alpha times the opacity >> 8, with the
+    // layer's blend. The FE does not attach the layer to the camera or a plane.
+    const auto& p = o.particle;
+    if (p.layerAlpha == 0 || !p.effect || !host_) return;
+    const std::array<int32_t, 2> screen = host_->screenSize();
+    const auto quads = projectParticles(*p.effect, static_cast<float>(screen[0]), static_cast<float>(screen[1]),
+                                        std::clamp(p.layerAlpha, 0, 0x100));
+    const int8_t blend = static_cast<int8_t>(std::clamp(p.effect->blend(), 0, 5));
+    for (const auto& q : quads) {
+        if ((q.alpha[0] | q.alpha[1] | q.alpha[2] | q.alpha[3]) == 0) continue;
+        FesQuad f;
+        f.texture = p.layerTexture + "|canvas";
+        f.corners = true;
+        f.blend = blend;
+        // Record corners are top-left, top-right, bottom-left, bottom-right; a quad's go round.
+        constexpr int kOrder[4] = {0, 1, 3, 2};
+        for (int k = 0; k < 4; ++k) {
+            const int r = kOrder[k];
+            f.x[k] = q.c[r][0];
+            f.y[k] = q.c[r][1];
+            f.cornerColor[k] = static_cast<uint32_t>(q.alpha[r]) << 24 | q.rgb[r];
+        }
+        f.u0 = q.u0, f.v0 = q.v0, f.u1 = q.u1, f.v1 = q.v1;
+        out.push_back(std::move(f));
+    }
+}
+
 std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     std::vector<FesQuad> out;
     // Debugging: NYAN_FES_DUMP=<frame> lists every object's state at that frame.
@@ -2780,6 +3039,8 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     for (const auto& o : objects_) {
         // Scroll bars outside any plane are drawn on the screen among the planes.
         if (o.container() || (o.type == "SCROLL" && byName_.find(o.plane) == byName_.end())) containers.push_back(&o);
+        // A PARTICLE object's running layer: a render node of its own at its depth (see particleQuads).
+        else if (o.type == "PARTICLE" && o.particle.running && o.particle.effect) containers.push_back(&o);
         // Images declared without a plane are drawn on the screen itself, among the planes by priority
         // (Hatsumira's config: a black image that covers the screen while it fades in).
         // Only ones that show something of their own: a colour, or a chosen frame (user-font sources
@@ -3013,6 +3274,10 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                     }(), frame};
         if (c->type == "SCROLL") {
             if (c->disp) knob(c, Affine{}, 1.0f);
+            continue;
+        }
+        if (c->type == "PARTICLE") {
+            particleQuads(*c, out);
             continue;
         }
         bool loose = !c->container();  // a screen-level image: drawn as its own only item
@@ -3762,82 +4027,182 @@ bool FesInstance::keyPoint(const Object& o, float& x, float& y) const {
 // to test the hover again at its next update without the pointer moving (+0x1490), which gives a
 // button re-enabled under the pointer its FOCUS; a change made in the input side's own update (an
 // event it raised) is lost, as the flag is cleared at its end (0x5778f5; grisaia.exe 0x4b801b).
+// The rectangle goes the same way, and so does a new button: the update that makes one registers
+// it (0x5a -> input 0x7f, no flag of its own) and then sends its rectangle (0x82) and its enable
+// (0x5d -> 0x87), and an update of a changed button sends both again (0x65 -> 0x82, 0x5d), each
+// setting the flag (the input side 0x577b80). A button is changed when it or any plane it is in
+// changes (the setters mark the object and everything in it, 0x6dda30), so a button that appears,
+// moves or comes into view under a resting pointer gets its FOCUS at the next input update.
+// grisaia.exe: register 0x7c, rectangle 0x7f, enable 0x84 (0x4b8270), sent by 0x51e950, marked by
+// 0x5c55a0; amakanoPE.exe 0x5579f0, marked by 0x6019f0; Nekopara's cs2.exe: register 0x7e,
+// rectangle 0x81, enable 0x86 (0x5e6f40), sent by 0x65c220, marked by 0x7483e0. A re-test that
+// finds what the last one found changes nothing, so here only a change of what the hit test sees
+// (the rectangle on the screen, the priority, whether it is tested at all) asks for one.
 void FesInstance::syncEnables(bool fromInput) {
     for (Object& o : objects_) {
         if (o.type != "BUTTON") continue;
         const int8_t e = o.enable ? 1 : 0;
-        if (o.enableSynced == e) continue;
-        const bool registered = o.enableSynced >= 0;  // a new button's first state is no change
-        o.enableSynced = e;
-        if (!o.enable && hovered_ == &o) hovered_ = nullptr;
-        if (registered && !fromInput) rehover_ = true;
+        bool changed = o.enableSynced < 0;  // a new button
+        if (o.enableSynced != e) {
+            o.enableSynced = e;
+            changed = true;
+            if (!o.enable && hovered_ == &o) hovered_ = nullptr;
+        }
+        std::array<double, 5> r{};
+        const std::optional<std::array<double, 5>> now =
+            inputRect(o, r) ? std::optional<std::array<double, 5>>(r) : std::nullopt;
+        if (now != o.inputSynced) {
+            o.inputSynced = now;
+            changed = true;
+        }
+        if (o.hitType != 0 && (o.hitFrame != o.shapeSyncedFrame || o.hitFile != o.shapeSyncedFile)) {
+            o.shapeSyncedFile = o.hitFile, o.shapeSyncedFrame = o.hitFrame;  // a new mask (message 0x90)
+            changed = true;
+        }
+        if (changed && !fromInput) rehover_ = true;
     }
+}
+
+bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
+    if (o.type != "BUTTON" || unmade(o)) return false;
+    // Buttons outside any plane are invisible hit maps in screen coordinates.
+    auto pit = byName_.find(o.plane);
+    const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
+    if (c && worldAlpha(*c, frame_) <= 0) return false;
+    // A button with no image is its SIZE (a full-screen hit map, say).
+    const FrameInfo* f = frameInfo(str(o.file), o.frame());
+    FrameInfo sized{};
+    if (!f && str(o.file).empty() && o.width > 0 && o.height > 0) {
+        sized.w = o.width, sized.h = o.height;
+        f = &sized;
+    }
+    // An index whose frame the image lacks (a hover's `setid 1` on a one-frame hit map) empties
+    // the picture but keeps the rectangle the last load set: the button update builds it from
+    // the object's position, offset and size (cs2.exe 0x5ebfd0), which 0x5edc10 changes only on
+    // a load that finds its frame; the input manager tests only that rectangle (0x578a20,
+    // 0x578740). The same in amakanoPE.exe 0x5579f0 / 0x559040, amakanoPlus.exe 0x640f30 /
+    // 0x6428b0 and grisaia.exe 0x51e950 / 0x51ff90.
+    const FrameInfo* kept = nullptr;
+    if (!f && o.hitW >= 0 && o.hitH >= 0) {
+        sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}};
+        f = kept = &sized;
+    }
+    if (!f) return false;
+    Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, kept) : transform(o, frame_, kept);
+    float x0, y0, x1, y1;
+    t.apply(static_cast<float>(f->x), static_cast<float>(f->y), x0, y0);
+    t.apply(static_cast<float>(f->x + f->w), static_cast<float>(f->y + f->h), x1, y1);
+    // The button's own entry priority decides (hit maps sit above their visible labels; nothing of
+    // the plane goes into it, see entryPri), its age a tie (see hitTest).
+    r = {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1),
+         static_cast<double>(entryPri(o))};
+    return true;
 }
 
 const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
     const Object* hit = nullptr;
-    int64_t bestPri = INT64_MIN;
     for (const auto& o : objects_) {
         // Hidden-but-enabled buttons are clickable: scripts use them as hit maps over visible labels.
         // The input side knows the enable the last object sync gave it (syncEnables).
-        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable) || unmade(o)) continue;
-        // Buttons outside any plane are invisible hit maps in screen coordinates.
-        auto pit = byName_.find(o.plane);
-        const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
-        if (c && worldAlpha(*c, frame_) <= 0) continue;
-        // A button with no image is its SIZE (touch.fes's full-screen `btn_all 1280,720`).
-        const FrameInfo* f = frameInfo(str(o.file), o.frame());
-        FrameInfo sized{};
-        if (!f && str(o.file).empty() && o.width > 0 && o.height > 0) {
-            sized.w = o.width, sized.h = o.height;
-            f = &sized;
-        }
-        // An index whose frame the image lacks (a hover's `setid 1` on a one-frame hit map) empties
-        // the picture but keeps the rectangle the last load set: the button update builds it from
-        // the object's position, offset and size (cs2.exe 0x5ebfd0), which 0x5edc10 changes only on
-        // a load that finds its frame; the input manager tests only that rectangle (0x578a20,
-        // 0x578740). The same in amakanoPE.exe 0x5579f0 / 0x559040, amakanoPlus.exe 0x640f30 /
-        // 0x6428b0 and grisaia.exe 0x51e950 / 0x51ff90.
-        const FrameInfo* kept = nullptr;
-        if (!f && o.hitW >= 0 && o.hitH >= 0) {
-            sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}};
-            f = kept = &sized;
-        }
-        if (!f) continue;
-        Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, kept) : transform(o, frame_, kept);
-        float x0, y0, x1, y1;
-        t.apply(static_cast<float>(f->x), static_cast<float>(f->y), x0, y0);
-        t.apply(static_cast<float>(f->x + f->w), static_cast<float>(f->y + f->h), x1, y1);
-        if (x >= std::min(x0, x1) && x < std::max(x0, x1) && y >= std::min(y0, y1) && y < std::max(y0, y1)) {
-            // The button's own priority decides (hit maps sit above their visible labels);
-            // the container's priority only breaks ties.
-            int64_t pri = static_cast<int64_t>(o.pri) * 1000000 + (c ? c->pri : 0);
-            if (pri > bestPri) bestPri = pri, hit = &o;
+        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
+        std::array<double, 5> r{};
+        if (!inputRect(o, r)) continue;
+        if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3] && hitShape(o, r, x, y)) {
+            if (!hit || entryRank(o).above(entryRank(*hit))) hit = &o;
         }
     }
     return hit;
 }
 
-int32_t FesInstance::layerOf(const Object& o) const {
-    auto pit = byName_.find(o.plane);
-    return pit == byName_.end() ? o.pri : objects_[pit->second].pri;
+// A button whose TYPE is not 0 is hit only where its picture is not clear. Each update that
+// finds the button's picture changed sends it to the input side when TYPE is set (amakano2SPlus.exe
+// and amakanoPlus.exe 0x640f30 at 0x641218: 0x6f90e0 reads TYPE, message 0x5f to the button task
+// 0x5cb810, passed on as 0x90 to kcTaskInput 0x5d3d30), which keeps a one-bit mask of the pixels
+// whose alpha is not 0 (0x5d33e0) for that entry. The hover (0x5d4c10) then tests the mask instead
+// of the rectangle and a press (0x5d4930) both; the entries are in priority order, so a pointer on
+// a clear part of the top button goes on to the ones under it. The mask's origin is the hit
+// rectangle's corner and the pointer is not scaled (0x5d4760). The same in grisaia.exe (0x51e950
+// sends 0x5f; kcTaskInput 0x4b8270 case 0x90 -> 0x4b7920) and Amakano 2's cs2.exe (0x577b80, the
+// mask built in its case 0x93). A picture that does not load sends nothing, so the last mask stays
+// (here: the last picture that loaded, hitFile / hitFrame). The mask is the frame as stored: the
+// picture load (0x6428b0, load mode 0) moves the frame's offset into the object (0x6f6580) and
+// makes the image the frame alone (0x6718c0 offset 0, 0x6718e0 size; grisaia.exe 0x51ff90), so the
+// mask's corner is the rectangle's, as here.
+bool FesInstance::hitShape(const Object& o, const std::array<double, 5>& r, float x, float y) const {
+    if (o.hitType == 0 || o.hitFrame < 0) return true;
+    const std::string& file = o.hitFile;
+    // A composite picture (comma-named) keeps the rectangle: not the engine's, no TYPE button uses one.
+    if (file.empty() || file.find(',') != std::string::npos) return true;
+    auto& m = hitMasks_[file];
+    auto it = m.find(o.hitFrame);
+    if (it == m.end()) {
+        HitMask mask;
+        if (auto ref = assets_.find(file + ".hg3")) {
+            try {
+                HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
+                const auto& frames = img.frames();
+                for (size_t i = 0; i < frames.size(); ++i) {
+                    if (static_cast<int32_t>(frames[i].id) != o.hitFrame) continue;
+                    RgbaImage px = img.decode(i);
+                    mask.w = static_cast<int32_t>(px.width), mask.h = static_cast<int32_t>(px.height);
+                    mask.bits.assign(static_cast<size_t>(mask.w) * mask.h, 0);
+                    for (size_t p = 0; p < mask.bits.size() && p * 4 + 3 < px.pixels.size(); ++p) {
+                        mask.bits[p] = px.pixels[p * 4 + 3] != 0;
+                    }
+                    break;
+                }
+            } catch (const Error&) {
+            }
+        }
+        it = m.emplace(o.hitFrame, std::move(mask)).first;
+    }
+    const HitMask& mask = it->second;
+    if (mask.bits.empty()) return true;  // no picture decoded: the rectangle alone
+    const auto u = static_cast<int32_t>(std::floor(x - r[0])), v = static_cast<int32_t>(std::floor(y - r[1]));
+    if (u < 0 || v < 0 || u >= mask.w || v >= mask.h) return false;
+    return mask.bits[static_cast<size_t>(v) * mask.w + u] != 0;
 }
 
-std::optional<int32_t> FesInstance::hitLayerAt(float x, float y) const {
-    std::optional<int32_t> best;
-    if (const Object* h = hitTest(x, y)) best = layerOf(*h);
-    if (auto low = blockingLayer(); low && (!best || *low > *best)) best = low;
+// The input side keeps one list of entries for every script's buttons, sorted by priority (kcTaskInput
+// amakano2SPlus.exe / amakanoPlus.exe 0x5d3d30: case 0x7c adds an entry with the priority it is
+// sent, the merge 0x5d2de0 keeps the list in descending order; hover 0x5d4c10 and press 0x5d4930
+// walk it from the head and stop at the first enabled entry the pointer is in). A button's entry
+// priority is its object's +0x120 (0x6f6b30) plus 100, sent by the button update 0x640f30 as
+// message 0x57 (button task 0x5cb810 -> 0x7c); +0x120 is the row's PRI (+ the index for an array
+// row without one) + 20 (0x6f6b00, from 0x710e10 / 0x7045e0). Nothing of the button's plane or of
+// its script goes into it, so a child script's button over a parent's is ranked by the two
+// buttons' PRI alone. The same in Amakano 2's cs2.exe (0x5ebfd0: 0x6deb10 + 100) and grisaia.exe
+// (0x51e950: 0x5c6490 + 100), REBELLIONS.exe (0x49786a: 0x4d1010 + 100). The entry's other gate ([0xb], 1 when added; message 0x60 -> 0x85)
+// is changed only by a script native (0x637cc0, in the natives table 0x95d948 of the task 0x5d5530),
+// never by an FE command.
+int32_t FesInstance::entryPri(const Object& o) const { return o.pri + o.priIndex; }
+
+// Equal priorities keep the order the entries were added in, the older first: case 0x7c appends
+// the entry (0x5d4f40) and sorts the list (0x5d2e50, std::list's merge sort), whose merge 0x5d2de0
+// takes a newer entry ahead of an older one only when its priority is higher; case 0x7e (a `pri`
+// re-send, see primitive pDepth) removes the entry and appends it again, behind its equals. The
+// same in amakanoPlus.exe (0x5d3d30 / 0x5d2de0) and grisaia.exe (kcTaskInput 0x4b8270: 0x7c / 0x7e
+// -> sort 0x4b7390, merge 0x4b7320). A button's entry is added by its first update (0x640f30 ->
+// 0x57 -> 0x5cb810 -> 0x7c; once, while the button task has none), so a screen started with
+// `execfes` adds its buttons after its parent's and loses a tie with them. Taken as the order the
+// objects are made in (createObjects): their first updates, one script's in its update list's
+// order and a new script's after the script that started it, are not traced.
+std::optional<FesInstance::EntryRank> FesInstance::hitLayerAt(float x, float y) const {
+    std::optional<EntryRank> best;
+    if (const Object* h = hitTest(x, y)) best = entryRank(*h);
+    if (auto low = blockingLayer(); low && (!best || low->above(*best))) best = low;
     if (child_ && !child_->exited()) {
-        if (auto c = child_->hitLayerAt(x, y); c && (!best || *c > *best)) best = c;
+        if (auto c = child_->hitLayerAt(x, y); c && (!best || c->above(*best))) best = c;
     }
     return best;
 }
 
-std::optional<int32_t> FesInstance::blockingLayer() const {
-    // Engine priorities are an object's pri + 20 (0x749160), the low button's its own value, so
-    // in script terms it sits 20 below `basebtnpri` (65000: just under the dialog's own buttons).
+std::optional<FesInstance::EntryRank> FesInstance::blockingLayer() const {
+    // A button's input entry is its PRI + 20 + 100 (see entryPri), the low button's `basebtnpri`
+    // itself (Amakano 2's cs2.exe 0x5b4d70, case 0xe: message 0x81 with the value), so in PRI terms
+    // it sits 120 below it.
     if (!lowButton_ || !lowButtonEnabled_ || !lowButtonPri_ || sendBtn_ != 0) return std::nullopt;
-    return *lowButtonPri_ - 20;
+    return EntryRank{*lowButtonPri_ - 120, lowButtonSeq_};
 }
 
 bool FesInstance::childTakes(float x, float y) const {
@@ -3845,22 +4210,38 @@ bool FesInstance::childTakes(float x, float y) const {
     if (child_->dragging()) return true;  // a slider drag stays with its script
     const Object* own = hitTest(x, y);
     auto theirs = child_->hitLayerAt(x, y);
-    return !own || (theirs && *theirs >= layerOf(*own));
+    return !own || (theirs && theirs->above(entryRank(*own)));
+}
+
+std::optional<FesInstance::EntryRank> FesInstance::descendantBlockingLayer() const {
+    std::optional<EntryRank> best;
+    for (const FesInstance* c = child_.get(); c && !c->exited(); c = c->child_.get()) {
+        if (auto low = c->blockingLayer(); low && (!best || low->above(*best))) best = low;
+    }
+    return best;
 }
 
 bool FesInstance::childBlocks(float x, float y) const {
-    // A child whose low button keeps clicks takes everything under it, buttons or not.
-    if (!child_ || child_->exited()) return false;
-    auto low = child_->blockingLayer();
+    // A child whose low button keeps clicks takes everything under it, buttons or not. The input
+    // side holds every script's buttons, the low buttons among them, in one list by priority
+    // (Amakano 2's cs2.exe 0x577b80 message 0x7f, sorted by 0x576e40); the hover goes to the
+    // first enabled entry whose rectangle holds the pointer (0x578a20) and a press to the first
+    // that takes it (0x578740). A low button is such an entry, the whole screen at its task's
+    // depth or at `basebtnpri` (the FE update 0x5b4d70 -> 0x5a, 0x5d), so a dialog started by a
+    // dialog keeps the pointer from every script under it, not just from the one that started it
+    // (Happiness 2's yes / no dialog over its text settings, which its config started).
+    // grisaia.exe 0x4b8270 / 0x4b9150 / 0x4b8e70, the same.
+    auto low = descendantBlockingLayer();
     if (!low) return false;
     const Object* own = hitTest(x, y);
-    return !own || *low >= layerOf(*own);
+    return !own || low->above(entryRank(*own));
 }
 
 // A script started with execfes runs beside its parent, and both take input: Amakano 2's config.fes
 // keeps its page tabs and Back / Title / Quit buttons while config_basic / _sound / _etc show the
-// page (its #WAIT loop and tab / sys handlers only run then). Priorities are one space (see draw):
-// the button on the higher plane takes the click, else the child's, then the parent's.
+// page (its #WAIT loop and tab / sys handlers only run then). The input entries are one list (see
+// entryPri): the button with the higher PRI takes the pointer, on a tie the older entry (see
+// hitLayerAt), the parent's unless a `pri` has re-sent it since.
 void FesInstance::pointerMove(float x, float y) {
     // Where the pointer is, whoever takes the move (the wake's and an enable change's re-test look
     // there; a host without its own pointer leaves it to this copy).
@@ -4268,9 +4649,48 @@ FesInstance::Object* FesInstance::scroll2At(float x, float y, float& along, floa
     return best;
 }
 
-const FesInstance::Object* FesInstance::sliderAt(float x, float y) const {
+bool FesInstance::scrollTakes(const Object& o, float x, float y, const Object* hit) const {
+    // kcTaskCtrlScroll (grisaia.exe 0x4fc9c0, set up by message 0x159 from the FE's SCROLL update
+    // 0x523fe0) puts its parts on the input side as buttons of their own: the whole picture at
+    // priority p, the track at p + 1, the arrows at p + 2 and p + 3, the thumb at p + 4, where p is
+    // the PRI column + 20 (0x5c9f80 from 0x5e0be0); a FE button's is its PRI + 20 + 100 (0x5c6460,
+    // 0x51e950). The track starts at frame 1000's top and is frames 1000, 1001 and 1002's heights
+    // long (0x4fcebf..0x4fd146), the thumb travelling inside it. A press on the track or the thumb
+    // is the scroll's (0x4fd8f0, message 9); one on the rest of the picture is passed on (0x5c
+    // with 1: not taken), and the input side offers a press to its entries by priority (0x4b8e70),
+    // so the button under it gets it, and a button above the scroll's priority gets it first
+    // (Fruit's backlog arrow above the track: the picture's top is the arrow's, not the scroll's).
+    // Across, the POS2 frame as before (the width the layer gives the track was not traced).
+    const std::string file = str(o.file);
+    const FrameInfo* a = frameInfo(file, 1000);
+    const FrameInfo* b = frameInfo(file, 1001);
+    const FrameInfo* c = frameInfo(file, 1002);
+    if (!a || !b || !c) return false;
+    Affine t;  // scroll bars without a plane are placed on the screen
+    if (auto pit = byName_.find(o.plane); pit != byName_.end()) {
+        const Object& pl = objects_[pit->second];
+        if (worldAlpha(pl, frame_) <= 0) return false;
+        t = worldTransform(pl, frame_);
+    }
+    const auto ox = static_cast<float>(o.x.value(frame_)), oy = static_cast<float>(o.y.value(frame_));
+    const float top = oy + static_cast<float>(a->y);
+    float x0, y0, x1, y1;
+    t.apply(ox, top, x0, y0);
+    t.apply(ox + static_cast<float>(o.width), top + static_cast<float>(a->h + b->h + c->h), x1, y1);
+    if (x < std::min(x0, x1) || x >= std::max(x0, x1) || y < std::min(y0, y1) || y >= std::max(y0, y1)) return false;
+    // The track's priority against the button's (an array row's PRI also adds the element's index,
+    // entryPri; equal priorities go to the button).
+    return !hit || o.rowPri + o.priIndex + 1 > entryPri(*hit) + 100;
+}
+
+const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object* hit) const {
     for (const auto& o : objects_) {
         if ((o.type != "SLIDER" && o.type != "SCROLL") || !o.disp || !o.enable) continue;
+        const std::string file = str(o.file);
+        if (o.type == "SCROLL" && frameInfo(file, 1000) && frameInfo(file, 1001) && frameInfo(file, 1002)) {
+            if (scrollTakes(o, x, y, hit)) return &o;
+            continue;
+        }
         float x0, x1, y0, y1;
         if (!sliderTrack(o, x0, x1, y0, y1)) continue;
         if (x >= std::min(x0, x1) && x < std::max(x0, x1) && y >= std::min(y0, y1) - 6 && y < std::max(y0, y1) + 6) {
@@ -4323,7 +4743,7 @@ bool FesInstance::mouseDown(float x, float y, bool right) {
             fireEvent(*sc, "SCRL_P");
             return true;
         }
-        if (const Object* sl = sliderAt(x, y)) {
+        if (const Object* sl = sliderAt(x, y, hitTest(x, y))) {
             dragging_ = &objects_[byName_.at(sl->name)];
             dragTo(*dragging_, x);
             return true;

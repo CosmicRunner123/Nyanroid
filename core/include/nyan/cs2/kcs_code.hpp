@@ -34,5 +34,16 @@ std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs);
 // where the motion's start copies them). Two mcShake.kcs exist: Fruit's, Labyrinth's, REBELLIONS'
 // and Ikinari's reads 5 (frames, count, x, y, z), the others' 6 (and a hold after each sway).
 int32_t kcsMotionParameters(ByteSpan kcs);
+// How many `case <value>` instructions (opcode 0x34) the code holds: where a message reaches sscript
+// only if its message switch has a case for it (the focus loss, 0xffff0019, in six of them).
+size_t kcsCaseSites(ByteSpan kcs, int32_t value);
+// sscript's skip test, which the story asks each frame whether it skips (Nekopara 0x0153f4, Fruit
+// 0x01137b, Labyrinth 0x013755): a switch on `keyskip` with cases 0, 1 and 2, whose cases ask for the
+// Force Skip key (`push 12`, `callidx 285`), then the auto tests after the last ask, up to the
+// function's `ret 0, 0`. Whether those tests let the scene's `auto on` keep the key when the fifth
+// number of its `auto` is set (`lnot m[number]`, `land m[scene auto], [sp]`: Nekopara, Amakano 2,
+// Cyanotype, Happiness 2, LSG, Yukikoi, Hatsumira and Amakano+). In Fruit's, Ikinari's, Labyrinth's,
+// Eden's, Himawari's, Amakano 1's and REBELLIONS' the scene's auto holds the key back whatever.
+bool kcsSkipTestReadsAutoNumber(ByteSpan kcs);
 
 }  // namespace nyan::cs2

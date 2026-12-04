@@ -63,7 +63,9 @@ public:
     }
     bool click(float x, float y);
     std::vector<FesInstance::Send> takeSends();
-    // Tells the window the read mode (0 normal, 1 auto, 2 skip) via its MES_MODE callback.
+    // Tells the window the read mode (0 normal, 1 auto, 2 skip) via its MES_MODE callback: skip mode
+    // or Skip to Next Option, the player's auto. The held Force Skip key is no mode to the window
+    // (Availability::forceKeyHeld).
     void setMode(int mode);
     // sscript's MES_SETMAG <mag> (10, or 20 while auto runs sped up) and then MES_AUTOMAG <n> (-1
     // auto off, 0-5 for 1x-32x), to the window and then each ex window (Yukikoi 0x0058c8 ->
@@ -82,6 +84,11 @@ public:
         bool jumping = false;  // Skip to Next Option runs (sscript state 2)
         bool choice = false;   // a choice is up (sscript states 3 select / 23 fselect)
         bool replay = false;   // a recollection replay (sscript boot -2 / -4: no saving)
+        // The scene's `keyskip off` while `frameoff` has put the window away (ScenePlayer::keySkip,
+        // frameoffHidden).
+        bool keySkipOff = false, frameOff = false;
+        bool sceneAuto = false;     // the scene's `auto on` (ScenePlayer::sceneAuto)
+        bool forceKeyHeld = false;  // the Force Skip key held, whether the skip test counts it or not
         // The scene's `sysbtn <n> <0/1>` switches, by MES_SETSTATE slot (sscript 0x0807f6: a
         // table of 17 flags, all on at start, ANDed into each slot's availability at 0x0aab50).
         std::array<bool, 17> buttons{true, true, true, true, true, true, true, true, true,

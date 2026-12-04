@@ -28,8 +28,8 @@ struct WindowLayout {
     // request 100 + N and sscript opens that script over the paused story ("ex btn").
     std::string extraScripts[4];
     std::string extraImages[4][4];  // <btn><exN><img00..03>: $str910..913 for its screen
-    // Scripts that run beside the window (<exN><script> under the style itself, Nekopara's
-    // touch.fes): loaded and shown with it, told its MES_* messages.
+    // Scripts that run beside the window (<exN><script> under the style itself: Nekopara's touch
+    // mode paw): loaded and shown with it, told its MES_* messages.
     std::string sideScripts[4];
     std::string windowPlane;      // the script's top-level window plane object
     // Window-image frames drawn as the window background, back to front (e.g. band + vines).

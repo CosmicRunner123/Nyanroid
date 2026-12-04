@@ -247,6 +247,18 @@ void WindowScript::setMode(int mode) {
 
 void WindowScript::setAvailability(const Availability& a) {
     if (a == avail_) return;
+    Availability rest = a;
+    rest.keySkipOff = avail_.keySkipOff, rest.frameOff = avail_.frameOff;
+    rest.sceneAuto = avail_.sceneAuto, rest.forceKeyHeld = avail_.forceKeyHeld;
+    if (rest == avail_) {
+        // Only `keyskip` / `frameoff`, the scene's auto or the Force Skip key changed: the window
+        // hears of it where the commands do change (sscript's rules note a change of any slot, Fruit
+        // 0x07da53, and tell the window then).
+        const std::vector<int32_t> before = slots();
+        avail_ = a;
+        if (slots() != before) availDirty_ = true;
+        return;
+    }
     // A choice coming up or going: sscript's MES_SELECT <1/0> (Nekopara 0x0044ae, from the
     // select / fselect states), which windows keep in $383 to hide their wait mark and not show
     // skip as running meanwhile (Hatsumira's MES_WAITINPUT, GET_SKIPSTATE).
@@ -329,17 +341,38 @@ std::vector<int32_t> WindowScript::slots() const {
     // the save / load group (11 quick load), 8 always, 9 voice. While skip runs only slot 0 stays
     // live, auto only 1, Skip to Next Option only 3; at a choice skip, auto, next and voice are off.
     // The skip and auto rules hold only while etc/mesbtn/btnmode is 0 (Nekopara's sscript 0x0a762f /
-    // 0x0a84fe: `!m[0x80005b5c] && skip`, `!m[0x80005b5c] && (... || auto)`); with it the slots are
-    // worked out as when neither runs. Skip to Next Option's rule (state 2, 0x0a8019) has no such test.
+    // 0x0a84fe: `!m[0x80005b5c] && skip`, `!m[0x80005b5c] && (... || auto)`), as does the Force Skip
+    // key's (0x0a8f2a); with it the slots are worked out as when none runs. Skip to Next Option's
+    // rule (state 2, 0x0a8019) has no such test.
     const int mode = buttonMode_ ? 0 : mode_;
+    // The scene's `auto on` has the auto rule too (Fruit 0x07f3ee: `lor m[0x20b70], m[0x8000009c]`,
+    // the scene's auto or the player's; Nekopara 0x0a84fe, Labyrinth 0x0a44c9, Amakano 2 0x0ac47c),
+    // which a choice's rule comes before.
+    const bool sceneAuto = avail_.sceneAuto && !buttonMode_ && !avail_.choice;
     std::vector<int32_t> state(12, mode == 0 ? 1 : 0);
     if (avail_.jumping) {
         std::fill(state.begin(), state.end(), 0);
         state[3] = 1;
-    } else if (mode == 1) {
-        state[1] = 1;
     } else if (mode == 2) {
         state[0] = 1;
+    } else if (mode == 1 || sceneAuto) {
+        // Auto leaves only its own button, and that only for the player's: under the scene's auto
+        // (Fruit 0x07f45b `push m[0x20b70]`, Nekopara 0x0a857c) it is off too, so then nothing takes
+        // a click on the window, a right click or a key.
+        std::fill(state.begin(), state.end(), 0);
+        state[1] = sceneAuto ? 0 : 1;
+    } else if (avail_.keySkipOff && avail_.frameOff && !avail_.choice) {
+        // Key skip off while `frameoff` has the window away turns every command off: the rule after
+        // the choice, skip, Skip to Next Option and auto ones (Fruit 0x07f941: `keyskip` m[0x20a24]
+        // 0 and m[0x20994]; Nekopara 0x0a8a62, before its Force Skip rule; the same in all 15
+        // sscripts). So a right click there opens no menu and does not hide the window.
+        std::fill(state.begin(), state.end(), 0);
+    } else if (avail_.forceKeyHeld && !buttonMode_ && !avail_.choice) {
+        // The Force Skip key held turns every command off, the next rule (Fruit 0x07fe09: `push 12;
+        // callidx 285` and the window's FORCESKIP flag m[0x474a4], not modelled; Nekopara 0x0a8f2a
+        // `!m[0x80005b5c] &&` the same, Labyrinth 0x0a4ee4, Amakano 2 0x0acea8): the raw key, not the
+        // skip test, and the window hears no mode for it (no MES_MODE, no MES_PUSH 0).
+        std::fill(state.begin(), state.end(), 0);
     }
     if (!avail_.skip && !avail_.jumping) state[0] = 0;
     if (!avail_.next && !avail_.jumping) state[3] = 0;

@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 38;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 39;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -44,6 +44,9 @@ constexpr uint32_t kVersion = 38;  // 2: read-message flags; 3: looping SE; 4: p
                                    // 36: `autoface`
                                    // 37: script particle layers (`particle` / `particle2`)
                                    // 38: `voiceoff`'s muted voice entries
+                                   // 39: engine motion groups (motions, image tweens, plane values);
+                                   //     `fesds` slots 0 and 1 (their records); whether a choice
+                                   //     has been picked (global data)
 
 class Writer {
 public:
@@ -97,6 +100,8 @@ public:
             for (const auto& k : m.keys) {
                 for (float v : k) f32(v);
             }
+            u8(m.group);
+            u8(m.marked ? 1 : 0);
         }
     }
     void image(const StageImage& img) {
@@ -162,6 +167,7 @@ public:
         u32(static_cast<uint32_t>(img.emotePinned.size()));
         for (const auto& k : img.emotePinned) str(k);
         f32(img.rotation);
+        for (uint8_t g : {img.posGroup, img.alphaGroup, img.scaleGroup}) u8(g);
     }
     void plane(const Plane& p) {
         tween(p.x);
@@ -206,6 +212,12 @@ public:
         str(p.video);
         i32(p.videoPlays);
         u64(p.videoStart);
+        for (const auto& v : p.valueMotions) {
+            u8(v.set ? 1 : 0);
+            u8(v.group);
+            time(v.until);
+            u8(v.timed ? 1 : 0);
+        }
     }
     void text(const MessageText& t) {
         u32(static_cast<uint32_t>(t.spans.size()));
@@ -319,6 +331,14 @@ public:
         u8(r.autoFace ? 1 : 0);
         u32(static_cast<uint32_t>(r.voiceMuted));
         u32(static_cast<uint32_t>(r.voiceMuted >> 32));
+        u32(static_cast<uint32_t>(r.displaySlots.size()));
+        for (const auto& [slot, d] : r.displaySlots) {
+            i32(slot);
+            str(d.script);
+            i32(d.a);
+            i32(d.b);
+            for (int32_t v : d.numbers) i32(v);
+        }
         vars(r.vars);
         stage(r.pending);
         stage(r.shown);
@@ -392,6 +412,12 @@ public:
                 for (auto& k : m.keys) {
                     for (float& v : k) v = f32();
                 }
+            }
+            // Before 39 every motion came back in group 0: a running m2* one-shot then ended at the
+            // next advance or skip, and the next image load no longer stopped it.
+            if (version_ >= 39) {
+                m.group = u8();
+                m.marked = u8() != 0;
             }
         }
         return ms;
@@ -487,6 +513,11 @@ public:
             for (uint32_t k = 0; k < n; ++k) img.emotePinned.insert(str());
         }
         if (version_ >= 25) img.rotation = f32();
+        if (version_ >= 39) {
+            img.posGroup = u8();
+            img.alphaGroup = u8();
+            img.scaleGroup = u8();
+        }
         return img;
     }
     Plane plane() {
@@ -542,6 +573,14 @@ public:
             p.video = str();
             p.videoPlays = i32();
             p.videoStart = u64();
+        }
+        if (version_ >= 39) {
+            for (auto& v : p.valueMotions) {
+                v.set = u8() != 0;
+                v.group = u8();
+                v.until = time();
+                v.timed = u8() != 0;
+            }
         }
         return p;
     }
@@ -704,6 +743,19 @@ public:
             const uint64_t lo = u32();
             r.voiceMuted = lo | (uint64_t{u32()} << 32);
         }
+        if (version >= 39) {
+            // Older saves have none: a load leaves slots 0 and 1 empty, as sscript does for a = 0.
+            uint32_t nd = count();
+            for (uint32_t k = 0; k < nd; ++k) {
+                const int32_t slot = i32();
+                ScenePlayer::DisplaySlot d;
+                d.script = str();
+                d.a = i32();
+                d.b = i32();
+                for (int32_t& v : d.numbers) v = i32();
+                r.displaySlots[slot] = std::move(d);
+            }
+        }
         r.vars = vars();
         r.pending = stage();
         r.shown = stage();
@@ -796,6 +848,7 @@ Bytes encodeGlobal(const GlobalData& g) {
         w.str(k);
         w.str(v);
     }
+    w.i32(g.choicePicked ? 1 : 0);
     return std::move(w.bytes());
 }
 
@@ -850,6 +903,7 @@ GlobalData decodeGlobal(const Bytes& data) {
             g.configText[key] = r.str();
         }
     }
+    if (version >= 39) g.choicePicked = r.i32() != 0;
     return g;
 }
 

@@ -66,6 +66,12 @@ struct FesQuad {
     // (virtual pixels): the MASK object of its plane.
     std::string mask;
     float maskX = 0, maskY = 0, maskW = 0, maskH = 0;
+    // A record of a PARTICLE object's layer: each corner's own colour and opacity (ARGB, in the
+    // corner order above) instead of `alpha`, drawn with the layer's blend (ParticleEffect::blend:
+    // 0 alpha, 1 additive, ...). `texture` is then "<image>|canvas".
+    bool corners = false;
+    std::array<uint32_t, 4> cornerColor{};
+    int8_t blend = 0;
 };
 
 // A running FE script: its objects, variables and control flow. Driven at 60 frames per second.
@@ -158,6 +164,9 @@ public:
         virtual void setConfigFont(const std::string&) {}
         // Frames a glyph takes at text speed `speed` (messpd's scale; startup.xml strframe_frame).
         virtual float framesPerGlyph(int32_t speed) { return static_cast<float>(speed) * 0.5f; }
+        // The game's screen size (startup.xml), which the particle layers of PARTICLE objects work
+        // in; 0, 0 when unknown (no layer then starts).
+        virtual std::array<int32_t, 2> screenSize() const { return {0, 0}; }
     };
 
     struct Object {
@@ -181,8 +190,21 @@ public:
         bool dispColumn = false;     // its #OBJECT row gave DISP
         bool enable = true;
         int8_t enableSynced = -1;  // the enable the input side last heard (syncEnables); -1 not yet
+        // The rectangle and priority the input side last heard (syncEnables; empty: not hit).
+        std::optional<std::array<double, 5>> inputSynced;
         std::optional<std::pair<int32_t, int32_t>> keypos;  // `keypos 1 <x> <y>` (else the size's default)
         int32_t pri = 0;
+        // The PRI column as written. A SCROLL's `pri` holds PRI_P (its plane's draw priority); its
+        // input parts are registered from PRI (see scrollTakes).
+        int32_t rowPri = 0;
+        // An array row that names no element adds each element's index to its PRI for the input
+        // entry (0x710e10, the row's flag 0xda; see entryPri). A later `pri` command sets the value
+        // alone (0x71e7e0 -> 0x6f6b00, no index), so it clears this.
+        int32_t priIndex = 0;
+        // A button's input entry's age (see entryRank): the entry list keeps equal priorities in
+        // the order they were added, so a lower number wins a tie. Set when the script makes its
+        // objects and again when `pri` re-sends the entry; 0 for other objects.
+        uint64_t entrySeq = 0;
         std::string plane;   // PL: container this image is drawn in
         std::string viewport;  // VIEWPORT: the VIEWPORT object whose rectangle clips it
         bool originPlane = false;  // no PL: drawn in the plane over video memory's origin
@@ -203,6 +225,15 @@ public:
         // offset on each load that finds its frame and the size from the first; a frame the image
         // lacks loads nothing and changes neither). x, y, base: the last such frame; w, h: the first.
         int32_t hitX = 0, hitY = 0, hitW = -1, hitH = -1, hitBaseX = 0, hitBaseY = 0;
+        // A BUTTON's TYPE (column 0x37, the row parser 0x705310 -> object +0x260, set on the button
+        // as +0x60c by 0x6f90d0; amakanoPlus.exe and amakano2SPlus.exe, the same addresses): other
+        // than 0, the input side tests the pointer against the picture's shape (see hitShape).
+        int32_t hitType = 0;
+        // The picture whose shape is tested: the last that loaded (file and frame; -1: none yet).
+        std::string hitFile;
+        int32_t hitFrame = -1;
+        std::string shapeSyncedFile;  // the shape the input side last heard (syncEnables)
+        int32_t shapeSyncedFrame = -1;
         int32_t vramX = -1, vramY = -1;  // VRAM: where a plane's surface lies in video memory
         Tween alpha = Tween::constant(255);
         Tween scaleX = Tween::constant(100), scaleY = Tween::constant(100);
@@ -218,6 +249,27 @@ public:
         bool anmPlaying = false;
         uint64_t anmStart = 0;
         std::shared_ptr<AnmPlayer> anmPlayer;
+        // PARTICLE (kcFEScriptObjParticle, type 23; see particleMethod and syncParticle): what
+        // `init` and `param` stored in the object (+0x34 .. +0x13c), the opacity `blend` set
+        // (+0x140), the requests the update passes on (+0x24 load, +0x10 floats and opacity, +0x144
+        // start, +0x148 stop), and its layer (a kcTaskParticle) as those messages left it.
+        struct Particle {
+            int32_t kind = 0;  // 0: a script, ptcl/<name>.kcs; otherwise a plugin, ptclpi/<name>.ppi
+            std::string name, texture;
+            int32_t count = 0, depth = 0;
+            std::array<float, 32> f{};
+            int32_t alpha = 255;
+            bool load = false, dirty = false, start = false, stop = false;
+            // The layer: loaded (0x135), its floats (+0x18c), opacity (+0x354, 0x100 from its
+            // constructor), running (+0x340) and the effect a start made.
+            bool loaded = false, running = false;
+            int32_t layerKind = 0, layerCount = 0, layerDepth = 0;
+            std::string layerName, layerTexture;
+            std::array<float, 32> layerF{};
+            int32_t layerAlpha = 0x100;
+            std::shared_ptr<ParticleEffect> effect;
+        };
+        Particle particle;
         bool colorFill = false; // CPLANE/CIMAGE with COLOR: solid rectangle of SIZE
         uint32_t color = 0;
         std::string group;      // SOUND: bgm / se / voice
@@ -497,6 +549,12 @@ private:
     static bool soundIsBgm(const Object& o);
     int32_t soundChannel(const Object& o) const;
     void primitive(Object& o, const std::string& prim, const std::vector<std::string>& args);
+    // PARTICLE's own keywords (init, param, start; stop and blend's PARTICLE case), and the
+    // update's hand-over of what they asked to the object's layer, then the layer's update.
+    bool particleMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
+    void syncParticle(Object& o);
+    void stepParticles();
+    void particleQuads(const Object& o, std::vector<FesQuad>& out) const;
     // Whether anything moves (cs2.exe 0x601be0: a motion of the object, or of an object inside it,
     // whose running flag +0x9c is still up; mot.int's loops lower it only when stopped), as the
     // update before the frame `at` left it.
@@ -628,8 +686,16 @@ private:
     // the click, so a dialog raised over its parent is modal.
     bool lowButton_ = true, lowButtonEnabled_ = true;
     std::optional<int32_t> lowButtonPri_;
+    uint64_t lowButtonSeq_ = 0;  // its entry's age (see entryRank)
     int32_t sendBtn_ = 1;
-    std::optional<int32_t> blockingLayer() const;  // the low button's layer when it keeps clicks
+    // An input entry's place in the one list every script's buttons share: its priority, then its
+    // age among equal priorities (the older first).
+    struct EntryRank {
+        int32_t pri = 0;
+        uint64_t seq = 0;
+        bool above(const EntryRank& o) const { return pri > o.pri || (pri == o.pri && seq < o.seq); }
+    };
+    std::optional<EntryRank> blockingLayer() const;  // the low button's entry when it keeps clicks
     bool drawStrings_ = true;
     std::set<std::string> hostStrings_;
     std::set<std::string> hostSkipped_;
@@ -644,7 +710,7 @@ private:
     uint64_t scrollAt_ = 0;
     void logMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
     void layoutMethod(Object& o, const std::vector<std::string>& args);
-    const Object* sliderAt(float x, float y) const;
+    const Object* sliderAt(float x, float y, const Object* hit) const;
     static bool sliderUpright(const Object& o);
     static int32_t sliderTop(const Object& o);  // the highest value the bar can take
     // SCROLL2 (kcTaskCtrlScroll2): a thumb of three pieces on the POS2 frame's track.
@@ -715,11 +781,21 @@ private:
     size_t blockStart_ = 0;  // start of the main block, re-run every frame when it ends
     size_t blockEnd_ = 0;    // and its end (an empty block, `#WAIT` right above `#EXIT`, stays empty)
     int32_t exitCodeOfLaunched();
-    int32_t layerOf(const Object& o) const;  // the priority of the plane it is drawn on
-    std::optional<int32_t> hitLayerAt(float x, float y) const;
+    int32_t entryPri(const Object& o) const;  // its input entry's priority, in script terms
+    EntryRank entryRank(const Object& o) const { return {entryPri(o), o.entrySeq}; }
+    std::optional<EntryRank> hitLayerAt(float x, float y) const;
     bool childTakes(float x, float y) const;
     bool childBlocks(float x, float y) const;
+    // The highest blocking low button among the scripts started from this one, at any depth.
+    std::optional<EntryRank> descendantBlockingLayer() const;
     const Object* hitTest(float x, float y) const;
+    // A button's rectangle on the screen as the input side tests it, and its priority (the last
+    // value); false if the hit test passes it by (see hitTest).
+    bool inputRect(const Object& o, std::array<double, 5>& r) const;
+    // Whether the pointer is on an opaque pixel of a TYPE button's picture (see Object::hitType).
+    bool hitShape(const Object& o, const std::array<double, 5>& r, float x, float y) const;
+    // Whether a press at a point that hits the button `hit` (or none) goes to this SCROLL instead.
+    bool scrollTakes(const Object& o, float x, float y, const Object* hit) const;
     void fireEvent(const Object& o, const std::string& event);
 
     // Click identifiers: 0 = no click this frame, -1 = clicked empty space, else the object's uid.
@@ -733,6 +809,12 @@ private:
     std::map<std::string, size_t> unhandled_;
     std::set<std::string> scriptErrors_;
     mutable std::unordered_map<std::string, std::map<int32_t, FrameInfo>> frames_;
+    // The hit shapes of TYPE buttons' pictures: a frame's pixels with alpha other than 0, by file and id.
+    struct HitMask {
+        int32_t w = 0, h = 0;
+        std::vector<uint8_t> bits;
+    };
+    mutable std::unordered_map<std::string, std::map<int32_t, HitMask>> hitMasks_;
 };
 
 }  // namespace nyan::cs2

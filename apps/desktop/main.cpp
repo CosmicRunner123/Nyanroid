@@ -105,7 +105,8 @@ struct Options {
         int vk = 0;
     };
     // Scripted input for captures: --click frame:x,y, --rclick frame:x,y, --key frame:vk,
-    // --press / --move / --release frame:x,y (a drag with the left button)
+    // --press / --move / --release frame:x,y (a drag with the left button), --blur / --focus frame
+    // (the window losing or gaining the focus)
     std::vector<Click> clicks;
     // Answers to the game's dialogs (name entry, questions), in order: `--answer ok`, `--answer no`,
     // `--answer "ok:Text"`. Without one a dialog is accepted as it stands.
@@ -160,6 +161,11 @@ bool parseArgs(int argc, char** argv, Options& o) {
                 c.frame = f;
                 o.clicks.push_back(c);
             }
+        } else if (a == "--blur" || a == "--focus") {
+            Options::Click c{};
+            c.button = a == "--blur" ? -7 : -8;
+            c.frame = std::stoull(next());
+            o.clicks.push_back(c);
         } else if (a == "--key" || a == "--keydown" || a == "--keyup") {
             std::string v = next();
             Options::Click c{};
@@ -466,6 +472,10 @@ int main(int argc, char** argv) {
             case SDL_EVENT_MOUSE_WHEEL:
                 if (ev.wheel.y != 0) session->wheel(ev.wheel.y > 0 ? 1 : -1);
                 break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (!capture) session->windowActive(ev.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+                break;
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP: {
                 bool down = ev.type == SDL_EVENT_KEY_DOWN;
@@ -503,7 +513,9 @@ int main(int argc, char** argv) {
             for (const auto& c : opt.clicks) {
                 if (c.frame == session->frameNumber()) {
                     // Capture target is the virtual size, so virtual == framebuffer pixels.
-                    if (c.button == -2 || c.button == -3) {
+                    if (c.button == -7 || c.button == -8) {
+                        session->windowActive(c.button == -8);
+                    } else if (c.button == -2 || c.button == -3) {
                         session->key(c.vk, c.button == -2);
                     } else if (c.button == -1) {
                         session->wheel(c.vk);
