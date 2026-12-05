@@ -238,76 +238,6 @@ bool sjisDoubleByte(uint32_t cp) {
 }
 
 
-// The engine's image blur (kcImage, applied once when the image loads; grisaia.exe 0x544f60).
-// The frame first grows by the radii into its canvas where there is room (left/right x, top/bottom
-// y), the new area transparent. Then rows, then columns, go through a tent kernel of radius r:
-// weight(d) = ((r + 1 - |d|) * 256 + r / 2) / (r + 1), the window padded with its end pixels.
-// Within a window, transparent and see-through taps take the average colour of the window's
-// non-transparent pixels in proportion to their transparency, so edges don't darken; alpha is
-// blurred with the same weights. Sums scale by 65536 / (r + 1) and round at bit 23.
-void engineBlurPass(std::vector<uint8_t>& px, int w, int h, int r, bool vertical) {
-    if (r <= 0) return;
-    r = std::min(r, 255);
-    std::vector<uint32_t> weight(2 * static_cast<size_t>(r) + 1);
-    for (int d = -r; d <= r; ++d) weight[static_cast<size_t>(d + r)] = static_cast<uint32_t>(((r + 1 - std::abs(d)) * 256 + r / 2) / (r + 1));
-    const uint32_t scale = 0x10000u / static_cast<uint32_t>(r + 1);
-    const int len = vertical ? h : w, lines = vertical ? w : h;
-    std::vector<uint8_t> line(static_cast<size_t>(len + 2 * r) * 4), out(static_cast<size_t>(len) * 4);
-    auto at = [&](int l, int i) -> uint8_t* {
-        return &px[(static_cast<size_t>(vertical ? i : l) * w + (vertical ? l : i)) * 4];
-    };
-    auto round24 = [](uint32_t v) { return static_cast<uint8_t>((v >> 24) + ((v >> 23) & 1)); };
-    for (int l = 0; l < lines; ++l) {
-        for (int i = 0; i < len + 2 * r; ++i) std::memcpy(&line[static_cast<size_t>(i) * 4], at(l, std::clamp(i - r, 0, len - 1)), 4);
-        // Running totals of the window's non-transparent pixels (for its average colour).
-        uint32_t n = 0, tr = 0, tg = 0, tb = 0;
-        auto add = [&](const uint8_t* p, int sign) {
-            if (!p[3]) return;
-            n += sign, tr += sign * p[0], tg += sign * p[1], tb += sign * p[2];
-        };
-        for (int k = 0; k < 2 * r; ++k) add(&line[static_cast<size_t>(k) * 4], 1);
-        for (int i = 0; i < len; ++i) {
-            const uint8_t* win = &line[static_cast<size_t>(i) * 4];
-            add(win + 2 * r * 4, 1);
-            if (i > 0) add(win - 4, -1);
-            uint8_t* o = &out[static_cast<size_t>(i) * 4];
-            if (!n) {
-                std::memset(o, 0, 4);
-                continue;
-            }
-            uint32_t ar = tr / n, ag = tg / n, ab = tb / n;
-            uint32_t sr = 0, sg = 0, sb = 0, sa = 0;
-            for (int k = 0; k <= 2 * r; ++k) {
-                const uint8_t* p = win + k * 4;
-                uint32_t a = p[3], c0 = ar, c1 = ag, c2 = ab;
-                if (a == 255) c0 = p[0], c1 = p[1], c2 = p[2];
-                else if (a) c0 = (p[0] * a + ar * (255 - a)) >> 8, c1 = (p[1] * a + ag * (255 - a)) >> 8, c2 = (p[2] * a + ab * (255 - a)) >> 8;
-                uint32_t wk = weight[static_cast<size_t>(k)];
-                sr += c0 * wk, sg += c1 * wk, sb += c2 * wk, sa += a * wk;
-            }
-            o[0] = round24(sr * scale), o[1] = round24(sg * scale), o[2] = round24(sb * scale), o[3] = round24(sa * scale);
-        }
-        for (int i = 0; i < len; ++i) std::memcpy(at(l, i), &out[static_cast<size_t>(i) * 4], 4);
-    }
-}
-
-void engineBlur(cs2::RgbaImage& img, int& offX, int& offY, int canvasW, int canvasH, int rx, int ry) {
-    rx = std::clamp(rx, 0, 255), ry = std::clamp(ry, 0, 255);
-    const int w = static_cast<int>(img.width), h = static_cast<int>(img.height);
-    int left = std::min(rx, offX), top = std::min(ry, offY);
-    int right = std::max(0, std::min(rx, canvasW - w - offX)), bottom = std::max(0, std::min(ry, canvasH - h - offY));
-    const int nw = w + left + right, nh = h + top + bottom;
-    std::vector<uint8_t> px(static_cast<size_t>(nw) * nh * 4, 0);
-    for (int y = 0; y < h; ++y) {
-        std::memcpy(&px[(static_cast<size_t>(y + top) * nw + left) * 4], &img.pixels[static_cast<size_t>(y) * w * 4], static_cast<size_t>(w) * 4);
-    }
-    engineBlurPass(px, nw, nh, rx, false);
-    engineBlurPass(px, nw, nh, ry, true);
-    img.pixels.assign(px.begin(), px.end());
-    img.width = static_cast<uint32_t>(nw), img.height = static_cast<uint32_t>(nh);
-    offX -= left, offY -= top;
-}
-
 // The engine's image `mode` (kcImage at 0x543040 / 0x543220 / 0x5431c0), rewriting the pixels
 // in place, alpha untouched. 1 mono: Y = trunc(.298912 R) + trunc(.586611 G) + trunc(.114478 B)
 // (per-channel 256-entry tables of float products); 2 sepia: that Y as R + 30, G + 5, B - 35,
@@ -508,13 +438,18 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         return &stored;
     }
 
-    // "name|blur=x,y|mode=nn": the image as the engine's `blur` and then each `mode` conversion
-    // in turn leave it (see engineBlur, engineColorMode).
+    // "name|load=w,h[,w2,h2]|blur=x,y|mode=nn": the image as the engine's load leaves it: resized
+    // to a w x h canvas (cs2::resizeAtLoad), then blurred (cs2::blurImage), REBELLIONS' then resized again
+    // to w2 x h2, then each `mode` conversion in turn (engineColorMode).
     std::string file = name;
     int blurX = 0, blurY = 0;
+    int loadW = 0, loadH = 0, loadW2 = 0, loadH2 = 0;
     std::string colorModes;
     bool canvas = false;  // "|canvas": the frame placed on its whole canvas (texture coordinates span it)
     if (auto bar = file.find('|'); bar != std::string::npos) {
+        if (auto l = file.find("|load=", bar); l != std::string::npos) {
+            std::sscanf(file.c_str() + l + 6, "%d,%d,%d,%d", &loadW, &loadH, &loadW2, &loadH2);
+        }
         if (auto b = file.find("|blur=", bar); b != std::string::npos) std::sscanf(file.c_str() + b + 6, "%d,%d", &blurX, &blurY);
         if (auto m = file.find("|mode=", bar); m != std::string::npos) {
             colorModes = file.substr(m + 6, file.find('|', m + 6) - (m + 6));
@@ -577,14 +512,25 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         }
         t.offsetX = f.offsetX;
         t.offsetY = f.offsetY;
+        int32_t baseX = f.baseX, baseY = f.baseY;
+        int32_t canvasW = static_cast<int32_t>(f.totalWidth), canvasH = static_cast<int32_t>(f.totalHeight);
+        std::vector<cs2::HgAttribute> attributes = f.attributes;
+        if (loadW > 0 && loadH > 0) {
+            // The canvas, else the frame (native 714: kcImage 0x5439f0), as sscript sized it by.
+            if (canvasW <= 0 || canvasH <= 0) canvasW = static_cast<int32_t>(px.width), canvasH = static_cast<int32_t>(px.height);
+            cs2::resizeAtLoad(px, t.offsetX, t.offsetY, baseX, baseY, canvasW, canvasH, &attributes, loadW, loadH, opt_.blockShrink);
+        }
         if (blurX > 0 || blurY > 0) {
-            engineBlur(px, t.offsetX, t.offsetY, static_cast<int>(f.totalWidth), static_cast<int>(f.totalHeight), blurX, blurY);
+            cs2::blurImage(px, t.offsetX, t.offsetY, canvasW, canvasH, blurX, blurY);
+            if (loadW2 > 0 && loadH2 > 0) {
+                cs2::resizeAtLoad(px, t.offsetX, t.offsetY, baseX, baseY, canvasW, canvasH, &attributes, loadW2, loadH2, opt_.blockShrink);
+            }
         }
         for (char c : colorModes) engineColorMode(px, c - '0');
-        if (canvas && f.totalWidth > 0 && f.totalHeight > 0) {
+        if (canvas && canvasW > 0 && canvasH > 0) {
             cs2::RgbaImage full;
-            full.width = f.totalWidth;
-            full.height = f.totalHeight;
+            full.width = static_cast<uint32_t>(canvasW);
+            full.height = static_cast<uint32_t>(canvasH);
             full.pixels.assign(static_cast<size_t>(full.width) * full.height * 4, 0);
             for (uint32_t y = 0; y < px.height; ++y) {
                 int64_t ty = static_cast<int64_t>(y) + t.offsetY;
@@ -601,17 +547,18 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         }
         t.width = static_cast<int>(px.width);
         t.height = static_cast<int>(px.height);
-        t.baseX = f.baseX;
-        t.baseY = f.baseY;
-        t.canvasW = static_cast<int>(f.totalWidth);
-        t.canvasH = static_cast<int>(f.totalHeight);
-        for (const auto& a : f.attributes) t.attributes[a.id] = {a.x, a.y};
+        t.baseX = baseX;
+        t.baseY = baseY;
+        t.canvasW = canvasW;
+        t.canvasH = canvasH;
+        for (const auto& a : attributes) t.attributes[a.id] = {a.x, a.y};
         t.bytes = px.pixels.size();
         glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.pixels.data());
         setTexParams(GL_LINEAR);
+        cs2::recyclePixels(std::move(px.pixels));
     } catch (const Error& e) {
         std::fprintf(stderr, "texture %s: %s\n", name.c_str(), e.what());
         missingTextures_[name] = true;
@@ -843,6 +790,33 @@ StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int
     return xf;
 }
 
+std::string StageRenderer::loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX, float* drawY, bool* none) const {
+    int16_t bx = img.blurX, by = img.blurY;
+    std::string out;
+    if (drawX) *drawX = 1, *drawY = 1;
+    if (none) *none = false;
+    if (img.loadScaled) {
+        const cs2::ImageLoad l = cs2::imageLoad(img, frame, opt_.resizeAfterBlur);
+        bx = l.blurX, by = l.blurY;
+        if (none) *none = l.empty;
+        // A picture too large for one texture once resized (Fruit's 600% backgrounds, 6144 x 3456)
+        // stays at its size and is drawn scaled, blurred before (fitted: not the engine's order).
+        // The limit is a fixed 4096 a side, the same on every device whatever its GL allows.
+        constexpr int64_t kMaxSide = 4096;
+        const int64_t mw = std::max(l.width, l.width2), mh = std::max(l.height, l.height2);
+        if (mw > kMaxSide || mh > kMaxSide) {
+            if (drawX) *drawX = l.scaleX, *drawY = l.scaleY;
+        } else if (l.width > 0 || l.width2 > 0) {
+            const int32_t w = l.width > 0 ? l.width : img.loadCanvasW, h = l.width > 0 ? l.height : img.loadCanvasH;
+            out = "|load=" + std::to_string(w) + "," + std::to_string(h);
+            if (l.width2 > 0) out += "," + std::to_string(l.width2) + "," + std::to_string(l.height2);
+        }
+    }
+    if (bx > 0 || by > 0) out += "|blur=" + std::to_string(bx) + "," + std::to_string(by);
+    if (!img.filterApplied.empty()) out += "|mode=" + img.filterApplied;
+    return out;
+}
+
 void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale,
                               float ox, float oy, float shiftX, float shiftY, ImageMask* mask) {
     if (!plane.visible) return;
@@ -851,17 +825,29 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
     float alpha = (ms.setAlpha >= 0 ? ms.setAlpha : std::clamp(img.alpha.value(frame), 0, 255)) / 255.0f * plane.alpha *
                   ((plane.color >> 24) & 0xFF) / 255.0f;
     if (alpha <= 0 && !mask) return;
-    // `base`: the given canvas point lands on the position instead of the image's own base point.
+    // An image slot's picture is as its load left it: resized by the scale its record had then and
+    // blurred (cs2::imageLoad), drawn at that size (the engine's draw takes no scale: see
+    // cs2::StageImage::loadScaleX); an E-mote bank is drawn at its scale as it goes.
+    float loadDrawX = 1, loadDrawY = 1;
+    bool none = false;
+    const std::string suffix = loadSuffix(img, frame, &loadDrawX, &loadDrawY, &none);
+    // Resized to nothing: the engine's stretch makes an empty picture (grisaia.exe 0x5441a0 takes
+    // the 0-wide result of 0x53d810; Cyanotype 0x594db0 of 0x58d700), which draws nothing.
+    if (none) return;
+    // `base`: the given canvas point lands on the position instead of the image's own base point
+    // (the record's point, on the picture as loaded; a picture drawn scaled instead of resized,
+    // too large for a texture, has its own base scaled by as much).
     if (img.baseX != INT32_MIN && !img.parts.empty()) {
-        if (const Texture* t0 = texture(img.parts.front())) {
-            shiftX += static_cast<float>(t0->baseX - img.baseX);
-            shiftY += static_cast<float>(t0->baseY - img.baseY);
+        if (const Texture* t0 = texture(img.parts.front() + suffix)) {
+            shiftX += static_cast<float>(t0->baseX) * loadDrawX - static_cast<float>(img.baseX);
+            shiftY += static_cast<float>(t0->baseY) * loadDrawY - static_cast<float>(img.baseY);
         }
     }
     float ax = (ms.hasPos ? ms.x : static_cast<float>(img.x.value(frame))) + ms.dx + shiftX;
     float ay = (ms.hasPos ? ms.y : static_cast<float>(img.y.value(frame))) + ms.dy + shiftY;
     float sx = (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.value(frame) / 100.0f + ms.addScaleX) * ms.scaleX;
     float sy = (ms.setScaleY >= 0 ? ms.setScaleY : img.scaleY.value(frame) / 100.0f + ms.addScaleY) * ms.scaleY;
+    if (img.loadScaled) sx = loadDrawX, sy = loadDrawY;
     // `tone`: each colour channel scaled as the image was loaded; values over 100% saturate (the
     // target clamps before blending, like the engine's min(255, c * pct / 100) table).
     struct ToneScope {
@@ -874,7 +860,7 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
 
     if (mask) {
         // The mask's first part, placed as it would be drawn; its bounding box on screen.
-        const Texture* t = img.parts.empty() ? nullptr : texture(img.parts.front());
+        const Texture* t = img.parts.empty() ? nullptr : texture(img.parts.front() + suffix);
         if (!t) return;
         const float rx = static_cast<float>(t->offsetX - t->baseX), ry = static_cast<float>(t->offsetY - t->baseY);
         const float xs[4] = {rx, rx + t->width, rx + t->width, rx};
@@ -936,16 +922,22 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
         quadCorners(mode, tex, c, 0, 0, 1, 1, color, alpha);
     };
     if (img.solid) {
-        emit(Mode::Solid, 0, 0, 0, static_cast<float>(img.solidWidth), static_cast<float>(img.solidHeight),
-             img.solidColor);
+        // A colour fill loads as a picture of its size, resized as any, REBELLIONS' second resize
+        // after a blur too (not traced further; its blur is not drawn).
+        float w = static_cast<float>(img.solidWidth), h = static_cast<float>(img.solidHeight);
+        if (img.loadScaled) {
+            const cs2::ImageLoad l = cs2::imageLoad(img, frame, opt_.resizeAfterBlur);
+            if (l.width > 0) w = static_cast<float>(l.width), h = static_cast<float>(l.height);
+            if (l.width2 > 0) w = static_cast<float>(l.width2), h = static_cast<float>(l.height2);
+        }
+        emit(Mode::Solid, 0, 0, 0, w, h, img.solidColor);
         return;
     }
     // An image of several parts drawn see-through is one image at that opacity: its parts are merged
     // first (Hatsumira's opening sky: a 38% sepia copy of a sky + cloud-layer image would otherwise
     // show the cloud layer's outline wherever both parts stack).
-    const bool blurred = img.blurX > 0 || img.blurY > 0;
-    const std::string blurSuffix = (blurred ? "|blur=" + std::to_string(img.blurX) + "," + std::to_string(img.blurY) : "") +
-                                   (img.filterApplied.empty() ? "" : "|mode=" + img.filterApplied);
+    const bool blurred = suffix.find("|blur=") != std::string::npos;
+    const std::string& blurSuffix = suffix;
     if (img.parts.size() > 1 && alpha < 0.999f && !blurred) {
         bool animated = false;
         for (const auto& part : img.parts) animated = animated || animation(part);
@@ -2948,7 +2940,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                     // Re-based on an attribute point of its frame: draw it as if that were its base.
                     float sx = 0, sy = 0;
                     if (L->faceAttr >= 0 && !img.parts.empty()) {
-                        if (const Texture* t = texture(img.parts.front())) {
+                        if (const Texture* t = texture(img.parts.front() + loadSuffix(img, frame))) {
                             if (auto a = t->attributes.find(static_cast<uint32_t>(L->faceAttr)); a != t->attributes.end()) {
                                 sx = static_cast<float>(t->baseX - a->second.first);
                                 sy = static_cast<float>(t->baseY - a->second.second);

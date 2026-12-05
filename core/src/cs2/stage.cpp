@@ -397,4 +397,53 @@ void stepImageMode(StageImage& img) {
     else if (!img.parts.empty()) img.filterApplied += static_cast<char>('0' + img.filter);
 }
 
+int32_t loadSide(int32_t side, float scale) {
+    const float p = static_cast<float>(side) * scale;  // the product in float, then + 0.5 and floor
+    return static_cast<int32_t>(std::floor(static_cast<double>(p + 0.5f)));
+}
+
+float recordScale(const StageImage& img, uint64_t frame, int axis) {
+    const float r = axis == 0 ? img.recordScaleX : img.recordScaleY;
+    if (!std::isnan(r)) return r;
+    return static_cast<float>((axis == 0 ? img.scaleX : img.scaleY).value(frame)) / 100.0f;
+}
+
+ImageLoad imageLoad(const StageImage& img, uint64_t frame, bool resizeAfterBlur) {
+    ImageLoad l;
+    if (img.loadPending) {
+        l.scaleX = recordScale(img, frame, 0);
+        l.scaleY = recordScale(img, frame, 1);
+        l.blurX = img.blurX, l.blurY = img.blurY;
+    } else {
+        l.scaleX = img.loadScaleX, l.scaleY = img.loadScaleY;
+        l.blurX = img.loadBlurX, l.blurY = img.loadBlurY;
+    }
+    const int32_t cw = img.loadCanvasW, ch = img.loadCanvasH;
+    if (cw <= 0 || ch <= 0) return l;
+    // sscript resizes when either scale is not 1 (Fruit 0x06ebf1..0x06ec76).
+    if (l.scaleX != 1.0f || l.scaleY != 1.0f) {
+        l.width = loadSide(cw, l.scaleX);
+        l.height = loadSide(ch, l.scaleY);
+        if (l.width <= 0 || l.height <= 0) {
+            l.empty = true;
+            l.width = l.height = 0;
+            return l;
+        }
+    }
+    if (resizeAfterBlur && (l.blurX > 0 || l.blurY > 0)) {
+        // The canvas the first resize left (kcImage's (int)(canvas x f + 0.5), the blur keeps it).
+        int32_t w = cw, h = ch;
+        if (l.width > 0) {
+            const float fx = static_cast<float>(l.width) / static_cast<float>(cw);
+            const float fy = static_cast<float>(l.height) / static_cast<float>(ch);
+            const float px = static_cast<float>(cw) * fx, py = static_cast<float>(ch) * fy;
+            w = static_cast<int32_t>(px + 0.5f), h = static_cast<int32_t>(py + 0.5f);
+        }
+        const int32_t w2 = loadSide(w, l.scaleX), h2 = loadSide(h, l.scaleY);
+        if (w2 <= 0 || h2 <= 0) l.empty = true;
+        else if (w2 != w || h2 != h) l.width2 = w2, l.height2 = h2;
+    }
+    return l;
+}
+
 }  // namespace nyan::cs2

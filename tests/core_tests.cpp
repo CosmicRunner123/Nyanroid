@@ -3077,6 +3077,357 @@ void testVoicesAndShake() {
     fs::remove_all(dir);
 }
 
+// A load resizes an image slot's picture by its record's scale and then blurs it; `scale` and `blur`
+// on a shown picture wait for the next load (StageImage::loadScaleX), and the engine's stretch.
+void testImageLoadScale() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    {
+        // The stretch (grisaia.exe 0x53d270): a 2 x 1 picture to 4 x 1, the right edge repeated.
+        RgbaImage s;
+        s.width = 2, s.height = 1;
+        s.pixels = {10, 20, 30, 255, 21, 40, 61, 255};
+        RgbaImage d = stretchImage(s, 4, 1, false);
+        CHECK_EQ(d.pixels.size(), size_t{16});
+        if (d.pixels.size() == 16) {
+            CHECK_EQ(int{d.pixels[0]}, 10);
+            CHECK_EQ(int{d.pixels[4]}, 15);
+            CHECK_EQ(int{d.pixels[6]}, 45);
+            CHECK_EQ(int{d.pixels[7]}, 255);
+            CHECK_EQ(int{d.pixels[8]}, 21);
+            CHECK_EQ(int{d.pixels[12]}, 21);
+        }
+        // Shrinking more than 4 times: spans (grisaia.exe 0x53d810) or fixed blocks (Cyanotype 0x58d700).
+        RgbaImage w;
+        w.width = 11, w.height = 1;
+        for (int i = 0; i < 11; ++i) w.pixels.insert(w.pixels.end(), {static_cast<uint8_t>(i * 10), 0, 0, 255});
+        RgbaImage spans = stretchImage(w, 2, 1, false), blocks = stretchImage(w, 2, 1, true);
+        CHECK_EQ(spans.pixels.size() == 8 ? int{spans.pixels[0]} : -1, 20);
+        CHECK_EQ(spans.pixels.size() == 8 ? int{spans.pixels[4]} : -1, 75);
+        CHECK_EQ(blocks.pixels.size() == 8 ? int{blocks.pixels[4]} : -1, 70);
+        // The resize: frame, offset, canvas and base by f = 150 / 100, + 0.5, truncated.
+        RgbaImage f;
+        f.width = f.height = 10;
+        f.pixels.assign(400, 255);
+        int32_t ox = 20, oy = 10, bx = 50, by = 25, cw = 100, ch = 50;
+        resizeAtLoad(f, ox, oy, bx, by, cw, ch, nullptr, 150, 75, false);
+        CHECK_EQ(f.width, 15u);
+        CHECK_EQ(f.height, 15u);
+        CHECK_EQ(ox, 30);
+        CHECK_EQ(oy, 15);
+        CHECK_EQ(bx, 75);
+        CHECK_EQ(by, 38);
+        CHECK_EQ(cw, 150);
+        CHECK_EQ(loadSide(1818, 1.5f), 2727);
+        // Resized to nothing on an axis: an empty picture.
+        StageImage e;
+        e.loadPending = true, e.loadCanvasW = 100, e.loadCanvasH = 50;
+        e.scaleY = Tween::constant(0);
+        CHECK_EQ(imageLoad(e, 0, false).empty, true);
+        e.scaleY = Tween::constant(1);  // 0.5 px: floor(0.5 + 0.5) = 1
+        CHECK_EQ(imageLoad(e, 0, false).empty, false);
+        CHECK_EQ(imageLoad(e, 0, false).height, 1);
+    }
+    const fs::path dir = fs::temp_directory_path() / ("nyan-loadscale-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"ls.cst", cstFile({{T::Command, "bg 0 $ff0000ff 100 50 0 0"},
+                            {T::Command, "bg 0 scale 150% 150%"},
+                            {T::Command, "bg 0 blur 2 2"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 scale 50% 50%"},
+                            {T::Command, "bg 0 blur 7 7"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 $ff00ff00 100 50 0 0"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("ls");
+        p.tick();
+        const auto& bg = p.stage().layer(Layer::Bg);
+        auto load = [&] { return bg.count(0) ? imageLoad(bg.at(0), p.frame(), false) : ImageLoad{}; };
+        // The frame of the load: the record as its lines leave it.
+        CHECK_EQ(load().width, 150);
+        CHECK_EQ(load().height, 75);
+        CHECK_EQ(load().blurX, int16_t{2});
+        // REBELLIONS' second resize after the blur: the resized canvas by the scale again.
+        CHECK_EQ(bg.count(0) ? imageLoad(bg.at(0), p.frame(), true).width2 : 0, 225);
+        CHECK_EQ(bg.count(0) ? imageLoad(bg.at(0), p.frame(), true).height2 : 0, 113);
+        p.tick();
+        CHECK_EQ(bg.count(0) ? bg.at(0).loadPending : true, false);
+        CHECK_EQ(load().width, 150);
+        // On the picture shown: the record only.
+        p.revealAll();
+        p.advance();
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        p.tick();
+        CHECK_EQ(bg.count(0) ? bg.at(0).scaleX.value(p.frame()) : 0, 50);
+        CHECK_EQ(load().width, 150);
+        CHECK_EQ(load().blurX, int16_t{2});
+        // The next load takes them.
+        p.revealAll();
+        p.advance();
+        p.tick();
+        p.tick();
+        CHECK_EQ(load().width, 50);
+        CHECK_EQ(load().height, 25);
+        CHECK_EQ(load().blurY, int16_t{7});
+        // A save loads every picture again from its record.
+        auto r = p.capture();
+        CHECK_EQ(r.has_value(), true);
+        if (r) {
+            SaveFile sf;
+            sf.resume = *r;
+            ScenePlayer q(assets, vars);
+            q.load(decodeSave(encodeSave(sf, p.frame()), q.frame()).resume, 0, 0);
+            const auto& qbg = q.stage().layer(Layer::Bg);
+            CHECK_EQ(qbg.count(0) ? imageLoad(qbg.at(0), q.frame(), false).width : 0, 50);
+        }
+    }
+    fs::remove_all(dir);
+    // A scale motion reaches the record (and so a load) only once it has settled.
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"ms.cst", cstFile({{T::Command, "bg 0 $ff0000ff 100 50 0 0"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 mscale 10 200 200"},
+                            {T::Command, "bg 0 $ff00ff00 100 50 0 0"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 $ff0000ff 100 50 0 0"},
+                            {T::Input, ""}})},
+        {"ck.cst", cstFile({{T::Command, "bg 0 $ff0000ff 100 50 0 0"},
+                            {T::Command, "bg 0 scale 150% 150%"},
+                            {T::Input, ""},
+                            {T::Command, "bg 0 scale 50% 50%"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("ms");
+        p.tick();
+        const auto& bg = p.stage().layer(Layer::Bg);
+        auto load = [&] { return bg.count(0) ? imageLoad(bg.at(0), p.frame(), false) : ImageLoad{}; };
+        p.revealAll();
+        p.advance();
+        p.tick();
+        // Loaded in the frame the motion began: the record's 100%.
+        CHECK_EQ(load().width, 0);
+        for (int i = 0; i < 20; ++i) p.tick();
+        CHECK_EQ(load().width, 0);
+        p.revealAll();
+        p.advance();
+        p.tick();
+        p.tick();
+        CHECK_EQ(load().width, 200);
+        CHECK_EQ(load().height, 100);
+    }
+    {
+        // A click before the next tick: its lines come after the load's frame.
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("ck");
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        p.revealAll();
+        p.advance();
+        p.tick();
+        const auto& bg = p.stage().layer(Layer::Bg);
+        CHECK_EQ(bg.count(0) ? imageLoad(bg.at(0), p.frame(), false).width : 0, 150);
+    }
+    fs::remove_all(dir);
+}
+
+// The engine's blur as it was first written here, one window at a time: the reference blurImage
+// must match bit for bit.
+void referenceBlurPass(std::vector<uint8_t>& px, int w, int h, int r, bool vertical) {
+    if (r <= 0) return;
+    r = std::min(r, 255);
+    std::vector<uint32_t> weight(2 * static_cast<size_t>(r) + 1);
+    for (int d = -r; d <= r; ++d) weight[static_cast<size_t>(d + r)] = static_cast<uint32_t>(((r + 1 - std::abs(d)) * 256 + r / 2) / (r + 1));
+    const uint32_t scale = 0x10000u / static_cast<uint32_t>(r + 1);
+    const int len = vertical ? h : w, lines = vertical ? w : h;
+    std::vector<uint8_t> line(static_cast<size_t>(len + 2 * r) * 4), out(static_cast<size_t>(len) * 4);
+    auto at = [&](int l, int i) -> uint8_t* { return &px[(static_cast<size_t>(vertical ? i : l) * w + (vertical ? l : i)) * 4]; };
+    auto round24 = [](uint32_t v) { return static_cast<uint8_t>((v >> 24) + ((v >> 23) & 1)); };
+    for (int l = 0; l < lines; ++l) {
+        for (int i = 0; i < len + 2 * r; ++i) std::memcpy(&line[static_cast<size_t>(i) * 4], at(l, std::clamp(i - r, 0, len - 1)), 4);
+        uint32_t n = 0, tr = 0, tg = 0, tb = 0;
+        auto add = [&](const uint8_t* p, int sign) {
+            if (!p[3]) return;
+            n += sign, tr += sign * p[0], tg += sign * p[1], tb += sign * p[2];
+        };
+        for (int k = 0; k < 2 * r; ++k) add(&line[static_cast<size_t>(k) * 4], 1);
+        for (int i = 0; i < len; ++i) {
+            const uint8_t* win = &line[static_cast<size_t>(i) * 4];
+            add(win + 2 * r * 4, 1);
+            if (i > 0) add(win - 4, -1);
+            uint8_t* o = &out[static_cast<size_t>(i) * 4];
+            if (!n) {
+                std::memset(o, 0, 4);
+                continue;
+            }
+            uint32_t ar = tr / n, ag = tg / n, ab = tb / n;
+            uint32_t sr = 0, sg = 0, sb = 0, sa = 0;
+            for (int k = 0; k <= 2 * r; ++k) {
+                const uint8_t* p = win + k * 4;
+                uint32_t a = p[3], c0 = ar, c1 = ag, c2 = ab;
+                if (a == 255) c0 = p[0], c1 = p[1], c2 = p[2];
+                else if (a) c0 = (p[0] * a + ar * (255 - a)) >> 8, c1 = (p[1] * a + ag * (255 - a)) >> 8, c2 = (p[2] * a + ab * (255 - a)) >> 8;
+                uint32_t wk = weight[static_cast<size_t>(k)];
+                sr += c0 * wk, sg += c1 * wk, sb += c2 * wk, sa += a * wk;
+            }
+            o[0] = round24(sr * scale), o[1] = round24(sg * scale), o[2] = round24(sb * scale), o[3] = round24(sa * scale);
+        }
+        for (int i = 0; i < len; ++i) std::memcpy(at(l, i), &out[static_cast<size_t>(i) * 4], 4);
+    }
+}
+
+void referenceBlur(nyan::cs2::RgbaImage& img, int& offX, int& offY, int canvasW, int canvasH, int rx, int ry) {
+    rx = std::clamp(rx, 0, 255), ry = std::clamp(ry, 0, 255);
+    const int w = static_cast<int>(img.width), h = static_cast<int>(img.height);
+    int left = std::min(rx, offX), top = std::min(ry, offY);
+    int right = std::max(0, std::min(rx, canvasW - w - offX)), bottom = std::max(0, std::min(ry, canvasH - h - offY));
+    const int nw = w + left + right, nh = h + top + bottom;
+    std::vector<uint8_t> px(static_cast<size_t>(nw) * nh * 4, 0);
+    for (int y = 0; y < h; ++y) {
+        std::memcpy(&px[(static_cast<size_t>(y + top) * nw + left) * 4], &img.pixels[static_cast<size_t>(y) * w * 4], static_cast<size_t>(w) * 4);
+    }
+    referenceBlurPass(px, nw, nh, rx, false);
+    referenceBlurPass(px, nw, nh, ry, true);
+    img.pixels.assign(px.begin(), px.end());
+    img.width = static_cast<uint32_t>(nw), img.height = static_cast<uint32_t>(nh);
+    offX -= left, offY -= top;
+}
+
+// The engine's stretch as it was first written here, one pixel at a time: stretchImage's
+// bilinear (by columns worked out once, rows split between threads) must match it bit for bit.
+nyan::cs2::RgbaImage referenceBilinear(const nyan::cs2::RgbaImage& s, uint32_t w, uint32_t h) {
+    nyan::cs2::RgbaImage d;
+    d.width = w, d.height = h;
+    d.pixels.assign(static_cast<size_t>(w) * h * 4, 0);
+    const int32_t sw = static_cast<int32_t>(s.width), sh = static_cast<int32_t>(s.height);
+    const int32_t stepX = (sw << 15) / static_cast<int32_t>(w), stepY = (sh << 15) / static_cast<int32_t>(h);
+    auto at = [&](int32_t x, int32_t y) { return &s.pixels[(static_cast<size_t>(y) * s.width + static_cast<size_t>(x)) * 4]; };
+    for (uint32_t dy = 0; dy < h; ++dy) {
+        const int32_t sy = static_cast<int32_t>(dy) * stepY, y = sy >> 15;
+        if (y >= sh) continue;
+        for (uint32_t dx = 0; dx < w; ++dx) {
+            const int32_t sx = static_cast<int32_t>(dx) * stepX, x = sx >> 15;
+            if (x >= sw) continue;
+            const uint8_t* p00 = at(x, y);
+            const uint8_t* p10 = x < sw - 1 ? at(x + 1, y) : p00;
+            const uint8_t *p01 = p00, *p11 = p00;
+            if (y < sh - 1) {
+                p01 = at(x, y + 1);
+                p11 = x < sw - 1 ? at(x + 1, y + 1) : p00;
+            }
+            const int32_t alpha = p00[3] + p10[3] + p01[3] + p11[3];
+            if (alpha == 0) continue;
+            const int32_t fx = sx & 0x7fff, fy = sy & 0x7fff;
+            const int32_t w00 = ((0x8000 - fy) * (0x8000 - fx)) >> 15, w10 = ((0x8000 - fy) * fx) >> 15;
+            const int32_t w01 = ((0x8000 - fx) * fy) >> 15, w11 = (fy * fx) >> 15;
+            uint8_t* o = &d.pixels[(static_cast<size_t>(dy) * w + dx) * 4];
+            for (int c = 0; c < 4; ++c) o[c] = static_cast<uint8_t>((p00[c] * w00 + p10[c] * w10 + p01[c] * w01 + p11[c] * w11) >> 15);
+            if (alpha == 4 * 255) o[3] = 255;
+        }
+    }
+    return d;
+}
+
+void testStretchMatchesReference() {
+    using namespace nyan::cs2;
+    uint64_t seed = 0x2545f4914f6cdd1dull;
+    auto rnd = [&](uint32_t n) {
+        seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+        return static_cast<uint32_t>(seed % n);
+    };
+    int mismatches = 0, cases = 0;
+    for (int i = 0; i < 1500; ++i) {
+        const bool big = i % 100 == 0;
+        RgbaImage s;
+        s.width = 1 + rnd(big ? 600 : 40), s.height = 1 + rnd(big ? 400 : 40);
+        s.pixels.resize(static_cast<size_t>(s.width) * s.height * 4);
+        const int kind = static_cast<int>(rnd(3));
+        for (size_t k = 0; k < s.pixels.size(); ++k) {
+            s.pixels[k] = static_cast<uint8_t>(rnd(256));
+            if (k % 4 == 3 && kind == 0) s.pixels[k] = 255;
+            if (k % 4 == 3 && kind == 1) s.pixels[k] = rnd(2) ? 255 : 0;
+        }
+        // Growing on either axis or shrinking by up to 4 times (the bilinear range).
+        auto side = [&](uint32_t v) { return std::max(1u, (v + 3) / 4 + rnd(v * 3)); };
+        const uint32_t w = side(s.width), h = side(s.height);
+        if (w * 4 < s.width || h * 4 < s.height || (w >= s.width && h >= s.height && w == s.width && h == s.height)) continue;
+        // A buffer given back first, so the stretch's reused (unspecified) memory is covered.
+        if (big) recyclePixels(nyan::Bytes(std::max<size_t>(static_cast<size_t>(w) * h * 4, size_t{8} << 20), 0xAB));
+        ++cases;
+        if (stretchImage(s, w, h, false).pixels != referenceBilinear(s, w, h).pixels) ++mismatches;
+    }
+    CHECK_EQ(cases > 1000, true);
+    CHECK_EQ(mismatches, 0);
+}
+
+// blurImage's running sums give the reference's pixels exactly: every radius 1..255 on small
+// pictures and many random pictures (opaque, clear and opaque in blocks, see-through), sizes,
+// offsets and radii, some large enough to be split between threads.
+void testBlurMatchesReference() {
+    using namespace nyan::cs2;
+    uint64_t seed = 0x9e3779b97f4a7c15ull;
+    auto rnd = [&](uint32_t n) {
+        seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+        return static_cast<uint32_t>(seed % n);
+    };
+    int mismatches = 0, cases = 0;
+    auto check = [&](int w, int h, int alphaKind, int ox, int oy, int cw, int ch, int rx, int ry) {
+        RgbaImage img;
+        img.width = static_cast<uint32_t>(w), img.height = static_cast<uint32_t>(h);
+        img.pixels.resize(static_cast<size_t>(w) * h * 4);
+        const int bx = 1 + static_cast<int>(rnd(8)), by = 1 + static_cast<int>(rnd(8));
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                uint8_t* p = &img.pixels[(static_cast<size_t>(y) * w + x) * 4];
+                for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(rnd(256));
+                switch (alphaKind) {
+                case 0: p[3] = 255; break;
+                case 1: p[3] = ((x / bx + y / by) & 1) ? 255 : 0; break;
+                case 2: p[3] = static_cast<uint8_t>(rnd(256)); break;
+                case 3: p[3] = rnd(40) == 0 ? static_cast<uint8_t>(rnd(256)) : 255; break;
+                default: p[3] = rnd(3) == 0 ? 0 : (rnd(30) == 0 ? static_cast<uint8_t>(1 + rnd(254)) : 255); break;
+                }
+            }
+        }
+        RgbaImage a = img, b = img;
+        int ax = ox, ay = oy, bxo = ox, byo = oy;
+        referenceBlur(a, ax, ay, cw, ch, rx, ry);
+        blurImage(b, bxo, byo, cw, ch, rx, ry);
+        ++cases;
+        if (a.width != b.width || a.height != b.height || a.pixels != b.pixels || ax != bxo || ay != byo) ++mismatches;
+    };
+    for (int r = 1; r <= 255; ++r) check(7 + static_cast<int>(rnd(30)), 5 + static_cast<int>(rnd(20)), r % 5, 0, 0, 0, 0, r, 256 - r);
+    for (int i = 0; i < 3000; ++i) {
+        const int w = 1 + static_cast<int>(rnd(48)), h = 1 + static_cast<int>(rnd(48));
+        const int ox = static_cast<int>(rnd(12)), oy = static_cast<int>(rnd(12));
+        const int cw = w + ox + static_cast<int>(rnd(12)), ch = h + oy + static_cast<int>(rnd(12));
+        const int rx = rnd(4) == 0 ? 0 : static_cast<int>(rnd(i % 10 == 0 ? 300 : 24));
+        const int ry = rnd(4) == 0 ? 0 : static_cast<int>(rnd(i % 10 == 1 ? 300 : 24));
+        check(w, h, static_cast<int>(rnd(5)), ox, oy, cw, ch, rx, ry);
+    }
+    for (int i = 0; i < 10; ++i) check(500 + static_cast<int>(rnd(300)), 300 + static_cast<int>(rnd(200)), i % 5, 5, 5, 1000, 800, 1 + static_cast<int>(rnd(12)), 1 + static_cast<int>(rnd(12)));
+    CHECK_EQ(cases, 3265);
+    CHECK_EQ(mismatches, 0);
+}
+
 // Image slot commands as every sscript runs them: `<slot> <n> 0 ...` loads a picture named "0",
 // which no game has, so the picture goes and the slot's properties stay; `blur` with one number
 // blurs across only; and the motion groups come through a save.
@@ -4522,6 +4873,9 @@ int main() {
     testDisplaySlots();
     testVoicesAndShake();
     testImageSlotLoads();
+    testImageLoadScale();
+    testBlurMatchesReference();
+    testStretchMatchesReference();
     testSoundChannels();
     testKeyOrder();
     testStoryInputModes();

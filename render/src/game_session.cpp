@@ -59,6 +59,13 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
         ro.planeVram[i] = {d.vramX, d.vramY, d.width, d.height};
     }
     ro.imageShift = lay.imageShift;
+    // Cyanotype's cs2.exe (2.6.1.90) shrinks by blocks (0x58d700), as the 2.6.1.76 to 2.6.1.92 exes
+    // here (Nekopara, Hatsumira, LSG, Amakano 2, Yukikoi, Happiness 2: the same code); grisaia.exe
+    // (2.6.1.70) by spans (0x53d810), as the 2.6.1.72 to 2.6.1.74 ones (Labyrinth, Eden, Himawari,
+    // Amakano 1, Amakano+, Amakano Second Season+). Older (REBELLIONS, Ikinari): not looked at; no
+    // scene of theirs shrinks a picture that far.
+    ro.blockShrink = game_->engineVersion() >= 0x000200060001004Cull;
+    ro.resizeAfterBlur = game_->resizesAfterBlur();
     // Save thumbnails: "@save:<slot>:<version>".
     ro.externalTexture = [this](const std::string& name, int& w, int& h, Bytes& rgba) {
         if (!name.starts_with("@save:")) return false;

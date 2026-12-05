@@ -58,6 +58,7 @@ struct ImageGeometry {
     int32_t width = 0, height = 0;
     int32_t offsetX = 0, offsetY = 0;
     int32_t baseX = 0, baseY = 0;
+    int32_t canvasWidth = 0, canvasHeight = 0;
     std::vector<HgAttribute> attributes;
 };
 
@@ -132,6 +133,8 @@ public:
     // `mode` on a loaded image applies on the next frame (every sscript after Fruit's; Fruit's applies
     // it only at a load): read from the game's sscript (kcsNativeCallSites).
     void setModeEachFrame(bool on) { modeEachFrame_ = on; }
+    // REBELLIONS' image load resizes a blurred picture a second time (cs2::imageLoad; Game::resizesAfterBlur).
+    void setResizeAfterBlur(bool on) { resizeAfterBlur_ = on; }
     // `mcshake`'s sixth number, a hold after each sway: read where the game's mcShake.kcs takes six
     // parameters (kcsMotionParameters).
     void setShakeHold(bool on) { shakeHold_ = on; }
@@ -366,6 +369,12 @@ public:
     std::function<void(const std::string&)> log;
 
     const ImageGeometry* geometry(const std::string& asset);
+    // An image slot's load (StageImage::loadScaleX): marked by its load command, taken from the
+    // record by the frame's update (takePendingLoads, at the next tick) or at once (a load from a save,
+    // mode 0's reload).
+    void markLoad(Layer layer, StageImage& img);
+    void loadImageRecord(StageImage& img);
+    void takePendingLoads();
 
     // Backlog: every message shown, oldest first (the message log screen reads it).
     struct LogEntry {
@@ -775,6 +784,7 @@ private:
     int32_t autoChannel_ = 0;
     bool olderSound_ = false;
     bool modeEachFrame_ = true;
+    bool resizeAfterBlur_ = false;
     bool shakeHold_ = false;
     int32_t particleEvery_ = 1;
     bool textStyles_ = false;

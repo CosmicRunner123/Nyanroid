@@ -115,6 +115,11 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // loss (GameSession::windowActive), as the game's own sscript has them.
         sceneAutoKeepsSkip_ = kcsSkipTestReadsAutoNumber(sscript);
         focusMessage_ = kcsCaseSites(sscript, static_cast<int32_t>(0xffff0019u)) != 0;
+        // REBELLIONS' image load resizes a blurred picture by the scale a second time (native 730
+        // at 0x07f0d9 and again at 0x07f458, after the blur at 0x07f2ea); every other sscript
+        // calls it once (Fruit 0x06edea, Ikinari 0x06cc8b, Amakano 2 0x095596, ...).
+        resizeAfterBlur_ = kcsNativeCallSites(sscript, 730) >= 2;
+        player_.setResizeAfterBlur(resizeAfterBlur_);
     }
     // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
     // front end last gave them.

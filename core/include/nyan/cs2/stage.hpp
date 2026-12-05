@@ -201,6 +201,30 @@ struct StageImage {
     bool filterPending = false;       // record bit 64: a `mode` the next frame applies
     int16_t blurX = 0, blurY = 0;     // `blur <x> <y>`: blur radius in pixels (0: sharp)
     Tween scaleX = Tween::constant(100), scaleY = Tween::constant(100);  // percent, about the anchor
+    // What the shown picture of an image slot (bg .. fw) got at its load. sscript's `scale` and
+    // `blur` only write the slot's record (+212, +748 / +752: Fruit 0x01bd89 / 0x035862, Amakano 2
+    // 0x044ec0, Cyanotype 0x045670), scale motions only once they settle (recordScaleX); the load, run by the frame's update for a slot its load command
+    // marked (record bit 1: Fruit 0x015e59 -> 0x064d6f, Cyanotype 0x01c1fd -> 0x08a7df), resizes the
+    // picture by the record's scale and then blurs it (Fruit 0x06e5d8: native 730 at 0x06edea, 726 at
+    // 0x06efef), and the image is drawn at its own size (native 732's last argument 0: grisaia.exe
+    // 0x5c3f30 / 0x5c0d10, Nekopara 0x7468c0 / 0x747570): scale motions (mscale, ascaleN, m2scale,
+    // spline_s, mcscale...) move the engine object's scale, which that draw never reads. So a
+    // `scale` or `blur` given while a picture shows waits for the next load; one given in the
+    // frame of a load is the load's. Not
+    // saved: a load from a save loads every slot again from its record (ScenePlayer::restore).
+    // The record's scale (+212) as the engine keeps it: written by `scale` at once, and by the
+    // per-frame update with a scale motion's result once nothing on the object moves (natives 311,
+    // 296, then 302 given +212: Fruit 0x066456 / 0x066668, Cyanotype 0x08c654 / 0x08c866; Amakano
+    // 1's amakanoPE.exe 0x543d30), as of this frame's first line (ScenePlayer::settlePositions); a motion
+    // still running leaves it as it was. Scale motions themselves are not drawn on an image slot
+    // (the draw takes no scale: above), only through a later load. NaN: the `scale` value itself
+    // (a new slot, a loaded save).
+    float recordScaleX = std::numeric_limits<float>::quiet_NaN(), recordScaleY = std::numeric_limits<float>::quiet_NaN();
+    float loadScaleX = 1, loadScaleY = 1;
+    int16_t loadBlurX = 0, loadBlurY = 0;
+    int32_t loadCanvasW = 0, loadCanvasH = 0;  // the picture's canvas as it loaded (native 714)
+    bool loadPending = false;                  // loaded this frame: the record still counts
+    bool loadScaled = false;                   // an image slot (E-mote banks scale as they draw)
     std::vector<Motion> motions;
     // `delay <frames>`: motions and property changes given later start that much later (the
     // engine's per-object start offset, kept until `stop` or the slot is cleared).
@@ -285,6 +309,27 @@ void loadImageMode(StageImage& img);
 // converted as they are, on top of earlier conversions (native 737), or for mode 0 the image is
 // loaded again from its file (0x0959c1). The mark is cleared either way.
 void stepImageMode(StageImage& img);
+
+// How an image slot's picture is loaded (StageImage::loadScaleX): the record's scale and blur while
+// its load is pending, else what it loaded with; `width` / `height` the canvas it is resized to (0:
+// as it is), sscript's floor(canvas x scale + 0.5) (Fruit 0x06ecd9..0x06ed88, natives 714 and 319;
+// Nekopara 0x0920f9, Amakano 2 0x095479, REBELLIONS 0x07f0d9 the same); `width2` / `height2`
+// REBELLIONS' second resize after a blur (its sscript 0x07f2f6..0x07f458 sizes the blurred
+// picture's canvas by the scale again; 0: none).
+struct ImageLoad {
+    float scaleX = 1, scaleY = 1;
+    int16_t blurX = 0, blurY = 0;
+    int32_t width = 0, height = 0, width2 = 0, height2 = 0;
+    // Resized to no pixels on an axis (a scale of 0, or under half a pixel): an empty picture
+    // (grisaia.exe 0x5441a0 / 0x53d810, Cyanotype 0x594db0 / 0x58d700); a negative size is taken
+    // as empty too (fitted: not traced).
+    bool empty = false;
+};
+ImageLoad imageLoad(const StageImage& img, uint64_t frame, bool resizeAfterBlur);
+// The record's scale (StageImage::recordScaleX) as a fraction, axis 0 x, 1 y.
+float recordScale(const StageImage& img, uint64_t frame, int axis);
+// sscript's size of a canvas side at a scale: floor((float)side x scale + 0.5) (native 319).
+int32_t loadSide(int32_t side, float scale);
 
 // `pl N raster <dir> <amp> <cycle> <speed>` (Task_Eff_Raster): the plane's mesh vertices sway
 // along a sine. dir 1 moves x by sin over y, otherwise y by sin over x; the wave scrolls one

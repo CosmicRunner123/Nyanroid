@@ -60,6 +60,11 @@ public:
         // vram.xml: each plane's window in the VRAM canvas (x, y, width, height).
         std::map<int32_t, std::array<int32_t, 4>> planeVram;
         std::map<std::pair<cs2::Layer, int32_t>, std::pair<int32_t, int32_t>> imageShift;
+        // The image load's resize (cs2::resizeAtLoad / cs2::imageLoad): shrinking more than 4 times by
+        // fixed blocks (the 2.6.1.76 and later exes) or by spans; REBELLIONS' second resize after a
+        // blur (cs2::Game::resizesAfterBlur).
+        bool blockShrink = false;
+        bool resizeAfterBlur = false;
         // Textures named "@..." (e.g. save thumbnails) come from here: RGBA, top row first.
         std::function<bool(const std::string& name, int& w, int& h, Bytes& rgba)> externalTexture;
     };
@@ -212,6 +217,10 @@ private:
     enum class Mode : int { Texture = 0, Solid = 1, Glyph = 2, Mix = 3 };
 
     const Texture* texture(const std::string& name);
+    // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
+    // `drawX` / `drawY`: the scale to draw it at (1 once resized); `none`: resized to nothing.
+    std::string loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX = nullptr, float* drawY = nullptr,
+                           bool* none = nullptr) const;
     const cs2::Kx2Mesh* mesh(const std::string& name);
     // An image's parts merged into one texture (premultiplied), cached; null if they can't be.
     const Texture* partsTexture(const std::vector<std::string>& parts);

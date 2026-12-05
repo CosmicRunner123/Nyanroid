@@ -346,6 +346,8 @@ public:
     const std::map<uint32_t, int32_t>& userFontGlyphs() const { return userFontGlyphs_; }
     // The engine executable's FileVersion (e.g. 0x0002000600010050 = 2.6.1.80), 0 if unknown.
     uint64_t engineVersion() const { return engineVersion_; }
+    // Whether the game's image load sizes a blurred picture by its scale again (cs2::imageLoad).
+    bool resizesAfterBlur() const { return resizeAfterBlur_; }
     // Extra folders searched for the configured face (e.g. Windows fonts the user copied over).
     void setFontDirectories(std::vector<std::string> dirs) { fontDirs_ = std::move(dirs); }
     // The faces startup.xml names (FONT/face) when Nyanroid can find none of them among the game's
@@ -488,6 +490,7 @@ private:
     bool choiceScreen_ = false;     // the open system screen is the choice screen
     bool choiceScreenFailed_ = false;  // no usable choice screen for this choice: the generic one shows
     int32_t chosen_ = -1;
+    bool resizeAfterBlur_ = false;  // the image load resizes again after a blur (REBELLIONS; resizesAfterBlur)
     bool choiceReadFlags_ = false;  // the sscript gives the choice screen local 150 + i (openChoiceScreen)
     bool choicePicked_ = false;     // GlobalData::choicePicked
     const WindowLayout* choiceLayout() const;  // the window style whose <fselect> shows the choices

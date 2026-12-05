@@ -546,6 +546,18 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     // Stage tweens are timed against old frames; they are finished by now.
     pending_ = r.pending;
     shown_ = r.shown;
+    // The load puts every slot's picture back through the commit with the record's scale and blur:
+    // each of the 27 image records whose engine object (+288) was set and whose file name is not
+    // empty, whatever its `mode` (Fruit 0x0845ff: +288 tested at 0x084a4a, the commit 0x06e5d8 at
+    // 0x084b81; Cyanotype the same loop, +288 at 0x0b410e, the commit 0x0959c1 at 0x0b4245).
+    for (Stage* st : {&pending_, &shown_}) {
+        for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
+            for (auto& [i, img] : st->layer(layer)) {
+                img.loadScaled = true;
+                loadImageRecord(img);
+            }
+        }
+    }
     shown_.transition = Transition{};
     nextTransition_ = Transition{};
     title_ = r.title;
@@ -609,6 +621,9 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
 }
 
 void ScenePlayer::tick() {
+    // The last frame's update loaded the pictures its lines asked for, with the records as the lines
+    // left them.
+    takePendingLoads();
     ++frame_;
     endSoundMotions(frame_);  // the last frame's sound update
     dropFinishedArcs(pending_, frame_);
@@ -861,6 +876,11 @@ void ScenePlayer::updateReveal() {
 }
 
 void ScenePlayer::advance() {
+    // Lines a click (or a choice, a movie's end) lets run belong to a later engine frame than the
+    // ones that stopped at the wait: that frame's update has loaded the pictures its lines asked
+    // for already (Amakano 1 0x0c0354 -> 0x082f11, the update before any later line; the load in
+    // it: Fruit 0x064d6f), even when no tick came between here.
+    takePendingLoads();
     auto& w = shown_.window;
     switch (state_) {
     case State::Input:
@@ -944,6 +964,7 @@ void ScenePlayer::choose(size_t index) {
     choiceShown_.reset();
     std::string target = shown_.choices[index].target;
     choicePicked_ = true;
+    takePendingLoads();  // as advance
     pending_.choices.clear();
     shown_.choices.clear();
     jump(target);
@@ -952,6 +973,7 @@ void ScenePlayer::choose(size_t index) {
 
 void ScenePlayer::movieFinished() {
     if (state_ == State::Movie) {
+        takePendingLoads();  // as advance
         state_ = State::Running;
         run();
     }
@@ -1044,8 +1066,12 @@ void ScenePlayer::commit() {
     }
     // `mode`: sscript's per-frame step converts a marked image's pixels or loads it again (see
     // stepImageMode; only sscripts after Fruit's mark them).
+    // Mode 0 loads the picture again (the commit), with the record's scale and blur as they are now.
     for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
-        for (auto& [i, img] : pending_.layer(layer)) stepImageMode(img);
+        for (auto& [i, img] : pending_.layer(layer)) {
+            if (img.filterPending && img.filter == 0) loadImageRecord(img);
+            stepImageMode(img);
+        }
     }
     size_t revealed = shown_.window.revealed;
     // Text that only grew (a novel page's next message, a `\@` continuation) keeps what was
@@ -3584,7 +3610,7 @@ void ScenePlayer::settlePositions() {
     // sscript's per-frame update (Amakano 1 0x0848e4, objects 0-74: images, planes, E-mote banks)
     // runs each object's motions (native 307), and when none of them is moving any more (native
     // 311) removes them (296) and writes the results into the object's record (native 302 at
-    // 0x084f94, cs2.exe 0x543d30: the result block's position +0x18 into +124, and the scale,
+    // 0x084f94, amakanoPE.exe 0x543d30: the result block's position +0x18 into +124, and the scale,
     // colour and angles). The sync that sends a moving object to the engine (0x093069) writes them
     // into locals only. The lines of a frame run before its update, so at its first line the record
     // holds the position from the last update in which nothing on the object moved; a loop (mc*,
@@ -3604,6 +3630,9 @@ void ScenePlayer::settlePositions() {
             const MotionState ms = evaluate(img.motions, now);
             img.settledX = (ms.hasPos ? ms.x : static_cast<float>(img.x.value(now))) + ms.dx;
             img.settledY = (ms.hasPos ? ms.y : static_cast<float>(img.y.value(now))) + ms.dy;
+            // The scale likewise (+212, StageImage::recordScaleX), as the motions leave it.
+            img.recordScaleX = (ms.setScaleX >= 0 ? ms.setScaleX : static_cast<float>(img.scaleX.value(now)) / 100.0f + ms.addScaleX) * ms.scaleX;
+            img.recordScaleY = (ms.setScaleY >= 0 ? ms.setScaleY : static_cast<float>(img.scaleY.value(now)) / 100.0f + ms.addScaleY) * ms.scaleY;
         }
     }
     for (auto& [i, p] : pending_.planes) {
@@ -4399,7 +4428,8 @@ const ImageGeometry* ScenePlayer::geometry(const std::string& asset) {
                 HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
                 const HgFrame& f = img.frames().front();
                 g = ImageGeometry{static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.offsetX, f.offsetY,
-                                  f.baseX, f.baseY, f.attributes};
+                                  f.baseX, f.baseY, static_cast<int32_t>(f.totalWidth), static_cast<int32_t>(f.totalHeight),
+                                  f.attributes};
             } catch (const Error& e) {
                 if (log) log("bad image " + asset + ": " + e.what());
             }
@@ -5566,7 +5596,8 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // pScale (sscript 0x02256a): `n%` and plain numbers are both percent (native 46 with 100,
         // then / 100; E-mote banks the same over their size of 100); one left out is 100%. It takes
         // the place of the scale motions before it; a relative one later in this frame starts from
-        // the scale it replaced.
+        // the scale it replaced. An image slot's picture takes it at its next load (StageImage::
+        // loadScaleX); an E-mote bank is drawn at it.
         notePrior(obj, 2, img->scaleX.value(at) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 0, at));
         notePrior(obj, 3, img->scaleY.value(at) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 1, at));
         auto value = [&](size_t i, const Tween& stored) {
@@ -5578,11 +5609,17 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::AddScale; });
         img->scaleX = Tween::constant(sx);
         img->scaleY = Tween::constant(sy);
+        // The record at once (Fruit 0x01c18c; StageImage::recordScaleX).
+        img->recordScaleX = static_cast<float>(sx) / 100.0f, img->recordScaleY = static_cast<float>(sy) / 100.0f;
     } else if (what == "mscale" || scaleEase(what) != 0) {
         // `mscale` / `ascaleN` and their m2 forms (sscript 0x02a3fe / 0x04898e): the target in percent
         // (`@` the current scale) minus the scale the last update left is the change, added along the
         // curve, on top of any still running; one left out is 100%. Images pass native 46 a size of
         // 1, so there `n%` means n / 100 percent (no script writes it); E-mote banks their size, 100.
+        // An E-mote bank is drawn at it. An image slot's picture is not (the engine's draw takes no
+        // scale: StageImage::loadScaleX): the result reaches the record once nothing on the slot
+        // moves (StageImage::recordScaleX) and the picture with the next load. The same for
+        // `spline_s`, `mcscale` and the other scale motions below.
         uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
         const int32_t unit = layer == Layer::Mpl ? 100 : 1;
         float cx = prior(obj, 2, img->scaleX.value(at) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 0, at));
@@ -5670,12 +5707,45 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // slot's position plus the attribute minus the image's base point.
         int32_t n = argNum(args, 3, 1);
         int32_t ax = 0, ay = 0, aw = 0, ah = 0, ac = 0;
+        // A load still pending is done first, and its mark cleared (bit 1 tested, the commit called,
+        // the bit cleared: Fruit 0x034fbb; Amakano 2 `attr` 0x0445ea, `attpos` 0x04972a; Cyanotype and
+        // Happiness 2 `attr` 0x044d9a, `attpos` 0x04a057). The mark stays when the sscript's state
+        // variable (Cyanotype m[0x2bf50]) is 2 or 25 (not traced: taken as never during a scene).
+        if (img && img->loadPending) loadImageRecord(*img);
+        // A picture resized at its load has its attribute points and base resized with it (kcImage
+        // grisaia.exe 0x5441a0, Cyanotype 0x594db0: (int)(v x f), the base (int)(v x f + 0.5)), every
+        // attribute (the test of the map key's upper half there always passes: the only adder,
+        // grisaia.exe 0x542340 / Cyanotype 0x592f90, keys by id & 0xffff and refuses any other kind),
+        // then by REBELLIONS' second resize after a blur (cs2::imageLoad's width2).
+        float fx = 1, fy = 1, fx2 = 1, fy2 = 1;
+        if (img && img->loadScaled && !img->parts.empty() && img->loadCanvasW > 0 && img->loadCanvasH > 0) {
+            const ImageLoad l = imageLoad(*img, frame_, resizeAfterBlur_);
+            int32_t cw = img->loadCanvasW, ch = img->loadCanvasH;
+            if (l.empty) {
+                fx = fy = 0;  // an empty picture: every point (int)(v x 0) (fitted: not traced)
+            } else if (l.width > 0) {
+                fx = static_cast<float>(l.width) / static_cast<float>(cw);
+                fy = static_cast<float>(l.height) / static_cast<float>(ch);
+                const float pw = static_cast<float>(cw) * fx, ph = static_cast<float>(ch) * fy;
+                cw = static_cast<int32_t>(pw + 0.5f), ch = static_cast<int32_t>(ph + 0.5f);
+            }
+            if (l.width2 > 0 && cw > 0 && ch > 0) {
+                fx2 = static_cast<float>(l.width2) / static_cast<float>(cw);
+                fy2 = static_cast<float>(l.height2) / static_cast<float>(ch);
+            }
+        }
+        auto down1 = [](int32_t v, float f) {
+            const float p = static_cast<float>(v) * f;
+            return static_cast<int32_t>(p);
+        };
+        auto downX = [&](int32_t v) { return down1(down1(v, fx), fx2); };
+        auto downY = [&](int32_t v) { return down1(down1(v, fy), fy2); };
         if (img && !img->parts.empty()) {
             if (const ImageGeometry* g = geometry(img->parts.front())) {
                 for (const auto& a : g->attributes) {
                     if (static_cast<int32_t>(a.id) == n) {
-                        ax = a.x, ay = a.y;
-                        aw = static_cast<int32_t>(a.width), ah = static_cast<int32_t>(a.height);
+                        ax = downX(a.x), ay = downY(a.y);
+                        aw = downX(static_cast<int32_t>(a.width)), ah = downY(static_cast<int32_t>(a.height));
                         ac = static_cast<int32_t>(a.color);
                     }
                 }
@@ -5688,7 +5758,13 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
                 if (img->baseX != INT32_MIN) {
                     bx = img->baseX, by = img->baseY;
                 } else if (!img->parts.empty()) {
-                    if (const ImageGeometry* g = geometry(img->parts.front())) bx = g->baseX, by = g->baseY;
+                    if (const ImageGeometry* g = geometry(img->parts.front())) {
+                        auto half = [](int32_t v, float f) {
+                            const float p = static_cast<float>(v) * f;
+                            return static_cast<int32_t>(p + 0.5f);
+                        };
+                        bx = half(half(g->baseX, fx), fx2), by = half(half(g->baseY, fy), fy2);
+                    }
                 }
             }
             ax = px + ax - bx;
@@ -5722,7 +5798,8 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // 0x0358ba; Labyrinth, Eden and Himawari 0x04020a; Hatsumira 0x04023f; Amakano 1 0x03ff2e;
         // Amakano+ 0x0418ea; Nekopara 0x04364e; LSG 0x043722; Amakano 2 0x044ec0: 0x044f06 /
         // 0x044f18; Yukikoi 0x044f14; Cyanotype and Happiness 2 0x045670; REBELLIONS 0x03e444;
-        // Ikinari 0x034e20). The load blurs when either radius is above 0 (Fruit 0x06ef57).
+        // Ikinari 0x034e20). The load blurs when either radius is above 0 (Fruit 0x06ef57), after it
+        // resizes the picture: a picture shown takes it at its next load (StageImage::loadScaleX).
         img->blurX = static_cast<int16_t>(std::clamp(argNum(args, 3, 0), 0, 255));
         img->blurY = static_cast<int16_t>(std::clamp(argNum(args, 4, 0), 0, 255));
     } else if (what == "pri") {
@@ -5822,6 +5899,7 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
         if (numbers >= 4) img->plane = argNum(args, a + 3, img->plane);
         else if (numbers == 3) img->plane = argNum(args, a + 2, img->plane);
         std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Move; });
+        markLoad(layer, *img);
         dirty_ = true;
         return;
     } else if (spec.size() > 2 && spec[0] == '0' && (spec[1] == 'x' || spec[1] == 'X')) {
@@ -5878,7 +5956,45 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
         }
     }
     std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Move; });
+    markLoad(layer, *img);
     dirty_ = true;
+}
+
+void ScenePlayer::markLoad(Layer layer, StageImage& img) {
+    // The load runs in the frame's update, after the frame's lines (see StageImage::loadScaleX):
+    // the record as the next frame starts is the one it reads (tick).
+    img.loadScaled = layer != Layer::Mpl;
+    loadImageRecord(img);
+    img.loadPending = img.loadScaled;
+}
+
+void ScenePlayer::loadImageRecord(StageImage& img) {
+    // The commit (Fruit 0x06e5d8; Amakano 2 0x094f02, Cyanotype 0x0959c1) reads the record's scale
+    // and blur, and sizes by the picture's canvas (native 714: kcImage 0x5439f0, the canvas, else the
+    // frame); a colour is its fill's size.
+    img.loadPending = false;
+    img.loadScaleX = recordScale(img, frame_, 0);
+    img.loadScaleY = recordScale(img, frame_, 1);
+    img.loadBlurX = img.blurX, img.loadBlurY = img.blurY;
+    img.loadCanvasW = img.loadCanvasH = 0;
+    if (img.solid) {
+        img.loadCanvasW = img.solidWidth, img.loadCanvasH = img.solidHeight;
+    } else if (!img.parts.empty()) {
+        if (const ImageGeometry* g = geometry(img.parts.front())) {
+            img.loadCanvasW = g->canvasWidth > 0 ? g->canvasWidth : g->width;
+            img.loadCanvasH = g->canvasHeight > 0 ? g->canvasHeight : g->height;
+        }
+    }
+}
+
+void ScenePlayer::takePendingLoads() {
+    for (Stage* st : {&pending_, &shown_}) {
+        for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
+            for (auto& [i, img] : st->layer(layer)) {
+                if (img.loadPending) loadImageRecord(img);
+            }
+        }
+    }
 }
 
 void ScenePlayer::particleCommand(const std::vector<std::string>& args) {

@@ -89,4 +89,34 @@ private:
 // reconstruction. Returns BGR(A) rows, bottom-up, each padded to a 4-byte stride.
 Bytes hgProcessImage(ByteSpan rleData, ByteSpan rleCmd, uint32_t width, uint32_t height, uint32_t depthBytes);
 
+// The engine's stretch of 32-bit pixels to w x h (kcImage's blit with a size change: grisaia.exe
+// 0x53cc50; Cyanotype's cs2.exe 0x58d090). Growing on either axis, or shrinking by up to 4 times:
+// bilinear in 1/32768 steps (grisaia.exe 0x53d270, Cyanotype 0x58d8d0, REBELLIONS.exe 0x5564a0):
+// source x = dx * ((srcW << 15) / w), the four pixels from (x >> 15, y >> 15) (one past the right or
+// bottom edge takes the first pixel, grisaia.exe 0x53c870), each weighted ((1 - fy)(1 - fx) ... in
+// 15 bits, truncated), straight colour; four opaque pixels give 255, four clear ones leave the pixel
+// clear. Shrinking more than 4 times averages a block per pixel: `blocks` (the 2.6.1.76 and later
+// exes, Cyanotype 0x58d700) a fixed block of (int)(src / dst) pixels from (int)(d * src / dst) in
+// float; otherwise (2.6.1.74 and before, grisaia.exe 0x53d810) the span from the last pixel's end
+// to src * (d + 1) / dst. The same size copies.
+RgbaImage stretchImage(const RgbaImage& src, uint32_t w, uint32_t h, bool blocks);
+// A load's resize (native 730: grisaia.exe 0x50bf60 -> 0x5bfa60 -> kcImage 0x5441a0; Cyanotype
+// 0x5594e0 -> 0x64be20 -> 0x594db0): every part to a canvas of canvasW x canvasH; with f = the new
+// canvas / the part's (float), the frame becomes (int)(size x f + 0.5) (stretchImage), and the
+// canvas, the frame's offset and the base point likewise; attribute points and sizes (int)(v x f).
+// A pixel buffer of n bytes, its contents unspecified: one given back with recyclePixels when one
+// is large enough (sparing a fresh large buffer's page faults, several ms for a 4K picture).
+Bytes takePixels(size_t n);
+void recyclePixels(Bytes&& b);
+// The engine's image blur (kcImage, applied once when the image loads; grisaia.exe 0x544f60).
+// The frame first grows by the radii into its canvas where there is room (left/right x, top/bottom
+// y), the new area transparent. Then rows, then columns, go through a tent kernel of radius r:
+// weight(d) = ((r + 1 - |d|) * 256 + r / 2) / (r + 1), the window padded with its end pixels.
+// Within a window, transparent and see-through taps take the average colour of the window's
+// non-transparent pixels in proportion to their transparency, so edges don't darken; alpha is
+// blurred with the same weights. Sums scale by 65536 / (r + 1) and round at bit 23.
+void blurImage(RgbaImage& img, int32_t& offX, int32_t& offY, int32_t canvasW, int32_t canvasH, int32_t rx, int32_t ry);
+void resizeAtLoad(RgbaImage& px, int32_t& offsetX, int32_t& offsetY, int32_t& baseX, int32_t& baseY, int32_t& canvasW,
+                  int32_t& canvasH, std::vector<HgAttribute>* attributes, int32_t toW, int32_t toH, bool blocks);
+
 }  // namespace nyan::cs2
