@@ -2222,9 +2222,10 @@ void Game::replayVoice() {
     // The window's voice button (request 29, and 18; Yukikoi 0xa66ad, Fruit 0x07b5dd, the same in
     // every sscript): every voice stops (native 159 on records 12-22), then each voice listed for
     // the message starts in the same call, on the channel it was played on (strcpy into the
-    // record, 0xa3801, native 157), at the channel's `vol` level times its character's volume (as
-    // the line played it). Request 29 leaves out a voice the config mutes (0xa7ae0); Fruit's has
-    // no such test, and a muted voice plays silent here.
+    // record, 0xa3801, native 157), at the channel's level: the start sets +164 to 100 while the
+    // record's `vol` flag is down (Nekopara 0x0a0516, Yukikoi 0x0a3c9a) and keeps the stored level
+    // while it is up; times its character's volume (as the line played it). Request 29 leaves out a voice
+    // the config mutes (0xa7ae0); Fruit's has no such test, and a muted voice plays silent here.
     const auto& voices = player_.messageVoices();
     if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("replay voices: " + std::to_string(voices.size()));
     if (mixer_) mixer_->stop(audio::Mixer::Bus::Voice, -1);

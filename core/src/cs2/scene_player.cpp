@@ -216,6 +216,8 @@ void ScenePlayer::start(const std::string& scene) {
     bgm_.clear();
     channelVolume_.clear();
     soundMotionEnd_.clear();
+    soundMots_.clear();
+    soundLevel_.clear();
     autoChannel_ = 0;
     pending_ = Stage{};
     shown_ = Stage{};
@@ -253,6 +255,8 @@ void ScenePlayer::stop() {
     seVolume_.clear();
     channelVolume_.clear();
     soundMotionEnd_.clear();
+    soundMots_.clear();
+    soundLevel_.clear();
     lastChoice_.reset();
     choiceShown_.reset();
     startPointPending_ = false;
@@ -411,10 +415,27 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
     r.se = se_;
     r.bgmVolume = bgmVolume_;
     r.seVolume = seVolume_;
+    // The save (Nekopara 0x098113) copies the 22 sound records (0x098137) and runs each record's
+    // motions to their end into the copy (native 440, cs2.exe 0x7894d0: every motion's script at its
+    // end, 0x78a530; then 302 into the copy's +164 and position, 0x098582); the flag is copied as it
+    // stands. A save comes from a menu, after this frame's sound update: motions over by then have
+    // written back and lowered the flag (soundMotionEnd_); a running one (a `fade`, a `move`) leaves
+    // the flag up, at the level the record's last level motion ends at.
     r.channelVolume = channelVolume_;
-    // A restored point has its sound motions over (restore sets the playing levels), and so their
-    // end has cleared those channels' `vol` flags (see soundMotionEnd_).
-    for (const auto& [key, end] : soundMotionEnd_) r.channelVolume.erase(key);
+    for (const auto& [key, end] : soundMotionEnd_) {
+        if (end <= frame_) {
+            r.channelVolume.erase(key);
+            continue;
+        }
+        auto f = r.channelVolume.find(key);
+        auto m = soundMots_.find(key);
+        if (f == r.channelVolume.end() || m == soundMots_.end()) continue;
+        for (auto it = m->second.rbegin(); it != m->second.rend(); ++it) {
+            if (it->what != SoundMot::What::Level) continue;
+            f->second = it->to;
+            break;
+        }
+    }
     r.vars = vars_;
     r.transitionDefaults = {drawDefFrames_, drawDefPlane_, wipeDefFrames_, wipeDefPlane_};
     r.autoFace = autoFace_;
@@ -504,6 +525,8 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     // (Yukikoi 0x0cf4c2 / 0x0cfef8 and 0x0e1d3e / 0x0e2672, Fruit 0x091db5, Amakano 2 0x0e1f89).
     autoChannel_ = 0;
     soundMotionEnd_.clear();
+    soundMots_.clear();
+    soundLevel_.clear();
     jump(r.scene);
     if (state_ == State::Ended) return;
     pc_ = r.pc;
@@ -553,6 +576,12 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     se_ = r.se;
     seVolume_ = r.seVolume;
     channelVolume_ = r.channelVolume;
+    // The load brings back every record as saved (Nekopara 0x0b0b8f, 268 bytes each) and drops its
+    // motions (0x0b0c01): the stored levels are the playing loops' and the flagged channels'.
+    soundLevel_.clear();
+    for (const auto& [ch, v] : r.bgmVolume) setStoredLevel({0, ch}, v);
+    for (const auto& [ch, v] : r.seVolume) setStoredLevel({1, ch}, v);
+    for (const auto& [key, v] : r.channelVolume) setStoredLevel(key, v);
     if (log) {
         std::string what;
         for (const auto& [ch, name] : r.bgm) what += " bgm" + std::to_string(ch) + "=" + name;
@@ -2544,8 +2573,8 @@ bool kOpsAll(const std::string& op) {
 // sound record (kind + channel: 2 BGM, 10 SE and 10 voice records; Amakano 2 has 11 voices). Tokens
 // count from the command word:
 //   <kind>                    every channel of the kind stops at once
-//   <kind> <sub> ...          a sub-command for every channel (only `vol` takes it; `fade` / `end`
-//                             without a channel are a "param error")
+//   <kind> <sub> ...          a sub-command for every channel (`vol`, `pos`, `pause`, `replay`;
+//                             `fade` / `end` / `move` without a channel are a "param error")
 //   <kind> <name> ...         a name (not starting with a digit) plays on the channel of a counter
 //                             shared by all three kinds
 //   <kind> <n>                channel n stops at once
@@ -2562,10 +2591,19 @@ void ScenePlayer::soundCommand(const std::string& kind, const std::vector<std::s
             if (ch >= 0) soundUntil_.erase({k, ch});
             else std::erase_if(soundUntil_, [&](const auto& e) { return e.first.first == k; });
         }
-        // The stop resets the record (Yukikoi 0xa495a from 0x05634c, every channel 0x05646c): its
-        // motions go, its `vol` flag stays.
-        if (ch >= 0) soundMotionEnd_.erase({k, ch});
-        else std::erase_if(soundMotionEnd_, [&](const auto& e) { return e.first.first == k; });
+        // The stop resets the record (Yukikoi 0xa495a from 0x05634c, every channel 0x05646c; its
+        // stop-all counts 11 pcm records, 0x0563a4): its motions go, its `vol` flag and stored
+        // level stay. A stop-all resets every record of the kind this player holds.
+        if (ch >= 0) {
+            resetSoundRecord(k, ch);
+        } else {
+            std::set<int32_t> chans;
+            for (int32_t c = 0; c <= (k == 0 ? 1 : 10); ++c) chans.insert(c);
+            for (const auto& e : soundMots_) if (e.first.first == k) chans.insert(e.first.second);
+            for (const auto& e : soundMotionEnd_) if (e.first.first == k) chans.insert(e.first.second);
+            for (const auto& e : soundPos_) if (e.first.first == k) chans.insert(e.first.second);
+            for (int32_t c : chans) resetSoundRecord(k, c);
+        }
         if (k == 2) {
             if (ch < 0) voiceChannels_.clear();
             else voiceChannels_.erase(ch);
@@ -2640,11 +2678,14 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         if (k == 0) bgm_.erase(ch);
         if (k == 1) se_.erase(ch);
         soundUntil_.erase({k, ch});
-        soundMotionEnd_.erase({k, ch});
+        resetSoundRecord(k, ch);
     }
-    soundPos_.erase({k, ch});  // a new sound starts centred
-    auto lv = channelVolume_.find({k, ch});
-    const int32_t level = lv != channelVolume_.end() ? lv->second : 100;
+    // The record's stored level while its `vol` flag is up (0x0a3c9a), else 100, which it stores.
+    const int32_t level = channelLevel(k, ch);
+    if (!channelVolume_.count({k, ch})) setStoredLevel({k, ch}, 100);
+    // Its position goes into the record at once and as a pPos motion (0x055bec; see soundMots_),
+    // the one motion a start makes, missing file or not.
+    placeSound(k, ch, args, next, olderSound_ && args.size() > next + 1);
     if (k == 2) {
         if (!exists) {
             voiceChannels_.erase(ch);
@@ -2704,7 +2745,6 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         if (level != 100) volumes[ch] = level;
         else volumes.erase(ch);
     }
-    placeSound(k, ch, args, next, olderSound_ && args.size() > next + 1);
 }
 
 // The line runner's first step: the sound records lose their `vol` flag (+208), so their next sound
@@ -2732,6 +2772,69 @@ void ScenePlayer::forgetChannelLevels() {
     });
 }
 
+int32_t ScenePlayer::storedLevel(const std::pair<int, int32_t>& key) const {
+    auto it = soundLevel_.find(key);
+    return it != soundLevel_.end() ? it->second : 100;
+}
+
+// The record's +164; channelVolume_ holds it too while the flag is up.
+void ScenePlayer::setStoredLevel(const std::pair<int, int32_t>& key, int32_t v) {
+    if (v != 100) soundLevel_[key] = v;
+    else soundLevel_.erase(key);
+    if (auto f = channelVolume_.find(key); f != channelVolume_.end()) f->second = v;
+}
+
+// The record's +88, as the start and `loop` write it besides their pPos.
+void ScenePlayer::setStoredPosition(int k, int32_t ch, const float v[3]) {
+    auto& p = soundPos_[{k, ch}];
+    for (int i = 0; i < 3; ++i) p.stored[i] = v[i];
+}
+
+// A motion on the channel's record (see soundMots_); in the newer sscripts it also holds the `vol`
+// flag until the list is over (soundMotionEnd_).
+void ScenePlayer::queueSoundMot(int k, int32_t ch, const SoundMot& m) {
+    soundMots_[{k, ch}].push_back(m);
+    soundMotion(k, ch, m.frames);
+}
+
+// 0xa495a: the sound stops, its motions go (native 296, nothing written back), the position goes
+// back to the centre and, with the flag down, the stored level to 100; the flag stays.
+void ScenePlayer::resetSoundRecord(int k, int32_t ch) {
+    soundMots_.erase({k, ch});
+    soundMotionEnd_.erase({k, ch});
+    soundPos_.erase({k, ch});
+    if (!channelVolume_.count({k, ch})) setStoredLevel({k, ch}, 100);
+}
+
+// The sound updates of the frames before `before`: a record whose last motion ended there writes
+// back what its motions made (the last level motion's end level, the last position motion's end
+// position; 302) and drops the list (296).
+void ScenePlayer::settleSoundMots(uint64_t before) {
+    for (auto it = soundMots_.begin(); it != soundMots_.end();) {
+        uint64_t end = 0;
+        for (const auto& m : it->second) end = std::max(end, m.start + m.frames);
+        if (end >= before) {
+            ++it;
+            continue;
+        }
+        const auto key = it->first;
+        float v[3];
+        soundPosition(key, v);
+        bool level = false, pos = false;
+        int32_t to = 0;
+        for (auto m = it->second.rbegin(); m != it->second.rend(); ++m) {
+            if (m->what == SoundMot::What::Level && !level) {
+                level = true;
+                to = m->to;
+            }
+            if (m->what != SoundMot::What::Level) pos = true;
+        }
+        it = soundMots_.erase(it);
+        if (level) setStoredLevel(key, to);
+        if (pos) setStoredPosition(key.first, key.second, v);
+    }
+}
+
 // A sub-command queues a motion of `frames` on the channel's record (see soundMotionEnd_): the
 // record's motions are over at the update of the frame the last of them ends in.
 void ScenePlayer::soundMotion(int k, int32_t ch, uint64_t frames) {
@@ -2743,6 +2846,7 @@ void ScenePlayer::soundMotion(int k, int32_t ch, uint64_t frames) {
 // The sound updates of the frames before `before`: the channels whose motions ended there lose
 // their `vol` level (+208 = 0, Yukikoi 0x08cf97).
 void ScenePlayer::endSoundMotions(uint64_t before) {
+    settleSoundMots(before);
     std::erase_if(soundMotionEnd_, [&](const auto& e) {
         if (e.second >= before) return false;
         channelVolume_.erase(e.first);
@@ -2750,22 +2854,25 @@ void ScenePlayer::endSoundMotions(uint64_t before) {
     });
 }
 
-// Where a sound sits from the numbers at `from`: one is a pan (0x09fdf2), `position` reads up to
-// three as x, y, z (Fruit's play, every sscript's `loop` with a third number).
+// Where a sound sits from the numbers at `from` (none: the centre): one is a pan (0x09fdf2),
+// `position` reads up to three as x, y, z (Fruit's play, every sscript's `loop` with a third
+// number). Written into the record and queued as pPos (see soundMots_).
 void ScenePlayer::placeSound(int k, int32_t ch, const std::vector<std::string>& args, size_t from, bool position) {
-    if (args.size() <= from) return;
-    auto& p = soundPos_[{k, ch}];
-    p.start = frame_;
-    p.frames = 0;
-    if (position) {
-        for (int i = 0; i < 3; ++i) p.from[i] = p.to[i] = static_cast<float>(argNum(args, from + static_cast<size_t>(i), 0));
-        return;
+    float v[3] = {0, 0, 0};
+    if (args.size() > from && position) {
+        for (int i = 0; i < 3; ++i) v[i] = static_cast<float>(argNum(args, from + static_cast<size_t>(i), 0));
+    } else if (args.size() > from) {
+        const float s = std::clamp(static_cast<float>(argNum(args, from, 0)) * 0.01f, -1.0f, 1.0f);
+        const float a = std::asin(s);
+        v[0] = std::sin(a);
+        v[2] = std::cos(a);
     }
-    const float s = std::clamp(static_cast<float>(argNum(args, from, 0)) * 0.01f, -1.0f, 1.0f);
-    const float a = std::asin(s);
-    p.from[0] = p.to[0] = std::sin(a);
-    p.from[1] = p.to[1] = 0;
-    p.from[2] = p.to[2] = std::cos(a);
+    setStoredPosition(k, ch, v);
+    SoundMot m;
+    m.what = SoundMot::What::Pos;
+    m.start = frame_;
+    for (int i = 0; i < 3; ++i) m.pf[i] = m.pt[i] = v[i];
+    queueSoundMot(k, ch, m);
 }
 
 // The sound sub-commands (Nekopara 0x055d07: base, pos, rot, vol, arc, fade, move, quake, mrot,
@@ -2790,10 +2897,23 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         MediaCommand c{volumeKind, ch};
         c.volume = v;
         media_.push_back(c);
+        // Without a channel it goes to every record of the kind: 2, 10 and 10 (the BGM, SE and voice
+        // channels: Nekopara 0x0573c2, Fruit 0x03a7e0, the other sscripts the same); Amakano 2's,
+        // Cyanotype's, Happiness 2's and Yukikoi's take 11 for `pcm` (Yukikoi 0x058c88, Happiness 2 /
+        // Cyanotype 0x0596c1, Amakano 2 0x058d94; their `base`, `pos` and `rot` too, not `loop`,
+        // `end`, `pause` or `replay`): the 11th, record 22, is the speech synthesis voice (Yukikoi
+        // 0x0a43af starts it at its kept level, 0x0a44d8, with native 1073; the advance stops it,
+        // 0x0cf27c), which Nyanroid leaves out (Open JTalk), so there is nothing to set.
+        // The level goes into the record at once (+164, Nekopara 0x057755) with the flag, and as a
+        // pColor motion, made last, so it holds through a `fade` still running (see soundMots_).
         for (int32_t c2 = ch < 0 ? 0 : ch; c2 <= (ch < 0 ? count - 1 : ch); ++c2) {
             channelVolume_[{k, c2}] = v;
+            setStoredLevel({k, c2}, v);
             if (volumes) (*volumes)[c2] = v;
-            soundMotion(k, c2, 0);  // mot.int's pColor, over at this frame's update
+            SoundMot m;
+            m.start = frame_;
+            m.from = m.to = v;
+            queueSoundMot(k, c2, m);
         }
     } else if (op == "fade") {
         // 0x057da7: motFade over <frames> (100) from <a> (0) to <b> (0); the sound keeps playing at
@@ -2805,10 +2925,18 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         c.volume = std::clamp(argNum(args, at + 3, 0), 0, 100);
         media_.push_back(c);
         if (volumes) (*volumes)[ch] = c.volume;
-        // Its end clears the channel's `vol` level in the newer sscripts (soundMotionEnd_); a start,
-        // `loop` or stop on the channel before then ends it without. Cyanotype starts a loop silent
-        // with `vol` and fades it up: once the fade is over, the next sound on the channel is at 100.
-        soundMotion(k, ch, c.fadeFrames);
+        // The newer sscripts raise the flag without touching the stored level (see soundMots_): a
+        // start, `loop` or stop before the fade is over takes the level stored before it, and its
+        // end writes back its last level and clears the flag (soundMotionEnd_). Cyanotype starts a
+        // loop silent with `vol` and fades it up: once the fade is over, the next sound on the
+        // channel is at 100.
+        if (!olderSound_) channelVolume_.emplace(std::make_pair(k, ch), storedLevel({k, ch}));
+        SoundMot m;
+        m.start = frame_;
+        m.frames = c.fadeFrames;
+        m.from = c.fromVolume;
+        m.to = c.volume;
+        queueSoundMot(k, ch, m);
     } else if (op == "end") {
         // 0x059eb7: the channel fades out over <frames> (30) and stops; the newer sscripts also drop
         // its `vol` level (+208 = 0). A channel is needed.
@@ -2831,14 +2959,12 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         if (k == 0) bgm_.erase(ch);
         if (k == 1) se_.erase(ch);
         soundUntil_.erase({k, ch});
-        soundPos_.erase({k, ch});
-        soundMotionEnd_.erase({k, ch});  // the stop resets the record (0x05b0b4 -> 0xa495a)
+        resetSoundRecord(k, ch);  // the stop resets the record (0x05b0b4 -> 0xa495a)
         if (args.size() <= at + 1 || args[at + 1].empty() || std::isdigit(static_cast<unsigned char>(args[at + 1][0]))) return;
         const std::string& name = args[at + 1];
         if (!assets_.find(name + ".ogg")) missing(name + ".ogg");
-        auto lv = channelVolume_.find({k, ch});
         MediaCommand c{k == 0 ? K::PlayBgm : k == 1 ? K::PlaySe : K::PlayVoice, ch, name, true};
-        c.volume = lv != channelVolume_.end() ? lv->second : 100;
+        c.volume = channelLevel(k, ch);
         media_.push_back(c);
         if (k == 0) bgm_[ch] = name;
         if (k == 1) se_[ch] = name;
@@ -2846,31 +2972,82 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         placeSound(k, ch, args, at + 2, args.size() > at + 3);
     } else if (op == "pause" || op == "replay") {
         // Happiness 2's sscript (sub-commands 108 / 109 of the sound switch, 0x05842a / 0x058471 ->
-        // 0x05c3c5 / 0x05c51b): for the channel, or every channel of the kind, 0x0a61f3 holds a
-        // playing sound (native 158, the sound task's message 0xb8) and marks it (+212); 0x0a62ec
-        // lets it go on (native 157, message 0xb7) and clears the mark. 0_05_06 2414 / 2426.
+        // 0x05c3c5 / 0x05c51b): for the channel, or every channel of the kind (10 voices), 0x0a61f3
+        // holds a playing sound (native 158, the sound task's message 0xb8) and marks it (+212);
+        // 0x0a62ec lets it go on (native 157, message 0xb7) and clears the mark. The sound stays where
+        // it is (Happiness 2 holds its music this way).
         const K kind = k == 0 ? K::BgmPause : k == 1 ? K::SePause : K::VoicePause;
         MediaCommand c{kind, ch};
         c.loop = op == "pause";
         media_.push_back(c);
-        // `pos <x> [<y> <z>]` places the sound at once; `move <frames> <x> [<y> <z>]` slides it
-        // there (motMove). Axes left out are 0 (sscript fills a zeroed vector).
-        const size_t first = op == "move" ? at + 2 : at + 1;
-        for (int32_t c = ch < 0 ? 0 : ch; c <= (ch < 0 ? 9 : ch); ++c) {
-            auto& p = soundPos_[{k, c}];
-            const uint32_t frames = op == "move" ? static_cast<uint32_t>(std::max(0, argNum(args, at + 1, 0))) : 0;
-            float now[3];
-            for (int i = 0; i < 3; ++i) {
-                float t = p.frames ? std::min(1.0f, static_cast<float>(frame_ - p.start) / static_cast<float>(p.frames)) : 1.0f;
-                now[i] = p.from[i] + (p.to[i] - p.from[i]) * t;
+    } else if (op == "pos") {
+        // Every sscript's own sub-command (3 in the switch; Fruit 0x039b6c, Happiness 2 / Cyanotype
+        // 0x058a4d, Nekopara 0x05674e, Yukikoi 0x058014, Amakano 2 0x058120, Labyrinth / Eden /
+        // Himawari 0x0530fc, Hatsumira 0x053131, LSG 0x056822, REBELLIONS 0x046147, Amakano 1
+        // 0x052e0f, Amakano+ / Second Season+ 0x0547af, Ikinari 0x03912a; the same code in each but
+        // the record count): mot.int's pPos (native 304, 0 frames: set at the frame's sound update)
+        // on the record's position. Without a channel every record of the kind goes to (0, 0, 0),
+        // the numbers unread. With one: a single number is a pan, p / 100 turned into a position
+        // (Happiness 2 0x0a4118, Nekopara 0x09fdf2, Yukikoi 0x0a3576); two or three are x, y, z (z 0
+        // when left out), each through native 62, degrees to radians (Nekopara cs2.exe 0x659130,
+        // Cyanotype 0x542bf0: x pi / 180), which leaves the pan as it is. A number with `@` would be
+        // from the current position (native 212), which no game's lines use.
+        const size_t numbers = args.size() > at + 1 ? args.size() - at - 1 : 0;
+        for (int32_t c = ch < 0 ? 0 : ch; c <= (ch < 0 ? count - 1 : ch); ++c) {
+            float v[3] = {0, 0, 0};
+            if (ch >= 0 && numbers <= 1) {
+                const float pn = std::clamp(static_cast<float>(argNum(args, at + 1, 0)) * 0.01f, -1.0f, 1.0f);
+                const float an = std::asin(pn);
+                v[0] = std::sin(an);
+                v[2] = std::cos(an);
+            } else if (ch >= 0) {
+                for (int i = 0; i < 3; ++i)
+                    v[i] = static_cast<float>(argNum(args, at + 1 + static_cast<size_t>(i), 0)) * 3.14159274f / 180.0f;
             }
-            for (int i = 0; i < 3; ++i) {
-                p.from[i] = now[i];
-                p.to[i] = static_cast<float>(argNum(args, first + static_cast<size_t>(i), 0));
-            }
-            p.start = frame_;
-            p.frames = frames;
+            soundPos_.try_emplace({k, c});
+            SoundMot m;
+            m.what = SoundMot::What::Pos;
+            m.start = frame_;
+            for (int i = 0; i < 3; ++i) m.pf[i] = m.pt[i] = v[i];
+            queueSoundMot(k, c, m);
         }
+    } else if (op == "move") {
+        // Every sscript's own sub-command (13 in the switch; Fruit 0x03b44f, Happiness 2 / Cyanotype
+        // 0x05a494, Nekopara 0x058195, Yukikoi 0x059a5b, Amakano 2 0x059b67, Labyrinth / Eden /
+        // Himawari 0x054b43, Hatsumira 0x054b78, LSG 0x058269, REBELLIONS 0x047a5d, Amakano 1
+        // 0x054725, Amakano+ / Second Season+ 0x0561f6, Ikinari 0x03aa0d; the same code in each).
+        // `move [<frames> [<x> [<y> [<z>]]]]` needs a channel ("param error" without one). The
+        // frames default to 30. Both read the record's stored position (Nekopara 0x0585eb /
+        // 0x058784), which a running motion has not changed yet (see soundMots_). Up to one number
+        // after the frames: mot.int's motPan from the pan the sound is at to that pan (0 if none),
+        // the current pan read off the position as 100 x atan2(|x|, |z|) / 1.5708, truncated,
+        // negative for x < 0 (Happiness 2 0x0a4282, Nekopara 0x09ff5c, Yukikoi 0x0a36e0, Fruit
+        // 0x079f9c: natives 57 fabs and 397); each frame the pan is the straight line between them
+        // (mot native 41) and the position (p / 100, 0, -sqrt(1 - (p / 100)^2)) from it. Two or
+        // three: motMove from the position to (x, y, z) in a straight line (z 0 when left out; no
+        // native 62 here).
+        if (ch < 0) return;
+        const uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, at + 1, 30)));
+        const size_t numbers = args.size() > at + 2 ? args.size() - at - 2 : 0;
+        const auto& sp = soundPos_[{k, ch}];
+        SoundMot m;
+        m.start = frame_;
+        m.frames = frames;
+        if (numbers <= 1) {
+            const float ang = std::atan2(std::fabs(sp.stored[0]), std::fabs(sp.stored[2])) / 1.5708f * 100.0f;
+            int32_t from = static_cast<int32_t>(ang);
+            if (sp.stored[0] < 0) from = -from;
+            m.what = SoundMot::What::Pan;
+            m.fromPan = static_cast<float>(from);
+            m.toPan = static_cast<float>(argNum(args, at + 2, 0));
+        } else {
+            m.what = SoundMot::What::Pos;
+            for (int i = 0; i < 3; ++i) {
+                m.pf[i] = sp.stored[i];
+                m.pt[i] = static_cast<float>(argNum(args, at + 2 + static_cast<size_t>(i), 0));
+            }
+        }
+        queueSoundMot(k, ch, m);
     } else {
         // Amakano's sub-command switch (0x0576fd; Cyanotype's the same at 0x05802a) has base, rot,
         // arc, quake, mrot, shake, pause, replay and lipbank too; any other keyword falls to the
@@ -2880,13 +3057,40 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
     }
 }
 
+// Where the channel's sound is at this frame's update: the stored position, then the record's
+// motions in the order they were made, each at its time (see soundMots_), so the last position
+// motion's.
+void ScenePlayer::soundPosition(const std::pair<int, int32_t>& key, float out[3]) const {
+    out[0] = out[1] = out[2] = 0;
+    if (auto it = soundPos_.find(key); it != soundPos_.end())
+        for (int i = 0; i < 3; ++i) out[i] = it->second.stored[i];
+    auto ms = soundMots_.find(key);
+    if (ms == soundMots_.end()) return;
+    for (auto m = ms->second.rbegin(); m != ms->second.rend(); ++m) {
+        if (m->what == SoundMot::What::Level || m->start > frame_) continue;
+        const float t = m->frames ? std::min(1.0f, static_cast<float>(frame_ - m->start) / static_cast<float>(m->frames)) : 1.0f;
+        if (m->what == SoundMot::What::Pan) {
+            // motPan's position from the pan (mot.int's motPan 0x00028e).
+            const float s = std::clamp((m->fromPan + (m->toPan - m->fromPan) * t) * 0.01f, -1.0f, 1.0f);
+            const float a = std::asin(s);
+            out[0] = std::sin(a);
+            out[1] = 0;
+            out[2] = -std::cos(a);
+        } else {
+            for (int i = 0; i < 3; ++i) out[i] = m->pf[i] + (m->pt[i] - m->pf[i]) * t;
+        }
+        return;
+    }
+}
+
 void ScenePlayer::stepSoundPositions() {
     // The engine's 2D pan from a position (grisaia.exe 0x4a2e20, used while SOUND/ds3d is off, its
     // default): 100 sin(atan2(x, z)), truncated; at z = 0 that is fully left or right.
     for (auto& [key, p] : soundPos_) {
-        float t = p.frames ? std::min(1.0f, static_cast<float>(frame_ - p.start) / static_cast<float>(p.frames)) : 1.0f;
-        float x = p.from[0] + (p.to[0] - p.from[0]) * t;
-        float z = p.from[2] + (p.to[2] - p.from[2]) * t;
+        float v[3];
+        soundPosition(key, v);
+        float x = v[0];
+        float z = v[2];
         auto pan = static_cast<int32_t>(static_cast<float>(std::sin(std::atan2(static_cast<double>(x), static_cast<double>(z)))) * 100.0f);
         if (pan == p.pan) continue;
         p.pan = pan;

@@ -564,7 +564,8 @@ int cmdPlay(const std::string& dir, const std::string& scene, uint64_t maxFrames
     // NYAN_MEDIA_TRACE=1: each sound command as the player hands it to the mixer.
     const bool mediaTrace = std::getenv("NYAN_MEDIA_TRACE") != nullptr;
     static const char* const kMediaKinds[] = {"PlayBgm", "StopBgm", "BgmVolume", "PlaySe",  "StopSe",  "SeVolume", "PlayVoice",
-                                              "StopVoice", "PlayMovie", "VoiceVolume", "BgmPan", "SePan", "VoicePan"};
+                                              "StopVoice", "PlayMovie", "VoiceVolume", "BgmPan", "SePan", "VoicePan",
+                                              "BgmPause",  "SePause", "VoicePause"};
     // NYAN_PLAY_HOLD=<frames>: each message stays that long before the click (voices and lips).
     const uint64_t hold = std::getenv("NYAN_PLAY_HOLD") ? std::strtoull(std::getenv("NYAN_PLAY_HOLD"), nullptr, 10) : 0;
     uint64_t heldSince = 0;

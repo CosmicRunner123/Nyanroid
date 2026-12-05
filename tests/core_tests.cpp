@@ -2226,6 +2226,7 @@ void testFesPictures() {
         {"pc_002.hg3", hg3({{0, 0, 0, 1, 1, 0, 0, {}}})},
         {"pm.hg3", hg3({{0, 100, 200, 40, 30, 0, 0, {}}})},
         {"pb.hg3", hg3({{0, 100, 100, 10, 10, 5, 5, {}}})},
+        {"pg.hg3", hg3({{0, 400, 100, 10, 10, 0, 0, {}}, {1, 395, 95, 20, 20, 0, 0, {}}})},
     });
     struct TestHost final : nyan::cs2::FesInstance::Host {
         void execKcs(const std::string&) override {}
@@ -2257,6 +2258,9 @@ void testFesPictures() {
         "IMAGE ch\n"
         "IMAGE m\n"
         "BUTTON btn\n"
+        "BUTTON grow\n"
+        "BUTTON sized\n"
+        "BUTTON s2\n"
         "#OBJECT SIZE PRI DISP VRAM POS\n"
         "pl 1280,720 100 1 0,0 0,0\n"
         "pl2 1280,720 200 1 0,0 0,0\n"
@@ -2268,6 +2272,12 @@ void testFesPictures() {
         "m pm 0 1 pl2 160 4\n"
         "#OBJECT FILE PRI DISP BTYPE\n"
         "btn pb 50 1 1\n"
+        "#OBJECT FILE PRI DISP POS\n"
+        "grow pg 60 1 0,0\n"
+        "#OBJECT FILE PRI DISP POS SIZE\n"
+        "sized pg 61 1 0,200 4,4\n"
+        "#OBJECT FILE PRI DISP POS SIZE2\n"
+        "s2 pg 62 1 0,400 pg:1\n"
         "#START\n"
         "$32 = -5\n"
         "img load pc,1,,1,0\n"
@@ -2275,6 +2285,7 @@ void testFesPictures() {
         "ch load pc_1\n"
         "ch attr 100 30 31\n"
         "ch attr 7 32 33\n"
+        "s2 size 4 4\n"
         "next HOLD\n"
         "#HOLD\n"
         "#BASE\n"
@@ -2290,6 +2301,18 @@ void testFesPictures() {
         "$41 += 1\n"
         "#btn.PUSH_L\n"
         "$42 = 1\n"
+        "#grow.FOCUS\n"
+        "$43 += 1\n"
+        "@ setid 1\n"
+        "#grow.UNFOCUS\n"
+        "$44 += 1\n"
+        "@ setid 0\n"
+        "#sized.FOCUS\n"
+        "$45 += 1\n"
+        "#sized.UNFOCUS\n"
+        "$46 += 1\n"
+        "#s2.FOCUS\n"
+        "$47 += 1\n"
         "#END\n");
     auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
     fes->tick(1);
@@ -2373,6 +2396,30 @@ void testFesPictures() {
     fes->pointerMove(105.5f, 100);  // past the right edge
     fes->tick(9);
     CHECK_EQ(vars.get(41), 1);
+    // The hit size is the first frame's (amakano2SPlus.exe 0x6431b7, grisaia.exe 0x52072a): the
+    // hover's larger frame 1 (395..415) is hit at its own corner in frame 0's size, 395..405.
+    fes->pointerMove(405, 105);
+    fes->tick(10);
+    fes->tick(11);
+    CHECK_EQ(vars.get(43), 1);
+    fes->pointerMove(397, 97);  // in both the drawn frame and the kept size
+    fes->tick(12);
+    CHECK_EQ(vars.get(44), 0);
+    fes->pointerMove(408, 108);  // in the drawn frame 1, outside the kept size
+    fes->tick(13);
+    CHECK_EQ(vars.get(44), 1);
+    // SIZE sets the hit size before any picture loads: 4 by 4 from frame 0's corner (400, 300).
+    fes->pointerMove(403, 303);
+    fes->tick(14);
+    CHECK_EQ(vars.get(45), 1);
+    fes->pointerMove(406, 303);
+    fes->tick(15);
+    CHECK_EQ(vars.get(46), 1);
+    // SIZE2 sets a button's size to that frame's on every update (amakano2SPlus.exe 0x641031,
+    // grisaia.exe 0x51ea51): frame 1's 20 by 20 from frame 0's corner (400, 500), past `size 4 4`.
+    fes->pointerMove(415, 515);
+    fes->tick(16);
+    CHECK_EQ(vars.get(47), 1);
     fs::remove_all(dir);
 }
 
@@ -2961,7 +3008,9 @@ void testVoicesAndShake() {
         CHECK_EQ(names(p.messageVoices()), std::string("vb "));
         CHECK_EQ(p.messageVoices().begin()->first, 7);
         CHECK_EQ(names(p.backlog().back().voices), std::string("va vb "));
-        CHECK_EQ(p.channelLevel(2, 7), 35);
+        // The start's own motion has lowered the channel's flag at its update, so the voice
+        // button's start replays at 100 (the start resets +164 while the flag is down).
+        CHECK_EQ(p.channelLevel(2, 7), 100);
         p.revealAll();
         p.advance();
         p.tick();
@@ -3232,6 +3281,35 @@ void testSoundChannels() {
                             {T::Command, "bgm 0 bb"},
                             {T::Message, "Three"},
                             {T::Input, ""}})},
+        {"vf.cst", cstFile({{T::Command, "se 3 vol 20"},
+                            {T::Command, "se 3 loop sa"},
+                            {T::Command, "se 3 fade 50 10 70"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "se 3 vol 45"},
+                            {T::Message, "Two"},
+                            {T::Input, ""},
+                            {T::Command, "se 3 loop sa"},
+                            {T::Message, "Three"},
+                            {T::Input, ""}})},
+        {"ps.cst", cstFile({{T::Command, "se 1 loop sa"},
+                            {T::Command, "se 1 pos -80"},
+                            {T::Command, "se 1 move 200 40"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "se 1 move 300 100"},
+                            {T::Command, "se 1 pause"},
+                            {T::Message, "Two"},
+                            {T::Input, ""},
+                            {T::Command, "se 1 replay"},
+                            {T::Command, "se 1 pos 20"},
+                            {T::Command, "se 2 pos -60"},
+                            {T::Message, "Three"},
+                            {T::Input, ""},
+                            {T::Command, "se pos"},
+                            {T::Command, "se 3 move"},
+                            {T::Message, "Four"},
+                            {T::Input, ""}})},
         {"sf.cst", cstFile({{T::Command, "bgm 0 ba"},
                             {T::Command, "bgm 0 vol 60"},
                             {T::Message, "One"},
@@ -3267,12 +3345,12 @@ void testSoundChannels() {
             p.advance();
             // The advance sets the counter back to 0; a `vol` level holds for the sounds of its batch.
             CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 p0:50 b0:40 s1:30 s2:20 "));
-            // After a wait the line runner has dropped the levels: every one in the sscripts before
-            // 2.6.1.72; in the later ones those of channels without a looping sound (the BGM and the
-            // SE loop keep theirs). The wait leaves the counter: `se sa` takes SE channel 1 and ends
-            // its loop, whose level goes at the next batch.
+            // After a wait the levels are gone: the sscripts before 2.6.1.72 drop every one at each
+            // batch; in the later ones each start's own motion has lowered its channel's flag at the
+            // frame's update (the line runner would keep a looping channel's). The wait leaves the
+            // counter: `se sa` takes SE channel 1 and ends its loop.
             p.tick();
-            CHECK_EQ(plays(p.takeMedia()), older ? std::string("s1:100 p0:100 b0:100 s2:100 ") : std::string("s1:30 p0:100 b0:40 s2:100 "));
+            CHECK_EQ(plays(p.takeMedia()), std::string("s1:100 p0:100 b0:100 s2:100 "));
             p.tick();
             CHECK_EQ(plays(p.takeMedia()), std::string("s1:100 "));
             // A stopped BGM channel loses its level too.
@@ -3308,11 +3386,13 @@ void testSoundChannels() {
                 CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 "));
             }
         }
-        // The end of a channel's motions drops its `vol` level in the newer sscripts: `vol` is an
-        // instant motion over at its frame's sound update unless a start, `loop` or stop on the
-        // channel came after it (the BGM and the voice here: their next sounds start at 100); `fade`
-        // is over when its frames are; a start or `loop` before then ends it and keeps the level.
-        // The older sscripts keep a level to the next batch of lines.
+        // The end of a channel's motions drops its `vol` level in the newer sscripts: `vol` and a
+        // start are instant motions over at their frame's sound update (the BGM and the voice here:
+        // their next sounds start at 100); `fade` is over when its frames are. A `loop` before then
+        // drops the fade without writing it back: the new sound takes the level stored before the
+        // fade (the `vol` 0), and its own motion lowers the flag at its update, so the next sound
+        // is at 100. The older sscripts keep a level to the next batch of lines (their `fade` does
+        // not set it).
         for (const bool older : {false, true}) {
             for (const bool early : {false, true}) {
                 VarStore vars;
@@ -3327,15 +3407,100 @@ void testSoundChannels() {
                 CHECK_EQ(p.channelLevel(2, 0), older ? 40 : 100);
                 CHECK_EQ(p.channelLevel(1, 0), 0);  // the fade runs on
                 for (int i = 0; i < (early ? 5 : 40); ++i) p.tick();
-                CHECK_EQ(p.channelLevel(1, 0), early || older ? 0 : 100);
+                // Fruit's update writes the fade's end back (0x0677d2) and keeps the flag to the batch.
+                CHECK_EQ(p.channelLevel(1, 0), early ? 0 : older ? 30 : 100);
                 p.revealAll();
                 p.advance();
                 CHECK_EQ(plays(p.takeMedia()), std::string(early && !older ? "s0:0 " : "s0:100 "));
                 for (int i = 0; i < 40; ++i) p.tick();
                 p.revealAll();
                 p.advance();
-                CHECK_EQ(plays(p.takeMedia()), std::string(early && !older ? "s0:0 b0:100 " : "s0:100 b0:100 "));
+                CHECK_EQ(plays(p.takeMedia()), std::string("s0:100 b0:100 "));
             }
+        }
+        // `pos` and `move` are sub-commands of their own (Happiness 2's sscript 0x058a4d / 0x05a494,
+        // the same in every sscript). Both are motions and `move` starts from the record's stored
+        // position, so the `move` of the `pos`'s frame starts from the centre the `loop` left and,
+        // made last, has the last word: 0 -> 40. Once it is over its end is stored; the next `move`
+        // reads the pan off it (100 atan2(|x|, |z|) / 1.5708: 26 at pan 40) and goes on to 100;
+        // `pause` / `replay` leave the position alone; `se pos` centres every SE channel.
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            std::map<int32_t, std::vector<int32_t>> pans;
+            auto collect = [&](int frames) {
+                for (int i = 0; i < frames; ++i) {
+                    p.tick();
+                    for (const auto& m : p.takeMedia())
+                        if (m.kind == K::SePan) pans[m.channel].push_back(m.volume);
+                }
+            };
+            p.start("ps");
+            collect(1);
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            collect(260);
+            CHECK_EQ(pans[1].empty(), false);
+            CHECK_EQ(std::count(pans[1].begin(), pans[1].end(), -80), 0);
+            CHECK_EQ(pans[1].front() >= 0 && pans[1].front() <= 1, true);
+            CHECK_EQ(pans[1].back() >= 39 && pans[1].back() <= 40, true);
+            pans.clear();
+            p.revealAll();
+            p.advance();
+            p.takeMedia();
+            collect(2);
+            CHECK_EQ(pans[1].size(), size_t(1));
+            CHECK_EQ(pans[1].front() >= 25 && pans[1].front() <= 27, true);
+            collect(400);
+            CHECK_EQ(pans[1].back(), 100);
+            pans.clear();
+            p.revealAll();
+            p.advance();
+            p.takeMedia();
+            collect(3);
+            CHECK_EQ(pans[1].size(), size_t(1));
+            CHECK_EQ(pans[1].front() >= 19 && pans[1].front() <= 20, true);
+            CHECK_EQ(pans[2].size(), size_t(1));
+            CHECK_EQ(pans[2].front() >= -60 && pans[2].front() <= -59, true);
+            pans.clear();
+            p.revealAll();
+            p.advance();
+            p.takeMedia();
+            collect(40);
+            CHECK_EQ(pans[1].size(), size_t(1));
+            CHECK_EQ(pans[1].front(), 0);
+            CHECK_EQ(pans[2].size(), size_t(1));
+            CHECK_EQ(pans[2].front(), 0);
+            CHECK_EQ(pans[3].empty(), true);  // `move` with no numbers: to pan 0, where it is
+        }
+        // A `vol` during a `fade`: its pColor, made last, has the last word while the fade runs on and
+        // holds the flag; a save then keeps the flag at the level the last level motion ends at
+        // (the `vol`'s), and a `loop` before the fade is over starts at the stored `vol` level.
+        // Without the `vol` the save keeps the fade's end level.
+        for (const bool withVol : {false, true}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("vf");
+            p.tick();
+            CHECK_EQ(plays(p.takeMedia()), std::string("s3:20 "));
+            CHECK_EQ(p.channelLevel(1, 3), 20);
+            if (!withVol) {
+                auto r = p.capture();
+                CHECK_EQ(r.has_value(), true);
+                CHECK_EQ((r->channelVolume[{1, 3}]), 70);
+                continue;
+            }
+            for (int i = 0; i < 5; ++i) p.tick();
+            p.revealAll();
+            p.advance();
+            p.takeMedia();
+            p.tick();
+            CHECK_EQ(p.channelLevel(1, 3), 45);
+            auto r = p.capture();
+            CHECK_EQ(r.has_value(), true);
+            CHECK_EQ((r->channelVolume[{1, 3}]), 45);
+            p.revealAll();
+            p.advance();
+            CHECK_EQ(plays(p.takeMedia()), std::string("s3:45 "));
         }
         // An advance in the frame of the last batch still comes after that frame's sound update.
         {

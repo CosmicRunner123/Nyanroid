@@ -734,7 +734,13 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
         else if (col == "POS" && pairOf(v, a, b)) o.x = Tween::constant(a), o.y = Tween::constant(b);
         else if (col == "BASE" && pairOf(v, a, b)) o.baseX = a, o.baseY = b, o.baseSet = true;
         else if (col == "BTYPE") o.btype = num(v);
-        else if (col == "SIZE" && pairOf(v, a, b)) o.width = a, o.height = b;
+        else if (col == "SIZE" && pairOf(v, a, b)) {
+            // The object's size (+300 / +0x130: amakano2SPlus.exe 0x7113b0 / 0x710ca0 -> 0x6f6bf0,
+            // grisaia.exe 0x5e09d0 -> 0x5c6550, Nekopara's cs2.exe 0x768180 -> 0x749250): a
+            // BUTTON's hit size from then on, its pictures' sizes unread.
+            o.width = a, o.height = b;
+            o.hitW = a, o.hitH = b;
+        }
         else if (col == "VRAM" && pairOf(v, a, b)) o.vramX = a, o.vramY = b;
         else if (col == "POS2" || col == "SIZE2") {
             // "$str900:3": position/size of frame 3 of the image named by string variable 900.
@@ -748,6 +754,7 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
                     if (o.type == "SLIDER" || o.type == "SCROLL" || o.type == "SCROLL2") o.width = f->w, o.height = f->h;  // the track
                 } else {
                     o.width = f->w, o.height = f->h;
+                    if (o.type == "BUTTON") o.size2W = o.hitW = f->w, o.size2H = o.hitH = f->h;
                 }
             }
         }
@@ -755,6 +762,7 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
         // TYPE (column 0x37): a BUTTON's hit test by its picture's shape (Object::hitType); the
         // other kinds' TYPE (a sound table's, a scroll bar's) is not read here.
         else if (col == "TYPE") o.hitType = num(v);
+        else if (col == "PATHMODE") o.pathMode = num(v);
     }
     // A table object reads its lists when its row names them (0x701c80 / 0x701d80, the TABLE
     // column's flag 0x8000000).
@@ -998,13 +1006,29 @@ void FesInstance::tick(uint64_t frame) {
     // The objects' refresh after the statements (cs2.exe 0x5b8b70 -> 0x5ebfd0 / 0x5edc10): a
     // button's picture loads, and a frame that is there sets the rectangle it is hit in; the
     // update then hands the rectangle and the enable to the input side (syncEnables).
+    // The size is set by a load only while it is -1 (no SIZE, no `size`, no load yet): the first
+    // frame's size stays through `setid`, a new FILE and later loads, while the corner follows
+    // the frame that loaded. Only an object's construction makes it -1 (0x6f6230; nothing else
+    // writes -1). amakano2SPlus.exe 0x6431b7 / 0x6431d4 (and amakanoPlus.exe, the same addresses),
+    // Amakano 2's cs2.exe 0x5ee5fa / 0x5ee61f, Nekopara's 0x65e4f7 / 0x65e514, grisaia.exe
+    // 0x52072a / 0x520747, amakanoPE.exe 0x559827 / 0x559844. PATHMODE other than 0 loads FILE
+    // whole and sets the size on every load (amakano2SPlus.exe 0x642c5d -> 0x642cf9 / 0x642d73;
+    // Amakano 2 0x5edff5 -> 0x5ee0b5 / 0x5ee15f; Nekopara 0x65df9d -> 0x65e039 / 0x65e0b3);
+    // grisaia.exe and amakanoPE.exe have no PATHMODE column. After the load, a button with SIZE2
+    // sets its size to that frame's on every update (+0x248 tested, the frame measured, the setter:
+    // amakano2SPlus.exe 0x640ff5 / 0x641022 / 0x641031 and 0x64127f / 0x6412ac / 0x6412bb,
+    // grisaia.exe 0x51ea28 -> 0x4f9750 / 0x51ea51, Nekopara 0x65c2e5 / 0x65c312 / 0x65c321 and
+    // 0x65c572 / 0x65c59f / 0x65c5ae), so it outlasts `size` and a PATHMODE load.
     for (auto& o : objects_) {
-        if (o.type != "BUTTON" || str(o.file).empty()) continue;
-        if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) {
-            o.hitX = f->x, o.hitY = f->y, o.hitBaseX = f->baseX, o.hitBaseY = f->baseY;
-            if (o.hitW < 0 || o.hitH < 0) o.hitW = f->w, o.hitH = f->h;
-            o.hitFile = str(o.file), o.hitFrame = o.frame();
+        if (o.type != "BUTTON") continue;
+        if (!str(o.file).empty()) {
+            if (const FrameInfo* f = frameInfo(str(o.file), o.frame())) {
+                o.hitX = f->x, o.hitY = f->y, o.hitBaseX = f->baseX, o.hitBaseY = f->baseY;
+                if (o.pathMode != 0 || o.hitW < 0 || o.hitH < 0) o.hitW = f->w, o.hitH = f->h;
+                o.hitFile = str(o.file), o.hitFrame = o.frame();
+            }
         }
+        if (o.size2W >= 0 && o.size2H >= 0) o.hitW = o.size2W, o.hitH = o.size2H;
     }
     // PARTICLE objects hand what their keywords asked to their layers (amakano2SPlus.exe 0x645c90,
     // from the objects' update 0x617a10).
@@ -2565,6 +2589,9 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         static const std::set<std::string> kKinds = {"CIMAGE", "IMAGE",  "BUTTON", "PANEL",    "SAVEPANEL",
                                                      "IMGWND", "CPLANE", "PLANE",  "STRING",   "NVSTRING"};
         if (kKinds.count(o.type)) o.width = arg(0), o.height = arg(1);
+        // A BUTTON's hit size too (the same +300 / +0x130: amakano2SPlus.exe 0x715170 -> 0x6f6bf0,
+        // grisaia.exe 0x5e4590 -> 0x5c6550, Nekopara 0x76c3a0 -> 0x749250, kind 6).
+        if (o.type == "BUTTON") o.hitW = arg(0), o.hitH = arg(1);
     } else if (m == "drawarea" && !args.empty()) {
         // `drawarea <w var> [<h var>]` (0x689380, STRING / STRING8): the text as drawn, the largest
         // x + width and y + height of its glyphs (message 0x1db -> 0x59db80), margins included.
@@ -3931,7 +3958,10 @@ void FesInstance::runLabel(const std::string& label, const std::vector<int32_t>&
     if (log && std::getenv("NYAN_FES_TRACE") && std::string(std::getenv("NYAN_FES_TRACE")) == "3") {
         std::string a;
         for (int32_t v : args) a += " " + std::to_string(v);
-        log("fes " + name_ + ": invoke " + label + a + " f" + std::to_string(frame_));
+        // An object's event names the object (fireEvent sets current_ first).
+        const bool event = current_ && label.find('.') != std::string::npos;
+        log("fes " + name_ + ": invoke " + label + a + (event ? " [" + current_->name + "]" : "") + " f" +
+            std::to_string(frame_));
     }
     for (size_t i = 0; i < args.size(); ++i) locals_.set(static_cast<int32_t>(i), args[i]);
     // Run the callback to completion on its own, then resume whatever the script was doing.
@@ -4005,7 +4035,11 @@ bool FesInstance::keyPoint(const Object& o, float& x, float& y) const {
     if (!f && o.hitW >= 0 && o.hitH >= 0) sized = {o.hitX, o.hitY, o.hitW, o.hitH, o.hitBaseX, o.hitBaseY, {}}, f = &sized;
     if (!f && o.width > 0 && o.height > 0) sized = FrameInfo{0, 0, o.width, o.height, 0, 0, {}}, f = &sized;
     if (!f) return false;
-    const int32_t w = o.width > 0 ? o.width : f->w, h = o.height > 0 ? o.height : f->h;
+    // A BUTTON's size is its hit size (set with the key point, 0x6f6bf0: the first frame's, see
+    // inputRect).
+    const bool hitSized = o.type == "BUTTON" && o.hitW >= 0 && o.hitH >= 0;
+    const int32_t w = hitSized ? o.hitW : o.width > 0 ? o.width : f->w;
+    const int32_t h = hitSized ? o.hitH : o.height > 0 ? o.height : f->h;
     const auto key = o.keypos ? *o.keypos : std::pair{w - 16, h - 8};
     auto pit = byName_.find(o.plane);
     const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
@@ -4088,6 +4122,15 @@ bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
         f = kept = &sized;
     }
     if (!f) return false;
+    // The rectangle is the button's corner (its position, plus the frame's offset less its base:
+    // amakano2SPlus.exe 0x6f9270 -> 0x6f6600) and its size, the first frame's or the script's
+    // (hitW / hitH); only a size still -1 takes the picture's (0x641042 -> 0x673620; grisaia.exe
+    // 0x51e950, Amakano 2 0x5ebfd0, Nekopara 0x65c220). A hover frame larger than the normal one
+    // draws larger but is hit in the normal one's size, from its own corner.
+    if (f != kept && o.hitW >= 0 && o.hitH >= 0 && (f->w != o.hitW || f->h != o.hitH)) {
+        sized = {f->x, f->y, o.hitW, o.hitH, f->baseX, f->baseY, {}};
+        f = &sized;
+    }
     Affine t = c ? worldTransform(*c, frame_) * transform(o, frame_, kept) : transform(o, frame_, kept);
     float x0, y0, x1, y1;
     t.apply(static_cast<float>(f->x), static_cast<float>(f->y), x0, y0);
@@ -4099,7 +4142,7 @@ bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
     return true;
 }
 
-const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
+const FesInstance::Object* FesInstance::hitTest(float x, float y, bool press) const {
     const Object* hit = nullptr;
     for (const auto& o : objects_) {
         // Hidden-but-enabled buttons are clickable: scripts use them as hit maps over visible labels.
@@ -4107,7 +4150,7 @@ const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
         if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
         std::array<double, 5> r{};
         if (!inputRect(o, r)) continue;
-        if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3] && hitShape(o, r, x, y)) {
+        if (hitShape(o, r, x, y, press)) {
             if (!hit || entryRank(o).above(entryRank(*hit))) hit = &o;
         }
     }
@@ -4119,20 +4162,23 @@ const FesInstance::Object* FesInstance::hitTest(float x, float y) const {
 // and amakanoPlus.exe 0x640f30 at 0x641218: 0x6f90e0 reads TYPE, message 0x5f to the button task
 // 0x5cb810, passed on as 0x90 to kcTaskInput 0x5d3d30), which keeps a one-bit mask of the pixels
 // whose alpha is not 0 (0x5d33e0) for that entry. The hover (0x5d4c10) then tests the mask instead
-// of the rectangle and a press (0x5d4930) both; the entries are in priority order, so a pointer on
-// a clear part of the top button goes on to the ones under it. The mask's origin is the hit
-// rectangle's corner and the pointer is not scaled (0x5d4760). The same in grisaia.exe (0x51e950
-// sends 0x5f; kcTaskInput 0x4b8270 case 0x90 -> 0x4b7920) and Amakano 2's cs2.exe (0x577b80, the
-// mask built in its case 0x93). A picture that does not load sends nothing, so the last mask stays
+// of the rectangle and a press (0x5d4930) and a release (0x5d4af0) both; the entries are in
+// priority order, so a pointer on a clear part of the top button goes on to the ones under it. The
+// rectangle has the first frame's size (see inputRect), the mask is the current frame, so a hover
+// frame larger than the first is hovered all over and pressed only within the first's size. The
+// mask's origin is the hit rectangle's corner and the pointer is not scaled (0x5d4760). The same
+// in grisaia.exe (0x51e950 sends 0x5f; kcTaskInput 0x4b8270 case 0x90 -> 0x4b7920) and Amakano 2's
+// cs2.exe (0x577b80, the mask built in its case 0x93). A picture that does not load sends nothing, so the last mask stays
 // (here: the last picture that loaded, hitFile / hitFrame). The mask is the frame as stored: the
 // picture load (0x6428b0, load mode 0) moves the frame's offset into the object (0x6f6580) and
 // makes the image the frame alone (0x6718c0 offset 0, 0x6718e0 size; grisaia.exe 0x51ff90), so the
 // mask's corner is the rectangle's, as here.
-bool FesInstance::hitShape(const Object& o, const std::array<double, 5>& r, float x, float y) const {
-    if (o.hitType == 0 || o.hitFrame < 0) return true;
+bool FesInstance::hitShape(const Object& o, const std::array<double, 5>& r, float x, float y, bool press) const {
+    const bool inRect = x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
+    if (o.hitType == 0 || o.hitFrame < 0) return inRect;
     const std::string& file = o.hitFile;
     // A composite picture (comma-named) keeps the rectangle: not the engine's, no TYPE button uses one.
-    if (file.empty() || file.find(',') != std::string::npos) return true;
+    if (file.empty() || file.find(',') != std::string::npos) return inRect;
     auto& m = hitMasks_[file];
     auto it = m.find(o.hitFrame);
     if (it == m.end()) {
@@ -4157,7 +4203,13 @@ bool FesInstance::hitShape(const Object& o, const std::array<double, 5>& r, floa
         it = m.emplace(o.hitFrame, std::move(mask)).first;
     }
     const HitMask& mask = it->second;
-    if (mask.bits.empty()) return true;  // no picture decoded: the rectangle alone
+    if (mask.bits.empty()) return inRect;  // no picture decoded: the rectangle alone
+    // A press or release skips the rectangle when it is empty and tests the mask alone (IsRectEmpty:
+    // amakano2SPlus.exe 0x5d4930 / 0x5d4af0, grisaia.exe 0x4b8e70 / 0x4b9030, Nekopara's cs2.exe
+    // 0x5e7a20 / 0x5e7be0). The same skip lets an empty rectangle without a mask take a press
+    // anywhere; not ported (inputRect gives no rectangle to a button without a size or picture).
+    const bool emptyRect = r[2] <= r[0] || r[3] <= r[1];
+    if (press && !inRect && !emptyRect) return false;
     const auto u = static_cast<int32_t>(std::floor(x - r[0])), v = static_cast<int32_t>(std::floor(y - r[1]));
     if (u < 0 || v < 0 || u >= mask.w || v >= mask.h) return false;
     return mask.bits[static_cast<size_t>(v) * mask.w + u] != 0;
@@ -4187,12 +4239,12 @@ int32_t FesInstance::entryPri(const Object& o) const { return o.pri + o.priIndex
 // `execfes` adds its buttons after its parent's and loses a tie with them. Taken as the order the
 // objects are made in (createObjects): their first updates, one script's in its update list's
 // order and a new script's after the script that started it, are not traced.
-std::optional<FesInstance::EntryRank> FesInstance::hitLayerAt(float x, float y) const {
+std::optional<FesInstance::EntryRank> FesInstance::hitLayerAt(float x, float y, bool press) const {
     std::optional<EntryRank> best;
-    if (const Object* h = hitTest(x, y)) best = entryRank(*h);
+    if (const Object* h = hitTest(x, y, press)) best = entryRank(*h);
     if (auto low = blockingLayer(); low && (!best || low->above(*best))) best = low;
     if (child_ && !child_->exited()) {
-        if (auto c = child_->hitLayerAt(x, y); c && (!best || c->above(*best))) best = c;
+        if (auto c = child_->hitLayerAt(x, y, press); c && (!best || c->above(*best))) best = c;
     }
     return best;
 }
@@ -4205,11 +4257,11 @@ std::optional<FesInstance::EntryRank> FesInstance::blockingLayer() const {
     return EntryRank{*lowButtonPri_ - 120, lowButtonSeq_};
 }
 
-bool FesInstance::childTakes(float x, float y) const {
+bool FesInstance::childTakes(float x, float y, bool press) const {
     if (!child_ || child_->exited()) return false;
     if (child_->dragging()) return true;  // a slider drag stays with its script
-    const Object* own = hitTest(x, y);
-    auto theirs = child_->hitLayerAt(x, y);
+    const Object* own = hitTest(x, y, press);
+    auto theirs = child_->hitLayerAt(x, y, press);
     return !own || (theirs && theirs->above(entryRank(*own)));
 }
 
@@ -4221,7 +4273,7 @@ std::optional<FesInstance::EntryRank> FesInstance::descendantBlockingLayer() con
     return best;
 }
 
-bool FesInstance::childBlocks(float x, float y) const {
+bool FesInstance::childBlocks(float x, float y, bool press) const {
     // A child whose low button keeps clicks takes everything under it, buttons or not. The input
     // side holds every script's buttons, the low buttons among them, in one list by priority
     // (Amakano 2's cs2.exe 0x577b80 message 0x7f, sorted by 0x576e40); the hover goes to the
@@ -4233,7 +4285,7 @@ bool FesInstance::childBlocks(float x, float y) const {
     // grisaia.exe 0x4b8270 / 0x4b9150 / 0x4b8e70, the same.
     auto low = descendantBlockingLayer();
     if (!low) return false;
-    const Object* own = hitTest(x, y);
+    const Object* own = hitTest(x, y, press);
     return !own || low->above(entryRank(*own));
 }
 
@@ -4715,7 +4767,7 @@ void FesInstance::dragTo(Object& o, float x) {
 
 bool FesInstance::mouseDown(float x, float y, bool right) {
     if (asleep_) return false;
-    if (childTakes(x, y) && (child_->mouseDown(x, y, right) || childBlocks(x, y))) return true;
+    if (childTakes(x, y, true) && (child_->mouseDown(x, y, right) || childBlocks(x, y, true))) return true;
     mouseX_ = x;
     mouseY_ = y;
     // A left press raises the click flag whatever it lands on (0x60e480, event 2).
@@ -4743,27 +4795,27 @@ bool FesInstance::mouseDown(float x, float y, bool right) {
             fireEvent(*sc, "SCRL_P");
             return true;
         }
-        if (const Object* sl = sliderAt(x, y, hitTest(x, y))) {
+        if (const Object* sl = sliderAt(x, y, hitTest(x, y, true))) {
             dragging_ = &objects_[byName_.at(sl->name)];
             dragTo(*dragging_, x);
             return true;
         }
     }
-    pressed_ = hitTest(x, y);
+    pressed_ = hitTest(x, y, true);
     if (pressed_) fireEvent(*pressed_, right ? "PUSH_R" : "PUSH_L");
     return pressed_ != nullptr;
 }
 
 bool FesInstance::mouseUp(float x, float y, bool right) {
     if (asleep_) return false;
-    if (childTakes(x, y) && (child_->mouseUp(x, y, right) || childBlocks(x, y))) return true;
+    if (childTakes(x, y, true) && (child_->mouseUp(x, y, right) || childBlocks(x, y, true))) return true;
     mouseX_ = x;
     mouseY_ = y;
     if (dragging_ && !right) {
         dragging_ = nullptr;
         return true;
     }
-    const Object* hit = hitTest(x, y);
+    const Object* hit = hitTest(x, y, true);
     if (log && std::getenv("NYAN_FES_TRACE")) {
         log("fes " + name_ + ": click at " + std::to_string(static_cast<int>(x)) + "," +
             std::to_string(static_cast<int>(y)) + " -> " + (hit ? hit->name : std::string("nothing")));

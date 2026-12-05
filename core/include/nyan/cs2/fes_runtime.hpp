@@ -223,8 +223,18 @@ public:
         int32_t width = 0, height = 0;
         // A button's hit rectangle as the last picture that loaded left it (cs2.exe 0x5edc10 sets the
         // offset on each load that finds its frame and the size from the first; a frame the image
-        // lacks loads nothing and changes neither). x, y, base: the last such frame; w, h: the first.
+        // lacks loads nothing and changes neither). x, y, base: the last such frame; w, h: the
+        // object's size (+300 / +0x130, -1 until set): the SIZE column, `size`, else the first frame
+        // that loaded (see the refresh in tick and inputRect).
         int32_t hitX = 0, hitY = 0, hitW = -1, hitH = -1, hitBaseX = 0, hitBaseY = 0;
+        // PATHMODE (column 0x41, amakano2SPlus.exe 0x705310 -> row +0x37c -> object +0x5e4 by
+        // 0x710e10 / 0x6f7c00): other than 0, a load takes FILE whole and sets the size every time.
+        int32_t pathMode = 0;
+        // SIZE2 (column 0x36, the row's string +0x1e0, flag 0x800000 -> object +0x1c4 / +0x244, flag
+        // +0x248: amakano2SPlus.exe 0x710ca0 -> 0x6f7070, grisaia.exe 0x5e0440 -> 0x5c69d0, Nekopara's
+        // cs2.exe 0x767be0 -> 0x7496d0): a BUTTON's update sets its size to that frame's every time
+        // (see tick). -1 when the row has none or its frame was not found.
+        int32_t size2W = -1, size2H = -1;
         // A BUTTON's TYPE (column 0x37, the row parser 0x705310 -> object +0x260, set on the button
         // as +0x60c by 0x6f90d0; amakanoPlus.exe and amakano2SPlus.exe, the same addresses): other
         // than 0, the input side tests the pointer against the picture's shape (see hitShape).
@@ -783,17 +793,20 @@ private:
     int32_t exitCodeOfLaunched();
     int32_t entryPri(const Object& o) const;  // its input entry's priority, in script terms
     EntryRank entryRank(const Object& o) const { return {entryPri(o), o.entrySeq}; }
-    std::optional<EntryRank> hitLayerAt(float x, float y) const;
-    bool childTakes(float x, float y) const;
-    bool childBlocks(float x, float y) const;
+    // press: a press or release (the rectangle and a TYPE button's shape) rather than the hover
+    // (a TYPE button's shape alone), see hitShape.
+    std::optional<EntryRank> hitLayerAt(float x, float y, bool press = false) const;
+    bool childTakes(float x, float y, bool press = false) const;
+    bool childBlocks(float x, float y, bool press = false) const;
     // The highest blocking low button among the scripts started from this one, at any depth.
     std::optional<EntryRank> descendantBlockingLayer() const;
-    const Object* hitTest(float x, float y) const;
+    const Object* hitTest(float x, float y, bool press = false) const;
     // A button's rectangle on the screen as the input side tests it, and its priority (the last
     // value); false if the hit test passes it by (see hitTest).
     bool inputRect(const Object& o, std::array<double, 5>& r) const;
-    // Whether the pointer is on an opaque pixel of a TYPE button's picture (see Object::hitType).
-    bool hitShape(const Object& o, const std::array<double, 5>& r, float x, float y) const;
+    // Whether the input side's test for the button holds at the pointer: the rectangle r, or for a
+    // TYPE button its picture's opaque pixels (alone for the hover, with the rectangle for a press).
+    bool hitShape(const Object& o, const std::array<double, 5>& r, float x, float y, bool press) const;
     // Whether a press at a point that hits the button `hit` (or none) goes to this SCROLL instead.
     bool scrollTakes(const Object& o, float x, float y, const Object* hit) const;
     void fireEvent(const Object& o, const std::string& event);

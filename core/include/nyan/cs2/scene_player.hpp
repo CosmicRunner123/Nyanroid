@@ -393,11 +393,14 @@ public:
     // advance from an input or page wait (0xcf05a: 0x0cf24c, 0x0cf07e) and at a load (0x0b513d).
     // So a message still in its waits (`\@`) has its voices before it is logged.
     const std::map<int32_t, std::string>& messageVoices() const { return messageVoices_; }
-    // The `vol` level a sound channel is at (100 if none was set): kind 0 bgm, 1 se, 2 pcm.
+    // The level a sound channel's next sound starts at: the record's stored level while its `vol`
+    // flag is up, else 100 (kind 0 bgm, 1 se, 2 pcm; see channelVolume_).
     int32_t channelLevel(int kind, int32_t channel) const {
         auto it = channelVolume_.find({kind, channel});
         return it != channelVolume_.end() ? it->second : 100;
     }
+    // The record's stored level (+164), flag or not: what its sound last started at or a `vol`, or
+    // a finished motion, left (see soundMots_).
     void clearLog() { log_.clear(); }
     // Back to the backlog entry `id` (cs2.exe native 994: the path history is cut there and the
     // scene replayed to it): its message is on screen again and later entries leave the log.
@@ -568,6 +571,14 @@ private:
     void forgetChannelLevels();  // the line runner's first step (see run())
     void soundMotion(int kind, int32_t ch, uint64_t frames);  // see soundMotionEnd_
     void endSoundMotions(uint64_t before);
+    struct SoundMot;
+    void queueSoundMot(int kind, int32_t ch, const SoundMot& m);  // see soundMots_
+    void resetSoundRecord(int kind, int32_t ch);                  // 0xa495a, see soundMots_
+    void settleSoundMots(uint64_t before);
+    int32_t storedLevel(const std::pair<int, int32_t>& key) const;
+    void setStoredLevel(const std::pair<int, int32_t>& key, int32_t v);
+    void setStoredPosition(int kind, int32_t ch, const float v[3]);
+    void soundPosition(const std::pair<int, int32_t>& key, float out[3]) const;
     void planeCommand(const std::vector<std::string>& args);
     void cameraCommand(const std::vector<std::string>& args);
 
@@ -767,28 +778,58 @@ private:
     bool shakeHold_ = false;
     int32_t particleEvery_ = 1;
     bool textStyles_ = false;
-    // The sound records' `vol` levels (+164 while +208 is set), keyed (kind, channel): a new sound on
-    // the channel starts at it, at 100 without one (the start sets +164 to 100 while +208 is clear,
-    // Yukikoi 0x0a3c9a); `end` (newer sscripts), the end of the channel's motions (newer sscripts,
-    // soundMotionEnd_), the line runner (forgetChannelLevels) and a new story drop them, a load brings
-    // back the saved ones.
+    // The sound records' `vol` flag (+208) with their stored level (+164), keyed (kind, channel): a
+    // new sound on the channel starts at the level while the flag is up, at 100 without it (the start
+    // and the record's reset set +164 to 100 while +208 is clear: Yukikoi 0x0a3c9a, 0xa495a at
+    // 0x0a4a9e). `vol` and (the newer sscripts') `fade` raise it; `end` (newer sscripts), the end of
+    // the channel's motions (newer sscripts, soundMotionEnd_), the line runner (forgetChannelLevels)
+    // and a new story lower it, a load brings back the saved ones.
     std::map<std::pair<int, int32_t>, int32_t> channelVolume_;
     // The sscripts from 2.6.1.72 on (not olderSound_): when a sound record's motions are all over,
     // the frame's sound update clears its `vol` flag (Yukikoi 0x08c992: native 311 at 0x08cd74, then
-    // +208 = 0 at 0x08cf97; Labyrinth / Eden 0x08669b, Cyanotype 0x08db55, Amakano 2 0x08d0bf), after
-    // the frame's lines and sound starts (0x089a95 calls the starts 0x08a106 before 0x08c992). Every
-    // sub-command that moves the sound queues a motion on the record (+72, native 304 with mot.int's
-    // routine by name): `vol` pColor (Yukikoi 0x05905f, all channels 0x058e29), `fade` motFade
-    // (0x05997c), `end`'s fade-out (`pos` pPos and `move` motMove too, which Nyanroid's sound
-    // sub-commands do not reach). pColor ends at its first step
-    // (mot.int's pColor calls native 38, cs2.exe 0x78b220: the motion's running flag +0x9c = 0, which
-    // native 311 reads), motFade when its frames are up. So a level set by `vol` lasts for the
-    // sounds started in its frame, and longer only when a start on the channel, its `loop` or its
-    // stop came after it: those reset the record (Yukikoi 0xa495a from 0x0569ab, 0x05b0b4, 0x05634c),
-    // which removes its motions (native 296) and keeps the flag. A start without a channel does not
-    // (0x056a41). The frame whose update ends the channel's last motion, keyed as channelVolume_.
+    // +208 = 0 at 0x08cf97; Nekopara 0x08a1cd, Labyrinth / Eden 0x08669b, Cyanotype 0x08db55,
+    // Amakano 2 0x08d0bf), after the frame's lines and sound starts (0x089a95 calls the starts
+    // 0x08a106 before 0x08c992); with nothing running (after a reset) it does not. Every motion on
+    // the record counts (see soundMots_), and every start by name queues one (pPos, ends at its first
+    // step): so a level set by `vol` lasts for the sounds started in its frame, and longer only while
+    // a longer motion (`fade`, `move`) runs on the record. The frame whose update ends the record's
+    // last motion, keyed as channelVolume_.
     std::map<std::pair<int, int32_t>, uint64_t> soundMotionEnd_;
     uint64_t soundBatchFrame_ = UINT64_MAX;  // the frame the last batch of lines started in
+    // A sound record's motion list (+72; native 304 queues mot.int's routines by name, in creation
+    // order: cs2.exe's motion map is keyed by a counter, Cyanotype 0x698e90 / 0x57d480). Each
+    // sub-command queues one: `vol` pColor (Nekopara 0x057587, all channels; 0x0577bd one; pColor ends
+    // at its first step), `fade` motFade (0x0580da; `fade` raises the flag, Yukikoi 0x0599c8,
+    // Happiness 2 / Cyanotype 0x05a401, Nekopara 0x058102, Labyrinth 0x054ab0, Amakano 2 0x059ad4,
+    // Amakano 1 0x0546f2, REBELLIONS 0x047a2a; Fruit's 0x03b0f4 and Ikinari's 0x03a6b2 do not), `pos`
+    // pPos (0x056909 / 0x056de8), `move` motMove or motPan (0x058739 / 0x05886a), `loop` pPos with
+    // its position (0x059da2, always; Yukikoi 0x05b668, Amakano 2 0x05b774) and every start by name
+    // pPos with its position (0x055bec; Yukikoi 0x0574b2, Cyanotype 0x057eeb, Amakano 2 0x0575be,
+    // Labyrinth 0x05259a; only a BGM already playing returns before it). Each frame's sound update
+    // (Nekopara 0x089bac) loads the record's stored values into the list (native 299), runs every
+    // motion in it, finished or not (native 307, Cyanotype 0x699390: each node with a motion,
+    // 0x699fc0 runs its script at the time since its start; motFade past its frames and pColor write
+    // their final level again, mot.int's motFade 0x0000ac, pColor 0x00026e), sends the result to the
+    // sound (0x097310), and only once none runs (native 311) writes it back to the record (302),
+    // drops the list (296) and lowers the flag. So the motion made last has the last word: a `vol`
+    // during a `fade` holds its level for the rest of it, and the record keeps its stored values until
+    // the list ends: a `move` starts from the stored position (Nekopara 0x0585eb, 0x058784), not
+    // where a running motion has the sound. A start, `loop` or stop with a channel resets the record
+    // (Yukikoi 0xa495a: native 296, no write-back; +164 kept while the flag is up), so a sound started
+    // during a `fade` takes the level stored before it (the `vol` before the fade, or 100).
+    struct SoundMot {
+        enum class What { Level, Pos, Pan } what = What::Level;
+        uint64_t start = 0;  // the frame it was made in
+        uint32_t frames = 0;
+        int32_t from = 0, to = 0;       // Level: motFade (pColor: from = to, 0 frames)
+        float pf[3] = {0, 0, 0}, pt[3] = {0, 0, 0};  // Pos: motMove (pPos: pf = pt, 0 frames)
+        float fromPan = 0, toPan = 0;   // Pan: motPan
+    };
+    std::map<std::pair<int, int32_t>, std::vector<SoundMot>> soundMots_;
+    // The records' stored levels (+164) other than 100, whether or not the flag is up (fitted: 100
+    // before a record's first start or `vol`; the records' first value is not traced). A load sets
+    // the playing loops' and the flagged channels' (the save keeps no others).
+    std::map<std::pair<int, int32_t>, int32_t> soundLevel_;
     // `keyskip` (Nekopara's sscript 0x06e894; every game's the same, Fruit 0x0511e4): 1 on (the
     // default), 0 `off`, 2 `ctrl`; each `keyskip` also lowers the skip flag.
     int32_t keySkip_ = 1;
@@ -853,13 +894,11 @@ private:
     int32_t fexVar_ = 0;  // `fex sel`'s variable for the screen's exit code
     FesLoader fesLoader_;
     bool overlayChoice_ = false;     // a `fex sel` screen: a choice for Previous Option  // a `[message]` line since the last input: the next one adds to it
-    // `se <ch> pos` / `move` (sscript 0x039b6c / 0x03b44f): where a channel's sound sits, which
-    // the engine turns into a stereo pan each frame (0x07bdfd -> 0x4a2e20). Keyed by (bgm?0:1, ch).
+    // Where a channel's sound sits (the record's stored +88; its motions move it, see soundMots_),
+    // which the engine turns into a stereo pan each frame (0x07bdfd -> grisaia.exe 0x4a2e20).
     struct SoundPosition {
-        float from[3] = {0, 0, 0}, to[3] = {0, 0, 0};
-        uint64_t start = 0;
-        uint32_t frames = 0;
-        int32_t pan = 0;
+        float stored[3] = {0, 0, 0};
+        int32_t pan = 0;  // the pan last sent
     };
     std::map<std::pair<int, int32_t>, SoundPosition> soundPos_;  // kind 0 bgm, 1 se, 2 pcm
     std::vector<std::pair<int32_t, std::string>> blockVoices_;  // voices started since the last logged message
