@@ -4779,9 +4779,16 @@ void testFesFocusRules() {
                           "#END\n")},
     });
     std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
-        {"lay.hg3", hg3({{5, 100, 100, 20, 410}})},
+        {"lay.hg3", hg3({{5, 100, 100, 20, 410}, {6, 200, 100, 20, 400}})},
         {"sk.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
-                        {100, 4, 14, 12, 386}})},
+                        {100, 4, 14, 12, 386}, {102, 0, 10, 20, 394}, {103, 0, 10, 20, 394}})},
+        // A kit without the held picture (Yukikoi's, Eden's, Himawari's, Hatsumira's thumbs).
+        {"sk2.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
+                         {100, 4, 14, 12, 386}, {102, 0, 10, 20, 394}})},
+        // A SCROLL2 thumb: an end, the middle, the other end, plain / under the pointer / held.
+        {"s2.hg3", hg3({{1, 0, 0, 20, 5}, {0, 0, 5, 20, 10}, {2, 0, 15, 20, 5}, {201, 0, 0, 20, 5},
+                        {200, 0, 5, 20, 10}, {202, 0, 15, 20, 5}, {301, 0, 0, 20, 5}, {300, 0, 5, 20, 10},
+                        {302, 0, 15, 20, 5}})},
     });
     nyan::DirectoryGameFolder folder(dir.string());
     const auto assets = nyan::cs2::AssetIndex::load(folder);
@@ -4927,6 +4934,142 @@ void testFesFocusRules() {
         fes->click(110, 310, false);  // one under it
         CHECK_EQ(vars.get(4), 0);
         CHECK_EQ(vars.get(2), 2);
+    }
+    // The scroll bars' thumbs as the input side's entries: lit under the pointer, held, released.
+    auto drawn = [](const nyan::cs2::FesInstance& f, uint64_t frame, const std::string& texture) {
+        for (const auto& q : f.draw(frame)) {
+            if (q.texture == texture) return true;
+        }
+        return false;
+    };
+    {
+        // SCROLL (grisaia.exe 0x4fd8f0): the thumb's picture 100, + 2 under the pointer, + 3 held,
+        // + 0 on the release; a button above the bar's priority keeps the hover; the thumb moving
+        // under the resting pointer is tested again.
+        PointerHost host;
+        host.px = host.py = 0;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SCROLL s\n"
+            "BUTTON hi\n"
+            "BUTTON lo\n"
+            "#OBJECT FILE PRI PRI_P DISP POS2\n"
+            "s sk 500 41000 1 lay:5\n"
+            "#OBJECT SIZE POS PRI\n"
+            "hi 20,10 100,300 450\n"
+            "lo 20,20 100,320 300\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 50\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#TOP\n"
+            "s pos 0\n"
+            "next WAIT\n"
+            "#lo.FOCUS\n"
+            "$1 += 1\n"
+            "#hi.FOCUS\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        CHECK_EQ(drawn(*fes, 2, "sk#100"), true);
+        // The thumb is at y 307..347 (frame 1001 across: x 104..116).
+        host.px = 110, host.py = 330;
+        fes->pointerMove(110, 330);  // over the thumb and the low button: the thumb's
+        CHECK_EQ(drawn(*fes, 2, "sk#102"), true);
+        CHECK_EQ(vars.get(1), 0);
+        host.py = 305;
+        fes->pointerMove(110, 305);  // the higher button over the thumb's top
+        CHECK_EQ(drawn(*fes, 2, "sk#100"), true);
+        CHECK_EQ(vars.get(2), 1);
+        host.py = 330;
+        fes->pointerMove(110, 330);
+        fes->mouseDown(110, 330, false);
+        CHECK_EQ(drawn(*fes, 2, "sk#103"), true);
+        fes->mouseUp(110, 330, false);
+        CHECK_EQ(drawn(*fes, 2, "sk#100"), true);  // released: plain until the hover changes
+        fes->tick(3);
+        CHECK_EQ(drawn(*fes, 3, "sk#100"), true);
+        fes->pointerMove(110, 331);  // the flag still up: no FOCUS again
+        CHECK_EQ(drawn(*fes, 3, "sk#100"), true);
+        // Away, then the thumb comes to the resting pointer.
+        host.px = 110, host.py = 120;
+        fes->pointerMove(110, 120);
+        CHECK_EQ(drawn(*fes, 3, "sk#100"), true);
+        fes->invoke("TOP");
+        fes->tick(4);  // the thumb's new rectangle is heard at the end of the update
+        fes->tick(5);  // and the hover tested at the next one
+        CHECK_EQ(drawn(*fes, 5, "sk#102"), true);
+    }
+    {
+        // A kit without frame 103 draws no thumb while it is held (0x5418a0 empties the sprite).
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SCROLL s\n"
+            "#OBJECT FILE PRI PRI_P DISP POS2\n"
+            "s sk2 500 41000 1 lay:5\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 50\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0);
+        fes->tick(1);
+        fes->pointerMove(110, 330);
+        CHECK_EQ(drawn(*fes, 1, "sk2#102"), true);
+        fes->mouseDown(110, 330, false);
+        CHECK_EQ(drawn(*fes, 1, "sk2#100") || drawn(*fes, 1, "sk2#102"), false);
+        fes->mouseUp(110, 330, false);
+        CHECK_EQ(drawn(*fes, 1, "sk2#100"), true);
+    }
+    {
+        // SCROLL2 (Nekopara's cs2.exe 0x631860): pieces + 200 under the pointer, + 300 held (the
+        // hover changes nothing while it is dragged), plain on the release.
+        PointerHost host;
+        host.px = host.py = 0;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "SCROLL2 t\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 1 0,0\n"
+            "#OBJECT FILE PRI DISP POS2 PL\n"
+            "t s2 500 1 lay:6 pl\n"
+            "#START\n"
+            "t page 0 100 10\n"
+            "t pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        CHECK_EQ(drawn(*fes, 2, "s2#0"), true);
+        host.px = 210, host.py = 120;  // the thumb: x 200..220, y 100..140
+        fes->pointerMove(210, 120);
+        CHECK_EQ(drawn(*fes, 2, "s2#200"), true);
+        fes->mouseDown(210, 120, false);
+        CHECK_EQ(drawn(*fes, 2, "s2#300"), true);
+        host.py = 300;
+        fes->pointerMove(210, 300);  // dragged down: still held
+        CHECK_EQ(drawn(*fes, 2, "s2#300"), true);
+        fes->mouseUp(210, 300, false);
+        CHECK_EQ(drawn(*fes, 2, "s2#0"), true);
+        // The release sends the thumb's rectangle again inside the input side's own update, so the
+        // hover is not tested until the pointer moves; the drag's moves found no thumb (its entry
+        // was empty) and put its flag down, so that move gives it FOCUS.
+        fes->tick(3);
+        fes->tick(4);
+        CHECK_EQ(drawn(*fes, 4, "s2#0"), true);
+        host.py = 301;
+        fes->pointerMove(210, 301);
+        CHECK_EQ(drawn(*fes, 4, "s2#200"), true);
     }
     fs::remove_all(dir);
 }

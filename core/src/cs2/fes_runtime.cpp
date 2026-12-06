@@ -3100,9 +3100,9 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         float t = span != 0 ? (img->sliderValue - img->sliderLo) / span : 0;
         auto& kit = fit->second;
         if (img->type == "SCROLL" && kit.count(100) && kit.count(1000) && kit.count(1002)) {
-            // Scroll bar kit: track (frame 0), thumb (100; 102/103 pressed/hovered) and markers for the
-            // thumb's travel (1000 top, 1002 bottom; not drawn). The thumb's length shows how much of
-            // the range one view covers.
+            // Scroll bar kit: track (frame 0), thumb (100 + its state: 102 under the pointer, 103
+            // held, see scrollHoverTo) and markers for the thumb's travel (1000 top, 1002 bottom; not
+            // drawn). The thumb's length shows how much of the range one view covers.
             float ox = static_cast<float>(img->x.value(frame)), oy = static_cast<float>(img->y.value(frame));
             float a = alpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f;
             auto piece = [&](int32_t id, float x, float y, float w, float h) {
@@ -3117,16 +3117,17 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 piece(0, static_cast<float>(tr->second.x), static_cast<float>(tr->second.y),
                       static_cast<float>(tr->second.w), static_cast<float>(tr->second.h));
             }
-            const FrameInfo &top = kit.at(1000), &bot = kit.at(1002);
-            float y0 = static_cast<float>(top.y), y1 = static_cast<float>(bot.y + bot.h);
-            float len = y1 - y0;
-            float view = img->sliderPage > 0 ? static_cast<float>(img->sliderPage) : 1.0f;
-            float range = static_cast<float>(std::abs(img->sliderHi - img->sliderLo));
-            float thumb = std::clamp(len * view / std::max(1.0f, range), 8.0f, len);
-            float ty = y0 + (len - thumb) * t;
-            int32_t id = dragging_ == img && kit.count(102) ? 102 : hovered_ == img && kit.count(103) ? 103 : 100;
-            const FrameInfo& th = kit.at(id);
-            piece(id, static_cast<float>(th.x), ty, static_cast<float>(th.w), thumb);
+            float ty = 0, thumb = 0;
+            scrollKitThumb(*img, ty, thumb);
+            // The part's picture is the frame 100 + state (grisaia.exe 0x4fc720: the part table
+            // {0, 10, 20, 100} at 0x6a3cd0, the frame loaded into the part's sprite by 0x5418a0).
+            // A frame the file lacks leaves the sprite empty (0x5418a0 drops the old picture first):
+            // Yukikoi's, Eden's, Himawari's and Hatsumira's thumbs have no 103, so none is drawn
+            // while held (YukikoiMelt.exe 0x5812c0 -> 0x5e2310 the same).
+            const int32_t id = 100 + img->scrollState;
+            if (auto th = kit.find(id); th != kit.end()) {
+                piece(id, static_cast<float>(th->second.x), ty, static_cast<float>(th->second.w), thumb);
+            }
             return;
         }
         float kx, ky;
@@ -3159,7 +3160,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         Scroll2Box b;
         if (!scroll2Box(*img, b)) return;
         const std::string file = str(img->file);
-        const int32_t state = dragging_ == img ? 300 : scrollHover_ == img ? 200 : 0;
+        const int32_t state = img->scrollState * 100;  // see scrollHoverTo
         const float a = alpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f;
         const int32_t pos = scroll2Thumb(*img, b);
         const float ox = static_cast<float>(img->x.value(frame)) + (b.vertical ? 0.0f : static_cast<float>(pos));
@@ -4074,6 +4075,16 @@ bool FesInstance::keyPoint(const Object& o, float& x, float& y) const {
 // (the rectangle on the screen, the priority, whether it is tested at all) asks for one.
 void FesInstance::syncEnables(bool fromInput) {
     for (Object& o : objects_) {
+        if (o.type == "SCROLL" || o.type == "SCROLL2") {
+            // A scroll bar's thumb sends its rectangle as it moves (see scrollThumbRect).
+            std::array<double, 4> r{};
+            const auto now = scrollThumbRect(o, r) ? std::optional<std::array<double, 4>>(r) : std::nullopt;
+            if (now != o.thumbSynced) {
+                o.thumbSynced = now;
+                if (!fromInput) rehover_ = true;
+            }
+            continue;
+        }
         if (o.type != "BUTTON") continue;
         const int8_t e = o.enable ? 1 : 0;
         bool changed = o.enableSynced < 0;  // a new button
@@ -4304,11 +4315,19 @@ void FesInstance::pointerMove(float x, float y) {
         child_->pointerMove(x, y);
         if (child_->hovering() || childBlocks(x, y)) {
             if (hovered_) fireEvent(*std::exchange(hovered_, nullptr), "UNFOCUS");
+            scrollHoverTo(nullptr);
             return;
         }
     } else if (child_ && !child_->exited()) {
         child_->clearHover();
     }
+    // The scroll bars' entries are in the one list with the buttons (see scrollEntryAt); the hover
+    // test runs whatever is held (grisaia.exe 0x4b7a30 calls 0x4b9150 on every move).
+    const Object* hit = hitTest(x, y);
+    bool onThumb = false;
+    const Object* bar = scrollEntryAt(x, y, hit, onThumb);
+    scrollHoverTo(onThumb ? bar : nullptr);
+    if (bar) hit = nullptr;
     if (dragging_ && dragging_->type == "SCROLL2") {
         // Dragging the thumb (message 6): it follows the pointer within its travel and the value is
         // the nearest step; a change is posted to the script (0x631f50: SCRL_P).
@@ -4329,19 +4348,6 @@ void FesInstance::pointerMove(float x, float y) {
         dragTo(*dragging_, x);
         return;
     }
-    {
-        // The thumb under the pointer shows its +200 pieces (message 0x40).
-        scrollHover_ = nullptr;
-        float along, across;
-        if (Object* sc = scroll2At(x, y, along, across)) {
-            Scroll2Box b;
-            if (scroll2Box(*sc, b)) {
-                const int32_t pos = scroll2Thumb(*sc, b);
-                if (along >= pos && along < pos + b.thumb && across < b.cross) scrollHover_ = sc;
-            }
-        }
-    }
-    const Object* hit = hitTest(x, y);
     if (hit == hovered_) return;
     if (hovered_) fireEvent(*hovered_, "UNFOCUS");
     hovered_ = hit;
@@ -4634,6 +4640,123 @@ int32_t FesInstance::sliderTop(const Object& o) {
     return o.sliderLo + std::max(0, std::abs(o.sliderHi - o.sliderLo) - o.sliderPage);
 }
 
+bool FesInstance::scrollKitThumb(const Object& o, float& top, float& len) const {
+    const std::string file = str(o.file);
+    const FrameInfo* a = frameInfo(file, 1000);
+    const FrameInfo* c = frameInfo(file, 1002);
+    if (!a || !c) return false;
+    const float y0 = static_cast<float>(a->y), y1 = static_cast<float>(c->y + c->h);
+    const float travel = y1 - y0;
+    const float span = static_cast<float>(sliderTop(o) - o.sliderLo);
+    const float t = span != 0 ? (o.sliderValue - o.sliderLo) / span : 0;
+    const float view = o.sliderPage > 0 ? static_cast<float>(o.sliderPage) : 1.0f;
+    const float range = static_cast<float>(std::abs(o.sliderHi - o.sliderLo));
+    len = std::clamp(travel * view / std::max(1.0f, range), 8.0f, travel);
+    top = y0 + (travel - len) * t;
+    return true;
+}
+
+// The thumb's input entry. SCROLL (grisaia.exe kcTaskCtrlScroll 0x4fc5e0, message 0x7f to the entry
+// of part 3): across, frame 1001's place and width; along, from the top end to the bottom end at the
+// thumb's place. SCROLL2 (Nekopara's cs2.exe kcTaskCtrlScroll2 0x6309b0, message 0x81 to the entry
+// +0x1e0): the thumb's length along the track and its width across from the track's start. Both
+// send an empty rectangle while the thumb is dragged (the press on it calls them with 1: grisaia.exe
+// 0x4fd8f0 case 9 part 3, cs2.exe 0x631860 case 9) and the thumb's again on the release, so the
+// hover test passes the dragged thumb by. Every move of the thumb sends the rectangle again, which
+// asks the input side to test the hover again (see syncEnables).
+bool FesInstance::scrollThumbRect(const Object& o, std::array<double, 4>& r) const {
+    if ((o.type != "SCROLL" && o.type != "SCROLL2") || !o.disp || !o.enable || dragging_ == &o) return false;
+    float x0, y0, x1, y1;
+    if (o.type == "SCROLL2") {
+        Scroll2Box b;
+        float tx0, tx1, ty0, ty1;
+        if (!scroll2Box(o, b) || !sliderTrack(o, tx0, tx1, ty0, ty1) || o.width <= 0 || o.height <= 0) return false;
+        const float pos = static_cast<float>(scroll2Thumb(o, b));
+        const float u0 = b.vertical ? 0.0f : pos, u1 = b.vertical ? static_cast<float>(b.cross) : pos + b.thumb;
+        const float v0 = b.vertical ? pos : 0.0f, v1 = b.vertical ? pos + b.thumb : static_cast<float>(b.cross);
+        x0 = tx0 + (tx1 - tx0) * u0 / static_cast<float>(o.width);
+        x1 = tx0 + (tx1 - tx0) * u1 / static_cast<float>(o.width);
+        y0 = ty0 + (ty1 - ty0) * v0 / static_cast<float>(o.height);
+        y1 = ty0 + (ty1 - ty0) * v1 / static_cast<float>(o.height);
+    } else {
+        const std::string file = str(o.file);
+        const FrameInfo* mid = frameInfo(file, 1001);
+        float top, len;
+        if (!mid || !frameInfo(file, 100) || !scrollKitThumb(o, top, len)) return false;
+        Affine t;  // scroll bars without a plane are placed on the screen
+        if (auto pit = byName_.find(o.plane); pit != byName_.end()) {
+            const Object& pl = objects_[pit->second];
+            if (worldAlpha(pl, frame_) <= 0) return false;
+            t = worldTransform(pl, frame_);
+        }
+        const auto ox = static_cast<float>(o.x.value(frame_)), oy = static_cast<float>(o.y.value(frame_));
+        t.apply(ox + static_cast<float>(mid->x), oy + top, x0, y0);
+        t.apply(ox + static_cast<float>(mid->x + mid->w), oy + top + len, x1, y1);
+    }
+    r = {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)};
+    return r[2] > r[0] && r[3] > r[1];
+}
+
+// The input side's entries for a scroll bar (each registered at the bar's priority p, the PRI
+// column + 20 as a button's is, against a button's PRI + 20 + 100): SCROLL (grisaia.exe 0x4fc9c0)
+// the whole picture at p, the track at p + 1, the arrows at p + 2 and p + 3, the thumb at p + 4;
+// SCROLL2 (Nekopara's cs2.exe 0x630cf0, "slider btn" entries; its priority +0x208 is the value + 20,
+// 0x74d530) the track at p and the thumb at p + 1. The hover goes to the first entry the pointer is in
+// (grisaia.exe 0x4b9150), so a bar's part above the buttons takes it from them. Taken here: the
+// thumbs and the tracks (as scrollTakes has them for SCROLL); the arrows' entries are the 2 x 2
+// frames 10 and 20, which no game draws (REBELLIONS's horizontal `slid` aside, not modelled), and
+// the whole picture is left out. Equal priorities go to the button (fitted, as in scrollTakes).
+FesInstance::Object* FesInstance::scrollEntryAt(float x, float y, const Object* hit, bool& thumb) {
+    Object* best = nullptr;
+    int32_t bestRank = 0;
+    thumb = false;
+    const int32_t floor = hit ? entryPri(*hit) + 100 : std::numeric_limits<int32_t>::min();
+    for (auto& o : objects_) {
+        if ((o.type != "SCROLL" && o.type != "SCROLL2") || !o.disp || !o.enable) continue;
+        const int32_t base = o.rowPri + o.priIndex;
+        const bool kit = o.type == "SCROLL";
+        std::array<double, 4> r{};
+        int32_t rank;
+        bool onThumb = false;
+        float along = 0, across = 0;
+        if (scrollThumbRect(o, r) && x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) {
+            rank = base + (kit ? 4 : 1), onThumb = true;
+        } else if (kit ? scrollTakes(o, x, y, nullptr)
+                       : scroll2Local(o, x, y, along, across) && along >= 0 && across >= 0 &&
+                             along < (o.width < o.height ? o.height : o.width) &&
+                             across < (o.width < o.height ? o.width : o.height)) {
+            rank = base + (kit ? 1 : 0);
+        } else {
+            continue;
+        }
+        if (rank <= floor || (best && rank <= bestRank)) continue;
+        best = &o, bestRank = rank, thumb = onThumb;
+    }
+    return best;
+}
+
+// The thumb's entry hears the hover as a button's does: FOCUS when it becomes the first entry under
+// the pointer, UNFOCUS when it stops being so (its flag, the entry's +0x24: grisaia.exe 0x4b9150).
+// SCROLL (grisaia.exe 0x4fd8f0 case 0x3e): FOCUS shows the part's picture + 2, UNFOCUS + 0, also
+// while it is dragged; a press on it + 3 (case 9) and its release + 0 (case 0xa). The same in
+// REBELLIONS.exe (0x449420 cases 0x3d / 9 / 10, 0x4478b0) and YukikoiMelt.exe (0x582585 / 0x582847 /
+// 0x582944 -> 0x5812c0). SCROLL2 (Nekopara's cs2.exe 0x631860 case 0x40 -> 0x630bf0): FOCUS shows
+// state 2 (pieces + 200) and UNFOCUS state 0, both only while it is not dragged; a press on a thumb
+// that can move state 3 (+ 300), its release state 0 (case 10). A release under the pointer thus
+// shows the plain thumb until the hover is tested again with the flag down.
+void FesInstance::scrollHoverTo(const Object* thumb) {
+    for (auto& o : objects_) {
+        if (o.type != "SCROLL" && o.type != "SCROLL2") continue;
+        const bool on = &o == thumb;
+        if (on == o.scrollEntryHover) continue;
+        o.scrollEntryHover = on;
+        if (o.type == "SCROLL" || dragging_ != &o) o.scrollState = on ? 2 : 0;
+        if (log && std::getenv("NYAN_FES_TRACE")) {
+            log("fes " + name_ + ": " + o.name + (on ? " thumb FOCUS" : " thumb UNFOCUS") + " f" + std::to_string(frame_));
+        }
+    }
+}
+
 bool FesInstance::scroll2Box(const Object& o, Scroll2Box& b) const {
     // kcTaskCtrlScroll2 (0x630cf0, 0x630b00): the track is the POS2 frame, upright when narrower
     // than tall. The thumb is pieces 1, 0 and 2 of FILE (an end, the middle, the other end; ids
@@ -4785,6 +4908,8 @@ bool FesInstance::mouseDown(float x, float y, bool right) {
                     dragging_ = sc;
                     sc->scrollGrab = static_cast<int32_t>(std::lround(along)) - pos;
                     sc->scrollThumb = pos;
+                    sc->scrollState = 3;  // see scrollHoverTo
+                    syncEnables(true);    // its entry emptied in the input side's own update
                 }
                 return true;
             }
@@ -4796,8 +4921,13 @@ bool FesInstance::mouseDown(float x, float y, bool right) {
             return true;
         }
         if (const Object* sl = sliderAt(x, y, hitTest(x, y, true))) {
-            dragging_ = &objects_[byName_.at(sl->name)];
+            Object& o = objects_[byName_.at(sl->name)];
+            // A press on a SCROLL's thumb shows its picture + 3 (see scrollHoverTo).
+            std::array<double, 4> r{};
+            if (scrollThumbRect(o, r) && x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) o.scrollState = 3;
+            dragging_ = &o;
             dragTo(*dragging_, x);
+            syncEnables(true);
             return true;
         }
     }
@@ -4812,7 +4942,10 @@ bool FesInstance::mouseUp(float x, float y, bool right) {
     mouseX_ = x;
     mouseY_ = y;
     if (dragging_ && !right) {
+        // The thumb's release shows it plain, under the pointer or not (see scrollHoverTo).
+        if (dragging_->scrollState == 3) dragging_->scrollState = 0;
         dragging_ = nullptr;
+        syncEnables(true);
         return true;
     }
     const Object* hit = hitTest(x, y, true);
@@ -4854,11 +4987,13 @@ void FesInstance::setAsleep(bool on) {
 void FesInstance::clearHover() {
     if (child_) child_->clearHover();
     if (hovered_) fireEvent(*std::exchange(hovered_, nullptr), "UNFOCUS");
+    scrollHoverTo(nullptr);
 }
 
 void FesInstance::cancelPress() {
     if (child_) child_->cancelPress();
     pressed_ = nullptr;
+    if (dragging_ && dragging_->scrollState == 3) dragging_->scrollState = 0;
     dragging_ = nullptr;
     // A touch that became a gesture is no click (the engine only sees mouse presses): a flag it
     // raised that no update has used yet goes with it.
