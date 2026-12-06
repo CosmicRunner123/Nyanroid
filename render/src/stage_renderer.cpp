@@ -2855,7 +2855,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
         if (L) {
             // The game's own window: its background layers (window-image frames) at the window origin.
             // The first layer is the tinted panel and takes the window opacity; the rest are decoration.
-            if (windowQuads_) drawWindowQuads(false);  // the window script draws its own art
+            // (A window script draws its own art: its quads, below.)
             for (size_t b = 0; !windowQuads_ && b < L->backgroundFrames.size(); ++b) {
                 const Texture* bg = texture(L->image + "#" + std::to_string(L->backgroundFrames[b]));
                 if (!bg) continue;
@@ -2896,6 +2896,30 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 textArea.x = static_cast<float>(L->text.x + L->nameColumn + marginLeft);
                 textArea.w = static_cast<float>(std::max(1, L->text.w - L->nameColumn - marginLeft - right));
             }
+        } else {
+            float textSize = H * 0.042f;
+            for (int i = 0; i < 5; ++i) sizes[i] = textSize * (i == 0 ? 0.65f : i == 1 ? 0.8f : i == 3 ? 1.25f : i == 4 ? 1.5f : 1.0f);
+            lineHeight = textSize * 1.5f;
+            if (w.novel) {
+                quad(Mode::Solid, 0, toScreen({0, 0, W, H}), 0, 0, 0, 0, 0xA0000000, winAlpha);
+                textArea = {W * 0.08f, H * 0.08f, W * 0.84f, H * 0.84f};
+            } else {
+                Rect win{W * 0.03f, H * 0.725f, W * 0.94f, H * 0.255f};
+                quad(Mode::Solid, 0, toScreen(win), 0, 0, 0, 0, opt_.windowColor, winAlpha);
+                textArea = {win.x + W * 0.035f, win.y + H * 0.035f, win.w - W * 0.07f, win.h - H * 0.05f};
+                if (!w.name.empty() && w.textVisible) {
+                    drawText(w.name, win.x + W * 0.035f, win.y - H * 0.05f, textSize, 0xFFFFE6A0, winAlpha, SIZE_MAX);
+                }
+            }
+            for (const auto& [index, img] : stage.layer(cs2::Layer::Fw)) {
+                drawImage(img, frame, PlaneXform{}, viewScale_, viewX_, viewY_);
+            }
+        }
+
+        // The name (when the window has a name string), the faces and the message text, each drawn
+        // where the window script's priorities put it among its quads.
+        auto drawName = [&] {
+            if (!L) return;
             const std::string& shownName = scriptName_ ? *scriptName_ : w.name;
             if (!L->novel && !w.name.empty() && !shownName.empty() && w.textVisible && L->nameText) {
                 cs2::MessageText name;
@@ -2915,6 +2939,9 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 cur_ = atlasFor({});
                 proportional_ = false;
             }
+        };
+        auto drawFaces = [&] {
+            if (!L) return;
             // Face sprites: anchored at the window's face base point, clipped to the face plane.
             if (!stage.layer(cs2::Layer::Fw).empty()) {
                 flush();
@@ -2953,91 +2980,98 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 screenMask_ = 0;
                 setFrameScissor();
             }
-        } else {
-            float textSize = H * 0.042f;
-            for (int i = 0; i < 5; ++i) sizes[i] = textSize * (i == 0 ? 0.65f : i == 1 ? 0.8f : i == 3 ? 1.25f : i == 4 ? 1.5f : 1.0f);
-            lineHeight = textSize * 1.5f;
-            if (w.novel) {
-                quad(Mode::Solid, 0, toScreen({0, 0, W, H}), 0, 0, 0, 0, 0xA0000000, winAlpha);
-                textArea = {W * 0.08f, H * 0.08f, W * 0.84f, H * 0.84f};
-            } else {
-                Rect win{W * 0.03f, H * 0.725f, W * 0.94f, H * 0.255f};
-                quad(Mode::Solid, 0, toScreen(win), 0, 0, 0, 0, opt_.windowColor, winAlpha);
-                textArea = {win.x + W * 0.035f, win.y + H * 0.035f, win.w - W * 0.07f, win.h - H * 0.05f};
-                if (!w.name.empty() && w.textVisible) {
-                    drawText(w.name, win.x + W * 0.035f, win.y - H * 0.05f, textSize, 0xFFFFE6A0, winAlpha, SIZE_MAX);
+        };
+        auto drawMessage = [&] {
+            if (w.textVisible) {
+                if (L) {
+                    cur_ = atlasFor(textFont_);
+                    proportional_ = textProportional_;
+                    // `layout move <x> <y>`: x pixels after each character (fitted: Ikinari Anata ni
+                    // Koishiteiru's `move 2 7`, the only non-zero x, puts its half-width letters 12 pixels
+                    // apart at size 19 on PC screenshots; every other game says 0).
+                    letterSpacing_ = static_cast<float>(std::max(0, liveLayout_.moveX >= 0 ? liveLayout_.moveX : L->moveX));
+                    hanging_ = (liveLayout_.indent >= 0 ? liveLayout_.indent : L->indent) != 0;
+                    wrapSlack_ = textSlack;
+                    kinsoku_ = liveLayout_.kinsokuSet ? liveLayout_.kinsoku : nullptr;
                 }
-            }
-            for (const auto& [index, img] : stage.layer(cs2::Layer::Fw)) {
-                drawImage(img, frame, PlaneXform{}, viewScale_, viewX_, viewY_);
-            }
-        }
-
-        if (w.textVisible) {
-            if (L) {
-                cur_ = atlasFor(textFont_);
-                proportional_ = textProportional_;
-                // `layout move <x> <y>`: x pixels after each character (fitted: Ikinari Anata ni
-                // Koishiteiru's `move 2 7`, the only non-zero x, puts its half-width letters 12 pixels
-                // apart at size 19 on PC screenshots; every other game says 0).
-                letterSpacing_ = static_cast<float>(std::max(0, liveLayout_.moveX >= 0 ? liveLayout_.moveX : L->moveX));
-                hanging_ = (liveLayout_.indent >= 0 ? liveLayout_.indent : L->indent) != 0;
-                wrapSlack_ = textSlack;
-                kinsoku_ = liveLayout_.kinsokuSet ? liveLayout_.kinsoku : nullptr;
-            }
-            if (L && L->novel) {
-                drawNovelPage(w, *L, textArea, sizes, lineHeight, winAlpha);
-            } else {
-                auto glyphs = layoutMessage(w.text, textArea, sizes, lineHeight);
-                const bool wipe = L && liveLayout_.scrollType == 1 && liveLayout_.wipeWidth > 0;
-                if (wipe && w.revealed < w.text.length()) {
-                    // `layout scrolltype 1` (grisaia.exe 0x54c2b0): the new text appears behind a wipe
-                    // running along it line after line, size x frames x 2 / frame pixels in.
-                    const int32_t speed = liveLayout_.frame >= 0 ? liveLayout_.frame : messageSpeed_;
-                    const uint64_t elapsed = frame > w.wipeStart ? frame - w.wipeStart : 0;
-                    const float pos = speed <= 0 ? 1e9f : static_cast<float>(static_cast<uint64_t>(sizes[2]) * elapsed * 2 / static_cast<uint64_t>(speed));
-                    const float total = placeWipe(glyphs, w.wipeFrom);
-                    wipeWidth_ = static_cast<float>(liveLayout_.wipeWidth) * viewScale_;
-                    wipeHead_ = pos * viewScale_ - wipeWidth_;
-                    wipeOn_ = true;
-                    wipeDone_ = wipeHead_ >= total;
-                    wipeDoneStart_ = w.wipeStart;
-                    drawGlyphs(glyphs, glyphs.size(), winAlpha, true, textColor_, textEdge_);
-                    wipeOn_ = false;
+                if (L && L->novel) {
+                    drawNovelPage(w, *L, textArea, sizes, lineHeight, winAlpha);
                 } else {
-                    drawGlyphs(glyphs, std::min(glyphs.size(), w.revealed), winAlpha, L != nullptr, L ? textColor_ : 0, textEdge_);
+                    auto glyphs = layoutMessage(w.text, textArea, sizes, lineHeight);
+                    const bool wipe = L && liveLayout_.scrollType == 1 && liveLayout_.wipeWidth > 0;
+                    if (wipe && w.revealed < w.text.length()) {
+                        // `layout scrolltype 1` (grisaia.exe 0x54c2b0): the new text appears behind a wipe
+                        // running along it line after line, size x frames x 2 / frame pixels in.
+                        const int32_t speed = liveLayout_.frame >= 0 ? liveLayout_.frame : messageSpeed_;
+                        const uint64_t elapsed = frame > w.wipeStart ? frame - w.wipeStart : 0;
+                        const float pos = speed <= 0 ? 1e9f : static_cast<float>(static_cast<uint64_t>(sizes[2]) * elapsed * 2 / static_cast<uint64_t>(speed));
+                        const float total = placeWipe(glyphs, w.wipeFrom);
+                        wipeWidth_ = static_cast<float>(liveLayout_.wipeWidth) * viewScale_;
+                        wipeHead_ = pos * viewScale_ - wipeWidth_;
+                        wipeOn_ = true;
+                        wipeDone_ = wipeHead_ >= total;
+                        wipeDoneStart_ = w.wipeStart;
+                        drawGlyphs(glyphs, glyphs.size(), winAlpha, true, textColor_, textEdge_);
+                        wipeOn_ = false;
+                    } else {
+                        drawGlyphs(glyphs, std::min(glyphs.size(), w.revealed), winAlpha, L != nullptr, L ? textColor_ : 0, textEdge_);
+                    }
+                    if (L && !w.subText.empty() && subLayout_.sizes[0] >= 0) {
+                        // The sub language under the text (meswnd.fes MES_SHOW: `str endpos -1` then
+                        // `strsub pos <x> <y + end + 32>`; MES_DRAW draws both at the same speed): its own
+                        // layout and font, from the top of the main text's last line.
+                        float subSizes[5];
+                        for (int i = 0; i < 5; ++i) subSizes[i] = static_cast<float>(subLayout_.sizes[i]);
+                        // In game pixels (layoutMessage gives the screen's).
+                        const float endY = glyphs.empty() ? 0.0f : (glyphs.back().y - viewY_) / viewScale_ - glyphs.back().size - static_cast<float>(L->text.y);
+                        const int32_t sl = subLayout_.margin[0] >= 0 ? subLayout_.margin[0] : 0;
+                        const int32_t st = subLayout_.margin[1] >= 0 ? subLayout_.margin[1] : 0;
+                        const int32_t sr = subLayout_.margin[2] >= 0 ? subLayout_.margin[2] : 0;
+                        const Rect subArea{static_cast<float>(L->text.x + sl), static_cast<float>(L->text.y) + endY + 32.0f + static_cast<float>(st),
+                                           static_cast<float>(std::max(1, L->text.w - sl - sr)), static_cast<float>(L->text.h)};
+                        const float subLine = subSizes[2] + static_cast<float>(subLayout_.moveY >= 0 ? subLayout_.moveY : 0);
+                        cur_ = atlasFor(subFont_);
+                        proportional_ = subProportional_;
+                        hanging_ = subLayout_.indent > 0;
+                        wrapSlack_ = static_cast<float>(sr);
+                        kinsoku_ = subLayout_.kinsokuSet ? subLayout_.kinsoku : nullptr;
+                        auto subGlyphs = layoutMessage(w.subText, subArea, subSizes, subLine);
+                        drawGlyphs(subGlyphs, std::min(subGlyphs.size(), w.revealed), winAlpha, true, textColor_, textEdge_);
+                    }
                 }
-                if (L && !w.subText.empty() && subLayout_.sizes[0] >= 0) {
-                    // The sub language under the text (meswnd.fes MES_SHOW: `str endpos -1` then
-                    // `strsub pos <x> <y + end + 32>`; MES_DRAW draws both at the same speed): its own
-                    // layout and font, from the top of the main text's last line.
-                    float subSizes[5];
-                    for (int i = 0; i < 5; ++i) subSizes[i] = static_cast<float>(subLayout_.sizes[i]);
-                    // In game pixels (layoutMessage gives the screen's).
-                    const float endY = glyphs.empty() ? 0.0f : (glyphs.back().y - viewY_) / viewScale_ - glyphs.back().size - static_cast<float>(L->text.y);
-                    const int32_t sl = subLayout_.margin[0] >= 0 ? subLayout_.margin[0] : 0;
-                    const int32_t st = subLayout_.margin[1] >= 0 ? subLayout_.margin[1] : 0;
-                    const int32_t sr = subLayout_.margin[2] >= 0 ? subLayout_.margin[2] : 0;
-                    const Rect subArea{static_cast<float>(L->text.x + sl), static_cast<float>(L->text.y) + endY + 32.0f + static_cast<float>(st),
-                                       static_cast<float>(std::max(1, L->text.w - sl - sr)), static_cast<float>(L->text.h)};
-                    const float subLine = subSizes[2] + static_cast<float>(subLayout_.moveY >= 0 ? subLayout_.moveY : 0);
-                    cur_ = atlasFor(subFont_);
-                    proportional_ = subProportional_;
-                    hanging_ = subLayout_.indent > 0;
-                    wrapSlack_ = static_cast<float>(sr);
-                    kinsoku_ = subLayout_.kinsokuSet ? subLayout_.kinsoku : nullptr;
-                    auto subGlyphs = layoutMessage(w.subText, subArea, subSizes, subLine);
-                    drawGlyphs(subGlyphs, std::min(subGlyphs.size(), w.revealed), winAlpha, true, textColor_, textEdge_);
-                }
+                cur_ = atlasFor({});
+                proportional_ = false;
+                hanging_ = false;
+                wrapSlack_ = 0;
+                kinsoku_ = nullptr;
+                letterSpacing_ = 0;
             }
-            cur_ = atlasFor({});
-            proportional_ = false;
-            hanging_ = false;
-            wrapSlack_ = 0;
-            kinsoku_ = nullptr;
-            letterSpacing_ = 0;
+        };
+        if (L && windowQuads_) {
+            // The engine draws the window's FE planes and string planes in one list by depth, an FE
+            // plane's being its PRI, equal ones in their order (Nekopara cs2.exe 0x65cca0; the list
+            // 0x67b800, sorted by 0x678ee0; grisaia.exe 0x52f600 the same). The face plane is a plane of the script (its DIFIMAGE
+            // `face`), the name and the text its STRING objects; their PRI place them among the
+            // script's planes. Hatsumira, Fruit, Labyrinth, Eden, Yukikoi, Happiness 2: face 60100,
+            // text 60200, name 60300 (the name over the face); Nekopara: face 60100, name plane and
+            // text 60300; Amakano 1 / Amakano+, LSG, Cyanotype: text 60300, name 60400, face 61000;
+            // Amakano 2: text and name 58000, face 59000 (the face over both). Quads of a plane with
+            // the same PRI as one of these go under it (Nekopara's name plane is declared before its
+            // text); without such an object, the old order (name, faces, text, all over the quads up
+            // to the text's).
+            int32_t done = INT32_MIN;
+            for (const cs2::WindowStep& st : cs2::windowSteps(windowOrder_)) {
+                if (st.pri > done) drawWindowQuads(done, st.pri), done = st.pri;
+                if (st.kind == cs2::WindowStep::Name) drawName();
+                else if (st.kind == cs2::WindowStep::Faces) drawFaces();
+                else drawMessage();
+            }
+            if (done < INT32_MAX) drawWindowQuads(done, INT32_MAX);
+        } else {
+            drawName();
+            drawFaces();
+            drawMessage();
         }
-        if (L && windowQuads_) drawWindowQuads(true);  // what the script puts over its text
     }
     // The scripts beside the window (touch mode's paw) show and hide themselves.
     drawQuads(sideQuads_);
@@ -3417,10 +3451,10 @@ std::vector<uint32_t> StageRenderer::captureImage(const cs2::StageImage& img, ui
     return out;
 }
 
-void StageRenderer::drawWindowQuads(bool overText) {
+void StageRenderer::drawWindowQuads(int32_t above, int32_t upTo) {
     std::vector<cs2::FesQuad> part;
     for (const auto& q : *windowQuads_) {
-        if ((q.layer > windowTextLayer_) == overText) part.push_back(q);
+        if (q.layer > above && q.layer <= upTo) part.push_back(q);
     }
     drawQuads(part);
 }

@@ -443,6 +443,11 @@ public:
         auto it = byName_.find(name);
         return it == byName_.end() ? std::numeric_limits<int32_t>::max() : objects_[it->second].pri;
     }
+    // An object's place among the script's objects (its #DEFINE order; -1 if there is none).
+    int32_t objectIndex(const std::string& name) const {
+        auto it = byName_.find(name);
+        return it == byName_.end() ? -1 : static_cast<int32_t>(it->second);
+    }
     // Where the renderer's message text ends, relative to the text object (`endpos`).
     void setTextEnd(int32_t x, int32_t y) { textEndX_ = x, textEndY_ = y; }
     // Text colour from a STRING object's `layout color` (0 if none).

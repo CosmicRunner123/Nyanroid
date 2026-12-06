@@ -1611,6 +1611,61 @@ void testLooseFolders() {
 // 2 when it follows the last one at once (stepped twice); a bare `wait` holds until it is deleted;
 // a skip lets the wait go on as for any motion. Fruit's load screen draws a plane with 0 frames
 // every frame.
+// The message window's name, faces and text among the window script's planes: by the face plane's,
+// the name string's and the text string's PRI (one depth list, Nekopara cs2.exe 0x65cca0 /
+// 0x67b800 / 0x678ee0), equal ones in the script's order.
+void testWindowOrder() {
+    using nyan::cs2::WindowStep;
+    auto order = [](const nyan::cs2::WindowOrder& o) {
+        std::string out;
+        for (const WindowStep& st : nyan::cs2::windowSteps(o)) {
+            out += st.kind == WindowStep::Name ? 'N' : st.kind == WindowStep::Faces ? 'F' : 'T';
+            out += std::to_string(st.pri) + " ";
+        }
+        return out;
+    };
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+    } host;
+    const nyan::cs2::AssetIndex assets;
+    nyan::cs2::VarStore vars;
+    // A window laid out as Hatsumira's, Fruit's and the other Grisaia-engine windows: the face plane
+    // 60100 under the text 60200 and the name 60300.
+    auto script = nyan::cs2::FesScript::parse(
+        "#DEFINE\n"
+        "PLANE pl\n"
+        "PLANE fpl\n"
+        "STRING str\n"
+        "STRING name\n"
+        "#OBJECT SIZE PRI DISP VRAM\n"
+        "pl 64,64 60000 1 0,0\n"
+        "#OBJECT SIZE PRI DISP VRAM PARENT\n"
+        "fpl 64,64 60100 1 0,64 pl\n"
+        "str 64,64 60200 1 0,128 pl\n"
+        "name 64,64 60300 1 0,192 pl\n"
+        "#START\n"
+        "#END\n");
+    auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+    nyan::cs2::WindowOrder o;
+    o.face = fes->objectPri("fpl"), o.faceIndex = fes->objectIndex("fpl");
+    o.text = fes->objectPri("str"), o.textIndex = fes->objectIndex("str");
+    o.name = fes->objectPri("name"), o.nameIndex = fes->objectIndex("name");
+    CHECK_EQ(o.faceIndex, 1);
+    CHECK_EQ(o.nameIndex, 3);
+    CHECK_EQ(fes->objectIndex("nothing"), -1);
+    CHECK_EQ(order(o), std::string("F60100 T60200 N60300 "));  // the name over the face
+    // Amakano 1, Amakano+, LSG, Cyanotype: text 60300, name 60400, face plane 61000.
+    CHECK_EQ(order({61000, 60400, 60300, 5, 3, 2}), std::string("T60300 N60400 F61000 "));
+    // Amakano 2: text and name both 58000 (text declared first), the face plane 59000 over both.
+    CHECK_EQ(order({59000, 58000, 58000, 7, 4, 2}), std::string("T58000 N58000 F59000 "));
+    // No face plane or name string: the old place, under the text, name then faces.
+    const int32_t none = std::numeric_limits<int32_t>::max();
+    CHECK_EQ(order({none, none, 60300, -1, -1, 6}), std::string("N60300 F60300 T60300 "));
+    CHECK_EQ(order({}), std::string("N2147483647 F2147483647 T2147483647 "));
+}
+
 void testFesPlaneDraw() {
     struct TestHost final : nyan::cs2::FesInstance::Host {
         void execKcs(const std::string&) override {}
@@ -4998,6 +5053,7 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testWindowOrder();
     testFesEngineRules();
     testFesFocusRules();
     testSjis();

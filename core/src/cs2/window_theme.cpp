@@ -184,7 +184,7 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
 
     // Window plane: the parentless PLANE; face plane: a PLANE whose parent is the window plane.
     std::string& windowPlane = L.windowPlane;
-    std::string facePlane;
+    std::string& facePlane = L.facePlane;
     for (const auto& [name, row] : obj) {
         if (typeOf(name) != "PLANE") continue;
         if (row.find("PARENT") == row.end()) {
@@ -473,6 +473,22 @@ WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32
         if (!theme.styles.empty()) break;
     }
     return theme;
+}
+
+std::array<WindowStep, 3> windowSteps(const WindowOrder& o) {
+    constexpr int32_t kNone = std::numeric_limits<int32_t>::max();
+    struct Item {
+        WindowStep step;
+        int32_t index;
+    };
+    const int32_t text = o.text;
+    std::array<Item, 3> items{Item{{WindowStep::Name, o.name != kNone ? o.name : text}, o.name != kNone ? o.nameIndex : INT32_MIN},
+                              Item{{WindowStep::Faces, o.face != kNone ? o.face : text}, o.face != kNone ? o.faceIndex : INT32_MIN + 1},
+                              Item{{WindowStep::Text, text}, o.textIndex}};
+    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        return a.step.pri != b.step.pri ? a.step.pri < b.step.pri : a.index < b.index;
+    });
+    return {items[0].step, items[1].step, items[2].step};
 }
 
 }  // namespace nyan::cs2

@@ -128,14 +128,11 @@ public:
     void setTextEnd(int32_t x, int32_t y);
     // The window script's current text / name colours (`str` / `name` STRING layout), 0 if unknown.
     uint32_t textColor() const;
+    // The face plane's, the `name` string's and the message string's priorities and places in the
+    // script: where the renderer puts the faces, the name and the text among the script's planes.
+    WindowOrder order() const;
     // The fonts the window script chose for the message and the name (`layout font`/`fontind`), and
     // whether each keeps the fixed cell grid (`fontfix`).
-    // The message string's priority: the script's planes above it draw over the text.
-    int32_t textLayer() const {
-        if (!instance_) return std::numeric_limits<int32_t>::max();
-        int32_t p = instance_->objectPri("str");
-        return p != std::numeric_limits<int32_t>::max() ? p : instance_->objectPri("nvstr");
-    }
     std::string textFont(bool* fixed) const { return instance_ ? instance_->stringFont(textObject_, fixed) : (*fixed = true, std::string()); }
     std::string nameFont(bool* fixed) const { return instance_ ? instance_->stringFont("name", fixed) : (*fixed = true, std::string()); }
     uint32_t nameColor() const;

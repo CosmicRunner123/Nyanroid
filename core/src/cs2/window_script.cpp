@@ -149,6 +149,20 @@ std::vector<FesQuad> WindowScript::draw(uint64_t frame, float windowAlpha) const
     return quads;
 }
 
+WindowOrder WindowScript::order() const {
+    WindowOrder o;
+    if (!instance_) return o;
+    const std::string text = instance_->objectIndex(textObject_) >= 0 ? textObject_
+                             : instance_->objectIndex("str") >= 0    ? "str"
+                                                                      : "nvstr";
+    o.text = instance_->objectPri(text), o.textIndex = instance_->objectIndex(text);
+    o.name = instance_->objectPri("name"), o.nameIndex = instance_->objectIndex("name");
+    if (const WindowLayout* L = theme_.find(style_); L && !L->facePlane.empty()) {
+        o.face = instance_->objectPri(L->facePlane), o.faceIndex = instance_->objectIndex(L->facePlane);
+    }
+    return o;
+}
+
 std::string WindowScript::traceSignature(uint64_t frame) const {
     std::vector<std::string> parts;
     auto add = [&](const std::vector<FesQuad>& quads) {
