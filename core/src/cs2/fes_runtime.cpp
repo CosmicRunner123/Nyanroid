@@ -2338,7 +2338,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             return;
         }
         if (m == "reset" || m == "draw" || m == "userfont" || m == "userfontobj" || m == "clear" || m == "skip") {
-            if (m == "clear") o.text.clear();
+            if (m == "clear") o.text.clear(), o.textBegun = false;
             // The newer string engine (the one with `prof_enable` / `profmode`) resets a string to
             // proportional spacing: its reset clears the fixed-pitch flag (Cyanotype's cinema window
             // sets no `fontfix 0` yet draws proportional text). Older engines keep fixed pitch.
@@ -2380,13 +2380,23 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             o.revealStart = -1;
             std::string v;
             for (size_t i = 0; i < args.size(); ++i) v += (i ? " " : "") + args[i];
-            // Print prefixes: \pr right-aligned, \pc centred, \pl left (a text's start only).
-            const bool append = m == "apend" && !o.text.empty();
+            // Print prefixes: \pr right-aligned, \pc centred, \pl left (a text's start only). The
+            // engine keeps the raw text, `apend` adding to its end (STRING8 0x71ec00 / 0x71ecd0 in
+            // Love's Sweet Garnish), so a prefix counts only at the start of all of it: `str \pc`
+            // and then `apend <text>` centre the text (that game's choices).
+            const bool append = m == "apend" && o.textBegun;
             if (!append) o.textAlign = 0;
+            const bool prefixed = v.starts_with("\\pr") || v.starts_with("\\pc") || v.starts_with("\\pl");
             if (v.starts_with("\\pr")) v = v.substr(3), o.textAlign = append ? o.textAlign : 1;
             else if (v.starts_with("\\pc")) v = v.substr(3), o.textAlign = append ? o.textAlign : 2;
             else if (v.starts_with("\\pl")) v = v.substr(3);
-            const std::string text = str(v);
+            // The text as given (its variables in) has a leading text id looked up (the str / apend
+            // handlers, KoiniKanmiwoSoete.exe 0x7416d0 / 0x742320 -> 0x56e440; Amakano 2 0x70ecf0 /
+            // 0x70f980): `#1234-0001#<Japanese>` is the story language's option text. A text that
+            // starts with its print prefix has none.
+            std::string text = str(v);
+            if (host_ && !prefixed) text = host_->textId(text);
+            o.textBegun = append || prefixed || !text.empty();
             // `\_` is a space (a space would end the token): `No.%02d\_:\_` shows "No.01 : ". `\n`
             // breaks the line, as in message text (config.fes's preview: `NEKOPARA\nThe Nekos'
             // Aromatissé\nThis is sample text.`). Shift-JIS lead bytes take the next byte along (it
@@ -3933,7 +3943,7 @@ int FesInstance::objectAlign(const std::string& object) const {
 }
 
 void FesInstance::clearText(const std::string& object) {
-    if (Object* o = find(object)) o->text.clear();
+    if (Object* o = find(object)) o->text.clear(), o->textBegun = false;
 }
 
 std::vector<std::string> FesInstance::objectNames() const {

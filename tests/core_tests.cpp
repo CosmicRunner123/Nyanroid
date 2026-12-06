@@ -35,6 +35,7 @@
 #include "nyan/cs2/save_data.hpp"
 #include "nyan/cs2/scene_player.hpp"
 #include "nyan/cs2/scene_text.hpp"
+#include "nyan/cs2/text_ids.hpp"
 #include "nyan/cs2/vars.hpp"
 #include "nyan/cs2/vcodes.hpp"
 #include "nyan/common/xml.hpp"
@@ -4657,6 +4658,92 @@ void testFesEmptyLabels() {
     CHECK_EQ(end - start, size_t{1});
 }
 
+// Text-id tables and their lookup as Love's Sweet Garnish's KoiniKanmiwoSoete.exe has them (parser
+// 0x56db00 with the line reader 0x753670 / 0x753bb0; lookup 0x56e440), and the FE `str` / `apend`
+// that use the lookup (0x7416d0 / 0x742320) and keep the raw text whole (STRING8 0x71ec00 /
+// 0x71ecd0): `str \pc` then `apend <text>` centres the text. The table here is made up.
+void testTextIds() {
+    using nyan::cs2::TextIdTable;
+    using nyan::cs2::resolveTextId;
+    const TextIdTable t = TextIdTable::parse(
+        "\xEF\xBB\xBF// header: $empty$\r\n"
+        "\r\n"
+        "//(title)\r\n"
+        "#1234-0100#\r\n"
+        "Game\t\t\r\n"
+        "\r\n"
+        "#1234-0000#// the first option\r\n"
+        "  Take a break \r\n"
+        "/* a block\r\n"
+        "   over lines */#1234-0001#\r\n"
+        "Later\r\n"
+        "#1234-0000#\r\n"
+        "Again\r\n"
+        "#1234-0002#\r\n"
+        "$nr$\r\n"
+        "#1234-0003#\r\n"
+        "$empty$\r\n"
+        "#1234-0004#\n");
+    CHECK_EQ(t.size(), size_t{4});
+    CHECK_EQ(*t.find("#1234-0100#"), std::string("Game "));  // the tabs became spaces; one space off each end
+    CHECK_EQ(*t.find("#1234-0000#"), std::string(" Take a break"));  // the first entry counts
+    CHECK_EQ(*t.find("#1234-0001#"), std::string("Later"));
+    CHECK_EQ(t.find("#1234-0002#") == nullptr, true);  // $nr$: none
+    CHECK_EQ(*t.find("#1234-0003#"), std::string());
+    CHECK_EQ(t.find("#1234-0004#") == nullptr, true);  // no partner
+    const TextIdTable lang = TextIdTable::parse("$1234-0101$\nTitle\n");
+    const std::vector<const TextIdTable*> tables{&lang, &t};
+    CHECK_EQ(resolveTextId("#1234-0001#\x93\xfa\x96\x7b", tables), std::string("Later"));
+    CHECK_EQ(resolveTextId("$1234-0101$Japanese", tables), std::string("Title"));
+    CHECK_EQ(resolveTextId("#1234-0002#Original", tables), std::string("Original"));  // not in a table: the rest
+    CHECK_EQ(resolveTextId("#1234-0003#Original", tables), std::string());
+    CHECK_EQ(resolveTextId("#no close", tables), std::string("#no close"));
+    CHECK_EQ(resolveTextId("Plain #1234-0001#", tables), std::string("Plain #1234-0001#"));
+    CHECK_EQ(resolveTextId("#1234-0001#", {}), std::string());
+
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        const std::vector<const TextIdTable*>* tables = nullptr;
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+        std::string textId(const std::string& text) override { return resolveTextId(text, *tables); }
+    } host;
+    host.tables = &tables;
+    const nyan::cs2::AssetIndex assets;
+    nyan::cs2::VarStore vars;
+    vars.setStr(5, "#1234-0001#\x93\xfa\x96\x7b");
+    auto script = nyan::cs2::FesScript::parse(
+        "#DEFINE\n"
+        "STRING8 a\n"
+        "STRING8 b\n"
+        "STRING8 c\n"
+        "STRING8 d\n"
+        "#OBJECT SIZE PRI DISP VRAM\n"
+        "a 400,40 100 1 0,0\n"
+        "b 400,40 100 1 0,40\n"
+        "c 400,40 100 1 0,80\n"
+        "d 400,40 100 1 0,120\n"
+        "#START\n"
+        "a str \\pc\n"
+        "a apend $str5\n"
+        "b str $str5\n"
+        "c apend \\pc$str5\n"
+        "d str \\pc\n"
+        "d clear\n"
+        "d apend $str5\n"
+        "#END\n");
+    auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+    fes->tick(1);
+    CHECK_EQ(fes->objectText("a"), std::string("Later"));
+    CHECK_EQ(fes->objectAlign("a"), 2);  // the prefix at the start of the whole text
+    CHECK_EQ(fes->objectText("b"), std::string("Later"));
+    CHECK_EQ(fes->objectAlign("b"), 0);
+    CHECK_EQ(fes->objectText("c"), std::string("#1234-0001#\xe6\x97\xa5\xe6\x9c\xac"));  // starts with its prefix: no id
+    CHECK_EQ(fes->objectAlign("c"), 2);
+    CHECK_EQ(fes->objectText("d"), std::string("Later"));
+    CHECK_EQ(fes->objectAlign("d"), 0);  // `clear` empties the raw text, its prefix too
+}
+
 // A game folder that only lists file names (all engine detection looks at so far).
 class ListedFolder final : public nyan::GameFolder {
 public:
@@ -5015,6 +5102,7 @@ int main() {
     testStoryInputModes();
     testHgImageOpen();
     testFesEmptyLabels();
+    testTextIds();
     testFesWaitTiming();
     testUtf8ToSjis();
     testSaveRoundTrip();

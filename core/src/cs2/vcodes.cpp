@@ -1,6 +1,8 @@
 #include "nyan/cs2/vcodes.hpp"
 
 #include <algorithm>
+#include <string_view>
+#include <vector>
 
 #include "nyan/cs2/blowfish.hpp"
 #include "nyan/cs2/pe_resources.hpp"
@@ -70,6 +72,10 @@ std::optional<VCodes> findVCodes(const GameFolder& folder) {
                 codes->sourceFile = name;
                 static constexpr uint8_t kBreaks[] = {'c', 's', 't', 'l', 0, 0, 0, 0, '\\', 'n', 0, 0, '\\', 'n', 0, 0};
                 codes->cstlBreaks = std::search(image.begin(), image.end(), std::begin(kBreaks), std::end(kBreaks)) != image.end();
+                static constexpr char16_t kLanguage[] = u"language_%s.txt";
+                std::vector<uint8_t> wide;
+                for (char16_t c : std::u16string_view(kLanguage)) wide.push_back(static_cast<uint8_t>(c)), wide.push_back(static_cast<uint8_t>(c >> 8));
+                codes->languageTables = std::search(image.begin(), image.end(), wide.begin(), wide.end()) != image.end();
                 return codes;
             }
         } catch (const Error&) {

@@ -14,6 +14,7 @@
 #include "nyan/cs2/key_map.hpp"
 #include "nyan/cs2/save_data.hpp"
 #include "nyan/cs2/scene_player.hpp"
+#include "nyan/cs2/text_ids.hpp"
 #include "nyan/cs2/vars.hpp"
 #include "nyan/cs2/window_script.hpp"
 #include "nyan/cs2/window_theme.hpp"
@@ -137,6 +138,7 @@ public:
     std::optional<std::pair<float, float>> textDrawArea(const FesQuad& q) override {
         return textArea_ ? textArea_(q) : std::nullopt;
     }
+    std::string textId(const std::string& text) override;
     // A text speed step adds strframe_frame / 10 frames per glyph (as the message window's speed).
     float framesPerGlyph(int32_t speed) override { return static_cast<float>(speed) * static_cast<float>(strFrameTenths_) / 10.0f; }
     // The backlog as the log screen shows it: past messages only (not the one on screen).
@@ -615,7 +617,15 @@ private:
     int32_t thumbW_ = 160, thumbH_ = 90;        // adv.xml save/thumbnail
     int32_t saveStrLen_ = 0;                   // adv.xml save/strlen: bytes of a save's message string
     std::string optTable_;                     // startup.xml language/OPTTABLE
-    std::map<std::string, std::map<std::string, std::string>> optTables_;  // loaded, by file
+    // The text-id tables at the applied languages: language_<ui>.txt (0) and the OPTTABLE file at
+    // the story language (1), as the engine loads them (KoiniKanmiwoSoete.exe 0x530e20 / 0x530f90).
+    TextIdTable languageIds_, optIds_;
+    void loadTextIds();
+    // Whether the engine looks up FE `str` / `apend` text ids (textId): the executables that read
+    // language tables from 2.6.1.80 on (Love's Sweet Garnish 0x7416d0 / 0x742320, Amakano 2
+    // 0x70ecf0 / 0x70f980, Cyanotype 0x683a90 / 0x684720, Happiness 2 0x683cd0 / 0x684960, Yukikoi
+    // 0x6d36e0 / 0x6d4370). Nekopara's 2.6.1.76 has the tables but no such lookup.
+    bool feTextIds_ = false;
     std::string optText(const std::string& text);
     Bytes thumbnail_;
     int32_t thumbnailW_ = 0, thumbnailH_ = 0;

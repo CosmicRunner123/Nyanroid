@@ -162,6 +162,10 @@ public:
         virtual std::string defaultFont() { return {}; }
         virtual std::string configFont() { return {}; }
         virtual void setConfigFont(const std::string&) {}
+        // `str` / `apend`'s text with a leading text id looked up (TextIdTable, resolveTextId), as
+        // the engines that read language tables do (Love's Sweet Garnish's KoiniKanmiwoSoete.exe
+        // 0x7416d0 / 0x742320 -> 0x56e440); unchanged by default.
+        virtual std::string textId(const std::string& text) { return text; }
         // Frames a glyph takes at text speed `speed` (messpd's scale; startup.xml strframe_frame).
         virtual float framesPerGlyph(int32_t speed) { return static_cast<float>(speed) * 0.5f; }
         // The game's screen size (startup.xml), which the particle layers of PARTICLE objects work
@@ -346,6 +350,9 @@ public:
         int32_t revealSpeed = 0;
         uint64_t strFrame = UINT64_MAX;
         int textAlign = 0;                 // STRING: from the `str` print prefix
+        // STRING: the engine's raw text (`str` sets it, `apend` adds to it: STRING8 0x71ec00 /
+        // 0x71ecd0 in Love's Sweet Garnish) is not empty; a print prefix alone counts.
+        bool textBegun = false;
         // `layout font <face>` / `layout fontind <n> <file>`: the text's font (empty: the game's);
         // `layout fontfix 0`: proportional spacing instead of the fixed cell grid. Until a script
         // sets one, a string follows the config's font (fontFollows; see fontOf).
