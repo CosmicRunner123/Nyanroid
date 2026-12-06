@@ -2560,6 +2560,17 @@ void ScenePlayer::command(const std::string& text) {
         autoFace_ = v.empty() ? false : v == "on" ? true : v == "off" ? false : argNum(args, 1, 0) != 0;
         return;
     }
+    // Any other first word. For a word the game's sscript does not know, native 518 (Happiness 2's
+    // cs2.exe 0x556190, a std::map lookup: whole words only, no prefix match) does not find it in the
+    // keywords, and the dispatcher's default (sscript 0x07153c; Nekopara 0x06f237, Amakano 2
+    // 0x070c0f, amakanoPlus 0x06d23d, Fruit 0x0517f6) hands the whole line to native 213, the
+    // calculator, and drops its value. Native 519's split (cs2.exe 0x5af060) breaks words only at
+    // spaces (and before a `(` after a letter), so `wait<n>` or `pl<n>` is one unknown word, not
+    // `wait <n>`; a word starting with `@` or `&` and a bare stand-image name (`<name>,<part>,...`)
+    // likewise mean nothing. Only an assignment or `++` / `--` in such a line could change anything
+    // (engineCalc). A word some game's sscript does know but Nyanroid has not ported also lands
+    // here: there the exe runs its own case, not the calculator, so the engineCalc below is a stand-in
+    // that changes nothing as long as the line holds no `=`, `++` or `--` (the report still lists it).
     static const char* kIgnored[] = {"cgflag", "cgreg",
                                      "place", "set_bgm_flag", "title"};
     for (const char* k : kIgnored) {
@@ -2571,6 +2582,7 @@ void ScenePlayer::command(const std::string& text) {
             return;
         }
     }
+    engineCalc(text, vars_, calcPrivate_);
     unhandled(cmd);
 }
 
@@ -3721,6 +3733,14 @@ void ScenePlayer::cameraCommand(const std::vector<std::string>& args) {
     }
     std::vector<std::string> one = args;
     one[0] = "pl";
+    if (const size_t w = isNumberLike(args[1]) ? 2 : 1; w < args.size() && !isImageSubcommand(args[w]) &&
+                                                       args[w] != "after" && args[w] != "raster" && args[w] != "bmode") {
+        // A word the subcommand list does not know is a load (the image command 0x01b28f: a lookup
+        // of 0 goes to 0x01b607 -> 0x01c1fd), and the load has no case for the camera's group 79
+        // (0x01eecb / 0x01f45a: only `epl`, group 80, loads past the planes): a misspelt
+        // camera subcommand does nothing.
+        return;
+    }
     if (isNumberLike(args[1])) {
         const int32_t n = argNum(args, 1, -1);
         if (n >= 1 && n <= 8) {
@@ -3780,23 +3800,14 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         }
         return;
     }
-    if (args[1].size() > 2 && args[1].front() == '[' && args[1].back() == ']') {
-        // `pl [a-b] ...` / `pl [a,b,c-d] ...`: the same command for each plane listed.
-        std::string list = args[1].substr(1, args[1].size() - 2);
-        size_t start = 0;
-        while (start <= list.size()) {
-            size_t comma = list.find(',', start);
-            std::string item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-            start = comma == std::string::npos ? list.size() + 1 : comma + 1;
-            if (item.empty()) continue;
-            size_t dash = item.find('-', 1);
-            int32_t from = num(item.substr(0, dash));
-            int32_t to = dash == std::string::npos ? from : num(item.substr(dash + 1));
-            for (int32_t i = from; i <= to; ++i) {
-                std::vector<std::string> one = args;
-                one[1] = std::to_string(i);
-                planeCommand(one);
-            }
+    if (args[1].front() == '[') {
+        // `pl [a-b] ...` / `pl [a,b] ...`: the same command for each plane native 539 lists (slotList:
+        // a list without its `]` still lists its items; `[n]` lists only 0, or nothing).
+        for (int32_t i : slotList(args[1], vars_, calcPrivate_)) {
+            if (i < 0) continue;
+            std::vector<std::string> one = args;
+            one[1] = std::to_string(i);
+            planeCommand(one);
         }
         return;
     }
@@ -4188,6 +4199,13 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
             p.wave.fadeFrames = 0;
             if (p.wave.dir < 0) unhandled("pl raster <negative dir>");
         }
+    } else if (what == "mode") {
+        // `pl N mode <sepia|mono|...>` (one line in Happiness 2): sscript's mode handler
+        // (0x03af3b, case 51 of the subcommand switch 0x01f715, for every object kind) stores the
+        // mode at record +688 and asks for a conversion (flag 64) only when +288, an image's engine
+        // handle, is set; a plane's record has none (only image loads, 0x0959c1, write +288), and
+        // +688 is read only by the image step (0x08ab49), the image load (0x09697e) and E-mote
+        // (0x0c6398). Nothing changes on screen.
     } else if (what == "after") {
         // Arguments as sscript.kcs reads them; no count (or 0) ends the afterimages.
         auto scale = [&](size_t i) {
@@ -4207,7 +4225,8 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         a.mode = argNum(args, 12, 0);
         a.priority = argNum(args, 13, -10);
         a.start = frame_;
-        if (a.mode > 2) unhandled("pl after <mode " + std::to_string(a.mode) + ">");
+        // Modes 4 / 5 (Happiness 2's cs2.exe 0x4e94b0 and its own split, 0x4e6c90) are not modelled.
+        if (a.mode > 3) unhandled("pl after <mode " + std::to_string(a.mode) + ">");
     } else if (std::isdigit(static_cast<unsigned char>(what[0]))) {
         unhandled("pl <size>");
     } else if (assets_.find(what + ".kx2")) {
@@ -5373,19 +5392,12 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         }
         return;
     }
-    if (a1.size() > 2 && a1.front() == '[' && a1.back() == ']') {
-        // `fg [0-9]` clears those slots; `eg [2-3] blend 64` / `eg [0,2-3] ...` applies the command to
-        // each of them (as `pl [a,b-c] ...` does for planes).
-        std::string list = a1.substr(1, a1.size() - 2);
-        for (size_t start = 0; start <= list.size();) {
-            size_t comma = list.find(',', start);
-            std::string item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-            start = comma == std::string::npos ? list.size() + 1 : comma + 1;
-            if (item.empty()) continue;
-            size_t dash = item.find('-', 1);
-            int32_t lo = num(item.substr(0, dash));
-            int32_t hi = dash == std::string::npos ? lo : num(item.substr(dash + 1));
-            for (int32_t i = lo; i <= hi; ++i) {
+    if (!a1.empty() && a1.front() == '[') {
+        // `fg [0-9]` clears those slots; `eg [2-3] blend 64` / `eg [1,2] ...` applies the command to
+        // each of them (as `pl [a-b] ...` does for planes), as native 539 lists them (slotList).
+        {
+            for (int32_t i : slotList(a1, vars_, calcPrivate_)) {
+                if (i < 0) continue;
                 if (args.size() == 2) {
                     slots.erase(i);
                     dirty_ = true;

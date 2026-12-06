@@ -2496,6 +2496,23 @@ void testExpr() {
     CHECK_EQ(fe.eval("-900"), -900);
     CHECK_EQ(fe.eval("900"), 900);
     CHECK_EQ(fe.eval("@+5", 10), 15);
+
+    // Slot words as native 539 reads them (Happiness 2's cs2.exe 0x54ce20).
+    std::array<int32_t, 512> priv{};
+    auto slots = [&](const char* w) {
+        std::string out;
+        for (int32_t v : nyan::cs2::slotList(w, vars, priv)) out += std::to_string(v) + " ";
+        return out;
+    };
+    CHECK_EQ(slots("3"), std::string("3 "));
+    CHECK_EQ(slots("[0-3]"), std::string("0 1 2 3 "));
+    CHECK_EQ(slots("[2,5]"), std::string("2 5 "));
+    CHECK_EQ(slots("[2,5"), std::string("2 5 "));  // no `]`: the word's end closes the list
+    CHECK_EQ(slots("[1,]"), std::string("1 "));
+    CHECK_EQ(slots("[0]"), std::string("0 "));  // a range to an empty second part: to 0
+    CHECK_EQ(slots("[7]"), std::string());
+    CHECK_EQ(slots("[0,2-3]"), std::string("0 -1 "));  // with a `,` each item is calculated
+    CHECK_EQ(nyan::cs2::slotList("[0-99]", vars, priv, 64).size(), size_t{64});
 }
 
 void testMessage() {
@@ -2922,6 +2939,58 @@ std::string cstFile(const std::vector<std::pair<nyan::cs2::CstLineType, std::str
     putLE32(out, 0);
     putLE32(out, static_cast<uint32_t>(body.size()));
     return out + body;
+}
+
+// Lines whose first word sscript does not know, and plane commands Happiness 2 has: the dispatcher's
+// default runs the line through the calculator and nothing else; `pl [a,b` lists planes a and b;
+// a plane's `mode` and the camera's unknown word do nothing; afterimage mode 3 turns its copies at
+// an interval of 1.
+void testUnknownWordsAndPlaneLists() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-unknown-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"uw.cst", cstFile({{T::Command, "wait45"},
+                            {T::Command, "pl7 stop"},
+                            {T::Command, "&abc 1 2 3"},
+                            {T::Command, "@x_on"},
+                            {T::Command, "zz01,1,1,1,1,0,1,0,a"},
+                            {T::Command, "++#10"},
+                            {T::Command, "pl [2,5 bmode 1"},
+                            {T::Command, "pl [7] bmode 2"},
+                            {T::Command, "pl 5 mode mono"},
+                            {T::Command, "cam 0 sclae 10 90% 90%"},
+                            {T::Command, "pl 6 after 8 30 1 0 0 60 90% 90% 100 3"},
+                            {T::Message, "x"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("uw");
+        p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);  // nothing stopped the scene
+        CHECK_EQ(vars.get(10), 1);                        // the calculator ran the unknown line
+        CHECK_EQ(p.unhandledCommands().count("wait45"), size_t{1});
+        CHECK_EQ(p.unhandledCommands().count("pl [2,5"), size_t{0});
+        CHECK_EQ(p.unhandledCommands().count("pl mode"), size_t{0});
+        CHECK_EQ(p.unhandledCommands().count("pl sclae"), size_t{0});
+        CHECK_EQ(p.unhandledCommands().count("pl after <mode 3>"), size_t{0});
+        const auto& planes = p.stage().planes;
+        CHECK_EQ(planes.at(2).blendMode, uint8_t{1});
+        CHECK_EQ(planes.at(5).blendMode, uint8_t{1});
+        CHECK_EQ(planes.count(7), size_t{0});
+        const AfterImage& a = planes.at(6).after;
+        CHECK_EQ(a.every(), 1);
+        CHECK_EQ(a.steps(), 8);
+        CHECK_EQ(a.turns(), true);
+    }
+    fs::remove_all(dir);
 }
 
 void testVoicesAndShake() {
@@ -4872,6 +4941,7 @@ int main() {
     testSceneFlow();
     testDisplaySlots();
     testVoicesAndShake();
+    testUnknownWordsAndPlaneLists();
     testImageSlotLoads();
     testImageLoadScale();
     testBlurMatchesReference();

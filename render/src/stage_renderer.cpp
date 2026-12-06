@@ -1672,7 +1672,7 @@ StageRenderer::PlaneXform StageRenderer::afterXform(const cs2::Stage& stage, int
     x.alpha = (x.alpha * 255.0f + (static_cast<float>(a.alpha) - x.alpha * 255.0f) * t) / 255.0f;
     x.scaleX *= 1.0f + (a.scaleX - 1.0f) * t;
     x.scaleY *= 1.0f + (a.scaleY - 1.0f) * t;
-    if (a.mode == 2) {
+    if (a.turns()) {
         // Each copy is also turned the way the plane travelled through it (its neighbours'
         // positions), on top of its own rotation.
         PlaneXform prev = at(i - 1), next = at(i + 1);

@@ -639,9 +639,12 @@ int cmdPlayAll(const std::string& dir) {
     std::vector<std::string> errors;
     const bool atTrace = std::getenv("NYAN_AT_TRACE") != nullptr;  // the `@` trace (ScenePlayer::traceAt)
     const bool playTrace = std::getenv("NYAN_PLAYALL_TRACE") != nullptr;
+    const bool unhandledTrace = std::getenv("NYAN_PLAYALL_UNHANDLED") != nullptr;
     player.log = [&](const std::string& m) {
         if (playTrace) std::printf("[%7llu] %s\n", static_cast<unsigned long long>(player.frame()), m.c_str());
         if (atTrace && m.starts_with("at ")) std::printf("%s\n", m.c_str());
+        // NYAN_PLAYALL_UNHANDLED=1: where each kind of unhandled line was first met.
+        if (unhandledTrace && m.starts_with("unhandled: ")) std::printf("%s: %s\n", player.sceneName().c_str(), m.c_str());
         if (m.starts_with("bad ") || m.starts_with("too many") || m.starts_with("missing asset: 1.ogg") || m.starts_with("missing asset: 0.ogg") ||
             (std::getenv("NYAN_PLAYALL_MISSING") && m.starts_with("missing asset"))) errors.push_back(player.sceneName() + ": " + m);
     };
