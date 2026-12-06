@@ -24,6 +24,7 @@ add_library(nyan_core STATIC
   src/cs2/kcs_code.cpp
   src/cs2/dictionary.cpp
   src/cs2/scene_text.cpp
+  src/cs2/text_ids.cpp
   src/cs2/expr.cpp
   src/cs2/message_text.cpp
   src/cs2/scene_player.cpp

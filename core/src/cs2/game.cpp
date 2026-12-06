@@ -152,6 +152,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // Happiness 2's; Nekopara's 2.6.1.76 and Amakano 1's 2.6.1.73 have none. 2.6.1.80 (Hatsumira, LSG)
     // is not read; no game before 2.6.1.90 writes `\t` in its text.
     player_.setTextStyles(engineVersion_ >= 0x000200060001005Aull);
+    // FE `str` / `apend` look a leading text id up (see feTextIds_): found in the 2.6.1.80, .90 and
+    // .92 executables that read language tables; Nekopara's 2.6.1.76 reads the tables without it.
+    // The version line between the two is fitted (no executable in between).
+    feTextIds_ = assets_.vcodes() && assets_.vcodes()->languageTables && engineVersion_ >= 0x0002000600010050ull;
     player_.setFesLoader([this](const std::string& name, uint64_t frame) {
         return FesInstance::load(assets_, vars_, name, frame, &engineConfig_, this);
     });
@@ -844,28 +848,46 @@ void Game::applyLanguage() {
     // Window images can be per language (`sys_meswnd_%LANG%`): measure the layout in this one.
     theme_ = loadWindowTheme(assets_, config_.width, config_.height);
 
+    loadTextIds();
     // The title's `$8000-0001$` names a string of the language's table (language_en.txt: the id on
     // one line, its text on the next); without one, the text after the id is the original.
-    config_.title = rawTitle_;
-    if (rawTitle_.size() > 2 && rawTitle_[0] == '$') {
-        size_t end = rawTitle_.find('$', 1);
-        if (end != std::string::npos) {
-            std::string id = rawTitle_.substr(0, end + 1);
-            config_.title = rawTitle_.substr(end + 1);
-            if (auto file = folder_->open("language_" + ui + ".txt")) {
-                Bytes data = file->readAll();
-                std::string text = decodeGameText(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
-                size_t p = text.find(id + "\r\n");
-                if (p == std::string::npos) p = text.find(id + "\n");
-                if (p != std::string::npos) {
-                    size_t start = text.find('\n', p) + 1;
-                    size_t stop = text.find_first_of("\r\n", start);
-                    std::string value = text.substr(start, stop == std::string::npos ? std::string::npos : stop - start);
-                    if (!value.empty() && value != "$empty$" && value != "$nr$") config_.title = value;
-                }
-            }
-        }
+    config_.title = rawTitle_.starts_with("$") ? resolveTextId(rawTitle_, {&languageIds_, &optIds_}) : rawTitle_;
+}
+
+void Game::loadTextIds() {
+    // The language's table (KoiniKanmiwoSoete.exe 0x530e20: `language_%s.txt` at the UI language,
+    // a file of the game folder, else an archive's) and OPTTABLE's (`%LANG%` the UI language,
+    // `%LANG_M%` the story's, 0x6dcfd0 / 0x6dd140; `config.int/<name>`: the loose config folder
+    // first, where Nekopara and Love's Sweet Garnish ship it, as adv.xml).
+    auto read = [&](const std::string& loose, const std::string& asset) {
+        Bytes bytes;
+        if (auto file = folder_->open(loose)) bytes = file->readAll();
+        else if (!asset.empty() && assets_.find(asset)) bytes = assets_.read(asset);
+        return TextIdTable::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    };
+    languageIds_ = read("language_" + appliedUi_ + ".txt", "language_" + appliedUi_ + ".txt");
+    optIds_ = TextIdTable();
+    if (!optTable_.empty()) {
+        std::string path = optTable_;
+        if (size_t p = path.find("%LANG_M%"); p != std::string::npos) path.replace(p, 8, appliedMain_);
+        if (size_t p = path.find("%LANG%"); p != std::string::npos) path.replace(p, 6, appliedUi_);
+        if (size_t slash = path.find_last_of("/\\"); slash != std::string::npos) path = path.substr(slash + 1);
+        optIds_ = read("config/" + path, path);
     }
+}
+
+std::string Game::textId(const std::string& text) {
+    if (!feTextIds_) return text;
+    std::string out = resolveTextId(text, {&languageIds_, &optIds_});
+    if (out != text && player_.log && std::getenv("NYAN_FES_TRACE")) {
+        player_.log("text id: " + (isValidUtf8(text) ? text : sjisToUtf8(text)) + " -> " + (isValidUtf8(out) ? out : sjisToUtf8(out)));
+    }
+    // The tables are UTF-8; script text is Shift-JIS where it can be.
+    if (out != text && isValidUtf8(out)) {
+        std::string sjis = utf8ToSjis(out);
+        if (sjisToUtf8(sjis) == out) return sjis;
+    }
+    return out;
 }
 
 // The cursor as cs2.exe sets it (the window message 0x40e, Nekopara 0x5316a0; grisaia.exe
@@ -1001,44 +1023,7 @@ void Game::setThumbnail(int32_t w, int32_t h, Bytes rgba) {
 std::string Game::optText(const std::string& text) {
     // `#<id>#<text>`: the option table's entry for the id in the story language, else the text.
     if (text.size() < 2 || text[0] != '#') return text;
-    size_t end = text.find('#', 1);
-    if (end == std::string::npos) return text;
-    const std::string id = text.substr(1, end - 1), fallback = text.substr(end + 1);
-    if (optTable_.empty()) return fallback;
-    std::string path = optTable_;
-    if (size_t p = path.find("%LANG_M%"); p != std::string::npos) path.replace(p, 8, appliedMain_);
-    if (size_t slash = path.find_last_of("/\\"); slash != std::string::npos) path = path.substr(slash + 1);
-    auto it = optTables_.find(path);
-    if (it == optTables_.end()) {
-        // Lines: `#<id>#`, then the text, then a blank line; `//` comments.
-        std::map<std::string, std::string> table;
-        // `config.int/<name>`: the loose config folder first (Nekopara ships it there), as adv.xml.
-        std::string raw;
-        if (auto file = folder_->open("config/" + path)) {
-            Bytes bytes = file->readAll();
-            raw.assign(bytes.begin(), bytes.end());
-        } else if (assets_.find(path)) {
-            Bytes bytes = assets_.read(path);
-            raw.assign(bytes.begin(), bytes.end());
-        }
-        if (!raw.empty()) {
-            std::string key;
-            std::istringstream in(raw);
-            for (std::string line; std::getline(in, line);) {
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
-                if (line.size() >= 2 && line.front() == '#' && line.back() == '#' && line.find('#', 1) == line.size() - 1) {
-                    key = line.substr(1, line.size() - 2);
-                } else if (!key.empty() && !line.empty() && !line.starts_with("//")) {
-                    table[key] = line;
-                    key.clear();
-                }
-            }
-        }
-        it = optTables_.emplace(path, std::move(table)).first;
-    }
-    auto e = it->second.find(id);
-    return e == it->second.end() || e->second == "$empty$" || e->second == "$nr$" ? fallback : e->second;
+    return resolveTextId(text, {&languageIds_, &optIds_});
 }
 
 std::optional<SaveFile> Game::captureSave() {

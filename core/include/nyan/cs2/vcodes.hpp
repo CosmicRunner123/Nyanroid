@@ -17,6 +17,10 @@ struct VCodes {
     // `\n` strings sit right after the "cstl" file type (Amakano 2, Cyanotype, Happiness 2; not in
     // Nekopara's, Love's Sweet Garnish's or Yukikoi's).
     bool cstlBreaks = false;
+    // That executable reads the language tables of text ids (its UTF-16 `language_%s.txt`, the
+    // language's table: Love's Sweet Garnish 0x530e20, Nekopara, Amakano 2, Cyanotype, Happiness 2,
+    // Yukikoi; not Hatsumira's, Fruit's or the Amakano 1 engines'). See Game::feTextIds_.
+    bool languageTables = false;
 
     // Seed used to unobfuscate KIF entry file names.
     uint32_t tocSeed() const;
