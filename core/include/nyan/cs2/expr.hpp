@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "nyan/cs2/vars.hpp"
 
@@ -86,5 +87,14 @@ std::string_view lastExpressionTree(std::string_view text);
 // and anything the evaluation has no case for (a `(` left open, `,`, `?`), is 0 with nothing under
 // it run; `&&` / `||` run both sides; division by 0 gives 0.
 int32_t engineCalc(std::string_view text, VarStore& vars, std::array<int32_t, 512>& priv, int32_t at = 0);
+
+// An image or plane command's slot word as native 539 reads it (Happiness 2's cs2.exe 0x54ce20;
+// the same in Nekopara 0x646380, grisaia.exe 0x519e20, amakanoPlus.exe 0x635ea0), at most `cap`
+// slots. Not starting with `[`: one value through the calculator. `[` with a `,` anywhere: each
+// item up to a `,` or `]` (or the word's end: `[a,b` is a and b) through the calculator, so an
+// item `2-3` is -1. Otherwise a range: the calculator's value up to the first `-` or `]`, then
+// the one after the `-` up to `]`; without a `-` the second part is empty, so 0 (`[0]` is slot
+// 0, `[n]` with n > 0 no slot at all).
+std::vector<int32_t> slotList(std::string_view word, VarStore& vars, std::array<int32_t, 512>& priv, size_t cap = 64);
 
 }  // namespace nyan::cs2

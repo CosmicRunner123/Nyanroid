@@ -316,16 +316,19 @@ struct Raster {
 // The engine keeps count*interval+1 snapshots of the plane, shifting them one per frame; snapshot
 // i is where the plane was i frames ago, moved i*(dx, dy) further, and every interval-th one is
 // drawn with its opacity and scale going linearly from the plane's to <alpha> and <s>x the
-// plane's at the last. Mode 1 doubles the interval; mode 2 also turns each copy by the angle it
-// travelled (between its neighbours) and stretches it (the stretch is not modelled).
+// plane's at the last. The engine (Happiness 2's cs2.exe 0x4ea3c0, Nekopara 0x5e31c0) sets the
+// interval to 2 for mode 1 and to 1 for modes 2-5. Modes 2 and 3 also turn each copy by the angle
+// it travelled (between its neighbours) and stretch it along that way (0x4e8dd0 / 0x4e9140, the
+// same but for the stretch: half the distance in mode 2, all of it in mode 3; not modelled).
 struct AfterImage {
     int32_t count = 0, interval = 1, mode = 0, priority = -10;
     float dx = 0, dy = 0;
     int32_t alpha = 255;
     float scaleX = 1, scaleY = 1;
     uint64_t start = 0;
-    int32_t steps() const { return count * (mode == 1 ? 2 : interval); }
-    int32_t every() const { return mode == 1 ? 2 : std::max(1, interval); }
+    int32_t every() const { return mode == 1 ? 2 : mode >= 2 && mode <= 5 ? 1 : std::max(1, interval); }
+    int32_t steps() const { return count * every(); }
+    bool turns() const { return mode == 2 || mode == 3; }
 };
 
 // A plane: a group of images transformed together (`pl N ...`). Images are placed in

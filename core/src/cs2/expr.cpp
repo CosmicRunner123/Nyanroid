@@ -740,3 +740,35 @@ int32_t engineCalc(std::string_view s, VarStore& vars, std::array<int32_t, 512>&
 }
 
 }  // namespace nyan::cs2
+
+namespace nyan::cs2 {
+
+std::vector<int32_t> slotList(std::string_view w, VarStore& vars, std::array<int32_t, 512>& priv, size_t cap) {
+    std::vector<int32_t> out;
+    if (cap == 0 || w.empty()) return out;
+    if (w[0] != '[') {
+        out.push_back(engineCalc(w, vars, priv));
+        return out;
+    }
+    if (w.find(',') == std::string_view::npos) {
+        size_t i = 1;
+        while (i < w.size() && w[i] != '-' && w[i] != ']') ++i;
+        int32_t from = engineCalc(w.substr(1, i - 1), vars, priv);
+        if (i < w.size() && w[i] == '-') ++i;
+        size_t j = i;
+        while (j < w.size() && w[j] != ']') ++j;
+        const int32_t to = engineCalc(w.substr(i, j - i), vars, priv);
+        for (; from <= to && out.size() < cap; ++from) out.push_back(from);
+        return out;
+    }
+    size_t i = 1;
+    while (out.size() < cap && i < w.size() && w[i] != ']') {
+        size_t j = i;
+        while (j < w.size() && w[j] != ',' && w[j] != ']') ++j;
+        out.push_back(engineCalc(w.substr(i, j - i), vars, priv));
+        i = j < w.size() && w[j] == ',' ? j + 1 : j;
+    }
+    return out;
+}
+
+}  // namespace nyan::cs2
