@@ -2505,14 +2505,17 @@ void ScenePlayer::command(const std::string& text) {
         autoFace_ = v.empty() ? false : v == "on" ? true : v == "off" ? false : argNum(args, 1, 0) != 0;
         return;
     }
-    // Any other first word: native 518 (Happiness 2's cs2.exe 0x556190, a std::map lookup: whole
-    // words only, no prefix match) does not find it in the 131 keywords, and the dispatcher's default
-    // (sscript 0x07153c; Nekopara 0x06f237, Amakano 2 0x070c0f, amakanoPlus 0x06d23d, Fruit
-    // 0x0517f6) hands the whole line to native 213, the calculator, and drops its value. Native
-    // 519's split (cs2.exe 0x5af060) breaks words only at spaces (and before a `(` after a letter),
-    // so `wait<n>` or `pl<n>` is one unknown word, not `wait <n>`; a word starting with `@` or `&`
-    // and a bare stand-image name (`<name>,<part>,...`) likewise mean nothing. Only an assignment or `++` / `--` in
-    // such a line could change anything (engineCalc).
+    // Any other first word. For a word the game's sscript does not know, native 518 (Happiness 2's
+    // cs2.exe 0x556190, a std::map lookup: whole words only, no prefix match) does not find it in the
+    // keywords, and the dispatcher's default (sscript 0x07153c; Nekopara 0x06f237, Amakano 2
+    // 0x070c0f, amakanoPlus 0x06d23d, Fruit 0x0517f6) hands the whole line to native 213, the
+    // calculator, and drops its value. Native 519's split (cs2.exe 0x5af060) breaks words only at
+    // spaces (and before a `(` after a letter), so `wait<n>` or `pl<n>` is one unknown word, not
+    // `wait <n>`; a word starting with `@` or `&` and a bare stand-image name (`<name>,<part>,...`)
+    // likewise mean nothing. Only an assignment or `++` / `--` in such a line could change anything
+    // (engineCalc). A word some game's sscript does know but Nyanroid has not ported also lands
+    // here: there the exe runs its own case, not the calculator, so the engineCalc below is a stand-in
+    // that changes nothing as long as the line holds no `=`, `++` or `--` (the report still lists it).
     static const char* kIgnored[] = {"cgflag", "cgreg",
                                      "place", "set_bgm_flag", "title"};
     for (const char* k : kIgnored) {

@@ -319,7 +319,10 @@ struct Raster {
 // plane's at the last. The engine (Happiness 2's cs2.exe 0x4ea3c0, Nekopara 0x5e31c0) sets the
 // interval to 2 for mode 1 and to 1 for modes 2-5. Modes 2 and 3 also turn each copy by the angle
 // it travelled (between its neighbours) and stretch it along that way (0x4e8dd0 / 0x4e9140, the
-// same but for the stretch: half the distance in mode 2, all of it in mode 3; not modelled).
+// same but for the stretch: half the distance in mode 2, all of it in mode 3; not modelled). The
+// stretch sets the copy's x scale to (w + d) / w, d that distance and w the task's +0x164, a value
+// its own draw also reads (0x4e690a) whose writer was not traced; Hatsumira.exe's afterimage set-up
+// (0x5923f0, jump table 0x5925f4) picks the same intervals.
 struct AfterImage {
     int32_t count = 0, interval = 1, mode = 0, priority = -10;
     float dx = 0, dy = 0;
