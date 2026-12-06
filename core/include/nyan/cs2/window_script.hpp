@@ -17,6 +17,13 @@ namespace nyan::cs2 {
 // and drives it through the engine callbacks it exposes (MES_SHOW, MES_WAITINPUT, ...).
 // The script draws the window art, buttons and click-wait icon; message text is drawn by
 // the renderer using the layout the same script defines.
+// The window script's priorities for the parts the renderer draws itself: the plane of its `face`
+// DIFIMAGE (WindowLayout::facePlane), its `name` STRING when the renderer draws the name from it
+// (WindowLayout::nameText), and its text object (`textObject`, else `str`, else `nvstr`). A window
+// whose name is another object draws it with its own quads (Happiness 2's `str_name`, 60300, over
+// its face plane at 60100), so the renderer's name step draws nothing there and takes no priority.
+WindowOrder windowOrder(const FesInstance& instance, const WindowLayout& layout, const std::string& textObject);
+
 class WindowScript {
 public:
     WindowScript(const AssetIndex& assets, VarStore& vars, const WindowTheme& theme, FesInstance::Config& config,
@@ -129,7 +136,8 @@ public:
     // The window script's current text / name colours (`str` / `name` STRING layout), 0 if unknown.
     uint32_t textColor() const;
     // The face plane's, the `name` string's and the message string's priorities and places in the
-    // script: where the renderer puts the faces, the name and the text among the script's planes.
+    // script: where the renderer puts the faces, the name and the text among the script's planes
+    // (windowOrder with this style's layout).
     WindowOrder order() const;
     // The fonts the window script chose for the message and the name (`layout font`/`fontind`), and
     // whether each keeps the fixed cell grid (`fontfix`).

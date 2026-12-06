@@ -34,7 +34,7 @@ struct WindowLayout {
     // mode paw): loaded and shown with it, told its MES_* messages.
     std::string sideScripts[4];
     std::string windowPlane;      // the script's top-level window plane object
-    std::string facePlane;        // the face plane (a PLANE whose parent is the window plane)
+    std::string facePlane;        // the plane of the script's `face` DIFIMAGE (empty: no such object)
     // Window-image frames drawn as the window background, back to front (e.g. band + vines).
     // The first one takes the user's window opacity.
     std::vector<int32_t> backgroundFrames;

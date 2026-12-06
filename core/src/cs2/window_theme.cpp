@@ -182,15 +182,24 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         return true;
     };
 
-    // Window plane: the parentless PLANE; face plane: a PLANE whose parent is the window plane.
+    // Window plane: the parentless PLANE. Face plane: the plane of the script's `face` DIFIMAGE,
+    // the object its MES_SETFACE moves (`face[\0] pos ...`); every window script with one puts it
+    // on a child of the window plane. A script without one keeps the old guess, the first PLANE
+    // whose parent is the window plane, for the layout only (no face is shown there, and the
+    // drawing order takes no face plane from it).
     std::string& windowPlane = L.windowPlane;
-    std::string& facePlane = L.facePlane;
+    std::string facePlane;
     for (const auto& [name, row] : obj) {
         if (typeOf(name) != "PLANE") continue;
         if (row.find("PARENT") == row.end()) {
             if (windowPlane.empty()) windowPlane = name;
         } else if (facePlane.empty()) {
             facePlane = name;
+        }
+    }
+    if (auto fr = obj.find("face"); fr != obj.end() && typeOf("face") == "DIFIMAGE") {
+        if (auto pl = fr->second.find("PL"); pl != fr->second.end() && typeOf(pl->second) == "PLANE") {
+            facePlane = L.facePlane = pl->second;
         }
     }
     bool faceBase = false;  // the face base point came from a window-image object outside any plane

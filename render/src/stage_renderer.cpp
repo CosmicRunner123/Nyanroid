@@ -3050,15 +3050,17 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
         if (L && windowQuads_) {
             // The engine draws the window's FE planes and string planes in one list by depth, an FE
             // plane's being its PRI, equal ones in their order (Nekopara cs2.exe 0x65cca0; the list
-            // 0x67b800, sorted by 0x678ee0; grisaia.exe 0x52f600 the same). The face plane is a plane of the script (its DIFIMAGE
-            // `face`), the name and the text its STRING objects; their PRI place them among the
-            // script's planes. Hatsumira, Fruit, Labyrinth, Eden, Yukikoi, Happiness 2: face 60100,
-            // text 60200, name 60300 (the name over the face); Nekopara: face 60100, name plane and
-            // text 60300; Amakano 1 / Amakano+, LSG, Cyanotype: text 60300, name 60400, face 61000;
-            // Amakano 2: text and name 58000, face 59000 (the face over both). Quads of a plane with
-            // the same PRI as one of these go under it (Nekopara's name plane is declared before its
-            // text); without such an object, the old order (name, faces, text, all over the quads up
-            // to the text's).
+            // 0x67b800, sorted by 0x678ee0; grisaia.exe 0x52f600 the same). The face plane is the
+            // plane of the script's DIFIMAGE `face`, the name and the text its STRING objects; their
+            // PRI place them among the script's planes (cs2::windowOrder). Hatsumira, Fruit,
+            // Labyrinth, Eden, Yukikoi: face 60100, text 60200, name 60300 (the name over the face);
+            // Happiness 2: face 60100, text 60200, and its name is the script's own `str_name` quads
+            // at 60300 (no `name` string, so the name step draws nothing); Nekopara: face 60100,
+            // name plane and text 60300; Amakano 1 / Amakano+, LSG, Cyanotype: text 60300, name
+            // 60400, face 61000; Amakano 2: text and name 58000, face 59000 (the face over both).
+            // Quads of a plane with the same PRI as one of these go under it (Nekopara's name plane
+            // is declared before its text); without such an object, the old order (name, faces,
+            // text, all over the quads up to the text's).
             int32_t done = INT32_MIN;
             for (const cs2::WindowStep& st : cs2::windowSteps(windowOrder_)) {
                 if (st.pri > done) drawWindowQuads(done, st.pri), done = st.pri;
