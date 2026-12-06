@@ -95,7 +95,7 @@ public:
         // frameoffHidden).
         bool keySkipOff = false, frameOff = false;
         bool sceneAuto = false;     // the scene's `auto on` (ScenePlayer::sceneAuto)
-        bool forceKeyHeld = false;  // the Force Skip key held, whether the skip test counts it or not
+        bool forceKeyHeld = false;  // the Force Skip key held (FORCESKIP on), whether the skip test counts it or not
         // The scene's `sysbtn <n> <0/1>` switches, by MES_SETSTATE slot (sscript 0x0807f6: a
         // table of 17 flags, all on at start, ANDed into each slot's availability at 0x0aab50).
         std::array<bool, 17> buttons{true, true, true, true, true, true, true, true, true,

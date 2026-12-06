@@ -388,9 +388,10 @@ std::vector<int32_t> WindowScript::slots() const {
         std::fill(state.begin(), state.end(), 0);
     } else if (avail_.forceKeyHeld && !buttonMode_ && !avail_.choice) {
         // The Force Skip key held turns every command off, the next rule (Fruit 0x07fe09: `push 12;
-        // callidx 285` and the window's FORCESKIP flag m[0x474a4], not modelled; Nekopara 0x0a8f2a
-        // `!m[0x80005b5c] &&` the same, Labyrinth 0x0a4ee4, Amakano 2 0x0acea8): the raw key, not the
-        // skip test, and the window hears no mode for it (no MES_MODE, no MES_PUSH 0).
+        // callidx 285` and the window's FORCESKIP flag m[0x474a4], which the front end puts in
+        // forceKeyHeld; Nekopara 0x0a8f2a `!m[0x80005b5c] &&` the same, Labyrinth 0x0a4ee4, Amakano 2
+        // 0x0acea8): the raw key, not the skip test, and the window hears no mode for it (no
+        // MES_MODE, no MES_PUSH 0).
         std::fill(state.begin(), state.end(), 0);
     }
     if (!avail_.skip && !avail_.jumping) state[0] = 0;

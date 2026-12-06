@@ -23,6 +23,11 @@ size_t kcsNativeCallSites(ByteSpan kcs, int32_t native);
 // Whether the script's data (after the code; the tenth header word is its end) has this string
 // constant, such as the adv.xml path of a setting it reads.
 bool kcsHasString(ByteSpan kcs, std::string_view text);
+// How many `push` instructions push that string constant's address (the data's table of string
+// constants gives it): where the code names a label it sends to an FE script, e.g. sscript's
+// SEL_ENABLE to the choice screen, five times from Labyrinth's (2.6.1.72) on and four in Fruit's,
+// REBELLIONS' and Ikinari's, whose choice state does not send it for request 0.
+size_t kcsStringPushSites(ByteSpan kcs, std::string_view text);
 // The global string records a main.kcs reads back at boot: each `callidx 254` that reads the global
 // record <key> (0x3000000n) whose `callidx 276` then sets string variable <var>, as (key, var).
 // Amakano+'s main.kcs keeps the player's family and given names so (0x001ef7..0x001f73), as does

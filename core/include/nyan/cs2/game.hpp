@@ -179,6 +179,9 @@ public:
     void setModes(bool skip, bool autoMode, bool skipping, bool forceSkipKey);
     // Whether the held Force Skip key skips now, as sscript's skip test counts it (see game.cpp).
     bool forceSkipCounts(bool autoMode) const;
+    // The window scripts' FORCESKIP flag (`_SYS_FORCESKIP_ENABLE` / `_DISABLE`: `send 0x300 0 1/0`):
+    // while it is off the held Force Skip key counts nowhere (see request).
+    bool forceSkipEnabled() const { return forceSkipEnabled_; }
     // Whether skip mode skips now, as the same test counts it: it stays on where it does not.
     bool skipModeCounts(bool autoMode) const;
     // Losing the window's focus stops skip and auto (the activewindow setting off, where sscript
@@ -211,12 +214,20 @@ public:
     // thumbnail and calls autosave().
     bool takeAutosaveRequest() { return std::exchange(autosaveRequested_, false); }
     void autosave();
-    // The message log screen of the current window style (its theme's <log> script).
-    bool openLog();
+    // The message log screen of the current window style (its theme's <log> script). `windowUp`:
+    // the window was showing (at a choice the log's way back wakes the choice screen only then).
+    bool openLog(bool windowUp = true);
     // Extra window button N (request 100 + N): the script meswnd.xml names for it.
     bool openExtraButton(int32_t n);
-    // The game's own choice screen (window theme <fselect>) is up for the current choice.
-    bool choiceScreenOpen() const { return choiceScreen_; }
+    // The game's own choice screen (window theme <fselect>) is up for the current choice. It is a
+    // screen of its own, not a system screen: at a choice the window's buttons, the keys and the
+    // menus go on as sscript's choice state allows them (requests 0, 3, 15, 17, 19-23), each telling
+    // the screen as the engine does (SEL_ENABLE, SEL_RESET, SEL_ENTER_HIST, its sleep).
+    bool choiceScreenOpen() const { return selectScreen_ != nullptr; }
+    FesInstance* selectScreen() { return selectScreen_.get(); }
+    // Request 3 at a choice hid or showed the window, or request 0 (`request0`) showed it again
+    // (sscript's choice state; see game.cpp).
+    void selectWindowShown(bool shown, bool request0 = false);
     // The story is at a choice whose screen the next tick() opens (Nyanroid's own list stays hidden).
     bool choiceScreenDue() const;
     // The choice the player made on it, once (-1: none yet).
@@ -487,7 +498,14 @@ private:
     int32_t autoStart_ = -1, autoCount_ = 0;  // adv.xml save/autosave
     bool autosaveRequested_ = false, choiceSeen_ = false;
     bool logScreen_ = false;  // the open system screen is the message log
-    bool choiceScreen_ = false;     // the open system screen is the choice screen
+    std::unique_ptr<FesInstance> selectScreen_;  // choiceScreenOpen
+    uint32_t selectRestores_ = 0;  // the story's restore count when it opened (a load ends it)
+    bool menuOverSelect_ = false;  // the open menu (openMenu) came from the choice state
+    bool logSelectWake_ = false;   // the log came from the choice state with the window up (openLog)
+    bool request0ResetsSelect_ = true;  // the sscript's request 0 at a choice resets the screen too
+    void selectReset();
+    void selectEnable(bool on);
+    bool forceSkipEnabled_ = true;  // forceSkipEnabled: on from the boot, kept across stories and loads
     bool choiceScreenFailed_ = false;  // no usable choice screen for this choice: the generic one shows
     int32_t chosen_ = -1;
     bool resizeAfterBlur_ = false;  // the image load resizes again after a blur (REBELLIONS; resizesAfterBlur)

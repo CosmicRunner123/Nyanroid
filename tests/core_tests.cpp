@@ -1179,6 +1179,45 @@ void testKcsNativeCalls() {
     CHECK_EQ(kcsHasString(kcs, "a/two"), false);
     CHECK_EQ(kcsHasString(std::vector<uint8_t>(8, 0), "a/one"), false);
 
+    // String constants the code pushes: the data's table of (offset, VM address) pairs, then the
+    // strings; `push 0x20000` twice, `push 0x20010` once, a `callidx` with the number not a push.
+    {
+        std::vector<uint8_t> c;
+        auto in2 = [&](uint8_t op, std::initializer_list<uint32_t> args) {
+            c.push_back(op);
+            for (uint32_t v : args) {
+                c.push_back(3);
+                for (int b = 0; b < 4; ++b) c.push_back(static_cast<uint8_t>(v >> (8 * b)));
+            }
+        };
+        in2(0x25, {0x20000});
+        in2(0x25, {0x20010});
+        in2(0x2b, {0x20000, 4});
+        in2(0x25, {0x20000});
+        std::vector<uint8_t> data;
+        auto le = [&](uint32_t v) {
+            for (int b = 0; b < 4; ++b) data.push_back(static_cast<uint8_t>(v >> (8 * b)));
+        };
+        le(24), le(0x20000), le(35), le(0x20010), le(0xffffffffu), le(0);
+        for (char ch : std::string("SEL_ENABLE\0SEL_RESET\0", 21)) data.push_back(static_cast<uint8_t>(ch));
+        std::vector<uint8_t> whole = c;
+        whole.insert(whole.end(), data.begin(), data.end());
+        uLongf zs = compressBound(static_cast<uLong>(whole.size()));
+        std::vector<uint8_t> zz(zs);
+        CHECK_EQ(compress(zz.data(), &zs, whole.data(), static_cast<uLong>(whole.size())), Z_OK);
+        std::vector<uint8_t> k(0x34, 0);
+        std::copy_n("KCS", 4, k.begin());
+        k[4 + 2 * 4] = 0x34;
+        k[4 + 3 * 4] = static_cast<uint8_t>(c.size());
+        const uint32_t e = 0x34 + static_cast<uint32_t>(whole.size());
+        for (int b = 0; b < 4; ++b) k[4 + 9 * 4 + static_cast<size_t>(b)] = static_cast<uint8_t>(e >> (8 * b));
+        k.insert(k.end(), zz.begin(), zz.begin() + static_cast<std::ptrdiff_t>(zs));
+        CHECK_EQ(kcsStringPushSites(k, "SEL_ENABLE"), size_t{2});
+        CHECK_EQ(kcsStringPushSites(k, "SEL_RESET"), size_t{1});
+        CHECK_EQ(kcsStringPushSites(k, "SEL_ENTER_HIST"), size_t{0});
+        CHECK_EQ(kcsStringPushSites(std::vector<uint8_t>(8, 0), "SEL_RESET"), size_t{0});
+    }
+
     // A motion script's parameters: `mul 4, k` then `index` into the block at m[0x8000009c]; a
     // product that goes elsewhere does not count.
     code.clear();
@@ -4179,6 +4218,125 @@ std::string fesFile(const std::string& text) {
     return out + z;
 }
 
+// The choice screen beside the menus, the log and the hidden window: sscript's choice state and
+// the states it goes to tell it SEL_ENABLE (\0 on / off), SEL_RESET, SEL_ENTER_HIST and its sleep.
+void testChoiceScreenRequests() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-selreq-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // The select script counts its starts ($700), its SEL_RESETs ($701), and writes each SEL_ENABLE's
+    // \0 as a digit after the last ($702); SEL_ENTER_HIST sets $703; it picks $720 - 1 once set.
+    const std::string sel = "#START\n$700 = $700 + 1\nnext WAIT\n#WAIT\nif ($720>0)\nexit $720-1\nendif\nwait 1\nnext WAIT\n"
+                            "#SEL_RESET\n$701 = $701 + 1\nnext WAIT\n#SEL_ENABLE\n$702 = $702 * 10 + 1 + \\0\n"
+                            "#SEL_ENTER_HIST\n$703 = 1\n#END\n";
+    // Menus and the log close when their variable is set.
+    auto closes = [](int var) {
+        return fesFile("#START\nnext WAIT\n#WAIT\nif ($" + std::to_string(var) + "==1)\nexit -1\nendif\nwait 1\nnext WAIT\n#END\n");
+    };
+    // The window image (the theme takes a style only with one): an HG-3 file of one frame header.
+    std::string wimg = "HG-3";
+    putLE32(wimg, 12);
+    putLE32(wimg, 0x300);
+    putLE32(wimg, 0);
+    putLE32(wimg, 0);
+    wimg += std::string("stdinfo", 7) + '\0';
+    putLE32(wimg, 0);
+    putLE32(wimg, 40);
+    for (int32_t x : {1280, 200, 32, 0, 0, 1280, 720, 1, 0, 0}) putLE32(wimg, static_cast<uint32_t>(x));
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"wimg.hg3", wimg},
+        {"wnd.xml", "<document><default><mes><script>w.fes</script><img00>wimg</img00></mes>"
+                    "<fselect><script>sel.fes</script></fselect><log><script>lg.fes</script></log></default></document>"},
+        {"w.fes", fesFile("#DEFINE\nSTRING str\n#OBJECT SIZE POS\nstr 800,100 100,50\n#START\n#END\n")},
+        {"sel.fes", fesFile(sel)},
+        {"lg.fes", closes(710)},
+        {"saveload.fes", closes(711)},
+        {"config.fes", closes(712)},
+        {"c.cst", cstFile({{T::Message, "One"}, {T::Input, ""}, {T::Command, "fselect"}, {T::Command, "1 d A"},
+                           {T::Command, "2 d B"}})},
+        {"d.cst", cstFile({{T::Message, "Two"}, {T::Input, ""}})},
+    });
+    {
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        VarStore& v = game.vars();
+        game.playScene("c");
+        game.tick();
+        p.revealAll();
+        p.advance();
+        for (int k = 0; k < 3; ++k) game.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+        CHECK_EQ(game.choiceScreenOpen(), true);
+        CHECK_EQ(game.systemScreen() == nullptr, true);
+        CHECK_EQ(v.get(700), 1);
+        FesInstance* s = game.selectScreen();
+
+        // The menus open after their fade out and are over once they faded back in.
+        auto screenUp = [&] {
+            for (int k = 0; k < 40 && !game.systemScreen(); ++k) game.tick();
+            return game.systemScreen() != nullptr;
+        };
+        auto menuOver = [&] {
+            for (int k = 0; k < 80 && (game.systemScreen() || game.menuFading()); ++k) game.tick();
+            return !game.systemScreen() && !game.menuFading();
+        };
+        // Save (19): its buttons off, awake; back: awake, SEL_RESET, SEL_ENABLE with 1.
+        game.openSaveMenu(false);
+        CHECK_EQ(v.get(702), 1);
+        CHECK_EQ(screenUp(), true);
+        CHECK_EQ(s->asleep(), false);
+        CHECK_EQ(v.get(701), 0);
+        v.set(711, 1);
+        CHECK_EQ(menuOver(), true);
+        CHECK_EQ(game.selectScreen() == s, true);
+        CHECK_EQ(v.get(701), 1);
+        CHECK_EQ(v.get(702), 12);
+
+        // Config (23): asleep; back: awake and SEL_RESET alone.
+        game.openMenu("config");
+        CHECK_EQ(s->asleep(), true);
+        CHECK_EQ(screenUp(), true);
+        v.set(712, 1);
+        CHECK_EQ(menuOver(), true);
+        CHECK_EQ(s->asleep(), false);
+        CHECK_EQ(v.get(701), 2);
+        CHECK_EQ(v.get(702), 12);
+
+        // The log with the window up: asleep and SEL_ENTER_HIST; back: awake, SEL_RESET.
+        CHECK_EQ(game.openLog(true), true);
+        CHECK_EQ(s->asleep(), true);
+        CHECK_EQ(v.get(703), 1);
+        v.set(710, 1);
+        for (int k = 0; k < 3; ++k) game.tick();
+        CHECK_EQ(s->asleep(), false);
+        CHECK_EQ(v.get(701), 3);
+        // With the window hidden it stays as it was (asleep from the hide) after the log.
+        v.set(710, 0);
+        game.selectWindowShown(false);
+        CHECK_EQ(s->asleep(), true);
+        CHECK_EQ(game.openLog(false), true);
+        v.set(710, 1);
+        for (int k = 0; k < 3; ++k) game.tick();
+        CHECK_EQ(s->asleep(), true);
+        CHECK_EQ(v.get(701), 3);
+        // Shown again (request 0): awake, SEL_RESET, SEL_ENABLE with 1.
+        game.selectWindowShown(true, true);
+        CHECK_EQ(s->asleep(), false);
+        CHECK_EQ(v.get(701), 4);
+        CHECK_EQ(v.get(702), 122);
+
+        // The pick still ends it.
+        v.set(720, 2);
+        for (int k = 0; k < 3 && game.choiceScreenOpen(); ++k) game.tick();
+        CHECK_EQ(game.choiceScreenOpen(), false);
+        CHECK_EQ(game.takeChoice(), 1);
+    }
+    fs::remove_all(dir);
+}
+
 // `fesds` slots: sscript's `_SYS_SHOW` around the screens, the slot records a save keeps and what a
 // load does with them (slots 0 and 1 again where a != 0, 2 and 3 untouched).
 void testDisplaySlots() {
@@ -4500,6 +4658,15 @@ void testStoryInputModes() {
         game.tick();
         CHECK_EQ(p.state(), ScenePlayer::State::Input);
         CHECK_EQ(p.keySkip(), 1);
+        CHECK_EQ(game.forceSkipCounts(false), true);
+        // The window's FORCESKIP flag (`send 0x300 0 <0/1>`): off, the key counts nowhere; skip
+        // mode still does.
+        CHECK_EQ(game.forceSkipEnabled(), true);  // on from the boot
+        CHECK_EQ(game.request(0x300, 0, 0), true);
+        CHECK_EQ(game.forceSkipEnabled(), false);
+        CHECK_EQ(game.forceSkipCounts(false), false);
+        CHECK_EQ(game.skipModeCounts(false), true);
+        CHECK_EQ(game.request(0x300, 0, 1), true);
         CHECK_EQ(game.forceSkipCounts(false), true);
         CHECK_EQ(game.forceSkipCounts(true), false);  // in auto with autoleft off
         conf["autoleft"] = 1;
@@ -5004,6 +5171,7 @@ int main() {
     testSceneTranslationJoins();
     testSceneFlow();
     testDisplaySlots();
+    testChoiceScreenRequests();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
     testImageSlotLoads();
