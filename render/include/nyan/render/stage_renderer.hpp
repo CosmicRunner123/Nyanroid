@@ -409,8 +409,9 @@ private:
 
     GLuint quadProgram_ = 0, transitionProgram_ = 0;
     GLint uTarget_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
-    GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1;
-    GLuint screenMask_ = 0;  // while set, drawing is limited by this texture's alpha over screenMaskRect_
+    GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1;
+    GLuint screenMask_ = 0;  // while set, drawing is limited by this texture over screenMaskRect_
+    uint8_t screenMaskChannel_ = 3;  // the channel of screenMask_ that limits it: 0-3 red, green, blue, alpha
     Rect screenMaskRect_{};
     bool premul_ = false;  // the current batch's texture holds premultiplied colour
     bool multiply_ = false;  // the current batch blends as an E-mote multiply layer

@@ -51,9 +51,11 @@ uniform int uOutPremul;
 uniform int uAlphaTest;  // colour out times alpha (the E-mote multiply blend)
 uniform int uPremul;  // the texture holds premultiplied colour (merged image parts)
 // An image whose alpha limits what is drawn, laid over a screen rect (x, y, w, h; top-down): the face
-// window's mask (`fmask ... MASK`).
+// window's mask (`fmask ... MASK`), a plane's mask image (image options mr .. ma: uMaskChannel picks
+// its red, green, blue or alpha, 0..3).
 uniform sampler2D uScreenMask;
 uniform int uHasScreenMask;
+uniform int uMaskChannel;
 uniform highp vec4 uMaskRect;
 uniform highp vec2 uTarget;
 out vec4 outColor;
@@ -61,7 +63,8 @@ float screenMask() {
     if (uHasScreenMask == 0) return 1.0;
     highp vec2 m = (vec2(gl_FragCoord.x, uTarget.y - gl_FragCoord.y) - uMaskRect.xy) / uMaskRect.zw;
     if (m.x < 0.0 || m.y < 0.0 || m.x > 1.0 || m.y > 1.0) return 0.0;
-    return texture(uScreenMask, m).a;
+    vec4 t = texture(uScreenMask, m);
+    return uMaskChannel == 0 ? t.r : uMaskChannel == 1 ? t.g : uMaskChannel == 2 ? t.b : t.a;
 }
 void shade() {
     if (uMode == 1) {
@@ -286,6 +289,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     uScreenMask_ = glGetUniformLocation(quadProgram_, "uScreenMask");
     uHasScreenMask_ = glGetUniformLocation(quadProgram_, "uHasScreenMask");
     uMaskRect_ = glGetUniformLocation(quadProgram_, "uMaskRect");
+    uMaskChannel_ = glGetUniformLocation(quadProgram_, "uMaskChannel");
     transitionProgram_ = link(kTransitionVs, kTransitionFs);
     uPrev_ = glGetUniformLocation(transitionProgram_, "uPrev");
     uNext_ = glGetUniformLocation(transitionProgram_, "uNext");
@@ -628,6 +632,7 @@ void StageRenderer::flush() {
         glBindTexture(GL_TEXTURE_2D, screenMask_);
         glUniform1i(uScreenMask_, 1);
         glUniform4f(uMaskRect_, screenMaskRect_.x, screenMaskRect_.y, screenMaskRect_.w, screenMaskRect_.h);
+        glUniform1i(uMaskChannel_, screenMaskChannel_);
     }
     if (batchMode_ == Mode::Mix) {
         glActiveTexture(GL_TEXTURE2);
@@ -1778,10 +1783,18 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         }
     }
     // A mask image on the plane (`\\ma`, Amakano 2's split screens and round portrait cut-outs) is
-    // not drawn: its alpha limits where the plane's other images show. Only the alpha channel is
-    // used by the games (`\\mr` `\\mg` `\\mb` read as alpha too).
+    // not drawn: one channel of it limits where the plane's other images show. sscript's load keeps
+    // the option word as the channel (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4 in object +760: Happiness 2
+    // 0x01d76c..0x01d8d8, Nekopara 0x01c1dd, Amakano 2 0x01cfbc, Hatsumira 0x01a302, Fruit
+    // 0x01705c), and the commit hands it to the picture (Happiness 2 sscript 0x096923: native 728
+    // with the handle, cs2.exe 0x55a5d0 -> kcImage +0x4c by 0x594d50; an FE MASK column goes the
+    // same way, 0x653fc0 / 0x5607f0; grisaia.exe's setter 0x5446e0). Where the draw reads it was
+    // not found, so which channel each value takes is fitted: 1-3 red, green, blue, 4 alpha.
+    // Happiness 2's only `\\mr` mask (6 uses) is opaque with its fade in the colour, so read as
+    // alpha it masked nothing and the close-ups ended in hard edges; read as red they fade out.
     const GLuint savedMask = screenMask_;
     const Rect savedMaskRect = screenMaskRect_;
+    const uint8_t savedMaskChannel = screenMaskChannel_;
     for (const auto& it : items) {
         if (it.img->maskChannel == 0) continue;
         auto sh = opt_.imageShift.find({it.layer, it.index});
@@ -1792,6 +1805,7 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         flush();
         screenMask_ = m.tex;
         screenMaskRect_ = m.rect;
+        screenMaskChannel_ = static_cast<uint8_t>(std::clamp<int>(it.img->maskChannel, 1, 4) - 1);
         if (!m.tex) screenMaskRect_ = {0, 0, 0, 0};
         break;
     }
@@ -1802,10 +1816,11 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
         drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
     }
-    if (screenMask_ != savedMask || screenMaskRect_.w != savedMaskRect.w) {
+    if (screenMask_ != savedMask || screenMaskRect_.w != savedMaskRect.w || screenMaskChannel_ != savedMaskChannel) {
         flush();
         screenMask_ = savedMask;
         screenMaskRect_ = savedMaskRect;
+        screenMaskChannel_ = savedMaskChannel;
     }
     if (stencil || scissor) {
         flush();
@@ -2931,7 +2946,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 // The mask's alpha shapes the window (Cyanotype's soft-edged face panel).
                 if (L->faceMaskId >= 0) {
                     const Texture* m = texture(L->faceMask + "#" + std::to_string(L->faceMaskId));
-                    if (m) screenMask_ = m->id, screenMaskRect_ = clip;
+                    if (m) screenMask_ = m->id, screenMaskRect_ = clip, screenMaskChannel_ = 3;
                 }
                 PlaneXform faceXf;
                 faceXf.posX = static_cast<float>(L->faceX);
@@ -2951,6 +2966,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 }
                 flush();
                 screenMask_ = 0;
+                screenMaskChannel_ = 3;
                 setFrameScissor();
             }
         } else {
@@ -3446,11 +3462,13 @@ void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
         // A quad of a plane with a MASK object: drawn through that picture's alpha over its rectangle.
         const GLuint maskWas = screenMask_;
         const Rect maskRectWas = screenMaskRect_;
+        const uint8_t maskChannelWas = screenMaskChannel_;
         bool masked = false;
         if (!q.mask.empty()) {
             if (const Texture* m = texture(q.mask)) {
                 flush();
                 screenMask_ = m->id;
+                screenMaskChannel_ = 3;
                 screenMaskRect_ = {viewX_ + q.maskX * viewScale_, viewY_ + q.maskY * viewScale_, q.maskW * viewScale_,
                                    q.maskH * viewScale_};
                 masked = true;
@@ -3461,6 +3479,7 @@ void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
                 flush();
                 screenMask_ = maskWas;
                 screenMaskRect_ = maskRectWas;
+                screenMaskChannel_ = maskChannelWas;
             }
             if (!q.clip) return;
             flush();

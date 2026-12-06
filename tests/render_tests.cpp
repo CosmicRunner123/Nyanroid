@@ -85,6 +85,42 @@ struct StageRendererTest {
         }
         return out;
     }
+    // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
+    // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
+    // red of the 4x4 target's middle pixel.
+    static int maskedWhite(StageRenderer& r, const uint8_t rgba[4], uint8_t channel) {
+        GLuint tex = 0, fbo = 0, mask = 0;
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glViewport(0, 0, 4, 4);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glGenTextures(1, &mask);
+        glBindTexture(GL_TEXTURE_2D, mask);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        r.begin(4, 4);
+        r.screenMask_ = mask;
+        r.screenMaskRect_ = {0, 0, 4, 4};
+        r.screenMaskChannel_ = channel;
+        const StageRenderer::Vec2 c[4] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};
+        r.quadCorners(StageRenderer::Mode::Solid, 0, c, 0, 0, 0, 0, 0xFFFFFFFFu, 1.0f);
+        r.flush();
+        r.screenMask_ = 0;
+        r.screenMaskChannel_ = 3;
+        uint8_t px[4] = {};
+        glReadPixels(2, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &fbo);
+        glDeleteTextures(1, &tex);
+        glDeleteTextures(1, &mask);
+        return px[0];
+    }
 };
 
 }  // namespace nyan::render
@@ -93,6 +129,18 @@ namespace {
 
 using nyan::render::StageRendererTest;
 using Lines = std::vector<int>;
+
+// A plane's mask image limits the plane through the channel its option names (`\\mr` `\\mg` `\\mb`
+// `\\ma`: sscript's load, Happiness 2 0x01d76c..0x01d8d8, object +760 = 1..4): Happiness 2's
+// `\\mr` mask is opaque, its fade in the colour.
+void testMaskChannel(nyan::render::StageRenderer& r) {
+    const uint8_t rgba[4] = {200, 100, 50, 255};
+    const int want[4] = {200, 100, 50, 255};
+    for (uint8_t ch = 0; ch < 4; ++ch) {
+        const int got = StageRendererTest::maskedWhite(r, rgba, ch);
+        CHECK(std::abs(got - want[ch]) <= 2);
+    }
+}
 
 // The line loop's break steps also run at the end of the text, with the last item (cs2.exe
 // 0x6958b2 -> 0x6958e0 -> 0x694b90). Fixed pitch, size 20: a double-byte character 20 pixels.
@@ -407,6 +455,7 @@ int main() {
         testEndOfText(renderer);
         testLineStartSpace(renderer);
         testPunctuationRuns(renderer);
+        testMaskChannel(renderer);
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
     }
     SDL_GL_DestroyContext(ctx);
