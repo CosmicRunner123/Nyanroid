@@ -20,7 +20,7 @@ public:
     // adds no entry (the text after the id stays), `$empty$` an empty text; an id's first entry
     // counts. A last line without a partner is left out.
     static TextIdTable parse(std::string_view text);
-    // The id's text (the id with its marks, `#8101-0000#`), null if absent.
+    // The id's text (the id with its marks, `#1234-0001#`), null if absent.
     const std::string* find(std::string_view id) const;
     bool empty() const { return entries_.empty(); }
     size_t size() const { return entries_.size(); }

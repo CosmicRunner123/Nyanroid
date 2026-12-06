@@ -4605,37 +4605,37 @@ void testTextIds() {
         "\xEF\xBB\xBF// header: $empty$\r\n"
         "\r\n"
         "//(title)\r\n"
-        "#8000-0001#\r\n"
+        "#1234-0100#\r\n"
         "Game\t\t\r\n"
         "\r\n"
-        "#8100-0000#// the first option\r\n"
+        "#1234-0000#// the first option\r\n"
         "  Take a break \r\n"
         "/* a block\r\n"
-        "   over lines */#8100-0001#\r\n"
+        "   over lines */#1234-0001#\r\n"
         "Later\r\n"
-        "#8100-0000#\r\n"
+        "#1234-0000#\r\n"
         "Again\r\n"
-        "#8100-0002#\r\n"
+        "#1234-0002#\r\n"
         "$nr$\r\n"
-        "#8100-0003#\r\n"
+        "#1234-0003#\r\n"
         "$empty$\r\n"
-        "#8100-0004#\n");
+        "#1234-0004#\n");
     CHECK_EQ(t.size(), size_t{4});
-    CHECK_EQ(*t.find("#8000-0001#"), std::string("Game "));  // the tabs became spaces; one space off each end
-    CHECK_EQ(*t.find("#8100-0000#"), std::string(" Take a break"));  // the first entry counts
-    CHECK_EQ(*t.find("#8100-0001#"), std::string("Later"));
-    CHECK_EQ(t.find("#8100-0002#") == nullptr, true);  // $nr$: none
-    CHECK_EQ(*t.find("#8100-0003#"), std::string());
-    CHECK_EQ(t.find("#8100-0004#") == nullptr, true);  // no partner
-    const TextIdTable lang = TextIdTable::parse("$8000-0001$\nTitle\n");
+    CHECK_EQ(*t.find("#1234-0100#"), std::string("Game "));  // the tabs became spaces; one space off each end
+    CHECK_EQ(*t.find("#1234-0000#"), std::string(" Take a break"));  // the first entry counts
+    CHECK_EQ(*t.find("#1234-0001#"), std::string("Later"));
+    CHECK_EQ(t.find("#1234-0002#") == nullptr, true);  // $nr$: none
+    CHECK_EQ(*t.find("#1234-0003#"), std::string());
+    CHECK_EQ(t.find("#1234-0004#") == nullptr, true);  // no partner
+    const TextIdTable lang = TextIdTable::parse("$1234-0101$\nTitle\n");
     const std::vector<const TextIdTable*> tables{&lang, &t};
-    CHECK_EQ(resolveTextId("#8100-0001#\x93\xfa\x96\x7b", tables), std::string("Later"));
-    CHECK_EQ(resolveTextId("$8000-0001$Japanese", tables), std::string("Title"));
-    CHECK_EQ(resolveTextId("#8100-0002#Original", tables), std::string("Original"));  // not in a table: the rest
-    CHECK_EQ(resolveTextId("#8100-0003#Original", tables), std::string());
+    CHECK_EQ(resolveTextId("#1234-0001#\x93\xfa\x96\x7b", tables), std::string("Later"));
+    CHECK_EQ(resolveTextId("$1234-0101$Japanese", tables), std::string("Title"));
+    CHECK_EQ(resolveTextId("#1234-0002#Original", tables), std::string("Original"));  // not in a table: the rest
+    CHECK_EQ(resolveTextId("#1234-0003#Original", tables), std::string());
     CHECK_EQ(resolveTextId("#no close", tables), std::string("#no close"));
-    CHECK_EQ(resolveTextId("Plain #8100-0001#", tables), std::string("Plain #8100-0001#"));
-    CHECK_EQ(resolveTextId("#8100-0001#", {}), std::string());
+    CHECK_EQ(resolveTextId("Plain #1234-0001#", tables), std::string("Plain #1234-0001#"));
+    CHECK_EQ(resolveTextId("#1234-0001#", {}), std::string());
 
     struct TestHost final : nyan::cs2::FesInstance::Host {
         const std::vector<const TextIdTable*>* tables = nullptr;
@@ -4647,7 +4647,7 @@ void testTextIds() {
     host.tables = &tables;
     const nyan::cs2::AssetIndex assets;
     nyan::cs2::VarStore vars;
-    vars.setStr(5, "#8100-0001#\x93\xfa\x96\x7b");
+    vars.setStr(5, "#1234-0001#\x93\xfa\x96\x7b");
     auto script = nyan::cs2::FesScript::parse(
         "#DEFINE\n"
         "STRING8 a\n"
@@ -4674,7 +4674,7 @@ void testTextIds() {
     CHECK_EQ(fes->objectAlign("a"), 2);  // the prefix at the start of the whole text
     CHECK_EQ(fes->objectText("b"), std::string("Later"));
     CHECK_EQ(fes->objectAlign("b"), 0);
-    CHECK_EQ(fes->objectText("c"), std::string("#8100-0001#\xe6\x97\xa5\xe6\x9c\xac"));  // starts with its prefix: no id
+    CHECK_EQ(fes->objectText("c"), std::string("#1234-0001#\xe6\x97\xa5\xe6\x9c\xac"));  // starts with its prefix: no id
     CHECK_EQ(fes->objectAlign("c"), 2);
     CHECK_EQ(fes->objectText("d"), std::string("Later"));
     CHECK_EQ(fes->objectAlign("d"), 0);  // `clear` empties the raw text, its prefix too

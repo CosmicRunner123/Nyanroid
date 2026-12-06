@@ -2392,7 +2392,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             else if (v.starts_with("\\pl")) v = v.substr(3);
             // The text as given (its variables in) has a leading text id looked up (the str / apend
             // handlers, KoiniKanmiwoSoete.exe 0x7416d0 / 0x742320 -> 0x56e440; Amakano 2 0x70ecf0 /
-            // 0x70f980): `#8101-0000#<Japanese>` is the story language's option text. A text that
+            // 0x70f980): `#1234-0001#<Japanese>` is the story language's option text. A text that
             // starts with its print prefix has none.
             std::string text = str(v);
             if (host_ && !prefixed) text = host_->textId(text);
