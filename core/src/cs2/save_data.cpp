@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 39;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 40;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -47,6 +47,7 @@ constexpr uint32_t kVersion = 39;  // 2: read-message flags; 3: looping SE; 4: p
                                    // 39: engine motion groups (motions, image tweens, plane values);
                                    //     `fesds` slots 0 and 1 (their records); whether a choice
                                    //     has been picked (global data)
+                                   // 40: the playing loops' sound positions and start delays
 
 class Writer {
 public:
@@ -338,6 +339,18 @@ public:
             i32(d.a);
             i32(d.b);
             for (int32_t v : d.numbers) i32(v);
+        }
+        u32(static_cast<uint32_t>(r.soundPosition.size()));
+        for (const auto& [key, v] : r.soundPosition) {
+            i32(key.first);
+            i32(key.second);
+            for (float f : v) f32(f);
+        }
+        u32(static_cast<uint32_t>(r.soundDelay.size()));
+        for (const auto& [key, v] : r.soundDelay) {
+            i32(key.first);
+            i32(key.second);
+            i32(v);
         }
         vars(r.vars);
         stage(r.pending);
@@ -754,6 +767,22 @@ public:
                 d.b = i32();
                 for (int32_t& v : d.numbers) v = i32();
                 r.displaySlots[slot] = std::move(d);
+            }
+        }
+        if (version >= 40) {
+            // Older saves have none: their loops come back centred and at once.
+            uint32_t np = count();
+            for (uint32_t k = 0; k < np; ++k) {
+                const int32_t kind = i32();
+                const int32_t ch = i32();
+                auto& v = r.soundPosition[{kind, ch}];
+                for (float& f : v) f = f32();
+            }
+            uint32_t nd = count();
+            for (uint32_t k = 0; k < nd; ++k) {
+                const int32_t kind = i32();
+                const int32_t ch = i32();
+                r.soundDelay[{kind, ch}] = i32();
             }
         }
         r.vars = vars();

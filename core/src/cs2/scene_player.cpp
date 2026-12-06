@@ -436,6 +436,20 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
             break;
         }
     }
+    // The loops the load starts again (a BGM, a `loop`) keep their record's position, the motions
+    // run to their end as for the level (native 440 then 302 into the copy's +76 / +88 / +100), and
+    // their +240.
+    auto keepLoop = [&](int k, int32_t ch) {
+        const std::pair<int, int32_t> key{k, ch};
+        if (soundPos_.count(key) || soundMots_.count(key)) {
+            float v[3];
+            soundPositionAtEnd(key, v);
+            r.soundPosition[key] = {v[0], v[1], v[2]};
+        }
+        if (auto d = soundDelay_.find(key); d != soundDelay_.end()) r.soundDelay[key] = d->second;
+    };
+    for (const auto& e : bgm_) keepLoop(0, e.first);
+    for (const auto& e : se_) keepLoop(1, e.first);
     r.vars = vars_;
     r.transitionDefaults = {drawDefFrames_, drawDefPlane_, wipeDefFrames_, wipeDefPlane_};
     r.autoFace = autoFace_;
@@ -466,7 +480,7 @@ void ScenePlayer::load(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     soundPos_.clear();
     messageOpen_ = false;
     // Whatever plays now (title music, another story) is not this save's: always switch over.
-    media_.push_back({MediaCommand::Kind::StopBgm, -1, "", false, 30});
+    stopSceneBgm();
     bgm_.clear();
     restore(r, keepFrom, keepTo);
 }
@@ -505,6 +519,15 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
         for (const auto& [ch, name] : log_.back().voices) messageVoices_[ch] = name;
     }
     return true;
+}
+
+// A load's stop of the music: the scene's BGM records stop at once (the load's stop of every record,
+// see restore: 10 ms in the sound task); other channels (an FE screen's music) fade out over 30
+// frames (fitted: the FE screens' own sound objects are left to them in the engine).
+void ScenePlayer::stopSceneBgm() {
+    using K = MediaCommand::Kind;
+    media_.push_back({K::StopBgm, -1, "", false, 30});
+    for (int32_t ch = 0; ch < 2; ++ch) media_.push_back({K::StopBgm, ch});
 }
 
 void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
@@ -579,9 +602,37 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     voiceChannels_.clear();
     lipLinks_.clear();
     soundUntil_.clear();
+    // The load (Nekopara's sscript 0x0b0a29; Happiness 2 / Cyanotype 0x0b5d19, Amakano 2 0x0b524e,
+    // Fruit 0x0859ed) stops every sound record (0x0a0b08: native 156, the sound task's message 0xb5,
+    // which takes a scene sound down over 10 ms, cs2.exe 0x5eae90), reads the 22 (23) records back
+    // from the save (native 254 then 35, 268 bytes each) and drops their motions (296). A record
+    // fading out to its stop (+200 & 18: `end`) is stopped; the rest are started again if they
+    // loop (+184 = 0) and have a name (the sscripts from 2.6.1.72 on; Fruit's tests the name only,
+    // see below), from the start of the file: the save keeps no play position and the start
+    // (0x0a007d, native 936) takes none, only the record's +240 delay again. The start is followed
+    // by the record's saved position and level (0x0a3260: natives 161 and 168), so a panned loop
+    // comes back where it was. Other records lose their name. Fruit's sscript (0x085cd9) restarts
+    // every named record, one-shots still playing at the save too (not done here: when the record
+    // is copied while a menu is open is not known; a PC check).
+    std::erase_if(soundPos_, [](const auto& e) { return e.first.first != 0; });
+    std::erase_if(soundDelay_, [](const auto& e) { return e.first.first != 0; });
+    auto placeLoop = [&](int k, int32_t ch) -> uint32_t {
+        const std::pair<int, int32_t> key{k, ch};
+        if (auto p = r.soundPosition.find(key); p != r.soundPosition.end()) {
+            auto& sp = soundPos_[key];
+            for (int i = 0; i < 3; ++i) sp.stored[i] = p->second[static_cast<size_t>(i)];
+            sp.pan = INT32_MIN;  // sent with the next sound update
+        }
+        auto d = r.soundDelay.find(key);
+        if (d == r.soundDelay.end() || d->second <= 0) return 0;
+        soundDelay_[key] = d->second;
+        return static_cast<uint32_t>(d->second);
+    };
     // Looping sound effects (rain, traffic, a running faucet) are part of the scene's state.
     for (const auto& [ch, name] : r.se) {
-        media_.push_back({K::PlaySe, ch, name, true, 30});
+        MediaCommand c{K::PlaySe, ch, name, true, 30};
+        c.delayFrames = placeLoop(1, ch);
+        media_.push_back(c);
         soundUntil_[{1, ch}] = UINT64_MAX;
         if (auto v = r.seVolume.find(ch); v != r.seVolume.end()) media_.push_back({K::SeVolume, ch, "", false, 0, v->second});
     }
@@ -600,16 +651,22 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
         for (const auto& [ch, name] : r.se) what += " se" + std::to_string(ch) + "=" + name;
         if (!what.empty()) log("restore sound:" + what);
     }
+    // The BGM records come back from the save whether or not their music starts again.
+    std::erase_if(soundPos_, [](const auto& e) { return e.first.first == 0; });
+    std::erase_if(soundDelay_, [](const auto& e) { return e.first.first == 0; });
+    std::map<int32_t, uint32_t> bgmDelay;
+    for (const auto& e : r.bgm) bgmDelay[e.first] = placeLoop(0, e.first);
     if (r.bgm != bgm_) {
-        media_.push_back({K::StopBgm, -1, "", false, 30});
+        stopSceneBgm();
         for (const auto& [ch, name] : r.bgm) {
-            media_.push_back({K::PlayBgm, ch, name, true, 30});
+            MediaCommand c{K::PlayBgm, ch, name, true, 30};
+            c.delayFrames = bgmDelay[ch];
+            media_.push_back(c);
             if (auto v = r.bgmVolume.find(ch); v != r.bgmVolume.end()) {
                 media_.push_back({K::BgmVolume, ch, "", false, 0, v->second});
             }
         }
         bgm_ = r.bgm;
-        soundPos_.clear();  // not kept in saves: sounds come back centred
         bgmVolume_ = r.bgmVolume;
     }
     // The slots 0 and 1 the save brings back (see the top), after the rest of the load as there.
@@ -2682,9 +2739,9 @@ void ScenePlayer::soundCommand(const std::string& kind, const std::vector<std::s
 // already playing on its channel is left to play on.
 // BGM loops (+184 = 0), the others play once. A number after the name is its pan (0x09fdf2: the
 // position (p / 100, 0, sqrt(1 - (p / 100)^2)) in front, panned 100 sin(atan2(x, z)) as `pos`); the
-// newer sscripts read a second number into +240 (frames, handed on in milliseconds to the sound task;
-// not applied), Fruit's read two or three as the position. A voice whose file is missing does not
-// play and leaves the others alone; one that starts ends every other voice (0x0a4e3d).
+// newer sscripts read a second number into +240, a start delay (see below), Fruit's read two or
+// three as the position. A voice whose file is missing does not play and leaves the others alone;
+// one that starts ends every other voice (0x0a4e3d).
 void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, const std::vector<std::string>& args,
                             size_t next) {
     using K = MediaCommand::Kind;
@@ -2724,6 +2781,21 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
     // Its position goes into the record at once and as a pPos motion (0x055bec; see soundMots_),
     // the one motion a start makes, missing file or not.
     placeSound(k, ch, args, next, olderSound_ && args.size() > next + 1);
+    // +240: every play sets it, 0 unless the newer sscripts find a second number after the name,
+    // read by native 213 (Nekopara 0x055787..0x05586d; Happiness 2 / Cyanotype 0x057b6c, Amakano 2
+    // 0x05723f, Amakano 1 0x051f2e); the stop clears it (0x0a100c / 0x0a151e). The start hands it
+    // to the sound task in milliseconds (0x0a06aa native 936, cs2.exe 0x6454a0: frames x 1000 / 60;
+    // Happiness 2 0x54aa00, amakanoPE 0x542f40 the same), message 0xcd field 0x45, which reaches the
+    // decoder's open (0x5cc060 -> 0x5cdbf0 -> 0x5d1440); kcWLOgg's (0x5cf110) turns it into that
+    // many bytes (0x5ce550, +0x150) that it plays as silence before the sound (0x5ce660) and counts
+    // in the sound's length (0x5ce610). A delay, then, not a fade-in: Amakano 1's `se 0 <name> 0 60`
+    // (98 lines) start a second late, Cyanotype's `bgm 0 <name> fade 60` too (the word is the pan).
+    // The same open in Happiness 2 (0x4d5400 -> 0x4d47c0), Amakano 2 (0x55f300), amakanoPE.exe
+    // (0x4d69c0) and grisaia.exe (0x49ff50; Fruit's sscript has no +240). Fitted: a negative
+    // number (the engine's unsigned product) is taken as none; no game writes one.
+    soundDelay_.erase({k, ch});
+    const int32_t delay = olderSound_ ? 0 : std::max(0, argNum(args, next + 1, 0));
+    if (delay > 0) soundDelay_[{k, ch}] = delay;
     if (k == 2) {
         if (!exists) {
             voiceChannels_.erase(ch);
@@ -2747,6 +2819,7 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         MediaCommand c{K::PlayVoice, ch, name};
         c.volume = level;
         c.spareVoices = spare;
+        c.delayFrames = static_cast<uint32_t>(delay);
         media_.push_back(c);
         // Only a voice that exists makes the line voiced (0xa90be, native 284).
         blockVoices_.emplace_back(ch, name);
@@ -2758,7 +2831,7 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         std::erase_if(soundUntil_, [&](const auto& e) {
             return e.first.first == 2 && !(e.first.second >= 0 && e.first.second < 32 && (spare >> e.first.second & 1));
         });
-        soundUntil_[{2, ch}] = frame_ + voiceLength(name);
+        soundUntil_[{2, ch}] = frame_ + static_cast<uint64_t>(delay) + voiceLength(name);
         // The banks whose image matches the voice's sndanm.xml channel follow it with their mouths.
         if (const auto* lc = emoteProfiles_.lipChannel(name)) {
             int32_t givenBanks = 0;
@@ -2776,9 +2849,10 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
     } else {
         MediaCommand c{k == 0 ? K::PlayBgm : K::PlaySe, ch, name, k == 0};
         c.volume = level;
+        c.delayFrames = static_cast<uint32_t>(delay);
         media_.push_back(c);
         if (k == 0) bgm_[ch] = name;
-        if (k == 1 && exists) soundUntil_[{1, ch}] = frame_ + voiceLength(name);
+        if (k == 1 && exists) soundUntil_[{1, ch}] = frame_ + static_cast<uint64_t>(delay) + voiceLength(name);
         auto& volumes = k == 0 ? bgmVolume_ : seVolume_;
         if (level != 100) volumes[ch] = level;
         else volumes.erase(ch);
@@ -2838,6 +2912,7 @@ void ScenePlayer::queueSoundMot(int k, int32_t ch, const SoundMot& m) {
 // 0xa495a: the sound stops, its motions go (native 296, nothing written back), the position goes
 // back to the centre and, with the flag down, the stored level to 100; the flag stays.
 void ScenePlayer::resetSoundRecord(int k, int32_t ch) {
+    soundDelay_.erase({k, ch});  // +240 (0x0a100c)
     soundMots_.erase({k, ch});
     soundMotionEnd_.erase({k, ch});
     soundPos_.erase({k, ch});
@@ -2977,7 +3052,20 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         queueSoundMot(k, ch, m);
     } else if (op == "end") {
         // 0x059eb7: the channel fades out over <frames> (30) and stops; the newer sscripts also drop
-        // its `vol` level (+208 = 0). A channel is needed.
+        // its `vol` level (+208 = 0). A channel is needed ("param error" without one). The frames
+        // are the number after `end`, read by native 213, 30 without one; the command only marks
+        // the record (+0 |= 16, +180 = frames) and returns 0, so the line goes on at once. The
+        // frame's request pass (0x088433 -> 0x0a4ea8) starts mot.int's motFade on the record from
+        // the level it is at (a running motion's, else +164) to 0 over the frames and sets +200
+        // bit 2; when the record's motions are over (the sound update 0x089bac: 311, then 302)
+        // bit 2 becomes bit 16, and the next update stops the record (0x0a0b08). Only in the
+        // engine's states 2 and 25 (start-up, a return to the Previous Option) does it stop at
+        // once. A same-name `bgm` during the fade-out starts the music again (the not-restarted
+        // test is skipped for a record fading out, 0x054fc3), and a save made then does not
+        // bring the sound back (the load stops a record with +200 & 18). Happiness 2 / Cyanotype
+        // 0x05c265.., Yukikoi 0x05b82c.., Amakano 2 0x05b938.. the same; Fruit 0x03d171 (default
+        // 30, at once only in state 2, keeps +208). The motion's frames are taken as 60 a second
+        // (the mixer's fade).
         if (ch < 0) return;
         media_.push_back({stopKind, ch, "", false, static_cast<uint32_t>(std::max(0, argNum(args, at + 1, 30)))});
         if (auto u = soundUntil_.find({k, ch}); u != soundUntil_.end())
@@ -3116,6 +3204,28 @@ void ScenePlayer::soundPosition(const std::pair<int, int32_t>& key, float out[3]
             out[2] = -std::cos(a);
         } else {
             for (int i = 0; i < 3; ++i) out[i] = m->pf[i] + (m->pt[i] - m->pf[i]) * t;
+        }
+        return;
+    }
+}
+
+// Where the channel's sound is once its motions are over (the save's native 440 then 302): the
+// last position motion's end, else the stored position.
+void ScenePlayer::soundPositionAtEnd(const std::pair<int, int32_t>& key, float out[3]) const {
+    out[0] = out[1] = out[2] = 0;
+    if (auto it = soundPos_.find(key); it != soundPos_.end())
+        for (int i = 0; i < 3; ++i) out[i] = it->second.stored[i];
+    auto ms = soundMots_.find(key);
+    if (ms == soundMots_.end()) return;
+    for (auto m = ms->second.rbegin(); m != ms->second.rend(); ++m) {
+        if (m->what == SoundMot::What::Level) continue;
+        if (m->what == SoundMot::What::Pan) {
+            const float a = std::asin(std::clamp(m->toPan * 0.01f, -1.0f, 1.0f));
+            out[0] = std::sin(a);
+            out[1] = 0;
+            out[2] = -std::cos(a);
+        } else {
+            for (int i = 0; i < 3; ++i) out[i] = m->pt[i];
         }
         return;
     }

@@ -48,6 +48,9 @@ struct MediaCommand {
     int32_t volume = 100;  // percent; PlayBgm / PlaySe / PlayVoice: the level the sound starts at
     int32_t fromVolume = -1;  // percent to jump to before fading (-1: current)
     uint32_t crossfadeFrames = 0;  // PlayBgm / PlaySe: fade from what the channel plays into this
+    // PlayBgm / PlaySe / PlayVoice: frames of silence before the sound (the sound record's +240; see
+    // ScenePlayer::soundPlay).
+    uint32_t delayFrames = 0;
     // PlayVoice: the other voice channels (bits) left playing when it starts, the ones asked for in
     // the same frame (ScenePlayer::soundPlay); every other voice stops.
     uint32_t spareVoices = 0;
@@ -501,6 +504,10 @@ public:
         std::map<int32_t, int32_t> bgmVolume, seVolume;  // their volumes (percent) where set
         // Each channel's `vol` level (kind 0 bgm, 1 se, 2 pcm), which its later sounds start at.
         std::map<std::pair<int, int32_t>, int32_t> channelVolume;
+        // The playing loops' positions (the records' +88, with their motions run to their end) and
+        // start delays (+240, frames), which the load starts them with again (see restore).
+        std::map<std::pair<int, int32_t>, std::array<float, 3>> soundPosition;
+        std::map<std::pair<int, int32_t>, int32_t> soundDelay;
         VarStore vars;
         // `drawdef` and `wipedef`: frames and plane each (sscript keeps them in its save record,
         // restored at 0x0b7d93-0x0b7dea).
@@ -583,11 +590,13 @@ private:
     struct SoundMot;
     void queueSoundMot(int kind, int32_t ch, const SoundMot& m);  // see soundMots_
     void resetSoundRecord(int kind, int32_t ch);                  // 0xa495a, see soundMots_
+    void stopSceneBgm();
     void settleSoundMots(uint64_t before);
     int32_t storedLevel(const std::pair<int, int32_t>& key) const;
     void setStoredLevel(const std::pair<int, int32_t>& key, int32_t v);
     void setStoredPosition(int kind, int32_t ch, const float v[3]);
     void soundPosition(const std::pair<int, int32_t>& key, float out[3]) const;
+    void soundPositionAtEnd(const std::pair<int, int32_t>& key, float out[3]) const;
     void planeCommand(const std::vector<std::string>& args);
     void cameraCommand(const std::vector<std::string>& args);
 
@@ -840,6 +849,9 @@ private:
     // before a record's first start or `vol`; the records' first value is not traced). A load sets
     // the playing loops' and the flagged channels' (the save keeps no others).
     std::map<std::pair<int, int32_t>, int32_t> soundLevel_;
+    // The records' start delays (+240) other than 0, in frames: the newer sscripts' second number
+    // after a sound's name (see soundPlay); the stop clears it.
+    std::map<std::pair<int, int32_t>, int32_t> soundDelay_;
     // `keyskip` (Nekopara's sscript 0x06e894; every game's the same, Fruit 0x0511e4): 1 on (the
     // default), 0 `off`, 2 `ctrl`; each `keyskip` also lowers the skip flag.
     int32_t keySkip_ = 1;

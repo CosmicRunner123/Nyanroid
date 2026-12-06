@@ -13,6 +13,7 @@
 #include <map>
 #include <regex>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -27,6 +28,7 @@
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/psb.hpp"
 #include "nyan/cs2/hg_image.hpp"
+#include "nyan/cs2/save_data.hpp"
 #include "nyan/cs2/scene_player.hpp"
 #include "nyan/cs2/game.hpp"
 #include "nyan/cs2/window_theme.hpp"
@@ -573,6 +575,14 @@ int cmdPlay(const std::string& dir, const std::string& scene, uint64_t maxFrames
                                               "BgmPause",  "SePause", "VoicePause"};
     // NYAN_PLAY_HOLD=<frames>: each message stays that long before the click (voices and lips).
     const uint64_t hold = std::getenv("NYAN_PLAY_HOLD") ? std::strtoull(std::getenv("NYAN_PLAY_HOLD"), nullptr, 10) : 0;
+    // NYAN_PLAY_SAVELOAD="<save at>,<load at>" (message counts from 1): a save at the first message
+    // (through the save file's encoding), loaded at the second; the play goes on from the save.
+    size_t saveAtMessage = 0, loadAtMessage = 0;
+    std::optional<Bytes> savedPoint;
+    if (const char* sl = std::getenv("NYAN_PLAY_SAVELOAD")) {
+        saveAtMessage = std::strtoull(sl, nullptr, 10);
+        if (const char* comma = std::strchr(sl, ',')) loadAtMessage = std::strtoull(comma + 1, nullptr, 10);
+    }
     uint64_t heldSince = 0;
     size_t heldLine = SIZE_MAX;
     while (player.frame() < maxFrames && player.state() != ScenePlayer::State::Ended) {
@@ -583,14 +593,36 @@ int cmdPlay(const std::string& dir, const std::string& scene, uint64_t maxFrames
         }
         for (const auto& m : player.takeMedia()) {
             if (!mediaTrace) continue;
-            std::printf("[%7llu] MEDIA %s ch %d %s%s vol %d from %d fade %u%s\n", static_cast<unsigned long long>(player.frame()),
+            std::printf("[%7llu] MEDIA %s ch %d %s%s vol %d from %d fade %u%s%s\n", static_cast<unsigned long long>(player.frame()),
                         kMediaKinds[static_cast<size_t>(m.kind)], m.channel, m.name.c_str(), m.loop ? " loop" : "", m.volume,
                         m.fromVolume, m.fadeFrames,
-                        m.spareVoices ? (" spares " + std::to_string(m.spareVoices)).c_str() : "");
+                        m.spareVoices ? (" spares " + std::to_string(m.spareVoices)).c_str() : "",
+                        m.delayFrames ? (" delay " + std::to_string(m.delayFrames)).c_str() : "");
         }
         switch (player.state()) {
         case ScenePlayer::State::Input:
             ++messages;
+            if (messages == saveAtMessage) {
+                if (auto r = player.capture()) {
+                    SaveFile f;
+                    f.resume = *r;
+                    savedPoint = encodeSave(f, player.frame());
+                    std::printf("[%7llu] saved at %s:%zu\n", static_cast<unsigned long long>(player.frame()), player.sceneName().c_str(),
+                                player.lineIndex());
+                }
+            } else if (messages == loadAtMessage && savedPoint) {
+                player.load(decodeSave(*savedPoint, player.frame()).resume, 0, 0);
+                savedPoint.reset();
+                std::printf("[%7llu] loaded: %s:%zu\n", static_cast<unsigned long long>(player.frame()), player.sceneName().c_str(),
+                            player.lineIndex());
+                for (const auto& m : player.takeMedia()) {
+                    if (!mediaTrace) continue;
+                    std::printf("[%7llu] MEDIA %s ch %d %s%s vol %d fade %u%s\n", static_cast<unsigned long long>(player.frame()),
+                                kMediaKinds[static_cast<size_t>(m.kind)], m.channel, m.name.c_str(), m.loop ? " loop" : "", m.volume,
+                                m.fadeFrames, m.delayFrames ? (" delay " + std::to_string(m.delayFrames)).c_str() : "");
+                }
+                break;
+            }
             if (verbose) {
                 const auto& w = player.stage().window;
                 std::printf("    %s:%zu  %s%s%s\n", player.sceneName().c_str(), player.lineIndex(), w.name.empty() ? "" : w.name.c_str(),

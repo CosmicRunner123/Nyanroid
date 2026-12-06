@@ -25,9 +25,10 @@ public:
     ~Mixer();
 
     // Starts `ogg` on a bus channel, replacing what was playing there. With `crossfadeMs` the old
-    // sound fades out over that time while the new one fades in.
+    // sound fades out over that time while the new one fades in. `delayMs` of silence come first
+    // (once, not again when it loops), as the engine's decoders pad a sound (cs2.exe 0x5ce550).
     void play(Bus bus, int channel, Bytes ogg, bool loop, uint32_t fadeInMs = 0, float volume = 1.0f,
-              uint32_t crossfadeMs = 0);
+              uint32_t crossfadeMs = 0, uint32_t delayMs = 0);
     // Starts a decoded stream on a channel: `pull` fills up to n interleaved stereo frames at
     // `rate` and returns how many (0: finished). Called on the audio thread.
     void playStream(Bus bus, int channel, int rate, std::function<int(float*, int)> pull, float volume = 1.0f);
