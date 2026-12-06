@@ -13,6 +13,7 @@
 #include <zlib.h>
 #include <unistd.h>
 
+#include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/anm.hpp"
@@ -2736,7 +2737,7 @@ void testSaveRoundTrip() {
         cut(le(bits(7.625f), 4), 2);                // group, marked
         cut(le(bits(12.375f), 4), 3);               // position, opacity and scale groups
         cut(le(0x0123456789abcdefull, 8), 7 * 11);  // 7 x (set, group, until, timed)
-        cut(le(0x1122334455667788ull, 8), 4);       // the count of `fesds` slot records (0)
+        cut(le(0x1122334455667788ull, 8), 12);      // the counts of `fesds` slot records, loop positions and delays (0; 40)
         b[4] = 38;  // the version word's low byte (a later version's own fields must be cut too)
         SaveFile od = decodeSave(b, 1000);
         const auto& odi = od.resume.shown.layer(Layer::Cg).at(0);
@@ -3937,6 +3938,212 @@ void testSoundChannels() {
     fs::remove_all(dir);
 }
 
+// A tenth of a second of a 1 kHz tone, mono at 8000 Hz (Ogg Vorbis, made with ffmpeg).
+const char* const kToneOggHex =
+        "4f67675300020000000000000000f237569e000000006db73152011e01766f726269730000000001401f000000000000b036000000000000"
+        "99014f67675300000000000000000000f237569e01000000eb60f3020b3fffffffffffffffffffb503766f726269730c0000004c61766636"
+        "322e332e313030010000001f000000656e636f6465723d4c61766336322e31312e313030206c6962766f726269730105766f726269731242"
+        "435601000001000c5214212519534a630895525229051d63505b471d63d4394621641053884919a57b4f2a95584ac811525829451d534c53"
+        "4995529629451d631453482153d63165a173144b864909256c4dae74164be899639631461d63ce5a4a9d63d631451d63525249a173183a66"
+        "2564143a46c5e8627c303a95a24228bec7de52e92d858a5b8abdd71a53eb2d84184b69c1086173edb5d5dc4a6ac518638c31c6c5e2532882"
+        "d09055000001000040040142435601000a0000c2500c455180d0905500400600800014457114c7711c479224cb0242435601004000000200"
+        "00288ee12892234992645996655996a67996a8b9aa2ffbae2eebaeedeaba0e8486ac0400c8000018862187de49cc90539049262955cc3908"
+        "a1f50e39e51464d252c698628c51ce90530c31053186d0298510d44e39a50c220843489d64ce204b3de8e062e738101ab22200880200008c"
+        "418c21c690730c4a0621728e49c82044ce39299d944c4a28adb49649092d95d622e79c944e4a26a5b41652cba494d6422b05000004380000"
+        "0458088586ac0800a20000108390524829c494624e318794528e29c79052cc39c598728c31e82054cc31c81c844829c518734e39e620640c"
+        "2ae61c840c32010000010e0000011642a1212b02803801008324699aa569a268699a287aa6a8aaa228aaaae579a6e999a6aa7aa2a9aaa6aa"
+        "baaea9aaae6c799e697aa6a8aa9e29aaaaa9aaae6baaaaeb8aaa6acba6abdab6e9aab6eccab26ebbb2acdb9eaacab6a9bab26eaaae6dbbb2"
+        "6cebae2cdbbae479aaea99a6eb7aa6e9baaaebdab2eabab2ed99a6eb8aaa2bdba6ebcab2ebcab6adcab2ae6ba6e9baa2abdaaea9bab2edca"
+        "ae6dbbb2acfba6ebeab6eacabaaecab2eedbb6aefbb2ad0bbbe8bab6aecaaeaeabb2acebb22debb66cdb42c9f354d5334dd7f54cd37555d7"
+        "b56dd5756d5b334dd7355d579645d57565d595755d75655bf74cd3754d579565d35565599565dd7665579745d7b56d55967d5d75655f976d"
+        "ddf76559d77dd375755b9565db576559f7655df78559b77ddd53555b375d57d74dd7d57d5bd77d61b66ddf175d57d755d9d685559675dfd6"
+        "7d6598759d30baaeaeabb6ecebaa2cebbeaeebc630ebba30acba6dfcaead0bc3abebc6b1ebbeaedcbe8f6adbbef0eab631bcba6e1cbbb01b"
+        "bfedfbc6b1a9aa6d9baeabeba62bebba6cebbe6febba718caeabebaa2cfbbaeacabe6febbaf0ebbe2f0ca3ebeaba2acbbab0dab2afcbba2e"
+        "0cbbae1bc36adbc2eedaba70ccb22e0cb7ef2bc7af0b43d5b685e1d575a3abdbc66f0bc3d23776be000080010700800013ca40a1212b0280"
+        "3801000621081563102ac6208410520a21a454310621630e4ac61c94104a492194d22ac620648e49c81c93104a68a994d04a28a5a5504a4b"
+        "a194d6526a2da6d45a0ca1b4144a69ad94d25a6a29b6d4526c15631032e7a4648e4928a5b4564a6929734c4ac6a0a40e422aa5a4d24a49ad"
+        "65ce49c9a0a3d23948a9a4d25249a9b5504a6ba194d64a4ab1a5d24a6dadc51a4a692da4d25a49a9b5d4526dadb55a23c620648c41c99c93"
+        "524a49a994d25ae69c940e3a2a9983924a29a9959252ac9893d2412825838c4a49a5b5924a2ba194d64a4ab185525a6badd598524b359492"
+        "5a49a9c5504a6badb51a532b358550520ba5b4164a69adb5566b6a2db650426ba1a4164b2a31b516636dadc5184a69ada4125b29a9c5165b"
+        "8dadb558534b359692626cadd5d84a2d39d65a6b4a2dd6d2528cadb5985b4cb9c5586b0d25b4164a69ad94d25a4aadc5d65aada194d64a2a"
+        "b195925a6cadd5d85a8c3594d2622929b5904a6cadb5585b6c35a696626cb1d558528b31c658734bb5d5945a8badb5584b2b35c6186b6e35"
+        "e5520000c080030040800965a0d090950040140000600c638c41681472cc39298d52ce392725730e42082965ce410821a5ce3908a5b4d439"
+        "07a19494422929a5145b2825a5d65a2c0000a0c0010020c0064d89c5010a0d59090044010020c628c51884c620a51883d018a31463102aa5"
+        "18730e42a51463ce41c81873ce41291963ce41272584104229a584104228a5940200000a1c0000026cd094581ca0d090150140140000600c"
+        "620c31862074523a2911844c4a27a591125a0b2965964a8a25c6cc5a89adc4d84809ad85d6326b25c6d26246adc458622a0000ecc00100ec"
+        "c04228346425009007004018a31463ce39671062cc390821340831e61c84102ac69c730e42081563ce39072184ce39e720841042e79c7310"
+        "4208a183104208a594d241082184524ae92084104229a574104208a194520a00002a70000008b05164738291a0424356020079000080314a"
+        "392725a54629c620a4145ba3146310526aad620c424aadc558310621a5d662ec20a4d45a8cb57610526a2dc65a434aadc5586bce21a5d662"
+        "ac35d7d45a8cb5e6dc7b6a2dc65a73ceb90000dc050700b0031b45362718092a346425009007004020a414638c398794628c31e79c434a31"
+        "c69873ce29c61873ce39e714638c39e79c738c31e79c73ce39c69873ce39e79c73ce39e7a0839039e79c73d041e89c73ce39082174ce39e7"
+        "1c84100a00002a70000008b05164738291a04243560200e10000803194524a29a594524aa8a394524a29a594520221a594524a29a594524a"
+        "29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29"
+        "a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a2995524a29a594524a29a594524a29a500"
+        "20df0a0700ff071b6758493a2b1c0d2e34642500100e000018c318848c392725a5863108a5744e4a4925358c4128a57312524a2983d05a6a"
+        "a5a4d2524a198494620b2195945a0aa5b4566b29a9b594522829c51a4b4aa9a5d632e724a4925a4badb6983907a5a4d65a6aadc510424ab1"
+        "b5d6526bb175525249adb5d65a6d2da4945a6b2dc6d6626c25a5965a6ba9c5d65a4ca9b5165b4b2dc6d6624badc5d8628b31c61a0b00e06e"
+        "70008048b0718695a4b3c2d1e0424356020021010004324a39e79c8310420821528a31e7a08310420821444a31e69c8310420821848c31e7"
+        "2084104208a1949031e61c841042082184523ae72084504a09a594524ae71c84104208a594524a092184104228a594524a292184104a29a5"
+        "94524a292584104228a594524a29a584104228a594524a29a594104228a594524a29a594124208a194524a29a594524208a594524a29a594"
+        "524a282184524a29a594524a092594524a29a594524a292194524a29a594524a29a5000080030700800023e824a3ca226c34e1c203100000"
+        "000200024c008101828251080284110800000000000800f80000480a80888868e60c0e10121416181a1c1e20222400000000000000000000"
+        "0000044f67675300042003000000000000f237569e02000000c7887ae0050f1010150f9ede13c96e121a00300300f85f0500a6dfeba51d05"
+        "f0cc00000000506f0900a6dfeba51d05f0cc00000000506f0900a2deeb779b02782d808b020000bc813d2f9f0000008e48ad2a3121d30200"
+        "00fbd7530000";
+
+nyan::Bytes toneOgg() {
+    const std::string h = kToneOggHex;
+    nyan::Bytes b;
+    for (size_t i = 0; i + 1 < h.size(); i += 2) b.push_back(static_cast<uint8_t>(std::stoi(h.substr(i, 2), nullptr, 16)));
+    return b;
+}
+
+// The sound records' start delay (+240), what a save keeps of a loop (its position and delay; the
+// load starts it again from the top) and `end`'s fade-out.
+void testSoundDelayAndSave() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using K = MediaCommand::Kind;
+    namespace fs = std::filesystem;
+    // The mixer plays the delay as silence first.
+    {
+        nyan::audio::Mixer mixer(8000);
+        mixer.play(nyan::audio::Mixer::Bus::Se, 0, toneOgg(), false, 0, 1.0f, 0, 50);
+        std::vector<float> out(2 * 1200);
+        mixer.render(out.data(), 1200);
+        float before = 0, after = 0;
+        for (size_t i = 0; i < 400; ++i) before = std::max(before, std::fabs(out[i * 2]));
+        for (size_t i = 400; i < 1200; ++i) after = std::max(after, std::fabs(out[i * 2]));
+        CHECK_EQ(before, 0.0f);
+        CHECK_EQ(after > 0.1f, true);
+        nyan::audio::Mixer plain(8000);
+        plain.play(nyan::audio::Mixer::Bus::Se, 0, toneOgg(), false, 0, 1.0f);
+        plain.render(out.data(), 400);
+        float first = 0;
+        for (size_t i = 0; i < 400; ++i) first = std::max(first, std::fabs(out[i * 2]));
+        CHECK_EQ(first > 0.1f, true);
+    }
+    const fs::path dir = fs::temp_directory_path() / ("nyan-sounddelay-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"va.ogg", std::string("x")},
+        {"sa.ogg", std::string("x")},
+        {"ba.ogg", std::string("x")},
+        {"dl.cst", cstFile({{T::Command, "bgm 0 ba 0 60"},
+                            {T::Command, "se 2 sa -20 30"},
+                            {T::Command, "pcm 1 va 0 45"},
+                            {T::Command, "se 3 sa"},
+                            {T::Command, "se 4 loop sa 0 60"},
+                            {T::Message, "One"},
+                            {T::Input, ""}})},
+        {"sv.cst", cstFile({{T::Command, "bgm 0 ba -50 60"},
+                            {T::Command, "se 4 loop sa"},
+                            {T::Command, "se 4 pos 30"},
+                            {T::Command, "se 4 move 100 -40"},
+                            {T::Command, "se 5 loop sa"},
+                            {T::Command, "se 6 sa"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Command, "bgm 0 end"},
+                            {T::Command, "se 4 end 90"},
+                            {T::Command, "se end 60"},
+                            {T::Command, "se 5 end 0"},
+                            {T::Message, "Two"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        auto delays = [](const std::vector<MediaCommand>& media) {
+            std::string out;
+            for (const auto& m : media) {
+                if (m.kind != K::PlayBgm && m.kind != K::PlaySe && m.kind != K::PlayVoice) continue;
+                out += std::string(m.kind == K::PlayBgm ? "b" : m.kind == K::PlaySe ? "s" : "p") + std::to_string(m.channel) + ":" +
+                       std::to_string(m.delayFrames) + " ";
+            }
+            return out;
+        };
+        // The second number after the name is the delay in the newer sscripts (a `loop` has none);
+        // Fruit's reads the numbers as the position.
+        for (const bool older : {false, true}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setOlderSoundCommand(older);
+            p.start("dl");
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            CHECK_EQ(delays(p.takeMedia()), std::string(older ? "b0:0 s2:0 p1:0 s3:0 s4:0 " : "b0:60 s2:30 p1:45 s3:0 s4:0 "));
+        }
+        // A save keeps the loops' positions (a running `move` at its end) and delays; the load
+        // stops the scene's music at once and starts the loops again from the top.
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("sv");
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            p.takeMedia();
+            auto r = p.capture();
+            CHECK_EQ(r.has_value(), true);
+            if (!r) return;
+            CHECK_EQ(r->bgm.size(), size_t(1));
+            CHECK_EQ(r->se.size(), size_t(2));  // the loops, not the one-shot on 6
+            CHECK_EQ((r->soundDelay[{0, 0}]), 60);
+            CHECK_EQ(r->soundDelay.count({1, 4}), size_t(0));
+            CHECK_EQ(std::fabs(r->soundPosition[{0, 0}][0] + 0.5f) < 1e-4f, true);
+            CHECK_EQ(std::fabs(r->soundPosition[{1, 4}][0] + 0.4f) < 1e-4f, true);
+            CHECK_EQ(r->soundPosition.count({1, 5}), size_t(1));  // centred, kept as it is
+            SaveFile f;
+            f.resume = *r;
+            SaveFile d = decodeSave(encodeSave(f, p.frame()), 5);
+            CHECK_EQ((d.resume.soundDelay[{0, 0}]), 60);
+            CHECK_EQ(std::fabs(d.resume.soundPosition[{1, 4}][0] + 0.4f) < 1e-4f, true);
+            VarStore vars2;
+            ScenePlayer q(assets, vars2);
+            q.load(d.resume, 0, 0);
+            std::string stops;
+            std::string plays;
+            for (const auto& m : q.takeMedia()) {
+                if (m.kind == K::StopBgm) stops += std::to_string(m.channel) + ":" + std::to_string(m.fadeFrames) + " ";
+                if (m.kind == K::PlayBgm || m.kind == K::PlaySe)
+                    plays += std::string(m.kind == K::PlayBgm ? "b" : "s") + std::to_string(m.channel) + ":" + std::to_string(m.delayFrames) +
+                             (m.loop ? "L " : " ");
+            }
+            CHECK_EQ(stops, std::string("-1:30 0:0 1:0 -1:30 0:0 1:0 "));  // the load's, then the restore's
+            CHECK_EQ(plays, std::string("s4:0L s5:0L b0:60L "));
+            std::map<std::pair<int, int32_t>, int32_t> pans;
+            q.tick();
+            for (const auto& m : q.takeMedia()) {
+                if (m.kind == K::BgmPan) pans[{0, m.channel}] = m.volume;
+                if (m.kind == K::SePan) pans[{1, m.channel}] = m.volume;
+            }
+            CHECK_EQ((pans[{0, 0}]), -50);
+            CHECK_EQ((pans[{1, 4}]) >= -40 && (pans[{1, 4}]) <= -39, true);  // truncated, as `move` sends it
+            CHECK_EQ((pans.count({1, 5})), size_t(1));
+            CHECK_EQ((pans[{1, 5}]), 0);
+            // `end`: the channel fades out over its frames (30 without), the line does not wait,
+            // without a channel nothing happens; a save made during the fade-out has no such loop.
+            p.revealAll();
+            p.advance();
+            std::string ends;
+            for (const auto& m : p.takeMedia())
+                if (m.kind == K::StopBgm || m.kind == K::StopSe)
+                    ends += std::string(m.kind == K::StopBgm ? "b" : "s") + std::to_string(m.channel) + ":" + std::to_string(m.fadeFrames) + " ";
+            CHECK_EQ(ends, std::string("b0:30 s4:90 s5:0 "));
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            auto r2 = p.capture();
+            CHECK_EQ(r2.has_value(), true);
+            if (r2) {
+                CHECK_EQ(r2->bgm.empty(), true);
+                CHECK_EQ(r2->se.empty(), true);
+                CHECK_EQ(r2->soundPosition.empty(), true);
+            }
+        }
+    }
+    fs::remove_all(dir);
+}
+
 void testSceneFlow() {
     using namespace nyan::cs2;
     using T = CstLineType;
@@ -4229,7 +4436,7 @@ void testDisplaySlots() {
     auto at = std::search(data.begin(), data.end(), std::begin(mark), std::end(mark));
     CHECK_EQ(at != data.end(), true);
     if (at != data.end()) {
-        data.erase(at + 8, at + 12);  // the count of slot records (0)
+        data.erase(at + 8, at + 20);  // the counts of slot records, loop positions and delays (0 each; 40)
         data[4] = 38;
         SaveFile old = decodeSave(data, 0);
         CHECK_EQ(old.resume.voiceMuted, 0x1122334455667788ull);
@@ -4947,6 +5154,7 @@ int main() {
     testBlurMatchesReference();
     testStretchMatchesReference();
     testSoundChannels();
+    testSoundDelayAndSave();
     testKeyOrder();
     testStoryInputModes();
     testHgImageOpen();

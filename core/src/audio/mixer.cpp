@@ -29,6 +29,7 @@ struct Mixer::Track {
     float step = 0.0f;  // volume change per output frame
     bool stopAtTarget = false;
     bool paused = false;  // setPaused: held where it is
+    size_t silence = 0;   // output frames of silence still to play before the sound (play's delayMs)
 
     ~Track() {
         if (vorbis) stb_vorbis_close(vorbis);
@@ -79,7 +80,8 @@ void Mixer::fadeTo(Track& t, float target, uint32_t ms, bool stopAtEnd) {
     }
 }
 
-void Mixer::play(Bus bus, int channel, Bytes ogg, bool loop, uint32_t fadeInMs, float volume, uint32_t crossfadeMs) {
+void Mixer::play(Bus bus, int channel, Bytes ogg, bool loop, uint32_t fadeInMs, float volume, uint32_t crossfadeMs,
+                 uint32_t delayMs) {
     if (channel < 0 || channel >= kChannelsPerBus) return;
     auto track = std::make_unique<Track>();
     track->data = std::move(ogg);
@@ -92,6 +94,7 @@ void Mixer::play(Bus bus, int channel, Bytes ogg, bool loop, uint32_t fadeInMs, 
     track->loop = loop;
     track->buf.reserve(8192 * 2);
     track->volume = track->target = std::clamp(volume, 0.0f, 1.0f);
+    track->silence = static_cast<size_t>(static_cast<uint64_t>(delayMs) * static_cast<uint64_t>(rate_) / 1000);
     std::lock_guard lock(mu_);
     auto& slot = tracks_[static_cast<size_t>(bus)][static_cast<size_t>(channel)];
     if (crossfadeMs && slot) {
@@ -217,19 +220,24 @@ bool Mixer::mixTrack(Track& t, float* out, size_t frames, float busVol) {
     double ratio = static_cast<double>(t.srcRate) / rate_;
     bool done = false;
     for (size_t i = 0; i < frames; ++i) {
-        size_t idx = static_cast<size_t>(t.pos);
-        if (!t.fill(idx)) {
-            done = true;
-            break;
+        if (t.silence > 0) {
+            // The padding before the sound: nothing to mix, but its level changes go on in time.
+            --t.silence;
+        } else {
+            size_t idx = static_cast<size_t>(t.pos);
+            if (!t.fill(idx)) {
+                done = true;
+                break;
+            }
+            float frac = static_cast<float>(t.pos - static_cast<double>(idx));
+            size_t nxt = std::min(idx + 1, t.bufFrames - 1);
+            float l = t.buf[idx * 2] + (t.buf[nxt * 2] - t.buf[idx * 2]) * frac;
+            float r = t.buf[idx * 2 + 1] + (t.buf[nxt * 2 + 1] - t.buf[idx * 2 + 1]) * frac;
+            float v = t.volume * t.gain * busVol;
+            out[i * 2] += l * v * t.panL;
+            out[i * 2 + 1] += r * v * t.panR;
+            t.pos += ratio;
         }
-        float frac = static_cast<float>(t.pos - static_cast<double>(idx));
-        size_t nxt = std::min(idx + 1, t.bufFrames - 1);
-        float l = t.buf[idx * 2] + (t.buf[nxt * 2] - t.buf[idx * 2]) * frac;
-        float r = t.buf[idx * 2 + 1] + (t.buf[nxt * 2 + 1] - t.buf[idx * 2 + 1]) * frac;
-        float v = t.volume * t.gain * busVol;
-        out[i * 2] += l * v * t.panL;
-        out[i * 2 + 1] += r * v * t.panR;
-        t.pos += ratio;
         if (t.gainStep != 0) {
             t.gain += t.gainStep;
             if ((t.gainStep > 0 && t.gain >= t.gainTarget) || (t.gainStep < 0 && t.gain <= t.gainTarget)) {

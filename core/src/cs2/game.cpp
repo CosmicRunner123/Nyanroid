@@ -2646,7 +2646,8 @@ void Game::dispatchMedia() {
         }
         if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
             player_.log("MEDIA kind " + std::to_string(static_cast<int>(m.kind)) + " ch " + std::to_string(m.channel) + " " + m.name +
-                        " vol " + std::to_string(m.volume) + " fade " + std::to_string(m.fadeFrames));
+                        " vol " + std::to_string(m.volume) + " fade " + std::to_string(m.fadeFrames) +
+                        (m.delayFrames ? " delay " + std::to_string(m.delayFrames) : std::string()));
         if (!mixer_) continue;
         uint32_t ms = m.fadeFrames * 1000 / 60;
         auto play = [&](Bus bus) {
@@ -2660,7 +2661,8 @@ void Game::dispatchMedia() {
                 // not started, 0x0a3c5b, native 944); its level is the gain (updateSoundGains).
                 const PartPath& path = filePath(m.name);
                 if (!path.empty() && !soundValue(*path.back().first, path.back().second, "play")) return;
-                mixer_->play(bus, m.channel, ref->archive->read(*ref->entry), m.loop, 0, level, m.crossfadeFrames * 1000 / 60);
+                mixer_->play(bus, m.channel, ref->archive->read(*ref->entry), m.loop, 0, level, m.crossfadeFrames * 1000 / 60,
+                             m.delayFrames * 1000 / 60);
                 startSound(static_cast<int>(bus), m.channel, m.name);
                 if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
                     player_.log("MEDIA " + m.name + ": part " + (path.empty() ? std::string("none") : path.back().first->tag) +
@@ -2668,8 +2670,10 @@ void Game::dispatchMedia() {
                 return;
             }
             const VoiceEntry* v = voiceFor(m.name);
+            // The record's start delay goes to the sound task in milliseconds, frames x 1000 / 60
+            // (native 936, cs2.exe 0x645574; see ScenePlayer::soundPlay).
             mixer_->play(bus, m.channel, ref->archive->read(*ref->entry), m.loop, 0, volumeFor(group, v) * level,
-                         m.crossfadeFrames * 1000 / 60);
+                         m.crossfadeFrames * 1000 / 60, m.delayFrames * 1000 / 60);
             if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
                 player_.log("MEDIA " + m.name + ": volume " + std::to_string(volumeFor(group, v) * level));
         };
