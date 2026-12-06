@@ -633,7 +633,9 @@ int cmdPlayAll(const std::string& dir) {
     size_t scenes = 0, stuck = 0;
     std::vector<std::string> errors;
     const bool atTrace = std::getenv("NYAN_AT_TRACE") != nullptr;  // the `@` trace (ScenePlayer::traceAt)
+    const bool playTrace = std::getenv("NYAN_PLAYALL_TRACE") != nullptr;
     player.log = [&](const std::string& m) {
+        if (playTrace) std::printf("[%7llu] %s\n", static_cast<unsigned long long>(player.frame()), m.c_str());
         if (atTrace && m.starts_with("at ")) std::printf("%s\n", m.c_str());
         if (m.starts_with("bad ") || m.starts_with("too many") || m.starts_with("missing asset: 1.ogg") || m.starts_with("missing asset: 0.ogg") ||
             (std::getenv("NYAN_PLAYALL_MISSING") && m.starts_with("missing asset"))) errors.push_back(player.sceneName() + ": " + m);
@@ -641,6 +643,8 @@ int cmdPlayAll(const std::string& dir) {
     for (const auto& [name, ref] : visibleAssets(index)) {
         if (extensionOf(name) != "cst") continue;
         std::string scene = name.substr(0, name.size() - 4);
+        // NYAN_PLAYALL_ONLY=<scene>: that scene alone (with NYAN_PLAYALL_TRACE=1, its log and clicks).
+        if (const char* only = std::getenv("NYAN_PLAYALL_ONLY"); only && scene != only) continue;
         ++scenes;
         try {
             player.start(scene);
@@ -657,15 +661,61 @@ int cmdPlayAll(const std::string& dir) {
                 // Dialogs (name entry) are accepted as they stand. Other screens the scene runs (`fes`,
                 // `fesjs`) that are still up after 300 frames wait for the player (Happiness 2's
                 // notices, REBELLIONS' yes / no prompts): every 30 frames a click goes to the next
-                // point of a 10 x 6 grid over the screen until one is taken.
+                // point of a 10 x 6 grid over the screen (60 clicks, whether or not one is taken). A screen still up after
+                // that pass gets the other inputs a mouse gives (round after round): a right click
+                // (most screens' way back); then the pointer over each point of a 64-pixel grid
+                // over the whole screen 15 frames before a click there (a mouse is always over what
+                // it clicks, so the FOCUS handlers have run: an Amakano+ outing pick remembers the
+                // hovered button; thin buttons and the bottom strip lie between the first grid's
+                // points); then a press at each point of the first grid dragged 90 pixels down for
+                // 45 frames before its release (Amakano+'s fortune drum is shaken by dragging).
                 auto* o = player.overlay();
                 if (o && o->dialog()) {
                     o->answerDialog(true, o->dialog()->value);
                 } else if (o && player.state() == ScenePlayer::State::Fes) {
                     if (overlaySince == UINT64_MAX) overlaySince = player.frame(), sweep = 0;
-                    if (player.frame() >= overlaySince + 300 && player.frame() % 30 == 0) {
-                        o->click(64.0f + static_cast<float>(sweep % 10) * 128.0f, 60.0f + static_cast<float>((sweep / 10) % 6) * 120.0f);
-                        ++sweep;
+                    const uint64_t f = player.frame();
+                    auto trace = [&](const char* what, float x, float y, bool took) {
+                        if (playTrace) std::printf("[%7llu] %s %g,%g%s\n", static_cast<unsigned long long>(f), what, x, y, took ? " taken" : "");
+                    };
+                    auto gridPoint = [](int i, float& x, float& y) {
+                        x = 64.0f + static_cast<float>(i % 10) * 128.0f, y = 60.0f + static_cast<float>((i / 10) % 6) * 120.0f;
+                    };
+                    if (f >= overlaySince + 300 && sweep < 60) {
+                        if (f % 30 == 0) {
+                            float cx, cy;
+                            gridPoint(sweep, cx, cy);
+                            trace("click", cx, cy, o->click(cx, cy));
+                            ++sweep;
+                        }
+                    } else if (f >= overlaySince + 300) {
+                        const auto [sw, sh] = game.screenSize();
+                        const int cols = std::max(1, sw / 64), rows = std::max(1, sh / 64);
+                        const int fine = cols * rows;
+                        const int round = 1 + fine + 2 * 60;  // 30-frame slots
+                        const int slot = (sweep - 60) % round;
+                        const uint64_t phase = f % 30;
+                        if (slot == 0) {
+                            if (phase == 15) trace("right click", 64.0f, 60.0f, o->click(64.0f, 60.0f, true));
+                        } else if (slot <= fine) {
+                            const float cx = 32.0f + static_cast<float>((slot - 1) % cols) * 64.0f;
+                            const float cy = 32.0f + static_cast<float>((slot - 1) / cols) * 64.0f;
+                            if (phase == 0) o->pointerMove(cx, cy);
+                            if (phase == 15) trace("hover click", cx, cy, o->click(cx, cy));
+                        } else {
+                            const int k = slot - fine - 1;  // two slots a drag
+                            float cx, cy;
+                            gridPoint(k / 2, cx, cy);
+                            if (k % 2 == 0 && phase == 0) {
+                                o->pointerMove(cx, cy);
+                                trace("drag", cx, cy, o->mouseDown(cx, cy));
+                            } else if ((k % 2 == 0 && phase > 0) || (k % 2 == 1 && phase < 15)) {
+                                o->pointerMove(cx, cy + 90.0f);
+                            } else if (k % 2 == 1 && phase == 15) {
+                                o->mouseUp(cx, cy + 90.0f);
+                            }
+                        }
+                        if (phase == 29) ++sweep;
                     }
                 } else {
                     overlaySince = UINT64_MAX;
