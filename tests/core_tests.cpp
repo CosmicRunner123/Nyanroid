@@ -5071,6 +5071,67 @@ void testFesFocusRules() {
         fes->pointerMove(210, 301);
         CHECK_EQ(drawn(*fes, 4, "s2#200"), true);
     }
+    {
+        // A bar turned off hears neither FOCUS nor UNFOCUS; its entries' hover flag is cleared
+        // silently (cs2.exe 0x631c53 -> entry 0x5de8d0: 0x86, 0x84(0)), so the thumb keeps its
+        // picture, and turned on again under the pointer it hears FOCUS at the re-test; turned on
+        // with the pointer elsewhere it hears nothing and stays lit until the hover comes and goes.
+        PointerHost host;
+        host.px = host.py = 0;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "SCROLL2 t\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 1 0,0\n"
+            "#OBJECT FILE PRI DISP POS2 PL\n"
+            "t s2 500 1 lay:6 pl\n"
+            "#START\n"
+            "t page 0 100 10\n"
+            "t pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#OFF\n"
+            "t enable 0\n"
+            "next WAIT\n"
+            "#ON\n"
+            "t enable 1\n"
+            "next WAIT\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        host.px = 210, host.py = 120;  // the thumb
+        fes->pointerMove(210, 120);
+        CHECK_EQ(drawn(*fes, 2, "s2#200"), true);
+        fes->invoke("OFF");
+        fes->tick(3);
+        CHECK_EQ(drawn(*fes, 3, "s2#200"), true);  // no UNFOCUS
+        host.px = 600, host.py = 600;
+        fes->pointerMove(600, 600);  // off: the move changes nothing
+        CHECK_EQ(drawn(*fes, 3, "s2#200"), true);
+        host.px = 210, host.py = 120;
+        fes->pointerMove(210, 120);
+        fes->invoke("ON");
+        fes->tick(4);
+        fes->tick(5);
+        CHECK_EQ(drawn(*fes, 5, "s2#200"), true);  // FOCUS again at the re-test
+        fes->invoke("OFF");
+        fes->tick(6);
+        host.px = 600, host.py = 600;
+        fes->pointerMove(600, 600);
+        fes->invoke("ON");
+        fes->tick(7);
+        fes->tick(8);
+        CHECK_EQ(drawn(*fes, 8, "s2#200"), true);  // the flag down: no UNFOCUS
+        host.px = 210, host.py = 120;
+        fes->pointerMove(210, 120);
+        CHECK_EQ(drawn(*fes, 8, "s2#200"), true);
+        host.px = 600, host.py = 600;
+        fes->pointerMove(600, 600);
+        CHECK_EQ(drawn(*fes, 8, "s2#0"), true);
+    }
     fs::remove_all(dir);
 }
 

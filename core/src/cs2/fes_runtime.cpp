@@ -4083,6 +4083,20 @@ void FesInstance::syncEnables(bool fromInput) {
                 o.thumbSynced = now;
                 if (!fromInput) rehover_ = true;
             }
+            // The bar hands its enable to its parts' entries as a button does (see scrollHoverTo):
+            // turned off, an entry's hover flag is cleared and nothing is sent, so the thumb keeps
+            // the picture it showed; either way the hover is tested again.
+            const int8_t on = scrollOn(o) ? 1 : 0;
+            if (on != o.scrollOnSynced) {
+                if (!on && o.scrollEntryHover) {
+                    o.scrollEntryHover = false;
+                    if (log && std::getenv("NYAN_FES_TRACE")) {
+                        log("fes " + name_ + ": " + o.name + " thumb off f" + std::to_string(frame_));
+                    }
+                }
+                if (o.scrollOnSynced >= 0 && !fromInput) rehover_ = true;
+                o.scrollOnSynced = on;
+            }
             continue;
         }
         if (o.type != "BUTTON") continue;
@@ -4704,15 +4718,16 @@ bool FesInstance::scrollThumbRect(const Object& o, std::array<double, 4>& r) con
 // 0x74d530) the track at p and the thumb at p + 1. The hover goes to the first entry the pointer is in
 // (grisaia.exe 0x4b9150), so a bar's part above the buttons takes it from them. Taken here: the
 // thumbs and the tracks (as scrollTakes has them for SCROLL); the arrows' entries are the 2 x 2
-// frames 10 and 20, which no game draws (REBELLIONS's horizontal `slid` aside, not modelled), and
-// the whole picture is left out. Equal priorities go to the button (fitted, as in scrollTakes).
+// frames 10 and 20, which no game draws (REBELLIONS's horizontal bar in its CG viewer aside, not
+// modelled), and the whole picture is left out. Equal priorities go to the button (fitted, as in
+// scrollTakes). An entry that is off is passed over (the tracker tests [10] and [11] first).
 FesInstance::Object* FesInstance::scrollEntryAt(float x, float y, const Object* hit, bool& thumb) {
     Object* best = nullptr;
     int32_t bestRank = 0;
     thumb = false;
     const int32_t floor = hit ? entryPri(*hit) + 100 : std::numeric_limits<int32_t>::min();
     for (auto& o : objects_) {
-        if ((o.type != "SCROLL" && o.type != "SCROLL2") || !o.disp || !o.enable) continue;
+        if ((o.type != "SCROLL" && o.type != "SCROLL2") || !scrollOn(o)) continue;
         const int32_t base = o.rowPri + o.priIndex;
         const bool kit = o.type == "SCROLL";
         std::array<double, 4> r{};
@@ -4744,9 +4759,20 @@ FesInstance::Object* FesInstance::scrollEntryAt(float x, float y, const Object* 
 // state 2 (pieces + 200) and UNFOCUS state 0, both only while it is not dragged; a press on a thumb
 // that can move state 3 (+ 300), its release state 0 (case 10). A release under the pointer thus
 // shows the plain thumb until the hover is tested again with the flag down.
+// A bar that is off hears neither: the tracker passes over an entry whose enable ([10], input 0x84)
+// or other gate ([11], 0x85) is down (grisaia.exe 0x4b9150). Turning it off clears the entry's
+// hover flag and sends nothing: the bar's enable goes to every part's entry as message 0x5a
+// (grisaia.exe SCROLL update 0x523fe0 sends 0x15a with the display and 0x15b with display and
+// enable, 0x4fd8f0 cases 0x15a / 0x15b), which the entry task 0x4afd20 passes on as input 0x84
+// and, for 0, 0x82(0) (the flag, 0x4b8270 case 0x82). Nekopara's cs2.exe: SCROLL2's update
+// 0x661d00 sends 0x171 with the enable (+0x14), which sends 0x5c to both entries (0x631c53);
+// the entry task 0x5de8d0 passes it on as input 0x86 and, for 0, 0x84(0) (0x5e6f40). The same
+// entry task in amakanoPE.exe 0x4e5f40 and amakanoPlus.exe 0x5cb810 (0x5a -> 0x84, 0x82(0)). So
+// the thumb keeps the picture it showed; turned on again under the pointer it hears FOCUS at the
+// re-test the enable asks for (input 0x84 sets +0x148c), elsewhere nothing (see syncEnables).
 void FesInstance::scrollHoverTo(const Object* thumb) {
     for (auto& o : objects_) {
-        if (o.type != "SCROLL" && o.type != "SCROLL2") continue;
+        if ((o.type != "SCROLL" && o.type != "SCROLL2") || !scrollOn(o)) continue;
         const bool on = &o == thumb;
         if (on == o.scrollEntryHover) continue;
         o.scrollEntryHover = on;
@@ -4975,6 +5001,7 @@ void FesInstance::setAsleep(bool on) {
         if (hasLabel("_FES_SLEEP_")) invoke("_FES_SLEEP_");
         clearHover();
         pressed_ = nullptr;
+        if (dragging_ && dragging_->scrollState == 3) dragging_->scrollState = 0;  // as cancelPress
         dragging_ = nullptr;
         asleep_ = true;
     } else {

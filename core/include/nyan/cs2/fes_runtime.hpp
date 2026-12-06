@@ -306,10 +306,12 @@ public:
         int32_t scrollGrab = 0, scrollThumb = 0;  // SCROLL2 while its thumb is dragged: where it was held, where it is
         // SCROLL / SCROLL2: the thumb's state, the offset of the pictures it shows (0 normal, 2 under
         // the pointer, 3 held: SCROLL 100 + state, SCROLL2 state * 100 + its pieces); the hover flag
-        // of the thumb's input entry; and the thumb's rectangle as the input side last heard it.
+        // of the thumb's input entry; the thumb's rectangle and whether its entries are on (shown
+        // and enabled) as the input side last heard them (syncEnables; -1 not yet).
         int8_t scrollState = 0;
         bool scrollEntryHover = false;
         std::optional<std::array<double, 4>> thumbSynced;
+        int8_t scrollOnSynced = -1;
         // SAVEPANEL: parts drawn from the panel image FILE and the bound save slot.
         struct PanelPart {
             std::string kind;    // NORM, SIMAGE, SSTR, NUM_O, NUM_O2
@@ -749,6 +751,8 @@ private:
     // The scroll bar whose input entry (thumb or track) is the first one at a point where the
     // button `hit` (or none) is, and whether it is the thumb's.
     Object* scrollEntryAt(float x, float y, const Object* hit, bool& thumb);
+    // Whether a scroll bar's input entries take part in the hover and presses (shown and enabled).
+    static bool scrollOn(const Object& o) { return o.disp && o.enable; }
     // The hover moved to this thumb (or to none): the thumbs' entries hear FOCUS / UNFOCUS.
     void scrollHoverTo(const Object* thumb);
     // The SCROLL2 under a point, and the point along and across its track.
