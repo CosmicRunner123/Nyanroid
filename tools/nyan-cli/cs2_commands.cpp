@@ -660,7 +660,7 @@ int cmdPlayAll(const std::string& dir) {
                 // Dialogs (name entry) are accepted as they stand. Other screens the scene runs (`fes`,
                 // `fesjs`) that are still up after 300 frames wait for the player (Happiness 2's
                 // notices, REBELLIONS' yes / no prompts): every 30 frames a click goes to the next
-                // point of a 10 x 6 grid over the screen until one is taken. A screen still up after
+                // point of a 10 x 6 grid over the screen (60 clicks, whether or not one is taken). A screen still up after
                 // that pass gets the other inputs a mouse gives (round after round): a right click
                 // (most screens' way back); then the pointer over each point of a 64-pixel grid
                 // over the whole screen 15 frames before a click there (a mouse is always over what
