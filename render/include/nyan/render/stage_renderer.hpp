@@ -144,6 +144,14 @@ public:
     void setChoicesHidden(bool hidden) { choicesHidden_ = hidden; }
     // What the scripts beside the message window draw (WindowScript::drawSide), over the window.
     void setSideQuads(std::vector<cs2::FesQuad> quads) { sideQuads_ = std::move(quads); }
+    // A screen drawn among the window script's quads by priority (the choice screen beside the
+    // window: the engine's one depth list of FE planes); without the window's script drawn, over
+    // the window and the overlay, under `top`.
+    void setDepthQuads(std::vector<cs2::FesQuad> quads) { depthQuads_ = std::move(quads); }
+    // The quads of one priority band of the window (layer in (above, upTo]), the window's and a
+    // screen's beside it merged by priority, the window's first on a tie.
+    static std::vector<cs2::FesQuad> windowBand(const std::vector<cs2::FesQuad>& window,
+                                                const std::vector<cs2::FesQuad>& depth, int32_t above, int32_t upTo);
     // Where the faces, the name and the text go among the window script's quads, by priority
     // (Nekopara's quick-save card, 61000, over the text, 60300; Hatsumira's name string, 60300, over
     // its face plane, 60100; Amakano 2's face plane, 59000, over its text and name, 58000).
@@ -419,6 +427,8 @@ private:
     bool multiply_ = false;  // the current batch blends as an E-mote multiply layer
     bool alphaTest_ = false;  // the current batch discards alpha <= 64/255 (E-mote stencil masks)
     std::vector<cs2::FesQuad> sideQuads_;
+    std::vector<cs2::FesQuad> depthQuads_;
+    bool depthDrawn_ = false;  // this frame's depthQuads_ went with the window's (drawWindowQuads)
     std::vector<cs2::FesQuad> underQuads_;
     bool hadUnder_ = false;  // they were there at the last frame
     void drawUnder(size_t from, size_t to);

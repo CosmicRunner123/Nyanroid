@@ -391,6 +391,23 @@ public:
 
     // The innermost running child screen (this instance if it has none). Input goes there.
     FesInstance& top() { return child_ ? child_->top() : *this; }
+    // A screen this one started (`execfes`) is running.
+    bool childRunning() const { return child_ && !child_->exited(); }
+
+    // An input entry's place in the one list every script's buttons share: its priority, then its
+    // age among equal priorities (the older first). The ages are counted across all scripts.
+    struct EntryRank {
+        int32_t pri = 0;
+        uint64_t seq = 0;
+        bool above(const EntryRank& o) const { return pri > o.pri || (pri == o.pri && seq < o.seq); }
+    };
+    // The entry that would take the pointer at (x, y) among this script's, its running children's
+    // and their low buttons (see hitLayerAt); none while it sleeps or has ended. Scripts that are
+    // not parent and child are ranked against each other with it, as the engine's one list does.
+    std::optional<EntryRank> inputRankAt(float x, float y, bool press = false) const {
+        if (asleep_ || exited_) return std::nullopt;
+        return hitLayerAt(x, y, press);
+    }
 
     void tick(uint64_t frame);
     // Pointer input in virtual-screen coordinates. Hover changes fire FOCUS/UNFOCUS handlers.
@@ -703,13 +720,6 @@ private:
     std::optional<int32_t> lowButtonPri_;
     uint64_t lowButtonSeq_ = 0;  // its entry's age (see entryRank)
     int32_t sendBtn_ = 1;
-    // An input entry's place in the one list every script's buttons share: its priority, then its
-    // age among equal priorities (the older first).
-    struct EntryRank {
-        int32_t pri = 0;
-        uint64_t seq = 0;
-        bool above(const EntryRank& o) const { return pri > o.pri || (pri == o.pri && seq < o.seq); }
-    };
     std::optional<EntryRank> blockingLayer() const;  // the low button's entry when it keeps clicks
     bool drawStrings_ = true;
     std::set<std::string> hostStrings_;

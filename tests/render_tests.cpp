@@ -142,6 +142,34 @@ void testMaskChannel(nyan::render::StageRenderer& r) {
     }
 }
 
+// A choice screen beside the window goes into the window's priority bands (the engine's one depth
+// list of FE planes, Nekopara cs2.exe 0x67b800): its options' plane (55000) under the window's
+// plane (60000), a confirm dialog the window started (61000, 62000) over the options.
+void testWindowBand() {
+    using nyan::render::StageRenderer;
+    auto q = [](const char* name, int32_t layer) {
+        nyan::cs2::FesQuad f;
+        f.texture = name;
+        f.layer = layer;
+        return f;
+    };
+    const std::vector<nyan::cs2::FesQuad> window = {q("frame", 60000), q("frame2", 60000), q("bg", 61000),
+                                                     q("yes", 62000)};
+    const std::vector<nyan::cs2::FesQuad> choice = {q("opt", 55000), q("optstr", 56000), q("tie", 60000)};
+    auto names = [](const std::vector<nyan::cs2::FesQuad>& v) {
+        std::string s;
+        for (const auto& f : v) s += f.texture + " ";
+        return s;
+    };
+    CHECK_EQ(names(StageRenderer::windowBand(window, choice, INT32_MIN, INT32_MAX)),
+             std::string("opt optstr frame frame2 tie bg yes "));
+    // One band (a text step between): only its quads, still merged.
+    CHECK_EQ(names(StageRenderer::windowBand(window, choice, INT32_MIN, 60000)),
+             std::string("opt optstr frame frame2 tie "));
+    CHECK_EQ(names(StageRenderer::windowBand(window, choice, 60000, INT32_MAX)), std::string("bg yes "));
+    CHECK_EQ(names(StageRenderer::windowBand(window, {}, 55000, 61000)), std::string("frame frame2 bg "));
+}
+
 // The line loop's break steps also run at the end of the text, with the last item (cs2.exe
 // 0x6958b2 -> 0x6958e0 -> 0x694b90). Fixed pitch, size 20: a double-byte character 20 pixels.
 void testEndOfText(nyan::render::StageRenderer& r) {
@@ -456,6 +484,7 @@ int main() {
         testLineStartSpace(renderer);
         testPunctuationRuns(renderer);
         testMaskChannel(renderer);
+        testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
     }
     SDL_GL_DestroyContext(ctx);

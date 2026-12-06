@@ -4337,6 +4337,59 @@ void testChoiceScreenRequests() {
     fs::remove_all(dir);
 }
 
+// At a choice the choice screen and the window script are two scripts side by side, ranked in the
+// engine's one input list (kcTaskInput): a confirm dialog the window starts, its low button at
+// `basebtnpri 50000`, is over the options' buttons (PRI 10000), so the press goes to the window and
+// its dialog, not to the option under it; with no dialog the option is the only entry there.
+void testChoiceWindowDialogRank() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-seldlg-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"sel.fes", fesFile("#DEFINE\nBUTTON opt\n#OBJECT SIZE POS PRI\nopt 400,60 400,400 10000\n"
+                            "#START\nnext WAIT\n#WAIT\n#opt.PUSH_L\n$1 += 1\n#END\n")},
+        {"win.fes", fesFile("#DEFINE\nBUTTON qs\n#OBJECT SIZE POS PRI\nqs 40,20 600,680 209\n"
+                            "#START\nnext WAIT\n#WAIT\n#OPEN\nexecfes dlg\nnext WAIT\n#END\n")},
+        {"dlg.fes", fesFile("#DEFINE\nBUTTON no\n#OBJECT SIZE POS PRI\nno 100,40 700,410 51500\n"
+                            "#START\nbasebtnpri 50000\nsendbtn 0\nnext WAIT\n#WAIT\n#no.PUSH_L\n$2 += 1\n#END\n")},
+    });
+    nyan::DirectoryGameFolder folder(dir.string());
+    const auto assets = AssetIndex::load(folder);
+    VarStore vars;
+    auto sel = FesInstance::load(assets, vars, "sel", 0);
+    auto win = FesInstance::load(assets, vars, "win", 0);
+    CHECK_EQ(sel && win, true);
+    if (sel && win) {
+        sel->tick(1), win->tick(1);
+        sel->tick(2), win->tick(2);
+        auto over = [&](float x, float y) {
+            auto w = win->inputRankAt(x, y, true);
+            auto s = sel->inputRankAt(x, y, true);
+            return w && s && w->above(*s);
+        };
+        // No dialog: the option alone at its place, the window's button alone at its own.
+        CHECK_EQ(over(500, 420), false);
+        CHECK_EQ(win->inputRankAt(500, 420, true).has_value(), false);
+        CHECK_EQ(sel->inputRankAt(610, 685, true).has_value(), false);
+        CHECK_EQ(win->inputRankAt(610, 685, true).has_value(), true);
+        // The window's dialog: over the option, both where its "no" is and where nothing of it is.
+        win->invoke("OPEN");
+        win->tick(3), sel->tick(3);
+        CHECK_EQ(win->childRunning(), true);
+        CHECK_EQ(over(720, 420), true);
+        CHECK_EQ(over(500, 420), true);
+        CHECK_EQ(win->click(720, 420, false), true);
+        CHECK_EQ(vars.get(2), 1);
+        CHECK_EQ(vars.get(1), 0);
+        // A sleeping script has no entry.
+        sel->setAsleep(true);
+        CHECK_EQ(sel->inputRankAt(500, 420, true).has_value(), false);
+    }
+    fs::remove_all(dir);
+}
+
 // `fesds` slots: sscript's `_SYS_SHOW` around the screens, the slot records a save keeps and what a
 // load does with them (slots 0 and 1 again where a != 0, 2 and 3 untouched).
 void testDisplaySlots() {
@@ -5172,6 +5225,7 @@ int main() {
     testSceneFlow();
     testDisplaySlots();
     testChoiceScreenRequests();
+    testChoiceWindowDialogRank();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
     testImageSlotLoads();

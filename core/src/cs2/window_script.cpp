@@ -433,6 +433,18 @@ bool WindowScript::mouseDown(float x, float y, bool right) {
     return instance_ && shown_ && instance_->mouseDown(x, y, right);
 }
 
+std::optional<FesInstance::EntryRank> WindowScript::inputRankAt(float x, float y, bool press) const {
+    std::optional<FesInstance::EntryRank> best;
+    auto take = [&](const FesInstance& f) {
+        if (auto r = f.inputRankAt(x, y, press); r && (!best || r->above(*best))) best = r;
+    };
+    if (sideShown_) {
+        for (const auto& side : side_) take(*side);
+    }
+    if (instance_ && shown_) take(*instance_);
+    return best;
+}
+
 bool WindowScript::mouseUp(float x, float y, bool right) {
     bool taken = false;
     if (sideShown_) {
