@@ -308,6 +308,14 @@ public:
         int32_t sliderLo = 0, sliderHi = 10, sliderValue = 0;
         int32_t sliderPage = 0;  // SCROLL: values one view shows
         int32_t scrollGrab = 0, scrollThumb = 0;  // SCROLL2 while its thumb is dragged: where it was held, where it is
+        // SCROLL / SCROLL2: the thumb's state, the offset of the pictures it shows (0 normal, 2 under
+        // the pointer, 3 held: SCROLL 100 + state, SCROLL2 state * 100 + its pieces); the hover flag
+        // of the thumb's input entry; the thumb's rectangle and whether its entries are on (shown
+        // and enabled) as the input side last heard them (syncEnables; -1 not yet).
+        int8_t scrollState = 0;
+        bool scrollEntryHover = false;
+        std::optional<std::array<double, 4>> thumbSynced;
+        int8_t scrollOnSynced = -1;
         // SAVEPANEL: parts drawn from the panel image FILE and the bound save slot.
         struct PanelPart {
             std::string kind;    // NORM, SIMAGE, SSTR, NUM_O, NUM_O2
@@ -665,7 +673,6 @@ private:
     int32_t exitCode_ = -1;
     Object* current_ = nullptr;  // `@`: object of the running event handler
     const Object* hovered_ = nullptr;
-    const Object* scrollHover_ = nullptr;  // the SCROLL2 whose thumb the pointer is over
     const Object* pressed_ = nullptr;
     Object* dragging_ = nullptr;
     // Click skipping (Amakano 1's cs2.exe; the update 0x60de30). `keyskip` (0x62c140) sets +0x5b0
@@ -748,6 +755,18 @@ private:
     bool scroll2Box(const Object& o, Scroll2Box& b) const;
     int32_t scroll2Thumb(const Object& o, const Scroll2Box& b) const;
     static int32_t scroll2Value(const Scroll2Box& b, int32_t thumb);
+    // A SCROLL's thumb (frames 1000-1002 its travel) along the track, from the picture's top: where
+    // it starts and how long it is.
+    bool scrollKitThumb(const Object& o, float& top, float& len) const;
+    // The thumb's input entry on the screen (false: not tested, as while it is dragged).
+    bool scrollThumbRect(const Object& o, std::array<double, 4>& r) const;
+    // The scroll bar whose input entry (thumb or track) is the first one at a point where the
+    // button `hit` (or none) is, and whether it is the thumb's.
+    Object* scrollEntryAt(float x, float y, const Object* hit, bool& thumb);
+    // Whether a scroll bar's input entries take part in the hover and presses (shown and enabled).
+    static bool scrollOn(const Object& o) { return o.disp && o.enable; }
+    // The hover moved to this thumb (or to none): the thumbs' entries hear FOCUS / UNFOCUS.
+    void scrollHoverTo(const Object* thumb);
     // The SCROLL2 under a point, and the point along and across its track.
     Object* scroll2At(float x, float y, float& along, float& across);
     bool scroll2Local(const Object& o, float x, float y, float& along, float& across) const;
