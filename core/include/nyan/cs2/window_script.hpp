@@ -69,6 +69,12 @@ public:
         for (auto& side : side_) side->setInputOff(off || !sideShown_);
     }
     bool click(float x, float y);
+    // The input entry of the window's scripts that would take the pointer at (x, y) (its own, the
+    // screens it started, the scripts beside it), to rank against another screen's (the choice
+    // screen beside the window): none while they take no input.
+    std::optional<FesInstance::EntryRank> inputRankAt(float x, float y, bool press = false) const;
+    // The window script has a screen of its own running (a confirm dialog it started).
+    bool childRunning() const { return instance_ && shown_ && instance_->childRunning(); }
     std::vector<FesInstance::Send> takeSends();
     // Tells the window the read mode (0 normal, 1 auto, 2 skip) via its MES_MODE callback: skip mode
     // or Skip to Next Option, the player's auto. The held Force Skip key is no mode to the window
@@ -95,7 +101,7 @@ public:
         // frameoffHidden).
         bool keySkipOff = false, frameOff = false;
         bool sceneAuto = false;     // the scene's `auto on` (ScenePlayer::sceneAuto)
-        bool forceKeyHeld = false;  // the Force Skip key held, whether the skip test counts it or not
+        bool forceKeyHeld = false;  // the Force Skip key held (FORCESKIP on), whether the skip test counts it or not
         // The scene's `sysbtn <n> <0/1>` switches, by MES_SETSTATE slot (sscript 0x0807f6: a
         // table of 17 flags, all on at start, ANDed into each slot's availability at 0x0aab50).
         std::array<bool, 17> buttons{true, true, true, true, true, true, true, true, true,

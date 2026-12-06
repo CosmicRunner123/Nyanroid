@@ -3078,6 +3078,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             // is declared before its text); without such an object, the old order (name, faces,
             // text, all over the quads up to the text's).
             int32_t done = INT32_MIN;
+            depthDrawn_ = true;  // the screen beside the window goes in these bands
             for (const cs2::WindowStep& st : cs2::windowSteps(windowOrder_)) {
                 if (st.pri > done) drawWindowQuads(done, st.pri), done = st.pri;
                 if (st.kind == cs2::WindowStep::Name) drawName();
@@ -3469,12 +3470,31 @@ std::vector<uint32_t> StageRenderer::captureImage(const cs2::StageImage& img, ui
     return out;
 }
 
-void StageRenderer::drawWindowQuads(int32_t above, int32_t upTo) {
+std::vector<cs2::FesQuad> StageRenderer::windowBand(const std::vector<cs2::FesQuad>& window,
+                                                    const std::vector<cs2::FesQuad>& depth, int32_t above,
+                                                    int32_t upTo) {
+    // The window's quads of this band, and those of a screen beside it merged in by priority: on a
+    // tie the window's first, its planes having gone into the list before the screen's (the list's
+    // merge keeps equal depths in their order, Nekopara cs2.exe 0x678560). Each list keeps its own
+    // order.
     std::vector<cs2::FesQuad> part;
-    for (const auto& q : *windowQuads_) {
-        if (q.layer > above && q.layer <= upTo) part.push_back(q);
+    auto in = [&](const cs2::FesQuad& q) { return q.layer > above && q.layer <= upTo; };
+    auto d = depth.begin();
+    auto nextDepth = [&] {
+        while (d != depth.end() && !in(*d)) ++d;
+    };
+    nextDepth();
+    for (const auto& q : window) {
+        if (!in(q)) continue;
+        for (; d != depth.end() && d->layer < q.layer; ++d, nextDepth()) part.push_back(*d);
+        part.push_back(q);
     }
-    drawQuads(part);
+    for (; d != depth.end(); ++d, nextDepth()) part.push_back(*d);
+    return part;
+}
+
+void StageRenderer::drawWindowQuads(int32_t above, int32_t upTo) {
+    drawQuads(windowBand(*windowQuads_, depthQuads_, above, upTo));
 }
 
 void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
@@ -3661,11 +3681,13 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     // Nothing may draw outside the game frame (letterbox margins stay black).
     glEnable(GL_SCISSOR_TEST);
     setFrameScissor();
+    depthDrawn_ = false;
     if (!storyHidden_) {
         drawQuads(overlay);
         drawUi(stage, frame);
         drawScreenWipe(overlay, frame, vw, vh);
     }
+    if (!depthDrawn_) drawQuads(depthQuads_);  // no window script drawn: over all of it, as before
     if (top) drawQuads(*top);
     if (screenFade_ > 0) quad(Mode::Solid, 0, {viewX_, viewY_, vw, vh}, 0, 0, 1, 1, 0xFF000000, screenFade_);
     flush();

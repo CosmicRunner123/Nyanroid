@@ -104,6 +104,37 @@ bool kcsHasString(ByteSpan kcs, std::string_view text) {
     }
 }
 
+size_t kcsStringPushSites(ByteSpan kcs, std::string_view text) {
+    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return 0;
+    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
+    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
+    if (codeAt < 0x34 || codeAt > kcs.size() || end < codeAt || end - codeAt < codeSize || end > 64u * 1024 * 1024) return 0;
+    std::vector<int32_t> addresses;
+    try {
+        const Bytes all = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
+        if (all.size() < codeSize) return 0;
+        const uint8_t* data = all.data() + codeSize;
+        const size_t size = all.size() - codeSize;
+        // The data starts with a table of (offset in the data, VM address) pairs, one per string
+        // constant; the code pushes the address.
+        for (size_t o = 0; o + 8 <= size; o += 8) {
+            const uint32_t off = readLE32(data + o), vm = readLE32(data + o + 4);
+            if (off >= size || vm <= 0x10000 || vm >= 0x1000000) break;
+            const char* str = reinterpret_cast<const char*>(data + off);
+            const size_t len = strnlen(str, size - off);
+            if (std::string_view(str, len) == text) addresses.push_back(static_cast<int32_t>(vm));
+        }
+    } catch (...) {
+        return 0;
+    }
+    if (addresses.empty()) return 0;
+    size_t n = 0;
+    for (const Instruction& in : instructions(kcs)) {
+        n += in.op == 0x25 && immediate(in, 0) && std::find(addresses.begin(), addresses.end(), in.value[0]) != addresses.end();
+    }
+    return n;
+}
+
 int32_t kcsMotionParameters(ByteSpan kcs) {
     const std::vector<Instruction> code = instructions(kcs);
     int32_t n = 0;

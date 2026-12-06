@@ -127,6 +127,15 @@ private:
     uint64_t textStart_ = 0;  // when the text now shown went up: a new message shows the window again
     float mouseVX_ = 0, mouseVY_ = 0;
     int mousePending_ = 0;
+    // At a choice screen a press it did not take goes to the window's buttons or the story
+    // (selectButton); the release follows the press there. WindowOver: the window's entry ranked
+    // over the choice screen's there, so the choice screen never saw the press.
+    enum class SelectPress { None, Window, WindowOver, Story };
+    SelectPress selectPress_[8] = {};
+    void selectButton(int button, bool down, bool right);
+    // At a choice, the window's scripts hold the input entry over the choice screen's at the
+    // pointer (both have one there; see selectButton).
+    bool windowOverSelect(bool press);
     // A press that came with the pointer's arrival (a touch) waits one update, so the FE screen
     // under it has seen the hover first, as with a mouse (see mouseButton).
     bool pointerMoved_ = false;

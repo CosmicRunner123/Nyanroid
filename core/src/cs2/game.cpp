@@ -119,6 +119,11 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // at 0x07f0d9 and again at 0x07f458, after the blur at 0x07f2ea); every other sscript
         // calls it once (Fruit 0x06edea, Ikinari 0x06cc8b, Amakano 2 0x095596, ...).
         resizeAfterBlur_ = kcsNativeCallSites(sscript, 730) >= 2;
+        // Request 0 at a choice (the window hidden) sends SEL_RESET and SEL_ENABLE as request 3
+        // does from Labyrinth's sscript on (Nekopara 0x0e2e8c / 0x0e2ece); Fruit's (0x0a5925),
+        // REBELLIONS' and Ikinari's only wake the screen. Theirs name SEL_ENABLE four times, the
+        // others five (kcsStringPushSites).
+        request0ResetsSelect_ = kcsStringPushSites(sscript, "SEL_ENABLE") >= 5;
         player_.setResizeAfterBlur(resizeAfterBlur_);
     }
     // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
@@ -1350,13 +1355,13 @@ const WindowLayout* Game::choiceLayout() const {
 
 bool Game::choiceScreenDue() const {
     // What tick() tests before it opens the choice screen.
-    return player_.state() == ScenePlayer::State::Choice && sceneRunning_ && !choiceScreen_ && !choiceScreenFailed_ &&
+    return player_.state() == ScenePlayer::State::Choice && sceneRunning_ && !selectScreen_ && !choiceScreenFailed_ &&
            !systemScreen_ && chosen_ < 0 && !player_.stage().choices.empty() && choiceLayout();
 }
 
 bool Game::openChoiceScreen() {
     const auto& choices = player_.stage().choices;
-    if (systemScreen_ || choices.empty()) return false;
+    if (systemScreen_ || selectScreen_ || choices.empty()) return false;
     const WindowLayout* L = choiceLayout();
     if (!L) return false;
     // The engine hands the script the choice texts ($str<fsstr>+i), its images ($str920..) and
@@ -1370,9 +1375,9 @@ bool Game::openChoiceScreen() {
     std::string script = L->selectScript;
     const std::string& own = player_.stage().choiceScript;
     if (!own.empty() && assets_.find(own + ".fes")) script = own;
-    systemScreen_ = FesInstance::load(assets_, vars_, script, player_.frame(), &engineConfig_, this);
-    if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
-    if (!systemScreen_) return false;
+    selectScreen_ = FesInstance::load(assets_, vars_, script, player_.frame(), &engineConfig_, this);
+    if (!selectScreen_) return false;
+    selectRestores_ = player_.restoreCount();
     // sscript's screen start (natives 645, then 448): local 0 the number of options, local 100 + i
     // option i's id (Cyanotype 0x0e1a3f; every sscript: Fruit 0x09f5df, Nekopara 0x0d6f24, ...).
     // Cyanotype's screen enables only options with an id, Happiness 2's dims and locks id 99.
@@ -1382,10 +1387,10 @@ bool Game::openChoiceScreen() {
     // picks set (GlobalData::choicePicked): 1 once any choice has been picked with this global data.
     // Cyanotype's screen draws such options in its read colour while enable_readselcol is on.
     // Not set: 200 + i (the text word as a number), which no screen reads.
-    systemScreen_->setLocal(0, static_cast<int32_t>(choices.size()));
+    selectScreen_->setLocal(0, static_cast<int32_t>(choices.size()));
     for (size_t i = 0; i < choices.size() && i < 50; ++i) {
-        systemScreen_->setLocal(100 + static_cast<int32_t>(i), choices[i].id);
-        if (choiceReadFlags_) systemScreen_->setLocal(150 + static_cast<int32_t>(i), choicePicked_ ? 1 : 0);
+        selectScreen_->setLocal(100 + static_cast<int32_t>(i), choices[i].id);
+        if (choiceReadFlags_) selectScreen_->setLocal(150 + static_cast<int32_t>(i), choicePicked_ ? 1 : 0);
     }
     if (player_.log && std::getenv("NYAN_FES_TRACE")) {
         std::string ids;
@@ -1393,11 +1398,43 @@ bool Game::openChoiceScreen() {
         player_.log("choice screen " + script + ": ids" + ids +
                     (choiceReadFlags_ ? std::string(", read flags ") + (choicePicked_ ? "1" : "0") : std::string()));
     }
-    systemScreen_->log = [this](const std::string& m) {
+    selectScreen_->log = [this](const std::string& m) {
         if (player_.log) player_.log(m);
     };
-    choiceScreen_ = true;
     return true;
+}
+
+// sscript's messages to the choice screen (m[0x282dc] in Nekopara; the select scripts' labels): native
+// 630 (cs2.exe FE message 0x151) runs a label, 645 sets its \0 first (SEL_ENABLE's on / off), 647 is
+// the FE sleep (FesInstance::setAsleep). A script without the label hears nothing.
+void Game::selectReset() {
+    if (selectScreen_ && selectScreen_->hasLabel("SEL_RESET")) selectScreen_->invoke("SEL_RESET");
+}
+
+void Game::selectEnable(bool on) {
+    if (!selectScreen_) return;
+    selectScreen_->setLocal(0, on ? 1 : 0);
+    if (selectScreen_->hasLabel("SEL_ENABLE")) selectScreen_->invoke("SEL_ENABLE");
+}
+
+void Game::selectWindowShown(bool shown, bool request0) {
+    // The choice state's requests 3 and 0 (its handler at sub-step 1: Nekopara 0x0e2d50, Cyanotype /
+    // Happiness 2 0x0f5a57, Amakano 2 0x0f4b0e, Fruit 0x0a583c): hiding the window puts the screen to
+    // sleep (0x0e2f50: native 647 with 1); showing it (request 3 again, or request 0 on the hidden
+    // window) wakes it, SEL_RESET (the options laid out again), \0 = 1 and SEL_ENABLE (Nekopara
+    // 0x0e2e6e..0x0e2ee0 / 0x0e2f80..0x0e2ff2; Cyanotype 0x0f5b9f / 0x0f5be1, 0x0f5cc3 / 0x0f5d05;
+    // Amakano 2 0x0f4c4a / 0x0f4c8c, 0x0f4d5c / 0x0f4d9e; Fruit 0x0a5a0d / 0x0a5a4f, where request 0
+    // only wakes it, 0x0a5925: request0ResetsSelect_). The screen sleeping still draws (the sleep
+    // stops its update and input only; the select scripts have no _FES_SLEEP_).
+    if (!selectScreen_) return;
+    if (!shown) {
+        selectScreen_->setAsleep(true);
+        return;
+    }
+    selectScreen_->setAsleep(false);
+    if (request0 && !request0ResetsSelect_) return;
+    selectReset();
+    selectEnable(true);
 }
 
 void Game::openSaveScreen(bool load) {
@@ -1414,6 +1451,16 @@ constexpr uint32_t kMenuFadeOut = 16, kMenuHold = 2, kMenuFadeIn = 30;
 void Game::openMenu(const std::string& name) {
     if (systemScreen_ || menuStep_ != MenuStep::None) return;
     const bool save = name == "saveload";
+    // From a choice (sscript's choice state, Nekopara 0x0e2d50): save and load (requests 19 / 20)
+    // leave its screen awake with its buttons off (\0 = 0, SEL_ENABLE: 0x0e32e0..0x0e3316 /
+    // 0x0e33f0..0x0e3426; Cyanotype 0x0f602f / 0x0f613f, Amakano 2 0x0f50c2 / 0x0f51d2, Fruit 0x0a5cd0 /
+    // 0x0a5de0); config (23) puts it to sleep (0x0e379c: native 647 with 1). The way back is in
+    // menuClosed.
+    menuOverSelect_ = selectScreen_ != nullptr;
+    if (selectScreen_) {
+        if (save) selectEnable(false);
+        else selectScreen_->setAsleep(true);
+    }
     auto open = [&] {
         if (save) openSaveScreen(menuLoad_);
         else openSystemScreen(name);
@@ -1483,6 +1530,16 @@ void Game::menuClosed(bool save, int32_t code) {
     // Amakano 2 sscript 0x0d425a at 0x0d451b, config 0x0df1e8 at 0x0df524; Amakano 1 0x0c52d5 /
     // 0x0cf9f5; Amakano+ 0x0c77f5 / 0x0d1f50). A load ends it with the story.
     if (back && player_.overlay()) player_.overlay()->setAsleep(false);
+    // Back to the choice the same step wakes its screen and sends SEL_RESET, the save / load state
+    // also \0 = 1 and SEL_ENABLE (Nekopara state 7 0x0cb323..0x0cb3b2, config 0x0d5a95..0x0d5ae2,
+    // both when the state they go back to is the choice's, 23; Cyanotype 0x0d52ba / 0x0d52fc and
+    // 0x0e0346, Amakano 2 0x0d4679 / 0x0d46bb and 0x0df6b1, Fruit 0x0959f6 / 0x095a38 and 0x09ea7c).
+    if (back && std::exchange(menuOverSelect_, false) && selectScreen_) {
+        selectScreen_->setAsleep(false);
+        selectReset();
+        if (save) selectEnable(true);
+    }
+    if (!back) menuOverSelect_ = false;
     // The same step shows the `fesds` slots again (Amakano 1 save / load 0x0c501b at 0x0c5549,
     // config 0x0cf690 at 0x0cfc56; Happiness 2 0x0d53f3 / 0x0e043d, Amakano 2 0x0d47b2 /
     // 0x0df7a8). A load (state 5) and leaving the story skip it.
@@ -1584,8 +1641,9 @@ bool Game::forceSkipCounts(bool autoMode) const {
     // sscript's skip test, which the story asks each frame whether it skips (Nekopara 0x0153f4;
     // Fruit 0x01137b, Labyrinth 0x013755; every sscript has one). It asks for the held key by the
     // scene's `keyskip` (the switch on m[0x28708]): never under `keyskip off` (case 0), under on or
-    // `ctrl` while the window has not turned it off (m[0x61170], by its message 0x300; not modelled).
-    if (player_.keySkip() == 0) return false;
+    // `ctrl` only while the window's FORCESKIP flag is on (0x015486 / 0x01555a: `push m[0x61170];
+    // jz`, skip mode alone then; forceSkipEnabled).
+    if (player_.keySkip() == 0 || !forceSkipEnabled_) return false;
     // In Nekopara, Amakano 2, Cyanotype, Happiness 2, LSG and Yukikoi only where the text is read or
     // the ctrlmode setting is off (0x01549d / 0x015571: `call 0x0aa30e || !m[0x800059b4]`, the
     // config's offset 60; 0x0aa30e is the read test skip mode stops by, 0x012572). Nyanroid knows read
@@ -1985,6 +2043,17 @@ bool Game::request(int64_t code, int32_t a, int32_t b) {
         return i >= 0 && static_cast<size_t>(i) < log.size() ? &log[static_cast<size_t>(i)] : nullptr;
     };
     switch (code) {
+    case 0x300:
+        // The FORCESKIP flag (`_SYS_FORCESKIP_ENABLE` / `_DISABLE`, `send 0x300 0 1` / `0 0`): sscript's
+        // message handler keeps the third word (Nekopara 0x0118c3 -> m[0x61170]; Fruit 0x00f3f3 ->
+        // m[0x474a4], Labyrinth / Eden / Himawari / Hatsumira 0x010848 -> m[0x5bc6c], Amakano 1
+        // 0x01082a, Amakano 2 0x011b4c, Cyanotype and Happiness 2 0x011cfe, Yukikoi, LSG, Amakano+,
+        // REBELLIONS, Ikinari the same), set to 1 once at the boot (Nekopara 0x0e6f05, from the
+        // entry 0x0e5d03) and read only by the skip test's two cases (forceSkipCounts) and the
+        // window's rule for the held key (WindowScript::slots). The window scripts turn it off while
+        // their confirm dialogs are up (Jump, Return, quick save / load, suspend) and on again after.
+        forceSkipEnabled_ = b != 0;
+        return true;
     case 0xfffe0000:  // play voice: the entry's voices, named in string variable `a` (`log lineinfo`)
     case 0xfffe0003: {  // (newer engines: the same, "CV" variant)
         // sscript plays every `pcm` of the entry's step at once (Yukikoi 0xef779 -> 0xc216f; Fruit
@@ -2290,7 +2359,7 @@ int32_t Game::nameId(const std::string& speaker) const {
     return it == nameTable_.end() ? 999 : it->second;
 }
 
-bool Game::openLog() {
+bool Game::openLog(bool windowUp) {
     if (systemScreen_ || backlog()->empty()) return false;
     const WindowLayout* L = theme_.find(player_.stage().window.style);
     if (!L) L = theme_.find("default");
@@ -2301,6 +2370,16 @@ bool Game::openLog() {
     if (!systemScreen_) return false;
     systemScreen_->setLocal(0, 1);  // `log setlog \0`: the engine's backlog
     logScreen_ = true;
+    if (selectScreen_) {
+        // From a choice (request 15 in its state, Nekopara 0x0e3061): its screen sleeps if the window
+        // is up; the log's state hears SEL_ENTER_HIST on it as it starts (0x0c8ddb..0x0c8e04; Cyanotype
+        // 0x0d2cc4, Amakano 2 0x0d20ad; Fruit's, REBELLIONS' and Ikinari's send none), where
+        // Nekopara's, Cyanotype's, Happiness 2's and LSG's select scripts take their options away
+        // until SEL_RESET.
+        if (windowUp) selectScreen_->setAsleep(true);
+        if (selectScreen_->hasLabel("SEL_ENTER_HIST")) selectScreen_->invoke("SEL_ENTER_HIST");
+        logSelectWake_ = windowUp;
+    }
     // The log's state (4) hides the `fesds` slots as it opens (step 0: Amakano 1 0x0c317f at
     // 0x0c3363, Happiness 2 0x0d2e50, Amakano 2 0x0d2239, Nekopara 0x0c8f7e).
     player_.showDisplayScripts(false);
@@ -2311,7 +2390,8 @@ bool Game::openLog() {
 }
 
 bool Game::openExtraButton(int32_t n) {
-    if (systemScreen_ || n < 0 || n >= 4) return false;
+    // Not at a choice: sscript's choice state passes requests 100 + n on (Nekopara 0x0e2e4a).
+    if (systemScreen_ || selectScreen_ || n < 0 || n >= 4) return false;
     const WindowLayout* L = theme_.find(player_.stage().window.style);
     if (!L) L = theme_.find("default");
     if (!L || L->extraScripts[n].empty()) return false;
@@ -2444,7 +2524,7 @@ void Game::tick() {
     window_->setDramaHidden(player_.dramaVoice());
     stepTouch();
     // The scene's own auto mode (`auto on`) runs whatever the player's auto button says.
-    if (player_.sceneAuto() && !systemScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
+    if (player_.sceneAuto() && !systemScreen_ && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
     if (sceneRunning_ && player_.state() == ScenePlayer::State::Ended) {
         // The story returned to the title (`title` command or end of the route).
         sceneRunning_ = false;
@@ -2489,11 +2569,30 @@ void Game::tick() {
             residentJumps_ = player_.jumpCount();
             residentLabel("RS_JUMP");
         }
-        const bool screen = systemScreen_ != nullptr;
+        const bool screen = systemScreen_ != nullptr || selectScreen_ != nullptr;
         if (residentScreen_ && !screen) residentLabel("RS_REDRAW", {1});
         residentScreen_ = screen;
         for (auto& r : residents_) {
             if (r) r->tick(player_.frame());
+        }
+    }
+    if (selectScreen_ && player_.restoreCount() != selectRestores_) {
+        // A load, a return to a log line or Previous Option from the choice (its menus, its keys):
+        // the story the screen was for is gone; a choice the restore lands on gets a screen anew.
+        selectScreen_.reset();
+        menuOverSelect_ = logSelectWake_ = false;
+    }
+    if (selectScreen_) {
+        // The choice screen runs beside a menu or the log over it (asleep or with its buttons off
+        // while they are up: openMenu, openLog).
+        selectScreen_->tick(player_.frame());
+        if (selectScreen_->exited() || !sceneRunning_) {
+            const int32_t code = selectScreen_->exited() ? selectScreen_->exitCode() : -1;
+            selectScreen_.reset();
+            menuOverSelect_ = logSelectWake_ = false;
+            if (code >= 0 && static_cast<size_t>(code) < player_.stage().choices.size()) chosen_ = code;
+            else choiceScreenFailed_ = true;  // closed without a pick: fall back to the generic one
+            if (!systemScreen_) return;
         }
     }
     if (systemScreen_ && kcsScreen_) {
@@ -2512,13 +2611,6 @@ void Game::tick() {
             const bool wasConfig = std::exchange(configScreen_, false);
             const bool wasSave = std::exchange(saveScreen_, false);
             if (std::exchange(extraScreen_, false)) window_->setSuppressed(false);
-            if (choiceScreen_) {
-                choiceScreen_ = false;
-                if (code >= 0 && static_cast<size_t>(code) < player_.stage().choices.size()) chosen_ = code;
-                else choiceScreenFailed_ = true;  // closed without a pick: fall back to the generic one
-                logScreen_ = false;
-                return;
-            }
             pendingSave_.reset();
             if (!restartFlow_) saveGlobal();
             // In-game menus exit with -3 for Game End; the engine's own `config` screen with -2
@@ -2546,13 +2638,30 @@ void Game::tick() {
                 loadThroughFade([this, id] { player_.returnToLog(id, globalFrom_, globalTo_); });
             } else if (logScreen_ && sceneRunning_) {
                 player_.showDisplayScripts(true);
+                // Back to the choice: its screen wakes and hears SEL_RESET when the window was up as
+                // the log opened (state 4's exit, Nekopara 0x0c892c..0x0c8989: m[0x618b4], kept at
+                // 0x0c8e2e; Cyanotype 0x0d2849, Amakano 2 0x0d1c32, Fruit 0x093b8c).
+                if (std::exchange(logSelectWake_, false) && selectScreen_) {
+                    selectScreen_->setAsleep(false);
+                    selectReset();
+                }
             }
+            if (!logScreen_) logSelectWake_ = false;
             if (code >= 0 && wasSave && !logScreen_ && sceneRunning_ && saves_.exists(code)) {
                 loadThroughFade([this, code] {
-                    if (auto r = saves_.resume(code, player_.frame())) player_.load(*r, globalFrom_, globalTo_);
-                    // A save that can't be read after all leaves the screen under the menu as it
-                    // was: awake again (fitted; menuClosed left it asleep for the load).
-                    else if (player_.overlay()) player_.overlay()->setAsleep(false);
+                    if (auto r = saves_.resume(code, player_.frame())) {
+                        player_.load(*r, globalFrom_, globalTo_);
+                    } else {
+                        // A save that can't be read after all leaves the screen under the menu as
+                        // it was: awake again (fitted; menuClosed left it asleep for the load), a
+                        // choice screen as the way back to the choice leaves it.
+                        if (player_.overlay()) player_.overlay()->setAsleep(false);
+                        if (selectScreen_) {
+                            selectScreen_->setAsleep(false);
+                            selectReset();
+                            selectEnable(true);
+                        }
+                    }
                 });
             }
             logScreen_ = false;
@@ -2571,14 +2680,14 @@ void Game::tick() {
     // Autosave when a choice comes up (and on the scene's `autosave` command).
     bool atChoice = player_.state() == ScenePlayer::State::Choice;
     // Choices show on the game's own choice screen where its window theme has one.
-    if (atChoice && sceneRunning_ && !choiceScreen_ && !choiceScreenFailed_ && !systemScreen_ && chosen_ < 0) {
+    if (atChoice && sceneRunning_ && !selectScreen_ && !choiceScreenFailed_ && !systemScreen_ && chosen_ < 0) {
         if (!openChoiceScreen()) choiceScreenFailed_ = true;
     }
     if (!atChoice) {
         choiceScreenFailed_ = false;
-        if (choiceScreen_) {  // the choice was settled elsewhere (a load, a skip): the screen goes
-            systemScreen_.reset();
-            choiceScreen_ = false;
+        if (selectScreen_) {  // the choice was settled elsewhere (a load, a skip): the screen goes
+            selectScreen_.reset();
+            menuOverSelect_ = logSelectWake_ = false;
         }
     }
     // The choice screen's start autosaves while the reader's flag is up (ScenePlayer::choiceAutosave).
@@ -2602,7 +2711,7 @@ void Game::tick() {
         // The paw (sscript 0x0c53e3, each frame outside touch mode once the touch script is
         // attached): up while the story runs and some character bank can be touched.
         if (touchAttached_ && !touchMode()) {
-            touchEnabled_ = !systemScreen_ && !loading() && !player_.touchBanks().empty();
+            touchEnabled_ = !systemScreen_ && !selectScreen_ && !loading() && !player_.touchBanks().empty();
             window_->setTouchEnable(touchEnabled_);
         }
         // Settings changed (options screen): the window re-reads them (opacity, frame, ...).
@@ -2620,7 +2729,7 @@ void Game::dispatchMedia() {
     using K = MediaCommand::Kind;
     using Bus = audio::Mixer::Bus;
     auto commands = player_.takeMedia();
-    for (FesInstance* f : {flow_.get(), systemScreen_.get(), window_->instance()}) {
+    for (FesInstance* f : {flow_.get(), systemScreen_.get(), selectScreen_.get(), window_->instance()}) {
         if (!f) continue;
         for (auto& m : f->takeMedia()) commands.push_back(std::move(m));
     }

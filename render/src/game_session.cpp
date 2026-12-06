@@ -91,6 +91,14 @@ void GameSession::systemRequest(int32_t n) {
         if (game_->player().log) game_->player().log(m);
     };
     // `send 0xffff0003 0 <n>` from the message window: the engine's story commands, as the keys'.
+    // At a choice screen sscript's choice state acts on 0, 3, 15, 17 and 19-23 alone and passes the
+    // rest on (Nekopara 0x0e2dcf..0x0e2e4a, Cyanotype 0x0f5a57, Amakano 2 0x0f4b0e, Fruit 0x0a58bb),
+    // where no screen takes them: Skip, Auto, the voice, the extra buttons and the `_FORCE` labels
+    // (1000-1005) do nothing there.
+    if (game_->choiceScreenOpen() && n != 0 && n != 3 && n != 15 && n != 17 && (n < 19 || n > 23)) {
+        log("system request " + std::to_string(n) + ": not at a choice");
+        return;
+    }
     switch (n) {
     case 3: storyAction(KeyMap::HideWindow); break;
     case 15: storyAction(KeyMap::MessageLog); break;
@@ -212,7 +220,7 @@ void GameSession::step() {
         if (skipping_) skipping_ = windowHidden_ = false;
         if (auto_) auto_ = windowHidden_ = false;
     }
-    bool menuOpen = game_->systemScreen() != nullptr || game_->menuFading();
+    bool menuOpen = game_->systemScreen() != nullptr || game_->menuFading() || game_->choiceScreenOpen();
     p.setDrama(auto_ && game_->conf("motcut", 0) != 0);  // ScenePlayer::setDrama
     if (game_->loading()) skipping_ = jumping_ = auto_ = false;  // sscript: a load ends skip and auto
     if (game_->touchMode()) skipping_ = jumping_ = false;      // touch mode leaves the story mode
@@ -261,8 +269,9 @@ void GameSession::step() {
         a.keySkipOff = p.keySkip() == 0;
         a.frameOff = p.frameoffHidden();
         a.sceneAuto = p.sceneAuto();
-        // The key itself, counted or not (the front end's own force skip is no key).
-        a.forceKeyHeld = forceSkip_ && !menuOpen;
+        // The key itself, counted or not (the front end's own force skip is no key), while the
+        // window's FORCESKIP flag is on (the rule's `land m[0x61170]`, Nekopara 0x0a8f41).
+        a.forceKeyHeld = forceSkip_ && !menuOpen && game_->forceSkipEnabled();
         game_->windowScript().setAvailability(a);
     }
     {
@@ -478,6 +487,14 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
     }
     renderer_->setUnderQuads(std::move(under));
     std::vector<cs2::FesQuad> top;
+    // The choice screen under a menu or the log over it, gone with the story while a menu hides it
+    // (menuHidesStory). With the window it goes in one list by priority, as the engine draws every
+    // FE plane (Nekopara cs2.exe 0x67b800, comparator 0x678ee0, FE plane depth = PRI 0x65cca0;
+    // grisaia.exe 0x52f600): the select scripts' planes (50000-55000) under the window scripts'
+    // (57000-60000), a confirm dialog the window starts (Happiness 2: 61000, 62000) over both.
+    std::vector<cs2::FesQuad> choice;
+    if (auto* sel = game_->selectScreen(); sel && !game_->menuHidesStory()) choice = sel->draw(p.frame());
+    renderer_->setDepthQuads(std::move(choice));
     if (auto* sys = game_->systemScreen()) top = sys->draw(p.frame());
     renderer_->setScreenFade(std::max({game_->screenFade(), jumpFade(), game_->menuFade()}));
     renderer_->setStoryHidden(game_->menuHidesStory());
@@ -513,6 +530,7 @@ void GameSession::answerDialog(bool ok, const std::string& valueUtf8) {
 
 cs2::FesInstance* GameSession::activeScreen() {
     if (auto* sys = game_->systemScreen()) return sys;
+    if (auto* sel = game_->selectScreen()) return sel;  // with the window and the story beside it
     if (!game_->sceneRunning() && game_->flow()) return game_->flow();
     return game_->player().overlay();
 }
@@ -541,9 +559,10 @@ void GameSession::pointerMove(float x, float y) {
 void GameSession::markInputTargets() {
     cs2::FesInstance* active = activeScreen();
     if (auto* sys = game_->systemScreen()) sys->setInputOff(sys != active);
+    if (auto* sel = game_->selectScreen()) sel->setInputOff(sel != active);
     if (auto* fl = game_->flow()) fl->setInputOff(fl != active);
     if (auto* ov = game_->player().overlay()) ov->setInputOff(ov != active);
-    game_->windowScript().setInputOff(active != nullptr || windowHidden_);
+    game_->windowScript().setInputOff((active != nullptr && active != game_->selectScreen()) || windowHidden_);
 }
 
 void GameSession::applyPointer(float x, float y) {
@@ -554,7 +573,12 @@ void GameSession::applyPointer(float x, float y) {
     game_->notePointer(mouseVX_, mouseVY_);  // the scripts' one pointer
     if (!known || mouseVX_ != vx || mouseVY_ != vy) pointerMoved_ = true;
     if (auto* screen = activeScreen()) {
-        screen->pointerMove(mouseVX_, mouseVY_);
+        // At a choice the window's buttons take the pointer too (sscript's choice state leaves the
+        // window up and its slots on: Save, Load, Config, Log, Hide). Where the window's entry is
+        // over the choice screen's (its confirm dialog's low button), the choice screen has no hover.
+        if (screen == game_->selectScreen() && windowOverSelect(false)) screen->clearHover();
+        else screen->pointerMove(mouseVX_, mouseVY_);
+        if (screen == game_->selectScreen() && !windowHidden_) game_->windowScript().pointerMove(mouseVX_, mouseVY_);
         return;
     }
     if (!windowHidden_) game_->windowScript().pointerMove(mouseVX_, mouseVY_);
@@ -589,6 +613,10 @@ void GameSession::deliverButton(int button, bool down, float x, float y) {
         return;
     }
     if (auto* screen = activeScreen()) {
+        if (screen == game_->selectScreen()) {
+            selectButton(button, down, right);
+            return;
+        }
         // FE screens get the buttons as such; a left press also raises the script's click flag,
         // which hurries its waits (keyskip; FesInstance::mouseDown). A press that is cancelled (it
         // became a touch gesture) never releases and takes its flag back.
@@ -620,6 +648,68 @@ void GameSession::deliverButton(int button, bool down, float x, float y) {
     storyInput(button, true, false);
 }
 
+void GameSession::selectButton(int button, bool down, bool right) {
+    // At a choice the engine's input reaches the choice screen, the window script and sscript's
+    // request handler, whose choice state (Nekopara 0x0e2d50, Cyanotype 0x0f5a57, Amakano 2
+    // 0x0f4b0e, Fruit 0x0a583c) acts on requests 0, 3, 15, 17 and 19-23 and passes the rest on to
+    // the scripts (native 108). A left press goes to the choice screen as before (its buttons, its
+    // click flag: request 0 with the window up passes it on, Nekopara 0x0e2ef2); one it did not
+    // take goes to the window's buttons, else to the story. A right press is the story's (the
+    // menu or Hide, as the game's keys have it), after the window's own buttons, as away from a
+    // choice; the select scripts read no right click.
+    //
+    // Where both the choice screen and the window's scripts have a button (or a low button) under
+    // the pointer, the higher input entry takes it: the engine keeps one list of every script's
+    // entries by priority (kcTaskInput, amakano2SPlus.exe 0x5d3d30 / merge 0x5d2de0; Amakano 2's
+    // cs2.exe 0x577b80; grisaia.exe 0x4b8270; see FesInstance::entryPri). A confirm dialog the
+    // window starts at a choice (Happiness 2's quick save and Suspend; its `basebtnpri 50000`)
+    // thus keeps the press from the options under it (their buttons PRI 10000), and the release,
+    // which sets the click here (FesInstance::mouseUp), follows the press.
+    auto* screen = game_->selectScreen();
+    auto& ws = game_->windowScript();
+    SelectPress& target = selectPress_[button & 7];
+    if (down) {
+        target = SelectPress::None;
+        const bool over = !right && windowOverSelect(true);
+        if (!right && !over && screen->mouseDown(mouseVX_, mouseVY_, right)) return;
+        if (game_->menuFading()) return;
+        if (!windowHidden_ && ws.mouseDown(mouseVX_, mouseVY_, right)) {
+            target = over ? SelectPress::WindowOver : SelectPress::Window;
+            return;
+        }
+        target = SelectPress::Story;
+        mousePending_ = button;
+        return;
+    }
+    const SelectPress was = std::exchange(target, SelectPress::None);
+    if (!right && was != SelectPress::WindowOver) screen->mouseUp(mouseVX_, mouseVY_, right);
+    if (was == SelectPress::Window || was == SelectPress::WindowOver) {
+        ws.mouseUp(mouseVX_, mouseVY_, right);
+    } else if (was == SelectPress::Story && mousePending_ == button) {
+        mousePending_ = 0;
+        if (!right) {
+            // A left click is request 0 (or 2, which the state passes on): it only brings a hidden
+            // window back (Nekopara 0x0e2e50; else passed on, 0x0e2ef2), whatever skip or auto do.
+            if (windowHidden_ && !game_->loading() && jumpPhase_ == JumpPhase::None) {
+                windowHidden_ = false;
+                game_->selectWindowShown(true, true);
+            }
+            return;
+        }
+        storyInput(button, true, true);
+        storyInput(button, true, false);
+    }
+}
+
+bool GameSession::windowOverSelect(bool press) {
+    auto* screen = game_->selectScreen();
+    if (!screen || windowHidden_) return false;
+    auto win = game_->windowScript().inputRankAt(mouseVX_, mouseVY_, press);
+    if (!win) return false;
+    auto sel = screen->inputRankAt(mouseVX_, mouseVY_, press);
+    return sel && win->above(*sel);
+}
+
 namespace {
 // Scroll actions of the key table, as FE scripts see them (_SCRL_U_, _SCRL_D_, _PAGE_U_, _PAGE_D_).
 void scrollScreen(cs2::FesInstance& screen, const KeyMap& km, int code, bool mouse) {
@@ -632,7 +722,7 @@ void scrollScreen(cs2::FesInstance& screen, const KeyMap& km, int code, bool mou
 
 void GameSession::wheel(int steps) {
     int code = steps > 0 ? KeyMap::WheelUp : KeyMap::WheelDown;
-    if (auto* screen = activeScreen()) {
+    if (auto* screen = activeScreen(); screen && screen != game_->selectScreen()) {
         for (int i = 0; i < std::abs(steps); ++i) scrollScreen(*screen, game_->keyMap(), code, true);
         return;
     }
@@ -658,6 +748,27 @@ void GameSession::key(int vk, bool down) {
     // Releasing the Force Skip key ends it wherever input is going now: it may have been pressed in
     // the story before a menu or screen came up (or the story ended) while it was held.
     if (!down && km.keySlot(KeyMap::ForceSkip, vk)) forceSkip_ = false;
+    if (auto* sel = game_->selectScreen(); sel && sel == activeScreen()) {
+        // At a choice the keys are the story's requests (selectButton), but for Confirm while the
+        // window is up, which its state passes on to the screen (request 0, Nekopara 0x0e2e50).
+        if (down && km.keySlot(KeyMap::Confirm, vk)) {
+            if (!windowHidden_) {
+                // While the window's own dialog runs (its confirm), the key is that dialog's, as a
+                // script's key goes to the newest screen it started (FesInstance::pressSkip).
+                // Fitted: the engine's way for a key between two scripts is not traced.
+                auto& ws = game_->windowScript();
+                if (ws.childRunning()) ws.instance()->pressSkip();
+                else sel->top().pressSkip();
+            } else if (!game_->loading() && !game_->menuFading()) {
+                windowHidden_ = false;  // request 0 on the hidden window (selectButton)
+                game_->selectWindowShown(true, true);
+            }
+            return;
+        }
+        if (game_->sceneRunning() && !game_->touchMode()) storyInput(vk, false, down);
+        else if (down && km.keySlot(KeyMap::ForceSkip, vk)) forceSkip_ = true;
+        return;
+    }
     if (auto* screen = activeScreen()) {
         // The FE scripts ask whether the Force Skip key is held each update (FesInstance::tick),
         // whatever screen is up.
@@ -747,6 +858,7 @@ bool GameSession::storyAction(int action) {
         }
         if (windowHidden_ && !auto_) {
             windowHidden_ = false;
+            game_->selectWindowShown(true, true);  // at a choice, request 0 (Game::selectWindowShown)
             return true;
         }
         if (p.state() != cs2::ScenePlayer::State::Choice) advance();
@@ -766,7 +878,12 @@ bool GameSession::storyAction(int action) {
             return true;
         }
         if (!game_->windowScript().slotOn(8)) return false;
-        windowHidden_ = !windowHidden_ && p.stage().window.visible;
+        {
+            const bool was = windowHidden_;
+            windowHidden_ = !windowHidden_ && p.stage().window.visible;
+            // At a choice its screen sleeps with the window and wakes with it (request 3).
+            if (windowHidden_ != was) game_->selectWindowShown(!windowHidden_);
+        }
         return true;
     case KeyMap::SkipMode: skipping_ = !skipping_; return true;
     case KeyMap::AutoMode: autoRequest(); return true;
@@ -810,7 +927,7 @@ bool GameSession::storyAction(int action) {
     case KeyMap::ReplayVoice2: game_->replayVoice(); return true;
     case KeyMap::MessageLog:
         skipping_ = jumping_ = false;
-        game_->openLog();
+        game_->openLog(!windowHidden_);
         return true;
     default: return false;
     }
@@ -869,6 +986,7 @@ void GameSession::captureThumbnail() {
 
 void GameSession::cancelPress() {
     mousePending_ = 0;
+    for (auto& t : selectPress_) t = SelectPress::None;
     // A held press goes with the gesture; a release held after it is no click either.
     heldButtons_.clear();
     if (auto* screen = activeScreen()) screen->cancelPress();
@@ -908,7 +1026,7 @@ void GameSession::suspend() {
     windowActive(false);
     // The app is closing or going to the background: the story's place is kept as an autosave (the
     // title's Continue picks it up, as after quitting the original), and global data is written.
-    if (game_->sceneRunning() && !game_->systemScreen()) {
+    if (game_->sceneRunning() && !game_->systemScreen() && !game_->choiceScreenOpen()) {
         captureThumbnail();
         game_->autosave();
     }
