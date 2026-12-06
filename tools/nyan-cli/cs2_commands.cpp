@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -527,9 +529,12 @@ void printDiagnostics(const ScenePlayer& player) {
     std::printf("\nUnhandled commands (%zu kinds):\n", u.size());
     for (const auto& [n, k] : u) std::printf("  %7zu  %s\n", n, k.c_str());
     std::printf("Missing assets: %zu\n", player.missingAssets().size());
+    // NYAN_MISSING_ALL=1 lists every one (the default prints the first 40, as the reports expect).
+    const char* all = std::getenv("NYAN_MISSING_ALL");
+    const size_t limit = (all && *all && *all != '0') ? SIZE_MAX : 40;
     size_t shown = 0;
     for (const auto& [k, n] : player.missingAssets()) {
-        if (shown++ < 40) std::printf("  %5zu  %s\n", n, sjisToUtf8(k).c_str());
+        if (shown++ < limit) std::printf("  %5zu  %s\n", n, sjisToUtf8(k).c_str());
     }
 }
 
