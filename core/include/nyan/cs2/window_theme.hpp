@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -32,6 +34,7 @@ struct WindowLayout {
     // mode paw): loaded and shown with it, told its MES_* messages.
     std::string sideScripts[4];
     std::string windowPlane;      // the script's top-level window plane object
+    std::string facePlane;        // the plane of the script's `face` DIFIMAGE (empty: no such object)
     // Window-image frames drawn as the window background, back to front (e.g. band + vines).
     // The first one takes the user's window opacity.
     std::vector<int32_t> backgroundFrames;
@@ -70,6 +73,26 @@ struct WindowLayout {
     int32_t nameColumn = 0;
     int32_t marginLeft = 0;
 };
+
+// Where the window's parts the renderer draws itself go among the window script's planes: the face
+// plane's, the name string's and the message string's priorities (INT32_MAX: no such object) and
+// their places in the script (for equal priorities). The engine draws FE planes and string planes in
+// one list by depth, an FE plane's being its PRI (Nekopara cs2.exe 0x65cca0, list 0x67b800 sorted
+// by 0x678ee0, equal ones in their order; grisaia.exe's comparator 0x52f600 is the same).
+struct WindowOrder {
+    int32_t face = std::numeric_limits<int32_t>::max(), name = std::numeric_limits<int32_t>::max(),
+            text = std::numeric_limits<int32_t>::max();
+    int32_t faceIndex = -1, nameIndex = -1, textIndex = -1;
+};
+
+// The window's parts the renderer draws, back to front, each with the priority up to which the
+// script's quads go under it. Equal priorities keep the script's order; a part the script has no
+// object for goes in the old place, just under the text (name, then faces).
+struct WindowStep {
+    enum Kind { Name, Faces, Text } kind;
+    int32_t pri;
+};
+std::array<WindowStep, 3> windowSteps(const WindowOrder& order);
 
 struct WindowTheme {
     std::map<std::string, WindowLayout> styles;  // by style name ("meswnd", "meswnd02", ...)

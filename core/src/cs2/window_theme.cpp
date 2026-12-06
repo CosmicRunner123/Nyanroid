@@ -182,7 +182,11 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         return true;
     };
 
-    // Window plane: the parentless PLANE; face plane: a PLANE whose parent is the window plane.
+    // Window plane: the parentless PLANE. Face plane: the plane of the script's `face` DIFIMAGE,
+    // the object its MES_SETFACE moves (`face[\0] pos ...`); every window script with one puts it
+    // on a child of the window plane. A script without one keeps the old guess, the first PLANE
+    // whose parent is the window plane, for the layout only (no face is shown there, and the
+    // drawing order takes no face plane from it).
     std::string& windowPlane = L.windowPlane;
     std::string facePlane;
     for (const auto& [name, row] : obj) {
@@ -191,6 +195,11 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             if (windowPlane.empty()) windowPlane = name;
         } else if (facePlane.empty()) {
             facePlane = name;
+        }
+    }
+    if (auto fr = obj.find("face"); fr != obj.end() && typeOf("face") == "DIFIMAGE") {
+        if (auto pl = fr->second.find("PL"); pl != fr->second.end() && typeOf(pl->second) == "PLANE") {
+            facePlane = L.facePlane = pl->second;
         }
     }
     bool faceBase = false;  // the face base point came from a window-image object outside any plane
@@ -473,6 +482,22 @@ WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32
         if (!theme.styles.empty()) break;
     }
     return theme;
+}
+
+std::array<WindowStep, 3> windowSteps(const WindowOrder& o) {
+    constexpr int32_t kNone = std::numeric_limits<int32_t>::max();
+    struct Item {
+        WindowStep step;
+        int32_t index;
+    };
+    const int32_t text = o.text;
+    std::array<Item, 3> items{Item{{WindowStep::Name, o.name != kNone ? o.name : text}, o.name != kNone ? o.nameIndex : INT32_MIN},
+                              Item{{WindowStep::Faces, o.face != kNone ? o.face : text}, o.face != kNone ? o.faceIndex : INT32_MIN + 1},
+                              Item{{WindowStep::Text, text}, o.textIndex}};
+    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        return a.step.pri != b.step.pri ? a.step.pri < b.step.pri : a.index < b.index;
+    });
+    return {items[0].step, items[1].step, items[2].step};
 }
 
 }  // namespace nyan::cs2

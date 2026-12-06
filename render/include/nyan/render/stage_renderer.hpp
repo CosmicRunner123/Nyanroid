@@ -144,9 +144,10 @@ public:
     void setChoicesHidden(bool hidden) { choicesHidden_ = hidden; }
     // What the scripts beside the message window draw (WindowScript::drawSide), over the window.
     void setSideQuads(std::vector<cs2::FesQuad> quads) { sideQuads_ = std::move(quads); }
-    // The window script's quads above this priority (its message string's) draw over the text;
-    // the rest under it (Nekopara's quick-save card, 61000, over the text, 60300).
-    void setWindowTextLayer(int32_t layer) { windowTextLayer_ = layer; }
+    // Where the faces, the name and the text go among the window script's quads, by priority
+    // (Nekopara's quick-save card, 61000, over the text, 60300; Hatsumira's name string, 60300, over
+    // its face plane, 60100; Amakano 2's face plane, 59000, over its text and name, 58000).
+    void setWindowOrder(const cs2::WindowOrder& order) { windowOrder_ = order; }
     // Black over the whole game frame, 0..1 (the fade around a load).
     void setScreenFade(float a) { screenFade_ = a; }
     // FE screens that stay up under the story (the menu Nekopara's movie player leaves open while
@@ -334,7 +335,8 @@ private:
     void drawNovelPage(const cs2::MessageWindow& w, const cs2::WindowLayout& L, const Rect& area, const float sizes[5],
                        float lineHeight, float alpha);
     void drawUi(const cs2::Stage& stage, uint64_t frame);
-    void drawWindowQuads(bool overText);
+    // The window script's quads whose priority is over `above` and up to `upTo`.
+    void drawWindowQuads(int32_t above, int32_t upTo);
     void drawQuads(const std::vector<cs2::FesQuad>& quads);
     std::vector<cs2::FesQuad> lastOverlay_;  // the screen drawn over the stage last frame (thumbnails)
     void drawTextBox(const cs2::FesQuad& q);
@@ -351,7 +353,7 @@ private:
     };
     BoxLayout layoutTextBox(const cs2::FesQuad& q);
     const std::vector<cs2::FesQuad>* windowQuads_ = nullptr;
-    int32_t windowTextLayer_ = std::numeric_limits<int32_t>::max();
+    cs2::WindowOrder windowOrder_;
     void setFrameScissor();
     void drawText(const std::string& text, float x, float y, float sizeV, uint32_t argb, float alpha, size_t maxChars);
     struct LaidGlyph {

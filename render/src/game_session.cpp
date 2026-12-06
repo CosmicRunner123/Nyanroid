@@ -491,7 +491,7 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
         float a = std::clamp(p.stage().window.alpha.value(p.frame()), 0, 255) / 255.0f;
         auto window = windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.draw(p.frame(), a);
         renderer_->setSideQuads(windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.drawSide(p.frame()));
-        renderer_->setWindowTextLayer(ws.textLayer());
+        renderer_->setWindowOrder(ws.order());
         renderer_->render(stage, p.frame(), width, height, target, overlay, &window, &top);
         if (auto end = renderer_->novelTextEnd()) ws.setTextEnd(end->first, end->second);
     } else {
