@@ -2841,7 +2841,8 @@ void testSaveRoundTrip() {
         cut(le(bits(7.625f), 4), 2);                // group, marked
         cut(le(bits(12.375f), 4), 3);               // position, opacity and scale groups
         cut(le(0x0123456789abcdefull, 8), 7 * 11);  // 7 x (set, group, until, timed)
-        cut(le(0x1122334455667788ull, 8), 12);      // the counts of `fesds` slot records, loop positions and delays (0; 40)
+        cut(le(0x1122334455667788ull, 8), 16);      // the counts of `fesds` slot records, loop positions and delays (0; 40),
+                                                    // once-played sounds (41)
         b[4] = 38;  // the version word's low byte (a later version's own fields must be cut too)
         SaveFile od = decodeSave(b, 1000);
         const auto& odi = od.resume.shown.layer(Layer::Cg).at(0);
@@ -4130,16 +4131,32 @@ void testSoundDelayAndSave() {
     const fs::path dir = fs::temp_directory_path() / ("nyan-sounddelay-" + std::to_string(::getpid()));
     fs::remove_all(dir);
     fs::create_directories(dir);
+    const nyan::Bytes toneBytes = toneOgg();
+    const std::string tone(toneBytes.begin(), toneBytes.end());
     std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
         {"va.ogg", std::string("x")},
         {"sa.ogg", std::string("x")},
         {"ba.ogg", std::string("x")},
+        {"ta.ogg", tone},
+        {"tv.ogg", tone},
         {"dl.cst", cstFile({{T::Command, "bgm 0 ba 0 60"},
                             {T::Command, "se 2 sa -20 30"},
                             {T::Command, "pcm 1 va 0 45"},
                             {T::Command, "se 3 sa"},
                             {T::Command, "se 4 loop sa 0 60"},
                             {T::Message, "One"},
+                            {T::Input, ""}})},
+        {"os.cst", cstFile({{T::Command, "se 2 ta"},
+                            {T::Command, "se 3 loop sa"},
+                            {T::Command, "se 4 ta"},
+                            {T::Command, "se 4 end"},
+                            {T::Command, "se 5 ta"},
+                            {T::Command, "se 6 sa"},
+                            {T::Command, "se 5"},
+                            {T::Command, "pcm 1 tv"},
+                            {T::Message, "One"},
+                            {T::Input, ""},
+                            {T::Message, "Two"},
                             {T::Input, ""}})},
         {"sv.cst", cstFile({{T::Command, "bgm 0 ba -50 60"},
                             {T::Command, "se 4 loop sa"},
@@ -4243,6 +4260,54 @@ void testSoundDelayAndSave() {
                 CHECK_EQ(r2->se.empty(), true);
                 CHECK_EQ(r2->soundPosition.empty(), true);
             }
+        }
+        // The sscripts before 2.6.1.72 start every SE and voice record that still has a name again at
+        // a load, a sound played once too, while it plays: a stop, `end`, a later sound on the channel,
+        // the advance with contvoice off and the sound's end empty it (`sa`, one byte, plays for no
+        // time).
+        for (const bool older : {false, true}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setOlderSoundCommand(older);
+            p.start("os");
+            p.tick();
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            p.takeMedia();
+            auto r = p.capture();
+            CHECK_EQ(r.has_value(), true);
+            if (!r) return;
+            CHECK_EQ(r->se.size(), size_t(1));
+            if (!older) {
+                CHECK_EQ(r->onceSounds.empty(), true);
+                continue;
+            }
+            CHECK_EQ(r->onceSounds.size(), size_t(2));
+            CHECK_EQ((r->onceSounds[{1, 2}]), std::string("ta"));
+            CHECK_EQ((r->onceSounds[{2, 1}]), std::string("tv"));
+            SaveFile f;
+            f.resume = *r;
+            SaveFile d = decodeSave(encodeSave(f, p.frame()), 5);
+            CHECK_EQ(d.resume.onceSounds == r->onceSounds, true);
+            VarStore vars2;
+            ScenePlayer q(assets, vars2);
+            q.setOlderSoundCommand(true);
+            q.load(d.resume, 0, 0);
+            std::string plays;
+            for (const auto& m : q.takeMedia()) {
+                if (m.kind == K::PlaySe || m.kind == K::PlayVoice)
+                    plays += std::string(m.kind == K::PlaySe ? "s" : "p") + std::to_string(m.channel) + (m.loop ? "L " : " ");
+            }
+            CHECK_EQ(plays, std::string("s3L s2 p1 "));
+            p.setContVoice(false);
+            p.revealAll();
+            p.advance();
+            auto r3 = p.capture();
+            CHECK_EQ(r3.has_value(), true);
+            if (r3) CHECK_EQ(r3->onceSounds.size(), size_t(1));
+            for (int i = 0; i < 600; ++i) p.tick();  // the tone is over
+            auto r4 = p.capture();
+            CHECK_EQ(r4.has_value(), true);
+            if (r4) CHECK_EQ(r4->onceSounds.empty(), true);
         }
     }
     fs::remove_all(dir);
@@ -4545,6 +4610,171 @@ void testChoiceScreenRequests() {
     fs::remove_all(dir);
 }
 
+// A compiled script (.kcs) of the given code and string constants: "KCS\0", the header words (the
+// code at 0x34, its size, the data's end), then zlib of the code and the data, whose table of
+// (offset in the data, VM address) pairs comes before the strings.
+std::string kcsFile(const std::string& code, const std::vector<std::pair<uint32_t, std::string>>& strings) {
+    std::string table, text;
+    const uint32_t first = 8 * static_cast<uint32_t>(strings.size());
+    for (const auto& [vm, s] : strings) {
+        putLE32(table, first + static_cast<uint32_t>(text.size()));
+        putLE32(table, vm);
+        text += s;
+        text += '\0';
+    }
+    const std::string all = code + table + text;
+    uLongf size = compressBound(static_cast<uLong>(all.size()));
+    std::string z(size, '\0');
+    compress(reinterpret_cast<Bytef*>(z.data()), &size, reinterpret_cast<const Bytef*>(all.data()), static_cast<uLong>(all.size()));
+    z.resize(size);
+    std::string out("KCS\0", 4);
+    for (uint32_t w : {2u, 0u, 0x34u, static_cast<uint32_t>(code.size()), 0u, static_cast<uint32_t>(strings.size()), 0u, 0u, 0u,
+                       0x34u + static_cast<uint32_t>(all.size()), 0u, 0u}) {
+        putLE32(out, w);
+    }
+    return out + z;
+}
+
+// One kcs instruction: the opcode, then each operand's type (3 a number, 0x13 memory) and value.
+std::string kcsOp(uint8_t op, std::initializer_list<std::pair<uint8_t, uint32_t>> args) {
+    std::string out(1, static_cast<char>(op));
+    for (const auto& [type, v] : args) {
+        out += static_cast<char>(type);
+        putLE32(out, v);
+    }
+    return out;
+}
+
+// What a save made at a choice says (its message and the comment), the option texts set again on a
+// settings change, and the window's hide / show choice screen messages (0x406 / 0x407).
+void testChoiceScreenSaveAndTexts() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    // The script helpers: the comment as sscript's constant after the choice-state test, and a
+    // main.kcs's default for a string setting.
+    const std::string choiceTest = kcsOp(0x13, {{0x13, 0x28000}, {3, 15}}) + kcsOp(0x13, {{0x13, 0x28000}, {3, 3}}) +
+                                   kcsOp(0x0e, {{0x40, 0}, {0x40, 0}}) + kcsOp(0x0e, {{0x40, 0}, {0x40, 0}}) +
+                                   kcsOp(0x27, {{3, 0}}) + kcsOp(0x25, {{0xa1, 0x30000}});
+    {
+        const std::string withConst = choiceTest + kcsOp(0x25, {{3, 0x20010}}) + kcsOp(0x2b, {{3, 14}, {3, 8}});
+        const std::string s = kcsFile(withConst, {{0x20000, "other"}, {0x20010, "(pick)"}});
+        const auto c = kcsChoiceSaveComment(std::vector<uint8_t>(s.begin(), s.end()));
+        CHECK_EQ(c.value_or("none"), std::string("(pick)"));
+        // The later sscripts append a setting (pushed from the stack): no constant.
+        const std::string fromSetting = choiceTest + kcsOp(0x25, {{0xe1, 0}}) + kcsOp(0x2b, {{3, 14}, {3, 8}});
+        const std::string s2 = kcsFile(fromSetting, {{0x20010, "(pick)"}});
+        CHECK_EQ(kcsChoiceSaveComment(std::vector<uint8_t>(s2.begin(), s2.end())).has_value(), false);
+        // main.kcs: the text copied last before the setting's path is pushed.
+        const std::string mainCode = kcsOp(0x25, {{3, 0xb8}}) + kcsOp(0x2b, {{3, 13}, {3, 8}}) + kcsOp(0x25, {{3, 0xc0}}) +
+                                     kcsOp(0x2b, {{3, 13}, {3, 8}}) + kcsOp(0x25, {{3, 0xd0}}) + kcsOp(0x2b, {{3, 593}, {3, 12}});
+        const std::string m = kcsFile(mainCode, {{0xb8, "first"}, {0xc0, "(default)"}, {0xd0, "a/setting"}});
+        const std::vector<uint8_t> mv(m.begin(), m.end());
+        CHECK_EQ(kcsStringSettingDefault(mv, "a/setting").value_or("none"), std::string("(default)"));
+        CHECK_EQ(kcsStringSettingDefault(mv, "b/setting").has_value(), false);
+    }
+
+    const fs::path dir = fs::temp_directory_path() / ("nyan-selsave-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // The select script counts its SEL_RESETs ($701) and SEL_ENABLEs ($702).
+    const std::string sel = "#START\nnext WAIT\n#WAIT\nwait 1\nnext WAIT\n#SEL_RESET\n$701 = $701 + 1\nnext WAIT\n"
+                            "#SEL_ENABLE\n$702 = $702 + 1\n#END\n";
+    std::string wimg = "HG-3";
+    putLE32(wimg, 12);
+    putLE32(wimg, 0x300);
+    putLE32(wimg, 0);
+    putLE32(wimg, 0);
+    wimg += std::string("stdinfo", 7) + '\0';
+    putLE32(wimg, 0);
+    putLE32(wimg, 40);
+    for (int32_t x : {1280, 200, 32, 0, 0, 1280, 720, 1, 0, 0}) putLE32(wimg, static_cast<uint32_t>(x));
+    // An sscript with the option texts' refresh (native 1064 twice) and its comment as a constant.
+    const std::string ss = kcsFile(choiceTest + kcsOp(0x25, {{3, 0x20010}}) + kcsOp(0x2b, {{3, 14}, {3, 8}}) +
+                                       kcsOp(0x2b, {{3, 1064}, {3, 16}}) + kcsOp(0x2b, {{3, 1064}, {3, 16}}),
+                                   {{0x20010, "(pick)"}});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"wimg.hg3", wimg},
+        {"wnd.xml", "<document><default><mes><script>w.fes</script><img00>wimg</img00></mes>"
+                    "<fselect><script>sel.fes</script></fselect></default></document>"},
+        {"adv.xml", "<document><save><quicksave><start>10</start><count>1</count></quicksave></save></document>"},
+        {"sscript.kcs", ss},
+        {"w.fes", fesFile("#DEFINE\nSTRING str\n#OBJECT SIZE POS\nstr 800,100 100,50\n#START\n#END\n")},
+        {"sel.fes", fesFile(sel)},
+        {"config.fes", fesFile("#START\nnext WAIT\n#WAIT\nif ($712==1)\nexit -1\nendif\nwait 1\nnext WAIT\n#END\n")},
+        {"saveload.fes", fesFile("#START\nnext WAIT\n#WAIT\nif ($711==1)\nexit -1\nendif\nwait 1\nnext WAIT\n#END\n")},
+        // A 999 option is left out but counted by the reader; a failed `if` is not read.
+        {"c.cst", cstFile({{T::Message, "One"}, {T::Input, ""}, {T::Command, "fselect"}, {T::Command, "1 d A"},
+                           {T::Command, "999 d X"}, {T::Command, "if (0) 3 d Y"}, {T::Command, "2 d B"}})},
+        {"d.cst", cstFile({{T::Message, "Two"}, {T::Input, ""}})},
+    });
+    {
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        VarStore& v = game.vars();
+        // No save at a message has the comment.
+        game.playScene("c");
+        game.tick();
+        CHECK_EQ(game.quickSave(), true);
+        CHECK_EQ(game.saveStore()->get(10)->strings.at(0x200), std::string("One"));
+        p.revealAll();
+        p.advance();
+        for (int k = 0; k < 3; ++k) game.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Choice);
+        CHECK_EQ(game.choiceScreenOpen(), true);
+        CHECK_EQ(p.stage().choices.size(), size_t{2});
+        FesInstance* s = game.selectScreen();
+
+        // The reader's order: A, the 999 line, B.
+        const auto texts = p.choiceSourceTexts();
+        CHECK_EQ(texts.size(), size_t{3});
+        if (texts.size() == 3) {
+            CHECK_EQ(texts[0], std::string("A"));
+            CHECK_EQ(texts[1], std::string("X"));
+            CHECK_EQ(texts[2], std::string("B"));
+        }
+        CHECK_EQ(p.stage().choices.size(), size_t{2});
+
+        // A quick save at the choice: the message (the click took it away) and the comment.
+        CHECK_EQ(game.quickSave(), true);
+        CHECK_EQ(game.saveStore()->get(10)->strings.at(0x200), std::string("(pick)"));
+        // From the save screen too (`datasave` writes the game as the menu found it).
+        game.openSaveMenu(false);
+        for (int k = 0; k < 40 && !game.systemScreen(); ++k) game.tick();
+        CHECK_EQ(game.dataSave(11, 1), true);
+        CHECK_EQ(game.saveStore()->get(11)->strings.at(0x200), std::string("(pick)"));
+        v.set(711, 1);
+        for (int k = 0; k < 80 && (game.systemScreen() || game.menuFading()); ++k) game.tick();
+        CHECK_EQ(game.systemScreen() == nullptr, true);
+        CHECK_EQ(v.get(701), 1);  // the save / load state's way back: SEL_RESET
+        v.set(701, 0);
+        v.set(702, 0);
+
+        // 0x406 / 0x407: the screen sleeps and wakes, nothing else.
+        CHECK_EQ(game.request(0x406, 0, 0), true);
+        CHECK_EQ(s->asleep(), true);
+        CHECK_EQ(game.request(0x407, 0, 0), true);
+        CHECK_EQ(s->asleep(), false);
+        CHECK_EQ(v.get(701), 0);
+        CHECK_EQ(v.get(702), 0);
+
+        // Config's way back: SEL_RESET, then the texts set again by the shown index (the second
+        // shown option takes the 999 line's text, as the engine does) and SEL_RESET again.
+        v.setStr(0, "old");
+        v.setStr(1, "old");
+        game.openMenu("config");
+        for (int k = 0; k < 40 && !game.systemScreen(); ++k) game.tick();
+        CHECK_EQ(game.systemScreen() != nullptr, true);
+        v.set(712, 1);
+        for (int k = 0; k < 80 && (game.systemScreen() || game.menuFading()); ++k) game.tick();
+        CHECK_EQ(game.systemScreen() == nullptr, true);
+        CHECK_EQ(v.get(701), 2);
+        CHECK_EQ(v.str(0), std::string("A"));
+        CHECK_EQ(v.str(1), std::string("X"));
+    }
+    fs::remove_all(dir);
+}
+
 // At a choice the choice screen and the window script are two scripts side by side, ranked in the
 // engine's one input list (kcTaskInput): a confirm dialog the window starts, its low button at
 // `basebtnpri 50000`, is over the options' buttons (PRI 10000), so the press goes to the window and
@@ -4712,7 +4942,8 @@ void testDisplaySlots() {
     auto at = std::search(data.begin(), data.end(), std::begin(mark), std::end(mark));
     CHECK_EQ(at != data.end(), true);
     if (at != data.end()) {
-        data.erase(at + 8, at + 20);  // the counts of slot records, loop positions and delays (0 each; 40)
+        data.erase(at + 8, at + 24);  // the counts of slot records, loop positions and delays (0 each; 40)
+                                      // and once-played sounds (41)
         data[4] = 38;
         SaveFile old = decodeSave(data, 0);
         CHECK_EQ(old.resume.voiceMuted, 0x1122334455667788ull);
@@ -5724,6 +5955,7 @@ int main() {
     testDisplaySlots();
     testChoiceScreenRequests();
     testChoiceWindowDialogRank();
+    testChoiceScreenSaveAndTexts();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
     testImageSlotLoads();

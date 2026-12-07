@@ -505,8 +505,10 @@ private:
     bool menuOverSelect_ = false;  // the open menu (openMenu) came from the choice state
     bool logSelectWake_ = false;   // the log came from the choice state with the window up (openLog)
     bool request0ResetsSelect_ = true;  // the sscript's request 0 at a choice resets the screen too
+    bool selectTextsRefresh_ = false;   // the sscript sets the option texts again on a settings change
     void selectReset();
     void selectEnable(bool on);
+    void refreshSelectTexts();  // see selectTextsRefresh_ (game.cpp)
     bool forceSkipEnabled_ = true;  // forceSkipEnabled: on from the boot, kept across stories and loads
     bool choiceScreenFailed_ = false;  // no usable choice screen for this choice: the generic one shows
     int32_t chosen_ = -1;
@@ -630,7 +632,11 @@ private:
     FesInstance::Config notifiedConfig_;  // config as last announced to the window (MES_CHANGECONFIG)
     SaveStore saves_;
     std::optional<SaveFile> pendingSave_;  // `_SAVEOBJ_`: the game as it was when the menu opened
-    std::optional<SaveFile> captureSave();
+    // `menu`: for the save / load screen (sscript's state 7), else a quick save or an autosave made
+    // where the story stands (see the choice comment there).
+    std::optional<SaveFile> captureSave(bool menu);
+    std::string choiceSaveComment_;  // what a save at a choice adds to its message (captureSave)
+    bool choiceCommentSetting_ = false;  // ... from adv.xml save/selectcomment
     int32_t quickStart_ = -1, quickCount_ = 0;  // adv.xml save/quicksave
     int32_t thumbW_ = 160, thumbH_ = 90;        // adv.xml save/thumbnail
     int32_t saveStrLen_ = 0;                   // adv.xml save/strlen: bytes of a save's message string

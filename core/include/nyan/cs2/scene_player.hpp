@@ -234,6 +234,13 @@ public:
     // reset (resetAfterScreen). Particle layers are not among them (Nekopara's and Fruit's open and
     // close leave the objects 59-66 alone). `fex` (states 20 / 21) hides nothing.
     bool screenHidesStory() const { return overlay_ && overlayKind_ == ScreenKind::Fes; }
+    // A `fex sel` screen is up (sscript's state 20).
+    bool fexSelOpen() const { return overlay_ && overlayKind_ == ScreenKind::FexSel; }
+    // At a choice, the texts of the option lines in the order sscript's fselect reader counts them
+    // (its source index, 0x07fceb in Cyanotype's and Happiness 2's sscript): every option line it
+    // reads, an id of 999 too, a line whose `if` fails not; in the scene's current language. Empty
+    // away from a choice.
+    std::vector<std::string> choiceSourceTexts();
     // A screen the scene ran opening or closing, for the story modes around it (GameSession):
     // `fes` / `fesjs` (sscript's state 14) turn skip and auto off as the screen opens; `fex`
     // (states 20 / 21) keeps them for its return, `fex sel` (20) giving auto back only with
@@ -508,6 +515,9 @@ public:
         // start delays (+240, frames), which the load starts them with again (see restore).
         std::map<std::pair<int, int32_t>, std::array<float, 3>> soundPosition;
         std::map<std::pair<int, int32_t>, int32_t> soundDelay;
+        // The sscripts before 2.6.1.72: the SE and voice records (kind 1, 2) whose sound played once
+        // still plays at the save, which their load starts again (see onceNames_).
+        std::map<std::pair<int, int32_t>, std::string> onceSounds;
         VarStore vars;
         // `drawdef` and `wipedef`: frames and plane each (sscript keeps them in its save record,
         // restored at 0x0b7d93-0x0b7dea).
@@ -881,6 +891,7 @@ private:
     CstlJoin translationJoin_ = CstlJoin::Breaks;
     int32_t baseImageRequest_ = -1;
     bool collectingChoices_ = false;
+    std::vector<std::string>* sourceTexts_ = nullptr;  // choiceSourceTexts: chooseOption adds each line's text
     bool choiceAutosave_ = true;  // the last `fselect`'s third word (choiceAutosave)
     bool choicePicked_ = false;   // see takeChoicePicked
     bool autoMode_ = false;
@@ -902,6 +913,9 @@ private:
     std::vector<MediaCommand> media_;
     std::map<int32_t, std::string> bgm_;
     std::map<int32_t, std::string> se_;  // looping SE per channel
+    // olderSound_ only: the SE and voice records (kind 1, 2) holding the name of the sound last
+    // started on them to play once; a save keeps those whose sound still plays (capture, restore).
+    std::map<std::pair<int, int32_t>, std::string> onceNames_;
     std::map<int32_t, int32_t> bgmVolume_, seVolume_;
     std::vector<LogEntry> log_;
     size_t logLimit_ = 1000;

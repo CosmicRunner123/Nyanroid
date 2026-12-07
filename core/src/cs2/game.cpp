@@ -124,6 +124,13 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // REBELLIONS' and Ikinari's only wake the screen. Theirs name SEL_ENABLE four times, the
         // others five (kcsStringPushSites).
         request0ResetsSelect_ = kcsStringPushSites(sscript, "SEL_ENABLE") >= 5;
+        // The option texts set again on a settings change at a choice (refreshSelectTexts): native
+        // 1064 there and in the fselect reader, twice only in Cyanotype's and Happiness 2's sscript
+        // (0x07faea, 0x0e1ffd); Amakano 2's and Yukikoi's call it from the reader alone.
+        selectTextsRefresh_ = kcsNativeCallSites(sscript, 1064) >= 2;
+        // A save at a choice: the text after its message (captureSave), a constant in Fruit's,
+        // REBELLIONS', Ikinari's and Amakano 1 PE's sscript, else main.kcs's setting.
+        if (auto c = kcsChoiceSaveComment(sscript)) choiceSaveComment_ = sjisToUtf8(*c);
         player_.setResizeAfterBlur(resizeAfterBlur_);
     }
     // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
@@ -145,6 +152,15 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // request 2 tests at 0x0d42af; Amakano+, REBELLIONS, Hatsumira, Eden, Labyrinth, Himawari),
         // else a setting (Nekopara's sscript 0x0a6496) or not there (Fruit, Ikinari).
         advAutoLeft = kcsHasString(main, "etc/autoleft");
+        // adv.xml save/selectcomment, read into main.kcs's settings +84 after its default (Nekopara
+        // 0x005d8a..0x005dd0; Labyrinth, Amakano 1 / +, Amakano 2, Cyanotype, Happiness 2, Yukikoi,
+        // LSG, Hatsumira the same), is what the later sscripts append (see captureSave).
+        if (choiceSaveComment_.empty()) {
+            if (auto d = kcsStringSettingDefault(main, "save/selectcomment")) {
+                choiceSaveComment_ = sjisToUtf8(*d);
+                choiceCommentSetting_ = true;
+            }
+        }
     }
     // How a translated message's parts go back together (CstlJoin): by the .cstl reader in the
     // engine's own executable.
@@ -310,6 +326,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
             thumbW_ = doc->intValue("save/thumbnail/width", thumbW_);
             thumbH_ = doc->intValue("save/thumbnail/height", thumbH_);
             saveStrLen_ = doc->intValue("save/strlen", saveStrLen_);
+            if (choiceCommentSetting_) choiceSaveComment_ = doc->value("save/selectcomment").value_or(choiceSaveComment_);
             // regident/reg00-03: the resident scripts (main.kcs 0x005b6c; a slot with no script is
             // off). sscript starts them as it starts (startResidents).
             residentDefs_.clear();
@@ -827,6 +844,10 @@ void Game::setLanguage(int32_t index) {
     engineConfig_["lang_ui"] = index;
     engineConfig_["lang_text_main"] = index;
     applyLanguage();
+    // The front end's language menu changes the settings as the engine's settings message does
+    // (0xffff0011, Cyanotype 0x0119dc: the settings re-read), which at a choice sets the option
+    // texts again (fitted: the menu is Nyanroid's).
+    refreshSelectTexts();
 }
 
 void Game::applyLanguage() {
@@ -1031,14 +1052,14 @@ std::string Game::optText(const std::string& text) {
     return resolveTextId(text, {&languageIds_, &optIds_});
 }
 
-std::optional<SaveFile> Game::captureSave() {
+std::optional<SaveFile> Game::captureSave(bool menu) {
     auto r = player_.capture();
     if (!r) return std::nullopt;
     SaveFile f;
     f.time = static_cast<int64_t>(std::time(nullptr));
     // The save's strings, as sscript writes them (Nekopara 0x0ad23a, Fruit 0x083976: native 244).
     // 0x200: the speaker (the part after a `＠`) and the message, `%s%s`, cut to adv.xml
-    // save/strlen bytes (native 1045 / 23); a `[Option]` mark at a choice is not added.
+    // save/strlen bytes (native 1045 / 23), then the choice comment (below).
     const auto& w = player_.stage().window;
     std::string name = w.name;
     if (size_t at = name.find("\xEF\xBC\xA0"); at != std::string::npos) name = name.substr(at + 3);
@@ -1059,6 +1080,18 @@ std::optional<SaveFile> Game::captureSave() {
         }
         if (cut < bytes.size()) msg = inSjis ? sjisToUtf8(bytes.substr(0, cut)) : bytes.substr(0, cut);
     }
+    // After the cut, every sscript appends its choice comment (strcat, native 14) where the save is
+    // made at a choice: in the choice states themselves (fselect's 23, 22 in Fruit's and Ikinari's
+    // sscripts; select2's 15; select's 3), which a quick save or an autosave there is, or from the
+    // save / load screen (states 7 / 10) whose way back is fselect's, select's or `fex sel`'s (20)
+    // (Nekopara 0x0ad320..0x0ad433, Labyrinth 0x0a91a7..0x0a92ba, Amakano 2 0x0b13ae..0x0b14c1,
+    // Happiness 2 / Cyanotype 0x0b1e79, LSG 0x0adcb0, Yukikoi 0x0b12dd, Amakano 1 PE 0x0a889f, Fruit
+    // 0x083ab9..0x083bb6, REBELLIONS 0x097dcb, Ikinari 0x08170a). The comment is adv.xml's
+    // save/selectcomment from main.kcs's settings or the sscript's own constant
+    // (choiceSaveComment_), as written: with save/escape at its default the string is kept raw.
+    // The scenes use fselect alone; select2 is not modelled.
+    const bool atChoice = player_.state() == ScenePlayer::State::Choice;
+    if (!choiceSaveComment_.empty() && (atChoice || (menu && player_.fexSelOpen()))) msg += choiceSaveComment_;
     f.strings[0x200] = msg;
     // 0x201: the scene title (`scene`, Nekopara's `scenetitle`), through the text processing
     // (native 392), whose `#id#` strings come from the option table.
@@ -1335,7 +1368,7 @@ void Game::openSystemScreen(const std::string& name) {
     configScreen_ = name == "config";
     saveScreen_ = name == "saveload";
     vars_.set(slModeFlag_, 1);  // opened in game
-    pendingSave_ = captureSave();  // what `datasave ... _SAVEOBJ_` writes
+    pendingSave_ = captureSave(true);  // what `datasave ... _SAVEOBJ_` writes
     systemScreen_ = FesInstance::load(assets_, vars_, name, player_.frame(), &engineConfig_, this);
     if (systemScreen_ && window_) window_->setInputOff(true);  // it takes the input from now (GameSession marks it each step)
     if (!systemScreen_) {
@@ -1435,6 +1468,25 @@ void Game::selectWindowShown(bool shown, bool request0) {
     if (request0 && !request0ResetsSelect_) return;
     selectReset();
     selectEnable(true);
+}
+
+void Game::refreshSelectTexts() {
+    // Cyanotype's and Happiness 2's sscript (0x0e1f70, from the settings re-read 0x0aac01 at 0x0aaebd,
+    // which the config state's way back runs, 0x0df692 / 0x0df734, and the settings message
+    // 0xffff0011, 0x0119dc): with the choice screen up (m[0x2b630]), each shown option's text again,
+    // $str[fsstr + i] (native 276), from native 1064 (cs2.exe 0x550cb0 -> 0x6398a0: the scene's
+    // translation row for source index i in the main language native 1036 gives), then SEL_RESET
+    // (native 630). The row is taken by the shown index i where the reader counted source lines
+    // (0x07faea with its own index, which a 999 line moves too), so after a left-out option the
+    // engine shows the text one line up; so here. A row it lacks leaves the text as it was.
+    if (!selectTextsRefresh_ || !selectScreen_) return;
+    const auto texts = player_.choiceSourceTexts();
+    const size_t n = player_.stage().choices.size();
+    for (size_t i = 0; i < n && i < texts.size() && i < 100; ++i) {
+        std::string sjis = utf8ToSjis(texts[i]);
+        vars_.setStr(fsstrBase_ + static_cast<int32_t>(i), sjisToUtf8(sjis) == texts[i] ? sjis : texts[i]);
+    }
+    selectReset();
 }
 
 void Game::openSaveScreen(bool load) {
@@ -1538,6 +1590,10 @@ void Game::menuClosed(bool save, int32_t code) {
         selectScreen_->setAsleep(false);
         selectReset();
         if (save) selectEnable(true);
+        // Config's next step re-reads the settings, which sets the option texts again in the story
+        // language and sends SEL_RESET once more (Cyanotype 0x0df692 after 0x0dfe53 at 0x0df650;
+        // refreshSelectTexts).
+        if (!save) refreshSelectTexts();
     }
     if (!back) menuOverSelect_ = false;
     // The same step shows the `fesds` slots again (Amakano 1 save / load 0x0c501b at 0x0c5549,
@@ -2005,7 +2061,7 @@ int32_t Game::rotatingSlot(int32_t start, int32_t count) {
 
 void Game::autosave() {
     if (autoStart_ < 0 || autoCount_ <= 0) return;
-    auto f = captureSave();
+    auto f = captureSave(false);
     if (!f) return;
     saves_.put(rotatingSlot(autoStart_, autoCount_), *f, player_.frame());
     if (player_.log) player_.log("autosave");
@@ -2053,6 +2109,20 @@ bool Game::request(int64_t code, int32_t a, int32_t b) {
         // window's rule for the held key (WindowScript::slots). The window scripts turn it off while
         // their confirm dialogs are up (Jump, Return, quick save / load, suspend) and on again after.
         forceSkipEnabled_ = b != 0;
+        return true;
+    case 0x406:
+    case 0x407:
+        // Hide / show the choice screen (`send 0x406 0 0` / `0x407 0 0`): the window scripts of
+        // Nekopara, Cyanotype and Happiness 2 send them around their Return confirm (hide as it
+        // opens, show again when it is cancelled; a Return made leaves the choice; without the
+        // confirm setting neither is sent). sscript's message handler (Nekopara 0x011fe1 / 0x012063, Cyanotype 0x01241c /
+        // 0x01249e, Amakano 2 0x01226a, Amakano 1 0x010daf, Labyrinth 0x010dcd; Fruit's, REBELLIONS'
+        // and Ikinari's have no case) sends the choice screen the FE sleep with 1 / 0 (native 647)
+        // and the engine's own select task (m[0x282a4], native 66 type 12) its message 4 with (1, 0)
+        // / (1, 1); that task is started (message 3) only by the generic choice state (0x0c83d3),
+        // not under a choice screen, so it shows nothing here. Asleep, the screen still draws but
+        // takes no input (FesInstance::setAsleep).
+        if (selectScreen_) selectScreen_->setAsleep(code == 0x406);
         return true;
     case 0xfffe0000:  // play voice: the entry's voices, named in string variable `a` (`log lineinfo`)
     case 0xfffe0003: {  // (newer engines: the same, "CV" variant)
@@ -2406,7 +2476,7 @@ bool Game::openExtraButton(int32_t n) {
 
 bool Game::quickSave() {
     if (quickStart_ < 0 || quickCount_ <= 0) return false;
-    auto f = captureSave();
+    auto f = captureSave(false);
     if (!f) return false;
     int32_t slot = rotatingSlot(quickStart_, quickCount_);
     saves_.put(slot, *f, player_.frame());

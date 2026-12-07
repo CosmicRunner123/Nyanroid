@@ -204,6 +204,7 @@ void ScenePlayer::start(const std::string& scene) {
     callStack_.clear();
     log_.clear();
     se_.clear();
+    onceNames_.clear();
     blockVoices_.clear();
     messageVoices_.clear();
     windowEvents_.clear();
@@ -250,6 +251,7 @@ void ScenePlayer::stop() {
     callStack_.clear();
     bgm_.clear();
     se_.clear();
+    onceNames_.clear();
     soundUntil_.clear();
     bgmVolume_.clear();
     seVolume_.clear();
@@ -450,6 +452,16 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
     };
     for (const auto& e : bgm_) keepLoop(0, e.first);
     for (const auto& e : se_) keepLoop(1, e.first);
+    // Fruit's records as its save copy has them (0x067262, taken by every story tick, 0x064be4 ->
+    // 0x064cfe, and not by the save / load state, so as the menu opened): at the end of each tick
+    // (0x091968; the input wait 0x09172b; the choice and other states too) 0x07c4e1 resets every
+    // started record whose sound no longer plays (0x07c8d8..0x07c9c1: +200 & 1, the handle, native
+    // 160 false -> 0x07a7e0, the name emptied). REBELLIONS 0x08f851 (one-shots, +184 != 0) and
+    // Ikinari 0x07a33c the same. So only a sound played once that still plays keeps its name.
+    for (const auto& [key, name] : onceNames_) {
+        auto u = soundUntil_.find(key);
+        if (u != soundUntil_.end() && u->second > frame_) r.onceSounds[key] = name;
+    }
     r.vars = vars_;
     r.transitionDefaults = {drawDefFrames_, drawDefPlane_, wipeDefFrames_, wipeDefPlane_};
     r.autoFace = autoFace_;
@@ -611,9 +623,9 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     // see below), from the start of the file: the save keeps no play position and the start
     // (0x0a007d, native 936) takes none, only the record's +240 delay again. The start is followed
     // by the record's saved position and level (0x0a3260: natives 161 and 168), so a panned loop
-    // comes back where it was. Other records lose their name. Fruit's sscript (0x085cd9) restarts
-    // every named record, one-shots still playing at the save too (not done here: when the record
-    // is copied while a menu is open is not known; a PC check).
+    // comes back where it was. Other records lose their name. The sscripts before 2.6.1.72 test the
+    // name only (Fruit 0x085cd9, REBELLIONS 0x09b12d, Ikinari 0x083941): every SE and voice record
+    // that still holds one starts again too, played once (onceNames_, after the BGM below).
     std::erase_if(soundPos_, [](const auto& e) { return e.first.first != 0; });
     std::erase_if(soundDelay_, [](const auto& e) { return e.first.first != 0; });
     auto placeLoop = [&](int k, int32_t ch) -> uint32_t {
@@ -668,6 +680,25 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
         }
         bgm_ = r.bgm;
         bgmVolume_ = r.bgmVolume;
+    }
+    // Fruit's load (0x085cd9 -> 0x07a0bd) starts each record that still holds a name from the top
+    // at its level (+164 as saved while its flag +208 is up, else 100: 0x07a42c); a record fading out
+    // to its stop (+200 & 18, `end`) is reset instead (0x085c5b). So a sound played once that still
+    // played at the save plays again from its start (see capture). Its position is not kept here
+    // (fitted: centred).
+    onceNames_.clear();
+    if (olderSound_) {
+        for (const auto& [key, name] : r.onceSounds) {
+            const auto& [k, ch] = key;
+            if (k != 1 && k != 2) continue;
+            if (k == 1 && r.se.count(ch)) continue;  // the loop came back above
+            MediaCommand c{k == 1 ? K::PlaySe : K::PlayVoice, ch, name};
+            c.volume = channelLevel(k, ch);
+            media_.push_back(c);
+            soundUntil_[key] = frame_ + voiceLength(name);
+            if (k == 2) voiceChannels_[ch] = {name, frame_};
+            onceNames_[key] = name;
+        }
     }
     // The slots 0 and 1 the save brings back (see the top), after the rest of the load as there.
     for (const auto& [slot, d] : r.displaySlots) {
@@ -957,6 +988,11 @@ void ScenePlayer::advance() {
             // main.kcs's native 359 ties to the config's contvoice, 0x119a0; 0x0a4d0e stops channels
             // 12-21); with it on they play until another voice starts (0x0a4d79 marks them).
             if (!contVoice_) media_.push_back({MediaCommand::Kind::StopVoice, -1});
+            // Fruit's advance resets the voice records there (0x06470b -> 0x07cbba, native 156 and
+            // the name emptied, 0x07a7e0; REBELLIONS 0x073b46 -> 0x09018f, Ikinari 0x06259a ->
+            // 0x07aa15), under the system flag m[0x800003f0], taken as contvoice; with it on the
+            // names stay (a new voice only stops the others, 0x07cc25 -> 0x07ac34).
+            if (!contVoice_ && olderSound_) std::erase_if(onceNames_, [](const auto& e) { return e.first.first == 2; });
             dramaVoice_ = false;  // the advance's resets (Cyanotype 0x0cfe50: m[0x2ba54])
             // The advance (a click, auto or skip) ends the scene step there (Amakano 1 0x0827a3,
             // states -6 / -9: local 24), and the step's end stops every object's group 0 motions
@@ -1239,21 +1275,19 @@ void ScenePlayer::chooseOption(const std::vector<std::string>& words) {
     // 999 under the opposite `if`. No other game has that id. 99 is an ordinary id there:
     // Happiness 2's screen dims and locks such an option itself.
     const int32_t id = engineCalc(words[0], vars_, calcPrivate_);
-    if (id == 999) return;
     std::string prompt;
     for (size_t i = 2; i < words.size(); ++i) prompt += (i > 2 ? " " : "") + words[i];
     // `(<condition>:<text>)`: a choice offered only while the condition holds (empty: always).
+    bool keep = true;
     if (prompt.size() >= 3 && prompt.front() == '(' && prompt.back() == ')') {
         if (size_t colon = prompt.find(':'); colon != std::string::npos) {
             std::string cond = prompt.substr(1, colon - 1);
             prompt = prompt.substr(colon + 1, prompt.size() - colon - 2);
             if (!cond.empty()) {
-                bool keep = true;
                 try {
                     keep = num(cond) != 0;
                 } catch (const Error&) {
                 }
-                if (!keep) return;
             }
         }
     }
@@ -1262,7 +1296,38 @@ void ScenePlayer::chooseOption(const std::vector<std::string>& words) {
     for (size_t p; (p = utf8.find("\xE3\x80\x80")) != std::string::npos;) utf8.replace(p, 3, " ");
     std::replace(utf8.begin(), utf8.end(), '_', ' ');
     std::replace(utf8.begin(), utf8.end(), '|', ' ');
+    // The reader's source index counts the line whatever its id (choiceSourceTexts).
+    if (sourceTexts_) sourceTexts_->push_back(cleanLabel(utf8, true));
+    if (id == 999 || !keep) return;
     pending_.choices.push_back({words[1], cleanLabel(utf8, true), id});
+}
+
+std::vector<std::string> ScenePlayer::choiceSourceTexts() {
+    // The option lines between the choice's `fselect` and where the scene stopped (as rereadChoices
+    // finds them), read again in the scene as it now is: a language change re-read it
+    // (setTextLanguage), translated. The choice's own list stays as it is.
+    std::vector<std::string> out;
+    if (state_ != State::Choice || !scene_) return out;
+    const auto& lines = scene_->lines();
+    const size_t end = std::min(pc_, lines.size());
+    size_t from = end;
+    for (;; --from) {
+        if (from == 0) return out;
+        const CstLine& line = lines[from - 1];
+        if (line.type == CstLineType::Command) {
+            const auto words = splitArgs(line.text);
+            if (!words.empty() && words[0] == "fselect") break;
+        }
+        if (!isChoiceOption(line)) return out;
+    }
+    const auto saved = pending_.choices;
+    sourceTexts_ = &out;
+    collectingChoices_ = true;
+    for (size_t i = from; i < end; ++i) execute(lines[i]);
+    collectingChoices_ = false;
+    sourceTexts_ = nullptr;
+    pending_.choices = saved;
+    return out;
 }
 
 void ScenePlayer::rereadChoices() {
@@ -2698,6 +2763,7 @@ void ScenePlayer::soundCommand(const std::string& kind, const std::vector<std::s
             for (const auto& e : soundMotionEnd_) if (e.first.first == k) chans.insert(e.first.second);
             for (const auto& e : soundPos_) if (e.first.first == k) chans.insert(e.first.second);
             for (int32_t c : chans) resetSoundRecord(k, c);
+            std::erase_if(onceNames_, [&](const auto& e) { return e.first.first == k; });
         }
         if (k == 2) {
             if (ch < 0) voiceChannels_.clear();
@@ -2832,6 +2898,7 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
             return e.first.first == 2 && !(e.first.second >= 0 && e.first.second < 32 && (spare >> e.first.second & 1));
         });
         soundUntil_[{2, ch}] = frame_ + static_cast<uint64_t>(delay) + voiceLength(name);
+        if (olderSound_) onceNames_[{2, ch}] = name;  // see onceNames_
         // The banks whose image matches the voice's sndanm.xml channel follow it with their mouths.
         if (const auto* lc = emoteProfiles_.lipChannel(name)) {
             int32_t givenBanks = 0;
@@ -2853,6 +2920,11 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         media_.push_back(c);
         if (k == 0) bgm_[ch] = name;
         if (k == 1 && exists) soundUntil_[{1, ch}] = frame_ + static_cast<uint64_t>(delay) + voiceLength(name);
+        // The record keeps the name of a sound played once while it plays (see onceNames_).
+        if (k == 1 && olderSound_) {
+            if (exists) onceNames_[{1, ch}] = name;
+            else onceNames_.erase({1, ch});
+        }
         auto& volumes = k == 0 ? bgmVolume_ : seVolume_;
         if (level != 100) volumes[ch] = level;
         else volumes.erase(ch);
@@ -2912,6 +2984,7 @@ void ScenePlayer::queueSoundMot(int k, int32_t ch, const SoundMot& m) {
 // 0xa495a: the sound stops, its motions go (native 296, nothing written back), the position goes
 // back to the centre and, with the flag down, the stored level to 100; the flag stays.
 void ScenePlayer::resetSoundRecord(int k, int32_t ch) {
+    onceNames_.erase({k, ch});   // the name (Fruit 0x07a7e0: +4 emptied)
     soundDelay_.erase({k, ch});  // +240 (0x0a100c)
     soundMots_.erase({k, ch});
     soundMotionEnd_.erase({k, ch});
@@ -3073,6 +3146,7 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         if (k == 0) bgm_.erase(ch);
         if (k == 1) se_.erase(ch);
         if (k == 2) voiceChannels_.erase(ch);
+        onceNames_.erase({k, ch});  // a record fading out to its stop does not come back (restore)
         if (volumes) volumes->erase(ch);
         if (!olderSound_) channelVolume_.erase({k, ch});
         soundMotion(k, ch, static_cast<uint64_t>(std::max(0, argNum(args, at + 1, 30))));  // the fade-out

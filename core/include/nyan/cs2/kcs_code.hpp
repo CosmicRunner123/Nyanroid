@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -28,6 +30,17 @@ bool kcsHasString(ByteSpan kcs, std::string_view text);
 // SEL_ENABLE to the choice screen, five times from Labyrinth's (2.6.1.72) on and four in Fruit's,
 // REBELLIONS' and Ikinari's, whose choice state does not send it for request 0.
 size_t kcsStringPushSites(ByteSpan kcs, std::string_view text);
+// The text a save made at a choice gets after its message where sscript's save writes it as a
+// constant (Fruit's, REBELLIONS', Ikinari's and Amakano 1 PE's sscripts): the string constant the
+// code pushes for the `callidx 14` (strcat) after the choice-state test `eq m[state], 15; eq
+// m[state], 3` (Fruit 0x083b6d..0x083bb6, REBELLIONS 0x097e7f..0x097ec8, amakanoPE's 0x0a8953..
+// 0x0a899c). The later sscripts append adv.xml's save/selectcomment, which main.kcs keeps in its
+// settings (Nekopara 0x0ad3df..0x0ad433: `index <settings>, 84`): no constant, none then.
+std::optional<std::string> kcsChoiceSaveComment(ByteSpan sscript);
+// The default a main.kcs gives an adv.xml string setting before it reads it: the string constant it
+// copies (`push <text>; callidx 13`, in LSG's 1063) last before it pushes the setting's path
+// (Nekopara main.kcs 0x005d9b / 0x005dca for save/selectcomment). None where it does not read it.
+std::optional<std::string> kcsStringSettingDefault(ByteSpan main, std::string_view path);
 // The global string records a main.kcs reads back at boot: each `callidx 254` that reads the global
 // record <key> (0x3000000n) whose `callidx 276` then sets string variable <var>, as (key, var).
 // Amakano+'s main.kcs keeps the player's family and given names so (0x001ef7..0x001f73), as does
