@@ -893,9 +893,13 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
         return;
     }
 
-    const std::array<float, 4> turn = ms.rotation != 0 || ms.rotX != 0 || ms.rotY != 0
-                                          ? cs2::rotation2x2(ms.rotX, ms.rotY, ms.rotation)
-                                          : std::array<float, 4>{1, 0, 0, 1};
+    // An image slot's picture is drawn unturned: rotation motions on it (`mcrot`, `pend`, ...) only
+    // move the engine object's angles, which its draw never reads. sscript's draw call (native 732;
+    // Nekopara 0x091450, Fruit 0x06de70, Happiness 2 0x095259, the same in every sscript) passes the
+    // angle as the constant 0.0 and transform flag 0, and the plane draws the image without its
+    // angle or scale when that flag is 0 (cs2.exe 0x6444b0 -> message 0x11a -> 0x7468c0 keeps the
+    // flag at +0x68; the composer 0x7435f0 reads it through 0x746910 and blits plainly; grisaia.exe
+    // 0x5c3f30 / 0x5c0d10 the same). Planes and E-mote banks keep their turns.
     // Image-local rect (relative to its anchor) -> plane-local -> screen.
     auto emit = [&](Mode mode, GLuint tex, float rx, float ry, float rw, float rh, uint32_t color) {
         Vec2 c[4];
@@ -918,10 +922,8 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
                 xs[k] = x, ys[k] = y;
             }
         }
-        // A turn (`mcrot`): scale, then the engine's RotX * RotY * RotZ flattened, about the base point.
         for (int k = 0; k < 4; ++k) {
-            const float lx = xs[k] * sx, ly = ys[k] * sy;
-            Vec2 pl = plane.apply(ax + lx * turn[0] + ly * turn[2], ay + lx * turn[1] + ly * turn[3]);
+            Vec2 pl = plane.apply(ax + xs[k] * sx, ay + ys[k] * sy);
             c[k] = {ox + pl.x * scale, oy + pl.y * scale};
         }
         quadCorners(mode, tex, c, 0, 0, 1, 1, color, alpha);

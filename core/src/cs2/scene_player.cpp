@@ -122,12 +122,54 @@ std::pair<int32_t, int32_t> arcEnd(const Motion& m) {
 // position (the evaluator holds a finished one-shot's end, which FE objects need: they do not move
 // the position), and a load's own coordinates did not clear it: in Yukikoi a character hopped with
 // `arc` stayed 100 pixels high through her next images, where the PC shows her in place.
-void dropFinishedArcs(Stage& st, uint64_t now) {
-    auto finished = [now](const Motion& m) { return m.kind == Motion::Kind::Arc && !m.loop && !m.active(now); };
-    for (auto& layer : st.layers) {
-        for (auto& [i, img] : layer) std::erase_if(img.motions, finished);
+// A one-shot position spline (`spline`, `m2spline`, `m2splinep`: motSpline / motSplinep; Path, a[0]
+// 1, a[3] 0), which the evaluator draws as the object's position while it is in the object's list.
+bool positionSpline(const Motion& m) {
+    return m.kind == Motion::Kind::Path && m.a[0] != 0 && m.a[3] == 0 && !m.loop && !m.keys.empty();
+}
+
+// The position a one-shot spline leaves when it goes from the list. The engine keeps an object's
+// motions until none runs and then writes their result into the record (native 302 then 296, see
+// settlePositions): a finished spline leaves its last key. `stop`, a load (group 1) or the skip
+// (group 0) raise the motion's stop flag (mot.int's m[0x80000098]; cs2.exe 0x78a5b0 sets
+// [motion+0xa0]), and the motion's next run ends it: motSpline.kcs (0x00007c) then takes the last
+// key's time, so the object jumps to the end; motSplinep.kcs (`m2splinep`, a[5] 1) keeps the
+// running time and ends there (0x000088: its end flag, then the rounding and native 38 at 0x000663),
+// so the object stays where it is. Nekopara's, Fruit's and Hatsumira's mot.int have both. Before its
+// start (`delay`; a stop skips the delay) motSplinep is at its first point.
+template <class Pred>
+void bakeSplines(const std::vector<Motion>& motions, Tween& x, Tween& y, uint64_t now, bool stopped, Pred removed) {
+    for (const Motion& m : motions) {
+        if (!positionSpline(m) || !removed(m)) continue;
+        float ex = m.keys.back()[1], ey = m.keys.back()[2];
+        if (stopped && m.a[5] != 0 && m.active(now)) {
+            if (now <= m.start) {
+                ex = m.a[1], ey = m.a[2];
+            } else {
+                const MotionState s = evaluate(std::vector<Motion>{m}, now);
+                ex = s.x, ey = s.y;
+            }
+        }
+        x = Tween::constant(static_cast<int32_t>(std::lround(ex)));
+        y = Tween::constant(static_cast<int32_t>(std::lround(ey)));
     }
-    for (auto& [i, p] : st.planes) std::erase_if(p.motions, finished);
+}
+
+void dropFinishedArcs(Stage& st, uint64_t now) {
+    // A finished one-shot spline likewise: its last key goes into the position (bakeSplines).
+    auto finished = [now](const Motion& m) {
+        return (m.kind == Motion::Kind::Arc || positionSpline(m)) && !m.loop && !m.active(now);
+    };
+    for (auto& layer : st.layers) {
+        for (auto& [i, img] : layer) {
+            bakeSplines(img.motions, img.x, img.y, now, false, finished);
+            std::erase_if(img.motions, finished);
+        }
+    }
+    for (auto& [i, p] : st.planes) {
+        bakeSplines(p.motions, p.x, p.y, now, false, finished);
+        std::erase_if(p.motions, finished);
+    }
 }
 
 bool isMoveWord(const std::string& w) {
@@ -1042,12 +1084,16 @@ void ScenePlayer::hurry(Stage& st) {
         for (auto& [i, img] : layer) {
             img.x.frames = img.y.frames = img.alpha.frames = 0;
             img.scaleX.frames = img.scaleY.frames = 0;
-            std::erase_if(img.motions, [](const Motion& m) { return !m.loop && m.kind != Motion::Kind::Move; });
+            auto oneShot = [](const Motion& m) { return !m.loop && m.kind != Motion::Kind::Move; };
+            bakeSplines(img.motions, img.x, img.y, 0, false, oneShot);
+            std::erase_if(img.motions, oneShot);
         }
     }
     for (auto& [i, p] : st.planes) {
         p.x.frames = p.y.frames = p.alpha.frames = 0;
-        std::erase_if(p.motions, [](const Motion& m) { return !m.loop; });
+        auto oneShot = [](const Motion& m) { return !m.loop; };
+        bakeSplines(p.motions, p.x, p.y, 0, false, oneShot);
+        std::erase_if(p.motions, oneShot);
     }
     st.window.alpha.frames = 0;
 }
@@ -3384,7 +3430,16 @@ Motion ScenePlayer::mcFade(const std::vector<std::string>& args, uint64_t at, in
 // gives it a length under 1 or a negative hold) and adds x, y times native 42's triangle
 // wave with period 2 * frames / count; mcShake does so over and over, and where its kcs takes six
 // parameters (setShakeHold) each sway of <frames> is followed by <hold> frames still (t = time mod
-// (frames + hold), the wave only while t < frames). z is not drawn here.
+// (frames + hold), the wave only while t < frames).
+// z is left out. mot.int's motShake / mcShake add z w to the motion's position z (work vector
+// m[0x80000018], what pPos's z sets), not to the depth (m[0x8000000c].z, which pBase, pDepth and
+// pPriority set and `pri` uses). An image slot's draw never reads its position z (Fruit's sscript
+// 0x06fd95, Nekopara's 0x0935b3: x and y only; native 732 takes the depth from the base), so an
+// image's z does nothing. A plane's goes to its render node (native 84, Fruit 0x06a9f6, Nekopara
+// 0x08dbaf) and grisaia.exe's draw puts a vertex with z off 0 in perspective (0x531b20 ->
+// 0x533840 / 0x533a40 -> 0x52e8c0); not ported (no plane's position z is drawn here) until a PC
+// capture shows it, as the scenes that shake a plane's z write it with `@`, which the shake
+// handler does not set (native 213 without 212: the calculator's last `@`).
 Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint64_t at) {
     Motion m;
     m.kind = Motion::Kind::Shake;
@@ -3451,6 +3506,7 @@ void stopMotions(T& o, uint64_t now) {
         }
     }
     for (Tween* t : {&o.x, &o.y, &o.alpha}) finishTween(*t, now);
+    bakeSplines(o.motions, o.x, o.y, now, true, [](const Motion&) { return true; });
     o.motions.clear();
     o.delay = 0;
 }
@@ -3482,6 +3538,7 @@ void stopGroupOne(StageImage& img, uint64_t now) {
     if (img.posGroup == 1) finishTween(img.x, now), finishTween(img.y, now);
     if (img.alphaGroup == 1) finishTween(img.alpha, now);
     if (img.scaleGroup == 1) finishTween(img.scaleX, now), finishTween(img.scaleY, now);
+    bakeSplines(img.motions, img.x, img.y, now, true, groupOne);
     std::erase_if(img.motions, groupOne);
 }
 
@@ -3503,6 +3560,7 @@ void stopGroupOne(Plane& p, uint64_t now) {
     for (auto& v : p.valueMotions) {
         if (v.set && v.group == 1 && v.until > now) v.until = now, v.timed = false;
     }
+    bakeSplines(p.motions, p.x, p.y, now, true, groupOne);
     std::erase_if(p.motions, groupOne);
 }
 
@@ -3943,13 +4001,18 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
     else if (what == "m2scale") what = "mscale";
     else if (what == "m2rot") what = "mrot";
     else if (what == "m2pend") what = "pend";
-    // The `p` forms (motAMove1p, motAScale1p, motSplinep) only differ in running on through a skip
-    // (their end test leaves out the skip flag).
+    // The `p` forms (motAMove1p, motAScale1p, motSplinep) only differ in how a stop ends them: at
+    // the time they have reached, where the plain ones take their end (their stop test, mot.int's
+    // m[0x80000098]; see bakeSplines). `m2splinep` (Nekopara's sscript 0x052399, the m2spline handler
+    // 0x03ca5a but for the script's name; Hatsumira 0x04ef8a; no scene uses it) runs as m2spline with
+    // that mark; the move and scale ones as their plain forms (a stop takes them to their end).
+    bool splineP = false;
     if (((what.starts_with("m2amove") && what.size() == 9) || (what.starts_with("m2ascale") && what.size() == 10)) &&
         what.back() == 'p') {
         what.pop_back();
     } else if (what == "m2splinep") {
         what = "m2spline";
+        splineP = true;
     }
     // `delay` holds back every motion and property change after it (the engine passes the object's
     // delay to each motion it starts); display, mode and effect commands act at once.
@@ -4198,6 +4261,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         p.motions.push_back(pathKeys(args, 3, spline, what.starts_with("mc"), static_cast<float>(p.x.value(at)),
                                      static_cast<float>(p.y.value(at))));
         p.motions.back().start = at;
+        if (splineP) p.motions.back().a[5] = 1;
     } else if (what == "shake" || what == "m2shake" || what == "quake" || what == "mcshake") {
         p.motions.push_back(shake(args, what == "mcshake", at));
     } else if (what == "pend" || what == "mcpend") {
@@ -4403,12 +4467,14 @@ void ScenePlayer::finishClassicMotions(Stage& st) {
     // So a motion the lines of one frame start is over before the next frame's lines: the next
     // bare `wait` goes on and a bare `pl N` finds nothing running (native 311) and resets the plane
     // whole. Nyanroid finishes them at the top of the next frame, so they count as over now.
+    auto classic = [](const Motion& m) { return m.group == 0 && !m.loop; };
     for (auto& layer : st.layers) {
         for (auto& [i, img] : layer) {
             if (img.posGroup == 0) finishTween(img.x, frame_), finishTween(img.y, frame_);
             if (img.alphaGroup == 0) finishTween(img.alpha, frame_);
             if (img.scaleGroup == 0) finishTween(img.scaleX, frame_), finishTween(img.scaleY, frame_);
-            std::erase_if(img.motions, [](const Motion& m) { return m.group == 0 && !m.loop; });
+            bakeSplines(img.motions, img.x, img.y, frame_, true, classic);
+            std::erase_if(img.motions, classic);
         }
     }
     for (auto& [i, p] : st.planes) {
@@ -4418,7 +4484,8 @@ void ScenePlayer::finishClassicMotions(Stage& st) {
         for (auto& v : p.valueMotions) {
             if (v.set && v.group == 0 && v.until > frame_) v.until = frame_, v.timed = true;  // its last update was the last frame's
         }
-        std::erase_if(p.motions, [](const Motion& m) { return m.group == 0 && !m.loop; });
+        bakeSplines(p.motions, p.x, p.y, frame_, true, classic);
+        std::erase_if(p.motions, classic);
     }
 }
 
@@ -4573,6 +4640,10 @@ StageImage* ScenePlayer::slot(Layer layer, int32_t index, bool create) {
     auto it = slots.find(index);
     if (it != slots.end()) return &it->second;
     if (!create) return nullptr;
+    return &slots.emplace(index, newSlot(layer, index)).first->second;
+}
+
+StageImage ScenePlayer::newSlot(Layer layer, int32_t index) const {
     StageImage img;
     auto def = layout_.imagePlane.find({layer, index});
     img.plane = def == layout_.imagePlane.end() ? 0 : def->second;
@@ -4584,7 +4655,7 @@ StageImage* ScenePlayer::slot(Layer layer, int32_t index, bool create) {
     }
     img.settledX = static_cast<float>(img.x.value(frame_));  // the record's default (see settlePositions)
     img.settledY = static_cast<float>(img.y.value(frame_));
-    return &slots.emplace(index, std::move(img)).first->second;
+    return img;
 }
 
 std::shared_ptr<const EmoteModel> ScenePlayer::emoteModel(const std::string& name) {
@@ -5602,19 +5673,25 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
     else if (what == "m2scale") what = "mscale";
     else if (what == "m2rot") what = "mrot";
     else if (what == "m2pend") what = "pend";
-    // The `p` forms (motAMove1p, motAScale1p, motSplinep) only differ in running on through a skip
-    // (their end test leaves out the skip flag).
+    // The `p` forms (motAMove1p, motAScale1p, motSplinep) only differ in how a stop ends them: at
+    // the time they have reached, where the plain ones take their end (their stop test, mot.int's
+    // m[0x80000098]; see bakeSplines). `m2splinep` (Nekopara's sscript 0x052399, the m2spline handler
+    // 0x03ca5a but for the script's name; Hatsumira 0x04ef8a; no scene uses it) runs as m2spline with
+    // that mark; the move and scale ones as their plain forms (a stop takes them to their end).
+    bool splineP = false;
     if (((what.starts_with("m2amove") && what.size() == 9) || (what.starts_with("m2ascale") && what.size() == 10)) &&
         what.back() == 'p') {
         what.pop_back();
     } else if (what == "m2splinep") {
         what = "m2spline";
+        splineP = true;
     }
 
     // Properties apply to the slot and persist when an image is (re)loaded into it, so
     // scripts may set them first (`fg 0 blend 0` / `fg 0 scale 30%` / `fg 0 parts_x ...`).
     bool creates = what == "blend" || what == "scale" || what == "disp" || what == "mode" || what == "blur" ||
-                   what == "tone" || what == "pri" || what == "pos" || (what == "pl" && layer != Layer::Mpl);
+                   what == "tone" || what == "pri" || what == "pos" ||
+                   ((what == "pl" || what == "clone") && layer != Layer::Mpl);
     StageImage* img = slot(layer, index, creates);
     dirty_ = true;
     if (!img && what != "attr") return;  // effects on empty slots are no-ops
@@ -5792,7 +5869,8 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         }
     } else if (what == "mcrot") {
         // `mcrot px py pz` (mot.int's mcRot): a turn every |p| frames about x, y and z, the sign
-        // the direction, added to the object's own turn; an image turns about its base point.
+        // the direction, added to the object's own turn. An image slot's draw never reads the turn
+        // (StageRenderer::drawImage); an E-mote bank takes z.
         Motion m = motion(Motion::Kind::Rotate, true, 1);
         m.a[0] = static_cast<float>(argNum(args, 5, 0));
         m.a[1] = static_cast<float>(argNum(args, 3, 0));
@@ -5817,6 +5895,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         img->motions.push_back(pathKeys(args, 3, spline, what.starts_with("mc"), static_cast<float>(img->x.value(at)),
                                         static_cast<float>(img->y.value(at))));
         img->motions.back().start = at;
+        if (splineP) img->motions.back().a[5] = 1;
     } else if (what == "shake" || what == "quake" || what == "mcshake" || what == "m2shake") {
         img->motions.push_back(shake(args, what == "mcshake", at));
     } else if (what == "attr" || what == "attpos") {
@@ -5945,6 +6024,8 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         m.a[4] = static_cast<float>(std::max(1, argNum(args, 3, 1)));
         m.a[5] = static_cast<float>(std::max(1, argNum(args, 4, 1)));
         img->motions.push_back(m);
+    } else if (what == "clone") {
+        cloneImage(layer, index, *img, args);
     } else if (what == "pl" && layer != Layer::Mpl) {
         // `<type> <n> pl [<plane>]` (image keyword 110: amakano2SPlus.exe's sscript 0x01eb20 ->
         // 0x044b66; amakanoPlus.exe's the same, Amakano 2's 0x0218ba -> 0x04813c): the slot's plane
@@ -6079,6 +6160,59 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
     }
     std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Move; });
     markLoad(layer, *img);
+    dirty_ = true;
+}
+
+void ScenePlayer::cloneImage(Layer layer, int32_t index, StageImage& img, const std::vector<std::string>& args) {
+    // `<slot> clone <bg|cg|eg|fg|fw> <n>` (image keyword 89: Hatsumira's sscript 0x04045c; Nekopara
+    // 0x04386b and Happiness 2 0x04588d the same code): the slot becomes a copy of the other one.
+    // Only image slots (objects 0-26; an E-mote bank returns at once, a plane has its own `clone`);
+    // both words are needed. A kind word other than the five counts as bg (the base stays 0). For
+    // each slot named: its picture is released (0x08dbdf: native 711 on +288 and +784), its record
+    // copied whole from the other's (native 35, 1180 bytes) but for what it keeps of its own: the
+    // motion controller (+108), its depth (+112[2], `pri`), its plane (+264, `pl`) and +292 / +296
+    // (the next 384 bytes); the second picture (+784 / +788) is cleared. If the copy names a picture
+    // (+288 set) it is loaded afresh from the record, its name (+8) through the commit (0x08e001)
+    // or a colour (0x08f3e7), and the copied base point (+112) put back after. So the slot shows the
+    // other's picture where the other's record has it, resized, blurred and converted by the copied
+    // record (scale +212, blur +748 / +752, mode +688, tone +276..+284), in its own plane and depth,
+    // its own motions running on. The record's values are the last settled ones (see
+    // settlePositions); a source the scene never touched is its slot's default record. Not done:
+    // the copy of a source with motions still running while sscript replays (state 2 / 25), and the
+    // second update the handler runs through the loop counter's object (0x04129b), which only
+    // matters for object 0.
+    if (layer == Layer::Mpl || args.size() < 5) return;
+    Layer from = Layer::Bg;
+    if (auto l = layerFromWord(args[3])) from = *l;
+    const int32_t n = argNum(args, 4, 0);
+    const StageImage* src = slot(from, n, false);
+    StageImage c = src ? *src : newSlot(from, n);
+    // The record holds what the last update without motion left (StageImage::settledX).
+    if (!std::isnan(c.settledX)) c.x = Tween::constant(static_cast<int32_t>(std::lround(c.settledX)));
+    else c.x = Tween::constant(c.x.value(frame_));
+    if (!std::isnan(c.settledY)) c.y = Tween::constant(static_cast<int32_t>(std::lround(c.settledY)));
+    else c.y = Tween::constant(c.y.value(frame_));
+    c.alpha = Tween::constant(c.alpha.done(frame_) ? c.alpha.value(frame_) : c.alpha.from);
+    c.scaleX = Tween::constant(c.scaleX.value(frame_));
+    c.scaleY = Tween::constant(c.scaleY.value(frame_));
+    c.loadX = c.x.value(frame_), c.loadY = c.y.value(frame_);
+    c.motions = std::move(img.motions);
+    c.posGroup = img.posGroup, c.alphaGroup = img.alphaGroup, c.scaleGroup = img.scaleGroup;
+    c.depth = img.depth;
+    c.plane = img.plane;
+    c.anm.reset();
+    const std::array<int16_t, 3> tone = slotTone(from, n);
+    setSlotTone(layer, index, tone);
+    c.tone = c.toneLoaded = tone;
+    loadImageMode(c);
+    const bool picture = c.solid || !c.parts.empty();
+    img = std::move(c);
+    if (picture) {
+        markLoad(layer, img);
+    } else {
+        img.loadPending = img.loadScaled = false;
+        img.loadCanvasW = img.loadCanvasH = 0;
+    }
     dirty_ = true;
 }
 
