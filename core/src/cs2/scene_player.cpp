@@ -4317,26 +4317,53 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         // +688 is read only by the image step (0x08ab49), the image load (0x09697e) and E-mote
         // (0x0c6398). Nothing changes on screen.
     } else if (what == "after") {
-        // Arguments as sscript.kcs reads them; no count (or 0) ends the afterimages.
-        auto scale = [&](size_t i) {
+        // Arguments as sscript.kcs reads them (Happiness 2 0x03b561): count, interval, dx dy dz as
+        // numbers, alpha, sx / sy, mode, pri; no count (or 0) ends the afterimages (cs2.exe's message
+        // 0x4f with no parameters frees the copies, 0x4e6bf0).
+        // <sx> / <sy>: native 46 (cs2.exe 0x544720) turns "<p>%" into the whole pixels
+        // trunc(p x W / 100) of the plane's width / height W (record +256 / +260, which the plane's
+        // set-up copies from vram.xml or its `pl N w h` size, 0x08fd45), anything else is calculated
+        // as it is; the value is then divided by W (0x03bac6). Fitted: a plane without a size
+        // (W = 0, where the engine divides by zero) takes the percentage as it is.
+        int32_t surfaceW = p.width, surfaceH = p.height;
+        if (surfaceW <= 0 || surfaceH <= 0) {
+            if (auto d = layout_.planes.find(index); d != layout_.planes.end()) {
+                surfaceW = d->second.width, surfaceH = d->second.height;
+            }
+        }
+        auto scale = [&](size_t i, int32_t size) {
             if (args.size() <= i) return 1.0f;
-            if (args[i].ends_with("%")) return percent(args[i], 100) / 100.0f;
-            unhandled("pl after <pixel size>");
-            return 1.0f;
+            const std::string& s = args[i];
+            float pixels;
+            int32_t pct = 0;
+            const bool whole = s.size() > 1 && s.back() == '%' && [&] {
+                size_t at = s[0] == '-' || s[0] == '+' ? 1 : 0;
+                if (at >= s.size() - 1 || !std::isdigit(static_cast<unsigned char>(s[at]))) return false;
+                for (size_t c = at; c + 1 < s.size(); ++c) {
+                    if (!std::isdigit(static_cast<unsigned char>(s[c]))) break;
+                    pct = pct * 10 + (s[c] - '0');
+                }
+                if (s[0] == '-') pct = -pct;
+                return true;
+            }();
+            if (size <= 0) return whole ? static_cast<float>(pct) / 100.0f : static_cast<float>(argNum(args, i, 1));
+            if (whole) pixels = static_cast<float>(static_cast<int32_t>(static_cast<float>(pct) * static_cast<float>(size) / 100.0f));
+            else pixels = static_cast<float>(argNum(args, i, size));
+            return pixels / static_cast<float>(size);
         };
         AfterImage& a = p.after;
         a.count = std::max(0, argNum(args, 3, 0));
         a.interval = std::max(1, argNum(args, 4, 1));
         a.dx = static_cast<float>(argNum(args, 5, 0));
         a.dy = static_cast<float>(argNum(args, 6, 0));
+        a.dz = static_cast<float>(argNum(args, 7, 0));
         a.alpha = std::clamp(argNum(args, 8, 255), 0, 255);
-        a.scaleX = scale(9);
-        a.scaleY = scale(10);
+        a.scaleX = scale(9, surfaceW);
+        a.scaleY = scale(10, surfaceH);
         a.mode = argNum(args, 12, 0);
         a.priority = argNum(args, 13, -10);
         a.start = frame_;
-        // Modes 4 / 5 (Happiness 2's cs2.exe 0x4e94b0 and its own split, 0x4e6c90) are not modelled.
-        if (a.mode > 3) unhandled("pl after <mode " + std::to_string(a.mode) + ">");
+        // Modes outside 0-5 make copies that no update shows (cs2.exe 0x4e70c0's switch; afterCopy).
     } else if (std::isdigit(static_cast<unsigned char>(what[0]))) {
         unhandled("pl <size>");
     } else if (assets_.find(what + ".kx2")) {
@@ -5961,6 +5988,11 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         auto def = layout_.imagePlane.find({layer, index});
         const int32_t fallback = def == layout_.imagePlane.end() ? 0 : def->second;
         img->plane = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane - 27) : fallback;
+    } else if (what == "after") {
+        // sscript's `after` hands native 398 the object's engine plane (record +680: Happiness 2
+        // 0x03bcb2, Amakano 1 0x036597), which only planes get (the set-up loops over objects
+        // 27-58, Amakano 1 0x086df6; the slots' records keep the 0 their clear writes, 0x007533);
+        // the native does nothing for 0 (cs2.exe 0x542830, amakanoPE.exe 0x548b70).
     } else {
         unhandled(std::string(toString(layer)) + " " + what);
     }

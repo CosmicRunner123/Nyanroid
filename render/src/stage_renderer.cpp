@@ -1652,45 +1652,56 @@ void StageRenderer::setBlendMode(uint8_t mode) {
     blendMode_ = mode;
 }
 
-StageRenderer::PlaneXform StageRenderer::afterXform(const cs2::Stage& stage, int32_t plane, uint64_t frame,
-                                                    int32_t i) const {
+void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t frame,
+                               std::vector<cs2::AfterSnap>& out) const {
     const cs2::AfterImage& a = stage.planes.at(plane).after;
-    // Snapshot i: the plane i frames ago, pushed i steps further; before the history is full, the
-    // engine's initial snapshots trail back from where the plane was when it started.
-    auto at = [&](int32_t k) {
-        int64_t age = static_cast<int64_t>(frame - std::min(frame, a.start));
+    // Snapshot k: the plane k frames ago, pushed k steps further; before the history is full, the
+    // engine's first snapshots trail back from where the plane was when it started (cs2.exe
+    // 0x4ea3c0 puts snapshot k k steps back, and each update, 0x4e70c0, moves them one on).
+    const int64_t age = static_cast<int64_t>(frame - std::min(frame, a.start));
+    const int32_t n = a.steps();
+    out.resize(static_cast<size_t>(n) + 1);
+    PlaneXform first;
+    bool haveFirst = false;
+    for (int32_t k = 0; k <= n; ++k) {
+        // Mode 0 reads only the snapshots it shows (every interval-th), so a long interval stays
+        // cheap; modes 1-5 also read each copy's neighbours, and another mode shows nothing.
+        if (a.mode < 0 || a.mode > 5 || (a.mode == 0 && k % a.every() != 0)) continue;
         PlaneXform x;
         float steps;
         if (k <= age) {
             x = planeXform(stage, plane, frame - static_cast<uint64_t>(k));
             steps = static_cast<float>(k);
         } else {
-            x = planeXform(stage, plane, a.start);
+            if (!haveFirst) first = planeXform(stage, plane, a.start), haveFirst = true;
+            x = first;
             steps = static_cast<float>(2 * age - k);
         }
-        x.posX += a.dx * steps;
-        x.posY += a.dy * steps;
-        return x;
-    };
-    PlaneXform x = at(i);
-    float t = static_cast<float>(i) / static_cast<float>(std::max(1, a.steps()));
-    x.alpha = (x.alpha * 255.0f + (static_cast<float>(a.alpha) - x.alpha * 255.0f) * t) / 255.0f;
-    x.scaleX *= 1.0f + (a.scaleX - 1.0f) * t;
-    x.scaleY *= 1.0f + (a.scaleY - 1.0f) * t;
-    if (a.turns()) {
-        // Each copy is also turned the way the plane travelled through it (its neighbours'
-        // positions), on top of its own rotation.
-        PlaneXform prev = at(i - 1), next = at(i + 1);
-        float dx = next.posX - prev.posX, dy = next.posY - prev.posY;
-        if (dx != 0 || dy != 0) {
-            float r = std::atan2(dy, dx);
-            float c = std::cos(r), sn = std::sin(r);
-            // times a z turn by r: [c sn; -sn c]
-            float m00 = x.m00 * c - x.m01 * sn, m01 = x.m00 * sn + x.m01 * c;
-            float m10 = x.m10 * c - x.m11 * sn, m11 = x.m10 * sn + x.m11 * c;
-            x.m00 = m00, x.m01 = m01, x.m10 = m10, x.m11 = m11;
-        }
+        cs2::AfterSnap& s = out[static_cast<size_t>(k)];
+        s.x = x.posX + a.dx * steps;
+        s.y = x.posY + a.dy * steps;
+        s.z = a.dz * steps;
+        s.baseX = x.baseX, s.baseY = x.baseY;
+        s.m00 = x.m00, s.m01 = x.m01, s.m10 = x.m10, s.m11 = x.m11;
+        s.scaleX = x.scaleX, s.scaleY = x.scaleY;
+        s.alpha = static_cast<float>(std::lround(std::clamp(x.alpha, 0.0f, 1.0f) * 255.0f));
+        s.color = x.color;
     }
+}
+
+StageRenderer::PlaneXform StageRenderer::afterXform(const PlaneXform& like, const cs2::AfterDraw& d) {
+    PlaneXform x = like;
+    const cs2::AfterSnap& s = d.xf;
+    x.posX = s.x, x.posY = s.y;
+    // A part of the surface (modes 4 / 5) is drawn from its own corner: moving the base by as much
+    // puts plane-local (ox, oy) where (0, 0) would go.
+    x.baseX = s.baseX + d.ox, x.baseY = s.baseY + d.oy;
+    x.m00 = s.m00, x.m01 = s.m01, x.m10 = s.m10, x.m11 = s.m11;
+    x.scaleX = s.scaleX, x.scaleY = s.scaleY;
+    x.alpha = s.alpha / 255.0f;
+    x.color = s.color;
+    x.crop = d.crop;
+    x.cropX0 = d.x0, x.cropY0 = d.y0, x.cropX1 = d.x1, x.cropY1 = d.y1;
     return x;
 }
 
@@ -1704,12 +1715,27 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
         flush();
         setBlendMode(mode);
     }
-    // Afterimages: copies of the plane from the last frames, oldest first, under the plane.
+    // Afterimages: copies of the plane from the last frames, oldest first, under the plane, in the
+    // plane's blend (message 0x51 sets every copy's, cs2.exe 0x4e7450). In modes 4 / 5 the plane
+    // itself is drawn split and turned too (cs2::afterHead).
     if (p && p->after.count > 0) {
         const cs2::AfterImage& a = p->after;
-        for (int32_t i = a.steps(); i >= 1; --i) {
-            if (i % a.every() == 0) drawPlaneContent(stage, n, items, afterXform(stage, n, frame, i), frame);
+        // The plane's surface (the task's +0x164 / +0x168: its VRAM window). Fitted: the screen for
+        // a plane without one (where the engine would divide by 0).
+        auto win = vramWindow(stage, n);
+        const float w = win ? static_cast<float>((*win)[2]) : static_cast<float>(opt_.virtualWidth);
+        const float h = win ? static_cast<float>((*win)[3]) : static_cast<float>(opt_.virtualHeight);
+        afterSnaps(stage, n, frame, afterSnaps_);
+        const auto& sn = afterSnaps_;
+        const int32_t last = a.steps();
+        for (int32_t k = last; k >= 1; --k) {
+            cs2::AfterDraw d;
+            const cs2::AfterSnap& next = sn[static_cast<size_t>(std::min(k + 1, last))];
+            if (cs2::afterCopy(a, k, sn[static_cast<size_t>(k - 1)], sn[static_cast<size_t>(k)], next, w, h, d)) {
+                drawPlaneContent(stage, n, items, afterXform(xf, d), frame);
+            }
         }
+        if (a.splits() && last >= 1) xf = afterXform(xf, cs2::afterHead(a, sn[0], sn[1], w, h));
     }
     const cs2::Kx2Mesh* wave = p && p->raster && p->wave.dir >= 0 && !p->shape.empty() ? mesh(p->shape) : nullptr;
     if (wave) drawRaster(stage, n, items, xf, *wave, p->wave, frame);
@@ -1772,6 +1798,31 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
                       static_cast<GLsizei>(std::ceil(x1 - x0)), static_cast<GLsizei>(std::ceil(y1 - y0)));
             scissor = true;
         }
+    }
+    if (xf.crop) {
+        // An afterimage split (modes 4 / 5): only the part's rectangle, turned with the plane, and
+        // within the plane's shape when it has one (the stencil's 1 there goes up to 2).
+        flush();
+        if (!stencil) {
+            glEnable(GL_STENCIL_TEST);
+            glClearStencil(0);
+            glClear(GL_STENCIL_BUFFER_BIT);
+            glStencilFunc(GL_ALWAYS, 1, 0xFF);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+        } else {
+            glStencilFunc(GL_EQUAL, 1, 0xFF);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+        }
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        const Vec2 c[4] = {xf.apply(xf.cropX0, xf.cropY0), xf.apply(xf.cropX1, xf.cropY0), xf.apply(xf.cropX1, xf.cropY1),
+                           xf.apply(xf.cropX0, xf.cropY1)};
+        for (int i : {0, 1, 2, 0, 2, 3}) batch_.push_back({c[i].x, c[i].y, 0, 0, 1, 1, 1, 1});
+        batchMode_ = Mode::Solid;
+        flush();
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glStencilFunc(GL_EQUAL, stencil ? 2 : 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        stencil = true;
     }
     if (p && !p->video.empty()) {
         // The clip is the plane's picture, its top-left at the plane's local origin.
