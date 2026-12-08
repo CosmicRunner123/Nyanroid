@@ -12,6 +12,7 @@ add_library(nyan_core STATIC
   src/audio/mixer.cpp
   src/media/mpeg_video.cpp
   src/media/ffmpeg_video.cpp
+  src/media/audio_decoder.cpp
   src/cs2/blowfish.cpp
   src/cs2/mersenne_twister.cpp
   src/cs2/pe_resources.cpp
@@ -123,6 +124,8 @@ add_library(nyan_core STATIC
   src/diesel/movie_frames.cpp
   src/diesel/shake.cpp
   src/diesel/natives_sound.cpp
+  src/diesel/natives_sampler.cpp
+  src/diesel/natives_smoke.cpp
   src/diesel/natives_textobject.cpp
   src/diesel/natives_vmstate.cpp
   src/third_party_impl.cpp
@@ -139,7 +142,7 @@ option(NYAN_WITH_FFMPEG "Build FFmpeg for movies" ON)
 if(NYAN_WITH_FFMPEG)
   include(${PROJECT_SOURCE_DIR}/cmake/ffmpeg.cmake)
   target_link_libraries(nyan_core PRIVATE nyan_ffmpeg)
-  set_source_files_properties(src/media/ffmpeg_video.cpp PROPERTIES COMPILE_DEFINITIONS NYAN_HAVE_FFMPEG)
+  set_source_files_properties(src/media/ffmpeg_video.cpp src/media/audio_decoder.cpp PROPERTIES COMPILE_DEFINITIONS NYAN_HAVE_FFMPEG)
 endif()
 # Diesel Engine's vendored libraries (Squirrel 2.2.4, zstd's and libwebp's decoders): src/diesel/vendor.
 include(src/diesel/vendor/vendor.cmake)

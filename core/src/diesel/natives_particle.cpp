@@ -48,6 +48,10 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
     Tween rotate{3, 0.0f, 0.0f, 0.0f};        // +0x188 (now +0x1ac): degrees
     Tween color{3, 1.0f, 1.0f, 1.0f};         // +0x1d4 (now +0x1f8)
     TimedSpline spline;                       // +0x220
+    // sweetpool.exe: the emitter's own move (a Vector3D tween, +0x50c; now +0x530) and spline
+    // (+0x558), relative to the system's move.
+    Tween emitterMove{3, 0.0f, 0.0f, 0.0f};
+    TimedSpline emitterSpline;
     Tween frequency{1, 1.0f};                 // +0x280 (now +0x294)
     float timeScale = 1.0f;                   // +0x2ac
     int32_t renderingScene = 0;               // +0x2b0: drawn in a 3D scene (not here)
@@ -120,6 +124,13 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
     void placeMove(const std::array<float, 3>& p) {
         for (size_t i = 0; i < 3; ++i) move.nowNoPower[i] = p[i], move.now[i] = p[i] * move.power;
     }
+    // sweetpool.exe (0x4f1660, 0x4f1f10): the emitter's move at its spline's point.
+    void placeEmitter() {
+        for (size_t i = 0; i < 3; ++i) {
+            emitterMove.nowNoPower[i] = emitterSpline.point[i];
+            emitterMove.now[i] = emitterSpline.point[i] * emitterMove.power;
+        }
+    }
 
     // 0x5371c0: the fade, the colour and the matrix go to the system.
     void handOver() {
@@ -139,6 +150,8 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
         fade.step(h.clock);
         move.step(h.clock);
         if (spline.step(h.clock)) placeMove(spline.point);
+        emitterMove.step(h.clock);
+        if (emitterSpline.step(h.clock)) placeEmitter();
         scale.step(h.clock);
         rotate.step(h.clock);
         frequency.step(h.clock);
@@ -509,6 +522,74 @@ SQInteger beginSpline(HSQUIRRELVM v) {
     o->placeMove(o->spline.point);
     return 0;
 }
+// --- sweetpool.exe's emitter natives -------------------------------------------------------------
+// moveEmitter(x, y, z, ms, curve) (0x4f1410): with a system made, the emitter's move tween from
+// where it is (before its power) to the point less the system's move (+0x3ec, the move's now); the
+// curve read as unsigned, 61 or more becoming 0.
+SQInteger moveEmitter(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    if (!o->system) return 0;
+    std::array<float, 3> to{argFloat(v, 2) - o->move.now[0], argFloat(v, 3) - o->move.now[1], argFloat(v, 4) - o->move.now[2]};
+    o->emitterMove.moveTo(to, argI(v, 5), argI(v, 6));
+    return 0;
+}
+// resetEmitterSpline() (0x4f14f0): as resetSpline, on the emitter's spline.
+SQInteger resetEmitterSpline(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    o->emitterSpline.reset();
+    return 0;
+}
+// setEmitterSpline(x, y, z, time, weight) (0x4f1570): with a system made, a key at the point less the
+// system's move.
+SQInteger setEmitterSpline(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    if (!o->system) return 0;
+    o->emitterSpline.add({argFloat(v, 2) - o->move.now[0], argFloat(v, 3) - o->move.now[1], argFloat(v, 4) - o->move.now[2]},
+                         argI(v, 5), argFloat(v, 6));
+    return 0;
+}
+// beginEmitterSpline(time, curve) (0x4f1660): the spline started (vtable +4), the emitter's move put at
+// its point (before the power; now that times the power).
+SQInteger beginEmitterSpline(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    o->emitterSpline.begin(argI(v, 2), argI(v, 3));
+    o->placeEmitter();
+    return 0;
+}
+// getEmitterMove() (0x4f1af0): the emitter's move (now) plus the system's (+0x3ec) to SQMATH_RET_1..3,
+// 0 the fourth.
+SQInteger getEmitterMove(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    host(v).setResult(o->emitterMove.now[0] + o->move.now[0], o->emitterMove.now[1] + o->move.now[1],
+                      o->emitterMove.now[2] + o->move.now[2], 0.0f);
+    return 0;
+}
+// getEmitterMoveTimer / getEmitterSplineTimer (0x4f1c20 / 0x4f1c30): the tweens' timers (+0x510 /
+// +0x578).
+SQInteger getEmitterMoveTimer(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    return pushFloat(v, o->emitterMove.timer);
+}
+SQInteger getEmitterSplineTimer(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    return pushFloat(v, o->emitterSpline.t.timer);
+}
+// setMoveEmitterTimer(ms) (0x4f1ec0): the move's timer within [0, time], running if it has a time.
+SQInteger setMoveEmitterTimer(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    o->emitterMove.setTimer(argFloat(v, 2));
+    return 0;
+}
+// setEmitterSplineTimer(ms) (0x4f1f10): the spline's timer, its point worked out again (0x44bac0,
+// 0x44bb80), the emitter's move put there.
+SQInteger setEmitterSplineTimer(HSQUIRRELVM v) {
+    PARTICLE_SELF
+    if (o->emitterSpline.built()) o->emitterSpline.setTimer(argFloat(v, 2));
+    else o->emitterSpline.t.setTimer(argFloat(v, 2));
+    o->placeEmitter();
+    return 0;
+}
+
 // setTimeScale(s) (0x537b80): the system's, and the fade, move, scale, rotate and spline tweens'
 // (not the colour's or the frequency's).
 SQInteger setTimeScale(HSQUIRRELVM v) {
@@ -721,6 +802,15 @@ ClassNatives particleNatives() {
                  {"resetSpline", resetSpline},
                  {"setSpline", setSpline},
                  {"beginSpline", beginSpline},
+                 {"moveEmitter", moveEmitter},
+                 {"getEmitterMove", getEmitterMove},
+                 {"resetEmitterSpline", resetEmitterSpline},
+                 {"setEmitterSpline", setEmitterSpline},
+                 {"beginEmitterSpline", beginEmitterSpline},
+                 {"getEmitterMoveTimer", getEmitterMoveTimer},
+                 {"getEmitterSplineTimer", getEmitterSplineTimer},
+                 {"setMoveEmitterTimer", setMoveEmitterTimer},
+                 {"setEmitterSplineTimer", setEmitterSplineTimer},
                  {"setTimeScale", setTimeScale},
                  {"setSurface", setSurface},
                  {"setDither", setDither},

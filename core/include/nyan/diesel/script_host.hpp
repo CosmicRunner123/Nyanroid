@@ -56,6 +56,8 @@ public:
     void wheelEvent(int delta);
     // The window lost focus: held keys and buttons are released.
     void releaseInput();
+    // The size of the display the game is shown on (GetActiveMonitorInfo's monitor), in pixels.
+    void setMonitorSize(int width, int height);
     // The window's close button: the script's close callback, else quitting.
     void requestClose();
     // The game asked to quit (SQApp.exit, or closing without a callback).

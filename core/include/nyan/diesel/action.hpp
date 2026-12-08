@@ -61,4 +61,18 @@ struct Action1D {
 // The curve function `index` (0..160) at (src, dst, duration, time); out-of-range indexes use 0.
 float easing(int32_t index, float src, float dst, float duration, float time);
 
+// The highest curve index the running exe's tweens take; a higher one (read as unsigned) becomes 0.
+// 160 in the exes of Muramasa's generation (0x42fa80); 60 in sweetpool.exe, whose tween setters
+// (0x448e30, 0x449030) and the sprites' and texts' setters before them (0x4c6850, 0x4da530: index
+// < 61, else 0) know 61 curves. Process-wide: the script host sets it for its exe (one game a process).
+void setCurveLimit(int32_t limit);
+int32_t curveLimit();
+// An index as the tween setters keep it: itself if within the limit, else 0 (Muramasa's compare is
+// signed, a negative index kept; sweetpool.exe's is unsigned).
+inline int32_t limitCurve(int32_t index) {
+    int32_t limit = curveLimit();
+    if (limit == 0xa0) return index > limit ? 0 : index;
+    return static_cast<uint32_t>(index) > static_cast<uint32_t>(limit) ? 0 : index;
+}
+
 }  // namespace nyan::diesel

@@ -1,5 +1,6 @@
 # FFmpeg (LGPL 2.1 or later), built from its release source as an external project: only what the
-# engines' movies need (the ASF demuxer and the Windows Media video and audio decoders), as static
+# engines' movies and sounds need (the ASF and AVI demuxers, the Windows Media video and audio
+# decoders; the FLAC demuxer, parser and decoder for Diesel's FLAC music), as static
 # libraries, without assembly on x86 (no nasm needed). Gives the INTERFACE target `nyan_ffmpeg`.
 #
 # The tarball is downloaded once into third_party/downloads (git-ignored); set NYAN_FFMPEG_URL to a
@@ -19,8 +20,9 @@ set(_ff_flags
   --disable-programs --disable-doc --disable-network --disable-autodetect --disable-iconv
   --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample --disable-postproc
   --disable-everything
-  --enable-demuxer=asf
-  --enable-decoder=wmv1,wmv2,wmv3,vc1,wmav1,wmav2,wmapro
+  --enable-demuxer=asf,avi,flac
+  --enable-parser=flac,vc1
+  --enable-decoder=wmv1,wmv2,wmv3,vc1,wmav1,wmav2,wmapro,flac
   --cc=${CMAKE_C_COMPILER})
 
 if(ANDROID)

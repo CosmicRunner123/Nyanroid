@@ -22,4 +22,11 @@ struct OggInfo {
 // nullopt if the data is not an Ogg Vorbis stream.
 std::optional<OggInfo> readOggInfo(ByteSpan data);
 
+// The same from a FLAC stream's STREAMINFO block (its rate, channels and total samples; 0 samples
+// when the encoder left the total unknown). nullopt if the data is not FLAC.
+std::optional<OggInfo> readFlacInfo(ByteSpan data);
+
+// Ogg Vorbis, else FLAC (Mware picks the decoder by the file's extension, ".flac" for libFLAC).
+std::optional<OggInfo> readSoundInfo(ByteSpan data);
+
 }  // namespace nyan::diesel

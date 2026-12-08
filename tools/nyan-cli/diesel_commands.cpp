@@ -41,7 +41,8 @@ namespace {
 
 void usage() {
     std::puts(
-        "  Diesel Engine folders (Muramasa, You and Me and Her, Phantom of Inferno, Mojika, The Song of Saya):\n"
+        "  Diesel Engine folders (Muramasa, You and Me and Her, Phantom of Inferno, Mojika, The Song of Saya,\n"
+        "  Slow Damage, sweet pool):\n"
         "  nyan-cli info    <game-dir>                   The exe, the archive key, setting.ini, the archives\n"
         "  nyan-cli list    <game-dir> [filter]          Archive entries in search order (* = hidden by a\n"
         "                                                later archive with the same name)\n"
@@ -382,7 +383,7 @@ int cmdMovie(const std::string& dir, const std::string& path, double seconds, co
         std::fprintf(stderr, "%s: not in the archives\n", name.c_str());
         return 1;
     }
-    auto info = readAsfInfo(*file);
+    auto info = readMovieInfo(*file);
     if (info) {
         std::printf("%s: %dx%d, %.3f s%s\n", name.c_str(), info->width, info->height,
                     static_cast<double>(info->duration()) / 1e7, info->hasAudio ? ", sound" : "");

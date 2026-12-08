@@ -27,4 +27,22 @@ std::optional<OggInfo> readOggInfo(ByteSpan b) {
     return info;
 }
 
+std::optional<OggInfo> readFlacInfo(ByteSpan b) {
+    // "fLaC", then the first metadata block, which is always STREAMINFO (type 0, 34 bytes).
+    if (b.size() < 8 + 34 || std::memcmp(b.data(), "fLaC", 4) != 0 || (b[4] & 0x7f) != 0) return std::nullopt;
+    const uint8_t* s = b.data() + 8;
+    OggInfo info;
+    info.sampleRate = (static_cast<uint32_t>(s[10]) << 12) | (static_cast<uint32_t>(s[11]) << 4) | (s[12] >> 4);
+    info.channels = ((s[12] >> 1) & 7) + 1;
+    info.samples = (static_cast<int64_t>(s[13] & 0x0f) << 32) | (static_cast<int64_t>(s[14]) << 24) |
+                   (static_cast<int64_t>(s[15]) << 16) | (static_cast<int64_t>(s[16]) << 8) | s[17];
+    if (info.sampleRate == 0) return std::nullopt;
+    return info;
+}
+
+std::optional<OggInfo> readSoundInfo(ByteSpan b) {
+    if (auto ogg = readOggInfo(b)) return ogg;
+    return readFlacInfo(b);
+}
+
 }  // namespace nyan::diesel

@@ -1,5 +1,6 @@
 #include "nyan/diesel/action.hpp"
 
+#include <atomic>
 #include <cmath>
 
 namespace nyan::diesel {
@@ -20,6 +21,13 @@ constexpr int kCurves = sizeof(kEasing) / sizeof(kEasing[0]);
 float unsignedToFloat(int32_t v) { return static_cast<float>(static_cast<double>(v) + (v < 0 ? 4294967296.0 : 0.0)); }
 
 }  // namespace
+
+namespace {
+std::atomic<int32_t> gCurveLimit{0xa0};
+}  // namespace
+
+void setCurveLimit(int32_t limit) { gCurveLimit.store(limit, std::memory_order_relaxed); }
+int32_t curveLimit() { return gCurveLimit.load(std::memory_order_relaxed); }
 
 float easing(int32_t index, float src, float dst, float duration, float time) {
     if (index < 0 || index >= kCurves) index = 0;
@@ -51,8 +59,7 @@ void Action1D::set(float from, float to, int32_t timeMs, int32_t curveIndex) {
     timer = 0;
     src = from;
     dst = to;
-    if (curveIndex > 0xa0) curveIndex = 0;
-    tempo = curveIndex;
+    tempo = limitCurve(curveIndex);
     actionTime = unsignedToFloat(timeMs);
     if (actionTime == 0.0f) {
         active = 0;

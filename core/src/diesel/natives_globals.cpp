@@ -117,6 +117,8 @@ ClassNatives classNatives(const std::string& className) {
     if (className == "SQTrophy") return trophyNatives();
     if (className == "SQN1ScriptReader") return n1ScriptReaderNatives();
     if (className == "SQIniFileReader") return iniFileReaderNatives();
+    if (className == "SQSampler1D") return sampler1DNatives();
+    if (className == "SQSmoke") return smokeNatives();
     return {};
 }
 

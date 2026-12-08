@@ -27,6 +27,7 @@
 #include "nyan/diesel/sprite.hpp"
 #include "nyan/diesel/system_config.hpp"
 #include "nyan/diesel/text_layout.hpp"
+#include "natives_table.hpp"
 
 namespace nyan::diesel {
 
@@ -278,6 +279,11 @@ struct ScriptHost::Impl {
     LineBreakTables lineBreaks, lineBreakDefaults;
     // The older text code (TextLayout::older): an exe whose English layout knows no SMALL.
     bool olderText = false;
+    // Which exe of the natives table this is (its column), for natives that differ between them.
+    NativeExe exe = NativeExe::Unknown;
+    // The display the window is on (GetActiveMonitorInfo: the monitor's rectangle), as the session
+    // last gave it (ScriptHost::setMonitorSize); 0: the game's screen size.
+    int monitorWidth = 0, monitorHeight = 0;
     // The faces Windows would know: the game's font files (loaded on first use) and the host's
     // system fonts (ScriptHost::addSystemFont); fonts made from them, by font name.
     std::vector<std::shared_ptr<FontFace>> gameFaces, systemFaces;

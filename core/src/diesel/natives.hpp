@@ -42,6 +42,8 @@ std::vector<NativeImpl> exeNatives();
 std::vector<NativeImpl> n1Globals();       // natives_n1.cpp: The Song of Saya's own
 ClassNatives n1ScriptReaderNatives();
 ClassNatives iniFileReaderNatives();
+ClassNatives sampler1DNatives();  // natives_sampler.cpp: Slow Damage's own
+ClassNatives smokeNatives();      // natives_smoke.cpp: Slow Damage's own
 ClassNatives fileNatives();      // natives_file.cpp
 std::vector<NativeImpl> fileGlobals();
 std::vector<NativeImpl> textGlobals();  // natives_text.cpp

@@ -302,6 +302,18 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
     std::unique_ptr<TextImage> img;
     float timeScale = 1.0f;
     int32_t lock = 0, disused = 0, hidable = 0;
+    // sweetpool.exe: the colour filters SQText takes from the wrapper it shares with SQSprite
+    // (SQRenderingObject): tweens in the wrapper (colour balance +0x190, hue +0x1dc, saturation
+    // +0x208, brightness +0x234, glow +0x260, negaposi +0x28c, shading power +0x2b8), whose values
+    // the setters hand the CText (vtable +0x14c, +0x13c, +0x140, +0x144, +0x148, +0x150, +0x158),
+    // which hands them to every glyph sprite it holds (+0x384 .. +0x388).
+    struct Filters {
+        Tween balance{3, 1.0f, 1.0f, 1.0f};
+        Tween hue{1, 0.0f}, saturation{1, 0.0f}, brightness{1, 0.0f}, glow{1, 0.0f};
+        Tween negaposi{1, 0.0f}, shading{1, 0.0f};
+        int32_t shadingLevel = 0;      // CText's (vtable +0x154 / +0x184 / +0x188)
+        float shadingDensity = 0.0f;
+    } filters;
 
     TextObject(ScriptHost::Impl* h, std::string name) : host(h) {
         taskName = std::move(name);
@@ -327,6 +339,11 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         img->transition.step(h.clock);
         for (auto& t : img->fontColor) t.step(h.clock);
         for (auto& t : img->shadowColor) t.step(h.clock);
+        if (h.exe == NativeExe::SweetPool) {
+            for (Tween* t : {&filters.balance, &filters.hue, &filters.saturation, &filters.brightness, &filters.glow,
+                             &filters.negaposi, &filters.shading})
+                t->step(h.clock);
+        }
         auto own = [&h](TextChar& c) {
             if (c.moveSet) c.move.step(h.clock);
             if (c.fadeSet) c.fade.step(h.clock);
@@ -648,7 +665,9 @@ SQInteger setField(HSQUIRRELVM v) {
     TEXT_IMAGE
     o->img->settings.fieldWidth = argI(v, 2);
     o->img->settings.fieldHeight = argI(v, 3);
-    o->img->settings.fieldType = argI(v, 4);
+    // sweetpool.exe's setField takes the width and height only (0x4d91c0 -> CText vtable +0x78,
+    // 0x49a320: +0xb4 / +0xb8, then printed again if it holds text); it has no field type.
+    if (host(v).exe != NativeExe::SweetPool) o->img->settings.fieldType = argI(v, 4);
     o->img->relayout(host(v));
     return 0;
 }
@@ -1264,6 +1283,111 @@ TEXT_TWEEN(scale, scale, 2)
 TEXT_TWEEN(rotate, rotate, 3)
 #undef TEXT_TWEEN
 
+// --- sweetpool.exe's colour filters (TextObject::Filters) -------------------------------------------
+
+// The setters (value(s), ms, curve): the curve read as unsigned, 61 or more becoming 0; the tween
+// from its current value (now, after its power: the wrapper's +0x14 of the tween) to the value; with
+// no tween left running the value goes to the CText at once (else the update hands it on).
+void filterSet(Tween& t, float from, float to, int32_t ms, int32_t curve) {
+    t.set({from, 0.0f, 0.0f}, {to, 0.0f, 0.0f}, ms, curve);
+}
+// setColorBalance(r, g, b, ms, curve) (0x4da3b0): the target is normalize(rgb) - normalize(1, 1, 1)
+// + 1 for each component (a zero vector taken as (1, 1, 1)); the tween (Vector3D, 0x449030) from
+// where it is before its power.
+SQInteger setTextColorBalance(HSQUIRRELVM v) {
+    TEXT_SELF
+    std::array<float, 3> c{argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)};
+    float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    if (len == 0.0f) c = {1.0f, 1.0f, 1.0f}, len = std::sqrt(3.0f);
+    const float unit = 1.0f / std::sqrt(3.0f);
+    std::array<float, 3> to{};
+    for (size_t i = 0; i < 3; ++i) to[i] = c[i] / len - unit + 1.0f;
+    o->filters.balance.moveTo(to, argI(v, 5), argI(v, 6));
+    return 0;
+}
+// setColorHue / Brightness / Glow (0x4da530 / 0x4da5f0 / 0x4da650), setShadingPower (0x4da860):
+// each from its own value. setColorSaturation (0x4da590) starts its tween from the hue's value
+// (+0x1f0; SQSprite's 0x4c6890 takes its own +0x21c): the exe's, kept.
+SQInteger setTextColorHue(HSQUIRRELVM v) {
+    TEXT_SELF
+    filterSet(o->filters.hue, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    return 0;
+}
+SQInteger setTextColorSaturation(HSQUIRRELVM v) {
+    TEXT_SELF
+    filterSet(o->filters.saturation, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    return 0;
+}
+SQInteger setTextColorBrightness(HSQUIRRELVM v) {
+    TEXT_SELF
+    filterSet(o->filters.brightness, o->filters.brightness.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    return 0;
+}
+SQInteger setTextColorGlow(HSQUIRRELVM v) {
+    TEXT_SELF
+    filterSet(o->filters.glow, o->filters.glow.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    return 0;
+}
+SQInteger setTextShadingPower(HSQUIRRELVM v) {
+    TEXT_SELF
+    filterSet(o->filters.shading, o->filters.shading.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    return 0;
+}
+// setNegaposiPower(power, ms, curve) (0x4da7d0): from its own value; at once to the CText (+0x150).
+SQInteger setTextNegaposiPower(HSQUIRRELVM v) {
+    TEXT_SELF
+    filterSet(o->filters.negaposi, o->filters.negaposi.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    return 0;
+}
+// getColorBalance() (0x4ce310): the balance's now to SQMATH_RET_1..4 with 1 as the fourth.
+SQInteger getTextColorBalance(HSQUIRRELVM v) {
+    TEXT_SELF
+    const auto& n = o->filters.balance.now;
+    host(v).setResult(n[0], n[1], n[2], 1.0f);
+    return 0;
+}
+// The getters (0x4c6cf0, 0x4c6d00, 0x4c6d10, 0x447680, 0x4c6e40, 0x4c6e50: shared with SQSprite):
+// the tweens' now; the timers' (0x4c8670 .. 0x4c86c0): their elapsed time.
+#define TEXT_FILTER_GET(Name, member)                                             SQInteger getText##Name(HSQUIRRELVM v) {                                           TEXT_SELF                                                                      return pushFloat(v, o->filters.member.now[0]);                             }                                                                              SQInteger getText##Name##Timer(HSQUIRRELVM v) {                                    TEXT_SELF                                                                      return pushFloat(v, o->filters.member.timer);                              }
+TEXT_FILTER_GET(ColorHue, hue)
+TEXT_FILTER_GET(ColorSaturation, saturation)
+TEXT_FILTER_GET(ColorBrightness, brightness)
+TEXT_FILTER_GET(ColorGlow, glow)
+TEXT_FILTER_GET(NegaposiPower, negaposi)
+TEXT_FILTER_GET(ShadingPower, shading)
+#undef TEXT_FILTER_GET
+SQInteger getTextColorBalanceTimer(HSQUIRRELVM v) {
+    TEXT_SELF
+    return pushFloat(v, o->filters.balance.timer);
+}
+// The timer setters (0x4c8be0, 0x4c8c50, 0x4c8d00, 0x4c8db0, 0x4c8e60, 0x4dae60, 0x4daf30): the
+// timer within [0, time], running if it has a time, the value evaluated there (Tween::setTimer).
+#define TEXT_FILTER_SET_TIMER(Name, member)                                        SQInteger setText##Name##Timer(HSQUIRRELVM v) {                                    TEXT_SELF                                                                      o->filters.member.setTimer(argFloat(v, 2));                                    return 0;                                                                  }
+TEXT_FILTER_SET_TIMER(ColorBalance, balance)
+TEXT_FILTER_SET_TIMER(ColorHue, hue)
+TEXT_FILTER_SET_TIMER(ColorSaturation, saturation)
+TEXT_FILTER_SET_TIMER(ColorBrightness, brightness)
+TEXT_FILTER_SET_TIMER(ColorGlow, glow)
+TEXT_FILTER_SET_TIMER(NegaposiPower, negaposi)
+TEXT_FILTER_SET_TIMER(ShadingPower, shading)
+#undef TEXT_FILTER_SET_TIMER
+// setShadingParameter(level, density) (0x4da830 -> CText vtable +0x154), getShadingLevel /
+// getShadingDensity (0x4daa80 / 0x4daa90 -> +0x184 / +0x188): the CText's.
+SQInteger setTextShadingParameter(HSQUIRRELVM v) {
+    TEXT_IMAGE
+    o->filters.shadingLevel = argI(v, 2);
+    o->filters.shadingDensity = argFloat(v, 3);
+    return 0;
+}
+SQInteger getTextShadingLevel(HSQUIRRELVM v) {
+    TEXT_SELF
+    return pushInt(v, o->img ? o->filters.shadingLevel : 0);
+}
+SQInteger getTextShadingDensity(HSQUIRRELVM v) {
+    TEXT_SELF
+    return pushFloat(v, o->img ? o->filters.shadingDensity : 0.0f);
+}
+
 // isMoving() (0x522d40): the move (CText +0x310) or the bezier (+0x458) under way; Totono's CText
 // vtable +0x1dc (0x4aceb0: +0x330 / +0x474) and Phantom's (+0x35c / +0x4d0) the same. The spline
 // is not asked.
@@ -1468,6 +1592,38 @@ ClassNatives textObjectNatives() {
         {"clear", clear},
         {"getString", getString},
         {"setField", setField},
+        // sweetpool.exe's (registered only where the exe has them).
+        {"setColorBalance", setTextColorBalance},
+        {"setColorHue", setTextColorHue},
+        {"setColorSaturation", setTextColorSaturation},
+        {"setColorBrightness", setTextColorBrightness},
+        {"setColorGlow", setTextColorGlow},
+        {"setShadingPower", setTextShadingPower},
+        {"setNegaposiPower", setTextNegaposiPower},
+        {"getColorBalance", getTextColorBalance},
+        {"getColorHue", getTextColorHue},
+        {"getColorSaturation", getTextColorSaturation},
+        {"getColorBrightness", getTextColorBrightness},
+        {"getColorGlow", getTextColorGlow},
+        {"getNegaposiPower", getTextNegaposiPower},
+        {"getShadingPower", getTextShadingPower},
+        {"getShadingDensity", getTextShadingDensity},
+        {"getShadingLevel", getTextShadingLevel},
+        {"setShadingParameter", setTextShadingParameter},
+        {"getColorBalanceTimer", getTextColorBalanceTimer},
+        {"getColorHueTimer", getTextColorHueTimer},
+        {"getColorSaturationTimer", getTextColorSaturationTimer},
+        {"getColorBrightnessTimer", getTextColorBrightnessTimer},
+        {"getColorGlowTimer", getTextColorGlowTimer},
+        {"getNegaposiPowerTimer", getTextNegaposiPowerTimer},
+        {"getShadingPowerTimer", getTextShadingPowerTimer},
+        {"setColorBalanceTimer", setTextColorBalanceTimer},
+        {"setColorHueTimer", setTextColorHueTimer},
+        {"setColorSaturationTimer", setTextColorSaturationTimer},
+        {"setColorBrightnessTimer", setTextColorBrightnessTimer},
+        {"setColorGlowTimer", setTextColorGlowTimer},
+        {"setNegaposiPowerTimer", setTextNegaposiPowerTimer},
+        {"setShadingPowerTimer", setTextShadingPowerTimer},
         {"getFieldSize", getFieldSize},
         {"getFieldType", getFieldType},
         {"setFont", setFont},

@@ -109,6 +109,7 @@ public:
         double dt = std::chrono::duration<double>(now - last_).count();
         last_ = now;
         refresh_.add(dt);
+        host_->setMonitorSize(width, height);  // the display GetActiveMonitorInfo answers with
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;
         int steps = static_cast<int>(accumulator_ * rate);

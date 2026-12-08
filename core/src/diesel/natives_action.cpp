@@ -55,9 +55,16 @@ SQInteger resetTimer(HSQUIRRELVM v) {
     o->a.resetTimer();
     return 0;
 }
+// setTimer(ms) (0x54dac0: a float). sweetpool.exe's (0x508e50) takes an int, converted as unsigned
+// (a negative one a large time, so the end), the rest alike.
 SQInteger setTimer(HSQUIRRELVM v) {
     ACTION_SELF
-    o->a.setTimer(argFloat(v, 2));
+    if (host(v).exe == NativeExe::SweetPool) {
+        int32_t ms = static_cast<int32_t>(argInt(v, 2));
+        o->a.setTimer(static_cast<float>(static_cast<double>(ms) + (ms < 0 ? 4294967296.0 : 0.0)));
+    } else {
+        o->a.setTimer(argFloat(v, 2));
+    }
     return 0;
 }
 SQInteger getTimer(HSQUIRRELVM v) {

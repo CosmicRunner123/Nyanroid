@@ -16,6 +16,7 @@
 #include "nyan/common/file_source.hpp"
 #include "nyan/diesel/bytecode.hpp"
 #include "nyan/diesel/action.hpp"
+#include "nyan/diesel/tween.hpp"
 #include "nyan/diesel/archives.hpp"
 #include "nyan/diesel/crypto.hpp"
 #include "nyan/diesel/exe_info.hpp"
@@ -35,6 +36,7 @@
 #include "nyan/diesel/movie_clock.hpp"
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/movie_frames.hpp"
+#include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
@@ -746,6 +748,148 @@ void testOggInfo() {
     CHECK(!readOggInfo(Bytes(40, 0)).has_value());
 }
 
+// A made-up FLAC stream: STREAMINFO, then `blocks` frames of 256 stereo 16-bit samples stored
+// verbatim (left n * 10, right -n * 10 for sample n).
+Bytes makeFlac(int blocks) {
+    const int kBlock = 256;
+    int64_t total = static_cast<int64_t>(blocks) * kBlock;
+    Bytes f = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};
+    f.push_back(kBlock >> 8), f.push_back(kBlock & 0xff), f.push_back(kBlock >> 8), f.push_back(kBlock & 0xff);
+    for (int i = 0; i < 6; ++i) f.push_back(0);  // frame sizes unknown
+    uint32_t rate = 44100;
+    f.push_back(static_cast<uint8_t>(rate >> 12));
+    f.push_back(static_cast<uint8_t>(rate >> 4));
+    f.push_back(static_cast<uint8_t>(((rate & 0xf) << 4) | (1 << 1) | (15 >> 4)));  // 2 channels, 16 bits
+    f.push_back(static_cast<uint8_t>(((15 & 0xf) << 4) | ((total >> 32) & 0xf)));
+    for (int s = 24; s >= 0; s -= 8) f.push_back(static_cast<uint8_t>(total >> s));
+    for (int i = 0; i < 16; ++i) f.push_back(0);  // no MD5
+    auto crc8 = [](const uint8_t* p, size_t n) {
+        uint8_t c = 0;
+        for (size_t i = 0; i < n; ++i) {
+            c ^= p[i];
+            for (int k = 0; k < 8; ++k) c = static_cast<uint8_t>(c & 0x80 ? (c << 1) ^ 0x07 : c << 1);
+        }
+        return c;
+    };
+    auto crc16 = [](const uint8_t* p, size_t n) {
+        uint16_t c = 0;
+        for (size_t i = 0; i < n; ++i) {
+            c ^= static_cast<uint16_t>(p[i] << 8);
+            for (int k = 0; k < 8; ++k) c = static_cast<uint16_t>(c & 0x8000 ? (c << 1) ^ 0x8005 : c << 1);
+        }
+        return c;
+    };
+    for (int b = 0; b < blocks; ++b) {
+        size_t start = f.size();
+        // Fixed block size, block size from the 8-bit field, 44.1 kHz, two independent channels.
+        f.insert(f.end(), {0xff, 0xf8, 0x69, 0x18, static_cast<uint8_t>(b), kBlock - 1});
+        f.push_back(crc8(&f[start], f.size() - start));
+        for (int c = 0; c < 2; ++c) {
+            f.push_back(0x02);  // verbatim, no wasted bits
+            for (int i = 0; i < kBlock; ++i) {
+                int n = b * kBlock + i;
+                auto v = static_cast<int16_t>(c == 0 ? n * 10 : -n * 10);
+                f.push_back(static_cast<uint8_t>(static_cast<uint16_t>(v) >> 8));
+                f.push_back(static_cast<uint8_t>(v & 0xff));
+            }
+        }
+        uint16_t c16 = crc16(&f[start], f.size() - start);
+        f.push_back(static_cast<uint8_t>(c16 >> 8));
+        f.push_back(static_cast<uint8_t>(c16 & 0xff));
+    }
+    return f;
+}
+
+// FLAC: the length from STREAMINFO, and the mixer's decoder reading it in order and after seeks.
+void testFlac() {
+    Bytes flac = makeFlac(4);
+    auto info = readFlacInfo(flac);
+    CHECK(info && info->sampleRate == 44100 && info->channels == 2 && info->samples == 1024);
+    CHECK(readSoundInfo(flac).has_value());
+    CHECK(!readFlacInfo(Bytes(60, 0)).has_value());
+    if (!nyan::media::FfmpegVideo::available()) return;
+    auto dec = nyan::media::AudioDecoder::open(std::make_shared<const Bytes>(flac));
+    CHECK(dec != nullptr);
+    if (!dec) return;
+    CHECK(dec->channels() == 2 && dec->sampleRate() == 44100 && dec->frames() == 1024);
+    std::vector<float> all;
+    float tmp[300 * 2];
+    while (int got = dec->read(tmp, 300)) all.insert(all.end(), tmp, tmp + got * 2);
+    CHECK_EQ(all.size(), size_t{2048});
+    bool exact = all.size() == 2048;
+    for (size_t n = 0; n < all.size() / 2 && exact; ++n)
+        exact = all[n * 2] == static_cast<float>(n * 10) / 32768.0f && all[n * 2 + 1] == -static_cast<float>(n * 10) / 32768.0f;
+    CHECK(exact);
+    for (int64_t at : {600, 100, 1000, 0, 700}) {
+        CHECK(dec->seek(at));
+        int got = dec->read(tmp, 3);
+        CHECK(got == 3 && tmp[0] == static_cast<float>(at * 10) / 32768.0f && tmp[4] == static_cast<float>((at + 2) * 10) / 32768.0f);
+    }
+    CHECK(!nyan::media::AudioDecoder::open(std::make_shared<const Bytes>(Bytes(64, 0))));
+}
+
+// An AVI header list (made up): the video stream's BITMAPINFOHEADER size and FOURCC, an audio
+// stream listed, the length from the video stream header; an ASF reader refuses it.
+void testAviInfo() {
+    auto le = [](Bytes& b, uint32_t v) {
+        for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
+    };
+    auto chunk = [&](const char* id, const Bytes& body) {
+        Bytes c(id, id + 4);
+        le(c, static_cast<uint32_t>(body.size()));
+        c.insert(c.end(), body.begin(), body.end());
+        if (body.size() & 1) c.push_back(0);
+        return c;
+    };
+    auto list = [&](const char* type, const std::vector<Bytes>& parts) {
+        Bytes body(type, type + 4);
+        for (const auto& p : parts) body.insert(body.end(), p.begin(), p.end());
+        return chunk("LIST", body);
+    };
+    Bytes avih(56, 0);
+    avih[32] = 64, avih[36] = 48;  // the main header's size: used only without a stream's
+    auto strh = [&](const char* type, uint32_t scale, uint32_t rate, uint32_t length) {
+        Bytes h(type, type + 4);
+        h.resize(20, 0);
+        le(h, scale), le(h, rate), le(h, 0), le(h, length);
+        h.resize(56, 0);
+        return chunk("strh", h);
+    };
+    Bytes bih;
+    le(bih, 40), le(bih, 320), le(bih, static_cast<uint32_t>(-240)), le(bih, 0x00180001), le(bih, 0x31435657);
+    bih.resize(40, 0);
+    Bytes hdrl = list("hdrl", {chunk("avih", avih), list("strl", {strh("vids", 1001, 30000, 300), chunk("strf", bih)}),
+                               list("strl", {strh("auds", 1, 44100, 441000), chunk("strf", Bytes(18, 0))})});
+    Bytes file = {'R', 'I', 'F', 'F'};
+    le(file, static_cast<uint32_t>(4 + hdrl.size()));
+    file.insert(file.end(), {'A', 'V', 'I', ' '});
+    file.insert(file.end(), hdrl.begin(), hdrl.end());
+    MemoryFile f(file);
+    auto info = readAviInfo(f);
+    CHECK(info && info->width == 320 && info->height == 240 && info->videoCodec == 0x31435657 && info->hasAudio);
+    CHECK(info && info->duration() == 100100000);  // 300 frames at 30000 / 1001: 10.01 s
+    CHECK(!readAsfInfo(f).has_value() && readMovieInfo(f).has_value());
+    CHECK(!readAviInfo(MemoryFile(Bytes(64, 0))).has_value());
+}
+
+// The curve limit (Muramasa's generation 160 signed; sweetpool.exe 60 unsigned) and a tween's new
+// power (sweetpool.exe's volume tweens): now is the power times the curve's value.
+void testCurveLimitAndPower() {
+    setCurveLimit(0xa0);
+    CHECK(limitCurve(160) == 160 && limitCurve(161) == 0 && limitCurve(-1) == -1);
+    setCurveLimit(0x3c);
+    CHECK(limitCurve(60) == 60 && limitCurve(61) == 0 && limitCurve(-1) == 0);
+    setCurveLimit(0xa0);
+    Tween t(1, 0.0f);
+    t.set({0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f}, 0, 0);
+    t.setPower(0.5f);
+    CHECK(t.now[0] == 5.0f && t.nowNoPower[0] == 10.0f);
+    t.set({0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f}, 100, 0);
+    t.setTimer(50.0f);
+    t.setPower(2.0f);
+    CHECK(std::fabs(t.nowNoPower[0] - 5.0f) < 1e-5f && std::fabs(t.now[0] - 10.0f) < 1e-5f);
+}
+
 // Sprite quads (0x455b10 / 0x456400) and the hit test's point lookup (0x4584a0).
 void testSpriteGeometry() {
     auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
@@ -1299,6 +1443,9 @@ int main() {
     testRandom();
     testTextTokenizer();
     testOggInfo();
+    testFlac();
+    testAviInfo();
+    testCurveLimitAndPower();
     testSpriteGeometry();
     testTextLayout();
     testMovieClock();

@@ -9,7 +9,7 @@ Windows. The behaviour follows the engines' own executables, studied with Ghidra
 |---|---|
 | CatSystem2 | The Fruit, Labyrinth, and Eden of Grisaia; Nekopara Vol. 3; Amakano and Amakano 2 (Perfect Editions); Happiness 2! Sakura Celebration; Hatsumira; Himawari; Love's Sweet Garnish; REBELLIONS; Yukikoi Melt; Cyanotype Daydream |
 | White Album 2's engine | WHITE ALBUM2 Extended Edition (with the English patch) and its Special Contents |
-| Diesel Engine | Full Metal Daemon Muramasa; You and Me and Her; Phantom of Inferno; Mojika; The Song of Saya |
+| Diesel Engine | Full Metal Daemon Muramasa; You and Me and Her; Phantom of Inferno; Mojika; The Song of Saya; Slow Damage; sweet pool |
 
 **No games are included.** Nyanroid contains no code or data from the games it runs: play your own
 copies, copied from their install folders. It is not affiliated with or endorsed by the games'

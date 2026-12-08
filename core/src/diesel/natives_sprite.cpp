@@ -586,7 +586,7 @@ SQInteger createMovie(HSQUIRRELVM v) {
     }
     std::optional<AsfInfo> info;
     try {
-        info = readAsfInfo(*file);
+        info = readMovieInfo(*file);
     } catch (const std::exception& e) {
         if (h.log) h.log("movie " + path + ": " + e.what());
     }
@@ -1135,6 +1135,15 @@ SQInteger setVolume(HSQUIRRELVM v) {
     SPRITE_IMAGE
     o->img->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argI(v, 4));
     if (argI(v, 3) == 0 && o->movie) o->movie->applyVolume();
+    return 0;
+}
+// setVolumePower(p) (sweetpool.exe 0x4c7810, SQSprite and SQSpriteMask -> CSprite vtable +0x178,
+// 0x4468b0): the volume tween's (+0x304) power set and the tween re-evaluated (Tween::setPower), the
+// movie's volume (IMovie +0x3c) set at once to the new value.
+SQInteger setVolumePower(HSQUIRRELVM v) {
+    SPRITE_IMAGE
+    o->img->volume.setPower(argFloat(v, 2));
+    if (o->movie) o->movie->applyVolume();
     return 0;
 }
 // getVolume() (0x50ecf0, CSprite +0x510): the value before its power.
@@ -2179,6 +2188,7 @@ ClassNatives spriteNatives() {
         {"setColorLevelTimer", setColorLevelTimer},
         {"setVolume", setVolume},
         {"getVolume", getVolume},
+        {"setVolumePower", setVolumePower},
         {"getVolumeTimer", getVolumeTimer},
         {"setVolumeTimer", setVolumeTimer},
         {"setCenter", setCenter},

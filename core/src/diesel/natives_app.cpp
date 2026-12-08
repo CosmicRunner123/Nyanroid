@@ -814,6 +814,25 @@ SQInteger setClearTrue(HSQUIRRELVM v) {
     return 0;
 }
 
+// GetActiveMonitorInfo(): table or null (slow_damage_en.exe 0x4019c0, registered by its callback
+// 0x401ad0 through 0x403fd0 / 0x404210; no arguments): the monitor the app's window is on
+// (MonitorFromWindow with no flags, then GetMonitorInfoW) as a new table {width, height} of its
+// rectangle (rcMonitor), or null if GetMonitorInfoW fails. Here the display the session shows the
+// game on (ScriptHost::setMonitorSize; before any, the game's screen size).
+SQInteger getActiveMonitorInfo(HSQUIRRELVM v) {
+    auto& h = host(v);
+    int w = h.monitorWidth > 0 ? h.monitorWidth : h.screenWidth();
+    int hh = h.monitorHeight > 0 ? h.monitorHeight : h.screenHeight();
+    sq_newtable(v);
+    sq_pushstring(v, "width", -1);
+    sq_pushinteger(v, w);
+    sq_newslot(v, -3, SQFalse);
+    sq_pushstring(v, "height", -1);
+    sq_pushinteger(v, hh);
+    sq_newslot(v, -3, SQFalse);
+    return 1;
+}
+
 // --- Physics worlds -------------------------------------------------------------------------------
 
 // createPhysicsWorld(id): int (0x4f32f0 -> 0x42f1a0; totono_en.exe 0x430130, phantom.exe
@@ -899,7 +918,8 @@ ClassNatives trophyNatives() {
 }
 
 std::vector<NativeImpl> exeNatives() {
-    std::vector<NativeImpl> out = {{"IsEcoMode", isEcoMode}, {"RebootRequest", rebootRequest}, {"SetClearTrue", setClearTrue}};
+    std::vector<NativeImpl> out = {{"IsEcoMode", isEcoMode}, {"RebootRequest", rebootRequest}, {"SetClearTrue", setClearTrue},
+                                   {"GetActiveMonitorInfo", getActiveMonitorInfo}};
     for (const auto& n : n1Globals()) out.push_back(n);  // Saya_en.exe's (0x51a891, 0x51a8ab)
     return out;
 }
