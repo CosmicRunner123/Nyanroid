@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 41;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 42;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -49,6 +49,7 @@ constexpr uint32_t kVersion = 41;  // 2: read-message flags; 3: looping SE; 4: p
                                    //     has been picked (global data)
                                    // 40: the playing loops' sound positions and start delays
                                    // 41: afterimages' dz
+                                   // 42: the older sscripts' SE / voice records still named
 
 class Writer {
 public:
@@ -353,6 +354,12 @@ public:
             i32(key.first);
             i32(key.second);
             i32(v);
+        }
+        u32(static_cast<uint32_t>(r.onceSounds.size()));
+        for (const auto& [key, name] : r.onceSounds) {
+            i32(key.first);
+            i32(key.second);
+            str(name);
         }
         vars(r.vars);
         stage(r.pending);
@@ -786,6 +793,14 @@ public:
                 const int32_t kind = i32();
                 const int32_t ch = i32();
                 r.soundDelay[{kind, ch}] = i32();
+            }
+        }
+        if (version >= 42) {
+            uint32_t no = count();
+            for (uint32_t k = 0; k < no; ++k) {
+                const int32_t kind = i32();
+                const int32_t ch = i32();
+                r.onceSounds[{kind, ch}] = str();
             }
         }
         r.vars = vars();

@@ -81,6 +81,42 @@ std::vector<Instruction> instructions(ByteSpan kcs) {
 // An operand that is a number in the code (neither the stack, 0x40, nor memory, 0x10).
 bool immediate(const Instruction& in, int a) { return (in.type[a] & 0x50) == 0; }
 
+// The script's string constants as (VM address, bytes): the data after the code starts with a table
+// of (offset in the data, VM address) pairs, which ends where the first string begins. The
+// addresses are small in a main.kcs (Nekopara's from 0xb8), large in an sscript.kcs.
+std::vector<std::pair<int32_t, std::string>> stringConstants(ByteSpan kcs) {
+    std::vector<std::pair<int32_t, std::string>> out;
+    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return out;
+    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
+    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
+    if (codeAt < 0x34 || codeAt > kcs.size() || end < codeAt || end - codeAt < codeSize || end > 64u * 1024 * 1024) return out;
+    try {
+        const Bytes all = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
+        if (all.size() < static_cast<size_t>(codeSize) + 8) return out;
+        const uint8_t* data = all.data() + codeSize;
+        const size_t size = all.size() - codeSize;
+        const size_t table = std::min<size_t>(readLE32(data), size);
+        for (size_t o = 0; o + 8 <= table; o += 8) {
+            const uint32_t off = readLE32(data + o), vm = readLE32(data + o + 4);
+            if (off >= size) break;
+            const char* str = reinterpret_cast<const char*>(data + off);
+            out.emplace_back(static_cast<int32_t>(vm), std::string(str, strnlen(str, size - off)));
+        }
+    } catch (...) {
+        out.clear();
+    }
+    return out;
+}
+
+// The string constant a `push` pushes, null for anything else.
+const std::string* pushedConstant(const std::vector<std::pair<int32_t, std::string>>& strings, const Instruction& in) {
+    if (in.op != 0x25 || !immediate(in, 0)) return nullptr;
+    for (const auto& [vm, text] : strings) {
+        if (vm == in.value[0]) return &text;
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 size_t kcsNativeCallSites(ByteSpan kcs, int32_t native) {
@@ -199,6 +235,46 @@ std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
         out.emplace_back(key, code[i - 2].value[0]);
     }
     return out;
+}
+
+std::optional<std::string> kcsChoiceSaveComment(ByteSpan sscript) {
+    const auto strings = stringConstants(sscript);
+    const std::vector<Instruction> code = instructions(sscript);
+    auto stateIs = [&](size_t i, int32_t v) {
+        return code[i].op == 0x13 && (code[i].type[0] & 0x50) == 0x10 && immediate(code[i], 1) && code[i].value[1] == v;
+    };
+    for (size_t i = 0; i + 2 < code.size(); ++i) {
+        if (!stateIs(i, 15) || !stateIs(i + 1, 3) || code[i + 1].value[0] != code[i].value[0]) continue;
+        // The two `lor`, the `jz`, the message buffer pushed, the text, `callidx 14`.
+        for (size_t j = i + 3; j < code.size() && j < i + 12; ++j) {
+            if (code[j].op != 0x2b || code[j].value[0] != 14) continue;
+            if (const std::string* text = pushedConstant(strings, code[j - 1])) return *text;
+            break;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> kcsStringSettingDefault(ByteSpan main, std::string_view path) {
+    const auto strings = stringConstants(main);
+    std::vector<int32_t> keys;
+    for (const auto& [vm, text] : strings) {
+        if (text == path) keys.push_back(vm);
+    }
+    if (keys.empty()) return std::nullopt;
+    const std::vector<Instruction> code = instructions(main);
+    const std::string* copied = nullptr;
+    for (size_t i = 0; i < code.size(); ++i) {
+        // strcpy (native 13); LSG's main.kcs copies this default with native 1063 (0x005d8a).
+        if (i > 0 && code[i].op == 0x2b && (code[i].value[0] == 13 || code[i].value[0] == 1063)) {
+            if (const std::string* text = pushedConstant(strings, code[i - 1])) copied = text;
+        }
+        if (code[i].op == 0x25 && immediate(code[i], 0) && std::find(keys.begin(), keys.end(), code[i].value[0]) != keys.end()) {
+            if (copied) return *copied;
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace nyan::cs2
