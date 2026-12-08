@@ -5054,6 +5054,135 @@ void testChoiceWindowDialogRank() {
     fs::remove_all(dir);
 }
 
+// Window styles the engine finds wanting. sscript makes the window from the style's own record and
+// script (no stand-in style); a POS2 / SIZE2 reference to a picture or frame that is not there reads
+// 0, 0 (cs2.exe 0x62b080 / 0x62b310), so the text and name strings have no size; a script that is
+// not there leaves the window task empty (0x62cc29); a script without a text object has no layout.
+// A plane cut to its own size shows only what lies in it (0x65c810: the plane is a surface of its
+// size, none when 0 x 0). A save from before version 43 started the window with the old built-in
+// name, now "default".
+void testWindowThemeMissingParts() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-wndmiss-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // An HG-3 file of frame headers only: id, x, y, w, h (canvas 1280 x 720).
+    auto hg3 = [](const std::vector<std::array<int32_t, 5>>& frames) {
+        std::string out = "HG-3";
+        putLE32(out, 12);
+        putLE32(out, 0x300);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const auto& f = frames[i];
+            std::string tag = std::string("stdinfo", 7) + '\0';
+            putLE32(tag, 0);
+            putLE32(tag, 40);
+            for (int32_t v : {f[3], f[4], 32, f[1], f[2], 1280, 720, 1, f[1], f[2]}) putLE32(tag, static_cast<uint32_t>(v));
+            putLE32(out, i + 1 == frames.size() ? 0 : static_cast<uint32_t>(8 + tag.size()));
+            putLE32(out, static_cast<uint32_t>(f[0]));
+            out += tag;
+        }
+        return out;
+    };
+    const std::string window = "#DEFINE\nPLANE pl\nSTRING str\nSTRING name\n"
+                               "#OBJECT SIZE2 POS\npl $str900:0 0,0\n"
+                               "#OBJECT POS2 SIZE2 PL\nstr $str900:1 $str900:1 pl\nname $str900:2 $str900:2 pl\n"
+                               "#START\nnext WAIT\n#WAIT\n#MES_SETSTRING\nstr apend $str1000\n#END\n";
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"wnd.fes", fesFile(window)},
+        {"bare.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT SIZE2 POS\npl $str900:0 0,0\n#START\nnext WAIT\n#WAIT\n#END\n")},
+        {"clip.fes", fesFile("#DEFINE\nPLANE a\nPLANE z\nIMAGE in\nIMAGE out\nIMAGE gone\n"
+                             "#OBJECT SIZE POS PRI\na 10,10 100,100 10\nz 0,0 300,300 20\n"
+                             "#OBJECT FILE ID.0 PL POS PRI\nin pic 0 a 0,0 1\nout pic 0 a 50,50 2\ngone pic 0 z 0,0 3\n"
+                             "#START\nnext WAIT\n#WAIT\n#END\n")},
+    });
+    std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
+        {"full.hg3", hg3({{0, 0, 420, 1280, 300}, {1, 300, 560, 800, 120}, {2, 300, 520, 200, 30}})},
+        {"tiny.hg3", hg3({{0, 0, 0, 2, 2}})},
+        {"pic.hg3", hg3({{0, 0, 0, 40, 40}})},
+    });
+    std::ofstream(dir / "theme.int", std::ios::binary) << kifFile({
+        {"theme.xml", "<document>"
+                      "<plain><mes><script>wnd.fes</script><img00>full.hg3</img00></mes></plain>"
+                      "<frameless><mes><script>wnd.fes</script><img00>tiny.hg3</img00></mes></frameless>"
+                      "<pictureless><mes><script>wnd.fes</script><img00>lost.hg3</img00></mes></pictureless>"
+                      "<scriptless><mes><script>lost.fes</script><img00>full.hg3</img00></mes></scriptless>"
+                      "<textless><mes><script>bare.fes</script><img00>full.hg3</img00></mes></textless>"
+                      "</document>"},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        const WindowTheme theme = loadWindowTheme(assets, 1280, 720);
+        const WindowLayout* plain = theme.find("plain");
+        CHECK_EQ(plain != nullptr, true);
+        if (plain) {
+            CHECK_EQ(plain->script, std::string("wnd"));
+            CHECK_EQ(plain->text.x == 300 && plain->text.y == 560 && plain->text.w == 800 && plain->text.h == 120, true);
+            CHECK_EQ(plain->name.w == 200 && plain->name.h == 30, true);
+            CHECK_EQ(plain->nameHidden, false);
+        }
+        // Frames the picture lacks, or no picture: the script still runs, its strings of no size.
+        for (const char* style : {"frameless", "pictureless"}) {
+            const WindowLayout* L = theme.find(style);
+            CHECK_EQ(L != nullptr, true);
+            if (!L) continue;
+            CHECK_EQ(L->script, std::string("wnd"));
+            CHECK_EQ(L->text.w == 0 && L->text.h == 0, true);
+            CHECK_EQ(L->nameHidden, true);
+            CHECK_EQ(L->name.w == 0 && L->name.h == 0, true);
+        }
+        // No script: the style is there, its window task empty.
+        const WindowLayout* scriptless = theme.find("scriptless");
+        CHECK_EQ(scriptless != nullptr && scriptless->script.empty(), true);
+        CHECK_EQ(scriptless != nullptr && scriptless->image == "full", true);
+        // A script without a text object, and a style the XML lacks: no layout, no stand-in.
+        CHECK_EQ(theme.find("textless") == nullptr, true);
+        CHECK_EQ(theme.find("absent") == nullptr, true);
+        CHECK_EQ(theme.find("default") == nullptr, true);
+
+        // A plane cut to its size: the image in it clipped to its 10 x 10, the one past it dropped,
+        // and nothing of a plane of no size; uncut, all three as they are.
+        VarStore vars;
+        auto count = [](const std::vector<FesQuad>& quads) {
+            int n = 0;
+            for (const auto& q : quads) n += q.texture == "pic#0";
+            return n;
+        };
+        auto fes = FesInstance::load(assets, vars, "clip", 0);
+        CHECK_EQ(fes != nullptr, true);
+        if (fes) {
+            fes->tick(1);
+            auto quads = fes->draw(1);
+            CHECK_EQ(count(quads), 3);
+            fes->setSizeClip({"a", "z"});
+            quads = fes->draw(1);
+            CHECK_EQ(count(quads), 1);
+            for (const auto& q : quads) {
+                if (q.texture != "pic#0") continue;
+                CHECK_EQ(q.clip, true);
+                CHECK_EQ(q.clipX == 100 && q.clipY == 100 && q.clipW == 10 && q.clipH == 10, true);
+            }
+            fes->setSizeClip({});
+            CHECK_EQ(count(fes->draw(1)), 3);
+        }
+    }
+    fs::remove_all(dir);
+
+    // A save from before version 43: the old built-in first style is "default"; from 43 on a style
+    // is kept as named.
+    SaveFile s;
+    s.resume.pending.window.style = "meswnd";
+    auto data = encodeSave(s, 0);
+    CHECK_EQ(decodeSave(data, 0).resume.pending.window.style, std::string("meswnd"));
+    data[4] = 42;
+    CHECK_EQ(decodeSave(data, 0).resume.pending.window.style, std::string("default"));
+    s.resume.pending.window.style = "other";
+    data = encodeSave(s, 0);
+    data[4] = 42;
+    CHECK_EQ(decodeSave(data, 0).resume.pending.window.style, std::string("other"));
+}
+
 // `fesds` slots: sscript's `_SYS_SHOW` around the screens, the slot records a save keeps and what a
 // load does with them (slots 0 and 1 again where a != 0, 2 and 3 untouched).
 void testDisplaySlots() {
@@ -5253,6 +5382,18 @@ void testStoryInputModes() {
     CHECK_EQ(kcsSkipTestReadsAutoNumber(std::vector<uint8_t>(8, 0)), false);
     CHECK_EQ(kcsCaseSites(bytes(kcs(true, true)), static_cast<int32_t>(0xffff0019u)), size_t{1});
     CHECK_EQ(kcsCaseSites(bytes(kcs(true, false)), static_cast<int32_t>(0xffff0019u)), size_t{0});
+
+    // A style the theme lacks has no layout: the engine's style reader clears the style and fills it
+    // only from the theme's own entry (no substitute), so no "default" window stands in for it.
+    {
+        WindowTheme theme;
+        theme.styles["default"].script = "plainwnd";
+        theme.styles["quiet"].script = "plainwnd";  // its text box of no size
+        CHECK_EQ(theme.find("default") != nullptr, true);
+        CHECK_EQ(theme.find("quiet") != nullptr && theme.find("quiet")->text.w <= 0, true);
+        CHECK_EQ(theme.find("absent") == nullptr, true);
+        CHECK_EQ(theme.find("") == nullptr, true);
+    }
 
     // Window commands: key skip off with `frameoff` turns them all off, after the skip, auto and
     // Skip to Next Option rules and not at a choice; with btnmode those two rules are not there.
@@ -6491,6 +6632,7 @@ int main() {
     testDisplaySlots();
     testChoiceScreenRequests();
     testChoiceWindowDialogRank();
+    testWindowThemeMissingParts();
     testChoiceScreenSaveAndTexts();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();

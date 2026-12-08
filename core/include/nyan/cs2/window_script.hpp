@@ -153,9 +153,9 @@ public:
     // The speaker's name as the window script writes it into its `name` STRING (MES_SETNAME:
     // `name apend 【$str1001】` in Labyrinth's, Fruit's and Yukikoi's windows, nothing for some
     // speaker ids); nullopt when the style has no such object (the renderer uses the
-    // scene's name).
+    // scene's name) or the object is of no size (WindowLayout::nameHidden: nothing shows).
     std::optional<std::string> nameText() const {
-        if (!instance_ || !nameString_ || !haveName_) return std::nullopt;
+        if (!instance_ || !nameString_ || !haveName_ || nameHidden_) return std::nullopt;
         return nameText_;
     }
     // Its alignment in the name box (FesInstance::objectAlign): Amakano 1's and REBELLIONS'
@@ -175,8 +175,8 @@ public:
     }
     std::string subFont(bool* fixed) const { return instance_ ? instance_->stringFont("strsub", fixed) : (*fixed = true, std::string()); }
 
-    // The running window script and its first image ("<script>/<image>"), empty for none (the
-    // renderer's generic window).
+    // The running window script and its first image ("<script>/<image>"), empty for none (no
+    // window; the renderer's generic window only for a game without a window theme).
     const std::string& scriptStyle() const { return style_; }
 
     std::function<void(const std::string&)> log;
@@ -217,6 +217,7 @@ private:
     bool nameFresh_ = false;  // setName since the last wait began (the speaker of a message now up)
     bool redrawPending_ = false;  // a new style's script waits for `view`'s redraw (its name)
     bool nameString_ = false;  // the style's `name` is a STRING the script fills (MES_SETNAME)
+    bool nameHidden_ = false;  // and is of no size
     std::string nameText_;     // what MES_SETNAME put in it (UTF-8)
     void applyName();
     void applyColor();

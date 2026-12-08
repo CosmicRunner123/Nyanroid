@@ -112,7 +112,16 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
                                         const std::array<std::string, 4>& images, int32_t screenW, int32_t screenH) {
     const std::string& image = images[0];
     auto fesRef = assets.find(script);
-    if (!fesRef || image.empty()) return std::nullopt;
+    if (!fesRef) {
+        // sscript makes the window task and hands it the style's script whatever it is (Eden
+        // sscript 0x0005e5, REBELLIONS the same: native 66, the images through 276, the script
+        // through 447 untested); a script the task cannot load leaves it empty (cs2.exe 0x62cc29:
+        // the load 0x755d00 fails, the task's state -2). No window and no text: a layout without
+        // a script, its text box empty.
+        WindowLayout L;
+        L.image = stripExt(image);
+        return L;
+    }
     std::string text = decodeFes(fesRef->archive->read(*fesRef->entry));
     std::vector<std::string> lines;
     ObjectTable obj = parseObjects(text, lines);
@@ -153,8 +162,9 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             }
         }
     }
-    if (frames.empty()) return std::nullopt;
-    const FrameInfo canvas = frames[-1];
+    // A window image the archives lack gives every frame reference nothing (below); the script
+    // still runs, its window of no size.
+    const FrameInfo canvas = frames.count(-1) ? frames[-1] : FrameInfo{};
     L.originX = (screenW - canvas.w) / 2;
     L.originY = screenH - canvas.h;
 
@@ -168,15 +178,27 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         out = it->second;
         return true;
     };
-    // Position/size of an object: literal "x,y" (POS/SIZE) or a frame reference (POS2/SIZE2).
-    auto rect = [&](const std::map<std::string, std::string>& row, IRect& out) {
+    // The engine's reading of a POS2 / SIZE2 reference: the frame's offset or size, and 0, 0 when
+    // the image or the frame is not there (both outputs are zeroed first and set only when the
+    // frame is found: Nekopara cs2.exe 0x62b080 / 0x62b310, grisaia.exe 0x4f94f0 / 0x4f9750,
+    // Grisaia3.bin 0x4fa150 / 0x4fa3b0, Hatsumira 0x5d7f10 / 0x5d8170, Yukikoi 0x57da80 /
+    // 0x57dce0; the HG-3 frame search, cs2.exe 0x6a1e60, fails for an id the image lacks).
+    auto engineFrameRef = [&](const std::string& v, FrameInfo& out) {
+        if (v.find(':') == std::string::npos) return false;
+        if (!frameRef(v, out)) out = FrameInfo{};
+        return true;
+    };
+    // Position/size of an object: literal "x,y" (POS/SIZE) or a frame reference (POS2/SIZE2). With
+    // `engine`, a reference to a frame that is not there counts as the engine reads it (0, 0).
+    auto rect = [&](const std::map<std::string, std::string>& row, IRect& out, bool engine) {
         int32_t x = 0, y = 0, w = 0, h = 0;
         FrameInfo f;
+        auto ref = [&](const std::string& v) { return engine ? engineFrameRef(v, f) : frameRef(v, f); };
         bool havePos = false, haveSize = false;
         if (auto it = row.find("POS"); it != row.end() && pair(it->second, x, y)) havePos = true;
-        else if (auto it2 = row.find("POS2"); it2 != row.end() && frameRef(it2->second, f)) x = f.x, y = f.y, havePos = true;
+        else if (auto it2 = row.find("POS2"); it2 != row.end() && ref(it2->second)) x = f.x, y = f.y, havePos = true;
         if (auto it = row.find("SIZE"); it != row.end() && pair(it->second, w, h)) haveSize = true;
-        else if (auto it2 = row.find("SIZE2"); it2 != row.end() && frameRef(it2->second, f)) w = f.w, h = f.h, haveSize = true;
+        else if (auto it2 = row.find("SIZE2"); it2 != row.end() && ref(it2->second)) w = f.w, h = f.h, haveSize = true;
         if (!havePos || !haveSize) return false;
         out = {L.originX + x, L.originY + y, w, h};
         return true;
@@ -246,17 +268,23 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         }
     }
     std::string fallback;  // a script without that line: the STRING other than `name`
+    bool haveText = false;
     for (const auto& [name, row] : obj) {
         const std::string type = typeOf(name);
         if (type != "STRING" && type != "NVSTRING") continue;
         IRect r;
-        if (!rect(row, r)) continue;
+        // The text object and the name as the engine sizes them; the old guess (a script without
+        // MES_SETSTRING's line) only from frames that are there.
+        if (!rect(row, r, !textObj.empty() || name == "name")) continue;
         if (name == "name") {
-            L.name = r;
+            // A name string of no size (its frames not in the window image) shows nothing.
+            if (r.w <= 0 || r.h <= 0) L.nameHidden = true;
+            else L.name = r;
             continue;
         }
         if (!textObj.empty() && name != textObj) continue;
         L.text = r;
+        haveText = true;
         fallback = name;
         if (type == "NVSTRING") {
             L.novel = true;
@@ -376,16 +404,22 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             L.nameSize = std::atoi(tok[std::min<size_t>(5, tok.size() - 1)].c_str());
         }
     }
-    if (L.text.w <= 0) return std::nullopt;  // unrecognised script layout: use the generic window
+    // An unrecognised script layout (no text object found) has none. A text object of no size (its
+    // frames not in the window image, or the image not in the archives) is the engine's: its string
+    // is a 0 x 0 sprite (the text task takes the size with message 0x1c2 and draws the rectangle
+    // 0, 0 to that size, message 0x29: cs2.exe 0x634760), so its text is not seen.
+    if (!haveText) return std::nullopt;
     return L;
 }
 
 }  // namespace
 
 const WindowLayout* WindowTheme::find(const std::string& style) const {
+    // The style as named, no stand-in: sscript's window change (Eden 0x0045e8, REBELLIONS
+    // 0x004433) clears the style's record (native 36 over its 3520 bytes) and fills it only when
+    // the XML has the style (native 590), and the window it then makes (0x0005e5) gets an empty
+    // script name: no window, no text.
     auto it = styles.find(style);
-    if (it != styles.end()) return &it->second;
-    it = styles.find("default");
     return it != styles.end() ? &it->second : nullptr;
 }
 

@@ -835,12 +835,17 @@ int cmdWinTrace(const std::string& dir, const std::vector<std::string>& only) {
                         std::printf("%s spk=%s %s\n", key.c_str(), speaker.empty() ? "-" : speaker.c_str(),
                                     game.windowScript().traceSignature(player.frame()).c_str());
                         // NYAN_WINTRACE_STYLE=1: the window style and novel flag of each message and the
-                        // window script that draws it, on stderr ("none": the renderer's generic window).
+                        // window script that draws it, on stderr ("none": no window), whether the window is
+                        // up, and the style's layout ("full"; "notext": its text box is of no size, the text
+                        // unseen; "none": the theme has no such style).
                         if (traceStyle) {
                             const auto& w = player.stage().window;
                             const std::string& script = game.windowScript().scriptStyle();
-                            std::fprintf(stderr, "%s style=%s novel=%d script=%s\n", key.c_str(), w.style.empty() ? "-" : w.style.c_str(),
-                                         w.novel ? 1 : 0, script.empty() ? "none" : script.c_str());
+                            const WindowLayout* L = game.windowTheme().find(w.style);
+                            const char* layout = !L ? "none" : L->text.w > 0 && L->text.h > 0 ? "full" : "notext";
+                            std::fprintf(stderr, "%s style=%s novel=%d script=%s shown=%d layout=%s\n", key.c_str(),
+                                         w.style.empty() ? "-" : w.style.c_str(), w.novel ? 1 : 0, script.empty() ? "none" : script.c_str(),
+                                         w.visible ? 1 : 0, layout);
                         }
                         if (!saved && key == saveAt) saved = game.quickSave();
                         if (saved && !loaded && key == loadAt) {
@@ -969,11 +974,12 @@ int cmdTheme(const std::string& dir) {
     std::printf("screen %dx%d\n", game.config().width, game.config().height);
     for (const auto& [name, L] : game.windowTheme().styles) {
         std::printf("%-14s img=%s bg#%d origin=(%d,%d) text=(%d,%d %dx%d) name=(%d,%d %dx%d) face=(%d,%d) clip=(%d,%d %dx%d) "
-                    "sizes=%d/%d/%d/%d/%d name=%d%s\n",
+                    "sizes=%d/%d/%d/%d/%d name=%d%s%s%s\n",
                     name.c_str(), L.image.c_str(), L.backgroundFrames.empty() ? -1 : L.backgroundFrames.back(), L.originX, L.originY, L.text.x, L.text.y, L.text.w,
                     L.text.h, L.name.x, L.name.y, L.name.w, L.name.h, L.faceX, L.faceY, L.faceClip.x, L.faceClip.y,
                     L.faceClip.w, L.faceClip.h, L.fontSizes[0], L.fontSizes[1], L.fontSizes[2], L.fontSizes[3],
-                    L.fontSizes[4], L.nameSize, L.novel ? " novel(NVSTRING)" : "");
+                    L.fontSizes[4], L.nameSize, L.novel ? " novel(NVSTRING)" : "", L.nameHidden ? " name-unseen" : "",
+                    L.script.empty() ? " no-script(no window)" : "");
         // The window script as the engine starts it (theme images in $str900.., no MES_POS: the
         // sscript sends one only for a dragged position, 0x0038ec): where it puts its planes.
         if (L.script.empty()) continue;

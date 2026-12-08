@@ -3317,7 +3317,29 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             uint64_t frame;
             std::string mask;
             float maskX = 0, maskY = 0, maskW = 0, maskH = 0;
+            // setSizeClip: the plane's own area on the screen; what lies wholly outside is not drawn.
+            bool sized = false;
+            float sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
             ~ClipAfter() {
+                if (sized) {
+                    size_t keep = first;
+                    for (size_t k = first; k < out.size(); ++k) {
+                        FesQuad& q = out[k];
+                        float cx0 = sx0, cy0 = sy0, cx1 = sx1, cy1 = sy1;
+                        if (q.clip) {
+                            cx0 = std::max(cx0, q.clipX), cy0 = std::max(cy0, q.clipY);
+                            cx1 = std::min(cx1, q.clipX + q.clipW), cy1 = std::min(cy1, q.clipY + q.clipH);
+                        }
+                        const float x0 = std::max(cx0, *std::min_element(q.x, q.x + 4)), x1 = std::min(cx1, *std::max_element(q.x, q.x + 4));
+                        const float y0 = std::max(cy0, *std::min_element(q.y, q.y + 4)), y1 = std::min(cy1, *std::max_element(q.y, q.y + 4));
+                        if (x1 <= x0 || y1 <= y0) continue;
+                        q.clip = true;
+                        q.clipX = cx0, q.clipY = cy0, q.clipW = cx1 - cx0, q.clipH = cy1 - cy0;
+                        if (keep != k) out[keep] = std::move(q);
+                        ++keep;
+                    }
+                    out.resize(keep);
+                }
                 for (size_t k = first; k < out.size(); ++k) {
                     if (!mask.empty()) {
                         out[k].mask = mask;
@@ -3348,6 +3370,17 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         float calpha = loose ? 1.0f : worldAlpha(*c, frame);
         if (calpha <= 0) continue;
         Affine world = loose ? Affine{} : worldTransform(*c, frame);
+        if (!loose && c->type == "PLANE" && sizeClip_.count(c->name)) {
+            clipAfter.sized = true;
+            const float xs[4] = {0, 1, 1, 0}, ys[4] = {0, 0, 1, 1};
+            for (int k = 0; k < 4; ++k) {
+                float px, py;
+                world.apply(xs[k] * static_cast<float>(std::max(0, c->width)), ys[k] * static_cast<float>(std::max(0, c->height)), px, py);
+                if (k == 0) clipAfter.sx0 = clipAfter.sx1 = px, clipAfter.sy0 = clipAfter.sy1 = py;
+                clipAfter.sx0 = std::min(clipAfter.sx0, px), clipAfter.sy0 = std::min(clipAfter.sy0, py);
+                clipAfter.sx1 = std::max(clipAfter.sx1, px), clipAfter.sy1 = std::max(clipAfter.sy1, py);
+            }
+        }
         // A MASK object in the plane (column 0x3c, Happiness 2 cs2.exe 0x667cc0 -> object +0x288 ->
         // the sprite's draw mode, 0x594d50; the scripts give 4) is not drawn itself: the plane's
         // other images show through its picture's alpha, as the message window's face plane does

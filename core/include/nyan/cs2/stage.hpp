@@ -528,7 +528,8 @@ struct Choice {
 struct MessageWindow {
     bool visible = false;
     Tween alpha = Tween::constant(0);
-    std::string style = "meswnd";  // `view 1 <style>`
+    // `view 1 <style>`; the engine starts with "default" (Eden sscript 0x0df877, as a bare `view`).
+    std::string style = "default";
     bool novel = false;            // full-screen novel mode
     // Novel mode: where each message of the page starts in `text` (span index) and who speaks it.
     struct NovelLine {
