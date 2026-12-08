@@ -5357,12 +5357,15 @@ void testFesFocusRules() {
                           "#END\n")},
     });
     std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
-        {"lay.hg3", hg3({{5, 100, 100, 20, 410}, {6, 200, 100, 20, 400}})},
+        {"lay.hg3", hg3({{5, 100, 100, 20, 410}, {6, 200, 100, 20, 400}, {7, 100, 300, 410, 20}})},
         {"sk.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
                         {100, 4, 14, 12, 386}, {102, 0, 10, 20, 394}, {103, 0, 10, 20, 394}})},
         // A kit without the held picture (Yukikoi's, Eden's, Himawari's, Hatsumira's thumbs).
         {"sk2.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
                          {100, 4, 14, 12, 386}, {102, 0, 10, 20, 394}})},
+        // The same kit across (a SCROLL of TYPE 1).
+        {"skx.hg3", hg3({{0, 4, 4, 401, 12}, {1000, 8, 4, 5, 12}, {1001, 12, 4, 388, 12}, {1002, 401, 4, 5, 12},
+                         {100, 14, 4, 386, 12}, {102, 10, 0, 394, 20}, {103, 10, 0, 394, 20}})},
         // A SCROLL2 thumb: an end, the middle, the other end, plain / under the pointer / held.
         {"s2.hg3", hg3({{1, 0, 0, 20, 5}, {0, 0, 5, 20, 10}, {2, 0, 15, 20, 5}, {201, 0, 0, 20, 5},
                         {200, 0, 5, 20, 10}, {202, 0, 15, 20, 5}, {301, 0, 0, 20, 5}, {300, 0, 5, 20, 10},
@@ -5604,6 +5607,230 @@ void testFesFocusRules() {
         CHECK_EQ(drawn(*fes, 1, "sk2#100") || drawn(*fes, 1, "sk2#102"), false);
         fes->mouseUp(110, 330, false);
         CHECK_EQ(drawn(*fes, 1, "sk2#100"), true);
+    }
+    {
+        // SCROLL's track and thumb (grisaia.exe 0x4fd8f0 messages 9 / 6 / 10): a press on the track
+        // moves the value a view towards it, once, and tells the script; the
+        // thumb (frame 1001's place: track y 112..500 on the screen, middle 388 * 10 / 100 = 38
+        // long, travel 350, from frame 1000's top to the middle's end + frame 1002's height) is
+        // dragged from where it was held and the value is the nearest step; a thumb that fills
+        // the track shows its held picture and does not move.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SCROLL s\n"
+            "#OBJECT FILE PRI PRI_P DISP POS2\n"
+            "s sk 500 41000 1 lay:5\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#FULL\n"
+            "s page 0 5 10\n"
+            "s pos 0\n"
+            "next WAIT\n"
+            "#s.SCRL_P\n"
+            "$1 += 1\n"
+            "s getpos 2\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        auto thumbTop = [&](uint64_t frame) {
+            for (const auto& q : fes->draw(frame)) {
+                if (q.texture.rfind("sk#10", 0) == 0) return static_cast<int>(std::lround(std::min(q.y[0], q.y[2])));
+            }
+            return -1;
+        };
+        CHECK_EQ(thumbTop(1), 108);  // value 0: frame 1000's top
+        fes->mouseDown(110, 400, false);  // below the thumb: a view down
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(2), 10);
+        fes->tick(2);
+        fes->tick(3);  // held: no repeat
+        fes->mouseUp(110, 400, false);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(thumbTop(3), 108 + 38);  // (388 - 38) * 100 / 90 * 10 / 100
+        fes->click(110, 120, false);  // above the middle's top: a view up
+        CHECK_EQ(vars.get(1), 2);
+        CHECK_EQ(vars.get(2), 0);
+        // Held 10 px under the thumb's top and moved 70 px down: the middle moves 70 (thumb 70,
+        // the nearest step of 350 / 90 per value: 18).
+        fes->mouseDown(110, 118, false);
+        CHECK_EQ(drawn(*fes, 3, "sk#103"), true);
+        host.py = 188;
+        fes->pointerMove(110, 188);
+        CHECK_EQ(vars.get(2), 18);
+        CHECK_EQ(thumbTop(3), 108 + 70);  // where it is dragged, not yet on the step
+        fes->mouseUp(110, 188, false);
+        CHECK_EQ(thumbTop(3), 108 + 388 * 18 / 100);  // on the value's place
+        CHECK_EQ(drawn(*fes, 3, "sk#100"), true);
+        fes->invoke("FULL");
+        fes->tick(4);
+        const int32_t calls = vars.get(1);
+        fes->mouseDown(110, 300, false);  // the thumb fills the track: held, not dragged
+        CHECK_EQ(drawn(*fes, 4, "sk#103"), true);
+        fes->pointerMove(110, 350);
+        CHECK_EQ(vars.get(1), calls);
+        fes->mouseUp(110, 350, false);
+        CHECK_EQ(drawn(*fes, 4, "sk#100"), true);
+    }
+    {
+        // A SCROLL of TYPE 1 runs across (grisaia.exe 0x5e0be0 -> kcTaskCtrlScroll +0x68): the same
+        // kit turned, track x 112..500 on the screen; a press right of the middle pages forward, one
+        // left of it back, and the thumb is dragged along x.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SCROLL s\n"
+            "#OBJECT FILE PRI PRI_P DISP TYPE POS2\n"
+            "s skx 500 41000 1 1 lay:7\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#s.SCRL_P\n"
+            "$1 += 1\n"
+            "s getpos 2\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        auto thumbLeft = [&](uint64_t frame) {
+            for (const auto& q : fes->draw(frame)) {
+                if (q.texture.rfind("skx#10", 0) == 0) return static_cast<int>(std::lround(std::min(q.x[0], q.x[1])));
+            }
+            return -1;
+        };
+        CHECK_EQ(thumbLeft(1), 108);
+        fes->click(400, 310, false);  // right of the thumb: a view on
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(2), 10);
+        CHECK_EQ(thumbLeft(2), 108 + 38);
+        fes->click(120, 310, false);  // left of the middle: a view back
+        CHECK_EQ(vars.get(2), 0);
+        fes->mouseDown(118, 310, false);  // on the thumb: dragged 70 px right
+        CHECK_EQ(drawn(*fes, 3, "skx#103"), true);
+        host.px = 188;
+        fes->pointerMove(188, 310);
+        CHECK_EQ(vars.get(2), 18);
+        fes->mouseUp(188, 310, false);
+        CHECK_EQ(thumbLeft(3), 108 + 388 * 18 / 100);
+    }
+    {
+        // A button with an empty rectangle (no FILE, SIZE or SIZE2, or SIZE 0,0) is offered every
+        // press (grisaia.exe 0x4b8e70 IsRectEmpty) but never hovered (0x4b9150), and its script acts
+        // on the object it heard FOCUS for (0x4fa0f0 case 9): it takes no press, and the buttons
+        // under it keep theirs.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "BUTTON any\n"
+            "BUTTON zero\n"
+            "BUTTON hi\n"
+            "BUTTON lo\n"
+            "#OBJECT PRI\n"
+            "any 200\n"
+            "#OBJECT SIZE POS PRI ENABLE\n"
+            "zero 0,0 0,0 300 0\n"
+            "hi 20,20 100,100 400 1\n"
+            "lo 20,20 200,200 100 1\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#ZERO\n"
+            "any enable 0\n"
+            "zero enable 1\n"
+            "next WAIT\n"
+            "#any.FOCUS\n"
+            "$1 += 1\n"
+            "#any.PUSH_L\n"
+            "$2 += 1\n"
+            "#hi.PUSH_L\n"
+            "$3 += 1\n"
+            "#lo.PUSH_L\n"
+            "$4 += 1\n"
+            "#zero.PUSH_L\n"
+            "$5 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        host.px = host.py = 600;
+        fes->pointerMove(600, 600);
+        CHECK_EQ(vars.get(1), 0);
+        CHECK_EQ(fes->click(600, 600, false), false);
+        CHECK_EQ(vars.get(2), 0);
+        fes->click(110, 110, false);
+        CHECK_EQ(vars.get(3), 1);
+        fes->click(210, 210, false);
+        CHECK_EQ(vars.get(4), 1);
+        CHECK_EQ(vars.get(2), 0);
+        fes->invoke("ZERO");
+        fes->tick(3);
+        CHECK_EQ(fes->click(5, 700, false), false);
+        CHECK_EQ(vars.get(5), 0);
+    }
+    {
+        // A press a scroll bar takes on its track (grisaia.exe 0x4fd8f0 / Nekopara's cs2.exe
+        // 0x631860 message 9) has its release taken by the bar too (message 10): the script sees no
+        // click on nothing (a CG viewer's next-picture test), while one on empty space does.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "SCROLL s\n"
+            "SCROLL2 t\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 1 0,0\n"
+            "#OBJECT FILE PRI PRI_P DISP POS2\n"
+            "s sk 500 41000 1 lay:5\n"
+            "#OBJECT FILE PRI DISP POS2 PL\n"
+            "t s2 500 1 lay:6 pl\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 0\n"
+            "t page 0 100 10\n"
+            "t pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "if (_CLICK_L_!=0)\n"
+            "$9 += 1\n"
+            "endif\n"
+            "wait 1\n"
+            "next WAIT\n"
+            "#s.SCRL_P\n"
+            "$1 += 1\n"
+            "#t.SCRL_P\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        uint64_t f = 1;
+        auto run = [&](int n) {
+            for (int i = 0; i < n; ++i, ++f) fes->tick(f);
+        };
+        run(2);
+        host.px = 110, host.py = 400;
+        fes->pointerMove(110, 400);
+        CHECK_EQ(fes->click(110, 400, false), true);  // SCROLL's track: a view down
+        run(3);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(9), 0);
+        host.px = 210, host.py = 400;
+        fes->pointerMove(210, 400);
+        CHECK_EQ(fes->click(210, 400, false), true);  // SCROLL2's track
+        run(3);
+        CHECK_EQ(vars.get(2), 1);
+        CHECK_EQ(vars.get(9), 0);
+        host.px = 600, host.py = 600;
+        fes->pointerMove(600, 600);
+        CHECK_EQ(fes->click(600, 600, false), false);  // nothing: the script sees -1
+        run(3);
+        CHECK_EQ(vars.get(9) > 0, true);
     }
     {
         // SCROLL2 (Nekopara's cs2.exe 0x631860): pieces + 200 under the pointer, + 300 held (the

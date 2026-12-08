@@ -233,6 +233,12 @@ public:
         int32_t hitX = 0, hitY = 0, hitW = -1, hitH = -1, hitBaseX = 0, hitBaseY = 0;
         // PATHMODE (column 0x41, amakano2SPlus.exe 0x705310 -> row +0x37c -> object +0x5e4 by
         // 0x710e10 / 0x6f7c00): other than 0, a load takes FILE whole and sets the size every time.
+        // The picture load 0x6428b0 tests it (0x6f7c10) and then reads FILE as one file path
+        // (0x615fe0 -> 0x6736d0) where it otherwise splits FILE into names and looks each up as an
+        // image of the archives (0x6858d0 / 0x6855d0 -> 0x615e50: "image" and the archive index
+        // 0x519280); the size is set at every load (the other path only while -1, 0x6431b7). It is
+        // for the player's own pictures listed by FILELIST (not emulated), so here only the size
+        // rule is kept (see tick): the scripts give it to images alone, never to a button.
         int32_t pathMode = 0;
         // SIZE2 (column 0x36, the row's string +0x1e0, flag 0x800000 -> object +0x1c4 / +0x244, flag
         // +0x248: amakano2SPlus.exe 0x710ca0 -> 0x6f7070, grisaia.exe 0x5e0440 -> 0x5c69d0, Nekopara's
@@ -241,7 +247,8 @@ public:
         int32_t size2W = -1, size2H = -1;
         // A BUTTON's TYPE (column 0x37, the row parser 0x705310 -> object +0x260, set on the button
         // as +0x60c by 0x6f90d0; amakanoPlus.exe and amakano2SPlus.exe, the same addresses): other
-        // than 0, the input side tests the pointer against the picture's shape (see hitShape).
+        // than 0, the input side tests the pointer against the picture's shape (see hitShape). A
+        // SCROLL's TYPE is its direction, 1 across (see scrollKitBox).
         int32_t hitType = 0;
         // The picture whose shape is tested: the last that loaded (file and frame; -1: none yet).
         std::string hitFile;
@@ -307,7 +314,7 @@ public:
         // SLIDER: knob image FILE moving along the track rect (POS2 frame), value in [lo, hi].
         int32_t sliderLo = 0, sliderHi = 10, sliderValue = 0;
         int32_t sliderPage = 0;  // SCROLL: values one view shows
-        int32_t scrollGrab = 0, scrollThumb = 0;  // SCROLL2 while its thumb is dragged: where it was held, where it is
+        int32_t scrollGrab = 0, scrollThumb = 0;  // SCROLL / SCROLL2 while the thumb is dragged: where it was held, where it is
         // SCROLL / SCROLL2: the thumb's state, the offset of the pictures it shows (0 normal, 2 under
         // the pointer, 3 held: SCROLL 100 + state, SCROLL2 state * 100 + its pieces); the hover flag
         // of the thumb's input entry; the thumb's rectangle and whether its entries are on (shown
@@ -428,7 +435,7 @@ public:
     // Pointer input in virtual-screen coordinates. Hover changes fire FOCUS/UNFOCUS handlers.
     // The pointer is over one of this script's (or its child's) buttons.
     bool hovering() const { return hovered_ || (child_ && !child_->exited() && child_->hovering()); }
-    bool dragging() const { return dragging_ || (child_ && !child_->exited() && child_->dragging()); }
+    bool dragging() const { return dragging_ || barPressed_ || (child_ && !child_->exited() && child_->dragging()); }
     void clearHover();  // the pointer left this script's buttons (UNFOCUS)
     void pointerMove(float x, float y);
     // Another screen takes the input (a system screen over this one, a hidden window): the script's
@@ -692,6 +699,11 @@ private:
     const Object* hovered_ = nullptr;
     const Object* pressed_ = nullptr;
     Object* dragging_ = nullptr;
+    // A press a scroll bar took that drags nothing: its track (paged once), or a thumb that cannot
+    // move (a SCROLL thumb shows its picture + 3 until the release). The release goes to the bar's
+    // entry too, not to the script as a click (see mouseUp).
+    Object* barPressed_ = nullptr;
+    bool barThumb_ = false;  // that press was on the thumb
     // Click skipping (Amakano 1's cs2.exe; the update 0x60de30). `keyskip` (0x62c140) sets +0x5b0
     // (on: may a click hurry a wait; on at the start, 0x60d0c0), +0x5b4 (`ctrl`) and +0x70c
     // (`cont`). A left press sets the click flag +0x5ac (the input handler 0x60e480, event 2), which
@@ -765,9 +777,26 @@ private:
     bool scroll2Box(const Object& o, Scroll2Box& b) const;
     int32_t scroll2Thumb(const Object& o, const Scroll2Box& b) const;
     static int32_t scroll2Value(const Scroll2Box& b, int32_t thumb);
-    // A SCROLL's thumb (frames 1000-1002 its travel) along the track, from the picture's top: where
-    // it starts and how long it is.
+    // SCROLL (kcTaskCtrlScroll, grisaia.exe 0x4fc9c0 / 0x4fe2d0 / 0x4fe620): the thumb is frames
+    // 1000 (its top end), 1001 (its middle, scaled to the thumb's length) and 1002 (its bottom end);
+    // frame 1001's place is also the track the middle travels in. All along the bar (down, or to
+    // the right for TYPE 1), in the object's own pixels.
+    struct ScrollKitBox {
+        int32_t trackTop = 0;  // frame 1001's top (+0x300)
+        int32_t len = 0;       // frame 1001's height (+0x308)
+        int32_t thumb = 0;     // the middle's length (+0x30c)
+        int32_t travel = 0;    // how far the middle moves (+0x304; see scrollKitBox)
+        int32_t span = 0;      // the values run 0..span
+        int32_t topCap = 0;    // frame 1000's top less frame 1001's (+0x310)
+        int32_t bottomCap = 0; // frame 1002's height
+        int32_t pos = 0;       // the middle's place (+0x328): from the value, or where it is dragged
+    };
+    bool scrollKitBox(const Object& o, ScrollKitBox& b) const;
+    // A SCROLL's thumb along the track, from the picture's top (left for TYPE 1): where it starts
+    // and how long it is.
     bool scrollKitThumb(const Object& o, float& top, float& len) const;
+    // The point's place along a SCROLL kit's bar, in the object's pixels (false: no track).
+    bool scrollKitLocal(const Object& o, float x, float y, float& along) const;
     // The thumb's input entry on the screen (false: not tested, as while it is dragged).
     bool scrollThumbRect(const Object& o, std::array<double, 4>& r) const;
     // The scroll bar whose input entry (thumb or track) is the first one at a point where the
@@ -777,8 +806,7 @@ private:
     static bool scrollOn(const Object& o) { return o.disp && o.enable; }
     // The hover moved to this thumb (or to none): the thumbs' entries hear FOCUS / UNFOCUS.
     void scrollHoverTo(const Object* thumb);
-    // The SCROLL2 under a point, and the point along and across its track.
-    Object* scroll2At(float x, float y, float& along, float& across);
+    // A point along and across a SCROLL2's track.
     bool scroll2Local(const Object& o, float x, float y, float& along, float& across) const;
     bool fileExists(const std::string& path) const;
     // `archive.int/entry` as fileExists finds it (an update archive's copy first), else an asset.
