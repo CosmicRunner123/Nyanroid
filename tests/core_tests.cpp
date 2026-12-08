@@ -3093,7 +3093,6 @@ void testUnknownWordsAndPlaneLists() {
         const AfterImage& a = planes.at(6).after;
         CHECK_EQ(a.every(), 1);
         CHECK_EQ(a.steps(), 8);
-        CHECK_EQ(a.turns(), true);
     }
     fs::remove_all(dir);
 }
@@ -3117,6 +3116,11 @@ void testAfterImageModes() {
     AfterImage a;
     a.count = 4, a.alpha = 50, a.scaleX = 0.8f, a.scaleY = 0.8f;
     AfterDraw d;
+    // Copy k shows once k updates have filled its snapshot (cs2.exe 0x4ea3c0 / 0x4e70c0, record +8).
+    CHECK_EQ(AfterImage::shows(1, 0), false);
+    CHECK_EQ(AfterImage::shows(1, 1), true);
+    CHECK_EQ(AfterImage::shows(4, 3), false);
+    CHECK_EQ(AfterImage::shows(4, 4), true);
     // Mode 3: copies 1..N-1, unturned going left, x stretched by the neighbours' distance (20) over
     // the surface width, y scale and opacity linear (cut to whole numbers); copy N none.
     a.mode = 3;

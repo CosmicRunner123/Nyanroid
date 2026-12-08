@@ -363,9 +363,16 @@ struct Raster {
 // image slot's `after` does nothing), and the plane task (kcTaskSimplePlane, message 0x4f; set-up
 // 0x4ea3c0, copies made 0x4e6800, update 0x4e70c0) keeps N + 1 snapshots of the plane (N = count x
 // interval; the interval is 2 in mode 1 and 1 in modes 2-5), shifting them one per frame: snapshot
-// k is where the plane was k frames ago, moved k (dx, dy, dz) further (before the history is full,
-// a trail back from where the plane started). Each snapshot k >= 1 is a plane of its own (a copy)
-// showing the same VRAM window; afterCopy gives how each mode draws it.
+// k is where the plane was k frames ago, moved k (dx, dy, dz) further. Each snapshot k >= 1 is a
+// plane of its own (a copy) showing the same VRAM window; afterCopy gives how each mode draws it.
+// Each snapshot also holds whether the plane was shown (record +8): the set-up writes 0 for every
+// copy and the plane's own flag for snapshot 0 (0x4ea3c0 via 0x57af00), each update shifts it one
+// on with the rest and puts the plane's flag in snapshot 0 again (0x4e70c0), and every mode shows
+// a copy by it (0x57be80(copy, record +8)). So copy k first shows once k updates have run since the
+// `after` (shows()), and only if the plane was shown k frames ago; the snapshots not yet filled
+// (the set-up's trail back from where the plane was, k steps back) are only the shown copies'
+// neighbours. Hiding the plane (messages 0x2f / 0x30) hides every copy at once (0x4eaa20(0)) and
+// stops the updates (task +0x14c), so a hidden plane shows no copies either.
 struct AfterImage {
     int32_t count = 0, interval = 1, mode = 0, priority = -10;
     float dx = 0, dy = 0, dz = 0;
@@ -376,7 +383,9 @@ struct AfterImage {
     uint64_t start = 0;
     int32_t every() const { return mode == 1 ? 2 : mode >= 2 && mode <= 5 ? 1 : std::max(1, interval); }
     int32_t steps() const { return count * every(); }
-    bool turns() const { return mode >= 1 && mode <= 3; }
+    // Copy k (1..steps()) is shown `age` updates after the `after` (see above); fitted: the first
+    // update is the frame after the command's (the same model as the snapshots' positions).
+    static bool shows(int32_t k, int64_t age) { return k <= age; }
     bool splits() const { return mode == 4 || mode == 5; }
 };
 
@@ -389,6 +398,7 @@ struct AfterSnap {
     float scaleX = 1, scaleY = 1;
     float alpha = 255;
     uint32_t color = 0xFFFFFFFF;  // the plane's `color` then: a copy keeps its snapshot's (0x4e8dd0's 0x57b940)
+    bool shown = true;  // record +8: the plane was shown then, and the updates have filled it
 };
 // How one afterimage copy (or, in modes 4 and 5, the plane itself) is drawn. crop: only the plane's
 // surface [x0, x1) x [y0, y1) (plane-local), moved so that (ox, oy) is its local origin: the

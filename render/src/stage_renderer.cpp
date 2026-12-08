@@ -1655,9 +1655,10 @@ void StageRenderer::setBlendMode(uint8_t mode) {
 void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t frame,
                                std::vector<cs2::AfterSnap>& out) const {
     const cs2::AfterImage& a = stage.planes.at(plane).after;
-    // Snapshot k: the plane k frames ago, pushed k steps further; before the history is full, the
-    // engine's first snapshots trail back from where the plane was when it started (cs2.exe
-    // 0x4ea3c0 puts snapshot k k steps back, and each update, 0x4e70c0, moves them one on).
+    // Snapshot k: the plane k frames ago, pushed k steps further. The snapshots the updates have not
+    // filled yet (k > age) trail back from where the plane was when it started (cs2.exe 0x4ea3c0
+    // puts snapshot k k steps back, and each update, 0x4e70c0, moves them one on); their copies are
+    // not shown (cs2::AfterImage::shows), but they are their shown neighbours' (modes 1-5).
     const int64_t age = static_cast<int64_t>(frame - std::min(frame, a.start));
     const int32_t n = a.steps();
     out.resize(static_cast<size_t>(n) + 1);
@@ -1666,7 +1667,10 @@ void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t 
     for (int32_t k = 0; k <= n; ++k) {
         // Mode 0 reads only the snapshots it shows (every interval-th), so a long interval stays
         // cheap; modes 1-5 also read each copy's neighbours, and another mode shows nothing.
-        if (a.mode < 0 || a.mode > 5 || (a.mode == 0 && k % a.every() != 0)) continue;
+        if (a.mode < 0 || a.mode > 5 || (a.mode == 0 && k % a.every() != 0)) {
+            out[static_cast<size_t>(k)].shown = false;
+            continue;
+        }
         PlaneXform x;
         float steps;
         if (k <= age) {
@@ -1686,6 +1690,8 @@ void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t 
         s.scaleX = x.scaleX, s.scaleY = x.scaleY;
         s.alpha = static_cast<float>(std::lround(std::clamp(x.alpha, 0.0f, 1.0f) * 255.0f));
         s.color = x.color;
+        // Record +8: the plane's show flag then; 0 in the snapshots not filled yet (0x4ea3c0).
+        s.shown = cs2::AfterImage::shows(k, age) && x.visible;
     }
 }
 
@@ -1709,6 +1715,8 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     auto pit = stage.planes.find(n);
     const cs2::Plane* p = pit == stage.planes.end() ? nullptr : &pit->second;
     PlaneXform xf = planeXform(stage, n, frame);
+    // A hidden plane's afterimage copies are hidden with it (cs2.exe 0x4e7450, messages 0x2f / 0x30:
+    // 0x4eaa20(0) hides every copy and task +0x14c stops the updates).
     if (!xf.visible) return;
     uint8_t mode = p ? p->blendMode : 0;
     if (mode) {
@@ -1731,7 +1739,8 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
         for (int32_t k = last; k >= 1; --k) {
             cs2::AfterDraw d;
             const cs2::AfterSnap& next = sn[static_cast<size_t>(std::min(k + 1, last))];
-            if (cs2::afterCopy(a, k, sn[static_cast<size_t>(k - 1)], sn[static_cast<size_t>(k)], next, w, h, d)) {
+            if (sn[static_cast<size_t>(k)].shown &&
+                cs2::afterCopy(a, k, sn[static_cast<size_t>(k - 1)], sn[static_cast<size_t>(k)], next, w, h, d)) {
                 drawPlaneContent(stage, n, items, afterXform(xf, d), frame);
             }
         }
