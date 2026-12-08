@@ -801,6 +801,7 @@ int cmdWinTrace(const std::string& dir, const std::vector<std::string>& only) {
         const std::string v = l;
         if (const size_t comma = v.find(','); comma != std::string::npos) saveAt = v.substr(0, comma), loadAt = v.substr(comma + 1);
     }
+    const bool traceStyle = std::getenv("NYAN_WINTRACE_STYLE") != nullptr;
     std::vector<std::string> scenes = only;
     if (scenes.empty()) {
         Game game(std::make_unique<DirectoryGameFolder>(dir), nullptr);
@@ -833,6 +834,14 @@ int cmdWinTrace(const std::string& dir, const std::vector<std::string>& only) {
                         for (char& ch : speaker) if (ch == ' ' || ch == '|') ch = '_';
                         std::printf("%s spk=%s %s\n", key.c_str(), speaker.empty() ? "-" : speaker.c_str(),
                                     game.windowScript().traceSignature(player.frame()).c_str());
+                        // NYAN_WINTRACE_STYLE=1: the window style and novel flag of each message and the
+                        // window script that draws it, on stderr ("none": the renderer's generic window).
+                        if (traceStyle) {
+                            const auto& w = player.stage().window;
+                            const std::string& script = game.windowScript().scriptStyle();
+                            std::fprintf(stderr, "%s style=%s novel=%d script=%s\n", key.c_str(), w.style.empty() ? "-" : w.style.c_str(),
+                                         w.novel ? 1 : 0, script.empty() ? "none" : script.c_str());
+                        }
                         if (!saved && key == saveAt) saved = game.quickSave();
                         if (saved && !loaded && key == loadAt) {
                             loaded = game.quickLoad();
@@ -960,11 +969,11 @@ int cmdTheme(const std::string& dir) {
     std::printf("screen %dx%d\n", game.config().width, game.config().height);
     for (const auto& [name, L] : game.windowTheme().styles) {
         std::printf("%-14s img=%s bg#%d origin=(%d,%d) text=(%d,%d %dx%d) name=(%d,%d %dx%d) face=(%d,%d) clip=(%d,%d %dx%d) "
-                    "sizes=%d/%d/%d/%d/%d name=%d\n",
+                    "sizes=%d/%d/%d/%d/%d name=%d%s\n",
                     name.c_str(), L.image.c_str(), L.backgroundFrames.empty() ? -1 : L.backgroundFrames.back(), L.originX, L.originY, L.text.x, L.text.y, L.text.w,
                     L.text.h, L.name.x, L.name.y, L.name.w, L.name.h, L.faceX, L.faceY, L.faceClip.x, L.faceClip.y,
                     L.faceClip.w, L.faceClip.h, L.fontSizes[0], L.fontSizes[1], L.fontSizes[2], L.fontSizes[3],
-                    L.fontSizes[4], L.nameSize);
+                    L.fontSizes[4], L.nameSize, L.novel ? " novel(NVSTRING)" : "");
         // The window script as the engine starts it (theme images in $str900.., no MES_POS: the
         // sscript sends one only for a dragged position, 0x0038ec): where it puts its planes.
         if (L.script.empty()) continue;

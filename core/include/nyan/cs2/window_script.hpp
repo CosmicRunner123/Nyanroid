@@ -175,6 +175,10 @@ public:
     }
     std::string subFont(bool* fixed) const { return instance_ ? instance_->stringFont("strsub", fixed) : (*fixed = true, std::string()); }
 
+    // The running window script and its first image ("<script>/<image>"), empty for none (the
+    // renderer's generic window).
+    const std::string& scriptStyle() const { return style_; }
+
     std::function<void(const std::string&)> log;
 
 private:

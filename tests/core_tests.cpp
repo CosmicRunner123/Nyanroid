@@ -4547,6 +4547,22 @@ void testSceneFlow() {
                             {T::Command, "view 0 meswnd"},
                             {T::Command, "baseimg"},
                             {T::Input, ""}})},
+        // `view` changes only the style, `novel` only the flag (a novel window need not be
+        // called "novel").
+        {"nv.cst", cstFile({{T::Command, "novel on"},
+                            {T::Command, "view 1 nv1"},
+                            {T::Message, "A"},
+                            {T::Input, ""},
+                            {T::Command, "view 1 novel"},
+                            {T::Command, "novel off"},
+                            {T::Message, "B"},
+                            {T::Input, ""},
+                            {T::Command, "novel 1+1"},
+                            {T::Message, "C"},
+                            {T::Input, ""},
+                            {T::Command, "novel"},
+                            {T::Message, "D"},
+                            {T::Input, ""}})},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -4663,6 +4679,20 @@ void testSceneFlow() {
             CHECK_EQ(shownAgain, true);
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
             CHECK_EQ(p.takeBaseImageRequest(), 0);
+        }
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("nv");
+            const std::pair<const char*, bool> expect[] = {{"nv1", true}, {"novel", false}, {"novel", true}, {"novel", false}};
+            for (const auto& [style, novel] : expect) {
+                for (int k = 0; k < 10 && p.state() != ScenePlayer::State::Input; ++k) p.tick();
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                CHECK_EQ(p.stage().window.style, std::string(style));
+                CHECK_EQ(p.stage().window.novel, novel);
+                p.revealAll();
+                p.advance();
+            }
         }
     }
     fs::remove_all(dir);

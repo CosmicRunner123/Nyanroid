@@ -905,10 +905,11 @@ bool ScenePlayer::renderTransitionUp() const {
 }
 
 void ScenePlayer::applyViewStyle(const std::string& style) {
-    for (Stage* st : {&pending_, &shown_}) {
-        st->window.style = style;
-        st->window.novel = style == "novel";
-    }
+    // Only the style: the window change (REBELLIONS sscript 0x004433, Fruit 0x003f69) reads
+    // config.int/<window xml>/<style>/mes/... and nothing else, and `view` (REBELLIONS 0x06a822,
+    // Fruit 0x05cf69, Labyrinth 0x077c24) never touches the novel flag (`novel`, below). A novel
+    // window is the style's script, whatever the style is called (some games' novel styles have other names).
+    for (Stage* st : {&pending_, &shown_}) st->window.style = style;
 }
 
 void ScenePlayer::stepView() {
@@ -2183,7 +2184,15 @@ void ScenePlayer::command(const std::string& text) {
         return;
     }
     if (cmd == "novel") {
-        pending_.window.novel = args.size() >= 2 && args[1] == "on";
+        // sscript keyword 90 (REBELLIONS 0x06ddc9, Fruit 0x05ffda, Labyrinth 0x07b3c5, Hatsumira
+        // 0x07b3fa; keyword 93 in Happiness 2 0x080fed, 91 in Nekopara 3 0x07ebb1): the flag (+108
+        // of the scene record) is cleared, then set from the second word: "on" 1, "off" 0, else
+        // its value through the calculator (native 213, so `novel 1` is on); a bare `novel` is
+        // off. It decides how messages pile up and wait (0x01164b: wait state -6 or -9), not which
+        // window shows them: that is `view`'s style.
+        bool on = false;
+        if (args.size() >= 2) on = args[1] == "on" ? true : args[1] == "off" ? false : argNum(args, 1, 0) != 0;
+        pending_.window.novel = on;
         return;
     }
     if (cmd == "mesdraw") {
