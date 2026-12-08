@@ -3357,6 +3357,97 @@ void testVoicesAndShake() {
     fs::remove_all(dir);
 }
 
+// A one-shot spline leaves its last key in the position once it ends, and a stop (`stop`, a load's
+// stop of the group 1 motions, the skip's of group 0) takes it there at once (motSpline.kcs); one
+// from `m2splinep` (motSplinep.kcs) stops where it is. `<slot> clone <kind> <n>` copies the other
+// slot's record and loads its picture, keeping the slot's own depth, plane and motions.
+void testSplineStopAndClone() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-splinestop-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"sp.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 1 $ff0000ff 10 10 0 0"},
+                            {T::Command, "cg 2 $ff0000ff 10 10 0 0"},
+                            {T::Command, "pl 3 $ff0000ff 10 10"},
+                            {T::Command, "pl 3 pos 0 0"},
+                            {T::Command, "cg 0 m2spline 20,100,0"},
+                            {T::Command, "cg 1 m2splinep 20,100,0"},
+                            {T::Command, "cg 2 spline 20,100,0"},
+                            {T::Command, "pl 3 m2splinep 20,100,0"},
+                            {T::Command, "wait 10"},
+                            {T::Command, "cg 0 stop"},
+                            {T::Command, "cg 1 stop"},
+                            {T::Command, "pl 3 stop"},
+                            {T::Command, "wait 20"},
+                            {T::Input, ""}})},
+        {"cl.cst", cstFile({{T::Command, "cg 2 $ff00ff00 30 20 0 0"},
+                            {T::Command, "cg 2 pos 40 50"},
+                            {T::Command, "cg 2 blend 128"},
+                            {T::Command, "bg 1 pri 7"},
+                            {T::Command, "bg 1 mcshake 10 1 5 0 0"},
+                            {T::Command, "wait 2"},
+                            {T::Command, "bg 1 clone cg 2"},
+                            {T::Command, "eg 0 $ff0000ff 10 10 0 0"},
+                            {T::Command, "eg 0 clone cg 5"},
+                            {T::Command, "mpl 0 clone cg 2"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("sp");
+        for (int i = 0; i < 100 && p.state() != ScenePlayer::State::Input; ++i) p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        const auto& cg = p.stage().layer(Layer::Cg);
+        const uint64_t now = p.frame();
+        // Stopped half way: m2spline at its end, m2splinep where it was; the plain one ran out and
+        // left its end. None is left running.
+        CHECK_EQ(cg.at(0).x.value(now), 100);
+        CHECK_EQ(cg.at(1).x.value(now), 50);
+        CHECK_EQ(cg.at(2).x.value(now), 100);
+        CHECK_EQ(cg.at(0).motions.empty(), true);
+        CHECK_EQ(cg.at(1).motions.empty(), true);
+        CHECK_EQ(cg.at(2).motions.empty(), true);
+        const Plane& pl = p.stage().planes.at(3);
+        CHECK_EQ(pl.x.value(now), 50);
+        CHECK_EQ(pl.motions.empty(), true);
+    }
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("cl");
+        for (int i = 0; i < 100 && p.state() != ScenePlayer::State::Input; ++i) p.tick();
+        const uint64_t now = p.frame();
+        const auto& bg = p.stage().layer(Layer::Bg);
+        CHECK_EQ(bg.count(1), size_t{1});
+        if (bg.count(1)) {
+            const StageImage& b = bg.at(1);
+            CHECK_EQ(b.solid, true);
+            CHECK_EQ(b.solidColor, 0xff00ff00u);
+            CHECK_EQ(b.x.value(now), 40);
+            CHECK_EQ(b.y.value(now), 50);
+            CHECK_EQ(b.alpha.value(now), 128);
+            CHECK_EQ(b.depth, 7.0f);                  // its own depth
+            CHECK_EQ(b.motions.size(), size_t{1});    // and its own motions
+            CHECK_EQ(b.loadCanvasW, 30);              // the picture loaded afresh
+        }
+        // A source the scene never loaded: an empty record, the slot's picture gone.
+        const auto& eg = p.stage().layer(Layer::Eg);
+        CHECK_EQ(eg.count(0) && !eg.at(0).solid && eg.at(0).parts.empty(), true);
+        CHECK_EQ(p.stage().layer(Layer::Mpl).count(0), size_t{0});  // banks have no image clone
+        CHECK_EQ(p.unhandledCommands().count("mpl clone"), size_t{0});
+    }
+    fs::remove_all(dir);
+}
+
 // A load resizes an image slot's picture by its record's scale and then blurs it; `scale` and `blur`
 // on a shown picture wait for the next load (StageImage::loadScaleX), and the engine's stretch.
 void testImageLoadScale() {
@@ -6375,6 +6466,7 @@ int main() {
     testUnknownWordsAndPlaneLists();
     testAfterImageModes();
     testImageSlotLoads();
+    testSplineStopAndClone();
     testImageLoadScale();
     testBlurMatchesReference();
     testStretchMatchesReference();

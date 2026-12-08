@@ -142,6 +142,29 @@ void testMaskChannel(nyan::render::StageRenderer& r) {
     }
 }
 
+// An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
+// passes no angle, so a rotation motion on the slot (`mcrot`) leaves the picture as it is.
+void testImageSlotUnturned(nyan::render::StageRenderer& r) {
+    nyan::cs2::StageImage img;
+    img.solid = true;
+    img.solidColor = 0xFFFFFFFFu;
+    img.solidWidth = 200, img.solidHeight = 20;
+    img.x = nyan::cs2::Tween::constant(400);
+    img.y = nyan::cs2::Tween::constant(200);
+    nyan::cs2::Motion m;
+    m.kind = nyan::cs2::Motion::Kind::Rotate;
+    m.loop = true;
+    m.a[0] = 8;  // a turn about z every 8 frames: a quarter turn at frame 2
+    img.motions.push_back(m);
+    const std::vector<uint32_t> px = r.captureImage(img, 2);
+    auto white = [&](int x, int y) {
+        const size_t i = static_cast<size_t>(y) * 1024 + static_cast<size_t>(x);
+        return i < px.size() && (px[i] & 0xFFFFFFu) == 0xFFFFFFu;
+    };
+    CHECK(white(590, 210));   // the bar's far end, where it lies unturned
+    CHECK(!white(395, 300));  // not turned down about its corner
+}
+
 // A choice screen beside the window goes into the window's priority bands (the engine's one depth
 // list of FE planes, Nekopara cs2.exe 0x67b800): its options' plane (55000) under the window's
 // plane (60000), a confirm dialog the window started (61000, 62000) over the options.
@@ -484,6 +507,7 @@ int main() {
         testLineStartSpace(renderer);
         testPunctuationRuns(renderer);
         testMaskChannel(renderer);
+        testImageSlotUnturned(renderer);
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
     }

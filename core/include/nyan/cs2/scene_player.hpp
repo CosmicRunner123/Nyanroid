@@ -382,6 +382,8 @@ public:
     // An image slot's load (StageImage::loadScaleX): marked by its load command, taken from the
     // record by the frame's update (takePendingLoads, at the next tick) or at once (a load from a save,
     // mode 0's reload).
+    // `<slot> clone <kind> <n>`: the slot takes a copy of the other slot's record and picture.
+    void cloneImage(Layer layer, int32_t index, StageImage& img, const std::vector<std::string>& args);
     void markLoad(Layer layer, StageImage& img);
     void loadImageRecord(StageImage& img);
     void takePendingLoads();
@@ -650,6 +652,8 @@ private:
     void finishClassicMotions(Stage& st);
     void noteValueMotion(Plane& p, const std::string& what, bool m2, uint64_t at, const std::vector<std::string>& args);
     StageImage* slot(Layer layer, int32_t index, bool create);
+    // A slot's record as a clear leaves it (its default plane and position).
+    StageImage newSlot(Layer layer, int32_t index) const;
 
     // sscript queues `pos` and `scale` as motions (pPos, pScale through native 535) that the object
     // update runs next frame, while the relative motions (move, amoveN, mscale, ascaleN) measure from

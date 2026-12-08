@@ -90,6 +90,7 @@ struct Motion {
     // (`spline_s`, motSpline_s: motSpline on the scale fields). a[3] = 2: an angle spline
     // (`spline_r`, motSpline_r), keys[i][1] the angle in degrees from where the object was on axis
     // a[4] (0 x, 1 y, 2 z), added; a[2] the one-shot's end, already in the object's own angle.
+    // a[5] = 1: motSplinep (`m2splinep`), which a stop ends where it is instead of at its last key.
     std::vector<std::array<float, 3>> keys;
 
     bool active(uint64_t now) const { return kind != Kind::None && (loop || now < start + period); }
