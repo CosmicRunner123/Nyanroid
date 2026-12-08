@@ -115,6 +115,119 @@ std::array<float, 4> rotation2x2(float degX, float degY, float degZ) {
     return {r00 * cz - r01 * sz, r00 * sz + r01 * cz, r10 * cz - r11 * sz, r10 * sz + r11 * cz};
 }
 
+namespace {
+// cs2.exe 0x583710 (vectors) / 0x5836a0 (the opacity): from a at k = 0 to b at k = n, linearly.
+float afterLerp(float a, float b, int32_t k, int32_t n) {
+    if (k <= 0) return a;
+    if (k >= n) return b;
+    return (b - a) * (static_cast<float>(k) / static_cast<float>(n)) + a;
+}
+// 0x583960: the distance between two snapshots' positions, z included.
+float afterDistance(const AfterSnap& p, const AfterSnap& q) {
+    const float dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z;
+    return static_cast<float>(std::sqrt(static_cast<double>(dy * dy + dx * dx + dz * dz)));
+}
+// The way from one snapshot to another (_CIatan2 on the float differences, kept as a float).
+float afterAngle(const AfterSnap& to, const AfterSnap& from) {
+    return static_cast<float>(std::atan2(static_cast<double>(to.y - from.y), static_cast<double>(to.x - from.x)));
+}
+// The snapshot's matrix times a z turn (0x57cb90: D3DXMatrixRotationZ multiplied on the right).
+void afterTurn(AfterSnap& s, float radians) {
+    const float c = std::cos(radians), sn = std::sin(radians);
+    const float m00 = s.m00 * c - s.m01 * sn, m01 = s.m00 * sn + s.m01 * c;
+    const float m10 = s.m10 * c - s.m11 * sn, m11 = s.m10 * sn + s.m11 * c;
+    s.m00 = m00, s.m01 = m01, s.m10 = m10, s.m11 = m11;
+}
+// Modes 4 / 5 (0x4e6c90): the first part of a side (the size made whole, cut) and the strip after
+// it: an odd size n splits as n / 2 and 1, an even one as n / 2 - 1 and 2.
+struct AfterSplit {
+    int32_t head, strip;
+};
+AfterSplit afterSplit(float size) {
+    const int32_t n = static_cast<int32_t>(size);
+    const bool odd = (n & 1) != 0;
+    return {odd ? n / 2 : n / 2 - 1, odd ? 1 : 2};
+}
+constexpr float kAfterHalfPi = 1.57079637f;  // 0x898ed0
+constexpr float kAfterFar = 100000.0f;       // the side a split leaves whole
+void afterCrop(AfterDraw& d, bool columns, float from, float to) {
+    d.crop = true;
+    d.x0 = columns ? from : -kAfterFar;
+    d.x1 = columns ? to : kAfterFar;
+    d.y0 = columns ? -kAfterFar : from;
+    d.y1 = columns ? kAfterFar : to;
+    d.ox = columns ? from : 0;
+    d.oy = columns ? 0 : from;
+}
+}  // namespace
+
+bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const AfterSnap& cur, const AfterSnap& next,
+               float w, float h, AfterDraw& out) {
+    const int32_t n = a.steps();
+    if (k < 1 || k > n) return false;
+    out = AfterDraw{};
+    AfterSnap s = cur;
+    // The opacity byte, cut to a whole number (0x6ac450, _ftol).
+    s.alpha = std::trunc(afterLerp(cur.alpha, static_cast<float>(a.alpha), k, n));
+    switch (a.mode) {
+    case 0:
+        // Only every interval-th snapshot has a copy (0x4ea3c0); the scale goes to S times its own.
+        if (k % a.every() != 0) return false;
+        s.scaleX = afterLerp(cur.scaleX, a.scaleX * cur.scaleX, k, n);
+        s.scaleY = afterLerp(cur.scaleY, a.scaleY * cur.scaleY, k, n);
+        break;
+    case 1:
+    case 2:
+    case 3: {
+        if (a.mode != 1 && k == n) return false;  // the loops stop before N (0x4e8dd0 / 0x4e9140)
+        s.scaleX = afterLerp(cur.scaleX, a.scaleX, k, n);
+        s.scaleY = afterLerp(cur.scaleY, a.scaleY, k, n);
+        if (a.mode == 1 && k % 2 == 0) break;  // mode 1's snapshots on the interval
+        afterTurn(s, afterAngle(next, prev));
+        float d = afterDistance(next, prev);
+        if (a.mode == 2) d *= 0.5f;  // 0x4e9008: times 0.5 (0x967afc)
+        s.scaleX = (w + d) / w;
+        break;
+    }
+    case 4:
+    case 5: {
+        const bool columns = a.mode == 5;
+        const AfterSplit sp = afterSplit(columns ? w : h);
+        const float head = static_cast<float>(sp.head), strip = static_cast<float>(sp.strip);
+        afterTurn(s, afterAngle(cur, prev) - kAfterHalfPi);
+        s.scaleX = afterLerp(cur.scaleX, a.scaleX, k, n);
+        s.scaleY = afterLerp(cur.scaleY, a.scaleY, k, n);
+        if (k < n) {
+            s.baseY = strip * 0.5f;
+            s.scaleY = (strip + afterDistance(next, prev)) / strip;
+            afterCrop(out, columns, head, head + strip);
+        } else {
+            // The rest: from head + strip, (size - (head - strip)) long (0x4e6e6e), a little past
+            // the surface's end.
+            s.baseY = 0;
+            afterCrop(out, columns, head + strip, head + strip + ((columns ? w : h) - (head - strip)));
+        }
+        break;
+    }
+    default:
+        // No update runs for another mode (0x4e70c0's switch): its copies stay hidden.
+        return false;
+    }
+    out.xf = s;
+    return true;
+}
+
+AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h) {
+    AfterDraw out;
+    out.xf = s0;
+    if (!a.splits()) return out;
+    const bool columns = a.mode == 5;
+    const AfterSplit sp = afterSplit(columns ? w : h);
+    afterTurn(out.xf, afterAngle(s1, s0) - kAfterHalfPi);
+    afterCrop(out, columns, 0, static_cast<float>(sp.head));
+    return out;
+}
+
 float defaultDepth(Layer layer, int32_t i, int32_t mplFaceFrom) {
     switch (layer) {
     case Layer::Bg: return 10.0f * static_cast<float>(i);

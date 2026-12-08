@@ -358,26 +358,81 @@ struct Raster {
 };
 
 // `pl N after <count> <interval> <dx> <dy> <dz> <alpha> <sx> <sy> <sz> <mode> <pri>`: afterimages.
-// The engine keeps count*interval+1 snapshots of the plane, shifting them one per frame; snapshot
-// i is where the plane was i frames ago, moved i*(dx, dy) further, and every interval-th one is
-// drawn with its opacity and scale going linearly from the plane's to <alpha> and <s>x the
-// plane's at the last. The engine (Happiness 2's cs2.exe 0x4ea3c0, Nekopara 0x5e31c0) sets the
-// interval to 2 for mode 1 and to 1 for modes 2-5. Modes 2 and 3 also turn each copy by the angle
-// it travelled (between its neighbours) and stretch it along that way (0x4e8dd0 / 0x4e9140, the
-// same but for the stretch: half the distance in mode 2, all of it in mode 3; not modelled). The
-// stretch sets the copy's x scale to (w + d) / w, d that distance and w the task's +0x164, a value
-// its own draw also reads (0x4e690a) whose writer was not traced; Hatsumira.exe's afterimage set-up
-// (0x5923f0, jump table 0x5925f4) picks the same intervals.
+// sscript (Happiness 2 0x03b561; Amakano 1 calls at 0x03662c) hands them to native 398 (cs2.exe 0x542830,
+// amakanoPE 0x548b70) with the plane's engine object (record +680, which only planes have: an
+// image slot's `after` does nothing), and the plane task (kcTaskSimplePlane, message 0x4f; set-up
+// 0x4ea3c0, copies made 0x4e6800, update 0x4e70c0) keeps N + 1 snapshots of the plane (N = count x
+// interval; the interval is 2 in mode 1 and 1 in modes 2-5), shifting them one per frame: snapshot
+// k is where the plane was k frames ago, moved k (dx, dy, dz) further. Each snapshot k >= 1 is a
+// plane of its own (a copy) showing the same VRAM window; afterCopy gives how each mode draws it.
+// Each snapshot also holds whether the plane was shown (record +8): the set-up writes 0 for every
+// copy and the plane's own flag for snapshot 0 (0x4ea3c0 via 0x57af00), each update shifts it one
+// on with the rest and puts the plane's flag in snapshot 0 again (0x4e70c0), and every mode shows
+// a copy by it (0x57be80(copy, record +8)). So copy k first shows once k updates have run since the
+// `after` (shows()), and only if the plane was shown k frames ago; the snapshots not yet filled
+// (the set-up's trail back from where the plane was, k steps back) are only the shown copies'
+// neighbours. Hiding the plane (messages 0x2f / 0x30) hides every copy at once (0x4eaa20(0)) and
+// stops the updates (task +0x14c), so a hidden plane shows no copies either.
 struct AfterImage {
     int32_t count = 0, interval = 1, mode = 0, priority = -10;
-    float dx = 0, dy = 0;
+    float dx = 0, dy = 0, dz = 0;
     int32_t alpha = 255;
+    // sscript's <sx> / <sy>: a percentage of the plane's width / height made pixels, then divided by
+    // it (trunc(p x W / 100) / W; 0x03b9e8, native 46 = 0x544720).
     float scaleX = 1, scaleY = 1;
     uint64_t start = 0;
     int32_t every() const { return mode == 1 ? 2 : mode >= 2 && mode <= 5 ? 1 : std::max(1, interval); }
     int32_t steps() const { return count * every(); }
-    bool turns() const { return mode == 2 || mode == 3; }
+    // Copy k (1..steps()) is shown `age` updates after the `after` (see above); fitted: the first
+    // update is the frame after the command's (the same model as the snapshots' positions).
+    static bool shows(int32_t k, int64_t age) { return k <= age; }
+    bool splits() const { return mode == 4 || mode == 5; }
 };
+
+// A plane as an afterimage snapshot holds it (cs2.exe 0x4e70c0: base, position, scale, the matrix
+// sscript sets (native 344, message 0x39) and the colour word's opacity byte).
+struct AfterSnap {
+    float x = 0, y = 0, z = 0;  // position; z only from the dz steps
+    float baseX = 0, baseY = 0;
+    float m00 = 1, m01 = 0, m10 = 0, m11 = 1;  // row vectors: v' = (v - base) * scale * M + pos
+    float scaleX = 1, scaleY = 1;
+    float alpha = 255;
+    uint32_t color = 0xFFFFFFFF;  // the plane's `color` then: a copy keeps its snapshot's (0x4e8dd0's 0x57b940)
+    bool shown = true;  // record +8: the plane was shown then, and the updates have filled it
+};
+// How one afterimage copy (or, in modes 4 and 5, the plane itself) is drawn. crop: only the plane's
+// surface [x0, x1) x [y0, y1) (plane-local), moved so that (ox, oy) is its local origin: the
+// engine moves the copy's inner (VRAM) model by that much (flag 1 of 0x57bb60 / 0x57bce0), and its
+// kc2DDivModel shows the part relative to the inner model's position (0x587dea, 0x586fc0 on it).
+struct AfterDraw {
+    AfterSnap xf;
+    bool crop = false;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    float ox = 0, oy = 0;
+};
+// Copy k (1..steps()) from its snapshot and its neighbours' (next is unused for the last copy);
+// w x h is the plane's surface (its VRAM window: the task's +0x164 / +0x168, made by native 78 from
+// the record's size). Nothing for a copy the engine does not show.
+//  - Mode 0 (0x4e9bb0): every interval-th copy as its snapshot, the scale going from the plane's to
+//    S times it and the opacity to <alpha> (linearly in k / N).
+//  - Mode 1 (0x4e9e60): every copy. The odd ones are turned by the way the plane went between
+//    their neighbours (atan2 of next - prev, on top of the snapshot's matrix) and stretched along
+//    it: x scale (w + d) / w, d the neighbours' distance (with z); their y scale goes from the
+//    snapshot's to S. The even ones as their snapshot, the scale going to S (not S times it).
+//  - Modes 2 / 3 (0x4e8dd0 / 0x4e9140): copies 1..N-1 as mode 1's odd ones, the stretch with half
+//    the distance in mode 2; copy N is made hidden and never updated.
+//  - Modes 4 / 5 (0x4e94b0, split 0x4e6c90): see afterHead. Copies 1..N-1 show the middle strip
+//    (1 row / column for an odd size, else 2) based at (snapshot base x, strip / 2), turned by
+//    atan2(cur - prev) - 90 degrees, x scale going to S, y scale (strip + d) / strip; copy N shows
+//    the rest, based at (snapshot base x, 0), turned the same, both scales going to S. Mode 5
+//    splits the columns but the update is mode 4's (the strip base and stretch stay in y).
+// Every copy's opacity goes from the snapshot's to <alpha> and is cut to a whole number (0x6ac450).
+bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const AfterSnap& cur, const AfterSnap& next,
+               float w, float h, AfterDraw& out);
+// Modes 4 / 5, the plane itself: from the start (0x4e6c90) it shows only its first rows (mode 4)
+// or columns (mode 5), h / 2 of them (one less for an even size), and each update turns it by
+// atan2(snapshot 1 - snapshot 0) - 90 degrees on top of its matrix (0x4e94b0).
+AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h);
 
 // A plane: a group of images transformed together (`pl N ...`). Images are placed in
 // plane-local coordinates; the plane maps its base point to `pos` with rotation/scale/alpha.

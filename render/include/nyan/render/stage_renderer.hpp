@@ -289,6 +289,10 @@ private:
         bool camera = false;
         float camCX = 0, camCY = 0, camX = 0, camY = 0, camSX = 1, camSY = 1;
         float c00 = 1, c01 = 0, c10 = 0, c11 = 1;
+        // Only this part of the plane's surface (plane-local) is drawn: an afterimage split
+        // (cs2::AfterDraw).
+        bool crop = false;
+        float cropX0 = 0, cropY0 = 0, cropX1 = 0, cropY1 = 0;
         Vec2 apply(float x, float y) const;
     };
     // The camera's part of a plane's transform (PlaneXform::camera).
@@ -308,7 +312,10 @@ private:
     std::optional<std::array<int32_t, 4>> vramWindow(const cs2::Stage& stage, int32_t plane) const;
     void setBlendMode(uint8_t mode);
     uint8_t blendMode_ = 0;  // the mode setBlendMode last set
-    PlaneXform afterXform(const cs2::Stage& stage, int32_t plane, uint64_t frame, int32_t copy) const;
+    // The plane's afterimage snapshots 0..steps() at a frame (cs2::AfterSnap), and a copy's transform.
+    void afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t frame, std::vector<cs2::AfterSnap>& out) const;
+    static PlaneXform afterXform(const PlaneXform& like, const cs2::AfterDraw& d);
+    std::vector<cs2::AfterSnap> afterSnaps_;  // reused each frame
     void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;

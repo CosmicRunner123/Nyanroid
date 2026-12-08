@@ -2840,7 +2840,7 @@ void testSaveRoundTrip() {
         };
         cut(le(bits(7.625f), 4), 2);                // group, marked
         cut(le(bits(12.375f), 4), 3);               // position, opacity and scale groups
-        cut(le(0x0123456789abcdefull, 8), 7 * 11);  // 7 x (set, group, until, timed)
+        cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4);  // 7 x (set, group, until, timed); the afterimage's dz (41)
         cut(le(0x1122334455667788ull, 8), 12);      // the counts of `fesds` slot records, loop positions and delays (0; 40)
         b[4] = 38;  // the version word's low byte (a later version's own fields must be cut too)
         SaveFile od = decodeSave(b, 1000);
@@ -3093,7 +3093,112 @@ void testUnknownWordsAndPlaneLists() {
         const AfterImage& a = planes.at(6).after;
         CHECK_EQ(a.every(), 1);
         CHECK_EQ(a.steps(), 8);
-        CHECK_EQ(a.turns(), true);
+    }
+    fs::remove_all(dir);
+}
+
+// Afterimage copies per mode (cs2.exe 0x4e9bb0 / 0x4e9e60 / 0x4e8dd0 / 0x4e9140 / 0x4e94b0, split
+// 0x4e6c90), and sscript's argument reading (sizes from the plane's surface; `after` on an image slot
+// does nothing).
+void testAfterImageModes() {
+    using namespace nyan::cs2;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    // A plane going left 10 pixels a frame: snapshot k (k frames ago) 10k to the right.
+    std::vector<AfterSnap> left(6), right(6);
+    for (int k = 0; k < 6; ++k) {
+        left[static_cast<size_t>(k)].x = 100.0f + 10.0f * static_cast<float>(k);
+        right[static_cast<size_t>(k)].x = 100.0f - 10.0f * static_cast<float>(k);
+    }
+    auto copy = [&](const AfterImage& a, int k, const std::vector<AfterSnap>& s, float w, float h, AfterDraw& d) {
+        return afterCopy(a, k, s[static_cast<size_t>(k - 1)], s[static_cast<size_t>(k)],
+                         s[static_cast<size_t>(std::min(k + 1, a.steps()))], w, h, d);
+    };
+    AfterImage a;
+    a.count = 4, a.alpha = 50, a.scaleX = 0.8f, a.scaleY = 0.8f;
+    AfterDraw d;
+    // Copy k shows once k updates have filled its snapshot (cs2.exe 0x4ea3c0 / 0x4e70c0, record +8).
+    CHECK_EQ(AfterImage::shows(1, 0), false);
+    CHECK_EQ(AfterImage::shows(1, 1), true);
+    CHECK_EQ(AfterImage::shows(4, 3), false);
+    CHECK_EQ(AfterImage::shows(4, 4), true);
+    // Mode 3: copies 1..N-1, unturned going left, x stretched by the neighbours' distance (20) over
+    // the surface width, y scale and opacity linear (cut to whole numbers); copy N none.
+    a.mode = 3;
+    CHECK_EQ(copy(a, 1, left, 1000, 500, d), true);
+    CHECK_EQ(near(d.xf.scaleX, 1.02f) && near(d.xf.scaleY, 0.95f) && near(d.xf.m00, 1) && near(d.xf.m01, 0), true);
+    CHECK_EQ(d.xf.alpha, 203.0f);  // 255 + (50 - 255) / 4 = 203.75
+    CHECK_EQ(copy(a, 4, left, 1000, 500, d), false);
+    // Going right the copies are turned half round.
+    CHECK_EQ(copy(a, 2, right, 1000, 500, d), true);
+    CHECK_EQ(near(d.xf.m00, -1) && near(d.xf.m11, -1), true);
+    // Mode 2: half the distance.
+    a.mode = 2;
+    CHECK_EQ(copy(a, 1, left, 1000, 500, d), true);
+    CHECK_EQ(near(d.xf.scaleX, 1.01f), true);
+    // Mode 1 (interval 2): every copy; the even ones plain, the scale going to S itself.
+    a.mode = 1, a.count = 2;
+    CHECK_EQ(a.steps(), 4);
+    CHECK_EQ(copy(a, 2, left, 1000, 500, d), true);
+    CHECK_EQ(near(d.xf.scaleX, 0.9f) && near(d.xf.scaleY, 0.9f), true);
+    CHECK_EQ(copy(a, 3, left, 1000, 500, d), true);
+    CHECK_EQ(near(d.xf.scaleX, 1.02f), true);
+    CHECK_EQ(copy(a, 4, left, 1000, 500, d), true);
+    // Mode 0, interval 2: copies 2 and 4 only, the scale going to S times the snapshot's.
+    a.mode = 0, a.interval = 2;
+    for (auto& s : left) s.scaleX = s.scaleY = 2.0f;
+    CHECK_EQ(copy(a, 1, left, 1000, 500, d), false);
+    CHECK_EQ(copy(a, 2, left, 1000, 500, d), true);
+    CHECK_EQ(near(d.xf.scaleX, 1.8f), true);
+    for (auto& s : left) s.scaleX = s.scaleY = 1.0f;
+    // Mode 4 on a surface 830 high: the plane shows rows 0-413, copies 1..N-1 rows 414-415 based on
+    // their middle, the last the rest (from 416, 418 rows, past the end), all turned a quarter back.
+    a.mode = 4, a.count = 4, a.interval = 1;
+    AfterDraw head = afterHead(a, left[0], left[1], 1000, 830);
+    CHECK_EQ(head.crop && near(head.y0, 0) && near(head.y1, 414) && near(head.oy, 0), true);
+    CHECK_EQ(near(head.xf.m00, 0) && near(head.xf.m01, -1), true);  // atan2(0, 10) - 90 degrees
+    CHECK_EQ(copy(a, 1, left, 1000, 830, d), true);
+    CHECK_EQ(d.crop && near(d.y0, 414) && near(d.y1, 416) && near(d.oy, 414) && near(d.ox, 0), true);
+    CHECK_EQ(near(d.xf.baseY, 1) && near(d.xf.scaleY, 11.0f) && near(d.xf.scaleX, 0.95f), true);  // (2 + 20) / 2
+    CHECK_EQ(copy(a, 4, left, 1000, 830, d), true);
+    CHECK_EQ(d.crop && near(d.y0, 416) && near(d.y1, 834) && near(d.xf.baseY, 0) && near(d.xf.scaleY, 0.8f), true);
+    // An odd size splits n / 2 and 1; mode 5 splits the columns.
+    a.mode = 5;
+    head = afterHead(a, left[0], left[1], 831, 500);
+    CHECK_EQ(near(head.x1, 415) && head.y0 < -1000, true);
+    CHECK_EQ(copy(a, 2, left, 831, 500, d), true);
+    CHECK_EQ(near(d.x0, 415) && near(d.x1, 416) && near(d.ox, 415) && near(d.xf.scaleY, 21.0f), true);  // (1 + 20) / 1
+    // Another mode: no update shows its copies.
+    a.mode = 6;
+    CHECK_EQ(copy(a, 1, left, 1000, 500, d), false);
+
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-after-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"af.cst", cstFile({{T::Command, "pl 6 1536 830"},
+                            {T::Command, "pl 6 after 7 20 2 0 3 60 80% 80% 100 3"},
+                            {T::Command, "pl 7 after 3 1 0 0 0 0 33% 50% 100%"},
+                            {T::Command, "eg 2 after 4 3 1 1 0 90 70% 70% 100 2"},
+                            {T::Message, "x"},
+                            {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("af");
+        p.tick();
+        const AfterImage& six = p.stage().planes.at(6).after;
+        CHECK_EQ(six.count, 7);
+        CHECK_EQ(six.dz, 3.0f);
+        CHECK_EQ(six.scaleX, 1228.0f / 1536.0f);  // trunc(80 x 1536 / 100) / 1536
+        CHECK_EQ(six.scaleY, 664.0f / 830.0f);
+        // A plane without a size keeps the percentage (fitted).
+        CHECK_EQ(p.stage().planes.at(7).after.scaleX, 0.33f);
+        CHECK_EQ(p.unhandledCommands().count("eg after"), size_t{0});
     }
     fs::remove_all(dir);
 }
@@ -5726,6 +5831,7 @@ int main() {
     testChoiceWindowDialogRank();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
+    testAfterImageModes();
     testImageSlotLoads();
     testImageLoadScale();
     testBlurMatchesReference();

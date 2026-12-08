@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 40;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 41;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -48,6 +48,7 @@ constexpr uint32_t kVersion = 40;  // 2: read-message flags; 3: looping SE; 4: p
                                    //     `fesds` slots 0 and 1 (their records); whether a choice
                                    //     has been picked (global data)
                                    // 40: the playing loops' sound positions and start delays
+                                   // 41: afterimages' dz
 
 class Writer {
 public:
@@ -219,6 +220,7 @@ public:
             time(v.until);
             u8(v.timed ? 1 : 0);
         }
+        f32(p.after.dz);
     }
     void text(const MessageText& t) {
         u32(static_cast<uint32_t>(t.spans.size()));
@@ -595,6 +597,7 @@ public:
                 v.timed = u8() != 0;
             }
         }
+        if (version_ >= 41) p.after.dz = f32();
         return p;
     }
     MessageText text() {
