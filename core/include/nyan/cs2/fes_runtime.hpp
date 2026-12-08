@@ -321,6 +321,10 @@ public:
         // and enabled) as the input side last heard them (syncEnables; -1 not yet).
         int8_t scrollState = 0;
         bool scrollEntryHover = false;
+        // SCROLL's arrows (parts 1 and 2: frames 10 / 20 + state, the same states as the thumb's)
+        // and which of them has the hover (0 none, 1 or 2; see scrollHoverTo).
+        int8_t scrollArrowState[2] = {0, 0};
+        int8_t scrollArrowHover = 0;
         std::optional<std::array<double, 4>> thumbSynced;
         int8_t scrollOnSynced = -1;
         // SAVEPANEL: parts drawn from the panel image FILE and the bound save slot.
@@ -702,8 +706,12 @@ private:
     // A press a scroll bar took that drags nothing: its track (paged once), or a thumb that cannot
     // move (a SCROLL thumb shows its picture + 3 until the release). The release goes to the bar's
     // entry too, not to the script as a click (see mouseUp).
+    // The part pressed (0 the track, 1 / 2 a SCROLL arrow, 3 the thumb). A held arrow steps again
+    // from barRepeatAt_ on, every 5 frames, while barRepeat_ (grisaia.exe 0x4fc8d0, +0x330 / +0x3c4).
     Object* barPressed_ = nullptr;
-    bool barThumb_ = false;  // that press was on the thumb
+    int8_t barPart_ = 0;
+    bool barRepeat_ = false;
+    uint64_t barRepeatAt_ = 0;
     // Click skipping (Amakano 1's cs2.exe; the update 0x60de30). `keyskip` (0x62c140) sets +0x5b0
     // (on: may a click hurry a wait; on at the start, 0x60d0c0), +0x5b4 (`ctrl`) and +0x70c
     // (`cont`). A left press sets the click flag +0x5ac (the input handler 0x60e480, event 2), which
@@ -799,13 +807,20 @@ private:
     bool scrollKitLocal(const Object& o, float x, float y, float& along) const;
     // The thumb's input entry on the screen (false: not tested, as while it is dragged).
     bool scrollThumbRect(const Object& o, std::array<double, 4>& r) const;
-    // The scroll bar whose input entry (thumb or track) is the first one at a point where the
-    // button `hit` (or none) is, and whether it is the thumb's.
-    Object* scrollEntryAt(float x, float y, const Object* hit, bool& thumb);
+    // The scroll bar whose input entry is the first one at a point where the button `hit` (or none)
+    // is, and which part's it is (0 the track, 1 / 2 a SCROLL arrow, 3 the thumb).
+    Object* scrollEntryAt(float x, float y, const Object* hit, int& part);
+    // A SCROLL arrow's input entry on the screen (part 1: frame 10, part 2: frame 20).
+    bool scrollArrowRect(const Object& o, int part, std::array<double, 4>& r) const;
+    // A SCROLL arrow's step: the value one back (part 1) or on (part 2), if it can, told to the script.
+    void scrollArrowStep(Object& o, int part);
+    // The end of a held scroll part's press without its release (sleep, a gesture).
+    void dropBarPress();
     // Whether a scroll bar's input entries take part in the hover and presses (shown and enabled).
     static bool scrollOn(const Object& o) { return o.disp && o.enable; }
-    // The hover moved to this thumb (or to none): the thumbs' entries hear FOCUS / UNFOCUS.
-    void scrollHoverTo(const Object* thumb);
+    // The hover moved to this bar's part (or to none): the thumbs' and SCROLL arrows' entries hear
+    // FOCUS / UNFOCUS.
+    void scrollHoverTo(const Object* bar, int part = 3);
     // A point along and across a SCROLL2's track.
     bool scroll2Local(const Object& o, float x, float y, float& along, float& across) const;
     bool fileExists(const std::string& path) const;

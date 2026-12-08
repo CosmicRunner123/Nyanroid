@@ -5363,6 +5363,11 @@ void testFesFocusRules() {
         // A kit without the held picture (Yukikoi's, Eden's, Himawari's, Hatsumira's thumbs).
         {"sk2.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
                          {100, 4, 14, 12, 386}, {102, 0, 10, 20, 394}})},
+        // A kit with real arrows (frames 10 / 12 / 13 and 20 / 22 / 23: 20 x 8 at the top and bottom).
+        {"ska.hg3", hg3({{0, 4, 4, 12, 401}, {1000, 4, 8, 12, 5}, {1001, 4, 12, 12, 388}, {1002, 4, 401, 12, 5},
+                         {100, 4, 14, 12, 386}, {102, 0, 10, 20, 394}, {103, 0, 10, 20, 394},
+                         {10, 0, 0, 20, 8}, {12, 0, 0, 20, 8}, {13, 0, 0, 20, 8},
+                         {20, 0, 406, 20, 8}, {22, 0, 406, 20, 8}, {23, 0, 406, 20, 8}})},
         // The same kit across (a SCROLL of TYPE 1).
         {"skx.hg3", hg3({{0, 4, 4, 401, 12}, {1000, 8, 4, 5, 12}, {1001, 12, 4, 388, 12}, {1002, 401, 4, 5, 12},
                          {100, 14, 4, 386, 12}, {102, 10, 0, 394, 20}, {103, 10, 0, 394, 20}})},
@@ -5831,6 +5836,84 @@ void testFesFocusRules() {
         CHECK_EQ(fes->click(600, 600, false), false);  // nothing: the script sees -1
         run(3);
         CHECK_EQ(vars.get(9) > 0, true);
+    }
+    {
+        // SCROLL's arrows (grisaia.exe 0x4fc9c0 parts 1 / 2, 0x4fd8f0 messages 9 / 10 / 0x3e,
+        // 0x4fc8d0): frames 10 / 20 + state at their places, + 2 under the pointer, + 3 held; a
+        // press steps the value by one if it can and tells the script; held, it steps again 30
+        // frames after the press, then every 5, until the release or the pointer leaves it; the
+        // release is the bar's (no click).
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SCROLL s\n"
+            "#OBJECT FILE PRI PRI_P DISP POS2\n"
+            "s ska 500 41000 1 lay:5\n"
+            "#START\n"
+            "s page 0 100 10\n"
+            "s pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "if (_CLICK_L_!=0)\n"
+            "$9 += 1\n"
+            "endif\n"
+            "wait 1\n"
+            "next WAIT\n"
+            "#s.SCRL_P\n"
+            "$1 += 1\n"
+            "s getpos 2\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        uint64_t f = 1;
+        auto run = [&](int n) {
+            for (int i = 0; i < n; ++i, ++f) fes->tick(f);
+        };
+        run(2);
+        CHECK_EQ(drawn(*fes, f, "ska#10"), true);
+        CHECK_EQ(drawn(*fes, f, "ska#20"), true);
+        host.px = 110, host.py = 104;  // the top arrow: y 100..108
+        fes->pointerMove(110, 104);
+        CHECK_EQ(drawn(*fes, f, "ska#12"), true);
+        fes->mouseDown(110, 104, false);  // at 0: no step, nothing told
+        CHECK_EQ(drawn(*fes, f, "ska#13"), true);
+        run(40);
+        CHECK_EQ(vars.get(1), 0);
+        CHECK_EQ(fes->mouseUp(110, 104, false), true);
+        CHECK_EQ(drawn(*fes, f, "ska#10"), true);
+        host.py = 510;  // the bottom arrow: y 506..514
+        fes->pointerMove(110, 510);
+        CHECK_EQ(drawn(*fes, f, "ska#22"), true);
+        CHECK_EQ(drawn(*fes, f, "ska#10"), true);
+        const uint64_t at = f - 1;  // the frame the press is in
+        fes->mouseDown(110, 510, false);
+        CHECK_EQ(vars.get(2), 1);
+        CHECK_EQ(drawn(*fes, f, "ska#23"), true);
+        while (f <= at + 29) run(1);
+        CHECK_EQ(vars.get(2), 1);
+        run(1);  // at + 30
+        CHECK_EQ(vars.get(2), 2);
+        run(4);
+        CHECK_EQ(vars.get(2), 2);
+        run(1);  // at + 35
+        CHECK_EQ(vars.get(2), 3);
+        fes->mouseUp(110, 510, false);
+        CHECK_EQ(drawn(*fes, f, "ska#20"), true);
+        run(20);
+        CHECK_EQ(vars.get(2), 3);
+        CHECK_EQ(vars.get(1), 3);
+        CHECK_EQ(vars.get(9), 0);  // no click on nothing
+        // Held, then the pointer leaves it: + 0, no more steps; the release is still the bar's.
+        fes->mouseDown(110, 510, false);
+        CHECK_EQ(vars.get(2), 4);
+        host.px = host.py = 600;
+        fes->pointerMove(600, 600);
+        CHECK_EQ(drawn(*fes, f, "ska#20"), true);
+        run(60);
+        CHECK_EQ(vars.get(2), 4);
+        CHECK_EQ(fes->mouseUp(600, 600, false), true);
+        run(3);
+        CHECK_EQ(vars.get(9), 0);
     }
     {
         // SCROLL2 (Nekopara's cs2.exe 0x631860): pieces + 200 under the pointer, + 300 held (the
