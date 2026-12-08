@@ -10,8 +10,9 @@ WindowScript::WindowScript(const AssetIndex& assets, VarStore& vars, const Windo
     : assets_(assets), vars_(vars), theme_(theme), config_(config), host_(host) {}
 
 void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t frame, bool atPage) {
+    // The style's script, novel flag or not (sscript's window change reads only the style: see
+    // ScenePlayer::applyViewStyle).
     const WindowLayout* L = theme_.find(w.style);
-    if (L && L->novel != w.novel) L = nullptr;
     std::string style = L ? L->script + "/" + L->images[0] : "";
     if (style != style_) {
         if (log) log("window: " + (style.empty() ? std::string("none") : style) + " (style " + w.style + (w.novel ? ", novel" : "") + ")");

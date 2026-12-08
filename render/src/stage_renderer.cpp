@@ -2919,9 +2919,10 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
     novelEnd_.reset();
     // Fade-outs (`frameoff fade N`) keep drawing until the alpha tween reaches zero.
     float winAlpha = std::clamp(w.alpha.value(frame), 0, 255) / 255.0f;
-    // Novel mode uses its own style's window (`view 0 novel`: Fruit's novelwnd.fes, an NVSTRING page).
+    // The style's own window, whether the novel flag is on or not: novel pages are drawn as the
+    // style's text object lays them out (an NVSTRING page, whatever the style is called),
+    // as the window script that gets the messages is the style's (see ScenePlayer::applyViewStyle).
     const cs2::WindowLayout* L = opt_.theme ? opt_.theme->find(w.style) : nullptr;
-    if (L && w.novel != L->novel) L = nullptr;  // a novel page in an ADV style (or the reverse): generic
 
     if (windowHidden_) winAlpha = 0;
     if (winAlpha > 0) {
