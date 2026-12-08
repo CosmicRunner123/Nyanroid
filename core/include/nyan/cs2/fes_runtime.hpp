@@ -479,6 +479,11 @@ public:
     // Strings someone else draws (the message window's text, name and sub text, laid out by the
     // renderer); the script's other strings it draws itself (Nekopara's quick-save card).
     void setHostStrings(std::set<std::string> names) { hostStrings_ = std::move(names); }
+    // Planes whose images show only within the plane's own size. The engine makes each plane a
+    // surface of its size and draws its images into it (cs2.exe 0x65c810: the size from SIZE2 through
+    // 0x62b310, the surface at 0x68c450; a plane of no size gets none, 0x68e960); Nyanroid draws a
+    // plane's images unclipped, and cuts them only for the planes named here.
+    void setSizeClip(std::set<std::string> planes) { sizeClip_ = std::move(planes); }
     // A host string's `skip` since the last call: its whole text is to show now.
     bool takeHostSkip(const std::string& name) { return hostSkipped_.erase(name) != 0; }
     // An object's priority (INT32_MAX if the script has no such object).
@@ -757,6 +762,7 @@ private:
     std::optional<EntryRank> blockingLayer() const;  // the low button's entry when it keeps clicks
     bool drawStrings_ = true;
     std::set<std::string> hostStrings_;
+    std::set<std::string> sizeClip_;  // setSizeClip
     std::set<std::string> hostSkipped_;
     int32_t textEndX_ = 0, textEndY_ = 0;
     bool proportionalReset_ = false;

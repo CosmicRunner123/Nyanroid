@@ -2923,6 +2923,9 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
     // style's text object lays them out (an NVSTRING page, whatever the style is called),
     // as the window script that gets the messages is the style's (see ScenePlayer::applyViewStyle).
     const cs2::WindowLayout* L = opt_.theme ? opt_.theme->find(w.style) : nullptr;
+    // A style the game's theme lacks has no window at all (its window task gets no script:
+    // WindowTheme::find); the generic window stands in only for a game without a theme.
+    if (!L && opt_.theme && !opt_.theme->styles.empty()) winAlpha = 0;
 
     if (windowHidden_) winAlpha = 0;
     if (winAlpha > 0) {
@@ -2999,7 +3002,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
         auto drawName = [&] {
             if (!L) return;
             const std::string& shownName = scriptName_ ? *scriptName_ : w.name;
-            if (!L->novel && !w.name.empty() && !shownName.empty() && w.textVisible && L->nameText) {
+            if (!L->novel && !L->nameHidden && !w.name.empty() && !shownName.empty() && w.textVisible && L->nameText) {
                 cs2::MessageText name;
                 name.spans.push_back({shownName});
                 // A `\pc` / `\pr` name is centred / right-aligned in its box (the layout's span
@@ -3061,7 +3064,9 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             }
         };
         auto drawMessage = [&] {
-            if (w.textVisible) {
+            // A text box of no size (the window image lacks its frames) is a 0 x 0 string sprite in
+            // the engine: the text is not seen (WindowTheme's buildLayout).
+            if (w.textVisible && !(L && (L->text.w <= 0 || L->text.h <= 0))) {
                 if (L) {
                     cur_ = atlasFor(textFont_);
                     proportional_ = textProportional_;

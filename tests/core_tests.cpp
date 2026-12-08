@@ -5254,6 +5254,18 @@ void testStoryInputModes() {
     CHECK_EQ(kcsCaseSites(bytes(kcs(true, true)), static_cast<int32_t>(0xffff0019u)), size_t{1});
     CHECK_EQ(kcsCaseSites(bytes(kcs(true, false)), static_cast<int32_t>(0xffff0019u)), size_t{0});
 
+    // A style the theme lacks has no layout: the engine's style reader clears the style and fills it
+    // only from the theme's own entry (no substitute), so no "default" window stands in for it.
+    {
+        WindowTheme theme;
+        theme.styles["default"].script = "plainwnd";
+        theme.styles["quiet"].script = "plainwnd";  // its text box of no size
+        CHECK_EQ(theme.find("default") != nullptr, true);
+        CHECK_EQ(theme.find("quiet") != nullptr && theme.find("quiet")->text.w <= 0, true);
+        CHECK_EQ(theme.find("absent") == nullptr, true);
+        CHECK_EQ(theme.find("") == nullptr, true);
+    }
+
     // Window commands: key skip off with `frameoff` turns them all off, after the skip, auto and
     // Skip to Next Option rules and not at a choice; with btnmode those two rules are not there.
     {

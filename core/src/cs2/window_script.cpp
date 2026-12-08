@@ -11,9 +11,10 @@ WindowScript::WindowScript(const AssetIndex& assets, VarStore& vars, const Windo
 
 void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t frame, bool atPage) {
     // The style's script, novel flag or not (sscript's window change reads only the style: see
-    // ScenePlayer::applyViewStyle).
+    // ScenePlayer::applyViewStyle). A style the theme lacks, or whose script is not there, has none:
+    // the engine's window task is then empty (WindowTheme::find, buildLayout).
     const WindowLayout* L = theme_.find(w.style);
-    std::string style = L ? L->script + "/" + L->images[0] : "";
+    std::string style = L && !L->script.empty() ? L->script + "/" + L->images[0] : "";
     if (style != style_) {
         if (log) log("window: " + (style.empty() ? std::string("none") : style) + " (style " + w.style + (w.novel ? ", novel" : "") + ")");
         style_ = style;
@@ -35,9 +36,16 @@ void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t
                 // draws as any screen does.
                 textObject_ = L->textObject;
                 nameString_ = L->nameText && instance_->hasLabel("MES_SETNAME");
+                nameHidden_ = L->nameHidden;
                 nameText_.clear();
                 instance_->setHostStrings({"str", "nvstr", "name", "strsub", textObject_});
                 instance_->log = log;
+                // A window whose text box has no size (its picture or frames missing) has a window
+                // plane of no size too: the engine's plane is a surface of its SIZE (0x65c810, none
+                // when 0), so its images (the click-wait icon) are not seen. Only such windows are
+                // cut to the plane here; other planes are drawn unclipped as before (fitted gate).
+                if ((L->text.w <= 0 || L->text.h <= 0) && !L->windowPlane.empty())
+                    instance_->setSizeClip({L->windowPlane});
                 stateDirty_ = true;  // after #START has run (it initialises the button states)
                 // The engine places the window through the script before it starts: MES_POS with the
                 // window's default position, which some scripts take and others replace with their

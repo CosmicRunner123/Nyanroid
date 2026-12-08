@@ -20,7 +20,7 @@ struct IRect {
 // the window image's frame positions, so text and faces sit where the original puts them.
 struct WindowLayout {
     std::string image;            // window image, e.g. "sys_mwnd"
-    std::string script;           // window FE script without extension, e.g. "meswnd"
+    std::string script;           // window FE script without extension (empty: not loadable, no window)
     std::string images[3];        // img00..img02 without extension ($str900..$str902 in the script)
     std::string logScript;        // message log screen script (<log>), images in $str910..$str912
     std::string logImages[3];
@@ -40,7 +40,7 @@ struct WindowLayout {
     std::vector<int32_t> backgroundFrames;
     int32_t originX = 0, originY = 0;  // top-left of the window plane on screen
     std::string textObject = "str";    // the object MES_SETSTRING appends the message to
-    IRect text;                   // message text box (screen coordinates)
+    IRect text;                   // message text box (screen coordinates; of no size: the text is not seen)
     IRect name;                   // speaker name box
     // Text styling from `str layout`: font sizes for the five \fs levels, margins, colours.
     int32_t fontSizes[5] = {18, 20, 20, 25, 28};
@@ -63,6 +63,8 @@ struct WindowLayout {
     // an image per speaker, `nameimg settbl`, nametable.csv's ids; its `str_name` lines name no
     // object and do nothing).
     bool nameText = false;
+    // The name string is of no size (its frames are not in the window image), so it shows nothing.
+    bool nameHidden = false;
     // The face plane's mask image frame (its alpha shapes the face window; faceClip is its rect).
     std::string faceMask;
     int32_t faceMaskId = -1;
@@ -95,7 +97,8 @@ struct WindowStep {
 std::array<WindowStep, 3> windowSteps(const WindowOrder& order);
 
 struct WindowTheme {
-    std::map<std::string, WindowLayout> styles;  // by style name ("meswnd", "meswnd02", ...)
+    std::map<std::string, WindowLayout> styles;  // by style name
+    // The style's layout; none for a style the theme lacks (the engine then has no window).
     const WindowLayout* find(const std::string& style) const;
 };
 
