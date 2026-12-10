@@ -197,10 +197,11 @@ SQInteger openSound(HSQUIRRELVM v, bool streamed) {
     SOUND_SELF
     auto& h = host(v);
     std::string file = argString(v, 2);
-    auto data = h.readAnyFile(file);
-    auto info = data ? readOggInfo(*data) : std::nullopt;
+    // Only the header is read here (the length); the player reads the file when it plays.
+    auto f = h.openAnyFile(file);
+    auto info = f ? readSoundInfo(*f) : std::nullopt;
     if (!info) {
-        if (!data) h.note(h.missing, file);
+        if (!f) h.note(h.missing, file);
         o->stopAll();
         o->voiceList.clear();
         o->loaded = false;
@@ -296,25 +297,34 @@ SQInteger isPaused(HSQUIRRELVM v) {
 SQInteger setVolume(HSQUIRRELVM v) {
     SOUND_SELF
     int32_t ms = argI(v, 3);
-    o->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argI(v, 4));
+    o->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argCurve(v, 4));
     if (ms == 0) {
         o->applyVolume();
         if (!o->volume.active && o->volume.nowNoPower[0] == 0.0f) o->stopAll();
     }
     return 0;
 }
+// setVolumePower(p) (sweetpool.exe 0x4ded90 -> CSound vtable +0x8c, 0x456420): with the sound
+// manager there, the volume tween's power set and the tween re-evaluated (Tween::setPower), then the
+// device told the volume at once (above 0.001 before its power, else 0) for every voice.
+SQInteger setVolumePower(HSQUIRRELVM v) {
+    SOUND_SELF
+    o->volume.setPower(argFloat(v, 2));
+    o->applyVolume();
+    return 0;
+}
 // setPan / setFrequency (0x4e2c00 / 0x4e2c60): at once they go to the device.
 SQInteger setPan(HSQUIRRELVM v) {
     SOUND_SELF
     int32_t ms = argI(v, 3);
-    o->pan.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argI(v, 4));
+    o->pan.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argCurve(v, 4));
     if (ms == 0) o->devicePan = o->pan.now[0];
     return 0;
 }
 SQInteger setFrequency(HSQUIRRELVM v) {
     SOUND_SELF
     int32_t ms = argI(v, 3);
-    o->frequency.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argI(v, 4));
+    o->frequency.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argCurve(v, 4));
     if (ms == 0) o->deviceFrequency = o->frequency.now[0];
     return 0;
 }
@@ -670,6 +680,7 @@ ClassNatives soundNatives() {
         {"setPan", setPan},
         {"setFrequency", setFrequency},
         {"getVolume", getVolume},
+        {"setVolumePower", setVolumePower},
         {"getPan", getPan},
         {"getFrequency", getFrequency},
         {"setVolumeTimer", setVolumeTimer},

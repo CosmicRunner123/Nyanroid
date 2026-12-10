@@ -24,6 +24,60 @@ struct Vertex {
     float r, g, b, a;
 };
 
+// A textured mesh's triangles (DrawItem::mesh: D3D11 clip space) as the sprite program's vertices
+// on a target of w x h: each triangle cut where D3D11 clips it in depth (0 <= z <= w; the program
+// draws at z 0, so GL would not), then turned to the target's pixels with its w kept. `du` / `dv`:
+// the sprite's UV offset. `dropClear`: leave out triangles whose three corners have alpha 0 (only
+// for blends weighted by the source alpha, where they change nothing; a smoke ribbon's quads are
+// wide and many are, so this saves fill on the tablet).
+void meshVertices(const std::vector<diesel::ParticleVertex>& mesh, float w, float h, float du, float dv,
+                  bool dropClear, std::vector<Vertex>& out) {
+    out.clear();
+    out.reserve(mesh.size());
+    auto put = [&](const diesel::ParticleVertex& p) {
+        const float iw = p.w != 0.0f ? 1.0f / p.w : 0.0f;
+        out.push_back({(p.x * iw + 1.0f) * 0.5f * w, (1.0f - p.y * iw) * 0.5f * h, p.w, p.u + du, p.v + dv, p.color[0],
+                       p.color[1], p.color[2], p.color[3]});
+    };
+    auto mix = [](const diesel::ParticleVertex& a, const diesel::ParticleVertex& b, float t) {
+        diesel::ParticleVertex r;
+        r.x = a.x + (b.x - a.x) * t, r.y = a.y + (b.y - a.y) * t, r.z = a.z + (b.z - a.z) * t, r.w = a.w + (b.w - a.w) * t;
+        r.u = a.u + (b.u - a.u) * t, r.v = a.v + (b.v - a.v) * t;
+        for (size_t k = 0; k < 4; ++k) r.color[k] = a.color[k] + (b.color[k] - a.color[k]) * t;
+        return r;
+    };
+    std::vector<diesel::ParticleVertex> poly, next;
+    for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
+        const diesel::ParticleVertex* t = &mesh[i];
+        if (dropClear && t[0].color[3] <= 0.0f && t[1].color[3] <= 0.0f && t[2].color[3] <= 0.0f) continue;
+        bool inside = true;
+        for (int k = 0; k < 3; ++k) inside = inside && t[k].z >= 0.0f && t[k].z <= t[k].w;
+        if (inside) {
+            for (int k = 0; k < 3; ++k) put(t[k]);
+            continue;
+        }
+        // Against z >= 0, then w - z >= 0.
+        poly.assign(t, t + 3);
+        for (int plane = 0; plane < 2 && !poly.empty(); ++plane) {
+            auto dist = [plane](const diesel::ParticleVertex& p) { return plane == 0 ? p.z : p.w - p.z; };
+            next.clear();
+            for (size_t k = 0; k < poly.size(); ++k) {
+                const auto& a = poly[k];
+                const auto& b = poly[(k + 1) % poly.size()];
+                const float da = dist(a), db = dist(b);
+                if (da >= 0.0f) next.push_back(a);
+                if ((da >= 0.0f) != (db >= 0.0f)) next.push_back(mix(a, b, da / (da - db)));
+            }
+            poly.swap(next);
+        }
+        for (size_t k = 1; k + 1 < poly.size(); ++k) {
+            put(poly[0]);
+            put(poly[k]);
+            put(poly[k + 1]);
+        }
+    }
+}
+
 // Positions are back-buffer pixels with y down; the back buffer keeps row 0 at the top of the
 // picture (present() turns it the right way up). w goes into the clip position so the texture is
 // interpolated as the projective quad asks.
@@ -653,6 +707,8 @@ Renderer::~Renderer() {
         if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
     }
     glDeleteTextures(1, &atlas_);
+    if (glyphFilterTex_) glDeleteTextures(1, &glyphFilterTex_);
+    glyphFilterTex_ = 0;
     if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
     if (shadowTex_) glDeleteTextures(1, &shadowTex_);
     shadowW_ = shadowH_ = 0;
@@ -947,13 +1003,18 @@ bool Renderer::bindDisplacement(const diesel::DrawItem& d) {
     return on;
 }
 
-bool Renderer::drawGlyph(const diesel::DrawItem& d, float dx, float dy, const float (*color)[4]) {
+bool Renderer::drawGlyph(const diesel::DrawItem& d, float dx, float dy, const float (*color)[4], const float* uv) {
     if (!d.glyph) return false;
-    const GlyphSlot* s = glyphSlot(d.glyph);
-    if (!s) return false;
-    const float n = static_cast<float>(kAtlasSize);
-    float u0 = static_cast<float>(s->x) / n, v0 = static_cast<float>(s->y) / n;
-    float u1 = static_cast<float>(s->x + d.glyph->pitch) / n, v1 = static_cast<float>(s->y + d.glyph->rows) / n;
+    float u0, v0, u1, v1;
+    if (uv) {
+        u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+    } else {
+        const GlyphSlot* s = glyphSlot(d.glyph);
+        if (!s) return false;
+        const float n = static_cast<float>(kAtlasSize);
+        u0 = static_cast<float>(s->x) / n, v0 = static_cast<float>(s->y) / n;
+        u1 = static_cast<float>(s->x + d.glyph->pitch) / n, v1 = static_cast<float>(s->y + d.glyph->rows) / n;
+    }
     const float us[4] = {u0, u1, u0, u1}, vs[4] = {v0, v0, v1, v1};
     Vertex v[4];
     for (size_t i = 0; i < 4; ++i) {
@@ -961,9 +1022,40 @@ bool Renderer::drawGlyph(const diesel::DrawItem& d, float dx, float dy, const fl
         const float* c = color ? color[i] : d.color[i].data();
         v[i] = {q[0] + dx, q[1] + dy, q[2], us[i], vs[i], c[0], c[1], c[2], c[3]};
     }
-    glBindTexture(GL_TEXTURE_2D, atlas_);
+    if (!uv) glBindTexture(GL_TEXTURE_2D, atlas_);
     glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return true;
+}
+
+// The texture a glyph batch's material filters is the batch's own glyph texture (sweetpool.exe's
+// CSpriteList: one Mware sprite, +0x54, for all its quads, made by 0x50e1c0); Nyanroid filters each
+// glyph's coverage alone, white as the font atlases are drawn (Fitted: what lies round a glyph in
+// the exe's texture, which a blur (shading) would reach, is not known; here it is transparent).
+bool Renderer::bindFilteredGlyph(const diesel::DrawItem& d, float uv[4]) {
+    const diesel::GlyphImage& g = *d.glyph;
+    const size_t pitch = static_cast<size_t>(std::max(g.pitch, 0)), rows = static_cast<size_t>(std::max(g.rows, 0));
+    if (pitch == 0 || rows == 0 || g.alpha.size() < pitch * rows) return false;
+    const size_t w = pitch + 2, h = rows + 2;
+    glyphFilterPixels_.assign(w * h * 4, 255);
+    for (size_t y = 0; y < h; ++y) {
+        for (size_t x = 0; x < w; ++x) {
+            const bool inside = x > 0 && y > 0 && x <= pitch && y <= rows;
+            glyphFilterPixels_[(y * w + x) * 4 + 3] = inside ? g.alpha[(y - 1) * pitch + (x - 1)] : 0;
+        }
+    }
+    if (!glyphFilterTex_) glGenTextures(1, &glyphFilterTex_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, glyphFilterTex_);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    const int iw = static_cast<int>(w), ih = static_cast<int>(h);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, iw, ih, 0, GL_RGBA, GL_UNSIGNED_BYTE, glyphFilterPixels_.data());
+    GLuint filtered = applyFilter(glyphFilterTex_, iw, ih, d.filter);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, filtered);
+    const float fw = static_cast<float>(w), fh = static_cast<float>(h);
+    uv[0] = 1.0f / fw, uv[1] = 1.0f / fh;
+    uv[2] = (1.0f + static_cast<float>(pitch)) / fw, uv[3] = (1.0f + static_cast<float>(rows)) / fh;
     return true;
 }
 
@@ -1010,12 +1102,27 @@ void Renderer::drawShadow(const diesel::DrawItem& d) {
         float white[4][4];
         for (size_t k = 0; k < 4; ++k) white[k][0] = white[k][1] = white[k][2] = 1.0f, white[k][3] = g.color[k][3];
         // The glyph batches draw the shadow with their material, a transition's rule and dither
-        // included.
+        // included, and their texture filters (sweetpool.exe: the shadow pass 0x499d20 draws the
+        // batches through vtable +0x2c8, the Mware sprite's draw 0x10024830 -> 0x10020ee0, with the
+        // colour override, white, whose vertex shader leaves out the balance).
+        float filteredUv[4];
+        const bool filtered = g.filter.any() && g.glyph && bindFilteredGlyph(g, filteredUv);
+        if (filtered) {
+            glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+            glViewport(0, 0, currentW_, currentH_);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+            glUniform1i(uGlyph_, 0);
+            glUniform1i(uTextured_, 1);
+        }
         glUniform1i(uTransition_, bindTransition(g) ? 1 : 0);
         bindDither(g, spriteDither_);
         if (!bindDisplacement(g)) glBindSampler(0, samplerNearest_);
         if (i < batch.offsets.size()) {
-            for (const auto& o : batch.offsets[i]) drawGlyph(g, o[0], o[1], white);
+            for (const auto& o : batch.offsets[i]) drawGlyph(g, o[0], o[1], white, filtered ? filteredUv : nullptr);
+        }
+        if (filtered) {
+            glUniform1i(uGlyph_, 1);
+            glUniform1i(uTextured_, 0);
         }
     }
     glUniform1i(uTransition_, 0);
@@ -1634,7 +1741,15 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
             if (d.particles) drawParticles(d);
             continue;
         }
-        if (d.kind == diesel::DrawItem::Kind::Glyph) {
+        if (d.kind == diesel::DrawItem::Kind::Glyph && d.glyph && d.filter.any()) {
+            // A batch with texture filters (sweet pool's text colour filters): the glyph's filtered
+            // picture drawn as a texture, its colour times the vertex colour.
+            float uv[4];
+            if (!bindFilteredGlyph(d, uv)) continue;
+            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
+            u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+            textured = true;
+        } else if (d.kind == diesel::DrawItem::Kind::Glyph) {
             if (!d.glyph) continue;
             const GlyphSlot* s = glyphSlot(d.glyph);
             if (!s) continue;
@@ -1712,6 +1827,14 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         if (textured && (d.uvOffsetX != 0.0f || d.uvOffsetY != 0.0f)) {
             glBindSampler(0, d.filtering ? samplerRepeat_ : samplerRepeatNearest_);
         }
+        static std::vector<Vertex> meshVerts;  // a mesh's (reused: the renderer draws on one thread)
+        const bool meshed = textured && d.mesh;
+        if (meshed) {
+            const int alphaMode = d.blendMode == 8 ? 2 : d.blendMode;
+            meshVertices(*d.mesh, static_cast<float>(currentW_), static_cast<float>(currentH_), d.uvOffsetX, d.uvOffsetY,
+                         alphaMode >= 1 && alphaMode <= 3, meshVerts);
+            if (meshVerts.empty()) continue;
+        }
         Vertex v[4];
         float us[4] = {u0, u1, u0, u1}, vs[4] = {v0, v0, v1, v1};
         if (d.partUv) {
@@ -1745,8 +1868,14 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         if (readsTarget(mode)) copyDestination(d);
         glUniform1i(uMode_, mode);
         setBlend(mode);
-        glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (meshed) {
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(meshVerts.size() * sizeof(Vertex)), meshVerts.data(),
+                         GL_STREAM_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(meshVerts.size()));
+        } else {
+            glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
         if (dithered) glUniform1i(spriteDither_.on, 0);
         if (displaced) glUniform1i(uDisplaced_, 0);
     }

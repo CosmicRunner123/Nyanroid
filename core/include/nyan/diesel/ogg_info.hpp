@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/common/file_source.hpp"
 
 namespace nyan::diesel {
 
@@ -21,5 +22,16 @@ struct OggInfo {
 
 // nullopt if the data is not an Ogg Vorbis stream.
 std::optional<OggInfo> readOggInfo(ByteSpan data);
+
+// The same from a FLAC stream's STREAMINFO block (its rate, channels and total samples; 0 samples
+// when the encoder left the total unknown). nullopt if the data is not FLAC.
+std::optional<OggInfo> readFlacInfo(ByteSpan data);
+
+// Ogg Vorbis, else FLAC (Mware picks the decoder by the file's extension, ".flac" for libFLAC).
+std::optional<OggInfo> readSoundInfo(ByteSpan data);
+// The same without reading the file whole: FLAC's first 42 bytes; for Ogg the pages up to the
+// identification header and the pages that end the file (the whole file only when those do not run
+// to its end, e.g. bytes after the last page). Equal to readSoundInfo(file.readAll()).
+std::optional<OggInfo> readSoundInfo(const RandomAccessFile& file);
 
 }  // namespace nyan::diesel

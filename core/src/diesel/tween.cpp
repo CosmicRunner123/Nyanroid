@@ -22,7 +22,7 @@ void Tween::set(const std::array<float, 3>& from, const std::array<float, 3>& to
     lastStamp = 0.0f;
     timer = 0.0f;
     actionTime = unsignedToFloat(timeMs);
-    tempo = curve > 0xa0 ? 0 : curve;
+    tempo = limitCurve(curve);
     if (actionTime == 0.0f) {
         active = 0;
         nowNoPower = to;
@@ -42,6 +42,14 @@ void Tween::refresh() {
     if (!active) return;
     for (int i = 0; i < n; ++i) {
         nowNoPower[i] = easing(tempo, src[i], dst[i], actionTime, timer);
+        now[i] = power * nowNoPower[i];
+    }
+}
+
+void Tween::setPower(float p) {
+    power = p;
+    for (int i = 0; i < n; ++i) {
+        nowNoPower[i] = active ? easing(tempo, src[i], dst[i], actionTime, timer) : dst[i];
         now[i] = power * nowNoPower[i];
     }
 }

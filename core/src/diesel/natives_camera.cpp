@@ -184,7 +184,7 @@ SQInteger lookAt(HSQUIRRELVM v) {
 // position and the bezier stop (their keys go; running tweens end where they were going).
 SQInteger move3D(HSQUIRRELVM v) {
     CAMERA_SELF
-    o->move.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argI(v, 6));
+    o->move.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argCurve(v, 6));
     o->moveLine.reset();
     o->bezier.points.clear();
     CameraObject::stop(o->bezier.t);
@@ -194,7 +194,7 @@ SQInteger move3D(HSQUIRRELVM v) {
 // rotate(x, y, z, time, curve) (0x52ba60): the rotation tween (degrees); the timeline's rotation goes.
 SQInteger rotate(HSQUIRRELVM v) {
     CAMERA_SELF
-    o->rotate.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argI(v, 6));
+    o->rotate.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argCurve(v, 6));
     o->rotateLine.reset();
     o->apply();
     return 0;
@@ -254,7 +254,7 @@ SQInteger beginBezier(HSQUIRRELVM v) {
     size_t n = b.points.size();
     if (n == 0) return 0;
     if (n >= 4 && n % 4 == 0) {
-        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argI(v, 3));
+        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argSetterCurve(v, 3));
         b.point = b.points.front();
     } else {
         b.point = b.points.back();
@@ -291,7 +291,7 @@ SQInteger beginTimeline(HSQUIRRELVM v) {
     o->bezier.points.clear();
     CameraObject::stop(o->bezier.t);
     o->apply();
-    int32_t ms = argI(v, 2), curve = argI(v, 3);
+    int32_t ms = argI(v, 2), curve = argSetterCurve(v, 3);
     o->moveLine.begin(ms, curve);
     o->placeMove(o->moveLine.point);
     o->rotateLine.begin(ms, curve);
@@ -432,7 +432,8 @@ SQInteger startCameraShake(HSQUIRRELVM v, bool random) {
     auto& h = host(v);
     auto s = std::make_unique<Shake>(random, h.randomSeed + static_cast<int32_t>(h.clock.milliTime));
     s->set({h.mathVars[0], h.mathVars[1], h.mathVars[2]}, {h.mathVars[3], h.mathVars[4], h.mathVars[5]},
-           static_cast<uint32_t>(argI(v, 2)), argI(v, 3), static_cast<uint32_t>(argI(v, 4)), argI(v, 5), argI(v, 6));
+           static_cast<uint32_t>(argI(v, 2)), argI(v, 3), static_cast<uint32_t>(argI(v, 4)), argSetterCurve(v, 5),
+           argSetterCurve(v, 6));
     s->setTimeScale(o->timeScale);
     o->shake = std::move(s);
     return 0;

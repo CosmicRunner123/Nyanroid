@@ -16,6 +16,7 @@
 #include "nyan/common/file_source.hpp"
 #include "nyan/diesel/bytecode.hpp"
 #include "nyan/diesel/action.hpp"
+#include "nyan/diesel/tween.hpp"
 #include "nyan/diesel/archives.hpp"
 #include "nyan/diesel/crypto.hpp"
 #include "nyan/diesel/exe_info.hpp"
@@ -25,6 +26,7 @@
 #include "nyan/diesel/npk_archive.hpp"
 #include "nyan/diesel/ogg_info.hpp"
 #include "nyan/diesel/particle.hpp"
+#include "nyan/diesel/smoke.hpp"
 #include "nyan/diesel/split.hpp"
 #include "nyan/diesel/random.hpp"
 #include "nyan/diesel/save_store.hpp"
@@ -35,6 +37,7 @@
 #include "nyan/diesel/movie_clock.hpp"
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/movie_frames.hpp"
+#include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
@@ -744,6 +747,185 @@ void testOggInfo() {
     auto info = readOggInfo(file);
     CHECK(info && info->sampleRate == 44100 && info->channels == 2 && info->milliseconds() == 3500);
     CHECK(!readOggInfo(Bytes(40, 0)).has_value());
+    // From the file without reading it whole (SQSound.create): the same as from all of it, for a file
+    // too large to read whole, its last page without a granule position (-1), a byte after its last
+    // page (read whole then), a body that runs past the end, and a short file.
+    auto same = [](const Bytes& f) {
+        auto a = readSoundInfo(nyan::ByteSpan(f));
+        auto b = readSoundInfo(MemoryFile(f));
+        return a.has_value() == b.has_value() && (!a || (a->sampleRate == b->sampleRate && a->samples == b->samples && a->channels == b->channels));
+    };
+    Bytes big = page(0, id);
+    for (int i = 1; i <= 800; ++i) {
+        Bytes p = page(i * 1000, Bytes(250, static_cast<uint8_t>(i)));
+        big.insert(big.end(), p.begin(), p.end());
+    }
+    Bytes last = page(-1, Bytes(30, 0));
+    big.insert(big.end(), last.begin(), last.end());
+    CHECK(big.size() > 2 * (27 + 255 + 255 * 255));
+    CHECK(same(big) && readSoundInfo(MemoryFile(big))->samples == 800000);
+    Bytes junk = big;
+    junk.push_back(7);
+    CHECK(same(junk) && readSoundInfo(MemoryFile(junk))->samples == 800000);
+    Bytes cut(big.begin(), big.end() - 10);
+    CHECK(same(cut) && readSoundInfo(MemoryFile(cut))->samples == 800000);
+    CHECK(same(file) && same(Bytes(40, 0)));
+}
+
+// A made-up FLAC stream: STREAMINFO, then `blocks` frames of 256 stereo 16-bit samples stored
+// verbatim (left n * 10, right -n * 10 for sample n).
+Bytes makeFlac(int blocks) {
+    const int kBlock = 256;
+    int64_t total = static_cast<int64_t>(blocks) * kBlock;
+    Bytes f = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};
+    f.push_back(kBlock >> 8), f.push_back(kBlock & 0xff), f.push_back(kBlock >> 8), f.push_back(kBlock & 0xff);
+    for (int i = 0; i < 6; ++i) f.push_back(0);  // frame sizes unknown
+    uint32_t rate = 44100;
+    f.push_back(static_cast<uint8_t>(rate >> 12));
+    f.push_back(static_cast<uint8_t>(rate >> 4));
+    f.push_back(static_cast<uint8_t>(((rate & 0xf) << 4) | (1 << 1) | (15 >> 4)));  // 2 channels, 16 bits
+    f.push_back(static_cast<uint8_t>(((15 & 0xf) << 4) | ((total >> 32) & 0xf)));
+    for (int s = 24; s >= 0; s -= 8) f.push_back(static_cast<uint8_t>(total >> s));
+    for (int i = 0; i < 16; ++i) f.push_back(0);  // no MD5
+    auto crc8 = [](const uint8_t* p, size_t n) {
+        uint8_t c = 0;
+        for (size_t i = 0; i < n; ++i) {
+            c ^= p[i];
+            for (int k = 0; k < 8; ++k) c = static_cast<uint8_t>(c & 0x80 ? (c << 1) ^ 0x07 : c << 1);
+        }
+        return c;
+    };
+    auto crc16 = [](const uint8_t* p, size_t n) {
+        uint16_t c = 0;
+        for (size_t i = 0; i < n; ++i) {
+            c ^= static_cast<uint16_t>(p[i] << 8);
+            for (int k = 0; k < 8; ++k) c = static_cast<uint16_t>(c & 0x8000 ? (c << 1) ^ 0x8005 : c << 1);
+        }
+        return c;
+    };
+    for (int b = 0; b < blocks; ++b) {
+        size_t start = f.size();
+        // Fixed block size, block size from the 8-bit field, 44.1 kHz, two independent channels.
+        f.insert(f.end(), {0xff, 0xf8, 0x69, 0x18, static_cast<uint8_t>(b), kBlock - 1});
+        f.push_back(crc8(&f[start], f.size() - start));
+        for (int c = 0; c < 2; ++c) {
+            f.push_back(0x02);  // verbatim, no wasted bits
+            for (int i = 0; i < kBlock; ++i) {
+                int n = b * kBlock + i;
+                auto v = static_cast<int16_t>(c == 0 ? n * 10 : -n * 10);
+                f.push_back(static_cast<uint8_t>(static_cast<uint16_t>(v) >> 8));
+                f.push_back(static_cast<uint8_t>(v & 0xff));
+            }
+        }
+        uint16_t c16 = crc16(&f[start], f.size() - start);
+        f.push_back(static_cast<uint8_t>(c16 >> 8));
+        f.push_back(static_cast<uint8_t>(c16 & 0xff));
+    }
+    return f;
+}
+
+// FLAC: the length from STREAMINFO, and the mixer's decoder reading it in order and after seeks.
+void testFlac() {
+    Bytes flac = makeFlac(4);
+    auto info = readFlacInfo(flac);
+    CHECK(info && info->sampleRate == 44100 && info->channels == 2 && info->samples == 1024);
+    CHECK(readSoundInfo(flac).has_value());
+    CHECK(!readFlacInfo(Bytes(60, 0)).has_value());
+    if (!nyan::media::FfmpegVideo::available()) return;
+    auto dec = nyan::media::AudioDecoder::open(std::make_shared<const Bytes>(flac));
+    CHECK(dec != nullptr);
+    if (!dec) return;
+    CHECK(dec->channels() == 2 && dec->sampleRate() == 44100 && dec->frames() == 1024);
+    std::vector<float> all;
+    float tmp[300 * 2];
+    while (int got = dec->read(tmp, 300)) all.insert(all.end(), tmp, tmp + got * 2);
+    CHECK_EQ(all.size(), size_t{2048});
+    bool exact = all.size() == 2048;
+    for (size_t n = 0; n < all.size() / 2 && exact; ++n)
+        exact = all[n * 2] == static_cast<float>(n * 10) / 32768.0f && all[n * 2 + 1] == -static_cast<float>(n * 10) / 32768.0f;
+    CHECK(exact);
+    for (int64_t at : {600, 100, 1000, 0, 700}) {
+        CHECK(dec->seek(at));
+        int got = dec->read(tmp, 3);
+        CHECK(got == 3 && tmp[0] == static_cast<float>(at * 10) / 32768.0f && tmp[4] == static_cast<float>((at + 2) * 10) / 32768.0f);
+    }
+    CHECK(!nyan::media::AudioDecoder::open(std::make_shared<const Bytes>(Bytes(64, 0))));
+    // Read from the file as it decodes: the same samples, and its length from the first 42 bytes.
+    auto fromFile = nyan::media::AudioDecoder::open(std::shared_ptr<const nyan::RandomAccessFile>(std::make_shared<MemoryFile>(flac)));
+    CHECK(fromFile && fromFile->frames() == 1024);
+    if (!fromFile) return;
+    std::vector<float> again;
+    while (int got = fromFile->read(tmp, 300)) again.insert(again.end(), tmp, tmp + got * 2);
+    CHECK(again == all);
+    CHECK(fromFile->seek(700) && fromFile->read(tmp, 1) == 1 && tmp[0] == 7000.0f / 32768.0f);
+    auto fileInfo = readSoundInfo(MemoryFile(flac));
+    CHECK(fileInfo && fileInfo->samples == 1024 && fileInfo->sampleRate == 44100);
+}
+
+// An AVI header list (made up): the video stream's BITMAPINFOHEADER size and FOURCC, an audio
+// stream listed, the length from the video stream header; an ASF reader refuses it.
+void testAviInfo() {
+    auto le = [](Bytes& b, uint32_t v) {
+        for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
+    };
+    auto chunk = [&](const char* id, const Bytes& body) {
+        Bytes c(id, id + 4);
+        le(c, static_cast<uint32_t>(body.size()));
+        c.insert(c.end(), body.begin(), body.end());
+        if (body.size() & 1) c.push_back(0);
+        return c;
+    };
+    auto list = [&](const char* type, const std::vector<Bytes>& parts) {
+        Bytes body(type, type + 4);
+        for (const auto& p : parts) body.insert(body.end(), p.begin(), p.end());
+        return chunk("LIST", body);
+    };
+    Bytes avih(56, 0);
+    avih[32] = 64, avih[36] = 48;  // the main header's size: used only without a stream's
+    auto strh = [&](const char* type, uint32_t scale, uint32_t rate, uint32_t length) {
+        Bytes h(type, type + 4);
+        h.resize(20, 0);
+        le(h, scale), le(h, rate), le(h, 0), le(h, length);
+        h.resize(56, 0);
+        return chunk("strh", h);
+    };
+    Bytes bih;
+    le(bih, 40), le(bih, 320), le(bih, static_cast<uint32_t>(-240)), le(bih, 0x00180001), le(bih, 0x31435657);
+    bih.resize(40, 0);
+    Bytes hdrl = list("hdrl", {chunk("avih", avih), list("strl", {strh("vids", 1001, 30000, 300), chunk("strf", bih)}),
+                               list("strl", {strh("auds", 1, 44100, 441000), chunk("strf", Bytes(18, 0))})});
+    Bytes file = {'R', 'I', 'F', 'F'};
+    le(file, static_cast<uint32_t>(4 + hdrl.size()));
+    file.insert(file.end(), {'A', 'V', 'I', ' '});
+    file.insert(file.end(), hdrl.begin(), hdrl.end());
+    MemoryFile f(file);
+    auto info = readAviInfo(f);
+    CHECK(info && info->width == 320 && info->height == 240 && info->videoCodec == 0x31435657 && info->hasAudio);
+    CHECK(info && info->duration() == 100100000);  // 300 frames at 30000 / 1001: 10.01 s
+    CHECK(!readAsfInfo(f).has_value() && readMovieInfo(f).has_value());
+    CHECK(!readAviInfo(MemoryFile(Bytes(64, 0))).has_value());
+}
+
+// The curve limits (the tween setters': signed, 160 in Muramasa's generation and 60 in sweetpool.exe,
+// a negative index kept; sweetpool.exe's native wrappers': unsigned, a negative one 0) and a tween's
+// new power (sweetpool.exe's volume tweens): now is the power times the curve's value.
+void testCurveLimitAndPower() {
+    CHECK(limitCurve(160) == 160 && limitCurve(161) == 0 && limitCurve(-1) == -1);
+    CHECK(limitCurve(60, 0x3c) == 60 && limitCurve(61, 0x3c) == 0 && limitCurve(-1, 0x3c) == -1);
+    CHECK(limitCurveUnsigned(60, 0x3c) == 60 && limitCurveUnsigned(61, 0x3c) == 0 && limitCurveUnsigned(-1, 0x3c) == 0);
+    Tween k(1, 0.0f);
+    k.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100, -1);
+    CHECK(k.tempo == -1);
+    k.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100, 161);
+    CHECK(k.tempo == 0);
+    Tween t(1, 0.0f);
+    t.set({0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f}, 0, 0);
+    t.setPower(0.5f);
+    CHECK(t.now[0] == 5.0f && t.nowNoPower[0] == 10.0f);
+    t.set({0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f}, 100, 0);
+    t.setTimer(50.0f);
+    t.setPower(2.0f);
+    CHECK(std::fabs(t.nowNoPower[0] - 5.0f) < 1e-5f && std::fabs(t.now[0] - 10.0f) < 1e-5f);
 }
 
 // Sprite quads (0x455b10 / 0x456400) and the hit test's point lookup (0x4584a0).
@@ -1159,6 +1341,86 @@ std::vector<uint8_t> particleRecord() {
     return raw;
 }
 
+void testSmoke() {
+    // The curves (0x40fcb0 / 0x40fed0): default 1 - x and x, powers by tempo, mirrored past 16.
+    CHECK(std::fabs(smokeAlphaCurve(0, 100.0f, 25.0f) - 0.75f) < 1e-6f);
+    CHECK(std::fabs(smokeAlphaCurve(1, 100.0f, 50.0f) - 0.75f) < 1e-6f);
+    CHECK(std::fabs(smokeAlphaCurve(2, 100.0f, 50.0f) - 0.25f) < 1e-6f);
+    CHECK(std::fabs(smokeAlphaCurve(17, 100.0f, 25.0f) - 0.875f) < 1e-6f);
+    CHECK(std::fabs(smokeTailCurve(0, 16.0f, 8.0f) - 0.5f) < 1e-6f);
+    CHECK(std::fabs(smokeTailCurve(0, 16.0f, 40.0f) - 1.0f) < 1e-6f);
+    CHECK(std::fabs(smokeTailCurve(3, 10.0f, 5.0f) - 0.125f) < 1e-6f);
+
+    // One layer of made-up parameters simulated (0x40cbc0): a separator node, the layer's passed-over
+    // first node, then length + 1 nodes.
+    auto made = [] {
+        SmokeSystem sys;
+        sys.reset();
+        sys.pictureHeight = 256.0f;
+        SmokeLayer l;
+        l.length = Tween(1, 100.0f);
+        l.width = Tween(1, 50.0f);
+        sys.layers.push_back(l);
+        sys.simulate(sys.layers[0], 16.0f, {0.5f, 1.0f, 1.0f});
+        return sys;
+    };
+    SmokeSystem sys = made();
+    const SmokeLayer& l = sys.layers[0];
+    CHECK_EQ(l.first, 1u);
+    CHECK_EQ(l.count, 102u);
+    CHECK_EQ(sys.used, 103u);
+    const SmokeNode& n0 = sys.nodes[l.first + 1];
+    CHECK(n0.pos[0] == 0.0f && n0.pos[1] == 0.0f && n0.pos[2] == 0.0f);
+    CHECK(n0.alpha == 0.0f);  // the tail curve starts at 0
+    const SmokeNode& n50 = sys.nodes[l.first + 51];
+    CHECK(n50.pos[1] < 0.0f);  // rising
+    CHECK(n50.alpha > 0.0f && n50.alpha <= 1.0f);
+    CHECK(n50.color[0] == 127 && n50.color[1] == 255 && n50.color[3] == 255);
+    // The same again: the simulation reads no random numbers.
+    SmokeSystem again = made();
+    CHECK(std::memcmp(again.nodes.data(), sys.nodes.data(), sizeof(SmokeNode) * 200) == 0);
+
+    // The draw (0x40db10), identity matrices: a quad per pair of nodes; a side is the segment
+    // crossed with the view direction (not normalized), each corner the node +- side x half width.
+    SmokeView view;
+    std::vector<ParticleVertex> mesh;
+    sys.build(view, mesh);
+    CHECK_EQ(mesh.size(), size_t{(102 - 1) * 6});
+    const SmokeNode& a = sys.nodes[l.first + 50];
+    const SmokeNode& b = sys.nodes[l.first + 51];
+    const float dx = b.pos[0] - a.pos[0], dy = b.pos[1] - a.pos[1];
+    CHECK(std::fabs(b.side[0] + dy) < 1e-4f && std::fabs(b.side[1] - dx) < 1e-4f && b.side[2] == 0.0f);
+    const ParticleVertex* q = &mesh[50 * 6];  // A = node 50, B = node 51: corners B-, B+, A-
+    const float bx = b.pos[0] + b.off[0];
+    CHECK(std::fabs(q[0].x - (bx - b.side[0] * b.width[0])) < 1e-3f);
+    CHECK(std::fabs(q[1].x - (bx + b.side[0] * b.width[1])) < 1e-3f);
+    CHECK(q[0].u == 0.0f && q[1].u == 1.0f && q[0].v == b.uv[1] && q[2].v == a.uv[1]);
+    CHECK(std::fabs(q[0].color[3] - static_cast<float>(b.color[3]) / 255.0f) < 1e-6f);
+    // Fade 0: every alpha byte 0 (build appends).
+    view.fade = 0.0f;
+    mesh.clear();
+    sys.build(view, mesh);
+    CHECK(std::all_of(mesh.begin(), mesh.end(), [](const ParticleVertex& v) { return v.color[3] == 0.0f; }));
+
+    // The update (0x40d3e0) re-rolls resting noises from the generator: the same seed, the same nodes.
+    auto stepped = [&](int32_t seed) {
+        SmokeSystem s = made();
+        s.random.seed(seed);
+        FrameClock clock;
+        clock.frameSpeed = 1.0f, clock.maxFrameTime = 100.0f;
+        uint32_t wind = 0;
+        for (uint32_t f = 1; f <= 30; ++f) {
+            clock.setTime(f * 16);
+            s.used = 0;
+            s.update(clock, 16.0f, {1.0f, 1.0f, 1.0f}, wind);
+        }
+        return s;
+    };
+    SmokeSystem s1 = stepped(7), s2 = stepped(7), s3 = stepped(8);
+    CHECK(std::memcmp(s1.nodes.data(), s2.nodes.data(), sizeof(SmokeNode) * 200) == 0);
+    CHECK(std::memcmp(s1.nodes.data(), s3.nodes.data(), sizeof(SmokeNode) * 200) != 0);
+}
+
 void testParticles() {
     // A version 3 file's keyframe curves are renumbered (0x47e8e0: 6 -> 14).
     auto raw = particleRecord();
@@ -1299,11 +1561,15 @@ int main() {
     testRandom();
     testTextTokenizer();
     testOggInfo();
+    testFlac();
+    testAviInfo();
+    testCurveLimitAndPower();
     testSpriteGeometry();
     testTextLayout();
     testMovieClock();
     testShake();
     testParticles();
+    testSmoke();
     testSplitFace();
     testReverb();
     if (failures) {

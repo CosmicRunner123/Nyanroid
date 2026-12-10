@@ -51,8 +51,7 @@ void Action1D::set(float from, float to, int32_t timeMs, int32_t curveIndex) {
     timer = 0;
     src = from;
     dst = to;
-    if (curveIndex > 0xa0) curveIndex = 0;
-    tempo = curveIndex;
+    tempo = limitCurve(curveIndex);
     actionTime = unsignedToFloat(timeMs);
     if (actionTime == 0.0f) {
         active = 0;

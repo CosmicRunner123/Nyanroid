@@ -7,6 +7,7 @@
 #include "runtime.hpp"
 #include "nyan/diesel/camera.hpp"
 #include "nyan/diesel/particle.hpp"
+#include "nyan/diesel/smoke.hpp"
 #include "nyan/diesel/text_layout.hpp"
 
 namespace nyan::diesel {
@@ -42,6 +43,8 @@ std::vector<NativeImpl> exeNatives();
 std::vector<NativeImpl> n1Globals();       // natives_n1.cpp: The Song of Saya's own
 ClassNatives n1ScriptReaderNatives();
 ClassNatives iniFileReaderNatives();
+ClassNatives sampler1DNatives();  // natives_sampler.cpp: Slow Damage's own
+ClassNatives smokeNatives();      // natives_smoke.cpp: Slow Damage's own
 ClassNatives fileNatives();      // natives_file.cpp
 std::vector<NativeImpl> fileGlobals();
 std::vector<NativeImpl> textGlobals();  // natives_text.cpp
@@ -52,7 +55,7 @@ std::vector<NativeImpl> mathGlobals();  // natives_math.cpp: SQMATH_V3_* / SQMAT
 // The call stacks of the VM's suspended script threads but `v` (innermost first), for reports.
 std::string suspendedThreadStacks(HSQUIRRELVM v);
 // The engine objects' part of a save (serialize / deserialize(file)), in the file the scripts named.
-enum class EngineRecord { Sprite, Mask, Target, Text, Camera, Particle };
+enum class EngineRecord { Sprite, Mask, Target, Text, Camera, Particle, Smoke };
 // The object's parts a record has: whether it holds its image (+0xc4), a sprite's blur trail, the
 // wrapper's +0xcc (a render target's or screen capture's capture flag) and a screen capture's
 // picture (DrawItem::screen; a frozen one is saved, and where a loaded one goes).
@@ -67,6 +70,7 @@ using TextBlurFrames = std::array<std::deque<std::vector<TextGlyphDraw>>, 2>;
 struct EngineState {
     bool hasImage = false;
     ParticleSystem* particles = nullptr;  // SQParticle's system
+    SmokeSystem* smoke = nullptr;         // SQSmoke's nodes, generator and layers
     std::vector<TextChar>* chars = nullptr;  // SQText's laid-out characters
     std::vector<TextChar>* rubies = nullptr; // and its ruby characters
     std::vector<PositionFixRule>* fixRules = nullptr;

@@ -100,8 +100,16 @@ private:
     void copyDestination(const diesel::DrawItem& d);
     GLuint dstTex_ = 0;
     int dstW_ = 0, dstH_ = 0;
-    // One glyph quad (glyph shader), moved by (dx, dy) pixels; the atlas must be bound.
-    bool drawGlyph(const diesel::DrawItem& d, float dx, float dy, const float (*color)[4]);
+    // One glyph quad (glyph shader), moved by (dx, dy) pixels; the atlas must be bound. With `uv`
+    // (u0, v0, u1, v1) the bound texture's part instead of the glyph's atlas slot.
+    bool drawGlyph(const diesel::DrawItem& d, float dx, float dy, const float (*color)[4], const float* uv = nullptr);
+    // A glyph whose batch runs texture filters (sweet pool's text colour filters): its coverage as
+    // an RGBA texture (white, the alpha the coverage, a transparent texel round it), filtered
+    // (applyFilter) and bound on unit 0; `uv` gets the glyph's part of it. Leaves the frame's
+    // framebuffer bound. False if the glyph has no pixels.
+    bool bindFilteredGlyph(const diesel::DrawItem& d, float uv[4]);
+    GLuint glyphFilterTex_ = 0;
+    std::vector<uint8_t> glyphFilterPixels_;
     bool bindTransition(const diesel::DrawItem& d);
     // The item's dither (its pattern, or the default one, on unit kDitherUnit): false if it has none.
     struct DitherUniforms {

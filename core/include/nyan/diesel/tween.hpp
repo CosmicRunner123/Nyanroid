@@ -40,6 +40,9 @@ struct Tween {
     void setTimer(float ms);
     // Re-evaluates now from the timer if active (0x45def0, 0x45df70).
     void refresh();
+    // A new power (sweetpool.exe's volume tweens: CSprite 0x4468b0, CSound 0x456420): the value
+    // before it is the curve's at the timer while active, else dst; now is that times the power.
+    void setPower(float p);
 };
 
 }  // namespace nyan::diesel

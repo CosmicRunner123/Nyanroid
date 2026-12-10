@@ -102,4 +102,71 @@ std::optional<AsfInfo> readAsfInfo(const RandomAccessFile& file) {
     return out;
 }
 
+namespace {
+
+uint32_t fourcc(const char* s) { return readLE32(reinterpret_cast<const uint8_t*>(s)); }
+
+// The chunks of a LIST's body (`p` .. `p + n`): each id, size and data, padded to even sizes.
+void aviList(const uint8_t* p, size_t n, AsfInfo& out, bool& sawVideo, int depth) {
+    size_t at = 0;
+    uint32_t streamType = 0;
+    while (at + 8 <= n) {
+        uint32_t id = readLE32(p + at), size = readLE32(p + at + 4);
+        if (size > n - at - 8) break;
+        const uint8_t* body = p + at + 8;
+        if (id == fourcc("LIST") && size >= 4 && depth < 4) {
+            uint32_t type = readLE32(body);
+            if (type == fourcc("strl") || type == fourcc("hdrl")) aviList(body + 4, size - 4, out, sawVideo, depth + 1);
+        } else if (id == fourcc("avih") && size >= 40) {
+            // MainAVIHeader: the frame size at +32 / +36, used if no stream gives one.
+            if (out.width == 0) {
+                out.width = static_cast<int>(readLE32(body + 32));
+                out.height = static_cast<int>(readLE32(body + 36));
+            }
+        } else if (id == fourcc("strh") && size >= 36) {
+            // AVIStreamHeader: fccType, fccHandler, flags, priority + language, initial frames,
+            // scale, rate, start, length.
+            streamType = readLE32(body);
+            if (streamType == fourcc("auds")) out.hasAudio = true;
+            if (streamType == fourcc("vids") && !sawVideo) {
+                uint32_t scale = readLE32(body + 20), rate = readLE32(body + 24), length = readLE32(body + 32);
+                if (rate > 0) out.playDuration = static_cast<uint64_t>(static_cast<double>(length) * scale / rate * 1e7 + 0.5);
+            }
+        } else if (id == fourcc("strf") && streamType == fourcc("vids") && !sawVideo && size >= 20) {
+            // BITMAPINFOHEADER: size, width, height (negative: top-down), planes, bit count, compression.
+            sawVideo = true;
+            out.width = static_cast<int>(readLE32(body + 4));
+            int32_t h = static_cast<int32_t>(readLE32(body + 8));
+            out.height = h < 0 ? -h : h;
+            out.videoCodec = readLE32(body + 16);
+        }
+        at += 8 + size + (size & 1);
+    }
+}
+
+}  // namespace
+
+std::optional<AsfInfo> readAviInfo(const RandomAccessFile& file) {
+    if (file.size() < 24) return std::nullopt;
+    uint8_t h[12];
+    file.readAt(0, h, sizeof h);
+    if (std::memcmp(h, "RIFF", 4) != 0 || std::memcmp(h + 8, "AVI ", 4) != 0) return std::nullopt;
+    // The header list comes first; read it whole.
+    uint8_t l[12];
+    file.readAt(12, l, sizeof l);
+    if (std::memcmp(l, "LIST", 4) != 0 || std::memcmp(l + 8, "hdrl", 4) != 0) return std::nullopt;
+    uint32_t size = readLE32(l + 4);
+    if (size < 4 || size > kMaxHeader || 20ull + size > file.size()) return std::nullopt;
+    Bytes list = file.readAt(24, size - 4);
+    AsfInfo out;
+    bool sawVideo = false;
+    aviList(list.data(), list.size(), out, sawVideo, 0);
+    return out;
+}
+
+std::optional<AsfInfo> readMovieInfo(const RandomAccessFile& file) {
+    if (auto a = readAsfInfo(file)) return a;
+    return readAviInfo(file);
+}
+
 }  // namespace nyan::diesel

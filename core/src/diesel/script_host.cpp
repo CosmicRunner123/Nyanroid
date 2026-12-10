@@ -509,6 +509,11 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
         h.lineBreakDefaults = lineBreakTables(game.exe);
         h.lineBreaks = h.lineBreakDefaults;
         h.olderText = !game.exe.containsString("/SMALL");
+        h.exe = nativeExe(game.exe.fileName, game.exe.is64);
+        if (h.exe == NativeExe::SweetPool) {
+            h.curveLimit = 0x3c;  // 61 curves (0x448e97)
+            h.unsignedCurveArgs = true;
+        }
         h.config.launcherTag = game.launcherTag;
         h.config.setLauncherOptionCount(game.launcherOptionCount);
         std::string cfg = h.writablePath(h.systemConfigPath());
@@ -833,6 +838,11 @@ void ScriptHost::wheelEvent(int delta) { impl_->input.mouse.wheel(delta); }
 void ScriptHost::releaseInput() {
     impl_->input.keyboard.releaseAll();
     impl_->input.mouse.releaseAll();
+}
+
+void ScriptHost::setMonitorSize(int width, int height) {
+    impl_->monitorWidth = width;
+    impl_->monitorHeight = height;
 }
 
 void ScriptHost::requestClose() {

@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "nyan/audio/mixer.hpp"
+#include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 
 #define STB_VORBIS_HEADER_ONLY
@@ -46,6 +47,7 @@ audio::Mixer::Bus busFor(int32_t type) {
 struct SoundPlayer::VoiceState {
     std::shared_ptr<const Bytes> data;
     stb_vorbis* vorbis = nullptr;
+    std::unique_ptr<media::AudioDecoder> pcm;  // a file stb_vorbis cannot read (FLAC)
     std::function<int(float*, int)> stream;  // a movie's sound: stereo frames, looping as asked
     int64_t skip = 0;                        // its frames before the start
     int channels = 2, rate = 44100;
@@ -78,6 +80,11 @@ struct SoundPlayer::VoiceState {
 
     ~VoiceState() {
         if (vorbis) stb_vorbis_close(vorbis);
+    }
+
+    bool seekTo(int64_t at) {
+        if (pcm) return pcm->seek(at);
+        return stb_vorbis_seek(vorbis, static_cast<unsigned int>(at)) != 0;
     }
 
     // Decodes the next block of the current play; at the segment's end the next play starts at the
@@ -123,7 +130,7 @@ struct SoundPlayer::VoiceState {
                 if (playsLeft != -1) --playsLeft;
                 int64_t start = past ? 0 : (loopStart >= 0 && loopStart < end ? loopStart : 0);
                 passStart = start;
-                if (end - start <= 0 || !stb_vorbis_seek(vorbis, static_cast<unsigned int>(start))) {
+                if (end - start <= 0 || !seekTo(start)) {
                     ended = true;
                     return false;
                 }
@@ -132,7 +139,7 @@ struct SoundPlayer::VoiceState {
             }
             float tmp[1024 * 8];
             int want = static_cast<int>(std::min<int64_t>(left, 1024));
-            int got = stb_vorbis_get_samples_float_interleaved(vorbis, channels, tmp, want * channels);
+            int got = pcm ? pcm->read(tmp, want) : stb_vorbis_get_samples_float_interleaved(vorbis, channels, tmp, want * channels);
             if (got <= 0) {
                 decodeAt = end;  // the stream ran short of its length
                 continue;
@@ -268,9 +275,9 @@ SoundPlayer::SoundPlayer(audio::Mixer* mixer, ReadFile read, OpenFile open)
 
 SoundPlayer::~SoundPlayer() { stopAll(); }
 
-std::shared_ptr<const Bytes> SoundPlayer::file(const std::string& path) {
+std::shared_ptr<const Bytes> SoundPlayer::file(const std::string& path, const RandomAccessFile* opened) {
     if (auto it = files_.find(path); it != files_.end()) return it->second;
-    auto data = read_(path);
+    auto data = opened ? std::optional<Bytes>(opened->readAll()) : read_(path);
     if (!data) return nullptr;
     auto shared = std::make_shared<const Bytes>(std::move(*data));
     files_[path] = shared;
@@ -295,21 +302,41 @@ void SoundPlayer::start(const SoundEvent& e) {
         st->rate = movie->sampleRate();
         st->skip = static_cast<int64_t>(e.startMs) * st->rate / 1000;
     } else {
-        auto data = file(e.file);
-        if (!data) return;
-        st->data = data;
-        int err = 0;
-        st->vorbis = stb_vorbis_open_memory(data->data(), static_cast<int>(data->size()), &err, nullptr);
-        if (!st->vorbis) return;
-        stb_vorbis_info info = stb_vorbis_get_info(st->vorbis);
-        st->channels = std::clamp(info.channels, 1, 8);
-        st->rate = static_cast<int>(info.sample_rate);
-        st->total = stb_vorbis_stream_length_in_samples(st->vorbis);
+        // FLAC (Mware: libFLAC through CSoundFlacDecoder) is decoded with FFmpeg from the file as it
+        // plays: Slow Damage's music runs to 50 MB a file, too much to read whole at each change.
+        std::shared_ptr<RandomAccessFile> f;
+        char magic[4] = {};
+        if (open_ && files_.find(e.file) == files_.end()) {
+            f = open_(e.file);
+            if (!f) return;
+            if (f->size() >= 4) f->readAt(0, magic, 4);
+        }
+        if (std::memcmp(magic, "fLaC", 4) == 0) {
+            st->pcm = media::AudioDecoder::open(std::shared_ptr<const RandomAccessFile>(std::move(f)));
+        } else {
+            auto data = file(e.file, f.get());
+            if (!data) return;
+            st->data = data;
+            int err = 0;
+            st->vorbis = stb_vorbis_open_memory(data->data(), static_cast<int>(data->size()), &err, nullptr);
+            if (!st->vorbis) st->pcm = media::AudioDecoder::open(data);
+        }
+        if (st->vorbis) {
+            stb_vorbis_info info = stb_vorbis_get_info(st->vorbis);
+            st->channels = std::clamp(info.channels, 1, 8);
+            st->rate = static_cast<int>(info.sample_rate);
+            st->total = stb_vorbis_stream_length_in_samples(st->vorbis);
+        } else {
+            if (!st->pcm || st->pcm->frames() <= 0) return;
+            st->channels = st->pcm->channels();
+            st->rate = st->pcm->sampleRate();
+            st->total = st->pcm->frames();
+        }
         st->loopStart = static_cast<int64_t>(e.loopStartMs) * st->rate / 1000;
         st->loopEnd = static_cast<int64_t>(e.loopEndMs) * st->rate / 1000;
         st->playsLeft = e.plays;
         int64_t from = static_cast<int64_t>(e.startMs) * st->rate / 1000;
-        if (from > 0 && from < st->total && stb_vorbis_seek(st->vorbis, static_cast<unsigned int>(from))) st->decodeAt = st->passStart = from;
+        if (from > 0 && from < st->total && st->seekTo(from)) st->decodeAt = st->passStart = from;
         // The reverb: Mware makes one for a voice at 48 kHz or below (0x10031413), which XAudio2
         // takes from 20 kHz (LockForProcess: 2.9 0x10070500, 2.7's format check 0x100477f3), mono
         // or stereo in and out; each play sets it from the preset and turns it on, or leaves it

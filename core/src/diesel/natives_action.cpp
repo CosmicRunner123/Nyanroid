@@ -36,7 +36,7 @@ Action1DObject* obj(HSQUIRRELVM v) { return self<Action1DObject>(v); }
 // setAction(src: float, dst: float, time: int, tempo: int) (0x54d950).
 SQInteger setAction(HSQUIRRELVM v) {
     ACTION_SELF
-    o->a.set(argFloat(v, 2), argFloat(v, 3), static_cast<int32_t>(argInt(v, 4)), static_cast<int32_t>(argInt(v, 5)));
+    o->a.set(argFloat(v, 2), argFloat(v, 3), static_cast<int32_t>(argInt(v, 4)), argCurve(v, 5));
     return 0;
 }
 // finish(): int (0x54da20).
@@ -55,9 +55,16 @@ SQInteger resetTimer(HSQUIRRELVM v) {
     o->a.resetTimer();
     return 0;
 }
+// setTimer(ms) (0x54dac0: a float). sweetpool.exe's (0x508e50) takes an int, converted as unsigned
+// (a negative one a large time, so the end), the rest alike.
 SQInteger setTimer(HSQUIRRELVM v) {
     ACTION_SELF
-    o->a.setTimer(argFloat(v, 2));
+    if (host(v).exe == NativeExe::SweetPool) {
+        int32_t ms = static_cast<int32_t>(argInt(v, 2));
+        o->a.setTimer(static_cast<float>(static_cast<double>(ms) + (ms < 0 ? 4294967296.0 : 0.0)));
+    } else {
+        o->a.setTimer(argFloat(v, 2));
+    }
     return 0;
 }
 SQInteger getTimer(HSQUIRRELVM v) {

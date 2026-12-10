@@ -274,7 +274,7 @@ SQInteger setLightTimeScale(HSQUIRRELVM v) {
 #define SCENE_TWEEN1(Set, Get, member)                                       \
     SQInteger Set(HSQUIRRELVM v) {                                           \
         SCENE_SELF                                                           \
-        o->member.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argI(v, 4)); \
+        o->member.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argCurve(v, 4)); \
         return 0;                                                            \
     }                                                                        \
     SQInteger Get(HSQUIRRELVM v) {                                           \
@@ -309,7 +309,7 @@ SCENE_TWEEN1(moveFogFar, getFogFar, fogFar)
 #define SCENE_TWEEN3(Set, Get, member)                                                                  \
     SQInteger Set(HSQUIRRELVM v) {                                                                      \
         SCENE_SELF                                                                                      \
-        o->member.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argI(v, 6));      \
+        o->member.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argCurve(v, 6));  \
         return 0;                                                                                       \
     }                                                                                                   \
     SQInteger Get(HSQUIRRELVM v) {                                                                      \
@@ -344,7 +344,7 @@ SQInteger setFogParameter(HSQUIRRELVM v) {
 // getRadialBlurCenter (0x53ee00) puts it in SQMATH_RET_1..2.
 SQInteger setRadialBlur(HSQUIRRELVM v) {
     SCENE_SELF
-    o->radialBlur.moveTo({argFloat(v, 4), 0.0f, 0.0f}, argI(v, 5), argI(v, 6));
+    o->radialBlur.moveTo({argFloat(v, 4), 0.0f, 0.0f}, argI(v, 5), argCurve(v, 6));
     o->radialCenter = {argFloat(v, 2), argFloat(v, 3)};
     return 0;
 }

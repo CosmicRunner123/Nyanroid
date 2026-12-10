@@ -84,6 +84,11 @@ struct DrawItem {
     // Particles: a particle system's frame (SQParticle: clip-space quads, the texture, the blend mode
     // and the colour mode; `texture` and `blendMode` repeat its texture and sprite.blend_mode).
     std::shared_ptr<const ParticleBatch> particles;
+    // Texture: a mesh drawn instead of the quad (Slow Damage's SQSmoke: the quads a Mware sprite is
+    // given, triangles in D3D11's clip space, y up and 0 <= z <= w inside; their texture coordinates
+    // are the texture's, the UV offset added; colours 0..1), with the item's texture, blend, mask,
+    // transition, displacement map and target.
+    std::shared_ptr<const std::vector<ParticleVertex>> mesh;
     int textureWidth = 0, textureHeight = 0;
     int srcX = 0, srcY = 0;       // the part of the texture (Screen: of the screen)
     int srcW = 0, srcH = 0;

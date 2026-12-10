@@ -586,7 +586,7 @@ SQInteger createMovie(HSQUIRRELVM v) {
     }
     std::optional<AsfInfo> info;
     try {
-        info = readAsfInfo(*file);
+        info = readMovieInfo(*file);
     } catch (const std::exception& e) {
         if (h.log) h.log("movie " + path + ": " + e.what());
     }
@@ -660,7 +660,7 @@ SQInteger pushTween(HSQUIRRELVM v, const Tween& t) {
     [[maybe_unused]] SQInteger set##Name(HSQUIRRELVM v) {                            \
         SPRITE_IMAGE                                                                 \
         auto& t = o->img->member;                                                    \
-        t.moveTo(vec(v, 2, components), argI(v, 2 + components), argI(v, 3 + components)); \
+        t.moveTo(vec(v, 2, components), argI(v, 2 + components), argCurve(v, 3 + components)); \
         return 0;                                                                    \
     }                                                                                \
     [[maybe_unused]] SQInteger get##Name(HSQUIRRELVM v) {                            \
@@ -759,7 +759,7 @@ SQInteger setSpline(HSQUIRRELVM v) {
 SQInteger beginSpline(HSQUIRRELVM v) {
     SPRITE_IMAGE
     auto& im = *o->img;
-    im.spline.begin(argI(v, 2), argI(v, 3));
+    im.spline.begin(argI(v, 2), argSetterCurve(v, 3));
     im.bezier.points.clear();
     if (im.bezier.t.active) {
         im.bezier.t.active = 0;
@@ -951,7 +951,7 @@ void startFromNow(Tween& t, const std::array<float, 3>& to, int32_t ms, int32_t 
 SQInteger setRadialBlur(HSQUIRRELVM v) {
     SPRITE_IMAGE
     o->img->radialBlurCenter = {argFloat(v, 2), argFloat(v, 3)};
-    o->img->radialBlurPower.set(one(argFloat(v, 4)), one(argFloat(v, 5)), argI(v, 6), argI(v, 7));
+    o->img->radialBlurPower.set(one(argFloat(v, 4)), one(argFloat(v, 5)), argI(v, 6), argCurve(v, 7));
     return 0;
 }
 SQInteger getRadialBlurPower(HSQUIRRELVM v) {
@@ -976,7 +976,7 @@ SQInteger setRadialBlurTimer(HSQUIRRELVM v) {
 SQInteger setDirectionalBlur(HSQUIRRELVM v) {
     SPRITE_IMAGE
     o->img->directionalBlurDirection = {argFloat(v, 2), argFloat(v, 3)};
-    o->img->directionalBlurPower.set(one(argFloat(v, 4)), one(argFloat(v, 5)), argI(v, 6), argI(v, 7));
+    o->img->directionalBlurPower.set(one(argFloat(v, 4)), one(argFloat(v, 5)), argI(v, 6), argCurve(v, 7));
     return 0;
 }
 SQInteger getDirectionalBlurPower(HSQUIRRELVM v) {
@@ -1004,7 +1004,7 @@ SQInteger setRipple(HSQUIRRELVM v) {
     SPRITE_IMAGE
     auto& im = *o->img;
     im.rippleCenter = {argFloat(v, 2), argFloat(v, 3)};
-    int32_t ms = argI(v, 7), curve = argI(v, 8);
+    int32_t ms = argI(v, 7), curve = argCurve(v, 8);
     im.ripplePower.moveTo(one(argFloat(v, 4)), ms, curve);
     im.rippleFrequency.moveTo(one(argFloat(v, 5)), ms, curve);
     im.rippleSpeed.moveTo(one(argFloat(v, 6)), ms, curve);
@@ -1051,7 +1051,7 @@ SQInteger setRippleTimer(HSQUIRRELVM v) {
 SQInteger setRaster(HSQUIRRELVM v) {
     SPRITE_IMAGE
     auto& im = *o->img;
-    int32_t ms = argI(v, 6), curve = argI(v, 7);
+    int32_t ms = argI(v, 6), curve = argCurve(v, 7);
     startFromNow(im.rasterRotate, one(argFloat(v, 2)), ms, curve);
     startFromNow(im.rasterPower, one(argFloat(v, 3)), ms, curve);
     startFromNow(im.rasterFrequency, one(argFloat(v, 4)), ms, curve);
@@ -1099,7 +1099,7 @@ SQInteger setRasterTimer(HSQUIRRELVM v) {
 SQInteger setLens(HSQUIRRELVM v) {
     SPRITE_IMAGE
     auto& im = *o->img;
-    int32_t ms = argI(v, 6), curve = argI(v, 7);
+    int32_t ms = argI(v, 6), curve = argCurve(v, 7);
     startFromNow(im.lensCenter, {argFloat(v, 2), argFloat(v, 3), 0.0f}, ms, curve);
     startFromNow(im.lensPower, one(argFloat(v, 4)), ms, curve);
     startFromNow(im.lensRadius, one(argFloat(v, 5)), ms, curve);
@@ -1133,8 +1133,17 @@ SQInteger setLensTimer(HSQUIRRELVM v) {
 // applied at once (CSprite vtable +0x98).
 SQInteger setVolume(HSQUIRRELVM v) {
     SPRITE_IMAGE
-    o->img->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argI(v, 4));
+    o->img->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argCurve(v, 4));
     if (argI(v, 3) == 0 && o->movie) o->movie->applyVolume();
+    return 0;
+}
+// setVolumePower(p) (sweetpool.exe 0x4c7810, SQSprite and SQSpriteMask -> CSprite vtable +0x178,
+// 0x4468b0): the volume tween's (+0x304) power set and the tween re-evaluated (Tween::setPower), the
+// movie's volume (IMovie +0x3c) set at once to the new value.
+SQInteger setVolumePower(HSQUIRRELVM v) {
+    SPRITE_IMAGE
+    o->img->volume.setPower(argFloat(v, 2));
+    if (o->movie) o->movie->applyVolume();
     return 0;
 }
 // getVolume() (0x50ecf0, CSprite +0x510): the value before its power.
@@ -1183,13 +1192,13 @@ SQInteger getColorLevelPower(HSQUIRRELVM v) {
 SQInteger move(HSQUIRRELVM v) {
     SPRITE_IMAGE
     auto& t = o->img->move;
-    t.moveTo({argFloat(v, 2), argFloat(v, 3), t.now[2]}, argI(v, 4), argI(v, 5));
+    t.moveTo({argFloat(v, 2), argFloat(v, 3), t.now[2]}, argI(v, 4), argCurve(v, 5));
     return 0;
 }
 // move3D(x, y, z, ms, curve) (0x458bf0).
 SQInteger move3D(HSQUIRRELVM v) {
     SPRITE_IMAGE
-    o->img->move.moveTo(vec(v, 2, 3), argI(v, 5), argI(v, 6));
+    o->img->move.moveTo(vec(v, 2, 3), argI(v, 5), argCurve(v, 6));
     return 0;
 }
 SQInteger getMove(HSQUIRRELVM v) {
@@ -1239,7 +1248,7 @@ SQInteger moveVertex(HSQUIRRELVM v) {
     SPRITE_IMAGE
     int i = argI(v, 2);
     if (i < 0 || i > 3) return 0;
-    o->img->vertexMove[static_cast<size_t>(i)].moveTo(vec(v, 3, 2), argI(v, 5), argI(v, 6));
+    o->img->vertexMove[static_cast<size_t>(i)].moveTo(vec(v, 3, 2), argI(v, 5), argCurve(v, 6));
     return 0;
 }
 SQInteger getVertexMove(HSQUIRRELVM v) {
@@ -1265,7 +1274,7 @@ SQInteger setColor(HSQUIRRELVM v) {
     SPRITE_IMAGE
     int i = argI(v, 2);
     auto to = vec(v, 3, 3);
-    int32_t ms = argI(v, 6), curve = argI(v, 7);
+    int32_t ms = argI(v, 6), curve = argCurve(v, 7);
     if (i < 0) {
         for (auto& c : o->img->color) c.moveTo(to, ms, curve);
     } else if (i < 4) {
@@ -1717,7 +1726,7 @@ SQInteger transition(HSQUIRRELVM v) {
         int w = 0, ht = 0;
         im.transitionFile = !rule.empty() && h.textureSize(rule, w, ht) ? rule : std::string();
     }
-    im.transition.set({argFloat(v, 2), 0.0f, 0.0f}, {argFloat(v, 3), 0.0f, 0.0f}, argI(v, 6), argI(v, 7));
+    im.transition.set({argFloat(v, 2), 0.0f, 0.0f}, {argFloat(v, 3), 0.0f, 0.0f}, argI(v, 6), argCurve(v, 7));
     im.transitionRate = argFloat(v, 4);
     return 0;
 }
@@ -1803,7 +1812,7 @@ SQInteger beginBezier(HSQUIRRELVM v) {
     size_t n = b.points.size();
     if (n == 0) return 0;
     if (n >= 4 && n % 4 == 0) {
-        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argI(v, 3));
+        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argSetterCurve(v, 3));
         b.point = b.points.front();
         b.t.timeScale = o->img->timeScale;
     } else {
@@ -1899,8 +1908,8 @@ SQInteger shakeFromArgs(HSQUIRRELVM v, bool random, float timeScale, std::unique
     // CRandom() seeds from timeGetTime (Fitted: the host's seed plus the frame clock's time).
     auto s = std::make_unique<Shake>(random, h.randomSeed + static_cast<int32_t>(h.clock.milliTime));
     s->set({(*start)[0], (*start)[1], (*start)[2]}, {(*end)[0], (*end)[1], (*end)[2]},
-           static_cast<uint32_t>(argI(v, at)), argI(v, at + 1), static_cast<uint32_t>(argI(v, at + 2)), argI(v, at + 3),
-           argI(v, at + 4));
+           static_cast<uint32_t>(argI(v, at)), argI(v, at + 1), static_cast<uint32_t>(argI(v, at + 2)),
+           argSetterCurve(v, at + 3), argSetterCurve(v, at + 4));
     s->setTimeScale(timeScale);
     out = std::move(s);
     return 0;
@@ -1924,7 +1933,7 @@ SQInteger setPageAction(HSQUIRRELVM v) {
 #define PAGE_TWEEN1(Set, Get, member)                                          \
     SQInteger Set(HSQUIRRELVM v) {                                             \
         SPRITE_IMAGE                                                           \
-        o->img->member.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argI(v, 4)); \
+        o->img->member.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argCurve(v, 4)); \
         return 0;                                                              \
     }                                                                          \
     SQInteger Get(HSQUIRRELVM v) {                                             \
@@ -1937,7 +1946,7 @@ PAGE_TWEEN1(setPageBackAlpha, getPageBackAlpha, pageBackAlpha)
 #undef PAGE_TWEEN1
 SQInteger setPageBackColor(HSQUIRRELVM v) {
     SPRITE_IMAGE
-    o->img->pageBackColor.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argI(v, 6));
+    o->img->pageBackColor.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argCurve(v, 6));
     return 0;
 }
 SQInteger getPageBackColor(HSQUIRRELVM v) {
@@ -1948,7 +1957,7 @@ SQInteger getPageBackColor(HSQUIRRELVM v) {
 }
 SQInteger beginPageAction(HSQUIRRELVM v) {
     SPRITE_IMAGE
-    o->img->pageMove.set({argFloat(v, 2), 0.0f, 0.0f}, {argFloat(v, 3), 0.0f, 0.0f}, argI(v, 4), argI(v, 5));
+    o->img->pageMove.set({argFloat(v, 2), 0.0f, 0.0f}, {argFloat(v, 3), 0.0f, 0.0f}, argI(v, 4), argCurve(v, 5));
     return 0;
 }
 SQInteger getPageMove(HSQUIRRELVM v) {
@@ -2179,6 +2188,7 @@ ClassNatives spriteNatives() {
         {"setColorLevelTimer", setColorLevelTimer},
         {"setVolume", setVolume},
         {"getVolume", getVolume},
+        {"setVolumePower", setVolumePower},
         {"getVolumeTimer", getVolumeTimer},
         {"setVolumeTimer", setVolumeTimer},
         {"setCenter", setCenter},
