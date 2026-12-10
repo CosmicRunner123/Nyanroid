@@ -100,6 +100,23 @@ struct TextImage final : SmoothHoldSource {
     // setDisplacementMap (SQText 0x5224b0 -> CText 0x4d8170): the map (+0x7bc), handed to both glyph
     // batches (vtable +0x70), not to the shadow's sprite; the shadow pass draws through the batches.
     std::shared_ptr<const DisplacementMap> displacement;
+    // sweetpool.exe: the colour filters the glyph batches hold (Diesel::CSpriteList, a CSprite of
+    // 0x52c bytes whose Mware sprite, +0x54, draws every glyph quad of the batch). The CText hands
+    // each value it is given to every batch in its list (+0x384 .. +0x388: vtable +0x13c .. +0x158,
+    // 0x49cdf0 ff. -> CSprite 0x446b60 / 0x446b90 / 0x446bc0 / 0x446bf0 hue, saturation, brightness,
+    // glow; 0x446c20 the balance as (r, g, b, 1); 0x446c70 negaposi and 0x446ce0 shading power, both
+    // clamped to 0 .. 1; 0x446cb0 the shading level and density) and keeps none of them but the
+    // shading's (+0x390 .. +0x398, read only by the getters). Each layout of new text makes the
+    // batches again (0x4980e0 from the layout 0x4915f0 / 0x496670 when the string is not empty) with
+    // the Mware sprite's defaults (Mware.dll CSprite2D 0x10020830: balance (1, 1, 1, 1); the texture
+    // filter's 0), so the filters stay off until the SQText hands a value on again.
+    struct GlyphFilter {
+        std::array<float, 3> balance{1.0f, 1.0f, 1.0f};
+        float hue = 0.0f, saturation = 0.0f, brightness = 0.0f, glow = 0.0f;
+        float negaposi = 0.0f, shading = 0.0f;
+        int32_t shadingLevel = 0;
+        float shadingDensity = 0.0f;
+    } glyphFilter;
     // The render-tree node (CRenderObject +0xa0 / +0xa4): link()'s parent (another object's image)
     // and what objects linked to the text hang from. It carries the text's placement, the field as
     // its part size (CText vtable +0x1c, 0x4d3f70).
@@ -152,6 +169,7 @@ struct TextImage final : SmoothHoldSource {
         if (!layout.layout(s, text, m, r, settings, h.lineBreaks)) return -1;
         layout.cornerOffsets(settings, fixRules);  // 0x4d2cf0's vt+0x88
         if (s.empty()) return 0;
+        glyphFilter = GlyphFilter{};  // the batches made again (sweetpool.exe 0x4980e0)
         beginType = 1;
         typingComplete = false;
         float target = 0.0f;
@@ -313,7 +331,32 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         Tween negaposi{1, 0.0f}, shading{1, 0.0f};
         int32_t shadingLevel = 0;      // CText's (vtable +0x154 / +0x184 / +0x188)
         float shadingDensity = 0.0f;
+        // Handed on at the next update (+0x370 .. +0x388, in the order above: set by the timer
+        // setters; the constructor 0x4d8a10 sets negaposi's and shading's).
+        std::array<bool, 7> dirty{false, false, false, false, false, true, true};
     } filters;
+    enum Filter { kBalance, kHue, kSaturation, kBrightness, kGlow, kNegaposi, kShading };
+    Tween& filterTween(Filter f) {
+        Tween* t[] = {&filters.balance, &filters.hue, &filters.saturation, &filters.brightness,
+                      &filters.glow, &filters.negaposi, &filters.shading};
+        return *t[f];
+    }
+    // The value handed to the CText and on to its glyph batches (TextImage::GlyphFilter): the
+    // tween's now (after its power, +0x14 of the tween).
+    void handOn(Filter f) {
+        if (!img) return;
+        auto& g = img->glyphFilter;
+        const Tween& t = filterTween(f);
+        switch (f) {
+        case kBalance: g.balance = t.now; break;
+        case kHue: g.hue = t.now[0]; break;
+        case kSaturation: g.saturation = t.now[0]; break;
+        case kBrightness: g.brightness = t.now[0]; break;
+        case kGlow: g.glow = t.now[0]; break;
+        case kNegaposi: g.negaposi = std::clamp(t.now[0], 0.0f, 1.0f); break;
+        case kShading: g.shading = std::clamp(t.now[0], 0.0f, 1.0f); break;
+        }
+    }
 
     TextObject(ScriptHost::Impl* h, std::string name) : host(h) {
         taskName = std::move(name);
@@ -339,10 +382,16 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         img->transition.step(h.clock);
         for (auto& t : img->fontColor) t.step(h.clock);
         for (auto& t : img->shadowColor) t.step(h.clock);
+        // sweetpool.exe's SQText update (0x4d8c60): each filter's tween stepped; while it ran, or
+        // when its timer was set, its value goes to the CText and its batches.
         if (h.exe == NativeExe::SweetPool) {
-            for (Tween* t : {&filters.balance, &filters.hue, &filters.saturation, &filters.brightness, &filters.glow,
-                             &filters.negaposi, &filters.shading})
-                t->step(h.clock);
+            for (int f = kBalance; f <= kShading; ++f) {
+                bool stepped = filterTween(static_cast<Filter>(f)).step(h.clock);
+                if (stepped || filters.dirty[static_cast<size_t>(f)]) {
+                    handOn(static_cast<Filter>(f));
+                    filters.dirty[static_cast<size_t>(f)] = false;
+                }
+            }
         }
         auto own = [&h](TextChar& c) {
             if (c.moveSet) c.move.step(h.clock);
@@ -484,6 +533,23 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
                 d.transitionNow = std::clamp(t.transition.now[0], 0.0f, 1.0f);
                 d.transitionRate = t.transitionRate;
             }
+            // sweetpool.exe's colour filters on the batches (TextImage::GlyphFilter): the balance,
+            // which the sprite vertex shader multiplies the vertex colour by (Mware.dll's vs_3_0
+            // with g_ColorBalance: o1 = c4 x v1, unclamped; set from CSprite2D +0x90 by the draw
+            // 0x10020ee0, +0x90 written by vtable +0x74, 0x10021970), and the texture filter the
+            // batch's material runs (CSprite2D +0x20, the CTextureFilter: as a sprite's, the
+            // shading density x 256, 0x10031920).
+            const auto& gf = t.glyphFilter;
+            if (gf.balance[0] != 1.0f || gf.balance[1] != 1.0f || gf.balance[2] != 1.0f) {
+                for (auto& col : d.color) {
+                    for (size_t j = 0; j < 3; ++j) col[j] *= gf.balance[j];
+                }
+            }
+            d.filter.hsv = {gf.hue, gf.saturation, gf.brightness, gf.glow};
+            d.filter.negaposi = gf.negaposi;
+            d.filter.shadingPower = gf.shading;
+            d.filter.shadingLevel = gf.shadingLevel;
+            d.filter.shadingDensity = gf.shadingDensity * 256.0f;
             d.blendMode = t.blendMode;
             d.filtering = t.textureFiltering != 0;
             d.dither = t.dither;
@@ -1288,8 +1354,10 @@ TEXT_TWEEN(rotate, rotate, 3)
 // The setters (value(s), ms, curve): the curve read as unsigned, 61 or more becoming 0; the tween
 // from its current value (now, after its power: the wrapper's +0x14 of the tween) to the value; with
 // no tween left running the value goes to the CText at once (else the update hands it on).
-void filterSet(Tween& t, float from, float to, int32_t ms, int32_t curve) {
+void filterSet(TextObject& o, TextObject::Filter f, float from, float to, int32_t ms, int32_t curve) {
+    Tween& t = o.filterTween(f);
     t.set({from, 0.0f, 0.0f}, {to, 0.0f, 0.0f}, ms, curve);
+    if (!t.active) o.handOn(f);
 }
 // setColorBalance(r, g, b, ms, curve) (0x4da3b0): the target is normalize(rgb) - normalize(1, 1, 1)
 // + 1 for each component (a zero vector taken as (1, 1, 1)); the tween (Vector3D, 0x449030) from
@@ -1303,6 +1371,7 @@ SQInteger setTextColorBalance(HSQUIRRELVM v) {
     std::array<float, 3> to{};
     for (size_t i = 0; i < 3; ++i) to[i] = c[i] / len - unit + 1.0f;
     o->filters.balance.moveTo(to, argI(v, 5), argI(v, 6));
+    if (!o->filters.balance.active) o->handOn(TextObject::kBalance);
     return 0;
 }
 // setColorHue / Brightness / Glow (0x4da530 / 0x4da5f0 / 0x4da650), setShadingPower (0x4da860):
@@ -1310,33 +1379,33 @@ SQInteger setTextColorBalance(HSQUIRRELVM v) {
 // (+0x1f0; SQSprite's 0x4c6890 takes its own +0x21c): the exe's, kept.
 SQInteger setTextColorHue(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.hue, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(*o, TextObject::kHue, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
     return 0;
 }
 SQInteger setTextColorSaturation(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.saturation, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(*o, TextObject::kSaturation, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
     return 0;
 }
 SQInteger setTextColorBrightness(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.brightness, o->filters.brightness.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(*o, TextObject::kBrightness, o->filters.brightness.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
     return 0;
 }
 SQInteger setTextColorGlow(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.glow, o->filters.glow.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(*o, TextObject::kGlow, o->filters.glow.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
     return 0;
 }
 SQInteger setTextShadingPower(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.shading, o->filters.shading.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(*o, TextObject::kShading, o->filters.shading.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
     return 0;
 }
 // setNegaposiPower(power, ms, curve) (0x4da7d0): from its own value; at once to the CText (+0x150).
 SQInteger setTextNegaposiPower(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.negaposi, o->filters.negaposi.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(*o, TextObject::kNegaposi, o->filters.negaposi.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
     return 0;
 }
 // getColorBalance() (0x4ce310): the balance's now to SQMATH_RET_1..4 with 1 as the fourth.
@@ -1361,22 +1430,30 @@ SQInteger getTextColorBalanceTimer(HSQUIRRELVM v) {
     return pushFloat(v, o->filters.balance.timer);
 }
 // The timer setters (0x4c8be0, 0x4c8c50, 0x4c8d00, 0x4c8db0, 0x4c8e60, 0x4dae60, 0x4daf30): the
-// timer within [0, time], running if it has a time, the value evaluated there (Tween::setTimer).
-#define TEXT_FILTER_SET_TIMER(Name, member)                                        SQInteger setText##Name##Timer(HSQUIRRELVM v) {                                    TEXT_SELF                                                                      o->filters.member.setTimer(argFloat(v, 2));                                    return 0;                                                                  }
-TEXT_FILTER_SET_TIMER(ColorBalance, balance)
-TEXT_FILTER_SET_TIMER(ColorHue, hue)
-TEXT_FILTER_SET_TIMER(ColorSaturation, saturation)
-TEXT_FILTER_SET_TIMER(ColorBrightness, brightness)
-TEXT_FILTER_SET_TIMER(ColorGlow, glow)
-TEXT_FILTER_SET_TIMER(NegaposiPower, negaposi)
-TEXT_FILTER_SET_TIMER(ShadingPower, shading)
-#undef TEXT_FILTER_SET_TIMER
+// timer within [0, time], running if it has a time, the value evaluated there (Tween::setTimer); the
+// update then hands the value on (+0x370 .. +0x388 set).
+SQInteger setTextFilterTimer(HSQUIRRELVM v, TextObject::Filter f) {
+    TEXT_SELF
+    o->filterTween(f).setTimer(argFloat(v, 2));
+    o->filters.dirty[static_cast<size_t>(f)] = true;
+    return 0;
+}
+SQInteger setTextColorBalanceTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kBalance); }
+SQInteger setTextColorHueTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kHue); }
+SQInteger setTextColorSaturationTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kSaturation); }
+SQInteger setTextColorBrightnessTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kBrightness); }
+SQInteger setTextColorGlowTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kGlow); }
+SQInteger setTextNegaposiPowerTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kNegaposi); }
+SQInteger setTextShadingPowerTimer(HSQUIRRELVM v) { return setTextFilterTimer(v, TextObject::kShading); }
 // setShadingParameter(level, density) (0x4da830 -> CText vtable +0x154), getShadingLevel /
-// getShadingDensity (0x4daa80 / 0x4daa90 -> +0x184 / +0x188): the CText's.
+// getShadingDensity (0x4daa80 / 0x4daa90 -> +0x184 / +0x188): the CText's (0x49d010: kept at +0x394 /
+// +0x398 and handed to every glyph batch, 0x4a0d00 -> CSprite 0x446cb0).
 SQInteger setTextShadingParameter(HSQUIRRELVM v) {
     TEXT_IMAGE
     o->filters.shadingLevel = argI(v, 2);
     o->filters.shadingDensity = argFloat(v, 3);
+    o->img->glyphFilter.shadingLevel = o->filters.shadingLevel;
+    o->img->glyphFilter.shadingDensity = o->filters.shadingDensity;
     return 0;
 }
 SQInteger getTextShadingLevel(HSQUIRRELVM v) {
