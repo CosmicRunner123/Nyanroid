@@ -492,7 +492,7 @@ SQInteger transitionSet(HSQUIRRELVM v) {
 }
 
 // The getters (0x411210 ff.): vectors to SQMATH_RET (app +0x50 +0x11c; the fourth 0), scalars
-// returned.
+// returned. getColor and getColorTimer take an int they do not use (dispatchers 0x430c50 / 0x430be0).
 SQInteger getVector(HSQUIRRELVM v, Tween SmokeObject::*member) {
     SMOKE_SELF
     const Tween& t = o->*member;
@@ -539,7 +539,13 @@ SQInteger setMoveTimer(HSQUIRRELVM v) { return setTimerOf(v, &SmokeObject::move)
 SQInteger setScaleTimer(HSQUIRRELVM v) { return setTimerOf(v, &SmokeObject::scale); }
 SQInteger setRotateTimer(HSQUIRRELVM v) { return setTimerOf(v, &SmokeObject::rotate); }
 SQInteger setFrequencyTimer(HSQUIRRELVM v) { return setTimerOf(v, &SmokeObject::frequency); }
-SQInteger setColorTimer(HSQUIRRELVM v) { return setTimerOf(v, &SmokeObject::color); }
+// setColorTimer(_, time) (0x411710: dispatcher 0x4314d0 checks an int then a float; the int is
+// unused, the time the second argument).
+SQInteger setColorTimer(HSQUIRRELVM v) {
+    SMOKE_SELF
+    o->color.setTimer(argFloat(v, 3));
+    return 0;
+}
 SQInteger setTransitionTimer(HSQUIRRELVM v) {
     SMOKE_SELF
     o->transition.setTimer(argFloat(v, 2));
