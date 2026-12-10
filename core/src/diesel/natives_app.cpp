@@ -608,8 +608,8 @@ SQInteger soundFileStub(HSQUIRRELVM v) { return pushInt(v, -2); }
 
 // The font a name stands for, as Mware would make it (0x1004ff00): the face Windows finds under the
 // font's system name among the game's font files and the host's fonts (a font loaded by file: that
-// file's first face), at the font's size and weight. A face not found falls back to the host's first
-// font (Windows would substitute one too).
+// file's first face), at the font's size and weight. A face not found falls back to substituteFace
+// (Windows would substitute one too).
 std::shared_ptr<FontFace> ScriptHost::Impl::findFace(const std::string& family) {
     for (const auto& [n, f] : fonts) {
         if (f.file.empty() || !loadedFontFiles.insert(f.file).second) continue;
@@ -629,12 +629,31 @@ std::shared_ptr<FontFace> ScriptHost::Impl::findFace(const std::string& family) 
     return nullptr;
 }
 
+// A face Windows does not have: CreateFontW (Slow Damage's Mware.dll 0x1004ff50) asks for it with the
+// font's charset (Mware's table 0x101892bc; index 10, SHIFTJIS_CHARSET, unless the script gives
+// another), and GDI's mapper draws a face of that charset instead. Which one is Windows' choice, not
+// Mware's (fitted): MS Gothic when the host has it, as Nyanroid substitutes for the other engines,
+// else the host's first font. A font file setting.ini names that Mware cannot open ends here too:
+// Slow Damage's names its font file without the folder (font.npk holds it under media/font/, in
+// lower case); CFontManager 0x1004fd70 opens the name through CFileManager 0x10008640,
+// whose clean-up 0x10009590 only handles file:///, <TEMP>, <TMP>, <APPDATA> and slashes, and which
+// looks a plain name up only in the archives (CArchiveNPK 0x10006ce0: the SHA-256 of the whole name
+// lower-cased, 0x100b6e80), handing back its null file (size and view 0) when none has it, so
+// AddFontMemResourceEx gets no font and the face is not there on the PC either.
+std::shared_ptr<FontFace> ScriptHost::Impl::substituteFace() const {
+    for (const auto& f : systemFaces) {
+        if (f->answersTo("MS Gothic")) return f;
+    }
+    if (!systemFaces.empty()) return systemFaces.front();
+    return !gameFaces.empty() ? gameFaces.front() : nullptr;
+}
+
 std::shared_ptr<FontInstance> ScriptHost::Impl::typingFont(const std::string& family, int size, int weight, bool vertical) {
     std::string key = family + '\x1f' + std::to_string(size) + '\x1f' + std::to_string(weight) + (vertical ? "\x1fv" : "");
     if (auto it = typingFonts.find(key); it != typingFonts.end()) return it->second;
     std::shared_ptr<FontFace> face = findFace(family);
     if (!face) {
-        face = !systemFaces.empty() ? systemFaces.front() : !gameFaces.empty() ? gameFaces.front() : nullptr;
+        face = substituteFace();
         if (log) log("loadTextTexture: no face \"" + family + "\"; using a substitute");
     }
     auto inst = std::make_shared<FontInstance>(face, size, weight, false, vertical);
@@ -656,7 +675,7 @@ std::shared_ptr<FontInstance> ScriptHost::Impl::fontInstance(const std::string& 
         }
     }
     if (!face) {
-        face = !systemFaces.empty() ? systemFaces.front() : !gameFaces.empty() ? gameFaces.front() : nullptr;
+        face = substituteFace();
         if (log) log("font " + name + ": no face \"" + spec.systemName + "\"; using a substitute");
     }
     // Muramasa's and Phantom's fonts are Mware's (their glyphs drawn by its blit with the bias the
@@ -695,7 +714,7 @@ SQInteger setSoundTypeVolume(HSQUIRRELVM v) {
     volume = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
     int32_t ms = static_cast<int32_t>(argFloat(v, 4));
     auto& vol = h.typeVolumes[static_cast<int32_t>(argInt(v, 2))];
-    vol.action.set(vol.action.now, volume, ms, static_cast<int32_t>(argInt(v, 5)));
+    vol.action.set(vol.action.now, volume, ms, argCurve(v, 5));
     if (ms == 0) vol.dirty = 1;
     return 0;
 }
@@ -707,7 +726,7 @@ SQInteger setSoundGroupVolume(HSQUIRRELVM v) {
     float volume = argFloat(v, 3);
     volume = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
     int32_t ms = static_cast<int32_t>(argFloat(v, 4));
-    it->second.action.set(it->second.action.now, volume, ms, static_cast<int32_t>(argInt(v, 5)));
+    it->second.action.set(it->second.action.now, volume, ms, argCurve(v, 5));
     it->second.dirty = 1;
     return 0;
 }

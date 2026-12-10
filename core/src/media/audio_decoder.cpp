@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 #ifdef NYAN_HAVE_FFMPEG
@@ -20,6 +21,9 @@ struct AudioDecoder::Impl {};
 std::unique_ptr<AudioDecoder> AudioDecoder::open(std::shared_ptr<const Bytes>) {
     return nullptr;
 }
+std::unique_ptr<AudioDecoder> AudioDecoder::open(std::shared_ptr<const RandomAccessFile>) {
+    return nullptr;
+}
 AudioDecoder::~AudioDecoder() = default;
 int AudioDecoder::read(float*, int) {
     return 0;
@@ -35,8 +39,9 @@ constexpr int kIoBuffer = 32 * 1024;
 }
 
 struct AudioDecoder::Impl {
-    std::shared_ptr<const Bytes> data;
-    size_t pos = 0;
+    std::shared_ptr<const Bytes> data;            // the file in memory,
+    std::shared_ptr<const RandomAccessFile> file;  // or read as the decoder goes
+    uint64_t size = 0, pos = 0;
     AVIOContext* io = nullptr;
     AVFormatContext* fmt = nullptr;
     AVCodecContext* ctx = nullptr;
@@ -63,16 +68,24 @@ struct AudioDecoder::Impl {
 
     static int readIo(void* opaque, uint8_t* out, int size) {
         auto* d = static_cast<Impl*>(opaque);
-        if (d->pos >= d->data->size()) return AVERROR_EOF;
-        size_t n = std::min(static_cast<size_t>(size), d->data->size() - d->pos);
-        std::memcpy(out, d->data->data() + d->pos, n);
+        if (d->pos >= d->size) return AVERROR_EOF;
+        size_t n = static_cast<size_t>(std::min<uint64_t>(static_cast<uint64_t>(size), d->size - d->pos));
+        if (d->file) {
+            try {
+                d->file->readAt(d->pos, out, n);
+            } catch (const std::exception&) {
+                return AVERROR(EIO);
+            }
+        } else {
+            std::memcpy(out, d->data->data() + d->pos, n);
+        }
         d->pos += n;
         return static_cast<int>(n);
     }
 
     static int64_t seekIo(void* opaque, int64_t offset, int whence) {
         auto* d = static_cast<Impl*>(opaque);
-        auto total = static_cast<int64_t>(d->data->size());
+        auto total = static_cast<int64_t>(d->size);
         if (whence & AVSEEK_SIZE) return total;
         int64_t to;
         switch (whence & ~AVSEEK_FORCE) {
@@ -82,7 +95,7 @@ struct AudioDecoder::Impl {
         default: return -1;
         }
         if (to < 0 || to > total) return -1;
-        d->pos = static_cast<size_t>(to);
+        d->pos = static_cast<uint64_t>(to);
         return to;
     }
 
@@ -143,11 +156,25 @@ struct AudioDecoder::Impl {
 
 std::unique_ptr<AudioDecoder> AudioDecoder::open(std::shared_ptr<const Bytes> data) {
     if (!data || data->empty()) return nullptr;
+    auto m = std::make_unique<Impl>();
+    m->size = data->size();
+    m->data = std::move(data);
+    return start(std::move(m));
+}
+
+std::unique_ptr<AudioDecoder> AudioDecoder::open(std::shared_ptr<const RandomAccessFile> file) {
+    if (!file || file->size() == 0) return nullptr;
+    auto m = std::make_unique<Impl>();
+    m->size = file->size();
+    m->file = std::move(file);
+    return start(std::move(m));
+}
+
+std::unique_ptr<AudioDecoder> AudioDecoder::start(std::unique_ptr<Impl> impl) {
     av_log_set_level(AV_LOG_ERROR);
     std::unique_ptr<AudioDecoder> d(new AudioDecoder());
-    d->impl_ = std::make_unique<Impl>();
+    d->impl_ = std::move(impl);
     Impl& m = *d->impl_;
-    m.data = std::move(data);
     auto* buffer = static_cast<uint8_t*>(av_malloc(kIoBuffer));
     if (!buffer) return nullptr;
     m.io = avio_alloc_context(buffer, kIoBuffer, 0, &m, &Impl::readIo, nullptr, &Impl::seekIo);

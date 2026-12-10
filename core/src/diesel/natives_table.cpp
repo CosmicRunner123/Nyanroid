@@ -1,13 +1,17 @@
 // The natives the Diesel exes register with SqPlus, by class: each name with the address of its
-// implementation in muramasa_en.exe, totono_en.exe, phantom.exe, mojika_en.exe and Saya_en.exe (0:
-// that exe does not register it) and its signature as the SqPlus dispatcher checks and pushes it
-// (Muramasa's, else Totono's; "" if not read). Mojika's and Saya's columns (2026-11-03) were read
+// implementation in muramasa_en.exe, totono_en.exe, phantom.exe, mojika_en.exe, Saya_en.exe,
+// slow_damage_en.exe and sweetpool.exe (0: that exe does not register it) and its signature as the
+// SqPlus dispatcher checks and pushes it (Muramasa's, else Totono's; "" if not read). Read from the
+// registration functions (SQSprite: muramasa_en.exe 0x50bf20; globals 0x4902b0; phantom.exe: the
+// registration code's name and implementation loads, matched to the classes by their method lists).
+// Mojika's and Saya's columns (2026-11-03) and Slow Damage's and sweet pool's (2026-12-08) were read
 // with the scratch tool that reproduces Muramasa's and Totono's columns exactly from their exes (the
 // class tables' `push name; push fn`, the globals' `mov edx, fn` beside `push name`, the per-native
-// helpers' `mov edx, name` ... `mov [eax], fn`, each function given the class it registers). Read from the registration functions (SQSprite: muramasa_en.exe 0x50bf20;
-// globals 0x4902b0; phantom.exe: the registration code's name and implementation loads, matched to
-// the classes by their method lists). The
-// natives an exe adds itself (IsEcoMode, ...) are in natives_app.cpp. "" ends a list.
+// helpers' `mov edx, name` ... `mov [eax], fn`, each function given the class it registers);
+// sweetpool.exe's also through its `push name; mov ecx, [esi]; push fn; call` bindings and the
+// functions classes share (SQApp.getMouseMove 0x4aa9c0, SQSpriteRenderTarget.getColorBalanceTimer
+// 0x4c8670, ...). The natives an exe adds itself (IsEcoMode, GetActiveMonitorInfo, ...) are in
+// natives_app.cpp. "" ends a list.
 
 #include "natives_table.hpp"
 

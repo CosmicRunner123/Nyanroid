@@ -61,17 +61,18 @@ struct Action1D {
 // The curve function `index` (0..160) at (src, dst, duration, time); out-of-range indexes use 0.
 float easing(int32_t index, float src, float dst, float duration, float time);
 
-// The highest curve index the running exe's tweens take; a higher one (read as unsigned) becomes 0.
-// 160 in the exes of Muramasa's generation (0x42fa80); 60 in sweetpool.exe, whose tween setters
-// (0x448e30, 0x449030) and the sprites' and texts' setters before them (0x4c6850, 0x4da530: index
-// < 61, else 0) know 61 curves. Process-wide: the script host sets it for its exe (one game a process).
-void setCurveLimit(int32_t limit);
-int32_t curveLimit();
-// An index as the tween setters keep it: itself if within the limit, else 0 (Muramasa's compare is
-// signed, a negative index kept; sweetpool.exe's is unsigned).
-inline int32_t limitCurve(int32_t index) {
-    int32_t limit = curveLimit();
-    if (limit == 0xa0) return index > limit ? 0 : index;
+// The highest curve index Muramasa's generation of exes knows (161 curves).
+constexpr int32_t kCurveLimit = 0xa0;
+// The tween setters' limit: an index above `limit` becomes 0, compared signed, so a negative one is
+// kept (easing() then uses curve 0). muramasa_en.exe 0x42fa80 and slow_damage_en.exe's
+// setAction (0x56c754: cmp 0xa1; cmovge) with 160; sweetpool.exe's setters (0x448e30 at 0x448e97, 0x449030 at 0x4490df:
+// cmp 0x3d; cmovge) with 60. Tween::set and Action1D::set apply it with 160; the natives of an exe
+// with a lower limit apply that one first (ScriptHost::Impl::setterCurve).
+inline int32_t limitCurve(int32_t index, int32_t limit = kCurveLimit) { return index > limit ? 0 : index; }
+// sweetpool.exe's native wrappers' limit before they call the setters (SQSprite 0x4c6853,
+// SQText 0x4da533 / 0x4da48a, SQAction1D.setAction 0x508d93, CSprite's and CSound's methods:
+// cmp 0x3d; sbb; and): compared unsigned, so a negative index becomes 0 too.
+inline int32_t limitCurveUnsigned(int32_t index, int32_t limit) {
     return static_cast<uint32_t>(index) > static_cast<uint32_t>(limit) ? 0 : index;
 }
 

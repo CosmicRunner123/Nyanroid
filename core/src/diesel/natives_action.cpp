@@ -36,7 +36,7 @@ Action1DObject* obj(HSQUIRRELVM v) { return self<Action1DObject>(v); }
 // setAction(src: float, dst: float, time: int, tempo: int) (0x54d950).
 SQInteger setAction(HSQUIRRELVM v) {
     ACTION_SELF
-    o->a.set(argFloat(v, 2), argFloat(v, 3), static_cast<int32_t>(argInt(v, 4)), static_cast<int32_t>(argInt(v, 5)));
+    o->a.set(argFloat(v, 2), argFloat(v, 3), static_cast<int32_t>(argInt(v, 4)), argCurve(v, 5));
     return 0;
 }
 // finish(): int (0x54da20).
