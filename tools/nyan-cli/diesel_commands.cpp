@@ -729,6 +729,16 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
                         kinds[static_cast<int>(d.kind)], d.texture.c_str(), d.srcX, d.srcY, d.srcW, d.srcH, q[0][0],
                         q[0][1], q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1], d.color[0][3], d.blendMode);
             if (d.uvOffsetX != 0.0f || d.uvOffsetY != 0.0f) std::printf("          uv offset (%.4f,%.4f)\n", d.uvOffsetX, d.uvOffsetY);
+            // A sprite's corner colours (the colour balance multiplied in) when not all white.
+            if (d.kind != DrawItem::Kind::Glyph && d.kind != DrawItem::Kind::Shadow && d.kind != DrawItem::Kind::Particles) {
+                bool white = true;
+                for (const auto& c : d.color) white = white && c[0] == 1.0f && c[1] == 1.0f && c[2] == 1.0f;
+                if (!white) {
+                    std::printf("          rgb");
+                    for (const auto& c : d.color) std::printf(" (%.3f,%.3f,%.3f)", c[0], c[1], c[2]);
+                    std::printf("\n");
+                }
+            }
             if (d.displacementMap) {
                 std::printf("          displacement map %u scale (%.4f,%.4f)\n", d.displacementMap, d.displacementScaleX,
                             d.displacementScaleY);

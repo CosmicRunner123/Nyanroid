@@ -263,4 +263,11 @@ std::vector<size_t> blurPicks(const SpriteImage::Blur& b, size_t size, const std
 // (1 - its place among the copies / their number); `i` its index among `count` picks.
 float blurWeight(const SpriteImage::Blur& b, size_t i, size_t count);
 
+// The colour balance the Mware sprite is given (CSprite's material update, slow_damage_en.exe
+// 0x49a460 / muramasa_en.exe 0x454179 / mojika_en.exe 0x453e29, while the balance's dirty flag +0x134
+// is set): the tween's value v (+0x480) as normalize(v) - normalize(1, 1, 1) + 1, a v of length 0
+// taken as (1, 1, 1); handed to the CSprite2D (vtable +0x24 -> 0x100227c0: +0x38, alpha 1) whose draw
+// (0x10021930) puts it in vsSprite's g_ColorBalance, which multiplies the vertex colour.
+std::array<float, 3> spriteColorBalance(const std::array<float, 3>& v);
+
 }  // namespace nyan::diesel

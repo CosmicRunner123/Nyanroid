@@ -139,4 +139,20 @@ float blurWeight(const SpriteImage::Blur& b, size_t i, size_t count) {
     return (1.0f - place / n) * b.power;
 }
 
+// Mware's Vector3D::Normalize (SD Mware.dll 0x1003e310 -> 0x1003e230, XMVector3Normalize): v / its
+// length, the squares added x, y then z; a zero vector stays zero (it is not reached here).
+std::array<float, 3> spriteColorBalance(const std::array<float, 3>& v) {
+    auto normalize = [](std::array<float, 3> c) {
+        const float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+        for (float& x : c) x = x / len;
+        return c;
+    };
+    std::array<float, 3> c = v;
+    if (std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) == 0.0f) c = {1.0f, 1.0f, 1.0f};
+    const auto n = normalize(c), unit = normalize({1.0f, 1.0f, 1.0f});
+    std::array<float, 3> out{};
+    for (size_t i = 0; i < 3; ++i) out[i] = (n[i] - unit[i]) + 1.0f;
+    return out;
+}
+
 }  // namespace nyan::diesel

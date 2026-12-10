@@ -40,6 +40,7 @@
 #include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 #include "nyan/audio/mixer.hpp"
+#include "nyan/diesel/sprite.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
 #include "nyan/diesel/system_config.hpp"
 // The reverb as the public sound player runs it (included by sound_player.cpp only).
@@ -1547,6 +1548,24 @@ void testReverb() {
     CHECK(std::fabs(n.roomFilterMain + 10.0f) < 1e-5f && std::fabs(n.reverbGain + 10.0f) < 1e-5f && n.lowEQGain == 8);
 }
 
+// The colour balance the sprites' material update hands the Mware sprite (slow_damage_en.exe
+// 0x49a460): normalize(v) - normalize(1, 1, 1) + 1, a zero vector as (1, 1, 1).
+void testColorBalance() {
+    auto near = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::fabs(a[0] - b[0]) < 1e-5f && std::fabs(a[1] - b[1]) < 1e-5f && std::fabs(a[2] - b[2]) < 1e-5f;
+    };
+    const auto one = spriteColorBalance({1.0f, 1.0f, 1.0f});
+    CHECK(one[0] == 1.0f && one[1] == 1.0f && one[2] == 1.0f);
+    const auto zero = spriteColorBalance({0.0f, 0.0f, 0.0f});
+    CHECK(zero[0] == 1.0f && zero[1] == 1.0f && zero[2] == 1.0f);
+    const float u = 1.0f / std::sqrt(3.0f);
+    CHECK(near(spriteColorBalance({1.0f, 0.0f, 0.0f}), {2.0f - u, 1.0f - u, 1.0f - u}));
+    CHECK(near(spriteColorBalance({0.0f, 3.0f, 4.0f}), {1.0f - u, 1.6f - u, 1.8f - u}));
+    // Only the direction counts.
+    CHECK(near(spriteColorBalance({4.0f, 4.0f, 4.0f}), {1.0f, 1.0f, 1.0f}));
+    CHECK(near(spriteColorBalance({0.5f, 0.25f, 0.0f}), spriteColorBalance({2.0f, 1.0f, 0.0f})));
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -1571,6 +1590,7 @@ int main() {
     testParticles();
     testSmoke();
     testSplitFace();
+    testColorBalance();
     testReverb();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

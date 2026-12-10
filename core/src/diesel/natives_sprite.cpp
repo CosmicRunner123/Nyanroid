@@ -2610,6 +2610,18 @@ void ScriptHost::Impl::layout() {
                     if (!previewing) im->blur.history.clear();
                     drawItems.push_back(std::move(d));
                 }
+                // The colour balance: vsSprite multiplies every vertex colour (the corners' and the
+                // trail copies', after the vertex build's clamp) by g_ColorBalance, unclamped (o1 =
+                // v1 x g_ColorBalance; the pixel shaders multiply the texture by it, the UNORM target
+                // clamps what is written). The identity leaves the items as they were.
+                const auto bal = spriteColorBalance(im->colorBalance.now);
+                if (bal[0] != 1.0f || bal[1] != 1.0f || bal[2] != 1.0f) {
+                    for (size_t i = first; i < drawItems.size(); ++i) {
+                        for (auto& col : drawItems[i].color) {
+                            for (size_t c = 0; c < 3; ++c) col[c] *= bal[c];
+                        }
+                    }
+                }
             }
         }
         // Everything the object drew goes to its target, through its mask.
