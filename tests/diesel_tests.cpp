@@ -746,6 +746,29 @@ void testOggInfo() {
     auto info = readOggInfo(file);
     CHECK(info && info->sampleRate == 44100 && info->channels == 2 && info->milliseconds() == 3500);
     CHECK(!readOggInfo(Bytes(40, 0)).has_value());
+    // From the file without reading it whole (SQSound.create): the same as from all of it, for a file
+    // too large to read whole, its last page without a granule position (-1), a byte after its last
+    // page (read whole then), a body that runs past the end, and a short file.
+    auto same = [](const Bytes& f) {
+        auto a = readSoundInfo(nyan::ByteSpan(f));
+        auto b = readSoundInfo(MemoryFile(f));
+        return a.has_value() == b.has_value() && (!a || (a->sampleRate == b->sampleRate && a->samples == b->samples && a->channels == b->channels));
+    };
+    Bytes big = page(0, id);
+    for (int i = 1; i <= 800; ++i) {
+        Bytes p = page(i * 1000, Bytes(250, static_cast<uint8_t>(i)));
+        big.insert(big.end(), p.begin(), p.end());
+    }
+    Bytes last = page(-1, Bytes(30, 0));
+    big.insert(big.end(), last.begin(), last.end());
+    CHECK(big.size() > 2 * (27 + 255 + 255 * 255));
+    CHECK(same(big) && readSoundInfo(MemoryFile(big))->samples == 800000);
+    Bytes junk = big;
+    junk.push_back(7);
+    CHECK(same(junk) && readSoundInfo(MemoryFile(junk))->samples == 800000);
+    Bytes cut(big.begin(), big.end() - 10);
+    CHECK(same(cut) && readSoundInfo(MemoryFile(cut))->samples == 800000);
+    CHECK(same(file) && same(Bytes(40, 0)));
 }
 
 // A made-up FLAC stream: STREAMINFO, then `blocks` frames of 256 stereo 16-bit samples stored
@@ -826,6 +849,16 @@ void testFlac() {
         CHECK(got == 3 && tmp[0] == static_cast<float>(at * 10) / 32768.0f && tmp[4] == static_cast<float>((at + 2) * 10) / 32768.0f);
     }
     CHECK(!nyan::media::AudioDecoder::open(std::make_shared<const Bytes>(Bytes(64, 0))));
+    // Read from the file as it decodes: the same samples, and its length from the first 42 bytes.
+    auto fromFile = nyan::media::AudioDecoder::open(std::shared_ptr<const nyan::RandomAccessFile>(std::make_shared<MemoryFile>(flac)));
+    CHECK(fromFile && fromFile->frames() == 1024);
+    if (!fromFile) return;
+    std::vector<float> again;
+    while (int got = fromFile->read(tmp, 300)) again.insert(again.end(), tmp, tmp + got * 2);
+    CHECK(again == all);
+    CHECK(fromFile->seek(700) && fromFile->read(tmp, 1) == 1 && tmp[0] == 7000.0f / 32768.0f);
+    auto fileInfo = readSoundInfo(MemoryFile(flac));
+    CHECK(fileInfo && fileInfo->samples == 1024 && fileInfo->sampleRate == 44100);
 }
 
 // An AVI header list (made up): the video stream's BITMAPINFOHEADER size and FOURCC, an audio
@@ -872,14 +905,18 @@ void testAviInfo() {
     CHECK(!readAviInfo(MemoryFile(Bytes(64, 0))).has_value());
 }
 
-// The curve limit (Muramasa's generation 160 signed; sweetpool.exe 60 unsigned) and a tween's new
-// power (sweetpool.exe's volume tweens): now is the power times the curve's value.
+// The curve limits (the tween setters': signed, 160 in Muramasa's generation and 60 in sweetpool.exe,
+// a negative index kept; sweetpool.exe's native wrappers': unsigned, a negative one 0) and a tween's
+// new power (sweetpool.exe's volume tweens): now is the power times the curve's value.
 void testCurveLimitAndPower() {
-    setCurveLimit(0xa0);
     CHECK(limitCurve(160) == 160 && limitCurve(161) == 0 && limitCurve(-1) == -1);
-    setCurveLimit(0x3c);
-    CHECK(limitCurve(60) == 60 && limitCurve(61) == 0 && limitCurve(-1) == 0);
-    setCurveLimit(0xa0);
+    CHECK(limitCurve(60, 0x3c) == 60 && limitCurve(61, 0x3c) == 0 && limitCurve(-1, 0x3c) == -1);
+    CHECK(limitCurveUnsigned(60, 0x3c) == 60 && limitCurveUnsigned(61, 0x3c) == 0 && limitCurveUnsigned(-1, 0x3c) == 0);
+    Tween k(1, 0.0f);
+    k.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100, -1);
+    CHECK(k.tempo == -1);
+    k.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100, 161);
+    CHECK(k.tempo == 0);
     Tween t(1, 0.0f);
     t.set({0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f}, 0, 0);
     t.setPower(0.5f);

@@ -45,7 +45,8 @@ private:
         int bus = 0, channel = 0;
         uint64_t started = 0;
     };
-    std::shared_ptr<const Bytes> file(const std::string& path);
+    // A file read whole (kept for the next plays), from `opened` if the caller has it open.
+    std::shared_ptr<const Bytes> file(const std::string& path, const RandomAccessFile* opened = nullptr);
     void start(const SoundEvent& e);
     void stop(uint32_t voice);
 

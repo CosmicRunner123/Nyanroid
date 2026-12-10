@@ -275,9 +275,9 @@ SoundPlayer::SoundPlayer(audio::Mixer* mixer, ReadFile read, OpenFile open)
 
 SoundPlayer::~SoundPlayer() { stopAll(); }
 
-std::shared_ptr<const Bytes> SoundPlayer::file(const std::string& path) {
+std::shared_ptr<const Bytes> SoundPlayer::file(const std::string& path, const RandomAccessFile* opened) {
     if (auto it = files_.find(path); it != files_.end()) return it->second;
-    auto data = read_(path);
+    auto data = opened ? std::optional<Bytes>(opened->readAll()) : read_(path);
     if (!data) return nullptr;
     auto shared = std::make_shared<const Bytes>(std::move(*data));
     files_[path] = shared;
@@ -302,19 +302,31 @@ void SoundPlayer::start(const SoundEvent& e) {
         st->rate = movie->sampleRate();
         st->skip = static_cast<int64_t>(e.startMs) * st->rate / 1000;
     } else {
-        auto data = file(e.file);
-        if (!data) return;
-        st->data = data;
-        int err = 0;
-        st->vorbis = stb_vorbis_open_memory(data->data(), static_cast<int>(data->size()), &err, nullptr);
+        // FLAC (Mware: libFLAC through CSoundFlacDecoder) is decoded with FFmpeg from the file as it
+        // plays: Slow Damage's music runs to 50 MB a file, too much to read whole at each change.
+        std::shared_ptr<RandomAccessFile> f;
+        char magic[4] = {};
+        if (open_ && files_.find(e.file) == files_.end()) {
+            f = open_(e.file);
+            if (!f) return;
+            if (f->size() >= 4) f->readAt(0, magic, 4);
+        }
+        if (std::memcmp(magic, "fLaC", 4) == 0) {
+            st->pcm = media::AudioDecoder::open(std::shared_ptr<const RandomAccessFile>(std::move(f)));
+        } else {
+            auto data = file(e.file, f.get());
+            if (!data) return;
+            st->data = data;
+            int err = 0;
+            st->vorbis = stb_vorbis_open_memory(data->data(), static_cast<int>(data->size()), &err, nullptr);
+            if (!st->vorbis) st->pcm = media::AudioDecoder::open(data);
+        }
         if (st->vorbis) {
             stb_vorbis_info info = stb_vorbis_get_info(st->vorbis);
             st->channels = std::clamp(info.channels, 1, 8);
             st->rate = static_cast<int>(info.sample_rate);
             st->total = stb_vorbis_stream_length_in_samples(st->vorbis);
         } else {
-            // FLAC (Mware: libFLAC through CSoundFlacDecoder), decoded with FFmpeg.
-            st->pcm = media::AudioDecoder::open(data);
             if (!st->pcm || st->pcm->frames() <= 0) return;
             st->channels = st->pcm->channels();
             st->rate = st->pcm->sampleRate();

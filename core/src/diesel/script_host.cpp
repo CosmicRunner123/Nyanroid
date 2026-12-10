@@ -510,7 +510,10 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
         h.lineBreaks = h.lineBreakDefaults;
         h.olderText = !game.exe.containsString("/SMALL");
         h.exe = nativeExe(game.exe.fileName, game.exe.is64);
-        setCurveLimit(h.exe == NativeExe::SweetPool ? 0x3c : 0xa0);
+        if (h.exe == NativeExe::SweetPool) {
+            h.curveLimit = 0x3c;  // 61 curves (0x448e97)
+            h.unsignedCurveArgs = true;
+        }
         h.config.launcherTag = game.launcherTag;
         h.config.setLauncherOptionCount(game.launcherOptionCount);
         std::string cfg = h.writablePath(h.systemConfigPath());

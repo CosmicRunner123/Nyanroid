@@ -281,6 +281,19 @@ struct ScriptHost::Impl {
     bool olderText = false;
     // Which exe of the natives table this is (its column), for natives that differ between them.
     NativeExe exe = NativeExe::Unknown;
+    // The highest curve index the exe's tween setters take (limitCurve), and whether its natives
+    // first zero a curve above it read as unsigned (sweetpool.exe: limitCurveUnsigned).
+    int32_t curveLimit = kCurveLimit;
+    bool unsignedCurveArgs = false;
+    // A curve a native hands on: as the native wrappers check it (most natives), or as only the
+    // tween setters do. In sweetpool.exe the latter are the shakes (CSprite +0x194 / +0x198, CText
+    // +0xdc / +0xe0 / +0xf4 / +0xf8 / +0x10c / +0x110 and SQCamera 0x4e40b0 / 0x4e41f0 reach
+    // CEffectShake 0x473370 / CEffectRandomShake 0x475e10, which call 0x448e30 / 0x449030 directly)
+    // and the bezier, spline and timeline starts (CBezier 0x4493f0 calls 0x448e30; the splines'
+    // starts 0x449550, 0x44a2a0, 0x4e57c0, 0x4e5ca0 are setters themselves). Tween::set and
+    // Action1D::set then apply Muramasa's 160, which keeps either result.
+    int32_t wrapperCurve(int32_t c) const { return unsignedCurveArgs ? limitCurveUnsigned(c, curveLimit) : setterCurve(c); }
+    int32_t setterCurve(int32_t c) const { return limitCurve(c, curveLimit); }
     // The display the window is on (GetActiveMonitorInfo: the monitor's rectangle), as the session
     // last gave it (ScriptHost::setMonitorSize); 0: the game's screen size.
     int monitorWidth = 0, monitorHeight = 0;
@@ -293,6 +306,8 @@ struct ScriptHost::Impl {
     // The face Windows finds under a family name: the game's font files (loaded on first use),
     // then the host's fonts; null if none answers.
     std::shared_ptr<FontFace> findFace(const std::string& family);
+    // The face drawn for one findFace does not find (GDI's substitute; see natives_app.cpp).
+    std::shared_ptr<FontFace> substituteFace() const;
     // The fonts loadTextTexture's text code makes (Mware's factory by face name; by family, size,
     // weight and vertical here).
     std::map<std::string, std::shared_ptr<FontInstance>> typingFonts;
@@ -448,6 +463,14 @@ SQFloat argFloat(HSQUIRRELVM v, SQInteger idx, SQFloat fallback = 0);
 bool argBool(HSQUIRRELVM v, SQInteger idx, bool fallback = false);
 std::string argString(HSQUIRRELVM v, SQInteger idx, const std::string& fallback = "");
 SQInteger argCount(HSQUIRRELVM v);  // parameters after `this`
+// A curve index argument as the native hands it to a tween (Impl::wrapperCurve), or as the natives
+// that reach the setters with no check of their own do (Impl::setterCurve).
+inline int32_t argCurve(HSQUIRRELVM v, SQInteger idx) {
+    return host(v).wrapperCurve(static_cast<int32_t>(argInt(v, idx)));
+}
+inline int32_t argSetterCurve(HSQUIRRELVM v, SQInteger idx) {
+    return host(v).setterCurve(static_cast<int32_t>(argInt(v, idx)));
+}
 
 // Defining natives in the table on top of the stack.
 void defineFunction(HSQUIRRELVM v, const char* name, SQFUNCTION fn);

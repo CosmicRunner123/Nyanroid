@@ -487,12 +487,12 @@ SQInteger reset(HSQUIRRELVM v) {  // 0x537720
 // (0x537ac0).
 SQInteger fade(HSQUIRRELVM v) {
     PARTICLE_SELF
-    o->fade.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argI(v, 4));
+    o->fade.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argCurve(v, 4));
     return 0;
 }
 SQInteger tween3(HSQUIRRELVM v, Tween ParticleObject::*member) {
     PARTICLE_SELF
-    (o->*member).moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argI(v, 6));
+    (o->*member).moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, argI(v, 5), argCurve(v, 6));
     return 0;
 }
 SQInteger moveSet(HSQUIRRELVM v) { return tween3(v, &ParticleObject::move); }
@@ -501,7 +501,7 @@ SQInteger rotateSet(HSQUIRRELVM v) { return tween3(v, &ParticleObject::rotate); 
 SQInteger colorSet(HSQUIRRELVM v) { return tween3(v, &ParticleObject::color); }
 SQInteger setFrequency(HSQUIRRELVM v) {
     PARTICLE_SELF
-    o->frequency.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argI(v, 4));
+    o->frequency.moveTo({argFloat(v, 2), 0.0f, 0.0f}, argI(v, 3), argCurve(v, 4));
     return 0;
 }
 // The spline (0x537920 / 0x5379a0 / 0x537a40): as the sprites', driving the move.
@@ -517,7 +517,7 @@ SQInteger setSpline(HSQUIRRELVM v) {
 }
 SQInteger beginSpline(HSQUIRRELVM v) {
     PARTICLE_SELF
-    o->spline.begin(argI(v, 2), argI(v, 3));
+    o->spline.begin(argI(v, 2), argSetterCurve(v, 3));
     o->spline.t.timeScale = o->timeScale;
     o->placeMove(o->spline.point);
     return 0;
@@ -525,12 +525,12 @@ SQInteger beginSpline(HSQUIRRELVM v) {
 // --- sweetpool.exe's emitter natives -------------------------------------------------------------
 // moveEmitter(x, y, z, ms, curve) (0x4f1410): with a system made, the emitter's move tween from
 // where it is (before its power) to the point less the system's move (+0x3ec, the move's now); the
-// curve read as unsigned, 61 or more becoming 0.
+// curve as the wrappers check it (argCurve: read as unsigned, 61 or more becoming 0).
 SQInteger moveEmitter(HSQUIRRELVM v) {
     PARTICLE_SELF
     if (!o->system) return 0;
     std::array<float, 3> to{argFloat(v, 2) - o->move.now[0], argFloat(v, 3) - o->move.now[1], argFloat(v, 4) - o->move.now[2]};
-    o->emitterMove.moveTo(to, argI(v, 5), argI(v, 6));
+    o->emitterMove.moveTo(to, argI(v, 5), argCurve(v, 6));
     return 0;
 }
 // resetEmitterSpline() (0x4f14f0): as resetSpline, on the emitter's spline.
@@ -552,7 +552,7 @@ SQInteger setEmitterSpline(HSQUIRRELVM v) {
 // its point (before the power; now that times the power).
 SQInteger beginEmitterSpline(HSQUIRRELVM v) {
     PARTICLE_SELF
-    o->emitterSpline.begin(argI(v, 2), argI(v, 3));
+    o->emitterSpline.begin(argI(v, 2), argSetterCurve(v, 3));
     o->placeEmitter();
     return 0;
 }

@@ -197,10 +197,11 @@ SQInteger openSound(HSQUIRRELVM v, bool streamed) {
     SOUND_SELF
     auto& h = host(v);
     std::string file = argString(v, 2);
-    auto data = h.readAnyFile(file);
-    auto info = data ? readSoundInfo(*data) : std::nullopt;
+    // Only the header is read here (the length); the player reads the file when it plays.
+    auto f = h.openAnyFile(file);
+    auto info = f ? readSoundInfo(*f) : std::nullopt;
     if (!info) {
-        if (!data) h.note(h.missing, file);
+        if (!f) h.note(h.missing, file);
         o->stopAll();
         o->voiceList.clear();
         o->loaded = false;
@@ -296,7 +297,7 @@ SQInteger isPaused(HSQUIRRELVM v) {
 SQInteger setVolume(HSQUIRRELVM v) {
     SOUND_SELF
     int32_t ms = argI(v, 3);
-    o->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argI(v, 4));
+    o->volume.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argCurve(v, 4));
     if (ms == 0) {
         o->applyVolume();
         if (!o->volume.active && o->volume.nowNoPower[0] == 0.0f) o->stopAll();
@@ -316,14 +317,14 @@ SQInteger setVolumePower(HSQUIRRELVM v) {
 SQInteger setPan(HSQUIRRELVM v) {
     SOUND_SELF
     int32_t ms = argI(v, 3);
-    o->pan.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argI(v, 4));
+    o->pan.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argCurve(v, 4));
     if (ms == 0) o->devicePan = o->pan.now[0];
     return 0;
 }
 SQInteger setFrequency(HSQUIRRELVM v) {
     SOUND_SELF
     int32_t ms = argI(v, 3);
-    o->frequency.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argI(v, 4));
+    o->frequency.moveTo({argFloat(v, 2), 0.0f, 0.0f}, ms, argCurve(v, 4));
     if (ms == 0) o->deviceFrequency = o->frequency.now[0];
     return 0;
 }

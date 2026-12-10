@@ -738,7 +738,7 @@ SQInteger setSpline(HSQUIRRELVM v) {
 }
 SQInteger beginSpline(HSQUIRRELVM v) {
     TEXT_IMAGE
-    o->img->spline.begin(argI(v, 2), argI(v, 3));
+    o->img->spline.begin(argI(v, 2), argSetterCurve(v, 3));
     placeMove(*o->img, o->img->spline.point);
     return 0;
 }
@@ -785,7 +785,7 @@ SQInteger beginBezier(HSQUIRRELVM v) {
     size_t n = b.points.size();
     if (n == 0) return 0;
     if (n >= 4 && n % 4 == 0) {
-        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argI(v, 3));
+        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argSetterCurve(v, 3));
         b.point = b.points.front();
         b.t.timeScale = o->img->timeScale;
     } else {
@@ -839,7 +839,7 @@ SQInteger transition(HSQUIRRELVM v) {
         int w = 0, ht = 0;
         t.transitionFile = !rule.empty() && h.textureSize(rule, w, ht) ? rule : std::string();
     }
-    t.transition.set({argFloat(v, 2), 0.0f, 0.0f}, {argFloat(v, 3), 0.0f, 0.0f}, argI(v, 6), argI(v, 7));
+    t.transition.set({argFloat(v, 2), 0.0f, 0.0f}, {argFloat(v, 3), 0.0f, 0.0f}, argI(v, 6), argCurve(v, 7));
     t.transitionRate = argFloat(v, 4);
     return 0;
 }
@@ -1020,7 +1020,7 @@ SQInteger fadeChar(HSQUIRRELVM v, CharAt at) {
     TEXT_SELF
     TextChar* c = at(o, argI(v, 2));
     if (!c) return 0;
-    c->fade.moveTo({argFloat(v, 3), 0.0f, 0.0f}, argI(v, 4), argI(v, 5));
+    c->fade.moveTo({argFloat(v, 3), 0.0f, 0.0f}, argI(v, 4), argCurve(v, 5));
     c->fade.timeScale = o->img->timeScale;
     c->fadeSet = c->effects = true;
     return 0;
@@ -1029,7 +1029,7 @@ SQInteger moveChar(HSQUIRRELVM v, CharAt at) {
     TEXT_SELF
     TextChar* c = at(o, argI(v, 2));
     if (!c) return 0;
-    c->move.moveTo({static_cast<float>(argI(v, 3)), static_cast<float>(argI(v, 4)), 0.0f}, argI(v, 5), argI(v, 6));
+    c->move.moveTo({static_cast<float>(argI(v, 3)), static_cast<float>(argI(v, 4)), 0.0f}, argI(v, 5), argCurve(v, 6));
     c->move.timeScale = o->img->timeScale;
     c->moveSet = c->effects = true;
     return 0;
@@ -1038,7 +1038,7 @@ SQInteger scaleChar(HSQUIRRELVM v, CharAt at) {
     TEXT_SELF
     TextChar* c = at(o, argI(v, 2));
     if (!c) return 0;
-    c->scale.moveTo({argFloat(v, 3), argFloat(v, 4), 0.0f}, argI(v, 5), argI(v, 6));
+    c->scale.moveTo({argFloat(v, 3), argFloat(v, 4), 0.0f}, argI(v, 5), argCurve(v, 6));
     c->scale.timeScale = o->img->timeScale;
     c->scaleSet = c->effects = true;
     return 0;
@@ -1047,7 +1047,7 @@ SQInteger rotateChar(HSQUIRRELVM v, CharAt at) {
     TEXT_SELF
     TextChar* c = at(o, argI(v, 2));
     if (!c) return 0;
-    c->rotate.moveTo({argFloat(v, 3), argFloat(v, 4), argFloat(v, 5)}, argI(v, 6), argI(v, 7));
+    c->rotate.moveTo({argFloat(v, 3), argFloat(v, 4), argFloat(v, 5)}, argI(v, 6), argCurve(v, 7));
     c->rotate.timeScale = o->img->timeScale;
     c->rotateSet = c->effects = true;
     return 0;
@@ -1060,7 +1060,7 @@ SQInteger colorChar(HSQUIRRELVM v, CharAt at) {
     std::array<float, 3> rgb{argFloat(v, 4), argFloat(v, 5), argFloat(v, 6)};
     for (int k = 0; k < 4; ++k) {
         if (corner >= 0 && corner != k) continue;
-        c->color[static_cast<size_t>(k)].moveTo(rgb, argI(v, 7), argI(v, 8));
+        c->color[static_cast<size_t>(k)].moveTo(rgb, argI(v, 7), argCurve(v, 8));
         c->color[static_cast<size_t>(k)].timeScale = o->img->timeScale;
     }
     c->colorSet = c->effects = true;
@@ -1102,7 +1102,7 @@ SQInteger shakeChar(HSQUIRRELVM v, CharAt at, bool random) {
     auto s = std::make_shared<Shake>(random, random ? static_cast<int32_t>(packed / 10000) : 0);
     s->setTimeScale(o->img->timeScale);
     s->set({(*start)[0], (*start)[1], (*start)[2]}, {(*end)[0], (*end)[1], (*end)[2]}, static_cast<uint32_t>(argI(v, first)),
-           argI(v, first + 1), static_cast<uint32_t>(argI(v, first + 2)), tempo, beat);
+           argI(v, first + 1), static_cast<uint32_t>(argI(v, first + 2)), h.setterCurve(tempo), h.setterCurve(beat));
     c->shake = std::move(s);
     return 0;
 }
@@ -1253,7 +1253,7 @@ SQInteger setMask(HSQUIRRELVM v) {
 #define TEXT_TWEEN(Name, member, n)                                                         \
     SQInteger Name##Set(HSQUIRRELVM v) {                                                     \
         TEXT_IMAGE                                                                           \
-        o->img->member.moveTo(vec(v, 2, n), argI(v, 2 + n), argI(v, 3 + n));                 \
+        o->img->member.moveTo(vec(v, 2, n), argI(v, 2 + n), argCurve(v, 3 + n));             \
         return 0;                                                                            \
     }                                                                                        \
     SQInteger Name##Get(HSQUIRRELVM v) {                                                     \
@@ -1302,7 +1302,7 @@ SQInteger setTextColorBalance(HSQUIRRELVM v) {
     const float unit = 1.0f / std::sqrt(3.0f);
     std::array<float, 3> to{};
     for (size_t i = 0; i < 3; ++i) to[i] = c[i] / len - unit + 1.0f;
-    o->filters.balance.moveTo(to, argI(v, 5), argI(v, 6));
+    o->filters.balance.moveTo(to, argI(v, 5), argCurve(v, 6));
     return 0;
 }
 // setColorHue / Brightness / Glow (0x4da530 / 0x4da5f0 / 0x4da650), setShadingPower (0x4da860):
@@ -1310,33 +1310,33 @@ SQInteger setTextColorBalance(HSQUIRRELVM v) {
 // (+0x1f0; SQSprite's 0x4c6890 takes its own +0x21c): the exe's, kept.
 SQInteger setTextColorHue(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.hue, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(o->filters.hue, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argCurve(v, 4));
     return 0;
 }
 SQInteger setTextColorSaturation(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.saturation, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(o->filters.saturation, o->filters.hue.now[0], argFloat(v, 2), argI(v, 3), argCurve(v, 4));
     return 0;
 }
 SQInteger setTextColorBrightness(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.brightness, o->filters.brightness.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(o->filters.brightness, o->filters.brightness.now[0], argFloat(v, 2), argI(v, 3), argCurve(v, 4));
     return 0;
 }
 SQInteger setTextColorGlow(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.glow, o->filters.glow.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(o->filters.glow, o->filters.glow.now[0], argFloat(v, 2), argI(v, 3), argCurve(v, 4));
     return 0;
 }
 SQInteger setTextShadingPower(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.shading, o->filters.shading.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(o->filters.shading, o->filters.shading.now[0], argFloat(v, 2), argI(v, 3), argCurve(v, 4));
     return 0;
 }
 // setNegaposiPower(power, ms, curve) (0x4da7d0): from its own value; at once to the CText (+0x150).
 SQInteger setTextNegaposiPower(HSQUIRRELVM v) {
     TEXT_SELF
-    filterSet(o->filters.negaposi, o->filters.negaposi.now[0], argFloat(v, 2), argI(v, 3), argI(v, 4));
+    filterSet(o->filters.negaposi, o->filters.negaposi.now[0], argFloat(v, 2), argI(v, 3), argCurve(v, 4));
     return 0;
 }
 // getColorBalance() (0x4ce310): the balance's now to SQMATH_RET_1..4 with 1 as the fourth.
@@ -1401,7 +1401,7 @@ SQInteger isMoving(HSQUIRRELVM v) {
 SQInteger setColors(HSQUIRRELVM v, std::array<Tween, 4>& colors) {
     int i = argI(v, 2);
     auto to = vec(v, 3, 3);
-    int32_t ms = argI(v, 6), curve = argI(v, 7);
+    int32_t ms = argI(v, 6), curve = argCurve(v, 7);
     if (i < 0) {
         for (auto& c : colors) c.moveTo(to, ms, curve);
     } else if (i < 4) {
