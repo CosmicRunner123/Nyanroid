@@ -106,6 +106,7 @@ add_library(nyan_core STATIC
   src/diesel/natives_scene.cpp
   src/diesel/natives_particle.cpp
   src/diesel/particle.cpp
+  src/diesel/smoke.cpp
   src/diesel/random.cpp
   src/diesel/text_tokenizer.cpp
   src/diesel/natives_text.cpp

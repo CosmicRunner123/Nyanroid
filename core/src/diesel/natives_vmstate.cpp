@@ -1386,6 +1386,9 @@ public:
         return true;
     }
     void seek(size_t p) { f_.seekTo(p); }
+    // Bytes as they are (a record's raw block); false if fewer were there.
+    void block(const void* p, size_t n) { f_.writeBytes(p, n); }
+    bool readBlock(void* p, size_t n) { return f_.readBytes(p, n) == n; }
 
 private:
     void u32(uint32_t v) { f_.writeBytes(&v, 4); }
@@ -1399,16 +1402,19 @@ private:
 
 // A tween's record (0x4a9570, 0x4dfe30, 0x4a8ba0 for one, two, three components): its end, then
 // each field after its position: actionTime, timer, src, dst, now, nowNoPower (n floats each),
-// tempo, active, power, timeScale (not the last step's stamp).
-void writeTween(Fields& w, const Tween& t) {
+// tempo, active, power, timeScale (not the last step's stamp). `components` above the tween's (a
+// Vector4D tween, 0x415810, whose w Nyanroid does not keep) writes 1 for the rest.
+void writeTween(Fields& w, const Tween& t, int components = 0) {
     size_t at = w.open();
     w.field(t.actionTime);
     w.field(t.timer);
+    if (components < t.n) components = t.n;
     for (const auto* v : {&t.src, &t.dst, &t.now, &t.nowNoPower}) {
         w.marker();
-        for (int i = 0; i < t.n; ++i) {
+        for (int i = 0; i < components; ++i) {
+            float f = i < t.n ? (*v)[static_cast<size_t>(i)] : 1.0f;
             uint32_t b;
-            std::memcpy(&b, &(*v)[static_cast<size_t>(i)], 4);
+            std::memcpy(&b, &f, 4);
             w.raw(b);
         }
     }
@@ -1418,7 +1424,7 @@ void writeTween(Fields& w, const Tween& t) {
     w.field(t.timeScale);
     w.close(at);
 }
-bool readTween(Fields& r, Tween& t) {
+bool readTween(Fields& r, Tween& t, int components = 0) {
     uint32_t end = r.end();
     Tween x = t;
     uint32_t v = 0;
@@ -1426,9 +1432,13 @@ bool readTween(Fields& r, Tween& t) {
     std::memcpy(&x.actionTime, &v, 4);
     ok = ok && r.readField(v);
     std::memcpy(&x.timer, &v, 4);
+    if (components < x.n) components = x.n;
     for (auto* a : {&x.src, &x.dst, &x.now, &x.nowNoPower}) {
         ok = ok && r.marked();
-        for (int i = 0; ok && i < x.n; ++i) (*a)[static_cast<size_t>(i)] = r.valueFloat();
+        for (int i = 0; ok && i < components; ++i) {
+            float f = r.valueFloat();
+            if (i < x.n) (*a)[static_cast<size_t>(i)] = f;
+        }
     }
     ok = ok && r.readField(v);
     x.tempo = static_cast<int32_t>(v);
@@ -1694,6 +1704,130 @@ void readBlurHistory(Fields& r, SpriteImage::Blur& b) {
     }
 }
 
+// SQSmoke's records (slow_damage_en.exe). A layer's (0x411db0): its first node and count, its six
+// noises (0x411770, in their offsets' order: the range's five fields, then the tween after its
+// position), each tween after its position (the colour's with four components: 0x415810), the two
+// curve numbers, base_uv, the phase and the scroll. The smoke's (0x413250): the nodes used, the
+// generator (after its position: GetMersenneTwisterCount, ...Size, then the words: 0x48c890), the
+// node count and each node's 0x44 bytes after its position, the layer count and each layer.
+void writeSmokeLayer(Fields& w, const SmokeLayer& l) {
+    size_t at = w.open();
+    w.field(l.first);
+    w.field(l.count);
+    for (int k : {SmokeLayer::WidthNoise, SmokeLayer::BreakYNoise, SmokeLayer::AmpYNoise, SmokeLayer::WidthPhaseNoise,
+                  SmokeLayer::PhaseNoise, SmokeLayer::WindNoise}) {
+        const SmokeNoise& n = l.noise[static_cast<size_t>(k)];
+        size_t na = w.open();
+        w.field(n.min);
+        w.field(n.max);
+        w.field(n.minTime);
+        w.field(n.maxTime);
+        w.field(static_cast<uint32_t>(n.tempo));
+        w.marker();
+        writeTween(w, n.value);
+        w.close(na);
+    }
+    for (const Tween* t : {&l.swing, &l.width, &l.waveX, &l.waveY, &l.breakY, &l.spreadX, &l.ampY, &l.speedY, &l.tickness}) {
+        w.marker();
+        writeTween(w, *t);
+    }
+    w.marker();
+    writeTween(w, l.color, 4);
+    w.marker();
+    writeTween(w, l.length);
+    w.field(static_cast<uint32_t>(l.alphaTempo));
+    for (const Tween* t : {&l.phaseShift, &l.fade, &l.tailLength}) {
+        w.marker();
+        writeTween(w, *t);
+    }
+    w.field(static_cast<uint32_t>(l.tailAlphaTempo));
+    w.marker();
+    writeTween(w, l.wind);
+    w.field(l.baseUv);
+    w.field(l.phase);
+    w.field(l.scroll);
+    w.close(at);
+}
+bool readSmokeLayer(Fields& r, SmokeLayer& l) {
+    uint32_t end = r.end();
+    uint32_t x = 0;
+    bool ok = r.readField(l.first) && r.readField(l.count);
+    for (int k : {SmokeLayer::WidthNoise, SmokeLayer::BreakYNoise, SmokeLayer::AmpYNoise, SmokeLayer::WidthPhaseNoise,
+                  SmokeLayer::PhaseNoise, SmokeLayer::WindNoise}) {
+        if (!ok) break;
+        SmokeNoise& n = l.noise[static_cast<size_t>(k)];
+        uint32_t ne = r.end();
+        ok = r.readField(x), std::memcpy(&n.min, &x, 4);
+        ok = ok && r.readField(x), std::memcpy(&n.max, &x, 4);
+        ok = ok && r.readField(n.minTime) && r.readField(n.maxTime) && r.readField(x);
+        n.tempo = static_cast<int32_t>(x);
+        ok = ok && r.marked() && readTween(r, n.value);
+        r.seek(ne);
+    }
+    for (Tween* t : {&l.swing, &l.width, &l.waveX, &l.waveY, &l.breakY, &l.spreadX, &l.ampY, &l.speedY, &l.tickness})
+        ok = ok && r.marked() && readTween(r, *t);
+    ok = ok && r.marked() && readTween(r, l.color, 4);
+    ok = ok && r.marked() && readTween(r, l.length);
+    ok = ok && r.readField(x), l.alphaTempo = static_cast<int32_t>(x);
+    for (Tween* t : {&l.phaseShift, &l.fade, &l.tailLength}) ok = ok && r.marked() && readTween(r, *t);
+    ok = ok && r.readField(x), l.tailAlphaTempo = static_cast<int32_t>(x);
+    ok = ok && r.marked() && readTween(r, l.wind);
+    ok = ok && r.readField(x), std::memcpy(&l.baseUv, &x, 4);
+    ok = ok && r.readField(x), std::memcpy(&l.phase, &x, 4);
+    ok = ok && r.readField(x), std::memcpy(&l.scroll, &x, 4);
+    r.seek(end);
+    return ok;
+}
+void writeSmoke(Fields& w, const SmokeSystem& s) {
+    size_t at = w.open();
+    w.field(s.used);
+    w.marker();
+    w.raw(static_cast<uint32_t>(s.random.index()));
+    w.raw(static_cast<uint32_t>(MwareRandom::kN * 4));
+    for (int32_t word : s.random.state()) w.raw(static_cast<uint32_t>(word));
+    w.field(static_cast<uint32_t>(s.nodes.size()));
+    for (const SmokeNode& n : s.nodes) {
+        w.marker();
+        w.block(&n, sizeof n);
+    }
+    w.field(static_cast<uint32_t>(s.layers.size()));
+    for (const SmokeLayer& l : s.layers) writeSmokeLayer(w, l);
+    w.close(at);
+}
+// 0x4136d0: the record's fields into the smoke (the nodes and layers made to the counts read); the
+// file left at the record's end whatever was read.
+bool readSmoke(Fields& r, SmokeSystem& s) {
+    uint32_t end = r.end();
+    uint32_t used = 0, count = 0;
+    bool ok = r.readField(used) && r.marked();
+    if (ok) {
+        uint32_t index = r.value(), size = r.value();
+        ok = size == MwareRandom::kN * 4;
+        std::array<int32_t, MwareRandom::kN> words{};
+        for (size_t i = 0; ok && i < words.size(); ++i) words[i] = static_cast<int32_t>(r.value());
+        if (ok) s.random.restore(words, static_cast<int>(index));
+    }
+    ok = ok && r.readField(count) && count <= SmokeSystem::kNodes;
+    if (ok) {
+        s.used = used;
+        s.nodes.assign(count, SmokeNode{});
+        for (SmokeNode& n : s.nodes) {
+            ok = r.marked() && r.readBlock(&n, sizeof n);
+            if (!ok) break;
+        }
+    }
+    ok = ok && r.readField(count) && count <= 0x10000u;
+    if (ok) {
+        s.layers.assign(count, SmokeLayer{});
+        for (SmokeLayer& l : s.layers) {
+            ok = readSmokeLayer(r, l);
+            if (!ok) break;
+        }
+    }
+    r.seek(end);
+    return ok;
+}
+
 }  // namespace
 
 // serialize / deserialize(file) of SQSprite, SQSpriteMask, SQSpriteRenderTarget and SQText
@@ -1712,6 +1846,11 @@ bool writeEngineRecord(ScriptHost::Impl& h, const std::string& file, EngineRecor
     FileStream* f = dynamic_cast<FileStream*>(h.findTask(file));
     if (!f) return false;
     Fields w(*f);
+    if (kind == EngineRecord::Smoke) {
+        if (!st.smoke) return false;
+        writeSmoke(w, *st.smoke);  // no task object record first (0x413250)
+        return true;
+    }
     if (kind == EngineRecord::Camera) {
         // SQCamera 0x52cc10: its shake (the kind, then its record, as a sprite's).
         size_t at = w.open();
@@ -1798,6 +1937,7 @@ bool readEngineRecord(ScriptHost::Impl& h, const std::string& file, EngineRecord
     FileStream* f = dynamic_cast<FileStream*>(h.findTask(file));
     if (!f) return false;
     Fields r(*f);
+    if (kind == EngineRecord::Smoke) return st.smoke && readSmoke(r, *st.smoke);
     if (kind == EngineRecord::Camera) {
         // The camera's record (0x52ce70): the old shake is dropped, the saved one made.
         uint32_t end = r.end();

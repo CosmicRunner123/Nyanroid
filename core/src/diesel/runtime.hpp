@@ -378,6 +378,9 @@ struct ScriptHost::Impl {
     // here until the session seeds it, which keeps headless runs reproducible).
     MwareRandom random;
     int32_t randomSeed = 0;  // what seedRandom gave; CRandom() objects seed from it and the time
+    // Slow Damage's smokes' shared round robin for their wind noises (slow_damage_en.exe 0x640138,
+    // a static of the update 0x40d3e0).
+    uint32_t smokeWindCounter = 0;
     std::vector<std::string> systemCalls;  // SystemCall's requests (URLs to open)
     ScriptHost::ScreenReader screenReader;  // the renderer's screen captures (the session's)
     ScriptHost::ScreenReader targetReader;  // the renderer's render targets (the session's)

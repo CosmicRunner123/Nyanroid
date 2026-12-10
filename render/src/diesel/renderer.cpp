@@ -24,6 +24,60 @@ struct Vertex {
     float r, g, b, a;
 };
 
+// A textured mesh's triangles (DrawItem::mesh: D3D11 clip space) as the sprite program's vertices
+// on a target of w x h: each triangle cut where D3D11 clips it in depth (0 <= z <= w; the program
+// draws at z 0, so GL would not), then turned to the target's pixels with its w kept. `du` / `dv`:
+// the sprite's UV offset. `dropClear`: leave out triangles whose three corners have alpha 0 (only
+// for blends weighted by the source alpha, where they change nothing; a smoke ribbon's quads are
+// wide and many are, so this saves fill on the tablet).
+void meshVertices(const std::vector<diesel::ParticleVertex>& mesh, float w, float h, float du, float dv,
+                  bool dropClear, std::vector<Vertex>& out) {
+    out.clear();
+    out.reserve(mesh.size());
+    auto put = [&](const diesel::ParticleVertex& p) {
+        const float iw = p.w != 0.0f ? 1.0f / p.w : 0.0f;
+        out.push_back({(p.x * iw + 1.0f) * 0.5f * w, (1.0f - p.y * iw) * 0.5f * h, p.w, p.u + du, p.v + dv, p.color[0],
+                       p.color[1], p.color[2], p.color[3]});
+    };
+    auto mix = [](const diesel::ParticleVertex& a, const diesel::ParticleVertex& b, float t) {
+        diesel::ParticleVertex r;
+        r.x = a.x + (b.x - a.x) * t, r.y = a.y + (b.y - a.y) * t, r.z = a.z + (b.z - a.z) * t, r.w = a.w + (b.w - a.w) * t;
+        r.u = a.u + (b.u - a.u) * t, r.v = a.v + (b.v - a.v) * t;
+        for (size_t k = 0; k < 4; ++k) r.color[k] = a.color[k] + (b.color[k] - a.color[k]) * t;
+        return r;
+    };
+    std::vector<diesel::ParticleVertex> poly, next;
+    for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
+        const diesel::ParticleVertex* t = &mesh[i];
+        if (dropClear && t[0].color[3] <= 0.0f && t[1].color[3] <= 0.0f && t[2].color[3] <= 0.0f) continue;
+        bool inside = true;
+        for (int k = 0; k < 3; ++k) inside = inside && t[k].z >= 0.0f && t[k].z <= t[k].w;
+        if (inside) {
+            for (int k = 0; k < 3; ++k) put(t[k]);
+            continue;
+        }
+        // Against z >= 0, then w - z >= 0.
+        poly.assign(t, t + 3);
+        for (int plane = 0; plane < 2 && !poly.empty(); ++plane) {
+            auto dist = [plane](const diesel::ParticleVertex& p) { return plane == 0 ? p.z : p.w - p.z; };
+            next.clear();
+            for (size_t k = 0; k < poly.size(); ++k) {
+                const auto& a = poly[k];
+                const auto& b = poly[(k + 1) % poly.size()];
+                const float da = dist(a), db = dist(b);
+                if (da >= 0.0f) next.push_back(a);
+                if ((da >= 0.0f) != (db >= 0.0f)) next.push_back(mix(a, b, da / (da - db)));
+            }
+            poly.swap(next);
+        }
+        for (size_t k = 1; k + 1 < poly.size(); ++k) {
+            put(poly[0]);
+            put(poly[k]);
+            put(poly[k + 1]);
+        }
+    }
+}
+
 // Positions are back-buffer pixels with y down; the back buffer keeps row 0 at the top of the
 // picture (present() turns it the right way up). w goes into the clip position so the texture is
 // interpolated as the projective quad asks.
@@ -1712,6 +1766,14 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         if (textured && (d.uvOffsetX != 0.0f || d.uvOffsetY != 0.0f)) {
             glBindSampler(0, d.filtering ? samplerRepeat_ : samplerRepeatNearest_);
         }
+        static std::vector<Vertex> meshVerts;  // a mesh's (reused: the renderer draws on one thread)
+        const bool meshed = textured && d.mesh;
+        if (meshed) {
+            const int alphaMode = d.blendMode == 8 ? 2 : d.blendMode;
+            meshVertices(*d.mesh, static_cast<float>(currentW_), static_cast<float>(currentH_), d.uvOffsetX, d.uvOffsetY,
+                         alphaMode >= 1 && alphaMode <= 3, meshVerts);
+            if (meshVerts.empty()) continue;
+        }
         Vertex v[4];
         float us[4] = {u0, u1, u0, u1}, vs[4] = {v0, v0, v1, v1};
         if (d.partUv) {
@@ -1745,8 +1807,14 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         if (readsTarget(mode)) copyDestination(d);
         glUniform1i(uMode_, mode);
         setBlend(mode);
-        glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (meshed) {
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(meshVerts.size() * sizeof(Vertex)), meshVerts.data(),
+                         GL_STREAM_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(meshVerts.size()));
+        } else {
+            glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
         if (dithered) glUniform1i(spriteDither_.on, 0);
         if (displaced) glUniform1i(uDisplaced_, 0);
     }

@@ -26,6 +26,7 @@
 #include "nyan/diesel/npk_archive.hpp"
 #include "nyan/diesel/ogg_info.hpp"
 #include "nyan/diesel/particle.hpp"
+#include "nyan/diesel/smoke.hpp"
 #include "nyan/diesel/split.hpp"
 #include "nyan/diesel/random.hpp"
 #include "nyan/diesel/save_store.hpp"
@@ -1303,6 +1304,86 @@ std::vector<uint8_t> particleRecord() {
     return raw;
 }
 
+void testSmoke() {
+    // The curves (0x40fcb0 / 0x40fed0): default 1 - x and x, powers by tempo, mirrored past 16.
+    CHECK(std::fabs(smokeAlphaCurve(0, 100.0f, 25.0f) - 0.75f) < 1e-6f);
+    CHECK(std::fabs(smokeAlphaCurve(1, 100.0f, 50.0f) - 0.75f) < 1e-6f);
+    CHECK(std::fabs(smokeAlphaCurve(2, 100.0f, 50.0f) - 0.25f) < 1e-6f);
+    CHECK(std::fabs(smokeAlphaCurve(17, 100.0f, 25.0f) - 0.875f) < 1e-6f);
+    CHECK(std::fabs(smokeTailCurve(0, 16.0f, 8.0f) - 0.5f) < 1e-6f);
+    CHECK(std::fabs(smokeTailCurve(0, 16.0f, 40.0f) - 1.0f) < 1e-6f);
+    CHECK(std::fabs(smokeTailCurve(3, 10.0f, 5.0f) - 0.125f) < 1e-6f);
+
+    // One layer of made-up parameters simulated (0x40cbc0): a separator node, the layer's passed-over
+    // first node, then length + 1 nodes.
+    auto made = [] {
+        SmokeSystem sys;
+        sys.reset();
+        sys.pictureHeight = 256.0f;
+        SmokeLayer l;
+        l.length = Tween(1, 100.0f);
+        l.width = Tween(1, 50.0f);
+        sys.layers.push_back(l);
+        sys.simulate(sys.layers[0], 16.0f, {0.5f, 1.0f, 1.0f});
+        return sys;
+    };
+    SmokeSystem sys = made();
+    const SmokeLayer& l = sys.layers[0];
+    CHECK_EQ(l.first, 1u);
+    CHECK_EQ(l.count, 102u);
+    CHECK_EQ(sys.used, 103u);
+    const SmokeNode& n0 = sys.nodes[l.first + 1];
+    CHECK(n0.pos[0] == 0.0f && n0.pos[1] == 0.0f && n0.pos[2] == 0.0f);
+    CHECK(n0.alpha == 0.0f);  // the tail curve starts at 0
+    const SmokeNode& n50 = sys.nodes[l.first + 51];
+    CHECK(n50.pos[1] < 0.0f);  // rising
+    CHECK(n50.alpha > 0.0f && n50.alpha <= 1.0f);
+    CHECK(n50.color[0] == 127 && n50.color[1] == 255 && n50.color[3] == 255);
+    // The same again: the simulation reads no random numbers.
+    SmokeSystem again = made();
+    CHECK(std::memcmp(again.nodes.data(), sys.nodes.data(), sizeof(SmokeNode) * 200) == 0);
+
+    // The draw (0x40db10), identity matrices: a quad per pair of nodes; a side is the segment
+    // crossed with the view direction (not normalized), each corner the node +- side x half width.
+    SmokeView view;
+    std::vector<ParticleVertex> mesh;
+    sys.build(view, mesh);
+    CHECK_EQ(mesh.size(), size_t{(102 - 1) * 6});
+    const SmokeNode& a = sys.nodes[l.first + 50];
+    const SmokeNode& b = sys.nodes[l.first + 51];
+    const float dx = b.pos[0] - a.pos[0], dy = b.pos[1] - a.pos[1];
+    CHECK(std::fabs(b.side[0] + dy) < 1e-4f && std::fabs(b.side[1] - dx) < 1e-4f && b.side[2] == 0.0f);
+    const ParticleVertex* q = &mesh[50 * 6];  // A = node 50, B = node 51: corners B-, B+, A-
+    const float bx = b.pos[0] + b.off[0];
+    CHECK(std::fabs(q[0].x - (bx - b.side[0] * b.width[0])) < 1e-3f);
+    CHECK(std::fabs(q[1].x - (bx + b.side[0] * b.width[1])) < 1e-3f);
+    CHECK(q[0].u == 0.0f && q[1].u == 1.0f && q[0].v == b.uv[1] && q[2].v == a.uv[1]);
+    CHECK(std::fabs(q[0].color[3] - static_cast<float>(b.color[3]) / 255.0f) < 1e-6f);
+    // Fade 0: every alpha byte 0 (build appends).
+    view.fade = 0.0f;
+    mesh.clear();
+    sys.build(view, mesh);
+    CHECK(std::all_of(mesh.begin(), mesh.end(), [](const ParticleVertex& v) { return v.color[3] == 0.0f; }));
+
+    // The update (0x40d3e0) re-rolls resting noises from the generator: the same seed, the same nodes.
+    auto stepped = [&](int32_t seed) {
+        SmokeSystem s = made();
+        s.random.seed(seed);
+        FrameClock clock;
+        clock.frameSpeed = 1.0f, clock.maxFrameTime = 100.0f;
+        uint32_t wind = 0;
+        for (uint32_t f = 1; f <= 30; ++f) {
+            clock.setTime(f * 16);
+            s.used = 0;
+            s.update(clock, 16.0f, {1.0f, 1.0f, 1.0f}, wind);
+        }
+        return s;
+    };
+    SmokeSystem s1 = stepped(7), s2 = stepped(7), s3 = stepped(8);
+    CHECK(std::memcmp(s1.nodes.data(), s2.nodes.data(), sizeof(SmokeNode) * 200) == 0);
+    CHECK(std::memcmp(s1.nodes.data(), s3.nodes.data(), sizeof(SmokeNode) * 200) != 0);
+}
+
 void testParticles() {
     // A version 3 file's keyframe curves are renumbered (0x47e8e0: 6 -> 14).
     auto raw = particleRecord();
@@ -1451,6 +1532,7 @@ int main() {
     testMovieClock();
     testShake();
     testParticles();
+    testSmoke();
     testSplitFace();
     testReverb();
     if (failures) {

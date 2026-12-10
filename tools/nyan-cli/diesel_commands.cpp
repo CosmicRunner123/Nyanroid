@@ -752,6 +752,39 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
                 std::printf("          %zu particles (%zu visible) colour mode %d, centres x %.0f..%.0f y %.0f..%.0f\n",
                             vs.size() / 4, shown, d.particles->colorMode, minX, maxX, minY, maxY);
             }
+            if (d.mesh) {
+                // A mesh (SQSmoke's ribbons): its triangles, those with any alpha, and the vertices'
+                // mean alpha and texture v range.
+                const auto& vs = *d.mesh;
+                size_t lit = 0;
+                double alpha = 0.0;
+                float vMin = 1e9f, vMax = -1e9f;
+                for (size_t i = 0; i + 2 < vs.size(); i += 3) {
+                    bool any = false;
+                    for (size_t k = 0; k < 3; ++k) {
+                        any = any || vs[i + k].color[3] > 0.0f;
+                        alpha += vs[i + k].color[3];
+                        vMin = std::min(vMin, vs[i + k].v), vMax = std::max(vMax, vs[i + k].v);
+                    }
+                    lit += any ? 1 : 0;
+                }
+                // Their area on the target (pixels), and that area times the mean alpha.
+                double area = 0.0, lightArea = 0.0;
+                const double sw = g.screenWidth(), sh = g.screenHeight();
+                for (size_t i = 0; i + 2 < vs.size(); i += 3) {
+                    double px[3], py[3], a = 0.0;
+                    for (size_t k = 0; k < 3; ++k) {
+                        const auto& p = vs[i + k];
+                        px[k] = (p.x / p.w + 1.0) * 0.5 * sw, py[k] = (1.0 - p.y / p.w) * 0.5 * sh;
+                        a += p.color[3] / 3.0;
+                    }
+                    double t = std::fabs((px[1] - px[0]) * (py[2] - py[0]) - (px[2] - px[0]) * (py[1] - py[0])) * 0.5;
+                    area += t, lightArea += t * a;
+                }
+                std::printf("          mesh %zu triangles (%zu with alpha), mean alpha %.3f, v %.3f..%.3f, area %.0f px, x alpha %.0f\n",
+                            vs.size() / 3, lit, vs.empty() ? 0.0 : alpha / static_cast<double>(vs.size()), vMin, vMax, area,
+                            lightArea);
+            }
             if (d.kind == DrawItem::Kind::Movie) {
                 std::printf("          movie %u at %.3f s pass %u%s\n", d.movie, static_cast<double>(d.movieTime) / 1e7,
                             d.moviePass, d.movieAlpha ? " alpha" : "");
