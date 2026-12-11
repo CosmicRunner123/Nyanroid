@@ -2679,6 +2679,34 @@ void testMessage() {
     m = nyan::cs2::parseMessage("it\\$39;s\\$8212;\\$0x41;\\$1.5;\\$233");
     CHECK_EQ(m.plain(), std::string("it's\xE2\x80\x94" "A\xC3\xA9"));
 
+    // Ruby: a `/` in a group starts its reading (amakanoPlus.exe 0x67a600), drawn as ruby in the
+    // ruby size and colour; the plain text and the reveal's count leave it out.
+    m = nyan::cs2::parseMessage("x[AB/cd]y/z");
+    CHECK_EQ(m.plain(), std::string("xABy/z"));
+    CHECK_EQ(m.length(), size_t{6});
+    CHECK_EQ(m.spans.size(), size_t{4});
+    CHECK_EQ(m.spans[2].text, std::string("cd"));
+    CHECK_EQ(m.spans[2].ruby, true);
+    CHECK_EQ(m.spans[2].group, m.spans[1].group);
+    CHECK_EQ(m.spans[1].ruby, false);
+    // `\fr<n>` / `\cr<n>` style the reading alone; a size level sets both sizes, `\f<n>` the text's.
+    m = nyan::cs2::parseMessage("\\fr7;\\cr0xff;\\c0xff00;[A/b]\\fl[C/d]\\f30[E/f]\\fr\\cr[G/h]");
+    CHECK_EQ(m.spans[1].px, int16_t{7});
+    CHECK_EQ(m.spans[1].color, 0xffff0000u);
+    CHECK_EQ(m.spans[0].color, 0xff00ff00u);
+    CHECK_EQ(m.spans[3].px, int16_t{-1});
+    CHECK_EQ(m.spans[3].size == nyan::cs2::TextSize::Large, true);
+    CHECK_EQ(m.spans[4].px, int16_t{30});
+    CHECK_EQ(m.spans[5].size == nyan::cs2::TextSize::Large, true);
+    CHECK_EQ(m.spans[5].px, int16_t{-1});
+    CHECK_EQ(m.spans[7].size == nyan::cs2::TextSize::Normal, true);
+    CHECK_EQ(m.spans[7].color, 0u);
+    // A reading goes on into a joined line.
+    auto half = nyan::cs2::parseMessage("[A/b");
+    m = nyan::cs2::parseMessage("c]d", false, &half);
+    CHECK_EQ(m.spans[0].ruby, true);
+    CHECK_EQ(m.spans[1].ruby, false);
+
     // A `]` outside a group and a `[` inside one are drawn; groups go on into a joined line.
     m = nyan::cs2::parseMessage("a] [b [c] d");
     CHECK_EQ(m.plain(), std::string("a] b [c d"));

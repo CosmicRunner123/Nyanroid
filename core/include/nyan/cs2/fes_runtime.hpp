@@ -347,6 +347,11 @@ public:
         // STRING / LOGSTRING text layout (`layout size/rsize/margin/color...`).
         int32_t textSizes[5] = {16, 20, 20, 25, 28};
         int32_t rubySize = 0;
+        // `rsize a [b c d e]` as `size` (amakanoPlus.exe 0x719d10 -> 0x6fc010): the ruby size at each
+        // level, 10 by default (0x6fcaf0); `ruby n` (0x6fbef0, slot 22): the ruby raised n pixels less.
+        int32_t rubySizes[5] = {10, 10, 10, 10, 10};
+        int32_t rubyOffset = 0;
+        bool rubyOffsetSet = false;
         int32_t margin[4] = {0, 0, 0, 0};  // left top right bottom
         int32_t moveX = 0, moveY = 0;      // `layout move`: extra spacing between characters / lines
         int32_t indent = 0;                // `layout indent`: hang lines under an opening bracket
@@ -505,6 +510,8 @@ public:
     struct StringLayout {
         int32_t sizes[5] = {-1, -1, -1, -1, -1};
         int32_t ruby = -1;
+        int32_t rubySizes[5] = {-1, -1, -1, -1, -1};  // `rsize`, each level (-1: not set)
+        int32_t rubyOffset = INT32_MIN;               // `ruby` (INT32_MIN: not set)
         int32_t moveX = -1, moveY = -1;
         int32_t margin[4] = {-1, -1, -1, -1};  // left top right bottom
         int32_t indent = -1;

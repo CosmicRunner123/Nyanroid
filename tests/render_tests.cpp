@@ -85,6 +85,30 @@ struct StageRendererTest {
         }
         return out;
     }
+    // Ruby: `raw` laid out as `layout` does, with ruby size `rubySize` at every level, the text box
+    // `width` wide from x 0. Each glyph: where its cell starts, its top, and the base glyph a ruby
+    // glyph shows with (-1 for the text's own).
+    struct Glyph {
+        int pen, y, revealAt;
+    };
+    static std::vector<Glyph> ruby(StageRenderer& r, const std::string& raw, float width, float rubySize, float rubyOffset = 0) {
+        r.proportional_ = false;
+        r.wrapSlack_ = 0;
+        r.letterSpacing_ = 0;
+        r.hanging_ = false;
+        r.kinsoku_ = nullptr;
+        std::fill(std::begin(r.rubySizes_), std::end(r.rubySizes_), rubySize);
+        r.rubyOffset_ = rubyOffset;
+        const float sizes[5] = {20, 20, 20, 20, 20};
+        const auto glyphs = r.layoutMessage(cs2::parseMessage(raw, true), {0, 100, width, 400}, sizes, 30);
+        std::fill(std::begin(r.rubySizes_), std::end(r.rubySizes_), 10.0f);
+        r.rubyOffset_ = 0;
+        std::vector<Glyph> out;
+        for (const auto& g : glyphs) {
+            out.push_back({static_cast<int>(std::lround(g.pen)), static_cast<int>(std::lround(g.y)), g.revealAt});
+        }
+        return out;
+    }
     // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
     // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
     // red of the 4x4 target's middle pixel.
@@ -129,6 +153,51 @@ namespace {
 
 using nyan::render::StageRendererTest;
 using Lines = std::vector<int>;
+
+// Ruby, `[base/reading]` (amakanoPlus.exe 0x67a290; the same group reader in cs2.exe and
+// YukikoiMelt.exe): the reading takes no room on the line and sits its own size above its base. In
+// fixed pitch at size 20 a single-byte character is 10 wide, at ruby size 10 it is 5.
+void testRuby(nyan::render::StageRenderer& r) {
+    using G = StageRendererTest::Glyph;
+    auto pens = [](const std::vector<G>& g) {
+        std::vector<int> p;
+        for (const auto& x : g) p.push_back(x.pen);
+        return p;
+    };
+    // A reading no wider than its base is spread over it: 10 pixels of room in three gaps (3, 3, 4).
+    auto g = StageRendererTest::ruby(r, "[AB/xy]", 400, 10);
+    CHECK_EQ(g.size(), size_t{4});
+    CHECK_EQ(pens(g), (Lines{0, 10, 3, 11}));
+    CHECK_EQ(g[2].y, 90);  // 10 above the line at y 100
+    CHECK_EQ(g[2].revealAt, 1);
+    CHECK_EQ(g[3].revealAt, 1);
+    CHECK_EQ(g[0].revealAt, -1);
+    // A wider one is centred on it and kept inside the box's left edge.
+    g = StageRendererTest::ruby(r, "[A/wxyz]", 400, 10);
+    CHECK_EQ(pens(g), (Lines{0, 0, 5, 10, 15}));
+    g = StageRendererTest::ruby(r, "CD[A/wxyz]E", 400, 10);
+    CHECK_EQ(pens(g), (Lines{0, 10, 20, 30, 15, 20, 25, 30}));
+    CHECK_EQ(g[4].revealAt, 2);
+    // ... and its right edge: from 20 it would end at 50, past the box's 40.
+    g = StageRendererTest::ruby(r, "CDE[A/wxyzuv]", 40, 10);
+    CHECK_EQ(pens(g), (Lines{0, 10, 20, 30, 10, 15, 20, 25, 30, 35}));
+    // A ruby glyph at or left of an earlier base glyph shows with that one.
+    g = StageRendererTest::ruby(r, "[AB/wxyzuv]", 400, 10);
+    CHECK_EQ(g[2].revealAt, 0);
+    CHECK_EQ(g[3].revealAt, 1);
+    // The reading takes no room: four base characters fill a line 40 wide.
+    g = StageRendererTest::ruby(r, "ABC[D/wxyz]", 40, 10);
+    CHECK_EQ(g[3].y, 100);
+    // `layout ruby` lowers it; `\fr<n>` sets its size (here 20: 10 wide, 20 above).
+    g = StageRendererTest::ruby(r, "[A/x]", 400, 10, 4);
+    CHECK_EQ(g[1].y, 94);
+    g = StageRendererTest::ruby(r, "\\fr20;[AB/x]", 400, 10);
+    CHECK_EQ(g[2].y, 80);
+    CHECK_EQ(g[2].pen, 5);
+    // A `/` outside a group, or in a reading, is drawn.
+    g = StageRendererTest::ruby(r, "a/b[A/x/y]", 400, 10);
+    CHECK_EQ(g.size(), size_t{7});
+}
 
 // A plane's mask image limits the plane through the channel its option names (`\\mr` `\\mg` `\\mb`
 // `\\ma`: sscript's load, Happiness 2 0x01d76c..0x01d8d8, object +760 = 1..4): Happiness 2's
@@ -506,6 +575,7 @@ int main() {
         testEndOfText(renderer);
         testLineStartSpace(renderer);
         testPunctuationRuns(renderer);
+        testRuby(renderer);
         testMaskChannel(renderer);
         testImageSlotUnturned(renderer);
         testWindowBand();

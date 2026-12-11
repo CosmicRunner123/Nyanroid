@@ -62,13 +62,17 @@ int32_t engineNumber(std::string_view s) {
 
 std::string MessageText::plain() const {
     std::string out;
-    for (const auto& s : spans) out += s.text;
+    for (const auto& s : spans) {
+        if (!s.ruby) out += s.text;
+    }
     return out;
 }
 
 size_t MessageText::length() const {
     size_t n = 0;
-    for (const auto& s : spans) n += utf8Length(s.text);
+    for (const auto& s : spans) {
+        if (!s.ruby) n += utf8Length(s.text);
+    }
     return n;
 }
 
@@ -85,6 +89,9 @@ void MessageText::append(const MessageText& other) {
     tail = other.tail;
     if (tail.group >= 0) tail.group = static_cast<int16_t>(tail.group + shift);
     defaultColor = other.defaultColor;
+    rubyLevel = other.rubyLevel;
+    rubyPx = other.rubyPx;
+    rubyColor = other.rubyColor;
 }
 
 MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* after, bool styles) {
@@ -95,9 +102,19 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     uint32_t color = start.color, defaultColor = after ? after->defaultColor : 0;
     uint8_t align = start.align;
     bool bold = start.bold, italic = start.italic;
-    // Word groups (cs2.exe 0x696010, amakanoPE.exe 0x586970): `[` opens one, `]` closes it; a group
-    // goes on into a joined line that opens inside it.
+    // Word groups (cs2.exe 0x696010, amakanoPE.exe 0x586970, amakanoPlus.exe 0x67a600, YukikoiMelt.exe
+    // 0x5ed460: the reader in three modes, 0 outside a group, 1 in one, 2 in its reading): `[` in
+    // mode 0 opens one, `/` in mode 1 starts its reading, `]` in mode 1 or 2 closes it; a group goes
+    // on into a joined line that opens inside it. The reading's glyphs are ruby (type 2). The text
+    // object's ruby switch (+0x6c, the layout block's slot 24) is 1 by default (amakanoPlus.exe
+    // 0x6fcaf0) and nothing sets it, so the reading is always drawn as ruby, never dropped.
     int16_t group = start.group;
+    bool reading = group >= 0 && start.ruby;
+    // The ruby style (amakanoPlus.exe 0x677a50: +0x1d8 the ruby size, +0x1e4 the ruby colour): a size
+    // level escape sets both sizes, `\f<n>` / `\f+<n>` / `\f-<n>` / a bare `\f` the text's alone.
+    TextSize rubyLevel = after ? after->rubyLevel : TextSize::Normal;
+    int16_t rubyPx = after ? after->rubyPx : int16_t{-1};
+    uint32_t rubyColor = after ? after->rubyColor : 0;
     msg.groupBase = after ? after->groups : 0;
     int16_t nextGroup = msg.groupBase;
     std::string pending;  // Shift-JIS bytes for the current span
@@ -105,12 +122,16 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     // Adds UTF-8 text in the current style.
     auto push = [&](std::string text) {
         if (text.empty()) return;
+        // A reading's glyphs take the ruby size and colour (amakanoPlus.exe 0x676c60, mode 2).
+        const TextSize sz = reading ? rubyLevel : size;
+        const uint32_t col = reading ? rubyColor : color;
+        const int16_t p = reading ? rubyPx : px, dp = reading ? int16_t{0} : dpx;
         const TextSpan* last = msg.spans.empty() ? nullptr : &msg.spans.back();
-        if (last && last->size == size && last->color == color && last->px == px && last->dpx == dpx && last->align == align &&
-            last->group == group && last->bold == bold && last->italic == italic) {
+        if (last && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
+            last->group == group && last->bold == bold && last->italic == italic && last->ruby == reading) {
             msg.spans.back().text += text;
         } else {
-            msg.spans.push_back({std::move(text), size, color, px, dpx, align, group, bold, italic});
+            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading});
         }
     };
     auto flush = [&] {
@@ -126,6 +147,13 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         size = s;
         px = -1;
         dpx = 0;
+    };
+    // `\fn` `\fs` `\fss` `\fl` `\fll`: the level's text size and its ruby size (+0x24.. / +0x38..).
+    auto setLevel = [&](TextSize s) {
+        flush();
+        rubyLevel = s;
+        rubyPx = -1;
+        setSize(s);
     };
     auto setColor = [&](uint32_t c) {
         if (c == color) return;
@@ -156,6 +184,14 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         if ((b == '[' && group < 0) || (b == ']' && group >= 0)) {
             flush();
             group = b == '[' ? nextGroup++ : -1;
+            reading = false;
+            ++i;
+            continue;
+        }
+        // A `/` in a group's base starts its reading; in its reading, or outside a group, it is drawn.
+        if (b == '/' && group >= 0 && !reading) {
+            flush();
+            reading = true;
             ++i;
             continue;
         }
@@ -248,15 +284,15 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             const char k = next();
             if (k == 'n' || k == 'N') {
                 ++i;
-                setSize(TextSize::Normal);
+                setLevel(TextSize::Normal);
             } else if (k == 's' || k == 'S' || k == 'l' || k == 'L') {
                 ++i;
                 const char k2 = next();
                 const bool doubled = (k2 | 0x20) == (k | 0x20);
                 if (doubled || k2 == ';') ++i;
                 if (doubled && next() == ';') ++i;
-                if ((k | 0x20) == 's') setSize(doubled ? TextSize::Smaller : TextSize::Small);
-                else setSize(doubled ? TextSize::Larger : TextSize::Large);
+                if ((k | 0x20) == 's') setLevel(doubled ? TextSize::Smaller : TextSize::Small);
+                else setLevel(doubled ? TextSize::Larger : TextSize::Large);
             } else if (k == '+' || k == '-') {
                 const size_t n = readNumber(raw, i + 1, v);
                 if (n > 0) {
@@ -269,8 +305,15 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
                     setSize(TextSize::Normal);
                 }
             } else if (k == 'r' || k == 'R') {
+                // `\fr<n>`: the ruby size in pixels; without a number the normal level's ruby size
+                // (amakanoPlus.exe 0x677a50: +0x1d8 = n, else the block's +0x40).
                 ++i;
-                i += readNumber(raw, i, v);  // the ruby size
+                const size_t n = readNumber(raw, i, v);
+                i += n;
+                if (n == 0 && next() == ';') ++i;
+                flush();
+                rubyLevel = TextSize::Normal;
+                rubyPx = n > 0 ? static_cast<int16_t>(std::min<uint32_t>(v, 1000)) : int16_t{-1};
             } else if (const size_t n = readNumber(raw, i, v); n > 0) {
                 i += n;
                 setPixels(static_cast<int16_t>(std::max<uint32_t>(1, std::min<uint32_t>(v, 1000))), 0);
@@ -283,14 +326,22 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         case 'c':
         case 'C': {
             // \c<n> the colour, a bare \c (or one without a number) back to the default; \cd<n> the
-            // default, \cr<n> / \cs<n> the ruby and shadow colours (not drawn here).
+            // default, \cr<n> the ruby colour (bare: the layout's, amakanoPlus.exe 0x677a50: +0x1e4 = n,
+            // else the block's +0x20), \cs<n> the shadow colour (not drawn here).
             const char k = next();
             if (k == 'd' || k == 'D') {
                 ++i;
                 const size_t n = readNumber(raw, i, v);
                 i += n;
                 defaultColor = n > 0 ? escapeColor(v) : 0;
-            } else if (k == 'r' || k == 'R' || k == 's' || k == 'S') {
+            } else if (k == 'r' || k == 'R') {
+                ++i;
+                const size_t n = readNumber(raw, i, v);
+                i += n;
+                if (n == 0 && next() == ';') ++i;
+                flush();
+                rubyColor = n > 0 ? escapeColor(v) : 0;
+            } else if (k == 's' || k == 'S') {
                 ++i;
                 i += readNumber(raw, i, v);
             } else if (const size_t n = readNumber(raw, i, v); n > 0) {
@@ -335,9 +386,12 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     flush();
     // Drop a trailing empty run left by style changes.
     while (!msg.spans.empty() && msg.spans.back().text.empty()) msg.spans.pop_back();
-    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic};
+    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading};
     msg.groups = nextGroup;
     msg.defaultColor = defaultColor;
+    msg.rubyLevel = rubyLevel;
+    msg.rubyPx = rubyPx;
+    msg.rubyColor = rubyColor;
     return msg;
 }
 

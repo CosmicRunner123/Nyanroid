@@ -3729,8 +3729,17 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         for (int i = 1; i < 5 && i + 1 < static_cast<int>(args.size()); ++i) o.textSizes[i] = arg(i + 1);
         o.sizesSet = true;
     } else if (what == "rsize") {
+        // Five sizes as `size` (amakanoPlus.exe 0x719d10: the first fills all, later ones replace
+        // sizes 2-5; 0x6fc010 stores them).
         o.rubySize = arg(1);
+        if (args.size() >= 2) std::fill(std::begin(o.rubySizes), std::end(o.rubySizes), arg(1));
+        for (int i = 1; i < 5 && i + 1 < static_cast<int>(args.size()); ++i) o.rubySizes[i] = arg(i + 1);
         o.rubySet = true;
+    } else if (what == "ruby") {
+        // `ruby n` (amakanoPlus.exe 0x6fbef0: STRING +0x354, the block's slot 22): added to the
+        // ruby's height over its base (0x67a290).
+        o.rubyOffset = arg(1);
+        o.rubyOffsetSet = true;
     } else if (what == "margin") {
         for (int i = 0; i < 4; ++i) o.margin[i] = arg(i + 1);
         o.marginSet = true;
@@ -3832,6 +3841,10 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         // Measured on PC (Nekopara, the original under Wine): meswnd's `0 33 67` edge is brown
         // (67 33 0), saveload's `67 33 0` text brown too.
         if (args.size() >= 7) o.colors[what + "#edge"] = 0xFF000000u | (c(6) << 16) | (c(5) << 8) | c(4);
+        // The third colour is the ruby's (amakanoPlus.exe: STRING +0x52c, the block's +0x14, a ruby
+        // glyph's colour until `\cr`: 0x6795d0 / 0x676c60); it reaches the font image as the text
+        // colour does, so its first number is red.
+        if (args.size() >= 10) o.colors[what + "#ruby"] = 0xFF000000u | (c(7) << 16) | (c(8) << 8) | c(9);
     }
 }
 
@@ -3921,7 +3934,11 @@ FesInstance::StringLayout FesInstance::stringLayout(const std::string& object) c
     if (auto it = byName_.find(object); it != byName_.end()) o = &objects_[it->second];
     if (!o) return out;
     if (o->sizesSet) std::copy(std::begin(o->textSizes), std::end(o->textSizes), out.sizes);
-    if (o->rubySet) out.ruby = o->rubySize;
+    if (o->rubySet) {
+        out.ruby = o->rubySize;
+        std::copy(std::begin(o->rubySizes), std::end(o->rubySizes), out.rubySizes);
+    }
+    if (o->rubyOffsetSet) out.rubyOffset = o->rubyOffset;
     if (o->moveSet) out.moveX = o->moveX, out.moveY = o->moveY;
     if (o->marginSet) std::copy(std::begin(o->margin), std::end(o->margin), out.margin);
     if (o->indentSet) out.indent = o->indent;

@@ -234,7 +234,7 @@ public:
             i32(s.dpx);
             u8(s.align);
             i32(s.group);
-            u8(static_cast<uint8_t>((s.bold ? 1 : 0) | (s.italic ? 2 : 0)));
+            u8(static_cast<uint8_t>((s.bold ? 1 : 0) | (s.italic ? 2 : 0) | (s.ruby ? 4 : 0)));  // 4: ruby (no version: older saves have none)
         }
         u8(t.continues);
     }
@@ -626,7 +626,7 @@ public:
             }
             if (version_ >= 34) {
                 const uint8_t st = u8();
-                s.bold = (st & 1) != 0, s.italic = (st & 2) != 0;
+                s.bold = (st & 1) != 0, s.italic = (st & 2) != 0, s.ruby = (st & 4) != 0;
             }
         }
         t.continues = u8() != 0;

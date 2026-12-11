@@ -27,6 +27,11 @@ struct TextSpan {
     // `\t<b|i...>;` (the 2.6.1.90 engines): the glyphs are asked of the font in bold (weight 700,
     // else 400) and / or italic (Yukikoi 0x5e82b0: LOGFONT lfWeight / lfItalic, then GDI's glyph).
     bool bold = false, italic = false;
+    // Ruby: the reading of a `[base/reading]` group, drawn small over its base (glyph type 2 of
+    // amakanoPlus.exe 0x676c60; cs2.exe 0x692a60, YukikoiMelt.exe 0x5e9b30 the same). Its size and
+    // colour are the ruby ones: `size` / `px` the ruby size level or pixels (`\fr<n>`), `color` the
+    // `\cr<n>` colour (0: the layout's ruby colour); dpx is 0.
+    bool ruby = false;
 };
 
 // A message line with CatSystem2 markup resolved into styled spans.
@@ -38,12 +43,20 @@ struct MessageText {
     // to this one in the same string goes on from them.
     TextSpan tail;
     uint32_t defaultColor = 0;
+    // The ruby style the text ends in (`\fr`, `\cr`, and the ruby size each size level brings):
+    // a joined line goes on from it. `tail.ruby`: the text ends inside a group's reading.
+    TextSize rubyLevel = TextSize::Normal;
+    int16_t rubyPx = -1;
+    uint32_t rubyColor = 0;
     // Word group ids used: groupBase (the first, the page's count before this line) up to groups.
     int16_t groupBase = 0;
     int16_t groups = 0;
 
+    // The text without its ruby.
     std::string plain() const;
-    // Number of displayable characters (UTF-8 code points, newlines included).
+    // Number of displayable characters (UTF-8 code points, newlines included), ruby left out: the
+    // reveal counts the base glyphs, and a reading shows with its base (amakanoPlus.exe 0x67a290
+    // gives each ruby glyph a base glyph's time).
     size_t length() const;
     bool empty() const { return spans.empty(); }
     // Appends another message's spans (used for `\@` continuations).
@@ -58,6 +71,8 @@ struct MessageText {
 //   \_ a space                 \' \\ and other escapes: the character   \$<n>; character code n
 //   \t<b|i...>; bold / italic (`styles`: the 2.6.1.90 engines; older ones draw the `t`)
 //   [word groups] (brackets removed; a `[` inside a group and a `]` outside one are drawn); ` kept
+//   [base/reading] ruby: a `/` in a group starts its reading (spans with `ruby`)
+//   \fr<n> ruby size (bare: the normal one)   \cr<n> ruby colour (bare: the layout's)
 // `raw` is Shift-JIS (escapes are only recognised outside double-byte characters), or UTF-8 if
 // `utf8` (translated lines). `after`: the text this line is joined to in one string (the lines up to
 // a click): parsing goes on in its style. `styles`: the engine's escape reader has `\t`.

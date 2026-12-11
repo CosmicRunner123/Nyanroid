@@ -686,7 +686,7 @@ float StageRenderer::placeWipe(std::vector<LaidGlyph>& glyphs, size_t from) {
     bool open = false;
     for (size_t i = from; i < glyphs.size(); ++i) {
         LaidGlyph& g = glyphs[i];
-        if (g.cp == 0) continue;
+        if (g.cp == 0 || g.revealAt >= 0) continue;
         int px = std::max(1, static_cast<int>(std::lround(g.size * viewScale_)));
         float right = g.x + cur_->glyph(g.cp, px).advance;
         if (!open || g.y != lineY) {
@@ -696,6 +696,14 @@ float StageRenderer::placeWipe(std::vector<LaidGlyph>& glyphs, size_t from) {
         lineMin = std::min(lineMin, g.x);
         lineMax = std::max(lineMax, right);
         g.wipe = g.x - lineMin + done;
+    }
+    // A ruby glyph is on its base's line (amakanoPlus.exe 0x677730 runs after the ruby is placed and
+    // keeps each glyph's line, +0x20): along the wipe from there by its x (fitted: the line's left
+    // end is taken from the base glyphs only).
+    for (LaidGlyph& g : glyphs) {
+        if (g.revealAt < 0 || static_cast<size_t>(g.revealAt) >= glyphs.size()) continue;
+        const LaidGlyph& b = glyphs[static_cast<size_t>(g.revealAt)];
+        g.wipe = b.wipe < 0 ? -1.0f : b.wipe + (g.x - b.x);
     }
     return open ? done + lineMax - lineMin : 0;
 }
@@ -2429,16 +2437,22 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         bool dbcs;      // double-byte in Shift-JIS
         int16_t group;  // `[...]` word group, -1 none
         bool italic;
+        bool ruby;      // a group's reading (glyph type 2)
     };
     std::vector<Item> items;
+    bool anyRuby = false;
     for (const auto& span : text.spans) {
         // `\f<n>`: pixels outright; `\f+<n>` / `\f-<n>`: from the level's size (cs2.exe 0x6937a0).
+        // Ruby: `\fr<n>` pixels, else the ruby size of its level (`layout rsize`).
+        const int level = std::clamp(static_cast<int>(span.size) + 2, 0, 4);
         float size = span.px >= 0 ? static_cast<float>(span.px)
-                                  : std::max(1.0f, sizes[std::clamp(static_cast<int>(span.size) + 2, 0, 4)] + span.dpx);
+                     : span.ruby  ? std::max(1.0f, rubySizes_[level])
+                                  : std::max(1.0f, sizes[level] + span.dpx);
         int px = std::max(1, static_cast<int>(std::lround(size)));
+        anyRuby |= span.ruby;
         for (size_t i = 0; i < span.text.size();) {
             const uint32_t cp = nextCodepoint(span.text, i);
-            items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic});
+            items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic, span.ruby});
         }
     }
 
@@ -2650,7 +2664,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         }
         if (!splits) return end;
         float rest = 0;
-        for (size_t v = end + 1; v < u; ++v) rest += items[v].cp == '\n' ? 0.0f : cellOf(items[v]);
+        // The group's rest leaves out its ruby (amakanoPlus.exe 0x679140: glyphs of +0x24 0 only).
+        for (size_t v = end + 1; v < u; ++v) rest += items[v].cp == '\n' || items[v].ruby ? 0.0f : cellOf(items[v]);
         if (rest >= R) return k;
         end = u - 1;
         float room = R - rest;
@@ -2699,6 +2714,13 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             forced = SIZE_MAX;
             unit = i;
         }
+        if (it.ruby) {
+            // A ruby glyph takes no room on its line: the line loop measures and places only glyphs
+            // whose +0x24 is 0 (amakanoPlus.exe 0x6798c0; cs2.exe 0x695640 the same). Its place is
+            // worked out once the lines are placed (below).
+            out.push_back({it.cp, penX, penY, it.size, it.color, -1, penX, 0, it.align, it.italic});
+            continue;
+        }
         if (it.cp == '\n') {
             out.push_back({0, penX, penY, it.size, it.color, -1, penX, 0, it.align});
             // Before a forced end the break stays on the line with no width, and the line goes on
@@ -2716,7 +2738,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             // A unit starts: does it go on this line?
             unit = unitEnd(i);
             float w = 0;
-            for (size_t j = i; j < unit; ++j) w += advanceOf(items[j]);
+            for (size_t j = i; j < unit; ++j) w += items[j].ruby ? 0.0f : advanceOf(items[j]);
             size_t breakAt = SIZE_MAX;  // the item the next line starts with
             if (forced == SIZE_MAX && it.cp != ' ' && out.size() > lineStart && penX + w > right) {
                 if (wordEnd(i) == unit && unit > i) {
@@ -2727,7 +2749,10 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
                 } else {
                     size_t o = i;
                     float x = penX;
-                    while (o < unit && x + cellOf(items[o]) <= right) x += advanceOf(items[o++]);
+                    while (o < unit && (items[o].ruby || x + cellOf(items[o]) <= right)) {
+                        if (!items[o].ruby) x += advanceOf(items[o]);
+                        ++o;
+                    }
                     if (o < unit) {
                         // The end may lie past a line break: 0x694ec0's set-0 scan passes it
                         // (cs2.exe 0x695081, grisaia.exe 0x54a1be: a break moves the end on).
@@ -2806,6 +2831,119 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         }
         a = b;
     }
+    if (anyRuby && out.size() == items.size()) {
+        // Ruby (amakanoPlus.exe 0x67a290, run after the lines and their alignment are placed; the
+        // group reader and the line loop are the same in cs2.exe 0x696010 / 0x695640 and
+        // YukikoiMelt.exe 0x5ed460). For each group with a reading: the base is the group's glyphs
+        // before it, the reading the rest. In pixels from the text box's left edge, as the engine's
+        // glyphs are placed (+0x10), widths the measured ones (+0x18, no `move` spacing):
+        // - a reading no wider than its base is spread over it: the room left is cut into one more
+        //   gap than it has characters, each character after the next gap (whole pixels, the room
+        //   divided by the gaps still to come);
+        // - a wider one is centred on it, its run starting (width - base) / 2 to the left, kept at
+        //   0 or more and moved left when it would reach the box's width;
+        // - each ruby glyph sits its own size above its base's last glyph, plus `layout ruby`, and
+        //   takes that glyph's time; walking back over the base, a glyph that starts at or right of
+        //   it gives it its place and time instead (so a base broken over two lines lends each
+        //   part's glyphs to the reading over it).
+        const float boxLeft = std::isnan(rubyBoxLeft_) ? left : rubyBoxLeft_;
+        const long boxW = std::lround(fullRight - boxLeft);
+        auto rel = [&](float x) { return std::lround(x - boxLeft); };
+        // A glyph's measured width: 0 for a line break and a full-width space that took none.
+        auto measured = [&](size_t k) { return items[k].cp == '\n' || out[k].cp == 0 ? 0L : std::lround(cellOf(items[k])); };
+        std::vector<size_t> anchor(items.size(), SIZE_MAX);
+        for (size_t s = 0; s < items.size();) {
+            if (items[s].group < 0) {
+                ++s;
+                continue;
+            }
+            const int16_t g = items[s].group;
+            size_t e = s;
+            while (e < items.size() && items[e].group == g) ++e;
+            size_t r0 = s;
+            while (r0 < e && !items[r0].ruby) ++r0;
+            if (r0 == e || r0 == 0) {
+                s = e;
+                continue;
+            }
+            long baseW = 0, pos = -1;
+            bool posSet = false;
+            for (size_t k = s; k < r0; ++k) {
+                baseW += measured(k);
+                if (items[k].cp != '\n' && !posSet) pos = rel(out[k].pen), posSet = true;
+            }
+            long rubyW = 0;
+            unsigned long real = 0;
+            for (size_t k = r0; k < e; ++k) {
+                rubyW += std::lround(cellOf(items[k]));
+                if (items[k].cp != '\n') ++real;
+            }
+            std::vector<long> xs;
+            if (rubyW <= baseW) {
+                unsigned long spare = static_cast<unsigned long>(baseW - rubyW), gaps = real + 1;
+                for (size_t k = r0; k < e; ++k) {
+                    const long gap = static_cast<long>(spare / gaps);
+                    xs.push_back(pos + gap);
+                    if (items[k].cp != '\n') {
+                        spare -= static_cast<unsigned long>(gap);
+                        pos += std::lround(cellOf(items[k])) + gap;
+                        --gaps;
+                    }
+                }
+            } else {
+                pos -= (rubyW - baseW) >> 1;
+                if (pos < 0) pos = 0;
+                if (boxW <= pos + rubyW) pos = boxW - rubyW;
+                for (size_t k = r0; k < e; ++k) {
+                    xs.push_back(pos);
+                    if (items[k].cp != '\n') pos += std::lround(cellOf(items[k]));
+                }
+            }
+            const size_t last = r0 - 1;  // the engine takes the glyph before the reading
+            for (size_t k = r0; k < e; ++k) {
+                const long x = xs[k - r0];
+                size_t a = last;
+                for (size_t j = last; j-- > s;) {
+                    if (rel(out[j].pen) < x) break;
+                    a = j;
+                }
+                LaidGlyph& rg = out[k];
+                const float cellW = cellOf(items[k]);
+                const float glyphW = isUserGlyph(items[k].cp) ? cellW : cur_->glyph(items[k].cp, items[k].px).advance;
+                rg.pen = boxLeft + static_cast<float>(x);
+                rg.x = rg.pen + (cellW - glyphW) / 2.0f;
+                rg.adv = cellW;
+                rg.y = out[a].y - static_cast<float>(items[k].px) + rubyOffset_;
+                anchor[k] = items[a].ruby ? anchor[a] : a;
+            }
+            s = e;
+        }
+        // The text's own glyphs first, in order (the reveal counts them), then the ruby, each with
+        // the index of the glyph it shows with.
+        std::vector<size_t> index(items.size(), SIZE_MAX);
+        std::vector<LaidGlyph> laid;
+        laid.reserve(out.size());
+        for (size_t k = 0; k < items.size(); ++k) {
+            if (items[k].ruby) continue;
+            index[k] = laid.size();
+            laid.push_back(out[k]);
+        }
+        for (size_t k = 0; k < items.size(); ++k) {
+            if (!items[k].ruby) continue;
+            LaidGlyph rg = out[k];
+            rg.revealAt = anchor[k] != SIZE_MAX && index[anchor[k]] != SIZE_MAX ? static_cast<int32_t>(index[anchor[k]])
+                                                                                : std::numeric_limits<int32_t>::max();
+            laid.push_back(rg);
+        }
+        out.swap(laid);
+    } else if (anyRuby) {
+        // (Not expected: the loop gives every item one entry.) The ruby is left out.
+        std::vector<LaidGlyph> laid;
+        for (size_t k = 0; k < out.size() && k < items.size(); ++k) {
+            if (!items[k].ruby) laid.push_back(out[k]);
+        }
+        out.swap(laid);
+    }
     for (LaidGlyph& g : out) {
         g.x = viewX_ + g.x * viewScale_;
         g.y = viewY_ + g.y * viewScale_;
@@ -2850,8 +2988,10 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
         float& s;
         ~Upright() { s = 0; }
     } upright{shear_};
-    for (size_t i = 0; i < count && i < glyphs.size(); ++i) {
+    for (size_t i = 0; i < glyphs.size(); ++i) {
         const LaidGlyph& lg = glyphs[i];
+        // A ruby glyph shows with its base glyph (amakanoPlus.exe 0x67a290: that glyph's time).
+        if (lg.revealAt >= 0 ? static_cast<size_t>(lg.revealAt) >= count : i >= count) continue;
         shear_ = 0;
         if (lg.cp == 0 || lg.cp == ' ') continue;
         int px = std::max(1, static_cast<int>(std::lround(lg.size * viewScale_)));
@@ -2900,7 +3040,7 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
         } else if (!outline) {
             emitUV({r.x + d, r.y + d, r.w, r.h}, g, 0xB0000000);
         }
-        emitUV(r, g, lg.color ? lg.color : defaultColor);
+        emitUV(r, g, lg.color ? lg.color : lg.revealAt >= 0 && rubyColor_ ? rubyColor_ : defaultColor);
     }
 }
 
@@ -3077,6 +3217,12 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                     hanging_ = (liveLayout_.indent >= 0 ? liveLayout_.indent : L->indent) != 0;
                     wrapSlack_ = textSlack;
                     kinsoku_ = liveLayout_.kinsokuSet ? liveLayout_.kinsoku : nullptr;
+                    // The ruby: `layout rsize` / `ruby` (the script's as it runs, else the static
+                    // reading's), kept inside the text box (its left edge; the right is the area's
+                    // right plus the right margin, wrapSlack_).
+                    for (int i = 0; i < 5; ++i) rubySizes_[i] = static_cast<float>(liveLayout_.rubySizes[i] >= 0 ? liveLayout_.rubySizes[i] : L->rubySizes[i]);
+                    rubyOffset_ = static_cast<float>(liveLayout_.rubyOffset != INT32_MIN ? liveLayout_.rubyOffset : L->rubyOffset);
+                    rubyBoxLeft_ = static_cast<float>(L->text.x);
                 }
                 if (L && L->novel) {
                     drawNovelPage(w, *L, textArea, sizes, lineHeight, winAlpha);
@@ -3107,7 +3253,8 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         float subSizes[5];
                         for (int i = 0; i < 5; ++i) subSizes[i] = static_cast<float>(subLayout_.sizes[i]);
                         // In game pixels (layoutMessage gives the screen's).
-                        const float endY = glyphs.empty() ? 0.0f : (glyphs.back().y - viewY_) / viewScale_ - glyphs.back().size - static_cast<float>(L->text.y);
+                        const size_t lastBase = baseGlyphs(glyphs);
+                        const float endY = lastBase == 0 ? 0.0f : (glyphs[lastBase - 1].y - viewY_) / viewScale_ - glyphs[lastBase - 1].size - static_cast<float>(L->text.y);
                         const int32_t sl = subLayout_.margin[0] >= 0 ? subLayout_.margin[0] : 0;
                         const int32_t st = subLayout_.margin[1] >= 0 ? subLayout_.margin[1] : 0;
                         const int32_t sr = subLayout_.margin[2] >= 0 ? subLayout_.margin[2] : 0;
@@ -3119,6 +3266,9 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         hanging_ = subLayout_.indent > 0;
                         wrapSlack_ = static_cast<float>(sr);
                         kinsoku_ = subLayout_.kinsokuSet ? subLayout_.kinsoku : nullptr;
+                        for (int i = 0; i < 5; ++i) rubySizes_[i] = static_cast<float>(subLayout_.rubySizes[i] >= 0 ? subLayout_.rubySizes[i] : 10);
+                        rubyOffset_ = static_cast<float>(subLayout_.rubyOffset != INT32_MIN ? subLayout_.rubyOffset : 0);
+                        rubyBoxLeft_ = static_cast<float>(L->text.x);
                         auto subGlyphs = layoutMessage(w.subText, subArea, subSizes, subLine);
                         drawGlyphs(subGlyphs, std::min(subGlyphs.size(), w.revealed), winAlpha, true, textColor_, textEdge_);
                     }
@@ -3129,6 +3279,9 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 wrapSlack_ = 0;
                 kinsoku_ = nullptr;
                 letterSpacing_ = 0;
+                std::fill(std::begin(rubySizes_), std::end(rubySizes_), 10.0f);
+                rubyOffset_ = 0;
+                rubyBoxLeft_ = std::numeric_limits<float>::quiet_NaN();
             }
         };
         if (L && windowQuads_) {
@@ -3205,7 +3358,8 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
         // Yukikoi's opening on PC: the line's middle at the column's, x 650 of 1280, not the box's).
         const Rect box{area.x, y, area.w, area.h};
         auto glyphs = layoutMessage(part, {area.x, y, area.w, area.h}, sizes, lineHeight, &box);
-        size_t shown = std::min(glyphs.size(), reveal);
+        const size_t base = baseGlyphs(glyphs);
+        size_t shown = std::min(base, reveal);
         if (shown > 0 && !paras[p].name.empty()) {
             cs2::MessageText name;
             name.spans.push_back({paras[p].name});
@@ -3217,12 +3371,12 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
         }
         drawGlyphs(glyphs, shown, alpha, true, textColor_, textEdge_);
         reveal -= shown;
-        reveal -= std::min(reveal, sep + (glyphs.size() < part.length() ? part.length() - glyphs.size() : 0));
+        reveal -= std::min(reveal, sep + (base < part.length() ? part.length() - base : 0));
         // The next message starts on the line after this one's last.
         float lines = 1;
-        if (!glyphs.empty()) lines = std::round((glyphs.back().y - glyphs.front().y) / (lineHeight * viewScale_)) + 1;
-        if (!glyphs.empty()) {
-            const LaidGlyph& g = glyphs.back();
+        if (base > 0) lines = std::round((glyphs[base - 1].y - glyphs.front().y) / (lineHeight * viewScale_)) + 1;
+        if (base > 0) {
+            const LaidGlyph& g = glyphs[base - 1];
             std::string ch;
             uint32_t c = g.cp;
             if (c < 0x80) ch += static_cast<char>(c);

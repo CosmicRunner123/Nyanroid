@@ -390,6 +390,12 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         }
         if (tok.size() >= 4 && tok[0] == textObj && tok[1] == "layout" && tok[2] == "rsize") {
             L.rubySize = std::atoi(tok[3].c_str());
+            std::fill(std::begin(L.rubySizes), std::end(L.rubySizes), L.rubySize);
+            for (int i = 1; i < 5 && 3 + i < static_cast<int>(tok.size()); ++i) L.rubySizes[i] = std::atoi(tok[3 + i].c_str());
+            continue;
+        }
+        if (tok.size() >= 4 && tok[0] == textObj && tok[1] == "layout" && tok[2] == "ruby") {
+            L.rubyOffset = std::atoi(tok[3].c_str());
             continue;
         }
         if (tok.size() >= 8 && tok[0] == textObj && tok[1] == "layout" && tok[2] == "size") {

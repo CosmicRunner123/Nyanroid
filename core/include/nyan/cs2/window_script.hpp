@@ -163,6 +163,8 @@ public:
     int nameAlign() const { return instance_ && nameString_ ? instance_->objectAlign("name") : 0; }
     // Edge (outline) colours of the text and the name; 0 = none set.
     uint32_t textEdgeColor() const;
+    // The text's ruby colour (`layout color`'s third; 0: not given).
+    uint32_t textRubyColor() const;
     // The message text's layout as the window script set it (STRLAYOUT runs the branch for the
     // current language, which a static reading of the script can't pick).
     FesInstance::StringLayout textLayout() const {

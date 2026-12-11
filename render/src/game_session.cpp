@@ -419,7 +419,8 @@ void GameSession::syncRenderer() {
     renderer_->setFacesShown(p.stage().window.visible && !windowHidden_ && !game_->touchMode() && !game_->menuHidesWindow() &&
                              !p.dramaVoice());
     renderer_->setTextColors(game_->windowScript().textColor(), game_->windowScript().nameColor(),
-                            game_->windowScript().textEdgeColor(), game_->windowScript().nameEdgeColor());
+                            game_->windowScript().textEdgeColor(), game_->windowScript().nameEdgeColor(),
+                            game_->windowScript().textRubyColor());
     {
         bool textFixed = true, nameFixed = true;
         std::string tf = game_->windowScript().textFont(&textFixed), nf = game_->windowScript().nameFont(&nameFixed);

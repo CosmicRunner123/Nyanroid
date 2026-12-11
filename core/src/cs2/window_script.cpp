@@ -501,6 +501,10 @@ uint32_t WindowScript::nameColor() const {
     return instance_ ? instance_->stringColor("name") : 0;
 }
 
+uint32_t WindowScript::textRubyColor() const {
+    return instance_ ? instance_->stringColor(textObject_, "color#ruby") : 0;
+}
+
 uint32_t WindowScript::textEdgeColor() const {
     return instance_ ? instance_->stringColor(textObject_, "color#edge") : 0;
 }

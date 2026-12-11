@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <list>
 #include <array>
 #include <algorithm>
@@ -128,11 +129,12 @@ public:
         subFont_ = std::move(font);
         subProportional_ = proportional;
     }
-    void setTextColors(uint32_t text, uint32_t name, uint32_t textEdge = 0, uint32_t nameEdge = 0) {
+    void setTextColors(uint32_t text, uint32_t name, uint32_t textEdge = 0, uint32_t nameEdge = 0, uint32_t textRuby = 0) {
         textColor_ = text;
         nameColor_ = name;
         textEdge_ = textEdge;
         nameEdge_ = nameEdge;
+        rubyColor_ = textRuby;
     }
 
     // Converts window pixel coordinates to virtual-screen coordinates (last rendered layout).
@@ -203,6 +205,7 @@ private:
     bool choicesHidden_ = false;
     uint32_t textColor_ = 0, nameColor_ = 0;
     uint32_t textEdge_ = 0, nameEdge_ = 0;  // outline colours; 0 = black
+    uint32_t rubyColor_ = 0;                // the text's ruby colour; 0 = the text colour
     cs2::FesInstance::StringLayout liveLayout_, subLayout_;
     std::optional<std::string> scriptName_;
     int scriptNameAlign_ = 0;
@@ -380,7 +383,16 @@ private:
         float pen = 0, adv = 0;  // window pixels: the glyph's cell start and width
         uint8_t align = 0;       // its span's `\pl` / `\pc` / `\pr`
         bool italic = false;     // its span's `\ti;`
+        // A ruby glyph: the index of the base glyph it shows with (amakanoPlus.exe 0x67a290 gives
+        // it that glyph's time); -1 for the text's own glyphs. Ruby glyphs follow all the others.
+        int32_t revealAt = -1;
     };
+    // The glyphs before the ruby ones (the text's own, one per character of MessageText::length()).
+    static size_t baseGlyphs(const std::vector<LaidGlyph>& glyphs) {
+        size_t n = glyphs.size();
+        while (n > 0 && glyphs[n - 1].revealAt >= 0) --n;
+        return n;
+    }
     // The wipe reveal in progress (window pixels): the wipe's trailing edge along the text and its
     // soft width. Glyphs with a `wipe` offset take their opacity from it.
     // Glyphs drawn slanted (`\ti;`): each vertex moved right by shear_ times its height over the
@@ -398,6 +410,8 @@ private:
     // area when null).
     std::vector<LaidGlyph> layoutMessage(const cs2::MessageText& text, const Rect& area, const float sizes[5],
                                          float lineHeight, const Rect* alignBox = nullptr) const;
+    // Draws the first `count` glyphs and the ruby of those; ruby without a colour of its own takes
+    // the ruby colour (rubyColor_), else the default.
     void drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t count, float alpha, bool outline,
                     uint32_t defaultColor = 0, uint32_t edgeColor = 0);
     std::vector<Rect> choiceRects(const cs2::Stage& stage) const;
@@ -418,6 +432,12 @@ private:
     // take at a line's end, and the text object's line-break sets (null: the engine's defaults).
     float wrapSlack_ = 0;
     const std::string* kinsoku_ = nullptr;
+    // For the next layoutMessage: the ruby's size at each level, how much lower it sits (`layout
+    // rsize` / `ruby`), and the text box's left edge, which a wide reading is kept inside (NaN:
+    // the area's left).
+    float rubySizes_[5] = {10, 10, 10, 10, 10};
+    float rubyOffset_ = 0;
+    float rubyBoxLeft_ = std::numeric_limits<float>::quiet_NaN();
     bool storyHidden_ = false;
     float screenFade_ = 0;       // `layout indent`: later lines hang under an opening bracket
     std::string textFont_, nameFont_;
