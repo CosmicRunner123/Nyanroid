@@ -125,7 +125,12 @@ struct SmokeObject final : NativeObject, FrameTask, Drawable {
             ruleRate = transitionParam;
             transitionChanged = 0;
         }
-        // The target's size (vtable +0x20 / +0x50: the surface's, else the screen's).
+        // The target's size (0x40dc8d: the smoke's vtable +0x50, 0x471c10, its surface (+0xb8; else
+        // its parent's, +0xb4 vtable +0x98: none, link does nothing); that one's vtable +0x84,
+        // 0x47fa10, its Mware render target (+0xc0), whose vtable +0x18 (CRenderTargetTexture
+        // 0x1002f1a0: +0x70) gives the size; no surface or no texture: the screen's, app +0x11c /
+        // +0x120): the layout's, the surface's size (a render target's own, a mask's that of what
+        // it is on) or the screen's.
         const float w = static_cast<float>(h.layoutWidth), ht = static_cast<float>(h.layoutHeight);
         // 0x40c670: the scale, the negated angles, the move (y up; with a camera, scaled about the
         // target's centre), then the target's top-left at the origin. No parent (link does nothing).
@@ -149,12 +154,12 @@ struct SmokeObject final : NativeObject, FrameTask, Drawable {
             view.toClip *= Mat4::lookAtLH(camera->eye, camera->target, camera->up);
             if (camera->ortho) view.toClip *= Mat4::orthographicLH(w, ht, camera->nearZ, camera->farZ);
             else view.toClip *= Mat4::perspectiveFovLH(camera->fov * kDegrees, w / ht, camera->nearZ, camera->farZ);
-            // The camera's direction (its vtable +0x24; Guess: from where it looks to the eye, as the
-            // default (0, 0, -1) is).
-            std::array<float, 3> d{camera->eye[0] - camera->target[0], camera->eye[1] - camera->target[1],
-                                   camera->eye[2] - camera->target[2]};
-            float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            if (l > 0.0f) view.viewDir = {d[0] / l, d[1] / l, d[2] / l};
+            // The camera's direction (0x40e027: the Mware camera's vtable +0x24, Mware.dll 0x1002ec40 ->
+            // Vector3D's operator- 0x100020f0): the eye (+0x190) less the target (+0x19c) as the view
+            // was given them (slot +0x18 -> +0x1c, 0x1002eb60), not normalized: a free camera's target is
+            // the eye plus its unit forward; a fixed look-at's is the point, its distance kept.
+            view.viewDir = {camera->eye[0] - camera->target[0], camera->eye[1] - camera->target[1],
+                            camera->eye[2] - camera->target[2]};
         } else {
             view.toClip *= Mat4::lookAtLH({0.0f, 0.0f, -1000.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
             view.toClip *= Mat4::orthographicLH(w, ht, 0.0f, 120000.0f);
@@ -380,12 +385,21 @@ SQInteger setDisplacementMap(HSQUIRRELVM v) {
     return 0;
 }
 
-// The height of the target an object draws on (a render target's, else the screen's).
+// The height of the target an object draws on (setCamera 0x410fff..0x41102d: the surface's vtable
+// +0x84, its Mware render target, +0x18 its size, as the draw's 0x40dc8d): a render target's own, a
+// mask's that of the target it is on (as the layout sizes it, 0x4a6ce0); none: the screen's.
 int targetHeight(ScriptHost::Impl& h, uint32_t surface) {
-    if (surface) {
+    for (int hop = 0; surface && hop < 2; ++hop) {
+        Drawable* found = nullptr;
         for (const auto& e : h.drawList) {
-            if (e.object->targetId() == surface && !e.object->isMask() && e.object->image()) return e.object->image()->srcH;
+            if (e.object->targetId() == surface && (e.object->isMask() || e.object->image())) {
+                found = e.object;
+                break;
+            }
         }
+        if (!found) break;
+        if (!found->isMask()) return found->image()->srcH;
+        surface = found->surface;  // a mask: the size of what it is on
     }
     return h.screenHeight();
 }
