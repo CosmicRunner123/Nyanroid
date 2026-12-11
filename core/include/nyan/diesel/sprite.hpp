@@ -90,6 +90,12 @@ struct SpriteImage {
     std::vector<uint8_t> hitMask;          // +0xd4: the part's alpha, made by the update (0x459610)
     uint8_t hitThreshold = 0;              // +0x53c: alpha above it is hit
     int32_t changeCursor = 0;              // +0x138
+    // The update's pointer state, kept only by Totono's, Saya's and sweet pool's exes (totono_en.exe
+    // 0x448d70, Saya_en.exe 0x424710, sweetpool.exe 0x443630; zeroed by the constructors). The offsets
+    // are Totono's and Saya's (sweet pool's: +0xbc, +0xc8):
+    int32_t hitInput = 0;    // +0x158: over it with the left button or Return / keypad Enter in play
+    int32_t overFrames = 0;  // +0x164: updates the pointer has stayed over it
+    uint64_t overStamp = 0;  // +0x56c: the core's pump count at the last update or the constructor
     int32_t textureFiltering = 1;          // +0x638
     float uvOffsetX = 0.0f, uvOffsetY = 0.0f;  // +0x5f4
     float timeScale = 1.0f;                // +0x654
@@ -262,5 +268,12 @@ std::vector<size_t> blurPicks(const SpriteImage::Blur& b, size_t size, const std
 // A copy's weight, the factor on its alpha before the fade: the power, or with `fade` the power x
 // (1 - its place among the copies / their number); `i` its index among `count` picks.
 float blurWeight(const SpriteImage::Blur& b, size_t i, size_t count);
+
+// The colour balance the Mware sprite is given (CSprite's material update, slow_damage_en.exe
+// 0x49a460 / muramasa_en.exe 0x454179 / mojika_en.exe 0x453e29, while the balance's dirty flag +0x134
+// is set): the tween's value v (+0x480) as normalize(v) - normalize(1, 1, 1) + 1, a v of length 0
+// taken as (1, 1, 1); handed to the CSprite2D (vtable +0x24 -> 0x100227c0: +0x38, alpha 1) whose draw
+// (0x10021930) puts it in vsSprite's g_ColorBalance, which multiplies the vertex colour.
+std::array<float, 3> spriteColorBalance(const std::array<float, 3>& v);
 
 }  // namespace nyan::diesel

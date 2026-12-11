@@ -69,8 +69,9 @@ Mat4 spriteVertexMatrix(const SpriteImage& s);
 
 // Where the sprite's quad lands on the screen (the vertex build 0x456400): with the task's camera a
 // view from z = -1000 and an orthographic projection of the screen's size; with its own camera, that
-// camera's view and projection (the target's aspect), then the viewport. The quad is the part's size
-// times the source scale.
+// camera's view and projection (the target's aspect), then the viewport; in action compatible mode
+// (no camera) no view, an orthographic projection of depth 0 .. 1 and a depth term about the anchor
+// (w gains z / 1000). The quad is the part's size times the source scale.
 std::optional<SpriteQuad> spriteQuad(const SpriteImage& s, int screenW, int screenH);
 // The same for any corners of the sprite's centred space (y up) through `local` instead of the
 // corner offsets' map: what the split's pieces use.

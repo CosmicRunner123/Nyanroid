@@ -13,6 +13,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
@@ -52,6 +53,7 @@ void usage() {
         "  nyan-cli boot    <game-dir> [frames] [--press N] [--autoclick N] [--click F:X,Y]... [--move F:X,Y]... [--down F:X,Y]...\n"
         "                  [--up F:X,Y]... [--eval F:CODE]...\n"
         "                  [--draw] [--watch F1-F2:TEXT]... [--targets] [--sounds] [--wav F] [--key F:K]... [--saves DIR]\n"
+        "                  [--player] [--lose SCENE,...] [--choose I,J,...] [--pick SCENE=I,...] [--choose-random SEED]\n"
         "                                                Run main.nut headless for that many frames (default\n"
         "                                                600); report the log, unhandled natives, missing files,\n"
         "                                                the cursor's shape when it changes.\n"
@@ -66,7 +68,15 @@ void usage() {
         "                                                --watch: quads of the draw items whose texture holds TEXT;\n"
         "                                                --targets: render targets and masks when they change;\n"
         "                                                --key: key K (a letter, digit or key code) at frame F;\n"
-        "                                                --saves: the save store in DIR (else in memory)\n"
+        "                                                --saves: the save store in DIR (else in memory);\n"
+        "                                                --player: the choices answered by clicking their\n"
+        "                                                buttons (the first option, the next one each time a\n"
+        "                                                scene's choice comes again, or --choose's for the run's\n"
+        "                                                first choices, --pick's for a scene's choice, then\n"
+        "                                                random ones with --choose-random);\n"
+        "                                                --lose: scenes that are a lost game: a quick save at\n"
+        "                                                each choice, and at a lost game the newest choice with\n"
+        "                                                an option left is loaded and its next option taken\n"
         "  nyan-cli playall <game-dir> [scene] [--frames N] [--threads N] [--roundtrip N] [--natives FILE]\n"
         "                                                Run every scene (media/script/nut, or nps) headless from its\n"
         "                                                start, Return / clicks to advance; report stuck scenes,\n"
@@ -543,18 +553,478 @@ void autoClickPoint(uint64_t k, int w, int h, int& x, int& y) {
     y = static_cast<int>(static_cast<float>(h) * kHeights[i / 2]);
 }
 
+// Frames a started scene's thread stays on one line of the scene's own script, with no log line,
+// before playall's clicks go to the pictures shown.
+constexpr uint64_t kStallFrames = 900;
+
+// The places playall clicks when a scene has waited a while: the centres of the opaque
+// texture items drawn straight to the screen, smaller than half of it (buttons, not backgrounds),
+// inside it, one per place, in drawing order.
+std::vector<std::pair<int, int>> picturePlaces(const std::vector<DrawItem>& items, int w, int h) {
+    std::vector<std::pair<int, int>> places;
+    for (const DrawItem& d : items) {
+        if (d.kind != DrawItem::Kind::Texture || d.target != 0 || d.color[0][3] < 0.5f) continue;
+        float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+        for (const auto& c : d.quad.corner) {
+            minX = std::min(minX, c[0]), maxX = std::max(maxX, c[0]);
+            minY = std::min(minY, c[1]), maxY = std::max(maxY, c[1]);
+        }
+        if ((maxX - minX) * (maxY - minY) > 0.5f * static_cast<float>(w) * static_cast<float>(h)) continue;
+        int cx = static_cast<int>((minX + maxX) / 2), cy = static_cast<int>((minY + maxY) / 2);
+        if (cx < 0 || cy < 0 || cx >= w || cy >= h) continue;
+        if (std::find(places.begin(), places.end(), std::make_pair(cx, cy)) == places.end()) places.emplace_back(cx, cy);
+    }
+    return places;
+}
+
+// The stack of the thread running the scene's own script (the "thread:" block of
+// ScriptHost::threadStacks naming `own`, its file), empty if none does.
+std::string sceneThread(const std::string& stacks, const std::string& own) {
+    for (size_t at = 0; at < stacks.size();) {
+        size_t end = stacks.find("thread:", at + 1);
+        std::string block = stacks.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? stacks.size() : end;
+        if (block.find(own) != std::string::npos) return block;
+    }
+    return {};
+}
+
+// Where that thread is in the scene's own script: its innermost frame there ("function (file:line)"),
+// empty if no thread runs it.
+std::string sceneLine(const std::string& stacks, const std::string& own) {
+    std::string block = sceneThread(stacks, own);
+    size_t at = block.find(own);
+    if (at == std::string::npos) return {};
+    size_t from = block.rfind("  at ", at), to = block.find('\n', at);
+    return block.substr(from, to == std::string::npos ? std::string::npos : to - from);
+}
+
+// Clicks on those places while a scene waits in one place: when a click brought up places not shown
+// at the one before (a panel it opened: a word list, a menu), the topmost of them not clicked yet
+// (all of them clicked: again from the top, so a list opened again and again has each of its
+// entries tried in turn); otherwise the next place in drawing order, going round. `clicked` is
+// cleared when the scene's thread waits somewhere else.
+struct PictureClicker {
+    std::vector<std::pair<int, int>> before;  // the places at the last click
+    std::set<std::pair<int, int>> clicked;    // newly shown places clicked so far
+    uint64_t round = 0;
+    bool first = true;
+
+    // False (no click) if there is no place.
+    bool next(const std::vector<DrawItem>& items, int w, int h, int& x, int& y) {
+        auto places = picturePlaces(items, w, h);
+        if (places.empty()) return false;
+        if (first) before = places, first = false;
+        auto isNew = [&](const auto& p) { return std::find(before.begin(), before.end(), p) == before.end(); };
+        auto fresh = std::find_if(places.rbegin(), places.rend(), [&](const auto& p) { return isNew(p) && !clicked.count(p); });
+        if (fresh == places.rend() && std::any_of(places.begin(), places.end(), isNew)) {
+            clicked.clear();
+            fresh = std::find_if(places.rbegin(), places.rend(), isNew);
+        }
+        std::pair<int, int> at;
+        if (fresh != places.rend()) {
+            clicked.insert(*fresh);
+            at = *fresh;
+        } else {
+            at = places[round++ % places.size()];
+        }
+        before = std::move(places);
+        x = at.first;
+        y = at.second;
+        return true;
+    }
+};
+
+// The scene a log line says started, if it does: a .nut scene's boot prints its name between rules; The
+// Song of Saya's tag scripts (.nps) start where SQN1ScriptReader reads them ("n1 read: path (n
+// lines)"; its include files, .h, are not scenes, and menu.nps is its title).
+std::optional<std::string> sceneStarted(const std::string& l) {
+    const std::string mark = "━━ ";
+    size_t at = l.find(mark);
+    if (at != std::string::npos) {
+        std::string name = l.substr(at + mark.size());
+        name = name.substr(0, name.find(' '));
+        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nut") == 0) name.resize(name.size() - 4);
+        return name;
+    }
+    const std::string n1 = "n1 read: ";
+    if (l.rfind(n1, 0) == 0) {
+        std::string path = l.substr(n1.size(), l.find(" (") - n1.size());
+        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".nps") != 0) return std::nullopt;
+        std::string name = path.substr(path.rfind('/') + 1);
+        return name.substr(0, name.size() - 4);
+    }
+    return std::nullopt;
+}
+
+// Whether the game locks saving / loading now: the framework's Status flags, or The Song of Saya's
+// lock bits (its interpreter's IsLocked: n1_state.lock & N1_LOCK_SAVE / N1_LOCK_LOAD). Lines apart:
+// Squirrel 2.2 wants a statement after a top-level `if` on a line of its own.
+const char kLockedSave[] = "local r = getroottable()\nif (\"Status\" in r) return ::Status.lock_save ? 1 : 0\n"
+                           "if (\"n1_state\" in r) return (::n1_state.lock & ::N1_LOCK_SAVE) != 0 ? 1 : 0\nreturn 0";
+const char kLockedLoad[] = "local r = getroottable()\nif (\"Status\" in r) return ::Status.lock_load ? 1 : 0\n"
+                           "if (\"n1_state\" in r) return (::n1_state.lock & ::N1_LOCK_LOAD) != 0 ? 1 : 0\nreturn 0";
+
+// --player: answers the scenes' choices as a player would and, when the story reaches a scene named
+// by --lose (a game over), loads the quick save made at the last choice not yet tried every way and
+// takes its next option (a player saving at each choice and trying again). Muramasa's battles are
+// such choices: a wrong move leads to the game over.
+//
+// It reads the choice from the game's own script state, the same in the N2 framework's games
+// (Muramasa's and Totono's choice code): ::Status.in_select is 1 while the choice waits,
+// ::choice_select is null until a button is clicked, and the buttons are the nuts
+// "select/choice<i>" (CNutButton getPosition / getSize, the clickable picture's rectangle). It
+// clicks the button's centre. Saving and loading are the games' quick save and quick load keys
+// (S, L): the quick load takes ::System.latest_quicknum, which is pointed at the slot the choice's
+// save went to (the quick saves rotate over SAVE_MAXNUM .. SAVE_QMAXNUM - 1, overwriting the
+// oldest), with ::System.ask off as in playall's round trips.
+struct ChoicePlayerOptions {
+    bool on = false;
+    std::set<std::string> lose;  // scenes that are a lost game
+    std::vector<int> picks;      // the first new choices' options, in order
+    std::map<std::string, int> scenePicks;  // a scene's choice: this option (before the others)
+    bool random = false;         // after them: random options (else the first)
+    uint32_t seed = 1;
+};
+
+class ChoicePlayer {
+public:
+    explicit ChoicePlayer(ChoicePlayerOptions o) : o_(std::move(o)), rng_(o_.seed) {}
+
+    // A log line (scene starts and the scripts' "Resume:" lines).
+    void line(const std::string& l) {
+        if (!o_.on) return;
+        const std::string resume = "script: Resume:";
+        if (l.rfind(resume, 0) == 0) {
+            resumed_ = true;
+            // The loaded scene: the script it resumes ("Resume:media/script/nut/<scene>.nut").
+            const std::string nut = "media/script/nut/";
+            if (state_ == State::Loading && l.compare(resume.size(), nut.size(), nut) == 0 && l.size() > resume.size() + nut.size() + 4) {
+                std::string name = l.substr(resume.size() + nut.size());
+                if (name.compare(name.size() - 4, 4, ".nut") == 0 && name.rfind("0_boot", 0) != 0) scene_ = name.substr(0, name.size() - 4);
+            }
+        }
+        auto started = sceneStarted(l);
+        if (!started) return;
+        // The loaded scene's own start line comes again while it loads.
+        if (state_ != State::Loading) scene_ = *started;
+        if (state_ != State::Loading && o_.lose.count(*started)) lost_ = true;
+    }
+
+    // Whether the usual input (Return, automatic clicks) is held back this frame: also after a save
+    // or load until the choice is answered (Return would take the focused option), and while a
+    // choice waits with its buttons not there yet (at most 300 frames: a dialog in between, such as
+    // Totono's autosave message, may want Return).
+    bool holdsInput() const { return o_.on && (state_ != State::Play || reloaded_ || (selectSince_ && now_ < selectSince_ + 300)); }
+
+    // Input for frame f, before it runs.
+    void beforeFrame(ScriptHost& host, uint64_t f) {
+        if (!o_.on) return;
+        now_ = f;
+        if (lost_) {
+            lost_ = false;
+            ++losses_;
+            retry(host, f);
+            return;
+        }
+        switch (state_) {
+            case State::Play: {
+                bool inSelect = false;
+                std::vector<std::pair<int, int>> buttons = probe(host, &inSelect);
+                if (!inSelect) selectSince_ = 0;
+                else if (!selectSince_) selectSince_ = f;
+                if (reloaded_ && !inSelect && !stack_.empty() && stack_.back().tried == 0) {
+                    // Answered while it was being saved (not by the player's click): counted as its
+                    // first option tried; that save, loaded later, offers the others.
+                    std::printf("== frame %llu: player: choice %d in %s answered while saving\n", ull(f),
+                                stack_.back().number, stack_.back().scene.c_str());
+                    stack_.back().tried = 1;
+                    reloaded_ = false;
+                }
+                if (reloaded_ && buttons.empty() && f > since_ + 300) {
+                    std::printf("== frame %llu: player: no choice after the save or load\n", ull(f));
+                    reloaded_ = false;
+                }
+                if (buttons.empty()) break;
+                buttons_ = std::move(buttons);
+                if (reloaded_ && !stack_.empty()) {
+                    // Back at the choice the load returned to: its next option.
+                    reloaded_ = false;
+                    if (stack_.back().scene != scene_) {
+                        std::printf("== frame %llu: player: back in %s, the choice was in %s\n", ull(f), scene_.c_str(),
+                                    stack_.back().scene.c_str());
+                    }
+                    answerTop(f);
+                    break;
+                }
+                reloaded_ = false;
+                // A new choice: saved first (when the game allows it), then answered.
+                pending_ = Entry{};
+                pending_.scene = scene_;
+                pending_.options = static_cast<int>(buttons_.size());
+                pending_.number = ++choices_;
+                size_t k = pending_.number - 1;
+                // Without a pick, a scene's choice met again (a loop the story makes, such as a
+                // search with a time limit that starts over) takes its next option each time.
+                int again = seen_[scene_]++;
+                auto byScene = o_.scenePicks.find(scene_);
+                int want = byScene != o_.scenePicks.end() ? byScene->second
+                           : k < o_.picks.size()          ? o_.picks[k]
+                           : o_.random           ? static_cast<int>(rng_() % buttons_.size())
+                                                 : again % static_cast<int>(buttons_.size());
+                pending_.first = std::clamp(want, 0, pending_.options - 1);
+                // The buttons let settle first (they fade in; the choice's own autosave runs).
+                host.keyEvent(0x0d, false);
+                host.mouseButtonEvent(0, false);
+                state_ = State::Settling;
+                since_ = f;
+                break;
+            }
+            case State::Settling: {
+                if (f < since_ + 60) break;
+                std::vector<std::pair<int, int>> buttons = probe(host);
+                if (buttons.empty()) {
+                    --choices_;  // gone again
+                    state_ = State::Play;
+                    break;
+                }
+                buttons_ = std::move(buttons);
+                if (o_.lose.empty() || host.evaluate(kLockedSave) == "1") {
+                    stack_.push_back(pending_);
+                    answerTop(f);
+                    break;
+                }
+                host.evaluate("::System.ask = 0; return 0");
+                lastSlot_ = host.evaluate("return ::System.latest_quicknum");
+                host.keyEvent('S', true);
+                resumed_ = false;
+                state_ = State::Saving;
+                since_ = f;
+                break;
+            }
+            case State::Saving:
+                if (f == since_ + 1) host.keyEvent('S', false);
+                // The save's message closed with a click (its loop takes IsMouseDownL, as Return),
+                // the pointer in the corner, away from the buttons: a Return or a click over a
+                // button closing the message could go on to the choice (its focused or hovered
+                // option) once the story resumes. None once it has.
+                if (f == since_ + 1) host.pointerEvent(1, 1);
+                if (!resumed_ && f > since_ + 2 && f % 4 == 0) host.mouseButtonEvent(0, true);
+                if (resumed_ || f % 4 == 1) host.mouseButtonEvent(0, false);
+                if (resumed_ && f > since_ + 30) {
+                    std::string slot = host.evaluate("return ::System.latest_quicknum");
+                    pending_.slot = std::atoi(slot.c_str());
+                    // A slot used again (the rotation came round): the older choice saved there is gone.
+                    for (auto& e : stack_) {
+                        if (e.slot == pending_.slot) e.slot = -1;
+                    }
+                    lock(host, pending_);
+                    stack_.push_back(pending_);
+                    host.mouseButtonEvent(0, false);
+                    state_ = State::Play;  // the next probe answers it
+                    since_ = f;
+                    reloaded_ = true;
+                } else if (f > since_ + 600) {
+                    std::string slot = host.evaluate("return ::System.latest_quicknum");
+                    std::printf("== frame %llu: player: the quick save did not end (slot %s, before %s)\n", ull(f),
+                                slot.c_str(), lastSlot_.c_str());
+                    stack_.push_back(pending_);  // not to be loaded (slot -1)
+                    host.keyEvent(0x0d, false);
+                    state_ = State::Play;
+                    since_ = f;
+                    reloaded_ = true;
+                }
+                break;
+            case State::Choosing: {
+                // The buttons where they are now (after a load they fade and move in again), the
+                // pointer over the chosen one first (its hit test takes a frame), then a click.
+                uint64_t t = f - since_;
+                if (t == 0) host.keyEvent(0x0d, false);
+                if (t % 120 == 40) {
+                    auto now = probe(host);
+                    if (!now.empty()) buttons_ = std::move(now);
+                    const auto& [x, y] = buttons_[static_cast<size_t>(std::min<int>(pick_, static_cast<int>(buttons_.size()) - 1))];
+                    host.pointerEvent(x, y);
+                }
+                if (t % 120 == 42) host.mouseButtonEvent(0, true);
+                if (t % 120 == 43) host.mouseButtonEvent(0, false);
+                if (t % 120 == 80) {
+                    std::string chosen = host.evaluate("return ::choice_select == null ? -1 : ::choice_select");
+                    if (chosen != "-1") {
+                        const Entry& e = stack_.back();
+                        std::printf("== frame %llu: player: choice %d in %s: option %s of %d%s%s\n", ull(f), e.number,
+                                    e.scene.c_str(), chosen.c_str(), e.options,
+                                    e.tried > 1 ? (" (try " + std::to_string(e.tried) + ")").c_str() : "",
+                                    std::atoi(chosen.c_str()) != pick_ ? (" (wanted " + std::to_string(pick_) + ")").c_str() : "");
+                        state_ = State::Play;
+                    } else if (t > 1200) {
+                        std::printf("== frame %llu: player: option %d not taken\n", ull(f), pick_);
+                        state_ = State::Play;
+                    }
+                }
+                break;
+            }
+            case State::Loading:
+                if (f == since_ + 1) host.keyEvent('L', false);
+                if (resumed_ && f > since_ + 10) {
+                    state_ = State::Play;
+                    since_ = f;
+                    reloaded_ = true;
+                } else if (f > since_ + 900) {
+                    std::printf("== frame %llu: player: the quick load did not resume\n", ull(f));
+                    state_ = State::Play;
+                }
+                break;
+        }
+    }
+
+    void report() const {
+        if (!o_.on) return;
+        std::printf("== player: %d choices, %d losses, %d retries\n", choices_, losses_, retries_);
+    }
+
+private:
+    struct Entry {
+        std::string scene;
+        int number = 0, options = 0, first = 0, tried = 0, slot = -1;
+        bool locked = false;
+    };
+    enum class State { Play, Settling, Saving, Choosing, Loading };
+
+    static unsigned long long ull(uint64_t v) { return static_cast<unsigned long long>(v); }
+
+    // The pending choice's buttons (their centres, whole pixels: Totono's sizes are odd), or none;
+    // inSelect: whether a choice waits (with or without its buttons yet).
+    static std::vector<std::pair<int, int>> probe(ScriptHost& host, bool* inSelect = nullptr) {
+        std::string s = host.evaluate(
+            "local r = getroottable()\n"
+            "if (!(\"Status\" in r) || !(\"choice_select\" in r) || !(\"g_NutManager\" in r)) return \"\"\n"
+            "if (!(\"in_select\" in ::Status) || ::Status.in_select != 1 || ::choice_select != null) return \"\"\n"
+            "local s = \"\"\n"
+            "try {\n"
+            "  for (local i = 0; i < 16; ++i) {\n"
+            "    local b = ::g_NutManager.get(\"select/choice\" + i)\n"
+            "    if (b == null) break\n"
+            "    local p = b.getPosition()\n"
+            "    local z = b.getSize()\n"
+            "    s += \" \" + (p.x + z.x / 2).tointeger() + \" \" + (p.y + z.y / 2).tointeger()\n"
+            "  }\n"
+            "} catch (e) { return \"w\" }\n"
+            "return s == \"\" ? \"w\" : s");
+        if (inSelect) *inSelect = !s.empty() && s.rfind("error", 0) != 0;
+        std::vector<std::pair<int, int>> out;
+        const char* p = s.c_str();
+        char* end = nullptr;
+        for (;;) {
+            long x = std::strtol(p, &end, 10);
+            if (end == p) break;
+            p = end;
+            long y = std::strtol(p, &end, 10);
+            if (end == p) break;
+            p = end;
+            out.emplace_back(static_cast<int>(x), static_cast<int>(y));
+        }
+        return out;
+    }
+
+    // A choice's quick save kept from the rotation while it may be loaded again, as a player
+    // protects a save in the save menu: its lock button sets ::Data[slot] to 2 (1 again to unlock;
+    // the save menu's script), and the quick save's slot choice (its script, the same in
+    // Muramasa and Totono) takes an empty slot or else the oldest quick slot not locked. One quick
+    // slot is always left unlocked: with all of them locked the quick save asks to open the save
+    // menu instead. Without it, a search over many choices lost its oldest saves to the rotation.
+    void lock(ScriptHost& host, Entry& e) {
+        if (e.slot < 0) return;
+        std::string r = host.evaluate(
+            "local r = getroottable()\n"
+            "if (!(\"Data\" in r) || !(\"SAVE_QMAXNUM\" in r) || !(\"SAVE_MAXNUM\" in r)) return 0\n"
+            "local n = 0\n"
+            "for (local i = ::SAVE_MAXNUM; i < ::SAVE_QMAXNUM; ++i) if (::Data[i] == 2) ++n\n"
+            "if (n + 2 > ::SAVE_QMAXNUM - ::SAVE_MAXNUM || ::Data[" + std::to_string(e.slot) + "] != 1) return 0\n"
+            "::Data[" + std::to_string(e.slot) + "] = 2\n"
+            "return 1");
+        e.locked = r == "1";
+    }
+
+    void unlock(ScriptHost& host, Entry& e) {
+        if (!e.locked || e.slot < 0) return;
+        host.evaluate("::Data[" + std::to_string(e.slot) + "] = 1; return 0");
+        e.locked = false;
+    }
+
+    // The newest choice answered with its next option.
+    void answerTop(uint64_t f) {
+        loaded_ = false;
+        Entry& e = stack_.back();
+        pick_ = std::min((e.first + e.tried) % e.options, static_cast<int>(buttons_.size()) - 1);
+        ++e.tried;
+        state_ = State::Choosing;
+        since_ = f;
+    }
+
+    // A lost game: the newest choice with an option not yet tried, loaded from its save.
+    void retry(ScriptHost& host, uint64_t f) {
+        if (loaded_ && !stack_.empty()) {
+            // The last load lost again before its choice came back: that save is no use.
+            std::printf("== frame %llu: player: the load of choice %d did not come back to it\n", ull(f), stack_.back().number);
+            unlock(host, stack_.back());
+            stack_.back().slot = -1;
+        }
+        loaded_ = false;
+        while (!stack_.empty() && (stack_.back().tried >= stack_.back().options || stack_.back().slot < 0)) {
+            unlock(host, stack_.back());
+            stack_.pop_back();
+        }
+        if (stack_.empty()) {
+            std::printf("== frame %llu: player: lost in %s, no choice left to try again\n", ull(f), scene_.c_str());
+            state_ = State::Play;
+            return;
+        }
+        const Entry& e = stack_.back();
+        std::printf("== frame %llu: player: lost in %s; loading choice %d in %s (slot %d)\n", ull(f), scene_.c_str(), e.number,
+                    e.scene.c_str(), e.slot);
+        ++retries_;
+        host.keyEvent(0x0d, false);
+        host.mouseButtonEvent(0, false);
+        host.evaluate("::System.ask = 0; ::System.latest_quicknum = " + std::to_string(e.slot) + "; return 0");
+        host.keyEvent('L', true);
+        loaded_ = true;
+        resumed_ = false;
+        reloaded_ = false;
+        state_ = State::Loading;
+        since_ = f;
+    }
+
+    ChoicePlayerOptions o_;
+    std::minstd_rand rng_;
+    State state_ = State::Play;
+    std::vector<Entry> stack_;
+    Entry pending_;
+    std::vector<std::pair<int, int>> buttons_;
+    std::string scene_, lastSlot_;
+    uint64_t since_ = 0, now_ = 0, selectSince_ = 0;
+    int pick_ = 0, choices_ = 0, losses_ = 0, retries_ = 0;
+    bool resumed_ = false, reloaded_ = false, lost_ = false, loaded_ = false;
+    std::map<std::string, int> seen_;  // new choices met per scene
+};
+
 int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vector<Click>& clicks,
             const std::vector<Click>& moves, const std::vector<Click>& downs, const std::vector<Click>& ups,
             bool draw, bool sounds, const std::string& wav,
             const std::vector<Eval>& evals, const std::vector<Watch>& watches, bool targets,
-            const std::vector<KeyPress>& keys, const std::string& savesDir, int autoClick) {
+            const std::vector<KeyPress>& keys, const std::string& savesDir, int autoClick,
+            const ChoicePlayerOptions& playerOptions) {
     int shownCursor = 1;
     std::string lastTargets;
+    ChoicePlayer chooser(playerOptions);
     DirectoryGameFolder folder(dir);
     GameData g = GameData::open(folder);
     // --saves DIR: the save store in a folder (kept between runs); else in memory.
     std::unique_ptr<SaveStore> saves = savesDir.empty() ? makeMemorySaveStore() : makeDirectorySaveStore(savesDir);
-    ScriptHost host(g, [](const std::string& s) { std::printf("%s\n", s.c_str()); }, saves.get());
+    ScriptHost host(g, [&](const std::string& s) {
+        std::printf("%s\n", s.c_str());
+        chooser.line(s);
+    }, saves.get());
     audio::Mixer mixer(48000);
     std::unique_ptr<SoundPlayer> player;
     if (!wav.empty()) {
@@ -568,13 +1038,16 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
     host.start();
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < static_cast<uint64_t>(frames)) {
         uint64_t f = host.frameNumber();
+        // --player: the choices answered, saves and loads made (the input below held back meanwhile).
+        chooser.beforeFrame(host, f);
+        const bool held = chooser.holdsInput();
         // --press N: Return pressed every N frames and released the next (VK_RETURN).
-        if (pressEvery > 0) {
+        if (pressEvery > 0 && !held) {
             if (f % static_cast<uint64_t>(pressEvery) == 0) host.keyEvent(0x0d, true);
             if (f % static_cast<uint64_t>(pressEvery) == 1) host.keyEvent(0x0d, false);
         }
         // --autoclick N: a left click every N frames, going round playall's points.
-        if (autoClick > 0) {
+        if (autoClick > 0 && !held) {
             uint64_t n = static_cast<uint64_t>(autoClick);
             if (f % n == n / 2) {
                 int x, y;
@@ -729,6 +1202,16 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
                         kinds[static_cast<int>(d.kind)], d.texture.c_str(), d.srcX, d.srcY, d.srcW, d.srcH, q[0][0],
                         q[0][1], q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1], d.color[0][3], d.blendMode);
             if (d.uvOffsetX != 0.0f || d.uvOffsetY != 0.0f) std::printf("          uv offset (%.4f,%.4f)\n", d.uvOffsetX, d.uvOffsetY);
+            // A sprite's corner colours (the colour balance multiplied in) when not all white.
+            if (d.kind != DrawItem::Kind::Glyph && d.kind != DrawItem::Kind::Shadow && d.kind != DrawItem::Kind::Particles) {
+                bool white = true;
+                for (const auto& c : d.color) white = white && c[0] == 1.0f && c[1] == 1.0f && c[2] == 1.0f;
+                if (!white) {
+                    std::printf("          rgb");
+                    for (const auto& c : d.color) std::printf(" (%.3f,%.3f,%.3f)", c[0], c[1], c[2]);
+                    std::printf("\n");
+                }
+            }
             if (d.displacementMap) {
                 std::printf("          displacement map %u scale (%.4f,%.4f)\n", d.displacementMap, d.displacementScaleX,
                             d.displacementScaleY);
@@ -800,6 +1283,7 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
     std::printf("== after %llu frames: %s\n", static_cast<unsigned long long>(host.frameNumber()),
                 states[static_cast<int>(host.state())]);
     if (host.state() == ScriptHost::State::Failed) std::printf("%s\n", host.lastError().c_str());
+    chooser.report();
     std::printf("unhandled natives (%zu):", host.unhandled().size());
     for (const auto& [n, c] : host.unhandled()) std::printf(" %s(%d)", n.c_str(), c);
     std::printf("\nmissing files (%zu):", host.missing().size());
@@ -934,28 +1418,6 @@ bool nearlySame(const std::string& a, const std::string& b) {
     return i == a.size() && j == b.size();
 }
 
-// The scene a log line says started, if it does: a .nut scene's boot prints its name between rules; The
-// Song of Saya's tag scripts (.nps) start where SQN1ScriptReader reads them ("n1 read: path (n
-// lines)"; its include files, .h, are not scenes, and menu.nps is its title).
-std::optional<std::string> sceneStarted(const std::string& l) {
-    const std::string mark = "━━ ";
-    size_t at = l.find(mark);
-    if (at != std::string::npos) {
-        std::string name = l.substr(at + mark.size());
-        name = name.substr(0, name.find(' '));
-        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nut") == 0) name.resize(name.size() - 4);
-        return name;
-    }
-    const std::string n1 = "n1 read: ";
-    if (l.rfind(n1, 0) == 0) {
-        std::string path = l.substr(n1.size(), l.find(" (") - n1.size());
-        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".nps") != 0) return std::nullopt;
-        std::string name = path.substr(path.rfind('/') + 1);
-        return name.substr(0, name.size() - 4);
-    }
-    return std::nullopt;
-}
-
 // Scenes started again and again without waiting a frame (Totono's credits pick what follows by the
 // scene before them; started on their own, or after a scene they do not know, such as a leftover
 // copy of a scene in the archive, they start themselves again) never return from the frame; the log
@@ -963,14 +1425,6 @@ std::optional<std::string> sceneStarted(const std::string& l) {
 struct SceneLoops {
     std::string name;  // the scene started again and again
 };
-
-// Whether the game locks saving / loading now: the framework's Status flags, or The Song of Saya's
-// lock bits (its interpreter's IsLocked: n1_state.lock & N1_LOCK_SAVE / N1_LOCK_LOAD). Lines apart:
-// Squirrel 2.2 wants a statement after a top-level `if` on a line of its own.
-const char kLockedSave[] = "local r = getroottable()\nif (\"Status\" in r) return ::Status.lock_save ? 1 : 0\n"
-                           "if (\"n1_state\" in r) return (::n1_state.lock & ::N1_LOCK_SAVE) != 0 ? 1 : 0\nreturn 0";
-const char kLockedLoad[] = "local r = getroottable()\nif (\"Status\" in r) return ::Status.lock_load ? 1 : 0\n"
-                           "if (\"n1_state\" in r) return (::n1_state.lock & ::N1_LOCK_LOAD) != 0 ? 1 : 0\nreturn 0";
 
 // roundTripEvery > 0: every that many frames of the scene a quick save and a quick load (the games'
 // S and L keys, the framework's ::System.ask turned off so the load does not ask), with no other input
@@ -1028,7 +1482,12 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
     host.evaluate("::g_DroppedFileName <- \"" + (n1 ? "media/script/nps/" + scene + ".nps" : "media/script/nut/" + scene + ".nut") +
                   "\"; return 0");
     const std::string mark = "━━ ";
-    size_t seen = 0;
+    size_t seen = 0, linesSeenAt = 0;
+    uint64_t quietSince = 0;
+    PictureClicker pictures;
+    // (The scripts name their files as stored: Shift-JIS.)
+    const std::string ownFile = "media/script/nut/" + utf8ToSjis(scene) + ".nut:";
+    std::string waitingAt;
     int w = g.screenWidth(), h = g.screenHeight();
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < maxFrames) {
         uint64_t f = host.frameNumber();
@@ -1059,9 +1518,21 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
         const bool input = trip == Trip::Idle || (trip == Trip::Saving && saveRan && !saveDone);
         if (input && f % 4 == 0) host.keyEvent(0x0d, true);
         if (input && f % 4 == 1) host.keyEvent(0x0d, false);
+        // A scene whose thread has stayed on one line of its script a while, saying nothing, waits
+        // on something the round of points does not reach (Slow Damage's euphoria, flag and tutorial
+        // scenes: their buttons and word lists sit where the round never clicks): the clicks then go
+        // to the pictures on the screen. (Text going on moves the thread from line to line; menus a
+        // click opens do not.)
+        if (lines.size() != linesSeenAt) linesSeenAt = lines.size(), quietSince = f;
+        if (r.started && !n1 && trip == Trip::Idle && f % 30 == 14) {
+            std::string at = sceneLine(host.threadStacks(), ownFile);
+            if (at.empty() || at != waitingAt) waitingAt = std::move(at), quietSince = f, pictures.clicked.clear();
+        }
+        const bool stalled = r.started && !waitingAt.empty() && f >= quietSince + kStallFrames;
         if (trip == Trip::Idle && f % 30 == 15) {
             int x, y;
             autoClickPoint(f / 30, w, h, x, y);
+            if (stalled) pictures.next(host.drawItems(), w, h, x, y);
             host.pointerEvent(x, y);
             host.mouseButtonEvent(0, true);
         }
@@ -1244,12 +1715,8 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
         // The scene's thread: its innermost call outside the framework, and the scene's own line.
         std::string stacks = host.threadStacks();
         if (verbose) std::printf("%s", stacks.c_str());
-        const std::string own = "media/script/nut/" + scene + ".nut:";
-        for (size_t at = 0; at < stacks.size();) {
-            size_t end = stacks.find("thread:", at + 1);
-            std::string block = stacks.substr(at, end == std::string::npos ? std::string::npos : end - at);
-            at = end == std::string::npos ? stacks.size() : end;
-            if (block.find(own) == std::string::npos) continue;
+        const std::string own = "media/script/nut/" + utf8ToSjis(scene) + ".nut:";
+        if (std::string block = sceneThread(stacks, own); !block.empty()) {
             std::string inner, line;
             for (size_t p = 0; p < block.size();) {
                 size_t nl = block.find('\n', p);
@@ -1262,7 +1729,6 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
             }
             r.waitsAt = inner;
             if (!line.empty() && inner.find(own) == std::string::npos) r.waitsAt += " from " + line.substr(0, line.size() - 1);
-            break;
         }
     }
     r.frames = host.frameNumber();
@@ -1566,6 +2032,7 @@ std::optional<int> run(const std::vector<std::string>& args) {
         std::vector<KeyPress> keys;
         std::string savesDir;
         bool targets = false;
+        ChoicePlayerOptions player;
         for (size_t i = 2; i < args.size(); ++i) {
             if (args[i] == "--press" && i + 1 < args.size()) {
                 press = std::atoi(args[++i].c_str());
@@ -1615,12 +2082,44 @@ std::optional<int> run(const std::vector<std::string>& args) {
                 sounds = true;
             } else if (args[i] == "--wav" && i + 1 < args.size()) {
                 wav = args[++i];
+            } else if (args[i] == "--player") {
+                player.on = true;
+            } else if ((args[i] == "--lose" || args[i] == "--choose") && i + 1 < args.size()) {
+                const bool lose = args[i] == "--lose";
+                player.on = true;
+                std::string item;
+                for (char c : args[++i] + ",") {
+                    if (c != ',') {
+                        item += c;
+                        continue;
+                    }
+                    if (!item.empty()) {
+                        if (lose) player.lose.insert(item);
+                        else player.picks.push_back(std::atoi(item.c_str()));
+                    }
+                    item.clear();
+                }
+            } else if (args[i] == "--pick" && i + 1 < args.size()) {
+                player.on = true;
+                std::string item;
+                for (char c : args[++i] + ",") {
+                    if (c != ',') {
+                        item += c;
+                        continue;
+                    }
+                    size_t eq = item.find('=');
+                    if (eq != std::string::npos) player.scenePicks[item.substr(0, eq)] = std::atoi(item.c_str() + eq + 1);
+                    item.clear();
+                }
+            } else if (args[i] == "--choose-random" && i + 1 < args.size()) {
+                player.on = player.random = true;
+                player.seed = static_cast<uint32_t>(std::strtoul(args[++i].c_str(), nullptr, 10));
             } else {
                 frames = std::atoi(args[i].c_str());
             }
         }
         return cmdBoot(args[1], frames, press, clicks, moves, downs, ups, draw, sounds, wav, evals, watches, targets, keys,
-                       savesDir, autoClick);
+                       savesDir, autoClick, player);
     }
     if (cmd == "movie" && args.size() >= 5) {
         bool alpha = args.size() >= 6 && args[5] == "--alpha";

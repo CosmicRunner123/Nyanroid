@@ -1,5 +1,6 @@
 #include "nyan/diesel/asf_info.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -126,11 +127,15 @@ void aviList(const uint8_t* p, size_t n, AsfInfo& out, bool& sawVideo, int depth
         } else if (id == fourcc("strh") && size >= 36) {
             // AVIStreamHeader: fccType, fccHandler, flags, priority + language, initial frames,
             // scale, rate, start, length.
+            // Every stream's end (start + length, in scale / rate seconds); the longest is the
+            // movie's duration (see readAviInfo).
             streamType = readLE32(body);
             if (streamType == fourcc("auds")) out.hasAudio = true;
-            if (streamType == fourcc("vids") && !sawVideo) {
-                uint32_t scale = readLE32(body + 20), rate = readLE32(body + 24), length = readLE32(body + 32);
-                if (rate > 0) out.playDuration = static_cast<uint64_t>(static_cast<double>(length) * scale / rate * 1e7 + 0.5);
+            uint32_t scale = readLE32(body + 20), rate = readLE32(body + 24);
+            uint32_t start = readLE32(body + 28), length = readLE32(body + 32);
+            if (rate > 0) {
+                double end = (static_cast<double>(start) + length) * scale / rate * 1e7 + 0.5;
+                out.playDuration = std::max(out.playDuration, static_cast<uint64_t>(end));
             }
         } else if (id == fourcc("strf") && streamType == fourcc("vids") && !sawVideo && size >= 20) {
             // BITMAPINFOHEADER: size, width, height (negative: top-down), planes, bit count, compression.

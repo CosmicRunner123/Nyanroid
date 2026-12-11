@@ -40,6 +40,7 @@
 #include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 #include "nyan/audio/mixer.hpp"
+#include "nyan/diesel/sprite.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
 #include "nyan/diesel/system_config.hpp"
 // The reverb as the public sound player runs it (included by sound_player.cpp only).
@@ -863,7 +864,8 @@ void testFlac() {
 }
 
 // An AVI header list (made up): the video stream's BITMAPINFOHEADER size and FOURCC, an audio
-// stream listed, the length from the video stream header; an ASF reader refuses it.
+// stream listed, the length the longest stream's (DirectShow's graph duration); an ASF reader
+// refuses it.
 void testAviInfo() {
     auto le = [](Bytes& b, uint32_t v) {
         for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
@@ -901,8 +903,17 @@ void testAviInfo() {
     MemoryFile f(file);
     auto info = readAviInfo(f);
     CHECK(info && info->width == 320 && info->height == 240 && info->videoCodec == 0x31435657 && info->hasAudio);
-    CHECK(info && info->duration() == 100100000);  // 300 frames at 30000 / 1001: 10.01 s
+    CHECK(info && info->duration() == 100100000);  // 300 frames at 30000 / 1001: 10.01 s (audio 10 s)
     CHECK(!readAsfInfo(f).has_value() && readMovieInfo(f).has_value());
+    // The audio stream longer than the picture: its end is the duration (10.1 s).
+    Bytes hdrl2 = list("hdrl", {chunk("avih", avih), list("strl", {strh("vids", 1001, 30000, 300), chunk("strf", bih)}),
+                                list("strl", {strh("auds", 1, 44100, 445410), chunk("strf", Bytes(18, 0))})});
+    Bytes file2 = {'R', 'I', 'F', 'F'};
+    le(file2, static_cast<uint32_t>(4 + hdrl2.size()));
+    file2.insert(file2.end(), {'A', 'V', 'I', ' '});
+    file2.insert(file2.end(), hdrl2.begin(), hdrl2.end());
+    auto info2 = readAviInfo(MemoryFile(file2));
+    CHECK(info2 && info2->duration() == 101000000 && info2->width == 320);
     CHECK(!readAviInfo(MemoryFile(Bytes(64, 0))).has_value());
 }
 
@@ -980,6 +991,57 @@ void testSpriteGeometry() {
     uv = q ? quadPointToUv(*q, 55, 25) : std::nullopt;
     CHECK(uv.has_value());
     CHECK(q && !quadPointToUv(*q, 5, 1));
+
+    // Action compatible mode: quaternions about X, then Y, then Z (Mware's product other * this):
+    // (1, 0, 0) turned -90 degrees about X stays, then -90 about Z goes to (0, -1, 0) (Z first would
+    // give (0, 0, 1)).
+    nyan::diesel::Placement pl;
+    pl.width = pl.height = 0.0f;
+    pl.rotate = {90.0f, 0.0f, 90.0f};
+    pl.quaternions = true;
+    auto r = nyan::diesel::placementMatrix(pl, 0.0f, 0.0f).apply(1.0f, 0.0f, 0.0f);
+    CHECK(near(r[0], 0.0f) && near(r[1], -1.0f) && near(r[2], 0.0f));
+    // Any turn about all three axes is RotationX * RotationY * RotationZ on row vectors.
+    pl.rotate = {25.0f, -40.0f, 70.0f};
+    const float d2r = 0.0174532924f;
+    const auto rq = nyan::diesel::placementMatrix(pl, 0.0f, 0.0f);
+    const auto rm = nyan::diesel::Mat4::rotationX(-25.0f * d2r) * nyan::diesel::Mat4::rotationY(40.0f * d2r) *
+                    nyan::diesel::Mat4::rotationZ(-70.0f * d2r);
+    for (float v : {0.0f, 1.0f, 2.0f}) {
+        auto a1 = rq.apply(1.0f + v, 2.0f - v, 3.0f * v), a2 = rm.apply(1.0f + v, 2.0f - v, 3.0f * v);
+        CHECK(near(a1[0], a2[0]) && near(a1[1], a2[1]) && near(a1[2], a2[2]));
+    }
+    // Flat, the mode draws as the other.
+    SpriteImage a;
+    a.srcW = 100, a.srcH = 50;
+    a.move = Tween(3, 10.0f, 20.0f, 0.0f);
+    a.actionCompatible = 1;
+    q = spriteQuad(a, 1280, 720);
+    CHECK(q && corner(*q, 0, 10, 20) && corner(*q, 3, 110, 70) && near((*q).corner[0][2], 1.0f));
+    // Turned about Y it has depth: w = 1 + z / 1000 about the anchor (here the centre, (60, 45)),
+    // the near side larger. Corner x = +-50 goes to +-25 across and z = +-25 sqrt(3).
+    a.rotate = Tween(3, 0.0f, 60.0f, 0.0f);
+    q = spriteQuad(a, 1280, 720);
+    const float zf = 25.0f * std::sqrt(3.0f) / 1000.0f;
+    const float wl = 1.0f - zf, wr = 1.0f + zf;
+    CHECK(q && near((*q).corner[0][0], 60.0f - 25.0f / wl) && near((*q).corner[0][1], 45.0f - 25.0f / wl) &&
+          near((*q).corner[0][2], wl));
+    CHECK(q && near((*q).corner[3][0], 60.0f + 25.0f / wr) && near((*q).corner[3][1], 45.0f + 25.0f / wr) &&
+          near((*q).corner[3][2], wr));
+    // With the anchor on the left edge the term's centre is not the anchor: the exe puts the anchor
+    // over the half size, (-1, 0), through the world matrix, one pixel from the sprite's centre.
+    a.centerX = 0.0f;
+    q = spriteQuad(a, 1280, 720);
+    auto nearish = [](float x, float y) { return std::fabs(x - y) < 1e-2f; };
+    CHECK(q && nearish((*q).corner[0][0], 8.9143f) && nearish((*q).corner[0][1], 18.8921f) &&
+          nearish((*q).corner[0][2], 0.95756f));
+    CHECK(q && nearish((*q).corner[3][0], 58.9214f) && nearish((*q).corner[3][1], 68.9425f) &&
+          nearish((*q).corner[3][2], 1.04417f));
+    a.centerX = 0.5f;
+    // Mode 0 draws the same turn flat (the eye's orthographic view).
+    a.actionCompatible = 0;
+    q = spriteQuad(a, 1280, 720);
+    CHECK(q && near((*q).corner[0][0], 35.0f) && near((*q).corner[0][1], 20.0f) && near((*q).corner[0][2], 1.0f));
 }
 
 // CTextEnglish's layout (0x4ca640) with a font of fixed cells: letters 10 wide, a space 4, all 20
@@ -1492,6 +1554,113 @@ void testParticles() {
     CHECK(sys->active());
 }
 
+// The emitter's shapes, the texture pool and an endless life's attraction (muramasa_en.exe 0x4ace10,
+// 0x4776b0 / 0x47aa80, 0x4b0170), and sweetpool.exe's emitter node (0x4f0a20, 0x48ebb0, 0x47ee70).
+void testParticleEmitters() {
+    auto i32 = [](std::vector<uint8_t>& r, size_t off, int32_t v) { std::memcpy(r.data() + off, &v, 4); };
+    auto f32 = [](std::vector<uint8_t>& r, size_t off, float v) { std::memcpy(r.data() + off, &v, 4); };
+    auto make = [](const std::vector<uint8_t>& r, size_t textures = 1) {
+        auto f = parseParticleFile(r.data(), r.size());
+        CHECK(f.has_value());
+        std::vector<ParticleSystem::Texture> t;
+        for (size_t k = 0; k < textures; ++k) t.push_back({"t" + std::to_string(k) + ".png", 10, 10});
+        auto sys = std::make_unique<ParticleSystem>(std::move(*f), std::move(t), 99);
+        sys->setCamera(nullptr, 512.0f, 45.0f, 1024, 576);
+        return sys;
+    };
+    // A sphere's grid of 10 points: the side is the square root of the 8 between the poles,
+    // truncated (2), so the second point is half the latitude span (90 .. 180) in: 135 degrees.
+    auto raw = particleRecord();
+    i32(raw, 0x758, 0), i32(raw, 0x784, 1);   // location.use_bounding_sphere
+    f32(raw, 0x788, 100.0f);                  // location.sphere.radius
+    i32(raw, 0x398, 10);                      // occur.particle_num.num
+    f32(raw, 0x8d4, 0.0f);                    // no velocity
+    auto sys = make(raw);
+    auto p1 = sys->particlePosition(1);
+    CHECK(std::fabs(std::fabs(p1[1]) - 100.0f * std::fabs(std::cos(135.0f * 0.0174532924f))) < 1e-3f);
+    CHECK(std::fabs(std::fabs(p1[2]) - 100.0f * std::sin(135.0f * 0.0174532924f)) < 1e-3f);
+    // The first and the last: the poles (latitude 90 and the end, 180).
+    CHECK(std::fabs(sys->particlePosition(0)[1]) < 1e-3f && std::fabs(std::fabs(sys->particlePosition(0)[2]) - 100.0f) < 1e-3f);
+    CHECK(std::fabs(sys->particlePosition(9)[1] + 100.0f) < 1e-3f);
+    // A circle spread evenly over the set is placed by its whole count already when the particles
+    // are made (+0x2104 is set first): every one, the first too, has a finite place.
+    raw = particleRecord();
+    i32(raw, 0x758, 0), i32(raw, 0x75c, 1);   // location.use_bounding_circle, spectrum 0
+    f32(raw, 0x760, 50.0f), f32(raw, 0x76c, 1.0f);  // radius, axis z
+    sys = make(raw);
+    for (size_t k = 0; k < 4; ++k) {
+        auto p = sys->particlePosition(k);
+        CHECK(std::isfinite(p[0]) && std::isfinite(p[1]) && std::fabs(std::hypot(p[0], p[1]) - 50.0f) < 1e-3f);
+    }
+
+    // The texture pool: three textures, three used in turn: 2, 0, 1 (the last moved to the front);
+    // a particle picks the pool's second or third, so texture 2 is never drawn.
+    raw = particleRecord();
+    i32(raw, 0x14f8, 3), i32(raw, 0x14fc, 3);
+    for (const char* name : {"t1.png", "t2.png"}) {
+        uint16_t len = static_cast<uint16_t>(std::strlen(name));
+        raw.push_back(static_cast<uint8_t>(len & 0xff)), raw.push_back(static_cast<uint8_t>(len >> 8));
+        raw.insert(raw.end(), name, name + len);
+    }
+    i32(raw, 0x398, 40);
+    sys = make(raw, 3);
+    CHECK(sys->texturePool() == (std::vector<uint32_t>{2, 0, 1}));
+    bool picked[3] = {false, false, false};
+    for (size_t k = 0; k < 40; ++k) picked[std::min<uint32_t>(sys->particleTexture(k), 2)] = true;
+    CHECK(picked[0] && picked[1] && !picked[2]);
+    sys->reset();
+    sys->start();
+    sys->advance(2050.0f);  // ten of them alive (started 1100 .. 2000 ms, living 1000 ms)
+    // A batch per texture of the pool, in its order; nothing drawn with the pool's first.
+    auto batches = sys->buildBatches(1024, 576);
+    CHECK(batches.size() == 3 && batches[0]->texture == "t2.png" && batches[0]->vertices.empty());
+    if (batches.size() == 3) {
+        CHECK(batches[1]->texture == "t0.png" && batches[2]->texture == "t1.png");
+        CHECK_EQ(batches[1]->vertices.size() + batches[2]->vertices.size(), size_t{40});
+    }
+    // One used of several: the pool's first, texture 0.
+    i32(raw, 0x14fc, 1);
+    sys = make(raw, 3);
+    CHECK(sys->texturePool() == (std::vector<uint32_t>{0}) && sys->particleTexture(5) == 0);
+
+    // An endless life's attraction: the direction times the start's attraction times the frames
+    // times the power. Towards (100, 0, 0), 2 along x, power 3: 30 frames in, 180 along x.
+    raw = particleRecord();
+    f32(raw, 0x8d4, 0.0f);
+    i32(raw, 0x3a4, 0);                       // occur.use_particle_age: endless
+    i32(raw, 0x958, 1), f32(raw, 0x95c, 100.0f);  // move.use_absolute_vector, x
+    f32(raw, 0x9c4, 2.0f), f32(raw, 0xa70, 3.0f);  // move.attract.x, .power
+    sys = make(raw);
+    sys->reset();
+    sys->start();
+    sys->advance(600.0f);  // the first: 500 ms (30 frames) after its delay
+    CHECK(std::fabs(sys->particlePosition(0)[0] - 180.0f) < 1e-2f);
+
+    // sweetpool.exe: the emitter's node in the system's space (the move plus the emitter's move
+    // through the inverse of the system's matrix), added where a particle is placed, again when its
+    // delay ends.
+    raw = particleRecord();
+    f32(raw, 0x8d4, 0.0f);
+    sys = make(raw);
+    sys->placeOnStart = true;
+    sys->local = Mat4::scaling(2.0f, 2.0f, 2.0f) * Mat4::translation(10.0f, 0.0f, 0.0f);
+    sys->placeEmitterNode({30.0f, 4.0f, 0.0f});
+    CHECK(std::fabs(sys->emitterPosition[0] - 10.0f) < 1e-4f && std::fabs(sys->emitterPosition[1] - 2.0f) < 1e-4f);
+    sys->reset();
+    sys->start();
+    sys->advance(150.0f);  // the first starts (100 ms) at the node
+    CHECK(std::fabs(sys->particlePosition(0)[0] - 10.0f) < 1e-4f && std::fabs(sys->particlePosition(0)[1] - 2.0f) < 1e-4f);
+    sys->placeEmitterNode({50.0f, 0.0f, 0.0f});  // the emitter moves: the second starts there
+    sys->advance(100.0f);
+    CHECK(std::fabs(sys->particlePosition(1)[0] - 20.0f) < 1e-4f && std::fabs(sys->particlePosition(0)[0] - 10.0f) < 1e-4f);
+    // Without (Muramasa's generation) the node is not used.
+    raw = particleRecord();
+    sys = make(raw);
+    sys->emitterPosition = {7.0f, 7.0f, 7.0f};
+    sys->reset();
+    CHECK(sys->particlePosition(0)[0] == 0.0f);
+}
+
 }  // namespace
 
 // The reverb Diesel voices get (core/src/diesel/faudio_reverb.inc, FAudio's re-implementation of
@@ -1547,6 +1716,24 @@ void testReverb() {
     CHECK(std::fabs(n.roomFilterMain + 10.0f) < 1e-5f && std::fabs(n.reverbGain + 10.0f) < 1e-5f && n.lowEQGain == 8);
 }
 
+// The colour balance the sprites' material update hands the Mware sprite (slow_damage_en.exe
+// 0x49a460): normalize(v) - normalize(1, 1, 1) + 1, a zero vector as (1, 1, 1).
+void testColorBalance() {
+    auto near = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::fabs(a[0] - b[0]) < 1e-5f && std::fabs(a[1] - b[1]) < 1e-5f && std::fabs(a[2] - b[2]) < 1e-5f;
+    };
+    const auto one = spriteColorBalance({1.0f, 1.0f, 1.0f});
+    CHECK(one[0] == 1.0f && one[1] == 1.0f && one[2] == 1.0f);
+    const auto zero = spriteColorBalance({0.0f, 0.0f, 0.0f});
+    CHECK(zero[0] == 1.0f && zero[1] == 1.0f && zero[2] == 1.0f);
+    const float u = 1.0f / std::sqrt(3.0f);
+    CHECK(near(spriteColorBalance({1.0f, 0.0f, 0.0f}), {2.0f - u, 1.0f - u, 1.0f - u}));
+    CHECK(near(spriteColorBalance({0.0f, 3.0f, 4.0f}), {1.0f - u, 1.6f - u, 1.8f - u}));
+    // Only the direction counts.
+    CHECK(near(spriteColorBalance({4.0f, 4.0f, 4.0f}), {1.0f, 1.0f, 1.0f}));
+    CHECK(near(spriteColorBalance({0.5f, 0.25f, 0.0f}), spriteColorBalance({2.0f, 1.0f, 0.0f})));
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -1569,8 +1756,10 @@ int main() {
     testMovieClock();
     testShake();
     testParticles();
+    testParticleEmitters();
     testSmoke();
     testSplitFace();
+    testColorBalance();
     testReverb();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
