@@ -426,9 +426,18 @@ SQInteger traceHook(HSQUIRRELVM v) {
     return 0;
 }
 
-// Suspend() (0x487f80): suspends the VM (returns Squirrel's suspend flag) unless the app is in a
-// state where it may not (two flags of the app object; not yet read).
-SQInteger nativeSuspend(HSQUIRRELVM v) { return sq_suspendvm(v); }
+// Suspend() (muramasa_en.exe 0x487f80; the same in the six other exes: totono_en.exe 0x4727a0,
+// phantom.exe 0x14009c2e0, sweetpool.exe 0x4651f0, ...): Squirrel's SQVM::Suspend inlined on the
+// script host's main VM (+0x78; Totono's, Saya's and sweet pool's +0x80, Phantom's +0xe0: the VM
+// the frame wakes, 0x43d310), not on the calling one. Its two checks are that VM's fields, not the
+// app's: "already suspended" (_suspended) or "through native calls" (_nnativecalls != 2) sets that
+// VM's last error and gives -1, else the suspend flag (-666). The exe binds it with SqPlus as int()
+// (dispatcher 0x404130), which pushes that value as the script's integer and returns 1: nothing is
+// suspended.
+SQInteger nativeSuspend(HSQUIRRELVM v) {
+    sq_pushinteger(v, sq_suspendvm(host(v).vm));
+    return 1;
+}
 
 // The SQMATH_* variables, in the order 0x43b8c0 binds them (the script host object's floats at
 // +0xe4, +0xe8, ...).
