@@ -1715,7 +1715,7 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
         // The scene's thread: its innermost call outside the framework, and the scene's own line.
         std::string stacks = host.threadStacks();
         if (verbose) std::printf("%s", stacks.c_str());
-        const std::string own = "media/script/nut/" + scene + ".nut:";
+        const std::string own = "media/script/nut/" + utf8ToSjis(scene) + ".nut:";
         if (std::string block = sceneThread(stacks, own); !block.empty()) {
             std::string inner, line;
             for (size_t p = 0; p < block.size();) {
