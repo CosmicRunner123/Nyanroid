@@ -543,10 +543,11 @@ void autoClickPoint(uint64_t k, int w, int h, int& x, int& y) {
     y = static_cast<int>(static_cast<float>(h) * kHeights[i / 2]);
 }
 
-// Frames a started scene's log stays quiet before playall's clicks go round the pictures shown.
+// Frames a started scene's thread stays on one line of the scene's own script, with no log line,
+// before playall's clicks go to the pictures shown.
 constexpr uint64_t kStallFrames = 900;
 
-// The places playall clicks when a scene's log has been quiet a while: the centres of the opaque
+// The places playall clicks when a scene has waited a while: the centres of the opaque
 // texture items drawn straight to the screen, smaller than half of it (buttons, not backgrounds),
 // inside it, one per place, in drawing order.
 std::vector<std::pair<int, int>> picturePlaces(const std::vector<DrawItem>& items, int w, int h) {
@@ -566,12 +567,36 @@ std::vector<std::pair<int, int>> picturePlaces(const std::vector<DrawItem>& item
     return places;
 }
 
-// Clicks on those places while a scene stays quiet: when a click brought up places not shown at the
-// one before (a panel it opened: a word list, a menu), the topmost of them not clicked yet; otherwise
-// the next place in drawing order, going round. `clicked` is cleared whenever the log moves on.
+// The stack of the thread running the scene's own script (the "thread:" block of
+// ScriptHost::threadStacks naming `own`, its file), empty if none does.
+std::string sceneThread(const std::string& stacks, const std::string& own) {
+    for (size_t at = 0; at < stacks.size();) {
+        size_t end = stacks.find("thread:", at + 1);
+        std::string block = stacks.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? stacks.size() : end;
+        if (block.find(own) != std::string::npos) return block;
+    }
+    return {};
+}
+
+// Where that thread is in the scene's own script: its innermost frame there ("function (file:line)"),
+// empty if no thread runs it.
+std::string sceneLine(const std::string& stacks, const std::string& own) {
+    std::string block = sceneThread(stacks, own);
+    size_t at = block.find(own);
+    if (at == std::string::npos) return {};
+    size_t from = block.rfind("  at ", at), to = block.find('\n', at);
+    return block.substr(from, to == std::string::npos ? std::string::npos : to - from);
+}
+
+// Clicks on those places while a scene waits in one place: when a click brought up places not shown
+// at the one before (a panel it opened: a word list, a menu), the topmost of them not clicked yet
+// (all of them clicked: again from the top, so a list opened again and again has each of its
+// entries tried in turn); otherwise the next place in drawing order, going round. `clicked` is
+// cleared when the scene's thread waits somewhere else.
 struct PictureClicker {
     std::vector<std::pair<int, int>> before;  // the places at the last click
-    std::set<std::pair<int, int>> clicked;    // new places clicked since the log last moved on
+    std::set<std::pair<int, int>> clicked;    // newly shown places clicked so far
     uint64_t round = 0;
     bool first = true;
 
@@ -580,9 +605,12 @@ struct PictureClicker {
         auto places = picturePlaces(items, w, h);
         if (places.empty()) return false;
         if (first) before = places, first = false;
-        auto fresh = std::find_if(places.rbegin(), places.rend(), [&](const auto& p) {
-            return std::find(before.begin(), before.end(), p) == before.end() && !clicked.count(p);
-        });
+        auto isNew = [&](const auto& p) { return std::find(before.begin(), before.end(), p) == before.end(); };
+        auto fresh = std::find_if(places.rbegin(), places.rend(), [&](const auto& p) { return isNew(p) && !clicked.count(p); });
+        if (fresh == places.rend() && std::any_of(places.begin(), places.end(), isNew)) {
+            clicked.clear();
+            fresh = std::find_if(places.rbegin(), places.rend(), isNew);
+        }
         std::pair<int, int> at;
         if (fresh != places.rend()) {
             clicked.insert(*fresh);
@@ -1085,6 +1113,9 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
     size_t seen = 0, linesSeenAt = 0;
     uint64_t quietSince = 0;
     PictureClicker pictures;
+    // (The scripts name their files as stored: Shift-JIS.)
+    const std::string ownFile = "media/script/nut/" + utf8ToSjis(scene) + ".nut:";
+    std::string waitingAt;
     int w = g.screenWidth(), h = g.screenHeight();
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < maxFrames) {
         uint64_t f = host.frameNumber();
@@ -1115,11 +1146,17 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
         const bool input = trip == Trip::Idle || (trip == Trip::Saving && saveRan && !saveDone);
         if (input && f % 4 == 0) host.keyEvent(0x0d, true);
         if (input && f % 4 == 1) host.keyEvent(0x0d, false);
-        // A scene whose log has said nothing for a while waits on something the round of points
-        // does not reach (Slow Damage's euphoria, flag and tutorial scenes: their buttons and word
-        // lists sit where the round never clicks): the clicks then go to the pictures on the screen.
-        if (lines.size() != linesSeenAt) linesSeenAt = lines.size(), quietSince = f, pictures.clicked.clear();
-        const bool stalled = r.started && f >= quietSince + kStallFrames;
+        // A scene whose thread has stayed on one line of its script a while, saying nothing, waits
+        // on something the round of points does not reach (Slow Damage's euphoria, flag and tutorial
+        // scenes: their buttons and word lists sit where the round never clicks): the clicks then go
+        // to the pictures on the screen. (Text going on moves the thread from line to line; menus a
+        // click opens do not.)
+        if (lines.size() != linesSeenAt) linesSeenAt = lines.size(), quietSince = f;
+        if (r.started && !n1 && trip == Trip::Idle && f % 30 == 14) {
+            std::string at = sceneLine(host.threadStacks(), ownFile);
+            if (at.empty() || at != waitingAt) waitingAt = std::move(at), quietSince = f, pictures.clicked.clear();
+        }
+        const bool stalled = r.started && !waitingAt.empty() && f >= quietSince + kStallFrames;
         if (trip == Trip::Idle && f % 30 == 15) {
             int x, y;
             autoClickPoint(f / 30, w, h, x, y);
@@ -1307,11 +1344,7 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
         std::string stacks = host.threadStacks();
         if (verbose) std::printf("%s", stacks.c_str());
         const std::string own = "media/script/nut/" + scene + ".nut:";
-        for (size_t at = 0; at < stacks.size();) {
-            size_t end = stacks.find("thread:", at + 1);
-            std::string block = stacks.substr(at, end == std::string::npos ? std::string::npos : end - at);
-            at = end == std::string::npos ? stacks.size() : end;
-            if (block.find(own) == std::string::npos) continue;
+        if (std::string block = sceneThread(stacks, own); !block.empty()) {
             std::string inner, line;
             for (size_t p = 0; p < block.size();) {
                 size_t nl = block.find('\n', p);
@@ -1324,7 +1357,6 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
             }
             r.waitsAt = inner;
             if (!line.empty() && inner.find(own) == std::string::npos) r.waitsAt += " from " + line.substr(0, line.size() - 1);
-            break;
         }
     }
     r.frames = host.frameNumber();
