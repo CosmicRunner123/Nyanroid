@@ -543,6 +543,60 @@ void autoClickPoint(uint64_t k, int w, int h, int& x, int& y) {
     y = static_cast<int>(static_cast<float>(h) * kHeights[i / 2]);
 }
 
+// Frames a started scene's log stays quiet before playall's clicks go round the pictures shown.
+constexpr uint64_t kStallFrames = 900;
+
+// The places playall clicks when a scene's log has been quiet a while: the centres of the opaque
+// texture items drawn straight to the screen, smaller than half of it (buttons, not backgrounds),
+// inside it, one per place, in drawing order.
+std::vector<std::pair<int, int>> picturePlaces(const std::vector<DrawItem>& items, int w, int h) {
+    std::vector<std::pair<int, int>> places;
+    for (const DrawItem& d : items) {
+        if (d.kind != DrawItem::Kind::Texture || d.target != 0 || d.color[0][3] < 0.5f) continue;
+        float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+        for (const auto& c : d.quad.corner) {
+            minX = std::min(minX, c[0]), maxX = std::max(maxX, c[0]);
+            minY = std::min(minY, c[1]), maxY = std::max(maxY, c[1]);
+        }
+        if ((maxX - minX) * (maxY - minY) > 0.5f * static_cast<float>(w) * static_cast<float>(h)) continue;
+        int cx = static_cast<int>((minX + maxX) / 2), cy = static_cast<int>((minY + maxY) / 2);
+        if (cx < 0 || cy < 0 || cx >= w || cy >= h) continue;
+        if (std::find(places.begin(), places.end(), std::make_pair(cx, cy)) == places.end()) places.emplace_back(cx, cy);
+    }
+    return places;
+}
+
+// Clicks on those places while a scene stays quiet: when a click brought up places not shown at the
+// one before (a panel it opened: a word list, a menu), the topmost of them not clicked yet; otherwise
+// the next place in drawing order, going round. `clicked` is cleared whenever the log moves on.
+struct PictureClicker {
+    std::vector<std::pair<int, int>> before;  // the places at the last click
+    std::set<std::pair<int, int>> clicked;    // new places clicked since the log last moved on
+    uint64_t round = 0;
+    bool first = true;
+
+    // False (no click) if there is no place.
+    bool next(const std::vector<DrawItem>& items, int w, int h, int& x, int& y) {
+        auto places = picturePlaces(items, w, h);
+        if (places.empty()) return false;
+        if (first) before = places, first = false;
+        auto fresh = std::find_if(places.rbegin(), places.rend(), [&](const auto& p) {
+            return std::find(before.begin(), before.end(), p) == before.end() && !clicked.count(p);
+        });
+        std::pair<int, int> at;
+        if (fresh != places.rend()) {
+            clicked.insert(*fresh);
+            at = *fresh;
+        } else {
+            at = places[round++ % places.size()];
+        }
+        before = std::move(places);
+        x = at.first;
+        y = at.second;
+        return true;
+    }
+};
+
 int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vector<Click>& clicks,
             const std::vector<Click>& moves, const std::vector<Click>& downs, const std::vector<Click>& ups,
             bool draw, bool sounds, const std::string& wav,
@@ -1028,7 +1082,9 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
     host.evaluate("::g_DroppedFileName <- \"" + (n1 ? "media/script/nps/" + scene + ".nps" : "media/script/nut/" + scene + ".nut") +
                   "\"; return 0");
     const std::string mark = "━━ ";
-    size_t seen = 0;
+    size_t seen = 0, linesSeenAt = 0;
+    uint64_t quietSince = 0;
+    PictureClicker pictures;
     int w = g.screenWidth(), h = g.screenHeight();
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < maxFrames) {
         uint64_t f = host.frameNumber();
@@ -1059,9 +1115,15 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
         const bool input = trip == Trip::Idle || (trip == Trip::Saving && saveRan && !saveDone);
         if (input && f % 4 == 0) host.keyEvent(0x0d, true);
         if (input && f % 4 == 1) host.keyEvent(0x0d, false);
+        // A scene whose log has said nothing for a while waits on something the round of points
+        // does not reach (Slow Damage's euphoria, flag and tutorial scenes: their buttons and word
+        // lists sit where the round never clicks): the clicks then go to the pictures on the screen.
+        if (lines.size() != linesSeenAt) linesSeenAt = lines.size(), quietSince = f, pictures.clicked.clear();
+        const bool stalled = r.started && f >= quietSince + kStallFrames;
         if (trip == Trip::Idle && f % 30 == 15) {
             int x, y;
             autoClickPoint(f / 30, w, h, x, y);
+            if (stalled) pictures.next(host.drawItems(), w, h, x, y);
             host.pointerEvent(x, y);
             host.mouseButtonEvent(0, true);
         }
