@@ -182,11 +182,19 @@ class LibraryActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun games(): List<Pair<Uri, String>> =
-        (prefs.getStringSet("games", emptySet()) ?: emptySet()).sorted().map {
+    private fun games(): List<Pair<Uri, String>> {
+        val rows = (prefs.getStringSet("games", emptySet()) ?: emptySet()).sorted().map {
             val uri = Uri.parse(it)
             uri to (prefs.getString("title:$it", null) ?: uri.lastPathSegment ?: it)
         }
+        // Two folders of one game (two editions, or a copy with a patch) can share startup.xml's
+        // title: each such row also names its folder, so they can be told apart.
+        val counts = rows.groupingBy { it.second }.eachCount()
+        return rows.map { (uri, title) ->
+            if ((counts[title] ?: 0) < 2) uri to title
+            else uri to "$title (${uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: uri})"
+        }
+    }
 
     private fun refresh() {
         list.removeAllViews()
