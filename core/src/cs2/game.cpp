@@ -554,6 +554,7 @@ void Game::loadConfig() {
             if (e.group == 2) e.character = character++;
             voices_.push_back(std::move(e));
         }
+        startupVoices_ = !voices_.empty();
     }
     if (const XmlNode* c = doc->find("GAME/wndcolor")) {
         auto ch = [&](const char* n, int d) { return static_cast<uint32_t>(c->intValue(n, d) & 0xFF); };
@@ -664,7 +665,35 @@ void Game::loadEmoDef(ScenePlayer::Layout::EmoDef& emo) {
     }
 }
 
-const Game::VoiceEntry* Game::voiceFor(const std::string& asset) const {
+const Game::VoiceEntry* Game::voiceFor(const std::string& name) const {
+    // The script's voice to its <VOICE> entry (native 844 -> amakanoPlus.exe 0x6d1aa0; Nekopara's
+    // cs2.exe 0x712d70 the same; native 606 -> 0x6368c0 uses it too). A name with a folder part (up to
+    // its last `\` or `/`, not at the start: 0x6845e0) is matched to an entry's <int> without case
+    // (0x6d1b80; the folder's extension cut, 0x683ff0: fitted as `.int`). Otherwise, or when no <int>
+    // matches, the name in lower case (0x684960) goes to the first of the 48 entries whose <head> is
+    // not empty and starts it (strncmp over the head's length, 0x684190). Not by the archive the
+    // file is in: a voice an update archive holds is its character's all the same.
+    // A game without a startup.xml <VOICE> has its table from soundconf.xml here; how the engine
+    // fills its own then is not traced, so such a game keeps the entry of the voice's archive.
+    if (!startupVoices_) return soundEntryFor(name);
+    if (name.empty()) return nullptr;
+    const size_t limit = std::min<size_t>(voices_.size(), 48);
+    if (const size_t slash = name.find_last_of("\\/"); slash != std::string::npos && slash > 0) {
+        std::string folder = toLowerAscii(name.substr(0, slash));
+        if (folder.ends_with(".int")) folder.resize(folder.size() - 4);
+        for (size_t i = 0; i < limit; ++i) {
+            if (voices_[i].archive == folder) return &voices_[i];
+        }
+    }
+    const std::string lower = toLowerAscii(name);
+    for (size_t i = 0; i < limit; ++i) {
+        const VoiceEntry& v = voices_[i];
+        if (!v.head.empty() && lower.starts_with(v.head)) return &v;
+    }
+    return nullptr;
+}
+
+const Game::VoiceEntry* Game::soundEntryFor(const std::string& asset) const {
     auto ref = assets_.find(asset + ".ogg");
     if (!ref) return nullptr;
     std::string archive = toLowerAscii(ref->archive->name());
@@ -2833,7 +2862,9 @@ void Game::dispatchMedia() {
                                 " level " + std::to_string(partLevel(path, false)));
                 return;
             }
-            const VoiceEntry* v = voiceFor(m.name);
+            // A voice's entry as native 844 finds it (voiceFor); BGM and SE keep their archive's entry
+            // for its mastervol (Fitted: their volume path is not traced).
+            const VoiceEntry* v = group == 2 ? voiceFor(m.name) : soundEntryFor(m.name);
             // The record's start delay goes to the sound task in milliseconds, frames x 1000 / 60
             // (native 936, cs2.exe 0x645574; see ScenePlayer::soundPlay).
             mixer_->play(bus, m.channel, ref->archive->read(*ref->entry), m.loop, 0, volumeFor(group, v) * level,

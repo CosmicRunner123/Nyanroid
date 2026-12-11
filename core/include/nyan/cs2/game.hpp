@@ -674,7 +674,11 @@ private:
         int32_t character = -1;  // index among the voice group's entries
     };
     std::vector<VoiceEntry> voices_;
-    const VoiceEntry* voiceFor(const std::string& asset) const;
+    bool startupVoices_ = false;  // voices_ is startup.xml's <VOICE> (else soundconf.xml's parts)
+    // The <VOICE> entry of a voice the script plays, as the engine finds it (by name).
+    const VoiceEntry* voiceFor(const std::string& name) const;
+    // The entry whose <int> is the archive a sound's file is in (BGM / SE mastervol).
+    const VoiceEntry* soundEntryFor(const std::string& asset) const;
     float volumeFor(int group, const VoiceEntry* v) const;
     void applyBusVolumes();
 };

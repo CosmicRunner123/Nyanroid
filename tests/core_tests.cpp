@@ -1642,6 +1642,43 @@ void testLooseFolders() {
     fs::remove_all(dir);
 }
 
+// A voice's startup.xml <VOICE> entry as native 844 finds it (amakanoPlus.exe 0x6d1aa0, Nekopara's
+// cs2.exe 0x712d70): a folder part names the entry's <int>, else the first entry whose <head> starts
+// the name in lower case, wherever the file is (an update archive's voice is its character's). The
+// config's `play 3 <character>` then mutes it.
+void testVoiceEntries() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-voices-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "config");
+    std::ofstream(dir / "config" / "startup.xml", std::ios::binary)
+        << "<?xml version=\"1.0\" encoding=\"Shift_JIS\"?><document><VOICE>"
+           "<v00><head>bgm</head><group>0</group><int>bgm</int></v00>"
+           "<v01><head>p</head><group>2</group><int>pcm_p</int></v01>"
+           "<v02><head>q</head><group>2</group><int>pcm_q</int></v02>"
+           "<v03><head>q</head><group>2</group><int>pcm_r</int></v03>"
+           "<v04><head></head><group>2</group><int>pcm_s</int></v04>"
+           "</VOICE></document>";
+    std::ofstream(dir / "scene.int", std::ios::binary) << std::string("KIF\0\0\0\0\0", 8);
+    {
+        nyan::cs2::Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& conf = game.config_store();
+        auto audible = [&](const std::string& voice) { return game.player().voiceAllowed(voice); };
+        CHECK_EQ(audible("P_x001"), true);
+        conf["play 3 0"] = 0;  // the first character, v01
+        CHECK_EQ(audible("P_x001"), false);
+        CHECK_EQ(audible("p_extra_002"), false);
+        CHECK_EQ(audible("Z_x001"), true);  // no entry
+        conf["play 3 0"] = 1;
+        conf["play 3 2"] = 0;  // v03: its head is v02's, so only its folder reaches it
+        CHECK_EQ(audible("Q_x001"), true);
+        CHECK_EQ(audible("pcm_r\\Q_x001"), false);
+        CHECK_EQ(audible("PCM_R.int/Q_x001"), false);
+        CHECK_EQ(audible("pcm_t\\R_x001"), true);  // an unknown folder: by head, none
+    }
+    fs::remove_all(dir);
+}
+
 // The stand viewers' table objects as Amakano 2's cs2.exe has them: a BGTABLE2's CSV (0x727d90:
 // backgrounds are the rows marked "○", pictures their fields from the third), its tone table
 // (0x728fb0: comments, spaces and empty lines dropped, `#name(r,g,b)` then its pictures, the first
@@ -6721,6 +6758,7 @@ int main() {
     testKifNameCipher();
     testKifSeedSearch();
     testLooseFolders();
+    testVoiceEntries();
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
