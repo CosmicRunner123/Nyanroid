@@ -120,6 +120,39 @@ namespace {
 // Mware's rotations take degrees: Matrix4x4::RotationX / RotationZXY (0x10039d20 / 0x1003a020) and
 // Quaternion::RotationAxis (0x1003cff0) multiply the angle by 0x1019f558 first.
 constexpr float kDegrees = 0.0174532924f;
+
+// "Action compatible" rotations (CSprite vtable +0x18; muramasa_en.exe 0x455b10 when +0xbc is 1):
+// q = RotationAxis(X, x); q *= RotationAxis(Y, y); q *= RotationAxis(Z, z); then
+// Matrix4x4::RotationQuaternion(q) (the same calls in totono_en.exe 0x44b477 and phantom.exe
+// 0x1400652e7). Mware's Quaternion::operator*= (Mware.dll 0x10003080 -> Mul 0x1003cce0) is
+// XMQuaternionMultiply(this, other), the product other * this: about X first, then Y, then Z (the
+// same turn as RotationX * RotationY * RotationZ on row vectors). Angles in radians here (already
+// negated and turned from degrees).
+struct Quat {
+    float x, y, z, w;
+};
+// XMQuaternionMultiply(a, b) (Mul's sign vectors 0x10197870 .. 0x101978a0: b * a).
+Quat quatMultiply(const Quat& a, const Quat& b) {
+    return {b.w * a.x + b.x * a.w + b.y * a.z - b.z * a.y, b.w * a.y - b.x * a.z + b.y * a.w + b.z * a.x,
+            b.w * a.z + b.x * a.y - b.y * a.x + b.z * a.w, b.w * a.w - b.x * a.x - b.y * a.y - b.z * a.z};
+}
+// XMMatrixRotationQuaternion (Mware's Matrix4x4(Quaternion) 0x10039920).
+Mat4 quatMatrix(const Quat& q) {
+    Mat4 r;
+    float xx = q.x * q.x * 2.0f, yy = q.y * q.y * 2.0f, zz = q.z * q.z * 2.0f;
+    float xy = q.x * q.y * 2.0f, xz = q.x * q.z * 2.0f, yz = q.y * q.z * 2.0f;
+    float xw = q.x * q.w * 2.0f, yw = q.y * q.w * 2.0f, zw = q.z * q.w * 2.0f;
+    r.at(0, 0) = 1.0f - yy - zz, r.at(0, 1) = xy + zw, r.at(0, 2) = xz - yw;
+    r.at(1, 0) = xy - zw, r.at(1, 1) = 1.0f - xx - zz, r.at(1, 2) = yz + xw;
+    r.at(2, 0) = xz + yw, r.at(2, 1) = yz - xw, r.at(2, 2) = 1.0f - xx - yy;
+    return r;
+}
+Mat4 quaternionRotationXYZ(float rx, float ry, float rz) {
+    Quat q{std::sin(rx * 0.5f), 0.0f, 0.0f, std::cos(rx * 0.5f)};
+    q = quatMultiply(q, {0.0f, std::sin(ry * 0.5f), 0.0f, std::cos(ry * 0.5f)});
+    q = quatMultiply(q, {0.0f, 0.0f, std::sin(rz * 0.5f), std::cos(rz * 0.5f)});
+    return quatMatrix(q);
+}
 }  // namespace
 
 Mat4 placementMatrix(const Placement& p, float spaceW, float spaceH) {
@@ -131,9 +164,7 @@ Mat4 placementMatrix(const Placement& p, float spaceW, float spaceH) {
     Mat4 m = Mat4::translation(-ax, ay, 0.0f);
     m *= Mat4::scaling(p.scaleX, p.scaleY, 1.0f);
     if (p.quaternions) {
-        // Quaternions about X, then Y, then Z (Fitted: Mware's quaternion product taken as
-        // DirectXMath's "this, then that").
-        m *= Mat4::rotationX(rx) * Mat4::rotationY(ry) * Mat4::rotationZ(rz);
+        m *= quaternionRotationXYZ(rx, ry, rz);  // about X, then Y, then Z (above)
     } else {
         m *= Mat4::rotationZXY(rx, ry, rz);
     }
@@ -275,7 +306,8 @@ std::vector<PieceQuad> splitPieceQuads(const SpriteImage& s, int screenW, int sc
 
 std::optional<SpriteQuad> projectQuad(const SpriteImage& s, const Mat4& local,
                                       const std::array<std::array<float, 2>, 4>& pts, int screenW, int screenH) {
-    Mat4 m = local * spriteWorldMatrix(s, screenW, screenH);
+    const Mat4 world = spriteWorldMatrix(s, screenW, screenH);
+    Mat4 m = local * world;
     if (s.camera && s.camera->made) {
         // The camera's view and projection, then the viewport (NDC to the target's pixels, y down).
         const CameraView& c = *s.camera;
@@ -288,6 +320,37 @@ std::optional<SpriteQuad> projectQuad(const SpriteImage& s, const Mat4& local,
         for (size_t i = 0; i < 4; ++i) {
             auto p = full.apply(pts[i][0], pts[i][1], 0.0f);
             if (!(p[3] > 0.0f)) return std::nullopt;  // behind the eye (the exe's GPU clips it)
+            q.corner[i] = {(p[0] / p[3] + 1.0f) * 0.5f * sw, (1.0f - p[1] / p[3]) * 0.5f * sh, p[3]};
+        }
+        return q;
+    }
+    if (s.actionCompatible == 1) {
+        // Action compatible mode (CSprite +0xbc 1) has no view: the world matrix, the orthographic
+        // projection of the target (depth 0 .. 1), then a depth term about the anchor (0x456400;
+        // muramasa_en.exe 0x45685e .. 0x4569a8, totono_en.exe 0x44c1bb, phantom.exe 0x140066001,
+        // mojika_en.exe 0x456612, Saya_en.exe 0x427b1b, slow_damage_en.exe 0x49d1b2): the anchor
+        // ((centre - 0.5) x size + pivot) x source scale over the half size x source scale, y
+        // negated, z 0, goes through the matrix (Vector3D::Transform, Mware.dll 0x1003e4d0: no
+        // divide) to c; the matrix then moves by -c, takes an identity whose [2][3] is 0.001 (w gains
+        // z / 1000) and moves back by c. vsSprite passes x, y and w on with z 0, so only w > 0 clips.
+        const float sw = static_cast<float>(screenW), sh = static_cast<float>(screenH);
+        const float w = static_cast<float>(s.srcW), h = static_cast<float>(s.srcH);
+        const float ssx = s.sourceScale[0], ssy = s.sourceScale[1];
+        const float ax = ((s.centerX - 0.5f) * w + s.pivotX) * ssx;
+        const float ay = ((s.centerY - 0.5f) * h + s.pivotY) * ssy;
+        const float hw = w * 0.5f * ssx, hh = h * 0.5f * ssy;
+        Mat4 vp = world * Mat4::orthographicLH(sw, sh, 0.0f, 1.0f);
+        const auto c = vp.apply(ax / hw, (-1.0f / hh) * ay, 0.0f);
+        Mat4 depth;
+        depth.at(2, 3) = 0.001f;
+        vp *= Mat4::translation(-c[0], -c[1], -c[2]);
+        vp *= depth;
+        vp *= Mat4::translation(c[0], c[1], c[2]);
+        const Mat4 full = local * vp;
+        SpriteQuad q;
+        for (size_t i = 0; i < 4; ++i) {
+            auto p = full.apply(pts[i][0], pts[i][1], 0.0f);
+            if (!(p[3] > 0.0f)) return std::nullopt;  // w <= 0 (the exe's GPU clips it)
             q.corner[i] = {(p[0] / p[3] + 1.0f) * 0.5f * sw, (1.0f - p[1] / p[3]) * 0.5f * sh, p[3]};
         }
         return q;

@@ -18,6 +18,22 @@ namespace nyan::diesel {
 
 namespace {
 
+// A render target's clear colour (CSpriteRenderTarget +0xce8 in muramasa_en.exe, mojika_en.exe and
+// slow_damage_en.exe, +0xbd0 totono_en.exe, +0xb80 Saya_en.exe, +0xdec phantom.exe, +0x530
+// sweetpool.exe): one 32-bit word, which the constructors set (0 for render targets, 0xff808080 for
+// displacement maps) and nothing else writes. The clear (muramasa_en.exe 0x4ca550 / 0x4ca350:
+// graphics vtable +0xd4 with the word's address; Mware.dll 0x10018270 -> CGraphicsDX11 0x10055ee0,
+// totono's Mware 0x10018900 -> 0x10085100) draws the whole target with its four bytes, in memory
+// order, over 255 as the colour, blending off (the blend state's BlendEnable 0, write mask 0xf:
+// Mware 0x100547c1 ff.; the same desc in the other games' DX11 Mware): the target is replaced by
+// it. sweetpool.exe (0x48f93b, graphics +0x14) reaches its DX9 Mware's CGraphicsDevice 0x100851b0:
+// IDirect3DDevice9::Clear of the target with D3DCOLOR (byte 3, 0, 1, 2) as ARGB, the same colour.
+std::array<float, 4> clearColourOf(uint32_t word) {
+    std::array<float, 4> c{};
+    for (size_t i = 0; i < 4; ++i) c[i] = static_cast<float>((word >> (8 * i)) & 0xffu) * (1.0f / 255.0f);
+    return c;
+}
+
 // A movie on a sprite (createMovie, 0x4853d0 / CSprite 0x452560): Mware's CMovieMediaFoundation
 // (its clock, and the XAudio2 voice its sound plays on) rendering into the sprite's texture, and the
 // sound manager record of type MOVIE (CSprite +0x524) through which its volume follows the movie
@@ -188,7 +204,7 @@ struct SpriteObject final : NativeObject, FrameTask, Drawable {
     std::string captureTarget;         // +0xd8: setCaptureTarget's name (kept; its use not found)
     int32_t delayRendering = 0;        // CSprite +0xcf0
     bool clearRequested = false;       // +0xf4: clear()
-    std::array<float, 4> clearColor{}; // CSpriteRenderTarget +0xce8 (Fitted: transparent black)
+    std::array<float, 4> clearColor = clearColourOf(0);  // CSpriteRenderTarget +0xce8 (above)
     // Masks (ISpriteMask +0xd4 / +0xd8).
     int32_t diffuseOnly = 0, inverseAlpha = 0;
     // Displacement maps (SQDisplacementMap +0xf8): the map create() made.
@@ -1633,8 +1649,7 @@ SQInteger createDisplacementMap(HSQUIRRELVM v) {
     im.textureWidth = im.srcW = h.screenWidth();
     im.textureHeight = im.srcH = h.screenHeight();
     o->capture = 1;
-    const float grey = 128.0f / 255.0f;
-    o->clearColor = {grey, grey, grey, 1.0f};
+    o->clearColor = clearColourOf(0xff808080u);
     return pushInt(v, 0);
 }
 // setSurface(name) (0x531430): the map, then the object, on the named object's render target or the
