@@ -671,7 +671,7 @@ const char kLockedLoad[] = "local r = getroottable()\nif (\"Status\" in r) retur
 // such choices: a wrong move leads to the game over.
 //
 // It reads the choice from the game's own script state, the same in the N2 framework's games
-// (Muramasa's and Totono's function_select): ::Status.in_select is 1 while WaitChoice waits,
+// (Muramasa's and Totono's choice code): ::Status.in_select is 1 while the choice waits,
 // ::choice_select is null until a button is clicked, and the buttons are the nuts
 // "select/choice<i>" (CNutButton getPosition / getSize, the clickable picture's rectangle). It
 // clicks the button's centre. Saving and loading are the games' quick save and quick load keys
@@ -929,7 +929,7 @@ private:
 
     // A choice's quick save kept from the rotation while it may be loaded again, as a player
     // protects a save in the save menu: its lock button sets ::Data[slot] to 2 (1 again to unlock;
-    // sys_saveload.nut), and the quick save's CheckOverwrite (sys_quicksave.nut, the same in
+    // the save menu's script), and the quick save's slot choice (its script, the same in
     // Muramasa and Totono) takes an empty slot or else the oldest quick slot not locked. One quick
     // slot is always left unlocked: with all of them locked the quick save asks to open the save
     // menu instead. Without it, a search over many choices lost its oldest saves to the rotation.
