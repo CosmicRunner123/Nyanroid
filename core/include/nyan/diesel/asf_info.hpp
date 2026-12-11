@@ -30,10 +30,18 @@ std::optional<AsfInfo> readAsfInfo(const RandomAccessFile& file);
 
 // The same from an AVI file's header list (RIFF 'AVI '; sweet pool's movies, VC-1 in AVI, which its
 // Mware of 2017 plays through DirectShow): the first video stream's size (its strf
-// BITMAPINFOHEADER, else the main header's) and FOURCC, whether an audio stream is listed, and the
-// video stream's length (strh dwLength x dwScale / dwRate) as the play duration with no preroll.
-// The duration as DirectShow's AVI source reports it is taken to be that (Fitted: Mware's DirectShow
-// player, CMovieDirectShow, not traced). nullopt if the file is not RIFF AVI.
+// BITMAPINFOHEADER, else the main header's) and FOURCC, whether an audio stream is listed, and as
+// the play duration (no preroll) the longest stream's end, (dwStart + dwLength) x dwScale / dwRate.
+// Mware's CMovieDirectShow open (Mware.dll 0x10019760) builds the graph (File Stream Filter, the
+// Default AVI Splitter, its CGrabRenderer, IGraphBuilder::Render of the source's output pin, so the
+// audio stream is rendered too) and keeps the filter graph's IMediaSeeking (IID 36b73880-...,
+// at +0x24) GetDuration (vtable +0x28), asked with no SetTimeFormat before it (so 100 ns units),
+// divided by 10000 (__alldiv: ms truncated) at +0x58, which its vtable +0x44 (0x100066a0) answers.
+// What Windows' filter graph answers there is not in the exe or Mware: DirectShow documents the
+// graph's duration as its longest stream's, each taken here as the AVI splitter reads it from
+// its stream header (Fitted: quartz.dll not traced; in sweet pool's data only the movies with sound
+// differ, their audio about 0.1 s longer than the picture). MovieClock::durationMs truncates to ms
+// the same way. nullopt if the file is not RIFF AVI.
 std::optional<AsfInfo> readAviInfo(const RandomAccessFile& file);
 // Either: ASF, else AVI.
 std::optional<AsfInfo> readMovieInfo(const RandomAccessFile& file);

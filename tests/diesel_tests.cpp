@@ -863,7 +863,8 @@ void testFlac() {
 }
 
 // An AVI header list (made up): the video stream's BITMAPINFOHEADER size and FOURCC, an audio
-// stream listed, the length from the video stream header; an ASF reader refuses it.
+// stream listed, the length the longest stream's (DirectShow's graph duration); an ASF reader
+// refuses it.
 void testAviInfo() {
     auto le = [](Bytes& b, uint32_t v) {
         for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
@@ -901,8 +902,17 @@ void testAviInfo() {
     MemoryFile f(file);
     auto info = readAviInfo(f);
     CHECK(info && info->width == 320 && info->height == 240 && info->videoCodec == 0x31435657 && info->hasAudio);
-    CHECK(info && info->duration() == 100100000);  // 300 frames at 30000 / 1001: 10.01 s
+    CHECK(info && info->duration() == 100100000);  // 300 frames at 30000 / 1001: 10.01 s (audio 10 s)
     CHECK(!readAsfInfo(f).has_value() && readMovieInfo(f).has_value());
+    // The audio stream longer than the picture: its end is the duration (10.1 s).
+    Bytes hdrl2 = list("hdrl", {chunk("avih", avih), list("strl", {strh("vids", 1001, 30000, 300), chunk("strf", bih)}),
+                                list("strl", {strh("auds", 1, 44100, 445410), chunk("strf", Bytes(18, 0))})});
+    Bytes file2 = {'R', 'I', 'F', 'F'};
+    le(file2, static_cast<uint32_t>(4 + hdrl2.size()));
+    file2.insert(file2.end(), {'A', 'V', 'I', ' '});
+    file2.insert(file2.end(), hdrl2.begin(), hdrl2.end());
+    auto info2 = readAviInfo(MemoryFile(file2));
+    CHECK(info2 && info2->duration() == 101000000 && info2->width == 320);
     CHECK(!readAviInfo(MemoryFile(Bytes(64, 0))).has_value());
 }
 
