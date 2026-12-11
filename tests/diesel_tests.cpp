@@ -1503,6 +1503,113 @@ void testParticles() {
     CHECK(sys->active());
 }
 
+// The emitter's shapes, the texture pool and an endless life's attraction (muramasa_en.exe 0x4ace10,
+// 0x4776b0 / 0x47aa80, 0x4b0170), and sweetpool.exe's emitter node (0x4f0a20, 0x48ebb0, 0x47ee70).
+void testParticleEmitters() {
+    auto i32 = [](std::vector<uint8_t>& r, size_t off, int32_t v) { std::memcpy(r.data() + off, &v, 4); };
+    auto f32 = [](std::vector<uint8_t>& r, size_t off, float v) { std::memcpy(r.data() + off, &v, 4); };
+    auto make = [](const std::vector<uint8_t>& r, size_t textures = 1) {
+        auto f = parseParticleFile(r.data(), r.size());
+        CHECK(f.has_value());
+        std::vector<ParticleSystem::Texture> t;
+        for (size_t k = 0; k < textures; ++k) t.push_back({"t" + std::to_string(k) + ".png", 10, 10});
+        auto sys = std::make_unique<ParticleSystem>(std::move(*f), std::move(t), 99);
+        sys->setCamera(nullptr, 512.0f, 45.0f, 1024, 576);
+        return sys;
+    };
+    // A sphere's grid of 10 points: the side is the square root of the 8 between the poles,
+    // truncated (2), so the second point is half the latitude span (90 .. 180) in: 135 degrees.
+    auto raw = particleRecord();
+    i32(raw, 0x758, 0), i32(raw, 0x784, 1);   // location.use_bounding_sphere
+    f32(raw, 0x788, 100.0f);                  // location.sphere.radius
+    i32(raw, 0x398, 10);                      // occur.particle_num.num
+    f32(raw, 0x8d4, 0.0f);                    // no velocity
+    auto sys = make(raw);
+    auto p1 = sys->particlePosition(1);
+    CHECK(std::fabs(std::fabs(p1[1]) - 100.0f * std::fabs(std::cos(135.0f * 0.0174532924f))) < 1e-3f);
+    CHECK(std::fabs(std::fabs(p1[2]) - 100.0f * std::sin(135.0f * 0.0174532924f)) < 1e-3f);
+    // The first and the last: the poles (latitude 90 and the end, 180).
+    CHECK(std::fabs(sys->particlePosition(0)[1]) < 1e-3f && std::fabs(std::fabs(sys->particlePosition(0)[2]) - 100.0f) < 1e-3f);
+    CHECK(std::fabs(sys->particlePosition(9)[1] + 100.0f) < 1e-3f);
+    // A circle spread evenly over the set is placed by its whole count already when the particles
+    // are made (+0x2104 is set first): every one, the first too, has a finite place.
+    raw = particleRecord();
+    i32(raw, 0x758, 0), i32(raw, 0x75c, 1);   // location.use_bounding_circle, spectrum 0
+    f32(raw, 0x760, 50.0f), f32(raw, 0x76c, 1.0f);  // radius, axis z
+    sys = make(raw);
+    for (size_t k = 0; k < 4; ++k) {
+        auto p = sys->particlePosition(k);
+        CHECK(std::isfinite(p[0]) && std::isfinite(p[1]) && std::fabs(std::hypot(p[0], p[1]) - 50.0f) < 1e-3f);
+    }
+
+    // The texture pool: three textures, three used in turn: 2, 0, 1 (the last moved to the front);
+    // a particle picks the pool's second or third, so texture 2 is never drawn.
+    raw = particleRecord();
+    i32(raw, 0x14f8, 3), i32(raw, 0x14fc, 3);
+    for (const char* name : {"t1.png", "t2.png"}) {
+        uint16_t len = static_cast<uint16_t>(std::strlen(name));
+        raw.push_back(static_cast<uint8_t>(len & 0xff)), raw.push_back(static_cast<uint8_t>(len >> 8));
+        raw.insert(raw.end(), name, name + len);
+    }
+    i32(raw, 0x398, 40);
+    sys = make(raw, 3);
+    CHECK(sys->texturePool() == (std::vector<uint32_t>{2, 0, 1}));
+    bool picked[3] = {false, false, false};
+    for (size_t k = 0; k < 40; ++k) picked[std::min<uint32_t>(sys->particleTexture(k), 2)] = true;
+    CHECK(picked[0] && picked[1] && !picked[2]);
+    sys->reset();
+    sys->start();
+    sys->advance(2050.0f);  // ten of them alive (started 1100 .. 2000 ms, living 1000 ms)
+    // A batch per texture of the pool, in its order; nothing drawn with the pool's first.
+    auto batches = sys->buildBatches(1024, 576);
+    CHECK(batches.size() == 3 && batches[0]->texture == "t2.png" && batches[0]->vertices.empty());
+    if (batches.size() == 3) {
+        CHECK(batches[1]->texture == "t0.png" && batches[2]->texture == "t1.png");
+        CHECK_EQ(batches[1]->vertices.size() + batches[2]->vertices.size(), size_t{40});
+    }
+    // One used of several: the pool's first, texture 0.
+    i32(raw, 0x14fc, 1);
+    sys = make(raw, 3);
+    CHECK(sys->texturePool() == (std::vector<uint32_t>{0}) && sys->particleTexture(5) == 0);
+
+    // An endless life's attraction: the direction times the start's attraction times the frames
+    // times the power. Towards (100, 0, 0), 2 along x, power 3: 30 frames in, 180 along x.
+    raw = particleRecord();
+    f32(raw, 0x8d4, 0.0f);
+    i32(raw, 0x3a4, 0);                       // occur.use_particle_age: endless
+    i32(raw, 0x958, 1), f32(raw, 0x95c, 100.0f);  // move.use_absolute_vector, x
+    f32(raw, 0x9c4, 2.0f), f32(raw, 0xa70, 3.0f);  // move.attract.x, .power
+    sys = make(raw);
+    sys->reset();
+    sys->start();
+    sys->advance(600.0f);  // the first: 500 ms (30 frames) after its delay
+    CHECK(std::fabs(sys->particlePosition(0)[0] - 180.0f) < 1e-2f);
+
+    // sweetpool.exe: the emitter's node in the system's space (the move plus the emitter's move
+    // through the inverse of the system's matrix), added where a particle is placed, again when its
+    // delay ends.
+    raw = particleRecord();
+    f32(raw, 0x8d4, 0.0f);
+    sys = make(raw);
+    sys->placeOnStart = true;
+    sys->local = Mat4::scaling(2.0f, 2.0f, 2.0f) * Mat4::translation(10.0f, 0.0f, 0.0f);
+    sys->placeEmitterNode({30.0f, 4.0f, 0.0f});
+    CHECK(std::fabs(sys->emitterPosition[0] - 10.0f) < 1e-4f && std::fabs(sys->emitterPosition[1] - 2.0f) < 1e-4f);
+    sys->reset();
+    sys->start();
+    sys->advance(150.0f);  // the first starts (100 ms) at the node
+    CHECK(std::fabs(sys->particlePosition(0)[0] - 10.0f) < 1e-4f && std::fabs(sys->particlePosition(0)[1] - 2.0f) < 1e-4f);
+    sys->placeEmitterNode({50.0f, 0.0f, 0.0f});  // the emitter moves: the second starts there
+    sys->advance(100.0f);
+    CHECK(std::fabs(sys->particlePosition(1)[0] - 20.0f) < 1e-4f && std::fabs(sys->particlePosition(0)[0] - 10.0f) < 1e-4f);
+    // Without (Muramasa's generation) the node is not used.
+    raw = particleRecord();
+    sys = make(raw);
+    sys->emitterPosition = {7.0f, 7.0f, 7.0f};
+    sys->reset();
+    CHECK(sys->particlePosition(0)[0] == 0.0f);
+}
+
 }  // namespace
 
 // The reverb Diesel voices get (core/src/diesel/faudio_reverb.inc, FAudio's re-implementation of
@@ -1598,6 +1705,7 @@ int main() {
     testMovieClock();
     testShake();
     testParticles();
+    testParticleEmitters();
     testSmoke();
     testSplitFace();
     testColorBalance();

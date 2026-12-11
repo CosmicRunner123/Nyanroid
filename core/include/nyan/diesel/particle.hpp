@@ -83,6 +83,9 @@ public:
     const ParticleFile& file() const { return file_; }
     size_t particleCount() const { return particles_.size(); }
     size_t aliveCount() const;
+    // A particle's place in the system's space (+0x488, after its last step), for checks.
+    std::array<float, 3> particlePosition(size_t i) const;
+    uint32_t particleTexture(size_t i) const;
 
     // 0x479690: visible, not begun; every particle made again (its delay too); the longest life.
     void reset();
@@ -137,9 +140,27 @@ public:
     // match the default's and its field of view (degrees; <= 0: the camera's). Sets the scales.
     void setCamera(std::shared_ptr<const CameraView> camera, float depth, float fov, int screenW, int screenH);
 
-    // The draw (0x478930, 0x478e30, then each particle's 0x4b6630 and 0x4b6d30): nothing when not
-    // visible or faded out; `targetW` x `targetH` is what the system draws on (its aspect).
+    // sweetpool.exe's emitter (its own move and spline, SQParticle 0x4f1410 ff.): the hand-over
+    // (0x4f0a20) puts the emitter's node (CParticleEmitter +0x24) at the emitter's move plus the
+    // system's, taken into the system's space (through the inverse of rotation x scale x
+    // translation); a particle is placed at that point plus the emitter's shape (0x48ebb0), when it
+    // is made and again when its delay ends (0x47ee70). Muramasa's generation (Slow Damage, Mojika,
+    // Phantom alike) has no emitter move: the node stays at the origin and particles are placed only
+    // when made (0x4ace10 from 0x4b1300).
+    std::array<float, 3> emitterPosition{0.0f, 0.0f, 0.0f};
+    bool placeOnStart = false;  // sweetpool.exe's generation: both of the above
+    // emitterPosition = `at` (pixels, as the move) through the inverse of `local` (TransformCoord).
+    void placeEmitterNode(const std::array<float, 3>& at);
+
+    // The draw (0x478930, 0x478e30, then each particle's 0x4b6630 and 0x4b6d30; 0x478c80 begins and
+    // ends the textures' batches in the order of the pool, +0x2088): one batch per texture of the
+    // pool that has particles; none when not visible or faded out. `targetW` x `targetH` is what the
+    // system draws on (its aspect).
+    std::vector<std::shared_ptr<ParticleBatch>> buildBatches(int targetW, int targetH);
+    // The first of them (a system of one texture has only that one), or null.
     std::shared_ptr<ParticleBatch> build(int targetW, int targetH);
+    // The textures particles pick from (+0x2088, made by 0x4776b0), by their index in the file's list.
+    const std::vector<uint32_t>& texturePool() const { return texturePool_; }
 
     struct Particle;
     struct Emitter;
@@ -150,6 +171,8 @@ private:
     MwareRandom random_;
     std::unique_ptr<Emitter> emitter_;
     std::vector<std::unique_ptr<Particle>> particles_;
+    uint32_t count_ = 0;       // +0x2104: the number of particles (set before they are made)
+    std::vector<uint32_t> texturePool_;  // +0x2088
     int32_t visible_ = 1;      // +0xc0
     int32_t begun_ = 0;        // +0xc4
     int32_t subActive_ = 0;    // +0xc8
@@ -164,6 +187,8 @@ private:
     friend struct Particle;
     friend struct Emitter;
     void initParticle(Particle& p);       // 0x4b1300
+    void placeParticle(Particle& p);      // 0x4ace10 (sweetpool.exe 0x48ebb0)
+    uint32_t pickTexture();               // 0x47aa80
     int stepParticle(Particle& p, float dt);   // 0x4b5a80
     int integrate(Particle& p, float dt);      // 0x4b5f20
 };

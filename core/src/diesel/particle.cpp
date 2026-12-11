@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 #include "nyan/diesel/action.hpp"
@@ -300,6 +302,12 @@ float towards(MwareRandom& r, float x) {
 }
 bool coin(MwareRandom& r) { return r.nextInt(0, 1) != 0; }  // 0x477000
 float unsignedToFloat(uint32_t v) { return static_cast<float>(static_cast<double>(v)); }
+// The side of a sphere's grid of n points (the first and the last are the poles): the square root
+// of the n - 2 between them, truncated (0x4ad225 / 0x4b518b: sqrtss 0x44f350, then the CRT's
+// float-to-integer 0x5be400).
+uint32_t gridSide(uint32_t n) {
+    return static_cast<uint32_t>(static_cast<int64_t>(std::sqrt(unsignedToFloat(n - 2u))));
+}
 
 // The velocity (3D: 0x4adac0; 1D: inside 0x4ae0d0) at frame t of a motion with initial velocity v0,
 // acceleration a and a resistance factor R0 growing by `add` a frame: R = R0 + add t, E = e^((R-1) t),
@@ -413,7 +421,6 @@ V3 attractAt(const Particle::Move& m, float ageFrames, float t) {
     return scale(v, m.power);
 }
 V3 attractDistance(const Particle::Move& m, float ageFrames, float t0, float t1) {
-    if (ageFrames <= 0.0f) return scale(m.attractStart, m.power * (t1 - t0));  // Guess: an endless life
     float h = (t1 - t0) / 10.0f;
     V3 sum = add(attractAt(m, ageFrames, h * 10.0f + t0), attractAt(m, ageFrames, t0));
     for (uint32_t i = 1; i < 10; i += 2) sum = add(sum, scale(attractAt(m, ageFrames, unsignedToFloat(i) * h + t0), 4.0f));
@@ -434,16 +441,23 @@ void stepMove(Particle::Move& m, float dt) {
         for (size_t i = 0; i < 3; ++i) d[i] = distance(m.velocity[i], m.accel[i], r[i], m.addResist[i], t0, t1);
         return d;
     };
+    // The attraction between frames t0 and t1 along the direction: its keyframes integrated over a
+    // life; an endless life (its frame not above 0: 0x4b0397 / 0x4b0719) keeps the start's, the
+    // direction times it times (t1 - t0) times the power (0x4b0587 ff., 0x4b08b9 ff.).
+    auto attract = [&m, ageFrames](float t0, float t1) {
+        if (!(m.frame > 0.0f)) return scale(scale(mul(m.direction, m.attractStart), t1 - t0), m.power);
+        return mul(m.direction, attractDistance(m, ageFrames, t0, t1));
+    };
     uint32_t n = static_cast<uint32_t>(frames) / 10;
     for (uint32_t k = m.ticks; k < n; ++k) {
         float t0 = unsignedToFloat(k * 10), t1 = unsignedToFloat(k * 10 + 10);
         m.tickPos = add(m.tickPos, travel(t0, t1));
-        m.tickPos = add(m.tickPos, mul(m.direction, attractDistance(m, ageFrames, t0, t1)));
+        m.tickPos = add(m.tickPos, attract(t0, t1));
     }
     m.ticks = n;
     float t0 = unsignedToFloat(n * 10);
     m.pos = add(m.tickPos, travel(t0, frames));
-    m.pos = add(m.pos, mul(m.direction, attractDistance(m, ageFrames, t0, frames)));
+    m.pos = add(m.pos, attract(t0, frames));
     m.pos[1] = m.pos[1] - m.gravity * 0.5f * m.gravityFactor * frames * frames;
     for (size_t i = 0; i < 3; ++i) m.velocityNow[i] = velocityAt(m.velocity[i], m.accel[i], r[i], m.addResist[i], frames);
 }
@@ -507,13 +521,42 @@ ParticleSystem::ParticleSystem(ParticleFile file, std::vector<Texture> textures,
         if (!p.i(kLocationBoxAspectBack)) e.aspects &= ~0x20u;
     }
     billboard_ = p.i(kSpriteUseBillboard) != 0;
-    // The number of particles (0x4776b0): the file's, or one between it and the range.
+    // The pool of textures particles pick from (0x4776b0 at 0x477dd1 ff.; Muramasa, Mojika and Slow
+    // Damage alike): the indexes 0 .. texture_count - 1 (0x47cf50), the last moved to the front when
+    // more than one is used (push_front 0x47b920, then pop_back); then texture_use_count of them
+    // taken in turn from the front, or with texture_random each from a random place (GetInt(0,
+    // size - 1); none drawn for the last one left), while any are left.
+    {
+        const uint32_t textureCount = std::min<uint32_t>(static_cast<uint32_t>(p.i(kTextureCount)), 0x10000u);
+        const uint32_t useCount = static_cast<uint32_t>(p.i(kTextureUseCount));
+        std::vector<uint32_t> left;
+        left.reserve(textureCount);
+        for (uint32_t t = 0; t < textureCount; ++t) left.push_back(t);
+        if (useCount > 1 && !left.empty()) {
+            left.insert(left.begin(), textureCount - 1);
+            left.pop_back();
+        }
+        size_t front = 0;
+        for (uint32_t k = 0; k < useCount && front < left.size(); ++k) {
+            if (p.i(kTextureRandom)) {
+                const int32_t last = static_cast<int32_t>(left.size() - front) - 1;
+                const int32_t at = last == 0 ? 0 : random_.nextInt(std::min(last, 0), std::max(last, 0));
+                texturePool_.push_back(left[front + static_cast<size_t>(at)]);
+                left.erase(left.begin() + static_cast<std::ptrdiff_t>(front + static_cast<size_t>(at)));
+            } else {
+                texturePool_.push_back(left[front++]);
+            }
+        }
+    }
+    // The number of particles (0x4776b0): the file's, or one between it and the range; kept (+0x2104)
+    // before the particles are made, which place themselves by it.
     int32_t count = p.i(kOccurParticleNumNum);
     if (p.i(kOccurParticleNumUseRandom)) {
         int32_t other = p.i(kOccurParticleNumRandomRange);
         if (count != other) count = random_.nextInt(std::min(count, other), std::max(count, other));
     }
     count = std::clamp(count, 0, 0x3fff);  // the exe refuses sets of 0xffff / 4 vertices or more
+    count_ = static_cast<uint32_t>(count);
     for (int32_t i = 0; i < count; ++i) {
         auto part = std::make_unique<Particle>();
         part->index = static_cast<uint32_t>(i);
@@ -530,40 +573,29 @@ size_t ParticleSystem::aliveCount() const {
     return n;
 }
 
-void ParticleSystem::initParticle(Particle& o) {
+// The texture a particle draws with (0x47aa80): the pool's first when the file has one texture or
+// uses one; else, of n = texture_use_count - 1, the pool's second when n is 1, or a random one
+// between its second and its n-th (GetInt(1, n)). So with more than one used the pool's first (the
+// file's last texture, unless drawn at random) is never picked. A place past the pool (a file using
+// more than it has) makes the exe read outside its deque; Nyanroid takes the first texture.
+uint32_t ParticleSystem::pickTexture() {
     const ParticleFile& p = file_;
+    size_t at = 0;
+    if (p.i(kTextureCount) != 1 && p.i(kTextureUseCount) != 1) {
+        const int32_t n = p.i(kTextureUseCount) - 1;
+        at = n == 1 ? 1u : static_cast<size_t>(random_.nextInt(std::min(n, 1), std::max(n, 1)));
+    }
+    return at < texturePool_.size() ? texturePool_[at] : 0u;
+}
+
+// Where a particle is made (the emitter's shape, 0x4ace10; sweetpool.exe 0x48ebb0 adds the
+// emitter node's position, `emitterPosition`); the place is the motion's start (0x4b7450).
+void ParticleSystem::placeParticle(Particle& o) {
     MwareRandom& r = random_;
-    o.first = 1;
-    // The texture (0x47aa80): the first, or one of the others when the file uses several (Guess:
-    // the exe's pool of textures in turn is not followed).
-    o.texture = 0;
-    if (textures_.size() > 1 && p.i(kTextureUseCount) > 1) {
-        o.texture = static_cast<uint32_t>(r.nextInt(0, static_cast<int32_t>(textures_.size()) - 1));
-    }
-    o.alive = 1;
-    o.time = 0.0f;
-    if (!p.i(kOccurUseParticleAge)) {
-        o.age = -1.0f;
-    } else {
-        float a = static_cast<float>(p.i(kOccurParticleAgeTime));
-        if (p.i(kOccurParticleAgeUseRandom)) a = between(r, a, static_cast<float>(p.i(kOccurParticleAgeRandomRange)));
-        o.age = a;
-    }
-    o.limit = p.i(kOccurPatturn) ? -1 : p.i(kOccurCount);
-    if (!o.started) {
-        o.repeats = 0;
-        float suspend = static_cast<float>(p.i(kOccurSuspendTime));
-        if (!p.i(kOccurUseDelay)) {
-            o.delay = suspend;
-        } else {
-            float d = static_cast<float>(p.i(kOccurDelayTime));
-            if (p.i(kOccurDelayUseRandom)) d = between(r, d, static_cast<float>(p.i(kOccurDelayRandomRange)));
-            if (p.i(kOccurDelayOrder) == 0) d = d * unsignedToFloat(o.index + 1);
-            o.delay = d + suspend;
-        }
-    }
-    // Where it is made (0x4ace10); the place is the motion's start.
-    auto place = [&o](const V3& at) {  // 0x4b7450
+    const V3 origin = emitterPosition;
+    const bool fromNode = placeOnStart;  // sweetpool.exe's generation
+    auto place = [&o, &origin, fromNode](const V3& shape) {  // 0x4b7450
+        const V3 at = fromNode ? add(origin, shape) : shape;
         o.next = o.now = at;
         o.move.pos = o.move.prev = o.move.last = at;
         o.move.ticks = 0;
@@ -574,13 +606,15 @@ void ParticleSystem::initParticle(Particle& o) {
         place({0.0f, 0.0f, 0.0f});
     } else if (e.type == 2) {
         float angle = e.circleFirst;
-        float n = unsignedToFloat(static_cast<uint32_t>(particles_.size()));
+        float n = unsignedToFloat(count_);
         if (e.circleSpectrum == 0) {
             angle = angle + (360.0f / n) * unsignedToFloat(o.index) + e.circleInterval;
         } else if (e.circleSpectrum == 1) {
             angle = unsignedToFloat(o.index) * e.circleInterval + angle;
         } else if (e.circleSpectrum == 2) {
-            angle = r.nextFloat(0.0f, 360.0f) + e.circleInterval + angle;  // Guess: the range drawn from
+            // A random angle in 0 .. 360 (0x4acf44: 0x476f80 with 0 and 360), then the interval and
+            // the first (Mojika's files use it).
+            angle = r.nextFloat(0.0f, 360.0f) + e.circleInterval + angle;
         }
         V3 axis = normalized(e.circleAxis);
         V3 side = cross({0.0f, 0.0f, 1.0f}, axis);
@@ -592,12 +626,12 @@ void ParticleSystem::initParticle(Particle& o) {
         place(transformCoord(at, rotationAxis(jitter + angle, axis)));
     } else if (e.type == 3) {
         float lat = e.latitude, lon = e.longitude;
-        uint32_t n = static_cast<uint32_t>(particles_.size());
+        uint32_t n = count_;
         if (e.sphereSpectrum == 0) {
             if (o.index != 0) {
                 if (o.index + 1 != n) {
-                    // Rows and columns of a grid (Guess: the grid's side as the square root of the count).
-                    uint32_t side = std::max<uint32_t>(1, static_cast<uint32_t>(std::sqrt(static_cast<float>(n))));
+                    // Rows and columns of a grid between the poles (0x4ad1e4 ff.).
+                    uint32_t side = gridSide(n);
                     uint32_t row = (o.index - 1) / side;
                     uint32_t col = o.index - row - 1;
                     float span = e.latitudeEnd - e.latitude, step = 1.0f / unsignedToFloat(side);
@@ -690,6 +724,41 @@ void ParticleSystem::initParticle(Particle& o) {
         }
         place(transformCoord(at, rotationZXY(e.boxRotate[0], e.boxRotate[1], e.boxRotate[2])));
     }
+}
+
+std::array<float, 3> ParticleSystem::particlePosition(size_t i) const {
+    return i < particles_.size() ? particles_[i]->next : V3{};
+}
+uint32_t ParticleSystem::particleTexture(size_t i) const { return i < particles_.size() ? particles_[i]->texture : 0u; }
+
+void ParticleSystem::initParticle(Particle& o) {
+    const ParticleFile& p = file_;
+    MwareRandom& r = random_;
+    o.first = 1;
+    o.texture = pickTexture();
+    o.alive = 1;
+    o.time = 0.0f;
+    if (!p.i(kOccurUseParticleAge)) {
+        o.age = -1.0f;
+    } else {
+        float a = static_cast<float>(p.i(kOccurParticleAgeTime));
+        if (p.i(kOccurParticleAgeUseRandom)) a = between(r, a, static_cast<float>(p.i(kOccurParticleAgeRandomRange)));
+        o.age = a;
+    }
+    o.limit = p.i(kOccurPatturn) ? -1 : p.i(kOccurCount);
+    if (!o.started) {
+        o.repeats = 0;
+        float suspend = static_cast<float>(p.i(kOccurSuspendTime));
+        if (!p.i(kOccurUseDelay)) {
+            o.delay = suspend;
+        } else {
+            float d = static_cast<float>(p.i(kOccurDelayTime));
+            if (p.i(kOccurDelayUseRandom)) d = between(r, d, static_cast<float>(p.i(kOccurDelayRandomRange)));
+            if (p.i(kOccurDelayOrder) == 0) d = d * unsignedToFloat(o.index + 1);
+            o.delay = d + suspend;
+        }
+    }
+    placeParticle(o);
     // Its own rotations (rotate.x / y / z: type 0 turns by velocity, acceleration and resistance;
     // rotate.z type 1 follows the motion).
     struct SpinKeys {
@@ -775,7 +844,7 @@ void ParticleSystem::initParticle(Particle& o) {
     if (p.i(kTurnFirstAngleUseAbsoluteVector)) {
         t.angle = {p.f(kTurnFirstAngleX), p.f(kTurnFirstAngleY), p.f(kTurnFirstAngleZ)};
     } else if (p.i(kTurnFirstAngleUseUniform)) {
-        float u = (360.0f / unsignedToFloat(static_cast<uint32_t>(particles_.size() > o.index ? particles_.size() : o.index + 1))) *
+        float u = (360.0f / unsignedToFloat(count_)) *
                       unsignedToFloat(o.index) +
                   p.f(kTurnFirstAngleUniformFirstValue);
         float d = p.f(kTurnFirstAngleUniformDuration);
@@ -983,10 +1052,10 @@ void ParticleSystem::initParticle(Particle& o) {
         float angle = (p.f(kMoveCircleDiffuseAngle) + jitter) * idx + p.f(kMoveCircleFirstDiffuseAngle);
         if (p.i(kMoveCircleDiffuseOrder) == 0) {
             if (p.i(kMoveCircleDiffuseType) == 0) {
-                angle = angle + (360.0f / unsignedToFloat(static_cast<uint32_t>(std::max<size_t>(particles_.size(), 1)))) * idx;
+                angle = angle + (360.0f / unsignedToFloat(count_)) * idx;
             }
         } else if (p.i(kMoveCircleDiffuseOrder) == 1) {
-            angle = r.nextFloat(0.0f, 360.0f) + angle;  // Guess: the range drawn from
+            angle = r.nextFloat(0.0f, 360.0f) + angle;  // 0 .. 360 (0x4b4f29: 0x476f80 with 0 and 360)
         }
         V3 axis = normalized({p.f(kMoveCircleRotateX), p.f(kMoveCircleRotateY), p.f(kMoveCircleRotateZ)});
         if (lengthSq(axis) < 1.17549435e-38f) axis = {0.0f, 0.0f, 1.0f};
@@ -999,13 +1068,13 @@ void ParticleSystem::initParticle(Particle& o) {
         float lon = p.f(kMoveSphereLongitudeAngleValue);
         if (p.i(kMoveSphereLongitudeAngleUseRandom)) lon = between(r, lon, p.f(kMoveSphereLongitudeAngleRandomRange));
         if (p.i(kMoveSphereDiffuseType) == 0) {
-            uint32_t n = static_cast<uint32_t>(particles_.size());
+            uint32_t n = count_;
             if (o.index == 0) {
                 lat = 0.0f, lon = 0.0f;
             } else if (o.index + 1 == n) {
                 lat = 180.0f, lon = 0.0f;
             } else {
-                uint32_t side = std::max<uint32_t>(1, static_cast<uint32_t>(std::sqrt(static_cast<float>(n))));  // Guess
+                uint32_t side = gridSide(n);  // 0x4b518b ff.
                 uint32_t row = (o.index - 1) / side;
                 uint32_t col2 = o.index - row - 1;
                 float step = 1.0f / unsignedToFloat(side);
@@ -1096,6 +1165,8 @@ int ParticleSystem::stepParticle(Particle& o, float dt) {
         o.delay = o.delay - dt;
         if (o.delay < 0.0f) {
             o.started = 1;
+            // sweetpool.exe places it again now, where the emitter is (0x47eee3 -> 0x48ebb0).
+            if (placeOnStart) placeParticle(o);
             dt = -o.delay;
             // An endless particle skips whole lives of the time past its start.
             if (o.age > 0.0f && o.repeats >= o.limit && o.limit <= 0) dt = std::fmod(dt, o.age);
@@ -1189,6 +1260,10 @@ void ParticleSystem::setCamera(std::shared_ptr<const CameraView> camera, float d
     positionScale_ = {ps, ps, ps};
 }
 
+void ParticleSystem::placeEmitterNode(const std::array<float, 3>& at) {
+    emitterPosition = transformCoord(at, inverse(local));
+}
+
 Mat4 ParticleSystem::world() const {
     Mat4 w = local;
     w.at(3, 0) *= positionScale_[0];
@@ -1206,7 +1281,16 @@ Mat4 ParticleSystem::world() const {
 }
 
 std::shared_ptr<ParticleBatch> ParticleSystem::build(int targetW, int targetH) {
-    if (!visible_ || !(fade > 0.0f) || textures_.empty()) return nullptr;
+    auto batches = buildBatches(targetW, targetH);
+    for (auto& b : batches) {
+        if (!b->vertices.empty()) return b;
+    }
+    return batches.empty() ? nullptr : batches.front();
+}
+
+std::vector<std::shared_ptr<ParticleBatch>> ParticleSystem::buildBatches(int targetW, int targetH) {
+    std::vector<std::shared_ptr<ParticleBatch>> batches;
+    if (!visible_ || !(fade > 0.0f) || textures_.empty()) return batches;
     // The system's world (0x478930).
     const Mat4 world = this->world();
     // The view and projection (0x478e30): the camera's, or the eye at z = -512 looking at the
@@ -1236,15 +1320,33 @@ std::shared_ptr<ParticleBatch> ParticleSystem::build(int targetW, int targetH) {
         w.at(3, 0) = w.at(3, 1) = w.at(3, 2) = 0.0f;
         board = inverse(v) * inverse(w);
     }
-    auto batch = std::make_shared<ParticleBatch>();
-    const Texture& tex = textures_.front();
-    batch->texture = tex.path;
-    batch->textureWidth = tex.width;
-    batch->textureHeight = tex.height;
-    batch->blendMode = file_.i(kSpriteBlendMode);
-    batch->colorMode = file_.i(kSpriteColorCulcMode);
-    float iw = tex.width > 0 ? 1.0f / static_cast<float>(tex.width) : 0.0f;
-    float ih = tex.height > 0 ? 1.0f / static_cast<float>(tex.height) : 0.0f;
+    // One batch per texture of the pool, in its order (0x478c80); a particle draws into its
+    // texture's (0x4b6d30). A particle of a texture the record lists but Nyanroid has not (a list
+    // shorter than texture_count) draws into the first's.
+    std::vector<size_t> batchOf(textures_.size(), SIZE_MAX);
+    for (uint32_t t : texturePool_) {
+        if (t >= textures_.size() || batchOf[t] != SIZE_MAX) continue;
+        batchOf[t] = batches.size();
+        auto batch = std::make_shared<ParticleBatch>();
+        const Texture& tex = textures_[t];
+        batch->texture = tex.path;
+        batch->textureWidth = tex.width;
+        batch->textureHeight = tex.height;
+        batch->blendMode = file_.i(kSpriteBlendMode);
+        batch->colorMode = file_.i(kSpriteColorCulcMode);
+        batches.push_back(std::move(batch));
+    }
+    if (batches.empty()) {
+        // No pool (a record of no texture count): the first texture, as before.
+        batchOf[0] = 0;
+        auto batch = std::make_shared<ParticleBatch>();
+        batch->texture = textures_.front().path;
+        batch->textureWidth = textures_.front().width;
+        batch->textureHeight = textures_.front().height;
+        batch->blendMode = file_.i(kSpriteBlendMode);
+        batch->colorMode = file_.i(kSpriteColorCulcMode);
+        batches.push_back(std::move(batch));
+    }
     for (auto& up : particles_) {
         Particle& o = *up;
         // 0x4b6630: its rotation (degrees) and the billboard; placed at its position.
@@ -1270,6 +1372,11 @@ std::shared_ptr<ParticleBatch> ParticleSystem::build(int targetW, int targetH) {
         m.at(3, 0) = at[0], m.at(3, 1) = at[1], m.at(3, 2) = at[2];
         // 0x4b6d30: drawn while alive and started.
         if (!o.alive || !o.started) continue;
+        size_t which = o.texture < batchOf.size() ? batchOf[o.texture] : SIZE_MAX;
+        if (which == SIZE_MAX) which = batchOf[0] != SIZE_MAX ? batchOf[0] : 0;
+        ParticleBatch& batch = *batches[which];
+        const float iw = batch.textureWidth > 0 ? 1.0f / static_cast<float>(batch.textureWidth) : 0.0f;
+        const float ih = batch.textureHeight > 0 ? 1.0f / static_cast<float>(batch.textureHeight) : 0.0f;
         float w = o.size.now[0] * particleScale_[0], h = o.size.now[1] * particleScale_[1];
         std::array<float, 4> c{};
         for (size_t i = 0; i < 4; ++i) {
@@ -1290,10 +1397,10 @@ std::shared_ptr<ParticleBatch> ParticleSystem::build(int targetW, int targetH) {
             vtx.x = clip[0], vtx.y = clip[1], vtx.z = clip[2], vtx.w = clip[3];
             vtx.u = uvs[k][0], vtx.v = uvs[k][1];
             vtx.color = c;
-            batch->vertices.push_back(vtx);
+            batch.vertices.push_back(vtx);
         }
     }
-    return batch;
+    return batches;
 }
 
 }  // namespace nyan::diesel
