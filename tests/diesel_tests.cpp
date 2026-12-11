@@ -991,6 +991,57 @@ void testSpriteGeometry() {
     uv = q ? quadPointToUv(*q, 55, 25) : std::nullopt;
     CHECK(uv.has_value());
     CHECK(q && !quadPointToUv(*q, 5, 1));
+
+    // Action compatible mode: quaternions about X, then Y, then Z (Mware's product other * this):
+    // (1, 0, 0) turned -90 degrees about X stays, then -90 about Z goes to (0, -1, 0) (Z first would
+    // give (0, 0, 1)).
+    nyan::diesel::Placement pl;
+    pl.width = pl.height = 0.0f;
+    pl.rotate = {90.0f, 0.0f, 90.0f};
+    pl.quaternions = true;
+    auto r = nyan::diesel::placementMatrix(pl, 0.0f, 0.0f).apply(1.0f, 0.0f, 0.0f);
+    CHECK(near(r[0], 0.0f) && near(r[1], -1.0f) && near(r[2], 0.0f));
+    // Any turn about all three axes is RotationX * RotationY * RotationZ on row vectors.
+    pl.rotate = {25.0f, -40.0f, 70.0f};
+    const float d2r = 0.0174532924f;
+    const auto rq = nyan::diesel::placementMatrix(pl, 0.0f, 0.0f);
+    const auto rm = nyan::diesel::Mat4::rotationX(-25.0f * d2r) * nyan::diesel::Mat4::rotationY(40.0f * d2r) *
+                    nyan::diesel::Mat4::rotationZ(-70.0f * d2r);
+    for (float v : {0.0f, 1.0f, 2.0f}) {
+        auto a1 = rq.apply(1.0f + v, 2.0f - v, 3.0f * v), a2 = rm.apply(1.0f + v, 2.0f - v, 3.0f * v);
+        CHECK(near(a1[0], a2[0]) && near(a1[1], a2[1]) && near(a1[2], a2[2]));
+    }
+    // Flat, the mode draws as the other.
+    SpriteImage a;
+    a.srcW = 100, a.srcH = 50;
+    a.move = Tween(3, 10.0f, 20.0f, 0.0f);
+    a.actionCompatible = 1;
+    q = spriteQuad(a, 1280, 720);
+    CHECK(q && corner(*q, 0, 10, 20) && corner(*q, 3, 110, 70) && near((*q).corner[0][2], 1.0f));
+    // Turned about Y it has depth: w = 1 + z / 1000 about the anchor (here the centre, (60, 45)),
+    // the near side larger. Corner x = +-50 goes to +-25 across and z = +-25 sqrt(3).
+    a.rotate = Tween(3, 0.0f, 60.0f, 0.0f);
+    q = spriteQuad(a, 1280, 720);
+    const float zf = 25.0f * std::sqrt(3.0f) / 1000.0f;
+    const float wl = 1.0f - zf, wr = 1.0f + zf;
+    CHECK(q && near((*q).corner[0][0], 60.0f - 25.0f / wl) && near((*q).corner[0][1], 45.0f - 25.0f / wl) &&
+          near((*q).corner[0][2], wl));
+    CHECK(q && near((*q).corner[3][0], 60.0f + 25.0f / wr) && near((*q).corner[3][1], 45.0f + 25.0f / wr) &&
+          near((*q).corner[3][2], wr));
+    // With the anchor on the left edge the term's centre is not the anchor: the exe puts the anchor
+    // over the half size, (-1, 0), through the world matrix, one pixel from the sprite's centre.
+    a.centerX = 0.0f;
+    q = spriteQuad(a, 1280, 720);
+    auto nearish = [](float x, float y) { return std::fabs(x - y) < 1e-2f; };
+    CHECK(q && nearish((*q).corner[0][0], 8.9143f) && nearish((*q).corner[0][1], 18.8921f) &&
+          nearish((*q).corner[0][2], 0.95756f));
+    CHECK(q && nearish((*q).corner[3][0], 58.9214f) && nearish((*q).corner[3][1], 68.9425f) &&
+          nearish((*q).corner[3][2], 1.04417f));
+    a.centerX = 0.5f;
+    // Mode 0 draws the same turn flat (the eye's orthographic view).
+    a.actionCompatible = 0;
+    q = spriteQuad(a, 1280, 720);
+    CHECK(q && near((*q).corner[0][0], 35.0f) && near((*q).corner[0][1], 20.0f) && near((*q).corner[0][2], 1.0f));
 }
 
 // CTextEnglish's layout (0x4ca640) with a font of fixed cells: letters 10 wide, a space 4, all 20
