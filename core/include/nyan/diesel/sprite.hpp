@@ -90,6 +90,12 @@ struct SpriteImage {
     std::vector<uint8_t> hitMask;          // +0xd4: the part's alpha, made by the update (0x459610)
     uint8_t hitThreshold = 0;              // +0x53c: alpha above it is hit
     int32_t changeCursor = 0;              // +0x138
+    // The update's pointer state, kept only by Totono's, Saya's and sweet pool's exes (totono_en.exe
+    // 0x448d70, Saya_en.exe 0x424710, sweetpool.exe 0x443630; zeroed by the constructors). The offsets
+    // are Totono's and Saya's (sweet pool's: +0xbc, +0xc8):
+    int32_t hitInput = 0;    // +0x158: over it with the left button or Return / keypad Enter in play
+    int32_t overFrames = 0;  // +0x164: updates the pointer has stayed over it
+    uint64_t overStamp = 0;  // +0x56c: the core's pump count at the last update or the constructor
     int32_t textureFiltering = 1;          // +0x638
     float uvOffsetX = 0.0f, uvOffsetY = 0.0f;  // +0x5f4
     float timeScale = 1.0f;                // +0x654

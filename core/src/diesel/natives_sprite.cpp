@@ -166,6 +166,40 @@ struct MovieObject final : ScriptHost::Impl::SoundRecord, ScriptHost::Impl::Movi
     }
 };
 
+bool pointerOver(ScriptHost::Impl& h, const SpriteImage& im, bool firstFrame = false);
+
+// Whether the exe's sprite update keeps the pointer state isOver(flag) and isUp read (+0x158,
+// +0x164): Totono's, Saya's and sweet pool's. Muramasa's, Phantom's, Mojika's and Slow Damage's
+// updates have none (their isOver takes no flag, and they have no isUp).
+bool keepsPointerState(NativeExe exe) {
+    return exe == NativeExe::Totono || exe == NativeExe::Saya || exe == NativeExe::SweetPool;
+}
+
+// The pointer part of the update (totono_en.exe 0x448d70, Saya_en.exe 0x424710, sweetpool.exe
+// 0x443630, the same code at other offsets): for a clickable sprite, +0x158 is cleared, and if the
+// pointer is over it (isOver(0), vtable +0xbc) set when the left button is released, pressed or held
+// (mouse +0x58: 1, 2, 3) or Return / keypad Enter is down (keyboard +0xc, either flag) or released
+// (+0x10); the frames over it (+0x164) count up once per pump (the core's count, ICore +0x2c = core
+// +0x18, Mware 0x100358a0 adds one each pump; not when the last stamp is this pump's), and with
+// setChangeCursor the app's cursor becomes 7 (app +0xcc). Not over: +0x164 is 0. A sprite that is not
+// clickable keeps both. The update ends by stamping the pump count (+0x56c, 0x449594).
+void updatePointerState(ScriptHost::Impl& h, SpriteImage& im) {
+    if (im.clickable) {
+        im.hitInput = 0;
+        if (pointerOver(h, im)) {
+            const auto& kb = h.input.keyboard;
+            int left = h.input.mouse.buttonState(Mouse::Left);
+            im.hitInput = left == 2 || left == 3 || left == 1 || kb.isDown(0x1c, false) || kb.isDown(0x1c, true) ||
+                          kb.isDown(0x9c, false) || kb.isDown(0x9c, true) || kb.isUp(0x1c) || kb.isUp(0x9c);
+            if (im.overStamp != h.frame) ++im.overFrames;
+            if (im.changeCursor) h.cursor = 7;
+        } else {
+            im.overFrames = 0;
+        }
+    }
+    im.overStamp = h.frame;
+}
+
 struct SpriteObject final : NativeObject, FrameTask, Drawable {
     // SQSprite; SQSpriteMask (CSpriteMask: the sprite drawn into a mask texture of its target's size,
     // which setMask(name) hands to other objects); SQSpriteRenderTarget (CSpriteRenderTarget: a
@@ -207,7 +241,7 @@ struct SpriteObject final : NativeObject, FrameTask, Drawable {
     }
     // The update (0x453280): a clickable sprite with the alpha mode makes its mask once its texture
     // is in (0x459610: the part's alpha, 0 outside the texture; a texture without alpha turns the
-    // mode off), then the tweens step.
+    // mode off), then (Totono, Saya, sweet pool) the pointer state, then the tweens step.
     void update(ScriptHost::Impl& h) override {
         if (!img) return;
         SpriteImage& im = *img;
@@ -243,6 +277,7 @@ struct SpriteObject final : NativeObject, FrameTask, Drawable {
                 }
             }
         }
+        if (keepsPointerState(h.exe)) updatePointerState(h, im);
         im.update(h.clock);
         // A movie's volume is applied when it moves or its record or type asks (0x453280).
         if (movie && (im.volumeMoved || movie->dirty || movie->typeMoving())) movie->applyVolume();
@@ -267,6 +302,11 @@ struct SpriteObject final : NativeObject, FrameTask, Drawable {
         release();
         img = std::make_unique<SpriteImage>();
         img->setTimeScale(timeScale);
+        // The constructors stamp the pump count (+0x56c); Totono's, Saya's and sweet pool's set
+        // +0x15c (setChangeCursor) to 1 (totono_en.exe 0x44368e, Saya_en.exe 0x41f1ae, sweetpool.exe
+        // 0x44128c +0xc0).
+        img->overStamp = host->frame;
+        if (keepsPointerState(host->exe)) img->changeCursor = 1;
         // A mask's CSprite starts with blending off (CSpriteMask 0x4a6730 / 0x4a6830: +0x110 = 0, and
         // Mware's setBlend(0)); CNutMask records BLEND_MODE_DISABLE as its first state for the same.
         if (kind == Kind::Mask) img->blendMode = 0;
@@ -1377,8 +1417,11 @@ SQInteger setClickable(HSQUIRRELVM v) {
 
 // Whether the pointer is over the sprite as the last frame drew it (CSprite vtable +0xb0, 0x4587b0):
 // clickable, drawn, the pointer inside the quad (0x4584a0) and, in the alpha mode with its mask made,
-// the part's alpha there above the threshold.
-bool pointerOver(ScriptHost::Impl& h, const SpriteImage& im) {
+// the part's alpha there above the threshold. Totono's, Saya's and sweet pool's take a flag
+// (totono_en.exe 0x44e180, Saya_en.exe 0x429ae0, sweetpool.exe 0x445340): with it, a hit in the
+// alpha mode counts only on the first update over the sprite (+0x164 == 1); without the alpha mode
+// the flag changes nothing.
+bool pointerOver(ScriptHost::Impl& h, const SpriteImage& im, bool firstFrame) {
     if (!im.clickable || !im.drawnQuad) return false;
     auto uv = quadPointToUv(*im.drawnQuad, static_cast<float>(h.input.mouse.x()), static_cast<float>(h.input.mouse.y()));
     if (!uv) return false;
@@ -1388,13 +1431,15 @@ bool pointerOver(ScriptHost::Impl& h, const SpriteImage& im) {
     fx = fx < 0.0f ? 0.0f : std::min(fx, static_cast<float>(im.srcW - 1));
     fy = fy < 0.0f ? 0.0f : std::min(fy, static_cast<float>(im.srcH - 1));
     size_t i = static_cast<size_t>(static_cast<int>(fy)) * static_cast<size_t>(im.srcW) + static_cast<size_t>(static_cast<int>(fx));
-    return i < im.hitMask.size() && im.hitMask[i] > im.hitThreshold;
+    return i < im.hitMask.size() && im.hitMask[i] > im.hitThreshold && (!firstFrame || im.overFrames == 1);
 }
-// isOver() (Muramasa 0x50f900) / isOver(flag) (Totono 0x4e16f0 -> 0x44e180, whose flag also asks
-// for a state Nyanroid does not track yet: ignored, Guess).
+// isOver() (Muramasa 0x50f900) / isOver(flag) (Totono 0x4e16f0 -> 0x44e180, Saya 0x4bd330, sweet
+// pool 0x4c7c00: the flag handed on).
 SQInteger isOver(HSQUIRRELVM v) {
     SPRITE_SELF
-    return pushInt(v, o->img && pointerOver(host(v), *o->img) ? 1 : 0);
+    auto& h = host(v);
+    bool firstFrame = keepsPointerState(h.exe) && sq_gettop(v) >= 2 && argI(v, 2) != 0;
+    return pushInt(v, o->img && pointerOver(h, *o->img, firstFrame) ? 1 : 0);
 }
 // Totono's isDown(trigger) (0x4e1710 -> 0x44e380): over it, and the left button or Return / keypad
 // Enter down (with trigger, only as it goes down).
@@ -1410,13 +1455,13 @@ SQInteger isDown(HSQUIRRELVM v) {
                               kb.isDown(0x9c, false) || kb.isDown(0x9c, true);
     return pushInt(v, down ? 1 : 0);
 }
-// Totono's isUp() (0x4e1730 -> 0x44e570 with 1): the left button or Return / keypad Enter released.
-// The exe also asks a per-sprite state (+0x158) whose writer is not found; Nyanroid asks that the
-// pointer be over the sprite instead (Guess).
+// isUp() (Totono 0x4e1730 -> 0x44e570 with 1, Saya 0x4bd370 -> 0x429ed0, sweet pool 0x4c7c40 ->
+// 0x4456f0): the last update's +0x158 set (the pointer was over the sprite with the button or key in
+// play; the pointer now is not asked), and the left button or Return / keypad Enter released.
 SQInteger isUp(HSQUIRRELVM v) {
     SPRITE_SELF
     auto& h = host(v);
-    if (!o->img || !pointerOver(h, *o->img)) return pushInt(v, 0);
+    if (!o->img || !o->img->hitInput) return pushInt(v, 0);
     const auto& kb = h.input.keyboard;
     bool up = h.input.mouse.buttonState(Mouse::Left) == 1 || kb.isUp(0x1c) || kb.isUp(0x9c);
     return pushInt(v, up ? 1 : 0);
