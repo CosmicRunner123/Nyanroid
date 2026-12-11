@@ -651,6 +651,14 @@ public:
                 std::vector<std::pair<int, int>> buttons = probe(host, &inSelect);
                 if (!inSelect) selectSince_ = 0;
                 else if (!selectSince_) selectSince_ = f;
+                if (reloaded_ && !inSelect && !stack_.empty() && stack_.back().tried == 0) {
+                    // Answered while it was being saved (not by the player's click): counted as its
+                    // first option tried; that save, loaded later, offers the others.
+                    std::printf("== frame %llu: player: choice %d in %s answered while saving\n", ull(f),
+                                stack_.back().number, stack_.back().scene.c_str());
+                    stack_.back().tried = 1;
+                    reloaded_ = false;
+                }
                 if (reloaded_ && buttons.empty() && f > since_ + 300) {
                     std::printf("== frame %llu: player: no choice after the save or load\n", ull(f));
                     reloaded_ = false;
@@ -714,9 +722,13 @@ public:
             }
             case State::Saving:
                 if (f == since_ + 1) host.keyEvent('S', false);
-                // The save's message closed with Return, as a player does.
-                if (f % 4 == 0) host.keyEvent(0x0d, true);
-                if (f % 4 == 1) host.keyEvent(0x0d, false);
+                // The save's message closed with a click (its loop takes IsMouseDownL, as Return),
+                // the pointer in the corner, away from the buttons: a Return or a click over a
+                // button closing the message could go on to the choice (its focused or hovered
+                // option) once the story resumes. None once it has.
+                if (f == since_ + 1) host.pointerEvent(1, 1);
+                if (!resumed_ && f > since_ + 2 && f % 4 == 0) host.mouseButtonEvent(0, true);
+                if (resumed_ || f % 4 == 1) host.mouseButtonEvent(0, false);
                 if (resumed_ && f > since_ + 30) {
                     std::string slot = host.evaluate("return ::System.latest_quicknum");
                     pending_.slot = std::atoi(slot.c_str());
@@ -724,8 +736,9 @@ public:
                     for (auto& e : stack_) {
                         if (e.slot == pending_.slot) e.slot = -1;
                     }
+                    lock(host, pending_);
                     stack_.push_back(pending_);
-                    host.keyEvent(0x0d, false);
+                    host.mouseButtonEvent(0, false);
                     state_ = State::Play;  // the next probe answers it
                     since_ = f;
                     reloaded_ = true;
@@ -792,6 +805,7 @@ private:
     struct Entry {
         std::string scene;
         int number = 0, options = 0, first = 0, tried = 0, slot = -1;
+        bool locked = false;
     };
     enum class State { Play, Settling, Saving, Choosing, Loading };
 
@@ -831,6 +845,31 @@ private:
         return out;
     }
 
+    // A choice's quick save kept from the rotation while it may be loaded again, as a player
+    // protects a save in the save menu: its lock button sets ::Data[slot] to 2 (1 again to unlock;
+    // sys_saveload.nut), and the quick save's CheckOverwrite (sys_quicksave.nut, the same in
+    // Muramasa and Totono) takes an empty slot or else the oldest quick slot not locked. One quick
+    // slot is always left unlocked: with all of them locked the quick save asks to open the save
+    // menu instead. Without it, a search over many choices lost its oldest saves to the rotation.
+    void lock(ScriptHost& host, Entry& e) {
+        if (e.slot < 0) return;
+        std::string r = host.evaluate(
+            "local r = getroottable()\n"
+            "if (!(\"Data\" in r) || !(\"SAVE_QMAXNUM\" in r) || !(\"SAVE_MAXNUM\" in r)) return 0\n"
+            "local n = 0\n"
+            "for (local i = ::SAVE_MAXNUM; i < ::SAVE_QMAXNUM; ++i) if (::Data[i] == 2) ++n\n"
+            "if (n + 2 > ::SAVE_QMAXNUM - ::SAVE_MAXNUM || ::Data[" + std::to_string(e.slot) + "] != 1) return 0\n"
+            "::Data[" + std::to_string(e.slot) + "] = 2\n"
+            "return 1");
+        e.locked = r == "1";
+    }
+
+    void unlock(ScriptHost& host, Entry& e) {
+        if (!e.locked || e.slot < 0) return;
+        host.evaluate("::Data[" + std::to_string(e.slot) + "] = 1; return 0");
+        e.locked = false;
+    }
+
     // The newest choice answered with its next option.
     void answerTop(uint64_t f) {
         loaded_ = false;
@@ -846,10 +885,14 @@ private:
         if (loaded_ && !stack_.empty()) {
             // The last load lost again before its choice came back: that save is no use.
             std::printf("== frame %llu: player: the load of choice %d did not come back to it\n", ull(f), stack_.back().number);
+            unlock(host, stack_.back());
             stack_.back().slot = -1;
         }
         loaded_ = false;
-        while (!stack_.empty() && (stack_.back().tried >= stack_.back().options || stack_.back().slot < 0)) stack_.pop_back();
+        while (!stack_.empty() && (stack_.back().tried >= stack_.back().options || stack_.back().slot < 0)) {
+            unlock(host, stack_.back());
+            stack_.pop_back();
+        }
         if (stack_.empty()) {
             std::printf("== frame %llu: player: lost in %s, no choice left to try again\n", ull(f), scene_.c_str());
             state_ = State::Play;
