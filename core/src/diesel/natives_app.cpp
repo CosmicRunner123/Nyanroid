@@ -909,7 +909,7 @@ SQInteger createPhysicsWorld(HSQUIRRELVM v) {
     if (h.exe != NativeExe::TokyoNecro) return pushInt(v, 0);
     int32_t id = static_cast<int32_t>(argInt(v, 2));
     if (h.physicsWorlds.count(id)) return pushInt(v, -1);
-    h.physicsWorlds.insert(id);
+    h.physicsWorlds[id] = std::make_shared<ScriptHost::Impl::PhysicsWorld>();
     return pushInt(v, 0);
 }
 // deletePhysicsWorld(id): int (0x4f3310 -> 0x42f240): a listed world released and unlisted (0),
@@ -920,27 +920,64 @@ SQInteger deletePhysicsWorld(HSQUIRRELVM v) {
 }
 
 // SQPhysics (muramasa_en.exe 0x542150 ff., totono_en.exe 0x514dd0 ff., phantom.exe 0x14017f630
-// ff.): a task object holding the app's world of an id (+0xb8; Totono +0xbc, Phantom +0xe0), which
-// every method forwards to and which none of the three games can make (createPhysicsWorld): so
-// init(id) finds none and answers 0 (an int: 0x4042a0 pushes it), getGravity sets SQMATH_RET to
-// (0, 0, 0, 0), isActive answers 0, rayTest / sweepTest answer null (with a world, a hit's table of
-// name, normal, position (and distance): a world's bodies are SQRigidBody's, a 3D class), and
-// setGravity / setActive do nothing.
+// ff., TokyoNecro_en.exe 0x4d6330 ff.): a task object holding the app's world of an id (+0xb8;
+// Totono +0xbc, Phantom +0xe0, Tokyo Necro +0x2c), which every method forwards to. init(id) looks
+// the id up in the app's map (Tokyo Necro 0x40c530, which takes a reference on the world it finds)
+// and answers whether it found one (an int: 0x4042a0 pushes it). Every game's Mware but Tokyo
+// Necro's makes no world (createPhysicsWorld), so there init answers 0 and the rest act on none:
+// getGravity sets SQMATH_RET to (0, 0, 0, 0), isActive answers 0, rayTest / sweepTest answer null,
+// setGravity / setActive do nothing. With Tokyo Necro's world (Mware::CPhysics, the IPhysics
+// interface at +0x3c, vtable 0x10176420; constructor 0x10050e00):
+// - setGravity(x, y, z) (0x4d6360 -> +0xc, 0x100514e0) keeps the vector at the interface's +0x1c
+//   and hands it to the Bullet world; getGravity (0x4d63e0 -> +0x10, 0x10051580) answers it as
+//   (x, y, z, 0): (0, -9.80665, 0) as made.
+// - setActive(b) (0x4d64b0 -> +0x50, 0x10051c60) sets the paused byte +0x18 to b == 0; isActive
+//   (0x4d64d0 -> +0x54, 0x10051c80) answers it clear: a new world is paused (the constructor's
+//   byte 1), so 0 until setActive(1).
+// - rayTest / sweepTest (0x4d64e0 / 0x4d67a0 -> +0x48 / +0x44) test the world's bodies; bodies are
+//   SQRigidBody's, which Nyanroid does not make (no script of the game makes one), so no test
+//   hits: null (with a hit, a table of name, normal, position (and distance)).
 struct PhysicsObject final : NativeObject {
     std::string name;
+    std::shared_ptr<ScriptHost::Impl::PhysicsWorld> world;
 };
 NativeObject* makePhysics(HSQUIRRELVM v) {
     auto* o = new PhysicsObject;
     o->name = argString(v, 2);
     return o;
 }
-SQInteger physicsInit(HSQUIRRELVM v) { return pushInt(v, 0); }
-SQInteger physicsNothing(HSQUIRRELVM) { return 0; }
-SQInteger physicsGetGravity(HSQUIRRELVM v) {
-    host(v).setResult(0.0f, 0.0f, 0.0f, 0.0f);
+#define PHYSICS_SELF                                \
+    PhysicsObject* o = self<PhysicsObject>(v);      \
+    if (!o) return sq_throwerror(v, "SQPhysics: not an instance");
+SQInteger physicsInit(HSQUIRRELVM v) {
+    PHYSICS_SELF
+    auto& worlds = host(v).physicsWorlds;
+    auto it = worlds.find(static_cast<int32_t>(argInt(v, 2)));
+    o->world = it == worlds.end() ? nullptr : it->second;
+    return pushInt(v, o->world ? 1 : 0);
+}
+SQInteger physicsSetGravity(HSQUIRRELVM v) {
+    PHYSICS_SELF
+    if (o->world) {
+        for (int i = 0; i < 3; ++i) o->world->gravity[i] = argFloat(v, 2 + i);
+    }
     return 0;
 }
-SQInteger physicsIsActive(HSQUIRRELVM v) { return pushInt(v, 0); }
+SQInteger physicsGetGravity(HSQUIRRELVM v) {
+    PHYSICS_SELF
+    const float* g = o->world ? o->world->gravity : nullptr;
+    host(v).setResult(g ? g[0] : 0.0f, g ? g[1] : 0.0f, g ? g[2] : 0.0f, 0.0f);
+    return 0;
+}
+SQInteger physicsSetActive(HSQUIRRELVM v) {
+    PHYSICS_SELF
+    if (o->world) o->world->paused = argInt(v, 2) == 0;
+    return 0;
+}
+SQInteger physicsIsActive(HSQUIRRELVM v) {
+    PHYSICS_SELF
+    return pushInt(v, o->world && !o->world->paused ? 1 : 0);
+}
 SQInteger physicsNoHit(HSQUIRRELVM v) {
     sq_pushnull(v);
     return 1;
@@ -1017,9 +1054,9 @@ ClassNatives desNatives() {
 
 ClassNatives physicsNatives() {
     return {{{"init", physicsInit},
-             {"setGravity", physicsNothing},
+             {"setGravity", physicsSetGravity},
              {"getGravity", physicsGetGravity},
-             {"setActive", physicsNothing},
+             {"setActive", physicsSetActive},
              {"isActive", physicsIsActive},
              {"rayTest", physicsNoHit},
              {"sweepTest", physicsNoHit}},

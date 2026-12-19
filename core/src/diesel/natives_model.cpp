@@ -15,10 +15,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <memory>
 
 #include "natives.hpp"
+#include "natives_table.hpp"
 #include "nyan/diesel/model.hpp"
 #include "nyan/diesel/model_draw.hpp"
 #include "nyan/diesel/shake.hpp"
@@ -204,7 +206,19 @@ struct MotionLayer {
 // 60 frames a second (the exe's own 16.666666 at 0x5b2d90).
 constexpr float kCoreFrameMs = 1000.0f / 60.0f;
 
-struct ModelObject final : NativeObject, FrameTask, Drawable {
+// The task object's lock, disused and hidable flags (TokyoNecro_en.exe: the natives 0x4964ee,
+// 0x496505, 0x4964c5, 0x4964d7, 0x4964e4, 0x4964fb call vtable +0x84 / +0x88 / +0x8c / +0x90 /
+// +0x64 / +0x68, which SQModel, SQModelCharacter, SQPointLight, SQSprite3D and SQLine share with
+// SQSprite: 0x48c730 / 0x48c740 store and answer the task's +0x4c +0x20 (lock), 0x48c750 /
+// 0x48c760 its +0x24 (disused), 0x48c7b0 / 0x48c7c0 the object's +0x54 (hidable). SQHoloMem's
+// 0x51f91d ff. reach copies of the same code (0x504790, 0x5047a0, 0x5047e0); SQBone's 0x483efb ff.
+// call +0x2c .. +0x38, 0x4816e0 .. 0x481710: its task's +0x28 +0x20 / +0x24). Nothing else reads
+// them here, as for the sprites.
+struct TaskFlags {
+    int32_t lock = 0, disused = 0, hidable = 0;
+};
+
+struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     ScriptHost::Impl* host;
     std::string modelPath;
     std::vector<ModelPart> parts;
@@ -1246,6 +1260,24 @@ SQInteger getEraseT(HSQUIRRELVM v) {
     if (!o) return sq_throwerror(v, "not an instance");
     return pushInt(v, o->erase);
 }
+#define TASK_FLAG(Set, Get, member)                                     \
+    template <typename T>                                               \
+    SQInteger Set(HSQUIRRELVM v) {                                      \
+        T* o = self<T>(v);                                              \
+        if (!o) return sq_throwerror(v, "not an instance");             \
+        o->member = argI(v, 2);                                         \
+        return 0;                                                       \
+    }                                                                   \
+    template <typename T>                                               \
+    SQInteger Get(HSQUIRRELVM v) {                                      \
+        T* o = self<T>(v);                                              \
+        if (!o) return sq_throwerror(v, "not an instance");             \
+        return pushInt(v, o->member);                                   \
+    }
+TASK_FLAG(setLockT, getLockT, lock)
+TASK_FLAG(setDisusedT, getDisusedT, disused)
+TASK_FLAG(setHidableT, getHidableT, hidable)
+#undef TASK_FLAG
 
 // =================================================================================================
 // SQBone
@@ -1254,7 +1286,7 @@ SQInteger getEraseT(HSQUIRRELVM v) {
 // SQBone (create 0x4d4950): a frame of a model task's scene model (CSceneModel +0x84 by name, kept
 // at +0x2c), read through its blended world matrix (the frame interface's +0x10, 0x1003a3f0: main
 // +0x1d4). Here the task and frame names, looked up at each call.
-struct BoneObject final : NativeObject {
+struct BoneObject final : NativeObject, TaskFlags {
     std::string task, frame;
     bool bound = false;
 };
@@ -1425,7 +1457,7 @@ struct HoloCube {
     int32_t locked = 0;
 };
 
-struct HoloMemObject final : NativeObject, FrameTask, Drawable {
+struct HoloMemObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     ScriptHost::Impl* host;
     Tween cameraMove{3, 0.0f, 0.0f, 0.0f}, cameraRotate{3, 0.0f, 0.0f, 0.0f};
     Tween lightMove{3, 0.0f, 0.0f, 0.0f}, lightRotate{3, 0.0f, 0.0f, 0.0f};
@@ -1796,7 +1828,7 @@ SQInteger holoNothing(HSQUIRRELVM v) {
 // Diesel::CPointLight (constructor 0x4f8a30) and its Mware light (+0x50, the scene manager's +0x40):
 // the tweens of position (+0x84), colour (+0xd0), power (+0x104), rotation (+0x148), range (+0x17c,
 // 360) and size (+0x1a8), each with a flag (+0x220 ..) the natives set; the light the draw sees.
-struct PointLightObject final : NativeObject, FrameTask, Drawable {
+struct PointLightObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     ScriptHost::Impl* host;
     Tween move{3, 0.0f, 0.0f, 0.0f};
     Tween color{3, 0.0f, 0.0f, 0.0f};
@@ -2046,7 +2078,7 @@ SQInteger lightSetSplineTimer(HSQUIRRELVM v) {  // 0x4dece0
 // +0x48, a Mware sprite of its size (+0x80), handed to the scene manager (+0x30 slot +0x2c) with
 // blend mode 2 (+0x1c)): the position (+0x594), colour (+0x5e0), fade (+0x4b8), scale and rotation
 // tweens, the centre (+0x690) and pivot (+0x69c), the picture's size (+0x688).
-struct Sprite3DObject final : NativeObject, FrameTask, Drawable {
+struct Sprite3DObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     ScriptHost::Impl* host;
     std::string picture;
     int width = 0, height = 0;
@@ -2339,7 +2371,7 @@ SQInteger s3dSetSplineTimer(HSQUIRRELVM v) {
 // (+0x90 + 0x4c i) and a fade, drawn as a line on the object's target. Index -1 sets both.
 // Fitted: CLine's own update and draw (vtable +0x90 / +0x94 setters) are not read; the line is
 // drawn in screen pixels by the draw list as a thin quad.
-struct LineObject final : NativeObject, FrameTask, Drawable {
+struct LineObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     ScriptHost::Impl* host;
     std::array<Tween, 2> pos{Tween{3, 0.0f, 0.0f, 0.0f}, Tween{3, 0.0f, 0.0f, 0.0f}};
     std::array<Tween, 2> color{Tween{3, 1.0f, 1.0f, 1.0f}, Tween{3, 1.0f, 1.0f, 1.0f}};
@@ -2497,6 +2529,12 @@ ClassNatives modelNatives() {
     ClassNatives c;
     c.make = makeModel;
     c.methods = {{"setPriority", setPriorityT<ModelObject>},
+                 {"setLock", setLockT<ModelObject>},
+                 {"getLock", getLockT<ModelObject>},
+                 {"setDisused", setDisusedT<ModelObject>},
+                 {"getDisused", getDisusedT<ModelObject>},
+                 {"setHidable", setHidableT<ModelObject>},
+                 {"getHidable", getHidableT<ModelObject>},
                  {"getPriority", getPriorityT<ModelObject>},
                  {"setErase", setEraseT<ModelObject>},
                  {"getErase", getEraseT<ModelObject>},
@@ -2572,10 +2610,35 @@ ClassNatives modelNatives() {
     return c;
 }
 
+// SQModelCharacter's natives: SQModel's less those its registration lacks (TokyoNecro_en.exe binds
+// setMaterialTable, setMaterialTexture, setMaterialSampler, setMorph, setMorphWeight and link for
+// SQModel only, so on SQModelCharacter they are script errors: "the index does not exist").
+ClassNatives modelCharacterNatives() {
+    ClassNatives c = modelNatives();
+    const NativeName* listed = nullptr;
+    for (const NativeClass* k = kNativeClasses; k->name[0] && !listed; ++k) {
+        if (std::strcmp(k->name, "SQModelCharacter") == 0) listed = k->methods;
+    }
+    std::vector<NativeImpl> kept;
+    for (const auto& m : c.methods) {
+        bool in = false;
+        for (const NativeName* n = listed; n && n->name[0] && !in; ++n) in = std::strcmp(m.name, n->name) == 0;
+        if (in) kept.push_back(m);
+    }
+    c.methods = std::move(kept);
+    return c;
+}
+
 ClassNatives pointLightNatives() {
     ClassNatives c;
     c.make = makePointLight;
     c.methods = {{"setPriority", setPriorityT<PointLightObject>},
+                 {"setLock", setLockT<PointLightObject>},
+                 {"getLock", getLockT<PointLightObject>},
+                 {"setDisused", setDisusedT<PointLightObject>},
+                 {"getDisused", getDisusedT<PointLightObject>},
+                 {"setHidable", setHidableT<PointLightObject>},
+                 {"getHidable", getHidableT<PointLightObject>},
                  {"getPriority", getPriorityT<PointLightObject>},
                  {"setErase", setEraseT<PointLightObject>},
                  {"getErase", getEraseT<PointLightObject>},
@@ -2627,6 +2690,12 @@ ClassNatives sprite3DNatives() {
     ClassNatives c;
     c.make = makeSprite3D;
     c.methods = {{"setPriority", setPriorityT<Sprite3DObject>},
+                 {"setLock", setLockT<Sprite3DObject>},
+                 {"getLock", getLockT<Sprite3DObject>},
+                 {"setDisused", setDisusedT<Sprite3DObject>},
+                 {"getDisused", getDisusedT<Sprite3DObject>},
+                 {"setHidable", setHidableT<Sprite3DObject>},
+                 {"getHidable", getHidableT<Sprite3DObject>},
                  {"getPriority", getPriorityT<Sprite3DObject>},
                  {"setErase", setEraseT<Sprite3DObject>},
                  {"getErase", getEraseT<Sprite3DObject>},
@@ -2689,6 +2758,10 @@ ClassNatives boneNatives() {
     ClassNatives c;
     c.make = makeBone;
     c.methods = {{"create", boneCreate},
+                 {"setLock", setLockT<BoneObject>},
+                 {"getLock", getLockT<BoneObject>},
+                 {"setDisused", setDisusedT<BoneObject>},
+                 {"getDisused", getDisusedT<BoneObject>},
                  {"getPosition", boneGetPosition},
                  {"getRotate", boneGetRotate},
                  {"attachRigidBody", boneAttachRigidBody},
@@ -2705,6 +2778,12 @@ ClassNatives holoMemNatives() {
     ClassNatives c;
     c.make = makeHoloMem;
     c.methods = {{"setPriority", setPriorityT<HoloMemObject>},
+                 {"setLock", setLockT<HoloMemObject>},
+                 {"getLock", getLockT<HoloMemObject>},
+                 {"setDisused", setDisusedT<HoloMemObject>},
+                 {"getDisused", getDisusedT<HoloMemObject>},
+                 {"setHidable", setHidableT<HoloMemObject>},
+                 {"getHidable", getHidableT<HoloMemObject>},
                  {"getPriority", getPriorityT<HoloMemObject>},
                  {"setErase", setEraseT<HoloMemObject>},
                  {"getErase", getEraseT<HoloMemObject>},
@@ -2755,6 +2834,12 @@ ClassNatives lineNatives() {
     ClassNatives c;
     c.make = makeLine;
     c.methods = {{"setPriority", setPriorityT<LineObject>},
+                 {"setLock", setLockT<LineObject>},
+                 {"getLock", getLockT<LineObject>},
+                 {"setDisused", setDisusedT<LineObject>},
+                 {"getDisused", getDisusedT<LineObject>},
+                 {"setHidable", setHidableT<LineObject>},
+                 {"getHidable", getHidableT<LineObject>},
                  {"getPriority", getPriorityT<LineObject>},
                  {"setErase", setEraseT<LineObject>},
                  {"getErase", getEraseT<LineObject>},

@@ -265,8 +265,13 @@ struct ScriptHost::Impl {
     std::map<std::string, std::shared_ptr<const ModelFile>> modelFiles;
     // Tokyo Necro's motions (.anm) by path, as read (null: the file is missing or bad).
     std::map<std::string, std::shared_ptr<const MotionFile>> motionFiles;
-    // The app's physics worlds by id (+0x124): only Tokyo Necro's Mware.dll makes them.
-    std::set<int32_t> physicsWorlds;
+    // The app's physics worlds by id (+0x124): only Tokyo Necro's Mware.dll makes them
+    // (Mware::CPhysics, natives_app.cpp). Shared: an SQPhysics that found one keeps it.
+    struct PhysicsWorld {
+        float gravity[3] = {0.0f, -9.80665f, 0.0f};  // CPhysics +0x58 (the interface's +0x1c)
+        bool paused = true;                           // +0x54 (the interface's +0x18)
+    };
+    std::map<int32_t, std::shared_ptr<PhysicsWorld>> physicsWorlds;
 
     // The app (natives_app.cpp): input, the system settings, the window, fonts and sound volumes.
     Input input;
