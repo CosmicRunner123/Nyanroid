@@ -13,6 +13,7 @@
 #include <ctime>
 
 #include "natives.hpp"
+#include "nyan/common/sjis.hpp"
 
 namespace nyan::diesel {
 
@@ -268,8 +269,21 @@ SQInteger getFileTime(HSQUIRRELVM v) {
 // height (+0x50 / +0x54), what a missing character's glyph takes (0x453240). 0 if the .bin does
 // not read whole or a page does not open (0x4531e4), else 1: the loader's bool goes back as an int,
 // since the exe binds loadFont with the binder mountFile uses (0x48acb0; its dispatcher 0x48b9a0 ->
-// 0x48c240 takes two strings and pushes the result through 0x44c1f0, type OT_INTEGER). Only Tokyo Necro's scripts call it. Its glyphs
-// (pictures cut from the pages) are not drawn yet: a text in the font uses a substitute face.
+// 0x48c240 takes two strings and pushes the result through 0x44c1f0, type OT_INTEGER). Only Tokyo
+// Necro's scripts call it. Each record's key is its character as one UTF-16 unit (the bytes, the
+// low one left out when 0, through the Shift-JIS to UTF-16 conversion 0x405520; the first unit);
+// a key met again keeps its first record (0x453400 finds it, nothing is added). Its glyphs are
+// the pages' parts, drawn as they are (see BitmapTextFont).
+// The first UTF-16 unit of UTF-8 text (0 for none; a character past U+FFFF: its high surrogate).
+uint32_t firstUtf16Unit(const std::string& s) {
+    if (s.empty()) return 0;
+    const auto* b = reinterpret_cast<const unsigned char*>(s.data());
+    uint32_t c = b[0];
+    size_t extra = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+    if (extra) c &= 0x3fu >> extra;
+    for (size_t i = 1; i <= extra && i < s.size(); ++i) c = c << 6 | (b[i] & 0x3fu);
+    return c > 0xffff ? 0xd800 + ((c - 0x10000) >> 10) : c;
+}
 SQInteger loadFont(HSQUIRRELVM v) {
     auto& h = host(v);
     std::string name = argString(v, 2), dir = argString(v, 3);
@@ -295,10 +309,26 @@ SQInteger loadFont(HSQUIRRELVM v) {
         }
     }
     auto& font = h.fonts[name];
+    auto glyphs = std::make_shared<std::unordered_map<uint32_t, std::shared_ptr<const GlyphImage>>>();
     for (size_t i = 0; i < n; ++i) {
-        font.bitmapCellWidth = std::max<int32_t>(font.bitmapCellWidth, (*bin)[i * 9 + 2]);
-        font.bitmapCellHeight = std::max<int32_t>(font.bitmapCellHeight, (*bin)[i * 9 + 3]);
+        const uint8_t* r = bin->data() + i * 9;
+        font.bitmapCellWidth = std::max<int32_t>(font.bitmapCellWidth, r[2]);
+        font.bitmapCellHeight = std::max<int32_t>(font.bitmapCellHeight, r[3]);
+        std::string sjis;
+        if (r[0] != 0) sjis += static_cast<char>(r[0]);
+        sjis += static_cast<char>(r[1]);
+        const uint32_t key = firstUtf16Unit(sjisToUtf8(sjis));
+        if (glyphs->count(key)) continue;
+        auto g = std::make_shared<GlyphImage>();
+        g->codepoint = key;
+        g->pitch = g->cellWidth = g->advance = r[2];
+        g->rows = g->cellHeight = r[3];
+        g->pageX = r[4] | r[5] << 8;
+        g->pageY = r[6] | r[7] << 8;
+        g->page = f.bitmap + std::to_string(r[8]) + ".png";
+        (*glyphs)[key] = std::move(g);
     }
+    font.bitmapGlyphs = std::move(glyphs);
     return pushInt(v, 1);
 }
 // loadSystemFont: a Windows font by name. Muramasa's takes a table (0x4f22c0 -> 0x44f630: name,
@@ -715,7 +745,7 @@ std::shared_ptr<FontInstance> ScriptHost::Impl::fontInstance(const std::string& 
     if (!face) {
         face = substituteFace();
         if (!spec.bitmap.empty()) {
-            if (log) log("font " + name + ": bitmap font " + spec.bitmap + " not drawn yet; using a substitute");
+            if (log) log("font " + name + ": bitmap font " + spec.bitmap + " not loaded; using a substitute");
         } else if (log) {
             log("font " + name + ": no face \"" + spec.systemName + "\"; using a substitute");
         }

@@ -31,6 +31,24 @@ struct PoolFont final : TextFont {
     int maxWidth() const override { return font->cellWidth(); }
 };
 
+// A bitmap font of the pool (loadFont's Diesel::CBitmapFont, TokyoNecro_en.exe vtable 0x5a8de4):
+// vtable +0x1c (0x453240) answers a character's page, its place there and its size (the italic
+// key, the character | 0x80000000, is never in the map); one not in the map is the cell
+// (+0x50 / +0x54) with no page: a blank of the cell's width. +0x20 (0x4532e0) is the cell. The
+// glyph sits at its cell's top-left, as wide as it advances.
+struct BitmapTextFont final : TextFont {
+    std::shared_ptr<const std::unordered_map<uint32_t, std::shared_ptr<const GlyphImage>>> glyphs;
+    int cellW = 0, cellH = 0;
+    TextGlyph glyph(uint32_t code, bool italic) override {
+        if (!italic) {
+            if (auto it = glyphs->find(code); it != glyphs->end()) return {it->second->cellWidth, it->second->cellHeight, 0, 0, it->second};
+        }
+        return {cellW, cellH, 0, 0, nullptr};
+    }
+    int height() const override { return cellH; }
+    int maxWidth() const override { return cellW; }
+};
+
 struct TextImage final : SmoothHoldSource {
     TextImage() { node.smoothSource = this; }
     TextImage(const TextImage&) = delete;
@@ -140,9 +158,18 @@ struct TextImage final : SmoothHoldSource {
         return (minRate - maxRate) * s * s + maxRate;
     }
     // A font of the app's pool by name (only names it registered: a layout without one fails).
-    static std::shared_ptr<FontInstance> poolFont(ScriptHost::Impl& h, const std::string& name) {
-        if (h.fonts.find(name) == h.fonts.end()) return nullptr;
-        return h.fontInstance(name);
+    static std::shared_ptr<TextFont> poolFont(ScriptHost::Impl& h, const std::string& name) {
+        auto it = h.fonts.find(name);
+        if (it == h.fonts.end()) return nullptr;
+        if (auto b = bitmapFont(it->second)) return b;
+        return std::make_shared<PoolFont>(h.fontInstance(name));
+    }
+    static std::shared_ptr<TextFont> bitmapFont(const ScriptHost::Impl::Font& spec) {
+        if (!spec.bitmapGlyphs) return nullptr;
+        auto b = std::make_shared<BitmapTextFont>();
+        b->glyphs = spec.bitmapGlyphs;
+        b->cellW = spec.bitmapCellWidth, b->cellH = spec.bitmapCellHeight;
+        return b;
     }
     void clear() {  // 0x4d70a0
         text.clear();
@@ -165,8 +192,7 @@ struct TextImage final : SmoothHoldSource {
             clear();
             return -1;
         }
-        PoolFont m(main), r(ruby);
-        if (!layout.layout(s, text, m, r, settings, h.lineBreaks)) return -1;
+        if (!layout.layout(s, text, *main, *ruby, settings, h.lineBreaks)) return -1;
         layout.cornerOffsets(settings, fixRules);  // 0x4d2cf0's vt+0x88
         if (s.empty()) return 0;
         glyphFilter = GlyphFilter{};  // the batches made again (sweetpool.exe 0x4980e0)
@@ -514,7 +540,14 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
                     for (const auto& tw : c.color) d.smoothHold |= h.tweenHold(tw, h.previewing);
                 }
             }
-            d.glyph = c.image;
+            if (!c.image->page.empty()) {
+                // A bitmap font's glyph: its page's part, the vertex colours tinting it.
+                d.kind = DrawItem::Kind::Texture;
+                d.texture = c.image->page;
+                d.srcX = c.image->pageX, d.srcY = c.image->pageY;
+            } else {
+                d.glyph = c.image;
+            }
             d.srcW = c.image->pitch;
             d.srcH = c.image->rows;
             // The colours as packed bytes and the alpha byte (int)(a x 255) (0x4d4a8d); the draw
@@ -599,7 +632,8 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
                 const auto& y = frames[j];
                 if (x.size() != y.size()) return false;
                 for (size_t q = 0; q < x.size(); ++q) {
-                    if (x[q].item.glyph != y[q].item.glyph || x[q].alphaByte != y[q].alphaByte ||
+                    if (x[q].item.glyph != y[q].item.glyph || x[q].item.texture != y[q].item.texture ||
+                        x[q].item.srcX != y[q].item.srcX || x[q].item.srcY != y[q].item.srcY || x[q].alphaByte != y[q].alphaByte ||
                         x[q].item.quad.corner != y[q].item.quad.corner || x[q].item.color != y[q].item.color)
                         return false;
                 }
@@ -622,14 +656,16 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             // (The preview makes no font instance: one the frame's own layout did not make is left
             // out, and the shadow with it: the frame drew none, so nothing pairs with it.)
             bool fontsReady = true;
-            auto peek = [&](const std::string& n) -> std::shared_ptr<FontInstance> {
-                if (h.fonts.find(n) == h.fonts.end()) return nullptr;
+            auto peek = [&](const std::string& n) -> std::shared_ptr<TextFont> {
+                auto spec = h.fonts.find(n);
+                if (spec == h.fonts.end()) return nullptr;
+                if (auto b = TextImage::bitmapFont(spec->second)) return b;
                 auto it = h.fontInstances.find(n);
                 if (it == h.fontInstances.end()) {
                     fontsReady = false;
                     return nullptr;
                 }
-                return it->second;
+                return std::make_shared<PoolFont>(it->second);
             };
             auto main = h.previewing ? peek(t.font) : TextImage::poolFont(h, t.font);
             auto ruby = h.previewing ? peek(t.rubyFont) : TextImage::poolFont(h, t.rubyFont);

@@ -53,6 +53,10 @@ struct GlyphImage {
     // GGO_GRAY8_BITMAP's levels themselves (0..64, same layout; empty without antialiasing): the
     // blit with an alpha bias (blitGlyph) needs them, 63 and 64 both spreading to 255 above.
     std::vector<uint8_t> levels;
+    // A bitmap font's glyph (Diesel::CBitmapFont, loadFont): no coverage; the part of its page
+    // (pageX, pageY, pitch x rows) is drawn, tinted by the text's colours.
+    std::string page;
+    int pageX = 0, pageY = 0;
 };
 
 // A font as CreateFontW(-size, 0, 0, 0, weight, ...) makes it of a face (0x1004ff00): TEXTMETRIC's

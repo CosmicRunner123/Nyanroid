@@ -273,6 +273,8 @@ struct ScriptHost::Impl {
         // "<n>.png" after it), and its cell (the largest glyph's width and height).
         std::string bitmap;
         int32_t bitmapCellWidth = 0, bitmapCellHeight = 0;
+        // Its glyphs by UTF-16 unit (each record's Shift-JIS character), as 0x452ce0 keeps them.
+        std::shared_ptr<const std::unordered_map<uint32_t, std::shared_ptr<const GlyphImage>>> bitmapGlyphs;
         std::string systemName;  // a Windows font by name (loadSystemFont)
         int32_t size = 24, weight = 400, charset = 0, vertical = 0, noAA = 0;
         float bias = 0.0f;
