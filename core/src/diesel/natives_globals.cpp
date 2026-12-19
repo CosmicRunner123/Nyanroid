@@ -103,6 +103,7 @@ ClassNatives classNatives(const std::string& className) {
     if (className == "SQAction1D") return action1DNatives();
     if (className == "SQProcess") return processNatives();
     if (className == "SQCamera") return cameraNatives();
+    if (className == "SQNull3D") return null3DNatives();
     if (className == "SQScene") return sceneNatives();
     if (className == "SQParticle") return particleNatives();
     if (className == "SQApp") return appNatives();

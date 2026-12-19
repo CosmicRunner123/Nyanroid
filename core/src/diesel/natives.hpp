@@ -14,6 +14,7 @@ namespace nyan::diesel {
 
 ClassNatives action1DNatives();  // natives_action.cpp
 ClassNatives processNatives();
+ClassNatives null3DNatives();    // natives_camera.cpp
 ClassNatives cameraNatives();    // natives_camera.cpp
 ClassNatives sceneNatives();     // natives_scene.cpp
 ClassNatives particleNatives();  // natives_particle.cpp
