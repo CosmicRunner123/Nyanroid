@@ -16,6 +16,8 @@ struct NativeName {
     uint32_t saya;
     uint32_t slowdamage;  // slow_damage_en.exe
     uint32_t sweetpool;   // sweetpool.exe
+    uint32_t tokyonecro;  // TokyoNecro_en.exe
+    uint32_t togainu;     // togainunochi.exe
     // "ret(arg, ...)" with int, float, string, object, instance, ? (not read); "" if unknown.
     const char* signature;
 };
@@ -30,7 +32,7 @@ extern const NativeName kGlobals[];
 extern const NativeClass kNativeClasses[];
 
 // The table's exes, by the file name (any case) and bitness of the running one; Unknown for any other.
-enum class NativeExe { Muramasa, Totono, Phantom, Mojika, Saya, SlowDamage, SweetPool, Unknown };
+enum class NativeExe { Muramasa, Totono, Phantom, Mojika, Saya, SlowDamage, SweetPool, TokyoNecro, Togainu, Unknown };
 NativeExe nativeExe(const std::string& fileName, bool is64);
 // The native's address in that exe (0: not registered by it; Unknown: none).
 uint64_t nativeAddress(const NativeName& n, NativeExe exe);

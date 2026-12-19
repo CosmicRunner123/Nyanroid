@@ -383,8 +383,9 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         for (auto& t : img->fontColor) t.step(h.clock);
         for (auto& t : img->shadowColor) t.step(h.clock);
         // sweetpool.exe's SQText update (0x4d8c60): each filter's tween stepped; while it ran, or
-        // when its timer was set, its value goes to the CText and its batches.
-        if (h.exe == NativeExe::SweetPool) {
+        // when its timer was set, its value goes to the CText and its batches. TokyoNecro_en.exe's
+        // update (0x4b3cd0) is the same code.
+        if (h.exe == NativeExe::SweetPool || h.exe == NativeExe::TokyoNecro) {
             for (int f = kBalance; f <= kShading; ++f) {
                 bool stepped = filterTween(static_cast<Filter>(f)).step(h.clock);
                 if (stepped || filters.dirty[static_cast<size_t>(f)]) {
@@ -732,8 +733,9 @@ SQInteger setField(HSQUIRRELVM v) {
     o->img->settings.fieldWidth = argI(v, 2);
     o->img->settings.fieldHeight = argI(v, 3);
     // sweetpool.exe's setField takes the width and height only (0x4d91c0 -> CText vtable +0x78,
-    // 0x49a320: +0xb4 / +0xb8, then printed again if it holds text); it has no field type.
-    if (host(v).exe != NativeExe::SweetPool) o->img->settings.fieldType = argI(v, 4);
+    // 0x49a320: +0xb4 / +0xb8, then printed again if it holds text); it has no field type. So does
+    // TokyoNecro_en.exe's (0x4b4230 -> CText +0x78).
+    if (host(v).exe != NativeExe::SweetPool && host(v).exe != NativeExe::TokyoNecro) o->img->settings.fieldType = argI(v, 4);
     o->img->relayout(host(v));
     return 0;
 }

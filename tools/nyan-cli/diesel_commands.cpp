@@ -43,7 +43,7 @@ namespace {
 void usage() {
     std::puts(
         "  Diesel Engine folders (Muramasa, You and Me and Her, Phantom of Inferno, Mojika, The Song of Saya,\n"
-        "  Slow Damage, sweet pool):\n"
+        "  Slow Damage, sweet pool, Tokyo Necro, Togainu no Chi - Lost Blood):\n"
         "  nyan-cli info    <game-dir>                   The exe, the archive key, setting.ini, the archives\n"
         "  nyan-cli list    <game-dir> [filter]          Archive entries in search order (* = hidden by a\n"
         "                                                later archive with the same name)\n"

@@ -135,7 +135,8 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
     // 0x5371c0: the fade, the colour and the matrix go to the system. sweetpool.exe's (0x4f0a20,
     // before the draw 0x4f09e0, in begin 0x4f0fd0 and reset 0x4f1040) also puts the emitter's node
     // (CParticleEmitter +0x24, 0x45b6e0) at the emitter's move plus the system's (+0x530 + +0x3ec)
-    // through the inverse of that matrix: the emitter in the system's space.
+    // through the inverse of that matrix: the emitter in the system's space. TokyoNecro_en.exe's
+    // begin (0x4cb350) and reset (0x4cb3c0) are sweet pool's code.
     void handOver() {
         if (!system) return;
         system->fade = fade.now[0];
@@ -144,7 +145,7 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
         m *= Mat4::scaling(scale.now[0], scale.now[1], scale.now[2]);
         m *= Mat4::translation(move.now[0], move.now[1], move.now[2]);
         system->local = m;
-        if (host->exe == NativeExe::SweetPool) {
+        if (host->exe == NativeExe::SweetPool || host->exe == NativeExe::TokyoNecro) {
             system->placeEmitterNode({emitterMove.now[0] + move.now[0], emitterMove.now[1] + move.now[1],
                                       emitterMove.now[2] + move.now[2]});
         }
@@ -235,8 +236,9 @@ void makeSystem(ParticleObject* o, ScriptHost::Impl& h, ParticleFile file, int32
     o->system = std::make_unique<ParticleSystem>(std::move(file), std::move(textures), static_cast<int32_t>(o->seed));
     o->system->setCamera(nullptr, 512.0f, 45.0f, h.screenWidth(), h.screenHeight());
     o->system->timeScale = o->timeScale;
-    // sweetpool.exe places a particle again where the emitter is when its delay ends (0x47ee70).
-    o->system->placeOnStart = h.exe == NativeExe::SweetPool;
+    // sweetpool.exe places a particle again where the emitter is when its delay ends (0x47ee70);
+    // TokyoNecro_en.exe too (0x45b570, the same code with one field 4 bytes on, +0x20d8).
+    o->system->placeOnStart = h.exe == NativeExe::SweetPool || h.exe == NativeExe::TokyoNecro;
     o->renderingScene = renderingScene;
 }
 

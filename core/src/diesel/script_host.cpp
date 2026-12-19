@@ -519,8 +519,9 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
         h.lineBreaks = h.lineBreakDefaults;
         h.olderText = !game.exe.containsString("/SMALL");
         h.exe = nativeExe(game.exe.fileName, game.exe.is64);
-        if (h.exe == NativeExe::SweetPool) {
-            h.curveLimit = 0x3c;  // 61 curves (0x448e97)
+        if (h.exe == NativeExe::SweetPool || h.exe == NativeExe::TokyoNecro) {
+            // 61 curves (sweetpool.exe 0x448e97; TokyoNecro_en.exe's setter 0x423940 is the same code)
+            h.curveLimit = 0x3c;
             h.unsignedCurveArgs = true;
         }
         h.config.launcherTag = game.launcherTag;

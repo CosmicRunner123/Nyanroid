@@ -185,10 +185,13 @@ struct MovieObject final : ScriptHost::Impl::SoundRecord, ScriptHost::Impl::Movi
 bool pointerOver(ScriptHost::Impl& h, const SpriteImage& im, bool firstFrame = false);
 
 // Whether the exe's sprite update keeps the pointer state isOver(flag) and isUp read (+0x158,
-// +0x164): Totono's, Saya's and sweet pool's. Muramasa's, Phantom's, Mojika's and Slow Damage's
-// updates have none (their isOver takes no flag, and they have no isUp).
+// +0x164): Totono's, Saya's, sweet pool's, Tokyo Necro's (0x41e0a0, sweet pool's code) and Togainu
+// no Chi's (togainunochi.exe 0x424b20, Totono's code; +0x15c = 1 in the CSprite constructor at
+// 0x41f43e). Muramasa's, Phantom's, Mojika's and Slow Damage's updates have none (their isOver takes
+// no flag, and they have no isUp).
 bool keepsPointerState(NativeExe exe) {
-    return exe == NativeExe::Totono || exe == NativeExe::Saya || exe == NativeExe::SweetPool;
+    return exe == NativeExe::Totono || exe == NativeExe::Saya || exe == NativeExe::SweetPool ||
+           exe == NativeExe::TokyoNecro || exe == NativeExe::Togainu;
 }
 
 // The pointer part of the update (totono_en.exe 0x448d70, Saya_en.exe 0x424710, sweetpool.exe
