@@ -1463,8 +1463,11 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
     r.scene = scene;
     // The story going on after a save or load: the framework's "Resume:" lines; The Song of Saya's
     // interpreter resumes its tag script with N1_ResumeADV (traced: its dialogs end so).
+    // Tokyo Necro's framework prints no "Resume:": its quick save, and the script its load runs
+    // after LoadVMState, end in ResumeBootstart, which resumes the paused story.
     auto resumed = [&](const std::string& l) {
-        return l.rfind("script: Resume:", 0) == 0 || (n1 && l.rfind("call N1_ResumeADV", 0) == 0);
+        return l.rfind("script: Resume:", 0) == 0 || (n1 && l.rfind("call N1_ResumeADV", 0) == 0) ||
+               l.rfind("call ResumeBootstart", 0) == 0;
     };
     std::vector<std::string> lines;
     auto saves = makeMemorySaveStore();
@@ -1748,7 +1751,7 @@ int cmdPlayAll(const std::string& dir, const std::string& only, uint64_t maxFram
     if (roundTrip) {
         // The framework's save and load functions mark the frames the round trip compares.
         const char* t = std::getenv("NYAN_DIESEL_TRACE");
-        std::string list = std::string(t ? t : "") + (t && *t ? "," : "") + "SaveVMState,LoadVMState";
+        std::string list = std::string(t ? t : "") + (t && *t ? "," : "") + "SaveVMState,LoadVMState,ResumeBootstart";
         setenv("NYAN_DIESEL_TRACE", list.c_str(), 1);
     }
     DirectoryGameFolder folder(dir);
