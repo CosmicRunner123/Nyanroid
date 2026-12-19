@@ -1965,8 +1965,8 @@ const NativeName kSQTrophy[] = {
     {"", 0, 0, 0, 0, 0, 0, 0, 0x0, 0x0, ""},
 };
 
-// Saya_en.exe only: its tag script reader (registered at 0x51b020) and .ini reader (0x520700),
-// natives_n1.cpp.
+// Saya_en.exe and togainunochi.exe: the tag script reader (registered at 0x51b020; togainunochi.exe's
+// binding group 0x51c3d0) and .ini reader (0x520700; 0x521740), natives_n1.cpp.
 const NativeName kSQN1ScriptReader[] = {
     {"read", 0, 0, 0, 0, 0x51b280, 0x0, 0x0, 0x0, 0x51c630, "int(string)"},
     {"getLine", 0, 0, 0, 0, 0x51b330, 0x0, 0x0, 0x0, 0x51c6e0, "object(int)"},
@@ -2189,7 +2189,7 @@ const NativeClass kNativeClasses[] = {
     {"SQPhysics", kSQPhysics, true},
     // phantom.exe only (Steam achievements; registered only where the exe has it).
     {"SQTrophy", kSQTrophy, true},
-    // Saya_en.exe only.
+    // Saya_en.exe and togainunochi.exe.
     {"SQN1ScriptReader", kSQN1ScriptReader, true},
     {"SQIniFileReader", kSQIniFileReader, true},
     // slow_damage_en.exe only.

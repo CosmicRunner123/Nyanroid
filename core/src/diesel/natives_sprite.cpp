@@ -2387,7 +2387,9 @@ ClassNatives spriteRenderTargetNatives() {
 // 0x421720) and setShadingPower (0x4c64c0: a tween, curve limited as the other setters; its value
 // clamped to 0 .. 1 on the way, 0x4f5e90 -> 0x421750) are the child's material shading, as a
 // sprite's. Nyanroid makes the target and keeps the settings; the child, a blurred copy of the
-// screen through the mask, is not drawn yet.
+// screen through the mask, is not drawn yet. Fitted (not traced): the target's size is taken as the
+// screen's (the device's in Mware) and it is marked as a capture (Nyanroid's own flag for a target
+// that takes the screen as drawn so far).
 SQInteger createShadeMask(HSQUIRRELVM v) {
     SPRITE_SELF
     auto& h = host(v);
