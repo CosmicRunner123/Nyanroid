@@ -2386,10 +2386,14 @@ ClassNatives spriteRenderTargetNatives() {
 // the target itself is not drawn. setShadingParameter (0x4c6490 -> 0x4f5e60 -> child CSprite
 // 0x421720) and setShadingPower (0x4c64c0: a tween, curve limited as the other setters; its value
 // clamped to 0 .. 1 on the way, 0x4f5e90 -> 0x421750) are the child's material shading, as a
-// sprite's. Nyanroid makes the target and keeps the settings; the child, a blurred copy of the
-// screen through the mask, is not drawn yet. Fitted (not traced): the target's size is taken as the
-// screen's (the device's in Mware) and it is marked as a capture (Nyanroid's own flag for a target
-// that takes the screen as drawn so far).
+// sprite's. The surface its sprites draw into and the child's mask are the IShadeMask itself
+// (vtable +0x2d0, 0x4f59c0, answers +0x54c; Mware's IShadeMask vtable 0x101716b0: +0xc 0x10010330 /
+// +0x14 0x10010390 make its texture, device +0x54 at the back buffer's size, +0x10 answers it), not
+// a render target of the CSpriteRenderTarget's: the clear word it set (+0x530, 0xffff0000) is never
+// used, its draw being replaced. Nyanroid draws the child in layout() (a capture of the screen
+// through the target as a mask, the shading filter on). Fitted (not traced): the target's size is
+// taken as the screen's (the device's in Mware), its texture cleared to transparent each frame (as
+// Nyanroid's masks are), and the mask read as Nyanroid's masks are (the texture's alpha).
 SQInteger createShadeMask(HSQUIRRELVM v) {
     SPRITE_SELF
     auto& h = host(v);
@@ -2400,7 +2404,8 @@ SQInteger createShadeMask(HSQUIRRELVM v) {
     im.textureWidth = im.srcW = h.screenWidth();
     im.textureHeight = im.srcH = h.screenHeight();
     o->capture = 1;
-    o->clearColor = clearColourOf(0xffff0000u);
+    o->clearColor = clearColourOf(0);  // the IShadeMask's texture (above), not +0x530's word
+    im.screenId = h.nextScreenId++;  // the child's texture, the screen's copy
     return pushInt(v, 0);
 }
 
@@ -2623,6 +2628,34 @@ void ScriptHost::Impl::layout() {
         // is a shade mask's target (its draw draws only its child sprite: SQShadeMask below).
         auto* so = dynamic_cast<SpriteObject*>(obj);
         const bool shown = !so || (so->kind != SpriteObject::Kind::Displacement && so->kind != SpriteObject::Kind::ShadeMask);
+        if (im && so && so->kind == SpriteObject::Kind::ShadeMask && drawn && !obj->erase && im->screenId) {
+            // A shade mask's draw (0x4f5e20): the screen as drawn so far copied into its child's
+            // texture (Mware 0x1001ff90: the back buffer drawn over the texture, colour 1, blending
+            // off), then the child drawn: a sprite of the target's size at the origin, masked by
+            // the shade mask's own target (0x4f5c10 -> child vtable +0x1f8, 0x421c10), its
+            // material's shading the settings setShadingParameter / setShadingPower handed on
+            // (0x4f5e60 / 0x4f5e90 -> 0x421720 / 0x421750).
+            if (!previewing) im->drawnQuad.reset();
+            DrawItem d;
+            d.kind = DrawItem::Kind::Screen;
+            d.screen = im->screenId;
+            d.capture = true;
+            d.textureWidth = d.srcW = im->srcW;
+            d.textureHeight = d.srcH = im->srcH;
+            const float w = static_cast<float>(im->srcW), hh = static_cast<float>(im->srcH);
+            d.quad.corner[0] = {0.0f, 0.0f, 1.0f};
+            d.quad.corner[1] = {w, 0.0f, 1.0f};
+            d.quad.corner[2] = {0.0f, hh, 1.0f};
+            d.quad.corner[3] = {w, hh, 1.0f};
+            for (auto& c : d.color) c = {1.0f, 1.0f, 1.0f, 1.0f};
+            d.blendMode = SpriteImage{}.blendMode;
+            d.filter = textureFilter(*im);
+            d.smoothId = obj->smoothId;
+            drawItems.push_back(std::move(d));
+            drawItems.back().target = target;
+            drawItems.back().mask = obj->targetId();
+            continue;
+        }
         if (!im) {
             if (!obj->erase && drawn) obj->emit(*this, drawItems);
         } else if (!drawn || !shown) {
