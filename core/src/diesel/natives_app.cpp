@@ -257,7 +257,7 @@ SQInteger getFileTime(HSQUIRRELVM v) {
 
 // --- Fonts ----------------------------------------------------------------------------------------
 
-// loadFont(name, directory): bool (TokyoNecro_en.exe 0x488970 -> the font pool 0x431d00 -> the
+// loadFont(name, directory): int, 1 or 0 (TokyoNecro_en.exe 0x488970 -> the font pool 0x431d00 -> the
 // bitmap font's load 0x452ce0; muramasa_en.exe 0x4f21a0 -> 0x44f520 -> 0x4a2f50, sweetpool.exe the
 // same loader, string pushed at 0x4770db): a Diesel::CBitmapFont under the name, made again if the
 // name has one. A null directory is ""; "" becomes "media/font/", another gets a '/' if it lacks
@@ -265,8 +265,10 @@ SQInteger getFileTime(HSQUIRRELVM v) {
 // byte first (left out when 0), then its width (byte 2) and height (byte 3), its
 // place on its page (u16 x at +4, u16 y at +6) and its page (byte 8); the pages are
 // "<dir><name><n>.png" for n = 0 .. the largest page. The font's cell is the largest width and
-// height (+0x50 / +0x54), what a missing character's glyph takes (0x453240). False if the .bin does
-// not read whole or a page does not open (0x4531e4). Only Tokyo Necro's scripts call it. Its glyphs
+// height (+0x50 / +0x54), what a missing character's glyph takes (0x453240). 0 if the .bin does
+// not read whole or a page does not open (0x4531e4), else 1: the loader's bool goes back as an int,
+// since the exe binds loadFont with the binder mountFile uses (0x48acb0; its dispatcher 0x48b9a0 ->
+// 0x48c240 takes two strings and pushes the result through 0x44c1f0, type OT_INTEGER). Only Tokyo Necro's scripts call it. Its glyphs
 // (pictures cut from the pages) are not drawn yet: a text in the font uses a substitute face.
 SQInteger loadFont(HSQUIRRELVM v) {
     auto& h = host(v);
@@ -280,8 +282,7 @@ SQInteger loadFont(HSQUIRRELVM v) {
     auto bin = h.readAnyFile(f.bitmap + ".bin");
     if (!bin) {
         h.note(h.missing, f.bitmap + ".bin");
-        sq_pushbool(v, SQFalse);
-        return 1;
+        return pushInt(v, 0);
     }
     const size_t n = bin->size() / 9;
     int lastPage = 0;
@@ -290,8 +291,7 @@ SQInteger loadFont(HSQUIRRELVM v) {
         std::string page = f.bitmap + std::to_string(p) + ".png";
         if (!h.readAnyFile(page)) {
             h.note(h.missing, page);
-            sq_pushbool(v, SQFalse);
-            return 1;
+            return pushInt(v, 0);
         }
     }
     auto& font = h.fonts[name];
@@ -299,8 +299,7 @@ SQInteger loadFont(HSQUIRRELVM v) {
         font.bitmapCellWidth = std::max<int32_t>(font.bitmapCellWidth, (*bin)[i * 9 + 2]);
         font.bitmapCellHeight = std::max<int32_t>(font.bitmapCellHeight, (*bin)[i * 9 + 3]);
     }
-    sq_pushbool(v, SQTrue);
-    return 1;
+    return pushInt(v, 1);
 }
 // loadSystemFont: a Windows font by name. Muramasa's takes a table (0x4f22c0 -> 0x44f630: name,
 // system_font_name, size (24), weight (400), charset, vertical, noAA and bias) and answers an int;
