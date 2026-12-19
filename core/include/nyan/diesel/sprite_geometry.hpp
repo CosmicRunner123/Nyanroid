@@ -47,8 +47,9 @@ struct Placement {
     float scaleX = 1.0f, scaleY = 1.0f;
     std::array<float, 3> rotate{}, position{};
     bool quaternions = false;  // "action compatible" mode
-    // A sprite drawn through a camera (setCamera): its source scale. The position becomes
-    // position x scale + (space - space x scale) / 2 and the centring uses the scaled size
+    // The source scale (CSprite +0x640 / +0x644: 1 unless setCamera's depth set it) scales the
+    // anchor (muramasa_en.exe 0x455bd1). A sprite drawn through a camera (setCamera): its position
+    // becomes position x scale + (space - space x scale) / 2 and the centring uses the scaled size
     // (muramasa_en.exe 0x455f9f / 0x456081, TokyoNecro_en.exe 0x41ee12: CSprite +0x63c / +0x444 set).
     bool camera = false;
     float sourceScaleX = 1.0f, sourceScaleY = 1.0f;

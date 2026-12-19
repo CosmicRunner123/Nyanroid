@@ -1013,6 +1013,13 @@ void testSpriteGeometry() {
         auto close = [](float a, float b) { return std::fabs(a - b) < 0.05f; };
         CHECK(cq && close(cq->corner[0][0], 250) && close(cq->corner[0][1], 400) && close(cq->corner[3][0], 550) &&
               close(cq->corner[3][1], 500));
+        // The anchor is scaled with the quad (0x455bd1): turned 180 degrees about its top left
+        // corner, the sprite stays hinged at its pixel place.
+        c.centerX = 0.0f, c.centerY = 0.0f;
+        c.rotate = Tween(3, 0.0f, 0.0f, 180.0f);
+        auto rq = spriteQuad(c, 1280, 720);
+        CHECK(rq && close(rq->corner[0][0], 250) && close(rq->corner[0][1], 400) && close(rq->corner[3][0], -50) &&
+              close(rq->corner[3][1], 300));
     }
 
     // Action compatible mode: quaternions about X, then Y, then Z (Mware's product other * this):

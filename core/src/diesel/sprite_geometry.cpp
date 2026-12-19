@@ -157,8 +157,13 @@ Mat4 quaternionRotationXYZ(float rx, float ry, float rz) {
 
 Mat4 placementMatrix(const Placement& p, float spaceW, float spaceH) {
     float w = p.width, h = p.height;
-    float ax = (p.centerX - 0.5f) * w + p.pivotX;
-    float ay = (p.centerY - 0.5f) * h + p.pivotY;
+    // The anchor in the quad's space, so scaled by the source scale (muramasa_en.exe 0x455bd1 ..
+    // 0x455bf7: CSprite +0x640 / +0x644, 1 unless a camera's depth set them; the same in the other
+    // exes built that way). Fitted for sweetpool.exe and TokyoNecro_en.exe, whose draw (0x443d00,
+    // 0x41e770) hands the matrices and the source scale to Mware: where the anchor goes there is
+    // not traced.
+    float ax = ((p.centerX - 0.5f) * w + p.pivotX) * p.sourceScaleX;
+    float ay = ((p.centerY - 0.5f) * h + p.pivotY) * p.sourceScaleY;
     // The negated angles (0x455b10), in degrees.
     float rx = -p.rotate[0] * kDegrees, ry = -p.rotate[1] * kDegrees, rz = -p.rotate[2] * kDegrees;
     Mat4 m = Mat4::translation(-ax, ay, 0.0f);
@@ -200,7 +205,8 @@ Mat4 spriteLocalMatrix(const SpriteImage& s, float spaceW, float spaceH) {
         for (size_t i = 0; i < 3; ++i) p.position[i] += o[i];
     }
     p.quaternions = s.actionCompatible == 1;
-    if (s.camera) p.camera = true, p.sourceScaleX = s.sourceScale[0], p.sourceScaleY = s.sourceScale[1];
+    p.camera = s.camera != nullptr;
+    p.sourceScaleX = s.sourceScale[0], p.sourceScaleY = s.sourceScale[1];
     return placementMatrix(p, spaceW, spaceH);
 }
 
