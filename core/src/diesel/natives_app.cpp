@@ -304,7 +304,11 @@ SQInteger loadFont(HSQUIRRELVM v) {
 // loadSystemFont: a Windows font by name. Muramasa's takes a table (0x4f22c0 -> 0x44f630: name,
 // system_font_name, size (24), weight (400), charset, vertical, noAA and bias) and answers an int;
 // Totono's takes them in order (0x4c3490: name, system_font_name, size, weight, charset, vertical,
-// noAA) and answers a bool.
+// noAA) and answers a bool. Saya_en.exe (0x49feb0, dispatcher 0x4a31e0 -> 0x4a3b90) and
+// togainunochi.exe (0x4a0620, 0x4a3950 -> 0x4a4300) take the same seven but answer an int, 1 or 0
+// (pushed as OT_INTEGER: 0x45aff0, 0x45b5f0); sweetpool.exe (0x4ab2c0, 0x4ae520 -> 0x4aee70) and
+// TokyoNecro_en.exe (0x488a90, 0x48b950 -> 0x48c110) take six, with no noAA (Tokyo Necro's passes 0
+// for it to the font pool, 0x431e10), and answer an int too (0x40a5e0, 0x44c1f0).
 SQInteger loadSystemFont(HSQUIRRELVM v) {
     auto& h = host(v);
     ScriptHost::Impl::Font f;
@@ -316,9 +320,10 @@ SQInteger loadSystemFont(HSQUIRRELVM v) {
         f.weight = static_cast<int32_t>(argInt(v, 5, f.weight));
         f.charset = static_cast<int32_t>(argInt(v, 6, f.charset));
         f.vertical = static_cast<int32_t>(argInt(v, 7, f.vertical));
-        f.noAA = static_cast<int32_t>(argInt(v, 8, f.noAA));
+        if (h.exe != NativeExe::SweetPool && h.exe != NativeExe::TokyoNecro) f.noAA = static_cast<int32_t>(argInt(v, 8, f.noAA));
         h.fonts[name] = f;
         h.fontInstances.erase(name);
+        if (h.exe != NativeExe::Totono) return pushInt(v, 1);
         sq_pushbool(v, SQTrue);
         return 1;
     }
