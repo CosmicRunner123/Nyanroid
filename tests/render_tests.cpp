@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -17,7 +19,10 @@
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cst_scene.hpp"
 #include "nyan/cs2/message_text.hpp"
+#include "nyan/ig/game.hpp"
+#include "nyan/ig/host.hpp"
 #include "nyan/render/game_session.hpp"
+#include "nyan/render/ig_session.hpp"
 #include "nyan/render/stage_renderer.hpp"
 
 namespace {
@@ -550,6 +555,239 @@ void testStoryModes(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+
+// --- Innocent Grey's session (ig_session.cpp) around a frozen frame, with a made-up Hiver folder ---------------------
+
+void igPutVarint(nyan::Bytes& out, uint32_t v) {
+    uint8_t groups[5];
+    int n = 0;
+    do {
+        groups[n++] = static_cast<uint8_t>(v & 0x7f);
+        v >>= 7;
+    } while (v);
+    for (int i = n - 1; i >= 0; --i) out.push_back(static_cast<uint8_t>((groups[i] << 1) | (i == 0 ? 1 : 0)));
+}
+
+// script.iga (IGA0 version 2) holding scripts stored NOTed, as the games keep them.
+nyan::Bytes igArchive(const std::vector<std::pair<std::string, nyan::Bytes>>& scripts) {
+    nyan::Bytes index, names, data;
+    uint32_t nameAt = 0;
+    for (const auto& [name, bytes] : scripts) {
+        igPutVarint(index, nameAt);
+        igPutVarint(index, static_cast<uint32_t>(data.size()));
+        igPutVarint(index, static_cast<uint32_t>(bytes.size()));
+        for (unsigned char c : name) igPutVarint(names, c);
+        nameAt += static_cast<uint32_t>(name.size());
+        for (size_t i = 0; i < bytes.size(); ++i)
+            data.push_back(static_cast<uint8_t>(static_cast<uint8_t>(~bytes[i]) ^ ((i + 2) & 0xff)));
+    }
+    nyan::Bytes out = {'I', 'G', 'A', '0', 0x12, 0x34, 0x56, 0x78, 2, 0, 0, 0, 2, 0, 0, 0};
+    igPutVarint(out, static_cast<uint32_t>(index.size()));
+    out.insert(out.end(), index.begin(), index.end());
+    igPutVarint(out, static_cast<uint32_t>(names.size()));
+    out.insert(out.end(), names.begin(), names.end());
+    out.insert(out.end(), data.begin(), data.end());
+    return out;
+}
+
+// A Script.dll with Hiver's timestamp (0x599f3338) and one section: enough for GameFiles to call the folder Hiver.
+nyan::Bytes igHiverPe() {
+    nyan::Bytes b(0x400, 0);
+    auto le32 = [&](size_t at, uint32_t v) {
+        for (int k = 0; k < 4; ++k) b[at + k] = static_cast<uint8_t>(v >> (8 * k));
+    };
+    b[0] = 'M', b[1] = 'Z';
+    le32(0x3c, 0x80);
+    b[0x80] = 'P', b[0x81] = 'E';
+    b[0x84] = 0x4c, b[0x85] = 0x01, b[0x86] = 1;
+    le32(0x88, 0x599f3338);
+    b[0x94] = 0xe0;
+    b[0x98] = 0x0b, b[0x99] = 0x01;
+    le32(0x98 + 28, 0x10000000);
+    const size_t sec = 0x98 + 0xe0;
+    std::memcpy(&b[sec], ".text", 5);
+    le32(sec + 8, 0x100);
+    le32(sec + 12, 0x1000);
+    le32(sec + 16, 0x100);
+    le32(sec + 20, 0x200);
+    return b;
+}
+
+// var 0 = 0; var 0 += 1 while var 0 < n (two instructions a turn); ba (the fast-forward off); 5a.
+nyan::Bytes igCounter(uint32_t n) {
+    nyan::Bytes b = {0x04, 0x08, 0, 0, 0, 0, 0, 0, 0x05, 0x08, 0, 0, 1, 0, 0, 0, 0x09, 0x10, 0, 0, 0, 0, 0, 0};
+    for (uint32_t v : {n, 8u})
+        for (int k = 0; k < 4; ++k) b.push_back(static_cast<uint8_t>(v >> (8 * k)));
+    b.insert(b.end(), {0xba, 0x04, 0, 0, 0x5a, 0x04, 0, 0});
+    return b;
+}
+
+// The session's half of a frozen frame (render/src/ig_session.cpp): the window's messages queued while the window
+// thread waits for the frame lock (toWindow) and run in order when the frame ends, dropped for good on a hang; the
+// clock following real time while a long frame runs and not ticking until it ends.
+void testIgSession(const nyan::Bytes& font) {
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-ig-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "plugin");
+    std::ofstream(dir / "plugin" / "Script.dll", std::ios::binary) << std::string(
+        reinterpret_cast<const char*>(igHiverPe().data()), igHiverPe().size());
+    // h.s: the counter to 0x90000 (past one slice), then a jump to itself instead of ba.
+    nyan::Bytes h = igCounter(0x90000);
+    h.resize(32);
+    h.insert(h.end(), {0x0d, 0x08, 0, 0, 32, 0, 0, 0});
+    const nyan::Bytes iga = igArchive({{"l.s", igCounter(700000)},
+                                       {"j.s", nyan::Bytes{0x0d, 0x08, 0, 0, 0, 0, 0, 0}},
+                                       {"h.s", h}});
+    std::ofstream(dir / "script.iga", std::ios::binary) << std::string(reinterpret_cast<const char*>(iga.data()), iga.size());
+    nyan::render::Session::Options o;
+    o.fallbackFont = font;
+    auto open = [&] {
+        return nyan::render::createIgSession(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+    };
+    {
+        // A long frame after a frame that posted WM_USER (a window-mode request): the window thread waits for the
+        // frame lock while the step function's loop runs on.
+        auto s = open();
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        g.startScript("l.s");
+        g.setWindowMode(1);
+        s->step();  // one instruction; UpdateFrameBuffer posts WM_USER
+        CHECK(g.host.modePosted && !g.frozen());
+        g.interp().fastForward = true;
+        const uint32_t before = g.now();
+        s->step();  // a million instructions: the frame stays open
+        CHECK(g.frameOpen() && g.windowThreadWaiting());
+        CHECK_EQ(g.now(), before);  // no pacer tick: the frame has not ended
+        // The window's messages meanwhile: kept in order. Alt+Enter's argument is read when it runs.
+        s->wheel(1);
+        s->wheel(-2);
+        s->key(0x12, true);
+        s->key(0x0d, true);  // Alt+Enter: ChangeWindowMode(GetWindowMode() == 0)
+        s->key(0x0d, false);
+        s->key(0x12, false);
+        CHECK_EQ(g.windowMode(), 0);
+        CHECK_EQ(g.host.windowModeRequest, 1);
+        SDL_Delay(40);
+        s->step();  // the loop leaves: the frame ends, the posted mode lands, then the queued messages run
+        CHECK(!g.frameOpen() && !g.windowThreadWaiting());
+        // The clock: the real time since the long frame's last slice began (at least the 40 ms), then one period.
+        CHECK(g.now() >= before + 40 + 18);
+        // Alt+Enter ran after the frame: GetWindowMode() was 1 by then, so it asked for 0, between frames: at once.
+        CHECK_EQ(g.windowMode(), 0);
+        s->step();
+        CHECK_EQ(g.input().wheel, -240);  // the later wheel message ran last
+    }
+    {
+        // Alt+F4 while the window thread waits: OnExit runs only when the frame ends.
+        auto s = open();
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        g.startScript("l.s");
+        g.setWindowMode(1);
+        s->step();
+        g.interp().fastForward = true;
+        s->step();
+        CHECK(g.windowThreadWaiting());
+        s->key(0x12, true);
+        s->key(0x73, true);
+        s->key(0x73, false);
+        s->key(0x12, false);
+        CHECK(!g.exitRequested());
+        s->step();
+        CHECK(g.exitRequested());
+    }
+    {
+        // No request waiting: the window thread is free during the long frame, so its messages run at once.
+        auto s = open();
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        g.startScript("l.s");
+        s->step();
+        g.interp().fastForward = true;
+        s->step();
+        CHECK(g.frameOpen() && !g.windowThreadWaiting());
+        s->key(0x12, true);
+        s->key(0x73, true);
+        s->key(0x12, false);
+        CHECK(g.exitRequested());
+    }
+    {
+        // A hang with the window thread waiting: its messages never run (the PC's window does not respond).
+        auto s = open();
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        g.startScript("j.s");
+        g.setWindowMode(1);
+        s->step();
+        g.interp().fastForward = true;
+        s->step();  // jump to itself: a proven endless loop
+        CHECK(g.hung() && g.windowThreadWaiting());
+        const uint32_t now = g.now();
+        s->key(0x12, true);
+        s->key(0x73, true);
+        s->key(0x12, false);
+        for (int k = 0; k < 3; ++k) s->step();
+        CHECK(!g.exitRequested());
+        CHECK_EQ(g.windowMode(), 0);
+        CHECK_EQ(g.now(), now);
+    }
+    {
+        // A long frame that turns into a hang: the messages queued while it ran are dropped with it.
+        auto s = open();
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        g.startScript("h.s");
+        g.setWindowMode(1);
+        s->step();
+        g.interp().fastForward = true;
+        s->step();
+        CHECK(g.frameOpen() && g.windowThreadWaiting());
+        s->key(0x12, true);
+        s->key(0x73, true);
+        s->key(0x12, false);
+        for (int k = 0; k < 3; ++k) s->step();
+        CHECK(g.hung());
+        CHECK(!g.exitRequested());
+        CHECK(nyan::render::igCloseWindow(*s));  // a window that does not answer is ended
+    }
+    {
+        // The host's part (ig/host.hpp). A resume file that is not a save of this game: dropped, a fresh start.
+        nyan::render::Session::Options so = o;
+        so.saveDirectory = (dir / "saves").string();
+        const fs::path resume = dir / "saves" / "nyanroid-resume.dat";  // the store's "save/" is its folder
+        fs::create_directories(resume.parent_path());
+        std::ofstream(resume, std::ios::binary) << "zq";
+        auto s = nyan::render::createIgSession(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, so);
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        CHECK(!fs::exists(resume));
+        CHECK_EQ(g.state(), nyan::ig::states::Logos);
+        // The logos: no story, so Return to Title and Settings are refused. No FLOWERS.exe: the GOG name.
+        CHECK(!s->inStory());
+        CHECK(!s->returnToTitle());
+        CHECK(!s->openSettings());
+        CHECK(!nyan::render::igExeStartup(*s).has_value());
+        CHECK_EQ(s->title(), std::string("Flowers - Le Volume Sur Hiver"));
+        // A story runs: the skip button pressed for the player waits for the buttons; off again, withdrawn.
+        g.startScript("l.s");
+        s->step();
+        // No line shown yet, so the window's buttons do not run: the app menu's story items are not offered.
+        CHECK(nyan::ig::storyRuns(g));
+        CHECK(!nyan::ig::windowButtonsRun(g));
+        CHECK(!s->inStory());
+        s->setSkip(true);
+        CHECK_EQ(g.text.hostButton, 4);
+        s->setSkip(false);
+        CHECK_EQ(g.text.hostButton, 0);
+        // The window's close button: the game's quit dialog, not the end of the window.
+        CHECK(!nyan::render::igCloseWindow(*s));
+        s->step();
+        CHECK(g.exitRequested());
+        // To the background with the quit dialog up: config.dat written, no place to keep.
+        s->suspend();
+        CHECK(fs::exists(dir / "saves" / "config.dat"));
+        CHECK(!fs::exists(resume));
+    }
+    fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -580,6 +818,7 @@ int main() {
         testImageSlotUnturned(renderer);
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
     }
     SDL_GL_DestroyContext(ctx);
     SDL_DestroyWindow(window);

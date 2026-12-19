@@ -129,6 +129,40 @@ add_library(nyan_core STATIC
   src/diesel/natives_smoke.cpp
   src/diesel/natives_textobject.cpp
   src/diesel/natives_vmstate.cpp
+  # Innocent Grey (the four Flowers games)
+  src/ig/iga_archive.cpp
+  src/ig/pe_image.cpp
+  src/ig/game_files.cpp
+  src/ig/image.cpp
+  src/ig/script.cpp
+  src/ig/game.cpp
+  src/ig/interp_bytes.cpp
+  src/ig/fault.cpp
+  src/ig/globals.cpp
+  src/ig/ops_flow.cpp
+  src/ig/ops_text.cpp
+  src/ig/ops_choice.cpp
+  src/ig/ops_scene.cpp
+  src/ig/ops_anim.cpp
+  src/ig/ops_sound.cpp
+  src/ig/ops_misc.cpp
+  src/ig/font.cpp
+  src/ig/fonts_wanted.cpp
+  src/ig/save_store.cpp
+  src/ig/screens.cpp
+  src/ig/screen_boot.cpp
+  src/ig/screen_saveload.cpp
+  src/ig/save_data.cpp
+  src/ig/screen_config.cpp
+  src/ig/screen_backlog.cpp
+  src/ig/screen_extras.cpp
+  src/ig/screen_views.cpp
+  src/ig/natives.cpp
+  src/ig/natives_himorogi.cpp
+  src/ig/natives_methods.cpp
+  src/ig/natives_localiser.cpp
+  src/ig/natives_fanpatch.cpp
+  src/ig/host.cpp
   src/third_party_impl.cpp
 )
 
@@ -161,6 +195,8 @@ set_source_files_properties(src/diesel/action.cpp PROPERTIES COMPILE_OPTIONS "-f
 # CatSystem2's particle plugins: the DLLs' SSE float operations, unfused (clang fuses multiply-adds
 # on arm64 by default).
 set_source_files_properties(src/cs2/particle.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# Innocent Grey's tweens and animated sprites: the Script.dlls' x87 double operations, unfused.
+set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Vendored single-header libraries: don't hold them to our warning level.
 set_source_files_properties(src/third_party_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 

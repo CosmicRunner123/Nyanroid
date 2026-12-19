@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "nyan/diesel/game_data.hpp"
+#include "nyan/ig/game_files.hpp"
 #include "nyan/wa2/assets.hpp"
 
 namespace nyan {
@@ -25,6 +26,7 @@ const char* engineName(Engine engine) {
     case Engine::CatSystem2: return "CatSystem2";
     case Engine::WA2: return "WA2";
     case Engine::Diesel: return "Diesel";
+    case Engine::InnocentGrey: return "Innocent Grey";
     }
     return "unknown";
 }
@@ -37,6 +39,9 @@ std::optional<Engine> detectEngine(const GameFolder& folder) {
     // Diesel: script.npk, an NPK3 (or The Song of Saya's NPK2) archive, beside system.npk (it reads
     // script.npk's first bytes).
     if (diesel::isGameFolder(folder, names)) return Engine::Diesel;
+    // Innocent Grey: script.iga, an IGA0 archive, beside plugin/Script.dll (it reads script.iga's
+    // first bytes).
+    if (ig::isGameFolder(folder, names)) return Engine::InnocentGrey;
     // CatSystem2: KIF archives (.int), which its asset index loads.
     if (hasExtension(names, ".int")) return Engine::CatSystem2;
     return std::nullopt;

@@ -186,6 +186,11 @@ std::unique_ptr<AudioDecoder> AudioDecoder::start(std::unique_ptr<Impl> impl) {
     if (!m.fmt) return nullptr;
     m.fmt->pb = m.io;
     m.fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    // A stream whose codec the demuxer cannot tell (an MPEG program stream's video: request_probe) is probed from
+    // its packets; this build has none of the demuxers that probing can name a codec with, so it always ends
+    // without one. FFmpeg's default keeps up to 2500 packets in a buffer grown one packet at a time, which costs
+    // seconds on Android's allocator (Flowers' movies: about 4 s per open on a tablet); one packet ends it the same.
+    m.fmt->max_probe_packets = 1;
     if (avformat_open_input(&m.fmt, nullptr, nullptr, nullptr) < 0) {
         m.fmt = nullptr;  // freed by avformat_open_input on failure
         return nullptr;

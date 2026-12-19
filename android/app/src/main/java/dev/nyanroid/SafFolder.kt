@@ -75,8 +75,14 @@ class SafFolder(private val resolver: ContentResolver, val treeUri: Uri) {
         }
     }
 
-    /** Window title from config/startup.xml (CatSystem2 games), if readable. */
-    fun guessTitle(): String? {
+    /**
+     * The game's name for the library: CatSystem2's window title from config/startup.xml, if
+     * readable. For the Flowers games ([engine] "Innocent Grey"), the name their GOG install gives
+     * them (goggame-<id>.info's "name", as GOG Galaxy and the Start menu show it): their window
+     * titles do not name the volume (or are in Japanese), so the install's name comes first.
+     */
+    fun guessTitle(engine: String? = null): String? {
+        if (engine == "Innocent Grey") gogName()?.let { return it }
         val text = readText("config/startup.xml") ?: return null
         val raw = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(text)?.groupValues?.get(1)?.trim()
             ?: return null
@@ -95,6 +101,17 @@ class SafFolder(private val resolver: ContentResolver, val treeUri: Uri) {
         val at = lines.indexOf(id.groupValues[1])
         val value = if (at >= 0 && at + 1 < lines.size) lines[at + 1].trim() else ""
         return if (value.isNotEmpty() && value != "\$empty\$" && value != "\$nr\$") value else fallback.ifEmpty { raw }
+    }
+
+    /** The "name" of a GOG install's goggame-<id>.info (JSON) in the folder, if there is one. */
+    private fun gogName(): String? {
+        val info = list().filter { Regex("goggame-[0-9]+\\.info", RegexOption.IGNORE_CASE).matches(it) }.sorted()
+        for (file in info) {
+            val text = readText(file) ?: continue
+            val name = runCatching { org.json.JSONObject(text).optString("name") }.getOrNull()?.trim()
+            if (!name.isNullOrEmpty()) return name
+        }
+        return null
     }
 
     /** A game text file: UTF-8 if its XML declaration or BOM says so (or it decodes as UTF-8), else Shift-JIS. */

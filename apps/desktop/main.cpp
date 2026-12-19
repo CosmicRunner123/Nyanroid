@@ -9,23 +9,30 @@
 //     game's frames, the picture that far between them. With --capture, --between <K> (K >= 2) also
 //     saves, after each captured frame, the K-1 pictures between it and the next at 1/K .. (K-1)/K
 //     as frame_<n>_b<i>.png.
+//   --font-dir <dir>: a folder of fonts searched before the bundled fonts/ folder (repeatable).
 //
 // Controls: the game's own key and mouse bindings (CatSystem2: startup.xml KEYCUSTOMIZE), e.g.
 // click/Enter advance, right click/Esc options, Space hide window, Ctrl skip. F11 toggles fullscreen.
-// The scene argument, --conf, --var, --lang, --fes and --skip-to are CatSystem2 development options.
+// Innocent Grey (Flowers) runs in FLOWERS.exe's window: its title, size and single instance, the close button to the
+// game's quit dialog, F11 as its Alt+Enter, full screen as the game's window mode, the game's pointer and warps.
+// The scene argument, --conf, --var, --lang, --fes and --skip-to are CatSystem2 development options (White Album 2
+// and Innocent Grey games take a scene argument too: the script the story starts at).
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "nyan/audio/mixer.hpp"
 #include "nyan/cs2/kif_seed_search.hpp"
 #include "nyan/render/game_session.hpp"
+#include "nyan/ig/game.hpp"
 #include "nyan/render/gl.hpp"
+#include "nyan/render/ig_session.hpp"
 #include "nyan/render/session.hpp"
 #include "nyan/render/wa2_session.hpp"
 #include "nyan/wa2/game.hpp"
@@ -94,6 +101,7 @@ struct Options {
     std::string saveDir;  // --saves <dir>; default ~/.local/share/nyanroid/<game folder>
     std::string fallbackFont;  // --fallback-font <file>
     bool noBundledFonts = false;  // --no-bundled-fonts: as a player without the fonts/ folder's fonts
+    std::vector<std::string> fontDirs;  // --font-dir <dir>: another folder of fonts, searched first
     std::string fes;           // --fes <script>: open an FE screen over the game (testing menus)
     std::string language;      // --lang <prefix>: story and system language (startup.xml <language>)
     std::vector<std::pair<std::string, int32_t>> conf;  // --conf <key>=<value>: engine settings (getconf keys)
@@ -132,6 +140,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
         else if (a == "--no-bundled-fonts") o.noBundledFonts = true;
+        else if (a == "--font-dir") o.fontDirs.push_back(next());
         else if (a == "--fes") o.fes = next();
         else if (a == "--lang") o.language = next();
         else if (a == "--answer") o.answers.push_back(next());
@@ -246,6 +255,7 @@ int main(int argc, char** argv) {
         // Fonts in the project's fonts/ folder (none in the public source): searched by name. A face
         // no folder has falls back to MS Gothic by name, else to the system's Japanese font (the
         // games are made for Japanese Windows), else to a Latin one.
+        so.fontDirectories = opt.fontDirs;
         if (!opt.noBundledFonts) so.fontDirectories.push_back(NYAN_BUNDLED_FONT_DIR);
         if (!opt.fallbackFont.empty()) {
             if (auto f = FdFile::open(opt.fallbackFont)) so.fallbackFont = f->readAll();
@@ -296,6 +306,14 @@ int main(int argc, char** argv) {
             opt.skipTo = 0;
         }
     }
+    // Innocent Grey: a scene argument starts that script as the title's new game does (".s" added if it has no
+    // extension), so captures can begin in the story (the boot shows nothing until the menus exist).
+    if (session->engine() == Engine::InnocentGrey && !opt.scene.empty()) {
+        std::string name = opt.scene;
+        if (name.find('.') == std::string::npos) name += ".s";
+        render::igGame(*session).startScript(name);
+        opt.scene.clear();
+    }
     if (!catSystem2 &&
         (!opt.scene.empty() || !opt.conf.empty() || !opt.vars.empty() || !opt.language.empty() || !opt.fes.empty() ||
          opt.skipTo)) {
@@ -317,6 +335,32 @@ int main(int argc, char** argv) {
     SDL_SetWindowTitle(window, title.c_str());
     int capW = session->screenWidth(), capH = session->screenHeight();
     if (!capture) SDL_SetWindowSize(window, capW, capH);
+    // Innocent Grey: FLOWERS.exe's WinMain (render/ig_session.hpp, ig/host.hpp). Not for captures, which run several
+    // at once and offscreen.
+    const bool flowers = session->engine() == Engine::InnocentGrey && !capture;
+    if (flowers) {
+        if (std::optional<ig::ExeStartup> start = render::igExeStartup(*session)) {
+            // A second instance brings the first window forward and returns (the mutex test).
+            if (!render::igFirstInstance(start->mutexName)) {
+                std::fprintf(stderr, "%s is already running\n", session->title().c_str());
+                return 0;
+            }
+            // The small-display warning and the smaller client, then a fixed-size window of that client, centred.
+            const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+            if (mode && ig::shrinkForDisplay(*start, mode->w, mode->h)) {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, start->warningCaption.c_str(), start->warningText.c_str(),
+                                         nullptr);
+            }
+            SDL_SetWindowSize(window, start->clientWidth, start->clientHeight);
+        }
+        SDL_SetWindowResizable(window, false);
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        // The close button goes to the game (SDL_EVENT_WINDOW_CLOSE_REQUESTED below), not straight to SDL_EVENT_QUIT.
+        SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    }
+    bool flowersFullScreen = false;  // the window's full screen as last asked for the game's window mode
+    uint32_t flowersCursor = 0;      // the game's pointer picture shown (Session::Cursor serial; 0 the arrow)
+    SDL_Cursor* flowersSdlCursor = nullptr;
     // NYAN_CAPTURE_SCALE=<f>: captures rendered that much larger (a phone's or tablet's resolution).
     if (const char* s = std::getenv("NYAN_CAPTURE_SCALE"); s && capture && std::atof(s) > 0) {
         capW = static_cast<int>(capW * std::atof(s)), capH = static_cast<int>(capH * std::atof(s));
@@ -455,6 +499,10 @@ int main(int argc, char** argv) {
             float density = SDL_GetWindowPixelDensity(window);
             switch (ev.type) {
             case SDL_EVENT_QUIT: running = false; break;
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                // FLOWERS.exe: WM_CLOSE -> Exit -> the quit dialog; a window that does not answer is ended.
+                if (flowers && render::igCloseWindow(*session)) running = false;
+                break;
             case SDL_EVENT_MOUSE_MOTION:
                 mouseX = ev.motion.x * density;
                 mouseY = ev.motion.y * density;
@@ -481,7 +529,9 @@ int main(int argc, char** argv) {
                 bool down = ev.type == SDL_EVENT_KEY_DOWN;
                 SDL_Keycode k = ev.key.key;
                 if (down && k == SDLK_F11) {
-                    SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+                    // Flowers: the game's own switch (Alt+Enter's), which the window then follows.
+                    if (flowers) render::igToggleWindowMode(*session);
+                    else SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
                     break;
                 }
                 if (down && ev.key.repeat && k != SDLK_RETURN) break;
@@ -601,12 +651,47 @@ int main(int argc, char** argv) {
             session->frame(w, h);
             SDL_GL_SwapWindow(window);
             if (session->quitRequested()) running = false;
+            if (flowers) {
+                // The window mode the game's frame applied (NotifyFrameBuffer): full screen or the window.
+                const bool fs = render::igFullScreen(*session);
+                if (fs != flowersFullScreen) {
+                    flowersFullScreen = fs;
+                    SDL_SetWindowFullscreen(window, fs);
+                }
+                // MoveMouseCursor's SetCursorPos.
+                if (auto warp = render::igTakePointerWarp(*session)) {
+                    const float density = SDL_GetWindowPixelDensity(window);
+                    SDL_WarpMouseInWindow(window, static_cast<float>(warp->first) / density,
+                                          static_cast<float>(warp->second) / density);
+                }
+                // SetMouseCursor's class cursor (FLOWERS.exe's), or the arrow.
+                const render::Session::Cursor* c = session->cursor();
+                const uint32_t serial = c ? c->serial : 0;
+                if (serial != flowersCursor) {
+                    flowersCursor = serial;
+                    SDL_Cursor* made = nullptr;
+                    if (c) {
+                        if (SDL_Surface* sf = SDL_CreateSurfaceFrom(c->width, c->height, SDL_PIXELFORMAT_ARGB8888,
+                                                                    const_cast<uint32_t*>(c->argb.data()), c->width * 4)) {
+                            made = SDL_CreateColorCursor(sf, c->hotX, c->hotY);
+                            SDL_DestroySurface(sf);
+                        }
+                    }
+                    SDL_SetCursor(made ? made : SDL_GetDefaultCursor());
+                    if (flowersSdlCursor) SDL_DestroyCursor(flowersSdlCursor);
+                    flowersSdlCursor = made;
+                }
+            }
         }
     }
     if (capture) std::printf("captured %llu frames\n", static_cast<unsigned long long>(shots));
 
     session.reset();
     audioOut.reset();
+    if (flowersSdlCursor) {
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        SDL_DestroyCursor(flowersSdlCursor);
+    }
     SDL_GL_DestroyContext(ctx);
     SDL_DestroyWindow(window);
     SDL_Quit();

@@ -12,6 +12,7 @@ enum class Engine {
     CatSystem2,
     WA2,  // White Album 2's engine (Leaf)
     Diesel,  // Nitroplus's Diesel Engine (Full Metal Daemon Muramasa, You and Me and Her, ...)
+    InnocentGrey,  // Innocent Grey's engine (the four Flowers games)
 };
 
 // The engine's name as shown to the user ("CatSystem2").

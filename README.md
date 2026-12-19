@@ -10,6 +10,7 @@ Windows. The behaviour follows the engines' own executables, studied with Ghidra
 | CatSystem2 | The Fruit, Labyrinth, and Eden of Grisaia; Nekopara Vol. 3; Amakano and Amakano 2 (Perfect Editions); Happiness 2! Sakura Celebration; Hatsumira; Himawari; Love's Sweet Garnish; REBELLIONS; Yukikoi Melt; Cyanotype Daydream |
 | White Album 2's engine | WHITE ALBUM2 Extended Edition (with the English patch) and its Special Contents |
 | Diesel Engine | Full Metal Daemon Muramasa; You and Me and Her; Phantom of Inferno; Mojika; The Song of Saya; Slow Damage; sweet pool |
+| Innocent Grey's engine | Flowers - Le Volume Sur Printemps, Ete, Automne and Hiver (the GOG English releases) |
 
 **No games are included.** Nyanroid contains no code or data from the games it runs: play your own
 copies, copied from their install folders. It is not affiliated with or endorsed by the games'
@@ -32,6 +33,7 @@ changes. The Android app itself runs on any arm64 device with Android 8.1 or lat
 | `core/include/nyan/common/` | Byte readers, file access (`RandomAccessFile`, `GameFolder`), Shift-JIS, zlib, and which engine made a game folder (`detectEngine`) |
 | `core/include/nyan/cs2/` | CatSystem2: Blowfish, Mersenne Twister, V_CODE extraction, KIF archives, asset index, HG-2/HG-3 images, CST scenes, expressions, message markup, `ScenePlayer` (scene interpreter), and `Stage` (what to draw) |
 | `core/include/nyan/wa2/`, `core/include/nyan/diesel/` | White Album 2's engine and the Diesel Engine (Squirrel scripts) |
+| `core/include/nyan/ig/` | Innocent Grey's engine (Flowers): IGA archives, the script interpreter and Script.dll's screens, ported from FLOWERS.exe and its plugin DLLs |
 | `core/include/nyan/audio/` | Software mixer (Ogg Vorbis via stb_vorbis) |
 | `core/include/nyan/media/` | Movie decoding: MPEG-1 video + MP2 audio via pl_mpeg (`MpegVideo`); ASF with Windows Media Video 7-9 / VC-1 and Windows Media Audio 1, 2, and Pro via FFmpeg (`FfmpegVideo`, same API) |
 | `render/` | `nyan_render`: `Session`, the engine-neutral interface the front ends drive (`createSession()` makes the one for a game folder's engine), each engine's session, and the OpenGL ES 3.0 renderers |
@@ -90,7 +92,9 @@ every game.
 Games draw text in fonts of their own or in Windows fonts they name (MS Gothic, Meiryo, ...), which
 Nyanroid cannot include. Players add font files they have with the library's **Fonts** button;
 before a game whose font is missing starts, the library says so. Without them, MS Gothic (if
-added) or Android's own Japanese font stands in. Details: `fonts/README.md`.
+added) or Android's own Japanese font stands in. Details: `fonts/README.md`. Flowers (Printemps,
+Ete, Automne) draws its text in "Overlock Mod", which players add themselves; nothing stands in for
+it, so without it the text is not shown (Hiver ships its own copy).
 
 ## nyan-desktop
 

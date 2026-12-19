@@ -41,6 +41,11 @@ if(BUILD_TESTING)
   target_link_libraries(nyan_diesel_tests PRIVATE nyan_core)
   add_test(NAME nyan_diesel_tests COMMAND nyan_diesel_tests)
 
+  # Innocent Grey (Flowers), on made-up data.
+  add_executable(nyan_ig_tests tests/ig_tests.cpp)
+  target_link_libraries(nyan_ig_tests PRIVATE nyan_core)
+  add_test(NAME nyan_ig_tests COMMAND nyan_ig_tests)
+
   # The renderer's message layout, on made-up text: an OpenGL ES context from SDL's offscreen
   # driver (the desktop player's SDL); without one the tests are skipped.
   if(TARGET nyan_render AND TARGET SDL3::SDL3-static)

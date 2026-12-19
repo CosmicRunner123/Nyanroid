@@ -23,5 +23,6 @@ struct CommandSet {
 extern const CommandSet kCatSystem2Commands;  // cs2_commands.cpp
 extern const CommandSet kWa2Commands;         // wa2_commands.cpp
 extern const CommandSet kDieselCommands;      // diesel_commands.cpp
+extern const CommandSet kInnocentGreyCommands;  // ig_commands.cpp
 
 }  // namespace nyan::cli

@@ -19,7 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /** Lists the game folders the user has added and launches them. */
-private const val TITLE_VERSION = 2
+private const val TITLE_VERSION = 3
 
 /**
  * Lays its children out left to right at their own size, `gapX` apart, and starts a new line,
@@ -163,15 +163,16 @@ class LibraryActivity : Activity() {
             insets
         }
         refresh()
-        // Titles read by older versions (UTF-8 configs read as Shift-JIS, untranslated `$8000-0001$` ids)
-        // are read again once.
+        // Titles read by older versions (UTF-8 configs read as Shift-JIS, untranslated `$8000-0001$` ids;
+        // the Flowers games' folder names before their GOG names) are read again once.
         if (prefs.getInt("titleVersion", 0) < TITLE_VERSION) {
             Thread {
                 val edit = prefs.edit()
                 for (key in prefs.getStringSet("games", emptySet()) ?: emptySet()) {
                     runCatching {
                         val folder = SafFolder(contentResolver, Uri.parse(key))
-                        edit.putString("title:$key", folder.guessTitle() ?: folder.displayName())
+                        val engine = NativeBridge.detectEngine(folder)
+                        edit.putString("title:$key", folder.guessTitle(engine) ?: folder.displayName())
                     }
                 }
                 edit.putInt("titleVersion", TITLE_VERSION).apply()
@@ -246,7 +247,8 @@ class LibraryActivity : Activity() {
         if (requestCode != REQUEST_FOLDER || resultCode != RESULT_OK || uri == null) return
         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val folder = SafFolder(contentResolver, uri)
-        if (NativeBridge.detectEngine(folder) == null) {
+        val engine = NativeBridge.detectEngine(folder)
+        if (engine == null) {
             Toast.makeText(this, "No supported game found in that folder.", Toast.LENGTH_LONG).show()
             return
         }
@@ -255,7 +257,7 @@ class LibraryActivity : Activity() {
         set.add(key)
         prefs.edit()
             .putStringSet("games", set)
-            .putString("title:$key", folder.guessTitle() ?: folder.displayName())
+            .putString("title:$key", folder.guessTitle(engine) ?: folder.displayName())
             .apply()
         refresh()
     }
@@ -412,9 +414,11 @@ class LibraryActivity : Activity() {
         val dir = Saves.dirFor(this, game)
         Thread {
             val msg = try {
-                val n = contentResolver.openOutputStream(target, "wt")?.use { Saves.export(dir, it) }
+                val layout = SaveLayout.of(NativeBridge.detectEngine(SafFolder(contentResolver, game)))
+                val n = contentResolver.openOutputStream(target, "wt")?.use { Saves.export(dir, it, layout) }
                     ?: throw java.io.IOException("cannot write there")
-                "Exported $n save file(s)."
+                if (layout == SaveLayout.FLOWERS) "Exported $n save file(s) in a save folder: unzip it into the game's folder on the PC."
+                else "Exported $n save file(s)."
             } catch (e: Exception) {
                 "Export failed: ${e.message}"
             }
@@ -426,7 +430,8 @@ class LibraryActivity : Activity() {
         val dir = Saves.dirFor(this, game)
         Thread {
             val msg = try {
-                val n = contentResolver.openInputStream(source)?.use { Saves.import(it, dir) }
+                val layout = SaveLayout.of(NativeBridge.detectEngine(SafFolder(contentResolver, game)))
+                val n = contentResolver.openInputStream(source)?.use { Saves.import(it, dir, layout) }
                     ?: throw java.io.IOException("cannot read it")
                 "Imported $n save file(s)."
             } catch (e: Exception) {
@@ -517,7 +522,11 @@ class LibraryActivity : Activity() {
                 runOnUiThread { notice?.dismiss() }
             }
             val fingerprint = Fonts.fingerprint(this)
-            val skip = prefs.getBoolean("fontsNoWarn:$key", false) || prefs.getString("fontsOk:$key", null) == fingerprint
+            // The Flowers games are checked since this version (their text is not drawn without its
+            // font): their own key, so a check passed before they were checked does not count.
+            val flowers = NativeBridge.detectEngine(folder) == "Innocent Grey"
+            val okKey = if (flowers) "fontsOkIg:$key" else "fontsOk:$key"
+            val skip = prefs.getBoolean("fontsNoWarn:$key", false) || prefs.getString(okKey, null) == fingerprint
             val missing = if (skip) emptyArray() else try {
                 NativeBridge.missingFonts(SafFolder(contentResolver, uri), Fonts.dirs(this))
             } catch (e: Throwable) {
@@ -527,10 +536,10 @@ class LibraryActivity : Activity() {
                 checkingFonts = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (missing.isEmpty()) {
-                    if (!skip) prefs.edit().putString("fontsOk:$key", fingerprint).apply()
+                    if (!skip) prefs.edit().putString(okKey, fingerprint).apply()
                     start(uri)
                 } else {
-                    warnMissingFonts(uri, missing)
+                    warnMissingFonts(uri, missing, flowers)
                 }
             }
         }.start()
@@ -540,7 +549,7 @@ class LibraryActivity : Activity() {
         startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_FOLDER, uri.toString()))
     }
 
-    private fun warnMissingFonts(uri: Uri, missing: Array<String>) {
+    private fun warnMissingFonts(uri: Uri, missing: Array<String>, flowers: Boolean = false) {
         val key = uri.toString()
         val title = prefs.getString("title:$key", null) ?: uri.lastPathSegment ?: "This game"
         val names = missing.map { Fonts.displayName(it) }
@@ -553,9 +562,16 @@ class LibraryActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Missing font")
             .setMessage(
-                "$title draws its text in $asks, which Nyanroid does not have. Android's own Japanese " +
-                    "font will stand in, so the text may look different and fit the game's layout less well." +
-                    "\n\nIf you have the font, add its file with Add fonts."
+                if (flowers) {
+                    // Flowers draws only with the faces it names (ig session: no stand-in font).
+                    "$title draws its text in $asks, which Nyanroid does not have. Without it the game's " +
+                        "text is not shown." +
+                        "\n\nIf you have the font file, add it with Add fonts."
+                } else {
+                    "$title draws its text in $asks, which Nyanroid does not have. Android's own Japanese " +
+                        "font will stand in, so the text may look different and fit the game's layout less well." +
+                        "\n\nIf you have the font, add its file with Add fonts."
+                }
             )
             .setView(box)
             .setPositiveButton("Play") { _, _ ->
