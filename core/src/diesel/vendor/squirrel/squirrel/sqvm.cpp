@@ -266,7 +266,16 @@ void SQVM::ToString(const SQObjectPtr &o,SQObjectPtr &res)
 			}
 		}
 	default:
-		scsprintf(_sp(rsl(sizeof(void*)+20)),_SC("(%s : 0x%p)"),GetTypeName(o),(void*)_rawval(o));
+		/* Nyanroid: the exes' CRT (MSVC) prints %p as the pointer's hex digits, upper case, padded
+		   to its width (8 digits in a 32-bit exe, 16 in a 64-bit one); glibc prints "(nil)" and its
+		   own form. The value is kept to the exe's width. Fitted: MSVC's documented
+		   format, not traced in an exe. */
+		{
+			bool wide = _ss(this)->_stringtable->_hash64;
+			unsigned long long p = (unsigned long long)(size_t)_rawval(o);
+			if(!wide) p &= 0xffffffffull;
+			scsprintf(_sp(rsl(sizeof(void*)+40)),_SC("(%s : 0x%0*llX)"),GetTypeName(o),wide ? 16 : 8,p);
+		}
 	}
 	res = SQString::Create(_ss(this),_spval);
 }
