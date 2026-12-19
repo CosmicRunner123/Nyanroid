@@ -2039,7 +2039,9 @@ const NativeName kSQSmoke[] = {
 };
 
 // TokyoNecro_en.exe only: the classes its registration callback (0x5042c0, stored by WinMain at
-// 0x402812) adds, SQBackLog (0x504c20) and SQHoloMem (0x51fb10).
+// 0x402812) adds, SQBackLog (0x504c20: the backlog screen, which draws the log itself) and SQHoloMem
+// (0x51fb10: the save / load screen's cubes, its models and lights). Registered with stubs, as the
+// other classes Nyanroid does not implement yet (SQModel, SQLine, ...), so the scripts find them.
 const NativeName kSQBackLog[] = {
     {"addIgnoreRect", 0, 0, 0, 0, 0, 0, 0, 0x506be0, 0, ""},
     {"clearClickedIndex", 0, 0, 0, 0, 0, 0, 0, 0x510890, 0, ""},
@@ -2194,8 +2196,8 @@ const NativeClass kNativeClasses[] = {
     {"SQSampler1D", kSQSampler1D, true},
     {"SQSmoke", kSQSmoke, true},
     // TokyoNecro_en.exe only.
-    {"SQBackLog", kSQBackLog, false},
-    {"SQHoloMem", kSQHoloMem, false},
+    {"SQBackLog", kSQBackLog, true},
+    {"SQHoloMem", kSQHoloMem, true},
     {"", nullptr, false},
 };
 
