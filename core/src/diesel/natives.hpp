@@ -17,6 +17,16 @@ ClassNatives processNatives();
 ClassNatives null3DNatives();    // natives_camera.cpp
 ClassNatives cameraNatives();    // natives_camera.cpp
 ClassNatives sceneNatives();     // natives_scene.cpp
+// The scene camera's view x projection as Mware's camera answers it (row vectors).
+std::array<float, 16> sceneViewProjectionMatrix(const ScriptHost::Impl& h);
+// natives_model.cpp: Tokyo Necro's 3D.
+ClassNatives modelNatives();           // SQModel
+ClassNatives modelCharacterNatives();  // SQModelCharacter: SQModel's, less the names it lacks
+ClassNatives pointLightNatives();      // SQPointLight
+ClassNatives sprite3DNatives();        // SQSprite3D
+ClassNatives lineNatives();            // SQLine
+ClassNatives boneNatives();            // SQBone
+ClassNatives holoMemNatives();         // SQHoloMem (Tokyo Necro's cube menu)
 ClassNatives particleNatives();  // natives_particle.cpp
 // SQApp.getParticleParameter's table: media/particle/<name>.particle's record (natives_particle.cpp).
 void pushParticleParameter(HSQUIRRELVM v, const std::string& name);
@@ -24,6 +34,7 @@ void pushParticleParameter(HSQUIRRELVM v, const std::string& name);
 std::shared_ptr<const CameraView> cameraView(ScriptHost::Impl& h, const std::string& name);
 ClassNatives appNatives();       // natives_app.cpp
 ClassNatives physicsNatives();
+ClassNatives desNatives();
 ClassNatives trophyNatives();
 ClassNatives spriteNatives();    // natives_sprite.cpp
 ClassNatives spriteMaskNatives();

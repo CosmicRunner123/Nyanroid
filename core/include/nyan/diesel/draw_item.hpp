@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nyan/diesel/font.hpp"
+#include "nyan/diesel/model_draw.hpp"
 #include "nyan/diesel/particle.hpp"
 #include "nyan/diesel/sprite.hpp"
 
@@ -71,7 +72,7 @@ struct TextureFilter {
 // the scripts' frame and before the task objects' updates (where muramasa_en.exe 0x42e7e0 draws), so
 // a renderer shows what the PC would have shown.
 struct DrawItem {
-    enum class Kind { Texture, Color, Screen, Movie, Glyph, Shadow, Target, Particles };
+    enum class Kind { Texture, Color, Screen, Movie, Glyph, Shadow, Target, Particles, Model };
     Kind kind = Kind::Texture;
     std::string texture;          // Texture / Movie: the file (Color: a white primitive)
     std::shared_ptr<const Image> picture;  // Texture: a texture made in memory (loadTextTexture's) instead
@@ -84,6 +85,9 @@ struct DrawItem {
     // Particles: a particle system's frame (SQParticle: clip-space quads, the texture, the blend mode
     // and the colour mode; `texture` and `blendMode` repeat its texture and sprite.blend_mode).
     std::shared_ptr<const ParticleBatch> particles;
+    // Model: Tokyo Necro's 3D objects (SQModel, SQSprite3D): meshes in world space with their
+    // materials, the scene camera and lights, drawn with a depth buffer on the item's target.
+    std::shared_ptr<const ModelBatch> model;
     // Texture: a mesh drawn instead of the quad (Slow Damage's SQSmoke: the quads a Mware sprite is
     // given, triangles in D3D11's clip space, y up and 0 <= z <= w inside; their texture coordinates
     // are the texture's, the UV offset added; colours 0..1), with the item's texture, blend, mask,

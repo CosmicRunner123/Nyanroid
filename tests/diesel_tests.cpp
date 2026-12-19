@@ -38,6 +38,8 @@
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/movie_frames.hpp"
 #include "nyan/diesel/n1_script.hpp"
+#include "nyan/diesel/model.hpp"
+#include "nyan/diesel/dds.hpp"
 #include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 #include "nyan/audio/mixer.hpp"
@@ -1824,6 +1826,165 @@ void testIniFile() {
     CHECK_EQ(parse("[s]\nk=1\nk=2\n", c), -2);
 }
 
+// A made-up binary model (Mware's CModelLoaderBin layout): one frame with a child, a mesh of two
+// triangles with normals, UVs, one subset and a text material; then a made-up .mtl, list and DDS.
+void testModelFormats() {
+    using namespace nyan::diesel;
+    Bytes b;
+    auto put = [&](const std::string& s) { b.insert(b.end(), s.begin(), s.end()); };
+    auto zero = [&] { b.push_back(0); };
+    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    auto f32 = [&](float f) { uint32_t w; std::memcpy(&w, &f, 4); u32(w); };
+    auto matrix = [&](float tx) { for (int i = 0; i < 16; ++i) f32(i % 5 == 0 ? 1.0f : (i == 12 ? tx : 0.0f)); };
+    put("BINVRSN{\r\n    1\r\n}\r\n");
+    put("FRMERoot"); zero(); put("{TRNS{"); matrix(2.0f); put("}");
+    put("FRME Quad"); zero(); put("{TRNS{"); matrix(3.0f); put("}}}\r\n");
+    put("MESHQuad"); zero(); put("{VRTX{"); u32(4);
+    const float pos[4][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    for (auto& p : pos) { f32(p[0]); f32(p[1]); f32(p[2]); u32(0xffffffff); }
+    put("}NRML{"); u32(4);
+    for (int i = 0; i < 4; ++i) { f32(0); f32(0); f32(-1); }
+    put("}TXUV{"); u32(4);
+    for (auto& p : pos) { f32(p[0]); f32(1 - p[1]); }
+    put("}FACE{"); u32(2);
+    const uint16_t ix[6] = {0, 1, 2, 0, 2, 3};
+    for (uint16_t i : ix) { b.push_back(static_cast<uint8_t>(i)); b.push_back(static_cast<uint8_t>(i >> 8)); }
+    put("}MLST{"); u32(1); u32(0); u32(2);
+    put("  MTRL Mat{\r\n SBST{\r\n 1\r\n 0,1\r\n }\r\n DFSE{\r\n 0.5,1.0,0.5,0.25\r\n }\r\n"
+        " TXFL{\r\n \"tex.dds\"\r\n }\r\n BUND{\r\n 2\r\n 0,0,0\r\n \"Quad\"\r\n }\r\n }\r\n}}");
+    ModelFile m = parseModel(b);
+    CHECK_EQ(m.version, 1u);
+    CHECK_EQ(m.frames.size(), size_t(2));
+    CHECK_EQ(m.frames[1].name, std::string("Quad"));
+    CHECK_EQ(m.frames[1].parent, 0);
+    CHECK_EQ(m.meshes.size(), size_t(1));
+    const ModelMesh& me = m.meshes[0];
+    CHECK_EQ(me.positions.size(), size_t(4));
+    CHECK_EQ(me.normals.size(), size_t(4));
+    CHECK_EQ(me.uvs.size(), size_t(4));
+    CHECK_EQ(me.faceCount(), size_t(2));
+    CHECK_EQ(me.indices[5], 3u);
+    CHECK_EQ(me.subsets.size(), size_t(1));
+    CHECK_EQ(me.subsets[0].faceCount, 2u);  // one subset ending at the face count: not inclusive
+    CHECK_EQ(me.materials.size(), size_t(1));
+    CHECK_EQ(me.materials[0].name, std::string("Mat"));
+    CHECK_EQ(me.materials[0].texture, std::string("tex.dds"));
+    CHECK(std::fabs(me.materials[0].diffuse[0] - 0.5f) < 1e-6f);
+    CHECK(std::fabs(me.materials[0].diffuse[2] - 0.125f) < 1e-6f);  // b x the power
+    CHECK(std::fabs(me.materials[0].diffuse[3] - 0.5f) < 1e-6f);
+    CHECK_EQ(me.materials[0].subsets.size(), size_t(1));
+    CHECK_EQ(m.meshFrame(0), 1);
+    auto w = m.worldTransform(1);
+    CHECK(std::fabs(w[12] - 5.0f) < 1e-6f);  // 3 then the parent's 2
+    CHECK_EQ(m.triangleCount(), size_t(2));
+    // A broken count fails the load.
+    Bytes bad = b;
+    bad.resize(bad.size() / 2);
+    bool threw = false;
+    try { parseModel(bad); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+
+    Bytes mtl(kMaterialDescSize, 0);
+    auto w32 = [&](size_t o, uint32_t v) { for (int i = 0; i < 4; ++i) mtl[o + i] = static_cast<uint8_t>(v >> (8 * i)); };
+    auto wf = [&](size_t o, float f) { uint32_t v; std::memcpy(&v, &f, 4); w32(o, v); };
+    w32(0, 2); w32(4, 1); w32(0x1c, 1);
+    std::memcpy(&mtl[0x20], "media/x.dds", 11);
+    wf(0xa4c, 0.25f); wf(0xa58, 1.0f); wf(0x220, -0.1f); w32(0x14, 128); w32(0xf3c, 1);
+    MaterialDesc d = parseMaterialDesc(mtl);
+    CHECK_EQ(d.version, 2);
+    CHECK_EQ(d.visible, 1);
+    CHECK_EQ(d.diffuseMap.file, std::string("media/x.dds"));
+    CHECK(d.diffuse[0] == 0.25f && d.diffusePower == 1.0f);
+    CHECK(d.diffuseMap.scroll[0] == -0.1f);
+    CHECK_EQ(d.alphaBoundary, 128);
+    CHECK_EQ(d.fog, 1);
+
+    const std::string list = "a.mdl,a,m,x.mtl\r\n\r\nb.mdl,b,n,y.mtl\r\n";
+    auto rows = parseCsvList(Bytes(list.begin(), list.end()));
+    CHECK_EQ(rows.size(), size_t(2));
+    CHECK_EQ(rows[1][3], std::string("y.mtl"));
+
+    // A 4 x 4 DXT1 texture: one block, colour 0 red, colour 1 blue, all texels index 1 but the first
+    // (index 0) and the last (index 3: two thirds blue).
+    Bytes dds(128 + 8, 0);
+    std::memcpy(dds.data(), "DDS ", 4);
+    auto d32 = [&](size_t o, uint32_t v) { for (int i = 0; i < 4; ++i) dds[o + i] = static_cast<uint8_t>(v >> (8 * i)); };
+    d32(4, 124); d32(12, 4); d32(16, 4); d32(76, 32); d32(80, 4); std::memcpy(&dds[84], "DXT1", 4);
+    dds[128] = 0x00; dds[129] = 0xf8;  // red 565
+    dds[130] = 0x1f; dds[131] = 0x00;  // blue
+    d32(132, 0xd5555554u);             // texel 0: 0, texels 1..14: 1, texel 15: 3
+    DdsInfo info;
+    CHECK(ddsInfo(dds, info) && info.format == "DXT1" && info.width == 4);
+    CHECK_EQ(std::string(imageFormat(dds)), std::string("dds"));
+    Image img = decodeImage(dds);
+    CHECK(img.rgba[0] == 255 && img.rgba[2] == 0 && img.rgba[3] == 255);
+    CHECK(img.rgba[4] == 0 && img.rgba[6] == 255);
+    CHECK(img.rgba[15 * 4 + 0] == 85 && img.rgba[15 * 4 + 2] == 170);
+}
+
+// Motions (.anm): a made-up ANIM (version 2) with two tracks and three frames, and an AMST
+// (version 1) with one frame's keys and a LOOP block.
+void testMotionFormats() {
+    Bytes b;
+    auto put = [&](const std::string& s) { b.insert(b.end(), s.begin(), s.end()); };
+    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    auto f32 = [&](float f) { uint32_t w; std::memcpy(&w, &f, 4); u32(w); };
+    auto matrix = [&](float tx) { for (int i = 0; i < 16; ++i) f32(i % 5 == 0 ? 1.0f : (i == 12 ? tx : 0.0f)); };
+    put("BINVRSN{2}ANIMwalk");
+    b.push_back(0);
+    put("{");
+    u32(24); u32(3); u32(2);
+    put("INDX{");
+    const char* names[2] = {"Hip", "Arm"};
+    for (uint32_t t = 0; t < 2; ++t) {
+        u32(1 - t);  // the keys stored in the other order
+        u32(3);
+        put(names[t]);
+        matrix(-1.0f);
+        matrix(-2.0f);
+    }
+    put("}AKEY{");
+    for (int f = 0; f < 3; ++f) {
+        matrix(100.0f + f);  // offset 0: Arm
+        matrix(10.0f + f);   // offset 1: Hip
+    }
+    put("}}");
+    MotionFile m = parseMotion(b);
+    CHECK_EQ(m.version, 2u);
+    CHECK_EQ(m.clips.size(), size_t(1));
+    const MotionClip& c = m.clips[0];
+    CHECK_EQ(c.name, std::string("walk"));
+    CHECK(c.fps == 24 && c.frameCount == 3 && !c.set);
+    CHECK_EQ(c.tracks.size(), size_t(2));
+    CHECK_EQ(c.tracks[0].frame, std::string("Hip"));
+    CHECK_EQ(c.tracks[0].keys.size(), size_t(3));
+    CHECK(c.tracks[0].keys[2][12] == 12.0f && c.tracks[1].keys[1][12] == 101.0f);
+    CHECK(c.tracks[0].first[12] == -1.0f && c.tracks[0].last[12] == -2.0f);
+    CHECK_EQ(parseMotionHeader(b).animBlocks, 1);
+
+    b.clear();
+    put("BINVRSN{\r\n 1\r\n}\r\nAMSTspin");
+    b.push_back(0);
+    put("{");
+    u32(30);
+    put("ANIM{AKEY{");
+    u32(4); u32(2);
+    matrix(5.0f);
+    matrix(6.0f);
+    put("}FRME{Top");
+    b.push_back(0);
+    put("}}LOOP{");
+    u32(1);
+    put("}}");
+    MotionFile s = parseMotion(b);
+    CHECK_EQ(s.version, 1u);
+    CHECK_EQ(s.clips.size(), size_t(1));
+    CHECK(s.clips[0].set && s.clips[0].loop && s.clips[0].fps == 30 && s.clips[0].frameCount == 2);
+    CHECK_EQ(s.clips[0].tracks.size(), size_t(1));
+    CHECK_EQ(s.clips[0].tracks[0].frame, std::string("Top"));
+    CHECK(s.clips[0].tracks[0].keys[1][12] == 6.0f && s.clips[0].tracks[0].first[12] == 5.0f);
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -1853,6 +2014,8 @@ int main() {
     testReverb();
     testN1Script();
     testIniFile();
+    testModelFormats();
+    testMotionFormats();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

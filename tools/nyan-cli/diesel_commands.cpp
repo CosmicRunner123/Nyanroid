@@ -25,6 +25,8 @@
 #include "nyan/diesel/crypto.hpp"
 #include "nyan/diesel/game_data.hpp"
 #include "nyan/diesel/image.hpp"
+#include "nyan/diesel/dds.hpp"
+#include "nyan/diesel/model.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/diesel/save_store.hpp"
 #include "nyan/diesel/script_host.hpp"
@@ -91,7 +93,11 @@ void usage() {
         "                                                Nyanroid's implementation, script files naming it\n"
         "  nyan-cli verify  <game-dir> [--threads N]     Read every entry, check sizes, decode every picture;\n"
         "                                                count entries whose stored SHA-256 differs (Mware\n"
-        "                                                never checks it)");
+        "                                                never checks it)\n"
+        "  nyan-cli models  <game-dir> [filter] [--threads N]\n"
+        "                                                Read every 3D file the engine finds (.mdl, .mtl, .mtllist,\n"
+        "                                                .morphlist, .anm, .dds) as Mware does: counts, triangles,\n"
+        "                                                texture formats, missing references, failures");
 }
 
 bool isDieselDir(const std::string& dir) {
@@ -276,6 +282,143 @@ int cmdVerify(const std::string& dir, int threads) {
                 g.archives->archives().size(), bytes / 1e9, secs, failures.size());
     for (const auto& [f, n] : formats) std::printf("  %-14s %d\n", f.empty() ? "(none)" : f.c_str(), n);
     for (const auto& [what, n] : digestDiffers) std::printf("  stored SHA-256 differs: %s %d\n", what.c_str(), n);
+    for (const auto& f : failures) std::printf("FAIL %s\n", f.c_str());
+    return failures.empty() ? 0 : 1;
+}
+
+// Every 3D file the engine finds, read as Mware does (model.cpp, dds.cpp): no picture is shown or
+// written, only counts.
+int cmdModels(const std::string& dir, const std::string& filter, int threads) {
+    DirectoryGameFolder folder(dir);
+    GameData g = GameData::open(folder);
+    auto visibleSet = visibleEntries(*g.archives);
+    std::vector<std::pair<const NpkArchive*, const NpkEntry*>> jobs;
+    for (const auto& v : visibleSet) {
+        std::string ext = extensionOf(v.second->name);
+        if (ext != ".mdl" && ext != ".mtl" && ext != ".mtllist" && ext != ".morphlist" && ext != ".anm" && ext != ".dds") continue;
+        if (!matches(v.second->name, filter)) continue;
+        jobs.push_back(v);
+    }
+    std::atomic<size_t> next{0};
+    std::mutex mu;
+    std::map<std::string, int> files, failed;
+    std::vector<std::string> failures;
+    std::map<std::string, int> ddsFormats, motionVersions, modelVersions;
+    std::set<std::string> missing;
+    uint64_t triangles = 0, vertices = 0, meshes = 0, frames = 0, skinned = 0, subsets = 0, materials = 0;
+    uint64_t morphBlocks = 0, motionBlocks = 0, effectBlocks = 0, collisionBlocks = 0, unframed = 0;
+    std::map<std::string, int> mtlMaps, oddLines;
+    auto exists = [&](const std::string& path) { return path.empty() || g.archives->exists(path); };
+    auto work = [&] {
+        for (;;) {
+            size_t i = next++;
+            if (i >= jobs.size()) return;
+            const auto& [arc, e] = jobs[i];
+            const std::string ext = extensionOf(e->name);
+            std::string problem;
+            try {
+                Bytes data = arc->read(*e);
+                if (ext == ".mdl") {
+                    ModelFile m = parseModel(data);
+                    uint64_t tri = 0, vtx = 0, sk = 0, sub = 0, mat = 0, unf = 0;
+                    std::vector<std::string> refs;
+                    for (size_t k = 0; k < m.meshes.size(); ++k) {
+                        const auto& me = m.meshes[k];
+                        tri += me.faceCount();
+                        vtx += me.positions.size();
+                        sk += me.bones.empty() ? 0 : 1;
+                        sub += me.subsets.size();
+                        mat += me.materials.size();
+                        if (m.meshFrame(k) < 0) ++unf;
+                        for (uint32_t ix : me.indices) {
+                            if (ix >= me.positions.size()) throw Error("index past the vertices in " + me.name);
+                        }
+                    }
+                    std::lock_guard<std::mutex> lock(mu);
+                    triangles += tri;
+                    vertices += vtx;
+                    meshes += m.meshes.size();
+                    frames += m.frames.size();
+                    skinned += sk;
+                    subsets += sub;
+                    materials += mat;
+                    unframed += unf;
+                    morphBlocks += m.morphBlocks;
+                    motionBlocks += m.motionBlocks;
+                    effectBlocks += m.effectBlocks;
+                    collisionBlocks += m.collisionBlocks;
+                    modelVersions["version " + std::to_string(m.version)]++;
+                } else if (ext == ".mtl") {
+                    MaterialDesc m = parseMaterialDesc(data);
+                    std::lock_guard<std::mutex> lock(mu);
+                    const std::pair<const char*, const MaterialDesc::Map*> maps[] = {
+                        {"diffuse", &m.diffuseMap}, {"multi", &m.multiTexture}, {"specular", &m.specularMap},
+                        {"normal", &m.normalMap}, {"reflection", &m.reflectionMap}};
+                    for (const auto& [name, map] : maps) {
+                        if (!map->enable) continue;
+                        mtlMaps[name]++;
+                        if (!exists(map->file)) missing.insert(map->file + " (" + name + " map)");
+                    }
+                    if (m.toon && !exists(m.toonFile)) missing.insert(m.toonFile + " (toon)");
+                } else if (ext == ".mtllist" || ext == ".morphlist") {
+                    auto rows = parseCsvList(data);
+                    std::lock_guard<std::mutex> lock(mu);
+                    for (const auto& r : rows) {
+                        // The scripts read these lists (CNutModel), not the engine: lines of another
+                        // shape are counted, the file named last is looked up.
+                        const size_t want = ext == ".mtllist" ? 4 : 2;
+                        if (r.size() != want) oddLines[ext]++;
+                        if (!r.empty() && !exists(r.back())) missing.insert(r.back() + " (" + ext + ")");
+                    }
+                } else if (ext == ".anm") {
+                    MotionFile m = parseMotionHeader(data);
+                    std::lock_guard<std::mutex> lock(mu);
+                    motionVersions["version " + std::to_string(m.version) + (m.animBlocks ? " ANIM" : m.setBlocks ? " AMST" : " none")]++;
+                } else if (ext == ".dds") {
+                    // D3DX goes by content: some ".dds" files are PNG.
+                    std::string format = imageFormat(data);
+                    if (format.empty()) throw Error("not a picture D3DX reads here");
+                    Image img = decodeImage(data);
+                    if (format == "dds") {
+                        DdsInfo info;
+                        ddsInfo(data, info);
+                        if (img.width != info.width || img.height != info.height) problem = "size";
+                        format = info.format + (info.cube ? " cube" : "") + (info.mipCount > 1 ? " mipmapped" : "");
+                    } else {
+                        format = "(" + format + ")";
+                    }
+                    std::lock_guard<std::mutex> lock(mu);
+                    ddsFormats[format]++;
+                }
+            } catch (const std::exception& ex) {
+                problem = ex.what();
+            }
+            std::lock_guard<std::mutex> lock(mu);
+            files[ext]++;
+            if (!problem.empty()) {
+                failed[ext]++;
+                failures.push_back(e->name + ": " + problem);
+            }
+        }
+    };
+    std::vector<std::thread> pool;
+    for (int t = 0; t < std::max(1, threads); ++t) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    std::printf("%zu 3D files\n", jobs.size());
+    for (const auto& [ext, n] : files) std::printf("  %-10s %6d read, %d failed\n", ext.c_str(), n, failed[ext]);
+    std::printf("models: %llu meshes (%llu skinned, %llu with no frame of their name), %llu frames, %llu vertices, %llu triangles,\n"
+                "        %llu subsets, %llu materials; blocks: %llu morph, %llu motion set, %llu effect, %llu collision\n",
+                (unsigned long long)meshes, (unsigned long long)skinned, (unsigned long long)unframed,
+                (unsigned long long)frames, (unsigned long long)vertices, (unsigned long long)triangles,
+                (unsigned long long)subsets, (unsigned long long)materials, (unsigned long long)morphBlocks,
+                (unsigned long long)motionBlocks, (unsigned long long)effectBlocks, (unsigned long long)collisionBlocks);
+    for (const auto& [v, n] : modelVersions) std::printf("  model %s: %d\n", v.c_str(), n);
+    for (const auto& [v, n] : motionVersions) std::printf("  motion %s: %d\n", v.c_str(), n);
+    for (const auto& [m, n] : mtlMaps) std::printf("  materials with a %s map: %d\n", m.c_str(), n);
+    for (const auto& [f, n] : ddsFormats) std::printf("  dds %s: %d\n", f.c_str(), n);
+    for (const auto& [x, n] : oddLines) std::printf("  %s lines of another shape: %d\n", x.c_str(), n);
+    std::printf("missing references: %zu\n", missing.size());
+    for (const auto& m : missing) std::printf("  MISSING %s\n", m.c_str());
     for (const auto& f : failures) std::printf("FAIL %s\n", f.c_str());
     return failures.empty() ? 0 : 1;
 }
@@ -1190,7 +1333,7 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
         std::printf("== wrote %s (%.1f s)\n", wav.c_str(), static_cast<double>(mixed.size()) / 2.0 / 48000.0);
     }
     if (draw) {
-        const char* kinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles"};
+        const char* kinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles", "model"};
         for (const auto& t : host.renderTargets()) {
             std::printf("== %s %u: %dx%d%s%s%s%s copy %u\n", t.mask ? "mask" : "render target", t.id, t.width, t.height,
                         t.reset ? " reset" : "", t.draw ? " draw" : " kept", t.clear ? " clear" : "", "", t.copyFrom);
@@ -1217,6 +1360,16 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
                             d.displacementScaleY);
             }
             if (d.kind == DrawItem::Kind::Screen) std::printf("          screen %u%s\n", d.screen, d.capture ? " capture" : "");
+            if (d.kind == DrawItem::Kind::Model && d.model) {
+                // The meshes, triangles, textured subsets and where the meshes' origins land.
+                const auto& b = *d.model;
+                size_t textured = 0, subsets = 0;
+                for (const auto& m : b.meshes) {
+                    for (const auto& s : m.subsets) ++subsets, textured += s.texture.empty() ? 0 : 1;
+                }
+                std::printf("          model: %zu meshes, %zu subsets (%zu textured), %zu triangles, %zu point lights%s\n",
+                            b.meshes.size(), subsets, textured, b.triangles(), b.lights.size(), b.fog ? ", fog" : "");
+            }
             if (d.kind == DrawItem::Kind::Particles && d.particles) {
                 // The drawn particles' count and where their centres land on the target (clip space
                 // to pixels, y down).
@@ -1326,7 +1479,7 @@ struct SceneRun {
 // where, in whole pixels and hundredths of colour (object ids differ after a load, so targets, masks,
 // screens and movies are only there or not).
 std::string describeItem(const DrawItem& d) {
-    static const char* const kKinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles"};
+    static const char* const kKinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles", "model"};
     std::string s = kKinds[static_cast<int>(d.kind)];
     if (!d.texture.empty()) s += " " + d.texture;
     char b[160];
@@ -1336,6 +1489,7 @@ std::string describeItem(const DrawItem& d) {
     }
     if (d.shadow) s += " glyphs " + std::to_string(d.shadow->glyphs.size());
     if (d.particles) s += " vertices " + std::to_string(d.particles->vertices.size());
+    if (d.model) s += " meshes " + std::to_string(d.model->meshes.size()) + " triangles " + std::to_string(d.model->triangles());
     std::snprintf(b, sizeof b, " src %d,%d %dx%d blend %d", d.srcX, d.srcY, d.srcW, d.srcH, d.blendMode);
     s += b;
     s += " at";
@@ -1364,7 +1518,8 @@ std::vector<std::string> describeFrame(const std::vector<DrawItem>& items) {
     std::vector<std::string> out;
     out.reserve(items.size());
     for (const auto& d : items) {
-        bool visible = d.kind == DrawItem::Kind::Shadow || d.kind == DrawItem::Kind::Particles;
+        bool visible = d.kind == DrawItem::Kind::Shadow || d.kind == DrawItem::Kind::Particles ||
+                       d.kind == DrawItem::Kind::Model;
         for (const auto& c : d.color) visible = visible || c[3] > 0.0f;
         if (visible) out.push_back(describeItem(d));
     }
@@ -1561,6 +1716,56 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
             if (host.messageBox()) {
                 host.answerMessageBox(1);
                 host.frame();
+            }
+            // One scene's log: Tokyo Necro's 3D every 120 frames while the frame draws any (its
+            // items, meshes, triangles, textured subsets and point lights).
+            if (verbose && f % 120 == 0) {
+                size_t items = 0, meshes = 0, tris = 0, textured = 0, lights = 0, verts = 0, inside = 0;
+                float zMin = 1e9f, zMax = -1e9f;
+                for (const auto& d : host.drawItems()) {
+                    if (d.kind != DrawItem::Kind::Model || !d.model) continue;
+                    ++items, meshes += d.model->meshes.size(), tris += d.model->triangles();
+                    lights = std::max(lights, d.model->lights.size());
+                    const auto& vp = d.model->viewProjection;
+                    for (const auto& m : d.model->meshes) {
+                        for (const auto& sub : m.subsets) textured += sub.texture.empty() ? 0 : 1;
+                        // Depth: the vertices through world x view x projection (D3D clip space).
+                        for (const auto& p : m.file->meshes[m.mesh].positions) {
+                            float w4[4], c[4];
+                            for (int k = 0; k < 4; ++k)
+                                w4[k] = p[0] * m.world[k] + p[1] * m.world[4 + k] + p[2] * m.world[8 + k] + m.world[12 + k];
+                            for (int k = 0; k < 4; ++k)
+                                c[k] = w4[0] * vp[k] + w4[1] * vp[4 + k] + w4[2] * vp[8 + k] + w4[3] * vp[12 + k];
+                            ++verts;
+                            if (!(c[3] > 0.0f)) continue;
+                            float x = c[0] / c[3], y = c[1] / c[3], z = c[2] / c[3];
+                            if (std::fabs(x) <= 1.0f && std::fabs(y) <= 1.0f && z >= 0.0f && z <= 1.0f) {
+                                ++inside;
+                                zMin = std::min(zMin, z), zMax = std::max(zMax, z);
+                            }
+                        }
+                    }
+                }
+                if (items) {
+                    // Where the first model item is in the list, and the items after it that cover the
+                    // whole screen at full alpha.
+                    const auto& all = host.drawItems();
+                    size_t first = all.size(), covering = 0;
+                    for (size_t i = 0; i < all.size(); ++i) {
+                        const auto& d = all[i];
+                        if (d.kind == DrawItem::Kind::Model && first == all.size()) first = i;
+                        if (first == all.size() || i <= first || d.kind == DrawItem::Kind::Model || d.target) continue;
+                        const auto& q = d.quad.corner;
+                        float x0 = std::min({q[0][0], q[1][0], q[2][0], q[3][0]}), x1 = std::max({q[0][0], q[1][0], q[2][0], q[3][0]});
+                        float y0 = std::min({q[0][1], q[1][1], q[2][1], q[3][1]}), y1 = std::max({q[0][1], q[1][1], q[2][1], q[3][1]});
+                        bool opaque = d.color[0][3] >= 1.0f && d.color[3][3] >= 1.0f;
+                        if (opaque && x0 <= 0.0f && y0 <= 0.0f && x1 >= static_cast<float>(w) && y1 >= static_cast<float>(h)) ++covering;
+                    }
+                    std::printf("  [3d] frame %llu: %zu model items, %zu meshes, %zu triangles, %zu textured subsets, %zu point lights;"
+                                " %zu of %zu vertices in view, depth %.4f..%.4f; first at item %zu of %zu, %zu full-screen items after\n",
+                                static_cast<unsigned long long>(f), items, meshes, tris, textured, lights, inside, verts,
+                                inside ? zMin : 0.0f, inside ? zMax : 0.0f, first, all.size(), covering);
+                }
             }
         } catch (const SceneLoops& loop) {
             hostPtr.release();  // its VM was left mid-call
@@ -2154,6 +2359,15 @@ std::optional<int> run(const std::vector<std::string>& args) {
             if (args[i] == "--threads") threads = std::atoi(args[i + 1].c_str());
         }
         return cmdVerify(args[1], threads);
+    }
+    if (cmd == "models") {
+        int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency() / 2));
+        std::string filter;
+        for (size_t i = 2; i < args.size(); ++i) {
+            if (args[i] == "--threads" && i + 1 < args.size()) threads = std::atoi(args[++i].c_str());
+            else filter = args[i];
+        }
+        return cmdModels(args[1], filter, threads);
     }
     return std::nullopt;
 }
