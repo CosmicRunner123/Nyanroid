@@ -37,6 +37,7 @@
 #include "nyan/diesel/movie_clock.hpp"
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/movie_frames.hpp"
+#include "nyan/diesel/n1_script.hpp"
 #include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
 #include "nyan/audio/mixer.hpp"
@@ -1734,6 +1735,66 @@ void testColorBalance() {
     CHECK(near(spriteColorBalance({0.5f, 0.25f, 0.0f}), spriteColorBalance({2.0f, 1.0f, 0.0f})));
 }
 
+// The N1 tag-script reader runs over the file and one 0 byte after it, so a last line with no line
+// end is kept, and a file ending in a line end gains one empty line.
+void testN1Script() {
+    auto lines = [](const std::string& s) {
+        std::vector<N1Line> out;
+        readN1Script(reinterpret_cast<const uint8_t*>(s.data()), s.size(), out);
+        return out;
+    };
+    auto a = lines("Hello there\n<JUMP TO=\"x.txt\">");
+    CHECK_EQ(a.size(), size_t(2));
+    if (a.size() == 2) {
+        CHECK_EQ(a[0].size(), size_t(1));
+        CHECK_EQ(a[1].size(), size_t(1));
+        if (!a[1].empty()) {
+            CHECK_EQ(a[1][0].name, std::string("JUMP"));
+            CHECK_EQ(a[1][0].attrs.size(), size_t(1));
+            if (!a[1][0].attrs.empty()) {
+                CHECK_EQ(a[1][0].attrs[0].first, std::string("TO"));
+                CHECK_EQ(a[1][0].attrs[0].second, std::string("x.txt"));
+            }
+        }
+    }
+    auto b = lines("\xef\xbb\xbf<go a=\"1\">\n");
+    CHECK_EQ(b.size(), size_t(2));
+    if (b.size() == 2) {
+        CHECK_EQ(b[0].size(), size_t(1));
+        if (!b[0].empty()) CHECK_EQ(b[0][0].name, std::string("GO"));
+        CHECK(b[1].empty());
+    }
+    auto c = lines("word");
+    CHECK_EQ(c.size(), size_t(1));
+    if (c.size() == 1 && c[0].size() == 1) CHECK_EQ(std::string(c[0][0].value.c_str()), std::string("word"));
+}
+
+// The .ini reader: a UTF-8 byte-order mark is not part of the first section's name; the text ends
+// at its first 0; the last line is kept only with a line end after it.
+void testIniFile() {
+    auto parse = [](const std::string& s, IniSections& out) {
+        return parseIniFile(reinterpret_cast<const uint8_t*>(s.data()), s.size(), out);
+    };
+    IniSections a;
+    CHECK_EQ(parse("\xef\xbb\xbf[box]\r\nleft=12\r\nname=\"pine\"# note\r\nlast=3", a), 0);
+    CHECK_EQ(a.count("box"), size_t(1));
+    if (a.count("box")) {
+        CHECK_EQ(a["box"]["left"].type, 0);
+        CHECK_EQ(a["box"]["left"].number, 12);
+        CHECK_EQ(a["box"]["name"].type, 1);
+        CHECK_EQ(a["box"]["name"].text, std::string("pine"));
+        CHECK_EQ(a["box"].count("last"), size_t(0));
+    }
+    IniSections b;
+    std::string withZero("[s]\nk=1\n", 9);
+    withZero += std::string(1, '\0') + "j=2\n";
+    CHECK_EQ(parse(withZero, b), 0);
+    CHECK_EQ(b["s"].count("k"), size_t(1));
+    CHECK_EQ(b["s"].count("j"), size_t(0));
+    IniSections c;
+    CHECK_EQ(parse("[s]\nk=1\nk=2\n", c), -2);
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -1761,6 +1822,8 @@ int main() {
     testSplitFace();
     testColorBalance();
     testReverb();
+    testN1Script();
+    testIniFile();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;
