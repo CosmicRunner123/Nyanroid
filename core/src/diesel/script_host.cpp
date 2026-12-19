@@ -807,8 +807,16 @@ std::string ScriptHost::evaluate(const std::string& source) {
     sq_setforeignptr(t, &h);
     HSQUIRRELVM current = h.current;
     std::string out;
-    if (SQ_FAILED(sq_compilebuffer(t, source.c_str(), static_cast<SQInteger>(source.size()), "evaluate", SQTrue))) {
-        out = "error: does not compile";
+    // The compiler's message (only this text is compiled at run time: the games' scripts are bytecode).
+    static thread_local std::string compileError;
+    compileError.clear();
+    sq_setcompilererrorhandler(t, [](HSQUIRRELVM, const SQChar* desc, const SQChar*, SQInteger line, SQInteger column) {
+        compileError = std::string(desc ? desc : "") + " (line " + std::to_string(line) + ", column " + std::to_string(column) + ")";
+    });
+    bool compiled = SQ_SUCCEEDED(sq_compilebuffer(t, source.c_str(), static_cast<SQInteger>(source.size()), "evaluate", SQTrue));
+    sq_setcompilererrorhandler(t, nullptr);
+    if (!compiled) {
+        out = "error: does not compile" + (compileError.empty() ? std::string() : ": " + compileError);
     } else {
         sq_pushroottable(t);
         if (SQ_FAILED(sq_call(t, 1, SQTrue, SQTrue))) {

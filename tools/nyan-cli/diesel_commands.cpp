@@ -2125,6 +2125,11 @@ std::optional<int> run(const std::vector<std::string>& args) {
         bool alpha = args.size() >= 6 && args[5] == "--alpha";
         return cmdMovie(args[1], args[2], std::atof(args[3].c_str()), args[4], alpha);
     }
+    if (cmd == "movie") {
+        // Too few arguments: say so here rather than fall through to another engine's movie command.
+        std::fprintf(stderr, "usage: nyan-cli movie <game-dir> <file> <seconds> <out.png> [--alpha]\n");
+        return 1;
+    }
     if (cmd == "playall") {
         std::string only;
         uint64_t frames = 60000, roundTrip = 0;
