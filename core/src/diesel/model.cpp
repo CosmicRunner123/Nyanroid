@@ -17,6 +17,7 @@
 
 #include "nyan/diesel/model.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -547,6 +548,147 @@ MotionFile parseMotionHeader(ByteSpan data) {
         } else if (m.version < 2 && t == tag("AMST")) {
             ++m.setBlocks;
             break;
+        } else {
+            r.pos -= 3;
+        }
+    }
+    return m;
+}
+
+namespace {
+
+std::array<float, 16> readMatrix(Reader& r) {
+    std::array<float, 16> m{};
+    r.bytes(m.data(), 64);
+    return m;
+}
+
+// ANIM (0x10045170): the name, '{', the speed (an int: the speed +0x48 and the frame interval +0x4c
+// both take it), the frame count, the track count, then "INDX" '{' and a track each (key offset,
+// name length, the name's bytes, first and last matrices), and "AKEY" '{' with every frame's
+// matrices, frame-major.
+MotionClip readAnim(Reader& r) {
+    MotionClip c;
+    c.name = r.name();
+    r.brace();
+    c.fps = static_cast<int32_t>(r.word());
+    c.frameCount = static_cast<int32_t>(r.word());
+    int32_t trackCount = static_cast<int32_t>(r.word());
+    if (c.frameCount < 0 || trackCount < 0 || static_cast<size_t>(trackCount) * 136 > r.d.size()) r.fail("motion counts");
+    if (r.word() != tag("INDX")) r.fail("no INDX");
+    r.brace();
+    for (int32_t i = 0; i < trackCount; ++i) {
+        MotionTrack t;
+        t.offset = r.word();
+        uint32_t n = r.word();
+        if (n > r.d.size() - std::min(r.pos, r.d.size())) r.fail("track name");
+        t.frame.assign(reinterpret_cast<const char*>(r.d.data() + r.pos), n);
+        r.pos += n;
+        while (!t.frame.empty() && t.frame.back() == '\0') t.frame.pop_back();
+        t.first = readMatrix(r);
+        t.last = readMatrix(r);
+        c.tracks.push_back(std::move(t));
+    }
+    r.brace();
+    if (r.word() != tag("AKEY")) r.fail("no AKEY");
+    r.brace();
+    size_t keys = static_cast<size_t>(c.frameCount) * static_cast<size_t>(trackCount);
+    if (keys * 64 > r.d.size() - std::min(r.pos, r.d.size())) r.fail("AKEY past the end");
+    const size_t base = r.pos;
+    for (auto& t : c.tracks) {
+        if (t.offset >= static_cast<uint32_t>(std::max(trackCount, 0))) continue;  // fitted: out of range, no keys
+        t.keys.resize(static_cast<size_t>(c.frameCount));
+        for (int32_t f = 0; f < c.frameCount; ++f) {
+            std::memcpy(t.keys[static_cast<size_t>(f)].data(),
+                        r.d.data() + base + (static_cast<size_t>(f) * static_cast<size_t>(trackCount) + t.offset) * 64, 64);
+        }
+    }
+    r.pos = base + keys * 64;
+    r.brace();
+    r.brace();
+    return c;
+}
+
+// AMST (0x10044c50): the name, '{', the speed, then blocks until '}': ANIM '{' (FRME '{' name '}',
+// AKEY '{' a word, the key count, the keys '}', SAME '{' a word '}', others passed) '}', LOOP '{' a
+// word (1 loops) '}', OFST '{' a count, then name / word pairs '}'.
+MotionClip readSet(Reader& r) {
+    MotionClip c;
+    c.set = true;
+    c.name = r.name();
+    r.brace();
+    c.fps = static_cast<int32_t>(r.word());
+    while (r.pos <= r.end) {
+        if (r.brace() == '}') break;
+        if (r.end - std::min(r.pos, r.end) < 4) break;
+        uint32_t t = r.word();
+        if (t == tag("ANIM")) {
+            MotionTrack track;
+            r.brace();
+            while (r.pos <= r.end) {
+                if (r.brace() == '}') break;
+                if (r.end - std::min(r.pos, r.end) < 4) break;
+                uint32_t k = r.word();
+                if (k == tag("FRME")) {
+                    r.brace();
+                    track.frame = r.name();
+                    r.brace();
+                } else if (k == tag("AKEY")) {
+                    r.brace();
+                    r.word();
+                    uint32_t n = r.word();
+                    if (static_cast<size_t>(n) * 64 > r.d.size()) r.fail("AMST key count");
+                    track.keys.resize(n);
+                    for (auto& m : track.keys) m = readMatrix(r);
+                    r.brace();
+                } else if (k == tag("SAME")) {
+                    r.brace();
+                    c.same = r.word() == 1 ? 1 : 0;
+                    r.brace();
+                }
+            }
+            if (!track.keys.empty()) {
+                track.first = track.keys.front();
+                track.last = track.keys.back();
+            }
+            c.frameCount = std::max(c.frameCount, static_cast<int32_t>(track.keys.size()));
+            c.tracks.push_back(std::move(track));
+        } else if (t == tag("LOOP")) {
+            r.brace();
+            c.loop = r.word() == 1;
+            r.brace();
+        } else if (t == tag("OFST")) {
+            r.brace();
+            int32_t n = static_cast<int32_t>(r.word());
+            for (int32_t i = 0; i < n && r.pos <= r.end; ++i) {
+                r.name();
+                r.word();
+            }
+            r.brace();
+        }
+    }
+    return c;
+}
+
+}  // namespace
+
+MotionFile parseMotion(ByteSpan data) {
+    if (!isBinaryModel(data)) throw Error("motion: not a binary file");
+    MotionFile m;
+    Reader r(data);
+    while (r.pos <= r.end) {
+        if (static_cast<long>(r.end) - static_cast<long>(r.pos) < 5) break;
+        uint32_t t = r.word();
+        if (t == tag("VRSN")) {
+            r.brace();
+            m.version = static_cast<uint32_t>(r.textInt());
+            r.brace();
+        } else if (m.version == 2 && t == tag("ANIM")) {
+            ++m.animBlocks;
+            m.clips.push_back(readAnim(r));
+        } else if (m.version < 2 && t == tag("AMST")) {
+            ++m.setBlocks;
+            m.clips.push_back(readSet(r));
         } else {
             r.pos -= 3;
         }

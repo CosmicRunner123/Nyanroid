@@ -1895,6 +1895,69 @@ void testModelFormats() {
     CHECK(img.rgba[15 * 4 + 0] == 85 && img.rgba[15 * 4 + 2] == 170);
 }
 
+// Motions (.anm): a made-up ANIM (version 2) with two tracks and three frames, and an AMST
+// (version 1) with one frame's keys and a LOOP block.
+void testMotionFormats() {
+    Bytes b;
+    auto put = [&](const std::string& s) { b.insert(b.end(), s.begin(), s.end()); };
+    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    auto f32 = [&](float f) { uint32_t w; std::memcpy(&w, &f, 4); u32(w); };
+    auto matrix = [&](float tx) { for (int i = 0; i < 16; ++i) f32(i % 5 == 0 ? 1.0f : (i == 12 ? tx : 0.0f)); };
+    put("BINVRSN{2}ANIMwalk");
+    b.push_back(0);
+    put("{");
+    u32(24); u32(3); u32(2);
+    put("INDX{");
+    const char* names[2] = {"Hip", "Arm"};
+    for (uint32_t t = 0; t < 2; ++t) {
+        u32(1 - t);  // the keys stored in the other order
+        u32(3);
+        put(names[t]);
+        matrix(-1.0f);
+        matrix(-2.0f);
+    }
+    put("}AKEY{");
+    for (int f = 0; f < 3; ++f) {
+        matrix(100.0f + f);  // offset 0: Arm
+        matrix(10.0f + f);   // offset 1: Hip
+    }
+    put("}}");
+    MotionFile m = parseMotion(b);
+    CHECK_EQ(m.version, 2u);
+    CHECK_EQ(m.clips.size(), size_t(1));
+    const MotionClip& c = m.clips[0];
+    CHECK_EQ(c.name, std::string("walk"));
+    CHECK(c.fps == 24 && c.frameCount == 3 && !c.set);
+    CHECK_EQ(c.tracks.size(), size_t(2));
+    CHECK_EQ(c.tracks[0].frame, std::string("Hip"));
+    CHECK_EQ(c.tracks[0].keys.size(), size_t(3));
+    CHECK(c.tracks[0].keys[2][12] == 12.0f && c.tracks[1].keys[1][12] == 101.0f);
+    CHECK(c.tracks[0].first[12] == -1.0f && c.tracks[0].last[12] == -2.0f);
+    CHECK_EQ(parseMotionHeader(b).animBlocks, 1);
+
+    b.clear();
+    put("BINVRSN{\r\n 1\r\n}\r\nAMSTspin");
+    b.push_back(0);
+    put("{");
+    u32(30);
+    put("ANIM{AKEY{");
+    u32(4); u32(2);
+    matrix(5.0f);
+    matrix(6.0f);
+    put("}FRME{Top");
+    b.push_back(0);
+    put("}}LOOP{");
+    u32(1);
+    put("}}");
+    MotionFile s = parseMotion(b);
+    CHECK_EQ(s.version, 1u);
+    CHECK_EQ(s.clips.size(), size_t(1));
+    CHECK(s.clips[0].set && s.clips[0].loop && s.clips[0].fps == 30 && s.clips[0].frameCount == 2);
+    CHECK_EQ(s.clips[0].tracks.size(), size_t(1));
+    CHECK_EQ(s.clips[0].tracks[0].frame, std::string("Top"));
+    CHECK(s.clips[0].tracks[0].keys[1][12] == 6.0f && s.clips[0].tracks[0].first[12] == 5.0f);
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -1925,6 +1988,7 @@ int main() {
     testN1Script();
     testIniFile();
     testModelFormats();
+    testMotionFormats();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

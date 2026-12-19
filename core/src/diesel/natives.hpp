@@ -23,6 +23,8 @@ ClassNatives modelNatives();       // natives_model.cpp: Tokyo Necro's 3D (SQMod
 ClassNatives pointLightNatives();
 ClassNatives sprite3DNatives();
 ClassNatives lineNatives();
+ClassNatives boneNatives();
+ClassNatives holoMemNatives();    // natives_model.cpp: SQHoloMem (Tokyo Necro's cube menu)       // natives_model.cpp: SQBone
 ClassNatives particleNatives();  // natives_particle.cpp
 // SQApp.getParticleParameter's table: media/particle/<name>.particle's record (natives_particle.cpp).
 void pushParticleParameter(HSQUIRRELVM v, const std::string& name);
@@ -30,6 +32,7 @@ void pushParticleParameter(HSQUIRRELVM v, const std::string& name);
 std::shared_ptr<const CameraView> cameraView(ScriptHost::Impl& h, const std::string& name);
 ClassNatives appNatives();       // natives_app.cpp
 ClassNatives physicsNatives();
+ClassNatives desNatives();
 ClassNatives trophyNatives();
 ClassNatives spriteNatives();    // natives_sprite.cpp
 ClassNatives spriteMaskNatives();

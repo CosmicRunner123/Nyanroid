@@ -148,13 +148,41 @@ MaterialDesc parseMaterialDesc(ByteSpan data);  // throws if shorter than 0xf68
 // .morphlist: morph name, model file). Empty lines are skipped; CR is dropped.
 std::vector<std::vector<std::string>> parseCsvList(ByteSpan data);
 
+// One frame's keys in a motion (Mware's animation key, 0xd4 bytes: the frame name at +0x11, the
+// first matrix at +0x10, the last at +0x50, the key offset at +0xd0). ANIM (version 2) keeps every
+// frame's matrix in one AKEY block, `frameCount x trackCount` of them, indexed
+// `frame * trackCount + offset`; AMST (version 1) keeps a block of keys a frame. Matrices are
+// row-major, row vectors, as the model's frame transforms.
+struct MotionTrack {
+    std::string frame;
+    uint32_t offset = 0;
+    std::array<float, 16> first{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::array<float, 16> last{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::vector<std::array<float, 16>> keys;  // one a frame
+};
+
+// A motion (Mware::CAnimation, vtable 0x1017547c, 0x890 bytes, constructor 0x10040350).
+struct MotionClip {
+    std::string name;
+    int32_t fps = 0;         // ANIM's first word: the speed (+0x48) and the frame interval (+0x4c)
+    int32_t frameCount = 0;  // +0x870
+    bool set = false;        // read from AMST (key type 0) rather than ANIM (key type 1)
+    bool loop = false;       // AMST's LOOP block (+0x7c)
+    int32_t same = 0;        // AMST's SAME block (+0x88)
+    std::vector<MotionTrack> tracks;
+};
+
 // A motion file (.anm; the same BIN container, read with the motion flag: 0x10044650's second
-// branch, AMST before version 2 (0x10044c50) and ANIM from version 2 (0x10045170)). Only its
-// version and its top-level blocks are read here.
+// branch, AMST before version 2 (0x10044c50) and ANIM from version 2 (0x10045170)).
 struct MotionFile {
     uint32_t version = 0;
     int animBlocks = 0, setBlocks = 0;
+    std::vector<MotionClip> clips;
 };
+// The version and the first top-level block only.
 MotionFile parseMotionHeader(ByteSpan data);
+// The whole file: ANIM 0x10045170 (name, "{", fps, frame count, track count, INDX, AKEY) or AMST
+// 0x10044c50 (ANIM blocks of FRME, AKEY, SAME, LOOP, OFST). Throws on a malformed file.
+MotionFile parseMotion(ByteSpan data);
 
 }  // namespace nyan::diesel

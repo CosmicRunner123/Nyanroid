@@ -125,6 +125,9 @@ ClassNatives classNatives(const std::string& className) {
     if (className == "SQPointLight") return pointLightNatives();
     if (className == "SQSprite3D") return sprite3DNatives();
     if (className == "SQLine") return lineNatives();
+    if (className == "SQBone") return boneNatives();
+    if (className == "SQDes") return desNatives();
+    if (className == "SQHoloMem") return holoMemNatives();
     return {};
 }
 

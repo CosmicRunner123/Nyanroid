@@ -6,11 +6,16 @@
 // CSceneModelRenderObject / CSceneLinePrimitiveRenderObject sit in the render list as the sprites'
 // objects do; the particles are drawn the same way), as one DrawItem::Kind::Model.
 //
-// Motions, morphs, faces and physics (loadMotion .. resetPhysics, SQModelCharacter's face natives)
-// are part 2 of the port: their natives stay the table's stubs.
+// Motions follow the exe's layers (Diesel::CModelMotionManager, 0x34 bytes, constructor 0x4faf90,
+// in the std::map at CModel +0x218) over Mware's animation controller (CAnimationController,
+// interface vtable 0x10175590, at CSceneModel +0x88) and frame hierarchy (CModelFrame, vtable
+// 0x10174c34): each frame's local matrix is its TRNS until a motion samples it, the world matrix is
+// local x parent's from the model's own world matrix down, and a cross-fade blends the pose
+// snapshot taken when a layer changed motion into it.
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 
 #include "natives.hpp"
@@ -149,6 +154,56 @@ void applyDesc(ModelSubsetDraw& s, const MaterialDesc& d) {
     s.visible = d.visible != 0;
 }
 
+// A motion in the scene model's animation controller (one CAnimation and the controller's entry for
+// it: the time at entry +0x4c).
+struct MotionEntry {
+    std::string name;                         // the CAnimation's name (+0x4c setter): the block's
+    std::shared_ptr<const MotionFile> file;   // keeps `clip` alive
+    const MotionClip* clip = nullptr;
+    float time = 0.0f;                        // the controller entry's +0x4c
+    float speed = 0.0f;                       // +0x48 (setMotionSpeed)
+    float interval = 0.0f;                    // +0x4c, the speed the file gave (getOriginalMotionSpeed)
+    float maxTime = 0.0f;                     // +0x44: the frame count x the interval
+    bool loop = false;                        // +0x3c
+    std::vector<int> frames;                  // the model frame each track drives (-1: none)
+};
+
+// A key at `t` (CAnimation +0x5c, 0x10040850, with the stream's index and weight from 0x100410e0):
+// before the start the first matrix; then between key i-1 and key i, the first i with t < i x the
+// interval, weighted w = (t_i - t) / (t_i - t_(i-1)) on key i-1; at or past the last key the last
+// matrix (fitted: looping motions past the end blend last and first with weights not read; the last
+// matrix is used).
+std::array<float, 16> sampleTrack(const MotionTrack& tr, float t, float interval) {
+    const size_t n = tr.keys.size();
+    if (t <= 0.0f || n == 0) return tr.first;
+    if (n < 2 || interval <= 0.0f) return tr.last;
+    for (size_t i = 1; i < n; ++i) {
+        float ti = static_cast<float>(i) * interval;
+        if (t < ti) {
+            float tp = static_cast<float>(i - 1) * interval;
+            float w = (ti - t) / (ti - tp);
+            std::array<float, 16> m{};
+            for (int k = 0; k < 16; ++k) m[k] = tr.keys[i - 1][k] * w + tr.keys[i][k] * (1.0f - w);
+            return m;
+        }
+    }
+    return tr.last;
+}
+
+// One layer (CModelMotionManager): the motion now (+0x28, -1 none), its timer (+0x2c, ms), and the
+// queue (+0x30: the position +0x20 and the entries {motion, duration (ms, < 0: until the motion is
+// over), 0} at +0x24; a "LOOP" entry is motion -1 and sends the position back to the start).
+struct MotionLayer {
+    int current = -1;
+    float timer = 0.0f;
+    uint32_t pos = 0;
+    std::vector<std::pair<int, int32_t>> queue;
+};
+
+// The frame time Mware's cross-fade steps by (the core's +0x30, 1000 / fps). Fitted: Tokyo Necro's
+// 60 frames a second (the exe's own 16.666666 at 0x5b2d90).
+constexpr float kCoreFrameMs = 1000.0f / 60.0f;
+
 struct ModelObject final : NativeObject, FrameTask, Drawable {
     ScriptHost::Impl* host;
     std::string modelPath;
@@ -161,6 +216,16 @@ struct ModelObject final : NativeObject, FrameTask, Drawable {
     TimedSpline spline;
     std::unique_ptr<Shake> shake;
     float timeScale = 1.0f;
+    // The motions: the controller's entries, the exe's layers, the stop flag (CModel +0x22c).
+    std::shared_ptr<const ModelFile> mainFile;  // the frame hierarchy (loadModel's file)
+    std::vector<MotionEntry> motions;
+    std::map<uint32_t, MotionLayer> layers;
+    int32_t stopAllMotion = 0;
+    // The pose: each frame's local matrix (+0x54), world (+0x254), blended world (+0x1d4) and the
+    // snapshot the cross-fade starts from (+0x214); the cross-fade weight (the controller's +0x14).
+    std::vector<std::array<float, 16>> local, combined, blended, snapshot;
+    float blend = 0.0f;
+    bool waitMotion = false;  // SQModel +0x394 (waitMotion)
 
     ModelObject(ScriptHost::Impl* h, std::string n) : host(h) {
         taskName = std::move(n);
@@ -182,6 +247,128 @@ struct ModelObject final : NativeObject, FrameTask, Drawable {
         move.step(h.clock);
         if (spline.step(h.clock)) place(move, spline.point);
         if (shake && shake->shaking()) shake->update(h.clock);
+        // 0x4ef0b0: the layers step by the frame's time (the frame speed in 60 Hz frames, times the
+        // time scale) unless every motion is stopped; then the matrices (0x4ef170).
+        float dt = h.clock.frameSpeed * (1000.0f / 60.0f) * timeScale;
+        if (stopAllMotion == 0) {
+            for (auto& [id, layer] : layers) stepLayer(layer, dt);
+        }
+        buildPose();
+    }
+
+    // --- The motion controller (CAnimationController 0x10175590) ---
+    int findMotion(const std::string& name) const {  // +0x14 (0x10041d30)
+        for (size_t i = 0; i < motions.size(); ++i) {
+            if (motions[i].name == name) return static_cast<int>(i);
+        }
+        return -1;
+    }
+    MotionEntry* motion(int idx) { return idx >= 0 && idx < static_cast<int>(motions.size()) ? &motions[static_cast<size_t>(idx)] : nullptr; }
+    void resetMotion(int idx) {  // +0x1c: the time back to 0
+        if (MotionEntry* m = motion(idx)) m->time = 0.0f;
+    }
+    bool motionOver(int idx) {  // +0x3c (CAnimation +0x84): past the last time, strictly
+        MotionEntry* m = motion(idx);
+        return m && m->time > m->maxTime;
+    }
+    // +0x38 (0x10042300): the cross-fade weight, the pose it fades from taken now.
+    void setBlend(float b) {
+        blend = b;
+        if (blended.size() != local.size()) buildPose();
+        snapshot = blended;
+    }
+    // +0x34 (0x10042030): the time on by interval x speed x dt / 1000; the frames the motion drives
+    // set from it (identity where a track has no keys); a looping motion past its end back to 0; the
+    // cross-fade weight down by 0.05 a core frame.
+    void advanceMotion(int idx, float dtMs) {
+        MotionEntry* m = motion(idx);
+        if (!m) return;
+        m->time += m->interval * (m->speed * (dtMs * 0.001f));
+        for (size_t t = 0; t < m->clip->tracks.size() && t < m->frames.size(); ++t) {
+            int f = m->frames[t];
+            if (f < 0 || f >= static_cast<int>(local.size())) continue;
+            local[static_cast<size_t>(f)] = sampleTrack(m->clip->tracks[t], m->time, m->interval);
+        }
+        if (m->loop && motionOver(idx)) resetMotion(idx);
+        blend = std::max(0.0f, blend - dtMs * 0.05f / kCoreFrameMs);
+    }
+
+    // --- The layers (CModelMotionManager) ---
+    // 0x4fb100: the layer's motion changed.
+    void switchTo(MotionLayer& l, int idx) { l.current = idx; }
+    // 0x4fb160: the queue emptied, the motion none.
+    void clearLayer(MotionLayer& l) {
+        l.queue.clear();
+        l.pos = 0;
+        switchTo(l, -1);
+    }
+    // 0x4fb1f0: at the queue's entry, the timer runs (a duration >= 0) until past the duration, or
+    // (< 0) the motion runs until over; then the entry's motion starts from 0 with a full
+    // cross-fade, the position moves on (to the start at a LOOP entry). The motion now advances.
+    void stepLayer(MotionLayer& l, float dt) {
+        if (!l.queue.empty() && l.pos < l.queue.size()) {
+            const auto [idx, dur] = l.queue[l.pos];
+            bool next;
+            if (dur < 0) {
+                next = motionOver(l.current);
+            } else {
+                l.timer += dt;
+                next = l.timer > static_cast<float>(dur);
+            }
+            if (next) {
+                switchTo(l, idx);
+                l.timer = 0.0f;
+                setBlend(1.0f);
+                resetMotion(l.current);
+                ++l.pos;
+                if (l.pos < l.queue.size() && l.queue[l.pos].first == -1) l.pos = 0;
+            }
+        }
+        if (l.current >= 0) advanceMotion(l.current, dt);
+    }
+    MotionLayer& layer(uint32_t id) { return layers[id]; }
+
+    // --- The frame hierarchy ---
+    void resetFrames() {  // CSceneModel +0x80 -> every frame's TRNS back (0x10039c80)
+        local.clear();
+        if (!mainFile) return;
+        for (const auto& f : mainFile->frames) local.push_back(f.transform);
+    }
+    // 0x4ef170: the model's world matrix as the root's (0x1003a420), each frame's world local x
+    // parent's (0x10039a00), then the blend (0x10039ce0): weight <= 0 the world, else snapshot x
+    // weight + world x (1 - weight).
+    void buildPose() {
+        if (!mainFile) {
+            combined.clear();
+            blended.clear();
+            return;
+        }
+        const auto& frames = mainFile->frames;
+        if (local.size() != frames.size()) resetFrames();
+        const auto w = world();
+        combined.assign(frames.size(), w);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            int p = frames[i].parent;
+            combined[i] = mul(local[i], p >= 0 && p < static_cast<int>(i) ? combined[static_cast<size_t>(p)] : w);
+        }
+        // Parents listed after their children (not in Tokyo Necro's files): once more in order.
+        for (size_t i = 0; i < frames.size(); ++i) {
+            int p = frames[i].parent;
+            if (p >= static_cast<int>(i)) combined[i] = mul(local[i], combined[static_cast<size_t>(p)]);
+        }
+        blended = combined;
+        if (blend > 0.0f && snapshot.size() == combined.size()) {
+            for (size_t i = 0; i < blended.size(); ++i) {
+                for (int k = 0; k < 16; ++k) blended[i][k] = snapshot[i][k] * blend + combined[i][k] * (1.0f - blend);
+            }
+        }
+    }
+    int frameIndex(const std::string& name) const {
+        if (!mainFile) return -1;
+        for (size_t i = 0; i < mainFile->frames.size(); ++i) {
+            if (mainFile->frames[i].name == name) return static_cast<int>(i);
+        }
+        return -1;
     }
 
     // The world matrix (0x4f2770): Scaling x RotationX x RotationY x RotationZ x Translation, the
@@ -224,6 +411,7 @@ struct ModelObject final : NativeObject, FrameTask, Drawable {
         auto batch = std::make_shared<ModelBatch>();
         fillScene(h, *batch);
         const auto w = world();
+        if (mainFile && blended.size() != mainFile->frames.size()) buildPose();
         std::vector<const ModelPart*> order;
         for (const auto& p : parts) {
             if (p.visible && !p.drawToEnd) order.push_back(&p);
@@ -237,7 +425,12 @@ struct ModelObject final : NativeObject, FrameTask, Drawable {
             md.file = p->file;
             md.mesh = p->mesh;
             int frame = p->file->meshFrame(p->mesh);
-            md.world = frame >= 0 ? mul(p->file->worldTransform(frame), w) : w;
+            if (p->file == mainFile && frame >= 0 && frame < static_cast<int>(blended.size())) {
+                md.world = blended[static_cast<size_t>(frame)];
+            } else {
+                // Fitted: loadMesh's meshes hang from their own file's frames, unanimated.
+                md.world = frame >= 0 ? mul(p->file->worldTransform(frame), w) : w;
+            }
             for (const ModelSubset& s : mesh.subsets) {
                 if (s.material >= p->materials.size() || !p->materials[s.material].scene.visible) continue;
                 ModelSubsetDraw sd = p->materials[s.material].scene;
@@ -316,6 +509,13 @@ SQInteger loadModel(HSQUIRRELVM v) {
     auto f = loadModelFile(host(v), path);
     o->parts.clear();
     o->modelPath = path;
+    // Fitted: a new resource model has its own motions (Mware keeps them on the resource model).
+    o->mainFile = f;
+    o->motions.clear();
+    o->layers.clear();
+    o->blend = 0.0f;
+    o->resetFrames();
+    o->buildPose();
     if (!f) return pushInt(v, -1);
     o->addFile(f, path);
     return pushInt(v, 0);
@@ -608,6 +808,272 @@ SQInteger getModelName(HSQUIRRELVM v) {
     return pushString(v, "");
 }
 
+// --- Motions (CModel vtable +0x98 .. +0x148; the natives 0x48fbf0 ff. and SQModelCharacter's
+// 0x497290 ff. call the same slots) ---
+
+std::shared_ptr<const MotionFile> loadMotionFile(ScriptHost::Impl& h, const std::string& path) {
+    auto it = h.motionFiles.find(path);
+    if (it != h.motionFiles.end()) return it->second;
+    std::shared_ptr<const MotionFile> f;
+    if (auto data = h.readFile(path)) {
+        try {
+            f = std::make_shared<const MotionFile>(parseMotion(*data));
+        } catch (const std::exception& e) {
+            h.log("motion: " + path + ": " + e.what());
+        }
+    }
+    h.motionFiles[path] = f;
+    return f;
+}
+// The name a path gives (0x4318e0 / 0x4ee7b0): no folders, no extension.
+std::string motionKey(const std::string& path) {
+    std::string n = path.substr(path.find_last_of('/') + 1);
+    size_t dot = n.find('.');
+    return dot == std::string::npos ? n : n.substr(0, dot);
+}
+// loadMotion(file) (+0x98, 0x4eb2b0): a name already known answers 0; else the resource model reads
+// the file (+0x10) into the controller, -1 if it fails, and the names are listed again (0x4eafc0).
+// Each block is one motion of its own name, its tracks bound to the frames of their names.
+SQInteger loadMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    std::string path = normalizeSlashes(argString(v, 2));
+    if (o->findMotion(motionKey(path)) >= 0) return pushInt(v, 0);
+    if (!o->mainFile) return pushInt(v, -1);
+    auto f = loadMotionFile(host(v), path);
+    if (!f || f->clips.empty()) return pushInt(v, -1);
+    for (const MotionClip& c : f->clips) {
+        MotionEntry e;
+        e.name = c.name;
+        e.file = f;
+        e.clip = &c;
+        e.speed = static_cast<float>(c.fps);
+        e.interval = e.speed;  // 0x10045170: +0x68 (the interval) set from +0x6c (the speed)
+        e.maxTime = static_cast<float>(c.frameCount) * e.interval;
+        e.loop = c.loop;
+        for (const auto& t : c.tracks) e.frames.push_back(o->frameIndex(t.frame));
+        int at = o->findMotion(c.name);
+        if (at >= 0) {
+            o->motions[static_cast<size_t>(at)] = std::move(e);
+        } else {
+            o->motions.push_back(std::move(e));
+        }
+    }
+    return pushInt(v, 0);
+}
+// eraseMotion(name) (+0x9c -> the resource's +0x14, the controller's +0xc). Fitted: layers on that
+// motion have none; those after it keep theirs.
+SQInteger eraseMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    int idx = o->findMotion(argString(v, 2));
+    if (idx < 0) return 0;
+    o->motions.erase(o->motions.begin() + idx);
+    auto fix = [&](int& m) {
+        if (m == idx) m = -1;
+        else if (m > idx) --m;
+    };
+    for (auto& [id, l] : o->layers) {
+        fix(l.current);
+        for (auto& e : l.queue) {
+            if (e.first >= 0) fix(e.first);
+        }
+    }
+    return 0;
+}
+// setMotionSpeed(name, speed: int) (+0xd4, 0x4edf60): the speed (+0x48) as a float; setMotionLoop
+// (+0xd8, 0x4edfe0) the loop flag. Unknown names change nothing.
+SQInteger setMotionSpeed(HSQUIRRELVM v) {
+    MODEL_SELF
+    if (MotionEntry* m = o->motion(o->findMotion(argString(v, 2)))) m->speed = static_cast<float>(argI(v, 3));
+    return 0;
+}
+SQInteger setMotionLoop(HSQUIRRELVM v) {
+    MODEL_SELF
+    if (MotionEntry* m = o->motion(o->findMotion(argString(v, 2)))) m->loop = argI(v, 3) != 0;
+    return 0;
+}
+// setLayerMotion(layer, name) (+0xec, 0x4ee1b0): only a known name. Layer 0 empties every layer
+// and drops all but layer 0. The layer (made if new) then plays the motion alone from 0, with a full
+// cross-fade unless its queue still had entries to run (then none).
+void setLayerMotion(ModelObject* o, uint32_t id, const std::string& name) {
+    int idx = o->findMotion(name);
+    if (idx < 0) return;
+    if (id == 0) {
+        for (auto it = o->layers.begin(); it != o->layers.end();) {
+            o->clearLayer(it->second);
+            if (it->first != 0) it = o->layers.erase(it);
+            else ++it;
+        }
+    }
+    MotionLayer& l = o->layer(id);
+    float b = 1.0f;
+    if (l.queue.size() > 1 && l.queue.size() != l.pos) b = 0.0f;  // 0x4fb3e0: entries left
+    o->clearLayer(l);
+    o->switchTo(l, idx);
+    l.timer = 0.0f;
+    o->setBlend(b);
+    o->resetMotion(l.current);
+}
+// addLayerMotion(layer, name, duration) (+0xf0, 0x4ee3d0): a known name, or "LOOP" (motion -1),
+// queued on the layer (made if new) with its duration.
+void addLayerMotion(ModelObject* o, uint32_t id, const std::string& name, int32_t dur) {
+    int idx = o->findMotion(name);
+    bool loop = name == "LOOP";
+    if (idx < 0 && !loop) return;
+    MotionLayer& l = o->layer(id);
+    l.queue.emplace_back(loop ? -1 : idx, dur);
+}
+SQInteger nSetLayerMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    setLayerMotion(o, static_cast<uint32_t>(argI(v, 2)), argString(v, 3));
+    return 0;
+}
+SQInteger nAddLayerMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    addLayerMotion(o, static_cast<uint32_t>(argI(v, 2)), argString(v, 3), argI(v, 4));
+    return 0;
+}
+// setMotion(name) (+0xdc, 0x4ee050): every layer emptied, then layer 0's motion. addMotion(name,
+// duration) (+0xe0) queues on layer 0.
+SQInteger nSetMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    for (auto& [id, l] : o->layers) o->clearLayer(l);
+    setLayerMotion(o, 0, argString(v, 2));
+    return 0;
+}
+SQInteger nAddMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    addLayerMotion(o, 0, argString(v, 2), argI(v, 3));
+    return 0;
+}
+// changeLayerActiveMotionFrameTime(layer, time, keepBlend) (+0xf4, 0x4ee570): the layer's motion at
+// that time (+0x3c), the cross-fade dropped unless asked to keep it, the frames set from it
+// (advance by 0) and the matrices made again; -1 with no such layer or motion.
+SQInteger changeLayerActiveMotionFrameTime(HSQUIRRELVM v) {
+    MODEL_SELF
+    auto it = o->layers.find(static_cast<uint32_t>(argI(v, 2)));
+    if (it == o->layers.end() || it->second.current < 0 || !o->motion(it->second.current)) return pushInt(v, -1);
+    int idx = it->second.current;
+    o->motion(idx)->time = argFloat(v, 3);
+    if (argI(v, 4) == 0) o->setBlend(0.0f);
+    o->advanceMotion(idx, 0.0f);
+    o->buildPose();
+    return pushInt(v, 0);
+}
+// setLayerActiveMotionIndex(layer, n) (+0xf8 -> 0x4fb340): the queue's position n; entry n - 1, if
+// there is one, starts from 0 with a full cross-fade.
+SQInteger setLayerActiveMotionIndex(HSQUIRRELVM v) {
+    MODEL_SELF
+    auto it = o->layers.find(static_cast<uint32_t>(argI(v, 2)));
+    if (it == o->layers.end()) return 0;
+    MotionLayer& l = it->second;
+    int32_t n = argI(v, 3);
+    l.pos = static_cast<uint32_t>(n);
+    if (!l.queue.empty() && static_cast<uint32_t>(n) - 1u < l.queue.size()) {
+        o->switchTo(l, l.queue[static_cast<uint32_t>(n) - 1u].first);
+        l.timer = 0.0f;
+        o->setBlend(1.0f);
+        o->resetMotion(l.current);
+    }
+    return 0;
+}
+// setLayerActiveMotionTimer(layer, ms) (+0x104, 0x4ef650) / getLayerActiveMotionTimer (+0x100,
+// 0x4ef5f0: 0 with no such layer) / getLayerActiveMotionIndex (+0xfc, 0x4ee6c0: the queue position).
+SQInteger setLayerActiveMotionTimer(HSQUIRRELVM v) {
+    MODEL_SELF
+    auto it = o->layers.find(static_cast<uint32_t>(argI(v, 2)));
+    if (it != o->layers.end()) it->second.timer = argFloat(v, 3);
+    return 0;
+}
+SQInteger getLayerActiveMotionTimer(HSQUIRRELVM v) {
+    MODEL_SELF
+    auto it = o->layers.find(static_cast<uint32_t>(argI(v, 2)));
+    return pushFloat(v, it == o->layers.end() ? 0.0f : it->second.timer);
+}
+SQInteger getLayerActiveMotionIndex(HSQUIRRELVM v) {
+    MODEL_SELF
+    auto it = o->layers.find(static_cast<uint32_t>(argI(v, 2)));
+    return pushInt(v, it == o->layers.end() ? 0 : static_cast<SQInteger>(it->second.pos));
+}
+// getLayerActiveMotionFrameTime(layer) (0x491270). Fitted (not traced): the layer's motion's time,
+// 0 without one.
+SQInteger getLayerActiveMotionFrameTime(HSQUIRRELVM v) {
+    MODEL_SELF
+    auto it = o->layers.find(static_cast<uint32_t>(argI(v, 2)));
+    MotionEntry* m = it == o->layers.end() ? nullptr : o->motion(it->second.current);
+    return pushFloat(v, m ? m->time : 0.0f);
+}
+// setStopAllMotion(flag) (+0xe4, 0x4ee140): the layers stop stepping while set.
+SQInteger setStopAllMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    o->stopAllMotion = argI(v, 2);
+    return 0;
+}
+// waitMotion (0x48fdf0): SQModel +0x394 set.
+SQInteger waitMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    o->waitMotion = true;
+    return 0;
+}
+// switchMotion (0x48fe00 -> +0x108(0), 0x4ee720): the cross-fade dropped, every layer stepped by 0
+// (a due queue entry starts), the matrices made again.
+SQInteger switchMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    o->setBlend(0.0f);
+    for (auto& [id, l] : o->layers) o->stepLayer(l, 0.0f);
+    o->buildPose();
+    return 0;
+}
+// resetPose (0x48fe20 -> +0x148, 0x4ef030): every layer emptied and dropped, every frame back to
+// its TRNS (CSceneModel +0x80).
+SQInteger resetPose(HSQUIRRELVM v) {
+    MODEL_SELF
+    for (auto& [id, l] : o->layers) o->clearLayer(l);
+    o->layers.clear();
+    o->resetFrames();
+    o->buildPose();
+    return 0;
+}
+// isMotionOver(layer) (+0x118, 0x4ee950): layer 0 every layer (all over: 1), else that one (none:
+// 1). A layer without a motion is over; isRemainMotion(layer) (+0x11c, 0x4eea40): queue entries
+// left (layer 0: on any layer).
+SQInteger isMotionOver(HSQUIRRELVM v) {
+    MODEL_SELF
+    int32_t id = argI(v, 2);
+    auto over = [&](const MotionLayer& l) { return l.current < 0 || o->motionOver(l.current); };
+    if (id == 0) {
+        for (const auto& [k, l] : o->layers) {
+            if (!over(l)) return pushInt(v, 0);
+        }
+        return pushInt(v, 1);
+    }
+    auto it = o->layers.find(static_cast<uint32_t>(id));
+    return pushInt(v, it == o->layers.end() || over(it->second) ? 1 : 0);
+}
+SQInteger isRemainMotion(HSQUIRRELVM v) {
+    MODEL_SELF
+    int32_t id = argI(v, 2);
+    auto remain = [](const MotionLayer& l) { return !l.queue.empty() && l.pos < l.queue.size(); };
+    if (id == 0) {
+        for (const auto& [k, l] : o->layers) {
+            if (remain(l)) return pushInt(v, 1);
+        }
+        return pushInt(v, 0);
+    }
+    auto it = o->layers.find(static_cast<uint32_t>(id));
+    return pushInt(v, it != o->layers.end() && remain(it->second) ? 1 : 0);
+}
+// getMotionMaxFrameTimeByName (+0x110 -> the controller's +0x24) / getOriginalMotionSpeedByName
+// (+0x114 -> +0x2c): 0 for an unknown name.
+SQInteger getMotionMaxFrameTimeByName(HSQUIRRELVM v) {
+    MODEL_SELF
+    MotionEntry* m = o->motion(o->findMotion(argString(v, 2)));
+    return pushFloat(v, m ? m->maxTime : 0.0f);
+}
+SQInteger getOriginalMotionSpeedByName(HSQUIRRELVM v) {
+    MODEL_SELF
+    MotionEntry* m = o->motion(o->findMotion(argString(v, 2)));
+    return pushFloat(v, m ? m->interval : 0.0f);
+}
 // move(x, y, z, time, curve) (0x48fed0 -> 0x4f2190): the spline stops, then the position tween; with
 // time 0 the matrix is made again (+0x68) and switchMotion's +0x108(0) runs.
 SQInteger move(HSQUIRRELVM v) {
@@ -779,6 +1245,548 @@ SQInteger getEraseT(HSQUIRRELVM v) {
     T* o = self<T>(v);
     if (!o) return sq_throwerror(v, "not an instance");
     return pushInt(v, o->erase);
+}
+
+// =================================================================================================
+// SQBone
+// =================================================================================================
+
+// SQBone (create 0x4d4950): a frame of a model task's scene model (CSceneModel +0x84 by name, kept
+// at +0x2c), read through its blended world matrix (the frame interface's +0x10, 0x1003a3f0: main
+// +0x1d4). Here the task and frame names, looked up at each call.
+struct BoneObject final : NativeObject {
+    std::string task, frame;
+    bool bound = false;
+};
+NativeObject* makeBone(HSQUIRRELVM) { return new BoneObject; }
+
+#define BONE_SELF                         \
+    BoneObject* o = self<BoneObject>(v);  \
+    if (!o) return sq_throwerror(v, "SQBone: not an instance");
+
+ModelObject* boneModel(HSQUIRRELVM v, const BoneObject& b) {
+    return b.bound ? dynamic_cast<ModelObject*>(host(v).findTask(b.task)) : nullptr;
+}
+// The frame's blended world matrix as of the model's last rebuild (null: no such model or frame).
+const std::array<float, 16>* boneMatrix(HSQUIRRELVM v, const BoneObject& b) {
+    ModelObject* m = boneModel(v, b);
+    if (!m) return nullptr;
+    if (m->mainFile && m->blended.size() != m->mainFile->frames.size()) m->buildPose();
+    int f = m->frameIndex(b.frame);
+    return f >= 0 && f < static_cast<int>(m->blended.size()) ? &m->blended[static_cast<size_t>(f)] : nullptr;
+}
+// Matrix4x4::Dissolution's rotation: each upper row over its length.
+std::array<float, 16> rotationOf(const std::array<float, 16>& m) {
+    std::array<float, 16> r{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    for (int i = 0; i < 3; ++i) {
+        float l = std::sqrt(m[i * 4] * m[i * 4] + m[i * 4 + 1] * m[i * 4 + 1] + m[i * 4 + 2] * m[i * 4 + 2]);
+        for (int k = 0; k < 3; ++k) r[i * 4 + k] = l > 0.0f ? m[i * 4 + k] / l : 0.0f;
+    }
+    return r;
+}
+// (right x up) . front: negative for a mirrored frame.
+float handedness(const std::array<float, 16>& r) {
+    float cx = r[1] * r[6] - r[2] * r[5], cy = r[2] * r[4] - r[0] * r[6], cz = r[0] * r[5] - r[1] * r[4];
+    return cx * r[8] + cy * r[9] + cz * r[10];
+}
+// create(model, frame) (0x4d4950): the model task of that name and its frame; 0, else -1.
+SQInteger boneCreate(HSQUIRRELVM v) {
+    BONE_SELF
+    std::string task = argString(v, 2), frame = argString(v, 3);
+    o->bound = false;
+    if (task.empty()) return pushInt(v, -1);
+    auto* m = dynamic_cast<ModelObject*>(host(v).findTask(task));
+    if (!m || m->frameIndex(frame) < 0) return pushInt(v, -1);
+    o->task = task;
+    o->frame = frame;
+    o->bound = true;
+    return pushInt(v, 0);
+}
+// getPosition (0x4d4a40): SQMATH_RET the matrix's translation, w 0.
+SQInteger boneGetPosition(HSQUIRRELVM v) {
+    BONE_SELF
+    const auto* m = boneMatrix(v, *o);
+    if (m) host(v).setResult((*m)[12], (*m)[13], (*m)[14], 0.0f);
+    else host(v).setResult(0.0f, 0.0f, 0.0f, 0.0f);
+    return 0;
+}
+// getRotate (0x4d4b00): the rotation (Dissolution), its front row negated for a mirrored frame,
+// then Euler angles in degrees (0x4319d0): x = asin(-m21); with |cos x| < 0.001 (0x5b2ca0),
+// y = atan2(-m02, m00) and z = 0; else y = atan2(m20, m22) and z = asin(m01 / cos x), pi - z when
+// m11 < 0.
+SQInteger boneGetRotate(HSQUIRRELVM v) {
+    BONE_SELF
+    const auto* mp = boneMatrix(v, *o);
+    if (!mp) {
+        host(v).setResult(0.0f, 0.0f, 0.0f, 0.0f);
+        return 0;
+    }
+    auto r = rotationOf(*mp);
+    if (handedness(r) < 0.0f) {
+        for (int k = 8; k < 11; ++k) r[k] = -r[k];
+    }
+    constexpr float kRadToDeg = 57.2957763671875f;  // 0x5b2dac
+    float x = std::asin(std::clamp(-r[9], -1.0f, 1.0f));
+    float c = std::cos(x);
+    float y, z;
+    if (std::fabs(c) < 0.001f) {
+        y = std::atan2(-r[2], r[0]);
+        z = 0.0f;
+    } else {
+        y = std::atan2(r[8], r[10]);
+        z = std::asin(std::clamp(r[1] / c, -1.0f, 1.0f));
+        if (r[5] < 0.0f) z = 3.14159274f - z;
+    }
+    host(v).setResult(x * kRadToDeg, y * kRadToDeg, z * kRadToDeg, 0.0f);
+    return 0;
+}
+// getRight (0x4d4f00) / getUp (0x4d4e10): the rotation's first / second row.
+SQInteger boneAxis(HSQUIRRELVM v, int row) {
+    BONE_SELF
+    const auto* mp = boneMatrix(v, *o);
+    if (!mp) {
+        host(v).setResult(0.0f, 0.0f, 0.0f, 0.0f);
+        return 0;
+    }
+    const auto r = rotationOf(*mp);
+    host(v).setResult(r[row * 4], r[row * 4 + 1], r[row * 4 + 2], 0.0f);
+    return 0;
+}
+SQInteger boneGetRight(HSQUIRRELVM v) { return boneAxis(v, 0); }
+SQInteger boneGetUp(HSQUIRRELVM v) { return boneAxis(v, 1); }
+// getFront (0x4d4ff0): (0, 0, +-1), the sign the handedness's, through the whole matrix as a point
+// (TransformCoord), normalised.
+SQInteger boneGetFront(HSQUIRRELVM v) {
+    BONE_SELF
+    const auto* mp = boneMatrix(v, *o);
+    if (!mp) {
+        host(v).setResult(0.0f, 0.0f, 0.0f, 0.0f);
+        return 0;
+    }
+    const auto& m = *mp;
+    float s = handedness(rotationOf(m)) >= 0.0f ? 1.0f : -1.0f;
+    float w = s * m[11] + m[15];
+    float p[3];
+    for (int k = 0; k < 3; ++k) p[k] = (s * m[8 + k] + m[12 + k]) / (w != 0.0f ? w : 1.0f);
+    float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    if (l > 0.0f) {
+        for (float& q : p) q /= l;
+    }
+    host(v).setResult(p[0], p[1], p[2], 0.0f);
+    return 0;
+}
+// getChildNum (0x4d51f0: the frame's +0x30) / getChildName(i) (0x4d5200: "" past the end).
+SQInteger boneGetChildNum(HSQUIRRELVM v) {
+    BONE_SELF
+    ModelObject* m = boneModel(v, *o);
+    int f = m ? m->frameIndex(o->frame) : -1;
+    return pushInt(v, f < 0 ? 0 : static_cast<SQInteger>(m->mainFile->frames[static_cast<size_t>(f)].children.size()));
+}
+SQInteger boneGetChildName(HSQUIRRELVM v) {
+    BONE_SELF
+    ModelObject* m = boneModel(v, *o);
+    int f = m ? m->frameIndex(o->frame) : -1;
+    int32_t i = argI(v, 2);
+    if (f < 0) return pushString(v, "");
+    const auto& ch = m->mainFile->frames[static_cast<size_t>(f)].children;
+    if (i < 0 || i >= static_cast<int32_t>(ch.size())) return pushString(v, "");
+    return pushString(v, m->mainFile->frames[static_cast<size_t>(ch[static_cast<size_t>(i)])].name);
+}
+// attachRigidBody(body, ...) (0x4d4d10): with a frame and a task of that name, the body's Bullet
+// object handed to the frame (+0x50); 0, else -1. Fitted: no rigid body moves a frame here (no
+// Tokyo Necro script makes one). detachRigidBody (0x4d4df0): nothing to undo here.
+SQInteger boneAttachRigidBody(HSQUIRRELVM v) {
+    BONE_SELF
+    std::string name = argString(v, 2);
+    if (!o->bound || name.empty() || !host(v).findTask(name)) return pushInt(v, -1);
+    return pushInt(v, 0);
+}
+SQInteger boneNothing(HSQUIRRELVM) { return 0; }
+
+// =================================================================================================
+// SQHoloMem
+// =================================================================================================
+
+// Tokyo Necro's save / load cube menu (natives registered by 0x51fb10): a camera of its own
+// (+0x370, set up by init 0x522040), its move (+0x3bc), rotate (+0x408) and light (+0x464 rotate,
+// +0x4b0 move) tweens, and the cube grid (Diesel::CMemoryGrid, 0xd0 bytes, constructor 0x525ac0, at
+// +0x37c): 1024 cube ids handed out from a free list in order (+0x5c, the used list +0x64), each
+// cube (0x11c8 bytes, 0x52dee0) with its grid index (+0x1130), position (+0xd1c, the index x 143),
+// scale (+0xc88) and rotate (+0xcd0) tweens and clickable flag (+0x1148).
+//
+// Fitted: the cubes, thumbnails, menu and electric currents are not drawn; the grid's own
+// animations (shine, open, rainbow, lock, thumbnails, focus) are kept as asked, not run.
+struct HoloCube {
+    int32_t index[3]{};
+    Tween position{3, 0.0f, 0.0f, 0.0f};
+    Tween rotation{3, 0.0f, 0.0f, 0.0f};
+    Tween scale{3, 1.0f, 1.0f, 1.0f};
+    int32_t clickable = 0;
+    int32_t locked = 0;
+};
+
+struct HoloMemObject final : NativeObject, FrameTask, Drawable {
+    ScriptHost::Impl* host;
+    Tween cameraMove{3, 0.0f, 0.0f, 0.0f}, cameraRotate{3, 0.0f, 0.0f, 0.0f};
+    Tween lightMove{3, 0.0f, 0.0f, 0.0f}, lightRotate{3, 0.0f, 0.0f, 0.0f};
+    bool ready = false;              // init has made the grid
+    std::vector<int32_t> freeIds;    // +0x5c
+    std::vector<int32_t> usedIds;    // +0x64, in the order handed out
+    std::map<int32_t, HoloCube> cubes;
+    int32_t menuClickId = -1;        // the grid's +0x88
+    int32_t menuDisabled = 0;        // the menu's +0x174
+    int32_t mode = 0, stop = 0;      // +0x64c, +0x648
+
+    HoloMemObject(ScriptHost::Impl* h, std::string n) : host(h) {
+        taskName = std::move(n);
+        created = h->clock.milliTime;
+        h->addTask(this);
+        h->addDrawable(this, 0, created);
+    }
+    ~HoloMemObject() override {
+        host->removeTask(this);
+        host->removeDrawable(this);
+    }
+    Drawable* drawable() override { return this; }
+    void update(ScriptHost::Impl& h) override {
+        for (Tween* t : {&cameraMove, &cameraRotate, &lightMove, &lightRotate}) t->step(h.clock);
+        for (auto& [id, c] : cubes) {
+            c.position.step(h.clock);
+            c.rotation.step(h.clock);
+            c.scale.step(h.clock);
+        }
+    }
+    HoloCube* cube(int32_t id) {
+        auto it = cubes.find(id);
+        return it == cubes.end() ? nullptr : &it->second;
+    }
+    // The view (0x5288d0): from the rotation (Quaternion::RotationXYZ) the eye 1000 behind the
+    // target (the move tween) and the up direction; LookAt. Fitted: the rotation in degrees.
+    std::array<float, 16> view() const {
+        Mat4 r = Mat4::rotationX(cameraRotate.now[0] * kDegToRad) * Mat4::rotationY(cameraRotate.now[1] * kDegToRad) *
+                 Mat4::rotationZ(cameraRotate.now[2] * kDegToRad);
+        auto tf = [&](float x, float y, float z) {
+            return V3{x * r.at(0, 0) + y * r.at(1, 0) + z * r.at(2, 0), x * r.at(0, 1) + y * r.at(1, 1) + z * r.at(2, 1),
+                      x * r.at(0, 2) + y * r.at(1, 2) + z * r.at(2, 2)};
+        };
+        V3 back = tf(0.0f, 0.0f, -1000.0f), up = tf(0.0f, 1.0f, 0.0f);
+        const V3& at = cameraMove.now;
+        V3 eye{at[0] + back[0], at[1] + back[1], at[2] + back[2]};
+        return Mat4::lookAtLH(eye, at, up).m;
+    }
+};
+NativeObject* makeHoloMem(HSQUIRRELVM v) { return new HoloMemObject(&host(v), argString(v, 2)); }
+
+#define HOLO_SELF                                \
+    HoloMemObject* o = self<HoloMemObject>(v);   \
+    if (!o) return sq_throwerror(v, "SQHoloMem: not an instance");
+
+void pushXYZ(HSQUIRRELVM v, float x, float y, float z, bool ints) {
+    sq_newtable(v);
+    const char* k[3] = {"x", "y", "z"};
+    float c[3] = {x, y, z};
+    for (int i = 0; i < 3; ++i) {
+        sq_pushstring(v, k[i], -1);
+        if (ints) sq_pushinteger(v, static_cast<SQInteger>(c[i]));
+        else sq_pushfloat(v, c[i]);
+        sq_newslot(v, -3, SQFalse);
+    }
+}
+float tableNumber(HSQUIRRELVM v, SQInteger t, const char* key) {
+    float f = 0.0f;
+    sq_pushstring(v, key, -1);
+    if (SQ_SUCCEEDED(sq_get(v, t < 0 ? t - 1 : t))) {
+        SQFloat x = 0;
+        if (sq_gettype(v, -1) == OT_INTEGER || sq_gettype(v, -1) == OT_FLOAT) {
+            sq_getfloat(v, -1, &x);
+            f = static_cast<float>(x);
+        }
+        sq_pop(v, 1);
+    }
+    return f;
+}
+int32_t holoCurve(int32_t c) { return static_cast<uint32_t>(c) < 0x3d ? c : 0; }
+
+// init (0x522040): the camera target (0, 0, -1000) at +0x380, the tweens at 0, the light at
+// (0, 0, -800), the camera's projection (the screen's size, 1 .. 8000) and the grid made.
+SQInteger holoInit(HSQUIRRELVM v) {
+    HOLO_SELF
+    for (Tween* t : {&o->cameraMove, &o->cameraRotate, &o->lightMove, &o->lightRotate}) place(*t, {0.0f, 0.0f, 0.0f});
+    o->cubes.clear();
+    o->usedIds.clear();
+    o->freeIds.clear();
+    for (int32_t i = 0; i < 0x400; ++i) o->freeIds.push_back(i);  // 0x525ac0
+    o->menuClickId = -1;
+    o->ready = true;
+    return pushInt(v, 0);
+}
+// finalize (0x522440): the grid released; 0.
+SQInteger holoFinalize(HSQUIRRELVM v) {
+    HOLO_SELF
+    o->cubes.clear();
+    o->usedIds.clear();
+    o->freeIds.clear();
+    o->ready = false;
+    return pushInt(v, 0);
+}
+// rotateCamera / moveCamera / rotateLight / moveLight (x, y, z, time, curve) (0x520340, 0x520420,
+// 0x520500, 0x5205b0): the tween (curve < 0x3d, else 0); the camera's view made again.
+SQInteger holoTween(HSQUIRRELVM v, Tween HoloMemObject::*t) {
+    HOLO_SELF
+    (o->*t).moveTo(argV3(v, 2), argI(v, 5), holoCurve(argI(v, 6)));
+    return 0;
+}
+SQInteger holoRotateCamera(HSQUIRRELVM v) { return holoTween(v, &HoloMemObject::cameraRotate); }
+SQInteger holoMoveCamera(HSQUIRRELVM v) { return holoTween(v, &HoloMemObject::cameraMove); }
+SQInteger holoRotateLight(HSQUIRRELVM v) { return holoTween(v, &HoloMemObject::lightRotate); }
+SQInteger holoMoveLight(HSQUIRRELVM v) { return holoTween(v, &HoloMemObject::lightMove); }
+// addCube(x, y, z, ...) (0x520910 -> 0x526a90): the next free id's cube at that grid index, placed
+// at the index x 143 at once (0x5b2dc0); nothing once 1024 are out.
+SQInteger holoAddCube(HSQUIRRELVM v) {
+    HOLO_SELF
+    if (o->freeIds.empty()) return 0;
+    int32_t id = o->freeIds.front();
+    o->freeIds.erase(o->freeIds.begin());
+    o->usedIds.push_back(id);
+    HoloCube c;
+    for (int i = 0; i < 3; ++i) c.index[i] = argI(v, 2 + i);
+    place(c.position, {c.index[0] * 143.0f, c.index[1] * 143.0f, c.index[2] * 143.0f});
+    o->cubes[id] = c;
+    return 0;
+}
+// deleteCube(id) (0x526ca0): a used id back on the free list.
+SQInteger holoDeleteCube(HSQUIRRELVM v) {
+    HOLO_SELF
+    int32_t id = argI(v, 2);
+    auto it = std::find(o->usedIds.begin(), o->usedIds.end(), id);
+    if (it == o->usedIds.end()) return 0;
+    o->usedIds.erase(it);
+    o->cubes.erase(id);
+    o->freeIds.push_back(id);
+    return 0;
+}
+// moveCube(id, x, y, z, time, curve) (0x527000): the position tween to the index x 143, the index
+// kept.
+SQInteger holoMoveCube(HSQUIRRELVM v) {
+    HOLO_SELF
+    HoloCube* c = o->cube(argI(v, 2));
+    if (!c) return 0;
+    for (int i = 0; i < 3; ++i) c->index[i] = argI(v, 3 + i);
+    c->position.moveTo({c->index[0] * 143.0f, c->index[1] * 143.0f, c->index[2] * 143.0f}, argI(v, 6),
+                       holoCurve(argI(v, 7)));
+    return 0;
+}
+// scaleCube(id, scale, time, curve) (0x527160) / rotateCube(id, x, y, z, time, curve) (0x527230): a
+// negative id every cube.
+SQInteger holoScaleCube(HSQUIRRELVM v) {
+    HOLO_SELF
+    int32_t id = argI(v, 2);
+    float s = argFloat(v, 3);
+    for (auto& [k, c] : o->cubes) {
+        if (id < 0 || k == id) c.scale.moveTo({s, s, s}, argI(v, 4), argI(v, 5));
+    }
+    return 0;
+}
+SQInteger holoRotateCube(HSQUIRRELVM v) {
+    HOLO_SELF
+    int32_t id = argI(v, 2);
+    for (auto& [k, c] : o->cubes) {
+        if (id < 0 || k == id) c.rotation.moveTo(argV3(v, 3), argI(v, 6), holoCurve(argI(v, 7)));
+    }
+    return 0;
+}
+// getCubeIndex(id) (0x520b10): {x, y, z} the cube's grid index, null for no such cube.
+SQInteger holoGetCubeIndex(HSQUIRRELVM v) {
+    HOLO_SELF
+    HoloCube* c = o->cube(argI(v, 2));
+    if (!c) {
+        sq_pushnull(v);
+        return 1;
+    }
+    pushXYZ(v, static_cast<float>(c->index[0]), static_cast<float>(c->index[1]), static_cast<float>(c->index[2]), true);
+    return 1;
+}
+// setCubeClickable(id, on) (0x520c60, +0x1148) / getCubeClickable(id) (0x520ca0: 0 for no cube).
+SQInteger holoSetCubeClickable(HSQUIRRELVM v) {
+    HOLO_SELF
+    if (HoloCube* c = o->cube(argI(v, 2))) c->clickable = argI(v, 3);
+    return 0;
+}
+SQInteger holoGetCubeClickable(HSQUIRRELVM v) {
+    HOLO_SELF
+    HoloCube* c = o->cube(argI(v, 2));
+    return pushInt(v, c ? c->clickable : 0);
+}
+// setCubeLock(id, ...) (0x521ee0 -> 0x52f910) / eraseCubeLock (0x521f20 -> 0x52fe60): kept.
+SQInteger holoSetCubeLock(HSQUIRRELVM v) {
+    HOLO_SELF
+    if (HoloCube* c = o->cube(argI(v, 2))) c->locked = 1;
+    return 0;
+}
+SQInteger holoEraseCubeLock(HSQUIRRELVM v) {
+    HOLO_SELF
+    if (HoloCube* c = o->cube(argI(v, 2))) c->locked = 0;
+    return 0;
+}
+// getUsingCubeID (0x521ff0): an array of the used ids in the order handed out.
+SQInteger holoGetUsingCubeID(HSQUIRRELVM v) {
+    HOLO_SELF
+    sq_newarray(v, 0);
+    for (int32_t id : o->usedIds) {
+        sq_pushinteger(v, id);
+        sq_arrayappend(v, -2);
+    }
+    return 1;
+}
+// getCubePosition(id, corner) (0x521380 -> 0x5285f0): the cube's point 65 in front of it (a corner
+// 0 .. 3 moved +-32.5), turned by its rotation (RotationZXY), through the view and on to the screen
+// (half the width right, half the height down); {x, y, z}, null for no such cube.
+SQInteger holoGetCubePosition(HSQUIRRELVM v) {
+    HOLO_SELF
+    HoloCube* c = o->cube(argI(v, 2));
+    if (!c) {
+        sq_pushnull(v);
+        return 1;
+    }
+    int32_t corner = argI(v, 3);
+    V3 p{0.0f, 0.0f, -65.0f};
+    static const float kCorner[4][2] = {{-32.5f, 32.5f}, {32.5f, 32.5f}, {-32.5f, -32.5f}, {32.5f, -32.5f}};
+    if (corner >= 0 && corner < 4) {
+        p[0] += kCorner[corner][0];
+        p[1] += kCorner[corner][1];
+    }
+    Mat4 r = Mat4::rotationZXY(c->rotation.now[0] * kDegToRad, c->rotation.now[1] * kDegToRad, c->rotation.now[2] * kDegToRad);
+    V3 q{p[0] * r.at(0, 0) + p[1] * r.at(1, 0) + p[2] * r.at(2, 0) + c->position.now[0],
+         p[0] * r.at(0, 1) + p[1] * r.at(1, 1) + p[2] * r.at(2, 1) + c->position.now[1],
+         p[0] * r.at(0, 2) + p[1] * r.at(1, 2) + p[2] * r.at(2, 2) + c->position.now[2]};
+    const auto m = o->view();
+    float x = q[0] * m[0] + q[1] * m[4] + q[2] * m[8] + m[12];
+    float y = q[0] * m[1] + q[1] * m[5] + q[2] * m[9] + m[13];
+    float z = q[0] * m[2] + q[1] * m[6] + q[2] * m[10] + m[14];
+    float w2 = static_cast<float>(host(v).screenWidth() / 2), h2 = static_cast<float>(host(v).screenHeight() / 2);
+    pushXYZ(v, x + w2, -y + h2, z, false);  // fitted: the orthographic camera's unit a pixel
+    return 1;
+}
+// getScrollDir (0x521490): the view's rotation applied to (0, 1, 0) taken off the screen's scale;
+// getFrontDir (0x521610): to (0, 0, 1), normalised. {x, y, z}.
+V3 viewDir(const std::array<float, 16>& m, V3 d) {
+    return {d[0] * m[0] + d[1] * m[4] + d[2] * m[8], d[0] * m[1] + d[1] * m[5] + d[2] * m[9],
+            d[0] * m[2] + d[1] * m[6] + d[2] * m[10]};
+}
+SQInteger holoGetScrollDir(HSQUIRRELVM v) {
+    HOLO_SELF
+    float h2 = static_cast<float>(host(v).screenHeight() / 2);
+    V3 d = viewDir(o->view(), {0.0f, h2 != 0.0f ? -1.0f / h2 : 0.0f, 0.0f});
+    pushXYZ(v, d[0], d[1], d[2], false);
+    return 1;
+}
+SQInteger holoGetFrontDir(HSQUIRRELVM v) {
+    HOLO_SELF
+    V3 d = viewDir(o->view(), {0.0f, 0.0f, 1.0f});
+    float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (l > 0.0f) {
+        for (float& c : d) c /= l;
+    }
+    pushXYZ(v, d[0], d[1], d[2], false);
+    return 1;
+}
+// calcCameraDir(rotation {x, y, z}) (0x521720): the two directions getScrollDir and getFrontDir
+// give for a camera at that rotation; {scroll_dir, front}.
+SQInteger holoCalcCameraDir(HSQUIRRELVM v) {
+    HOLO_SELF
+    // Fitted: the rotation's up and front directions (Mware's LookAt and inverse not followed).
+    float rx = 0, ry = 0, rz = 0;
+    if (sq_gettype(v, 2) == OT_TABLE) {
+        rx = tableNumber(v, 2, "x");
+        ry = tableNumber(v, 2, "y");
+        rz = tableNumber(v, 2, "z");
+    }
+    Mat4 r = Mat4::rotationX(rx * kDegToRad) * Mat4::rotationY(ry * kDegToRad) * Mat4::rotationZ(rz * kDegToRad);
+    auto tf = [&](V3 d) {
+        return V3{d[0] * r.at(0, 0) + d[1] * r.at(1, 0) + d[2] * r.at(2, 0), d[0] * r.at(0, 1) + d[1] * r.at(1, 1) + d[2] * r.at(2, 1),
+                  d[0] * r.at(0, 2) + d[1] * r.at(1, 2) + d[2] * r.at(2, 2)};
+    };
+    V3 front = tf({0.0f, 0.0f, 1.0f}), up = tf({0.0f, 1.0f, 0.0f});
+    sq_newtable(v);
+    sq_pushstring(v, "scroll_dir", -1);
+    pushXYZ(v, up[0], up[1], up[2], false);
+    sq_newslot(v, -3, SQFalse);
+    sq_pushstring(v, "front", -1);
+    pushXYZ(v, front[0], front[1], front[2], false);
+    sq_newslot(v, -3, SQFalse);
+    return 1;
+}
+// mouseHitCheck (0x521140 -> 0x528ab0): the pointer's line into the scene against each cube's box;
+// the nearest clickable cube hit is chosen (0x529eb0). Fitted: the box is the cube's position
+// +-32.5 (its model's size not read), the line runs straight into the screen from the pointer, and
+// the choice answers the cube's id (-1 none).
+SQInteger holoMouseHitCheck(HSQUIRRELVM v) {
+    HOLO_SELF
+    auto& h = host(v);
+    float mx = static_cast<float>(h.input.mouse.x() - h.screenWidth() / 2);
+    float my = static_cast<float>(h.screenHeight() / 2 - h.input.mouse.y());
+    const auto m = o->view();
+    int32_t best = -1;
+    float bestZ = 3.4028235e38f;
+    for (int32_t id : o->usedIds) {
+        HoloCube* c = o->cube(id);
+        if (!c || !c->clickable) continue;
+        const V3& p = c->position.now;
+        float x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12];
+        float y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
+        float z = p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14];
+        float s = 32.5f * c->scale.now[0];
+        if (std::fabs(mx - x) <= s && std::fabs(my - y) <= s && z < bestZ) {
+            bestZ = z;
+            best = id;
+        }
+    }
+    if (best >= 0) o->menuClickId = best;
+    return pushInt(v, best);
+}
+// setMode (0x521e00, +0x64c) / setStop (0x522be0, +0x648).
+SQInteger holoSetMode(HSQUIRRELVM v) {
+    HOLO_SELF
+    o->mode = argI(v, 2);
+    return 0;
+}
+SQInteger holoSetStop(HSQUIRRELVM v) {
+    HOLO_SELF
+    o->stop = argI(v, 2);
+    return 0;
+}
+// The menu: hideMenu (0x521e40: the menu's index -1), enableMenu / disableMenu (0x521e70 / 0x521e90:
+// the menu's +0x174), getMenuClickID (0x521eb0: the grid's +0x88), clearMenuClickID (0x521ec0: -1).
+SQInteger holoHideMenu(HSQUIRRELVM v) {
+    HOLO_SELF
+    return 0;
+}
+SQInteger holoEnableMenu(HSQUIRRELVM v) {
+    HOLO_SELF
+    o->menuDisabled = 0;
+    return 0;
+}
+SQInteger holoDisableMenu(HSQUIRRELVM v) {
+    HOLO_SELF
+    o->menuDisabled = 1;
+    return 0;
+}
+SQInteger holoGetMenuClickID(HSQUIRRELVM v) {
+    HOLO_SELF
+    return pushInt(v, o->menuClickId);
+}
+SQInteger holoClearMenuClickID(HSQUIRRELVM v) {
+    HOLO_SELF
+    o->menuClickId = -1;
+    return 0;
+}
+// The grid's own animations (showMenu 0x521e10, focusFace 0x520660, rotateThumb 0x5206b0,
+// setThumbColor 0x520770, changeThumbStart / End 0x520840 / 0x5208d0, setCubeShineIn / Out
+// 0x520c00 / 0x520c30, setCubeOpen 0x521330, setCubeRainbow 0x521f60, addElectricCurrent
+// 0x520ce0). Fitted: kept, not drawn.
+SQInteger holoNothing(HSQUIRRELVM v) {
+    HOLO_SELF
+    return 0;
 }
 
 // =================================================================================================
@@ -1495,6 +2503,28 @@ ClassNatives modelNatives() {
                  {"loadModel", loadModel},
                  {"loadEmotion", loadModel},
                  {"loadMesh", loadMesh},
+                 {"loadMotion", loadMotion},
+                 {"eraseMotion", eraseMotion},
+                 {"setMotionSpeed", setMotionSpeed},
+                 {"setMotionLoop", setMotionLoop},
+                 {"setMotion", nSetMotion},
+                 {"addMotion", nAddMotion},
+                 {"setLayerMotion", nSetLayerMotion},
+                 {"addLayerMotion", nAddLayerMotion},
+                 {"changeLayerActiveMotionFrameTime", changeLayerActiveMotionFrameTime},
+                 {"setLayerActiveMotionIndex", setLayerActiveMotionIndex},
+                 {"setLayerActiveMotionTimer", setLayerActiveMotionTimer},
+                 {"getLayerActiveMotionTimer", getLayerActiveMotionTimer},
+                 {"getLayerActiveMotionIndex", getLayerActiveMotionIndex},
+                 {"getLayerActiveMotionFrameTime", getLayerActiveMotionFrameTime},
+                 {"setStopAllMotion", setStopAllMotion},
+                 {"waitMotion", waitMotion},
+                 {"switchMotion", switchMotion},
+                 {"resetPose", resetPose},
+                 {"isMotionOver", isMotionOver},
+                 {"isRemainMotion", isRemainMotion},
+                 {"getMotionMaxFrameTimeByName", getMotionMaxFrameTimeByName},
+                 {"getOriginalMotionSpeedByName", getOriginalMotionSpeedByName},
                  {"setMeshVisible", setMeshVisible},
                  {"setMeshDrawToEnd", setMeshDrawToEnd},
                  {"eraseMesh", eraseMesh},
@@ -1652,6 +2682,72 @@ ClassNatives sprite3DNatives() {
                  {"setColorTimer", s3dSetColorTimer},
                  {"setSplineTimer", s3dSetSplineTimer},
                  {"setVolumeTimer", s3dSetVolumeTimer}};
+    return c;
+}
+
+ClassNatives boneNatives() {
+    ClassNatives c;
+    c.make = makeBone;
+    c.methods = {{"create", boneCreate},
+                 {"getPosition", boneGetPosition},
+                 {"getRotate", boneGetRotate},
+                 {"attachRigidBody", boneAttachRigidBody},
+                 {"detachRigidBody", boneNothing},
+                 {"getChildNum", boneGetChildNum},
+                 {"getChildName", boneGetChildName},
+                 {"getUp", boneGetUp},
+                 {"getRight", boneGetRight},
+                 {"getFront", boneGetFront}};
+    return c;
+}
+
+ClassNatives holoMemNatives() {
+    ClassNatives c;
+    c.make = makeHoloMem;
+    c.methods = {{"setPriority", setPriorityT<HoloMemObject>},
+                 {"getPriority", getPriorityT<HoloMemObject>},
+                 {"setErase", setEraseT<HoloMemObject>},
+                 {"getErase", getEraseT<HoloMemObject>},
+                 {"init", holoInit},
+                 {"finalize", holoFinalize},
+                 {"rotateCamera", holoRotateCamera},
+                 {"rotateLight", holoRotateLight},
+                 {"moveCamera", holoMoveCamera},
+                 {"moveLight", holoMoveLight},
+                 {"focusFace", holoNothing},
+                 {"rotateThumb", holoNothing},
+                 {"setThumbColor", holoNothing},
+                 {"changeThumbStart", holoNothing},
+                 {"changeThumbEnd", holoNothing},
+                 {"addCube", holoAddCube},
+                 {"deleteCube", holoDeleteCube},
+                 {"moveCube", holoMoveCube},
+                 {"scaleCube", holoScaleCube},
+                 {"rotateCube", holoRotateCube},
+                 {"getCubeIndex", holoGetCubeIndex},
+                 {"addElectricCurrent", holoNothing},
+                 {"mouseHitCheck", holoMouseHitCheck},
+                 {"setCubeClickable", holoSetCubeClickable},
+                 {"getCubeClickable", holoGetCubeClickable},
+                 {"getCubePosition", holoGetCubePosition},
+                 {"showMenu", holoNothing},
+                 {"hideMenu", holoHideMenu},
+                 {"enableMenu", holoEnableMenu},
+                 {"disableMenu", holoDisableMenu},
+                 {"getMenuClickID", holoGetMenuClickID},
+                 {"clearMenuClickID", holoClearMenuClickID},
+                 {"setCubeLock", holoSetCubeLock},
+                 {"eraseCubeLock", holoEraseCubeLock},
+                 {"setCubeRainbow", holoNothing},
+                 {"setCubeShineIn", holoNothing},
+                 {"setCubeShineOut", holoNothing},
+                 {"getUsingCubeID", holoGetUsingCubeID},
+                 {"calcCameraDir", holoCalcCameraDir},
+                 {"getScrollDir", holoGetScrollDir},
+                 {"getFrontDir", holoGetFrontDir},
+                 {"setCubeOpen", holoNothing},
+                 {"setMode", holoSetMode},
+                 {"setStop", holoSetStop}};
     return c;
 }
 

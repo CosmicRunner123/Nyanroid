@@ -901,11 +901,23 @@ SQInteger getActiveMonitorInfo(HSQUIRRELVM v) {
 // core for a world (ICore vtable +0x94; Totono's +0x90), and only a world it gets is set up (its
 // vtable +0x58 with 0.8) and listed; 0 either way. Every game's Mware.dll answers that call with no
 // world (its shared `return 0`: Mware.dll 0x100046e0, Totono's 0x100046f0, Phantom's 0x180004480),
-// so the map stays empty: always 0.
-SQInteger createPhysicsWorld(HSQUIRRELVM v) { return pushInt(v, 0); }
+// so the map stays empty: always 0. Tokyo Necro's Mware.dll is the exception: its core's +0x90
+// (TokyoNecro_en.exe 0x4897b0 -> 0x40c410) is 0x1007ff40, which makes a Bullet world
+// (Mware::CPhysics, 0x84 bytes, 0x10050e00): the id is listed, and asking again answers -1.
+SQInteger createPhysicsWorld(HSQUIRRELVM v) {
+    auto& h = host(v);
+    if (h.exe != NativeExe::TokyoNecro) return pushInt(v, 0);
+    int32_t id = static_cast<int32_t>(argInt(v, 2));
+    if (h.physicsWorlds.count(id)) return pushInt(v, -1);
+    h.physicsWorlds.insert(id);
+    return pushInt(v, 0);
+}
 // deletePhysicsWorld(id): int (0x4f3310 -> 0x42f240): a listed world released and unlisted (0),
-// else -1; with no world ever listed, always -1.
-SQInteger deletePhysicsWorld(HSQUIRRELVM v) { return pushInt(v, -1); }
+// else -1; with no world ever listed (every game but Tokyo Necro), always -1.
+SQInteger deletePhysicsWorld(HSQUIRRELVM v) {
+    auto& h = host(v);
+    return pushInt(v, h.physicsWorlds.erase(static_cast<int32_t>(argInt(v, 2))) ? 0 : -1);
+}
 
 // SQPhysics (muramasa_en.exe 0x542150 ff., totono_en.exe 0x514dd0 ff., phantom.exe 0x14017f630
 // ff.): a task object holding the app's world of an id (+0xb8; Totono +0xbc, Phantom +0xe0), which
@@ -956,7 +968,52 @@ SQInteger trophyUnlock(HSQUIRRELVM v) {
     return pushInt(v, 0);
 }
 
+// SQDes (TokyoNecro_en.exe 0x4ce3d0 ff.; the debugger's hooks): reset (0x4ce3e0) sets the run state
+// (+0x58) to 1 (and the app's +0xec +0x28: fitted, not followed), getRunStates (0x4ce3d0) answers
+// it; setRunFileName (0x4ce400) builds a string and drops it; isDroppedFile and the dropped names
+// answer 0 (the shared 0x401a30: an empty string here); setLatestDroppedFileName, clearLog and the
+// log printers do nothing (0x403880, 0x4045d0); drawDebugString (0x4ce440) draws on the debug
+// layer (fitted: not drawn); getDetectFps (0x4ce4b0) asks the graphics manager (+0x34; fitted: 60).
+struct DesObject final : NativeObject {
+    int32_t runState = 0;
+};
+NativeObject* makeDes(HSQUIRRELVM) { return new DesObject; }
+SQInteger desReset(HSQUIRRELVM v) {
+    if (auto* o = self<DesObject>(v)) o->runState = 1;
+    return 0;
+}
+SQInteger desGetRunStates(HSQUIRRELVM v) {
+    auto* o = self<DesObject>(v);
+    return pushInt(v, o ? o->runState : 0);
+}
+SQInteger desNothing(HSQUIRRELVM) { return 0; }
+SQInteger desZero(HSQUIRRELVM v) { return pushInt(v, 0); }
+SQInteger desNoName(HSQUIRRELVM v) {
+    sq_pushstring(v, "", -1);
+    return 1;
+}
+SQInteger desGetDetectFps(HSQUIRRELVM v) {
+    sq_pushfloat(v, 60.0f);
+    return 1;
+}
+
 }  // namespace
+
+ClassNatives desNatives() {
+    return {{{"reset", desReset},
+             {"setRunFileName", desNothing},
+             {"isDroppedFile", desZero},
+             {"getDroppedFileName", desNoName},
+             {"getLatestDroppedFileName", desNoName},
+             {"setLatestDroppedFileName", desNothing},
+             {"clearLog", desNothing},
+             {"getRunStates", desGetRunStates},
+             {"drawDebugString", desNothing},
+             {"getDetectFps", desGetDetectFps},
+             {"printLogWarning", desNothing},
+             {"printLogError", desNothing}},
+            makeDes};
+}
 
 ClassNatives physicsNatives() {
     return {{{"init", physicsInit},

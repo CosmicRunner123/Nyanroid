@@ -263,6 +263,10 @@ struct ScriptHost::Impl {
     Scene3D scene3D;
     std::vector<const ModelLight*> pointLights;
     std::map<std::string, std::shared_ptr<const ModelFile>> modelFiles;
+    // Tokyo Necro's motions (.anm) by path, as read (null: the file is missing or bad).
+    std::map<std::string, std::shared_ptr<const MotionFile>> motionFiles;
+    // The app's physics worlds by id (+0x124): only Tokyo Necro's Mware.dll makes them.
+    std::set<int32_t> physicsWorlds;
 
     // The app (natives_app.cpp): input, the system settings, the window, fonts and sound volumes.
     Input input;
