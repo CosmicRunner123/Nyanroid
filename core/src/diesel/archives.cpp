@@ -10,9 +10,10 @@ namespace nyan::diesel {
 
 std::vector<std::string> mountList(const GameFolder& folder) {
     // The exes' list (muramasa_en.exe 0x401970); Saya_en.exe's has N4_sys.npk where the others have
-    // particle.npk (0x402003 .. 0x402279), and none has both.
-    static const char* const kBase[] = {"script.npk", "cg.npk",       "dx.npk",     "font.npk",  "sound.npk",
-                                        "voice.npk",  "particle.npk", "N4_sys.npk", "system.npk"};
+    // particle.npk (0x402003 .. 0x402279), and none has both. TokyoNecro_en.exe's has 3d.npk (its
+    // models, motions and materials) after script.npk (0x4020fe .. 0x402374); no other install has one.
+    static const char* const kBase[] = {"script.npk", "3d.npk",       "cg.npk",     "dx.npk",    "font.npk",
+                                        "sound.npk",  "voice.npk",    "particle.npk", "N4_sys.npk", "system.npk"};
     std::vector<std::string> out;
     for (const char* name : kBase) {
         if (!folder.resolve(name).empty()) out.push_back(name);  // named as the exe names it

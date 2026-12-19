@@ -339,16 +339,18 @@ void testArchivesOrder() {
     f.add("script.npk", makeNpk({plain("media/script/main.nut", "base"), plain("media/a.txt", "script a")}));
     f.add("system.npk", makeNpk({plain("setting.ini", "[Init]\r\nSCREEN_WIDTH=1024\r\n"), plain("media/a.txt", "system a")}));
     f.add("cg.npk", makeNpk({plain("media/cg/x.png", "old x")}));
+    f.add("3d.npk", makeNpk({plain("media/3d/m.mdl", "model")}));
     f.add("patch/patch002.npk", makeNpk({plain("media/cg/x.png", "x from 002"), plain("media/cg/y.png", "y 002")}));
     f.add("patch/PATCH001.npk", makeNpk({plain("media/cg/x.png", "x from 001"), plain("media/cg/y.png", "y 001")}));
     auto order = mountList(f);
-    CHECK_EQ(order.size(), size_t(5));
-    if (order.size() == 5) {
+    CHECK_EQ(order.size(), size_t(6));
+    if (order.size() == 6) {
         CHECK_EQ(order[0], std::string("script.npk"));
-        CHECK_EQ(order[1], std::string("cg.npk"));
-        CHECK_EQ(order[2], std::string("system.npk"));
-        CHECK_EQ(order[3], std::string("patch/patch001.npk"));
-        CHECK_EQ(order[4], std::string("patch/patch002.npk"));
+        CHECK_EQ(order[1], std::string("3d.npk"));  // TokyoNecro_en.exe's list
+        CHECK_EQ(order[2], std::string("cg.npk"));
+        CHECK_EQ(order[3], std::string("system.npk"));
+        CHECK_EQ(order[4], std::string("patch/patch001.npk"));
+        CHECK_EQ(order[5], std::string("patch/patch002.npk"));
     }
     Archives a(f, kKey);
     CHECK_EQ(text(*a.read("media/cg/x.png")), std::string("x from 002"));
