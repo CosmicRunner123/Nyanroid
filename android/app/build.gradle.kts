@@ -19,8 +19,8 @@ android {
         if (appIdSuffix.isNotEmpty()) resValue("string", "app_name", "Nyanroid ${appIdSuffix.removePrefix(".")}")
         minSdk = 27  // Android 8.1, the first with a dependable AAudio; newer calls check the version
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.3.7"
+        versionCode = 11
+        versionName = "0.4.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
