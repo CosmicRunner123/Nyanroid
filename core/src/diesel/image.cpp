@@ -1,4 +1,5 @@
 #include "nyan/diesel/image.hpp"
+#include "nyan/diesel/dds.hpp"
 
 #include <cstring>
 #include <string>
@@ -23,6 +24,7 @@ const char* imageFormat(ByteSpan data) {
     if (isWebp(data)) return "webp";
     if (isPng(data)) return "png";
     if (isJpeg(data)) return "jpeg";
+    if (isDds(data)) return "dds";
     return "";
 }
 
@@ -31,6 +33,13 @@ bool imageSize(ByteSpan data, int& width, int& height) {
     if (isPng(data) || isJpeg(data)) {
         int comp = 0;
         return stbi_info_from_memory(data.data(), static_cast<int>(data.size()), &width, &height, &comp) != 0;
+    }
+    if (isDds(data)) {
+        DdsInfo info;
+        if (!ddsInfo(data, info)) return false;
+        width = info.width;
+        height = info.height;
+        return true;
     }
     return false;
 }
@@ -52,7 +61,9 @@ Image decodeImage(ByteSpan data) {
         stbi_image_free(px);
         return img;
     }
-    fail("not a picture (WebP, PNG or JPEG)");
+    // DDS: Tokyo Necro's model textures (D3DX reads them for Mware; dds.cpp).
+    if (isDds(data)) return decodeDds(data);
+    fail("not a picture (WebP, PNG, JPEG or DDS)");
 }
 
 }  // namespace nyan::diesel

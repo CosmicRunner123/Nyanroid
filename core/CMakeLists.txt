@@ -88,6 +88,8 @@ add_library(nyan_core STATIC
   src/diesel/archives.cpp
   src/diesel/setting_ini.cpp
   src/diesel/image.cpp
+  src/diesel/dds.cpp
+  src/diesel/model.cpp
   src/diesel/game_data.cpp
   src/diesel/natives_table.cpp
   src/diesel/natives_n1.cpp

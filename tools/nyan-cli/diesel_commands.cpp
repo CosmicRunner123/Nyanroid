@@ -25,6 +25,8 @@
 #include "nyan/diesel/crypto.hpp"
 #include "nyan/diesel/game_data.hpp"
 #include "nyan/diesel/image.hpp"
+#include "nyan/diesel/dds.hpp"
+#include "nyan/diesel/model.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/diesel/save_store.hpp"
 #include "nyan/diesel/script_host.hpp"
@@ -91,7 +93,11 @@ void usage() {
         "                                                Nyanroid's implementation, script files naming it\n"
         "  nyan-cli verify  <game-dir> [--threads N]     Read every entry, check sizes, decode every picture;\n"
         "                                                count entries whose stored SHA-256 differs (Mware\n"
-        "                                                never checks it)");
+        "                                                never checks it)\n"
+        "  nyan-cli models  <game-dir> [filter] [--threads N]\n"
+        "                                                Read every 3D file the engine finds (.mdl, .mtl, .mtllist,\n"
+        "                                                .morphlist, .anm, .dds) as Mware does: counts, triangles,\n"
+        "                                                texture formats, missing references, failures");
 }
 
 bool isDieselDir(const std::string& dir) {
@@ -276,6 +282,143 @@ int cmdVerify(const std::string& dir, int threads) {
                 g.archives->archives().size(), bytes / 1e9, secs, failures.size());
     for (const auto& [f, n] : formats) std::printf("  %-14s %d\n", f.empty() ? "(none)" : f.c_str(), n);
     for (const auto& [what, n] : digestDiffers) std::printf("  stored SHA-256 differs: %s %d\n", what.c_str(), n);
+    for (const auto& f : failures) std::printf("FAIL %s\n", f.c_str());
+    return failures.empty() ? 0 : 1;
+}
+
+// Every 3D file the engine finds, read as Mware does (model.cpp, dds.cpp): no picture is shown or
+// written, only counts.
+int cmdModels(const std::string& dir, const std::string& filter, int threads) {
+    DirectoryGameFolder folder(dir);
+    GameData g = GameData::open(folder);
+    auto visibleSet = visibleEntries(*g.archives);
+    std::vector<std::pair<const NpkArchive*, const NpkEntry*>> jobs;
+    for (const auto& v : visibleSet) {
+        std::string ext = extensionOf(v.second->name);
+        if (ext != ".mdl" && ext != ".mtl" && ext != ".mtllist" && ext != ".morphlist" && ext != ".anm" && ext != ".dds") continue;
+        if (!matches(v.second->name, filter)) continue;
+        jobs.push_back(v);
+    }
+    std::atomic<size_t> next{0};
+    std::mutex mu;
+    std::map<std::string, int> files, failed;
+    std::vector<std::string> failures;
+    std::map<std::string, int> ddsFormats, motionVersions, modelVersions;
+    std::set<std::string> missing;
+    uint64_t triangles = 0, vertices = 0, meshes = 0, frames = 0, skinned = 0, subsets = 0, materials = 0;
+    uint64_t morphBlocks = 0, motionBlocks = 0, effectBlocks = 0, collisionBlocks = 0, unframed = 0;
+    std::map<std::string, int> mtlMaps, oddLines;
+    auto exists = [&](const std::string& path) { return path.empty() || g.archives->exists(path); };
+    auto work = [&] {
+        for (;;) {
+            size_t i = next++;
+            if (i >= jobs.size()) return;
+            const auto& [arc, e] = jobs[i];
+            const std::string ext = extensionOf(e->name);
+            std::string problem;
+            try {
+                Bytes data = arc->read(*e);
+                if (ext == ".mdl") {
+                    ModelFile m = parseModel(data);
+                    uint64_t tri = 0, vtx = 0, sk = 0, sub = 0, mat = 0, unf = 0;
+                    std::vector<std::string> refs;
+                    for (size_t k = 0; k < m.meshes.size(); ++k) {
+                        const auto& me = m.meshes[k];
+                        tri += me.faceCount();
+                        vtx += me.positions.size();
+                        sk += me.bones.empty() ? 0 : 1;
+                        sub += me.subsets.size();
+                        mat += me.materials.size();
+                        if (m.meshFrame(k) < 0) ++unf;
+                        for (uint32_t ix : me.indices) {
+                            if (ix >= me.positions.size()) throw Error("index past the vertices in " + me.name);
+                        }
+                    }
+                    std::lock_guard<std::mutex> lock(mu);
+                    triangles += tri;
+                    vertices += vtx;
+                    meshes += m.meshes.size();
+                    frames += m.frames.size();
+                    skinned += sk;
+                    subsets += sub;
+                    materials += mat;
+                    unframed += unf;
+                    morphBlocks += m.morphBlocks;
+                    motionBlocks += m.motionBlocks;
+                    effectBlocks += m.effectBlocks;
+                    collisionBlocks += m.collisionBlocks;
+                    modelVersions["version " + std::to_string(m.version)]++;
+                } else if (ext == ".mtl") {
+                    MaterialDesc m = parseMaterialDesc(data);
+                    std::lock_guard<std::mutex> lock(mu);
+                    const std::pair<const char*, const MaterialDesc::Map*> maps[] = {
+                        {"diffuse", &m.diffuseMap}, {"multi", &m.multiTexture}, {"specular", &m.specularMap},
+                        {"normal", &m.normalMap}, {"reflection", &m.reflectionMap}};
+                    for (const auto& [name, map] : maps) {
+                        if (!map->enable) continue;
+                        mtlMaps[name]++;
+                        if (!exists(map->file)) missing.insert(map->file + " (" + name + " map)");
+                    }
+                    if (m.toon && !exists(m.toonFile)) missing.insert(m.toonFile + " (toon)");
+                } else if (ext == ".mtllist" || ext == ".morphlist") {
+                    auto rows = parseCsvList(data);
+                    std::lock_guard<std::mutex> lock(mu);
+                    for (const auto& r : rows) {
+                        // The scripts read these lists (CNutModel), not the engine: lines of another
+                        // shape are counted, the file named last is looked up.
+                        const size_t want = ext == ".mtllist" ? 4 : 2;
+                        if (r.size() != want) oddLines[ext]++;
+                        if (!r.empty() && !exists(r.back())) missing.insert(r.back() + " (" + ext + ")");
+                    }
+                } else if (ext == ".anm") {
+                    MotionFile m = parseMotionHeader(data);
+                    std::lock_guard<std::mutex> lock(mu);
+                    motionVersions["version " + std::to_string(m.version) + (m.animBlocks ? " ANIM" : m.setBlocks ? " AMST" : " none")]++;
+                } else if (ext == ".dds") {
+                    // D3DX goes by content: some ".dds" files are PNG.
+                    std::string format = imageFormat(data);
+                    if (format.empty()) throw Error("not a picture D3DX reads here");
+                    Image img = decodeImage(data);
+                    if (format == "dds") {
+                        DdsInfo info;
+                        ddsInfo(data, info);
+                        if (img.width != info.width || img.height != info.height) problem = "size";
+                        format = info.format + (info.cube ? " cube" : "") + (info.mipCount > 1 ? " mipmapped" : "");
+                    } else {
+                        format = "(" + format + ")";
+                    }
+                    std::lock_guard<std::mutex> lock(mu);
+                    ddsFormats[format]++;
+                }
+            } catch (const std::exception& ex) {
+                problem = ex.what();
+            }
+            std::lock_guard<std::mutex> lock(mu);
+            files[ext]++;
+            if (!problem.empty()) {
+                failed[ext]++;
+                failures.push_back(e->name + ": " + problem);
+            }
+        }
+    };
+    std::vector<std::thread> pool;
+    for (int t = 0; t < std::max(1, threads); ++t) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    std::printf("%zu 3D files\n", jobs.size());
+    for (const auto& [ext, n] : files) std::printf("  %-10s %6d read, %d failed\n", ext.c_str(), n, failed[ext]);
+    std::printf("models: %llu meshes (%llu skinned, %llu with no frame of their name), %llu frames, %llu vertices, %llu triangles,\n"
+                "        %llu subsets, %llu materials; blocks: %llu morph, %llu motion set, %llu effect, %llu collision\n",
+                (unsigned long long)meshes, (unsigned long long)skinned, (unsigned long long)unframed,
+                (unsigned long long)frames, (unsigned long long)vertices, (unsigned long long)triangles,
+                (unsigned long long)subsets, (unsigned long long)materials, (unsigned long long)morphBlocks,
+                (unsigned long long)motionBlocks, (unsigned long long)effectBlocks, (unsigned long long)collisionBlocks);
+    for (const auto& [v, n] : modelVersions) std::printf("  model %s: %d\n", v.c_str(), n);
+    for (const auto& [v, n] : motionVersions) std::printf("  motion %s: %d\n", v.c_str(), n);
+    for (const auto& [m, n] : mtlMaps) std::printf("  materials with a %s map: %d\n", m.c_str(), n);
+    for (const auto& [f, n] : ddsFormats) std::printf("  dds %s: %d\n", f.c_str(), n);
+    for (const auto& [x, n] : oddLines) std::printf("  %s lines of another shape: %d\n", x.c_str(), n);
+    std::printf("missing references: %zu\n", missing.size());
+    for (const auto& m : missing) std::printf("  MISSING %s\n", m.c_str());
     for (const auto& f : failures) std::printf("FAIL %s\n", f.c_str());
     return failures.empty() ? 0 : 1;
 }
@@ -2151,6 +2294,15 @@ std::optional<int> run(const std::vector<std::string>& args) {
             if (args[i] == "--threads") threads = std::atoi(args[i + 1].c_str());
         }
         return cmdVerify(args[1], threads);
+    }
+    if (cmd == "models") {
+        int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency() / 2));
+        std::string filter;
+        for (size_t i = 2; i < args.size(); ++i) {
+            if (args[i] == "--threads" && i + 1 < args.size()) threads = std::atoi(args[++i].c_str());
+            else filter = args[i];
+        }
+        return cmdModels(args[1], filter, threads);
     }
     return std::nullopt;
 }
