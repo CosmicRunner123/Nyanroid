@@ -268,7 +268,11 @@ struct ScriptHost::Impl {
     int32_t postedCursor = 0;
     int32_t shownCursor = 1;    // what the window shows: 1 arrow (the window's own at first), 7 hand
     struct Font {
-        std::string file;        // a font file (loadFont, setting.ini [Font])
+        std::string file;        // a font file (setting.ini [Font])
+        // loadFont's bitmap font (Diesel::CBitmapFont): its files' stem, "<dir><name>" (".bin" and
+        // "<n>.png" after it), and its cell (the largest glyph's width and height).
+        std::string bitmap;
+        int32_t bitmapCellWidth = 0, bitmapCellHeight = 0;
         std::string systemName;  // a Windows font by name (loadSystemFont)
         int32_t size = 24, weight = 400, charset = 0, vertical = 0, noAA = 0;
         float bias = 0.0f;

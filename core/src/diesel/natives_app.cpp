@@ -6,6 +6,7 @@
 // gamepad at app+0x38 / +0x3c / +0x4c / +0x40); this PC has a mouse and keyboard, no touch screen and
 // no gamepad, as Nyanroid's front ends present them.
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -256,17 +257,50 @@ SQInteger getFileTime(HSQUIRRELVM v) {
 
 // --- Fonts ----------------------------------------------------------------------------------------
 
-// loadFont(name, file): int (0x4f21a0 -> font pool 0x44f520): registers a font file under a name.
+// loadFont(name, directory): bool (TokyoNecro_en.exe 0x488970 -> the font pool 0x431d00 -> the
+// bitmap font's load 0x452ce0; muramasa_en.exe 0x4f21a0 -> 0x44f520 -> 0x4a2f50, sweetpool.exe the
+// same loader, string pushed at 0x4770db): a Diesel::CBitmapFont under the name, made again if the
+// name has one. A null directory is ""; "" becomes "media/font/", another gets a '/' if it lacks
+// one. "<dir><name>.bin" holds 9-byte records: the character's Shift-JIS bytes as a u16, its low
+// byte first (left out when 0), then its width (byte 2) and height (byte 3), its
+// place on its page (u16 x at +4, u16 y at +6) and its page (byte 8); the pages are
+// "<dir><name><n>.png" for n = 0 .. the largest page. The font's cell is the largest width and
+// height (+0x50 / +0x54), what a missing character's glyph takes (0x453240). False if the .bin does
+// not read whole or a page does not open (0x4531e4). Only Tokyo Necro's scripts call it. Its glyphs
+// (pictures cut from the pages) are not drawn yet: a text in the font uses a substitute face.
 SQInteger loadFont(HSQUIRRELVM v) {
     auto& h = host(v);
-    std::string name = argString(v, 2), file = argString(v, 3);
-    bool ok = h.readAnyFile(file).has_value();
-    if (!ok) h.note(h.missing, file);
+    std::string name = argString(v, 2), dir = argString(v, 3);
+    if (dir.empty()) dir = "media/font/";
+    else if (dir.back() != '/') dir += '/';
     ScriptHost::Impl::Font f;
-    f.file = file;
+    f.bitmap = dir + name;
     h.fonts[name] = f;
     h.fontInstances.erase(name);
-    return pushInt(v, ok ? 1 : 0);
+    auto bin = h.readAnyFile(f.bitmap + ".bin");
+    if (!bin) {
+        h.note(h.missing, f.bitmap + ".bin");
+        sq_pushbool(v, SQFalse);
+        return 1;
+    }
+    const size_t n = bin->size() / 9;
+    int lastPage = 0;
+    for (size_t i = 0; i < n; ++i) lastPage = std::max<int>(lastPage, (*bin)[i * 9 + 8]);
+    for (int p = 0; p <= lastPage; ++p) {
+        std::string page = f.bitmap + std::to_string(p) + ".png";
+        if (!h.readAnyFile(page)) {
+            h.note(h.missing, page);
+            sq_pushbool(v, SQFalse);
+            return 1;
+        }
+    }
+    auto& font = h.fonts[name];
+    for (size_t i = 0; i < n; ++i) {
+        font.bitmapCellWidth = std::max<int32_t>(font.bitmapCellWidth, (*bin)[i * 9 + 2]);
+        font.bitmapCellHeight = std::max<int32_t>(font.bitmapCellHeight, (*bin)[i * 9 + 3]);
+    }
+    sq_pushbool(v, SQTrue);
+    return 1;
 }
 // loadSystemFont: a Windows font by name. Muramasa's takes a table (0x4f22c0 -> 0x44f630: name,
 // system_font_name, size (24), weight (400), charset, vertical, noAA and bias) and answers an int;
@@ -676,7 +710,11 @@ std::shared_ptr<FontInstance> ScriptHost::Impl::fontInstance(const std::string& 
     }
     if (!face) {
         face = substituteFace();
-        if (log) log("font " + name + ": no face \"" + spec.systemName + "\"; using a substitute");
+        if (!spec.bitmap.empty()) {
+            if (log) log("font " + name + ": bitmap font " + spec.bitmap + " not drawn yet; using a substitute");
+        } else if (log) {
+            log("font " + name + ": no face \"" + spec.systemName + "\"; using a substitute");
+        }
     }
     // Muramasa's and Phantom's fonts are Mware's (their glyphs drawn by its blit with the bias the
     // native made of the setting: 0..1 x 255); You and Me and Her's are the exe's own.
