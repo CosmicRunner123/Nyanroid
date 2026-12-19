@@ -170,6 +170,24 @@ private:
     void bindTarget(GLuint fbo, int w, int h);
     void drawList(const std::vector<const diesel::DrawItem*>& list);
     void drawParticles(const diesel::DrawItem& d);
+    // Tokyo Necro's 3D (DrawItem::Kind::Model): the meshes with a depth buffer on the current
+    // target (cleared at its first model of the frame), lit and fogged as the batch says.
+    void drawModel(const diesel::DrawItem& d);
+    struct MeshBuffers {
+        GLuint vao = 0, vbo = 0, ibo = 0;
+        std::shared_ptr<const diesel::ModelFile> file;  // keeps the key's pointer its own
+        uint64_t lastUsed = 0;
+    };
+    MeshBuffers* meshBuffers(const std::shared_ptr<const diesel::ModelFile>& file, uint32_t mesh);
+    std::map<std::pair<const diesel::ModelFile*, uint32_t>, MeshBuffers> meshBuffers_;
+    struct DepthBuffer {
+        GLuint rb = 0;
+        int w = 0, h = 0;
+        uint64_t cleared = 0;  // the frame it was last cleared in
+    };
+    std::map<GLuint, DepthBuffer> depthBuffers_;  // by framebuffer
+    uint64_t modelFrame_ = 0;
+    GLuint progModel_ = 0;
     GLuint progParticle_ = 0, particleVao_ = 0, particleVbo_ = 0;
     GLint uParticleCalc_ = -1, uParticleGroup_ = -1;
     GLuint currentFbo_ = 0;

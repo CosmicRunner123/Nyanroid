@@ -121,6 +121,10 @@ ClassNatives classNatives(const std::string& className) {
     if (className == "SQIniFileReader") return iniFileReaderNatives();
     if (className == "SQSampler1D") return sampler1DNatives();
     if (className == "SQSmoke") return smokeNatives();
+    if (className == "SQModel" || className == "SQModelCharacter") return modelNatives();
+    if (className == "SQPointLight") return pointLightNatives();
+    if (className == "SQSprite3D") return sprite3DNatives();
+    if (className == "SQLine") return lineNatives();
     return {};
 }
 

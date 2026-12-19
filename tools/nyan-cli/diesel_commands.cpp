@@ -1333,7 +1333,7 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
         std::printf("== wrote %s (%.1f s)\n", wav.c_str(), static_cast<double>(mixed.size()) / 2.0 / 48000.0);
     }
     if (draw) {
-        const char* kinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles"};
+        const char* kinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles", "model"};
         for (const auto& t : host.renderTargets()) {
             std::printf("== %s %u: %dx%d%s%s%s%s copy %u\n", t.mask ? "mask" : "render target", t.id, t.width, t.height,
                         t.reset ? " reset" : "", t.draw ? " draw" : " kept", t.clear ? " clear" : "", "", t.copyFrom);
@@ -1360,6 +1360,16 @@ int cmdBoot(const std::string& dir, int frames, int pressEvery, const std::vecto
                             d.displacementScaleY);
             }
             if (d.kind == DrawItem::Kind::Screen) std::printf("          screen %u%s\n", d.screen, d.capture ? " capture" : "");
+            if (d.kind == DrawItem::Kind::Model && d.model) {
+                // The meshes, triangles, textured subsets and where the meshes' origins land.
+                const auto& b = *d.model;
+                size_t textured = 0, subsets = 0;
+                for (const auto& m : b.meshes) {
+                    for (const auto& s : m.subsets) ++subsets, textured += s.texture.empty() ? 0 : 1;
+                }
+                std::printf("          model: %zu meshes, %zu subsets (%zu textured), %zu triangles, %zu point lights%s\n",
+                            b.meshes.size(), subsets, textured, b.triangles(), b.lights.size(), b.fog ? ", fog" : "");
+            }
             if (d.kind == DrawItem::Kind::Particles && d.particles) {
                 // The drawn particles' count and where their centres land on the target (clip space
                 // to pixels, y down).
@@ -1469,7 +1479,7 @@ struct SceneRun {
 // where, in whole pixels and hundredths of colour (object ids differ after a load, so targets, masks,
 // screens and movies are only there or not).
 std::string describeItem(const DrawItem& d) {
-    static const char* const kKinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles"};
+    static const char* const kKinds[] = {"texture", "color", "screen", "movie", "glyph", "shadow", "target", "particles", "model"};
     std::string s = kKinds[static_cast<int>(d.kind)];
     if (!d.texture.empty()) s += " " + d.texture;
     char b[160];
@@ -1479,6 +1489,7 @@ std::string describeItem(const DrawItem& d) {
     }
     if (d.shadow) s += " glyphs " + std::to_string(d.shadow->glyphs.size());
     if (d.particles) s += " vertices " + std::to_string(d.particles->vertices.size());
+    if (d.model) s += " meshes " + std::to_string(d.model->meshes.size()) + " triangles " + std::to_string(d.model->triangles());
     std::snprintf(b, sizeof b, " src %d,%d %dx%d blend %d", d.srcX, d.srcY, d.srcW, d.srcH, d.blendMode);
     s += b;
     s += " at";
@@ -1507,7 +1518,8 @@ std::vector<std::string> describeFrame(const std::vector<DrawItem>& items) {
     std::vector<std::string> out;
     out.reserve(items.size());
     for (const auto& d : items) {
-        bool visible = d.kind == DrawItem::Kind::Shadow || d.kind == DrawItem::Kind::Particles;
+        bool visible = d.kind == DrawItem::Kind::Shadow || d.kind == DrawItem::Kind::Particles ||
+                       d.kind == DrawItem::Kind::Model;
         for (const auto& c : d.color) visible = visible || c[3] > 0.0f;
         if (visible) out.push_back(describeItem(d));
     }
@@ -1701,6 +1713,56 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
             if (host.messageBox()) {
                 host.answerMessageBox(1);
                 host.frame();
+            }
+            // One scene's log: Tokyo Necro's 3D every 120 frames while the frame draws any (its
+            // items, meshes, triangles, textured subsets and point lights).
+            if (verbose && f % 120 == 0) {
+                size_t items = 0, meshes = 0, tris = 0, textured = 0, lights = 0, verts = 0, inside = 0;
+                float zMin = 1e9f, zMax = -1e9f;
+                for (const auto& d : host.drawItems()) {
+                    if (d.kind != DrawItem::Kind::Model || !d.model) continue;
+                    ++items, meshes += d.model->meshes.size(), tris += d.model->triangles();
+                    lights = std::max(lights, d.model->lights.size());
+                    const auto& vp = d.model->viewProjection;
+                    for (const auto& m : d.model->meshes) {
+                        for (const auto& sub : m.subsets) textured += sub.texture.empty() ? 0 : 1;
+                        // Depth: the vertices through world x view x projection (D3D clip space).
+                        for (const auto& p : m.file->meshes[m.mesh].positions) {
+                            float w4[4], c[4];
+                            for (int k = 0; k < 4; ++k)
+                                w4[k] = p[0] * m.world[k] + p[1] * m.world[4 + k] + p[2] * m.world[8 + k] + m.world[12 + k];
+                            for (int k = 0; k < 4; ++k)
+                                c[k] = w4[0] * vp[k] + w4[1] * vp[4 + k] + w4[2] * vp[8 + k] + w4[3] * vp[12 + k];
+                            ++verts;
+                            if (!(c[3] > 0.0f)) continue;
+                            float x = c[0] / c[3], y = c[1] / c[3], z = c[2] / c[3];
+                            if (std::fabs(x) <= 1.0f && std::fabs(y) <= 1.0f && z >= 0.0f && z <= 1.0f) {
+                                ++inside;
+                                zMin = std::min(zMin, z), zMax = std::max(zMax, z);
+                            }
+                        }
+                    }
+                }
+                if (items) {
+                    // Where the first model item is in the list, and the items after it that cover the
+                    // whole screen at full alpha.
+                    const auto& all = host.drawItems();
+                    size_t first = all.size(), covering = 0;
+                    for (size_t i = 0; i < all.size(); ++i) {
+                        const auto& d = all[i];
+                        if (d.kind == DrawItem::Kind::Model && first == all.size()) first = i;
+                        if (first == all.size() || i <= first || d.kind == DrawItem::Kind::Model || d.target) continue;
+                        const auto& q = d.quad.corner;
+                        float x0 = std::min({q[0][0], q[1][0], q[2][0], q[3][0]}), x1 = std::max({q[0][0], q[1][0], q[2][0], q[3][0]});
+                        float y0 = std::min({q[0][1], q[1][1], q[2][1], q[3][1]}), y1 = std::max({q[0][1], q[1][1], q[2][1], q[3][1]});
+                        bool opaque = d.color[0][3] >= 1.0f && d.color[3][3] >= 1.0f;
+                        if (opaque && x0 <= 0.0f && y0 <= 0.0f && x1 >= static_cast<float>(w) && y1 >= static_cast<float>(h)) ++covering;
+                    }
+                    std::printf("  [3d] frame %llu: %zu model items, %zu meshes, %zu triangles, %zu textured subsets, %zu point lights;"
+                                " %zu of %zu vertices in view, depth %.4f..%.4f; first at item %zu of %zu, %zu full-screen items after\n",
+                                static_cast<unsigned long long>(f), items, meshes, tris, textured, lights, inside, verts,
+                                inside ? zMin : 0.0f, inside ? zMax : 0.0f, first, all.size(), covering);
+                }
             }
         } catch (const SceneLoops& loop) {
             hostPtr.release();  // its VM was left mid-call

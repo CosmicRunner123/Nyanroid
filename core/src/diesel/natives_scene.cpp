@@ -226,6 +226,14 @@ struct SceneObject final : NativeObject, FrameTask {
     void update(ScriptHost::Impl& h) override {
         for (Tween* t : effects()) t->step(h.clock);
         for (Tween* t : lights()) t->step(h.clock);
+        // What Tokyo Necro's models are lit and fogged with (natives_model.cpp; nothing else reads it).
+        auto& s = h.scene3D;
+        s.lightColor = lightColor.now;
+        s.lightRotate = lightRotate.now;
+        s.fog = h.config.useFog && h.config.fogEnable;
+        s.fogNear = fogNear.now[0];
+        s.fogFar = fogFar.now[0];
+        s.fogColor = fogColor.now;
     }
 };
 
@@ -532,6 +540,8 @@ SQInteger sceneNothing(HSQUIRRELVM v) {
 }
 
 }  // namespace
+
+std::array<float, 16> sceneViewProjectionMatrix(const ScriptHost::Impl& h) { return sceneViewProjection(h).m; }
 
 ClassNatives sceneNatives() {
     ClassNatives c;
