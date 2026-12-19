@@ -589,11 +589,11 @@ SQInteger null3DSetSpline(HSQUIRRELVM v) {
     o->spline.add({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, unsignedMs(argI(v, 5)), argFloat(v, 6));
     return 0;
 }
-// beginSpline(time, curve) (0x4fac90): the spline starts; the bezier's points go and a running bezier
-// ends where it was going.
+// beginSpline(time, curve) (0x4fac90): the spline starts (the time converted as unsigned, which the
+// tween's set does); the bezier's points go and a running bezier ends where it was going.
 SQInteger null3DBeginSpline(HSQUIRRELVM v) {
     NULL3D_SELF
-    o->spline.begin(static_cast<int32_t>(unsignedMs(argI(v, 2))), argSetterCurve(v, 3));
+    o->spline.begin(argI(v, 2), argSetterCurve(v, 3));
     o->resetBezier();
     return 0;
 }
@@ -643,8 +643,7 @@ SQInteger null3DBeginBezier(HSQUIRRELVM v) {
     size_t n = b.points.size();
     if (n == 0) return 0;
     if (n >= 4 && n % 4 == 0) {
-        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, static_cast<int32_t>(unsignedMs(argI(v, 2))),
-                argSetterCurve(v, 3));
+        b.t.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, argI(v, 2), argSetterCurve(v, 3));
         b.point = b.points.front();
     } else {
         b.point = b.points.back();
@@ -679,18 +678,20 @@ SQInteger null3DSetRotateTimer(HSQUIRRELVM v) {  // 0x4fafa0
     o->rotate.setTimer(argFloat(v, 2));
     return 0;
 }
-// setSplineTimer (0x4fb000): the spline's timer, then the position at its point.
+// setSplineTimer (0x4fb000): the spline's timer, then the position at its point. Unlike a sprite's
+// (0x45b850), it does not check for a built curve: with none, the point stays as it was and the
+// position still goes there.
 SQInteger null3DSetSplineTimer(HSQUIRRELVM v) {
     NULL3D_SELF
-    if (!o->spline.built()) return 0;
     o->spline.setTimer(argFloat(v, 2));
     o->placeMove(o->spline.point);
     return 0;
 }
-// setBezierTimer (0x4fb120): the bezier's timer, then the position at its point.
+// setBezierTimer (0x4fb120, muramasa_en.exe 0x54c2d0): the bezier's timer, then the position at its
+// point. Unlike a sprite's (0x45b9a0), it does not check for points: with none (or not a multiple of
+// four), the evaluation (0x433e80) leaves the point as it was and the position still goes there.
 SQInteger null3DSetBezierTimer(HSQUIRRELVM v) {
     NULL3D_SELF
-    if (o->bezier.points.empty()) return 0;
     o->bezier.t.setTimer(argFloat(v, 2));
     o->bezier.evaluate();
     o->placeMove(o->bezier.point);
