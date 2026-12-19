@@ -226,7 +226,7 @@ struct SpriteObject final : NativeObject, FrameTask, Drawable {
     // SQDisplacementMap (CSpriteDisplacementMap, a CSpriteRenderTarget: a target other objects draw
     // into, cleared to grey each frame and not shown, whose texture moves where objects given it
     // with setDisplacementMap sample their textures).
-    enum class Kind { Sprite, Mask, Target, Displacement };
+    enum class Kind { Sprite, Mask, Target, Displacement, ShadeMask };
     ScriptHost::Impl* host;
     Kind kind = Kind::Sprite;
     std::unique_ptr<SpriteImage> img;  // +0xc4
@@ -305,7 +305,9 @@ struct SpriteObject final : NativeObject, FrameTask, Drawable {
     SpriteImage* image() override { return img.get(); }
     uint32_t targetId() const override {
         if (kind == Kind::Mask) return img ? ownTarget : 0;
-        if (kind == Kind::Target) return img && img->source == SpriteImage::Source::Target ? ownTarget : 0;
+        if (kind == Kind::Target || kind == Kind::ShadeMask) {
+            return img && img->source == SpriteImage::Source::Target ? ownTarget : 0;
+        }
         if (kind == Kind::Displacement) return img && map ? map->target : 0;
         return 0;
     }
@@ -337,6 +339,9 @@ NativeObject* make(HSQUIRRELVM v) { return new SpriteObject(&host(v), argString(
 NativeObject* makeMask(HSQUIRRELVM v) { return new SpriteObject(&host(v), argString(v, 2), SpriteObject::Kind::Mask); }
 NativeObject* makeTarget(HSQUIRRELVM v) {
     return new SpriteObject(&host(v), argString(v, 2), SpriteObject::Kind::Target);
+}
+NativeObject* makeShadeMask(HSQUIRRELVM v) {
+    return new SpriteObject(&host(v), argString(v, 2), SpriteObject::Kind::ShadeMask);
 }
 NativeObject* makeDisplacementMap(HSQUIRRELVM v) {
     return new SpriteObject(&host(v), argString(v, 2), SpriteObject::Kind::Displacement);
@@ -2367,6 +2372,53 @@ ClassNatives spriteRenderTargetNatives() {
     return c;
 }
 
+// SQShadeMask (TokyoNecro_en.exe natives 0x4c62d0 ff.; muramasa_en.exe 0x532500 ff.; every exe
+// registers it, only Tokyo Necro's scripts use it: its text box). create() (0x4c62d0) releases the
+// old one and makes a Diesel::CSpriteShadeMask (0x554 bytes, vtable 0x5afa7c), a
+// CSpriteRenderTarget (constructor 0x46be10) whose clear colour word (+0x530, as sweetpool.exe's
+// render targets) is 0xffff0000; it takes the object's priority and time scale and answers 0. Its
+// init (vtable +0x60, 0x4f5c10) has Mware make a shade mask (CGraphics +0x9c, Mware.dll 0x1001f050:
+// CShadeMask, whose texture is a render target of the device's size, 0x10010330: the screen's here)
+// and a CSprite of that size (+0x550) showing it, masked by the shade mask's own target (CSprite
+// +0x1f8, 0x421c10: Mware sprite +0xc4). Sprites put on it by name (setSurface) draw into that
+// target. Its draw (vtable +0x3c, 0x4f5e20) copies the screen as drawn so far into the child's
+// texture (CGraphics +0x28 slot 0, then +0xa8: Mware 0x1001fef0 / 0x1001ff90) and draws the child;
+// the target itself is not drawn. setShadingParameter (0x4c6490 -> 0x4f5e60 -> child CSprite
+// 0x421720) and setShadingPower (0x4c64c0: a tween, curve limited as the other setters; its value
+// clamped to 0 .. 1 on the way, 0x4f5e90 -> 0x421750) are the child's material shading, as a
+// sprite's. Nyanroid makes the target and keeps the settings; the child, a blurred copy of the
+// screen through the mask, is not drawn yet.
+SQInteger createShadeMask(HSQUIRRELVM v) {
+    SPRITE_SELF
+    auto& h = host(v);
+    o->release();
+    SpriteImage& im = o->fresh();
+    im.source = SpriteImage::Source::Target;
+    im.targetId = o->ownTarget;
+    im.textureWidth = im.srcW = h.screenWidth();
+    im.textureHeight = im.srcH = h.screenHeight();
+    o->capture = 1;
+    o->clearColor = clearColourOf(0xffff0000u);
+    return pushInt(v, 0);
+}
+
+ClassNatives shadeMaskNatives() {
+    ClassNatives c;
+    c.make = makeShadeMask;
+    for (const auto& m : spriteNatives().methods) {
+        std::string n = m.name;
+        if (n == "setPriority" || n == "getPriority" || n == "setErase" || n == "getErase" || n == "setLock" ||
+            n == "getLock" || n == "setDisused" || n == "getDisused" || n == "setHidable" || n == "getHidable" ||
+            n == "setTimeScale" || n == "setShadingParameter" || n == "setShadingPower" || n == "getShadingPower" ||
+            n == "getShadingLevel" || n == "getShadingDensity" || n == "getShadingPowerTimer" ||
+            n == "setShadingPowerTimer") {
+            c.methods.push_back(m);
+        }
+    }
+    c.methods.push_back({"create", createShadeMask});
+    return c;
+}
+
 std::shared_ptr<const DisplacementMap> displacementMapOf(FrameTask& task) {
     auto* m = dynamic_cast<SpriteObject*>(&task);
     if (m && m->kind == SpriteObject::Kind::Displacement && m->img) return m->map;
@@ -2565,9 +2617,10 @@ void ScriptHost::Impl::layout() {
         layoutWidth = tw, layoutHeight = th;
         size_t first = drawItems.size();
         SpriteImage* im = obj->image();
-        // A displacement map's picture is not drawn (its target's texture sprite is never made).
+        // A displacement map's picture is not drawn (its target's texture sprite is never made); nor
+        // is a shade mask's target (its draw draws only its child sprite: SQShadeMask below).
         auto* so = dynamic_cast<SpriteObject*>(obj);
-        const bool shown = !so || so->kind != SpriteObject::Kind::Displacement;
+        const bool shown = !so || (so->kind != SpriteObject::Kind::Displacement && so->kind != SpriteObject::Kind::ShadeMask);
         if (!im) {
             if (!obj->erase && drawn) obj->emit(*this, drawItems);
         } else if (!drawn || !shown) {

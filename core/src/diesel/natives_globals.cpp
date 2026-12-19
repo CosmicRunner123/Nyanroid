@@ -110,6 +110,7 @@ ClassNatives classNatives(const std::string& className) {
     if (className == "SQSpriteMask") return spriteMaskNatives();
     if (className == "SQSpriteRenderTarget") return spriteRenderTargetNatives();
     if (className == "SQDisplacementMap") return displacementMapNatives();
+    if (className == "SQShadeMask") return shadeMaskNatives();
     if (className == "SQSound") return soundNatives();
     if (className == "SQText") return textObjectNatives();
     if (className == "SQFile") return fileNatives();
