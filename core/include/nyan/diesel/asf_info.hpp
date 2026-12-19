@@ -41,7 +41,13 @@ std::optional<AsfInfo> readAsfInfo(const RandomAccessFile& file);
 // graph's duration as its longest stream's, each taken here as the AVI splitter reads it from
 // its stream header (Fitted: quartz.dll not traced; in sweet pool's data only the movies with sound
 // differ, their audio about 0.1 s longer than the picture). MovieClock::durationMs truncates to ms
-// the same way. nullopt if the file is not RIFF AVI.
+// the same way. Togainu no Chi's Mware plays its AVIs through Media Foundation instead
+// (togainunochi.exe's Mware.dll: the open at 0x10096c01 makes an IMFSourceReader with
+// MFCreateSourceReaderFromByteStream, asks it GetPresentationAttribute (vtable +0x30) of
+// MF_SOURCE_READER_MEDIASOURCE (-1) for MF_PD_DURATION and keeps PropVariantToInt64 of it at +0x3c;
+// the duration getter 0x10097400 answers __alldiv(+0x3c, 10000), ms truncated, as MovieClock). The
+// value Media Foundation's AVI source gives is taken from the header the same way (Fitted:
+// mfsrcsnk.dll not traced). nullopt if the file is not RIFF AVI.
 std::optional<AsfInfo> readAviInfo(const RandomAccessFile& file);
 // Either: ASF, else AVI.
 std::optional<AsfInfo> readMovieInfo(const RandomAccessFile& file);
