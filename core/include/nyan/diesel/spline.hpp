@@ -17,8 +17,8 @@ namespace nyan::diesel {
 // its position at `point`.
 class TimedSpline {
 public:
-    // setSpline(x, y, z, time, weight) (0x45fa50): a key at the end.
-    void add(const std::array<float, 3>& p, int32_t timeMs, float weight);
+    // setSpline(x, y, z, time, weight) (0x45fa50): a key at the end (its time a float).
+    void add(const std::array<float, 3>& p, float timeMs, float weight);
     // resetSpline (0x4597c0, 0x4d8ee0): no keys; a running tween ends where it is going.
     void reset();
     // vtable +4 (0x45edb0): the curve from the keys, run over `timeMs` along `curve`.

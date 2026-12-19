@@ -23,8 +23,8 @@ constexpr float kMs = 0.001f;  // 0x5eedd8
 
 }  // namespace
 
-void TimedSpline::add(const std::array<float, 3>& p, int32_t timeMs, float weight) {
-    keys_.push_back({p, static_cast<float>(timeMs), weight});
+void TimedSpline::add(const std::array<float, 3>& p, float timeMs, float weight) {
+    keys_.push_back({p, timeMs, weight});
 }
 
 void TimedSpline::reset() {

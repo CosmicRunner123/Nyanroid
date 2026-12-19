@@ -271,16 +271,39 @@ SQInteger resetTimeline(HSQUIRRELVM v) {
     o->fovLine.reset();
     return 0;
 }
-// setTimeline(position, rotation, fov, time, weight) (0x52c210): a key on each spline (Vector3D
-// position and rotation).
+// One of setTimeline's points: the slots "x", "y" and "z" of any object, each as SqPlus's
+// SquirrelObject::GetValue then ToFloat give it (a missing slot or one that is no number: 0). A
+// Vector3D answers them through its class (here its values directly).
+std::array<float, 3> argXYZ(HSQUIRRELVM v, SQInteger idx) {
+    if (auto m = argMath(v, idx, "Vector3D")) return {(*m)[0], (*m)[1], (*m)[2]};
+    std::array<float, 3> out{};
+    static const char* const kKeys[3] = {"x", "y", "z"};
+    SQInteger at = idx < 0 ? sq_gettop(v) + idx + 1 : idx;
+    for (int i = 0; i < 3; ++i) {
+        SQInteger top = sq_gettop(v);
+        sq_pushstring(v, kKeys[i], -1);
+        if (SQ_SUCCEEDED(sq_get(v, at))) {
+            SQFloat f = 0;
+            if (SQ_SUCCEEDED(sq_getfloat(v, -1, &f))) out[static_cast<size_t>(i)] = f;
+        }
+        sq_settop(v, top);
+    }
+    return out;
+}
+
+// setTimeline(position, rotation, fov, time, weight) (muramasa_en.exe 0x52c210, sweetpool.exe
+// 0x4e4570, TokyoNecro_en.exe 0x4becc0): a key on each spline. The position and rotation are read by
+// their slots "x", "y", "z" (TokyoNecro_en.exe's strings 0x5a8894 / 0x5a8898 / 0x5a889c), so a table
+// serves as well as a Vector3D; the time is an int converted as unsigned (`(double)t + 2^32` when
+// negative), the keys' time a float.
 SQInteger setTimeline(HSQUIRRELVM v) {
     CAMERA_SELF
-    auto p = argMath(v, 2, "Vector3D"), r = argMath(v, 3, "Vector3D");
-    if (!p || !r) return sq_throwerror(v, "setTimeline: position and rotation must be Vector3D");
-    int32_t ms = argI(v, 5);
+    std::array<float, 3> p = argXYZ(v, 2), r = argXYZ(v, 3);
+    int32_t t = argI(v, 5);
+    float ms = static_cast<float>(static_cast<double>(t) + (t < 0 ? 4294967296.0 : 0.0));
     float weight = argFloat(v, 6);
-    o->moveLine.add({(*p)[0], (*p)[1], (*p)[2]}, ms, weight);
-    o->rotateLine.add({(*r)[0], (*r)[1], (*r)[2]}, ms, weight);
+    o->moveLine.add(p, ms, weight);
+    o->rotateLine.add(r, ms, weight);
     o->fovLine.add({argFloat(v, 4), 0.0f, 0.0f}, ms, weight);
     return 0;
 }
