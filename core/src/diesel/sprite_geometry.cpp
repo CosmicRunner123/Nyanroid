@@ -169,6 +169,13 @@ Mat4 placementMatrix(const Placement& p, float spaceW, float spaceH) {
         m *= Mat4::rotationZXY(rx, ry, rz);
     }
     m *= Mat4::translation(ax, -ay, 0.0f);
+    if (p.camera) {
+        const float sx = p.sourceScaleX, sy = p.sourceScaleY;
+        m *= Mat4::translation(p.position[0] * sx + (spaceW - spaceW * sx) * 0.5f,
+                               -(p.position[1] * sy + (spaceH - spaceH * sy) * 0.5f), p.position[2]);
+        m *= Mat4::translation((spaceW - w * sx) * -0.5f, (spaceH - h * sy) * 0.5f, 0.0f);
+        return m;
+    }
     m *= Mat4::translation(p.position[0], -p.position[1], p.position[2]);
     m *= Mat4::translation((spaceW - w) * -0.5f, (spaceH - h) * 0.5f, 0.0f);
     return m;
@@ -193,6 +200,7 @@ Mat4 spriteLocalMatrix(const SpriteImage& s, float spaceW, float spaceH) {
         for (size_t i = 0; i < 3; ++i) p.position[i] += o[i];
     }
     p.quaternions = s.actionCompatible == 1;
+    if (s.camera) p.camera = true, p.sourceScaleX = s.sourceScale[0], p.sourceScaleY = s.sourceScale[1];
     return placementMatrix(p, spaceW, spaceH);
 }
 

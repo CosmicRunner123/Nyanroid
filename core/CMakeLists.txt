@@ -102,6 +102,7 @@ add_library(nyan_core STATIC
   src/diesel/input.cpp
   src/diesel/system_config.cpp
   src/diesel/natives_app.cpp
+  src/diesel/natives_backlog.cpp
   src/diesel/natives_camera.cpp
   src/diesel/natives_scene.cpp
   src/diesel/natives_particle.cpp

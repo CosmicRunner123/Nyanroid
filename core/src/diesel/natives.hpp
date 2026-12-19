@@ -30,6 +30,7 @@ ClassNatives spriteMaskNatives();
 ClassNatives spriteRenderTargetNatives();
 ClassNatives displacementMapNatives();
 ClassNatives shadeMaskNatives();
+ClassNatives backLogNatives();    // natives_backlog.cpp: Tokyo Necro's
 // A task's displacement map if it is an SQDisplacementMap with one made (natives_sprite.cpp).
 std::shared_ptr<const DisplacementMap> displacementMapOf(FrameTask& task);
 // setSurface / setMask by name, for every drawing class (natives_sprite.cpp).

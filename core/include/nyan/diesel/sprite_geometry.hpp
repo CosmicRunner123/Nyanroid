@@ -47,6 +47,11 @@ struct Placement {
     float scaleX = 1.0f, scaleY = 1.0f;
     std::array<float, 3> rotate{}, position{};
     bool quaternions = false;  // "action compatible" mode
+    // A sprite drawn through a camera (setCamera): its source scale. The position becomes
+    // position x scale + (space - space x scale) / 2 and the centring uses the scaled size
+    // (muramasa_en.exe 0x455f9f / 0x456081, TokyoNecro_en.exe 0x41ee12: CSprite +0x63c / +0x444 set).
+    bool camera = false;
+    float sourceScaleX = 1.0f, sourceScaleY = 1.0f;
 };
 Mat4 placementMatrix(const Placement& p, float spaceW, float spaceH);
 // A point of a picture's centred space (y up) through a world matrix to the screen (game pixels,

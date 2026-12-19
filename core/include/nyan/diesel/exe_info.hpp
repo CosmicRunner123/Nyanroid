@@ -41,6 +41,8 @@ struct ExeInfo {
     std::optional<uint32_t> read32(uint64_t va) const;
     // The pointer at a virtual address (4 bytes, or 8 in a PE32+).
     std::optional<uint64_t> readPointer(uint64_t va) const;
+    // The NUL-terminated string at a virtual address ("" outside the file's sections).
+    std::string asciiAt(uint64_t va) const;
     const PeSection* section(const std::string& name) const;
     // Whether the image holds `text` as a NUL-terminated string (with a NUL before it).
     bool containsString(const std::string& text) const;

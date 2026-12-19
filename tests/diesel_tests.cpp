@@ -995,6 +995,26 @@ void testSpriteGeometry() {
     CHECK(uv.has_value());
     CHECK(q && !quadPointToUv(*q, 5, 1));
 
+    // Through a camera (setCamera with a depth): the position is scaled with the quad and kept
+    // in the screen's pixels where the depth sits (0x455f9f / 0x456081): eye at z -200, fov 90,
+    // depth 200 draws a sprite at z 0 at its pixel place and size.
+    {
+        auto cam = std::make_shared<CameraView>();
+        cam->made = true;
+        cam->fov = 90.0f, cam->aspect = 1280.0f / 720.0f, cam->nearZ = 1.0f, cam->farZ = 2000.0f;
+        cam->eye = {0.0f, 0.0f, -200.0f}, cam->target = {0.0f, 0.0f, 0.0f};
+        SpriteImage c;
+        c.srcW = 300, c.srcH = 100;
+        c.move = Tween(3, 250.0f, 400.0f, 0.0f);
+        c.camera = cam;
+        float sc = 2.0f * 200.0f / 720.0f;  // 2 tan(45) depth / screen height
+        c.sourceScale = {sc, sc, sc};
+        auto cq = spriteQuad(c, 1280, 720);
+        auto close = [](float a, float b) { return std::fabs(a - b) < 0.05f; };
+        CHECK(cq && close(cq->corner[0][0], 250) && close(cq->corner[0][1], 400) && close(cq->corner[3][0], 550) &&
+              close(cq->corner[3][1], 500));
+    }
+
     // Action compatible mode: quaternions about X, then Y, then Z (Mware's product other * this):
     // (1, 0, 0) turned -90 degrees about X stays, then -90 about Z goes to (0, -1, 0) (Z first would
     // give (0, 0, 1)).

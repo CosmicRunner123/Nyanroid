@@ -84,6 +84,14 @@ std::optional<uint64_t> ExeInfo::readPointer(uint64_t va) const {
     return readLE64(&image[*o]);
 }
 
+std::string ExeInfo::asciiAt(uint64_t va) const {
+    std::string out;
+    auto o = offsetOf(va);
+    if (!o) return out;
+    for (size_t i = *o; i < image.size() && image[i] != 0; ++i) out.push_back(static_cast<char>(image[i]));
+    return out;
+}
+
 bool ExeInfo::holdsName(const std::string& text) const {
     if (containsString(text)) return true;
     const PeSection* code = section(".text");
