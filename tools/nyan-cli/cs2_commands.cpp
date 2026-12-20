@@ -1101,6 +1101,9 @@ int cmdVerify(const std::string& dir, unsigned threads) {
 
 std::optional<int> run(const std::vector<std::string>& args) {
     const std::string& cmd = args[0];
+    // Headless runs repeat: the scripts' random picks start from the generator's own default seed,
+    // not the clock's.
+    fixRandomSeed(4357);
     if (cmd == "info" && args.size() == 2) return cmdInfo(args[1]);
     if (cmd == "list" && (args.size() == 2 || args.size() == 3)) {
         return cmdList(args[1], args.size() == 3 ? args[2] : "");

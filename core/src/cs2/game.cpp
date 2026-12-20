@@ -74,6 +74,7 @@ int faceMatchScore(const Bytes& data, int face, const std::string& want, int32_t
 
 Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     : folder_(std::move(folder)), assets_(AssetIndex::load(*folder_)), player_(assets_, vars_), mixer_(mixer) {
+    seedRandomFromClock();  // at startup, as the exe (0x7669e0)
     loadConfig();
     loadSoundConf();
     loadNameTable();

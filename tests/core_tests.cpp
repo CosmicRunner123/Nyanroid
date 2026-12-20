@@ -212,6 +212,19 @@ void testMersenneTwister() {
     CHECK_EQ(nyan::cs2::MersenneTwister::first(0), 0x1C75C7C9u);
     CHECK_EQ(nyan::cs2::MersenneTwister::first(4357), 0xAAE64AC3u);
     CHECK_EQ(nyan::cs2::MersenneTwister::first(0xDEADBEEF), 0x563B95F8u);
+
+    // `rand`: lo + genrand % (hi - lo + 1), unsigned; a reversed range wraps as the exe's does.
+    nyan::cs2::seedRandom(4357);
+    CHECK_EQ(nyan::cs2::randomBetween(0, 255), 0xC3);
+    nyan::cs2::seedRandom(4357);
+    CHECK_EQ(nyan::cs2::randomBetween(10, 19), 19);
+    nyan::cs2::seedRandom(4357);
+    CHECK_EQ(nyan::cs2::randomBetween(3, 1), static_cast<int32_t>(0xAAE64AC3u + 3u));
+    // A fixed seed outlasts the clock's seeding (a new game).
+    nyan::cs2::fixRandomSeed(4357);
+    nyan::cs2::randomBetween(0, 9);
+    nyan::cs2::seedRandomFromClock();
+    CHECK_EQ(nyan::cs2::randomBetween(0, 255), 0xC3);
 }
 
 // A .cur of one w x h DIB: `bpp` bits (palette of two for 1 bit), rows bottom-up, then the AND mask.

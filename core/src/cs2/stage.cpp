@@ -1,15 +1,54 @@
 #include "nyan/cs2/stage.hpp"
 
+#include <chrono>
 #include <cmath>
-#include <random>
+#include <ctime>
+#include <optional>
 #include <utility>
+
+#include "nyan/cs2/mersenne_twister.hpp"
 
 namespace nyan::cs2 {
 
+namespace {
+// Unseeded, the exe's generator seeds itself with 4357 (0x1105) at its first draw.
+constexpr uint32_t kDefaultSeed = 4357;
+MersenneTwister& generator() {
+    static MersenneTwister mt(kDefaultSeed);
+    return mt;
+}
+std::optional<uint32_t>& fixedSeed() {
+    static std::optional<uint32_t> seed;
+    return seed;
+}
+}  // namespace
+
+void seedRandom(uint32_t seed) { generator() = MersenneTwister(seed); }
+
+void seedRandomFromClock() {
+    if (fixedSeed()) return seedRandom(*fixedSeed());
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+    seedRandom(static_cast<uint32_t>(ms + tm.tm_sec + tm.tm_min + tm.tm_hour + tm.tm_mday + (tm.tm_mon + 1) + (tm.tm_year + 1900)));
+}
+
+void fixRandomSeed(uint32_t seed) {
+    fixedSeed() = seed;
+    seedRandom(seed);
+}
+
 int32_t randomBetween(int32_t lo, int32_t hi) {
-    static std::mt19937 rng{std::random_device{}()};
-    if (lo > hi) std::swap(lo, hi);
-    return std::uniform_int_distribution<int32_t>(lo, hi)(rng);
+    const uint32_t range = static_cast<uint32_t>(hi) - static_cast<uint32_t>(lo) + 1u;
+    const uint32_t r = generator().next();
+    // A range of 2^32 (lo = INT_MIN, hi = INT_MAX) divides by zero in the exe; any draw here.
+    return static_cast<int32_t>(static_cast<uint32_t>(lo) + (range ? r % range : r));
 }
 
 namespace {

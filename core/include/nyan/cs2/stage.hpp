@@ -118,7 +118,16 @@ inline float defaultPlaneDepth(int32_t plane) { return 5000.0f + 1000.0f * stati
 // rotation. Never drawn as a plane.
 constexpr int32_t kCameraPlane = 9999;
 
-// A random whole number in [lo, hi] (either order), for the scripts' `rand`.
+// The engine's one random generator (cs2.exe 0x5aed60: the 1999 MT19937, see MersenneTwister),
+// shared by every random pick. The exe seeds it at startup with the sum of the local time's fields,
+// year down to milliseconds (0x7669e0); seedRandomFromClock does the same. A fixed seed set with
+// fixRandomSeed replaces the clock's from then on (headless runs that must repeat). Fitted: the
+// exe also reseeds it around its key-file and volume-key draws (0x5c47d0, 0x623650); left out.
+void seedRandom(uint32_t seed);
+void seedRandomFromClock();
+void fixRandomSeed(uint32_t seed);
+// A random whole number in [lo, hi] as the scripts' `rand` takes it (FE and scene command lines
+// share the handler, 0x722440): lo + genrand % (hi - lo + 1), in unsigned arithmetic.
 int32_t randomBetween(int32_t lo, int32_t hi);
 
 // Evaluated transform contributions of a set of motions at a given frame.
