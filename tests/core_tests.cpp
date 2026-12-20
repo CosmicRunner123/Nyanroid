@@ -6744,7 +6744,7 @@ void testLoadAhead() {
     nyan::LoadAhead<std::string> ahead;
     auto job = [](std::string v) { return [v]() -> std::optional<std::string> { return v; }; };
     CHECK_EQ(ahead.take("a").has_value(), false);
-    ahead.want({{"a", job("1")}, {"b", job("2")}, {"bad", [] -> std::optional<std::string> { throw nyan::Error("no"); }}});
+    ahead.want({{"a", job("1")}, {"b", job("2")}, {"bad", []() -> std::optional<std::string> { throw nyan::Error("no"); }}});
     for (int i = 0, n = 0; i < 2000 && n < 2; ++i) {  // both get ready
         n = 0;
         ahead.each([&](const std::string&, const std::string&) { ++n; });

@@ -477,13 +477,24 @@ void StageRenderer::prepare(const std::vector<cs2::StageImage>& pictures, uint64
         bool none = false;
         const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
         for (const auto& part : img.parts) {
-            const std::string name = part + suffix;
-            if (none || textures_.count(name) || missingTextures_.count(name) || animation(part)) continue;
+            int64_t frameId = -1;
+            if (const cs2::AnmScript* anm = animation(part)) {
+                // The frame the script names first; FrameAhead has the ones after it.
+                auto first = std::find_if(anm->lines.begin(), anm->lines.end(), [](const auto& l) { return l.op == 0; });
+                if (first == anm->lines.end() || first->p[0].type == 1 || first->p[0].value < 0) continue;
+                frameId = first->p[0].value;
+            }
+            const std::string name = part + (frameId >= 0 ? "#" + std::to_string(frameId) : std::string()) + suffix;
+            if (none || textures_.count(name) || missingTextures_.count(name)) continue;
             auto ref = assets_.find(part + ".hg3");
             if (!ref || ref->archive->loose()) continue;
-            jobs.emplace_back(name, [ref = *ref, name, block = opt_.blockShrink]() -> std::optional<Picture> {
-                const cs2::HgImage img = cs2::HgImage::parse(ref.archive->read(*ref.entry));
-                return finishPicture(img.decode(0), img.frames().front(), PictureName(name), block);
+            jobs.emplace_back(name, [ref = *ref, name, frameId, block = opt_.blockShrink]() -> std::optional<Picture> {
+                const cs2::HgImage img = frameId < 0 ? cs2::HgImage::parse(ref.archive->read(*ref.entry))
+                                                     : cs2::HgImage::open(ref.archive->openEntry(*ref.entry));
+                size_t i = 0;
+                while (frameId >= 0 && i < img.frames().size() && img.frames()[i].id != frameId) ++i;
+                if (i >= img.frames().size()) return std::nullopt;
+                return finishPicture(img.decode(i), img.frames()[i], PictureName(name), block);
             });
         }
     }
@@ -568,7 +579,8 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     Texture t;
     try {
         Picture pic;
-        if (auto early = picturesAhead_ && frameId < 0 ? picturesAhead_->take(name) : std::nullopt) {
+        auto early = picturesAhead_ ? picturesAhead_->take(name) : std::nullopt;
+        if (early && frameId < 0) {
             pic = std::move(*early);
         } else {
         const std::shared_ptr<const cs2::HgImage> keep =
@@ -599,8 +611,10 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         const size_t frames = img.frames().size();
         if (frameId >= 0 && frames >= 6 && static_cast<uint64_t>(f.width) * f.height >= 512 * 512 && animation(file)) {
             if (!ahead_) ahead_ = std::make_unique<FrameAhead>();
-            auto early = ahead_->take(img, index);
-            px = early ? std::move(*early) : img.decode(index);
+            if (!early) {
+                auto made = ahead_->take(img, index);
+                px = made ? std::move(*made) : img.decode(index);
+            }
             const std::string suffix = name.substr(std::min(name.find('|'), name.size()));
             std::vector<size_t> next;
             for (size_t k = 1; k <= kDecodeAhead && k < frames; ++k) {
@@ -608,10 +622,10 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
                 if (!textures_.count(file + "#" + std::to_string(img.frames()[i].id) + suffix)) next.push_back(i);
             }
             ahead_->want(keep, next);
-        } else {
+        } else if (!early) {
             px = img.decode(index);
         }
-        pic = finishPicture(std::move(px), f, wanted, opt_.blockShrink);
+        pic = early ? std::move(*early) : finishPicture(std::move(px), f, wanted, opt_.blockShrink);
         }
         t.offsetX = pic.offsetX;
         t.offsetY = pic.offsetY;

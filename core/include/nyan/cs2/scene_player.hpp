@@ -358,6 +358,8 @@ public:
     std::vector<std::shared_ptr<const EmoteModel>> modelsReady();
     const std::vector<StageImage>& picturesAhead() const { return picturesAhead_; }
     uint64_t picturesSerial() const { return picturesSerial_; }
+    // A sound's file, for the mixer: what its line (or the look ahead) already read, else read now.
+    Bytes soundFile(const std::string& name);
     // The config's contvoice: whether voices play on when a message is left (see advance()).
     void setContVoice(bool on) { contVoice_ = on; }
     // The config's enable_sceneanm (native 1050): whether images loaded from now on run their ANM
@@ -725,6 +727,13 @@ private:
     std::deque<std::shared_ptr<const EmoteModel>> recentModels_;
     bool loadAhead_ = false;
     std::unique_ptr<LoadAhead<std::shared_ptr<const EmoteModel>>> modelsAhead_;
+    struct Sound {
+        Bytes file;
+        uint64_t frames = 0;  // its length (voiceLength)
+    };
+    static Sound readSound(const AssetRef& ref);
+    std::unique_ptr<LoadAhead<Sound>> soundsAhead_;
+    std::deque<std::pair<std::string, Bytes>> soundFiles_;  // read by voiceLength, not yet asked for
     std::vector<StageImage> picturesAhead_;
     uint64_t picturesSerial_ = 0;
     std::pair<std::string, size_t> lookedFrom_;

@@ -16,7 +16,7 @@ namespace {
 
 constexpr size_t kLinesAhead = 400;   // how far to look,
 constexpr int kInputsAhead = 3;       // past at most so many waits for the reader,
-constexpr size_t kModelsAhead = 3, kPicturesAhead = 6;  // for at most so many
+constexpr size_t kModelsAhead = 3, kPicturesAhead = 6, kSoundsAhead = 6;  // for at most so many
 
 std::vector<std::string> wordsOf(const std::string& text) {
     std::vector<std::string> out;
@@ -43,7 +43,10 @@ bool plain(const std::string& s, int32_t& out) {
 
 void ScenePlayer::setLoadAhead(bool on) {
     loadAhead_ = on;
-    if (on && !modelsAhead_) modelsAhead_ = std::make_unique<LoadAhead<std::shared_ptr<const EmoteModel>>>();
+    if (on && !modelsAhead_) {
+        modelsAhead_ = std::make_unique<LoadAhead<std::shared_ptr<const EmoteModel>>>();
+        soundsAhead_ = std::make_unique<LoadAhead<Sound>>();
+    }
 }
 
 std::vector<std::shared_ptr<const EmoteModel>> ScenePlayer::modelsReady() {
@@ -61,6 +64,7 @@ void ScenePlayer::lookAhead() {
     lookedFrom_ = at;
 
     std::vector<std::string> models;
+    std::vector<std::pair<std::string, LoadAhead<Sound>::Job>> sounds;
     std::vector<StageImage> pictures;
     auto loadOf = [](const StageImage& img) {  // what the picture's load left, without the rest
         StageImage p;
@@ -92,6 +96,7 @@ void ScenePlayer::lookAhead() {
         const CstLine& line = lines[k];
         if ((line.type == CstLineType::Input || line.type == CstLineType::Page) && ++inputs > kInputsAhead) break;
         if (line.type != CstLineType::Command || line.text.empty()) continue;
+        int32_t channel = 0;
         const bool bank = line.text.starts_with("mpl ");
         Layer layer = Layer::Mpl;
         if (!bank) {
@@ -100,7 +105,20 @@ void ScenePlayer::lookAhead() {
             else if (line.text.starts_with("eg ")) layer = Layer::Eg;
             else if (line.text.starts_with("fg ")) layer = Layer::Fg;
             else if (line.text.starts_with("fw ")) layer = Layer::Fw;
-            else continue;
+            else if (sounds.size() < kSoundsAhead &&
+                     (line.text.starts_with("pcm ") || line.text.starts_with("se ") || line.text.starts_with("bgm "))) {
+                // `pcm [channel] [loop] <name>`
+                const auto words = wordsOf(line.text.find("$str") == std::string::npos ? line.text : expandStrings(line.text));
+                size_t at = words.size() > 2 && plain(words[1], channel) ? 2 : 1;
+                if (words.size() > at + 1 && words[at] == "loop") ++at;
+                const std::string name = words.size() > at ? words[at] : std::string();
+                auto ref = name.empty() ? std::nullopt : assets_.find(name + ".ogg");
+                if (ref && !ref->archive->loose() &&
+                    std::none_of(sounds.begin(), sounds.end(), [&](const auto& s) { return s.first == name; })) {
+                    sounds.emplace_back(name, [ref = *ref]() -> std::optional<Sound> { return readSound(ref); });
+                }
+                continue;
+            } else continue;
         }
         const std::string text = line.text.find('%') != std::string::npos ? assets_.expand(line.text) : line.text;
         const auto args = wordsOf(text.find("$str") == std::string::npos ? text : expandStrings(text));
@@ -143,6 +161,7 @@ void ScenePlayer::lookAhead() {
     }
     picturesAhead_ = std::move(pictures);
     ++picturesSerial_;
+    soundsAhead_->want(std::move(sounds));
 
     // The model key is found on the first model loaded (AssetIndex::emoteKey).
     const auto key = assets_.knownEmoteKey();
