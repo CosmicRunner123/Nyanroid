@@ -4,6 +4,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(nyan_core STATIC
   src/common/engine.cpp
+  src/common/phase_times.cpp
   src/common/error.cpp
   src/common/file_source.cpp
   src/common/sjis.cpp
@@ -179,6 +180,9 @@ target_include_directories(nyan_core
   PRIVATE src ${PROJECT_SOURCE_DIR}/third_party)
 
 target_link_libraries(nyan_core PUBLIC ZLIB::ZLIB)
+if(ANDROID)
+  target_link_libraries(nyan_core PRIVATE log)  # PhaseTimes
+endif()
 
 # FFmpeg for Windows Media movies (cmake/ffmpeg.cmake: built from source, LGPL, static).
 option(NYAN_WITH_FFMPEG "Build FFmpeg for movies" ON)

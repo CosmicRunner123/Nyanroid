@@ -9,6 +9,7 @@
 
 #include "font.hpp"
 #include "frame_ahead.hpp"
+#include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/font_select.hpp"
@@ -416,6 +417,7 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         return &it->second;
     }
     if (missingTextures_.count(name)) return nullptr;
+    PhaseTimes::Scope timed(PhaseTimes::Picture);
 
     if (!name.empty() && name[0] == '@') {
         // Engine-provided image (save thumbnails).
@@ -1040,6 +1042,7 @@ StageRenderer::EmoteEntry* StageRenderer::emote(const std::shared_ptr<const cs2:
         emotes_.splice(emotes_.begin(), emotes_, it);
         return &emotes_.front();
     }
+    PhaseTimes::Scope timed(PhaseTimes::Load);
     EmoteEntry e;
     e.model = model;
     glGenTextures(1, &e.tex);
@@ -1071,6 +1074,7 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_
     // degrees as node 0's angle, the layers' convention), before scale and placement.
     const float deg = img.rotation + cs2::evaluate(img.motions, frame).rotation;
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
+    PhaseTimes::Scope timed(PhaseTimes::Pose);
     e.model->evaluate(img.emotePlayer->values(), 0, e.pose);
     emitEmote(e, [&](auto x, auto y) {
         const auto tx = rc * x - rs * y, ty = rs * x + rc * y;

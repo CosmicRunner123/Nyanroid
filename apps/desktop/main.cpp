@@ -21,10 +21,12 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "nyan/audio/mixer.hpp"
@@ -98,6 +100,7 @@ struct Options {
                                 // (--click frames then count from there)  // --particle-every <n>: particle plugins updated every n frames (PC harness speed)
     uint64_t pages = 0;   // --pages <n>: capture n pages, clicking on after each
     uint64_t settle = 30; // --settle <frames>: wait after the message is shown before a page capture
+    bool pace = false;    // --pace: captures no faster than the game (60 frames a second), for timing (NYAN_TIMES)
     std::string saveDir;  // --saves <dir>; default ~/.local/share/nyanroid/<game folder>
     std::string fallbackFont;  // --fallback-font <file>
     bool noBundledFonts = false;  // --no-bundled-fonts: as a player without the fonts/ folder's fonts
@@ -133,6 +136,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--skip-to-input") o.skipToInput = std::atoi(next().c_str());
         else if (a == "--particle-every") o.particleEvery = std::max(1, std::atoi(next().c_str()));
         else if (a == "--pages") o.pages = std::stoull(next());
+        else if (a == "--pace") o.pace = true;
         else if (a == "--settle") o.settle = std::stoull(next());
         else if (a == "--saves") o.saveDir = next();
         else if (a == "--mix") o.mix = true;
@@ -581,6 +585,11 @@ int main(int argc, char** argv) {
                         session->mouseButton(c.button, false, c.x, c.y);
                     }
                 }
+            }
+            if (opt.pace) {  // not faster than the game, so threads that load ahead have their usual time
+                static auto next = std::chrono::steady_clock::now();
+                std::this_thread::sleep_until(next);
+                next = std::max(next, std::chrono::steady_clock::now() - std::chrono::milliseconds(17)) + std::chrono::microseconds(16667);
             }
             session->step();
             if (opt.mix) {

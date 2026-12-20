@@ -8,6 +8,7 @@
 #include <set>
 #include <cctype>
 
+#include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/scene_text.hpp"
 
@@ -4781,6 +4782,7 @@ std::shared_ptr<const EmoteModel> ScenePlayer::emoteModel(const std::string& nam
             return m;
         }
     }
+    PhaseTimes::Scope timed(PhaseTimes::Load);
     std::shared_ptr<const EmoteModel> m;
     try {
         Bytes file = assets_.read(name);
@@ -5019,6 +5021,7 @@ void ScenePlayer::stepAnimations() {
 }
 
 void ScenePlayer::stepEmotes() {
+    PhaseTimes::Scope timed(PhaseTimes::Emote);
     // Each bank's player once per frame (the stage's copies share it), with lip sync from the
     // voice (see lipTable).
     std::set<EmotePlayer*> stepped;

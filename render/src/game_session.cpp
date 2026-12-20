@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include "nyan/common/phase_times.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/font_select.hpp"
 
@@ -193,6 +194,7 @@ void GameSession::screenModes() {
 }
 
 void GameSession::step() {
+    PhaseTimes::Scope timed(PhaseTimes::Step);
     using State = cs2::ScenePlayer::State;
     auto& p = game_->player();
     for (const auto& s : game_->windowScript().takeSends()) {
@@ -446,6 +448,11 @@ void GameSession::frame(int width, int height, GLuint target) {
 }
 
 void GameSession::renderFrame(int width, int height, GLuint target) {
+    struct Done {
+        uint64_t frame;
+        ~Done() { PhaseTimes::frameDone(frame); }
+    } done{game_->player().frame()};  // after the scope below
+    PhaseTimes::Scope timed(PhaseTimes::Draw);
     if (auto* mv = game_->movie()) {
         renderer_->renderMovie(mv->rgba().data(), mv->width(), mv->height(), mv->changed, width, height, target);
         mv->changed = false;
