@@ -476,6 +476,10 @@ private:
         GLuint stencil = 0;  // scene target only: plane shapes are stencilled
     };
     Target scene_, prev_, display_;
+    // The window's E-mote faces (banks from mplFaceFrom_), drawn among the window script's planes.
+    Target faces_;
+    bool facesOver_ = false;  // this frame has them there, not in the scene
+    void drawWindowFaces(const cs2::Stage& stage, uint64_t frame);
     Target base_;  // captureBase
     bool haveBase_ = false;
     Texture baseTexture_;  // what texture() hands out for kBaseTexture

@@ -318,7 +318,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     glBindVertexArray(0);
     glGenVertexArrays(1, &emptyVao_);
 
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_}) {
         glGenTextures(1, &t->tex);
         glBindTexture(GL_TEXTURE_2D, t->tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, opt_.virtualWidth, opt_.virtualHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -327,7 +327,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
         glGenFramebuffers(1, &t->fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
-        if (t == &scene_ || t == &fadeOld_ || t == &fadeNew_) {
+        if (t == &scene_ || t == &fadeOld_ || t == &fadeNew_ || t == &faces_) {
             glGenRenderbuffers(1, &t->stencil);
             glBindRenderbuffer(GL_RENDERBUFFER, t->stencil);
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, opt_.virtualWidth, opt_.virtualHeight);
@@ -352,7 +352,7 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &surface_.fbo);
         glDeleteTextures(1, &surface_.tex);
     }
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
         if (t->stencil) glDeleteRenderbuffers(1, &t->stencil);
@@ -1510,7 +1510,7 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
     // 0x0c14d5: banks 75-76 kept hidden unless m[0x28668], which the window's show / hide sets,
     // 0x000c78; Amakano 0x091031: 77-78, m[0x2b9a8]).
     for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) {
-        if (k >= mplFaceFrom_ && !facesShown_) continue;
+        if (k >= mplFaceFrom_ && (!facesShown_ || (facesOver_ && std::isnan(img.depth)))) continue;
         float d = !std::isnan(img.depth) ? img.depth : cs2::defaultDepth(cs2::Layer::Mpl, k, mplFaceFrom_);
         order.push_back({d, kBankKey - k});
     }
@@ -3069,6 +3069,18 @@ void StageRenderer::setFrameScissor() {
               static_cast<GLsizei>(std::ceil(w)), static_cast<GLsizei>(std::ceil(h)));
 }
 
+void StageRenderer::drawWindowFaces(const cs2::Stage& stage, uint64_t frame) {
+    glBindFramebuffer(GL_FRAMEBUFFER, faces_.fbo);
+    glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(opt_.virtualWidth, opt_.virtualHeight);
+    for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) {
+        if (k >= mplFaceFrom_ && std::isnan(img.depth)) drawImage(img, frame, PlaneXform{}, 1.0f, 0, 0, 0, 0);
+    }
+    flush();
+}
+
 void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
     float W = static_cast<float>(opt_.virtualWidth), H = static_cast<float>(opt_.virtualHeight);
     auto toScreen = [&](Rect r) {
@@ -3322,12 +3334,28 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             // text, all over the quads up to the text's).
             int32_t done = INT32_MIN;
             depthDrawn_ = true;  // the screen beside the window goes in these bands
+            // The E-mote faces (`fmpl`) are nodes of the same list at 60100 (Nekopara's sscript
+            // 0x0c0d61): over the window's plane, under the name plate and the text (60300).
+            bool faces = facesOver_;
+            auto drawFaceBanks = [&](int32_t before) {
+                const auto d = static_cast<int32_t>(cs2::defaultDepth(cs2::Layer::Mpl, mplFaceFrom_, mplFaceFrom_));
+                if (!faces || before <= d) return;
+                faces = false;
+                if (d > done) drawWindowQuads(done, d), done = d;
+                flush();
+                premul_ = true;
+                quad(Mode::Texture, faces_.tex, {viewX_, viewY_, W * viewScale_, H * viewScale_}, 0, 1, 1, 0, 0xFFFFFFFF, 1.0f);
+                flush();
+                premul_ = false;
+            };
             for (const cs2::WindowStep& st : cs2::windowSteps(windowOrder_)) {
+                drawFaceBanks(st.pri);
                 if (st.pri > done) drawWindowQuads(done, st.pri), done = st.pri;
                 if (st.kind == cs2::WindowStep::Name) drawName();
                 else if (st.kind == cs2::WindowStep::Faces) drawFaces();
                 else drawMessage();
             }
+            drawFaceBanks(INT32_MAX);
             if (done < INT32_MAX) drawWindowQuads(done, INT32_MAX);
         } else {
             drawName();
@@ -3904,8 +3932,15 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
         displayed_ = true;
     }
     hadUnder_ = !underQuads_.empty();
+    // The window's E-mote faces go with its script's planes when those are drawn (see drawUi's bands).
+    facesOver_ = false;
+    if (window && facesShown_ && !storyHidden_ && !windowHidden_ && stage.window.alpha.value(frame) > 0 && opt_.theme &&
+        opt_.theme->find(stage.window.style)) {
+        for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) facesOver_ |= k >= mplFaceFrom_ && std::isnan(img.depth);
+    }
     drawScene(stage, frame);
     composite(stage, frame);
+    if (facesOver_) drawWindowFaces(stage, frame);
 
     // Letterbox the virtual screen into the window.
     viewScale_ = std::min(static_cast<float>(width) / opt_.virtualWidth, static_cast<float>(height) / opt_.virtualHeight);
