@@ -598,6 +598,7 @@ private:
     static bool isChoiceOption(const CstLine& line);  // "<id> <scene> <prompt>" after `fselect`
     void chooseOption(const std::vector<std::string>& words);  // such a line, kept as a choice
     void rereadChoices();  // the options before pc_ again, after a load at a choice
+    void rereadSways();    // the pauses and depths of running `mcshake`s an older save lacks
     void soundCommand(const std::string& kind, const std::vector<std::string>& args);
     void soundPlay(int kind, int32_t ch, bool given, std::string name, const std::vector<std::string>& args, size_t next);
     void soundSub(int kind, int32_t ch, const std::string& op, const std::vector<std::string>& args, size_t at);

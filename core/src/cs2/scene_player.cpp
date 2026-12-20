@@ -635,6 +635,7 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
             }
         }
     }
+    rereadSways();
     shown_.transition = Transition{};
     nextTransition_ = Transition{};
     title_ = r.title;
@@ -1405,6 +1406,39 @@ void ScenePlayer::rereadChoices() {
     collectingChoices_ = false;
     if (pending_.choices.empty()) pending_.choices = saved;
     shown_.choices = pending_.choices;
+}
+
+void ScenePlayer::rereadSways() {
+    // A save from before mcShake's hold and depth were kept has a sway without them. The slot's last
+    // `mcshake` line before the saved position gives them back when its other numbers are the sway's
+    // (a newer save's sway already has that line's values).
+    if (!scene_) return;
+    const auto& lines = scene_->lines();
+    auto mend = [&](std::vector<Motion>& motions, const char* type, int32_t index) {
+        auto m = std::find_if(motions.begin(), motions.end(), [](const Motion& x) {
+            return x.kind == Motion::Kind::Shake && x.loop && x.a[3] == 0 && x.a[4] == 0;
+        });
+        if (m == motions.end()) return;
+        for (size_t i = std::min(pc_, lines.size()); i-- > 0;) {
+            if (lines[i].type != CstLineType::Command) continue;
+            const auto words = splitArgs(lines[i].text);
+            if (words.size() < 4 || words[0] != type || words[2] != "mcshake") continue;
+            const auto slots = slotList(words[1], vars_, calcPrivate_);
+            if (std::find(slots.begin(), slots.end(), index) == slots.end()) continue;
+            const Motion line = shake(words, true, m->start);
+            if (line.a[0] == m->a[0] && line.a[1] == m->a[1] && line.a[2] == m->a[2] &&
+                line.period - static_cast<uint32_t>(line.a[3]) == m->period) {
+                m->period = line.period, m->a[3] = line.a[3], m->a[4] = line.a[4];
+            }
+            return;
+        }
+    };
+    for (Stage* st : {&pending_, &shown_}) {
+        for (auto [layer, type] : {std::pair{Layer::Bg, "bg"}, {Layer::Cg, "cg"}, {Layer::Eg, "eg"}, {Layer::Fg, "fg"}}) {
+            for (auto& [i, img] : st->layer(layer)) mend(img.motions, type, i);
+        }
+        for (auto& [i, p] : st->planes) mend(p.motions, "pl", i);
+    }
 }
 
 void ScenePlayer::execute(const CstLine& line) {

@@ -3401,6 +3401,17 @@ void testVoicesAndShake() {
             CHECK_EQ(evaluate(img.motions, at + 5).dx, 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 15).dx, hold ? 0.0f : 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 35).dx, 5.0f);
+            // A save from before the hold was kept: the load takes it from the scene's line.
+            auto r = q.capture();
+            CHECK_EQ(r.has_value(), true);
+            for (Stage* st : {&r->pending, &r->shown}) {
+                Motion& m = st->layer(Layer::Cg).at(0).motions.front();
+                m.period = 10, m.a[3] = 0;
+            }
+            q.load(*r, 512, 1024);
+            const auto& back = q.stage().layer(Layer::Cg).at(0);
+            CHECK_EQ(back.motions.front().period, hold ? 30u : 10u);
+            CHECK_EQ(evaluate(back.motions, back.motions.front().start + 15).dx, hold ? 0.0f : 5.0f);
         }
 
         // `spline_r` (motSpline_r): from the plane's angle (10) through 30 and 40 degrees on z; the
