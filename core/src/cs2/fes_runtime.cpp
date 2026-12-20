@@ -313,7 +313,7 @@ FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
     q.align = c.textAlign;
     q.lineHeight = q.maxLines > 1 ? pitch : size;
     q.font = fontOf(c);
-    q.proportional = !c.fontFixed;
+    q.proportional = c.ownWidths();
     styleOf(c, q);
     if (c.revealStart >= 0 && frame >= static_cast<uint64_t>(c.revealStart)) {
         q.revealElapsed = static_cast<int64_t>(frame) - c.revealStart;
@@ -2355,7 +2355,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             // sets no `fontfix 0` yet draws proportional text). Older engines keep fixed pitch.
             if (m == "reset" && proportionalReset_) o.fontFixed = false;
             // A string starts again with the config's font, and follows it (fontOf).
-            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
+            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.fontFile = false, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
             if (m == "draw" && o.disp) revealPlane(o);
             // `draw <n>` (cs2.exe 0x753610) has the plane reveal the text at the layout's `frame`
             // speed (-1: the config's messpd; 0: at once); `clear`, `skip` and `reset` end a reveal.
@@ -3248,7 +3248,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         q.lineHeight = pitch;
         if (textObj) {
             q.font = fontOf(*textObj);
-            q.proportional = !textObj->fontFixed;
+            q.proportional = textObj->ownWidths();
             styleOf(*textObj, q);
         }
         out.push_back(std::move(q));
@@ -3805,6 +3805,7 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         std::string name;
         for (size_t i = 1; i < args.size(); ++i) name += (i > 1 ? " " : "") + str(args[i]);
         o.fontName = name;
+        o.fontFile = false;
         o.fontFollows = false;
     } else if (what == "fontind_sub" && args.size() >= 3) {
         o.subFontName = str(args[2]);
@@ -3815,6 +3816,7 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         o.shiftSubY = arg(2);
     } else if (what == "fontind" && args.size() >= 3) {
         o.fontName = str(args[2]);  // a font file of the game's (`fontind 1 GenJyuuGothicX-Bold.ttf`)
+        o.fontFile = arg(1) != 0;
         o.fontFollows = false;
     } else if (what == "fontfix") {
         o.fontFixed = arg(1) != 0;
@@ -3924,7 +3926,7 @@ std::string FesInstance::stringFont(const std::string& object, bool* fixed) cons
             }
         }
     }
-    if (fixed) *fixed = !o || o->fontFixed;
+    if (fixed) *fixed = !o || !o->ownWidths();
     return o ? fontOf(*o) : std::string();
 }
 
@@ -3946,7 +3948,7 @@ FesInstance::StringLayout FesInstance::stringLayout(const std::string& object) c
     if (o->wipeSet) out.wipeWidth = o->wipeWidth;
     if (o->frameSet) out.frame = o->frameSpeed;
     out.mag = o->mag;
-    out.proportional = !o->fontFixed;
+    out.proportional = o->ownWidths();
     if (o->kinsokuSet) {
         out.kinsokuSet = true;
         for (int i = 0; i < 3; ++i) out.kinsoku[i] = o->kinsoku[i];

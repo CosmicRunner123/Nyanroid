@@ -5852,6 +5852,43 @@ void testTextIds() {
     CHECK_EQ(fes->objectAlign("d"), 0);  // `clear` empties the raw text, its prefix too
 }
 
+// A string's text from a font file (`layout fontind 1 <file>`) has each character's own advance, also
+// with `fontfix 1`: the engine's FreeType measure never reads the fixed flag (Nekopara's cs2.exe
+// 0x6a3690). Number 0, `font` and `reset` go back to the fixed cells.
+void testFesFileFont() {
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+    } host;
+    const nyan::cs2::AssetIndex assets;
+    nyan::cs2::VarStore vars;
+    auto script = nyan::cs2::FesScript::parse(
+        "#DEFINE\n"
+        "STRING a\n"
+        "STRING b\n"
+        "STRING c\n"
+        "STRING d\n"
+        "STRING e\n"
+        "#START\n"
+        "a layout fontind 1 Made-Up.ttf\n"
+        "a layout fontfix 1\n"
+        "b layout fontind 0 Made-Up\n"
+        "c layout fontind 1 Made-Up.ttf\n"
+        "c layout font Made Up\n"
+        "d layout fontind 1 Made-Up.ttf\n"
+        "d reset\n"
+        "e layout fontfix 0\n"
+        "#END\n");
+    auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+    fes->tick(1);
+    CHECK_EQ(fes->stringLayout("a").proportional, true);
+    CHECK_EQ(fes->stringLayout("b").proportional, false);
+    CHECK_EQ(fes->stringLayout("c").proportional, false);
+    CHECK_EQ(fes->stringLayout("d").proportional, false);
+    CHECK_EQ(fes->stringLayout("e").proportional, true);
+}
+
 // A game folder that only lists file names (all engine detection looks at so far).
 class ListedFolder final : public nyan::GameFolder {
 public:
@@ -6732,6 +6769,7 @@ int main() {
     testHgImageOpen();
     testFesEmptyLabels();
     testTextIds();
+    testFesFileFont();
     testFesWaitTiming();
     testUtf8ToSjis();
     testSaveRoundTrip();

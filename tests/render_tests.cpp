@@ -335,6 +335,9 @@ void testLineStartSpace(nyan::render::StageRenderer& r) {
     l = StageRendererTest::layout(r, "\\pcab\\n\\pc　cd", 100, 0, false);
     CHECK_EQ(l.pen[3], 30);
     CHECK_EQ(l.pen[4], 50);
+    // A half-width kana is one Shift-JIS byte: half a cell, as the letters are.
+    l = StageRendererTest::layout(r, "ｱb", 400, 0, false);
+    CHECK_EQ(l.pen[1], 10);
     // With a letter spacing every item is followed by it, the code and the line break too: a
     // centred line starts 2 in and measures 12 + 12 + 2 of the 98 left.
     l = StageRendererTest::layout(r, "\\pcab\\nc", 100, 0, false, nullptr, 2);

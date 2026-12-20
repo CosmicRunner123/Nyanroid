@@ -385,6 +385,12 @@ public:
         std::string subFontName;    // `layout fontind_sub` (the message log's sub language)
         int32_t shiftSubX = 0, shiftSubY = 0;  // `layout shift_sub <x> <y>`
         bool fontFixed = true;
+        // `fontind <n> <file>`, n not 0: the text is drawn with the engine's FreeType font image, whose
+        // measure is the glyph's own advance whatever `fontfix` says (Nekopara cs2.exe 0x6a3690: it
+        // never reads the fixed flag GDI's 0x691880 does; grisaia.exe 0x553000 the same; n is the
+        // style's +0xd4, which 0x690cd0 picks the class from). `font` (n 0) and `reset` end it.
+        bool fontFile = false;
+        bool ownWidths() const { return !fontFixed || fontFile; }
         // `layout shadow <right-down> <around>` / `layout weight <n>` (Nekopara cs2.exe 0x74e8f0 /
         // 0x74eeb0): the string's edge switches and weight, which stop it following the config's
         // (-1: follows).

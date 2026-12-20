@@ -2469,7 +2469,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         if (proportional_ && !isUserGlyph(it.cp)) return std::round(cur_->glyph(it.cp, it.px).advance);
         // A double-byte character is `size` wide in fixed mode, whatever its glyph's width (grisaia.exe
         // 0x546a30, the GDI measure): Amakano 1's ’ in Meiryo takes a whole cell on PC.
-        if (isWide(it.cp) || it.dbcs || isUserGlyph(it.cp)) return it.size;
+        if (it.dbcs || isUserGlyph(it.cp)) return it.size;
         // A single-byte character in fixed mode: its own width, at least (size + 1) / 2 whole pixels
         // (grisaia.exe 0x546a30, the GDI measure: GetTextExtentPoint32 raised to that minimum). GDI's
         // widths are the hinted advances, the scaled ones rounded to whole pixels: Amakano 1's Meiryo
@@ -3411,10 +3411,10 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
 }
 
 StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
-    // Text laid out on the engine's cell grid (full-width = size, half-width = size / 2), wrapped
+    // Text laid out on the engine's cell grid (full-width = size, half-width at least half of it), wrapped
     // at the line width, cut after `maxLines`, aligned per line; glyphs start at the line's top.
     // Widths are measured at the game's own size, as the engine does (see layoutMessage), so the
-    // lines are the same on every screen. (Fitted: the half-width cells' floor.)
+    // lines are the same on every screen.
     BoxLayout L;
     const float size = q.textSize > 0 ? q.textSize : 12;
     L.boxW = q.x[2] - q.x[0];
@@ -3445,8 +3445,9 @@ StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
         const uint32_t cp = cps[i];
         if (cp == '\n') continue;
         if (q.proportional && !isUserGlyph(cp)) L.cells[i] = std::round(cur_->glyph(cp, pxOf(i)).advance);
-        else if (isWide(cp) || isUserGlyph(cp)) L.cells[i] = sizes[i];
-        else L.cells[i] = std::max(sizes[i] / 2, std::floor(cur_->glyph(cp, pxOf(i)).advance));
+        // Fixed pitch, as in layoutMessage: a STRING's text is the same class (cs2.exe 0x693240).
+        else if (sjisDoubleByte(cp) || isUserGlyph(cp)) L.cells[i] = sizes[i];
+        else L.cells[i] = std::max(std::floor((sizes[i] + 1.0f) / 2.0f), std::round(cur_->glyph(cp, pxOf(i)).advance));
     }
 
     // Break into lines: [begin, end) code point ranges and their widths.
