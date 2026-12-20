@@ -270,6 +270,7 @@ void ScenePlayer::start(const std::string& scene) {
     forceMesDel_ = false;
     autoFace_ = false;
     voiceMuted_ = 0;  // a new game clears the table (REBELLIONS 0x0c9486)
+    sysButtons_.fill(true);  // sscript's start sets every `sysbtn` switch (Amakano 2 0x0fa333)
     pageChars_ = 0;
     soundPos_.clear();
     messageOpen_ = false;
@@ -601,6 +602,11 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     // Option and the backlog's jump), which set the counter for sounds without a channel to 0
     // (Yukikoi 0x0cf4c2 / 0x0cfef8 and 0x0e1d3e / 0x0e2672, Fruit 0x091db5, Amakano 2 0x0e1f89).
     autoChannel_ = 0;
+    // The load sets every `sysbtn` switch back on and the save keeps none (Amakano 2 0x0b2787,
+    // Yukikoi 0x0b266c, Cyanotype / Happiness 2 0x0b3208, Amakano 1 / Second Season / Amakano+
+    // 0x0abc8a, its Perfect Edition 0x0a998e, Nekopara 0x0ae527): a button a line before the saved
+    // message switched off is on again after it. Fruit's load does not (its scenes have no `sysbtn`).
+    sysButtons_.fill(true);
     soundMotionEnd_.clear();
     soundMots_.clear();
     soundLevel_.clear();

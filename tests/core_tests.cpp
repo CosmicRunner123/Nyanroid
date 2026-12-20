@@ -3325,6 +3325,7 @@ void testVoicesAndShake() {
                             {T::Command, "pcm va"},
                             {T::Message, " on"},
                             {T::Input, ""}})},
+        {"sb.cst", cstFile({{T::Command, "sysbtn 2 0"}, {T::Message, "Off"}, {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
         // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
         {"sr.cst", cstFile({{T::Command, "pl 1 rot 0 0 10"},
@@ -3391,6 +3392,18 @@ void testVoicesAndShake() {
         CHECK_EQ(names(p.backlog()[before + 1].voices), std::string("vb "));
         CHECK_EQ(names(p.backlog()[before + 2].voices), std::string("vc "));
         CHECK_EQ(names(p.messageVoices()), std::string("va "));
+
+        // `sysbtn 2 0` lasts until a load or a new start, which set every switch again.
+        {
+            ScenePlayer q(assets, vars);
+            q.start("sb");
+            q.tick();
+            CHECK_EQ(q.systemButtons()[2], false);
+            auto r = q.capture();
+            CHECK_EQ(r.has_value(), true);
+            if (r) q.load(*r, 0, 0);
+            CHECK_EQ(q.systemButtons()[2], true);
+        }
 
         // mcshake's hold: 10 frames of sway, then 20 still, over and over; without the hold (the
         // five-parameter mcShake.kcs) the sway never pauses.
