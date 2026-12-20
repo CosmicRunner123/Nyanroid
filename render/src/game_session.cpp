@@ -759,7 +759,10 @@ void GameSession::key(int vk, bool down) {
             if (!windowHidden_) {
                 // While the window's own dialog runs (its confirm), the key is that dialog's, as a
                 // script's key goes to the newest screen it started (FesInstance::pressSkip).
-                // Fitted: the engine's way for a key between two scripts is not traced.
+                // The engine offers a key to its input entries in the order of their priority (Nekopara's
+                // kcTaskInput 0x5e66b0 -> 0x5e7a20: those whose mask +0x10 has the keyboard's bit) until
+                // one takes it, so to the dialog's, over the choice screen's, first. Fitted: which
+                // of a script's entries have that bit is not traced.
                 auto& ws = game_->windowScript();
                 if (ws.childRunning()) ws.instance()->pressSkip();
                 else sel->top().pressSkip();
