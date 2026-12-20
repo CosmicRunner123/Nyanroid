@@ -4823,9 +4823,9 @@ void testHiddenPlaneThroughParent() {
     std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
         {"under.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT POS SIZE PRI DISP VRAM\npl 7,9 64,64 100 1 640,0\n"
                               "#START\npl blend 51\nexecfes over\nnext WAIT\n#WAIT\nnothing\n#END\n")},
-        {"over.fes", fesFile("#DEFINE\nPLANE pl[2]\nCIMAGE c\nCIMAGE d\n#OBJECT SIZE PRI DISP VRAM\n"
-                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\n#OBJECT COLOR SIZE DISP PL\n"
-                             "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\n"
+        {"over.fes", fesFile("#DEFINE\nPLANE pl[3]\nCIMAGE c\nCIMAGE d\nCIMAGE e\n#OBJECT SIZE PRI DISP VRAM\n"
+                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE DISP PL\n"
+                             "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\ne 0xFF708090 8,8 1 pl[2]\n"
                              "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
         {"inscene.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 0 640+20,12\n"
                                 "#OBJECT COLOR SIZE DISP PL\nc 0xFF102030 8,8 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
@@ -4840,7 +4840,7 @@ void testHiddenPlaneThroughParent() {
             for (uint64_t f = 1; f <= 10; ++f) fes->tick(f);
             int shown = 0, other = 0;
             for (const auto& q : fes->draw(10)) {
-                if ((q.color & 0xFFFFFF) == 0x405060) ++other;
+                if ((q.color & 0xFFFFFF) == 0x405060 || (q.color & 0xFFFFFF) == 0x708090) ++other;  // no place shown, or no `draw`
                 if ((q.color & 0xFFFFFF) != 0x102030) continue;
                 ++shown;
                 CHECK_EQ(std::lround(q.alpha * 255), 51L);

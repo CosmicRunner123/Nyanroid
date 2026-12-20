@@ -741,7 +741,7 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             o.width = a, o.height = b;
             o.hitW = a, o.hitH = b;
         }
-        else if (col == "VRAM" && pairOf(v, a, b)) {  // sums too: `1280+128,0+128`
+        else if (col == "VRAM" && pairOf(v, a, b)) {  // sums too: `a+b,c+d`
             const size_t comma = v.find(',');
             o.vramX = num(v.substr(0, comma)), o.vramY = num(v.substr(comma + 1));
         }
@@ -2178,8 +2178,8 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // Fruit's load screen draws its plane with 0 frames every frame: one DRAW after another over
         // the menu already shown. Restarting the fade each frame kept the picture from before the
         // menu, black at the title.
-        // A hidden plane stays hidden (none of the three exes reads or sets its display here); what
-        // it holds may still show through a plane of the script that started this one, shownThrough(),
+        // A hidden plane stays hidden (none of the three exes reads or sets its display here); once
+        // given `draw`, what it holds may show through a plane of the script that started this one, shownThrough(),
         // or of the scene that did, shownInScene().
         if (o.type == "PLANE") o.drawn = true;
         const bool makesDraw = o.type == "PLANE" && !drawObjThere(frame_);
@@ -2842,9 +2842,11 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
 // a hidden plane of the child is seen through a shown plane of the parent on the same place. Fruit's
 // save screen in the game is shown so: its plane is never shown there, the settings' plane under it
 // has the same VRAM. Only planes with the same VRAM place are matched, and taps reach it as if it
-// were shown (fitted: the hit test's way through the memory was not read).
+// were shown (fitted: the hit test's way through the memory was not read). Fitted as well: only for
+// a plane the script has given `draw`, as shownInScene; other screens' hidden planes at a shown
+// parent plane's place stay unseen until shown (the parents' own fades around them not followed).
 const FesInstance::Object* FesInstance::shownThrough(const Object& o, const FesInstance*& owner) const {
-    if (o.disp || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return nullptr;
+    if (o.disp || !o.drawn || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return nullptr;
     for (owner = parent_; owner; owner = owner->parent_) {
         for (const auto& p : owner->objects_) {
             if (p.disp && p.type == "PLANE" && p.vramX == o.vramX && p.vramY == o.vramY) return &p;
