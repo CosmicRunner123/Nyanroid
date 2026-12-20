@@ -25,6 +25,7 @@
 
 #include "natives.hpp"
 #include "nyan/diesel/image.hpp"
+#include "nyan/diesel/random.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
 
 namespace nyan::diesel {
@@ -114,6 +115,50 @@ Mat4 inverse(const Mat4& a) {
 // in degrees; as a matrix (Matrix4x4(Quaternion)) the same as RotationZXY (0x10085b30).
 Mat4 rotationXYZ(const V3& r) { return Mat4::rotationZXY(r[0] * kDegToRad, r[1] * kDegToRad, r[2] * kDegToRad); }
 
+// Vector3D::RotationAxis(degrees, axis) (Mware 0x10001c10): the vector through
+// D3DXMatrixRotationAxis(axis normalised, degrees x DAT_1017baec), row vector, no translation.
+V3 rotateAboutAxis(const V3& v, float degrees, const V3& axis) {
+    V3 a = normalize(axis);
+    float rad = degrees * kDegToRad, sn = std::sin(rad), cs = std::cos(rad), d = 1.0f - cs;
+    float m11 = d * a[0] * a[0] + cs, m21 = d * a[0] * a[1] - sn * a[2], m31 = d * a[0] * a[2] + sn * a[1];
+    float m12 = d * a[1] * a[0] + sn * a[2], m22 = d * a[1] * a[1] + cs, m32 = d * a[1] * a[2] - sn * a[0];
+    float m13 = d * a[2] * a[0] - sn * a[1], m23 = d * a[2] * a[1] + sn * a[0], m33 = d * a[2] * a[2] + cs;
+    return {v[0] * m11 + v[1] * m21 + v[2] * m31, v[0] * m12 + v[1] * m22 + v[2] * m32,
+            v[0] * m13 + v[1] * m23 + v[2] * m33};
+}
+
+// The exe's HSV to colour bytes (0x52dd70): hue x 6 (DAT_005b2d74) split into its sextant and
+// fraction; a saturation at or below 0 (DAT_005b2c8c) is grey; each channel (int)(x x 255), read
+// back / 255 where the exe makes a Vector3D of the bytes.
+V3 hsvBytes(float hue, float sat, float val) {
+    float r = val, g = val, b = val;
+    if (sat > 0.0f) {
+        float h6 = hue * 6.0f;
+        int i = static_cast<int>(h6);
+        float f = h6 - static_cast<float>(i);
+        switch (i) {
+        case 1: r = val * (1.0f - sat * f), b = val * (1.0f - sat); break;
+        case 2: r = val * (1.0f - sat), b = val * (1.0f - (1.0f - f) * sat); break;
+        case 3: r = val * (1.0f - sat), g = val * (1.0f - sat * f); break;
+        case 4: r = val * (1.0f - (1.0f - f) * sat), g = val * (1.0f - sat); break;
+        case 5: g = val * (1.0f - sat), b = val * (1.0f - sat * f); break;
+        default: g = val * (1.0f - (1.0f - f) * sat), b = val * (1.0f - sat); break;
+        }
+    }
+    auto byte = [](float x) { return static_cast<float>(static_cast<uint8_t>(static_cast<int>(x * 255.0f))) / 255.0f; };
+    return {byte(r), byte(g), byte(b)};
+}
+// FUN_004290e0: a + (b - a) x (elapsed / total).
+V3 lerpBy(const V3& a, const V3& b, float total, float elapsed) { return add(a, scale(sub(b, a), elapsed / total)); }
+// The float-to-integer of the tween times (0x586c00, truncating).
+int32_t ftol(float f) { return static_cast<int32_t>(f); }
+// A one-component set as 0x423940 does it: its from (+0xc) stays what was given even with a zero
+// time (Tween::set makes it the end then).
+void setKeepFrom(Tween& t, float from, float to, int32_t timeMs, int32_t curve) {
+    t.set({from, 0.0f, 0.0f}, {to, 0.0f, 0.0f}, timeMs, curve);
+    t.src[0] = from;
+}
+
 // The viewport matrix the exe builds for its picks (0x521140, 0x529100, 0x52d200, 0x5285f0): x by
 // half the screen's width, y by minus half its height, moved by half of each.
 Mat4 viewport(float w, float h) {
@@ -195,8 +240,25 @@ struct HoloCube {
     int32_t clickable = 0;                 // +0x1148
     int32_t visible = 0;                   // +0x1140 (the cull, 0x529990)
     int32_t hover = 0, hoverWas = 0;       // +0x114c, +0x1150
-    int32_t locked = 0;                    // setCubeLock's argument (0x52f910)
-    int32_t noEdges = 0;                   // +0x14 (fitted: never set here)
+    int32_t locked = 0;                    // setCubeLock's argument (+0xc60, 0x52f910)
+    int32_t open = 0;                      // +0x14 (setCubeOpen 0x531ff0): the open shape replaces the edges
+    // setCubeRainbow (0x52ffc0): on (+0x1154), the hue (+0x1158: 0 -> 1 over 5000 ms, curve 0, as the
+    // constructor 0x52dee0 sets it; restarted when it ends), and the mix of the rainbow into the
+    // hover shade (+0x1184: 1 none, 0 all; it swings between its ends while on).
+    int32_t rainbow = 0;
+    Tween hue{1, 0.0f};
+    Tween rainbowMix{1, 0.0f};
+    // The electric currents' flashes on this cube (+0xee0, added by 0x52f790): each a colour from
+    // white to the current's and back (the second time kept at +8), and their product (+0xee8).
+    struct Flash {
+        Tween color{3, 1.0f, 1.0f, 1.0f};
+        float back = 0.0f;
+    };
+    std::vector<Flash> flashes;
+    V3 flash{1.0f, 1.0f, 1.0f};
+    // changeThumbStart's tiles (+0x20 while they exist): the time left after changeThumbEnd (+0x1d8).
+    bool tiles = false;
+    float changeLeft = 0.0f;
     V3 boxMin{}, boxMax{};                 // +0x11b0 / +0x11bc (0x530060's end)
     std::string thumb;                     // addCube's picture (0x52ed00)
     std::string nextThumb;                 // +0x1dc: changeThumbStart's picture, loaded by End
@@ -238,6 +300,24 @@ struct HoloMemObject final : NativeObject, FrameTask, Drawable {
     Mat4 gridView;                   // grid +0x90 (rotateCamera / moveCamera: 0x5288d0)
     HoloMenu menu;
     int32_t mode = 0, stop = 0;      // +0x64c, +0x648
+    // setCubeOpen's shape (0x531ff0): the exe keeps one for all the cubes in its data (the 14
+    // vertices at 0x5e0118 for the size of the cube last opened, the five hinge axes 0x5e02d8 ..
+    // and the five flaps 0x5e0314 ..) and its two angle tweens (0x5da3f0, 0x5da41c: 0 -> 90
+    // degrees), which every open cube's frame steps.
+    std::array<V3, 14> openShape{};
+    std::array<V3, 5> openAxis{}, openFlap{};
+    Tween openA{1, 0.0f}, openB{1, 0.0f};
+    // addElectricCurrent's currents (the grid's +0x6c list; 0x532760, 0x532970, 0x532b30): a life
+    // (1 -> 0), a place hopping from grid index to grid index, the direction of the next hop.
+    struct Current {
+        Tween life{1, 0.0f};
+        Tween place{3, 0.0f, 0.0f, 0.0f};
+        V3 dir{}, base{};
+        V3 color{1.0f, 1.0f, 1.0f};
+        float hop = 0.0f, back = 0.0f;
+        MwareRandom random;
+    };
+    std::vector<Current> currents;
     std::map<std::string, std::shared_ptr<const Image>> pictures;
 
     HoloMemObject(ScriptHost::Impl* h, std::string n) : host(h), names(HoloNames::read(*h)) {
@@ -325,13 +405,51 @@ struct HoloMemObject final : NativeObject, FrameTask, Drawable {
     V3 pointerNear() const { return unproject(static_cast<float>(host->input.mouse.x()), static_cast<float>(host->input.mouse.y()), 0.0f); }
     V3 pointerFar() const { return unproject(static_cast<float>(host->input.mouse.x()), static_cast<float>(host->input.mouse.y()), 1.0f); }
 
-    // A cube's frame (0x530060): its tweens, the hover's own tweens when it changed (the thumbnail
-    // 0.15 forward over 100 ms and the edges to half over 100 ms; back to 0 and 1 over 200 ms; curve
-    // 2), and its box: the position +- size x scale / 2.
+    // A cube's frame (0x530060): its tweens; the flashes (each tween stepped, one that has reached
+    // its colour sent back to white over its kept time, curve 1, one back at white dropped; the
+    // product of their colours, normalised less (1, 1, 1) normalised plus (1, 1, 1), each within
+    // 0 .. 1); while the tiles live the cube is hovered and, after changeThumbEnd, the time left runs
+    // down by the frame's milliseconds (0x40bfd0 x 16.67) until the tiles go; the rainbow's hue
+    // (restarted when it ends) and mix (swung back between its ends when it ends); the hover's own
+    // tweens when it changed (the thumbnail 0.15 forward over 100 ms and the edges to half over 100
+    // ms; back to 0 and 1 over 200 ms; curve 2); an open cube steps the open shape's angles; its box:
+    // the position +- size x scale / 2.
     void stepCube(ScriptHost::Impl& h, HoloCube& c) {
         for (Tween* t : {&c.rotation, &c.position, &c.color, &c.lineColor, &c.thumbRotate, &c.thumbColor, &c.scale,
                          &c.push, &c.hoverColor})
             t->step(h.clock);
+        if (!c.flashes.empty()) {
+            c.flash = {1.0f, 1.0f, 1.0f};
+            for (size_t i = 0; i < c.flashes.size();) {
+                HoloCube::Flash& f = c.flashes[i];
+                f.color.step(h.clock);
+                if (!f.color.active) {
+                    if (f.color.nowNoPower == V3{1.0f, 1.0f, 1.0f}) {
+                        c.flashes.erase(c.flashes.begin() + static_cast<std::ptrdiff_t>(i));
+                        continue;
+                    }
+                    f.color.set(f.color.nowNoPower, {1.0f, 1.0f, 1.0f}, ftol(f.back), 1);
+                }
+                c.flash = mulv(c.flash, f.color.now);
+                ++i;
+            }
+            V3 v = c.flash;
+            if (std::sqrt(lengthSq(v)) == 0.0f) v = {1.0f, 1.0f, 1.0f};
+            V3 k = add(sub(normalize(v), normalize(V3{1.0f, 1.0f, 1.0f})), V3{1.0f, 1.0f, 1.0f});
+            c.flash = {clamp01(k[0]), clamp01(k[1]), clamp01(k[2])};
+        }
+        if (c.tiles) {
+            c.hover = 1;
+            c.changeLeft -= h.clock.frameSpeed * 16.66666603f;
+            if (c.changeLeft < 0.0f) c.changeLeft = 0.0f;
+            if (c.changeLeft == 0.0f && c.changing == 0) c.tiles = false;
+        }
+        if (c.rainbow != 0 || c.rainbowMix.active != 0) {
+            if (!c.hue.step(h.clock)) c.hue.setTimer(0.0f);
+            if (!c.rainbowMix.step(h.clock))
+                setKeepFrom(c.rainbowMix, c.rainbowMix.dst[0], c.rainbowMix.src[0], ftol(c.rainbowMix.actionTime),
+                            c.rainbowMix.tempo);
+        }
         if (c.hoverWas != c.hover) {
             if (c.hover == 0) {
                 c.push.moveTo({0.0f, 0.0f, 0.0f}, 200, 2);
@@ -341,12 +459,62 @@ struct HoloMemObject final : NativeObject, FrameTask, Drawable {
                 c.hoverColor.moveTo({0.5f, 0.5f, 0.5f}, 100, 2);
             }
         }
+        if (c.open) {
+            openB.step(h.clock);
+            openA.step(h.clock);
+        }
         float half = c.size * c.scale.now[0] * 0.5f;
         const V3& p = c.position.now;
         c.boxMin = {p[0] - half, p[1] - half, p[2] - half};
         c.boxMax = {p[0] + half, p[1] + half, p[2] + half};
         c.hoverWas = c.hover;
         c.hover = 0;
+    }
+
+    // The currents' frame in the grid's update (0x529100): each one's life and place stepped, one
+    // whose life reached 0 dropped.
+    void stepCurrents(ScriptHost::Impl& h) {
+        for (size_t i = 0; i < currents.size();) {
+            currents[i].life.step(h.clock);
+            currents[i].place.step(h.clock);
+            if (currents[i].life.now[0] == 0.0f) {
+                currents.erase(currents.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            ++i;
+        }
+    }
+    // Before a cube's frame (0x529100): each current at rest within 1 of the cube's grid index on
+    // every axis flashes it (0x52f790): white towards white + (its colour - white) x its life, over
+    // twice its hop time, curve 2, back over its back time.
+    void flashCube(HoloCube& c) {
+        for (const Current& k : currents) {
+            if (k.place.active) continue;
+            const V3& at = k.place.now;
+            if (std::fabs(at[0] - static_cast<float>(c.index[0])) < 1.0f &&
+                std::fabs(at[1] - static_cast<float>(c.index[1])) < 1.0f &&
+                std::fabs(at[2] - static_cast<float>(c.index[2])) < 1.0f) {
+                HoloCube::Flash f;
+                f.color.set({1.0f, 1.0f, 1.0f}, lerpBy({1.0f, 1.0f, 1.0f}, k.color, 1.0f, k.life.now[0]), ftol(k.hop + k.hop), 2);
+                f.back = k.back;
+                c.flashes.push_back(std::move(f));
+            }
+        }
+    }
+    // After the cubes (0x532b30): a current at rest hops on: from where it is to where it was going
+    // plus its direction over its hop time (curve 0); the next direction drawn from its random
+    // numbers axis by axis (a base direction above 0: 0 .. 1; 0: -1 .. 1; below 0: -1 .. 0), the base
+    // itself if all three are 0.
+    void hopCurrents() {
+        for (Current& k : currents) {
+            if (k.place.active) continue;
+            k.place.set(k.place.nowNoPower, add(k.place.dst, k.dir), ftol(k.hop), 0);
+            for (size_t i = 0; i < 3; ++i) {
+                float b = k.base[i];
+                k.dir[i] = static_cast<float>(k.random.nextInt((0.0f < b) - 1, 0.0f <= b));
+            }
+            if (lengthSq(k.dir) == 0.0f) k.dir = k.base;
+        }
     }
 
     // The menu's frame (0x52d200): the pointer's segment against the menu's plane (the cube's
@@ -410,13 +578,16 @@ struct HoloMemObject final : NativeObject, FrameTask, Drawable {
         }
     }
 
-    // The task's update (0x5224f0): the camera and light tweens, the camera and the light set, then
-    // (unless stopped) the grid's update (0x529100): in mode 0 the cube under the pointer, the
-    // menu's cube and the grid's +0x40 set are hovered; every cube's frame; in mode 0 the menu's
-    // frame, a click on an item handing its number (0 .. 3) to getMenuClickID.
+    // The task's update (0x5224f0): only while not stopped (+0x648) and with the grid made (+0x37c),
+    // the camera and light tweens stepped, the camera and the light set (their dirty flags +0x424 /
+    // +0x4cc are set by init and never cleared: every frame), then the grid's update (0x529100): in
+    // mode 0 the cube under the pointer, the menu's cube and the grid's +0x40 set are hovered; every
+    // cube's frame; in mode 0 the menu's frame, a click on an item handing its number (0 .. 3) to
+    // getMenuClickID. Around the cubes' frames the electric currents step, flash the cubes they
+    // rest on and hop on.
     void update(ScriptHost::Impl& h) override {
-        for (Tween* t : {&cameraMove, &cameraRotate, &lightMove, &lightRotate}) t->step(h.clock);
         if (stop != 0 || !ready) return;
+        for (Tween* t : {&cameraMove, &cameraRotate, &lightMove, &lightRotate}) t->step(h.clock);
         setCamera(false);
         setLight();
         if (mode == 0) {
@@ -424,7 +595,12 @@ struct HoloMemObject final : NativeObject, FrameTask, Drawable {
             if (hit >= 0 && used(hit)) cubes[hit].hover = 1;
             if (menuCube >= 0 && used(menuCube)) cubes[menuCube].hover = 1;
         }
-        for (int32_t id : usedIds) stepCube(h, cubes[id]);
+        stepCurrents(h);
+        for (int32_t id : usedIds) {
+            flashCube(cubes[id]);
+            stepCube(h, cubes[id]);
+        }
+        hopCurrents();
         if (mode == 0) {
             stepMenu(h);
             if (menu.item > 8) menuClickId = menu.item - 9;
@@ -519,22 +695,63 @@ void HoloMemObject::emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) {
         // The cube's matrix (+0x3c3): Scaling(scale) x RotationXYZ(rotation) x Translation(position).
         Mat4 rot = rotationXYZ(c.rotation.now);
         Mat4 world = Mat4::scaling(s, s, s) * rot * Mat4::translation(c.position.now[0], c.position.now[1], c.position.now[2]);
-        // The edges: each corner's colour is the cube's colour times the light's brightness at it (in
-        // the cube's own space), the edge and hover shades (+0xda8, +0xee8 the rainbow's, 1 here,
-        // +0xeb8), within 0 .. 1; the alpha is the colour's (0xff).
-        if (c.noEdges == 0) {
+        // The edges: in mode 1 (the draw passes setMode's +0x64c) every corner is black (0x530e10
+        // writes RGB 0, the alpha kept); else each corner's colour is the cube's colour times the
+        // light's brightness at it (in the cube's own space), the edge shade (+0xda8), the flashes'
+        // product (+0xee8) and the hover shade (+0xeb8), or with the rainbow on or still mixing out
+        // the rainbow's colour for that corner (the hue + 0.1 x the corner's number, wrapped to 0 .. 1
+        // (fmod), at saturation 0.85 and value 0.8) mixed towards the hover shade by the mix
+        // (+0x1198); within 0 .. 1; the alpha is the colour's (0xff). An open cube (+0x14) has the
+        // open shape instead (0x530e10: the grid's eight vertices emptied, its own line list).
+        if (c.open == 0) {
             V3 light = transformCoord(inverse(world), lightPosition);
             const float hs = c.size * 0.5f;
             std::array<std::array<float, 3>, 8> px{};
             std::array<std::array<float, 4>, 8> col{};
             for (int i = 0; i < 8; ++i) {
                 V3 corner{(i & 1) ? hs : -hs, (i & 2) ? hs : -hs, (i & 4) ? hs : -hs};
-                float b = brightness(lengthSq(sub(light, corner)));
-                V3 k = mulv(mulv(scale(c.color.now, b), c.lineColor.now), c.hoverColor.now);
-                col[static_cast<size_t>(i)] = {clamp01(k[0]), clamp01(k[1]), clamp01(k[2]), 1.0f};
                 px[static_cast<size_t>(i)] = toPixels(vp, transform(world, corner), sw, sh);
+                if (mode == 1) {
+                    col[static_cast<size_t>(i)] = {0.0f, 0.0f, 0.0f, 1.0f};
+                    continue;
+                }
+                float b = brightness(lengthSq(sub(light, corner)));
+                V3 k = mulv(mulv(scale(c.color.now, b), c.lineColor.now), c.flash);
+                if (c.rainbow == 0 && c.rainbowMix.active == 0) {
+                    k = mulv(k, c.hoverColor.now);
+                } else {
+                    V3 rgb = hsvBytes(std::fmod(static_cast<float>(i) * 0.1f + c.hue.now[0], 1.0f), 0.85f, 0.8f);
+                    k = mulv(k, lerpBy(rgb, c.hoverColor.now, 1.0f, c.rainbowMix.now[0]));
+                }
+                col[static_cast<size_t>(i)] = {clamp01(k[0]), clamp01(k[1]), clamp01(k[2]), 1.0f};
             }
             for (const auto& e : kEdges) edgeItem(out, px[e[0]], px[e[1]], col[e[0]], col[e[1]], smoothId);
+        } else {
+            // The open shape (0x530e10's +0x14 branch): the 14 vertices copied, each flap (the
+            // vertex less its hinge's corner) turned about its hinge axis by the second angle
+            // (0x5da430) -- the last, on the second flap's far edge, by both (0x5da404 + 0x5da430) --
+            // and set off from its hinge; white lines (0x531ff0 makes every vertex 0xffffffff) in the
+            // order its index list gives, through the cube's matrix (+0x3c3 on its +0x10 node). Fitted:
+            // the lines go where the cube's edges would in the draw order, with the edges' blend.
+            std::array<V3, 14> w = openShape;
+            const float a = openA.now[0], b = openB.now[0];
+            V3 r = rotateAboutAxis(openFlap[0], b, openAxis[0]);
+            w[0] = add(w[3], r), w[1] = add(w[4], r);
+            r = rotateAboutAxis(openFlap[1], b, openAxis[1]);
+            w[2] = add(w[3], r), w[6] = add(w[7], r);
+            r = rotateAboutAxis(openFlap[2], b, openAxis[2]);
+            w[10] = add(w[7], r), w[11] = add(w[8], r);
+            r = rotateAboutAxis(openFlap[3], b, openAxis[3]);
+            w[5] = add(w[4], r), w[9] = add(w[8], r);
+            r = rotateAboutAxis(openFlap[4], a + b, openAxis[4]);
+            w[12] = add(w[10], r), w[13] = add(w[11], r);
+            static const int kOpenLines[19][2] = {{0, 1}, {0, 3},  {1, 4},  {2, 3},   {3, 4},   {4, 5},   {2, 6},
+                                                  {3, 7}, {4, 8},  {5, 9},  {6, 7},   {7, 8},   {8, 9},   {7, 10},
+                                                  {8, 11}, {10, 11}, {10, 12}, {11, 13}, {12, 13}};
+            const std::array<float, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
+            for (const auto& e : kOpenLines)
+                edgeItem(out, toPixels(vp, transform(world, w[static_cast<size_t>(e[0])]), sw, sh),
+                         toPixels(vp, transform(world, w[static_cast<size_t>(e[1])]), sw, sh), white, white, smoothId);
         }
         // The thumbnail (0x530e10, matrix +0x3d3): Scaling(scale / 2) x RotationXYZ(thumbnail's +
         // cube's rotation) x Translation(position + (0, 0, -(push + 0.25) x size x scale) turned); its
@@ -766,6 +983,8 @@ SQInteger holoAddCube(HSQUIRRELVM v) {
     for (int i = 0; i < 3; ++i) c.index[i] = argI(v, 2 + i);
     c.size = 130.0f;
     c.page = argI(v, 8);
+    setKeepFrom(c.hue, 0.0f, 1.0f, 5000, 0);  // 0x52dee0: +0x1158 0 -> 1 over 5000 ms
+    setKeepFrom(c.rainbowMix, 0.0f, 0.0f, 0, 0);
     jump(c.color, {64.0f / 255.0f, 64.0f / 255.0f, 64.0f / 255.0f});
     c.thumb = argString(v, 5);
     c.thumbW = static_cast<float>(argI(v, 6));
@@ -955,7 +1174,7 @@ SQInteger holoSetStop(HSQUIRRELVM v) {
 }
 // showMenu(id, lock, save, load, delete, lock item) (0x521e10 -> 0x527440): on a used cube, the
 // items' enables (0x52dcc0), the lock sign, shown, enabled, no item, at the cube's position and
-// rotation at once; the grid's +0x8c the id.
+// rotation at once, then the menu's frame (0x52d200) run at once; the grid's +0x8c the id.
 SQInteger holoShowMenu(HSQUIRRELVM v) {
     HOLO_SELF
     int32_t id = argI(v, 2);
@@ -968,6 +1187,7 @@ SQInteger holoShowMenu(HSQUIRRELVM v) {
     o->menu.item = 0;
     o->menu.position = c.position.now;
     o->menu.rotation = c.rotation.now;
+    o->stepMenu(host(v));  // 0x527440 runs the menu's frame (0x52d200) at once
     o->menuCube = id;
     return 0;
 }
@@ -1005,7 +1225,9 @@ SQInteger holoClearMenuClickID(HSQUIRRELVM v) {
 // cuts the thumbnail into 6 x 8 tiles (render target +0x20, sprites +0x24 ..) that it turns over
 // at random delays (CRandom +0x1f4 seeded from the clock) while changing. changeThumbEnd(id)
 // (0x5208d0 -> 0x52f620): not changing; a kept picture becomes the thumbnail (0x52ed00, the same
-// quad size) and is cleared. Fitted: the tiles are not drawn; the old thumbnail shows until End.
+// quad size) and is cleared, and the tiles' time left (+0x1d8) is the time again, run down by the
+// cube's frames (0x530060), which keep the cube hovered until the tiles go. Not ported: the tiles'
+// drawing (their sprites 0x41cb90 in the scene); the old thumbnail shows until End.
 SQInteger holoChangeThumbStart(HSQUIRRELVM v) {
     HOLO_SELF
     int32_t id = argI(v, 2);
@@ -1013,7 +1235,9 @@ SQInteger holoChangeThumbStart(HSQUIRRELVM v) {
     HoloCube& c = o->cubes[id];
     c.nextThumb = argString(v, 3);
     c.changeTime = static_cast<float>(static_cast<uint32_t>(argI(v, 4)));
+    c.changeLeft = c.changeTime;
     c.changing = 1;
+    c.tiles = true;
     return 0;
 }
 SQInteger holoChangeThumbEnd(HSQUIRRELVM v) {
@@ -1021,6 +1245,7 @@ SQInteger holoChangeThumbEnd(HSQUIRRELVM v) {
     int32_t id = argI(v, 2);
     if (!o->used(id)) return 0;
     HoloCube& c = o->cubes[id];
+    c.changeLeft = c.changeTime;
     c.changing = 0;
     if (!c.nextThumb.empty()) {
         c.thumb = c.nextThumb;
@@ -1029,9 +1254,97 @@ SQInteger holoChangeThumbEnd(HSQUIRRELVM v) {
     }
     return 0;
 }
-// The cubes' effects not ported: setCubeShineIn / Out (0x520c00 -> 0x5275d0 / 0x520c30 -> 0x527de0, the grid's shine
-// models), setCubeOpen (0x521330 -> 0x531ff0), setCubeRainbow (0x521f60 -> 0x52ffc0) and
-// addElectricCurrent (0x520ce0). Fitted: they change nothing.
+// The numbers of a table's keys as the exe reads them (0x563760 then the type's test): an integer
+// key's value as an integer (a float truncated, anything else 0) or as a float (an integer made a
+// float, anything else 0).
+int32_t tableInt(HSQUIRRELVM v, SQInteger t, const char* key) {
+    int32_t r = 0;
+    if (sq_gettype(v, t) != OT_TABLE) return r;
+    sq_pushstring(v, key, -1);
+    if (SQ_SUCCEEDED(sq_get(v, t < 0 ? t - 1 : t))) {
+        if (sq_gettype(v, -1) == OT_FLOAT) {
+            SQFloat f = 0;
+            sq_getfloat(v, -1, &f);
+            r = static_cast<int32_t>(static_cast<float>(f));
+        } else if (sq_gettype(v, -1) == OT_INTEGER) {
+            SQInteger i = 0;
+            sq_getinteger(v, -1, &i);
+            r = static_cast<int32_t>(i);
+        }
+        sq_pop(v, 1);
+    }
+    return r;
+}
+float unsignedArg(HSQUIRRELVM v, SQInteger idx) {
+    uint32_t u = static_cast<uint32_t>(argI(v, idx));
+    return static_cast<float>(static_cast<double>(u));
+}
+
+// setCubeOpen(id, time, time2) (0x521330 -> 0x531ff0, on a used cube): the open shape made for
+// this cube's size (the vertices +-size / 2, white; the hinge axes and flaps from them), the
+// shape's angles from 0 to 90 over the two times (curve 0), the cube open (+0x14, for good).
+SQInteger holoSetCubeOpen(HSQUIRRELVM v) {
+    HOLO_SELF
+    int32_t id = argI(v, 2);
+    if (!o->ready || !o->used(id)) return 0;
+    HoloCube& c = o->cubes[id];
+    const float h = c.size * 0.5f, l = -h;
+    o->openShape = {{{l, h, l}, {h, h, l}, {l, h, l}, {l, h, h}, {h, h, h}, {h, h, l}, {l, l, l},
+                     {l, l, h}, {h, l, h}, {h, l, l}, {l, l, l}, {h, l, l}, {l, h, l}, {h, h, l}}};
+    const auto& w = o->openShape;
+    o->openAxis = {sub(w[4], w[3]), sub(w[3], w[7]), sub(w[7], w[8]), sub(w[8], w[4]), sub(w[10], w[11])};
+    o->openFlap = {sub(w[0], w[3]), sub(w[2], w[3]), sub(w[10], w[7]), sub(w[5], w[4]), sub(w[12], w[10])};
+    setKeepFrom(o->openA, 0.0f, 90.0f, argI(v, 3), 0);
+    setKeepFrom(o->openB, 0.0f, 90.0f, argI(v, 4), 0);
+    c.open = 1;
+    return 0;
+}
+// setCubeRainbow(id, on, speed, time) (0x521f60 -> 0x52ffc0, on a used cube; speed and time read
+// unsigned): on (+0x1154); the hue's time the speed (0x437560: re-evaluated if running); the mix
+// from 1 to 0 over half the time when on, else from where it is to 1 over the time (curve 0).
+SQInteger holoSetCubeRainbow(HSQUIRRELVM v) {
+    HOLO_SELF
+    int32_t id = argI(v, 2);
+    if (!o->ready || !o->used(id)) return 0;
+    HoloCube& c = o->cubes[id];
+    float speed = unsignedArg(v, 4), time = unsignedArg(v, 5);
+    c.rainbow = argI(v, 3);
+    c.hue.actionTime = speed;
+    c.hue.refresh();
+    if (c.rainbow != 0) setKeepFrom(c.rainbowMix, 1.0f, 0.0f, ftol(time * 0.5f), 0);
+    else setKeepFrom(c.rainbowMix, c.rainbowMix.nowNoPower[0], 1.0f, ftol(time), 0);
+    return 0;
+}
+// The currents' seed: one more for every current made (0x532760: ++DAT_005ddf98, which nothing
+// else touches, so a count over the whole run).
+int32_t gCurrentSeeds = 0;
+// addElectricCurrent(start, dir, -, color, hop, back, life) (0x520ce0 -> 0x527320): start and dir
+// {x, y, z} integers, the third table read but unused, color {r, g, b} numbers, the times
+// unsigned; a current (0x532760 / 0x532970) at the start at once, its direction and base the dir,
+// its life from 1 to 0 over `life` (curve 0), its colour and times; its random numbers seeded by
+// the count of currents made.
+SQInteger holoAddElectricCurrent(HSQUIRRELVM v) {
+    HOLO_SELF
+    if (!o->ready) return 0;
+    HoloMemObject::Current k;
+    k.random.seed(++gCurrentSeeds);
+    V3 start{static_cast<float>(tableInt(v, 2, "x")), static_cast<float>(tableInt(v, 2, "y")),
+             static_cast<float>(tableInt(v, 2, "z"))};
+    V3 dir{static_cast<float>(tableInt(v, 3, "x")), static_cast<float>(tableInt(v, 3, "y")),
+           static_cast<float>(tableInt(v, 3, "z"))};
+    jump(k.place, start);
+    k.dir = k.base = dir;
+    k.hop = unsignedArg(v, 6);
+    k.back = unsignedArg(v, 7);
+    setKeepFrom(k.life, 1.0f, 0.0f, ftol(unsignedArg(v, 8)), 0);
+    k.color = {tableNumber(v, 5, "r"), tableNumber(v, 5, "g"), tableNumber(v, 5, "b")};
+    o->currents.push_back(std::move(k));
+    return 0;
+}
+// The cubes' effects not ported: setCubeShineIn / Out (0x520c00 -> 0x5275d0 / 0x520c30 ->
+// 0x527de0: the grid's shine sets, three models each placed on the cube's faces and faded in or
+// out, and the cube kept hovered while it shines). Not ported: the models are the scene's
+// (natives_model.cpp); here they change nothing.
 SQInteger holoNothing(HSQUIRRELVM v) {
     HOLO_SELF
     return 0;
@@ -1069,7 +1382,7 @@ ClassNatives holoMemNatives() {
                  {"scaleCube", holoScaleCube},
                  {"rotateCube", holoRotateCube},
                  {"getCubeIndex", holoGetCubeIndex},
-                 {"addElectricCurrent", holoNothing},
+                 {"addElectricCurrent", holoAddElectricCurrent},
                  {"mouseHitCheck", holoMouseHitCheck},
                  {"setCubeClickable", holoSetCubeClickable},
                  {"getCubeClickable", holoGetCubeClickable},
@@ -1082,14 +1395,14 @@ ClassNatives holoMemNatives() {
                  {"clearMenuClickID", holoClearMenuClickID},
                  {"setCubeLock", holoSetCubeLock},
                  {"eraseCubeLock", holoEraseCubeLock},
-                 {"setCubeRainbow", holoNothing},
+                 {"setCubeRainbow", holoSetCubeRainbow},
                  {"setCubeShineIn", holoNothing},
                  {"setCubeShineOut", holoNothing},
                  {"getUsingCubeID", holoGetUsingCubeID},
                  {"calcCameraDir", holoCalcCameraDir},
                  {"getScrollDir", holoGetScrollDir},
                  {"getFrontDir", holoGetFrontDir},
-                 {"setCubeOpen", holoNothing},
+                 {"setCubeOpen", holoSetCubeOpen},
                  {"setMode", holoSetMode},
                  {"setStop", holoSetStop}};
     return c;
