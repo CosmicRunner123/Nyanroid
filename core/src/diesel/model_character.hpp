@@ -76,6 +76,10 @@ struct ModelFace {
     std::vector<int32_t> queueMs;
     int32_t queueIndex = 0, queueCount = 0;
     std::string eyeMesh, mouthMesh;  // +0x24, +0x6c (initFace)
+    // The morphs last put in the eye / mouth mesh's slots 0 and 1 (+0x3c + 0x18 slot, +0x84 + 0x18
+    // slot: 0x4ff130 / 0x4ff1c0 keep the name when Mware takes it). The save keeps them and loading
+    // puts them back in the slots (0x500380).
+    std::array<std::string, 2> eyeSlots, mouthSlots;
     std::map<std::string, FaceDef> faces;  // +0xb4
     std::string current;             // +0xc0
     float changeSpeed = 0.0f;        // +0xd8
@@ -110,6 +114,10 @@ struct ModelCharacter {
     float eyeWeight = 0.0f;      // +0x24c
     ScriptHost::Impl::SoundRecord* voice = nullptr;  // +0x250 (setVoice)
     std::string frameEyeL = "eye_L1", frameEyeR = "eye_R1", frameHead = "Bip01Head", frameSpineRoot;
+    // The physics switches enablePhysics / physicsKinematic hand Mware's scene model (CSceneModel
+    // +0x1c / +0x18 -> its +0x84's +0x74 / +0x70; not followed further: kept here).
+    int32_t physicsEnabled = 0, physicsKinematic = 0;
+
     // SQModelCharacter's lip timeline (+0x4a0 the keys {time s, weight}, +0x4ac the time, +0x4b0
     // the clock it last read, +0x4b4 the key).
     std::vector<std::pair<float, float>> lipKeys;

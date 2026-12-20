@@ -21,8 +21,12 @@ constexpr float kFrameMs = 16.666666f;  // 0x5b2d90
 FaceDef& faceNamed(ModelFace& f, const std::string& name) { return f.faces[name]; }
 
 // 0x4ff130 / 0x4ff1c0: the eye / mouth mesh's slot from a morph (CSceneModel +0xf0).
-void eyeSlot(ModelCharacter& c, uint32_t slot, const std::string& morph) { c.setSlot(c.face->eyeMesh, slot, morph); }
-void mouthSlot(ModelCharacter& c, uint32_t slot, const std::string& morph) { c.setSlot(c.face->mouthMesh, slot, morph); }
+void eyeSlot(ModelCharacter& c, uint32_t slot, const std::string& morph) {
+    if (c.setSlot(c.face->eyeMesh, slot, morph) >= 0 && slot < 2) c.face->eyeSlots[slot] = morph;
+}
+void mouthSlot(ModelCharacter& c, uint32_t slot, const std::string& morph) {
+    if (c.setSlot(c.face->mouthMesh, slot, morph) >= 0 && slot < 2) c.face->mouthSlots[slot] = morph;
+}
 
 // setFace's change (0x4ff3c0): slot 1 of the eyes and the mouth to the new face's open eyes and
 // closed mouth; the change runs at the face's speed (at once for 0); the queue's time from 0.
@@ -427,6 +431,112 @@ SQInteger setMorphTimer(HSQUIRRELVM v) {
     return 0;
 }
 
+// --- Saves ---
+// serialize / deserialize(file) (0x4964e9 / 0x496500: the object's vtable +0x74 / +0x78, 0x4917a0 /
+// 0x491970; SQModelCharacter's 0x4989a0 / 0x4989c0 call the same): the model's record in the save
+// file the scripts opened under that name (natives_vmstate.cpp); 1 or 0.
+SQInteger serialize(HSQUIRRELVM v) {
+    CHARA_SELF
+    EngineState st;
+    st.model = c;
+    return pushInt(v, writeEngineRecord(host(v), argString(v, 2), EngineRecord::Model, st) ? 1 : 0);
+}
+SQInteger deserialize(HSQUIRRELVM v) {
+    CHARA_SELF
+    EngineState st;
+    st.model = c;
+    return pushInt(v, readEngineRecord(host(v), argString(v, 2), EngineRecord::Model, st) ? 1 : 0);
+}
+
+// --- Physics (Mware's Bullet world through CModel's physics objects, CModel +0x198) ---
+// exportPhysicsSetting(frame, file) (0x4912d0 -> 0x4f2e10): the rigid bodies and joints on the
+// resource model's frame of that name and below it (0x4f2b60: each frame's +0x54 body, its joints,
+// then its children), written as "PHYS", a 0x20-byte block ("1.00" and zeros: 0x5af510), the body
+// count and 0x178-byte records, the joint count and 0x28c-byte records; 0, -1 without the frame, -3
+// if the file cannot be made. Bodies only come from importPhysicsSetting (Mware's model loader skips
+// PHSX blocks, and no model of the game has one), and Nyanroid makes none (below), so the lists are
+// empty: a 44-byte file. Fitted: without a model, -1 (the PC's would crash on the missing resource).
+SQInteger exportPhysicsSetting(HSQUIRRELVM v) {
+    CHARA_SELF
+    auto& h = host(v);
+    std::string frame = argString(v, 2), file = argString(v, 3);
+    if (!c->resource) return pushInt(v, -1);
+    bool found = false;
+    for (const auto& f : c->resource->frames) found = found || f.name == frame;
+    if (!found) return pushInt(v, -1);
+    Bytes out;
+    auto put = [&](const void* p, size_t n) { out.insert(out.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
+    put("PHYS", 4);
+    uint8_t head[0x20] = {'1', '.', '0', '0'};
+    put(head, sizeof head);
+    uint32_t zero = 0;
+    put(&zero, 4);  // the bodies
+    put(&zero, 4);  // the joints
+    return pushInt(v, h.saves->write(h.writablePath(normalizeSlashes(file)), out) ? 0 : -3);
+}
+// importPhysicsSetting(file, name, flag) (0x491300 / SQModelCharacter 0x498420 -> 0x4f30b0): -1
+// without a resource model (+0x1a8), -3 if the file does not open, -2 unless it starts "PHYS"; else
+// 0 (a file cut short after the magic too). Each body record whose frame the resource has becomes a
+// rigid body of Mware's world on that frame (named by `name` when it is not "", made with `flag`),
+// then the joints link them, and the scene model's +0x14 gets 1. Not done here: the bodies need
+// Mware's Bullet world (btSoftRigidDynamicsWorld), which Nyanroid does not have, and the game ships
+// no PHYS file (no script calls this), so nothing is made.
+SQInteger importPhysicsSetting(HSQUIRRELVM v) {
+    CHARA_SELF
+    auto& h = host(v);
+    if (!c->resource) return pushInt(v, -1);
+    auto data = h.readAnyFile(normalizeSlashes(argString(v, 2)));
+    if (!data) return pushInt(v, -3);
+    if (data->size() < 4 || std::memcmp(data->data(), "PHYS", 4) != 0) return pushInt(v, -2);
+    return pushInt(v, 0);
+}
+// erasePhysicsObject(name) (0x491360 -> 0x4f3a20): the physics objects of that name ("" every one)
+// released from CModel's map: there are none (importPhysicsSetting above makes none).
+SQInteger erasePhysicsObject(HSQUIRRELVM v) {
+    CHARA_SELF
+    return 0;
+}
+// enablePhysics(b) / physicsKinematic(b) (0x4913a0 / 0x4913d0; SQModelCharacter 0x497660 /
+// 0x4976a0): with a model, to the scene model (+0x1c / +0x18).
+SQInteger enablePhysics(HSQUIRRELVM v) {
+    CHARA_SELF
+    if (c->resource) c->physicsEnabled = argI(v, 2);
+    return 0;
+}
+SQInteger physicsKinematic(HSQUIRRELVM v) {
+    CHARA_SELF
+    if (c->resource) c->physicsKinematic = argI(v, 2);
+    return 0;
+}
+// resetPhysics (0x491400 -> CModel +0x144, 0x4eeff0): the scene model's +0x14(0) and +0x20, which
+// put its physics objects back on their frames: none here.
+SQInteger resetPhysics(HSQUIRRELVM v) {
+    CHARA_SELF
+    return 0;
+}
+
+// --- Collisions (Mware's CCollisionController, made with the resource model: 0x10032c20) ---
+// checkHitCollisionLine(name, x1, y1, z1, x2, y2, z2) (0x490aa0 -> CSceneModel +0xa4, 0x1006f7c0 ->
+// the controller's +0x40, 0x10049c90): the model's collision of that name (a sphere, a box, or both)
+// against the line: 1 on a hit, 0 without one or without such a collision. The collisions are the
+// model file's CLSN blocks; no model of the game has one (nyan-cli models: 0 collision blocks), so
+// there is none to hit: 0. Fitted: a model with CLSN blocks (none in the game) is not read either.
+SQInteger checkHitCollisionLine(HSQUIRRELVM v) {
+    CHARA_SELF
+    return pushInt(v, 0);
+}
+// checkHitCollisionPoint (0x43a590): the exe's shared `return 0`.
+SQInteger checkHitCollisionPoint(HSQUIRRELVM v) { return pushInt(v, 0); }
+// checkSortHitCollisionLine(from, a, b) (0x490b50; SQModelCharacter 0x4984a0 calls it): the names
+// of the collisions the line a-b hits, nearest `from` first, into the object's 0x100-byte buffer
+// (+0x398; the controller's +0x54, 0x1004a2b0), or null with no hit: with no collision (above),
+// null.
+SQInteger checkSortHitCollisionLine(HSQUIRRELVM v) {
+    CHARA_SELF
+    sq_pushnull(v);
+    return 1;
+}
+
 const NativeImpl kCharacterNatives[] = {
     {"initFace", initFace},
     {"makeFace", makeFace},
@@ -453,6 +563,17 @@ const NativeImpl kCharacterNatives[] = {
     {"getActiveMorphName", getActiveMorphName},
     {"getMorphTimer", getMorphTimer},
     {"setMorphTimer", setMorphTimer},
+    {"serialize", serialize},
+    {"deserialize", deserialize},
+    {"exportPhysicsSetting", exportPhysicsSetting},
+    {"importPhysicsSetting", importPhysicsSetting},
+    {"erasePhysicsObject", erasePhysicsObject},
+    {"enablePhysics", enablePhysics},
+    {"physicsKinematic", physicsKinematic},
+    {"resetPhysics", resetPhysics},
+    {"checkHitCollisionLine", checkHitCollisionLine},
+    {"checkHitCollisionPoint", checkHitCollisionPoint},
+    {"checkSortHitCollisionLine", checkSortHitCollisionLine},
 };
 
 }  // namespace
