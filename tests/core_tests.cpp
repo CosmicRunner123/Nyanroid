@@ -4808,6 +4808,47 @@ std::string fesFile(const std::string& text) {
     return out + z;
 }
 
+// What a script started with `execfes` holds in a hidden plane shows through its parent's shown plane
+// on the same VRAM place, at that plane's place and opacity (they share the FE layer's memory); a
+// plane elsewhere in it stays hidden, and a `draw` shows neither.
+void testHiddenPlaneThroughParent() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-through-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"under.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT POS SIZE PRI DISP VRAM\npl 7,9 64,64 100 1 640,0\n"
+                              "#START\npl blend 51\nexecfes over\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+        {"over.fes", fesFile("#DEFINE\nPLANE pl[2]\nCIMAGE c\nCIMAGE d\n#OBJECT SIZE PRI DISP VRAM\n"
+                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\n#OBJECT COLOR SIZE DISP PL\n"
+                             "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\n"
+                             "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "under", 0, nullptr, nullptr);
+        CHECK_EQ(fes != nullptr, true);
+        if (fes) {
+            for (uint64_t f = 1; f <= 10; ++f) fes->tick(f);
+            int shown = 0, other = 0;
+            for (const auto& q : fes->draw(10)) {
+                if ((q.color & 0xFFFFFF) == 0x405060) ++other;
+                if ((q.color & 0xFFFFFF) != 0x102030) continue;
+                ++shown;
+                CHECK_EQ(std::lround(q.alpha * 255), 51L);
+                CHECK_EQ(std::lround(q.x[0]), 7L);
+                CHECK_EQ(std::lround(q.y[0]), 9L);
+            }
+            CHECK_EQ(shown, 1);
+            CHECK_EQ(other, 0);
+        }
+    }
+    fs::remove_all(dir);
+}
+
 // The choice screen beside the menus, the log and the hidden window: sscript's choice state and
 // the states it goes to tell it SEL_ENABLE (\0 on / off), SEL_RESET, SEL_ENTER_HIST and its sleep.
 void testChoiceScreenRequests() {
@@ -6788,6 +6829,7 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testHiddenPlaneThroughParent();
     testWindowOrder();
     testFesEngineRules();
     testFesFocusRules();

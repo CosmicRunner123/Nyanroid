@@ -648,6 +648,7 @@ private:
     };
     // `kept`: the frame to place it by instead of its current one (a button's kept hit rectangle).
     Affine transform(const Object& o, uint64_t frame, const FrameInfo* kept = nullptr) const;
+    const Object* shownThrough(const Object& o, const FesInstance*& owner) const;  // a hidden plane's, in a parent
     Affine worldTransform(const Object& o, uint64_t frame, int depth = 0) const;
     float worldAlpha(const Object& o, uint64_t frame, int depth = 0) const;
     void drawSavePanel(const Object& o, const Affine& world, float alpha, uint64_t frame,
