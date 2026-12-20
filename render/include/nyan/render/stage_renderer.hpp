@@ -258,9 +258,11 @@ private:
         std::shared_ptr<const cs2::EmoteModel> model;  // the scene player's model (shared)
         GLuint tex = 0;
         int rows = 0;  // of the atlas sent to the texture so far (warm)
+        uint64_t used = 0;  // the picture (pictures_) it was last drawn or wanted in
         cs2::EmoteModel::Pose pose;  // as last drawn: kept while the values stay the same
     };
     std::list<EmoteEntry> emotes_;
+    uint64_t pictures_ = 0;  // drawn so far
     EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);  // the whole texture there
     EmoteEntry newEmote(const std::shared_ptr<const cs2::EmoteModel>& model);  // its texture still empty
     void uploadRows(EmoteEntry& e, int rows);

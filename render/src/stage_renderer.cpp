@@ -378,6 +378,7 @@ void StageRenderer::trimCache() {
     lru_.clear();
     textureBytes_ = 0;
     if (ahead_) ahead_->clear();
+    if (picturesAhead_) picturesAhead_->clear();
 }
 
 void StageRenderer::evict() {
@@ -507,10 +508,15 @@ void StageRenderer::warm(const std::vector<std::shared_ptr<const cs2::EmoteModel
     for (const auto& m : models) {
         auto it = std::find_if(emotes_.begin(), emotes_.end(), [&](const EmoteEntry& e) { return e.model == m; });
         if (it == emotes_.end()) {
-            if (emotes_.size() >= kEmoteTextures) break;  // none of those in use goes for a guess
-            emotes_.push_back(newEmote(m));
-            it = std::prev(emotes_.end());
+            if (emotes_.size() >= kEmoteTextures) {
+                if (emotes_.back().used == pictures_) break;  // none of those in use goes for a guess
+                glDeleteTextures(1, &emotes_.back().tex);
+                emotes_.pop_back();
+            }
+            emotes_.push_front(newEmote(m));
+            it = emotes_.begin();
         }
+        it->used = pictures_;
         if (it->rows >= m->textureHeight()) continue;
         uploadRows(*it, std::max(1, kUploadBytes / (m->textureWidth() * 4)));
         return;
@@ -1117,6 +1123,7 @@ StageRenderer::EmoteEntry* StageRenderer::emote(const std::shared_ptr<const cs2:
     for (auto it = emotes_.begin(); it != emotes_.end(); ++it) {
         if (it->model != model) continue;
         emotes_.splice(emotes_.begin(), emotes_, it);
+        emotes_.front().used = pictures_;
         uploadRows(emotes_.front(), model->textureHeight());
         return &emotes_.front();
     }
@@ -1134,6 +1141,7 @@ StageRenderer::EmoteEntry StageRenderer::newEmote(const std::shared_ptr<const cs
     PhaseTimes::Scope timed(PhaseTimes::Load);
     EmoteEntry e;
     e.model = model;
+    e.used = pictures_;
     glGenTextures(1, &e.tex);
     glBindTexture(GL_TEXTURE_2D, e.tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, model->textureWidth(), model->textureHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -4013,6 +4021,7 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uin
 void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, int height, GLuint target,
                            const std::vector<cs2::FesQuad>& overlay, const std::vector<cs2::FesQuad>* window,
                            const std::vector<cs2::FesQuad>* top) {
+    ++pictures_;
     windowQuads_ = window;
     lastOverlay_ = overlay;
     // As a story starts over a menu that stays up, the menu is what was on screen, so it is what the
