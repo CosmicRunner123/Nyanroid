@@ -58,6 +58,11 @@ struct Drawable {
     // A render target or a mask this object is (its id, else 0): set*'s lookups by name.
     virtual uint32_t targetId() const { return 0; }
     virtual bool isMask() const { return false; }
+    // A 3D scene object (an embedded Diesel::CSceneObject<...> the object's vtable +0x2c answers;
+    // CSceneNullObject 0x5a89b4 for the others), and whether it is valid now (its +0x18: the Mware
+    // scene object made). Such objects draw only in their target's scene render (layout).
+    virtual bool sceneObject() const { return false; }
+    virtual bool sceneValid() const { return false; }
     // Smooth motion's name for the object (DrawItem::smoothId): unique for the process, so a freed
     // object's address taken by a new one never pairs them (a copy keeps it: the renderer pairs no
     // name that comes twice). Nothing else reads it.

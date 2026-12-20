@@ -38,6 +38,7 @@
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/movie_frames.hpp"
 #include "nyan/diesel/n1_script.hpp"
+#include "nyan/diesel/scene_order.hpp"
 #include "nyan/diesel/model.hpp"
 #include "nyan/diesel/dds.hpp"
 #include "nyan/media/audio_decoder.hpp"
@@ -1985,6 +1986,34 @@ void testMotionFormats() {
     CHECK(s.clips[0].tracks[0].keys[1][12] == 6.0f && s.clips[0].tracks[0].first[12] == 5.0f);
 }
 
+// A target's scene objects draw together at the first entry that starts the scene (priority 0 or
+// more, valid, not erased); a target none started draws none (made-up items).
+void testSceneOrder() {
+    using nyan::diesel::SceneBatch;
+    CHECK(!nyan::diesel::startsScene(-1, true, false));
+    CHECK(nyan::diesel::startsScene(0, true, false));
+    CHECK(!nyan::diesel::startsScene(5, false, false));
+    CHECK(!nyan::diesel::startsScene(5, true, true));
+    std::vector<int> items = {1, 2, 3, 4};
+    std::map<uint32_t, SceneBatch<int>> scenes;
+    scenes[0].placed = true, scenes[0].at = 1, scenes[0].items = {10, 11};
+    scenes[7].placed = true, scenes[7].at = 3, scenes[7].items = {70};
+    scenes[9].items = {90};  // no entry started it
+    nyan::diesel::spliceScenes(items, scenes);
+    const std::vector<int> want = {1, 10, 11, 2, 3, 70, 4};
+    CHECK(items == want);
+    // The 3D sprite: corners about the origin, y up; UVs inset half a texel; the anchor.
+    const auto q = nyan::diesel::sprite3DQuad(4.0f, 2.0f);
+    CHECK(q.position[0][0] == -2.0f && q.position[0][1] == 1.0f);
+    CHECK(q.position[3][0] == 2.0f && q.position[3][1] == -1.0f);
+    CHECK(q.uv[0][0] == 0.125f && q.uv[0][1] == 0.25f);
+    CHECK(q.uv[3][0] == 0.875f && q.uv[3][1] == 0.75f);
+    const auto a = nyan::diesel::sprite3DAnchor({0.0f, 1.0f, 0.0f}, {1.0f, 2.0f, 3.0f}, 4.0f, 2.0f);
+    CHECK(a[0] == -1.0f && a[1] == 3.0f && a[2] == 3.0f);
+    CHECK(nyan::diesel::sprite3DByte(1.0f) == 1.0f);
+    CHECK(nyan::diesel::sprite3DByte(0.5f) == 127.0f / 255.0f);
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -2016,6 +2045,7 @@ int main() {
     testIniFile();
     testModelFormats();
     testMotionFormats();
+    testSceneOrder();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

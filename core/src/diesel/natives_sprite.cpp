@@ -11,6 +11,7 @@
 #include "nyan/diesel/asf_info.hpp"
 #include "nyan/diesel/image.hpp"
 #include "nyan/diesel/movie_clock.hpp"
+#include "nyan/diesel/scene_order.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
 #include "stb_image_write.h"
 
@@ -2610,8 +2611,30 @@ void ScriptHost::Impl::layout() {
         sizes[id] = on != sizes.end() ? on->second : std::array<int, 2>{sw, sh};
         inverse[id] = static_cast<const SpriteObject*>(static_cast<const Drawable*>(e.object))->inverseAlpha != 0;
     }
+    // The 3D scene (CTaskMain's render pass 0x43a8c0; scene_order.hpp): a target's scene objects
+    // (models, 3D sprites, scene particles) draw together, in list order, at the place of the first
+    // that starts the scene render, with one depth buffer; none draw when none starts it.
+    std::map<uint32_t, SceneBatch<DrawItem>> scenes;
     for (const auto& e : drawList) {
         Drawable* obj = e.object;
+        if (obj->sceneObject()) {
+            const uint32_t target = obj->surface;
+            if (target && !sizes.count(target)) continue;  // the target is gone: nowhere seen
+            if (obj->erase || !obj->sceneValid()) continue;
+            auto& scene = scenes[target];
+            if (!scene.placed && startsScene(e.priority, true, false)) scene.placed = true, scene.at = drawItems.size();
+            auto& items = scene.items;
+            const size_t from = items.size();
+            if (target) layoutWidth = sizes[target][0], layoutHeight = sizes[target][1];
+            else layoutWidth = sw, layoutHeight = sh;
+            obj->emit(*this, items);
+            auto m = obj->mask ? inverse.find(obj->mask) : inverse.end();
+            for (size_t i = from; i < items.size(); ++i) {
+                items[i].target = target;
+                if (m != inverse.end()) items[i].mask = obj->mask, items[i].maskInverse = m->second;
+            }
+            continue;
+        }
         // A mask draws into its own texture; others into their surface (gone: nowhere seen).
         uint32_t target = obj->isMask() ? obj->targetId() : obj->surface;
         int tw = sw, th = sh;
@@ -2785,6 +2808,7 @@ void ScriptHost::Impl::layout() {
             }
         }
     }
+    spliceScenes(drawItems, scenes);
     // The targets: a render target resets each frame while capturing without a copy source (CSprite
     // +0xcf8 clear), its picture kept otherwise; clear() clears it once (0x51bc10). A mask redraws
     // (cleared) while it is drawn (0x4a6970).

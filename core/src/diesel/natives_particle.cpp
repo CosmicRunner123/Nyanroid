@@ -120,6 +120,10 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
         system->emitterParent = nodeOf(emitterHolder, emitterParticle, depth);
     }
     Drawable* drawable() override { return this; }
+    // A system made for a scene is a CSceneObject<ISceneParticle> (TokyoNecro_en.exe vtable
+    // 0x5ad58c): valid once made.
+    bool sceneObject() const override { return renderingScene != 0; }
+    bool sceneValid() const override { return system != nullptr; }
 
     void placeMove(const std::array<float, 3>& p) {
         for (size_t i = 0; i < 3; ++i) move.nowNoPower[i] = p[i], move.now[i] = p[i] * move.power;

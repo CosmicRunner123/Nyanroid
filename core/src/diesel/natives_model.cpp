@@ -23,6 +23,7 @@
 #include "natives_table.hpp"
 #include "nyan/diesel/model.hpp"
 #include "nyan/diesel/model_draw.hpp"
+#include "nyan/diesel/scene_order.hpp"
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/spline.hpp"
 #include "nyan/diesel/sprite_geometry.hpp"
@@ -252,6 +253,9 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         host->removeDrawable(this);
     }
     Drawable* drawable() override { return this; }
+    // CSceneObject<ISceneModel> (SQModel +0x36c, vtable 0x5ab674): valid once a model is loaded.
+    bool sceneObject() const override { return true; }
+    bool sceneValid() const override { return !parts.empty(); }
 
     // The step (0x4f2a40): the three tweens, then a running spline puts the position at its point,
     // then the shake.
@@ -1855,6 +1859,11 @@ struct PointLightObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         host->removeDrawable(this);
     }
     Drawable* drawable() override { return this; }
+    // SQPointLight's CSceneObject<IScenePointLight> (vtable 0x5aea00; valid once made, visible while
+    // not erased, 0x491420) would start its list's scene render at its place (priority 0, from the
+    // CRenderingTaskObject constructor 0x44c490), but that list is the task current when the light
+    // was made (0x452390) and the lists of tasks are one list here. Fitted: a light starts no scene
+    // render; it lights every scene drawn while listed (fillScene).
     void list() {
         if (std::find(host->pointLights.begin(), host->pointLights.end(), &light) == host->pointLights.end())
             host->pointLights.push_back(&light);
@@ -2076,7 +2085,7 @@ SQInteger lightSetSplineTimer(HSQUIRRELVM v) {  // 0x4dece0
 
 // A picture standing in the scene (create 0x49d4a0: the texture through the graphics manager's
 // +0x48, a Mware sprite of its size (+0x80), handed to the scene manager (+0x30 slot +0x2c) with
-// blend mode 2 (+0x1c)): the position (+0x594), colour (+0x5e0), fade (+0x4b8), scale and rotation
+// +0x1c 2 and blend mode 1 (+0x18)): the position (+0x594), colour (+0x5e0), fade (+0x4b8), scale and rotation
 // tweens, the centre (+0x690) and pivot (+0x69c), the picture's size (+0x688).
 struct Sprite3DObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     ScriptHost::Impl* host;
@@ -2090,7 +2099,9 @@ struct Sprite3DObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     Tween volume{1, 1.0f};
     TimedSpline spline;
     V3 center{}, pivot{};
-    int32_t blendMode = 2;
+    // The scene sprite's blend mode (scene object +0x18 -> CSceneSubset +0xd0, 0x10075fc0 /
+    // 0x10076750): create hands 1 (and 2 to +0x1c, the subset's +0xcc).
+    int32_t blendMode = 1;
     int32_t loop = 0, playing = 0, paused = 0;
     float volumePower = 1.0f;
     float timeScale = 1.0f;
@@ -2106,21 +2117,30 @@ struct Sprite3DObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         host->removeDrawable(this);
     }
     Drawable* drawable() override { return this; }
+    // CSceneObject<ISceneSprite> (+0x374, vtable 0x5abb68): valid once create made the sprite.
+    bool sceneObject() const override { return true; }
+    bool sceneValid() const override { return !picture.empty(); }
     void update(ScriptHost::Impl& h) override {
         for (Tween* t : {&move, &color, &fade, &scale, &rotate, &volume}) t->step(h.clock);
         if (spline.step(h.clock)) place(move, spline.point);
     }
-    // The quad: the picture's size in world units about its centre, scaled and rotated about the
-    // pivot, at the position. Fitted (the Mware sprite's matrix, CSprite3D 0x10173a6c, not read).
+    // The quad (Mware::CSprite3D +0x18, 0x10028f90): corners (-w/2, h/2), (w/2, h/2), (-w/2, -h/2),
+    // (w/2, -h/2) of the picture's size, through the sprite's matrix (the exe hands the identity);
+    // UVs of the source rectangle (0, 0, w, h) inset half a texel, ((x + 0.5) / W .. (x + w - 0.5) /
+    // W, the texture's +0x14 taken as 1 / its size); one colour for all four. The scene object's
+    // matrix (0x49cf40): Translation(-((centre - 0.5) x size + pivot)) x Scaling(scale) x
+    // RotationZXY(rotate, degrees) x Translation(position). The colour (0x49d180): the colour tween
+    // x 255 and the fade x 255 as bytes.
     void emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) override {
-        if (picture.empty() || width <= 0 || height <= 0 || !(fade.now[0] > 0.0f)) return;
+        if (picture.empty() || width <= 0 || height <= 0) return;
         auto f = std::make_shared<ModelFile>();
         ModelMesh m;
-        float w = static_cast<float>(width), ht = static_cast<float>(height);
-        float x0 = -w * 0.5f - center[0], x1 = w * 0.5f - center[0];
-        float y0 = ht * 0.5f - center[1], y1 = -ht * 0.5f - center[1];
-        m.positions = {{x0, y0, 0.0f}, {x1, y0, 0.0f}, {x0, y1, 0.0f}, {x1, y1, 0.0f}};
-        m.uvs = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}};
+        const float w = static_cast<float>(width), ht = static_cast<float>(height);
+        const Sprite3DQuad q = sprite3DQuad(w, ht);
+        for (int i = 0; i < 4; ++i) {
+            m.positions.push_back({q.position[i][0], q.position[i][1], q.position[i][2]});
+            m.uvs.push_back({q.uv[i][0], q.uv[i][1]});
+        }
         m.normals = {{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}};
         m.colors = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
         m.indices = {0, 1, 2, 2, 1, 3};
@@ -2129,17 +2149,20 @@ struct Sprite3DObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         fillScene(h, *batch);
         ModelMeshDraw md;
         md.file = f;
-        Mat4 world = Mat4::translation(-pivot[0], -pivot[1], -pivot[2]) * Mat4::scaling(scale.now[0], scale.now[1], scale.now[2]) *
-                     Mat4::rotationX(rotate.now[0] * kDegToRad) * Mat4::rotationY(rotate.now[1] * kDegToRad) *
-                     Mat4::rotationZ(rotate.now[2] * kDegToRad) * Mat4::translation(pivot[0], pivot[1], pivot[2]) *
+        const auto anchor = sprite3DAnchor(center, pivot, w, ht);
+        Mat4 world = Mat4::translation(-anchor[0], -anchor[1], -anchor[2]) * Mat4::scaling(scale.now[0], scale.now[1], scale.now[2]) *
+                     Mat4::rotationZXY(rotate.now[0] * kDegToRad, rotate.now[1] * kDegToRad, rotate.now[2] * kDegToRad) *
                      Mat4::translation(move.now[0], move.now[1], move.now[2]);
         md.world = world.m;
         ModelSubsetDraw s;
         s.indexCount = 6;
         s.texture = picture;
-        s.diffuse = {color.now[0], color.now[1], color.now[2], fade.now[0]};
+        s.diffuse = {sprite3DByte(color.now[0]), sprite3DByte(color.now[1]), sprite3DByte(color.now[2]), sprite3DByte(fade.now[0])};
         s.blendMode = blendMode;
         s.lit = false;
+        // Fitted: the scene sprite's subset (CSceneSprite 0x10075c50) is drawn with depth test, no
+        // depth writes, clamped addressing (its +0x24 / +0x28 settings, 0x10076700 / 0x1003af90, not
+        // followed into the shader).
         s.zWrite = false;
         s.wrap = false;
         md.subsets.push_back(std::move(s));
@@ -2165,7 +2188,7 @@ SQInteger s3dCreate(HSQUIRRELVM v) {
     o->width = w, o->height = ht;
     V3 p = argV3(v, 2);
     o->move.set(p, p, 0, 0);
-    o->blendMode = 2;
+    o->blendMode = 1;
     return pushInt(v, 0);
 }
 // createMovie(x, y, z, file, ...) (0x49d760). Fitted: a movie in 3D is not drawn; answers -1.
@@ -2174,7 +2197,7 @@ SQInteger s3dCreateMovie(HSQUIRRELVM v) {
     (void)o;
     return pushInt(v, -1);
 }
-SQInteger s3dSetBlendMode(HSQUIRRELVM v) {  // 0x49da90
+SQInteger s3dSetBlendMode(HSQUIRRELVM v) {  // 0x49da90: the scene object's +0x18
     S3D_SELF
     o->blendMode = argI(v, 2);
     return 0;
