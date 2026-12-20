@@ -39,6 +39,7 @@ struct WindowLayout {
     // The first one takes the user's window opacity.
     std::vector<int32_t> backgroundFrames;
     int32_t originX = 0, originY = 0;  // top-left of the window plane on screen
+    int32_t posX = 0, posY = 0;        // MES_POS's position (Game::placeWindowLayouts)
     std::string textObject = "str";    // the object MES_SETSTRING appends the message to
     IRect text;                   // message text box (screen coordinates; of no size: the text is not seen)
     IRect name;                   // speaker name box

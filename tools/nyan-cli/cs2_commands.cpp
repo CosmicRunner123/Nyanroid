@@ -980,8 +980,8 @@ int cmdTheme(const std::string& dir) {
                     L.faceClip.w, L.faceClip.h, L.fontSizes[0], L.fontSizes[1], L.fontSizes[2], L.fontSizes[3],
                     L.fontSizes[4], L.nameSize, L.novel ? " novel(NVSTRING)" : "", L.nameHidden ? " name-unseen" : "",
                     L.script.empty() ? " no-script(no window)" : "");
-        // The window script as the engine starts it (theme images in $str900.., no MES_POS: the
-        // sscript sends one only for a dragged position, 0x0038ec): where it puts its planes.
+        // The window script started with the theme images in $str900.. and no MES_POS (the engine sends
+        // one, Game::placeWindowLayouts): where it puts its planes by itself.
         if (L.script.empty()) continue;
         for (int i = 0; i < 3; ++i) game.vars().setStr(900 + i, L.images[i]);
         auto fes = FesInstance::load(game.assets(), game.vars(), L.script, 0, &game.config_store(), nullptr);

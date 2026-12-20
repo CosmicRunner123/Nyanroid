@@ -391,24 +391,41 @@ void Game::loadEngineVersion() {
 
 void Game::placeWindowLayouts() {
     // The engine draws the message window where its script puts the window plane. sscript tells a
-    // new window where it goes with MES_POS (0x0038ec, the position saved from SSCRIPT_MOVE_WINDOW
-    // 0x700, which the scripts send after `wndmenu MENUID_RESETMESPOS` and drags) before the script
-    // starts, else with MES_SHIFT (0x0052de; mode 0 on an ordinary screen). Some scripts take the
-    // position (`pl pos \0 \1`: Nekopara, Fruit, Cyanotype, Amakano, LSG), others put the plane at
-    // their own PX, PY (Hatsumira, Eden, Yukikoi, Labyrinth) and Himawari's START then moves it onto
-    // its 960x544 screen (its novel window moves its own plane in START, which a MES_SHIFT after START would
-    // undo). The theme's origin is the window image laid at the screen's bottom; each style's
-    // script runs here once on copies of the variables and the config as the window runner starts it
-    // (MES_POS with that origin, then START), and the layout moves to where the plane ends up:
-    // Hatsumira and Yukikoi 1 lower, Eden 1 right and 2 lower.
+    // new window where it goes before the script starts (0x0038b3): with MES_POS when it has a
+    // position, else (0x0e6ee2: none when the game starts) with MES_SHIFT 0 0 0, after which it
+    // asks the script for its place, MES_GETPOS (0x0056ca, 0x0047dc), and keeps that as the
+    // position. So the first window, the theme's "default" style, sets the place by its own PX, PY
+    // and the windows after it are sent there. (The scripts' `send 0x700 x y` after a drag, event
+    // 1792 at 0x011e6f, sets it too; dragging is not offered here.) Some scripts take the position
+    // (`pl pos \0 \1`: Nekopara, Fruit, Cyanotype, Amakano, LSG), others put the plane at their
+    // own PX, PY (Hatsumira, Eden, Yukikoi, Labyrinth), and a START may move it on (Himawari's).
+    // Each style's script runs here once on copies of the variables and the config as the window
+    // runner starts it (MES_POS, then START), and the layout, worked out with the window image at
+    // the screen's bottom, moves to where the plane ends up.
+    auto loadScript = [&](const WindowLayout& L, VarStore& vars, FesInstance::Config& config) {
+        for (int i = 0; i < 3; ++i) vars.setStr(900 + i, L.images[i]);
+        return FesInstance::load(assets_, vars, L.script, 0, &config, nullptr);
+    };
+    std::optional<std::pair<int32_t, int32_t>> saved;
+    if (const WindowLayout* first = theme_.find("default"); first && !first->script.empty()) {
+        VarStore vars = vars_;
+        FesInstance::Config config = engineConfig_;
+        auto fes = loadScript(*first, vars, config);
+        if (fes && fes->hasLabel("MES_SHIFT") && fes->hasLabel("MES_GETPOS")) {
+            fes->invoke("MES_SHIFT", {0, 0, 0});
+            fes->invoke("MES_GETPOS", {0, 0});
+            saved = {fes->local(0), fes->local(1)};
+        }
+    }
     for (auto& [style, L] : theme_.styles) {
         if (L.script.empty() || L.windowPlane.empty()) continue;
         VarStore vars = vars_;
         FesInstance::Config config = engineConfig_;
-        for (int i = 0; i < 3; ++i) vars.setStr(900 + i, L.images[i]);
-        auto fes = FesInstance::load(assets_, vars, L.script, 0, &config, nullptr);
+        // Without one (no "default" window) the image's own place stands in (fitted).
+        L.posX = saved ? saved->first : L.originX, L.posY = saved ? saved->second : L.originY;
+        auto fes = loadScript(L, vars, config);
         if (!fes) continue;
-        if (fes->hasLabel("MES_POS")) fes->invoke("MES_POS", {L.originX, L.originY});
+        if (fes->hasLabel("MES_POS")) fes->invoke("MES_POS", {L.posX, L.posY});
         else fes->setPosition(L.windowPlane, L.originX, L.originY);
         uint64_t frame = 0;
         while (!fes->startedUp() && frame < 600) fes->tick(++frame);

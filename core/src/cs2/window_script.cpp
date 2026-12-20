@@ -48,11 +48,11 @@ void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t
                     instance_->setSizeClip({L->windowPlane});
                 stateDirty_ = true;  // after #START has run (it initialises the button states)
                 // The engine places the window through the script before it starts: MES_POS with the
-                // window's default position, which some scripts take and others replace with their
+                // position it keeps (Game::placeWindowLayouts), which some scripts take and others replace with their
                 // own (PX, PY) (Himawari's START then shifts its 1280x720-sized window from there onto
                 // the 960x544 screen).
                 if (instance_->hasLabel("MES_POS")) {
-                    instance_->invoke("MES_POS", {L->originX, L->originY});
+                    instance_->invoke("MES_POS", {L->posX, L->posY});
                 } else if (!L->windowPlane.empty()) {
                     instance_->setPosition(L->windowPlane, L->originX, L->originY);
                 }
