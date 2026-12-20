@@ -264,7 +264,50 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         if (stopAllMotion == 0) {
             for (auto& [id, layer] : layers) stepLayer(layer, dt);
         }
+        if (!parts.empty()) stepScrolls();
         buildPose();
+    }
+
+    // --- The texture animations (CModelTextureAnimationManager, CModel +0x220) ---
+    // An entry (0x44 bytes): the map (0 the diffuse map: setAnimationColorUV, CModel +0x134; 1 the
+    // normal map: setAnimationBumpUV, +0x138; 2 the specular map: +0x13c, which no native reaches),
+    // the mesh and material names, the offset so far (+0x34) and the speed (+0x3c) a frame.
+    struct TextureScroll {
+        int32_t map = 0;
+        std::string mesh, material;
+        std::array<float, 2> offset{}, speed{};
+    };
+    std::vector<TextureScroll> scrolls;
+    float scrollTimeScale = 1.0f;  // the manager's +0x24 (1 as made; setTimeScale)
+    // 0x4fb740: the entry of the same map, mesh and material starts again from offset 0 at the new
+    // speed (kept even at speed 0); else a speed other than (0, 0) adds an entry.
+    void setScroll(int32_t map, const std::string& mesh, const std::string& material, std::array<float, 2> speed) {
+        for (auto& e : scrolls) {
+            if (e.map == map && e.mesh == mesh && e.material == material) {
+                e.offset = {0.0f, 0.0f};
+                e.speed = speed;
+                return;
+            }
+        }
+        if (speed[0] != 0.0f || speed[1] != 0.0f) scrolls.push_back({map, mesh, material, {0.0f, 0.0f}, speed});
+    }
+    // 0x4fb9f0 (the end of CModel's update 0x4ef0b0, once a model is loaded): each offset moves by its
+    // speed x the time scale (a frame's, not the frame's time), then goes to the scene model's subsets
+    // of that mesh and material (Mware CSceneModel +0x124 / +0x128 / +0x12c, 0x10070460 ..: the names
+    // compared whole) as the map's texcoord offset (the subset's +0x100 / +0x108 / +0x110).
+    void stepScrolls() {
+        for (auto& e : scrolls) {
+            e.offset[0] = e.offset[0] + e.speed[0] * scrollTimeScale;
+            e.offset[1] = e.offset[1] + e.speed[1] * scrollTimeScale;
+            for (auto& p : parts) {
+                if (p.name != e.mesh) continue;
+                for (auto& m : p.materials) {
+                    if (m.name != e.material) continue;
+                    auto& dst = e.map == 0 ? m.scene.uvOffset : e.map == 1 ? m.scene.normalUvOffset : m.scene.specularUvOffset;
+                    dst = e.offset;
+                }
+            }
+        }
     }
 
     // --- The motion controller (CAnimationController 0x10175590) ---
@@ -742,17 +785,17 @@ SQInteger setDiffuseColor(HSQUIRRELVM v) {
     }
     return 0;
 }
-// setAnimationColorUV(mesh, material, u, v) (0x490640 -> +0x134) and setAnimationBumpUV (+0x138):
-// the maps' scroll. Fitted: the colour map's offset set (the bump map is not drawn).
+// setAnimationColorUV(mesh, material, u, v) (0x490640 -> +0x134, 0x4eef10) and setAnimationBumpUV
+// (0x490750 -> +0x138, 0x4eef30): the diffuse / normal map's scroll speed a frame (0x4fb740 with map
+// 0 / 1); the update moves the offset (ModelObject::stepScrolls).
 SQInteger setAnimationColorUV(HSQUIRRELVM v) {
     MODEL_SELF
-    std::array<float, 2> uv{argFloat(v, 4), argFloat(v, 5)};
-    o->forMaterials("", argString(v, 2), argString(v, 3), [&](ModelMaterialState& m) { m.resource.uvOffset = m.scene.uvOffset = uv; });
+    o->setScroll(0, argString(v, 2), argString(v, 3), {argFloat(v, 4), argFloat(v, 5)});
     return 0;
 }
 SQInteger setAnimationBumpUV(HSQUIRRELVM v) {
     MODEL_SELF
-    (void)o;
+    o->setScroll(1, argString(v, 2), argString(v, 3), {argFloat(v, 4), argFloat(v, 5)});
     return 0;
 }
 
@@ -1149,6 +1192,7 @@ SQInteger beginSpline(HSQUIRRELVM v) {
 SQInteger setTimeScale(HSQUIRRELVM v) {
     MODEL_SELF
     float s = argFloat(v, 2);
+    o->scrollTimeScale = s;  // 0x4ef2b0: the texture animations' +0x24 too
     o->timeScale = s;
     for (Tween* t : {&o->scale, &o->rotate, &o->move, &o->spline.t}) t->timeScale = s;
     if (o->shake) o->shake->setTimeScale(s);

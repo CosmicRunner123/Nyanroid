@@ -56,11 +56,12 @@ void Renderer::setModelScene(const diesel::ModelBatch& b) {
     glUniform3fv(loc("uLightColor"), 1, b.lightColor.data());
     glUniform3fv(loc("uLight"), 1, b.lightDirection.data());
     glUniform3fv(loc("uEye"), 1, b.eye.data());
-    // The point lights (0x10065de0: at most the effect's 16).
-    int n = static_cast<int>(std::min<size_t>(b.lights.size(), 16));
+    // The point lights: the 16 nearest the camera when more are listed (0x100616d0, 0x10065de0).
+    const std::vector<diesel::ModelLight> lights = diesel::selectPointLights(b.lights, b.eye);
+    int n = static_cast<int>(lights.size());
     glUniform1i(loc("uPointCount"), n);
     for (int i = 0; i < n; ++i) {
-        diesel::PointLightShading l = diesel::pointLightShading(b.lights[static_cast<size_t>(i)]);
+        diesel::PointLightShading l = diesel::pointLightShading(lights[static_cast<size_t>(i)]);
         std::string k = "[" + std::to_string(i) + "]";
         glUniform3fv(loc(("uPointPos" + k).c_str()), 1, l.position.data());
         glUniform3fv(loc(("uPointColor" + k).c_str()), 1, l.color.data());
@@ -117,6 +118,8 @@ void Renderer::setModelSubset(const diesel::ModelSubsetDraw& s, const diesel::Mo
     glUniform1f(loc("uRimPower"), s.rimPower);
     glUniform1f(loc("uRimEffective"), s.rimEffective);
     glUniform2fv(loc("uUvOffset"), 1, s.uvOffset.data());
+    glUniform2fv(loc("uSpecUvOffset"), 1, s.specularUvOffset.data());
+    glUniform2fv(loc("uNormalUvOffset"), 1, s.normalUvOffset.data());
     glUniform1i(loc("uAlphaTest"), s.alphaTest ? 1 : 0);
     glUniform1f(loc("uAlphaRef"), s.alphaRef);
     // g_FogEnable: the scene's fog and the subset's (0x1006ca80).

@@ -1994,6 +1994,22 @@ void testModelShading() {
     auto c = scaledColor(0.5f, 0.25f, 1.0f, 2.0f);
     CHECK(near(c[0], 1.0f) && near(c[1], 0.5f) && near(c[2], 2.0f) && near(c[3], 2.0f));
 
+    // The point lights: all of up to 16 as listed; of more, the 16 nearest the eye, nearest first.
+    {
+        std::vector<ModelLight> ls;
+        for (int i = 0; i < 20; ++i) {
+            ModelLight l;
+            l.position = {static_cast<float>(20 - i), 0.0f, 0.0f};
+            ls.push_back(l);
+        }
+        auto few = selectPointLights(std::vector<ModelLight>(ls.begin(), ls.begin() + 16), {0.0f, 0.0f, 0.0f});
+        CHECK(few.size() == 16 && near(few[0].position[0], 20.0f));
+        auto many = selectPointLights(ls, {0.0f, 0.0f, 0.0f});
+        CHECK(many.size() == 16 && near(many[0].position[0], 1.0f) && near(many[15].position[0], 16.0f));
+        auto far = selectPointLights(ls, {100.0f, 0.0f, 0.0f});
+        CHECK(far.size() == 16 && near(far[0].position[0], 20.0f) && near(far[15].position[0], 5.0f));
+    }
+
     MaterialDesc d;
     d.diffuse = {0.2f, 0.4f, 0.6f}, d.diffusePower = 0.5f;
     d.ambient = {0.1f, 0.3f, 0.9f}, d.ambientPower = 2.0f;

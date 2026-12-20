@@ -23,6 +23,9 @@ struct ModelSubsetDraw {
     std::array<float, 3> ambient{}, emissive{}, specular{};
     float specularPower = 0.0f;
     std::array<float, 2> uvOffset{};          // the diffuse map's scroll, as far as it has run
+    // The normal and specular maps' scrolls (g_NormalMap_TexcoordOffset, g_SpecularMap_TexcoordOffset:
+    // the scene subset's +0x1ec and +0x1d4, which setAnimationBumpUV and CModel +0x13c run).
+    std::array<float, 2> normalUvOffset{}, specularUvOffset{};
     int32_t blendMode = 0;                    // MaterialDesc::blendMode (0 opaque, 1 alpha, 2 add, ...)
     bool alphaTest = false;
     float alphaRef = 0.0f;                    // 0..1

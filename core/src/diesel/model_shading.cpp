@@ -1,5 +1,6 @@
 #include "nyan/diesel/model_shading.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "nyan/diesel/sprite_geometry.hpp"
@@ -105,6 +106,19 @@ std::array<float, 3> pointLightAt(const PointLightShading& l, const std::array<f
     float spot = l.spotDir[0] * v[0] + l.spotDir[1] * v[1] + l.spotDir[2] * v[2] - l.spotLimit;
     if (ndl < 0.0f || spot < 0.0f) return {};
     return {ndl * l.color[0] * att, ndl * l.color[1] * att, ndl * l.color[2] * att};
+}
+
+std::vector<ModelLight> selectPointLights(const std::vector<ModelLight>& lights, const std::array<float, 3>& eye) {
+    constexpr size_t kMax = 16;  // CSceneManager +0x528
+    if (lights.size() <= kMax) return lights;
+    auto key = [&](const ModelLight& l) {
+        float x = l.position[0] - eye[0], y = l.position[1] - eye[1], z = l.position[2] - eye[2];
+        return y * y + x * x + z * z;
+    };
+    std::vector<ModelLight> sorted = lights;
+    std::stable_sort(sorted.begin(), sorted.end(), [&](const ModelLight& a, const ModelLight& b) { return key(a) < key(b); });
+    sorted.resize(kMax);
+    return sorted;
 }
 
 }  // namespace nyan::diesel

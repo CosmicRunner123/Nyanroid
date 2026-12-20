@@ -16,7 +16,9 @@ uniform mat4 uWorld;
 uniform mat4 uViewProj;
 uniform vec3 uEye;
 uniform vec3 uLight;            // g_vLight
-uniform vec2 uUvOffset;         // g_DiffuseMap_TexcoordOffset
+uniform vec2 uUvOffset;         // g_DiffuseMap_TexcoordOffset (c210)
+uniform vec2 uSpecUvOffset;     // g_SpecularMap_TexcoordOffset (c211)
+uniform vec2 uNormalUvOffset;   // g_NormalMap_TexcoordOffset (c213)
 uniform float uNormalEnabled;   // g_NormalMap_Enabled
 out vec4 vColor;
 out vec4 vUv;     // diffuse map xy, specular map zw
@@ -35,8 +37,8 @@ void main() {
     // D3D's clip space (z 0..w) to GL's; the back buffer's rows run from the top.
     gl_Position = vec4(c.x, -c.y, c.z * 2.0 - c.w, c.w);
     vColor = aColor;
-    vUv = vec4(aUv + uUvOffset, aUv);
-    vUvN = aUv;
+    vUv = vec4(aUv + uUvOffset, aUv + uSpecUvOffset);
+    vUvN = aUv + uNormalUvOffset;
     vec3 n = nrm(mat3(uWorld) * aNormal);
     vec3 v = nrm(uEye - w.xyz);
     vec3 t = nrm(mat3(uWorld) * aTangent);

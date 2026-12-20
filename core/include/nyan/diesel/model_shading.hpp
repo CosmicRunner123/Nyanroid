@@ -9,6 +9,7 @@
 // do what the effect's compiled shaders do with them.
 
 #include <array>
+#include <vector>
 
 #include "nyan/diesel/model.hpp"
 #include "nyan/diesel/model_draw.hpp"
@@ -53,5 +54,14 @@ PointLightShading pointLightShading(const ModelLight& l);
 // is the effect's 1). `n` is the surface normal as the shader has it (not normalized again).
 std::array<float, 3> pointLightAt(const PointLightShading& l, const std::array<float, 3>& pos,
                                   const std::array<float, 3>& n);
+
+// The point lights a frame's scene draws with (Mware.dll: CSceneManager 0x100616d0 before the light
+// pass, then 0x10065de0). The effect takes at most 16 (the manager's +0x528, set to 16 by its
+// constructor 0x100595a0). With 16 or more lights listed, 0x100616d0 keys each by its squared distance
+// to the camera's position (the camera's +0x3c interface, +0x44) and sorts the list by it, nearest
+// first (std::sort with 0x10061840: a < b), and copies its first 16 into a second list; the light pass
+// takes the second list when more than 16 are listed and the whole (sorted) list otherwise, so the
+// 16 nearest lights draw. Fitted: ties keep their listed order (std::sort leaves them unspecified).
+std::vector<ModelLight> selectPointLights(const std::vector<ModelLight>& lights, const std::array<float, 3>& eye);
 
 }  // namespace nyan::diesel
