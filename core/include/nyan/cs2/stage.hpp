@@ -165,6 +165,10 @@ std::array<float, 9> rotation3x3(float degX, float degY, float degZ);
 // 0x57ca10): 1000 / (1000 - z), nothing from 1000 on.
 float planePerspective(float z);
 
+// Which channel of a mask picture its number (StageImage::maskChannel, 1..4) reads, as 0-3 red, green,
+// blue, alpha: the engine takes the pixel's byte number - 1 of B, G, R, A (cs2.exe 0x58e3c0).
+constexpr uint8_t maskByteChannel(int number) { return number <= 1 ? 2 : number == 2 ? 1 : number == 3 ? 0 : 3; }
+
 // One image slot, e.g. `cg 0`. Everything is in virtual-screen pixels.
 struct StageImage {
     std::string spec;                // name as written in the script (for saves/debugging)
@@ -193,8 +197,9 @@ struct StageImage {
 
     int32_t plane = 0;                // plane this image is drawn through
     // `\mr` `\mg` `\mb` `\ma` after the image's numbers (sscript's load, Amakano 0x01cfb6: object
-    // field +760 = 1..4, native 728 -> kcImage +0x4c): the image is its plane's mask, that channel
-    // limiting where the plane's other images show; it is not drawn itself. 0: an ordinary image.
+    // field +760 = 1..4, native 728 -> kcImage +0x4c): the image is a mask on its plane, limiting
+    // what the images under it show where it lies (StageRenderer::maskedSurface); it is not drawn
+    // itself. 0: an ordinary image.
     uint8_t maskChannel = 0;
     // `\lr` `\ud` `\r90` `\r180` `\r270` after the image's numbers (sscript's load, Amakano
     // 0x01cd75: object +756 |= 1, 2, 0x10, 0x20, 0x30; then 0x095931 calls native 727 with 1 / 0 and

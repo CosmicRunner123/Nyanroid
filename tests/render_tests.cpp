@@ -134,6 +134,15 @@ struct StageRendererTest {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return out;
     }
+    // A picture "@mask" of one colour (its width, height and RGBA) for the images that name it.
+    static void maskPicture(StageRenderer& r, int w, int h, std::array<uint8_t, 4> rgba) {
+        r.opt_.externalTexture = [=](const std::string&, int& ow, int& oh, Bytes& out) {
+            ow = w, oh = h;
+            for (int i = 0; i < w * h; ++i) out.insert(out.end(), rgba.begin(), rgba.end());
+            return true;
+        };
+        r.missingTextures_.erase("@mask");
+    }
     // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
     // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
     // red of the 4x4 target's middle pixel.
@@ -224,9 +233,7 @@ void testRuby(nyan::render::StageRenderer& r) {
     CHECK_EQ(g.size(), size_t{7});
 }
 
-// A plane's mask image limits the plane through the channel its option names (`\\mr` `\\mg` `\\mb`
-// `\\ma`: sscript's load, Happiness 2 0x01d76c..0x01d8d8, object +760 = 1..4): Happiness 2's
-// `\\mr` mask is opaque, its fade in the colour.
+// The channels a mask can be read through.
 void testMaskChannel(nyan::render::StageRenderer& r) {
     const uint8_t rgba[4] = {200, 100, 50, 255};
     const int want[4] = {200, 100, 50, 255};
@@ -293,6 +300,44 @@ void testBaseImage(nyan::render::StageRenderer& r) {
     CHECK_EQ(a, 0xFF0000u);
     CHECK_EQ(b, 0u);
     CHECK_EQ(c, 0u);
+}
+
+// A mask image on a plane (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4: byte number - 1 of its B, G, R, A
+// pixels, cs2.exe 0x58e3c0) limits the images under it, not those above, and nothing on the plane
+// shows beside it (sscript's native 339).
+void testMaskImage(nyan::render::StageRenderer& r) {
+    using namespace nyan::cs2;
+    CHECK_EQ(int{maskByteChannel(1)}, 2);
+    CHECK_EQ(int{maskByteChannel(2)}, 1);
+    CHECK_EQ(int{maskByteChannel(3)}, 0);
+    CHECK_EQ(int{maskByteChannel(4)}, 3);
+    StageRendererTest::maskPicture(r, 100, 100, {51, 102, 153, 255});
+    auto solid = [](int32_t x, int32_t width, uint32_t argb) {
+        StageImage img;
+        img.solid = true;
+        img.solidColor = argb;
+        img.solidWidth = width, img.solidHeight = 100;
+        img.x = Tween::constant(x);
+        img.plane = 1;
+        return img;
+    };
+    const int want[4] = {153, 102, 51, 255};
+    for (uint8_t number = 1; number <= 4; ++number) {
+        Stage stage;
+        stage.planes[1] = Plane{};
+        stage.layer(Layer::Bg)[0] = solid(0, 200, 0xFFFFFFFFu);  // under the mask, and beside it
+        StageImage& mask = stage.layer(Layer::Bg)[1];
+        mask.parts = {"@mask"};
+        mask.plane = 1;
+        mask.maskChannel = number;
+        stage.layer(Layer::Bg)[2] = solid(50, 150, 0xFF00FF00u);  // above it
+        stage.layer(Layer::Bg)[0].depth = 1, mask.depth = 2, stage.layer(Layer::Bg)[2].depth = 3;
+        CHECK(r.captureBase(stage, 1, 0));
+        const auto [under, above, beside] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
+        CHECK(std::abs(static_cast<int>(under & 0xFF) - want[number - 1]) <= 2);
+        CHECK_EQ(above, 0x00FF00u);
+        CHECK_EQ(beside, 0u);
+    }
 }
 
 // An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
@@ -894,6 +939,7 @@ int main() {
         testPunctuationRuns(renderer);
         testRuby(renderer);
         testMaskChannel(renderer);
+        testMaskImage(renderer);
         testImageSlotUnturned(renderer);
         testPlanePerspective(renderer);
         testBaseImage(renderer);

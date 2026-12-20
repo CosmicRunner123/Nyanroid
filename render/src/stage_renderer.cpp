@@ -352,6 +352,10 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &surface_.fbo);
         glDeleteTextures(1, &surface_.tex);
     }
+    if (masked_.fbo) {
+        glDeleteFramebuffers(1, &masked_.fbo);
+        glDeleteTextures(1, &masked_.tex);
+    }
     for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
@@ -1823,6 +1827,103 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     }
 }
 
+// A plane with a mask image on it (`\\ma`: Amakano 2's split screens and round portrait cut-outs),
+// composed as the engine composes every plane: its images into the plane's window of video memory in
+// their depth order, one after another (Happiness 2 0x64d550). sscript's load keeps the option word
+// as a number (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4 in object +760: Happiness 2 0x01d76c..0x01d8d8,
+// Nekopara 0x01c1dd, Amakano 2 0x01cfbc, Hatsumira 0x01a302, Fruit 0x01705c), and the commit hands
+// it to the picture (native 728, cs2.exe 0x55a5d0 -> kcImage +0x4c). The composer reads it there
+// (0x4837f0) and draws such a picture with another routine (0x58c8c0's table 0x9956f4): where it
+// lies, the alpha of what is composed so far becomes ((alpha + 1) * (m + 1) - 1) >> 8, m the
+// picture's byte number - 1 (0x58e3c0; Amakano 2 0x61a2f0, Cyanotype 0x58ea50, Nekopara 0x688ee0,
+// grisaia.exe 0x540390, REBELLIONS 0x556e40). So images above the mask keep their alpha. A pixel's
+// bytes are blue, green, red, alpha: `\\mr` reads the blue. Happiness 2's only `\\mr` mask (6 uses)
+// is grey and opaque, its fade in the colour. Beside the mask nothing on the plane shows: every
+// update sscript cuts each plane's rectangle (+764) down to its mask pictures' (0x092ef4, native
+// 218) and clips all the plane's pictures to it (0x097efb, native 339 -> message 0x127; the same in
+// Fruit, Nekopara, Amakano 2, Hatsumira, Cyanotype and Yukikoi).
+GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
+                                    uint64_t frame, float& width, float& height) {
+    const auto win = vramWindow(stage, n);
+    const int w = std::clamp(win ? (*win)[2] : opt_.virtualWidth, 1, 4096);
+    const int h = std::clamp(win ? (*win)[3] : opt_.virtualHeight, 1, 4096);
+    width = static_cast<float>(w), height = static_cast<float>(h);
+    GLint fboWas = 0, vp[4];
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fboWas);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    if (!masked_.fbo || maskedW_ != w || maskedH_ != h) {
+        if (masked_.fbo) {
+            glDeleteFramebuffers(1, &masked_.fbo);
+            glDeleteTextures(1, &masked_.tex);
+        }
+        glGenTextures(1, &masked_.tex);
+        glBindTexture(GL_TEXTURE_2D, masked_.tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        setTexParams(GL_LINEAR);
+        glGenFramebuffers(1, &masked_.fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, masked_.fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, masked_.tex, 0);
+        maskedW_ = w, maskedH_ = h;
+    }
+    const float targetWWas = targetW_, targetHWas = targetH_;
+    const GLuint maskWas = screenMask_;
+    const Rect maskRectWas = screenMaskRect_;
+    const uint8_t maskChannelWas = screenMaskChannel_;
+    screenMask_ = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, masked_.fbo);
+    glViewport(0, 0, w, h);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(w, h);
+    const PlaneXform flat;
+    auto draw = [&](const PlaneItem& it, ImageMask* mask) {
+        auto sh = opt_.imageShift.find({it.layer, it.index});
+        const float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
+        const float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
+        drawImage(*it.img, frame, flat, 1.0f, 0, 0, sx + it.offX, sy + it.offY, mask);
+    };
+    float x0 = 0, y0 = 0, x1 = width, y1 = height;
+    for (const auto& it : items) {
+        if (it.img->maskChannel == 0) continue;
+        ImageMask m;
+        draw(it, &m);
+        if (!m.tex) continue;
+        x0 = std::max(x0, std::floor(m.rect.x)), y0 = std::max(y0, std::floor(m.rect.y));
+        x1 = std::min(x1, std::ceil(m.rect.x + m.rect.w)), y1 = std::min(y1, std::ceil(m.rect.y + m.rect.h));
+    }
+    GLint boxWas[4];  // the plane's own clip, which the caller turns on again
+    glGetIntegerv(GL_SCISSOR_BOX, boxWas);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(static_cast<GLint>(x0), static_cast<GLint>(height - y1), static_cast<GLsizei>(std::max(0.0f, x1 - x0)),
+              static_cast<GLsizei>(std::max(0.0f, y1 - y0)));
+    for (const auto& it : items) {
+        if (it.img->maskChannel == 0) {
+            draw(it, nullptr);
+            continue;
+        }
+        ImageMask m;
+        draw(it, &m);
+        if (!m.tex) continue;
+        flush();
+        // The surface holds premultiplied colour: its colour goes down with its alpha.
+        glBlendFuncSeparate(GL_ZERO, GL_SRC_ALPHA, GL_ZERO, GL_SRC_ALPHA);
+        screenMask_ = m.tex, screenMaskRect_ = m.rect;
+        screenMaskChannel_ = cs2::maskByteChannel(it.img->maskChannel);
+        quad(Mode::Solid, 0, m.rect, 0, 0, 0, 0, 0xFFFFFFFFu, 1.0f);
+        flush();
+        screenMask_ = 0;
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }
+    flush();
+    glDisable(GL_SCISSOR_TEST);
+    glScissor(boxWas[0], boxWas[1], boxWas[2], boxWas[3]);
+    screenMask_ = maskWas, screenMaskRect_ = maskRectWas, screenMaskChannel_ = maskChannelWas;
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fboWas));
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    begin(static_cast<int>(targetWWas), static_cast<int>(targetHWas));
+    return masked_.tex;
+}
+
 void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
                                      const PlaneXform& xf, uint64_t frame, bool clip) {
     auto pit = stage.planes.find(n);
@@ -1909,45 +2010,29 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
                       xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         }
     }
-    // A mask image on the plane (`\\ma`, Amakano 2's split screens and round portrait cut-outs) is
-    // not drawn: one channel of it limits where the plane's other images show. sscript's load keeps
-    // the option word as the channel (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4 in object +760: Happiness 2
-    // 0x01d76c..0x01d8d8, Nekopara 0x01c1dd, Amakano 2 0x01cfbc, Hatsumira 0x01a302, Fruit
-    // 0x01705c), and the commit hands it to the picture (Happiness 2 sscript 0x096923: native 728
-    // with the handle, cs2.exe 0x55a5d0 -> kcImage +0x4c by 0x594d50; an FE MASK column goes the
-    // same way, 0x653fc0 / 0x5607f0; grisaia.exe's setter 0x5446e0). Where the draw reads it was
-    // not found, so which channel each value takes is fitted: 1-3 red, green, blue, 4 alpha.
-    // Happiness 2's only `\\mr` mask (6 uses) is opaque with its fade in the colour, so read as
-    // alpha it masked nothing and the close-ups ended in hard edges; read as red they fade out.
-    const GLuint savedMask = screenMask_;
-    const Rect savedMaskRect = screenMaskRect_;
-    const uint8_t savedMaskChannel = screenMaskChannel_;
-    for (const auto& it : items) {
-        if (it.img->maskChannel == 0) continue;
-        auto sh = opt_.imageShift.find({it.layer, it.index});
-        float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
-        float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-        ImageMask m;
-        drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY, &m);
+    if (std::any_of(items.begin(), items.end(), [](const PlaneItem& it) { return it.img->maskChannel != 0; })) {
         flush();
-        screenMask_ = m.tex;
-        screenMaskRect_ = m.rect;
-        screenMaskChannel_ = static_cast<uint8_t>(std::clamp<int>(it.img->maskChannel, 1, 4) - 1);
-        if (!m.tex) screenMaskRect_ = {0, 0, 0, 0};
-        break;
-    }
-    for (const auto& it : items) {
-        if (it.img->maskChannel != 0) continue;
-        auto sh = opt_.imageShift.find({it.layer, it.index});
-        float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
-        float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-        drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
-    }
-    if (screenMask_ != savedMask || screenMaskRect_.w != savedMaskRect.w || screenMaskChannel_ != savedMaskChannel) {
+        if (stencil) glDisable(GL_STENCIL_TEST);
+        if (scissor) glDisable(GL_SCISSOR_TEST);
+        const uint8_t blend = blendMode_;
+        float w = 0, h = 0;
+        const GLuint tex = maskedSurface(stage, n, items, frame, w, h);
+        if (blend) setBlendMode(blend);
+        if (stencil) glEnable(GL_STENCIL_TEST);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        const Vec2 c[4] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+        premul_ = true;
+        planeQuad(Mode::Texture, tex, xf, c, 0, 1, 1, 0, xf.color | 0xFF000000u,
+                  xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         flush();
-        screenMask_ = savedMask;
-        screenMaskRect_ = savedMaskRect;
-        screenMaskChannel_ = savedMaskChannel;
+        premul_ = false;
+    } else {
+        for (const auto& it : items) {
+            auto sh = opt_.imageShift.find({it.layer, it.index});
+            float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
+            float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
+            drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
+        }
     }
     if (stencil || scissor) {
         flush();

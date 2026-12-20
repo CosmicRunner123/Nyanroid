@@ -341,6 +341,10 @@ private:
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
     void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, uint64_t frame);
+    // The plane's images composed flat with its mask images applied (premultiplied, its first row at
+    // v 1), and its size.
+    GLuint maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame,
+                         float& width, float& height);
     void drawPlaneContent(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, const PlaneXform& xf,
                           uint64_t frame, bool clip = true);
     void drawRaster(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, const PlaneXform& xf,
@@ -497,6 +501,8 @@ private:
     bool haveBase_ = false;
     Texture baseTexture_;  // what texture() hands out for kBaseTexture
     Target surface_;  // a plane drawn flat for `raster`, sized to its mesh
+    Target masked_;   // a plane with a mask image, composed flat (maskedSurface)
+    int maskedW_ = 0, maskedH_ = 0;
     // A plane's own cross-fade (`draw ... <plane>`): its images before and after, and their mix.
     std::optional<std::pair<int32_t, int32_t>> novelEnd_;
     GLuint movieTex_ = 0;
