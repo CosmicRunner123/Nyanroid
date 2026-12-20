@@ -363,17 +363,20 @@ void ScenePlayer::block(State s) {
     // blocks in one of our frames).
     priors_.clear();
     if (s == State::Choice) choiceShown_ = capture();
-    // The message's way back from the log, at its first wait (a continued `\@` message keeps it).
-    if (s == State::Input && logCurrent_ && !log_.empty() && !log_.back().point) {
-        if (auto r = capture()) {
-            SaveFile f;
-            f.resume = std::move(*r);
-            log_.back().point = std::make_shared<const Bytes>(encodeSave(f, frame_));
-        }
-    }
+    if (s == State::Input) logPoint();
     if (startPointPending_ && (s == State::Input || s == State::Choice)) {
         startPointPending_ = false;
         lastChoice_ = capture();
+    }
+}
+
+// The message's way back from the log, at its first wait (a continued `\@` message keeps it).
+void ScenePlayer::logPoint() {
+    if (!logCurrent_ || log_.empty() || log_.back().point) return;
+    if (auto r = capture()) {
+        SaveFile f;
+        f.resume = std::move(*r);
+        log_.back().point = std::make_shared<const Bytes>(encodeSave(f, frame_));
     }
 }
 
@@ -539,6 +542,68 @@ void ScenePlayer::load(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     stopSceneBgm();
     bgm_.clear();
     restore(r, keepFrom, keepTo);
+    rerunAt_ = r.pc;
+    rerunLogs_ = true;
+    if (!rerunHeld_) rerunStep();
+}
+
+void ScenePlayer::rerunStep() {
+    if (!rerunAt_) return;
+    rerunStepSounds(*std::exchange(rerunAt_, std::nullopt));
+    // The same run of the step writes it into the log again (0x012eda -> native 977).
+    if (std::exchange(rerunLogs_, false) && state_ == State::Input && !shown_.window.text.empty()) {
+        logMessage();
+        logPoint();
+    }
+    blockVoices_.clear();  // a return's entry has them
+}
+
+// A load and the returns (the Previous Option, the backlog) end in the story mode with the step
+// about to run, not at its wait: the load reads the step's number back with its line set to 0
+// (Amakano 2 0x0b629b, 0x015422) and goes to state 1, sub-step 2 (0x0d317f); the returns run the
+// scene in state 25 up to the step, not into it (0x0e2080 / 0x0e20c4), then the same (0x0e2e7d).
+// While that state runs, `se` and `pcm` lines start nothing (0x05740b: the mode is not 1); the step
+// itself runs in mode 1, so its sound effects and voices are heard again. Nekopara 0x0c9e94,
+// 0x0d90c5 and 0x055a39, Cyanotype / Happiness 2 0x0d3d96, 0x0e3ce6 and 0x057d38, Fruit 0x094897
+// and 0x038f4d the same. Nyanroid brings the step's pictures back as they ended and runs only its
+// sound lines. Fitted: they run at once, without the step's waits between them.
+void ScenePlayer::rerunStepSounds(size_t end) {
+    if (!scene_ || state_ == State::Ended) return;
+    const auto& lines = scene_->lines();
+    end = std::min(end, lines.size());
+    auto wait = [&](size_t i) { return lines[i].type == CstLineType::Input || lines[i].type == CstLineType::Page; };
+    if ((state_ == State::Input || state_ == State::Choice) && end > 0 && wait(end - 1)) --end;
+    size_t from = end;
+    while (from > 0 && !wait(from - 1)) --from;
+    for (size_t i = from; i < end; ++i) {
+        if (lines[i].type != CstLineType::Command) continue;
+        // The command word, after any `if (...)`.
+        std::string_view word = lines[i].text;
+        while (word.starts_with("if")) {
+            const size_t open = word.find_first_not_of(" \t", 2);
+            if (open == std::string_view::npos || word[open] != '(') break;
+            size_t at = open;
+            for (int depth = 0; at < word.size(); ++at) {
+                if (word[at] == '(') ++depth;
+                else if (word[at] == ')' && --depth == 0) break;
+            }
+            at = at < word.size() ? word.find_first_not_of(" \t", at + 1) : std::string_view::npos;
+            word = at == std::string_view::npos ? std::string_view{} : word.substr(at);
+        }
+        word = word.substr(0, word.find_first_of(" \t"));
+        if (word != "se" && word != "pcm") continue;
+        lineUtf8_ = lines[i].utf8;
+        command(lines[i].text.find('%') != std::string::npos ? assets_.expand(lines[i].text) : lines[i].text);
+        lineUtf8_ = false;
+    }
+}
+
+void ScenePlayer::returnTo(const Resume& r, int32_t keepFrom, int32_t keepTo) {
+    blockVoices_.clear();
+    messageVoices_.clear();
+    restore(r, keepFrom, keepTo);
+    rerunAt_ = r.pc;
+    if (!rerunHeld_) rerunStep();
 }
 
 bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
@@ -568,12 +633,8 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
     messageOpen_ = false;
     restore(f.resume, keepFrom, keepTo);
     logCurrent_ = state_ == State::Input;  // the entry is the message on screen again
-    // Fitted: the engine replays the entry's step after a return (state 25), so its `pcm` lines run
-    // again and refill the list; Nyanroid restores a snapshot without them, so the list comes from
-    // the entry (the window's replay button keeps working on the message, as it did before).
-    if (logCurrent_) {
-        for (const auto& [ch, name] : log_.back().voices) messageVoices_[ch] = name;
-    }
+    rerunAt_ = f.resume.pc;
+    if (!rerunHeld_) rerunStep();
     return true;
 }
 
@@ -589,6 +650,8 @@ void ScenePlayer::stopSceneBgm() {
 void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     using K = MediaCommand::Kind;
     ++restoreCount_;
+    rerunAt_.reset();
+    rerunLogs_ = false;
     closeScreen();
     // The load's last part (Amakano 1's sscript 0x0ae924, called last by the load 0x0a96de; Amakano+
     // 0x0b0e44, Amakano 2 0x0b7ff2, Cyanotype / Happiness 2 0x0b8abd, Nekopara 0x0b36e1, Labyrinth
@@ -656,6 +719,7 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     media_.push_back({K::StopSe, -1});
     media_.push_back({K::StopVoice, -1});
     voiceChannels_.clear();
+    voicesCarried_.clear();
     lipLinks_.clear();
     soundUntil_.clear();
     // The load (Nekopara's sscript 0x0b0a29; Happiness 2 / Cyanotype 0x0b5d19, Amakano 2 0x0b524e,
@@ -767,6 +831,7 @@ void ScenePlayer::tick() {
         ScenePlayer* p;
         ~AtEnd() { p->stepAnimations(); }
     } atEnd{this};
+    updateEmoteLips();
     stepEmotes();
     stepParticles();
     stepSoundPositions();
@@ -1028,13 +1093,16 @@ void ScenePlayer::advance() {
             // Leaving a message stops every bank's lip sync, whether its voice plays on or not:
             // sscript's advance (0x0893bd..0x089434) calls 0xc8613, PlayLip(bank, 0) for the
             // E-mote banks 67-78; the next line's voice starts them again.
-            for (Stage* st : {&shown_, &pending_}) {
-                for (auto& [i, img] : st->layer(Layer::Mpl)) img.emoteVoice.clear();
-            }
+            stopEmoteLips();
             // And with contvoice off every voice stops (Nekopara 0x086711: m[0x800000f8], which
             // main.kcs's native 359 ties to the config's contvoice, 0x119a0; 0x0a4d0e stops channels
             // 12-21); with it on they play until another voice starts (0x0a4d79 marks them).
-            if (!contVoice_) media_.push_back({MediaCommand::Kind::StopVoice, -1});
+            if (!contVoice_) {
+                media_.push_back({MediaCommand::Kind::StopVoice, -1});
+                voiceChannels_.clear();
+                std::erase_if(soundUntil_, [](const auto& e) { return e.first.first == 2; });
+            }
+            for (const auto& [ch, v] : voiceChannels_) voicesCarried_.insert(ch);
             // Fruit's advance resets the voice records there (0x06470b -> 0x07cbba, native 156 and
             // the name emptied, 0x07a7e0; REBELLIONS 0x073b46 -> 0x09018f, Ikinari 0x06259a ->
             // 0x07aa15), under the system flag m[0x800003f0], taken as contvoice; with it on the
@@ -2953,32 +3021,25 @@ void ScenePlayer::soundPlay(int k, int32_t ch, bool given, std::string name, con
         lastVoice_ = name;
         lastVoiceFrame_ = frame_;
         voiceChannels_[ch] = {name, frame_};
+        voicesCarried_.erase(ch);
         linkLips(ch, name);
         std::erase_if(soundUntil_, [&](const auto& e) {
             return e.first.first == 2 && !(e.first.second >= 0 && e.first.second < 32 && (spare >> e.first.second & 1));
         });
         soundUntil_[{2, ch}] = frame_ + static_cast<uint64_t>(delay) + voiceLength(name);
         if (olderSound_) onceNames_[{2, ch}] = name;  // see onceNames_
-        // The banks whose image matches the voice's sndanm.xml channel follow it with their mouths.
-        if (const auto* lc = emoteProfiles_.lipChannel(name)) {
-            int32_t givenBanks = 0;
-            for (auto& [i, img] : pending_.layer(Layer::Mpl)) {
-                if (givenBanks >= lc->limit) break;
-                std::string spec = img.spec;
-                for (char& c2 : spec) c2 = static_cast<char>(std::tolower(static_cast<unsigned char>(c2)));
-                if (img.emote.empty() || !spec.starts_with(lc->image)) continue;
-                ++givenBanks;
-                if (!img.emoteLip) continue;
-                img.emoteVoice = name;
-                img.emoteVoiceStart = frame_;
-            }
-        }
+        linkEmoteLips(name, frame_);
     } else {
         MediaCommand c{k == 0 ? K::PlayBgm : K::PlaySe, ch, name, k == 0};
         c.volume = level;
         c.delayFrames = static_cast<uint32_t>(delay);
         media_.push_back(c);
         if (k == 0) bgm_[ch] = name;
+        // Any sound's start links the voices playing to the images again (Cyanotype 0x0a6d2a ->
+        // 0x099953, over the 23 records), so to those loaded since.
+        if (exists && !emoteProfiles_.imageLipChannels().empty()) {
+            for (const auto& [c2, v] : voiceChannels_) linkImageLips(c2, v.first);
+        }
         if (k == 1 && exists) soundUntil_[{1, ch}] = frame_ + static_cast<uint64_t>(delay) + voiceLength(name);
         // The record keeps the name of a sound played once while it plays (see onceNames_).
         if (k == 1 && olderSound_) {
@@ -4939,6 +5000,10 @@ void ScenePlayer::linkLips(int32_t channel, const std::string& voice) {
         }
         it = lipLinks_.erase(it);
     }
+    linkImageLips(channel, voice);
+}
+
+void ScenePlayer::linkImageLips(int32_t channel, const std::string& voice) {
     const auto& entries = emoteProfiles_.imageLipChannels();
     if (entries.empty()) return;
     std::string v = voice;
@@ -4959,6 +5024,83 @@ void ScenePlayer::linkLips(int32_t channel, const std::string& voice) {
             }
         }
     }
+}
+
+void ScenePlayer::linkEmoteLips(const std::string& voice, uint64_t start) {
+    // The banks whose image matches the voice's sndanm.xml channel follow it with their mouths.
+    const auto* lc = emoteProfiles_.lipChannel(voice);
+    if (!lc) return;
+    int32_t given = 0;
+    for (auto& [i, img] : pending_.layer(Layer::Mpl)) {
+        if (given >= lc->limit) break;
+        std::string spec = img.spec;
+        for (char& c : spec) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (img.emote.empty() || !spec.starts_with(lc->image)) continue;
+        ++given;
+        if (!img.emoteLip) continue;
+        img.emoteVoice = voice;
+        img.emoteVoiceStart = start;
+        // The bank on screen too, if it is the same: a link made after the frame's commit.
+        auto& on = shown_.layer(Layer::Mpl);
+        if (auto s = on.find(i); s != on.end() && s->second.spec == img.spec && s->second.emoteLip) {
+            s->second.emoteVoice = voice;
+            s->second.emoteVoiceStart = start;
+        }
+    }
+}
+
+void ScenePlayer::stopEmoteLips() {
+    for (Stage* st : {&shown_, &pending_}) {
+        for (auto& [i, img] : st->layer(Layer::Mpl)) img.emoteVoice.clear();
+    }
+}
+
+void ScenePlayer::updateEmoteLips() {
+    // A voice that stops takes its links along (the record's reset, Amakano 2 0x0a4a3d: PlayLip off,
+    // native 924 at 0x0a518b, and both sides' numbers -1; Nekopara 0x0a0b08, Yukikoi 0x0a495a).
+    for (Stage* st : {&shown_, &pending_}) {
+        for (auto& [i, img] : st->layer(Layer::Mpl)) {
+            if (img.emoteVoice.empty()) continue;
+            const bool held = std::any_of(voiceChannels_.begin(), voiceChannels_.end(),
+                                          [&](const auto& v) { return v.second.first == img.emoteVoice; });
+            if (!held) img.emoteVoice.clear();
+        }
+    }
+    // A bank's load, in the frame's update, links every voice playing again if any is (Amakano 2
+    // 0x0c56fc: 0x0a8908, then 0x0c74f1 over the 23 sound records; Yukikoi, Nekopara, LSG and
+    // Hatsumira the same): a character loaded while her voice plays speaks it, and one whose mouth
+    // the replay button stopped goes on. A voice that played on over an advance is left out (+200 bit
+    // 32, set by 0x0a8ce1 from the advance, 0x0893e6; tested at 0x0c75a9).
+    if (!std::exchange(emoteLipsRelink_, false)) return;
+    for (const auto& [ch, v] : voiceChannels_) {
+        if (voicesCarried_.count(ch)) continue;
+        if (auto u = soundUntil_.find({2, ch}); u != soundUntil_.end() && frame_ < u->second) linkEmoteLips(v.first, v.second);
+    }
+}
+
+void ScenePlayer::replayMessageVoices() {
+    // Every voice record's sound stops (native 159), and before that every bank's lip sync with its
+    // link (Amakano 2 0x0ede5a / 0x0eded5 -> 0x0c8613, Nekopara 0x0dc54b -> 0x0c3d02, Yukikoi
+    // 0x0edc0f -> 0x0c847e). The restart (0x0a6790) makes no link, unlike a `pcm` (0x0a626b ->
+    // 0x0c7857), so the mouths rest until a bank loads while the voice plays (updateEmoteLips).
+    stopEmoteLips();
+    std::erase_if(soundUntil_, [](const auto& e) { return e.first.first == 2; });
+    voiceChannels_.clear();
+    voicesCarried_.clear();
+    for (const auto& [ch, name] : messageVoices_) {
+        voiceChannels_[ch] = {name, frame_};
+        soundUntil_[{2, ch}] = frame_ + voiceLength(name);
+    }
+    // The images' ANM mouths (native 879) keep their link: it names the sound task's slot (Cyanotype
+    // cs2.exe 0x4fc320, message 0xd5), and the restart gets the same one back, the first free of
+    // the voices' slots (0x4f57d0) after the record's own was released (native 156, 0x4d2450).
+}
+
+void ScenePlayer::stopSceneVoices() {
+    // The log's voice button: every voice record reset (Amakano 2 0x0c2581 -> 0x0a8c76).
+    stopEmoteLips();
+    std::erase_if(soundUntil_, [](const auto& e) { return e.first.first == 2; });
+    voiceChannels_.clear();
 }
 
 void ScenePlayer::stepAnimations() {
@@ -5611,6 +5753,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
     // stays and a motion running on it goes on (Nekopara changes a character's model in the frame
     // its `amove1` starts).
     loadPosition(Layer::Mpl, n, *img, args, 3);
+    emoteLipsRelink_ = true;
     dirty_ = true;
 }
 

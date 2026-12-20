@@ -2175,6 +2175,7 @@ bool Game::request(int64_t code, int32_t a, int32_t b) {
         }
         std::erase_if(voices, [&](const std::string& v) { return !assets_.find(v + ".ogg") || (code == 0xfffe0003 && !voiceAudible(v)); });
         if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("log voices: " + std::to_string(voices.size()));
+        if (!voices.empty()) player_.stopSceneVoices();
         bool first = true;
         for (size_t i = 0; i < voices.size(); ++i) {
             playVoiceFile(voices[i], static_cast<int32_t>(i), 1.0f, first);
@@ -2392,6 +2393,7 @@ void Game::replayVoice() {
     const auto& voices = player_.messageVoices();
     if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("replay voices: " + std::to_string(voices.size()));
     if (mixer_) mixer_->stop(audio::Mixer::Bus::Voice, -1);
+    player_.replayMessageVoices();
     for (const auto& [ch, name] : voices) {
         playVoiceFile(name, ch, static_cast<float>(std::clamp(player_.channelLevel(2, ch), 0, 100)) / 100.0f, false);
     }
@@ -2540,7 +2542,7 @@ bool Game::returnToLastChoice() {
     loadThroughFade([this] {
         if (!player_.lastChoice()) return;
         ScenePlayer::Resume r = *player_.lastChoice();
-        player_.restore(r, globalFrom_, globalTo_);
+        player_.returnTo(r, globalFrom_, globalTo_);
     });
     return true;
 }
@@ -2557,10 +2559,13 @@ void Game::stepFade() {
     if (++fadeFrame_ < kLoadFadeFrames) return;
     fadeFrame_ = 0;
     if (fadeStep_ == FadeStep::Out) {
+        player_.holdRerun(true);
         if (auto load = std::exchange(fadeLoad_, nullptr)) load();
+        player_.holdRerun(false);
         fadeStep_ = FadeStep::In;
     } else {
         fadeStep_ = FadeStep::None;
+        player_.rerunStep();
     }
 }
 
