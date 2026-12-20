@@ -383,6 +383,18 @@ std::string kifFile(const std::vector<std::pair<std::string, std::string>>& file
     return out;
 }
 
+std::string fesFile(const std::string& text) {
+    uLongf size = compressBound(static_cast<uLong>(text.size()));
+    std::string z(size, '\0');
+    compress(reinterpret_cast<Bytef*>(z.data()), &size, reinterpret_cast<const Bytef*>(text.data()), static_cast<uLong>(text.size()));
+    z.resize(size);
+    std::string out("FES\0", 4);
+    putLE32(out, static_cast<uint32_t>(z.size()));
+    putLE32(out, static_cast<uint32_t>(text.size()));
+    putLE32(out, 0);
+    return out + z;
+}
+
 std::string cstFile(const std::vector<std::pair<nyan::cs2::CstLineType, std::string>>& lines) {
     std::string offsets, strings;
     for (const auto& [type, text] : lines) {
@@ -553,6 +565,33 @@ void testStoryModes(const nyan::Bytes& font) {
         CHECK_EQ(at(), one + 15);
     }
     fs::remove_all(dir);
+    // A `fesjs` screen in the story: skip mode goes on after it, and auto with it.
+    for (const bool skip : {true, false}) {
+        fs::create_directories(dir);
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+            {"card.fes", fesFile("#START\nwait 5\nexit 0\n#END\n")},
+            {"start.cst", cstFile({{T::Message, "One"}, {T::Input, ""}, {T::Command, "fesjs card"}, {T::Message, "Two"}, {T::Input, ""},
+                                   {T::Message, "Three"}, {T::Input, ""}, {T::Command, "wait"}})},
+        });
+        nyan::render::Session::Options o;
+        o.fallbackFont = font;
+        nyan::render::GameSession s(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        auto& p = s.game().player();
+        for (int k = 0; k < 3; ++k) s.step();
+        CHECK(p.state() == State::Input);
+        const auto one = p.lineIndex();
+        s.game().config_store()["fullskip"] = 1;
+        if (skip) s.setSkip(true);
+        else s.setAuto(true);
+        bool screen = false;
+        for (int k = 0; k < 2000 && p.lineIndex() != one + 5; ++k) {
+            s.step();
+            screen = screen || p.state() == State::Fes;
+        }
+        CHECK(screen);
+        CHECK_EQ(p.lineIndex(), one + 5);
+        fs::remove_all(dir);
+    }
 }
 
 

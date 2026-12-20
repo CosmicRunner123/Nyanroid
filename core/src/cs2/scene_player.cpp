@@ -2597,6 +2597,7 @@ void ScenePlayer::command(const std::string& text) {
                 st->window.alpha = Tween::constant(0);
                 st->transition.frames = 0;
             }
+            if (screenStopsVoices_) soundCommand("pcm", {"pcm"});
         }
         // `fesjs <script> <n>...`: up to 16 numbers for the script's \0, \1, ... (sscript 0x0774d9
         // keeps them for the screen it starts; Nekopara's 18 eyecatches pick their picture with

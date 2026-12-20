@@ -4614,6 +4614,7 @@ void testSceneFlow() {
                             {T::Command, "cg 2 $ff0000ff 10 10 0 0"},
                             {T::Command, "fg 1 tone 50 60 70"},
                             {T::Command, "pl 3 scale 50% 50%"},
+                            {T::Command, "pcm 2"},
                             {T::Command, "fesjs card"},
                             {T::Command, "eg 1 $ffffffff 5 5 0 0"},
                             {T::Input, ""}})},
@@ -4717,6 +4718,13 @@ void testSceneFlow() {
             CHECK_EQ(p.screenHidesStory(), !fex);
             CHECK_EQ(p.stage().layer(Layer::Eg).count(5), size_t{1});
             if (!fex) CHECK_EQ(p.stage().window.visible, false);
+            if (!fex) {
+                // Every voice stops (after the channel's own stop here).
+                std::string stops;
+                for (const auto& m : p.takeMedia())
+                    if (m.kind == MediaCommand::Kind::StopVoice) stops += std::to_string(m.channel) + " ";
+                CHECK_EQ(stops, std::string("2 -1 "));
+            }
             const Stage bare = p.stage().withoutPictures();
             CHECK_EQ(bare.layer(Layer::Eg).empty() && bare.planes.empty() && bare.transition.id == p.stage().transition.id, true);
             for (int k = 0; k < 20 && p.overlay(); ++k) p.tick();

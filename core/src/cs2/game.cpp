@@ -107,7 +107,11 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
     if (assets_.find("sscript.kcs")) {
         const Bytes sscript = assets_.read("sscript.kcs");
-        player_.setModeEachFrame(kcsNativeCallSites(sscript, 737) != 1);
+        const bool laterSscript = kcsNativeCallSites(sscript, 737) != 1;
+        player_.setModeEachFrame(laterSscript);
+        // The same two, Fruit's (0x09685f) and Ikinari's (0x092f76), let the voices play on under a
+        // `fes` / `fesjs` screen; the later ones stop them (ScenePlayer::setScreenStopsVoices).
+        player_.setScreenStopsVoices(laterSscript);
         // The pick map's read (native 897) is in the choice screen's start of the sscripts that give
         // the options their read flags (local 150 + i; see openChoiceScreen): once each in
         // Cyanotype's / Happiness 2's, Amakano 2's and Yukikoi's, in no other sscript.

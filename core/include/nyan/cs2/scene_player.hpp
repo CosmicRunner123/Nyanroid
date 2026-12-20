@@ -136,6 +136,11 @@ public:
     // `mode` on a loaded image applies on the next frame (every sscript after Fruit's; Fruit's applies
     // it only at a load): read from the game's sscript (kcsNativeCallSites).
     void setModeEachFrame(bool on) { modeEachFrame_ = on; }
+    // A `fes` / `fesjs` screen stops every voice as it opens (Nekopara 0x0cc56f -> 0x0a4d0e, Amakano 2
+    // 0x0d588a, Cyanotype / Happiness 2 0x0d64cb, Yukikoi 0x0d563f; REBELLIONS 0x0b38e4, Amakano 1
+    // 0x0c63ca, Amakano+ 0x0c88fc, Labyrinth / Eden / Himawari 0x0c6d22, Hatsumira 0x0c6d96 and LSG
+    // 0x0cccf0 the same; not Fruit's and Ikinari's).
+    void setScreenStopsVoices(bool on) { screenStopsVoices_ = on; }
     // REBELLIONS' image load resizes a blurred picture a second time (cs2::imageLoad; Game::resizesAfterBlur).
     void setResizeAfterBlur(bool on) { resizeAfterBlur_ = on; }
     // `mcshake`'s sixth number, a hold after each sway: read where the game's mcShake.kcs takes six
@@ -807,6 +812,7 @@ private:
     int32_t autoChannel_ = 0;
     bool olderSound_ = false;
     bool modeEachFrame_ = true;
+    bool screenStopsVoices_ = true;
     bool resizeAfterBlur_ = false;
     bool shakeHold_ = false;
     int32_t particleEvery_ = 1;
