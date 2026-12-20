@@ -22,9 +22,65 @@
 #include <memory>
 
 #include "natives.hpp"
+#include "nyan/diesel/backlog_text.hpp"
 #include "nyan/diesel/spline.hpp"
 
 namespace nyan::diesel {
+
+// (0x510f50; backlog_text.hpp)
+PlainText plainText(const std::string& s) {
+    PlainText out;
+    int32_t count = 0;   // local_1e8
+    int pending = 0;     // local_200: the sequence's bytes still to come
+    bool inRuby = false, inBraces = false;  // local_1fc, local_1ec
+    auto keep = [&](char c, int32_t idx) {
+        out.text += c;
+        out.index.push_back(idx);
+    };
+    for (size_t i = 0; i < s.size(); ++i) {
+        const uint8_t b = static_cast<uint8_t>(s[i]);
+        if (pending > 0) {
+            --pending;
+            if (!inBraces) keep(s[i], -1);
+            continue;
+        }
+        const uint8_t n = static_cast<uint8_t>(~b);
+        int len = 0;
+        if ((n & 0xc0) == 0) {
+            len = (n & 0x20) ? 2 : (n & 0x10) ? 3 : (n & 0x08) ? 4 : (n & 0x04) ? 5 : (n & 0x02) ? 6 : 0;
+        }
+        if (len > 0) {
+            pending = len - 1;
+            if (!inBraces) keep(s[i], count++);
+            continue;
+        }
+        if (b == '\r' || b == '\n' || b == '\t') continue;
+        if (b == ' ') {
+            ++count;
+            keep(s[i], -1);
+            continue;
+        }
+        if (b == '#') {
+            inRuby = !inRuby;  // the exe pushes and pops it on a stack, throwing on a mismatch
+            if (!inRuby) inBraces = false;
+            continue;
+        }
+        if (!inRuby) {
+            if (b == '<') {
+                while (++i < s.size() && s[i] != '>') {}
+                continue;
+            }
+        } else if (b == '{') {
+            inBraces = true;
+            continue;
+        } else if (b == '}') {
+            inBraces = false;
+            continue;
+        }
+        if (!inBraces) keep(s[i], count++);
+    }
+    return out;
+}
 
 namespace {
 
@@ -281,68 +337,6 @@ std::string fill(const std::string& fmt, int d, const std::string& s = {}) {
     return out;
 }
 
-// The text of a card as the build (0x510f50) reads it to find its tips: the characters the text
-// lays out, each byte with the index of the character it starts (-1 for a UTF-8 sequence's later
-// bytes and for spaces, which count as characters but take no colour). Not kept: CR, LF and tab,
-// tags (<...>), and in a ruby (#...#) the '#'s, the braces and the ruby text between them. A byte
-// whose top bits say it leads a sequence takes that many bytes with it (0xfe / 0xff lead none).
-struct PlainText {
-    std::string text;
-    std::vector<int32_t> index;
-};
-PlainText plainText(const std::string& s) {
-    PlainText out;
-    int32_t count = 0;   // local_1e8
-    int pending = 0;     // local_200: the sequence's bytes still to come
-    bool inRuby = false, inBraces = false;  // local_1fc, local_1ec
-    auto keep = [&](char c, int32_t idx) {
-        out.text += c;
-        out.index.push_back(idx);
-    };
-    for (size_t i = 0; i < s.size(); ++i) {
-        const uint8_t b = static_cast<uint8_t>(s[i]);
-        if (pending > 0) {
-            --pending;
-            if (!inBraces) keep(s[i], -1);
-            continue;
-        }
-        const uint8_t n = static_cast<uint8_t>(~b);
-        int len = 0;
-        if ((n & 0xc0) == 0) {
-            len = (n & 0x20) ? 2 : (n & 0x10) ? 3 : (n & 0x08) ? 4 : (n & 0x04) ? 5 : (n & 0x02) ? 6 : 0;
-        }
-        if (len > 0) {
-            pending = len - 1;
-            if (!inBraces) keep(s[i], count++);
-            continue;
-        }
-        if (b == '\r' || b == '\n' || b == '\t') continue;
-        if (b == ' ') {
-            ++count;
-            keep(s[i], -1);
-            continue;
-        }
-        if (b == '#') {
-            inRuby = !inRuby;  // the exe pushes and pops it on a stack, throwing on a mismatch
-            if (!inRuby) inBraces = false;
-            continue;
-        }
-        if (!inRuby) {
-            if (b == '<') {
-                while (++i < s.size() && s[i] != '>') {}
-                continue;
-            }
-        } else if (b == '{') {
-            inBraces = true;
-            continue;
-        } else if (b == '}') {
-            inBraces = false;
-            continue;
-        }
-        if (!inBraces) keep(s[i], count++);
-    }
-    return out;
-}
 
 struct AtlasPart {
     std::string path;  // the atlas picture, beside the CSV

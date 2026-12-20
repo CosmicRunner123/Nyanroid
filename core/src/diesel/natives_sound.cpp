@@ -60,6 +60,15 @@ struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecor
     // +0x10 open, not +0xc), placed by move3D's tween (+0x10c now, +0x128 running), the device told
     // the place (+0x44) at once for a time of 0 and as the tween runs (its update 0x47f2d0). The
     // volume goes to the device as it is (+0x4c; CSound's cuts it to 0 at or below 0.001).
+    // Not ported: what the place does to the sound. Mware's CSoundX3DAudioPlayer (vtable
+    // 0x10179014; set up by 0x1007d300, its frame 0x1007d610) hands X3DAudioCalculate (flags 0x3d:
+    // matrix, both low-pass filters, reverb, Doppler) an emitter at the place (velocity from its
+    // change per second), front (0, 0, 1), inner radius 2, inner angle pi / 4, a linear volume curve
+    // (1 at 0, 0 at 1) over a distance scale of 14, and the device's listener (+0x894, cone
+    // 0x10169b24; moved and turned by SQSoundDevice's moveListener / rotateListener, not
+    // registered here), then sets the voice's frequency to the Doppler factor and its output
+    // matrix, low-pass filters and reverb send. The panning maths is X3DAudio1_7.dll's, and the
+    // mixer has no output matrix or filters; no scene of the nine games makes an SQSound3D.
     bool threeD = false;
     Tween place{3, 0.0f, 0.0f, 0.0f};
     std::array<float, 3> devicePlace{};
