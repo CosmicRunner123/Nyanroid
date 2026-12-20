@@ -23,6 +23,7 @@
 #include "natives_table.hpp"
 #include "nyan/diesel/model.hpp"
 #include "nyan/diesel/model_draw.hpp"
+#include "nyan/diesel/model_shading.hpp"
 #include "nyan/diesel/scene_order.hpp"
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/spline.hpp"
@@ -73,12 +74,9 @@ void fillScene(ScriptHost::Impl& h, ModelBatch& b) {
     if (h.sceneCamera) b.eye = h.sceneCamera->eye;
     const auto& s = h.scene3D;
     b.lightColor = s.lightColor;
-    // The light's rotation as setLightPosition makes it: the rotation that takes up (0, 1, 0) to the
-    // direction from the look-at point to the light. Fitted: the light shines the other way, and
-    // the rotation is applied X, Y, Z as the models' (0x4f2770).
-    Mat4 r = Mat4::rotationX(s.lightRotate[0] * kDegToRad) * Mat4::rotationY(s.lightRotate[1] * kDegToRad) *
-             Mat4::rotationZ(s.lightRotate[2] * kDegToRad);
-    b.lightDirection = {-r.at(1, 0), -r.at(1, 1), -r.at(1, 2)};
+    // g_vLight (model_shading.hpp). Fitted: the light's distance (SQScene +0x5e0, a tween no
+    // native moves and the constructor 0x4cf380 leaves as it finds it) is taken as positive.
+    b.lightDirection = sceneLightVector(s.lightRotate);
     for (const ModelLight* l : h.pointLights) b.lights.push_back(*l);
     b.fog = s.fog;
     b.fogNear = s.fogNear, b.fogFar = s.fogFar, b.fogColor = s.fogColor;
@@ -134,16 +132,11 @@ ModelSubsetDraw materialFromFile(const ModelFile& f, const ModelMaterial& m, con
     return s;
 }
 
-// A .mtl's description as the draw uses it (Mware CSceneModel +0xbc; the shader's use of each field
-// is fitted: Mware's shaders are compiled, and only the fields below are drawn).
+// A .mtl's description as the draw uses it (Mware CSceneModel +0xbc; the Substance technique's
+// parameters: model_shading.hpp).
 void applyDesc(ModelSubsetDraw& s, const MaterialDesc& d) {
     s.texture = d.diffuseMap.enable ? normalizeSlashes(d.diffuseMap.file) : std::string();
-    s.diffuse = {d.diffuse[0] * d.diffusePower, d.diffuse[1] * d.diffusePower, d.diffuse[2] * d.diffusePower, 1.0f};
-    for (int i = 0; i < 3; ++i) {
-        s.ambient[i] = d.ambient[i] * d.ambientPower;
-        s.emissive[i] = d.emissive[i] * d.emissivePower;
-        s.specular[i] = d.specular[i] * d.specularPower;
-    }
+    applySubstanceMaterial(s, d);
     s.specularPower = d.shininess;
     s.blendMode = d.blendMode;
     s.cullMode = d.cullMode;
@@ -706,7 +699,10 @@ SQInteger getMaterialVisible(HSQUIRRELVM v) {
     return pushInt(v, on);
 }
 // setMaterialDiffuseColor(model, mesh, material, r, g, b, time) (0x48f8b0 -> +0xc8 with (r, g, b, 1)).
-// Fitted (+0xc8 not traced): the colour set at once on the resource and the scene model.
+// +0xc8 (0x4ed6d0) hands the resource (+0x148) and the scene model (+0xa0) the diffuse description
+// the .mtl's goes through: the colour (r, g, b, 1), so g_DiffuseColor_Color's alpha is 1 here, and the
+// last argument in its +0x10 (g_DiffuseColor_HalfLambertEnabled, which the Substance pixel shader
+// does not read).
 SQInteger setMaterialDiffuseColor(HSQUIRRELVM v) {
     MODEL_SELF
     std::array<float, 4> c{argFloat(v, 5), argFloat(v, 6), argFloat(v, 7), 1.0f};
@@ -1883,6 +1879,7 @@ struct PointLightObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         if (powered) light.power = power.now[0];
         if (sized) light.size = size.now[0];
         if (ranged) light.range = range.now[0];
+        if (rotated) light.rotation = rotate.now;
         if (enable && erase == 0) list();
         else unlist();
     }

@@ -96,90 +96,14 @@ void main() {
 }
 )";
 
+#include "diesel/model_shaders.inc"
+
 // Particles (Mware's vsParticle / psParticle_<blend>_<colour>): the vertices come in D3D11's clip
 // space (y up, 0 <= z <= w); y turns over for the back buffer's rows and z goes to GL's -w .. w, so
 // GL clips them as D3D11 would. The texture and the vertex colour combine by the file's colour mode
 // (multiply; add or subtract the colour, the alphas multiplied); the multiply blend fades the colour
 // towards white by its alpha, the screen blend premultiplies (the shaders' last steps; their soft
 // particle part is off). Dither as the sprites' (below).
-const char* kModelVs = R"(#version 300 es
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec2 aUv;
-uniform mat4 uWorld;
-uniform mat4 uViewProj;
-out vec3 vWorld;
-out vec3 vNormal;
-out vec2 vUv;
-void main() {
-    vec4 w = uWorld * vec4(aPos, 1.0);
-    vec4 c = uViewProj * w;
-    // D3D's clip space (z 0..w) to GL's; the back buffer's rows run from the top.
-    gl_Position = vec4(c.x, -c.y, c.z * 2.0 - c.w, c.w);
-    vWorld = w.xyz;
-    vNormal = mat3(uWorld) * aNormal;
-    vUv = aUv;
-}
-)";
-// Fitted lighting (Mware's model shaders are compiled HLSL, not read): the material's emissive plus
-// its diffuse times (its ambient + the scene light + the point lights), the texture multiplied in;
-// linear fog by the distance from the eye.
-const char* kModelFs = R"(#version 300 es
-precision highp float;
-in vec3 vWorld;
-in vec3 vNormal;
-in vec2 vUv;
-uniform sampler2D uTex;
-uniform bool uTextured;
-uniform bool uLit;
-uniform vec4 uDiffuse;
-uniform vec3 uAmbient;
-uniform vec3 uEmissive;
-uniform vec2 uUvOffset;
-uniform vec3 uLightColor;
-uniform vec3 uLightDir;
-uniform int uPointCount;
-uniform vec3 uPointPos[8];
-uniform vec3 uPointColor[8];
-uniform vec4 uPointShape[8];   // size, near, far, range (degrees)
-uniform vec3 uPointLook[8];
-uniform bool uAlphaTest;
-uniform float uAlphaRef;
-uniform bool uFog;
-uniform vec3 uFogColor;
-uniform vec2 uFogRange;
-uniform vec3 uEye;
-out vec4 oColor;
-void main() {
-    vec4 tex = uTextured ? texture(uTex, vUv + uUvOffset) : vec4(1.0);
-    vec4 base = uDiffuse * tex;
-    if (uAlphaTest && base.a < uAlphaRef) discard;
-    vec3 rgb = base.rgb;
-    if (uLit) {
-        vec3 n = normalize(vNormal);
-        vec3 light = uAmbient + uLightColor * max(dot(n, -normalize(uLightDir)), 0.0);
-        for (int i = 0; i < 8; ++i) {
-            if (i >= uPointCount) break;
-            vec3 d = uPointPos[i] - vWorld;
-            float dist = length(d);
-            vec4 sh = uPointShape[i];
-            float r = max(sh.x, 1e-4);
-            float att = 1.0 - smoothstep(sh.y * r, max(sh.z * r, sh.y * r + 1e-4), dist);
-            if (sh.w < 360.0) {
-                vec3 axis = normalize(uPointLook[i] - uPointPos[i]);
-                if (dot(-d / max(dist, 1e-4), axis) < cos(radians(sh.w * 0.5))) att = 0.0;
-            }
-            light += uPointColor[i] * att * max(dot(n, d / max(dist, 1e-4)), 0.0);
-        }
-        rgb = uEmissive + base.rgb * light;
-    }
-    if (uFog) {
-        float f = clamp((uFogRange.y - length(vWorld - uEye)) / max(uFogRange.y - uFogRange.x, 1e-4), 0.0, 1.0);
-        rgb = mix(uFogColor, rgb, f);
-    }
-    oColor = vec4(rgb, base.a);
-}
-)";
 const char* kParticleVs = R"(#version 300 es
 layout(location = 0) in vec4 aPos;
 layout(location = 1) in vec2 aUv;
@@ -694,6 +618,7 @@ Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile op
     progModel_ = link(kModelVs, kModelFs);
     glUseProgram(progModel_);
     glUniform1i(glGetUniformLocation(progModel_, "uTex"), 0);
+    initModelSamplers();
     glGenVertexArrays(1, &particleVao_);
     glGenBuffers(1, &particleVbo_);
     glBindVertexArray(particleVao_);
@@ -766,6 +691,7 @@ Renderer::~Renderer() {
         glDeleteVertexArrays(1, &m.vao);
         glDeleteBuffers(1, &m.vbo);
         glDeleteBuffers(1, &m.ibo);
+        glDeleteBuffers(1, &m.extraVbo);
     }
     for (auto& [fbo, d] : depthBuffers_) glDeleteRenderbuffers(1, &d.rb);
     if (dstTex_) glDeleteTextures(1, &dstTex_);
@@ -946,6 +872,7 @@ void Renderer::releaseIdle() {
             glDeleteVertexArrays(1, &it->second.vao);
             glDeleteBuffers(1, &it->second.vbo);
             glDeleteBuffers(1, &it->second.ibo);
+            glDeleteBuffers(1, &it->second.extraVbo);
             it = meshBuffers_.erase(it);
         } else {
             ++it;
@@ -1853,6 +1780,7 @@ Renderer::MeshBuffers* Renderer::meshBuffers(const std::shared_ptr<const diesel:
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(3 * sizeof(float)));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(6 * sizeof(float)));
+    b.extraVbo = uploadModelExtras(m);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b.ibo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(m.indices.size() * sizeof(uint32_t)), m.indices.data(),
                  GL_STATIC_DRAW);
@@ -1881,28 +1809,9 @@ void Renderer::drawModel(const diesel::DrawItem& d) {
     }
     glUseProgram(progModel_);
     auto loc = [&](const char* n) { return glGetUniformLocation(progModel_, n); };
-    glUniformMatrix4fv(loc("uViewProj"), 1, GL_FALSE, b.viewProjection.data());
-    glUniform3fv(loc("uLightColor"), 1, b.lightColor.data());
-    glUniform3fv(loc("uLightDir"), 1, b.lightDirection.data());
-    glUniform3fv(loc("uEye"), 1, b.eye.data());
-    int n = static_cast<int>(std::min<size_t>(b.lights.size(), 8));
-    glUniform1i(loc("uPointCount"), n);
-    for (int i = 0; i < n; ++i) {
-        const auto& l = b.lights[static_cast<size_t>(i)];
-        std::string k = "[" + std::to_string(i) + "]";
-        std::array<float, 3> c{l.color[0] * l.power, l.color[1] * l.power, l.color[2] * l.power};
-        glUniform3fv(loc(("uPointPos" + k).c_str()), 1, l.position.data());
-        glUniform3fv(loc(("uPointColor" + k).c_str()), 1, c.data());
-        glUniform4f(loc(("uPointShape" + k).c_str()), l.size, l.nearAttenuation, l.farAttenuation, l.range);
-        glUniform3fv(loc(("uPointLook" + k).c_str()), 1, l.lookAt.data());
-    }
-    glUniform3fv(loc("uFogColor"), 1, b.fogColor.data());
-    glUniform2f(loc("uFogRange"), b.fogNear, b.fogFar);
+    setModelScene(b);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
-    glDisable(GL_CULL_FACE);  // fitted: the materials' cull modes are not mapped
-    const bool intoTarget = currentFbo_ != backFbo_;
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, intoTarget ? GL_TRUE : GL_FALSE);
     glActiveTexture(GL_TEXTURE0);
     for (const auto& md : b.meshes) {
         MeshBuffers* mb = meshBuffers(md.file, md.mesh);
@@ -1910,36 +1819,7 @@ void Renderer::drawModel(const diesel::DrawItem& d) {
         glBindVertexArray(mb->vao);
         glUniformMatrix4fv(loc("uWorld"), 1, GL_FALSE, md.world.data());
         for (const auto& s : md.subsets) {
-            Texture* t = s.texture.empty() ? nullptr : texture(s.texture);
-            bool textured = t && t->w > 0 && t->h > 0;
-            if (textured) {
-                glBindTexture(GL_TEXTURE_2D, t->tex);
-                glBindSampler(0, s.wrap ? samplerRepeat_ : samplerLinear_);
-            }
-            std::array<float, 4> diffuse = s.diffuse;
-            for (int i = 0; i < 4; ++i) diffuse[static_cast<size_t>(i)] *= b.color[static_cast<size_t>(i)];
-            glUniform1i(loc("uTextured"), textured ? 1 : 0);
-            glUniform1i(loc("uLit"), s.lit ? 1 : 0);
-            glUniform4fv(loc("uDiffuse"), 1, diffuse.data());
-            glUniform3fv(loc("uAmbient"), 1, s.ambient.data());
-            glUniform3fv(loc("uEmissive"), 1, s.emissive.data());
-            glUniform2fv(loc("uUvOffset"), 1, s.uvOffset.data());
-            glUniform1i(loc("uAlphaTest"), s.alphaTest ? 1 : 0);
-            glUniform1f(loc("uAlphaRef"), s.alphaRef);
-            glUniform1i(loc("uFog"), b.fog && s.fog ? 1 : 0);
-            glDepthMask(s.zWrite ? GL_TRUE : GL_FALSE);
-            // Fitted blend modes: 0 opaque, 2 added, 3 subtracted, others alpha.
-            glEnable(GL_BLEND);
-            glBlendEquation(GL_FUNC_ADD);
-            switch (s.blendMode) {
-            case 0: glDisable(GL_BLEND); break;
-            case 2: glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE); break;
-            case 3:
-                glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT, GL_FUNC_ADD);
-                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);
-                break;
-            default: glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE); break;
-            }
+            setModelSubset(s, b);
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(s.indexCount), GL_UNSIGNED_INT,
                            reinterpret_cast<void*>(static_cast<uintptr_t>(s.firstIndex) * sizeof(uint32_t)));
         }
@@ -1947,6 +1827,8 @@ void Renderer::drawModel(const diesel::DrawItem& d) {
     glBlendEquation(GL_FUNC_ADD);
     glDepthMask(GL_TRUE);
     glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glActiveTexture(GL_TEXTURE0);
     glUseProgram(prog_);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);

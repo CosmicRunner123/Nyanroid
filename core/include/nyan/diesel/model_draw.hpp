@@ -32,6 +32,19 @@ struct ModelSubsetDraw {
     bool lit = true;                          // false: the colour as it is (sprites in 3D, lines)
     bool wrap = true;                         // texture addressing (wrap, else clamp)
     bool visible = true;                      // MaterialDesc::visible / setMaterialVisible
+    // Technique_FullsetShading_Substance's own material (Mware.dll's g_*_Color parameters, from the
+    // description structs TokyoNecro_en.exe 0x4eb960 hands the scene model; model_shading.hpp).
+    // `diffuse`, `ambient`, `emissive` and `specular` above are its g_DiffuseColor_Color (alpha the
+    // power), g_AmbientColor_Color, g_EmissiveColor_Color and g_SpecularColor_Color.
+    float specularDiffusion = 0.0f, specularSharpness = 0.0f;  // the highlight's exponent, its scale - 1
+    std::string specularMap, normalMap, multiMap, sphereMap, toonMap;  // "" none
+    float multiPower = 0.0f, reflectionPower = 0.0f;
+    bool hemisphere = false;
+    std::array<float, 3> hemisphereUp{}, skyColor{}, groundColor{};
+    float hemispherePower = 0.0f;
+    bool rim = false;
+    std::array<float, 3> rimColor{};
+    float rimPower = 0.0f, rimEffective = 0.0f;  // the exponent; g_RimLight_EffectiveLight
 };
 
 // A mesh drawn once: its file (kept alive here; the renderer keys its buffers on the pointer and the
@@ -52,6 +65,7 @@ struct ModelLight {
     float range = 360.0f;        // setRange (degrees of the cone about the look-at direction)
     std::array<float, 3> lookAt{};
     float nearAttenuation = 0.0f, farAttenuation = 0.0f;
+    std::array<float, 3> rotation{};  // SQPointLight.rotate (degrees): turns the spot's direction
 };
 
 struct ModelBatch {
@@ -59,9 +73,10 @@ struct ModelBatch {
     // The scene camera: view x projection (row vectors), and the eye.
     std::array<float, 16> viewProjection{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     std::array<float, 3> eye{};
-    // The scene's directional light (SQScene: its colour and the direction it shines in).
+    // The scene's directional light (SQScene): g_LightColor, and g_vLight, the unit vector from the
+    // look-at point towards the light (model_shading.hpp's sceneLightVector).
     std::array<float, 3> lightColor{};
-    std::array<float, 3> lightDirection{0.0f, -1.0f, 0.0f};
+    std::array<float, 3> lightDirection{0.0f, 1.0f, 0.0f};
     std::vector<ModelLight> lights;
     // The scene's fog (SQScene.setFogEnable / setFogParameter): linear from near to far.
     bool fog = false;

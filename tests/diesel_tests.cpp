@@ -40,6 +40,7 @@
 #include "nyan/diesel/n1_script.hpp"
 #include "nyan/diesel/scene_order.hpp"
 #include "nyan/diesel/model.hpp"
+#include "nyan/diesel/model_shading.hpp"
 #include "nyan/diesel/dds.hpp"
 #include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
@@ -1986,6 +1987,54 @@ void testMotionFormats() {
     CHECK(s.clips[0].tracks[0].keys[1][12] == 6.0f && s.clips[0].tracks[0].first[12] == 5.0f);
 }
 
+// Tokyo Necro's model shading parameters (model_shading.hpp), with made-up values.
+void testModelShading() {
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    using namespace nyan::diesel;
+    auto c = scaledColor(0.5f, 0.25f, 1.0f, 2.0f);
+    CHECK(near(c[0], 1.0f) && near(c[1], 0.5f) && near(c[2], 2.0f) && near(c[3], 2.0f));
+
+    MaterialDesc d;
+    d.diffuse = {0.2f, 0.4f, 0.6f}, d.diffusePower = 0.5f;
+    d.ambient = {0.1f, 0.3f, 0.9f}, d.ambientPower = 2.0f;
+    d.rim = 1, d.rimColor = {1.0f, 0.0f, 0.0f}, d.rimPower = 0.25f, d.rimRange = 3.0f, d.rimEffectiveLight = 1;
+    d.normalMap.enable = 1, d.normalMap.file = "a\\b.dds";
+    ModelSubsetDraw s;
+    applySubstanceMaterial(s, d);
+    CHECK(near(s.diffuse[1], 0.2f) && near(s.diffuse[3], 0.5f));        // alpha: the power
+    CHECK(near(s.ambient[0], 0.2f) && near(s.ambient[1], 0.6f) && near(s.ambient[2], 0.6f));  // r, g, g
+    CHECK(s.rim && near(s.rimColor[0], 0.25f) && near(s.rimPower, 3.0f) && near(s.rimEffective, 0.0f));
+    CHECK_EQ(s.normalMap, std::string("a/b.dds"));
+    CHECK(s.specularMap.empty());
+
+    auto up = sceneLightVector({0.0f, 0.0f, 0.0f});
+    CHECK(near(up[0], 0.0f) && near(up[1], 1.0f) && near(up[2], 0.0f));
+    auto tilted = sceneLightVector({90.0f, 0.0f, 0.0f});  // row 1 of RotationX(90)
+    CHECK(near(tilted[0], 0.0f) && near(tilted[1], 0.0f) && near(tilted[2], 1.0f));
+
+    ModelLight l;
+    l.position = {0.0f, 0.0f, 2.0f};
+    l.color = {1.0f, 0.5f, 0.25f};
+    l.power = 1.0f, l.size = 2.0f, l.nearAttenuation = 1.0f, l.farAttenuation = 4.0f;
+    PointLightShading p = pointLightShading(l);
+    CHECK(near(p.nearAttenuation, 0.5f) && near(p.farAttenuation, 1.0f) && near(p.spotLimit, 0.0f));
+    auto lit = pointLightAt(p, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});  // d 2: 1 / (1 + 1 + 4)
+    CHECK(near(lit[0], 1.0f / 6.0f) && near(lit[1], 0.5f / 6.0f));
+    auto back = pointLightAt(p, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+    CHECK(near(back[0], 0.0f));
+    l.size = 0.0f;
+    CHECK(near(pointLightShading(l).power, 0.0f));
+    // A spot looking down from (0, 0, 2) at the origin with a 30 degree range.
+    l.size = 1.0f, l.nearAttenuation = 0.0f, l.farAttenuation = 0.0f, l.range = 30.0f;
+    l.lookAt = {0.0f, 0.0f, 0.0f};
+    p = pointLightShading(l);
+    CHECK(p.spotDir[2] > 0.0f && p.spotLimit > 0.0f);
+    CHECK(pointLightAt(p, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f})[0] > 0.0f);
+    CHECK(near(pointLightAt(p, {5.0f, 0.0f, 1.9f}, {-1.0f, 0.0f, 0.0f})[0], 0.0f));  // outside the cone
+    p.spotLimit = -1.0f;
+    CHECK(pointLightAt(p, {5.0f, 0.0f, 1.9f}, {-1.0f, 0.0f, 0.0f})[0] > 0.0f);
+}
+
 // A target's scene objects draw together at the first entry that starts the scene (priority 0 or
 // more, valid, not erased); a target none started draws none (made-up items).
 void testSceneOrder() {
@@ -2045,6 +2094,7 @@ int main() {
     testIniFile();
     testModelFormats();
     testMotionFormats();
+    testModelShading();
     testSceneOrder();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

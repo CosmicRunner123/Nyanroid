@@ -13,6 +13,7 @@ add_library(nyan_render STATIC
   # Diesel Engine
   src/diesel_session.cpp
   src/diesel/renderer.cpp
+  src/diesel/model_shading.cpp
   # Innocent Grey (Flowers)
   src/ig_session.cpp
   src/ig/renderer.cpp

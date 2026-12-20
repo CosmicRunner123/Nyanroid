@@ -176,6 +176,7 @@ private:
     struct MeshBuffers {
         GLuint vao = 0, vbo = 0, ibo = 0;
         std::shared_ptr<const diesel::ModelFile> file;  // keeps the key's pointer its own
+        GLuint extraVbo = 0;  // vertex colour, tangent, binormal (model_shading.cpp)
         uint64_t lastUsed = 0;
     };
     MeshBuffers* meshBuffers(const std::shared_ptr<const diesel::ModelFile>& file, uint32_t mesh);
@@ -186,6 +187,13 @@ private:
         uint64_t cleared = 0;  // the frame it was last cleared in
     };
     std::map<GLuint, DepthBuffer> depthBuffers_;  // by framebuffer
+    // Mware's scene effect for the models (model_shading.cpp): the second vertex buffer (attributes
+    // 3 .. 5, while the mesh's vertex array is bound), the samplers' units, the scene's and a
+    // subset's parameters with its textures, blend, cull and depth writes.
+    static GLuint uploadModelExtras(const diesel::ModelMesh& m);
+    void initModelSamplers();
+    void setModelScene(const diesel::ModelBatch& b);
+    void setModelSubset(const diesel::ModelSubsetDraw& s, const diesel::ModelBatch& b);
     uint64_t modelFrame_ = 0;
     GLuint progModel_ = 0;
     GLuint progParticle_ = 0, particleVao_ = 0, particleVbo_ = 0;

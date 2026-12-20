@@ -119,6 +119,7 @@ add_library(nyan_core STATIC
   src/diesel/spline.cpp
   src/diesel/split.cpp
   src/diesel/sprite_geometry.cpp
+  src/diesel/model_shading.cpp
   src/diesel/font.cpp
   src/diesel/text_layout.cpp
   src/diesel/sound_player.cpp
