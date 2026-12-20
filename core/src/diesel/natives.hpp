@@ -50,6 +50,7 @@ void setDrawableMask(ScriptHost::Impl& h, Drawable& d, const std::string& name);
 // Mware's path normalization before any open ('\\' to '/', runs of '/' as one): natives_file.cpp.
 std::string normalizeSlashes(std::string p);
 ClassNatives soundNatives();     // natives_sound.cpp
+ClassNatives sound3DNatives();   // natives_sound.cpp
 ClassNatives textObjectNatives(); // natives_textobject.cpp
 // The natives a game's exe adds to the root table beyond the engine's (natives_app.cpp); each is
 // registered if the exe holds its name.

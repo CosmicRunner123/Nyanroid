@@ -57,6 +57,23 @@ struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecor
     int32_t echoRawInt = 0;
     float echoWet = 0.0f, echoFeedback = 0.0f, echoDelayMs = 1.0f;
     int32_t reverbPreset = 0;
+    // SQSound3D's CSound3D (0x134 bytes; TokyoNecro_en.exe vtable 0x5a9d78, made by 0x43c570 /
+    // 0x43c630 with the voices CSound's are): its voices are Mware's X3DAudio players (the device's
+    // +0x10 open, not +0xc), placed by move3D's tween (+0x10c now, +0x128 running), the device told
+    // the place (+0x44) at once for a time of 0 and as the tween runs (its update 0x47f2d0). The
+    // volume goes to the device as it is (+0x4c; CSound's cuts it to 0 at or below 0.001).
+    // Not ported: what the place does to the sound. Mware's CSoundX3DAudioPlayer (vtable
+    // 0x10179014; set up by 0x1007d300, its frame 0x1007d610) hands X3DAudioCalculate (flags 0x3d:
+    // matrix, both low-pass filters, reverb, Doppler) an emitter at the place (velocity from its
+    // change per second), front (0, 0, 1), inner radius 2, inner angle pi / 4, a linear volume curve
+    // (1 at 0, 0 at 1) over a distance scale of 14, and the device's listener (+0x894, cone
+    // 0x10169b24; moved and turned by SQSoundDevice's moveListener / rotateListener, not
+    // registered here), then sets the voice's frequency to the Doppler factor and its output
+    // matrix, low-pass filters and reverb send. The panning maths is X3DAudio1_7.dll's, and the
+    // mixer has no output matrix or filters; no scene of the nine games makes an SQSound3D.
+    bool threeD = false;
+    Tween place{3, 0.0f, 0.0f, 0.0f};
+    std::array<float, 3> devicePlace{};
 
     SoundObject(ScriptHost::Impl* h, std::string name) : host(h) {
         taskName = std::move(name);
@@ -93,7 +110,7 @@ struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecor
     // The device volume (0x4e2b00): type × groups × control × the sound's volume (0 at or below
     // 0.001 before its power), clamped to [0, 1]; then XAudio2's amplitude (0x10032530).
     void applyVolume() {
-        float own = volume.nowNoPower[0] > 0.001f ? volume.now[0] : 0.0f;
+        float own = threeD || volume.nowNoPower[0] > 0.001f ? volume.now[0] : 0.0f;
         float v = groupProduct * host->typeVolume(type) * control.now * own;
         v = std::clamp(v, 0.0f, 1.0f);
         deviceGain = v > 0.001f ? std::pow(10.0f, std::log10(v) * 33.22f * 0.05f) : 0.0f;
@@ -126,6 +143,7 @@ struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecor
         }
         if (pan.step(h.clock)) devicePan = pan.now[0];
         if (frequency.step(h.clock)) deviceFrequency = frequency.now[0];
+        if (threeD && place.step(h.clock)) devicePlace = place.now;
         dirty = false;
 
         uint32_t now = h.clock.milliTime;
@@ -192,6 +210,11 @@ struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecor
 };
 
 NativeObject* make(HSQUIRRELVM v) { return new SoundObject(&host(v), argString(v, 2)); }
+NativeObject* make3D(HSQUIRRELVM v) {
+    auto* o = new SoundObject(&host(v), argString(v, 2));
+    o->threeD = true;
+    return o;
+}
 
 #define SOUND_SELF                                                   \
     SoundObject* o = self<SoundObject>(v);                           \
@@ -716,6 +739,44 @@ void ScriptHost::Impl::updateSoundManager() {
         }
         r->silent = silentNow;
     }
+}
+
+namespace {
+
+// SQSound3D's own natives (TokyoNecro_en.exe 0x4bb430 / 0x4bb470 / 0x4bb4c0; muramasa_en.exe
+// 0x528980 / 0x5289c0 / 0x528a20): move3D(x, y, z, ms, curve) runs the place's tween (0x47f3e0:
+// 0x423b30 from where it is, the curve 0 above 60), a time of 0 telling the device at once;
+// getMove3D puts the place in SQMATH_RET_1..3 (0x47f490), isMoving the tween's running flag
+// (0x47f4c0). Its getPulse is 0 (0x47f3d0), as Nyanroid's SQSound's is; the rest are SQSound's.
+#define SOUND3D_SELF                                                 \
+    SoundObject* o = self<SoundObject>(v);                           \
+    if (!o || !o->threeD) return sq_throwerror(v, "SQSound3D: not an instance");
+SQInteger move3D(HSQUIRRELVM v) {
+    SOUND3D_SELF
+    int32_t ms = argI(v, 5);
+    o->place.moveTo({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, ms, argCurve(v, 6));
+    if (ms == 0) o->devicePlace = o->place.now;
+    return 0;
+}
+SQInteger getMove3D(HSQUIRRELVM v) {
+    SOUND3D_SELF
+    host(v).setResult(o->place.now[0], o->place.now[1], o->place.now[2], 0.0f);
+    return 0;
+}
+SQInteger isMoving(HSQUIRRELVM v) {
+    SOUND3D_SELF
+    return pushInt(v, o->place.active ? 1 : 0);
+}
+
+}  // namespace
+
+ClassNatives sound3DNatives() {
+    ClassNatives c = soundNatives();
+    c.make = make3D;
+    c.methods.push_back({"move3D", move3D});
+    c.methods.push_back({"getMove3D", getMove3D});
+    c.methods.push_back({"isMoving", isMoving});
+    return c;
 }
 
 ClassNatives soundNatives() {

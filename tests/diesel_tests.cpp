@@ -34,6 +34,7 @@
 #include "nyan/diesel/setting_ini.hpp"
 #include "nyan/diesel/sound_player.hpp"
 #include "nyan/diesel/asf_info.hpp"
+#include "nyan/diesel/backlog_text.hpp"
 #include "nyan/diesel/movie_clock.hpp"
 #include "nyan/diesel/shake.hpp"
 #include "nyan/diesel/movie_frames.hpp"
@@ -2113,6 +2114,20 @@ void testSceneOrder() {
     CHECK(nyan::diesel::sprite3DByte(0.5f) == 127.0f / 255.0f);
 }
 
+// Tokyo Necro's backlog card text as its build reads it for tips (TokyoNecro_en.exe 0x510f50): tags,
+// CR / LF / tab, a ruby's '#'s and its braced reading dropped; spaces counted but uncoloured; a UTF-8
+// sequence's later bytes uncoloured.
+void testBacklogPlainText() {
+    PlainText p = plainText("a b<x>c#d{ef}#\tg\xc3\xa9\r\n");
+    CHECK(p.text == "a bcdg\xc3\xa9");
+    CHECK(p.index == (std::vector<int32_t>{0, -1, 2, 3, 4, 5, 6, -1}));
+    // Inside a ruby a '<' is a character, not a tag.
+    PlainText r = plainText("#<{x}#z");
+    CHECK(r.text == "<z");
+    CHECK(r.index == (std::vector<int32_t>{0, 1}));
+    CHECK(plainText("").text.empty());
+}
+
 int main() {
     testCrypto();
     testNpk();
@@ -2147,6 +2162,7 @@ int main() {
     testMotionFormats();
     testModelShading();
     testSceneOrder();
+    testBacklogPlainText();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;
