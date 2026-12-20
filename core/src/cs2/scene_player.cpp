@@ -4784,7 +4784,10 @@ std::shared_ptr<const EmoteModel> ScenePlayer::emoteModel(const std::string& nam
     }
     PhaseTimes::Scope timed(PhaseTimes::Load);
     std::shared_ptr<const EmoteModel> m;
-    try {
+    if (modelsAhead_) {
+        if (auto early = modelsAhead_->take(name)) m = std::move(*early);
+    }
+    if (!m) try {
         Bytes file = assets_.read(name);
         if (auto model = EmoteModel::load(file, assets_.emoteKey(file))) m = std::make_shared<const EmoteModel>(std::move(*model));
     } catch (const Error&) {

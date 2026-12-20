@@ -22,6 +22,7 @@ namespace {
 
 // How many of an animation's coming frames are decoded ahead (as many as the engine decodes first).
 constexpr size_t kDecodeAhead = 6;
+constexpr size_t kEmoteTextures = 8;  // models kept in textures
 
 const char* kQuadVs = R"(#version 300 es
 layout(location = 0) in vec2 aPos;
@@ -403,6 +404,112 @@ bool StageRenderer::captureBase() {
     return true;
 }
 
+// "name|load=w,h[,w2,h2]|blur=x,y|mode=nn": the image as the engine's load leaves it: resized
+// to a w x h canvas (cs2::resizeAtLoad), then blurred (cs2::blurImage), REBELLIONS' then resized again
+// to w2 x h2, then each `mode` conversion in turn (engineColorMode).
+struct StageRenderer::PictureName {
+    std::string file;
+    int blurX = 0, blurY = 0;
+    int loadW = 0, loadH = 0, loadW2 = 0, loadH2 = 0;
+    std::string colorModes;
+    bool canvas = false;  // "|canvas": the frame placed on its whole canvas (texture coordinates span it)
+
+    explicit PictureName(const std::string& name) : file(name) {
+        auto bar = file.find('|');
+        if (bar == std::string::npos) return;
+        if (auto l = file.find("|load=", bar); l != std::string::npos) {
+            std::sscanf(file.c_str() + l + 6, "%d,%d,%d,%d", &loadW, &loadH, &loadW2, &loadH2);
+        }
+        if (auto b = file.find("|blur=", bar); b != std::string::npos) std::sscanf(file.c_str() + b + 6, "%d,%d", &blurX, &blurY);
+        if (auto m = file.find("|mode=", bar); m != std::string::npos) {
+            colorModes = file.substr(m + 6, file.find('|', m + 6) - (m + 6));
+        }
+        canvas = file.find("|canvas", bar) != std::string::npos;
+        file = file.substr(0, bar);
+    }
+};
+
+StageRenderer::Picture StageRenderer::finishPicture(cs2::RgbaImage px, const cs2::HgFrame& f, const PictureName& name, bool blockShrink) {
+    Picture t;
+    t.offsetX = f.offsetX;
+    t.offsetY = f.offsetY;
+    t.baseX = f.baseX, t.baseY = f.baseY;
+    t.canvasW = static_cast<int32_t>(f.totalWidth), t.canvasH = static_cast<int32_t>(f.totalHeight);
+    t.attributes = f.attributes;
+    if (name.loadW > 0 && name.loadH > 0) {
+        // The canvas, else the frame (native 714: kcImage 0x5439f0), as sscript sized it by.
+        if (t.canvasW <= 0 || t.canvasH <= 0) t.canvasW = static_cast<int32_t>(px.width), t.canvasH = static_cast<int32_t>(px.height);
+        cs2::resizeAtLoad(px, t.offsetX, t.offsetY, t.baseX, t.baseY, t.canvasW, t.canvasH, &t.attributes, name.loadW, name.loadH, blockShrink);
+    }
+    if (name.blurX > 0 || name.blurY > 0) {
+        cs2::blurImage(px, t.offsetX, t.offsetY, t.canvasW, t.canvasH, name.blurX, name.blurY);
+        if (name.loadW2 > 0 && name.loadH2 > 0) {
+            cs2::resizeAtLoad(px, t.offsetX, t.offsetY, t.baseX, t.baseY, t.canvasW, t.canvasH, &t.attributes, name.loadW2, name.loadH2, blockShrink);
+        }
+    }
+    for (char c : name.colorModes) engineColorMode(px, c - '0');
+    if (name.canvas && t.canvasW > 0 && t.canvasH > 0) {
+        cs2::RgbaImage full;
+        full.width = static_cast<uint32_t>(t.canvasW);
+        full.height = static_cast<uint32_t>(t.canvasH);
+        full.pixels.assign(static_cast<size_t>(full.width) * full.height * 4, 0);
+        for (uint32_t y = 0; y < px.height; ++y) {
+            int64_t ty = static_cast<int64_t>(y) + t.offsetY;
+            if (ty < 0 || ty >= static_cast<int64_t>(full.height)) continue;
+            for (uint32_t x = 0; x < px.width; ++x) {
+                int64_t tx = static_cast<int64_t>(x) + t.offsetX;
+                if (tx < 0 || tx >= static_cast<int64_t>(full.width)) continue;
+                std::memcpy(&full.pixels[(static_cast<size_t>(ty) * full.width + static_cast<size_t>(tx)) * 4],
+                            &px.pixels[(static_cast<size_t>(y) * px.width + x) * 4], 4);
+            }
+        }
+        px = std::move(full);
+        t.offsetX = t.offsetY = 0;
+    }
+    t.px = std::move(px);
+    return t;
+}
+
+void StageRenderer::prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame) {
+    if (!picturesAhead_) picturesAhead_ = std::make_unique<LoadAhead<Picture>>();
+    std::vector<std::pair<std::string, LoadAhead<Picture>::Job>> jobs;
+    for (const auto& img : pictures) {
+        bool none = false;
+        const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
+        for (const auto& part : img.parts) {
+            const std::string name = part + suffix;
+            if (none || textures_.count(name) || missingTextures_.count(name) || animation(part)) continue;
+            auto ref = assets_.find(part + ".hg3");
+            if (!ref || ref->archive->loose()) continue;
+            jobs.emplace_back(name, [ref = *ref, name, block = opt_.blockShrink]() -> std::optional<Picture> {
+                const cs2::HgImage img = cs2::HgImage::parse(ref.archive->read(*ref.entry));
+                return finishPicture(img.decode(0), img.frames().front(), PictureName(name), block);
+            });
+        }
+    }
+    picturesAhead_->want(std::move(jobs));
+}
+
+void StageRenderer::warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models) {
+    // A little for each picture drawn, so that it never adds up to a pause.
+    constexpr int kUploadBytes = 4 << 20;
+    for (const auto& m : models) {
+        auto it = std::find_if(emotes_.begin(), emotes_.end(), [&](const EmoteEntry& e) { return e.model == m; });
+        if (it == emotes_.end()) {
+            if (emotes_.size() >= kEmoteTextures) break;  // none of those in use goes for a guess
+            emotes_.push_back(newEmote(m));
+            it = std::prev(emotes_.end());
+        }
+        if (it->rows >= m->textureHeight()) continue;
+        uploadRows(*it, std::max(1, kUploadBytes / (m->textureWidth() * 4)));
+        return;
+    }
+    if (!picturesAhead_) return;
+    std::string name;
+    picturesAhead_->each([&](const std::string& n, const Picture&) { name = n; });
+    if (!name.empty()) texture(name);
+}
+
 const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     if (name == kBaseTexture) {
         if (!haveBase_) return nullptr;
@@ -445,25 +552,8 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         return &stored;
     }
 
-    // "name|load=w,h[,w2,h2]|blur=x,y|mode=nn": the image as the engine's load leaves it: resized
-    // to a w x h canvas (cs2::resizeAtLoad), then blurred (cs2::blurImage), REBELLIONS' then resized again
-    // to w2 x h2, then each `mode` conversion in turn (engineColorMode).
-    std::string file = name;
-    int blurX = 0, blurY = 0;
-    int loadW = 0, loadH = 0, loadW2 = 0, loadH2 = 0;
-    std::string colorModes;
-    bool canvas = false;  // "|canvas": the frame placed on its whole canvas (texture coordinates span it)
-    if (auto bar = file.find('|'); bar != std::string::npos) {
-        if (auto l = file.find("|load=", bar); l != std::string::npos) {
-            std::sscanf(file.c_str() + l + 6, "%d,%d,%d,%d", &loadW, &loadH, &loadW2, &loadH2);
-        }
-        if (auto b = file.find("|blur=", bar); b != std::string::npos) std::sscanf(file.c_str() + b + 6, "%d,%d", &blurX, &blurY);
-        if (auto m = file.find("|mode=", bar); m != std::string::npos) {
-            colorModes = file.substr(m + 6, file.find('|', m + 6) - (m + 6));
-        }
-        canvas = file.find("|canvas", bar) != std::string::npos;
-        file = file.substr(0, bar);
-    }
+    const PictureName wanted(name);
+    std::string file = wanted.file;
     // "name#id" selects the frame with that id from a multi-frame image (UI sheets).
     int64_t frameId = -1;
     if (auto hash = file.find('#'); hash != std::string::npos) {
@@ -477,6 +567,10 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     }
     Texture t;
     try {
+        Picture pic;
+        if (auto early = picturesAhead_ && frameId < 0 ? picturesAhead_->take(name) : std::nullopt) {
+            pic = std::move(*early);
+        } else {
         const std::shared_ptr<const cs2::HgImage> keep =
             frameId >= 0 ? sheet(*ref) : std::make_shared<cs2::HgImage>(cs2::HgImage::parse(ref->archive->read(*ref->entry)));
         const cs2::HgImage& img = *keep;
@@ -517,55 +611,24 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         } else {
             px = img.decode(index);
         }
-        t.offsetX = f.offsetX;
-        t.offsetY = f.offsetY;
-        int32_t baseX = f.baseX, baseY = f.baseY;
-        int32_t canvasW = static_cast<int32_t>(f.totalWidth), canvasH = static_cast<int32_t>(f.totalHeight);
-        std::vector<cs2::HgAttribute> attributes = f.attributes;
-        if (loadW > 0 && loadH > 0) {
-            // The canvas, else the frame (native 714: kcImage 0x5439f0), as sscript sized it by.
-            if (canvasW <= 0 || canvasH <= 0) canvasW = static_cast<int32_t>(px.width), canvasH = static_cast<int32_t>(px.height);
-            cs2::resizeAtLoad(px, t.offsetX, t.offsetY, baseX, baseY, canvasW, canvasH, &attributes, loadW, loadH, opt_.blockShrink);
+        pic = finishPicture(std::move(px), f, wanted, opt_.blockShrink);
         }
-        if (blurX > 0 || blurY > 0) {
-            cs2::blurImage(px, t.offsetX, t.offsetY, canvasW, canvasH, blurX, blurY);
-            if (loadW2 > 0 && loadH2 > 0) {
-                cs2::resizeAtLoad(px, t.offsetX, t.offsetY, baseX, baseY, canvasW, canvasH, &attributes, loadW2, loadH2, opt_.blockShrink);
-            }
-        }
-        for (char c : colorModes) engineColorMode(px, c - '0');
-        if (canvas && canvasW > 0 && canvasH > 0) {
-            cs2::RgbaImage full;
-            full.width = static_cast<uint32_t>(canvasW);
-            full.height = static_cast<uint32_t>(canvasH);
-            full.pixels.assign(static_cast<size_t>(full.width) * full.height * 4, 0);
-            for (uint32_t y = 0; y < px.height; ++y) {
-                int64_t ty = static_cast<int64_t>(y) + t.offsetY;
-                if (ty < 0 || ty >= static_cast<int64_t>(full.height)) continue;
-                for (uint32_t x = 0; x < px.width; ++x) {
-                    int64_t tx = static_cast<int64_t>(x) + t.offsetX;
-                    if (tx < 0 || tx >= static_cast<int64_t>(full.width)) continue;
-                    std::memcpy(&full.pixels[(static_cast<size_t>(ty) * full.width + static_cast<size_t>(tx)) * 4],
-                                &px.pixels[(static_cast<size_t>(y) * px.width + x) * 4], 4);
-                }
-            }
-            px = std::move(full);
-            t.offsetX = t.offsetY = 0;
-        }
-        t.width = static_cast<int>(px.width);
-        t.height = static_cast<int>(px.height);
-        t.baseX = baseX;
-        t.baseY = baseY;
-        t.canvasW = canvasW;
-        t.canvasH = canvasH;
-        for (const auto& a : attributes) t.attributes[a.id] = {a.x, a.y};
-        t.bytes = px.pixels.size();
+        t.offsetX = pic.offsetX;
+        t.offsetY = pic.offsetY;
+        t.width = static_cast<int>(pic.px.width);
+        t.height = static_cast<int>(pic.px.height);
+        t.baseX = pic.baseX;
+        t.baseY = pic.baseY;
+        t.canvasW = pic.canvasW;
+        t.canvasH = pic.canvasH;
+        for (const auto& a : pic.attributes) t.attributes[a.id] = {a.x, a.y};
+        t.bytes = pic.px.pixels.size();
         glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.pixels.data());
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pic.px.pixels.data());
         setTexParams(GL_LINEAR);
-        cs2::recyclePixels(std::move(px.pixels));
+        cs2::recyclePixels(std::move(pic.px.pixels));
     } catch (const Error& e) {
         std::fprintf(stderr, "texture %s: %s\n", name.c_str(), e.what());
         missingTextures_[name] = true;
@@ -1040,24 +1103,41 @@ StageRenderer::EmoteEntry* StageRenderer::emote(const std::shared_ptr<const cs2:
     for (auto it = emotes_.begin(); it != emotes_.end(); ++it) {
         if (it->model != model) continue;
         emotes_.splice(emotes_.begin(), emotes_, it);
+        uploadRows(emotes_.front(), model->textureHeight());
         return &emotes_.front();
     }
+    emotes_.push_front(newEmote(model));
+    uploadRows(emotes_.front(), model->textureHeight());
+    // A scene shows at most a handful of characters; older textures are dropped.
+    while (emotes_.size() > kEmoteTextures) {
+        if (emotes_.back().tex) glDeleteTextures(1, &emotes_.back().tex);
+        emotes_.pop_back();
+    }
+    return &emotes_.front();
+}
+
+StageRenderer::EmoteEntry StageRenderer::newEmote(const std::shared_ptr<const cs2::EmoteModel>& model) {
     PhaseTimes::Scope timed(PhaseTimes::Load);
     EmoteEntry e;
     e.model = model;
     glGenTextures(1, &e.tex);
     glBindTexture(GL_TEXTURE_2D, e.tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, model->textureWidth(), model->textureHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 model->rgba().data());
+                 nullptr);
     setTexParams(GL_LINEAR);
-    emotes_.push_front(std::move(e));
-    // A scene shows at most a handful of characters; older textures are dropped.
-    while (emotes_.size() > 8) {
-        if (emotes_.back().tex) glDeleteTextures(1, &emotes_.back().tex);
-        emotes_.pop_back();
-    }
-    return &emotes_.front();
+    return e;
+}
+
+void StageRenderer::uploadRows(EmoteEntry& e, int rows) {
+    const int w = e.model->textureWidth();
+    rows = std::min(rows, e.model->textureHeight() - e.rows);
+    if (rows <= 0) return;
+    PhaseTimes::Scope timed(PhaseTimes::Load);
+    glBindTexture(GL_TEXTURE_2D, e.tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, e.rows, w, rows, GL_RGBA, GL_UNSIGNED_BYTE,
+                    e.model->rgba().data() + static_cast<size_t>(e.rows) * w * 4);
+    e.rows += rows;
 }
 
 void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_t frame, const PlaneXform& plane,

@@ -16,6 +16,7 @@
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cst_scene.hpp"
 #include "nyan/cs2/dictionary.hpp"
+#include "nyan/common/load_ahead.hpp"
 #include "nyan/cs2/emote.hpp"
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/emote_profile.hpp"
@@ -346,6 +347,17 @@ public:
         std::map<std::string, int32_t> inerEnable;    // m2 iner_enable <group>
     };
     void setEmoteSettings(const EmoteSettings& s) { emoteSettings_ = s; }
+
+    // Reading ahead (scene_ahead.cpp), for a front end that shows the game as it runs: lookAhead,
+    // after a tick, finds what the scene's next lines load. E-mote models are then made on a thread;
+    // modelsReady are those waiting for their line, picturesAhead the pictures, each as its load will
+    // leave it (parts, filterApplied, the load* fields), a new list when picturesSerial changes.
+    // Off by default. What the game does and shows is the same with it.
+    void setLoadAhead(bool on);
+    void lookAhead();
+    std::vector<std::shared_ptr<const EmoteModel>> modelsReady();
+    const std::vector<StageImage>& picturesAhead() const { return picturesAhead_; }
+    uint64_t picturesSerial() const { return picturesSerial_; }
     // The config's contvoice: whether voices play on when a message is left (see advance()).
     void setContVoice(bool on) { contVoice_ = on; }
     // The config's enable_sceneanm (native 1050): whether images loaded from now on run their ANM
@@ -711,6 +723,11 @@ private:
     EmoteProfiles emoteProfiles_;
     std::map<std::string, std::weak_ptr<const EmoteModel>> emoteModels_;
     std::deque<std::shared_ptr<const EmoteModel>> recentModels_;
+    bool loadAhead_ = false;
+    std::unique_ptr<LoadAhead<std::shared_ptr<const EmoteModel>>> modelsAhead_;
+    std::vector<StageImage> picturesAhead_;
+    uint64_t picturesSerial_ = 0;
+    std::pair<std::string, size_t> lookedFrom_;
     std::map<std::string, std::vector<float>> lipTables_;  // voice + settings -> mouth value per frame
     std::set<std::string> lipLevels_;  // lipTables_ keys read from `.lv` levels
     std::map<std::string, std::vector<float>> voiceLevels_;  // voice -> level per 50 ms (no lip data)

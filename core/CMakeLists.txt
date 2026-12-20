@@ -30,6 +30,7 @@ add_library(nyan_core STATIC
   src/cs2/expr.cpp
   src/cs2/message_text.cpp
   src/cs2/scene_player.cpp
+  src/cs2/scene_ahead.cpp
   src/cs2/stage.cpp
   src/cs2/window_theme.cpp
   src/cs2/fes_script.cpp

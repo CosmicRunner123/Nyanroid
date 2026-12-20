@@ -152,6 +152,8 @@ private:
     uint32_t skipWait_ = 0;  // frames until the next skipped message  // story: button pressed, acting on its release
     std::chrono::steady_clock::time_point last_;
     double accumulator_ = 0;
+    uint64_t preparedSerial_ = 0;  // the list loadAhead last gave the renderer
+    void loadAhead();
 };
 
 }  // namespace nyan::render

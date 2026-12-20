@@ -1,6 +1,7 @@
 // Unit tests for nyan_core that don't need game data. Run via `ctest`.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <zlib.h>
@@ -16,6 +18,7 @@
 #include "../core/src/cs2/emote_points.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
+#include "nyan/common/load_ahead.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/anm.hpp"
 #include "nyan/cs2/blowfish.hpp"
@@ -6736,6 +6739,27 @@ void testEmotePoints() {
     CHECK_EQ((x[0] == -10 && y[0] == -4 && x[kPoints - 1] == 70 && y[kPoints - 1] == 36 && x[4] == 30), true);
 }
 
+// Results made ahead on a thread: each is the job's own or nothing, whatever was made in time.
+void testLoadAhead() {
+    nyan::LoadAhead<std::string> ahead;
+    auto job = [](std::string v) { return [v]() -> std::optional<std::string> { return v; }; };
+    CHECK_EQ(ahead.take("a").has_value(), false);
+    ahead.want({{"a", job("1")}, {"b", job("2")}, {"bad", [] -> std::optional<std::string> { throw nyan::Error("no"); }}});
+    for (int i = 0, n = 0; i < 2000 && n < 2; ++i) {  // both get ready
+        n = 0;
+        ahead.each([&](const std::string&, const std::string&) { ++n; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(ahead.take("a").value_or(""), std::string("1"));
+    CHECK_EQ(ahead.take("a").has_value(), false);  // taken once
+    CHECK_EQ(ahead.take("bad").has_value(), false);
+    ahead.want({{"c", job("3")}});  // "b" is no longer wanted
+    CHECK_EQ(ahead.take("b").has_value(), false);
+    const auto c = ahead.take("c");  // begun or not: its value or nothing
+    CHECK_EQ(!c || *c == "3", true);
+    ahead.want({{"d", job("4")}, {"e", job("5")}});  // ends with work left
+}
+
 int main() {
     testAnm();
     testFontStyle();
@@ -6765,6 +6789,7 @@ int main() {
     testFesEmptyLabels();
     testTextIds();
     testEmotePoints();
+    testLoadAhead();
     testFesWaitTiming();
     testUtf8ToSjis();
     testSaveRoundTrip();

@@ -14,11 +14,13 @@
 #include <limits>
 #include <vector>
 
+#include "nyan/common/load_ahead.hpp"
 #include "nyan/media/mpeg_video.hpp"
 #include "nyan/cs2/anm.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/emote.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
+#include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kx2.hpp"
 #include "nyan/cs2/stage.hpp"
 #include "nyan/cs2/window_theme.hpp"
@@ -84,6 +86,11 @@ public:
     // NVL pages: where the page's text ends (last line's top), relative to the text box; set by render().
     std::optional<std::pair<int32_t, int32_t>> novelTextEnd() const { return novelEnd_; }
     // `top`: engine screens over everything (the in-game options screen).
+    // Pictures and E-mote models the story will show soon (cs2::ScenePlayer::setLoadAhead). prepare
+    // has the pictures decoded, resized and blurred on a thread; warm, after a picture is drawn, sends
+    // a part of what is ready to the GPU. What is drawn is the same without them.
+    void prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame);
+    void warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models);
     // A full-screen movie frame (RGBA, w x h), fitted into the game's screen; `changed`: upload it.
     void renderMovie(const uint8_t* rgba, int w, int h, bool changed, int width, int height, GLuint target = 0);
     // Hide Message Window: the window and its text are not drawn.
@@ -229,6 +236,15 @@ private:
     enum class Mode : int { Texture = 0, Solid = 1, Glyph = 2, Mix = 3 };
 
     const Texture* texture(const std::string& name);
+    // An image file's pixels as a texture name asks for them, ready to upload.
+    struct Picture {
+        cs2::RgbaImage px;
+        int32_t offsetX = 0, offsetY = 0, baseX = 0, baseY = 0, canvasW = 0, canvasH = 0;
+        std::vector<cs2::HgAttribute> attributes;
+    };
+    struct PictureName;
+    static Picture finishPicture(cs2::RgbaImage px, const cs2::HgFrame& f, const PictureName& name, bool blockShrink);
+    std::unique_ptr<LoadAhead<Picture>> picturesAhead_;  // the story's coming pictures (prepare)
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
     // `drawX` / `drawY`: the scale to draw it at (1 once resized); `none`: resized to nothing.
     std::string loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX = nullptr, float* drawY = nullptr,
@@ -241,10 +257,13 @@ private:
     struct EmoteEntry {
         std::shared_ptr<const cs2::EmoteModel> model;  // the scene player's model (shared)
         GLuint tex = 0;
+        int rows = 0;  // of the atlas sent to the texture so far (warm)
         cs2::EmoteModel::Pose pose;  // as last drawn: kept while the values stay the same
     };
     std::list<EmoteEntry> emotes_;
-    EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);
+    EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);  // the whole texture there
+    EmoteEntry newEmote(const std::shared_ptr<const cs2::EmoteModel>& model);  // its texture still empty
+    void uploadRows(EmoteEntry& e, int rows);
     // A bank's crossfade (StageImage::emoteFadeFrom): both poses, frozen, drawn once into textures
     // over their joint bounds (bank-local units, k texels per unit).
     struct EmoteFade {

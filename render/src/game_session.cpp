@@ -83,6 +83,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     game_->setTextLines([this](const cs2::FesQuad& q) { return renderer_->textLineCount(q); });
     game_->setTextArea([this](const cs2::FesQuad& q) { return renderer_->textDrawArea(q); });
     game_->setSaveDirectory(options.saveDirectory);
+    game_->player().setLoadAhead(true);
     game_->boot();
     last_ = std::chrono::steady_clock::now();
 }
@@ -523,6 +524,18 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
         renderer_->setSideQuads({});
         renderer_->render(stage, p.frame(), width, height, target, overlay, nullptr, &top);
     }
+    if (!jumping_) loadAhead();
+}
+
+void GameSession::loadAhead() {
+    PhaseTimes::Scope timed(PhaseTimes::Look);
+    auto& p = game_->player();
+    p.lookAhead();
+    if (preparedSerial_ != p.picturesSerial()) {
+        preparedSerial_ = p.picturesSerial();
+        renderer_->prepare(p.picturesAhead(), p.frame());
+    }
+    renderer_->warm(p.modelsReady());
 }
 
 std::optional<Session::Dialog> GameSession::dialog() {

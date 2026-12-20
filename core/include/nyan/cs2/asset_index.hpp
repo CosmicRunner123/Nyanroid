@@ -50,6 +50,7 @@ public:
     // The E-mote model key, if the game has E-mote (its driver keeps the key as a decimal string:
     // the candidates are tried on the first model). 0 if none fits.
     uint32_t emoteKey(ByteSpan model) const;
+    std::optional<uint32_t> knownEmoteKey() const { return emoteKey_; }  // once a model was tried
 
     // Lower-cases ASCII letters in a Shift-JIS string without touching trail bytes.
     static std::string normalizeName(std::string_view sjis);
