@@ -749,10 +749,33 @@ void StageRenderer::quadCorners(Mode mode, GLuint tex, const Vec2 c[4], float u0
 StageRenderer::Vec2 StageRenderer::PlaneXform::apply(float x, float y) const {
     float dx = (x - baseX) * scaleX, dy = (y - baseY) * scaleY;
     Vec2 v{posX + dx * m00 + dy * m10, posY + dx * m01 + dy * m11};
+    if (perspective) {
+        const float s = cs2::planePerspective(dx * m02 + dy * m12 + posZ * m22);
+        v = {posX + (dx * m00 + dy * m10 + posZ * m20) * s, posY + (dx * m01 + dy * m11 + posZ * m21) * s};
+    }
     if (!camera) return v;
     // cs2.exe 0x5825c0: (v - C) scaled, times the camera's matrix, then C - P added.
     const float ex = (v.x - camCX) * camSX, ey = (v.y - camCY) * camSY;
     return {camCX - camX + ex * c00 + ey * c10, camCY - camY + ex * c01 + ey * c11};
+}
+
+void StageRenderer::planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1,
+                              float v1, uint32_t argb, float alpha, float scale, float ox, float oy) {
+    const int n = xf.perspective && (xf.m02 != 0 || xf.m12 != 0) ? 16 : 1;
+    auto at = [&](int i, int j) {
+        const float s = static_cast<float>(i) / static_cast<float>(n), t = static_cast<float>(j) / static_cast<float>(n);
+        const float tx = p[0].x + (p[1].x - p[0].x) * s, ty = p[0].y + (p[1].y - p[0].y) * s;
+        const float bx = p[3].x + (p[2].x - p[3].x) * s, by = p[3].y + (p[2].y - p[3].y) * s;
+        const Vec2 v = xf.apply(tx + (bx - tx) * t, ty + (by - ty) * t);
+        return Vec2{ox + v.x * scale, oy + v.y * scale};
+    };
+    auto mix = [n](float a, float b, int k) { return k == n ? b : a + (b - a) * static_cast<float>(k) / static_cast<float>(n); };
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const Vec2 c[4] = {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)};
+            quadCorners(mode, tex, c, mix(u0, u1, i), mix(v0, v1, j), mix(u0, u1, i + 1), mix(v0, v1, j + 1), argb, alpha);
+        }
+    }
 }
 
 void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const {
@@ -792,8 +815,16 @@ StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int
     xf.baseY = static_cast<float>(p.baseY);
     xf.posX = (ms.hasPos ? ms.x : static_cast<float>(p.x.value(frame))) + ms.dx;
     xf.posY = (ms.hasPos ? ms.y : static_cast<float>(p.y.value(frame))) + ms.dy;
-    auto r = cs2::rotation2x2(p.rotX + ms.rotX, p.rotY + ms.rotY, p.rotation + ms.rotation);
+    const float rx = p.rotX + ms.rotX, ry = p.rotY + ms.rotY, rz = p.rotation + ms.rotation;
+    auto r = cs2::rotation2x2(rx, ry, rz);
     xf.m00 = r[0], xf.m01 = r[1], xf.m10 = r[2], xf.m11 = r[3];
+    if (rx != 0 || ry != 0 || ms.dz != 0) {
+        auto m = cs2::rotation3x3(rx, ry, rz);
+        auto tiny = [](float v) { return std::fabs(v) < 1e-6f ? 0.0f : v; };  // half and whole turns
+        xf.m02 = tiny(m[2]), xf.m12 = tiny(m[5]), xf.m20 = m[6], xf.m21 = m[7], xf.m22 = m[8];
+        xf.posZ = ms.dz;
+        xf.perspective = xf.m02 != 0 || xf.m12 != 0 || xf.posZ != 0;
+    }
     xf.scaleX = (ms.setScaleX >= 0 ? ms.setScaleX : p.scaleX + ms.addScaleX) * ms.scaleX;
     xf.scaleY = (ms.setScaleY >= 0 ? ms.setScaleY : p.scaleY + ms.addScaleY) * ms.scaleY;
     xf.alpha = (ms.setAlpha >= 0 ? ms.setAlpha : std::clamp(p.alpha.value(frame), 0, 255)) / 255.0f;
@@ -930,11 +961,8 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
                 xs[k] = x, ys[k] = y;
             }
         }
-        for (int k = 0; k < 4; ++k) {
-            Vec2 pl = plane.apply(ax + xs[k] * sx, ay + ys[k] * sy);
-            c[k] = {ox + pl.x * scale, oy + pl.y * scale};
-        }
-        quadCorners(mode, tex, c, 0, 0, 1, 1, color, alpha);
+        for (int k = 0; k < 4; ++k) c[k] = {ax + xs[k] * sx, ay + ys[k] * sy};
+        planeQuad(mode, tex, plane, c, 0, 0, 1, 1, color, alpha, scale, ox, oy);
     };
     if (img.solid) {
         // A colour fill loads as a picture of its size, resized as any, REBELLIONS' second resize
@@ -1694,9 +1722,10 @@ void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t 
         cs2::AfterSnap& s = out[static_cast<size_t>(k)];
         s.x = x.posX + a.dx * steps;
         s.y = x.posY + a.dy * steps;
-        s.z = a.dz * steps;
+        s.z = x.posZ + a.dz * steps;
         s.baseX = x.baseX, s.baseY = x.baseY;
         s.m00 = x.m00, s.m01 = x.m01, s.m10 = x.m10, s.m11 = x.m11;
+        s.m02 = x.m02, s.m12 = x.m12, s.m20 = x.m20, s.m21 = x.m21, s.m22 = x.m22;
         s.scaleX = x.scaleX, s.scaleY = x.scaleY;
         s.alpha = static_cast<float>(std::lround(std::clamp(x.alpha, 0.0f, 1.0f) * 255.0f));
         s.color = x.color;
@@ -1713,6 +1742,9 @@ StageRenderer::PlaneXform StageRenderer::afterXform(const PlaneXform& like, cons
     // puts plane-local (ox, oy) where (0, 0) would go.
     x.baseX = s.baseX + d.ox, x.baseY = s.baseY + d.oy;
     x.m00 = s.m00, x.m01 = s.m01, x.m10 = s.m10, x.m11 = s.m11;
+    x.m02 = s.m02, x.m12 = s.m12, x.m20 = s.m20, x.m21 = s.m21, x.m22 = s.m22;
+    x.posZ = s.z;
+    x.perspective = s.m02 != 0 || s.m12 != 0 || s.z != 0;
     x.scaleX = s.scaleX, x.scaleY = s.scaleY;
     x.alpha = s.alpha / 255.0f;
     x.color = s.color;
@@ -1774,9 +1806,8 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         // of the plane: a rectangle of its size from the plane's origin, in the plane's colour at its
         // opacity (one ARGB word, so `blend` / `fade` set the fill's alpha); the plane's images are
         // not shown.
-        Vec2 c[4] = {xf.apply(0, 0), xf.apply(static_cast<float>(p->fillWidth), 0),
-                     xf.apply(static_cast<float>(p->fillWidth), static_cast<float>(p->fillHeight)),
-                     xf.apply(0, static_cast<float>(p->fillHeight))};
+        const float fw = static_cast<float>(p->fillWidth), fh = static_cast<float>(p->fillHeight);
+        const Vec2 c[4] = {xf.apply(0, 0), xf.apply(fw, 0), xf.apply(fw, fh), xf.apply(0, fh)};
         quadCorners(Mode::Solid, 0, c, 0, 0, 0, 0, (xf.color & 0xFFFFFFu) | 0xFF000000u, xf.alpha);
         return;
     }
@@ -1847,9 +1878,9 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         // The clip is the plane's picture, its top-left at the plane's local origin.
         if (PlaneVideo* v = planeVideo(n, *p, frame)) {
             float w = static_cast<float>(v->video->width()), h = static_cast<float>(v->video->height());
-            Vec2 c[4] = {xf.apply(0, 0), xf.apply(w, 0), xf.apply(w, h), xf.apply(0, h)};
-            quadCorners(Mode::Texture, v->tex, c, 0, 0, 1, 1, xf.color | 0xFF000000u,
-                        xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
+            const Vec2 c[4] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+            planeQuad(Mode::Texture, v->tex, xf, c, 0, 0, 1, 1, xf.color | 0xFF000000u,
+                      xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         }
     }
     // A mask image on the plane (`\\ma`, Amakano 2's split screens and round portrait cut-outs) is

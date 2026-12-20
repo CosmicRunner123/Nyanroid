@@ -281,8 +281,16 @@ private:
     // Plane-local -> screen transform for one frame.
     struct PlaneXform {
         float baseX = 0, baseY = 0, posX = 0, posY = 0;
-        // The rotation as a 2x2 (row vector times matrix): z turn and the x/y tilts, drawn flat.
+        // The rotation's x and y columns (row vector times matrix): z turn and the x/y tilts.
         float m00 = 1, m01 = 0, m10 = 0, m11 = 1, scaleX = 1, scaleY = 1;
+        // A tilted plane, or one with a position z, is drawn in perspective about its position: a
+        // point's z (its row-vector product with the third column; posZ is the point's z going in)
+        // scales its distance by cs2::planePerspective. cs2.exe: 0x5883d0 makes the vertices, and
+        // 0x5828e0 puts a triangle with any z off 0 in perspective, anchored by default (`persmode`
+        // 0, message 0x52; no scene sets another) at the plane's position, before the camera.
+        // grisaia.exe 0x533a40, Nekopara 0x67dab0, Amakano 2 0x60e770, Cyanotype 0x582e90 the same.
+        bool perspective = false;
+        float m02 = 0, m12 = 0, m20 = 0, m21 = 0, m22 = 1, posZ = 0;
         float alpha = 1;
         uint32_t color = 0xFFFFFFFF;  // the plane's `color`, modulating what it draws
         bool visible = true;
@@ -298,6 +306,12 @@ private:
         float cropX0 = 0, cropY0 = 0, cropX1 = 0, cropY1 = 0;
         Vec2 apply(float x, float y) const;
     };
+    // A quad of the plane's surface (plane-local corners as quadCorners') through its transform,
+    // then scaled and moved on the target. A tilted one is cut into a grid: the engine's
+    // kc2DDivModel (0x587d50) maps the texture in straight triangles over tiles too, whose size
+    // was not read, so these are fitted (small enough to look as a true perspective).
+    void planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1, float v1,
+                   uint32_t argb, float alpha, float scale = 1, float ox = 0, float oy = 0);
     // The camera's part of a plane's transform (PlaneXform::camera).
     void cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const;
     PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, uint64_t frame) const;

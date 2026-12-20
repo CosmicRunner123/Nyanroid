@@ -3514,15 +3514,16 @@ Motion ScenePlayer::mcFade(const std::vector<std::string>& args, uint64_t at, in
 // wave with period 2 * frames / count; mcShake does so over and over, and where its kcs takes six
 // parameters (setShakeHold) each sway of <frames> is followed by <hold> frames still (t = time mod
 // (frames + hold), the wave only while t < frames).
-// z is left out. mot.int's motShake / mcShake add z w to the motion's position z (work vector
+// z: mot.int's motShake / mcShake add z w to the motion's position z (work vector
 // m[0x80000018], what pPos's z sets), not to the depth (m[0x8000000c].z, which pBase, pDepth and
 // pPriority set and `pri` uses). An image slot's draw never reads its position z (Fruit's sscript
 // 0x06fd95, Nekopara's 0x0935b3: x and y only; native 732 takes the depth from the base), so an
 // image's z does nothing. A plane's goes to its render node (native 84, Fruit 0x06a9f6, Nekopara
-// 0x08dbaf) and grisaia.exe's draw puts a vertex with z off 0 in perspective (0x531b20 ->
-// 0x533840 / 0x533a40 -> 0x52e8c0); not ported (no plane's position z is drawn here) until a PC
-// capture shows it, as the scenes that shake a plane's z write it with `@`, which the shake
-// handler does not set (native 213 without 212: the calculator's last `@`).
+// 0x08dbaf), whose draw puts a vertex with z off 0 in perspective (grisaia.exe 0x531b20 ->
+// 0x533840 / 0x533a40 -> 0x52e8c0; StageRenderer::PlaneXform), so the plane sways larger and
+// smaller about its position. An `@` in x, y or z stands for whatever the calculator's `@` was last
+// set to (the handler calls native 213 without 212): fitted as 0. Amakano Second Season+ is the one
+// game that shakes z, by `@+2` in some scenes and by a plain 1 or 5 in its others.
 Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint64_t at) {
     Motion m;
     m.kind = Motion::Kind::Shake;
@@ -3535,6 +3536,7 @@ Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint6
     m.a[0] = static_cast<float>(argNum(args, 5, 0));
     m.a[1] = static_cast<float>(argNum(args, 6, 0));
     m.a[3] = static_cast<float>(hold);
+    m.a[4] = static_cast<float>(argNum(args, 7, 0));
     return m;
 }
 

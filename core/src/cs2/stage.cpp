@@ -143,6 +143,26 @@ float fmmSpline(const std::vector<float>& x, const std::vector<float>& y, float 
 }
 }
 
+std::array<float, 9> rotation3x3(float degX, float degY, float degZ) {
+    constexpr float kRad = kPi / 180.0f;
+    const float cx = std::cos(degX * kRad), sx = std::sin(degX * kRad);
+    const float cy = std::cos(degY * kRad), sy = std::sin(degY * kRad);
+    const float cz = std::cos(degZ * kRad), sz = std::sin(degZ * kRad);
+    const float a[3][3] = {{cy, 0, -sy}, {sx * sy, cx, sx * cy}, {cx * sy, -sx, cx * cy}};  // Rx * Ry
+    std::array<float, 9> m;
+    for (size_t i = 0; i < 3; ++i) {
+        m[i * 3] = a[i][0] * cz - a[i][1] * sz;
+        m[i * 3 + 1] = a[i][0] * sz + a[i][1] * cz;
+        m[i * 3 + 2] = a[i][2];
+    }
+    return m;
+}
+
+float planePerspective(float z) {
+    const float d = 1000.0f - z;
+    return d > 0 ? 1000.0f / d : 0.0f;
+}
+
 std::array<float, 4> rotation2x2(float degX, float degY, float degZ) {
     constexpr float kRad = kPi / 180.0f;
     float cx = std::cos(degX * kRad), sx = std::sin(degX * kRad);
@@ -175,7 +195,8 @@ void afterTurn(AfterSnap& s, float radians) {
     const float c = std::cos(radians), sn = std::sin(radians);
     const float m00 = s.m00 * c - s.m01 * sn, m01 = s.m00 * sn + s.m01 * c;
     const float m10 = s.m10 * c - s.m11 * sn, m11 = s.m10 * sn + s.m11 * c;
-    s.m00 = m00, s.m01 = m01, s.m10 = m10, s.m11 = m11;
+    const float m20 = s.m20 * c - s.m21 * sn, m21 = s.m20 * sn + s.m21 * c;
+    s.m00 = m00, s.m01 = m01, s.m10 = m10, s.m11 = m11, s.m20 = m20, s.m21 = m21;
 }
 // Modes 4 / 5 (0x4e6c90): the first part of a side (the size made whole, cut) and the strip after
 // it: an odd size n splits as n / 2 and 1, an even one as n / 2 - 1 and 2.
@@ -353,6 +374,7 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             float w = m.a[2] > 0 && t < frames ? triangle(t, 2.0f * frames / m.a[2]) : 0.0f;
             s.dx += m.a[0] * w;
             s.dy += m.a[1] * w;
+            s.dz += m.a[4] * w;
             break;
         }
         case Motion::Kind::AddPos:

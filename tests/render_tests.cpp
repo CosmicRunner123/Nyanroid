@@ -114,6 +114,13 @@ struct StageRendererTest {
         }
         return out;
     }
+    // Where the plane's surface point (x, y) lands on the screen at a frame.
+    static std::pair<float, float> planePoint(StageRenderer& r, const cs2::Plane& p, float x, float y, uint64_t frame) {
+        cs2::Stage stage;
+        stage.planes[1] = p;
+        const auto v = r.planeXform(stage, 1, frame).apply(x, y);
+        return {v.x, v.y};
+    }
     // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
     // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
     // red of the 4x4 target's middle pixel.
@@ -214,6 +221,34 @@ void testMaskChannel(nyan::render::StageRenderer& r) {
         const int got = StageRendererTest::maskedWhite(r, rgba, ch);
         CHECK(std::abs(got - want[ch]) <= 2);
     }
+}
+
+// A tilted plane, or one with a position z (`shake` with one), is drawn in perspective about its
+// position: a point's distance times 1000 / (1000 - z) (cs2.exe 0x5883d0, 0x5828e0, 0x57ca10).
+void testPlanePerspective(nyan::render::StageRenderer& r) {
+    auto near = [](std::pair<float, float> v, float x, float y) { return std::fabs(v.first - x) < 0.1f && std::fabs(v.second - y) < 0.1f; };
+    nyan::cs2::Plane p;
+    p.baseX = 500, p.baseY = 0;
+    p.x = nyan::cs2::Tween::constant(500);
+    p.y = nyan::cs2::Tween::constant(300);
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 0), 900, 400));
+    // A y tilt: x 400 from the base goes to 400 cos and z -400 sin, away from the screen; the other
+    // side comes nearer.
+    p.rotY = 60;
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 0), 648.54f, 374.27f));
+    CHECK(near(StageRendererTest::planePoint(r, p, 100, 100, 0), 193.98f, 453.01f));
+    // A half turn mirrors it flat.
+    p.rotY = 180;
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 0), 100, 400));
+    // A sway in z alone makes the whole plane larger and smaller: 1.25 times at z 200.
+    p.rotY = 0;
+    nyan::cs2::Motion m;
+    m.kind = nyan::cs2::Motion::Kind::Shake;
+    m.period = 10;
+    m.a[2] = 1;
+    m.a[4] = 200;
+    p.motions.push_back(m);
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 5), 1000, 425));
 }
 
 // An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
@@ -816,6 +851,7 @@ int main() {
         testRuby(renderer);
         testMaskChannel(renderer);
         testImageSlotUnturned(renderer);
+        testPlanePerspective(renderer);
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
