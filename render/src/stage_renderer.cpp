@@ -1967,7 +1967,7 @@ void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLa
     if (!t) return;
     PlaneXform xf;
     cameraXform(stage, frame, xf);
-    int32_t alpha = std::clamp(p.alpha.value(frame), 0, 255);
+    int32_t alpha = cs2::particleLayerOpacity(p.alpha.value(frame));
     auto quads = cs2::projectParticles(*p.effect, static_cast<float>(opt_.virtualWidth), static_cast<float>(opt_.virtualHeight), alpha);
     // The layer's own blend (the plugin's, cs2::ParticleEffect::blend()), then the one before.
     const uint8_t before = blendMode_;

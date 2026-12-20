@@ -392,6 +392,9 @@ void testFilmNoise() {
     CHECK_EQ(rs[1].v[0].v == 0.5f && rs[1].v[3].u == 0.625f && rs[1].v[3].v == 0.8125f, true);
     // Only the scratch shows at first.
     CHECK_EQ(projectParticles(*e, 1280, 720, 256).size(), static_cast<size_t>(1));
+    CHECK_EQ(particleLayerOpacity(255), 256);  // a full layer keeps its records' alpha
+    CHECK_EQ(particleLayerOpacity(254), 254);
+    CHECK_EQ(particleLayerOpacity(-3), 0);
     CHECK_EQ(rs[2].pos[1] == 200.0f && rs[2].scale[0] >= 0.1f && rs[2].scale[0] <= 0.2f, true);
     for (int k = 3; k < 8; ++k) CHECK_EQ(rs[k].draw == 0 && rs[k].pos[2] == static_cast<float>(k - 2), true);
     // Both patches show in updates 4-5, 8-9, ... (a turn after more than one frame).
