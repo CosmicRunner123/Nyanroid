@@ -68,6 +68,55 @@ std::string MessageText::plain() const {
     return out;
 }
 
+std::string MessageText::annotated() const {
+    std::string out;
+    size_t base = 0;  // where the group's base starts in `out`
+    for (size_t i = 0; i < spans.size(); ++i) {
+        const auto& s = spans[i];
+        const bool same = i > 0 && s.group >= 0 && spans[i - 1].group == s.group;
+        if (!same) base = out.size();
+        if (s.ruby && !(same && spans[i - 1].ruby)) {
+            // A reading without a base is not shown (layoutMessage).
+            while (out.size() == base && i + 1 < spans.size() && spans[i + 1].ruby && spans[i + 1].group == s.group) ++i;
+            if (out.size() == base) continue;
+            out.insert(base, "\xEF\xBF\xB9");
+            out += "\xEF\xBF\xBA";
+        }
+        out += s.text;
+        if (s.ruby && (i + 1 == spans.size() || !spans[i + 1].ruby || spans[i + 1].group != s.group)) out += "\xEF\xBF\xBB";
+    }
+    return out;
+}
+
+std::string splitRuby(const std::string& annotated, std::vector<RubySpan>& ruby) {
+    if (annotated.find("\xEF\xBF\xB9") == std::string::npos) return annotated;
+    std::string out;
+    size_t count = 0;
+    bool reading = false;
+    RubySpan span;
+    for (size_t i = 0; i < annotated.size();) {
+        const auto b = static_cast<uint8_t>(annotated[i]);
+        const size_t n = std::min<size_t>(annotated.size() - i, b < 0x80 ? 1 : b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1);
+        const std::string_view c(annotated.data() + i, n);
+        i += n;
+        if (c == "\xEF\xBF\xB9") {
+            span = {count, 0, {}};
+        } else if (c == "\xEF\xBF\xBA") {
+            span.count = count - span.at;
+            reading = true;
+        } else if (c == "\xEF\xBF\xBB") {
+            if (reading && span.count > 0 && !span.text.empty()) ruby.push_back(span);
+            reading = false;
+        } else if (reading) {
+            span.text += c;
+        } else {
+            out += c;
+            ++count;
+        }
+    }
+    return out;
+}
+
 size_t MessageText::length() const {
     size_t n = 0;
     for (const auto& s : spans) {

@@ -2727,6 +2727,18 @@ void testMessage() {
     CHECK_EQ(m.dueTimes(0, 4, 5) == (Times{0, 0, 2, 12, 16, 0}), true);
     CHECK_EQ(m.spans.back().codes, uint8_t{1});
     CHECK_EQ(m.dueTimes(2, 4, 5) == (Times{0, 12, 16, 0}), true);  // a continuation counts from its own start
+    // How the backlog keeps readings: marked after their base, and taken apart again.
+    {
+        const auto r = nyan::cs2::parseMessage("ab[cd/xyz]e[f\\g] [/q]h").annotated();
+        CHECK_EQ(r, std::string("ab\xEF\xBF\xB9" "cd\xEF\xBF\xBA" "xyz\xEF\xBF\xBB" "efg h"));
+        std::vector<nyan::cs2::RubySpan> ruby;
+        CHECK_EQ(nyan::cs2::splitRuby(r, ruby), std::string("abcdefg h"));
+        CHECK_EQ(ruby.size(), size_t{1});
+        CHECK_EQ(ruby.at(0).at, size_t{2});
+        CHECK_EQ(ruby.at(0).count, size_t{2});
+        CHECK_EQ(ruby.at(0).text, std::string("xyz"));
+        CHECK_EQ(nyan::cs2::splitRuby("plain", ruby), std::string("plain"));
+    }
     // An escape at a line's end holds for the line joined to it; a reading takes no time.
     auto timed = nyan::cs2::parseMessage("ab\\n\\w0");
     timed.append(nyan::cs2::parseMessage("[c/xyz]d", false, &timed));

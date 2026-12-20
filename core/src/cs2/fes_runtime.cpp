@@ -3448,13 +3448,26 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 // Entries wrap at the block's full width (the original's backlog does; `margin`'s third
                 // value doesn't narrow it).
                 const size_t before = out.size();
+                std::vector<RubySpan> ruby;
                 textBox(world, static_cast<float>(c->margin[0]), by + c->margin[1],
-                        static_cast<float>(c->width - c->margin[0]), lines * pitch, entry.text, size, lines,
+                        static_cast<float>(c->width - c->margin[0]), lines * pitch, splitRuby(entry.text, ruby), size, lines,
                         col == c->colors.end() ? 0 : col->second, calpha, 0, pitch);
+                // An entry is a string object like any other, given the message as the scene wrote it
+                // (cs2.exe 0x75fe90: the log's line 0x72e850 set with 0x752eb0), so its readings show
+                // over their base in the layout's third colour, `rsize` and `ruby`. (Its other codes,
+                // sizes and colours, are not kept in Nyanroid's backlog.)
+                if (out.size() > before) {
+                    FesQuad& q = out.back();
+                    q.ruby = std::move(ruby);
+                    q.rubySize = static_cast<float>(c->rubySizes[2]);
+                    q.rubyOffset = c->rubyOffset;
+                    auto rc = c->colors.find((col == c->colors.end() ? std::string("color") : col->first) + "#ruby");
+                    if (rc != c->colors.end()) q.rubyColor = rc->second;
+                }
                 // The entry's sub-language text (hist_B.fes `log remake <main> <sub>`): its own string
                 // object under the main one, at shift_sub past the main text's height (0x75fe90).
                 if (out.size() > before && !entry.sub.empty() && c->logSub) {
-                    out.back().subText = entry.sub;
+                    out.back().subText = splitRuby(entry.sub, out.back().subRuby);
                     out.back().subFont = c->subFontName;
                     out.back().subX = static_cast<float>(c->shiftSubX);
                     out.back().subY = static_cast<float>(c->shiftSubY);
@@ -3842,11 +3855,12 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         // texture as it is, so its first number is blue (the same calls in every readable exe).
         // Measured on PC (Nekopara, the original under Wine): meswnd's `0 33 67` edge is brown
         // (67 33 0), saveload's `67 33 0` text brown too.
-        if (args.size() >= 7) o.colors[what + "#edge"] = 0xFF000000u | (c(6) << 16) | (c(5) << 8) | c(4);
+        // A number left out is 0 (each colour starts as opaque black, 0x771452); every game gives nine.
+        o.colors[what + "#edge"] = 0xFF000000u | (c(6) << 16) | (c(5) << 8) | c(4);
         // The third colour is the ruby's (amakanoPlus.exe: STRING +0x52c, the block's +0x14, a ruby
         // glyph's colour until `\cr`: 0x6795d0 / 0x676c60); it reaches the font image as the text
         // colour does, so its first number is red.
-        if (args.size() >= 10) o.colors[what + "#ruby"] = 0xFF000000u | (c(7) << 16) | (c(8) << 8) | c(9);
+        o.colors[what + "#ruby"] = 0xFF000000u | (c(7) << 16) | (c(8) << 8) | c(9);
     }
 }
 

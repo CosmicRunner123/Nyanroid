@@ -391,7 +391,7 @@ public:
     // Backlog: every message shown, oldest first (the message log screen reads it).
     struct LogEntry {
         std::string name;   // speaker (UTF-8), empty for narration
-        std::string text;   // message (UTF-8)
+        std::string text;   // message (UTF-8, its readings marked: MessageText::annotated)
         // Every voice its step's `pcm` lines started, in order, with its channel: the backlog's
         // voice button plays them all at once (Yukikoi 0xc216f walks the entry's step and plays
         // each `pcm`; Fruit 0x090ac5 the same).

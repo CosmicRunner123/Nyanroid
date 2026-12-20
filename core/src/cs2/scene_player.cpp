@@ -380,7 +380,7 @@ void ScenePlayer::block(State s) {
 void ScenePlayer::logMessage() {
     logCurrent_ = true;
     const auto& w = shown_.window;
-    LogEntry e{w.name, w.text.plain(), std::exchange(blockVoices_, {}), w.speaker, w.subText.plain()};
+    LogEntry e{w.name, w.text.annotated(), std::exchange(blockVoices_, {}), w.speaker, w.subText.annotated()};
     // A message the last input left on screen (novel pages, text that continues) grows the previous
     // entry instead of adding one; after an input that cleared the window it is an entry of its own,
     // even if it repeats the last one ("......", then "......!"), as the exes log each step and open

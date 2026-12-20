@@ -3555,6 +3555,64 @@ std::optional<float> StageRenderer::textWipeLength(const cs2::FesQuad& q) {
     return total;
 }
 
+void StageRenderer::drawBoxRuby(const cs2::FesQuad& q, const cs2::RubySpan& r, const std::vector<std::pair<float, float>>& at,
+                                const BoxLayout& L) {
+    // As layoutMessage places a reading (amakanoPlus.exe 0x67a290): spread over a base no narrower
+    // than it, else centred on it within the box; each character its own size above the base
+    // character under it.
+    const int px = std::max(1, static_cast<int>(std::lround(q.rubySize)));
+    const size_t end = std::min(at.size(), r.at + r.count);
+    if (q.rubySize <= 0 || r.at >= end || std::isnan(at[r.at].first) || std::isnan(at[end - 1].first)) return;  // cut off
+    long baseW = 0, rubyW = 0;
+    for (size_t k = r.at; k < end; ++k) baseW += std::lround(L.cells[k]);
+    std::vector<std::pair<uint32_t, long>> glyphs;  // the character and its width
+    for (size_t i = 0; i < r.text.size();) {
+        const uint32_t cp = nextCodepoint(r.text, i);
+        const float adv = std::round(cur_->glyph(cp, px).advance);
+        const long w = std::lround(q.proportional ? adv : sjisDoubleByte(cp) ? static_cast<float>(px) : std::max(std::floor((px + 1.0f) / 2.0f), adv));
+        glyphs.emplace_back(cp, w);
+        rubyW += w;
+    }
+    long pos = std::lround(at[r.at].first);
+    const bool spread = rubyW <= baseW;
+    if (!spread) {
+        pos = std::max(0L, pos - ((rubyW - baseW) >> 1));
+        if (std::lround(L.boxW) <= pos + rubyW) pos = std::lround(L.boxW) - rubyW;
+    }
+    long spare = baseW - rubyW, gaps = static_cast<long>(glyphs.size()) + 1;
+    const uint32_t color = q.rubyColor ? q.rubyColor : q.color;
+    const bool around = q.edgeAround >= 0 ? q.edgeAround != 0 : textAround_;
+    const bool rightDown = q.edgeRightDown >= 0 ? q.edgeRightDown != 0 : textRightDown_;
+    for (const auto& [cp, w] : glyphs) {
+        if (spread) {
+            const long gap = spare / gaps--;
+            spare -= gap;
+            pos += gap;
+        }
+        size_t a = end - 1;
+        for (size_t j = end - 1; j-- > r.at;) {
+            if (std::lround(at[j].first) < pos) break;
+            a = j;
+        }
+        const bool edged = q.outlineColor && (around || rightDown);
+        const uint32_t gen = cur_->generation();
+        Glyph e = edged ? cur_->edge(cp, px, around, rightDown) : Glyph{};
+        const Glyph g = cur_->glyph(cp, px);
+        if (edged && cur_->generation() != gen) e = cur_->edge(cp, px, around, rightDown);
+        const float gx = viewX_ + (q.x[0] + static_cast<float>(pos) + (static_cast<float>(w) - g.advance) / 2) * viewScale_;
+        const float gy = viewY_ + (q.y[0] + at[a].second - static_cast<float>(px) + static_cast<float>(q.rubyOffset)) * viewScale_ +
+                         cur_->ascent(std::max(1, static_cast<int>(std::lround(static_cast<float>(px) * viewScale_))));
+        auto emit = [&](const Glyph& t, uint32_t c) {
+            if (t.x1 <= t.x0) return;
+            quad(Mode::Glyph, cur_->texture(), {gx + t.x0 * viewScale_, gy + t.y0 * viewScale_, (t.x1 - t.x0) * viewScale_, (t.y1 - t.y0) * viewScale_},
+                 t.u0, t.v0, t.u1, t.v1, c, q.alpha);
+        };
+        if (edged) emit(e, q.outlineColor);
+        emit(g, color);
+        pos += w;
+    }
+}
+
 void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
     cur_ = atlasFor(q.font, q.weight);
     const BoxLayout L = layoutTextBox(q);
@@ -3594,6 +3652,8 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
         if (cps[i] != '\n') ++n;
     }
 
+    // Where each character shown starts (pixels of the game, from the box's corner) and its line's top.
+    std::vector<std::pair<float, float>> at(q.ruby.empty() ? 0 : cps.size(), {NAN, NAN});
     float done = 0;  // the lines before, along the wipe
     for (size_t l = 0; l < lines.size(); ++l) {
         const BoxLayout::Line& ln = lines[l];
@@ -3609,6 +3669,7 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
             uint32_t cp = cps[i];
             float cw = L.cells[i];
             const float off = done + (penX - lineStart);
+            if (i < at.size()) at[i] = {penX, static_cast<float>(l) * lineH};
             const float cellX = viewX_ + (q.x[0] + penX) * viewScale_;
             if ((wipe && ramp(off) <= 0.0f) || (!wipe && order[i] >= shown)) {
                 penX += cw;
@@ -3653,6 +3714,7 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
         }
         done += width;
     }
+    for (const auto& r : q.ruby) drawBoxRuby(q, r, at, L);
     cur_ = atlasFor({});
     if (!q.subText.empty()) {
         // The sub-language text (a log entry's): its own string under the main one (cs2.exe
@@ -3666,6 +3728,8 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
         s.text = q.subText;
         s.font = q.subFont.empty() ? q.font : q.subFont;
         s.subText.clear();
+        s.ruby = q.subRuby;
+        s.subRuby.clear();
         s.maxLines = 8;
         for (int k = 0; k < 4; ++k) {
             s.x[k] += q.subX;

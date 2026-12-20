@@ -62,6 +62,9 @@ struct MessageText {
 
     // The text without its ruby.
     std::string plain() const;
+    // The same with each reading after its base, marked as Unicode's interlinear annotations
+    // (U+FFF9 base U+FFFA reading U+FFFB): how the backlog keeps a message (splitRuby takes it apart).
+    std::string annotated() const;
     // Number of displayable characters (UTF-8 code points, newlines included), ruby left out: the
     // reveal counts the base glyphs, and a reading shows with its base (amakanoPlus.exe 0x67a290
     // gives each ruby glyph a base glyph's time).
@@ -76,6 +79,14 @@ struct MessageText {
     // Appends another message's spans (used for `\@` continuations).
     void append(const MessageText& other);
 };
+
+// A reading over `count` characters of a text from `at` on (code points).
+struct RubySpan {
+    size_t at = 0, count = 0;
+    std::string text;
+};
+// The base text of an annotated one, its readings added to `ruby`.
+std::string splitRuby(const std::string& annotated, std::vector<RubySpan>& ruby);
 
 // Parses message markup as cs2.exe's escape reader does (0x6937a0; numbers 0x694770: decimal or
 // 0x hex, one `;` after them taken with them):

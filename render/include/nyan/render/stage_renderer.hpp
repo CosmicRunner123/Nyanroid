@@ -368,6 +368,9 @@ private:
         float lineH = 0, boxW = 0;
     };
     BoxLayout layoutTextBox(const cs2::FesQuad& q);
+    // A reading over part of the box's text (`at`: where its characters were drawn).
+    void drawBoxRuby(const cs2::FesQuad& q, const cs2::RubySpan& r, const std::vector<std::pair<float, float>>& at,
+                     const BoxLayout& L);
     const std::vector<cs2::FesQuad>* windowQuads_ = nullptr;
     cs2::WindowOrder windowOrder_;
     void setFrameScissor();

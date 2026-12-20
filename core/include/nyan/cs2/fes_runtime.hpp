@@ -49,6 +49,12 @@ struct FesQuad {
     std::string subText;
     std::string subFont;
     float subX = 0, subY = 0;
+    // Readings over parts of the text (and of the second one): their size, how much lower than
+    // just above their base (`layout ruby`) and colour (0: the text's).
+    std::vector<RubySpan> ruby, subRuby;
+    float rubySize = 0;
+    int32_t rubyOffset = 0;
+    uint32_t rubyColor = 0;
     // A STRING being revealed after `draw` (its `layout frame` speed above 0): frames since the
     // reveal started (-1: all shown), that speed, `scrolltype` / `wipewidth`, and for the glyph-by-
     // glyph kind the frames each glyph takes.
