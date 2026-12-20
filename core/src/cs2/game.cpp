@@ -1952,11 +1952,37 @@ float Game::partLevel(const PartPath& path, bool voicevol) const {
     return level;
 }
 
-void Game::startSound(int bus, int channel, const std::string& name) {
+float Game::feLevel(const PlayingSound& s) const {
+    // An FE SOUND / SNDTABLE's level in its sync (Nekopara's cs2.exe 0x662630, Happiness 2's
+    // 0x567690, Cyanotype's 0x567e10, Amakano 2's 0x5f3440, all the same): MASTER (the bus) x the
+    // volume of the part its GROUP names (0x717710, 100 if none) x the volume of its file's part
+    // (0x716c90), 0 when that part is muted or the file has none (0x717110); x its own volume. With
+    // TYPE not 0 (+0x184), MASTER x its own volume. Unlike a story sound's: the parents' values and
+    // mastervol are not in it, and it neither ducks under voices nor follows skipping.
+    if (s.fe.masterOnly) return 1.0f;
+    if (s.path.empty()) return 0.0f;
+    const auto& [p, key] = s.path.back();
+    if (const int32_t m = soundValue(*p, key, "mute"); m != 0 && m != -1) return 0.0f;
+    float level = std::clamp(soundValue(*p, key, "volume"), 0, 100) / 100.0f;
+    if (!s.fe.group.empty()) {
+        std::string groupKey, idKey;
+        if (const SoundPart* g = soundPart(toLowerAscii(s.fe.group), {}, groupKey)) {
+            // A part whose id an earlier one has (Happiness 2's second BGM) keeps its own values:
+            // the settings by id reach the first.
+            const bool own = soundPart({}, {g->id}, idKey) == g;
+            const auto def = g->def.find("volume");
+            level *= std::clamp(own ? soundValue(*g, groupKey, "volume") : def == g->def.end() ? 100 : def->second, 0, 100) / 100.0f;
+        }
+    }
+    return level;
+}
+
+void Game::startSound(int bus, int channel, const std::string& name, const MediaCommand::FeSound& fe) {
     // sscript at a sound's start (0x0a093c): it ducks under voices when its part's voicevol is set
     // (native 947, >= 0; no part counts as 100), and keeps its part's skipvol (native 948, -1 none).
     PlayingSound s;
     s.path = filePath(name);
+    s.fe = fe;
     if (!s.path.empty()) {
         const auto& [p, key] = s.path.back();
         s.duck = soundValue(*p, key, "voicebgm") >= 0;
@@ -1983,13 +2009,13 @@ void Game::updateSoundGains() {
             continue;
         }
         PlayingSound& s = it->second;
-        float g = partLevel(s.path, s.duck && voice);
-        if (skipping && s.skipvol != -1) g *= std::clamp(s.skipvol, 0, 100) / 100.0f;
+        float g = s.fe.on ? feLevel(s) : partLevel(s.path, s.duck && voice);
+        if (!s.fe.on && skipping && s.skipvol != -1) g *= std::clamp(s.skipvol, 0, 100) / 100.0f;
         if (g != s.gain) {
             if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
                 player_.log("MEDIA gain bus " + std::to_string(it->first.first) + " ch " + std::to_string(it->first.second) + " " +
                             std::to_string(s.gain) + " -> " + std::to_string(g) + (voice ? " (voice)" : "") + (skipping ? " (skip)" : ""));
-            mixer_->setGain(bus, it->first.second, g, s.gain < 0 ? 0 : 8 * 1000 / 60);
+            mixer_->setGain(bus, it->first.second, g, s.gain < 0 || s.fe.on ? 0 : 8 * 1000 / 60);
             s.gain = g;
         }
         ++it;
@@ -2854,13 +2880,17 @@ void Game::dispatchMedia() {
                 // With soundconf.xml the sound's part decides (sscript: a part whose play is off is
                 // not started, 0x0a3c5b, native 944); its level is the gain (updateSoundGains).
                 const PartPath& path = filePath(m.name);
-                if (!path.empty() && !soundValue(*path.back().first, path.back().second, "play")) return;
+                // An FE sound object asks for sysplay instead when its STYPE is not 0 (0x716e10 for
+                // 0x716d50), or for nothing with `play <count> <n> 1` (+0x1b0).
+                const char* gate = m.fe.on && m.fe.sysPlay ? "sysplay" : "play";
+                if (!(m.fe.on && m.fe.force) && !path.empty() && !soundValue(*path.back().first, path.back().second, gate)) return;
                 mixer_->play(bus, m.channel, ref->archive->read(*ref->entry), m.loop, 0, level, m.crossfadeFrames * 1000 / 60,
                              m.delayFrames * 1000 / 60);
-                startSound(static_cast<int>(bus), m.channel, m.name);
+                startSound(static_cast<int>(bus), m.channel, m.name, m.fe);
                 if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
                     player_.log("MEDIA " + m.name + ": part " + (path.empty() ? std::string("none") : path.back().first->tag) +
-                                " level " + std::to_string(partLevel(path, false)));
+                                " level " + std::to_string(m.fe.on ? feLevel({path, false, -1, -1, m.fe}) : partLevel(path, false)) +
+                                (m.fe.on ? " fe" : ""));
                 return;
             }
             // A voice's entry as native 844 finds it (voiceFor); BGM and SE keep their archive's entry

@@ -618,6 +618,7 @@ private:
     void method(Object& o, const std::string& name, const std::vector<std::string>& args);
     static bool soundIsBgm(const Object& o);
     int32_t soundChannel(const Object& o) const;
+    static MediaCommand::FeSound feSound(const Object& o);
     void primitive(Object& o, const std::string& prim, const std::vector<std::string>& args);
     // PARTICLE's own keywords (init, param, start; stop and blend's PARTICLE case), and the
     // update's hand-over of what they asked to the object's layer, then the layer's update.

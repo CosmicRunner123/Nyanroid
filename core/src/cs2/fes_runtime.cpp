@@ -1925,6 +1925,17 @@ int32_t FesInstance::soundChannel(const Object& o) const {
     return 16 + k % 16;
 }
 
+// What the level of a sound object takes from its row (Nekopara's cs2.exe 0x662630: GROUP +0x18c,
+// TYPE +0x184, STYPE +0x138; see Game::feLevel).
+MediaCommand::FeSound FesInstance::feSound(const Object& o) {
+    MediaCommand::FeSound s;
+    s.on = true;
+    s.masterOnly = o.hitType != 0;
+    s.sysPlay = o.stype > 0;
+    s.group = o.group;
+    return s;
+}
+
 void FesInstance::method(Object& o, const std::string& m, const std::vector<std::string>& args) {
     auto arg = [&](size_t i, int32_t def = 0) { return i < args.size() ? num(args[i], def) : def; };
     motionAt_ = frame_ + static_cast<uint64_t>(std::max(0, o.delay));
@@ -2038,6 +2049,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             const auto& t = o.tracks[static_cast<size_t>(o.idIndex)];
             if (t.first.empty()) return;
             MediaCommand c{K::PlayBgm, ch, t.first, o.repeat};
+            c.fe = feSound(o);
             // The sound sync (0x662630) stops the channel before a new file unless crossfade is on;
             // with it the new file starts with the crossfade's frames. The same file just plays.
             if (o.crossfade && o.playing && o.playingFile != t.first) c.crossfadeFrames = static_cast<uint32_t>(std::max(0, o.crossfadeFrames));
@@ -2118,6 +2130,8 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             // sync sends it (x the parts) each frame, message 0xba.
             c.volume = o.soundVolume;
             if (voice) c.spareVoices = ~(1u << ch);
+            c.fe = feSound(o);
+            c.fe.force = arg(2, 0) != 0;
             media_.push_back(c);
             if (o.type == "SOUND") {
                 o.soundOn = true, o.playFrom = frame_, o.soundChannel = ch;

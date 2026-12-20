@@ -2184,6 +2184,30 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(8), 1);
         CHECK_EQ(vars.get(9), 0);
     }
+    {
+        // A screen's sound carries its GROUP, TYPE, STYPE and `play`'s third word for its level.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SOUND a\n"
+            "SOUND b\n"
+            "#OBJECT GROUP STYPE TYPE FILE\n"
+            "a chime 2 0 SE_TEST\n"
+            "b bgm 0 1 SE_TEST\n"
+            "#START\n"
+            "a play 1 0 1\n"
+            "b play 0\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        const auto media = fes->takeMedia();
+        CHECK_EQ(media.size(), size_t{2});
+        if (media.size() == 2) {
+            CHECK_EQ(media[0].fe.on && media[0].fe.sysPlay && media[0].fe.force && !media[0].fe.masterOnly, true);
+            CHECK_EQ(media[0].fe.group, std::string("chime"));
+            CHECK_EQ(media[1].fe.on && media[1].fe.masterOnly && !media[1].fe.sysPlay && !media[1].fe.force, true);
+        }
+    }
 }
 
 void testFesTables() {
