@@ -656,18 +656,6 @@ private:
     const Object* shownThrough(const Object& o, const FesInstance*& owner) const;  // a hidden plane's, in a parent
     std::optional<VramView> shownInScene(const Object& o, uint64_t frame) const;
     Affine worldTransform(const Object& o, uint64_t frame, int depth = 0) const;
-    // A PLANE turned out of the screen (`rot` / `mrot` x or y): where a point worldTransform puts on
-    // the screen shows, in perspective about the plane's position.
-    struct PlaneTilt {
-        Affine parent;                    // what the plane lies in
-        float posX = 0, posY = 0;         // the plane's position there
-        float xx, xy, xz, yx, yy, yz;     // a distance (1, 0) and (0, 1) from it, turned
-        void apply(float& x, float& y) const;
-        float depth(float x, float y) const;  // z before the perspective
-        bool local(float& x, float& y) const;  // a screen point's distance from the position
-    };
-    std::optional<PlaneTilt> planeTilt(const Object& o, uint64_t frame) const;
-    static void tiltQuads(std::vector<FesQuad>& quads, size_t first, const PlaneTilt& tilt);
     float worldAlpha(const Object& o, uint64_t frame, int depth = 0) const;
     void drawSavePanel(const Object& o, const Affine& world, float alpha, uint64_t frame,
                        std::vector<FesQuad>& out) const;

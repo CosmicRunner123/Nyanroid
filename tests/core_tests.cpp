@@ -4874,50 +4874,6 @@ void testHiddenPlaneThroughParent() {
     fs::remove_all(dir);
 }
 
-// A PLANE turned about x or y (`rot`, `mrot`) is drawn in perspective about its position, as a scene's
-// plane is (Nekopara's cs2.exe 0x65cca0 -> message 0x39 -> 0x6822c0, 0x67dab0).
-void testTiltedFesPlane() {
-    using namespace nyan::cs2;
-    namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / ("nyan-tilt-" + std::to_string(::getpid()));
-    fs::remove_all(dir);
-    fs::create_directories(dir);
-    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
-        {"tilt.fes", fesFile("#MACRO\n#SUBCOMMAND\noneshot rot pRot RX[0] RY[0] RZ[0] : [0] [1] [2]\n"
-                             "oneshot mrot motRot p[30] rx[0] ry[0] rz[0] : [0] 0 0 0 [1] [2] [3]\n"
-                             "#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT POS SIZE PRI DISP VRAM\npl 500,300 400,100 100 1 0,0\n"
-                             "#OBJECT COLOR SIZE DISP PL\nc 0xFF102030 400,100 1 pl\n"
-                             "#START\npl rot 0 60 0\nnext WAIT\n#WAIT\npl mrot 20 0 -60 0\nnext REST\n#REST\n#END\n")},
-    });
-    {
-        nyan::DirectoryGameFolder folder(dir.string());
-        const AssetIndex assets = AssetIndex::load(folder);
-        VarStore vars;
-        auto fes = FesInstance::load(assets, vars, "tilt", 0, nullptr, nullptr);
-        CHECK_EQ(fes != nullptr, true);
-        if (fes) {
-            auto right = [&](uint64_t frame) {  // the picture's right edge: top and bottom, tenths
-                for (const auto& q : fes->draw(frame)) {
-                    if ((q.color & 0xFFFFFF) != 0x102030) continue;
-                    return std::array<long, 3>{std::lround(q.x[1] * 10), std::lround(q.y[1] * 10), std::lround(q.y[2] * 10)};
-                }
-                return std::array<long, 3>{};
-            };
-            fes->tick(1);
-            // 400 from the position: 200 across, 346.4 away, so 1000 / 1346.4 of it.
-            const auto tilted = right(1);
-            CHECK_EQ(tilted[0], 6485L);
-            CHECK_EQ(tilted[1], 3000L);
-            CHECK_EQ(tilted[2], 3743L);
-            for (uint64_t f = 2; f <= 40; ++f) fes->tick(f);
-            const auto flat = right(40);
-            CHECK_EQ(flat[0], 9000L);
-            CHECK_EQ(flat[2], 4000L);
-        }
-    }
-    fs::remove_all(dir);
-}
-
 // The choice screen beside the menus, the log and the hidden window: sscript's choice state and
 // the states it goes to tell it SEL_ENABLE (\0 on / off), SEL_RESET, SEL_ENTER_HIST and its sleep.
 void testChoiceScreenRequests() {
@@ -6899,7 +6855,6 @@ int main() {
     testFesPictures();
     testFesPlaneDraw();
     testHiddenPlaneThroughParent();
-    testTiltedFesPlane();
     testWindowOrder();
     testFesEngineRules();
     testFesFocusRules();

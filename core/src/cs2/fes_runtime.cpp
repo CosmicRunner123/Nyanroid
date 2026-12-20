@@ -2789,9 +2789,12 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
     float py = (ms.hasPos ? ms.y : static_cast<float>(o.y.value(frame))) + ms.dy;
     float sx = o.scaleX.value(frame) / 100.0f * ms.scaleX;
     float sy = o.scaleY.value(frame) / 100.0f * ms.scaleY;
-    // x/y tilts show on strings here and on planes when their pictures are drawn (planeTilt), so that
-    // buttons are hit where the untilted plane puts them (fitted: the input side's way was not read).
-    // The image kinds keep one angle: their motion apply (amakanoPE.exe 0x602d80, vtable slot 2 of kcFEScriptObj
+    // x/y tilts show on strings; a PLANE's are not drawn (Cyanotype's choice screen tilts its
+    // strings and planes by 45 and swings back only the strings, over flat bars). Fitted: the engine
+    // does hand a PLANE its x/y turn as a matrix (Nekopara's cs2.exe 0x65cca0 -> message 0x39 ->
+    // 0x6822c0) and draws planes in perspective (0x67dab0); held back until a PC screenshot of a
+    // choice screen shows whether its bars are drawn tilted. The image kinds
+    // keep one angle: their motion apply (amakanoPE.exe 0x602d80, vtable slot 2 of kcFEScriptObj
     // Image, CImage, Button, Panel, ...) takes only z from the motion's record (+0x7c of the
     // rotation at +0x74), where planes and strings (0x6045b0) take all three. Amakano 1's title
     // decorations (`mcrot` about x and z) spin flat.
@@ -2878,87 +2881,6 @@ FesInstance::Affine FesInstance::worldTransform(const Object& o, uint64_t frame,
         }
     }
     return t;
-}
-
-// A PLANE's `rot` / `mrot` x and y: the object hands its turn to its plane as a matrix (Nekopara's
-// cs2.exe: the update 0x65cca0, object type 3, takes +0x70 by 0x74aac0 and sends message 0x39;
-// the plane task 0x5e01e0 -> 0x676e90 -> 0x6821c0), which stands in the plane's own matrix in place of
-// the three angles a scene's plane has (0x6822c0: scale, then that matrix), so it is drawn as those
-// are: in perspective about its position (0x67dab0, see planePerspective). The same in Happiness 2
-// (0x560c80, 0x587410), Cyanotype (0x561400, 0x5879b0), Amakano 2 (0x5eca30, 0x613290), grisaia.exe
-// (0x51f3c0, 0x538150) and REBELLIONS (0x4922b0, 0x537ba0). A STRING goes the same way (0x661420) but
-// is only narrowed here (transform), without the perspective. The choice screens of Cyanotype and the Amakano 1 family end with their planes at 45 degrees
-// about x, Yukikoi's eyecatch turns its name once about y.
-std::optional<FesInstance::PlaneTilt> FesInstance::planeTilt(const Object& o, uint64_t frame) const {
-    const FesInstance* owner = nullptr;
-    if (const Object* p = shownThrough(o, owner)) return owner->planeTilt(*p, frame);
-    if (o.type != "PLANE" && o.type != "CPLANE") return std::nullopt;
-    const MotionState ms = evaluate(o.motions, frame);
-    const float rx = std::remainder(o.rotX + ms.rotX, 360.0f), ry = std::remainder(o.rotY + ms.rotY, 360.0f);
-    if (std::fabs(rx) < 0.01f && std::fabs(ry) < 0.01f) return std::nullopt;
-    const float rz = o.rotation + ms.rotation;
-    const auto m = rotation3x3(rx, ry, rz);
-    const auto back = rotation2x2(0, 0, -rz);  // the turn about z is in the points already
-    PlaneTilt t;
-    if (auto it = byName_.find(o.parent); !o.parent.empty() && it != byName_.end() && &objects_[it->second] != &o) {
-        t.parent = worldTransform(objects_[it->second], frame, 1);
-    }
-    t.posX = (ms.hasPos ? ms.x : static_cast<float>(o.x.value(frame))) + ms.dx;
-    t.posY = (ms.hasPos ? ms.y : static_cast<float>(o.y.value(frame))) + ms.dy;
-    t.xx = back[0] * m[0] + back[1] * m[3], t.xy = back[0] * m[1] + back[1] * m[4], t.xz = back[0] * m[2] + back[1] * m[5];
-    t.yx = back[2] * m[0] + back[3] * m[3], t.yy = back[2] * m[1] + back[3] * m[4], t.yz = back[2] * m[2] + back[3] * m[5];
-    return t;
-}
-
-bool FesInstance::PlaneTilt::local(float& x, float& y) const {
-    const float det = parent.a * parent.d - parent.b * parent.c;
-    if (std::fabs(det) < 1e-6f) return false;
-    const float dx = x - parent.tx, dy = y - parent.ty;
-    x = (parent.d * dx - parent.c * dy) / det - posX;
-    y = (parent.a * dy - parent.b * dx) / det - posY;
-    return true;
-}
-
-float FesInstance::PlaneTilt::depth(float x, float y) const { return local(x, y) ? x * xz + y * yz : 0; }
-
-void FesInstance::PlaneTilt::apply(float& x, float& y) const {
-    float dx = x, dy = y;
-    if (!local(dx, dy)) return;
-    const float s = planePerspective(dx * xz + dy * yz);
-    parent.apply(posX + (dx * xx + dy * yx) * s, posY + (dx * xy + dy * yy) * s, x, y);
-}
-
-// A picture is cut into strips along the edges that go away from the screen, so that its two
-// triangles do not show the perspective's bend along the diagonal.
-void FesInstance::tiltQuads(std::vector<FesQuad>& quads, size_t first, const PlaneTilt& tilt) {
-    std::vector<FesQuad> flat(std::make_move_iterator(quads.begin() + static_cast<std::ptrdiff_t>(first)),
-                              std::make_move_iterator(quads.end()));
-    quads.resize(first);
-    for (FesQuad& q : flat) {
-        int across = 1, down = 1;
-        if (!q.texture.empty() && q.text.empty() && !q.corners) {
-            float z[4];
-            for (int k = 0; k < 4; ++k) z[k] = tilt.depth(q.x[k], q.y[k]);
-            auto strips = [](float a, float b) { return std::clamp(static_cast<int>(std::ceil(std::fabs(a - b) / 8)), 1, 16); };
-            across = strips(z[0], z[1]), down = strips(z[0], z[3]);
-        }
-        for (int j = 0; j < down; ++j) {
-            for (int i = 0; i < across; ++i) {
-                FesQuad part = q;
-                const float s[2] = {static_cast<float>(i) / static_cast<float>(across), static_cast<float>(i + 1) / static_cast<float>(across)};
-                const float t[2] = {static_cast<float>(j) / static_cast<float>(down), static_cast<float>(j + 1) / static_cast<float>(down)};
-                for (int k = 0; k < 4; ++k) {
-                    const float u = s[k == 1 || k == 2], v = t[k >= 2];
-                    auto mix = [&](const float c[4]) { return (c[0] * (1 - u) + c[1] * u) * (1 - v) + (c[3] * (1 - u) + c[2] * u) * v; };
-                    part.x[k] = mix(q.x), part.y[k] = mix(q.y);
-                    tilt.apply(part.x[k], part.y[k]);
-                }
-                part.u0 = q.u0 + (q.u1 - q.u0) * s[0], part.u1 = q.u0 + (q.u1 - q.u0) * s[1];
-                part.v0 = q.v0 + (q.v1 - q.v0) * t[0], part.v1 = q.v0 + (q.v1 - q.v0) * t[1];
-                quads.push_back(std::move(part));
-            }
-        }
-    }
 }
 
 float FesInstance::worldAlpha(const Object& o, uint64_t frame, int depth) const {
@@ -3443,9 +3365,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             // setSizeClip: the plane's own area on the screen; what lies wholly outside is not drawn.
             bool sized = false;
             float sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
-            std::optional<PlaneTilt> tilt;
             ~ClipAfter() {
-                if (tilt) tiltQuads(out, first, *tilt);
                 if (sized) {
                     size_t keep = first;
                     for (size_t k = first; k < out.size(); ++k) {
@@ -3495,14 +3415,12 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         float calpha = loose ? 1.0f : worldAlpha(*c, frame);
         if (calpha <= 0) continue;
         Affine world = loose ? Affine{} : worldTransform(*c, frame);
-        if (!loose) clipAfter.tilt = planeTilt(*c, frame);
         if (!loose && c->type == "PLANE" && sizeClip_.count(c->name)) {
             clipAfter.sized = true;
             const float xs[4] = {0, 1, 1, 0}, ys[4] = {0, 0, 1, 1};
             for (int k = 0; k < 4; ++k) {
                 float px, py;
                 world.apply(xs[k] * static_cast<float>(std::max(0, c->width)), ys[k] * static_cast<float>(std::max(0, c->height)), px, py);
-                if (clipAfter.tilt) clipAfter.tilt->apply(px, py);
                 if (k == 0) clipAfter.sx0 = clipAfter.sx1 = px, clipAfter.sy0 = clipAfter.sy1 = py;
                 clipAfter.sx0 = std::min(clipAfter.sx0, px), clipAfter.sy0 = std::min(clipAfter.sy0, py);
                 clipAfter.sx1 = std::max(clipAfter.sx1, px), clipAfter.sy1 = std::max(clipAfter.sy1, py);
