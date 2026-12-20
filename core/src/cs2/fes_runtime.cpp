@@ -661,7 +661,11 @@ void FesInstance::createObjects() {
     // the newer engines (2.6.1.80 on) it draws at the origin of video memory: a plane whose VRAM is
     // 0,0 shows that area, so such objects appear in it, above or below its images by priority (the
     // title buttons of Love's Sweet Garnish and Cyanotype's titlea, in pl_bg with the background;
-    // Cyanotype's name plate in the window's pl). Older engines draw them on the screen: Fruit's
+    // Cyanotype's name plate in the window's pl). The renderer has no order between such an object and
+    // the planes: it is composed into video memory at its own position like any other (message 0x110
+    // / 0x111, grisaia.exe 0x51ff90 -> 0x4c2d90; Cyanotype's cs2.exe 0x4fc3d0), where only a plane
+    // showing that area shows it; the task's own "base plane" is hidden unless a base image is set.
+    // For the older engines they are drawn on the screen here, under the planes: Fruit's
     // title has an empty, hidden `pl[0]` at 0,0 and its plane-less buttons still show and click.
     // Elements nothing names in an old engine (fitted, see namedElementsOnly_): Ikinari Anata ni
     // Koishiteiru's window shows `btn` whole, but gives ids to all its buttons except 3 and 4; drawn
@@ -3390,10 +3394,14 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             }
         }
         // A MASK object in the plane (column 0x3c, Happiness 2 cs2.exe 0x667cc0 -> object +0x288 ->
-        // the sprite's draw mode, 0x594d50; the scripts give 4) is not drawn itself: the plane's
-        // other images show through its picture's alpha, as the message window's face plane does
-        // (fitted from PC screenshots; what the draw mode draws is not traced). Happiness 2's voice
-        // settings cut each character's picture to its portrait box this way.
+        // the sprite's draw mode, 0x594d50; the scripts give 4) is not drawn itself. The plane draws
+        // its sprites in order into its own buffer (0x64d550, Cyanotype cs2.exe 0x64d340) and one
+        // with a draw mode 1..4 multiplies the alpha already there by its picture's channel B, G, R
+        // or A, inside its rectangle only (Cyanotype 0x58cf50 -> 0x58ea50): it cuts what is drawn
+        // under it. The message windows' face planes have the face under the mask, so cutting the
+        // whole plane is the same there. Not traced to an end: Happiness 2's voice settings give the
+        // character a higher PRI than the mask, which by this would not be cut, though the mask is
+        // made for the portrait box; left cut here until a PC screenshot shows it.
         if (!loose) {
             for (const Object& mo : objects_) {
                 if (!mo.mask || mo.plane != c->name || !mo.disp || mo.file.empty()) continue;
