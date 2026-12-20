@@ -502,7 +502,9 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
     // Ikinari 0x07a33c the same. So only a sound played once that still plays keeps its name.
     for (const auto& [key, name] : onceNames_) {
         auto u = soundUntil_.find(key);
-        if (u != soundUntil_.end() && u->second > frame_) r.onceSounds[key] = name;
+        if (u == soundUntil_.end() || u->second <= frame_) continue;
+        r.onceSounds[key] = name;
+        keepLoop(key.first, key.second);  // the record's position goes with it
     }
     r.vars = vars_;
     r.transitionDefaults = {drawDefFrames_, drawDefPlane_, wipeDefFrames_, wipeDefPlane_};
@@ -726,8 +728,9 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     // Fruit's load (0x085cd9 -> 0x07a0bd) starts each record that still holds a name from the top
     // at its level (+164 as saved while its flag +208 is up, else 100: 0x07a42c); a record fading out
     // to its stop (+200 & 18, `end`) is reset instead (0x085c5b). So a sound played once that still
-    // played at the save plays again from its start (see capture). Its position is not kept here
-    // (fitted: centred).
+    // played at the save plays again from its start (see capture), where the record stood: the load
+    // puts the saved positions (12 bytes each) back after the start and hands them to the sound with
+    // its level (0x085ea9..0x08604a -> 0x07bdfd, natives 161 and 168).
     onceNames_.clear();
     if (olderSound_) {
         for (const auto& [key, name] : r.onceSounds) {
@@ -736,6 +739,7 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
             if (k == 1 && r.se.count(ch)) continue;  // the loop came back above
             MediaCommand c{k == 1 ? K::PlaySe : K::PlayVoice, ch, name};
             c.volume = channelLevel(k, ch);
+            placeLoop(k, ch);
             media_.push_back(c);
             soundUntil_[key] = frame_ + voiceLength(name);
             if (k == 2) voiceChannels_[ch] = {name, frame_};

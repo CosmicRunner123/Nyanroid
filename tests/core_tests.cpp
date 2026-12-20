@@ -4420,7 +4420,7 @@ void testSoundDelayAndSave() {
                             {T::Command, "se 4 loop sa 0 60"},
                             {T::Message, "One"},
                             {T::Input, ""}})},
-        {"os.cst", cstFile({{T::Command, "se 2 ta"},
+        {"os.cst", cstFile({{T::Command, "se 2 ta -60"},
                             {T::Command, "se 3 loop sa"},
                             {T::Command, "se 4 ta"},
                             {T::Command, "se 4 end"},
@@ -4572,6 +4572,12 @@ void testSoundDelayAndSave() {
                     plays += std::string(m.kind == K::PlaySe ? "s" : "p") + std::to_string(m.channel) + (m.loop ? "L " : " ");
             }
             CHECK_EQ(plays, std::string("s3L s2 p1 "));
+            // Where it stood: the pan of the start.
+            int32_t pan = 0;
+            q.tick();
+            for (const auto& m : q.takeMedia())
+                if (m.kind == K::SePan && m.channel == 2) pan = m.volume;
+            CHECK_EQ(pan >= -60 && pan <= -59, true);  // truncated
             p.setContVoice(false);
             p.revealAll();
             p.advance();
