@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nyan/common/file_source.hpp"
+#include "nyan/cs2/psb.hpp"
 #include "nyan/cs2/scene_player.hpp"
 
 namespace nyan::cs2 {
@@ -50,7 +51,7 @@ void ScenePlayer::setLoadAhead(bool on) {
 }
 
 std::vector<std::shared_ptr<const EmoteModel>> ScenePlayer::modelsReady() {
-    std::vector<std::shared_ptr<const EmoteModel>> out;
+    std::vector<std::shared_ptr<const EmoteModel>> out = modelsHeld_;
     if (modelsAhead_) modelsAhead_->each([&](const std::string&, const auto& m) { out.push_back(m); });
     return out;
 }
@@ -64,6 +65,7 @@ void ScenePlayer::lookAhead() {
     lookedFrom_ = at;
 
     std::vector<std::string> models;
+    std::vector<std::shared_ptr<const EmoteModel>> held;
     std::vector<std::pair<std::string, LoadAhead<Sound>::Job>> sounds;
     std::vector<StageImage> pictures;
     auto loadOf = [](const StageImage& img) {  // what the picture's load left, without the rest
@@ -128,7 +130,12 @@ void ScenePlayer::lookAhead() {
             if (args.size() < 3 || models.size() >= kModelsAhead) continue;
             const auto r = emoteProfiles_.resolve(args[2]);
             if (!r || std::find(models.begin(), models.end(), r->model) != models.end()) continue;
-            if (auto m = emoteModels_.find(r->model); m != emoteModels_.end() && !m->second.expired()) continue;
+            if (auto m = emoteModels_.find(r->model); m != emoteModels_.end()) {
+                if (auto model = m->second.lock()) {  // loaded before: its texture may be gone
+                    if (std::find(held.begin(), held.end(), model) == held.end()) held.push_back(std::move(model));
+                    continue;
+                }
+            }
             models.push_back(r->model);
             continue;
         }
@@ -163,15 +170,16 @@ void ScenePlayer::lookAhead() {
     ++picturesSerial_;
     soundsAhead_->want(std::move(sounds));
 
-    // The model key is found on the first model loaded (AssetIndex::emoteKey).
-    const auto key = assets_.knownEmoteKey();
-    if (!key) return;
+    modelsHeld_ = std::move(held);
     std::vector<std::pair<std::string, LoadAhead<std::shared_ptr<const EmoteModel>>::Job>> jobs;
     for (const auto& name : models) {
         auto ref = assets_.find(name);
         if (!ref || ref->archive->loose()) continue;
-        jobs.emplace_back(name, [ref = *ref, key = *key]() -> std::optional<std::shared_ptr<const EmoteModel>> {
-            auto model = EmoteModel::load(ref.archive->read(*ref.entry), key);
+        jobs.emplace_back(name, [ref = *ref, keys = assets_.emoteKeys()]() -> std::optional<std::shared_ptr<const EmoteModel>> {
+            // As AssetIndex::emoteKey, which keeps the key when the line asks for a model itself.
+            const Bytes file = ref.archive->read(*ref.entry);
+            auto key = std::find_if(keys.begin(), keys.end(), [&](uint32_t k) { return Psb::keyFits(file, k); });
+            auto model = EmoteModel::load(file, key == keys.end() ? 0 : *key);
             if (!model) return std::nullopt;
             return std::make_shared<const EmoteModel>(std::move(*model));
         });

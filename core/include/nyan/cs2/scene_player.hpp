@@ -350,7 +350,7 @@ public:
 
     // Reading ahead (scene_ahead.cpp), for a front end that shows the game as it runs: lookAhead,
     // after a tick, finds what the scene's next lines load. E-mote models are then made on a thread;
-    // modelsReady are those waiting for their line, picturesAhead the pictures, each as its load will
+    // modelsReady are those waiting for their line (and coming ones loaded before), picturesAhead the pictures, each as its load will
     // leave it (parts, filterApplied, the load* fields), a new list when picturesSerial changes.
     // Off by default. What the game does and shows is the same with it.
     void setLoadAhead(bool on);
@@ -734,6 +734,7 @@ private:
     static Sound readSound(const AssetRef& ref);
     std::unique_ptr<LoadAhead<Sound>> soundsAhead_;
     std::deque<std::pair<std::string, Bytes>> soundFiles_;  // read by voiceLength, not yet asked for
+    std::vector<std::shared_ptr<const EmoteModel>> modelsHeld_;  // coming ones already loaded
     std::vector<StageImage> picturesAhead_;
     uint64_t picturesSerial_ = 0;
     std::pair<std::string, size_t> lookedFrom_;

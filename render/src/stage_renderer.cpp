@@ -1144,21 +1144,22 @@ StageRenderer::EmoteEntry StageRenderer::newEmote(const std::shared_ptr<const cs
     e.used = pictures_;
     glGenTextures(1, &e.tex);
     glBindTexture(GL_TEXTURE_2D, e.tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, model->textureWidth(), model->textureHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 nullptr);
     setTexParams(GL_LINEAR);
     return e;
 }
 
 void StageRenderer::uploadRows(EmoteEntry& e, int rows) {
-    const int w = e.model->textureWidth();
-    rows = std::min(rows, e.model->textureHeight() - e.rows);
+    const int w = e.model->textureWidth(), h = e.model->textureHeight();
+    rows = std::min(rows, h - e.rows);
     if (rows <= 0) return;
     PhaseTimes::Scope timed(PhaseTimes::Load);
     glBindTexture(GL_TEXTURE_2D, e.tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, e.rows, w, rows, GL_RGBA, GL_UNSIGNED_BYTE,
-                    e.model->rgba().data() + static_cast<size_t>(e.rows) * w * 4);
+    const uint8_t* px = e.model->rgba().data();
+    if (e.rows == 0) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rows == h ? px : nullptr);
+    if (rows < h) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, e.rows, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, px + static_cast<size_t>(e.rows) * w * 4);
+    }
     e.rows += rows;
 }
 
