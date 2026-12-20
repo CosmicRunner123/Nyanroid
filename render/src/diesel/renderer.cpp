@@ -1101,7 +1101,7 @@ bool Renderer::bindDisplacement(const diesel::DrawItem& d) {
 }
 
 bool Renderer::drawGlyph(const diesel::DrawItem& d, float dx, float dy, const float (*color)[4], const float* uv) {
-    if (!d.glyph) return false;
+    if (!d.glyph && !uv) return false;
     float u0, v0, u1, v1;
     if (uv) {
         u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
@@ -1213,11 +1213,30 @@ void Renderer::drawShadow(const diesel::DrawItem& d) {
         }
         glUniform1i(uTransition_, bindTransition(g) ? 1 : 0);
         bindDither(g, spriteDither_);
-        if (!bindDisplacement(g)) glBindSampler(0, samplerNearest_);
-        if (i < batch.offsets.size()) {
-            for (const auto& o : batch.offsets[i]) drawGlyph(g, o[0], o[1], white, filtered ? filteredUv : nullptr);
+        // A bitmap font's glyph (its page's part) goes through the same batch, its page the
+        // batch's texture: drawn textured, white, as the coverage glyphs are.
+        const bool page = g.kind == diesel::DrawItem::Kind::Texture;
+        float pageUv[4];
+        Texture* pageTex = nullptr;
+        if (page) {
+            pageTex = g.picture ? pictureTexture(g.picture) : texture(g.texture, g.subresource ? &g.subRect : nullptr);
+            if (!pageTex || pageTex->w <= 0 || pageTex->h <= 0) continue;
+            pageUv[0] = static_cast<float>(g.srcX) / static_cast<float>(pageTex->w);
+            pageUv[1] = static_cast<float>(g.srcY) / static_cast<float>(pageTex->h);
+            pageUv[2] = static_cast<float>(g.srcX + g.srcW) / static_cast<float>(pageTex->w);
+            pageUv[3] = static_cast<float>(g.srcY + g.srcH) / static_cast<float>(pageTex->h);
         }
-        if (filtered) {
+        if (!bindDisplacement(g)) glBindSampler(0, page && g.filtering ? samplerLinear_ : samplerNearest_);
+        if (page) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, pageTex->tex);
+            glUniform1i(uGlyph_, 0);
+            glUniform1i(uTextured_, 1);
+        }
+        if (i < batch.offsets.size()) {
+            for (const auto& o : batch.offsets[i]) drawGlyph(g, o[0], o[1], white, page ? pageUv : filtered ? filteredUv : nullptr);
+        }
+        if (filtered || page) {
             glUniform1i(uGlyph_, 1);
             glUniform1i(uTextured_, 0);
         }
