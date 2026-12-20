@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -92,13 +95,50 @@ void ScenePlayer::lookAhead() {
         const StageImage* now = slot(layer, n, false);
         return slots.emplace(std::pair{layer, n}, now ? *now : newSlot(layer, n)).first->second;
     };
+    // `str` lines on the way set the string variables the names are made of (Amakano 2+'s costumes).
+    std::map<int32_t, std::string> strs;
+    auto expand = [&](const std::string& text) {
+        if (text.find("$str") == std::string::npos) return text;
+        std::string out;
+        for (size_t i = 0; i < text.size();) {
+            if (text.compare(i, 4, "$str") == 0 && i + 4 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 4]))) {
+                size_t j = i + 4;
+                while (j < text.size() && std::isdigit(static_cast<unsigned char>(text[j]))) ++j;
+                const int32_t n = std::atoi(text.c_str() + i + 4);
+                auto s = strs.find(n);
+                out += s != strs.end() ? s->second : vars_.str(n);
+                i = j;
+            } else {
+                out += text[i++];
+            }
+        }
+        return out;
+    };
     const auto& lines = scene_->lines();
     int inputs = 0;
     for (size_t k = pc_; k < lines.size() && k < pc_ + kLinesAhead; ++k) {
         const CstLine& line = lines[k];
         if ((line.type == CstLineType::Input || line.type == CstLineType::Page) && ++inputs > kInputsAhead) break;
         if (line.type != CstLineType::Command || line.text.empty()) continue;
+        // A sound under an `if` is read too, whichever way the test goes (both ways often name the
+        // same file); the test is not evaluated.
+        std::string_view guarded = line.text;
+        if (guarded.starts_with("if")) {
+            const size_t close = guarded.find(')');
+            guarded = close == std::string_view::npos ? std::string_view() : guarded.substr(close + 1);
+            while (guarded.starts_with(' ') || guarded.starts_with('\t')) guarded.remove_prefix(1);
+        }
         int32_t channel = 0;
+        if (line.text.starts_with("str ")) {  // as ScenePlayer's `str`
+            const auto words = wordsOf(expand(line.text));
+            int32_t n = 0;
+            if (words.size() >= 2 && plain(words[1], n)) {
+                std::string v;
+                for (size_t i = 2; i < words.size(); ++i) v += (i > 2 ? " " : "") + words[i];
+                strs[n] = v;
+            }
+            continue;
+        }
         const bool bank = line.text.starts_with("mpl ");
         Layer layer = Layer::Mpl;
         if (!bank) {
@@ -108,9 +148,9 @@ void ScenePlayer::lookAhead() {
             else if (line.text.starts_with("fg ")) layer = Layer::Fg;
             else if (line.text.starts_with("fw ")) layer = Layer::Fw;
             else if (sounds.size() < kSoundsAhead &&
-                     (line.text.starts_with("pcm ") || line.text.starts_with("se ") || line.text.starts_with("bgm "))) {
+                     (guarded.starts_with("pcm ") || guarded.starts_with("se ") || guarded.starts_with("bgm "))) {
                 // `pcm [channel] [loop] <name>`
-                const auto words = wordsOf(line.text.find("$str") == std::string::npos ? line.text : expandStrings(line.text));
+                const auto words = wordsOf(expand(std::string(guarded)));
                 size_t at = words.size() > 2 && plain(words[1], channel) ? 2 : 1;
                 if (words.size() > at + 1 && words[at] == "loop") ++at;
                 const std::string name = words.size() > at ? words[at] : std::string();
@@ -123,7 +163,7 @@ void ScenePlayer::lookAhead() {
             } else continue;
         }
         const std::string text = line.text.find('%') != std::string::npos ? assets_.expand(line.text) : line.text;
-        const auto args = wordsOf(text.find("$str") == std::string::npos ? text : expandStrings(text));
+        const auto args = wordsOf(expand(text));
         int32_t n = 0, v = 0;
         if (args.size() < 2 || !plain(args[1], n)) continue;
         if (bank) {
