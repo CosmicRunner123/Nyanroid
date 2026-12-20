@@ -93,6 +93,7 @@ add_library(nyan_core STATIC
   src/diesel/natives_model.cpp
   src/diesel/natives_character.cpp
   src/diesel/model_morph.cpp
+  src/diesel/natives_holomem.cpp
   src/diesel/game_data.cpp
   src/diesel/natives_table.cpp
   src/diesel/natives_n1.cpp
