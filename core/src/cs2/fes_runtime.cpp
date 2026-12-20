@@ -313,7 +313,7 @@ FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
     q.align = c.textAlign;
     q.lineHeight = q.maxLines > 1 ? pitch : size;
     q.font = fontOf(c);
-    q.proportional = !c.fontFixed;
+    q.proportional = !c.fontFixed || c.fontFree;
     styleOf(c, q);
     if (c.revealStart >= 0 && frame >= static_cast<uint64_t>(c.revealStart)) {
         q.revealElapsed = static_cast<int64_t>(frame) - c.revealStart;
@@ -2385,7 +2385,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             // sets no `fontfix 0` yet draws proportional text). Older engines keep fixed pitch.
             if (m == "reset" && proportionalReset_) o.fontFixed = false;
             // A string starts again with the config's font, and follows it (fontOf).
-            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
+            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.fontFree = false, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
             if (m == "draw" && o.disp) revealPlane(o);
             // `draw <n>` (cs2.exe 0x753610) has the plane reveal the text at the layout's `frame`
             // speed (-1: the config's messpd; 0: at once); `clear`, `skip` and `reset` end a reveal.
@@ -3286,7 +3286,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         q.lineHeight = pitch;
         if (textObj) {
             q.font = fontOf(*textObj);
-            q.proportional = !textObj->fontFixed;
+            q.proportional = !textObj->fontFixed || textObj->fontFree;
             styleOf(*textObj, q);
         }
         out.push_back(std::move(q));
@@ -3852,7 +3852,7 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         std::string name;
         for (size_t i = 1; i < args.size(); ++i) name += (i > 1 ? " " : "") + str(args[i]);
         o.fontName = name;
-        o.fontFollows = false;
+        o.fontFollows = o.fontFree = false;
     } else if (what == "fontind_sub" && args.size() >= 3) {
         o.subFontName = str(args[2]);
     } else if (what == "shift_sub") {
@@ -3863,6 +3863,11 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
     } else if (what == "fontind" && args.size() >= 3) {
         o.fontName = str(args[2]);  // a font file of the game's (`fontind 1 GenJyuuGothicX-Bold.ttf`)
         o.fontFollows = false;
+        // The number is the font image's class (Nekopara cs2.exe 0x74e860 sets +0x3d0, which the
+        // string's measures 0x698d60 / 0x698fe0 give the factory 0x690cd0): not 0 is FreeType's,
+        // whose width is the glyph's advance (0x6a3690) with fixed pitch too, where GDI's has a
+        // cell for a double-byte character and at least half one for a single-byte (0x691880).
+        o.fontFree = arg(1) != 0;
     } else if (what == "fontfix") {
         o.fontFixed = arg(1) != 0;
     } else if (what == "shadow") {

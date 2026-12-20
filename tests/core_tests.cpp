@@ -2199,6 +2199,35 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(2), 35);
     }
     {
+        // `fontind 1` (a FreeType font image) measures plain advances with fixed pitch too.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "CPLANE pl\n"
+            "STRING a\n"
+            "STRING b\n"
+            "#OBJECT POS SIZE PRI DISP PL\n"
+            "pl 0,0 400,100 10 1\n"
+            "a 0,0 200,20 20 1 pl\n"
+            "b 0,20 200,20 20 1 pl\n"
+            "#START\n"
+            "a layout fontind 1 some.ttf\n"
+            "b layout fontind 1 some.ttf\n"
+            "b layout font Other\n"
+            "a str one\n"
+            "b str two\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        int seen = 0;
+        for (const auto& q : fes->draw(1)) {
+            if (q.text != "one" && q.text != "two") continue;
+            CHECK_EQ(q.proportional, q.text == "one");
+            ++seen;
+        }
+        CHECK_EQ(seen, 2);
+    }
+    {
         // A screen's sound carries its GROUP, TYPE, STYPE and `play`'s third word for its level.
         nyan::cs2::VarStore vars;
         auto script = nyan::cs2::FesScript::parse(

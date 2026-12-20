@@ -387,6 +387,7 @@ public:
         std::string subFontName;    // `layout fontind_sub` (the message log's sub language)
         int32_t shiftSubX = 0, shiftSubY = 0;  // `layout shift_sub <x> <y>`
         bool fontFixed = true;
+        bool fontFree = false;  // `fontind 1`: drawn with FreeType, which measures plain advances
         // `layout shadow <right-down> <around>` / `layout weight <n>` (Nekopara cs2.exe 0x74e8f0 /
         // 0x74eeb0): the string's edge switches and weight, which stop it following the config's
         // (-1: follows).
