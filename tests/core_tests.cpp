@@ -5014,7 +5014,7 @@ void testChoiceScreenSaveAndTexts() {
         {"saveload.fes", fesFile("#START\nnext WAIT\n#WAIT\nif ($711==1)\nexit -1\nendif\nwait 1\nnext WAIT\n#END\n")},
         // A 999 option is left out but counted by the reader; a failed `if` is not read.
         {"c.cst", cstFile({{T::Message, "One"}, {T::Input, ""}, {T::Command, "fselect"}, {T::Command, "1 d A"},
-                           {T::Command, "999 d X"}, {T::Command, "if (0) 3 d Y"}, {T::Command, "2 d B"}})},
+                           {T::Command, "999 d X"}, {T::Command, "if (0) 3 d Y"}, {T::Command, "2 d B_|\x81\x40" "C"}})},
         {"d.cst", cstFile({{T::Message, "Two"}, {T::Input, ""}})},
     });
     {
@@ -5034,13 +5034,13 @@ void testChoiceScreenSaveAndTexts() {
         CHECK_EQ(p.stage().choices.size(), size_t{2});
         FesInstance* s = game.selectScreen();
 
-        // The reader's order: A, the 999 line, B.
+        // The reader's order: A, the 999 line, B; the characters as written.
         const auto texts = p.choiceSourceTexts();
         CHECK_EQ(texts.size(), size_t{3});
         if (texts.size() == 3) {
             CHECK_EQ(texts[0], std::string("A"));
             CHECK_EQ(texts[1], std::string("X"));
-            CHECK_EQ(texts[2], std::string("B"));
+            CHECK_EQ(texts[2], std::string("B_|\xE3\x80\x80" "C"));
         }
         CHECK_EQ(p.stage().choices.size(), size_t{2});
 

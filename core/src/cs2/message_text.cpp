@@ -215,9 +215,10 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             msg.continues = false;
             break;
         case '_':
-            // A space. The escape reader would draw `_` itself, but the text reaches it through the
-            // string object's text processing, which turns `\_` into a space first: Himawari's names
-            // (`Youichi\_`) show no underscore on PC, nor does the save screen's `No.%02d\_:\_`.
+            // A space. The escape reader would draw `_` itself, but the FE `str` runs the text through
+            // startup.xml's SCRIPT/replace pairs first (read by 0x71d420, `r00` on, applied
+            // 0x713340 in Nekopara's cs2.exe); the games that give any (Nekopara, Himawari,
+            // Hatsumira, Eden) give this one, and the others never write `\_`.
             pending += ' ';
             break;
         case '@':

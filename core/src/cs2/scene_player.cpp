@@ -1338,11 +1338,12 @@ void ScenePlayer::chooseOption(const std::vector<std::string>& words) {
             }
         }
     }
+    // The text goes to the choice screen as written: every sscript copies the word into its string
+    // variable (native 276: Fruit 0x05ed0a, Labyrinth and Eden 0x079f58, Amakano 1 0x07f1bc,
+    // Nekopara 0x07d744, Yukikoi 0x07f0e4), and nothing in the FE `str` changes its characters. A
+    // full-width space takes its cell, and Fruit's `_` shows as a gap because the game's own font
+    // has no outline for it.
     std::string utf8 = lineUtf8_ ? prompt : sjisToUtf8(prompt);
-    // Full-width spaces separate words in translated prompts.
-    for (size_t p; (p = utf8.find("\xE3\x80\x80")) != std::string::npos;) utf8.replace(p, 3, " ");
-    std::replace(utf8.begin(), utf8.end(), '_', ' ');
-    std::replace(utf8.begin(), utf8.end(), '|', ' ');
     // The reader's source index counts the line whatever its id (choiceSourceTexts).
     if (sourceTexts_) sourceTexts_->push_back(cleanLabel(utf8, true));
     if (id == 999 || !keep) return;
