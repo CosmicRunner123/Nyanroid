@@ -644,18 +644,25 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
         info.tag = c->name;
         sq_settypetag(v, -1, const_cast<char*>(c->name));
         impl_->classes[c->name] = info;
-        std::set<std::string> absent;  // listed, but not this exe's
+        // Only the names the class's own registration binds: SqPlus's class definitions in every
+        // exe name no base class (SQClassDef's base is 0: TokyoNecro_en.exe 0x4aacf0 / 0x4b0a90,
+        // muramasa_en.exe 0x517c20 / 0x51dc60, totono_en.exe 0x4e9bb0, togainunochi.exe 0x4c5b40,
+        // sweetpool.exe 0x4cf1c0, phantom.exe 0x1401447c0; the class is made with no base, 0x5645e0),
+        // so SQSpriteMask and SQSpriteRenderTarget inherit none of SQSprite's natives: Nyanroid's
+        // implementations they share with SQSprite are defined on them only where their table rows
+        // list the name for this exe. (An exe the table does not know gets every name.)
+        std::set<std::string> own;  // listed and this exe's
         for (const NativeName* m = c->methods; m->name[0]; ++m) {
             if (std::strcmp(m->name, "constructor") == 0) continue;
-            if (!inExe(*m)) {
-                absent.insert(m->name);
-                continue;
-            }
+            if (!inExe(*m)) continue;
+            own.insert(m->name);
             defineStub(v, std::string(c->name) + "." + m->name, m->name, m->signature);
             h.natives.emplace(std::string(c->name) + "." + m->name, false);
         }
         for (const auto& impl : natives.methods) {
-            if (!absent.count(impl.name)) defineNative(h, v, std::string(c->name) + "." + impl.name, impl.name, impl.fn);
+            if (column == NativeExe::Unknown || own.count(impl.name)) {
+                defineNative(h, v, std::string(c->name) + "." + impl.name, impl.name, impl.fn);
+            }
         }
         impl_->classMakers.push_back(std::make_unique<NativeMaker>(natives.make));
         sq_pushstring(v, "constructor", -1);
