@@ -2690,8 +2690,12 @@ void Game::tick() {
             const int32_t code = selectScreen_->exited() ? selectScreen_->exitCode() : -1;
             selectScreen_.reset();
             menuOverSelect_ = logSelectWake_ = false;
-            if (code >= 0 && static_cast<size_t>(code) < player_.stage().choices.size()) chosen_ = code;
-            else choiceScreenFailed_ = true;  // closed without a pick: fall back to the generic one
+            // Every sscript's choice state takes an exit code outside the options as the first one
+            // (Himawari 0x0d1a67 / 0x0d1a72, Fruit 0x09f8fc, Nekopara 0x0d71fb, Amakano 2 0x0e0f68,
+            // Cyanotype 0x0e1ca5); -1 is a screen still open (0x0e1778), here one that ended
+            // without `exit`: the generic list.
+            if (const size_t n = player_.stage().choices.size(); code != -1 && n) chosen_ = code >= 0 && static_cast<size_t>(code) < n ? code : 0;
+            else choiceScreenFailed_ = true;
             if (!systemScreen_) return;
         }
     }

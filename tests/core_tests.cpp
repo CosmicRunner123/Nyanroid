@@ -4911,6 +4911,20 @@ void testChoiceScreenRequests() {
         CHECK_EQ(game.choiceScreenOpen(), false);
         CHECK_EQ(game.takeChoice(), 1);
     }
+    // An exit code outside the options picks the first one.
+    for (const int code : {50, 2}) {
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        game.playScene("c");
+        game.tick();
+        game.player().revealAll();
+        game.player().advance();
+        for (int k = 0; k < 3; ++k) game.tick();
+        CHECK_EQ(game.choiceScreenOpen(), true);
+        game.vars().set(720, 1 + code);
+        for (int k = 0; k < 3 && game.choiceScreenOpen(); ++k) game.tick();
+        CHECK_EQ(game.choiceScreenOpen(), false);
+        CHECK_EQ(game.takeChoice(), 0);
+    }
     fs::remove_all(dir);
 }
 
