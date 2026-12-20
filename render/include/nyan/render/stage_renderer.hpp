@@ -386,6 +386,7 @@ private:
         // A ruby glyph: the index of the base glyph it shows with (amakanoPlus.exe 0x67a290 gives
         // it that glyph's time); -1 for the text's own glyphs. Ruby glyphs follow all the others.
         int32_t revealAt = -1;
+        float lead = 0;  // the letter spacing of the control codes right before it
     };
     // The glyphs before the ruby ones (the text's own, one per character of MessageText::length()).
     static size_t baseGlyphs(const std::vector<LaidGlyph>& glyphs) {

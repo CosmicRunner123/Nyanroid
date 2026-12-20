@@ -118,7 +118,9 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     msg.groupBase = after ? after->groups : 0;
     int16_t nextGroup = msg.groupBase;
     std::string pending;  // Shift-JIS bytes for the current span
+    uint8_t codes = start.codes;  // control codes read since the last character
 
+    auto addCode = [&] { codes = static_cast<uint8_t>(std::min(codes + 1, 31)); };
     // Adds UTF-8 text in the current style.
     auto push = [&](std::string text) {
         if (text.empty()) return;
@@ -127,11 +129,12 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         const uint32_t col = reading ? rubyColor : color;
         const int16_t p = reading ? rubyPx : px, dp = reading ? int16_t{0} : dpx;
         const TextSpan* last = msg.spans.empty() ? nullptr : &msg.spans.back();
-        if (last && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
+        if (last && codes == 0 && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
             last->group == group && last->bold == bold && last->italic == italic && last->ruby == reading) {
             msg.spans.back().text += text;
         } else {
-            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading});
+            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading, codes});
+            codes = 0;
         }
     };
     auto flush = [&] {
@@ -223,6 +226,8 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             // translations open their narration with `\fs\@` and show each line on a page of its own
             // on PC. Text, a `\n` or a double-byte character after it cancels it; spaces and the word
             // brackets don't (Hatsumira's `[\fl"Hurk!"\@]` keeps its closing bracket).
+            flush();
+            addCode();
             msg.continues = true;
             break;
         case '$': {
@@ -260,12 +265,16 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             pending += '\n';
             break;
         case 'r':
-        case 'R': break;
+        case 'R':
+            flush();
+            addCode();
+            break;
         case 'p':
         case 'P': {
             // \p / \pl left, \pc centre, \pr right (glyph codes 1-3); another character is read again.
             const char k = static_cast<char>(next() | 0x20);
             flush();
+            addCode();
             align = k == 'c' ? 1 : k == 'r' ? 2 : 0;
             if (k == 'c' || k == 'l' || k == 'r') ++i;
             break;
@@ -275,7 +284,7 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             // \w<n>: the reveal clock to glyph n; \wf<n>: n tenths of strframe later; \wr: from 0.
             const char k = next();
             if (k == 'f' || k == 'F') i += 1 + readNumber(raw, i + 1, v);
-            else if (k == 'r' || k == 'R') ++i;
+            else if (k == 'r' || k == 'R') ++i, flush(), addCode();
             else i += readNumber(raw, i, v);
             break;
         }
@@ -386,7 +395,7 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     flush();
     // Drop a trailing empty run left by style changes.
     while (!msg.spans.empty() && msg.spans.back().text.empty()) msg.spans.pop_back();
-    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading};
+    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading, codes};
     msg.groups = nextGroup;
     msg.defaultColor = defaultColor;
     msg.rubyLevel = rubyLevel;

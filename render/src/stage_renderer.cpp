@@ -2438,6 +2438,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         int16_t group;  // `[...]` word group, -1 none
         bool italic;
         bool ruby;      // a group's reading (glyph type 2)
+        uint8_t codes;  // control codes right before it (TextSpan::codes)
     };
     std::vector<Item> items;
     bool anyRuby = false;
@@ -2450,9 +2451,12 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
                                   : std::max(1.0f, sizes[level] + span.dpx);
         int px = std::max(1, static_cast<int>(std::lround(size)));
         anyRuby |= span.ruby;
+        bool first = true;
         for (size_t i = 0; i < span.text.size();) {
             const uint32_t cp = nextCodepoint(span.text, i);
-            items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic, span.ruby});
+            items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic, span.ruby, uint8_t{0}});
+            if (first) items.back().codes = span.codes;
+            first = false;
         }
     }
 
@@ -2722,7 +2726,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             continue;
         }
         if (it.cp == '\n') {
-            out.push_back({0, penX, penY, it.size, it.color, -1, penX, 0, it.align});
+            out.push_back({0, penX, penY, it.size, it.color, -1, penX, letterSpacing_, it.align});
+            out.back().lead = it.codes * letterSpacing_;
             // Before a forced end the break stays on the line with no width, and the line goes on
             // to that end (cs2.exe 0x695640, grisaia.exe 0x54a670 give every item up to it one line;
             // a break only gets a position).
@@ -2785,48 +2790,62 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         // REBELLIONS.exe 0x545df6-0x545e6b, amakanoPE.exe 0x585e4f-0x585e6d, Amakano 2's cs2.exe
         // 0x627f4f-0x627f7d, Cyanotype's cs2.exe 0x59c6bf-0x59c6ed, YukikoiMelt.exe
         // 0x5ec81f-0x5ec84d). Yukikoi's novel pages centre such a second line without it. The
-        // engine's `\pl` / `\pc` / `\pr` are items measured the same way (codes 1-3: the
-        // positioning loop reads them where +0x24 is 0, 0x695ab0-0x695acd), so one opening a line
-        // sets the flag; here they are span attributes, and a space after one still takes no room.
+        // control codes (`\p?`, `\r`, `\@`, `\wr`) are items without a width that the line measures
+        // the same way (only codes 4 to 6 are read before that test), so a space after one at a
+        // line's start keeps its width, as one of Hatsumira's centred lines does. After a wrap the
+        // code before the space is the line above's last item and changes nothing.
         // A plain space opening a line, after a wrap or a line break, keeps its width: 0x8140 is
         // the only code the line loops test there, and the positioning gives every item its width.
-        if (g.cp == 0x3000 && penY > startY && out.size() == lineStart) {
-            out.push_back({0, penX, penY, g.size, g.color, -1, penX, 0, g.align});
+        const bool wrapped = out.size() == lineStart && lineStart > 0 && items[lineStart - 1].cp != '\n';
+        const bool afterCode = g.codes > 0 && !wrapped;
+        const float lead = afterCode ? g.codes * letterSpacing_ : 0.0f;  // `layout move` follows every item
+        penX += lead;
+        if (g.cp == 0x3000 && penY > startY && out.size() == lineStart && !afterCode) {
+            out.push_back({0, penX, penY, g.size, g.color, -1, penX, letterSpacing_, g.align});
+            out.back().lead = lead;
             continue;
         }
         float glyphW = isUserGlyph(g.cp) ? cellW : cur_->glyph(g.cp, g.px).advance;
         out.push_back({g.cp, penX + (cellW - glyphW) / 2.0f, penY, g.size, g.color, -1, penX, cellW, g.align, g.italic});
+        out.back().lead = lead;
         penX += cellW;
     }
 
     // `\pl` / `\pc` / `\pr` (cs2.exe 0x695640): the lines are broken first, then each line is placed
     // left to right in runs of one alignment. A centred run moves into the middle of the room left
     // on the line, a right-aligned run to its end; text after a run follows it. A run that starts
-    // the line measures its room from the align box.
+    // the line measures its room from the align box. Every item takes its width and the letter
+    // spacing, the line break closing the line and the control codes too (+0x5c, read
+    // at 0x695abb, 0x695c1b, 0x695cd9 and 0x695e1d); a centred run's room is halved in whole pixels.
     const float boxLeft = alignBox ? alignBox->x : left;
     const float boxRight = alignBox ? boxLeft + alignBox->w : right;
     for (size_t a = 0; a < out.size();) {
         size_t b = a;
         while (b < out.size() && out[b].y == out[a].y) ++b;
-        float pen = out[a].pen;
+        float pen = out[a].pen - out[a].lead;
         bool lineBegin = true;
         for (size_t r = a; r < b;) {
             size_t e = r;
             float w = 0;
-            while (e < b && out[e].align == out[r].align) w += out[e++].adv;
+            // The codes before a run's first glyph belong to the run before it (its alignment code
+            // is the last of them).
+            pen += out[r].lead;
+            while (e < b && out[e].align == out[r].align) w += out[e].adv + (e > r ? out[e].lead : 0.0f), ++e;
+            if (e < b) w += out[e].lead;
             float at = pen;
             if (out[r].align != 0) {
                 const float from = lineBegin ? boxLeft + (pen - left) : pen;
                 const float room = std::max(0.0f, boxRight - from - w);
-                at = from + (out[r].align == 1 ? room / 2 : room);
+                at = from + (out[r].align == 1 ? std::floor(room / 2) : room);
             }
-            const float shift = at - out[r].pen;
-            for (size_t k = r; k < e; ++k) {
-                out[k].x += shift;
-                out[k].pen += shift;
-            }
-            pen = at + w;
             if (w > 0) lineBegin = false;
+            for (size_t k = r; k < e; ++k) {
+                if (k > r) at += out[k].lead;
+                out[k].x += at - out[k].pen;
+                out[k].pen = at;
+                at += out[k].adv;
+            }
+            pen = at;
             r = e;
         }
         a = b;

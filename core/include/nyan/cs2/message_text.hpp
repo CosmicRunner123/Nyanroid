@@ -32,6 +32,10 @@ struct TextSpan {
     // colour are the ruby ones: `size` / `px` the ruby size level or pixels (`\fr<n>`), `color` the
     // `\cr<n>` colour (0: the layout's ruby colour); dpx is 0.
     bool ruby = false;
+    // How many control codes stand right before the text: `\p?`, `\r`, `\@` and `\wr` are items of
+    // the engine's text without a width (codes 1-3, 8, 7, 9 of cs2.exe 0x6937a0), which its line loop
+    // measures like characters (0x695640).
+    uint8_t codes = 0;
 };
 
 // A message line with CatSystem2 markup resolved into styled spans.
