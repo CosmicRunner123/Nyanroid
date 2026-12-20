@@ -3427,7 +3427,9 @@ StageRenderer::BoxLayout StageRenderer::layoutPanelText(const cs2::FesQuad& q) {
         int step = size, count = size;
         if (cp == ' ') {
             step = size / 2;
-        } else if (!isUserGlyph(cp)) {
+        } else if (isUserGlyph(cp)) {
+            step = count = size + 3;  // Nekopara 0x690e50
+        } else {
             const Glyph& g = cur_->glyph(cp, size);
             if (g.x1 > g.x0) step = count = static_cast<int>(std::lround(g.x1)) + 4;
         }

@@ -611,7 +611,8 @@ const FesInstance::FrameInfo* FesInstance::frameInfo(const std::string& file, in
             try {
                 HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
                 for (const auto& f : img.frames()) {
-                    FrameInfo fi{f.offsetX, f.offsetY, static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.baseX, f.baseY, {}};
+                    FrameInfo fi{f.offsetX, f.offsetY, static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.baseX, f.baseY, {},
+                                 static_cast<int32_t>(f.totalWidth), static_cast<int32_t>(f.totalHeight)};
                     for (const HgAttribute& a : f.attributes) {
                         fi.attrs.push_back({static_cast<int32_t>(a.id), a.x, a.y, static_cast<int32_t>(a.width),
                                             static_cast<int32_t>(a.height), static_cast<int32_t>(a.color)});
@@ -3724,6 +3725,13 @@ void FesInstance::drawSavePanel(const Object& o, const Affine& world, float alph
             q.edgeAround = (p.edge & 2) != 0;
             q.weight = 400;  // a font image of the panel's own (0x546830), its weight never set
             q.panelText = true;
+            if (f->canvasW > 0 && f->canvasH > 0) {
+                // Drawn into the panel's own image, the size of its picture (Nekopara 0x62ae50).
+                q.clip = true;
+                world.apply(ox, oy, q.clipX, q.clipY);
+                world.apply(ox + static_cast<float>(f->canvasW), oy + static_cast<float>(f->canvasH), q.clipW, q.clipH);
+                q.clipW -= q.clipX, q.clipH -= q.clipY;
+            }
             out.push_back(std::move(q));
         } else if (number) {
             // The panel's update (cs2.exe 0x565680, Nekopara 0x660100): the digit is the value, or

@@ -606,6 +606,7 @@ private:
         int32_t x = 0, y = 0, w = 0, h = 0, baseX = 0, baseY = 0;
         // The frame's attribute points (HG-3 "ats"): id, x, y, width, height, colour.
         std::vector<std::array<int32_t, 6>> attrs;
+        int32_t canvasW = 0, canvasH = 0;  // the picture's whole size
     };
     const FrameInfo* frameInfo(const std::string& file, int32_t id) const;
 
