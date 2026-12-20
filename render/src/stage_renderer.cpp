@@ -390,12 +390,37 @@ void StageRenderer::evict() {
     }
 }
 
-bool StageRenderer::captureBase() {
-    if (!displayed_) return false;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, display_.fbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, base_.fbo);
-    glBlitFramebuffer(0, 0, opt_.virtualWidth, opt_.virtualHeight, 0, 0, opt_.virtualWidth, opt_.virtualHeight, GL_COLOR_BUFFER_BIT,
-                      GL_NEAREST);
+bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t frame) {
+    // The plane's window in the shared surface (fitted: the screen's size for one without any) and
+    // what is cut from it: native 116's copy of (vram + base - pos), the size less the window's corner.
+    const auto win = vramWindow(stage, plane);
+    const int w = win ? (*win)[2] - (*win)[0] : opt_.virtualWidth, h = win ? (*win)[3] - (*win)[1] : opt_.virtualHeight;
+    if (w <= 0 || h <= 0) return false;
+    const PlaneXform at = planeXform(stage, plane, frame);
+    PlaneXform flat;
+    flat.posX = std::trunc(at.posX) - std::trunc(at.baseX);
+    flat.posY = std::trunc(at.posY) - std::trunc(at.baseY);
+    flush();
+    glBindFramebuffer(GL_FRAMEBUFFER, base_.fbo);
+    glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(opt_.virtualWidth, opt_.virtualHeight);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, opt_.virtualHeight - h, w, h);
+    auto byPlane = planeItems(stage);
+    const auto pit = stage.planes.find(plane);
+    if (auto it = byPlane.find(plane); it != byPlane.end() && !(pit != stage.planes.end() && pit->second.fill)) {
+        auto depth = [this](const PlaneItem& i) {  // as drawScene
+            return std::isnan(i.img->depth) ? cs2::defaultDepth(i.layer, i.index, mplFaceFrom_) : i.img->depth;
+        };
+        std::stable_sort(it->second.begin(), it->second.end(),
+                         [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
+        drawPlaneContent(stage, plane, it->second, flat, frame, false);
+    }
+    flush();
+    glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     haveBase_ = true;
     return true;

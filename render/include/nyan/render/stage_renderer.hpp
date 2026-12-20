@@ -166,9 +166,10 @@ public:
     // order: Nekopara's cs2.exe 0x67b800, 0x678ee0, 0x678f90): an FE PLANE's is its PRI (0x65cca0),
     // story plane n's 5000 + 1000 n (sscript 0x08d50b, native 88).
     void setUnderQuads(std::vector<cs2::FesQuad> quads) { underQuads_ = std::move(quads); }
-    // The frame last shown (the story's picture), kept as the texture kBaseTexture names (a scene's
-    // `baseimg`); false before anything was shown.
-    bool captureBase();
+    // A plane's pictures as its surface holds them (no turn, scale, colour or opacity of the
+    // plane's, moved by its position), kept as the texture kBaseTexture names (a scene's `baseimg`,
+    // see ScenePlayer); false when nothing of the plane is left to take.
+    bool captureBase(const cs2::Stage& stage, int32_t plane, uint64_t frame);
     static constexpr const char* kBaseTexture = "@base";
     // Where the split between these and the screens over the story is made (fitted: the engine
     // has none): the top of what its screen effects take (0 to 45000), past every story plane and

@@ -452,8 +452,14 @@ public:
     bool takeGlobalSaveRequest() { return std::exchange(globalSaveRequested_, false); }
     // `jumpstop` (a new scene's start): Skip to Next Option stops here.
     bool takeJumpStop() { return std::exchange(jumpStop_, false); }
-    // A scene's `baseimg`: 1 take the screen as the base image, 0 clear it, -1 none.
-    int32_t takeBaseImageRequest() { return std::exchange(baseImageRequest_, -1); }
+    // A scene's `baseimg` since the last call: the plane whose pictures become the base image (-1:
+    // it is cleared), and the stage and frame it ran at.
+    struct BaseImageRequest {
+        int32_t plane = -1;
+        uint64_t frame = 0;
+        Stage stage;
+    };
+    std::optional<BaseImageRequest> takeBaseImageRequest() { return std::exchange(baseImageRequest_, std::nullopt); }
     // `skipstop`: skip mode stops here (GameSession).
     bool takeSkipStop() { return std::exchange(skipStop_, false); }
     // `callmestag <label>`: labels of the message window's script to run (see Game::tick).
@@ -893,7 +899,7 @@ private:
     std::string pendingSpeaker_;  // the name line as the scene writes it (WindowState::speaker)
     bool haveName_ = false;
     CstlJoin translationJoin_ = CstlJoin::Breaks;
-    int32_t baseImageRequest_ = -1;
+    std::optional<BaseImageRequest> baseImageRequest_;
     bool collectingChoices_ = false;
     std::vector<std::string>* sourceTexts_ = nullptr;  // choiceSourceTexts: chooseOption adds each line's text
     bool choiceAutosave_ = true;  // the last `fselect`'s third word (choiceAutosave)

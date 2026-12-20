@@ -4745,8 +4745,9 @@ void testSceneFlow() {
             p.tick();
             p.revealAll();
             p.advance();
-            CHECK_EQ(p.takeBaseImageRequest(), 1);
-            CHECK_EQ(p.takeBaseImageRequest(), -1);
+            const auto base = p.takeBaseImageRequest();
+            CHECK_EQ(base.has_value() && base->plane == 0, true);
+            CHECK_EQ(p.takeBaseImageRequest().has_value(), false);
             bool seen = false, shownAgain = false;
             for (int k = 0; k < 120 && p.state() != ScenePlayer::State::Input; ++k) {
                 p.tick();
@@ -4756,7 +4757,8 @@ void testSceneFlow() {
             CHECK_EQ(seen, true);
             CHECK_EQ(shownAgain, true);
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
-            CHECK_EQ(p.takeBaseImageRequest(), 0);
+            const auto clear = p.takeBaseImageRequest();
+            CHECK_EQ(clear.has_value() && clear->plane == -1, true);
         }
         {
             VarStore vars;

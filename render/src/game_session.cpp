@@ -369,10 +369,10 @@ void GameSession::step() {
     // A movie that couldn't start has already let the story go on; one playing holds it in Movie.
     if (!game_->flow() && p.state() == State::Ended) game_->startNewGame();  // no flow script: loop the story
     if (game_->takeConfigShowsWindow()) windowHidden_ = false;
-    // A scene's `baseimg`: the screen as last shown (ScenePlayer::takeBaseImageRequest).
-    if (const int32_t r = p.takeBaseImageRequest(); r >= 0) {
+    // A scene's `baseimg`: a plane's pictures (ScenePlayer::takeBaseImageRequest).
+    if (const auto r = p.takeBaseImageRequest()) {
         std::vector<cs2::FesQuad> base;
-        if (r == 1 && renderer_->captureBase()) {
+        if (r->plane >= 0 && renderer_->captureBase(r->stage, r->plane, r->frame)) {
             cs2::FesQuad q;
             q.texture = StageRenderer::kBaseTexture;
             const float W = static_cast<float>(game_->config().width), H = static_cast<float>(game_->config().height);

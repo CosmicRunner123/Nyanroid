@@ -121,6 +121,19 @@ struct StageRendererTest {
         const auto v = r.planeXform(stage, 1, frame).apply(x, y);
         return {v.x, v.y};
     }
+    // Three pixels of the base image (captureBase), 0xRRGGBB.
+    static std::array<uint32_t, 3> basePixels(StageRenderer& r, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c) {
+        std::array<uint32_t, 3> out{};
+        glBindFramebuffer(GL_FRAMEBUFFER, r.base_.fbo);
+        size_t i = 0;
+        for (const auto& at : {a, b, c}) {
+            uint8_t px[4] = {};
+            glReadPixels(at.first, r.opt_.virtualHeight - 1 - at.second, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            out[i++] = uint32_t{px[0]} << 16 | uint32_t{px[1]} << 8 | px[2];
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return out;
+    }
     // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
     // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
     // red of the 4x4 target's middle pixel.
@@ -249,6 +262,37 @@ void testPlanePerspective(nyan::render::StageRenderer& r) {
     m.a[4] = 200;
     p.motions.push_back(m);
     CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 5), 1000, 425));
+}
+
+// `baseimg <n>`: plane n's own pictures, where its position puts them, unturned and unscaled, and no
+// other plane's (sscript 0x077683: cut out of the surface the image slots are drawn into).
+void testBaseImage(nyan::render::StageRenderer& r) {
+    using namespace nyan::cs2;
+    auto solid = [](int32_t plane, int32_t x, uint32_t argb) {
+        StageImage img;
+        img.solid = true;
+        img.solidColor = argb;
+        img.solidWidth = 100, img.solidHeight = 100;
+        img.x = Tween::constant(x);
+        img.plane = plane;
+        return img;
+    };
+    Stage stage;
+    stage.layer(Layer::Cg)[0] = solid(1, 0, 0xFFFF0000u);
+    stage.layer(Layer::Cg)[1] = solid(2, 200, 0xFF00FF00u);
+    Plane p;
+    p.baseX = 50, p.baseY = 0;
+    p.x = Tween::constant(350);
+    p.y = Tween::constant(0);
+    p.scaleX = p.scaleY = 3;
+    p.rotation = 45;
+    p.alpha = Tween::constant(100);
+    stage.planes[1] = p;
+    CHECK(r.captureBase(stage, 1, 0));
+    const auto [a, b, c] = StageRendererTest::basePixels(r, {310, 50}, {290, 50}, {250, 50});
+    CHECK_EQ(a, 0xFF0000u);
+    CHECK_EQ(b, 0u);
+    CHECK_EQ(c, 0u);
 }
 
 // An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
@@ -852,6 +896,7 @@ int main() {
         testMaskChannel(renderer);
         testImageSlotUnturned(renderer);
         testPlanePerspective(renderer);
+        testBaseImage(renderer);
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));

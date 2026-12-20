@@ -2693,16 +2693,19 @@ void ScenePlayer::command(const std::string& text) {
         cancelLabel_ = args.size() >= 2 ? args[1] : std::string();
         return;
     }
-    // `baseimg <n>` (53, 0x077683; Happiness 2 0x079987): the screen as last shown under plane 27 + n
-    // (native 261, the render manager's surface) becomes the FE screen's base image (native 455:
-    // cs2.exe 0x5f41fa puts it on the "base plane", depth 1000, under every story plane); bare, or a
-    // plane out of range, clears it. So it shows under a `fes` screen, which hides the story:
-    // Happiness 2's ending keeps its last picture under the white that fades in. GameSession takes
-    // the request. Fitted: the whole screen, not the plane's own rectangle (plane 0 in all but
-    // three uses, which their screen clears at once).
+    // `baseimg <n>` (53, 0x077683; Happiness 2 0x079987): object 27 + n's pictures become the base
+    // image, under every story plane; bare, or n out of range, clears it. So it shows under a `fes`
+    // screen, which hides the story: Happiness 2's ending keeps its last picture under the white
+    // that fades in. The picture is cut out of the planes' shared surface (native 261: message 0x123,
+    // Happiness 2 0x64dcb0, the surface the image slots are drawn into, so no other plane's
+    // pictures, E-mote bank or window): from the plane's window there plus its base less its
+    // position, the plane's size less its window's corner (nothing left: cleared). Native 455
+    // (message 0x12e, Happiness 2 0x4fc30a, Nekopara 0x5f41fa) puts it at (0, 0) at its own size on
+    // the "base plane", depth 1000. GameSession takes the request.
     if (cmd == "baseimg") {
         const int32_t n = args.size() >= 2 ? argNum(args, 1, -1) : -1;
-        baseImageRequest_ = n >= 0 && n < 32 ? 1 : 0;
+        baseImageRequest_.emplace();
+        if (n >= 0 && n < 32) *baseImageRequest_ = {n, frame_, shown_};
         return;
     }
     // `sceneskip <scene> [label]` / `sceneskip end` (Amakano's sscript 0x084b5f): notes a scene the
