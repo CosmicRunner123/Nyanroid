@@ -1943,6 +1943,9 @@ void testFesEngineRules() {
             "$13 = \\3\n"
             "$$4 = 6\n"
             "$14 = \\4\n"
+            "if (#1)\n"  // `#N` is the global `$N`
+            "$17 = #14 + 1\n"
+            "endif\n"
             "call MISSING\n"
             "$15 = 1\n"
             "next NOWHERE\n"
@@ -1957,6 +1960,7 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(12), 0);
         CHECK_EQ(vars.get(13), 42);
         CHECK_EQ(vars.get(14), 6);
+        CHECK_EQ(vars.get(17), 7);
         CHECK_EQ(vars.get(15), 1);
         CHECK_EQ(vars.get(16), 0);  // a `next` to a missing label leaves the script idle there
     }

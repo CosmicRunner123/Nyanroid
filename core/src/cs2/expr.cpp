@@ -39,6 +39,11 @@ public:
         VarStore* store = nullptr;
         if (s_[pos_] == ctx_.sigil) store = ctx_.vars;
         else if (ctx_.locals && s_[pos_] == ctx_.localSigil) store = ctx_.locals;
+        // `#` is the same global variable as `$` in FE expressions too (lexer type 1, which the
+        // evaluator takes with `$`'s 2: grisaia.exe 0x6709e0 / 0x5b6db0, REBELLIONS.exe 0x62bf80,
+        // amakanoPE.exe 0x6abc70, YukikoiMelt.exe 0x893480, the cs2.exe of Nekopara 3 0x877a20,
+        // Amakano 2 0x8cfd00, Cyanotype 0x82e010 and Happiness 2 0x82e560).
+        else if (ctx_.locals && ctx_.sigil == '$' && s_[pos_] == '#') store = ctx_.vars;
         if (!store) return std::nullopt;
         // `$str50` is a string variable, not an integer one.
         if (store == ctx_.vars && s_.substr(pos_ + 1, 3) == "str") return std::nullopt;
@@ -61,7 +66,7 @@ public:
         // value (an Amakano+ minigame's slip). The sigil is a unary operator whose operand is any
         // term, taken by value (0x6e7350 cases 1-4 -> 0x6e8490; Amakano 2 cs2.exe lexer 0x8cfd00,
         // evaluator 0x6c2d10). FE expressions only (the ones with locals).
-        if (ctx_.locals && pos_ < s_.size() && (s_[pos_] == ctx_.sigil || s_[pos_] == ctx_.localSigil)) {
+        if (ctx_.locals && pos_ < s_.size() && (s_[pos_] == ctx_.sigil || s_[pos_] == ctx_.localSigil || s_[pos_] == '#')) {
             if (auto inner = variable()) return VarRef{store, inner->store->get(inner->index)};
         }
         // `$NAME`: a macro naming the variable number (FE scripts).
