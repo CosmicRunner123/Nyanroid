@@ -391,6 +391,8 @@ struct ScriptHost::Impl {
         virtual ~SoundRecord() = default;
         // The voices playing now, as the device has them set.
         virtual void voices(std::vector<SoundVoice>& out) const = 0;
+        // The level Mware's player keeps for lip sync (CSound +0x90 while it plays, unpaused), 0..1.
+        virtual float voiceLevel() { return 0.0f; }
     };
     std::vector<SoundRecord*> soundRecords;
     std::vector<SoundEvent> soundEvents;  // for the host, since it last took them
@@ -449,6 +451,9 @@ struct ScriptHost::Impl {
     };
     std::map<std::string, std::shared_ptr<const AmplitudeEnvelope>> amplitudes;
     std::vector<std::string> amplitudeOrder;
+    // Each Ogg file's lip levels, one a 100 ms buffer (natives_sound.cpp), the last 16 files.
+    std::map<std::string, std::shared_ptr<const std::vector<float>>> voiceLevels;
+    std::vector<std::string> voiceLevelOrder;
     // The named surfaces (sprite.hpp NamedSurface) by their "suf://" name, while something holds them.
     std::map<std::string, std::weak_ptr<NamedSurface>> surfaces;
     std::shared_ptr<NamedSurface> findSurface(const std::string& name) {

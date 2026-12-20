@@ -1824,6 +1824,20 @@ void Renderer::drawParticles(const diesel::DrawItem& d) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
 }
 
+std::vector<float> Renderer::modelVertices(const diesel::ModelMesh& m, const diesel::ModelMeshDraw* morph) {
+    const auto& positions = morph && morph->positions ? *morph->positions : m.positions;
+    const auto& normals = morph && morph->normals ? *morph->normals : m.normals;
+    std::vector<float> v;
+    v.reserve(m.positions.size() * 8);
+    for (size_t i = 0; i < m.positions.size(); ++i) {
+        const auto& p = i < positions.size() ? positions[i] : m.positions[i];
+        std::array<float, 3> n = i < normals.size() ? normals[i] : std::array<float, 3>{0.0f, 1.0f, 0.0f};
+        std::array<float, 2> uv = i < m.uvs.size() ? m.uvs[i] : std::array<float, 2>{0.0f, 0.0f};
+        v.insert(v.end(), {p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]});
+    }
+    return v;
+}
+
 Renderer::MeshBuffers* Renderer::meshBuffers(const std::shared_ptr<const diesel::ModelFile>& file, uint32_t mesh) {
     if (!file || mesh >= file->meshes.size()) return nullptr;
     auto [it, fresh] = meshBuffers_.try_emplace({file.get(), mesh});
@@ -1832,14 +1846,7 @@ Renderer::MeshBuffers* Renderer::meshBuffers(const std::shared_ptr<const diesel:
     if (!fresh) return &b;
     b.file = file;
     const diesel::ModelMesh& m = file->meshes[mesh];
-    std::vector<float> v;
-    v.reserve(m.positions.size() * 8);
-    for (size_t i = 0; i < m.positions.size(); ++i) {
-        const auto& p = m.positions[i];
-        std::array<float, 3> n = i < m.normals.size() ? m.normals[i] : std::array<float, 3>{0.0f, 1.0f, 0.0f};
-        std::array<float, 2> uv = i < m.uvs.size() ? m.uvs[i] : std::array<float, 2>{0.0f, 0.0f};
-        v.insert(v.end(), {p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]});
-    }
+    std::vector<float> v = modelVertices(m, nullptr);
     glGenVertexArrays(1, &b.vao);
     glGenBuffers(1, &b.vbo);
     glGenBuffers(1, &b.ibo);
@@ -1907,6 +1914,15 @@ void Renderer::drawModel(const diesel::DrawItem& d) {
     for (const auto& md : b.meshes) {
         MeshBuffers* mb = meshBuffers(md.file, md.mesh);
         if (!mb) continue;
+        // A morphed draw (Mware's morph blend, done by the core) puts its vertices in the mesh's
+        // buffer; the next unmorphed draw of the mesh puts the file's back.
+        const bool morph = md.positions || md.normals;
+        if (morph || mb->morphed) {
+            std::vector<float> v = modelVertices(md.file->meshes[md.mesh], morph ? &md : nullptr);
+            glBindBuffer(GL_ARRAY_BUFFER, mb->vbo);
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(v.size() * sizeof(float)), v.data());
+            mb->morphed = morph;
+        }
         glBindVertexArray(mb->vao);
         glUniformMatrix4fv(loc("uWorld"), 1, GL_FALSE, md.world.data());
         for (const auto& s : md.subsets) {
