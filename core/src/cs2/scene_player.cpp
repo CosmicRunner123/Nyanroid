@@ -4462,10 +4462,14 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
     } else if (what == "delay") {
         p.delay = std::max(0, argNum(args, 3, 0));
     } else if (what == "vram") {
-        // `vram <x> [<y>]`: move the plane's window in VRAM; without numbers, back to vram.xml's.
+        // `vram [<x>] [<y>]`: move the plane's window in VRAM; a number left out is vram.xml's for the
+        // plane (Happiness 2's sscript 0x03cdfa: record +716 / +720, `@` counting from them).
+        const auto d = layout_.planes.find(index);
+        const int32_t ownX = d != layout_.planes.end() ? d->second.vramX : 0, ownY = d != layout_.planes.end() ? d->second.vramY : 0;
+        const int32_t curX = p.hasVram ? p.vramX : ownX, curY = p.hasVram ? p.vramY : ownY;
         p.hasVram = args.size() > 3;
-        p.vramX = argNum(args, 3, 0);
-        p.vramY = argNum(args, 4, 0);
+        p.vramX = argNum(args, 3, ownX, curX);
+        p.vramY = argNum(args, 4, ownY, curY);
     } else if (what == "bmode") {
         int32_t m = argNum(args, 3, 0);
         p.blendMode = static_cast<uint8_t>(m >= 0 && m <= 5 ? m : 0);
