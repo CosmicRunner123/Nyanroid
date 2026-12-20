@@ -2475,19 +2475,26 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // 0x63a4b0), so what the motions queued before it add is overwritten for as long as they
         // run: their offsets are dropped here (they keep their time, for `wait` / `ismot`); later
         // motions add on top again. A coordinate left out is the drawn one (0x602520).
+        // `@` in it is not the position: the command evaluates its arguments before it looks at any
+        // object, and the calculator's `@` is the running event's element index, 0 outside one
+        // (amakanoPE.exe 0x61dba0 sets it; only the #SUBCOMMAND motions' 0x61ef10 / 0x61f010 put the
+        // object's value there for their arguments. The same callers in grisaia.exe 0x5b5ab0,
+        // REBELLIONS.exe 0x501610, Nekopara's cs2.exe 0x7289c0, Cyanotype's 0x635510, Happiness 2's
+        // 0x635810, Amakano 2's 0x6c11c0 and YukikoiMelt.exe 0x685890). The scripts write `@+30 @`
+        // for pictures placed by their own offset, whose position is 0.
         bool moving = false;
         for (const Motion& mo : o.motions) {
             moving |= (mo.kind == Motion::Kind::Arc || mo.kind == Motion::Kind::Move) && mo.active(frame_);
         }
         if (!moving) {
-            if (!args.empty()) o.x = Tween::constant(numAt(args[0], o.x.value(frame_)));
-            if (args.size() > 1) o.y = Tween::constant(numAt(args[1], o.y.value(frame_)));
+            if (!args.empty()) o.x = Tween::constant(num(args[0], 0));
+            if (args.size() > 1) o.y = Tween::constant(num(args[1], 0));
         } else {
             const MotionState ms = evaluate(o.motions, frame_);
             const int32_t dx = static_cast<int32_t>(std::lround((ms.hasPos ? ms.x : static_cast<float>(o.x.value(frame_))) + ms.dx));
             const int32_t dy = static_cast<int32_t>(std::lround((ms.hasPos ? ms.y : static_cast<float>(o.y.value(frame_))) + ms.dy));
-            const int32_t x = args.empty() ? dx : numAt(args[0], o.x.value(frame_));
-            const int32_t y = args.size() < 2 ? dy : numAt(args[1], o.y.value(frame_));
+            const int32_t x = args.empty() ? dx : num(args[0], 0);
+            const int32_t y = args.size() < 2 ? dy : num(args[1], 0);
             o.x = Tween::constant(x);
             o.y = Tween::constant(y);
             for (Motion& mo : o.motions) {

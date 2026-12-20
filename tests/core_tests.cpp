@@ -1851,7 +1851,7 @@ void testFesEngineRules() {
     };
     {
         // Two arcs started together add up (each its own motion); a `pos` while an arc runs
-        // overwrites what it adds.
+        // overwrites what it adds. `@` in `pos` is the event's index, 0 here, not where the object is.
         nyan::cs2::VarStore vars;
         auto script = nyan::cs2::FesScript::parse(
             "#DEFINE\n"
@@ -1864,7 +1864,7 @@ void testFesEngineRules() {
             "a 0xffff0000 4,4 100,100 1 10 pl\n"
             "b 0xff00ff00 4,4 200,200 1 11 pl\n"
             "#START\n"
-            "a pos @-40 @-10\n"
+            "a pos @+60 @+90\n"
             "a arc 10 90 0 40 0\n"
             "a arc 10 180 270 0 10\n"
             "b arc 20 90 0 50 0\n"
