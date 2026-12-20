@@ -3314,8 +3314,11 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             // at 60300 (no `name` string, so the name step draws nothing); Nekopara: face 60100,
             // name plane and text 60300; Amakano 1 / Amakano+, LSG, Cyanotype: text 60300, name
             // 60400, face 61000; Amakano 2: text and name 58000, face 59000 (the face over both).
-            // Quads of a plane with the same PRI as one of these go under it (Nekopara's name plane
-            // is declared before its text); without such an object, the old order (name, faces,
+            // A new plane or string goes at the list's end (0x678f90) and the sort is stable (0x6785f0,
+            // 0x678560), so of two with one PRI the one declared later is on top. Quads of a plane with
+            // the same PRI as one of these go under it here: the only such pair of any game is
+            // Nekopara's name plane, declared before its text (Amakano 2's name and text share one too,
+            // apart on the screen). Without such an object, the old order (name, faces,
             // text, all over the quads up to the text's).
             int32_t done = INT32_MIN;
             depthDrawn_ = true;  // the screen beside the window goes in these bands
@@ -3332,8 +3335,6 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             drawMessage();
         }
     }
-    // The scripts beside the window (touch mode's paw) show and hide themselves.
-    drawQuads(sideQuads_);
 
     float textSize = H * 0.042f;
     auto rects = choiceRects(stage);

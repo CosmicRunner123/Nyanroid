@@ -144,11 +144,9 @@ public:
     void setHoveredChoice(int index) { hovered_ = index; }
     // The game draws its own choice screen: our stand-in choice buttons stay hidden.
     void setChoicesHidden(bool hidden) { choicesHidden_ = hidden; }
-    // What the scripts beside the message window draw (WindowScript::drawSide), over the window.
-    void setSideQuads(std::vector<cs2::FesQuad> quads) { sideQuads_ = std::move(quads); }
-    // A screen drawn among the window script's quads by priority (the choice screen beside the
-    // window: the engine's one depth list of FE planes); without the window's script drawn, over
-    // the window and the overlay, under `top`.
+    // Screens drawn among the window script's quads by priority (the choice screen and the scripts
+    // beside the window, WindowScript::drawSide: the engine's one depth list of FE planes); without
+    // the window's script drawn, over the window and the overlay, under `top`.
     void setDepthQuads(std::vector<cs2::FesQuad> quads) { depthQuads_ = std::move(quads); }
     // The quads of one priority band of the window (layer in (above, upTo]), the window's and a
     // screen's beside it merged by priority, the window's first on a tie.
@@ -454,7 +452,6 @@ private:
     bool premul_ = false;  // the current batch's texture holds premultiplied colour
     bool multiply_ = false;  // the current batch blends as an E-mote multiply layer
     bool alphaTest_ = false;  // the current batch discards alpha <= 64/255 (E-mote stencil masks)
-    std::vector<cs2::FesQuad> sideQuads_;
     std::vector<cs2::FesQuad> depthQuads_;
     bool depthDrawn_ = false;  // this frame's depthQuads_ went with the window's (drawWindowQuads)
     std::vector<cs2::FesQuad> underQuads_;
