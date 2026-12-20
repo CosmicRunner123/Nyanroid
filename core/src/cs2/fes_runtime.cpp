@@ -2249,14 +2249,17 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             if (part.kind == "SIMAGE") {
                 part.mask = static_cast<uint32_t>(arg(2));
             } else if (part.kind == "SSTR") {
-                // SSTR <id> <mask> <size> <chars per line> <color> <outline on> <outline color> <lines> <spacing>
+                // SSTR <id> <mask> <size> <chars per line> <color> <edge> <edge color> <lines> <spacing>
+                // (grisaia.exe 0x5e5ae8): the edge's bit 0 is right-down, bit 1 around; the spacing
+                // goes between the lines.
                 part.mask = static_cast<uint32_t>(std::strtoul(args.size() > 2 ? args[2].c_str() : "0", nullptr, 0));
                 part.size = arg(3, 12);
                 part.lineChars = arg(4, 0);
                 part.color = static_cast<uint32_t>(std::strtoul(args.size() > 5 ? args[5].c_str() : "0xffffffff", nullptr, 0));
-                bool outline = arg(6, 0) != 0;
-                part.outline = outline ? static_cast<uint32_t>(std::strtoul(args.size() > 7 ? args[7].c_str() : "0", nullptr, 0)) : 0;
+                part.edge = arg(6, 0) & 3;
+                part.outline = part.edge ? static_cast<uint32_t>(std::strtoul(args.size() > 7 ? args[7].c_str() : "0", nullptr, 0)) : 0;
                 part.lines = std::max(1, arg(8, 1));
+                part.spacing = arg(9, 0);
             } else if ((part.kind == "NUM_O" || part.kind == "NUM_O2") && args.size() >= 4) {
                 // The source (0x668f40): a name up to '.' or ':', a number after '.' (FLAG's), a
                 // divisor after ':'. FLAG without a divisor has 0, a date -1; anything else is a
@@ -3716,6 +3719,11 @@ void FesInstance::drawSavePanel(const Object& o, const Affine& world, float alph
             q.outlineColor = p.outline;
             q.maxLines = p.lines;
             q.lineChars = p.lineChars;
+            q.lineHeight = static_cast<float>(p.size + p.spacing);
+            q.edgeRightDown = (p.edge & 1) != 0;
+            q.edgeAround = (p.edge & 2) != 0;
+            q.weight = 400;  // a font image of the panel's own (0x546830), its weight never set
+            q.panelText = true;
             out.push_back(std::move(q));
         } else if (number) {
             // The panel's update (cs2.exe 0x565680, Nekopara 0x660100): the digit is the value, or

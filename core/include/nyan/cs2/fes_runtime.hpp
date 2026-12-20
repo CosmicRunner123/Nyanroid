@@ -37,6 +37,7 @@ struct FesQuad {
     uint32_t outlineColor = 0;    // 0: no outline
     int align = 0;                // 0 left, 1 right, 2 centre (`\pr`, `\pc` print prefixes)
     float lineHeight = 0;         // line pitch (0: the box height / maxLines)
+    bool panelText = false;       // a SAVEPANEL's SSTR part: its own layout (StageRenderer::layoutPanelText)
     std::string font;             // a font the script chose (file or face name); empty: the game's
     bool proportional = false;    // `layout fontfix 0`: glyph advances instead of the cell grid
     // The string's own edge switches (`layout shadow <right-down> <around>`) and weight (`layout
@@ -339,8 +340,9 @@ public:
             std::string font;
             std::string field;   // FLAG, DATE_*, or empty for a number
             int32_t flag = 0, div = 0, value = 0;
-            int32_t size = 12, lineChars = 0, lines = 1;
+            int32_t size = 12, lineChars = 0, lines = 1, spacing = 0;
             uint32_t color = 0xFFFFFFFF, outline = 0;
+            int32_t edge = 0;  // SSTR: bit 0 right-down, bit 1 around
             bool visible = true;
         };
         std::vector<PanelPart> parts;

@@ -3391,7 +3391,57 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
                                             static_cast<int32_t>(std::lround(endY - static_cast<float>(L.text.y)))};
 }
 
+StageRenderer::BoxLayout StageRenderer::layoutPanelText(const cs2::FesQuad& q) {
+    // A SAVEPANEL's string (its update: grisaia.exe 0x5220e0, Amakano 1's cs2.exe 0x55b220, Yukikoi
+    // 0x5b5a70, REBELLIONS 0x4933e0), drawn glyph by glyph with a GDI font image, no string plane:
+    // each glyph steps its ink's right end + 4 (the image's rectangle, 0x546b50), a space half a
+    // cell and a full-width one a cell, all 2 less with an edge on. A new line starts before a
+    // character, anywhere in a word, once the line is past <chars> cells less half a one; a space
+    // counts as a whole cell there. What does not fit in <lines> is left out.
+    BoxLayout L;
+    const int size = std::max(1, static_cast<int>(std::lround(q.textSize)));
+    const int limit = q.lineChars * size - size / 2;
+    const int less = q.edgeAround > 0 || q.edgeRightDown > 0 ? 2 : 0;
+    L.boxW = q.x[2] - q.x[0];
+    L.lineH = q.lineHeight;
+    for (size_t i = 0; i < q.text.size();) {
+        L.cps.push_back(nextCodepoint(q.text, i));
+        L.sizes.push_back(static_cast<float>(size));
+    }
+    L.cells.assign(L.cps.size(), 0.0f);
+    BoxLayout::Line cur{0, 0, 0};
+    int at = 0;
+    for (size_t i = 0; i < L.cps.size(); ++i) {
+        const uint32_t cp = L.cps[i];
+        if (limit < at || cp == '\n') {
+            cur.end = i;
+            L.lines.push_back(cur);
+            if (static_cast<int>(L.lines.size()) >= q.maxLines) return L;
+            cur = {i, i, 0};
+            at = 0;
+            if (cp == '\n') {
+                cur.begin = i + 1;
+                continue;
+            }
+        }
+        int step = size, count = size;
+        if (cp == ' ') {
+            step = size / 2;
+        } else if (!isUserGlyph(cp)) {
+            const Glyph& g = cur_->glyph(cp, size);
+            if (g.x1 > g.x0) step = count = static_cast<int>(std::lround(g.x1)) + 4;
+        }
+        L.cells[i] = static_cast<float>(step - less);
+        cur.width += L.cells[i];
+        at += count - less;
+    }
+    cur.end = L.cps.size();
+    L.lines.push_back(cur);
+    return L;
+}
+
 StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
+    if (q.panelText) return layoutPanelText(q);
     // Text laid out on the engine's cell grid (full-width = size, half-width = size / 2), wrapped
     // at the line width, cut after `maxLines`, aligned per line; glyphs start at the line's top.
     // Widths are measured at the game's own size, as the engine does (see layoutMessage), so the
@@ -3582,6 +3632,12 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
             if (g.x1 > g.x0) {
                 float gx = cellX + (cw - g.advance) * viewScale_ / 2;
                 float gy = viewY_ + (q.y[0] + l * lineH) * viewScale_ + cur_->ascent(linePx);
+                if (q.panelText) {
+                    // At the pen, one pixel in and down; the baseline at the font's ascent, at most
+                    // a cell down (grisaia.exe 0x546b50).
+                    gx = cellX + viewScale_;
+                    gy = viewY_ + (q.y[0] + l * lineH + std::min(std::round(cur_->ascent(gamePx)), size) + 1) * viewScale_;
+                }
                 Rect r{gx + g.x0 * viewScale_, gy + g.y0 * viewScale_, (g.x1 - g.x0) * viewScale_, (g.y1 - g.y0) * viewScale_};
                 auto emit = [&](const Rect& rr, const Glyph& t, uint32_t color) {
                     if (!wipe) {
