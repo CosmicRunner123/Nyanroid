@@ -1795,8 +1795,9 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     // itself is drawn split and turned too (cs2::afterHead).
     if (p && p->after.count > 0) {
         const cs2::AfterImage& a = p->after;
-        // The plane's surface (the task's +0x164 / +0x168: its VRAM window). Fitted: the screen for
-        // a plane without one (where the engine would divide by 0).
+        // The plane's surface (the task's +0x164 / +0x168: its VRAM window). The screen for a plane
+        // without one is only a stand-in (the engine would divide by 0): no game's scenes give
+        // afterimages to such a plane.
         auto win = vramWindow(stage, n);
         const float w = win ? static_cast<float>((*win)[2]) : static_cast<float>(opt_.virtualWidth);
         const float h = win ? static_cast<float>((*win)[3]) : static_cast<float>(opt_.virtualHeight);
