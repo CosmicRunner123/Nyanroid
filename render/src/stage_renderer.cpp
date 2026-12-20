@@ -358,6 +358,7 @@ StageRenderer::~StageRenderer() {
         if (t->stencil) glDeleteRenderbuffers(1, &t->stencil);
     }
     glDeleteBuffers(1, &vbo_);
+    if (ebo_) glDeleteBuffers(1, &ebo_);
     glDeleteVertexArrays(1, &vao_);
     glDeleteVertexArrays(1, &emptyVao_);
     glDeleteProgram(quadProgram_);
@@ -613,6 +614,30 @@ void StageRenderer::begin(int targetW, int targetH) {
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+namespace {
+constexpr int kGrid = cs2::EmoteModel::kGrid;
+constexpr size_t kGridPoints = static_cast<size_t>(cs2::EmoteModel::kPoints), kGridIndices = static_cast<size_t>(kGrid * kGrid) * 6;
+constexpr size_t kMaxGrids = 65536 / kGridPoints;  // what 16-bit indices reach
+}  // namespace
+
+void StageRenderer::bindGridIndices(size_t grids) {
+    if (!ebo_) glGenBuffers(1, &ebo_);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo_);
+    if (grids <= gridRoom_) return;
+    gridRoom_ = std::min(kMaxGrids, std::max(grids * 2, size_t{128}));
+    std::vector<uint16_t> index;
+    index.reserve(gridRoom_ * kGridIndices);
+    for (size_t g = 0; g < gridRoom_; ++g) {
+        for (size_t j = 0; j < static_cast<size_t>(kGrid); ++j) {
+            for (size_t i = 0; i < static_cast<size_t>(kGrid); ++i) {
+                const size_t k = g * kGridPoints + j * static_cast<size_t>(kGrid + 1) + i, below = k + static_cast<size_t>(kGrid + 1);
+                for (size_t p : {k, k + 1, below, k + 1, below + 1, below}) index.push_back(static_cast<uint16_t>(p));
+            }
+        }
+    }
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(index.size() * sizeof(uint16_t)), index.data(), GL_STATIC_DRAW);
+}
+
 void StageRenderer::flush() {
     if (batch_.empty()) return;
     if (batchMode_ == Mode::Glyph) {  // upload glyphs rasterised for this batch (whichever font)
@@ -644,7 +669,13 @@ void StageRenderer::flush() {
     glBindTexture(GL_TEXTURE_2D, batchTex_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_.size() * sizeof(Vertex)), batch_.data(),
                  GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch_.size()));
+    if (batchGrids_ > 0) {
+        bindGridIndices(batchGrids_);
+        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(batchGrids_ * kGridIndices), GL_UNSIGNED_SHORT, nullptr);
+        batchGrids_ = 0;
+    } else {
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch_.size()));
+    }
     if (multiply_) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     batch_.clear();
 }
@@ -746,13 +777,19 @@ void StageRenderer::quadCorners(Mode mode, GLuint tex, const Vec2 c[4], float u0
     batch_.insert(batch_.end(), {tl, tr, bl, tr, br, bl});
 }
 
-StageRenderer::Vec2 StageRenderer::PlaneXform::apply(float x, float y) const {
-    float dx = (x - baseX) * scaleX, dy = (y - baseY) * scaleY;
-    Vec2 v{posX + dx * m00 + dy * m10, posY + dx * m01 + dy * m11};
-    if (!camera) return v;
+template <class T>
+std::pair<T, T> StageRenderer::PlaneXform::map(T x, T y) const {
+    const T dx = (x - baseX) * scaleX, dy = (y - baseY) * scaleY;
+    const T vx = posX + dx * m00 + dy * m10, vy = posY + dx * m01 + dy * m11;
+    if (!camera) return {vx, vy};
     // cs2.exe 0x5825c0: (v - C) scaled, times the camera's matrix, then C - P added.
-    const float ex = (v.x - camCX) * camSX, ey = (v.y - camCY) * camSY;
+    const T ex = (vx - camCX) * camSX, ey = (vy - camCY) * camSY;
     return {camCX - camX + ex * c00 + ey * c10, camCY - camY + ex * c01 + ey * c11};
+}
+
+StageRenderer::Vec2 StageRenderer::PlaneXform::apply(float x, float y) const {
+    const auto [vx, vy] = map(x, y);
+    return {vx, vy};
 }
 
 void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const {
@@ -1034,49 +1071,57 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_
     // degrees as node 0's angle, the layers' convention), before scale and placement.
     const float deg = img.rotation + cs2::evaluate(img.motions, frame).rotation;
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
-    auto draws = e.model->evaluate(img.emotePlayer->values(), 0);
-    emitEmote(draws, e, [&](float x, float y) {
-        const float tx = rc * x - rs * y, ty = rs * x + rc * y;
-        Vec2 pl = plane.apply(ax + ex + tx * k, ay + ey + ty * k);
-        return Vec2{ox + pl.x * scale, oy + pl.y * scale};
+    e.model->evaluate(img.emotePlayer->values(), 0, e.pose);
+    emitEmote(e, [&](auto x, auto y) {
+        const auto tx = rc * x - rs * y, ty = rs * x + rc * y;
+        const auto [px, py] = plane.map(ax + ex + tx * k, ay + ey + ty * k);
+        return std::pair(ox + px * scale, oy + py * scale);
     }, tone_, alpha, true);
 }
 
-void StageRenderer::emitEmote(const std::vector<cs2::EmoteModel::Draw>& draws, const EmoteEntry& e,
-                              const std::function<Vec2(float, float)>& toScreen, std::array<float, 3> tone,
-                              float alpha, bool stencils) {
+template <class ToScreen>
+void StageRenderer::emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha,
+                              bool stencils) {
+    const cs2::EmoteModel::Pose& pose = e.pose;
     const float tw = static_cast<float>(e.model->textureWidth()), th = static_cast<float>(e.model->textureHeight());
-    if (!batch_.empty() && (batchMode_ != Mode::Texture || batchTex_ != e.tex)) flush();
+    if (!batch_.empty() && (batchMode_ != Mode::Texture || batchTex_ != e.tex || batchGrids_ == 0)) flush();
     batchMode_ = Mode::Texture;
     batchTex_ = e.tex;
     auto emit = [&](const cs2::EmoteModel::Draw& d, float a) {
-        const int n = d.grid;
-        std::vector<Vertex> pts(static_cast<size_t>((n + 1) * (n + 1)));
-        for (int j = 0; j <= n; ++j) {
-            for (int i = 0; i <= n; ++i) {
-                size_t k = static_cast<size_t>(j * (n + 1) + i);
-                Vec2 sp = toScreen(d.xy[k * 2], d.xy[k * 2 + 1]);
-                float u = (d.icon->left + d.icon->width * static_cast<float>(i) / n) / tw;
-                float v = (d.icon->top + d.icon->height * static_cast<float>(j) / n) / th;
-                pts[k] = {sp.x, sp.y, u, v, tone[0], tone[1], tone[2], a};
-            }
+        if (batchGrids_ == kMaxGrids) flush();
+        // Four points at a time (GCC / Clang vector extensions: SSE or NEON), the same arithmetic as one.
+        typedef float F4 __attribute__((vector_size(16)));
+        constexpr int n = kGrid, kStride = cs2::EmoteModel::kStride;
+        float sx[kStride], sy[kStride], us[n + 1], vs[n + 1];
+        const float *x = pose.x(d), *y = pose.y(d);
+        for (int k = 0; k < kStride; k += 4) {
+            F4 px, py;
+            std::memcpy(&px, x + k, sizeof px);
+            std::memcpy(&py, y + k, sizeof py);
+            const auto [qx, qy] = toScreen(px, py);
+            std::memcpy(sx + k, &qx, sizeof qx);
+            std::memcpy(sy + k, &qy, sizeof qy);
         }
-        for (int j = 0; j < n; ++j) {
-            for (int i = 0; i < n; ++i) {
-                size_t k = static_cast<size_t>(j * (n + 1) + i);
-                const Vertex &p00 = pts[k], &p10 = pts[k + 1], &p01 = pts[k + n + 1], &p11 = pts[k + n + 2];
-                batch_.insert(batch_.end(), {p00, p10, p01, p10, p11, p01});
-            }
+        for (int i = 0; i <= n; ++i) {
+            us[i] = (d.icon->left + d.icon->width * static_cast<float>(i) / n) / tw;
+            vs[i] = (d.icon->top + d.icon->height * static_cast<float>(i) / n) / th;
         }
+        const size_t at = batch_.size();
+        batch_.resize(at + kGridPoints);
+        Vertex* v = batch_.data() + at;
+        for (int j = 0, k = 0; j <= n; ++j) {
+            for (int i = 0; i <= n; ++i, ++k) v[k] = {sx[k], sy[k], us[i], vs[j], tone[0], tone[1], tone[2], a};
+        }
+        ++batchGrids_;
     };
-    for (const auto& d : draws) {
+    for (const auto& d : pose.draws) {
         const float a = alpha * d.opacity;
-        if (a <= 0 || !d.icon) continue;
+        if (a <= 0) continue;
         if ((d.blend == 3) != multiply_) {
             flush();
             multiply_ = d.blend == 3;
         }
-        if (stencils && !d.stencil.empty()) {
+        if (stencils && d.stencilCount > 0) {
             // emotedriver.dll's stencil back end (0x10062cb0, 0x10062f70, 0x100633b0): the stencil
             // cleared, each mask's images drawn unseen (depth always failing, z-fail raising the
             // stencil where it equals the masks so far, alpha test over 64/255), then the image
@@ -1090,12 +1135,14 @@ void StageRenderer::emitEmote(const std::vector<cs2::EmoteModel::Draw>& draws, c
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             alphaTest_ = true;
             int ref = 0;
-            for (size_t k = 0; k < d.stencil.size() && k < d.maskDraws.size(); ++k) {
-                if (d.stencil[k].mode != 1) continue;
+            for (uint32_t k = 0; k < d.stencilCount; ++k) {
+                const cs2::EmoteModel::Stencil& s = pose.stencils[d.stencilAt + k];
+                if (s.mode != 1) continue;
                 glStencilFunc(GL_EQUAL, ref, 0xFF);
                 glStencilOp(GL_KEEP, GL_INCR, GL_INCR);
-                for (const auto& m : d.maskDraws[k]) {
-                    if (m.icon) emit(m, alpha * m.opacity);
+                for (uint32_t q = 0; q < s.maskCount; ++q) {
+                    const auto& m = pose.draws[pose.masks[s.maskAt + q]];
+                    emit(m, alpha * m.opacity);
                 }
                 flush();
                 ++ref;
@@ -1164,9 +1211,9 @@ GLuint StageRenderer::poseTexture(EmoteEntry& e, const cs2::EmotePlayer& player,
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     begin(w, h);
-    auto draws = e.model->evaluate(player.values(), 0);
-    emitEmote(draws, e, [&](float x, float y) {
-        return Vec2{(offX + x * modelScale - x0) * k, static_cast<float>(h) - (offY + y * modelScale - y0) * k};
+    e.model->evaluate(player.values(), 0, e.pose);
+    emitEmote(e, [&](auto x, auto y) {
+        return std::pair((offX + x * modelScale - x0) * k, static_cast<float>(h) - (offY + y * modelScale - y0) * k);
     }, {1, 1, 1}, 1.0f, true);
     flush();
     multiply_ = false;
@@ -1206,12 +1253,14 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, co
     if (!f) {
         // Joint bounds of both poses, bank-local.
         float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-        auto bounds = [&](const EmoteEntry& e, const cs2::EmotePlayer& p, float offX, float offY, float ms) {
-            for (const auto& d : e.model->evaluate(p.values(), 0)) {
-                if (d.opacity <= 0 || !d.icon) continue;
-                for (size_t q = 0; q + 1 < d.xy.size(); q += 2) {
-                    x0 = std::min(x0, offX + d.xy[q] * ms), x1 = std::max(x1, offX + d.xy[q] * ms);
-                    y0 = std::min(y0, offY + d.xy[q + 1] * ms), y1 = std::max(y1, offY + d.xy[q + 1] * ms);
+        auto bounds = [&](EmoteEntry& e, const cs2::EmotePlayer& p, float offX, float offY, float ms) {
+            e.model->evaluate(p.values(), 0, e.pose);
+            for (const auto& d : e.pose.draws) {
+                if (d.opacity <= 0) continue;
+                const float *x = e.pose.x(d), *y = e.pose.y(d);
+                for (size_t q = 0; q < kGridPoints; ++q) {
+                    x0 = std::min(x0, offX + x[q] * ms), x1 = std::max(x1, offX + x[q] * ms);
+                    y0 = std::min(y0, offY + y[q] * ms), y1 = std::max(y1, offY + y[q] * ms);
                 }
             }
         };

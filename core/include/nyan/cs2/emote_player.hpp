@@ -147,12 +147,14 @@ private:
 
     struct BustState {
         const EmoteModel::Bust* c = nullptr;
+        size_t anchor = 0;  // in EmoteModel::anchorLayers
         bool first = true, ctlFirst = true;
         std::array<float, 3> P{}, q{}, v{};
         float offX = 0, offY = 0, prevX = 0, prevY = 0;
     };
     struct PendState {
         const EmoteModel::Pend* c = nullptr;
+        size_t anchor = 0;
         bool first = true, ctlFirst = true;
         std::array<float, 3> A{};
         std::array<float, 3> p[2]{}, v[2]{};
@@ -181,7 +183,7 @@ private:
 
     std::vector<BustState> busts_;
     std::vector<PendState> pends_;  // hair, then parts
-    std::set<std::string> anchors_;
+    std::vector<std::optional<std::array<float, 2>>> anchors_;  // the anchor layers' places this frame
 
     struct HostBlinkState {
         HostBlink b;

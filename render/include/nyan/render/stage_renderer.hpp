@@ -241,6 +241,7 @@ private:
     struct EmoteEntry {
         std::shared_ptr<const cs2::EmoteModel> model;  // the scene player's model (shared)
         GLuint tex = 0;
+        cs2::EmoteModel::Pose pose;  // as last drawn: kept while the values stay the same
     };
     std::list<EmoteEntry> emotes_;
     EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);
@@ -297,11 +298,15 @@ private:
         bool crop = false;
         float cropX0 = 0, cropY0 = 0, cropX1 = 0, cropY1 = 0;
         Vec2 apply(float x, float y) const;
+        // The same on floats or on vectors of them.
+        template <class T>
+        std::pair<T, T> map(T x, T y) const;
     };
     // The camera's part of a plane's transform (PlaneXform::camera).
     void cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const;
     PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, uint64_t frame) const;
     void flush();
+    void bindGridIndices(size_t grids);
 
     void drawScene(const cs2::Stage& stage, uint64_t frame);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
@@ -341,9 +346,9 @@ private:
     void drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_t frame, const PlaneXform& plane, float scale,
                    float ox, float oy, float ax, float ay, float sx, float sy, float alpha);
     // A pose's images through `toScreen` (model space -> target), with blend modes and stencils.
-    void emitEmote(const std::vector<cs2::EmoteModel::Draw>& draws, const EmoteEntry& e,
-                   const std::function<Vec2(float, float)>& toScreen, std::array<float, 3> tone, float alpha,
-                   bool stencils);
+    // toScreen takes a coordinate pair as floats or as fours of them and gives a pair of the same.
+    template <class ToScreen>
+    void emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
     void drawEmoteFade(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale, float ox,
                        float oy, float ax, float ay, float sx, float sy, float alpha);
     void composite(const cs2::Stage& stage, uint64_t frame);
@@ -467,6 +472,10 @@ private:
     GLint uWipePrev_ = -1, uWipeMask_ = -1, uWipeT_ = -1, uWipeHasMask_ = -1;
     GLuint vao_ = 0, vbo_ = 0, emptyVao_ = 0;
     std::vector<Vertex> batch_;
+    // E-mote images in the batch: batch_ then holds their grids' points (cs2::EmoteModel::kPoints each),
+    // drawn through the cells' indices in ebo_, which has them for gridRoom_ grids.
+    size_t batchGrids_ = 0, gridRoom_ = 0;
+    GLuint ebo_ = 0;
     GLuint batchTex_ = 0, batchTex2_ = 0;
     float batchMix_ = 0;
     Mode batchMode_ = Mode::Texture;

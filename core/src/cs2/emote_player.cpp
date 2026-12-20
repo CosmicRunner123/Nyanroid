@@ -14,14 +14,18 @@ EmotePlayer::EmotePlayer(std::shared_ptr<const EmoteModel> model, uint32_t seed)
         blinkPhase_ = static_cast<float>(b->beginFrame);
         blinkCount_ = b->intervalMin + (b->intervalMax - b->intervalMin) * random01();
     }
+    auto anchorIndex = [this](const std::string& layer) {
+        const auto& names = model_->anchorLayers();  // sorted
+        return static_cast<size_t>(std::lower_bound(names.begin(), names.end(), layer) - names.begin());
+    };
     // Physics starts from the editor's saved state (EPBustControl / EPPendControl, set from
     // `param` by 0x1000e3d0 and 0x1002e320).
     for (const auto& b : model_->busts()) {
         BustState s;
         s.c = &b;
         s.P = b.op, s.q = b.p, s.v = b.pv;
+        s.anchor = anchorIndex(b.layer);
         busts_.push_back(s);
-        anchors_.insert(b.layer);
     }
     // Selectors start on option 0 (EPSelectorControl's constructor, 0x1000cec0 -> 0x1000d060).
     for (const auto& sel : model_->selectors()) {
@@ -37,8 +41,8 @@ EmotePlayer::EmotePlayer(std::shared_ptr<const EmoteModel> model, uint32_t seed)
             s.A = h.op;
             for (int k = 0; k < 2; ++k) s.p[k] = h.p[k], s.v[k] = h.pv[k];
             s.phase = h.bendR, s.bend = h.bendS;
+            s.anchor = anchorIndex(h.layer);
             pends_.push_back(s);
-            anchors_.insert(h.layer);
         }
     }
 }
@@ -121,11 +125,11 @@ void EmotePlayer::pendUpdate(PendState& s, float x, float y, float dt, float out
 void EmotePlayer::physics(float dt, float x, float y) {
     // 0x1000ec10 (bust) and 0x100101b0 (hair, parts), after the pose is evaluated.
     if (busts_.empty() && pends_.empty()) return;
-    const auto pos = model_->layerPositions(values(), anchors_);
-    auto anchor = [&](const std::string& layer) {
+    model_->anchorPositions(values(), anchors_);
+    auto anchor = [&](size_t index) {
         // 0x1000be30: an anchor layer not in the pose leaves (0, 0).
-        auto it = pos.find(layer);
-        return it == pos.end() ? std::array<float, 2>{x, y} : std::array<float, 2>{it->second[0] + x, it->second[1] + y};
+        const auto& at = anchors_[index];
+        return at ? std::array<float, 2>{(*at)[0] + x, (*at)[1] + y} : std::array<float, 2>{x, y};
     };
     // Steps of at most 1.1 frames over dt, the position moving from last frame's (0x1008bf38).
     auto pieces = [&](float prevX, float prevY, float px, float py, auto&& update) {
@@ -141,7 +145,7 @@ void EmotePlayer::physics(float dt, float x, float y) {
         } while (rest > t);
     };
     for (auto& s : busts_) {
-        auto [px, py] = anchor(s.c->layer);
+        auto [px, py] = anchor(s.anchor);
         float lr = 0, ud = 0;
         if (s.first) {
             s.first = false;
@@ -155,7 +159,7 @@ void EmotePlayer::physics(float dt, float x, float y) {
         values_[s.c->varUD] = ud;
     }
     for (auto& s : pends_) {
-        auto [px, py] = anchor(s.c->layer);
+        auto [px, py] = anchor(s.anchor);
         float out[3] = {0, 0, 0};
         auto bendStep = [&](float step) {
             // 0x100102b5: the bend grows while |UD| > 28, sways LR and LRM apart.
