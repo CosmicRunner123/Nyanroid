@@ -114,6 +114,7 @@ ClassNatives classNatives(const std::string& className) {
     if (className == "SQShadeMask") return shadeMaskNatives();
     if (className == "SQBackLog") return backLogNatives();
     if (className == "SQSound") return soundNatives();
+    if (className == "SQSound3D") return sound3DNatives();
     if (className == "SQText") return textObjectNatives();
     if (className == "SQFile") return fileNatives();
     if (className == "SQPhysics") return physicsNatives();
