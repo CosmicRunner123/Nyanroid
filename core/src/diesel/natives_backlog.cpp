@@ -113,26 +113,73 @@ public:
     // method(args...) on the piece; its answer as an int (0 if none).
     template <typename... A>
     SQInteger call(const Piece& p, const char* method, A... args) {
-        if (!p.valid) return 0;
+        return static_cast<SQInteger>(callAny(p, method, args...));
+    }
+    // The same, answering a float.
+    template <typename... A>
+    float callF(const Piece& p, const char* method, A... args) {
+        return static_cast<float>(callAny(p, method, args...));
+    }
+    // A method answering through SQMATH_RET_1..4 (getCharacterRect): its four values. The exe calls
+    // the C++ method, which leaves the scripts' SQMATH_RET_* alone; so are they here.
+    template <typename... A>
+    std::array<float, 4> call4(const Piece& p, const char* method, A... args) {
+        constexpr int k = ScriptHost::Impl::kMathRet;
+        std::array<float, ScriptHost::Impl::kMathVars> saved{};
+        std::copy(std::begin(h_.mathVars), std::end(h_.mathVars), saved.begin());
+        callAny(p, method, args...);
+        std::array<float, 4> r{h_.mathVars[k], h_.mathVars[k + 1], h_.mathVars[k + 2], h_.mathVars[k + 3]};
+        std::copy(saved.begin(), saved.end(), std::begin(h_.mathVars));
+        return r;
+    }
+
+    // The call. A method the piece's own class does not register (SQSpriteRenderTarget's and
+    // SQSpriteMask's classes bind no isOver, isDown or setClickable: script_host.cpp) is SQSprite's:
+    // the exe calls the CSprite's vtable (+0x84, +0x88, +0x168), whose code SQSprite's natives run.
+    template <typename... A>
+    double callAny(const Piece& p, const char* method, A... args) {
+        if (!p.valid) return 0.0;
         HSQUIRRELVM current = h_.current;
         SQInteger top = sq_gettop(t_);
-        SQInteger result = 0;
+        double result = 0.0;
         sq_pushobject(t_, p.obj);
         sq_pushstring(t_, method, -1);
-        if (SQ_SUCCEEDED(sq_get(t_, -2))) {
+        bool found = SQ_SUCCEEDED(sq_get(t_, -2));
+        if (!found && p.cls != "SQSprite") {
+            auto it = h_.classes.find("SQSprite");
+            if (it != h_.classes.end()) {
+                sq_settop(t_, top);
+                sq_pushobject(t_, it->second.object);
+                sq_pushstring(t_, method, -1);
+                found = SQ_SUCCEEDED(sq_get(t_, -2));
+            }
+        }
+        if (found) {
             sq_pushobject(t_, p.obj);
             (push(args), ...);
             if (SQ_SUCCEEDED(sq_call(t_, 1 + static_cast<SQInteger>(sizeof...(args)), SQTrue, SQFalse))) {
-                if (sq_gettype(t_, -1) == OT_INTEGER) sq_getinteger(t_, -1, &result);
-                else if (sq_gettype(t_, -1) == OT_BOOL) {
+                if (sq_gettype(t_, -1) == OT_INTEGER) {
+                    SQInteger i = 0;
+                    sq_getinteger(t_, -1, &i);
+                    result = static_cast<double>(i);
+                } else if (sq_gettype(t_, -1) == OT_FLOAT) {
+                    SQFloat f = 0;
+                    sq_getfloat(t_, -1, &f);
+                    result = f;
+                } else if (sq_gettype(t_, -1) == OT_BOOL) {
                     SQBool b = SQFalse;
                     sq_getbool(t_, -1, &b);
-                    result = b ? 1 : 0;
+                    result = b ? 1.0 : 0.0;
                 }
             }
             if (h_.countNatives) {
-                auto it = h_.nativeCalls.find(p.cls + "." + method);
-                if (it != h_.nativeCalls.end() && --it->second == 0) h_.nativeCalls.erase(it);
+                for (const std::string& name : {p.cls + "." + method, std::string("SQSprite.") + method}) {
+                    auto it = h_.nativeCalls.find(name);
+                    if (it != h_.nativeCalls.end()) {
+                        if (--it->second == 0) h_.nativeCalls.erase(it);
+                        break;
+                    }
+                }
             }
         }
         sq_settop(t_, top);
@@ -152,6 +199,15 @@ private:
     HSQOBJECT thread_{};
 };
 
+// A tip of a card (0x5c bytes, copied in by 0x51b720): one of the words of the line's item 5 found
+// in its text, the rectangles its characters cover (one a row) and the characters.
+struct Tip {
+    int32_t over = 0, overWas = 0;              // +0x00 / +0x04
+    std::string name;                           // +0x08: the word (getClickedTips)
+    std::vector<std::array<float, 4>> rects;    // +0x20: x, y, w, h in the text's own place
+    std::vector<int32_t> chars;                 // +0x34: the characters' indices
+};
+
 // A backlog line's card (operator new(0x1a4), constructor 0x5047f0).
 struct Entry {
     int32_t active = 0;      // +0x00: the line exists (its index >= 0)
@@ -159,6 +215,7 @@ struct Entry {
     int32_t dirty = 1;       // +0x08: its render targets are drawn again
     std::string fw8;         // +0x44: the line's item 8 (the message window's face, if any)
     std::string face;        // +0x5c: item 6 (the backlog's face picture)
+    std::string facePath;    // +0x74: the face picture's path, set when it loads (its sprite +0x8c)
     int32_t index = 0;       // +0x148: the line it stands for (a far jump relabels it)
     int32_t real = 0;        // +0x14c: the line it shows
     int32_t remove = 0;      // +0x150: past an end, dropped after the update
@@ -168,9 +225,14 @@ struct Entry {
     float time = 0.0f;       // +0x170
     int32_t over = 0, overWas = 0;      // +0x174 / +0x178: the box under the pointer
     int32_t fwOver = 0, fwOverWas = 0;  // +0x17c / +0x180: the face window under the pointer
-    int32_t tipsOver = 0;               // +0x18c
+    int32_t voiceOn = 0, voiceOnWas = 0;  // +0x184 / +0x188: its voice is the one playing
+    int32_t tipsOver = 0;               // +0x18c: a tip's hover changed this frame
+    std::vector<Tip> tips;              // +0x190
     Piece box, boxImage, boxOver, text;  // +0xcc (target), +0xa8, +200, +0xac
     Piece fw, frame, mask, faceSprite;   // +0xd0 (target), +0x24, +0x40, +0x8c
+    // With a voice: the face window's veils (174 x 174 colour sprites, white and black, shown at
+    // half alpha) and the play / stop icons (+0xf0, +0x10c, +0x128, +0x144).
+    Piece white, black, play, stop;
 };
 
 // The names the exe builds its cards' pictures, voices and fonts from: strings in TokyoNecro_en.exe's
@@ -187,6 +249,8 @@ struct ExeNames {
     std::string shadeShape;  // 0x5b023c (init 0x507d16): the shade mask's shape part, the same
     std::string voiceDir;    // 0x5b0214 (0x5072b7, ...): before item 3
     std::string voiceExt;    // 0x5b021c (0x507343, ...): after it
+    std::string play;        // 0x5b02c8 (0x511cb9): the play icon's atlas part
+    std::string stop;        // 0x5b02d4 (0x511d83): the stop icon's
 
     static ExeNames read(const ScriptHost::Impl& h) {
         ExeNames n;
@@ -196,6 +260,7 @@ struct ExeNames {
         n.box = x.asciiAt(0x5b0250), n.boxOver = x.asciiAt(0x5b0260), n.face = x.asciiAt(0x5b0274);
         n.frame = x.asciiAt(0x5b0288), n.frameMask = x.asciiAt(0x5b0294), n.shadeShape = x.asciiAt(0x5b023c);
         n.voiceDir = x.asciiAt(0x5b0214), n.voiceExt = x.asciiAt(0x5b021c);
+        n.play = x.asciiAt(0x5b02c8), n.stop = x.asciiAt(0x5b02d4);
         return n;
     }
 };
@@ -212,6 +277,69 @@ std::string fill(const std::string& fmt, int d, const std::string& s = {}) {
             if (c == '%') { out += '%'; ++i; continue; }
         }
         out += fmt[i];
+    }
+    return out;
+}
+
+// The text of a card as the build (0x510f50) reads it to find its tips: the characters the text
+// lays out, each byte with the index of the character it starts (-1 for a UTF-8 sequence's later
+// bytes and for spaces, which count as characters but take no colour). Not kept: CR, LF and tab,
+// tags (<...>), and in a ruby (#...#) the '#'s, the braces and the ruby text between them. A byte
+// whose top bits say it leads a sequence takes that many bytes with it (0xfe / 0xff lead none).
+struct PlainText {
+    std::string text;
+    std::vector<int32_t> index;
+};
+PlainText plainText(const std::string& s) {
+    PlainText out;
+    int32_t count = 0;   // local_1e8
+    int pending = 0;     // local_200: the sequence's bytes still to come
+    bool inRuby = false, inBraces = false;  // local_1fc, local_1ec
+    auto keep = [&](char c, int32_t idx) {
+        out.text += c;
+        out.index.push_back(idx);
+    };
+    for (size_t i = 0; i < s.size(); ++i) {
+        const uint8_t b = static_cast<uint8_t>(s[i]);
+        if (pending > 0) {
+            --pending;
+            if (!inBraces) keep(s[i], -1);
+            continue;
+        }
+        const uint8_t n = static_cast<uint8_t>(~b);
+        int len = 0;
+        if ((n & 0xc0) == 0) {
+            len = (n & 0x20) ? 2 : (n & 0x10) ? 3 : (n & 0x08) ? 4 : (n & 0x04) ? 5 : (n & 0x02) ? 6 : 0;
+        }
+        if (len > 0) {
+            pending = len - 1;
+            if (!inBraces) keep(s[i], count++);
+            continue;
+        }
+        if (b == '\r' || b == '\n' || b == '\t') continue;
+        if (b == ' ') {
+            ++count;
+            keep(s[i], -1);
+            continue;
+        }
+        if (b == '#') {
+            inRuby = !inRuby;  // the exe pushes and pops it on a stack, throwing on a mismatch
+            if (!inRuby) inBraces = false;
+            continue;
+        }
+        if (!inRuby) {
+            if (b == '<') {
+                while (++i < s.size() && s[i] != '>') {}
+                continue;
+            }
+        } else if (b == '{') {
+            inBraces = true;
+            continue;
+        } else if (b == '}') {
+            inBraces = false;
+            continue;
+        }
+        if (!inBraces) keep(s[i], count++);
     }
     return out;
 }
@@ -263,11 +391,17 @@ struct BackLogObject final : NativeObject, FrameTask {
     float minTyping = 0.0f, maxTyping = 0.0f;      // +0x61c / +0x620 (ms in, seconds kept)
     int32_t clickedIndex = -1;           // +0x624
     V3 tipsColor{}, tipsColorOver{};     // +0x628 / +0x638
-    std::string clickedTips;             // +0x648
-    int32_t tipsClicked = 0;             // +0x658
-    Tween firstColor{3, 1.0f, 1.0f, 1.0f};  // +0x660
-    V3 firstColorTo{1.0f, 1.0f, 1.0f};
+    std::string clickedTips;             // +0x648 (isClickedTips asks its length, +0x658)
+    // The first text colour (+0x660, a three-part tween: from +0x66c, to +0x678, now +0x684,
+    // running +0x6a0): stepped once startMoveFirst ran (+0x6ac), the step's answer kept (+0x6b0).
+    Tween firstColor{3, 1.0f, 1.0f, 1.0f};
     int32_t firstColorRuns = 0;          // +0x6ac
+    int32_t firstColorStepped = 0;       // +0x6b0
+    // The voice a face-window click plays (+0x3fc), the one it replaced, fading out (+0x400), the
+    // line it belongs to (+0x3f8; -1 none) and its progress, 0 to 1 over its length (+0x3cc).
+    Piece voice, voiceOld;
+    int32_t playing = -1;
+    Tween voiceProgress{1, 0.0f};
     int32_t scrolledNum = 0;             // +0x6b4
     int32_t pointerFree = 0;             // +0x6b8: the pointer is in the backlog's area
     float overshoot = 0.0f;              // +0x6d0: added to every card's time (the bounce at the ends)
@@ -292,6 +426,8 @@ struct BackLogObject final : NativeObject, FrameTask {
         host->removeTask(this);
         if (pieces) {
             for (auto& e : entries) releaseEntry(e);
+            pieces->release(voice);
+            pieces->release(voiceOld);
             pieces->release(shadeShape);
             pieces->release(shade);
             pieces->release(camera);
@@ -361,8 +497,15 @@ struct BackLogObject final : NativeObject, FrameTask {
     }
 
     void releaseEntry(Entry& e) {
-        for (Piece* q : {&e.text, &e.boxOver, &e.boxImage, &e.faceSprite, &e.mask, &e.frame, &e.box, &e.fw}) p().release(*q);
+        for (Piece* q : {&e.text, &e.boxOver, &e.boxImage, &e.faceSprite, &e.mask, &e.frame, &e.white, &e.black, &e.play,
+                         &e.stop, &e.box, &e.fw})
+            p().release(*q);
         orderDirty = true;
+    }
+    // Something on the card changed: its targets are drawn again (+0x08; Nyanroid: their capture).
+    void markDirty(Entry& e) {
+        e.dirty = 1;
+        for (Piece* q : {&e.box, &e.fw}) p().call(*q, "setCapture", 1);
     }
 
     // The card's text (0x43c2a0: CTextEnglish for type 1, CTextVertical for 2, else CText) and its
@@ -405,11 +548,19 @@ struct BackLogObject final : NativeObject, FrameTask {
         p().call(e.text, "create", line);  // +0x5c
         if (e.real == count - 1) p().call(e.text, "setTypingTimer", typingTimer);  // +500
         else p().call(e.text, "pushAll");  // +0x74
-        e.wasActive = 1, e.dirty = 1;
+        e.wasActive = 1;
+        markDirty(e);
         // The old pieces go (all but the targets and the text).
-        for (Piece* q : {&e.boxImage, &e.boxOver, &e.faceSprite, &e.mask, &e.frame}) p().release(*q);
+        for (Piece* q : {&e.boxImage, &e.boxOver, &e.faceSprite, &e.mask, &e.frame, &e.white, &e.black, &e.play, &e.stop})
+            p().release(*q);
         p().release(e.fw);
-        e.face.clear(), e.fw8.clear();
+        e.face.clear(), e.fw8.clear(), e.facePath.clear(), e.tips.clear();
+        // The voice (item 3; "null": none), which the face window's icons need.
+        std::string voice;
+        item(i, 3, &voice, nullptr);
+        e.voice.clear();
+        if (!voice.empty() && voice != "null") e.voice = names.voiceDir + voice + names.voiceExt;
+        e.hasVoice = e.voice.empty() ? 0 : 1;
         int boxType = 0;
         item(i, 7, nullptr, &boxType);
         const char* suffix = eco ? "_eco" : "";
@@ -442,23 +593,95 @@ struct BackLogObject final : NativeObject, FrameTask {
                 p().call(e.frame, "setBlendMode", 1);
                 p().call(e.frame, "setSurface", e.fw.name);
             }
+            e.facePath = facePath;
             e.mask = atlasPiece("SQSpriteMask", fill(names.frameMask, boxType));
             if (e.mask.valid) {
                 p().call(e.faceSprite, "setMask", e.mask.name);  // +0xb0
                 p().call(e.mask, "setSurface", e.fw.name);
                 p().call(e.mask, "move", faceX - fwX, faceY - fwY, 0, 0);
             }
+            if (e.hasVoice) {
+                // The veils (0x43be00: a colour sprite of the face window's size, white 0xffffffff
+                // and black 0xff000000), in the window, blend 1, masked as the face, at the face's
+                // place, unseen; the play and stop icons (atlas parts) centred in the window.
+                for (auto [q, c] : {std::pair{&e.white, 1.0f}, std::pair{&e.black, 0.0f}}) {
+                    *q = p().make("SQSprite", pieceName("v"));
+                    p().call(*q, "createColor", kFwSize, kFwSize, c, c, c);
+                    p().call(*q, "setSurface", e.fw.name);  // +0x30
+                    p().call(*q, "setBlendMode", 1);        // +0xa8
+                    if (e.mask.valid) p().call(*q, "setMask", e.mask.name);  // +0xb0
+                    p().call(*q, "move", faceX - fwX, faceY - fwY, 0, 0);  // +0xd8
+                    p().call(*q, "fade", 0.0f, 0, 0);       // +0xd0
+                }
+                for (auto [q, name] : {std::pair{&e.play, &names.play}, std::pair{&e.stop, &names.stop}}) {
+                    *q = atlasPiece("SQSprite", *name);  // 0x512f80
+                    if (!q->valid) continue;
+                    p().call(*q, "setSurface", e.fw.name);
+                    p().call(*q, "setBlendMode", 1);
+                    p().call(*q, "fade", 0.0f, 0, 0);
+                    auto size = p().call4(*q, "getSize");  // +0x16c: ints
+                    int w = static_cast<int>(size[0]), hh = static_cast<int>(size[1]);
+                    p().call(*q, "move", static_cast<float>((kFwSize - w) / 2), static_cast<float>((kFwSize - hh) / 2), 0, 0);
+                }
+            }
         }
-        // The voice (item 3; "null": none).
-        std::string voice;
-        item(i, 3, &voice, nullptr);
-        e.voice.clear();
-        if (!voice.empty() && voice != "null") e.voice = names.voiceDir + voice + names.voiceExt;
-        e.hasVoice = e.voice.empty() ? 0 : 1;
+        buildTips(e);
         orderDirty = true;
     }
 
-    // +0x94 on the hover picture: shown or not (Fitted: read as the sprite's erase flag).
+    // The card's tips (the end of 0x510f50): item 5 split at '|' (a last empty piece dropped), each
+    // word found in the text's characters (the first place), its characters coloured in the tips
+    // colour (setCharacterColor, +0x128) and the rectangles they cover (getCharacterRect, +0xb4)
+    // joined a row at a time (a character on the row before's y widens it; another y starts one).
+    void buildTips(Entry& e) {
+        std::string list;
+        if (!item(e.real, 5, &list, nullptr) || list.empty()) return;
+        std::vector<std::string> words;
+        size_t from = 0;
+        for (size_t k = 0; k < list.size(); ++k) {
+            if (list[k] == '|') words.push_back(list.substr(from, k - from)), from = k + 1;
+        }
+        if (from != list.size()) words.push_back(list.substr(from));
+        std::string created;
+        {
+            // The text the card was created with (+0xac: CText +0x7c).
+            item(e.real, 0, &created, nullptr);
+        }
+        PlainText plain = plainText(created);
+        for (const auto& w : words) {
+            Tip tip;
+            tip.name = w;
+            std::array<float, 4> cur{};  // x, y, w, h
+            bool first = true;
+            size_t at = plain.text.find(w);
+            if (at != std::string::npos) {
+                for (size_t b = at; b < at + w.size() && b < plain.index.size(); ++b) {
+                    int32_t ch = plain.index[b];
+                    if (ch < 0) continue;
+                    p().call(e.text, "setCharacterColor", ch, -1, tipsColor[0], tipsColor[1], tipsColor[2], 0, 0);
+                    tip.chars.push_back(ch);
+                    auto r = p().call4(e.text, "getCharacterRect", ch);
+                    if (first) {
+                        cur = r;
+                    } else if (r[1] == cur[1]) {
+                        float right = std::max(cur[0] + cur[2], r[0] + r[2]);
+                        float bottom = std::max(cur[1] + cur[3], r[1] + r[3]);
+                        cur[0] = std::min(cur[0], r[0]), cur[1] = std::min(cur[1], r[1]);
+                        cur[2] = right - cur[0], cur[3] = bottom - cur[1];
+                    } else {
+                        tip.rects.push_back(cur);
+                        cur = r;
+                    }
+                    first = false;
+                }
+            }
+            tip.rects.push_back(cur);  // the last row (a word not found: an empty one)
+            e.tips.push_back(std::move(tip));
+        }
+    }
+
+    // +0x94 on the hover picture: CSprite's 0x420f00 sets +0xa8, which the draw (0x41f630) and the
+    // hit test (0x41fdb0) skip it for when 0 (constructors set 1): the erase flag here.
     void shown(const Piece& s, bool on) { p().call(s, "setErase", on ? 0 : 1); }
 
     // A new card for line i: at the back (newer, 0x50efe0) or the front (older, 0x50fab0).
@@ -482,10 +705,11 @@ struct BackLogObject final : NativeObject, FrameTask {
         orderDirty = true;
     }
 
-    bool fwMatchesOwn(const Entry& e) const {
-        // Fitted: the comparison 0x4093e0 makes (a find of the own face window's name) read on the
-        // line's item 8.
-        return !ownFw.empty() && e.fw8.find(ownFw) != std::string::npos;
+    // The message window shows this face itself (init 0x507f9d, startMoveFirst 0x50ce4f,
+    // endMoveFirst 0x50deeb): the face picture's path holds the own face window's name (a find,
+    // 0x4093e0; an empty name is found at 0) or the line's item 8 differs from its face (item 6).
+    bool fwHidden(const Entry& e) const {
+        return e.facePath.find(ownFw) != std::string::npos || e.fw8 != e.face;
     }
 
     // --- Drawing order ---------------------------------------------------------------------------
@@ -500,7 +724,7 @@ struct BackLogObject final : NativeObject, FrameTask {
         add(shade), add(shadeShape);
         for (auto& e : entries) {
             add(e.box), add(e.boxImage), add(e.boxOver), add(e.text);
-            add(e.fw), add(e.frame), add(e.mask), add(e.faceSprite);
+            add(e.fw), add(e.frame), add(e.mask), add(e.faceSprite), add(e.white), add(e.black), add(e.play), add(e.stop);
         }
         return out;
     }
@@ -579,6 +803,19 @@ struct BackLogObject final : NativeObject, FrameTask {
     // The per-frame scroll (0x50a730) without Mware's touch devices (none on a PC: the drag and its
     // inertia are touch-only).
     void scrollStep();
+    // The update's hover, tips and voice parts (0x508ba0), and slot 16 (0x50bcf0).
+    void hover(ScriptHost::Impl& h);
+    void tipsOf(ScriptHost::Impl& h, Entry& e, bool active, bool& click);
+    void faceWindows(ScriptHost::Impl& h, int32_t& hovered, bool& click);
+    void entryStates(int32_t hovered);
+    void redraw();
+    // The voice playing and the one fading out, to silence over `ms` (endReady, hide: 100 ms).
+    void quietVoices(int32_t ms) {
+        for (Piece* q : {&voice, &voiceOld}) {
+            if (q->valid) p().call(*q, "setVolume", 0.0f, ms, 0);  // +0x54
+        }
+    }
+    bool taken = false;  // local_58: a card under the pointer this frame
 };
 
 #define BACKLOG_SELF                                   \
@@ -689,9 +926,22 @@ void BackLogObject::scrollStep() {
 }
 
 void BackLogObject::update(ScriptHost::Impl& h) {
-    if (stop) return;  // +0x730
     if (!pieces) return;
-    if (moving == 0.0f && !anyMoving()) scrollStep();
+    // The cards drawn into their targets in the draw just made (0x50c3c0) keep their pictures.
+    for (auto& e : entries) {
+        for (Piece* q : {&e.box, &e.fw}) p().call(*q, "setCapture", 0);
+    }
+    if (!stop) {  // +0x730
+        if (moving == 0.0f && !anyMoving()) scrollStep();
+        hover(h);
+    }
+    redraw();
+    if (orderDirty) reorder();
+}
+
+// 0x508ba0 after the scroll: where the pointer is, the cards' boxes and tips, the face windows and
+// their voices, then each card's state.
+void BackLogObject::hover(ScriptHost::Impl& h) {
     // The pointer is in the backlog's area unless in an ignored rectangle or the scroll bar's.
     pointerFree = 1;
     const int px = h.input.mouse.x(), py = h.input.mouse.y();
@@ -702,10 +952,13 @@ void BackLogObject::update(ScriptHost::Impl& h) {
         }
     }
     if (scrollBar) pointerFree = 0;
-    // Hover and click on the cards (newest first): the first box under the pointer shows its hover
-    // picture and the hand; a click there is the clicked line (+0x624).
+    int32_t hovered = -1;  // local_60: the line whose face window is under the pointer
+    bool click = false;    // local_5c: this frame's click, not yet a tip's
+    taken = false;
     if (moving == 0.0f && !anyMoving()) {
-        bool taken = false;
+        // The boxes, newest first: the first under the pointer shows its hover picture and the
+        // hand; pressed there (isDown(1), the pointer anywhere) it is the clicked line (+0x624).
+        // Mware's touch devices (0x506530 / 0x506450, none on a PC) also click it inside the area.
         for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
             Entry& e = *it;
             if (!e.box.valid) continue;
@@ -713,7 +966,10 @@ void BackLogObject::update(ScriptHost::Impl& h) {
             if (!taken && p().call(e.box, "isOver", 0)) {
                 taken = true;
                 h.cursor = 7;
-                if (p().call(e.box, "isDown", 1) && pointerFree) clickedIndex = e.index;
+                if (p().call(e.box, "isDown", 1)) {
+                    click = true;
+                    clickedIndex = e.index;
+                }
                 if (e.boxOver.valid) shown(e.boxOver, true);
                 if (eco == 1) p().call(e.text, "setFontColor", -1, 0.0f, 0.0f, 0.0f, 0, 0);
                 e.over = 1;
@@ -721,26 +977,174 @@ void BackLogObject::update(ScriptHost::Impl& h) {
                 if (e.boxOver.valid) shown(e.boxOver, false);
                 if (eco == 1) p().call(e.text, "setFontColor", -1, 1.0f, 1.0f, 1.0f, 0, 0);
             }
+            tipsOf(h, e, pointerFree && taken, click);
         }
+        faceWindows(h, hovered, click);
+        // A click consumed Mware's touch device (+0x4c(0) -> +0x28): none on a PC.
     }
-    // The newest line's text takes the first text colour while the entrance runs (+0x6ac, +0x684).
-    if (firstColorRuns) {
-        firstColor.step(h.clock);
-        for (auto& e : entries) {
-            if (e.real == count - 1 && e.text.valid && anyMoving())
-                p().call(e.text, "setFontColor", -1, firstColor.now[0], firstColor.now[1], firstColor.now[2], 0, 0);
+    // The voice's progress; done, no line plays.
+    if (playing >= 0 && !voiceProgress.step(h.clock)) playing = -1;
+    if (firstColorRuns) firstColorStepped = firstColor.step(h.clock) ? 1 : 0;
+    entryStates(hovered);
+}
+
+// A card's tips (0x5092xx): its screen rectangle from its box's four corners (+0x228), the scale
+// from the box's size (864 x 174), the pointer from the rectangle's corner. While active (the
+// pointer free and a card hovered this frame), the first tip with a rectangle around the pointer
+// (bounds excluded, its rectangle made ints and scaled) is over: a click this frame is the tip's,
+// not the line's (+0x624 -1, +0x648 its word), its characters take the over colour. The others take
+// the tips colour; a tip whose over changed marks the card (+0x18c).
+void BackLogObject::tipsOf(ScriptHost::Impl& h, Entry& e, bool active, bool& click) {
+    e.tipsOver = 0;
+    if (e.tips.empty()) return;
+    float minX = std::numeric_limits<float>::max(), minY = minX;
+    float maxX = -std::numeric_limits<float>::max(), maxY = maxX;
+    const SpriteImage* im = nullptr;
+    if (auto* d = p().native<Drawable>(e.box)) im = d->image();
+    if (im && im->drawnQuad) {
+        for (const auto& c : im->drawnQuad->corner) {
+            minX = std::min(minX, c[0]), minY = std::min(minY, c[1]);
+            maxX = std::max(maxX, c[0]), maxY = std::max(maxY, c[1]);
         }
+    } else {
+        minX = minY = maxX = maxY = 0.0f;  // not drawn: Mware's corners are zero
     }
-    // Slot 16's end (0x513f20): cards past an end go.
-    for (auto it = entries.begin(); it != entries.end();) {
-        if (it->remove) {
-            releaseEntry(*it);
-            it = entries.erase(it);
+    const float sx = (maxX - minX) / static_cast<float>(kBoxW), sy = (maxY - minY) / static_cast<float>(kBoxH);
+    const float px = static_cast<float>(h.input.mouse.x()) - minX, py = static_cast<float>(h.input.mouse.y()) - minY;
+    bool hit = false;  // local_38
+    for (auto& tip : e.tips) {
+        tip.overWas = tip.over, tip.over = 0;
+        if (active && !hit) {
+            for (const auto& r : tip.rects) {
+                int x = static_cast<int>(static_cast<float>(static_cast<int>(r[0])) * sx);
+                int y = static_cast<int>(static_cast<float>(static_cast<int>(r[1])) * sy);
+                int w = static_cast<int>(static_cast<float>(static_cast<int>(r[2])) * sx);
+                int hh = static_cast<int>(static_cast<float>(static_cast<int>(r[3])) * sy);
+                if (px <= static_cast<float>(x) || static_cast<float>(x + w) <= px || py <= static_cast<float>(y) ||
+                    static_cast<float>(y + hh) <= py)
+                    continue;
+                if (click) {
+                    click = false;
+                    clickedIndex = -1;
+                    clickedTips = tip.name;
+                }
+                hit = true;
+                tip.over = 1;
+                break;
+            }
+        }
+        const V3& c = tip.over ? tipsColorOver : tipsColor;
+        for (int32_t ch : tip.chars) p().call(e.text, "setCharacterColor", ch, -1, c[0], c[1], c[2], 0, 0);
+        if (tip.over != tip.overWas) e.tipsOver = 1;
+    }
+}
+
+// The face windows, newest first (0x509900 ..): the first under the pointer (no box taken first)
+// is hovered and shows the hand; pressed (isDown(1), the pointer free and no click taken this
+// frame) it plays its line's voice, or stops it if it is the one playing. The voice is a CSound
+// opened on the voice layer (0x43c410: +0x2c(layer, 1, name)), type 1 (+0x64), the voice power
+// (+0x8c), played (+0x40); the one before fades out over 200 ms (+0x54(0, 200, 0)) and the one
+// before that stops (+0x48) and goes (+0x14). The progress runs 0 to 1 over the voice's length
+// (+0x84; 0x423940, curve 0).
+void BackLogObject::faceWindows(ScriptHost::Impl& h, int32_t& hovered, bool& click) {
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+        Entry& e = *it;
+        if (!e.fw.valid) continue;
+        e.fwOverWas = e.fwOver, e.fwOver = 0;
+        if (taken || !p().call(e.fw, "isOver", 0)) continue;
+        taken = true;
+        e.fwOver = 1;
+        hovered = e.index;
+        h.cursor = 7;
+        if (!pointerFree || click || !p().call(e.fw, "isDown", 1)) continue;  // (touch: none)
+        click = true;
+        if (!e.hasVoice) continue;
+        if (voiceOld.valid) p().call(voiceOld, "stop");
+        p().release(voiceOld);
+        voiceOld = voice;
+        voice = {};
+        if (voiceOld.valid) p().call(voiceOld, "setVolume", 0.0f, 200, 0);
+        if (e.index == playing) {
+            playing = -1;
+            voiceProgress.set({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0, 0);
+            continue;
+        }
+        // Fitted: Nyanroid's sounds take a voice of their own; the exe opens this one on the voice
+        // layer's (+0x5cc), which stops what else played on it.
+        voice = p().make("SQSound", pieceName("snd"));
+        if (p().call(voice, "create", e.voice) < 0) {
+            p().release(voice);
         } else {
-            ++it;
+            int32_t length = static_cast<int32_t>(p().call(voice, "getTotalTime"));
+            voiceProgress.set({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, length, 0);
+            p().call(voice, "setType", 1);
+            p().call(voice, "setVolumePower", voicePower);
+            p().call(voice, "play");
         }
+        playing = e.index;
     }
-    if (orderDirty) reorder();
+}
+
+// Each card, oldest first (0x509c50 ..): its voice state and icons (the veils at half alpha, the
+// black one's x following the progress, the play icon over a hovered window, the stop icon over
+// the playing one), the first text colour, a fading first text marking it, and the removal of a
+// card past an end once its box is unseen (alpha below 0.001) and more than one card stays, or a
+// clear runs (0x513790).
+void BackLogObject::entryStates(int32_t hovered) {
+    const bool movingNow = anyMoving();
+    for (auto it = entries.begin(); it != entries.end();) {
+        Entry& e = *it;
+        e.voiceOnWas = e.voiceOn;
+        e.voiceOn = 0;
+        const bool here = hovered == e.index;
+        if (e.index == playing) {
+            e.voiceOn = 1;
+            if (e.white.valid) p().call(e.white, "fade", here ? 0.0f : 0.5f, 0, 0);
+            if (e.black.valid) {
+                p().call(e.black, "fade", 0.5f, 0, 0);
+                p().call(e.black, "move", (voiceProgress.now[0] - 1.0f) * static_cast<float>(kFwSize), 0.0f, 0, 0);
+            }
+            if (e.stop.valid) p().call(e.stop, "fade", here ? 1.0f : 0.0f, 0, 0);
+            if (e.play.valid) p().call(e.play, "fade", 0.0f, 0, 0);
+        } else {
+            if (e.white.valid) p().call(e.white, "fade", here ? 0.5f : 0.0f, 0, 0);
+            if (e.black.valid) p().call(e.black, "fade", 0.0f, 0, 0);
+            if (e.play.valid) p().call(e.play, "fade", here ? 1.0f : 0.0f, 0, 0);
+            if (e.stop.valid) p().call(e.stop, "fade", 0.0f, 0, 0);
+        }
+        if (e.real == count - 1 && e.text.valid) {
+            if (movingNow) p().call(e.text, "setFontColor", -1, firstColor.now[0], firstColor.now[1], firstColor.now[2], 0, 0);
+            if (firstDiffers && p().call(e.text, "isFading")) e.dirty = 1;
+        }
+        if (e.remove) {
+            bool seen = e.box.valid && p().callF(e.box, "getFade") >= 0.001f;  // +0x104, 0x5b2ca0
+            if (!seen && (clearing != 0.0f || entries.size() >= 2)) {
+                releaseEntry(e);
+                it = entries.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
+}
+
+// Slot 16 (0x50bcf0): a card whose hover, face-window hover, voice or tips changed, that plays, or
+// the newest while the first colour runs, is drawn into its targets again (the box target's and
+// the face window's children, the newest's text with the typing timer); the others keep their
+// pictures. (Mware's lost box texture, +0x54 -> +0x38, never happens here.)
+void BackLogObject::redraw() {
+    for (auto& e : entries) {
+        if (!e.active) continue;
+        if (e.over != e.overWas || e.fwOver != e.fwOverWas || e.voiceOn || e.voiceOn != e.voiceOnWas || e.tipsOver ||
+            (e.index == count - 1 && (firstColorStepped || firstColor.active)))
+            e.dirty = 1;
+        if (e.dirty) {
+            if (e.real == count - 1) p().call(e.text, "setTypingTimer", typingTimer);  // +500
+            markDirty(e);
+            e.dirty = 0;  // the draw (0x50c3c0) clears it once drawn
+        }
+        p().call(e.fw, "setClickable", 1, 0);  // +0x168
+    }
 }
 
 // --- Natives -------------------------------------------------------------------------------------
@@ -805,14 +1209,11 @@ SQInteger setTextTypingTimer(HSQUIRRELVM v) {
 }
 SQInteger setTipsColor(HSQUIRRELVM v) { BACKLOG_SELF o->tipsColor = {argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}; return 0; }
 SQInteger setTipsColorOver(HSQUIRRELVM v) { BACKLOG_SELF o->tipsColorOver = {argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}; return 0; }
-// setFirstTextColor(r, g, b) (0x506ae0): the tween +0x660 to the colour from white over 1000 ms,
-// curve 0 (stepped only while the entrance runs).
+// setFirstTextColor(r, g, b) (0x506ae0): the tween +0x660 from the colour to white over 1000 ms,
+// curve 0: its now the colour until startMoveFirst runs it.
 SQInteger setFirstTextColor(HSQUIRRELVM v) {
     BACKLOG_SELF
-    o->firstColorTo = {argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)};
-    o->firstColor.set({1.0f, 1.0f, 1.0f}, o->firstColorTo, 1000, 0);
-    // Fitted: the colour the newest line starts in is the first text colour (the tween's end).
-    o->firstColor.setTimer(1000.0f);
+    o->firstColor.set({argFloat(v, 2), argFloat(v, 3), argFloat(v, 4)}, {1.0f, 1.0f, 1.0f}, 1000, 0);
     return 0;
 }
 // addIgnoreRect(x, y, w, h) (0x506be0): a rectangle where the pointer is not the backlog's.
@@ -845,7 +1246,8 @@ SQInteger getClickedIndex(HSQUIRRELVM v) { BACKLOG_SELF return pushInt(v, o->cli
 SQInteger clearClickedIndex(HSQUIRRELVM v) { BACKLOG_SELF o->clickedIndex = -1; return 0; }
 SQInteger getScrolledNum(HSQUIRRELVM v) { BACKLOG_SELF return pushInt(v, o->scrolledNum); }
 SQInteger clearScrolledNum(HSQUIRRELVM v) { BACKLOG_SELF o->scrolledNum = 0; return 0; }
-SQInteger isClickedTips(HSQUIRRELVM v) { BACKLOG_SELF return pushBool(v, o->tipsClicked != 0); }
+// isClickedTips (0x5108c0): the clicked tip's word is not empty (+0x658, its length).
+SQInteger isClickedTips(HSQUIRRELVM v) { BACKLOG_SELF return pushBool(v, !o->clickedTips.empty()); }
 SQInteger getClickedTips(HSQUIRRELVM v) {
     BACKLOG_SELF
     sq_pushstring(v, o->clickedTips.c_str(), static_cast<SQInteger>(o->clickedTips.size()));
@@ -854,7 +1256,6 @@ SQInteger getClickedTips(HSQUIRRELVM v) {
 SQInteger clearClickedTips(HSQUIRRELVM v) {
     BACKLOG_SELF
     o->clickedTips.clear();
-    o->tipsClicked = 0;
     return 0;
 }
 SQInteger isMoving(HSQUIRRELVM v) {
@@ -976,7 +1377,7 @@ SQInteger init(HSQUIRRELVM v) {
             std::string line;
             o->item(i, 0, &line, nullptr);
             o->firstDiffers = !o->firstText.empty() && o->firstText != line ? 1 : 0;
-            if (e.fw.valid) p.call(e.fw, "fade", o->fwMatchesOwn(e) ? o->textFade : 0.0f, 0, 0);
+            if (e.fw.valid) p.call(e.fw, "fade", o->fwHidden(e) ? 0.0f : o->textFade, 0, 0);
             p.call(e.box, "fade", o->textFade, 0, 0);
             if (o->firstDiffers) p.call(e.text, "fade", 0.0f, 0, 0);
         } else {
@@ -1072,12 +1473,12 @@ SQInteger startMoveFirst(HSQUIRRELVM v) {
         p.call(e.box, "move3D", kBoxBase[0], o->boxY, 0.0f, ms, curve);
         if (e.fw.valid) {
             p.call(e.fw, "move3D", kFwBase[0], o->boxY, 0.0f, ms, curve);
-            if (o->fwMatchesOwn(e)) p.call(e.fw, "fade", o->textFade, ms, 1);
+            if (o->fwHidden(e)) p.call(e.fw, "fade", o->textFade, ms, 1);
         }
         if (o->shadeShape.valid) p.call(o->shadeShape, "move3D", o->maskOffX + kBoxBase[0], o->maskOffY + o->boxY, 0.0f, ms, curve);
     }
-    // The first text colour goes back to white over the time.
-    o->firstColor.set(o->firstColorTo, {1.0f, 1.0f, 1.0f}, ms, 0);
+    // The first text colour runs from its colour to white over the time (+0x66c to +0x678).
+    o->firstColor.set(o->firstColor.src, o->firstColor.dst, ms, 0);
     o->firstColorRuns = 1;
     return 0;
 }
@@ -1113,12 +1514,15 @@ SQInteger endReady(HSQUIRRELVM v) {
     if (!o->pieces) return 0;
     Pieces& p = o->p();
     if (o->target != o->count - 1) o->addEntry(o->count - 1, false, true);
+    // The voice's progress to 0 and its voices out over 100 ms (+0x54(0, 100, 0)).
+    o->voiceProgress.set({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0, 0);
+    o->quietVoices(100);
     for (auto it = o->entries.rbegin(); it != o->entries.rend(); ++it) {
         Entry& e = *it;
         if (e.boxOver.valid) o->shown(e.boxOver, false);
         if (o->eco == 1) p.call(e.text, "setFontColor", -1, 1.0f, 1.0f, 1.0f, 0, 0);
         e.over = e.overWas = e.fwOver = e.fwOverWas = e.tipsOver = 0;
-        e.dirty = 1;
+        o->markDirty(e);
     }
     return 0;
 }
@@ -1151,7 +1555,7 @@ SQInteger endMoveFirst(HSQUIRRELVM v) {
                 p.call(o->shadeShape, "move3D", o->maskOffX + kBoxBase[0], o->maskOffY + o->boxY, 0.0f, ms, curve);
                 p.call(o->shadeShape, "fade", a, ms, 1);
             }
-            if (e.fw.valid && !o->fwMatchesOwn(e)) p.call(e.fw, "fade", 0.0f, ms, 1);
+            if (e.fw.valid && o->fwHidden(e)) p.call(e.fw, "fade", 0.0f, ms, 1);
         }
     }
     return 0;
@@ -1169,7 +1573,11 @@ SQInteger endMoveSecond(HSQUIRRELVM v) {
     if (e.fw.valid) p.call(e.fw, "move3D", o->fwX, o->fwY, 0.0f, ms, curve);
     if (e.text.valid && o->firstDiffers) p.call(e.text, "fade", 0.0f, ms, 0);
     if (o->shadeShape.valid) p.call(o->shadeShape, "move3D", o->maskOffX + o->boxX, o->maskOffY + o->boxY, 0.0f, ms, curve);
-    if (e.text.valid) o->firstColor.set(o->firstColor.now, {1.0f, 1.0f, 1.0f}, ms, 0);
+    // The first colour from white back to its colour (+0x66c).
+    if (e.text.valid) {
+        const std::array<float, 3> back = o->firstColor.src;
+        o->firstColor.set({1.0f, 1.0f, 1.0f}, back, ms, 0);
+    }
     return 0;
 }
 
@@ -1181,6 +1589,8 @@ SQInteger hide(HSQUIRRELVM v) {
     o->moving = 1.0f;
     if (o->entries.empty() || !o->pieces) return 0;
     Pieces& p = o->p();
+    o->voiceProgress.set({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0, 0);
+    o->quietVoices(100);
     int k = 0;
     for (auto it = o->entries.rbegin(); it != o->entries.rend(); ++it, ++k) {
         Entry& e = *it;
@@ -1198,7 +1608,7 @@ SQInteger hide(HSQUIRRELVM v) {
         if (e.boxOver.valid) o->shown(e.boxOver, false);
         if (o->eco == 1) p.call(e.text, "setFontColor", -1, 1.0f, 1.0f, 1.0f, 0, 0);
         e.over = e.overWas = e.fwOver = e.fwOverWas = e.tipsOver = 0;
-        e.dirty = 1;
+        o->markDirty(e);
     }
     return 0;
 }
