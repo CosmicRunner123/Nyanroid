@@ -69,7 +69,8 @@ std::vector<NativeImpl> mathGlobals();  // natives_math.cpp: SQMATH_V3_* / SQMAT
 // The call stacks of the VM's suspended script threads but `v` (innermost first), for reports.
 std::string suspendedThreadStacks(HSQUIRRELVM v);
 // The engine objects' part of a save (serialize / deserialize(file)), in the file the scripts named.
-enum class EngineRecord { Sprite, Mask, Target, Text, Camera, Particle, Smoke };
+enum class EngineRecord { Sprite, Mask, Target, Text, Camera, Particle, Smoke, Model };
+struct ModelCharacter;  // model_character.hpp
 // The object's parts a record has: whether it holds its image (+0xc4), a sprite's blur trail, the
 // wrapper's +0xcc (a render target's or screen capture's capture flag) and a screen capture's
 // picture (DrawItem::screen; a frozen one is saved, and where a loaded one goes).
@@ -83,6 +84,7 @@ struct TextGlyphDraw {
 using TextBlurFrames = std::array<std::deque<std::vector<TextGlyphDraw>>, 2>;
 struct EngineState {
     bool hasImage = false;
+    ModelCharacter* model = nullptr;      // SQModel's / SQModelCharacter's morphs and face
     ParticleSystem* particles = nullptr;  // SQParticle's system
     SmokeSystem* smoke = nullptr;         // SQSmoke's nodes, generator and layers
     std::vector<TextChar>* chars = nullptr;  // SQText's laid-out characters

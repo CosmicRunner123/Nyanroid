@@ -57,6 +57,8 @@ struct ModelMeshDraw {
     uint32_t mesh = 0;
     std::array<float, 16> world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     std::vector<ModelSubsetDraw> subsets;
+    // Morphed vertices (Mware's morph blend, done on the CPU: model_morph.cpp), else null: the file's.
+    std::shared_ptr<const std::vector<std::array<float, 3>>> positions, normals;
 };
 
 // A point light as the draw sees it (SQPointLight's CScenePointLight).

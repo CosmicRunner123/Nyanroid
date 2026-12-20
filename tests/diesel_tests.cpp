@@ -41,6 +41,7 @@
 #include "nyan/diesel/scene_order.hpp"
 #include "nyan/diesel/model.hpp"
 #include "nyan/diesel/model_shading.hpp"
+#include "nyan/diesel/morph.hpp"
 #include "nyan/diesel/dds.hpp"
 #include "nyan/media/audio_decoder.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
@@ -1828,6 +1829,39 @@ void testIniFile() {
     CHECK_EQ(parse("[s]\nk=1\nk=2\n", c), -2);
 }
 
+// Mware's morph blend: lerp(src, dst, w) above 0, the mesh's own at 0 or below; a missing vertex
+// is the base's. The lip level of 16-bit PCM: silence 0, a full-scale square wave
+// 0.82758623 (0 dB), half scale about -6 dB, the channels' dB averaged.
+void testMorphBlendAndLipLevel() {
+    using namespace nyan::diesel;
+    MorphPositions base{{0, 0, 0}, {1, 1, 1}}, a{{2, 0, 0}, {1, 1, 1}}, b{{4, 2, 0}};
+    auto r = blendMorph(base, a, b, 0.25f);
+    CHECK_EQ(r.size(), size_t(2));
+    CHECK(std::fabs(r[0][0] - 2.5f) < 1e-6f && std::fabs(r[0][1] - 0.5f) < 1e-6f);
+    CHECK(r[1] == base[1]);  // b lacks it: the base's, so a's own
+    CHECK(blendMorph(base, a, b, 0.0f) == base);
+    CHECK(blendMorph(base, a, b, -1.0f) == base);
+    auto full = blendMorph(base, a, b, 1.0f);
+    CHECK(full[0] == b[0]);
+
+    std::vector<int16_t> silent(200, 0);
+    CHECK(lipLevel(silent.data(), 100, 2) < 1e-6f);  // -96 dB: 0 within float rounding
+    std::vector<int16_t> square(100);
+    for (size_t i = 0; i < square.size(); ++i) square[i] = (i % 2) ? -32768 : 32767;
+    float l = lipLevel(square.data(), 100, 1);
+    CHECK(std::fabs(l - 0.8275857f) < 1e-4f);
+    std::vector<int16_t> half(100);
+    for (size_t i = 0; i < half.size(); ++i) half[i] = (i % 2) ? -16384 : 16384;
+    float h = lipLevel(half.data(), 100, 1);
+    CHECK(std::fabs(h - (-6.0206f * 0.00862069f + 0.82758623f)) < 1e-4f);
+    // Stereo: one channel silent (-96 dB), the other full: the mean, within 0 .. 1.
+    std::vector<int16_t> st(200);
+    for (size_t i = 0; i < 100; ++i) { st[2 * i] = 0; st[2 * i + 1] = (i % 2) ? -32768 : 32767; }
+    float m = lipLevel(st.data(), 100, 2);
+    CHECK(std::fabs(m - std::clamp(-48.0f * 0.00862069f + 0.82758623f, 0.0f, 1.0f)) < 1e-3f);
+    CHECK_EQ(lipLevel(st.data(), 0, 2), 0.0f);
+}
+
 // A made-up binary model (Mware's CModelLoaderBin layout): one frame with a child, a mesh of two
 // triangles with normals, UVs, one subset and a text material; then a made-up .mtl, list and DDS.
 void testModelFormats() {
@@ -2109,6 +2143,7 @@ int main() {
     testN1Script();
     testIniFile();
     testModelFormats();
+    testMorphBlendAndLipLevel();
     testMotionFormats();
     testModelShading();
     testSceneOrder();

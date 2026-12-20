@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 
+#include "model_character.hpp"
 #include "natives.hpp"
 #include "natives_table.hpp"
 #include "nyan/diesel/model.hpp"
@@ -234,6 +235,7 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     std::vector<std::array<float, 16>> local, combined, blended, snapshot;
     float blend = 0.0f;
     bool waitMotion = false;  // SQModel +0x394 (waitMotion)
+    ModelCharacter chara;     // the morphs, and an SQModelCharacter's face (model_character.hpp)
 
     ModelObject(ScriptHost::Impl* h, std::string n) : host(h) {
         taskName = std::move(n);
@@ -253,6 +255,7 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     // The step (0x4f2a40): the three tweens, then a running spline puts the position at its point,
     // then the shake.
     void update(ScriptHost::Impl& h) override {
+        chara.update(h);
         scale.step(h.clock);
         rotate.step(h.clock);
         move.step(h.clock);
@@ -461,6 +464,7 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
     }
 
     void emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) override {
+        chara.apply(h);
         if (parts.empty()) return;
         auto batch = std::make_shared<ModelBatch>();
         fillScene(h, *batch);
@@ -498,7 +502,14 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
                 sd.indexCount = static_cast<uint32_t>(mesh.indices.size());
                 md.subsets.push_back(std::move(sd));
             }
-            if (!md.subsets.empty()) batch->meshes.push_back(std::move(md));
+            if (md.subsets.empty()) continue;
+            bool firstOfName = true;
+            for (const auto& q : parts) {
+                if (&q == p) break;
+                if (q.name == p->name) firstOfName = false;
+            }
+            chara.deform(md, p->file.get(), p->mesh, p->name, firstOfName);
+            batch->meshes.push_back(std::move(md));
         }
         if (batch->meshes.empty()) return;
         DrawItem item = modelItem(std::move(batch), *this);
@@ -534,6 +545,11 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
 };
 
 NativeObject* makeModel(HSQUIRRELVM v) { return new ModelObject(&host(v), argString(v, 2)); }
+NativeObject* makeModelCharacter(HSQUIRRELVM v) {
+    auto* o = new ModelObject(&host(v), argString(v, 2));
+    o->chara.character = true;
+    return o;
+}
 
 #define MODEL_SELF                               \
     ModelObject* o = self<ModelObject>(v);       \
@@ -570,6 +586,7 @@ SQInteger loadModel(HSQUIRRELVM v) {
     o->blend = 0.0f;
     o->resetFrames();
     o->buildPose();
+    o->chara.modelLoaded(host(v), f);
     if (!f) return pushInt(v, -1);
     o->addFile(f, path);
     return pushInt(v, 0);
@@ -1196,6 +1213,7 @@ SQInteger setTimeScale(HSQUIRRELVM v) {
     o->timeScale = s;
     for (Tween* t : {&o->scale, &o->rotate, &o->move, &o->spline.t}) t->timeScale = s;
     if (o->shake) o->shake->setTimeScale(s);
+    o->chara.setTimeScale(s);
     return 0;
 }
 // getMove / getScale / getRotate (0x4908a0 ff.): SQMATH_RET 1..3 the value now, 4 zero.
@@ -2671,7 +2689,13 @@ ClassNatives modelNatives() {
                  {"setRotateTimer", setRotateTimer},
                  {"setSplineTimer", setSplineTimer},
                  {"setShakeTimer", setShakeTimer}};
+    addCharacterNatives(c, "SQModel");
     return c;
+}
+
+ModelCharacter* modelCharacterOf(HSQUIRRELVM v) {
+    ModelObject* o = self<ModelObject>(v);
+    return o ? &o->chara : nullptr;
 }
 
 // SQModelCharacter's natives: SQModel's less those its registration lacks (TokyoNecro_en.exe binds
@@ -2690,6 +2714,8 @@ ClassNatives modelCharacterNatives() {
         if (in) kept.push_back(m);
     }
     c.methods = std::move(kept);
+    addCharacterNatives(c, "SQModelCharacter");
+    c.make = makeModelCharacter;
     return c;
 }
 

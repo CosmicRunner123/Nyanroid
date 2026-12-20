@@ -13,6 +13,7 @@
 #include <cmath>
 
 #include "natives.hpp"
+#include "nyan/diesel/morph.hpp"
 #include "nyan/diesel/ogg_info.hpp"
 
 #define STB_VORBIS_HEADER_ONLY
@@ -22,6 +23,7 @@ namespace nyan::diesel {
 
 namespace {
 
+std::shared_ptr<const std::vector<float>> voiceLevels(ScriptHost::Impl& h, const std::string& path);
 
 struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecord {
     struct Voice {
@@ -158,6 +160,20 @@ struct SoundObject final : NativeObject, FrameTask, ScriptHost::Impl::SoundRecor
                 if (end - start <= 0.0) break;
             }
         }
+    }
+    // CSound +0x90 (0x430fd0, TokyoNecro_en.exe) -> the device's +0x50 for voice 0 -> Mware's player
+    // +0x5c (0x10089fa0): the level OnBufferStart (0x1007b960) took from the buffer starting, which
+    // its submit (0x1007ccb0 -> 0x1007c8c0) measured; 0 once the stream ends (0x1007ba10). Here the
+    // buffer is the one the voice's position is in. The character asks only while the sound plays,
+    // unpaused (+0x70, +0x74).
+    float voiceLevel() override {
+        if (!loaded || voiceList.empty() || !anyPlaying() || anyPaused()) return 0.0f;
+        const Voice& v = voiceList[0];
+        if (!v.playing) return 0.0f;
+        auto levels = voiceLevels(*host, file);
+        if (!levels || levels->empty() || durationMs == 0) return 0.0f;
+        size_t i = static_cast<size_t>(v.positionMs / 100.0);
+        return i < levels->size() ? (*levels)[i] : 0.0f;
     }
     void voices(std::vector<SoundVoice>& out) const override {
         for (const auto& v : voiceList) {
@@ -495,6 +511,48 @@ std::shared_ptr<const ScriptHost::Impl::AmplitudeEnvelope> amplitudeEnvelope(Scr
         h.amplitudeOrder.erase(h.amplitudeOrder.begin());
     }
     return env;
+}
+// The lip levels of an Ogg file as Mware's player measures them (Mware.dll 0x1007c8c0): the PCM in
+// buffers of (int)(bytes a second x 0.1) (0x1007b500), 16-bit samples as s / 32768; each channel's
+// RMS over the buffer's frames in dB (20 log10, -96 for silence), the channels' mean as
+// (dB x 0.00862069 + 0.82758623) within 0 .. 1. Fitted: stb_vorbis's 16-bit decoding stands in for
+// Mware's Ogg decoder, and a buffer is taken as 100 ms of the file's time.
+std::shared_ptr<const std::vector<float>> voiceLevels(ScriptHost::Impl& h, const std::string& path) {
+    auto it = h.voiceLevels.find(path);
+    if (it != h.voiceLevels.end()) return it->second;
+    auto out = std::make_shared<std::vector<float>>();
+    if (auto data = h.readAnyFile(path)) {
+        int err = 0;
+        stb_vorbis* vb = stb_vorbis_open_memory(data->data(), static_cast<int>(data->size()), &err, nullptr);
+        if (vb) {
+            stb_vorbis_info info = stb_vorbis_get_info(vb);
+            const int ch = std::max(1, info.channels);
+            const uint32_t avgBytes = info.sample_rate * static_cast<uint32_t>(ch) * 2u;
+            const int bytes = static_cast<int>(static_cast<float>(avgBytes) * 0.1f);
+            const int frames = std::max(1, bytes / (2 * ch));
+            std::vector<short> buf(static_cast<size_t>(frames) * static_cast<size_t>(ch));
+            while (true) {
+                int got = 0;
+                while (got < frames) {
+                    int n = stb_vorbis_get_samples_short_interleaved(vb, ch, buf.data() + static_cast<size_t>(got) * ch,
+                                                                     (frames - got) * ch);
+                    if (n <= 0) break;
+                    got += n;
+                }
+                if (got == 0) break;
+                out->push_back(lipLevel(buf.data(), got, ch));
+                if (got < frames) break;
+            }
+            stb_vorbis_close(vb);
+        }
+    }
+    h.voiceLevels[path] = out;
+    h.voiceLevelOrder.push_back(path);
+    if (h.voiceLevelOrder.size() > 16) {
+        h.voiceLevels.erase(h.voiceLevelOrder.front());
+        h.voiceLevelOrder.erase(h.voiceLevelOrder.begin());
+    }
+    return out;
 }
 // getPulse() (0x526d20 -> CSound vtable +0xa4, 0x4e2ec0 -> the device's +0x50, Mware 0x10040500 ->
 // the player's vtable +0x14, 0x10042290): the player's +0x30, which only its reset (0x10031840)

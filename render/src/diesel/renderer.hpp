@@ -178,7 +178,10 @@ private:
         std::shared_ptr<const diesel::ModelFile> file;  // keeps the key's pointer its own
         GLuint extraVbo = 0;  // vertex colour, tangent, binormal (model_shading.cpp)
         uint64_t lastUsed = 0;
+        bool morphed = false;  // the buffer holds a draw's morphed vertices, not the file's
     };
+    // The mesh's vertices (pos, normal, uv) with a draw's morphed positions / normals if it has them.
+    static std::vector<float> modelVertices(const diesel::ModelMesh& m, const diesel::ModelMeshDraw* morph);
     MeshBuffers* meshBuffers(const std::shared_ptr<const diesel::ModelFile>& file, uint32_t mesh);
     std::map<std::pair<const diesel::ModelFile*, uint32_t>, MeshBuffers> meshBuffers_;
     struct DepthBuffer {

@@ -62,6 +62,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "model_character.hpp"
 #include "natives.hpp"
 #include "nyan/diesel/crypto.hpp"
 
@@ -1828,6 +1829,138 @@ bool readSmoke(Fields& r, SmokeSystem& s) {
     return ok;
 }
 
+// --- SQModel / SQModelCharacter (TokyoNecro_en.exe) ---
+// A string as the exe saves one (0x4e7070 / 0x4e70e0): its length + 1, then its bytes and the NUL.
+void writeSavedString(Fields& w, const std::string& s) {
+    w.raw(static_cast<uint32_t>(s.size() + 1));
+    w.block(s.c_str(), s.size() + 1);
+}
+bool readSavedString(Fields& r, std::string& s) {
+    uint32_t n = r.value();
+    if (n > (1u << 24)) return false;
+    std::vector<char> b(n);
+    if (n && !r.readBlock(b.data(), n)) return false;
+    s.assign(b.data(), strnlen(b.data(), n));  // fitted: n = 0 (the PC's vector subscript error) as ""
+    return true;
+}
+// CModelFace's record (0x4ffbf0 / 0x500380): after its end and own position, the queue's position
+// (CAddFace +0x20, as is) and count (+0x24), the queued names (+0x28: a count, then each string) and
+// times (+0x34: a count, then each int), the eye and mouth slots' morphs (+0x3c, +0x54, +0x84,
+// +0x9c) and the face's name (+0xc0), the change and blink state (+0xd8 .. +0xf4), the 20 blink
+// waits (+0xf8) and +0x148 .. +0x158, each after its position. The named faces (+0xb4) are not in
+// it. Reading puts the eye and mouth slots back (the scene model's +0xf0 for slots 0 and 1).
+void writeFaceRecord(Fields& w, const ModelFace& f) {
+    size_t at = w.open();
+    w.marker();
+    w.raw(static_cast<uint32_t>(f.queueIndex));
+    w.field(static_cast<uint32_t>(f.queueCount));
+    w.marker();
+    w.raw(static_cast<uint32_t>(f.queueNames.size()));
+    for (const auto& n : f.queueNames) writeSavedString(w, n);
+    w.marker();
+    w.raw(static_cast<uint32_t>(f.queueMs.size()));
+    for (int32_t ms : f.queueMs) w.raw(static_cast<uint32_t>(ms));
+    for (const std::string* s : {&f.eyeSlots[0], &f.eyeSlots[1], &f.mouthSlots[0], &f.mouthSlots[1], &f.current}) {
+        w.marker();
+        writeSavedString(w, *s);
+    }
+    for (float v : {f.changeSpeed, f.eyeChange, f.mouthChange, f.blink, f.mouth, f.blinkSpeed, f.lipSpeed, f.lipTop}) w.field(v);
+    for (int32_t ms : f.waits) w.field(static_cast<uint32_t>(ms));
+    w.field(f.blinkStart);
+    w.field(static_cast<uint32_t>(f.blinkWait));
+    w.field(static_cast<uint32_t>(f.blinking));
+    w.field(static_cast<uint32_t>(f.changing));
+    w.field(f.queueTime);
+    w.close(at);
+}
+bool readFaceRecord(Fields& r, ModelCharacter& c) {
+    ModelFace& f = *c.face;
+    uint32_t end = r.end();
+    auto i32 = [](uint32_t v) { return static_cast<int32_t>(v); };
+    auto flt = [](uint32_t v) {
+        float x;
+        std::memcpy(&x, &v, 4);
+        return x;
+    };
+    // Each value goes in as it is read (a record cut short leaves those before it).
+    bool ok = r.marked();
+    if (ok) f.queueIndex = i32(r.value());
+    uint32_t v = 0;
+    ok = ok && r.readField(v);
+    if (ok) f.queueCount = i32(v);
+    ok = ok && r.marked();
+    if (ok) {
+        uint32_t n = r.value();
+        f.queueNames.assign(std::min<uint32_t>(n, 1u << 16), std::string());
+        for (auto& s : f.queueNames) ok = ok && readSavedString(r, s);
+    }
+    ok = ok && r.marked();
+    if (ok) {
+        uint32_t n = r.value();
+        f.queueMs.assign(std::min<uint32_t>(n, 1u << 16), 0);
+        for (auto& ms : f.queueMs) ms = i32(r.value());
+    }
+    for (std::string* s : {&f.eyeSlots[0], &f.eyeSlots[1], &f.mouthSlots[0], &f.mouthSlots[1], &f.current}) {
+        ok = ok && r.marked() && readSavedString(r, *s);
+    }
+    for (float* x : {&f.changeSpeed, &f.eyeChange, &f.mouthChange, &f.blink, &f.mouth, &f.blinkSpeed, &f.lipSpeed, &f.lipTop}) {
+        ok = ok && r.readField(v);
+        if (ok) *x = flt(v);
+    }
+    for (int32_t& ms : f.waits) {
+        ok = ok && r.readField(v);
+        if (ok) ms = i32(v);
+    }
+    ok = ok && r.readField(v);
+    if (ok) f.blinkStart = v;
+    for (int32_t* x : {&f.blinkWait, &f.blinking, &f.changing}) {
+        ok = ok && r.readField(v);
+        if (ok) *x = i32(v);
+    }
+    ok = ok && r.readField(v);
+    if (ok) f.queueTime = flt(v);
+    if (ok) {
+        for (uint32_t slot = 0; slot < 2; ++slot) {
+            c.setSlot(f.eyeMesh, slot, f.eyeSlots[slot]);
+            c.setSlot(f.mouthMesh, slot, f.mouthSlots[slot]);
+        }
+    }
+    r.seek(end);
+    return ok;
+}
+// SQModel's record (vtable +0x74 / +0x78: 0x4917a0 / 0x491970, both classes): its end and own
+// position, then CModel's (+0x70 / +0x74): a plain CModel's writes nothing and answers 1
+// (0x409740); a CModelCharacter's (0x4f5500 / 0x4f5630) is a record of its own holding the face's
+// (none, and 0, before a model is loaded: the face is made by the load). The answer is that one's.
+bool writeModelRecord(Fields& w, ModelCharacter* c) {
+    size_t at = w.open();
+    w.marker();
+    bool ok = true;
+    if (c && c->character) {
+        size_t in = w.open();
+        w.marker();
+        ok = false;
+        if (c->face) {
+            writeFaceRecord(w, *c->face);
+            ok = true;
+        }
+        w.close(in);
+    }
+    w.close(at);
+    return ok;
+}
+bool readModelRecord(Fields& r, ModelCharacter* c) {
+    uint32_t end = r.end();
+    bool ok = r.marked();
+    if (ok && c && c->character) {
+        uint32_t in = r.end();
+        ok = r.marked() && c->face && readFaceRecord(r, *c);
+        r.seek(in);
+    }
+    r.seek(end);
+    return ok;
+}
+
 }  // namespace
 
 // serialize / deserialize(file) of SQSprite, SQSpriteMask, SQSpriteRenderTarget and SQText
@@ -1846,6 +1979,7 @@ bool writeEngineRecord(ScriptHost::Impl& h, const std::string& file, EngineRecor
     FileStream* f = dynamic_cast<FileStream*>(h.findTask(file));
     if (!f) return false;
     Fields w(*f);
+    if (kind == EngineRecord::Model) return writeModelRecord(w, st.model);
     if (kind == EngineRecord::Smoke) {
         if (!st.smoke) return false;
         writeSmoke(w, *st.smoke);  // no task object record first (0x413250)
@@ -1937,6 +2071,7 @@ bool readEngineRecord(ScriptHost::Impl& h, const std::string& file, EngineRecord
     FileStream* f = dynamic_cast<FileStream*>(h.findTask(file));
     if (!f) return false;
     Fields r(*f);
+    if (kind == EngineRecord::Model) return readModelRecord(r, st.model);
     if (kind == EngineRecord::Smoke) return st.smoke && readSmoke(r, *st.smoke);
     if (kind == EngineRecord::Camera) {
         // The camera's record (0x52ce70): the old shake is dropped, the saved one made.
