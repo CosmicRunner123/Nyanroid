@@ -212,6 +212,9 @@ public:
     const std::string& sceneTitle() const { return title_; }
     // FE script started by the scene (`fesjs`, e.g. an eyecatch), drawn over the stage; may be null.
     FesInstance* overlay() const { return overlay_.get(); }
+    // Where an area of the scene's video memory shows on the screen (FesInstance::sceneWindow): the
+    // topmost shown plane whose window holds all of it.
+    std::optional<VramView> sceneWindow(int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) const;
     // `fesds` display slots: FE scripts running beside the story (Amakano 1's date card, Happiness
     // 2's place card), drawn over the stage; empty where nothing runs.
     const std::array<std::unique_ptr<FesInstance>, 4>& displayScripts() const { return displayScripts_; }

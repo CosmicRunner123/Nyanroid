@@ -435,6 +435,23 @@ std::string ScenePlayer::stepText(int32_t step, bool* utf8) const {
     return out;
 }
 
+std::optional<VramView> ScenePlayer::sceneWindow(int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) const {
+    std::optional<VramView> found;
+    for (const auto& [n, d] : layout_.planes) {
+        const auto it = shown_.planes.find(n);
+        const Plane* p = it == shown_.planes.end() ? nullptr : &it->second;
+        const int32_t vx = p && p->hasVram ? p->vramX : d.vramX, vy = p && p->hasVram ? p->vramY : d.vramY;
+        const int32_t vw = p ? p->width : d.width, vh = p ? p->height : d.height;
+        if (!(p ? p->visible && !p->fill : d.disp) || x < vx || y < vy || x + w > vx + vw || y + h > vy + vh) continue;
+        VramView s;
+        s.dx = static_cast<float>((p ? p->x.value(frame) - p->baseX : d.posX - d.baseX) + x - vx);
+        s.dy = static_cast<float>((p ? p->y.value(frame) - p->baseY : d.posY - d.baseY) + y - vy);
+        s.alpha = p ? static_cast<float>(std::clamp(p->alpha.value(frame), 0, 255)) / 255.0f : 1.0f;
+        found = s;
+    }
+    return found;
+}
+
 std::string ScenePlayer::messageKey() const {
     if (state_ != State::Input || !scene_) return {};
     return toLowerAscii(sceneName_) + ":" + std::to_string(inputPc_);
@@ -2618,6 +2635,9 @@ void ScenePlayer::command(const std::string& text) {
             return;
         }
         overlay_->log = log;
+        overlay_->sceneWindow = [this](int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) {
+            return sceneWindow(x, y, w, h, frame);
+        };
         if (cmd != "fex") {
             // `fes` / `fesjs` open at state 14 step 0, which hides the slots (Amakano 1 0x0c63ca at
             // 0x0c64d2, Happiness 2 0x0d638e, Amakano 2 0x0d574d, Nekopara 0x0cc432); `fex` (states

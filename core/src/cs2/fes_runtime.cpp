@@ -741,7 +741,10 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             o.width = a, o.height = b;
             o.hitW = a, o.hitH = b;
         }
-        else if (col == "VRAM" && pairOf(v, a, b)) o.vramX = a, o.vramY = b;
+        else if (col == "VRAM" && pairOf(v, a, b)) {  // sums too: `1280+128,0+128`
+            const size_t comma = v.find(',');
+            o.vramX = num(v.substr(0, comma)), o.vramY = num(v.substr(comma + 1));
+        }
         else if (col == "POS2" || col == "SIZE2") {
             // "$str900:3": position/size of frame 3 of the image named by string variable 900.
             size_t colon = v.find(':');
@@ -2176,7 +2179,9 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // the menu already shown. Restarting the fade each frame kept the picture from before the
         // menu, black at the title.
         // A hidden plane stays hidden (none of the three exes reads or sets its display here); what
-        // it holds may still show through a plane of the script that started this one, shownThrough().
+        // it holds may still show through a plane of the script that started this one, shownThrough(),
+        // or of the scene that did, shownInScene().
+        if (o.type == "PLANE") o.drawn = true;
         const bool makesDraw = o.type == "PLANE" && !drawObjThere(frame_);
         if (makesDraw) {
             // The engine's DRAW: set up in the update after its `draw`, started in the next, the
@@ -2845,10 +2850,26 @@ const FesInstance::Object* FesInstance::shownThrough(const Object& o, const FesI
     return nullptr;
 }
 
+// The screens a scene runs (`fes`, `fesjs`, `fex`) are given the layer the scene's own planes are in
+// (Amakano 2's sscript 0x07da75: native 449 with the layer it draws on; its cs2.exe 0x5deb80 sends
+// message 0x154, which 0x5b72b0 keeps at +0x19c, as a script started by `execfes` gets its parent's
+// at 0x5b4cc0), so a hidden plane there is seen through the scene's planes. Amakano 2's map screen is shown so: its plane is hidden and only given `draw`, and its
+// VRAM place lies in the window of a scene plane just where that plane's base and position bring it
+// to the screen's corner (both editions, whose planes differ in size). Fitted: only for a plane the
+// script has given `draw`; a scene plane's turn and scale are not followed.
+std::optional<VramView> FesInstance::shownInScene(const Object& o, uint64_t frame) const {
+    if (o.disp || !o.drawn || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return std::nullopt;
+    const FesInstance* root = this;
+    while (root->parent_) root = root->parent_;
+    return root->sceneWindow ? root->sceneWindow(o.vramX, o.vramY, o.width, o.height, frame) : std::nullopt;
+}
+
 FesInstance::Affine FesInstance::worldTransform(const Object& o, uint64_t frame, int depth) const {
     const FesInstance* owner = nullptr;
-    if (depth == 0)
+    if (depth == 0) {
         if (const Object* p = shownThrough(o, owner)) return owner->worldTransform(*p, frame);
+        if (const auto w = shownInScene(o, frame)) return {1, 0, 0, 1, w->dx, w->dy};
+    }
     Affine t = transform(o, frame);
     if (!o.parent.empty() && depth < 16) {
         auto it = byName_.find(o.parent);
@@ -2944,7 +2965,9 @@ float FesInstance::worldAlpha(const Object& o, uint64_t frame, int depth) const 
     if (!o.disp && depth == 0) {
         const FesInstance* owner = nullptr;
         const Object* p = shownThrough(o, owner);
-        return p ? owner->worldAlpha(*p, frame) : 0;
+        if (p) return owner->worldAlpha(*p, frame);
+        const auto w = shownInScene(o, frame);
+        return w ? w->alpha : 0;
     }
     // A PARENT passes on its opacity, not its DISP: Cyanotype's tips text (`ind`, PARENT pl_text)
     // shows while pl_text, declared hidden, fades from `blend 0` to 255 (the fade motion only

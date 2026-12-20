@@ -256,6 +256,7 @@ public:
         std::string shapeSyncedFile;  // the shape the input side last heard (syncEnables)
         int32_t shapeSyncedFrame = -1;
         int32_t vramX = -1, vramY = -1;  // VRAM: where a plane's surface lies in video memory
+        bool drawn = false;              // a PLANE the script gave `draw`
         Tween alpha = Tween::constant(255);
         Tween scaleX = Tween::constant(100), scaleY = Tween::constant(100);
         float rotation = 0, rotX = 0, rotY = 0;  // degrees (z; x/y tilts), as planes
@@ -594,6 +595,10 @@ public:
     std::vector<MediaCommand> takeMedia();
 
     std::function<void(const std::string&)> log;
+
+    // A screen a scene runs draws into the scene's own video memory: where an area of it (x, y,
+    // width, height) shows on the screen through the scene's planes, if it does.
+    std::function<std::optional<VramView>(int32_t, int32_t, int32_t, int32_t, uint64_t)> sceneWindow;
     const std::map<std::string, size_t>& unhandled() const { return unhandled_; }
 
 private:
@@ -649,6 +654,7 @@ private:
     // `kept`: the frame to place it by instead of its current one (a button's kept hit rectangle).
     Affine transform(const Object& o, uint64_t frame, const FrameInfo* kept = nullptr) const;
     const Object* shownThrough(const Object& o, const FesInstance*& owner) const;  // a hidden plane's, in a parent
+    std::optional<VramView> shownInScene(const Object& o, uint64_t frame) const;
     Affine worldTransform(const Object& o, uint64_t frame, int depth = 0) const;
     // A PLANE turned out of the screen (`rot` / `mrot` x or y): where a point worldTransform puts on
     // the screen shows, in perspective about the plane's position.

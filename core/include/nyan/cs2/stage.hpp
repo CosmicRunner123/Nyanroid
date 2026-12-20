@@ -169,6 +169,12 @@ float planePerspective(float z);
 // blue, alpha: the engine takes the pixel's byte number - 1 of B, G, R, A (cs2.exe 0x58e3c0).
 constexpr uint8_t maskByteChannel(int number) { return number <= 1 ? 2 : number == 2 ? 1 : number == 3 ? 0 : 3; }
 
+// Where an area of the scene's video memory shows on the screen, through one of its planes.
+struct VramView {
+    float dx = 0, dy = 0;  // the area's corner on the screen
+    float alpha = 1;
+};
+
 // One image slot, e.g. `cg 0`. Everything is in virtual-screen pixels.
 struct StageImage {
     std::string spec;                // name as written in the script (for saves/debugging)

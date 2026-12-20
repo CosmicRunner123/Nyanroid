@@ -4827,6 +4827,8 @@ void testHiddenPlaneThroughParent() {
                              "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\n#OBJECT COLOR SIZE DISP PL\n"
                              "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\n"
                              "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
+        {"inscene.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 0 640+20,12\n"
+                                "#OBJECT COLOR SIZE DISP PL\nc 0xFF102030 8,8 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -4847,6 +4849,26 @@ void testHiddenPlaneThroughParent() {
             }
             CHECK_EQ(shown, 1);
             CHECK_EQ(other, 0);
+        }
+        // A screen a scene runs shares the scene's memory: its hidden plane, once given `draw`, shows
+        // where a scene plane brings its place (an area written as sums).
+        auto screen = FesInstance::load(assets, vars, "inscene", 0, nullptr, nullptr);
+        CHECK_EQ(screen != nullptr, true);
+        if (screen) {
+            screen->sceneWindow = [](int32_t x, int32_t y, int32_t w, int32_t h, uint64_t) -> std::optional<VramView> {
+                if (x != 660 || y != 12 || w != 64 || h != 64) return std::nullopt;
+                return VramView{30, 40, 0.5f};
+            };
+            for (uint64_t f = 1; f <= 10; ++f) screen->tick(f);
+            int shown = 0;
+            for (const auto& q : screen->draw(10)) {
+                if ((q.color & 0xFFFFFF) != 0x102030) continue;
+                ++shown;
+                CHECK_EQ(std::lround(q.x[0]), 30L);
+                CHECK_EQ(std::lround(q.y[0]), 40L);
+                CHECK_EQ(std::lround(q.alpha * 10), 5L);
+            }
+            CHECK_EQ(shown, 1);
         }
     }
     fs::remove_all(dir);
