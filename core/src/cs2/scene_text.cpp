@@ -1,5 +1,7 @@
 #include "nyan/cs2/scene_text.hpp"
 
+#include <algorithm>
+
 #include "nyan/common/file_source.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/message_text.hpp"
@@ -111,11 +113,19 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
     if (language < 0 && sub < 0) return false;
     auto& lines = scene.lines();
 
-    // Which entry each name/message/choice line belongs to (-1: none).
+    // Which entry each name/message/choice line belongs to (-1: none). A name or message line has the
+    // entry of its step, the scene's step table's index (the lines up to an input line; YukikoiMelt.exe
+    // 0x689550 / 0x689790: the step and line native 1033 / 1038 is given, into 0x68a5c0 the name and
+    // 0x68a6f0 the text; Nekopara cs2.exe 0x72b650 / 0x72b920 and Happiness 2's 0x639740 the
+    // same), whether or not a second name or an empty message stands in it. Option k (from 0) of a choice
+    // has the entry k past the last step's (YukikoiMelt.exe 0x689b80: the step count - 1 + k).
     std::vector<int32_t> entryOf(lines.size(), -1);
     std::vector<bool> firstText(lines.size(), false);  // the message's first text line
-    int32_t next = 0, current = -1;
-    bool open = false, hasText = false;
+    int32_t step = 0;
+    bool hasText = false;
+    const int32_t steps = static_cast<int32_t>(std::count_if(lines.begin(), lines.end(), [](const CstLine& l) {
+        return l.type == CstLineType::Input || l.type == CstLineType::Page;
+    })) + (!lines.empty() && lines.back().type != CstLineType::Input && lines.back().type != CstLineType::Page ? 1 : 0);
     std::map<std::string, int32_t> blockPrompts;  // choice prompt -> entry, per choice block
     bool inChoices = false;
     for (size_t i = 0; i < lines.size(); ++i) {
@@ -126,21 +136,17 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
         }
         switch (line.type) {
         case CstLineType::Name:
-            if (!open || hasText) current = next++, open = true, hasText = false;
-            entryOf[i] = current;
+            entryOf[i] = step;
             break;
         case CstLineType::Message:
-            if (!open) {
-                if (line.text.empty()) break;
-                current = next++, open = true, hasText = false;
-            }
-            entryOf[i] = current;
+            entryOf[i] = step;
             firstText[i] = !hasText;
             hasText = true;
             break;
         case CstLineType::Input:
         case CstLineType::Page:
-            open = false;
+            ++step;
+            hasText = false;
             break;
         case CstLineType::Command: {
             std::string_view t = line.text;
@@ -156,8 +162,7 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
                 break;
             }
             std::string prompt(t.substr(p));
-            auto [it, added] = blockPrompts.emplace(prompt, next);
-            if (added) ++next;
+            auto [it, added] = blockPrompts.emplace(prompt, steps - 1 + static_cast<int32_t>(blockPrompts.size()));
             entryOf[i] = it->second;
             break;
         }
@@ -229,7 +234,7 @@ bool localizeScene(CstScene& scene, const SceneTranslations& table, int language
         CstLine& line = lines[i];
         switch (line.type) {
         case CstLineType::Name:
-            if (x->name.empty()) break;
+            // The entry's name as it is, an empty one too (0x68a5c0 -> $str1001): the line then shows none.
             if (line.own.empty()) line.own = line.utf8 ? line.text : decodeGameText(line.text);
             line.text = toMarkup(x->name);
             line.utf8 = true;

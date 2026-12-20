@@ -43,11 +43,11 @@ enum class CstlJoin {
 };
 
 // Replaces a scene's messages, speaker names and choice prompts with one language of its
-// translation table (the replaced lines become UTF-8). Entries follow the scene's messages in
-// order: a message starts at its speaker name or first text after an input wait (or at a name
-// following text, which a `\@` left open) and runs to the next input wait; empty text starts none.
-// Choice prompts follow in order, one entry per distinct prompt of a choice block: the option
-// lines after `fselect`, whatever their id, until another kind of line or a command that is none.
+// translation table (the replaced lines become UTF-8). An entry is a step of the scene's step table,
+// the lines up to an input wait (YukikoiMelt.exe 0x689550 / 0x689790), whatever names and messages it
+// holds. A choice's prompts have the entries from the last step's on, one per distinct prompt of the
+// block (0x689b80: the step count - 1 + the option's place): the option lines after `fselect`,
+// whatever their id, until another kind of line or a command that is none.
 // All of a message's parts go on its first line (the engines that give each line its own part only
 // show it there when the line runs).
 // A scene already written in that language (most messages equal its entries) is left as is.

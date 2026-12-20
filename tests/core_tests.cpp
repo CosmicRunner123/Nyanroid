@@ -3001,8 +3001,8 @@ void testSceneTranslation() {
     str("jp");
     file.push_back(4);
     const char* rows[4][4] = {{"Yo", "Okay.", "Y", "j0"},
-                              {"", "She shakes her head.", "", "j1"},
-                              {"Yo", "A novel.\x1F(Two lines)", "Y", "j2"},
+                              {"Yo", "\\r\x1FShe nods.", "Y", "j1"},
+                              {"", "A novel.\x1F(Two lines)", "Y", "j2"},
                               {"", "Choice", "", "j3"}};
     for (auto& r : rows)
         for (const char* s : r) str(s);
@@ -3010,25 +3010,30 @@ void testSceneTranslation() {
     CHECK_EQ(t.languageIndex("EN"), 0);
     CHECK_EQ(t.entries.size(), size_t{4});
 
-    // A `\@` message continued by an empty line is one message; a name after a `\@` line starts the
-    // next; an input wait with no text starts none; repeated choice prompts share an entry.
+    // An entry is a step, the lines up to an input wait: a `\@` message continued by an empty line, a
+    // name after text that is already up, a name whose entry has none (cleared). Choice prompts follow
+    // from the last step's on, a repeated one sharing its entry.
     CstScene scene;
     auto& L = scene.lines();
     using T = CstLineType;
     L = {{T::Name, "Y"}, {T::Message, "a\\@"}, {T::Command, "wait"}, {T::Message, ""}, {T::Input, ""},
-         {T::Message, "b\\@"}, {T::Command, "wait"}, {T::Name, "Y"}, {T::Message, "c"}, {T::Message, "\\nd"},
-         {T::Input, ""}, {T::Message, ""}, {T::Input, ""}, {T::Command, "fselect"},
-         {T::Command, "if (#1 == 0) 1 next1 X"}, {T::Command, "if (#1 != 0) 999 next1 X"}};
+         {T::Message, "\\r"}, {T::Name, "Y"}, {T::Message, "b"}, {T::Input, ""},
+         {T::Name, "Y"}, {T::Message, "c"}, {T::Message, "\\nd"}, {T::Input, ""},
+         {T::Command, "fselect"}, {T::Command, "if (#1 == 0) 1 next1 X"}, {T::Command, "if (#1 != 0) 999 next1 X"}};
     CHECK_EQ(localizeScene(scene, t, 0), true);
     CHECK_EQ(L[0].text, std::string("Yo"));
     CHECK_EQ(L[1].text, std::string("Okay.\\@"));
     CHECK_EQ(L[3].text, std::string(""));
-    CHECK_EQ(L[5].text, std::string("She shakes her head.\\@"));
-    CHECK_EQ(L[8].text, std::string("A novel.\\n(Two lines)"));
+    CHECK_EQ(L[5].text, std::string("\\r\\nShe nods."));
+    CHECK_EQ(L[6].text, std::string("Yo"));
+    CHECK_EQ(L[7].text, std::string(""));
     CHECK_EQ(L[9].text, std::string(""));
+    CHECK_EQ(L[9].own, std::string("Y"));
+    CHECK_EQ(L[10].text, std::string("A novel.\\n(Two lines)"));
+    CHECK_EQ(L[11].text, std::string(""));
     CHECK_EQ(L[14].text, std::string("if (#1 == 0) 1 next1 Choice"));
     CHECK_EQ(L[15].text, std::string("if (#1 != 0) 999 next1 Choice"));
-    CHECK_EQ(L[8].utf8, true);
+    CHECK_EQ(L[10].utf8, true);
     CHECK_EQ(L[0].own, std::string("Y"));  // the name table's key
 
     // The scene's own language: left as written.
@@ -3073,7 +3078,7 @@ void testSceneTranslationJoins() {
     CstScene scene;
     scene.lines() = {{T::Command, "fselect"},           {T::Command, "#150 s1 A"},
                      {T::Command, "if (#1 == 0) 2 s2 B"}, {T::Command, "if (#1 != 0) 999 s2 B"},
-                     {T::Command, "q s3 C"},            {T::Input, ""},
+                     {T::Command, "q s3 C"},            {T::Command, "wait"},
                      {T::Command, "#150 = 1"}};
     CHECK_EQ(localizeScene(scene, o, 0), true);
     CHECK_EQ(scene.lines()[1].text, std::string("#150 s1 First"));
