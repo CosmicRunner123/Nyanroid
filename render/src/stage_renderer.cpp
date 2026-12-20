@@ -3355,7 +3355,11 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
                                   const float sizes[5], float lineHeight, float alpha) {
     // An NVSTRING page: each message starts on a new line under the last, its speaker right-aligned
     // in the name column (the box's first `DIV` pixels) on the message's first line. The page reveals
-    // as one text, message after message.
+    // as one text, message after message. The engine does the same with segments: a wait's end sends
+    // MES_INSERT before the next text (Fruit's sscript 0x09172b, 0x0050a9), and the object then
+    // starts a text and a name segment together, under the last text's lowest line (cs2.exe
+    // 0x69da30, height 0x694570), so a wrapped message moves the next name down with its text.
+    // Lines past the box go on down to the plane's edge, the screen's here.
     std::vector<cs2::MessageWindow::NovelLine> paras = w.novelLines;
     if (paras.empty()) paras.push_back({0, w.name});
     float endX = area.x, endY = area.y;
