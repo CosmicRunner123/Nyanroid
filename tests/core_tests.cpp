@@ -2185,6 +2185,20 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(9), 0);
     }
     {
+        // `cursormove <x> <y>` puts the pointer there.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#START\n"
+            "cursormove 190+10 35\n"
+            "$1 = _MOUSE_X_\n"
+            "$2 = _MOUSE_Y_\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(1), 200);
+        CHECK_EQ(vars.get(2), 35);
+    }
+    {
         // A screen's sound carries its GROUP, TYPE, STYPE and `play`'s third word for its level.
         nyan::cs2::VarStore vars;
         auto script = nyan::cs2::FesScript::parse(

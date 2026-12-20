@@ -1768,6 +1768,15 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         }
         return true;
     }
+    if (k == "cursormove" && t.size() >= 3) {
+        // `cursormove <x> <y>` (Nekopara cs2.exe 0x784bb0, Yukikoi 0x6e47d0): `automove`'s request 9
+        // with a point on the screen.
+        mouseX_ = static_cast<float>(num(t[1])), mouseY_ = static_cast<float>(num(t[2]));
+        pointerSeen_ = true;
+        if (host_) host_->warpPointer(mouseX_, mouseY_);
+        rehover_ = true;
+        return true;
+    }
     if (k == "bitcount" && t.size() >= 3) {
         // `bitcount <var> <value>` (0x781300): the number of bits set.
         globals_.set(num(t[1]), static_cast<int32_t>(std::popcount(static_cast<uint32_t>(num(t[2])))));
