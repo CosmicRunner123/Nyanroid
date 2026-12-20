@@ -6636,6 +6636,54 @@ void testFesFocusRules() {
         CHECK_EQ(drawn(*fes, 4, "s2#200"), true);
     }
     {
+        // A SCROLL2 hidden but enabled keeps its entries (amakanoPE.exe 0x5366f0 cases 0x16c / 0x170):
+        // a press on its track is the bar's. At one PRI the bar is drawn over an image, and an
+        // array row's elements count their index (see spriteUnder).
+        PointerHost host;
+        host.px = host.py = 0;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "SCROLL2 t\n"
+            "IMAGE a[2]\n"
+            "IMAGE b\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 1 0,0\n"
+            "#OBJECT FILE PRI DISP POS2 PL\n"
+            "t s2 500 1 lay:6 pl\n"
+            "#OBJECT FILE IDN PRI DISP PL\n"
+            "a s2 1 499 1 pl\n"
+            "b s2 2 499 1 pl\n"
+            "#START\n"
+            "t page 0 100 10\n"
+            "t pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#HIDE\n"
+            "t disp 0\n"
+            "next WAIT\n"
+            "#t.SCRL_P\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        std::string order;
+        for (const auto& q : fes->draw(2)) {
+            if (q.texture.starts_with("s2#")) order += q.texture.substr(3);
+        }
+        CHECK_EQ(order, "121102");  // a[0], b, a[1], then the bar's end, middle and other end
+        fes->invoke("HIDE");
+        fes->tick(3);
+        CHECK_EQ(drawn(*fes, 3, "s2#0"), false);
+        host.px = 210, host.py = 400;
+        fes->pointerMove(210, 400);
+        CHECK_EQ(fes->click(210, 400, false), true);
+        fes->tick(4);
+        CHECK_EQ(vars.get(2), 1);
+    }
+    {
         // A bar turned off hears neither FOCUS nor UNFOCUS; its entries' hover flag is cleared
         // silently (cs2.exe 0x631c53 -> entry 0x5de8d0: 0x86, 0x84(0)), so the thumb keeps its
         // picture, and turned on again under the pointer it hears FOCUS at the re-test; turned on

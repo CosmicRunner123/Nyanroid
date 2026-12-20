@@ -829,8 +829,27 @@ private:
     void scrollArrowStep(Object& o, int part);
     // The end of a held scroll part's press without its release (sleep, a gesture).
     void dropBarPress();
-    // Whether a scroll bar's input entries take part in the hover and presses (shown and enabled).
-    static bool scrollOn(const Object& o) { return o.disp && o.enable; }
+    // Whether a bar's input entries take part in the hover and presses: a SCROLL's while it is shown
+    // and enabled, a SCROLL2's and a SLIDER's while it is enabled, shown or not. The update hands a
+    // SCROLL's parts its display and then display and enable (see scrollHoverTo); the other two get
+    // their enable (+0x14) for their entries and their display (+0x13c) for their sprite alone:
+    // Nekopara's cs2.exe 0x661d00 messages 0x171 / 0x175, Cyanotype's cs2.exe 0x533c60 cases 0x177 /
+    // 0x17b and 0x534d70 cases 0x16f / 0x16e, amakanoPE.exe 0x55ce00 -> 0x5366f0 cases 0x16c / 0x170,
+    // grisaia.exe 0x524250 and REBELLIONS.exe 0x445a40 (the SLIDER, cases 0x15d / 0x15c) the same.
+    static bool scrollOn(const Object& o) { return o.enable && (o.disp || o.type != "SCROLL"); }
+    // A plane's sprites are drawn in the order of their priority, equal ones in the order of their
+    // key (amakanoPE.exe 0x5fc690, the map 0x5ff260), the key the priority they were made with and,
+    // below it, the sending task's id (0x4f91d0 case 0x113). An image's is its PRI (an array row's
+    // plus the index, 0x61c810 / 0x61c980 / 0x61d7e0), raised by 20 as the script's first update
+    // sends it (+0x120 and message 0x11f, 0x602ad0; Cyanotype's cs2.exe 0x6535c0 and message 0x131,
+    // grisaia.exe 0x5c6460); a SLIDER's and a SCROLL2's is PRI + 20 from the start (0x606c30). So the
+    // two compare by PRI, and at the same PRI the bar is the upper.
+    static bool spriteUnder(const Object& a, const Object& b) {
+        const int32_t pa = a.pri + a.priIndex, pb = b.pri + b.priIndex;
+        if (pa != pb) return pa < pb;
+        auto bar = [](const Object& o) { return o.type == "SLIDER" || o.type == "SCROLL2"; };
+        return bar(b) && !bar(a);
+    }
     // The hover moved to this bar's part (or to none): the thumbs' and SCROLL arrows' entries hear
     // FOCUS / UNFOCUS.
     void scrollHoverTo(const Object* bar, int part = 3);

@@ -2705,6 +2705,7 @@ void FesInstance::primitive(Object& o, const std::string& p, const std::vector<s
         // re-aged when the command runs, in the command's element order; the order of the re-sends
         // (each button's next update) was not traced.
         if (o.type == "BUTTON") o.priIndex = 0, o.entrySeq = ++gEntrySeq;
+        else if (isDrawableType(o.type)) o.priIndex = 0;  // an image's the same (see spriteUnder)
     } else if (p == "pScale") {
         o.scaleX = {o.scaleX.value(motionAt_), static_cast<int32_t>(percent(at(0), 100)), motionAt_, 0};
         o.scaleY = {o.scaleY.value(motionAt_), static_cast<int32_t>(percent(at(1), 100)), motionAt_, 0};
@@ -3492,7 +3493,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 });
             }
         }
-        std::stable_sort(items.begin(), items.end(), [](const Object* a, const Object* b) { return a->pri < b->pri; });
+        std::stable_sort(items.begin(), items.end(), [](const Object* a, const Object* b) { return spriteUnder(*a, *b); });
         for (const Object* img : items) {
             if (img->type == "IMGWND" && img->width > 0 && img->height > 0) {
                 imgwnd(img, world, calpha);
@@ -4836,7 +4837,7 @@ bool FesInstance::scrollKitLocal(const Object& o, float x, float y, float& along
 // hover test passes the dragged thumb by. Every move of the thumb sends the rectangle again, which
 // asks the input side to test the hover again (see syncEnables).
 bool FesInstance::scrollThumbRect(const Object& o, std::array<double, 4>& r) const {
-    if ((o.type != "SCROLL" && o.type != "SCROLL2") || !o.disp || !o.enable || dragging_ == &o) return false;
+    if ((o.type != "SCROLL" && o.type != "SCROLL2") || !scrollOn(o) || dragging_ == &o) return false;
     float x0, y0, x1, y1;
     if (o.type == "SCROLL2") {
         Scroll2Box b;
@@ -5101,8 +5102,9 @@ bool FesInstance::scrollTakes(const Object& o, float x, float y, const Object* h
 }
 
 const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object* hit) const {
+    const Object* best = nullptr;  // of the sliders there, the upper (the input side's order)
     for (const auto& o : objects_) {
-        if ((o.type != "SLIDER" && o.type != "SCROLL") || !o.disp || !o.enable) continue;
+        if ((o.type != "SLIDER" && o.type != "SCROLL") || !scrollOn(o)) continue;
         const std::string file = str(o.file);
         if (o.type == "SCROLL" && frameInfo(file, 1000) && frameInfo(file, 1001) && frameInfo(file, 1002)) {
             if (scrollTakes(o, x, y, hit)) return &o;
@@ -5111,10 +5113,11 @@ const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object*
         float x0, x1, y0, y1;
         if (!sliderTrack(o, x0, x1, y0, y1)) continue;
         if (x >= std::min(x0, x1) && x < std::max(x0, x1) && y >= std::min(y0, y1) - 6 && y < std::max(y0, y1) + 6) {
-            return &o;
+            if (o.type == "SCROLL") return &o;
+            if (!best || o.rowPri + o.priIndex > best->rowPri + best->priIndex) best = &o;
         }
     }
-    return nullptr;
+    return best;
 }
 
 void FesInstance::dragTo(Object& o, float x) {
