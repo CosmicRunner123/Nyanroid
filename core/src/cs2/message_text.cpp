@@ -76,6 +76,27 @@ size_t MessageText::length() const {
     return n;
 }
 
+std::vector<uint32_t> MessageText::dueTimes(size_t from, int32_t frame, int32_t strframeTenths) const {
+    std::vector<uint32_t> due;
+    const uint32_t step = static_cast<uint32_t>(std::max(0, frame)), strframe = static_cast<uint32_t>(std::max(0, strframeTenths));
+    uint32_t clock = 0;
+    size_t k = 0;
+    for (const auto& s : spans) {
+        if (s.ruby) continue;  // a reading shows with its base
+        if (k >= from) {
+            if (s.clockAt >= 0 && strframe > 0) clock = step * static_cast<uint32_t>(s.clockAt) * 10 / strframe;
+            clock += s.clockAdd;
+        }
+        for (const char c : s.text) {
+            if ((c & 0xC0) == 0x80) continue;
+            if (k++ < from) continue;
+            due.push_back(c == '\n' ? 0 : strframe * clock / 10);
+            if (c != '\n') clock += step;
+        }
+    }
+    return due;
+}
+
 void MessageText::append(const MessageText& other) {
     // The other line's groups go on from this page's: renumbered when it was parsed on its own.
     const int16_t shift = static_cast<int16_t>(groups - other.groupBase);
@@ -119,6 +140,8 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     int16_t nextGroup = msg.groupBase;
     std::string pending;  // Shift-JIS bytes for the current span
     uint8_t codes = start.codes;  // control codes read since the last character
+    int32_t clockAt = start.clockAt;  // and the reveal clock's escapes
+    uint32_t clockAdd = start.clockAdd;
 
     auto addCode = [&] { codes = static_cast<uint8_t>(std::min(codes + 1, 31)); };
     // Adds UTF-8 text in the current style.
@@ -129,12 +152,12 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         const uint32_t col = reading ? rubyColor : color;
         const int16_t p = reading ? rubyPx : px, dp = reading ? int16_t{0} : dpx;
         const TextSpan* last = msg.spans.empty() ? nullptr : &msg.spans.back();
-        if (last && codes == 0 && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
+        if (last && codes == 0 && clockAt < 0 && clockAdd == 0 && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
             last->group == group && last->bold == bold && last->italic == italic && last->ruby == reading) {
             msg.spans.back().text += text;
         } else {
-            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading, codes});
-            codes = 0;
+            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading, codes, clockAt, clockAdd});
+            codes = 0, clockAt = -1, clockAdd = 0;
         }
     };
     auto flush = [&] {
@@ -284,9 +307,18 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         case 'W': {
             // \w<n>: the reveal clock to glyph n; \wf<n>: n tenths of strframe later; \wr: from 0.
             const char k = next();
-            if (k == 'f' || k == 'F') i += 1 + readNumber(raw, i + 1, v);
-            else if (k == 'r' || k == 'R') ++i, flush(), addCode();
-            else i += readNumber(raw, i, v);
+            flush();
+            if (k == 'f' || k == 'F') {
+                i += 1 + readNumber(raw, i + 1, v);
+                clockAdd += v;
+            } else if (k == 'r' || k == 'R') {
+                ++i;
+                clockAt = 0, clockAdd = 0;
+                addCode();
+            } else if (const size_t n = readNumber(raw, i, v); n > 0) {
+                i += n;
+                clockAt = static_cast<int32_t>(std::min<uint32_t>(v, INT32_MAX)), clockAdd = 0;
+            }
             break;
         }
         case 'f':
@@ -396,7 +428,7 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     flush();
     // Drop a trailing empty run left by style changes.
     while (!msg.spans.empty() && msg.spans.back().text.empty()) msg.spans.pop_back();
-    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading, codes};
+    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading, codes, clockAt, clockAdd};
     msg.groups = nextGroup;
     msg.defaultColor = defaultColor;
     msg.rubyLevel = rubyLevel;

@@ -987,11 +987,18 @@ void ScenePlayer::finishWindowDrawing() {
     shown_.window.revealed = shown_.window.revealTotal();
 }
 
+void ScenePlayer::timeText() {
+    auto& w = shown_.window;
+    revealFrame_ = textFrame_, revealStrframe_ = strframeTenths_;
+    w.due = w.text.dueTimes(w.wipeFrom, textFrame_, strframeTenths_);
+    w.subDue = w.subText.dueTimes(w.wipeFrom, textFrame_, strframeTenths_);
+}
+
 void ScenePlayer::updateReveal() {
-    // Glyph k of the text set (k from 0) is due strframe_frame x frame x k / 10 frames after it
-    // was set, so the first shows at once; frame 0 shows it all (cs2.exe 0x694430 times each
-    // glyph, 0x696cf0 shows those due; grisaia.exe 0x5495a0 / 0x54c2b0 the same). Text added to
-    // what is shown (a continuation) counts on from the glyphs kept.
+    // Each glyph of the text set shows at its time (MessageText::dueTimes), 0 for the first; frame 0
+    // shows it all (cs2.exe 0x694430 times each glyph, 0x696cf0 shows those due; grisaia.exe 0x5495a0
+    // / 0x54c2b0 the same). Text added to what is shown (a continuation) counts on from the glyphs
+    // kept.
     auto& w = shown_.window;
     const size_t total = w.revealTotal();
     const int64_t per = static_cast<int64_t>(strframeTenths_) * textFrame_;
@@ -999,11 +1006,31 @@ void ScenePlayer::updateReveal() {
         w.revealed = total;
         return;
     }
-    // The time counted is (elapsed x mag) / 10 (0x696cf0: unsigned, mag 10 but for `str mag`).
-    const int64_t elapsed = static_cast<int64_t>(frame_ - std::min(frame_, w.wipeStart));
-    const int64_t counted = (elapsed + 1) * std::max<int64_t>(0, textMag_) / 10;
-    const size_t due = w.wipeFrom + static_cast<size_t>((10 * counted + per - 1) / per);
-    w.revealed = std::min(total, std::max(w.revealed, due));
+    // The time counted is (elapsed x mag) / 10 (0x696cf0: unsigned, mag 10 but for `str mag`), from
+    // where the last change of mag found it: the time of the last glyph shown (0x69d380).
+    const auto elapsed = static_cast<uint32_t>(frame_ - std::min(frame_, w.wipeStart));
+    const int32_t mag = std::max(0, textMag_);
+    if (revealText_ != w.wipeStart) revealText_ = w.wipeStart, revealMag_ = mag, revealMagAt_ = revealMagDue_ = 0;
+    if (revealFrame_ != textFrame_ || revealStrframe_ != strframeTenths_) timeText();
+    auto last = [&](const std::vector<uint32_t>& due) {
+        uint32_t d = 0;
+        for (uint32_t t : due) d = t <= w.dueNow ? std::max(d, t) : d;
+        return d;
+    };
+    if (mag != revealMag_) revealMagAt_ = revealElapsed_, revealMagDue_ = std::max(last(w.due), last(w.subDue)), revealMag_ = mag;
+    revealElapsed_ = elapsed;
+    w.dueNow = revealMagDue_ + (elapsed - revealMagAt_) * static_cast<uint32_t>(mag) / 10;
+    // The first glyph still to come in either text; none: the text is whole.
+    size_t first = total;
+    for (const auto* due : {&w.due, &w.subDue}) {
+        for (size_t k = 0; k < due->size(); ++k) {
+            if ((*due)[k] > w.dueNow) {
+                first = std::min(first, w.wipeFrom + k);
+                break;
+            }
+        }
+    }
+    w.revealed = std::min(total, std::max(w.revealed, first));
 }
 
 void ScenePlayer::advance() {
@@ -1225,17 +1252,23 @@ void ScenePlayer::commit() {
     const bool sameText = keeps && after == before;
     const auto wipeStart = shown_.window.wipeStart;
     const auto wipeFrom = shown_.window.wipeFrom;
+    auto due = std::move(shown_.window.due), subDue = std::move(shown_.window.subDue);
+    const uint32_t dueNow = shown_.window.dueNow;
     shown_ = pending_;
     shown_.transition = t;
     shown_.window.revealed = keeps ? std::min(revealed, shown_.window.revealTotal()) : 0;
     if (sameText) {
         shown_.window.wipeStart = wipeStart;
         shown_.window.wipeFrom = wipeFrom;
+        shown_.window.due = std::move(due), shown_.window.subDue = std::move(subDue);
+        shown_.window.dueNow = dueNow;
     } else if (!keeps || shown_.window.revealed < shown_.window.revealTotal()) {
         // A wipe starts with the new text (grisaia.exe's string plane runs its clock from when the
         // text is set, 0x502540); what was already shown stays.
         shown_.window.wipeStart = frame_;
         shown_.window.wipeFrom = shown_.window.revealed;
+        timeText();
+        shown_.window.dueNow = 0;
         // The engine draws the text's first glyph on the frame it is set.
         if (!wipe_ && !held_) updateReveal();
     }

@@ -2999,7 +2999,7 @@ void StageRenderer::toVirtual(float wx, float wy, float& vx, float& vy) const {
     vy = (wy - viewY_) / viewScale_;
 }
 
-void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t count, float alpha, bool outline,
+void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, const cs2::TextReveal& reveal, float alpha, bool outline,
                                uint32_t defaultColor, uint32_t edgeColor) {
     if (!edgeColor) edgeColor = 0xFF000000;
     if (!defaultColor) defaultColor = 0xFFFFFFFF;
@@ -3010,7 +3010,7 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
     for (size_t i = 0; i < glyphs.size(); ++i) {
         const LaidGlyph& lg = glyphs[i];
         // A ruby glyph shows with its base glyph (amakanoPlus.exe 0x67a290: that glyph's time).
-        if (lg.revealAt >= 0 ? static_cast<size_t>(lg.revealAt) >= count : i >= count) continue;
+        if (!reveal.shows(lg.revealAt >= 0 ? static_cast<size_t>(lg.revealAt) : i)) continue;
         shear_ = 0;
         if (lg.cp == 0 || lg.cp == ' ') continue;
         int px = std::max(1, static_cast<int>(std::lround(lg.size * viewScale_)));
@@ -3175,7 +3175,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 proportional_ = nameProportional_;
                 auto glyphs = layoutMessage(name, {static_cast<float>(L->name.x), static_cast<float>(L->name.y), boxW, 100},
                                             nsz, static_cast<float>(L->nameSize));
-                drawGlyphs(glyphs, glyphs.size(), winAlpha, true, nameColor_, nameEdge_);
+                drawGlyphs(glyphs, {glyphs.size()}, winAlpha, true, nameColor_, nameEdge_);
                 cur_ = atlasFor({});
                 proportional_ = false;
             }
@@ -3260,10 +3260,10 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         wipeOn_ = true;
                         wipeDone_ = wipeHead_ >= total;
                         wipeDoneStart_ = w.wipeStart;
-                        drawGlyphs(glyphs, glyphs.size(), winAlpha, true, textColor_, textEdge_);
+                        drawGlyphs(glyphs, {glyphs.size()}, winAlpha, true, textColor_, textEdge_);
                         wipeOn_ = false;
                     } else {
-                        drawGlyphs(glyphs, std::min(glyphs.size(), w.revealed), winAlpha, L != nullptr, L ? textColor_ : 0, textEdge_);
+                        drawGlyphs(glyphs, {w.revealed, w.wipeFrom, &w.due, w.dueNow}, winAlpha, L != nullptr, L ? textColor_ : 0, textEdge_);
                     }
                     if (L && !w.subText.empty() && subLayout_.sizes[0] >= 0) {
                         // The sub language under the text (meswnd.fes MES_SHOW: `str endpos -1` then
@@ -3289,7 +3289,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         rubyOffset_ = static_cast<float>(subLayout_.rubyOffset != INT32_MIN ? subLayout_.rubyOffset : 0);
                         rubyBoxLeft_ = static_cast<float>(L->text.x);
                         auto subGlyphs = layoutMessage(w.subText, subArea, subSizes, subLine);
-                        drawGlyphs(subGlyphs, std::min(subGlyphs.size(), w.revealed), winAlpha, true, textColor_, textEdge_);
+                        drawGlyphs(subGlyphs, {w.revealed, w.wipeFrom, &w.subDue, w.dueNow}, winAlpha, true, textColor_, textEdge_);
                     }
                 }
                 cur_ = atlasFor({});
@@ -3359,7 +3359,7 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
     std::vector<cs2::MessageWindow::NovelLine> paras = w.novelLines;
     if (paras.empty()) paras.push_back({0, w.name});
     float endX = area.x, endY = area.y;
-    size_t reveal = w.revealed;
+    cs2::TextReveal reveal{w.revealed, w.wipeFrom, &w.due, w.dueNow};
     float y = area.y;
     for (size_t p = 0; p < paras.size(); ++p) {
         size_t from = std::min(paras[p].at, w.text.spans.size());
@@ -3378,19 +3378,17 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
         const Rect box{area.x, y, area.w, area.h};
         auto glyphs = layoutMessage(part, {area.x, y, area.w, area.h}, sizes, lineHeight, &box);
         const size_t base = baseGlyphs(glyphs);
-        size_t shown = std::min(base, reveal);
-        if (shown > 0 && !paras[p].name.empty()) {
+        if (base > 0 && reveal.shows(0) && !paras[p].name.empty()) {
             cs2::MessageText name;
             name.spans.push_back({paras[p].name});
             // Right-aligned: the name ends at the column's edge.
             float endX = static_cast<float>(L.text.x + L.nameColumn);
             float width = measure(paras[p].name, sizes[2]);
             auto ng = layoutMessage(name, {endX - width, y, width + sizes[2], lineHeight}, sizes, lineHeight);
-            drawGlyphs(ng, ng.size(), alpha, true, textColor_, textEdge_);
+            drawGlyphs(ng, {ng.size()}, alpha, true, textColor_, textEdge_);
         }
-        drawGlyphs(glyphs, shown, alpha, true, textColor_, textEdge_);
-        reveal -= shown;
-        reveal -= std::min(reveal, sep + (base < part.length() ? part.length() - base : 0));
+        drawGlyphs(glyphs, reveal, alpha, true, textColor_, textEdge_);
+        reveal.at += part.length() + sep;
         // The next message starts on the line after this one's last.
         float lines = 1;
         if (base > 0) lines = std::round((glyphs[base - 1].y - glyphs.front().y) / (lineHeight * viewScale_)) + 1;

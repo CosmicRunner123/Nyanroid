@@ -36,6 +36,10 @@ struct TextSpan {
     // the engine's text without a width (codes 1-3, 8, 7, 9 of cs2.exe 0x6937a0), which its line loop
     // measures like characters (0x695640).
     uint8_t codes = 0;
+    // The reveal clock where the text starts: `\w<n>` sets it to n characters' time (`\wr`: 0; -1:
+    // it runs on), then `\wf<n>` adds n to it. Not saved: a loaded message is whole.
+    int32_t clockAt = -1;
+    uint32_t clockAdd = 0;
 };
 
 // A message line with CatSystem2 markup resolved into styled spans.
@@ -63,6 +67,12 @@ struct MessageText {
     // gives each ruby glyph a base glyph's time).
     size_t length() const;
     bool empty() const { return spans.empty(); }
+    // When each character from index `from` on shows, in frames after the text was set (cs2.exe
+    // 0x694430 = grisaia.exe 0x5495a0): strframe x clock / 10, the clock going on by `frame` (the
+    // layout's) at each character; line breaks take no time and wait
+    // for none (0 here). `\w<n>` sets it to frame x n x 10 /
+    // strframe (0x6937a0), so a line after `\w0` shows along with the text's start.
+    std::vector<uint32_t> dueTimes(size_t from, int32_t frame, int32_t strframeTenths) const;
     // Appends another message's spans (used for `\@` continuations).
     void append(const MessageText& other);
 };
@@ -70,7 +80,7 @@ struct MessageText {
 // Parses message markup as cs2.exe's escape reader does (0x6937a0; numbers 0x694770: decimal or
 // 0x hex, one `;` after them taken with them):
 //   \n newline            \fn/\fs/\fss/\fl/\fll, \f<n> pixels, \f+<n> / \f-<n>    \c<n> colour
-//   \@ continue message   \w<n> / \wf<n> / \wr reveal timing (read, not applied)   \r (ignored)
+//   \@ continue message   \w<n> / \wf<n> / \wr reveal timing (dueTimes)   \r (nothing)
 //   \pl \pc \pr alignment \s full-width space and newline   \cd<n> default colour
 //   \_ a space                 \' \\ and other escapes: the character   \$<n>; character code n
 //   \t<b|i...>; bold / italic (`styles`: the 2.6.1.90 engines; older ones draw the `t`)

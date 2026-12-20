@@ -794,6 +794,12 @@ private:
     uint64_t voiceMuted_ = 0;
     std::array<int32_t, 512> calcPrivate_{};  // the calculator's own `\n` variables (engineCalc)
     int32_t textMag_ = 10;
+    // updateReveal: the text timed (its wipeStart), its last time, and where the mag last changed.
+    uint64_t revealText_ = UINT64_MAX;
+    uint32_t revealElapsed_ = 0, revealMagAt_ = 0, revealMagDue_ = 0;
+    int32_t revealMag_ = 10;
+    int32_t revealFrame_ = 0, revealStrframe_ = 0;  // what the text's times were worked out with
+    void timeText();
     int32_t kaisouBase_ = 900;
     bool replaying_ = false;
     // sscript m[0x2c628] (Fruit m[0x22914], Yukikoi m[0x2f9a8], Amakano 2 m[0x2f9a4], Labyrinth

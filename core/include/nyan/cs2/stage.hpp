@@ -564,6 +564,24 @@ struct MessageWindow {
     // already shown before it (a continuation keeps what was there).
     uint64_t wipeStart = 0;
     size_t wipeFrom = 0;
+    // When the characters of `text` / `subText` from wipeFrom on show (MessageText::dueTimes), and
+    // the time reached: `\w` lets a later line show along with an earlier one, so those shown need
+    // not be the first `revealed` ones (the count up to the first one still to come). Not saved.
+    std::vector<uint32_t> due, subDue;
+    uint32_t dueNow = 0;
+};
+
+// Which characters of a message are shown.
+struct TextReveal {
+    size_t count = 0;  // the first ones
+    size_t from = 0;   // and from here on those with a time up to `now`
+    const std::vector<uint32_t>* due = nullptr;
+    uint32_t now = 0;
+    size_t at = 0;  // where the part asked about starts (a novel page's paragraph)
+    bool shows(size_t i) const {
+        i += at;
+        return i < count || (due && i >= from && i - from < due->size() && (*due)[i - from] <= now);
+    }
 };
 
 // How newly committed stage contents replace what was on screen.

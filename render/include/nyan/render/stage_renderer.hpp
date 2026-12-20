@@ -413,7 +413,7 @@ private:
                                          float lineHeight, const Rect* alignBox = nullptr) const;
     // Draws the first `count` glyphs and the ruby of those; ruby without a colour of its own takes
     // the ruby colour (rubyColor_), else the default.
-    void drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t count, float alpha, bool outline,
+    void drawGlyphs(const std::vector<LaidGlyph>& glyphs, const cs2::TextReveal& reveal, float alpha, bool outline,
                     uint32_t defaultColor = 0, uint32_t edgeColor = 0);
     std::vector<Rect> choiceRects(const cs2::Stage& stage) const;
     float measure(const std::string& text, float sizeV) const;

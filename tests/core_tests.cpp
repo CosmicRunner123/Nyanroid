@@ -2713,8 +2713,24 @@ void testMessage() {
     CHECK_EQ(m.plain(), std::string("a...it bcde"));
     CHECK_EQ(m.spans[1].px, int16_t{10});
     CHECK_EQ(m.spans[2].px, int16_t{-1});
-    CHECK_EQ(m.spans[3].dpx, int16_t{4});
-    CHECK_EQ(m.spans[4].dpx, int16_t{2});
+    CHECK_EQ(m.spans[3].clockAt, 0);
+    CHECK_EQ(m.spans[4].dpx, int16_t{4});
+    CHECK_EQ(m.spans[5].dpx, int16_t{2});
+
+    // The reveal clock (cs2.exe 0x694430 / 0x6937a0): strframe 5 tenths, frame 4: a character takes 2
+    // frames, a line break none; `\w0` starts again with the text, `\w<n>` at n characters' 4
+    // frames, `\wf<n>` n on (the clock's units, half a frame each here).
+    using Times = std::vector<uint32_t>;
+    m = nyan::cs2::parseMessage("abc\\n\\w0;de");
+    CHECK_EQ(m.dueTimes(0, 4, 5) == (Times{0, 2, 4, 0, 0, 2}), true);
+    m = nyan::cs2::parseMessage("a\\nb\\w3c\\wf4;d\\w9\\wre");
+    CHECK_EQ(m.dueTimes(0, 4, 5) == (Times{0, 0, 2, 12, 16, 0}), true);
+    CHECK_EQ(m.spans.back().codes, uint8_t{1});
+    CHECK_EQ(m.dueTimes(2, 4, 5) == (Times{0, 12, 16, 0}), true);  // a continuation counts from its own start
+    // An escape at a line's end holds for the line joined to it; a reading takes no time.
+    auto timed = nyan::cs2::parseMessage("ab\\n\\w0");
+    timed.append(nyan::cs2::parseMessage("[c/xyz]d", false, &timed));
+    CHECK_EQ(timed.dueTimes(0, 4, 5) == (Times{0, 2, 0, 0, 2}), true);
 
     // `\_` is a space (the string's text processing); any other escaped character is itself.
     m = nyan::cs2::parseMessage("\\'x\\_\\\\");
@@ -3177,6 +3193,49 @@ void testUnknownWordsAndPlaneLists() {
         const AfterImage& a = planes.at(6).after;
         CHECK_EQ(a.every(), 1);
         CHECK_EQ(a.steps(), 8);
+    }
+    fs::remove_all(dir);
+}
+
+// The reveal glyph by glyph: each at its time (cs2.exe 0x696cf0), a line after `\w0` along with the
+// first one, and a change of the text's mag counting on from the last glyph shown (0x69d380).
+void testRevealClock() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-reveal-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"rv.cst", cstFile({{T::Message, "abcd\\n\\w0;efghij"}, {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.setTextTiming(4, 5, false);  // 2 frames a character
+        p.start("rv");
+        const auto& w = p.stage().window;
+        auto shown = [&] {
+            const TextReveal r{w.revealed, w.wipeFrom, &w.due, w.dueNow};
+            std::string s;
+            const std::string text = w.text.plain();
+            for (size_t i = 0; i < text.size(); ++i) s += text[i] == '\n' ? '/' : r.shows(i) ? text[i] : '.';
+            return s;
+        };
+        while (p.state() != ScenePlayer::State::Input) p.tick();
+        CHECK_EQ(shown(), std::string("a.../e....."));
+        CHECK_EQ(w.revealed, size_t{1});
+        for (int k = 0; k < 4; ++k) p.tick();
+        CHECK_EQ(shown(), std::string("abc./efg..."));
+        p.setTextMag(20);  // twice as fast from here, not for the time before
+        p.tick();
+        CHECK_EQ(shown(), std::string("abcd/efgh.."));
+        CHECK_EQ(w.revealed, size_t{9});
+        p.tick();
+        p.tick();
+        CHECK_EQ(w.revealed, w.revealTotal());
     }
     fs::remove_all(dir);
 }
@@ -6756,6 +6815,7 @@ int main() {
     testChoiceScreenSaveAndTexts();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
+    testRevealClock();
     testAfterImageModes();
     testImageSlotLoads();
     testSplineStopAndClone();
