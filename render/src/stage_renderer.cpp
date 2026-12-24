@@ -2037,6 +2037,11 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
     const Rect maskRectWas = screenMaskRect_;
     const uint8_t maskChannelWas = screenMaskChannel_;
     screenMask_ = 0;
+    // The caller's clip (a plane's own is off by now; captureBase's cut is on), back at the end.
+    const GLboolean clipWas = glIsEnabled(GL_SCISSOR_TEST);
+    GLint boxWas[4];
+    glGetIntegerv(GL_SCISSOR_BOX, boxWas);
+    glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, masked_.fbo);
     glViewport(0, 0, w, h);
     glClearColor(0, 0, 0, 0);
@@ -2061,8 +2066,6 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
         x0 = std::max(x0, std::floor(m.rect.x)), y0 = std::max(y0, std::floor(m.rect.y));
         x1 = std::min(x1, std::ceil(m.rect.x + m.rect.w)), y1 = std::min(y1, std::ceil(m.rect.y + m.rect.h));
     }
-    GLint boxWas[4];  // the plane's own clip, which the caller turns on again
-    glGetIntegerv(GL_SCISSOR_BOX, boxWas);
     glEnable(GL_SCISSOR_TEST);
     glScissor(static_cast<GLint>(x0), static_cast<GLint>(height - y1), static_cast<GLsizei>(std::max(0.0f, x1 - x0)),
               static_cast<GLsizei>(std::max(0.0f, y1 - y0)));
@@ -2085,7 +2088,7 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     }
     flush();
-    glDisable(GL_SCISSOR_TEST);
+    if (!clipWas) glDisable(GL_SCISSOR_TEST);
     glScissor(boxWas[0], boxWas[1], boxWas[2], boxWas[3]);
     screenMask_ = maskWas, screenMaskRect_ = maskRectWas, screenMaskChannel_ = maskChannelWas;
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fboWas));
@@ -2161,8 +2164,15 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
             glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
         }
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        const Vec2 c[4] = {xf.apply(xf.cropX0, xf.cropY0), xf.apply(xf.cropX1, xf.cropY0), xf.apply(xf.cropX1, xf.cropY1),
-                           xf.apply(xf.cropX0, xf.cropY1)};
+        float cx0 = xf.cropX0, cy0 = xf.cropY0, cx1 = xf.cropX1, cy1 = xf.cropY1;
+        if (xf.perspective) {
+            // The strip is open along the plane; far points don't survive the perspective: to its ends.
+            const bool sized = p && p->width > 0 && p->height > 0;
+            const float w = static_cast<float>(sized ? p->width : opt_.virtualWidth);
+            const float h = static_cast<float>(sized ? p->height : opt_.virtualHeight);
+            cx0 = std::max(cx0, 0.0f), cy0 = std::max(cy0, 0.0f), cx1 = std::min(cx1, w), cy1 = std::min(cy1, h);
+        }
+        const Vec2 c[4] = {xf.apply(cx0, cy0), xf.apply(cx1, cy0), xf.apply(cx1, cy1), xf.apply(cx0, cy1)};
         for (int i : {0, 1, 2, 0, 2, 3}) batch_.push_back({c[i].x, c[i].y, 0, 0, 1, 1, 1, 1});
         batchMode_ = Mode::Solid;
         flush();
@@ -2301,6 +2311,7 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     begin(w, h);
+    setBlendMode(0);  // the plane's own mode is the mesh's, below
     PlaneXform flat;
     drawPlaneContent(stage, n, items, flat, frame, false);
     flush();

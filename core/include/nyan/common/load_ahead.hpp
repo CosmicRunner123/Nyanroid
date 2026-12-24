@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -45,7 +46,10 @@ public:
                 return std::none_of(jobs.begin(), jobs.end(), [&](const auto& j) { return j.first == r.first; });
             });
             unwanted_ = std::none_of(jobs.begin(), jobs.end(), [&](const auto& j) { return j.first == busy_; });
-            std::erase_if(jobs, [&](const auto& j) { return ready_.count(j.first) || j.first == busy_; });
+            std::set<std::string> seen;  // a name twice in the list is made once
+            std::erase_if(jobs, [&](const auto& j) {
+                return ready_.count(j.first) || j.first == busy_ || !seen.insert(j.first).second;
+            });
             queue_ = std::move(jobs);
             if (queue_.empty()) return;
             if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
@@ -55,6 +59,7 @@ public:
     std::optional<T> take(const std::string& name) {
         std::unique_lock lock(mutex_);
         std::erase_if(queue_, [&](const auto& j) { return j.first == name; });  // not begun: the caller makes it
+        if (busy_ == name) unwanted_ = false;  // dropped from the list, but asked for after all
         done_.wait(lock, [&] { return busy_ != name; });
         auto node = ready_.extract(name);
         if (node.empty()) return std::nullopt;

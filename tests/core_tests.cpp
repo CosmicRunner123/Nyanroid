@@ -7161,8 +7161,35 @@ void testLoadAhead() {
                  }}});
     while (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     ahead.clear();
+    std::atomic<int> made = 0;
+    auto counted = [&]() -> std::optional<std::string> { return std::to_string(++made); };
+    ahead.want({{"twice", counted}, {"twice", counted}, {"last", job("7")}});  // a name listed twice is made once
     go = true;
-    CHECK_EQ(ahead.take("slow").has_value(), false);
+    for (int i = 0, n = 0; i < 2000 && n < 2; ++i) {
+        n = 0;
+        ahead.each([&](const std::string& name, const std::string&) {
+            CHECK_EQ(name != "slow", true);
+            ++n;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(ahead.take("last").value_or(""), std::string("7"));
+    CHECK_EQ(made.load(), 1);
+    // Dropped, then asked for while it is still being made: the caller gets it.
+    begun = go = false;
+    ahead.want({{"slow", [&]() -> std::optional<std::string> {
+                     begun = true;
+                     while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                     return "8";
+                 }}});
+    while (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ahead.clear();
+    std::thread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        go = true;
+    });
+    CHECK_EQ(ahead.take("slow").value_or(""), std::string("8"));
+    later.join();
     ahead.want({{"d", job("4")}, {"e", job("5")}});  // ends with work left
 }
 

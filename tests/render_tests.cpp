@@ -343,6 +343,25 @@ void testMaskImage(nyan::render::StageRenderer& r) {
         CHECK_EQ(above, 0x00FF00u);
         CHECK_EQ(beside, 0u);
     }
+    // The base image's cut (the size less the window's corner) holds for a masked plane too.
+    {
+        Stage cut;
+        Plane p;
+        p.hasVram = true, p.vramX = 50, p.vramY = 0;
+        p.width = 100, p.height = 100;
+        cut.planes[1] = p;
+        cut.layer(Layer::Bg)[0] = solid(0, 100, 0xFFFFFFFFu);
+        StageImage& mask = cut.layer(Layer::Bg)[1];
+        mask.parts = {"@mask"};
+        mask.plane = 1;
+        mask.maskChannel = 4;
+        cut.layer(Layer::Bg)[0].depth = 1, mask.depth = 2;
+        CHECK(r.captureBase(cut, 1, 0));
+        const auto [inside, past, unused] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
+        CHECK_EQ(inside, 0xFFFFFFu);
+        CHECK_EQ(past, 0u);
+        CHECK_EQ(unused, 0u);
+    }
     // A mask picture that does not load leaves the plane showing nothing.
     StageRendererTest::noPictures(r);
     Stage stage;
