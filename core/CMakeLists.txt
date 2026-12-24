@@ -4,6 +4,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(nyan_core STATIC
   src/common/engine.cpp
+  src/common/phase_times.cpp
   src/common/error.cpp
   src/common/file_source.cpp
   src/common/sjis.cpp
@@ -29,6 +30,7 @@ add_library(nyan_core STATIC
   src/cs2/expr.cpp
   src/cs2/message_text.cpp
   src/cs2/scene_player.cpp
+  src/cs2/scene_ahead.cpp
   src/cs2/stage.cpp
   src/cs2/window_theme.cpp
   src/cs2/fes_script.cpp
@@ -179,6 +181,9 @@ target_include_directories(nyan_core
   PRIVATE src ${PROJECT_SOURCE_DIR}/third_party)
 
 target_link_libraries(nyan_core PUBLIC ZLIB::ZLIB)
+if(ANDROID)
+  target_link_libraries(nyan_core PRIVATE log)  # PhaseTimes
+endif()
 
 # FFmpeg for Windows Media movies (cmake/ffmpeg.cmake: built from source, LGPL, static).
 option(NYAN_WITH_FFMPEG "Build FFmpeg for movies" ON)
@@ -203,6 +208,9 @@ set_source_files_properties(src/diesel/action.cpp PROPERTIES COMPILE_OPTIONS "-f
 # CatSystem2's particle plugins: the DLLs' SSE float operations, unfused (clang fuses multiply-adds
 # on arm64 by default).
 set_source_files_properties(src/cs2/particle.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# E-mote's meshes: every way of computing a point must give the same bits (its fast paths are tested
+# against the plain one), which a fused multiply-add in only one of them breaks.
+set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Innocent Grey's tweens and animated sprites: the Script.dlls' x87 double operations, unfused.
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Vendored single-header libraries: don't hold them to our warning level.

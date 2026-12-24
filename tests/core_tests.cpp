@@ -1,6 +1,8 @@
 // Unit tests for nyan_core that don't need game data. Run via `ctest`.
 
+#include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -8,13 +10,16 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <zlib.h>
 #include <unistd.h>
 
+#include "../core/src/cs2/emote_points.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
+#include "nyan/common/load_ahead.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/anm.hpp"
 #include "nyan/cs2/blowfish.hpp"
@@ -6769,6 +6774,74 @@ void testFesFocusRules() {
     fs::remove_all(dir);
 }
 
+// E-mote's point arithmetic: four points at once give the very same floats as one at a time, through
+// meshes that bend, meshes that only move and turned layers.
+void testEmotePoints() {
+    struct Step {
+        enum class Kind { Affine, Mesh, Rigid } kind = Kind::Affine;
+        const Step* up = nullptr;
+        float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+        float w = 1, h = 1, ox = 0, oy = 0;
+        const float* mesh = nullptr;
+    };
+    float own[32], above[32];
+    for (int k = 0; k < 16; ++k) {
+        const float x = static_cast<float>(k % 4) / 3.0f, y = static_cast<float>(k / 4) / 3.0f;
+        own[k * 2] = x + 0.07f * std::sin(static_cast<float>(k)), own[k * 2 + 1] = y - 0.05f * std::cos(static_cast<float>(k * 3));
+        above[k * 2] = x * 1.1f + 0.03f * y * y, above[k * 2 + 1] = y + 0.11f * x * y;
+    }
+    Step top{.a = 0.8f, .b = -0.6f, .c = 0.6f, .d = 0.8f, .tx = 12.5f, .ty = -3.25f};
+    Step mesh{.kind = Step::Kind::Mesh, .up = &top, .w = 310, .h = 270, .ox = 150, .oy = 99, .mesh = above};
+    Step rigid{.kind = Step::Kind::Rigid, .up = &mesh};
+    Step bend{.kind = Step::Kind::Mesh, .up = &rigid, .w = 200, .h = 180, .ox = 77, .oy = 81, .mesh = above};
+    Step turn{.a = 0.96f, .b = -0.28f, .c = 0.28f, .d = 0.96f, .tx = 5, .ty = 7};
+    turn.up = &bend;
+    constexpr int kStride = nyan::cs2::EmoteModel::kStride, kPoints = nyan::cs2::EmoteModel::kPoints;
+    for (const float* m : {static_cast<const float*>(nullptr), static_cast<const float*>(own)}) {
+        float x1[kStride], y1[kStride], x4[kStride], y4[kStride];
+        nyan::cs2::emote::gridPoints<float>(m, 123, 87, 60, 41, &turn, true, x1, y1);
+        nyan::cs2::emote::gridPoints(m, 123, 87, 60, 41, &turn, true, x4, y4);
+        CHECK_EQ((std::memcmp(x1, x4, sizeof x1) == 0 && std::memcmp(y1, y4, sizeof y1) == 0), true);
+        CHECK_EQ((std::isfinite(x1[kPoints - 1]) && x1[0] != x1[kPoints - 1]), true);
+    }
+    // Without a mesh or a step: the rectangle itself.
+    float x[kStride], y[kStride];
+    nyan::cs2::emote::gridPoints(nullptr, 80, 40, 10, 4, static_cast<const Step*>(nullptr), false, x, y);
+    CHECK_EQ((x[0] == -10 && y[0] == -4 && x[kPoints - 1] == 70 && y[kPoints - 1] == 36 && x[4] == 30), true);
+}
+
+// Results made ahead on a thread: each is the job's own or nothing, whatever was made in time.
+void testLoadAhead() {
+    nyan::LoadAhead<std::string> ahead;
+    auto job = [](std::string v) { return [v]() -> std::optional<std::string> { return v; }; };
+    CHECK_EQ(ahead.take("a").has_value(), false);
+    ahead.want({{"a", job("1")}, {"b", job("2")}, {"bad", []() -> std::optional<std::string> { throw nyan::Error("no"); }}});
+    for (int i = 0, n = 0; i < 2000 && n < 2; ++i) {  // both get ready
+        n = 0;
+        ahead.each([&](const std::string&, const std::string&) { ++n; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(ahead.take("a").value_or(""), std::string("1"));
+    CHECK_EQ(ahead.take("a").has_value(), false);  // taken once
+    CHECK_EQ(ahead.take("bad").has_value(), false);
+    ahead.want({{"c", job("3")}});  // "b" is no longer wanted
+    CHECK_EQ(ahead.take("b").has_value(), false);
+    const auto c = ahead.take("c");  // begun or not: its value or nothing
+    CHECK_EQ(!c || *c == "3", true);
+    // One being made when the list is dropped leaves nothing behind.
+    std::atomic<bool> begun = false, go = false;
+    ahead.want({{"slow", [&]() -> std::optional<std::string> {
+                     begun = true;
+                     while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                     return "6";
+                 }}});
+    while (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ahead.clear();
+    go = true;
+    CHECK_EQ(ahead.take("slow").has_value(), false);
+    ahead.want({{"d", job("4")}, {"e", job("5")}});  // ends with work left
+}
+
 int main() {
     testAnm();
     testFontStyle();
@@ -6797,6 +6870,8 @@ int main() {
     testHgImageOpen();
     testFesEmptyLabels();
     testTextIds();
+    testEmotePoints();
+    testLoadAhead();
     testFesWaitTiming();
     testUtf8ToSjis();
     testSaveRoundTrip();

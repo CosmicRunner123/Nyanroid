@@ -310,7 +310,8 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         }
         return 0;
     }
-    auto draws = model->evaluate(vars, time);
+    EmoteModel::Pose pose;
+    model->evaluate(vars, time, pose);
     const int W = 900, H = 1100;
     const float OX = 450, OY = 520;
     std::vector<float> img(static_cast<size_t>(W) * H * 4, 0.0f);
@@ -338,14 +339,14 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
             }
         }
     };
-    for (const auto& d : draws) {
-        int g = d.grid;
+    for (const auto& d : pose.draws) {
+        const int g = EmoteModel::kGrid;
         for (int j = 0; j < g; ++j) {
             for (int i = 0; i < g; ++i) {
                 int k[4] = {j * (g + 1) + i, j * (g + 1) + i + 1, (j + 1) * (g + 1) + i + 1, (j + 1) * (g + 1) + i};
                 float P[8], T[8];
                 for (int q = 0; q < 4; ++q) {
-                    P[q * 2] = d.xy[k[q] * 2] + OX, P[q * 2 + 1] = d.xy[k[q] * 2 + 1] + OY;
+                    P[q * 2] = pose.x(d)[k[q]] + OX, P[q * 2 + 1] = pose.y(d)[k[q]] + OY;
                     int ii = (k[q] % (g + 1)), jj = (k[q] / (g + 1));
                     T[q * 2] = d.icon->left + d.icon->width * ii / g;
                     T[q * 2 + 1] = d.icon->top + d.icon->height * jj / g;
@@ -366,7 +367,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         out.pixels[i + 3] = 255;
     }
     writePng(outPath, out);
-    std::printf("%zu images\n", draws.size());
+    std::printf("%zu images\n", pose.draws.size());
     return 0;
 }
 

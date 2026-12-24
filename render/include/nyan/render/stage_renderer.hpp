@@ -14,11 +14,13 @@
 #include <limits>
 #include <vector>
 
+#include "nyan/common/load_ahead.hpp"
 #include "nyan/media/mpeg_video.hpp"
 #include "nyan/cs2/anm.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/emote.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
+#include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kx2.hpp"
 #include "nyan/cs2/stage.hpp"
 #include "nyan/cs2/window_theme.hpp"
@@ -84,6 +86,11 @@ public:
     // NVL pages: where the page's text ends (last line's top), relative to the text box; set by render().
     std::optional<std::pair<int32_t, int32_t>> novelTextEnd() const { return novelEnd_; }
     // `top`: engine screens over everything (the in-game options screen).
+    // Pictures and E-mote models the story will show soon (cs2::ScenePlayer::setLoadAhead). prepare
+    // has the pictures decoded, resized and blurred on a thread; warm, after a picture is drawn, sends
+    // a part of what is ready to the GPU. What is drawn is the same without them.
+    void prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame);
+    void warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models);
     // A full-screen movie frame (RGBA, w x h), fitted into the game's screen; `changed`: upload it.
     void renderMovie(const uint8_t* rgba, int w, int h, bool changed, int width, int height, GLuint target = 0);
     // Hide Message Window: the window and its text are not drawn.
@@ -229,6 +236,15 @@ private:
     enum class Mode : int { Texture = 0, Solid = 1, Glyph = 2, Mix = 3 };
 
     const Texture* texture(const std::string& name);
+    // An image file's pixels as a texture name asks for them, ready to upload.
+    struct Picture {
+        cs2::RgbaImage px;
+        int32_t offsetX = 0, offsetY = 0, baseX = 0, baseY = 0, canvasW = 0, canvasH = 0;
+        std::vector<cs2::HgAttribute> attributes;
+    };
+    struct PictureName;
+    static Picture finishPicture(cs2::RgbaImage px, const cs2::HgFrame& f, const PictureName& name, bool blockShrink);
+    std::unique_ptr<LoadAhead<Picture>> picturesAhead_;  // the story's coming pictures (prepare)
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
     // `drawX` / `drawY`: the scale to draw it at (1 once resized); `none`: resized to nothing.
     std::string loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX = nullptr, float* drawY = nullptr,
@@ -241,9 +257,15 @@ private:
     struct EmoteEntry {
         std::shared_ptr<const cs2::EmoteModel> model;  // the scene player's model (shared)
         GLuint tex = 0;
+        int rows = 0;  // of the atlas sent to the texture so far (warm)
+        uint64_t used = 0;  // the picture (pictures_) it was last drawn or wanted in
+        cs2::EmoteModel::Pose pose;  // as last drawn: kept while the values stay the same
     };
     std::list<EmoteEntry> emotes_;
-    EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);
+    uint64_t pictures_ = 0;  // drawn so far
+    EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);  // the whole texture there
+    EmoteEntry newEmote(const std::shared_ptr<const cs2::EmoteModel>& model);  // its texture still empty
+    void uploadRows(EmoteEntry& e, int rows);
     // A bank's crossfade (StageImage::emoteFadeFrom): both poses, frozen, drawn once into textures
     // over their joint bounds (bank-local units, k texels per unit).
     struct EmoteFade {
@@ -297,11 +319,15 @@ private:
         bool crop = false;
         float cropX0 = 0, cropY0 = 0, cropX1 = 0, cropY1 = 0;
         Vec2 apply(float x, float y) const;
+        // The same on floats or on vectors of them.
+        template <class T>
+        std::pair<T, T> map(T x, T y) const;
     };
     // The camera's part of a plane's transform (PlaneXform::camera).
     void cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const;
     PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, uint64_t frame) const;
     void flush();
+    void bindGridIndices(size_t grids);
 
     void drawScene(const cs2::Stage& stage, uint64_t frame);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
@@ -341,9 +367,9 @@ private:
     void drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_t frame, const PlaneXform& plane, float scale,
                    float ox, float oy, float ax, float ay, float sx, float sy, float alpha);
     // A pose's images through `toScreen` (model space -> target), with blend modes and stencils.
-    void emitEmote(const std::vector<cs2::EmoteModel::Draw>& draws, const EmoteEntry& e,
-                   const std::function<Vec2(float, float)>& toScreen, std::array<float, 3> tone, float alpha,
-                   bool stencils);
+    // toScreen takes a coordinate pair as floats or as fours of them and gives a pair of the same.
+    template <class ToScreen>
+    void emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
     void drawEmoteFade(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale, float ox,
                        float oy, float ax, float ay, float sx, float sy, float alpha);
     void composite(const cs2::Stage& stage, uint64_t frame);
@@ -467,6 +493,10 @@ private:
     GLint uWipePrev_ = -1, uWipeMask_ = -1, uWipeT_ = -1, uWipeHasMask_ = -1;
     GLuint vao_ = 0, vbo_ = 0, emptyVao_ = 0;
     std::vector<Vertex> batch_;
+    // E-mote images in the batch: batch_ then holds their grids' points (cs2::EmoteModel::kPoints each),
+    // drawn through the cells' indices in ebo_, which has them for gridRoom_ grids.
+    size_t batchGrids_ = 0, gridRoom_ = 0;
+    GLuint ebo_ = 0;
     GLuint batchTex_ = 0, batchTex2_ = 0;
     float batchMix_ = 0;
     Mode batchMode_ = Mode::Texture;

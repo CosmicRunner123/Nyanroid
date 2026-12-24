@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include "nyan/common/phase_times.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/font_select.hpp"
 
@@ -82,6 +83,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     game_->setTextLines([this](const cs2::FesQuad& q) { return renderer_->textLineCount(q); });
     game_->setTextArea([this](const cs2::FesQuad& q) { return renderer_->textDrawArea(q); });
     game_->setSaveDirectory(options.saveDirectory);
+    game_->player().setLoadAhead(true);
     game_->boot();
     last_ = std::chrono::steady_clock::now();
 }
@@ -196,6 +198,7 @@ void GameSession::screenModes() {
 }
 
 void GameSession::step() {
+    PhaseTimes::Scope timed(PhaseTimes::Step);
     using State = cs2::ScenePlayer::State;
     auto& p = game_->player();
     for (const auto& s : game_->windowScript().takeSends()) {
@@ -449,6 +452,11 @@ void GameSession::frame(int width, int height, GLuint target) {
 }
 
 void GameSession::renderFrame(int width, int height, GLuint target) {
+    struct Done {
+        uint64_t frame;
+        ~Done() { PhaseTimes::frameDone(frame); }
+    } done{game_->player().frame()};  // after the scope below
+    PhaseTimes::Scope timed(PhaseTimes::Draw);
     if (auto* mv = game_->movie()) {
         renderer_->renderMovie(mv->rgba().data(), mv->width(), mv->height(), mv->changed, width, height, target);
         mv->changed = false;
@@ -519,6 +527,18 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
         renderer_->setSideQuads({});
         renderer_->render(stage, p.frame(), width, height, target, overlay, nullptr, &top);
     }
+    if (!jumping_) loadAhead();
+}
+
+void GameSession::loadAhead() {
+    PhaseTimes::Scope timed(PhaseTimes::Look);
+    auto& p = game_->player();
+    p.lookAhead();
+    if (preparedSerial_ != p.picturesSerial()) {
+        preparedSerial_ = p.picturesSerial();
+        renderer_->prepare(p.picturesAhead(), p.frame());
+    }
+    renderer_->warm(p.modelsReady());
 }
 
 std::optional<Session::Dialog> GameSession::dialog() {

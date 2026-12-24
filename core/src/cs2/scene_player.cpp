@@ -8,6 +8,7 @@
 #include <set>
 #include <cctype>
 
+#include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/scene_text.hpp"
 
@@ -4847,8 +4848,12 @@ std::shared_ptr<const EmoteModel> ScenePlayer::emoteModel(const std::string& nam
             return m;
         }
     }
+    PhaseTimes::Scope timed(PhaseTimes::Load);
     std::shared_ptr<const EmoteModel> m;
-    try {
+    if (modelsAhead_) {
+        if (auto early = modelsAhead_->take(name)) m = std::move(*early);
+    }
+    if (!m) try {
         Bytes file = assets_.read(name);
         if (auto model = EmoteModel::load(file, assets_.emoteKey(file))) m = std::make_shared<const EmoteModel>(std::move(*model));
     } catch (const Error&) {
@@ -5166,6 +5171,7 @@ void ScenePlayer::stepAnimations() {
 }
 
 void ScenePlayer::stepEmotes() {
+    PhaseTimes::Scope timed(PhaseTimes::Emote);
     // Each bank's player once per frame (the stage's copies share it), with lip sync from the
     // voice (see lipTable).
     std::set<EmotePlayer*> stepped;
@@ -5357,18 +5363,44 @@ uint64_t ScenePlayer::voiceLength(const std::string& voice) {
     auto it = voiceLengths_.find(voice);
     if (it != voiceLengths_.end()) return it->second;
     if (voiceLengths_.size() > 256) voiceLengths_.clear();
-    uint64_t frames = 0;
+    Sound sound;
     if (auto ref = assets_.find(voice + ".ogg")) {
-        Bytes b = ref->archive->read(*ref->entry);
-        int err = 0;
-        if (stb_vorbis* v = stb_vorbis_open_memory(b.data(), static_cast<int>(b.size()), &err, nullptr)) {
-            const stb_vorbis_info info = stb_vorbis_get_info(v);
-            const uint64_t samples = stb_vorbis_stream_length_in_samples(v);
-            if (info.sample_rate > 0) frames = (samples * 60 + info.sample_rate - 1) / info.sample_rate;
-            stb_vorbis_close(v);
+        auto early = soundsAhead_ ? soundsAhead_->take(voice) : std::nullopt;
+        sound = early ? std::move(*early) : readSound(*ref);
+        if (loadAhead_) {  // the mixer asks for it this frame, unless the sound is off
+            if (soundFiles_.size() >= 4) soundFiles_.pop_front();
+            soundFiles_.emplace_back(voice, std::move(sound.file));
         }
     }
-    return voiceLengths_.emplace(voice, frames).first->second;
+    return voiceLengths_.emplace(voice, sound.frames).first->second;
+}
+
+ScenePlayer::Sound ScenePlayer::readSound(const AssetRef& ref) {
+    Sound out{ref.archive->read(*ref.entry)};
+    int err = 0;
+    if (stb_vorbis* v = stb_vorbis_open_memory(out.file.data(), static_cast<int>(out.file.size()), &err, nullptr)) {
+        const stb_vorbis_info info = stb_vorbis_get_info(v);
+        const uint64_t samples = stb_vorbis_stream_length_in_samples(v);
+        if (info.sample_rate > 0) out.frames = (samples * 60 + info.sample_rate - 1) / info.sample_rate;
+        stb_vorbis_close(v);
+    }
+    return out;
+}
+
+Bytes ScenePlayer::soundFile(const std::string& name) {
+    for (auto it = soundFiles_.begin(); it != soundFiles_.end(); ++it) {
+        if (it->first != name) continue;
+        Bytes file = std::move(it->second);
+        soundFiles_.erase(it);
+        return file;
+    }
+    if (soundsAhead_) {
+        if (auto early = soundsAhead_->take(name)) {
+            if (voiceLengths_.size() <= 256) voiceLengths_.emplace(name, early->frames);
+            return std::move(early->file);
+        }
+    }
+    return assets_.read(name + ".ogg");
 }
 
 const std::vector<float>& ScenePlayer::voiceLevels(const std::string& voice) {

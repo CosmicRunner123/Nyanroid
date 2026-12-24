@@ -29,36 +29,65 @@ public:
     struct Icon {
         float left = 0, top = 0, width = 0, height = 0, originX = 0, originY = 0;
     };
-    // One image to draw: a grid of (grid+1)^2 points in model space over the icon's rectangle.
+    // The grid each image is drawn over: kGrid x kGrid cells, so kPoints points, row by row. Their
+    // coordinates are kept in arrays of kStride floats (whole vectors; the last kStride - kPoints
+    // are padding).
+    static constexpr int kGrid = 8, kPoints = (kGrid + 1) * (kGrid + 1), kStride = 84;
+
+    // One image to draw: the icon's rectangle as a grid of points in model space.
     struct Draw {
         const Icon* icon = nullptr;
-        int grid = 0;
-        std::vector<float> xy;  // x, y per grid point, row by row
-        float opacity = 1;      // 0..1
+        float opacity = 1;  // 0..1
         float z = 0;
         // The layer's blend mode (`bm` & 0xF, emotedriver.dll's table at 0x1008bc98, set at
         // 0x10061770): 0 normal; 3 multiply (dest x source premultiplied by its alpha, plus dest x
         // (1 - alpha)), the only other one Amakano 2 uses.
         int blend = 0;
-        std::string label;  // the layer's
-        // Stencils (type-12 layers above this one, outermost first; emotedriver.dll 0x10005930 with
-        // the stencil back end 0x10062cb0 / 0x10062f70 / 0x100633b0): before drawing, each one's
-        // mask layers (stencilCompositeMaskLayerList, by label; all their images in the pose) are
-        // drawn into the stencil where it equals the stencils so far, pixels of alpha over 64/255
-        // raising it by one; the image then shows where all of them did. Mode is stencilType & 3
-        // (1 adds a mask; 2, a cut-out, and masks without bit 4 are not used by Amakano 2).
-        struct Stencil {
-            int mode = 1;
-            std::vector<std::string> masks;
+        int label = 0;      // the layer's (EmoteModel::label)
+        uint32_t slot = 0;  // its points: Pose::x / y from slot x kStride
+        // Its stencils in Pose::stencils, outermost first.
+        uint32_t stencilAt = 0, stencilCount = 0;
+    };
+    // Stencils (type-12 layers above an image, outermost first; emotedriver.dll 0x10005930 with
+    // the stencil back end 0x10062cb0 / 0x10062f70 / 0x100633b0): before drawing, each one's
+    // mask layers (stencilCompositeMaskLayerList, by label; all their images in the pose) are
+    // drawn into the stencil where it equals the stencils so far, pixels of alpha over 64/255
+    // raising it by one; the image then shows where all of them did. Mode is stencilType & 3
+    // (1 adds a mask; 2, a cut-out, and masks without bit 4 are not used by Amakano 2).
+    struct Stencil {
+        int mode = 1;
+        uint32_t maskAt = 0, maskCount = 0;  // the mask images: draws named by Pose::masks from maskAt
+    };
+    // A pose as evaluate() leaves it, back to front. Kept and handed in again, it needs no new
+    // memory, and the same model with the same values needs no work.
+    struct Pose {
+        std::vector<Draw> draws;
+        std::vector<Stencil> stencils;
+        std::vector<uint32_t> masks;
+        std::vector<float> xs, ys;  // kStride per slot
+        const float* x(const Draw& d) const { return xs.data() + static_cast<size_t>(d.slot) * kStride; }
+        const float* y(const Draw& d) const { return ys.data() + static_cast<size_t>(d.slot) * kStride; }
+
+    private:
+        friend class EmoteModel;
+        const EmoteModel* model = nullptr;  // the pose's inputs: the model, its time and variables
+        float time = 0;
+        std::vector<float> vars, next;
+        struct Item {
+            int rank;
+            uint32_t from, to;
         };
-        std::vector<Stencil> stencil;
-        std::vector<std::vector<Draw>> maskDraws;  // per stencil, the mask images (filled by evaluate)
+        std::vector<Item> items;
+        std::vector<const std::vector<int>*> maskLabels;  // per stencil, while evaluating
+        std::vector<Draw> sorted;
+        std::vector<uint32_t> place;
     };
 
     static std::optional<EmoteModel> load(ByteSpan psz, uint32_t key);
 
     // The pose at `time` (frames of the base motion) with the given variables.
-    std::vector<Draw> evaluate(const std::map<std::string, float>& vars, float time, int grid = 8) const;
+    void evaluate(const std::map<std::string, float>& vars, float time, Pose& pose) const;
+    const std::string& label(int id) const { return labels_[static_cast<size_t>(id)]; }
 
     int textureWidth() const { return texW_; }
     int textureHeight() const { return texH_; }
@@ -141,25 +170,28 @@ public:
     const std::vector<Pend>& hairs() const { return hairs_; }
     const std::vector<Pend>& parts() const { return parts_; }
 
-    // Where the anchor layers (type 1) named in `labels` are in the pose for `vars`, in model space;
-    // labels not found are left out.
-    std::map<std::string, std::array<float, 2>> layerPositions(const std::map<std::string, float>& vars,
-                                                               const std::set<std::string>& labels) const;
+    // Where the anchor layers (type 1) the physics above hang from (anchorLayers, the layers named by
+    // the busts, hairs and parts) are in the pose for `vars`, in model space; none: not in the pose.
+    // `out` gets one per anchor layer.
+    const std::vector<std::string>& anchorLayers() const { return anchors_; }
+    void anchorPositions(const std::map<std::string, float>& vars, std::vector<std::optional<std::array<float, 2>>>& out) const;
 
 private:
     struct Frame {
-        float time = 0;
         uint8_t type = 0;
         bool content = false;
-        std::string src, icon;
-        bool hasCoord = false, hasAngle = false, hasOpa = false, hasMesh = false;
-        float x = 0, y = 0, z = 0, angle = 0, opa = 255;
-        std::array<float, 32> mesh{};
-        float timeOffset = 0;
+        bool hasCoord = false, hasAngle = false, hasOpa = false;
+        bool hasRect = false;
+        int mesh = -1;    // in meshes_; -1: none
+        int icon = -1;    // in icons_
+        int motion = -1;  // in motions_: the motion `src` / `icon` name, if there is one
         int bm = 0;
+        float x = 0, y = 0, z = 0, angle = 0, opa = 255, timeOffset = 0;
+        // The layer's rectangle: the icon's, or the one a blank layer's icon name gives.
+        float rw = 0, rh = 0, rox = 0, roy = 0;
     };
     struct Layer {
-        std::string label;
+        int label = 0;
         int type = 0;
         int parameterize = -1;
         bool meshTransform = false;
@@ -169,14 +201,16 @@ private:
         int inheritMask = -1;
         // meshSyncChildMask: bit 8 lets this mesh layer bend its children (0x1003f530: +0x2c0).
         int meshSyncChildMask = 8;
-        int index = 999;  // layerIndexMap
         int stencilType = 0;
-        std::vector<std::string> stencilMasks;
+        int anchor = -1;            // in anchors_
+        bool holdsAnchor = false;   // itself or something under it is an anchor layer
+        std::vector<int> stencilMasks;  // labels
+        std::vector<float> times;   // each frame's
         std::vector<Frame> frames;
         std::vector<int> children;
     };
     struct Param {
-        std::string id;
+        int var = 0;  // in params_
         float begin = 0, end = 0, division = 0;
     };
     struct Motion {
@@ -184,20 +218,26 @@ private:
         std::vector<int> roots;
         int parameterize = -1;
         std::vector<Param> params;
+        // The priority lists that order something, from their times on: each layer's place, front to
+        // back; -1 if not listed.
         std::vector<std::pair<float, std::vector<int>>> priority;
     };
     struct Step;
-    struct Eval;
+    struct Walk;
+    struct Loader;
 
-    void addLayers(Motion& m, const PsbValue& list, std::vector<int>& out);
-    void evalMotion(Eval& e, const std::string& obj, const std::string& name, float t, const std::vector<Step>& xf,
-                    float z0, float opa0, std::vector<Draw>& out, int depth) const;
+    void addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vector<int>& out);
+    void gather(const std::map<std::string, float>& vars, std::vector<float>& out) const;
 
     int texW_ = 0, texH_ = 0;
     Bytes rgba_;
-    std::map<std::string, Icon> icons_;
-    std::map<std::string, std::map<std::string, Motion>> objects_;
-    std::string baseChara_, baseMotion_;
+    std::vector<Icon> icons_;
+    std::vector<std::array<float, 32>> meshes_;  // the first: the undeformed rectangle
+    std::vector<Motion> motions_;
+    int base_ = -1;                     // the base motion
+    std::vector<std::string> labels_;
+    std::vector<std::string> params_;   // the variables the motions read, sorted
+    std::vector<std::string> anchors_;
     std::vector<std::string> variables_;
     std::map<std::string, Timeline> timelines_;
     std::set<std::string> instant_;

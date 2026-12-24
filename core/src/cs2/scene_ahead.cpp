@@ -1,0 +1,230 @@
+// What the scene's next lines will load, so that it can be read and decoded before its turn
+// (ScenePlayer::setLoadAhead). The engine loads each file when its line runs: its E-mote models on
+// its main thread, a pause on the PC too. Here a tablet would stop for a tenth of a second or more.
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "nyan/common/file_source.hpp"
+#include "nyan/cs2/psb.hpp"
+#include "nyan/cs2/scene_player.hpp"
+
+namespace nyan::cs2 {
+namespace {
+
+constexpr size_t kLinesAhead = 400;   // how far to look,
+constexpr int kInputsAhead = 3;       // past at most so many waits for the reader,
+constexpr size_t kModelsAhead = 3, kPicturesAhead = 6, kSoundsAhead = 6;  // for at most so many
+
+std::vector<std::string> wordsOf(const std::string& text) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < text.size();) {
+        i = text.find_first_not_of(" \t", i);
+        if (i == std::string::npos) break;
+        const size_t end = std::min(text.find_first_of(" \t", i), text.size());
+        out.push_back(text.substr(i, end - i));
+        i = end;
+    }
+    return out;
+}
+
+// A plain number, with or without `%`.
+bool plain(const std::string& s, int32_t& out) {
+    size_t n = 0;
+    while (n < s.size() && std::isdigit(static_cast<unsigned char>(s[n]))) ++n;
+    if (n == 0 || n > 6 || (n < s.size() && s.substr(n) != "%")) return false;
+    out = std::stoi(s.substr(0, n));
+    return true;
+}
+
+}  // namespace
+
+void ScenePlayer::setLoadAhead(bool on) {
+    loadAhead_ = on;
+    if (on && !modelsAhead_) {
+        modelsAhead_ = std::make_unique<LoadAhead<std::shared_ptr<const EmoteModel>>>();
+        soundsAhead_ = std::make_unique<LoadAhead<Sound>>();
+    }
+}
+
+std::vector<std::shared_ptr<const EmoteModel>> ScenePlayer::modelsReady() {
+    std::vector<std::shared_ptr<const EmoteModel>> out = modelsHeld_;
+    if (modelsAhead_) modelsAhead_->each([&](const std::string&, const auto& m) { out.push_back(m); });
+    return out;
+}
+
+void ScenePlayer::lookAhead() {
+    // Once per stop of the story. Nothing here changes the scene or its variables: the lines are
+    // only read, a line under an `if` not at all, and a guess that turns out wrong is not used.
+    if (!loadAhead_ || !scene_ || state_ == State::Running) return;
+    const std::pair<std::string, size_t> at{sceneName_, pc_};
+    if (at == lookedFrom_) return;
+    lookedFrom_ = at;
+
+    std::vector<std::string> models;
+    std::vector<std::shared_ptr<const EmoteModel>> held;
+    std::vector<std::pair<std::string, LoadAhead<Sound>::Job>> sounds;
+    std::vector<StageImage> pictures;
+    auto loadOf = [](const StageImage& img) {  // what the picture's load left, without the rest
+        StageImage p;
+        p.parts = img.parts;
+        p.filterApplied = img.filterApplied;
+        p.loadScaled = true;
+        p.loadScaleX = img.loadScaleX, p.loadScaleY = img.loadScaleY;
+        p.loadBlurX = img.loadBlurX, p.loadBlurY = img.loadBlurY;
+        p.loadCanvasW = img.loadCanvasW, p.loadCanvasH = img.loadCanvasH;
+        return p;
+    };
+    // First those loaded but not seen yet: a plane that fades in, or a picture hidden till a wipe.
+    for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
+        for (const auto& [n, img] : pending_.layer(layer)) {
+            if (img.loadScaled && !img.loadPending && !img.parts.empty()) pictures.push_back(loadOf(img));
+        }
+    }
+    const size_t most = pictures.size() + kPicturesAhead;
+    std::map<std::pair<Layer, int32_t>, StageImage> slots;  // the records as the lines leave them
+    auto record = [&](Layer layer, int32_t n) -> StageImage& {
+        auto it = slots.find({layer, n});
+        if (it != slots.end()) return it->second;
+        const StageImage* now = slot(layer, n, false);
+        return slots.emplace(std::pair{layer, n}, now ? *now : newSlot(layer, n)).first->second;
+    };
+    // `str` lines on the way set the string variables the names are made of (Amakano 2+'s costumes).
+    std::map<int32_t, std::string> strs;
+    auto expand = [&](const std::string& text) {
+        if (text.find("$str") == std::string::npos) return text;
+        std::string out;
+        for (size_t i = 0; i < text.size();) {
+            if (text.compare(i, 4, "$str") == 0 && i + 4 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 4]))) {
+                size_t j = i + 4;
+                while (j < text.size() && std::isdigit(static_cast<unsigned char>(text[j]))) ++j;
+                const int32_t n = std::atoi(text.c_str() + i + 4);
+                auto s = strs.find(n);
+                out += s != strs.end() ? s->second : vars_.str(n);
+                i = j;
+            } else {
+                out += text[i++];
+            }
+        }
+        return out;
+    };
+    const auto& lines = scene_->lines();
+    int inputs = 0;
+    for (size_t k = pc_; k < lines.size() && k < pc_ + kLinesAhead; ++k) {
+        const CstLine& line = lines[k];
+        if ((line.type == CstLineType::Input || line.type == CstLineType::Page) && ++inputs > kInputsAhead) break;
+        if (line.type != CstLineType::Command || line.text.empty()) continue;
+        // A sound under an `if` is read too, whichever way the test goes (both ways often name the
+        // same file); the test is not evaluated.
+        std::string_view guarded = line.text;
+        if (guarded.starts_with("if")) {
+            const size_t close = guarded.find(')');
+            guarded = close == std::string_view::npos ? std::string_view() : guarded.substr(close + 1);
+            while (guarded.starts_with(' ') || guarded.starts_with('\t')) guarded.remove_prefix(1);
+        }
+        int32_t channel = 0;
+        if (line.text.starts_with("str ")) {  // as ScenePlayer's `str`
+            const auto words = wordsOf(expand(line.text));
+            int32_t n = 0;
+            if (words.size() >= 2 && plain(words[1], n)) {
+                std::string v;
+                for (size_t i = 2; i < words.size(); ++i) v += (i > 2 ? " " : "") + words[i];
+                strs[n] = v;
+            }
+            continue;
+        }
+        const bool bank = line.text.starts_with("mpl ");
+        Layer layer = Layer::Mpl;
+        if (!bank) {
+            if (line.text.starts_with("bg ")) layer = Layer::Bg;
+            else if (line.text.starts_with("cg ")) layer = Layer::Cg;
+            else if (line.text.starts_with("eg ")) layer = Layer::Eg;
+            else if (line.text.starts_with("fg ")) layer = Layer::Fg;
+            else if (line.text.starts_with("fw ")) layer = Layer::Fw;
+            else if (sounds.size() < kSoundsAhead &&
+                     (guarded.starts_with("pcm ") || guarded.starts_with("se ") || guarded.starts_with("bgm "))) {
+                // `pcm [channel] [loop] <name>`
+                const auto words = wordsOf(expand(std::string(guarded)));
+                size_t at = words.size() > 2 && plain(words[1], channel) ? 2 : 1;
+                if (words.size() > at + 1 && words[at] == "loop") ++at;
+                const std::string name = words.size() > at ? words[at] : std::string();
+                auto ref = name.empty() ? std::nullopt : assets_.find(name + ".ogg");
+                if (ref && !ref->archive->loose() &&
+                    std::none_of(sounds.begin(), sounds.end(), [&](const auto& s) { return s.first == name; })) {
+                    sounds.emplace_back(name, [ref = *ref]() -> std::optional<Sound> { return readSound(ref); });
+                }
+                continue;
+            } else continue;
+        }
+        const std::string text = line.text.find('%') != std::string::npos ? assets_.expand(line.text) : line.text;
+        const auto args = wordsOf(expand(text));
+        int32_t n = 0, v = 0;
+        if (args.size() < 2 || !plain(args[1], n)) continue;
+        if (bank) {
+            if (args.size() < 3 || models.size() >= kModelsAhead) continue;
+            const auto r = emoteProfiles_.resolve(args[2]);
+            if (!r || std::find(models.begin(), models.end(), r->model) != models.end()) continue;
+            if (auto m = emoteModels_.find(r->model); m != emoteModels_.end()) {
+                if (auto model = m->second.lock()) {  // loaded before: its texture may be gone
+                    if (std::find(held.begin(), held.end(), model) == held.end()) held.push_back(std::move(model));
+                    continue;
+                }
+            }
+            models.push_back(r->model);
+            continue;
+        }
+        if (args.size() == 2) {
+            slots.insert_or_assign({layer, n}, newSlot(layer, n));
+        } else if (args[2] == "scale") {
+            int32_t x = 100, y = 100;
+            if ((args.size() > 3 && !plain(args[3], x)) || (args.size() > 4 && !plain(args[4], y))) continue;
+            StageImage& img = record(layer, n);
+            img.recordScaleX = static_cast<float>(x) / 100.0f, img.recordScaleY = static_cast<float>(y) / 100.0f;
+        } else if (args[2] == "blur") {
+            StageImage& img = record(layer, n);
+            img.blurX = static_cast<int16_t>(args.size() > 3 && plain(args[3], v) ? std::min(v, 255) : 0);
+            img.blurY = static_cast<int16_t>(args.size() > 4 && plain(args[4], v) ? std::min(v, 255) : 0);
+        } else if (args[2] == "mode") {
+            const std::string m = args.size() > 3 ? toLowerAscii(args[3]) : "";
+            record(layer, n).filter = m == "mono" ? 1 : m == "sepia" ? 2 : m == "np" ? 3 : 0;
+        } else if (pictures.size() < most) {
+            // A load, as setImage and markLoad leave the slot (a subcommand names no picture).
+            const auto parts = spriteParts(assets_, args[2]);
+            if (parts.empty()) continue;
+            StageImage& img = record(layer, n);
+            img.parts = parts;
+            img.solid = false;
+            loadImageMode(img);
+            img.loadScaled = true;
+            loadImageRecord(img);
+            pictures.push_back(loadOf(img));
+        }
+    }
+    picturesAhead_ = std::move(pictures);
+    ++picturesSerial_;
+    soundsAhead_->want(std::move(sounds));
+
+    modelsHeld_ = std::move(held);
+    std::vector<std::pair<std::string, LoadAhead<std::shared_ptr<const EmoteModel>>::Job>> jobs;
+    for (const auto& name : models) {
+        auto ref = assets_.find(name);
+        if (!ref || ref->archive->loose()) continue;
+        jobs.emplace_back(name, [ref = *ref, keys = assets_.emoteKeys()]() -> std::optional<std::shared_ptr<const EmoteModel>> {
+            // As AssetIndex::emoteKey, which keeps the key when the line asks for a model itself.
+            const Bytes file = ref.archive->read(*ref.entry);
+            auto key = std::find_if(keys.begin(), keys.end(), [&](uint32_t k) { return Psb::keyFits(file, k); });
+            auto model = EmoteModel::load(file, key == keys.end() ? 0 : *key);
+            if (!model) return std::nullopt;
+            return std::make_shared<const EmoteModel>(std::move(*model));
+        });
+    }
+    modelsAhead_->want(std::move(jobs));
+}
+
+}  // namespace nyan::cs2

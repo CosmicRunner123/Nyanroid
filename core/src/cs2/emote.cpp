@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <functional>
+#include <unordered_map>
 
+#include "cs2/emote_points.hpp"
 #include "nyan/common/error.hpp"
 #include "nyan/cs2/psb.hpp"
 
@@ -23,83 +24,22 @@ constexpr std::array<float, 32> identityMesh() {
 }
 constexpr std::array<float, 32> kIdentity = identityMesh();
 
-void bernstein(float t, float b[4]) {
-    float s = 1 - t;
-    b[0] = s * s * s, b[1] = 3 * s * s * t, b[2] = 3 * s * t * t, b[3] = t * t * t;
-}
-
-// A point of the unit square through a 4x4 Bezier patch.
-void patch(const std::array<float, 32>& P, float u, float v, float& x, float& y) {
-    float bu[4], bv[4];
-    bernstein(u, bu);
-    bernstein(v, bv);
-    x = y = 0;
-    for (int j = 0; j < 4; ++j) {
-        for (int i = 0; i < 4; ++i) {
-            float w = bu[i] * bv[j];
-            x += w * P[(j * 4 + i) * 2];
-            y += w * P[(j * 4 + i) * 2 + 1];
-        }
-    }
-}
-
 }  // namespace
 
-// One step of the transform from a layer's space to the model's: an affine map, or a mesh
-// layer's bending of its rectangle (points in the rectangle's normalised space go through the patch).
+// One step of the transform from a layer's space to the model's, the innermost first, each linked to
+// the one above: an affine map, or a mesh layer's bending of its rectangle (points in the
+// rectangle's normalised space go through the patch). Rigid: the meshes above it only move what is
+// below, by where its origin goes, without bending it (a layer that doesn't take its parents'
+// bending: emotedriver 0x1003f530).
 struct EmoteModel::Step {
-    bool ffd = false;
-    // A mesh above a layer that doesn't take its parents' bending: it moves the layer by where the
-    // layer's origin goes, without bending it (emotedriver 0x1003f530).
-    bool rigid = false;
+    enum class Kind { Affine, Mesh, Rigid } kind = Kind::Affine;
+    const Step* up = nullptr;
     float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;  // x' = a x + b y + tx, y' = c x + d y + ty
     float w = 1, h = 1, ox = 0, oy = 0;
-    std::array<float, 32> mesh{};
-};
-
-struct EmoteModel::Eval {
-    const std::map<std::string, float>& vars;
-    // Positions only: anchor layers named here are recorded (first seen wins), nothing is drawn.
-    const std::set<std::string>* want = nullptr;
-    std::map<std::string, std::array<float, 2>>* found = nullptr;
-    // The stencils in force (type-12 layers being walked), outermost first.
-    std::vector<Draw::Stencil> stencil;
+    const float* mesh = nullptr;
 };
 
 namespace {
-
-template <typename Steps>
-void applySteps(const Steps& steps, float& x, float& y) {
-    // The layer's origin (0, 0 in its own space) goes along: a rigid mesh step moves the point by
-    // the origin's displacement through that mesh.
-    float qx = 0, qy = 0;
-    auto bend = [](const auto& s, float& px0, float& py0) {
-        float u = (px0 + s.ox) / s.w, v = (py0 + s.oy) / s.h, px, py;
-        patch(s.mesh, u, v, px, py);
-        px0 = px * s.w - s.ox;
-        py0 = py * s.h - s.oy;
-    };
-    for (const auto& s : steps) {
-        if (s.ffd) {
-            float nqx = qx, nqy = qy;
-            bend(s, nqx, nqy);
-            if (s.rigid) {
-                x += nqx - qx;
-                y += nqy - qy;
-            } else {
-                bend(s, x, y);
-            }
-            qx = nqx, qy = nqy;
-        } else {
-            float nx = s.a * x + s.b * y + s.tx;
-            float ny = s.c * x + s.d * y + s.ty;
-            x = nx, y = ny;
-            nx = s.a * qx + s.b * qy + s.tx;
-            ny = s.c * qx + s.d * qy + s.ty;
-            qx = nx, qy = ny;
-        }
-    }
-}
 
 bool parseRect(const std::string& icon, float& w, float& h, float& ox, float& oy) {
     // Blank layers give their rectangle as "w:h:originX:originY".
@@ -115,11 +55,26 @@ bool parseRect(const std::string& icon, float& w, float& h, float& ox, float& oy
 
 }  // namespace
 
+// What only the loading needs: names not yet turned into indices.
+struct EmoteModel::Loader {
+    std::unordered_map<std::string, int> icons, labels, params;
+    std::unordered_map<std::string, int> motions;  // "<object>\n<motion>"
+    std::vector<std::string> paramNames;           // in the order found
+
+    static int intern(std::unordered_map<std::string, int>& ids, std::vector<std::string>& names, const std::string& s) {
+        auto [it, added] = ids.try_emplace(s, static_cast<int>(names.size()));
+        if (added) names.push_back(s);
+        return it->second;
+    }
+};
+
 std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
     auto psb = Psb::load(psz, key);
     if (!psb) return std::nullopt;
     const PsbValue& root = psb->root();
     EmoteModel m;
+    Loader ld;
+    m.meshes_.push_back(kIdentity);
 
     // The textures: source/<name>/texture (RGBA8 stored as BGRA) and their icons (sprite
     // rectangles), which image layers name as src <name>, icon <icon>. Version 3 models (Amakano 1)
@@ -159,16 +114,15 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
             }
         }
         for (const auto& [iname, ic] : s.icons->object) {
-            m.icons_[*s.name + '/' + iname] =
+            ld.icons[*s.name + '/' + iname] = static_cast<int>(m.icons_.size());
+            m.icons_.push_back(
                 Icon{static_cast<float>(ic.num("left")), static_cast<float>(ic.num("top") + top), static_cast<float>(ic.num("width")),
-                     static_cast<float>(ic.num("height")), static_cast<float>(ic.num("originX")), static_cast<float>(ic.num("originY"))};
+                     static_cast<float>(ic.num("height")), static_cast<float>(ic.num("originX")), static_cast<float>(ic.num("originY"))});
         }
         top += s.h + kGap;
     }
 
     const PsbValue& meta = root["metadata"];
-    m.baseChara_ = meta["base"]["chara"].str();
-    m.baseMotion_ = meta["base"]["motion"].str();
     for (const auto& v : meta["variableList"].list) m.variables_.push_back(v["label"].str());
     for (const auto& v : meta["instantVariableList"].list) m.instant_.insert(v.str());
     for (const auto& tv : meta["timelineControl"].list) {
@@ -275,52 +229,122 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
     pends(meta["hairControl"], m.hairs_);
     pends(meta["partsControl"], m.parts_);
 
+    for (const auto& b : m.busts_) m.anchors_.push_back(b.layer);
+    for (const auto* list : {&m.hairs_, &m.parts_}) {
+        for (const auto& h : *list) m.anchors_.push_back(h.layer);
+    }
+    std::sort(m.anchors_.begin(), m.anchors_.end());
+    m.anchors_.erase(std::unique(m.anchors_.begin(), m.anchors_.end()), m.anchors_.end());
+
+    // The motions, named first: layers refer to them.
+    for (const auto& [oname, obj] : root["object"].object) {
+        for (const auto& [mname, mv] : obj["motion"].object) {
+            ld.motions.try_emplace(oname + '\n' + mname, static_cast<int>(ld.motions.size()));
+        }
+    }
+    m.motions_.resize(ld.motions.size());
     for (const auto& [oname, obj] : root["object"].object) {
         for (const auto& [mname, mv] : obj["motion"].object) {
             Motion mo;
             if (const PsbValue* p = mv.get("parameterize"); p && p->isNumber()) mo.parameterize = static_cast<int>(p->number());
             for (const auto& pv : mv["parameter"].list) {
-                mo.params.push_back({pv["id"].str(), static_cast<float>(pv.num("rangeBegin")),
+                mo.params.push_back({Loader::intern(ld.params, ld.paramNames, pv["id"].str()), static_cast<float>(pv.num("rangeBegin")),
                                      static_cast<float>(pv.num("rangeEnd")), static_cast<float>(pv.num("division"))});
             }
+            m.addLayers(ld, mo, mv["layer"], mo.roots);
+            // Each layer's index (layerIndexMap, by label; 999 without one), which the priority lists name.
+            const PsbValue& indexMap = mv["layerIndexMap"];
+            std::vector<int> index(mo.layers.size(), 999);
+            for (size_t k = 0; k < index.size(); ++k) {
+                if (const PsbValue* ix = indexMap.get(m.labels_[static_cast<size_t>(mo.layers[k].label)])) index[k] = static_cast<int>(ix->number());
+            }
             for (const auto& pf : mv["priority"].list) {
-                std::vector<int> order;
-                for (double v : pf["content"].numbers()) order.push_back(static_cast<int>(v));
-                mo.priority.emplace_back(static_cast<float>(pf.num("time")), std::move(order));
+                const std::vector<double> order = pf["content"].numbers();
+                if (order.empty()) continue;
+                std::map<int, int> rank;
+                for (size_t n = 0; n < order.size(); ++n) rank[static_cast<int>(order[n])] = static_cast<int>(n);
+                std::vector<int> ranks(index.size(), -1);
+                for (size_t k = 0; k < index.size(); ++k) {
+                    if (auto it = rank.find(index[k]); it != rank.end()) ranks[k] = it->second;
+                }
+                mo.priority.emplace_back(static_cast<float>(pf.num("time")), std::move(ranks));
             }
-            m.addLayers(mo, mv["layer"], mo.roots);
-            std::map<std::string, int> indexMap;
-            for (const auto& [label, ix] : mv["layerIndexMap"].object) indexMap[label] = static_cast<int>(ix.number());
-            for (auto& L : mo.layers) {
-                auto it = indexMap.find(L.label);
-                if (it != indexMap.end()) L.index = it->second;
+            m.motions_[static_cast<size_t>(ld.motions[oname + '\n' + mname])] = std::move(mo);
+        }
+    }
+    if (auto it = ld.motions.find(meta["base"]["chara"].str() + '\n' + meta["base"]["motion"].str()); it != ld.motions.end()) m.base_ = it->second;
+
+    // The variables in name order, so a pose's are gathered in one pass over the player's map.
+    std::vector<int> byName(ld.paramNames.size()), place(byName.size());
+    for (size_t k = 0; k < byName.size(); ++k) byName[k] = static_cast<int>(k);
+    std::sort(byName.begin(), byName.end(),
+              [&](int a, int b) { return ld.paramNames[static_cast<size_t>(a)] < ld.paramNames[static_cast<size_t>(b)]; });
+    for (size_t k = 0; k < byName.size(); ++k) {
+        place[static_cast<size_t>(byName[k])] = static_cast<int>(k);
+        m.params_.push_back(ld.paramNames[static_cast<size_t>(byName[k])]);
+    }
+    for (auto& mo : m.motions_) {
+        for (auto& p : mo.params) p.var = place[static_cast<size_t>(p.var)];
+    }
+
+    // Which layers lead to an anchor layer, through the motions they show too (these may nest in any
+    // order, so until nothing changes).
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (auto& mo : m.motions_) {
+            for (size_t k = mo.layers.size(); k-- > 0;) {  // children come after their parent
+                Layer& L = mo.layers[k];
+                if (L.holdsAnchor) continue;
+                bool holds = L.anchor >= 0;
+                for (int c : L.children) holds = holds || mo.layers[static_cast<size_t>(c)].holdsAnchor;
+                if (L.type == 3) {
+                    for (const auto& f : L.frames) {
+                        if (holds || f.motion < 0) continue;
+                        for (const auto& n : m.motions_[static_cast<size_t>(f.motion)].layers) holds = holds || n.holdsAnchor;
+                    }
+                }
+                if (holds) L.holdsAnchor = changed = true;
             }
-            m.objects_[oname][mname] = std::move(mo);
         }
     }
     return m;
 }
 
-void EmoteModel::addLayers(Motion& m, const PsbValue& list, std::vector<int>& out) {
+void EmoteModel::addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vector<int>& out) {
     for (const auto& lv : list.list) {
         Layer L;
-        L.label = lv["label"].str();
+        const std::string& label = lv["label"].str();
+        L.label = Loader::intern(ld.labels, labels_, label);
         L.type = static_cast<int>(lv.num("type"));
+        if (L.type == 1) {
+            auto it = std::lower_bound(anchors_.begin(), anchors_.end(), label);
+            if (it != anchors_.end() && *it == label) L.anchor = static_cast<int>(it - anchors_.begin());
+        }
         if (const PsbValue* p = lv.get("parameterize"); p && p->isNumber()) L.parameterize = static_cast<int>(p->number());
         L.meshTransform = lv.num("meshTransform") != 0;
         if (const PsbValue* im = lv.get("inheritMask"); im && im->isNumber()) L.inheritMask = static_cast<int>(im->number());
         if (const PsbValue* ms = lv.get("meshSyncChildMask"); ms && ms->isNumber()) L.meshSyncChildMask = static_cast<int>(ms->number());
         L.stencilType = static_cast<int>(lv.num("stencilType"));
-        for (const auto& sv : lv["stencilCompositeMaskLayerList"].list) L.stencilMasks.push_back(sv.str());
-        for (const auto& fv : lv["frameList"].list) {
+        for (const auto& sv : lv["stencilCompositeMaskLayerList"].list) L.stencilMasks.push_back(Loader::intern(ld.labels, labels_, sv.str()));
+        const auto& frames = lv["frameList"].list;
+        L.times.reserve(frames.size()), L.frames.reserve(frames.size());
+        for (const auto& fv : frames) {
             Frame f;
-            f.time = static_cast<float>(fv.num("time"));
+            L.times.push_back(static_cast<float>(fv.num("time")));
             f.type = static_cast<uint8_t>(fv.num("type"));
             const PsbValue& c = fv["content"];
             if (c.type == PsbValue::Type::Object) {
                 f.content = true;
-                f.src = c["src"].str();
-                f.icon = c["icon"].str();
+                const std::string &src = c["src"].str(), &icon = c["icon"].str();
+                if (auto it = ld.icons.find(src + '/' + icon); it != ld.icons.end()) {
+                    f.icon = it->second;
+                    const Icon& ic = icons_[static_cast<size_t>(f.icon)];
+                    f.rw = ic.width, f.rh = ic.height, f.rox = ic.originX, f.roy = ic.originY;
+                    f.hasRect = true;
+                } else {
+                    f.hasRect = parseRect(icon, f.rw, f.rh, f.rox, f.roy);
+                }
+                if (auto it = ld.motions.find(src + '\n' + icon); it != ld.motions.end()) f.motion = it->second;
                 if (const PsbValue* co = c.get("coord")) {
                     auto v = co->numbers();
                     f.hasCoord = true;
@@ -331,24 +355,25 @@ void EmoteModel::addLayers(Motion& m, const PsbValue& list, std::vector<int>& ou
                 if (const PsbValue* a = c.get("angle")) f.hasAngle = true, f.angle = static_cast<float>(a->number());
                 if (const PsbValue* o = c.get("opa")) f.hasOpa = true, f.opa = static_cast<float>(o->number());
                 if (const PsbValue* me = c.get("mesh")) {
-                    f.hasMesh = true;
                     auto bp = (*me)["bp"].numbers();
+                    f.mesh = 0;  // no points: the undeformed rectangle
                     if (bp.size() == 32) {
-                        for (int k = 0; k < 32; ++k) f.mesh[k] = static_cast<float>(bp[k]);
-                    } else {
-                        f.mesh = kIdentity;  // no points: the undeformed rectangle
+                        std::array<float, 32> mesh;
+                        for (size_t k = 0; k < 32; ++k) mesh[k] = static_cast<float>(bp[k]);
+                        f.mesh = static_cast<int>(meshes_.size());
+                        meshes_.push_back(mesh);
                     }
                 }
                 f.timeOffset = static_cast<float>(c["motion"].num("timeOffset"));
                 f.bm = static_cast<int>(c.num("bm"));
             }
-            L.frames.push_back(std::move(f));
+            L.frames.push_back(f);
         }
         int index = static_cast<int>(m.layers.size());
         m.layers.push_back(std::move(L));
         out.push_back(index);
         std::vector<int> children;
-        addLayers(m, lv["children"], children);
+        addLayers(ld, m, lv["children"], children);
         m.layers[static_cast<size_t>(index)].children = std::move(children);
     }
 }
@@ -358,202 +383,213 @@ const EmoteModel::Timeline* EmoteModel::timeline(const std::string& label) const
     return it == timelines_.end() ? nullptr : &it->second;
 }
 
-std::vector<EmoteModel::Draw> EmoteModel::evaluate(const std::map<std::string, float>& vars, float time, int grid) const {
-    Eval e{vars};
-    std::vector<Draw> out;
-    evalMotion(e, baseChara_, baseMotion_, time, {}, 0, 1, out, 0);
-    for (auto& d : out) d.grid = grid;
-    // Each stencilled image gets its masks' images (by layer label, as the pose has them).
-    for (auto& d : out) {
-        for (const auto& s : d.stencil) {
-            std::vector<Draw> masks;
-            for (const auto& m : out) {
-                if (&m != &d && std::find(s.masks.begin(), s.masks.end(), m.label) != s.masks.end()) {
-                    Draw c = m;
-                    c.maskDraws.clear();
-                    masks.push_back(std::move(c));
-                }
-            }
-            d.maskDraws.push_back(std::move(masks));
-        }
-    }
-    // Grid points of each image: the icon's rectangle, bent by its own mesh, then through its steps.
-    // (Computed in evalMotion; here the draws are ordered back to front by depth.)
-    std::stable_sort(out.begin(), out.end(), [](const Draw& a, const Draw& b) { return a.z < b.z; });
-    return out;
-}
+// A walk over the layers for one set of variables: the images of a pose (Anchors false), or only the
+// anchor layers' places.
+struct EmoteModel::Walk {
+    const EmoteModel& model;
+    const float* vars;
+    Pose* pose = nullptr;
+    std::vector<std::optional<std::array<float, 2>>>* found = nullptr;
+    // The stencils in force (type-12 layers being walked), outermost first.
+    std::vector<const Layer*> stencils;
 
-std::map<std::string, std::array<float, 2>> EmoteModel::layerPositions(const std::map<std::string, float>& vars,
-                                                                     const std::set<std::string>& labels) const {
-    std::map<std::string, std::array<float, 2>> found;
-    Eval e{vars, &labels, &found};
-    std::vector<Draw> none;
-    evalMotion(e, baseChara_, baseMotion_, 0, {}, 0, 1, none, 0);
-    return found;
-}
-
-void EmoteModel::evalMotion(Eval& e, const std::string& obj, const std::string& name, float t,
-                            const std::vector<Step>& xf, float z0, float opa0, std::vector<Draw>& out, int depth) const {
-    if (depth > 16) return;
-    auto oit = objects_.find(obj);
-    if (oit == objects_.end()) return;
-    auto mit = oit->second.find(name);
-    if (mit == oit->second.end()) return;
-    const Motion& m = mit->second;
-
-    auto paramTime = [&](int idx) {
+    float paramTime(const Motion& m, int idx) const {
         if (idx < 0 || idx >= static_cast<int>(m.params.size())) return 0.0f;
         const Param& p = m.params[static_cast<size_t>(idx)];
-        auto it = e.vars.find(p.id);
-        float v = std::clamp(it == e.vars.end() ? 0.0f : it->second, std::min(p.begin, p.end), std::max(p.begin, p.end));
+        const float v = std::clamp(vars[p.var], std::min(p.begin, p.end), std::max(p.begin, p.end));
         return p.end != p.begin ? (v - p.begin) * p.division / (p.end - p.begin) : 0.0f;
-    };
-    if (m.parameterize >= 0) t = paramTime(m.parameterize);
+    }
 
-    // Items in this motion, by layer index, for the priority order.
-    std::vector<std::pair<int, std::vector<Draw>>> items;
+    template <bool Anchors>
+    void motion(int index, float t, const Step* up, bool rigid, float z0, float opa0, int depth) {
+        if (depth > 16 || index < 0) return;
+        const Motion& m = model.motions_[static_cast<size_t>(index)];
+        if (m.parameterize >= 0) t = paramTime(m, m.parameterize);
+        if constexpr (Anchors) {
+            layers<true>(m, m.roots, t, up, rigid, z0, opa0, nullptr, depth);
+        } else {
+            // The priority list in force (front to back) orders this motion's items (each layer's
+            // images, its children's apart); depth sorting later keeps this order between items at
+            // the same depth.
+            const std::vector<int>* ranks = nullptr;
+            for (const auto& [pt, list] : m.priority) {
+                if (pt <= t + 1e-4f) ranks = &list;
+            }
+            auto& items = pose->items;
+            const size_t first = items.size(), from = pose->draws.size();
+            layers<false>(m, m.roots, t, up, rigid, z0, opa0, ranks, depth);
+            auto front = [](const Pose::Item& a, const Pose::Item& b) { return a.rank > b.rank; };
+            const auto begin = items.begin() + static_cast<std::ptrdiff_t>(first);
+            if (ranks && !std::is_sorted(begin, items.end(), front)) {
+                std::stable_sort(begin, items.end(), front);
+                auto& sorted = pose->sorted;
+                sorted.clear();
+                for (auto it = begin; it != items.end(); ++it) {
+                    sorted.insert(sorted.end(), pose->draws.begin() + it->from, pose->draws.begin() + it->to);
+                }
+                std::copy(sorted.begin(), sorted.end(), pose->draws.begin() + static_cast<std::ptrdiff_t>(from));
+            }
+            items.resize(first);
+        }
+    }
 
-    std::function<void(const std::vector<int>&, const std::vector<Step>&, float, float)> walk =
-        [&](const std::vector<int>& layers, const std::vector<Step>& parent, float zp, float op) {
-            for (int li : layers) {
-                const Layer& L = m.layers[static_cast<size_t>(li)];
-                float lt = L.parameterize >= 0 ? paramTime(L.parameterize) : t;
-                // The key in force: the last at or before lt; type 3 tweens to the next key.
-                const Frame* cur = nullptr;
-                const Frame* nxt = nullptr;
-                for (size_t k = 0; k < L.frames.size(); ++k) {
-                    if (L.frames[k].time <= lt + 1e-4f) {
-                        cur = &L.frames[k];
-                        nxt = k + 1 < L.frames.size() ? &L.frames[k + 1] : nullptr;
-                    } else {
-                        break;
-                    }
+    template <bool Anchors>
+    void layers(const Motion& m, const std::vector<int>& list, float t, const Step* parent, bool rigid, float zp, float op,
+                const std::vector<int>* ranks, int depth) {
+        for (int li : list) {
+            const Layer& L = m.layers[static_cast<size_t>(li)];
+            if (Anchors && !L.holdsAnchor) continue;
+            const float lt = L.parameterize >= 0 ? paramTime(m, L.parameterize) : t;
+            // The key in force: the last at or before lt; type 3 tweens to the next key.
+            size_t k = 0;
+            while (k < L.times.size() && L.times[k] <= lt + 1e-4f) ++k;
+            static const Frame kNone;  // nothing of its own now; its children still draw
+            const Frame* cur = k > 0 && L.frames[k - 1].type != 0 && L.frames[k - 1].content ? &L.frames[k - 1] : &kNone;
+            bool turns = cur->hasCoord || cur->hasAngle;
+            float x = cur->x, y = cur->y, fz = cur->z, angle = cur->angle, fopa = cur->opa;
+            const float* mesh = cur->mesh >= 0 ? model.meshes_[static_cast<size_t>(cur->mesh)].data() : nullptr;
+            float mixed[32];
+            if (cur->type == 3 && k < L.frames.size() && L.frames[k].content && L.times[k] > L.times[k - 1]) {
+                const Frame& nxt = L.frames[k];
+                const float at = (lt - L.times[k - 1]) / (L.times[k] - L.times[k - 1]);
+                auto mix = [at](float a, float b) { return a + (b - a) * at; };
+                if (cur->hasCoord || nxt.hasCoord) turns = true, x = mix(x, nxt.x), y = mix(y, nxt.y), fz = mix(fz, nxt.z);
+                if (cur->hasAngle || nxt.hasAngle) turns = true, angle = mix(angle, nxt.angle);
+                if (cur->hasOpa || nxt.hasOpa) fopa = mix(fopa, nxt.opa);
+                if ((cur->mesh >= 0 || nxt.mesh >= 0) && cur->mesh != nxt.mesh) {
+                    const float* a = model.meshes_[static_cast<size_t>(std::max(0, cur->mesh))].data();
+                    const float* b = model.meshes_[static_cast<size_t>(std::max(0, nxt.mesh))].data();
+                    for (int q = 0; q < 32; ++q) mixed[q] = a[q] + (b[q] - a[q]) * at;
+                    mesh = mixed;
                 }
-                Frame f;
-                if (cur && cur->type != 0 && cur->content) {
-                    f = *cur;
-                    if (cur->type == 3 && nxt && nxt->content && nxt->time > cur->time) {
-                        float k = (lt - cur->time) / (nxt->time - cur->time);
-                        auto mix = [k](float a, float b) { return a + (b - a) * k; };
-                        if (cur->hasCoord || nxt->hasCoord) {
-                            f.hasCoord = true;
-                            f.x = mix(cur->x, nxt->x), f.y = mix(cur->y, nxt->y), f.z = mix(cur->z, nxt->z);
-                        }
-                        if (cur->hasAngle || nxt->hasAngle) f.hasAngle = true, f.angle = mix(cur->angle, nxt->angle);
-                        if (cur->hasOpa || nxt->hasOpa) f.hasOpa = true, f.opa = mix(cur->opa, nxt->opa);
-                        if (cur->hasMesh || nxt->hasMesh) {
-                            const auto& ma = cur->hasMesh ? cur->mesh : kIdentity;
-                            const auto& mb = nxt->hasMesh ? nxt->mesh : kIdentity;
-                            f.hasMesh = true;
-                            for (int q = 0; q < 32; ++q) f.mesh[q] = mix(ma[q], mb[q]);
-                        }
-                    }
-                } else {
-                    f.content = false;  // nothing of its own now; its children still draw
-                }
+            }
+            const float opa = op * std::clamp(fopa / 255.0f, 0.0f, 1.0f);
+            if (!Anchors && !(opa > 0)) continue;  // nothing under it shows either
+            const float z = zp + fz;
 
-                std::vector<Step> mine = parent;
-                // Not taking the parents' bending (inheritMask without 0x2000000): the meshes above
-                // only move this layer and what is under it (0x1003f530, +0x2c1).
-                if (L.inheritMask >= 0 && (L.inheritMask & 0x2000000) == 0) {
-                    for (auto& s : mine) {
-                        if (s.ffd) s.rigid = true;
-                    }
+            // Not taking the parents' bending (inheritMask without 0x2000000): the meshes above
+            // only move this layer and what is under it (0x1003f530, +0x2c1).
+            const Step* mine = parent;
+            bool held = rigid;
+            Step hold, own, bend;
+            if (L.inheritMask >= 0 && (L.inheritMask & 0x2000000) == 0) {
+                hold.kind = Step::Kind::Rigid, hold.up = mine;
+                mine = &hold, held = true;
+            }
+            if (turns) {
+                const float a = angle * 3.14159265f / 180.0f;
+                const float c = a == 0 ? 1.0f : std::cos(a), s = a == 0 ? a : std::sin(a);
+                own.a = c, own.b = -s, own.tx = x;
+                own.c = s, own.d = c, own.ty = y;
+                own.up = mine;
+                mine = &own;
+            }
+            if constexpr (Anchors) {
+                if (L.anchor >= 0 && !(*found)[static_cast<size_t>(L.anchor)]) {
+                    // Its origin through its own and its parents' transforms.
+                    float px = 0, py = 0;
+                    emote::applySteps<float>(mine, held, &px, &py, 1);
+                    (*found)[static_cast<size_t>(L.anchor)] = {px, py};
                 }
-                if (f.hasCoord || f.hasAngle) {
-                    float a = f.angle * 3.14159265f / 180.0f;
-                    Step s;
-                    s.a = std::cos(a), s.b = -std::sin(a), s.tx = f.x;
-                    s.c = std::sin(a), s.d = std::cos(a), s.ty = f.y;
-                    mine.insert(mine.begin(), s);
-                }
-                float z = zp + f.z;
-                float opa = op * std::clamp(f.opa / 255.0f, 0.0f, 1.0f);
-                if (e.want && L.type == 1 && e.want->count(L.label) && !e.found->count(L.label)) {
-                    // An anchor layer: its origin through its own and its parents' transforms.
-                    float x = 0, y = 0;
-                    applySteps(mine, x, y);
-                    (*e.found)[L.label] = {x, y};
-                }
-
-                float rw = 0, rh = 0, rox = 0, roy = 0;
-                const Icon* icon = nullptr;
-                bool haveRect = false;
-                if (f.content) {
-                    if (auto it = icons_.find(f.src + '/' + f.icon); it != icons_.end()) {
-                        icon = &it->second;
-                        rw = icon->width, rh = icon->height, rox = icon->originX, roy = icon->originY;
-                        haveRect = true;
-                    } else {
-                        haveRect = parseRect(f.icon, rw, rh, rox, roy);
-                    }
-                }
-
-                std::vector<Draw> drawn;
-                if (L.type == 0 && icon && opa > 0 && !e.want) {
+                if (L.type == 3 && cur->motion >= 0) motion<true>(cur->motion, lt + cur->timeOffset, mine, held, z, opa, depth + 1);
+            } else {
+                const uint32_t from = static_cast<uint32_t>(pose->draws.size());
+                if (L.type == 0 && cur->icon >= 0) {
                     Draw d;
-                    d.icon = icon;
+                    d.icon = &model.icons_[static_cast<size_t>(cur->icon)];
                     d.opacity = opa;
                     d.z = z;
-                    d.blend = f.bm & 0xF;
+                    d.blend = cur->bm & 0xF;
                     d.label = L.label;
-                    d.stencil = e.stencil;
-                    const int g = 8;
-                    d.grid = g;
-                    d.xy.reserve(static_cast<size_t>((g + 1) * (g + 1) * 2));
-                    for (int j = 0; j <= g; ++j) {
-                        for (int i = 0; i <= g; ++i) {
-                            float u = static_cast<float>(i) / g, v = static_cast<float>(j) / g, px = u, py = v;
-                            if (f.hasMesh) patch(f.mesh, u, v, px, py);
-                            float x = px * rw - rox, y = py * rh - roy;
-                            applySteps(mine, x, y);
-                            d.xy.push_back(x);
-                            d.xy.push_back(y);
-                        }
+                    d.slot = from;
+                    d.stencilAt = static_cast<uint32_t>(pose->stencils.size());
+                    d.stencilCount = static_cast<uint32_t>(stencils.size());
+                    for (const Layer* s : stencils) {
+                        pose->stencils.push_back({s->stencilType & 3, 0, 0});
+                        pose->maskLabels.push_back(&s->stencilMasks);  // evaluate() finds their images
                     }
-                    drawn.push_back(std::move(d));
-                } else if (L.type == 3 && f.content && objects_.count(f.src)) {
-                    evalMotion(e, f.src, f.icon, lt + f.timeOffset, mine, z, opa, drawn, depth + 1);
+                    const size_t at = static_cast<size_t>(from) * kStride;
+                    if (pose->xs.size() < at + kStride) pose->xs.resize(at + kStride), pose->ys.resize(at + kStride);
+                    emote::gridPoints(mesh, cur->rw, cur->rh, cur->rox, cur->roy, mine, held, &pose->xs[at], &pose->ys[at]);
+                    pose->draws.push_back(d);
+                } else if (L.type == 3 && cur->motion >= 0) {
+                    motion<false>(cur->motion, lt + cur->timeOffset, mine, held, z, opa, depth + 1);
                 }
-                items.emplace_back(L.index, std::move(drawn));
-
-                std::vector<Step> childSteps = mine;
-                if (L.meshTransform && (L.meshSyncChildMask & 8) != 0 && f.hasMesh && haveRect) {
-                    Step s;
-                    s.ffd = true;
-                    s.w = rw, s.h = rh, s.ox = rox, s.oy = roy;
-                    s.mesh = f.mesh;
-                    childSteps.insert(childSteps.begin(), s);
-                }
-                // A stencil layer (type 12) masks what is under it (0x1004958b copies stencilType to
-                // each draw's chain, 0x10049287 links it to the stencil above).
-                const bool stencil = L.type == 12 && (L.stencilType & 3) != 0 && (L.stencilType & 4) != 0;
-                if (stencil) e.stencil.push_back({L.stencilType & 3, L.stencilMasks});
-                walk(L.children, childSteps, z, opa);
-                if (stencil) e.stencil.pop_back();
+                const uint32_t to = static_cast<uint32_t>(pose->draws.size());
+                if (to > from) pose->items.push_back({ranks ? (*ranks)[static_cast<size_t>(li)] : -1, from, to});
             }
-        };
-    walk(m.roots, xf, z0, opa0);
 
-    // The priority list in force (front to back) orders this motion's items; depth sorting later
-    // keeps this order between items at the same depth.
-    const std::vector<int>* order = nullptr;
-    for (const auto& [pt, list] : m.priority) {
-        if (pt <= t + 1e-4f && !list.empty()) order = &list;
+            if (L.children.empty()) continue;
+            if (L.meshTransform && (L.meshSyncChildMask & 8) != 0 && mesh && cur->hasRect) {
+                bend.kind = Step::Kind::Mesh;
+                bend.w = cur->rw, bend.h = cur->rh, bend.ox = cur->rox, bend.oy = cur->roy;
+                bend.mesh = mesh;
+                bend.up = mine;
+                mine = &bend;
+            }
+            // A stencil layer (type 12) masks what is under it (0x1004958b copies stencilType to
+            // each draw's chain, 0x10049287 links it to the stencil above).
+            const bool stencil = L.type == 12 && (L.stencilType & 3) != 0 && (L.stencilType & 4) != 0;
+            if (stencil) stencils.push_back(&L);
+            layers<Anchors>(m, L.children, t, mine, held, z, opa, ranks, depth);
+            if (stencil) stencils.pop_back();
+        }
     }
-    std::map<int, int> rank;
-    if (order) {
-        for (size_t n = 0; n < order->size(); ++n) rank[(*order)[n]] = static_cast<int>(n);
+};
+
+void EmoteModel::gather(const std::map<std::string, float>& vars, std::vector<float>& out) const {
+    // Both in name order; a variable without a value is 0.
+    out.assign(params_.size(), 0.0f);
+    auto it = vars.begin();
+    for (size_t k = 0; k < params_.size() && it != vars.end();) {
+        const int c = it->first.compare(params_[k]);
+        if (c < 0) {
+            ++it;
+        } else {
+            if (c == 0) out[k] = it->second;
+            ++k;
+        }
     }
-    auto rankOf = [&](int ix) {
-        auto it = rank.find(ix);
-        return it == rank.end() ? -1 : it->second;
-    };
-    std::stable_sort(items.begin(), items.end(),
-                     [&](const auto& a, const auto& b) { return rankOf(a.first) > rankOf(b.first); });
-    for (auto& [ix, drawn] : items) {
-        for (auto& d : drawn) out.push_back(std::move(d));
+}
+
+void EmoteModel::evaluate(const std::map<std::string, float>& vars, float time, Pose& pose) const {
+    gather(vars, pose.next);
+    if (pose.model == this && pose.time == time && pose.vars == pose.next) return;
+    pose.vars.swap(pose.next);
+    pose.model = this, pose.time = time;
+    pose.draws.clear(), pose.stencils.clear(), pose.masks.clear(), pose.items.clear(), pose.maskLabels.clear();
+    Walk walk{*this, pose.vars.data(), &pose, nullptr, {}};
+    walk.motion<false>(base_, time, nullptr, false, 0, 1, 0);
+
+    auto& draws = pose.draws;
+    // Each stencilled image gets its masks' images (by layer label, as the pose has them), by slot.
+    for (const auto& d : draws) {
+        for (uint32_t k = d.stencilAt; k < d.stencilAt + d.stencilCount; ++k) {
+            const std::vector<int>& labels = *pose.maskLabels[k];
+            pose.stencils[k].maskAt = static_cast<uint32_t>(pose.masks.size());
+            for (const auto& m : draws) {
+                if (&m != &d && std::find(labels.begin(), labels.end(), m.label) != labels.end()) pose.masks.push_back(m.slot);
+            }
+            pose.stencils[k].maskCount = static_cast<uint32_t>(pose.masks.size()) - pose.stencils[k].maskAt;
+        }
     }
+    // Back to front by depth.
+    std::stable_sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) { return a.z < b.z; });
+    if (!pose.masks.empty()) {
+        pose.place.resize(draws.size());
+        for (size_t k = 0; k < draws.size(); ++k) pose.place[draws[k].slot] = static_cast<uint32_t>(k);
+        for (auto& m : pose.masks) m = pose.place[m];
+    }
+}
+
+void EmoteModel::anchorPositions(const std::map<std::string, float>& vars,
+                                 std::vector<std::optional<std::array<float, 2>>>& out) const {
+    out.assign(anchors_.size(), std::nullopt);
+    if (anchors_.empty()) return;
+    std::vector<float> values;
+    gather(vars, values);
+    Walk walk{*this, values.data(), nullptr, &out, {}};
+    walk.motion<true>(base_, 0, nullptr, false, 0, 1, 0);
 }
 
 }  // namespace nyan::cs2
