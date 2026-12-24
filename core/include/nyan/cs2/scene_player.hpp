@@ -218,6 +218,9 @@ public:
     const std::string& sceneTitle() const { return title_; }
     // FE script started by the scene (`fesjs`, e.g. an eyecatch), drawn over the stage; may be null.
     FesInstance* overlay() const { return overlay_.get(); }
+    // Where an area of the scene's video memory shows on the screen (FesInstance::sceneWindow): the
+    // topmost shown plane whose window holds all of it.
+    std::optional<VramView> sceneWindow(int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) const;
     // `fesds` display slots: FE scripts running beside the story (Amakano 1's date card, Happiness
     // 2's place card), drawn over the stage; empty where nothing runs.
     const std::array<std::unique_ptr<FesInstance>, 4>& displayScripts() const { return displayScripts_; }
@@ -475,8 +478,14 @@ public:
     bool takeGlobalSaveRequest() { return std::exchange(globalSaveRequested_, false); }
     // `jumpstop` (a new scene's start): Skip to Next Option stops here.
     bool takeJumpStop() { return std::exchange(jumpStop_, false); }
-    // A scene's `baseimg`: 1 take the screen as the base image, 0 clear it, -1 none.
-    int32_t takeBaseImageRequest() { return std::exchange(baseImageRequest_, -1); }
+    // A scene's `baseimg` since the last call: the plane whose pictures become the base image (-1:
+    // it is cleared), and the stage and frame it ran at.
+    struct BaseImageRequest {
+        int32_t plane = -1;
+        uint64_t frame = 0;
+        Stage stage;
+    };
+    std::optional<BaseImageRequest> takeBaseImageRequest() { return std::exchange(baseImageRequest_, std::nullopt); }
     // `skipstop`: skip mode stops here (GameSession).
     bool takeSkipStop() { return std::exchange(skipStop_, false); }
     // `callmestag <label>`: labels of the message window's script to run (see Game::tick).
@@ -628,6 +637,7 @@ private:
     static bool isChoiceOption(const CstLine& line);  // "<id> <scene> <prompt>" after `fselect`
     void chooseOption(const std::vector<std::string>& words);  // such a line, kept as a choice
     void rereadChoices();  // the options before pc_ again, after a load at a choice
+    void rereadSways();    // the pauses and depths of running `mcshake`s an older save lacks
     void soundCommand(const std::string& kind, const std::vector<std::string>& args);
     void soundPlay(int kind, int32_t ch, bool given, std::string name, const std::vector<std::string>& args, size_t next);
     void soundSub(int kind, int32_t ch, const std::string& op, const std::vector<std::string>& args, size_t at);
@@ -943,7 +953,7 @@ private:
     std::string pendingSpeaker_;  // the name line as the scene writes it (WindowState::speaker)
     bool haveName_ = false;
     CstlJoin translationJoin_ = CstlJoin::Breaks;
-    int32_t baseImageRequest_ = -1;
+    std::optional<BaseImageRequest> baseImageRequest_;
     bool collectingChoices_ = false;
     std::vector<std::string>* sourceTexts_ = nullptr;  // choiceSourceTexts: chooseOption adds each line's text
     bool choiceAutosave_ = true;  // the last `fselect`'s third word (choiceAutosave)

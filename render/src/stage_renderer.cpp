@@ -354,6 +354,10 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &surface_.fbo);
         glDeleteTextures(1, &surface_.tex);
     }
+    if (masked_.fbo) {
+        glDeleteFramebuffers(1, &masked_.fbo);
+        glDeleteTextures(1, &masked_.tex);
+    }
     for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
@@ -394,12 +398,37 @@ void StageRenderer::evict() {
     }
 }
 
-bool StageRenderer::captureBase() {
-    if (!displayed_) return false;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, display_.fbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, base_.fbo);
-    glBlitFramebuffer(0, 0, opt_.virtualWidth, opt_.virtualHeight, 0, 0, opt_.virtualWidth, opt_.virtualHeight, GL_COLOR_BUFFER_BIT,
-                      GL_NEAREST);
+bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t frame) {
+    // The plane's window in the shared surface (fitted: the screen's size for one without any) and
+    // what is cut from it: native 116's copy of (vram + base - pos), the size less the window's corner.
+    const auto win = vramWindow(stage, plane);
+    const int w = win ? (*win)[2] - (*win)[0] : opt_.virtualWidth, h = win ? (*win)[3] - (*win)[1] : opt_.virtualHeight;
+    if (w <= 0 || h <= 0) return false;
+    const PlaneXform at = planeXform(stage, plane, frame);
+    PlaneXform flat;
+    flat.posX = std::trunc(at.posX) - std::trunc(at.baseX);
+    flat.posY = std::trunc(at.posY) - std::trunc(at.baseY);
+    flush();
+    glBindFramebuffer(GL_FRAMEBUFFER, base_.fbo);
+    glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(opt_.virtualWidth, opt_.virtualHeight);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, opt_.virtualHeight - h, w, h);
+    auto byPlane = planeItems(stage);
+    const auto pit = stage.planes.find(plane);
+    if (auto it = byPlane.find(plane); it != byPlane.end() && !(pit != stage.planes.end() && pit->second.fill)) {
+        auto depth = [this](const PlaneItem& i) {  // as drawScene
+            return std::isnan(i.img->depth) ? cs2::defaultDepth(i.layer, i.index, mplFaceFrom_) : i.img->depth;
+        };
+        std::stable_sort(it->second.begin(), it->second.end(),
+                         [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
+        drawPlaneContent(stage, plane, it->second, flat, frame, false);
+    }
+    flush();
+    glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     haveBase_ = true;
     return true;
@@ -862,10 +891,25 @@ void StageRenderer::quadCorners(Mode mode, GLuint tex, const Vec2 c[4], float u0
     batch_.insert(batch_.end(), {tl, tr, bl, tr, br, bl});
 }
 
+// cs2::planePerspective of one point's z, or of each lane's (emitEmote's four points at a time).
+template <class T>
+static T perspectiveOf(const T& z) {
+    float d[sizeof(T) / sizeof(float)];
+    std::memcpy(d, &z, sizeof z);
+    for (float& v : d) v = cs2::planePerspective(v);
+    T s;
+    std::memcpy(&s, d, sizeof s);
+    return s;
+}
+
 template <class T>
 std::pair<T, T> StageRenderer::PlaneXform::map(T x, T y) const {
     const T dx = (x - baseX) * scaleX, dy = (y - baseY) * scaleY;
-    const T vx = posX + dx * m00 + dy * m10, vy = posY + dx * m01 + dy * m11;
+    T vx = posX + dx * m00 + dy * m10, vy = posY + dx * m01 + dy * m11;
+    if (perspective) {
+        const T s = perspectiveOf<T>(dx * m02 + dy * m12 + posZ * m22);
+        vx = posX + (dx * m00 + dy * m10 + posZ * m20) * s, vy = posY + (dx * m01 + dy * m11 + posZ * m21) * s;
+    }
     if (!camera) return {vx, vy};
     // cs2.exe 0x5825c0: (v - C) scaled, times the camera's matrix, then C - P added.
     const T ex = (vx - camCX) * camSX, ey = (vy - camCY) * camSY;
@@ -875,6 +919,25 @@ std::pair<T, T> StageRenderer::PlaneXform::map(T x, T y) const {
 StageRenderer::Vec2 StageRenderer::PlaneXform::apply(float x, float y) const {
     const auto [vx, vy] = map(x, y);
     return {vx, vy};
+}
+
+void StageRenderer::planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1,
+                              float v1, uint32_t argb, float alpha, float scale, float ox, float oy) {
+    const int n = xf.perspective && (xf.m02 != 0 || xf.m12 != 0) ? 16 : 1;
+    auto at = [&](int i, int j) {
+        const float s = static_cast<float>(i) / static_cast<float>(n), t = static_cast<float>(j) / static_cast<float>(n);
+        const float tx = p[0].x + (p[1].x - p[0].x) * s, ty = p[0].y + (p[1].y - p[0].y) * s;
+        const float bx = p[3].x + (p[2].x - p[3].x) * s, by = p[3].y + (p[2].y - p[3].y) * s;
+        const Vec2 v = xf.apply(tx + (bx - tx) * t, ty + (by - ty) * t);
+        return Vec2{ox + v.x * scale, oy + v.y * scale};
+    };
+    auto mix = [n](float a, float b, int k) { return k == n ? b : a + (b - a) * static_cast<float>(k) / static_cast<float>(n); };
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const Vec2 c[4] = {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)};
+            quadCorners(mode, tex, c, mix(u0, u1, i), mix(v0, v1, j), mix(u0, u1, i + 1), mix(v0, v1, j + 1), argb, alpha);
+        }
+    }
 }
 
 void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const {
@@ -914,8 +977,16 @@ StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int
     xf.baseY = static_cast<float>(p.baseY);
     xf.posX = (ms.hasPos ? ms.x : static_cast<float>(p.x.value(frame))) + ms.dx;
     xf.posY = (ms.hasPos ? ms.y : static_cast<float>(p.y.value(frame))) + ms.dy;
-    auto r = cs2::rotation2x2(p.rotX + ms.rotX, p.rotY + ms.rotY, p.rotation + ms.rotation);
+    const float rx = p.rotX + ms.rotX, ry = p.rotY + ms.rotY, rz = p.rotation + ms.rotation;
+    auto r = cs2::rotation2x2(rx, ry, rz);
     xf.m00 = r[0], xf.m01 = r[1], xf.m10 = r[2], xf.m11 = r[3];
+    if (rx != 0 || ry != 0 || ms.dz != 0) {
+        auto m = cs2::rotation3x3(rx, ry, rz);
+        auto tiny = [](float v) { return std::fabs(v) < 1e-6f ? 0.0f : v; };  // half and whole turns
+        xf.m02 = tiny(m[2]), xf.m12 = tiny(m[5]), xf.m20 = m[6], xf.m21 = m[7], xf.m22 = m[8];
+        xf.posZ = ms.dz;
+        xf.perspective = xf.m02 != 0 || xf.m12 != 0 || xf.posZ != 0;
+    }
     xf.scaleX = (ms.setScaleX >= 0 ? ms.setScaleX : p.scaleX + ms.addScaleX) * ms.scaleX;
     xf.scaleY = (ms.setScaleY >= 0 ? ms.setScaleY : p.scaleY + ms.addScaleY) * ms.scaleY;
     xf.alpha = (ms.setAlpha >= 0 ? ms.setAlpha : std::clamp(p.alpha.value(frame), 0, 255)) / 255.0f;
@@ -1052,11 +1123,8 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
                 xs[k] = x, ys[k] = y;
             }
         }
-        for (int k = 0; k < 4; ++k) {
-            Vec2 pl = plane.apply(ax + xs[k] * sx, ay + ys[k] * sy);
-            c[k] = {ox + pl.x * scale, oy + pl.y * scale};
-        }
-        quadCorners(mode, tex, c, 0, 0, 1, 1, color, alpha);
+        for (int k = 0; k < 4; ++k) c[k] = {ax + xs[k] * sx, ay + ys[k] * sy};
+        planeQuad(mode, tex, plane, c, 0, 0, 1, 1, color, alpha, scale, ox, oy);
     };
     if (img.solid) {
         // A colour fill loads as a picture of its size, resized as any, REBELLIONS' second resize
@@ -1850,9 +1918,10 @@ void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t 
         cs2::AfterSnap& s = out[static_cast<size_t>(k)];
         s.x = x.posX + a.dx * steps;
         s.y = x.posY + a.dy * steps;
-        s.z = a.dz * steps;
+        s.z = x.posZ + a.dz * steps;
         s.baseX = x.baseX, s.baseY = x.baseY;
         s.m00 = x.m00, s.m01 = x.m01, s.m10 = x.m10, s.m11 = x.m11;
+        s.m02 = x.m02, s.m12 = x.m12, s.m20 = x.m20, s.m21 = x.m21, s.m22 = x.m22;
         s.scaleX = x.scaleX, s.scaleY = x.scaleY;
         s.alpha = static_cast<float>(std::lround(std::clamp(x.alpha, 0.0f, 1.0f) * 255.0f));
         s.color = x.color;
@@ -1869,6 +1938,9 @@ StageRenderer::PlaneXform StageRenderer::afterXform(const PlaneXform& like, cons
     // puts plane-local (ox, oy) where (0, 0) would go.
     x.baseX = s.baseX + d.ox, x.baseY = s.baseY + d.oy;
     x.m00 = s.m00, x.m01 = s.m01, x.m10 = s.m10, x.m11 = s.m11;
+    x.m02 = s.m02, x.m12 = s.m12, x.m20 = s.m20, x.m21 = s.m21, x.m22 = s.m22;
+    x.posZ = s.z;
+    x.perspective = s.m02 != 0 || s.m12 != 0 || s.z != 0;
     x.scaleX = s.scaleX, x.scaleY = s.scaleY;
     x.alpha = s.alpha / 255.0f;
     x.color = s.color;
@@ -1894,8 +1966,9 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     // itself is drawn split and turned too (cs2::afterHead).
     if (p && p->after.count > 0) {
         const cs2::AfterImage& a = p->after;
-        // The plane's surface (the task's +0x164 / +0x168: its VRAM window). Fitted: the screen for
-        // a plane without one (where the engine would divide by 0).
+        // The plane's surface (the task's +0x164 / +0x168: its VRAM window). The screen for a plane
+        // without one is only a stand-in (the engine would divide by 0): no game's scenes give
+        // afterimages to such a plane.
         auto win = vramWindow(stage, n);
         const float w = win ? static_cast<float>((*win)[2]) : static_cast<float>(opt_.virtualWidth);
         const float h = win ? static_cast<float>((*win)[3]) : static_cast<float>(opt_.virtualHeight);
@@ -1921,6 +1994,106 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     }
 }
 
+// A plane with a mask image on it (`\\ma`: Amakano 2's split screens and round portrait cut-outs),
+// composed as the engine composes every plane: its images into the plane's window of video memory in
+// their depth order, one after another (Happiness 2 0x64d550). sscript's load keeps the option word
+// as a number (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4 in object +760: Happiness 2 0x01d76c..0x01d8d8,
+// Nekopara 0x01c1dd, Amakano 2 0x01cfbc, Hatsumira 0x01a302, Fruit 0x01705c), and the commit hands
+// it to the picture (native 728, cs2.exe 0x55a5d0 -> kcImage +0x4c). The composer reads it there
+// (0x4837f0) and draws such a picture with another routine (0x58c8c0's table 0x9956f4): where it
+// lies, the alpha of what is composed so far becomes ((alpha + 1) * (m + 1) - 1) >> 8, m the
+// picture's byte number - 1 (0x58e3c0; Amakano 2 0x61a2f0, Cyanotype 0x58ea50, Nekopara 0x688ee0,
+// grisaia.exe 0x540390, REBELLIONS 0x556e40). So images above the mask keep their alpha. A pixel's
+// bytes are blue, green, red, alpha: `\\mr` reads the blue. Happiness 2's only `\\mr` mask (6 uses)
+// is grey and opaque, its fade in the colour. Beside the mask nothing on the plane shows: every
+// update sscript cuts each plane's rectangle (+764) down to its mask pictures' (0x092ef4, native
+// 218) and clips all the plane's pictures to it (0x097efb, native 339 -> message 0x127; the same in
+// Fruit, Nekopara, Amakano 2, Hatsumira, Cyanotype and Yukikoi).
+GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
+                                    uint64_t frame, float& width, float& height) {
+    const auto win = vramWindow(stage, n);
+    const int w = std::clamp(win ? (*win)[2] : opt_.virtualWidth, 1, 4096);
+    const int h = std::clamp(win ? (*win)[3] : opt_.virtualHeight, 1, 4096);
+    width = static_cast<float>(w), height = static_cast<float>(h);
+    GLint fboWas = 0, vp[4];
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fboWas);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    if (!masked_.fbo || maskedW_ != w || maskedH_ != h) {
+        if (masked_.fbo) {
+            glDeleteFramebuffers(1, &masked_.fbo);
+            glDeleteTextures(1, &masked_.tex);
+        }
+        glGenTextures(1, &masked_.tex);
+        glBindTexture(GL_TEXTURE_2D, masked_.tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        setTexParams(GL_LINEAR);
+        glGenFramebuffers(1, &masked_.fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, masked_.fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, masked_.tex, 0);
+        maskedW_ = w, maskedH_ = h;
+    }
+    const float targetWWas = targetW_, targetHWas = targetH_;
+    const GLuint maskWas = screenMask_;
+    const Rect maskRectWas = screenMaskRect_;
+    const uint8_t maskChannelWas = screenMaskChannel_;
+    screenMask_ = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, masked_.fbo);
+    glViewport(0, 0, w, h);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(w, h);
+    const PlaneXform flat;
+    auto draw = [&](const PlaneItem& it, ImageMask* mask) {
+        auto sh = opt_.imageShift.find({it.layer, it.index});
+        const float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
+        const float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
+        drawImage(*it.img, frame, flat, 1.0f, 0, 0, sx + it.offX, sy + it.offY, mask);
+    };
+    float x0 = 0, y0 = 0, x1 = width, y1 = height;
+    for (const auto& it : items) {
+        if (it.img->maskChannel == 0) continue;
+        ImageMask m;
+        draw(it, &m);
+        if (!m.tex) {  // a mask picture that did not load has no rectangle: the plane shows nothing
+            x1 = x0, y1 = y0;
+            continue;
+        }
+        x0 = std::max(x0, std::floor(m.rect.x)), y0 = std::max(y0, std::floor(m.rect.y));
+        x1 = std::min(x1, std::ceil(m.rect.x + m.rect.w)), y1 = std::min(y1, std::ceil(m.rect.y + m.rect.h));
+    }
+    GLint boxWas[4];  // the plane's own clip, which the caller turns on again
+    glGetIntegerv(GL_SCISSOR_BOX, boxWas);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(static_cast<GLint>(x0), static_cast<GLint>(height - y1), static_cast<GLsizei>(std::max(0.0f, x1 - x0)),
+              static_cast<GLsizei>(std::max(0.0f, y1 - y0)));
+    for (const auto& it : items) {
+        if (it.img->maskChannel == 0) {
+            draw(it, nullptr);
+            continue;
+        }
+        ImageMask m;
+        draw(it, &m);
+        if (!m.tex) continue;
+        flush();
+        // The surface holds premultiplied colour: its colour goes down with its alpha.
+        glBlendFuncSeparate(GL_ZERO, GL_SRC_ALPHA, GL_ZERO, GL_SRC_ALPHA);
+        screenMask_ = m.tex, screenMaskRect_ = m.rect;
+        screenMaskChannel_ = cs2::maskByteChannel(it.img->maskChannel);
+        quad(Mode::Solid, 0, m.rect, 0, 0, 0, 0, 0xFFFFFFFFu, 1.0f);
+        flush();
+        screenMask_ = 0;
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }
+    flush();
+    glDisable(GL_SCISSOR_TEST);
+    glScissor(boxWas[0], boxWas[1], boxWas[2], boxWas[3]);
+    screenMask_ = maskWas, screenMaskRect_ = maskRectWas, screenMaskChannel_ = maskChannelWas;
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fboWas));
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    begin(static_cast<int>(targetWWas), static_cast<int>(targetHWas));
+    return masked_.tex;
+}
+
 void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
                                      const PlaneXform& xf, uint64_t frame, bool clip) {
     auto pit = stage.planes.find(n);
@@ -1930,9 +2103,8 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         // of the plane: a rectangle of its size from the plane's origin, in the plane's colour at its
         // opacity (one ARGB word, so `blend` / `fade` set the fill's alpha); the plane's images are
         // not shown.
-        Vec2 c[4] = {xf.apply(0, 0), xf.apply(static_cast<float>(p->fillWidth), 0),
-                     xf.apply(static_cast<float>(p->fillWidth), static_cast<float>(p->fillHeight)),
-                     xf.apply(0, static_cast<float>(p->fillHeight))};
+        const float fw = static_cast<float>(p->fillWidth), fh = static_cast<float>(p->fillHeight);
+        const Vec2 c[4] = {xf.apply(0, 0), xf.apply(fw, 0), xf.apply(fw, fh), xf.apply(0, fh)};
         quadCorners(Mode::Solid, 0, c, 0, 0, 0, 0, (xf.color & 0xFFFFFFu) | 0xFF000000u, xf.alpha);
         return;
     }
@@ -2003,50 +2175,34 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         // The clip is the plane's picture, its top-left at the plane's local origin.
         if (PlaneVideo* v = planeVideo(n, *p, frame)) {
             float w = static_cast<float>(v->video->width()), h = static_cast<float>(v->video->height());
-            Vec2 c[4] = {xf.apply(0, 0), xf.apply(w, 0), xf.apply(w, h), xf.apply(0, h)};
-            quadCorners(Mode::Texture, v->tex, c, 0, 0, 1, 1, xf.color | 0xFF000000u,
-                        xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
+            const Vec2 c[4] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+            planeQuad(Mode::Texture, v->tex, xf, c, 0, 0, 1, 1, xf.color | 0xFF000000u,
+                      xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         }
     }
-    // A mask image on the plane (`\\ma`, Amakano 2's split screens and round portrait cut-outs) is
-    // not drawn: one channel of it limits where the plane's other images show. sscript's load keeps
-    // the option word as the channel (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4 in object +760: Happiness 2
-    // 0x01d76c..0x01d8d8, Nekopara 0x01c1dd, Amakano 2 0x01cfbc, Hatsumira 0x01a302, Fruit
-    // 0x01705c), and the commit hands it to the picture (Happiness 2 sscript 0x096923: native 728
-    // with the handle, cs2.exe 0x55a5d0 -> kcImage +0x4c by 0x594d50; an FE MASK column goes the
-    // same way, 0x653fc0 / 0x5607f0; grisaia.exe's setter 0x5446e0). Where the draw reads it was
-    // not found, so which channel each value takes is fitted: 1-3 red, green, blue, 4 alpha.
-    // Happiness 2's only `\\mr` mask (6 uses) is opaque with its fade in the colour, so read as
-    // alpha it masked nothing and the close-ups ended in hard edges; read as red they fade out.
-    const GLuint savedMask = screenMask_;
-    const Rect savedMaskRect = screenMaskRect_;
-    const uint8_t savedMaskChannel = screenMaskChannel_;
-    for (const auto& it : items) {
-        if (it.img->maskChannel == 0) continue;
-        auto sh = opt_.imageShift.find({it.layer, it.index});
-        float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
-        float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-        ImageMask m;
-        drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY, &m);
+    if (std::any_of(items.begin(), items.end(), [](const PlaneItem& it) { return it.img->maskChannel != 0; })) {
         flush();
-        screenMask_ = m.tex;
-        screenMaskRect_ = m.rect;
-        screenMaskChannel_ = static_cast<uint8_t>(std::clamp<int>(it.img->maskChannel, 1, 4) - 1);
-        if (!m.tex) screenMaskRect_ = {0, 0, 0, 0};
-        break;
-    }
-    for (const auto& it : items) {
-        if (it.img->maskChannel != 0) continue;
-        auto sh = opt_.imageShift.find({it.layer, it.index});
-        float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
-        float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-        drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
-    }
-    if (screenMask_ != savedMask || screenMaskRect_.w != savedMaskRect.w || screenMaskChannel_ != savedMaskChannel) {
+        if (stencil) glDisable(GL_STENCIL_TEST);
+        if (scissor) glDisable(GL_SCISSOR_TEST);
+        const uint8_t blend = blendMode_;
+        float w = 0, h = 0;
+        const GLuint tex = maskedSurface(stage, n, items, frame, w, h);
+        if (blend) setBlendMode(blend);
+        if (stencil) glEnable(GL_STENCIL_TEST);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        const Vec2 c[4] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+        premul_ = true;
+        planeQuad(Mode::Texture, tex, xf, c, 0, 1, 1, 0, xf.color | 0xFF000000u,
+                  xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         flush();
-        screenMask_ = savedMask;
-        screenMaskRect_ = savedMaskRect;
-        screenMaskChannel_ = savedMaskChannel;
+        premul_ = false;
+    } else {
+        for (const auto& it : items) {
+            auto sh = opt_.imageShift.find({it.layer, it.index});
+            float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
+            float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
+            drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
+        }
     }
     if (stencil || scissor) {
         flush();
@@ -2066,7 +2222,7 @@ void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLa
     if (!t) return;
     PlaneXform xf;
     cameraXform(stage, frame, xf);
-    int32_t alpha = std::clamp(p.alpha.value(frame), 0, 255);
+    int32_t alpha = cs2::particleLayerOpacity(p.alpha.value(frame));
     auto quads = cs2::projectParticles(*p.effect, static_cast<float>(opt_.virtualWidth), static_cast<float>(opt_.virtualHeight), alpha);
     // The layer's own blend (the plugin's, cs2::ParticleEffect::blend()), then the one before.
     const uint8_t before = blendMode_;

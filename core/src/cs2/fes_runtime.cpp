@@ -741,7 +741,10 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             o.width = a, o.height = b;
             o.hitW = a, o.hitH = b;
         }
-        else if (col == "VRAM" && pairOf(v, a, b)) o.vramX = a, o.vramY = b;
+        else if (col == "VRAM" && pairOf(v, a, b)) {  // sums too: `a+b,c+d`
+            const size_t comma = v.find(',');
+            o.vramX = num(v.substr(0, comma)), o.vramY = num(v.substr(comma + 1));
+        }
         else if (col == "POS2" || col == "SIZE2") {
             // "$str900:3": position/size of frame 3 of the image named by string variable 900.
             size_t colon = v.find(':');
@@ -2175,9 +2178,10 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // Fruit's load screen draws its plane with 0 frames every frame: one DRAW after another over
         // the menu already shown. Restarting the fade each frame kept the picture from before the
         // menu, black at the title.
-        // Fitted, in no exe read: a hidden container appears, fading in over the frames (none of the
-        // three exes reads or sets its display here). Fruit's in-game save screen relies on it (its
-        // plane starts hidden and is never shown otherwise); how grisaia.exe shows it is not found.
+        // A hidden plane stays hidden (none of the three exes reads or sets its display here); once
+        // given `draw`, what it holds may show through a plane of the script that started this one, shownThrough(),
+        // or of the scene that did, shownInScene().
+        if (o.type == "PLANE") o.drawn = true;
         const bool makesDraw = o.type == "PLANE" && !drawObjThere(frame_);
         if (makesDraw) {
             // The engine's DRAW: set up in the update after its `draw`, started in the next, the
@@ -2193,12 +2197,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             drawObjGone_ = frame_ + frames + (twice ? 2 : 3);
             drawObjHold_ = drawObjGone_;
         }
-        if (!o.disp) {
-            o.disp = true;
-            int32_t frames = std::max(0, arg(0, 0));
-            int32_t to = o.alpha.to;
-            o.alpha = frames ? Tween{0, to, frame_, static_cast<uint32_t>(frames)} : Tween::constant(to);
-        } else if (makesDraw && !wiping(frame_)) {
+        if (worldAlpha(o, frame_) > 0 && makesDraw && !wiping(frame_)) {
             wipe_ = ScreenWipe{};
             wipe_.start = frame_;
             wipe_.frames = static_cast<uint32_t>(std::max(1, arg(0, 30)));
@@ -2791,7 +2790,10 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
     float sx = o.scaleX.value(frame) / 100.0f * ms.scaleX;
     float sy = o.scaleY.value(frame) / 100.0f * ms.scaleY;
     // x/y tilts show on strings; a PLANE's are not drawn (Cyanotype's choice screen tilts its
-    // strings and planes by 45 and swings back only the strings, over flat bars). The image kinds
+    // strings and planes by 45 and swings back only the strings, over flat bars). Fitted: the engine
+    // does hand a PLANE its x/y turn as a matrix (Nekopara's cs2.exe 0x65cca0 -> message 0x39 ->
+    // 0x6822c0) and draws planes in perspective (0x67dab0); held back until a PC screenshot of a
+    // choice screen shows whether its bars are drawn tilted. The image kinds
     // keep one angle: their motion apply (amakanoPE.exe 0x602d80, vtable slot 2 of kcFEScriptObj
     // Image, CImage, Button, Panel, ...) takes only z from the motion's record (+0x7c of the
     // rotation at +0x74), where planes and strings (0x6045b0) take all three. Amakano 1's title
@@ -2833,7 +2835,46 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
     return t;
 }
 
+// A PLANE shows an area of the FE layer's video memory, and what lies in a plane is drawn at that
+// plane's VRAM place whether the plane itself shows or not (grisaia.exe 0x5e2630: the plane's box,
+// its DISP not looked at; 0x5233a0: the image put there, shown by its own DISP). A script started
+// with `execfes` gets its parent's layer (message 0x146 at 0x4f82bb), so both share that memory, and
+// a hidden plane of the child is seen through a shown plane of the parent on the same place. Fruit's
+// save screen in the game is shown so: its plane is never shown there, the settings' plane under it
+// has the same VRAM. Only planes with the same VRAM place are matched, and taps reach it as if it
+// were shown (fitted: the hit test's way through the memory was not read). Fitted as well: only for
+// a plane the script has given `draw`, as shownInScene; other screens' hidden planes at a shown
+// parent plane's place stay unseen until shown (the parents' own fades around them not followed).
+const FesInstance::Object* FesInstance::shownThrough(const Object& o, const FesInstance*& owner) const {
+    if (o.disp || !o.drawn || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return nullptr;
+    for (owner = parent_; owner; owner = owner->parent_) {
+        for (const auto& p : owner->objects_) {
+            if (p.disp && p.type == "PLANE" && p.vramX == o.vramX && p.vramY == o.vramY) return &p;
+        }
+    }
+    return nullptr;
+}
+
+// The screens a scene runs (`fes`, `fesjs`, `fex`) are given the layer the scene's own planes are in
+// (Amakano 2's sscript 0x07da75: native 449 with the layer it draws on; its cs2.exe 0x5deb80 sends
+// message 0x154, which 0x5b72b0 keeps at +0x19c, as a script started by `execfes` gets its parent's
+// at 0x5b4cc0), so a hidden plane there is seen through the scene's planes. Amakano 2's map screen is shown so: its plane is hidden and only given `draw`, and its
+// VRAM place lies in the window of a scene plane just where that plane's base and position bring it
+// to the screen's corner (both editions, whose planes differ in size). Fitted: only for a plane the
+// script has given `draw`; a scene plane's turn and scale are not followed.
+std::optional<VramView> FesInstance::shownInScene(const Object& o, uint64_t frame) const {
+    if (o.disp || !o.drawn || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return std::nullopt;
+    const FesInstance* root = this;
+    while (root->parent_) root = root->parent_;
+    return root->sceneWindow ? root->sceneWindow(o.vramX, o.vramY, o.width, o.height, frame) : std::nullopt;
+}
+
 FesInstance::Affine FesInstance::worldTransform(const Object& o, uint64_t frame, int depth) const {
+    const FesInstance* owner = nullptr;
+    if (depth == 0) {
+        if (const Object* p = shownThrough(o, owner)) return owner->worldTransform(*p, frame);
+        if (const auto w = shownInScene(o, frame)) return {1, 0, 0, 1, w->dx, w->dy};
+    }
     Affine t = transform(o, frame);
     if (!o.parent.empty() && depth < 16) {
         auto it = byName_.find(o.parent);
@@ -2845,7 +2886,13 @@ FesInstance::Affine FesInstance::worldTransform(const Object& o, uint64_t frame,
 }
 
 float FesInstance::worldAlpha(const Object& o, uint64_t frame, int depth) const {
-    if (!o.disp && depth == 0) return 0;
+    if (!o.disp && depth == 0) {
+        const FesInstance* owner = nullptr;
+        const Object* p = shownThrough(o, owner);
+        if (p) return owner->worldAlpha(*p, frame);
+        const auto w = shownInScene(o, frame);
+        return w ? w->alpha : 0;
+    }
     // A PARENT passes on its opacity, not its DISP: Cyanotype's tips text (`ind`, PARENT pl_text)
     // shows while pl_text, declared hidden, fades from `blend 0` to 255 (the fade motion only
     // writes the opacity, mot.int motFade; DISP is a field of its own).

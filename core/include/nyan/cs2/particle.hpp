@@ -159,5 +159,10 @@ struct ParticleQuad {
 // Records whose draw flag is 0 are left out. Each corner keeps its own colour and alpha, which the
 // renderer blends across the quad as D3D does (a two-triangle strip, 0x580bf0 type 5).
 std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha);
+// A layer's opacity as the engine keeps it for that: 255 and over made 0x100, so that a full layer
+// leaves its records' alpha whole (Happiness 2's cs2.exe 0x4fddf0 case 0x146, the same in Amakano 1's
+// 0x587a10, Cyanotype's 0x4fe5c0 and, as 0x134, REBELLIONS's 0x486310; a new layer starts at 0x100,
+// Happiness 2 0x4fc8a0).
+constexpr int32_t particleLayerOpacity(int32_t blend) { return blend < 0 ? 0 : blend < 0xff ? blend : 0x100; }
 
 }  // namespace nyan::cs2

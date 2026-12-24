@@ -133,6 +133,7 @@ int32_t randomBetween(int32_t lo, int32_t hi);
 // Evaluated transform contributions of a set of motions at a given frame.
 struct MotionState {
     float dx = 0, dy = 0;          // added offset
+    float dz = 0;                  // added to a plane's position z (shake)
     bool hasPos = false;           // Move overrides position
     float x = 0, y = 0;
     float scaleX = 1, scaleY = 1;  // multiplied
@@ -158,6 +159,21 @@ float addedValue(const std::vector<Motion>& motions, Motion::Kind kind, int axis
 // drawn flat: the 2x2 that takes a local offset (x, y) to (x m00 + y m10, x m01 + y m11). Positive
 // z turns clockwise on the y-down screen; a y tilt narrows by cos, 180 mirrors.
 std::array<float, 4> rotation2x2(float degX, float degY, float degZ);
+// The whole matrix, row by row (its first two rows' first two columns are rotation2x2's).
+std::array<float, 9> rotation3x3(float degX, float degY, float degZ);
+// What a vertex's z makes of its distance from the plane's position (grisaia.exe 0x52e8c0, cs2.exe
+// 0x57ca10): 1000 / (1000 - z), nothing from 1000 on.
+float planePerspective(float z);
+
+// Which channel of a mask picture its number (StageImage::maskChannel, 1..4) reads, as 0-3 red, green,
+// blue, alpha: the engine takes the pixel's byte number - 1 of B, G, R, A (cs2.exe 0x58e3c0).
+constexpr uint8_t maskByteChannel(int number) { return number <= 1 ? 2 : number == 2 ? 1 : number == 3 ? 0 : 3; }
+
+// Where an area of the scene's video memory shows on the screen, through one of its planes.
+struct VramView {
+    float dx = 0, dy = 0;  // the area's corner on the screen
+    float alpha = 1;
+};
 
 // One image slot, e.g. `cg 0`. Everything is in virtual-screen pixels.
 struct StageImage {
@@ -187,8 +203,9 @@ struct StageImage {
 
     int32_t plane = 0;                // plane this image is drawn through
     // `\mr` `\mg` `\mb` `\ma` after the image's numbers (sscript's load, Amakano 0x01cfb6: object
-    // field +760 = 1..4, native 728 -> kcImage +0x4c): the image is its plane's mask, that channel
-    // limiting where the plane's other images show; it is not drawn itself. 0: an ordinary image.
+    // field +760 = 1..4, native 728 -> kcImage +0x4c): the image is a mask on its plane, limiting
+    // what the images under it show where it lies (StageRenderer::maskedSurface); it is not drawn
+    // itself. 0: an ordinary image.
     uint8_t maskChannel = 0;
     // `\lr` `\ud` `\r90` `\r180` `\r270` after the image's numbers (sscript's load, Amakano
     // 0x01cd75: object +756 |= 1, 2, 0x10, 0x20, 0x30; then 0x095931 calls native 727 with 1 / 0 and
@@ -402,9 +419,10 @@ struct AfterImage {
 // A plane as an afterimage snapshot holds it (cs2.exe 0x4e70c0: base, position, scale, the matrix
 // sscript sets (native 344, message 0x39) and the colour word's opacity byte).
 struct AfterSnap {
-    float x = 0, y = 0, z = 0;  // position; z only from the dz steps
+    float x = 0, y = 0, z = 0;  // position
     float baseX = 0, baseY = 0;
     float m00 = 1, m01 = 0, m10 = 0, m11 = 1;  // row vectors: v' = (v - base) * scale * M + pos
+    float m02 = 0, m12 = 0, m20 = 0, m21 = 0, m22 = 1;  // the matrix's z column and row
     float scaleX = 1, scaleY = 1;
     float alpha = 255;
     uint32_t color = 0xFFFFFFFF;  // the plane's `color` then: a copy keeps its snapshot's (0x4e8dd0's 0x57b940)

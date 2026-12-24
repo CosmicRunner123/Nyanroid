@@ -63,8 +63,10 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     // Cyanotype's cs2.exe (2.6.1.90) shrinks by blocks (0x58d700), as the 2.6.1.76 to 2.6.1.92 exes
     // here (Nekopara, Hatsumira, LSG, Amakano 2, Yukikoi, Happiness 2: the same code); grisaia.exe
     // (2.6.1.70) by spans (0x53d810), as the 2.6.1.72 to 2.6.1.74 ones (Labyrinth, Eden, Himawari,
-    // Amakano 1, Amakano+, Amakano Second Season+). Older (REBELLIONS, Ikinari): not looked at; no
-    // scene of theirs shrinks a picture that far.
+    // Amakano 1, Amakano+, Amakano Second Season+). REBELLIONS.exe shrinks by the same spans (0x566d10
+    // -> 0x541810 -> 0x541740: the box 0x555be0 under a quarter, else the bilinear 0x5564a0 with
+    // 0x53d270's 15-bit steps and weights). Ikinari's packed exe can't be read: taken as
+    // REBELLIONS's and Fruit's, the nearest to it in age.
     ro.blockShrink = game_->engineVersion() >= 0x000200060001004Cull;
     ro.resizeAfterBlur = game_->resizesAfterBlur();
     // Save thumbnails: "@save:<slot>:<version>".
@@ -373,10 +375,10 @@ void GameSession::step() {
     // A movie that couldn't start has already let the story go on; one playing holds it in Movie.
     if (!game_->flow() && p.state() == State::Ended) game_->startNewGame();  // no flow script: loop the story
     if (game_->takeConfigShowsWindow()) windowHidden_ = false;
-    // A scene's `baseimg`: the screen as last shown (ScenePlayer::takeBaseImageRequest).
-    if (const int32_t r = p.takeBaseImageRequest(); r >= 0) {
+    // A scene's `baseimg`: a plane's pictures (ScenePlayer::takeBaseImageRequest).
+    if (const auto r = p.takeBaseImageRequest()) {
         std::vector<cs2::FesQuad> base;
-        if (r == 1 && renderer_->captureBase()) {
+        if (r->plane >= 0 && renderer_->captureBase(r->stage, r->plane, r->frame)) {
             cs2::FesQuad q;
             q.texture = StageRenderer::kBaseTexture;
             const float W = static_cast<float>(game_->config().width), H = static_cast<float>(game_->config().height);

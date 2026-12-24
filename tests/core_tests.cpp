@@ -397,6 +397,9 @@ void testFilmNoise() {
     CHECK_EQ(rs[1].v[0].v == 0.5f && rs[1].v[3].u == 0.625f && rs[1].v[3].v == 0.8125f, true);
     // Only the scratch shows at first.
     CHECK_EQ(projectParticles(*e, 1280, 720, 256).size(), static_cast<size_t>(1));
+    CHECK_EQ(particleLayerOpacity(255), 256);  // a full layer keeps its records' alpha
+    CHECK_EQ(particleLayerOpacity(254), 254);
+    CHECK_EQ(particleLayerOpacity(-3), 0);
     CHECK_EQ(rs[2].pos[1] == 200.0f && rs[2].scale[0] >= 0.1f && rs[2].scale[0] <= 0.2f, true);
     for (int k = 3; k < 8; ++k) CHECK_EQ(rs[k].draw == 0 && rs[k].pos[2] == static_cast<float>(k - 2), true);
     // Both patches show in updates 4-5, 8-9, ... (a turn after more than one frame).
@@ -3443,6 +3446,17 @@ void testVoicesAndShake() {
             CHECK_EQ(evaluate(img.motions, at + 5).dx, 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 15).dx, hold ? 0.0f : 5.0f);
             CHECK_EQ(evaluate(img.motions, at + 35).dx, 5.0f);
+            // A save from before the hold was kept: the load takes it from the scene's line.
+            auto r = q.capture();
+            CHECK_EQ(r.has_value(), true);
+            for (Stage* st : {&r->pending, &r->shown}) {
+                Motion& m = st->layer(Layer::Cg).at(0).motions.front();
+                m.period = 10, m.a[3] = 0;
+            }
+            q.load(*r, 512, 1024);
+            const auto& back = q.stage().layer(Layer::Cg).at(0);
+            CHECK_EQ(back.motions.front().period, hold ? 30u : 10u);
+            CHECK_EQ(evaluate(back.motions, back.motions.front().start + 15).dx, hold ? 0.0f : 5.0f);
         }
 
         // `spline_r` (motSpline_r): from the plane's angle (10) through 30 and 40 degrees on z; the
@@ -4806,8 +4820,9 @@ void testSceneFlow() {
             p.tick();
             p.revealAll();
             p.advance();
-            CHECK_EQ(p.takeBaseImageRequest(), 1);
-            CHECK_EQ(p.takeBaseImageRequest(), -1);
+            const auto base = p.takeBaseImageRequest();
+            CHECK_EQ(base.has_value() && base->plane == 0, true);
+            CHECK_EQ(p.takeBaseImageRequest().has_value(), false);
             bool seen = false, shownAgain = false;
             for (int k = 0; k < 120 && p.state() != ScenePlayer::State::Input; ++k) {
                 p.tick();
@@ -4817,7 +4832,8 @@ void testSceneFlow() {
             CHECK_EQ(seen, true);
             CHECK_EQ(shownAgain, true);
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
-            CHECK_EQ(p.takeBaseImageRequest(), 0);
+            const auto clear = p.takeBaseImageRequest();
+            CHECK_EQ(clear.has_value() && clear->plane == -1, true);
         }
         {
             VarStore vars;
@@ -4854,6 +4870,69 @@ std::string fesFile(const std::string& text) {
     putLE32(out, static_cast<uint32_t>(text.size()));
     putLE32(out, 0);
     return out + z;
+}
+
+// What a script started with `execfes` holds in a hidden plane shows through its parent's shown plane
+// on the same VRAM place, at that plane's place and opacity (they share the FE layer's memory); a
+// plane elsewhere in it stays hidden, and a `draw` shows neither.
+void testHiddenPlaneThroughParent() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-through-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"under.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT POS SIZE PRI DISP VRAM\npl 7,9 64,64 100 1 640,0\n"
+                              "#START\npl blend 51\nexecfes over\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+        {"over.fes", fesFile("#DEFINE\nPLANE pl[3]\nCIMAGE c\nCIMAGE d\nCIMAGE e\n#OBJECT SIZE PRI DISP VRAM\n"
+                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE DISP PL\n"
+                             "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\ne 0xFF708090 8,8 1 pl[2]\n"
+                             "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
+        {"inscene.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 0 640+20,12\n"
+                                "#OBJECT COLOR SIZE DISP PL\nc 0xFF102030 8,8 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "under", 0, nullptr, nullptr);
+        CHECK_EQ(fes != nullptr, true);
+        if (fes) {
+            for (uint64_t f = 1; f <= 10; ++f) fes->tick(f);
+            int shown = 0, other = 0;
+            for (const auto& q : fes->draw(10)) {
+                if ((q.color & 0xFFFFFF) == 0x405060 || (q.color & 0xFFFFFF) == 0x708090) ++other;  // no place shown, or no `draw`
+                if ((q.color & 0xFFFFFF) != 0x102030) continue;
+                ++shown;
+                CHECK_EQ(std::lround(q.alpha * 255), 51L);
+                CHECK_EQ(std::lround(q.x[0]), 7L);
+                CHECK_EQ(std::lround(q.y[0]), 9L);
+            }
+            CHECK_EQ(shown, 1);
+            CHECK_EQ(other, 0);
+        }
+        // A screen a scene runs shares the scene's memory: its hidden plane, once given `draw`, shows
+        // where a scene plane brings its place (an area written as sums).
+        auto screen = FesInstance::load(assets, vars, "inscene", 0, nullptr, nullptr);
+        CHECK_EQ(screen != nullptr, true);
+        if (screen) {
+            screen->sceneWindow = [](int32_t x, int32_t y, int32_t w, int32_t h, uint64_t) -> std::optional<VramView> {
+                if (x != 660 || y != 12 || w != 64 || h != 64) return std::nullopt;
+                return VramView{30, 40, 0.5f};
+            };
+            for (uint64_t f = 1; f <= 10; ++f) screen->tick(f);
+            int shown = 0;
+            for (const auto& q : screen->draw(10)) {
+                if ((q.color & 0xFFFFFF) != 0x102030) continue;
+                ++shown;
+                CHECK_EQ(std::lround(q.x[0]), 30L);
+                CHECK_EQ(std::lround(q.y[0]), 40L);
+                CHECK_EQ(std::lround(q.alpha * 10), 5L);
+            }
+            CHECK_EQ(shown, 1);
+        }
+    }
+    fs::remove_all(dir);
 }
 
 // The choice screen beside the menus, the log and the hidden window: sscript's choice state and
@@ -6920,6 +6999,7 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testHiddenPlaneThroughParent();
     testWindowOrder();
     testFesEngineRules();
     testFesFocusRules();

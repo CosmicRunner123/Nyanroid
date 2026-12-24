@@ -439,6 +439,23 @@ std::string ScenePlayer::stepText(int32_t step, bool* utf8) const {
     return out;
 }
 
+std::optional<VramView> ScenePlayer::sceneWindow(int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) const {
+    std::optional<VramView> found;
+    for (const auto& [n, d] : layout_.planes) {
+        const auto it = shown_.planes.find(n);
+        const Plane* p = it == shown_.planes.end() ? nullptr : &it->second;
+        const int32_t vx = p && p->hasVram ? p->vramX : d.vramX, vy = p && p->hasVram ? p->vramY : d.vramY;
+        const int32_t vw = p ? p->width : d.width, vh = p ? p->height : d.height;
+        if (!(p ? p->visible && !p->fill : d.disp) || x < vx || y < vy || x + w > vx + vw || y + h > vy + vh) continue;
+        VramView s;
+        s.dx = static_cast<float>((p ? p->x.value(frame) - p->baseX : d.posX - d.baseX) + x - vx);
+        s.dy = static_cast<float>((p ? p->y.value(frame) - p->baseY : d.posY - d.baseY) + y - vy);
+        s.alpha = p ? static_cast<float>(std::clamp(p->alpha.value(frame), 0, 255)) / 255.0f : 1.0f;
+        found = s;
+    }
+    return found;
+}
+
 std::string ScenePlayer::messageKey() const {
     if (state_ != State::Input || !scene_) return {};
     return toLowerAscii(sceneName_) + ":" + std::to_string(inputPc_);
@@ -701,6 +718,7 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
             }
         }
     }
+    rereadSways();
     shown_.transition = Transition{};
     nextTransition_ = Transition{};
     title_ = r.title;
@@ -1478,6 +1496,39 @@ void ScenePlayer::rereadChoices() {
     collectingChoices_ = false;
     if (pending_.choices.empty()) pending_.choices = saved;
     shown_.choices = pending_.choices;
+}
+
+void ScenePlayer::rereadSways() {
+    // A save from before mcShake's hold and depth were kept has a sway without them. The slot's last
+    // `mcshake` line before the saved position gives them back when its other numbers are the sway's
+    // (a newer save's sway already has that line's values).
+    if (!scene_) return;
+    const auto& lines = scene_->lines();
+    auto mend = [&](std::vector<Motion>& motions, const char* type, int32_t index) {
+        auto m = std::find_if(motions.begin(), motions.end(), [](const Motion& x) {
+            return x.kind == Motion::Kind::Shake && x.loop && x.a[3] == 0 && x.a[4] == 0;
+        });
+        if (m == motions.end()) return;
+        for (size_t i = std::min(pc_, lines.size()); i-- > 0;) {
+            if (lines[i].type != CstLineType::Command) continue;
+            const auto words = splitArgs(lines[i].text);
+            if (words.size() < 4 || words[0] != type || words[2] != "mcshake") continue;
+            const auto slots = slotList(words[1], vars_, calcPrivate_);
+            if (std::find(slots.begin(), slots.end(), index) == slots.end()) continue;
+            const Motion line = shake(words, true, m->start);
+            if (line.a[0] == m->a[0] && line.a[1] == m->a[1] && line.a[2] == m->a[2] &&
+                line.period - static_cast<uint32_t>(line.a[3]) == m->period) {
+                m->period = line.period, m->a[3] = line.a[3], m->a[4] = line.a[4];
+            }
+            return;
+        }
+    };
+    for (Stage* st : {&pending_, &shown_}) {
+        for (auto [layer, type] : {std::pair{Layer::Bg, "bg"}, {Layer::Cg, "cg"}, {Layer::Eg, "eg"}, {Layer::Fg, "fg"}}) {
+            for (auto& [i, img] : st->layer(layer)) mend(img.motions, type, i);
+        }
+        for (auto& [i, p] : st->planes) mend(p.motions, "pl", i);
+    }
 }
 
 void ScenePlayer::execute(const CstLine& line) {
@@ -2657,6 +2708,9 @@ void ScenePlayer::command(const std::string& text) {
             return;
         }
         overlay_->log = log;
+        overlay_->sceneWindow = [this](int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) {
+            return sceneWindow(x, y, w, h, frame);
+        };
         if (cmd != "fex") {
             // `fes` / `fesjs` open at state 14 step 0, which hides the slots (Amakano 1 0x0c63ca at
             // 0x0c64d2, Happiness 2 0x0d638e, Amakano 2 0x0d574d, Nekopara 0x0cc432); `fex` (states
@@ -2767,16 +2821,19 @@ void ScenePlayer::command(const std::string& text) {
         cancelLabel_ = args.size() >= 2 ? args[1] : std::string();
         return;
     }
-    // `baseimg <n>` (53, 0x077683; Happiness 2 0x079987): the screen as last shown under plane 27 + n
-    // (native 261, the render manager's surface) becomes the FE screen's base image (native 455:
-    // cs2.exe 0x5f41fa puts it on the "base plane", depth 1000, under every story plane); bare, or a
-    // plane out of range, clears it. So it shows under a `fes` screen, which hides the story:
-    // Happiness 2's ending keeps its last picture under the white that fades in. GameSession takes
-    // the request. Fitted: the whole screen, not the plane's own rectangle (plane 0 in all but
-    // three uses, which their screen clears at once).
+    // `baseimg <n>` (53, 0x077683; Happiness 2 0x079987): object 27 + n's pictures become the base
+    // image, under every story plane; bare, or n out of range, clears it. So it shows under a `fes`
+    // screen, which hides the story: Happiness 2's ending keeps its last picture under the white
+    // that fades in. The picture is cut out of the planes' shared surface (native 261: message 0x123,
+    // Happiness 2 0x64dcb0, the surface the image slots are drawn into, so no other plane's
+    // pictures, E-mote bank or window): from the plane's window there plus its base less its
+    // position, the plane's size less its window's corner (nothing left: cleared). Native 455
+    // (message 0x12e, Happiness 2 0x4fc30a, Nekopara 0x5f41fa) puts it at (0, 0) at its own size on
+    // the "base plane", depth 1000. GameSession takes the request.
     if (cmd == "baseimg") {
         const int32_t n = args.size() >= 2 ? argNum(args, 1, -1) : -1;
-        baseImageRequest_ = n >= 0 && n < 32 ? 1 : 0;
+        baseImageRequest_.emplace();
+        if (n >= 0 && n < 32) *baseImageRequest_ = {n, frame_, shown_};
         return;
     }
     // `sceneskip <scene> [label]` / `sceneskip end` (Amakano's sscript 0x084b5f): notes a scene the
@@ -3581,15 +3638,16 @@ Motion ScenePlayer::mcFade(const std::vector<std::string>& args, uint64_t at, in
 // wave with period 2 * frames / count; mcShake does so over and over, and where its kcs takes six
 // parameters (setShakeHold) each sway of <frames> is followed by <hold> frames still (t = time mod
 // (frames + hold), the wave only while t < frames).
-// z is left out. mot.int's motShake / mcShake add z w to the motion's position z (work vector
+// z: mot.int's motShake / mcShake add z w to the motion's position z (work vector
 // m[0x80000018], what pPos's z sets), not to the depth (m[0x8000000c].z, which pBase, pDepth and
 // pPriority set and `pri` uses). An image slot's draw never reads its position z (Fruit's sscript
 // 0x06fd95, Nekopara's 0x0935b3: x and y only; native 732 takes the depth from the base), so an
 // image's z does nothing. A plane's goes to its render node (native 84, Fruit 0x06a9f6, Nekopara
-// 0x08dbaf) and grisaia.exe's draw puts a vertex with z off 0 in perspective (0x531b20 ->
-// 0x533840 / 0x533a40 -> 0x52e8c0); not ported (no plane's position z is drawn here) until a PC
-// capture shows it, as the scenes that shake a plane's z write it with `@`, which the shake
-// handler does not set (native 213 without 212: the calculator's last `@`).
+// 0x08dbaf), whose draw puts a vertex with z off 0 in perspective (grisaia.exe 0x531b20 ->
+// 0x533840 / 0x533a40 -> 0x52e8c0; StageRenderer::PlaneXform), so the plane sways larger and
+// smaller about its position. An `@` in x, y or z stands for whatever the calculator's `@` was last
+// set to (the handler calls native 213 without 212): fitted as 0. Amakano Second Season+ is the one
+// game that shakes z, by `@+2` in some scenes and by a plain 1 or 5 in its others.
 Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint64_t at) {
     Motion m;
     m.kind = Motion::Kind::Shake;
@@ -3602,6 +3660,7 @@ Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint6
     m.a[0] = static_cast<float>(argNum(args, 5, 0));
     m.a[1] = static_cast<float>(argNum(args, 6, 0));
     m.a[3] = static_cast<float>(hold);
+    m.a[4] = static_cast<float>(argNum(args, 7, 0));
     return m;
 }
 
@@ -4490,10 +4549,14 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
     } else if (what == "delay") {
         p.delay = std::max(0, argNum(args, 3, 0));
     } else if (what == "vram") {
-        // `vram <x> [<y>]`: move the plane's window in VRAM; without numbers, back to vram.xml's.
+        // `vram [<x>] [<y>]`: move the plane's window in VRAM; a number left out is vram.xml's for the
+        // plane (Happiness 2's sscript 0x03cdfa: record +716 / +720, `@` counting from them).
+        const auto d = layout_.planes.find(index);
+        const int32_t ownX = d != layout_.planes.end() ? d->second.vramX : 0, ownY = d != layout_.planes.end() ? d->second.vramY : 0;
+        const int32_t curX = p.hasVram ? p.vramX : ownX, curY = p.hasVram ? p.vramY : ownY;
         p.hasVram = args.size() > 3;
-        p.vramX = argNum(args, 3, 0);
-        p.vramY = argNum(args, 4, 0);
+        p.vramX = argNum(args, 3, ownX, curX);
+        p.vramY = argNum(args, 4, ownY, curY);
     } else if (what == "bmode") {
         int32_t m = argNum(args, 3, 0);
         p.blendMode = static_cast<uint8_t>(m >= 0 && m <= 5 ? m : 0);

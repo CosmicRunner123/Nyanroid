@@ -114,6 +114,39 @@ struct StageRendererTest {
         }
         return out;
     }
+    // Where the plane's surface point (x, y) lands on the screen at a frame.
+    static std::pair<float, float> planePoint(StageRenderer& r, const cs2::Plane& p, float x, float y, uint64_t frame) {
+        cs2::Stage stage;
+        stage.planes[1] = p;
+        const auto v = r.planeXform(stage, 1, frame).apply(x, y);
+        return {v.x, v.y};
+    }
+    // Three pixels of the base image (captureBase), 0xRRGGBB.
+    static std::array<uint32_t, 3> basePixels(StageRenderer& r, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c) {
+        std::array<uint32_t, 3> out{};
+        glBindFramebuffer(GL_FRAMEBUFFER, r.base_.fbo);
+        size_t i = 0;
+        for (const auto& at : {a, b, c}) {
+            uint8_t px[4] = {};
+            glReadPixels(at.first, r.opt_.virtualHeight - 1 - at.second, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            out[i++] = uint32_t{px[0]} << 16 | uint32_t{px[1]} << 8 | px[2];
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return out;
+    }
+    // A picture "@mask" of one colour (its width, height and RGBA) for the images that name it.
+    static void maskPicture(StageRenderer& r, int w, int h, std::array<uint8_t, 4> rgba) {
+        r.opt_.externalTexture = [=](const std::string&, int& ow, int& oh, Bytes& out) {
+            ow = w, oh = h;
+            for (int i = 0; i < w * h; ++i) out.insert(out.end(), rgba.begin(), rgba.end());
+            return true;
+        };
+        r.missingTextures_.erase("@mask");
+    }
+    // No picture loads.
+    static void noPictures(StageRenderer& r) {
+        r.opt_.externalTexture = [](const std::string&, int&, int&, Bytes&) { return false; };
+    }
     // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
     // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
     // red of the 4x4 target's middle pixel.
@@ -204,9 +237,7 @@ void testRuby(nyan::render::StageRenderer& r) {
     CHECK_EQ(g.size(), size_t{7});
 }
 
-// A plane's mask image limits the plane through the channel its option names (`\\mr` `\\mg` `\\mb`
-// `\\ma`: sscript's load, Happiness 2 0x01d76c..0x01d8d8, object +760 = 1..4): Happiness 2's
-// `\\mr` mask is opaque, its fade in the colour.
+// The channels a mask can be read through.
 void testMaskChannel(nyan::render::StageRenderer& r) {
     const uint8_t rgba[4] = {200, 100, 50, 255};
     const int want[4] = {200, 100, 50, 255};
@@ -214,6 +245,116 @@ void testMaskChannel(nyan::render::StageRenderer& r) {
         const int got = StageRendererTest::maskedWhite(r, rgba, ch);
         CHECK(std::abs(got - want[ch]) <= 2);
     }
+}
+
+// A tilted plane, or one with a position z (`shake` with one), is drawn in perspective about its
+// position: a point's distance times 1000 / (1000 - z) (cs2.exe 0x5883d0, 0x5828e0, 0x57ca10).
+void testPlanePerspective(nyan::render::StageRenderer& r) {
+    auto near = [](std::pair<float, float> v, float x, float y) { return std::fabs(v.first - x) < 0.1f && std::fabs(v.second - y) < 0.1f; };
+    nyan::cs2::Plane p;
+    p.baseX = 500, p.baseY = 0;
+    p.x = nyan::cs2::Tween::constant(500);
+    p.y = nyan::cs2::Tween::constant(300);
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 0), 900, 400));
+    // A y tilt: x 400 from the base goes to 400 cos and z -400 sin, away from the screen; the other
+    // side comes nearer.
+    p.rotY = 60;
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 0), 648.54f, 374.27f));
+    CHECK(near(StageRendererTest::planePoint(r, p, 100, 100, 0), 193.98f, 453.01f));
+    // A half turn mirrors it flat.
+    p.rotY = 180;
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 0), 100, 400));
+    // A sway in z alone makes the whole plane larger and smaller: 1.25 times at z 200.
+    p.rotY = 0;
+    nyan::cs2::Motion m;
+    m.kind = nyan::cs2::Motion::Kind::Shake;
+    m.period = 10;
+    m.a[2] = 1;
+    m.a[4] = 200;
+    p.motions.push_back(m);
+    CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 5), 1000, 425));
+}
+
+// `baseimg <n>`: plane n's own pictures, where its position puts them, unturned and unscaled, and no
+// other plane's (sscript 0x077683: cut out of the surface the image slots are drawn into).
+void testBaseImage(nyan::render::StageRenderer& r) {
+    using namespace nyan::cs2;
+    auto solid = [](int32_t plane, int32_t x, uint32_t argb) {
+        StageImage img;
+        img.solid = true;
+        img.solidColor = argb;
+        img.solidWidth = 100, img.solidHeight = 100;
+        img.x = Tween::constant(x);
+        img.plane = plane;
+        return img;
+    };
+    Stage stage;
+    stage.layer(Layer::Cg)[0] = solid(1, 0, 0xFFFF0000u);
+    stage.layer(Layer::Cg)[1] = solid(2, 200, 0xFF00FF00u);
+    Plane p;
+    p.baseX = 50, p.baseY = 0;
+    p.x = Tween::constant(350);
+    p.y = Tween::constant(0);
+    p.scaleX = p.scaleY = 3;
+    p.rotation = 45;
+    p.alpha = Tween::constant(100);
+    stage.planes[1] = p;
+    CHECK(r.captureBase(stage, 1, 0));
+    const auto [a, b, c] = StageRendererTest::basePixels(r, {310, 50}, {290, 50}, {250, 50});
+    CHECK_EQ(a, 0xFF0000u);
+    CHECK_EQ(b, 0u);
+    CHECK_EQ(c, 0u);
+}
+
+// A mask image on a plane (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4: byte number - 1 of its B, G, R, A
+// pixels, cs2.exe 0x58e3c0) limits the images under it, not those above, and nothing on the plane
+// shows beside it (sscript's native 339).
+void testMaskImage(nyan::render::StageRenderer& r) {
+    using namespace nyan::cs2;
+    CHECK_EQ(int{maskByteChannel(1)}, 2);
+    CHECK_EQ(int{maskByteChannel(2)}, 1);
+    CHECK_EQ(int{maskByteChannel(3)}, 0);
+    CHECK_EQ(int{maskByteChannel(4)}, 3);
+    StageRendererTest::maskPicture(r, 100, 100, {51, 102, 153, 255});
+    auto solid = [](int32_t x, int32_t width, uint32_t argb) {
+        StageImage img;
+        img.solid = true;
+        img.solidColor = argb;
+        img.solidWidth = width, img.solidHeight = 100;
+        img.x = Tween::constant(x);
+        img.plane = 1;
+        return img;
+    };
+    const int want[4] = {153, 102, 51, 255};
+    for (uint8_t number = 1; number <= 4; ++number) {
+        Stage stage;
+        stage.planes[1] = Plane{};
+        stage.layer(Layer::Bg)[0] = solid(0, 200, 0xFFFFFFFFu);  // under the mask, and beside it
+        StageImage& mask = stage.layer(Layer::Bg)[1];
+        mask.parts = {"@mask"};
+        mask.plane = 1;
+        mask.maskChannel = number;
+        stage.layer(Layer::Bg)[2] = solid(50, 150, 0xFF00FF00u);  // above it
+        stage.layer(Layer::Bg)[0].depth = 1, mask.depth = 2, stage.layer(Layer::Bg)[2].depth = 3;
+        CHECK(r.captureBase(stage, 1, 0));
+        const auto [under, above, beside] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
+        CHECK(std::abs(static_cast<int>(under & 0xFF) - want[number - 1]) <= 2);
+        CHECK_EQ(above, 0x00FF00u);
+        CHECK_EQ(beside, 0u);
+    }
+    // A mask picture that does not load leaves the plane showing nothing.
+    StageRendererTest::noPictures(r);
+    Stage stage;
+    stage.planes[1] = Plane{};
+    stage.layer(Layer::Bg)[0] = solid(0, 200, 0xFFFFFFFFu);
+    StageImage& lost = stage.layer(Layer::Bg)[1];
+    lost.parts = {"@no-such-mask"};
+    lost.plane = 1;
+    lost.maskChannel = 4;
+    stage.layer(Layer::Bg)[0].depth = 1, lost.depth = 2;
+    CHECK(r.captureBase(stage, 1, 0));
+    const auto [under, unused1, unused2] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
+    CHECK_EQ(under & 0xFFFFFFu, 0u);
 }
 
 // An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
@@ -854,7 +995,10 @@ int main() {
         testPunctuationRuns(renderer);
         testRuby(renderer);
         testMaskChannel(renderer);
+        testMaskImage(renderer);
         testImageSlotUnturned(renderer);
+        testPlanePerspective(renderer);
+        testBaseImage(renderer);
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
