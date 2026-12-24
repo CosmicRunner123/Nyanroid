@@ -505,7 +505,8 @@ bool Renderer::ready(const std::vector<DrawOp>& ops) {
 }
 
 void Renderer::uploadAhead() {
-    if (!loader_ || pictureBytes_ > budget_ / 2) return;
+    // (Past the budget, the next frame lets the pictures drawn longest ago go: evictPictures.)
+    if (!loader_) return;
     if (const std::optional<std::string> path = loader_->firstReady()) picture(*path);
 }
 

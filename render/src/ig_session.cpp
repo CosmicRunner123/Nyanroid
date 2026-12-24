@@ -238,7 +238,8 @@ public:
         // its schedule again instead of catching up.
         const auto now = clockNow();
         const auto gapStart = last_;
-        behind_ += display_.advance(now) * 1000;
+        const double passed = display_.advance(now) * 1000;
+        behind_ += passed;
         last_ = now;
         if (behind_ >= 250) {
             // The time given up passes on the PC's movie clock all the same (the graph runs on the sound's clock), so a
@@ -254,7 +255,7 @@ public:
         // (Smooth motion shows the time itself, so its frames need not keep to the refreshes.)
         const double period = display_.period() * 1000;
         const bool faster = period > 0 && period < 0.97 * kPeriodMs;
-        int due = framesDue(behind_, kPeriodMs, smooth_ && faster ? 0 : period, sinceStep_), steps = 0;
+        int due = framesDue(behind_, passed, kPeriodMs, smooth_ && faster ? 0 : period, sinceStep_), steps = 0;
         while (due-- > 0 && !quit_) {
             step();
             ++steps;
@@ -411,7 +412,8 @@ public:
     void renderBetween(int width, int height, float f, GLuint target) override {
         // The frame first, as always (the frame-end captures are of it, and what the mix draws is loaded).
         shown_ = static_cast<double>(frames_);
-        if (!smooth_ || !(f >= 1.0f / 64)) {
+        // (A frozen game shows its last frame: the plan was for the frame that did not finish.)
+        if (!smooth_ || game_->frozen() || !(f >= 1.0f / 64)) {
             renderFrame(width, height, target);
             return;
         }
@@ -423,8 +425,10 @@ public:
             const ig::Frame* next = frames_ != 0 && !game_->frameOpen() ? preview_.next(*game_) : nullptr;
             plan_ = next ? ig::planBetween(game_->frame(), *next) : ig::BetweenPlan{};
         }
-        // (The next frame's draws wait for their pictures, not the display for them.)
-        if (!plan_.moves() || !(plan_.begins ? renderer_->ready(plan_.nextOps) : enteringReady())) {
+        // (The next frame's draws wait for their pictures, not the display for them: one that is not there yet comes with
+        // its frame.)
+        std::erase_if(plan_.entering, [&](const auto& e) { return !renderer_->ready({e.op}); });
+        if (!plan_.moves() || (plan_.begins && !renderer_->ready(plan_.nextOps))) {
             renderFrame(width, height, target);
             return;
         }
@@ -435,12 +439,6 @@ public:
         timing_.loads += ln;
         viewW_ = width;
         viewH_ = height;
-    }
-
-    bool enteringReady() {
-        std::vector<ig::DrawOp> ops;
-        for (const auto& e : plan_.entering) ops.push_back(e.op);
-        return renderer_->ready(ops);
     }
 
     uint64_t frameNumber() const override { return frames_; }

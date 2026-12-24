@@ -89,7 +89,7 @@ public:
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;
         // (Where smooth motion shows the time itself, its frames need not keep to the refreshes.)
-        int steps = framesDue(accumulator_, 1.0 / rate, smooth_ && fasterDisplay() ? 0 : display_.period(), sinceStep_);
+        int steps = framesDue(accumulator_, dt, 1.0 / rate, smooth_ && fasterDisplay() ? 0 : display_.period(), sinceStep_);
         accumulator_ -= steps / static_cast<double>(rate);
         if (steps > 4) {
             steps = 4;  // after a stall, do not try to catch up

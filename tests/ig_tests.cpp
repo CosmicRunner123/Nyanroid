@@ -14704,11 +14704,11 @@ void testSmoothPlan() {
     CHECK(!plan({smoothOp(3, r, 5, {.key = 7})}, {smoothOp(3, r, 9, {.key = 9})}).moves());
 }
 
-// The rows' numbers (TextBitmap::rows): whatever draws hold, a bitmap keeps its texels, and rows of one number are alike.
+// The rows' numbers (TextBitmap::rows): whatever draws hold, a bitmap keeps its texels, and a row of one number is the same in any.
 void testTextRows() {
     TextLayer a(100, 60, nullptr, nullptr), b(100, 60, nullptr, nullptr);
     std::vector<std::pair<std::shared_ptr<const TextBitmap>, std::vector<uint32_t>>> held;
-    std::map<uint64_t, std::vector<uint32_t>> known;
+    std::map<std::pair<size_t, uint64_t>, std::vector<uint32_t>> known;
     uint32_t seed = 1;
     for (int i = 0; i < 400; ++i) {
         seed = seed * 1103515245 + 12345;
@@ -14720,7 +14720,7 @@ void testTextRows() {
         CHECK_EQ(now->rows.size(), 64u);
         for (size_t y = 0; y < now->rows.size(); ++y) {
             std::vector<uint32_t> row(now->argb.begin() + static_cast<long>(y * 128), now->argb.begin() + static_cast<long>(y * 128 + 128));
-            const auto [it, fresh] = known.emplace(now->rows[y], row);
+            const auto [it, fresh] = known.emplace(std::pair(y, now->rows[y]), row);
             CHECK(it->second == row);
         }
         if (seed >> 24 & 1) held.emplace_back(now, now->argb);

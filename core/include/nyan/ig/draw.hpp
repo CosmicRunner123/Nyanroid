@@ -26,8 +26,9 @@ struct TextBitmap {
     int textureWidth = 0, textureHeight = 0;  // powers of two
     std::vector<uint32_t> argb;                // textureWidth * textureHeight, 0xAARRGGBB
     uint64_t version = 0;
-    // One number per row, for whoever keeps an earlier bitmap: two rows (of any two bitmaps this wide) with one number
-    // hold the same texels, so only the others need be copied or uploaded. (Different numbers tell nothing.)
+    // One number per row, for whoever keeps an earlier bitmap: where the same row of two bitmaps this wide has one
+    // number, it holds the same texels, so only the others need be copied or uploaded. (Different numbers tell nothing,
+    // nor does one number at two different rows.)
     std::vector<uint64_t> rows;
 };
 

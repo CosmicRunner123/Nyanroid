@@ -57,7 +57,7 @@ Result run(const Display& d, double rate, double seconds, bool paced = true) {
         told += step;
         CHECK(step >= 0);
         behind += step;
-        const int due = paced ? framesDue(behind, 1 / rate, clock.period(), since) : static_cast<int>(behind * rate);
+        const int due = paced ? framesDue(behind, step, 1 / rate, clock.period(), since) : static_cast<int>(behind * rate);
         behind -= due / rate;
         if (k * period > 1) {
             r.worstStep = std::max(r.worstStep, std::abs(step / period - static_cast<double>(k - previous)));
@@ -117,6 +117,37 @@ void testBeat() {
 }
 
 void testMissed() {
+    // One refresh missed, whatever the phase the frames fall at: the frames it owed come with the next, none stays owed.
+    for (const auto& [hz, rate] : {std::pair{60.0, 60.0}, {120.0, 60.0}, {165.0, 55.0}, {240.0, 60.0}}) {
+        for (int phase = 0; phase < 100; ++phase) {
+            DisplayClock clock;
+            clock.start(at(0));
+            double behind = phase / 100.0 / rate, worst = 0;
+            int since = 0, most = 0;
+            for (int k = 1; k < 1000; ++k) {
+                if (k == 600 + phase % 5) continue;
+                const double step = clock.advance(at(k / hz));
+                behind += step;
+                const int due = framesDue(behind, step, 1 / rate, clock.period(), since);
+                behind -= due / rate;
+                if (k > 100) worst = std::max(worst, behind * rate), most = std::max(most, due);
+            }
+            CHECK(worst < 1 + 0.3 * rate / hz);
+            CHECK(most <= 2);
+        }
+    }
+    // Pictures that take one refresh and two in turn have no beat between the two: each moves by its own time.
+    for (const auto& [hz, few] : {std::pair{120.0, 1}, {144.0, 2}, {60.0, 1}}) {
+        DisplayClock clock;
+        clock.start(at(0));
+        double now = 0, worst = 0;
+        for (int k = 0; k < 3000; ++k) {
+            const double step = (few + k % 2) / hz;
+            now += step;
+            worst = std::max(worst, std::abs(clock.advance(at(now)) - step));
+        }
+        CHECK(worst < 0.0001);
+    }
     // Now and then a refresh passes with no call: the next one moves the time by two.
     const Result r = run({120, 0.5, 97}, 60, 60);
     CHECK(r.worstStep < 0.1);

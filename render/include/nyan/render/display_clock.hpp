@@ -37,8 +37,8 @@ public:
             step = -ahead_;
         } else if (!locked_) {
             step = -ahead_;
-            // (Only a beat of its own is followed: calls without one, on a display that is refreshed whenever a picture
-            // is ready, keep their own times.)
+            // (Only a beat is followed: calls without one keep their own times. On a display that is refreshed whenever a
+            // picture is ready, pictures that take nearly the same time look like one, and are shown by their average.)
             if (count_ == samples_.size() && steady()) {
                 beat_ = average(period());
                 locked_ = true;
@@ -95,8 +95,9 @@ private:
         return time / refreshes;
     }
     bool steady() const {
+        // Late looks at an even beat average out to it; pictures that take now one refresh and now two do not.
         const double middle = quantile(0.5);
-        return quantile(0.75) - quantile(0.25) < 0.5 * middle;
+        return quantile(0.75) - quantile(0.25) < 0.5 * middle && std::abs(average(middle) - middle) < 0.1 * middle;
     }
 
     Time last_{};
@@ -108,24 +109,28 @@ private:
     size_t count_ = 0, next_ = 0;
 };
 
-// The game frames due with `behind` seconds waiting. On a display whose rate is a whole multiple of the game's, or nearly
-// (120 Hz for 60 frames a second, 164.9 for 55), every frame is due `each` refreshes after the one before it, and for
-// minutes on end within a hair of a refresh: there the frame keeps its beat until the time has moved a quarter of a
-// refresh away, instead of falling now on one side and now on the other. `sinceStep` counts the refreshes since the last
-// frame and is kept by the caller.
-inline int framesDue(double behind, double framePeriod, double refreshPeriod, int& sinceStep) {
-    ++sinceStep;
+// The game frames due with `behind` seconds waiting, `step` of them since the last refresh (DisplayClock::advance). On a
+// display whose rate is a whole multiple of the game's, or nearly (120 Hz for 60 frames a second, 164.9 for 55), every
+// frame is due `each` refreshes after the one before it, and for minutes on end within a hair of a refresh: there the
+// frame keeps its beat until the time has moved a quarter of a refresh away, instead of falling now on one side and now
+// on the other. `sinceFrame` counts the refreshes since the last frame was due and is kept by the caller.
+inline int framesDue(double behind, double step, double framePeriod, double refreshPeriod, int& sinceFrame) {
     int due = std::max(0, static_cast<int>(behind / framePeriod));
+    // (A missed refresh counts too: the frames that were due on it are owed now.)
+    const int refreshes = refreshPeriod > 0 ? static_cast<int>(std::clamp(std::round(step / refreshPeriod), 1.0, 1000.0)) : 1;
+    sinceFrame += refreshes;
     if (refreshPeriod > 0) {
-        const double each = std::round(framePeriod / refreshPeriod);
+        const int each = static_cast<int>(std::min(std::round(framePeriod / refreshPeriod), 1000.0));
         if (each >= 1 && std::abs(each * refreshPeriod / framePeriod - 1) < 0.01) {
             const double slack = 0.25 * refreshPeriod;
-            if (due == 0 && sinceStep >= each && behind + slack >= framePeriod) due = 1;
-            else if (due == 1 && sinceStep < each && behind - slack < framePeriod) due = 0;
-            else if (due == 2 && sinceStep <= each && behind - slack < 2 * framePeriod) due = 1;
+            const int least = std::max(0, static_cast<int>(std::floor((behind - slack) / framePeriod)));
+            const int most = std::max(least, static_cast<int>(std::floor((behind + slack) / framePeriod)));
+            due = std::clamp(sinceFrame / each, least, most);
+            if (due > 0) sinceFrame = refreshes > 1 ? std::max(0, sinceFrame - due * each) : 0;
+            return due;
         }
     }
-    if (due > 0) sinceStep = 0;
+    if (due > 0) sinceFrame = 0;
     return due;
 }
 

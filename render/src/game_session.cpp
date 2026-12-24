@@ -439,8 +439,9 @@ void GameSession::syncRenderer() {
 }
 
 void GameSession::frame(int width, int height, GLuint target) {
-    accumulator_ += display_.advance(clockNow());
-    int steps = framesDue(accumulator_, 1 / 60.0, display_.period(), sinceStep_);
+    const double dt = display_.advance(clockNow());
+    accumulator_ += dt;
+    int steps = framesDue(accumulator_, dt, 1 / 60.0, display_.period(), sinceStep_);
     accumulator_ -= steps / 60.0;
     // After a stall (app in background, slow load) don't try to catch up.
     if (steps > 4) {

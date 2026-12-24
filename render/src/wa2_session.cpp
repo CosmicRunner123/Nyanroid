@@ -58,7 +58,7 @@ public:
             return;
         }
         accumulator_ += dt;
-        int steps = framesDue(accumulator_, 1.0 / wa2::Game::kTicksPerSecond, display_.period(), sinceStep_);
+        int steps = framesDue(accumulator_, dt, 1.0 / wa2::Game::kTicksPerSecond, display_.period(), sinceStep_);
         accumulator_ -= steps / static_cast<double>(wa2::Game::kTicksPerSecond);
         if (steps > 4) {
             steps = 4;  // after a stall, do not try to catch up
