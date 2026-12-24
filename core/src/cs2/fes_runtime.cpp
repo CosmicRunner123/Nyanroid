@@ -5502,14 +5502,46 @@ bool FesInstance::click(float x, float y, bool right) {
     return mouseUp(x, y, right);
 }
 
-void FesInstance::pressSkip() {
-    if (asleep_) return;
-    if (child_ && !child_->exited()) {
-        child_->pressSkip();
-        return;
+void FesInstance::keyEntries(std::vector<KeyEntry>& out) {
+    if (exited_) return;
+    std::optional<EntryRank> top;
+    for (const auto& o : objects_) {
+        if (o.type != "BUTTON" || unmade(o) || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
+        if (!top || entryRank(o).above(*top)) top = entryRank(o);
     }
-    skipClick_ = true;
-    skipClickFromPress_ = false;
+    if (lowButton_ && lowButtonEnabled_) {  // without a `basebtnpri` under every button (see blockingLayer)
+        const EntryRank low{lowButtonPri_ ? *lowButtonPri_ - 120 : INT32_MIN, lowButtonSeq_};
+        if (!top || low.above(*top)) top = low;
+    }
+    if (top) out.push_back({*top, this});
+    if (child_) child_->keyEntries(out);
+}
+
+bool FesInstance::keyPress(std::vector<KeyEntry> entries) {
+    std::sort(entries.begin(), entries.end(), [](const KeyEntry& a, const KeyEntry& b) { return a.rank.above(b.rank); });
+    for (const KeyEntry& e : entries) {
+        FesInstance& f = *e.script;
+        if (!f.asleep_) {  // asleep it only answers (+0xd3 of 0x530c00's task)
+            const Object* o = f.hovered_;
+            f.clickL_ = o ? o->uid : -1;
+            f.clickAt_ = f.frame_;
+            f.clickFromHold_ = false;
+            f.skipClick_ = true;
+            f.skipClickFromPress_ = false;
+            f.keyPressed_ = o;
+            if (o && (f.hasLabel(o->base + ".PUSH_L") || f.hasLabel(o->name + ".PUSH_L"))) {
+                f.fireEvent(*o, "PUSH_L");
+                return true;
+            }
+        }
+        if (f.sendBtn_ == 0) return true;
+    }
+    return false;
+}
+
+void FesInstance::keyRelease() {
+    if (child_) child_->keyRelease();
+    if (const Object* o = std::exchange(keyPressed_, nullptr); o && !asleep_ && !exited_) fireEvent(*o, "RELEASE_L");
 }
 
 void FesInstance::skipMotions() {

@@ -60,6 +60,13 @@
 
 namespace {
 
+// The Confirm key pressed on a screen alone (GameSession::key).
+void pressConfirm(nyan::cs2::FesInstance& fes) {
+    std::vector<nyan::cs2::FesInstance::KeyEntry> entries;
+    fes.keyEntries(entries);
+    nyan::cs2::FesInstance::keyPress(std::move(entries));
+}
+
 int failures = 0;
 
 #define CHECK_EQ(actual, expected)                                                                     \
@@ -1769,7 +1776,7 @@ void testFesPlaneDraw() {
         auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
         uint64_t f = 1;
         for (; f <= 9; ++f) fes->tick(f);
-        fes->pressSkip();
+        pressConfirm(*fes);
         for (; f <= 13; ++f) fes->tick(f);
         CHECK_EQ(vars.get(2), 12);  // skipped at 10: still at 11, on at 12
     }
@@ -5453,7 +5460,7 @@ void testChoiceWindowDialogRank() {
     fs::create_directories(dir);
     std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
         {"sel.fes", fesFile("#DEFINE\nBUTTON opt\n#OBJECT SIZE POS PRI\nopt 400,60 400,400 10000\n"
-                            "#START\nnext WAIT\n#WAIT\n#opt.PUSH_L\n$1 += 1\n#END\n")},
+                            "#START\nnext WAIT\n#WAIT\n$3 = _CLICK_L_\nnext WAIT\n#opt.PUSH_L\n$1 += 1\n#opt.RELEASE_L\n$4 += 1\n#END\n")},
         {"win.fes", fesFile("#DEFINE\nBUTTON qs\n#OBJECT SIZE POS PRI\nqs 40,20 600,680 209\n"
                             "#START\nnext WAIT\n#WAIT\n#OPEN\nexecfes dlg\nnext WAIT\n#END\n")},
         {"dlg.fes", fesFile("#DEFINE\nBUTTON no\n#OBJECT SIZE POS PRI\nno 100,40 700,410 51500\n"
@@ -5478,9 +5485,32 @@ void testChoiceWindowDialogRank() {
         CHECK_EQ(win->inputRankAt(500, 420, true).has_value(), false);
         CHECK_EQ(sel->inputRankAt(610, 685, true).has_value(), false);
         CHECK_EQ(win->inputRankAt(610, 685, true).has_value(), true);
+        // The Confirm key: offered to both scripts by priority, whose press is the button's with the
+        // focus. None: neither takes it, and each script hears `_CLICK_L_` -1.
+        auto confirm = [&] {
+            std::vector<FesInstance::KeyEntry> entries;
+            win->keyEntries(entries), sel->keyEntries(entries);
+            return FesInstance::keyPress(std::move(entries));
+        };
+        CHECK_EQ(confirm(), false);
+        sel->tick(3), win->tick(3);
+        CHECK_EQ(vars.get(3), -1);
+        CHECK_EQ(vars.get(1), 0);
+        sel->pointerMove(500, 420);
+        CHECK_EQ(confirm(), true);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(4), 0);
+        sel->keyRelease(), win->keyRelease();
+        sel->keyRelease();
+        CHECK_EQ(vars.get(4), 1);
+        vars.set(1, 0);
         // The window's dialog: over the option, both where its "no" is and where nothing of it is.
         win->invoke("OPEN");
-        win->tick(3), sel->tick(3);
+        win->tick(4), sel->tick(4);
+        // It keeps the key from the option, which still has the focus here.
+        CHECK_EQ(confirm(), true);
+        CHECK_EQ(vars.get(1), 0);
+        CHECK_EQ(vars.get(2), 0);
         CHECK_EQ(win->childRunning(), true);
         CHECK_EQ(over(720, 420), true);
         CHECK_EQ(over(500, 420), true);
@@ -6319,7 +6349,7 @@ void testFesWaitTiming() {
     CHECK_EQ(vars.get(2), 1);
     CHECK_EQ(vars.get(3), 0);
     CHECK_EQ(vars.get(4), 0);
-    fes->pressSkip();
+    pressConfirm(*fes);
     runTo(31);
     CHECK_EQ(vars.get(4), 0);
     runTo(32);

@@ -495,8 +495,21 @@ public:
     bool asleep() const { return asleep_; }
     // Press + release at one point.
     bool click(float x, float y, bool right = false);
-    // A Confirm key press: as a left press for the click flag (see keyskipOn_), on the topmost script.
-    void pressSkip();
+    // The Confirm key (action 0, the left button's). A button's input entry takes every device (its
+    // mask is 7: grisaia.exe 0x4afd20, Amakano 2 SS+'s exe 0x5cb810, Nekopara's cs2.exe 0x5de8d0),
+    // and only the mouse is tested against its rectangle (0x4b8e70, 0x5e7a20), so a key goes to the
+    // enabled entries of every script from the highest priority down until one takes it. The entry's
+    // script (grisaia.exe 0x4fa0f0, amakanoPE.exe 0x530c00, Nekopara 0x62bec0, message 9) hears a left
+    // press on the button it has the focus on, whichever entry it was: `_CLICK_L_` its id (-1
+    // without one), the click flag, its PUSH_L. Its script takes the key when it has that PUSH_L,
+    // else as `sendbtn` says. The scroll bars' entries are left out.
+    struct KeyEntry {
+        EntryRank rank;
+        FesInstance* script;
+    };
+    void keyEntries(std::vector<KeyEntry>& out);  // this script's and its children's, one a script: its highest
+    static bool keyPress(std::vector<KeyEntry> entries);  // true when a script took it
+    void keyRelease();  // RELEASE_L to the button a key pressed (message 10), here or in a child
     // Runs a block synchronously as an engine callback, with arguments in \0, \1, ...
     void invoke(const std::string& label, const std::vector<int32_t>& args = {});
     bool hasLabel(const std::string& label) const { return script_.labels.count(label) != 0; }
@@ -975,6 +988,7 @@ private:
     void fireEvent(const Object& o, const std::string& event);
 
     // Click identifiers: 0 = no click this frame, -1 = clicked empty space, else the object's uid.
+    const Object* keyPressed_ = nullptr;  // the button the Confirm key pressed
     int32_t clickL_ = 0, clickR_ = 0;
     uint64_t clickAt_ = 0;    // frame of the last click
     bool clickRead_ = false;  // the script read a click identifier this frame
