@@ -1887,7 +1887,10 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
         if (it.img->maskChannel == 0) continue;
         ImageMask m;
         draw(it, &m);
-        if (!m.tex) continue;
+        if (!m.tex) {  // a mask picture that did not load has no rectangle: the plane shows nothing
+            x1 = x0, y1 = y0;
+            continue;
+        }
         x0 = std::max(x0, std::floor(m.rect.x)), y0 = std::max(y0, std::floor(m.rect.y));
         x1 = std::min(x1, std::ceil(m.rect.x + m.rect.w)), y1 = std::min(y1, std::ceil(m.rect.y + m.rect.h));
     }

@@ -143,6 +143,10 @@ struct StageRendererTest {
         };
         r.missingTextures_.erase("@mask");
     }
+    // No picture loads.
+    static void noPictures(StageRenderer& r) {
+        r.opt_.externalTexture = [](const std::string&, int&, int&, Bytes&) { return false; };
+    }
     // A white quad drawn over black through a 1x1 screen mask of colour (r, g, b, a), limited by
     // channel `channel` (0-3: red, green, blue, alpha; a plane's mask image `\\mr` .. `\\ma`): the
     // red of the 4x4 target's middle pixel.
@@ -338,6 +342,19 @@ void testMaskImage(nyan::render::StageRenderer& r) {
         CHECK_EQ(above, 0x00FF00u);
         CHECK_EQ(beside, 0u);
     }
+    // A mask picture that does not load leaves the plane showing nothing.
+    StageRendererTest::noPictures(r);
+    Stage stage;
+    stage.planes[1] = Plane{};
+    stage.layer(Layer::Bg)[0] = solid(0, 200, 0xFFFFFFFFu);
+    StageImage& lost = stage.layer(Layer::Bg)[1];
+    lost.parts = {"@no-such-mask"};
+    lost.plane = 1;
+    lost.maskChannel = 4;
+    stage.layer(Layer::Bg)[0].depth = 1, lost.depth = 2;
+    CHECK(r.captureBase(stage, 1, 0));
+    const auto [under, unused1, unused2] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
+    CHECK_EQ(under & 0xFFFFFFu, 0u);
 }
 
 // An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
