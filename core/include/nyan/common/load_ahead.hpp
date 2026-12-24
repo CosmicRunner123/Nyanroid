@@ -44,6 +44,7 @@ public:
             std::erase_if(ready_, [&](const auto& r) {
                 return std::none_of(jobs.begin(), jobs.end(), [&](const auto& j) { return j.first == r.first; });
             });
+            unwanted_ = std::none_of(jobs.begin(), jobs.end(), [&](const auto& j) { return j.first == busy_; });
             std::erase_if(jobs, [&](const auto& j) { return ready_.count(j.first) || j.first == busy_; });
             queue_ = std::move(jobs);
             if (queue_.empty()) return;
@@ -85,10 +86,11 @@ private:
             auto [name, job] = std::move(queue_.front());
             queue_.erase(queue_.begin());
             busy_ = name;
+            unwanted_ = false;
             lock.unlock();
             std::optional<T> out = made(job);
             lock.lock();
-            ready_[name] = std::move(out);
+            if (!unwanted_) ready_[name] = std::move(out);
             busy_.clear();
             done_.notify_all();
         }
@@ -99,6 +101,7 @@ private:
     std::vector<std::pair<std::string, Job>> queue_;
     std::map<std::string, std::optional<T>> ready_;
     std::string busy_;  // being made
+    bool unwanted_ = false;  // a newer list no longer has it: its result is dropped
     bool stop_ = false;
     std::thread thread_;  // started by the first want()
 };

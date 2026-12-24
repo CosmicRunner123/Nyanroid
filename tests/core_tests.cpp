@@ -1,5 +1,6 @@
 // Unit tests for nyan_core that don't need game data. Run via `ctest`.
 
+#include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -6757,6 +6758,17 @@ void testLoadAhead() {
     CHECK_EQ(ahead.take("b").has_value(), false);
     const auto c = ahead.take("c");  // begun or not: its value or nothing
     CHECK_EQ(!c || *c == "3", true);
+    // One being made when the list is dropped leaves nothing behind.
+    std::atomic<bool> begun = false, go = false;
+    ahead.want({{"slow", [&]() -> std::optional<std::string> {
+                     begun = true;
+                     while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                     return "6";
+                 }}});
+    while (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ahead.clear();
+    go = true;
+    CHECK_EQ(ahead.take("slow").has_value(), false);
     ahead.want({{"d", job("4")}, {"e", job("5")}});  // ends with work left
 }
 

@@ -208,6 +208,9 @@ set_source_files_properties(src/diesel/action.cpp PROPERTIES COMPILE_OPTIONS "-f
 # CatSystem2's particle plugins: the DLLs' SSE float operations, unfused (clang fuses multiply-adds
 # on arm64 by default).
 set_source_files_properties(src/cs2/particle.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# E-mote's meshes: every way of computing a point must give the same bits (its fast paths are tested
+# against the plain one), which a fused multiply-add in only one of them breaks.
+set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Innocent Grey's tweens and animated sprites: the Script.dlls' x87 double operations, unfused.
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Vendored single-header libraries: don't hold them to our warning level.
