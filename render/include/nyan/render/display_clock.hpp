@@ -85,12 +85,12 @@ private:
         return sorted[static_cast<size_t>(q * static_cast<double>(count_ - 1) + 0.5)];
     }
     // The last calls' whole time over the refreshes in it, by a beat that is about right: each call's lateness but the
-    // first's and the last's cancels out.
+    // first's and the last's cancels out. (A call more than half a refresh late counts two, the one after it none.)
     double average(double beat) const {
         double time = 0, refreshes = 0;
         for (size_t i = 0; i < count_; ++i) {
             time += samples_[i];
-            refreshes += std::max(1.0, std::round(samples_[i] / beat));
+            refreshes += std::round(samples_[i] / beat);
         }
         return time / refreshes;
     }

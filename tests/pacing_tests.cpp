@@ -136,6 +136,26 @@ void testMissed() {
             CHECK(most <= 2);
         }
     }
+    // One call more than half a refresh late: no frame falls on another refresh for it.
+    for (const double hz : {60.0, 120.0, 180.0, 240.0}) {
+        for (int phase = 0; phase < 100; ++phase) {
+            DisplayClock clock;
+            clock.start(at(0));
+            double behind = phase / 100.0 / 60;
+            int since = 0, shown = 0, odd = 0;
+            for (int k = 1; k < 1000; ++k) {
+                const double step = clock.advance(at((k + (k == 600 ? 0.6 : 0.0)) / hz));
+                behind += step;
+                const int due = framesDue(behind, step, 1 / 60.0, clock.period(), since);
+                behind -= due / 60.0;
+                ++shown;
+                if (due == 0) continue;
+                odd += k > 100 && (due != 1 || shown != static_cast<int>(hz / 60));
+                shown = 0;
+            }
+            CHECK(odd == 0);
+        }
+    }
     // Pictures that take one refresh and two in turn have no beat between the two: each moves by its own time.
     for (const auto& [hz, few] : {std::pair{120.0, 1}, {144.0, 2}, {60.0, 1}}) {
         DisplayClock clock;
