@@ -432,6 +432,8 @@ public:
         // a save (a few KB). `id` is what `pathinfo` hands the script; 0 before it has one.
         uint32_t id = 0;
         std::shared_ptr<const Bytes> point;
+        // `text` and `sub` with their codes, as the log's strings draw them (logText).
+        std::shared_ptr<const MessageText> styled, styledSub;
     };
     const std::vector<LogEntry>& backlog() const { return log_; }
     // True while the last backlog entry is the message on screen (the log screen leaves it out).
@@ -461,6 +463,7 @@ public:
     // Flags in [keepFrom, keepTo) keep their values, as on a load. False if there is no such point.
     bool returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo);
     void setLogLimit(size_t n) { logLimit_ = n; }
+    void setLogEscapes(bool on) { logEscapes_ = on; }  // GAME/log/escape
     // The message waiting for input: its scene and line (read-text tracking). Empty when not waiting.
     std::string messageKey() const;
     // Waiting at a novel page break (a `Page` line) rather than an input line: sscript tells the
@@ -474,7 +477,7 @@ public:
     int32_t inputIndex() const;
     // Waiting at an input with the message fully shown: where sscript sets its page flag
     // (m[0x28850], Nekopara 0x086339).
-    bool inputReady() const { return state_ == State::Input && shown_.window.revealed >= shown_.window.revealTotal(); }
+    bool inputReady() const { return state_ == State::Input && !rerunAt_ && shown_.window.revealed >= shown_.window.revealTotal(); }
     // `autosave` scene command since the last call.
     bool takeAutosaveRequest() { return std::exchange(autosaveRequested_, false); }
     // Whether the choice up now autosaves as its screen starts: `fselect`'s third word (see command).
@@ -585,6 +588,8 @@ public:
     // 0x0d29ab -> 0x0d317f, 0x0d00b3 -> 0x0d08a0): held until then, else run at the load.
     void holdRerun(bool on) { rerunHeld_ = on; }
     void rerunStep();
+    // Until then: the message window is hidden and the story does not run.
+    bool rerunPending() const { return rerunAt_.has_value(); }
 
 private:
     void run();
@@ -995,6 +1000,9 @@ private:
     std::map<std::pair<int, int32_t>, std::string> onceNames_;
     std::map<int32_t, int32_t> bgmVolume_, seVolume_;
     std::vector<LogEntry> log_;
+    bool logEscapes_ = true;
+    MessageText stepLog_, stepLogSub_;  // the step's lines as the log gets them
+    void logLine(const std::string& raw, bool utf8, const std::string& sub);
     size_t logLimit_ = 1000;
     uint32_t nextLogId_ = 1;
     bool logCurrent_ = false;
@@ -1028,6 +1036,9 @@ private:
     void logMessage();
     void logPoint();
     // The sound lines of the step a load or a return ends in (up to line `end`), run again.
+    // The lines of the step that ends before `end`, and its text typed out again.
+    std::pair<size_t, size_t> stepLines(size_t end) const;
+    void retypeStep(size_t end);
     void rerunStepSounds(size_t end);
     std::optional<size_t> rerunAt_;
     bool rerunLogs_ = false, rerunHeld_ = false;

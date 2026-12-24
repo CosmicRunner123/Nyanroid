@@ -433,6 +433,18 @@ void testWindowBand() {
 void testEndOfText(nyan::render::StageRenderer& r) {
     // An opener ending the text goes to a line of its own,
     auto l = StageRendererTest::layout(r, "あいう「", 400, 0, false);
+    // A line's pitch: `move` (10 here) under the tallest character above, the last one before that
+    // line counting too.
+    {
+        const auto g = StageRendererTest::ruby(r, "A\\n\\f40;B\\nC\\f20;D\\nE\\nF", 400, 10);
+        std::string tops;
+        for (const auto& k : g) tops += std::to_string(k.y) + " ";
+        CHECK_EQ(tops, std::string("100 100 130 130 180 180 180 230 230 260 "));
+    }
+    // Codes right before a wrapped character end the line above, each with its spacing: the centred
+    // line moves by half of theirs.
+    CHECK_EQ(StageRendererTest::layout(r, "\\pcああああああ", 100, 0, false, nullptr, 2).pen.at(0), 7);
+    CHECK_EQ(StageRendererTest::layout(r, "\\pcああああ\\r\\rああ", 100, 0, false, nullptr, 2).pen.at(0), 5);
     CHECK_EQ(l.line, (Lines{0, 0, 0, 1}));
     CHECK_EQ(l.pen.back(), 0);
     // several one to a line (the step keeps a line's first item, and that line ends the text too),

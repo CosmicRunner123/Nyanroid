@@ -3535,8 +3535,8 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                     blockH = static_cast<float>(bf->h);
                 }
                 int lines = std::max(1, static_cast<int>((blockH - c->margin[1] - c->margin[3]) / pitch));
-                // Entries wrap at the block's full width (the original's backlog does; `margin`'s third
-                // value doesn't narrow it).
+                // (An entry's lines break as the message window's, with the layout's right margin as
+                // the room for what hangs: FesMessage.)
                 const size_t before = out.size();
                 std::vector<RubySpan> ruby;
                 textBox(world, static_cast<float>(c->margin[0]), by + c->margin[1],
@@ -3544,8 +3544,8 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                         col == c->colors.end() ? 0 : col->second, calpha, 0, pitch);
                 // An entry is a string object like any other, given the message as the scene wrote it
                 // (cs2.exe 0x75fe90: the log's line 0x72e850 set with 0x752eb0), so its readings show
-                // over their base in the layout's third colour, `rsize` and `ruby`. (Its other codes,
-                // sizes and colours, are not kept in Nyanroid's backlog.)
+                // over their base in the layout's third colour, `rsize` and `ruby`, and its sizes and
+                // colours too (FesMessage; `text` alone where an entry has no codes kept).
                 if (out.size() > before) {
                     FesQuad& q = out.back();
                     q.ruby = std::move(ruby);
@@ -3553,12 +3553,31 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                     q.rubyOffset = c->rubyOffset;
                     auto rc = c->colors.find((col == c->colors.end() ? std::string("color") : col->first) + "#ruby");
                     if (rc != c->colors.end()) q.rubyColor = rc->second;
+                    if (entry.styled && !entry.styled->empty()) {
+                        auto m = std::make_shared<FesMessage>();
+                        m->text = entry.styled;
+                        for (int k = 0; k < 5; ++k) {
+                            m->sizes[k] = static_cast<float>(c->textSizes[k]);
+                            m->rubySizes[k] = static_cast<float>(c->rubySizes[k]);
+                        }
+                        m->moveX = static_cast<float>(c->moveX), m->moveY = static_cast<float>(c->moveY);
+                        m->marginRight = static_cast<float>(c->margin[2]);
+                        m->indent = c->indent != 0;
+                        m->kinsokuSet = c->kinsokuSet;
+                        for (int k = 0; k < 3; ++k) m->kinsoku[k] = c->kinsoku[k];
+                        q.message = std::move(m);
+                    }
                 }
                 // The entry's sub-language text (hist_B.fes `log remake <main> <sub>`): its own string
                 // object under the main one, at shift_sub past the main text's height (0x75fe90).
                 if (out.size() > before && !entry.sub.empty() && c->logSub) {
                     out.back().subText = splitRuby(entry.sub, out.back().subRuby);
                     out.back().subFont = c->subFontName;
+                    if (out.back().message && entry.styledSub && !entry.styledSub->empty()) {
+                        auto m = std::make_shared<FesMessage>(*out.back().message);
+                        m->text = entry.styledSub;
+                        out.back().subMessage = std::move(m);
+                    }
                     out.back().subX = static_cast<float>(c->shiftSubX);
                     out.back().subY = static_cast<float>(c->shiftSubY);
                 }

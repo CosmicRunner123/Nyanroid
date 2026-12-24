@@ -2808,6 +2808,13 @@ void testMessage() {
     CHECK_EQ(m.dueTimes(2, 4, 5) == (Times{0, 12, 16, 0}), true);  // a continuation counts from its own start
     // How the backlog keeps readings: marked after their base, and taken apart again.
     {
+        // The log's text (GAME/log/escape 1: `\@`, `\r` and a whole `\r\n` go; 0: every code).
+        using nyan::cs2::logText;
+        const std::string raw = "\\fsab\\r\\nc\\c0xff;d\\re[f/g]\\nh\\w12;\\pci\\[\\f+4j\\@";
+        CHECK_EQ(logText(raw, true, true), std::string("\\fsabc\\c0xff;de[f/g]\\nh\\w12;\\pci\\[\\f+4j"));
+        CHECK_EQ(logText(raw, true, false), std::string("ab\\rcd\\re[f/g]hi\\[j"));
+    }
+    {
         const auto r = nyan::cs2::parseMessage("ab[cd/xyz]e[f\\g] [/q]h").annotated();
         CHECK_EQ(r, std::string("ab\xEF\xBF\xB9" "cd\xEF\xBF\xBA" "xyz\xEF\xBF\xBB" "efg h"));
         std::vector<nyan::cs2::RubySpan> ruby;
@@ -3550,6 +3557,35 @@ void testVoicesAndShake() {
             CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
             q.stopSceneVoices();
             CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+        }
+        {
+            // The step's text is typed out again, from its start; behind a fade it waits, hidden, for
+            // the fade's end. Only what the page held before the step comes back whole.
+            const auto saved = p.capture();
+            VarStore vars2;
+            ScenePlayer q(assets, vars2);
+            const size_t all = saved->shown.window.revealTotal();
+            CHECK_EQ(saved->shown.window.revealed, all);
+            q.holdRerun(true);
+            q.load(*saved, 0, 0);
+            q.holdRerun(false);
+            CHECK_EQ(q.rerunPending(), true);
+            q.tick();
+            CHECK_EQ(q.stage().window.revealed, size_t{0});
+            CHECK_EQ(q.inputReady(), false);
+            q.rerunStep();
+            CHECK_EQ(q.rerunPending(), false);
+            CHECK_EQ(q.stage().window.revealed < all, true);
+            for (int i = 0; i < 200; ++i) q.tick();
+            CHECK_EQ(q.stage().window.revealed, all);
+            CHECK_EQ(q.inputReady(), true);
+            for (int i = 0; i < 6; ++i) q.revealAll(), q.advance(), q.tick();
+            CHECK_EQ(q.stage().window.text.plain(), std::string("Go on"));
+            const auto page = q.capture();
+            ScenePlayer r(assets, vars2);
+            r.load(*page, 0, 0);
+            CHECK_EQ(r.stage().window.wipeFrom, size_t{2});
+            CHECK_EQ(r.stage().window.revealed >= 2 && r.stage().window.revealed < 5, true);
         }
         p.revealAll();
         p.advance();
