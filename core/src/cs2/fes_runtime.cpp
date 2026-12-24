@@ -2831,8 +2831,11 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
     // x/y tilts show on strings; a PLANE's are not drawn (Cyanotype's choice screen tilts its
     // strings and planes by 45 and swings back only the strings, over flat bars). Fitted: the engine
     // does hand a PLANE its x/y turn as a matrix (Nekopara's cs2.exe 0x65cca0 -> message 0x39 ->
-    // 0x6822c0) and draws planes in perspective (0x67dab0); held back until a PC screenshot of a
-    // choice screen shows whether its bars are drawn tilted. The image kinds
+    // 0x6822c0) and draws planes in perspective (0x67dab0). Nothing on the way drops it: `rot` runs
+    // for planes and strings through one function (0x74ad30, 0x74a7e0), the update sends the matrix
+    // whether the plane shows or not, neither `disp` nor `draw` touches it, and `mrot` by 0 leaves
+    // it at 45. Yukikoi's eyecatch even turns a PLANE once about its upright axis. Held back until
+    // the PC shows that turn, or a choice screen's bars at about 71% height. The image kinds
     // keep one angle: their motion apply (amakanoPE.exe 0x602d80, vtable slot 2 of kcFEScriptObj
     // Image, CImage, Button, Panel, ...) takes only z from the motion's record (+0x7c of the
     // rotation at +0x74), where planes and strings (0x6045b0) take all three. Amakano 1's title
