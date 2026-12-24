@@ -1,6 +1,7 @@
 #include "nyan/render/stage_renderer.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,7 @@
 
 #include "font.hpp"
 #include "frame_ahead.hpp"
+#include "nyan/common/parallel.hpp"
 #include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/emote_player.hpp"
@@ -383,6 +385,7 @@ void StageRenderer::trimCache() {
     textureBytes_ = 0;
     if (ahead_) ahead_->clear();
     if (picturesAhead_) picturesAhead_->clear();
+    undrawn_.clear();
 }
 
 void StageRenderer::evict() {
@@ -500,35 +503,143 @@ StageRenderer::Picture StageRenderer::finishPicture(cs2::RgbaImage px, const cs2
     return t;
 }
 
+namespace {
+
+constexpr size_t kFramesAhead = 6;  // of a small animation
+
+// A large animation's frame (Nekopara's animated event CGs: a full-screen JPEG for each frame drawn).
+bool aheadOfFrames(const cs2::HgImage& img, size_t index) {
+    const cs2::HgFrame& f = img.frames()[index];
+    return img.frames().size() >= 6 && static_cast<uint64_t>(f.width) * f.height >= 512 * 512;
+}
+
+}  // namespace
+
 void StageRenderer::prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame) {
-    if (!picturesAhead_) picturesAhead_ = std::make_unique<LoadAhead<Picture>>();
-    std::vector<std::pair<std::string, LoadAhead<Picture>::Job>> jobs;
+    if (!picturesAhead_) picturesAhead_ = std::make_unique<LoadAhead<Picture>>(3);
+    std::vector<std::pair<std::string, LoadAhead<Picture>::Job>> jobs, later;
     for (const auto& img : pictures) {
         bool none = false;
         const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
         for (const auto& part : img.parts) {
-            int64_t frameId = -1;
+            std::vector<int64_t> ids = {-1};
             if (const cs2::AnmScript* anm = animation(part)) {
-                // The frame the script names first; FrameAhead has the ones after it.
-                auto first = std::find_if(anm->lines.begin(), anm->lines.end(), [](const auto& l) { return l.op == 0; });
-                if (first == anm->lines.end() || first->p[0].type == 1 || first->p[0].value < 0) continue;
-                frameId = first->p[0].value;
+                // The frames the script names, the first of them at once and the others after every
+                // picture (a large animation's are FrameAhead's).
+                ids.clear();
+                for (const auto& l : anm->lines) {
+                    if (l.op != 0) continue;
+                    const bool plain = l.p[0].type != 1 && l.p[0].value >= 0;
+                    if (ids.empty() && !plain) break;
+                    if (plain && ids.size() < kFramesAhead && std::find(ids.begin(), ids.end(), l.p[0].value) == ids.end()) ids.push_back(l.p[0].value);
+                }
             }
-            const std::string name = part + (frameId >= 0 ? "#" + std::to_string(frameId) : std::string()) + suffix;
-            if (none || textures_.count(name) || missingTextures_.count(name)) continue;
             auto ref = assets_.find(part + ".hg3");
-            if (!ref || ref->archive->loose()) continue;
-            jobs.emplace_back(name, [ref = *ref, name, frameId, block = opt_.blockShrink]() -> std::optional<Picture> {
-                const cs2::HgImage img = frameId < 0 ? cs2::HgImage::parse(ref.archive->read(*ref.entry))
-                                                     : cs2::HgImage::open(ref.archive->openEntry(*ref.entry));
-                size_t i = 0;
-                while (frameId >= 0 && i < img.frames().size() && img.frames()[i].id != frameId) ++i;
-                if (i >= img.frames().size()) return std::nullopt;
-                return finishPicture(img.decode(i), img.frames()[i], PictureName(name), block);
-            });
+            if (none || !ref || ref->archive->loose()) continue;
+            for (size_t k = 0; k < ids.size(); ++k) {
+                const int64_t frameId = ids[k];
+                const std::string name = part + (frameId >= 0 ? "#" + std::to_string(frameId) : std::string()) + suffix;
+                if (textures_.count(name) || missingTextures_.count(name)) continue;
+                (k == 0 ? jobs : later).emplace_back(name, [ref = *ref, name, frameId, k, block = opt_.blockShrink]() -> std::optional<Picture> {
+                    const cs2::HgImage img = frameId < 0 ? cs2::HgImage::parse(ref.archive->read(*ref.entry))
+                                                         : cs2::HgImage::open(ref.archive->openEntry(*ref.entry));
+                    size_t i = 0;
+                    while (frameId >= 0 && i < img.frames().size() && img.frames()[i].id != frameId) ++i;
+                    if (i >= img.frames().size() || (k > 0 && aheadOfFrames(img, i))) return std::nullopt;
+                    return finishPicture(img.decode(i), img.frames()[i], PictureName(name), block);
+                });
+            }
         }
     }
+    for (auto& j : later) jobs.push_back(std::move(j));
     picturesAhead_->want(std::move(jobs));
+}
+
+void StageRenderer::fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists) {
+    std::vector<std::string> names;
+    auto want = [&](const std::string& name) {
+        if (name.empty() || name[0] == '@' || textures_.count(name) || missingTextures_.count(name) || undrawn_.count(name)) return;
+        if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    };
+    if (!storyHidden_) {
+        std::map<int32_t, bool> planes;  // whether each can show anything
+        for (cs2::Layer layer : {cs2::Layer::Bg, cs2::Layer::Cg, cs2::Layer::Eg, cs2::Layer::Fg, cs2::Layer::Fw}) {
+            for (const auto& [n, img] : stage.layer(layer)) {
+                if (img.parts.empty() || img.solid) continue;
+                const cs2::MotionState ms = cs2::evaluate(img.motions, frame);
+                if (!(ms.setVisible >= 0 ? ms.setVisible != 0 : img.visible)) continue;
+                if (img.maskChannel == 0 && (ms.setAlpha >= 0 ? ms.setAlpha : img.alpha.value(frame)) <= 0) continue;
+                auto p = planes.find(img.plane);
+                if (p == planes.end()) {
+                    const PlaneXform xf = planeXform(stage, img.plane, frame);
+                    p = planes.emplace(img.plane, xf.visible && xf.alpha > 0).first;
+                }
+                if (!p->second) continue;
+                bool none = false;
+                const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
+                if (none) continue;
+                for (const auto& part : img.parts) {
+                    if (!animation(part)) want(part + suffix);
+                }
+            }
+        }
+    }
+    for (const auto* list : lists) {
+        if (!list) continue;
+        for (const auto& q : *list) {
+            if (q.alpha > 0) want(q.texture);
+        }
+    }
+    if (names.size() < 2) return;  // texture() makes a lone one
+    struct Job {
+        std::string name;
+        cs2::AssetRef ref;
+        std::shared_ptr<const cs2::HgImage> sheet;  // of a frame of several
+        size_t index = 0;
+        std::optional<Picture> made;
+    };
+    std::vector<Job> jobs;
+    for (auto& name : names) {
+        std::string file = PictureName(name).file;
+        int64_t frameId = -1;
+        if (auto hash = file.find('#'); hash != std::string::npos) {
+            frameId = std::atoll(file.c_str() + hash + 1);
+            file = file.substr(0, hash);
+        }
+        const auto ref = assets_.find(file + ".hg3");
+        if (!ref || ref->archive->loose()) continue;
+        if (picturesAhead_ && picturesAhead_->has(name)) continue;
+        Job job{std::move(name), *ref, nullptr, 0, std::nullopt};
+        if (frameId >= 0) {
+            try {
+                job.sheet = sheet(*ref);
+            } catch (const Error&) {
+                continue;  // texture() reports it
+            }
+            const auto& frames = job.sheet->frames();
+            while (job.index < frames.size() && frames[job.index].id != frameId) ++job.index;
+            // One the image doesn't have, or a large animation's (FrameAhead has its next ones).
+            if (job.index >= frames.size()) continue;
+            if (aheadOfFrames(*job.sheet, job.index)) continue;
+        }
+        jobs.push_back(std::move(job));
+    }
+    if (jobs.size() < 2) return;
+    PhaseTimes::Scope timed(PhaseTimes::Picture);
+    std::atomic<size_t> next{0};
+    parallelParts(jobs.size(), 1, [&](size_t, size_t) {  // each takes the next, whatever its part
+        for (size_t i; (i = next++) < jobs.size();) {
+            Job& j = jobs[i];
+            try {
+                if (!j.sheet) j.sheet = std::make_shared<cs2::HgImage>(cs2::HgImage::parse(j.ref.archive->read(*j.ref.entry)));
+                j.made = finishPicture(j.sheet->decode(j.index), j.sheet->frames()[j.index], PictureName(j.name), opt_.blockShrink);
+            } catch (const std::exception&) {  // texture() finds out why
+            }
+        }
+    }, 6);
+    for (auto& j : jobs) {
+        if (j.made) fetched_.emplace(std::move(j.name), std::move(*j.made));
+    }
 }
 
 void StageRenderer::warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models) {
@@ -614,7 +725,9 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     Texture t;
     try {
         Picture pic;
-        auto early = picturesAhead_ ? picturesAhead_->take(name) : std::nullopt;
+        std::optional<Picture> early;
+        if (auto f = fetched_.extract(name)) early = std::move(f.mapped());
+        else if (picturesAhead_) early = picturesAhead_->take(name);
         if (early && frameId < 0) {
             pic = std::move(*early);
         } else {
@@ -640,11 +753,10 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
             return nullptr;
         }
         const cs2::HgFrame& f = img.frames()[index];
-        // A large animation's frames (Nekopara's animated event CGs: a full-screen JPEG for each frame
-        // drawn) are decoded ahead on another thread, the next ones of the file that aren't loaded.
+        // A large animation's frames are decoded ahead on another thread, the next ones of the file that aren't loaded.
         cs2::RgbaImage px;
         const size_t frames = img.frames().size();
-        if (frameId >= 0 && frames >= 6 && static_cast<uint64_t>(f.width) * f.height >= 512 * 512 && animation(file)) {
+        if (frameId >= 0 && aheadOfFrames(img, index) && animation(file)) {
             if (!ahead_) ahead_ = std::make_unique<FrameAhead>();
             if (!early) {
                 auto made = ahead_->take(img, index);
@@ -4364,6 +4476,14 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
                            const std::vector<cs2::FesQuad>& overlay, const std::vector<cs2::FesQuad>* window,
                            const std::vector<cs2::FesQuad>* top) {
     ++pictures_;
+    fetch(stage, frame, {&overlay, window, top, &depthQuads_, &underQuads_});
+    struct Drop {
+        StageRenderer& r;
+        ~Drop() {  // what was not drawn after all
+            for (const auto& f : r.fetched_) r.undrawn_.insert(f.first);
+            r.fetched_.clear();
+        }
+    } drop{*this};
     windowQuads_ = window;
     lastOverlay_ = overlay;
     // As a story starts over a menu that stays up, the menu is what was on screen, so it is what the

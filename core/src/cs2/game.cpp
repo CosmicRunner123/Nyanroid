@@ -2580,6 +2580,7 @@ bool Game::quickLoad() {
     if (!sceneRunning_ || quickCount_ <= 0) return false;
     int32_t slot = saves_.newest(quickStart_, quickStart_ + quickCount_ - 1);
     if (loading() || !saves_.exists(slot)) return false;
+    if (auto r = saves_.resume(slot, player_.frame())) player_.foresee(*r);
     loadThroughFade([this, slot] {
         if (auto r = saves_.resume(slot, player_.frame())) player_.load(*r, globalFrom_, globalTo_);
     });
@@ -2592,6 +2593,7 @@ bool Game::returnToLastChoice() {
     // Happiness 2 0x0e3ef3, Amakano 2 0x0e308a) and never shows them again: its load restarts
     // slots 0 and 1 as the point kept them (ScenePlayer::restore); 2 and 3 run on hidden.
     player_.showDisplayScripts(false);
+    player_.foresee(*player_.lastChoice());
     loadThroughFade([this] {
         if (!player_.lastChoice()) return;
         ScenePlayer::Resume r = *player_.lastChoice();
@@ -2615,6 +2617,7 @@ void Game::stepFade() {
         player_.holdRerun(true);
         if (auto load = std::exchange(fadeLoad_, nullptr)) load();
         player_.holdRerun(false);
+        player_.foreseeEnd();
         fadeStep_ = FadeStep::In;
     } else {
         fadeStep_ = FadeStep::None;
@@ -2801,6 +2804,7 @@ void Game::tick() {
             if (code == -2 && logScreen_ && logRetFlag_ >= 0 && sceneRunning_) {
                 const auto id = static_cast<uint32_t>(vars_.get(logRetFlag_));
                 player_.endDisplayScripts();
+                player_.foreseeLog(id);
                 loadThroughFade([this, id] { player_.returnToLog(id, globalFrom_, globalTo_); });
             } else if (logScreen_ && sceneRunning_) {
                 player_.showDisplayScripts(true);
@@ -2814,6 +2818,7 @@ void Game::tick() {
             }
             if (!logScreen_) logSelectWake_ = false;
             if (code >= 0 && wasSave && !logScreen_ && sceneRunning_ && saves_.exists(code)) {
+                if (auto r = saves_.resume(code, player_.frame())) player_.foresee(*r);
                 loadThroughFade([this, code] {
                     if (auto r = saves_.resume(code, player_.frame())) {
                         player_.load(*r, globalFrom_, globalTo_);

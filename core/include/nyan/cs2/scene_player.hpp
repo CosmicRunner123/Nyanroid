@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -370,6 +371,13 @@ public:
     // Off by default. What the game does and shows is the same with it.
     void setLoadAhead(bool on);
     void lookAhead();
+    // The same for a place the story is about to go back to (a load, the returns), while the screen
+    // still fades out: its pictures and models, instead of the next lines' until it is there
+    // (restore) or foreseeEnd. foreseeLog: a backlog entry's place.
+    struct Resume;
+    void foresee(const Resume& r);
+    void foreseeLog(uint32_t id);
+    void foreseeEnd() { foreseen_ = false; }
     std::vector<std::shared_ptr<const EmoteModel>> modelsReady();
     const std::vector<StageImage>& picturesAhead() const { return picturesAhead_; }
     uint64_t picturesSerial() const { return picturesSerial_; }
@@ -776,7 +784,9 @@ private:
     std::vector<std::shared_ptr<const EmoteModel>> modelsHeld_;  // coming ones already loaded
     std::vector<StageImage> picturesAhead_;
     uint64_t picturesSerial_ = 0;
-    std::pair<std::string, size_t> lookedFrom_;
+    std::tuple<std::string, size_t, bool> lookedFrom_;
+    bool foreseen_ = false;  // the lists are a coming load's (foresee)
+    void wantModels(const std::vector<std::string>& models);
     std::map<std::string, std::vector<float>> lipTables_;  // voice + settings -> mouth value per frame
     std::set<std::string> lipLevels_;  // lipTables_ keys read from `.lv` levels
     std::map<std::string, std::vector<float>> voiceLevels_;  // voice -> level per 50 ms (no lip data)

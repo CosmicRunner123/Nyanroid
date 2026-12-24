@@ -124,6 +124,13 @@ void testFontStyle() {
     const auto families = fontFamilyNames(bold, 0);
     CHECK_EQ(families.size(), size_t{1});
     CHECK_EQ(families.empty() ? std::string() : families[0], std::string("Test"));
+    // Read from a file a page at a time: the same.
+    const auto faces = fontFaces(nyan::SpanFile(nyan::ByteSpan(bold)));
+    CHECK_EQ(faces.size(), size_t{1});
+    CHECK_EQ(!faces.empty() && faces[0].families == families && faces[0].names == fontFaceNames(bold, 0) && faces[0].info.weight == 700 &&
+                 faces[0].renderable == fontRenderable(bold, 0),
+             true);
+    CHECK_EQ(fontFaces(nyan::SpanFile(nyan::ByteSpan(bold).first(20))).empty() || !fontRenderable(bold, 0), true);
     const auto names = fontFaceNames(bold, 0);
     CHECK_EQ(std::find(names.begin(), names.end(), std::string("Test Bold")) != names.end(), true);
 }
@@ -217,6 +224,11 @@ void testMersenneTwister() {
     CHECK_EQ(nyan::cs2::MersenneTwister::first(0), 0x1C75C7C9u);
     CHECK_EQ(nyan::cs2::MersenneTwister::first(4357), 0xAAE64AC3u);
     CHECK_EQ(nyan::cs2::MersenneTwister::first(0xDEADBEEF), 0x563B95F8u);
+
+    for (uint32_t i = 0; i < 200; ++i) {  // the closed form is the generator's first number
+        const uint32_t seed = i * 0x9E3779B9u;
+        CHECK_EQ(nyan::cs2::MersenneTwister::first(seed), nyan::cs2::MersenneTwister(seed).next());
+    }
 
     // `rand`: lo + genrand % (hi - lo + 1), unsigned; a reversed range wraps as the exe's does.
     nyan::cs2::seedRandom(4357);
@@ -1584,6 +1596,68 @@ void testBlowfish() {
     CHECK_EQ(std::string(buf.end() - 3, buf.end()), std::string("!!!"));
     bf.decrypt(buf.data(), buf.size());
     CHECK_EQ(std::string(buf.begin(), buf.end()), text);
+    // Blocks deciphered several at a time are each block's own.
+    for (size_t n : {8u, 24u, 32u, 40u, 77u, 200u}) {
+        nyan::Bytes all(n), one;
+        for (size_t i = 0; i < n; ++i) all[i] = static_cast<uint8_t>(i * 37 + n);
+        one = all;
+        bf.decrypt(all.data(), n);
+        for (size_t i = 0; i + 8 <= n; i += 8) bf.decrypt(&one[i], 8);
+        CHECK_EQ(all == one, true);
+    }
+}
+
+// The HG encoding undone, against the plain way of each step: runs of zero and other bytes (Elias
+// gamma lengths), four streams of 2-bit parts, signs folded, differences from the left and above.
+void testHgDecode() {
+    uint32_t seed = 7;
+    auto random = [&](uint32_t n) { return (seed = seed * 1103515245u + 12345u) / 65536 % n; };
+    for (uint32_t depth : {3u, 4u}) {
+        for (uint32_t w : {1u, 5u, 16u, 33u, 64u}) {
+            const uint32_t h = 1 + random(9), stride = (w * depth + 3) & ~3u;
+            std::vector<uint8_t> plain, data, cmd;
+            size_t bits = 0;
+            auto bit = [&](uint32_t b) {
+                if (bits % 8 == 0) cmd.push_back(0);
+                cmd.back() = static_cast<uint8_t>(cmd.back() | b << (bits % 8));
+                ++bits;
+            };
+            auto gamma = [&](uint32_t v) {
+                int digits = 0;
+                while (v >> (digits + 1)) ++digits;
+                for (int i = 0; i < digits; ++i) bit(0);
+                bit(1);
+                for (int i = digits; i-- > 0;) bit(v >> i & 1);
+            };
+            const uint32_t total = stride * h;
+            bool copy = random(2) != 0;
+            bit(copy);
+            gamma(total);
+            while (plain.size() < total) {
+                const uint32_t n = std::min<uint32_t>(1 + random(random(4) ? 6 : 90), total - static_cast<uint32_t>(plain.size()));
+                gamma(n);
+                for (uint32_t i = 0; i < n; ++i) {
+                    plain.push_back(copy ? static_cast<uint8_t>(random(256)) : uint8_t{0});
+                    if (copy) data.push_back(plain.back());
+                }
+                copy = !copy;
+            }
+            std::vector<uint8_t> want;
+            const size_t quarter = total / 4;
+            for (size_t i = 0; i < quarter; ++i) {
+                for (int k = 0; k < 4; ++k) {
+                    int v = 0;
+                    for (size_t s = 0; s < 4; ++s) v = v << 2 | (plain[s * quarter + i] >> 2 * k & 3);
+                    want.push_back(static_cast<uint8_t>(v & 1 ? (v >> 1) ^ 0xFF : v >> 1));
+                }
+            }
+            for (size_t i = depth; i < want.size(); ++i) {
+                if (i < stride) want[i] = static_cast<uint8_t>(want[i] + want[i - depth]);
+                else want[i] = static_cast<uint8_t>(want[i] + want[i - stride]);
+            }
+            CHECK_EQ(nyan::cs2::hgProcessImage(data, cmd, w, h, depth) == want, true);
+        }
+    }
 }
 
 void testKifNameCipher() {
@@ -7191,6 +7265,23 @@ void testLoadAhead() {
     CHECK_EQ(ahead.take("slow").value_or(""), std::string("8"));
     later.join();
     ahead.want({{"d", job("4")}, {"e", job("5")}});  // ends with work left
+
+    // On two threads: one long job does not hold up the next.
+    nyan::LoadAhead<std::string> pair(2);
+    std::atomic<bool> held = true;
+    pair.want({{"long", [&]() -> std::optional<std::string> {
+                    while (held) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    return "9";
+                }},
+               {"short", job("10")}});
+    for (int i = 0, n = 0; i < 2000 && n < 1; ++i) {
+        pair.each([&](const std::string&, const std::string&) { ++n; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(pair.take("short").value_or(""), std::string("10"));
+    held = false;
+    const auto slow = pair.take("long");  // begun, surely, by now
+    CHECK_EQ(slow.value_or(""), std::string("9"));
 }
 
 int main() {
@@ -7220,6 +7311,7 @@ int main() {
     testKeyOrder();
     testStoryInputModes();
     testHgImageOpen();
+    testHgDecode();
     testFesEmptyLabels();
     testTextIds();
     testEmotePoints();

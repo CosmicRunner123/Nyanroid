@@ -3,16 +3,19 @@
 // its main thread, a pause on the PC too. Here a tablet would stop for a tenth of a second or more.
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <map>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/psb.hpp"
+#include "nyan/cs2/save_data.hpp"
 #include "nyan/cs2/scene_player.hpp"
 
 namespace nyan::cs2 {
@@ -21,6 +24,10 @@ namespace {
 constexpr size_t kLinesAhead = 400;   // how far to look,
 constexpr int kInputsAhead = 3;       // past at most so many waits for the reader,
 constexpr size_t kModelsAhead = 3, kPicturesAhead = 6, kSoundsAhead = 6;  // for at most so many
+constexpr int kInputsSkipping = 8;    // while skipping, whose waits go by in a frame or a few
+constexpr size_t kPicturesSkipping = 10;
+constexpr size_t kMasksAhead = 3;     // wipes' masks, besides
+constexpr std::array<std::string_view, 4> kWipes = {"wipe ", "rwipe ", "wipe2 ", "wipe3 "};
 
 std::vector<std::string> wordsOf(const std::string& text) {
     std::vector<std::string> out;
@@ -48,7 +55,7 @@ bool plain(const std::string& s, int32_t& out) {
 void ScenePlayer::setLoadAhead(bool on) {
     loadAhead_ = on;
     if (on && !modelsAhead_) {
-        modelsAhead_ = std::make_unique<LoadAhead<std::shared_ptr<const EmoteModel>>>();
+        modelsAhead_ = std::make_unique<LoadAhead<std::shared_ptr<const EmoteModel>>>(2);
         soundsAhead_ = std::make_unique<LoadAhead<Sound>>();
     }
 }
@@ -59,35 +66,75 @@ std::vector<std::shared_ptr<const EmoteModel>> ScenePlayer::modelsReady() {
     return out;
 }
 
+namespace {
+
+StageImage loadOf(const StageImage& img) {  // what the picture's load left, without the rest
+    StageImage p;
+    p.parts = img.parts;
+    p.filterApplied = img.filterApplied;
+    p.loadScaled = true;
+    p.loadScaleX = img.loadScaleX, p.loadScaleY = img.loadScaleY;
+    p.loadBlurX = img.loadBlurX, p.loadBlurY = img.loadBlurY;
+    p.loadCanvasW = img.loadCanvasW, p.loadCanvasH = img.loadCanvasH;
+    return p;
+}
+
+}  // namespace
+
+void ScenePlayer::foresee(const Resume& r) {
+    if (!loadAhead_) return;
+    foreseen_ = true;
+    std::vector<StageImage> pictures;
+    for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
+        for (const auto& [n, saved] : r.shown.layer(layer)) {
+            if (saved.parts.empty() || !saved.visible) continue;
+            StageImage img = saved;  // as restore leaves it
+            img.loadScaled = true;
+            loadImageRecord(img);
+            pictures.push_back(loadOf(img));
+        }
+    }
+    picturesAhead_ = std::move(pictures);
+    ++picturesSerial_;
+    std::vector<std::string> models;
+    for (const auto& [n, img] : r.shown.layer(Layer::Mpl)) {
+        if (img.emote.empty() || std::find(models.begin(), models.end(), img.emote) != models.end()) continue;
+        if (auto m = emoteModels_.find(img.emote); m != emoteModels_.end() && !m->second.expired()) continue;
+        models.push_back(img.emote);
+    }
+    wantModels(models);
+}
+
+void ScenePlayer::foreseeLog(uint32_t id) {
+    if (!loadAhead_) return;
+    const auto it = std::find_if(log_.begin(), log_.end(), [&](const LogEntry& e) { return e.id == id; });
+    if (id == 0 || it == log_.end() || !it->point) return;
+    try {
+        foresee(decodeSave(*it->point, frame_).resume);
+    } catch (const Error&) {  // returnToLog finds out itself
+    }
+}
+
 void ScenePlayer::lookAhead() {
     // Once per stop of the story. Nothing here changes the scene or its variables: the lines are
     // only read, a line under an `if` not at all, and a guess that turns out wrong is not used.
-    if (!loadAhead_ || !scene_ || state_ == State::Running) return;
-    const std::pair<std::string, size_t> at{sceneName_, pc_};
+    if (!loadAhead_ || foreseen_ || !scene_ || state_ == State::Running) return;
+    const std::tuple<std::string, size_t, bool> at{sceneName_, pc_, skipping_};
     if (at == lookedFrom_) return;
     lookedFrom_ = at;
 
     std::vector<std::string> models;
     std::vector<std::shared_ptr<const EmoteModel>> held;
+    std::vector<std::string> masks;
     std::vector<std::pair<std::string, LoadAhead<Sound>::Job>> sounds;
     std::vector<StageImage> pictures;
-    auto loadOf = [](const StageImage& img) {  // what the picture's load left, without the rest
-        StageImage p;
-        p.parts = img.parts;
-        p.filterApplied = img.filterApplied;
-        p.loadScaled = true;
-        p.loadScaleX = img.loadScaleX, p.loadScaleY = img.loadScaleY;
-        p.loadBlurX = img.loadBlurX, p.loadBlurY = img.loadBlurY;
-        p.loadCanvasW = img.loadCanvasW, p.loadCanvasH = img.loadCanvasH;
-        return p;
-    };
     // First those loaded but not seen yet: a plane that fades in, or a picture hidden till a wipe.
     for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
         for (const auto& [n, img] : pending_.layer(layer)) {
             if (img.loadScaled && !img.loadPending && !img.parts.empty()) pictures.push_back(loadOf(img));
         }
     }
-    const size_t most = pictures.size() + kPicturesAhead;
+    size_t most = pictures.size() + (skipping_ ? kPicturesSkipping : kPicturesAhead);
     std::map<std::pair<Layer, int32_t>, StageImage> slots;  // the records as the lines leave them
     auto record = [&](Layer layer, int32_t n) -> StageImage& {
         auto it = slots.find({layer, n});
@@ -118,7 +165,7 @@ void ScenePlayer::lookAhead() {
     int inputs = 0;
     for (size_t k = pc_; k < lines.size() && k < pc_ + kLinesAhead; ++k) {
         const CstLine& line = lines[k];
-        if ((line.type == CstLineType::Input || line.type == CstLineType::Page) && ++inputs > kInputsAhead) break;
+        if ((line.type == CstLineType::Input || line.type == CstLineType::Page) && ++inputs > (skipping_ ? kInputsSkipping : kInputsAhead)) break;
         if (line.type != CstLineType::Command || line.text.empty()) continue;
         // A sound under an `if` is read too, whichever way the test goes (both ways often name the
         // same file); the test is not evaluated.
@@ -137,6 +184,17 @@ void ScenePlayer::lookAhead() {
                 for (size_t i = 2; i < words.size(); ++i) v += (i > 2 ? " " : "") + words[i];
                 strs[n] = v;
             }
+            continue;
+        }
+        if (std::any_of(kWipes.begin(), kWipes.end(), [&](std::string_view w) { return guarded.starts_with(w); })) {
+            // `<wipe> <mask> ...`: the mask is a picture too, drawn as its file has it.
+            const auto words = wordsOf(expand(std::string(guarded)));
+            if (effectCut_ || masks.size() >= kMasksAhead || words.size() < 2 || std::find(masks.begin(), masks.end(), words[1]) != masks.end()) continue;
+            masks.push_back(words[1]);
+            StageImage mask;
+            mask.parts = {words[1]};
+            pictures.push_back(std::move(mask));
+            ++most;
             continue;
         }
         const bool bank = line.text.starts_with("mpl ");
@@ -211,6 +269,10 @@ void ScenePlayer::lookAhead() {
     soundsAhead_->want(std::move(sounds));
 
     modelsHeld_ = std::move(held);
+    wantModels(models);
+}
+
+void ScenePlayer::wantModels(const std::vector<std::string>& models) {
     std::vector<std::pair<std::string, LoadAhead<std::shared_ptr<const EmoteModel>>::Job>> jobs;
     for (const auto& name : models) {
         auto ref = assets_.find(name);

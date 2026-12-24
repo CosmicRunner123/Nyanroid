@@ -9,6 +9,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <initializer_list>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <limits>
@@ -87,7 +89,7 @@ public:
     std::optional<std::pair<int32_t, int32_t>> novelTextEnd() const { return novelEnd_; }
     // `top`: engine screens over everything (the in-game options screen).
     // Pictures and E-mote models the story will show soon (cs2::ScenePlayer::setLoadAhead). prepare
-    // has the pictures decoded, resized and blurred on a thread; warm, after a picture is drawn, sends
+    // has the pictures decoded, resized and blurred on threads; warm, after a picture is drawn, sends
     // a part of what is ready to the GPU. What is drawn is the same without them.
     void prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame);
     void warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models);
@@ -244,6 +246,11 @@ private:
     struct PictureName;
     static Picture finishPicture(cs2::RgbaImage px, const cs2::HgFrame& f, const PictureName& name, bool blockShrink);
     std::unique_ptr<LoadAhead<Picture>> picturesAhead_;  // the story's coming pictures (prepare)
+    // The pictures a frame is about to draw that nobody has made yet, decoded side by side (after a
+    // load, a jump or a skip a whole scene's come at once); texture() takes them from fetched_.
+    void fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
+    std::map<std::string, Picture> fetched_;
+    std::set<std::string> undrawn_;  // fetched once and not asked for: not fetched again
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
     // `drawX` / `drawY`: the scale to draw it at (1 once resized); `none`: resized to nothing.
     std::string loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX = nullptr, float* drawY = nullptr,
