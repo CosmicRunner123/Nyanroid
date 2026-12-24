@@ -251,8 +251,8 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // shows Sub Language OFF.
         engineConfig_["lang_text_sub"] = -1;
     }
-    applyLanguage();  // loads the window theme in its language
-    if (appliedUi_.empty() && appliedMain_.empty()) theme_ = loadWindowTheme(assets_, config_.width, config_.height);
+    applyLanguage();  // loads the window theme in the game's language
+    if (languages_.empty()) theme_ = loadWindowTheme(assets_, config_.width, config_.height);
     placeWindowLayouts();
     window_ = std::make_unique<WindowScript>(assets_, vars_, theme_, engineConfig_, this);
     window_->log = [this](const std::string& m) {
