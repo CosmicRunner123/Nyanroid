@@ -173,6 +173,7 @@ constexpr uint8_t maskByteChannel(int number) { return number <= 1 ? 2 : number 
 struct VramView {
     float dx = 0, dy = 0;  // the area's corner on the screen
     float alpha = 1;
+    float a = 1, b = 0, c = 0, d = 1;  // the plane's turn and scale: x' = a x + c y, y' = b x + d y
 };
 
 // One image slot, e.g. `cg 0`. Everything is in virtual-screen pixels.

@@ -3288,6 +3288,58 @@ void testUnknownWordsAndPlaneLists() {
     fs::remove_all(dir);
 }
 
+// Where a screen's area of the scene's video memory shows: through the topmost plane that holds it,
+// turned, scaled and faded with it.
+void testSceneWindow() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-window-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"w.cst", cstFile({{T::Command, "pl 1 scale 200% 50%"},
+                           {T::Command, "pl 1 rot 0 0 90"},
+                           {T::Command, "pl 1 blend 51"},
+                           {T::Command, "pl 3 pri 5500"},
+                           {T::Command, "draw"},
+                           {T::Message, "x"},
+                           {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        ScenePlayer::Layout layout;
+        layout.planes[1] = {50, 40, 100, 80, 200, 100, 300, 0, true};
+        layout.planes[2] = {0, 0, 7, 9, 100, 100, 0, 0, true};
+        layout.planes[3] = {0, 0, 0, 0, 400, 100, 200, 0, true};  // holds the area too, under plane 1
+        p.setLayout(layout);
+        p.start("w");
+        for (int i = 0; i < 5; ++i) p.tick();
+        const auto flat = p.sceneWindow(10, 20, 30, 30, p.frame());
+        CHECK_EQ(flat.has_value(), true);
+        if (flat) {
+            CHECK_EQ(std::lround(flat->dx), 17L);
+            CHECK_EQ(std::lround(flat->dy), 29L);
+            CHECK_EQ(std::lround(flat->a), 1L);
+        }
+        const auto turned = p.sceneWindow(310, 20, 30, 30, p.frame());
+        CHECK_EQ(turned.has_value(), true);
+        if (turned) {
+            // (10, 20) from the base (50, 40): (-40, -20), scaled (-80, -10), turned (10, -80).
+            CHECK_EQ(std::lround(turned->dx), 110L);
+            CHECK_EQ(std::lround(turned->dy), 0L);
+            CHECK_EQ(std::lround(turned->b), 2L);
+            CHECK_EQ(std::lround(turned->c * 10), -5L);
+            CHECK_EQ(std::lround(turned->alpha * 10), 2L);
+        }
+        CHECK_EQ(p.sceneWindow(90, 90, 30, 30, p.frame()).has_value(), false);  // partly in one
+    }
+    fs::remove_all(dir);
+}
+
 // The reveal glyph by glyph: each at its time (cs2.exe 0x696cf0), a line after `\w0` along with the
 // first one, and a change of the text's mag counting on from the last glyph shown (0x69d380).
 void testRevealClock() {
@@ -7208,6 +7260,7 @@ int main() {
     testChoiceScreenSaveAndTexts();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
+    testSceneWindow();
     testRevealClock();
     testAfterImageModes();
     testImageSlotLoads();

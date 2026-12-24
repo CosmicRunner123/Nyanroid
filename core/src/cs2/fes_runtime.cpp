@@ -2880,7 +2880,9 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
 // with `execfes` gets its parent's layer (message 0x146 at 0x4f82bb), so both share that memory, and
 // a hidden plane of the child is seen through a shown plane of the parent on the same place. Fruit's
 // save screen in the game is shown so: its plane is never shown there, the settings' plane under it
-// has the same VRAM. Only planes with the same VRAM place are matched, and taps reach it as if it
+// has the same VRAM. Only planes with the same VRAM place are matched (the games' scripts have no
+// other hidden plane given `draw` whose place meets a shown parent's, but one: Amakano+'s title over
+// its name screen, whose plane lies under the title's), and taps reach it as if it
 // were shown (fitted: the hit test's way through the memory was not read). Fitted as well: only for
 // a plane the script has given `draw`, as shownInScene; other screens' hidden planes at a shown
 // parent plane's place stay unseen until shown (the parents' own fades around them not followed).
@@ -2899,8 +2901,10 @@ const FesInstance::Object* FesInstance::shownThrough(const Object& o, const FesI
 // message 0x154, which 0x5b72b0 keeps at +0x19c, as a script started by `execfes` gets its parent's
 // at 0x5b4cc0), so a hidden plane there is seen through the scene's planes. Amakano 2's map screen is shown so: its plane is hidden and only given `draw`, and its
 // VRAM place lies in the window of a scene plane just where that plane's base and position bring it
-// to the screen's corner (both editions, whose planes differ in size). Fitted: only for a plane the
-// script has given `draw`; a scene plane's turn and scale are not followed.
+// to the screen's corner (both editions, whose planes differ in size). Whatever plane holds the area
+// shows it, turned and scaled with the plane; the topmost of them is taken. Fitted: only for a plane
+// the script has given `draw`, and only when one plane's window holds the whole area (no game's
+// script has a hidden plane given `draw` that lies partly in a shown one). The camera is not followed.
 std::optional<VramView> FesInstance::shownInScene(const Object& o, uint64_t frame) const {
     if (o.disp || !o.drawn || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return std::nullopt;
     const FesInstance* root = this;
@@ -2912,7 +2916,7 @@ FesInstance::Affine FesInstance::worldTransform(const Object& o, uint64_t frame,
     const FesInstance* owner = nullptr;
     if (depth == 0) {
         if (const Object* p = shownThrough(o, owner)) return owner->worldTransform(*p, frame);
-        if (const auto w = shownInScene(o, frame)) return {1, 0, 0, 1, w->dx, w->dy};
+        if (const auto w = shownInScene(o, frame)) return {w->a, w->b, w->c, w->d, w->dx, w->dy};
     }
     Affine t = transform(o, frame);
     if (!o.parent.empty() && depth < 16) {

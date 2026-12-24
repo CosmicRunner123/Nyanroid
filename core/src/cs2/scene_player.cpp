@@ -442,16 +442,33 @@ std::string ScenePlayer::stepText(int32_t step, bool* utf8) const {
 
 std::optional<VramView> ScenePlayer::sceneWindow(int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) const {
     std::optional<VramView> found;
+    float top = 0;
     for (const auto& [n, d] : layout_.planes) {
         const auto it = shown_.planes.find(n);
         const Plane* p = it == shown_.planes.end() ? nullptr : &it->second;
         const int32_t vx = p && p->hasVram ? p->vramX : d.vramX, vy = p && p->hasVram ? p->vramY : d.vramY;
         const int32_t vw = p ? p->width : d.width, vh = p ? p->height : d.height;
-        if (!(p ? p->visible && !p->fill : d.disp) || x < vx || y < vy || x + w > vx + vw || y + h > vy + vh) continue;
+        const MotionState ms = p ? evaluate(p->motions, frame) : MotionState{};
+        const bool visible = p ? (ms.setVisible >= 0 ? ms.setVisible != 0 : p->visible) && !p->fill : d.disp;
+        if (!visible || x < vx || y < vy || x + w > vx + vw || y + h > vy + vh) continue;
+        const float depth = p && !std::isnan(p->depth) ? p->depth : defaultPlaneDepth(n);
+        if (found && depth < top) continue;
+        top = depth;
         VramView s;
-        s.dx = static_cast<float>((p ? p->x.value(frame) - p->baseX : d.posX - d.baseX) + x - vx);
-        s.dy = static_cast<float>((p ? p->y.value(frame) - p->baseY : d.posY - d.baseY) + y - vy);
-        s.alpha = p ? static_cast<float>(std::clamp(p->alpha.value(frame), 0, 255)) / 255.0f : 1.0f;
+        const float cx = static_cast<float>(x - vx), cy = static_cast<float>(y - vy);
+        if (p) {
+            const auto r = rotation2x2(p->rotX + ms.rotX, p->rotY + ms.rotY, p->rotation + ms.rotation);
+            const float sx = (ms.setScaleX >= 0 ? ms.setScaleX : p->scaleX + ms.addScaleX) * ms.scaleX;
+            const float sy = (ms.setScaleY >= 0 ? ms.setScaleY : p->scaleY + ms.addScaleY) * ms.scaleY;
+            s.a = r[0] * sx, s.b = r[1] * sx, s.c = r[2] * sy, s.d = r[3] * sy;
+            const float ux = cx - static_cast<float>(p->baseX), uy = cy - static_cast<float>(p->baseY);
+            s.dx = (ms.hasPos ? ms.x : static_cast<float>(p->x.value(frame))) + ms.dx + s.a * ux + s.c * uy;
+            s.dy = (ms.hasPos ? ms.y : static_cast<float>(p->y.value(frame))) + ms.dy + s.b * ux + s.d * uy;
+            s.alpha = static_cast<float>(std::clamp(ms.setAlpha >= 0 ? ms.setAlpha : p->alpha.value(frame), 0, 255)) / 255.0f;
+        } else {
+            s.dx = static_cast<float>(d.posX - d.baseX) + cx;
+            s.dy = static_cast<float>(d.posY - d.baseY) + cy;
+        }
         found = s;
     }
     return found;
