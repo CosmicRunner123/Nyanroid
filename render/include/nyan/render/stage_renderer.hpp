@@ -151,11 +151,9 @@ public:
     void setHoveredChoice(int index) { hovered_ = index; }
     // The game draws its own choice screen: our stand-in choice buttons stay hidden.
     void setChoicesHidden(bool hidden) { choicesHidden_ = hidden; }
-    // What the scripts beside the message window draw (WindowScript::drawSide), over the window.
-    void setSideQuads(std::vector<cs2::FesQuad> quads) { sideQuads_ = std::move(quads); }
-    // A screen drawn among the window script's quads by priority (the choice screen beside the
-    // window: the engine's one depth list of FE planes); without the window's script drawn, over
-    // the window and the overlay, under `top`.
+    // Screens drawn among the window script's quads by priority (the choice screen and the scripts
+    // beside the window, WindowScript::drawSide: the engine's one depth list of FE planes); without
+    // the window's script drawn, over the window and the overlay, under `top`.
     void setDepthQuads(std::vector<cs2::FesQuad> quads) { depthQuads_ = std::move(quads); }
     // The quads of one priority band of the window (layer in (above, upTo]), the window's and a
     // screen's beside it merged by priority, the window's first on a tie.
@@ -416,6 +414,9 @@ private:
     };
     BoxLayout layoutTextBox(const cs2::FesQuad& q);
     BoxLayout layoutPanelText(const cs2::FesQuad& q);
+    // A reading over part of the box's text (`at`: where its characters were drawn).
+    void drawBoxRuby(const cs2::FesQuad& q, const cs2::RubySpan& r, const std::vector<std::pair<float, float>>& at,
+                     const BoxLayout& L);
     const std::vector<cs2::FesQuad>* windowQuads_ = nullptr;
     cs2::WindowOrder windowOrder_;
     void setFrameScissor();
@@ -432,6 +433,7 @@ private:
         // A ruby glyph: the index of the base glyph it shows with (amakanoPlus.exe 0x67a290 gives
         // it that glyph's time); -1 for the text's own glyphs. Ruby glyphs follow all the others.
         int32_t revealAt = -1;
+        float lead = 0;  // the letter spacing of the control codes right before it
     };
     // The glyphs before the ruby ones (the text's own, one per character of MessageText::length()).
     static size_t baseGlyphs(const std::vector<LaidGlyph>& glyphs) {
@@ -458,7 +460,7 @@ private:
                                          float lineHeight, const Rect* alignBox = nullptr) const;
     // Draws the first `count` glyphs and the ruby of those; ruby without a colour of its own takes
     // the ruby colour (rubyColor_), else the default.
-    void drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t count, float alpha, bool outline,
+    void drawGlyphs(const std::vector<LaidGlyph>& glyphs, const cs2::TextReveal& reveal, float alpha, bool outline,
                     uint32_t defaultColor = 0, uint32_t edgeColor = 0);
     std::vector<Rect> choiceRects(const cs2::Stage& stage) const;
     float measure(const std::string& text, float sizeV) const;
@@ -499,7 +501,6 @@ private:
     bool premul_ = false;  // the current batch's texture holds premultiplied colour
     bool multiply_ = false;  // the current batch blends as an E-mote multiply layer
     bool alphaTest_ = false;  // the current batch discards alpha <= 64/255 (E-mote stencil masks)
-    std::vector<cs2::FesQuad> sideQuads_;
     std::vector<cs2::FesQuad> depthQuads_;
     bool depthDrawn_ = false;  // this frame's depthQuads_ went with the window's (drawWindowQuads)
     std::vector<cs2::FesQuad> underQuads_;
@@ -528,6 +529,10 @@ private:
         GLuint stencil = 0;  // scene target only: plane shapes are stencilled
     };
     Target scene_, prev_, display_;
+    // The window's E-mote faces (banks from mplFaceFrom_), drawn among the window script's planes.
+    Target faces_;
+    bool facesOver_ = false;  // this frame has them there, not in the scene
+    void drawWindowFaces(const cs2::Stage& stage, uint64_t frame);
     Target base_;  // captureBase
     bool haveBase_ = false;
     Texture baseTexture_;  // what texture() hands out for kBaseTexture

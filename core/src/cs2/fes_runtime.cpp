@@ -313,7 +313,7 @@ FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
     q.align = c.textAlign;
     q.lineHeight = q.maxLines > 1 ? pitch : size;
     q.font = fontOf(c);
-    q.proportional = !c.fontFixed || c.fontFree;
+    q.proportional = c.ownWidths();
     styleOf(c, q);
     if (c.revealStart >= 0 && frame >= static_cast<uint64_t>(c.revealStart)) {
         q.revealElapsed = static_cast<int64_t>(frame) - c.revealStart;
@@ -2385,7 +2385,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             // sets no `fontfix 0` yet draws proportional text). Older engines keep fixed pitch.
             if (m == "reset" && proportionalReset_) o.fontFixed = false;
             // A string starts again with the config's font, and follows it (fontOf).
-            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.fontFree = false, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
+            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.fontFile = false, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
             if (m == "draw" && o.disp) revealPlane(o);
             // `draw <n>` (cs2.exe 0x753610) has the plane reveal the text at the layout's `frame`
             // speed (-1: the config's messpd; 0: at once); `clear`, `skip` and `reset` end a reveal.
@@ -3334,7 +3334,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         q.lineHeight = pitch;
         if (textObj) {
             q.font = fontOf(*textObj);
-            q.proportional = !textObj->fontFixed || textObj->fontFree;
+            q.proportional = textObj->ownWidths();
             styleOf(*textObj, q);
         }
         out.push_back(std::move(q));
@@ -3538,13 +3538,26 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 // Entries wrap at the block's full width (the original's backlog does; `margin`'s third
                 // value doesn't narrow it).
                 const size_t before = out.size();
+                std::vector<RubySpan> ruby;
                 textBox(world, static_cast<float>(c->margin[0]), by + c->margin[1],
-                        static_cast<float>(c->width - c->margin[0]), lines * pitch, entry.text, size, lines,
+                        static_cast<float>(c->width - c->margin[0]), lines * pitch, splitRuby(entry.text, ruby), size, lines,
                         col == c->colors.end() ? 0 : col->second, calpha, 0, pitch);
+                // An entry is a string object like any other, given the message as the scene wrote it
+                // (cs2.exe 0x75fe90: the log's line 0x72e850 set with 0x752eb0), so its readings show
+                // over their base in the layout's third colour, `rsize` and `ruby`. (Its other codes,
+                // sizes and colours, are not kept in Nyanroid's backlog.)
+                if (out.size() > before) {
+                    FesQuad& q = out.back();
+                    q.ruby = std::move(ruby);
+                    q.rubySize = static_cast<float>(c->rubySizes[2]);
+                    q.rubyOffset = c->rubyOffset;
+                    auto rc = c->colors.find((col == c->colors.end() ? std::string("color") : col->first) + "#ruby");
+                    if (rc != c->colors.end()) q.rubyColor = rc->second;
+                }
                 // The entry's sub-language text (hist_B.fes `log remake <main> <sub>`): its own string
                 // object under the main one, at shift_sub past the main text's height (0x75fe90).
                 if (out.size() > before && !entry.sub.empty() && c->logSub) {
-                    out.back().subText = entry.sub;
+                    out.back().subText = splitRuby(entry.sub, out.back().subRuby);
                     out.back().subFont = c->subFontName;
                     out.back().subX = static_cast<float>(c->shiftSubX);
                     out.back().subY = static_cast<float>(c->shiftSubY);
@@ -3907,7 +3920,8 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         std::string name;
         for (size_t i = 1; i < args.size(); ++i) name += (i > 1 ? " " : "") + str(args[i]);
         o.fontName = name;
-        o.fontFollows = o.fontFree = false;
+        o.fontFile = false;
+        o.fontFollows = false;
     } else if (what == "fontind_sub" && args.size() >= 3) {
         o.subFontName = str(args[2]);
     } else if (what == "shift_sub") {
@@ -3917,12 +3931,8 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         o.shiftSubY = arg(2);
     } else if (what == "fontind" && args.size() >= 3) {
         o.fontName = str(args[2]);  // a font file of the game's (`fontind 1 GenJyuuGothicX-Bold.ttf`)
+        o.fontFile = arg(1) != 0;
         o.fontFollows = false;
-        // The number is the font image's class (Nekopara cs2.exe 0x74e860 sets +0x3d0, which the
-        // string's measures 0x698d60 / 0x698fe0 give the factory 0x690cd0): not 0 is FreeType's,
-        // whose width is the glyph's advance (0x6a3690) with fixed pitch too, where GDI's has a
-        // cell for a double-byte character and at least half one for a single-byte (0x691880).
-        o.fontFree = arg(1) != 0;
     } else if (what == "fontfix") {
         o.fontFixed = arg(1) != 0;
     } else if (what == "shadow") {
@@ -3947,11 +3957,12 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         // texture as it is, so its first number is blue (the same calls in every readable exe).
         // Measured on PC (Nekopara, the original under Wine): meswnd's `0 33 67` edge is brown
         // (67 33 0), saveload's `67 33 0` text brown too.
-        if (args.size() >= 7) o.colors[what + "#edge"] = 0xFF000000u | (c(6) << 16) | (c(5) << 8) | c(4);
+        // A number left out is 0 (each colour starts as opaque black, 0x771452); every game gives nine.
+        o.colors[what + "#edge"] = 0xFF000000u | (c(6) << 16) | (c(5) << 8) | c(4);
         // The third colour is the ruby's (amakanoPlus.exe: STRING +0x52c, the block's +0x14, a ruby
         // glyph's colour until `\cr`: 0x6795d0 / 0x676c60); it reaches the font image as the text
         // colour does, so its first number is red.
-        if (args.size() >= 10) o.colors[what + "#ruby"] = 0xFF000000u | (c(7) << 16) | (c(8) << 8) | c(9);
+        o.colors[what + "#ruby"] = 0xFF000000u | (c(7) << 16) | (c(8) << 8) | c(9);
     }
 }
 
@@ -4031,7 +4042,7 @@ std::string FesInstance::stringFont(const std::string& object, bool* fixed) cons
             }
         }
     }
-    if (fixed) *fixed = !o || o->fontFixed;
+    if (fixed) *fixed = !o || !o->ownWidths();
     return o ? fontOf(*o) : std::string();
 }
 
@@ -4053,7 +4064,7 @@ FesInstance::StringLayout FesInstance::stringLayout(const std::string& object) c
     if (o->wipeSet) out.wipeWidth = o->wipeWidth;
     if (o->frameSet) out.frame = o->frameSpeed;
     out.mag = o->mag;
-    out.proportional = !o->fontFixed;
+    out.proportional = o->ownWidths();
     if (o->kinsokuSet) {
         out.kinsokuSet = true;
         for (int i = 0; i < 3; ++i) out.kinsoku[i] = o->kinsoku[i];

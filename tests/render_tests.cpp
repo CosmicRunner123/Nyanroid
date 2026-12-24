@@ -74,15 +74,16 @@ struct StageRendererTest {
     // margin leaves `slack` more room at a line's end; the given line-break sets (null: the engine's
     // defaults).
     static Laid layout(StageRenderer& r, const std::string& raw, float width, float slack, bool proportional,
-                       const std::string* sets = nullptr) {
+                       const std::string* sets = nullptr, float spacing = 0) {
         r.proportional_ = proportional;
         r.wrapSlack_ = slack;
-        r.letterSpacing_ = 0;
+        r.letterSpacing_ = spacing;
         r.hanging_ = false;
         r.kinsoku_ = sets;
         const float sizes[5] = {20, 20, 20, 20, 20};
         const auto glyphs = r.layoutMessage(cs2::parseMessage(raw, true), {0, 0, width, 400}, sizes, 30);
         r.kinsoku_ = nullptr;
+        r.letterSpacing_ = 0;
         Laid out;
         for (const auto& g : glyphs) {
             out.line.push_back(static_cast<int>(std::lround(g.y / 30)));
@@ -466,6 +467,23 @@ void testLineStartSpace(nyan::render::StageRenderer& r) {
     // and the first line keeps them all.
     l = StageRendererTest::layout(r, "　　c", 400, 0, false);
     CHECK_EQ(l.pen[2], 40);
+    // A control code before the space (an alignment, `\r`, `\@`) is an item of the line already:
+    // the space keeps its width (the codes 1-3, 7 and 8 of cs2.exe 0x695640); `\w0` is no item.
+    l = StageRendererTest::layout(r, "ab\\n\\r　cd", 400, 0, false);
+    CHECK_EQ(l.pen[4], 20);
+    l = StageRendererTest::layout(r, "ab\\n\\w0　cd", 400, 0, false);
+    CHECK_EQ(l.pen[4], 0);
+    l = StageRendererTest::layout(r, "\\pcab\\n\\pc　cd", 100, 0, false);
+    CHECK_EQ(l.pen[3], 30);
+    CHECK_EQ(l.pen[4], 50);
+    // A half-width kana is one Shift-JIS byte: half a cell, as the letters are.
+    l = StageRendererTest::layout(r, "ｱb", 400, 0, false);
+    CHECK_EQ(l.pen[1], 10);
+    // With a letter spacing every item is followed by it, the code and the line break too: a
+    // centred line starts 2 in and measures 12 + 12 + 2 of the 98 left.
+    l = StageRendererTest::layout(r, "\\pcab\\nc", 100, 0, false, nullptr, 2);
+    CHECK_EQ(l.pen[0], 38);
+    CHECK_EQ(l.pen[1], 50);
 }
 
 // Proportional text keeps words whole (fitted); a run with no ASCII letter, digit or quote mark is

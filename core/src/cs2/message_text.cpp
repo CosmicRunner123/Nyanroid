@@ -68,12 +68,82 @@ std::string MessageText::plain() const {
     return out;
 }
 
+std::string MessageText::annotated() const {
+    std::string out;
+    size_t base = 0;  // where the group's base starts in `out`
+    for (size_t i = 0; i < spans.size(); ++i) {
+        const auto& s = spans[i];
+        const bool same = i > 0 && s.group >= 0 && spans[i - 1].group == s.group;
+        if (!same) base = out.size();
+        if (s.ruby && !(same && spans[i - 1].ruby)) {
+            // A reading without a base is not shown (layoutMessage).
+            while (out.size() == base && i + 1 < spans.size() && spans[i + 1].ruby && spans[i + 1].group == s.group) ++i;
+            if (out.size() == base) continue;
+            out.insert(base, "\xEF\xBF\xB9");
+            out += "\xEF\xBF\xBA";
+        }
+        out += s.text;
+        if (s.ruby && (i + 1 == spans.size() || !spans[i + 1].ruby || spans[i + 1].group != s.group)) out += "\xEF\xBF\xBB";
+    }
+    return out;
+}
+
+std::string splitRuby(const std::string& annotated, std::vector<RubySpan>& ruby) {
+    if (annotated.find("\xEF\xBF\xB9") == std::string::npos) return annotated;
+    std::string out;
+    size_t count = 0;
+    bool reading = false;
+    RubySpan span;
+    for (size_t i = 0; i < annotated.size();) {
+        const auto b = static_cast<uint8_t>(annotated[i]);
+        const size_t n = std::min<size_t>(annotated.size() - i, b < 0x80 ? 1 : b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1);
+        const std::string_view c(annotated.data() + i, n);
+        i += n;
+        if (c == "\xEF\xBF\xB9") {
+            span = {count, 0, {}};
+        } else if (c == "\xEF\xBF\xBA") {
+            span.count = count - span.at;
+            reading = true;
+        } else if (c == "\xEF\xBF\xBB") {
+            if (reading && span.count > 0 && !span.text.empty()) ruby.push_back(span);
+            reading = false;
+        } else if (reading) {
+            span.text += c;
+        } else {
+            out += c;
+            ++count;
+        }
+    }
+    return out;
+}
+
 size_t MessageText::length() const {
     size_t n = 0;
     for (const auto& s : spans) {
         if (!s.ruby) n += utf8Length(s.text);
     }
     return n;
+}
+
+std::vector<uint32_t> MessageText::dueTimes(size_t from, int32_t frame, int32_t strframeTenths) const {
+    std::vector<uint32_t> due;
+    const uint32_t step = static_cast<uint32_t>(std::max(0, frame)), strframe = static_cast<uint32_t>(std::max(0, strframeTenths));
+    uint32_t clock = 0;
+    size_t k = 0;
+    for (const auto& s : spans) {
+        if (s.ruby) continue;  // a reading shows with its base
+        if (k >= from) {
+            if (s.clockAt >= 0 && strframe > 0) clock = step * static_cast<uint32_t>(s.clockAt) * 10 / strframe;
+            clock += s.clockAdd;
+        }
+        for (const char c : s.text) {
+            if ((c & 0xC0) == 0x80) continue;
+            if (k++ < from) continue;
+            due.push_back(c == '\n' ? 0 : strframe * clock / 10);
+            if (c != '\n') clock += step;
+        }
+    }
+    return due;
 }
 
 void MessageText::append(const MessageText& other) {
@@ -118,7 +188,11 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     msg.groupBase = after ? after->groups : 0;
     int16_t nextGroup = msg.groupBase;
     std::string pending;  // Shift-JIS bytes for the current span
+    uint8_t codes = start.codes;  // control codes read since the last character
+    int32_t clockAt = start.clockAt;  // and the reveal clock's escapes
+    uint32_t clockAdd = start.clockAdd;
 
+    auto addCode = [&] { codes = static_cast<uint8_t>(std::min(codes + 1, 31)); };
     // Adds UTF-8 text in the current style.
     auto push = [&](std::string text) {
         if (text.empty()) return;
@@ -127,11 +201,12 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         const uint32_t col = reading ? rubyColor : color;
         const int16_t p = reading ? rubyPx : px, dp = reading ? int16_t{0} : dpx;
         const TextSpan* last = msg.spans.empty() ? nullptr : &msg.spans.back();
-        if (last && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
+        if (last && codes == 0 && clockAt < 0 && clockAdd == 0 && last->size == sz && last->color == col && last->px == p && last->dpx == dp && last->align == align &&
             last->group == group && last->bold == bold && last->italic == italic && last->ruby == reading) {
             msg.spans.back().text += text;
         } else {
-            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading});
+            msg.spans.push_back({std::move(text), sz, col, p, dp, align, group, bold, italic, reading, codes, clockAt, clockAdd});
+            codes = 0, clockAt = -1, clockAdd = 0;
         }
     };
     auto flush = [&] {
@@ -212,9 +287,10 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             msg.continues = false;
             break;
         case '_':
-            // A space. The escape reader would draw `_` itself, but the text reaches it through the
-            // string object's text processing, which turns `\_` into a space first: Himawari's names
-            // (`Youichi\_`) show no underscore on PC, nor does the save screen's `No.%02d\_:\_`.
+            // A space. The escape reader would draw `_` itself, but the FE `str` runs the text through
+            // startup.xml's SCRIPT/replace pairs first (read by 0x71d420, `r00` on, applied
+            // 0x713340 in Nekopara's cs2.exe); the games that give any (Nekopara, Himawari,
+            // Hatsumira, Eden) give this one, and the others never write `\_`.
             pending += ' ';
             break;
         case '@':
@@ -223,6 +299,8 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             // translations open their narration with `\fs\@` and show each line on a page of its own
             // on PC. Text, a `\n` or a double-byte character after it cancels it; spaces and the word
             // brackets don't (Hatsumira's `[\fl"Hurk!"\@]` keeps its closing bracket).
+            flush();
+            addCode();
             msg.continues = true;
             break;
         case '$': {
@@ -260,12 +338,16 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             pending += '\n';
             break;
         case 'r':
-        case 'R': break;
+        case 'R':
+            flush();
+            addCode();
+            break;
         case 'p':
         case 'P': {
             // \p / \pl left, \pc centre, \pr right (glyph codes 1-3); another character is read again.
             const char k = static_cast<char>(next() | 0x20);
             flush();
+            addCode();
             align = k == 'c' ? 1 : k == 'r' ? 2 : 0;
             if (k == 'c' || k == 'l' || k == 'r') ++i;
             break;
@@ -274,9 +356,18 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
         case 'W': {
             // \w<n>: the reveal clock to glyph n; \wf<n>: n tenths of strframe later; \wr: from 0.
             const char k = next();
-            if (k == 'f' || k == 'F') i += 1 + readNumber(raw, i + 1, v);
-            else if (k == 'r' || k == 'R') ++i;
-            else i += readNumber(raw, i, v);
+            flush();
+            if (k == 'f' || k == 'F') {
+                i += 1 + readNumber(raw, i + 1, v);
+                clockAdd += v;
+            } else if (k == 'r' || k == 'R') {
+                ++i;
+                clockAt = 0, clockAdd = 0;
+                addCode();
+            } else if (const size_t n = readNumber(raw, i, v); n > 0) {
+                i += n;
+                clockAt = static_cast<int32_t>(std::min<uint32_t>(v, INT32_MAX)), clockAdd = 0;
+            }
             break;
         }
         case 'f':
@@ -386,7 +477,7 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     flush();
     // Drop a trailing empty run left by style changes.
     while (!msg.spans.empty() && msg.spans.back().text.empty()) msg.spans.pop_back();
-    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading};
+    msg.tail = {std::string(), size, color, px, dpx, align, group, bold, italic, reading, codes, clockAt, clockAdd};
     msg.groups = nextGroup;
     msg.defaultColor = defaultColor;
     msg.rubyLevel = rubyLevel;

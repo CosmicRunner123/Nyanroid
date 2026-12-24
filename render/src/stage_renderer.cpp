@@ -320,7 +320,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     glBindVertexArray(0);
     glGenVertexArrays(1, &emptyVao_);
 
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_}) {
         glGenTextures(1, &t->tex);
         glBindTexture(GL_TEXTURE_2D, t->tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, opt_.virtualWidth, opt_.virtualHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -329,7 +329,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
         glGenFramebuffers(1, &t->fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
-        if (t == &scene_ || t == &fadeOld_ || t == &fadeNew_) {
+        if (t == &scene_ || t == &fadeOld_ || t == &fadeNew_ || t == &faces_) {
             glGenRenderbuffers(1, &t->stencil);
             glBindRenderbuffer(GL_RENDERBUFFER, t->stencil);
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, opt_.virtualWidth, opt_.virtualHeight);
@@ -358,7 +358,7 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &masked_.fbo);
         glDeleteTextures(1, &masked_.tex);
     }
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
         if (t->stencil) glDeleteRenderbuffers(1, &t->stencil);
@@ -1734,7 +1734,7 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
     // 0x0c14d5: banks 75-76 kept hidden unless m[0x28668], which the window's show / hide sets,
     // 0x000c78; Amakano 0x091031: 77-78, m[0x2b9a8]).
     for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) {
-        if (k >= mplFaceFrom_ && !facesShown_) continue;
+        if (k >= mplFaceFrom_ && (!facesShown_ || (facesOver_ && std::isnan(img.depth)))) continue;
         float d = !std::isnan(img.depth) ? img.depth : cs2::defaultDepth(cs2::Layer::Mpl, k, mplFaceFrom_);
         order.push_back({d, kBankKey - k});
     }
@@ -2750,6 +2750,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         int16_t group;  // `[...]` word group, -1 none
         bool italic;
         bool ruby;      // a group's reading (glyph type 2)
+        uint8_t codes;  // control codes right before it (TextSpan::codes)
     };
     std::vector<Item> items;
     bool anyRuby = false;
@@ -2762,9 +2763,12 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
                                   : std::max(1.0f, sizes[level] + span.dpx);
         int px = std::max(1, static_cast<int>(std::lround(size)));
         anyRuby |= span.ruby;
+        bool first = true;
         for (size_t i = 0; i < span.text.size();) {
             const uint32_t cp = nextCodepoint(span.text, i);
-            items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic, span.ruby});
+            items.push_back({cp, px, size, span.color, span.align, sjisDoubleByte(cp), span.group, span.italic, span.ruby, uint8_t{0}});
+            if (first) items.back().codes = span.codes;
+            first = false;
         }
     }
 
@@ -2777,7 +2781,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         if (proportional_ && !isUserGlyph(it.cp)) return std::round(cur_->glyph(it.cp, it.px).advance);
         // A double-byte character is `size` wide in fixed mode, whatever its glyph's width (grisaia.exe
         // 0x546a30, the GDI measure): Amakano 1's ’ in Meiryo takes a whole cell on PC.
-        if (isWide(it.cp) || it.dbcs || isUserGlyph(it.cp)) return it.size;
+        if (it.dbcs || isUserGlyph(it.cp)) return it.size;
         // A single-byte character in fixed mode: its own width, at least (size + 1) / 2 whole pixels
         // (grisaia.exe 0x546a30, the GDI measure: GetTextExtentPoint32 raised to that minimum). GDI's
         // widths are the hinted advances, the scaled ones rounded to whole pixels: Amakano 1's Meiryo
@@ -3034,7 +3038,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             continue;
         }
         if (it.cp == '\n') {
-            out.push_back({0, penX, penY, it.size, it.color, -1, penX, 0, it.align});
+            out.push_back({0, penX, penY, it.size, it.color, -1, penX, letterSpacing_, it.align});
+            out.back().lead = it.codes * letterSpacing_;
             // Before a forced end the break stays on the line with no width, and the line goes on
             // to that end (cs2.exe 0x695640, grisaia.exe 0x54a670 give every item up to it one line;
             // a break only gets a position).
@@ -3097,48 +3102,62 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         // REBELLIONS.exe 0x545df6-0x545e6b, amakanoPE.exe 0x585e4f-0x585e6d, Amakano 2's cs2.exe
         // 0x627f4f-0x627f7d, Cyanotype's cs2.exe 0x59c6bf-0x59c6ed, YukikoiMelt.exe
         // 0x5ec81f-0x5ec84d). Yukikoi's novel pages centre such a second line without it. The
-        // engine's `\pl` / `\pc` / `\pr` are items measured the same way (codes 1-3: the
-        // positioning loop reads them where +0x24 is 0, 0x695ab0-0x695acd), so one opening a line
-        // sets the flag; here they are span attributes, and a space after one still takes no room.
+        // control codes (`\p?`, `\r`, `\@`, `\wr`) are items without a width that the line measures
+        // the same way (only codes 4 to 6 are read before that test), so a space after one at a
+        // line's start keeps its width, as one of Hatsumira's centred lines does. After a wrap the
+        // code before the space is the line above's last item and changes nothing.
         // A plain space opening a line, after a wrap or a line break, keeps its width: 0x8140 is
         // the only code the line loops test there, and the positioning gives every item its width.
-        if (g.cp == 0x3000 && penY > startY && out.size() == lineStart) {
-            out.push_back({0, penX, penY, g.size, g.color, -1, penX, 0, g.align});
+        const bool wrapped = out.size() == lineStart && lineStart > 0 && items[lineStart - 1].cp != '\n';
+        const bool afterCode = g.codes > 0 && !wrapped;
+        const float lead = afterCode ? g.codes * letterSpacing_ : 0.0f;  // `layout move` follows every item
+        penX += lead;
+        if (g.cp == 0x3000 && penY > startY && out.size() == lineStart && !afterCode) {
+            out.push_back({0, penX, penY, g.size, g.color, -1, penX, letterSpacing_, g.align});
+            out.back().lead = lead;
             continue;
         }
         float glyphW = isUserGlyph(g.cp) ? cellW : cur_->glyph(g.cp, g.px).advance;
         out.push_back({g.cp, penX + (cellW - glyphW) / 2.0f, penY, g.size, g.color, -1, penX, cellW, g.align, g.italic});
+        out.back().lead = lead;
         penX += cellW;
     }
 
     // `\pl` / `\pc` / `\pr` (cs2.exe 0x695640): the lines are broken first, then each line is placed
     // left to right in runs of one alignment. A centred run moves into the middle of the room left
     // on the line, a right-aligned run to its end; text after a run follows it. A run that starts
-    // the line measures its room from the align box.
+    // the line measures its room from the align box. Every item takes its width and the letter
+    // spacing, the line break closing the line and the control codes too (+0x5c, read
+    // at 0x695abb, 0x695c1b, 0x695cd9 and 0x695e1d); a centred run's room is halved in whole pixels.
     const float boxLeft = alignBox ? alignBox->x : left;
     const float boxRight = alignBox ? boxLeft + alignBox->w : right;
     for (size_t a = 0; a < out.size();) {
         size_t b = a;
         while (b < out.size() && out[b].y == out[a].y) ++b;
-        float pen = out[a].pen;
+        float pen = out[a].pen - out[a].lead;
         bool lineBegin = true;
         for (size_t r = a; r < b;) {
             size_t e = r;
             float w = 0;
-            while (e < b && out[e].align == out[r].align) w += out[e++].adv;
+            // The codes before a run's first glyph belong to the run before it (its alignment code
+            // is the last of them).
+            pen += out[r].lead;
+            while (e < b && out[e].align == out[r].align) w += out[e].adv + (e > r ? out[e].lead : 0.0f), ++e;
+            if (e < b) w += out[e].lead;
             float at = pen;
             if (out[r].align != 0) {
                 const float from = lineBegin ? boxLeft + (pen - left) : pen;
                 const float room = std::max(0.0f, boxRight - from - w);
-                at = from + (out[r].align == 1 ? room / 2 : room);
+                at = from + (out[r].align == 1 ? std::floor(room / 2) : room);
             }
-            const float shift = at - out[r].pen;
-            for (size_t k = r; k < e; ++k) {
-                out[k].x += shift;
-                out[k].pen += shift;
-            }
-            pen = at + w;
             if (w > 0) lineBegin = false;
+            for (size_t k = r; k < e; ++k) {
+                if (k > r) at += out[k].lead;
+                out[k].x += at - out[k].pen;
+                out[k].pen = at;
+                at += out[k].adv;
+            }
+            pen = at;
             r = e;
         }
         a = b;
@@ -3292,7 +3311,7 @@ void StageRenderer::toVirtual(float wx, float wy, float& vx, float& vy) const {
     vy = (wy - viewY_) / viewScale_;
 }
 
-void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t count, float alpha, bool outline,
+void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, const cs2::TextReveal& reveal, float alpha, bool outline,
                                uint32_t defaultColor, uint32_t edgeColor) {
     if (!edgeColor) edgeColor = 0xFF000000;
     if (!defaultColor) defaultColor = 0xFFFFFFFF;
@@ -3303,7 +3322,7 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
     for (size_t i = 0; i < glyphs.size(); ++i) {
         const LaidGlyph& lg = glyphs[i];
         // A ruby glyph shows with its base glyph (amakanoPlus.exe 0x67a290: that glyph's time).
-        if (lg.revealAt >= 0 ? static_cast<size_t>(lg.revealAt) >= count : i >= count) continue;
+        if (!reveal.shows(lg.revealAt >= 0 ? static_cast<size_t>(lg.revealAt) : i)) continue;
         shear_ = 0;
         if (lg.cp == 0 || lg.cp == ' ') continue;
         int px = std::max(1, static_cast<int>(std::lround(lg.size * viewScale_)));
@@ -3360,6 +3379,18 @@ void StageRenderer::setFrameScissor() {
     float w = opt_.virtualWidth * viewScale_, h = opt_.virtualHeight * viewScale_;
     glScissor(static_cast<GLint>(viewX_), static_cast<GLint>(std::floor(targetH_ - viewY_ - h)),
               static_cast<GLsizei>(std::ceil(w)), static_cast<GLsizei>(std::ceil(h)));
+}
+
+void StageRenderer::drawWindowFaces(const cs2::Stage& stage, uint64_t frame) {
+    glBindFramebuffer(GL_FRAMEBUFFER, faces_.fbo);
+    glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(opt_.virtualWidth, opt_.virtualHeight);
+    for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) {
+        if (k >= mplFaceFrom_ && std::isnan(img.depth)) drawImage(img, frame, PlaneXform{}, 1.0f, 0, 0, 0, 0);
+    }
+    flush();
 }
 
 void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
@@ -3468,7 +3499,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 proportional_ = nameProportional_;
                 auto glyphs = layoutMessage(name, {static_cast<float>(L->name.x), static_cast<float>(L->name.y), boxW, 100},
                                             nsz, static_cast<float>(L->nameSize));
-                drawGlyphs(glyphs, glyphs.size(), winAlpha, true, nameColor_, nameEdge_);
+                drawGlyphs(glyphs, {glyphs.size()}, winAlpha, true, nameColor_, nameEdge_);
                 cur_ = atlasFor({});
                 proportional_ = false;
             }
@@ -3553,10 +3584,10 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         wipeOn_ = true;
                         wipeDone_ = wipeHead_ >= total;
                         wipeDoneStart_ = w.wipeStart;
-                        drawGlyphs(glyphs, glyphs.size(), winAlpha, true, textColor_, textEdge_);
+                        drawGlyphs(glyphs, {glyphs.size()}, winAlpha, true, textColor_, textEdge_);
                         wipeOn_ = false;
                     } else {
-                        drawGlyphs(glyphs, std::min(glyphs.size(), w.revealed), winAlpha, L != nullptr, L ? textColor_ : 0, textEdge_);
+                        drawGlyphs(glyphs, {w.revealed, w.wipeFrom, &w.due, w.dueNow}, winAlpha, L != nullptr, L ? textColor_ : 0, textEdge_);
                     }
                     if (L && !w.subText.empty() && subLayout_.sizes[0] >= 0) {
                         // The sub language under the text (meswnd.fes MES_SHOW: `str endpos -1` then
@@ -3582,7 +3613,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         rubyOffset_ = static_cast<float>(subLayout_.rubyOffset != INT32_MIN ? subLayout_.rubyOffset : 0);
                         rubyBoxLeft_ = static_cast<float>(L->text.x);
                         auto subGlyphs = layoutMessage(w.subText, subArea, subSizes, subLine);
-                        drawGlyphs(subGlyphs, std::min(subGlyphs.size(), w.revealed), winAlpha, true, textColor_, textEdge_);
+                        drawGlyphs(subGlyphs, {w.revealed, w.wipeFrom, &w.subDue, w.dueNow}, winAlpha, true, textColor_, textEdge_);
                     }
                 }
                 cur_ = atlasFor({});
@@ -3607,17 +3638,36 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             // at 60300 (no `name` string, so the name step draws nothing); Nekopara: face 60100,
             // name plane and text 60300; Amakano 1 / Amakano+, LSG, Cyanotype: text 60300, name
             // 60400, face 61000; Amakano 2: text and name 58000, face 59000 (the face over both).
-            // Quads of a plane with the same PRI as one of these go under it (Nekopara's name plane
-            // is declared before its text); without such an object, the old order (name, faces,
+            // A new plane or string goes at the list's end (0x678f90) and the sort is stable (0x6785f0,
+            // 0x678560), so of two with one PRI the one declared later is on top. Quads of a plane with
+            // the same PRI as one of these go under it here: the only such pair of any game is
+            // Nekopara's name plane, declared before its text (Amakano 2's name and text share one too,
+            // apart on the screen). Without such an object, the old order (name, faces,
             // text, all over the quads up to the text's).
             int32_t done = INT32_MIN;
             depthDrawn_ = true;  // the screen beside the window goes in these bands
+            // The E-mote faces (`fmpl`) are nodes of the same list at 60100 (Nekopara's sscript
+            // 0x0c0d61): over the window's plane, under the name plate and the text (60300).
+            bool faces = facesOver_;
+            auto drawFaceBanks = [&](int32_t before) {
+                const auto d = static_cast<int32_t>(cs2::defaultDepth(cs2::Layer::Mpl, mplFaceFrom_, mplFaceFrom_));
+                if (!faces || before <= d) return;
+                faces = false;
+                if (d > done) drawWindowQuads(done, d), done = d;
+                flush();
+                premul_ = true;
+                quad(Mode::Texture, faces_.tex, {viewX_, viewY_, W * viewScale_, H * viewScale_}, 0, 1, 1, 0, 0xFFFFFFFF, 1.0f);
+                flush();
+                premul_ = false;
+            };
             for (const cs2::WindowStep& st : cs2::windowSteps(windowOrder_)) {
+                drawFaceBanks(st.pri);
                 if (st.pri > done) drawWindowQuads(done, st.pri), done = st.pri;
                 if (st.kind == cs2::WindowStep::Name) drawName();
                 else if (st.kind == cs2::WindowStep::Faces) drawFaces();
                 else drawMessage();
             }
+            drawFaceBanks(INT32_MAX);
             if (done < INT32_MAX) drawWindowQuads(done, INT32_MAX);
         } else {
             drawName();
@@ -3625,8 +3675,6 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
             drawMessage();
         }
     }
-    // The scripts beside the window (touch mode's paw) show and hide themselves.
-    drawQuads(sideQuads_);
 
     float textSize = H * 0.042f;
     auto rects = choiceRects(stage);
@@ -3648,11 +3696,15 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
                                   const float sizes[5], float lineHeight, float alpha) {
     // An NVSTRING page: each message starts on a new line under the last, its speaker right-aligned
     // in the name column (the box's first `DIV` pixels) on the message's first line. The page reveals
-    // as one text, message after message.
+    // as one text, message after message. The engine does the same with segments: a wait's end sends
+    // MES_INSERT before the next text (Fruit's sscript 0x09172b, 0x0050a9), and the object then
+    // starts a text and a name segment together, under the last text's lowest line (cs2.exe
+    // 0x69da30, height 0x694570), so a wrapped message moves the next name down with its text.
+    // Lines past the box go on down to the plane's edge, the screen's here.
     std::vector<cs2::MessageWindow::NovelLine> paras = w.novelLines;
     if (paras.empty()) paras.push_back({0, w.name});
     float endX = area.x, endY = area.y;
-    size_t reveal = w.revealed;
+    cs2::TextReveal reveal{w.revealed, w.wipeFrom, &w.due, w.dueNow};
     float y = area.y;
     for (size_t p = 0; p < paras.size(); ++p) {
         size_t from = std::min(paras[p].at, w.text.spans.size());
@@ -3671,19 +3723,17 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
         const Rect box{area.x, y, area.w, area.h};
         auto glyphs = layoutMessage(part, {area.x, y, area.w, area.h}, sizes, lineHeight, &box);
         const size_t base = baseGlyphs(glyphs);
-        size_t shown = std::min(base, reveal);
-        if (shown > 0 && !paras[p].name.empty()) {
+        if (base > 0 && reveal.shows(0) && !paras[p].name.empty()) {
             cs2::MessageText name;
             name.spans.push_back({paras[p].name});
             // Right-aligned: the name ends at the column's edge.
             float endX = static_cast<float>(L.text.x + L.nameColumn);
             float width = measure(paras[p].name, sizes[2]);
             auto ng = layoutMessage(name, {endX - width, y, width + sizes[2], lineHeight}, sizes, lineHeight);
-            drawGlyphs(ng, ng.size(), alpha, true, textColor_, textEdge_);
+            drawGlyphs(ng, {ng.size()}, alpha, true, textColor_, textEdge_);
         }
-        drawGlyphs(glyphs, shown, alpha, true, textColor_, textEdge_);
-        reveal -= shown;
-        reveal -= std::min(reveal, sep + (base < part.length() ? part.length() - base : 0));
+        drawGlyphs(glyphs, reveal, alpha, true, textColor_, textEdge_);
+        reveal.at += part.length() + sep;
         // The next message starts on the line after this one's last.
         float lines = 1;
         if (base > 0) lines = std::round((glyphs[base - 1].y - glyphs.front().y) / (lineHeight * viewScale_)) + 1;
@@ -3709,7 +3759,7 @@ StageRenderer::BoxLayout StageRenderer::layoutPanelText(const cs2::FesQuad& q) {
     // each glyph steps its ink's right end + 4 (the image's rectangle, 0x546b50), a space half a
     // cell and a full-width one a cell, all 2 less with an edge on. A new line starts before a
     // character, anywhere in a word, once the line is past <chars> cells less half a one; a space
-    // counts as a whole cell there. What does not fit in <lines> is left out.
+    // (or anything without ink) counts as a whole cell there. What does not fit in <lines> is left out.
     BoxLayout L;
     const int size = std::max(1, static_cast<int>(std::lround(q.textSize)));
     const int limit = q.lineChars * size - size / 2;
@@ -3744,6 +3794,7 @@ StageRenderer::BoxLayout StageRenderer::layoutPanelText(const cs2::FesQuad& q) {
         } else {
             const Glyph& g = cur_->glyph(cp, size);
             if (g.x1 > g.x0) step = count = static_cast<int>(std::lround(g.x1)) + 4;
+            else if (!sjisDoubleByte(cp)) step = size / 2;  // one without ink, as a space
         }
         L.cells[i] = static_cast<float>(step - less);
         cur.width += L.cells[i];
@@ -3756,10 +3807,10 @@ StageRenderer::BoxLayout StageRenderer::layoutPanelText(const cs2::FesQuad& q) {
 
 StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
     if (q.panelText) return layoutPanelText(q);
-    // Text laid out on the engine's cell grid (full-width = size, half-width = size / 2), wrapped
+    // Text laid out on the engine's cell grid (full-width = size, half-width at least half of it), wrapped
     // at the line width, cut after `maxLines`, aligned per line; glyphs start at the line's top.
     // Widths are measured at the game's own size, as the engine does (see layoutMessage), so the
-    // lines are the same on every screen. (Fitted: the half-width cells' floor.)
+    // lines are the same on every screen.
     BoxLayout L;
     const float size = q.textSize > 0 ? q.textSize : 12;
     L.boxW = q.x[2] - q.x[0];
@@ -3790,8 +3841,9 @@ StageRenderer::BoxLayout StageRenderer::layoutTextBox(const cs2::FesQuad& q) {
         const uint32_t cp = cps[i];
         if (cp == '\n') continue;
         if (q.proportional && !isUserGlyph(cp)) L.cells[i] = std::round(cur_->glyph(cp, pxOf(i)).advance);
-        else if (isWide(cp) || isUserGlyph(cp)) L.cells[i] = sizes[i];
-        else L.cells[i] = std::max(sizes[i] / 2, std::floor(cur_->glyph(cp, pxOf(i)).advance));
+        // Fixed pitch, as in layoutMessage: a STRING's text is the same class (cs2.exe 0x693240).
+        else if (sjisDoubleByte(cp) || isUserGlyph(cp)) L.cells[i] = sizes[i];
+        else L.cells[i] = std::max(std::floor((sizes[i] + 1.0f) / 2.0f), std::round(cur_->glyph(cp, pxOf(i)).advance));
     }
 
     // Break into lines: [begin, end) code point ranges and their widths.
@@ -3868,6 +3920,64 @@ std::optional<float> StageRenderer::textWipeLength(const cs2::FesQuad& q) {
     return total;
 }
 
+void StageRenderer::drawBoxRuby(const cs2::FesQuad& q, const cs2::RubySpan& r, const std::vector<std::pair<float, float>>& at,
+                                const BoxLayout& L) {
+    // As layoutMessage places a reading (amakanoPlus.exe 0x67a290): spread over a base no narrower
+    // than it, else centred on it within the box; each character its own size above the base
+    // character under it.
+    const int px = std::max(1, static_cast<int>(std::lround(q.rubySize)));
+    const size_t end = std::min(at.size(), r.at + r.count);
+    if (q.rubySize <= 0 || r.at >= end || std::isnan(at[r.at].first) || std::isnan(at[end - 1].first)) return;  // cut off
+    long baseW = 0, rubyW = 0;
+    for (size_t k = r.at; k < end; ++k) baseW += std::lround(L.cells[k]);
+    std::vector<std::pair<uint32_t, long>> glyphs;  // the character and its width
+    for (size_t i = 0; i < r.text.size();) {
+        const uint32_t cp = nextCodepoint(r.text, i);
+        const float adv = std::round(cur_->glyph(cp, px).advance);
+        const long w = std::lround(q.proportional ? adv : sjisDoubleByte(cp) ? static_cast<float>(px) : std::max(std::floor((px + 1.0f) / 2.0f), adv));
+        glyphs.emplace_back(cp, w);
+        rubyW += w;
+    }
+    long pos = std::lround(at[r.at].first);
+    const bool spread = rubyW <= baseW;
+    if (!spread) {
+        pos = std::max(0L, pos - ((rubyW - baseW) >> 1));
+        if (std::lround(L.boxW) <= pos + rubyW) pos = std::lround(L.boxW) - rubyW;
+    }
+    long spare = baseW - rubyW, gaps = static_cast<long>(glyphs.size()) + 1;
+    const uint32_t color = q.rubyColor ? q.rubyColor : q.color;
+    const bool around = q.edgeAround >= 0 ? q.edgeAround != 0 : textAround_;
+    const bool rightDown = q.edgeRightDown >= 0 ? q.edgeRightDown != 0 : textRightDown_;
+    for (const auto& [cp, w] : glyphs) {
+        if (spread) {
+            const long gap = spare / gaps--;
+            spare -= gap;
+            pos += gap;
+        }
+        size_t a = end - 1;
+        for (size_t j = end - 1; j-- > r.at;) {
+            if (std::lround(at[j].first) < pos) break;
+            a = j;
+        }
+        const bool edged = q.outlineColor && (around || rightDown);
+        const uint32_t gen = cur_->generation();
+        Glyph e = edged ? cur_->edge(cp, px, around, rightDown) : Glyph{};
+        const Glyph g = cur_->glyph(cp, px);
+        if (edged && cur_->generation() != gen) e = cur_->edge(cp, px, around, rightDown);
+        const float gx = viewX_ + (q.x[0] + static_cast<float>(pos) + (static_cast<float>(w) - g.advance) / 2) * viewScale_;
+        const float gy = viewY_ + (q.y[0] + at[a].second - static_cast<float>(px) + static_cast<float>(q.rubyOffset)) * viewScale_ +
+                         cur_->ascent(std::max(1, static_cast<int>(std::lround(static_cast<float>(px) * viewScale_))));
+        auto emit = [&](const Glyph& t, uint32_t c) {
+            if (t.x1 <= t.x0) return;
+            quad(Mode::Glyph, cur_->texture(), {gx + t.x0 * viewScale_, gy + t.y0 * viewScale_, (t.x1 - t.x0) * viewScale_, (t.y1 - t.y0) * viewScale_},
+                 t.u0, t.v0, t.u1, t.v1, c, q.alpha);
+        };
+        if (edged) emit(e, q.outlineColor);
+        emit(g, color);
+        pos += w;
+    }
+}
+
 void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
     cur_ = atlasFor(q.font, q.weight);
     const BoxLayout L = layoutTextBox(q);
@@ -3907,6 +4017,8 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
         if (cps[i] != '\n') ++n;
     }
 
+    // Where each character shown starts (pixels of the game, from the box's corner) and its line's top.
+    std::vector<std::pair<float, float>> at(q.ruby.empty() ? 0 : cps.size(), {NAN, NAN});
     float done = 0;  // the lines before, along the wipe
     for (size_t l = 0; l < lines.size(); ++l) {
         const BoxLayout::Line& ln = lines[l];
@@ -3922,6 +4034,7 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
             uint32_t cp = cps[i];
             float cw = L.cells[i];
             const float off = done + (penX - lineStart);
+            if (i < at.size()) at[i] = {penX, static_cast<float>(l) * lineH};
             const float cellX = viewX_ + (q.x[0] + penX) * viewScale_;
             if ((wipe && ramp(off) <= 0.0f) || (!wipe && order[i] >= shown)) {
                 penX += cw;
@@ -3972,6 +4085,7 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
         }
         done += width;
     }
+    for (const auto& r : q.ruby) drawBoxRuby(q, r, at, L);
     cur_ = atlasFor({});
     if (!q.subText.empty()) {
         // The sub-language text (a log entry's): its own string under the main one (cs2.exe
@@ -3985,6 +4099,8 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
         s.text = q.subText;
         s.font = q.subFont.empty() ? q.font : q.subFont;
         s.subText.clear();
+        s.ruby = q.subRuby;
+        s.subRuby.clear();
         s.maxLines = 8;
         for (int k = 0; k < 4; ++k) {
             s.x[k] += q.subX;
@@ -4252,8 +4368,15 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
         displayed_ = true;
     }
     hadUnder_ = !underQuads_.empty();
+    // The window's E-mote faces go with its script's planes when those are drawn (see drawUi's bands).
+    facesOver_ = false;
+    if (window && facesShown_ && !storyHidden_ && !windowHidden_ && stage.window.alpha.value(frame) > 0 && opt_.theme &&
+        opt_.theme->find(stage.window.style)) {
+        for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) facesOver_ |= k >= mplFaceFrom_ && std::isnan(img.depth);
+    }
     drawScene(stage, frame);
     composite(stage, frame);
+    if (facesOver_) drawWindowFaces(stage, frame);
 
     // Letterbox the virtual screen into the window.
     viewScale_ = std::min(static_cast<float>(width) / opt_.virtualWidth, static_cast<float>(height) / opt_.virtualHeight);

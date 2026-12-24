@@ -508,7 +508,6 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
     // (57000-60000), a confirm dialog the window starts (Happiness 2: 61000, 62000) over both.
     std::vector<cs2::FesQuad> choice;
     if (auto* sel = game_->selectScreen(); sel && !game_->menuHidesStory()) choice = sel->draw(p.frame());
-    renderer_->setDepthQuads(std::move(choice));
     if (auto* sys = game_->systemScreen()) top = sys->draw(p.frame());
     renderer_->setScreenFade(std::max({game_->screenFade(), jumpFade(), game_->menuFade()}));
     renderer_->setStoryHidden(game_->menuHidesStory());
@@ -521,12 +520,16 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
     if (ws.active() && game_->sceneRunning()) {
         float a = std::clamp(p.stage().window.alpha.value(p.frame()), 0, 255) / 255.0f;
         auto window = windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.draw(p.frame(), a);
-        renderer_->setSideQuads(windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.drawSide(p.frame()));
+        // The scripts beside the window (touch mode's paw; they show and hide themselves) are in the
+        // same list, made with the window: after its planes on a tie, before the choice screen's.
+        if (!windowHidden_ && !game_->logOpen())
+            choice = StageRenderer::windowBand(ws.drawSide(p.frame()), choice, INT32_MIN, INT32_MAX);
+        renderer_->setDepthQuads(std::move(choice));
         renderer_->setWindowOrder(ws.order());
         renderer_->render(stage, p.frame(), width, height, target, overlay, &window, &top);
         if (auto end = renderer_->novelTextEnd()) ws.setTextEnd(end->first, end->second);
     } else {
-        renderer_->setSideQuads({});
+        renderer_->setDepthQuads(std::move(choice));
         renderer_->render(stage, p.frame(), width, height, target, overlay, nullptr, &top);
     }
     if (!jumping_) loadAhead();

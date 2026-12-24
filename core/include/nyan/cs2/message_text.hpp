@@ -32,6 +32,14 @@ struct TextSpan {
     // colour are the ruby ones: `size` / `px` the ruby size level or pixels (`\fr<n>`), `color` the
     // `\cr<n>` colour (0: the layout's ruby colour); dpx is 0.
     bool ruby = false;
+    // How many control codes stand right before the text: `\p?`, `\r`, `\@` and `\wr` are items of
+    // the engine's text without a width (codes 1-3, 8, 7, 9 of cs2.exe 0x6937a0), which its line loop
+    // measures like characters (0x695640).
+    uint8_t codes = 0;
+    // The reveal clock where the text starts: `\w<n>` sets it to n characters' time (`\wr`: 0; -1:
+    // it runs on), then `\wf<n>` adds n to it. Not saved: a loaded message is whole.
+    int32_t clockAt = -1;
+    uint32_t clockAdd = 0;
 };
 
 // A message line with CatSystem2 markup resolved into styled spans.
@@ -54,19 +62,38 @@ struct MessageText {
 
     // The text without its ruby.
     std::string plain() const;
+    // The same with each reading after its base, marked as Unicode's interlinear annotations
+    // (U+FFF9 base U+FFFA reading U+FFFB): how the backlog keeps a message (splitRuby takes it apart).
+    std::string annotated() const;
     // Number of displayable characters (UTF-8 code points, newlines included), ruby left out: the
     // reveal counts the base glyphs, and a reading shows with its base (amakanoPlus.exe 0x67a290
     // gives each ruby glyph a base glyph's time).
     size_t length() const;
     bool empty() const { return spans.empty(); }
+    // When each character from index `from` on shows, in frames after the text was set (cs2.exe
+    // 0x694430 = grisaia.exe 0x5495a0): strframe x clock / 10, the clock going on by `frame` (the
+    // layout's) at each character (its own step for U+3002, +0x80, and its switch to give spaces none,
+    // +0x84, are `frame` again and 0: amakanoPlus.exe 0x6fbf10 sets both steps, 0x6fcaf0 the switch,
+    // which no layout word changes); line breaks take no time and wait
+    // for none (0 here). `\w<n>` sets it to frame x n x 10 /
+    // strframe (0x6937a0), so a line after `\w0` shows along with the text's start.
+    std::vector<uint32_t> dueTimes(size_t from, int32_t frame, int32_t strframeTenths) const;
     // Appends another message's spans (used for `\@` continuations).
     void append(const MessageText& other);
 };
 
+// A reading over `count` characters of a text from `at` on (code points).
+struct RubySpan {
+    size_t at = 0, count = 0;
+    std::string text;
+};
+// The base text of an annotated one, its readings added to `ruby`.
+std::string splitRuby(const std::string& annotated, std::vector<RubySpan>& ruby);
+
 // Parses message markup as cs2.exe's escape reader does (0x6937a0; numbers 0x694770: decimal or
 // 0x hex, one `;` after them taken with them):
 //   \n newline            \fn/\fs/\fss/\fl/\fll, \f<n> pixels, \f+<n> / \f-<n>    \c<n> colour
-//   \@ continue message   \w<n> / \wf<n> / \wr reveal timing (read, not applied)   \r (ignored)
+//   \@ continue message   \w<n> / \wf<n> / \wr reveal timing (dueTimes)   \r (nothing)
 //   \pl \pc \pr alignment \s full-width space and newline   \cd<n> default colour
 //   \_ a space                 \' \\ and other escapes: the character   \$<n>; character code n
 //   \t<b|i...>; bold / italic (`styles`: the 2.6.1.90 engines; older ones draw the `t`)

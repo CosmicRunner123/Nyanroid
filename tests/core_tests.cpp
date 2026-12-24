@@ -2792,8 +2792,36 @@ void testMessage() {
     CHECK_EQ(m.plain(), std::string("a...it bcde"));
     CHECK_EQ(m.spans[1].px, int16_t{10});
     CHECK_EQ(m.spans[2].px, int16_t{-1});
-    CHECK_EQ(m.spans[3].dpx, int16_t{4});
-    CHECK_EQ(m.spans[4].dpx, int16_t{2});
+    CHECK_EQ(m.spans[3].clockAt, 0);
+    CHECK_EQ(m.spans[4].dpx, int16_t{4});
+    CHECK_EQ(m.spans[5].dpx, int16_t{2});
+
+    // The reveal clock (cs2.exe 0x694430 / 0x6937a0): strframe 5 tenths, frame 4: a character takes 2
+    // frames, a line break none; `\w0` starts again with the text, `\w<n>` at n characters' 4
+    // frames, `\wf<n>` n on (the clock's units, half a frame each here).
+    using Times = std::vector<uint32_t>;
+    m = nyan::cs2::parseMessage("abc\\n\\w0;de");
+    CHECK_EQ(m.dueTimes(0, 4, 5) == (Times{0, 2, 4, 0, 0, 2}), true);
+    m = nyan::cs2::parseMessage("a\\nb\\w3c\\wf4;d\\w9\\wre");
+    CHECK_EQ(m.dueTimes(0, 4, 5) == (Times{0, 0, 2, 12, 16, 0}), true);
+    CHECK_EQ(m.spans.back().codes, uint8_t{1});
+    CHECK_EQ(m.dueTimes(2, 4, 5) == (Times{0, 12, 16, 0}), true);  // a continuation counts from its own start
+    // How the backlog keeps readings: marked after their base, and taken apart again.
+    {
+        const auto r = nyan::cs2::parseMessage("ab[cd/xyz]e[f\\g] [/q]h").annotated();
+        CHECK_EQ(r, std::string("ab\xEF\xBF\xB9" "cd\xEF\xBF\xBA" "xyz\xEF\xBF\xBB" "efg h"));
+        std::vector<nyan::cs2::RubySpan> ruby;
+        CHECK_EQ(nyan::cs2::splitRuby(r, ruby), std::string("abcdefg h"));
+        CHECK_EQ(ruby.size(), size_t{1});
+        CHECK_EQ(ruby.at(0).at, size_t{2});
+        CHECK_EQ(ruby.at(0).count, size_t{2});
+        CHECK_EQ(ruby.at(0).text, std::string("xyz"));
+        CHECK_EQ(nyan::cs2::splitRuby("plain", ruby), std::string("plain"));
+    }
+    // An escape at a line's end holds for the line joined to it; a reading takes no time.
+    auto timed = nyan::cs2::parseMessage("ab\\n\\w0");
+    timed.append(nyan::cs2::parseMessage("[c/xyz]d", false, &timed));
+    CHECK_EQ(timed.dueTimes(0, 4, 5) == (Times{0, 2, 0, 0, 2}), true);
 
     // `\_` is a space (the string's text processing); any other escaped character is itself.
     m = nyan::cs2::parseMessage("\\'x\\_\\\\");
@@ -3080,8 +3108,8 @@ void testSceneTranslation() {
     str("jp");
     file.push_back(4);
     const char* rows[4][4] = {{"Yo", "Okay.", "Y", "j0"},
-                              {"", "She shakes her head.", "", "j1"},
-                              {"Yo", "A novel.\x1F(Two lines)", "Y", "j2"},
+                              {"Yo", "\\r\x1FShe nods.", "Y", "j1"},
+                              {"", "A novel.\x1F(Two lines)", "Y", "j2"},
                               {"", "Choice", "", "j3"}};
     for (auto& r : rows)
         for (const char* s : r) str(s);
@@ -3089,25 +3117,30 @@ void testSceneTranslation() {
     CHECK_EQ(t.languageIndex("EN"), 0);
     CHECK_EQ(t.entries.size(), size_t{4});
 
-    // A `\@` message continued by an empty line is one message; a name after a `\@` line starts the
-    // next; an input wait with no text starts none; repeated choice prompts share an entry.
+    // An entry is a step, the lines up to an input wait: a `\@` message continued by an empty line, a
+    // name after text that is already up, a name whose entry has none (cleared). Choice prompts follow
+    // from the last step's on, a repeated one sharing its entry.
     CstScene scene;
     auto& L = scene.lines();
     using T = CstLineType;
     L = {{T::Name, "Y"}, {T::Message, "a\\@"}, {T::Command, "wait"}, {T::Message, ""}, {T::Input, ""},
-         {T::Message, "b\\@"}, {T::Command, "wait"}, {T::Name, "Y"}, {T::Message, "c"}, {T::Message, "\\nd"},
-         {T::Input, ""}, {T::Message, ""}, {T::Input, ""}, {T::Command, "fselect"},
-         {T::Command, "if (#1 == 0) 1 next1 X"}, {T::Command, "if (#1 != 0) 999 next1 X"}};
+         {T::Message, "\\r"}, {T::Name, "Y"}, {T::Message, "b"}, {T::Input, ""},
+         {T::Name, "Y"}, {T::Message, "c"}, {T::Message, "\\nd"}, {T::Input, ""},
+         {T::Command, "fselect"}, {T::Command, "if (#1 == 0) 1 next1 X"}, {T::Command, "if (#1 != 0) 999 next1 X"}};
     CHECK_EQ(localizeScene(scene, t, 0), true);
     CHECK_EQ(L[0].text, std::string("Yo"));
     CHECK_EQ(L[1].text, std::string("Okay.\\@"));
     CHECK_EQ(L[3].text, std::string(""));
-    CHECK_EQ(L[5].text, std::string("She shakes her head.\\@"));
-    CHECK_EQ(L[8].text, std::string("A novel.\\n(Two lines)"));
+    CHECK_EQ(L[5].text, std::string("\\r\\nShe nods."));
+    CHECK_EQ(L[6].text, std::string("Yo"));
+    CHECK_EQ(L[7].text, std::string(""));
     CHECK_EQ(L[9].text, std::string(""));
+    CHECK_EQ(L[9].own, std::string("Y"));
+    CHECK_EQ(L[10].text, std::string("A novel.\\n(Two lines)"));
+    CHECK_EQ(L[11].text, std::string(""));
     CHECK_EQ(L[14].text, std::string("if (#1 == 0) 1 next1 Choice"));
     CHECK_EQ(L[15].text, std::string("if (#1 != 0) 999 next1 Choice"));
-    CHECK_EQ(L[8].utf8, true);
+    CHECK_EQ(L[10].utf8, true);
     CHECK_EQ(L[0].own, std::string("Y"));  // the name table's key
 
     // The scene's own language: left as written.
@@ -3152,7 +3185,7 @@ void testSceneTranslationJoins() {
     CstScene scene;
     scene.lines() = {{T::Command, "fselect"},           {T::Command, "#150 s1 A"},
                      {T::Command, "if (#1 == 0) 2 s2 B"}, {T::Command, "if (#1 != 0) 999 s2 B"},
-                     {T::Command, "q s3 C"},            {T::Input, ""},
+                     {T::Command, "q s3 C"},            {T::Command, "wait"},
                      {T::Command, "#150 = 1"}};
     CHECK_EQ(localizeScene(scene, o, 0), true);
     CHECK_EQ(scene.lines()[1].text, std::string("#150 s1 First"));
@@ -3251,6 +3284,49 @@ void testUnknownWordsAndPlaneLists() {
         const AfterImage& a = planes.at(6).after;
         CHECK_EQ(a.every(), 1);
         CHECK_EQ(a.steps(), 8);
+    }
+    fs::remove_all(dir);
+}
+
+// The reveal glyph by glyph: each at its time (cs2.exe 0x696cf0), a line after `\w0` along with the
+// first one, and a change of the text's mag counting on from the last glyph shown (0x69d380).
+void testRevealClock() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-reveal-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"rv.cst", cstFile({{T::Message, "abcd\\n\\w0;efghij"}, {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.setTextTiming(4, 5, false);  // 2 frames a character
+        p.start("rv");
+        const auto& w = p.stage().window;
+        auto shown = [&] {
+            const TextReveal r{w.revealed, w.wipeFrom, &w.due, w.dueNow};
+            std::string s;
+            const std::string text = w.text.plain();
+            for (size_t i = 0; i < text.size(); ++i) s += text[i] == '\n' ? '/' : r.shows(i) ? text[i] : '.';
+            return s;
+        };
+        while (p.state() != ScenePlayer::State::Input) p.tick();
+        CHECK_EQ(shown(), std::string("a.../e....."));
+        CHECK_EQ(w.revealed, size_t{1});
+        for (int k = 0; k < 4; ++k) p.tick();
+        CHECK_EQ(shown(), std::string("abc./efg..."));
+        p.setTextMag(20);  // twice as fast from here, not for the time before
+        p.tick();
+        CHECK_EQ(shown(), std::string("abcd/efgh.."));
+        CHECK_EQ(w.revealed, size_t{9});
+        p.tick();
+        p.tick();
+        CHECK_EQ(w.revealed, w.revealTotal());
     }
     fs::remove_all(dir);
 }
@@ -5247,7 +5323,7 @@ void testChoiceScreenSaveAndTexts() {
         {"saveload.fes", fesFile("#START\nnext WAIT\n#WAIT\nif ($711==1)\nexit -1\nendif\nwait 1\nnext WAIT\n#END\n")},
         // A 999 option is left out but counted by the reader; a failed `if` is not read.
         {"c.cst", cstFile({{T::Message, "One"}, {T::Input, ""}, {T::Command, "fselect"}, {T::Command, "1 d A"},
-                           {T::Command, "999 d X"}, {T::Command, "if (0) 3 d Y"}, {T::Command, "2 d B"}})},
+                           {T::Command, "999 d X"}, {T::Command, "if (0) 3 d Y"}, {T::Command, "2 d B_|\x81\x40" "C"}})},
         {"d.cst", cstFile({{T::Message, "Two"}, {T::Input, ""}})},
     });
     {
@@ -5267,13 +5343,13 @@ void testChoiceScreenSaveAndTexts() {
         CHECK_EQ(p.stage().choices.size(), size_t{2});
         FesInstance* s = game.selectScreen();
 
-        // The reader's order: A, the 999 line, B.
+        // The reader's order: A, the 999 line, B; the characters as written.
         const auto texts = p.choiceSourceTexts();
         CHECK_EQ(texts.size(), size_t{3});
         if (texts.size() == 3) {
             CHECK_EQ(texts[0], std::string("A"));
             CHECK_EQ(texts[1], std::string("X"));
-            CHECK_EQ(texts[2], std::string("B"));
+            CHECK_EQ(texts[2], std::string("B_|\xE3\x80\x80" "C"));
         }
         CHECK_EQ(p.stage().choices.size(), size_t{2});
 
@@ -6083,6 +6159,43 @@ void testTextIds() {
     CHECK_EQ(fes->objectAlign("c"), 2);
     CHECK_EQ(fes->objectText("d"), std::string("Later"));
     CHECK_EQ(fes->objectAlign("d"), 0);  // `clear` empties the raw text, its prefix too
+}
+
+// A string's text from a font file (`layout fontind 1 <file>`) has each character's own advance, also
+// with `fontfix 1`: the engine's FreeType measure never reads the fixed flag (Nekopara's cs2.exe
+// 0x6a3690). Number 0, `font` and `reset` go back to the fixed cells.
+void testFesFileFont() {
+    struct TestHost final : nyan::cs2::FesInstance::Host {
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return -1; }
+    } host;
+    const nyan::cs2::AssetIndex assets;
+    nyan::cs2::VarStore vars;
+    auto script = nyan::cs2::FesScript::parse(
+        "#DEFINE\n"
+        "STRING a\n"
+        "STRING b\n"
+        "STRING c\n"
+        "STRING d\n"
+        "STRING e\n"
+        "#START\n"
+        "a layout fontind 1 Made-Up.ttf\n"
+        "a layout fontfix 1\n"
+        "b layout fontind 0 Made-Up\n"
+        "c layout fontind 1 Made-Up.ttf\n"
+        "c layout font Made Up\n"
+        "d layout fontind 1 Made-Up.ttf\n"
+        "d reset\n"
+        "e layout fontfix 0\n"
+        "#END\n");
+    auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+    fes->tick(1);
+    CHECK_EQ(fes->stringLayout("a").proportional, true);
+    CHECK_EQ(fes->stringLayout("b").proportional, false);
+    CHECK_EQ(fes->stringLayout("c").proportional, false);
+    CHECK_EQ(fes->stringLayout("d").proportional, false);
+    CHECK_EQ(fes->stringLayout("e").proportional, true);
 }
 
 // A game folder that only lists file names (all engine detection looks at so far).
@@ -7068,6 +7181,7 @@ int main() {
     testChoiceScreenSaveAndTexts();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
+    testRevealClock();
     testAfterImageModes();
     testImageSlotLoads();
     testSplineStopAndClone();
@@ -7083,6 +7197,7 @@ int main() {
     testTextIds();
     testEmotePoints();
     testLoadAhead();
+    testFesFileFont();
     testFesWaitTiming();
     testUtf8ToSjis();
     testSaveRoundTrip();
