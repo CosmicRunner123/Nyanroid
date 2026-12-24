@@ -41,42 +41,7 @@ constexpr std::array<int8_t, 256> kOperands = [] {
     return t;
 }();
 
-struct Instruction {
-    uint8_t op;
-    uint8_t type[3];
-    int32_t value[3];
-};
-
-// The code's instructions in order (bytes that are no opcode skipped, as the disassembler does).
-std::vector<Instruction> instructions(ByteSpan kcs) {
-    std::vector<Instruction> out;
-    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return out;
-    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
-    if (codeAt < 0x34 || codeAt > kcs.size()) return out;
-    Bytes code;
-    try {
-        code = zlibInflatePrefix(kcs.subspan(codeAt), codeSize);
-    } catch (...) {
-        return out;
-    }
-    for (size_t ip = 0; ip < code.size();) {
-        const uint8_t op = code[ip];
-        const int8_t args = kOperands[op];
-        if (args < 0) {
-            ++ip;
-            continue;
-        }
-        if (ip + 1 + 5 * static_cast<size_t>(args) > code.size()) break;
-        Instruction in{op, {}, {}};
-        for (int a = 0; a < args && a < 3; ++a) {
-            in.type[a] = code[ip + 1 + 5 * a];
-            in.value[a] = static_cast<int32_t>(readLE32(&code[ip + 2 + 5 * a]));
-        }
-        out.push_back(in);
-        ip += 1 + 5 * static_cast<size_t>(args);
-    }
-    return out;
-}
+using Instruction = KcsCode::Instruction;
 
 // An operand that is a number in the code (neither the stack, 0x40, nor memory, 0x10).
 bool immediate(const Instruction& in, int a) { return (in.type[a] & 0x50) == 0; }
@@ -84,26 +49,17 @@ bool immediate(const Instruction& in, int a) { return (in.type[a] & 0x50) == 0; 
 // The script's string constants as (VM address, bytes): the data after the code starts with a table
 // of (offset in the data, VM address) pairs, which ends where the first string begins. The
 // addresses are small in a main.kcs (Nekopara's from 0xb8), large in an sscript.kcs.
-std::vector<std::pair<int32_t, std::string>> stringConstants(ByteSpan kcs) {
+std::vector<std::pair<int32_t, std::string>> stringConstants(const KcsCode& kcs) {
     std::vector<std::pair<int32_t, std::string>> out;
-    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return out;
-    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
-    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
-    if (codeAt < 0x34 || codeAt > kcs.size() || end < codeAt || end - codeAt < codeSize || end > 64u * 1024 * 1024) return out;
-    try {
-        const Bytes all = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
-        if (all.size() < static_cast<size_t>(codeSize) + 8) return out;
-        const uint8_t* data = all.data() + codeSize;
-        const size_t size = all.size() - codeSize;
-        const size_t table = std::min<size_t>(readLE32(data), size);
-        for (size_t o = 0; o + 8 <= table; o += 8) {
-            const uint32_t off = readLE32(data + o), vm = readLE32(data + o + 4);
-            if (off >= size) break;
-            const char* str = reinterpret_cast<const char*>(data + off);
-            out.emplace_back(static_cast<int32_t>(vm), std::string(str, strnlen(str, size - off)));
-        }
-    } catch (...) {
-        out.clear();
+    const uint8_t* data = kcs.data().data();
+    const size_t size = kcs.data().size();
+    if (size < 8) return out;
+    const size_t table = std::min<size_t>(readLE32(data), size);
+    for (size_t o = 0; o + 8 <= table; o += 8) {
+        const uint32_t off = readLE32(data + o), vm = readLE32(data + o + 4);
+        if (off >= size) break;
+        const char* str = reinterpret_cast<const char*>(data + off);
+        out.emplace_back(static_cast<int32_t>(vm), std::string(str, strnlen(str, size - off)));
     }
     return out;
 }
@@ -119,60 +75,78 @@ const std::string* pushedConstant(const std::vector<std::pair<int32_t, std::stri
 
 }  // namespace
 
-size_t kcsNativeCallSites(ByteSpan kcs, int32_t native) {
+KcsCode::KcsCode(ByteSpan kcs) {
+    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return;
+    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
+    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
+    if (codeAt < 0x34 || codeAt > kcs.size()) return;
+    bool haveData = end >= codeAt && end - codeAt >= codeSize && end <= 64u * 1024 * 1024;
+    try {
+        if (haveData) unpacked_ = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
+    } catch (const Error&) {  // damaged after the code, perhaps
+        haveData = false;
+    }
+    if (!haveData) {
+        try {
+            unpacked_ = zlibInflatePrefix(kcs.subspan(codeAt), codeSize);
+        } catch (const Error&) {
+            return;
+        }
+    }
+    const ByteSpan code = ByteSpan(unpacked_).first(std::min<size_t>(codeSize, unpacked_.size()));
+    if (haveData) data_ = ByteSpan(unpacked_).subspan(code.size());
+    for (size_t ip = 0; ip < code.size();) {
+        const uint8_t op = code[ip];
+        const int8_t args = kOperands[op];
+        if (args < 0) {
+            ++ip;
+            continue;
+        }
+        if (ip + 1 + 5 * static_cast<size_t>(args) > code.size()) break;
+        Instruction in{op, {}, {}};
+        for (int a = 0; a < args && a < 3; ++a) {
+            in.type[a] = code[ip + 1 + 5 * a];
+            in.value[a] = static_cast<int32_t>(readLE32(&code[ip + 2 + 5 * a]));
+        }
+        instructions_.push_back(in);
+        ip += 1 + 5 * static_cast<size_t>(args);
+    }
+}
+
+size_t kcsNativeCallSites(const KcsCode& kcs, int32_t native) {
     size_t n = 0;
-    for (const Instruction& in : instructions(kcs)) n += in.op == 0x2b && in.value[0] == native;
+    for (const Instruction& in : kcs.instructions()) n += in.op == 0x2b && in.value[0] == native;
     return n;
 }
 
-bool kcsHasString(ByteSpan kcs, std::string_view text) {
-    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return false;
-    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
-    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
-    if (codeAt < 0x34 || codeAt > kcs.size() || end < codeAt || end - codeAt < codeSize || end > 64u * 1024 * 1024) return false;
-    try {
-        const Bytes all = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
-        if (all.size() < codeSize) return false;
-        const std::string_view data(reinterpret_cast<const char*>(all.data()) + codeSize, all.size() - codeSize);
-        return data.find(std::string("\0", 1) + std::string(text) + std::string("\0", 1)) != std::string_view::npos;
-    } catch (...) {
-        return false;
-    }
+bool kcsHasString(const KcsCode& kcs, std::string_view text) {
+    const std::string_view data(reinterpret_cast<const char*>(kcs.data().data()), kcs.data().size());
+    return data.find(std::string("\0", 1) + std::string(text) + std::string("\0", 1)) != std::string_view::npos;
 }
 
-size_t kcsStringPushSites(ByteSpan kcs, std::string_view text) {
-    if (kcs.size() < 0x34 || std::memcmp(kcs.data(), "KCS\0", 4) != 0) return 0;
-    const uint32_t codeAt = readLE32(kcs.data() + 4 + 2 * 4), codeSize = readLE32(kcs.data() + 4 + 3 * 4);
-    const uint32_t end = readLE32(kcs.data() + 4 + 9 * 4);
-    if (codeAt < 0x34 || codeAt > kcs.size() || end < codeAt || end - codeAt < codeSize || end > 64u * 1024 * 1024) return 0;
+size_t kcsStringPushSites(const KcsCode& kcs, std::string_view text) {
     std::vector<int32_t> addresses;
-    try {
-        const Bytes all = zlibInflatePrefix(kcs.subspan(codeAt), end - codeAt);
-        if (all.size() < codeSize) return 0;
-        const uint8_t* data = all.data() + codeSize;
-        const size_t size = all.size() - codeSize;
-        // The data starts with a table of (offset in the data, VM address) pairs, one per string
-        // constant; the code pushes the address.
-        for (size_t o = 0; o + 8 <= size; o += 8) {
-            const uint32_t off = readLE32(data + o), vm = readLE32(data + o + 4);
-            if (off >= size || vm <= 0x10000 || vm >= 0x1000000) break;
-            const char* str = reinterpret_cast<const char*>(data + off);
-            const size_t len = strnlen(str, size - off);
-            if (std::string_view(str, len) == text) addresses.push_back(static_cast<int32_t>(vm));
-        }
-    } catch (...) {
-        return 0;
+    const uint8_t* data = kcs.data().data();
+    const size_t size = kcs.data().size();
+    // The data starts with a table of (offset in the data, VM address) pairs, one per string
+    // constant; the code pushes the address.
+    for (size_t o = 0; o + 8 <= size; o += 8) {
+        const uint32_t off = readLE32(data + o), vm = readLE32(data + o + 4);
+        if (off >= size || vm <= 0x10000 || vm >= 0x1000000) break;
+        const char* str = reinterpret_cast<const char*>(data + off);
+        const size_t len = strnlen(str, size - off);
+        if (std::string_view(str, len) == text) addresses.push_back(static_cast<int32_t>(vm));
     }
     if (addresses.empty()) return 0;
     size_t n = 0;
-    for (const Instruction& in : instructions(kcs)) {
+    for (const Instruction& in : kcs.instructions()) {
         n += in.op == 0x25 && immediate(in, 0) && std::find(addresses.begin(), addresses.end(), in.value[0]) != addresses.end();
     }
     return n;
 }
 
-int32_t kcsMotionParameters(ByteSpan kcs) {
-    const std::vector<Instruction> code = instructions(kcs);
+int32_t kcsMotionParameters(const KcsCode& kcs) {
+    const std::vector<Instruction>& code = kcs.instructions();
     int32_t n = 0;
     for (size_t i = 0; i + 1 < code.size(); ++i) {
         const Instruction& mul = code[i];
@@ -185,14 +159,14 @@ int32_t kcsMotionParameters(ByteSpan kcs) {
     return n;
 }
 
-size_t kcsCaseSites(ByteSpan kcs, int32_t value) {
+size_t kcsCaseSites(const KcsCode& kcs, int32_t value) {
     size_t n = 0;
-    for (const Instruction& in : instructions(kcs)) n += in.op == 0x34 && immediate(in, 0) && in.value[0] == value;
+    for (const Instruction& in : kcs.instructions()) n += in.op == 0x34 && immediate(in, 0) && in.value[0] == value;
     return n;
 }
 
-bool kcsSkipTestReadsAutoNumber(ByteSpan kcs) {
-    const std::vector<Instruction> code = instructions(kcs);
+bool kcsSkipTestReadsAutoNumber(const KcsCode& kcs) {
+    const std::vector<Instruction>& code = kcs.instructions();
     auto memory = [](const Instruction& in, int a) { return (in.type[a] & 0x50) == 0x10; };
     // `push 12`, `callidx 285`: is the Force Skip key (key action 12) held.
     auto keyAsk = [&](size_t i) {
@@ -217,11 +191,11 @@ bool kcsSkipTestReadsAutoNumber(ByteSpan kcs) {
     return false;
 }
 
-std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
+std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(const KcsCode& kcs) {
     // push <key>, local, push <size>, callidx 254 (the global record into a buffer), jz, push <var>,
     // local, callidx 276 (the buffer into the string variable).
     std::vector<std::pair<uint32_t, int32_t>> out;
-    const std::vector<Instruction> code = instructions(kcs);
+    const std::vector<Instruction>& code = kcs.instructions();
     for (size_t i = 7; i < code.size(); ++i) {
         const Instruction& set = code[i];
         if (set.op != 0x2b || set.value[0] != 276) continue;
@@ -237,9 +211,9 @@ std::vector<std::pair<uint32_t, int32_t>> kcsGlobalStringReads(ByteSpan kcs) {
     return out;
 }
 
-std::optional<std::string> kcsChoiceSaveComment(ByteSpan sscript) {
+std::optional<std::string> kcsChoiceSaveComment(const KcsCode& sscript) {
     const auto strings = stringConstants(sscript);
-    const std::vector<Instruction> code = instructions(sscript);
+    const std::vector<Instruction>& code = sscript.instructions();
     auto stateIs = [&](size_t i, int32_t v) {
         return code[i].op == 0x13 && (code[i].type[0] & 0x50) == 0x10 && immediate(code[i], 1) && code[i].value[1] == v;
     };
@@ -255,14 +229,14 @@ std::optional<std::string> kcsChoiceSaveComment(ByteSpan sscript) {
     return std::nullopt;
 }
 
-std::optional<std::string> kcsStringSettingDefault(ByteSpan main, std::string_view path) {
+std::optional<std::string> kcsStringSettingDefault(const KcsCode& main, std::string_view path) {
     const auto strings = stringConstants(main);
     std::vector<int32_t> keys;
     for (const auto& [vm, text] : strings) {
         if (text == path) keys.push_back(vm);
     }
     if (keys.empty()) return std::nullopt;
-    const std::vector<Instruction> code = instructions(main);
+    const std::vector<Instruction>& code = main.instructions();
     const std::string* copied = nullptr;
     for (size_t i = 0; i < code.size(); ++i) {
         // strcpy (native 13); LSG's main.kcs copies this default with native 1063 (0x005d8a).

@@ -8,10 +8,12 @@
 namespace nyan::cs2 {
 namespace {
 
-uint16_t be16(const Bytes& d, size_t o) {
+template <class D>
+uint16_t be16(const D& d, size_t o) {
     return o + 2 <= d.size() ? static_cast<uint16_t>((d[o] << 8) | d[o + 1]) : 0;
 }
-uint32_t be32(const Bytes& d, size_t o) {
+template <class D>
+uint32_t be32(const D& d, size_t o) {
     return o + 4 <= d.size() ? (static_cast<uint32_t>(be16(d, o)) << 16) | be16(d, o + 2) : 0;
 }
 
@@ -33,7 +35,8 @@ void appendUtf8(std::string& out, uint32_t cp) {
     }
 }
 
-size_t faceOffset(const Bytes& d, int face) {
+template <class D>
+size_t faceOffset(const D& d, int face) {
     if (d.size() >= 12 && d[0] == 't' && d[1] == 't' && d[2] == 'c' && d[3] == 'f') {
         uint32_t n = be32(d, 8);
         if (face < 0 || static_cast<uint32_t>(face) >= n) return SIZE_MAX;
@@ -42,9 +45,9 @@ size_t faceOffset(const Bytes& d, int face) {
     return face == 0 ? 0 : SIZE_MAX;
 }
 
-}  // namespace
-
-int fontFaceCount(const Bytes& d) {
+// The functions below take a font in memory (Bytes) or in a file (PagedBytes).
+template <class D>
+int faceCount(const D& d) {
     if (d.size() < 12) return 0;
     if (d[0] == 't' && d[1] == 't' && d[2] == 'c' && d[3] == 'f') return static_cast<int>(be32(d, 8));
     uint32_t tag = be32(d, 0);
@@ -52,9 +55,8 @@ int fontFaceCount(const Bytes& d) {
     return font ? 1 : 0;
 }
 
-namespace {
-
-std::vector<std::string> faceNames(const Bytes& d, int face, bool familiesOnly) {
+template <class D>
+std::vector<std::string> faceNames(const D& d, int face, bool familiesOnly) {
     std::vector<std::string> out;
     size_t base = faceOffset(d, face);
     if (base == SIZE_MAX) return out;
@@ -101,7 +103,8 @@ std::vector<std::string> faceNames(const Bytes& d, int face, bool familiesOnly) 
                 appendUtf8(s, cp);
             }
         } else if (platform == 1) {
-            std::string raw(reinterpret_cast<const char*>(&d[p]), len);
+            std::string raw;
+            for (size_t k = 0; k < len; ++k) raw += static_cast<char>(d[p + k]);
             s = encoding == 1 ? sjisToUtf8(raw) : raw;  // Mac Japanese is Shift-JIS
         } else {
             continue;
@@ -130,17 +133,8 @@ std::vector<std::string> faceNames(const Bytes& d, int face, bool familiesOnly) 
     return out;
 }
 
-}  // namespace
-
-std::vector<std::string> fontFaceNames(const Bytes& d, int face) {
-    return faceNames(d, face, false);
-}
-
-std::vector<std::string> fontFamilyNames(const Bytes& d, int face) {
-    return faceNames(d, face, true);
-}
-
-FontFamilyInfo fontFamilyInfo(const Bytes& d, int face) {
+template <class D>
+FontFamilyInfo familyInfo(const D& d, int face) {
     FontFamilyInfo info;
     size_t base = faceOffset(d, face);
     if (base == SIZE_MAX) return info;
@@ -181,7 +175,8 @@ FontFamilyInfo fontFamilyInfo(const Bytes& d, int face) {
                     appendUtf8(s, cp);
                 }
             } else {
-                std::string raw(reinterpret_cast<const char*>(&d[p]), n);
+                std::string raw;
+                for (size_t k = 0; k < n; ++k) raw += static_cast<char>(d[p + k]);
                 s = encoding == 1 ? sjisToUtf8(raw) : raw;
             }
             if (s.empty()) continue;
@@ -211,7 +206,8 @@ FontFamilyInfo fontFamilyInfo(const Bytes& d, int face) {
     return info;
 }
 
-bool fontRenderable(const Bytes& d, int face) {
+template <class D>
+bool renderable(const D& d, int face) {
     size_t base = faceOffset(d, face);
     if (base == SIZE_MAX) return false;
     uint16_t tables = be16(d, base + 4);
@@ -220,6 +216,25 @@ bool fontRenderable(const Bytes& d, int face) {
         if (tag == 0x676C7966 /* glyf */ || tag == 0x43464620 /* "CFF " */ || tag == 0x43464632 /* CFF2 */) return true;
     }
     return false;
+}
+
+}  // namespace
+
+int fontFaceCount(const Bytes& d) { return faceCount(d); }
+std::vector<std::string> fontFaceNames(const Bytes& d, int face) { return faceNames(d, face, false); }
+std::vector<std::string> fontFamilyNames(const Bytes& d, int face) { return faceNames(d, face, true); }
+FontFamilyInfo fontFamilyInfo(const Bytes& d, int face) { return familyInfo(d, face); }
+bool fontRenderable(const Bytes& d, int face) { return renderable(d, face); }
+
+std::vector<FontFace> fontFaces(const RandomAccessFile& file) {
+    const PagedBytes d(file);
+    std::vector<FontFace> out;
+    // A collection's count is no more than its offsets there is room for.
+    const int n = static_cast<int>(std::min<size_t>(static_cast<size_t>(std::max(faceCount(d), 0)), d.size() / 4));
+    for (int face = 0; face < n; ++face) {
+        out.push_back({renderable(d, face), faceNames(d, face, false), faceNames(d, face, true), familyInfo(d, face)});
+    }
+    return out;
 }
 
 bool fontNameEquals(const std::string& a, const std::string& b) {

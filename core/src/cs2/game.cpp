@@ -2,8 +2,10 @@
 
 #include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/kcs_code.hpp"
+#include "nyan/cs2/pe_resources.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <sstream>
@@ -12,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 #include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
@@ -25,51 +28,17 @@ constexpr const char* kSysplayMark = "sysplay defaults";
 }  // namespace
 namespace {
 
-// FileVersion of a Windows executable (from VS_FIXEDFILEINFO in its .rsrc section), packed as
-// major.minor.build.revision in 16-bit fields; 0 if it has none.
-uint64_t peFileVersion(const RandomAccessFile& f) {
-    try {
-        if (f.size() < 0x40) return 0;
-        Bytes dos = f.readAt(0, 0x40);
-        if (dos[0] != 'M' || dos[1] != 'Z') return 0;
-        uint32_t pe = readLE32(&dos[0x3C]);
-        Bytes coff = f.readAt(pe, 24);
-        if (std::memcmp(coff.data(), "PE\0\0", 4) != 0) return 0;
-        uint16_t sections = static_cast<uint16_t>(coff[6] | (coff[7] << 8));
-        uint16_t optSize = static_cast<uint16_t>(coff[20] | (coff[21] << 8));
-        Bytes table = f.readAt(pe + 24 + optSize, static_cast<size_t>(sections) * 40);
-        for (uint16_t i = 0; i < sections; ++i) {
-            const uint8_t* sec = &table[i * 40];
-            if (std::memcmp(sec, ".rsrc", 5) != 0) continue;
-            uint32_t rawSize = readLE32(sec + 16), rawOff = readLE32(sec + 20);
-            if (static_cast<uint64_t>(rawOff) + rawSize > f.size()) return 0;
-            Bytes rsrc = f.readAt(rawOff, rawSize);
-            for (size_t k = 0; k + 16 <= rsrc.size(); k += 4) {
-                if (readLE32(&rsrc[k]) != 0xFEEF04BD) continue;
-                uint32_t ms = readLE32(&rsrc[k + 8]), ls = readLE32(&rsrc[k + 12]);
-                return (static_cast<uint64_t>(ms) << 32) | ls;
-            }
-        }
-    } catch (const std::exception&) {
-    }
-    return 0;
-}
-
-
 // How well a face answers a LOGFONT naming `want` at `weight`, upright (the engine's fonts,
 // cs2.exe 0x6a8160: weight 400 unless bold is on, never italic), as Windows' font mapper chooses: -1
 // if no name of the face is `want`; 0 for a face named by its own full name; else, for a face of
 // that family, the distance from the weight, italic faces after upright ones (at 400 meiryo.ttc's
 // メイリオ, at 700 meiryob.ttc's bold face of the same family). Lower is better.
-int faceMatchScore(const Bytes& data, int face, const std::string& want, int32_t weight) {
-    if (!fontRenderable(data, face)) return -1;
-    const auto names = fontFaceNames(data, face);
+int faceMatchScore(const FontFace& face, const std::string& want, int32_t weight) {
+    if (!face.renderable) return -1;
     const auto equals = [&](const std::string& n) { return fontNameEquals(n, want); };
-    if (std::none_of(names.begin(), names.end(), equals)) return -1;
-    const auto families = fontFamilyNames(data, face);
-    if (std::none_of(families.begin(), families.end(), equals)) return 0;
-    const FontFamilyInfo info = fontFamilyInfo(data, face);
-    return std::abs(info.weight - weight) + (info.italic ? 1000 : 0);
+    if (std::none_of(face.names.begin(), face.names.end(), equals)) return -1;
+    if (std::none_of(face.families.begin(), face.families.end(), equals)) return 0;
+    return std::abs(face.info.weight - weight) + (face.info.italic ? 1000 : 0);
 }
 }  // namespace
 
@@ -108,7 +77,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // image load (0x06f5a0), every later one from its per-frame step too (Happiness 2 0x08abbf), the
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
     if (assets_.find("sscript.kcs")) {
-        const Bytes sscript = assets_.read("sscript.kcs");
+        const KcsCode sscript(assets_.read("sscript.kcs"));
         const bool laterSscript = kcsNativeCallSites(sscript, 737) != 1;
         player_.setModeEachFrame(laterSscript);
         // The same two, Fruit's (0x09685f) and Ikinari's (0x092f76), let the voices play on under a
@@ -153,7 +122,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // same two records, which nothing there uses), which sscript writes with the global flags.
     bool advAutoLeft = false;
     if (assets_.find("main.kcs")) {
-        const Bytes main = assets_.read("main.kcs");
+        const KcsCode main(assets_.read("main.kcs"));
         for (const auto& [key, var] : kcsGlobalStringReads(main)) globalStrings_.push_back(var);
         // `autoleft` is adv.xml's where main.kcs reads it (Amakano 1 0x00503a -> m[0x800058a8], which
         // request 2 tests at 0x0d42af; Amakano+, REBELLIONS, Hatsumira, Eden, Labyrinth, Himawari),
@@ -188,7 +157,6 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         return FesInstance::load(assets_, vars_, name, frame, &engineConfig_, this);
     });
     loadUserFont();
-    theme_ = loadWindowTheme(assets_, config_.width, config_.height);
     // Engine config defaults (getconf/setconf), from the game's startup.xml where it defines them.
     engineConfig_["wndframe"] = 1;
     // `wndcolor` (cs2.exe 0x71ec40, grisaia.exe 0x5ac630): startup.xml's colour, its alpha made a
@@ -283,7 +251,8 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // shows Sub Language OFF.
         engineConfig_["lang_text_sub"] = -1;
     }
-    applyLanguage();
+    applyLanguage();  // loads the window theme in its language
+    if (appliedUi_.empty() && appliedMain_.empty()) theme_ = loadWindowTheme(assets_, config_.width, config_.height);
     placeWindowLayouts();
     window_ = std::make_unique<WindowScript>(assets_, vars_, theme_, engineConfig_, this);
     window_->log = [this](const std::string& m) {
@@ -379,7 +348,7 @@ void Game::loadEngineVersion() {
     // top-level program with a version resource. Launchers, boot menus and uninstallers are far
     // smaller.
     if (const auto& codes = assets_.vcodes()) {
-        if (auto f = folder_->open(codes->sourceFile)) engineVersion_ = peFileVersion(*f);
+        engineVersion_ = codes->fileVersion;
         if (engineVersion_) return;
     }
     uint64_t best = 0;
@@ -841,17 +810,56 @@ void Game::applyScriptDefaults() {
     // script (SET_DEFAULTDATA, which runs anyway); newer ones keep them only in the settings screen's
     // reset (Love's Sweet Garnish's config.fes RESETCONF: master 100, BGM 80, SE 70, voices 60, ...,
     // what the original shows on a fresh install). Run that reset once, off screen, to seed them.
+    struct Candidate {
+        std::string script;
+        AssetRef ref;
+    };
+    std::vector<Candidate> scripts;
     for (const auto& archive : assets_.archives()) {
         for (const auto& e : archive->entries()) {
-            std::string name = AssetIndex::normalizeName(e.name);
-            if (!name.ends_with(".fes")) continue;
-            std::string script = name.substr(0, name.size() - 4);
-            auto inst = FesInstance::load(assets_, vars_, script, 0, &engineConfig_, this);
-            if (!inst || !inst->hasLabel("RESETCONF")) continue;
+            if (!AssetIndex::hasExtension(e.name, ".fes")) continue;
+            const std::string name = AssetIndex::normalizeName(e.name);
+            if (auto ref = assets_.find(name)) scripts.push_back({name.substr(0, name.size() - 4), *ref});
+        }
+    }
+    // The first with the label: a game has hundreds, so they are read and searched for its text on
+    // several threads (a loose file here: only this thread may open those).
+    const auto named = [](const AssetRef& ref) {
+        try {
+            const Bytes text = unpackFes(ref.archive->read(*ref.entry));
+            static constexpr std::string_view kLabel = "#RESETCONF";
+            return std::string_view(reinterpret_cast<const char*>(text.data()), text.size()).find(kLabel) != std::string_view::npos;
+        } catch (const Error&) {
+            return false;
+        }
+    };
+    for (size_t from = 0; from < scripts.size();) {
+        std::atomic<size_t> next{from}, first{scripts.size()};
+        const auto found = [&](size_t i) {
+            for (size_t was = first; i < was && !first.compare_exchange_weak(was, i);) {}
+        };
+        const auto search = [&] {
+            for (size_t i; (i = next++) < first;) {
+                if (scripts[i].ref.archive->loose()) continue;
+                if (named(scripts[i].ref)) found(i);
+            }
+        };
+        std::vector<std::thread> threads(std::min<size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u) - 1, scripts.size() / 8));
+        for (auto& t : threads) t = std::thread(search);
+        for (size_t i = from; i < first; ++i) {
+            if (scripts[i].ref.archive->loose() && named(scripts[i].ref)) found(i);
+        }
+        search();
+        for (auto& t : threads) t.join();
+        if (first >= scripts.size()) return;
+        const std::string& script = scripts[first].script;
+        auto inst = FesInstance::load(assets_, vars_, script, 0, &engineConfig_, this);
+        if (inst && inst->hasLabel("RESETCONF")) {
             inst->invoke("RESETCONF");
             if (player_.log) player_.log("config defaults from " + script + ".fes RESETCONF");
             return;
         }
+        from = first + 1;  // the text was not a label
     }
 }
 
@@ -2972,39 +2980,51 @@ void Game::dispatchMedia() {
     }
 }
 
-std::vector<Game::FontCandidate> Game::fontCandidates() const {
-    return fontCandidates(assets_, *folder_, fontDirs_, addedFonts_);
+const std::vector<Game::FontCandidate>& Game::fontCandidates() const {
+    if (!fontCandidates_) fontCandidates_ = fontCandidates(&assets_, *folder_, fontDirs_, addedFonts_);
+    return *fontCandidates_;
 }
 
-std::vector<Game::FontCandidate> Game::fontCandidates(const AssetIndex& assets, const GameFolder& folder,
+Bytes Game::FontCandidate::read() const {
+    const auto file = open();
+    return file ? file->readAll() : Bytes{};
+}
+
+const std::vector<FontFace>& Game::FontCandidate::faces() const {
+    if (!faces_) {
+        const auto file = open();
+        faces_ = file ? fontFaces(*file) : std::vector<FontFace>{};
+    }
+    return *faces_;
+}
+
+std::vector<Game::FontCandidate> Game::fontCandidates(const AssetIndex* assets, const GameFolder& folder,
                                                       const std::vector<std::string>& dirs,
                                                       const std::vector<std::string>& added) {
-    auto isFont = [](const std::string& n) {
-        std::string l = toLowerAscii(n);
-        return l.ends_with(".ttf") || l.ends_with(".otf") || l.ends_with(".ttc");
+    using File = std::shared_ptr<RandomAccessFile>;
+    auto isFont = [](std::string_view n) {
+        if (n.size() < 4) return false;
+        const std::string l = toLowerAscii(std::string(n.substr(n.size() - 4)));
+        return l == ".ttf" || l == ".otf" || l == ".ttc";
     };
     std::vector<FontCandidate> candidates;
-    for (const auto& archive : assets.archives()) {
-        if (archive->loose()) continue;  // the font/ folder: below
-        for (const auto& e : archive->entries()) {
-            if (!isFont(e.name)) continue;
-            const KifArchive* a = archive.get();
-            const KifEntry* entry = &e;
-            candidates.push_back({e.name, true, [a, entry] { return a->read(*entry); }});
+    if (assets) {
+        for (const auto& archive : assets->archives()) {
+            if (archive->loose()) continue;  // the font/ folder: below
+            for (const auto& e : archive->entries()) {
+                if (!isFont(e.name)) continue;
+                const KifArchive* a = archive.get();
+                const KifEntry* entry = &e;
+                candidates.push_back({e.name, true, [a, entry] { return a->openEntry(*entry); }});
+            }
         }
     }
     const GameFolder* f = &folder;
     for (const auto& n : folder.listDir("font")) {
-        if (isFont(n)) candidates.push_back({n, true, [f, n] {
-            auto file = f->open("font/" + n);
-            return file ? file->readAll() : Bytes{};
-        }});
+        if (isFont(n)) candidates.push_back({n, true, [f, n] { return File(f->open("font/" + n)); }});
     }
     for (const auto& n : folder.list()) {
-        if (isFont(n)) candidates.push_back({n, false, [f, n] {
-            auto file = f->open(n);
-            return file ? file->readAll() : Bytes{};
-        }, true});
+        if (isFont(n)) candidates.push_back({n, false, [f, n] { return File(f->open(n)); }, true});
     }
     // User font folders: system fonts the game expects from Windows (e.g. MS Gothic).
     for (const auto& dir : dirs) {
@@ -3012,27 +3032,23 @@ std::vector<Game::FontCandidate> Game::fontCandidates(const AssetIndex& assets, 
         for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
             std::string path = e.path().string();
             if (!e.is_regular_file() || !isFont(path)) continue;
-            candidates.push_back({e.path().filename().string(), false, [path] {
-                auto file = FdFile::open(path);
-                return file ? file->readAll() : Bytes{};
-            }});
+            candidates.push_back({e.path().filename().string(), false, [path] { return File(FdFile::open(path)); }});
         }
     }
     // Files a script added (`fontcom add`), relative to the game folder.
-    for (const auto& n : added) {
-        candidates.push_back({n, true, [f, n] {
-            auto file = f->open(n);
-            return file ? file->readAll() : Bytes{};
-        }});
-    }
+    for (const auto& n : added) candidates.push_back({n, true, [f, n] { return File(f->open(n)); }});
     return candidates;
 }
 
 std::vector<std::string> Game::missingFonts(const GameFolder& folder, const std::vector<std::string>& fontDirs) {
-    const AssetIndex assets = AssetIndex::load(folder);
+    std::optional<AssetIndex> assets;  // the archives, read only if they are needed
     Bytes xml;
-    if (auto file = folder.open("config/startup.xml")) xml = file->readAll();
-    else if (assets.find("startup.xml")) xml = assets.read("startup.xml");
+    if (auto file = folder.open("config/startup.xml")) {
+        xml = file->readAll();
+    } else {
+        assets = AssetIndex::load(folder);
+        if (assets->find("startup.xml")) xml = assets->read("startup.xml");
+    }
     std::vector<std::string> faces;
     if (!xml.empty()) {
         auto root = parseXml(decodeGameText(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())));
@@ -3052,22 +3068,24 @@ std::vector<std::string> Game::missingFonts(const GameFolder& folder, const std:
     if (faces.empty()) return {};
     // As loadFont finds the message font: any of the faces, else the engine's own default.ttf, else
     // a font beside the game (a patch's).
-    for (const auto& c : fontCandidates(assets, folder, fontDirs, {})) {
-        if ((c.bundled && toLowerAscii(c.name) == "default.ttf") || c.beside) return {};
-        const Bytes data = c.read();
-        for (int face = 0; face < fontFaceCount(data); ++face) {
-            for (const auto& want : faces) {
-                if (faceMatchScore(data, face, want, 400) >= 0) return {};
-            }
-        }
-    }
+    const auto oneFits = [&](const std::vector<FontCandidate>& candidates) {
+        return std::any_of(candidates.begin(), candidates.end(), [&](const FontCandidate& c) {
+            if ((c.bundled && toLowerAscii(c.name) == "default.ttf") || c.beside) return true;
+            return std::any_of(c.faces().begin(), c.faces().end(), [&](const FontFace& face) {
+                return std::any_of(faces.begin(), faces.end(), [&](const std::string& want) { return faceMatchScore(face, want, 400) >= 0; });
+            });
+        });
+    };
+    if (oneFits(fontCandidates(nullptr, folder, fontDirs, {}))) return {};
+    if (!assets) assets = AssetIndex::load(folder);
+    if (oneFits(fontCandidates(&*assets, folder, {}, {}))) return {};
     return faces;
 }
 
 Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bool* fakeBold) const {
     if (wanted.empty()) faceTried_ = true;
     if (fakeBold) *fakeBold = false;
-    std::vector<FontCandidate> candidates = fontCandidates();
+    const std::vector<FontCandidate>& candidates = fontCandidates();
     if (candidates.empty()) return {};
     // Bold asked for (CreateFontIndirectW with lfWeight 700) of a face that is not bold: Windows
     // emboldens it (the renderer's FontAtlas fakeBold). Wine's rule: a weight above 550 and a face
@@ -3086,12 +3104,11 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
         if (data.empty() || (fontFamilyInfo(data, face).codePages & (1u << 17))) return;
         for (const char* want : {"ＭＳ Ｐゴシック", "MS PGothic", "MS UI Gothic"}) {
             for (const auto& c : candidates) {
-                Bytes d = c.read();
-                for (int f = 0; f < fontFaceCount(d); ++f) {
-                    if (faceMatchScore(d, f, want, weight) < 0) continue;
+                for (size_t f = 0; f < c.faces().size(); ++f) {
+                    if (faceMatchScore(c.faces()[f], want, weight) < 0) continue;
                     if (player_.log) player_.log(std::string("font: ") + c.name + " (" + want + ", for a face without Shift-JIS)");
-                    data = std::move(d);
-                    face = f;
+                    data = c.read();
+                    face = static_cast<int>(f);
                     return;
                 }
             }
@@ -3113,18 +3130,19 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
                 return data;
             }
         }
-        Bytes best;
+        const FontCandidate* chosen = nullptr;
         int bestFace = 0, bestScore = -1;
         for (const auto& c : candidates) {
-            Bytes data = c.read();
-            for (int f = 0; f < fontFaceCount(data); ++f) {
-                const int score = faceMatchScore(data, f, face, weight);
+            for (size_t f = 0; f < c.faces().size(); ++f) {
+                const int score = faceMatchScore(c.faces()[f], face, weight);
                 if (score < 0 || (bestScore >= 0 && score >= bestScore)) continue;
-                bestScore = score, bestFace = f, best = data;
+                bestScore = score, bestFace = static_cast<int>(f), chosen = &c;
             }
             if (bestScore == 0) break;
         }
-        if (bestScore >= 0) {
+        Bytes best;
+        if (chosen) {
+            best = chosen->read();
             shiftJisFace(best, bestFace);
             chose(best, bestFace);
         }
@@ -3137,31 +3155,28 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
     // startup.xml names that it has.)
     if (launcherFontChoice_) {
         for (const auto& c : candidates) {
-            if (!c.beside) continue;
+            if (!c.beside || c.faces().empty()) continue;
             Bytes data = c.read();
-            if (fontFaceCount(data) <= 0) continue;
             if (player_.log) player_.log("font: " + c.name + " (beside the game, as picked in the launcher)");
             chose(data, 0);
             return data;
         }
     }
     // 1. The face startup.xml asks for, by any of the font's names.
-    std::vector<std::optional<Bytes>> loaded(candidates.size());
     for (const auto& want : fontFaces_) {
         size_t bestCandidate = 0;
         int bestFace = 0, bestScore = -1;
         for (size_t ci = 0; ci < candidates.size() && bestScore != 0; ++ci) {
-            if (!loaded[ci]) loaded[ci] = candidates[ci].read();
-            const Bytes& data = *loaded[ci];
-            for (int face = 0; face < fontFaceCount(data); ++face) {
-                const int score = faceMatchScore(data, face, want, weight);
+            const std::vector<FontFace>& faces = candidates[ci].faces();
+            for (size_t face = 0; face < faces.size(); ++face) {
+                const int score = faceMatchScore(faces[face], want, weight);
                 if (score < 0 || (bestScore >= 0 && score >= bestScore)) continue;
-                bestScore = score, bestFace = face, bestCandidate = ci;
+                bestScore = score, bestFace = static_cast<int>(face), bestCandidate = ci;
             }
         }
         if (bestScore < 0) continue;
         if (player_.log) player_.log("font: " + candidates[bestCandidate].name + " (" + want + (weight > 550 ? ", bold" : "") + ")");
-        Bytes data = *loaded[bestCandidate];
+        Bytes data = candidates[bestCandidate].read();
         shiftJisFace(data, bestFace);
         chose(data, bestFace);
         resolvedFace_ = want;
@@ -3179,9 +3194,8 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
     }
     // 3. A font the game keeps beside its exe (see 0), before the platform's.
     for (const auto& c : candidates) {
-        if (!c.beside) continue;
+        if (!c.beside || c.faces().empty()) continue;
         Bytes data = c.read();
-        if (fontFaceCount(data) <= 0) continue;
         if (player_.log) player_.log("font: " + c.name + " (beside the game; the configured faces are missing)");
         chose(data, 0);
         return data;
@@ -3205,10 +3219,9 @@ std::vector<std::string> Game::fontList(int32_t charset) const {
     if (auto it = fontLists_.find(key); it != fontLists_.end()) return it->second;
     std::vector<std::string> out;
     for (const auto& c : fontCandidates()) {
-        const Bytes data = c.read();
-        for (int f = 0; f < fontFaceCount(data); ++f) {
-            if (!fontRenderable(data, f)) continue;
-            const FontFamilyInfo info = fontFamilyInfo(data, f);
+        for (const FontFace& face : c.faces()) {
+            if (!face.renderable) continue;
+            const FontFamilyInfo& info = face.info;
             if (info.family.empty() || info.family[0] == '@') continue;
             if (charset != -1 && !(info.codePages & (1u << bit->second))) continue;
             if (!fontProportional_ && !info.fixedPitch) continue;
@@ -3223,7 +3236,7 @@ void Game::addFontFile(const std::string& file) {
     // `fontcom add <file>` (AddFontResourceA): a font file, a path in the game folder.
     std::string n = file;
     std::replace(n.begin(), n.end(), '\\', '/');
-    if (std::find(addedFonts_.begin(), addedFonts_.end(), n) == addedFonts_.end()) addedFonts_.push_back(n);
+    if (std::find(addedFonts_.begin(), addedFonts_.end(), n) == addedFonts_.end()) addedFonts_.push_back(n), fontCandidates_.reset();
 }
 
 std::string Game::defaultFontFace() const {

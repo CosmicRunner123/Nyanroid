@@ -1,6 +1,7 @@
 #include "nyan/cs2/vcodes.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <string_view>
 #include <vector>
 
@@ -37,7 +38,8 @@ uint32_t VCodes::tocSeed() const {
     return vcodeSeed(vcode2);
 }
 
-std::optional<VCodes> readVCodes(ByteSpan executable) {
+std::optional<VCodes> readVCodes(const RandomAccessFile& file) {
+    const PagedBytes executable(file);
     auto vcode1 = findPeResource(executable, "V_CODE", "DATA");
     auto vcode2 = findPeResource(executable, "V_CODE2", "DATA");
     if (!vcode1 && !vcode2) return std::nullopt;
@@ -59,23 +61,26 @@ std::optional<VCodes> readVCodes(ByteSpan executable) {
     return codes;
 }
 
-std::optional<VCodes> findVCodes(const GameFolder& folder) {
+std::optional<VCodes> findVCodes(const GameFolder& folder, bool traits) {
     for (const auto& name : folder.list()) {
         std::string lower = toLowerAscii(name);
         bool candidate = lower.size() > 4 && (lower.ends_with(".exe") || lower.ends_with(".bin"));
         if (!candidate) continue;
         auto file = folder.open(name);
         if (!file || file->size() > 256u * 1024 * 1024) continue;
-        Bytes image = file->readAll();
         try {
-            if (auto codes = readVCodes(image); codes && !codes->vcode2.empty()) {
+            if (auto codes = readVCodes(*file); codes && !codes->vcode2.empty()) {
                 codes->sourceFile = name;
+                if (!traits) return codes;
+                const Bytes image = file->readAll();
+                auto holds = [&](const void* what, size_t size) { return memmem(image.data(), image.size(), what, size) != nullptr; };
                 static constexpr uint8_t kBreaks[] = {'c', 's', 't', 'l', 0, 0, 0, 0, '\\', 'n', 0, 0, '\\', 'n', 0, 0};
-                codes->cstlBreaks = std::search(image.begin(), image.end(), std::begin(kBreaks), std::end(kBreaks)) != image.end();
+                codes->cstlBreaks = holds(kBreaks, sizeof kBreaks);
                 static constexpr char16_t kLanguage[] = u"language_%s.txt";
                 std::vector<uint8_t> wide;
                 for (char16_t c : std::u16string_view(kLanguage)) wide.push_back(static_cast<uint8_t>(c)), wide.push_back(static_cast<uint8_t>(c >> 8));
-                codes->languageTables = std::search(image.begin(), image.end(), wide.begin(), wide.end()) != image.end();
+                codes->languageTables = holds(wide.data(), wide.size());
+                codes->fileVersion = peFileVersion(SpanFile(image));
                 return codes;
             }
         } catch (const Error&) {

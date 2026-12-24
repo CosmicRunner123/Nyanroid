@@ -1,11 +1,11 @@
 #include "nyan/cs2/fes_script.hpp"
 
 #include "nyan/common/sjis.hpp"
+#include "nyan/common/words.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
-#include <sstream>
 
 namespace nyan::cs2 {
 namespace {
@@ -17,12 +17,7 @@ std::string trim(std::string_view s) {
     return std::string(s.substr(a, b - a + 1));
 }
 
-std::vector<std::string> split(const std::string& line) {
-    std::vector<std::string> out;
-    std::istringstream in(line);
-    for (std::string t; in >> t;) out.push_back(t);
-    return out;
-}
+std::vector<std::string> split(const std::string& line) { return splitWords(line); }
 
 // "p[30]" -> "30", "SX[100%]" -> "100%"
 std::string defaultOf(const std::string& spec) {

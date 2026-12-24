@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/common/file_source.hpp"
 
 namespace nyan::cs2 {
 
@@ -36,6 +37,14 @@ struct FontFamilyInfo {
 FontFamilyInfo fontFamilyInfo(const Bytes& font, int face);
 // The family names alone (name IDs 1 and 16, every language), a subset of fontFaceNames.
 std::vector<std::string> fontFamilyNames(const Bytes& font, int face);
+// All of that for each face of a font file, reading only its tables' directories and the tables
+// asked (a collection for Japanese is 10 to 20 MB, and a game or its font folders hold several).
+struct FontFace {
+    bool renderable = false;
+    std::vector<std::string> names, families;
+    FontFamilyInfo info;
+};
+std::vector<FontFace> fontFaces(const RandomAccessFile& file);
 // Case- and space-insensitive comparison of font names ("MS Gothic" == "msgothic").
 bool fontNameEquals(const std::string& a, const std::string& b);
 

@@ -107,6 +107,8 @@ struct WindowTheme {
 
 // Decompresses an FE script (.fes) to its Shift-JIS source text.
 std::string decodeFes(ByteSpan file);
+// The same before its lines are brought to one encoding (they may be UTF-8).
+Bytes unpackFes(ByteSpan file);
 
 // Loads the message window theme (meswnd*.xml) for a game with the given virtual screen size.
 WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32_t screenHeight);

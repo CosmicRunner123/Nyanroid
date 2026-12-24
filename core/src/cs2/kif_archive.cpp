@@ -15,11 +15,6 @@ constexpr const char* kKeyEntryName = "__key__.dat";
 
 }  // namespace
 
-int kifNameKey(uint32_t seed) {
-    uint32_t mt = MersenneTwister::first(seed);
-    return static_cast<uint8_t>((mt >> 24) + (mt >> 16) + (mt >> 8) + mt) % 52;
-}
-
 void unobfuscateKifName(std::string& name, uint32_t seed) { unobfuscateKifNameWithKey(name, kifNameKey(seed)); }
 
 void unobfuscateKifNameWithKey(std::string& name, int key) {

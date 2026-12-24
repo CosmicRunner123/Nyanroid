@@ -37,6 +37,12 @@ std::string AssetIndex::normalizeName(std::string_view sjis) {
     return out;
 }
 
+bool AssetIndex::hasExtension(std::string_view name, std::string_view ext) {
+    if (name.size() < ext.size()) return false;
+    const std::string_view end = name.substr(name.size() - ext.size());
+    return std::equal(end.begin(), end.end(), ext.begin(), [](char a, char b) { return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b; });
+}
+
 namespace {
 
 std::vector<std::string> archiveNames(const GameFolder& folder) {
@@ -53,11 +59,18 @@ std::vector<std::string> archiveNames(const GameFolder& folder) {
     return base;
 }
 
+using Files = std::vector<std::unique_ptr<RandomAccessFile>>;
+
+Files openAll(const GameFolder& folder, const std::vector<std::string>& names) {
+    Files files;
+    for (const auto& name : names) files.push_back(folder.open(name));
+    return files;
+}
+
 // The names of the encrypted archive with the most entries, as stored, or none.
-std::vector<std::string> largestEncryptedTable(const GameFolder& folder, const std::vector<std::string>& archives) {
+std::vector<std::string> largestEncryptedTable(const Files& archives) {
     std::vector<std::string> largest;
-    for (const auto& name : archives) {
-        auto file = folder.open(name);
+    for (const auto& file : archives) {
         if (!file) continue;
         bool encrypted = false;
         auto names = KifArchive::rawNames(*file, encrypted);
@@ -75,13 +88,12 @@ bool readableCode(const std::string& code) {
 // The engine unobfuscates the names with the CRC of its exe's V_CODE2 (vcodeSeed). A protected
 // exe keeps its resources packed, so the V_CODE2 read from the file is not readable and gives
 // names that are not file names: then the seed is the one that does (found once, then cached).
-std::optional<uint32_t> namesSeed(const GameFolder& folder, const std::vector<std::string>& archives,
-                                  const std::optional<VCodes>& vcodes, bool& searched) {
+std::optional<uint32_t> namesSeed(const Files& archives, const std::optional<VCodes>& vcodes, bool& searched) {
     searched = false;
     if (vcodes && readableCode(vcodes->vcode2)) return vcodes->tocSeed();
     std::optional<uint32_t> seed;
     if (vcodes) seed = vcodes->tocSeed();
-    const std::vector<std::string> table = largestEncryptedTable(folder, archives);
+    const std::vector<std::string> table = largestEncryptedTable(archives);
     if (table.empty() || (seed && kifSeedFits(table, *seed))) return seed;
     searched = true;
     if (auto found = findKifSeed(table)) return found;
@@ -114,9 +126,9 @@ std::vector<FileType> fileTypes(const GameFolder& folder, const AssetIndex& inde
 }  // namespace
 
 bool AssetIndex::needsSeedSearch(const GameFolder& folder) {
-    const auto vcodes = findVCodes(folder);
+    const auto vcodes = findVCodes(folder, false);
     if (vcodes && readableCode(vcodes->vcode2)) return false;
-    const std::vector<std::string> table = largestEncryptedTable(folder, archiveNames(folder));
+    const std::vector<std::string> table = largestEncryptedTable(openAll(folder, archiveNames(folder)));
     if (table.empty() || (vcodes && kifSeedFits(table, vcodes->tocSeed()))) return false;
     return !kifSeedCached(table);
 }
@@ -125,14 +137,19 @@ AssetIndex AssetIndex::load(const GameFolder& folder) {
     AssetIndex index;
     index.vcodes_ = findVCodes(folder);
     const std::vector<std::string> base = archiveNames(folder);
-    const std::optional<uint32_t> tocSeed = namesSeed(folder, base, index.vcodes_, index.tocSeedSearched_);
+    Files files = openAll(folder, base);
+    const std::optional<uint32_t> tocSeed = namesSeed(files, index.vcodes_, index.tocSeedSearched_);
     index.tocSeed_ = tocSeed;
 
-    for (const auto& name : base) {
-        auto file = folder.open(name);
-        if (!file || file->size() < 8) continue;
-        index.archives_.push_back(KifArchive::open(std::move(file), name, tocSeed));
-        const KifArchive* archive = index.archives_.back().get();
+    size_t entries = 0;
+    for (size_t i = 0; i < base.size(); ++i) {
+        if (!files[i] || files[i]->size() < 8) continue;
+        index.archives_.push_back(KifArchive::open(std::move(files[i]), base[i], tocSeed));
+        entries += index.archives_.back()->entries().size();
+    }
+    index.lookup_.reserve(entries);
+    for (const auto& archived : index.archives_) {
+        const KifArchive* archive = archived.get();
         for (const auto& entry : archive->entries()) {
             index.lookup_.insert_or_assign(normalizeName(entry.name), AssetRef{archive, &entry});
         }

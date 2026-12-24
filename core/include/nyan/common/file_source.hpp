@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,39 @@ private:
     int fd_;
     uint64_t size_;
     std::string name_;
+};
+
+// Bytes in memory as a file. They must outlive it.
+class SpanFile final : public RandomAccessFile {
+public:
+    explicit SpanFile(ByteSpan data) : data_(data) {}
+    uint64_t size() const override { return data_.size(); }
+    void readAt(uint64_t offset, void* dst, size_t length) const override;
+
+private:
+    ByteSpan data_;
+};
+
+// A file's bytes by index, read a page at a time as they are asked for: for a few words here and
+// there in a large file (an executable's resources, a font's names). The file must outlive it.
+class PagedBytes {
+public:
+    explicit PagedBytes(const RandomAccessFile& file) : file_(file), size_(static_cast<size_t>(file.size())) {}
+    size_t size() const { return size_; }
+    uint8_t operator[](size_t i) const {
+        if (i / kPage != page_) turnTo(i / kPage);
+        return bytes_[i % kPage];
+    }
+
+private:
+    static constexpr size_t kPage = 4096;
+    void turnTo(size_t page) const;
+
+    const RandomAccessFile& file_;
+    size_t size_;
+    mutable std::map<size_t, Bytes> pages_;
+    mutable size_t page_ = SIZE_MAX;
+    mutable const uint8_t* bytes_ = nullptr;
 };
 
 // Read-only view of a game's install folder. File names are matched
