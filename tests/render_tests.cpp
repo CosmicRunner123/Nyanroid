@@ -122,6 +122,44 @@ struct StageRendererTest {
         const auto v = r.planeXform(stage, 1, frame).apply(x, y);
         return {v.x, v.y};
     }
+    // The 1 / w the plane's shader works out where a point shows, and the engine's: 1000 / (1000 - z).
+    static std::pair<float, float> planeRhw(StageRenderer& r, const cs2::Plane& p, const cs2::Plane& camera, float x, float y) {
+        cs2::Stage stage;
+        stage.planes[1] = p;
+        stage.planes[cs2::kCameraPlane] = camera;
+        const auto xf = r.planeXform(stage, 1, 0);
+        const auto v = xf.apply(x, y);
+        const auto [a, b, c] = xf.rhw();
+        const float z = (x - xf.baseX) * xf.scaleX * xf.m02 + (y - xf.baseY) * xf.scaleY * xf.m12 + xf.posZ * xf.m22;
+        return {a * v.x + b * v.y + c, cs2::planePerspective(z)};
+    }
+    // Two pixels of a 400 x 100 picture, its left half red and the rest green, drawn on the plane.
+    static std::pair<uint32_t, uint32_t> tiltedPixels(StageRenderer& r, const cs2::Plane& p, std::pair<int, int> a, std::pair<int, int> b) {
+        r.opt_.externalTexture = [](const std::string&, int& w, int& h, Bytes& out) {
+            w = 400, h = 100;
+            for (int i = 0; i < w * h; ++i) {
+                const bool left = i % w < 200;
+                for (int v : {left ? 255 : 0, left ? 0 : 255, 0, 255}) out.push_back(static_cast<uint8_t>(v));
+            }
+            return true;
+        };
+        cs2::Stage stage;
+        stage.planes[1] = p;
+        cs2::StageImage& img = stage.layer(cs2::Layer::Cg)[0];
+        img.parts = {"@halves"};
+        img.plane = 1;
+        const int width = r.opt_.virtualWidth, height = r.opt_.virtualHeight;
+        r.captureBase(cs2::Stage{}, 1, 0);  // makes the target used here
+        glBindFramebuffer(GL_FRAMEBUFFER, r.base_.fbo);
+        glViewport(0, 0, width, height);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        r.begin(width, height);
+        r.drawPlane(stage, 1, {{cs2::Layer::Cg, 0, &img, 0, 0}}, 0);
+        r.flush();
+        const auto [first, second, unused] = basePixels(r, a, b, a);
+        return {first, second};
+    }
     // Three pixels of the base image (captureBase), 0xRRGGBB.
     static std::array<uint32_t, 3> basePixels(StageRenderer& r, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c) {
         std::array<uint32_t, 3> out{};
@@ -274,6 +312,32 @@ void testPlanePerspective(nyan::render::StageRenderer& r) {
     m.a[4] = 200;
     p.motions.push_back(m);
     CHECK(near(StageRendererTest::planePoint(r, p, 900, 100, 5), 1000, 425));
+
+    // The picture goes over the tilted plane in true perspective (the vertices' rhw), a turned and
+    // scaled camera included.
+    nyan::cs2::Plane t, camera;
+    t.baseX = 200, t.baseY = 100;
+    t.x = nyan::cs2::Tween::constant(400);
+    t.y = nyan::cs2::Tween::constant(300);
+    t.rotX = 20, t.rotY = -50, t.rotation = 30;
+    camera.x = nyan::cs2::Tween::constant(40);
+    camera.rotation = 15;
+    camera.scaleX = 1.5f, camera.scaleY = 0.75f;
+    for (auto [x, y] : {std::pair{0.0f, 0.0f}, {640.0f, 0.0f}, {0.0f, 480.0f}, {640.0f, 480.0f}}) {
+        const auto [drawn, engine] = StageRendererTest::planeRhw(r, t, camera, x, y);
+        CHECK(std::fabs(drawn - engine) < 1e-3f);
+        const auto [plain, same] = StageRendererTest::planeRhw(r, t, nyan::cs2::Plane{}, x, y);
+        CHECK(std::fabs(plain - same) < 1e-3f);
+    }
+    // x 200 of 400 shows at 100 / (1 + 0.1732) = 85.2 from the position, not at half the far edge's 148.6.
+    nyan::cs2::Plane q;
+    q.x = nyan::cs2::Tween::constant(100);
+    q.y = nyan::cs2::Tween::constant(100);
+    q.rotY = 60;
+    const auto [left, right] = StageRendererTest::tiltedPixels(r, q, {183, 130}, {187, 130});
+    CHECK_EQ(left, 0xFF0000u);
+    CHECK_EQ(right, 0x00FF00u);
+    StageRendererTest::noPictures(r);
 }
 
 // `baseimg <n>`: plane n's own pictures, where its position puts them, unturned and unscaled, and no
