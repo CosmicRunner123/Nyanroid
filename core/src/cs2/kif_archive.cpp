@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "nyan/common/error.hpp"
+#include "nyan/common/parallel.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/mersenne_twister.hpp"
 
@@ -66,45 +67,42 @@ std::unique_ptr<KifArchive> KifArchive::open(std::unique_ptr<RandomAccessFile> f
     }
 
     Bytes table = file->readAt(8, count * kEntrySize);
-    ByteReader r(table, "KIF entry table");
-
-    struct RawEntry {
-        std::string name;
-        uint32_t offset, length;
+    const auto nameAt = [&](size_t i) {
+        const auto* p = reinterpret_cast<const char*>(table.data() + i * kEntrySize);
+        return std::string_view(p, strnlen(p, 64));
     };
-    std::vector<RawEntry> raw(count);
-    int keyIndex = -1;
-    for (uint32_t i = 0; i < count; ++i) {
-        raw[i].name = r.fixedString(64);
-        raw[i].offset = r.u32();
-        raw[i].length = r.u32();
-        if (keyIndex < 0 && raw[i].name == kKeyEntryName) keyIndex = static_cast<int>(i);
+    size_t keyIndex = count;
+    for (size_t i = 0; i < count && keyIndex == count; ++i) {
+        if (nameAt(i) == kKeyEntryName) keyIndex = i;
     }
-
-    if (keyIndex >= 0) {
+    if (keyIndex < count) {
         if (!tocSeed) fail(archive->name_ + ": archive is encrypted but no V_CODE2 was found");
-        uint32_t fileKey = MersenneTwister::first(raw[keyIndex].length);
+        uint32_t fileKey = MersenneTwister::first(readLE32(table.data() + keyIndex * kEntrySize + 68));
         uint8_t keyBytes[4];
         writeLE32(keyBytes, fileKey);
         archive->blowfish_.emplace(ByteSpan(keyBytes, 4));
     }
 
-    archive->entries_.reserve(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        if (static_cast<int>(i) == keyIndex) continue;
-        KifEntry e{std::move(raw[i].name), raw[i].offset, raw[i].length};
-        if (archive->blowfish_) {
-            unobfuscateKifName(e.name, *tocSeed + i);
-            uint32_t l = e.offset + i, rr = e.length;
-            archive->blowfish_->decryptBlock(l, rr);
-            e.offset = l;
-            e.length = rr;
+    archive->entries_.resize(count - (keyIndex < count ? 1 : 0));
+    parallelParts(count, 4096, [&](size_t from, size_t to) {
+        for (size_t i = from; i < to; ++i) {
+            if (i == keyIndex) continue;
+            const uint8_t* at = table.data() + i * kEntrySize;
+            KifEntry& e = archive->entries_[i - (i > keyIndex ? 1 : 0)];
+            e = {std::string(nameAt(i)), readLE32(at + 64), readLE32(at + 68)};
+            if (archive->blowfish_) {
+                const auto n = static_cast<uint32_t>(i);
+                unobfuscateKifName(e.name, *tocSeed + n);
+                uint32_t l = e.offset + n, rr = e.length;
+                archive->blowfish_->decryptBlock(l, rr);
+                e.offset = l;
+                e.length = rr;
+            }
+            if (static_cast<uint64_t>(e.offset) + e.length > file->size()) {
+                fail(archive->name_ + ": entry '" + e.name + "' lies outside the archive (bad key?)");
+            }
         }
-        if (static_cast<uint64_t>(e.offset) + e.length > file->size()) {
-            fail(archive->name_ + ": entry '" + e.name + "' lies outside the archive (bad key?)");
-        }
-        archive->entries_.push_back(std::move(e));
-    }
+    });
 
     archive->file_ = std::move(file);
     return archive;

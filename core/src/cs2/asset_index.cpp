@@ -4,6 +4,7 @@
 #include <cctype>
 #include <set>
 
+#include "nyan/common/parallel.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/common/xml.hpp"
 #include "nyan/cs2/kif_seed_search.hpp"
@@ -150,9 +151,12 @@ AssetIndex AssetIndex::load(const GameFolder& folder) {
     index.lookup_.reserve(entries);
     for (const auto& archived : index.archives_) {
         const KifArchive* archive = archived.get();
-        for (const auto& entry : archive->entries()) {
-            index.lookup_.insert_or_assign(normalizeName(entry.name), AssetRef{archive, &entry});
-        }
+        const auto& all = archive->entries();
+        std::vector<std::string> names(all.size());
+        parallelParts(all.size(), 8192, [&](size_t from, size_t to) {
+            for (size_t i = from; i < to; ++i) names[i] = normalizeName(all[i].name);
+        });
+        for (size_t i = 0; i < all.size(); ++i) index.lookup_.insert_or_assign(std::move(names[i]), AssetRef{archive, &all[i]});
     }
     if (index.archives_.empty()) fail("No KIF (.int) archives found in " + folder.displayName());
     index.addLooseFolders(folder);
