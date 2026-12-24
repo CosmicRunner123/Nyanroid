@@ -30,8 +30,21 @@ int interval() {
 #endif
 }
 
+int every() {
+    static const int n = interval();
+    return n;
+}
+
+void print(const std::string& line) {
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_INFO, "nyanroid", "%s", line.c_str());
+#else
+    std::fprintf(stderr, "%s\n", line.c_str());
+#endif
+}
+
 struct State {
-    int every = interval();
+    int every = nyan::every();
     std::thread::id thread = std::this_thread::get_id();
     int now = -1;       // the phase running
     double since = 0;   // when it was last counted
@@ -69,6 +82,18 @@ void turn(State& s, int to) {
     s.since = t;
 }
 
+struct Start {
+    std::chrono::steady_clock::time_point began, last;
+    double cpu = 0;
+    std::string parts;
+    bool running = false;
+};
+
+Start& start() {
+    static Start s;
+    return s;
+}
+
 std::string list(const Phases& p, double by) {
     std::string out;
     for (size_t i = 0; i < p.size(); ++i) {
@@ -101,6 +126,13 @@ void PhaseTimes::frameDone(uint64_t frame) {
     State& s = state();
     if (s.every <= 0) return;
     if (!std::exchange(s.started, true)) {
+        if (Start& st = start(); st.running) {
+            startPart("first picture");
+            st.running = false;
+            char total[48];
+            std::snprintf(total, sizeof total, "start: %.1f ms:", std::chrono::duration<double, std::milli>(st.last - st.began).count());
+            print(total + st.parts);
+        }
         s.frame = {}, s.wall = 0;
         return;
     }
@@ -116,12 +148,28 @@ void PhaseTimes::frameDone(uint64_t frame) {
     std::snprintf(head, sizeof head, "times to frame %llu: mean %.3f ms:", static_cast<unsigned long long>(frame), all / s.frames);
     std::snprintf(mid, sizeof mid, " | worst by the clock %.1f, worst %.3f at %llu:", s.worstWall, s.worstTotal, static_cast<unsigned long long>(s.worstFrame));
     const std::string line = head + list(s.sum, s.frames) + mid + list(s.worst, 1);
-#ifdef __ANDROID__
-    __android_log_print(ANDROID_LOG_INFO, "nyanroid", "%s", line.c_str());
-#else
-    std::fprintf(stderr, "%s\n", line.c_str());
-#endif
+    print(line);
     s.sum = {}, s.worstTotal = -1, s.worstWall = 0, s.frames = 0;
+}
+
+void PhaseTimes::startBegins() {
+    if (every() <= 0) return;
+    Start& s = start();
+    s = {};
+    s.running = true;
+    s.began = s.last = std::chrono::steady_clock::now();
+    s.cpu = cpuMs();
+}
+
+void PhaseTimes::startPart(const char* name) {
+    Start& s = start();
+    if (!s.running) return;
+    const auto now = std::chrono::steady_clock::now();
+    const double cpu = cpuMs();
+    char b[96];
+    std::snprintf(b, sizeof b, " %s %.1f (%.1f)", name, std::chrono::duration<double, std::milli>(now - s.last).count(), cpu - s.cpu);
+    s.parts += b;
+    s.last = now, s.cpu = cpu;
 }
 
 }  // namespace nyan

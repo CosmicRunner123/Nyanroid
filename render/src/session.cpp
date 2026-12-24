@@ -1,6 +1,7 @@
 #include "nyan/render/session.hpp"
 
 #include "nyan/common/error.hpp"
+#include "nyan/common/phase_times.hpp"
 #include "nyan/cs2/game.hpp"
 #include "nyan/ig/fonts_wanted.hpp"
 #include "nyan/render/diesel_session.hpp"
@@ -12,8 +13,10 @@ namespace nyan::render {
 
 std::unique_ptr<Session> createSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer,
                                        Session::Options options) {
+    PhaseTimes::startBegins();
     std::optional<Engine> engine = detectEngine(*folder);
     if (!engine) fail("No supported game found in " + folder->displayName());
+    PhaseTimes::startPart("engine");
     switch (*engine) {
     case Engine::CatSystem2: return std::make_unique<GameSession>(std::move(folder), mixer, std::move(options));
     case Engine::WA2: return createWa2Session(std::move(folder), mixer, std::move(options));

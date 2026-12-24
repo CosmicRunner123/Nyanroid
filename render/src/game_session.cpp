@@ -13,6 +13,7 @@ using KeyMap = cs2::KeyMap;
 
 GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer, Options options)
     : game_(std::make_unique<cs2::Game>(std::move(folder), mixer)) {
+    PhaseTimes::startPart("game");
     const auto& cfg = game_->config();
     int fontFace = 0;
     game_->setFontDirectories(options.fontDirectories);
@@ -38,6 +39,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
             }
         }
     }
+    PhaseTimes::startPart("font");
     StageRenderer::Options ro;
     ro.virtualWidth = cfg.width;
     ro.virtualHeight = cfg.height;
@@ -80,13 +82,16 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
         return true;
     };
     renderer_ = std::make_unique<StageRenderer>(game_->assets(), std::move(font), ro);
+    PhaseTimes::startPart("renderer");
     game_->setBankCapture([this](const cs2::StageImage& img) { return renderer_->captureImage(img, game_->player().frame()); });
     game_->setTextMeasure([this](const cs2::FesQuad& q) { return renderer_->textWipeLength(q); });
     game_->setTextLines([this](const cs2::FesQuad& q) { return renderer_->textLineCount(q); });
     game_->setTextArea([this](const cs2::FesQuad& q) { return renderer_->textDrawArea(q); });
     game_->setSaveDirectory(options.saveDirectory);
+    PhaseTimes::startPart("saves");
     game_->player().setLoadAhead(true);
     game_->boot();
+    PhaseTimes::startPart("boot");
     last_ = std::chrono::steady_clock::now();
 }
 
