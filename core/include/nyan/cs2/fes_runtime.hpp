@@ -208,10 +208,22 @@ public:
         // The PRI column as written. A SCROLL's `pri` holds PRI_P (its plane's draw priority); its
         // input parts are registered from PRI (see scrollTakes).
         int32_t rowPri = 0;
+        bool priRow = false;  // the table gave PRI
         // An array row that names no element adds each element's index to its PRI for the input
         // entry (0x710e10, the row's flag 0xda; see entryPri). A later `pri` command sets the value
         // alone (0x71e7e0 -> 0x6f6b00, no index), so it clears this.
         int32_t priIndex = 0;
+        // Pictures of one PRI are one sprite (see syncSprites): what this one last sent it and when.
+        struct Sent {
+            bool disp = false;
+            int32_t frame = 0, opacity = 0;
+            std::string file;
+            std::array<float, 6> place{};
+            bool operator==(const Sent&) const = default;
+        };
+        std::optional<Sent> sent;
+        uint64_t sentAt = 0;
+        int32_t spriteTwins = -1;  // its group in spriteTwins_, -1 the only one of its PRI
         // A button's input entry's age (see entryRank): the entry list keeps equal priorities in
         // the order they were added, so a lower number wins a tie. Set when the script makes its
         // objects and again when `pri` re-sends the entry; 0 for other objects.
@@ -800,6 +812,18 @@ private:
     // command names by its index is not drawn (fitted to PC screenshots: its exe is packed).
     bool namedElementsOnly_ = false;
     bool unmade(const Object& o) const { return namedElementsOnly_ && o.element && !o.named; }
+    // A script's images and buttons send their pictures to one drawing task under the key PRI << 16 |
+    // the script task's id, whatever plane they are in: the PRI of their #OBJECT row, which a later
+    // `pri` does not change (amakanoPE.exe 0x5320e0 -> 0x559040, message 0x113 at 0x4f91d0, the key
+    // +0x284 of 0x6032e0; grisaia.exe 0x4c2d90, REBELLIONS.exe 0x486d50, Yukikoi 0x54cb90, Amakano 2
+    // 0x585820 and Nekopara 0x5f3ad0 make the same key). So two of one PRI are one sprite: each update
+    // of either puts its picture, place, opacity and display into it (0x5fc690 -> 0x5fcd90), a hidden
+    // one too, and one without a picture removes it (0x114). An update is sent when something in it
+    // changed (+0x10, +0x24), in the order the objects are defined in.
+    void syncSprites();
+    bool replaced(const Object& o) const;
+    std::vector<std::vector<size_t>> spriteTwins_;
+    uint64_t spriteSeq_ = 0;
     bool vramPlanes_ = false;  // newer engine: planes show areas of video memory (plane-less objects, shared VRAM)  // the script is for the string engine whose `reset` is proportional
     int32_t scrollFlags_[4] = {0, 0, 0, 0};
     uint64_t scrollAt_ = 0;

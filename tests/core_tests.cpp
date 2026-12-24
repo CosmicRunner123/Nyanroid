@@ -7072,7 +7072,8 @@ void testFesFocusRules() {
         for (const auto& q : fes->draw(2)) {
             if (q.texture.starts_with("s2#")) order += q.texture.substr(3);
         }
-        CHECK_EQ(order, "121102");  // a[0], b, a[1], then the bar's end, middle and other end
+        // b (a[0] shares its sprite, see syncSprites), a[1], then the bar's end, middle and other end
+        CHECK_EQ(order, "21102");
         fes->invoke("HIDE");
         fes->tick(3);
         CHECK_EQ(drawn(*fes, 3, "s2#0"), false);
@@ -7081,6 +7082,61 @@ void testFesFocusRules() {
         CHECK_EQ(fes->click(210, 400, false), true);
         fes->tick(4);
         CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // Pictures of one PRI are one sprite: the last one that changed has it, shown or hidden, in
+        // whatever plane it is. An element row's PRI is as written, a later `pri` changes no key.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl[2]\n"
+            "IMAGE a\n"
+            "IMAGE b\n"
+            "IMAGE c[2]\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl[0] 1024,768 100 1 0,0\n"
+            "pl[1] 1024,768 101 1 0,768\n"
+            "#OBJECT FILE IDN PRI DISP PL\n"
+            "a s2 1 10 1 pl[0]\n"
+            "b s2 2 10 0 pl[1]\n"
+            "c s2 0 30 1 pl[0]\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#A\n"
+            "a pos 5 0\n"
+            "next WAIT\n"
+            "#B\n"
+            "b disp 1\n"
+            "b disp 1\n"
+            "next WAIT\n"
+            "#HIDE\n"
+            "b disp 0\n"
+            "next WAIT\n"
+            "#MOVE\n"
+            "c[0] pri 31\n"
+            "c[1] pri 31\n"
+            "next WAIT\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        uint64_t f = 1;
+        auto order = [&](const char* label) {
+            if (label) fes->invoke(label);
+            fes->tick(++f);
+            fes->tick(++f);
+            std::string out;
+            for (const auto& q : fes->draw(f)) {
+                if (q.texture.starts_with("s2#")) out += q.texture.substr(3);
+            }
+            return out;
+        };
+        CHECK_EQ(order(nullptr), "00");  // b, hidden, was sent last
+        CHECK_EQ(order("A"), "100");
+        CHECK_EQ(order("B"), "002");
+        CHECK_EQ(order("A"), "002");  // the same place again: not sent
+        CHECK_EQ(order("HIDE"), "00");
+        CHECK_EQ(order("MOVE"), "00");
     }
     {
         // A bar turned off hears neither FOCUS nor UNFOCUS; its entries' hover flag is cleared

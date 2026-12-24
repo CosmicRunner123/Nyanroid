@@ -649,8 +649,18 @@ void FesInstance::createObjects() {
         const bool wholeArray = row.object.find('[') == std::string::npos;
         for (Object* o : resolve(row.object)) {
             applyRow(*o, row.values);  // resolve marks an element it names
-            if (row.values.count("PRI")) o->priIndex = wholeArray && o->element ? o->index : 0;
+            if (row.values.count("PRI")) o->priRow = true, o->priIndex = wholeArray && o->element ? o->index : 0;
         }
+    }
+    std::map<int32_t, std::vector<size_t>> keys;
+    for (size_t i = 0; i < objects_.size(); ++i) {
+        const Object& o = objects_[i];
+        if (o.priRow && (o.type == "IMAGE" || o.type == "BUTTON" || o.type == "CIMAGE")) keys[o.pri + o.priIndex].push_back(i);
+    }
+    for (auto& [key, twins] : keys) {
+        if (twins.size() < 2) continue;
+        for (size_t i : twins) objects_[i].spriteTwins = static_cast<int32_t>(spriteTwins_.size());
+        spriteTwins_.push_back(std::move(twins));
     }
     // The input entries: each button's is added by its first update (see entryRank), in the
     // order the objects are made here; the low button's with them.
@@ -915,9 +925,13 @@ void FesInstance::tick(uint64_t frame) {
     if (child_) child_->tick(frame);
     if (exited_) return;
     struct InTick {
-        bool& flag;
-        ~InTick() { flag = false; }
-    } inTick{inTick_ = true};
+        FesInstance& fes;
+        ~InTick() {
+            fes.inTick_ = false;
+            if (!fes.asleep_ && !fes.spriteTwins_.empty()) fes.syncSprites();
+        }
+    } inTick{*this};
+    inTick_ = true;
     // Asleep (see setAsleep), the update does nothing (cs2.exe 0x5b4d0c: `CMP [EDI+0x454],0; JNZ`):
     // no statements, no waits checked; a `wait N` falls due by the clock once it wakes.
     // PARTICLE objects' layers are tasks of their own: they update whatever the script does.
@@ -3162,6 +3176,31 @@ void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out) cons
     }
 }
 
+void FesInstance::syncSprites() {
+    for (auto& twins : spriteTwins_) {
+        for (size_t i : twins) {
+            Object& o = objects_[i];
+            if (unmade(o) || o.mask) continue;
+            Object::Sent now;
+            now.disp = o.disp;
+            now.frame = o.frame();
+            now.opacity = opacity(o, frame_);
+            now.file = str(o.file);
+            const Affine t = transform(o, frame_);
+            now.place = {t.a, t.b, t.c, t.d, t.tx, t.ty};
+            if (o.sent == now) continue;
+            o.sent = std::move(now);
+            o.sentAt = ++spriteSeq_;
+        }
+    }
+}
+
+bool FesInstance::replaced(const Object& o) const {
+    if (o.spriteTwins < 0) return false;
+    const auto& twins = spriteTwins_[static_cast<size_t>(o.spriteTwins)];
+    return std::any_of(twins.begin(), twins.end(), [&](size_t i) { return objects_[i].sentAt > o.sentAt; });
+}
+
 std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     std::vector<FesQuad> out;
     // Debugging: NYAN_FES_DUMP=<frame> lists every object's state at that frame.
@@ -3582,13 +3621,13 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         }
         std::vector<const Object*> items;
         if (loose) {
-            if (c->disp) items.push_back(c);
+            if (c->disp && !replaced(*c)) items.push_back(c);
         } else {
             auto collect = [&](auto&& inPlane) {
                 for (const auto& o : objects_) {
                     if ((isDrawableType(o.type) || o.type == "SLIDER" || o.type == "SCROLL" || o.type == "SCROLL2" ||
                          o.type == "SAVEPANEL" || o.type == "IMGWND" || o.type == "BGTABLE2" || o.type == "CHTABLE3") && o.disp &&
-                        !o.mask && !unmade(o) && inPlane(o)) {
+                        !o.mask && !unmade(o) && !replaced(o) && inPlane(o)) {
                         items.push_back(&o);
                     }
                 }
