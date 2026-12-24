@@ -3527,10 +3527,11 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         // its sprites in order into its own buffer (0x64d550, Cyanotype cs2.exe 0x64d340) and one
         // with a draw mode 1..4 multiplies the alpha already there by its picture's channel B, G, R
         // or A, inside its rectangle only (Cyanotype 0x58cf50 -> 0x58ea50): it cuts what is drawn
-        // under it. The message windows' face planes have the face under the mask, so cutting the
-        // whole plane is the same there. Not traced to an end: Happiness 2's voice settings give the
-        // character a higher PRI than the mask, which by this would not be cut, though the mask is
-        // made for the portrait box; left cut here until a PC screenshot shows it.
+        // under it (mode 4 the alpha: Happiness 2 0x58c8c0 -> 0x58e3c0). The message windows' face
+        // planes have the face under the mask, so cutting the whole plane is the same there. Fitted,
+        // against that order: Happiness 2's voice settings give the character a higher PRI than the
+        // mask, which by this would not be cut, though the mask is made for the portrait box; left
+        // cut until a PC screenshot shows it.
         if (!loose) {
             for (const Object& mo : objects_) {
                 if (!mo.mask || mo.plane != c->name || !mo.disp || mo.file.empty()) continue;
