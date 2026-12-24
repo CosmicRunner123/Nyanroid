@@ -463,6 +463,8 @@ public:
     // Flags in [keepFrom, keepTo) keep their values, as on a load. False if there is no such point.
     bool returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo);
     void setLogLimit(size_t n) { logLimit_ = n; }
+    // Whether a style's novel text object breaks its lines at `\r` (an NVSTRING8); unset: it does.
+    std::function<bool(const std::string& style)> novelReturnBreaks;
     void setLogEscapes(bool on) { logEscapes_ = on; }  // GAME/log/escape
     // The message waiting for input: its scene and line (read-text tracking). Empty when not waiting.
     std::string messageKey() const;
@@ -835,8 +837,9 @@ private:
     uint64_t waitUntil_ = 0;
     uint64_t waitKeyFrame_ = 0;  // `wait key` start (its auto deadline counts from here)
     bool inputClears_ = true;
-    int32_t novelBreaks_ = 0;
-    bool novelLineHasText_ = false;  // the novel message's current line has text (for `\r`)  // a novel message's leading `\r`s not yet placed (see execute)
+    int32_t novelBreaks_ = 0;  // a novel message's leading `\r`s not yet placed (see execute)
+    bool novelNamed_ = false;  // a name line came after them
+    bool novelLineHasText_ = false;  // the novel message's current line has text (for `\r`)
     int32_t waitChannel_ = -1;   // `wait se / pcm / mpl <n>`: the channel or bank (-1 any)
     uint64_t waitSince_ = 0;     // and when the wait began
     // Sound effect (1) and voice (2) channels: the frame each one's sound plays until (a loop for

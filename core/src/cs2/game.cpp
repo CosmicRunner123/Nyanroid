@@ -140,6 +140,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     }
     // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
     // front end last gave them.
+    player_.novelReturnBreaks = [this](const std::string& style) {
+        const WindowLayout* L = theme_.find(style);
+        return L && L->returnBreaks;
+    };
     player_.skipTest = [this] {
         return (skipMode_ && skipModeCounts(autoMode_)) || (forceSkipKey_ && forceSkipCounts(autoMode_));
     };

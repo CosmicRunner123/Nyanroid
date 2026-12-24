@@ -4889,6 +4889,10 @@ void testSceneFlow() {
                             {T::Command, "view 0 meswnd"},
                             {T::Command, "baseimg"},
                             {T::Input, ""}})},
+        // A novel page's `\r`s (see below).
+        {"nr.cst", cstFile({{T::Command, "novel on"},
+                            {T::Message, "\\r\\r\\r"}, {T::Message, "\\nA\\rB"}, {T::Page, ""},
+                            {T::Message, "\\r\\r"}, {T::Name, "N"}, {T::Message, "C"}, {T::Page, ""}})},
         // `view` changes only the style, `novel` only the flag (a novel window need not be
         // called "novel").
         {"nv.cst", cstFile({{T::Command, "novel on"},
@@ -5030,6 +5034,22 @@ void testSceneFlow() {
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
             const auto clear = p.takeBaseImageRequest();
             CHECK_EQ(clear.has_value() && clear->plane == -1, true);
+        }
+        // An NVSTRING8 ends a line at each `\r` (the break after a leading run is one of them); an
+        // NVSTRING only puts the run's count of breaks before a name's message.
+        for (const bool breaks : {true, false}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.novelReturnBreaks = [&](const std::string&) { return breaks; };
+            p.start("nr");
+            for (const int32_t want : {breaks ? 4 : 1, 2}) {
+                for (int k = 0; k < 10 && p.state() != ScenePlayer::State::Input; ++k) p.tick();
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                const std::string text = p.stage().window.text.plain();
+                CHECK_EQ(static_cast<int32_t>(std::count(text.begin(), text.end(), '\n')), want);
+                p.revealAll();
+                p.advance();
+            }
         }
         {
             VarStore vars;

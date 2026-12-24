@@ -1683,6 +1683,7 @@ void ScenePlayer::execute(const CstLine& line) {
         pendingName_ = speakerName(cleanLabel(line.text, line.utf8));
         pendingSpeaker_ = !line.own.empty() ? line.own : line.utf8 ? line.text : decodeGameText(line.text);
         haveName_ = true;
+        novelNamed_ = true;
         windowEvents_.push_back({WindowEvent::Kind::Name, false, pendingSpeaker_, pendingName_});
         break;
     case CstLineType::Message: {
@@ -1701,28 +1702,30 @@ void ScenePlayer::execute(const CstLine& line) {
         logLine(raw, line.utf8, line.sub);
         if (w.novel) {
             if (!messageOpen_) novelLineHasText_ = false;  // a message starts its own line
-            // A novel message's leading `\r`s: cs2.exe's NVSTRING counts them (0x69dd30) and puts
-            // that many line breaks into its text and name columns (0x69dc70). Yukikoi's opening
-            // pages start with six and then a line break: on PC the text
-            // stands on the page's 7th line, six breaks down, so the break after the run is one
-            // of them (fitted to the PC screenshot; how the two fold together is not traced).
+            // A novel message's leading `\r`s. An NVSTRING counts them (cs2.exe 0x69dd30, grisaia.exe
+            // 0x54d980) and puts that many line breaks into its text and name columns when the
+            // message's name arrives (0x69dc70); without a name they do nothing. An NVSTRING8 of
+            // YukikoiMelt.exe (0x5f6f70) keeps them, and its line loop (0x5f2860) ends a line at each
+            // as at a line break. (Fitted: the break after the run is one of them. The loop read makes
+            // seven lines of six and a break, a PC screenshot shows six.)
+            const bool returnBreaks = !novelReturnBreaks || novelReturnBreaks(w.style);
             if (!messageOpen_ || novelBreaks_ > 0) {
                 size_t at = 0;
                 while (at + 1 < raw.size() && raw[at] == '\\' && (raw[at + 1] == 'r' || raw[at + 1] == 'R')) at += 2;
+                if (at > 0 && novelBreaks_ == 0) novelNamed_ = false;
                 novelBreaks_ += static_cast<int32_t>(at / 2);
                 raw.erase(0, at);
                 if (novelBreaks_ > 0 && !raw.empty()) {
-                    if (raw.starts_with("\\n") || raw.starts_with("\\N")) raw.erase(0, 2);
+                    if (returnBreaks && (raw.starts_with("\\n") || raw.starts_with("\\N"))) raw.erase(0, 2);
                     std::string breaks;
-                    for (int32_t k = 0; k < novelBreaks_; ++k) breaks += "\\n";
+                    for (int32_t k = 0; k < novelBreaks_ && (returnBreaks || novelNamed_); ++k) breaks += "\\n";
                     raw = breaks + raw;
                     novelBreaks_ = 0;
                 }
             }
-            // Any other `\r` in a novel message ends a line that has text (PC, Yukikoi's novel
-            // pages: the two parts on two lines, each centred); at a line's start it
-            // does nothing (the `\n\r` blank lines of Hatsumira's, Eden's, Labyrinth's and Himawari's
-            // novel pages stay single). ADV text keeps it as a code without width.
+            // Any other `\r` ends a line in an NVSTRING8 (0x5f2860; PC, Yukikoi's novel pages: the two
+            // parts on two lines, each centred); at a line's start it is left alone here (fitted, as
+            // above). In an NVSTRING and in ADV text it is a code without width.
             bool& hasText = novelLineHasText_;
             for (size_t k = 0; k < raw.size(); ++k) {
                 const auto c = static_cast<uint8_t>(raw[k]);
@@ -1742,7 +1745,7 @@ void ScenePlayer::execute(const CstLine& line) {
                 if (e == 'n') {
                     hasText = false;
                 } else if (e == 'r') {
-                    if (hasText) raw[k + 1] = 'n';
+                    if (hasText && returnBreaks) raw[k + 1] = 'n';
                     hasText = false;
                 }
                 ++k;  // the escaped character is not an escape start
