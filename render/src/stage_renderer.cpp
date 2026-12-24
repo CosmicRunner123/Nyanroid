@@ -59,12 +59,13 @@ uniform sampler2D uScreenMask;
 uniform int uHasScreenMask;
 uniform int uMaskChannel;
 uniform highp vec4 uMaskRect;
+uniform float uMaskBeside;  // what is left beside the rect
 uniform highp vec2 uTarget;
 out vec4 outColor;
 float screenMask() {
     if (uHasScreenMask == 0) return 1.0;
     highp vec2 m = (vec2(gl_FragCoord.x, uTarget.y - gl_FragCoord.y) - uMaskRect.xy) / uMaskRect.zw;
-    if (m.x < 0.0 || m.y < 0.0 || m.x > 1.0 || m.y > 1.0) return 0.0;
+    if (m.x < 0.0 || m.y < 0.0 || m.x > 1.0 || m.y > 1.0) return uMaskBeside;
     vec4 t = texture(uScreenMask, m);
     return uMaskChannel == 0 ? t.r : uMaskChannel == 1 ? t.g : uMaskChannel == 2 ? t.b : t.a;
 }
@@ -292,6 +293,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     uHasScreenMask_ = glGetUniformLocation(quadProgram_, "uHasScreenMask");
     uMaskRect_ = glGetUniformLocation(quadProgram_, "uMaskRect");
     uMaskChannel_ = glGetUniformLocation(quadProgram_, "uMaskChannel");
+    uMaskBeside_ = glGetUniformLocation(quadProgram_, "uMaskBeside");
     transitionProgram_ = link(kTransitionVs, kTransitionFs);
     uPrev_ = glGetUniformLocation(transitionProgram_, "uPrev");
     uNext_ = glGetUniformLocation(transitionProgram_, "uNext");
@@ -772,6 +774,7 @@ void StageRenderer::flush() {
         glUniform1i(uScreenMask_, 1);
         glUniform4f(uMaskRect_, screenMaskRect_.x, screenMaskRect_.y, screenMaskRect_.w, screenMaskRect_.h);
         glUniform1i(uMaskChannel_, screenMaskChannel_);
+        glUniform1f(uMaskBeside_, screenMaskBeside_);
     }
     if (batchMode_ == Mode::Mix) {
         glActiveTexture(GL_TEXTURE2);
@@ -3533,7 +3536,11 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 // The mask's alpha shapes the window (Cyanotype's soft-edged face panel).
                 if (L->faceMaskId >= 0) {
                     const Texture* m = texture(L->faceMask + "#" + std::to_string(L->faceMaskId));
-                    if (m) screenMask_ = m->id, screenMaskRect_ = clip, screenMaskChannel_ = 3;
+                    if (m) {
+                        screenMask_ = m->id, screenMaskChannel_ = 3, screenMaskBeside_ = 1.0f;
+                        screenMaskRect_ = toScreen({static_cast<float>(L->faceMaskRect.x), static_cast<float>(L->faceMaskRect.y),
+                                                    static_cast<float>(L->faceMaskRect.w), static_cast<float>(L->faceMaskRect.h)});
+                    }
                 }
                 PlaneXform faceXf;
                 faceXf.posX = static_cast<float>(L->faceX);
@@ -3554,6 +3561,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 flush();
                 screenMask_ = 0;
                 screenMaskChannel_ = 3;
+                screenMaskBeside_ = 0.0f;
                 setFrameScissor();
             }
         };

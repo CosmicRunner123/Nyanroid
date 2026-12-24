@@ -68,7 +68,9 @@ struct WindowLayout {
     bool nameText = false;
     // The name string is of no size (its frames are not in the window image), so it shows nothing.
     bool nameHidden = false;
-    // The face plane's mask image frame (its alpha shapes the face window; faceClip is its rect).
+    // The face plane's mask image frame: it multiplies the faces' alpha by its own inside its
+    // rectangle (faceMaskRect, window coordinates as faceClip), and leaves the plane beside it alone.
+    IRect faceMaskRect;
     std::string faceMask;
     int32_t faceMaskId = -1;
     // Novel (NVL) windows: the text object is an NVSTRING, which keeps the page's messages one under

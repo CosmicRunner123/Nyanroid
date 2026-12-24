@@ -438,7 +438,7 @@ void Game::placeWindowLayouts() {
         const int32_t dx = x - L.originX, dy = y - L.originY;
         if (dx == 0 && dy == 0) continue;
         L.originX += dx, L.originY += dy;
-        for (IRect* r : {&L.text, &L.name, &L.faceClip}) r->x += dx, r->y += dy;
+        for (IRect* r : {&L.text, &L.name, &L.faceClip, &L.faceMaskRect}) r->x += dx, r->y += dy;
         L.faceX += dx, L.faceY += dy;
     }
 }
