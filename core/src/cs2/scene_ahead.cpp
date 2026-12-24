@@ -117,7 +117,7 @@ void ScenePlayer::foreseeLog(uint32_t id) {
 
 void ScenePlayer::lookAhead() {
     // Once per stop of the story. Nothing here changes the scene or its variables: the lines are
-    // only read, one under an `if` when a plain test of a number holds, and a wrong guess is not used.
+    // only read, one under an `if` when its test holds in a copy of the variables; a wrong guess is not used.
     if (!loadAhead_ || foreseen_ || !scene_ || state_ == State::Running) return;
     const std::tuple<std::string, size_t, bool> at{sceneName_, pc_, skipping_};
     if (at == lookedFrom_) return;
@@ -143,8 +143,11 @@ void ScenePlayer::lookAhead() {
         const StageImage* now = slot(layer, n, false);
         return slots.emplace(std::pair{layer, n}, now ? *now : newSlot(layer, n)).first->second;
     };
-    // `str` lines on the way set the string variables the names are made of (Amakano 2+'s costumes).
-    std::map<int32_t, std::string> strs;
+    // The variables as the lines on the way leave them, in a copy: names are made of them (the
+    // costumes of Amakano 2+, event pictures' slots and places). What an FE script sets on the way
+    // is not known here.
+    VarStore vars = vars_;
+    auto priv = calcPrivate_;
     auto expand = [&](const std::string& text) {
         if (text.find("$str") == std::string::npos) return text;
         std::string out;
@@ -153,8 +156,7 @@ void ScenePlayer::lookAhead() {
                 size_t j = i + 4;
                 while (j < text.size() && std::isdigit(static_cast<unsigned char>(text[j]))) ++j;
                 const int32_t n = std::atoi(text.c_str() + i + 4);
-                auto s = strs.find(n);
-                out += s != strs.end() ? s->second : vars_.str(n);
+                out += vars.str(n);
                 i = j;
             } else {
                 out += text[i++];
@@ -162,28 +164,31 @@ void ScenePlayer::lookAhead() {
         }
         return out;
     };
-    // Plain `#<n> = <number>` lines on the way: event pictures' scenes take their numbers so.
-    std::map<int32_t, int32_t> ints;
     auto number = [&](const std::string& s, int32_t& out) {
         if (plain(s, out)) return true;
-        int32_t n = 0;
-        if (!s.starts_with('#') || s.ends_with('%') || !plain(s.substr(1), n)) return false;
-        const auto it = ints.find(n);
-        out = it != ints.end() ? it->second : vars_.get(n);
+        if (!s.starts_with('#')) return false;
+        out = engineCalc(s, vars, priv);
         return true;
     };
-    // The command after an `if (#<n> == <number>)` that holds as things stand; else nothing.
-    auto passed = [&](std::string_view text) {
-        const size_t open = text.find('('), close = text.find(')');
-        if (open == std::string_view::npos || close == std::string_view::npos || close < open) return std::string();
-        const std::string test(text.substr(open + 1, close - open - 1));
-        const size_t eq = test.find("==");
-        int32_t a = 0, b = 0;
-        if (eq == std::string::npos) return std::string();
-        const auto l = wordsOf(test.substr(0, eq)), r = wordsOf(test.substr(eq + 2));
-        if (l.size() != 1 || r.size() != 1 || !number(l[0], a) || !number(r[0], b) || a != b) return std::string();
-        const size_t from = text.find_first_not_of(" \t", close + 1);
-        return from == std::string_view::npos ? std::string() : std::string(text.substr(from));
+    // The command after `if (<test>)` where the test holds as things stand; else nothing (nor where it
+    // compares texts, or its `(` is left open).
+    auto passed = [&](std::string text) {
+        while (text.starts_with("if")) {
+            const size_t open = text.find_first_not_of(" \t", 2);
+            if (open == std::string::npos || text[open] != '(') return std::string();
+            int depth = 0;
+            size_t close = open;
+            for (; close < text.size(); ++close) {
+                if (text[close] == '(') ++depth;
+                else if (text[close] == ')' && --depth == 0) break;
+            }
+            if (close >= text.size()) return std::string();
+            const std::string test = text.substr(open, close - open + 1);
+            if (test.find("$str") != std::string::npos || test.find('"') != std::string::npos || !engineCalc(test, vars, priv)) return std::string();
+            const size_t from = text.find_first_not_of(" \t", close + 1);
+            text = from == std::string::npos ? std::string() : text.substr(from);
+        }
+        return text;
     };
     struct Place {
         const CstScene* scene;
@@ -210,25 +215,32 @@ void ScenePlayer::lookAhead() {
             while (guarded.starts_with(' ') || guarded.starts_with('\t')) guarded.remove_prefix(1);
         }
         int32_t channel = 0;
-        if (line.text.starts_with('#')) {
-            const auto words = wordsOf(line.text);
-            int32_t n = 0, v = 0;
-            if (words.size() == 3 && words[1] == "=" && plain(words[0].substr(1), n) && plain(words[2], v)) ints[n] = v;
+        const std::string text0 = passed(line.text);
+        if (text0.starts_with('#') || text0.starts_with("(#")) {
+            engineCalc(text0, vars, priv);
             continue;
         }
-        if (line.text.starts_with("call ")) {
-            const auto words = wordsOf(line.text);
+        if (text0.starts_with("strcmp ")) {  // as ScenePlayer's
+            const auto words = wordsOf(expand(text0));
+            int32_t n = 0;
+            if (words.size() < 3 || !plain(words[1], n)) continue;
+            const int c = words[2].compare(words.size() > 3 ? words[3] : std::string());
+            vars.set(n, c < 0 ? -1 : c > 0 ? 1 : 0);
+            continue;
+        }
+        if (text0.starts_with("call ")) {
+            const auto words = wordsOf(expand(text0));
             const CstScene* called = words.size() >= 2 && places.size() < callStack_.size() + 3 ? calledScene(words[1]) : nullptr;
             if (called) places.push_back({called, 0});
             continue;
         }
-        if (line.text.starts_with("str ")) {  // as ScenePlayer's `str`
-            const auto words = wordsOf(expand(line.text));
+        if (text0.starts_with("str ")) {  // as ScenePlayer's `str`
+            const auto words = wordsOf(expand(text0));
             int32_t n = 0;
             if (words.size() >= 2 && plain(words[1], n)) {
                 std::string v;
                 for (size_t i = 2; i < words.size(); ++i) v += (i > 2 ? " " : "") + words[i];
-                strs[n] = v;
+                vars.setStr(n, v);
             }
             continue;
         }
@@ -243,7 +255,6 @@ void ScenePlayer::lookAhead() {
             ++most;
             continue;
         }
-        const std::string text0 = line.text.starts_with("if") ? passed(line.text) : line.text;
         const bool bank = text0.starts_with("mpl ");
         Layer layer = Layer::Mpl;
         if (!bank) {
