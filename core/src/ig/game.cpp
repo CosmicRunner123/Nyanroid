@@ -8,6 +8,7 @@
 #include "nyan/common/error.hpp"
 #include "nyan/ig/fault.hpp"
 #include "nyan/ig/interp_bytes.hpp"
+#include "nyan/ig/smooth.hpp"
 
 namespace nyan::ig {
 
@@ -507,6 +508,24 @@ bool Game::finishFrame(bool switchRan) {
     return running_;
 }
 
+void Game::previewFrame() {
+    // updateFrame's drawing alone, at the clock the next one will read: everything a frame draws comes before its state
+    // switch, so the next frame's list is settled now but for the player's input and what the frame clears for it. No
+    // script step, no state function, no sound. The exit menu is the one state that draws moving things in its state
+    // function (exitMenuFrame), so that one runs.
+    frame_ = Frame();
+    input_.left = input_.right = input_.middle = false;  // the clicks and the wheel were the last frame's
+    input_.wheel = 0;
+    if (exitRequested_ && registry_.quitLogic_) guarded([&] { registry_.quitLogic_(*this); });
+    drawFrame();
+    if (state_ == states::ExitMenu && !exitRequested_ && screenObjectExists(state_)) {
+        const auto it = registry_.states_.find(state_);
+        if (it != registry_.states_.end()) guarded([&] { it->second(*this); });
+    }
+    if (exitRequested_ && registry_.quitDraw_) guarded([&] { registry_.quitDraw_(*this); });
+    transitionFrameEnd();
+}
+
 void Game::teardown() {
     tornDown_ = true;
     // Terminate (Hiver 0x1000c160, sp 0x1000b7d0, se 0x1000ba80, sa 0x1000bcb0): DestroyLayer of the two quit layers
@@ -703,8 +722,10 @@ void Game::drawFrame() {
         // A null pointer a store made non-null (Overlay::wild): DrawLayerXYWHAlpha reads its +0x40 (H:0x10005cf2).
         if (!o.present && o.wild != 0) guarded([&] { wildOverlay(i, 0x40, "the draw's DrawLayerXYWHAlpha"); });
         if (!o.present || !o.visible) continue;  // a null layer; a hidden one (DrawLayerXYWHAlpha's +0x40 test)
+        const size_t n = opCount();
         drawLayer(overlaySource(o), o.dstX, o.dstY, o.dstW, o.dstH, o.srcX, o.srcY, o.srcW, o.srcH,
                   static_cast<uint8_t>(o.alpha));
+        track(n, {.key = trackKey(TrackedThing::Overlay, i), .guarded = true});
     }
     // The screen switch on the state (1000b2f5..1000b45b): the parts' screen draws. The state's object pointer a
     // store of the script's made non-null: the case's draw reads through it (globals.hpp wildScreenUse).
@@ -720,8 +741,11 @@ void Game::drawFrame() {
                                                   : "the per-frame draw's DrawLayerXYWHAlpha of S+0x410";
         guarded([&] { wildFadeLayerUse(*this, true, site); });
     }
-    if (volume_ != Volume::Printemps && fadeLayer.present && fadeLayer.visible)
+    if (volume_ != Volume::Printemps && fadeLayer.present && fadeLayer.visible) {
+        const size_t n = opCount();
         drawLayer(overlaySource(fadeLayer), 0, 0, 0x500, 0x2d0, 0, 0, 0x500, 0x2d0, static_cast<uint8_t>(fadeLayer.alpha));
+        track(n, {.key = trackKey(TrackedThing::FadeLayer), .guarded = true});
+    }
 }
 
 int Game::getFrameImage() {

@@ -16,6 +16,7 @@
 // game's loops, redraws and caves.
 
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/interp_bytes.hpp"
 #include "nyan/ig/screens.hpp"
 
@@ -2241,6 +2242,7 @@ void TextState::drawCards(Game& g) {
     // 0xde, h), alpha).
     if (quickSavePhase != 0) {
         if (quickSavePhase == 1) {
+            if (g.previewing()) return;  // smooth motion's copy saves nothing: the real frame does
             // sh 10024b10: FUN_10030bd0 (sp FUN_1002b600, se FUN_1002b9e0, sa FUN_1002bb70) clears the input
             // (10030bf1..10030c0f), draws the frame layer (the latest GetFrameImage's capture) into the thumbnail
             // layer (a layer-to-layer draw, not one of the frame's: Game::frameLayerCapture), runs the save writer FUN_1001a120
@@ -2252,7 +2254,9 @@ void TextState::drawCards(Game& g) {
             cardStep(g, quickSavePhase, quickSaveStart, quickSaveCard, c.quickSaveHold);
         }
         const auto& k = quickSaveCard;
+        const size_t n = g.opCount();
         drawLayerXYWHAlpha(g, cardSheet, 0x3a3 - k[1], 0x2bd - k[2], k[3], k[4], 0, 0, 0xde, k[4], k[0]);
+        g.track(n, {.key = trackKey(TrackedThing::Card, 0), .guarded = true});
     }
     if (c.quickLoadCard) {
         // The quick-load card (sa 1002124b.., sh 10024d87..10024ff2): the same from source y 0x17c at x 0x3cb;
@@ -2265,7 +2269,9 @@ void TextState::drawCards(Game& g) {
             quickLoadStep = 1;  // 10024fa4
         }
         const auto& k = quickLoadCard;
+        const size_t n = g.opCount();
         drawLayerXYWHAlpha(g, cardSheet, 0x3cb - k[1], 0x2bd - k[2], k[3], k[4], 0, 0x17c, 0xde, k[4], k[0]);
+        g.track(n, {.key = trackKey(TrackedThing::Card, 1), .guarded = true});
         return;
     }
     // sp / se's quick-load dialog (sp 100209e6..10020b4f, se 10020bc5..10020d2e; draw-scene.md 8.6), while sp

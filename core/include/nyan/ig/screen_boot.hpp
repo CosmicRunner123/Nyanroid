@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "nyan/ig/state_scene.hpp"
 #include "nyan/ig/late.hpp"
@@ -61,6 +62,7 @@ struct TitleScreen {
     int32_t sheetAlpha = 0;                // +0x118 (se +0x100, sp +0xe0)
     std::array<BootRect, 6> rects{};       // +0x11c (se +0x104, sp +0xe4)
     int32_t sheetX = 0x500;                // +0x190 (se +0x178, sp +0x1c0)
+    std::optional<float> sheetAt;          // (Nyanroid's: sheetX before its rounding while it slides, for smooth motion)
     Layer parts;                           // +0x194 (se +0x17c, sp +0x1c4)
     Layer sheet;                           // +0x198 (se +0x180, sp +0x1c8)
     Layer flower;                          // +0x19c (se +0x184, sp +0x1cc): loaded, never drawn

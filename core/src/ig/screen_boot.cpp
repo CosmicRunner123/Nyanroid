@@ -19,6 +19,7 @@
 #include "nyan/common/bytes.hpp"
 #include "nyan/ig/interp_bytes.hpp"
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/pe_image.hpp"
 #include "nyan/ig/screens.hpp"
 
@@ -1009,7 +1010,12 @@ void titleIntro(Game& g) {
         const int32_t s = static_cast<int32_t>((g.now() - t.t) * 90u) / 1200;
         const double a = std::sin(static_cast<double>(s) * kPi / 180.0) * 9.0 + 1.0;
         t.sheetX = 0x500 - truncInt(std::log10(a) * 200.0);
+        {
+            const double turn = std::min((g.now() - t.t) / 1200.0, 1.0) * kPi / 2;
+            t.sheetAt = static_cast<float>(0x500 - std::log10(std::sin(turn) * 9.0 + 1.0) * 200.0);
+        }
         if (s <= 90 && !skipInput(g)) return;
+        t.sheetAt.reset();
         g.clearInput();
         t.sheetX = 0x438;
         t.phase = 3;
@@ -1224,7 +1230,19 @@ void titleDraw(Game& g) {
     TitleScreen& t = g.boot.title;
     if (!t.menuVisible) return;
     const bool sp = isPrintemps(g), h = isHiver(g);
+    // Smooth motion's note of a draw on the sheet (Game::track): one thing by its number, at the slide's unrounded place.
+    auto note = [&](size_t before, TrackedThing thing, int i) {
+        if (g.opCount() == before) return;
+        Track k{.key = trackKey(thing, i), .guarded = true};
+        if (t.sheetAt) {
+            k.pose = poseOf(g.lastOp());
+            k.pose->dx += *t.sheetAt - static_cast<float>(t.sheetX);
+        }
+        g.track(before, std::move(k));
+    };
+    size_t n = g.opCount();
     drawLayerXYWHAlpha(g, t.sheet, t.sheetX, 0, 200, 720, 0, 0, 200, 720, t.sheetAlpha);
+    note(n, TrackedThing::TitleSheet, 0);
     const int items = titleItems(g);
     const int32_t pitch = sp ? 0x66 : 0x5c, top = sp ? 0x94 : 0x7c, galleryRow = sp ? 0x10e : 0x144;
     auto rowY = [&](int i) { return i * pitch + top; };
@@ -1234,7 +1252,9 @@ void titleDraw(Game& g) {
     // The items at rest (not in subs 3, 4, 10, 11; Hiver also 5).
     if (!choosing && s != 10 && s != 11 && t.parts.exists && items > 0) {
         for (int i = 0; i < items; ++i) {
+            n = g.opCount();
             drawLayerXYWHAlpha(g, t.parts, t.sheetX + 0xc, rowY(i), 0xa6, 0x36, 0, rowSy(i), 0xa6, 0x36, 255);
+            note(n, TrackedThing::TitleItem, i);
         }
     }
     if (t.hover == 0) return;

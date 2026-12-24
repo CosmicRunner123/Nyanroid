@@ -30,6 +30,7 @@
 #include "nyan/ig/save_store.hpp"
 #include "nyan/ig/screens.hpp"
 #include "nyan/ig/script.hpp"
+#include "nyan/ig/smooth.hpp"
 
 namespace {
 
@@ -353,7 +354,7 @@ Bytes madeUpBmp(int w, int h, int bits, bool bottomUp) {
             uint8_t* p = &b[54 + stride * fileRow + static_cast<size_t>(x) * (bits / 8)];
             p[0] = static_cast<uint8_t>(x);       // blue
             p[1] = static_cast<uint8_t>(y);       // green
-            p[2] = static_cast<uint8_t>(x + y);   // red
+            if (bits >= 24) p[2] = static_cast<uint8_t>(x + y);  // red
             if (bits == 32) p[3] = 0;             // as in the Flowers 32-bit BMPs
         }
     }
@@ -14610,6 +14611,214 @@ void testS7_perf() {
     CHECK_EQ(told.size(), 1u);
 }
 
+// ===== Smooth motion (smooth.hpp): pictures between two frames, on made-up frames and tweens. =====
+
+DrawOp smoothOp(uint32_t fill, std::array<int32_t, 8> r, uint8_t alpha, Track track = {}) {
+    DrawOp op;
+    op.source.kind = LayerSource::Kind::Fill;
+    op.source.fill = fill;
+    op.source.width = op.source.height = 64;
+    op.dx = r[0], op.dy = r[1], op.dw = r[2], op.dh = r[3], op.sx = r[4], op.sy = r[5], op.sw = r[6], op.sh = r[7];
+    op.alpha = alpha;
+    op.track = std::move(track);
+    return op;
+}
+
+bool samePlaceAndAlpha(const DrawOp& a, const DrawOp& b) {
+    return sameRects(a, {b.dx, b.dy, b.dw, b.dh, b.sx, b.sy, b.sw, b.sh}) && a.alpha == b.alpha;
+}
+
+void testSmoothPlan() {
+    const std::array<int32_t, 8> r{10, 20, 64, 64, 0, 0, 64, 64};
+    const auto plan = [](std::vector<DrawOp> a, std::vector<DrawOp> b) {
+        Frame now, next;
+        now.ops = std::move(a);
+        next.ops = std::move(b);
+        return planBetween(now, next);
+    };
+    // Without a note: the same picture at the same place fades; one that is elsewhere, another picture, a large step
+    // of alpha and nothing changed all stay as the frame has them.
+    auto p = plan({smoothOp(1, r, 100)}, {smoothOp(1, r, 114)});
+    CHECK(p.items.size() == 1 && p.items[0].op == 0 && p.items[0].from.alpha == 100 && p.items[0].to.alpha == 114);
+    CHECK_EQ(mix(p.items[0].from, p.items[0].to, 0.5f).alpha, 107.0f);
+    CHECK(mix(p.items[0].from, p.items[0].to, 0.5f).dx == 10.0f);
+    CHECK(!plan({smoothOp(1, r, 100)}, {smoothOp(1, {11, 20, 64, 64, 0, 0, 64, 64}, 100)}).moves());
+    CHECK(!plan({smoothOp(1, r, 100)}, {smoothOp(2, r, 110)}).moves());
+    CHECK(!plan({smoothOp(1, r, 0)}, {smoothOp(1, r, 255)}).moves());
+    CHECK(!plan({smoothOp(1, r, 100)}, {smoothOp(1, r, 100)}).moves());
+    CHECK(!plan({smoothOp(1, r, 100)}, {}).moves());
+    // Two alike pair in order; one drawn new before them takes nothing of theirs.
+    p = plan({smoothOp(1, r, 100), smoothOp(1, r, 200)}, {smoothOp(3, r, 9), smoothOp(1, r, 101), smoothOp(1, r, 202)});
+    CHECK(p.items.size() == 2 && p.items[0].to.alpha == 101 && p.items[1].to.alpha == 202 && p.items[1].op == 1);
+    // A key: the place moves too, by the unrounded one where it is given; an alpha that went round its byte does not.
+    const Track run{.key = 7};
+    Track fine = run;
+    fine.pose = Pose{12.75f, 20, 64, 64, 0, 0, 64, 64, 100};
+    p = plan({smoothOp(1, r, 100, run)}, {smoothOp(1, {12, 20, 64, 64, 0, 0, 64, 64}, 100, fine)});
+    CHECK(p.items.size() == 1 && p.items[0].from.dx == 10.0f && p.items[0].to.dx == 12.75f);
+    p = plan({smoothOp(1, r, 250, run)}, {smoothOp(1, {12, 20, 64, 64, 0, 0, 64, 64}, 3, run)});
+    CHECK(p.items.size() == 1 && p.items[0].to.alpha == 250.0f);
+    // Another run, another picture under the key, a key drawn twice: held.
+    CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 110, {.key = 9})}).moves());
+    CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(2, r, 110, run)}).moves());
+    CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 110, run), smoothOp(1, r, 111, run)}).moves());
+    // From rest into a run, and from one run into the next.
+    CHECK(plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 110, {.key = 9, .from = 7})}).moves());
+    CHECK(plan({smoothOp(1, r, 100, {.key = 7, .onto = 9})}, {smoothOp(1, r, 110, {.key = 9})}).moves());
+    // A guarded key names the thing only: a jump is held.
+    const Track named{.key = 7, .guarded = true};
+    CHECK(plan({smoothOp(1, r, 100, named)}, {smoothOp(1, {30, 20, 64, 64, 0, 0, 64, 64}, 100, named)}).moves());
+    CHECK(!plan({smoothOp(1, r, 100, named)}, {smoothOp(1, {90, 20, 64, 64, 0, 0, 64, 64}, 100, named)}).moves());
+    CHECK(!plan({smoothOp(1, r, 100, named)}, {smoothOp(1, {10, 20, 64, 64, 0, 40, 64, 64}, 100, named)}).moves());
+    // The transition: its alpha moves while it runs; not once it is over, nor from the frame it is taken of.
+    Frame now, next;
+    now.transition = next.transition = true;
+    now.transitionAlpha = 200, next.transitionAlpha = 190;
+    CHECK(planBetween(now, next).transition);
+    now.dropSnapshot = true;
+    CHECK(!planBetween(now, next).moves());
+    now.dropSnapshot = false;
+    now.captureSnapshot = true;
+    now.ops = {smoothOp(1, r, 100)}, next.ops = {smoothOp(1, r, 110)};
+    CHECK(!planBetween(now, next).moves());
+}
+
+// Slot 1's 200 x 100 picture from x 100 to x 1100 over `duration` ms on curve `mode` (a quarter turn), then Halt.
+std::unique_ptr<Game> smoothGame(uint8_t mode, uint32_t duration, int loop = 0) {
+    Bytes s = animTween(1, 100, 50, 100, 255, loop, 0, mode, 1100, 50, 100, 255, duration, 90);
+    s.insert(s.end(), {0x74, 0x04, 0x00, 0x00, 0x5a, 0x04, 0x00, 0x00});
+    auto g = animGame(s);
+    createLayer(g->scene.slots[1], 200, 100);
+    fillLayer(g->scene.slots[1], kAnimSlot);
+    SlotRect& r = g->scene.rect[1];  // where it stands before: the start
+    r.x = 0, r.y = 50, r.w = r.sw = 200, r.h = r.sh = 100;
+    return g;
+}
+
+void testSmoothPreview() {
+    // The look ahead is the next frame, and the game goes on as one that is never looked at.
+    auto g = smoothGame(1, 300), plain = smoothGame(1, 300);
+    auto store = std::make_shared<MemorySaveStore>();
+    g->setSaveStore(store);
+    FramePreview preview;
+    std::vector<DrawOp> ahead;
+    int moved = 0;
+    for (int f = 0; f < 40; ++f) {
+        g->updateFrame();
+        g->clock().tick();
+        plain->updateFrame();
+        plain->clock().tick();
+        const auto ops = animOps(*g, kAnimSlot), same = animOps(*plain, kAnimSlot);
+        CHECK_EQ(ops.size(), same.size());
+        for (size_t i = 0; i < ops.size() && i < same.size(); ++i)
+            CHECK(samePlaceAndAlpha(ops[i], same[i]));
+        if (f > 3) {
+            CHECK(!ops.empty() && !ahead.empty() && samePlaceAndAlpha(ops[0], ahead[0]) && ops[0].track.key == ahead[0].track.key);
+            moved += g->anim.tween[1].running;
+        }
+        const uint32_t now = g->now();
+        const int32_t elapsed = g->anim.tween[1].elapsed;
+        const Frame* next = preview.next(*g);
+        CHECK(next != nullptr);
+        if (!next) return;
+        CHECK_EQ(g->now(), now);
+        CHECK_EQ(g->anim.tween[1].elapsed, elapsed);
+        CHECK_EQ(g->choice.snapshots.size(), plain->choice.snapshots.size());
+        ahead.clear();
+        for (const DrawOp& op : next->ops)
+            if (op.source.kind == LayerSource::Kind::Fill && op.source.fill == kAnimSlot) ahead.push_back(op);
+    }
+    CHECK(moved > 10);
+    // A quick save due in the next frame is that frame's to make.
+    const auto files = store->files();
+    g->text.quickSavePhase = 1;
+    CHECK(preview.next(*g) != nullptr);
+    CHECK_EQ(g->text.quickSavePhase, 1);
+    CHECK(store->files() == files);
+    // The text layers the copy shares do not change while it draws.
+    auto layer = g->createTextLayer(32, 32);
+    layer->fill(0xff102030u);
+    const auto bitmap = layer->bitmap();
+    {
+        const TextLayer::Frozen frozen;
+        layer->fill(0xffffffffu);
+        layer->clear();
+        CHECK(layer->bitmap() == bitmap);
+    }
+    layer->fill(0xffffffffu);
+    CHECK(layer->bitmap() != bitmap);
+}
+
+void testSmoothTiming() {
+    // At any refresh rate the sprite is where its curve has it at that moment, and it starts and ends in the same
+    // frames as without smooth motion: only the pictures between are new.
+    constexpr double kPeriod = (0x3E80000u / 55u) / 65536.0, kPi = 3.14159265358979323846;
+    for (const uint8_t mode : {uint8_t{1}, uint8_t{3}}) {
+        for (const double hz : {60.0, 90.0, 120.0, 144.0, 240.0}) {
+            constexpr uint32_t kDuration = 700;
+            auto g = smoothGame(mode, kDuration);
+            FramePreview preview;
+            BetweenPlan plan;
+            uint32_t frameTime = 0, nextTime = 0;
+            double worst = 0, last = -1;
+            int shown = 0, distinct = 0, frames = 0;
+            for (double t = kPeriod; t < 1200; t += 1000.0 / hz) {
+                while ((frames + 1) * kPeriod <= t) {
+                    frameTime = g->now();
+                    g->updateFrame();
+                    g->clock().tick();
+                    nextTime = g->now();
+                    ++frames;
+                    const Frame* next = preview.next(*g);
+                    CHECK(next != nullptr);
+                    plan = next ? planBetween(g->frame(), *next) : BetweenPlan{};
+                }
+                const SlotTween& w = g->anim.tween[1];
+                const auto ops = animOps(*g, kAnimSlot);
+                if (ops.empty() || (!w.running && w.elapsed == 0)) continue;
+                const float f = static_cast<float>(t / kPeriod - frames);
+                double x = poseOf(ops[0]).dx;
+                for (const auto& i : plan.items)
+                    if (g->frame().ops[i.op].source.fill == kAnimSlot) x = mix(i.from, i.to, f).dx;
+                const double at = frameTime + f * (nextTime - frameTime) - w.start;
+                const double part = std::clamp(at / kDuration, 0.0, 1.0);
+                const double want = 1000 *  // (100 less half the width, to 1000)
+                                     (mode == 1 ? std::sin(part * kPi / 2) : part);
+                // (Not in the last frame's length: the curve is cut where the frame ends it.)
+                if (at > 0 && at < kDuration - 2 * kPeriod) {
+                    worst = std::max(worst, std::fabs(x - want));
+                    ++shown;
+                    distinct += x > last;
+                    last = x;
+                }
+                if (!w.running) CHECK_EQ(x, 1000.0);
+            }
+            CHECK(worst < 0.5);
+            CHECK(shown > static_cast<int>(hz * 0.6) && distinct >= shown - 1);  // a new place at every refresh
+        }
+    }
+    // A hop on the spot that goes round again joins its runs; a slide that starts over jumps back.
+    for (const bool hop : {true, false}) {
+        auto g = smoothGame(hop ? 4 : 3, 100, 1);
+        FramePreview preview;
+        int joined = 0, restarts = 0;
+        for (int f = 0; f < 60; ++f) {
+            if (hop) g->anim.tween[1].x1 = g->anim.tween[1].x0, g->anim.tween[1].y1 = 0;
+            g->updateFrame();
+            const SlotTween& w = g->anim.tween[1];
+            const bool restarted = w.running && w.elapsed > 0 && w.start == g->now();
+            g->clock().tick();
+            const Frame* next = preview.next(*g);
+            const BetweenPlan plan = next ? planBetween(g->frame(), *next) : BetweenPlan{};
+            if (!restarted) continue;
+            ++restarts;
+            for (const auto& i : plan.items) joined += g->frame().ops[i.op].source.fill == kAnimSlot;
+        }
+        CHECK(restarts > 3);
+        CHECK_EQ(joined, hop ? restarts : 0);
+    }
+}
+
 int main() {
     testShiftJis();
     testTextLayerWithoutFont();
@@ -14680,6 +14889,9 @@ int main() {
     testS7_host();
     testS7_android();
     testS7_perf();
+    testSmoothPlan();
+    testSmoothPreview();
+    testSmoothTiming();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

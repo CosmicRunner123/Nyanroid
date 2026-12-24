@@ -146,6 +146,7 @@ add_library(nyan_core STATIC
   src/ig/image.cpp
   src/ig/script.cpp
   src/ig/game.cpp
+  src/ig/smooth.cpp
   src/ig/interp_bytes.cpp
   src/ig/fault.cpp
   src/ig/globals.cpp

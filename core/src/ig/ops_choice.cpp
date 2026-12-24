@@ -18,6 +18,7 @@
 
 #include "nyan/common/error.hpp"
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/interp_bytes.hpp"
 
 namespace nyan::ig {
@@ -1268,11 +1269,14 @@ void ChoiceState::draw(Game& g) {
         // stays in 0..179, so the alpha in 0..255; besides 0 and 90 no angle's sine * 255 lies within 0.001 of an
         // integer, so the x87 precision cannot change an alpha (at 24 bits the 90-degree product rounds back to
         // 255.0), and menuSine pins 90 to the CRT's 1.0.
-        for (const ChoiceParticle& p : particles) {
+        for (size_t i = 0; i < particles.size(); ++i) {
+            const ChoiceParticle& p = particles[i];
             const int32_t size = p.size;
             const double v = menuSine(p.phase) * 255.0;
+            const size_t before = g.opCount();
             drawLayerXYWHAlpha(g, particleSheet, selLeft() + p.x - size / 2 + 0x10, selTop() + p.y - size / 2 + 0x10, size,
                                size, static_cast<int16_t>(p.kind) * 0x21, 0, 0x20, 0x20, static_cast<int32_t>(v));
+            g.track(before, {.key = trackKey(TrackedThing::Particle, i, sel, p.kind), .guarded = true});
         }
         // Then the hovered row (0x10024833) and its own mark from (0x5c, 0x96) (0x1002488b): the flag at
         // table - 1 + id * 4 + sel.

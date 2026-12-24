@@ -212,6 +212,7 @@ struct CreditsHiverRoll {
     uint32_t stamp20 = 0;         // +0x20: stamped, never read
     int32_t dword24 = 0;          // +0x24: zeroed, never read
     std::array<int32_t, 4> rollPos{};     // +0x2c..+0x38: pixels scrolled (0..0xad0)
+    std::array<float, 4> rollAt{};        // (Nyanroid's: rollPos before its division dropped the fraction, for smooth motion)
     std::array<uint32_t, 4> rollStart{};  // +0x40..+0x4c
     std::array<MiscLayer, 6> bases;       // +0x54..+0x68
     std::array<MiscLayer, 4> rolls;       // +0x6c..+0x78 (0x23c wide, drawn at x 0x44)
@@ -231,6 +232,7 @@ struct CreditsPrintempsRoll {
     int32_t whiteAlpha = 0;  // +0x24
     int32_t endAlpha = 0;    // +0x28
     std::array<int32_t, 5> rollPos{};     // +0x2c..+0x3c
+    std::array<float, 5> rollAt{};        // (Nyanroid's: as CreditsHiverRoll::rollAt)
     MiscLayer baseLayer;     // +0x40
     MiscLayer endPicture;    // +0x44
     MiscLayer white;         // +0x48

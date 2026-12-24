@@ -678,6 +678,15 @@ public:
     // While the frame is frozen (a hang, an open message box) the last finished frame's list: the PC presents no
     // frame after it.
     const Frame& frame() const { return frozen() ? lastFrame_ : frame_; }
+    // Smooth motion's notes (draw.hpp Track), given beside a draw call: opCount() before the call, then track(), which
+    // notes the draw made since (nothing when the layer was hidden and nothing was drawn).
+    size_t opCount() const { return frame_.ops.size(); }
+    void track(size_t before, Track note) {
+        if (frame_.ops.size() > before) frame_.ops.back().track = std::move(note);
+    }
+    const DrawOp& lastOp() const { return frame_.ops.back(); }
+    // This Game is smooth motion's copy (FramePreview), drawing the frame the real one has not reached.
+    bool previewing() const { return previewing_; }
     // GetFrameImage (Himorogi 0x1000a040): only sets 0x1004f16b; at the end of this frame Himorogi keeps the
     // finished back buffer (100097d8..100098f9; draw-scene.md 3.12). Returns the capture's id (from 1).
     int getFrameImage();
@@ -750,6 +759,12 @@ public:
     static uint32_t next(const Instruction& ins) { return static_cast<uint32_t>(ins.next); }
 
 private:
+    // Smooth motion's copy (smooth.hpp): the only one that copies a Game.
+    friend class FramePreview;
+    Game(const Game&) = default;
+    Game& operator=(const Game&) = default;
+    void previewFrame();
+    bool previewing_ = false;
     friend struct GlobalsAccess;  // readGlobalDword: the run flag, the exit request, the raw input, the objects
     void latchInput();
     void drawFrame();

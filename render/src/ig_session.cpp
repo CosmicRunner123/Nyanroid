@@ -22,6 +22,8 @@
 #include "nyan/ig/game.hpp"
 #include "nyan/ig/host.hpp"
 #include "nyan/ig/pe_image.hpp"
+#include "nyan/ig/smooth.hpp"
+#include "refresh_meter.hpp"
 
 namespace nyan::render {
 
@@ -257,7 +259,19 @@ public:
             if (game_->frameOpen()) break;
         }
         const auto stepped = std::chrono::steady_clock::now();
-        renderFrame(width, height, target);
+        if (smooth_) {
+            // Only a display faster than the game has refreshes between its frames. The margin (fitted) is what the
+            // measured refresh may be off by: a 60 Hz one is 8 % faster than the 55 frames a second. A refresh right on
+            // a frame is a mix too: a motion's unrounded place there can be some pixels from the rounded one, and
+            // showing now one and now the other would shake.
+            refresh_.add(std::chrono::duration<double>(now - gapStart).count());
+            const double period = refresh_.period() * 1000;
+            const bool faster = period > 0 && period < 0.97 * kPeriodMs;
+            renderBetween(width, height, faster ? std::max(static_cast<float>(behind_ / kPeriodMs), 1.0f / 64) : 0.0f,
+                          target);
+        } else {
+            renderFrame(width, height, target);
+        }
         timing_.add(now, stepped, std::chrono::steady_clock::now(), steps, [this](const std::string& m) { say(m); });
     }
 
@@ -377,6 +391,41 @@ public:
     void renderFrame(int width, int height, GLuint target) override {
         renderer().execute(game_->frame(), frames_);
         renderer_->present(width, height, target, shownEnlargeMode());
+        const auto [lms, ln] = renderer_->takeLoadTime();
+        timing_.loadMs += lms;
+        timing_.loads += ln;
+        viewW_ = width;
+        viewH_ = height;
+    }
+
+    // Smooth motion (ig/smooth.hpp). Presentation only: the steps, the frames they draw and the captures taken of them
+    // are the same with it on or off.
+    bool supportsSmoothMotion() const override { return true; }
+    bool smoothMotion() const override { return smooth_; }
+    void setSmoothMotion(bool on) override {
+        smooth_ = on;
+        refresh_ = {};
+        plannedFor_ = UINT64_MAX;
+    }
+    void renderBetween(int width, int height, float f, GLuint target) override {
+        // The frame first, as always (the frame-end captures are of it, and what the mix draws is loaded).
+        if (!smooth_ || !(f >= 1.0f / 64)) {
+            renderFrame(width, height, target);
+            return;
+        }
+        renderer().execute(game_->frame(), frames_);
+        if (plannedFor_ != frames_) {
+            plannedFor_ = frames_;
+            // Not in the middle of a long frame, nor before the first.
+            const ig::Frame* next = frames_ != 0 && !game_->frameOpen() ? preview_.next(*game_) : nullptr;
+            plan_ = next ? ig::planBetween(game_->frame(), *next) : ig::BetweenPlan{};
+        }
+        if (!plan_.moves()) {
+            renderFrame(width, height, target);
+            return;
+        }
+        renderer_->drawBetween(game_->frame(), plan_, std::min(f, 1.0f));
+        renderer_->presentBetween(width, height, target, shownEnlargeMode());
         const auto [lms, ln] = renderer_->takeLoadTime();
         timing_.loadMs += lms;
         timing_.loads += ln;
@@ -855,6 +904,13 @@ private:
     std::vector<std::string> pendingLog_;
     std::chrono::steady_clock::time_point last_;
     double behind_ = 0;
+    // Smooth motion: on; the display's refresh; the look at the next frame, and what moves towards it from the frame
+    // it was made for.
+    bool smooth_ = false;
+    RefreshMeter refresh_;
+    ig::FramePreview preview_;
+    ig::BetweenPlan plan_;
+    uint64_t plannedFor_ = UINT64_MAX;
     FrameTiming timing_;
     uint32_t aheadPc_ = UINT32_MAX;  // where readAhead() last looked from
     std::string aheadScript_;

@@ -10,6 +10,7 @@
 
 #include "nyan/ig/draw.hpp"
 #include "nyan/ig/game_files.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/render/gl.hpp"
 
 namespace nyan::render::igr {
@@ -68,6 +69,12 @@ public:
     void execute(const ig::Frame& frame, uint64_t serial);
     // The serial last executed (none yet: UINT64_MAX).
     uint64_t executed() const { return executed_; }
+    // Smooth motion: the picture `f` of the way (0..1) from `frame`, the one last executed, to the next one, by `plan`
+    // (ig::planBetween), in a buffer of its own; presentBetween shows it as present does the back buffer. It draws
+    // what the frame drew, elsewhere, and does none of the frame-end work: the back buffer, the snapshot and the
+    // captures stay the frame's.
+    void drawBetween(const ig::Frame& frame, const ig::BetweenPlan& plan, float f);
+    void presentBetween(int width, int height, GLuint target, int enlargeMode = 1);
     // The back buffer scaled to the mapped rect of `width` x `height` of framebuffer `target` (LINEAR), black
     // around it.
     void present(int width, int height, GLuint target, int enlargeMode = 1);
@@ -107,6 +114,10 @@ private:
     void quad(GLuint tex, int texW, int texH, bool bgra, const float solid[4], int32_t dx, int32_t dy, int32_t dw,
               int32_t dh, int32_t sx, int32_t sy, int32_t sw, int32_t sh, uint8_t alpha);
     void draw(const ig::DrawOp& op);
+    // The states of a frame's draws: `fbo` cleared to opaque black, the blend, the sampler (execute, drawBetween).
+    void beginDraws(GLuint fbo);
+    void endDraws();
+    void presentTexture(GLuint tex, int width, int height, GLuint target, int enlargeMode);
     // A LayerSource::Kind::Pixels draw (renderer_saves.cpp): the picture's texture, made on first use.
     void drawPixels(const ig::DrawOp& op);
     // A copy of the back buffer as it is now into `t` at its top left (made `w` x `h` if it is not yet).
@@ -122,6 +133,8 @@ private:
     GLuint vao_ = 0, vbo_ = 0;
     GLuint sampler_ = 0;
     GLuint backTex_ = 0, backFbo_ = 0, scratchFbo_ = 0;
+    GLuint betweenTex_ = 0, betweenFbo_ = 0;  // drawBetween's (made on first use)
+    const ig::Pose* pose_ = nullptr;          // the place the next quads take instead of their op's (drawBetween)
     uint64_t serial_ = 0;  // the serial being drawn
     uint64_t executed_ = UINT64_MAX;
     bool dropPending_ = false;

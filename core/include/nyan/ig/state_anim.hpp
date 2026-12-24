@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "nyan/ig/draw.hpp"
+
 namespace nyan::ig {
 
 class Game;
@@ -87,6 +89,9 @@ struct AnimState {
     // --- Called by the scene draw (ops_scene.cpp) ---
     // The tween frame (Hiver FUN_10027260, sp FUN_100224b0, se FUN_100227d0, sa FUN_10022f60).
     void tweenFrame(Game& game);
+    // Smooth motion's note of slot `slot`'s draw this frame, after tweenFrame (draw.hpp Track): its run of the tween
+    // (or, at rest, its place), and where the curve is before its rounding to whole degrees and pixels.
+    Track slotTrack(const Game& game, int slot) const;
     // One animated sprite's frame (Hiver FUN_1002a070, sp FUN_10025230, se FUN_100255d0, sa
     // FUN_10025d60), before the scene draw draws it.
     void animate(Game& game, int index);

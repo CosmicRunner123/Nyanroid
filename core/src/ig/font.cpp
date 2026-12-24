@@ -712,8 +712,8 @@ void FontLibrary::add(Bytes data) {
     auto shared = std::make_shared<const Bytes>(std::move(data));
     const int count = shared->size() >= 12 ? stbtt_GetNumberOfFonts(shared->data()) : 0;
     if (count <= 0) fail("not a TrueType or OpenType font");  // C: Nyanroid's reader (FontFace)
-    std::vector<std::unique_ptr<FontFace>> faces;
-    for (int i = 0; i < count; ++i) faces.push_back(std::unique_ptr<FontFace>(new FontFace(shared, i)));
+    std::vector<std::shared_ptr<const FontFace>> faces;
+    for (int i = 0; i < count; ++i) faces.push_back(std::shared_ptr<const FontFace>(new FontFace(shared, i)));
     for (auto& f : faces) faces_.push_back(std::move(f));
 }
 
@@ -764,6 +764,12 @@ struct Rect {
 
 }  // namespace
 
+namespace {
+thread_local int frozenLayers = 0;  // TextLayer::Frozen objects alive on this thread
+}
+TextLayer::Frozen::Frozen() { ++frozenLayers; }
+TextLayer::Frozen::~Frozen() { --frozenLayers; }
+
 struct TextLayer::State {
     std::shared_ptr<TextBitmap> bitmap;
     std::u16string text;             // ext+0x0c: every AddText's string, appended (freed by TextClear)
@@ -801,6 +807,7 @@ TextLayer::TextLayer(int width, int height, const FontLibrary* fonts, const Font
 }
 
 void TextLayer::setFont(const FontRequest& request) {
+    if (frozenLayers) return;
     // The "SetFont" command (0x10001545): the LOGFONTW (0x17 dwords) copied to ext+0x18, then Font::SetFont
     // (0x10001810, vtable slot 0) with (lfFaceName ext+0x34, lfHeight, lfItalic != 0, 0, 1); its result (1, or 0
     // when operator new fails) is returned and read by no caller. Only lfHeight, lfItalic and lfFaceName are used.
@@ -830,6 +837,7 @@ void TextLayer::setFont(const FontRequest& request) {
 }
 
 void TextLayer::setTextPos(int x, int y) {
+    if (frozenLayers) return;
     // "SetTextPos" (0x1000144f): ext+0x7c = a, ext+0x80 = b; returns 1.
     state_->penX = x;
     state_->penY = y;
@@ -842,14 +850,19 @@ void TextLayer::textPos(int& x, int& y) const {
 }
 
 // "SetTextColor" (0x100014b7): ext+0x10 = a, all 32 bits (the glyph blit takes its RGB); returns 1.
-void TextLayer::setTextColor(uint32_t argb) { state_->colour = argb; }
+void TextLayer::setTextColor(uint32_t argb) {
+    if (!frozenLayers) state_->colour = argb;
+}
 
 // "SetShadowColor" (0x100014fe): ext+0x14 = a; returns 1. Only "GetShadowColor" (0x10001526, no caller) reads it.
-void TextLayer::setShadowColor(uint32_t argb) { state_->shadow = argb; }
+void TextLayer::setShadowColor(uint32_t argb) {
+    if (!frozenLayers) state_->shadow = argb;
+}
 
 const std::u16string& TextLayer::text() const { return state_->text; }
 
 void TextLayer::addText(const std::u16string& units) {
+    if (frozenLayers) return;
     State& s = *state_;
     // Hiver's fan patch: the AppendTextA detour (UIF 0x1001d7ce..0x1001d7d4) clears Font+0x58 before every
     // call, and AppendTextA is Script.dll's only way to AddText.
@@ -968,6 +981,7 @@ void TextLayer::addText(const std::u16string& units) {
 }
 
 void TextLayer::clear() {
+    if (frozenLayers) return;
     // TextClear (0x10001622): the text (ext+0x0c) is freed, the pen goes to (0, 0), and the layer's own command
     // gets "FillRect" with the text colour's RGB (0x100017c0), which falls to D3D9Layer's FillRect: every texel is
     // that colour at alpha 0. Its result (FillRect's != 0) is read by no caller.
@@ -977,6 +991,7 @@ void TextLayer::clear() {
 }
 
 void TextLayer::fill(uint32_t argb) {
+    if (frozenLayers) return;
     // D3D9Layer FillRect (0x100021b6 -> 0x10003066): every texel of the whole texture, the rectangle ignored.
     TextBitmap& bm = state_->writable();
     std::fill(bm.argb.begin(), bm.argb.end(), argb);
