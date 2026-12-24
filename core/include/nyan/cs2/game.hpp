@@ -106,7 +106,6 @@ public:
     bool request(FesInstance& from, int64_t code, int32_t a, int32_t b) override;
     std::optional<int32_t> exVar(const std::string& name) override;
     void configSet(const std::string& key) override;
-    uint64_t engineFileVersion() const override { return engineVersion_; }
     std::array<int32_t, 2> screenSize() const override { return {config_.width, config_.height}; }
     bool cgEntrySeen(const std::string& entry) override;
     // The one pointer the scripts' input side sees (GameSession::applyPointer; `automove` moves it).

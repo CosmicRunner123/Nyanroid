@@ -5051,6 +5051,13 @@ void testUndrawnObjects() {
                               "#OBJECT PRI\nhigh 0\n"
                               "#START\nraised pri 5\nwait 5\nlate disp 1\nnext WAIT\n#WAIT\n"
                               "nothing\n#low.RELEASE_L\n$1 = 1\n#high.RELEASE_L\n$1 = 2\n#END\n")},
+        // Without a PL they lie at the origin of video memory, where only the plane over it shows them.
+        {"origin.fes", fesFile("#DEFINE\nPLANE pl\nPLANE far\nCIMAGE own\nCIMAGE off\nCIMAGE loose\nBUTTON hit\n"
+                               "#OBJECT SIZE PRI DISP VRAM\npl 64,64 10 0 0,0\nfar 64,64 20 1 640,0\n"
+                               "#OBJECT COLOR SIZE PL PRI DISP\nown 0xFF000001 8,8 pl 1 1\noff 0xFF000002 8,8 far 1 1\n"
+                               "#OBJECT COLOR SIZE PRI DISP\nloose 0xFF000003 8,8 2 1\n"
+                               "#OBJECT SIZE PRI ENABLE\nhit 20,20 3 1\n"
+                               "#START\nwait 5\npl disp 1\nnext WAIT\n#WAIT\nnothing\n#hit.RELEASE_L\n$2 = 1\n#END\n")},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -5075,6 +5082,21 @@ void testUndrawnObjects() {
             CHECK_EQ(vars.get(1), 2);
             fes->click(50, 50);
             CHECK_EQ(vars.get(1), 1);
+        }
+        auto origin = FesInstance::load(assets, vars, "origin", 0, nullptr, nullptr);
+        CHECK_EQ(origin != nullptr, true);
+        if (origin) {
+            auto count = [&](uint64_t f) {
+                int n = 0;
+                for (const auto& q : origin->draw(f)) n += (q.color & 0xFFFFFF) == 3;
+                return n;
+            };
+            origin->tick(1);
+            CHECK_EQ(count(1), 0);
+            for (uint64_t f = 2; f <= 12; ++f) origin->tick(f);
+            CHECK_EQ(count(12), 1);
+            origin->click(15, 15);
+            CHECK_EQ(vars.get(2), 1);
         }
     }
     fs::remove_all(dir);

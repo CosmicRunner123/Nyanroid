@@ -664,18 +664,15 @@ void FesInstance::createObjects() {
         if (o.type == "BUTTON") o.entrySeq = ++gEntrySeq;
     }
     lowButtonSeq_ = ++gEntrySeq;
-    // An image or button without a PL has no plane of its own (the engine leaves the name empty). In
-    // the newer engines (2.6.1.80 on) it draws at the origin of video memory: a plane whose VRAM is
-    // 0,0 shows that area, so such objects appear in it, above or below its images by priority (the
-    // title buttons of Love's Sweet Garnish and Cyanotype's titlea, in pl_bg with the background;
-    // Cyanotype's name plate in the window's pl). The renderer has no order between such an object and
-    // the planes: it is composed into video memory at its own position like any other (message 0x110
-    // / 0x111, grisaia.exe 0x51ff90 -> 0x4c2d90; Cyanotype's cs2.exe 0x4fc3d0), where only a plane
-    // showing that area shows it; the task's own "base plane" is hidden unless a base image is set.
-    // For the older engines they are drawn on the screen here, under the planes: Fruit's
-    // title has an empty, hidden `pl[0]` at 0,0 and its plane-less buttons still show and click.
-    vramPlanes_ = host_ && host_->engineFileVersion() >= 0x0002000600010050ull;
-    if (!vramPlanes_) return;
+    // An image or button without a PL has no plane of its own (the engine leaves the name empty) and
+    // draws at the origin of video memory: a plane whose VRAM is 0,0 shows that area, so such objects
+    // appear in it, above or below its images by priority (the title buttons of Love's Sweet Garnish
+    // and Cyanotype's titlea, in pl_bg with the background; Cyanotype's name plate in the window's
+    // pl; the title panel of Amakano 1's music screen). The renderer has no order between such an
+    // object and the planes: it is composed into video memory at its own position like any other
+    // (message 0x110 / 0x111, grisaia.exe 0x51ff90 -> 0x4c2d90; Cyanotype's cs2.exe 0x4fc3d0; the
+    // 2011 Japanese Fruit's Grisaia.exe 0x46e8d0, message 0xfe), where only a plane showing that area
+    // shows it; the task's own "base plane" is hidden unless a base image is set.
     // Only a plane there that holds images of its own counts: shared include files declare empty
     // planes at 0,0 too (Fruit's title has `pl[0]`, unused, and draws everything without a plane).
     const Object* origin = nullptr;
@@ -3581,7 +3578,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             // Planes show an area of video memory: one with nothing of its own that shares its VRAM with
             // another shows that plane's images (Cyanotype's splash puts img_sw in pl_sp and shows pl_sw).
             bool own = std::any_of(objects_.begin(), objects_.end(), [&](const Object& o) { return o.plane == c->name; });
-            if (!own && vramPlanes_ && c->type == "PLANE" && c->vramX >= 0) {
+            if (!own && c->type == "PLANE" && c->vramX >= 0) {
                 collect([&](const Object& o) {
                     auto pit = byName_.find(o.plane);
                     if (pit == byName_.end()) return false;
@@ -4325,7 +4322,9 @@ void FesInstance::syncEnables(bool fromInput) {
 bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
     if (o.type != "BUTTON") return false;
     // Buttons outside any plane are invisible hit maps in screen coordinates.
-    auto pit = byName_.find(o.plane);
+    // One shown by the plane over video memory's origin stays there: only a plane its PL names moves
+    // it (grisaia.exe 0x51e950).
+    auto pit = o.originPlane ? byName_.end() : byName_.find(o.plane);
     const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
     if (c && worldAlpha(*c, frame_) <= 0) return false;
     // A button with no image is its SIZE (a full-screen hit map, say).

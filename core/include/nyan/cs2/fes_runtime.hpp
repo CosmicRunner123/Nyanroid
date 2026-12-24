@@ -120,8 +120,6 @@ public:
         virtual const std::vector<ScenePlayer::LogEntry>* backlog() { return nullptr; }
         // `setconf` of a setting the engine derives others from (`autospd` -> autospd_b / _c).
         virtual void configSet(const std::string&) {}
-        // The engine's file version (2.6.1.80 = 0x0002000600010050); 0 if unknown.
-        virtual uint64_t engineFileVersion() const { return 0; }
         // Whether a CG gallery entry has been recorded (the engine's records, which sscript writes
         // into the global data, native 424).
         virtual bool cgEntrySeen(const std::string&) { return false; }
@@ -800,8 +798,7 @@ private:
     std::set<std::string> sizeClip_;  // setSizeClip
     std::set<std::string> hostSkipped_;
     int32_t textEndX_ = 0, textEndY_ = 0;
-    bool proportionalReset_ = false;
-    bool vramPlanes_ = false;  // newer engine: planes show areas of video memory (plane-less objects, shared VRAM)  // the script is for the string engine whose `reset` is proportional
+    bool proportionalReset_ = false;  // the script is for the string engine whose `reset` is proportional
     int32_t scrollFlags_[4] = {0, 0, 0, 0};
     uint64_t scrollAt_ = 0;
     void logMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
