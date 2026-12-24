@@ -107,7 +107,11 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
     if (assets_.find("sscript.kcs")) {
         const Bytes sscript = assets_.read("sscript.kcs");
-        player_.setModeEachFrame(kcsNativeCallSites(sscript, 737) != 1);
+        const bool laterSscript = kcsNativeCallSites(sscript, 737) != 1;
+        player_.setModeEachFrame(laterSscript);
+        // The same two, Fruit's (0x09685f) and Ikinari's (0x092f76), let the voices play on under a
+        // `fes` / `fesjs` screen; the later ones stop them (ScenePlayer::setScreenStopsVoices).
+        player_.setScreenStopsVoices(laterSscript);
         // The pick map's read (native 897) is in the choice screen's start of the sscripts that give
         // the options their read flags (local 150 + i; see openChoiceScreen): once each in
         // Cyanotype's / Happiness 2's, Amakano 2's and Yukikoi's, in no other sscript.
@@ -2171,6 +2175,7 @@ bool Game::request(int64_t code, int32_t a, int32_t b) {
         }
         std::erase_if(voices, [&](const std::string& v) { return !assets_.find(v + ".ogg") || (code == 0xfffe0003 && !voiceAudible(v)); });
         if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("log voices: " + std::to_string(voices.size()));
+        if (!voices.empty()) player_.stopSceneVoices();
         bool first = true;
         for (size_t i = 0; i < voices.size(); ++i) {
             playVoiceFile(voices[i], static_cast<int32_t>(i), 1.0f, first);
@@ -2388,6 +2393,7 @@ void Game::replayVoice() {
     const auto& voices = player_.messageVoices();
     if (player_.log && std::getenv("NYAN_FES_TRACE")) player_.log("replay voices: " + std::to_string(voices.size()));
     if (mixer_) mixer_->stop(audio::Mixer::Bus::Voice, -1);
+    player_.replayMessageVoices();
     for (const auto& [ch, name] : voices) {
         playVoiceFile(name, ch, static_cast<float>(std::clamp(player_.channelLevel(2, ch), 0, 100)) / 100.0f, false);
     }
@@ -2536,7 +2542,7 @@ bool Game::returnToLastChoice() {
     loadThroughFade([this] {
         if (!player_.lastChoice()) return;
         ScenePlayer::Resume r = *player_.lastChoice();
-        player_.restore(r, globalFrom_, globalTo_);
+        player_.returnTo(r, globalFrom_, globalTo_);
     });
     return true;
 }
@@ -2553,10 +2559,13 @@ void Game::stepFade() {
     if (++fadeFrame_ < kLoadFadeFrames) return;
     fadeFrame_ = 0;
     if (fadeStep_ == FadeStep::Out) {
+        player_.holdRerun(true);
         if (auto load = std::exchange(fadeLoad_, nullptr)) load();
+        player_.holdRerun(false);
         fadeStep_ = FadeStep::In;
     } else {
         fadeStep_ = FadeStep::None;
+        player_.rerunStep();
     }
 }
 
@@ -2690,8 +2699,12 @@ void Game::tick() {
             const int32_t code = selectScreen_->exited() ? selectScreen_->exitCode() : -1;
             selectScreen_.reset();
             menuOverSelect_ = logSelectWake_ = false;
-            if (code >= 0 && static_cast<size_t>(code) < player_.stage().choices.size()) chosen_ = code;
-            else choiceScreenFailed_ = true;  // closed without a pick: fall back to the generic one
+            // Every sscript's choice state takes an exit code outside the options as the first one
+            // (Himawari 0x0d1a67 / 0x0d1a72, Fruit 0x09f8fc, Nekopara 0x0d71fb, Amakano 2 0x0e0f68,
+            // Cyanotype 0x0e1ca5); -1 is a screen still open (0x0e1778), here one that ended
+            // without `exit`: the generic list.
+            if (const size_t n = player_.stage().choices.size(); code != -1 && n) chosen_ = code >= 0 && static_cast<size_t>(code) < n ? code : 0;
+            else choiceScreenFailed_ = true;
             if (!systemScreen_) return;
         }
     }

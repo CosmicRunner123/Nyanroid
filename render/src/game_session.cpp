@@ -164,18 +164,21 @@ void GameSession::screenModes() {
     if (const K k = p.takeScreenOpened(); k != K::None) {
         // The keywords put sscript in another main state (Yukikoi: `fes` / `fesjs` 0x078bfb /
         // 0x078d67 -> state 14, `fex` 0x07d533 -> 20 for `sel`, else 21), which ends Skip to Next
-        // Option. State 14 turns skip mode and auto off as it opens the screen (0x0d5a8b; Fruit
-        // 0x096d84, Nekopara 0x0cc9bb, the same in every sscript) and gives neither back; `fex`
-        // keeps them first (skip m[0x84454] at 0x07d77c, auto m[0x2ba38] at 0x0dfb44).
+        // Option. State 14 has two ways in: step 0 for `fes` / `fesjs` (Yukikoi 0x0d53fa, Nekopara
+        // 0x0cc32a, Fruit 0x09685f, Amakano 2 0x0d5645) leaves skip mode and auto as they are, so
+        // they go on after the screen; step 1, which turns both off (0x0d5a8b, Nekopara 0x0cc9bb),
+        // is only the keyword `fess`' (Nekopara 0x07b7e0), which no game's scenes use. `fex` keeps
+        // both (skip m[0x84454] at 0x07d77c, auto m[0x2ba38] at 0x0dfb44) and turns them off.
+        jumping_ = false;
         if (k != K::Fes) {
             fexSkip_ = skipping_;
             fexAuto_ = auto_;
             fexAutoLevel_ = game_->autoLevel();
-        }
-        skipping_ = jumping_ = false;
-        if (auto_) {
-            game_->autoStoppedByRequest();  // no MES_SETMAG: the window hears MES_PUSH 0 0
-            auto_ = false;
+            skipping_ = false;
+            if (auto_) {
+                game_->autoStoppedByRequest();  // no MES_SETMAG: the window hears MES_PUSH 0 0
+                auto_ = false;
+            }
         }
     }
     if (const K k = p.takeScreenClosed(); k == K::FexSel || k == K::Fex) {
@@ -331,8 +334,8 @@ void GameSession::step() {
         }
         for (int i = 0; i < bursts; ++i) {
             st = p.state();
-            // A screen the scene runs plays at its own pace: opening it ended skip mode and the jump
-            // (screenModes), and a held Force Skip it hears itself (FesInstance::tick).
+            // A screen the scene runs plays at its own pace (sscript's skip runs in its story mode,
+            // state 1, only); a held Force Skip it hears itself (FesInstance::tick).
             if (st == State::Choice || st == State::Ended || st == State::Fes) break;
             if (st == State::Input && !game_->messageRead() && (jumping_ || (!game_->conf("fullskip", 0) && !forceSkipOn()))) {
                 skipping_ = jumping_ = false;  // unread text: reading resumes here
@@ -756,7 +759,10 @@ void GameSession::key(int vk, bool down) {
             if (!windowHidden_) {
                 // While the window's own dialog runs (its confirm), the key is that dialog's, as a
                 // script's key goes to the newest screen it started (FesInstance::pressSkip).
-                // Fitted: the engine's way for a key between two scripts is not traced.
+                // The engine offers a key to its input entries in the order of their priority (Nekopara's
+                // kcTaskInput 0x5e66b0 -> 0x5e7a20: those whose mask +0x10 has the keyboard's bit) until
+                // one takes it, so to the dialog's, over the choice screen's, first. Fitted: which
+                // of a script's entries have that bit is not traced.
                 auto& ws = game_->windowScript();
                 if (ws.childRunning()) ws.instance()->pressSkip();
                 else sel->top().pressSkip();

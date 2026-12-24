@@ -3358,6 +3358,43 @@ void testVoicesAndShake() {
         CHECK_EQ(names(p.messageVoices()), std::string("va vb vc "));
         CHECK_EQ(p.messageVoices().size(), size_t{3});
         CHECK_EQ(names(p.backlog().back().voices), std::string("va vb vc "));
+        // A load, and the backlog's return, run the message's step again: its voices are heard, the
+        // button has them, and the log the message.
+        auto started = [](ScenePlayer& s) {
+            std::string out;
+            for (const auto& m : s.takeMedia())
+                if (m.kind == MediaCommand::Kind::PlayVoice) out += m.name + " ";
+            return out;
+        };
+        {
+            const auto saved = p.capture();
+            CHECK_EQ(saved.has_value(), true);
+            VarStore vars2;
+            ScenePlayer q(assets, vars2);
+            q.load(*saved, 0, 0);
+            CHECK_EQ(started(q), std::string("va vb vc "));
+            CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+            CHECK_EQ(q.backlog().size(), size_t{1});
+            CHECK_EQ(names(q.backlog().back().voices), std::string("va vb vc "));
+            q.tick();
+            q.revealAll();
+            q.advance();
+            q.tick();
+            CHECK_EQ(names(q.backlog().back().voices), std::string("va vb "));
+            started(q);
+            const uint32_t id = q.backlog().front().id;
+            CHECK_EQ(q.returnToLog(id, 0, 0), true);
+            CHECK_EQ(started(q), std::string("va vb vc "));
+            CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+            CHECK_EQ(q.backlog().size(), size_t{1});
+            // The window's voice button starts the story's record of them again, the log's ends it.
+            q.tick();
+            q.replayMessageVoices();
+            CHECK_EQ(started(q), std::string());
+            CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+            q.stopSceneVoices();
+            CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+        }
         p.revealAll();
         p.advance();
         p.tick();
@@ -4171,19 +4208,20 @@ void testSoundChannels() {
                 auto r = p.capture();
                 CHECK_EQ(r.has_value(), true);
                 p.load(*r, 512, 1024);
-                p.takeMedia();
+                // The step the save waits in runs again, from the counter's 0.
+                CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 p1:100 "));
             }
             p.choose(0);
-            CHECK_EQ(plays(p.takeMedia()), std::string(how == 1 ? "p0:100 " : "p2:100 "));
+            CHECK_EQ(plays(p.takeMedia()), std::string("p2:100 "));
             if (how == 2) {
                 p.tick();
                 CHECK_EQ(p.lastChoice().has_value(), true);
                 const ScenePlayer::Resume r = *p.lastChoice();
-                p.restore(r, 512, 1024);
+                p.returnTo(r, 512, 1024);
                 CHECK_EQ(p.state(), ScenePlayer::State::Choice);
-                p.takeMedia();
+                CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 p1:100 "));
                 p.choose(0);
-                CHECK_EQ(plays(p.takeMedia()), std::string("p0:100 "));
+                CHECK_EQ(plays(p.takeMedia()), std::string("p2:100 "));
             }
         }
         // The end of a channel's motions drops its `vol` level in the newer sscripts: `vol` and a
@@ -4420,7 +4458,7 @@ void testSoundDelayAndSave() {
                             {T::Command, "se 4 loop sa 0 60"},
                             {T::Message, "One"},
                             {T::Input, ""}})},
-        {"os.cst", cstFile({{T::Command, "se 2 ta"},
+        {"os.cst", cstFile({{T::Command, "se 2 ta -60"},
                             {T::Command, "se 3 loop sa"},
                             {T::Command, "se 4 ta"},
                             {T::Command, "se 4 end"},
@@ -4428,6 +4466,7 @@ void testSoundDelayAndSave() {
                             {T::Command, "se 6 sa"},
                             {T::Command, "se 5"},
                             {T::Command, "pcm 1 tv"},
+                            {T::Input, ""},
                             {T::Message, "One"},
                             {T::Input, ""},
                             {T::Message, "Two"},
@@ -4438,6 +4477,7 @@ void testSoundDelayAndSave() {
                             {T::Command, "se 4 move 100 -40"},
                             {T::Command, "se 5 loop sa"},
                             {T::Command, "se 6 sa"},
+                            {T::Input, ""},
                             {T::Message, "One"},
                             {T::Input, ""},
                             {T::Command, "bgm 0 end"},
@@ -4477,6 +4517,7 @@ void testSoundDelayAndSave() {
             ScenePlayer p(assets, vars);
             p.start("sv");
             p.tick();
+            p.advance();
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
             p.takeMedia();
             auto r = p.capture();
@@ -4545,6 +4586,7 @@ void testSoundDelayAndSave() {
             p.setOlderSoundCommand(older);
             p.start("os");
             p.tick();
+            p.advance();
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
             p.takeMedia();
             auto r = p.capture();
@@ -4572,6 +4614,12 @@ void testSoundDelayAndSave() {
                     plays += std::string(m.kind == K::PlaySe ? "s" : "p") + std::to_string(m.channel) + (m.loop ? "L " : " ");
             }
             CHECK_EQ(plays, std::string("s3L s2 p1 "));
+            // Where it stood: the pan of the start.
+            int32_t pan = 0;
+            q.tick();
+            for (const auto& m : q.takeMedia())
+                if (m.kind == K::SePan && m.channel == 2) pan = m.volume;
+            CHECK_EQ(pan >= -60 && pan <= -59, true);  // truncated
             p.setContVoice(false);
             p.revealAll();
             p.advance();
@@ -4614,6 +4662,7 @@ void testSceneFlow() {
                             {T::Command, "cg 2 $ff0000ff 10 10 0 0"},
                             {T::Command, "fg 1 tone 50 60 70"},
                             {T::Command, "pl 3 scale 50% 50%"},
+                            {T::Command, "pcm 2"},
                             {T::Command, "fesjs card"},
                             {T::Command, "eg 1 $ffffffff 5 5 0 0"},
                             {T::Input, ""}})},
@@ -4717,6 +4766,13 @@ void testSceneFlow() {
             CHECK_EQ(p.screenHidesStory(), !fex);
             CHECK_EQ(p.stage().layer(Layer::Eg).count(5), size_t{1});
             if (!fex) CHECK_EQ(p.stage().window.visible, false);
+            if (!fex) {
+                // Every voice stops (after the channel's own stop here).
+                std::string stops;
+                for (const auto& m : p.takeMedia())
+                    if (m.kind == MediaCommand::Kind::StopVoice) stops += std::to_string(m.channel) + " ";
+                CHECK_EQ(stops, std::string("2 -1 "));
+            }
             const Stage bare = p.stage().withoutPictures();
             CHECK_EQ(bare.layer(Layer::Eg).empty() && bare.planes.empty() && bare.transition.id == p.stage().transition.id, true);
             for (int k = 0; k < 20 && p.overlay(); ++k) p.tick();
@@ -4910,6 +4966,20 @@ void testChoiceScreenRequests() {
         for (int k = 0; k < 3 && game.choiceScreenOpen(); ++k) game.tick();
         CHECK_EQ(game.choiceScreenOpen(), false);
         CHECK_EQ(game.takeChoice(), 1);
+    }
+    // An exit code outside the options picks the first one.
+    for (const int code : {50, 2}) {
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        game.playScene("c");
+        game.tick();
+        game.player().revealAll();
+        game.player().advance();
+        for (int k = 0; k < 3; ++k) game.tick();
+        CHECK_EQ(game.choiceScreenOpen(), true);
+        game.vars().set(720, 1 + code);
+        for (int k = 0; k < 3 && game.choiceScreenOpen(); ++k) game.tick();
+        CHECK_EQ(game.choiceScreenOpen(), false);
+        CHECK_EQ(game.takeChoice(), 0);
     }
     fs::remove_all(dir);
 }

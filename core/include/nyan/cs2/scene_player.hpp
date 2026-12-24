@@ -136,6 +136,11 @@ public:
     // `mode` on a loaded image applies on the next frame (every sscript after Fruit's; Fruit's applies
     // it only at a load): read from the game's sscript (kcsNativeCallSites).
     void setModeEachFrame(bool on) { modeEachFrame_ = on; }
+    // A `fes` / `fesjs` screen stops every voice as it opens (Nekopara 0x0cc56f -> 0x0a4d0e, Amakano 2
+    // 0x0d588a, Cyanotype / Happiness 2 0x0d64cb, Yukikoi 0x0d563f; REBELLIONS 0x0b38e4, Amakano 1
+    // 0x0c63ca, Amakano+ 0x0c88fc, Labyrinth / Eden / Himawari 0x0c6d22, Hatsumira 0x0c6d96 and LSG
+    // 0x0cccf0 the same; not Fruit's and Ikinari's).
+    void setScreenStopsVoices(bool on) { screenStopsVoices_ = on; }
     // REBELLIONS' image load resizes a blurred picture a second time (cs2::imageLoad; Game::resizesAfterBlur).
     void setResizeAfterBlur(bool on) { resizeAfterBlur_ = on; }
     // `mcshake`'s sixth number, a hold after each sway: read where the game's mcShake.kcs takes six
@@ -414,6 +419,10 @@ public:
     // advance from an input or page wait (0xcf05a: 0x0cf24c, 0x0cf07e) and at a load (0x0b513d).
     // So a message still in its waits (`\@`) has its voices before it is logged.
     const std::map<int32_t, std::string>& messageVoices() const { return messageVoices_; }
+    // The window's voice button started them again, or the log's stopped the scene's voices: what
+    // the story keeps of them (mouths, the waits for a voice).
+    void replayMessageVoices();
+    void stopSceneVoices();
     // The level a sound channel's next sound starts at: the record's stored level while its `vol`
     // flag is up, else 100 (kind 0 bgm, 1 se, 2 pcm; see channelVolume_).
     int32_t channelLevel(int kind, int32_t channel) const {
@@ -540,6 +549,12 @@ public:
     void restore(const Resume& r, int32_t keepFrom, int32_t keepTo);
     // Loads a saved point as a fresh start (no previous choice to return to).
     void load(const Resume& r, int32_t keepFrom, int32_t keepTo);
+    // The return to the Previous Option: a restore whose step's sounds are heard again.
+    void returnTo(const Resume& r, int32_t keepFrom, int32_t keepTo);
+    // The step a load or a return ends in runs once the fade back from black is over (Amakano 2
+    // 0x0d29ab -> 0x0d317f, 0x0d00b3 -> 0x0d08a0): held until then, else run at the load.
+    void holdRerun(bool on) { rerunHeld_ = on; }
+    void rerunStep();
 
 private:
     void run();
@@ -575,6 +590,13 @@ private:
     // links the first two images whose name starts with the entry's image (bg, cg, eg, fg, fw in
     // slot order, sscript's objects 0-26) to it.
     void linkLips(int32_t channel, const std::string& voice);
+    void linkImageLips(int32_t channel, const std::string& voice);
+    // E-mote banks and voices: the link a `pcm` makes, every link off, and the frame's upkeep.
+    void linkEmoteLips(const std::string& voice, uint64_t start);
+    void stopEmoteLips();
+    void updateEmoteLips();
+    std::set<int32_t> voicesCarried_;  // voices that played on over an advance
+    bool emoteLipsRelink_ = false;  // a bank was loaded: the playing voices link again
     std::shared_ptr<const AnmScript> anmScript(const std::string& part);
     void particleCommand(const std::vector<std::string>& args);
     void startParticles(ParticleLayer& p, int32_t slot);
@@ -807,6 +829,7 @@ private:
     int32_t autoChannel_ = 0;
     bool olderSound_ = false;
     bool modeEachFrame_ = true;
+    bool screenStopsVoices_ = true;
     bool resizeAfterBlur_ = false;
     bool shakeHold_ = false;
     int32_t particleEvery_ = 1;
@@ -953,6 +976,11 @@ private:
     uint32_t loadCount_ = 0, jumpCount_ = 0, restoreCount_ = 0;
     std::vector<WindowEvent> windowEvents_;
     void logMessage();
+    void logPoint();
+    // The sound lines of the step a load or a return ends in (up to line `end`), run again.
+    void rerunStepSounds(size_t end);
+    std::optional<size_t> rerunAt_;
+    bool rerunLogs_ = false, rerunHeld_ = false;
     std::optional<Resume> choiceShown_, lastChoice_;
     bool startPointPending_ = false;  // an `undo`: the next message becomes the Previous Option point
     std::unique_ptr<FesInstance> overlay_;
