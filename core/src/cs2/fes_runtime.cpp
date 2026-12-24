@@ -1530,6 +1530,12 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         // `getconf <var> <key> [sub...]`, `setconf <value> <key> [sub...]`, e.g. `getconf 450 play 3 7`.
         std::string key = t[2];
         for (size_t i = 3; i < t.size(); ++i) key += " " + std::to_string(num(t[i]));
+        if (t[2] == "play" && t.size() > 3) {
+            // `play <g> [c]` is <VOICE> entry g + c (grisaia.exe 0x5f26a0: < 0x30): the Amakano 1 games
+            // write a character's as `play 3+<c>`. Kept as `play <g>` for the first three, else `play 3 <c>`.
+            const int32_t n = num(t[3]) + (t.size() > 4 ? num(t[4]) : 0);
+            key = n < 3 ? "play " + std::to_string(n) : "play 3 " + std::to_string(n - 3);
+        }
         if (t[2] == "fshadow") {
             // `fshadow <n>`: the text edge's switches, n at most 2, which is the next setting, the
             // bold flag (cs2.exe 0x77c800 / 0x77d770 index +0xf8f8 by 4 n; see Game).
@@ -1981,11 +1987,11 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // A SOUND object's opacity is its volume (`blend <v>`): the script's `fade` motion
         // (`oneshot fade motFade p[<frames>] p[<from>] p[<to>]`) fades the sound. Amakano 2's flow script fades the
         // title music out this way before starting the game.
-        if (o.type == "SOUND" && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
+        if ((o.type == "SOUND" || o.type == "SNDTABLE") && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
             using K = MediaCommand::Kind;
             bool fade = sc->second.primitive == "motFade";
             // On the object's own channel and bus, as its `play` (see soundChannel).
-            MediaCommand c{o.group == "voice" ? K::VoiceVolume : soundIsBgm(o) ? K::BgmVolume : K::SeVolume, soundChannel(o)};
+            MediaCommand c{o.type == "SNDTABLE" || soundIsBgm(o) ? K::BgmVolume : o.group == "voice" ? K::VoiceVolume : K::SeVolume, soundChannel(o)};
             if (fade) {
                 c.fadeFrames = static_cast<uint32_t>(std::max(0, num(prim.size() > 0 ? prim[0] : "0")));
                 c.fromVolume = std::clamp(num(prim.size() > 1 ? prim[1] : "0"), 0, 100);
@@ -2053,6 +2059,20 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             return;
         }
     }
+    // A sound's `blend <v>` sets its own volume, `fade <frames> <from> <to>` moves it: the object's
+    // opacity, given to it by the same motion step as a picture's (grisaia.exe 0x5c9550 -> +0x13c)
+    // and sent by the sync each frame.
+    auto soundLevel = [&](MediaCommand::Kind kind, int32_t ch) {
+        MediaCommand c{kind, ch};
+        const bool fade = m == "fade";
+        if (fade) {
+            c.fadeFrames = static_cast<uint32_t>(std::max(0, arg(0, 0)));
+            c.fromVolume = std::clamp(arg(1, 100), 0, 100);
+        }
+        c.volume = std::clamp(arg(fade ? 2 : 0, 100), 0, 100);
+        o.soundVolume = c.volume;
+        media_.push_back(c);
+    };
     if (o.type == "SNDTABLE") {
         // The music room's track list (`#OBJECT CHANNEL GROUP ...`: a BGM channel).
         using K = MediaCommand::Kind;
@@ -2062,6 +2082,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             const auto& t = o.tracks[static_cast<size_t>(o.idIndex)];
             if (t.first.empty()) return;
             MediaCommand c{K::PlayBgm, ch, t.first, o.repeat};
+            c.volume = o.soundVolume;  // `blend`'s, as a SOUND's below
             c.fe = feSound(o);
             // The sound sync (0x662630) stops the channel before a new file unless crossfade is on;
             // with it the new file starts with the crossfade's frames. The same file just plays.
@@ -2116,9 +2137,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         } else if (m == "repeat") {
             o.repeat = arg(0, 1) != 0;
         } else if (m == "blend" || m == "fade") {
-            MediaCommand c{K::BgmVolume, ch};
-            c.volume = std::clamp(arg(m == "fade" ? 2 : 0, 100), 0, 100);
-            media_.push_back(c);
+            soundLevel(K::BgmVolume, ch);
         } else {
             unhandled("SNDTABLE." + m);
         }
@@ -2155,10 +2174,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             media_.push_back({voice ? K::StopVoice : bgm ? K::StopBgm : K::StopSe, ch, "", false,
                               static_cast<uint32_t>(arg(0, 0))});
         } else if (m == "blend" || m == "fade") {
-            MediaCommand c{voice ? K::VoiceVolume : bgm ? K::BgmVolume : K::SeVolume, ch};
-            c.volume = std::clamp(arg(m == "fade" ? 2 : 0, 100), 0, 100);
-            o.soundVolume = c.volume;
-            media_.push_back(c);
+            soundLevel(voice ? K::VoiceVolume : bgm ? K::BgmVolume : K::SeVolume, ch);
         }
         return;
     }

@@ -2259,6 +2259,41 @@ void testFesEngineRules() {
             CHECK_EQ(media[1].fe.on && media[1].fe.masterOnly && !media[1].fe.sysPlay && !media[1].fe.force, true);
         }
     }
+    {
+        // `play <g> [c]` is <VOICE> entry g + c however it is written; a table keeps its `blend`, and
+        // a `fade` takes its frames.
+        nyan::cs2::VarStore vars;
+        nyan::cs2::FesInstance::Config config;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SNDTABLE t\n"
+            "#OBJECT GROUP STYPE TYPE SIZE\n"
+            "t bgm 0 1 2\n"
+            "#START\n"
+            "setconf 0 play 3+2\n"
+            "getconf 5 play 3 2\n"
+            "getconf 6 play 3 1\n"
+            "setconf 0 play 1\n"
+            "t sndtbl 0 TUNE 1\n"
+            "t setid 0\n"
+            "t blend 40\n"
+            "t play\n"
+            "t fade 30 40 0\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, &config, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(5), 0);
+        CHECK_EQ(vars.get(6), 1);
+        CHECK_EQ(config.count("play 3 2") && config.count("play 1") && !config.count("play 5"), true);
+        const auto media = fes->takeMedia();
+        CHECK_EQ(media.size(), size_t{3});
+        if (media.size() == 3) {
+            CHECK_EQ(media[1].volume, 40);
+            CHECK_EQ(media[2].fadeFrames, 30u);
+            CHECK_EQ(media[2].fromVolume, 40);
+            CHECK_EQ(media[2].volume, 0);
+        }
+    }
 }
 
 void testFesTables() {
@@ -4618,6 +4653,19 @@ void testSoundDelayAndSave() {
         float first = 0;
         for (size_t i = 0; i < 400; ++i) first = std::max(first, std::fabs(out[i * 2]));
         CHECK_EQ(first > 0.1f, true);
+        // A gain that stands alone leaves the bus's volume out.
+        const auto loudest = [&](bool alone) {
+            nyan::audio::Mixer m(8000);
+            m.play(nyan::audio::Mixer::Bus::Se, 0, toneOgg(), false, 0, 1.0f);
+            m.setBusVolume(nyan::audio::Mixer::Bus::Se, 0.0f);
+            m.setGain(nyan::audio::Mixer::Bus::Se, 0, 1.0f, 0, alone);
+            m.render(out.data(), 400);
+            float top = 0;
+            for (size_t i = 0; i < 400; ++i) top = std::max(top, std::fabs(out[i * 2]));
+            return top;
+        };
+        CHECK_EQ(loudest(false), 0.0f);
+        CHECK_EQ(loudest(true) > 0.1f, true);
     }
     const fs::path dir = fs::temp_directory_path() / ("nyan-sounddelay-" + std::to_string(::getpid()));
     fs::remove_all(dir);

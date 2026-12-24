@@ -578,6 +578,9 @@ void Game::loadConfig() {
         }
         startupVoices_ = !voices_.empty();
     }
+    if (const XmlNode* groups = doc->child("SOUNDGROUP")) {  // eight at most (grisaia.exe 0x5abe12)
+        for (const auto& g : groups->children) soundGroups_.emplace(g->intValue("id", -1), toLowerAscii(g->value("type").value_or("")));
+    }
     if (const XmlNode* c = doc->find("GAME/wndcolor")) {
         auto ch = [&](const char* n, int d) { return static_cast<uint32_t>(c->intValue(n, d) & 0xFF); };
         config_.windowColor = (ch("a", 204) << 24) | (ch("r", 0) << 16) | (ch("g", 12) << 8) | ch("b", 16);
@@ -750,6 +753,41 @@ float Game::volumeFor(int group, const VoiceEntry* v) const {
     return vol;
 }
 
+bool Game::groupMuted(const std::string& type) const {
+    // `mute_master`, `mute_bgm`, `mute_se`, `mute_voice` (grisaia.exe 0x5a2350, REBELLIONS 0x427f70,
+    // Amakano 1 0x5de290, Nekopara 0x7131d0). Amakano 1's, + 's and SS+'s sound settings set them.
+    auto on = [&](const char* k) {
+        auto it = engineConfig_.find(k);
+        return it != engineConfig_.end() && it->second != 0;
+    };
+    return on("mute_master") || (type == "bgm" && on("mute_bgm")) || (type == "se" && on("mute_se")) ||
+           ((type == "voice" || type == "sysvoice") && on("mute_voice"));
+}
+
+float Game::groupLevel(const std::string& type) const {
+    // A sound group's level without a soundconf.xml (grisaia.exe 0x5a2290, REBELLIONS 0x427ed0,
+    // Amakano 1 0x5de1d0, SS 0x6d1e40, Yukikoi 0x66ce50, Nekopara 0x713110): its volume x vol_master
+    // (0x5a2650), 0 while muted; any other name is at full level, whatever vol_master says.
+    auto conf = [&](const char* k, int32_t def) {
+        auto it = engineConfig_.find(k);
+        return it == engineConfig_.end() ? def : it->second;
+    };
+    if (groupMuted(type)) return 0;
+    const bool voice = type == "voice" || type == "sysvoice";
+    if (!voice && type != "bgm" && type != "se") return 1;
+    const int32_t v = conf(voice ? "vol_voice" : type == "bgm" ? "vol_bgm" : "vol_se", 100);
+    return static_cast<float>(std::clamp(conf("vol_master", 100), 0, 100) * std::clamp(v, 0, 100)) / 10000.0f;
+}
+
+bool Game::entryPlays(const VoiceEntry* v) const {
+    // A <VOICE> entry's `play` (0x5a2400), counted as the settings count them (`play <g> [c]`); a
+    // file with no entry has none.
+    if (!v) return false;
+    const auto n = v - voices_.data();
+    auto it = engineConfig_.find(n < 3 ? "play " + std::to_string(n) : "play 3 " + std::to_string(n - 3));
+    return it == engineConfig_.end() || it->second != 0;
+}
+
 void Game::applyBusVolumes() {
     if (!mixer_) return;
     auto conf = [&](const std::string& k, int32_t def) {
@@ -776,13 +814,16 @@ void Game::applyBusVolumes() {
         updateSoundGains();
         return;
     }
-    // Newer config screens have a master volume over the groups (`vol_master`).
-    const float master = std::clamp(conf("vol_master", 100), 0, 100) / 100.0f;
-    mixer_->setBusVolume(Bus::Bgm, conf("play 0", 1) ? master * std::clamp(conf("vol_bgm", 100), 0, 100) / 100.0f : 0);
-    mixer_->setBusVolume(Bus::Se, conf("play 1", 1) ? master * std::clamp(conf("vol_se", 100), 0, 100) / 100.0f : 0);
-    mixer_->setBusVolume(Bus::Voice, conf("play 2", 1) ? master * std::clamp(conf("vol_voice", 100), 0, 100) / 100.0f : 0);
-    // Movies: `vol_play`, the config screens' movie volume.
-    mixer_->setBusVolume(Bus::Movie, master * std::clamp(conf("vol_play", 100), 0, 100) / 100.0f);
+    // Each group's volume x `vol_master`, 0 while it or everything is muted (groupLevel), and off with
+    // its first <VOICE> entry's `play` (entry 0 is music, 1 the effects: a story sound asks its entry's
+    // before it starts, Fruit's sscript 0x07c4a2). `play 2` is the second entry of effects, not voices.
+    mixer_->setBusVolume(Bus::Bgm, conf("play 0", 1) ? groupLevel("bgm") : 0);
+    mixer_->setBusVolume(Bus::Se, conf("play 1", 1) ? groupLevel("se") : 0);
+    mixer_->setBusVolume(Bus::Voice, groupLevel("voice"));
+    // A movie plays at the music's level; nothing reads `vol_play` / `mute_play` (native 417:
+    // grisaia.exe 0x50e720, REBELLIONS 0x4a5d10, Amakano 1 0x53de70, SS 0x62a720, Yukikoi 0x59ee90).
+    mixer_->setBusVolume(Bus::Movie, groupLevel("bgm"));
+    updateSoundGains();
 }
 
 bool Game::cgEntrySeen(const std::string& entry) { return player_.cgEntrySeen(entry); }
@@ -1980,6 +2021,19 @@ float Game::feLevel(const PlayingSound& s) const {
     // (0x716c90), 0 when that part is muted or the file has none (0x717110); x its own volume. With
     // TYPE not 0 (+0x184), MASTER x its own volume. Unlike a story sound's: the parents' values and
     // mastervol are not in it, and it neither ducks under voices nor follows skipping.
+    if (!soundConf_) {
+        // Without one (grisaia.exe 0x5245b0, REBELLIONS 0x492ea0, Amakano 1 0x55d730): its GROUP's
+        // level, or the level of its file's <SOUNDGROUP> (0x5a2190, full if none), without the
+        // entry's mastervol, which only the story's sounds have (native 607); with TYPE not 0 its own
+        // volume alone, 0 while its GROUP is muted (0x5a2350). A switched off entry (0x4f6c80, message
+        // 0x13) stops a playing one and starts it over later; here it goes on silently (fitted).
+        if (!s.fe.force && !entryPlays(s.entry)) return 0.0f;
+        const std::string group = toLowerAscii(s.fe.group);
+        if (s.fe.masterOnly) return groupMuted(group) ? 0.0f : 1.0f;
+        if (!group.empty()) return groupLevel(group);
+        auto g = s.entry ? soundGroups_.find(s.entry->group) : soundGroups_.end();
+        return groupLevel(g == soundGroups_.end() ? std::string() : g->second);
+    }
     if (s.fe.masterOnly) return 1.0f;
     if (s.path.empty()) return 0.0f;
     const auto& [p, key] = s.path.back();
@@ -2002,8 +2056,9 @@ void Game::startSound(int bus, int channel, const std::string& name, const Media
     // sscript at a sound's start (0x0a093c): it ducks under voices when its part's voicevol is set
     // (native 947, >= 0; no part counts as 100), and keeps its part's skipvol (native 948, -1 none).
     PlayingSound s;
-    s.path = filePath(name);
+    if (soundConf_) s.path = filePath(name);
     s.fe = fe;
+    if (fe.on && !soundConf_) s.entry = voiceFor(name);
     if (!s.path.empty()) {
         const auto& [p, key] = s.path.back();
         s.duck = soundValue(*p, key, "voicebgm") >= 0;
@@ -2016,7 +2071,7 @@ void Game::startSound(int bus, int channel, const std::string& name, const Media
 }
 
 void Game::updateSoundGains() {
-    if (!mixer_ || !soundConf_) return;
+    if (!mixer_) return;
     // sscript 0x0a35e9, each frame: while a voice plays (its slots 12-21), a ducking sound takes
     // its parts' voicevol instead of volume (native 995 for 964); while skipping, x skipvol / 100
     // when set. A change is faded in over 8 frames (native 163). Settings changed from the config
@@ -2036,7 +2091,7 @@ void Game::updateSoundGains() {
             if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
                 player_.log("MEDIA gain bus " + std::to_string(it->first.first) + " ch " + std::to_string(it->first.second) + " " +
                             std::to_string(s.gain) + " -> " + std::to_string(g) + (voice ? " (voice)" : "") + (skipping ? " (skip)" : ""));
-            mixer_->setGain(bus, it->first.second, g, s.gain < 0 || s.fe.on ? 0 : 8 * 1000 / 60);
+            mixer_->setGain(bus, it->first.second, g, s.gain < 0 || s.fe.on ? 0 : 8 * 1000 / 60, !soundConf_);
             s.gain = g;
         }
         ++it;
@@ -2923,9 +2978,23 @@ void Game::dispatchMedia() {
                                 (m.fe.on ? " fe" : ""));
                 return;
             }
-            // A voice's entry as native 844 finds it (voiceFor); BGM and SE keep their archive's entry
-            // for its mastervol (Fitted: their volume path is not traced).
-            const VoiceEntry* v = group == 2 ? voiceFor(m.name) : soundEntryFor(m.name);
+            const VoiceEntry* v = voiceFor(m.name);
+            if (m.fe.on) {
+                // An FE screen's own sound: its level is all in its gain (feLevel). One that plays to an
+                // end does not start while its entry's `play` is off (0x5a2400; a file with no entry has
+                // it off), unless `play`'s third word forces it.
+                if (!m.fe.force && !m.loop && !entryPlays(v)) return;
+                mixer_->play(bus, m.channel, player_.soundFile(m.name), m.loop, 0, level, m.crossfadeFrames * 1000 / 60,
+                             m.delayFrames * 1000 / 60);
+                startSound(static_cast<int>(bus), m.channel, m.name, m.fe);
+                if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
+                    player_.log("MEDIA " + m.name + ": level " + std::to_string(playingSounds_[{static_cast<int>(bus), m.channel}].gain) +
+                                " x " + std::to_string(level) + " fe");
+                return;
+            }
+            // A story sound's level: its group's (the bus) x its entry's mastervol (natives 605 and 607 in
+            // every sscript, Fruit 0x07c2a0 / 0x07c318), the entry found by its name as a voice's.
+            playingSounds_.erase({static_cast<int>(bus), m.channel});
             // The record's start delay goes to the sound task in milliseconds, frames x 1000 / 60
             // (native 936, cs2.exe 0x645574; see ScenePlayer::soundPlay).
             mixer_->play(bus, m.channel, player_.soundFile(m.name), m.loop, 0, volumeFor(group, v) * level,
