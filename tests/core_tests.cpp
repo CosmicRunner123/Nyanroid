@@ -4892,7 +4892,9 @@ void testSceneFlow() {
         // A novel page's `\r`s (see below).
         {"nr.cst", cstFile({{T::Command, "novel on"},
                             {T::Message, "\\r\\r\\r"}, {T::Message, "\\nA\\rB"}, {T::Page, ""},
-                            {T::Message, "\\r\\r"}, {T::Name, "N"}, {T::Message, "C"}, {T::Page, ""}})},
+                            {T::Message, "\\r\\r\\fn"}, {T::Name, "N"}, {T::Message, "C"}, {T::Page, ""},
+                            {T::Message, "D"}, {T::Input, ""},
+                            {T::Message, "\\r"}, {T::Name, "N"}, {T::Message, "E"}, {T::Input, ""}})},
         // `view` changes only the style, `novel` only the flag (a novel window need not be
         // called "novel").
         {"nv.cst", cstFile({{T::Command, "novel on"},
@@ -5042,11 +5044,15 @@ void testSceneFlow() {
             ScenePlayer p(assets, vars);
             p.novelReturnBreaks = [&](const std::string&) { return breaks; };
             p.start("nr");
-            for (const int32_t want : {breaks ? 4 : 1, 2}) {
+            for (const int32_t want : {breaks ? 4 : 1, 2, 0, 2}) {
                 for (int k = 0; k < 10 && p.state() != ScenePlayer::State::Input; ++k) p.tick();
                 CHECK_EQ(p.state(), ScenePlayer::State::Input);
                 const std::string text = p.stage().window.text.plain();
                 CHECK_EQ(static_cast<int32_t>(std::count(text.begin(), text.end(), '\n')), want);
+                // A name after the run is the paragraph's, on the line its text starts.
+                const auto& w = p.stage().window;
+                if (want == 2) CHECK_EQ(w.name + "|" + w.novelLines.back().name,
+                                        text == "\n\nC" ? std::string(breaks ? "N|N" : "N|\n\nN") : std::string(breaks ? "N|N" : "N|\nN"));
                 p.revealAll();
                 p.advance();
             }

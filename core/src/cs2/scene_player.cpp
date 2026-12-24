@@ -1709,17 +1709,19 @@ void ScenePlayer::execute(const CstLine& line) {
             // as at a line break. (Fitted: the break after the run is one of them. The loop read makes
             // seven lines of six and a break, a PC screenshot shows six.)
             const bool returnBreaks = !novelReturnBreaks || novelReturnBreaks(w.style);
+            novelNameBreaks_ = 0;
             if (!messageOpen_ || novelBreaks_ > 0) {
                 size_t at = 0;
                 while (at + 1 < raw.size() && raw[at] == '\\' && (raw[at + 1] == 'r' || raw[at + 1] == 'R')) at += 2;
                 if (at > 0 && novelBreaks_ == 0) novelNamed_ = false;
                 novelBreaks_ += static_cast<int32_t>(at / 2);
                 raw.erase(0, at);
-                if (novelBreaks_ > 0 && !raw.empty()) {
+                if (novelBreaks_ > 0 && !raw.empty() && (returnBreaks || novelNamed_)) {
                     if (returnBreaks && (raw.starts_with("\\n") || raw.starts_with("\\N"))) raw.erase(0, 2);
                     std::string breaks;
-                    for (int32_t k = 0; k < novelBreaks_ && (returnBreaks || novelNamed_); ++k) breaks += "\\n";
+                    for (int32_t k = 0; k < novelBreaks_; ++k) breaks += "\\n";
                     raw = breaks + raw;
+                    if (!returnBreaks) novelNameBreaks_ = novelBreaks_;
                     novelBreaks_ = 0;
                 }
             }
@@ -1777,6 +1779,11 @@ void ScenePlayer::execute(const CstLine& line) {
         // last one ended in (Hatsumira: blank lines, then a `\pc` line).
         const bool samePage = std::exchange(messageOpen_, true) && !w.text.empty();
         MessageText msg = parseMessage(raw, line.utf8, samePage ? &w.text : nullptr, textStyles_);
+        // A name that comes after the message's leading codes is still that paragraph's: the engine
+        // adds it to the page's name column as it comes (cs2.exe 0x69dc70), after the run's breaks.
+        bool lateName = samePage && w.novel && haveName_ && !w.novelLines.empty();
+        for (size_t k = lateName ? w.novelLines.back().at : 0; lateName && k < w.text.spans.size(); ++k)
+            lateName = w.text.spans[k].text.find_first_not_of('\n') == std::string::npos;
         bool append = w.text.continues || w.novel;
         // The sub language's text goes with the message's first line, the same way.
         MessageText subMsg = line.sub.empty() ? MessageText{} : parseMessage(line.sub, true, samePage ? &w.subText : nullptr, textStyles_);
@@ -1809,6 +1816,12 @@ void ScenePlayer::execute(const CstLine& line) {
             // until a script line changes them (Amakano 2, Cyanotype, Happiness 2).
             if (autoFace_ && !faceSet_ && !pending_.layer(Layer::Fw).empty()) pending_.layer(Layer::Fw).clear();
         }
+        if (lateName) {
+            w.name = w.novelLines.back().name = pendingName_;
+            w.speaker = pendingSpeaker_;
+        }
+        if (w.novel && haveName_ && !w.novelLines.empty() && novelNameBreaks_ > 0)
+            w.novelLines.back().name.insert(0, static_cast<size_t>(novelNameBreaks_), '\n');
         faceSet_ = false;
         haveName_ = false;
         // A message brings back a window `frameoff` hid (Yukikoi's sscript 0x012e6b clears the

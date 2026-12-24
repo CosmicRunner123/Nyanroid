@@ -3769,7 +3769,8 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
             name.spans.push_back({paras[p].name});
             // Right-aligned: the name ends at the column's edge.
             float endX = static_cast<float>(L.text.x + L.nameColumn);
-            float width = measure(paras[p].name, sizes[2]);
+            const size_t lead = std::min(paras[p].name.find_first_not_of('\n'), paras[p].name.size());
+            float width = measure(paras[p].name.substr(lead), sizes[2]);  // (its breaks go down with the text's)
             auto ng = layoutMessage(name, {endX - width, y, width + sizes[2], lineHeight}, sizes, lineHeight);
             drawGlyphs(ng, {ng.size()}, alpha, true, textColor_, textEdge_);
         }
