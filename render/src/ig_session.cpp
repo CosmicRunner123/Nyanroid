@@ -23,7 +23,7 @@
 #include "nyan/ig/host.hpp"
 #include "nyan/ig/pe_image.hpp"
 #include "nyan/ig/smooth.hpp"
-#include "refresh_meter.hpp"
+#include "nyan/render/display_clock.hpp"
 
 namespace nyan::render {
 
@@ -200,7 +200,8 @@ public:
         game_->setPictureLoaded([this](const std::string& path) {
             if (renderer_) renderer_->prefetch(path);
         });
-        last_ = std::chrono::steady_clock::now();
+        last_ = clockNow();
+        display_.start(last_);
     }
     // The host ends the session only when the player leaves the game (the app's Exit Game, the game's own quit, the
     // desktop window closed); a process the system ends in the background never gets here. Leaving is the PC's quit,
@@ -235,9 +236,9 @@ public:
     void frame(int width, int height, GLuint target) override {
         // Himorogi's pacer (FUN_1000d620): one UpdateFrame per period; when it is 250 ms or more behind it starts
         // its schedule again instead of catching up.
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = clockNow();
         const auto gapStart = last_;
-        behind_ += std::chrono::duration<double, std::milli>(now - last_).count();
+        behind_ += display_.advance(now) * 1000;
         last_ = now;
         if (behind_ >= 250) {
             // The time given up passes on the PC's movie clock all the same (the graph runs on the sound's clock), so a
@@ -250,8 +251,11 @@ public:
             if (!held && behind_ < 2000) movie_.skip(behind_ - kPeriodMs);
             behind_ = kPeriodMs;
         }
-        int steps = 0;
-        while (behind_ >= kPeriodMs && !quit_) {
+        // (Smooth motion shows the time itself, so its frames need not keep to the refreshes.)
+        const double period = display_.period() * 1000;
+        const bool faster = period > 0 && period < 0.97 * kPeriodMs;
+        int due = framesDue(behind_, kPeriodMs, smooth_ && faster ? 0 : period, sinceStep_), steps = 0;
+        while (due-- > 0 && !quit_) {
             step();
             ++steps;
             behind_ -= kPeriodMs;
@@ -264,14 +268,12 @@ public:
             // measured refresh may be off by: a 60 Hz one is 8 % faster than the 55 frames a second. A refresh right on
             // a frame is a mix too: a motion's unrounded place there can be some pixels from the rounded one, and
             // showing now one and now the other would shake.
-            refresh_.add(std::chrono::duration<double>(now - gapStart).count());
-            const double period = refresh_.period() * 1000;
-            const bool faster = period > 0 && period < 0.97 * kPeriodMs;
             renderBetween(width, height, faster ? std::max(static_cast<float>(behind_ / kPeriodMs), 1.0f / 64) : 0.0f,
                           target);
         } else {
             renderFrame(width, height, target);
         }
+        if (steps == 0 && renderer_) renderer_->uploadAhead();
         timing_.add(now, stepped, std::chrono::steady_clock::now(), steps, [this](const std::string& m) { say(m); });
     }
 
@@ -341,7 +343,7 @@ public:
         for (const std::string& path : game_->upcomingFiles(kInstructions)) {
             const size_t dot = path.rfind('.');
             const std::string ext = dot == std::string::npos ? std::string() : path.substr(dot);
-            if (ext == ".ogg") files_->prefetch(path);
+            if (ext == ".ogg") files_->prefetch(path, ig::inspectOgg);
             else if (renderer_) renderer_->prefetch(path);
         }
     }
@@ -404,15 +406,16 @@ public:
     bool smoothMotion() const override { return smooth_; }
     void setSmoothMotion(bool on) override {
         smooth_ = on;
-        refresh_ = {};
         plannedFor_ = UINT64_MAX;
     }
     void renderBetween(int width, int height, float f, GLuint target) override {
         // The frame first, as always (the frame-end captures are of it, and what the mix draws is loaded).
+        shown_ = static_cast<double>(frames_);
         if (!smooth_ || !(f >= 1.0f / 64)) {
             renderFrame(width, height, target);
             return;
         }
+        shown_ = static_cast<double>(frames_) + std::min(f, 1.0f);
         renderer().execute(game_->frame(), frames_);
         if (plannedFor_ != frames_) {
             plannedFor_ = frames_;
@@ -420,7 +423,8 @@ public:
             const ig::Frame* next = frames_ != 0 && !game_->frameOpen() ? preview_.next(*game_) : nullptr;
             plan_ = next ? ig::planBetween(game_->frame(), *next) : ig::BetweenPlan{};
         }
-        if (!plan_.moves()) {
+        // (The next frame's draws wait for their pictures, not the display for them.)
+        if (!plan_.moves() || !(plan_.begins ? renderer_->ready(plan_.nextOps) : enteringReady())) {
             renderFrame(width, height, target);
             return;
         }
@@ -433,7 +437,14 @@ public:
         viewH_ = height;
     }
 
+    bool enteringReady() {
+        std::vector<ig::DrawOp> ops;
+        for (const auto& e : plan_.entering) ops.push_back(e.op);
+        return renderer_->ready(ops);
+    }
+
     uint64_t frameNumber() const override { return frames_; }
+    double shownFrame() const override { return smooth_ ? shown_ : static_cast<double>(frames_); }
 
     void pointerMove(float x, float y) override {
         cursorShape_ = game_->host.cursor;  // WM_SETCURSOR: the class cursor shown again over the client area
@@ -907,7 +918,9 @@ private:
     // Smooth motion: on; the display's refresh; the look at the next frame, and what moves towards it from the frame
     // it was made for.
     bool smooth_ = false;
-    RefreshMeter refresh_;
+    double shown_ = 0;
+    DisplayClock display_;
+    int sinceStep_ = 0;  // framesDue's
     ig::FramePreview preview_;
     ig::BetweenPlan plan_;
     uint64_t plannedFor_ = UINT64_MAX;

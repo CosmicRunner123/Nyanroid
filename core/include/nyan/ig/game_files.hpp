@@ -32,6 +32,25 @@ std::optional<Volume> identifyScriptDll(const PeImage& script);
 // True if the folder holds a Flowers game: script.iga, an IGA0 archive, beside plugin/Script.dll.
 bool isGameFolder(const GameFolder& folder, const std::vector<std::string>& names);
 
+// What GameFiles::open gives for an entry read ahead: its bytes in memory, shared.
+class HeldFile final : public RandomAccessFile {
+public:
+    HeldFile(std::shared_ptr<const Bytes> bytes, std::shared_ptr<const void> facts)
+        : bytes_(std::move(bytes)), facts_(std::move(facts)) {}
+    uint64_t size() const override { return bytes_->size(); }
+    // The same bounds test as an entry's own file (iga_archive.cpp).
+    void readAt(uint64_t offset, void* dst, size_t length) const override;
+    const std::shared_ptr<const Bytes>& bytes() const { return bytes_; }
+    const std::shared_ptr<const void>& facts() const { return facts_; }  // null: prefetch() was given no `inspect`
+
+private:
+    std::shared_ptr<const Bytes> bytes_;
+    std::shared_ptr<const void> facts_;
+};
+
+// A sound file's facts for Sound.dll's open (ops_sound.cpp), as GameFiles::prefetch's `inspect`.
+std::shared_ptr<const void> inspectOgg(const Bytes& data);
+
 // A Flowers game folder: its archives and its Script.dll.
 class GameFiles {
 public:
@@ -73,7 +92,9 @@ public:
     // gives. A path no archive holds, or an entry larger than a quarter of the budget, is not read ahead. An
     // open() of an entry being read waits for that read; one still queued is taken off the queue and read as usual.
     // Entries are let go, least recently opened first, beyond `budgetBytes` (prefetchBudget).
-    void prefetch(std::string_view path) const;
+    // `inspect` looks the bytes over on that thread too, and what it gives is kept beside them (HeldFile::facts).
+    using Inspect = std::shared_ptr<const void> (*)(const Bytes&);
+    void prefetch(std::string_view path, Inspect inspect = nullptr) const;
     void setPrefetchBudget(size_t budgetBytes);
     // What the read-ahead holds now (bytes of entries read) and how many open() calls it served.
     size_t prefetchedBytes() const;

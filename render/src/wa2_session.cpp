@@ -6,6 +6,7 @@
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/error.hpp"
 #include "nyan/media/ffmpeg_video.hpp"
+#include "nyan/render/display_clock.hpp"
 #include "nyan/wa2/game.hpp"
 #include "wa2/renderer.hpp"
 
@@ -22,7 +23,7 @@ class Wa2Session final : public Session {
 public:
     Wa2Session(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer, Options options)
         : game_(std::make_unique<wa2::Game>(std::move(folder), mixer)), mixer_(mixer), options_(std::move(options)) {
-        last_ = std::chrono::steady_clock::now();
+        display_.start(clockNow());
         game_->setSaveDirectory(options_.saveDirectory);
         game_->rand.seed(static_cast<uint32_t>(std::chrono::system_clock::now().time_since_epoch().count()));
         game_->playMovie = [this](const wa2::Game::MovieRequest& r) { return startMovie(r); };
@@ -48,9 +49,7 @@ public:
     void setLog(std::function<void(const std::string&)> log) override { game_->logSink = std::move(log); }
 
     void frame(int width, int height, GLuint target) override {
-        auto now = std::chrono::steady_clock::now();
-        double dt = std::chrono::duration<double>(now - last_).count();
-        last_ = now;
+        const double dt = display_.advance(clockNow());
         if (movie_) {
             // The game does not tick while a movie plays (0x4335ae); the movie runs by the clock.
             movieTime_ += std::min(dt, 0.25);
@@ -59,7 +58,7 @@ public:
             return;
         }
         accumulator_ += dt;
-        int steps = static_cast<int>(accumulator_ * wa2::Game::kTicksPerSecond);
+        int steps = framesDue(accumulator_, 1.0 / wa2::Game::kTicksPerSecond, display_.period(), sinceStep_);
         accumulator_ -= steps / static_cast<double>(wa2::Game::kTicksPerSecond);
         if (steps > 4) {
             steps = 4;  // after a stall, do not try to catch up
@@ -199,7 +198,6 @@ private:
         movie_.reset();
         game_->endMovie();
         accumulator_ = 0;
-        last_ = std::chrono::steady_clock::now();
     }
 
     void renderMovie(int width, int height, GLuint target) {
@@ -234,7 +232,8 @@ private:
     bool movieSkip_ = false, movieChanged_ = false, movieAudio_ = false;
     audio::Mixer* mixer_;
     Options options_;
-    std::chrono::steady_clock::time_point last_;
+    DisplayClock display_;
+    int sinceStep_ = 0;  // framesDue's
     double accumulator_ = 0;
     std::array<bool, 3> pending_{};
     std::array<bool, 3> releaseNext_{};

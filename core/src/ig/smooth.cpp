@@ -74,13 +74,21 @@ Pose mix(const Pose& a, const Pose& b, float f) {
 
 BetweenPlan planBetween(const Frame& now, const Frame& next) {
     BetweenPlan plan;
-    // The frame a transition begins in is the picture the snapshot was taken of: the next one is another scene under it.
-    if (now.captureSnapshot) return plan;
+    // The frame a transition begins in is the picture the snapshot was taken of; the next one is another scene under that
+    // snapshot, the fade's first step already taken. In between the snapshot goes from whole to there over that scene.
+    if (now.captureSnapshot) {
+        if (!next.transition) return plan;
+        plan.begins = plan.transition = true;
+        plan.transitionFrom = 256.0f;
+        plan.transitionTo = next.transitionFine;
+        plan.nextOps = next.ops;
+        return plan;
+    }
     // A transition that ended (or was cut short) in this frame keeps its last picture until the next frame.
-    if (now.transition && !now.dropSnapshot && next.transition && now.transitionAlpha != next.transitionAlpha) {
+    if (now.transition && !now.dropSnapshot && next.transition && now.transitionFine != next.transitionFine) {
         plan.transition = true;
-        plan.transitionFrom = now.transitionAlpha;
-        plan.transitionTo = next.transitionAlpha;
+        plan.transitionFrom = now.transitionFine;
+        plan.transitionTo = next.transitionFine;
     }
     // The next frame's noted draws by key (one that comes twice tells nothing: null), the others in order.
     std::unordered_map<uint64_t, const DrawOp*> byKey;
@@ -97,6 +105,9 @@ BetweenPlan planBetween(const Frame& now, const Frame& next) {
         note(op.track.key, &op);
         if (op.track.from != 0) note(op.track.from, &op);
     }
+    constexpr size_t kNone = SIZE_MAX;
+    std::vector<size_t> nowOf(next.ops.size(), kNone);  // the draw of `now` each of the next frame's was found to be
+    std::vector<char> found(now.ops.size(), 0);
     std::unordered_map<uint64_t, int> seen;
     for (const DrawOp& op : now.ops)
         if (op.track.key != 0) ++seen[op.track.key];
@@ -108,6 +119,8 @@ BetweenPlan planBetween(const Frame& now, const Frame& next) {
             if (it == byKey.end() || !it->second || seen[op.track.key] != 1) continue;
             to = it->second;
             if (!sameSource(op.source, to->source)) continue;
+            found[i] = 1;
+            nowOf[static_cast<size_t>(to - next.ops.data())] = i;
             if (op.track.guarded && !smallStep(op, *to)) continue;
         } else {
             // The same picture at the same place: the first such draw no earlier one has taken.
@@ -117,6 +130,8 @@ BetweenPlan planBetween(const Frame& now, const Frame& next) {
             if (it == rest.end()) continue;
             to = *it;
             *it = nullptr;
+            found[i] = 1;
+            nowOf[static_cast<size_t>(to - next.ops.data())] = i;
             if (!alphaMoves(op, *to)) continue;
         }
         if (!plain(op) || !plain(*to)) continue;
@@ -125,6 +140,37 @@ BetweenPlan planBetween(const Frame& now, const Frame& next) {
         if (std::abs(item.to.alpha - item.from.alpha) > 128) item.to.alpha = item.from.alpha;
         if (item.from == item.to) continue;
         plan.items.push_back(item);
+    }
+    // A fade's first and last steps: a draw that comes at an alpha a single step reaches was not there before, and one
+    // that goes at such an alpha is over by the next frame. (Not one the other frame draws too, as another motion.)
+    const auto faint = [](const DrawOp& op) { return op.alpha > 0 && op.alpha <= kAlphaStep && plain(op); };
+    for (size_t i = 0; i < now.ops.size(); ++i) {
+        const DrawOp& op = now.ops[i];
+        if (found[i] || !faint(op)) continue;
+        if (std::any_of(next.ops.begin(), next.ops.end(), [&](const DrawOp& o) { return sameSource(op.source, o.source); }))
+            continue;
+        BetweenPlan::Item item{i, poseOf(op), poseOf(op)};
+        item.to.alpha = 0;
+        plan.items.push_back(item);
+    }
+    std::sort(plan.items.begin(), plan.items.end(), [](const auto& a, const auto& b) { return a.op < b.op; });
+    size_t before = 0;  // just over the last draw under it that both frames have
+    for (size_t j = 0; j < next.ops.size(); ++j) {
+        const DrawOp& op = next.ops[j];
+        if (nowOf[j] != kNone) {
+            before = nowOf[j] + 1;
+            continue;
+        }
+        // (Typed text is another picture each frame, but the same draw.)
+        for (size_t i = before; i < now.ops.size(); ++i) {
+            if (found[i] || now.ops[i].source.kind != op.source.kind || !samePlace(now.ops[i], op)) continue;
+            found[i] = 1;
+            before = i + 1;
+            break;
+        }
+        if (faint(op) && std::none_of(now.ops.begin(), now.ops.end(),
+                                      [&](const DrawOp& o) { return sameSource(op.source, o.source); }))
+            plan.entering.push_back({before, op});
     }
     return plan;
 }

@@ -14673,14 +14673,60 @@ void testSmoothPlan() {
     // The transition: its alpha moves while it runs; not once it is over, nor from the frame it is taken of.
     Frame now, next;
     now.transition = next.transition = true;
-    now.transitionAlpha = 200, next.transitionAlpha = 190;
-    CHECK(planBetween(now, next).transition);
+    now.transitionFine = 200.25f, next.transitionFine = 189.75f;
+    p = planBetween(now, next);
+    CHECK(p.transition && p.transitionFrom == 200.25f && p.transitionTo == 189.75f);
     now.dropSnapshot = true;
     CHECK(!planBetween(now, next).moves());
     now.dropSnapshot = false;
+    // The frame it is taken of: the next frame's draws come up under the snapshot from then on, not from the next frame.
     now.captureSnapshot = true;
-    now.ops = {smoothOp(1, r, 100)}, next.ops = {smoothOp(1, r, 110)};
+    now.ops = {smoothOp(1, r, 100)}, next.ops = {smoothOp(2, r, 255), smoothOp(3, r, 110)};
+    p = planBetween(now, next);
+    CHECK(p.moves() && p.begins && p.items.empty() && p.nextOps.size() == 2 && p.nextOps[1].source.fill == 3);
+    CHECK(p.transitionFrom == 256.0f && p.transitionTo == 189.75f);
+    next.transition = false;
     CHECK(!planBetween(now, next).moves());
+
+    // A fade's first step comes up from nothing, between the draws it is between; its last goes to nothing. A thing that
+    // comes or goes at once does so with the frame.
+    const DrawOp under = smoothOp(1, r, 255), over = smoothOp(2, r, 255);
+    p = plan({under, over}, {under, smoothOp(3, r, 5), over});
+    CHECK(p.items.empty() && p.entering.size() == 1 && p.entering[0].before == 1 && p.entering[0].op.source.fill == 3);
+    p = plan({under, over}, {smoothOp(3, r, 5), under, over, smoothOp(4, r, 48)});
+    CHECK(p.entering.size() == 2 && p.entering[0].before == 0 && p.entering[1].before == 2);
+    CHECK(!plan({under}, {under, smoothOp(3, r, 49)}).moves());
+    CHECK(!plan({under}, {under, smoothOp(3, r, 0)}).moves());
+    p = plan({under, smoothOp(3, r, 5), over}, {under, over});
+    CHECK(p.entering.empty() && p.items.size() == 1 && p.items[0].op == 1 && p.items[0].from.alpha == 5 && p.items[0].to.alpha == 0);
+    CHECK(!plan({under, smoothOp(3, r, 200)}, {under}).moves());
+    // The same picture in both under other keys is no fade of either.
+    CHECK(!plan({smoothOp(3, r, 5, {.key = 7})}, {smoothOp(3, r, 9, {.key = 9})}).moves());
+}
+
+// The rows' numbers (TextBitmap::rows): whatever draws hold, a bitmap keeps its texels, and rows of one number are alike.
+void testTextRows() {
+    TextLayer a(100, 60, nullptr, nullptr), b(100, 60, nullptr, nullptr);
+    std::vector<std::pair<std::shared_ptr<const TextBitmap>, std::vector<uint32_t>>> held;
+    std::map<uint64_t, std::vector<uint32_t>> known;
+    uint32_t seed = 1;
+    for (int i = 0; i < 400; ++i) {
+        seed = seed * 1103515245 + 12345;
+        TextLayer& layer = seed >> 16 & 1 ? a : b;
+        const uint32_t colour = seed >> 20 & 3;
+        layer.fill(colour);
+        const auto now = layer.bitmap();
+        CHECK(std::all_of(now->argb.begin(), now->argb.end(), [&](uint32_t v) { return v == colour; }));
+        CHECK_EQ(now->rows.size(), 64u);
+        for (size_t y = 0; y < now->rows.size(); ++y) {
+            std::vector<uint32_t> row(now->argb.begin() + static_cast<long>(y * 128), now->argb.begin() + static_cast<long>(y * 128 + 128));
+            const auto [it, fresh] = known.emplace(now->rows[y], row);
+            CHECK(it->second == row);
+        }
+        if (seed >> 24 & 1) held.emplace_back(now, now->argb);
+        if (held.size() > (seed >> 25 & 7)) held.erase(held.begin());
+        for (const auto& [bitmap, was] : held) CHECK(bitmap->argb == was);
+    }
 }
 
 // Slot 1's 200 x 100 picture from x 100 to x 1100 over `duration` ms on curve `mode` (a quarter turn), then Halt.
@@ -14747,6 +14793,42 @@ void testSmoothPreview() {
     }
     layer->fill(0xffffffffu);
     CHECK(layer->bitmap() != bitmap);
+}
+
+// A cross-fade over real frames: from the frame it begins in, each quarter of a frame takes the snapshot's alpha down by
+// the same, to nothing at the fade's own end.
+void testSmoothTransition() {
+    for (const uint32_t duration : {250u, 500u, 1000u}) {
+        auto g = smoothGame(1, 100);
+        for (int i = 0; i < 20; ++i) g->updateFrame(), g->clock().tick();
+        g->setTransitionType(0);
+        g->beginTransition(duration);
+        FramePreview preview;
+        double worst = 0;
+        uint32_t start = 0;
+        int between = 0;
+        bool began = false;
+        for (int i = 0; i < 80; ++i) {
+            const uint32_t at = g->now();
+            g->updateFrame();
+            g->clock().tick();
+            const Frame& frame = g->frame();
+            if (frame.captureSnapshot) start = at, began = true;
+            const Frame* next = preview.next(*g);
+            CHECK(next != nullptr);
+            if (!next || !began) continue;
+            const BetweenPlan plan = planBetween(frame, *next);
+            if (!plan.transition) continue;
+            for (const float f : {0.25f, 0.5f, 0.75f}) {
+                const float shown = std::clamp(plan.transitionFrom + (plan.transitionTo - plan.transitionFrom) * f, 0.0f, 255.0f);
+                const double when = at + f * (g->now() - at) - start;
+                worst = std::max(worst, std::fabs(shown - std::clamp(256 - 256 * when / duration, 0.0, 255.0)));
+                ++between;
+            }
+        }
+        CHECK(worst < 0.01);
+        CHECK(between >= static_cast<int>(3 * (duration / 18.19 - 1)));
+    }
 }
 
 void testSmoothTiming() {
@@ -14892,6 +14974,8 @@ int main() {
     testSmoothPlan();
     testSmoothPreview();
     testSmoothTiming();
+    testSmoothTransition();
+    testTextRows();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

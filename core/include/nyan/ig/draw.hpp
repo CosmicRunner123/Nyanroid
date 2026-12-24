@@ -26,6 +26,9 @@ struct TextBitmap {
     int textureWidth = 0, textureHeight = 0;  // powers of two
     std::vector<uint32_t> argb;                // textureWidth * textureHeight, 0xAARRGGBB
     uint64_t version = 0;
+    // One number per row, for whoever keeps an earlier bitmap: two rows (of any two bitmaps this wide) with one number
+    // hold the same texels, so only the others need be copied or uploaded. (Different numbers tell nothing.)
+    std::vector<uint64_t> rows;
 };
 
 // Pixels the core holds rather than a file: a save file's thumbnail as GDI+ decodes it (LoadImageLayerFromStream,
@@ -95,6 +98,7 @@ struct Frame {
     // clamp(256 - progress, 0, 255) with progress = ((now - start) << 8) / duration.
     bool transition = false;
     uint8_t transitionAlpha = 0;
+    float transitionFine = 0;  // smooth motion's note, as Track is: 256 - progress before its rounding and clamp
     // The frame end captures the finished back buffer as the next snapshot (a transition begun this
     // frame: 10009900..1000994f), and drops the old one when a transition is done (1000974c..).
     bool captureSnapshot = false;

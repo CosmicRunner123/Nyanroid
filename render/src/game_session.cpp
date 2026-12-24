@@ -87,7 +87,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     game_->setSaveDirectory(options.saveDirectory);
     game_->player().setLoadAhead(true);
     game_->boot();
-    last_ = std::chrono::steady_clock::now();
+    display_.start(clockNow());
 }
 
 void GameSession::systemRequest(int32_t n) {
@@ -439,10 +439,8 @@ void GameSession::syncRenderer() {
 }
 
 void GameSession::frame(int width, int height, GLuint target) {
-    auto now = std::chrono::steady_clock::now();
-    accumulator_ += std::chrono::duration<double>(now - last_).count();
-    last_ = now;
-    int steps = static_cast<int>(accumulator_ * 60.0);
+    accumulator_ += display_.advance(clockNow());
+    int steps = framesDue(accumulator_, 1 / 60.0, display_.period(), sinceStep_);
     accumulator_ -= steps / 60.0;
     // After a stall (app in background, slow load) don't try to catch up.
     if (steps > 4) {

@@ -596,6 +596,8 @@ void Game::transitionFrameEnd() {
             const int64_t a = 256 - static_cast<int64_t>(progress);
             frame_.transition = true;
             frame_.transitionAlpha = static_cast<uint8_t>(a < 0 ? 0 : a > 255 ? 255 : a);
+            frame_.transitionFine =
+                256.0f - static_cast<float>(256.0 * static_cast<double>(now() - t.start) / static_cast<double>(t.duration));
         }
         if (t.done) {
             t.active = t.started = false;

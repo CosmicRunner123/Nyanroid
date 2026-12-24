@@ -208,6 +208,17 @@ struct Renderer::Loader {
         cv.notify_all();
     }
 
+    // Whether it is read and decoded; the picture decoded longest ago that nothing has taken.
+    bool ready(const std::string& path) {
+        std::lock_guard lock(m);
+        const auto it = items.find(path);
+        return it != items.end() && it->second.state == State::Ready;
+    }
+    std::optional<std::string> firstReady() {
+        std::lock_guard lock(m);
+        return order.empty() ? std::nullopt : std::optional(order.front());
+    }
+
     // The decoded picture, waited for if a worker has it; null if it was never asked for or not yet begun (then
     // taken off the queue: the caller decodes it).
     std::shared_ptr<Decoded> take(const std::string& path) {
@@ -482,6 +493,22 @@ Renderer::Picture* Renderer::picture(const std::string& path) {
     return &p;
 }
 
+bool Renderer::ready(const std::vector<DrawOp>& ops) {
+    bool all = true;
+    for (const DrawOp& op : ops) {
+        if (op.source.kind != LayerSource::Kind::Image || pictures_.count(op.source.path)) continue;
+        if (!files_.locate(op.source.path)) return false;  // (the frame that draws it reads it, or finds it missing)
+        if (loader().ready(op.source.path)) picture(op.source.path);
+        else loader().request(op.source.path, true), all = false;
+    }
+    return all;
+}
+
+void Renderer::uploadAhead() {
+    if (!loader_ || pictureBytes_ > budget_ / 2) return;
+    if (const std::optional<std::string> path = loader_->firstReady()) picture(*path);
+}
+
 void Renderer::preparePictures(const ig::Frame& frame) {
     // Every new picture of the frame handed to the workers at once; then each taken in draw order and uploaded here,
     // before the back buffer is bound, so that no draw waits on a read and the GPU never leaves the frame midway.
@@ -521,7 +548,8 @@ void Renderer::evictPictures() {
 Renderer::TextTexture* Renderer::textTexture(const std::shared_ptr<const ig::TextBitmap>& bitmap) {
     const ig::TextBitmap& bm = *bitmap;
     if (bm.textureWidth <= 0 || bm.textureHeight <= 0 ||
-        bm.argb.size() != static_cast<size_t>(bm.textureWidth) * static_cast<size_t>(bm.textureHeight)) {
+        bm.argb.size() != static_cast<size_t>(bm.textureWidth) * static_cast<size_t>(bm.textureHeight) ||
+        bm.rows.size() != static_cast<size_t>(bm.textureHeight)) {
         return nullptr;
     }
     auto it = texts_.find(bitmap.get());
@@ -547,6 +575,7 @@ Renderer::TextTexture* Renderer::textTexture(const std::shared_ptr<const ig::Tex
         int first = -1, last = -1;
         for (int y = 0; y < bm.textureHeight; ++y) {
             const size_t at = static_cast<size_t>(y) * w;
+            if (bm.rows[static_cast<size_t>(y)] == entry.shown->rows[static_cast<size_t>(y)]) continue;
             if (std::memcmp(&bm.argb[at], &entry.shown->argb[at], w * 4) != 0) {
                 if (first < 0) first = y;
                 last = y;
@@ -858,7 +887,19 @@ void Renderer::drawBetween(const ig::Frame& frame, const ig::BetweenPlan& plan, 
     }
     beginDraws(betweenFbo_);
     auto item = plan.items.begin();
-    for (size_t i = 0; i < frame.ops.size(); ++i) {
+    auto entering = plan.entering.begin();
+    const auto enter = [&](size_t before) {
+        for (; entering != plan.entering.end() && entering->before <= before; ++entering) {
+            ig::Pose at = ig::poseOf(entering->op);
+            at.alpha *= f;
+            pose_ = &at;
+            draw(entering->op);
+            pose_ = nullptr;
+        }
+    };
+    for (const DrawOp& op : plan.nextOps) draw(op);
+    for (size_t i = 0; !plan.begins && i < frame.ops.size(); ++i) {
+        enter(i);
         ig::Pose at;
         if (item != plan.items.end() && item->op == i) {
             at = ig::mix(item->from, item->to, f);
@@ -868,11 +909,12 @@ void Renderer::drawBetween(const ig::Frame& frame, const ig::BetweenPlan& plan, 
         draw(frame.ops[i]);
         pose_ = nullptr;
     }
-    if (frame.transition && snapshot_.tex) {
+    enter(SIZE_MAX);
+    if ((frame.transition || plan.begins) && snapshot_.tex) {
         const float none[4] = {0, 0, 0, 0};
         ig::Pose at{0, 0, kFrameW, kFrameH, 0, 0, kFrameW, kFrameH, 0};
         if (plan.transition) {
-            at.alpha = plan.transitionFrom + (plan.transitionTo - plan.transitionFrom) * f;
+            at.alpha = std::clamp(plan.transitionFrom + (plan.transitionTo - plan.transitionFrom) * f, 0.0f, 255.0f);
             pose_ = &at;
         }
         quad(snapshot_.tex, snapshot_.w, snapshot_.h, false, none, 0, 0, kFrameW, kFrameH, 0, 0, kFrameW, kFrameH,

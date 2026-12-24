@@ -58,6 +58,12 @@ public:
     // Nyanroid's read-ahead (nothing drawn changes): `path`'s picture read and decoded on a worker thread, so that
     // its first draw only uploads it. Pictures the archives do not hold are left to their draw.
     void prefetch(const std::string& path);
+    // Smooth motion's draws of the next frame: whether its pictures are on the GPU, asking for those that are not (no
+    // draw between two frames waits for one).
+    bool ready(const std::vector<ig::DrawOp>& ops);
+    // One of the pictures read ahead onto the GPU, if there is one decoded: a refresh with time to spare takes it, so
+    // that a new scene's frame has none left to upload.
+    void uploadAhead();
     // The time execute() spent reading, decoding and uploading pictures since the last call (ms), and how many.
     std::pair<double, int> takeLoadTime();
     // Where Movie sources take their texels (null: a movie layer draws nothing). Read on the thread that draws.

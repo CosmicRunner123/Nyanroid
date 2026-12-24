@@ -62,10 +62,19 @@ struct BetweenPlan {
         size_t op = 0;  // in now.ops
         Pose from, to;
     };
+    // A draw only `next` has, at so low an alpha that it is a fade's first step: it comes up from nothing.
+    struct Entering {
+        size_t before = 0;  // drawn before now.ops[before]
+        DrawOp op;
+    };
     std::vector<Item> items;  // in draw order
-    bool transition = false;  // the transition snapshot's alpha moves too
+    std::vector<Entering> entering;  // in draw order
+    // A transition begins between the two: the picture is `next`'s draws under the snapshot of `now`'s.
+    bool begins = false;
+    std::vector<DrawOp> nextOps;
+    bool transition = false;  // the transition snapshot's alpha moves too (these two are clamped to 0..255 once mixed)
     float transitionFrom = 0, transitionTo = 0;
-    bool moves() const { return transition || !items.empty(); }
+    bool moves() const { return transition || !items.empty() || !entering.empty(); }
 };
 BetweenPlan planBetween(const Frame& now, const Frame& next);
 
