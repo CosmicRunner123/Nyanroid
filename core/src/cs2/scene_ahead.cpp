@@ -117,11 +117,12 @@ void ScenePlayer::foreseeLog(uint32_t id) {
 
 void ScenePlayer::lookAhead() {
     // Once per stop of the story. Nothing here changes the scene or its variables: the lines are
-    // only read, a line under an `if` not at all, and a guess that turns out wrong is not used.
+    // only read, one under an `if` when a plain test of a number holds, and a wrong guess is not used.
     if (!loadAhead_ || foreseen_ || !scene_ || state_ == State::Running) return;
     const std::tuple<std::string, size_t, bool> at{sceneName_, pc_, skipping_};
     if (at == lookedFrom_) return;
     lookedFrom_ = at;
+    if (calledScenes_.size() >= 32) calledScenes_.clear();
 
     std::vector<std::string> models;
     std::vector<std::shared_ptr<const EmoteModel>> held;
@@ -161,10 +162,43 @@ void ScenePlayer::lookAhead() {
         }
         return out;
     };
-    const auto& lines = scene_->lines();
+    // Plain `#<n> = <number>` lines on the way: event pictures' scenes take their numbers so.
+    std::map<int32_t, int32_t> ints;
+    auto number = [&](const std::string& s, int32_t& out) {
+        if (plain(s, out)) return true;
+        int32_t n = 0;
+        if (!s.starts_with('#') || s.ends_with('%') || !plain(s.substr(1), n)) return false;
+        const auto it = ints.find(n);
+        out = it != ints.end() ? it->second : vars_.get(n);
+        return true;
+    };
+    // The command after an `if (#<n> == <number>)` that holds as things stand; else nothing.
+    auto passed = [&](std::string_view text) {
+        const size_t open = text.find('('), close = text.find(')');
+        if (open == std::string_view::npos || close == std::string_view::npos || close < open) return std::string();
+        const std::string test(text.substr(open + 1, close - open - 1));
+        const size_t eq = test.find("==");
+        int32_t a = 0, b = 0;
+        if (eq == std::string::npos) return std::string();
+        const auto l = wordsOf(test.substr(0, eq)), r = wordsOf(test.substr(eq + 2));
+        if (l.size() != 1 || r.size() != 1 || !number(l[0], a) || !number(r[0], b) || a != b) return std::string();
+        const size_t from = text.find_first_not_of(" \t", close + 1);
+        return from == std::string_view::npos ? std::string() : std::string(text.substr(from));
+    };
+    struct Place {
+        const CstScene* scene;
+        size_t k;
+    };
+    std::vector<Place> places;  // the scene, over those whose `call` it returns to
+    for (const auto& c : callStack_) places.push_back({&c.scene, c.pc});
+    places.push_back({&*scene_, pc_});
     int inputs = 0;
-    for (size_t k = pc_; k < lines.size() && k < pc_ + kLinesAhead; ++k) {
-        const CstLine& line = lines[k];
+    for (size_t looked = 0; looked < kLinesAhead && !places.empty(); ++looked) {
+        if (places.back().k >= places.back().scene->lines().size()) {
+            places.pop_back();
+            continue;
+        }
+        const CstLine& line = places.back().scene->lines()[places.back().k++];
         if ((line.type == CstLineType::Input || line.type == CstLineType::Page) && ++inputs > (skipping_ ? kInputsSkipping : kInputsAhead)) break;
         if (line.type != CstLineType::Command || line.text.empty()) continue;
         // A sound under an `if` is read too, whichever way the test goes (both ways often name the
@@ -176,6 +210,18 @@ void ScenePlayer::lookAhead() {
             while (guarded.starts_with(' ') || guarded.starts_with('\t')) guarded.remove_prefix(1);
         }
         int32_t channel = 0;
+        if (line.text.starts_with('#')) {
+            const auto words = wordsOf(line.text);
+            int32_t n = 0, v = 0;
+            if (words.size() == 3 && words[1] == "=" && plain(words[0].substr(1), n) && plain(words[2], v)) ints[n] = v;
+            continue;
+        }
+        if (line.text.starts_with("call ")) {
+            const auto words = wordsOf(line.text);
+            const CstScene* called = words.size() >= 2 && places.size() < callStack_.size() + 3 ? calledScene(words[1]) : nullptr;
+            if (called) places.push_back({called, 0});
+            continue;
+        }
         if (line.text.starts_with("str ")) {  // as ScenePlayer's `str`
             const auto words = wordsOf(expand(line.text));
             int32_t n = 0;
@@ -197,14 +243,16 @@ void ScenePlayer::lookAhead() {
             ++most;
             continue;
         }
-        const bool bank = line.text.starts_with("mpl ");
+        const std::string text0 = line.text.starts_with("if") ? passed(line.text) : line.text;
+        const bool bank = text0.starts_with("mpl ");
         Layer layer = Layer::Mpl;
         if (!bank) {
-            if (line.text.starts_with("bg ")) layer = Layer::Bg;
-            else if (line.text.starts_with("cg ")) layer = Layer::Cg;
-            else if (line.text.starts_with("eg ")) layer = Layer::Eg;
-            else if (line.text.starts_with("fg ")) layer = Layer::Fg;
-            else if (line.text.starts_with("fw ")) layer = Layer::Fw;
+            const std::string_view word = std::string_view(text0).substr(0, text0.find_first_of(" \t"));
+            if (word == "bg") layer = Layer::Bg;
+            else if (word == "cg") layer = Layer::Cg;
+            else if (word == "eg") layer = Layer::Eg;
+            else if (word == "fg") layer = Layer::Fg;
+            else if (word == "fw") layer = Layer::Fw;
             else if (sounds.size() < kSoundsAhead &&
                      (guarded.starts_with("pcm ") || guarded.starts_with("se ") || guarded.starts_with("bgm "))) {
                 // `pcm [channel] [loop] <name>`
@@ -220,10 +268,17 @@ void ScenePlayer::lookAhead() {
                 continue;
             } else continue;
         }
-        const std::string text = line.text.find('%') != std::string::npos ? assets_.expand(line.text) : line.text;
+        const std::string text = text0.find('%') != std::string::npos ? assets_.expand(text0) : text0;
         const auto args = wordsOf(expand(text));
         int32_t n = 0, v = 0;
-        if (args.size() < 2 || !plain(args[1], n)) continue;
+        if (args.size() == 1 && !bank) {  // every slot of the layer cleared, its record too
+            for (const auto& [i, now] : pending_.layer(layer)) slots.insert_or_assign({layer, i}, newSlot(layer, i));
+            for (auto& [at, img] : slots) {
+                if (at.first == layer) img = newSlot(layer, at.second);
+            }
+            continue;
+        }
+        if (args.size() < 2 || !number(args[1], n)) continue;
         if (bank) {
             if (args.size() < 3 || models.size() >= kModelsAhead) continue;
             const auto r = emoteProfiles_.resolve(args[2]);
@@ -270,6 +325,21 @@ void ScenePlayer::lookAhead() {
 
     modelsHeld_ = std::move(held);
     wantModels(models);
+}
+
+const CstScene* ScenePlayer::calledScene(const std::string& name) {
+    if (auto it = calledScenes_.find(name); it != calledScenes_.end()) return it->second ? &*it->second : nullptr;
+    if (calledScenes_.size() >= 32) return nullptr;  // enough for one look (lookAhead makes room)
+    std::optional<CstScene> scene;
+    const auto ref = assets_.find(name + ".cst");
+    if (ref && ref->entry->length <= 4096) {  // a few lines that put up a picture
+        try {
+            scene = CstScene::parse(ref->archive->read(*ref->entry));
+        } catch (const Error&) {
+        }
+    }
+    const auto& kept = calledScenes_.emplace(name, std::move(scene)).first->second;
+    return kept ? &*kept : nullptr;
 }
 
 void ScenePlayer::wantModels(const std::vector<std::string>& models) {

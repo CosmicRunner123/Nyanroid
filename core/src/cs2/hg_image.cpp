@@ -847,7 +847,7 @@ namespace {
 // A window's sum, sum over k of c_k x weight_k, is the slow loop's exact integer, kept running
 // along the line: the weights are q x (r + 1 - |d|) plus boxes of weight 1 (weight(d) =
 // q(r + 1 - |d|) + floor((m(r + 1 - |d|) + r / 2) / (r + 1)) with 256 = q(r + 1) + m, the second
-// term rising by at most 1 per step toward the middle), and a triangle or a box moves along by
+// term rising by at most 1 per step toward the middle, or the same from q + 1 down), and a triangle or a box moves along by
 // adding the pixels it takes in and taking off those it leaves (mod 2^32: the sums fit 32 bits,
 // so the wrapped differences are the same numbers). A clear pixel counts as the window's average
 // colour, the opaque ones' sum over their count; a window with a see-through (not clear, not
@@ -860,15 +860,26 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
     for (int32_t d = -r; d <= r; ++d) weight[static_cast<size_t>(d + r)] = static_cast<uint32_t>(((r + 1 - std::abs(d)) * 256 + r / 2) / (r + 1));
     const uint32_t scale = 0x10000u / static_cast<uint32_t>(r + 1);
     auto round24 = [](uint32_t v) { return static_cast<uint8_t>((v >> 24) + ((v >> 23) & 1)); };
-    // weight(d) = q x (r + 1 - |d|) + the number of boxes whose half-width is >= |d|.
-    const uint32_t q = 256u / static_cast<uint32_t>(r + 1);
+    // weight(d) = q x (r + 1 - |d|) + the number of boxes whose half-width is >= |d|; or with q one
+    // more, less such a number: whichever has fewer boxes (256 mod (r + 1) of them, or the rest).
+    const uint32_t less = 256u / static_cast<uint32_t>(r + 1), over = 256u % static_cast<uint32_t>(r + 1);
+    const bool minus = over > static_cast<uint32_t>(r + 1) - over;
+    const uint32_t q = minus ? less + 1 : less;
     std::vector<size_t> boxWidth;
     bool split = true;
     for (int32_t d = 0; d <= r; ++d) {
-        const int64_t res = static_cast<int64_t>(weight[static_cast<size_t>(r + d)]) - static_cast<int64_t>(q) * (r + 1 - d);
-        const int64_t next = d < r ? static_cast<int64_t>(weight[static_cast<size_t>(r + d + 1)]) - static_cast<int64_t>(q) * (r - d) : 0;
+        const int64_t sign = minus ? -1 : 1;
+        const int64_t res = sign * (static_cast<int64_t>(weight[static_cast<size_t>(r + d)]) - static_cast<int64_t>(q) * (r + 1 - d));
+        const int64_t next = d < r ? sign * (static_cast<int64_t>(weight[static_cast<size_t>(r + d + 1)]) - static_cast<int64_t>(q) * (r - d)) : 0;
         if (res - next == 1) boxWidth.push_back(static_cast<size_t>(d));
         else if (res != next) split = false;
+    }
+    // A pixel on, a box gains the pixel past its right end and loses its leftmost (from the middle);
+    // the other way round when the boxes are taken off.
+    std::vector<ptrdiff_t> gain, lose;
+    for (const size_t b : boxWidth) {
+        gain.push_back(static_cast<ptrdiff_t>(b) + 1), lose.push_back(-static_cast<ptrdiff_t>(b));
+        if (minus) std::swap(gain.back(), lose.back());
     }
     const int32_t len = vertical ? h : w, lines = vertical ? w : h, padded = len + 2 * r;
     const int32_t group = vertical ? 32 : 1;
@@ -887,6 +898,8 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
         std::vector<V4> boxV(nBoxes);
         std::vector<uint32_t> boxC(nBoxes);
         const size_t* const bw = boxWidth.data();
+        const ptrdiff_t* const in = gain.data();
+        const ptrdiff_t* const gone = lose.data();
         const bool fast = split;
         // The opaque columns' pixels row by row, and their sums (vertical only).
         std::vector<V4> xgs(vertical ? (static_cast<size_t>(padded) + 2) * static_cast<size_t>(group) : 0), xqgs(xgs.size()),
@@ -927,7 +940,7 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                         V4 v = {0, 0, 0, 0}, d = v;
                         for (size_t k = 0; k <= 2 * R; ++k) v += static_cast<uint32_t>(R + 1 - (k > R ? k - R : R - k)) * xq[k * G + g];
                         for (size_t b = 0; b < nBoxes; ++b) {
-                            for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) v += xg[k * G + g];
+                            for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) v = minus ? v - xg[k * G + g] : v + xg[k * G + g];
                         }
                         for (size_t k = 0; k <= R; ++k) d -= xq[k * G + g];
                         for (size_t k = R + 1; k <= 2 * R + 1; ++k) d += xq[k * G + g];
@@ -936,18 +949,18 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                     for (size_t i = 0; i < static_cast<size_t>(len); ++i) {
                         const size_t c = i + R;
                         uint8_t* dst = row(static_cast<int32_t>(i)) + static_cast<size_t>(l0) * 4;
-                        const V4* in = xq + (c + R + 2) * G;
+                        const V4* right = xq + (c + R + 2) * G;
                         const V4* mid = xq + (c + 1) * G;
-                        const V4* gone = xq + (c - R) * G;
+                        const V4* left = xq + (c - R) * G;
                         for (size_t g = 0; g < G; ++g) {
                             const V4 v = sum[g];
                             store4(dst + g * 4, (v >> 24) + ((v >> 23) & 1u));
                             sum[g] += diff[g];
-                            diff[g] += in[g] + gone[g] - mid[g] - mid[g];
+                            diff[g] += right[g] + left[g] - mid[g] - mid[g];
                         }
                         for (size_t b = 0; b < nBoxes; ++b) {
-                            const V4* add = xg + (c + bw[b] + 1) * G;
-                            const V4* sub = xg + (c - bw[b]) * G;
+                            const V4* add = xg + static_cast<size_t>(static_cast<ptrdiff_t>(c) + in[b]) * G;
+                            const V4* sub = xg + static_cast<size_t>(static_cast<ptrdiff_t>(c) + gone[b]) * G;
                             for (size_t g = 0; g < G; ++g) sum[g] += add[g] - sub[g];
                         }
                     }
@@ -995,16 +1008,17 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                     V4 sum = {0, 0, 0, 0}, diff = sum;
                     for (size_t k = 0; k <= 2 * R; ++k) sum += static_cast<uint32_t>(R + 1 - (k > R ? k - R : R - k)) * xq[k];
                     for (size_t b = 0; b < nBoxes; ++b) {
-                        for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) sum += x[k];
+                        for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) sum = minus ? sum - x[k] : sum + x[k];
                     }
                     for (size_t k = 0; k <= R; ++k) diff -= xq[k];
                     for (size_t k = R + 1; k <= 2 * R + 1; ++k) diff += xq[k];
                     uint8_t* o = &out[static_cast<size_t>(g) * static_cast<size_t>(len) * 4];
                     for (size_t i = 0; i < static_cast<size_t>(len); ++i, o += 4) {
                         const size_t c = i + R;
+                        const V4* const at = x + c;
                         store4(o, (sum >> 24) + ((sum >> 23) & 1u));
                         sum += diff;
-                        for (size_t b = 0; b < nBoxes; ++b) sum += x[c + bw[b] + 1] - x[c - bw[b]];
+                        for (size_t b = 0; b < nBoxes; ++b) sum += at[in[b]] - at[gone[b]];
                         diff += xq[c + R + 2] + xq[c - R] - xq[c + 1] - xq[c + 1];
                     }
                     continue;
@@ -1039,10 +1053,10 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                     const size_t c = i + R;  // the middle; the window is [i, i + 2r]
                     if (fast && see == 0 && clears < 2 * R + 1) {
                         V4 v = q * T;
-                        for (size_t b = 0; b < nBoxes; ++b) v += bv[b];
+                        for (size_t b = 0; b < nBoxes; ++b) v = minus ? v - bv[b] : v + bv[b];
                         if (clears) {
                             uint32_t cw = q * tc;
-                            for (size_t b = 0; b < nBoxes; ++b) cw += bc[b];
+                            for (size_t b = 0; b < nBoxes; ++b) cw = minus ? cw - bc[b] : cw + bc[b];
                             const uint32_t m = 2 * static_cast<uint32_t>(R) + 1 - clears;
                             for (int ch = 0; ch < 3; ++ch) v[ch] += whole[ch] / m * cw;
                         }

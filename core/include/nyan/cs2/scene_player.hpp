@@ -786,6 +786,8 @@ private:
     uint64_t picturesSerial_ = 0;
     std::tuple<std::string, size_t, bool> lookedFrom_;
     bool foreseen_ = false;  // the lists are a coming load's (foresee)
+    std::map<std::string, std::optional<CstScene>> calledScenes_;  // short scenes the look ahead went into
+    const CstScene* calledScene(const std::string& name);
     void wantModels(const std::vector<std::string>& models);
     std::map<std::string, std::vector<float>> lipTables_;  // voice + settings -> mouth value per frame
     std::set<std::string> lipLevels_;  // lipTables_ keys read from `.lv` levels
