@@ -1,7 +1,7 @@
 #include "nyan/cs2/hg_image.hpp"
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +34,18 @@ public:
     }
 
     uint32_t eliasGamma() {
+        // Away from the end, 57 bits or more at once; a code is its zeros, a one and as many bits.
+        if (const size_t at = pos_ >> 3; at + 8 <= data_.size()) {
+            const uint64_t w = (readLE32(data_.data() + at) | static_cast<uint64_t>(readLE32(data_.data() + at + 4)) << 32) >> (pos_ & 7);
+            const int digits = w ? std::countr_zero(w) : 64;
+            if (digits <= 28) {
+                uint64_t rest = w >> digits >> 1;
+                uint32_t value = 1;
+                for (int k = 0; k < digits; ++k, rest >>= 1) value = value << 1 | static_cast<uint32_t>(rest & 1);
+                pos_ += 2 * static_cast<size_t>(digits) + 1;
+                return value;
+            }
+        }
         int digits = 0;
         while (!bit()) {
             if (++digits > 31) fail("HG command stream has an invalid Elias gamma code");
@@ -56,15 +68,24 @@ Bytes unrle(ByteSpan data, ByteSpan cmd) {
     uint32_t total = bits.eliasGamma();
     if (total > 512u * 1024 * 1024) fail("HG image too large");
 
-    Bytes out(total, 0);
+    Bytes out = takePixels(total);  // every byte written below
+    uint8_t* const o = out.data();
     size_t outPos = 0, dataPos = 0;
+    // Most runs are short: 16 bytes are written whatever is asked where there is room, the next run
+    // writes over the rest.
     while (outPos < total) {
         uint32_t n = bits.eliasGamma();
         if (n > total - outPos) fail("HG zero-run overflows output");
+        const bool room = n <= 16 && total - outPos >= 16;
         if (copy) {
             if (n > data.size() - dataPos) fail("HG zero-run overflows input");
-            std::memcpy(out.data() + outPos, data.data() + dataPos, n);
+            if (room && data.size() - dataPos >= 16) std::memcpy(o + outPos, data.data() + dataPos, 16);
+            else std::memcpy(o + outPos, data.data() + dataPos, n);
             dataPos += n;
+        } else if (room) {
+            std::memset(o + outPos, 0, 16);
+        } else {
+            std::memset(o + outPos, 0, n);
         }
         outPos += n;
         copy = !copy;
@@ -72,21 +93,50 @@ Bytes unrle(ByteSpan data, ByteSpan cmd) {
     return out;
 }
 
-struct WeightTables {
-    std::array<uint32_t, 256> t[4];
-    WeightTables() {
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t v = ((i & 0xC0) << 18) | ((i & 0x30) << 12) | ((i & 0x0C) << 6) | (i & 0x03);
-            t[3][i] = v;
-            t[2][i] = v << 2;
-            t[1][i] = v << 4;
-            t[0][i] = v << 6;
-        }
-    }
-};
-
 inline uint8_t unpackSigned(uint8_t c) {
     return (c & 1) ? static_cast<uint8_t>((c >> 1) ^ 0xFF) : static_cast<uint8_t>(c >> 1);
+}
+
+// The image's bytes from the four streams' 2-bit parts: byte 4i + k takes bits 2k of s1[i] (its top
+// two), s2[i], s3[i] and s4[i], then the sign folded back (unpackSigned).
+void weave(const uint8_t* s1, const uint8_t* s2, const uint8_t* s3, const uint8_t* s4, uint8_t* o, size_t n) {
+    typedef uint8_t B16 __attribute__((vector_size(16)));
+    size_t i = 0;
+#if defined(__SSE2__) || defined(__ARM_NEON)
+    auto load = [](const uint8_t* p) {
+        B16 v;
+        std::memcpy(&v, p, 16);
+        return v;
+    };
+    for (; i + 16 <= n; i += 16, o += 64) {
+        const B16 a = load(s1 + i), b = load(s2 + i), c = load(s3 + i), d = load(s4 + i);
+        auto part = [&](int k) {
+            const B16 v = (((a >> 2 * k) & 3) << 6) | (((b >> 2 * k) & 3) << 4) | (((c >> 2 * k) & 3) << 2) | ((d >> 2 * k) & 3);
+            return (v >> 1) ^ (B16{} - (v & 1));
+        };
+        const B16 p[4] = {part(0), part(1), part(2), part(3)};
+#if defined(__SSE2__)
+        __m128i q[4];
+        std::memcpy(q, p, sizeof q);
+        const __m128i lo = _mm_unpacklo_epi8(q[0], q[1]), hi = _mm_unpackhi_epi8(q[0], q[1]);
+        const __m128i lo2 = _mm_unpacklo_epi8(q[2], q[3]), hi2 = _mm_unpackhi_epi8(q[2], q[3]);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o), _mm_unpacklo_epi16(lo, lo2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 16), _mm_unpackhi_epi16(lo, lo2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 32), _mm_unpacklo_epi16(hi, hi2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 48), _mm_unpackhi_epi16(hi, hi2));
+#else
+        uint8x16x4_t q;
+        std::memcpy(&q, p, sizeof q);
+        vst4q_u8(o, q);
+#endif
+    }
+#endif
+    for (; i < n; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            *o++ = unpackSigned(static_cast<uint8_t>((((s1[i] >> 2 * k) & 3) << 6) | (((s2[i] >> 2 * k) & 3) << 4) |
+                                                     (((s3[i] >> 2 * k) & 3) << 2) | ((s4[i] >> 2 * k) & 3)));
+        }
+    }
 }
 
 uint32_t strideFor(uint32_t width, uint32_t depthBytes) {
@@ -142,28 +192,26 @@ Bytes hgProcessImage(ByteSpan rleData, ByteSpan rleCmd, uint32_t width, uint32_t
     size_t expected = static_cast<size_t>(stride) * height;
     if (unrled.size() < expected || unrled.size() % 4 != 0) fail("HG image data size mismatch");
 
-    static const WeightTables tables;
-    Bytes out(unrled.size());
-    size_t quarter = unrled.size() / 4;
+    Bytes out = takePixels(unrled.size());
+    const size_t quarter = unrled.size() / 4;
     const uint8_t* s1 = unrled.data();
-    const uint8_t* s2 = s1 + quarter;
-    const uint8_t* s3 = s2 + quarter;
-    const uint8_t* s4 = s3 + quarter;
-    uint8_t* o = out.data();
-    for (size_t i = 0; i < quarter; ++i) {
-        uint32_t v = tables.t[0][s1[i]] | tables.t[1][s2[i]] | tables.t[2][s3[i]] | tables.t[3][s4[i]];
-        *o++ = unpackSigned(static_cast<uint8_t>(v));
-        *o++ = unpackSigned(static_cast<uint8_t>(v >> 8));
-        *o++ = unpackSigned(static_cast<uint8_t>(v >> 16));
-        *o++ = unpackSigned(static_cast<uint8_t>(v >> 24));
-    }
+    weave(s1, s1 + quarter, s1 + 2 * quarter, s1 + 3 * quarter, out.data(), quarter);
+    recyclePixels(std::move(unrled));
 
     // Undo delta filtering: first row against the pixel to the left, later rows against the row above.
     for (uint32_t x = depthBytes; x < stride; ++x) out[x] += out[x - depthBytes];
     for (uint32_t y = 1; y < height; ++y) {
         uint8_t* line = out.data() + static_cast<size_t>(y) * stride;
         const uint8_t* prev = line - stride;
-        for (uint32_t x = 0; x < stride; ++x) line[x] += prev[x];
+        uint32_t x = 0;
+        for (; x + 16 <= stride; x += 16) {
+            typedef uint8_t B16 __attribute__((vector_size(16)));
+            B16 a, b;
+            std::memcpy(&a, line + x, 16), std::memcpy(&b, prev + x, 16);
+            a += b;
+            std::memcpy(line + x, &a, 16);
+        }
+        for (; x < stride; ++x) line[x] += prev[x];
     }
     out.resize(expected);
     return out;
@@ -344,7 +392,7 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
     RgbaImage out;
     out.width = f.width;
     out.height = f.height;
-    out.pixels.resize(static_cast<size_t>(f.width) * f.height * 4);
+    out.pixels = takePixels(static_cast<size_t>(f.width) * f.height * 4);  // every pixel written below
 
     switch (f.encoding) {
     case HgEncoding::Standard: {
@@ -357,13 +405,22 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
         for (uint32_t y = 0; y < f.height; ++y) {
             const uint8_t* src = bgr.data() + static_cast<size_t>(f.height - 1 - y) * stride;
             uint8_t* dst = out.pixels.data() + static_cast<size_t>(y) * f.width * 4;
-            for (uint32_t x = 0; x < f.width; ++x, src += depthBytes, dst += 4) {
+            uint32_t x = 0;
+            for (; depthBytes == 4 && x + 4 <= f.width; x += 4, src += 16, dst += 16) {  // little-endian words
+                typedef uint32_t W4 __attribute__((vector_size(16)));
+                W4 v;
+                std::memcpy(&v, src, 16);
+                v = (v & 0xff00ff00u) | ((v >> 16) & 0xffu) | ((v & 0xffu) << 16);
+                std::memcpy(dst, &v, 16);
+            }
+            for (; x < f.width; ++x, src += depthBytes, dst += 4) {
                 dst[0] = src[2];
                 dst[1] = src[1];
                 dst[2] = src[0];
                 dst[3] = depthBytes == 4 ? src[3] : 0xFF;
             }
         }
+        recyclePixels(std::move(bgr));
         break;
     }
     case HgEncoding::Jpeg:
@@ -423,11 +480,12 @@ RgbaImage HgImage::decodeFull(size_t frameIndex) const {
 
 namespace {
 std::mutex poolMutex;
-std::vector<Bytes> pool;  // at most two, the larger kept
+std::vector<Bytes> pool;  // at most kPooled, the larger kept
+constexpr size_t kPooled = 3;
 }  // namespace
 
 Bytes takePixels(size_t n) {
-    {
+    if (n >= (size_t{1} << 20)) {
         std::lock_guard<std::mutex> lock(poolMutex);
         for (size_t i = 0; i < pool.size(); ++i) {
             if (pool[i].capacity() >= n) {
@@ -447,7 +505,7 @@ void recyclePixels(Bytes&& b) {
     std::lock_guard<std::mutex> lock(poolMutex);
     pool.push_back(std::move(b));
     std::sort(pool.begin(), pool.end(), [](const Bytes& x, const Bytes& y) { return x.capacity() > y.capacity(); });
-    if (pool.size() > 2) pool.resize(2);
+    if (pool.size() > kPooled) pool.resize(kPooled);
 }
 
 namespace {
