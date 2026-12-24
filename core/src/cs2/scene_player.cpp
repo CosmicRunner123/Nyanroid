@@ -3685,9 +3685,15 @@ Motion ScenePlayer::mcFade(const std::vector<std::string>& args, uint64_t at, in
 // image's z does nothing. A plane's goes to its render node (native 84, Fruit 0x06a9f6, Nekopara
 // 0x08dbaf), whose draw puts a vertex with z off 0 in perspective (grisaia.exe 0x531b20 ->
 // 0x533840 / 0x533a40 -> 0x52e8c0; StageRenderer::PlaneXform), so the plane sways larger and
-// smaller about its position. An `@` in x, y or z stands for whatever the calculator's `@` was last
-// set to (the handler calls native 213 without 212): fitted as 0. Amakano Second Season+ is the one
-// game that shakes z, by `@+2` in some scenes and by a plain 1 or 5 in its others.
+// smaller about its position. Amakano Second Season+ is the one game that shakes z, by `@+2` in some
+// scenes and by a plain 1 or 5 in its others.
+// An `@` in x, y or z is whatever the calculator's `@` was last set to (the handler, Second
+// Season+'s sscript 0x033726, calls native 213 without 212), which is 0. The FE scripts share the
+// calculator (Happiness 2: native 209 makes it, 0x54c4a0; 0x555250 hands it to the FE with message
+// 0x151) and every FE line first sets `@` to its event's number (0x677900), 0 for the script
+// proper (0x663290; 0x664820 puts it back after an event); the message window runs lines every
+// frame. Only a command of the same frame could leave another value, and the few that stand before
+// such a shake leave 0 too (a quake's z, a load's z, the y of an image never moved up or down).
 Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint64_t at) {
     Motion m;
     m.kind = Motion::Kind::Shake;
