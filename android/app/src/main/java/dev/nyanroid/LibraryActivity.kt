@@ -500,6 +500,7 @@ class LibraryActivity : Activity() {
     private fun launch(uri: Uri) {
         if (checkingFonts) return
         checkingFonts = true
+        showLoading(uri)
         val key = uri.toString()
         Thread {
             // A game whose exe hides its archives' key: work it out first (once), saying so.
@@ -539,6 +540,7 @@ class LibraryActivity : Activity() {
                     if (!skip) prefs.edit().putString(okKey, fingerprint).apply()
                     start(uri)
                 } else {
+                    hideLoading()
                     warnMissingFonts(uri, missing, flowers)
                 }
             }
@@ -546,7 +548,36 @@ class LibraryActivity : Activity() {
     }
 
     private fun start(uri: Uri) {
-        startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_FOLDER, uri.toString()))
+        startActivity(Intent(this, GameActivity::class.java)
+            .putExtra(GameActivity.EXTRA_FOLDER, uri.toString())
+            .putExtra(GameActivity.EXTRA_TITLE, titleOf(uri)))
+    }
+
+    private fun titleOf(uri: Uri): String = prefs.getString("title:$uri", null) ?: uri.lastPathSegment.orEmpty()
+
+    // Shown from the tap until the game's own screen, which shows the same, covers the library.
+    private var loadingView: LoadingView? = null
+
+    private fun showLoading(uri: Uri) {
+        hideLoading()
+        loadingView = LoadingView(this, titleOf(uri)).also {
+            addContentView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    private fun hideLoading() {
+        loadingView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        loadingView = null
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!checkingFonts) hideLoading()  // a start asked for in the background may not have happened
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!checkingFonts) hideLoading()
     }
 
     private fun warnMissingFonts(uri: Uri, missing: Array<String>, flowers: Boolean = false) {
