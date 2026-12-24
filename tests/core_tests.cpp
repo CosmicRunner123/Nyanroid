@@ -5032,6 +5032,100 @@ std::string fesFile(const std::string& text) {
     return out + z;
 }
 
+// An image is drawn once a DISP column or `disp` shows it and only when a row gave it a PRI (`pri`
+// does not count): an array element no such row reaches is never drawn. A button without a PRI is
+// still hit, under every button that has one.
+void testUndrawnObjects() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-undrawn-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"shown.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE late\nCIMAGE never\nCIMAGE row[3]\nCIMAGE raised\nBUTTON low\nBUTTON high\n"
+                              "#OBJECT SIZE PRI DISP\npl 640,480 10 1\n"
+                              "#OBJECT COLOR SIZE PL PRI\nlate 0xFF000001 8,8 pl 1\nnever 0xFF000002 8,8 pl 1\n"
+                              "#OBJECT COLOR SIZE PL DISP\nrow 0xFF000003 8,8 pl 1\nraised 0xFF000004 8,8 pl 1\n"
+                              "#OBJECT PRI\nrow[0] 1\nrow[2] 1\n"
+                              "#OBJECT SIZE PL ENABLE\nlow 100,100 pl 1\nhigh 10,10 pl 1\n"
+                              "#OBJECT PRI\nhigh 0\n"
+                              "#START\nraised pri 5\nwait 5\nlate disp 1\nnext WAIT\n#WAIT\n"
+                              "nothing\n#low.RELEASE_L\n$1 = 1\n#high.RELEASE_L\n$1 = 2\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "shown", 0, nullptr, nullptr);
+        CHECK_EQ(fes != nullptr, true);
+        if (fes) {
+            auto count = [&](uint64_t f, uint32_t color) {
+                int n = 0;
+                for (const auto& q : fes->draw(f)) n += (q.color & 0xFFFFFF) == color;
+                return n;
+            };
+            fes->tick(1);
+            CHECK_EQ(count(1, 1), 0);  // hidden until its `disp 1`
+            for (uint64_t f = 2; f <= 12; ++f) fes->tick(f);
+            CHECK_EQ(count(12, 1), 1);
+            CHECK_EQ(count(12, 2), 0);
+            CHECK_EQ(count(12, 3), 2);
+            CHECK_EQ(count(12, 4), 0);
+            fes->click(5, 5);
+            CHECK_EQ(vars.get(1), 2);
+            fes->click(50, 50);
+            CHECK_EQ(vars.get(1), 1);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+// A made-up executable whose version resource lies outside .rsrc: the directory is followed there;
+// with no directory .rsrc is searched.
+void testPeFileVersion() {
+    auto build = [](bool directory) {
+        nyan::Bytes b(0x800);
+        auto w32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) b[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+        b[0] = 'M', b[1] = 'Z';
+        w32(0x3C, 0x40);
+        w32(0x40, 0x4550);
+        b[0x46] = 2;                    // two sections
+        b[0x54] = 0xE0;                 // the optional header's size
+        b[0x58] = 0x0B, b[0x59] = 0x01;  // PE32
+        if (directory) w32(0x58 + 96 + 16, 0x1000);
+        auto section = [&](size_t i, const char* name, uint32_t va, uint32_t off) {
+            const size_t at = 0x58 + 0xE0 + i * 40;
+            std::copy_n(name, std::strlen(name), b.begin() + at);
+            w32(at + 12, va), w32(at + 16, 0x200), w32(at + 20, off);
+        };
+        section(0, "first", 0x1000, 0x200);
+        section(1, ".rsrc", 0x2000, 0x400);
+        // Directory: type 3 (skipped) and 16, one name, one language, its data entry.
+        b[0x200 + 14] = 2;
+        w32(0x210, 3), w32(0x214, 0x80000180);
+        w32(0x218, 16), w32(0x21C, 0x80000040);
+        b[0x240 + 14] = 1, w32(0x250, 1), w32(0x254, 0x80000060);
+        b[0x260 + 14] = 1, w32(0x270, 0), w32(0x274, 0x80);
+        w32(0x280, 0x1100), w32(0x284, 0x40);
+        w32(0x308, 0xFEEF04BD), w32(0x310, 0x00020006), w32(0x314, 0x0001001E);
+        w32(0x420, 0xFEEF04BD), w32(0x428, 0x00010000), w32(0x42C, 0x00010000);
+        return b;
+    };
+    struct File final : nyan::RandomAccessFile {
+        nyan::Bytes data;
+        uint64_t size() const override { return data.size(); }
+        using RandomAccessFile::readAt;
+        void readAt(uint64_t offset, void* dst, size_t length) const override {
+            if (offset + length > data.size()) throw std::runtime_error("read past the end");
+            std::memcpy(dst, data.data() + offset, length);
+        }
+    } file;
+    file.data = build(true);
+    CHECK_EQ(nyan::cs2::peFileVersion(file), uint64_t{0x000200060001001E});
+    file.data = build(false);
+    CHECK_EQ(nyan::cs2::peFileVersion(file), uint64_t{0x0001000000010000});
+}
+
 // What a script started with `execfes` holds in a hidden plane shows through its parent's shown plane
 // on the same VRAM place, at that plane's place and opacity (they share the FE layer's memory); a
 // plane elsewhere in it stays hidden, and a `draw` shows neither.
@@ -5045,11 +5139,11 @@ void testHiddenPlaneThroughParent() {
         {"under.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT POS SIZE PRI DISP VRAM\npl 7,9 64,64 100 1 640,0\n"
                               "#START\npl blend 51\nexecfes over\nnext WAIT\n#WAIT\nnothing\n#END\n")},
         {"over.fes", fesFile("#DEFINE\nPLANE pl[3]\nCIMAGE c\nCIMAGE d\nCIMAGE e\n#OBJECT SIZE PRI DISP VRAM\n"
-                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE DISP PL\n"
-                             "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\ne 0xFF708090 8,8 1 pl[2]\n"
+                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE PRI DISP PL\n"
+                             "c 0xFF102030 8,8 1 1 pl[0]\nd 0xFF405060 8,8 1 1 pl[1]\ne 0xFF708090 8,8 1 1 pl[2]\n"
                              "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
         {"inscene.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 0 640+20,12\n"
-                                "#OBJECT COLOR SIZE DISP PL\nc 0xFF102030 8,8 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+                                "#OBJECT COLOR SIZE PRI DISP PL\nc 0xFF102030 8,8 1 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -5485,7 +5579,7 @@ void testWindowThemeMissingParts() {
         {"bare.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT SIZE2 POS\npl $str900:0 0,0\n#START\nnext WAIT\n#WAIT\n#END\n")},
         {"clip.fes", fesFile("#DEFINE\nPLANE a\nPLANE z\nIMAGE in\nIMAGE out\nIMAGE gone\n"
                              "#OBJECT SIZE POS PRI\na 10,10 100,100 10\nz 0,0 300,300 20\n"
-                             "#OBJECT FILE ID.0 PL POS PRI\nin pic 0 a 0,0 1\nout pic 0 a 50,50 2\ngone pic 0 z 0,0 3\n"
+                             "#OBJECT FILE ID.0 PL POS PRI DISP\nin pic 0 a 0,0 1 1\nout pic 0 a 50,50 2 1\ngone pic 0 z 0,0 3 1\n"
                              "#START\nnext WAIT\n#WAIT\n#END\n")},
     });
     std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
@@ -7273,6 +7367,8 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testUndrawnObjects();
+    testPeFileVersion();
     testHiddenPlaneThroughParent();
     testWindowOrder();
     testFesEngineRules();

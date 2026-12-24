@@ -65,8 +65,9 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     // (2.6.1.70) by spans (0x53d810), as the 2.6.1.72 to 2.6.1.74 ones (Labyrinth, Eden, Himawari,
     // Amakano 1, Amakano+, Amakano Second Season+). REBELLIONS.exe shrinks by the same spans (0x566d10
     // -> 0x541810 -> 0x541740: the box 0x555be0 under a quarter, else the bilinear 0x5564a0 with
-    // 0x53d270's 15-bit steps and weights). Ikinari's packed exe can't be read: taken as
-    // REBELLIONS's and Fruit's, the nearest to it in age.
+    // 0x53d270's 15-bit steps and weights), and so does the 2011 Japanese Fruit's Grisaia.exe
+    // (2.6.1.23: 0x4ed470 -> the box 0x4ee0b0, else 0x4eda30 with 0x4ee4d0). Ikinari's packed exe
+    // (2.6.1.30) can't be read: its version lies between those two.
     ro.blockShrink = game_->engineVersion() >= 0x000200060001004Cull;
     ro.resizeAfterBlur = game_->resizesAfterBlur();
     // Save thumbnails: "@save:<slot>:<version>".

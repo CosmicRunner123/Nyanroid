@@ -640,7 +640,13 @@ void FesInstance::createObjects() {
             o.index = i;
             o.base = d.name;
             o.element = d.count > 0;
-            o.named = !o.element;
+            // An image or button starts hidden, until a DISP column or `disp` shows it: the
+            // constructor clears the display (+0x128) and only those two set it (2.6.1.23's 0x5b7000;
+            // grisaia.exe 0x5c5ba0, REBELLIONS.exe 0x4d09c0, Nekopara's cs2.exe 0x748890, Cyanotype's
+            // 0x652cb0, Happiness 2's 0x652ec0, Amakano 2's 0x6de210).
+            if (isDrawableType(o.type)) o.disp = false;
+            // Its priority (+0x120) starts at -1, where a PRI or `pri` puts the value + 20.
+            if (o.type == "BUTTON") o.pri = -21;
             byName_[o.name] = objects_.size();
             objects_.push_back(std::move(o));
         }
@@ -648,7 +654,7 @@ void FesInstance::createObjects() {
     for (const auto& row : script_.rows) {
         const bool wholeArray = row.object.find('[') == std::string::npos;
         for (Object* o : resolve(row.object)) {
-            applyRow(*o, row.values);  // resolve marks an element it names
+            applyRow(*o, row.values);
             if (row.values.count("PRI")) o->priIndex = wholeArray && o->element ? o->index : 0;
         }
     }
@@ -668,12 +674,6 @@ void FesInstance::createObjects() {
     // showing that area shows it; the task's own "base plane" is hidden unless a base image is set.
     // For the older engines they are drawn on the screen here, under the planes: Fruit's
     // title has an empty, hidden `pl[0]` at 0,0 and its plane-less buttons still show and click.
-    // Elements nothing names in an old engine (fitted, see namedElementsOnly_): Ikinari Anata ni
-    // Koishiteiru's window shows `btn` whole, but gives ids to all its buttons except 3 and 4; drawn
-    // at index 0 they show the window picture's frame 0, an opaque black layer the size of the
-    // window (the layout's base, also its plane's SIZE2), which PC screenshots do not show.
-    const uint64_t engine = host_ ? host_->engineFileVersion() : 0;
-    namedElementsOnly_ = engine != 0 && engine < 0x0002000600000000ull;
     vramPlanes_ = host_ && host_->engineFileVersion() >= 0x0002000600010050ull;
     if (!vramPlanes_) return;
     // Only a plane there that holds images of its own counts: shared include files declare empty
@@ -710,8 +710,8 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             int n = c != '\0' && st != std::string::npos ? static_cast<int>(st) : std::atoi(col.c_str() + 3);
             if (n >= 0 && n < 32) o.ids[n] = num(v), o.idTable = true;
         }
-        else if (col == "PRI") o.pri = o.rowPri = num(v);
-        else if (col == "DISP") o.disp = num(v) != 0, o.dispColumn = true;
+        else if (col == "PRI") o.pri = o.rowPri = num(v), o.priColumn = true;
+        else if (col == "DISP") o.disp = num(v) != 0;
         else if (col == "ENABLE") o.enable = num(v) != 0;
         // The object's opacity, 0..255 (as `blend`): objects declared see-through are faded in by
         // the script (Amakano 2's map buttons, Fruit's gallery and config screens).
@@ -788,10 +788,7 @@ std::vector<FesInstance::Object*> FesInstance::resolve(const std::string& ref) {
     if (open != std::string::npos && ref.back() == ']') {
         std::string inner = ref.substr(open + 1, ref.size() - open - 2);
         int32_t idx = num(inner);
-        if (Object* o = find(ref.substr(0, open) + "[" + std::to_string(idx) + "]")) {
-            o->named = true;
-            out.push_back(o);
-        }
+        if (Object* o = find(ref.substr(0, open) + "[" + std::to_string(idx) + "]")) out.push_back(o);
         // Element 0 of an object declared without an array is the object (Amakano 2's title declares
         // one image that way and shows it as element 0).
         else if (idx == 0) {
@@ -3179,11 +3176,9 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         // (Hatsumira's config: a black image that covers the screen while it fades in).
         // Only ones that show something of their own: a colour, or a chosen frame (user-font sources
         // such as a `userfont -1` image are images to take glyphs from, not to draw).
-        // Only ones the script shows (a DISP column, a `disp` or `fade`): plane-less images it
-        // never shows are templates, such as Fruit's save-panel date bar, which the
-        // panels draw from and which would otherwise flash red while the menu fades in.
-        else if ((o.type == "IMAGE" || o.type == "CIMAGE") && o.plane.empty() && !o.mask && !unmade(o) && (o.colorFill || o.frame() >= 0) &&
-                 (o.dispColumn || o.dispCommanded || shownByScript_.count(o.base)))
+        // Ones nothing shows (no DISP column, no `disp`) stay hidden: templates such as Fruit's
+        // save-panel date bar, which the panels draw from.
+        else if ((o.type == "IMAGE" || o.type == "CIMAGE") && o.plane.empty() && !o.mask && o.disp && o.priColumn && (o.colorFill || o.frame() >= 0))
             containers.push_back(&o);
     }
     std::stable_sort(containers.begin(), containers.end(),
@@ -3572,7 +3567,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 for (const auto& o : objects_) {
                     if ((isDrawableType(o.type) || o.type == "SLIDER" || o.type == "SCROLL" || o.type == "SCROLL2" ||
                          o.type == "SAVEPANEL" || o.type == "IMGWND" || o.type == "BGTABLE2" || o.type == "CHTABLE3") && o.disp &&
-                        !o.mask && !unmade(o) && inPlane(o)) {
+                        !o.mask && (o.priColumn || !isDrawableType(o.type)) && inPlane(o)) {
                         items.push_back(&o);
                     }
                 }
@@ -4328,7 +4323,7 @@ void FesInstance::syncEnables(bool fromInput) {
 }
 
 bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
-    if (o.type != "BUTTON" || unmade(o)) return false;
+    if (o.type != "BUTTON") return false;
     // Buttons outside any plane are invisible hit maps in screen coordinates.
     auto pit = byName_.find(o.plane);
     const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
