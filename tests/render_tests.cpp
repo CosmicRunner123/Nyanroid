@@ -364,11 +364,40 @@ void testBaseImage(nyan::render::StageRenderer& r) {
     p.rotation = 45;
     p.alpha = Tween::constant(100);
     stage.planes[1] = p;
+    CHECK(!r.captureBase(stage, 1, 0));  // no window and no size: nothing to cut
+    p.width = 640, p.height = 360;
+    stage.planes[1] = p;
     CHECK(r.captureBase(stage, 1, 0));
     const auto [a, b, c] = StageRendererTest::basePixels(r, {310, 50}, {290, 50}, {250, 50});
     CHECK_EQ(a, 0xFF0000u);
     CHECK_EQ(b, 0u);
     CHECK_EQ(c, 0u);
+
+    // A colour plane: the pictures under the colour, cut at its size.
+    Plane colour = p;
+    colour.fill = true, colour.fillColor = 0xFF0000FFu;
+    colour.fillWidth = 330, colour.fillHeight = 100;
+    stage.planes[1] = colour;
+    CHECK(r.captureBase(stage, 1, 0));
+    const auto [d, e, f] = StageRendererTest::basePixels(r, {310, 50}, {340, 50}, {250, 50});
+    CHECK_EQ(d, 0xFF0000u);
+    CHECK_EQ(e, 0u);
+    CHECK_EQ(f, 0u);
+
+    // Another plane's pictures in the same window come along, from where that plane's window lies.
+    Plane big, part;
+    big.hasVram = part.hasVram = true;
+    big.width = 400, big.height = 300;
+    part.width = 200, part.height = 300;
+    part.vramX = 200;
+    stage.planes[1] = big;
+    stage.planes[2] = part;
+    stage.layer(Layer::Cg)[1] = solid(2, 50, 0xFF00FF00u);
+    CHECK(r.captureBase(stage, 1, 0));
+    const auto [g, h, i] = StageRendererTest::basePixels(r, {50, 50}, {150, 50}, {300, 50});
+    CHECK_EQ(g, 0xFF0000u);
+    CHECK_EQ(h, 0u);
+    CHECK_EQ(i, 0x00FF00u);
 }
 
 // A mask image on a plane (`\\mr` `\\mg` `\\mb` `\\ma` = 1..4: byte number - 1 of its B, G, R, A
@@ -394,6 +423,7 @@ void testMaskImage(nyan::render::StageRenderer& r) {
     for (uint8_t number = 1; number <= 4; ++number) {
         Stage stage;
         stage.planes[1] = Plane{};
+        stage.planes[1].width = 640, stage.planes[1].height = 360;
         stage.layer(Layer::Bg)[0] = solid(0, 200, 0xFFFFFFFFu);  // under the mask, and beside it
         StageImage& mask = stage.layer(Layer::Bg)[1];
         mask.parts = {"@mask"};
@@ -430,6 +460,7 @@ void testMaskImage(nyan::render::StageRenderer& r) {
     StageRendererTest::noPictures(r);
     Stage stage;
     stage.planes[1] = Plane{};
+    stage.planes[1].width = 640, stage.planes[1].height = 360;
     stage.layer(Layer::Bg)[0] = solid(0, 200, 0xFFFFFFFFu);
     StageImage& lost = stage.layer(Layer::Bg)[1];
     lost.parts = {"@no-such-mask"};

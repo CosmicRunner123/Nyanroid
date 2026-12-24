@@ -401,10 +401,26 @@ void StageRenderer::evict() {
 }
 
 bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t frame) {
-    // The plane's window in the shared surface (fitted: the screen's size for one without any) and
-    // what is cut from it: native 116's copy of (vram + base - pos), the size less the window's corner.
-    const auto win = vramWindow(stage, plane);
-    const int w = win ? (*win)[2] - (*win)[0] : opt_.virtualWidth, h = win ? (*win)[3] - (*win)[1] : opt_.virtualHeight;
+    // The plane's window in the shared surface and what is cut from it: native 116's copy of
+    // (window + base - pos), the size less the window's corner (sscript, Happiness 2
+    // 0x079a40..0x079e9e: record +716, +112, +124, +256). The size is the plane's own (`pl N w h`),
+    // a colour plane's (0x01dce9 writes the same +256 / +260) or vram.xml's; a plane without any
+    // has 0 and leaves nothing. sscript also adds the plane's own shift (+136, vram.xml's), 0 in
+    // both games that take a plane.
+    cs2::Stage flatStage = stage;
+    const auto pit = flatStage.planes.find(plane);
+    auto win = vramWindow(stage, plane);
+    if (pit != flatStage.planes.end()) {
+        cs2::Plane& p = pit->second;
+        if (!win) win = std::array<int32_t, 4>{0, 0, p.width, p.height};
+        if (p.fill) (*win)[2] = p.fillWidth, (*win)[3] = p.fillHeight;
+        // The surface holds only the image slots' pictures: neither the colour plane that stands in
+        // for the plane nor its clip is in it (sscript 0x097efb places every loaded slot).
+        p.fill = false;
+        p.video.clear();
+    }
+    if (!win) return false;
+    const int w = (*win)[2] - (*win)[0], h = (*win)[3] - (*win)[1];
     if (w <= 0 || h <= 0) return false;
     const PlaneXform at = planeXform(stage, plane, frame);
     PlaneXform flat;
@@ -419,16 +435,11 @@ bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t
     begin(opt_.virtualWidth, opt_.virtualHeight);
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, opt_.virtualHeight - h, w, h);
-    auto byPlane = planeItems(stage);
-    const auto pit = stage.planes.find(plane);
-    if (auto it = byPlane.find(plane); it != byPlane.end() && !(pit != stage.planes.end() && pit->second.fill)) {
-        auto depth = [this](const PlaneItem& i) {  // as drawScene
-            return std::isnan(i.img->depth) ? cs2::defaultDepth(i.layer, i.index, mplFaceFrom_) : i.img->depth;
-        };
-        std::stable_sort(it->second.begin(), it->second.end(),
-                         [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
-        drawPlaneContent(stage, plane, it->second, flat, frame, false);
-    }
+    // Every plane's pictures that lie in the window: Happiness 2 takes plane 16, whose window is
+    // planes 2 to 5's four.
+    std::vector<PlaneItem> items = windowItems(stage, ownItems(stage), plane, *win);
+    sortByDepth(items);
+    if (!items.empty()) drawPlaneContent(flatStage, plane, items, flat, frame, false);
     flush();
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1621,46 +1632,55 @@ const cs2::AnmScript* StageRenderer::animation(const std::string& part) {
     return it->second.get();
 }
 
-std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeItems(const cs2::Stage& stage) const {
+std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::ownItems(const cs2::Stage& stage) const {
     std::map<int32_t, std::vector<PlaneItem>> byPlane;
     // E-mote banks are not in these planes: each is a layer of its own (see drawScene).
     for (cs2::Layer layer : {cs2::Layer::Bg, cs2::Layer::Cg, cs2::Layer::Eg, cs2::Layer::Fg}) {
         for (const auto& [index, img] : stage.layer(layer)) byPlane[img.plane].push_back({layer, index, &img, 0, 0});
     }
+    return byPlane;
+}
+
+std::vector<StageRenderer::PlaneItem> StageRenderer::windowItems(const cs2::Stage& stage,
+                                                                 const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
+                                                                 int32_t n, const std::array<int32_t, 4>& w) const {
+    std::vector<PlaneItem> items;
+    for (const auto& [src, own] : byPlane) {
+        const auto from = src == n ? std::optional(w) : vramWindow(stage, src);
+        if (!from) continue;
+        const auto& f = *from;
+        bool overlap = f[0] < w[0] + w[2] && w[0] < f[0] + f[2] && f[1] < w[1] + w[3] && w[1] < f[1] + f[3];
+        if (!overlap) continue;
+        for (PlaneItem it : own) {
+            it.offX = static_cast<float>(f[0] - w[0]);
+            it.offY = static_cast<float>(f[1] - w[1]);
+            items.push_back(it);
+        }
+    }
+    std::stable_sort(items.begin(), items.end(), [](const PlaneItem& x, const PlaneItem& y) {
+        return x.layer != y.layer ? x.layer < y.layer : x.index < y.index;
+    });
+    return items;
+}
+
+void StageRenderer::sortByDepth(std::vector<PlaneItem>& items) const {
+    auto depth = [this](const PlaneItem& it) {
+        return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
+    };
+    std::stable_sort(items.begin(), items.end(), [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
+}
+
+std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeItems(const cs2::Stage& stage) const {
+    std::map<int32_t, std::vector<PlaneItem>> byPlane = ownItems(stage);
     // A plane moved in VRAM (`pl N vram x y`) shows whatever is drawn into its window there,
     // including other planes' images.
     std::map<int32_t, std::vector<PlaneItem>> shared;
     for (const auto& [n, p] : stage.planes) {
         if (!p.hasVram) continue;
-        auto win = vramWindow(stage, n);
-        if (!win) continue;
-        std::vector<PlaneItem> items;
-        for (const auto& [src, own] : byPlane) {
-            auto from = src == n ? win : vramWindow(stage, src);
-            if (!from) continue;
-            const auto& w = *win;
-            const auto& f = *from;
-            bool overlap = f[0] < w[0] + w[2] && w[0] < f[0] + f[2] && f[1] < w[1] + w[3] && w[1] < f[1] + f[3];
-            if (!overlap) continue;
-            for (PlaneItem it : own) {
-                it.offX = static_cast<float>(f[0] - w[0]);
-                it.offY = static_cast<float>(f[1] - w[1]);
-                items.push_back(it);
-            }
-        }
-        std::stable_sort(items.begin(), items.end(), [](const PlaneItem& x, const PlaneItem& y) {
-            return x.layer != y.layer ? x.layer < y.layer : x.index < y.index;
-        });
-        shared[n] = std::move(items);
+        if (auto win = vramWindow(stage, n)) shared[n] = windowItems(stage, byPlane, n, *win);
     }
     for (auto& [n, items] : shared) byPlane[n] = std::move(items);
-    auto imageDepth = [this](const PlaneItem& it) {
-        return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
-    };
-    for (auto& [n, items] : byPlane) {
-        std::stable_sort(items.begin(), items.end(),
-                         [&](const PlaneItem& x, const PlaneItem& y) { return imageDepth(x) < imageDepth(y); });
-    }
+    for (auto& [n, items] : byPlane) sortByDepth(items);
     // A plane showing a video is drawn even with no images on it.
     for (const auto& [n, p] : stage.planes) {
         if (!p.video.empty()) byPlane[n];

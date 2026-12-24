@@ -378,6 +378,11 @@ private:
     void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;
+    // Each plane's own images; what of them lies in plane n's window w; a plane's in depth order.
+    std::map<int32_t, std::vector<PlaneItem>> ownItems(const cs2::Stage& stage) const;
+    std::vector<PlaneItem> windowItems(const cs2::Stage& stage, const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
+                                       int32_t n, const std::array<int32_t, 4>& w) const;
+    void sortByDepth(std::vector<PlaneItem>& items) const;
     void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
