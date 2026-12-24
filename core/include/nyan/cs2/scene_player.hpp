@@ -55,6 +55,13 @@ struct MediaCommand {
     // PlayVoice: the other voice channels (bits) left playing when it starts, the ones asked for in
     // the same frame (ScenePlayer::soundPlay); every other voice stops.
     uint32_t spareVoices = 0;
+    // A PlayX of an FE screen's own sound object, whose level is not the story's (Game::feLevel):
+    // its GROUP, TYPE not 0 (MASTER alone), STYPE not 0 (started by its part's sysplay, not play)
+    // and the third word of `play` (started whatever its part says).
+    struct FeSound {
+        bool on = false, masterOnly = false, sysPlay = false, force = false;
+        std::string group;
+    } fe{};
 };
 
 // Geometry of an image asset needed for layout (first frame of the HG file).

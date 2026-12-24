@@ -400,9 +400,11 @@ private:
         bool duck = false;
         int32_t skipvol = -1;
         float gain = -1;
+        MediaCommand::FeSound fe{};
     };
     std::map<std::pair<int, int>, PlayingSound> playingSounds_;  // (bus, channel)
-    void startSound(int bus, int channel, const std::string& name);
+    float feLevel(const PlayingSound& s) const;
+    void startSound(int bus, int channel, const std::string& name, const MediaCommand::FeSound& fe = {});
     void updateSoundGains();
     void loadSoundConf();
     const SoundPart* soundPart(const std::string& name, const std::vector<int32_t>& ids, std::string& key) const;

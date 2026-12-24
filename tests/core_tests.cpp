@@ -1859,7 +1859,7 @@ void testFesEngineRules() {
     };
     {
         // Two arcs started together add up (each its own motion); a `pos` while an arc runs
-        // overwrites what it adds.
+        // overwrites what it adds. `@` in `pos` is the event's index, 0 here, not where the object is.
         nyan::cs2::VarStore vars;
         auto script = nyan::cs2::FesScript::parse(
             "#DEFINE\n"
@@ -1872,7 +1872,7 @@ void testFesEngineRules() {
             "a 0xffff0000 4,4 100,100 1 10 pl\n"
             "b 0xff00ff00 4,4 200,200 1 11 pl\n"
             "#START\n"
-            "a pos @-40 @-10\n"
+            "a pos @+60 @+90\n"
             "a arc 10 90 0 40 0\n"
             "a arc 10 180 270 0 10\n"
             "b arc 20 90 0 50 0\n"
@@ -1951,6 +1951,9 @@ void testFesEngineRules() {
             "$13 = \\3\n"
             "$$4 = 6\n"
             "$14 = \\4\n"
+            "if (#1)\n"  // `#N` is the global `$N`
+            "$17 = #14 + 1\n"
+            "endif\n"
             "call MISSING\n"
             "$15 = 1\n"
             "next NOWHERE\n"
@@ -1965,6 +1968,7 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(12), 0);
         CHECK_EQ(vars.get(13), 42);
         CHECK_EQ(vars.get(14), 6);
+        CHECK_EQ(vars.get(17), 7);
         CHECK_EQ(vars.get(15), 1);
         CHECK_EQ(vars.get(16), 0);  // a `next` to a missing label leaves the script idle there
     }
@@ -2187,6 +2191,73 @@ void testFesEngineRules() {
         for (uint64_t f = 1; f <= 5; ++f) fes->tick(f);
         CHECK_EQ(vars.get(8), 1);
         CHECK_EQ(vars.get(9), 0);
+    }
+    {
+        // `cursormove <x> <y>` puts the pointer there.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#START\n"
+            "cursormove 190+10 35\n"
+            "$1 = _MOUSE_X_\n"
+            "$2 = _MOUSE_Y_\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(1), 200);
+        CHECK_EQ(vars.get(2), 35);
+    }
+    {
+        // `fontind 1` (a FreeType font image) measures plain advances with fixed pitch too.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "CPLANE pl\n"
+            "STRING a\n"
+            "STRING b\n"
+            "#OBJECT POS SIZE PRI DISP PL\n"
+            "pl 0,0 400,100 10 1\n"
+            "a 0,0 200,20 20 1 pl\n"
+            "b 0,20 200,20 20 1 pl\n"
+            "#START\n"
+            "a layout fontind 1 some.ttf\n"
+            "b layout fontind 1 some.ttf\n"
+            "b layout font Other\n"
+            "a str one\n"
+            "b str two\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        int seen = 0;
+        for (const auto& q : fes->draw(1)) {
+            if (q.text != "one" && q.text != "two") continue;
+            CHECK_EQ(q.proportional, q.text == "one");
+            ++seen;
+        }
+        CHECK_EQ(seen, 2);
+    }
+    {
+        // A screen's sound carries its GROUP, TYPE, STYPE and `play`'s third word for its level.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SOUND a\n"
+            "SOUND b\n"
+            "#OBJECT GROUP STYPE TYPE FILE\n"
+            "a chime 2 0 SE_TEST\n"
+            "b bgm 0 1 SE_TEST\n"
+            "#START\n"
+            "a play 1 0 1\n"
+            "b play 0\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        const auto media = fes->takeMedia();
+        CHECK_EQ(media.size(), size_t{2});
+        if (media.size() == 2) {
+            CHECK_EQ(media[0].fe.on && media[0].fe.sysPlay && media[0].fe.force && !media[0].fe.masterOnly, true);
+            CHECK_EQ(media[0].fe.group, std::string("chime"));
+            CHECK_EQ(media[1].fe.on && media[1].fe.masterOnly && !media[1].fe.sysPlay && !media[1].fe.force, true);
+        }
     }
 }
 
@@ -3329,6 +3400,7 @@ void testVoicesAndShake() {
                             {T::Command, "pcm va"},
                             {T::Message, " on"},
                             {T::Input, ""}})},
+        {"sb.cst", cstFile({{T::Command, "sysbtn 2 0"}, {T::Message, "Off"}, {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
         // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
         {"sr.cst", cstFile({{T::Command, "pl 1 rot 0 0 10"},
@@ -3432,6 +3504,18 @@ void testVoicesAndShake() {
         CHECK_EQ(names(p.backlog()[before + 1].voices), std::string("vb "));
         CHECK_EQ(names(p.backlog()[before + 2].voices), std::string("vc "));
         CHECK_EQ(names(p.messageVoices()), std::string("va "));
+
+        // `sysbtn 2 0` lasts until a load or a new start, which set every switch again.
+        {
+            ScenePlayer q(assets, vars);
+            q.start("sb");
+            q.tick();
+            CHECK_EQ(q.systemButtons()[2], false);
+            auto r = q.capture();
+            CHECK_EQ(r.has_value(), true);
+            if (r) q.load(*r, 0, 0);
+            CHECK_EQ(q.systemButtons()[2], true);
+        }
 
         // mcshake's hold: 10 frames of sway, then 20 still, over and over; without the hold (the
         // five-parameter mcShake.kcs) the sway never pauses.
@@ -6788,6 +6872,54 @@ void testFesFocusRules() {
         host.py = 301;
         fes->pointerMove(210, 301);
         CHECK_EQ(drawn(*fes, 4, "s2#200"), true);
+    }
+    {
+        // A SCROLL2 hidden but enabled keeps its entries (amakanoPE.exe 0x5366f0 cases 0x16c / 0x170):
+        // a press on its track is the bar's. At one PRI the bar is drawn over an image, and an
+        // array row's elements count their index (see spriteUnder).
+        PointerHost host;
+        host.px = host.py = 0;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl\n"
+            "SCROLL2 t\n"
+            "IMAGE a[2]\n"
+            "IMAGE b\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl 1024,768 100 1 0,0\n"
+            "#OBJECT FILE PRI DISP POS2 PL\n"
+            "t s2 500 1 lay:6 pl\n"
+            "#OBJECT FILE IDN PRI DISP PL\n"
+            "a s2 1 499 1 pl\n"
+            "b s2 2 499 1 pl\n"
+            "#START\n"
+            "t page 0 100 10\n"
+            "t pos 0\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#HIDE\n"
+            "t disp 0\n"
+            "next WAIT\n"
+            "#t.SCRL_P\n"
+            "$2 += 1\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->tick(2);
+        std::string order;
+        for (const auto& q : fes->draw(2)) {
+            if (q.texture.starts_with("s2#")) order += q.texture.substr(3);
+        }
+        CHECK_EQ(order, "121102");  // a[0], b, a[1], then the bar's end, middle and other end
+        fes->invoke("HIDE");
+        fes->tick(3);
+        CHECK_EQ(drawn(*fes, 3, "s2#0"), false);
+        host.px = 210, host.py = 400;
+        fes->pointerMove(210, 400);
+        CHECK_EQ(fes->click(210, 400, false), true);
+        fes->tick(4);
+        CHECK_EQ(vars.get(2), 1);
     }
     {
         // A bar turned off hears neither FOCUS nor UNFOCUS; its entries' hover flag is cleared

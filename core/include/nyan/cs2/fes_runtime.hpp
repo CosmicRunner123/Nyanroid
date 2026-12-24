@@ -37,6 +37,7 @@ struct FesQuad {
     uint32_t outlineColor = 0;    // 0: no outline
     int align = 0;                // 0 left, 1 right, 2 centre (`\pr`, `\pc` print prefixes)
     float lineHeight = 0;         // line pitch (0: the box height / maxLines)
+    bool panelText = false;       // a SAVEPANEL's SSTR part: its own layout (StageRenderer::layoutPanelText)
     std::string font;             // a font the script chose (file or face name); empty: the game's
     bool proportional = false;    // `layout fontfix 0`: glyph advances instead of the cell grid
     // The string's own edge switches (`layout shadow <right-down> <around>`) and weight (`layout
@@ -340,8 +341,9 @@ public:
             std::string font;
             std::string field;   // FLAG, DATE_*, or empty for a number
             int32_t flag = 0, div = 0, value = 0;
-            int32_t size = 12, lineChars = 0, lines = 1;
+            int32_t size = 12, lineChars = 0, lines = 1, spacing = 0;
             uint32_t color = 0xFFFFFFFF, outline = 0;
+            int32_t edge = 0;  // SSTR: bit 0 right-down, bit 1 around
             bool visible = true;
         };
         std::vector<PanelPart> parts;
@@ -386,6 +388,7 @@ public:
         std::string subFontName;    // `layout fontind_sub` (the message log's sub language)
         int32_t shiftSubX = 0, shiftSubY = 0;  // `layout shift_sub <x> <y>`
         bool fontFixed = true;
+        bool fontFree = false;  // `fontind 1`: drawn with FreeType, which measures plain advances
         // `layout shadow <right-down> <around>` / `layout weight <n>` (Nekopara cs2.exe 0x74e8f0 /
         // 0x74eeb0): the string's edge switches and weight, which stop it following the config's
         // (-1: follows).
@@ -608,6 +611,7 @@ private:
         int32_t x = 0, y = 0, w = 0, h = 0, baseX = 0, baseY = 0;
         // The frame's attribute points (HG-3 "ats"): id, x, y, width, height, colour.
         std::vector<std::array<int32_t, 6>> attrs;
+        int32_t canvasW = 0, canvasH = 0;  // the picture's whole size
     };
     const FrameInfo* frameInfo(const std::string& file, int32_t id) const;
 
@@ -623,6 +627,7 @@ private:
     void method(Object& o, const std::string& name, const std::vector<std::string>& args);
     static bool soundIsBgm(const Object& o);
     int32_t soundChannel(const Object& o) const;
+    static MediaCommand::FeSound feSound(const Object& o);
     void primitive(Object& o, const std::string& prim, const std::vector<std::string>& args);
     // PARTICLE's own keywords (init, param, start; stop and blend's PARTICLE case), and the
     // update's hand-over of what they asked to the object's layer, then the layer's update.
@@ -836,8 +841,27 @@ private:
     void scrollArrowStep(Object& o, int part);
     // The end of a held scroll part's press without its release (sleep, a gesture).
     void dropBarPress();
-    // Whether a scroll bar's input entries take part in the hover and presses (shown and enabled).
-    static bool scrollOn(const Object& o) { return o.disp && o.enable; }
+    // Whether a bar's input entries take part in the hover and presses: a SCROLL's while it is shown
+    // and enabled, a SCROLL2's and a SLIDER's while it is enabled, shown or not. The update hands a
+    // SCROLL's parts its display and then display and enable (see scrollHoverTo); the other two get
+    // their enable (+0x14) for their entries and their display (+0x13c) for their sprite alone:
+    // Nekopara's cs2.exe 0x661d00 messages 0x171 / 0x175, Cyanotype's cs2.exe 0x533c60 cases 0x177 /
+    // 0x17b and 0x534d70 cases 0x16f / 0x16e, amakanoPE.exe 0x55ce00 -> 0x5366f0 cases 0x16c / 0x170,
+    // grisaia.exe 0x524250 and REBELLIONS.exe 0x445a40 (the SLIDER, cases 0x15d / 0x15c) the same.
+    static bool scrollOn(const Object& o) { return o.enable && (o.disp || o.type != "SCROLL"); }
+    // A plane's sprites are drawn in the order of their priority, equal ones in the order of their
+    // key (amakanoPE.exe 0x5fc690, the map 0x5ff260), the key the priority they were made with and,
+    // below it, the sending task's id (0x4f91d0 case 0x113). An image's is its PRI (an array row's
+    // plus the index, 0x61c810 / 0x61c980 / 0x61d7e0), raised by 20 as the script's first update
+    // sends it (+0x120 and message 0x11f, 0x602ad0; Cyanotype's cs2.exe 0x6535c0 and message 0x131,
+    // grisaia.exe 0x5c6460); a SLIDER's and a SCROLL2's is PRI + 20 from the start (0x606c30). So the
+    // two compare by PRI, and at the same PRI the bar is the upper.
+    static bool spriteUnder(const Object& a, const Object& b) {
+        const int32_t pa = a.pri + a.priIndex, pb = b.pri + b.priIndex;
+        if (pa != pb) return pa < pb;
+        auto bar = [](const Object& o) { return o.type == "SLIDER" || o.type == "SCROLL2"; };
+        return bar(b) && !bar(a);
+    }
     // The hover moved to this bar's part (or to none): the thumbs' and SCROLL arrows' entries hear
     // FOCUS / UNFOCUS.
     void scrollHoverTo(const Object* bar, int part = 3);

@@ -313,7 +313,7 @@ FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
     q.align = c.textAlign;
     q.lineHeight = q.maxLines > 1 ? pitch : size;
     q.font = fontOf(c);
-    q.proportional = !c.fontFixed;
+    q.proportional = !c.fontFixed || c.fontFree;
     styleOf(c, q);
     if (c.revealStart >= 0 && frame >= static_cast<uint64_t>(c.revealStart)) {
         q.revealElapsed = static_cast<int64_t>(frame) - c.revealStart;
@@ -611,7 +611,8 @@ const FesInstance::FrameInfo* FesInstance::frameInfo(const std::string& file, in
             try {
                 HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));
                 for (const auto& f : img.frames()) {
-                    FrameInfo fi{f.offsetX, f.offsetY, static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.baseX, f.baseY, {}};
+                    FrameInfo fi{f.offsetX, f.offsetY, static_cast<int32_t>(f.width), static_cast<int32_t>(f.height), f.baseX, f.baseY, {},
+                                 static_cast<int32_t>(f.totalWidth), static_cast<int32_t>(f.totalHeight)};
                     for (const HgAttribute& a : f.attributes) {
                         fi.attrs.push_back({static_cast<int32_t>(a.id), a.x, a.y, static_cast<int32_t>(a.width),
                                             static_cast<int32_t>(a.height), static_cast<int32_t>(a.color)});
@@ -661,7 +662,11 @@ void FesInstance::createObjects() {
     // the newer engines (2.6.1.80 on) it draws at the origin of video memory: a plane whose VRAM is
     // 0,0 shows that area, so such objects appear in it, above or below its images by priority (the
     // title buttons of Love's Sweet Garnish and Cyanotype's titlea, in pl_bg with the background;
-    // Cyanotype's name plate in the window's pl). Older engines draw them on the screen: Fruit's
+    // Cyanotype's name plate in the window's pl). The renderer has no order between such an object and
+    // the planes: it is composed into video memory at its own position like any other (message 0x110
+    // / 0x111, grisaia.exe 0x51ff90 -> 0x4c2d90; Cyanotype's cs2.exe 0x4fc3d0), where only a plane
+    // showing that area shows it; the task's own "base plane" is hidden unless a base image is set.
+    // For the older engines they are drawn on the screen here, under the planes: Fruit's
     // title has an empty, hidden `pl[0]` at 0,0 and its plane-less buttons still show and click.
     // Elements nothing names in an old engine (fitted, see namedElementsOnly_): Ikinari Anata ni
     // Koishiteiru's window shows `btn` whole, but gives ids to all its buttons except 3 and 4; drawn
@@ -1767,6 +1772,15 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         }
         return true;
     }
+    if (k == "cursormove" && t.size() >= 3) {
+        // `cursormove <x> <y>` (Nekopara cs2.exe 0x784bb0, Yukikoi 0x6e47d0): `automove`'s request 9
+        // with a point on the screen.
+        mouseX_ = static_cast<float>(num(t[1])), mouseY_ = static_cast<float>(num(t[2]));
+        pointerSeen_ = true;
+        if (host_) host_->warpPointer(mouseX_, mouseY_);
+        rehover_ = true;
+        return true;
+    }
     if (k == "bitcount" && t.size() >= 3) {
         // `bitcount <var> <value>` (0x781300): the number of bits set.
         globals_.set(num(t[1]), static_cast<int32_t>(std::popcount(static_cast<uint32_t>(num(t[2])))));
@@ -1924,6 +1938,17 @@ int32_t FesInstance::soundChannel(const Object& o) const {
     return 16 + k % 16;
 }
 
+// What the level of a sound object takes from its row (Nekopara's cs2.exe 0x662630: GROUP +0x18c,
+// TYPE +0x184, STYPE +0x138; see Game::feLevel).
+MediaCommand::FeSound FesInstance::feSound(const Object& o) {
+    MediaCommand::FeSound s;
+    s.on = true;
+    s.masterOnly = o.hitType != 0;
+    s.sysPlay = o.stype > 0;
+    s.group = o.group;
+    return s;
+}
+
 void FesInstance::method(Object& o, const std::string& m, const std::vector<std::string>& args) {
     auto arg = [&](size_t i, int32_t def = 0) { return i < args.size() ? num(args[i], def) : def; };
     motionAt_ = frame_ + static_cast<uint64_t>(std::max(0, o.delay));
@@ -2037,6 +2062,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             const auto& t = o.tracks[static_cast<size_t>(o.idIndex)];
             if (t.first.empty()) return;
             MediaCommand c{K::PlayBgm, ch, t.first, o.repeat};
+            c.fe = feSound(o);
             // The sound sync (0x662630) stops the channel before a new file unless crossfade is on;
             // with it the new file starts with the crossfade's frames. The same file just plays.
             if (o.crossfade && o.playing && o.playingFile != t.first) c.crossfadeFrames = static_cast<uint32_t>(std::max(0, o.crossfadeFrames));
@@ -2117,6 +2143,8 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             // sync sends it (x the parts) each frame, message 0xba.
             c.volume = o.soundVolume;
             if (voice) c.spareVoices = ~(1u << ch);
+            c.fe = feSound(o);
+            c.fe.force = arg(2, 0) != 0;
             media_.push_back(c);
             if (o.type == "SOUND") {
                 o.soundOn = true, o.playFrom = frame_, o.soundChannel = ch;
@@ -2221,14 +2249,17 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             if (part.kind == "SIMAGE") {
                 part.mask = static_cast<uint32_t>(arg(2));
             } else if (part.kind == "SSTR") {
-                // SSTR <id> <mask> <size> <chars per line> <color> <outline on> <outline color> <lines> <spacing>
+                // SSTR <id> <mask> <size> <chars per line> <color> <edge> <edge color> <lines> <spacing>
+                // (grisaia.exe 0x5e5ae8): the edge's bit 0 is right-down, bit 1 around; the spacing
+                // goes between the lines.
                 part.mask = static_cast<uint32_t>(std::strtoul(args.size() > 2 ? args[2].c_str() : "0", nullptr, 0));
                 part.size = arg(3, 12);
                 part.lineChars = arg(4, 0);
                 part.color = static_cast<uint32_t>(std::strtoul(args.size() > 5 ? args[5].c_str() : "0xffffffff", nullptr, 0));
-                bool outline = arg(6, 0) != 0;
-                part.outline = outline ? static_cast<uint32_t>(std::strtoul(args.size() > 7 ? args[7].c_str() : "0", nullptr, 0)) : 0;
+                part.edge = arg(6, 0) & 3;
+                part.outline = part.edge ? static_cast<uint32_t>(std::strtoul(args.size() > 7 ? args[7].c_str() : "0", nullptr, 0)) : 0;
                 part.lines = std::max(1, arg(8, 1));
+                part.spacing = arg(9, 0);
             } else if ((part.kind == "NUM_O" || part.kind == "NUM_O2") && args.size() >= 4) {
                 // The source (0x668f40): a name up to '.' or ':', a number after '.' (FLAG's), a
                 // divisor after ':'. FLAG without a divisor has 0, a date -1; anything else is a
@@ -2354,7 +2385,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             // sets no `fontfix 0` yet draws proportional text). Older engines keep fixed pitch.
             if (m == "reset" && proportionalReset_) o.fontFixed = false;
             // A string starts again with the config's font, and follows it (fontOf).
-            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
+            if (m == "reset") o.fontName.clear(), o.fontFollows = true, o.fontFree = false, o.shadow[0] = o.shadow[1] = -1, o.weight = -1;
             if (m == "draw" && o.disp) revealPlane(o);
             // `draw <n>` (cs2.exe 0x753610) has the plane reveal the text at the layout's `frame`
             // speed (-1: the config's messpd; 0: at once); `clear`, `skip` and `reset` end a reveal.
@@ -2474,19 +2505,26 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // 0x63a4b0), so what the motions queued before it add is overwritten for as long as they
         // run: their offsets are dropped here (they keep their time, for `wait` / `ismot`); later
         // motions add on top again. A coordinate left out is the drawn one (0x602520).
+        // `@` in it is not the position: the command evaluates its arguments before it looks at any
+        // object, and the calculator's `@` is the running event's element index, 0 outside one
+        // (amakanoPE.exe 0x61dba0 sets it; only the #SUBCOMMAND motions' 0x61ef10 / 0x61f010 put the
+        // object's value there for their arguments. The same callers in grisaia.exe 0x5b5ab0,
+        // REBELLIONS.exe 0x501610, Nekopara's cs2.exe 0x7289c0, Cyanotype's 0x635510, Happiness 2's
+        // 0x635810, Amakano 2's 0x6c11c0 and YukikoiMelt.exe 0x685890). The scripts write `@+30 @`
+        // for pictures placed by their own offset, whose position is 0.
         bool moving = false;
         for (const Motion& mo : o.motions) {
             moving |= (mo.kind == Motion::Kind::Arc || mo.kind == Motion::Kind::Move) && mo.active(frame_);
         }
         if (!moving) {
-            if (!args.empty()) o.x = Tween::constant(numAt(args[0], o.x.value(frame_)));
-            if (args.size() > 1) o.y = Tween::constant(numAt(args[1], o.y.value(frame_)));
+            if (!args.empty()) o.x = Tween::constant(num(args[0], 0));
+            if (args.size() > 1) o.y = Tween::constant(num(args[1], 0));
         } else {
             const MotionState ms = evaluate(o.motions, frame_);
             const int32_t dx = static_cast<int32_t>(std::lround((ms.hasPos ? ms.x : static_cast<float>(o.x.value(frame_))) + ms.dx));
             const int32_t dy = static_cast<int32_t>(std::lround((ms.hasPos ? ms.y : static_cast<float>(o.y.value(frame_))) + ms.dy));
-            const int32_t x = args.empty() ? dx : numAt(args[0], o.x.value(frame_));
-            const int32_t y = args.size() < 2 ? dy : numAt(args[1], o.y.value(frame_));
+            const int32_t x = args.empty() ? dx : num(args[0], 0);
+            const int32_t y = args.size() < 2 ? dy : num(args[1], 0);
             o.x = Tween::constant(x);
             o.y = Tween::constant(y);
             for (Motion& mo : o.motions) {
@@ -2704,6 +2742,7 @@ void FesInstance::primitive(Object& o, const std::string& p, const std::vector<s
         // re-aged when the command runs, in the command's element order; the order of the re-sends
         // (each button's next update) was not traced.
         if (o.type == "BUTTON") o.priIndex = 0, o.entrySeq = ++gEntrySeq;
+        else if (isDrawableType(o.type)) o.priIndex = 0;  // an image's the same (see spriteUnder)
     } else if (p == "pScale") {
         o.scaleX = {o.scaleX.value(motionAt_), static_cast<int32_t>(percent(at(0), 100)), motionAt_, 0};
         o.scaleY = {o.scaleY.value(motionAt_), static_cast<int32_t>(percent(at(1), 100)), motionAt_, 0};
@@ -3295,7 +3334,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         q.lineHeight = pitch;
         if (textObj) {
             q.font = fontOf(*textObj);
-            q.proportional = !textObj->fontFixed;
+            q.proportional = !textObj->fontFixed || textObj->fontFree;
             styleOf(*textObj, q);
         }
         out.push_back(std::move(q));
@@ -3429,10 +3468,14 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             }
         }
         // A MASK object in the plane (column 0x3c, Happiness 2 cs2.exe 0x667cc0 -> object +0x288 ->
-        // the sprite's draw mode, 0x594d50; the scripts give 4) is not drawn itself: the plane's
-        // other images show through its picture's alpha, as the message window's face plane does
-        // (fitted from PC screenshots; what the draw mode draws is not traced). Happiness 2's voice
-        // settings cut each character's picture to its portrait box this way.
+        // the sprite's draw mode, 0x594d50; the scripts give 4) is not drawn itself. The plane draws
+        // its sprites in order into its own buffer (0x64d550, Cyanotype cs2.exe 0x64d340) and one
+        // with a draw mode 1..4 multiplies the alpha already there by its picture's channel B, G, R
+        // or A, inside its rectangle only (Cyanotype 0x58cf50 -> 0x58ea50): it cuts what is drawn
+        // under it. The message windows' face planes have the face under the mask, so cutting the
+        // whole plane is the same there. Not traced to an end: Happiness 2's voice settings give the
+        // character a higher PRI than the mask, which by this would not be cut, though the mask is
+        // made for the portrait box; left cut here until a PC screenshot shows it.
         if (!loose) {
             for (const Object& mo : objects_) {
                 if (!mo.mask || mo.plane != c->name || !mo.disp || mo.file.empty()) continue;
@@ -3539,7 +3582,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 });
             }
         }
-        std::stable_sort(items.begin(), items.end(), [](const Object* a, const Object* b) { return a->pri < b->pri; });
+        std::stable_sort(items.begin(), items.end(), [](const Object* a, const Object* b) { return spriteUnder(*a, *b); });
         for (const Object* img : items) {
             if (img->type == "IMGWND" && img->width > 0 && img->height > 0) {
                 imgwnd(img, world, calpha);
@@ -3724,6 +3767,18 @@ void FesInstance::drawSavePanel(const Object& o, const Affine& world, float alph
             q.outlineColor = p.outline;
             q.maxLines = p.lines;
             q.lineChars = p.lineChars;
+            q.lineHeight = static_cast<float>(p.size + p.spacing);
+            q.edgeRightDown = (p.edge & 1) != 0;
+            q.edgeAround = (p.edge & 2) != 0;
+            q.weight = 400;  // a font image of the panel's own (0x546830), its weight never set
+            q.panelText = true;
+            if (f->canvasW > 0 && f->canvasH > 0) {
+                // Drawn into the panel's own image, the size of its picture (Nekopara 0x62ae50).
+                q.clip = true;
+                world.apply(ox, oy, q.clipX, q.clipY);
+                world.apply(ox + static_cast<float>(f->canvasW), oy + static_cast<float>(f->canvasH), q.clipW, q.clipH);
+                q.clipW -= q.clipX, q.clipH -= q.clipY;
+            }
             out.push_back(std::move(q));
         } else if (number) {
             // The panel's update (cs2.exe 0x565680, Nekopara 0x660100): the digit is the value, or
@@ -3852,7 +3907,7 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
         std::string name;
         for (size_t i = 1; i < args.size(); ++i) name += (i > 1 ? " " : "") + str(args[i]);
         o.fontName = name;
-        o.fontFollows = false;
+        o.fontFollows = o.fontFree = false;
     } else if (what == "fontind_sub" && args.size() >= 3) {
         o.subFontName = str(args[2]);
     } else if (what == "shift_sub") {
@@ -3863,6 +3918,11 @@ void FesInstance::layoutMethod(Object& o, const std::vector<std::string>& args) 
     } else if (what == "fontind" && args.size() >= 3) {
         o.fontName = str(args[2]);  // a font file of the game's (`fontind 1 GenJyuuGothicX-Bold.ttf`)
         o.fontFollows = false;
+        // The number is the font image's class (Nekopara cs2.exe 0x74e860 sets +0x3d0, which the
+        // string's measures 0x698d60 / 0x698fe0 give the factory 0x690cd0): not 0 is FreeType's,
+        // whose width is the glyph's advance (0x6a3690) with fixed pitch too, where GDI's has a
+        // cell for a double-byte character and at least half one for a single-byte (0x691880).
+        o.fontFree = arg(1) != 0;
     } else if (what == "fontfix") {
         o.fontFixed = arg(1) != 0;
     } else if (what == "shadow") {
@@ -4883,7 +4943,7 @@ bool FesInstance::scrollKitLocal(const Object& o, float x, float y, float& along
 // hover test passes the dragged thumb by. Every move of the thumb sends the rectangle again, which
 // asks the input side to test the hover again (see syncEnables).
 bool FesInstance::scrollThumbRect(const Object& o, std::array<double, 4>& r) const {
-    if ((o.type != "SCROLL" && o.type != "SCROLL2") || !o.disp || !o.enable || dragging_ == &o) return false;
+    if ((o.type != "SCROLL" && o.type != "SCROLL2") || !scrollOn(o) || dragging_ == &o) return false;
     float x0, y0, x1, y1;
     if (o.type == "SCROLL2") {
         Scroll2Box b;
@@ -5148,8 +5208,9 @@ bool FesInstance::scrollTakes(const Object& o, float x, float y, const Object* h
 }
 
 const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object* hit) const {
+    const Object* best = nullptr;  // of the sliders there, the upper (the input side's order)
     for (const auto& o : objects_) {
-        if ((o.type != "SLIDER" && o.type != "SCROLL") || !o.disp || !o.enable) continue;
+        if ((o.type != "SLIDER" && o.type != "SCROLL") || !scrollOn(o)) continue;
         const std::string file = str(o.file);
         if (o.type == "SCROLL" && frameInfo(file, 1000) && frameInfo(file, 1001) && frameInfo(file, 1002)) {
             if (scrollTakes(o, x, y, hit)) return &o;
@@ -5158,10 +5219,11 @@ const FesInstance::Object* FesInstance::sliderAt(float x, float y, const Object*
         float x0, x1, y0, y1;
         if (!sliderTrack(o, x0, x1, y0, y1)) continue;
         if (x >= std::min(x0, x1) && x < std::max(x0, x1) && y >= std::min(y0, y1) - 6 && y < std::max(y0, y1) + 6) {
-            return &o;
+            if (o.type == "SCROLL") return &o;
+            if (!best || o.rowPri + o.priIndex > best->rowPri + best->priIndex) best = &o;
         }
     }
-    return nullptr;
+    return best;
 }
 
 void FesInstance::dragTo(Object& o, float x) {

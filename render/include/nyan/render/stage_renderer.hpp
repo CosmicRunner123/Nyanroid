@@ -415,6 +415,7 @@ private:
         float lineH = 0, boxW = 0;
     };
     BoxLayout layoutTextBox(const cs2::FesQuad& q);
+    BoxLayout layoutPanelText(const cs2::FesQuad& q);
     const std::vector<cs2::FesQuad>* windowQuads_ = nullptr;
     cs2::WindowOrder windowOrder_;
     void setFrameScissor();
