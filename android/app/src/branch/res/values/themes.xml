@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Nyanroid" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFFF9800</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

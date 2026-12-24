@@ -89,6 +89,19 @@ class LibraryActivity : Activity() {
             setPadding(dp(24), dp(24), dp(24), dp(24))
             setBackgroundColor(Color.rgb(18, 24, 32))
         }
+        // A branch build installed beside the main app says so.
+        val testBuild = getString(R.string.test_build)
+        if (testBuild.isNotEmpty()) {
+            root.addView(TextView(this).apply {
+                text = testBuild
+                setTextColor(Color.BLACK)
+                setBackgroundColor(Color.rgb(255, 152, 0))
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(16)
+            })
+        }
         // Title row: the app's name, and an (i) at the right for the projects Nyanroid builds on.
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
