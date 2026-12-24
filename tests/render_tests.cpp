@@ -74,7 +74,8 @@ struct StageRendererTest {
     // margin leaves `slack` more room at a line's end; the given line-break sets (null: the engine's
     // defaults).
     static Laid layout(StageRenderer& r, const std::string& raw, float width, float slack, bool proportional,
-                       const std::string* sets = nullptr, float spacing = 0) {
+                       const std::string* sets = nullptr, float spacing = 0, bool noPullBack = false) {
+        r.opt_.noBreakPullBack = noPullBack;
         r.proportional_ = proportional;
         r.wrapSlack_ = slack;
         r.letterSpacing_ = spacing;
@@ -84,6 +85,7 @@ struct StageRendererTest {
         const auto glyphs = r.layoutMessage(cs2::parseMessage(raw, true), {0, 0, width, 400}, sizes, 30);
         r.kinsoku_ = nullptr;
         r.letterSpacing_ = 0;
+        r.opt_.noBreakPullBack = false;
         Laid out;
         for (const auto& g : glyphs) {
             out.line.push_back(static_cast<int>(std::lround(g.y / 30)));
@@ -537,6 +539,24 @@ void testPunctuationRuns(nyan::render::StageRenderer& r) {
     // and a word still goes down whole.
     l = StageRendererTest::layout(r, "aaaaaaaaa abc", 100, 40, true, emptied);
     CHECK_EQ(l.line, (Lines{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1}));
+}
+
+// A character that may not start a line and does not fit pulls the one before down with it; in
+// 2.6.1.23 it opens the next line alone (Grisaia.exe 0x4e5230). Five characters fill the box.
+void testBreakPullBack(nyan::render::StageRenderer& r) {
+    auto both = [&](const std::string& raw, float slack, bool old) {
+        return StageRendererTest::layout(r, raw, 100, slack, false, nullptr, 0, old).line;
+    };
+    CHECK_EQ(both("あああああ。い", 0, false), (Lines{0, 0, 0, 0, 1, 1, 1}));
+    CHECK_EQ(both("あああああ。い", 0, true), (Lines{0, 0, 0, 0, 0, 1, 1}));
+    // One that fits in the margin hangs in both; the next does not.
+    CHECK_EQ(both("あああああ！」い", 30, false), (Lines{0, 0, 0, 0, 1, 1, 1, 1}));
+    CHECK_EQ(both("あああああ！」い", 30, true), (Lines{0, 0, 0, 0, 0, 0, 1, 1}));
+    // A full-width space stays whatever the room, and a line break after it ends its line; the old
+    // loop leaves such a space to the next line.
+    CHECK_EQ(both("あああああ　\\nい", 30, false), (Lines{0, 0, 0, 0, 0, 0, 0, 1}));
+    CHECK_EQ(both("あああああ　\\nい", 30, true), (Lines{0, 0, 0, 0, 0, 1, 1, 2}));
+    CHECK_EQ(both("あああああ　い", 0, true), (Lines{0, 0, 0, 0, 0, 1, 1}));
 }
 
 // The bytes of a KIF archive (not encrypted) and of a .cst scene (not compressed), as core_tests
@@ -1030,6 +1050,7 @@ int main() {
         testEndOfText(renderer);
         testLineStartSpace(renderer);
         testPunctuationRuns(renderer);
+        testBreakPullBack(renderer);
         testRuby(renderer);
         testMaskChannel(renderer);
         testMaskImage(renderer);

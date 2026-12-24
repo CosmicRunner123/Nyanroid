@@ -69,6 +69,9 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     // (2.6.1.23: 0x4ed470 -> the box 0x4ee0b0, else 0x4eda30 with 0x4ee4d0). Ikinari's packed exe
     // (2.6.1.30) can't be read: its version lies between those two.
     ro.blockShrink = game_->engineVersion() >= 0x000200060001004Cull;
+    // The next exe that can be read, REBELLIONS.exe (2.6.1.63), pulls back; where in between it
+    // started is not known (Ikinari's 2.6.1.30 is taken as the later ones).
+    ro.noBreakPullBack = game_->engineVersion() != 0 && game_->engineVersion() <= 0x0002000600010017ull;
     ro.resizeAfterBlur = game_->resizesAfterBlur();
     // Save thumbnails: "@save:<slot>:<version>".
     ro.externalTexture = [this](const std::string& name, int& w, int& h, Bytes& rgba) {

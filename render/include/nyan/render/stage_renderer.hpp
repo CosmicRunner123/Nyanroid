@@ -67,6 +67,9 @@ public:
         // fixed blocks (the 2.6.1.76 and later exes) or by spans; REBELLIONS' second resize after a
         // blur (cs2::Game::resizesAfterBlur).
         bool blockShrink = false;
+        // A line break pulls no character down with one that may not start a line and does not fit
+        // (2.6.1.23; see engineBreak).
+        bool noBreakPullBack = false;
         bool resizeAfterBlur = false;
         // Textures named "@..." (e.g. save thumbnails) come from here: RGBA, top row first.
         std::function<bool(const std::string& name, int& w, int& h, Bytes& rgba)> externalTexture;
