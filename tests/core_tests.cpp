@@ -29,6 +29,7 @@
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/fes_script.hpp"
 #include "nyan/cs2/game.hpp"
+#include "nyan/cs2/pe_resources.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kcs_code.hpp"
 #include "nyan/cs2/key_map.hpp"
@@ -5289,7 +5290,7 @@ void testUndrawnObjects() {
                               "#OBJECT SIZE PRI DISP\npl 640,480 10 1\n"
                               "#OBJECT COLOR SIZE PL PRI\nlate 0xFF000001 8,8 pl 1\nnever 0xFF000002 8,8 pl 1\n"
                               "#OBJECT COLOR SIZE PL DISP\nrow 0xFF000003 8,8 pl 1\nraised 0xFF000004 8,8 pl 1\n"
-                              "#OBJECT PRI\nrow[0] 1\nrow[2] 1\n"
+                              "#OBJECT PRI\nrow[0] 2\nrow[2] 3\n"
                               "#OBJECT SIZE PL ENABLE\nlow 100,100 pl 1\nhigh 10,10 pl 1\n"
                               "#OBJECT PRI\nhigh 0\n"
                               "#START\nraised pri 5\nwait 5\nlate disp 1\nnext WAIT\n#WAIT\n"
@@ -5405,7 +5406,7 @@ void testHiddenPlaneThroughParent() {
                               "#START\npl blend 51\nexecfes over\nnext WAIT\n#WAIT\nnothing\n#END\n")},
         {"over.fes", fesFile("#DEFINE\nPLANE pl[3]\nCIMAGE c\nCIMAGE d\nCIMAGE e\n#OBJECT SIZE PRI DISP VRAM\n"
                              "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE PRI DISP PL\n"
-                             "c 0xFF102030 8,8 1 1 pl[0]\nd 0xFF405060 8,8 1 1 pl[1]\ne 0xFF708090 8,8 1 1 pl[2]\n"
+                             "c 0xFF102030 8,8 1 1 pl[0]\nd 0xFF405060 8,8 2 1 pl[1]\ne 0xFF708090 8,8 3 1 pl[2]\n"
                              "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
         {"inscene.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 0 640+20,12\n"
                                 "#OBJECT COLOR SIZE PRI DISP PL\nc 0xFF102030 8,8 1 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
