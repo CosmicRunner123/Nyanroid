@@ -551,7 +551,11 @@ private:
 
     // The host's fonts stand for the Windows fonts a game names by family (MS PGothic, ...).
     void addSystemFonts() {
-        if (!options_.fallbackFont.empty()) host_->addSystemFont(std::make_shared<const Bytes>(options_.fallbackFont));
+        if (!options_.fallbackFont.empty()) {
+            host_->addSystemFont(std::make_shared<const Bytes>(options_.fallbackFont));
+        } else if (!options_.fallbackFontFile.empty()) {
+            if (Bytes font = options_.takeFallbackFont(); !font.empty()) host_->addSystemFont(std::make_shared<const Bytes>(std::move(font)));
+        }
         for (const auto& dir : options_.fontDirectories) {
             std::error_code ec;
             for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {

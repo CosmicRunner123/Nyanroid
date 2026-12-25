@@ -37,30 +37,6 @@ bool knownExtension(const std::string& name) {
 
 bool isKeyEntry(const std::string& name) { return name == "__key__.dat"; }
 
-// MersenneTwister(seed).next() from the only state words it reads: 0 (its top bit), 1 and 397,
-// which are the Knuth generator's values 0, 2, 3, 794 and 795 from the seed.
-struct Lcg {
-    uint32_t a, c;
-};
-constexpr Lcg lcgJump(int steps) {
-    Lcg j{1, 0};
-    for (int i = 0; i < steps; ++i) j = {j.a * 69069u, j.c * 69069u + 1};
-    return j;
-}
-constexpr Lcg kJ2 = lcgJump(2), kJ3 = lcgJump(3), kJ794 = lcgJump(794), kJ795 = lcgJump(795);
-
-inline int nameKey(uint32_t s) {
-    const uint32_t w1 = ((kJ2.a * s + kJ2.c) & 0xFFFF0000u) | ((kJ3.a * s + kJ3.c) >> 16);
-    const uint32_t w397 = ((kJ794.a * s + kJ794.c) & 0xFFFF0000u) | ((kJ795.a * s + kJ795.c) >> 16);
-    uint32_t y = (s & 0x80000000u) | (w1 & 0x7FFFFFFFu);
-    y = w397 ^ (y >> 1) ^ ((y & 1) ? 0x9908B0DFu : 0);
-    y ^= y >> 11;
-    y ^= (y << 7) & 0x9D2C5680u;
-    y ^= (y << 15) & 0xEFC60000u;
-    y ^= y >> 18;
-    return static_cast<uint8_t>((y >> 24) + (y >> 16) + (y >> 8) + y) % 52;
-}
-
 uint64_t tableHash(const std::vector<std::string>& rawNames) {
     uint64_t h = 14695981039346656037ull;
     for (const auto& n : rawNames) {
@@ -171,7 +147,7 @@ std::optional<uint32_t> findKifSeed(const std::vector<std::string>& rawNames) {
                 const uint32_t s = first + k;
                 bool fits = true;
                 for (const Probe& p : probes) {
-                    if (!((p.keys >> nameKey(s + p.index)) & 1)) {
+                    if (!((p.keys >> kifNameKey(s + p.index)) & 1)) {
                         fits = false;
                         break;
                     }

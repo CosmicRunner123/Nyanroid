@@ -37,6 +37,10 @@ class GameActivity : Activity() {
     private lateinit var cursorView: CursorView
     @Volatile private var handle = 0L
     private var failed = false
+    // Left while the engine was still loading: what it loads is freed as soon as it is there.
+    @Volatile private var closing = false
+    // Shown until the engine has drawn its first picture (loading takes seconds in some games).
+    private var loadingView: LoadingView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,19 +73,27 @@ class GameActivity : Activity() {
             setEGLContextClientVersion(3)
             preserveEGLContextOnPause = true
             setRenderer(object : GLSurfaceView.Renderer {
+                private var framesDrawn = 0
+
                 override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                     if (handle != 0L || failed) return
-                    handle = NativeBridge.create(folder, fallbackFont, saveDir, fontDirs)
-                    if (handle == 0L) {
+                    if (closing) return
+                    val made = NativeBridge.create(folder, fallbackFont, saveDir, fontDirs)
+                    handle = made
+                    if (made != 0L && closing && takeHandle() != 0L) {
+                        NativeBridge.destroy(made)
+                        return
+                    }
+                    if (made == 0L) {
                         failed = true
                         val msg = NativeBridge.lastError()
                         runOnUiThread { showError(msg) }
                     } else {
-                        val size = NativeBridge.screenSize(handle)
+                        val size = NativeBridge.screenSize(made)
                         // Smooth motion: whether the game's engine has it (asked once), and the
                         // player's choice applied to it.
-                        val smooth = NativeBridge.supportsSmoothMotion(handle)
-                        if (smooth && smoothMotion) NativeBridge.setSmoothMotion(handle, true)
+                        val smooth = NativeBridge.supportsSmoothMotion(made)
+                        if (smooth && smoothMotion) NativeBridge.setSmoothMotion(made, true)
                         runOnUiThread {
                             cursorView.screenWidth = size[0]
                             cursorView.screenHeight = size[1]
@@ -100,6 +112,8 @@ class GameActivity : Activity() {
                     // queued to this thread, so the instance stays valid for this frame).
                     val h = handle
                     if (h != 0L) {
+                        // The first picture is on the screen once the second is asked for.
+                        if (framesDrawn < 2 && ++framesDrawn == 2) runOnUiThread { hideLoading() }
                         NativeBridge.frame(h, this@apply.width, this@apply.height)
                         if (virtualCursor) {
                             // The game's cursor picture, when it changes (a game's `xchgcursor`).
@@ -129,9 +143,13 @@ class GameActivity : Activity() {
             })
         }
         cursorView = CursorView(this)
+        val loading = LoadingView(this, intent.getStringExtra(EXTRA_TITLE).orEmpty())
+        loadingView = loading
         setContentView(android.widget.FrameLayout(this).apply {
             addView(view)
             addView(cursorView, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(loading, android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
             // While the on-screen keyboard shows, the game (and the cursor layer) is drawn in the
             // space above it, letterboxed as usual, instead of under it.
@@ -355,7 +373,18 @@ class GameActivity : Activity() {
         }
     }
 
+    private fun hideLoading() {
+        loadingView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        loadingView = null
+    }
+
+    /** The engine, to be freed by the caller: whoever takes it first (the UI thread leaving, or the
+     *  render thread that has just loaded it) gets it, the other 0. */
+    @Synchronized private fun takeHandle(): Long = handle.also { handle = 0L }
+
     private fun showError(message: String) {
+        hideLoading()
+        if (isFinishing || isDestroyed) return
         AlertDialog.Builder(this)
             .setTitle("Could not start game")
             .setMessage(message)
@@ -828,11 +857,11 @@ class GameActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        val h = handle
+        if (isFinishing) closing = true
+        val h = if (isFinishing) takeHandle() else handle
         if (h != 0L) {
             if (isFinishing) {
                 // Tear down while the GL thread is still running so GL objects are freed in-context.
-                handle = 0L
                 view.queueEvent {
                     NativeBridge.flush(h)  // autosave + global data, as when the app goes to the background
                     NativeBridge.destroy(h)
@@ -844,7 +873,9 @@ class GameActivity : Activity() {
                 }
             }
         }
-        view.onPause()
+        view.onPause()  // waits for the render thread, so for an engine still loading
+        val loaded = handle
+        if (h == 0L && loaded != 0L) view.queueEvent { NativeBridge.pauseAudio(loaded, true) }
     }
 
     override fun onResume() {
@@ -860,6 +891,7 @@ class GameActivity : Activity() {
 
     companion object {
         const val EXTRA_FOLDER = "folder"
+        const val EXTRA_TITLE = "title"  // the library's name for it, shown while it opens
         private const val TAG = "nyanroid"
         private const val HOLD_MS = 500L
         private const val HOVER_LOCK_MS = 1000L  // from the touch: a hover kept still this long is locked

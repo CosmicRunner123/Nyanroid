@@ -105,6 +105,12 @@ std::string splitRuby(const std::string& annotated, std::vector<RubySpan>& ruby)
 // a click): parsing goes on in its style. `styles`: the engine's escape reader has `\t`.
 MessageText parseMessage(std::string_view raw, bool utf8 = false, const MessageText* after = nullptr, bool styles = false);
 
+// The text of a message line as the log keeps it (cs2.exe 0x72fd50, the same code in every exe read):
+// with `escapes` (startup.xml's GAME/log/escape) only `\@` and `\r` are left out, a `\r\n` whole, so
+// its sizes, colours, alignment and readings show there too; else every code goes, and a line break
+// with them (`\[` and `\\` stay).
+std::string logText(std::string_view raw, bool utf8, bool escapes);
+
 // Cleans a speaker name or other short label (same escapes, styling dropped).
 std::string cleanLabel(std::string_view raw, bool utf8 = false);
 

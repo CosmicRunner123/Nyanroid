@@ -640,7 +640,13 @@ void FesInstance::createObjects() {
             o.index = i;
             o.base = d.name;
             o.element = d.count > 0;
-            o.named = !o.element;
+            // An image or button starts hidden, until a DISP column or `disp` shows it: the
+            // constructor clears the display (+0x128) and only those two set it (2.6.1.23's 0x5b7000;
+            // grisaia.exe 0x5c5ba0, REBELLIONS.exe 0x4d09c0, Nekopara's cs2.exe 0x748890, Cyanotype's
+            // 0x652cb0, Happiness 2's 0x652ec0, Amakano 2's 0x6de210).
+            if (isDrawableType(o.type)) o.disp = false;
+            // Its priority (+0x120) starts at -1, where a PRI or `pri` puts the value + 20.
+            if (o.type == "BUTTON") o.pri = -21;
             byName_[o.name] = objects_.size();
             objects_.push_back(std::move(o));
         }
@@ -648,9 +654,19 @@ void FesInstance::createObjects() {
     for (const auto& row : script_.rows) {
         const bool wholeArray = row.object.find('[') == std::string::npos;
         for (Object* o : resolve(row.object)) {
-            applyRow(*o, row.values);  // resolve marks an element it names
+            applyRow(*o, row.values);
             if (row.values.count("PRI")) o->priIndex = wholeArray && o->element ? o->index : 0;
         }
+    }
+    std::map<int32_t, std::vector<size_t>> keys;
+    for (size_t i = 0; i < objects_.size(); ++i) {
+        const Object& o = objects_[i];
+        if (o.priColumn && (o.type == "IMAGE" || o.type == "BUTTON" || o.type == "CIMAGE")) keys[o.pri + o.priIndex].push_back(i);
+    }
+    for (auto& [key, twins] : keys) {
+        if (twins.size() < 2) continue;
+        for (size_t i : twins) objects_[i].spriteTwins = static_cast<int32_t>(spriteTwins_.size());
+        spriteTwins_.push_back(std::move(twins));
     }
     // The input entries: each button's is added by its first update (see entryRank), in the
     // order the objects are made here; the low button's with them.
@@ -658,24 +674,15 @@ void FesInstance::createObjects() {
         if (o.type == "BUTTON") o.entrySeq = ++gEntrySeq;
     }
     lowButtonSeq_ = ++gEntrySeq;
-    // An image or button without a PL has no plane of its own (the engine leaves the name empty). In
-    // the newer engines (2.6.1.80 on) it draws at the origin of video memory: a plane whose VRAM is
-    // 0,0 shows that area, so such objects appear in it, above or below its images by priority (the
-    // title buttons of Love's Sweet Garnish and Cyanotype's titlea, in pl_bg with the background;
-    // Cyanotype's name plate in the window's pl). The renderer has no order between such an object and
-    // the planes: it is composed into video memory at its own position like any other (message 0x110
-    // / 0x111, grisaia.exe 0x51ff90 -> 0x4c2d90; Cyanotype's cs2.exe 0x4fc3d0), where only a plane
-    // showing that area shows it; the task's own "base plane" is hidden unless a base image is set.
-    // For the older engines they are drawn on the screen here, under the planes: Fruit's
-    // title has an empty, hidden `pl[0]` at 0,0 and its plane-less buttons still show and click.
-    // Elements nothing names in an old engine (fitted, see namedElementsOnly_): Ikinari Anata ni
-    // Koishiteiru's window shows `btn` whole, but gives ids to all its buttons except 3 and 4; drawn
-    // at index 0 they show the window picture's frame 0, an opaque black layer the size of the
-    // window (the layout's base, also its plane's SIZE2), which PC screenshots do not show.
-    const uint64_t engine = host_ ? host_->engineFileVersion() : 0;
-    namedElementsOnly_ = engine != 0 && engine < 0x0002000600000000ull;
-    vramPlanes_ = host_ && host_->engineFileVersion() >= 0x0002000600010050ull;
-    if (!vramPlanes_) return;
+    // An image or button without a PL has no plane of its own (the engine leaves the name empty) and
+    // draws at the origin of video memory: a plane whose VRAM is 0,0 shows that area, so such objects
+    // appear in it, above or below its images by priority (the title buttons of Love's Sweet Garnish
+    // and Cyanotype's titlea, in pl_bg with the background; Cyanotype's name plate in the window's
+    // pl; the title panel of Amakano 1's music screen). The renderer has no order between such an
+    // object and the planes: it is composed into video memory at its own position like any other
+    // (message 0x110 / 0x111, grisaia.exe 0x51ff90 -> 0x4c2d90; Cyanotype's cs2.exe 0x4fc3d0; the
+    // 2011 Japanese Fruit's Grisaia.exe 0x46e8d0, message 0xfe), where only a plane showing that area
+    // shows it; the task's own "base plane" is hidden unless a base image is set.
     // Only a plane there that holds images of its own counts: shared include files declare empty
     // planes at 0,0 too (Fruit's title has `pl[0]`, unused, and draws everything without a plane).
     const Object* origin = nullptr;
@@ -710,8 +717,8 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             int n = c != '\0' && st != std::string::npos ? static_cast<int>(st) : std::atoi(col.c_str() + 3);
             if (n >= 0 && n < 32) o.ids[n] = num(v), o.idTable = true;
         }
-        else if (col == "PRI") o.pri = o.rowPri = num(v);
-        else if (col == "DISP") o.disp = num(v) != 0, o.dispColumn = true;
+        else if (col == "PRI") o.pri = o.rowPri = num(v), o.priColumn = true;
+        else if (col == "DISP") o.disp = num(v) != 0;
         else if (col == "ENABLE") o.enable = num(v) != 0;
         // The object's opacity, 0..255 (as `blend`): objects declared see-through are faded in by
         // the script (Amakano 2's map buttons, Fruit's gallery and config screens).
@@ -788,10 +795,7 @@ std::vector<FesInstance::Object*> FesInstance::resolve(const std::string& ref) {
     if (open != std::string::npos && ref.back() == ']') {
         std::string inner = ref.substr(open + 1, ref.size() - open - 2);
         int32_t idx = num(inner);
-        if (Object* o = find(ref.substr(0, open) + "[" + std::to_string(idx) + "]")) {
-            o->named = true;
-            out.push_back(o);
-        }
+        if (Object* o = find(ref.substr(0, open) + "[" + std::to_string(idx) + "]")) out.push_back(o);
         // Element 0 of an object declared without an array is the object (Amakano 2's title declares
         // one image that way and shows it as element 0).
         else if (idx == 0) {
@@ -915,9 +919,13 @@ void FesInstance::tick(uint64_t frame) {
     if (child_) child_->tick(frame);
     if (exited_) return;
     struct InTick {
-        bool& flag;
-        ~InTick() { flag = false; }
-    } inTick{inTick_ = true};
+        FesInstance& fes;
+        ~InTick() {
+            fes.inTick_ = false;
+            if (!fes.asleep_ && !fes.spriteTwins_.empty()) fes.syncSprites();
+        }
+    } inTick{*this};
+    inTick_ = true;
     // Asleep (see setAsleep), the update does nothing (cs2.exe 0x5b4d0c: `CMP [EDI+0x454],0; JNZ`):
     // no statements, no waits checked; a `wait N` falls due by the clock once it wakes.
     // PARTICLE objects' layers are tasks of their own: they update whatever the script does.
@@ -1526,10 +1534,26 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         }
         return true;
     }
+    if (k == "config" && t.size() >= 3) {
+        // The older `config <var> <key>` (grisaia.exe 0x5f0c50): the music's, the effects' or the
+        // voices' volume; any other key leaves the variable as it is.
+        const std::string key = toLowerAscii(t[2]);
+        const char* from = key == "vol_bgm" ? "vol_bgm" : key == "vol_se" ? "vol_se" : key == "vol_pcm" ? "vol_voice" : nullptr;
+        if (!from) return true;
+        const auto it = config_ ? config_->find(from) : FesInstance::Config::iterator{};
+        globals_.set(num(t[1]), config_ && it != config_->end() ? it->second : 100);
+        return true;
+    }
     if ((k == "getconf" || k == "setconf") && t.size() >= 3) {
         // `getconf <var> <key> [sub...]`, `setconf <value> <key> [sub...]`, e.g. `getconf 450 play 3 7`.
         std::string key = t[2];
         for (size_t i = 3; i < t.size(); ++i) key += " " + std::to_string(num(t[i]));
+        if (t[2] == "play" && t.size() > 3) {
+            // `play <g> [c]` is <VOICE> entry g + c (grisaia.exe 0x5f26a0: < 0x30): the Amakano 1 games
+            // write a character's as `play 3+<c>`. Kept as `play <g>` for the first three, else `play 3 <c>`.
+            const int32_t n = num(t[3]) + (t.size() > 4 ? num(t[4]) : 0);
+            key = n < 3 ? "play " + std::to_string(n) : "play 3 " + std::to_string(n - 3);
+        }
         if (t[2] == "fshadow") {
             // `fshadow <n>`: the text edge's switches, n at most 2, which is the next setting, the
             // bold flag (cs2.exe 0x77c800 / 0x77d770 index +0xf8f8 by 4 n; see Game).
@@ -1981,11 +2005,11 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // A SOUND object's opacity is its volume (`blend <v>`): the script's `fade` motion
         // (`oneshot fade motFade p[<frames>] p[<from>] p[<to>]`) fades the sound. Amakano 2's flow script fades the
         // title music out this way before starting the game.
-        if (o.type == "SOUND" && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
+        if ((o.type == "SOUND" || o.type == "SNDTABLE") && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
             using K = MediaCommand::Kind;
             bool fade = sc->second.primitive == "motFade";
             // On the object's own channel and bus, as its `play` (see soundChannel).
-            MediaCommand c{o.group == "voice" ? K::VoiceVolume : soundIsBgm(o) ? K::BgmVolume : K::SeVolume, soundChannel(o)};
+            MediaCommand c{o.type == "SNDTABLE" || soundIsBgm(o) ? K::BgmVolume : o.group == "voice" ? K::VoiceVolume : K::SeVolume, soundChannel(o)};
             if (fade) {
                 c.fadeFrames = static_cast<uint32_t>(std::max(0, num(prim.size() > 0 ? prim[0] : "0")));
                 c.fromVolume = std::clamp(num(prim.size() > 1 ? prim[1] : "0"), 0, 100);
@@ -2053,6 +2077,20 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             return;
         }
     }
+    // A sound's `blend <v>` sets its own volume, `fade <frames> <from> <to>` moves it: the object's
+    // opacity, given to it by the same motion step as a picture's (grisaia.exe 0x5c9550 -> +0x13c)
+    // and sent by the sync each frame.
+    auto soundLevel = [&](MediaCommand::Kind kind, int32_t ch) {
+        MediaCommand c{kind, ch};
+        const bool fade = m == "fade";
+        if (fade) {
+            c.fadeFrames = static_cast<uint32_t>(std::max(0, arg(0, 0)));
+            c.fromVolume = std::clamp(arg(1, 100), 0, 100);
+        }
+        c.volume = std::clamp(arg(fade ? 2 : 0, 100), 0, 100);
+        o.soundVolume = c.volume;
+        media_.push_back(c);
+    };
     if (o.type == "SNDTABLE") {
         // The music room's track list (`#OBJECT CHANNEL GROUP ...`: a BGM channel).
         using K = MediaCommand::Kind;
@@ -2062,6 +2100,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             const auto& t = o.tracks[static_cast<size_t>(o.idIndex)];
             if (t.first.empty()) return;
             MediaCommand c{K::PlayBgm, ch, t.first, o.repeat};
+            c.volume = o.soundVolume;  // `blend`'s, as a SOUND's below
             c.fe = feSound(o);
             // The sound sync (0x662630) stops the channel before a new file unless crossfade is on;
             // with it the new file starts with the crossfade's frames. The same file just plays.
@@ -2116,9 +2155,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         } else if (m == "repeat") {
             o.repeat = arg(0, 1) != 0;
         } else if (m == "blend" || m == "fade") {
-            MediaCommand c{K::BgmVolume, ch};
-            c.volume = std::clamp(arg(m == "fade" ? 2 : 0, 100), 0, 100);
-            media_.push_back(c);
+            soundLevel(K::BgmVolume, ch);
         } else {
             unhandled("SNDTABLE." + m);
         }
@@ -2155,10 +2192,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             media_.push_back({voice ? K::StopVoice : bgm ? K::StopBgm : K::StopSe, ch, "", false,
                               static_cast<uint32_t>(arg(0, 0))});
         } else if (m == "blend" || m == "fade") {
-            MediaCommand c{voice ? K::VoiceVolume : bgm ? K::BgmVolume : K::SeVolume, ch};
-            c.volume = std::clamp(arg(m == "fade" ? 2 : 0, 100), 0, 100);
-            o.soundVolume = c.volume;
-            media_.push_back(c);
+            soundLevel(voice ? K::VoiceVolume : bgm ? K::BgmVolume : K::SeVolume, ch);
         }
         return;
     }
@@ -2831,8 +2865,11 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
     // x/y tilts show on strings; a PLANE's are not drawn (Cyanotype's choice screen tilts its
     // strings and planes by 45 and swings back only the strings, over flat bars). Fitted: the engine
     // does hand a PLANE its x/y turn as a matrix (Nekopara's cs2.exe 0x65cca0 -> message 0x39 ->
-    // 0x6822c0) and draws planes in perspective (0x67dab0); held back until a PC screenshot of a
-    // choice screen shows whether its bars are drawn tilted. The image kinds
+    // 0x6822c0) and draws planes in perspective (0x67dab0). Nothing on the way drops it: `rot` runs
+    // for planes and strings through one function (0x74ad30, 0x74a7e0), the update sends the matrix
+    // whether the plane shows or not, neither `disp` nor `draw` touches it, and `mrot` by 0 leaves
+    // it at 45. Yukikoi's eyecatch even turns a PLANE once about its upright axis. Held back until
+    // the PC shows that turn, or a choice screen's bars at about 71% height. The image kinds
     // keep one angle: their motion apply (amakanoPE.exe 0x602d80, vtable slot 2 of kcFEScriptObj
     // Image, CImage, Button, Panel, ...) takes only z from the motion's record (+0x7c of the
     // rotation at +0x74), where planes and strings (0x6045b0) take all three. Amakano 1's title
@@ -2880,7 +2917,9 @@ FesInstance::Affine FesInstance::transform(const Object& o, uint64_t frame, cons
 // with `execfes` gets its parent's layer (message 0x146 at 0x4f82bb), so both share that memory, and
 // a hidden plane of the child is seen through a shown plane of the parent on the same place. Fruit's
 // save screen in the game is shown so: its plane is never shown there, the settings' plane under it
-// has the same VRAM. Only planes with the same VRAM place are matched, and taps reach it as if it
+// has the same VRAM. Only planes with the same VRAM place are matched (the games' scripts have no
+// other hidden plane given `draw` whose place meets a shown parent's, but one: Amakano+'s title over
+// its name screen, whose plane lies under the title's), and taps reach it as if it
 // were shown (fitted: the hit test's way through the memory was not read). Fitted as well: only for
 // a plane the script has given `draw`, as shownInScene; other screens' hidden planes at a shown
 // parent plane's place stay unseen until shown (the parents' own fades around them not followed).
@@ -2899,8 +2938,10 @@ const FesInstance::Object* FesInstance::shownThrough(const Object& o, const FesI
 // message 0x154, which 0x5b72b0 keeps at +0x19c, as a script started by `execfes` gets its parent's
 // at 0x5b4cc0), so a hidden plane there is seen through the scene's planes. Amakano 2's map screen is shown so: its plane is hidden and only given `draw`, and its
 // VRAM place lies in the window of a scene plane just where that plane's base and position bring it
-// to the screen's corner (both editions, whose planes differ in size). Fitted: only for a plane the
-// script has given `draw`; a scene plane's turn and scale are not followed.
+// to the screen's corner (both editions, whose planes differ in size). Whatever plane holds the area
+// shows it, turned and scaled with the plane; the topmost of them is taken. Fitted: only for a plane
+// the script has given `draw`, and only when one plane's window holds the whole area (no game's
+// script has a hidden plane given `draw` that lies partly in a shown one). The camera is not followed.
 std::optional<VramView> FesInstance::shownInScene(const Object& o, uint64_t frame) const {
     if (o.disp || !o.drawn || o.type != "PLANE" || o.vramX < 0 || o.vramY < 0) return std::nullopt;
     const FesInstance* root = this;
@@ -2912,7 +2953,7 @@ FesInstance::Affine FesInstance::worldTransform(const Object& o, uint64_t frame,
     const FesInstance* owner = nullptr;
     if (depth == 0) {
         if (const Object* p = shownThrough(o, owner)) return owner->worldTransform(*p, frame);
-        if (const auto w = shownInScene(o, frame)) return {1, 0, 0, 1, w->dx, w->dy};
+        if (const auto w = shownInScene(o, frame)) return {w->a, w->b, w->c, w->d, w->dx, w->dy};
     }
     Affine t = transform(o, frame);
     if (!o.parent.empty() && depth < 16) {
@@ -3146,6 +3187,31 @@ void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out) cons
     }
 }
 
+void FesInstance::syncSprites() {
+    for (auto& twins : spriteTwins_) {
+        for (size_t i : twins) {
+            Object& o = objects_[i];
+            if (o.mask) continue;
+            Object::Sent now;
+            now.disp = o.disp;
+            now.frame = o.frame();
+            now.opacity = opacity(o, frame_);
+            now.file = str(o.file);
+            const Affine t = transform(o, frame_);
+            now.place = {t.a, t.b, t.c, t.d, t.tx, t.ty};
+            if (o.sent == now) continue;
+            o.sent = std::move(now);
+            o.sentAt = ++spriteSeq_;
+        }
+    }
+}
+
+bool FesInstance::replaced(const Object& o) const {
+    if (o.spriteTwins < 0) return false;
+    const auto& twins = spriteTwins_[static_cast<size_t>(o.spriteTwins)];
+    return std::any_of(twins.begin(), twins.end(), [&](size_t i) { return objects_[i].sentAt > o.sentAt; });
+}
+
 std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     std::vector<FesQuad> out;
     // Debugging: NYAN_FES_DUMP=<frame> lists every object's state at that frame.
@@ -3179,11 +3245,9 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         // (Hatsumira's config: a black image that covers the screen while it fades in).
         // Only ones that show something of their own: a colour, or a chosen frame (user-font sources
         // such as a `userfont -1` image are images to take glyphs from, not to draw).
-        // Only ones the script shows (a DISP column, a `disp` or `fade`): plane-less images it
-        // never shows are templates, such as Fruit's save-panel date bar, which the
-        // panels draw from and which would otherwise flash red while the menu fades in.
-        else if ((o.type == "IMAGE" || o.type == "CIMAGE") && o.plane.empty() && !o.mask && !unmade(o) && (o.colorFill || o.frame() >= 0) &&
-                 (o.dispColumn || o.dispCommanded || shownByScript_.count(o.base)))
+        // Ones nothing shows (no DISP column, no `disp`) stay hidden: templates such as Fruit's
+        // save-panel date bar, which the panels draw from.
+        else if ((o.type == "IMAGE" || o.type == "CIMAGE") && o.plane.empty() && !o.mask && o.disp && o.priColumn && (o.colorFill || o.frame() >= 0))
             containers.push_back(&o);
     }
     std::stable_sort(containers.begin(), containers.end(),
@@ -3472,10 +3536,11 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         // its sprites in order into its own buffer (0x64d550, Cyanotype cs2.exe 0x64d340) and one
         // with a draw mode 1..4 multiplies the alpha already there by its picture's channel B, G, R
         // or A, inside its rectangle only (Cyanotype 0x58cf50 -> 0x58ea50): it cuts what is drawn
-        // under it. The message windows' face planes have the face under the mask, so cutting the
-        // whole plane is the same there. Not traced to an end: Happiness 2's voice settings give the
-        // character a higher PRI than the mask, which by this would not be cut, though the mask is
-        // made for the portrait box; left cut here until a PC screenshot shows it.
+        // under it (mode 4 the alpha: Happiness 2 0x58c8c0 -> 0x58e3c0). The message windows' face
+        // planes have the face under the mask, so cutting the whole plane is the same there. Fitted,
+        // against that order: Happiness 2's voice settings give the character a higher PRI than the
+        // mask, which by this would not be cut, though the mask is made for the portrait box; left
+        // cut until a PC screenshot shows it.
         if (!loose) {
             for (const Object& mo : objects_) {
                 if (!mo.mask || mo.plane != c->name || !mo.disp || mo.file.empty()) continue;
@@ -3535,8 +3600,8 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                     blockH = static_cast<float>(bf->h);
                 }
                 int lines = std::max(1, static_cast<int>((blockH - c->margin[1] - c->margin[3]) / pitch));
-                // Entries wrap at the block's full width (the original's backlog does; `margin`'s third
-                // value doesn't narrow it).
+                // (An entry's lines break as the message window's, with the layout's right margin as
+                // the room for what hangs: FesMessage.)
                 const size_t before = out.size();
                 std::vector<RubySpan> ruby;
                 textBox(world, static_cast<float>(c->margin[0]), by + c->margin[1],
@@ -3544,8 +3609,8 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                         col == c->colors.end() ? 0 : col->second, calpha, 0, pitch);
                 // An entry is a string object like any other, given the message as the scene wrote it
                 // (cs2.exe 0x75fe90: the log's line 0x72e850 set with 0x752eb0), so its readings show
-                // over their base in the layout's third colour, `rsize` and `ruby`. (Its other codes,
-                // sizes and colours, are not kept in Nyanroid's backlog.)
+                // over their base in the layout's third colour, `rsize` and `ruby`, and its sizes and
+                // colours too (FesMessage; `text` alone where an entry has no codes kept).
                 if (out.size() > before) {
                     FesQuad& q = out.back();
                     q.ruby = std::move(ruby);
@@ -3553,12 +3618,31 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                     q.rubyOffset = c->rubyOffset;
                     auto rc = c->colors.find((col == c->colors.end() ? std::string("color") : col->first) + "#ruby");
                     if (rc != c->colors.end()) q.rubyColor = rc->second;
+                    if (entry.styled && !entry.styled->empty()) {
+                        auto m = std::make_shared<FesMessage>();
+                        m->text = entry.styled;
+                        for (int k = 0; k < 5; ++k) {
+                            m->sizes[k] = static_cast<float>(c->textSizes[k]);
+                            m->rubySizes[k] = static_cast<float>(c->rubySizes[k]);
+                        }
+                        m->moveX = static_cast<float>(c->moveX), m->moveY = static_cast<float>(c->moveY);
+                        m->marginRight = static_cast<float>(c->margin[2]);
+                        m->indent = c->indent != 0;
+                        m->kinsokuSet = c->kinsokuSet;
+                        for (int k = 0; k < 3; ++k) m->kinsoku[k] = c->kinsoku[k];
+                        q.message = std::move(m);
+                    }
                 }
                 // The entry's sub-language text (hist_B.fes `log remake <main> <sub>`): its own string
                 // object under the main one, at shift_sub past the main text's height (0x75fe90).
                 if (out.size() > before && !entry.sub.empty() && c->logSub) {
                     out.back().subText = splitRuby(entry.sub, out.back().subRuby);
                     out.back().subFont = c->subFontName;
+                    if (out.back().message && entry.styledSub && !entry.styledSub->empty()) {
+                        auto m = std::make_shared<FesMessage>(*out.back().message);
+                        m->text = entry.styledSub;
+                        out.back().subMessage = std::move(m);
+                    }
                     out.back().subX = static_cast<float>(c->shiftSubX);
                     out.back().subY = static_cast<float>(c->shiftSubY);
                 }
@@ -3566,13 +3650,13 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         }
         std::vector<const Object*> items;
         if (loose) {
-            if (c->disp) items.push_back(c);
+            if (c->disp && !replaced(*c)) items.push_back(c);
         } else {
             auto collect = [&](auto&& inPlane) {
                 for (const auto& o : objects_) {
                     if ((isDrawableType(o.type) || o.type == "SLIDER" || o.type == "SCROLL" || o.type == "SCROLL2" ||
                          o.type == "SAVEPANEL" || o.type == "IMGWND" || o.type == "BGTABLE2" || o.type == "CHTABLE3") && o.disp &&
-                        !o.mask && !unmade(o) && inPlane(o)) {
+                        !o.mask && (o.priColumn || !isDrawableType(o.type)) && !replaced(o) && inPlane(o)) {
                         items.push_back(&o);
                     }
                 }
@@ -3586,7 +3670,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             // Planes show an area of video memory: one with nothing of its own that shares its VRAM with
             // another shows that plane's images (Cyanotype's splash puts img_sw in pl_sp and shows pl_sw).
             bool own = std::any_of(objects_.begin(), objects_.end(), [&](const Object& o) { return o.plane == c->name; });
-            if (!own && vramPlanes_ && c->type == "PLANE" && c->vramX >= 0) {
+            if (!own && c->type == "PLANE" && c->vramX >= 0) {
                 collect([&](const Object& o) {
                     auto pit = byName_.find(o.plane);
                     if (pit == byName_.end()) return false;
@@ -4328,9 +4412,11 @@ void FesInstance::syncEnables(bool fromInput) {
 }
 
 bool FesInstance::inputRect(const Object& o, std::array<double, 5>& r) const {
-    if (o.type != "BUTTON" || unmade(o)) return false;
+    if (o.type != "BUTTON") return false;
     // Buttons outside any plane are invisible hit maps in screen coordinates.
-    auto pit = byName_.find(o.plane);
+    // One shown by the plane over video memory's origin stays there: only a plane its PL names moves
+    // it (grisaia.exe 0x51e950).
+    auto pit = o.originPlane ? byName_.end() : byName_.find(o.plane);
     const Object* c = pit == byName_.end() ? nullptr : &objects_[pit->second];
     if (c && worldAlpha(*c, frame_) <= 0) return false;
     // A button with no image is its SIZE (a full-screen hit map, say).
@@ -5447,14 +5533,46 @@ bool FesInstance::click(float x, float y, bool right) {
     return mouseUp(x, y, right);
 }
 
-void FesInstance::pressSkip() {
-    if (asleep_) return;
-    if (child_ && !child_->exited()) {
-        child_->pressSkip();
-        return;
+void FesInstance::keyEntries(std::vector<KeyEntry>& out) {
+    if (exited_) return;
+    std::optional<EntryRank> top;
+    for (const auto& o : objects_) {
+        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
+        if (!top || entryRank(o).above(*top)) top = entryRank(o);
     }
-    skipClick_ = true;
-    skipClickFromPress_ = false;
+    if (lowButton_ && lowButtonEnabled_) {  // without a `basebtnpri` under every button (see blockingLayer)
+        const EntryRank low{lowButtonPri_ ? *lowButtonPri_ - 120 : INT32_MIN, lowButtonSeq_};
+        if (!top || low.above(*top)) top = low;
+    }
+    if (top) out.push_back({*top, this});
+    if (child_) child_->keyEntries(out);
+}
+
+bool FesInstance::keyPress(std::vector<KeyEntry> entries) {
+    std::sort(entries.begin(), entries.end(), [](const KeyEntry& a, const KeyEntry& b) { return a.rank.above(b.rank); });
+    for (const KeyEntry& e : entries) {
+        FesInstance& f = *e.script;
+        if (!f.asleep_) {  // asleep it only answers (+0xd3 of 0x530c00's task)
+            const Object* o = f.hovered_;
+            f.clickL_ = o ? o->uid : -1;
+            f.clickAt_ = f.frame_;
+            f.clickFromHold_ = false;
+            f.skipClick_ = true;
+            f.skipClickFromPress_ = false;
+            f.keyPressed_ = o;
+            if (o && (f.hasLabel(o->base + ".PUSH_L") || f.hasLabel(o->name + ".PUSH_L"))) {
+                f.fireEvent(*o, "PUSH_L");
+                return true;
+            }
+        }
+        if (f.sendBtn_ == 0) return true;
+    }
+    return false;
+}
+
+void FesInstance::keyRelease() {
+    if (child_) child_->keyRelease();
+    if (const Object* o = std::exchange(keyPressed_, nullptr); o && !asleep_ && !exited_) fireEvent(*o, "RELEASE_L");
 }
 
 void FesInstance::skipMotions() {

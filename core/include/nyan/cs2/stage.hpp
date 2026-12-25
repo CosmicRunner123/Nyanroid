@@ -173,6 +173,7 @@ constexpr uint8_t maskByteChannel(int number) { return number <= 1 ? 2 : number 
 struct VramView {
     float dx = 0, dy = 0;  // the area's corner on the screen
     float alpha = 1;
+    float a = 1, b = 0, c = 0, d = 1;  // the plane's turn and scale: x' = a x + c y, y' = b x + d y
 };
 
 // One image slot, e.g. `cg 0`. Everything is in virtual-screen pixels.
@@ -561,7 +562,7 @@ struct MessageWindow {
     // Novel mode: where each message of the page starts in `text` (span index) and who speaks it.
     struct NovelLine {
         size_t at = 0;
-        std::string name;
+        std::string name;  // after the line breaks that take it down to its text's line
     };
     std::vector<NovelLine> novelLines;
     bool textVisible = true;       // `mesdraw`

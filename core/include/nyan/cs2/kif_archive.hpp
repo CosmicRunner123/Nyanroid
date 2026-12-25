@@ -7,6 +7,7 @@
 
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/blowfish.hpp"
+#include "nyan/cs2/mersenne_twister.hpp"
 
 namespace nyan::cs2 {
 
@@ -59,7 +60,10 @@ private:
 // Unobfuscates a KIF entry name in place (Beaufort-style letter substitution).
 void unobfuscateKifName(std::string& name, uint32_t seed);
 // The substitution's first key for a seed (0-51), and the substitution from that key.
-int kifNameKey(uint32_t seed);
+inline int kifNameKey(uint32_t seed) {
+    const uint32_t mt = MersenneTwister::first(seed);
+    return static_cast<uint8_t>((mt >> 24) + (mt >> 16) + (mt >> 8) + mt) % 52;
+}
 void unobfuscateKifNameWithKey(std::string& name, int key);
 
 }  // namespace nyan::cs2

@@ -34,12 +34,7 @@ void MersenneTwister::twist() {
 
 uint32_t MersenneTwister::next() {
     if (index_ >= N) twist();
-    uint32_t y = state_[index_++];
-    y ^= y >> 11;
-    y ^= (y << 7) & 0x9D2C5680;
-    y ^= (y << 15) & 0xEFC60000;
-    y ^= y >> 18;
-    return y;
+    return temper(state_[index_++]);
 }
 
 }  // namespace nyan::cs2

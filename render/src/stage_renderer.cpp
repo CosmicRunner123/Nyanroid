@@ -1,6 +1,7 @@
 #include "nyan/render/stage_renderer.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,7 @@
 
 #include "font.hpp"
 #include "frame_ahead.hpp"
+#include "nyan/common/parallel.hpp"
 #include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/emote_player.hpp"
@@ -29,13 +31,14 @@ layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUv;
 layout(location = 2) in vec4 aColor;
 uniform vec2 uTarget;
+uniform highp vec3 uRhw;  // 1 / w over the target (x, y, constant): (0, 0, 1) but on a tilted plane
 out vec2 vUv;
 out vec4 vColor;
 void main() {
     vUv = aUv;
     vColor = aColor;
     vec2 p = aPos / uTarget * 2.0 - 1.0;
-    gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+    gl_Position = vec4(p.x, -p.y, 0.0, 1.0) / max(dot(uRhw, vec3(aPos, 1.0)), 0.0001);
 }
 )";
 
@@ -59,12 +62,13 @@ uniform sampler2D uScreenMask;
 uniform int uHasScreenMask;
 uniform int uMaskChannel;
 uniform highp vec4 uMaskRect;
+uniform float uMaskBeside;  // what is left beside the rect
 uniform highp vec2 uTarget;
 out vec4 outColor;
 float screenMask() {
     if (uHasScreenMask == 0) return 1.0;
     highp vec2 m = (vec2(gl_FragCoord.x, uTarget.y - gl_FragCoord.y) - uMaskRect.xy) / uMaskRect.zw;
-    if (m.x < 0.0 || m.y < 0.0 || m.x > 1.0 || m.y > 1.0) return 0.0;
+    if (m.x < 0.0 || m.y < 0.0 || m.x > 1.0 || m.y > 1.0) return uMaskBeside;
     vec4 t = texture(uScreenMask, m);
     return uMaskChannel == 0 ? t.r : uMaskChannel == 1 ? t.g : uMaskChannel == 2 ? t.b : t.a;
 }
@@ -281,6 +285,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     textRightDown_ = opt_.textRightDown;
     quadProgram_ = link(kQuadVs, kQuadFs);
     uTarget_ = glGetUniformLocation(quadProgram_, "uTarget");
+    uRhw_ = glGetUniformLocation(quadProgram_, "uRhw");
     uMode_ = glGetUniformLocation(quadProgram_, "uMode");
     uTex_ = glGetUniformLocation(quadProgram_, "uTex");
     uPremul_ = glGetUniformLocation(quadProgram_, "uPremul");
@@ -292,6 +297,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     uHasScreenMask_ = glGetUniformLocation(quadProgram_, "uHasScreenMask");
     uMaskRect_ = glGetUniformLocation(quadProgram_, "uMaskRect");
     uMaskChannel_ = glGetUniformLocation(quadProgram_, "uMaskChannel");
+    uMaskBeside_ = glGetUniformLocation(quadProgram_, "uMaskBeside");
     transitionProgram_ = link(kTransitionVs, kTransitionFs);
     uPrev_ = glGetUniformLocation(transitionProgram_, "uPrev");
     uNext_ = glGetUniformLocation(transitionProgram_, "uNext");
@@ -383,6 +389,7 @@ void StageRenderer::trimCache() {
     textureBytes_ = 0;
     if (ahead_) ahead_->clear();
     if (picturesAhead_) picturesAhead_->clear();
+    undrawn_.clear();
 }
 
 void StageRenderer::evict() {
@@ -399,10 +406,26 @@ void StageRenderer::evict() {
 }
 
 bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t frame) {
-    // The plane's window in the shared surface (fitted: the screen's size for one without any) and
-    // what is cut from it: native 116's copy of (vram + base - pos), the size less the window's corner.
-    const auto win = vramWindow(stage, plane);
-    const int w = win ? (*win)[2] - (*win)[0] : opt_.virtualWidth, h = win ? (*win)[3] - (*win)[1] : opt_.virtualHeight;
+    // The plane's window in the shared surface and what is cut from it: native 116's copy of
+    // (window + base - pos), the size less the window's corner (sscript, Happiness 2
+    // 0x079a40..0x079e9e: record +716, +112, +124, +256). The size is the plane's own (`pl N w h`),
+    // a colour plane's (0x01dce9 writes the same +256 / +260) or vram.xml's; a plane without any
+    // has 0 and leaves nothing. sscript also adds the plane's own shift (+136, vram.xml's), 0 in
+    // both games that take a plane.
+    cs2::Stage flatStage = stage;
+    const auto pit = flatStage.planes.find(plane);
+    auto win = vramWindow(stage, plane);
+    if (pit != flatStage.planes.end()) {
+        cs2::Plane& p = pit->second;
+        if (!win) win = std::array<int32_t, 4>{0, 0, p.width, p.height};
+        if (p.fill) (*win)[2] = p.fillWidth, (*win)[3] = p.fillHeight;
+        // The surface holds only the image slots' pictures: neither the colour plane that stands in
+        // for the plane nor its clip is in it (sscript 0x097efb places every loaded slot).
+        p.fill = false;
+        p.video.clear();
+    }
+    if (!win) return false;
+    const int w = (*win)[2] - (*win)[0], h = (*win)[3] - (*win)[1];
     if (w <= 0 || h <= 0) return false;
     const PlaneXform at = planeXform(stage, plane, frame);
     PlaneXform flat;
@@ -417,16 +440,11 @@ bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t
     begin(opt_.virtualWidth, opt_.virtualHeight);
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, opt_.virtualHeight - h, w, h);
-    auto byPlane = planeItems(stage);
-    const auto pit = stage.planes.find(plane);
-    if (auto it = byPlane.find(plane); it != byPlane.end() && !(pit != stage.planes.end() && pit->second.fill)) {
-        auto depth = [this](const PlaneItem& i) {  // as drawScene
-            return std::isnan(i.img->depth) ? cs2::defaultDepth(i.layer, i.index, mplFaceFrom_) : i.img->depth;
-        };
-        std::stable_sort(it->second.begin(), it->second.end(),
-                         [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
-        drawPlaneContent(stage, plane, it->second, flat, frame, false);
-    }
+    // Every plane's pictures that lie in the window: Happiness 2 takes plane 16, whose window is
+    // planes 2 to 5's four.
+    std::vector<PlaneItem> items = windowItems(stage, ownItems(stage), plane, *win);
+    sortByDepth(items);
+    if (!items.empty()) drawPlaneContent(flatStage, plane, items, flat, frame, false);
     flush();
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -500,35 +518,144 @@ StageRenderer::Picture StageRenderer::finishPicture(cs2::RgbaImage px, const cs2
     return t;
 }
 
+namespace {
+
+constexpr size_t kFramesAhead = 6;  // of a small animation
+
+// A large animation's frame (Nekopara's animated event CGs: a full-screen JPEG for each frame drawn).
+bool aheadOfFrames(const cs2::HgImage& img, size_t index) {
+    const cs2::HgFrame& f = img.frames()[index];
+    return img.frames().size() >= 6 && static_cast<uint64_t>(f.width) * f.height >= 512 * 512;
+}
+
+}  // namespace
+
 void StageRenderer::prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame) {
-    if (!picturesAhead_) picturesAhead_ = std::make_unique<LoadAhead<Picture>>();
-    std::vector<std::pair<std::string, LoadAhead<Picture>::Job>> jobs;
+    if (!picturesAhead_) picturesAhead_ = std::make_unique<LoadAhead<Picture>>(3);
+    std::vector<std::pair<std::string, LoadAhead<Picture>::Job>> jobs, later;
     for (const auto& img : pictures) {
         bool none = false;
         const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
         for (const auto& part : img.parts) {
-            int64_t frameId = -1;
+            std::vector<int64_t> ids = {-1};
             if (const cs2::AnmScript* anm = animation(part)) {
-                // The frame the script names first; FrameAhead has the ones after it.
-                auto first = std::find_if(anm->lines.begin(), anm->lines.end(), [](const auto& l) { return l.op == 0; });
-                if (first == anm->lines.end() || first->p[0].type == 1 || first->p[0].value < 0) continue;
-                frameId = first->p[0].value;
+                // The frames the script names, the first of them at once and the others after every
+                // picture (a large animation's are FrameAhead's).
+                ids.clear();
+                for (const auto& l : anm->lines) {
+                    if (l.op != 0) continue;
+                    const bool plain = l.p[0].type != 1 && l.p[0].value >= 0;
+                    if (ids.empty() && !plain) break;
+                    if (plain && ids.size() < kFramesAhead && std::find(ids.begin(), ids.end(), l.p[0].value) == ids.end()) ids.push_back(l.p[0].value);
+                }
             }
-            const std::string name = part + (frameId >= 0 ? "#" + std::to_string(frameId) : std::string()) + suffix;
-            if (none || textures_.count(name) || missingTextures_.count(name)) continue;
             auto ref = assets_.find(part + ".hg3");
-            if (!ref || ref->archive->loose()) continue;
-            jobs.emplace_back(name, [ref = *ref, name, frameId, block = opt_.blockShrink]() -> std::optional<Picture> {
-                const cs2::HgImage img = frameId < 0 ? cs2::HgImage::parse(ref.archive->read(*ref.entry))
-                                                     : cs2::HgImage::open(ref.archive->openEntry(*ref.entry));
-                size_t i = 0;
-                while (frameId >= 0 && i < img.frames().size() && img.frames()[i].id != frameId) ++i;
-                if (i >= img.frames().size()) return std::nullopt;
-                return finishPicture(img.decode(i), img.frames()[i], PictureName(name), block);
-            });
+            if (none || !ref || ref->archive->loose()) continue;
+            for (size_t k = 0; k < ids.size(); ++k) {
+                const int64_t frameId = ids[k];
+                const std::string name = part + (frameId >= 0 ? "#" + std::to_string(frameId) : std::string()) + suffix;
+                if (textures_.count(name) || missingTextures_.count(name)) continue;
+                (k == 0 ? jobs : later).emplace_back(name, [ref = *ref, name, frameId, k, block = opt_.blockShrink]() -> std::optional<Picture> {
+                    const cs2::HgImage img = frameId < 0 ? cs2::HgImage::parse(ref.archive->read(*ref.entry))
+                                                         : cs2::HgImage::open(ref.archive->openEntry(*ref.entry));
+                    size_t i = 0;
+                    while (frameId >= 0 && i < img.frames().size() && img.frames()[i].id != frameId) ++i;
+                    if (i >= img.frames().size() || (k > 0 && aheadOfFrames(img, i))) return std::nullopt;
+                    return finishPicture(img.decode(i), img.frames()[i], PictureName(name), block);
+                });
+            }
         }
     }
+    for (auto& j : later) jobs.push_back(std::move(j));
     picturesAhead_->want(std::move(jobs));
+}
+
+void StageRenderer::fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists) {
+    std::vector<std::string> names;
+    auto want = [&](const std::string& name) {
+        if (name.empty() || name[0] == '@' || textures_.count(name) || missingTextures_.count(name) || undrawn_.count(name)) return;
+        if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    };
+    if (!storyHidden_) {
+        std::map<int32_t, bool> planes;  // whether each can show anything
+        for (cs2::Layer layer : {cs2::Layer::Bg, cs2::Layer::Cg, cs2::Layer::Eg, cs2::Layer::Fg, cs2::Layer::Fw}) {
+            for (const auto& [n, img] : stage.layer(layer)) {
+                if (img.parts.empty() || img.solid) continue;
+                const cs2::MotionState ms = cs2::evaluate(img.motions, frame);
+                if (!(ms.setVisible >= 0 ? ms.setVisible != 0 : img.visible)) continue;
+                if (img.maskChannel == 0 && (ms.setAlpha >= 0 ? ms.setAlpha : img.alpha.value(frame)) <= 0) continue;
+                auto p = planes.find(img.plane);
+                if (p == planes.end()) {
+                    const PlaneXform xf = planeXform(stage, img.plane, frame);
+                    p = planes.emplace(img.plane, xf.visible && xf.alpha > 0).first;
+                }
+                if (!p->second) continue;
+                bool none = false;
+                const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
+                if (none) continue;
+                for (const auto& part : img.parts) {
+                    if (!animation(part)) want(part + suffix);
+                }
+            }
+        }
+    }
+    for (const auto* list : lists) {
+        if (!list) continue;
+        for (const auto& q : *list) {
+            if (q.alpha > 0) want(q.texture);
+        }
+    }
+    if (names.size() < 2) return;  // texture() makes a lone one
+    struct Job {
+        std::string name;
+        cs2::AssetRef ref;
+        std::shared_ptr<const cs2::HgImage> sheet;  // of a frame of several
+        size_t index = 0;
+        std::optional<Picture> made;
+    };
+    std::vector<Job> jobs;
+    for (auto& name : names) {
+        std::string file = PictureName(name).file;
+        int64_t frameId = -1;
+        if (auto hash = file.find('#'); hash != std::string::npos) {
+            frameId = std::atoll(file.c_str() + hash + 1);
+            file = file.substr(0, hash);
+        }
+        const auto ref = assets_.find(file + ".hg3");
+        if (!ref || ref->archive->loose()) continue;
+        if (picturesAhead_ && picturesAhead_->has(name)) continue;
+        Job job{std::move(name), *ref, nullptr, 0, std::nullopt};
+        if (frameId >= 0) {
+            try {
+                job.sheet = sheet(*ref);
+            } catch (const Error&) {
+                continue;  // texture() reports it
+            }
+            const auto& frames = job.sheet->frames();
+            while (job.index < frames.size() && frames[job.index].id != frameId) ++job.index;
+            // One the image doesn't have, or a large animation's (FrameAhead has its next ones).
+            if (job.index >= frames.size()) continue;
+            if (aheadOfFrames(*job.sheet, job.index)) continue;
+        }
+        jobs.push_back(std::move(job));
+    }
+    if (jobs.size() < 2) return;
+    PhaseTimes::Scope timed(PhaseTimes::Picture);
+    std::atomic<size_t> next{0};
+    parallelParts(jobs.size(), 1, [&](size_t, size_t) {  // each takes the next, whatever its part
+        for (size_t i; (i = next++) < jobs.size();) {
+            Job& j = jobs[i];
+            try {
+                if (!j.sheet) j.sheet = std::make_shared<cs2::HgImage>(cs2::HgImage::parse(j.ref.archive->read(*j.ref.entry)));
+                j.made = finishPicture(j.sheet->decode(j.index), j.sheet->frames()[j.index], PictureName(j.name), opt_.blockShrink);
+            } catch (const std::exception&) {  // texture() finds out why
+            }
+        }
+    }, 6);
+    for (auto& j : jobs) {
+        if (j.made) fetched_.emplace(std::move(j.name), std::move(*j.made));
+        else undrawn_.insert(std::move(j.name));  // it can't be decoded: texture() says so if it is drawn
+    }
 }
 
 void StageRenderer::warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models) {
@@ -614,7 +741,9 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
     Texture t;
     try {
         Picture pic;
-        auto early = picturesAhead_ ? picturesAhead_->take(name) : std::nullopt;
+        std::optional<Picture> early;
+        if (auto f = fetched_.extract(name)) early = std::move(f.mapped());
+        else if (picturesAhead_) early = picturesAhead_->take(name);
         if (early && frameId < 0) {
             pic = std::move(*early);
         } else {
@@ -640,11 +769,10 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
             return nullptr;
         }
         const cs2::HgFrame& f = img.frames()[index];
-        // A large animation's frames (Nekopara's animated event CGs: a full-screen JPEG for each frame
-        // drawn) are decoded ahead on another thread, the next ones of the file that aren't loaded.
+        // A large animation's frames are decoded ahead on another thread, the next ones of the file that aren't loaded.
         cs2::RgbaImage px;
         const size_t frames = img.frames().size();
-        if (frameId >= 0 && frames >= 6 && static_cast<uint64_t>(f.width) * f.height >= 512 * 512 && animation(file)) {
+        if (frameId >= 0 && aheadOfFrames(img, index) && animation(file)) {
             if (!ahead_) ahead_ = std::make_unique<FrameAhead>();
             if (!early) {
                 auto made = ahead_->take(img, index);
@@ -761,6 +889,7 @@ void StageRenderer::flush() {
         }
     }
     glUniform1i(uMode_, static_cast<int>(batchMode_));
+    glUniform3f(uRhw_, rhw_[0], rhw_[1], rhw_[2]);
     glUniform1i(uPremul_, premul_ ? 1 : 0);
     glUniform1i(uOutPremul_, multiply_ ? 1 : 0);
     glUniform1i(uAlphaTest_, alphaTest_ ? 1 : 0);
@@ -772,6 +901,7 @@ void StageRenderer::flush() {
         glUniform1i(uScreenMask_, 1);
         glUniform4f(uMaskRect_, screenMaskRect_.x, screenMaskRect_.y, screenMaskRect_.w, screenMaskRect_.h);
         glUniform1i(uMaskChannel_, screenMaskChannel_);
+        glUniform1f(uMaskBeside_, screenMaskBeside_);
     }
     if (batchMode_ == Mode::Mix) {
         glActiveTexture(GL_TEXTURE2);
@@ -921,23 +1051,52 @@ StageRenderer::Vec2 StageRenderer::PlaneXform::apply(float x, float y) const {
     return {vx, vy};
 }
 
+std::array<float, 3> StageRenderer::PlaneXform::rhw() const {
+    // A point's 1 / w over what it is at the plane's position's depth. With N the turned plane's
+    // normal (the matrix's third row) and V the drawn point less the position, N . (V / s, 1000 -
+    // 1000 / s) = posZ gives s = (1000 Nz - N . V) / (1000 Nz - posZ).
+    constexpr std::array<float, 3> flat{0, 0, 1};
+    if (!perspective || (m02 == 0 && m12 == 0)) return flat;
+    const double below = 1000.0 * m22 - posZ;
+    if (std::fabs(below) < 1e-3) return flat;  // edge on
+    double a = -m20 / below, b = -m21 / below, c = 1000.0 * m22 / below - a * posX - b * posY;
+    if (camera) {
+        // V in terms of the point after the camera: map()'s last step undone.
+        const double det = static_cast<double>(c00) * c11 - static_cast<double>(c01) * c10;
+        if (std::fabs(det * camSX * camSY) < 1e-9) return flat;
+        const double xx = c11 / det / camSX, xy = -c10 / det / camSX, yx = -c01 / det / camSY, yy = c00 / det / camSY;
+        const double ox = static_cast<double>(camCX) - camX, oy = static_cast<double>(camCY) - camY;
+        c += a * (camCX - xx * ox - xy * oy) + b * (camCY - yx * ox - yy * oy);
+        const double a2 = a * xx + b * yx, b2 = a * xy + b * yy;
+        a = a2, b = b2;
+    }
+    return {static_cast<float>(a), static_cast<float>(b), static_cast<float>(c)};
+}
+
+StageRenderer::Perspective::Perspective(StageRenderer& r, const PlaneXform& xf, float scale, float ox, float oy) : r_(r) {
+    if (!xf.perspective) return;
+    const auto [a, b, c] = xf.rhw();
+    if (a == 0 && b == 0) return;
+    on_ = true;
+    r_.flush();
+    r_.rhw_ = {a / scale, b / scale, c - (a * ox + b * oy) / scale};
+}
+
+StageRenderer::Perspective::~Perspective() {
+    if (!on_) return;
+    r_.flush();
+    r_.rhw_ = {0, 0, 1};
+}
+
 void StageRenderer::planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1,
                               float v1, uint32_t argb, float alpha, float scale, float ox, float oy) {
-    const int n = xf.perspective && (xf.m02 != 0 || xf.m12 != 0) ? 16 : 1;
-    auto at = [&](int i, int j) {
-        const float s = static_cast<float>(i) / static_cast<float>(n), t = static_cast<float>(j) / static_cast<float>(n);
-        const float tx = p[0].x + (p[1].x - p[0].x) * s, ty = p[0].y + (p[1].y - p[0].y) * s;
-        const float bx = p[3].x + (p[2].x - p[3].x) * s, by = p[3].y + (p[2].y - p[3].y) * s;
-        const Vec2 v = xf.apply(tx + (bx - tx) * t, ty + (by - ty) * t);
-        return Vec2{ox + v.x * scale, oy + v.y * scale};
-    };
-    auto mix = [n](float a, float b, int k) { return k == n ? b : a + (b - a) * static_cast<float>(k) / static_cast<float>(n); };
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const Vec2 c[4] = {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)};
-            quadCorners(mode, tex, c, mix(u0, u1, i), mix(v0, v1, j), mix(u0, u1, i + 1), mix(v0, v1, j + 1), argb, alpha);
-        }
+    const Perspective tilted(*this, xf, scale, ox, oy);
+    Vec2 c[4];
+    for (int k = 0; k < 4; ++k) {
+        const Vec2 v = xf.apply(p[k].x, p[k].y);
+        c[k] = {ox + v.x * scale, oy + v.y * scale};
     }
+    quadCorners(mode, tex, c, u0, v0, u1, v1, argb, alpha);
 }
 
 void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const {
@@ -1247,6 +1406,7 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
     PhaseTimes::Scope timed(PhaseTimes::Pose);
     e.model->evaluate(img.emotePlayer->values(), 0, e.pose);
+    const Perspective tilted(*this, plane, scale, ox, oy);
     emitEmote(e, [&](auto x, auto y) {
         const auto tx = rc * x - rs * y, ty = rs * x + rc * y;
         const auto [px, py] = plane.map(ax + ex + tx * k, ay + ey + ty * k);
@@ -1460,6 +1620,7 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, co
     const float t = static_cast<float>(std::min<uint64_t>(frame - img.emoteFadeStart, static_cast<uint64_t>(img.emoteFadeFrames)));
     const float mixT = t / static_cast<float>(std::max(1, img.emoteFadeFrames));
     flush();
+    const Perspective tilted(*this, plane, scale, ox, oy);
     batchMode_ = Mode::Mix;
     batchTex_ = f->a;
     batchTex2_ = f->b;
@@ -1587,46 +1748,55 @@ const cs2::AnmScript* StageRenderer::animation(const std::string& part) {
     return it->second.get();
 }
 
-std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeItems(const cs2::Stage& stage) const {
+std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::ownItems(const cs2::Stage& stage) const {
     std::map<int32_t, std::vector<PlaneItem>> byPlane;
     // E-mote banks are not in these planes: each is a layer of its own (see drawScene).
     for (cs2::Layer layer : {cs2::Layer::Bg, cs2::Layer::Cg, cs2::Layer::Eg, cs2::Layer::Fg}) {
         for (const auto& [index, img] : stage.layer(layer)) byPlane[img.plane].push_back({layer, index, &img, 0, 0});
     }
+    return byPlane;
+}
+
+std::vector<StageRenderer::PlaneItem> StageRenderer::windowItems(const cs2::Stage& stage,
+                                                                 const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
+                                                                 int32_t n, const std::array<int32_t, 4>& w) const {
+    std::vector<PlaneItem> items;
+    for (const auto& [src, own] : byPlane) {
+        const auto from = src == n ? std::optional(w) : vramWindow(stage, src);
+        if (!from) continue;
+        const auto& f = *from;
+        bool overlap = f[0] < w[0] + w[2] && w[0] < f[0] + f[2] && f[1] < w[1] + w[3] && w[1] < f[1] + f[3];
+        if (!overlap) continue;
+        for (PlaneItem it : own) {
+            it.offX = static_cast<float>(f[0] - w[0]);
+            it.offY = static_cast<float>(f[1] - w[1]);
+            items.push_back(it);
+        }
+    }
+    std::stable_sort(items.begin(), items.end(), [](const PlaneItem& x, const PlaneItem& y) {
+        return x.layer != y.layer ? x.layer < y.layer : x.index < y.index;
+    });
+    return items;
+}
+
+void StageRenderer::sortByDepth(std::vector<PlaneItem>& items) const {
+    auto depth = [this](const PlaneItem& it) {
+        return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
+    };
+    std::stable_sort(items.begin(), items.end(), [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
+}
+
+std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeItems(const cs2::Stage& stage) const {
+    std::map<int32_t, std::vector<PlaneItem>> byPlane = ownItems(stage);
     // A plane moved in VRAM (`pl N vram x y`) shows whatever is drawn into its window there,
     // including other planes' images.
     std::map<int32_t, std::vector<PlaneItem>> shared;
     for (const auto& [n, p] : stage.planes) {
         if (!p.hasVram) continue;
-        auto win = vramWindow(stage, n);
-        if (!win) continue;
-        std::vector<PlaneItem> items;
-        for (const auto& [src, own] : byPlane) {
-            auto from = src == n ? win : vramWindow(stage, src);
-            if (!from) continue;
-            const auto& w = *win;
-            const auto& f = *from;
-            bool overlap = f[0] < w[0] + w[2] && w[0] < f[0] + f[2] && f[1] < w[1] + w[3] && w[1] < f[1] + f[3];
-            if (!overlap) continue;
-            for (PlaneItem it : own) {
-                it.offX = static_cast<float>(f[0] - w[0]);
-                it.offY = static_cast<float>(f[1] - w[1]);
-                items.push_back(it);
-            }
-        }
-        std::stable_sort(items.begin(), items.end(), [](const PlaneItem& x, const PlaneItem& y) {
-            return x.layer != y.layer ? x.layer < y.layer : x.index < y.index;
-        });
-        shared[n] = std::move(items);
+        if (auto win = vramWindow(stage, n)) shared[n] = windowItems(stage, byPlane, n, *win);
     }
     for (auto& [n, items] : shared) byPlane[n] = std::move(items);
-    auto imageDepth = [this](const PlaneItem& it) {
-        return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
-    };
-    for (auto& [n, items] : byPlane) {
-        std::stable_sort(items.begin(), items.end(),
-                         [&](const PlaneItem& x, const PlaneItem& y) { return imageDepth(x) < imageDepth(y); });
-    }
+    for (auto& [n, items] : byPlane) sortByDepth(items);
     // A plane showing a video is drawn even with no images on it.
     for (const auto& [n, p] : stage.planes) {
         if (!p.video.empty()) byPlane[n];
@@ -2037,6 +2207,11 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
     const Rect maskRectWas = screenMaskRect_;
     const uint8_t maskChannelWas = screenMaskChannel_;
     screenMask_ = 0;
+    // The caller's clip (a plane's own is off by now; captureBase's cut is on), back at the end.
+    const GLboolean clipWas = glIsEnabled(GL_SCISSOR_TEST);
+    GLint boxWas[4];
+    glGetIntegerv(GL_SCISSOR_BOX, boxWas);
+    glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, masked_.fbo);
     glViewport(0, 0, w, h);
     glClearColor(0, 0, 0, 0);
@@ -2061,8 +2236,6 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
         x0 = std::max(x0, std::floor(m.rect.x)), y0 = std::max(y0, std::floor(m.rect.y));
         x1 = std::min(x1, std::ceil(m.rect.x + m.rect.w)), y1 = std::min(y1, std::ceil(m.rect.y + m.rect.h));
     }
-    GLint boxWas[4];  // the plane's own clip, which the caller turns on again
-    glGetIntegerv(GL_SCISSOR_BOX, boxWas);
     glEnable(GL_SCISSOR_TEST);
     glScissor(static_cast<GLint>(x0), static_cast<GLint>(height - y1), static_cast<GLsizei>(std::max(0.0f, x1 - x0)),
               static_cast<GLsizei>(std::max(0.0f, y1 - y0)));
@@ -2085,7 +2258,7 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     }
     flush();
-    glDisable(GL_SCISSOR_TEST);
+    if (!clipWas) glDisable(GL_SCISSOR_TEST);
     glScissor(boxWas[0], boxWas[1], boxWas[2], boxWas[3]);
     screenMask_ = maskWas, screenMaskRect_ = maskRectWas, screenMaskChannel_ = maskChannelWas;
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fboWas));
@@ -2161,8 +2334,15 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
             glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
         }
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        const Vec2 c[4] = {xf.apply(xf.cropX0, xf.cropY0), xf.apply(xf.cropX1, xf.cropY0), xf.apply(xf.cropX1, xf.cropY1),
-                           xf.apply(xf.cropX0, xf.cropY1)};
+        float cx0 = xf.cropX0, cy0 = xf.cropY0, cx1 = xf.cropX1, cy1 = xf.cropY1;
+        if (xf.perspective) {
+            // The strip is open along the plane; far points don't survive the perspective: to its ends.
+            const bool sized = p && p->width > 0 && p->height > 0;
+            const float w = static_cast<float>(sized ? p->width : opt_.virtualWidth);
+            const float h = static_cast<float>(sized ? p->height : opt_.virtualHeight);
+            cx0 = std::max(cx0, 0.0f), cy0 = std::max(cy0, 0.0f), cx1 = std::min(cx1, w), cy1 = std::min(cy1, h);
+        }
+        const Vec2 c[4] = {xf.apply(cx0, cy0), xf.apply(cx1, cy0), xf.apply(cx1, cy1), xf.apply(cx0, cy1)};
         for (int i : {0, 1, 2, 0, 2, 3}) batch_.push_back({c[i].x, c[i].y, 0, 0, 1, 1, 1, 1});
         batchMode_ = Mode::Solid;
         flush();
@@ -2301,6 +2481,7 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     begin(w, h);
+    setBlendMode(0);  // the plane's own mode is the mesh's, below
     PlaneXform flat;
     drawPlaneContent(stage, n, items, flat, frame, false);
     flush();
@@ -2314,6 +2495,7 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     int32_t cycle = std::max(1, static_cast<int32_t>(wave.cycle));
     // Task_Eff_Raster counts its time at the `effspd` speed (setEffectSpeed).
     float phase = std::fmod(std::floor(static_cast<float>(frame - std::min(frame, wave.start)) * effectSpeed_), static_cast<float>(cycle));
+    const Perspective tilted(*this, xf);
     for (const auto& v : grid.vertices) {
         float x = v.x, y = v.y;
         if (wave.dir == 1) x += std::sin(std::fmod(phase + v.y, wave.cycle) * kTwoPi / wave.cycle) * wave.amplitude;
@@ -2915,6 +3097,10 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     // - a run the break now splits (a [..] group or a run of one set-2 character) stays whole on the
     //   line if the rest of it is narrower than R, and the set-0 characters after it (line breaks
     //   passed over) fit in what is left, bare widths each; otherwise it moves down whole.
+    // 2.6.1.23 (the 2011 Japanese Fruit's Grisaia.exe: 0x4e35a0 -> 0x4e5150, 0x4e5230, 0x4e5520)
+    // has the same three steps, but its middle one pulls nothing back: a set-0 character that does
+    // not fit, the full-width space too, opens the next line. A line break right after a hung
+    // full-width space leaves that space to the next line, and the group step is skipped.
     auto engineBreak = [&](size_t over, float x) {
         const size_t first = lineStart;
         const float R = fullRight - x;
@@ -2924,9 +3110,15 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         if (groups) {
             float room = R;
             uint32_t prev = 0;
+            size_t beforeSpace = end;
             for (size_t j = end + 1; j < items.size(); ++j) {
                 const uint32_t cp = items[j].cp;
                 if (cp == '\n') {
+                    if (opt_.noBreakPullBack && prev == 0x3000) {
+                        end = beforeSpace;
+                        groups = false;
+                        break;
+                    }
                     end = j;
                     break;
                 }
@@ -2935,6 +3127,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
                     groups = false;
                     break;
                 }
+                if (cp == 0x3000) beforeSpace = end;
+                if (opt_.noBreakPullBack && room <= cellOf(items[j])) break;
                 if (room <= cellOf(items[j]) && cp != 0x3000) {
                     const size_t keep = end;
                     for (int n = 0; end > first; ++n) {
@@ -3040,6 +3234,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         if (it.cp == '\n') {
             out.push_back({0, penX, penY, it.size, it.color, -1, penX, letterSpacing_, it.align});
             out.back().lead = it.codes * letterSpacing_;
+            out.back().newline = true;
             // Before a forced end the break stays on the line with no width, and the line goes on
             // to that end (cs2.exe 0x695640, grisaia.exe 0x54a670 give every item up to it one line;
             // a break only gets a position).
@@ -3057,7 +3252,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             float w = 0;
             for (size_t j = i; j < unit; ++j) w += items[j].ruby ? 0.0f : advanceOf(items[j]);
             size_t breakAt = SIZE_MAX;  // the item the next line starts with
-            if (forced == SIZE_MAX && it.cp != ' ' && out.size() > lineStart && penX + w > right) {
+            if (forced == SIZE_MAX && (it.cp != ' ' || opt_.noBreakPullBack) && out.size() > lineStart && penX + w > right) {
                 if (wordEnd(i) == unit && unit > i) {
                     // A proportional word (fitted): whole on the line if its first glyph fits within
                     // the margin and all of it within the full width, else down.
@@ -3110,6 +3305,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         // the only code the line loops test there, and the positioning gives every item its width.
         const bool wrapped = out.size() == lineStart && lineStart > 0 && items[lineStart - 1].cp != '\n';
         const bool afterCode = g.codes > 0 && !wrapped;
+        // Those codes stand on the line above, each with its letter spacing.
+        if (g.codes > 0 && wrapped) out.back().trail = g.codes * letterSpacing_;
         const float lead = afterCode ? g.codes * letterSpacing_ : 0.0f;  // `layout move` follows every item
         penX += lead;
         if (g.cp == 0x3000 && penY > startY && out.size() == lineStart && !afterCode) {
@@ -3121,6 +3318,33 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         out.push_back({g.cp, penX + (cellW - glyphW) / 2.0f, penY, g.size, g.color, -1, penX, cellW, g.align, g.italic});
         out.back().lead = lead;
         penX += cellW;
+    }
+
+    if (!out.empty() && !out.back().newline) out.back().trail = text.tail.codes * letterSpacing_;
+
+    // The pitch: a line's top is the one's above plus `layout move`'s second value plus the tallest
+    // of the characters above, the last one before that line counting too (cs2.exe 0x695640, grisaia.exe
+    // 0x54a670, amakanoPlus.exe 0x6798c0: a line's height starts from the size of the last character
+    // placed and grows with each one). Before the first character that size is the first item's, or
+    // the layout's normal one when a code or a line break opens the text. Breaks, codes and ruby
+    // have no part in it, and a line's characters all share its top.
+    if (!items.empty()) {
+        const float move = lineHeight - sizes[2];
+        float last = items[0].codes > 0 || items[0].cp == '\n' ? sizes[2] : items[0].size;
+        float top = area.y;
+        for (size_t a = 0; a < out.size();) {
+            const float y = out[a].y;
+            float tallest = last;
+            size_t b = a;
+            for (; b < out.size() && out[b].y == y; ++b) {
+                if (b < items.size() && !items[b].ruby && !out[b].newline) tallest = std::max(tallest, last = out[b].size);
+            }
+            for (size_t k = a; k < b; ++k) out[k].y = top;
+            top += move + tallest;
+            // (Two lines never share a top, or they would be read as one below.)
+            top = std::max(top, out[a].y + 1.0f);
+            a = b;
+        }
     }
 
     // `\pl` / `\pc` / `\pr` (cs2.exe 0x695640): the lines are broken first, then each line is placed
@@ -3143,7 +3367,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             // is the last of them).
             pen += out[r].lead;
             while (e < b && out[e].align == out[r].align) w += out[e].adv + (e > r ? out[e].lead : 0.0f), ++e;
-            if (e < b) w += out[e].lead;
+            w += e < b ? out[e].lead : out[e - 1].trail;
             float at = pen;
             if (out[r].align != 0) {
                 const float from = lineBegin ? boxLeft + (pen - left) : pen;
@@ -3522,7 +3746,11 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 // The mask's alpha shapes the window (Cyanotype's soft-edged face panel).
                 if (L->faceMaskId >= 0) {
                     const Texture* m = texture(L->faceMask + "#" + std::to_string(L->faceMaskId));
-                    if (m) screenMask_ = m->id, screenMaskRect_ = clip, screenMaskChannel_ = 3;
+                    if (m) {
+                        screenMask_ = m->id, screenMaskChannel_ = 3, screenMaskBeside_ = 1.0f;
+                        screenMaskRect_ = toScreen({static_cast<float>(L->faceMaskRect.x), static_cast<float>(L->faceMaskRect.y),
+                                                    static_cast<float>(L->faceMaskRect.w), static_cast<float>(L->faceMaskRect.h)});
+                    }
                 }
                 PlaneXform faceXf;
                 faceXf.posX = static_cast<float>(L->faceX);
@@ -3543,6 +3771,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 flush();
                 screenMask_ = 0;
                 screenMaskChannel_ = 3;
+                screenMaskBeside_ = 0.0f;
                 setFrameScissor();
             }
         };
@@ -3553,9 +3782,11 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 if (L) {
                     cur_ = atlasFor(textFont_);
                     proportional_ = textProportional_;
-                    // `layout move <x> <y>`: x pixels after each character (fitted: Ikinari Anata ni
-                    // Koishiteiru's `move 2 7`, the only non-zero x, puts its half-width letters 12 pixels
-                    // apart at size 19 on PC screenshots; every other game says 0).
+                    // `layout move <x> <y>`: x pixels after each character, y between the lines (the
+                    // 2011 Japanese Fruit's Grisaia.exe: `move` 0x5c9040 puts them at +0x4c / +0x50 of
+                    // the text settings, the line loop 0x4e35a0 adds the first to each width). Only
+                    // Ikinari Anata ni Koishiteiru says an x other than 0, its window 2: half-width
+                    // letters 12 pixels apart at size 19, as on PC screenshots.
                     letterSpacing_ = static_cast<float>(std::max(0, liveLayout_.moveX >= 0 ? liveLayout_.moveX : L->moveX));
                     hanging_ = (liveLayout_.indent >= 0 ? liveLayout_.indent : L->indent) != 0;
                     wrapSlack_ = textSlack;
@@ -3728,26 +3959,32 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
             name.spans.push_back({paras[p].name});
             // Right-aligned: the name ends at the column's edge.
             float endX = static_cast<float>(L.text.x + L.nameColumn);
-            float width = measure(paras[p].name, sizes[2]);
+            const size_t lead = std::min(paras[p].name.find_first_not_of('\n'), paras[p].name.size());
+            float width = measure(paras[p].name.substr(lead), sizes[2]);  // (its breaks go down with the text's)
             auto ng = layoutMessage(name, {endX - width, y, width + sizes[2], lineHeight}, sizes, lineHeight);
             drawGlyphs(ng, {ng.size()}, alpha, true, textColor_, textEdge_);
         }
         drawGlyphs(glyphs, reveal, alpha, true, textColor_, textEdge_);
         reveal.at += part.length() + sep;
-        // The next message starts on the line after this one's last.
-        float lines = 1;
-        if (base > 0) lines = std::round((glyphs[base - 1].y - glyphs.front().y) / (lineHeight * viewScale_)) + 1;
-        if (base > 0) {
-            const LaidGlyph& g = glyphs[base - 1];
+        // The next message starts under this one's lowest character, `move` further down (cs2.exe
+        // 0x69da30: the segment's y plus 0x694570, its +0x240, the largest y + size, plus +0x60).
+        float height = 0;
+        for (size_t k = 0; k < base; ++k) {
+            const LaidGlyph& g = glyphs[k];
+            if (g.newline) continue;
+            const float top = (g.y - viewY_) / viewScale_;
+            height = std::max(height, top + g.size - y);
             std::string ch;
-            uint32_t c = g.cp;
-            if (c < 0x80) ch += static_cast<char>(c);
-            else if (c < 0x800) ch += static_cast<char>(0xC0 | c >> 6), ch += static_cast<char>(0x80 | (c & 0x3F));
-            else ch += static_cast<char>(0xE0 | c >> 12), ch += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), ch += static_cast<char>(0x80 | (c & 0x3F));
-            endX = (g.x - viewX_) / viewScale_ + measure(ch, g.size);
-            endY = y + (lines - 1) * lineHeight;
+            if (k + 1 == base || glyphs[k + 1].newline) {
+                const uint32_t c = g.cp;
+                if (c < 0x80) ch += static_cast<char>(c);
+                else if (c < 0x800) ch += static_cast<char>(0xC0 | c >> 6), ch += static_cast<char>(0x80 | (c & 0x3F));
+                else ch += static_cast<char>(0xE0 | c >> 12), ch += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), ch += static_cast<char>(0x80 | (c & 0x3F));
+                endX = (g.x - viewX_) / viewScale_ + (c ? measure(ch, g.size) : 0.0f);
+                endY = top;
+            }
         }
-        y += lines * lineHeight;
+        y += height + (lineHeight - sizes[2]);
     }
     novelEnd_ = std::pair<int32_t, int32_t>{static_cast<int32_t>(std::lround(endX - static_cast<float>(L.text.x))),
                                             static_cast<int32_t>(std::lround(endY - static_cast<float>(L.text.y)))};
@@ -3978,7 +4215,64 @@ void StageRenderer::drawBoxRuby(const cs2::FesQuad& q, const cs2::RubySpan& r, c
     }
 }
 
+void StageRenderer::drawStringObject(const cs2::FesQuad& q) {
+    // A log entry: a string object like the message window's (cs2.exe 0x75fb40, 0x752eb0), so the same
+    // reader, line loop and ruby (layoutMessage), with the object's own layout.
+    const cs2::FesMessage& m = *q.message;
+    cur_ = atlasFor(q.font, q.weight);
+    proportional_ = q.proportional;
+    letterSpacing_ = std::max(0.0f, m.moveX);
+    hanging_ = m.indent;
+    wrapSlack_ = std::max(0.0f, m.marginRight);
+    kinsoku_ = m.kinsokuSet ? m.kinsoku : nullptr;
+    std::copy(std::begin(m.rubySizes), std::end(m.rubySizes), std::begin(rubySizes_));
+    rubyOffset_ = static_cast<float>(q.rubyOffset);
+    const uint32_t ruby = std::exchange(rubyColor_, q.rubyColor);
+    const bool around = std::exchange(textAround_, q.edgeAround >= 0 ? q.edgeAround != 0 : textAround_);
+    const bool rightDown = std::exchange(textRightDown_, q.edgeRightDown >= 0 ? q.edgeRightDown != 0 : textRightDown_);
+    const float pitch = m.sizes[2] + m.moveY;
+    const Rect area{q.x[0], q.y[0], std::max(1.0f, q.x[2] - q.x[0] - wrapSlack_), q.y[2] - q.y[0]};
+    auto glyphs = layoutMessage(*m.text, area, m.sizes, pitch);
+    // The lines past the block are not seen, a reading going with its base.
+    const float bottom = viewY_ + (q.y[0] + static_cast<float>(q.maxLines) * pitch - 0.5f) * viewScale_;
+    const size_t base = baseGlyphs(glyphs);
+    float end = 0;  // the last character's line top, from the box's
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        LaidGlyph& g = glyphs[i];
+        const size_t a = i < base ? i : static_cast<size_t>(g.revealAt);
+        if (i < base && !g.newline) end = (g.y - viewY_) / viewScale_ - q.y[0];
+        if (a >= base || glyphs[a].y >= bottom) g.cp = 0;
+    }
+    drawGlyphs(glyphs, {glyphs.size()}, q.alpha, true, q.color, q.outlineColor);
+    rubyColor_ = ruby, textAround_ = around, textRightDown_ = rightDown;
+    cur_ = atlasFor({});
+    proportional_ = false;
+    letterSpacing_ = 0;
+    hanging_ = false;
+    wrapSlack_ = 0;
+    kinsoku_ = nullptr;
+    std::fill(std::begin(rubySizes_), std::end(rubySizes_), 10.0f);
+    rubyOffset_ = 0;
+    if (!q.subMessage) return;
+    // The sub-language text (see drawTextBox): under the last character's line top.
+    cs2::FesQuad s = q;
+    s.message = q.subMessage;
+    s.subMessage.reset();
+    s.font = q.subFont.empty() ? q.font : q.subFont;
+    s.maxLines = 8;
+    for (int k = 0; k < 4; ++k) {
+        s.x[k] += q.subX;
+        s.y[k] += end + q.subY;
+    }
+    s.y[2] = s.y[3] = s.y[0] + static_cast<float>(s.maxLines) * pitch;
+    drawStringObject(s);
+}
+
 void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
+    if (q.message) {
+        drawStringObject(q);
+        return;
+    }
     cur_ = atlasFor(q.font, q.weight);
     const BoxLayout L = layoutTextBox(q);
     const auto& cps = L.cps;
@@ -4353,6 +4647,14 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
                            const std::vector<cs2::FesQuad>& overlay, const std::vector<cs2::FesQuad>* window,
                            const std::vector<cs2::FesQuad>* top) {
     ++pictures_;
+    fetch(stage, frame, {&overlay, window, top, &depthQuads_, &underQuads_});
+    struct Drop {
+        StageRenderer& r;
+        ~Drop() {  // what was not drawn after all
+            for (const auto& f : r.fetched_) r.undrawn_.insert(f.first);
+            r.fetched_.clear();
+        }
+    } drop{*this};
     windowQuads_ = window;
     lastOverlay_ = overlay;
     // As a story starts over a menu that stays up, the menu is what was on screen, so it is what the

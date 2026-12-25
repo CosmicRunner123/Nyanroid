@@ -28,6 +28,13 @@ public:
     struct Options {
         size_t textureBudgetBytes = 384u * 1024 * 1024;
         Bytes fallbackFont;  // used if the game ships no font
+        std::string fallbackFontFile;  // the same as a file, read only when it is needed
+        Bytes takeFallbackFont() {
+            if (fallbackFont.empty() && !fallbackFontFile.empty()) {
+                if (auto f = FdFile::open(fallbackFontFile)) return f->readAll();
+            }
+            return std::move(fallbackFont);
+        }
         std::string saveDirectory;  // this game's saves; empty = not kept between runs
         std::vector<std::string> fontDirectories;  // extra fonts (Windows system fonts the user supplied)
     };

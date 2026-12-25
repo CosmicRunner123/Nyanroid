@@ -29,6 +29,7 @@
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/fes_script.hpp"
 #include "nyan/cs2/game.hpp"
+#include "nyan/cs2/pe_resources.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kcs_code.hpp"
 #include "nyan/cs2/key_map.hpp"
@@ -59,6 +60,13 @@
 #pragma GCC diagnostic pop
 
 namespace {
+
+// The Confirm key pressed on a screen alone (GameSession::key).
+void pressConfirm(nyan::cs2::FesInstance& fes) {
+    std::vector<nyan::cs2::FesInstance::KeyEntry> entries;
+    fes.keyEntries(entries);
+    nyan::cs2::FesInstance::keyPress(std::move(entries));
+}
 
 int failures = 0;
 
@@ -124,6 +132,13 @@ void testFontStyle() {
     const auto families = fontFamilyNames(bold, 0);
     CHECK_EQ(families.size(), size_t{1});
     CHECK_EQ(families.empty() ? std::string() : families[0], std::string("Test"));
+    // Read from a file a page at a time: the same.
+    const auto faces = fontFaces(nyan::SpanFile(nyan::ByteSpan(bold)));
+    CHECK_EQ(faces.size(), size_t{1});
+    CHECK_EQ(!faces.empty() && faces[0].families == families && faces[0].names == fontFaceNames(bold, 0) && faces[0].info.weight == 700 &&
+                 faces[0].renderable == fontRenderable(bold, 0),
+             true);
+    CHECK_EQ(fontFaces(nyan::SpanFile(nyan::ByteSpan(bold).first(20))).empty() || !fontRenderable(bold, 0), true);
     const auto names = fontFaceNames(bold, 0);
     CHECK_EQ(std::find(names.begin(), names.end(), std::string("Test Bold")) != names.end(), true);
 }
@@ -217,6 +232,11 @@ void testMersenneTwister() {
     CHECK_EQ(nyan::cs2::MersenneTwister::first(0), 0x1C75C7C9u);
     CHECK_EQ(nyan::cs2::MersenneTwister::first(4357), 0xAAE64AC3u);
     CHECK_EQ(nyan::cs2::MersenneTwister::first(0xDEADBEEF), 0x563B95F8u);
+
+    for (uint32_t i = 0; i < 200; ++i) {  // the closed form is the generator's first number
+        const uint32_t seed = i * 0x9E3779B9u;
+        CHECK_EQ(nyan::cs2::MersenneTwister::first(seed), nyan::cs2::MersenneTwister(seed).next());
+    }
 
     // `rand`: lo + genrand % (hi - lo + 1), unsigned; a reversed range wraps as the exe's does.
     nyan::cs2::seedRandom(4357);
@@ -1584,6 +1604,68 @@ void testBlowfish() {
     CHECK_EQ(std::string(buf.end() - 3, buf.end()), std::string("!!!"));
     bf.decrypt(buf.data(), buf.size());
     CHECK_EQ(std::string(buf.begin(), buf.end()), text);
+    // Blocks deciphered several at a time are each block's own.
+    for (size_t n : {8u, 24u, 32u, 40u, 77u, 200u}) {
+        nyan::Bytes all(n), one;
+        for (size_t i = 0; i < n; ++i) all[i] = static_cast<uint8_t>(i * 37 + n);
+        one = all;
+        bf.decrypt(all.data(), n);
+        for (size_t i = 0; i + 8 <= n; i += 8) bf.decrypt(&one[i], 8);
+        CHECK_EQ(all == one, true);
+    }
+}
+
+// The HG encoding undone, against the plain way of each step: runs of zero and other bytes (Elias
+// gamma lengths), four streams of 2-bit parts, signs folded, differences from the left and above.
+void testHgDecode() {
+    uint32_t seed = 7;
+    auto random = [&](uint32_t n) { return (seed = seed * 1103515245u + 12345u) / 65536 % n; };
+    for (uint32_t depth : {3u, 4u}) {
+        for (uint32_t w : {1u, 5u, 16u, 33u, 64u}) {
+            const uint32_t h = 1 + random(9), stride = (w * depth + 3) & ~3u;
+            std::vector<uint8_t> plain, data, cmd;
+            size_t bits = 0;
+            auto bit = [&](uint32_t b) {
+                if (bits % 8 == 0) cmd.push_back(0);
+                cmd.back() = static_cast<uint8_t>(cmd.back() | b << (bits % 8));
+                ++bits;
+            };
+            auto gamma = [&](uint32_t v) {
+                int digits = 0;
+                while (v >> (digits + 1)) ++digits;
+                for (int i = 0; i < digits; ++i) bit(0);
+                bit(1);
+                for (int i = digits; i-- > 0;) bit(v >> i & 1);
+            };
+            const uint32_t total = stride * h;
+            bool copy = random(2) != 0;
+            bit(copy);
+            gamma(total);
+            while (plain.size() < total) {
+                const uint32_t n = std::min<uint32_t>(1 + random(random(4) ? 6 : 90), total - static_cast<uint32_t>(plain.size()));
+                gamma(n);
+                for (uint32_t i = 0; i < n; ++i) {
+                    plain.push_back(copy ? static_cast<uint8_t>(random(256)) : uint8_t{0});
+                    if (copy) data.push_back(plain.back());
+                }
+                copy = !copy;
+            }
+            std::vector<uint8_t> want;
+            const size_t quarter = total / 4;
+            for (size_t i = 0; i < quarter; ++i) {
+                for (int k = 0; k < 4; ++k) {
+                    int v = 0;
+                    for (size_t s = 0; s < 4; ++s) v = v << 2 | (plain[s * quarter + i] >> 2 * k & 3);
+                    want.push_back(static_cast<uint8_t>(v & 1 ? (v >> 1) ^ 0xFF : v >> 1));
+                }
+            }
+            for (size_t i = depth; i < want.size(); ++i) {
+                if (i < stride) want[i] = static_cast<uint8_t>(want[i] + want[i - depth]);
+                else want[i] = static_cast<uint8_t>(want[i] + want[i - stride]);
+            }
+            CHECK_EQ(nyan::cs2::hgProcessImage(data, cmd, w, h, depth) == want, true);
+        }
+    }
 }
 
 void testKifNameCipher() {
@@ -1769,7 +1851,7 @@ void testFesPlaneDraw() {
         auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
         uint64_t f = 1;
         for (; f <= 9; ++f) fes->tick(f);
-        fes->pressSkip();
+        pressConfirm(*fes);
         for (; f <= 13; ++f) fes->tick(f);
         CHECK_EQ(vars.get(2), 12);  // skipped at 10: still at 11, on at 12
     }
@@ -2257,6 +2339,53 @@ void testFesEngineRules() {
             CHECK_EQ(media[0].fe.on && media[0].fe.sysPlay && media[0].fe.force && !media[0].fe.masterOnly, true);
             CHECK_EQ(media[0].fe.group, std::string("chime"));
             CHECK_EQ(media[1].fe.on && media[1].fe.masterOnly && !media[1].fe.sysPlay && !media[1].fe.force, true);
+        }
+    }
+    {
+        // `play <g> [c]` is <VOICE> entry g + c however it is written; a table keeps its `blend`, and
+        // a `fade` takes its frames.
+        nyan::cs2::VarStore vars;
+        nyan::cs2::FesInstance::Config config;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SNDTABLE t\n"
+            "#OBJECT GROUP STYPE TYPE SIZE\n"
+            "t bgm 0 1 2\n"
+            "#START\n"
+            "setconf 0 play 3+2\n"
+            "getconf 5 play 3 2\n"
+            "getconf 6 play 3 1\n"
+            "setconf 0 play 1\n"
+            "t sndtbl 0 TUNE 1\n"
+            "t setid 0\n"
+            "t blend 40\n"
+            "t play\n"
+            "t fade 30 40 0\n"
+            "config 7 vol_bgm\n"
+            "config 8 vol_pcm\n"
+            "config 9 other\n"
+            "t blend $7\n"
+            "t play\n"
+            "#END\n");
+        config["vol_bgm"] = 65;
+        config["vol_voice"] = 85;
+        vars.set(9, 3);
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, &config, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(7), 65);
+        CHECK_EQ(vars.get(8), 85);
+        CHECK_EQ(vars.get(9), 3);
+        CHECK_EQ(vars.get(5), 0);
+        CHECK_EQ(vars.get(6), 1);
+        CHECK_EQ(config.count("play 3 2") && config.count("play 1") && !config.count("play 5"), true);
+        const auto media = fes->takeMedia();
+        CHECK_EQ(media.size(), size_t{5});
+        if (media.size() == 5) {
+            CHECK_EQ(media[4].volume, 65);
+            CHECK_EQ(media[1].volume, 40);
+            CHECK_EQ(media[2].fadeFrames, 30u);
+            CHECK_EQ(media[2].fromVolume, 40);
+            CHECK_EQ(media[2].volume, 0);
         }
     }
 }
@@ -2808,6 +2937,13 @@ void testMessage() {
     CHECK_EQ(m.dueTimes(2, 4, 5) == (Times{0, 12, 16, 0}), true);  // a continuation counts from its own start
     // How the backlog keeps readings: marked after their base, and taken apart again.
     {
+        // The log's text (GAME/log/escape 1: `\@`, `\r` and a whole `\r\n` go; 0: every code).
+        using nyan::cs2::logText;
+        const std::string raw = "\\fsab\\r\\nc\\c0xff;d\\re[f/g]\\nh\\w12;\\pci\\[\\f+4j\\@";
+        CHECK_EQ(logText(raw, true, true), std::string("\\fsabc\\c0xff;de[f/g]\\nh\\w12;\\pci\\[\\f+4j"));
+        CHECK_EQ(logText(raw, true, false), std::string("ab\\rcd\\re[f/g]hi\\[j"));
+    }
+    {
         const auto r = nyan::cs2::parseMessage("ab[cd/xyz]e[f\\g] [/q]h").annotated();
         CHECK_EQ(r, std::string("ab\xEF\xBF\xB9" "cd\xEF\xBF\xBA" "xyz\xEF\xBF\xBB" "efg h"));
         std::vector<nyan::cs2::RubySpan> ruby;
@@ -3288,6 +3424,58 @@ void testUnknownWordsAndPlaneLists() {
     fs::remove_all(dir);
 }
 
+// Where a screen's area of the scene's video memory shows: through the topmost plane that holds it,
+// turned, scaled and faded with it.
+void testSceneWindow() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-window-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"w.cst", cstFile({{T::Command, "pl 1 scale 200% 50%"},
+                           {T::Command, "pl 1 rot 0 0 90"},
+                           {T::Command, "pl 1 blend 51"},
+                           {T::Command, "pl 3 pri 5500"},
+                           {T::Command, "draw"},
+                           {T::Message, "x"},
+                           {T::Input, ""}})},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        ScenePlayer::Layout layout;
+        layout.planes[1] = {50, 40, 100, 80, 200, 100, 300, 0, true};
+        layout.planes[2] = {0, 0, 7, 9, 100, 100, 0, 0, true};
+        layout.planes[3] = {0, 0, 0, 0, 400, 100, 200, 0, true};  // holds the area too, under plane 1
+        p.setLayout(layout);
+        p.start("w");
+        for (int i = 0; i < 5; ++i) p.tick();
+        const auto flat = p.sceneWindow(10, 20, 30, 30, p.frame());
+        CHECK_EQ(flat.has_value(), true);
+        if (flat) {
+            CHECK_EQ(std::lround(flat->dx), 17L);
+            CHECK_EQ(std::lround(flat->dy), 29L);
+            CHECK_EQ(std::lround(flat->a), 1L);
+        }
+        const auto turned = p.sceneWindow(310, 20, 30, 30, p.frame());
+        CHECK_EQ(turned.has_value(), true);
+        if (turned) {
+            // (10, 20) from the base (50, 40): (-40, -20), scaled (-80, -10), turned (10, -80).
+            CHECK_EQ(std::lround(turned->dx), 110L);
+            CHECK_EQ(std::lround(turned->dy), 0L);
+            CHECK_EQ(std::lround(turned->b), 2L);
+            CHECK_EQ(std::lround(turned->c * 10), -5L);
+            CHECK_EQ(std::lround(turned->alpha * 10), 2L);
+        }
+        CHECK_EQ(p.sceneWindow(90, 90, 30, 30, p.frame()).has_value(), false);  // partly in one
+    }
+    fs::remove_all(dir);
+}
+
 // The reveal glyph by glyph: each at its time (cs2.exe 0x696cf0), a line after `\w0` along with the
 // first one, and a change of the text's mag counting on from the last glyph shown (0x69d380).
 void testRevealClock() {
@@ -3476,6 +3664,8 @@ void testVoicesAndShake() {
                             {T::Command, "pcm va"},
                             {T::Message, " on"},
                             {T::Input, ""}})},
+        {"jo.cst", cstFile({{T::Message, "One\\@"}, {T::Input, ""}, {T::Message, "Two\\@"}, {T::Input, ""},
+                            {T::Message, "Three"}, {T::Input, ""}, {T::Message, "Four"}, {T::Input, ""}})},
         {"sb.cst", cstFile({{T::Command, "sysbtn 2 0"}, {T::Message, "Off"}, {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
         // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
@@ -3550,6 +3740,76 @@ void testVoicesAndShake() {
             CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
             q.stopSceneVoices();
             CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+        }
+        {
+            // The step's text is typed out again, from its start; behind a fade it waits, hidden, for
+            // the fade's end. Only what the page held before the step comes back whole.
+            const auto saved = p.capture();
+            VarStore vars2;
+            ScenePlayer q(assets, vars2);
+            const size_t all = saved->shown.window.revealTotal();
+            CHECK_EQ(saved->shown.window.revealed, all);
+            q.holdRerun(true);
+            q.load(*saved, 0, 0);
+            q.holdRerun(false);
+            CHECK_EQ(q.rerunPending(), true);
+            q.tick();
+            CHECK_EQ(q.stage().window.revealed, size_t{0});
+            CHECK_EQ(q.inputReady(), false);
+            for (int i = 0; i < 5; ++i) q.advance();  // the step has yet to run
+            CHECK_EQ(q.rerunPending(), true);
+            CHECK_EQ(q.stage().window.text.plain(), saved->shown.window.text.plain());
+            q.rerunStep();
+            CHECK_EQ(q.backlog().size(), size_t{1});
+            CHECK_EQ(q.rerunPending(), false);
+            CHECK_EQ(q.stage().window.revealed < all, true);
+            for (int i = 0; i < 200; ++i) q.tick();
+            CHECK_EQ(q.stage().window.revealed, all);
+            CHECK_EQ(q.inputReady(), true);
+            for (int i = 0; i < 6; ++i) q.revealAll(), q.advance(), q.tick();
+            CHECK_EQ(q.stage().window.text.plain(), std::string("Go on"));
+            // Another story starts while a step's text has not reached its wait: its log is its own.
+            const auto page = q.capture();
+            {
+                ScenePlayer t(assets, vars2);
+                t.holdRerun(true);
+                t.load(*saved, 0, 0);
+                t.start("vo");
+                CHECK_EQ(t.rerunPending(), false);
+                t.tick();
+                CHECK_EQ(t.backlog().size(), size_t{1});
+                CHECK_EQ(t.backlog().front().styled && t.backlog().front().styled->plain() == t.stage().window.text.plain(), true);
+            }
+            ScenePlayer r(assets, vars2);
+            r.load(*page, 0, 0);
+            CHECK_EQ(r.stage().window.wipeFrom, size_t{2});
+            CHECK_EQ(r.stage().window.revealed >= 2 && r.stage().window.revealed < 5, true);
+        }
+        {
+            // A return to an entry several steps grew: it is its first step's again, and they add to it
+            // as they did, its text with its codes too.
+            for (int seen : {2, 3}) {
+                VarStore vars2;
+                ScenePlayer q(assets, vars2);
+                q.start("jo");
+                q.tick();
+                auto next = [&] { q.revealAll(), q.advance(), q.tick(); };
+                auto entry = [&] {
+                    const auto& e = q.backlog().front();
+                    return e.text + "/" + (e.styled ? e.styled->plain() : std::string("-"));
+                };
+                for (int i = 1; i < seen; ++i) next();
+                CHECK_EQ(q.backlog().size(), size_t{1});
+                CHECK_EQ(entry(), std::string(seen == 2 ? "OneTwo/OneTwo" : "OneTwoThree/OneTwoThree"));
+                CHECK_EQ(q.returnToLog(q.backlog().front().id, 0, 0), true);
+                CHECK_EQ(entry(), std::string("One/One"));
+                next();
+                next();
+                CHECK_EQ(q.backlog().size(), size_t{1});
+                CHECK_EQ(entry(), std::string("OneTwoThree/OneTwoThree"));
+                next();
+                CHECK_EQ(q.backlog().size(), size_t{2});
+            }
         }
         p.revealAll();
         p.advance();
@@ -4618,6 +4878,19 @@ void testSoundDelayAndSave() {
         float first = 0;
         for (size_t i = 0; i < 400; ++i) first = std::max(first, std::fabs(out[i * 2]));
         CHECK_EQ(first > 0.1f, true);
+        // A gain that stands alone leaves the bus's volume out.
+        const auto loudest = [&](bool alone) {
+            nyan::audio::Mixer m(8000);
+            m.play(nyan::audio::Mixer::Bus::Se, 0, toneOgg(), false, 0, 1.0f);
+            m.setBusVolume(nyan::audio::Mixer::Bus::Se, 0.0f);
+            m.setGain(nyan::audio::Mixer::Bus::Se, 0, 1.0f, 0, alone);
+            m.render(out.data(), 400);
+            float top = 0;
+            for (size_t i = 0; i < 400; ++i) top = std::max(top, std::fabs(out[i * 2]));
+            return top;
+        };
+        CHECK_EQ(loudest(false), 0.0f);
+        CHECK_EQ(loudest(true) > 0.1f, true);
     }
     const fs::path dir = fs::temp_directory_path() / ("nyan-sounddelay-" + std::to_string(::getpid()));
     fs::remove_all(dir);
@@ -4853,6 +5126,12 @@ void testSceneFlow() {
                             {T::Command, "view 0 meswnd"},
                             {T::Command, "baseimg"},
                             {T::Input, ""}})},
+        // A novel page's `\r`s (see below).
+        {"nr.cst", cstFile({{T::Command, "novel on"},
+                            {T::Message, "\\r\\r\\r"}, {T::Message, "\\nA\\rB"}, {T::Page, ""},
+                            {T::Message, "\\r\\r\\fn"}, {T::Name, "N"}, {T::Message, "C"}, {T::Page, ""},
+                            {T::Message, "D"}, {T::Input, ""},
+                            {T::Message, "\\r"}, {T::Name, "N"}, {T::Message, "E"}, {T::Input, ""}})},
         // `view` changes only the style, `novel` only the flag (a novel window need not be
         // called "novel").
         {"nv.cst", cstFile({{T::Command, "novel on"},
@@ -4995,6 +5274,26 @@ void testSceneFlow() {
             const auto clear = p.takeBaseImageRequest();
             CHECK_EQ(clear.has_value() && clear->plane == -1, true);
         }
+        // An NVSTRING8 ends a line at each `\r` (the break after a leading run is one of them); an
+        // NVSTRING only puts the run's count of breaks before a name's message.
+        for (const bool breaks : {true, false}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.novelReturnBreaks = [&](const std::string&) { return breaks; };
+            p.start("nr");
+            for (const int32_t want : {breaks ? 4 : 1, 2, 0, 2}) {
+                for (int k = 0; k < 10 && p.state() != ScenePlayer::State::Input; ++k) p.tick();
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                const std::string text = p.stage().window.text.plain();
+                CHECK_EQ(static_cast<int32_t>(std::count(text.begin(), text.end(), '\n')), want);
+                // A name after the run is the paragraph's, on the line its text starts.
+                const auto& w = p.stage().window;
+                if (want == 2) CHECK_EQ(w.name + "|" + w.novelLines.back().name,
+                                        text == "\n\nC" ? std::string(breaks ? "N|N" : "N|\n\nN") : std::string(breaks ? "N|N" : "N|\nN"));
+                p.revealAll();
+                p.advance();
+            }
+        }
         {
             VarStore vars;
             ScenePlayer p(assets, vars);
@@ -5032,6 +5331,122 @@ std::string fesFile(const std::string& text) {
     return out + z;
 }
 
+// An image is drawn once a DISP column or `disp` shows it and only when a row gave it a PRI (`pri`
+// does not count): an array element no such row reaches is never drawn. A button without a PRI is
+// still hit, under every button that has one.
+void testUndrawnObjects() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-undrawn-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"shown.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE late\nCIMAGE never\nCIMAGE row[3]\nCIMAGE raised\nBUTTON low\nBUTTON high\n"
+                              "#OBJECT SIZE PRI DISP\npl 640,480 10 1\n"
+                              "#OBJECT COLOR SIZE PL PRI\nlate 0xFF000001 8,8 pl 1\nnever 0xFF000002 8,8 pl 1\n"
+                              "#OBJECT COLOR SIZE PL DISP\nrow 0xFF000003 8,8 pl 1\nraised 0xFF000004 8,8 pl 1\n"
+                              "#OBJECT PRI\nrow[0] 2\nrow[2] 3\n"
+                              "#OBJECT SIZE PL ENABLE\nlow 100,100 pl 1\nhigh 10,10 pl 1\n"
+                              "#OBJECT PRI\nhigh 0\n"
+                              "#START\nraised pri 5\nwait 5\nlate disp 1\nnext WAIT\n#WAIT\n"
+                              "nothing\n#low.RELEASE_L\n$1 = 1\n#high.RELEASE_L\n$1 = 2\n#END\n")},
+        // Without a PL they lie at the origin of video memory, where only the plane over it shows them.
+        {"origin.fes", fesFile("#DEFINE\nPLANE pl\nPLANE far\nCIMAGE own\nCIMAGE off\nCIMAGE loose\nBUTTON hit\n"
+                               "#OBJECT SIZE PRI DISP VRAM\npl 64,64 10 0 0,0\nfar 64,64 20 1 640,0\n"
+                               "#OBJECT COLOR SIZE PL PRI DISP\nown 0xFF000001 8,8 pl 1 1\noff 0xFF000002 8,8 far 1 1\n"
+                               "#OBJECT COLOR SIZE PRI DISP\nloose 0xFF000003 8,8 2 1\n"
+                               "#OBJECT SIZE PRI ENABLE\nhit 20,20 3 1\n"
+                               "#START\nwait 5\npl disp 1\nnext WAIT\n#WAIT\nnothing\n#hit.RELEASE_L\n$2 = 1\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "shown", 0, nullptr, nullptr);
+        CHECK_EQ(fes != nullptr, true);
+        if (fes) {
+            auto count = [&](uint64_t f, uint32_t color) {
+                int n = 0;
+                for (const auto& q : fes->draw(f)) n += (q.color & 0xFFFFFF) == color;
+                return n;
+            };
+            fes->tick(1);
+            CHECK_EQ(count(1, 1), 0);  // hidden until its `disp 1`
+            for (uint64_t f = 2; f <= 12; ++f) fes->tick(f);
+            CHECK_EQ(count(12, 1), 1);
+            CHECK_EQ(count(12, 2), 0);
+            CHECK_EQ(count(12, 3), 2);
+            CHECK_EQ(count(12, 4), 0);
+            fes->click(5, 5);
+            CHECK_EQ(vars.get(1), 2);
+            fes->click(50, 50);
+            CHECK_EQ(vars.get(1), 1);
+        }
+        auto origin = FesInstance::load(assets, vars, "origin", 0, nullptr, nullptr);
+        CHECK_EQ(origin != nullptr, true);
+        if (origin) {
+            auto count = [&](uint64_t f) {
+                int n = 0;
+                for (const auto& q : origin->draw(f)) n += (q.color & 0xFFFFFF) == 3;
+                return n;
+            };
+            origin->tick(1);
+            CHECK_EQ(count(1), 0);
+            for (uint64_t f = 2; f <= 12; ++f) origin->tick(f);
+            CHECK_EQ(count(12), 1);
+            origin->click(15, 15);
+            CHECK_EQ(vars.get(2), 1);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+// A made-up executable whose version resource lies outside .rsrc: the directory is followed there;
+// with no directory .rsrc is searched.
+void testPeFileVersion() {
+    auto build = [](bool directory) {
+        nyan::Bytes b(0x800);
+        auto w32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) b[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+        b[0] = 'M', b[1] = 'Z';
+        w32(0x3C, 0x40);
+        w32(0x40, 0x4550);
+        b[0x46] = 2;                    // two sections
+        b[0x54] = 0xE0;                 // the optional header's size
+        b[0x58] = 0x0B, b[0x59] = 0x01;  // PE32
+        if (directory) w32(0x58 + 96 + 16, 0x1000);
+        auto section = [&](size_t i, const char* name, uint32_t va, uint32_t off) {
+            const size_t at = 0x58 + 0xE0 + i * 40;
+            std::copy_n(name, std::strlen(name), b.begin() + at);
+            w32(at + 12, va), w32(at + 16, 0x200), w32(at + 20, off);
+        };
+        section(0, "first", 0x1000, 0x200);
+        section(1, ".rsrc", 0x2000, 0x400);
+        // Directory: type 3 (skipped) and 16, one name, one language, its data entry.
+        b[0x200 + 14] = 2;
+        w32(0x210, 3), w32(0x214, 0x80000180);
+        w32(0x218, 16), w32(0x21C, 0x80000040);
+        b[0x240 + 14] = 1, w32(0x250, 1), w32(0x254, 0x80000060);
+        b[0x260 + 14] = 1, w32(0x270, 0), w32(0x274, 0x80);
+        w32(0x280, 0x1100), w32(0x284, 0x40);
+        w32(0x308, 0xFEEF04BD), w32(0x310, 0x00020006), w32(0x314, 0x0001001E);
+        w32(0x420, 0xFEEF04BD), w32(0x428, 0x00010000), w32(0x42C, 0x00010000);
+        return b;
+    };
+    struct File final : nyan::RandomAccessFile {
+        nyan::Bytes data;
+        uint64_t size() const override { return data.size(); }
+        using RandomAccessFile::readAt;
+        void readAt(uint64_t offset, void* dst, size_t length) const override {
+            if (offset + length > data.size()) throw std::runtime_error("read past the end");
+            std::memcpy(dst, data.data() + offset, length);
+        }
+    } file;
+    file.data = build(true);
+    CHECK_EQ(nyan::cs2::peFileVersion(file), uint64_t{0x000200060001001E});
+    file.data = build(false);
+    CHECK_EQ(nyan::cs2::peFileVersion(file), uint64_t{0x0001000000010000});
+}
+
 // What a script started with `execfes` holds in a hidden plane shows through its parent's shown plane
 // on the same VRAM place, at that plane's place and opacity (they share the FE layer's memory); a
 // plane elsewhere in it stays hidden, and a `draw` shows neither.
@@ -5045,11 +5460,11 @@ void testHiddenPlaneThroughParent() {
         {"under.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT POS SIZE PRI DISP VRAM\npl 7,9 64,64 100 1 640,0\n"
                               "#START\npl blend 51\nexecfes over\nnext WAIT\n#WAIT\nnothing\n#END\n")},
         {"over.fes", fesFile("#DEFINE\nPLANE pl[3]\nCIMAGE c\nCIMAGE d\nCIMAGE e\n#OBJECT SIZE PRI DISP VRAM\n"
-                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE DISP PL\n"
-                             "c 0xFF102030 8,8 1 pl[0]\nd 0xFF405060 8,8 1 pl[1]\ne 0xFF708090 8,8 1 pl[2]\n"
+                             "pl[0] 64,64 100 0 640,0\npl[1] 64,64 100 0 0,640\npl[2] 64,64 100 0 640,0\n#OBJECT COLOR SIZE PRI DISP PL\n"
+                             "c 0xFF102030 8,8 1 1 pl[0]\nd 0xFF405060 8,8 2 1 pl[1]\ne 0xFF708090 8,8 3 1 pl[2]\n"
                              "#START\nnext WAIT\n#WAIT\npl[0] draw 0\npl[1] draw 0\n#END\n")},
         {"inscene.fes", fesFile("#DEFINE\nPLANE pl\nCIMAGE c\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 0 640+20,12\n"
-                                "#OBJECT COLOR SIZE DISP PL\nc 0xFF102030 8,8 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+                                "#OBJECT COLOR SIZE PRI DISP PL\nc 0xFF102030 8,8 1 1 pl\n#START\npl draw 2\nnext WAIT\n#WAIT\nnothing\n#END\n")},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
@@ -5405,7 +5820,7 @@ void testChoiceWindowDialogRank() {
     fs::create_directories(dir);
     std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
         {"sel.fes", fesFile("#DEFINE\nBUTTON opt\n#OBJECT SIZE POS PRI\nopt 400,60 400,400 10000\n"
-                            "#START\nnext WAIT\n#WAIT\n#opt.PUSH_L\n$1 += 1\n#END\n")},
+                            "#START\nnext WAIT\n#WAIT\n$3 = _CLICK_L_\nnext WAIT\n#opt.PUSH_L\n$1 += 1\n#opt.RELEASE_L\n$4 += 1\n#END\n")},
         {"win.fes", fesFile("#DEFINE\nBUTTON qs\n#OBJECT SIZE POS PRI\nqs 40,20 600,680 209\n"
                             "#START\nnext WAIT\n#WAIT\n#OPEN\nexecfes dlg\nnext WAIT\n#END\n")},
         {"dlg.fes", fesFile("#DEFINE\nBUTTON no\n#OBJECT SIZE POS PRI\nno 100,40 700,410 51500\n"
@@ -5430,9 +5845,32 @@ void testChoiceWindowDialogRank() {
         CHECK_EQ(win->inputRankAt(500, 420, true).has_value(), false);
         CHECK_EQ(sel->inputRankAt(610, 685, true).has_value(), false);
         CHECK_EQ(win->inputRankAt(610, 685, true).has_value(), true);
+        // The Confirm key: offered to both scripts by priority, whose press is the button's with the
+        // focus. None: neither takes it, and each script hears `_CLICK_L_` -1.
+        auto confirm = [&] {
+            std::vector<FesInstance::KeyEntry> entries;
+            win->keyEntries(entries), sel->keyEntries(entries);
+            return FesInstance::keyPress(std::move(entries));
+        };
+        CHECK_EQ(confirm(), false);
+        sel->tick(3), win->tick(3);
+        CHECK_EQ(vars.get(3), -1);
+        CHECK_EQ(vars.get(1), 0);
+        sel->pointerMove(500, 420);
+        CHECK_EQ(confirm(), true);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(4), 0);
+        sel->keyRelease(), win->keyRelease();
+        sel->keyRelease();
+        CHECK_EQ(vars.get(4), 1);
+        vars.set(1, 0);
         // The window's dialog: over the option, both where its "no" is and where nothing of it is.
         win->invoke("OPEN");
-        win->tick(3), sel->tick(3);
+        win->tick(4), sel->tick(4);
+        // It keeps the key from the option, which still has the focus here.
+        CHECK_EQ(confirm(), true);
+        CHECK_EQ(vars.get(1), 0);
+        CHECK_EQ(vars.get(2), 0);
         CHECK_EQ(win->childRunning(), true);
         CHECK_EQ(over(720, 420), true);
         CHECK_EQ(over(500, 420), true);
@@ -5485,7 +5923,7 @@ void testWindowThemeMissingParts() {
         {"bare.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT SIZE2 POS\npl $str900:0 0,0\n#START\nnext WAIT\n#WAIT\n#END\n")},
         {"clip.fes", fesFile("#DEFINE\nPLANE a\nPLANE z\nIMAGE in\nIMAGE out\nIMAGE gone\n"
                              "#OBJECT SIZE POS PRI\na 10,10 100,100 10\nz 0,0 300,300 20\n"
-                             "#OBJECT FILE ID.0 PL POS PRI\nin pic 0 a 0,0 1\nout pic 0 a 50,50 2\ngone pic 0 z 0,0 3\n"
+                             "#OBJECT FILE ID.0 PL POS PRI DISP\nin pic 0 a 0,0 1 1\nout pic 0 a 50,50 2 1\ngone pic 0 z 0,0 3 1\n"
                              "#START\nnext WAIT\n#WAIT\n#END\n")},
     });
     std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
@@ -6271,7 +6709,7 @@ void testFesWaitTiming() {
     CHECK_EQ(vars.get(2), 1);
     CHECK_EQ(vars.get(3), 0);
     CHECK_EQ(vars.get(4), 0);
-    fes->pressSkip();
+    pressConfirm(*fes);
     runTo(31);
     CHECK_EQ(vars.get(4), 0);
     runTo(32);
@@ -7024,7 +7462,8 @@ void testFesFocusRules() {
         for (const auto& q : fes->draw(2)) {
             if (q.texture.starts_with("s2#")) order += q.texture.substr(3);
         }
-        CHECK_EQ(order, "121102");  // a[0], b, a[1], then the bar's end, middle and other end
+        // b (a[0] shares its sprite, see syncSprites), a[1], then the bar's end, middle and other end
+        CHECK_EQ(order, "21102");
         fes->invoke("HIDE");
         fes->tick(3);
         CHECK_EQ(drawn(*fes, 3, "s2#0"), false);
@@ -7033,6 +7472,61 @@ void testFesFocusRules() {
         CHECK_EQ(fes->click(210, 400, false), true);
         fes->tick(4);
         CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // Pictures of one PRI are one sprite: the last one that changed has it, shown or hidden, in
+        // whatever plane it is. An element row's PRI is as written, a later `pri` changes no key.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl[2]\n"
+            "IMAGE a\n"
+            "IMAGE b\n"
+            "IMAGE c[2]\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl[0] 1024,768 100 1 0,0\n"
+            "pl[1] 1024,768 101 1 0,768\n"
+            "#OBJECT FILE IDN PRI DISP PL\n"
+            "a s2 1 10 1 pl[0]\n"
+            "b s2 2 10 0 pl[1]\n"
+            "c s2 0 30 1 pl[0]\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#A\n"
+            "a pos 5 0\n"
+            "next WAIT\n"
+            "#B\n"
+            "b disp 1\n"
+            "b disp 1\n"
+            "next WAIT\n"
+            "#HIDE\n"
+            "b disp 0\n"
+            "next WAIT\n"
+            "#MOVE\n"
+            "c[0] pri 31\n"
+            "c[1] pri 31\n"
+            "next WAIT\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        uint64_t f = 1;
+        auto order = [&](const char* label) {
+            if (label) fes->invoke(label);
+            fes->tick(++f);
+            fes->tick(++f);
+            std::string out;
+            for (const auto& q : fes->draw(f)) {
+                if (q.texture.starts_with("s2#")) out += q.texture.substr(3);
+            }
+            return out;
+        };
+        CHECK_EQ(order(nullptr), "00");  // b, hidden, was sent last
+        CHECK_EQ(order("A"), "100");
+        CHECK_EQ(order("B"), "002");
+        CHECK_EQ(order("A"), "002");  // the same place again: not sent
+        CHECK_EQ(order("HIDE"), "00");
+        CHECK_EQ(order("MOVE"), "00");
     }
     {
         // A bar turned off hears neither FOCUS nor UNFOCUS; its entries' hover flag is cleared
@@ -7161,9 +7655,53 @@ void testLoadAhead() {
                  }}});
     while (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     ahead.clear();
+    std::atomic<int> made = 0;
+    auto counted = [&]() -> std::optional<std::string> { return std::to_string(++made); };
+    ahead.want({{"twice", counted}, {"twice", counted}, {"last", job("7")}});  // a name listed twice is made once
     go = true;
-    CHECK_EQ(ahead.take("slow").has_value(), false);
+    for (int i = 0, n = 0; i < 2000 && n < 2; ++i) {
+        n = 0;
+        ahead.each([&](const std::string& name, const std::string&) {
+            CHECK_EQ(name != "slow", true);
+            ++n;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(ahead.take("last").value_or(""), std::string("7"));
+    CHECK_EQ(made.load(), 1);
+    // Dropped, then asked for while it is still being made: the caller gets it.
+    begun = go = false;
+    ahead.want({{"slow", [&]() -> std::optional<std::string> {
+                     begun = true;
+                     while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                     return "8";
+                 }}});
+    while (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ahead.clear();
+    std::thread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        go = true;
+    });
+    CHECK_EQ(ahead.take("slow").value_or(""), std::string("8"));
+    later.join();
     ahead.want({{"d", job("4")}, {"e", job("5")}});  // ends with work left
+
+    // On two threads: one long job does not hold up the next.
+    nyan::LoadAhead<std::string> pair(2);
+    std::atomic<bool> held = true;
+    pair.want({{"long", [&]() -> std::optional<std::string> {
+                    while (held) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    return "9";
+                }},
+               {"short", job("10")}});
+    for (int i = 0, n = 0; i < 2000 && n < 1; ++i) {
+        pair.each([&](const std::string&, const std::string&) { ++n; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(pair.take("short").value_or(""), std::string("10"));
+    held = false;
+    const auto slow = pair.take("long");  // begun, surely, by now
+    CHECK_EQ(slow.value_or(""), std::string("9"));
 }
 
 int main() {
@@ -7181,6 +7719,7 @@ int main() {
     testChoiceScreenSaveAndTexts();
     testVoicesAndShake();
     testUnknownWordsAndPlaneLists();
+    testSceneWindow();
     testRevealClock();
     testAfterImageModes();
     testImageSlotLoads();
@@ -7193,6 +7732,7 @@ int main() {
     testKeyOrder();
     testStoryInputModes();
     testHgImageOpen();
+    testHgDecode();
     testFesEmptyLabels();
     testTextIds();
     testEmotePoints();
@@ -7246,6 +7786,8 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testUndrawnObjects();
+    testPeFileVersion();
     testHiddenPlaneThroughParent();
     testWindowOrder();
     testFesEngineRules();

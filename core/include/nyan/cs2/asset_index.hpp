@@ -55,6 +55,9 @@ public:
 
     // Lower-cases ASCII letters in a Shift-JIS string without touching trail bytes.
     static std::string normalizeName(std::string_view sjis);
+    // Whether a name ends in `ext` (lower case, with its dot) in either case. A Shift-JIS trail byte
+    // is never a dot, so the end can be looked at alone.
+    static bool hasExtension(std::string_view name, std::string_view ext);
 
 private:
     void addLooseFolders(const GameFolder& folder);

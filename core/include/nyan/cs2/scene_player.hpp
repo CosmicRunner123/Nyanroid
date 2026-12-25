@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -370,6 +371,13 @@ public:
     // Off by default. What the game does and shows is the same with it.
     void setLoadAhead(bool on);
     void lookAhead();
+    // The same for a place the story is about to go back to (a load, the returns), while the screen
+    // still fades out: its pictures and models, instead of the next lines' until it is there
+    // (restore) or foreseeEnd. foreseeLog: a backlog entry's place.
+    struct Resume;
+    void foresee(const Resume& r);
+    void foreseeLog(uint32_t id);
+    void foreseeEnd() { foreseen_ = false; }
     std::vector<std::shared_ptr<const EmoteModel>> modelsReady();
     const std::vector<StageImage>& picturesAhead() const { return picturesAhead_; }
     uint64_t picturesSerial() const { return picturesSerial_; }
@@ -432,6 +440,8 @@ public:
         // a save (a few KB). `id` is what `pathinfo` hands the script; 0 before it has one.
         uint32_t id = 0;
         std::shared_ptr<const Bytes> point;
+        // `text` and `sub` with their codes, as the log's strings draw them (logText).
+        std::shared_ptr<const MessageText> styled, styledSub;
     };
     const std::vector<LogEntry>& backlog() const { return log_; }
     // True while the last backlog entry is the message on screen (the log screen leaves it out).
@@ -461,6 +471,9 @@ public:
     // Flags in [keepFrom, keepTo) keep their values, as on a load. False if there is no such point.
     bool returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo);
     void setLogLimit(size_t n) { logLimit_ = n; }
+    // Whether a style's novel text object breaks its lines at `\r` (an NVSTRING8); unset: it does.
+    std::function<bool(const std::string& style)> novelReturnBreaks;
+    void setLogEscapes(bool on) { logEscapes_ = on; }  // GAME/log/escape
     // The message waiting for input: its scene and line (read-text tracking). Empty when not waiting.
     std::string messageKey() const;
     // Waiting at a novel page break (a `Page` line) rather than an input line: sscript tells the
@@ -474,7 +487,7 @@ public:
     int32_t inputIndex() const;
     // Waiting at an input with the message fully shown: where sscript sets its page flag
     // (m[0x28850], Nekopara 0x086339).
-    bool inputReady() const { return state_ == State::Input && shown_.window.revealed >= shown_.window.revealTotal(); }
+    bool inputReady() const { return state_ == State::Input && !rerunAt_ && shown_.window.revealed >= shown_.window.revealTotal(); }
     // `autosave` scene command since the last call.
     bool takeAutosaveRequest() { return std::exchange(autosaveRequested_, false); }
     // Whether the choice up now autosaves as its screen starts: `fselect`'s third word (see command).
@@ -585,6 +598,8 @@ public:
     // 0x0d29ab -> 0x0d317f, 0x0d00b3 -> 0x0d08a0): held until then, else run at the load.
     void holdRerun(bool on) { rerunHeld_ = on; }
     void rerunStep();
+    // Until then: the message window is hidden and the story does not run.
+    bool rerunPending() const { return rerunAt_.has_value(); }
 
 private:
     void run();
@@ -776,7 +791,11 @@ private:
     std::vector<std::shared_ptr<const EmoteModel>> modelsHeld_;  // coming ones already loaded
     std::vector<StageImage> picturesAhead_;
     uint64_t picturesSerial_ = 0;
-    std::pair<std::string, size_t> lookedFrom_;
+    std::tuple<std::string, size_t, bool> lookedFrom_;
+    bool foreseen_ = false;  // the lists are a coming load's (foresee)
+    std::map<std::string, std::optional<CstScene>> calledScenes_;  // short scenes the look ahead went into
+    const CstScene* calledScene(const std::string& name);
+    void wantModels(const std::vector<std::string>& models);
     std::map<std::string, std::vector<float>> lipTables_;  // voice + settings -> mouth value per frame
     std::set<std::string> lipLevels_;  // lipTables_ keys read from `.lv` levels
     std::map<std::string, std::vector<float>> voiceLevels_;  // voice -> level per 50 ms (no lip data)
@@ -830,8 +849,10 @@ private:
     uint64_t waitUntil_ = 0;
     uint64_t waitKeyFrame_ = 0;  // `wait key` start (its auto deadline counts from here)
     bool inputClears_ = true;
-    int32_t novelBreaks_ = 0;
-    bool novelLineHasText_ = false;  // the novel message's current line has text (for `\r`)  // a novel message's leading `\r`s not yet placed (see execute)
+    int32_t novelBreaks_ = 0;  // a novel message's leading `\r`s not yet placed (see execute)
+    bool novelNamed_ = false;  // a name line came after them
+    int32_t novelNameBreaks_ = 0;  // the breaks the message being read puts before its name
+    bool novelLineHasText_ = false;  // the novel message's current line has text (for `\r`)
     int32_t waitChannel_ = -1;   // `wait se / pcm / mpl <n>`: the channel or bank (-1 any)
     uint64_t waitSince_ = 0;     // and when the wait began
     // Sound effect (1) and voice (2) channels: the frame each one's sound plays until (a loop for
@@ -995,6 +1016,10 @@ private:
     std::map<std::pair<int, int32_t>, std::string> onceNames_;
     std::map<int32_t, int32_t> bgmVolume_, seVolume_;
     std::vector<LogEntry> log_;
+    bool logEscapes_ = true;
+    MessageText stepLog_, stepLogSub_;  // the step's lines as the log gets them
+    void logLine(const std::string& raw, bool utf8, const std::string& sub);
+    void logLines(size_t from, size_t to);  // the messages of those lines
     size_t logLimit_ = 1000;
     uint32_t nextLogId_ = 1;
     bool logCurrent_ = false;
@@ -1028,6 +1053,9 @@ private:
     void logMessage();
     void logPoint();
     // The sound lines of the step a load or a return ends in (up to line `end`), run again.
+    // The lines of the step that ends before `end`, and its text typed out again.
+    std::pair<size_t, size_t> stepLines(size_t end) const;
+    void retypeStep(size_t end);
     void rerunStepSounds(size_t end);
     std::optional<size_t> rerunAt_;
     bool rerunLogs_ = false, rerunHeld_ = false;

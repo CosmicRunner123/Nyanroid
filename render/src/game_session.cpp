@@ -13,6 +13,7 @@ using KeyMap = cs2::KeyMap;
 
 GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer, Options options)
     : game_(std::make_unique<cs2::Game>(std::move(folder), mixer)) {
+    PhaseTimes::startPart("game");
     const auto& cfg = game_->config();
     int fontFace = 0;
     game_->setFontDirectories(options.fontDirectories);
@@ -26,7 +27,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     if (font.empty()) {
         // Else the platform's font (Android's own): in a CJK collection, its Japanese face (CatSystem2
         // games expect Japanese system fonts such as MS Gothic).
-        font = std::move(options.fallbackFont);
+        font = options.takeFallbackFont();
         fontFace = 0;
         for (int f = 0; f < cs2::fontFaceCount(font); ++f) {
             if (!cs2::fontRenderable(font, f)) continue;
@@ -38,6 +39,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
             }
         }
     }
+    PhaseTimes::startPart("font");
     StageRenderer::Options ro;
     ro.virtualWidth = cfg.width;
     ro.virtualHeight = cfg.height;
@@ -65,9 +67,13 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     // (2.6.1.70) by spans (0x53d810), as the 2.6.1.72 to 2.6.1.74 ones (Labyrinth, Eden, Himawari,
     // Amakano 1, Amakano+, Amakano Second Season+). REBELLIONS.exe shrinks by the same spans (0x566d10
     // -> 0x541810 -> 0x541740: the box 0x555be0 under a quarter, else the bilinear 0x5564a0 with
-    // 0x53d270's 15-bit steps and weights). Ikinari's packed exe can't be read: taken as
-    // REBELLIONS's and Fruit's, the nearest to it in age.
+    // 0x53d270's 15-bit steps and weights), and so does the 2011 Japanese Fruit's Grisaia.exe
+    // (2.6.1.23: 0x4ed470 -> the box 0x4ee0b0, else 0x4eda30 with 0x4ee4d0). Ikinari's packed exe
+    // (2.6.1.30) can't be read: its version lies between those two.
     ro.blockShrink = game_->engineVersion() >= 0x000200060001004Cull;
+    // The next exe that can be read, REBELLIONS.exe (2.6.1.63), pulls back; where in between it
+    // started is not known (Ikinari's 2.6.1.30 is taken as the later ones).
+    ro.noBreakPullBack = game_->engineVersion() != 0 && game_->engineVersion() <= 0x0002000600010017ull;
     ro.resizeAfterBlur = game_->resizesAfterBlur();
     // Save thumbnails: "@save:<slot>:<version>".
     ro.externalTexture = [this](const std::string& name, int& w, int& h, Bytes& rgba) {
@@ -80,13 +86,16 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
         return true;
     };
     renderer_ = std::make_unique<StageRenderer>(game_->assets(), std::move(font), ro);
+    PhaseTimes::startPart("renderer");
     game_->setBankCapture([this](const cs2::StageImage& img) { return renderer_->captureImage(img, game_->player().frame()); });
     game_->setTextMeasure([this](const cs2::FesQuad& q) { return renderer_->textWipeLength(q); });
     game_->setTextLines([this](const cs2::FesQuad& q) { return renderer_->textLineCount(q); });
     game_->setTextArea([this](const cs2::FesQuad& q) { return renderer_->textDrawArea(q); });
     game_->setSaveDirectory(options.saveDirectory);
+    PhaseTimes::startPart("saves");
     game_->player().setLoadAhead(true);
     game_->boot();
+    PhaseTimes::startPart("boot");
     display_.start(clockNow());
 }
 
@@ -247,7 +256,8 @@ void GameSession::step() {
         (jumping_ || !game_->conf("fullskip", 0))) {
         skipping_ = jumping_ = false;
     }
-    bool fast = (skipModeOn() || forceSkip || jumping_) && !menuOpen;
+    // Nor while a load or a return fades (sscript's state 7), its step yet to run.
+    bool fast = (skipModeOn() || forceSkip || jumping_) && !menuOpen && !game_->loading();
     p.setSkipping(fast);  // the engine's skip flag: classic motions end at once
     // The skip test alone: a line this frame may turn it off (the scene's `auto on`, `keyskip off`;
     // ScenePlayer::skipsNow).
@@ -413,7 +423,7 @@ void GameSession::syncRenderer() {
     auto& p = game_->player();
     // The message window steps aside while the backlog is up.
     renderer_->setWindowHidden((windowHidden_ && game_->sceneRunning()) || game_->logOpen() || game_->touchMode() ||
-                               game_->menuHidesWindow() || p.dramaVoice());
+                               game_->menuHidesWindow() || p.dramaVoice() || p.rerunPending());
     renderer_->setTextLayout(game_->windowScript().textLayout());
     renderer_->setWindowName(game_->windowScript().nameText(), game_->windowScript().nameAlign());
     {
@@ -763,6 +773,17 @@ void GameSession::wheel(int steps) {
 
 void GameSession::key(int vk, bool down) {
     const auto& km = game_->keyMap();
+    const bool confirm = km.keySlot(KeyMap::Confirm, vk) != 0;
+    const bool confirmPress = confirm && down && confirmKey_ != vk;
+    if (confirmPress) {
+        confirmKey_ = vk;
+        confirmTaken_ = false;
+    }
+    if (confirm && !down) {
+        if (confirmKey_ == vk) confirmKey_ = 0;
+        if (auto* screen = activeScreen()) screen->keyRelease();
+        game_->windowScript().keyRelease();
+    }
     if (auto* mv = game_->movie()) {
         // Force Skip is still a held key while a movie plays: sscript asks for it each frame
         // (0x0153f4), so a press or release here counts once the movie is over.
@@ -779,17 +800,15 @@ void GameSession::key(int vk, bool down) {
     if (auto* sel = game_->selectScreen(); sel && sel == activeScreen()) {
         // At a choice the keys are the story's requests (selectButton), but for Confirm while the
         // window is up, which its state passes on to the screen (request 0, Nekopara 0x0e2e50).
-        if (down && km.keySlot(KeyMap::Confirm, vk)) {
+        if (down && confirm) {
+            if (confirmPress) confirmTaken_ = true;
             if (!windowHidden_) {
-                // While the window's own dialog runs (its confirm), the key is that dialog's, as a
-                // script's key goes to the newest screen it started (FesInstance::pressSkip).
-                // The engine offers a key to its input entries in the order of their priority (Nekopara's
-                // kcTaskInput 0x5e66b0 -> 0x5e7a20: those whose mask +0x10 has the keyboard's bit) until
-                // one takes it, so to the dialog's, over the choice screen's, first. Fitted: which
-                // of a script's entries have that bit is not traced.
-                auto& ws = game_->windowScript();
-                if (ws.childRunning()) ws.instance()->pressSkip();
-                else sel->top().pressSkip();
+                // The choice screen's entries and the window's scripts', its dialog's among them, by
+                // priority (FesInstance::keyPress).
+                std::vector<cs2::FesInstance::KeyEntry> entries;
+                sel->keyEntries(entries);
+                game_->windowScript().keyEntries(entries);
+                if (confirmPress) cs2::FesInstance::keyPress(std::move(entries));
             } else if (!game_->loading() && !game_->menuFading()) {
                 windowHidden_ = false;  // request 0 on the hidden window (selectButton)
                 game_->selectWindowShown(true, true);
@@ -806,14 +825,31 @@ void GameSession::key(int vk, bool down) {
         if (down && km.keySlot(KeyMap::ForceSkip, vk)) forceSkip_ = true;
         if (!down) return;
         auto& s = screen->top();
-        // Confirm is a press for the click flag (keyskip); Cancel is the right button (_CLICK_R_);
-        // scroll keys scroll.
-        if (km.keySlot(KeyMap::Confirm, vk)) s.pressSkip();
-        else if (km.keySlot(KeyMap::Cancel, vk)) s.click(mouseVX_, mouseVY_, true);
+        // Confirm is a left press on the button that has the focus (FesInstance::keyPress); Cancel is
+        // the right button (_CLICK_R_); scroll keys scroll.
+        if (confirm) {
+            if (confirmPress) {
+                confirmTaken_ = true;
+                std::vector<cs2::FesInstance::KeyEntry> entries;
+                screen->keyEntries(entries);
+                cs2::FesInstance::keyPress(std::move(entries));
+            }
+        } else if (km.keySlot(KeyMap::Cancel, vk)) s.click(mouseVX_, mouseVY_, true);
         scrollScreen(*screen, km, vk, false);
         return;
     }
-    if (game_->sceneRunning() && !game_->touchMode()) storyInput(vk, false, down);
+    if (!game_->sceneRunning() || game_->touchMode()) return;
+    if (confirm && down && !confirmPress && confirmTaken_) return;
+    // The window's buttons are over the story's full-screen one, for the keys as for the mouse.
+    if (confirmPress && !windowHidden_ && !game_->menuFading()) {
+        std::vector<cs2::FesInstance::KeyEntry> entries;
+        game_->windowScript().keyEntries(entries);
+        if (cs2::FesInstance::keyPress(std::move(entries))) {
+            confirmTaken_ = true;
+            return;
+        }
+    }
+    storyInput(vk, false, down);
 }
 
 void GameSession::storyInput(int code, bool mouse, bool down) {
@@ -1038,6 +1074,7 @@ bool GameSession::skipModeOn() const {
 
 void GameSession::releaseHeld() {
     forceSkip_ = false;
+    confirmKey_ = 0;
 }
 
 void GameSession::windowActive(bool active) {
@@ -1053,8 +1090,10 @@ void GameSession::windowActive(bool active) {
 }
 
 void GameSession::suspend() {
-    // Going to the background (Android) is the window losing the focus.
+    // Going to the background (Android) is the window losing the focus; a key held then may be let
+    // go of unheard.
     windowActive(false);
+    confirmKey_ = 0;
     // The app is closing or going to the background: the story's place is kept as an autosave (the
     // title's Continue picks it up, as after quitting the original), and global data is written.
     if (game_->sceneRunning() && !game_->systemScreen() && !game_->choiceScreenOpen()) {

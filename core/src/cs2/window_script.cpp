@@ -454,6 +454,18 @@ std::optional<FesInstance::EntryRank> WindowScript::inputRankAt(float x, float y
     return best;
 }
 
+void WindowScript::keyEntries(std::vector<FesInstance::KeyEntry>& out) {
+    if (sideShown_) {
+        for (auto& side : side_) side->keyEntries(out);
+    }
+    if (instance_ && shown_) instance_->keyEntries(out);
+}
+
+void WindowScript::keyRelease() {
+    for (auto& side : side_) side->keyRelease();
+    if (instance_) instance_->keyRelease();
+}
+
 bool WindowScript::mouseUp(float x, float y, bool right) {
     bool taken = false;
     if (sideShown_) {
