@@ -2926,6 +2926,10 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
     // - a run the break now splits (a [..] group or a run of one set-2 character) stays whole on the
     //   line if the rest of it is narrower than R, and the set-0 characters after it (line breaks
     //   passed over) fit in what is left, bare widths each; otherwise it moves down whole.
+    // 2.6.1.23 (the 2011 Japanese Fruit's Grisaia.exe: 0x4e35a0 -> 0x4e5150, 0x4e5230, 0x4e5520)
+    // has the same three steps, but its middle one pulls nothing back: a set-0 character that does
+    // not fit, the full-width space too, opens the next line. A line break right after a hung
+    // full-width space leaves that space to the next line, and the group step is skipped.
     auto engineBreak = [&](size_t over, float x) {
         const size_t first = lineStart;
         const float R = fullRight - x;
@@ -2935,9 +2939,15 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         if (groups) {
             float room = R;
             uint32_t prev = 0;
+            size_t beforeSpace = end;
             for (size_t j = end + 1; j < items.size(); ++j) {
                 const uint32_t cp = items[j].cp;
                 if (cp == '\n') {
+                    if (opt_.noBreakPullBack && prev == 0x3000) {
+                        end = beforeSpace;
+                        groups = false;
+                        break;
+                    }
                     end = j;
                     break;
                 }
@@ -2946,6 +2956,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
                     groups = false;
                     break;
                 }
+                if (cp == 0x3000) beforeSpace = end;
+                if (opt_.noBreakPullBack && room <= cellOf(items[j])) break;
                 if (room <= cellOf(items[j]) && cp != 0x3000) {
                     const size_t keep = end;
                     for (int n = 0; end > first; ++n) {
@@ -3068,7 +3080,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             float w = 0;
             for (size_t j = i; j < unit; ++j) w += items[j].ruby ? 0.0f : advanceOf(items[j]);
             size_t breakAt = SIZE_MAX;  // the item the next line starts with
-            if (forced == SIZE_MAX && it.cp != ' ' && out.size() > lineStart && penX + w > right) {
+            if (forced == SIZE_MAX && (it.cp != ' ' || opt_.noBreakPullBack) && out.size() > lineStart && penX + w > right) {
                 if (wordEnd(i) == unit && unit > i) {
                     // A proportional word (fitted): whole on the line if its first glyph fits within
                     // the margin and all of it within the full width, else down.
@@ -3564,9 +3576,11 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 if (L) {
                     cur_ = atlasFor(textFont_);
                     proportional_ = textProportional_;
-                    // `layout move <x> <y>`: x pixels after each character (fitted: Ikinari Anata ni
-                    // Koishiteiru's `move 2 7`, the only non-zero x, puts its half-width letters 12 pixels
-                    // apart at size 19 on PC screenshots; every other game says 0).
+                    // `layout move <x> <y>`: x pixels after each character, y between the lines (the
+                    // 2011 Japanese Fruit's Grisaia.exe: `move` 0x5c9040 puts them at +0x4c / +0x50 of
+                    // the text settings, the line loop 0x4e35a0 adds the first to each width). Only
+                    // Ikinari Anata ni Koishiteiru says an x other than 0, its window 2: half-width
+                    // letters 12 pixels apart at size 19, as on PC screenshots.
                     letterSpacing_ = static_cast<float>(std::max(0, liveLayout_.moveX >= 0 ? liveLayout_.moveX : L->moveX));
                     hanging_ = (liveLayout_.indent >= 0 ? liveLayout_.indent : L->indent) != 0;
                     wrapSlack_ = textSlack;

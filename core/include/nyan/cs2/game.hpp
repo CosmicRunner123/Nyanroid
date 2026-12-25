@@ -23,6 +23,13 @@
 
 namespace nyan::cs2 {
 
+// FileVersion of a Windows executable (VS_FIXEDFILEINFO), packed as major.minor.build.revision in
+// 16-bit fields; 0 if it has none. Found as Windows does, through the resource directory's first
+// version resource (type 16): a packer may keep it outside the .rsrc section (Ikinari Anata ni
+// Koishiteiru's cs2.exe, 2.6.1.30). Where the directory leads nowhere (Amakano 2+'s cs2.exe), .rsrc
+// is searched for its signature.
+uint64_t peFileVersion(const RandomAccessFile& f);
+
 // Settings read from config/startup.xml.
 struct GameConfig {
     std::string title;
@@ -99,7 +106,6 @@ public:
     bool request(FesInstance& from, int64_t code, int32_t a, int32_t b) override;
     std::optional<int32_t> exVar(const std::string& name) override;
     void configSet(const std::string& key) override;
-    uint64_t engineFileVersion() const override { return engineVersion_; }
     std::array<int32_t, 2> screenSize() const override { return {config_.width, config_.height}; }
     bool cgEntrySeen(const std::string& entry) override;
     // The one pointer the scripts' input side sees (GameSession::applyPointer; `automove` moves it).

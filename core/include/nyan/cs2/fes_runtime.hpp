@@ -120,8 +120,6 @@ public:
         virtual const std::vector<ScenePlayer::LogEntry>* backlog() { return nullptr; }
         // `setconf` of a setting the engine derives others from (`autospd` -> autospd_b / _c).
         virtual void configSet(const std::string&) {}
-        // The engine's file version (2.6.1.80 = 0x0002000600010050); 0 if unknown.
-        virtual uint64_t engineFileVersion() const { return 0; }
         // Whether a CG gallery entry has been recorded (the engine's records, which sscript writes
         // into the global data, native 424).
         virtual bool cgEntrySeen(const std::string&) { return false; }
@@ -198,7 +196,6 @@ public:
         int32_t idIndex = 0;           // `setid`
         bool disp = true;
         bool dispCommanded = false;  // a `disp` command has set it (not just the #OBJECT row)
-        bool dispColumn = false;     // its #OBJECT row gave DISP
         bool enable = true;
         int8_t enableSynced = -1;  // the enable the input side last heard (syncEnables); -1 not yet
         // The rectangle and priority the input side last heard (syncEnables; empty: not hit).
@@ -208,6 +205,13 @@ public:
         // The PRI column as written. A SCROLL's `pri` holds PRI_P (its plane's draw priority); its
         // input parts are registered from PRI (see scrollTakes).
         int32_t rowPri = 0;
+        // An #OBJECT row gave PRI. The value is also the number the image or button is known by to the
+        // renderer, -1 until a row sets it (`pri` does not), and its update sends nothing to draw at
+        // -1 (+0x284: 2.6.1.23's 0x5b7000, 0x5af460, 0x46e8d0, 0x470cc0; grisaia.exe 0x5c5ba0,
+        // 0x5c6c70, 0x51ff90, 0x5220e0; REBELLIONS.exe 0x4d1000, 0x4964c0; Nekopara's cs2.exe
+        // 0x749970, 0x65d0b0, 0x660100). So one without PRI is never drawn: two of the twelve
+        // buttons of Ikinari's message window. Its input entry does not ask.
+        bool priColumn = false;
         // An array row that names no element adds each element's index to its PRI for the input
         // entry (0x710e10, the row's flag 0xda; see entryPri). A later `pri` command sets the value
         // alone (0x71e7e0 -> 0x6f6b00, no index), so it clears this.
@@ -416,7 +420,6 @@ public:
         int32_t saveSlot = -1;
         int32_t index = 0;      // element index within its array (`@` in handlers)
         bool element = false;   // one of a declared array's elements
-        bool named = true;      // an element an #OBJECT row or a command named by its index
         std::string base;       // array name without index ("btn" for "btn[3]")
 
         bool container() const;
@@ -795,12 +798,7 @@ private:
     std::set<std::string> sizeClip_;  // setSizeClip
     std::set<std::string> hostSkipped_;
     int32_t textEndX_ = 0, textEndY_ = 0;
-    bool proportionalReset_ = false;
-    // An engine older than 2.6 (Ikinari Anata ni Koishiteiru's): an array element no #OBJECT row or
-    // command names by its index is not drawn (fitted to PC screenshots: its exe is packed).
-    bool namedElementsOnly_ = false;
-    bool unmade(const Object& o) const { return namedElementsOnly_ && o.element && !o.named; }
-    bool vramPlanes_ = false;  // newer engine: planes show areas of video memory (plane-less objects, shared VRAM)  // the script is for the string engine whose `reset` is proportional
+    bool proportionalReset_ = false;  // the script is for the string engine whose `reset` is proportional
     int32_t scrollFlags_[4] = {0, 0, 0, 0};
     uint64_t scrollAt_ = 0;
     void logMethod(Object& o, const std::string& m, const std::vector<std::string>& args);

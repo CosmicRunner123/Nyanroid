@@ -22,10 +22,7 @@ namespace {
 // Marks global data whose system voices started from startup.xml (see setSaveDirectory).
 constexpr const char* kSysplayMark = "sysplay defaults";
 }  // namespace
-namespace {
 
-// FileVersion of a Windows executable (from VS_FIXEDFILEINFO in its .rsrc section), packed as
-// major.minor.build.revision in 16-bit fields; 0 if it has none.
 uint64_t peFileVersion(const RandomAccessFile& f) {
     try {
         if (f.size() < 0x40) return 0;
@@ -36,24 +33,67 @@ uint64_t peFileVersion(const RandomAccessFile& f) {
         if (std::memcmp(coff.data(), "PE\0\0", 4) != 0) return 0;
         uint16_t sections = static_cast<uint16_t>(coff[6] | (coff[7] << 8));
         uint16_t optSize = static_cast<uint16_t>(coff[20] | (coff[21] << 8));
-        Bytes table = f.readAt(pe + 24 + optSize, static_cast<size_t>(sections) * 40);
+        const Bytes optional = f.readAt(pe + 24, optSize);
+        const Bytes table = f.readAt(pe + 24 + optSize, static_cast<size_t>(sections) * 40);
+        const auto fixedInfo = [](const Bytes& data) -> uint64_t {
+            for (size_t k = 0; k + 16 <= data.size(); k += 4) {
+                if (readLE32(&data[k]) != 0xFEEF04BD) continue;
+                return (static_cast<uint64_t>(readLE32(&data[k + 8])) << 32) | readLE32(&data[k + 12]);
+            }
+            return 0;
+        };
+        // `size` bytes at a virtual address, empty if the file does not hold them.
+        const auto at = [&](uint64_t rva, uint32_t size) -> Bytes {
+            for (uint16_t i = 0; i < sections; ++i) {
+                const uint8_t* sec = &table[i * 40];
+                const uint32_t va = readLE32(sec + 12), rawSize = readLE32(sec + 16), rawOff = readLE32(sec + 20);
+                if (rva < va || rva - va + size > rawSize) continue;
+                const uint64_t from = rawOff + (rva - va);
+                return from + size <= f.size() ? f.readAt(from, size) : Bytes{};
+            }
+            return {};
+        };
+        // PE32: the resource directory is data directory 2.
+        if (optional.size() >= 96 + 3 * 8 && optional[0] == 0x0B && optional[1] == 0x01) {
+            const uint32_t root = readLE32(&optional[96 + 2 * 8]);
+            uint32_t node = 0;
+            bool found = root != 0;
+            for (int level = 0; found && level < 3; ++level) {  // type, name, language
+                found = false;
+                const Bytes head = at(static_cast<uint64_t>(root) + node, 16);
+                if (head.empty()) break;
+                const uint32_t count = (head[12] | (head[13] << 8)) + (head[14] | (head[15] << 8));
+                const Bytes entries = at(static_cast<uint64_t>(root) + node + 16, count * 8);
+                for (uint32_t i = 0; i * 8 + 8 <= entries.size(); ++i) {
+                    if (level == 0 && readLE32(&entries[i * 8]) != 16) continue;
+                    const uint32_t to = readLE32(&entries[i * 8 + 4]);
+                    if ((to >> 31) != (level < 2 ? 1u : 0u)) break;
+                    node = to & 0x7FFFFFFF;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                const Bytes entry = at(static_cast<uint64_t>(root) + node, 16);
+                if (!entry.empty()) {
+                    const uint32_t size = std::min<uint32_t>(readLE32(&entry[4]), 0x10000);
+                    if (uint64_t v = fixedInfo(at(readLE32(&entry[0]), size))) return v;
+                }
+            }
+        }
         for (uint16_t i = 0; i < sections; ++i) {
             const uint8_t* sec = &table[i * 40];
             if (std::memcmp(sec, ".rsrc", 5) != 0) continue;
             uint32_t rawSize = readLE32(sec + 16), rawOff = readLE32(sec + 20);
             if (static_cast<uint64_t>(rawOff) + rawSize > f.size()) return 0;
-            Bytes rsrc = f.readAt(rawOff, rawSize);
-            for (size_t k = 0; k + 16 <= rsrc.size(); k += 4) {
-                if (readLE32(&rsrc[k]) != 0xFEEF04BD) continue;
-                uint32_t ms = readLE32(&rsrc[k + 8]), ls = readLE32(&rsrc[k + 12]);
-                return (static_cast<uint64_t>(ms) << 32) | ls;
-            }
+            if (uint64_t v = fixedInfo(f.readAt(rawOff, rawSize))) return v;
         }
     } catch (const std::exception&) {
     }
     return 0;
 }
 
+namespace {
 
 // How well a face answers a LOGFONT naming `want` at `weight`, upright (the engine's fonts,
 // cs2.exe 0x6a8160: weight 400 unless bold is on, never italic), as Windows' font mapper chooses: -1
