@@ -14,10 +14,12 @@ Included in the app (Android) and the desktop player
 ----------------------------------------------------
 
 1. FFmpeg 7.1.1 - https://ffmpeg.org
-   Used for Windows Media (ASF, WMV 7-9, VC-1, WMA) movies. Linked statically.
+   Used for movies (Windows Media: ASF, WMV 7-9, VC-1, WMA; WebM: VP8, VP9, Vorbis; the sound of
+   MPEG program streams) and FLAC music. Linked statically.
    License: GNU Lesser General Public License, version 2.1 or later (text A). Unmodified. Built
-   without the GPL or non-free parts: configure --disable-everything, then only the ASF demuxer
-   and the wmv1, wmv2, wmv3, vc1, wmav1, wmav2 and wmapro decoders (cmake/ffmpeg.cmake).
+   without the GPL or non-free parts: configure --disable-everything, then only the asf, avi, flac,
+   matroska and mpegps demuxers and the wmv1, wmv2, wmv3, vc1, wmav1, wmav2, wmapro, flac, mp2,
+   vorbis, vp8 and vp9 decoders with their parsers (cmake/ffmpeg.cmake).
    This software uses code of FFmpeg licensed under the LGPLv2.1. Its source:
    https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
    (SHA-256 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1).
