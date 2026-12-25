@@ -901,7 +901,15 @@ void Game::applyScriptDefaults() {
         const std::string& script = scripts[first].script;
         auto inst = FesInstance::load(assets_, vars_, script, 0, &engineConfig_, this);
         if (inst && inst->hasLabel("RESETCONF")) {
+            // The sounds' switches stay on, as they start: Ikinari's reset writes the characters'
+            // from variables only its open settings screen has filled, 0 here.
+            FesInstance::Config switches;
+            for (const auto& [k, v] : engineConfig_) {
+                if (k.starts_with("play ")) switches[k] = v;
+            }
             inst->invoke("RESETCONF");
+            std::erase_if(engineConfig_, [](const auto& e) { return e.first.starts_with("play "); });
+            engineConfig_.insert(switches.begin(), switches.end());
             if (player_.log) player_.log("config defaults from " + script + ".fes RESETCONF");
             return;
         }
@@ -914,15 +922,12 @@ void Game::setSaveDirectory(const std::string& dir) {
     loadedGlobal_ = saves_.loadGlobal();
     choicePicked_ = loadedGlobal_ && loadedGlobal_->choicePicked;
     if (loadedGlobal_) {
-        // Nyanroid 0.4.0 and before kept a screen's `play 3+<c>` as "play <3+c>": the voice of c,
-        // whose own key then held only its default.
-        std::vector<std::pair<std::string, int32_t>> older;
+        // Nyanroid 0.4.0 and before kept a screen's `play 3+<c>` as "play <3+c>" and never used it.
+        // Those go: many are zeros the reset above left, not the player's choice.
         for (const auto& [k, v] : loadedGlobal_->config) {
             const int32_t n = k.starts_with("play ") && k.find(' ', 5) == std::string::npos ? std::atoi(k.c_str() + 5) : 0;
             if (n < 3) engineConfig_[k] = v;
-            else older.emplace_back("play 3 " + std::to_string(n - 3), v);
         }
-        for (const auto& [k, v] : older) engineConfig_[k] = v;
         if (auto f = loadedGlobal_->configText.find("font"); f != loadedGlobal_->configText.end()) setConfigFont(f->second);
         // Global data from before the system voices came from startup.xml has Fruit's first-launch
         // ones (only the first voice on): a game whose startup.xml says otherwise takes its own once,
@@ -1451,6 +1456,11 @@ void Game::endKcs(const std::string& name) {
     if (std::exchange(kcsScreen_, false)) systemScreen_.reset();  // the program's task is deleted
     sceneRunning_ = false;  // an open system screen closes at the end of this tick (it may be the caller)
     baseImage_.clear();
+    // So does a load waiting for its fade.
+    fadeStep_ = FadeStep::None;
+    fadeFrame_ = 0;
+    fadeLoad_ = nullptr;
+    player_.foreseeEnd();
     if (menuStep_ != MenuStep::None) {  // a menu's fade ends with the story
         menuStep_ = MenuStep::None;
         menuWindowBack_ = false;

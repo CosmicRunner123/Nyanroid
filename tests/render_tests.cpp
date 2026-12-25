@@ -934,6 +934,26 @@ void testStoryModes(const nyan::Bytes& font) {
         CHECK(p.lineIndex() > one);
         fs::remove_all(dir);
     }
+    {
+        fs::create_directories(dir);
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+            {"card.fes", fesFile("#START\nwait 5\nexit 0\n#END\n")},
+            {"start.cst", cstFile({{T::Message, "One"}, {T::Input, ""}, {T::Command, "fesjs card"}, {T::Message, "Two"}, {T::Input, ""},
+                                   {T::Message, "Three"}, {T::Input, ""}, {T::Command, "wait"}})},
+        });
+        nyan::render::Session::Options o;
+        o.fallbackFont = font;
+        nyan::render::GameSession s(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        auto& p = s.game().player();
+        for (int k = 0; k < 3; ++k) s.step();
+        const auto one = p.lineIndex();
+        for (int k = 0; k < 400 && p.lineIndex() < one + 5; ++k) {
+            s.key(13, true);
+            s.step();
+        }
+        CHECK(p.lineIndex() >= one + 5);
+        fs::remove_all(dir);
+    }
 }
 
 

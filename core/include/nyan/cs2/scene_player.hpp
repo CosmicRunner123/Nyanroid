@@ -1019,6 +1019,7 @@ private:
     bool logEscapes_ = true;
     MessageText stepLog_, stepLogSub_;  // the step's lines as the log gets them
     void logLine(const std::string& raw, bool utf8, const std::string& sub);
+    void logLines(size_t from, size_t to);  // the messages of those lines
     size_t logLimit_ = 1000;
     uint32_t nextLogId_ = 1;
     bool logCurrent_ = false;

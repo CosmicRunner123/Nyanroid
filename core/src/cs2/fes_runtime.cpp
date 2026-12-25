@@ -1534,6 +1534,16 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         }
         return true;
     }
+    if (k == "config" && t.size() >= 3) {
+        // The older `config <var> <key>` (grisaia.exe 0x5f0c50): the music's, the effects' or the
+        // voices' volume; any other key leaves the variable as it is.
+        const std::string key = toLowerAscii(t[2]);
+        const char* from = key == "vol_bgm" ? "vol_bgm" : key == "vol_se" ? "vol_se" : key == "vol_pcm" ? "vol_voice" : nullptr;
+        if (!from) return true;
+        const auto it = config_ ? config_->find(from) : FesInstance::Config::iterator{};
+        globals_.set(num(t[1]), config_ && it != config_->end() ? it->second : 100);
+        return true;
+    }
     if ((k == "getconf" || k == "setconf") && t.size() >= 3) {
         // `getconf <var> <key> [sub...]`, `setconf <value> <key> [sub...]`, e.g. `getconf 450 play 3 7`.
         std::string key = t[2];

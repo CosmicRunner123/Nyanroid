@@ -802,7 +802,7 @@ void GameSession::key(int vk, bool down) {
         // At a choice the keys are the story's requests (selectButton), but for Confirm while the
         // window is up, which its state passes on to the screen (request 0, Nekopara 0x0e2e50).
         if (down && confirm) {
-            confirmTaken_ = true;
+            if (confirmPress) confirmTaken_ = true;
             if (!windowHidden_) {
                 // The choice screen's entries and the window's scripts', its dialog's among them, by
                 // priority (FesInstance::keyPress).
@@ -829,10 +829,12 @@ void GameSession::key(int vk, bool down) {
         // Confirm is a left press on the button that has the focus (FesInstance::keyPress); Cancel is
         // the right button (_CLICK_R_); scroll keys scroll.
         if (confirm) {
-            confirmTaken_ = true;
-            std::vector<cs2::FesInstance::KeyEntry> entries;
-            screen->keyEntries(entries);
-            if (confirmPress) cs2::FesInstance::keyPress(std::move(entries));
+            if (confirmPress) {
+                confirmTaken_ = true;
+                std::vector<cs2::FesInstance::KeyEntry> entries;
+                screen->keyEntries(entries);
+                cs2::FesInstance::keyPress(std::move(entries));
+            }
         } else if (km.keySlot(KeyMap::Cancel, vk)) s.click(mouseVX_, mouseVY_, true);
         scrollScreen(*screen, km, vk, false);
         return;

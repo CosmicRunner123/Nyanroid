@@ -399,6 +399,17 @@ void ScenePlayer::logLine(const std::string& raw, bool utf8, const std::string& 
     if (!sub.empty()) add(stepLogSub_, sub, true);
 }
 
+void ScenePlayer::logLines(size_t from, size_t to) {
+    for (size_t i = from; i < to; ++i) {
+        const CstLine& line = scene_->lines()[i];
+        if (line.type != CstLineType::Message) continue;
+        std::string raw = line.text;
+        if (raw.find("$str") != std::string::npos)
+            raw = line.utf8 ? sjisToUtf8(expandStrings(utf8ToSjis(raw))) : expandStrings(raw);
+        logLine(raw, line.utf8, line.sub);
+    }
+}
+
 void ScenePlayer::logMessage() {
     logCurrent_ = true;
     const auto& w = shown_.window;
@@ -675,10 +686,10 @@ void ScenePlayer::retypeStep(size_t end) {
         if (raw.find("$str") != std::string::npos)
             raw = line.utf8 ? sjisToUtf8(expandStrings(utf8ToSjis(raw))) : expandStrings(raw);
         inputChars_ = (main.empty() ? 0 : inputChars_) + countChars(raw, line.utf8);
-        if (rerunLogs_) logLine(raw, line.utf8, line.sub);
         main.append(parseMessage(raw, line.utf8, nullptr, textStyles_));
         if (!line.sub.empty()) sub.append(parseMessage(line.sub, true, nullptr, textStyles_));
     }
+    if (rerunLogs_) logLines(from, to);
     // Where the step's own text starts in the text restored: that ends in it, but for line breaks a
     // novel page adds. A text that does not (another language's, an older version's) stays whole.
     const std::string allText = w.text.plain(), ownText = main.plain();
@@ -786,6 +797,16 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
     messageOpen_ = false;
     restore(f.resume, keepFrom, keepTo);
     logCurrent_ = state_ == State::Input;  // the entry is the message on screen again
+    // Of an entry several steps grew, only what its first had is left: the others add to it again.
+    if (LogEntry& e = log_.back(); scene_ && e.text != shown_.window.text.annotated()) {
+        const auto [from, to] = stepLines(f.resume.pc);
+        logLines(from, to);
+        MessageText own = std::exchange(stepLog_, {}), ownSub = std::exchange(stepLogSub_, {});
+        e.text = shown_.window.text.annotated();
+        e.sub = shown_.window.subText.annotated();
+        e.styled = own.empty() ? nullptr : std::make_shared<const MessageText>(std::move(own));
+        e.styledSub = e.styled ? std::make_shared<const MessageText>(std::move(ownSub)) : nullptr;
+    }
     rerunAt_ = f.resume.pc;
     if (rerunHeld_) retypeStep(*rerunAt_);
     else rerunStep();
@@ -876,6 +897,7 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     }
     // The restored message is the one waited at (read-text key, the auto deadline from now).
     if (state_ == State::Input && r.pc > 0) inputPc_ = r.pc - 1, inputFrame_ = frame_;
+    if (state_ == State::Input) inputClears_ = pending_.window.text.empty();  // as that input left it
     if (state_ == State::WaitKey) waitKeyFrame_ = frame_;
     waitChannel_ = -1;
     waitSince_ = frame_;
@@ -1127,7 +1149,7 @@ void ScenePlayer::tick() {
     default:
         break;
     }
-    if (state_ == State::Running) run();
+    if (state_ == State::Running && !rerunAt_) run();  // not while a load fades back
 }
 
 bool ScenePlayer::renderTransitionUp() const {

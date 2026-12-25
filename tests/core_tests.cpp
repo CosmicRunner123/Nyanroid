@@ -2361,15 +2361,27 @@ void testFesEngineRules() {
             "t blend 40\n"
             "t play\n"
             "t fade 30 40 0\n"
+            "config 7 vol_bgm\n"
+            "config 8 vol_pcm\n"
+            "config 9 other\n"
+            "t blend $7\n"
+            "t play\n"
             "#END\n");
+        config["vol_bgm"] = 65;
+        config["vol_voice"] = 85;
+        vars.set(9, 3);
         auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, &config, &host);
         fes->tick(1);
+        CHECK_EQ(vars.get(7), 65);
+        CHECK_EQ(vars.get(8), 85);
+        CHECK_EQ(vars.get(9), 3);
         CHECK_EQ(vars.get(5), 0);
         CHECK_EQ(vars.get(6), 1);
         CHECK_EQ(config.count("play 3 2") && config.count("play 1") && !config.count("play 5"), true);
         const auto media = fes->takeMedia();
-        CHECK_EQ(media.size(), size_t{3});
-        if (media.size() == 3) {
+        CHECK_EQ(media.size(), size_t{5});
+        if (media.size() == 5) {
+            CHECK_EQ(media[4].volume, 65);
             CHECK_EQ(media[1].volume, 40);
             CHECK_EQ(media[2].fadeFrames, 30u);
             CHECK_EQ(media[2].fromVolume, 40);
@@ -3652,6 +3664,8 @@ void testVoicesAndShake() {
                             {T::Command, "pcm va"},
                             {T::Message, " on"},
                             {T::Input, ""}})},
+        {"jo.cst", cstFile({{T::Message, "One\\@"}, {T::Input, ""}, {T::Message, "Two\\@"}, {T::Input, ""},
+                            {T::Message, "Three"}, {T::Input, ""}, {T::Message, "Four"}, {T::Input, ""}})},
         {"sb.cst", cstFile({{T::Command, "sysbtn 2 0"}, {T::Message, "Off"}, {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
         // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
@@ -3770,6 +3784,32 @@ void testVoicesAndShake() {
             r.load(*page, 0, 0);
             CHECK_EQ(r.stage().window.wipeFrom, size_t{2});
             CHECK_EQ(r.stage().window.revealed >= 2 && r.stage().window.revealed < 5, true);
+        }
+        {
+            // A return to an entry several steps grew: it is its first step's again, and they add to it
+            // as they did, its text with its codes too.
+            for (int seen : {2, 3}) {
+                VarStore vars2;
+                ScenePlayer q(assets, vars2);
+                q.start("jo");
+                q.tick();
+                auto next = [&] { q.revealAll(), q.advance(), q.tick(); };
+                auto entry = [&] {
+                    const auto& e = q.backlog().front();
+                    return e.text + "/" + (e.styled ? e.styled->plain() : std::string("-"));
+                };
+                for (int i = 1; i < seen; ++i) next();
+                CHECK_EQ(q.backlog().size(), size_t{1});
+                CHECK_EQ(entry(), std::string(seen == 2 ? "OneTwo/OneTwo" : "OneTwoThree/OneTwoThree"));
+                CHECK_EQ(q.returnToLog(q.backlog().front().id, 0, 0), true);
+                CHECK_EQ(entry(), std::string("One/One"));
+                next();
+                next();
+                CHECK_EQ(q.backlog().size(), size_t{1});
+                CHECK_EQ(entry(), std::string("OneTwoThree/OneTwoThree"));
+                next();
+                CHECK_EQ(q.backlog().size(), size_t{2});
+            }
         }
         p.revealAll();
         p.advance();
