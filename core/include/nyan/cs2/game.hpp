@@ -11,6 +11,7 @@
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cursor_image.hpp"
+#include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/key_map.hpp"
 #include "nyan/cs2/save_data.hpp"
 #include "nyan/cs2/scene_player.hpp"
@@ -22,13 +23,6 @@
 #include "nyan/media/mpeg_video.hpp"
 
 namespace nyan::cs2 {
-
-// FileVersion of a Windows executable (VS_FIXEDFILEINFO), packed as major.minor.build.revision in
-// 16-bit fields; 0 if it has none. Found as Windows does, through the resource directory's first
-// version resource (type 16): a packer may keep it outside the .rsrc section (Ikinari Anata ni
-// Koishiteiru's cs2.exe, 2.6.1.30). Where the directory leads nowhere (Amakano 2+'s cs2.exe), .rsrc
-// is searched for its signature.
-uint64_t peFileVersion(const RandomAccessFile& f);
 
 // Settings read from config/startup.xml.
 struct GameConfig {
@@ -368,7 +362,7 @@ public:
     // Whether the game's image load sizes a blurred picture by its scale again (cs2::imageLoad).
     bool resizesAfterBlur() const { return resizeAfterBlur_; }
     // Extra folders searched for the configured face (e.g. Windows fonts the user copied over).
-    void setFontDirectories(std::vector<std::string> dirs) { fontDirs_ = std::move(dirs); }
+    void setFontDirectories(std::vector<std::string> dirs) { fontDirs_ = std::move(dirs), fontCandidates_.reset(); }
     // The faces startup.xml names (FONT/face) when Nyanroid can find none of them among the game's
     // fonts and those folders and the game ships no default.ttf, so the message font would be a
     // stand-in; empty otherwise. Reads only the archives' indexes, startup.xml and the font files,
@@ -568,13 +562,18 @@ private:
     struct FontCandidate {
         std::string name;
         bool bundled;  // in the font archive or font/ folder (the engine's own fonts)
-        std::function<Bytes()> read;
+        std::function<std::shared_ptr<RandomAccessFile>()> open;  // null if it can't be
         bool beside = false;  // in the game's own folder, beside its exe (a patch's font)
+        Bytes read() const;
+        const std::vector<FontFace>& faces() const;  // its faces' names and styles, read once
+        mutable std::optional<std::vector<FontFace>> faces_ = {};
     };
-    std::vector<FontCandidate> fontCandidates() const;
+    const std::vector<FontCandidate>& fontCandidates() const;
+    mutable std::optional<std::vector<FontCandidate>> fontCandidates_;
     // The font files a game can use: its archives', its font/ folder's and its own folder's, the
     // extra folders', and those `fontcom add` gave. The readers refer to `assets` and `folder`.
-    static std::vector<FontCandidate> fontCandidates(const AssetIndex& assets, const GameFolder& folder,
+    // Without `assets` the archives' are left out.
+    static std::vector<FontCandidate> fontCandidates(const AssetIndex* assets, const GameFolder& folder,
                                                      const std::vector<std::string>& dirs,
                                                      const std::vector<std::string>& added);
     mutable std::string resolvedFace_;          // the fontFaces_ entry the message font came from

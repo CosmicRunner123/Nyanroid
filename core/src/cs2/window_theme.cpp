@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nyan/common/sjis.hpp"
+#include "nyan/common/words.hpp"
 #include "nyan/common/xml.hpp"
 #include "nyan/common/zlib_util.hpp"
 #include "nyan/cs2/fes_script.hpp"
@@ -20,12 +21,7 @@ namespace {
 // `#OBJECT` tables of an FE script: object name -> column name -> value text.
 using ObjectTable = std::map<std::string, std::map<std::string, std::string>>;
 
-std::vector<std::string> split(const std::string& line) {
-    std::vector<std::string> out;
-    std::istringstream in(line);
-    for (std::string t; in >> t;) out.push_back(t);
-    return out;
-}
+std::vector<std::string> split(const std::string& line) { return splitWords(line); }
 
 ObjectTable parseObjects(const std::string& text, std::vector<std::string>& lines) {
     ObjectTable table;
@@ -69,7 +65,7 @@ std::map<int32_t, FrameInfo> frameMap(const AssetIndex& assets, const std::strin
     auto ref = assets.find(image + ".hg3");
     if (!ref) return out;
     try {
-        HgImage img = HgImage::parse(ref->archive->read(*ref->entry));
+        const HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));  // the frame headers alone
         for (const auto& f : img.frames()) {
             out.emplace(static_cast<int32_t>(f.id), FrameInfo{f.offsetX, f.offsetY, static_cast<int32_t>(f.width),
                                                               static_cast<int32_t>(f.height)});
@@ -436,13 +432,17 @@ const WindowLayout* WindowTheme::find(const std::string& style) const {
     return it != styles.end() ? &it->second : nullptr;
 }
 
-std::string decodeFes(ByteSpan file) {
+Bytes unpackFes(ByteSpan file) {
     ByteReader r(file, "FES header");
     if (r.fixedString(4) != "FES") fail("Not an FE script");
     uint32_t compressed = r.u32();
     uint32_t decompressed = r.u32();
     r.skip(4);
-    Bytes text = zlibInflate(r.span(compressed), decompressed);
+    return zlibInflate(r.span(compressed), decompressed);
+}
+
+std::string decodeFes(ByteSpan file) {
+    const Bytes text = unpackFes(file);
     std::string s(text.begin(), text.end());
     // Scripts are Shift-JIS, but some were saved as UTF-8 (Amakano 2's translated name entry,
     // Yukikoi's font names and `【$str1001】`); Shift-JIS text with non-ASCII bytes is almost
@@ -469,8 +469,7 @@ WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32
     std::vector<std::string> candidates;
     for (const auto& archive : assets.archives()) {
         for (const auto& entry : archive->entries()) {
-            std::string lower = AssetIndex::normalizeName(entry.name);
-            if (lower.ends_with(".xml")) candidates.push_back(entry.name);
+            if (AssetIndex::hasExtension(entry.name, ".xml")) candidates.push_back(entry.name);
         }
     }
     for (const auto& name : candidates) {

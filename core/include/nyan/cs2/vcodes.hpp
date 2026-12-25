@@ -21,6 +21,7 @@ struct VCodes {
     // language's table: Love's Sweet Garnish 0x530e20, Nekopara, Amakano 2, Cyanotype, Happiness 2,
     // Yukikoi; not Hatsumira's, Fruit's or the Amakano 1 engines'). See Game::feTextIds_.
     bool languageTables = false;
+    uint64_t fileVersion = 0;  // that executable's (peFileVersion)
 
     // Seed used to unobfuscate KIF entry file names.
     uint32_t tocSeed() const;
@@ -28,10 +29,12 @@ struct VCodes {
 
 // Extracts V_CODE/V_CODE2 from an executable image. Returns nullopt if the
 // image has no V_CODE resources (e.g. a launcher rather than the engine).
-std::optional<VCodes> readVCodes(ByteSpan executable);
+std::optional<VCodes> readVCodes(const RandomAccessFile& executable);
 
 // Scans a game folder's .exe/.bin files for the CatSystem2 executable's codes.
-std::optional<VCodes> findVCodes(const GameFolder& folder);
+// Without `traits` only the codes and the file's name are filled in, for which little of each
+// file is read; the rest needs the whole executable.
+std::optional<VCodes> findVCodes(const GameFolder& folder, bool traits = true);
 
 // CRC-32 variant CatSystem2 uses to turn a V_CODE string into a 32-bit seed.
 uint32_t vcodeSeed(std::string_view code);

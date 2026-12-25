@@ -1,7 +1,7 @@
 #include "nyan/cs2/hg_image.hpp"
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +34,18 @@ public:
     }
 
     uint32_t eliasGamma() {
+        // Away from the end, 57 bits or more at once; a code is its zeros, a one and as many bits.
+        if (const size_t at = pos_ >> 3; at + 8 <= data_.size()) {
+            const uint64_t w = (readLE32(data_.data() + at) | static_cast<uint64_t>(readLE32(data_.data() + at + 4)) << 32) >> (pos_ & 7);
+            const int digits = w ? std::countr_zero(w) : 64;
+            if (digits <= 28) {
+                uint64_t rest = w >> digits >> 1;
+                uint32_t value = 1;
+                for (int k = 0; k < digits; ++k, rest >>= 1) value = value << 1 | static_cast<uint32_t>(rest & 1);
+                pos_ += 2 * static_cast<size_t>(digits) + 1;
+                return value;
+            }
+        }
         int digits = 0;
         while (!bit()) {
             if (++digits > 31) fail("HG command stream has an invalid Elias gamma code");
@@ -56,15 +68,24 @@ Bytes unrle(ByteSpan data, ByteSpan cmd) {
     uint32_t total = bits.eliasGamma();
     if (total > 512u * 1024 * 1024) fail("HG image too large");
 
-    Bytes out(total, 0);
+    Bytes out = takePixels(total);  // every byte written below
+    uint8_t* const o = out.data();
     size_t outPos = 0, dataPos = 0;
+    // Most runs are short: 16 bytes are written whatever is asked where there is room, the next run
+    // writes over the rest.
     while (outPos < total) {
         uint32_t n = bits.eliasGamma();
         if (n > total - outPos) fail("HG zero-run overflows output");
+        const bool room = n <= 16 && total - outPos >= 16;
         if (copy) {
             if (n > data.size() - dataPos) fail("HG zero-run overflows input");
-            std::memcpy(out.data() + outPos, data.data() + dataPos, n);
+            if (room && data.size() - dataPos >= 16) std::memcpy(o + outPos, data.data() + dataPos, 16);
+            else std::memcpy(o + outPos, data.data() + dataPos, n);
             dataPos += n;
+        } else if (room) {
+            std::memset(o + outPos, 0, 16);
+        } else {
+            std::memset(o + outPos, 0, n);
         }
         outPos += n;
         copy = !copy;
@@ -72,21 +93,50 @@ Bytes unrle(ByteSpan data, ByteSpan cmd) {
     return out;
 }
 
-struct WeightTables {
-    std::array<uint32_t, 256> t[4];
-    WeightTables() {
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t v = ((i & 0xC0) << 18) | ((i & 0x30) << 12) | ((i & 0x0C) << 6) | (i & 0x03);
-            t[3][i] = v;
-            t[2][i] = v << 2;
-            t[1][i] = v << 4;
-            t[0][i] = v << 6;
-        }
-    }
-};
-
 inline uint8_t unpackSigned(uint8_t c) {
     return (c & 1) ? static_cast<uint8_t>((c >> 1) ^ 0xFF) : static_cast<uint8_t>(c >> 1);
+}
+
+// The image's bytes from the four streams' 2-bit parts: byte 4i + k takes bits 2k of s1[i] (its top
+// two), s2[i], s3[i] and s4[i], then the sign folded back (unpackSigned).
+void weave(const uint8_t* s1, const uint8_t* s2, const uint8_t* s3, const uint8_t* s4, uint8_t* o, size_t n) {
+    typedef uint8_t B16 __attribute__((vector_size(16)));
+    size_t i = 0;
+#if defined(__SSE2__) || defined(__ARM_NEON)
+    auto load = [](const uint8_t* p) {
+        B16 v;
+        std::memcpy(&v, p, 16);
+        return v;
+    };
+    for (; i + 16 <= n; i += 16, o += 64) {
+        const B16 a = load(s1 + i), b = load(s2 + i), c = load(s3 + i), d = load(s4 + i);
+        auto part = [&](int k) {
+            const B16 v = (((a >> 2 * k) & 3) << 6) | (((b >> 2 * k) & 3) << 4) | (((c >> 2 * k) & 3) << 2) | ((d >> 2 * k) & 3);
+            return (v >> 1) ^ (B16{} - (v & 1));
+        };
+        const B16 p[4] = {part(0), part(1), part(2), part(3)};
+#if defined(__SSE2__)
+        __m128i q[4];
+        std::memcpy(q, p, sizeof q);
+        const __m128i lo = _mm_unpacklo_epi8(q[0], q[1]), hi = _mm_unpackhi_epi8(q[0], q[1]);
+        const __m128i lo2 = _mm_unpacklo_epi8(q[2], q[3]), hi2 = _mm_unpackhi_epi8(q[2], q[3]);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o), _mm_unpacklo_epi16(lo, lo2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 16), _mm_unpackhi_epi16(lo, lo2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 32), _mm_unpacklo_epi16(hi, hi2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 48), _mm_unpackhi_epi16(hi, hi2));
+#else
+        uint8x16x4_t q;
+        std::memcpy(&q, p, sizeof q);
+        vst4q_u8(o, q);
+#endif
+    }
+#endif
+    for (; i < n; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            *o++ = unpackSigned(static_cast<uint8_t>((((s1[i] >> 2 * k) & 3) << 6) | (((s2[i] >> 2 * k) & 3) << 4) |
+                                                     (((s3[i] >> 2 * k) & 3) << 2) | ((s4[i] >> 2 * k) & 3)));
+        }
+    }
 }
 
 uint32_t strideFor(uint32_t width, uint32_t depthBytes) {
@@ -142,28 +192,26 @@ Bytes hgProcessImage(ByteSpan rleData, ByteSpan rleCmd, uint32_t width, uint32_t
     size_t expected = static_cast<size_t>(stride) * height;
     if (unrled.size() < expected || unrled.size() % 4 != 0) fail("HG image data size mismatch");
 
-    static const WeightTables tables;
-    Bytes out(unrled.size());
-    size_t quarter = unrled.size() / 4;
+    Bytes out = takePixels(unrled.size());
+    const size_t quarter = unrled.size() / 4;
     const uint8_t* s1 = unrled.data();
-    const uint8_t* s2 = s1 + quarter;
-    const uint8_t* s3 = s2 + quarter;
-    const uint8_t* s4 = s3 + quarter;
-    uint8_t* o = out.data();
-    for (size_t i = 0; i < quarter; ++i) {
-        uint32_t v = tables.t[0][s1[i]] | tables.t[1][s2[i]] | tables.t[2][s3[i]] | tables.t[3][s4[i]];
-        *o++ = unpackSigned(static_cast<uint8_t>(v));
-        *o++ = unpackSigned(static_cast<uint8_t>(v >> 8));
-        *o++ = unpackSigned(static_cast<uint8_t>(v >> 16));
-        *o++ = unpackSigned(static_cast<uint8_t>(v >> 24));
-    }
+    weave(s1, s1 + quarter, s1 + 2 * quarter, s1 + 3 * quarter, out.data(), quarter);
+    recyclePixels(std::move(unrled));
 
     // Undo delta filtering: first row against the pixel to the left, later rows against the row above.
     for (uint32_t x = depthBytes; x < stride; ++x) out[x] += out[x - depthBytes];
     for (uint32_t y = 1; y < height; ++y) {
         uint8_t* line = out.data() + static_cast<size_t>(y) * stride;
         const uint8_t* prev = line - stride;
-        for (uint32_t x = 0; x < stride; ++x) line[x] += prev[x];
+        uint32_t x = 0;
+        for (; x + 16 <= stride; x += 16) {
+            typedef uint8_t B16 __attribute__((vector_size(16)));
+            B16 a, b;
+            std::memcpy(&a, line + x, 16), std::memcpy(&b, prev + x, 16);
+            a += b;
+            std::memcpy(line + x, &a, 16);
+        }
+        for (; x < stride; ++x) line[x] += prev[x];
     }
     out.resize(expected);
     return out;
@@ -344,7 +392,7 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
     RgbaImage out;
     out.width = f.width;
     out.height = f.height;
-    out.pixels.resize(static_cast<size_t>(f.width) * f.height * 4);
+    out.pixels = takePixels(static_cast<size_t>(f.width) * f.height * 4);  // every pixel written below
 
     switch (f.encoding) {
     case HgEncoding::Standard: {
@@ -357,13 +405,22 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
         for (uint32_t y = 0; y < f.height; ++y) {
             const uint8_t* src = bgr.data() + static_cast<size_t>(f.height - 1 - y) * stride;
             uint8_t* dst = out.pixels.data() + static_cast<size_t>(y) * f.width * 4;
-            for (uint32_t x = 0; x < f.width; ++x, src += depthBytes, dst += 4) {
+            uint32_t x = 0;
+            for (; depthBytes == 4 && x + 4 <= f.width; x += 4, src += 16, dst += 16) {  // little-endian words
+                typedef uint32_t W4 __attribute__((vector_size(16)));
+                W4 v;
+                std::memcpy(&v, src, 16);
+                v = (v & 0xff00ff00u) | ((v >> 16) & 0xffu) | ((v & 0xffu) << 16);
+                std::memcpy(dst, &v, 16);
+            }
+            for (; x < f.width; ++x, src += depthBytes, dst += 4) {
                 dst[0] = src[2];
                 dst[1] = src[1];
                 dst[2] = src[0];
                 dst[3] = depthBytes == 4 ? src[3] : 0xFF;
             }
         }
+        recyclePixels(std::move(bgr));
         break;
     }
     case HgEncoding::Jpeg:
@@ -423,11 +480,12 @@ RgbaImage HgImage::decodeFull(size_t frameIndex) const {
 
 namespace {
 std::mutex poolMutex;
-std::vector<Bytes> pool;  // at most two, the larger kept
+std::vector<Bytes> pool;  // at most kPooled, the larger kept
+constexpr size_t kPooled = 3;
 }  // namespace
 
 Bytes takePixels(size_t n) {
-    {
+    if (n >= (size_t{1} << 20)) {
         std::lock_guard<std::mutex> lock(poolMutex);
         for (size_t i = 0; i < pool.size(); ++i) {
             if (pool[i].capacity() >= n) {
@@ -447,7 +505,7 @@ void recyclePixels(Bytes&& b) {
     std::lock_guard<std::mutex> lock(poolMutex);
     pool.push_back(std::move(b));
     std::sort(pool.begin(), pool.end(), [](const Bytes& x, const Bytes& y) { return x.capacity() > y.capacity(); });
-    if (pool.size() > 2) pool.resize(2);
+    if (pool.size() > kPooled) pool.resize(kPooled);
 }
 
 namespace {
@@ -497,46 +555,6 @@ void widen(const uint8_t* src, V4* dst, size_t n) {
     }
 }
 
-// n pixels' bytes, each to a V4 times `scale` (xs) and times q x scale (xqs), mod 2^32. q x a byte
-// fits 16 bits (q <= 128) and so does scale (<= 32768): on SSE2 16-bit multiplies give the 32-bit
-// products.
-void widenScaled(const uint8_t* src, V4* xs, V4* xqs, size_t n, uint32_t scale, uint32_t q) {
-    size_t j = 0;
-#if defined(__SSE2__)
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i s16 = _mm_set1_epi16(static_cast<int16_t>(static_cast<uint16_t>(scale)));
-    const __m128i q16 = _mm_set1_epi16(static_cast<int16_t>(q));
-    auto put = [&](V4* dst, __m128i v16) {
-        const __m128i lo = _mm_mullo_epi16(v16, s16), hi = _mm_mulhi_epu16(v16, s16);
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), _mm_unpacklo_epi16(lo, hi));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 1), _mm_unpackhi_epi16(lo, hi));
-    };
-    for (; j + 4 <= n; j += 4) {
-        const __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + j * 4));
-        const __m128i lo = _mm_unpacklo_epi8(b, zero), hi = _mm_unpackhi_epi8(b, zero);
-        put(xs + j, lo), put(xs + j + 2, hi);
-        put(xqs + j, _mm_mullo_epi16(lo, q16)), put(xqs + j + 2, _mm_mullo_epi16(hi, q16));
-    }
-#elif defined(__ARM_NEON)
-    const uint32_t qs = q * scale;
-    for (; j + 4 <= n; j += 4) {
-        const uint8x16_t b = vld1q_u8(src + j * 4);
-        const uint16x8_t lo = vmovl_u8(vget_low_u8(b)), hi = vmovl_u8(vget_high_u8(b));
-        const uint32x4_t p[4] = {vmovl_u16(vget_low_u16(lo)), vmovl_u16(vget_high_u16(lo)), vmovl_u16(vget_low_u16(hi)),
-                                 vmovl_u16(vget_high_u16(hi))};
-        for (int k = 0; k < 4; ++k) {
-            vst1q_u32(reinterpret_cast<uint32_t*>(xs + j + k), vmulq_n_u32(p[k], scale));
-            vst1q_u32(reinterpret_cast<uint32_t*>(xqs + j + k), vmulq_n_u32(p[k], qs));
-        }
-    }
-#endif
-    for (; j < n; ++j) {
-        const uint8_t* p = src + j * 4;
-        const V4 v = {p[0], p[1], p[2], p[3]};
-        xs[j] = v * scale, xqs[j] = v * (q * scale);
-    }
-}
-
 // The low byte of each channel, stored as a pixel.
 inline void store4(uint8_t* dst, V4 v) {
     v &= 0xffu;
@@ -558,6 +576,33 @@ inline void store4(uint8_t* dst, V4 v) {
     const B4 b = __builtin_convertvector(v, B4);
     std::memcpy(dst, &b, 4);
 #endif
+}
+
+typedef uint8_t U8x16 __attribute__((vector_size(16)));
+typedef int16_t I16x8 __attribute__((vector_size(16)));
+typedef uint32_t U32x4 __attribute__((vector_size(16)));
+
+inline U8x16 load16(const uint8_t* p) {
+    U8x16 v;
+    std::memcpy(&v, p, 16);
+    return v;
+}
+
+// Whether every pixel is opaque: ANDed together (`all` carries on from one run to the next) their
+// alpha stays 255.
+bool allOpaque(const uint8_t* p, size_t pixels, uint32_t& all) {
+    size_t j = 0;
+    U32x4 v = {all, all, all, all};
+    for (; j + 4 <= pixels; j += 4) v &= reinterpret_cast<U32x4>(load16(p + j * 4));
+    all = v[0] & v[1] & v[2] & v[3];
+    for (; j < pixels; ++j) {
+        uint32_t word;
+        std::memcpy(&word, p + j * 4, 4);
+        all &= word;
+    }
+    uint8_t bytes[4];
+    std::memcpy(bytes, &all, 4);
+    return bytes[3] == 255;
 }
 
 // Runs fn(from, to) over [0, n) split between threads when there is enough work (`work`: the
@@ -611,6 +656,15 @@ RgbaImage bilinear(const RgbaImage& s, uint32_t w, uint32_t h) {
     const uint8_t* const src = s.pixels.data();
     uint8_t* const dst = d.pixels.data();
     const size_t srcStride = static_cast<size_t>(s.width) * 4;
+#if defined(__SSE2__)
+    uint32_t all = ~0u;
+    const bool opaque = allOpaque(src, static_cast<size_t>(s.width) * s.height, all);
+    // The two columns' weights before the row's: 0x8000 - fx four times, fx four times.
+    std::vector<std::array<uint16_t, 8>> colW(w);
+    for (uint32_t dx = 0; dx < w; ++dx) {
+        for (size_t c = 0; c < 8; ++c) colW[dx][c] = static_cast<uint16_t>(c < 4 ? 0x8000 - colFx[dx] : colFx[dx]);
+    }
+#endif
     parallelRows(static_cast<int32_t>(h), static_cast<size_t>(w) * h, [&](int32_t fromRow, int32_t toRow) {
         const size_t* const ca = colAt.data();
         const size_t* const cr = colRight.data();
@@ -622,7 +676,33 @@ RgbaImage bilinear(const RgbaImage& s, uint32_t w, uint32_t h) {
             const uint8_t* const row1 = below ? row0 + srcStride : row0;
             const int32_t fy = sy & 0x7fff;
             uint8_t* o = dst + static_cast<size_t>(dy) * w * 4;
+#if defined(__SSE2__)
+            const __m128i rowA = _mm_set1_epi16(static_cast<int16_t>(static_cast<uint16_t>(0x8000 - fy)));
+            const __m128i rowB = _mm_set1_epi16(static_cast<int16_t>(static_cast<uint16_t>(fy)));
+            const __m128i zero = _mm_setzero_si128(), solid = _mm_set1_epi32(static_cast<int32_t>(0xff000000u));
+            // (a x b) >> 15 of 16-bit numbers up to 0x8000.
+            auto weigh = [](__m128i a, __m128i b) {
+                return _mm_or_si128(_mm_slli_epi16(_mm_mulhi_epu16(a, b), 1), _mm_srli_epi16(_mm_mullo_epi16(a, b), 15));
+            };
+#endif
             for (uint32_t dx = 0; dx < w; ++dx, o += 4) {
+#if defined(__SSE2__)
+                if (opaque && below && cr[dx]) {  // as below, no alpha to look at
+                    const __m128i wx = _mm_loadu_si128(reinterpret_cast<const __m128i*>(colW[dx].data()));
+                    const __m128i a = _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(row0 + ca[dx])), zero);
+                    const __m128i b = _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(row1 + ca[dx])), zero);
+                    const __m128i wa = weigh(wx, rowA), wb = weigh(wx, rowB);
+                    const __m128i al = _mm_mullo_epi16(a, wa), ah = _mm_mulhi_epu16(a, wa);
+                    const __m128i bl = _mm_mullo_epi16(b, wb), bh = _mm_mulhi_epu16(b, wb);
+                    __m128i sum = _mm_add_epi32(_mm_add_epi32(_mm_unpacklo_epi16(al, ah), _mm_unpackhi_epi16(al, ah)),
+                                                _mm_add_epi32(_mm_unpacklo_epi16(bl, bh), _mm_unpackhi_epi16(bl, bh)));
+                    sum = _mm_srli_epi32(sum, 15);
+                    sum = _mm_packs_epi32(sum, sum);
+                    const int32_t word = _mm_cvtsi128_si32(_mm_or_si128(_mm_packus_epi16(sum, sum), solid));
+                    std::memcpy(o, &word, 4);
+                    continue;
+                }
+#endif
                 const uint8_t* p00 = row0 + ca[dx];
                 const uint8_t* p10 = p00 + cr[dx];
                 const uint8_t* p01 = below ? row1 + ca[dx] : p00;
@@ -785,16 +865,124 @@ void resizeAtLoad(RgbaImage& px, int32_t& offsetX, int32_t& offsetY, int32_t& ba
 
 namespace {
 
+// How a pass's weights are taken apart (blurPass): q, and boxes added or (minus) taken off. A pixel
+// on, a box gains the pixel at gain[b] from the middle and loses the one at lose[b].
+struct BlurParts {
+    size_t r = 0;
+    uint32_t q = 0, scale = 0;
+    bool minus = false;
+    std::vector<size_t> boxes;  // half-widths
+    std::vector<ptrdiff_t> gain, lose;
+};
+
+// The two halves of 16 bytes as 16-bit numbers, and of 8 signed 16-bit numbers as 32-bit ones.
+inline void halves(U8x16 v, I16x8& lo, I16x8& hi) {
+#if defined(__SSE2__)
+    const __m128i b = reinterpret_cast<__m128i>(v), zero = _mm_setzero_si128();
+    lo = reinterpret_cast<I16x8>(_mm_unpacklo_epi8(b, zero)), hi = reinterpret_cast<I16x8>(_mm_unpackhi_epi8(b, zero));
+#elif defined(__ARM_NEON)
+    const uint8x16_t b = reinterpret_cast<uint8x16_t>(v);
+    lo = reinterpret_cast<I16x8>(vmovl_u8(vget_low_u8(b))), hi = reinterpret_cast<I16x8>(vmovl_u8(vget_high_u8(b)));
+#else
+    for (int i = 0; i < 8; ++i) lo[i] = v[i], hi[i] = v[8 + i];
+#endif
+}
+
+inline void halves(I16x8 v, U32x4& lo, U32x4& hi) {
+#if defined(__SSE2__)
+    const __m128i w = reinterpret_cast<__m128i>(v), sign = _mm_srai_epi16(w, 15);
+    lo = reinterpret_cast<U32x4>(_mm_unpacklo_epi16(w, sign)), hi = reinterpret_cast<U32x4>(_mm_unpackhi_epi16(w, sign));
+#elif defined(__ARM_NEON)
+    const int16x8_t w = reinterpret_cast<int16x8_t>(v);
+    lo = reinterpret_cast<U32x4>(vmovl_s16(vget_low_s16(w))), hi = reinterpret_cast<U32x4>(vmovl_s16(vget_high_s16(w)));
+#else
+    for (int i = 0; i < 4; ++i) lo[i] = static_cast<uint32_t>(static_cast<int32_t>(v[i])), hi[i] = static_cast<uint32_t>(static_cast<int32_t>(v[4 + i]));
+#endif
+}
+
+// (sum x scale + 2^23) >> 24 of 16 channels, as bytes; the products fit 32 bits, scale 16.
+inline void storeRounded(uint8_t* dst, const U32x4* sum, uint32_t scale) {
+#if defined(__SSE2__)
+    const __m128i s16 = _mm_set1_epi16(static_cast<int16_t>(static_cast<uint16_t>(scale))), half = _mm_set1_epi32(1 << 23);
+    __m128i v[4];
+    for (int k = 0; k < 4; ++k) {
+        const __m128i n = reinterpret_cast<__m128i>(sum[k]);
+        const __m128i product = _mm_add_epi32(_mm_mullo_epi16(n, s16), _mm_slli_epi32(_mm_mulhi_epu16(n, s16), 16));
+        v[k] = _mm_srli_epi32(_mm_add_epi32(product, half), 24);
+    }
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), _mm_packus_epi16(_mm_packs_epi32(v[0], v[1]), _mm_packs_epi32(v[2], v[3])));
+#else
+    for (int k = 0; k < 4; ++k) {
+        const U32x4 v = (sum[k] * scale + (1u << 23)) >> 24;
+        for (int i = 0; i < 4; ++i) dst[4 * k + i] = static_cast<uint8_t>(v[i]);
+    }
+#endif
+}
+
+constexpr size_t kSide = 16;  // opaque lines blurred side by side
+
+// kSide opaque lines at once, a row their pixels at one place: `in` holds `len` + 2r + 2 rows (the
+// last two spare). The window's sum S moves by D and each box's change, D = q x (the right half's
+// sum - the left's) by q x (in - 2 mid + out), which fits 16 bits up to q = 64 (else in two halves,
+// r <= 2), as the boxes' changes together do (at most 128 of them).
+void blurOpaque(const uint8_t* in, uint8_t* out, size_t len, const BlurParts& w) {
+    constexpr size_t kRow = kSide * 4;
+    const size_t R = w.r, nBoxes = w.boxes.size();
+    alignas(16) std::array<uint32_t, kRow> sum{}, diff{};
+    for (size_t k = 0; k <= 2 * R + 1; ++k) {
+        const uint8_t* row = in + k * kRow;
+        const size_t d = k > R ? k - R : R - k;
+        uint32_t weight = k <= 2 * R ? w.q * static_cast<uint32_t>(R + 1 - d) : 0;
+        for (const size_t b : w.boxes) weight += k <= 2 * R && d <= b ? (w.minus ? ~0u : 1u) : 0u;
+        const uint32_t half = k <= R ? 0u - w.q : w.q;
+        for (size_t c = 0; c < kRow; ++c) sum[c] += weight * row[c], diff[c] += half * row[c];
+    }
+    std::array<U32x4, kRow / 4> S, D;
+    std::memcpy(S.data(), sum.data(), sizeof S), std::memcpy(D.data(), diff.data(), sizeof D);
+    const bool twice = w.q > 64;
+    const auto q = static_cast<int16_t>(twice ? w.q / 2 : w.q);
+    const I16x8 qs = {q, q, q, q, q, q, q, q};
+    for (size_t i = 0; i < len; ++i) {
+        const uint8_t* const mid = in + (i + R) * kRow;
+        const ptrdiff_t far = static_cast<ptrdiff_t>((R + 2) * kRow), back = static_cast<ptrdiff_t>(R * kRow);
+        for (size_t c = 0; c < kRow; c += 16) {
+            U32x4* const s = &S[c / 4];
+            U32x4* const d = &D[c / 4];
+            storeRounded(out + i * kRow + c, s, w.scale);
+            I16x8 lo, hi, l, h, boxLo = {}, boxHi = {};
+            for (size_t b = 0; b < nBoxes; ++b) {
+                halves(load16(mid + w.gain[b] * static_cast<ptrdiff_t>(kRow) + c), lo, hi);
+                halves(load16(mid + w.lose[b] * static_cast<ptrdiff_t>(kRow) + c), l, h);
+                boxLo += lo - l, boxHi += hi - h;
+            }
+            U32x4 a[4];
+            halves(boxLo, a[0], a[1]), halves(boxHi, a[2], a[3]);
+            for (int k = 0; k < 4; ++k) s[k] += d[k] + a[k];
+            I16x8 mlo, mhi;
+            halves(load16(mid + far + c), lo, hi);
+            halves(load16(mid - back + c), l, h);
+            halves(load16(mid + kRow + c), mlo, mhi);
+            lo += l - mlo - mlo, hi += h - mhi - mhi;
+            halves(lo * qs, a[0], a[1]), halves(hi * qs, a[2], a[3]);
+            for (int k = 0; k < 4; ++k) d[k] += a[k];
+            if (!twice) continue;
+            for (int k = 0; k < 4; ++k) d[k] += a[k];
+            if (w.q % 2 == 0) continue;
+            halves(lo, a[0], a[1]), halves(hi, a[2], a[3]);
+            for (int k = 0; k < 4; ++k) d[k] += a[k];
+        }
+    }
+}
+
 // One pass of the engine's blur (blurImage) over every row (or column) of a w x h picture.
 // A window's sum, sum over k of c_k x weight_k, is the slow loop's exact integer, kept running
 // along the line: the weights are q x (r + 1 - |d|) plus boxes of weight 1 (weight(d) =
 // q(r + 1 - |d|) + floor((m(r + 1 - |d|) + r / 2) / (r + 1)) with 256 = q(r + 1) + m, the second
-// term rising by at most 1 per step toward the middle), and a triangle or a box moves along by
+// term rising by at most 1 per step toward the middle, or the same from q + 1 down), and a triangle or a box moves along by
 // adding the pixels it takes in and taking off those it leaves (mod 2^32: the sums fit 32 bits,
 // so the wrapped differences are the same numbers). A clear pixel counts as the window's average
 // colour, the opaque ones' sum over their count; a window with a see-through (not clear, not
-// opaque) pixel takes the slow loop, its colour mixed per pixel. Columns are read 32 at a time, a
-// row's run of them together.
+// opaque) pixel has those mixed one by one (all of it one by one if the weights don't come apart).
 void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool vertical) {
     if (r <= 0 || w <= 0 || h <= 0) return;
     r = std::min(r, 255);
@@ -802,100 +990,81 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
     for (int32_t d = -r; d <= r; ++d) weight[static_cast<size_t>(d + r)] = static_cast<uint32_t>(((r + 1 - std::abs(d)) * 256 + r / 2) / (r + 1));
     const uint32_t scale = 0x10000u / static_cast<uint32_t>(r + 1);
     auto round24 = [](uint32_t v) { return static_cast<uint8_t>((v >> 24) + ((v >> 23) & 1)); };
-    // weight(d) = q x (r + 1 - |d|) + the number of boxes whose half-width is >= |d|.
-    const uint32_t q = 256u / static_cast<uint32_t>(r + 1);
+    // weight(d) = q x (r + 1 - |d|) + the number of boxes whose half-width is >= |d|; or with q one
+    // more, less such a number: whichever has fewer boxes (256 mod (r + 1) of them, or the rest).
+    const uint32_t less = 256u / static_cast<uint32_t>(r + 1), over = 256u % static_cast<uint32_t>(r + 1);
+    const bool minus = over > static_cast<uint32_t>(r + 1) - over;
+    const uint32_t q = minus ? less + 1 : less;
     std::vector<size_t> boxWidth;
     bool split = true;
     for (int32_t d = 0; d <= r; ++d) {
-        const int64_t res = static_cast<int64_t>(weight[static_cast<size_t>(r + d)]) - static_cast<int64_t>(q) * (r + 1 - d);
-        const int64_t next = d < r ? static_cast<int64_t>(weight[static_cast<size_t>(r + d + 1)]) - static_cast<int64_t>(q) * (r - d) : 0;
+        const int64_t sign = minus ? -1 : 1;
+        const int64_t res = sign * (static_cast<int64_t>(weight[static_cast<size_t>(r + d)]) - static_cast<int64_t>(q) * (r + 1 - d));
+        const int64_t next = d < r ? sign * (static_cast<int64_t>(weight[static_cast<size_t>(r + d + 1)]) - static_cast<int64_t>(q) * (r - d)) : 0;
         if (res - next == 1) boxWidth.push_back(static_cast<size_t>(d));
         else if (res != next) split = false;
     }
+    BlurParts parts;
+    parts.r = static_cast<size_t>(r), parts.q = q, parts.scale = scale, parts.minus = minus, parts.boxes = boxWidth;
+    for (const size_t b : boxWidth) {
+        parts.gain.push_back(static_cast<ptrdiff_t>(b) + 1), parts.lose.push_back(-static_cast<ptrdiff_t>(b));
+        if (minus) std::swap(parts.gain.back(), parts.lose.back());
+    }
     const int32_t len = vertical ? h : w, lines = vertical ? w : h, padded = len + 2 * r;
-    const int32_t group = vertical ? 32 : 1;
+    const int32_t group = static_cast<int32_t>(kSide);
     const size_t R = static_cast<size_t>(r);
     const int32_t groups = (lines + group - 1) / group;
     parallelRows(groups, static_cast<size_t>(w) * static_cast<size_t>(h) * (R + 1) / 4, [&](int32_t fromGroup, int32_t toGroup) {
-        std::vector<uint8_t> buf(static_cast<size_t>(padded) * 4 * static_cast<size_t>(group)),
-            out(static_cast<size_t>(len) * 4 * static_cast<size_t>(group));
+        std::vector<uint8_t> buf, out(static_cast<size_t>(len) * 4 * static_cast<size_t>(group));
         // The line's pixels as summed: the colour only where opaque, alpha always (x); whether
         // clear (cl) or see-through (sp). Two spare entries past the end (zero) for the moves
         // after the last pixel, whose sums go unused.
         const size_t n = static_cast<size_t>(padded) + 2;
         std::vector<V4> xs(n, V4{0, 0, 0, 0});
         std::vector<uint32_t> cls(n, 0), sps(n, 0);
+        std::vector<size_t> seenAt;  // the see-through pixels' places in the line
         const size_t nBoxes = boxWidth.size();
-        std::vector<V4> boxV(nBoxes);
-        std::vector<uint32_t> boxC(nBoxes);
-        const size_t* const bw = boxWidth.data();
+        const ptrdiff_t* const gain = parts.gain.data();
+        const ptrdiff_t* const lose = parts.lose.data();
         const bool fast = split;
-        // The opaque columns' pixels row by row, and their sums (vertical only).
-        std::vector<V4> xgs(vertical ? (static_cast<size_t>(padded) + 2) * static_cast<size_t>(group) : 0), xqgs(xgs.size()),
-            sums(static_cast<size_t>(group)), diffs(static_cast<size_t>(group));
-        // A plain line's pixels times q x scale (xs then holds them times scale).
-        std::vector<V4> xqs(n, V4{0, 0, 0, 0});
         auto row = [&](int32_t i) { return &px[static_cast<size_t>(i) * static_cast<size_t>(w) * 4]; };
         for (int32_t gi = fromGroup; gi < toGroup; ++gi) {
             const int32_t l0 = gi * group, count = std::min(group, lines - l0);
-            if (vertical && fast) {
-                // Columns all opaque: the 32 go along together, a row's run of them side by side.
+            const size_t G = static_cast<size_t>(count);
+            if (fast) {
                 uint32_t all = ~0u;
-                for (int32_t i = 0; i < len; ++i) {
-                    const uint8_t* src = row(i) + static_cast<size_t>(l0) * 4;
-                    for (int32_t g = 0; g < count; ++g) {
-                        uint32_t word;
-                        std::memcpy(&word, src + static_cast<size_t>(g) * 4, 4);
-                        all &= word;
-                    }
+                bool opaque = true;
+                for (int32_t i = 0; opaque && i < (vertical ? len : count); ++i) {
+                    opaque = vertical ? allOpaque(row(i) + static_cast<size_t>(l0) * 4, G, all) : allOpaque(row(l0 + i), static_cast<size_t>(len), all);
                 }
-                uint8_t allBytes[4];
-                std::memcpy(allBytes, &all, 4);
-                if (allBytes[3] == 255) {
-                    const size_t G = static_cast<size_t>(count);
-                    V4* const xg = xgs.data();
-                    V4* const xq = xqgs.data();
-                    for (int32_t i = 0; i < padded; ++i) {
-                        widenScaled(row(std::clamp(i - r, 0, len - 1)) + static_cast<size_t>(l0) * 4, xg + static_cast<size_t>(i) * G,
-                                    xq + static_cast<size_t>(i) * G, G, scale, q);
-                    }
-                    std::fill(xg + static_cast<size_t>(padded) * G, xg + static_cast<size_t>(padded + 2) * G, V4{0, 0, 0, 0});
-                    std::fill(xq + static_cast<size_t>(padded) * G, xq + static_cast<size_t>(padded + 2) * G, V4{0, 0, 0, 0});
-                    V4* const sum = sums.data();
-                    V4* const diff = diffs.data();
-                    // Everything times scale (mod 2^32, as the slow loop's product): the window's
-                    // sum then moves by q x (right - left) and each box's change (see plainLine).
-                    for (size_t g = 0; g < G; ++g) {
-                        V4 v = {0, 0, 0, 0}, d = v;
-                        for (size_t k = 0; k <= 2 * R; ++k) v += static_cast<uint32_t>(R + 1 - (k > R ? k - R : R - k)) * xq[k * G + g];
-                        for (size_t b = 0; b < nBoxes; ++b) {
-                            for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) v += xg[k * G + g];
-                        }
-                        for (size_t k = 0; k <= R; ++k) d -= xq[k * G + g];
-                        for (size_t k = R + 1; k <= 2 * R + 1; ++k) d += xq[k * G + g];
-                        sum[g] = v, diff[g] = d;
-                    }
-                    for (size_t i = 0; i < static_cast<size_t>(len); ++i) {
-                        const size_t c = i + R;
-                        uint8_t* dst = row(static_cast<int32_t>(i)) + static_cast<size_t>(l0) * 4;
-                        const V4* in = xq + (c + R + 2) * G;
-                        const V4* mid = xq + (c + 1) * G;
-                        const V4* gone = xq + (c - R) * G;
+                if (opaque) {
+                    // kSide lines side by side (fewer at the end: the last ones' room is not read back).
+                    const size_t kRow = kSide * 4;
+                    buf.resize((static_cast<size_t>(padded) + 2) * kRow);
+                    uint8_t* const mid = buf.data() + R * kRow;
+                    if (vertical) {
+                        for (int32_t i = 0; i < len; ++i) std::memcpy(mid + static_cast<size_t>(i) * kRow, row(i) + static_cast<size_t>(l0) * 4, G * 4);
+                    } else {
                         for (size_t g = 0; g < G; ++g) {
-                            const V4 v = sum[g];
-                            store4(dst + g * 4, (v >> 24) + ((v >> 23) & 1u));
-                            sum[g] += diff[g];
-                            diff[g] += in[g] + gone[g] - mid[g] - mid[g];
+                            const uint8_t* src = row(l0 + static_cast<int32_t>(g));
+                            for (size_t i = 0; i < static_cast<size_t>(len); ++i) std::memcpy(mid + i * kRow + g * 4, src + i * 4, 4);
                         }
-                        for (size_t b = 0; b < nBoxes; ++b) {
-                            const V4* add = xg + (c + bw[b] + 1) * G;
-                            const V4* sub = xg + (c - bw[b]) * G;
-                            for (size_t g = 0; g < G; ++g) sum[g] += add[g] - sub[g];
+                    }
+                    for (size_t i = 0; i < R; ++i) std::memcpy(buf.data() + i * kRow, mid, kRow);
+                    for (size_t i = 0; i < R + 2; ++i) std::memcpy(mid + (static_cast<size_t>(len) + i) * kRow, mid + (static_cast<size_t>(len) - 1) * kRow, kRow);
+                    blurOpaque(buf.data(), out.data(), static_cast<size_t>(len), parts);
+                    if (vertical) {
+                        for (int32_t i = 0; i < len; ++i) std::memcpy(row(i) + static_cast<size_t>(l0) * 4, &out[static_cast<size_t>(i) * kRow], G * 4);
+                    } else {
+                        for (size_t g = 0; g < G; ++g) {
+                            uint8_t* dst = row(l0 + static_cast<int32_t>(g));
+                            for (size_t i = 0; i < static_cast<size_t>(len); ++i) std::memcpy(dst + i * 4, &out[i * kRow + g * 4], 4);
                         }
                     }
                     continue;
                 }
             }
+            buf.resize(static_cast<size_t>(padded) * 4 * static_cast<size_t>(group));
             // Gather: buf holds `count` padded lines one after another.
             if (vertical) {
                 for (int32_t i = 0; i < padded; ++i) {
@@ -905,10 +1074,13 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                     }
                 }
             } else {
-                const uint8_t* src = row(l0);
-                for (int32_t i = 0; i < r; ++i) std::memcpy(&buf[static_cast<size_t>(i) * 4], src, 4);
-                std::memcpy(&buf[R * 4], src, static_cast<size_t>(len) * 4);
-                for (int32_t i = r + len; i < padded; ++i) std::memcpy(&buf[static_cast<size_t>(i) * 4], src + static_cast<size_t>(len - 1) * 4, 4);
+                for (int32_t g = 0; g < count; ++g) {
+                    const uint8_t* src = row(l0 + g);
+                    uint8_t* to = &buf[static_cast<size_t>(g) * static_cast<size_t>(padded) * 4];
+                    for (int32_t i = 0; i < r; ++i) std::memcpy(to + static_cast<size_t>(i) * 4, src, 4);
+                    std::memcpy(to + R * 4, src, static_cast<size_t>(len) * 4);
+                    for (int32_t i = r + len; i < padded; ++i) std::memcpy(to + static_cast<size_t>(i) * 4, src + static_cast<size_t>(len - 1) * 4, 4);
+                }
             }
             for (int32_t g = 0; g < count; ++g) {
                 const uint8_t* line = &buf[static_cast<size_t>(g) * static_cast<size_t>(padded) * 4];
@@ -916,82 +1088,61 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                 V4* const x = xs.data();
                 uint32_t* const cl = cls.data();
                 uint32_t* const sp = sps.data();
-                V4* const bv = boxV.data();
-                uint32_t* const bc = boxC.data();
-                // Every alpha 255 when the pixels ANDed together keep alpha at 255.
-                uint32_t all = ~0u;
-                for (size_t j = 0; j < static_cast<size_t>(padded); ++j) {
-                    uint32_t word;
-                    std::memcpy(&word, line + j * 4, 4);
-                    all &= word;
-                }
-                uint8_t allBytes[4];
-                std::memcpy(allBytes, &all, 4);
-                const bool plain = fast && allBytes[3] == 255;
-                if (plain) {
-                    // plainLine: everything times scale (mod 2^32, as the slow loop's product); the
-                    // window's sum moves by q x (right - left) and each box's change, and
-                    // right - left by in - 2 mid + gone.
-                    V4* const xq = xqs.data();
-                    widenScaled(line, x, xq, static_cast<size_t>(padded), scale, q);
-                    V4 sum = {0, 0, 0, 0}, diff = sum;
-                    for (size_t k = 0; k <= 2 * R; ++k) sum += static_cast<uint32_t>(R + 1 - (k > R ? k - R : R - k)) * xq[k];
-                    for (size_t b = 0; b < nBoxes; ++b) {
-                        for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) sum += x[k];
-                    }
-                    for (size_t k = 0; k <= R; ++k) diff -= xq[k];
-                    for (size_t k = R + 1; k <= 2 * R + 1; ++k) diff += xq[k];
-                    uint8_t* o = &out[static_cast<size_t>(g) * static_cast<size_t>(len) * 4];
-                    for (size_t i = 0; i < static_cast<size_t>(len); ++i, o += 4) {
-                        const size_t c = i + R;
-                        store4(o, (sum >> 24) + ((sum >> 23) & 1u));
-                        sum += diff;
-                        for (size_t b = 0; b < nBoxes; ++b) sum += x[c + bw[b] + 1] - x[c - bw[b]];
-                        diff += xq[c + R + 2] + xq[c - R] - xq[c + 1] - xq[c + 1];
-                    }
-                    continue;
-                }
                 widen(line, x, static_cast<size_t>(padded));
-                {
-                    for (size_t j = 0; j < static_cast<size_t>(padded); ++j) {
-                        const uint32_t a = line[j * 4 + 3], keep = a == 255 ? ~0u : 0u;
-                        x[j] &= V4{keep, keep, keep, ~0u};
-                        cl[j] = a == 0, sp[j] = a != 0 && a != 255;
-                    }
+                seenAt.clear();
+                for (size_t j = 0; j < static_cast<size_t>(padded); ++j) {
+                    const uint32_t a = line[j * 4 + 3], keep = a == 255 ? ~0u : 0u;
+                    x[j] &= V4{keep, keep, keep, ~0u};
+                    cl[j] = a == 0, sp[j] = a != 0 && a != 255;
+                    if (sp[j]) seenAt.push_back(j);
                 }
-                // The sums at the first pixel (the middle at R): the triangle T, its halves left
-                // (R - r .. R) and right (R + 1 .. R + r + 1), the boxes, the whole window; the
-                // same counts of clear pixels; the see-through count.
-                V4 T = {0, 0, 0, 0}, left = T, right = T, whole = T;
-                uint32_t tc = 0, lc = 0, rc = 0, clears = 0, see = 0;
+                size_t seen0 = 0, seen1 = 0;  // those in the window
+                uint32_t seenSum[3] = {0, 0, 0};  // and their colours' sums
+                // The sums at the first pixel (the middle at R), and how they move: S the weighted
+                // colours, D q x (the right half's sum - the left's); CS and CD the same of the clear
+                // pixels' count; the whole window's colours, its clear and see-through pixels.
+                V4 S = {0, 0, 0, 0}, D = S, whole = S;
+                uint32_t CS = 0, CD = 0, clears = 0, see = 0;
                 for (size_t k = 0; k <= 2 * R; ++k) {
-                    const uint32_t f = static_cast<uint32_t>(R + 1 - (k > R ? k - R : R - k));
-                    T += f * x[k], tc += f * cl[k];
+                    S += weight[k] * x[k], CS += weight[k] * cl[k];
                     whole += x[k], clears += cl[k], see += sp[k];
-                    if (k <= R) left += x[k], lc += cl[k];
-                    else right += x[k], rc += cl[k];
+                    if (k <= R) D -= q * x[k], CD -= q * cl[k];
+                    else D += q * x[k], CD += q * cl[k];
                 }
-                right += x[2 * R + 1], rc += cl[2 * R + 1];
-                for (size_t b = 0; b < nBoxes; ++b) {
-                    bv[b] = V4{0, 0, 0, 0}, bc[b] = 0;
-                    for (size_t k = R - bw[b]; k <= R + bw[b]; ++k) bv[b] += x[k], bc[b] += cl[k];
-                }
+                D += q * x[2 * R + 1], CD += q * cl[2 * R + 1];
                 uint8_t* o = &out[static_cast<size_t>(g) * static_cast<size_t>(len) * 4];
                 for (size_t i = 0; i < static_cast<size_t>(len); ++i, o += 4) {
-                    const size_t c = i + R;  // the middle; the window is [i, i + 2r]
-                    if (fast && see == 0 && clears < 2 * R + 1) {
-                        V4 v = q * T;
-                        for (size_t b = 0; b < nBoxes; ++b) v += bv[b];
-                        if (clears) {
-                            uint32_t cw = q * tc;
-                            for (size_t b = 0; b < nBoxes; ++b) cw += bc[b];
+                    for (; seen1 < seenAt.size() && seenAt[seen1] <= i + 2 * R; ++seen1) {
+                        for (size_t ch = 0; ch < 3; ++ch) seenSum[ch] += line[seenAt[seen1] * 4 + ch];
+                    }
+                    for (; seen0 < seen1 && seenAt[seen0] < i; ++seen0) {
+                        for (size_t ch = 0; ch < 3; ++ch) seenSum[ch] -= line[seenAt[seen0] * 4 + ch];
+                    }
+                    if (clears == 2 * R + 1) {
+                        // Nothing there, nor in the windows up to the next pixel that is not clear: none
+                        // of the sums moves till then.
+                        size_t next = i + 2 * R + 1;
+                        while (next < static_cast<size_t>(padded) && cl[next]) ++next;
+                        const size_t skip = next - (i + 2 * R + 1);
+                        std::memset(o, 0, 4 * (skip + 1));
+                        if (skip > 1) i += skip - 1, o += 4 * (skip - 1);
+                    } else if (fast) {
+                        V4 v = S;
+                        if (clears || see) {
+                            // A clear pixel counts as the average of all that are not; the see-through ones
+                            // are mixed with it one by one (alpha adds up as it is).
                             const uint32_t m = 2 * static_cast<uint32_t>(R) + 1 - clears;
-                            for (int ch = 0; ch < 3; ++ch) v[ch] += whole[ch] / m * cw;
+                            const V4 mean = {(whole[0] + seenSum[0]) / m, (whole[1] + seenSum[1]) / m, (whole[2] + seenSum[2]) / m, 0};
+                            v += mean * CS;
+                            for (size_t k = seen0; k < seen1; ++k) {
+                                const uint8_t* p = line + seenAt[k] * 4;
+                                const uint32_t a = p[3];
+                                const V4 colour = {p[0], p[1], p[2], 0};
+                                v += ((colour * a + mean * (255 - a)) >> 8) * weight[seenAt[k] - i];
+                            }
                         }
                         v *= scale;
                         store4(o, (v >> 24) + ((v >> 23) & 1u));
-                    } else if (clears == 2 * R + 1) {
-                        std::memset(o, 0, 4);
                     } else {
                         uint32_t cnt = 0, tot[3] = {0, 0, 0};
                         for (size_t k = 0; k <= 2 * R; ++k) {
@@ -1014,19 +1165,16 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                         std::memcpy(o, res, 4);
                     }
                     // Move every sum one pixel on.
-                    T += right - left;
-                    right += x[c + R + 2] - x[c + 1];
-                    left += x[c + 1] - x[c - R];
-                    for (size_t b = 0; b < nBoxes; ++b) bv[b] += x[c + bw[b] + 1] - x[c - bw[b]];
-                    {
-                        tc += rc - lc;
-                        rc += cl[c + R + 2] - cl[c + 1];
-                        lc += cl[c + 1] - cl[c - R];
-                        for (size_t b = 0; b < nBoxes; ++b) bc[b] += cl[c + bw[b] + 1] - cl[c - bw[b]];
-                        whole += x[c + R + 1] - x[c - R];
-                        clears += cl[c + R + 1] - cl[c - R];
-                        see += sp[c + R + 1] - sp[c - R];
-                    }
+                    const size_t c = i + R;  // the middle; the window is [i, i + 2r]
+                    const V4* const at = x + c;
+                    const uint32_t* const ca = cl + c;
+                    S += D, CS += CD;
+                    for (size_t b = 0; b < nBoxes; ++b) S += at[gain[b]] - at[lose[b]], CS += ca[gain[b]] - ca[lose[b]];
+                    D += q * (x[c + R + 2] + x[c - R] - x[c + 1] - x[c + 1]);
+                    CD += q * (cl[c + R + 2] + cl[c - R] - cl[c + 1] - cl[c + 1]);
+                    whole += x[c + R + 1] - x[c - R];
+                    clears += cl[c + R + 1] - cl[c - R];
+                    see += sp[c + R + 1] - sp[c - R];
                 }
             }
             // Scatter back.
@@ -1038,7 +1186,7 @@ void blurPass(std::vector<uint8_t>& px, int32_t w, int32_t h, int32_t r, bool ve
                     }
                 }
             } else {
-                std::memcpy(row(l0), out.data(), static_cast<size_t>(len) * 4);
+                for (int32_t g = 0; g < count; ++g) std::memcpy(row(l0 + g), &out[static_cast<size_t>(g) * static_cast<size_t>(len) * 4], static_cast<size_t>(len) * 4);
             }
         }
     });

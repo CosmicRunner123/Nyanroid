@@ -76,7 +76,22 @@ void Blowfish::encrypt(uint8_t* data, size_t length) const {
 }
 
 void Blowfish::decrypt(uint8_t* data, size_t length) const {
-    for (size_t i = 0; i + 8 <= length; i += 8) {
+    size_t done = 0;
+    // The blocks do not depend on each other: four at a time, so that the table reads overlap.
+    constexpr int kLanes = 4;
+    for (; done + 8 * kLanes <= length; done += 8 * kLanes) {
+        uint32_t l[kLanes], r[kLanes];
+        for (int k = 0; k < kLanes; ++k) l[k] = readLE32(data + done + 8 * k) ^ p_[17], r[k] = readLE32(data + done + 8 * k + 4);
+        for (int i = 16; i > 0; i -= 2) {  // two rounds without the swap between them
+            for (int k = 0; k < kLanes; ++k) r[k] ^= feistel(l[k]) ^ p_[i];
+            for (int k = 0; k < kLanes; ++k) l[k] ^= feistel(r[k]) ^ p_[i - 1];
+        }
+        for (int k = 0; k < kLanes; ++k) {
+            writeLE32(data + done + 8 * k, r[k] ^ p_[0]);
+            writeLE32(data + done + 8 * k + 4, l[k]);
+        }
+    }
+    for (size_t i = done; i + 8 <= length; i += 8) {
         uint32_t l = readLE32(data + i), r = readLE32(data + i + 4);
         decryptBlock(l, r);
         writeLE32(data + i, l);

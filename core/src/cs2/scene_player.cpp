@@ -788,6 +788,8 @@ void ScenePlayer::stopSceneBgm() {
 void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     using K = MediaCommand::Kind;
     ++restoreCount_;
+    if (!foreseen_) foresee(r);  // its models, at least, several at once
+    foreseen_ = false;
     rerunAt_.reset();
     rerunLogs_ = false;
     stepLog_ = stepLogSub_ = MessageText{};
