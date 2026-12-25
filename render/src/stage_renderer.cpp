@@ -29,13 +29,14 @@ layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUv;
 layout(location = 2) in vec4 aColor;
 uniform vec2 uTarget;
+uniform highp vec3 uRhw;  // 1 / w over the target (x, y, constant): (0, 0, 1) but on a tilted plane
 out vec2 vUv;
 out vec4 vColor;
 void main() {
     vUv = aUv;
     vColor = aColor;
     vec2 p = aPos / uTarget * 2.0 - 1.0;
-    gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+    gl_Position = vec4(p.x, -p.y, 0.0, 1.0) / max(dot(uRhw, vec3(aPos, 1.0)), 0.0001);
 }
 )";
 
@@ -282,6 +283,7 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     textRightDown_ = opt_.textRightDown;
     quadProgram_ = link(kQuadVs, kQuadFs);
     uTarget_ = glGetUniformLocation(quadProgram_, "uTarget");
+    uRhw_ = glGetUniformLocation(quadProgram_, "uRhw");
     uMode_ = glGetUniformLocation(quadProgram_, "uMode");
     uTex_ = glGetUniformLocation(quadProgram_, "uTex");
     uPremul_ = glGetUniformLocation(quadProgram_, "uPremul");
@@ -401,10 +403,26 @@ void StageRenderer::evict() {
 }
 
 bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t frame) {
-    // The plane's window in the shared surface (fitted: the screen's size for one without any) and
-    // what is cut from it: native 116's copy of (vram + base - pos), the size less the window's corner.
-    const auto win = vramWindow(stage, plane);
-    const int w = win ? (*win)[2] - (*win)[0] : opt_.virtualWidth, h = win ? (*win)[3] - (*win)[1] : opt_.virtualHeight;
+    // The plane's window in the shared surface and what is cut from it: native 116's copy of
+    // (window + base - pos), the size less the window's corner (sscript, Happiness 2
+    // 0x079a40..0x079e9e: record +716, +112, +124, +256). The size is the plane's own (`pl N w h`),
+    // a colour plane's (0x01dce9 writes the same +256 / +260) or vram.xml's; a plane without any
+    // has 0 and leaves nothing. sscript also adds the plane's own shift (+136, vram.xml's), 0 in
+    // both games that take a plane.
+    cs2::Stage flatStage = stage;
+    const auto pit = flatStage.planes.find(plane);
+    auto win = vramWindow(stage, plane);
+    if (pit != flatStage.planes.end()) {
+        cs2::Plane& p = pit->second;
+        if (!win) win = std::array<int32_t, 4>{0, 0, p.width, p.height};
+        if (p.fill) (*win)[2] = p.fillWidth, (*win)[3] = p.fillHeight;
+        // The surface holds only the image slots' pictures: neither the colour plane that stands in
+        // for the plane nor its clip is in it (sscript 0x097efb places every loaded slot).
+        p.fill = false;
+        p.video.clear();
+    }
+    if (!win) return false;
+    const int w = (*win)[2] - (*win)[0], h = (*win)[3] - (*win)[1];
     if (w <= 0 || h <= 0) return false;
     const PlaneXform at = planeXform(stage, plane, frame);
     PlaneXform flat;
@@ -419,16 +437,11 @@ bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t
     begin(opt_.virtualWidth, opt_.virtualHeight);
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, opt_.virtualHeight - h, w, h);
-    auto byPlane = planeItems(stage);
-    const auto pit = stage.planes.find(plane);
-    if (auto it = byPlane.find(plane); it != byPlane.end() && !(pit != stage.planes.end() && pit->second.fill)) {
-        auto depth = [this](const PlaneItem& i) {  // as drawScene
-            return std::isnan(i.img->depth) ? cs2::defaultDepth(i.layer, i.index, mplFaceFrom_) : i.img->depth;
-        };
-        std::stable_sort(it->second.begin(), it->second.end(),
-                         [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
-        drawPlaneContent(stage, plane, it->second, flat, frame, false);
-    }
+    // Every plane's pictures that lie in the window: Happiness 2 takes plane 16, whose window is
+    // planes 2 to 5's four.
+    std::vector<PlaneItem> items = windowItems(stage, ownItems(stage), plane, *win);
+    sortByDepth(items);
+    if (!items.empty()) drawPlaneContent(flatStage, plane, items, flat, frame, false);
     flush();
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -763,6 +776,7 @@ void StageRenderer::flush() {
         }
     }
     glUniform1i(uMode_, static_cast<int>(batchMode_));
+    glUniform3f(uRhw_, rhw_[0], rhw_[1], rhw_[2]);
     glUniform1i(uPremul_, premul_ ? 1 : 0);
     glUniform1i(uOutPremul_, multiply_ ? 1 : 0);
     glUniform1i(uAlphaTest_, alphaTest_ ? 1 : 0);
@@ -924,23 +938,52 @@ StageRenderer::Vec2 StageRenderer::PlaneXform::apply(float x, float y) const {
     return {vx, vy};
 }
 
+std::array<float, 3> StageRenderer::PlaneXform::rhw() const {
+    // A point's 1 / w over what it is at the plane's position's depth. With N the turned plane's
+    // normal (the matrix's third row) and V the drawn point less the position, N . (V / s, 1000 -
+    // 1000 / s) = posZ gives s = (1000 Nz - N . V) / (1000 Nz - posZ).
+    constexpr std::array<float, 3> flat{0, 0, 1};
+    if (!perspective || (m02 == 0 && m12 == 0)) return flat;
+    const double below = 1000.0 * m22 - posZ;
+    if (std::fabs(below) < 1e-3) return flat;  // edge on
+    double a = -m20 / below, b = -m21 / below, c = 1000.0 * m22 / below - a * posX - b * posY;
+    if (camera) {
+        // V in terms of the point after the camera: map()'s last step undone.
+        const double det = static_cast<double>(c00) * c11 - static_cast<double>(c01) * c10;
+        if (std::fabs(det * camSX * camSY) < 1e-9) return flat;
+        const double xx = c11 / det / camSX, xy = -c10 / det / camSX, yx = -c01 / det / camSY, yy = c00 / det / camSY;
+        const double ox = static_cast<double>(camCX) - camX, oy = static_cast<double>(camCY) - camY;
+        c += a * (camCX - xx * ox - xy * oy) + b * (camCY - yx * ox - yy * oy);
+        const double a2 = a * xx + b * yx, b2 = a * xy + b * yy;
+        a = a2, b = b2;
+    }
+    return {static_cast<float>(a), static_cast<float>(b), static_cast<float>(c)};
+}
+
+StageRenderer::Perspective::Perspective(StageRenderer& r, const PlaneXform& xf, float scale, float ox, float oy) : r_(r) {
+    if (!xf.perspective) return;
+    const auto [a, b, c] = xf.rhw();
+    if (a == 0 && b == 0) return;
+    on_ = true;
+    r_.flush();
+    r_.rhw_ = {a / scale, b / scale, c - (a * ox + b * oy) / scale};
+}
+
+StageRenderer::Perspective::~Perspective() {
+    if (!on_) return;
+    r_.flush();
+    r_.rhw_ = {0, 0, 1};
+}
+
 void StageRenderer::planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1,
                               float v1, uint32_t argb, float alpha, float scale, float ox, float oy) {
-    const int n = xf.perspective && (xf.m02 != 0 || xf.m12 != 0) ? 16 : 1;
-    auto at = [&](int i, int j) {
-        const float s = static_cast<float>(i) / static_cast<float>(n), t = static_cast<float>(j) / static_cast<float>(n);
-        const float tx = p[0].x + (p[1].x - p[0].x) * s, ty = p[0].y + (p[1].y - p[0].y) * s;
-        const float bx = p[3].x + (p[2].x - p[3].x) * s, by = p[3].y + (p[2].y - p[3].y) * s;
-        const Vec2 v = xf.apply(tx + (bx - tx) * t, ty + (by - ty) * t);
-        return Vec2{ox + v.x * scale, oy + v.y * scale};
-    };
-    auto mix = [n](float a, float b, int k) { return k == n ? b : a + (b - a) * static_cast<float>(k) / static_cast<float>(n); };
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const Vec2 c[4] = {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)};
-            quadCorners(mode, tex, c, mix(u0, u1, i), mix(v0, v1, j), mix(u0, u1, i + 1), mix(v0, v1, j + 1), argb, alpha);
-        }
+    const Perspective tilted(*this, xf, scale, ox, oy);
+    Vec2 c[4];
+    for (int k = 0; k < 4; ++k) {
+        const Vec2 v = xf.apply(p[k].x, p[k].y);
+        c[k] = {ox + v.x * scale, oy + v.y * scale};
     }
+    quadCorners(mode, tex, c, u0, v0, u1, v1, argb, alpha);
 }
 
 void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const {
@@ -1250,6 +1293,7 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
     PhaseTimes::Scope timed(PhaseTimes::Pose);
     e.model->evaluate(img.emotePlayer->values(), 0, e.pose);
+    const Perspective tilted(*this, plane, scale, ox, oy);
     emitEmote(e, [&](auto x, auto y) {
         const auto tx = rc * x - rs * y, ty = rs * x + rc * y;
         const auto [px, py] = plane.map(ax + ex + tx * k, ay + ey + ty * k);
@@ -1463,6 +1507,7 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, co
     const float t = static_cast<float>(std::min<uint64_t>(frame - img.emoteFadeStart, static_cast<uint64_t>(img.emoteFadeFrames)));
     const float mixT = t / static_cast<float>(std::max(1, img.emoteFadeFrames));
     flush();
+    const Perspective tilted(*this, plane, scale, ox, oy);
     batchMode_ = Mode::Mix;
     batchTex_ = f->a;
     batchTex2_ = f->b;
@@ -1590,46 +1635,55 @@ const cs2::AnmScript* StageRenderer::animation(const std::string& part) {
     return it->second.get();
 }
 
-std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeItems(const cs2::Stage& stage) const {
+std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::ownItems(const cs2::Stage& stage) const {
     std::map<int32_t, std::vector<PlaneItem>> byPlane;
     // E-mote banks are not in these planes: each is a layer of its own (see drawScene).
     for (cs2::Layer layer : {cs2::Layer::Bg, cs2::Layer::Cg, cs2::Layer::Eg, cs2::Layer::Fg}) {
         for (const auto& [index, img] : stage.layer(layer)) byPlane[img.plane].push_back({layer, index, &img, 0, 0});
     }
+    return byPlane;
+}
+
+std::vector<StageRenderer::PlaneItem> StageRenderer::windowItems(const cs2::Stage& stage,
+                                                                 const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
+                                                                 int32_t n, const std::array<int32_t, 4>& w) const {
+    std::vector<PlaneItem> items;
+    for (const auto& [src, own] : byPlane) {
+        const auto from = src == n ? std::optional(w) : vramWindow(stage, src);
+        if (!from) continue;
+        const auto& f = *from;
+        bool overlap = f[0] < w[0] + w[2] && w[0] < f[0] + f[2] && f[1] < w[1] + w[3] && w[1] < f[1] + f[3];
+        if (!overlap) continue;
+        for (PlaneItem it : own) {
+            it.offX = static_cast<float>(f[0] - w[0]);
+            it.offY = static_cast<float>(f[1] - w[1]);
+            items.push_back(it);
+        }
+    }
+    std::stable_sort(items.begin(), items.end(), [](const PlaneItem& x, const PlaneItem& y) {
+        return x.layer != y.layer ? x.layer < y.layer : x.index < y.index;
+    });
+    return items;
+}
+
+void StageRenderer::sortByDepth(std::vector<PlaneItem>& items) const {
+    auto depth = [this](const PlaneItem& it) {
+        return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
+    };
+    std::stable_sort(items.begin(), items.end(), [&](const PlaneItem& x, const PlaneItem& y) { return depth(x) < depth(y); });
+}
+
+std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeItems(const cs2::Stage& stage) const {
+    std::map<int32_t, std::vector<PlaneItem>> byPlane = ownItems(stage);
     // A plane moved in VRAM (`pl N vram x y`) shows whatever is drawn into its window there,
     // including other planes' images.
     std::map<int32_t, std::vector<PlaneItem>> shared;
     for (const auto& [n, p] : stage.planes) {
         if (!p.hasVram) continue;
-        auto win = vramWindow(stage, n);
-        if (!win) continue;
-        std::vector<PlaneItem> items;
-        for (const auto& [src, own] : byPlane) {
-            auto from = src == n ? win : vramWindow(stage, src);
-            if (!from) continue;
-            const auto& w = *win;
-            const auto& f = *from;
-            bool overlap = f[0] < w[0] + w[2] && w[0] < f[0] + f[2] && f[1] < w[1] + w[3] && w[1] < f[1] + f[3];
-            if (!overlap) continue;
-            for (PlaneItem it : own) {
-                it.offX = static_cast<float>(f[0] - w[0]);
-                it.offY = static_cast<float>(f[1] - w[1]);
-                items.push_back(it);
-            }
-        }
-        std::stable_sort(items.begin(), items.end(), [](const PlaneItem& x, const PlaneItem& y) {
-            return x.layer != y.layer ? x.layer < y.layer : x.index < y.index;
-        });
-        shared[n] = std::move(items);
+        if (auto win = vramWindow(stage, n)) shared[n] = windowItems(stage, byPlane, n, *win);
     }
     for (auto& [n, items] : shared) byPlane[n] = std::move(items);
-    auto imageDepth = [this](const PlaneItem& it) {
-        return std::isnan(it.img->depth) ? cs2::defaultDepth(it.layer, it.index, mplFaceFrom_) : it.img->depth;
-    };
-    for (auto& [n, items] : byPlane) {
-        std::stable_sort(items.begin(), items.end(),
-                         [&](const PlaneItem& x, const PlaneItem& y) { return imageDepth(x) < imageDepth(y); });
-    }
+    for (auto& [n, items] : byPlane) sortByDepth(items);
     // A plane showing a video is drawn even with no images on it.
     for (const auto& [n, p] : stage.planes) {
         if (!p.video.empty()) byPlane[n];
@@ -2328,6 +2382,7 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     int32_t cycle = std::max(1, static_cast<int32_t>(wave.cycle));
     // Task_Eff_Raster counts its time at the `effspd` speed (setEffectSpeed).
     float phase = std::fmod(std::floor(static_cast<float>(frame - std::min(frame, wave.start)) * effectSpeed_), static_cast<float>(cycle));
+    const Perspective tilted(*this, xf);
     for (const auto& v : grid.vertices) {
         float x = v.x, y = v.y;
         if (wave.dir == 1) x += std::sin(std::fmod(phase + v.y, wave.cycle) * kTwoPi / wave.cycle) * wave.amplitude;

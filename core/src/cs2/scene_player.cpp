@@ -466,16 +466,33 @@ std::string ScenePlayer::stepText(int32_t step, bool* utf8) const {
 
 std::optional<VramView> ScenePlayer::sceneWindow(int32_t x, int32_t y, int32_t w, int32_t h, uint64_t frame) const {
     std::optional<VramView> found;
+    float top = 0;
     for (const auto& [n, d] : layout_.planes) {
         const auto it = shown_.planes.find(n);
         const Plane* p = it == shown_.planes.end() ? nullptr : &it->second;
         const int32_t vx = p && p->hasVram ? p->vramX : d.vramX, vy = p && p->hasVram ? p->vramY : d.vramY;
         const int32_t vw = p ? p->width : d.width, vh = p ? p->height : d.height;
-        if (!(p ? p->visible && !p->fill : d.disp) || x < vx || y < vy || x + w > vx + vw || y + h > vy + vh) continue;
+        const MotionState ms = p ? evaluate(p->motions, frame) : MotionState{};
+        const bool visible = p ? (ms.setVisible >= 0 ? ms.setVisible != 0 : p->visible) && !p->fill : d.disp;
+        if (!visible || x < vx || y < vy || x + w > vx + vw || y + h > vy + vh) continue;
+        const float depth = p && !std::isnan(p->depth) ? p->depth : defaultPlaneDepth(n);
+        if (found && depth < top) continue;
+        top = depth;
         VramView s;
-        s.dx = static_cast<float>((p ? p->x.value(frame) - p->baseX : d.posX - d.baseX) + x - vx);
-        s.dy = static_cast<float>((p ? p->y.value(frame) - p->baseY : d.posY - d.baseY) + y - vy);
-        s.alpha = p ? static_cast<float>(std::clamp(p->alpha.value(frame), 0, 255)) / 255.0f : 1.0f;
+        const float cx = static_cast<float>(x - vx), cy = static_cast<float>(y - vy);
+        if (p) {
+            const auto r = rotation2x2(p->rotX + ms.rotX, p->rotY + ms.rotY, p->rotation + ms.rotation);
+            const float sx = (ms.setScaleX >= 0 ? ms.setScaleX : p->scaleX + ms.addScaleX) * ms.scaleX;
+            const float sy = (ms.setScaleY >= 0 ? ms.setScaleY : p->scaleY + ms.addScaleY) * ms.scaleY;
+            s.a = r[0] * sx, s.b = r[1] * sx, s.c = r[2] * sy, s.d = r[3] * sy;
+            const float ux = cx - static_cast<float>(p->baseX), uy = cy - static_cast<float>(p->baseY);
+            s.dx = (ms.hasPos ? ms.x : static_cast<float>(p->x.value(frame))) + ms.dx + s.a * ux + s.c * uy;
+            s.dy = (ms.hasPos ? ms.y : static_cast<float>(p->y.value(frame))) + ms.dy + s.b * ux + s.d * uy;
+            s.alpha = static_cast<float>(std::clamp(ms.setAlpha >= 0 ? ms.setAlpha : p->alpha.value(frame), 0, 255)) / 255.0f;
+        } else {
+            s.dx = static_cast<float>(d.posX - d.baseX) + cx;
+            s.dy = static_cast<float>(d.posY - d.baseY) + cy;
+        }
         found = s;
     }
     return found;
@@ -3807,9 +3824,15 @@ Motion ScenePlayer::mcFade(const std::vector<std::string>& args, uint64_t at, in
 // image's z does nothing. A plane's goes to its render node (native 84, Fruit 0x06a9f6, Nekopara
 // 0x08dbaf), whose draw puts a vertex with z off 0 in perspective (grisaia.exe 0x531b20 ->
 // 0x533840 / 0x533a40 -> 0x52e8c0; StageRenderer::PlaneXform), so the plane sways larger and
-// smaller about its position. An `@` in x, y or z stands for whatever the calculator's `@` was last
-// set to (the handler calls native 213 without 212): fitted as 0. Amakano Second Season+ is the one
-// game that shakes z, by `@+2` in some scenes and by a plain 1 or 5 in its others.
+// smaller about its position. Amakano Second Season+ is the one game that shakes z, by `@+2` in some
+// scenes and by a plain 1 or 5 in its others.
+// An `@` in x, y or z is whatever the calculator's `@` was last set to (the handler, Second
+// Season+'s sscript 0x033726, calls native 213 without 212), which is 0. The FE scripts share the
+// calculator (Happiness 2: native 209 makes it, 0x54c4a0; 0x555250 hands it to the FE with message
+// 0x151) and every FE line first sets `@` to its event's number (0x677900), 0 for the script
+// proper (0x663290; 0x664820 puts it back after an event); the message window runs lines every
+// frame. Only a command of the same frame could leave another value, and the few that stand before
+// such a shake leave 0 too (a quake's z, a load's z, the y of an image never moved up or down).
 Motion ScenePlayer::shake(const std::vector<std::string>& args, bool loop, uint64_t at) {
     Motion m;
     m.kind = Motion::Kind::Shake;

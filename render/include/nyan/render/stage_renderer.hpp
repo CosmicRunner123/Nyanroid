@@ -332,11 +332,28 @@ private:
         // The same on floats or on vectors of them.
         template <class T>
         std::pair<T, T> map(T x, T y) const;
+        // 1 / w over the screen (x, y, constant) for a tilted plane: the engine's vertices carry
+        // rhw = 1 / (1000 - z) (the matrix 0x57ca10 has 1 / (1000 - z) at its corner; Nekopara
+        // 0x678160, Amakano 2 0x608880, Cyanotype 0x57cfc0, grisaia.exe 0x52e8c0, REBELLIONS
+        // 0x52ed30 the same) in Direct3D's XYZRHW format, which maps the texture in true
+        // perspective whatever tiles kc2DDivModel (0x587d50) cuts the plane into.
+        std::array<float, 3> rhw() const;
     };
+    // While it lives, batches are drawn with a tilted plane's 1 / w (nothing for a flat one).
+    class Perspective {
+    public:
+        Perspective(StageRenderer& r, const PlaneXform& xf, float scale = 1, float ox = 0, float oy = 0);
+        ~Perspective();
+        Perspective(const Perspective&) = delete;
+        Perspective& operator=(const Perspective&) = delete;
+
+    private:
+        StageRenderer& r_;
+        bool on_ = false;
+    };
+    std::array<float, 3> rhw_{0, 0, 1};
     // A quad of the plane's surface (plane-local corners as quadCorners') through its transform,
-    // then scaled and moved on the target. A tilted one is cut into a grid: the engine's
-    // kc2DDivModel (0x587d50) maps the texture in straight triangles over tiles too, whose size
-    // was not read, so these are fitted (small enough to look as a true perspective).
+    // then scaled and moved on the target.
     void planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1, float v1,
                    uint32_t argb, float alpha, float scale = 1, float ox = 0, float oy = 0);
     // The camera's part of a plane's transform (PlaneXform::camera).
@@ -364,6 +381,11 @@ private:
     void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;
+    // Each plane's own images; what of them lies in plane n's window w; a plane's in depth order.
+    std::map<int32_t, std::vector<PlaneItem>> ownItems(const cs2::Stage& stage) const;
+    std::vector<PlaneItem> windowItems(const cs2::Stage& stage, const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
+                                       int32_t n, const std::array<int32_t, 4>& w) const;
+    void sortByDepth(std::vector<PlaneItem>& items) const;
     void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
@@ -500,7 +522,7 @@ private:
     FontAtlas* atlasFor(const std::string& key, int32_t weight = 0);  // weight 0: the config's
 
     GLuint quadProgram_ = 0, transitionProgram_ = 0;
-    GLint uTarget_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
+    GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
     GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1, uMaskBeside_ = -1;
     GLuint screenMask_ = 0;  // while set, drawing is limited by this texture over screenMaskRect_
     float screenMaskBeside_ = 0.0f;  // what screenMask_ leaves beside its rect
