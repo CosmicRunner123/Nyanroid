@@ -875,7 +875,7 @@ void Game::applyScriptDefaults() {
             const Bytes text = unpackFes(ref.archive->read(*ref.entry));
             static constexpr std::string_view kLabel = "#RESETCONF";
             return std::string_view(reinterpret_cast<const char*>(text.data()), text.size()).find(kLabel) != std::string_view::npos;
-        } catch (const Error&) {
+        } catch (const std::exception&) {
             return false;
         }
     };
@@ -914,7 +914,15 @@ void Game::setSaveDirectory(const std::string& dir) {
     loadedGlobal_ = saves_.loadGlobal();
     choicePicked_ = loadedGlobal_ && loadedGlobal_->choicePicked;
     if (loadedGlobal_) {
-        for (const auto& [k, v] : loadedGlobal_->config) engineConfig_[k] = v;
+        // Nyanroid 0.4.0 and before kept a screen's `play 3+<c>` as "play <3+c>": the voice of c,
+        // whose own key then held only its default.
+        std::vector<std::pair<std::string, int32_t>> older;
+        for (const auto& [k, v] : loadedGlobal_->config) {
+            const int32_t n = k.starts_with("play ") && k.find(' ', 5) == std::string::npos ? std::atoi(k.c_str() + 5) : 0;
+            if (n < 3) engineConfig_[k] = v;
+            else older.emplace_back("play 3 " + std::to_string(n - 3), v);
+        }
+        for (const auto& [k, v] : older) engineConfig_[k] = v;
         if (auto f = loadedGlobal_->configText.find("font"); f != loadedGlobal_->configText.end()) setConfigFont(f->second);
         // Global data from before the system voices came from startup.xml has Fruit's first-launch
         // ones (only the first voice on): a game whose startup.xml says otherwise takes its own once,

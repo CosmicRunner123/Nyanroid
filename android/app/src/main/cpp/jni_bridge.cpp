@@ -64,7 +64,7 @@ JNIEXPORT jlong JNICALL Java_dev_nyanroid_NativeBridge_create(JNIEnv* env, jobje
         opt.saveDirectory = toStd(env, saveDir);
         // Bundled fonts and the user's extra fonts, newline-separated.
         opt.fontDirectories = splitDirs(toStd(env, userFontDir));
-        if (auto f = nyan::FdFile::open(toStd(env, fontPath))) opt.fallbackFont = f->readAll();
+        opt.fallbackFontFile = toStd(env, fontPath);
         inst->session = nyan::render::createSession(std::make_unique<SafGameFolder>(env, folder), &inst->mixer,
                                                     std::move(opt));
         inst->session->setLog([](const std::string& m) { LOGI("%s", m.c_str()); });

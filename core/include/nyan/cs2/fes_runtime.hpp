@@ -23,7 +23,6 @@ namespace nyan::cs2 {
 
 class SaveStore;
 
-// One textured quad produced by an FE script for the renderer, in virtual-screen coordinates.
 // A message as a string object of its own draws it (a log entry), laid out by the message window's
 // rules (StageRenderer::layoutMessage) with the object's `layout`.
 struct FesMessage {
@@ -36,6 +35,7 @@ struct FesMessage {
     std::string kinsoku[3];
 };
 
+// One textured quad produced by an FE script for the renderer, in virtual-screen coordinates.
 struct FesQuad {
     std::string texture;  // "<image>#<frame id>", "@save:<slot>:<version>" (thumbnail); empty = solid/text
     uint32_t color = 0xFFFFFFFF;  // ARGB for solid quads

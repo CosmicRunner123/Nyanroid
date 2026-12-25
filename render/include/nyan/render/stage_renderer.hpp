@@ -253,7 +253,7 @@ private:
     // load, a jump or a skip a whole scene's come at once); texture() takes them from fetched_.
     void fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
     std::map<std::string, Picture> fetched_;
-    std::set<std::string> undrawn_;  // fetched once and not asked for: not fetched again
+    std::set<std::string> undrawn_;  // fetched once and not asked for, or not to be decoded: not fetched again
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
     // `drawX` / `drawY`: the scale to draw it at (1 once resized); `none`: resized to nothing.
     std::string loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX = nullptr, float* drawY = nullptr,

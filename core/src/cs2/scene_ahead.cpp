@@ -84,6 +84,7 @@ StageImage loadOf(const StageImage& img) {  // what the picture's load left, wit
 void ScenePlayer::foresee(const Resume& r) {
     if (!loadAhead_) return;
     foreseen_ = true;
+    lookedFrom_ = {};  // the lists are the load's now: look again, though it lands on the same place
     std::vector<StageImage> pictures;
     for (Layer layer : {Layer::Bg, Layer::Cg, Layer::Eg, Layer::Fg, Layer::Fw}) {
         for (const auto& [n, saved] : r.shown.layer(layer)) {

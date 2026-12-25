@@ -897,6 +897,43 @@ void testStoryModes(const nyan::Bytes& font) {
         CHECK_EQ(p.lineIndex(), one + 5);
         fs::remove_all(dir);
     }
+    // The Confirm key held: its repeats go where the press went. A press a screen took is not the
+    // story's once the screen has closed; one the story took goes on turning its pages.
+    {
+        fs::create_directories(dir);
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+            {"card.fes", fesFile("#DEFINE\nPLANE pl\nBUTTON b\n#OBJECT SIZE PRI DISP\npl 1280,720 10 1\n#OBJECT SIZE PL PRI ENABLE\n"
+                                 "b 1280,720 pl 1 1\n#START\nnext WAIT\n#WAIT\nnothing\n#b.PUSH_L\nexit 0\n#END\n")},
+            {"start.cst", cstFile({{T::Command, "fesjs card"}, {T::Message, "One"}, {T::Input, ""}, {T::Message, "Two"}, {T::Input, ""},
+                                   {T::Message, "Three"}, {T::Input, ""}, {T::Command, "wait"}})},
+        });
+        nyan::render::Session::Options o;
+        o.fallbackFont = font;
+        nyan::render::GameSession s(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        auto& p = s.game().player();
+        s.frame(1280, 720);
+        s.pointerMove(100, 100);
+        for (int k = 0; k < 5; ++k) s.step();
+        CHECK(p.state() == State::Fes);
+        s.pointerMove(110, 110);
+        s.step();
+        s.key(13, true);
+        for (int k = 0; k < 20 && p.state() != State::Input; ++k) s.step();
+        CHECK(p.state() == State::Input);
+        const auto one = p.lineIndex();
+        for (int k = 0; k < 100; ++k) {
+            s.key(13, true);
+            s.step();
+        }
+        CHECK_EQ(p.lineIndex(), one);
+        s.key(13, false);
+        for (int k = 0; k < 100 && p.lineIndex() <= one; ++k) {
+            s.key(13, true);
+            s.step();
+        }
+        CHECK(p.lineIndex() > one);
+        fs::remove_all(dir);
+    }
 }
 
 

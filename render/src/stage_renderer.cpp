@@ -654,6 +654,7 @@ void StageRenderer::fetch(const cs2::Stage& stage, uint64_t frame, std::initiali
     }, 6);
     for (auto& j : jobs) {
         if (j.made) fetched_.emplace(std::move(j.name), std::move(*j.made));
+        else undrawn_.insert(std::move(j.name));  // it can't be decoded: texture() says so if it is drawn
     }
 }
 

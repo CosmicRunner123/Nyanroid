@@ -276,6 +276,12 @@ void ScenePlayer::start(const std::string& scene) {
     pageChars_ = 0;
     soundPos_.clear();
     messageOpen_ = false;
+    // A step left before its wait leaves nothing to the new story.
+    stepLog_ = stepLogSub_ = MessageText{};
+    rerunAt_.reset();
+    rerunLogs_ = false;
+    novelBreaks_ = 0;
+    novelNamed_ = false;
     jump(scene);
 }
 
@@ -412,6 +418,11 @@ void ScenePlayer::logMessage() {
         e.id = log_.back().id;
         e.point = std::move(log_.back().point);
         // The entry goes on with this step's text, on a line of its own where the page starts one.
+        // Without the codes of either part the entry is drawn from `text` alone.
+        if (own.empty() || !log_.back().styled) {
+            log_.back() = std::move(e);
+            return;
+        }
         auto join = [](const std::shared_ptr<const MessageText>& before, MessageText& step, bool newLine) {
             MessageText t = before ? *before : MessageText{};
             if (newLine && !t.empty() && !step.empty()) t.spans.push_back({"\n"});
@@ -424,8 +435,10 @@ void ScenePlayer::logMessage() {
         log_.back() = std::move(e);
         return;
     }
-    e.styled = std::make_shared<const MessageText>(std::move(own));
-    e.styledSub = std::make_shared<const MessageText>(std::move(ownSub));
+    if (!own.empty()) {  // else the entry is drawn from `text`
+        e.styled = std::make_shared<const MessageText>(std::move(own));
+        e.styledSub = std::make_shared<const MessageText>(std::move(ownSub));
+    }
     e.id = nextLogId_++;
     log_.push_back(std::move(e));
     if (log_.size() > logLimit_) log_.erase(log_.begin(), log_.begin() + static_cast<long>(log_.size() - logLimit_));
@@ -646,8 +659,8 @@ std::pair<size_t, size_t> ScenePlayer::stepLines(size_t end) const {
 // 0x0d9100, Fruit 0x0945b1 on) until the step's display (0x085c81: MES_SHOW 1, MES_DRAW). Only the
 // page's earlier steps are put back whole first (a novel page, a message that goes on: +108, its
 // first step +112), with MES_DRAW and MES_SKIP (0x0c9dd5 and 0x0d9048 -> 0x001795 with 1 and -1; Fruit
-// 0x094814, Himawari / Eden / Labyrinth 0x0c483f, Hatsumira 0x0c48a1, Lost Sweetgirl 0x0ca79b,
-// Amakano 2 0x0d30ae, Yukikoi 0x0d2e63, Cyanotype / Happiness 2 0x0d3cc5).
+// 0x094814, Himawari / Eden / Labyrinth 0x0c483f, Hatsumira 0x0c48a1, Love's Sweet Garnish
+// 0x0ca79b, Amakano 2 0x0d30ae, Yukikoi 0x0d2e63, Cyanotype / Happiness 2 0x0d3cc5).
 void ScenePlayer::retypeStep(size_t end) {
     auto& w = shown_.window;
     if (!scene_ || w.text.empty() || (state_ != State::Input && state_ != State::Choice)) return;
@@ -683,7 +696,10 @@ void ScenePlayer::retypeStep(size_t end) {
         while (k > 0 && own[k - 1] == "\n") --k;
         if (k == 0) break;
         while (at > 0 && all[at - 1] == "\n") --at;
-        if (at == 0 || all[at - 1] != own[k - 1]) return;
+        if (at == 0 || all[at - 1] != own[k - 1]) {
+            stepLog_ = stepLogSub_ = MessageText{};  // the log keeps the text restored too
+            return;
+        }
         --at, --k;
     }
     // The `\w` times are not in a save; the lines have them.
@@ -1251,6 +1267,7 @@ void ScenePlayer::updateReveal() {
 }
 
 void ScenePlayer::advance() {
+    if (rerunAt_) return;  // the step has yet to run (rerunStep)
     // Lines a click (or a choice, a movie's end) lets run belong to a later engine frame than the
     // ones that stopped at the wait: that frame's update has loaded the pictures its lines asked
     // for already (Amakano 1 0x0c0354 -> 0x082f11, the update before any later line; the load in
@@ -1342,7 +1359,7 @@ void ScenePlayer::advance() {
 }
 
 void ScenePlayer::choose(size_t index) {
-    if (state_ != State::Choice || index >= shown_.choices.size()) return;
+    if (rerunAt_ || state_ != State::Choice || index >= shown_.choices.size()) return;
     if (choiceShown_) lastChoice_ = std::move(choiceShown_);
     choiceShown_.reset();
     stepLog_ = stepLogSub_ = MessageText{};  // the step ends without a wait

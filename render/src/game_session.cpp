@@ -27,7 +27,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
     if (font.empty()) {
         // Else the platform's font (Android's own): in a CJK collection, its Japanese face (CatSystem2
         // games expect Japanese system fonts such as MS Gothic).
-        font = std::move(options.fallbackFont);
+        font = options.takeFallbackFont();
         fontFace = 0;
         for (int f = 0; f < cs2::fontFaceCount(font); ++f) {
             if (!cs2::fontRenderable(font, f)) continue;
@@ -256,7 +256,8 @@ void GameSession::step() {
         (jumping_ || !game_->conf("fullskip", 0))) {
         skipping_ = jumping_ = false;
     }
-    bool fast = (skipModeOn() || forceSkip || jumping_) && !menuOpen;
+    // Nor while a load or a return fades (sscript's state 7), its step yet to run.
+    bool fast = (skipModeOn() || forceSkip || jumping_) && !menuOpen && !game_->loading();
     p.setSkipping(fast);  // the engine's skip flag: classic motions end at once
     // The skip test alone: a line this frame may turn it off (the scene's `auto on`, `keyskip off`;
     // ScenePlayer::skipsNow).
@@ -774,9 +775,13 @@ void GameSession::wheel(int steps) {
 void GameSession::key(int vk, bool down) {
     const auto& km = game_->keyMap();
     const bool confirm = km.keySlot(KeyMap::Confirm, vk) != 0;
-    const bool confirmPress = confirm && down && !std::exchange(confirmHeld_, down);
+    const bool confirmPress = confirm && down && confirmKey_ != vk;
+    if (confirmPress) {
+        confirmKey_ = vk;
+        confirmTaken_ = false;
+    }
     if (confirm && !down) {
-        confirmHeld_ = false;
+        if (confirmKey_ == vk) confirmKey_ = 0;
         if (auto* screen = activeScreen()) screen->keyRelease();
         game_->windowScript().keyRelease();
     }
@@ -797,6 +802,7 @@ void GameSession::key(int vk, bool down) {
         // At a choice the keys are the story's requests (selectButton), but for Confirm while the
         // window is up, which its state passes on to the screen (request 0, Nekopara 0x0e2e50).
         if (down && confirm) {
+            confirmTaken_ = true;
             if (!windowHidden_) {
                 // The choice screen's entries and the window's scripts', its dialog's among them, by
                 // priority (FesInstance::keyPress).
@@ -823,6 +829,7 @@ void GameSession::key(int vk, bool down) {
         // Confirm is a left press on the button that has the focus (FesInstance::keyPress); Cancel is
         // the right button (_CLICK_R_); scroll keys scroll.
         if (confirm) {
+            confirmTaken_ = true;
             std::vector<cs2::FesInstance::KeyEntry> entries;
             screen->keyEntries(entries);
             if (confirmPress) cs2::FesInstance::keyPress(std::move(entries));
@@ -831,11 +838,15 @@ void GameSession::key(int vk, bool down) {
         return;
     }
     if (!game_->sceneRunning() || game_->touchMode()) return;
+    if (confirm && down && !confirmPress && confirmTaken_) return;
     // The window's buttons are over the story's full-screen one, for the keys as for the mouse.
     if (confirmPress && !windowHidden_ && !game_->menuFading()) {
         std::vector<cs2::FesInstance::KeyEntry> entries;
         game_->windowScript().keyEntries(entries);
-        if (cs2::FesInstance::keyPress(std::move(entries))) return;
+        if (cs2::FesInstance::keyPress(std::move(entries))) {
+            confirmTaken_ = true;
+            return;
+        }
     }
     storyInput(vk, false, down);
 }
@@ -1062,6 +1073,7 @@ bool GameSession::skipModeOn() const {
 
 void GameSession::releaseHeld() {
     forceSkip_ = false;
+    confirmKey_ = 0;
 }
 
 void GameSession::windowActive(bool active) {
@@ -1077,8 +1089,10 @@ void GameSession::windowActive(bool active) {
 }
 
 void GameSession::suspend() {
-    // Going to the background (Android) is the window losing the focus.
+    // Going to the background (Android) is the window losing the focus; a key held then may be let
+    // go of unheard.
     windowActive(false);
+    confirmKey_ = 0;
     // The app is closing or going to the background: the story's place is kept as an autosave (the
     // title's Continue picks it up, as after quitting the original), and global data is written.
     if (game_->sceneRunning() && !game_->systemScreen() && !game_->choiceScreenOpen()) {

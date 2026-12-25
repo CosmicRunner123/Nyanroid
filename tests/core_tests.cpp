@@ -3742,7 +3742,11 @@ void testVoicesAndShake() {
             q.tick();
             CHECK_EQ(q.stage().window.revealed, size_t{0});
             CHECK_EQ(q.inputReady(), false);
+            for (int i = 0; i < 5; ++i) q.advance();  // the step has yet to run
+            CHECK_EQ(q.rerunPending(), true);
+            CHECK_EQ(q.stage().window.text.plain(), saved->shown.window.text.plain());
             q.rerunStep();
+            CHECK_EQ(q.backlog().size(), size_t{1});
             CHECK_EQ(q.rerunPending(), false);
             CHECK_EQ(q.stage().window.revealed < all, true);
             for (int i = 0; i < 200; ++i) q.tick();
@@ -3750,7 +3754,18 @@ void testVoicesAndShake() {
             CHECK_EQ(q.inputReady(), true);
             for (int i = 0; i < 6; ++i) q.revealAll(), q.advance(), q.tick();
             CHECK_EQ(q.stage().window.text.plain(), std::string("Go on"));
+            // Another story starts while a step's text has not reached its wait: its log is its own.
             const auto page = q.capture();
+            {
+                ScenePlayer t(assets, vars2);
+                t.holdRerun(true);
+                t.load(*saved, 0, 0);
+                t.start("vo");
+                CHECK_EQ(t.rerunPending(), false);
+                t.tick();
+                CHECK_EQ(t.backlog().size(), size_t{1});
+                CHECK_EQ(t.backlog().front().styled && t.backlog().front().styled->plain() == t.stage().window.text.plain(), true);
+            }
             ScenePlayer r(assets, vars2);
             r.load(*page, 0, 0);
             CHECK_EQ(r.stage().window.wipeFrom, size_t{2});
