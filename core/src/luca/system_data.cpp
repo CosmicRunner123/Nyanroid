@@ -1,0 +1,190 @@
+#include "nyan/luca/system_data.hpp"
+
+#include <algorithm>
+#include <utility>
+
+#include "nyan/luca/save_stream.hpp"
+
+namespace nyan::luca {
+
+namespace {
+
+// {u32 size, bytes}: how all of it is kept.
+void writeSized(SaveWriter& out, ByteSpan bytes) {
+    out.u32(static_cast<uint32_t>(bytes.size()));
+    out.bytes(bytes);
+}
+
+ByteSpan readSized(SaveReader& in) {
+    const uint32_t size = in.u32();
+    return in.bytesOrRest(size);
+}
+
+void addFlags(Bytes& to, size_t at, size_t size, ByteSpan from) {
+    size = std::min(size, from.size());
+    for (size_t i = 0; i < size && at + i < to.size(); ++i) to[at + i] |= from[i];
+}
+
+void copy(Bytes& to, ByteSpan from) { std::copy_n(from.begin(), std::min(from.size(), to.size()), to.begin()); }
+
+size_t flagBytes(int32_t count) { return count > 0 ? (static_cast<size_t>(count) + 7) / 8 : 0; }
+
+}  // namespace
+
+SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile)
+    : counts_(counts),
+      namesWithoutFile_(std::move(namesWithoutFile)),
+      pictures_(kPictureBytes),
+      music_(kMusicBytes),
+      scripts_(kScriptBytes),
+      choices_(kChoices),
+      endingChoices_(kChoices) {
+    counts_.choiceFlags = std::clamp(counts_.choiceFlags, 0, static_cast<int32_t>(kChoices));
+}
+
+bool SystemData::flag(const Bytes& flags, int number, int count) {
+    const size_t bit = static_cast<size_t>(number) - 1;
+    return number >= 1 && number <= count && bit / 8 < flags.size() && (flags[bit / 8] >> bit % 8 & 1) != 0;
+}
+
+void SystemData::setFlag(Bytes& flags, int number, int count) {
+    const size_t bit = static_cast<size_t>(number) - 1;
+    if (number >= 1 && number <= count && bit / 8 < flags.size()) flags[bit / 8] |= static_cast<uint8_t>(1 << bit % 8);
+}
+
+int SystemData::item(const Bytes& choices, int choice) const {
+    return choice >= 0 && choice < counts_.choiceFlags ? choices[static_cast<size_t>(choice)] - 1 : -1;
+}
+
+void SystemData::setItem(Bytes& choices, int choice, int item) {
+    if (choice >= 0 && choice < counts_.choiceFlags && item >= -1) {
+        choices[static_cast<size_t>(choice)] = static_cast<uint8_t>(static_cast<uint32_t>(item) + 1);
+    }
+}
+
+Bytes SystemData::write(const Parts& parts) {
+    SaveWriter out;
+    out.u32(0);  // room for a head: the reader skips as many bytes
+
+    const VariableStore& v = parts.variables;
+    writeSized(out, v.systemBits);
+    writeSized(out, v.systemBytes);
+    out.u32(static_cast<uint32_t>(v.systemShorts.size() * 2));
+    for (uint16_t value : v.systemShorts) out.u16(value);
+    out.u32(static_cast<uint32_t>(v.systemInts.size() * 4));
+    for (int32_t value : v.systemInts) out.u32(static_cast<uint32_t>(value));
+
+    writeSized(out, pictures_);
+    writeSized(out, music_);
+
+    int scripts = 0;
+    while (parts.readFlags.record(scripts + 1)) ++scripts;
+    out.u16(static_cast<uint32_t>(scripts));
+    for (int script = 1; script <= scripts; ++script) {
+        const ReadFlags::Record& record = *parts.readFlags.record(script);
+        out.string(parts.scripts.nameOf(script));
+        for (size_t set = 0; set < record.count.size(); ++set) {
+            const size_t size = flagBytes(record.count[set]);
+            writeSized(out, size > 0 ? ByteSpan(parts.readFlags.flags).subspan(static_cast<size_t>(record.start[set]) / 8, size)
+                                     : ByteSpan{});
+        }
+    }
+
+    const size_t choices = static_cast<size_t>(counts_.choiceFlags);
+    out.u32(static_cast<uint32_t>(choices));
+    out.bytes(ByteSpan(choices_).first(choices));
+    out.bytes(ByteSpan(endingChoices_).first(choices));
+
+    out.u8(kLanguages);
+    for (size_t language = 0; language < kLanguages; ++language) {
+        for (size_t which : {1, 0}) {  // string variable 3 comes first
+            const std::vector<std::u16string>& names = parts.names[which];
+            std::u16string_view name = language < names.size() ? std::u16string_view(names[language]) : std::u16string_view{};
+            name = name.substr(0, 63);  // the length is a signed byte
+            out.u8(static_cast<uint32_t>(name.size() * 2));
+            for (char16_t c : name) out.u16(c);
+        }
+    }
+
+    writeSized(out, scripts_);
+    out.u32(0);  // records of the engine's tasks would follow, as in config.dat; no task has one
+    out.u32(0);
+    known_ = true;
+    return out.take();
+}
+
+void SystemData::read(ByteSpan data, const Parts& parts) {
+    const bool first = !std::exchange(known_, true);
+    SaveReader in(data);
+    in.skip(in.u32());
+
+    VariableStore& v = parts.variables;
+    addFlags(v.systemBits, 0, v.systemBits.size(), readSized(in));
+    const ByteSpan bytes = readSized(in);
+    SaveReader shorts(readSized(in));
+    SaveReader ints(readSized(in));
+    if (first) {
+        copy(v.systemBytes, bytes);
+        for (uint16_t& value : v.systemShorts) value = shorts.u16(value);
+        for (int32_t& value : v.systemInts) value = ints.i32(value);
+    }
+
+    addFlags(pictures_, 0, pictures_.size(), readSized(in));
+    addFlags(music_, 0, music_.size(), readSized(in));
+
+    const int scripts = in.i16();
+    for (int i = 0; i < scripts; ++i) {
+        const std::string name = in.string();
+        if (name.empty()) break;
+        const ReadFlags::Record* record = parts.readFlags.record(parts.scripts.numberOf(name));
+        for (size_t set = 0; set < 4; ++set) {
+            const ByteSpan flags = readSized(in);
+            if (record && record->start[set] >= 0) {
+                addFlags(parts.readFlags.flags, static_cast<size_t>(record->start[set]) / 8, flagBytes(record->count[set]), flags);
+            }
+        }
+    }
+
+    if (const uint32_t choices = in.u32()) {
+        const ByteSpan chosen = in.bytesOrRest(choices);
+        const ByteSpan beforeEnd = in.bytesOrRest(choices);
+        if (first) {
+            copy(choices_, chosen);
+            copy(endingChoices_, beforeEnd);
+        }
+    }
+    if (!first) return;
+
+    const int languages = in.i8();
+    for (int language = 0; language < languages; ++language) {
+        for (size_t which : {1, 0}) {
+            const int size = in.i8();
+            const ByteSpan name = in.bytes(size > 0 ? static_cast<size_t>(size) : 0);
+            // The exes ask for the count here, not for the language: with the three they write no name is ever taken.
+            if (size <= 0 || languages >= static_cast<int>(kLanguages)) continue;
+            std::vector<std::u16string>& names = parts.names[which];
+            if (names.size() < kLanguages) names.resize(kLanguages);
+            std::u16string text;
+            for (size_t i = 0; i + 1 < name.size(); i += 2) text.push_back(static_cast<char16_t>(readLE16(&name[i])));
+            names[static_cast<size_t>(language)] = std::move(text);
+        }
+    }
+    for (size_t language = static_cast<size_t>(std::max(languages, 0)); language < kLanguages; ++language) {
+        for (std::vector<std::u16string>& names : parts.names) {
+            if (language < names.size()) names[language] = language < namesWithoutFile_.size() ? namesWithoutFile_[language] : u"";
+        }
+    }
+    copy(scripts_, in.bytes(in.u32()));
+}
+
+bool SystemData::same(ByteSpan a, ByteSpan b) {
+    const auto rest = [](ByteSpan data) {
+        SaveReader in(data);
+        in.skip(in.u32());
+        return in.bytes(in.remaining());
+    };
+    const ByteSpan x = rest(a), y = rest(b);
+    return std::equal(x.begin(), x.end(), y.begin(), y.end());
+}
+
+}  // namespace nyan::luca

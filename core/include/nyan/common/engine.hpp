@@ -13,6 +13,7 @@ enum class Engine {
     WA2,  // White Album 2's engine (Leaf)
     Diesel,  // Nitroplus's Diesel Engine (Full Metal Daemon Muramasa, You and Me and Her, ...)
     InnocentGrey,  // Innocent Grey's engine (the four Flowers games)
+    Luca,  // Prototype's Luca System (Kanon, AIR, LUNARiA, Cartagra, Summer Pockets, ...), its 64-bit version
 };
 
 // The engine's name as shown to the user ("CatSystem2").

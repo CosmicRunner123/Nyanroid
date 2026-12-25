@@ -1,0 +1,125 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "nyan/common/bytes.hpp"
+#include "nyan/common/file_source.hpp"
+
+namespace nyan::luca {
+
+struct ExeSection {
+    std::string name;
+    uint64_t address = 0;  // in memory, at the preferred base
+    uint32_t size = 0;     // in memory
+    uint64_t fileOffset = 0;
+    uint32_t fileSize = 0;  // what lies past it is 0 when the exe starts
+};
+
+// One resource. Types and ids are numbers or names; a number is written "#16".
+struct ExeResource {
+    std::string type;
+    std::string id;
+    uint16_t language = 0;
+    uint64_t address = 0;
+    uint32_t size = 0;
+};
+
+// The exe's version resource (VERSIONINFO).
+struct ExeVersion {
+    std::array<uint16_t, 4> file{};     // 1.5.0.6 = {1, 5, 0, 6}
+    std::array<uint16_t, 4> product{};
+    std::vector<std::pair<std::string, std::string>> strings;  // of the first language: ProductName, FileVersion, ...
+
+    std::string text(std::string_view key) const;  // "" if there is none
+    std::string fileText() const;                  // "1.5.0.6", as the engine's log prints it
+};
+
+// A 64-bit Windows exe as a file to look things up in: what the engine keeps in the exe (tables, names, pictures,
+// shaders) is read from the player's own copy, so none of it is part of Nyanroid. Addresses are the ones the exe is
+// linked for. Only the headers are read at the start.
+//
+// SummerPocketsRB.exe stores its code encrypted; its data sections and resources are plain.
+class ExeImage {
+public:
+    // Throws nyan::Error if the file is not a 64-bit exe or its headers are damaged.
+    ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name);
+
+    const std::string& name() const { return name_; }
+    uint64_t base() const { return base_; }
+    uint32_t timestamp() const {
+        return timestamp_;
+    }  // seconds since 1970, from the linker: tells one build from another
+    const std::vector<ExeSection>& sections() const { return sections_; }
+
+    // Whether the bytes lie in one section.
+    bool contains(uint64_t address, uint64_t length) const;
+    // The bytes as they are when the exe starts; throws nyan::Error if they don't lie in one section.
+    Bytes read(uint64_t address, size_t length) const;
+    uint8_t u8(uint64_t address) const { return read(address, 1)[0]; }
+    uint16_t u16(uint64_t address) const { return readLE16(read(address, 2).data()); }
+    uint32_t u32(uint64_t address) const { return readLE32(read(address, 4).data()); }
+    int32_t i32(uint64_t address) const { return static_cast<int32_t>(u32(address)); }
+    uint64_t u64(uint64_t address) const;
+    float f32(uint64_t address) const;
+    double f64(uint64_t address) const;
+    // The string at the address, up to its 0; throws if it doesn't end in its section.
+    std::string string(uint64_t address) const;
+    // The same for UTF-16, as UTF-8.
+    std::string wideString(uint64_t address) const;
+
+    const std::vector<ExeResource>& resources() const { return resources_; }
+    // The first resource of this type and id, compared without regard to ASCII case; nullptr if there is none.
+    const ExeResource* resource(std::string_view type, std::string_view id) const;
+    Bytes read(const ExeResource& resource) const { return read(resource.address, resource.size); }
+    // The resource as a file that reads from the exe.
+    std::shared_ptr<RandomAccessFile> open(const ExeResource& resource) const;
+
+    // All zeros if the exe has none.
+    const ExeVersion& version() const { return version_; }
+
+private:
+    const ExeSection* sectionOf(uint64_t address, uint64_t length) const;
+    void readResources(uint64_t address, uint32_t size);
+
+    std::shared_ptr<RandomAccessFile> file_;
+    std::string name_;
+    uint64_t base_ = 0;
+    uint32_t timestamp_ = 0;
+    std::vector<ExeSection> sections_;
+    std::vector<ExeResource> resources_;
+    ExeVersion version_;
+};
+
+// Reads a VERSIONINFO resource; throws nyan::Error if it is damaged.
+ExeVersion readExeVersion(ByteSpan data);
+
+// UTF-16 to UTF-8; half a surrogate pair becomes U+FFFD.
+std::string utf16ToUtf8(std::u16string_view text);
+
+// ---- Which game an exe is ----
+
+enum class LucaGame { Unknown, Kanon, Cartagra, SummerPocketsRB };
+
+struct LucaExe {
+    LucaGame game = LucaGame::Unknown;
+    // The very build whose code was read. Another build of the same game keeps its tables at other addresses, so
+    // nothing may be looked up by address there.
+    bool knownBuild = false;
+};
+
+// Goes by the product name in the version resource, and by the timestamp for the build.
+LucaExe identifyExe(const ExeImage& exe);
+
+// Whether the exe holds the engine's shader archive (resource type "PAK", id 134), as every Luca System exe does.
+bool isLucaExe(const ExeImage& exe);
+
+// The Luca System exe in the game's folder; "" if there is none. A game folder can hold other exes too.
+std::string findLucaExe(const GameFolder& folder);
+
+}  // namespace nyan::luca

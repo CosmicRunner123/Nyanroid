@@ -5,6 +5,7 @@
 
 #include "nyan/diesel/game_data.hpp"
 #include "nyan/ig/game_files.hpp"
+#include "nyan/luca/game_files.hpp"
 #include "nyan/wa2/assets.hpp"
 
 namespace nyan {
@@ -27,6 +28,7 @@ const char* engineName(Engine engine) {
     case Engine::WA2: return "WA2";
     case Engine::Diesel: return "Diesel";
     case Engine::InnocentGrey: return "Innocent Grey";
+    case Engine::Luca: return "Luca System";
     }
     return "unknown";
 }
@@ -42,6 +44,8 @@ std::optional<Engine> detectEngine(const GameFolder& folder) {
     // Innocent Grey: script.iga, an IGA0 archive, beside plugin/Script.dll (it reads script.iga's
     // first bytes).
     if (ig::isGameFolder(folder, names)) return Engine::InnocentGrey;
+    // Luca System: files/SCRIPT.PAK beside files/PARAM.PAK (it reads SCRIPT.PAK's first bytes).
+    if (luca::isGameFolder(folder)) return Engine::Luca;
     // CatSystem2: KIF archives (.int), which its asset index loads.
     if (hasExtension(names, ".int")) return Engine::CatSystem2;
     return std::nullopt;

@@ -46,6 +46,14 @@ if(BUILD_TESTING)
   target_link_libraries(nyan_ig_tests PRIVATE nyan_core)
   add_test(NAME nyan_ig_tests COMMAND nyan_ig_tests)
 
+  # Luca System, on made-up data: one file per area (tests/luca).
+  add_executable(nyan_luca_tests tests/luca/main.cpp tests/luca/files_tests.cpp tests/luca/framework_tests.cpp
+    tests/luca/images_tests.cpp tests/luca/saves_tests.cpp tests/luca/script_tests.cpp tests/luca/sound_tests.cpp
+    tests/luca/text_tests.cpp)
+  target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
+  target_include_directories(nyan_luca_tests PRIVATE core/src)
+  add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)
+
   # The renderer's message layout, on made-up text: an OpenGL ES context from SDL's offscreen
   # driver (the desktop player's SDL); without one the tests are skipped.
   if(TARGET nyan_render AND TARGET SDL3::SDL3-static)
@@ -53,6 +61,13 @@ if(BUILD_TESTING)
     target_link_libraries(nyan_render_tests PRIVATE nyan_render SDL3::SDL3-static ${CMAKE_DL_LIBS})
     add_test(NAME nyan_render_tests COMMAND nyan_render_tests)
     set_tests_properties(nyan_render_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
+
+    # Luca System's drawing, on made-up pictures, with the same kind of context.
+    add_executable(nyan_luca_render_tests tests/luca/render_main.cpp tests/luca/render_tests.cpp)
+    target_link_libraries(nyan_luca_render_tests PRIVATE nyan_render SDL3::SDL3-static ${CMAKE_DL_LIBS})
+    target_include_directories(nyan_luca_render_tests PRIVATE render/src/luca)
+    add_test(NAME nyan_luca_render_tests COMMAND nyan_luca_render_tests)
+    set_tests_properties(nyan_luca_render_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
   endif()
 endif()
 

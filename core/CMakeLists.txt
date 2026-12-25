@@ -173,6 +173,35 @@ add_library(nyan_core STATIC
   src/ig/natives_localiser.cpp
   src/ig/natives_fanpatch.cpp
   src/ig/host.cpp
+  # Luca System (Kanon, AIR, LUNARiA, Cartagra, Summer Pockets, LOOPERS)
+  src/luca/pak_archive.cpp
+  src/luca/exe_image.cpp
+  src/luca/game_files.cpp
+  src/luca/params.cpp
+  src/luca/lzw.cpp
+  src/luca/cz_image.cpp
+  src/luca/font_info.cpp
+  src/luca/bgmovie.cpp
+  src/luca/random.cpp
+  src/luca/script_file.cpp
+  src/luca/script_ops.cpp
+  src/luca/script_vars.cpp
+  src/luca/script_vm.cpp
+  src/luca/text_tags.cpp
+  src/luca/text_layout.cpp
+  src/luca/image_motion.cpp
+  src/luca/draw.cpp
+  src/luca/ogg_tags.cpp
+  src/luca/sound_player.cpp
+  src/luca/save_stream.cpp
+  src/luca/save_info.cpp
+  src/luca/save_file.cpp
+  src/luca/config_file.cpp
+  src/luca/system_data.cpp
+  src/luca/fiber.cpp
+  src/luca/frame_clock.cpp
+  src/luca/input.cpp
+  src/luca/task.cpp
   src/third_party_impl.cpp
 )
 
@@ -181,6 +210,8 @@ target_include_directories(nyan_core
   PRIVATE src ${PROJECT_SOURCE_DIR}/third_party)
 
 target_link_libraries(nyan_core PUBLIC ZLIB::ZLIB)
+find_package(Threads REQUIRED)  # luca/cz_image.cpp decodes big pictures on several threads
+target_link_libraries(nyan_core PUBLIC Threads::Threads)
 if(ANDROID)
   target_link_libraries(nyan_core PRIVATE log)  # PhaseTimes
 endif()
@@ -213,6 +244,13 @@ set_source_files_properties(src/cs2/particle.cpp PROPERTIES COMPILE_OPTIONS "-ff
 set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Innocent Grey's tweens and animated sprites: the Script.dlls' x87 double operations, unfused.
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# Luca System's movements, clock and gestures: the exes' SSE float operations, unfused.
+set_source_files_properties(src/luca/image_motion.cpp src/luca/frame_clock.cpp src/luca/input.cpp
+                            PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# Its fibers change the stack by hand, which a hardware shadow stack does not allow.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")
+  set_source_files_properties(src/luca/fiber.cpp PROPERTIES COMPILE_OPTIONS "-fcf-protection=none")
+endif()
 # Vendored single-header libraries: don't hold them to our warning level.
 set_source_files_properties(src/third_party_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 
