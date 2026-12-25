@@ -195,10 +195,11 @@ void Parts::drawPart(const TextureRef& ref, float x, float y, float w, float h, 
     services_.canvas->drawRect(p, px, py, w, h, u, v, sw, sh);
 }
 
-void Parts::drawPieces(const TextureRef& ref, std::span<const Piece> pieces, int mode) {
+void Parts::drawPieces(const TextureRef& ref, std::span<const Piece> pieces, int mode, uint32_t over) {
     if (!ref) return;
     Canvas& canvas = *services_.canvas;
     DrawParams p = paramsFor(ref, mode);
+    p.color2 = over;
     canvas.beginBatch(p, p.texture, static_cast<int>(pieces.size()) * 4);
     for (const Piece& c : pieces)
         canvas.batchRect(p, c.color[0], c.color[1], c.color[2], c.color[3], c.x, c.y, c.w, c.h, c.u, c.v, c.sw, c.sh);
@@ -410,8 +411,9 @@ Parts::Pieces Parts::windowPieces(const std::array<Cell, 9>& cells, int edge, in
     return out;
 }
 
-void Parts::windowFrame(const TextureRef& picture, const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha) {
-    drawPieces(picture, windowPieces(cells, edge, x, y, w, h, alpha, atX(picture), atY(picture)), kModeNormal);
+void Parts::windowFrame(const TextureRef& picture, const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha,
+                        uint32_t over) {
+    drawPieces(picture, windowPieces(cells, edge, x, y, w, h, alpha, atX(picture), atY(picture)), kModeNormal, over);
 }
 
 void Parts::bar(const TextureRef& picture, const std::array<Cell, 3>& cells, int x, int y, int w, int alpha) {
@@ -575,7 +577,7 @@ void Parts::number(int size, int x, int y, int w, unsigned value, uint32_t color
 
 // ---- Plain shapes ---------------------------------------------------------------------------------------------------
 
-void Parts::outline(float x, float y, float w, float h, uint32_t color) {
+void Parts::outline(float x, float y, float w, float h, const std::array<uint32_t, 4>& corners) {
     Canvas& canvas = *services_.canvas;
     if (canvas.origin().task) {
         x += canvas.origin().x;
@@ -587,8 +589,9 @@ void Parts::outline(float x, float y, float w, float h, uint32_t color) {
     if (!canvas.selectFill(kModeNormal)) return;
     const float right = (w - 1.0f) + x, bottom = (h - 1.0f) + y, z = canvas.baseZ();
     const float points[8][2] = {{x, y}, {right, y}, {right, y}, {right, bottom}, {right, bottom}, {x, bottom}, {x, bottom}, {x, y - 1.0f}};
+    const uint32_t colors[8] = {corners[0], corners[1], corners[1], corners[3], corners[3], corners[2], corners[2], corners[0]};
     const uint32_t offset = canvas.allocate(sizeof(FillVertex) * 8);
-    for (uint32_t i = 0; i < 8; ++i) canvas.put(offset + i * uint32_t{sizeof(FillVertex)}, FillVertex{color, points[i][0], points[i][1], z});
+    for (uint32_t i = 0; i < 8; ++i) canvas.put(offset + i * uint32_t{sizeof(FillVertex)}, FillVertex{colors[i], points[i][0], points[i][1], z});
     canvas.drawLines(offset, 4);
 }
 

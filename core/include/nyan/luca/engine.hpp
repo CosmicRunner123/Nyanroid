@@ -19,8 +19,11 @@ class App;
 class AllOut;
 class BackToTitle;
 class BootLogo;
+class CGGallery;
+class ChapterSelect;
 class ClearSave;
 class Dialog;
+class EndingList;
 class EvScroll;
 class Exit;
 class LanguageIndicator;
@@ -31,9 +34,12 @@ class ManualHelp;
 class MessageLog;
 class MessageWin;
 class Movie;
+class Movies;
+class Music;
 class OptionsMenu;  // class cOptions; Options are the settings themselves
 class SaveDataMan;
 class SaveLoad;
+class ScenarioSelect;
 class Screen;
 class Script;
 class SelectWin;
@@ -97,6 +103,7 @@ public:
     Dialog& dialog3();
     Exit& exit();
     LanguageIndicator& languageIndicator();
+    LanguageList& languageList();  // not in CARTAGRA.exe
     LogVoice& logVoice();
     Manual& manual();
     ManualHelp& manualHelp();
@@ -112,6 +119,14 @@ public:
     SystemMenu& systemMenu();
     TitleMenu& titleMenu();
     Trophy& trophy();
+    // The extras: pages of the title. The last three are only there in the game that has them (CARTAGRA.exe; LUNARiA.exe; AIR.exe);
+    // elsewhere they throw nyan::Error.
+    CGGallery& cgGallery();
+    Movies& movies();
+    Music& music();
+    EndingList& endingList();
+    ChapterSelect& chapterSelect();
+    ScenarioSelect& scenarioSelect();
 
 private:
     struct State;

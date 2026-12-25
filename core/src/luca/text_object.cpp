@@ -927,6 +927,26 @@ int languageWithText(const std::array<std::u16string, 3>& texts, int language) {
     return kTextJapanese;
 }
 
+void drawTexts(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts) {
+    const int language = languageWithText(texts, fonts.fonts().language);
+    const TextFont* const font = fonts.find(static_cast<int>(size), language);
+    if (font) fonts.draw(*font, x, y, size, color, texts[static_cast<size_t>(language)]);
+}
+
+void drawTextsCentred(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts) {
+    const int language = languageWithText(texts, fonts.fonts().language);
+    const TextFont* const font = fonts.find(static_cast<int>(size), language);
+    if (font) fonts.drawCentred(*font, x, y, size, color, texts[static_cast<size_t>(language)]);
+}
+
+void drawTexts(FontStore& fonts, float x, float y, const StringLook& look, const std::array<std::u16string, 3>& texts,
+               int fontLanguage) {
+    const int current = fonts.fonts().language;
+    const TextFont* const font =
+        fonts.find(static_cast<int>(look.height), languageWithText(texts, fontLanguage == kTextDefaultLanguage ? current : fontLanguage));
+    if (font) fonts.draw(*font, x, y, look, texts[static_cast<size_t>(languageWithText(texts, current))]);
+}
+
 LanguageTexts::LanguageTexts(Services& services) : services_(services) {
     for (auto& t : texts_) t = std::make_unique<Text>(services);
 }

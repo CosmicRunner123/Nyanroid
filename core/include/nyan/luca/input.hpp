@@ -359,6 +359,9 @@ public:
     // Everything held now is used from the next frame on, until it is let go; so is a key pressed in the frame after
     // that. Kanon.exe 0x141074428.
     void useHeldFromNextFrame() { useAllNext_ = true; }
+    // Ctrl means something else for so many frames: the message window and Exit set it, update() counts it down once the actions
+    // of its frame are known. MotionFrame::skipKeyOff and GoOnMoment::ctrlIsOff ask for it, too. Kanon.exe 0x141075711.
+    int ctrlOff = 0;
 
     // The keys an action has in this frame, and whether one of them was pressed or is held. Kanon.exe 0x14014bb60 also
     // keeps the down key from hiding the window while the voice list of the log is open; its caller has to do that.

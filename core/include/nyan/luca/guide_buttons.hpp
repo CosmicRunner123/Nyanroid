@@ -95,6 +95,9 @@ public:
     void update(bool enabled);
     // It was tapped. Keeps saying so until somebody has asked, and from then on until the next update(). Kanon.exe 0x140220260.
     bool pressed(int id);
+    // As if it had been tapped: pressed() says so from the next update() on, without glow and sound. Written out in Kanon.exe
+    // 0x14030e820 and 0x14030e6d0 (cOptions).
+    void press(int id);
     bool has(int id) const;             // 0x1402202a0
     bool usable(int id) const;          // 0x1402202d0
     void setState(int id, State state); // 0x14021fad0

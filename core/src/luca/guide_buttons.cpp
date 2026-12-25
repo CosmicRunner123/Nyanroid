@@ -343,6 +343,10 @@ bool GuideButtons::pressed(int id) {
     return false;
 }
 
+void GuideButtons::press(int id) {
+    if (Entry* const e = find(id)) e->countdown = 1;
+}
+
 void GuideButtons::setState(int id, State state) {
     for (Entry& e : entries_)
         if (e.id == id) e.state = state;

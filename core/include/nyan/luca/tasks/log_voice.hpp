@@ -133,6 +133,11 @@ public:
     void resetFields() override;           // Kanon.exe 0x1401bb2d0
     void onJump() override { end(); }      // Kanon.exe 0x1401bb2f0
 
+    // ---- wanted by others
+    // The line is over because the script jumps away from it: as when the player goes on, but the script doesn't run on, and
+    // the task ends. Written out where it is needed: LUNARiA.exe 0x1402f9d8e (ChapterSelect).
+    void endForJump();
+
     // Set by the engine before the first frame.
     LogVoiceStage* stage = nullptr;
 

@@ -522,7 +522,8 @@ void PictureEffects::columnsFromLeft(const EffectPicture& p, float time, int len
 
 void PictureEffects::columnsFromRight(const EffectPicture& p, float time, int length, bool otherSide) {
     if (!ready(p, length)) return;
-    // AIR.exe 0x140114c00 has narrower strips, and lets 1.8 times as many run at a time.
+    // AIR.exe 0x140114c00 has narrower strips, each starts 1.6 instead of 0.8 after its neighbour, and the time counts for 1.8 times
+    // as many of them.
     const int s = p.steps > 0 ? p.steps : services_.width / (rules_.narrowRightStrips ? 40 : 32);
     if (s <= 0) return;
     const int n = truncated(p.width / whole(s));
@@ -530,7 +531,7 @@ void PictureEffects::columnsFromRight(const EffectPicture& p, float time, int le
     float v = (whole(running + s) * time / whole(length) + 2.0f) * 10.0f;
     for (int i = n; i >= 0; --i) {
         const int cw = std::min(truncated(v / 10.0f), s);
-        v += -8.0f;
+        v += rules_.narrowRightStrips ? -16.0f : -8.0f;
         if (cw <= 0) continue;
         const float at = whole(i * s);
         if (otherSide)

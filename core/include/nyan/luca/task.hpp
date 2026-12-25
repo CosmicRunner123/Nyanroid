@@ -318,8 +318,9 @@ enum class TaskRule {
     KeepsAutoMode,    // +0xdb8: a click does not end auto mode
     NoLanguageChange,  // +0xdbc
     NoButtonHelp,     // +0xdca
+    StillMoves,       // +0xdb9: the script's WAIT for the pictures waits for it, too (Kanon.exe 0x1401ef830)
 };
-inline constexpr int kTaskRules = 13;
+inline constexpr int kTaskRules = 14;
 
 // A task with the engine's opening phases and what the scenario needs to know about it (class cTask). All tasks a
 // player can see are of this kind; the script's TASK command starts those the game's _task file names.
@@ -395,6 +396,9 @@ public:
     virtual void setStartedInScript(bool started) { startedInScript = started; }
 
     Phase phase() const { return phase_; }
+    // Started, and still in the phase that opens it: the message window and the script wait for the screen then. Kanon.exe
+    // 0x140060910.
+    bool opening() const { return startedWithParents() && usesPhases && phase_ == Phase::Open; }
     // The order in which the tasks were made (+0xdd0).
     int number() const { return number_; }
     // The script may go on past the TASK command that started it. Kanon.exe 0x14015e160, CARTAGRA.exe 0x1401bb290.

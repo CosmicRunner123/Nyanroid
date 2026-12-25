@@ -325,6 +325,7 @@ void Keys::update(const InputFrame& frame, int wheel) {
     if (stickXUsed && std::abs(stickX) < 0.5f) stickXUsed = false;
     if (stickYUsed && std::abs(stickY) < 0.5f) stickYUsed = false;
     updateActions(frame);
+    if (ctrlOff > 0) --ctrlOff;
 }
 
 void Keys::updateRepeat(double units) {
@@ -363,7 +364,7 @@ void Keys::updateRepeat(double units) {
 void Keys::updateActions(const InputFrame& frame) {
     for (int i = 0; i < kActions; ++i) {
         const Action action = static_cast<Action>(i);
-        const bool off = frame.skipKeysOff && (action == Action::SkipWhileHeld || action == Action::RewindWhileHeld);
+        const bool off = (frame.skipKeysOff || ctrlOff != 0) && (action == Action::SkipWhileHeld || action == Action::RewindWhileHeld);
         actions_[static_cast<size_t>(i)] = off ? 0 : assignedTo(action) & ~(neverActions | frame.ownKeys);
     }
     withheld_ = {};

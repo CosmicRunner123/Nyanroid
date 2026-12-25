@@ -407,4 +407,20 @@ void LogVoice::leaveLine() {
     }
 }
 
+// LUNARiA.exe 0x1402f9d8e to 0x1402f9e6c.
+void LogVoice::endForJump() {
+    stage->pushHistory();
+    stage->nextTextPlace();
+    if (stage->context().read(kKeepsTexts) == 0 && (marks.undo || !marks.goesOn)) stage->endMessageBlock();
+    if (services_.options->keepVoice == 0 && !keepsVoice_) stage->sounds().stopVoices();
+    keepsVoice_ = false;
+    mode_ = -1;
+    stage->markLogTexts();
+    if (!marks.goesOn) {
+        stage->clearLineTimes();
+        stage->forgetVoiceToRepeat();
+    }
+    end();
+}
+
 }  // namespace nyan::luca

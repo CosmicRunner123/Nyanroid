@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "nyan/luca/ogg_tags.hpp"
@@ -301,6 +303,12 @@ public:
     // Forgets fades that were to start later.
     void dropLaterFades() { laterFadeOut_ = laterFadeStop_ = -1; }
 
+    // ---- wanted by others
+    // Counts instead of the options' volume (0..32768) as long as it is set: the music page has one of its own (Kanon.exe
+    // 0x1400822d0 sets +0xb8 to 0 and glides the fader at +0x20; the page has that fader and puts its value here in every
+    // frame). The title takes it away again (0x14031fdc0, +0xb8 = the options' number).
+    std::optional<int> ownVolume;
+
 private:
     friend class SoundPlayer;
 
@@ -462,6 +470,13 @@ struct SoundRecord {
     bool sounded = false;  // mode 4: it has played already
 };
 
+// All records of one script context (Kanon.exe +0xb60, +0xc10, +0x24e0; CARTAGRA.exe +0xb88, +0xc30, +0x2448).
+struct SoundRecords {
+    SoundRecord music;
+    std::array<SoundRecord, SoundPlayer::kEffects> effects;
+    uint32_t picked = 0;  // effect channels that SE commands in a row have picked; every other command clears it
+};
+
 // What the sound commands look at besides the sounds; the script fills it in before it runs commands.
 struct SoundMoment {
     bool fast = false;     // the script runs without showing anything (Kanon.exe 0x140095c50)
@@ -516,15 +531,19 @@ public:
 // The sound commands (sound.md section 6). Operands that a script leaves out have the values the structs start with.
 class ScriptSounds {
 public:
-    explicit ScriptSounds(SoundPlayer& player) : player_(player) {}
+    // With the main context's records (Context::sounds), which have to outlive it: the channels' volumes follow them.
+    ScriptSounds(SoundPlayer& player, SoundRecords& records)
+        : music(records.music), effects(records.effects), picked(records.picked), player_(player) {}
+    // With records of its own.
+    explicit ScriptSounds(SoundPlayer& player) : ScriptSounds(player, std::make_unique<SoundRecords>()) {}
     ~ScriptSounds();
     ScriptSounds(const ScriptSounds&) = delete;
     ScriptSounds& operator=(const ScriptSounds&) = delete;
 
     // The script's state.
-    SoundRecord music;
-    std::array<SoundRecord, SoundPlayer::kEffects> effects;
-    uint32_t picked = 0;  // effect channels that SE commands in a row have picked; every other command clears it
+    SoundRecord& music;
+    std::array<SoundRecord, SoundPlayer::kEffects>& effects;
+    uint32_t& picked;
 
     SoundMoment moment;
     // A command waits for a sound (Kanon.exe 0x1414dffe8 = 1): keys count as skipping then. The script clears it when
@@ -652,9 +671,11 @@ public:
     bool restore(const std::array<SoundRecord, SoundPlayer::kEffects>& before, bool stepBack);
 
 private:
+    ScriptSounds(SoundPlayer& player, std::unique_ptr<SoundRecords> own) : ScriptSounds(player, *own) { own_ = std::move(own); }
     bool play(SoundChannel& channel, const SoundRecord& record);
     bool fastRun() const;
 
+    std::unique_ptr<SoundRecords> own_;
     SoundPlayer& player_;
     uint32_t frameTaken_ = 0;  // channels playEffect() has picked itself in this frame (Kanon.exe 0x140593b20)
 };

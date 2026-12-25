@@ -160,6 +160,14 @@ private:
 // Kanon.exe 0x14017d3a0, 0x14017d190.
 int languageWithText(const std::array<std::u16string, 3>& texts, int language);
 
+// A plain string in the current language, or in the one that stands for it, with the font for that one. Kanon.exe
+// 0x14009a000, LUNARiA.exe 0x140099fe0, AIR.exe 0x14009a480; around x: Kanon.exe 0x14009a170.
+void drawTexts(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts);
+void drawTextsCentred(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts);
+// In any look; the font may be the one for another language than the text's (-1 = the current one). Kanon.exe 0x14009a0a0.
+void drawTexts(FontStore& fonts, float x, float y, const StringLook& look, const std::array<std::u16string, 3>& texts,
+               int fontLanguage = kTextDefaultLanguage);
+
 // The same text in the three languages, of which the current one is drawn: a change of language needs no new layout.
 struct LanguageTexts {
     explicit LanguageTexts(Services& services);

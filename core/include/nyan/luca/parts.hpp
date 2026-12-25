@@ -110,7 +110,9 @@ public:
 
     // A window's frame from any picture of nine cells, the middle ones stretched. It reaches `edge` pixels beyond the
     // rectangle on every side. Kanon.exe 0x140099d80, LUNARiA.exe 0x140099b30, AIR.exe 0x14009a200.
-    void windowFrame(const TextureRef& picture, const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha);
+    // `over`: a second colour laid over it, its alpha is the amount (DrawParams::color2): a dialog's mask is its frame in white.
+    void windowFrame(const TextureRef& picture, const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha,
+                     uint32_t over = 0);
     static Pieces windowPieces(const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha, float atX, float atY);
 
     // The same with a single row of three cells, left, middle and right: `w` wide and as high as they are. LUNARiA.exe
@@ -148,7 +150,9 @@ public:
     // ---- plain shapes
 
     // A line of one pixel around a rectangle. Kanon.exe 0x1400961b0.
-    void outline(float x, float y, float w, float h, uint32_t color);
+    void outline(float x, float y, float w, float h, uint32_t color) { outline(x, y, w, h, {color, color, color, color}); }
+    // Of one colour per corner; the options' pages have it written out (Kanon.exe 0x14004b670).
+    void outline(float x, float y, float w, float h, const std::array<uint32_t, 4>& corners);
     // A bar with ends as round as a ball of this radius; w and h are at least the ball's. Kanon.exe 0x140096670 and
     // AIR.exe 0x140096cf0 (always 32), LUNARiA.exe 0x140096400 (always 44), CARTAGRA.exe 0x1400ee860.
     void ball(int radius, float x, float y, float w, float h, uint32_t color);
@@ -208,7 +212,7 @@ private:
     bool open(TextureRef& ref, std::string_view name);
     float atX(const TextureRef& ref) const;
     float atY(const TextureRef& ref) const;
-    void drawPieces(const TextureRef& ref, std::span<const Piece> pieces, int mode);
+    void drawPieces(const TextureRef& ref, std::span<const Piece> pieces, int mode, uint32_t over = 0);
     void drawPart(const TextureRef& ref, float x, float y, float w, float h, float u, float v, float sw, float sh, int alpha,
                   uint32_t color = 0xffffffff);
     const TextureRef& padRef(uint64_t keys);

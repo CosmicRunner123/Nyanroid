@@ -1213,13 +1213,13 @@ void wipeTests() {
     q = s.draw([&] { s.effects.columnsFromRight(p, 30.0f, 60, false); });
     CHECK(q.size() == 32 && at(q[0], 1243, 0, 37, 720));
     {
-        // AIR.exe: strips of 32, 40 of them, 1.8 times as many at a time: ((72 + 32) * 30 / 60 + 2) * 10 = 540.
+        // AIR.exe: strips of 32, 40 of them, the time for 1.8 times as many: ((72 + 32) * 30 / 60 + 2) * 10 = 540, 16 less for each.
         Stage air(LucaGame::Air);
         TextureRef r;
         air.store.create(r, 1280, 720, kFormatColor, nullptr);
         const EffectPicture a = picture(*r.texture());
         q = air.draw([&] { air.effects.columnsFromRight(a, 30.0f, 60, false); });
-        CHECK(q.size() == 40 && at(q[0], 1248, 0, 32, 720) && at(q[39], 10, 0, 22, 720));
+        CHECK(q.size() == 33 && at(q[0], 1248, 0, 32, 720) && at(q[13], 833, 0, 31, 720) && at(q[32], 255, 0, 1, 720));
     }
     // The middle: 16 strips to each side, ((16 + 40) / 2 + 2) * 10 = 300.
     q = s.draw([&] { s.effects.columnsFromMiddle(p, 30.0f, 60); });

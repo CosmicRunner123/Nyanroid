@@ -16,6 +16,7 @@
 
 namespace nyan::luca {
 
+class Context;  // context.hpp: a ScriptVm with everything else the exe keeps in a context
 class ScriptMachine;
 class ScriptVm;
 
@@ -62,6 +63,9 @@ public:
     // in the four exes that can be read.
     virtual int32_t gameValue(ScriptVm& /*vm*/, int32_t /*number*/) { return 0; }
     virtual void setGameValue(ScriptVm& /*vm*/, int32_t /*number*/, int32_t /*value*/) {}
+    // The main context was reset, and with it the values that tasks keep in it (Context::taskValues): the parts that own them
+    // go back, too (their slot 20). CARTAGRA.exe 0x1401de760 alone does this.
+    virtual void taskValuesReset(ScriptVm& /*vm*/) {}
     // `@name(1,2)` and `task::name` in expressions; nothing if there is no such function or task. Neither Kanon.exe nor
     // CARTAGRA.exe has functions. The name is given as written; the exe compares without regard to ASCII case.
     // CARTAGRA.exe 0x1402031f0 also knows "task::name.isRunning" when no task has that whole name: whether the task
@@ -163,6 +167,13 @@ class ScriptVm {
 public:
     // A copy takes over everything but which context is the main one (Kanon.exe 0x140180a50).
     explicit ScriptVm(ScriptMachine& machine, bool main = false);
+    ScriptVm(const ScriptVm&) = default;
+    ScriptVm& operator=(const ScriptVm&) = default;
+    virtual ~ScriptVm() = default;
+
+    // For ScriptHost's functions, which get this class: in a running game every context is a Context but the one that runs
+    // the scripts with the engine's tables (nullptr).
+    virtual Context* asContext() { return nullptr; }
 
     ScriptMachine& machine() const { return *machine_; }
     ScriptHost& host() const { return machine_->host(); }

@@ -58,6 +58,7 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
             rules.opensWithoutRows = true;
             rules.rollsByTime = true;
             rules.pressHolds = true;
+            rules.lineBelowSlider = true;
             rules.touchIsRemembered = false;
             rules.stillMouseIsQuiet = true;
             rules.pageHasActions = true;
@@ -81,13 +82,16 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
 
 // ---- the page
 
-// Kanon.exe 0x14003ec10. The page's pictures and lights belong to its drawing, which is not here yet.
+// Kanon.exe 0x14003ec10.
 OptionsPage::OptionsPage(Services& services, Host& host, const OptionsLayout& placed)
     : hints(services), layout(placed), nameWidth(placed.nameWidth), choicesWidth(placed.choicesWidth),
-      rowHeight(placed.rowHeight), rowGap(placed.rowGap), nextY(placed.viewTop), services_(services), host_(host) {
+      rowHeight(placed.rowHeight), rowGap(placed.rowGap), nextY(placed.viewTop), arrowLeft(services), arrowRight(services),
+      icons(services), services_(services), host_(host) {
     rules = optionsPageRulesFor(services.game);
     hints.setUp(GuideButtons::kLeft);
     selectedSince = hoverSince_ = lastValueSound_ = services.motion.time;
+    for (const uint32_t colour : placed.look.edge[0])
+        if (colour >> 24 != 0) iconNameX = -placed.rowGap;
 }
 
 OptionsPage::Row& OptionsPage::addRow() {

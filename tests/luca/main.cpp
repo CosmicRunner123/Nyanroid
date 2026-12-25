@@ -19,6 +19,13 @@ void slideScreenTests();
 void optionsPageTests();
 void sceneTasksTests();
 void motionTests();
+void imageTests();
+void imageUpdateTests();
+void imageDrawTests();
+void layerTests();
+void itemSelectTests();
+void itemsLayoutTests();
+void itemSelectDrawTests();
 }  // namespace luca_tests
 
 int main() {
@@ -38,6 +45,13 @@ int main() {
     luca_tests::optionsPageTests();
     luca_tests::sceneTasksTests();
     luca_tests::motionTests();
+    luca_tests::imageTests();
+    luca_tests::imageUpdateTests();
+    luca_tests::imageDrawTests();
+    luca_tests::layerTests();
+    luca_tests::itemSelectTests();
+    luca_tests::itemsLayoutTests();
+    luca_tests::itemSelectDrawTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;

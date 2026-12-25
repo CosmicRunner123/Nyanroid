@@ -2,6 +2,7 @@
 // 0x14004b430 and from what the other exes do differently; the step was also run against the exes' own on random pages, see
 // private/docs/luca-trace/options-page.md.
 
+#include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/options_page.hpp"
 
 #include "check.hpp"
@@ -39,6 +40,7 @@ struct Page {
     Services services;
     OptionsLayout layout;
     TestHost host;
+    std::unique_ptr<ImageWorld> world;  // a page has pictures
     std::unique_ptr<OptionsPage> page;
 
     explicit Page(int rows, LucaGame game = LucaGame::Kanon) {
@@ -47,6 +49,7 @@ struct Page {
         services.game = game;
         services.motion.time = 1000.0;
         layout.place(1280, 720);
+        world = std::make_unique<ImageWorld>(services, imageRulesFor(game));
         page = std::make_unique<OptionsPage>(services, host, layout);
         for (int i = 0; i < rows; ++i) {
             OptionsPage::Row& row = page->addRow();

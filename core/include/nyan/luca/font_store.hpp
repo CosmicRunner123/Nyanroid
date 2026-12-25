@@ -101,7 +101,8 @@ public:
     void setLanguage(int language);
 
     const TextFonts& fonts() const { return fonts_; }
-    // Kanon.exe 0x1400f0ca0. `language` -1 = the current one; ch < 0: any character.
+    // Kanon.exe 0x1400f0ca0. `language` -1 = the current one; ch < 0: any character
+    // (0x140056790 is that, for a size in the current language).
     const TextFont* find(int size, int language = kTextDefaultLanguage, int ch = -1, int family = 0) const;
     // CARTAGRA.exe's fonts for its own screens, by size (18, 20, 40, 42, 44; Chinese 42, 44): 0x1417c1c38 and on; nullptr if
     // the game has none of the size.

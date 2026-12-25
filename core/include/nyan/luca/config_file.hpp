@@ -79,8 +79,8 @@ struct Options {
     int unused = 1;            // +0x154 / +0x160: kept, nothing reads it
     // A finger drawn to the right skips in the message window and jumps forward outside of it, to the left it goes back.
     // If set, the other way round.
-    bool swipeReversed = false;  // +0x30: outside the window
-    bool dragReversed = false;   // +0x34: inside
+    int swipeReversed = 0;     // +0x30: outside the window
+    int dragReversed = 0;      // +0x34: inside
     int twoFingers = -1;       // +0xbc / +0xc8: 0 hides the window, 1 switches the language
 
     // ---- The game's own ----

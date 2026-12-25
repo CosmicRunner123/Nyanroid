@@ -5,26 +5,92 @@
 // 0x140048b70 on, LUNARiA.exe 0x14003ffb0 on, AIR.exe 0x14003f0c0 on). The options, the volume pages of the music and
 // movie players, the sample voice window and the system menu each fill one with rows and call step() once a frame.
 //
-// This file and options_page.cpp hold the page itself: rows, scrolling, selecting and changing values. What makes the rows
-// (Kanon.exe 0x14004ce00 to 0x140051020) and what draws them (0x140046800, 0x14004ac70, 0x14004ad00, 0x14004b670, 0x14004c6a0
-// to 0x14004cc80) is not in them yet: TODO.
+// options_page.cpp holds the page itself: rows, scrolling, selecting and changing values; options_page_rows.cpp what makes the
+// rows, options_page_draw.cpp what draws them.
 
 #include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/guide_buttons.hpp"
+#include "nyan/luca/image.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/parts.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
+
+struct TextFont;  // text_layout.hpp
+class ImageList;  // image_list.hpp
+class OptionsPage;
+
+// How the rows look: more globals that every page of a game shares, filled in by the options' INIT, too (Kanon.exe
+// 0x140303b90). The values here are the ones the exe is linked with. Colours of four are those of the corners: top left, top
+// right, bottom left, bottom right. A picture that has none loaded (Image::stateNow() -1) isn't there.
+struct OptionsDrawing {
+    using Colours = std::array<uint32_t, 4>;
+    struct Cut {
+        int16_t x = 0, y = 0, w = 0, h = 0;
+        bool empty() const { return w == 0 || h == 0; }
+    };
+    static constexpr Colours all(uint32_t colour) { return {colour, colour, colour, colour}; }
+
+    // ---- behind a row: [1] for a row that belongs to the one above it (Row::joined)
+    int radius = 0;                                                      // 0x140583abc: 0 = a plain box
+    int insetX = 0, insetY = 0;                                          // 0x140bfb460, 0x140bfb464
+    std::array<Colours, 2> back{all(0xffffffff), all(0xffffffff)};       // 0x140507f30
+    std::array<Colours, 2> light{all(0xffdcd2ff), all(0xffdcd2ff)};      // 0x140507f50: over the selected one
+    std::array<Colours, 2> edge{};                                       // 0x140bfb420: alpha 0 = there is none
+    std::array<Colours, 2> lightEdge{};                                  // 0x140bfb440
+    bool steadyLight = false;                                            // 0x140583aa9
+    uint32_t line = 0xffc6c8b8;                                          // 0x140507e9c: below a row (Row::lineBelow)
+
+    // ---- the texts
+    std::array<uint32_t, 2> name{0xff000000, 0xff000000};                // 0x140507fe8
+    int choiceDown = 0;                                                  // 0x140bfb47c
+    Colours choice = all(0xff3c3c3c), chosen = all(0xff000000);          // 0x140507f70, 0x140507f80
+    uint32_t choiceOutline = 0, chosenOutline = 0;                       // 0x140bfb468, 0x140bfb46c: alpha 0 = none
+    Colours label = all(0);                                              // 0x140507f90: of steps; all alpha 0 = as `choice`
+    int numberX = 0, numberY = 0;                                        // 0x140bfb490, 0x140bfb494: the value beside steps
+
+    // ---- the box around the chosen one
+    Image* sheet = nullptr;        // 0x140bf2b60: the picture the cuts below are from
+    std::array<Cut, 3> box{};      // 0x140bf6770: left end, middle (made as wide as it takes), right end
+    int boxX = 0;                  // 0x140bfb478
+    int boxCloser = 0;             // 0x140583ab8
+    bool boxFitsText = false;      // 0x140583aae: as wide as the text, else as its place
+
+    // ---- sliders and steps
+    Cut knobOfSteps, knobOfSlider;                       // 0x140bf67b8, 0x140bf67c0: a picture, or else a box of knobW x knobH
+    int knobW = 0, knobH = 0;                            // 0x140bf67c8
+    int knobX = 0, knobY = 0;                            // 0x140bf6810
+    int knobRadius = 0;                                  // 0x140583acc
+    Colours knob = all(0), knob5 = all(0), knob2 = all(0), knob3 = all(0);  // 0x140bf67d0, 0x140bf67e0, 0x140bf67f0, 0x140bf6800:
+                                                         // of the frame styles 1, 5, 2 and 3 (Parts::frame), one over the other
+    int trackShift = 0, trackDown = 0;                   // 0x140583ab0 (not of the knob), 0x140583ab4
+    uint32_t tick = 0x80736ace, tickMark = 0xff3c3c3c, tickOver = 0;           // 0x140507fb0, 0x140507fb4, 0x140507fb8
+    int tickLength = 0, tickMarkLength = 0;              // 0x140583ad0, 0x140583ad4: 0 = as the screen's size has it
+    std::array<uint32_t, 3> groove{0x80736ace, 0x00736ace, 0x50ffffff};        // 0x140507fa0: top, middle, bottom
+    std::array<uint32_t, 3> filled{0x50614cff, 0xff617eff, 0x50614cff};        // 0x140507fc0
+
+    // ---- the scroll bar
+    int barWidth = 8;                                    // 0x1404e7cfc
+    int barX = 0, barY = 0;                              // 0x140bf2b50
+    int barMargin = 0;                                   // 0x140583ad8: at its ends
+    int barKnobX = 0, barKnobY = 0;                      // 0x140bf2b58
+    uint32_t barLine = 0xff4a5480, barKnob = 0xffc2c3dc, barKnobRing = 0;      // 0x140507fd0, 0x140507fd4, 0x140507fd8
+
+    // Draws a knob instead: its place, and whether the row is grey. 0x140bfb4a0 (steps) and 0x140bfb4e0 (slider).
+    std::function<void(OptionsPage&, int x, int y, bool grey)> drawKnobOfSteps, drawKnobOfSlider;
+};
 
 // Where the rows stand on the screen: globals that every page of a game shares (Kanon.exe 0x1404e7ce0 to 0x1404e7d10 and
 // 0x140583ae0 to 0x140583b00). The values here are the ones the exe is linked with; the options' INIT (Kanon.exe
@@ -42,6 +108,8 @@ struct OptionsLayout {
     int marginY = 0;          // 0x140507ea4
     int topExtra = 0;         // 0x140bfb474: beside `top` when the height follows from the screen
     int scrollExtra = 0;      // 0x140bf2b4c: added at the end of the scrolling
+
+    OptionsDrawing look;
 
     // What place() makes of them.
     int viewTop = 0;          // 0x140583b00, 0x140583ae8, 0x140583af4
@@ -90,6 +158,8 @@ struct OptionsPageRules {
     bool languageByIndex = false;
     // A row that comes under a mouse that stays where it is makes no sound.
     bool stillMouseIsQuiet = false;
+    // A slider has a line below it, as steps have (CARTAGRA.exe 0x14005b480).
+    bool lineBelowSlider = false;
 };
 OptionsPageRules optionsPageRulesFor(LucaGame game);
 
@@ -120,13 +190,37 @@ public:
         kDefaultsToo = 0x3ef,
     };
 
+    // How a text of a row looks in one language (0x20 bytes). The makers of the rows have tables of three (Kanon.exe
+    // 0x140572f60 for names, 0x140572fc0 for choices).
+    struct TextLook {
+        const TextFont* font = nullptr;  // +0x00: of the first of three only; null = the game's font of this size
+        int size = 0;                    // +0x08
+        float stretch = 1.0f;            // +0x0c: how much wider it is taken to be
+        int down = 0;                    // +0x10
+        int spacing = 0;                 // +0x14
+        int lineSpacing = 0;             // +0x18
+    };
+    using TextLooks = std::array<TextLook, 3>;
+    // The start value isn't marked (row +0xd94).
+    static constexpr int kNoMark = static_cast<int>(0xcccccccc);
+
     // One row, 0x15f8 bytes (Kanon.exe 0x14003e7d0).
     struct Row {
         int index = 0;                   // +0x00
+        const TextFont* nameFont = nullptr;    // +0x08
+        const TextFont* choiceFont = nullptr;  // +0x10
+        std::array<int, 3> down{};       // +0x1c: of the texts, by language like all of these
+        std::array<int, 3> nameSize{};   // +0x28
+        std::array<float, 3> nameStretch{};  // +0x34
+        std::array<int, 3> spacing{};    // +0x40
+        std::array<int, 3> lineSpacing{};  // +0x4c
+        std::array<int, 3> choiceSize{};  // +0x58
+        std::array<float, 3> choiceStretch{};  // +0x64
         Kind kind = Kind::Choices;       // +0x7c
         Texts name;                      // +0x80
         Texts help;                      // +0xf8
         int y = 0;                       // +0x170: in the page, the first one at viewTop
+        float stepWidth = 0.0f;          // +0x174: from one place of a slider or of steps to the next
         int height = 0;                  // +0x178
         int places = 0;                  // +0x17c: how many a value has side by side; 0 = the row has no value
         std::array<TouchAreas, 3> areas; // +0xdc0: of the choices or of the slider's places, by language
@@ -138,9 +232,23 @@ public:
         int lowest = 0;                  // +0xd9c
         int span = 0;                    // +0xda0: from the lowest to the highest
         bool reversed = false;           // +0xda4: the highest value is at the left
+        // How wide the choices are, by language (+0x180).
+        std::array<std::array<int, 256>, 3> widths{};
+        float shownAs = std::numeric_limits<float>::quiet_NaN();  // +0xd80: what the number beside steps is multiplied with; NaN =
+                                                                  // it is shown as it is, with its sign
+        int mark = kNoMark;              // +0xd94: the value whose place is marked
+        int stepsFrom = 0;               // +0xda8: where a slider's places begin, from the names' right end
+        int boxWider = 0;                // +0xdac: the box around the chosen one, at both sides
+        int boxLeast = 0;                // +0xdb0: it is at least so wide, 0 = 280
+        bool joined = false;             // +0xdb4: belongs to the row above it: both have one name
         bool wraps = false;              // +0xdb8
         bool fixed = false;              // +0xdba: can't be changed here
         bool grey = false;               // +0xdbb: nor now
+        bool greyBox = false;            // +0xdbc: only the box around the chosen one is
+        bool lineBelow = false;          // +0xdbd
+        int trackDown = 0;               // only LUNARiA.exe +0xdb8: a slider's track stands so much lower (0x140049ee7)
+        Image* picture = nullptr;        // +0x10a8: Kind::Wrapping: the choices are parts of it
+        const OptionsDrawing::Cut* cuts = nullptr;  // +0x10b0: these
 
         std::vector<Texts> choices;      // +0x1018: an empty one can't be chosen
         std::array<bool, 256> usable{};  // +0x12b8: of the choices
@@ -151,11 +259,13 @@ public:
         std::function<void(Row&)> onExtra2;   // +0x14b8
         std::function<void(Row&)> onTap;      // +0x14f8: instead of onAction, for a tap
         std::function<void(Row&)> onFrame;    // +0x1538: every frame, first thing
+        std::function<void(Row&, int x, int y)> onDraw;  // +0x1578: last thing of the row's drawing, with its place
         int actionSound = 0;             // +0x15b8, 0 = none
         int helpSound = 0;               // +0x15bc
         int extra1Sound = 0;             // +0x15c0
         int extra2Sound = 0;             // +0x15c4
         int tapSound = 0;                // +0x15c8
+        std::u16string numberFormat;     // +0x15d0: of the number beside steps with `shownAs`; empty = the exe's own
     };
 
     // The rest of the engine as a page needs it. Whoever owns the pages gives them one. All but the questions are called from
@@ -203,11 +313,49 @@ public:
 
     // Adds an empty row at the end; its maker fills it.
     Row& addRow();
+
+    // ---- options_page_rows.cpp. Each adds a row with the next place on the page and gives it back, for what only some rows
+    // have. `value` is the setting itself; the exe's other parameters, always 0 for its callers, are read by nobody.
+    // `count` choices side by side, each with the same share of the width, or with the width that its text begins with in
+    // brackets ("[120]text"). Below 0: the first choice stands for the highest value. `choices`: `count` of them, or none.
+    // Kanon.exe 0x14004d600, CARTAGRA.exe 0x140058030, LUNARiA.exe 0x14004df20, AIR.exe
+    // 0x14004d880.
+    Row& addChoices(const TextLooks& nameLook, const TextLooks& choiceLook, const Texts& name, const Texts& help, int count, int* value,
+                    const std::vector<Texts>& choices, bool lineBelow);
+    // Choices that share the width by how wide their texts are. Kanon.exe 0x14004e870, CARTAGRA.exe 0x140059310, LUNARiA.exe
+    // 0x14004f120, AIR.exe 0x14004eb70.
+    Row& addChoicesByWidth(const TextLooks& nameLook, const TextLooks& choiceLook, const Texts& name, const Texts& help, int count, int* value,
+                           const std::vector<Texts>& choices);
+    // Places from 0 to `highest`, `step` apart, with a text below some of them (Kind::Steps1). Below 0: the highest is at the
+    // left. Kanon.exe 0x14004f590, CARTAGRA.exe 0x140059ec0, LUNARiA.exe 0x14004fd20, AIR.exe 0x14004f830.
+    Row& addSteps(const TextLooks& nameLook, const TextLooks& labelLook, const Texts& name, const Texts& help, int highest, int step, int* value,
+                  bool wraps, const std::vector<Texts>& labels);
+    // Places from `lowest` to `lowest + span` with a number at the left (Kind::Steps2): volumes, sample voice. `shownAs`,
+    // `format`: Row::shownAs, numberFormat. Kanon.exe 0x1400501e0, CARTAGRA.exe 0x14005a9b0, LUNARiA.exe 0x140050820, AIR.exe
+    // 0x1400503c0.
+    Row& addLevels(const TextLooks& nameLook, const TextLooks& labelLook, const Texts& name, const Texts& help, int lowest, int span, float shownAs,
+                   int* value, const std::vector<Texts>& labels, const std::u16string& format);
+    // A slider from 0 to `highest` (Kind::Slider). Kanon.exe 0x140051020, CARTAGRA.exe 0x14005b480, LUNARiA.exe 0x1400512e0,
+    // AIR.exe 0x140050f10.
+    Row& addSlider(const TextLooks& nameLook, const Texts& name, const Texts& help, int highest, int step, int* value);
+    // A hint of the page's own; its sound, if 0, is that of the last row that has such an action. Kanon.exe 0x140051c00,
+    // CARTAGRA.exe 0x14005bf80, LUNARiA.exe 0x140051ce0, AIR.exe 0x140051a80. `widths`: by language, only in AIR.exe and
+    // CARTAGRA.exe, whose texts bring them along.
+    void addHint(int hint, uint64_t keys, const Texts& texts, int sound = 0, const std::array<int, 3>& widths = {});
+
+    // ---- options_page_draw.cpp
+    // Draws the page; `left`: how far it stands beside its place while pages slide. False: it isn't on the screen, or hasn't
+    // been opened yet. Sets `track` and `knob` for the next step(). Kanon.exe 0x140046800, CARTAGRA.exe 0x1400509a0,
+    // LUNARiA.exe 0x140047230, AIR.exe 0x140046c70.
+    bool draw(int left);
+
     const std::deque<std::unique_ptr<Row>>& rows() const { return rows_; }
     Row& row(int index) { return *rows_[static_cast<size_t>(index)]; }
     bool empty() const { return rows_.empty(); }
     // The page or its bar is in the player's hand, the help is open or a question has just come up: the list around it leaves
     // everything to it (Kanon.exe 0x140026430, and inlined in 0x1402279d0).
+    // The list has turned a page: a mouse that stood beside the rows counts as new. AIR.exe 0x140238040, CARTAGRA.exe 0x14029a670.
+    void forgetMouseBeside() { offMouseRow_ = -1; }
     bool inHand() const { return drag_ != Drag::None || barState_ != 0 || helpOpen || asked; }
 
     // One frame, in the task's fiber: reads the input, scrolls, selects, changes values and calls what the rows have. It comes
@@ -258,8 +406,33 @@ public:
     std::function<void(OptionsPage&)> onDraw;  // +0x6600: called last by whoever draws the page (0x140046800)
     std::function<void()> onPrepareDraw;       // +0x6640: called by the list the page is in, after its own (0x1402272d0)
     std::array<int, 3> helpPage{};     // +0x6d9c: which page of the help belongs here, by language
+    // +0x6688: pictures of its own, by language; ItemSelect::draw() draws them over everything. Only pages of CARTAGRA.exe
+    // have some (0x14005c1d0, 0x140369030); they belong to whoever puts them in here.
+    std::array<ImageList*, 3> pictures{};
+
+    // ---- pictures of the page
+    // For choices whose text is only an arrow, U+2190 and U+2192; one without a picture stays a text.
+    ImageRef arrowLeft, arrowRight;    // +0x58, +0x1780
+    // Beside the names of the rows with a character's volume: a face each, cut from one picture.
+    Image icons;                       // +0x2f98
+    std::vector<OptionsDrawing::Cut> iconCuts;  // +0x4d78
+    int iconX = 6, iconY = 0;          // +0x5578
+    int iconNameX = 0;                 // +0x5580: how much further to the right the name stands
+    uint32_t iconGrey = 0xff808080;    // +0x5584: its colour in a grey row
+    uint32_t iconGreyMix = 0;          // +0x5588: and what is mixed in, by its alpha
+    bool noBar = false;                // +0x65a8
+    uint32_t blink = 0;                // +0x2f70: not 0: the light over the selected row goes on and off with its bit 3
 
     bool helpOpen = false;    // Kanon.exe 0x140583aa8
+
+    // ---- wanted by others: what the pages Sound and Voice of the options set and draw() reads (tasks/options_menu_pages.cpp)
+    bool noScrollBar = false;  // +0x65a8; draw() asks at 0x1400469f6
+    // A picture beside every row that stands for one of Options::characterVolume, cut by the character's number; none
+    // without a picture in it (0x140046800, before the names; a row's name then stands in what is left of nameWidth).
+    std::unique_ptr<Image> faces;                // +0x2f98
+    std::vector<OptionsDrawing::Cut> faceCuts;   // +0x4d78
+    int facesX = 6, facesY = 0;                  // +0x5578: from the page's and the row's corner
+    std::array<int, 3> nameNarrower{};           // only CARTAGRA.exe +0x5eec: the room of the names beside them, by language
 
     // Kanon.exe 0x140583aac: a character's voice was tried from its volume row (cOptions' MAIN reads and clears it).
     bool voiceTried = false;
@@ -268,6 +441,36 @@ private:
     enum class Drag : int { Stopped = -1, None = 0, Moving = 1 };  // +0x56dc
 
     struct Gesture;  // what one step() finds out on its way, options_page.cpp
+
+    // ---- options_page_rows.cpp
+    Row& placeRow(Row& row);  // 0x14004d2d0
+    int namesEnd() const;     // where the choices begin
+
+    // ---- options_page_draw.cpp. The exe keeps the five for boxes, bar, ticks and tracks in std::functions (0x140508000 to
+    // 0x140508100) that no code ever changes. `y`: of the row on the screen, `value`: of the row, from the left.
+    bool inFront() const;                                  // the task that draws has the input
+    int rowY(const Row& row) { return static_cast<int>(static_cast<float>(row.y) - scrolled()); }
+    int valuesLeft() const;                                // where the values begin
+    void drawScrollBar();
+    void drawChoices(Row& row, int y, int value);          // Kind::Choices
+    void drawArrow(Row& row, Image& arrow, int x, int y, int lineY, int width, bool chosen);
+    void drawSteps(Row& row, int y, int value);            // Steps1, Steps2, Steps4
+    void drawFirstChoice(Row& row, int y, int value);      // Steps4
+    void drawNumber(const Row& row, int trackY, int value);  // Steps2
+    void drawLabels(const Row& row, int y, const std::array<uint32_t, 4>& colours);
+    void drawSlider(Row& row, int y, int value);           // Slider, Slider6
+    void drawParts(Row& row, int y, int value);            // Wrapping
+    void drawKnobBox(int x, int y);
+    void drawBacks();
+    void drawIcons();
+    void drawName(Row& row, int y);
+    int lightOf(const Row& row) const;
+    void drawLine(int y);                                  // 0x14004ac70
+    void drawBack(Parts::Rectangles* plain, int x, int y, int w, int h, int light, bool grey, bool joined);  // 0x14004b670
+    void drawChoiceBox(int x, int y, int w, int h, int alpha);         // 0x14004c6a0
+    void drawBar(int x, int y, int w, int h, float at, int thumb);     // 0x14004c950
+    void drawTick(Parts::Rectangles& plain, int x, int y, int kind, bool grey);  // 0x14004cc80
+    void drawTrack(int x, int y, int w, float part, bool grey);        // 0x14004ce00
 
     Row& at(int index) { return *rows_[static_cast<size_t>(index)]; }
     bool valid(int index) const { return index >= 0 && static_cast<size_t>(index) < rows_.size(); }

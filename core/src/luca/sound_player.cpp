@@ -418,6 +418,7 @@ void SoundChannel::updateLevel() {
         case Volume::Music: volume = s.music; break;
         case Volume::Voices: volume = at(s.characterVolume, 0, SoundSettings::kFull); break;
     }
+    if (ownVolume) volume = *ownVolume;
     speaker_ = now_.id != 0 ? pickSpeaker(now_.file.speakers) : -1;
     int parent = -1;
     if (speaker_ >= 0) {

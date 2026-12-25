@@ -44,7 +44,7 @@ struct EffectRules {
     bool softEdgesFromSource = false;
     // The nested frames fade by a sine (CARTAGRA.exe 0x140171120, 0x140171960) and not by a parabola.
     bool framesAreSine = false;
-    // The strips from the right are narrower and more run at a time (AIR.exe 0x140114c00).
+    // The strips from the right are narrower and start further apart (AIR.exe 0x140114c00).
     bool narrowRightStrips = false;
 
     // ---- the transition
