@@ -75,6 +75,10 @@ public:
     std::optional<FesInstance::EntryRank> inputRankAt(float x, float y, bool press = false) const;
     // The window script has a screen of its own running (a confirm dialog it started).
     bool childRunning() const { return instance_ && shown_ && instance_->childRunning(); }
+    // The entries a key is offered to, the window's scripts' among another screen's (see
+    // FesInstance::keyPress), and its release.
+    void keyEntries(std::vector<FesInstance::KeyEntry>& out);
+    void keyRelease();
     std::vector<FesInstance::Send> takeSends();
     // Tells the window the read mode (0 normal, 1 auto, 2 skip) via its MES_MODE callback: skip mode
     // or Skip to Next Option, the player's auto. The held Force Skip key is no mode to the window

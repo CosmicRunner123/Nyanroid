@@ -299,11 +299,15 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
     if (textObj.empty()) textObj = fallback.empty() ? "str" : fallback;
     L.textObject = textObj;
 
-    // Face plane: positioned at a window-image frame, sized like the face mask image's first frame.
+    // Face plane: positioned at a window-image frame, sized as its SIZE2 says (most name the face
+    // mask image's first frame).
     if (!facePlane.empty()) {
         FrameInfo fpl;
         if (frameRef(obj[facePlane]["POS2"], fpl)) {
             L.faceClip = {L.originX + fpl.x, L.originY + fpl.y, fpl.w, fpl.h};
+            FrameInfo size;
+            auto sz = obj[facePlane].find("SIZE2");
+            if (sz != obj[facePlane].end() && frameRef(sz->second, size)) L.faceClip.w = size.w, L.faceClip.h = size.h;
             // The mask: the MASK object of the face plane (`fmask $str902 ...`), else img01.
             std::string maskFile = stripExt(images[1]);
             for (const auto& [name, row] : obj) {
@@ -312,21 +316,19 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             }
             const auto& mask = framesOf(maskFile);
             auto m0 = mask.lower_bound(0);
-            // A mask frame that lies wholly outside the plane leaves the face unmasked within the
-            // plane: Amakano 1's sys_meswnd_fmask1 frame sits at (640,74) of its canvas, past the
-            // 220x240 face plane, and its faces show whole at the window's left on PC (fitted to
-            // the PC screenshots; the MASK object's own drawing is not decoded).
+            // The mask is one more picture of the plane, over the faces, where its frame sits in its
+            // canvas; its draw mode multiplies the alpha under it, inside its rectangle and the
+            // plane's (grisaia.exe 0x540390, Happiness 2's cs2.exe 0x64d550 -> 0x58e3c0). So Amakano
+            // 1's, whose frame sits past its 220x240 plane, does nothing, and its faces show whole
+            // within the plane, as on PC.
             if (m0 != mask.end()) {
                 const FrameInfo& f = m0->second;
-                if (f.x >= fpl.w || f.y >= fpl.h || f.x + f.w <= 0 || f.y + f.h <= 0) m0 = mask.end();
+                if (f.x >= L.faceClip.w || f.y >= L.faceClip.h || f.x + f.w <= 0 || f.y + f.h <= 0) m0 = mask.end();
             }
             if (m0 != mask.end()) {
                 L.faceMask = maskFile;
                 L.faceMaskId = m0->first;
-                // The mask frame's own offset within its canvas shifts the visible area.
-                L.faceClip.x += m0->second.x;
-                L.faceClip.y += m0->second.y;
-                L.faceClip.w = m0->second.w, L.faceClip.h = m0->second.h;
+                L.faceMaskRect = {L.faceClip.x + m0->second.x, L.faceClip.y + m0->second.y, m0->second.w, m0->second.h};
             }
         }
     }

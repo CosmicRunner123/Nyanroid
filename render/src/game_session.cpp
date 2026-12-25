@@ -768,6 +768,13 @@ void GameSession::wheel(int steps) {
 
 void GameSession::key(int vk, bool down) {
     const auto& km = game_->keyMap();
+    const bool confirm = km.keySlot(KeyMap::Confirm, vk) != 0;
+    const bool confirmPress = confirm && down && !std::exchange(confirmHeld_, down);
+    if (confirm && !down) {
+        confirmHeld_ = false;
+        if (auto* screen = activeScreen()) screen->keyRelease();
+        game_->windowScript().keyRelease();
+    }
     if (auto* mv = game_->movie()) {
         // Force Skip is still a held key while a movie plays: sscript asks for it each frame
         // (0x0153f4), so a press or release here counts once the movie is over.
@@ -784,17 +791,14 @@ void GameSession::key(int vk, bool down) {
     if (auto* sel = game_->selectScreen(); sel && sel == activeScreen()) {
         // At a choice the keys are the story's requests (selectButton), but for Confirm while the
         // window is up, which its state passes on to the screen (request 0, Nekopara 0x0e2e50).
-        if (down && km.keySlot(KeyMap::Confirm, vk)) {
+        if (down && confirm) {
             if (!windowHidden_) {
-                // While the window's own dialog runs (its confirm), the key is that dialog's, as a
-                // script's key goes to the newest screen it started (FesInstance::pressSkip).
-                // The engine offers a key to its input entries in the order of their priority (Nekopara's
-                // kcTaskInput 0x5e66b0 -> 0x5e7a20: those whose mask +0x10 has the keyboard's bit) until
-                // one takes it, so to the dialog's, over the choice screen's, first. Fitted: which
-                // of a script's entries have that bit is not traced.
-                auto& ws = game_->windowScript();
-                if (ws.childRunning()) ws.instance()->pressSkip();
-                else sel->top().pressSkip();
+                // The choice screen's entries and the window's scripts', its dialog's among them, by
+                // priority (FesInstance::keyPress).
+                std::vector<cs2::FesInstance::KeyEntry> entries;
+                sel->keyEntries(entries);
+                game_->windowScript().keyEntries(entries);
+                if (confirmPress) cs2::FesInstance::keyPress(std::move(entries));
             } else if (!game_->loading() && !game_->menuFading()) {
                 windowHidden_ = false;  // request 0 on the hidden window (selectButton)
                 game_->selectWindowShown(true, true);
@@ -811,14 +815,24 @@ void GameSession::key(int vk, bool down) {
         if (down && km.keySlot(KeyMap::ForceSkip, vk)) forceSkip_ = true;
         if (!down) return;
         auto& s = screen->top();
-        // Confirm is a press for the click flag (keyskip); Cancel is the right button (_CLICK_R_);
-        // scroll keys scroll.
-        if (km.keySlot(KeyMap::Confirm, vk)) s.pressSkip();
-        else if (km.keySlot(KeyMap::Cancel, vk)) s.click(mouseVX_, mouseVY_, true);
+        // Confirm is a left press on the button that has the focus (FesInstance::keyPress); Cancel is
+        // the right button (_CLICK_R_); scroll keys scroll.
+        if (confirm) {
+            std::vector<cs2::FesInstance::KeyEntry> entries;
+            screen->keyEntries(entries);
+            if (confirmPress) cs2::FesInstance::keyPress(std::move(entries));
+        } else if (km.keySlot(KeyMap::Cancel, vk)) s.click(mouseVX_, mouseVY_, true);
         scrollScreen(*screen, km, vk, false);
         return;
     }
-    if (game_->sceneRunning() && !game_->touchMode()) storyInput(vk, false, down);
+    if (!game_->sceneRunning() || game_->touchMode()) return;
+    // The window's buttons are over the story's full-screen one, for the keys as for the mouse.
+    if (confirmPress && !windowHidden_ && !game_->menuFading()) {
+        std::vector<cs2::FesInstance::KeyEntry> entries;
+        game_->windowScript().keyEntries(entries);
+        if (cs2::FesInstance::keyPress(std::move(entries))) return;
+    }
+    storyInput(vk, false, down);
 }
 
 void GameSession::storyInput(int code, bool mouse, bool down) {

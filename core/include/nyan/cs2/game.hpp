@@ -391,6 +391,11 @@ private:
         std::map<std::string, int32_t> def;
         std::vector<SoundPart> parts;
     };
+    struct VoiceEntry {
+        std::string head, archive;
+        int32_t group = 0, mastervol = 100;
+        int32_t character = -1;  // index among the voice group's entries
+    };
     // The part a sound file belongs to and its parents, top first (each with its settings key):
     // cs2.exe 0x71ae60 / 0x71af30. Empty: no part.
     using PartPath = std::vector<std::pair<const SoundPart*, std::string>>;
@@ -399,7 +404,8 @@ private:
     // sscript's level for a sound (natives 964 / 995, cs2.exe 0x71b4e0 / 0x71b790): over the part
     // and each parent, volume (or voicevol) x mastervol, 0 if muted.
     float partLevel(const PartPath& path, bool voicevol) const;
-    // The scene's sounds with soundconf.xml (sscript 0x0a35e9 each frame): their part, whether they
+    // The scene's sounds with soundconf.xml (sscript 0x0a35e9 each frame), and the FE screens' own in
+    // every game: their part, whether they
     // duck while a voice plays and their skipvol (-1: none), and the gain last sent.
     struct PlayingSound {
         PartPath path;
@@ -407,6 +413,7 @@ private:
         int32_t skipvol = -1;
         float gain = -1;
         MediaCommand::FeSound fe{};
+        const VoiceEntry* entry = nullptr;  // an FE screen's sound without soundconf.xml: its <VOICE> entry
     };
     std::map<std::pair<int, int>, PlayingSound> playingSounds_;  // (bus, channel)
     float feLevel(const PlayingSound& s) const;
@@ -676,18 +683,17 @@ private:
     uint64_t lastGlobalCheck_ = 0;
 
     // startup.xml <VOICE>: sound channels with their file prefix, group and archive.
-    struct VoiceEntry {
-        std::string head, archive;
-        int32_t group = 0, mastervol = 100;
-        int32_t character = -1;  // index among the voice group's entries
-    };
     std::vector<VoiceEntry> voices_;
     bool startupVoices_ = false;  // voices_ is startup.xml's <VOICE> (else soundconf.xml's parts)
     // The <VOICE> entry of a voice the script plays, as the engine finds it (by name).
     const VoiceEntry* voiceFor(const std::string& name) const;
-    // The entry whose <int> is the archive a sound's file is in (BGM / SE mastervol).
+    // The entry whose <int> is the archive a sound's file is in (games without a <VOICE>).
     const VoiceEntry* soundEntryFor(const std::string& asset) const;
     float volumeFor(int group, const VoiceEntry* v) const;
+    std::map<int32_t, std::string> soundGroups_;  // <SOUNDGROUP>: a <VOICE> group's type (bgm, se, voice, sysvoice)
+    bool groupMuted(const std::string& type) const;
+    float groupLevel(const std::string& type) const;
+    bool entryPlays(const VoiceEntry* v) const;
     void applyBusVolumes();
 };
 

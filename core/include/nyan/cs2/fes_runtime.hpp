@@ -230,6 +230,17 @@ public:
         // entry (0x710e10, the row's flag 0xda; see entryPri). A later `pri` command sets the value
         // alone (0x71e7e0 -> 0x6f6b00, no index), so it clears this.
         int32_t priIndex = 0;
+        // Pictures of one PRI are one sprite (see syncSprites): what this one last sent it and when.
+        struct Sent {
+            bool disp = false;
+            int32_t frame = 0, opacity = 0;
+            std::string file;
+            std::array<float, 6> place{};
+            bool operator==(const Sent&) const = default;
+        };
+        std::optional<Sent> sent;
+        uint64_t sentAt = 0;
+        int32_t spriteTwins = -1;  // its group in spriteTwins_, -1 the only one of its PRI
         // A button's input entry's age (see entryRank): the entry list keeps equal priorities in
         // the order they were added, so a lower number wins a tie. Set when the script makes its
         // objects and again when `pri` re-sends the entry; 0 for other objects.
@@ -500,8 +511,21 @@ public:
     bool asleep() const { return asleep_; }
     // Press + release at one point.
     bool click(float x, float y, bool right = false);
-    // A Confirm key press: as a left press for the click flag (see keyskipOn_), on the topmost script.
-    void pressSkip();
+    // The Confirm key (action 0, the left button's). A button's input entry takes every device (its
+    // mask is 7: grisaia.exe 0x4afd20, Amakano 2 SS+'s exe 0x5cb810, Nekopara's cs2.exe 0x5de8d0),
+    // and only the mouse is tested against its rectangle (0x4b8e70, 0x5e7a20), so a key goes to the
+    // enabled entries of every script from the highest priority down until one takes it. The entry's
+    // script (grisaia.exe 0x4fa0f0, amakanoPE.exe 0x530c00, Nekopara 0x62bec0, message 9) hears a left
+    // press on the button it has the focus on, whichever entry it was: `_CLICK_L_` its id (-1
+    // without one), the click flag, its PUSH_L. Its script takes the key when it has that PUSH_L,
+    // else as `sendbtn` says. The scroll bars' entries are left out.
+    struct KeyEntry {
+        EntryRank rank;
+        FesInstance* script;
+    };
+    void keyEntries(std::vector<KeyEntry>& out);  // this script's and its children's, one a script: its highest
+    static bool keyPress(std::vector<KeyEntry> entries);  // true when a script took it
+    void keyRelease();  // RELEASE_L to the button a key pressed (message 10), here or in a child
     // Runs a block synchronously as an engine callback, with arguments in \0, \1, ...
     void invoke(const std::string& label, const std::vector<int32_t>& args = {});
     bool hasLabel(const std::string& label) const { return script_.labels.count(label) != 0; }
@@ -813,6 +837,18 @@ private:
     std::set<std::string> hostSkipped_;
     int32_t textEndX_ = 0, textEndY_ = 0;
     bool proportionalReset_ = false;  // the script is for the string engine whose `reset` is proportional
+    // A script's images and buttons send their pictures to one drawing task under the key PRI << 16 |
+    // the script task's id, whatever plane they are in: the PRI of their #OBJECT row, which a later
+    // `pri` does not change (amakanoPE.exe 0x5320e0 -> 0x559040, message 0x113 at 0x4f91d0, the key
+    // +0x284 of 0x6032e0; grisaia.exe 0x4c2d90, REBELLIONS.exe 0x486d50, Yukikoi 0x54cb90, Amakano 2
+    // 0x585820 and Nekopara 0x5f3ad0 make the same key). So two of one PRI are one sprite: each update
+    // of either puts its picture, place, opacity and display into it (0x5fc690 -> 0x5fcd90), a hidden
+    // one too, and one without a picture removes it (0x114). An update is sent when something in it
+    // changed (+0x10, +0x24), in the order the objects are defined in.
+    void syncSprites();
+    bool replaced(const Object& o) const;
+    std::vector<std::vector<size_t>> spriteTwins_;
+    uint64_t spriteSeq_ = 0;
     int32_t scrollFlags_[4] = {0, 0, 0, 0};
     uint64_t scrollAt_ = 0;
     void logMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
@@ -963,6 +999,7 @@ private:
     void fireEvent(const Object& o, const std::string& event);
 
     // Click identifiers: 0 = no click this frame, -1 = clicked empty space, else the object's uid.
+    const Object* keyPressed_ = nullptr;  // the button the Confirm key pressed
     int32_t clickL_ = 0, clickR_ = 0;
     uint64_t clickAt_ = 0;    // frame of the last click
     bool clickRead_ = false;  // the script read a click identifier this frame

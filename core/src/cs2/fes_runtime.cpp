@@ -658,6 +658,16 @@ void FesInstance::createObjects() {
             if (row.values.count("PRI")) o->priIndex = wholeArray && o->element ? o->index : 0;
         }
     }
+    std::map<int32_t, std::vector<size_t>> keys;
+    for (size_t i = 0; i < objects_.size(); ++i) {
+        const Object& o = objects_[i];
+        if (o.priColumn && (o.type == "IMAGE" || o.type == "BUTTON" || o.type == "CIMAGE")) keys[o.pri + o.priIndex].push_back(i);
+    }
+    for (auto& [key, twins] : keys) {
+        if (twins.size() < 2) continue;
+        for (size_t i : twins) objects_[i].spriteTwins = static_cast<int32_t>(spriteTwins_.size());
+        spriteTwins_.push_back(std::move(twins));
+    }
     // The input entries: each button's is added by its first update (see entryRank), in the
     // order the objects are made here; the low button's with them.
     for (auto& o : objects_) {
@@ -909,9 +919,13 @@ void FesInstance::tick(uint64_t frame) {
     if (child_) child_->tick(frame);
     if (exited_) return;
     struct InTick {
-        bool& flag;
-        ~InTick() { flag = false; }
-    } inTick{inTick_ = true};
+        FesInstance& fes;
+        ~InTick() {
+            fes.inTick_ = false;
+            if (!fes.asleep_ && !fes.spriteTwins_.empty()) fes.syncSprites();
+        }
+    } inTick{*this};
+    inTick_ = true;
     // Asleep (see setAsleep), the update does nothing (cs2.exe 0x5b4d0c: `CMP [EDI+0x454],0; JNZ`):
     // no statements, no waits checked; a `wait N` falls due by the clock once it wakes.
     // PARTICLE objects' layers are tasks of their own: they update whatever the script does.
@@ -1524,6 +1538,12 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         // `getconf <var> <key> [sub...]`, `setconf <value> <key> [sub...]`, e.g. `getconf 450 play 3 7`.
         std::string key = t[2];
         for (size_t i = 3; i < t.size(); ++i) key += " " + std::to_string(num(t[i]));
+        if (t[2] == "play" && t.size() > 3) {
+            // `play <g> [c]` is <VOICE> entry g + c (grisaia.exe 0x5f26a0: < 0x30): the Amakano 1 games
+            // write a character's as `play 3+<c>`. Kept as `play <g>` for the first three, else `play 3 <c>`.
+            const int32_t n = num(t[3]) + (t.size() > 4 ? num(t[4]) : 0);
+            key = n < 3 ? "play " + std::to_string(n) : "play 3 " + std::to_string(n - 3);
+        }
         if (t[2] == "fshadow") {
             // `fshadow <n>`: the text edge's switches, n at most 2, which is the next setting, the
             // bold flag (cs2.exe 0x77c800 / 0x77d770 index +0xf8f8 by 4 n; see Game).
@@ -1975,11 +1995,11 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // A SOUND object's opacity is its volume (`blend <v>`): the script's `fade` motion
         // (`oneshot fade motFade p[<frames>] p[<from>] p[<to>]`) fades the sound. Amakano 2's flow script fades the
         // title music out this way before starting the game.
-        if (o.type == "SOUND" && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
+        if ((o.type == "SOUND" || o.type == "SNDTABLE") && (sc->second.primitive == "motFade" || sc->second.primitive == "pAlpha")) {
             using K = MediaCommand::Kind;
             bool fade = sc->second.primitive == "motFade";
             // On the object's own channel and bus, as its `play` (see soundChannel).
-            MediaCommand c{o.group == "voice" ? K::VoiceVolume : soundIsBgm(o) ? K::BgmVolume : K::SeVolume, soundChannel(o)};
+            MediaCommand c{o.type == "SNDTABLE" || soundIsBgm(o) ? K::BgmVolume : o.group == "voice" ? K::VoiceVolume : K::SeVolume, soundChannel(o)};
             if (fade) {
                 c.fadeFrames = static_cast<uint32_t>(std::max(0, num(prim.size() > 0 ? prim[0] : "0")));
                 c.fromVolume = std::clamp(num(prim.size() > 1 ? prim[1] : "0"), 0, 100);
@@ -2047,6 +2067,20 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             return;
         }
     }
+    // A sound's `blend <v>` sets its own volume, `fade <frames> <from> <to>` moves it: the object's
+    // opacity, given to it by the same motion step as a picture's (grisaia.exe 0x5c9550 -> +0x13c)
+    // and sent by the sync each frame.
+    auto soundLevel = [&](MediaCommand::Kind kind, int32_t ch) {
+        MediaCommand c{kind, ch};
+        const bool fade = m == "fade";
+        if (fade) {
+            c.fadeFrames = static_cast<uint32_t>(std::max(0, arg(0, 0)));
+            c.fromVolume = std::clamp(arg(1, 100), 0, 100);
+        }
+        c.volume = std::clamp(arg(fade ? 2 : 0, 100), 0, 100);
+        o.soundVolume = c.volume;
+        media_.push_back(c);
+    };
     if (o.type == "SNDTABLE") {
         // The music room's track list (`#OBJECT CHANNEL GROUP ...`: a BGM channel).
         using K = MediaCommand::Kind;
@@ -2056,6 +2090,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             const auto& t = o.tracks[static_cast<size_t>(o.idIndex)];
             if (t.first.empty()) return;
             MediaCommand c{K::PlayBgm, ch, t.first, o.repeat};
+            c.volume = o.soundVolume;  // `blend`'s, as a SOUND's below
             c.fe = feSound(o);
             // The sound sync (0x662630) stops the channel before a new file unless crossfade is on;
             // with it the new file starts with the crossfade's frames. The same file just plays.
@@ -2110,9 +2145,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         } else if (m == "repeat") {
             o.repeat = arg(0, 1) != 0;
         } else if (m == "blend" || m == "fade") {
-            MediaCommand c{K::BgmVolume, ch};
-            c.volume = std::clamp(arg(m == "fade" ? 2 : 0, 100), 0, 100);
-            media_.push_back(c);
+            soundLevel(K::BgmVolume, ch);
         } else {
             unhandled("SNDTABLE." + m);
         }
@@ -2149,10 +2182,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             media_.push_back({voice ? K::StopVoice : bgm ? K::StopBgm : K::StopSe, ch, "", false,
                               static_cast<uint32_t>(arg(0, 0))});
         } else if (m == "blend" || m == "fade") {
-            MediaCommand c{voice ? K::VoiceVolume : bgm ? K::BgmVolume : K::SeVolume, ch};
-            c.volume = std::clamp(arg(m == "fade" ? 2 : 0, 100), 0, 100);
-            o.soundVolume = c.volume;
-            media_.push_back(c);
+            soundLevel(voice ? K::VoiceVolume : bgm ? K::BgmVolume : K::SeVolume, ch);
         }
         return;
     }
@@ -3140,6 +3170,31 @@ void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out) cons
     }
 }
 
+void FesInstance::syncSprites() {
+    for (auto& twins : spriteTwins_) {
+        for (size_t i : twins) {
+            Object& o = objects_[i];
+            if (o.mask) continue;
+            Object::Sent now;
+            now.disp = o.disp;
+            now.frame = o.frame();
+            now.opacity = opacity(o, frame_);
+            now.file = str(o.file);
+            const Affine t = transform(o, frame_);
+            now.place = {t.a, t.b, t.c, t.d, t.tx, t.ty};
+            if (o.sent == now) continue;
+            o.sent = std::move(now);
+            o.sentAt = ++spriteSeq_;
+        }
+    }
+}
+
+bool FesInstance::replaced(const Object& o) const {
+    if (o.spriteTwins < 0) return false;
+    const auto& twins = spriteTwins_[static_cast<size_t>(o.spriteTwins)];
+    return std::any_of(twins.begin(), twins.end(), [&](size_t i) { return objects_[i].sentAt > o.sentAt; });
+}
+
 std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     std::vector<FesQuad> out;
     // Debugging: NYAN_FES_DUMP=<frame> lists every object's state at that frame.
@@ -3464,10 +3519,11 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         // its sprites in order into its own buffer (0x64d550, Cyanotype cs2.exe 0x64d340) and one
         // with a draw mode 1..4 multiplies the alpha already there by its picture's channel B, G, R
         // or A, inside its rectangle only (Cyanotype 0x58cf50 -> 0x58ea50): it cuts what is drawn
-        // under it. The message windows' face planes have the face under the mask, so cutting the
-        // whole plane is the same there. Not traced to an end: Happiness 2's voice settings give the
-        // character a higher PRI than the mask, which by this would not be cut, though the mask is
-        // made for the portrait box; left cut here until a PC screenshot shows it.
+        // under it (mode 4 the alpha: Happiness 2 0x58c8c0 -> 0x58e3c0). The message windows' face
+        // planes have the face under the mask, so cutting the whole plane is the same there. Fitted,
+        // against that order: Happiness 2's voice settings give the character a higher PRI than the
+        // mask, which by this would not be cut, though the mask is made for the portrait box; left
+        // cut until a PC screenshot shows it.
         if (!loose) {
             for (const Object& mo : objects_) {
                 if (!mo.mask || mo.plane != c->name || !mo.disp || mo.file.empty()) continue;
@@ -3577,13 +3633,13 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         }
         std::vector<const Object*> items;
         if (loose) {
-            if (c->disp) items.push_back(c);
+            if (c->disp && !replaced(*c)) items.push_back(c);
         } else {
             auto collect = [&](auto&& inPlane) {
                 for (const auto& o : objects_) {
                     if ((isDrawableType(o.type) || o.type == "SLIDER" || o.type == "SCROLL" || o.type == "SCROLL2" ||
                          o.type == "SAVEPANEL" || o.type == "IMGWND" || o.type == "BGTABLE2" || o.type == "CHTABLE3") && o.disp &&
-                        !o.mask && (o.priColumn || !isDrawableType(o.type)) && inPlane(o)) {
+                        !o.mask && (o.priColumn || !isDrawableType(o.type)) && !replaced(o) && inPlane(o)) {
                         items.push_back(&o);
                     }
                 }
@@ -5460,14 +5516,46 @@ bool FesInstance::click(float x, float y, bool right) {
     return mouseUp(x, y, right);
 }
 
-void FesInstance::pressSkip() {
-    if (asleep_) return;
-    if (child_ && !child_->exited()) {
-        child_->pressSkip();
-        return;
+void FesInstance::keyEntries(std::vector<KeyEntry>& out) {
+    if (exited_) return;
+    std::optional<EntryRank> top;
+    for (const auto& o : objects_) {
+        if (o.type != "BUTTON" || !(o.enableSynced >= 0 ? o.enableSynced != 0 : o.enable)) continue;
+        if (!top || entryRank(o).above(*top)) top = entryRank(o);
     }
-    skipClick_ = true;
-    skipClickFromPress_ = false;
+    if (lowButton_ && lowButtonEnabled_) {  // without a `basebtnpri` under every button (see blockingLayer)
+        const EntryRank low{lowButtonPri_ ? *lowButtonPri_ - 120 : INT32_MIN, lowButtonSeq_};
+        if (!top || low.above(*top)) top = low;
+    }
+    if (top) out.push_back({*top, this});
+    if (child_) child_->keyEntries(out);
+}
+
+bool FesInstance::keyPress(std::vector<KeyEntry> entries) {
+    std::sort(entries.begin(), entries.end(), [](const KeyEntry& a, const KeyEntry& b) { return a.rank.above(b.rank); });
+    for (const KeyEntry& e : entries) {
+        FesInstance& f = *e.script;
+        if (!f.asleep_) {  // asleep it only answers (+0xd3 of 0x530c00's task)
+            const Object* o = f.hovered_;
+            f.clickL_ = o ? o->uid : -1;
+            f.clickAt_ = f.frame_;
+            f.clickFromHold_ = false;
+            f.skipClick_ = true;
+            f.skipClickFromPress_ = false;
+            f.keyPressed_ = o;
+            if (o && (f.hasLabel(o->base + ".PUSH_L") || f.hasLabel(o->name + ".PUSH_L"))) {
+                f.fireEvent(*o, "PUSH_L");
+                return true;
+            }
+        }
+        if (f.sendBtn_ == 0) return true;
+    }
+    return false;
+}
+
+void FesInstance::keyRelease() {
+    if (child_) child_->keyRelease();
+    if (const Object* o = std::exchange(keyPressed_, nullptr); o && !asleep_ && !exited_) fireEvent(*o, "RELEASE_L");
 }
 
 void FesInstance::skipMotions() {

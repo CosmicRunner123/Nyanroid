@@ -102,6 +102,7 @@ private:
     bool skipping_ = false;
     bool auto_ = false;
     bool forceSkip_ = false;   // Force Skip key held
+    bool confirmHeld_ = false; // Confirm key held: its repeats are no press to the FE scripts
     bool frontForceSkip_ = false;  // setForceSkip
     bool focusLost_ = false;   // the window lost the focus: the next step stops skip and auto
     // What a `fex` screen keeps for its return (sscript's m[0x84454] skip, m[0x2ba38] auto, the

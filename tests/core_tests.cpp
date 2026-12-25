@@ -60,6 +60,13 @@
 
 namespace {
 
+// The Confirm key pressed on a screen alone (GameSession::key).
+void pressConfirm(nyan::cs2::FesInstance& fes) {
+    std::vector<nyan::cs2::FesInstance::KeyEntry> entries;
+    fes.keyEntries(entries);
+    nyan::cs2::FesInstance::keyPress(std::move(entries));
+}
+
 int failures = 0;
 
 #define CHECK_EQ(actual, expected)                                                                     \
@@ -1769,7 +1776,7 @@ void testFesPlaneDraw() {
         auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
         uint64_t f = 1;
         for (; f <= 9; ++f) fes->tick(f);
-        fes->pressSkip();
+        pressConfirm(*fes);
         for (; f <= 13; ++f) fes->tick(f);
         CHECK_EQ(vars.get(2), 12);  // skipped at 10: still at 11, on at 12
     }
@@ -2257,6 +2264,41 @@ void testFesEngineRules() {
             CHECK_EQ(media[0].fe.on && media[0].fe.sysPlay && media[0].fe.force && !media[0].fe.masterOnly, true);
             CHECK_EQ(media[0].fe.group, std::string("chime"));
             CHECK_EQ(media[1].fe.on && media[1].fe.masterOnly && !media[1].fe.sysPlay && !media[1].fe.force, true);
+        }
+    }
+    {
+        // `play <g> [c]` is <VOICE> entry g + c however it is written; a table keeps its `blend`, and
+        // a `fade` takes its frames.
+        nyan::cs2::VarStore vars;
+        nyan::cs2::FesInstance::Config config;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "SNDTABLE t\n"
+            "#OBJECT GROUP STYPE TYPE SIZE\n"
+            "t bgm 0 1 2\n"
+            "#START\n"
+            "setconf 0 play 3+2\n"
+            "getconf 5 play 3 2\n"
+            "getconf 6 play 3 1\n"
+            "setconf 0 play 1\n"
+            "t sndtbl 0 TUNE 1\n"
+            "t setid 0\n"
+            "t blend 40\n"
+            "t play\n"
+            "t fade 30 40 0\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, &config, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(5), 0);
+        CHECK_EQ(vars.get(6), 1);
+        CHECK_EQ(config.count("play 3 2") && config.count("play 1") && !config.count("play 5"), true);
+        const auto media = fes->takeMedia();
+        CHECK_EQ(media.size(), size_t{3});
+        if (media.size() == 3) {
+            CHECK_EQ(media[1].volume, 40);
+            CHECK_EQ(media[2].fadeFrames, 30u);
+            CHECK_EQ(media[2].fromVolume, 40);
+            CHECK_EQ(media[2].volume, 0);
         }
     }
 }
@@ -4654,6 +4696,19 @@ void testSoundDelayAndSave() {
         float first = 0;
         for (size_t i = 0; i < 400; ++i) first = std::max(first, std::fabs(out[i * 2]));
         CHECK_EQ(first > 0.1f, true);
+        // A gain that stands alone leaves the bus's volume out.
+        const auto loudest = [&](bool alone) {
+            nyan::audio::Mixer m(8000);
+            m.play(nyan::audio::Mixer::Bus::Se, 0, toneOgg(), false, 0, 1.0f);
+            m.setBusVolume(nyan::audio::Mixer::Bus::Se, 0.0f);
+            m.setGain(nyan::audio::Mixer::Bus::Se, 0, 1.0f, 0, alone);
+            m.render(out.data(), 400);
+            float top = 0;
+            for (size_t i = 0; i < 400; ++i) top = std::max(top, std::fabs(out[i * 2]));
+            return top;
+        };
+        CHECK_EQ(loudest(false), 0.0f);
+        CHECK_EQ(loudest(true) > 0.1f, true);
     }
     const fs::path dir = fs::temp_directory_path() / ("nyan-sounddelay-" + std::to_string(::getpid()));
     fs::remove_all(dir);
@@ -5583,7 +5638,7 @@ void testChoiceWindowDialogRank() {
     fs::create_directories(dir);
     std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
         {"sel.fes", fesFile("#DEFINE\nBUTTON opt\n#OBJECT SIZE POS PRI\nopt 400,60 400,400 10000\n"
-                            "#START\nnext WAIT\n#WAIT\n#opt.PUSH_L\n$1 += 1\n#END\n")},
+                            "#START\nnext WAIT\n#WAIT\n$3 = _CLICK_L_\nnext WAIT\n#opt.PUSH_L\n$1 += 1\n#opt.RELEASE_L\n$4 += 1\n#END\n")},
         {"win.fes", fesFile("#DEFINE\nBUTTON qs\n#OBJECT SIZE POS PRI\nqs 40,20 600,680 209\n"
                             "#START\nnext WAIT\n#WAIT\n#OPEN\nexecfes dlg\nnext WAIT\n#END\n")},
         {"dlg.fes", fesFile("#DEFINE\nBUTTON no\n#OBJECT SIZE POS PRI\nno 100,40 700,410 51500\n"
@@ -5608,9 +5663,32 @@ void testChoiceWindowDialogRank() {
         CHECK_EQ(win->inputRankAt(500, 420, true).has_value(), false);
         CHECK_EQ(sel->inputRankAt(610, 685, true).has_value(), false);
         CHECK_EQ(win->inputRankAt(610, 685, true).has_value(), true);
+        // The Confirm key: offered to both scripts by priority, whose press is the button's with the
+        // focus. None: neither takes it, and each script hears `_CLICK_L_` -1.
+        auto confirm = [&] {
+            std::vector<FesInstance::KeyEntry> entries;
+            win->keyEntries(entries), sel->keyEntries(entries);
+            return FesInstance::keyPress(std::move(entries));
+        };
+        CHECK_EQ(confirm(), false);
+        sel->tick(3), win->tick(3);
+        CHECK_EQ(vars.get(3), -1);
+        CHECK_EQ(vars.get(1), 0);
+        sel->pointerMove(500, 420);
+        CHECK_EQ(confirm(), true);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(4), 0);
+        sel->keyRelease(), win->keyRelease();
+        sel->keyRelease();
+        CHECK_EQ(vars.get(4), 1);
+        vars.set(1, 0);
         // The window's dialog: over the option, both where its "no" is and where nothing of it is.
         win->invoke("OPEN");
-        win->tick(3), sel->tick(3);
+        win->tick(4), sel->tick(4);
+        // It keeps the key from the option, which still has the focus here.
+        CHECK_EQ(confirm(), true);
+        CHECK_EQ(vars.get(1), 0);
+        CHECK_EQ(vars.get(2), 0);
         CHECK_EQ(win->childRunning(), true);
         CHECK_EQ(over(720, 420), true);
         CHECK_EQ(over(500, 420), true);
@@ -6449,7 +6527,7 @@ void testFesWaitTiming() {
     CHECK_EQ(vars.get(2), 1);
     CHECK_EQ(vars.get(3), 0);
     CHECK_EQ(vars.get(4), 0);
-    fes->pressSkip();
+    pressConfirm(*fes);
     runTo(31);
     CHECK_EQ(vars.get(4), 0);
     runTo(32);
@@ -7202,7 +7280,8 @@ void testFesFocusRules() {
         for (const auto& q : fes->draw(2)) {
             if (q.texture.starts_with("s2#")) order += q.texture.substr(3);
         }
-        CHECK_EQ(order, "121102");  // a[0], b, a[1], then the bar's end, middle and other end
+        // b (a[0] shares its sprite, see syncSprites), a[1], then the bar's end, middle and other end
+        CHECK_EQ(order, "21102");
         fes->invoke("HIDE");
         fes->tick(3);
         CHECK_EQ(drawn(*fes, 3, "s2#0"), false);
@@ -7211,6 +7290,61 @@ void testFesFocusRules() {
         CHECK_EQ(fes->click(210, 400, false), true);
         fes->tick(4);
         CHECK_EQ(vars.get(2), 1);
+    }
+    {
+        // Pictures of one PRI are one sprite: the last one that changed has it, shown or hidden, in
+        // whatever plane it is. An element row's PRI is as written, a later `pri` changes no key.
+        PointerHost host;
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\n"
+            "PLANE pl[2]\n"
+            "IMAGE a\n"
+            "IMAGE b\n"
+            "IMAGE c[2]\n"
+            "#OBJECT SIZE PRI DISP VRAM\n"
+            "pl[0] 1024,768 100 1 0,0\n"
+            "pl[1] 1024,768 101 1 0,768\n"
+            "#OBJECT FILE IDN PRI DISP PL\n"
+            "a s2 1 10 1 pl[0]\n"
+            "b s2 2 10 0 pl[1]\n"
+            "c s2 0 30 1 pl[0]\n"
+            "#START\n"
+            "next WAIT\n"
+            "#WAIT\n"
+            "#A\n"
+            "a pos 5 0\n"
+            "next WAIT\n"
+            "#B\n"
+            "b disp 1\n"
+            "b disp 1\n"
+            "next WAIT\n"
+            "#HIDE\n"
+            "b disp 0\n"
+            "next WAIT\n"
+            "#MOVE\n"
+            "c[0] pri 31\n"
+            "c[1] pri 31\n"
+            "next WAIT\n"
+            "#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        uint64_t f = 1;
+        auto order = [&](const char* label) {
+            if (label) fes->invoke(label);
+            fes->tick(++f);
+            fes->tick(++f);
+            std::string out;
+            for (const auto& q : fes->draw(f)) {
+                if (q.texture.starts_with("s2#")) out += q.texture.substr(3);
+            }
+            return out;
+        };
+        CHECK_EQ(order(nullptr), "00");  // b, hidden, was sent last
+        CHECK_EQ(order("A"), "100");
+        CHECK_EQ(order("B"), "002");
+        CHECK_EQ(order("A"), "002");  // the same place again: not sent
+        CHECK_EQ(order("HIDE"), "00");
+        CHECK_EQ(order("MOVE"), "00");
     }
     {
         // A bar turned off hears neither FOCUS nor UNFOCUS; its entries' hover flag is cleared
