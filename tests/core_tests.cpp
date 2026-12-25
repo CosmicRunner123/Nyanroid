@@ -2808,6 +2808,13 @@ void testMessage() {
     CHECK_EQ(m.dueTimes(2, 4, 5) == (Times{0, 12, 16, 0}), true);  // a continuation counts from its own start
     // How the backlog keeps readings: marked after their base, and taken apart again.
     {
+        // The log's text (GAME/log/escape 1: `\@`, `\r` and a whole `\r\n` go; 0: every code).
+        using nyan::cs2::logText;
+        const std::string raw = "\\fsab\\r\\nc\\c0xff;d\\re[f/g]\\nh\\w12;\\pci\\[\\f+4j\\@";
+        CHECK_EQ(logText(raw, true, true), std::string("\\fsabc\\c0xff;de[f/g]\\nh\\w12;\\pci\\[\\f+4j"));
+        CHECK_EQ(logText(raw, true, false), std::string("ab\\rcd\\re[f/g]hi\\[j"));
+    }
+    {
         const auto r = nyan::cs2::parseMessage("ab[cd/xyz]e[f\\g] [/q]h").annotated();
         CHECK_EQ(r, std::string("ab\xEF\xBF\xB9" "cd\xEF\xBF\xBA" "xyz\xEF\xBF\xBB" "efg h"));
         std::vector<nyan::cs2::RubySpan> ruby;
@@ -3550,6 +3557,35 @@ void testVoicesAndShake() {
             CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
             q.stopSceneVoices();
             CHECK_EQ(names(q.messageVoices()), std::string("va vb vc "));
+        }
+        {
+            // The step's text is typed out again, from its start; behind a fade it waits, hidden, for
+            // the fade's end. Only what the page held before the step comes back whole.
+            const auto saved = p.capture();
+            VarStore vars2;
+            ScenePlayer q(assets, vars2);
+            const size_t all = saved->shown.window.revealTotal();
+            CHECK_EQ(saved->shown.window.revealed, all);
+            q.holdRerun(true);
+            q.load(*saved, 0, 0);
+            q.holdRerun(false);
+            CHECK_EQ(q.rerunPending(), true);
+            q.tick();
+            CHECK_EQ(q.stage().window.revealed, size_t{0});
+            CHECK_EQ(q.inputReady(), false);
+            q.rerunStep();
+            CHECK_EQ(q.rerunPending(), false);
+            CHECK_EQ(q.stage().window.revealed < all, true);
+            for (int i = 0; i < 200; ++i) q.tick();
+            CHECK_EQ(q.stage().window.revealed, all);
+            CHECK_EQ(q.inputReady(), true);
+            for (int i = 0; i < 6; ++i) q.revealAll(), q.advance(), q.tick();
+            CHECK_EQ(q.stage().window.text.plain(), std::string("Go on"));
+            const auto page = q.capture();
+            ScenePlayer r(assets, vars2);
+            r.load(*page, 0, 0);
+            CHECK_EQ(r.stage().window.wipeFrom, size_t{2});
+            CHECK_EQ(r.stage().window.revealed >= 2 && r.stage().window.revealed < 5, true);
         }
         p.revealAll();
         p.advance();
@@ -4853,6 +4889,12 @@ void testSceneFlow() {
                             {T::Command, "view 0 meswnd"},
                             {T::Command, "baseimg"},
                             {T::Input, ""}})},
+        // A novel page's `\r`s (see below).
+        {"nr.cst", cstFile({{T::Command, "novel on"},
+                            {T::Message, "\\r\\r\\r"}, {T::Message, "\\nA\\rB"}, {T::Page, ""},
+                            {T::Message, "\\r\\r\\fn"}, {T::Name, "N"}, {T::Message, "C"}, {T::Page, ""},
+                            {T::Message, "D"}, {T::Input, ""},
+                            {T::Message, "\\r"}, {T::Name, "N"}, {T::Message, "E"}, {T::Input, ""}})},
         // `view` changes only the style, `novel` only the flag (a novel window need not be
         // called "novel").
         {"nv.cst", cstFile({{T::Command, "novel on"},
@@ -4994,6 +5036,26 @@ void testSceneFlow() {
             CHECK_EQ(p.state(), ScenePlayer::State::Input);
             const auto clear = p.takeBaseImageRequest();
             CHECK_EQ(clear.has_value() && clear->plane == -1, true);
+        }
+        // An NVSTRING8 ends a line at each `\r` (the break after a leading run is one of them); an
+        // NVSTRING only puts the run's count of breaks before a name's message.
+        for (const bool breaks : {true, false}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.novelReturnBreaks = [&](const std::string&) { return breaks; };
+            p.start("nr");
+            for (const int32_t want : {breaks ? 4 : 1, 2, 0, 2}) {
+                for (int k = 0; k < 10 && p.state() != ScenePlayer::State::Input; ++k) p.tick();
+                CHECK_EQ(p.state(), ScenePlayer::State::Input);
+                const std::string text = p.stage().window.text.plain();
+                CHECK_EQ(static_cast<int32_t>(std::count(text.begin(), text.end(), '\n')), want);
+                // A name after the run is the paragraph's, on the line its text starts.
+                const auto& w = p.stage().window;
+                if (want == 2) CHECK_EQ(w.name + "|" + w.novelLines.back().name,
+                                        text == "\n\nC" ? std::string(breaks ? "N|N" : "N|\n\nN") : std::string(breaks ? "N|N" : "N|\nN"));
+                p.revealAll();
+                p.advance();
+            }
         }
         {
             VarStore vars;

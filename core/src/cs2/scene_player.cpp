@@ -6,6 +6,7 @@
 #include <cstring>
 #include <functional>
 #include <set>
+#include <tuple>
 #include <cctype>
 
 #include "nyan/common/phase_times.hpp"
@@ -382,10 +383,21 @@ void ScenePlayer::logPoint() {
     }
 }
 
+void ScenePlayer::logLine(const std::string& raw, bool utf8, const std::string& sub) {
+    // The engine hands the log the step's text as the scene writes it (Nekopara 0x012b53: native 977,
+    // cs2.exe 0x650e50 -> 0x72e8d0), and each entry is a string object of its own set with it.
+    auto add = [&](MessageText& to, const std::string& text, bool u) {
+        to.append(parseMessage(logText(text, u, logEscapes_), u, to.empty() ? nullptr : &to, textStyles_));
+    };
+    add(stepLog_, raw, utf8);
+    if (!sub.empty()) add(stepLogSub_, sub, true);
+}
+
 void ScenePlayer::logMessage() {
     logCurrent_ = true;
     const auto& w = shown_.window;
-    LogEntry e{w.name, w.text.annotated(), std::exchange(blockVoices_, {}), w.speaker, w.subText.annotated()};
+    LogEntry e{w.name, w.text.annotated(), std::exchange(blockVoices_, {}), w.speaker, w.subText.annotated(), 0, nullptr, nullptr, nullptr};
+    MessageText own = std::exchange(stepLog_, {}), ownSub = std::exchange(stepLogSub_, {});
     // A message the last input left on screen (novel pages, text that continues) grows the previous
     // entry instead of adding one; after an input that cleared the window it is an entry of its own,
     // even if it repeats the last one ("......", then "......!"), as the exes log each step and open
@@ -399,9 +411,21 @@ void ScenePlayer::logMessage() {
         if (!log_.back().voices.empty()) e.voices = std::move(log_.back().voices);
         e.id = log_.back().id;
         e.point = std::move(log_.back().point);
+        // The entry goes on with this step's text, on a line of its own where the page starts one.
+        auto join = [](const std::shared_ptr<const MessageText>& before, MessageText& step, bool newLine) {
+            MessageText t = before ? *before : MessageText{};
+            if (newLine && !t.empty() && !step.empty()) t.spans.push_back({"\n"});
+            t.append(step);
+            return std::make_shared<const MessageText>(std::move(t));
+        };
+        const bool newLine = e.text.compare(log_.back().text.size(), 1, "\n") == 0;
+        e.styled = join(log_.back().styled, own, newLine);
+        e.styledSub = join(log_.back().styledSub, ownSub, newLine);
         log_.back() = std::move(e);
         return;
     }
+    e.styled = std::make_shared<const MessageText>(std::move(own));
+    e.styledSub = std::make_shared<const MessageText>(std::move(ownSub));
     e.id = nextLogId_++;
     log_.push_back(std::move(e));
     if (log_.size() > logLimit_) log_.erase(log_.begin(), log_.begin() + static_cast<long>(log_.size() - logLimit_));
@@ -563,11 +587,14 @@ void ScenePlayer::load(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     restore(r, keepFrom, keepTo);
     rerunAt_ = r.pc;
     rerunLogs_ = true;
-    if (!rerunHeld_) rerunStep();
+    if (rerunHeld_) retypeStep(*rerunAt_);
+    else rerunStep();
 }
 
 void ScenePlayer::rerunStep() {
     if (!rerunAt_) return;
+    retypeStep(*rerunAt_);
+    inputFrame_ = frame_;  // the auto deadline is set as the line goes up
     rerunStepSounds(*std::exchange(rerunAt_, std::nullopt));
     // The same run of the step writes it into the log again (0x012eda -> native 977).
     if (std::exchange(rerunLogs_, false) && state_ == State::Input && !shown_.window.text.empty()) {
@@ -585,15 +612,88 @@ void ScenePlayer::rerunStep() {
 // itself runs in mode 1, so its sound effects and voices are heard again. Nekopara 0x0c9e94,
 // 0x0d90c5 and 0x055a39, Cyanotype / Happiness 2 0x0d3d96, 0x0e3ce6 and 0x057d38, Fruit 0x094897
 // and 0x038f4d the same. Nyanroid brings the step's pictures back as they ended and runs only its
-// sound lines. Fitted: they run at once, without the step's waits between them.
-void ScenePlayer::rerunStepSounds(size_t end) {
-    if (!scene_ || state_ == State::Ended) return;
+// sound lines and types its message (retypeStep). Fitted: they run at once, without the step's waits
+// between them.
+std::pair<size_t, size_t> ScenePlayer::stepLines(size_t end) const {
     const auto& lines = scene_->lines();
     end = std::min(end, lines.size());
     auto wait = [&](size_t i) { return lines[i].type == CstLineType::Input || lines[i].type == CstLineType::Page; };
     if ((state_ == State::Input || state_ == State::Choice) && end > 0 && wait(end - 1)) --end;
     size_t from = end;
     while (from > 0 && !wait(from - 1)) --from;
+    return {from, end};
+}
+
+// The step's message is put up as any other, so it types out at the message speed, in a window that
+// a load and the returns have cleared and hidden (MES_CLEAR, MES_SHOW 0: Nekopara 0x0c9254 and
+// 0x0d9100, Fruit 0x0945b1 on) until the step's display (0x085c81: MES_SHOW 1, MES_DRAW). Only the
+// page's earlier steps are put back whole first (a novel page, a message that goes on: +108, its
+// first step +112), with MES_DRAW and MES_SKIP (0x0c9dd5 and 0x0d9048 -> 0x001795 with 1 and -1; Fruit
+// 0x094814, Himawari / Eden / Labyrinth 0x0c483f, Hatsumira 0x0c48a1, Lost Sweetgirl 0x0ca79b,
+// Amakano 2 0x0d30ae, Yukikoi 0x0d2e63, Cyanotype / Happiness 2 0x0d3cc5).
+void ScenePlayer::retypeStep(size_t end) {
+    auto& w = shown_.window;
+    if (!scene_ || w.text.empty() || (state_ != State::Input && state_ != State::Choice)) return;
+    const auto& lines = scene_->lines();
+    MessageText main, sub;
+    stepLog_ = stepLogSub_ = MessageText{};
+    const auto [from, to] = stepLines(end);
+    for (size_t i = from; i < to; ++i) {
+        const CstLine& line = lines[i];
+        if (line.type != CstLineType::Message) continue;
+        std::string raw = line.text;
+        if (raw.find("$str") != std::string::npos)
+            raw = line.utf8 ? sjisToUtf8(expandStrings(utf8ToSjis(raw))) : expandStrings(raw);
+        inputChars_ = (main.empty() ? 0 : inputChars_) + countChars(raw, line.utf8);
+        if (rerunLogs_) logLine(raw, line.utf8, line.sub);
+        main.append(parseMessage(raw, line.utf8, nullptr, textStyles_));
+        if (!line.sub.empty()) sub.append(parseMessage(line.sub, true, nullptr, textStyles_));
+    }
+    // Where the step's own text starts in the text restored: that ends in it, but for line breaks a
+    // novel page adds. A text that does not (another language's, an older version's) stays whole.
+    const std::string allText = w.text.plain(), ownText = main.plain();
+    auto chars = [](std::string_view t) {
+        std::vector<std::string_view> out;
+        for (size_t i = 0, n = 0; i < t.size(); i += n) {
+            for (n = 1; i + n < t.size() && (t[i + n] & 0xC0) == 0x80;) ++n;
+            out.push_back(t.substr(i, n));
+        }
+        return out;
+    };
+    const auto all = chars(allText), own = chars(ownText);
+    size_t at = all.size(), k = own.size();
+    while (true) {
+        while (k > 0 && own[k - 1] == "\n") --k;
+        if (k == 0) break;
+        while (at > 0 && all[at - 1] == "\n") --at;
+        if (at == 0 || all[at - 1] != own[k - 1]) return;
+        --at, --k;
+    }
+    // The `\w` times are not in a save; the lines have them.
+    auto clocks = [](MessageText& to, const MessageText& step) {
+        auto t = to.spans.rbegin();
+        for (auto s = step.spans.rbegin(); s != step.spans.rend(); ++s) {
+            if (s->ruby) continue;
+            while (t != to.spans.rend() && t->ruby) ++t;
+            if (t == to.spans.rend() || t->text != s->text) return;
+            t->clockAt = s->clockAt, t->clockAdd = s->clockAdd;
+            ++t;
+        }
+    };
+    clocks(w.text, main);
+    clocks(w.subText, sub);
+    w.revealed = w.wipeFrom = std::min(at, w.revealTotal());
+    w.wipeStart = frame_;
+    w.dueNow = 0;
+    timeText();
+    if (!rerunHeld_ && !wipe_ && !held_) updateReveal();
+}
+
+void ScenePlayer::rerunStepSounds(size_t end) {
+    if (!scene_ || state_ == State::Ended) return;
+    const auto& lines = scene_->lines();
+    size_t from = 0;
+    std::tie(from, end) = stepLines(end);
     for (size_t i = from; i < end; ++i) {
         if (lines[i].type != CstLineType::Command) continue;
         // The command word, after any `if (...)`.
@@ -622,7 +722,8 @@ void ScenePlayer::returnTo(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     messageVoices_.clear();
     restore(r, keepFrom, keepTo);
     rerunAt_ = r.pc;
-    if (!rerunHeld_) rerunStep();
+    if (rerunHeld_) retypeStep(*rerunAt_);
+    else rerunStep();
 }
 
 bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
@@ -653,7 +754,8 @@ bool ScenePlayer::returnToLog(uint32_t id, int32_t keepFrom, int32_t keepTo) {
     restore(f.resume, keepFrom, keepTo);
     logCurrent_ = state_ == State::Input;  // the entry is the message on screen again
     rerunAt_ = f.resume.pc;
-    if (!rerunHeld_) rerunStep();
+    if (rerunHeld_) retypeStep(*rerunAt_);
+    else rerunStep();
     return true;
 }
 
@@ -671,6 +773,7 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     ++restoreCount_;
     rerunAt_.reset();
     rerunLogs_ = false;
+    stepLog_ = stepLogSub_ = MessageText{};
     closeScreen();
     // The load's last part (Amakano 1's sscript 0x0ae924, called last by the load 0x0a96de; Amakano+
     // 0x0b0e44, Amakano 2 0x0b7ff2, Cyanotype / Happiness 2 0x0b8abd, Nekopara 0x0b36e1, Labyrinth
@@ -864,8 +967,9 @@ void ScenePlayer::tick() {
     // Typewriter reveal on the shown message.
     auto& w = shown_.window;
     size_t total = w.revealTotal();
-    if (held_) {
-        // Touch mode: the story mode doesn't run (sscript is in mode 27).
+    if (held_ || rerunAt_) {
+        // Touch mode: the story mode doesn't run (sscript is in mode 27); nor does it before a load's
+        // or a return's fade back is over.
     } else if (w.revealed < total && wipe_) {
         // The wipe runs in the renderer; the text counts as shown once it is through.
     } else if (w.revealed < total) {
@@ -1222,6 +1326,7 @@ void ScenePlayer::choose(size_t index) {
     if (state_ != State::Choice || index >= shown_.choices.size()) return;
     if (choiceShown_) lastChoice_ = std::move(choiceShown_);
     choiceShown_.reset();
+    stepLog_ = stepLogSub_ = MessageText{};  // the step ends without a wait
     std::string target = shown_.choices[index].target;
     choicePicked_ = true;
     takePendingLoads();  // as advance
@@ -1578,6 +1683,7 @@ void ScenePlayer::execute(const CstLine& line) {
         pendingName_ = speakerName(cleanLabel(line.text, line.utf8));
         pendingSpeaker_ = !line.own.empty() ? line.own : line.utf8 ? line.text : decodeGameText(line.text);
         haveName_ = true;
+        novelNamed_ = true;
         windowEvents_.push_back({WindowEvent::Kind::Name, false, pendingSpeaker_, pendingName_});
         break;
     case CstLineType::Message: {
@@ -1593,30 +1699,35 @@ void ScenePlayer::execute(const CstLine& line) {
         if (raw.find("$str") != std::string::npos)
             raw = line.utf8 ? sjisToUtf8(expandStrings(utf8ToSjis(raw))) : expandStrings(raw);
         pageChars_ += countChars(raw, line.utf8);
+        logLine(raw, line.utf8, line.sub);
         if (w.novel) {
             if (!messageOpen_) novelLineHasText_ = false;  // a message starts its own line
-            // A novel message's leading `\r`s: cs2.exe's NVSTRING counts them (0x69dd30) and puts
-            // that many line breaks into its text and name columns (0x69dc70). Yukikoi's opening
-            // pages start with six and then a line break: on PC the text
-            // stands on the page's 7th line, six breaks down, so the break after the run is one
-            // of them (fitted to the PC screenshot; how the two fold together is not traced).
+            // A novel message's leading `\r`s. An NVSTRING counts them (cs2.exe 0x69dd30, grisaia.exe
+            // 0x54d980) and puts that many line breaks into its text and name columns when the
+            // message's name arrives (0x69dc70); without a name they do nothing. An NVSTRING8 of
+            // YukikoiMelt.exe (0x5f6f70) keeps them, and its line loop (0x5f2860) ends a line at each
+            // as at a line break. (Fitted: the break after the run is one of them. The loop read makes
+            // seven lines of six and a break, a PC screenshot shows six.)
+            const bool returnBreaks = !novelReturnBreaks || novelReturnBreaks(w.style);
+            novelNameBreaks_ = 0;
             if (!messageOpen_ || novelBreaks_ > 0) {
                 size_t at = 0;
                 while (at + 1 < raw.size() && raw[at] == '\\' && (raw[at + 1] == 'r' || raw[at + 1] == 'R')) at += 2;
+                if (at > 0 && novelBreaks_ == 0) novelNamed_ = false;
                 novelBreaks_ += static_cast<int32_t>(at / 2);
                 raw.erase(0, at);
-                if (novelBreaks_ > 0 && !raw.empty()) {
-                    if (raw.starts_with("\\n") || raw.starts_with("\\N")) raw.erase(0, 2);
+                if (novelBreaks_ > 0 && !raw.empty() && (returnBreaks || novelNamed_)) {
+                    if (returnBreaks && (raw.starts_with("\\n") || raw.starts_with("\\N"))) raw.erase(0, 2);
                     std::string breaks;
                     for (int32_t k = 0; k < novelBreaks_; ++k) breaks += "\\n";
                     raw = breaks + raw;
+                    if (!returnBreaks) novelNameBreaks_ = novelBreaks_;
                     novelBreaks_ = 0;
                 }
             }
-            // Any other `\r` in a novel message ends a line that has text (PC, Yukikoi's novel
-            // pages: the two parts on two lines, each centred); at a line's start it
-            // does nothing (the `\n\r` blank lines of Hatsumira's, Eden's, Labyrinth's and Himawari's
-            // novel pages stay single). ADV text keeps it as a code without width.
+            // Any other `\r` ends a line in an NVSTRING8 (0x5f2860; PC, Yukikoi's novel pages: the two
+            // parts on two lines, each centred); at a line's start it is left alone here (fitted, as
+            // above). In an NVSTRING and in ADV text it is a code without width.
             bool& hasText = novelLineHasText_;
             for (size_t k = 0; k < raw.size(); ++k) {
                 const auto c = static_cast<uint8_t>(raw[k]);
@@ -1636,7 +1747,7 @@ void ScenePlayer::execute(const CstLine& line) {
                 if (e == 'n') {
                     hasText = false;
                 } else if (e == 'r') {
-                    if (hasText) raw[k + 1] = 'n';
+                    if (hasText && returnBreaks) raw[k + 1] = 'n';
                     hasText = false;
                 }
                 ++k;  // the escaped character is not an escape start
@@ -1668,6 +1779,11 @@ void ScenePlayer::execute(const CstLine& line) {
         // last one ended in (Hatsumira: blank lines, then a `\pc` line).
         const bool samePage = std::exchange(messageOpen_, true) && !w.text.empty();
         MessageText msg = parseMessage(raw, line.utf8, samePage ? &w.text : nullptr, textStyles_);
+        // A name that comes after the message's leading codes is still that paragraph's: the engine
+        // adds it to the page's name column as it comes (cs2.exe 0x69dc70), after the run's breaks.
+        bool lateName = samePage && w.novel && haveName_ && !w.novelLines.empty();
+        for (size_t k = lateName ? w.novelLines.back().at : 0; lateName && k < w.text.spans.size(); ++k)
+            lateName = w.text.spans[k].text.find_first_not_of('\n') == std::string::npos;
         bool append = w.text.continues || w.novel;
         // The sub language's text goes with the message's first line, the same way.
         MessageText subMsg = line.sub.empty() ? MessageText{} : parseMessage(line.sub, true, samePage ? &w.subText : nullptr, textStyles_);
@@ -1700,6 +1816,12 @@ void ScenePlayer::execute(const CstLine& line) {
             // until a script line changes them (Amakano 2, Cyanotype, Happiness 2).
             if (autoFace_ && !faceSet_ && !pending_.layer(Layer::Fw).empty()) pending_.layer(Layer::Fw).clear();
         }
+        if (lateName) {
+            w.name = w.novelLines.back().name = pendingName_;
+            w.speaker = pendingSpeaker_;
+        }
+        if (w.novel && haveName_ && !w.novelLines.empty() && novelNameBreaks_ > 0)
+            w.novelLines.back().name.insert(0, static_cast<size_t>(novelNameBreaks_), '\n');
         faceSet_ = false;
         haveName_ = false;
         // A message brings back a window `frameoff` hid (Yukikoi's sscript 0x012e6b clears the

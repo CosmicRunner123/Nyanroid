@@ -417,7 +417,7 @@ void GameSession::syncRenderer() {
     auto& p = game_->player();
     // The message window steps aside while the backlog is up.
     renderer_->setWindowHidden((windowHidden_ && game_->sceneRunning()) || game_->logOpen() || game_->touchMode() ||
-                               game_->menuHidesWindow() || p.dramaVoice());
+                               game_->menuHidesWindow() || p.dramaVoice() || p.rerunPending());
     renderer_->setTextLayout(game_->windowScript().textLayout());
     renderer_->setWindowName(game_->windowScript().nameText(), game_->windowScript().nameAlign());
     {

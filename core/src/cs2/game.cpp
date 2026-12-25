@@ -180,6 +180,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     }
     // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
     // front end last gave them.
+    player_.novelReturnBreaks = [this](const std::string& style) {
+        const WindowLayout* L = theme_.find(style);
+        return L && L->returnBreaks;
+    };
     player_.skipTest = [this] {
         return (skipMode_ && skipModeCounts(autoMode_)) || (forceSkipKey_ && forceSkipCounts(autoMode_));
     };
@@ -588,7 +592,7 @@ void Game::loadConfig() {
         auto v = static_cast<uint32_t>(std::strtoul(c->c_str(), nullptr, 0));
         readColor_ = (v & 0xFF00FF00) | ((v & 0xFF) << 16) | ((v >> 16) & 0xFF);
     }
-    player_.setLogLimit(static_cast<size_t>(std::max(1, doc->intValue("GAME/log/col", 1000))));
+    player_.setLogEscapes(doc->intValue("GAME/log/escape", 1) != 0);
     logNameFirst_ = doc->value("GAME/log/nameformat/first").value_or("");
     logNameLast_ = doc->value("GAME/log/nameformat/last").value_or("");
     strFrameTenths_ = doc->intValue("GAME/strframe_frame", strFrameTenths_);
@@ -1772,7 +1776,7 @@ bool Game::autoDue() const {
     // sscript 0x0643fe / 0x064505: auto goes on once the clock reaches the deadline set as the
     // message went up, unless `waitpcm` is on and a voice still plays (0x06453e). The sscript also
     // holds while images or planes are busy (0x067aff, 0x08b64c); we hold until the text is out.
-    if (player_.state() != ScenePlayer::State::Input) return false;
+    if (player_.state() != ScenePlayer::State::Input || player_.rerunPending()) return false;
     const auto& w = player_.stage().window;
     if (w.revealed < w.revealTotal()) return false;
     if (player_.frame() < autoFrom(player_.inputFrame()) + autoWaitFrames(player_.inputChars())) return false;
@@ -2713,7 +2717,8 @@ void Game::tick() {
     stepFade();
     stepMenu();
     player_.tick();
-    window_->setDramaHidden(player_.dramaVoice());
+    // The load and the returns hide it too (MES_SHOW 0) until their step runs (ScenePlayer::retypeStep).
+    window_->setDramaHidden(player_.dramaVoice() || player_.rerunPending());
     stepTouch();
     // The scene's own auto mode (`auto on`) runs whatever the player's auto button says.
     if (player_.sceneAuto() && !systemScreen_ && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
@@ -2892,7 +2897,7 @@ void Game::tick() {
     if (player_.takeAutosaveRequest()) autosaveRequested_ = true;
     if (player_.takeGlobalSaveRequest() && !restartFlow_) saveGlobal();  // `end_of_kaisou`
     const auto& w = player_.stage().window;
-    bool waiting = player_.state() == ScenePlayer::State::Input && w.revealed >= w.revealTotal();
+    bool waiting = player_.state() == ScenePlayer::State::Input && !player_.rerunPending() && w.revealed >= w.revealTotal();
     if (extraScreen_ && !systemScreen_) {  // closed some other way (a load, the title)
         extraScreen_ = false;
         window_->setSuppressed(false);

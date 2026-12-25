@@ -561,7 +561,7 @@ struct MessageWindow {
     // Novel mode: where each message of the page starts in `text` (span index) and who speaks it.
     struct NovelLine {
         size_t at = 0;
-        std::string name;
+        std::string name;  // after the line breaks that take it down to its text's line
     };
     std::vector<NovelLine> novelLines;
     bool textVisible = true;       // `mesdraw`

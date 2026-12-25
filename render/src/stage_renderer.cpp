@@ -3063,6 +3063,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         if (it.cp == '\n') {
             out.push_back({0, penX, penY, it.size, it.color, -1, penX, letterSpacing_, it.align});
             out.back().lead = it.codes * letterSpacing_;
+            out.back().newline = true;
             // Before a forced end the break stays on the line with no width, and the line goes on
             // to that end (cs2.exe 0x695640, grisaia.exe 0x54a670 give every item up to it one line;
             // a break only gets a position).
@@ -3133,6 +3134,8 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         // the only code the line loops test there, and the positioning gives every item its width.
         const bool wrapped = out.size() == lineStart && lineStart > 0 && items[lineStart - 1].cp != '\n';
         const bool afterCode = g.codes > 0 && !wrapped;
+        // Those codes stand on the line above, each with its letter spacing.
+        if (g.codes > 0 && wrapped) out.back().trail = g.codes * letterSpacing_;
         const float lead = afterCode ? g.codes * letterSpacing_ : 0.0f;  // `layout move` follows every item
         penX += lead;
         if (g.cp == 0x3000 && penY > startY && out.size() == lineStart && !afterCode) {
@@ -3144,6 +3147,33 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
         out.push_back({g.cp, penX + (cellW - glyphW) / 2.0f, penY, g.size, g.color, -1, penX, cellW, g.align, g.italic});
         out.back().lead = lead;
         penX += cellW;
+    }
+
+    if (!out.empty() && !out.back().newline) out.back().trail = text.tail.codes * letterSpacing_;
+
+    // The pitch: a line's top is the one's above plus `layout move`'s second value plus the tallest
+    // of the characters above, the last one before that line counting too (cs2.exe 0x695640, grisaia.exe
+    // 0x54a670, amakanoPlus.exe 0x6798c0: a line's height starts from the size of the last character
+    // placed and grows with each one). Before the first character that size is the first item's, or
+    // the layout's normal one when a code or a line break opens the text. Breaks, codes and ruby
+    // have no part in it, and a line's characters all share its top.
+    if (!items.empty()) {
+        const float move = lineHeight - sizes[2];
+        float last = items[0].codes > 0 || items[0].cp == '\n' ? sizes[2] : items[0].size;
+        float top = area.y;
+        for (size_t a = 0; a < out.size();) {
+            const float y = out[a].y;
+            float tallest = last;
+            size_t b = a;
+            for (; b < out.size() && out[b].y == y; ++b) {
+                if (b < items.size() && !items[b].ruby && !out[b].newline) tallest = std::max(tallest, last = out[b].size);
+            }
+            for (size_t k = a; k < b; ++k) out[k].y = top;
+            top += move + tallest;
+            // (Two lines never share a top, or they would be read as one below.)
+            top = std::max(top, out[a].y + 1.0f);
+            a = b;
+        }
     }
 
     // `\pl` / `\pc` / `\pr` (cs2.exe 0x695640): the lines are broken first, then each line is placed
@@ -3166,7 +3196,7 @@ std::vector<StageRenderer::LaidGlyph> StageRenderer::layoutMessage(const cs2::Me
             // is the last of them).
             pen += out[r].lead;
             while (e < b && out[e].align == out[r].align) w += out[e].adv + (e > r ? out[e].lead : 0.0f), ++e;
-            if (e < b) w += out[e].lead;
+            w += e < b ? out[e].lead : out[e - 1].trail;
             float at = pen;
             if (out[r].align != 0) {
                 const float from = lineBegin ? boxLeft + (pen - left) : pen;
@@ -3753,26 +3783,32 @@ void StageRenderer::drawNovelPage(const cs2::MessageWindow& w, const cs2::Window
             name.spans.push_back({paras[p].name});
             // Right-aligned: the name ends at the column's edge.
             float endX = static_cast<float>(L.text.x + L.nameColumn);
-            float width = measure(paras[p].name, sizes[2]);
+            const size_t lead = std::min(paras[p].name.find_first_not_of('\n'), paras[p].name.size());
+            float width = measure(paras[p].name.substr(lead), sizes[2]);  // (its breaks go down with the text's)
             auto ng = layoutMessage(name, {endX - width, y, width + sizes[2], lineHeight}, sizes, lineHeight);
             drawGlyphs(ng, {ng.size()}, alpha, true, textColor_, textEdge_);
         }
         drawGlyphs(glyphs, reveal, alpha, true, textColor_, textEdge_);
         reveal.at += part.length() + sep;
-        // The next message starts on the line after this one's last.
-        float lines = 1;
-        if (base > 0) lines = std::round((glyphs[base - 1].y - glyphs.front().y) / (lineHeight * viewScale_)) + 1;
-        if (base > 0) {
-            const LaidGlyph& g = glyphs[base - 1];
+        // The next message starts under this one's lowest character, `move` further down (cs2.exe
+        // 0x69da30: the segment's y plus 0x694570, its +0x240, the largest y + size, plus +0x60).
+        float height = 0;
+        for (size_t k = 0; k < base; ++k) {
+            const LaidGlyph& g = glyphs[k];
+            if (g.newline) continue;
+            const float top = (g.y - viewY_) / viewScale_;
+            height = std::max(height, top + g.size - y);
             std::string ch;
-            uint32_t c = g.cp;
-            if (c < 0x80) ch += static_cast<char>(c);
-            else if (c < 0x800) ch += static_cast<char>(0xC0 | c >> 6), ch += static_cast<char>(0x80 | (c & 0x3F));
-            else ch += static_cast<char>(0xE0 | c >> 12), ch += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), ch += static_cast<char>(0x80 | (c & 0x3F));
-            endX = (g.x - viewX_) / viewScale_ + measure(ch, g.size);
-            endY = y + (lines - 1) * lineHeight;
+            if (k + 1 == base || glyphs[k + 1].newline) {
+                const uint32_t c = g.cp;
+                if (c < 0x80) ch += static_cast<char>(c);
+                else if (c < 0x800) ch += static_cast<char>(0xC0 | c >> 6), ch += static_cast<char>(0x80 | (c & 0x3F));
+                else ch += static_cast<char>(0xE0 | c >> 12), ch += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), ch += static_cast<char>(0x80 | (c & 0x3F));
+                endX = (g.x - viewX_) / viewScale_ + (c ? measure(ch, g.size) : 0.0f);
+                endY = top;
+            }
         }
-        y += lines * lineHeight;
+        y += height + (lineHeight - sizes[2]);
     }
     novelEnd_ = std::pair<int32_t, int32_t>{static_cast<int32_t>(std::lround(endX - static_cast<float>(L.text.x))),
                                             static_cast<int32_t>(std::lround(endY - static_cast<float>(L.text.y)))};
@@ -4003,7 +4039,64 @@ void StageRenderer::drawBoxRuby(const cs2::FesQuad& q, const cs2::RubySpan& r, c
     }
 }
 
+void StageRenderer::drawStringObject(const cs2::FesQuad& q) {
+    // A log entry: a string object like the message window's (cs2.exe 0x75fb40, 0x752eb0), so the same
+    // reader, line loop and ruby (layoutMessage), with the object's own layout.
+    const cs2::FesMessage& m = *q.message;
+    cur_ = atlasFor(q.font, q.weight);
+    proportional_ = q.proportional;
+    letterSpacing_ = std::max(0.0f, m.moveX);
+    hanging_ = m.indent;
+    wrapSlack_ = std::max(0.0f, m.marginRight);
+    kinsoku_ = m.kinsokuSet ? m.kinsoku : nullptr;
+    std::copy(std::begin(m.rubySizes), std::end(m.rubySizes), std::begin(rubySizes_));
+    rubyOffset_ = static_cast<float>(q.rubyOffset);
+    const uint32_t ruby = std::exchange(rubyColor_, q.rubyColor);
+    const bool around = std::exchange(textAround_, q.edgeAround >= 0 ? q.edgeAround != 0 : textAround_);
+    const bool rightDown = std::exchange(textRightDown_, q.edgeRightDown >= 0 ? q.edgeRightDown != 0 : textRightDown_);
+    const float pitch = m.sizes[2] + m.moveY;
+    const Rect area{q.x[0], q.y[0], std::max(1.0f, q.x[2] - q.x[0] - wrapSlack_), q.y[2] - q.y[0]};
+    auto glyphs = layoutMessage(*m.text, area, m.sizes, pitch);
+    // The lines past the block are not seen, a reading going with its base.
+    const float bottom = viewY_ + (q.y[0] + static_cast<float>(q.maxLines) * pitch - 0.5f) * viewScale_;
+    const size_t base = baseGlyphs(glyphs);
+    float end = 0;  // the last character's line top, from the box's
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        LaidGlyph& g = glyphs[i];
+        const size_t a = i < base ? i : static_cast<size_t>(g.revealAt);
+        if (i < base && !g.newline) end = (g.y - viewY_) / viewScale_ - q.y[0];
+        if (a >= base || glyphs[a].y >= bottom) g.cp = 0;
+    }
+    drawGlyphs(glyphs, {glyphs.size()}, q.alpha, true, q.color, q.outlineColor);
+    rubyColor_ = ruby, textAround_ = around, textRightDown_ = rightDown;
+    cur_ = atlasFor({});
+    proportional_ = false;
+    letterSpacing_ = 0;
+    hanging_ = false;
+    wrapSlack_ = 0;
+    kinsoku_ = nullptr;
+    std::fill(std::begin(rubySizes_), std::end(rubySizes_), 10.0f);
+    rubyOffset_ = 0;
+    if (!q.subMessage) return;
+    // The sub-language text (see drawTextBox): under the last character's line top.
+    cs2::FesQuad s = q;
+    s.message = q.subMessage;
+    s.subMessage.reset();
+    s.font = q.subFont.empty() ? q.font : q.subFont;
+    s.maxLines = 8;
+    for (int k = 0; k < 4; ++k) {
+        s.x[k] += q.subX;
+        s.y[k] += end + q.subY;
+    }
+    s.y[2] = s.y[3] = s.y[0] + static_cast<float>(s.maxLines) * pitch;
+    drawStringObject(s);
+}
+
 void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
+    if (q.message) {
+        drawStringObject(q);
+        return;
+    }
     cur_ = atlasFor(q.font, q.weight);
     const BoxLayout L = layoutTextBox(q);
     const auto& cps = L.cps;

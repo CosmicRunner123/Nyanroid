@@ -404,6 +404,7 @@ private:
     void drawQuads(const std::vector<cs2::FesQuad>& quads);
     std::vector<cs2::FesQuad> lastOverlay_;  // the screen drawn over the stage last frame (thumbnails)
     void drawTextBox(const cs2::FesQuad& q);
+    void drawStringObject(const cs2::FesQuad& q);
     // drawTextBox's layout (in the box font, cur_): code points, their sizes and cell widths, lines.
     struct BoxLayout {
         std::vector<uint32_t> cps;
@@ -437,6 +438,9 @@ private:
         // it that glyph's time); -1 for the text's own glyphs. Ruby glyphs follow all the others.
         int32_t revealAt = -1;
         float lead = 0;  // the letter spacing of the control codes right before it
+        // The same of the codes after it that end its line (a wrap before the next character).
+        float trail = 0;
+        bool newline = false;  // a line break
     };
     // The glyphs before the ruby ones (the text's own, one per character of MessageText::length()).
     static size_t baseGlyphs(const std::vector<LaidGlyph>& glyphs) {

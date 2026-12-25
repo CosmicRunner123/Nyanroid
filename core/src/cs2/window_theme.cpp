@@ -288,6 +288,11 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         fallback = name;
         if (type == "NVSTRING") {
             L.novel = true;
+            for (const auto& line : lines) {
+                const auto tok = split(line);
+                if (tok.size() >= 2 && tok[0].starts_with("NVSTRING") && baseName(tok[1]) == name)
+                    L.returnBreaks = tok[0] != "NVSTRING";
+            }
             if (auto d = row.find("DIV"); d != row.end()) L.nameColumn = std::atoi(d->second.c_str());
         }
     }

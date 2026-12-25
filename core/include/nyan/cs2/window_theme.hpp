@@ -75,6 +75,7 @@ struct WindowLayout {
     // another, each speaker's name right-aligned in a column of `DIV` pixels at the left of the text
     // box and the text after it, `marginLeft` further on.
     bool novel = false;
+    bool returnBreaks = false;  // an NVSTRING8, whose lines end at `\r` too (YukikoiMelt.exe 0x5f2860)
     int32_t nameColumn = 0;
     int32_t marginLeft = 0;
 };
