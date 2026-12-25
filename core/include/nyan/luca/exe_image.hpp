@@ -104,7 +104,7 @@ std::string utf16ToUtf8(std::u16string_view text);
 
 // ---- Which game an exe is ----
 
-enum class LucaGame { Unknown, Kanon, Cartagra, SummerPocketsRB };
+enum class LucaGame { Unknown, Kanon, Cartagra, SummerPocketsRB, Air, Lunaria, Loopers };
 
 struct LucaExe {
     LucaGame game = LucaGame::Unknown;

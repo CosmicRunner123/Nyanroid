@@ -539,7 +539,7 @@ int ScriptVm::fetch() {
             return command_ = ScriptInstruction::kEnd;
         }
         instruction_ = script_->at(position);
-        command_ = instruction_.command;
+        command_ = static_cast<int>(machine_->dialect().op(instruction_.command));
         if (instruction_.hasLine()) line = instruction_.line;
         hasTextNumber = textPending = instruction_.hasTextNumber();
         if (hasTextNumber) textNumber = lastTextNumber = instruction_.textNumber;

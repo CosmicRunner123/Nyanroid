@@ -19,6 +19,7 @@ const nyan::cli::CommandSet* const kCommandSets[] = {
     &nyan::cli::kWa2Commands,
     &nyan::cli::kDieselCommands,
     &nyan::cli::kInnocentGreyCommands,
+    &nyan::cli::kLucaCommands,
 };
 
 void usage() {

@@ -19,11 +19,14 @@
 
 namespace nyan::luca {
 
+enum class LucaGame;  // exe_image.hpp
+
 // ---- Where the exes differ ------------------------------------------------------------------------------------------
 
 struct DrawRules {
-    // Ten of the 108 programs in the exe's resources differ: four wipe masks (threshold) and the six for movies.
-    enum class Shaders : uint8_t { Kanon, Cartagra, SummerPockets };
+    // Of the programs in the exe's resources these differ: the six for movies, the wipe masks, and in LOOPERS.exe the
+    // screen effects with a colour level. AIR.exe and LUNARiA.exe have the same set: Kanon's movies, Cartagra's masks.
+    enum class Shaders : uint8_t { Kanon, Cartagra, SummerPockets, Air, Loopers };
     Shaders shaders = Shaders::Kanon;
     // An alpha-only mask picture turns "alphamask0r" into "alphamask0a". Kanon.exe does it for pair 20 alone (point
     // sampling, no wrap, 2D: 0x1402733b0), CARTAGRA.exe for effect 20 in every variant (0x1402d7140).
@@ -41,7 +44,15 @@ struct DrawRules {
     // SummerPocketsRB.exe: its shaders are read from its resources; the three code rules are taken from CARTAGRA.exe, whose
     // shaders are the closer ones (guess: its code is encrypted, not checked in SummerPocketsRB.exe).
     static DrawRules summerPockets() { return {Shaders::SummerPockets, true, true, true, 2.0f}; }
+    // AIR.exe 0x140273b10, 0x140152e00, 0x14026da50; LUNARiA.exe 0x140267aa0, 0x14014d520, 0x140263fc0: the three code
+    // rules are Kanon.exe's.
+    static DrawRules air() { return {Shaders::Air, false, false, false, 2.0f}; }
+    static DrawRules lunaria() { return air(); }
+    // LOOPERS.exe: its own shaders; the code rules as in LUNARiA.exe, the nearest in age (guess: not checked in LOOPERS.exe,
+    // whose code is encrypted).
+    static DrawRules loopers() { return {Shaders::Loopers, false, false, false, 2.0f}; }
 };
+DrawRules drawRulesFor(LucaGame game);  // Kanon's for an unknown one
 
 // ---- Draw modes (the BMODE numbers) ---------------------------------------------------------------------------------
 
@@ -134,7 +145,10 @@ struct RenderTarget;
 
 // What drawing reads of a picture (class cTexture; offsets of Kanon.exe's object).
 struct Texture {
-    uint32_t id = 0;          // +0x48: unique; the state cache compares it and the renderer finds the picture by it
+    uint32_t id = 0;          // the renderer finds the picture by it
+    // +0x48: what the state cache compares. Each object that opens a picture gets a number of its own, so a second one with
+    // the same picture sets its blend state, mask and tone (Kanon.exe 0x14029e8a0). 0 = as `id`.
+    uint32_t use = 0;
     uint32_t palette = 0;     // +0x40: the renderer's number of its palette (256 x 1), 0 = none
     int16_t width = 0, height = 0;       // +0x70, +0x72: the texture's own size, texture coordinates are divided by it
     float scaleX = 1.0f, scaleY = 1.0f;  // +0x64, +0x68: only looked at when the picture shows a render
@@ -273,6 +287,9 @@ public:
     void beginPass(const RenderTarget* target);  // Kanon.exe 0x1402711e0, CARTAGRA.exe 0x1402d4f10; nullptr = back buffer
     void endPass();                              // Kanon.exe 0x1402715f0, CARTAGRA.exe 0x1402d5340
     bool inPass() const { return inPass_; }
+    // Inside of a render's pass (Kanon.exe [0x140593b5c], [0x1405b3c26]): screen effects and all but the first offset of a
+    // task's place are left out then.
+    bool drawingRender() const { return inPass_ && pass_.target != 0; }
     // Kanon.exe 0x140272ca0: opaque black and depth 1 again. It is always the BACK BUFFER that is cleared, so in the pass of
     // a render it changes nothing.
     void clear();
@@ -298,6 +315,7 @@ public:
     // Kanon.exe 0x140272fc0, CARTAGRA.exe 0x1402d6d40: plain colours, or with a texture its alpha in the vertex colour.
     bool selectFill(int mode, const Texture* texture = nullptr);
     void setDepth(int state);  // Kanon.exe 0x140272d20: 1..4, anything else is 1
+    int depth() const { return depth_; }
     // After a select: other programs and blend state for the same textures (the movies' alpha, Kanon.exe 0x14005e100).
     void overridePair(int pair, Blend blend);
     void forgetTexture();  // the "cache reset" after mask draws: linear 0, texture none, id -1

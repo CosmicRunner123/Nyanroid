@@ -10,6 +10,8 @@ void savesTests();
 void scriptTests();
 void soundTests();
 void textTests();
+void texturesTests();
+void platformTests();
 }  // namespace luca_tests
 
 int main() {
@@ -20,6 +22,8 @@ int main() {
     luca_tests::scriptTests();
     luca_tests::soundTests();
     luca_tests::textTests();
+    luca_tests::texturesTests();
+    luca_tests::platformTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;

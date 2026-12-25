@@ -70,8 +70,8 @@ private:
 class FileLoader {
 public:
     virtual ~FileLoader() = default;
-    // Asks for a file to be read in the background, if it isn't there yet. True when it is there. Kanon.exe
-    // 0x1400d1220.
+    // Asks for a file to be read in the background, if it isn't there yet. True when it is there or on its way: false only
+    // for ids without a file and while the loader is being emptied. Kanon.exe 0x1400d1220.
     virtual bool request(FileKind kind, int id) = 0;
     // Kanon.exe 0x1400cdd20.
     virtual bool loaded(FileKind kind, int id) = 0;
@@ -100,7 +100,7 @@ public:
     void request(FileLoader& loader);
     // Asks again; once all are there they are kept. True while some are missing. Kanon.exe 0x1400e7e80.
     bool wait(FileLoader& loader);
-    // Asks for all of them and nothing else. True when all are there. Kanon.exe 0x1400e81c0.
+    // Asks for all of them and nothing else. True when all exist (see FileLoader::request). Kanon.exe 0x1400e81c0.
     bool requestOnly(FileLoader& loader) const;
     // Kanon.exe 0x1400e83a0.
     bool allLoaded(FileLoader& loader) const;

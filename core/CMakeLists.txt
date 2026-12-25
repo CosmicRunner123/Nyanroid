@@ -202,6 +202,16 @@ add_library(nyan_core STATIC
   src/luca/frame_clock.cpp
   src/luca/input.cpp
   src/luca/task.cpp
+  src/luca/loader.cpp
+  src/luca/texture_store.cpp
+  src/luca/webm_packets.cpp
+  src/luca/moving_pictures.cpp
+  src/luca/render_picture.cpp
+  src/luca/picture_effects.cpp
+  src/luca/font_store.cpp
+  src/luca/display_time.cpp
+  src/luca/sound_output.cpp
+  src/luca/movie_player.cpp
   src/third_party_impl.cpp
 )
 
@@ -221,7 +231,7 @@ option(NYAN_WITH_FFMPEG "Build FFmpeg for movies" ON)
 if(NYAN_WITH_FFMPEG)
   include(${PROJECT_SOURCE_DIR}/cmake/ffmpeg.cmake)
   target_link_libraries(nyan_core PRIVATE nyan_ffmpeg)
-  set_source_files_properties(src/media/ffmpeg_video.cpp src/media/audio_decoder.cpp PROPERTIES COMPILE_DEFINITIONS NYAN_HAVE_FFMPEG)
+  set_source_files_properties(src/media/ffmpeg_video.cpp src/media/audio_decoder.cpp src/luca/movie_player.cpp PROPERTIES COMPILE_DEFINITIONS NYAN_HAVE_FFMPEG)
 endif()
 # Diesel Engine's vendored libraries (Squirrel 2.2.4, zstd's and libwebp's decoders): src/diesel/vendor.
 include(src/diesel/vendor/vendor.cmake)
@@ -246,6 +256,7 @@ set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-c
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Luca System's movements, clock and gestures: the exes' SSE float operations, unfused.
 set_source_files_properties(src/luca/image_motion.cpp src/luca/frame_clock.cpp src/luca/input.cpp
+                            src/luca/render_picture.cpp src/luca/picture_effects.cpp
                             PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Its fibers change the stack by hand, which a hardware shadow stack does not allow.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")

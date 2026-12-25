@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -11,8 +12,10 @@
 
 namespace nyan::luca {
 
-// The commands. The numbers and names are the exes' own: tables Kanon.exe 0x140468ee0 (135 names), CARTAGRA.exe
-// 0x1404d4060 and SummerPocketsRB.exe 0x1406bc180 (137). STARTUP_BETGIN is spelled like that there.
+// The commands. The numbers and names are the exes' own: tables Kanon.exe 0x140468ee0, LUNARiA.exe 0x140465780 and
+// AIR.exe 0x14045fd40 (135 names each), CARTAGRA.exe 0x1404d4060 and SummerPocketsRB.exe 0x1406bc180 (137).
+// STARTUP_BETGIN is spelled like that there. LOOPERS.exe numbers them differently (0x140413860, 131 names), so the
+// number in a script goes through ScriptDialect::op() first.
 enum class Op : int {
     EQU = 0, EQUN = 1, EQUV = 2, ADD = 3, SUB = 4, MUL = 5, DIV = 6, MOD = 7, AND = 8, OR = 9, RANDOM = 10,
     VARSTR = 11, VARSTR_ADD = 12, SET = 13, FLAGCLR = 14, GOTO = 15, ONGOTO = 16, GOSUB = 17, IFY = 18, IFN = 19,
@@ -33,15 +36,23 @@ enum class Op : int {
     SETCGFLAG = 120, EX = 121, TROPHY = 122, SETBGMFLAG = 123, TASK = 124, PRINTF = 125, DIALOG = 126, VIB_PLAY = 127,
     VIB_FILE = 128, VIB_STOP = 129, CHAR_VOLUME = 130, SCENE_REPLAY_END = 131, SAVE_THUMBNAIL = 132,
     TEXTURE_PREFETCH = 133, CLOSE_PRELOAD_FILE = 134, CLEAR_UNDO_INFO = 135, BACKJUMP_LOG_RESTORE_POINT = 136,
+
+    // Only in LOOPERS.exe, with numbers of our own: the first is in its table, the others are commands of its game.
+    LOG_PAUSE = 256, SCRIPTLINE = 257, COUNTER_SET = 258,
+    // The game's own commands (CommandNames::game): OWN_COMMAND + the place in that list, but for those that have a
+    // number above.
+    OWN_COMMAND = 512,
 };
 
-// The name of a command both generations of the engine have, "" for a number above them.
-std::string_view commandName(int command);
+// The name of a command, "" if it has none here (the game's own ones).
+std::string_view commandName(Op op);
+std::string_view commandName(int op);
 
 // The names as the player's exe holds them, the ones of its own game included.
 struct CommandNames {
     std::vector<std::string> common;  // by number
-    std::vector<std::string> game;    // the numbers after them (Kanon.exe 0x140468ec0, CARTAGRA.exe 0x1404d44b0)
+    std::vector<std::string> game;    // the numbers after them (Kanon.exe 0x140468ec0, CARTAGRA.exe 0x1404d44b0,
+                                      // LUNARiA.exe 0x140465760, AIR.exe 0x140460180, LOOPERS.exe 0x140413820)
 
     // Looks for the tables in the exe's data; both lists stay empty if they are not there.
     static CommandNames read(const ExeImage& exe);
@@ -51,16 +62,20 @@ struct CommandNames {
 // What VARSTR does with the texts it is given for one of the scripts' own strings, one per language.
 enum class OwnStrings : uint8_t {
     AllToFirst,   // Kanon.exe: each goes into the first language's room, so the last one stays there
-    LastToAll,    // CARTAGRA.exe: each goes into all rooms
+    LastToAll,    // CARTAGRA.exe, LUNARiA.exe, AIR.exe: each goes into all rooms
     PerLanguage,  // each into its own language's. Not read anywhere: what the scripts of Summer Pockets RB need, whose
                   // messages show such strings in three languages. The other two have no script that does this.
 };
 
-// How the exes differ in what they read behind a command. Kanon.exe is the older kind, CARTAGRA.exe the newer one.
-// SummerPocketsRB.exe's code cannot be read: its scripts decode with the newer kind only (the first four switches are
-// settled by them; no script of its shows the others), and its command table is as long as CARTAGRA.exe's.
+// How the exes differ in the commands' numbers and in what they read behind a command. older() is Kanon.exe, newer()
+// CARTAGRA.exe; the others are given as what they have of the two. SummerPocketsRB.exe's and LOOPERS.exe's code cannot
+// be read: what their scripts settle is noted at their functions, the rest is not checked in those exes.
 struct ScriptDialect {
     int commands = 135;               // names in the exe's table; the game's own commands follow
+    bool counterWaitCommon = true;    // COUNTER_WAIT and BGM_ASYNC_FADE_STOP are in the table; without them the numbers
+    bool asyncFadeStop = true;        // after them are one less each
+    bool logPause = false;            // number 44 is LOG_PAUSE instead of LOG_BREAK
+    std::array<Op, 5> own{};          // the game's own commands that have an Op, by their place; EQU: none
     bool numbersInExpressions = false;  // an expression can be a number instead of a text (CARTAGRA.exe 0x14020ea60)
     bool stringsByScript = false;     // VARSTR_SET names a script and has a text per language; VARSTR takes one number
     bool wideMoveWay = false;         // MOVE's fourth operand has 16 bits instead of 8
@@ -69,10 +84,10 @@ struct ScriptDialect {
     bool moveSkipRunsOn = true;       // MOVE_SKIP goes on into ARC's code (a missing break in Kanon.exe)
     bool wipeEdge = false;            // WIPE has a fifth operand, how wide the mask's edge is
     bool uvFloats = false;            // UVWH's operands are floats instead of 16-bit numbers
+    bool wideCustomMove = false;      // CUSTOMMOVE's data has 8 bytes instead of 4 (LUNARiA.exe 0x1401aa930)
     bool stopAllDelay = false;        // SE has a delay when it stops all channels, not only for a single one
     bool vibrationMore = false;       // VIB_PLAY has one more operand (nothing uses it)
     bool replayEndGroups = false;     // SCENE_REPLAY_END lists sets of read flags
-    bool clearUndoInfo = false;       // CLEAR_UNDO_INFO exists
     bool dialogInMainOnly = false;    // DIALOG does nothing in other contexts
     // A function's name can hold digits. They end it in Kanon.exe 0x1401a48d0 and CARTAGRA.exe 0x140205540, whose
     // scripts call none; SummerPocketsRB.exe lists names with digits, and its scripts call them.
@@ -82,8 +97,17 @@ struct ScriptDialect {
     int languages = 3;                // the first number of `_build_time`
     int farCallParameters = 0;        // `_varnum`[10]: how many values FARCALL takes at most
 
+    // What a number in a script means; the number itself if nothing is known about it.
+    Op op(int command) const;
+    // The number a command has in the scripts, -1 if it has none.
+    int command(Op op) const;
+
     static ScriptDialect older();                      // Kanon.exe
     static ScriptDialect newer();                      // CARTAGRA.exe
+    static ScriptDialect summerPockets();
+    static ScriptDialect lunaria();
+    static ScriptDialect air();
+    static ScriptDialect loopers();
     static ScriptDialect forCommandCount(int count);   // by the length of the exe's command table
     static ScriptDialect forGame(LucaGame game);
 };
@@ -126,6 +150,8 @@ public:
     int32_t s8(int32_t missing = 0);       // 0x1401ae7b0 / 0x14020f160
     int32_t u8(int32_t missing = 0);       // 0x1401ae070 / 0x14020e910
     int32_t i32(int32_t missing = 0);      // 0x1401adcd0 / 0x14020e980
+    // LUNARiA.exe 0x1401aa930. It asks only for four bytes to be there; what lies behind the operands reads as 0 here.
+    int64_t i64(int64_t missing = 0);
     int32_t label(int32_t missing = 0);    // 0x1401ae000 / 0x14020e8a0: an offset in the script
     float f32(float missing = 0.0f);       // 0x1401add40 / 0x14020e9f0
     // As f32(), but -32768 also stands for "not given" (0x1401addb0 / 0x14020e5c0).
@@ -166,7 +192,7 @@ float halfToFloat(uint16_t half);        // Kanon.exe 0x1401394a0
 uint16_t floatToHalf(float value);       // Kanon.exe 0x1401adae0, its first part
 
 enum class OperandType : uint8_t {
-    Int16, UInt16, Int8, UInt8, Int32, Label, Float, FloatOrMissing, Half,
+    Int16, UInt16, Int8, UInt8, Int32, Int64, Label, Float, FloatOrMissing, Half,
     Expression,       // evaluated when the command runs
     Text,             // counted text
     TextToExpand,     // the same; "$(..)" forms in it are replaced when the command runs
@@ -182,6 +208,7 @@ struct Operand {
     bool present = true;       // false: not in the instruction; value and number hold the command's default
     bool dependsOnState = false;  // not present, and the default is something the engine has at that moment
     uint32_t offset = 0;       // in the instruction's operands
+    int64_t wide = 0;          // Int64; `value` is its lower half
     int32_t value = 0;         // integers, labels, marks, an expression that is a number
     float number = 0.0f;       // floats
     ScriptText text;           // texts, an expression that is a text

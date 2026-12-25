@@ -120,6 +120,23 @@ FileRules fileRulesFor(LucaGame game) {
             rules.residentImages = true;
             rules.systemSoundLevels.clear();
             break;
+        case LucaGame::Lunaria:
+            // LUNARiA.exe 0x140085bf0, 0x1402b6d50
+            rules.baseWidth = 1920;
+            rules.pictureStartY = false;
+            rules.systemSoundLevels.clear();
+            rules.systemSoundQuarterDb = {{3, 60}, {4, 40}, {2, 40}};
+            break;
+        case LucaGame::Loopers:
+            // From its files; where they don't tell, as LUNARiA.exe, the nearest in age (guess: not checked in
+            // LOOPERS.exe, whose code is encrypted). The constants for its system sounds are not in its data, so none
+            // has a level here.
+            rules.baseWidth = 1920;
+            rules.pictureStartY = false;
+            rules.systemSoundLevels.clear();
+            rules.fontsInOneArchive = true;
+            break;
+        case LucaGame::Air:  // AIR.exe 0x140086280, 0x1402d4830: as Kanon.exe
         case LucaGame::Kanon:
         case LucaGame::Unknown:
             break;
@@ -174,6 +191,8 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
     listMovies();
     // Its absence is only a line in the exe's log.
     openArchive(FileKind::SystemSounds, "files/SYSSE.PAK", true, -1);
+    for (const auto& [id, quarters] : rules_.systemSoundQuarterDb)
+        setValue(FileKind::SystemSounds, sound_value::kQuarterDb, id, quarters);
     for (const auto& [id, level] : rules_.systemSoundLevels)
         setValue(FileKind::SystemSounds, sound_value::kLevel, id, level);
     openFonts();
@@ -304,6 +323,13 @@ void GameFiles::listMovies() {
 
 void GameFiles::openFonts() {
     // Kanon.exe 0x1400ec570, CARTAGRA.exe 0x140143900.
+    if (rules_.fontsInOneArchive) {
+        if (!openArchive(FileKind::Fonts, "files/FONT.PAK", false, -1)) fail("FONT.PAK not found.");
+        if (!openArchive(FileKind::Fonts, "files/FONT_ZC.PAK", false, -1)) fail("FONT_ZC.PAK not found.");
+        fonts_.japanese = fontTables("font", "info");
+        fonts_.chinese = fontTables("font_zc", "zc_info");
+        return;
+    }
     const std::string width = std::to_string(rules_.baseWidth);
     auto openFontFolder = [&](const std::string& folder) {
         bool tables = false;

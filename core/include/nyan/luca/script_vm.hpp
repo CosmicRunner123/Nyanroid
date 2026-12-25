@@ -179,7 +179,7 @@ public:
     // Reads the next command and returns its number, -1 at the end of the script. 0x1401816c0 / 0x1401e1e10.
     int fetch();
     const ScriptInstruction& instruction() const { return instruction_; }
-    int command() const { return command_; }  // +0x28
+    int command() const { return command_; }  // +0x28; as an Op, which is the number in the script but for LOOPERS
     // Runs the command that was fetched: here, or in ScriptHost::command(). 0x14018de40 / 0x1401ee3f0, the first part.
     void run();
     // The machine's own commands; false if this is none of them. 0x14018b810 / 0x1401ec030.

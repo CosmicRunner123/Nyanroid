@@ -1,0 +1,164 @@
+#include "nyan/luca/render_picture.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "nyan/common/error.hpp"
+#include "nyan/luca/picture_effects.hpp"
+#include "nyan/luca/texture_store.hpp"
+
+namespace nyan::luca {
+
+// Kanon.exe 0x140287c10.
+RenderPicture::RenderPicture(Services& services, int width, int height) : services_(services) { resize(width, height); }
+
+RenderPicture::~RenderPicture() { release(); }
+
+void RenderPicture::release() {
+    if (made_ && !store_.expired() && losses_ == services_.textures->losses()) services_.textures->destroyLater(target_);
+    made_ = filled_ = false;
+    target_.id = target_.texture.id = 0;
+}
+
+void RenderPicture::resize(int width, int height) {
+    release();
+    if (width <= 0) width = services_.width;
+    if (height <= 0) height = services_.height;
+    if (width > 0x7fff || height > 0x7fff) fail("Luca System: a render of a wrong size");
+    target_.width = width, target_.height = height;
+    target_.texture.width = static_cast<int16_t>(width);
+    target_.texture.height = static_cast<int16_t>(height);
+    target_.texture.format = kFormatColor;
+    target_.texture.render = &target_;
+    rest();
+}
+
+bool RenderPicture::there() const { return made_ && !store_.expired() && losses_ == services_.textures->losses(); }
+bool RenderPicture::filled() const { return filled_ && there(); }
+
+// The picture side as begin() leaves it (Kanon.exe 0x140287f10, 0x14010fac0).
+void RenderPicture::rest() {
+    params = DrawParams{};
+    params.mode = kModeOpaque;
+    params.pictureId = -1;
+    x = y = 0.0f;
+    setSource(0.0f, 0.0f, static_cast<float>(target_.width), static_cast<float>(target_.height));
+    visible = true;
+    steps = 0;
+    scale_ = 1.0f;
+    turn_ = 0.0f;
+}
+
+void RenderPicture::begin(bool reset) {
+    if (!there()) {
+        TextureStore& store = *services_.textures;
+        target_.id = store.newNumber();
+        target_.texture.id = store.newNumber();
+        services_.host->createTarget(target_);
+        store_ = store.alive();
+        losses_ = store.losses();
+        made_ = true;
+        filled_ = false;
+    }
+    ++stamp_;
+    services_.canvas->beginPass(&target_);
+    if (reset) rest();
+}
+
+void RenderPicture::end(bool reset) {
+    services_.canvas->endPass();
+    filled_ = true;
+    if (reset) {
+        steps = 0;
+        visible = true;
+    }
+}
+
+void RenderPicture::setSource(float u, float v, float w, float h) {
+    // A negative place keeps the one there is, without its fraction.
+    sourceX = u < 0.0f ? static_cast<float>(static_cast<int>(sourceX)) : u;
+    sourceY = v < 0.0f ? static_cast<float>(static_cast<int>(sourceY)) : v;
+    sourceWidth = shownWidth = w;
+    sourceHeight = shownHeight = h;
+}
+
+void RenderPicture::setPart(float left, float top, float u, float v, float w, float h) {
+    setPosition(left, top);
+    setSource(u, v, w, h);
+}
+
+void RenderPicture::setScale(float scale, float centreX, float centreY) { scale_ = scale, scaleX_ = centreX, scaleY_ = centreY; }
+
+void RenderPicture::setTurn(float degrees, float centreX) { turn_ = degrees, turnX_ = centreX; }
+
+namespace {
+
+// Kanon.exe 0x140113c30.
+void fade(DrawParams& p, int alpha) {
+    if (alpha >= 0xff) return;
+    for (uint32_t& c : p.color) c = (c & 0xffffff) | static_cast<uint32_t>(static_cast<uint8_t>((c >> 24) * static_cast<uint32_t>(alpha) / 0xff)) << 24;
+}
+
+}  // namespace
+
+DrawParams RenderPicture::prepared(int alpha) const {
+    DrawParams p = params;
+    p.texture = &target_.texture;
+    if (scale_ != 1.0f) p.linear = true;  // Kanon.exe 0x1401138d0
+    fade(p, alpha);
+    return p;
+}
+
+EffectPicture RenderPicture::view() const {
+    EffectPicture v;
+    v.params = prepared(0xff);
+    v.x = v.firstX = v.movesX = v.stillX = x;
+    v.y = v.firstY = v.movesY = v.stillY = y;
+    v.width = shownWidth, v.height = shownHeight;
+    v.sourceX = sourceX, v.sourceY = sourceY, v.sourceWidth = sourceWidth, v.sourceHeight = sourceHeight;
+    v.canvasWidth = target_.width, v.canvasHeight = target_.height;
+    v.loaded = filled();
+    v.steps = steps;
+    v.scaleX = v.scaleY = scale_;
+    return v;
+}
+
+void RenderPicture::drawPlain(int alpha) const {
+    if (!visible || !filled() || !onScreen(*services_.canvas, view())) return;
+    const DrawParams p = prepared(alpha);
+    services_.canvas->drawRect(p, x, y, shownWidth, shownHeight, sourceX, sourceY, sourceWidth, sourceHeight);
+}
+
+// Of Kanon.exe 0x14011c7e0 what a render can have: a scale about a point (scale mode 0) and a turn about a vertical line.
+void RenderPicture::draw(int alpha) const {
+    if (scale_ == 1.0f && turn_ == 0.0f) return drawPlain(alpha);
+    if (!visible || !filled()) return;
+    const float right = x + shownWidth, bottom = y + shownHeight;
+    std::array<float, 12> p{x, y, 0.0f, right, y, 0.0f, x, bottom, 0.0f, right, bottom, 0.0f};
+    const std::array<float, 12> plain = p;
+    bool is3D = false;
+    if (scale_ != 1.0f) {
+        const float cx = x + scaleX_, cy = y + scaleY_;
+        for (size_t i = 0; i < 12; i += 3) {
+            p[i] = (p[i] - cx) * scale_ + cx;
+            p[i + 1] = (p[i + 1] - cy) * scale_ + cy;
+        }
+    }
+    if (turn_ != 0.0f) {
+        const float rad = turn_ * 3.1415927410125732f / 180.0f;
+        const float cosine = std::cos(rad), sine = std::sin(rad);
+        const float cx = x + turnX_;
+        for (size_t i = 0; i < 12; i += 3) {
+            const float d = p[i] - cx;
+            p[i] = cosine * d - sine * -0.0f + cx;
+            p[i + 2] = sine * d + cosine * -0.0f + 0.0f;
+        }
+        is3D = true;
+    }
+    if (p == plain) return drawPlain(alpha);  // Kanon.exe 0x140114380
+    DrawParams d = prepared(alpha);
+    d.linear = true;
+    services_.canvas->drawCorners(d, p, sourceX, sourceY, sourceWidth, sourceHeight, is3D);
+}
+
+}  // namespace nyan::luca

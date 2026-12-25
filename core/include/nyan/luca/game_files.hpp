@@ -65,7 +65,7 @@ struct FileRules {
     bool residentImages = false;
     // CARTAGRA.exe: a number of languages below 0 means "only shown in language ~n". Others read it as 128 to 255.
     bool signedLanguages = false;
-    // Kanon.exe: pictures have kStartY. CARTAGRA.exe ignores that table.
+    // Kanon.exe, AIR.exe: pictures have kStartY. CARTAGRA.exe and LUNARiA.exe ignore that table.
     bool pictureStartY = true;
     // CARTAGRA.exe: a second folder of fonts for vertical text, and the archives SYSFONT.PAK and SYSFONT_ZC.PAK.
     bool verticalFonts = false;
@@ -76,6 +76,10 @@ struct FileRules {
     bool movieAliases = false;
     // The levels the exe gives some of its system sounds: id, level. The others have none.
     std::vector<std::pair<int, int>> systemSoundLevels = {{3, 13106}, {6, 18021}, {7, 18021}};
+    // LUNARiA.exe gives some of them quarters of a decibel instead: id, number (0x1402b6d50).
+    std::vector<std::pair<int, int>> systemSoundQuarterDb;
+    // LOOPERS: all fonts are in files/FONT.PAK and files/FONT_ZC.PAK (Data); the others have folders for them.
+    bool fontsInOneArchive = false;
 
     // Not a difference between the exes but between machines: the archive with the Steam Deck's manual pictures is
     // opened instead of the one for a keyboard and mouse.

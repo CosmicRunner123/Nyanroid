@@ -21,6 +21,7 @@ add_library(nyan_render STATIC
   src/ig/sound_out.cpp
   src/ig/movie_out.cpp
   # Luca System
+  src/luca_session.cpp
   src/luca/shaders.cpp
   src/luca/renderer.cpp
   src/stb_truetype_impl.cpp

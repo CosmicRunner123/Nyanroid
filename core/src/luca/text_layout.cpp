@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 #include "nyan/common/error.hpp"
 #include "nyan/luca/font_info.hpp"
@@ -29,6 +30,8 @@ TextFont TextFont::read(ByteSpan info, int id) {
     TextFont font;
     font.id = id;
     font.size = file.size();
+    font.cell = file.cell();
+    font.columns = file.columns();
     if (font.size < 1) fail("Font info: the size is 0");
     font.glyphs.resize(0x10000);
     for (size_t c = 0; c < font.glyphs.size(); ++c) font.glyphs[c] = file.glyphIndex(static_cast<char16_t>(c));
@@ -111,13 +114,14 @@ int latinIndex(char32_t c) {
 
 // Kanon.exe 0x1400efa90, CARTAGRA.exe 0x140146e70 keep the pixels for these sizes only; there is no kerning at others.
 // Lists: Kanon.exe 0x140573b40 and 0x140573bd0 (wide), CARTAGRA.exe 0x1405a15b0 and 0x1405a1640, which have 47 besides;
-// SummerPocketsRB.exe 0x1407fe5f0 and 0x1407fe680, the same as Kanon.exe's.
+// SummerPocketsRB.exe 0x1407fe5f0 and 0x1407fe680, the same as Kanon.exe's. LUNARiA.exe (wide) and AIR.exe (not wide, no 47)
+// were run for every size.
 bool kernedSize(int size, bool wide, bool newer) {
     static constexpr uint8_t kSizes[] = {11, 12, 14, 15, 16, 18, 19, 20, 22, 24, 25, 26, 27, 28, 29, 30, 31,
                                          32, 33, 34, 35, 36, 37, 38, 40, 42, 44, 46, 48, 52, 56, 60, 64, 72};
     static constexpr uint8_t kWideSizes[] = {11, 12, 16, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
                                              37, 38, 40, 41, 42, 44, 46, 48, 49, 50, 52, 56, 57, 60, 64, 72};
-    if (size == 47) return newer;
+    if (size == 47) return newer && wide;
     if (wide) return std::find(std::begin(kWideSizes), std::end(kWideSizes), size) != std::end(kWideSizes);
     return std::find(std::begin(kSizes), std::end(kSizes), size) != std::end(kSizes);
 }
@@ -126,9 +130,9 @@ int roundAway(float v) {
     return static_cast<int8_t>(static_cast<int>(v > 0.0f ? v + 0.5f : v < 0.0f ? v - 0.5f : v));
 }
 
-int latinPair(int left, int right, int size, bool newer) {
-    // CARTAGRA.exe goes by the wide list here whatever the screen's width is.
-    if (!kernedSize(size, newer, newer)) return 0;
+int latinPair(int left, int right, int size, bool wide, bool newer) {
+    // Each exe has one of the lists here whatever the screen's width is: that of the width its game is made for.
+    if (!kernedSize(size, wide, newer)) return 0;
     const auto place = [](int index) {
         const uint8_t* at = std::find(std::begin(kLatinIndex), std::end(kLatinIndex), index);
         return static_cast<size_t>(at - std::begin(kLatinIndex));
@@ -180,12 +184,12 @@ int Kerning::operator()(char32_t left, char32_t right, int size, int language, b
     constexpr char32_t kLongDash = 0x2015, kShortDash = 0xfe63;
     const auto latin = [&](char32_t l, char32_t r) {
         const int a = latinIndex(l), b = latinIndex(r);
-        return a != 0 && b != 0 ? latinPair(a, b, size, newer) : 0;
+        return a != 0 && b != 0 ? latinPair(a, b, size, wide, newer) : 0;
     };
     const double d = size;
     if (left == kLongDash && right != kLongDash) return static_cast<int>(0.5 - (d + d) / 35.0) + latin(kShortDash, right);
     if (right == kLongDash && left != kLongDash) return static_cast<int>(0.5 - d / 35.0) + latin(left, kShortDash);
-    if (newer && !vertical && left == 0x2014 && right == 0x2014) return 0;
+    if (newer && emDashJoins && !vertical && left == 0x2014 && right == 0x2014) return 0;
     int more = 0;
     for (char32_t* c : {&left, &right})
         if (*c == 0x2013 || *c == 0x2014) {
@@ -210,7 +214,7 @@ int Kerning::operator()(char32_t left, char32_t right, int size, int language, b
             return -static_cast<int>((d + d) / 35.0 + 0.5);
         if (l == kCharClose && right == 0xff1f) return static_cast<int>(d * 6.0 / 35.0 + 0.5);
         if (isHalfWidth(left) || !isHalfWidth(right) || left == 0x30fb) return 0;
-        if (newer && (left == 0x275d || left == 0x275b)) return 0;
+        if (newer && quotesUnkerned && (left == 0x275d || left == 0x275b)) return 0;
     }
     return -static_cast<int>(d / 35.0 + 0.5);
 }
@@ -887,6 +891,7 @@ int TextLayoutRun::endLine(bool breakFollows) {
     l.nameBeside = T.nameBeside;
     l.spacing = static_cast<int8_t>(T.lineSpacing);
     l.rubyHeight = static_cast<int8_t>(T.rubyHeight);
+    if (T.paletteColours != nullptr) l.palette = T.paletteColours;
     l.lowLineBlank = T.lowLineBlank;
     return kept;
 }
@@ -2720,6 +2725,7 @@ void TextLayoutRun::finish(bool textEnd) {
     l.nameBeside = T.nameBeside;
     l.spacing = static_cast<int8_t>(T.lineSpacing);
     l.rubyHeight = static_cast<int8_t>(T.rubyHeight);
+    if (T.paletteColours != nullptr) l.palette = T.paletteColours;
     if (T.justify != 0) {
         l.mainGlyphs = 0;
         for (int i = 0; i < T.count; ++i)
@@ -3085,11 +3091,14 @@ void TextLayout::resetLine(TextLine& line) {
     line.nameBeside = false;
     line.spacing = 0;
     line.rubyHeight = 0;
+    line.user = {};
+    line.corners.fill(0xffffffff);
+    line.tint = 0;
     line.placed = false;
 }
 
 void TextLayout::create(int boxWidth, int lines, int capacity, int visibleLines) {
-    if (lines < 1 || capacity < 1) fail("text layout: a box needs lines and glyphs");
+    if (lines < 1 || capacity < 0) fail("text layout: a box needs lines and glyphs");
     rubySize = defaults_.rubySize;
     rubyPitch = defaults_.rubyPitch;
     rubyHeight = defaults_.rubyHeight;
@@ -3102,7 +3111,7 @@ void TextLayout::create(int boxWidth, int lines, int capacity, int visibleLines)
     closeKeep = defaults_.closeKeep;
     commaKeep = defaults_.commaKeep;
     lines_.assign(static_cast<size_t>(lines), TextLine{});
-    capacity_ = capacity;
+    capacity_ = capacity != 0 ? capacity : std::numeric_limits<int>::max();
     // The exe has 100 more than `capacity` and trusts that no line goes beyond them.
     pool_.assign(static_cast<size_t>(capacity) + 100, TextGlyph{});
     startX.assign(static_cast<size_t>(lines), 0);
@@ -3189,6 +3198,12 @@ int TextLayout::lineHeight(const TextLine& line) const {
 
 int TextLayout::layout(std::u16string_view text, int more) {
     if (lines_.empty()) fail("text layout: create() was not called");
+    // Without a size of its own the store grows with the texts. A character becomes one glyph; the rest is room for what
+    // the layout keeps behind the end of a line.
+    if (capacity_ == std::numeric_limits<int>::max()) {
+        const size_t wanted = next_ + text.size() * 2 + 0x400;
+        if (pool_.size() < wanted) pool_.resize(wanted);
+    }
     return TextLayoutRun(*this, text, more).run();
 }
 

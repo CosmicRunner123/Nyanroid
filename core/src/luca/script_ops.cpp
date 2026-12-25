@@ -32,9 +32,15 @@ constexpr int32_t kNone = std::bit_cast<int32_t>(0xCCCCCCCCu);  // "no value" in
 
 }  // namespace
 
-std::string_view commandName(int command) {
-    return command >= 0 && static_cast<size_t>(command) < kNames.size() ? kNames[static_cast<size_t>(command)] : std::string_view();
+std::string_view commandName(int op) {
+    if (op >= 0 && static_cast<size_t>(op) < kNames.size()) return kNames[static_cast<size_t>(op)];
+    if (op == static_cast<int>(Op::LOG_PAUSE)) return "LOG_PAUSE";
+    if (op == static_cast<int>(Op::SCRIPTLINE)) return "SCRIPTLINE";
+    if (op == static_cast<int>(Op::COUNTER_SET)) return "COUNTER_SET";
+    return {};
 }
+
+std::string_view commandName(Op op) { return commandName(static_cast<int>(op)); }
 
 CommandNames CommandNames::read(const ExeImage& exe) {
     CommandNames out;
@@ -90,6 +96,33 @@ std::string CommandNames::of(int command) const {
     return i < game.size() ? game[i] : "command " + std::to_string(command);
 }
 
+Op ScriptDialect::op(int command) const {
+    if (command < 0) return static_cast<Op>(command);
+    if (command >= commands) {
+        const size_t place = static_cast<size_t>(command - commands);
+        if (place < own.size() && own[place] != Op::EQU) return own[place];
+        return static_cast<Op>(static_cast<int>(Op::OWN_COMMAND) + command - commands);
+    }
+    if (logPause && command == static_cast<int>(Op::LOG_BREAK)) return Op::LOG_PAUSE;
+    if (!counterWaitCommon && command >= static_cast<int>(Op::COUNTER_WAIT)) ++command;
+    if (!asyncFadeStop && command >= static_cast<int>(Op::BGM_ASYNC_FADE_STOP)) ++command;
+    return static_cast<Op>(command);
+}
+
+int ScriptDialect::command(Op op) const {
+    // The first number is also what a gap in the table would give, so it is asked back.
+    const int guess = static_cast<int>(op);
+    if (guess < 0) return guess;
+    for (int command = std::max(0, std::min(guess, commands) - 2); command <= guess && command < commands; ++command) {
+        if (this->op(command) == op) return command;
+    }
+    if (op == Op::LOG_PAUSE) return logPause ? static_cast<int>(Op::LOG_BREAK) : -1;
+    for (size_t i = 0; i < own.size(); ++i) {
+        if (op != Op::EQU && own[i] == op) return commands + static_cast<int>(i);
+    }
+    return op >= Op::OWN_COMMAND ? commands + guess - static_cast<int>(Op::OWN_COMMAND) : -1;
+}
+
 ScriptDialect ScriptDialect::older() { return {}; }
 
 ScriptDialect ScriptDialect::newer() {
@@ -106,20 +139,59 @@ ScriptDialect ScriptDialect::newer() {
     d.stopAllDelay = true;
     d.vibrationMore = true;
     d.replayEndGroups = true;
-    d.clearUndoInfo = true;
     d.dialogInMainOnly = true;
     d.ownStrings = OwnStrings::LastToAll;
     return d;
 }
 
-ScriptDialect ScriptDialect::forGame(LucaGame game) {
-    if (game == LucaGame::Kanon) return older();
+ScriptDialect ScriptDialect::summerPockets() {
+    // SummerPocketsRB.exe: its scripts decode with the newer kind only, and its command table is as long as
+    // CARTAGRA.exe's. The own strings are what its messages need (fitted). Not checked in SummerPocketsRB.exe.
     ScriptDialect d = newer();
-    if (game == LucaGame::SummerPocketsRB) {
-        d.ownStrings = OwnStrings::PerLanguage;
-        d.digitsInNames = true;
-    }
+    d.ownStrings = OwnStrings::PerLanguage;
+    d.digitsInNames = true;
     return d;
+}
+
+ScriptDialect ScriptDialect::air() {
+    // AIR.exe, command table 0x14045fd40
+    ScriptDialect d = older();
+    d.stringsByScript = true;
+    d.wipeEdge = true;
+    d.stopAllDelay = true;
+    d.ownStrings = OwnStrings::LastToAll;
+    return d;
+}
+
+ScriptDialect ScriptDialect::lunaria() {
+    // LUNARiA.exe, command table 0x140465780
+    ScriptDialect d = air();
+    d.uvFloats = true;
+    d.wideCustomMove = true;
+    return d;
+}
+
+ScriptDialect ScriptDialect::loopers() {
+    // The numbers are from the exe's table (0x140413860); the operands are LUNARiA.exe's, the nearest in age (guess: not
+    // checked in LOOPERS.exe, whose code is encrypted).
+    ScriptDialect d = lunaria();
+    d.commands = 131;
+    d.counterWaitCommon = false;
+    d.asyncFadeStop = false;
+    d.logPause = true;
+    d.own = {Op::EQU, Op::EQU, Op::SCRIPTLINE, Op::COUNTER_SET, Op::COUNTER_WAIT};
+    return d;
+}
+
+ScriptDialect ScriptDialect::forGame(LucaGame game) {
+    switch (game) {
+        case LucaGame::Kanon: return older();
+        case LucaGame::SummerPocketsRB: return summerPockets();
+        case LucaGame::Air: return air();
+        case LucaGame::Lunaria: return lunaria();
+        case LucaGame::Loopers: return loopers();
+        default: return newer();
+    }
 }
 
 ScriptDialect ScriptDialect::forCommandCount(int count) {
@@ -181,6 +253,16 @@ int32_t OperandReader::u8(int32_t missing) {
 int32_t OperandReader::i32(int32_t missing) {
     const uint8_t* p = take(4);
     return p ? static_cast<int32_t>(readLE32(p)) : missing;
+}
+
+int64_t OperandReader::i64(int64_t missing) {
+    if (const uint8_t* p = take(8)) return static_cast<int64_t>(readLE32(p) | static_cast<uint64_t>(readLE32(p + 4)) << 32);
+    const uint8_t* p = take(4);
+    if (!p) return missing;
+    uint64_t v = readLE32(p);
+    for (int i = 0; i < 4; ++i)
+        if (const uint8_t* more = take(1)) v |= static_cast<uint64_t>(*more) << (32 + 8 * i);
+    return static_cast<int64_t>(v);
 }
 
 int32_t OperandReader::label(int32_t missing) { return i32(missing); }
@@ -369,6 +451,11 @@ public:
     int32_t s8(const char* name, int32_t missing = 0) { return add(OperandType::Int8, name, r.s8(missing)); }
     int32_t u8(const char* name) { return add(OperandType::UInt8, name, r.u8()); }
     int32_t i32(const char* name, int32_t missing = 0) { return add(OperandType::Int32, name, r.i32(missing)); }
+    void i64(const char* name) {
+        const int64_t v = r.i64();
+        add(OperandType::Int64, name, static_cast<int32_t>(v));
+        out_.list.back().wide = v;
+    }
     int32_t label(const char* name, int32_t missing = 0) { return add(OperandType::Label, name, r.label(missing)); }
     int32_t task(const char* name) { return add(OperandType::Task, name, r.i16()); }
     void f32(const char* name, float missing = 0.0f) { addFloat(OperandType::Float, name, r.f32(missing)); }
@@ -446,7 +533,8 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
         for (int32_t i = 0; i < count; ++i) one();
     };
 
-    switch (static_cast<Op>(in.command)) {
+    const Op op = d.op(in.command);
+    switch (op) {
         // ---- variables and the way through the script
         case Op::EQU: case Op::ADD: case Op::SUB: case Op::AND: case Op::OR:
             l.variable();
@@ -719,7 +807,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             l.i16("to angle");
             l.f32("x radius");
             l.f32("y radius");
-            l.i16(in.command == static_cast<int32_t>(Op::MCARC) ? "pause" : "mode");
+            l.i16(op == Op::MCARC ? "pause" : "mode");
             break;
         case Op::ROT:
             l.picture();
@@ -889,7 +977,8 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
         case Op::CUSTOMMOVE:
             l.picture();
             l.i16("number");
-            l.i32("data");
+            if (d.wideCustomMove) l.i64("data");
+            else l.i32("data");
             l.s8("reset");
             l.s8("slot");
             break;
@@ -1049,8 +1138,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             break;
         }
         case Op::CLEAR_UNDO_INFO:
-            if (d.clearUndoInfo) l.picture();
-            else out.known = false;
+            l.picture();
             break;
 
         // ---- nothing is read
@@ -1071,7 +1159,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
 }
 
 std::string describe(const ScriptInstruction& in, const ScriptDialect& dialect, const CommandNames* names) {
-    std::string out = names ? names->of(in.command) : std::string(commandName(in.command));
+    std::string out = names ? names->of(in.command) : std::string(commandName(dialect.op(in.command)));
     if (out.empty()) out = in.command < 0 ? "(end)" : "command " + std::to_string(in.command);
     const DecodedOperands d = decodeOperands(in, dialect);
     char buffer[64];

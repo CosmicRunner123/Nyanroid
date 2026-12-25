@@ -1,10 +1,26 @@
 #include "nyan/luca/draw.hpp"
 
+#include "nyan/luca/exe_image.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace nyan::luca {
+
+DrawRules drawRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return DrawRules::cartagra();
+        case LucaGame::SummerPocketsRB: return DrawRules::summerPockets();
+        case LucaGame::Air: return DrawRules::air();
+        case LucaGame::Lunaria: return DrawRules::lunaria();
+        case LucaGame::Loopers: return DrawRules::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return DrawRules::kanon();
+}
+
 namespace {
 
 // The exes keep these as floats; the products below depend on it.
@@ -330,7 +346,8 @@ bool Canvas::select(const Texture* texture, bool linear, int mode, bool is3D, co
     bool alphaMask = mask && mask->format == kFormatIndexed;
     if (alphaMask && (rules_.alphaMaskAllSamplers ? index % 88 == 20 : index == 20)) ++index;
 
-    bool sameTexture = linear_ == int64_t(linear) && textureId_ == int64_t(t.id);
+    const int64_t use = t.use ? t.use : t.id;
+    bool sameTexture = linear_ == int64_t(linear) && textureId_ == use;
     if (sameTexture && effect_ == effect && (!rules_.cacheCompares3D || is3D_ == is3D)) return true;
     flushGlyphs();
     blend_ = Blend(kBlend[size_t(blendMode)]);
@@ -348,7 +365,7 @@ bool Canvas::select(const Texture* texture, bool linear, int mode, bool is3D, co
         }
     }
     linear_ = linear;
-    textureId_ = t.id;
+    textureId_ = use;
     pairIndex_ = index;
     effect_ = effect;
     is3D_ = is3D;
@@ -375,7 +392,7 @@ bool Canvas::selectFill(int mode, const Texture* texture) {
         boundPair_ = kPairFillAlphaMask;
         slots_ = {texture->id, 0, texture->palette};
         pairIndex_ = 22;
-        textureId_ = texture->id;
+        textureId_ = texture->use ? texture->use : texture->id;
         textured_ = true;
         uScale_ = texture->scaleX / float(texture->width);
         vScale_ = texture->scaleY / float(texture->height);

@@ -1,0 +1,379 @@
+#include "nyan/luca/loader.hpp"
+
+#include <algorithm>
+
+#include "nyan/common/error.hpp"
+#include "nyan/luca/texture_store.hpp"
+
+namespace nyan::luca {
+
+namespace {
+
+// Letting go of a file of these kinds drops it at once (state 9 instead of 8 in Kanon.exe 0x1400cd5c0).
+bool goesAtOnce(FileKind kind) { return kind == FileKind::Fonts || kind == FileKind::Voices; }
+
+}  // namespace
+
+Loader::Loader(Services& services, Setup setup) : services_(services), setup_(setup) {
+    for (unsigned i = 0; i < setup_.threads; ++i) threads_.emplace_back([this] { work(); });
+}
+
+Loader::~Loader() {
+    {
+        std::lock_guard hold(lock_);
+        stop_ = true;
+    }
+    work_.notify_all();
+    for (std::thread& t : threads_) t.join();
+}
+
+bool Loader::isSound(FileKind kind) {
+    return kind == FileKind::Voices || kind == FileKind::Music || kind == FileKind::Effects || kind == FileKind::SystemSounds;
+}
+
+bool Loader::hasTexture(Key key) const {
+    return key.kind == FileKind::Images && services_.textures && services_.textures->hasPicture(key.id);
+}
+
+// ---- reading: the only part that runs on other threads. It uses nothing but GameFiles' reading.
+
+const CzImage* LoadedFile::image(CzImage& into) const {
+    if (picture) return &*picture;
+    if (!isCz(data)) return nullptr;
+    decodeCz(data, into, std::max(2u, std::thread::hardware_concurrency() / 2));
+    return &into;
+}
+
+std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
+    auto out = std::make_shared<LoadedFile>();
+    out->kind = key.kind;
+    out->id = key.id;
+    try {
+        const GameFiles& files = *services_.files;
+        const bool pictures = key.kind == FileKind::Images || key.kind == FileKind::Fonts;
+        if (key.kind == FileKind::Images) {
+            std::shared_ptr<const RandomAccessFile> file = files.open(key.kind, key.id);
+            if (file->size() >= 4 && isBgMovie(file->readAt(0, 4))) {
+                out->movie = readBgMovie(*file);
+                out->file = std::move(file);
+                return out;
+            }
+            out->data = file->readAll();
+        } else {
+            out->data = files.read(key.kind, key.id);
+        }
+        if (decode && pictures && isCz(out->data)) {
+            out->picture.emplace();
+            decodeCz(out->data, *out->picture);
+            Bytes().swap(out->data);
+        }
+    } catch (const std::exception& e) {
+        out->picture.reset();
+        out->error = e.what();
+    }
+    return out;
+}
+
+void Loader::work() {
+    std::unique_lock hold(lock_);
+    for (;;) {
+        const auto later = [this] {
+            return !later_.empty() && roomForLater_ && finishedBytes_ < setup_.pictureBytes / 4;
+        };
+        work_.wait(hold, [&] { return stop_ || !urgent_.empty() || later(); });
+        if (stop_) return;
+        std::deque<Key>& from = urgent_.empty() ? later_ : urgent_;
+        const Key key = from.front();
+        from.pop_front();
+        reading_.push_back(key);
+        const bool decode = heldBytes_ + finishedBytes_ < setup_.pictureBytes / 2;
+        hold.unlock();
+        std::shared_ptr<const LoadedFile> file = make(key, decode);
+        hold.lock();
+        finishedBytes_ += file->bytes();
+        finished_.push_back({key, std::move(file)});
+        reading_.erase(std::find(reading_.begin(), reading_.end(), key));
+        done_.notify_all();
+    }
+}
+
+// ---- the engine's thread
+
+void Loader::touch(Entry& entry) {
+    entry.askedAt = frame_;
+    if (entry.state == State::Loaded) order_.splice(order_.end(), order_, entry.place);
+}
+
+void Loader::setFile(Key key, Entry& entry, std::shared_ptr<const LoadedFile> file) {
+    size_t& bytes = room(key.kind);
+    if (entry.file) bytes -= entry.file->bytes();
+    entry.file = std::move(file);
+    if (entry.file) bytes += entry.file->bytes();
+}
+
+void Loader::drop(std::map<Key, Entry>::iterator it) {
+    setFile(it->first, it->second, nullptr);
+    if (it->second.state == State::Loaded) order_.erase(it->second.place);
+    entries_.erase(it);
+}
+
+// False if there is no such file.
+bool Loader::ask(Key key, bool urgent) {
+    auto it = entries_.find(key);
+    if (it == entries_.end()) {
+        if (!services_.files->has(key.kind, key.id)) return false;
+        if (hasTexture(key)) return true;
+        it = entries_.emplace(key, Entry{}).first;
+        it->second.urgent = urgent;
+    } else {
+        Entry& e = it->second;
+        touch(e);
+        if (e.state == State::Loaded) {
+            if (e.file || e.again || hasTexture(key)) return true;
+            e.again = true;  // kept, but the picture made of it has been given up meanwhile
+        } else {
+            if (e.urgent || !urgent) return true;
+            e.urgent = true;
+            std::lock_guard hold(lock_);
+            const auto at = std::find(later_.begin(), later_.end(), key);
+            if (at == later_.end()) return true;  // being read already
+            later_.erase(at);
+            urgent_.push_back(key);
+            work_.notify_one();
+            return true;
+        }
+    }
+    it->second.askedAt = frame_;
+    {
+        std::lock_guard hold(lock_);
+        (urgent ? urgent_ : later_).push_back(key);
+    }
+    work_.notify_one();
+    return true;
+}
+
+bool Loader::request(FileKind kind, int id) {
+    if (services_.files->inMemory(kind, id)) return true;
+    return ask({kind, id}, true);
+}
+
+void Loader::queue(FileKind kind, int id) {
+    if (!services_.files->inMemory(kind, id)) ask({kind, id}, false);
+}
+
+bool Loader::loaded(FileKind kind, int id) {
+    const Key key{kind, id};
+    const auto it = entries_.find(key);
+    if (it != entries_.end() && it->second.state == State::Loaded) return true;
+    return hasTexture(key) || services_.files->inMemory(kind, id) || !services_.files->has(kind, id);
+}
+
+// Kanon.exe 0x1400d0da0: only counts for a file that is there.
+void Loader::keep(FileKind kind, int id) {
+    if (!loaded(kind, id) || !services_.files->has(kind, id)) return;
+    auto [it, fresh] = entries_.try_emplace({kind, id});
+    Entry& e = it->second;
+    if (e.state != State::Loaded) {  // the texture store has it, or it lies in an archive that is always there
+        if (!fresh) {
+            std::lock_guard hold(lock_);
+            std::erase(urgent_, it->first);
+            std::erase(later_, it->first);
+        }
+        e.state = State::Loaded;
+        e.place = order_.insert(order_.end(), it->first);
+    }
+    ++e.uses;
+    touch(e);
+}
+
+// Kanon.exe 0x1400cd6e0, 0x1400cd5c0.
+void Loader::release(FileKind kind, int id) {
+    const auto it = entries_.find({kind, id});
+    if (it == entries_.end() || it->second.state != State::Loaded) return;
+    if (it->second.uses > 0 && --it->second.uses > 0) return;
+    if (goesAtOnce(kind) || !it->second.file) drop(it);
+}
+
+bool Loader::requestPicture(int id) {
+    if (id < 0) return true;
+    bool all = true;
+    for (const int file : services_.files->pictureFiles(id)) all &= request(FileKind::Images, file);
+    return all;
+}
+
+bool Loader::pictureLoaded(int id) {
+    for (const int file : services_.files->pictureFiles(id)) {
+        if (!loaded(FileKind::Images, file)) return false;
+    }
+    return true;
+}
+
+std::shared_ptr<const LoadedFile> Loader::get(FileKind kind, int id) {
+    const auto it = entries_.find({kind, id});
+    if (it != entries_.end() && it->second.state == State::Loaded) return read(kind, id);
+    if (services_.files->inMemory(kind, id)) return read(kind, id);
+    if (hasTexture({kind, id})) return read(kind, id);
+    request(kind, id);
+    return nullptr;
+}
+
+std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
+    const Key key{kind, id};
+    const auto it = entries_.find(key);
+    if (it != entries_.end() && it->second.file) {
+        touch(it->second);
+        return it->second.file;
+    }
+    if (!services_.files->has(kind, id)) return nullptr;
+    std::shared_ptr<const LoadedFile> file;
+    {
+        // A thread may have it in hand.
+        std::unique_lock hold(lock_);
+        std::erase(urgent_, key);
+        std::erase(later_, key);
+        done_.wait(hold, [&] { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
+        const auto at = std::find_if(finished_.begin(), finished_.end(), [&](const Done& d) { return d.key == key; });
+        if (at != finished_.end()) {
+            file = std::move(at->file);
+            finishedBytes_ -= file->bytes();
+            finished_.erase(at);
+        }
+    }
+    if (!file) file = make(key, false);
+    accept({key, file});
+    return file;
+}
+
+void Loader::opened(FileKind kind, int id) {
+    const auto it = entries_.find({kind, id});
+    if (it == entries_.end() || !it->second.file || it->second.file->movie) return;
+    if (it->second.uses == 0) drop(it);
+    else setFile(it->first, it->second, nullptr);
+}
+
+void Loader::forget(FileKind kind, int id) {
+    const Key key{kind, id};
+    {
+        std::unique_lock hold(lock_);
+        std::erase(urgent_, key);
+        std::erase(later_, key);
+        done_.wait(hold, [&] { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
+        std::erase_if(finished_, [&](const Done& d) {
+            if (d.key != key) return false;
+            finishedBytes_ -= d.file->bytes();
+            return true;
+        });
+    }
+    const auto it = entries_.find(key);
+    if (it == entries_.end()) return;
+    it->second.again = false;
+    if (it->second.uses == 0) drop(it);
+    else setFile(key, it->second, nullptr);
+}
+
+void Loader::accept(Done done) {
+    if (!done.file->error.empty() && services_.host) {
+        services_.host->log("Luca System: file " + std::to_string(done.key.id) + " of kind " +
+                            std::to_string(static_cast<int>(done.key.kind)) + ": " + done.file->error);
+    }
+    auto [it, fresh] = entries_.try_emplace(done.key);
+    Entry& e = it->second;
+    if (fresh) e.askedAt = frame_;
+    if (e.state != State::Loaded) {
+        e.state = State::Loaded;
+        e.place = order_.insert(order_.end(), done.key);
+    }
+    e.again = false;
+    setFile(done.key, e, std::move(done.file));
+}
+
+// Kanon.exe 0x1400cf7e0 and its cache's limits: files nobody keeps go, the one used longest ago first. One that was
+// asked for in this frame or the last stays: its task is still waiting for others.
+void Loader::makeRoom() {
+    for (auto at = order_.begin(); at != order_.end() && (pictureBytes_ > setup_.pictureBytes || soundBytes_ > setup_.soundBytes);) {
+        const auto it = entries_.find(*at++);
+        const Entry& e = it->second;
+        if (e.uses > 0 || !e.file || e.askedAt + 1 >= frame_) continue;
+        const bool sound = isSound(it->first.kind);
+        if (sound ? soundBytes_ > setup_.soundBytes : pictureBytes_ > setup_.pictureBytes) drop(it);
+    }
+}
+
+void Loader::frame() {
+    ++frame_;
+    std::vector<Done> done;
+    if (threads_.empty()) {
+        // Nothing else reads: all that is wanted, and of the rest as much as there is room for.
+        std::deque<Key> urgent;
+        urgent.swap(urgent_);
+        for (const Key& key : urgent) accept({key, make(key, pictureBytes_ < setup_.pictureBytes / 2)});
+        makeRoom();
+        while (!later_.empty() && pictureBytes_ < setup_.pictureBytes / 4 * 3) {
+            const Key key = later_.front();
+            later_.pop_front();
+            accept({key, make(key, pictureBytes_ < setup_.pictureBytes / 2)});
+        }
+        makeRoom();
+        return;
+    }
+    {
+        std::lock_guard hold(lock_);
+        done.swap(finished_);
+        finishedBytes_ = 0;
+    }
+    for (Done& d : done) accept(std::move(d));
+    makeRoom();
+    bool wake = false;
+    {
+        std::lock_guard hold(lock_);
+        heldBytes_ = pictureBytes_;
+        roomForLater_ = pictureBytes_ < setup_.pictureBytes / 4 * 3;
+        wake = !later_.empty() && roomForLater_;
+    }
+    if (wake) work_.notify_all();
+}
+
+void Loader::cancel() {
+    std::vector<Key> waiting;
+    {
+        std::lock_guard hold(lock_);
+        waiting.assign(urgent_.begin(), urgent_.end());
+        waiting.insert(waiting.end(), later_.begin(), later_.end());
+        urgent_.clear();
+        later_.clear();
+    }
+    for (const Key& key : waiting) {
+        const auto it = entries_.find(key);
+        if (it == entries_.end()) continue;
+        if (it->second.state == State::Loaded) it->second.again = false;
+        else entries_.erase(it);
+    }
+}
+
+void Loader::dropUnused() {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        const auto at = it++;
+        if (at->second.state == State::Loaded && at->second.uses == 0) drop(at);
+    }
+}
+
+bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && (later_.empty() || !roomForLater_); }
+
+bool Loader::idle() {
+    std::lock_guard hold(lock_);
+    return quiet() && finished_.empty();
+}
+
+void Loader::finish() {
+    if (threads_.empty()) return frame();
+    do {
+        {
+            std::unique_lock hold(lock_);
+            // Results taken over make room for the next ones, so not everything has to be over at once.
+            done_.wait(hold, [this] { return quiet() || !finished_.empty(); });
+        }
+        frame();
+    } while (!idle());
+}
+
+}  // namespace nyan::luca

@@ -1,0 +1,555 @@
+// nyan-cli's Luca System commands: archives, pictures, sounds, scripts and saves.
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "commands.hpp"
+#include "nyan/common/bytes.hpp"
+#include "nyan/common/error.hpp"
+#include "nyan/common/file_source.hpp"
+#include "nyan/luca/bgmovie.hpp"
+#include "nyan/luca/cz_image.hpp"
+#include "nyan/luca/display_time.hpp"
+#include "nyan/luca/engine.hpp"
+#include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/game_files.hpp"
+#include "nyan/luca/loader_sounds.hpp"
+#include "nyan/luca/ogg_tags.hpp"
+#include "nyan/luca/save_file.hpp"
+#include "nyan/luca/save_info.hpp"
+#include "nyan/luca/script_file.hpp"
+#include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/sound_output.hpp"
+#include "stb_image_write.h"
+
+namespace fs = std::filesystem;
+using namespace nyan;
+using namespace nyan::luca;
+
+namespace {
+
+void usage() {
+    std::puts(
+        "  Luca System folders (Kanon, AIR, LUNARiA, LOOPERS, Cartagra, Summer Pockets REFLECTION BLUE):\n"
+        "  nyan-cli info    <game-dir>                   The exe, its version, the archives and what is in them\n"
+        "  nyan-cli list    <game-dir> [filter]          List files (kind/id, name, size; pictures with theirs)\n"
+        "  nyan-cli extract <game-dir> <out-dir> [filter] [--raw]\n"
+        "                                                Extract to <out-dir>/<kind>/: pictures as PNG, sounds as\n"
+        "                                                OGG, the rest (and everything with --raw) as it is stored\n"
+        "  nyan-cli verify  <game-dir> [--threads N]     Read every file; decode the pictures, read the sounds'\n"
+        "                                                headers and walk the scripts\n"
+        "  nyan-cli scripts <game-dir>                   Walk every script; how often each command is used\n"
+        "  nyan-cli dis     <game-dir> <script>          A script's listing, by name or number\n"
+        "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
+        "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR]\n"
+        "                                                Run the engine without pictures, sound or real time;\n"
+        "                                                print its log (saves go to memory without --saves)");
+}
+
+const char* kindName(FileKind kind) {
+    switch (kind) {
+    case FileKind::Scripts: return "script";
+    case FileKind::Images: return "image";
+    case FileKind::Voices: return "voice";
+    case FileKind::Music: return "music";
+    case FileKind::Effects: return "se";
+    case FileKind::SystemSounds: return "sysse";
+    case FileKind::Fonts: return "font";
+    }
+    return "?";
+}
+
+const char* gameName(LucaGame game) {
+    switch (game) {
+    case LucaGame::Kanon: return "Kanon";
+    case LucaGame::Cartagra: return "Cartagra";
+    case LucaGame::SummerPocketsRB: return "Summer Pockets REFLECTION BLUE";
+    case LucaGame::Air: return "AIR";
+    case LucaGame::Lunaria: return "LUNARiA";
+    case LucaGame::Loopers: return "LOOPERS";
+    case LucaGame::Unknown: break;
+    }
+    return "unknown";
+}
+
+bool isLucaDir(const std::string& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return false;
+    try {
+        return detectEngine(DirectoryGameFolder(dir)) == nyan::Engine::Luca;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// A folder with its exe and its files.
+struct OpenGame {
+    std::shared_ptr<DirectoryGameFolder> folder;
+    std::shared_ptr<const ExeImage> exe;
+    LucaExe which;
+    std::unique_ptr<GameFiles> files;
+};
+
+OpenGame openGame(const std::string& dir) {
+    OpenGame game;
+    game.folder = std::make_shared<DirectoryGameFolder>(dir);
+    const std::string name = findLucaExe(*game.folder);
+    if (name.empty()) fail("No Luca System exe in " + dir);
+    game.exe = std::make_shared<ExeImage>(game.folder->open(name), name);
+    game.which = identifyExe(*game.exe);
+    game.files = std::make_unique<GameFiles>(game.folder, game.exe, fileRulesFor(game.which.game));
+    return game;
+}
+
+// Every file the ids lead to, archive by archive: what a patch replaced comes from the patch, once.
+template <typename Visit>
+void eachFile(const GameFiles& files, const std::string& filter, const Visit& visit) {
+    const std::string wanted = toLowerAscii(filter);
+    for (int k = 0; k < kFileKinds; ++k) {
+        const auto kind = static_cast<FileKind>(k);
+        std::map<int, bool> seen;
+        for (const auto& archive : files.archives()) {
+            if (archive.kind != kind) continue;
+            for (size_t i = 0; i < archive.pak->count(); ++i) seen.emplace(static_cast<int>(archive.firstId + i), true);
+        }
+        for (const auto& [id, _] : seen) {
+            if (!files.has(kind, id)) continue;
+            const std::string name = files.name(kind, id);
+            const std::string path = std::string(kindName(kind)) + "/" + std::to_string(id) + (name.empty() ? "" : " " + name);
+            if (!wanted.empty() && toLowerAscii(path).find(wanted) == std::string::npos) continue;
+            visit(kind, id, name, path);
+        }
+    }
+}
+
+// What a file is, by its first bytes.
+std::string extensionOf(ByteSpan data) {
+    const auto starts = [&](std::string_view with) {
+        return data.size() >= with.size() && std::equal(with.begin(), with.end(), data.begin(), [](char a, uint8_t b) { return static_cast<uint8_t>(a) == b; });
+    };
+    if (isCz(data)) return "cz";
+    if (starts("OggS")) return "ogg";
+    if (starts("OGGPAK")) return "oggpak";
+    if (isBgMovie(data)) return "bgmovie";
+    if (starts("\x89PNG")) return "png";
+    return "bin";
+}
+
+std::vector<uint8_t> toRgba(const CzImage& image) {
+    if (image.format == CzFormat::Color) return image.pixels;
+    std::vector<uint8_t> rgba(image.pixels.size() * 4);
+    for (size_t i = 0; i < image.pixels.size(); ++i) std::copy_n(&image.palette[size_t{image.pixels[i]} * 4], 4, &rgba[i * 4]);
+    return rgba;
+}
+
+void writeFile(const fs::path& path, ByteSpan data) {
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    if (!out) fail("cannot write " + path.string());
+}
+
+std::string safeName(std::string name) {
+    for (char& c : name) {
+        if (static_cast<unsigned char>(c) < 0x20 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos) c = '_';
+    }
+    return name;
+}
+
+// ---- info -----------------------------------------------------------------------------------------------------------
+
+ScriptLibrary openScripts(const OpenGame& game) {
+    const GameFiles& files = *game.files;
+    const PakArchive* pak = nullptr;
+    int first = 0;
+    for (const auto& archive : files.archives()) {
+        if (archive.kind == FileKind::Scripts && toLowerAscii(archive.path) == "files/script.pak") {
+            pak = archive.pak.get();
+            first = static_cast<int>(archive.firstId);
+        }
+    }
+    if (!pak) fail("SCRIPT.PAK is not among the archives");
+    std::vector<std::string> names;
+    for (const PakEntry& entry : pak->entries()) names.push_back(entry.name);
+    ScriptLibrary library(names, first, [&files, first](size_t i) { return files.read(FileKind::Scripts, first + static_cast<int>(i)); });
+    if (const int n = library.numberOf("_build_time"); n >= 0) library.setBuildTimes(ScriptBuildTimes::parse(files.read(FileKind::Scripts, n)));
+    return library;
+}
+
+// The files whose names begin with "_" are tables, not scripts.
+bool isTable(const std::string& name) { return name.empty() || name[0] == '_'; }
+
+int cmdInfo(const std::string& dir) {
+    const OpenGame game = openGame(dir);
+    const ExeVersion version = game.exe->version();
+    std::printf("Game:    %s\n", gameName(game.which.game));
+    std::printf("Exe:     %s, version %s, %s\n", game.exe->name().c_str(), version.fileText().c_str(),
+                game.which.knownBuild ? "the build Nyanroid was made from" : "another build than the one Nyanroid was made from");
+    std::printf("Product: %s\n", version.text("ProductName").c_str());
+    std::printf("Width:   %d\n\n", game.files->rules().baseWidth);
+    std::printf("%-7s %-44s %8s %7s %14s  %s\n", "Kind", "Archive", "First id", "Files", "Bytes", "");
+    for (const auto& archive : game.files->archives()) {
+        uint64_t bytes = 0;
+        size_t filled = 0;
+        for (const PakEntry& e : archive.pak->entries()) {
+            bytes += e.length;
+            filled += e.length != 0;
+        }
+        std::printf("%-7s %-44s %8u %7zu %14llu  %s\n", kindName(archive.kind), archive.path.c_str(), archive.firstId, filled,
+                    static_cast<unsigned long long>(bytes), archive.whole ? "kept in memory" : "");
+    }
+    ScriptLibrary scripts = openScripts(game);
+    size_t real = 0;
+    for (size_t i = 0; i < scripts.count(); ++i) real += !isTable(scripts.nameOf(scripts.firstNumber() + static_cast<int>(i)));
+    std::printf("\nScripts: %zu, texts in %d languages\n", real, scripts.buildTimes().languages);
+    std::printf("Movies:  %zu\n", game.files->movies().size());
+    return 0;
+}
+
+// ---- list, extract, verify ------------------------------------------------------------------------------------------
+
+int cmdList(const std::string& dir, const std::string& filter) {
+    const OpenGame game = openGame(dir);
+    size_t count = 0;
+    eachFile(*game.files, filter, [&](FileKind kind, int id, const std::string&, const std::string& path) {
+        const uint32_t length = game.files->length(kind, id);
+        std::printf("%10u  %s", length, path.c_str());
+        if (kind == FileKind::Images && length >= 0x40) {
+            Bytes head(0x40);
+            game.files->open(kind, id)->readAt(0, head.data(), head.size());
+            if (isCz(head)) {
+                const CzHeader h = readCzHeader(head);
+                std::printf("  CZ%d %dx%d", h.kind, h.width, h.height);
+            } else if (isBgMovie(head)) {
+                std::printf("  moving picture");
+            }
+        }
+        std::printf("\n");
+        ++count;
+    });
+    std::printf("%zu files\n", count);
+    return 0;
+}
+
+int cmdExtract(const std::string& dir, const std::string& outDir, const std::string& filter, bool raw) {
+    const OpenGame game = openGame(dir);
+    size_t count = 0, failed = 0;
+    eachFile(*game.files, filter, [&](FileKind kind, int id, const std::string& name, const std::string& path) {
+        const Bytes data = game.files->read(kind, id);
+        if (data.empty()) return;
+        const fs::path folder = fs::path(outDir) / kindName(kind);
+        fs::create_directories(folder);
+        char number[16];
+        std::snprintf(number, sizeof number, "%06d", id);
+        const std::string base = std::string(number) + (name.empty() ? "" : "_" + safeName(name));
+        const std::string extension = extensionOf(data);
+        try {
+            if (!raw && extension == "cz") {
+                const CzImage image = decodeCz(data);
+                const std::vector<uint8_t> rgba = toRgba(image);
+                const std::string to = (folder / (base + ".png")).string();
+                if (!stbi_write_png(to.c_str(), image.header.width, image.header.height, 4, rgba.data(), image.header.width * 4)) fail("cannot write " + to);
+            } else if (!raw && extension == "oggpak") {
+                writeFile(folder / (base + ".ogg"), pickOggFile(data, 48000));
+            } else {
+                writeFile(folder / (base + "." + extension), data);
+            }
+            ++count;
+        } catch (const Error& e) {
+            std::fprintf(stderr, "%s: %s\n", path.c_str(), e.what());
+            ++failed;
+        }
+    });
+    std::printf("%zu files written, %zu failed\n", count, failed);
+    return failed ? 1 : 0;
+}
+
+// The commands of a script from its start to its end; false where one runs out of it.
+bool walk(const ScriptFile& script, const ScriptDialect& dialect, std::map<int, size_t>& uses, std::string& problem) {
+    int32_t at = 0;
+    try {
+        while (true) {
+            const ScriptInstruction one = script.at(at);
+            if (one.command == ScriptInstruction::kEnd) return true;
+            ++uses[one.command];
+            decodeOperands(one, dialect);
+            if (one.next <= at) fail("an instruction that doesn't end");
+            at = one.next;
+        }
+    } catch (const Error& e) {
+        problem = script.name() + " at " + std::to_string(at) + ": " + e.what();
+        return false;
+    }
+}
+
+int cmdVerify(const std::string& dir, unsigned threads) {
+    const OpenGame game = openGame(dir);
+    std::map<std::string, size_t> kinds;
+    size_t failed = 0, short_ = 0;
+    eachFile(*game.files, "", [&](FileKind kind, int id, const std::string&, const std::string& path) {
+        try {
+            const Bytes data = game.files->read(kind, id);
+            if (data.empty()) {
+                ++kinds["empty"];
+                return;
+            }
+            const std::string extension = extensionOf(data);
+            ++kinds[extension];
+            if (extension == "cz") {
+                const CzImage image = decodeCz(data, threads);
+                if (image.consumed != data.size()) ++short_;
+            } else if (extension == "ogg" || extension == "oggpak") {
+                readOggTags(pickOggFile(data, 48000));
+            } else if (extension == "bgmovie") {
+                readBgMovie(ByteSpan(data));
+            }
+        } catch (const std::exception& e) {
+            std::printf("BAD  %s: %s\n", path.c_str(), e.what());
+            ++failed;
+        }
+    });
+    for (const auto& [name, count] : kinds) std::printf("%-8s %zu\n", name.c_str(), count);
+    if (short_) std::printf("%zu pictures don't take up their whole file\n", short_);
+
+    ScriptLibrary scripts = openScripts(game);
+    const ScriptDialect dialect = ScriptDialect::forGame(game.which.game);
+    std::map<int, size_t> uses;
+    size_t walked = 0;
+    for (size_t i = 0; i < scripts.count(); ++i) {
+        const int number = scripts.firstNumber() + static_cast<int>(i);
+        if (isTable(scripts.nameOf(number))) continue;
+        std::string problem;
+        if (walk(*scripts.script(number), dialect, uses, problem)) ++walked;
+        else {
+            std::printf("BAD  %s\n", problem.c_str());
+            ++failed;
+        }
+    }
+    std::printf("scripts  %zu walked to their ends\n%zu failed\n", walked, failed);
+    return failed ? 1 : 0;
+}
+
+// ---- scripts --------------------------------------------------------------------------------------------------------
+
+int cmdScripts(const std::string& dir) {
+    const OpenGame game = openGame(dir);
+    ScriptLibrary scripts = openScripts(game);
+    const ScriptDialect dialect = ScriptDialect::forGame(game.which.game);
+    const CommandNames names = CommandNames::read(*game.exe);
+    std::map<int, size_t> all;
+    int bad = 0;
+    for (size_t i = 0; i < scripts.count(); ++i) {
+        const int number = scripts.firstNumber() + static_cast<int>(i);
+        const std::string name = scripts.nameOf(number);
+        if (isTable(name)) continue;
+        std::map<int, size_t> uses;
+        std::string problem;
+        const std::shared_ptr<const ScriptFile> script = scripts.script(number);
+        const bool ok = walk(*script, dialect, uses, problem);
+        size_t count = 0;
+        for (const auto& [command, n] : uses) {
+            all[command] += n;
+            count += n;
+        }
+        std::printf("%4d %-28s %9d bytes %7zu instructions%s%s\n", number, name.c_str(), script->size(), count, ok ? "" : "  BAD ", problem.c_str());
+        bad += !ok;
+    }
+    std::printf("\n");
+    for (const auto& [command, n] : all) std::printf("%4d %-28s %8zu\n", command, names.of(command).c_str(), n);
+    return bad ? 1 : 0;
+}
+
+int cmdDis(const std::string& dir, const std::string& which) {
+    const OpenGame game = openGame(dir);
+    ScriptLibrary scripts = openScripts(game);
+    std::shared_ptr<const ScriptFile> script = scripts.script(which);
+    if (!script && !which.empty() && which.find_first_not_of("0123456789") == std::string::npos) script = scripts.script(std::atoi(which.c_str()));
+    if (!script) fail("no script " + which);
+    const ScriptDialect dialect = ScriptDialect::forGame(game.which.game);
+    const CommandNames names = CommandNames::read(*game.exe);
+    for (int32_t at = 0;;) {
+        const ScriptInstruction one = script->at(at);
+        if (one.command == ScriptInstruction::kEnd) break;
+        std::printf("%7d  %s\n", at, describe(one, dialect, &names).c_str());
+        if (one.next <= at) fail("an instruction that doesn't end");
+        at = one.next;
+    }
+    return 0;
+}
+
+// ---- saves ----------------------------------------------------------------------------------------------------------
+
+std::string firstLine(const std::string& text) {
+    const size_t end = text.find_first_of("\r\n");
+    return text.substr(0, end);
+}
+
+int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
+    const FolderSaveStorage storage{fs::path(saveDir)};
+    SaveInfoFormat format;
+    std::string title;
+    if (!gameDir.empty()) {
+        const OpenGame game = openGame(gameDir);
+        format.comment = game.which.game == LucaGame::Cartagra;
+        title = game.exe->version().text("ProductName");
+    }
+    std::vector<int> numbers;
+    for (const auto& entry : fs::directory_iterator(saveDir)) {
+        const std::string name = entry.path().filename().string();
+        for (int n = 0; n < 1000; ++n) {
+            if (name == saveInfoName(n)) numbers.push_back(n);
+        }
+    }
+    std::sort(numbers.begin(), numbers.end());
+    std::printf("%-8s %-17s %9s %9s  %s\n", "Save", "Made", "Content", "Picture", "");
+    int broken = 0;
+    for (const int n : numbers) {
+        const std::optional<SaveInfo> info = readSaveInfo(storage.read(saveInfoName(n)), format);
+        if (!info) {
+            std::printf("%-8d broken: its check value is wrong%s\n", n, format.comment || gameDir.empty() ? "" : " (or another game's)");
+            ++broken;
+            continue;
+        }
+        const Bytes content = storage.read(saveContentName(n));
+        const std::optional<Bytes> unpacked = unpackSaveFile(content);
+        std::printf("%-8d %04d-%02d-%02d %02d:%02d %9zu %9zu  %s | %s | %s\n", n, info->date.year, info->date.month, info->date.day,
+                    info->date.hour, info->date.minute, unpacked ? unpacked->size() : size_t{0}, storage.read(savePictureName(n)).size(),
+                    info->title.c_str(), firstLine(info->pages[0].chapter).c_str(), firstLine(info->pages[0].text).c_str());
+        if (!unpacked) {
+            std::printf("         its content is damaged or missing\n");
+            ++broken;
+        }
+    }
+    const std::optional<Bytes> system = unpackSaveFile(storage.read(saveContentName(save_number::kSystem)));
+    std::printf("system data: %s\n", system ? (std::to_string(system->size()) + " bytes").c_str() : "none or damaged");
+    std::printf("%zu saves, %d broken\n", numbers.size(), broken);
+    return broken ? 1 : 0;
+}
+
+// ---- the engine without a window -------------------------------------------------------------------------------------
+
+#ifdef NYAN_LUCA_ENGINE
+// TODO(luca integrator): the engine's own source isn't there yet. Once core/src/luca/engine.cpp is in the build, define
+// NYAN_LUCA_ENGINE for this file, and later take the #ifdef out.
+class HeadlessHost final : public EngineHost {
+public:
+    explicit HeadlessHost(DisplayTime& time) : time_(time) {}
+    void createPicture(uint32_t, int, int, int8_t, const uint8_t*) override {}
+    void updatePicture(uint32_t, int, int, int, int, const uint8_t*, int) override {}
+    void updateMoviePicture(uint32_t, const MoviePlanes&) override {}
+    void destroyPicture(uint32_t) override {}
+    void createTarget(const RenderTarget& target) override { targets_[target.id] = size_t(target.width) * size_t(target.height) * 4; }
+    void destroyTarget(const RenderTarget& target) override { targets_.erase(target.id); }
+    void run(const std::vector<DrawPass>& passes) override { passes_ += passes.size(); }
+    std::vector<uint8_t> readTarget(uint32_t target) override { return std::vector<uint8_t>(targets_[target]); }
+    SoundOutput& soundOutput() override { return sound; }
+    void log(const std::string& line) override { std::printf("%s\n", line.c_str()); }
+    int64_t wallClock() override { return 1735689600; }  // always the same day, so runs are alike
+    void present() override {
+        time_.frameLeaves();
+        time_.frameBegins();
+        sound.passSilently(1000.0 / time_.refreshRate());
+    }
+    void quit() override { over = true; }
+    void vibrate(float) override {}
+    void setWindowTitle(const std::string& title) override { std::printf("window title: %s\n", title.c_str()); }
+
+    SoundMixer sound{48000};
+    bool over = false;
+    size_t passes() const { return passes_; }
+
+private:
+    DisplayTime& time_;
+    std::map<uint32_t, size_t> targets_;
+    size_t passes_ = 0;
+};
+
+class MemorySaves final : public SaveStorage {
+public:
+    Bytes read(const std::string& name) const override {
+        const auto it = files_.find(name);
+        return it == files_.end() ? Bytes{} : it->second;
+    }
+    bool write(const std::string& name, ByteSpan data) override {
+        files_[name].assign(data.begin(), data.end());
+        return true;
+    }
+    bool exists(const std::string& name) const override { return files_.count(name) != 0; }
+    bool remove(const std::string& name) override { return files_.erase(name) != 0; }
+
+private:
+    std::map<std::string, Bytes> files_;
+};
+
+int cmdRun(const std::string& dir, uint64_t frames, int language, const std::string& saveDir) {
+    SystemTime real;
+    DisplayTime time(real);
+    time.setMadeUp(true);
+    time.frameBegins();
+    HeadlessHost host(time);
+    EngineSetup setup;
+    setup.folder = std::make_shared<DirectoryGameFolder>(dir);
+    if (saveDir.empty()) setup.saves = std::make_shared<MemorySaves>();
+    else setup.saves = std::make_shared<FolderSaveStorage>(fs::path(saveDir));
+    setup.host = &host;
+    setup.time = &time;
+    luca::Engine engine(std::move(setup));
+    host.sound.setData(LoaderSounds::data(*engine.loader));
+    if (language >= 0) engine.setLanguage(static_cast<Language>(language));
+    uint64_t done = 0;
+    for (; done < frames && !host.over; ++done) engine.frame();
+    std::printf("%llu frames, %zu passes%s\n", static_cast<unsigned long long>(done), host.passes(), host.over ? ", the game ended itself" : "");
+    return 0;
+}
+#else
+int cmdRun(const std::string&, uint64_t, int, const std::string&) {
+    fail("this nyan-cli was built without the Luca System engine (NYAN_LUCA_ENGINE)");
+}
+#endif
+
+std::optional<int> run(const std::vector<std::string>& args) {
+    const std::string& cmd = args[0];
+    if (cmd == "luca-saves" && (args.size() == 2 || args.size() == 3)) return cmdSaves(args[1], args.size() == 3 ? args[2] : "");
+    if (args.size() < 2 || !isLucaDir(args[1])) return std::nullopt;
+    if (cmd == "info" && args.size() == 2) return cmdInfo(args[1]);
+    if (cmd == "list" && args.size() <= 3) return cmdList(args[1], args.size() == 3 ? args[2] : "");
+    if (cmd == "extract" && args.size() >= 3) {
+        std::string filter;
+        bool raw = false;
+        for (size_t i = 3; i < args.size(); ++i) {
+            if (args[i] == "--raw") raw = true;
+            else if (filter.empty()) filter = args[i];
+            else return std::nullopt;
+        }
+        return cmdExtract(args[1], args[2], filter, raw);
+    }
+    if (cmd == "verify" && (args.size() == 2 || (args.size() == 4 && args[2] == "--threads"))) {
+        return cmdVerify(args[1], args.size() == 4 ? std::max(1u, static_cast<unsigned>(std::stoul(args[3])))
+                                                  : std::max(1u, std::thread::hardware_concurrency()));
+    }
+    if (cmd == "scripts" && args.size() == 2) return cmdScripts(args[1]);
+    if (cmd == "dis" && args.size() == 3) return cmdDis(args[1], args[2]);
+    if (cmd == "run" && args.size() >= 3) {
+        int language = -1;
+        std::string saves;
+        for (size_t i = 3; i < args.size(); ++i) {
+            if (args[i] == "--language" && i + 1 < args.size()) language = std::clamp(std::stoi(args[++i]), 0, 2);
+            else if (args[i] == "--saves" && i + 1 < args.size()) saves = args[++i];
+            else return std::nullopt;
+        }
+        return cmdRun(args[1], std::stoull(args[2]), language, saves);
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+const nyan::cli::CommandSet nyan::cli::kLucaCommands = {nyan::Engine::Luca, usage, run};

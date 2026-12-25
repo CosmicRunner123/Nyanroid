@@ -15,6 +15,8 @@
 
 namespace nyan::luca {
 
+struct Texture;  // draw.hpp
+
 // The languages as the exes number them.
 enum TextLanguage : int {
     kTextDefaultLanguage = -1,  // the game's current one
@@ -32,6 +34,9 @@ struct TextFont {
     std::vector<int8_t> advance;  // by glyph
     std::vector<int8_t> shift;    // by glyph: how far below the line's top it is drawn
     bool vertical = false;        // +0x1c (CARTAGRA.exe): from the list of vertical fonts
+    int cell = 0;                 // +0xc: the glyphs' pictures lie in cells of this size,
+    int columns = 0;              // +0x50138: so many beside each other
+    const Texture* sheet = nullptr;  // +0x50020: their picture; FontStore sets it, none while it is not loaded
 
     // A whole info file, as Kanon.exe 0x1400f1710 / CARTAGRA.exe 0x140149740 read it. Throws nyan::Error on bad data.
     static TextFont read(ByteSpan info, int id);
@@ -46,6 +51,10 @@ struct Kerning {
     bool wide = false;
     // CARTAGRA.exe has a few pairs more, the comma and the full stop next to kana among them.
     TextRules rules = TextRules::kKanon;
+    // Nothing between two U+2014, as between two U+2015: CARTAGRA.exe, not AIR.exe, whose rules are the same otherwise.
+    bool emDashJoins = true;
+    // Nothing between U+275B, U+275D and a narrow character in Chinese: the same two exes.
+    bool quotesUnkerned = true;
 
     // `vertical`: the font of the left one is a vertical one (CARTAGRA.exe).
     int operator()(char32_t left, char32_t right, int size, int language, bool vertical = false) const;
@@ -64,6 +73,7 @@ public:
     // Puts a font into its list. The exes keep every list sorted by size, the largest first (Kanon.exe 0x140103470).
     void add(List list, TextFont font);
     const std::vector<TextFont>& list(List which) const { return lists_[which]; }
+    std::vector<TextFont>& list(List which) { return lists_[which]; }
 
     // The language "-1" stands for.
     int language = kTextJapanese;
@@ -109,6 +119,7 @@ static_assert(sizeof(TextGlyph) == 0x1c);
 // Pictures that stand for characters (cText +0x330): a run of character codes drawn from a sheet instead of a font.
 struct TextIcons {
     bool loaded = false;    // +0x330: there is a picture
+    const Texture* picture = nullptr;  // what Text draws; the layout only asks for `loaded`
     int16_t width = 0;      // +0x350: of a cell
     int16_t height = 0;     // +0x358
     uint16_t first = 0;     // +0x360: the first character code
@@ -126,7 +137,10 @@ struct TextLine {
     int16_t height = 0;         // +8
     int16_t boxWidth = 0;       // +0xa
     int16_t forcedWidth = 0;    // +0xc
+    int16_t x = 0;              // +0xe: where the line stands on the screen, written by the drawing of the box
+    float top = 0.0f;           // +0x10: the same; `y` comes on top of it
     int y = 0;                  // +0x14
+    int16_t ownShadow = -1;     // +0x1a: styles 2 and 4: how much of the shadow is taken away, -1 = the setting
     int8_t align = 0;           // +0x1c
     bool rubyFull = false;      // +0x1d: ruby adds its whole height to the line; set by the owner (the message log)
     int8_t above = 0;           // +0x1e: room above the text, contained in height; the message log's, never set back
@@ -139,7 +153,14 @@ struct TextLine {
     int8_t language = 0;        // +0x25
     int8_t underlineOffset = 0; // +0x26: moves the lines of $L up or down
     uint8_t lowLineBlank = 1;   // +0x27: cText +0x39d
+    std::array<int32_t, 4> user{};  // +0x28: its owner's numbers (the log: voice, entry, read before)
     uint8_t alpha = 0xff;       // +0x3b: written while a text appears, never read by the drawing
+    std::array<uint32_t, 4> corners{0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};  // +0x3c: a gradient over each
+                                // character: top left, top right, bottom left, bottom right
+    const uint32_t* palette = nullptr;  // +0x50: colours for TextGlyph::kPalette, from cText +0x1b8
+    uint32_t tint = 0;          // +0x58: a colour laid over everything, as strong as its alpha
+    int8_t style = 0;           // +0xbc (CARTAGRA.exe +0xcc): what is drawn behind the characters, see Text
+    uint32_t styleColour = 0;   // +0xc0 (+0xd0): of the outline or shadow
     const TextFont* font = nullptr;    // +0x68: the font when the caller gave one
     const TextFont* verticalFont = nullptr;  // +0x70 in CARTAGRA.exe, whose fields behind it all stand 0x10 later
     const TextFont* rubyFont = nullptr;      // +0x78 there
@@ -158,6 +179,7 @@ struct TextDefaults {
     int closeKeep = 75;       // see TextLayout
     int commaKeep = 35;
     bool markSpaces = false;
+    int underlineOffset = -2;  // 0x1416404a8: moves the lines of $L up or down, for the drawing
     std::array<std::u16string, 3> noSpaceBefore;  // by language: characters before which ! and ? get no space
 };
 
@@ -186,6 +208,7 @@ public:
     // verticalFont, and ruby is written in rubyFont.
     const TextFont* verticalFont = nullptr;
     const TextFont* rubyFont = nullptr;
+    const uint32_t* paletteColours = nullptr;  // +0x1b8: what the entries of `basePalette` and $C mean; kept by its owner
     int basePalette = 0;             // +0x1c4
     int rubySize = 12;               // +0x1e0
     int rubyPitch = 14;              // +0x1e4
@@ -280,7 +303,7 @@ public:
     TextLine nameLine;
 
     // Makes the box and sets some options back (Kanon.exe 0x140162440): set the others after this. `capacity` = glyphs
-    // all lines hold together.
+    // all lines hold together; 0 = as many as come (the exe takes them from one large store then, 0x140bd1700).
     void create(int boxWidth, int lines, int capacity, int visibleLines);
     // Forgets the text, keeps the options (Kanon.exe 0x140162c90).
     void clear();

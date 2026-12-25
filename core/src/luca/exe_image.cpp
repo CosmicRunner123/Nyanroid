@@ -80,6 +80,9 @@ constexpr KnownExe kKnownExes[] = {
     {LucaGame::Kanon, "Kanon", 0x68352FDE},                                   // Kanon.exe 1.5.0.6
     {LucaGame::Cartagra, "CARTAGRA", 0x6A5725B0},                             // CARTAGRA.exe 1.0.0.2
     {LucaGame::SummerPocketsRB, "SummerPockets ReflectionBlue", 0x685D7A52},  // SummerPocketsRB.exe 1.0.0.0
+    {LucaGame::Air, "AIR", 0x6AA91F68},                                       // AIR.exe 1.2.1.4
+    {LucaGame::Lunaria, "LUNARiA", 0x66CDAF19},                               // LUNARiA.exe 1.0.0.0
+    {LucaGame::Loopers, "LOOPERS", 0x667BC590},                               // LOOPERS.exe 1.1.0.1
 };
 
 }  // namespace

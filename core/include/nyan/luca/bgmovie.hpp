@@ -21,7 +21,7 @@ enum class BgMovieLayout : int8_t {
 //   +0x08 i16, i16                    the size to show it at
 //   +0x0c i16, i16, i16, i16          as the last four of a CZ picture's header; 0 in every file
 //   +0x14 i16                         pictures per second; not what plays, see bgMovieFrameRate()
-//   +0x16 i8 loop, i8 layout, i8 ?, i8 keep the last picture
+//   +0x16 i8 loop, i8 layout, i8 how an image is drawn, i8 keep the last picture
 //   +0x1a i32 n                       if not 0, n bytes that are skipped, from the next multiple of 512 on; always 0
 //   i32 size, the movie
 //   i32 size, the same movie smaller, i16 width, i16 height    for slow computers; in no file
@@ -32,7 +32,9 @@ struct BgMovie {
     int statedRate = 0;
     bool loop = false;
     BgMovieLayout layout = BgMovieLayout::Plain;
-    int option = 0;         // +0x18: 0, 1 or 2; kept but never looked at
+    // +0x18: an image that shows the movie is drawn with 1 = add, 2 = screen (Kanon.exe 0x140108240, LUNARiA.exe
+    // 0x140102af0, AIR.exe 0x140106e40; CARTAGRA.exe 0x140161780 does not look at it, and none of its files has one).
+    int option = 0;
     bool keepLast = false;  // when it ends: the last picture stays (else the picture goes away)
     // Where the movies are in the file; size 0 = there is none.
     uint64_t movieOffset = 0, movieSize = 0;
@@ -51,8 +53,9 @@ BgMovie readBgMovie(ByteSpan data);
 // What an exe plays a WebM movie at if the movie's FrameRate says 0 or nothing.
 enum class MovieRateRule {
     Thirty,         // Kanon.exe 0x1402a93d0: 30 pictures per second
-    FrameDuration,  // CARTAGRA.exe 0x14030de70: what the track's DefaultDuration comes to. Summer Pockets, too, by the
-                    // constant it holds for this and Kanon.exe doesn't (not checked in SummerPocketsRB.exe).
+    FrameDuration,  // LUNARiA.exe 0x1402984f0, CARTAGRA.exe 0x14030de70, AIR.exe 0x1402a9670: what the track's
+                    // DefaultDuration comes to. Summer Pockets, too, by the constant it holds for this and Kanon.exe doesn't
+                    // (not checked in SummerPocketsRB.exe).
 };
 
 // Pictures per second: a whole number in every case. `stated` is the track's FrameRate (0 = none), `duration` its
