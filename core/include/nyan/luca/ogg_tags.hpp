@@ -7,9 +7,9 @@
 
 namespace nyan::luca {
 
-// What a sound file says about itself in its headers: how it is stored, how long it is and where it loops.
-// The exe asks its Vorbis library for all of this when a sound starts (Kanon.exe 0x14028dbe0, CARTAGRA.exe
-// 0x1402f1fb0); here it is read from the pages, without decoding anything.
+// What a sound file says about itself in its headers: how it is stored, how long it is and where it loops. The exe asks
+// its Vorbis library for all of this when a sound starts (Kanon.exe 0x14028dbe0, CARTAGRA.exe 0x1402f1fb0, LUNARiA.exe
+// 0x14027d2a0, AIR.exe 0x14028ddb0); here it is read from the pages, without decoding anything.
 struct OggTags {
     int channels = 0;
     int sampleRate = 0;

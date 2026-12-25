@@ -21,8 +21,10 @@
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/moving_pictures.hpp"
 #include "nyan/luca/picture_effects.hpp"
+#include "nyan/luca/png_cache.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/texture_store.hpp"
+#include "nyan/luca/thumbnail.hpp"
 #include "nyan/luca/webm_packets.hpp"
 
 using namespace nyan;
@@ -1583,11 +1585,62 @@ void transitionTests() {
     CHECK_EQ(air.s.host.wrong, 0);
 }
 
+// ---- the saves' pictures, decoded ahead --------------------------------------------------------------------------------
+
+void pngCacheTests() {
+    Bench b;
+    constexpr int kFirst = GameFiles::kFirstSavePicture;
+    const auto saved = [](int width, int height, uint8_t start) {
+        ThumbnailImage image;
+        image.width = width, image.height = height;
+        for (int i = 0; i < width * height * 3; ++i) image.pixels.push_back(static_cast<uint8_t>(start + i));
+        return std::make_shared<MemoryFile>(writeThumbnail(image));
+    };
+    b.files.setSavePicture(0, saved(3, 2, 10));
+    b.files.setSavePicture(1, std::make_shared<MemoryFile>(Bytes(40, 7)));
+    b.files.setSavePicture(3, saved(2, 2, 50));
+
+    PngCache cache(b.files);
+    CHECK(!cache.decode(kFirst));  // closed
+    cache.open(kFirst, 3);
+    CHECK(!cache.find(kFirst));
+    CHECK(cache.decode(kFirst));
+    CHECK(cache.decode(kFirst));
+    CHECK(!cache.decode(kFirst + 1));  // no PNG
+    CHECK(!cache.decode(kFirst + 2));  // no file
+    CHECK(!cache.decode(kFirst + 3));  // no room for it
+    CHECK(!cache.decode(kFirst - 1));
+    const auto image = cache.find(kFirst);
+    CHECK(image && image->width == 3 && image->height == 2 && image->channels == 3 && image->pixels[17] == 27);
+    CHECK(!cache.find(kFirst + 1) && !cache.find(kFirst + 3));
+
+    // The store takes it from there; else it decodes the file itself. The picture is the same.
+    TextureStore store(b.services, {}, greyDecoders(), false);
+    TextureRef first, second;
+    CHECK(store.openNow(first, kFirst));
+    b.files.setSavePicture(0, saved(3, 2, 99));
+    store.forget(kFirst);
+    store.setPngCache(&cache);
+    CHECK(store.openNow(second, kFirst));
+    CHECK_EQ(second.width(), 3);
+    CHECK_EQ(b.host.pictures.size(), 2u);
+    const Bytes expected{10, 11, 12, 255, 13, 14, 15, 255, 16, 17, 18, 255, 19, 20, 21, 255, 22, 23, 24, 255, 25, 26, 27, 255};
+    CHECK(b.host.pictures[first.texture()->id].pixels == expected);
+    CHECK(b.host.pictures[second.texture()->id].pixels == expected);  // the cache still has the old file
+    cache.close();
+    CHECK(!cache.find(kFirst));
+    CHECK(image->width == 3);
+    store.forget(kFirst);
+    CHECK(store.openNow(first, kFirst + 3) && first.width() == 2);
+    CHECK_EQ(b.host.wrong, 0);
+}
+
 }  // namespace
 
 namespace luca_tests {
 
 void texturesTests() {
+    pngCacheTests();
     loaderTests();
     storeTests();
     packetTests();

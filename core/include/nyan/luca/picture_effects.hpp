@@ -119,8 +119,8 @@ public:
 
     // ---- mask pictures
 
-    // How the picture has to draw itself into the render: with alpha 255 for all colours, kModeCopy, no clip, no tone curve
-    // and no layer's shading (+0xf6a).
+    // How the picture has to draw itself into the render: with alpha 255 for all colours, kModeCopy, no clip (its triangles
+    // neither; tone and second colour stay) and no layer's shading (+0xf6a).
     struct MergeDraw {
         // Its first position is now (its own aim - left, its own aim - top) and stands still.
         bool moved = false;
@@ -147,7 +147,7 @@ public:
     };
     // shownScaleX, shownScaleY: +0x768, +0x76c.
     PartsPlace partsPlace(const EffectPicture& picture, float shownScaleX, float shownScaleY) const;
-    // Draws them with `draw(place)` (alpha 255, kModeCopy, no clip, no second colour). The render is placed and cut to the part on
+    // Draws them with `draw(place)` (alpha 255, kModeCopy, no clip; tone and second colour stay). The render is placed and cut to the part on
     // the screen unless `cornersMoved` says that the draw moved the picture's corners (+0xf62). nullptr: none is free.
     RenderPicture* mergeParts(const PartsPlace& place, const std::function<void(const PartsPlace&)>& draw, const std::function<bool()>& cornersMoved);
 

@@ -9,6 +9,7 @@
 
 #include "nyan/luca/lzw.hpp"
 #include "nyan/luca/save_stream.hpp"
+#include "exe_sort.hpp"
 
 namespace nyan::luca {
 
@@ -33,6 +34,32 @@ bool sameWithoutCase(std::string_view text, std::string_view upper) {
 }
 
 }  // namespace
+
+SlotFormat slotFormatFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return SlotFormat::cartagra();
+        case LucaGame::SummerPocketsRB: return SlotFormat::summerPockets();
+        case LucaGame::Air: return SlotFormat::air();
+        case LucaGame::Lunaria: return SlotFormat::lunaria();
+        case LucaGame::Loopers: return SlotFormat::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return SlotFormat::kanon();
+}
+
+SaveRules saveRulesFor(LucaGame game, std::string title) {
+    switch (game) {
+        case LucaGame::Cartagra: return SaveRules::cartagra(std::move(title));
+        case LucaGame::SummerPocketsRB: return SaveRules::summerPockets(std::move(title));
+        case LucaGame::Air: return SaveRules::air(std::move(title));
+        case LucaGame::Lunaria: return SaveRules::lunaria(std::move(title));
+        case LucaGame::Loopers: return SaveRules::loopers(std::move(title));
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return SaveRules::kanon(std::move(title));
+}
 
 std::string saveContentName(int number) { return baseName(number) + ".dat"; }
 std::string saveInfoName(int number) { return baseName(number) + ".info"; }
@@ -168,8 +195,9 @@ SaveState SaveFile::readInfo(SaveStorage& storage, const SaveRules& rules, int t
         const Bytes data = storage.read(oldest);
         if (data.empty() || storage.write(content, data)) storage.remove(oldest);
     }
-    const bool complete =
-        storage.exists(content) && (number_ == save_number::kSystem || storage.exists(savePictureName(number_)));
+    const bool withoutPicture =
+        number_ == save_number::kSystem || (number_ == save_number::kVoiceCollection && rules.voiceCollection);
+    const bool complete = storage.exists(content) && (withoutPicture || storage.exists(savePictureName(number_)));
     if (!complete) return state_ = SaveState::Broken;
 
     info_ = std::move(*info);
@@ -208,12 +236,13 @@ void SaveFile::remove(SaveStorage& storage) {
 }
 
 int newestSave(const std::vector<SaveFile>& saves, int last) {
-    const SaveFile* newest = nullptr;
+    std::vector<const SaveFile*> valid;
     for (const SaveFile& save : saves) {
-        if (save.state() != SaveState::Valid || save.number() > last) continue;
-        if (!newest || save.info().date >= newest->info().date) newest = &save;
+        if (save.state() == SaveState::Valid && save.number() <= last) valid.push_back(&save);
     }
-    return newest ? newest->number() : -1;
+    if (valid.empty()) return -1;
+    exeSort(valid, [](const SaveFile* a, const SaveFile* b) { return a->info().date < b->info().date; });
+    return valid.back()->number();
 }
 
 }  // namespace nyan::luca

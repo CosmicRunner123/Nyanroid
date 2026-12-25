@@ -120,6 +120,13 @@ ScriptBuildTimes ScriptBuildTimes::parse(ByteSpan file) {
     return out;
 }
 
+ScriptBuildTimes ScriptBuildTimes::parseCounts(ByteSpan file) {
+    ScriptBuildTimes out;
+    ByteReader r(file, "_build_count");
+    while (r.remaining() >= 2) out.times.push_back(r.u16());
+    return out;
+}
+
 ScriptLibrary::ScriptLibrary(std::vector<std::string> names, int firstNumber, std::function<Bytes(size_t)> read,
                              std::function<uint64_t(size_t)> fileValue)
     : names_(std::move(names)), first_(firstNumber), read_(std::move(read)), fileValue_(std::move(fileValue)) {

@@ -41,12 +41,16 @@ struct MotionRules {
     bool quakeEndsLikeShake = false;
     // SCALE with frames on a layer starts at once; else with the next DRAW (an option, off in CARTAGRA.exe).
     bool layerScalesAtOnce = true;
-    // Fader: a value set at once, or a fall that has waited for the end of a rise, can be cut short again, whatever was
-    // set before (CARTAGRA.exe 0x1400308c0).
+    // Fader: a value set at once, a new rise or fall, or a fall that has waited for the end of a rise, can be cut short
+    // again, whatever was set before (CARTAGRA.exe 0x1400308c0, 0x140174520).
     bool newFadesDropKeep = false;
 
     static MotionRules kanon() { return {}; }
     static MotionRules cartagra();
+    static MotionRules air();
+    static MotionRules lunaria();
+    // LOOPERS.exe: taken from LUNARiA.exe, its nearest neighbour (guess: its code is encrypted, not checked in LOOPERS.exe).
+    static MotionRules loopers() { return lunaria(); }
     // SummerPocketsRB.exe: its scripts' MOVE kinds only make sense as bits, and its type information names the same easing
     // functions as CARTAGRA.exe's (Data). The rest is taken from there (guess: its code is encrypted, not checked in
     // SummerPocketsRB.exe).
@@ -90,7 +94,7 @@ struct MotionFrame {
 float fadeEase(const MotionRules& rules, int kind, float t, float length);
 // MOVE. Kanon.exe 0x1402f3c80, CARTAGRA.exe 0x140357810.
 float moveEase(const MotionRules& rules, int kind, float t, float length);
-// SCALE there and back (each way on its own). Kanon.exe 0x1402f3e10, CARTAGRA.exe 0x140356ec0.
+// SCALE there and back, the way there only (the way back is even: the exe drops the answer). Kanon.exe 0x1402f3e10, CARTAGRA.exe 0x140356ec0.
 float scaleEase(const MotionRules& rules, int kind, float t, float length);
 // SCALE one way. Kanon.exe 0x14017c0f0, CARTAGRA.exe 0x1401dbca0.
 float scaleOneWayEase(const MotionRules& rules, int kind, float t, float length);
@@ -124,8 +128,37 @@ public:
     void glideKept(T to, int frames, int easing = 0);
     // Slot 10: there and back, `times` ways in all, not cut short. Kanon.exe 0x140024eb0, 0x140025e90.
     void swing(T to, int frames, int times);
-    // To 0; frames below 0: as long as the last time. Kanon.exe 0x140024f10.
+    // To 0; frames below 0: as long as the last time. Kanon.exe 0x140024f10, CARTAGRA.exe 0x14002fef0, where it can be cut
+    // short whatever was set before (MotionRules::newFadesDropKeep). The one without rules is Kanon.exe's.
     void fall(int frames, int easing = 0);
+    // From 0 to what it holds; 0 frames: it is there. Kanon.exe 0x140119a30.
+    void rise(int frames) {
+        state = frames == 0 ? Holding : Rising;
+        edgeElapsed = 0.0f;
+        edgeLength = static_cast<float>(frames);
+        easing = 0;
+        nextStep_ = 1;
+    }
+    // CARTAGRA.exe 0x140174520: a fall that still waits is forgotten, and it can be cut short again.
+    void rise(int frames, const MotionRules& rules) {
+        if (rules.newFadesDropKeep) {
+            keep = 0;
+            forgetFall();
+        }
+        rise(frames);
+    }
+    // Off, with its first step still to come: what a picture that has faded out leaves (Kanon.exe 0x14011a930).
+    void switchOff() {
+        state = Off;
+        delay = secondDelay = edgeElapsed = edgeLength = 0.0f;
+        nextStep_ = 1;
+    }
+    // A fall that waits for the end of a rise does not come any more (CARTAGRA.exe does this with every put()).
+    void forgetFall() { askedFall_ = -1, askedEasing_ = 0; }
+    void fall(int frames, const MotionRules& rules, int easing = 0) {
+        if (rules.newFadesDropKeep && (state != Falling || frames == 0)) keep = 0;
+        fall(frames, easing);
+    }
     // Everything that runs is over. Kanon.exe 0x14003d890.
     void finish();
     // Slot 11, one frame. `skip`: may skipping cut it (1), not (0), or as skips says (-1). Kanon.exe 0x140024fa0,
@@ -133,6 +166,15 @@ public:
     int step(const MotionFrame& frame, const MotionRules& rules, int skip = -1, float dt = kNextStep);
     // Kanon.exe 0x14003e730.
     T value() const;
+    // Whoever asks for its value or state has it take this frame's step first (0x14003e730, 0x140023620, 0x140025480,
+    // 0x14003d890), until the picture or layer it belongs to has stepped it once itself (0x14003d650).
+    void look(const MotionFrame& frame, const MotionRules& rules) {
+        if (stepsWhenRead) step(frame, rules);
+    }
+    int stepOwn(const MotionFrame& frame, const MotionRules& rules, int skip = -1) {
+        stepsWhenRead = false;
+        return step(frame, rules, skip);
+    }
 
     bool gliding() const { return length != 0.0f; }
     // Kanon.exe asks this wherever something waits for a fader.
@@ -151,6 +193,7 @@ public:
     float edgeElapsed = 0.0f;   // +0x70: of the rise or fall
     float edgeLength = 0.0f;    // +0x74
     int keep = 0;               // +0x78: 1 = not cut short by skipping
+    bool stepsWhenRead = true;  // +0x7c
     T from{}, to{};             // +0x80, +0x84
     bool holdsWhileRestoring = true;  // +0x88: set by the constructors of all that pictures and layers have
 
@@ -212,6 +255,9 @@ struct Move {
     // From where the place is now; below 1 frame at once. startDelay below 0 leaves the delay there is.
     // Kanon.exe 0x140143cc0, CARTAGRA.exe 0x1401a0840.
     void set(Place& place, float x, float y, int inFrames, int startDelay);
+    // The same, and a movement without a kind gets the plain one of the bits (1), as CARTAGRA.exe has it: a picture's arc
+    // that ends shifts a plain move there, too. Use this one.
+    void set(Place& place, const MotionRules& rules, float x, float y, int inFrames, int startDelay);
     // Again and again; 0 frames end such a movement (where it is). Kanon.exe 0x140143e50, CARTAGRA.exe 0x1401a0a40.
     void setAgain(const Place& place, const MotionRules& rules, float x, float y, int inFrames, int pause);
     // The stops, elapsed, frames and kind; the delay stays (exe).

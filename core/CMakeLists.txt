@@ -212,6 +212,17 @@ add_library(nyan_core STATIC
   src/luca/display_time.cpp
   src/luca/sound_output.cpp
   src/luca/movie_player.cpp
+  src/luca/thumbnail.cpp
+  src/luca/style.cpp
+  src/luca/parts.cpp
+  src/luca/text_object.cpp
+  src/luca/guide_buttons.cpp
+  src/luca/slide_screen.cpp
+  src/luca/png_cache.cpp
+  src/luca/options_page.cpp
+  src/luca/tasks/extra_base.cpp
+  src/luca/tasks/back_to_title.cpp
+  src/luca/tasks/log_voice.cpp
   src/third_party_impl.cpp
 )
 
@@ -256,7 +267,9 @@ set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-c
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Luca System's movements, clock and gestures: the exes' SSE float operations, unfused.
 set_source_files_properties(src/luca/image_motion.cpp src/luca/frame_clock.cpp src/luca/input.cpp
-                            src/luca/render_picture.cpp src/luca/picture_effects.cpp
+                            src/luca/render_picture.cpp src/luca/picture_effects.cpp src/luca/thumbnail.cpp
+                            src/luca/parts.cpp src/luca/text_object.cpp src/luca/guide_buttons.cpp
+                            src/luca/slide_screen.cpp src/luca/options_page.cpp
                             PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Its fibers change the stack by hand, which a hardware shadow stack does not allow.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")

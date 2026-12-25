@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/game_files.hpp"
 
 namespace nyan::luca {
@@ -60,6 +61,19 @@ std::optional<SoundFile> describeSound(const GameFiles& files, SoundArchive arch
         out.speakers[i / 4] |= static_cast<uint32_t>(speakers[i]) << (i % 4 * 8);
     }
     return out;
+}
+
+SoundRules soundRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return SoundRules::cartagra();
+        case LucaGame::Lunaria: return SoundRules::lunaria();
+        case LucaGame::Air: return SoundRules::air();
+        case LucaGame::SummerPocketsRB: return SoundRules::summerPockets();
+        case LucaGame::Loopers: return SoundRules::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return SoundRules::kanon();
 }
 
 float quarterDbGain(int quarters) {
@@ -250,7 +264,8 @@ void SoundChannel::fadeOutStop(int frames, int delay) {
     setGap();
 }
 
-// Kanon.exe 0x1401565b0, CARTAGRA.exe 0x1401b3210: ends what isn't fading out for good.
+// Kanon.exe 0x1401565b0, CARTAGRA.exe 0x1401b3210, LUNARiA.exe 0x140151a20, AIR.exe 0x140157030: ends what isn't fading
+// out for good.
 void SoundChannel::halt() {
     if (0 < state_) {
         if (state_ == 11) {
@@ -353,7 +368,8 @@ bool SoundChannel::load(int id) {
 }
 
 // The character whose volume counts for a file with several: of those that aren't muted the loudest one, the first of
-// them if some are equally loud. Kanon.exe 0x14009a490, CARTAGRA.exe 0x1400f3c70.
+// them if some are equally loud. Kanon.exe 0x14009a490, CARTAGRA.exe 0x1400f3c70, LUNARiA.exe 0x14009a470, AIR.exe
+// 0x14009a8f0.
 int SoundChannel::pickSpeaker(const std::array<uint32_t, 8>& speakers) const {
     const SoundSettings& s = player_.settings;
     const int characters = std::min(s.characters, 256);
@@ -381,7 +397,7 @@ int SoundChannel::pickSpeaker(const std::array<uint32_t, 8>& speakers) const {
 }
 
 // How loud the options and the script let the channel be, 32768 = full. Kanon.exe 0x140156670, CARTAGRA.exe
-// 0x1401b32a0.
+// 0x1401b32a0, LUNARiA.exe 0x140151ab0, AIR.exe 0x1401570c0.
 void SoundChannel::updateLevel() {
     const SoundFrame& f = player_.frame_;
     const SoundSettings& s = player_.settings;
@@ -427,8 +443,8 @@ void SoundChannel::updateLevel() {
     level_ = lastLevel_ = level;
 }
 
-// Takes one of the exe's players for the file that is to start. False: there is none, try again next frame.
-// Part of Kanon.exe 0x140156d20, CARTAGRA.exe 0x1401b3920.
+// Takes one of the exe's players for the file that is to start. False: there is none, try again next frame. Part of
+// Kanon.exe 0x140156d20, CARTAGRA.exe 0x1401b3920, LUNARiA.exe 0x140152110, AIR.exe 0x140157720.
 bool SoundChannel::startCodec() {
     float gain = -1.0f;
     if (0.0f <= now_.gain) {
@@ -469,7 +485,7 @@ bool SoundChannel::startCodec() {
     return true;
 }
 
-// Kanon.exe 0x140156d20, CARTAGRA.exe 0x1401b3920.
+// Kanon.exe 0x140156d20, CARTAGRA.exe 0x1401b3920, LUNARiA.exe 0x140152110, AIR.exe 0x140157720.
 void SoundChannel::step() {
     const SoundFrame& f = player_.frame_;
     if (0 <= laterFadeOut_ && (0.0 <= f.frames - laterFrame_ || f.skipping)) {
@@ -551,7 +567,8 @@ void SoundChannel::step() {
     if (state_ == 0) step_ = 0;
 }
 
-// Slot 11 of the class cSoundCodec: Kanon.exe 0x140158d10, CARTAGRA.exe 0x1401b58f0.
+// Slot 11 of the class cSoundCodec: Kanon.exe 0x140158d10, CARTAGRA.exe 0x1401b58f0, LUNARiA.exe 0x140153ec0, AIR.exe
+// 0x1401596f0.
 void SoundChannel::codecFadeOut(Codec& c, int frames, int delay) {
     if (c.state <= 0) return;
     const double now = player_.frame_.now;
@@ -573,7 +590,7 @@ void SoundChannel::codecFadeOut(Codec& c, int frames, int delay) {
     c.outDelay = frameMs(delay);
 }
 
-// Slot 12: Kanon.exe 0x140158e80, CARTAGRA.exe 0x1401b5ab0.
+// Slot 12: Kanon.exe 0x140158e80, CARTAGRA.exe 0x1401b5ab0, LUNARiA.exe 0x140154080, AIR.exe 0x1401598b0.
 void SoundChannel::codecFadeStop(Codec& c, int frames) {
     if (c.state <= 0) return;
     const double now = player_.frame_.now;
@@ -585,7 +602,7 @@ void SoundChannel::codecFadeStop(Codec& c, int frames) {
     const int ms = frameMs(frames);
     if (c.stopLength == 0 || c.stop != 2) {
         c.stopFrom = codecVolume(c, false);
-        c.outAtStop = player_.rules_.fadesWait && c.outLength != 0 ? c.outTimer.elapsed(now) : 0.0;
+        c.outAtStop = player_.rules_.stopSinksWithFade && c.outLength != 0 ? c.outTimer.elapsed(now) : 0.0;
         c.stop = 2;
         c.stopTimer.start(now);
         c.stopLength = ms;
@@ -598,8 +615,8 @@ void SoundChannel::codecFadeStop(Codec& c, int frames) {
     c.heldStop = level_;
 }
 
-// Slot 13: Kanon.exe 0x140159050, CARTAGRA.exe 0x1401b5cc0. The new fade starts from what the old one has left, and
-// counts the time that has passed once more; that jump is the exe's.
+// Slot 13: Kanon.exe 0x140159050, CARTAGRA.exe 0x1401b5cc0, LUNARiA.exe 0x140154280, AIR.exe 0x140159aa0. The new fade
+// starts from what the old one has left, and counts the time that has passed once more; that jump is the exe's.
 void SoundChannel::codecKeepFading(Codec& c) {
     if (c.state <= 0 || c.out != 2) return;
     c.stopFrom = codecVolume(c, false);
@@ -613,7 +630,7 @@ void SoundChannel::codecKeepFading(Codec& c) {
     c.outDelay = 0;
 }
 
-// Slot 14: Kanon.exe 0x140159110, CARTAGRA.exe 0x1401b5d90.
+// Slot 14: Kanon.exe 0x140159110, CARTAGRA.exe 0x1401b5d90, LUNARiA.exe 0x140154340, AIR.exe 0x140159b60.
 void SoundChannel::codecCancelFade(Codec& c) {
     c.out = 0;
     c.outTimer.start(player_.frame_.now);
@@ -623,7 +640,7 @@ void SoundChannel::codecCancelFade(Codec& c) {
     c.heldStop = std::numeric_limits<float>::quiet_NaN();
 }
 
-// Slot 17: Kanon.exe 0x14028db10, CARTAGRA.exe 0x1402f1ee0.
+// Slot 17: Kanon.exe 0x14028db10, CARTAGRA.exe 0x1402f1ee0, LUNARiA.exe 0x14027d1d0, AIR.exe 0x14028dce0.
 void SoundChannel::codecStop(Codec& c) {
     if (c.state <= 0) return;
     if (c.fadesOut()) {
@@ -639,8 +656,9 @@ void SoundChannel::codecStop(Codec& c) {
     c.handle = 0;
 }
 
-// Slot 16: Kanon.exe 0x140159200, CARTAGRA.exe 0x1401b5e90. 0..32768, with the file's own level, the fades and, if
-// perFile, the adjustment that PARAM.PAK has for this piece of music or effect.
+// Slot 16: Kanon.exe 0x140159200, CARTAGRA.exe 0x1401b5e90, LUNARiA.exe 0x140154430, AIR.exe 0x140159c60. 0..32768,
+// with the file's own level, the fades and, if perFile, the adjustment that PARAM.PAK has for this piece of music or
+// effect.
 int SoundChannel::codecVolume(const Codec& c, bool perFile) {
     if (c.state < 0) return 0;
     const double now = player_.frame_.now;
@@ -704,7 +722,8 @@ int SoundChannel::codecVolume(const Codec& c, bool perFile) {
     return static_cast<int>(v);
 }
 
-// What the thread of a file does in each round: Kanon.exe 0x14028dbe0, CARTAGRA.exe 0x1402f1fb0.
+// What the thread of a file does in each round: Kanon.exe 0x14028dbe0, CARTAGRA.exe 0x1402f1fb0, LUNARiA.exe
+// 0x14027d2a0, AIR.exe 0x14028ddb0.
 void SoundChannel::tick() {
     const SoundFrame& f = player_.frame_;
     SoundOutput& output = player_.output_;
@@ -804,7 +823,7 @@ namespace {
 // Modes that keep sounding with the record: a loop, or once per place in the script.
 bool keeps(const SoundRecord& record) { return record.mode == 2 || record.mode == 4; }
 
-// Kanon.exe 0x1400a7980.
+// Kanon.exe 0x1400a7980, CARTAGRA.exe 0x140101730, LUNARiA.exe 0x1400a68f0, AIR.exe 0x1400a6c80.
 void clear(SoundRecord& record) {
     const int endMs = record.endMs;
     record = SoundRecord{};
@@ -824,7 +843,7 @@ ScriptSounds::~ScriptSounds() {
 bool ScriptSounds::fastRun() const { return 1 <= player_.frame().fastRun && player_.frame().fastRun <= 5; }
 
 bool ScriptSounds::play(SoundChannel& channel, const SoundRecord& record) {
-    // Kanon.exe 0x1400a79b0.
+    // Kanon.exe 0x1400a79b0, CARTAGRA.exe 0x140101770, LUNARiA.exe 0x1400a6920, AIR.exe 0x1400a6cb0.
     SoundChannel::Request request;
     request.id = record.id;
     request.mode = record.mode;
@@ -989,7 +1008,7 @@ bool stopFollows(SoundLookAhead& ahead) {
 
 }  // namespace
 
-// Kanon.exe 0x14018de40 with opcode 107.
+// Kanon.exe 0x14018de40, CARTAGRA.exe 0x1401ee3f0, LUNARiA.exe 0x140189c80, AIR.exe 0x14018f3b0 with opcode 107.
 SoundNext ScriptSounds::bgm(Bgm c, SoundLookAhead& ahead) {
     SoundChannel& channel = player_.music();
     const int delay = moment.skipA ? 0 : c.delay;
@@ -1069,13 +1088,17 @@ SoundNext ScriptSounds::bgmEndFade() {
 
 // Opcode 113.
 SoundNext ScriptSounds::se(const Se& c, SoundLookAhead& ahead) {
-    const bool cartagra = player_.rules().fadesWait;
+    const SoundRules& rules = player_.rules();
+    const bool cut = c.hard || rules.stopsByStrictSkip ? moment.skipA : moment.skipB;  // a stop without its fade
     const auto done = [&](SoundNext next) {
         if (next != SoundNext::GoOn) picked = 0;
         return next;
     };
     int number = c.channel;
     if (number < 0 && 0 < c.id) {
+        for (int i = 16; rules.oneAutomaticEffect && i < SoundPlayer::kEffects; ++i) {
+            if (player_.effect(i).busy() && !player_.effect(i).looping()) stopEffect(i, 0, 0);
+        }
         number = pickEffect(picked);
         picked |= 1u << (number & 31);
         if (number < 0) return done(SoundNext::GoOn);
@@ -1084,10 +1107,10 @@ SoundNext ScriptSounds::se(const Se& c, SoundLookAhead& ahead) {
     if (!one) {
         // Every channel.
         if (c.id != 0) return done(SoundNext::GoOn);
-        const int frames = (c.hard ? moment.skipA : moment.skipB) ? 0 : c.frames;
+        const int frames = cut ? 0 : c.frames;
         for (int i = 0; i < SoundPlayer::kEffects; ++i) {
             if (!c.forGood) {
-                stopEffect(i, frames, cartagra ? c.delay : 0);
+                stopEffect(i, frames, rules.fadesWait ? c.delay : 0);
             } else {
                 player_.effect(i).fadeOutStop(frames);
                 clear(effects[static_cast<size_t>(i)]);
@@ -1100,15 +1123,15 @@ SoundNext ScriptSounds::se(const Se& c, SoundLookAhead& ahead) {
     SoundRecord& record = effects[static_cast<size_t>(number)];
     if (c.id == 0) {
         int frames = c.frames, delay = c.delay;
-        if (c.hard ? moment.skipA : moment.skipB) {
+        if (cut) {
             frames = 0;
-            if (!cartagra) delay = 0;
+            if (!rules.fadesWait) delay = 0;
         }
         if (!c.forGood) {
             if (frames != 0 && channel.askedFor()) return SoundNext::Again;
             stopEffect(number, frames, delay);
         } else {
-            channel.fadeOutStop(frames, cartagra ? 0 : delay);
+            channel.fadeOutStop(frames, rules.fadesWait ? 0 : delay);
             clear(record);
         }
         return done(goOnIf(moment.fast || stopFollows(ahead)));
@@ -1344,7 +1367,7 @@ bool ScriptSounds::startMessageVoice(int id) {
     return true;
 }
 
-int ScriptSounds::logVoice(int channel, int id, bool voiceGoesOn) {
+int ScriptSounds::logVoiceChannel(int channel, bool voiceGoesOn) {
     const bool cut = moment.skipA || voiceGoesOn;
     if (cut || channel < 0 || SoundPlayer::kVoices <= channel) {
         for (int i = 0; cut && i < SoundPlayer::kVoices; ++i) {
@@ -1356,6 +1379,11 @@ int ScriptSounds::logVoice(int channel, int id, bool voiceGoesOn) {
         channel = 1;
         while (channel < SoundPlayer::kVoices && player_.voice(channel).busy()) ++channel;
     }
+    return channel;
+}
+
+int ScriptSounds::logVoice(int channel, int id, bool voiceGoesOn) {
+    channel = logVoiceChannel(channel, voiceGoesOn);
     if (moment.hardSkip && player_.rules().hardSkipDropsLogVoice) return channel;
     SoundChannel::Request request;
     request.id = id;
@@ -1378,7 +1406,8 @@ void ScriptSounds::vibrationStop() {
     }
 }
 
-// Kanon.exe 0x1401fb960 (slot 24 of the class cScript).
+// Kanon.exe 0x1401fb960, CARTAGRA.exe 0x140260830, LUNARiA.exe 0x1401f8ac0, AIR.exe 0x140201700 (slot 24 of the class
+// cScript).
 void ScriptSounds::updateVolumes(float step, bool running) {
     frameTaken_ = 0;
     if (fastRun()) return;
@@ -1398,7 +1427,7 @@ void ScriptSounds::updateVolumes(float step, bool running) {
     }
 }
 
-// Part of Kanon.exe 0x1401f96a0.
+// Part of Kanon.exe 0x1401f96a0, CARTAGRA.exe 0x14025e6d0, LUNARiA.exe 0x1401f68a0, AIR.exe 0x1401ff430.
 bool ScriptSounds::keepEffects(bool restored) {
     const bool goingBack = player_.frame().goingBack || player_.frame().jumping;
     bool waits = false;
@@ -1427,12 +1456,27 @@ bool ScriptSounds::keepEffects(bool restored) {
 bool ScriptSounds::keepMusic(bool restored, bool stepBack, int idBefore) {
     SoundChannel& channel = player_.music();
     if (restored && channel.allFadingOut()) return true;
+    if (player_.rules().newMusicEndsFade && music.id != (channel.busy() ? channel.id() : 0)) {
+        if (music.volume.length != 0.0f) music.volume.value = music.volume.to;
+        music.volume.length = 0;
+        music.volume.delay = 0;
+    }
     if (music.id == 0) {
         channel.stop(0);
     } else if (music.mode != 4 || music.id != idBefore || restored || stepBack) {
         play(channel, music);
     }
     return false;
+}
+
+void ScriptSounds::musicAfterJump() {
+    SoundChannel& channel = player_.music();
+    if (music.id == 0) {
+        channel.stop(0);
+        return;
+    }
+    if (channel.busy() && channel.id() != music.id) channel.fadeOutStop(8);
+    play(channel, music);
 }
 
 bool ScriptSounds::waitForOnce() {

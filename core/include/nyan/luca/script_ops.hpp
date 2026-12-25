@@ -38,7 +38,9 @@ enum class Op : int {
     TEXTURE_PREFETCH = 133, CLOSE_PRELOAD_FILE = 134, CLEAR_UNDO_INFO = 135, BACKJUMP_LOG_RESTORE_POINT = 136,
 
     // Only in LOOPERS.exe, with numbers of our own: the first is in its table, the others are commands of its game.
-    LOG_PAUSE = 256, SCRIPTLINE = 257, COUNTER_SET = 258,
+    // Its COUNTER_WAIT is another command than the common one, with other operands.
+    LOG_PAUSE = 256, SCRIPTLINE = 257, COUNTER_SET = 258, OWN_COUNTER_WAIT = 259,
+    HAIKEI_SET = 260,  // AIR.exe's own, 0x1402f7520: takes the picture on show as the background
     // The game's own commands (CommandNames::game): OWN_COMMAND + the place in that list, but for those that have a
     // number above.
     OWN_COMMAND = 512,
@@ -67,8 +69,8 @@ enum class OwnStrings : uint8_t {
                   // messages show such strings in three languages. The other two have no script that does this.
 };
 
-// How the exes differ in the commands' numbers and in what they read behind a command. older() is Kanon.exe, newer()
-// CARTAGRA.exe; the others are given as what they have of the two. SummerPocketsRB.exe's and LOOPERS.exe's code cannot
+// How the exes differ in the commands' numbers and in what they read behind a command. There are two families: Kanon.exe,
+// AIR.exe, LUNARiA.exe and CARTAGRA.exe; the others are given as what they have of the two. SummerPocketsRB.exe's and LOOPERS.exe's code cannot
 // be read: what their scripts settle is noted at their functions, the rest is not checked in those exes.
 struct ScriptDialect {
     int commands = 135;               // names in the exe's table; the game's own commands follow
@@ -89,6 +91,12 @@ struct ScriptDialect {
     bool vibrationMore = false;       // VIB_PLAY has one more operand (nothing uses it)
     bool replayEndGroups = false;     // SCENE_REPLAY_END lists sets of read flags
     bool dialogInMainOnly = false;    // DIALOG does nothing in other contexts
+    // Two full-width characters, a star and a letter, stand for a string variable in texts with "$(..)" forms. Missing in
+    // CARTAGRA.exe 0x140201030 only; the pattern is among the texts of the other five exes.
+    bool letterStrings = true;
+    // `_build_time` is called `_build_count`, has a 16-bit number for each script and no number of languages: LOOPERS.exe
+    // has this name instead of the other, and its archive the file.
+    bool buildCounts = false;
     // A function's name can hold digits. They end it in Kanon.exe 0x1401a48d0 and CARTAGRA.exe 0x140205540, whose
     // scripts call none; SummerPocketsRB.exe lists names with digits, and its scripts call them.
     bool digitsInNames = false;
@@ -102,8 +110,10 @@ struct ScriptDialect {
     // The number a command has in the scripts, -1 if it has none.
     int command(Op op) const;
 
-    static ScriptDialect older();                      // Kanon.exe
-    static ScriptDialect newer();                      // CARTAGRA.exe
+    static ScriptDialect kanon();
+    static ScriptDialect cartagra();
+    static ScriptDialect older() { return kanon(); }     // the two under their first names
+    static ScriptDialect newer() { return cartagra(); }
     static ScriptDialect summerPockets();
     static ScriptDialect lunaria();
     static ScriptDialect air();

@@ -72,6 +72,8 @@ public:
     // Kanon.exe 0x1402a0100, 0x14005d530. (A slot that has got another movie meanwhile ends for its old user here; the exe
     // would show the new movie in its place.)
     bool step(MovieUser& user);
+    // It does not go round, and has not ended yet. In Kanon.exe 0x1402a0220.
+    bool playsOnce(const MovieUser& user) const;
     // The user no longer shows it. Kanon.exe 0x14005e450.
     void close(MovieUser& user);
 

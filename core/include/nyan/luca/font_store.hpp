@@ -26,7 +26,7 @@ struct TextDrawRules {
     bool innerCell = false;
     // Each character's font is looked for with the character in every language, else only in Chinese texts.
     bool fontByCharacter = false;
-    // U+2014 is a dash that joins the one before it, as U+2015 is everywhere; the kerning's other field like this goes with it.
+    // U+2014 is a dash that joins the one before it, as U+2015 is everywhere: TextRules has the same for the layout.
     bool emDashJoins = false;
     // Plain strings: kerned as the font is and then scaled, not as a font of the drawn size would be (CARTAGRA.exe 0x14014a610
     // and the others, except the outline of 4).
@@ -52,8 +52,7 @@ struct TextDrawRules {
     bool facesInArchive = false;
 };
 TextDrawRules textDrawRulesFor(LucaGame game);
-// Which rules the layout follows, and what a text box begins with.
-TextRules textRulesFor(LucaGame game);
+// What a text box begins with, and which rules (text_tags.hpp) its layout follows.
 TextDefaults textDefaultsFor(LucaGame game);
 
 // How a plain string is drawn.

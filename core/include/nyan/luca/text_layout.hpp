@@ -49,12 +49,7 @@ struct TextFont {
 struct Kerning {
     // The game draws at 1920x1080: kana are kerned at another set of sizes then (Kanon.exe 0x1400efa90).
     bool wide = false;
-    // CARTAGRA.exe has a few pairs more, the comma and the full stop next to kana among them.
-    TextRules rules = TextRules::kKanon;
-    // Nothing between two U+2014, as between two U+2015: CARTAGRA.exe, not AIR.exe, whose rules are the same otherwise.
-    bool emDashJoins = true;
-    // Nothing between U+275B, U+275D and a narrow character in Chinese: the same two exes.
-    bool quotesUnkerned = true;
+    TextRules rules;
 
     // `vertical`: the font of the left one is a vertical one (CARTAGRA.exe).
     int operator()(char32_t left, char32_t right, int size, int language, bool vertical = false) const;
@@ -172,7 +167,7 @@ struct TextLine {
 // What a new text box takes over from the game's settings object (Kanon.exe 0x141640150, CARTAGRA.exe 0x1417bf2a0, class
 // cDefine; the values here are Kanon.exe's), and which exe's rules it follows.
 struct TextDefaults {
-    TextRules rules = TextRules::kKanon;
+    TextRules rules;
     int rubySize = 12;
     int rubyPitch = 14;
     int rubyHeight = 12;
@@ -364,7 +359,7 @@ public:
     // The player's text speed (0 = at once ... 17 = slowest) and the language on show, which start() and nextLine() use.
     int setting = 6;      // Kanon.exe 0x140514cd8, CARTAGRA.exe 0x140592968
     int language = kTextJapanese;
-    TextRules rules = TextRules::kKanon;  // CARTAGRA.exe: a speed given to start() also holds for nextLine()'s lines
+    TextRules rules;
 
     // What of the text was on show before (a message that goes on behind the last one): whole lines, characters of the line
     // after them (Kanon.exe 0x1401cd010), and characters to add to those: a name (0x1401cd000). Set before start().

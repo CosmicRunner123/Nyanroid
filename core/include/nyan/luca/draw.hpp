@@ -322,6 +322,7 @@ public:
     float uScale() const { return uScale_; }
     float vScale() const { return vScale_; }
     float baseZ() const { return baseZ_; }
+    void moveBaseZ(float by) { baseZ_ += by; }  // pictures with a depth of their own (Kanon.exe 0x1401138d0)
 
     // -- vertices: space in the pass (Kanon.exe 0x1402735e0), and the four raw draws (0x140273660, 0x140273760, 0x140273860,
     //    0x140273950). Stride is the selected pair's; a count of 0 draws one.

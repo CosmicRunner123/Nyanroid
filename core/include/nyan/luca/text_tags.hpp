@@ -14,21 +14,111 @@
 
 namespace nyan::luca {
 
-// Whose rules the text code follows: they changed between the builds of the engine. In the order the exes were linked.
-enum class TextRules : uint8_t {
-    kKanon,          // Kanon.exe
-    kSummerPockets,  // SummerPocketsRB.exe, a month later. Only its tables can be read. They differ in one thing, U+00A0 is
-                     // a space and may not begin a line; that its code does the rest as Kanon.exe is not checked in
-                     // SummerPocketsRB.exe.
-    kCartagra,       // CARTAGRA.exe, a year later. Each place in the code says what it does differently.
+enum class LucaGame;  // exe_image.hpp
+
+// What the exes' text code does differently, one field for each change. A field left alone is as in Kanon.exe; the comment
+// says what CARTAGRA.exe does and names its place. Which game has which, and those of LUNARiA.exe and AIR.exe, stand in
+// text_tags.cpp; of SummerPocketsRB.exe and LOOPERS.exe only what their data and the sizes of their functions show is known.
+struct TextRules {
+    // --- characters ---
+    // U+00A0 is a space: class 1, as wide as one, and it may not begin a line (tables 0x140fe38f0 and 0x141182f10).
+    bool noBreakSpace = false;
+    // U+266A counts among ! and ?.
+    bool noteIsMark = true;
+
+    // --- kerning (0x14015b930) ---
+    // The comma and the full stop are kerned next to kana (0x1401597d0).
+    bool commaPairs = false;
+    // Seven pairs of Latin letters and six of kana that were added or changed (0x140153ce0, 0x1401597d0).
+    bool laterPairs = false;
+    // Size 47 is in the lists.
+    bool size47 = false;
+    // Nothing between two U+2014, as between two U+2015.
+    bool emDashUnkerned = false;
+    // Nothing between U+275B, U+275D and a narrow character in Chinese.
+    bool quotesUnkerned = false;
+
+    // --- lines ---
+    // U+2014 is a dash that joins the one before it, as U+2015 is everywhere.
+    bool emDashJoins = false;
+    // The no-break space takes part wherever a space is widened, narrowed or dropped.
+    bool noBreakSpaceGives = false;
+    // U+275B and U+275C are an opening and a closing bracket for the depth of quotes.
+    bool plainQuotesNest = false;
+    // Only a bracket at a line's start or behind a name sets the indent of a quote; with the second field any bracket of
+    // full-screen text does; with the third it must also be the first character of the string.
+    bool quoteOnlyAtStart = false;
+    bool quoteInFullScreen = false;
+    bool quoteOnlyFirst = false;
+    // A closing bracket is counted when it is put into the line, not whenever it is read.
+    bool quoteClosesOnOutput = false;
+    // A comma that is the only one to give way gives way with the others.
+    bool loneCommaGives = false;
+    // A wrapped line that got no character is gone on with, even when it has a width.
+    bool emptyLineIsReused = false;
+    // A string that goes on behind ! or ?: no space is due when a new line begins with it.
+    bool noSpaceOnNewLine = false;
+    // A string that goes on behind a narrowed stop gives it its width back too, and by the numbers for stops.
+    bool stopsWidenAgain = false;
+    // A space that stands where a line was broken, though one was due behind a mark there, is left out.
+    bool spaceAfterBreakDropped = false;
+    // The space a line begins with is not widened with the others.
+    bool firstSpaceKept = false;
+    // How much of an opening bracket is cut off goes by the font of the text's language, not of the game's.
+    bool crushInTextLanguage = false;
+    // A closing mark in front of U+FF1F keeps more of its width.
+    bool roomBeforeQuestion = false;
+    // English: no space behind a mark when "*" follows.
+    bool noSpaceBeforeStar = false;
+    // What follows a mark gives way unless it is a space; elsewhere only when it is one.
+    bool afterMarkGives = false;
+    // A closing mark at the end is halved when it is as wide as the font has it, not as wide as its size.
+    bool endMarkByFont = false;
+    // A string that goes on begins where the last line was placed to end.
+    bool goesOnAtPlacedEnd = false;
+    // A line is in the language the call began with, not in the one $lang left.
+    bool lineLanguageAtStart = false;
+    // A line that is too long is measured with its indent.
+    bool overWithIndent = false;
+    // What the call before placed stays where it is when the line is spread.
+    bool placedStays = false;
+    // Vertical text (TextLayout::family 1): a bracket that begins a line does not give way.
+    bool firstBracketKept = false;
+    // Vertical text: digits stand side by side, and U+FF08 keeps its height at the start of a line.
+    bool vertical = false;
+
+    // --- tags ---
+    // $I0 and $I1 need no brace behind the digit.
+    bool tabDigitAlone = false;
+    // $I{MAX-n} may be written with U+FE63.
+    bool tabSmallMinus = false;
+    // The dash of $e goes to the next line when it does not fit.
+    bool dashTagWraps = false;
+    // "$" and U+00A0 is the narrow space "$ " is.
+    bool spaceTagNoBreak = false;
+    // Names and values: U+FF0A takes the name in the text's language, not in language 0; {name} is looked up.
+    bool namesByLanguage = false;
+    bool namedTexts = false;
+
+    // --- the text's appearing ---
+    // A speed given to TextReveal::start() also holds for the lines of nextLine().
+    bool speedIsKept = false;
+
+    static TextRules kanon();
+    static TextRules cartagra();
+    static TextRules lunaria();
+    static TextRules air();
+    static TextRules summerPockets();
+    static TextRules loopers();
 };
+TextRules textRulesFor(LucaGame game);
 
 // The class of a character (Kanon.exe table 0x140f47d80, filled by 0x1400184e0). Classes 8 and 9 are asked for by the
 // code but no character has them.
 enum CharClass : int {
     kCharOther = 0,
     kCharSpace = 1,
-    kCharMark = 3,          // ! ? and the note, which CARTAGRA.exe has taken out
+    kCharMark = 3,          // ! ? and the note, see TextRules::noteIsMark
     kCharTag = 5,           // $
     kCharOpen = 6,          // opening brackets
     kCharClose = 7,         // closing brackets
@@ -40,8 +130,9 @@ enum CharClass : int {
     kCharFullLetter = 15,
 };
 
-// CARTAGRA.exe has its table at 0x140fe38f0, SummerPocketsRB.exe the strings it is made of from 0x1406e5338 on.
-int charClass(char32_t c, TextRules rules = TextRules::kKanon);
+// The table of CARTAGRA.exe lies at 0x140fe38f0, of LUNARiA.exe at 0x140f89d60, of AIR.exe at 0x140f8eae0; of
+// SummerPocketsRB.exe and LOOPERS.exe there are the strings it is made of, from 0x1406e5338 and 0x140412c78 on.
+int charClass(char32_t c, const TextRules& rules = {});
 
 // True for characters drawn half as wide as a Japanese one: everything Shift-JIS writes with one byte, Latin letters
 // with accents, the ligatures and U+FE63 (Kanon.exe table 0x140583b20).
@@ -53,7 +144,7 @@ bool isFullAlnum(char32_t c);
 // How strongly a character refuses to begin a line: 1 (wave dash) to 6 (comma, full stop), 0 = it may; -1 for the tag
 // mark (Kanon.exe table 0x14107e170, CARTAGRA.exe 0x141182f10, made of the strings at 0x1406e8550 in SummerPocketsRB.exe).
 // A text box ignores the levels below its own setting.
-int lineStartLevel(char32_t c, TextRules rules = TextRules::kKanon);
+int lineStartLevel(char32_t c, const TextRules& rules = {});
 
 // 1 for characters that may not end a line (Kanon.exe table 0x14108e170).
 int lineEndLevel(char32_t c);
@@ -116,13 +207,13 @@ struct TextFill {
     std::function<std::u16string(int number, int language)> variable;
     // The value of an expression (0x1401a48f0, for UTF-8 0x1401a27c0). Without it 0.
     std::function<int32_t(std::u16string_view expression)> value;
-    // Only in CARTAGRA.exe (0x1400cf4e0 on the tables at cText +0x730): the text for "{name}", empty when there is none;
-    // the braces stay then. Nothing in the exe was seen to put a table there.
+    // With TextRules::namedTexts (CARTAGRA.exe 0x1400cf4e0 on the tables at cText +0x730): the text for "{name}", empty when
+    // there is none; the braces stay then. Nothing in the exe was seen to put a table there.
     std::function<std::u16string(std::u16string_view name)> named;
     int language = 0;             // cText +0x3a4
     uint32_t nameColour = 0;      // cText +0x5c, 0xRRGGBB: put around a name; 0 = none
     bool nameInBrackets = false;  // cText +0x29f: put a name into lenticular brackets
-    TextRules rules = TextRules::kKanon;  // CARTAGRA.exe takes the two names behind U+FF0A in `language`, not in language 0
+    TextRules rules;
 };
 
 // The pass before the layout (Kanon.exe 0x140173dc0 for UTF-16, 0x140172580 for UTF-8):

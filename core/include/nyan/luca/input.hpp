@@ -135,10 +135,14 @@ struct KeyList {
     std::array<uint8_t, kAssignableKeys> defaults;  // action numbers of a new config file
     bool fastestActions;                            // counts the actions as CARTAGRA.exe does
 };
-// Kanon.exe 0x140468c30 and 0x14008fb90; CARTAGRA.exe 0x1404d3dd0 and 0x1400e8260. SummerPocketsRB.exe 0x1406bbed0 has
-// CARTAGRA.exe's list with F4 at place 25; its defaults are not known (taken over from CARTAGRA.exe).
+// Kanon.exe 0x140468c30 and 0x14008fb90. LOOPERS.exe 0x140413590 has the same list; not checked in LOOPERS.exe: the
+// defaults.
 extern const KeyList kKanonKeys;
+// CARTAGRA.exe 0x1404d3dd0 and 0x1400e8260.
 extern const KeyList kCartagraKeys;
+// CARTAGRA.exe's with F4 at place 25: SummerPocketsRB.exe 0x1406bbed0, AIR.exe 0x14045fab0 and 0x140090370,
+// LUNARiA.exe 0x1404654d0 and 0x14008fc90. Not checked in SummerPocketsRB.exe: the defaults (the function that sets
+// them, 0x1400ce860, is as long as those of AIR.exe and LUNARiA.exe).
 extern const KeyList kSummerPocketsKeys;
 
 // ---- settings
@@ -173,20 +177,31 @@ struct InputOptions {
 // What the last input came from. The help shows its buttons for that one.
 enum class Device { Keys = 0, Touch = 1, Mouse = 2 };
 
+enum class LucaGame;  // exe_image.hpp
+
 // Differences between the exes.
 struct InputRules {
     const KeyList* keys = &kKanonKeys;
+    // Function keys the exe doesn't ask the keyboard for. Their bits still come from the pad.
+    uint64_t unreadKeys = 0;
     // Keys that don't make the keyboard the last device: those used along with the mouse.
     uint64_t companionKeys = bits(Key::L, Key::Z, Key::X, Key::C);
+    // The mouse cursor goes away as soon as a button or the stick of the pad is used.
+    bool padHidesCursor = true;
     // A second finger takes away the first one's flick.
     bool secondFingerStopsFlick = false;
+    // For whoever fills in InputFrame::ctrlSkips: false while a task (TaskRule::NoSkipping) or the script (variable
+    // 0x659d) forbids skipping. Without this it stays true.
+    bool forbiddenSkipStopsSwipe = false;
 
-    static InputRules kanon() { return {}; }
-    // Also used for SummerPocketsRB.exe, whose code is not readable.
-    static InputRules cartagra(const KeyList& keys = kCartagraKeys) {
-        return {&keys, bits(Key::L, Key::Ctrl, Key::Q, Key::E, Key::Z, Key::X, Key::C), true};
-    }
+    static InputRules kanon();          // Kanon.exe
+    static InputRules cartagra();       // CARTAGRA.exe
+    static InputRules summerPockets();  // SummerPocketsRB.exe
+    static InputRules air();            // AIR.exe
+    static InputRules lunaria();        // LUNARiA.exe
+    static InputRules loopers();        // LOOPERS.exe
 };
+InputRules inputRulesFor(LucaGame game);
 
 class TouchAreas;
 
@@ -206,8 +221,7 @@ struct InputFrame {
     // A started task lets the mouse make gestures (TaskRule::MouseFlicks).
     bool mouseGestures = false;
     // For the swipe that skips, when only lines already read are to be skipped: the message on the screen is one.
-    // Holding Ctrl allows the others, too; in CARTAGRA.exe not while a task or the script (variable 0x659d) forbids
-    // skipping.
+    // Holding Ctrl allows the others, too, if skipping is allowed (InputRules::forbiddenSkipStopsSwipe).
     bool messageRead = false;
     bool ctrlSkips = true;
     // The message window's areas: 1 is the one where swipes count.
@@ -253,7 +267,13 @@ public:
     // ---- this frame
     float x = 0.0f;
     float y = 0.0f;
+    // Where it was in the frame before: for what scrolls under a mouse at rest. Only CARTAGRA.exe (0x14189bf28) and
+    // AIR.exe (0x1417a4068) keep this.
+    Point previous;
     bool moved = false;
+    // The same without the first event, which counts as a movement in `moved`. Used along with `previous`:
+    // CARTAGRA.exe 0x14189bfa1, AIR.exe 0x1417a40e1.
+    bool changedPlace = false;
     bool inside = false;          // the pointer is inside the picture
     bool ignorePosition = false;  // no mouse has been there yet, or a task doesn't want it to select in this frame
     MouseButton left, right, middle, forward, back;
@@ -369,7 +389,7 @@ public:
     // every frame).
     void applyOptions(const InputOptions& options);
     // The key gets no action at the next update: a list under the mouse uses the wheel itself. CARTAGRA.exe
-    // 0x1401a88a0.
+    // 0x1401a88a0; no task of the other exes does this.
     void withhold(Key key);
 
 private:
@@ -394,6 +414,7 @@ private:
 
     std::vector<Physical> physical_;
     const KeyList* list_ = &kKanonKeys;
+    uint64_t unread_ = 0;  // InputRules::unreadKeys
     Point stick_;
     bool systemKey_ = false;
     uint64_t devices_ = 0;          // held without stick, wheel and automatic input
@@ -606,6 +627,12 @@ public:
         areas_.push_back(std::move(area));
     }
     bool empty() const { return areas_.empty(); }
+    int count() const { return static_cast<int>(areas_.size()); }  // Kanon.exe 0x140056ae0
+    // Where one of them is now, in the order of adding; nothing if there is no such area.
+    Box boxOf(int place) const {
+        const bool there = place >= 0 && place < count() && areas_[static_cast<size_t>(place)].box;
+        return there ? areas_[static_cast<size_t>(place)].box() : Box{};
+    }
     // The first area with this point in it, in the order of adding; -1 = none. `offset` is where the task that asks
     // stands (its x() + drawnX and y() + drawnY). Kanon.exe 0x1402a6ea0, CARTAGRA.exe 0x14030b8f0.
     int at(Point point, Point offset = {}) const;

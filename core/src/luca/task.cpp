@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/frame_clock.hpp"
 
 namespace nyan::luca {
@@ -402,6 +403,19 @@ bool Task::scriptMayGoOn() const {
 
 // ---- TaskList: making tasks
 
+TaskRules taskRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return TaskRules::cartagra();
+        case LucaGame::SummerPocketsRB: return TaskRules::summerPockets();
+        case LucaGame::Air: return TaskRules::air();
+        case LucaGame::Lunaria: return TaskRules::lunaria();
+        case LucaGame::Loopers: return TaskRules::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return TaskRules::kanon();
+}
+
 TaskList::TaskList(TaskHost& host, int screenWidth, int screenHeight, TaskRules rules)
     : host_(host), rules_(rules), screenWidth_(screenWidth), screenHeight_(screenHeight) {
     forgetAnswers();
@@ -681,6 +695,7 @@ void TaskList::findActive() {
     while (task && !takes(*task)) task = static_cast<FiberTask*>(task->previous_);
     if (!task) return;
     active_ = task;
+    if (!rules_.childTakesInput) return;
     for (FiberTask* child : task->children_) {
         if (takes(*child)) active_ = child;
     }
@@ -839,6 +854,12 @@ bool TaskList::scriptMayGoOn(const Task* except) const {
 
 void TaskList::endAll() {
     for (Task* task : tasks_) {
+        if (task->startedWithParents() && !task->survivesEndAll) task->end();
+    }
+    settleParents();
+}
+void TaskList::endGameTasks() {
+    for (Task* task : gameTasks_) {
         if (task->startedWithParents() && !task->survivesEndAll) task->end();
     }
     settleParents();

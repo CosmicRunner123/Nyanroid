@@ -68,6 +68,15 @@ MotionRules MotionRules::cartagra() {
     return rules;
 }
 
+// Both compared with the exe's own functions on random inputs (tests/luca/motion_tests.cpp has some of the answers).
+MotionRules MotionRules::air() {
+    MotionRules rules;
+    rules.spinByTime = true;
+    return rules;
+}
+
+MotionRules MotionRules::lunaria() { return {}; }
+
 // ---- Easing ---------------------------------------------------------------------------------------------------------
 
 float fadeEase(const MotionRules& rules, int kind, float t, float length) {
@@ -391,6 +400,11 @@ void Move::set(Place& place, float x, float y, int inFrames, int startDelay) {
     if (startDelay >= 0) delay = static_cast<float>(startDelay);
 }
 
+void Move::set(Place& place, const MotionRules& rules, float x, float y, int inFrames, int startDelay) {
+    set(place, x, y, inFrames, startDelay);
+    if (inFrames >= 1 && kind == 0 && rules.moveKinds == MotionRules::MoveKinds::Bits) kind = 1;
+}
+
 void Move::setAgain(const Place& place, const MotionRules& rules, float x, float y, int inFrames, int pause) {
     const int16_t again = rules.moveKinds == MotionRules::MoveKinds::Bits ? 0x80 : 20;
     if (inFrames == 0) {
@@ -443,7 +457,7 @@ bool Move::step(const MotionFrame& frame, const MotionRules& rules, double dt, b
             place.put(key.x, key.y);
             keys = {};
         } else {
-            set(place, key.x, key.y, static_cast<int>(key.frames), -1);
+            set(place, rules, key.x, key.y, static_cast<int>(key.frames), -1);
             kind = toShort(key.kind);
             keys = keys.subspan(1);
         }
@@ -500,6 +514,8 @@ bool RectMove::step(const MotionFrame& frame, const MotionRules& rules, double d
         } else {
             put(move.toX, move.toY);
             move.frames = move.kind = 0;
+            // One that ran on while the state was being put back leaves its delay behind in CARTAGRA.exe.
+            if (rules.rectOwnCurves) move.delay = 0.0f;
         }
     }
     return cut;
@@ -778,11 +794,14 @@ void Zoom::step(const MotionFrame& frame, const MotionRules& rules) {
             } else {
                 const float half = frames * 0.5f;
                 if (over) {
+                    // The centre's y goes where its x belongs (exe).
                     to.x = from.x;
                     to.y = from.y;
+                    to.centreX = from.centreY;
                     frames = 0.0f;
                 } else if (half <= t) {
-                    if (frames - t >= 0.0f) between(scaleEase(rules, easing, frames - t, half), half);
+                    // The way back has no easing: the exe asks for it and drops the answer.
+                    if (frames - t >= 0.0f) between(frames - t, half);
                 } else if (t >= 0.0f) {
                     between(scaleEase(rules, easing, t, half), half);
                 }
@@ -1152,7 +1171,7 @@ void ShakeList::step(const MotionFrame& frame) {
 void LayerWave::step(const MotionFrame& frame, const MotionRules& rules, Fader<int>& alpha) {
     if (!runsWhileHeld && frame.sceneHeld) return;
     const auto still = [&] {
-        fader.step(frame, rules);
+        fader.stepOwn(frame, rules);
         return !fader.busy();
     };
     switch (state) {

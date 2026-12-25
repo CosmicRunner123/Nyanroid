@@ -7,6 +7,7 @@
 #include "nyan/common/error.hpp"
 #include "nyan/luca/cz_image.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/png_cache.hpp"
 #include "stb_image.h"
 
 namespace nyan::luca {
@@ -45,6 +46,8 @@ const PicturePlace& TextureRef::place() const {
     static const PicturePlace kNone;
     return held_ ? held_->place : kNone;
 }
+
+bool TextureRef::playsOnce() const { return moving() && !held_->alive.expired() && held_->store->movies().playsOnce(held_->movie); }
 
 void TextureRef::close() {
     if (!held_) return;
@@ -241,6 +244,26 @@ std::shared_ptr<const LoadedFile> TextureStore::read(FileKind kind, int id) {
     return file;
 }
 
+// What the exe makes of a decoded PNG (Kanon.exe 0x14029d050): without an alpha channel it is opaque, a palette's alpha is
+// the file's.
+static Bytes toRgba(const ThumbnailImage& image) {
+    const size_t count = static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
+    Bytes out(count * 4);
+    const uint8_t* from = image.pixels.data();
+    for (size_t i = 0; i < count; ++i, from += image.channels) {
+        uint8_t* to = &out[i * 4];
+        if (image.channels == 1) {
+            const size_t place = *from;
+            const std::array<uint8_t, 4> color = place < image.palette.size() ? image.palette[place] : std::array<uint8_t, 4>{0, 0, 0, 255};
+            std::copy(color.begin(), color.end(), to);
+        } else {
+            std::copy(from, from + 3, to);
+            to[3] = image.channels == 4 ? from[3] : 255;
+        }
+    }
+    return out;
+}
+
 // Kanon.exe 0x14029d050, CARTAGRA.exe 0x140301500, without the movies. nullptr if it is no picture.
 std::shared_ptr<TextureStore::Record> TextureStore::fromFile(int id, const LoadedFile& file, FileKind kind) {
     if (!file.error.empty()) return nullptr;  // the loader has said so
@@ -253,6 +276,8 @@ std::shared_ptr<TextureStore::Record> TextureStore::fromFile(int id, const Loade
     }
     static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
     if (file.data.size() < sizeof kPng || !std::equal(kPng, kPng + sizeof kPng, file.data.begin())) return nullptr;
+    if (const auto image = pngCache_ && id > 0 ? pngCache_->find(id) : nullptr)
+        return make(id, image->width, image->height, kFormatColor, toRgba(*image).data(), nullptr);
     int width = 0, height = 0, channels = 0;
     const std::unique_ptr<uint8_t, void (*)(void*)> pixels(
         stbi_load_from_memory(file.data.data(), static_cast<int>(file.data.size()), &width, &height, &channels, 4), stbi_image_free);

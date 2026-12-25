@@ -324,8 +324,7 @@ private:
     }
 
     // "$3.size" ends the expression with the string's length. "$3==$4" and "$3!=\"text\"" give 1 or 0 but are not taken
-    // for a finished operand, so nothing useful can follow them; the second form even stops at its closing quote, which
-    // is an error inside brackets.
+    // for a finished operand, so nothing useful can follow them outside of brackets.
     bool text(Side& side) {
         const std::u16string first = vm_.strings.get(in_.number(10), 0);
         if (in_.skip(u".size")) {
@@ -349,6 +348,7 @@ private:
                 in_.seek(quote);
                 second = u"\"";
             }
+            in_.take();
         }
         side.value = sameText(first, second) == equal;
         return true;
@@ -421,6 +421,44 @@ std::u16string formatted(std::u16string_view specification, int32_t value) {
 
 }  // namespace
 
+// ---- the values of the game's own code
+
+GameValue GameValueRules::of(int32_t number) const {
+    switch (number) {
+        case 24001: return GameValue::LaunchFlags;
+        case 24002: return GameValue::Demo;
+        case 24003: return GameValue::SkipA;
+        case 24004: return GameValue::SkipB;
+        case 24005: return GameValue::Six;
+        case 24006: return sixth;
+        case 24007: return seventh;
+        default: return GameValue::None;
+    }
+}
+
+GameValueRules GameValueRules::kanon() { return {GameValue::MusicIs100001, GameValue::RunMode}; }
+GameValueRules GameValueRules::cartagra() { return {}; }
+GameValueRules GameValueRules::lunaria() { return {GameValue::PageRestored, GameValue::None}; }
+GameValueRules GameValueRules::air() { return {}; }
+
+// Fitted, not checked in LOOPERS.exe: its one script that reads 24006 leaves a sound out when it is set, right after the
+// text before it, which is what LUNARiA's scripts do with theirs.
+GameValueRules GameValueRules::loopers() { return lunaria(); }
+
+// Guess, not checked in SummerPocketsRB.exe: its scripts also read 24006 to 24011 and 24013, which nothing here knows.
+GameValueRules GameValueRules::summerPockets() { return cartagra(); }
+
+GameValueRules gameValueRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return GameValueRules::cartagra();
+        case LucaGame::Lunaria: return GameValueRules::lunaria();
+        case LucaGame::Air: return GameValueRules::air();
+        case LucaGame::Loopers: return GameValueRules::loopers();
+        case LucaGame::SummerPocketsRB: return GameValueRules::summerPockets();
+        default: return GameValueRules::kanon();
+    }
+}
+
 // ---- the machine
 
 ScriptMachine::ScriptMachine(std::shared_ptr<ScriptLibrary> scripts, const ScriptDialect& dialect, const VariableCounts& counts,
@@ -440,11 +478,11 @@ void ScriptMachine::runFile(std::string_view name) {
 }
 
 void ScriptMachine::boot() {
-    // Kanon.exe reads this file after the others. Only the rooms for the scripts' own strings depend on it, and Kanon
-    // has none.
-    if (const auto file = scripts_->script("_build_time")) {
-        ScriptBuildTimes times = ScriptBuildTimes::parse(file->data());
-        dialect_.languages = std::clamp(times.languages, 1, 3);
+    // Kanon.exe reads this file after the others, and LOOPERS.exe names it behind them; the other three read it first.
+    // Only the rooms for the scripts' own strings (VARSTR_ALLOC) depend on it, and those two games have none.
+    if (const auto file = scripts_->script(dialect_.buildCounts ? "_build_count" : "_build_time")) {
+        ScriptBuildTimes times = dialect_.buildCounts ? ScriptBuildTimes::parseCounts(file->data()) : ScriptBuildTimes::parse(file->data());
+        if (!dialect_.buildCounts) dialect_.languages = std::clamp(times.languages, 1, 3);
         scripts_->setBuildTimes(std::move(times));
     }
     const auto names = strings.names;
@@ -626,11 +664,12 @@ int32_t ScriptVm::evaluate(std::u16string_view text) {
 }
 
 // "$(3)", "$(3,1)": a string variable, in the first or another language. "$v(..)", "$V(..)", "$V2(..)": a number in
-// plain, full-width or Chinese digits. "*A" to "*Z" in full-width characters: string variables 1 to 26. What was put in
+// plain, full-width or Chinese digits. "*A" to "*Z" in full-width characters: string variables 1 to 26 (not in CARTAGRA.exe). What was put in
 // is not looked at again, nor is the character behind another "$".
 std::u16string ScriptVm::expand(std::u16string_view text) {
     std::u16string out;
     Cursor in(text);
+    const bool letters = machine_->dialect().letterStrings;
     size_t done = 0;  // up to here the text is in `out`
     const auto replace = [&](size_t from, const std::u16string& by) {
         out += text.substr(done, from - done);
@@ -640,7 +679,7 @@ std::u16string ScriptVm::expand(std::u16string_view text) {
     while (!in.atEnd()) {
         const size_t start = in.position();
         const char16_t c = in.take();
-        if (c == u'\uFF0A' && in.peek() >= u'\uFF21' && in.peek() <= u'\uFF3A') {
+        if (letters && c == u'\uFF0A' && in.peek() >= u'\uFF21' && in.peek() <= u'\uFF3A') {
             const int32_t variable = in.take() - 0xFF20;
             replace(start, strings.get(variable, 0));
             continue;
@@ -737,12 +776,14 @@ void ScriptVm::appendToString() {
     for (int language = 0; language < dialect.languages; ++language) {
         if (kind == 0) {
             const int32_t from = operands_.i16();
-            // CARTAGRA.exe takes a string variable here, and appends it as often as there are languages.
-            if (!dialect.stringsByScript || !isChoice(from)) continue;
-            for (int i = 0; i < dialect.languages; ++i) strings.append(variable, i, strings.get(from, i));
+            if (!dialect.stringsByScript) continue;
+            // CARTAGRA.exe takes a string variable here, and appends it as often as there are languages. The number of
+            // a constant string it takes for that of a variable too, which finds something only among the own strings.
+            if (from > 200 && from - 201 < counts.constantStrings) strings.append(variable, language, strings.get(from, language));
+            for (int i = 0; isChoice(from) && i < dialect.languages; ++i) strings.append(variable, i, strings.get(from, i));
         } else if (kind == 1) {
             const std::u16string text = operands_.utf16Text().str();
-            strings.append(variable, dialect.ownStrings == OwnStrings::PerLanguage ? language : 0, text);
+            strings.append(variable, dialect.ownStrings == OwnStrings::AllToFirst ? 0 : language, text);
         } else if (kind == 2 && !dialect.stringsByScript) {
             const int32_t from = operands_.i16();
             if (isChoice(from)) strings.append(variable, 0, strings.get(from, 0));
@@ -960,8 +1001,9 @@ bool ScriptVm::runOwn() {
             auto& triangles = machine_->tables.triangles;
             if (static_cast<int32_t>(triangles.size()) == number) triangles.push_back(std::move(points));
             else host().log("SCISSOR_TRIANGLELIST_SET: number " + std::to_string(number) + " is not the next one");
-            // The exes have no break here and go on into ARFLAGSET without operands: all read flags would be cleared.
-            // That happens before the system data is read for the second time, so nobody sees it; it is left out.
+            // All four exes have no break here and go on into ARFLAGSET without operands: all read flags would be
+            // cleared. None of the four games has such a list, and the file is run before the system data is read for
+            // the second time, so nobody sees it; it is left out.
             return true;
         }
 

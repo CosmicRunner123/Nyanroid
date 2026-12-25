@@ -9,13 +9,16 @@
 
 namespace nyan::luca {
 
+enum class LucaGame;  // exe_image.hpp
+
 // The player's settings and the two files they are kept in: config.dat, which goes where the saves go, and config2.dat
 // with what belongs to the computer (window, sound output).
 
 // All settings (classes cOptionsBase and cOptionsData: Kanon.exe 0x140514cc0, CARTAGRA.exe 0x140592950). The numbers
 // behind the fields are their offsets there: Kanon.exe's, then CARTAGRA.exe's if it is another one. The values given
-// here are those every game starts from (Kanon.exe 0x14008fb90, CARTAGRA.exe 0x1400e8260); OptionsRules adds each
-// game's own. SummerPocketsRB.exe's code can't be read: what is said of it here comes from its config.dat.
+// here are those every game starts from (Kanon.exe 0x14008fb90, CARTAGRA.exe 0x1400e8260, LUNARiA.exe 0x14008fc90,
+// AIR.exe 0x140090370); OptionsRules adds each game's own. SummerPocketsRB.exe's code can't be read: what is said of it
+// here comes from its config.dat.
 struct Options {
     static constexpr int kFull = 0x8000;  // a volume
 
@@ -29,16 +32,18 @@ struct Options {
     int characterWait = 3;      // +0x20: 0..15, how long automatic play waits for each character
     int baseWait = 4;           // +0x1c: 0..12, and for each message: quarters of a second
     int windowTransparency = 0x80;  // +0x80 / +0x90
-    int readTexts = 0;          // +0x28: colour for texts read before: 0 off, 1 only choices, 2 on
+    int readTexts = 0;          // +0x28: colour for texts read before: 0 off, 1 only choices, 2 on. LUNARiA.exe: 0 on,
+                                // 1 off. Ask coloursReadTexts() and coloursReadChoices()
     int readColour = 7;         // +0x2c: which one
 
     // ---- Playing ----
     int skipAll = 0;            // +0x24: 0 skips only what was read before, 1 everything
-    int skipSpeed = 8;          // - / +0x5c: 0..8, 8 = the fastest. Kanon.exe has no such setting
+    int skipSpeed = 8;          // - / +0x5c: 0..8, 8 = the fastest. Kanon.exe has none; LUNARiA.exe and AIR.exe keep it
+                                // in the file (+0x5c), but none of their pages sets it
     int choicePlace = 0;        // +0x44: 0 in the middle, 1 at the bottom
     int keepVoice = 0;          // +0x48: a voice goes on when the next message comes
     int firstCursor = 1;        // +0xcb64 / +0xcb74
-    int shortcutMenu = 0;       // +0x174 / +0x180
+    int shortcutMenu = 0;       // +0x174 / +0x180: 0 off, 1 on; CARTAGRA.exe: 1 touch control, 2 the older menu
     int rumble = 2;             // +0xc0 / +0xcc: 0..3
     int askToSaveOnExit = 0;    // +0xcb6c / +0xcb7c: CARTAGRA.exe's exit dialog offers the quick save; no page sets it
 
@@ -79,9 +84,10 @@ struct Options {
     int twoFingers = -1;       // +0xbc / +0xc8: 0 hides the window, 1 switches the language
 
     // ---- The game's own ----
-    int firstOwn = 0;          // +0xcb74 / +0xcb80: in the file, but not read back
-    // Kanon.exe: [0] the date display (+0xcb70). CARTAGRA.exe: [0] which pictures the message window has (+0xcb84),
-    // [1..13] what the shortcut menu shows (+0xcb88..). SummerPocketsRB.exe: one, its meaning is not known.
+    int firstOwn = 0;          // +0xcb74 / +0xcb80 (AIR.exe +0xcb84): in the file, but not read back
+    // Kanon.exe: [0] the date display (+0xcb70). AIR.exe: the same (+0xcb80). CARTAGRA.exe: [0] which pictures the
+    // message window has (+0xcb84), [1..13] what the shortcut menu shows (+0xcb88..). LUNARiA.exe: none.
+    // SummerPocketsRB.exe: one, its meaning is not known.
     std::vector<int> own;
 
     // ---- config2.dat ----
@@ -97,7 +103,13 @@ struct OptionsRules {
     Options defaults;
     bool videoVolume = false;        // there is a seventh volume
     bool skipSpeed = false;          // there is a speed for skipping
-    bool ownMissingIsZero = false;   // Kanon.exe: its own value is 0 if the file ends before it, not the default
+    // LUNARiA.exe (0x1401d7080, 0x140214850): Options::readTexts is a switch where 0 is on and 1 is off.
+    bool readTextsOffIsOne = false;
+    bool ownMissingIsZero = false;   // Kanon.exe, AIR.exe: 0 for the own value if the file ends before it, no default
+    int ownSwitches = 0;             // CARTAGRA.exe: this many of the own values, the last ones, are read as 0 or 1
+    // LOOPERS.exe: how its settings lie in the file is not known. Only a file with blocks as long as the ones written
+    // here is read, so that nothing is taken from a wrong place.
+    bool sameLayoutOnly = false;
     // CARTAGRA.exe: the two languages the game offers. Another one in the file becomes the first of them.
     // Empty: 0, 1 and 2 are all there.
     std::vector<int> languages;
@@ -106,14 +118,31 @@ struct OptionsRules {
     // exes take Steam's: "ja" 0, "en" 1, "schinese" 2, every other 1.
     static OptionsRules kanon(int characters, int language);          // Kanon.exe 0x140060a10
     static OptionsRules cartagra(int characters, int language);       // CARTAGRA.exe 0x1400b31c0
-    // fitted: the values of one config.dat, whose player may have changed some.
+    static OptionsRules lunaria(int characters, int language);        // LUNARiA.exe 0x14005eaf0
+    static OptionsRules air(int characters, int language);            // AIR.exe 0x140061210
+    // Not checked in SummerPocketsRB.exe. fitted: the values of one config.dat, whose player may have changed some. The
+    // functions for the game's own values are as long as AIR.exe's (59 and 122 bytes).
     static OptionsRules summerPockets(int characters, int language);
+    // Not checked in LOOPERS.exe. guess: LUNARiA.exe's, the nearest in age. LOOPERS.exe has an older class for its
+    // settings (cConfig instead of cOptionsData, in code that can't be read; what writes them is 5955 bytes long instead
+    // of 9198), so its config.dat is laid out in another way: TODO, a file that the game itself has written would show
+    // it.
+    static OptionsRules loopers(int characters, int language);
 };
+OptionsRules optionsRulesFor(LucaGame game, int characters, int language);  // Kanon's for an unknown one
 
-// The bytes of the settings in config.dat: Kanon.exe 0x140090370, CARTAGRA.exe 0x1400e8a60.
+// Whether messages and choices that were read before have a colour of their own (Kanon.exe 0x1401d99f0 and 0x1402185d0,
+// CARTAGRA.exe 0x14023daa0 and 0x14027d910, LUNARiA.exe 0x1401d7080 and 0x140214850, AIR.exe 0x1401df020 and
+// 0x14021d490). For messages the exes also ask that variable 30011 is 0.
+bool coloursReadTexts(const Options& options, const OptionsRules& rules);
+bool coloursReadChoices(const Options& options, const OptionsRules& rules);
+
+// The bytes of the settings in config.dat: Kanon.exe 0x140090370, CARTAGRA.exe 0x1400e8a60, LUNARiA.exe 0x1400904a0,
+// AIR.exe 0x140090b80, and each game's own after them (0x140060b20, 0x1400b3320, 0x14005ebf0, 0x140061320).
 Bytes writeOptions(const Options& options, const OptionsRules& rules);
-// The other way round: Kanon.exe 0x140092b10, CARTAGRA.exe 0x1400eaec0. What the bytes don't have, as in a file of an
-// older version, becomes the game's default. What config2.dat holds stays as it is.
+// The other way round: Kanon.exe 0x140092b10, CARTAGRA.exe 0x1400eaec0, LUNARiA.exe 0x140092890, AIR.exe 0x140092fd0.
+// What the bytes don't have, as in a file of an older version, becomes the game's default. What config2.dat holds stays
+// as it is.
 void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& options);
 
 // Both files are lists of records: u32 size, name, 0, `size` bytes. A size of 0 ends the list.
@@ -132,7 +161,8 @@ Bytes writeConfigFile(const Options& options, const OptionsRules& rules, const s
 // `options` stays as it was. The other records go to `tasks`.
 bool readConfigFile(ByteSpan file, const OptionsRules& rules, Options& options, std::vector<ConfigRecord>* tasks = nullptr);
 
-// config2.dat: Kanon.exe 0x1400938b0 and 0x140093910, CARTAGRA.exe 0x1400ebc60 and 0x1400ebcc0.
+// config2.dat: Kanon.exe 0x1400938b0 and 0x140093910, CARTAGRA.exe 0x1400ebc60 and 0x1400ebcc0, LUNARiA.exe 0x140093660
+// and 0x1400936c0, AIR.exe 0x140093d20 and 0x140093d80.
 Bytes writeConfig2File(const Options& options);
 void readConfig2File(ByteSpan file, const OptionsRules& rules, Options& options);
 

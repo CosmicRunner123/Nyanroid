@@ -15,6 +15,7 @@
 namespace nyan::luca {
 
 enum class FileKind;  // game_files.hpp
+enum class LucaGame;  // exe_image.hpp
 class ScriptVm;       // script_vm.hpp: the script's context, for the slots that only pass it on
 class FiberTask;
 class FrameClock;
@@ -126,7 +127,8 @@ public:
 };
 
 // What draw() is asked for, from the back to the front. The exes number the steps differently (Kanon.exe,
-// CARTAGRA.exe); a frame goes through Scene to Window.
+// CARTAGRA.exe); a frame goes through Scene to Window. LUNARiA.exe and AIR.exe have CARTAGRA.exe's steps less the first
+// one, so all their numbers are one smaller.
 enum class DrawStep {
     Backdrop,      // -, 0: under the scenario's picture, in every frame (its films). See TaskRules::drawsBackdrop
     Behind,        // 0, 1: asked for by the scenario's picture while it draws itself, see TaskList::drawOldBehind()
@@ -216,6 +218,8 @@ public:
     FiberTask* parent() const { return parent_; }
     const std::vector<FiberTask*>& children() const { return children_; }
     int mode() const { return mode_; }
+    // For the start that comes later: a list sets it when an item was chosen that opens this task (item_select_main.cpp).
+    void setMode(int mode) { mode_ = mode; }
     bool paused() const { return paused_; }
     bool endAsked() const { return endAsked_; }
     // Started, and all its parents too, up to one that needs none. Kanon.exe 0x1400c5c20, CARTAGRA.exe 0x14011f8f0.
@@ -371,7 +375,7 @@ public:
     virtual void readSystem(ByteReader& /*in*/) {}   // 65
     virtual void onScenarioStart() {}    // 66: the scenario starts from a new place
     virtual void onBackToTitle() {}      // 67
-    virtual void afterBackToTitle() {}   // CARTAGRA.exe only, its 68: right after the other for the same task
+    virtual void afterBackToTitle() {}   // see TaskRules; CARTAGRA.exe 68: right after the other for the same task
     virtual void onLanguageChange() {}   // 68 (CARTAGRA.exe 69, and so on)
     virtual void onMinimisedChange() {}  // 70: the window was minimised or came back
     virtual void onNewLine() {}          // 71: the message window has a new line
@@ -436,13 +440,27 @@ private:
     int number_ = 0;             // +0xdd0
 };
 
-// Where the exes differ. The defaults are Kanon.exe's.
+// Where the exes differ. The defaults are Kanon.exe's. LOOPERS.exe and SummerPocketsRB.exe can't be read: theirs come
+// from their method tables and the sizes of their functions.
 struct TaskRules {
-    // CARTAGRA.exe tells every task afterBackToTitle() right after onBackToTitle().
+    // Every task is told afterBackToTitle() right after onBackToTitle(). CARTAGRA.exe 0x1401bbfc0, LUNARiA.exe
+    // 0x14015a400, AIR.exe 0x14015fd10; Kanon.exe (0x14015eea0) and LOOPERS.exe have no such method.
     bool afterBackToTitle = false;
-    // CARTAGRA.exe lets every task draw DrawStep::Backdrop before the scenario's picture, in every frame.
+    // Every task draws DrawStep::Backdrop before the scenario's picture, in every frame. Only CARTAGRA.exe
+    // (0x14031b270) and SummerPocketsRB.exe; LUNARiA.exe and AIR.exe have SceneTop, but not this one.
     bool drawsBackdrop = false;
+    // When a page opens, its open children come before it at once. LUNARiA.exe (0x1400c4230) and LOOPERS.exe only go by
+    // the run order, which has them behind the page from the next frame on.
+    bool childTakesInput = true;
+
+    static TaskRules kanon() { return {}; }
+    static TaskRules cartagra() { return {true, true, true}; }
+    static TaskRules summerPockets() { return {true, true, true}; }
+    static TaskRules air() { return {true, false, true}; }
+    static TaskRules lunaria() { return {true, false, false}; }
+    static TaskRules loopers() { return {false, false, false}; }
 };
+TaskRules taskRulesFor(LucaGame game);  // Kanon's for an unknown one
 
 // What the tasks need from the rest of the engine. All hooks have a plain version, for tests.
 class TaskHost {
@@ -540,13 +558,16 @@ public:
 
     // The parents and the active task again, after something was opened or closed. Kanon.exe 0x1400c5bc0.
     void settleParents();
-    // Kanon.exe 0x1400c7a10, CARTAGRA.exe 0x140120a20.
+    // Kanon.exe 0x1400c7a10, CARTAGRA.exe 0x140120a20, LUNARiA.exe 0x1400c4230.
     void findActive();
 
     // The script may go on: every task but `except` lets it. Kanon.exe 0x14015e500, 0x14015e5a0.
     bool scriptMayGoOn(const Task* except = nullptr) const;
     // Kanon.exe 0x14015e670.
     void endAll();
+    // The same for the game's own tasks only: the exe's function gets the list, and a page that has played a scene gives it
+    // 0x1410b5970 (Kanon.exe 0x140021f20, CARTAGRA.exe 0x1411ba800).
+    void endGameTasks();
     // Every frame of a change of the scenario's picture. Kanon.exe 0x14015e730.
     void pictureFrame();
     // Draws the tasks as they were in the old picture. Kanon.exe 0x14015e820.

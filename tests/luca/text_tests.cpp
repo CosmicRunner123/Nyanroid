@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/text_layout.hpp"
 #include "nyan/luca/text_tags.hpp"
 
@@ -94,7 +95,7 @@ struct Expected {
 
 struct Case {
     const char* what;
-    bool newer;  // by the rules of CARTAGRA.exe, else of Kanon.exe
+    LucaGame game;  // whose rules and whose exe the lines come from
     int language;
     int width;
     std::function<void(TextLayout&)> options;
@@ -106,11 +107,11 @@ constexpr int kMaxLines = 4, kCapacity = 300;
 
 TextDefaults defaultsOf(const Case& c) {
     TextDefaults d;
-    d.rules = c.newer ? TextRules::kCartagra : TextRules::kKanon;
+    d.rules = textRulesFor(c.game);
     d.rubySize = 10;
     d.rubyPitch = 12;
     d.rubyHeight = 10;
-    if (c.newer) d.commaKeep = 50;
+    if (c.game == LucaGame::Cartagra) d.commaKeep = 50;
     return d;
 }
 
@@ -122,71 +123,104 @@ void prepare(TextLayout& t, const Case& c) {
 }
 
 const std::vector<Case>& cases() {
+    constexpr LucaGame kK = LucaGame::Kanon, kC = LucaGame::Cartagra, kU = LucaGame::Lunaria, kA = LucaGame::Air;
     static const std::vector<Case> list = {
-        {"one line", false, kTextJapanese, 100, {}, {u"あいう"},
+        {"one line", kK, kTextJapanese, 100, {}, {u"あいう"},
          {{0, 63, u"あ0 い21 う42"}}},
-        {"a full line", false, kTextJapanese, 90, {}, {u"あいうえおか"},
+        {"a full line", kK, kTextJapanese, 90, {}, {u"あいうえおか"},
          {{0, 90, u"あ0 い23 う46 え69"}, {25, 42, u"お0 か21"}}},
-        {"letter and line spacing", false, kTextJapanese, 90,
+        {"letter and line spacing", kK, kTextJapanese, 90,
          [](TextLayout& t) { t.baseSpacing = 1; t.lineSpacing = 9; },
          {u"あいうえおか"},
          {{0, 90, u"あ0 い23 う46 え69"}, {30, 43, u"お0 か22"}}},
-        {"a full stop may not begin a line", false, kTextJapanese, 84, {}, {u"あいうえ。お"},
+        {"a full stop may not begin a line", kK, kTextJapanese, 84, {}, {u"あいうえ。お"},
          {{0, 63, u"あ0 い21 う42"}, {25, 63, u"え0 。21 お42"}}},
-        {"a small kana may not begin a line", false, kTextJapanese, 84, {}, {u"あいうちょお"},
+        {"a small kana may not begin a line", kK, kTextJapanese, 84, {}, {u"あいうちょお"},
          {{0, 63, u"あ0 い21 う42"}, {25, 63, u"ち0 ょ21 お42"}}},
-        {"an opening bracket may not end a line", false, kTextJapanese, 84, {}, {u"あいう「え」"},
+        {"an opening bracket may not end a line", kK, kTextJapanese, 84, {}, {u"あいう「え」"},
          {{0, 63, u"あ0 い21 う42"}, {25, 41, u"「0 え10 」31"}}},
-        {"brackets that meet", false, kTextJapanese, 200, {}, {u"「あ」「い」、う。"},
+        {"brackets that meet", kK, kTextJapanese, 200, {}, {u"「あ」「い」、う。"},
          {{0, 141, u"「0 あ10 」31 「52 い62 」83 、93 う110 。131"}}},
-        {"a comma gives way", false, kTextJapanese, 100, {}, {u"あ、い、う。え"},
+        {"a comma gives way", kK, kTextJapanese, 100, {}, {u"あ、い、う。え"},
          {{0, 99, u"あ0 、19 い35 、54 う70 。89"}, {25, 21, u"え0"}}},
-        {"words", false, kTextEnglish, 120, {}, {u"one two three four"},
+        {"words", kK, kTextEnglish, 120, {}, {u"one two three four"},
          {{0, 66, u"o0 n10 e20 _31 t36 w46 o56"}, {25, 96, u"t0 h10 r20 e30 e40 _51 f56 o66 u76 r86"}}},
-        {"a word that is too long", false, kTextEnglish, 60, {}, {u"oneandtwo"},
+        {"a word that is too long", kK, kTextEnglish, 60, {}, {u"oneandtwo"},
          {{0, 60, u"o0 n10 e20 a30 n40 d50"}, {25, 30, u"t0 w10 o20"}}},
-        {"a space after a mark", false, kTextJapanese, 200, {}, {u"あ！い？「う"},
+        {"a space after a mark", kK, kTextJapanese, 200, {}, {u"あ！い？「う"},
          {{0, 136, u"あ0 ！21 _42 い52 ？73 「94 う115"}}},
-        {"new lines", false, kTextJapanese, 200, {}, {u"あ$nい\nう\r\nえ"},
+        {"new lines", kK, kTextJapanese, 200, {}, {u"あ$nい\nう\r\nえ"},
          {{0, 21, u"あ0"}, {25, 21, u"い0"}, {50, 21, u"う0"}, {75, 21, u"え0"}}},
-        {"right, centre", false, kTextJapanese, 100, {}, {u"$A2あ$n$A1い"},
+        {"right, centre", kK, kTextJapanese, 100, {}, {u"$A2あ$n$A1い"},
          {{0, 100, u"あ79"}, {25, 21, u"い0"}}},
-        {"sizes", false, kTextJapanese, 200, {}, {u"あ$S(10)いう$S()え"},
+        {"sizes", kK, kTextJapanese, 200, {}, {u"あ$S(10)いう$S()え"},
          {{0, 62, u"あ0 い21 う31 え41"}}},
-        {"a size that no font has", false, kTextJapanese, 200, {}, {u"$S(20)あA$S(40)い"},
+        {"a size that no font has", kK, kTextJapanese, 200, {}, {u"$S(20)あA$S(40)い"},
          {{0, 74, u"あ0 A20 い34"}}},
-        {"tab stops", false, kTextJapanese, 200, {}, {u"あ$I0{60}い$I1{120}う"},
+        {"tab stops", kK, kTextJapanese, 200, {}, {u"あ$I0{60}い$I1{120}う"},
          {{0, 141, u"あ0 ＿21 い80 ＿101 う120"}}},
-        {"ruby narrower than its base", false, kTextJapanese, 200, {}, {u"あ$[一二$/か$]い"},
+        {"ruby narrower than its base", kK, kTextJapanese, 200, {}, {u"あ$[一二$/か$]い"},
          {{0, 84, u"あ0 ^か37 一21 二42 い63"}}},
-        {"ruby wider than its base", false, kTextJapanese, 200, {}, {u"あ$[一$/かきくけこ$]い"},
+        {"ruby wider than its base", kK, kTextJapanese, 200, {}, {u"あ$[一$/かきくけこ$]い"},
          {{0, 63, u"あ0 ^か3 ^き15 ^く27 ^け39 ^こ51 一21 い42"}}},
-        {"ruby at the end of a line", false, kTextJapanese, 84, {}, {u"あいう$[一二$/かきくけ$]え"},
+        {"ruby at the end of a line", kK, kTextJapanese, 84, {}, {u"あいう$[一二$/かきくけ$]え"},
          {{0, 84, u"あ0 い21 う42 ^か60 ^き72 一63"}, {25, 42, u"^く0 ^け12 二0 え21"}}},
-        {"a name in its own line", false, kTextJapanese, 200,
+        {"a name in its own line", kK, kTextJapanese, 200,
          [](TextLayout& t) { t.separateName = true; },
          {u"@あい@「うえ」"},
          {{0, 62, u"「0 う10 え31 」52"}}},
-        {"a name in the text", false, kTextJapanese, 200,
+        {"a name in the text", kK, kTextJapanese, 200,
          [](TextLayout& t) { t.nameBeside = false; t.nameWidth = 70; },
          {u"@あ@「いうえおかきくけ」"},
          {{0, 185, u"あ49 「70 い80 う101 え122 お143 か164"}, {25, 143, u"き70 く91 け112 」133"}}},
-        {"more text", false, kTextJapanese, 90, {}, {u"あいう", u"えお"},
+        {"more text", kK, kTextJapanese, 90, {}, {u"あいう", u"えお"},
          {{0, 63, u"あ0 い21 う42"}, {25, 42, u"え0 お21"}}},
-        {"more lines than the box has", false, kTextJapanese, 42, {}, {u"あいうえおかきくけこさ"},
+        {"more lines than the box has", kK, kTextJapanese, 42, {}, {u"あいうえおかきくけこさ"},
          {{0, 42, u"あ0 い21"}, {25, 42, u"う0 え21"}, {50, 42, u"お0 か21"}, {75, 42, u"き0 く21"}}},
-        {"kerning", false, kTextEnglish, 200, [](TextLayout& t) { t.baseSize = 24; }, {u"AVATo"},
+        {"kerning", kK, kTextEnglish, 200, [](TextLayout& t) { t.baseSize = 24; }, {u"AVATo"},
          {{0, 61, u"A0 V12 A24 T36 o49"}}},
-        {"newer: a full line", true, kTextJapanese, 90, {}, {u"あい、うえ。おか"},
+        {"CARTAGRA.exe: a full line", kC, kTextJapanese, 90, {}, {u"あい、うえ。おか"},
          {{0, 80, u"あ0 い21 、42 う59"}, {25, 84, u"え0 。21 お42 か63"}}},
-        {"newer: words", true, kTextEnglish, 120, {}, {u"one two, three four"},
+        {"CARTAGRA.exe: words", kC, kTextEnglish, 120, {}, {u"one two, three four"},
          {{0, 73, u"o0 n10 e20 _31 t36 w46 o56 ,66"}, {25, 96, u"t0 h10 r20 e30 e40 _51 f56 o66 u76 r86"}}},
-        {"newer: italic", true, kTextEnglish, 200, {}, {u"one $s(i)two$s() six"},
+        {"CARTAGRA.exe: italic", kC, kTextEnglish, 200, {}, {u"one $s(i)two$s() six"},
          {{0, 99, u"o0 n10 e20 _31 t36 w46 o56 _67 s72 i82 x89"}}},
-        {"newer: ruby", true, kTextJapanese, 84, {}, {u"あ$[一二三$/かきくけこ$]え"},
+        {"CARTAGRA.exe: ruby", kC, kTextJapanese, 84, {}, {u"あ$[一二三$/かきくけこ$]え"},
          {{0, 84, u"あ0 ^か23 ^き35 ^く47 ^け59 ^こ71 一21 二42 三63"}, {25, 21, u"え0"}}},
-        {"newer: dashes", true, kTextEnglish, 200, {}, {u"a\u2014\u2014b"},
+        {"CARTAGRA.exe: dashes", kC, kTextEnglish, 200, {}, {u"a\u2014\u2014b"},
          {{0, 64, u"a0 \u201411 \u201432 b54"}}},
+        {"LUNARiA.exe: a no-break space ends a word", kU, kTextEnglish, 120, {}, {u"one two\u00a0three four"},
+         {{0, 66, u"o0 n10 e20 _31 t36 w46 o56"}, {25, 96, u"t0 h10 r20 e30 e40 _51 f56 o66 u76 r86"}}},
+        {"AIR.exe: a no-break space ends a word", kA, kTextEnglish, 120, {}, {u"one two\u00a0three four"},
+         {{0, 66, u"o0 n10 e20 _31 t36 w46 o56"}, {25, 96, u"t0 h10 r20 e30 e40 _51 f56 o66 u76 r86"}}},
+        {"LUNARiA.exe: the space a line begins with", kU, kTextJapanese, 70, {}, {u"。\u3000！\u3000"},
+         {{0, 70, u"。0 　22 ！49"}, {25, 70, u""}}},
+        {"AIR.exe: the space a line begins with", kA, kTextJapanese, 70, {}, {u"。\u3000！\u3000"},
+         {{0, 70, u"。0 　22 ！49"}, {25, 70, u""}}},
+        {"LUNARiA.exe: a closing mark at the end of a line", kU, kTextJapanese, 60, {}, {u"。い。、"},
+         {{0, 60, u"。0 い20 。40 、50"}}},
+        {"AIR.exe: a closing mark at the end of a line", kA, kTextJapanese, 60, {}, {u"。い。、"},
+         {{0, 60, u"。0 い20 。40 、50"}}},
+        {"LUNARiA.exe: the tag of the dash", kU, kTextJapanese, 100, {}, {u"あいうえ$eお"},
+         {{0, 84, u"あ0 い21 う42 え63"}, {25, 21, u"お0"}}},
+        {"AIR.exe: the tag of the dash", kA, kTextJapanese, 100, {}, {u"あいうえ$eお"},
+         {{0, 84, u"あ0 い21 う42 え63"}, {25, 21, u"お0"}}},
+        {"LUNARiA.exe: the tag of the narrow space", kU, kTextJapanese, 100, {}, {u"あ$\u00a0い$ う"},
+         {{0, 73, u"あ0 \u00a021 い26 _47 う52"}}},
+        {"AIR.exe: the tag of the narrow space", kA, kTextJapanese, 100, {}, {u"あ$\u00a0い$ う"},
+         {{0, 73, u"あ0 \u00a021 い26 _47 う52"}}},
+        {"LUNARiA.exe: a quote inside a line", kU, kTextJapanese, 90,
+         [](TextLayout& t) { t.indentAfterQuote = true; }, {u"あ「いうえおか」"},
+         {{0, 90, u"あ0 「23 い46 う69"}, {25, 73, u"え0 お21 か42 」63"}}},
+        {"AIR.exe: a quote inside a line", kA, kTextJapanese, 90,
+         [](TextLayout& t) { t.indentAfterQuote = true; }, {u"あ「いうえおか」"},
+         {{0, 90, u"あ0 「23 い46 う69"}, {25, 73, u"え0 お21 か42 」63"}}},
+        {"LUNARiA.exe: the note", kU, kTextJapanese, 200, {}, {u"あ\u266aい"},
+         {{0, 73, u"あ0 \u266a21 _42 い52"}}},
+        {"LUNARiA.exe: a comma and kana", kU, kTextJapanese, 200, [](TextLayout& t) { t.baseSize = 24; }, {u"の、し。"},
+         {{0, 80, u"の0 、24 し44 。68"}}},
+        {"AIR.exe: a comma and kana", kA, kTextJapanese, 200, [](TextLayout& t) { t.baseSize = 24; }, {u"の、し。"},
+         {{0, 77, u"の0 、23 し43 。65"}}},
     };
     return list;
 }
@@ -209,16 +243,22 @@ void testCharacters() {
     CHECK_EQ(charClass(0xff34), kCharFullLetter);
     CHECK_EQ(charClass(0x4e00), kCharOther);
     CHECK_EQ(charClass(0x1f600), kCharOther);
-    // what CARTAGRA.exe changed
+    // where the games differ
     CHECK_EQ(charClass(0xa0), kCharOther);
-    CHECK_EQ(charClass(0xa0, TextRules::kSummerPockets), kCharSpace);
-    CHECK_EQ(charClass(0xa0, TextRules::kCartagra), kCharSpace);
+    CHECK_EQ(charClass(0xa0, TextRules::summerPockets()), kCharSpace);
+    CHECK_EQ(charClass(0xa0, TextRules::cartagra()), kCharSpace);
+    CHECK_EQ(charClass(0xa0, TextRules::lunaria()), kCharSpace);
+    CHECK_EQ(charClass(0xa0, TextRules::air()), kCharSpace);
+    CHECK_EQ(charClass(0xa0, TextRules::loopers()), kCharOther);
     CHECK_EQ(charClass(0x266a), kCharMark);
-    CHECK_EQ(charClass(0x266a, TextRules::kSummerPockets), kCharMark);
-    CHECK_EQ(charClass(0x266a, TextRules::kCartagra), kCharOther);
+    CHECK_EQ(charClass(0x266a, TextRules::summerPockets()), kCharMark);
+    CHECK_EQ(charClass(0x266a, TextRules::cartagra()), kCharOther);
+    CHECK_EQ(charClass(0x266a, TextRules::lunaria()), kCharMark);
+    CHECK_EQ(charClass(0x266a, TextRules::air()), kCharMark);
+    CHECK_EQ(charClass(0x266a, TextRules::loopers()), kCharMark);
     CHECK_EQ(lineStartLevel(0xa0), 0);
-    CHECK_EQ(lineStartLevel(0xa0, TextRules::kSummerPockets), 5);
-    CHECK_EQ(lineStartLevel(0xa0, TextRules::kCartagra), 5);
+    CHECK_EQ(lineStartLevel(0xa0, TextRules::summerPockets()), 5);
+    CHECK_EQ(lineStartLevel(0xa0, TextRules::cartagra()), 5);
 
     CHECK_EQ(lineStartLevel(0xff5e), 1);
     CHECK_EQ(lineStartLevel(0x30fc), 2);
@@ -303,11 +343,16 @@ void testFilling() {
     CHECK(fillText(u"@a$db", fill) == u"@【a】$db");
     fill = {};
     CHECK(fillText(u"a$(1)b$v(1)", fill) == u"ab0");
-    fill.rules = TextRules::kCartagra;
+    fill.rules = TextRules::cartagra();
     fill.language = kTextChinese;
     fill.variable = [](int, int language) { return plain(language); };
     fill.named = [](std::u16string_view name) { return name == u"who" ? u"me" : u""; };
     CHECK(fillText(u"{who}, {what}, ＊Ｂ", fill) == u"me, {what}, ＊2Ｂ");
+    // LUNARiA.exe and AIR.exe: the name is the language's too, but nothing is looked up
+    for (const TextRules& rules : {TextRules::lunaria(), TextRules::air()}) {
+        fill.rules = rules;
+        CHECK(fillText(u"{who}, {what}, ＊Ｂ", fill) == u"{who}, {what}, ＊2Ｂ");
+    }
     CHECK_EQ(fillText(std::u16string(5000, u'a'), fill).size(), 4096u);
 }
 
@@ -373,18 +418,23 @@ void testFonts() {
     CHECK_EQ(TextFonts::listOf("infosys21"), TextFonts::kLists);
     CHECK_EQ(TextFonts::listOf("info"), TextFonts::kLists);
 
-    const Kerning older{}, newer{true, TextRules::kCartagra};
+    const Kerning older{}, newer{true, TextRules::cartagra()};
     CHECK_EQ(older(u'A', u'V', 24, kTextEnglish), 4);
     CHECK_EQ(older(u'A', u'V', 21, kTextEnglish), 0);  // not a size that is kerned
     CHECK_EQ(older(0x30fc, 0x30fc, 21, kTextJapanese), 0);
     CHECK_EQ(newer(0x2014, 0x2014, 24, kTextEnglish), 0);
+    // a comma next to kana, as AIR.exe 0x140101330 and LUNARiA.exe 0x1400fd390 place it in size 24
+    const Kerning air{false, TextRules::air()}, lunaria{true, TextRules::lunaria()};
+    CHECK_EQ(air(0x306e, 0x3001, 24, kTextJapanese), 1);
+    CHECK_EQ(air(0x3057, 0x3002, 24, kTextJapanese), 2);
+    CHECK_EQ(lunaria(0x306e, 0x3001, 24, kTextJapanese), 0);
 }
 
 void testLayouts() {
     for (const Case& c : cases()) {
         TextFonts fonts = madeUpFonts();
-        fonts.kern.wide = c.newer;
-        fonts.kern.rules = c.newer ? TextRules::kCartagra : TextRules::kKanon;
+        fonts.kern.wide = c.game == LucaGame::Cartagra || c.game == LucaGame::Lunaria;
+        fonts.kern.rules = textRulesFor(c.game);
         TextLayout t(fonts, defaultsOf(c));
         prepare(t, c);
         int count = 0;
@@ -407,7 +457,7 @@ void testLayouts() {
 void testGlyphs() {
     const TextFonts fonts = madeUpFonts();
     TextDefaults defaults;
-    defaults.rules = TextRules::kCartagra;
+    defaults.rules = TextRules::cartagra();
     TextLayout t(fonts, defaults);
     t.create(300, 2, 100, 0);
     t.baseSize = 21;
@@ -437,7 +487,7 @@ void testGlyphs() {
 void testOwnFonts() {
     const TextFonts fonts = madeUpFonts();
     TextDefaults defaults;
-    defaults.rules = TextRules::kCartagra;
+    defaults.rules = TextRules::cartagra();
     defaults.rubySize = 10;
     TextLayout t(fonts, defaults);
     t.create(400, 2, 100, 0);
@@ -529,6 +579,17 @@ void testAppearing() {
     CHECK(r.finish(true));
     CHECK_EQ(alpha(2, 1), 255);
     CHECK(r.done() && !r.finish(true));
+
+    // a speed given for this text: in CARTAGRA.exe the line behind a pause keeps it, elsewhere the setting counts again
+    r.language = kTextJapanese;
+    for (const TextRules& rules : {TextRules::cartagra(), TextRules::air(), TextRules::lunaria(), TextRules::kanon()}) {
+        r.rules = rules;
+        r.start(t, 0, 3, 1, 16);
+        CHECK_EQ(r.speed(), 16);
+        CHECK(r.showAll() && r.waiting());
+        r.nextLine();
+        CHECK_EQ(r.speed(), rules.speedIsKept ? 16 : 48);
+    }
 }
 
 }  // namespace

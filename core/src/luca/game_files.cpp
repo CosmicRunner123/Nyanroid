@@ -113,6 +113,7 @@ FileRules fileRulesFor(LucaGame game) {
             rules.systemFonts = true;
             rules.englishMovieFallback = true;
             rules.movieAliases = true;
+            rules.savePictures = 203;
             rules.systemSoundLevels = {{3, 16383}, {6, 16383}, {12, 36043}};
             break;
         case LucaGame::SummerPocketsRB:
@@ -121,22 +122,26 @@ FileRules fileRulesFor(LucaGame game) {
             rules.systemSoundLevels.clear();
             break;
         case LucaGame::Lunaria:
-            // LUNARiA.exe 0x140085bf0, 0x1402b6d50
+            // LUNARiA.exe 0x140085bf0, 0x1402b6d50, 0x140297670
             rules.baseWidth = 1920;
             rules.pictureStartY = false;
+            rules.chineseMovies = false;
             rules.systemSoundLevels.clear();
             rules.systemSoundQuarterDb = {{3, 60}, {4, 40}, {2, 40}};
             break;
         case LucaGame::Loopers:
             // From its files; where they don't tell, as LUNARiA.exe, the nearest in age (guess: not checked in
             // LOOPERS.exe, whose code is encrypted). The constants for its system sounds are not in its data, so none
-            // has a level here.
+            // has a level here. Its texts have "files/movie/%s_en.webm" but no such name for Chinese.
             rules.baseWidth = 1920;
             rules.pictureStartY = false;
+            rules.chineseMovies = false;
+            rules.galleryTable = "_cgmode";
+            rules.voiceLanguageCount = false;
             rules.systemSoundLevels.clear();
             rules.fontsInOneArchive = true;
             break;
-        case LucaGame::Air:  // AIR.exe 0x140086280, 0x1402d4830: as Kanon.exe
+        case LucaGame::Air:  // AIR.exe 0x140086280, 0x1402d4830, 0x1402a86a0: as Kanon.exe
         case LucaGame::Kanon:
         case LucaGame::Unknown:
             break;
@@ -148,6 +153,7 @@ FileRules fileRulesFor(LucaGame game) {
 
 GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<const ExeImage> exe, FileRules rules)
     : folder_(std::move(folder)), rules_(std::move(rules)) {
+    savePictures_.resize(static_cast<size_t>(rules_.savePictures));
     for (int k = 0; k < kFileKinds; ++k) {
         Manager& m = managers_[static_cast<size_t>(k)];
         m.first = kKinds[k].first;
@@ -362,7 +368,11 @@ std::vector<GameFiles::FontFile> GameFiles::fontTables(std::string_view group, s
     const Manager& m = manager(FileKind::Fonts);
     for (size_t i = 0; i < m.records.size(); ++i) {
         const Record& r = m.records[i];
-        if (r.archive < 0 || !isFontArchive(fileName(archives_[static_cast<size_t>(r.archive)].path), group)) continue;
+        if (r.archive < 0) continue;
+        const std::string_view file = fileName(archives_[static_cast<size_t>(r.archive)].path);
+        const bool belongs = rules_.fontsInOneArchive ? toLowerAscii(std::string(stemOf(file))) == group
+                                                      : isFontArchive(file, group);
+        if (!belongs) continue;
         const int id = m.first + static_cast<int>(i);
         const std::string name = this->name(FileKind::Fonts, id);
         if (startsWithNoCase(name, prefix))
@@ -390,13 +400,13 @@ const GameFiles::Record* GameFiles::record(FileKind kind, int id) const {
 }
 
 std::shared_ptr<RandomAccessFile> GameFiles::savePicture(int id) const {
-    if (id < kFirstSavePicture || id >= kFirstSavePicture + kSavePictures) return nullptr;
+    if (id < kFirstSavePicture || id >= kFirstSavePicture + rules_.savePictures) return nullptr;
     std::lock_guard<std::mutex> hold(savePictureLock_);
     return savePictures_[static_cast<size_t>(id - kFirstSavePicture)];
 }
 
 void GameFiles::setSavePicture(int slot, std::shared_ptr<RandomAccessFile> file) {
-    if (slot < 0 || slot >= kSavePictures) fail("There is no save slot " + std::to_string(slot));
+    if (slot < 0 || slot >= rules_.savePictures) fail("There is no save slot " + std::to_string(slot));
     if (file && file->size() == 0) file = nullptr;  // Kanon.exe 0x1400eacd0 leaves empty files out
     std::lock_guard<std::mutex> hold(savePictureLock_);
     savePictures_[static_cast<size_t>(slot)] = std::move(file);
@@ -597,12 +607,13 @@ std::string GameFiles::moviePath(std::string_view name, Language language, bool 
     std::string path = "files/movie/" + plain;
     const bool wantEnglish = language == Language::English || (rules_.englishMovieFallback && !in(movieFiles_, plain));
     if (wantEnglish && in(movieFiles_, english)) path = "files/movie/" + english;
-    if (language == Language::Chinese && in(movieFiles_, chinese)) path = "files/movie/" + chinese;
+    const bool wantChinese = language == Language::Chinese && rules_.chineseMovies;
+    if (wantChinese && in(movieFiles_, chinese)) path = "files/movie/" + chinese;
     if (small) {
         // A small plain movie comes before the language's normal one.
         if (in(smallMovieFiles_, plain)) path = "files/movie/low/" + plain;
         if (language == Language::English && in(smallMovieFiles_, english)) path = "files/movie/low/" + english;
-        if (language == Language::Chinese && in(smallMovieFiles_, chinese)) path = "files/movie/low/" + chinese;
+        if (wantChinese && in(smallMovieFiles_, chinese)) path = "files/movie/low/" + chinese;
     }
     return path;
 }

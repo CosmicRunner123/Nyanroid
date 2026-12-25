@@ -72,6 +72,9 @@ struct FileRules {
     bool systemFonts = false;
     // CARTAGRA.exe: the English movie also plays where there is no plain one, and the movies are numbered with it.
     bool englishMovieFallback = false;
+    // Kanon.exe, AIR.exe, CARTAGRA.exe: a movie may have a Chinese version ("_zc"). LUNARiA.exe 0x140297670 never asks
+    // for one, and its text and LOOPERS.exe's have no name for it; the list leaves such files out in every exe.
+    bool chineseMovies = true;
     // CARTAGRA.exe: the movie volume table has a second name per row (readMovieVolumes() in params.hpp).
     bool movieAliases = false;
     // The levels the exe gives some of its system sounds: id, level. The others have none.
@@ -80,6 +83,13 @@ struct FileRules {
     std::vector<std::pair<int, int>> systemSoundQuarterDb;
     // LOOPERS: all fonts are in files/FONT.PAK and files/FONT_ZC.PAK (Data); the others have folders for them.
     bool fontsInOneArchive = false;
+    // How many save slots have a picture, from GameFiles::kFirstSavePicture on. CARTAGRA.exe (0x140141650) has one
+    // more than Kanon.exe (0x1400ea470), LUNARiA.exe (0x1400e5610) and AIR.exe (0x1400e87e0).
+    int savePictures = 202;
+    // The CG gallery's table in PARAM.PAK. LOOPERS has "_cgmode", which is laid out in the same way (Data).
+    std::string galleryTable = "_cggallery";
+    // The voice table says how many languages its characters' names are in. LOOPERS' doesn't: they are three (Data).
+    bool voiceLanguageCount = true;
 
     // Not a difference between the exes but between machines: the archive with the Steam Deck's manual pictures is
     // opened instead of the one for a keyboard and mouse.
@@ -141,10 +151,9 @@ public:
     // The kind a sound id belongs to: effects, music or voices (Kanon.exe 0x140154e90); none for 0 and unknown ids.
     std::optional<FileKind> soundKind(int id) const;
 
-    // The save slots' pictures are pictures 64798 to 64999, read from the save folder's data000.thm, data001.thm, ...
-    // (Kanon.exe 0x1402b6a40). Null takes the picture away.
+    // The save slots' pictures are the pictures from 64798 on (FileRules::savePictures), read from the save folder's
+    // data000.thm, data001.thm, ... (Kanon.exe 0x1402b6a40). Null takes the picture away.
     static constexpr int kFirstSavePicture = 64798;
-    static constexpr int kSavePictures = 202;
     void setSavePicture(int slot, std::shared_ptr<RandomAccessFile> file);
 
     // ---- Values per file ----
@@ -198,7 +207,8 @@ public:
     };
     const FontLists& fonts() const { return fonts_; }
     // The glyph picture that goes with a table: each face's archive starts 100 ids after the one before it. `face`
-    // counts Gothic 1, Gothic 2, Gothic 3, Mincho, Modern (Chinese: Gothic 1, Gothic 2, Mincho).
+    // counts Gothic 1, Gothic 2, Gothic 3, Mincho, Modern (Chinese: Gothic 1, Gothic 2, Mincho). LOOPERS has them in
+    // the tables' own archive, one face's sizes after the other's: FontStore::pictureOf().
     static int glyphPicture(int tableId, int face) { return tableId + (face + 1) * 100; }
     // The face the exe uses for a setting: it limits it by the number of SIZES in the list, not of faces.
     static int usedFace(int face, size_t sizes);
@@ -244,7 +254,7 @@ private:
     std::unordered_set<std::string> movieFiles_, smallMovieFiles_;  // lower case
     FontLists fonts_;
     mutable std::mutex savePictureLock_;
-    std::array<std::shared_ptr<RandomAccessFile>, kSavePictures> savePictures_;
+    std::vector<std::shared_ptr<RandomAccessFile>> savePictures_;  // FileRules::savePictures
 };
 
 }  // namespace nyan::luca

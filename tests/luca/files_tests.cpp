@@ -663,6 +663,13 @@ void patchTests() {
     own.setSavePicture(2, memoryFile({}));
     CHECK(!own.has(FileKind::Images, 64800));
     CHECK(throws([&] { own.setSavePicture(202, nullptr); }));
+    // CARTAGRA.exe has one more.
+    FileRules more = fileRulesFor(LucaGame::Cartagra);
+    more.baseWidth = 1280;
+    GameFiles wide = openGame(folder, more);
+    wide.setSavePicture(202, memoryFile(Bytes{1}));
+    CHECK(wide.has(FileKind::Images, 65000));
+    CHECK(throws([&] { wide.setSavePicture(203, nullptr); }));
 }
 
 void valueTests() {
@@ -780,6 +787,61 @@ void movieTests() {
     CHECK_EQ(c.moviePath("end", Language::Chinese, false), std::string("files/movie/end_zc.webm"));
     CHECK_EQ(c.moviePath("intro", Language::Japanese, false), std::string("files/movie/intro.webm"));
     CHECK_EQ(c.moviePath("nothing", Language::Japanese, false), std::string("files/movie/nothing.webm"));
+
+    // LUNARiA.exe knows no Chinese movies, but leaves them out of the list as the others do.
+    rules = fileRulesFor(LucaGame::Lunaria);
+    rules.baseWidth = 1280;
+    const GameFiles u = openGame(folder, rules);
+    CHECK(u.movies() == (std::vector<std::string>{"Credits", "intro"}));
+    CHECK_EQ(u.moviePath("end", Language::Chinese, false), std::string("files/movie/end.webm"));
+    CHECK_EQ(u.moviePath("end", Language::Japanese, false), std::string("files/movie/end.webm"));
+    CHECK_EQ(u.moviePath("end", Language::English, false), std::string("files/movie/end_en.webm"));
+    CHECK_EQ(u.moviePath("intro", Language::Chinese, true), std::string("files/movie/low/intro.webm"));
+}
+
+// What differs from exe to exe and shows in the values and the archives.
+void rulesTests() {
+    const MemoryFolder folder = makeGame("1280"), wide = makeGame("1920");
+    auto level = [](const GameFiles& g, int id) { return g.value(FileKind::SystemSounds, sound_value::kLevel, id); };
+    auto quarters = [](const GameFiles& g, int id) {
+        return g.value(FileKind::SystemSounds, sound_value::kQuarterDb, id);
+    };
+    // AIR.exe: as Kanon.exe.
+    const GameFiles a = openGame(folder, fileRulesFor(LucaGame::Air));
+    CHECK_EQ(a.value(FileKind::Images, image_value::kStartY, 2), 5);
+    CHECK_EQ(a.value(FileKind::Images, image_value::kLanguages, 8), 0xFE);
+    CHECK_EQ(level(a, 3), 13106);
+    CHECK_EQ(level(a, 6), 18021);
+    CHECK_EQ(level(a, 7), 18021);
+    CHECK_EQ(quarters(a, 3), 0);
+    // LUNARiA.exe: no vertical start, and quarters of a decibel for the system sounds.
+    const GameFiles u = openGame(wide, fileRulesFor(LucaGame::Lunaria));
+    CHECK_EQ(u.value(FileKind::Images, image_value::kStartY, 2), 0);
+    CHECK_EQ(u.value(FileKind::Images, image_value::kLanguages, 8), 0xFE);
+    CHECK_EQ(level(u, 3), 0);
+    CHECK_EQ(quarters(u, 3), 60);
+    CHECK_EQ(quarters(u, 4), 40);
+    CHECK_EQ(quarters(u, 2), 40);
+    CHECK_EQ(quarters(u, 5), 0);
+    // CARTAGRA.exe
+    const GameFiles c = openGame(wide, fileRulesFor(LucaGame::Cartagra));
+    CHECK_EQ(c.value(FileKind::Images, image_value::kStartY, 2), 0);
+    CHECK_EQ(c.value(FileKind::Images, image_value::kLanguages, 8), -2);
+    CHECK_EQ(level(c, 12), 0);  // there are only 8 sounds here
+    CHECK_EQ(level(c, 6), 16383);
+    // LOOPERS: two archives with all fonts instead of the folders.
+    MemoryFolder p = folder;
+    std::erase_if(p.files, [](const auto& file) { return file.first.starts_with("files/font"); });
+    CHECK(throws([&] { openGame(p, fileRulesFor(LucaGame::Loopers)); }));
+    p.files["files/FONT.PAK"] = make(fontTable(1, {"info16", "info24"}));
+    CHECK(throws([&] { openGame(p, fileRulesFor(LucaGame::Loopers)); }));
+    p.files["files/FONT_ZC.PAK"] = make(fontTable(2001, {"zc_info16"}));
+    const GameFiles l = openGame(p, fileRulesFor(LucaGame::Loopers));
+    CHECK_EQ(l.fonts().japanese.size(), size_t{2});
+    CHECK_EQ(l.fonts().japanese[0].id, 2);
+    CHECK_EQ(l.fonts().chinese.size(), size_t{1});
+    CHECK_EQ(l.fonts().chinese[0].id, 2001);
+    CHECK_EQ(l.rules().galleryTable, std::string("_cgmode"));
 }
 
 // ---- PARAM tables ----
@@ -883,6 +945,24 @@ void tableTests() {
     CHECK_EQ(g.value(FileKind::Voices, sound_value::kExtraWait, 3), -500);
     CHECK_EQ(g.value(FileKind::Effects, sound_value::kCharacters, 200001), 4);
 
+    // LOOPERS' table: no number of languages, three names for each character.
+    Writer three;
+    three.u32(2);
+    for (const char* name : {"Anna", "", "Hanna", "Ben", "", ""}) three.string(name);
+    three.u32(7);
+    three.u32(1);
+    three.u8(9);
+    three.u32(0);
+    three.u32(0);
+    TableReader tt(three.data);
+    const VoiceTable old = readVoiceTable(tt, false);
+    CHECK_EQ(tt.remaining(), size_t{0});
+    CHECK_EQ(old.characters.size(), size_t{2});
+    CHECK(old.characters[0].names == (std::vector<std::string>{"Anna", "Hanna"}));
+    CHECK_EQ(old.numbers.at("ben"), 1);
+    CHECK_EQ(old.runs.size(), size_t{1});
+    CHECK_EQ(old.runs[0].firstId, 7);
+
     // More characters than the exe has room for, and more rows than there can be.
     for (const uint32_t count : {257u, 0xFFFFFFFFu}) {
         Writer bad;
@@ -974,6 +1054,7 @@ void filesTests() {
     patchTests();
     valueTests();
     movieTests();
+    rulesTests();
     tableTests();
 }
 

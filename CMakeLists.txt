@@ -49,7 +49,10 @@ if(BUILD_TESTING)
   # Luca System, on made-up data: one file per area (tests/luca).
   add_executable(nyan_luca_tests tests/luca/main.cpp tests/luca/files_tests.cpp tests/luca/framework_tests.cpp
     tests/luca/images_tests.cpp tests/luca/saves_tests.cpp tests/luca/script_tests.cpp tests/luca/sound_tests.cpp
-    tests/luca/text_tests.cpp tests/luca/textures_tests.cpp tests/luca/platform_tests.cpp)
+    tests/luca/text_tests.cpp tests/luca/textures_tests.cpp tests/luca/platform_tests.cpp
+    tests/luca/thumbnail_tests.cpp tests/luca/parts_tests.cpp tests/luca/text_object_tests.cpp
+    tests/luca/slide_screen_tests.cpp tests/luca/options_page_tests.cpp tests/luca/scene_tasks_tests.cpp
+    tests/luca/motion_tests.cpp)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
   target_include_directories(nyan_luca_tests PRIVATE core/src)
   add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)

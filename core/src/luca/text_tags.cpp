@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "nyan/common/sjis.hpp"
+#include "nyan/luca/exe_image.hpp"
 
 namespace nyan::luca {
 
@@ -102,13 +103,76 @@ bool isDigit(char16_t c) { return c >= u'0' && c <= u'9'; }
 
 }  // namespace
 
-int charClass(char32_t c, TextRules rules) {
-    if (c == 0xa0 && rules != TextRules::kKanon) return kCharSpace;
-    if (c == 0x266a && rules == TextRules::kCartagra) return kCharOther;
+// Kanon.exe 0x140163710 (layout), 0x1401023a0 (kerning), 0x140173dc0 (names and values), 0x140249a30 (reveal).
+TextRules TextRules::kanon() { return {}; }
+
+// CARTAGRA.exe 0x1401c1590 (layout), 0x14015b930 (kerning), 0x1401d2520 (names and values), 0x1402ace10 (reveal).
+TextRules TextRules::cartagra() {
+    TextRules r;
+    r.noBreakSpace = r.commaPairs = r.laterPairs = r.size47 = r.emDashUnkerned = r.quotesUnkerned = true;
+    r.noteIsMark = false;
+    r.emDashJoins = r.noBreakSpaceGives = r.plainQuotesNest = r.quoteOnlyAtStart = r.quoteInFullScreen = r.quoteOnlyFirst = true;
+    r.quoteClosesOnOutput = true;
+    r.loneCommaGives = r.emptyLineIsReused = r.noSpaceOnNewLine = r.stopsWidenAgain = r.spaceAfterBreakDropped = true;
+    r.firstSpaceKept = r.roomBeforeQuestion = r.noSpaceBeforeStar = r.afterMarkGives = r.endMarkByFont = true;
+    r.goesOnAtPlacedEnd = r.lineLanguageAtStart = r.overWithIndent = r.placedStays = r.vertical = r.firstBracketKept = true;
+    r.tabDigitAlone = r.tabSmallMinus = r.dashTagWraps = r.namesByLanguage = r.namedTexts = true;
+    r.speedIsKept = r.crushInTextLanguage = true;
+    return r;
+}
+
+// LUNARiA.exe 0x14015f120 (layout), 0x1400fd390 (kerning), 0x14016fd00 (names and values), 0x140240990 (reveal).
+TextRules TextRules::lunaria() {
+    TextRules r;
+    r.noBreakSpace = r.noBreakSpaceGives = r.firstSpaceKept = r.endMarkByFont = r.lineLanguageAtStart = true;
+    r.dashTagWraps = r.quoteOnlyAtStart = r.spaceTagNoBreak = r.afterMarkGives = r.firstBracketKept = true;
+    r.namesByLanguage = true;
+    return r;
+}
+
+// AIR.exe 0x140164be0 (layout), 0x140101330 (kerning), 0x140174a10 (names and values), 0x1402496d0 (reveal).
+TextRules TextRules::air() {
+    TextRules r = lunaria();
+    r.commaPairs = true;
+    return r;
+}
+
+// Data: U+00A0 and U+266A stand in its character strings (0x1406e5340 on), and its size list for wide screens has no 47
+// (0x1407fe680). Sizes of its functions: the one for kana pairs has CARTAGRA.exe's exact length, that for Latin pairs lies
+// between AIR.exe's and CARTAGRA.exe's, the layout has CARTAGRA.exe's stack frame, and the kerning is too short for
+// vertical text. guess: everything else is as in CARTAGRA.exe (not checked in SummerPocketsRB.exe).
+TextRules TextRules::summerPockets() {
+    TextRules r = cartagra();
+    r.noteIsMark = true;
+    r.size47 = r.vertical = false;
+    return r;
+}
+
+// Data: its character strings (0x140412c78 on) are Kanon.exe's, without U+00A0. Its functions for kerning and Latin pairs
+// have Kanon.exe's lengths; those for kana pairs and for the layout are shorter, so it may lack something Kanon.exe has.
+// guess: everything else is as in Kanon.exe (not checked in LOOPERS.exe).
+TextRules TextRules::loopers() { return kanon(); }
+
+TextRules textRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return TextRules::cartagra();
+        case LucaGame::Lunaria: return TextRules::lunaria();
+        case LucaGame::Air: return TextRules::air();
+        case LucaGame::SummerPocketsRB: return TextRules::summerPockets();
+        case LucaGame::Loopers: return TextRules::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return TextRules::kanon();
+}
+
+int charClass(char32_t c, const TextRules& rules) {
+    if (c == 0xa0 && rules.noBreakSpace) return kCharSpace;
+    if (c == 0x266a && !rules.noteIsMark) return kCharOther;
     return c < 0x10000 ? tables().cls[c] : 0;
 }
-int lineStartLevel(char32_t c, TextRules rules) {
-    if (c == 0xa0 && rules != TextRules::kKanon) return 5;
+int lineStartLevel(char32_t c, const TextRules& rules) {
+    if (c == 0xa0 && rules.noBreakSpace) return 5;
     return c < 0x10000 ? tables().start[c] : 0;
 }
 int lineEndLevel(char32_t c) { return c < 0x10000 ? tables().end[c] : 0; }
@@ -319,7 +383,6 @@ std::u16string numberText(int32_t value, NumberForm form) {
 
 std::u16string fillText(std::u16string_view text, const TextFill& fill) {
     constexpr size_t kRoom = 4096;
-    const bool newer = fill.rules == TextRules::kCartagra;
     std::u16string out;
     size_t pos = 0, kept = 0;  // kept: from here on nothing has been copied yet
     bool inName = false;
@@ -373,11 +436,11 @@ std::u16string fillText(std::u16string_view text, const TextFill& fill) {
             ++pos;
             if (pos < text.size() && (text[pos] == 0xff21 || text[pos] == 0xff22)) {
                 flush();
-                variable(text[pos] - 0xff20, newer ? fill.language : 0);  // the letter stays in the text
+                variable(text[pos] - 0xff20, fill.rules.namesByLanguage ? fill.language : 0);  // the letter stays in the text
             }
             continue;
         }
-        if (c == u'{' && newer) {
+        if (c == u'{' && fill.rules.namedTexts) {
             flush();
             const size_t begin = ++pos;
             const size_t end = std::min(text.find(u'}', begin), text.size());

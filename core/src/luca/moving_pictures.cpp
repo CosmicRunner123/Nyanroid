@@ -255,6 +255,12 @@ int64_t MovingPictures::shownPictures(int slot) const {
     return s.any ? s.count - (s.newest != s.shown ? 1 : 0) : 0;
 }
 
+bool MovingPictures::playsOnce(const MovieUser& user) const {
+    if (user.slot < 0) return false;
+    const Slot& slot = *slots_[size_t(user.slot)];
+    return !slot.movie.header.loop && slot.state > 0;
+}
+
 const RenderTarget* MovingPictures::target(const MovieUser& user) const {
     if (user.slot < 0) return nullptr;
     const Slot& slot = *slots_[size_t(user.slot)];

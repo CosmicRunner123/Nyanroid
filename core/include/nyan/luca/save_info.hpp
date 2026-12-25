@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/exe_image.hpp"
 
 namespace nyan::luca {
 
@@ -50,16 +51,25 @@ struct SaveInfo {
 };
 
 struct SaveInfoFormat {
-    // CARTAGRA.exe 0x1402ed120 writes {i16 mark; u16 n; n UTF-16 units of comment} after the date.
-    // Kanon.exe 0x140289ce0 and SummerPocketsRB.exe (Data: its files) end with the date.
+    // CARTAGRA.exe 0x1402ed120 writes {i16 mark; u16 n; n UTF-16 units of comment} after the date. Kanon.exe 0x140289ce0,
+    // LUNARiA.exe 0x1402799c0, AIR.exe 0x14028a470 and SummerPocketsRB.exe (Data: its files) end with the date.
     bool comment = false;
+
+    static SaveInfoFormat kanon() { return {}; }
+    static SaveInfoFormat cartagra() { return {true}; }
+    static SaveInfoFormat summerPockets() { return {}; }
+    static SaveInfoFormat air() { return {}; }
+    static SaveInfoFormat lunaria() { return {}; }
+    // guess: as LUNARiA.exe, the nearest in age (not checked in LOOPERS.exe, no file of it at hand).
+    static SaveInfoFormat loopers() { return {}; }
 };
+SaveInfoFormat saveInfoFormatFor(LucaGame game);  // Kanon's for an unknown one
 
 // The bytes of the file. Texts that are too long are cut. Where the exe saves over a longer text of the same slot, the
 // end of the old one stays behind the new one's 0; here there are always zeros.
 Bytes writeSaveInfo(const SaveInfo& info, const SaveInfoFormat& format = {});
 
-// Kanon.exe in 0x1402884e0, CARTAGRA.exe in 0x1402eb610. Nothing if the check value is wrong.
+// Kanon.exe in 0x1402884e0, CARTAGRA.exe in 0x1402eb610, LUNARiA.exe in 0x140278080, AIR.exe in 0x140288d00. Nothing if the check value is wrong.
 std::optional<SaveInfo> readSaveInfo(ByteSpan file, const SaveInfoFormat& format = {});
 
 // The second half of the same functions: whether the date makes sense and the save is this game's. The day is not

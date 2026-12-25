@@ -27,9 +27,32 @@ void addFlags(Bytes& to, size_t at, size_t size, ByteSpan from) {
 
 void copy(Bytes& to, ByteSpan from) { std::copy_n(from.begin(), std::min(from.size(), to.size()), to.begin()); }
 
+// The exes copy bytes here: a file cut short may end within a number.
+template <typename T>
+void copyNumbers(std::vector<T>& to, ByteSpan from) {
+    for (size_t i = 0; i < to.size() * sizeof(T) && i < from.size(); ++i) {
+        const auto shift = static_cast<uint32_t>(8 * (i % sizeof(T)));
+        T& value = to[i / sizeof(T)];
+        value = static_cast<T>((static_cast<uint32_t>(value) & ~(uint32_t{0xff} << shift)) | static_cast<uint32_t>(from[i]) << shift);
+    }
+}
+
 size_t flagBytes(int32_t count) { return count > 0 ? (static_cast<size_t>(count) + 7) / 8 : 0; }
 
 }  // namespace
+
+SystemDataRules systemDataRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return SystemDataRules::cartagra();
+        case LucaGame::SummerPocketsRB: return SystemDataRules::summerPockets();
+        case LucaGame::Air: return SystemDataRules::air();
+        case LucaGame::Lunaria: return SystemDataRules::lunaria();
+        case LucaGame::Loopers: return SystemDataRules::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return SystemDataRules::kanon();
+}
 
 SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile)
     : counts_(counts),
@@ -121,12 +144,12 @@ void SystemData::read(ByteSpan data, const Parts& parts) {
     VariableStore& v = parts.variables;
     addFlags(v.systemBits, 0, v.systemBits.size(), readSized(in));
     const ByteSpan bytes = readSized(in);
-    SaveReader shorts(readSized(in));
-    SaveReader ints(readSized(in));
+    const ByteSpan shorts = readSized(in);
+    const ByteSpan ints = readSized(in);
     if (first) {
         copy(v.systemBytes, bytes);
-        for (uint16_t& value : v.systemShorts) value = shorts.u16(value);
-        for (int32_t& value : v.systemInts) value = ints.i32(value);
+        copyNumbers(v.systemShorts, shorts);
+        copyNumbers(v.systemInts, ints);
     }
 
     addFlags(pictures_, 0, pictures_.size(), readSized(in));

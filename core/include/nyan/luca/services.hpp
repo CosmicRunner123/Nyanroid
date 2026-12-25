@@ -18,6 +18,7 @@ namespace nyan::luca {
 class Canvas;
 class FontStore;     // font_store.hpp: the games' fonts, their glyph pictures, one face chosen by the player
 class FrameClock;    // frame_clock.hpp
+class ImageWorld;    // image_layer.hpp: what all pictures and layers share
 class Input;         // input.hpp
 class Loader;        // loader.hpp: files read and decoded by threads; a task waits for its own
 class Parts;         // parts.hpp: the small pictures every screen uses (frames, button icons, numbers)
@@ -95,6 +96,8 @@ struct Services {
     // What the running movements go by, filled in once per frame.
     MotionRules motionRules;
     MotionFrame motion;
+
+    ImageWorld* images = nullptr;  // sets itself; there before the first picture is made, and longer than the last
 };
 
 }  // namespace nyan::luca

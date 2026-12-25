@@ -362,6 +362,87 @@ void layouts() {
     CHECK_EQ(ScriptDialect::forCommandCount(135).stringsByScript, false);
     CHECK_EQ(ScriptDialect::forCommandCount(137).stringsByScript, true);
     CHECK(ScriptDialect::forGame(LucaGame::SummerPocketsRB).ownStrings == OwnStrings::PerLanguage);
+    CHECK_EQ(ScriptDialect::kanon().commands, 135);
+    CHECK_EQ(ScriptDialect::cartagra().commands, 137);
+}
+
+// What the other games' commands have of the two above, and what only they have.
+void games() {
+    const ScriptDialect kanon = ScriptDialect::kanon(), cartagra = ScriptDialect::cartagra(), air = ScriptDialect::air(),
+                        lunaria = ScriptDialect::lunaria(), loopers = ScriptDialect::loopers();
+    // MOVE's fourth operand has 16 bits only in CARTAGRA's kind, UVWH's are floats there and in LUNARiA, WIPE's fifth is
+    // missing only in Kanon.
+    const Operands move = Operands().u8(1).u8(2).u8(0).i16(300).i16(60).f32(10).f32(20).i16(4);
+    const Operands uvwh = Operands().u8(1).u8(2).f32(1).f32(2).f32(3).f32(4);
+    for (const ScriptDialect& d : {kanon, air, lunaria, loopers}) CHECK_EQ(decoded(Op::MOVE, move, d).consumed, 16u);
+    CHECK_EQ(decoded(Op::MOVE, move, cartagra).consumed, 17u);
+    CHECK(decoded(Op::UVWH, uvwh, lunaria).number(2) == 1.0f);
+    CHECK(decoded(Op::UVWH, uvwh, cartagra).number(5) == 4.0f);
+    CHECK(decoded(Op::UVWH, uvwh, air).number(2) != 1.0f);
+    CHECK_EQ(decoded(Op::WIPE, {}, kanon).list.size() + 1, decoded(Op::WIPE, {}, air).list.size());
+
+    // CUSTOMMOVE's data: 8 bytes in LUNARiA's kind, taken as soon as four are left (LUNARiA.exe 0x1401aa930).
+    const Operands custom = Operands().u8(1).u8(2).i16(5).i32(7).i32(9).u8(1);
+    CHECK_EQ(decoded(Op::CUSTOMMOVE, custom, lunaria).consumed, 13u);
+    CHECK_EQ(decoded(Op::CUSTOMMOVE, custom, air).consumed, 10u);
+
+    // Strings by script in all but Kanon.exe and LOOPERS.exe.
+    CHECK(air.stringsByScript && lunaria.stringsByScript && !loopers.stringsByScript && !kanon.stringsByScript);
+    CHECK_EQ(decoded(Op::VARSTR, Operands().i16(1).i16(0).i16(201).i16(202).i16(203), loopers).consumed, 10u);
+    CHECK_EQ(decoded(Op::VARSTR, Operands().i16(1).i16(0).i16(201).i16(202).i16(203), lunaria).consumed, 6u);
+
+    // LOOPERS.exe's numbers: LOG_PAUSE for LOG_BREAK, no COUNTER_WAIT and no BGM_ASYNC_FADE_STOP in the table.
+    CHECK(loopers.op(44) == Op::LOG_PAUSE);
+    CHECK(loopers.op(50) == Op::WAIT_TEXTFEED && loopers.op(51) == Op::FFSTOP);
+    CHECK(loopers.op(110) == Op::BGM_POP && loopers.op(111) == Op::SE);
+    CHECK(loopers.op(130) == Op::SAVE_THUMBNAIL);
+    CHECK(loopers.op(131) == Op::OWN_COMMAND);
+    CHECK(loopers.op(134) == Op::COUNTER_SET && loopers.op(135) == Op::OWN_COUNTER_WAIT);
+    CHECK_EQ(loopers.command(Op::LOG_BREAK), -1);
+    CHECK_EQ(loopers.command(Op::COUNTER_WAIT), -1);
+    CHECK_EQ(loopers.command(Op::BGM_ASYNC_FADE_STOP), -1);
+    CHECK_EQ(std::string(commandName(loopers.op(135))), "COUNTER_WAIT");
+    for (const ScriptDialect& d : {kanon, cartagra, air, lunaria, loopers}) {
+        for (int i = 0; i < d.commands + 5; ++i) CHECK_EQ(d.command(d.op(i)), i);
+    }
+    const auto own = [&](int command, const Operands& operands) { return decoded(static_cast<Op>(command), operands, loopers); };
+    CHECK_EQ(own(135, Operands().i16(1500).i16(0)).integer(0), 1500);
+    CHECK_EQ(own(135, Operands().i16(1500).i16(0)).consumed, 4u);
+    CHECK_EQ(own(134, Operands().i32(0)).consumed, 4u);
+    CHECK(!own(133, {}).known);
+
+    // AIR's own command: no operands.
+    CHECK(air.op(137) == Op::HAIKEI_SET && lunaria.op(137) != Op::HAIKEI_SET);
+    CHECK(decoded(static_cast<Op>(137), {}, air).known);
+
+    // The variables from 24001 on: five are the same everywhere, two are not.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Air, LucaGame::Lunaria}) {
+        const GameValueRules r = gameValueRulesFor(game);
+        CHECK(r.of(24000) == GameValue::None && r.of(24001) == GameValue::LaunchFlags && r.of(24002) == GameValue::Demo);
+        CHECK(r.of(24003) == GameValue::SkipA && r.of(24004) == GameValue::SkipB && r.of(24005) == GameValue::Six);
+        CHECK(r.of(24008) == GameValue::None);
+        CHECK(r.of(24006) == (game == LucaGame::Kanon ? GameValue::MusicIs100001 : game == LucaGame::Lunaria ? GameValue::PageRestored : GameValue::None));
+        CHECK(r.of(24007) == (game == LucaGame::Kanon ? GameValue::RunMode : GameValue::None));
+    }
+}
+
+// LOOPERS has `_build_count` instead of `_build_time`: a 16-bit number for each script, and no number of languages.
+void buildCounts() {
+    Script s;
+    s.add(Op::JUMPPOINT, Operands().i16(1));
+    const Files files{{"one", s.bytes()}, {"two", s.bytes()}, {"_build_count", Operands().i16(7).i16(40000).data},
+                      {"_build_time", Operands().i16(1).i32(70000).data}};
+    Bench p(files, ScriptDialect::loopers());
+    p.machine.boot();
+    CHECK_EQ(p.machine.dialect().languages, 3);
+    CHECK_EQ(p.machine.scripts().script("one")->buildTime(), 7);
+    CHECK_EQ(p.machine.scripts().script("two")->buildTime(), 40000);
+    CHECK_EQ(p.machine.scripts().script("_build_count")->buildTime(), 0);
+    Bench u(files, ScriptDialect::lunaria());
+    u.machine.boot();
+    CHECK_EQ(u.machine.dialect().languages, 1);
+    CHECK_EQ(u.machine.scripts().script("one")->buildTime(), 70000);
+    CHECK_EQ(u.machine.scripts().script("two")->buildTime(), 0);
 }
 
 // ---- Variables ----
@@ -560,8 +641,17 @@ void expressions() {
     CHECK_EQ(vm.evaluate(u"$2==\"ab\""), 0);
     CHECK_EQ(vm.evaluate(u"$2!=$3"), 1);
     CHECK_EQ(vm.evaluate(u"$2.size"), 3);
-    CHECK_EQ(vm.evaluate(u"$2==\"abc\"&&0"), 1);  // what follows is not looked at
-    CHECK_EQ(vm.evaluate(u"($2==\"abc\")"), kNone);
+    // All four exes give these: the operand is not taken for finished, so an operator ends the expression and a number
+    // behind a sign replaces the result; within brackets all is as it should be.
+    CHECK_EQ(vm.evaluate(u"$2==\"abc\"&&0"), 1);
+    CHECK_EQ(vm.evaluate(u"$2==\"abc\"*0"), 1);
+    CHECK_EQ(vm.evaluate(u"$2==\"abc\"+4"), 4);
+    CHECK_EQ(vm.evaluate(u"($2==\"abc\")"), 1);
+    CHECK_EQ(vm.evaluate(u"($2==\"abc\")&&0"), 0);
+    CHECK_EQ(vm.evaluate(u"0||$2==\"abc\"&&0"), 0);
+    CHECK_EQ(vm.evaluate(u"($2==\")"), 0);        // no second quote: the first one is the text
+    CHECK_EQ(vm.evaluate(u"($2==\"abc)"), kNone);
+    CHECK_EQ(vm.evaluate(u"$2.size+1"), 3);  // what follows is not looked at
 
     // A digit ends a function's name, but for the engine that has such names.
     CHECK_EQ(vm.evaluate(u"@sum2(1,2)"), 0);
@@ -820,8 +910,22 @@ void strings() {
         const bool each = own == OwnStrings::PerLanguage;
         CHECK(vm.strings.get(101, 0) == (each ? u"a" : u"c"));
         CHECK(vm.strings.get(101, 1) == (each ? u"b" : u"c"));
-        CHECK(vm.strings.get(102, 0) == (each ? u"one!" : u"one!?."));
-        CHECK(vm.strings.get(102, 1) == (each ? u"two?" : u"two"));
+        // VARSTR_ADD has a text for each language in both (CARTAGRA.exe 0x140200c50, its fourth argument).
+        CHECK(vm.strings.get(102, 0) == u"one!");
+        CHECK(vm.strings.get(102, 1) == u"two?");
+        CHECK(vm.strings.get(102, 2) == u"three.");
+        // The number of a constant string is taken for that of a variable, and there is none.
+        const std::u16string before = vm.strings.get(102, 0);
+        CHECK(vm.strings.get(201, 0).empty() && before == u"one!");
+    }
+
+    // A star and a letter in full width stand for a string variable, but not in CARTAGRA.exe 0x140201030.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Air, LucaGame::Lunaria, LucaGame::SummerPocketsRB,
+                                LucaGame::Loopers}) {
+        Bench n({}, ScriptDialect::forGame(game));
+        n.machine.strings.names[0][0] = u"Ann";
+        CHECK(n.vm.expand(u"-\uFF0A\uFF22-") == (game == LucaGame::Cartagra ? u"-\uFF0A\uFF22-" : u"-Ann-"));
+        CHECK(n.vm.expand(u"$(2)") == u"Ann");
     }
 }
 
@@ -929,6 +1033,8 @@ void scriptTests() {
     framing();
     readers();
     layouts();
+    games();
+    buildCounts();
     variables();
     random();
     expressions();

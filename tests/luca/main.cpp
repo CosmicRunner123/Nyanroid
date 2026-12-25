@@ -12,6 +12,13 @@ void soundTests();
 void textTests();
 void texturesTests();
 void platformTests();
+void thumbnailTests();
+void partsTests();
+void textObjectTests();
+void slideScreenTests();
+void optionsPageTests();
+void sceneTasksTests();
+void motionTests();
 }  // namespace luca_tests
 
 int main() {
@@ -24,6 +31,13 @@ int main() {
     luca_tests::textTests();
     luca_tests::texturesTests();
     luca_tests::platformTests();
+    luca_tests::thumbnailTests();
+    luca_tests::partsTests();
+    luca_tests::textObjectTests();
+    luca_tests::slideScreenTests();
+    luca_tests::optionsPageTests();
+    luca_tests::sceneTasksTests();
+    luca_tests::motionTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;

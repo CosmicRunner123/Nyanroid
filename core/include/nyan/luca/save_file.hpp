@@ -19,7 +19,8 @@ constexpr int kFirstSlot = 1;
 constexpr int kLastSlot = 200;
 constexpr int kQuick = 201;
 constexpr int kEmergency = 202;  // made just before the exe gives up because the graphics card is gone
-// Kanon.exe also has a 255 for a collection of voices, which it never gets to write.
+// For a collection of voices. Nothing in the exes gets to write or read it, but it is looked for (SaveRules).
+constexpr int kVoiceCollection = 255;
 }  // namespace save_number
 
 std::string saveContentName(int number);  // "data001.dat"
@@ -29,30 +30,66 @@ std::string savePictureName(int number);  // "data001.thm"
 // The content's container: "SAVEDATA", 0, u64 check value of the rest, the rest. Slots are packed (an LZW container,
 // lzw.hpp), the system data is written as it is.
 Bytes packSaveFile(ByteSpan content, bool compress);
-// Nothing if this is not such a file or the check value does not fit (Kanon.exe 0x14028b430, CARTAGRA.exe 0x1402ee7a0).
+// Nothing if this is not such a file or the check value does not fit (Kanon.exe 0x14028b430, CARTAGRA.exe 0x1402ee7a0,
+// LUNARiA.exe 0x14027adb0, AIR.exe 0x14028b710).
 std::optional<Bytes> unpackSaveFile(ByteSpan file);
+
+// What the exes differ in inside a slot. The lengths are those of the script machine's states (writer Kanon.exe
+// 0x140181a90, CARTAGRA.exe 0x1401e21f0, LUNARiA.exe 0x14017db40, AIR.exe 0x140183290; reader 0x140186480, 0x1401e6aa0,
+// 0x140182610, 0x140187c50), whose other parts are the same everywhere. A reader takes records of any length and drops
+// what it has no room for, so these are what each exe writes and how much of a record it keeps.
+struct SlotFormat {
+    // The game's version ("1.0.0.0") and a 0: at the start of the slot, and in every state behind its length. Only
+    // Kanon.exe has neither.
+    bool version = true;
+    // i16 per string variable: the numbers of its constant strings.
+    int stringNumbers = 2;
+    // Bytes of a record of a picture layer (32 of them, up to 8 are saved) and of a picture.
+    int layerSize = 0x60;
+    int pictureSize = 0x88;
+    int pictureGroups = 9;  // of 10 pictures each
+    // Bits per task: running (or to be started again), and three flags; CARTAGRA.exe has one more.
+    int taskBits = 4;
+    // How many states are kept, the rings' sizes. Undo: Kanon.exe 0x140204150, CARTAGRA.exe 0x140269920, LUNARiA.exe
+    // 0x1402014c0, AIR.exe 0x140209f10. History: 0x140203460, 0x140268bf0, 0x1402007d0, 0x140209210.
+    int undoStates = 30;
+    int historyStates = 500;
+
+    static SlotFormat kanon() { return {false, 3, 0x60, 0x88, 9, 4, 30, 500}; }
+    static SlotFormat cartagra() { return {true, 2, 0x60, 0x98, 9, 5, 100, 500}; }
+    static SlotFormat lunaria() { return {true, 2, 0x68, 0xa8, 10, 4, 30, 500}; }
+    static SlotFormat air() { return {true, 2, 0x60, 0x88, 10, 4, 100, 500}; }
+    // Data: version, numbers, the sizes and the bits, from its files. guess: the groups and the rings are CARTAGRA.exe's, whose
+    // bits per task it shares (not checked in SummerPocketsRB.exe).
+    static SlotFormat summerPockets() { return {true, 2, 0x60, 0x9c, 9, 5, 100, 500}; }
+    // guess: all of it as LUNARiA.exe, the nearest in age (not checked in LOOPERS.exe, no save of it at hand).
+    static SlotFormat loopers() { return lunaria(); }
+};
+SlotFormat slotFormatFor(LucaGame game);  // Kanon's for an unknown one
 
 // What is in a slot, in the order of the file. The parts themselves are the business of those who write them with
 // SaveWriter: the script machine a state, the tasks theirs.
 struct SlotContent {
-    std::string version;         // of the game ("1.0.0.0"). Kanon.exe has none; nothing compares it
+    std::string version;         // of the game ("1.0.0.0"), if SlotFormat has it; nothing compares it
     Bytes state;                 // where the game is: scripts, variables, screen, sound, tasks
-    std::vector<Bytes> undo;     // states the player can go back to, the newest first (Kanon.exe up to 30, CARTAGRA.exe 100)
-    std::vector<Bytes> history;  // states of the messages in the log, the newest first (up to 500)
+    std::vector<Bytes> undo;     // states the player can go back to, the newest first
+    std::vector<Bytes> history;  // states of the messages in the log, the newest first
     // What tasks add. Of all of them only the title menu does: a string, empty as long as no page of it is remembered,
     // else the page's name, followed by its row and column as u8.
     Bytes tasks = {0};
 };
-// Kanon.exe in 0x1401e32f0 (0x140204150 the undo states, 0x140203460 the history), CARTAGRA.exe 0x140248200.
+// Kanon.exe in 0x1401e32f0 (0x140204150 the undo states, 0x140203460 the history), CARTAGRA.exe 0x140248200, LUNARiA.exe
+// 0x1401e0900, AIR.exe 0x1401e8d00.
 // Every state must begin with its length as u16, which counts itself.
 Bytes writeSlotContent(const SlotContent& content, bool withVersion);
-// Kanon.exe 0x1401e1fb0 (0x1402043d0, 0x140203680), CARTAGRA.exe 0x140246de0. States that don't fit are left out.
+// Kanon.exe 0x1401e1fb0 (0x1402043d0, 0x140203680), CARTAGRA.exe 0x140246de0, LUNARiA.exe 0x1401df520, AIR.exe 0x1401e78e0.
+// States that don't fit are left out.
 SlotContent readSlotContent(ByteSpan content, bool withVersion);
 
 // Where the files are. The games keep them, and config.dat, under their bare names in Steam's remote storage
-// (Kanon.exe calls it through 0x140bd16c8, CARTAGRA.exe through 0x140c148f0); config2.dat alone is a file in the
-// user's own folder. The exes have a second way, with local files, that Kanon never takes and Cartagra only on its
-// developers' machines.
+// (Kanon.exe calls it through 0x140bd16c8, CARTAGRA.exe 0x140c148f0, LUNARiA.exe 0x140bd6d18, AIR.exe 0x140bdc0d0);
+// config2.dat alone is a file in the user's own folder. The exes have a second way, with local files, that Kanon never
+// takes and Cartagra only on its developers' machines.
 class SaveStorage {
 public:
     virtual ~SaveStorage() = default;
@@ -89,9 +126,21 @@ enum class SaveState {
 struct SaveRules {
     std::string title;  // the game's own, as the exe names it: a save with another one counts as broken
     SaveInfoFormat info;
-};
+    // Whether number 255 needs no picture, as the system data doesn't. Only CARTAGRA.exe has dropped it.
+    bool voiceCollection = false;
 
-// One save and what is known of it (class cSaveData: vtable Kanon.exe 0x1404941f0, CARTAGRA.exe 0x1405041d8).
+    static SaveRules kanon(std::string title) { return {std::move(title), SaveInfoFormat::kanon(), true}; }
+    static SaveRules cartagra(std::string title) { return {std::move(title), SaveInfoFormat::cartagra(), false}; }
+    static SaveRules lunaria(std::string title) { return {std::move(title), SaveInfoFormat::lunaria(), true}; }
+    static SaveRules air(std::string title) { return {std::move(title), SaveInfoFormat::air(), true}; }
+    // guess: 255 as in Kanon.exe, a month older, and as in LUNARiA.exe (not checked in SummerPocketsRB.exe, LOOPERS.exe).
+    static SaveRules summerPockets(std::string title) { return {std::move(title), SaveInfoFormat::summerPockets(), true}; }
+    static SaveRules loopers(std::string title) { return {std::move(title), SaveInfoFormat::loopers(), true}; }
+};
+SaveRules saveRulesFor(LucaGame game, std::string title);  // Kanon's for an unknown one
+
+// One save and what is known of it (class cSaveData: vtable Kanon.exe 0x1404941f0, CARTAGRA.exe 0x1405041d8, LUNARiA.exe
+// 0x140490068, AIR.exe 0x14048c5a8).
 class SaveFile {
 public:
     explicit SaveFile(int number = save_number::kSystem) : number_(number) {}
@@ -100,21 +149,23 @@ public:
     SaveState state() const { return state_; }
     const SaveInfo& info() const { return info_; }
 
-    // Reads the .info and looks whether the other files are there (Kanon.exe 0x1402884e0, CARTAGRA.exe 0x1402eb610).
-    // The oldest form of a content file, "data001" without an ending, gets its new name here.
+    // Reads the .info and looks whether the other files are there (Kanon.exe 0x1402884e0, CARTAGRA.exe 0x1402eb610,
+    // LUNARiA.exe 0x140278080, AIR.exe 0x140288d00). The oldest form of a content file, "data001" without an ending,
+    // gets its new name here.
     SaveState readInfo(SaveStorage& storage, const SaveRules& rules, int thisYear);
 
     // Writes the content, the picture if there is one, and last the .info with the pages given here (Kanon.exe
-    // 0x140289ce0, CARTAGRA.exe 0x1402ed120). `picture` is a PNG; the exe turns its bitmap into one here. The exe
-    // counts the save as valid whatever became of the writes; the result tells.
+    // 0x140289ce0, CARTAGRA.exe 0x1402ed120, LUNARiA.exe 0x1402799c0, AIR.exe 0x14028a470). `picture` is a PNG, for a
+    // slot the one writeThumbnail() makes (the exe turns its bitmap into one here). The exe counts the save as valid
+    // whatever became of the writes; the result tells.
     bool write(SaveStorage& storage, const SaveRules& rules, const std::array<SaveInfo::Page, SaveInfo::kLanguages>& pages,
                ByteSpan content, ByteSpan picture, bool compress, const SaveDate& now = SaveDate::now());
 
     // The content of a valid save. A content file that is damaged makes it a broken one (Kanon.exe 0x14028b430,
-    // CARTAGRA.exe 0x1402ee7a0).
+    // CARTAGRA.exe 0x1402ee7a0, LUNARiA.exe 0x14027adb0, AIR.exe 0x14028b710).
     std::optional<Bytes> load(const SaveStorage& storage);
 
-    // Kanon.exe 0x14028baa0, CARTAGRA.exe 0x1402eedd0.
+    // Kanon.exe 0x14028baa0, CARTAGRA.exe 0x1402eedd0, LUNARiA.exe 0x14027b3e0, AIR.exe 0x14028bd40.
     void remove(SaveStorage& storage);
 
 private:
@@ -123,8 +174,10 @@ private:
     SaveInfo info_;
 };
 
-// The number of the latest valid save of those up to `last`, or -1 (Kanon.exe 0x1401e4e20, CARTAGRA.exe 0x140249c60).
-// Of two from the same moment it is the later one in the list, which goes by number.
+// The number of the latest valid save of those up to `last`, or -1 (Kanon.exe 0x1401e4e20, CARTAGRA.exe
+// 0x140249c60, LUNARiA.exe 0x1401e2330, AIR.exe 0x1401ea6e0).
+// Which of several from the same moment (a copied save has its original's) is up to the exe's sort; up to 32 saves it is
+// the last in the list, which goes by number.
 int newestSave(const std::vector<SaveFile>& saves, int last);
 
 }  // namespace nyan::luca

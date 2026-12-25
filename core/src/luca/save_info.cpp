@@ -32,6 +32,19 @@ std::string readField(SaveReader& in, size_t size) {
 
 }  // namespace
 
+SaveInfoFormat saveInfoFormatFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return SaveInfoFormat::cartagra();
+        case LucaGame::SummerPocketsRB: return SaveInfoFormat::summerPockets();
+        case LucaGame::Air: return SaveInfoFormat::air();
+        case LucaGame::Lunaria: return SaveInfoFormat::lunaria();
+        case LucaGame::Loopers: return SaveInfoFormat::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return SaveInfoFormat::kanon();
+}
+
 SaveDate SaveDate::now() {
     const auto time = std::chrono::system_clock::now();
     const std::time_t seconds = std::chrono::system_clock::to_time_t(time);

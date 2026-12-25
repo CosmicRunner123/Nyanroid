@@ -1,0 +1,109 @@
+#pragma once
+
+// What the pages behind the title's "extras" have in common (class task::cExtraBase, Kanon.exe vtable 0x140483c48): the CG
+// gallery, music, movies, endings, scenes and scenarios. The exe's class also holds the parts most of them use (four
+// GuideButtons at +0xdf8, a cItemSelect at +0x6420, a cRender at +0x3c08, a cImageList at +0x5ba8 and some 40 picture
+// handles up to +0x8a98); here a page has its own as members, and only what the base works with itself is in it.
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "nyan/luca/services.hpp"
+#include "nyan/luca/slide_screen.hpp"
+#include "nyan/luca/task.hpp"
+#include "nyan/luca/tasks/scene_stage.hpp"
+
+namespace nyan::luca {
+
+// Where the exes differ.
+struct ExtraRules {
+    // The pictures all pages need while the system menu isn't open (slot 31).
+    std::array<int, 7> pictures{60024, 60008, 60009, 0, 0, 0, 0};
+    // Music of the pages. -1: one of three by the variables 12003 to 12005 (CARTAGRA.exe 0x14002dec0).
+    int music = 100012;
+    int sceneGroups = 8;  // of pictures that INIT clears
+    // The screen goes black, or white if the scenario would begin with white, in as many frames as the page asks for
+    // (AIR.exe 0x140022420); else always black in 60.
+    bool ownFade = false;
+    // The variable a page hands over is written even if it is number 0 (AIR.exe 0x140022420).
+    bool writesVariable0 = false;
+    // The lists of the page look for the mouse again when the title is back (CARTAGRA.exe 0x140293990).
+    bool wakesLists = false;
+};
+ExtraRules extraRulesFor(LucaGame game);
+
+class ExtraBase : public Task {
+public:
+    explicit ExtraBase(Services& services);
+
+    // A scene, an ending or a scenario to be played from a page.
+    struct SceneCall {
+        int32_t variable = 0;  // set for the script to know what it is played for, 0 = none
+        int32_t value = 0;
+        std::string script;
+        std::string label;     // empty: from the beginning
+        // The page and the title close, and the scenario runs as if it had been chosen in the title. Else it runs on top of
+        // both, which come back when it is over. (LUNARiA.exe 0x140023ee0 has only the second way.)
+        bool forGood = false;
+        bool mayBeSaved = false;    // variable 26007 = not that
+        bool backToPage = false;    // forGood: this page is to open again afterwards
+        int fadeFrames = 60;        // only with ExtraRules::ownFade
+        std::function<void()> prepare;  // called when the script has been reset
+    };
+    // Plays it; comes back when it is over and the page is on the screen again. With forGood it never comes back: the task
+    // ends. From the task's own fiber only.
+    // Kanon.exe 0x140021f20, CARTAGRA.exe 0x14002cad0, LUNARiA.exe 0x140023ee0, AIR.exe 0x140022420.
+    void playScene(const SceneCall& call);
+    // A scene is being played (+0x5ba1); the page doesn't take anything in meanwhile.
+    bool scenePlaying() const { return scenePlaying_; }
+
+    // Slot 83 (CARTAGRA.exe and the others 84 or 85): how much there is on the page, in one of its groups or (-1) in all.
+    // Kanon.exe 0x1400233a0.
+    virtual int total(int /*group*/) { return 1; }
+    // Slot 84: how much of it hasn't been seen yet. Kanon.exe 0x1400233a0.
+    virtual int unseen(int /*group*/) { return 1; }
+    // Slot 85: the scene is over, the page is about to be seen again.
+    virtual void afterPlaying() {}
+    // Slot 86: the music of the page; -1 = the usual one. Kanon.exe 0x1400232f0, CARTAGRA.exe 0x14002dec0, LUNARiA.exe
+    // 0x140025280, AIR.exe 0x140023a40.
+    virtual void playMusic(int number);
+
+    // Slot 31. Kanon.exe 0x140079930, CARTAGRA.exe 0x1400d24d0, LUNARiA.exe 0x14007b600, AIR.exe 0x140079e10.
+    void listFiles(FileList& files) override;
+    // The base's slot 29 (Kanon.exe 0x140021e30) also ends the fibers of its cItemSelects, which here do that themselves
+    // when they leave the task.
+    //
+    // Slot 68 of CARTAGRA.exe, LUNARiA.exe and AIR.exe (0x14002e050, 0x140025330, 0x140023ae0); Kanon.exe has none, and
+    // TaskRules::afterBackToTitle is false for it.
+    void afterBackToTitle() override { scenePlaying_ = false; }
+
+    // Set by the engine before the first frame.
+    SceneStage* stage = nullptr;
+
+protected:
+    // How far the player has got, in percent: more than nothing is never 0. In Kanon.exe 0x14007d290.
+    int percentSeen(int group);
+
+    Services& services_;
+    ExtraRules rules_;
+    SlideScreen slide_;  // +0x3b98
+
+private:
+    void fadeOut(int frames);
+    void startForGood(bool backToPage);
+    void leaveTitle(bool forGood);
+    void setUpScript(const SceneCall& call);
+    void waitForScene();
+    void clearScene();
+    void showTitleAgain(int frames);
+    bool busy(Fader<int>& fade) const;
+    // It isn't black, nor on its way: off, or still waiting to begin.
+    static bool idle(const Fader<int>& fade);
+    void rise(Fader<int>& fade, int frames) const;
+
+    bool scenePlaying_ = false;  // +0x5ba1
+};
+
+}  // namespace nyan::luca

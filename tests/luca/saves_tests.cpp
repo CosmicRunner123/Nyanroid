@@ -12,6 +12,7 @@
 
 #include "check.hpp"
 #include "nyan/luca/config_file.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/lzw.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_info.hpp"
@@ -255,6 +256,36 @@ void saveTests() {
     storage.files["data000"] = packSaveFile(picture, false);
     CHECK_EQ(system.readInfo(storage, rules, 2020), SaveState::Valid);
     CHECK(!storage.exists("data000") && system.load(storage) == picture);
+
+    // Number 255: Kanon.exe, LUNARiA.exe and AIR.exe don't ask for its picture, CARTAGRA.exe does.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) {
+        const SaveRules own = saveRulesFor(game, "A Game");
+        CHECK(own.title == "A Game" && own.info.comment == (game == LucaGame::Cartagra));
+        SaveFile voices(255), slot(254);
+        voices.write(storage, own, {}, content, {}, false, info.date);
+        slot.write(storage, own, {}, content, {}, false, info.date);
+        CHECK_EQ(voices.readInfo(storage, own, 2020), game == LucaGame::Cartagra ? SaveState::Broken : SaveState::Valid);
+        CHECK_EQ(slot.readInfo(storage, own, 2020), SaveState::Broken);
+        voices.write(storage, own, {}, content, picture, false, info.date);
+        CHECK_EQ(voices.readInfo(storage, own, 2020), SaveState::Valid);
+        voices.remove(storage);
+        slot.remove(storage);
+    }
+}
+
+// What the exes' state writers were seen to write, and the rings' sizes in their code.
+void slotFormatTests() {
+    const auto is = [](LucaGame game, bool version, int numbers, int layer, int picture, int groups, int bits, int undo) {
+        const SlotFormat f = slotFormatFor(game);
+        return f.version == version && f.stringNumbers == numbers && f.layerSize == layer && f.pictureSize == picture &&
+               f.pictureGroups == groups && f.taskBits == bits && f.undoStates == undo && f.historyStates == 500;
+    };
+    CHECK(is(LucaGame::Kanon, false, 3, 0x60, 0x88, 9, 4, 30));
+    CHECK(is(LucaGame::Cartagra, true, 2, 0x60, 0x98, 9, 5, 100));
+    CHECK(is(LucaGame::Lunaria, true, 2, 0x68, 0xa8, 10, 4, 30));
+    CHECK(is(LucaGame::Air, true, 2, 0x60, 0x88, 10, 4, 100));
+    CHECK(!slotFormatFor(LucaGame::Unknown).version);
+    CHECK(systemDataRulesFor(LucaGame::Cartagra).defaultNames && !systemDataRulesFor(LucaGame::Air).defaultNames);
 }
 
 void slotTests() {
@@ -316,6 +347,30 @@ void folderTests() {
 
 // ---- Settings ----
 
+constexpr const char* kKanonOptions =
+    "6800000000000000180000300000e2180000000c00000468000000480000006800000e0003000078000000780000007800001800"
+    "0000000600000100030400000001a00000000200010101ff03000101010f00010000000000000001010001020001000000000001";
+constexpr const char* kCartagraOptions =
+    "7a000000000000001c000038000000280000000c0000006000000048000000680000006000000e00030000780000007800000078"
+    "0000190000030206000a0000030400000001a00000000200010001ff0803000101010f0001000000000000000101000102000200"
+    "000000000101000101000000000000010000";
+constexpr const char* kLunariaOptions =
+    "6800000000000000180000280000001c0000000c00000070000000480000006800000e0003000078000000780000007800001900"
+    "0000000601080000030400000001a00000000200010101ff0803000101010f000100000000000000010100010200000000000000";
+constexpr const char* kAirOptions =
+    "6900000000000000180000300000e2180000000c00000468000000480000006800000e0003000078000000780000007800001900"
+    "0000000600080000030400000001a00000000200010101ff0803000101010f000100000000000000010100010200010000000000"
+    "01";
+
+std::string hex(ByteSpan bytes) {
+    std::string text;
+    for (const uint8_t b : bytes) {
+        text += "0123456789abcdef"[b >> 4];
+        text += "0123456789abcdef"[b & 15];
+    }
+    return text;
+}
+
 void optionsTests() {
     const OptionsRules kanon = OptionsRules::kanon(3, 0);
     const OptionsRules cartagra = OptionsRules::cartagra(2, 0);
@@ -324,7 +379,9 @@ void optionsTests() {
     CHECK_EQ(OptionsRules::cartagra(2, 2).defaults.languageIndex, 1);
 
     // Every value comes back, whatever it is.
-    for (const OptionsRules& rules : {kanon, cartagra, OptionsRules::summerPockets(1, 1)}) {
+    const OptionsRules lunaria = OptionsRules::lunaria(3, 1), air = OptionsRules::air(3, 1);
+    for (const OptionsRules& rules :
+         {kanon, cartagra, OptionsRules::summerPockets(1, 1), lunaria, air, OptionsRules::loopers(4, 2)}) {
         Options o = rules.defaults;
         o.effectVolume = 1;
         o.characterVolume.back() = 0x1234;
@@ -334,7 +391,7 @@ void optionsTests() {
         o.twoFingers = -1;
         o.languageShown[1] = false;
         o.shortcutMenu = 5;
-        o.own.back() = 1;
+        if (!o.own.empty()) o.own.back() = 1;
         const Bytes bytes = writeOptions(o, rules);
         CHECK_EQ(readLE32(bytes.data()), bytes.size());
         Options back = rules.defaults;
@@ -348,6 +405,24 @@ void optionsTests() {
     CHECK_EQ(writeOptions(kanon.defaults, kanon).size(), size_t{8 + 2 + 24 + 2 + 2 + 3 * 4 + 2 + 24 + 2 + 3 + 2 + 15 + 4 + 2});
     CHECK_EQ(writeOptions(cartagra.defaults, cartagra).size(),
              size_t{8 + 2 + 28 + 2 + 2 + 2 * 4 + 2 + 25 + 2 + 3 + 2 + 15 + 4 + 15});
+    CHECK_EQ(writeOptions(lunaria.defaults, lunaria).size(),
+             size_t{8 + 2 + 24 + 2 + 2 + 3 * 4 + 2 + 25 + 2 + 3 + 2 + 15 + 4 + 1});
+    CHECK_EQ(writeOptions(air.defaults, air).size(),
+             size_t{8 + 2 + 24 + 2 + 2 + 3 * 4 + 2 + 25 + 2 + 3 + 2 + 15 + 4 + 2});
+
+    // The defaults: the bytes the exes' own code writes for them, run in an interpreter; three characters, English.
+    CHECK_EQ(hex(writeOptions(lunaria.defaults, lunaria)), std::string(kLunariaOptions));
+    CHECK_EQ(hex(writeOptions(air.defaults, air)), std::string(kAirOptions));
+    const OptionsRules kanonIn = OptionsRules::kanon(3, 1), cartagraIn = OptionsRules::cartagra(3, 1);
+    CHECK_EQ(hex(writeOptions(kanonIn.defaults, kanonIn)), std::string(kKanonOptions));
+    CHECK_EQ(hex(writeOptions(cartagraIn.defaults, cartagraIn)), std::string(kCartagraOptions));
+
+    CHECK(optionsRulesFor(LucaGame::Air, 1, 1).defaults.own == std::vector<int>{1});
+    CHECK(optionsRulesFor(LucaGame::Lunaria, 1, 1).defaults.own.empty());
+    CHECK(optionsRulesFor(LucaGame::Cartagra, 1, 1).videoVolume);
+    CHECK(optionsRulesFor(LucaGame::Loopers, 1, 1).sameLayoutOnly);
+    CHECK_EQ(optionsRulesFor(LucaGame::SummerPocketsRB, 1, 1).defaults.masterVolume, 0x5800);
+    CHECK(!optionsRulesFor(LucaGame::Kanon, 1, 1).skipSpeed && !optionsRulesFor(LucaGame::Unknown, 1, 1).skipSpeed);
 
     // What a shorter record of an older version doesn't have is the default, except where the exe has a slip.
     Options o;
@@ -359,6 +434,23 @@ void optionsTests() {
     CHECK(o.own == std::vector<int>{0});
     readOptions({}, cartagra, o);
     CHECK(o.own == cartagra.defaults.own && o.videoVolume == 0x6000);
+    readOptions({}, air, o);
+    CHECK(o.own == std::vector<int>{0} && o.musicVolume == 0x18e2 && o.skipSpeed == 8);
+
+    // CARTAGRA.exe's switches are 0 or 1; its first own value isn't one.
+    o = cartagra.defaults;
+    o.own[0] = o.own[1] = o.own[13] = 4;
+    Options switches = cartagra.defaults;
+    readOptions(writeOptions(o, cartagra), cartagra, switches);
+    CHECK(switches.own[0] == 4 && switches.own[1] == 1 && switches.own[13] == 1 && switches.own[2] == 0);
+
+    // The colour for what was read before: off, only choices, both; in LUNARiA.exe on and off.
+    for (int value = 0; value < 3; ++value) {
+        o.readTexts = value;
+        CHECK(coloursReadTexts(o, kanon) == (value == 2) && coloursReadChoices(o, kanon) == (value != 0));
+        if (value == 2) continue;
+        CHECK(coloursReadTexts(o, lunaria) == (value == 0) && coloursReadChoices(o, lunaria) == (value == 0));
+    }
 
     // The characters' volumes count only for as many characters.
     o = kanon.defaults;
@@ -417,6 +509,16 @@ void configFileTests() {
     CHECK(back.fullScreen == 0 && back.fullScreenBefore == 0);
     readConfig2File(writeConfigFile(o, rules), rules, back);  // not that record
     CHECK_EQ(back.windowSize, 0x10);
+
+    // LOOPERS.exe lays its settings out in another way: a file whose blocks aren't as long as ours is left alone.
+    const OptionsRules loopers = OptionsRules::loopers(2, 1);
+    Options other = loopers.defaults;
+    CHECK(!readConfigFile(writeConfigFile(o, rules), loopers, other));
+    readConfig2File(writeConfigRecords({{"config2", {1, 1, 1, 2, 0, 1, 0}}}), loopers, other);
+    CHECK(other.musicVolume == loopers.defaults.musicVolume && other.windowSize == 0 && other.fullScreen == 0);
+    other.musicVolume = 7;
+    Options again = loopers.defaults;
+    CHECK(readConfigFile(writeConfigFile(other, loopers), loopers, again) && again.musicVolume == 7);
 }
 
 // ---- What all saves share ----
@@ -510,6 +612,12 @@ void systemDataTests() {
     cartagra.read({}, start.parts());
     CHECK(start.names[0][1] == u"y" && start.names[1][1] == u"y");
 
+    // A file that ends within a number: the bytes there are count, as in the exes.
+    SystemParts cut(counts, {"one"});
+    SystemData partial(counts);
+    partial.read(ByteSpan(file).first(variables - 2), cut.parts());
+    CHECK(cut.variables.read(16001) == 3000 && cut.variables.read(18001) == 0xfffb);
+
     // The first u32 says how much room there is before the data.
     Bytes withRoom = {2, 0, 0, 0, 55, 66};
     withRoom.insert(withRoom.end(), file.begin() + 4, file.end());
@@ -528,6 +636,7 @@ void savesTests() {
     infoTests();
     saveTests();
     slotTests();
+    slotFormatTests();
     folderTests();
     optionsTests();
     configFileTests();

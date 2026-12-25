@@ -37,6 +37,8 @@ std::string_view commandName(int op) {
     if (op == static_cast<int>(Op::LOG_PAUSE)) return "LOG_PAUSE";
     if (op == static_cast<int>(Op::SCRIPTLINE)) return "SCRIPTLINE";
     if (op == static_cast<int>(Op::COUNTER_SET)) return "COUNTER_SET";
+    if (op == static_cast<int>(Op::OWN_COUNTER_WAIT)) return "COUNTER_WAIT";
+    if (op == static_cast<int>(Op::HAIKEI_SET)) return "HAIKEI_SET";
     return {};
 }
 
@@ -123,9 +125,9 @@ int ScriptDialect::command(Op op) const {
     return op >= Op::OWN_COMMAND ? commands + guess - static_cast<int>(Op::OWN_COMMAND) : -1;
 }
 
-ScriptDialect ScriptDialect::older() { return {}; }
+ScriptDialect ScriptDialect::kanon() { return {}; }
 
-ScriptDialect ScriptDialect::newer() {
+ScriptDialect ScriptDialect::cartagra() {
     ScriptDialect d;
     d.commands = 137;
     d.numbersInExpressions = true;
@@ -140,14 +142,16 @@ ScriptDialect ScriptDialect::newer() {
     d.vibrationMore = true;
     d.replayEndGroups = true;
     d.dialogInMainOnly = true;
+    d.letterStrings = false;
     d.ownStrings = OwnStrings::LastToAll;
     return d;
 }
 
 ScriptDialect ScriptDialect::summerPockets() {
-    // SummerPocketsRB.exe: its scripts decode with the newer kind only, and its command table is as long as
-    // CARTAGRA.exe's. The own strings are what its messages need (fitted). Not checked in SummerPocketsRB.exe.
-    ScriptDialect d = newer();
+    // SummerPocketsRB.exe: its scripts decode with CARTAGRA.exe's kind only, and its command table is as long. The own
+    // strings are what its messages need (fitted). Not checked in SummerPocketsRB.exe.
+    ScriptDialect d = cartagra();
+    d.letterStrings = true;
     d.ownStrings = OwnStrings::PerLanguage;
     d.digitsInNames = true;
     return d;
@@ -155,11 +159,12 @@ ScriptDialect ScriptDialect::summerPockets() {
 
 ScriptDialect ScriptDialect::air() {
     // AIR.exe, command table 0x14045fd40
-    ScriptDialect d = older();
+    ScriptDialect d = kanon();
     d.stringsByScript = true;
     d.wipeEdge = true;
     d.stopAllDelay = true;
     d.ownStrings = OwnStrings::LastToAll;
+    d.own = {Op::EQU, Op::EQU, Op::HAIKEI_SET};
     return d;
 }
 
@@ -168,34 +173,38 @@ ScriptDialect ScriptDialect::lunaria() {
     ScriptDialect d = air();
     d.uvFloats = true;
     d.wideCustomMove = true;
+    d.own = {};
     return d;
 }
 
 ScriptDialect ScriptDialect::loopers() {
     // The numbers are from the exe's table (0x140413860); the operands are LUNARiA.exe's, the nearest in age (guess: not
-    // checked in LOOPERS.exe, whose code is encrypted).
+    // checked in LOOPERS.exe, whose code is encrypted), but for the strings and the times of the builds.
     ScriptDialect d = lunaria();
+    d.stringsByScript = false;  // Data: VARSTR has three numbers and VARSTR_SET one text, as in Kanon.exe
+    d.ownStrings = OwnStrings::AllToFirst;
+    d.buildCounts = true;
     d.commands = 131;
     d.counterWaitCommon = false;
     d.asyncFadeStop = false;
     d.logPause = true;
-    d.own = {Op::EQU, Op::EQU, Op::SCRIPTLINE, Op::COUNTER_SET, Op::COUNTER_WAIT};
+    d.own = {Op::EQU, Op::EQU, Op::SCRIPTLINE, Op::COUNTER_SET, Op::OWN_COUNTER_WAIT};
     return d;
 }
 
 ScriptDialect ScriptDialect::forGame(LucaGame game) {
     switch (game) {
-        case LucaGame::Kanon: return older();
+        case LucaGame::Kanon: return kanon();
         case LucaGame::SummerPocketsRB: return summerPockets();
         case LucaGame::Air: return air();
         case LucaGame::Lunaria: return lunaria();
         case LucaGame::Loopers: return loopers();
-        default: return newer();
+        default: return cartagra();
     }
 }
 
 ScriptDialect ScriptDialect::forCommandCount(int count) {
-    ScriptDialect d = count > 135 ? newer() : older();
+    ScriptDialect d = count > 135 ? cartagra() : kanon();
     d.commands = count;
     return d;
 }
@@ -743,6 +752,16 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             l.i16("on");
             l.i16("frames");
             break;
+        // LOOPERS.exe's two. Fitted: the times are milliseconds since COUNTER_SET, whose four bytes are 0 in its scripts,
+        // as is the second number here.
+        case Op::OWN_COUNTER_WAIT:
+            l.i16("time");
+            l.i16("mode");
+            break;
+        case Op::COUNTER_SET:
+            l.i16("time");
+            l.i16("mode");
+            break;
         case Op::FFSTOP:
             l.s8("mode");
             break;
@@ -1143,7 +1162,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
 
         // ---- nothing is read
         case Op::RETURN: case Op::FARRETURN: case Op::END: case Op::STARTUP_BETGIN: case Op::STARTUP_END:
-        case Op::MESSAGE_CLEAR: case Op::MESSAGE_AR_SET: case Op::LOG_BREAK: case Op::VOICE_STOP:
+        case Op::MESSAGE_CLEAR: case Op::MESSAGE_AR_SET: case Op::HAIKEI_SET: case Op::LOG_BREAK: case Op::VOICE_STOP:
         case Op::WAIT_TEXTFEED: case Op::SKIP_SCOPE_BEGIN: case Op::SKIP_SCOPE_END: case Op::BGM_WAIT_START:
         case Op::BGM_WAIT_FADE: case Op::BGM_PUSH: case Op::BGM_POP: case Op::BGM_ASYNC_FADE_STOP: case Op::VIB_FILE:
         case Op::VIB_STOP: case Op::SAVE_THUMBNAIL:

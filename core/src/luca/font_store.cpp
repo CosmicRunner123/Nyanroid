@@ -45,21 +45,6 @@ TextFonts::List patchList(bool chinese) { return chinese ? TextFonts::kChinesePa
 
 // ---- The games ----
 
-TextRules textRulesFor(LucaGame game) {
-    switch (game) {
-        case LucaGame::Cartagra:
-        case LucaGame::Air: return TextRules::kCartagra;
-        // LUNARiA.exe and SummerPocketsRB.exe have Kanon.exe's character tables with the no-break space in them; for
-        // LOOPERS.exe that is a guess (its nearest neighbour).
-        case LucaGame::SummerPocketsRB:
-        case LucaGame::Lunaria:
-        case LucaGame::Loopers: return TextRules::kSummerPockets;
-        case LucaGame::Kanon:
-        case LucaGame::Unknown: break;
-    }
-    return TextRules::kKanon;
-}
-
 TextDrawRules textDrawRulesFor(LucaGame game) {
     TextDrawRules r;
     switch (game) {
@@ -116,7 +101,6 @@ FontStore::FontStore(Services& services)
     : defaults(textDefaultsFor(services.game)), services_(services), rules_(textDrawRulesFor(services.game)), sheets_(std::make_unique<Sheets>()) {
     fonts_.kern.wide = services.width == 1920;  // Kanon.exe 0x1400efa90
     fonts_.kern.rules = defaults.rules;
-    fonts_.kern.emDashJoins = fonts_.kern.quotesUnkerned = rules_.emDashJoins;
     fonts_.language = static_cast<int>(services.language);
     emptyFont_.glyphs.assign(0x10000, 0);
 }

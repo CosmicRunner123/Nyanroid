@@ -89,6 +89,9 @@ struct ScriptBuildTimes {
     std::vector<int32_t> times;  // the first one is script 1's (Kanon.exe 0x1401f60c0)
 
     static ScriptBuildTimes parse(ByteSpan file);
+    // `_build_count` of LOOPERS: 16 bits per script and nothing in front of them; the languages stay 0 (Data: the file
+    // has exactly one number for each script before it. Not checked in LOOPERS.exe).
+    static ScriptBuildTimes parseCounts(ByteSpan file);
     int32_t of(int number) const {
         return number > 0 && static_cast<size_t>(number) <= times.size() ? times[static_cast<size_t>(number) - 1] : 0;
     }

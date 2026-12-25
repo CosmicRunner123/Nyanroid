@@ -12,6 +12,7 @@
 namespace nyan::luca {
 
 class GameFiles;
+enum class LucaGame;  // exe_image.hpp
 
 // The sounds of the Luca System: which file plays on which channel, how loud, and when it ends.
 //
@@ -25,8 +26,9 @@ class GameFiles;
 // Everything here runs on one thread. The exe has a thread per file, which looks at the fades about once a millisecond;
 // here tick() does what they do.
 //
-// The two exes compute the same volumes; SoundRules holds where they differ. SummerPocketsRB.exe's code can't be read:
-// nothing here is checked in it.
+// All exes compute the same volumes; SoundRules holds where they differ. The code was read in Kanon.exe and
+// CARTAGRA.exe and compared function by function in LUNARiA.exe and AIR.exe. The code of SummerPocketsRB.exe and
+// LOOPERS.exe can't be read: nothing here is checked in them.
 
 enum class SoundArchive : uint8_t { Music, Effect, Voice, System };
 
@@ -72,9 +74,10 @@ public:
     virtual void stop(int handle) = 0;
 };
 
-// What DirectSound plays for the gain and pan the exe gives it (Kanon.exe 0x140295800, CARTAGRA.exe 0x1402f9c20): both
-// become whole hundredths of a dB, and the pan only lowers the far side. The exe multiplies the pan by 10000, so only
-// -1 (left), 0 and 1 (right) make sense; Windows refuses a value above, and the sound stays in the middle.
+// What DirectSound plays for the gain and pan the exe gives it (Kanon.exe 0x140295800, CARTAGRA.exe 0x1402f9c20,
+// LUNARiA.exe 0x140284e20, AIR.exe 0x140295a40): both become whole hundredths of a dB, and the pan only lowers the far
+// side. The exe multiplies the pan by 10000, so only -1 (left), 0 and 1 (right) make sense; Windows refuses a value
+// above, and the sound stays in the middle.
 struct DirectSoundLevel {
     int volume = 0;  // 0 = full .. -10000 = silent
     int pan = 0;     // -10000 = left only .. 10000 = right only
@@ -112,20 +115,47 @@ struct SoundSettings {
 // Where the exes differ.
 struct SoundRules {
     // false (Kanon.exe): a fade that is to start later is kept by the channel and starts when its time has come.
-    // true (CARTAGRA.exe): the fade itself waits, and a fade to a stop that begins during another fade-out goes on
-    // sinking with that one. SE with every channel has a delay there, and skipping leaves the delay as it is.
+    // true (the others): the fade itself waits (slot 11 of the class cSoundCodec: CARTAGRA.exe 0x1401b58f0, LUNARiA.exe
+    // 0x140153ec0, AIR.exe 0x1401596f0). A fade to a stop for good has no delay there, but SE has one when it stops
+    // every channel.
     bool fadesWait = false;
+    // CARTAGRA.exe: a fade to a stop that begins during another fade-out goes on sinking with that one (slots 12 and
+    // 16: 0x1401b5ab0, 0x1401b5e90). The others go on from the volume there was at that moment (LUNARiA.exe 0x140154080
+    // and 0x140154430, AIR.exe 0x1401598b0 and 0x140159c60).
+    bool stopSinksWithFade = false;
     // CARTAGRA.exe: the command SE_WAIT also waits for an effect that was asked for and hasn't started yet, whichever
     // file it is and even if it loops.
     bool waitForStart = false;
-    // CARTAGRA.exe: the voice of a text that is only logged doesn't start during the fastest skip.
+    // All but Kanon.exe: the voice of a text that is only logged doesn't start during the fastest skip (LUNARiA.exe
+    // 0x1401b82a0, AIR.exe 0x1401bff40). There the message window leaves out its voice then as well, so it has to ask
+    // for this rule before startMessageVoice().
     bool hardSkipDropsLogVoice = false;
+    // AIR.exe (the command SE, 0x140195ee0): an effect without a channel of its own first ends, at once, every effect
+    // in 16..23 that isn't a loop, so only the last one of them is heard.
+    bool oneAutomaticEffect = false;
+    // AIR.exe (0x140195f6b, 0x14019663a): SE as a stop skips the fade by the stricter skip test in any case; elsewhere
+    // the command's fourth operand decides between that one and the second test.
+    bool stopsByStrictSkip = false;
+    // AIR.exe (0x1401ff430 with 0x14003ddd0): when a state was put back and its music isn't the one that plays, the
+    // script's fade of the music volume is over at once.
+    bool newMusicEndsFade = false;
 
-    // For SummerPocketsRB.exe too, whose code can't be read. fitted: by its table of functions, which is plain, 29 of
-    // the 42 behind this file are as long as CARTAGRA.exe's (11 as long as Kanon.exe's), and its fades have the longer
-    // form. guess: the other two rules.
-    static SoundRules cartagra() { return {true, true, true}; }
+    static SoundRules kanon() { return {}; }
+    static SoundRules cartagra() { return {true, true, true, true, false, false, false}; }
+    static SoundRules lunaria() { return {true, false, false, true, false, false, false}; }
+    static SoundRules air() { return {true, false, false, true, true, true, true}; }
+    // Not checked in SummerPocketsRB.exe. fitted: by its table of functions, which is plain. 17 of the 27 functions of
+    // a sound are as long as CARTAGRA.exe's (15 as LUNARiA.exe's, 8 as Kanon.exe's), among them the one that clears how
+    // far the first fade was (slot 13: 195 bytes, 188 without that), and it has the test for the fastest skip that
+    // Kanon.exe lacks. guess: SE_WAIT and AIR.exe's own rules, as the other three; the game's only SE_WAIT behaves the
+    // same either way.
+    static SoundRules summerPockets() { return {true, true, false, true, false, false, false}; }
+    // Not checked in LOOPERS.exe. fitted: Kanon.exe's, by the lengths of its functions: those for the volume and the
+    // fades of a file have Kanon.exe's lengths, not the longer ones with a delay, and like Kanon.exe it lacks the test
+    // for the fastest skip that the logged voices need. No stop in its scripts has a delay.
+    static SoundRules loopers() { return {}; }
 };
+SoundRules soundRulesFor(LucaGame game);  // Kanon's for an unknown one
 
 // What the rest of the engine tells the sounds, once per frame.
 struct SoundFrame {
@@ -167,9 +197,11 @@ struct VolumeFade {
     int ease = 0;       // 0 even, 1 slow start, 2 slow end, 3 both
 
     void set(float v) { *this = VolumeFade{v, 0, 0, 0, 0, 0, ease}; }
-    // Kanon.exe 0x140025de0. No frames: at once.
+    // Kanon.exe 0x140025de0, CARTAGRA.exe 0x1400307b0, LUNARiA.exe 0x140027df0, AIR.exe 0x1400265d0. No frames: at
+    // once.
     void fadeTo(float target, int frames, int easing = 0);
-    // Moves it on by the frames that have passed. Kanon.exe 0x140025ef0.
+    // Moves it on by the frames that have passed. Kanon.exe 0x140025ef0, CARTAGRA.exe 0x1400308c0, LUNARiA.exe
+    // 0x140027f00, AIR.exe 0x1400266e0.
     void update(float step);
 };
 
@@ -191,31 +223,36 @@ public:
         int endMs = 0;      // stop there; 0 = the file's end
     };
 
-    // Kanon.exe 0x140154f20, CARTAGRA.exe 0x1401b1c20. False: refused, try again later. A loop that plays already goes
-    // on; if it is fading out, it starts again, or its fade is taken back while the script goes back or jumps.
-    // An id no archive holds does nothing.
+    // Kanon.exe 0x140154f20, CARTAGRA.exe 0x1401b1c20, LUNARiA.exe 0x140150390, AIR.exe 0x140155a10. False: refused,
+    // try again later. A loop that plays already goes on; if it is fading out, it starts again, or its fade is taken
+    // back while the script goes back or jumps. An id no archive holds does nothing.
     bool play(const Request& request);
-    // The same, but what sounds fades out over a second while the new one starts (Kanon.exe 0x1401554b0).
+    // The same, but what sounds fades out over a second while the new one starts (Kanon.exe 0x1401554b0, CARTAGRA.exe
+    // 0x1401b2170, LUNARiA.exe 0x140150910, AIR.exe 0x140155f90).
     bool crossFade(const Request& request);
     // For the next start; to be called before play() (fade in) or after it (delay). They stay until a sound starts.
     void setFadeIn(int ms) { next_.fadeInMs = ms; }
     void setDelay(int ms) { next_.delayMs = ms; }
 
-    // Kanon.exe 0x1401558a0, CARTAGRA.exe 0x1401b2530: with frames a fade-out, otherwise the end at once; then a sound
-    // that was asked for is forgotten, too.
+    // Kanon.exe 0x1401558a0, CARTAGRA.exe 0x1401b2530, LUNARiA.exe 0x140150d00, AIR.exe 0x140156350: with frames a
+    // fade-out, otherwise the end at once; then a sound that was asked for is forgotten, too.
     void stop(int frames = 0);
-    // Kanon.exe 0x140155a30, CARTAGRA.exe 0x1401b2680: fades out and stops. A later play() of the same loop can take
-    // the fade back. delay: frames before it starts.
+    // Kanon.exe 0x140155a30, CARTAGRA.exe 0x1401b2680, LUNARiA.exe 0x140150e90, AIR.exe 0x1401564a0: fades out and
+    // stops. A later play() of the same loop can take the fade back. delay: frames before it starts.
     void fadeOut(int frames, int delay = 0);
-    // Kanon.exe 0x140155db0, CARTAGRA.exe 0x1401b2a50: fades out for good.
+    // Kanon.exe 0x140155db0, CARTAGRA.exe 0x1401b2a50, LUNARiA.exe 0x140151260, AIR.exe 0x140156870: fades out for
+    // good.
     void fadeOutStop(int frames, int delay = 0);
-    // Takes fade-outs back that are not for good (Kanon.exe 0x140155bd0).
+    // Takes fade-outs back that are not for good (Kanon.exe 0x140155bd0, CARTAGRA.exe 0x1401b2870, LUNARiA.exe
+    // 0x140151080, AIR.exe 0x140156690).
     void cancelFadeOut();
     // Turns those into ones for good (slot 13 of every file).
     void keepFadingOut();
-    // A fade-out for good that has more than `ms` left ends now (Kanon.exe 0x140155ce0).
+    // A fade-out for good that has more than `ms` left ends now (Kanon.exe 0x140155ce0, CARTAGRA.exe 0x1401b2980,
+    // LUNARiA.exe 0x140151190, AIR.exe 0x1401567a0).
     void endFade(int ms);
-    // While a cross fade runs: ends it, only the new sound stays (Kanon.exe 0x1401564a0).
+    // While a cross fade runs: ends it, only the new sound stays (Kanon.exe 0x1401564a0, CARTAGRA.exe 0x1401b3100,
+    // LUNARiA.exe 0x140151910, AIR.exe 0x140156f20).
     void endCrossFade();
 
     bool busy() const { return state_ != 0; }
@@ -235,10 +272,13 @@ public:
     bool scriptWaits() const { return state_ != 0 && now_.once; }  // it was played with mode 1
     float gain() const { return now_.gain; }
     void setOnce(bool once) { now_.once = once; }
-    // Milliseconds since it was heard first, -1 if it isn't sounding (Kanon.exe 0x140157e30).
+    // Milliseconds since it was heard first, -1 if it isn't sounding (Kanon.exe 0x140157e30, CARTAGRA.exe 0x1401b4ab0,
+    // LUNARiA.exe 0x1401530a0, AIR.exe 0x140158800).
     double position() const;
-    // Milliseconds since the last sound ended, 0 while something sounds. After a stop: see SoundFrame::gap.
-    // The message log waits by it before it plays the next voice (Kanon.exe 0x140157f20, 0x140033980).
+    // Milliseconds since the last sound ended, 0 while something sounds. After a stop: see SoundFrame::gap. The message
+    // log waits by it before it plays the next voice (Kanon.exe 0x140157f20, CARTAGRA.exe 0x1401b4b70, LUNARiA.exe
+    // 0x140153160, AIR.exe 0x1401588c0; the log: Kanon.exe
+    // 0x140033980).
     double sinceEnd() const;
 
     // While it is set, the script's volume comes from there (the object's +0x390).
@@ -247,7 +287,8 @@ public:
 
     // The character who speaks in the sound that plays, -1 = none.
     int speaker() const { return speaker_; }
-    // 0..32768: what the options, the character and the script's volume leave of the sound (Kanon.exe 0x140156670).
+    // 0..32768: what the options, the character and the script's volume leave of the sound (Kanon.exe 0x140156670,
+    // CARTAGRA.exe 0x1401b32a0, LUNARiA.exe 0x140151ab0, AIR.exe 0x1401570c0).
     float level() const { return level_; }
     // The same with the file's own levels and the fades, of what sounds (0 if nothing).
     int loudness() const;
@@ -304,7 +345,7 @@ private:
         SoundTimer stopTimer;
         int stopLength = 0;
         int stopFrom = 0;      // the volume it starts from
-        double outAtStop = 0;  // CARTAGRA.exe: how far fade A was then
+        double outAtStop = 0;  // SoundRules::stopSinksWithFade: how far fade A was then
         bool fadesOut() const { return out < 0 || out == 2 || stop < 0 || stop == 2; }
     };
 
@@ -373,8 +414,9 @@ public:
 
     SoundSettings settings;
 
-    // Once per frame: every channel starts what is due and ends what is over (Kanon.exe 0x140157d20).
-    // The exe does it twice per frame, before and after the tasks ran.
+    // Once per frame: every channel starts what is due and ends what is over (Kanon.exe 0x140157d20, CARTAGRA.exe
+    // 0x1401b4990, LUNARiA.exe 0x140152f80, AIR.exe 0x1401586e0). The exe does it twice per frame, before and after the
+    // tasks ran.
     void update(const SoundFrame& frame);
     // The part the exe's sound threads do: starts files, moves fades on, sets the levels. update() does it too; between
     // frames it may be called as often as the volumes are to follow the fades.
@@ -492,11 +534,12 @@ public:
     std::function<void(int id)> heard;
 
     // --- What the commands are made of -------------------------------------------------------------------------------
-    // Kanon.exe 0x14009aad0, CARTAGRA.exe 0x1400f41c0.
+    // Kanon.exe 0x14009aad0, CARTAGRA.exe 0x1400f41c0, LUNARiA.exe 0x14009aac0, AIR.exe 0x14009ae40.
     void playMusic(int id, int mode, float volume, int delayMs = 0);
-    // Kanon.exe 0x14009ac60, CARTAGRA.exe 0x1400f4370.
+    // Kanon.exe 0x14009ac60, CARTAGRA.exe 0x1400f4370, LUNARiA.exe 0x14009ac50, AIR.exe 0x14009afd0.
     void crossFadeMusic(int id, float volume, int frames);
-    // Kanon.exe 0x14009adf0, CARTAGRA.exe 0x1400f4520. No frames: 8, for good.
+    // Kanon.exe 0x14009adf0, CARTAGRA.exe 0x1400f4520, LUNARiA.exe 0x14009ade0, AIR.exe 0x14009b160. No frames: 8, for
+    // good.
     void stopMusic(int frames, bool forGood);
 
     struct Effect {
@@ -509,13 +552,15 @@ public:
         int delayMs = 0;
         int endMs = 0;
     };
-    // Kanon.exe 0x14009af20, CARTAGRA.exe 0x1400f4620. The channel, or -1 if it was refused.
+    // Kanon.exe 0x14009af20, CARTAGRA.exe 0x1400f4620, LUNARiA.exe 0x14009aee0, AIR.exe 0x14009b260. The channel, or -1
+    // if it was refused.
     int playEffect(const Effect& effect);
-    // Kanon.exe 0x14009b5c0, CARTAGRA.exe 0x1400f4df0.
+    // Kanon.exe 0x14009b5c0, CARTAGRA.exe 0x1400f4df0, LUNARiA.exe 0x14009b580, AIR.exe 0x14009b910.
     void stopEffect(int channel, int frames, int delay);
-    // Kanon.exe 0x14009b640, CARTAGRA.exe 0x1400f4e70.
+    // Kanon.exe 0x14009b640, CARTAGRA.exe 0x1400f4e70, LUNARiA.exe 0x14009b600, AIR.exe 0x14009b990.
     void stopVoices(int frames = 8);
-    // A free channel of 16..23, -1 if there is none (Kanon.exe 0x14018b660, CARTAGRA.exe 0x1401ebbb0).
+    // A free channel of 16..23, -1 if there is none (Kanon.exe 0x14018b660, CARTAGRA.exe 0x1401ebbb0, LUNARiA.exe
+    // 0x140187670, AIR.exe 0x14018ccc0).
     int pickEffect(uint32_t taken) const;
 
     // --- The commands ------------------------------------------------------------------------------------------------
@@ -574,13 +619,19 @@ public:
     // here, with the next message that has a voice.
     SoundNext messageVoice(int id, bool voiceGoesOn);
     // When the text opens, unless it is being skipped (part of slot 12 of the class cMessageWin: Kanon.exe 0x1401d0a80,
-    // CARTAGRA.exe 0x140233fb0). False: the voice before still fades out, try again next frame.
+    // CARTAGRA.exe 0x140233fb0, LUNARiA.exe 0x1401ce000, AIR.exe 0x1401d5f40). False: the voice before still fades out,
+    // try again next frame.
     bool startMessageVoice(int id);
-    // The voice of a text that is only logged (43), Kanon.exe 0x1401bb300, CARTAGRA.exe 0x14021cb00: on that voice
-    // channel, or on a free one if it is below 0 or the old voices have to go. Returns the channel.
+    // The voice of a text that is only logged (43), Kanon.exe 0x1401bb300, CARTAGRA.exe 0x14021cb00, LUNARiA.exe
+    // 0x1401b82a0, AIR.exe 0x1401bff40: on that voice channel, or on a free one if it is below 0 or the old voices have
+    // to go. Returns the channel.
     int logVoice(int channel, int id, bool voiceGoesOn);
+    // The first half of it, for a voice that has to wait (the save menu is open): ends the old ones, picks the channel.
+    int logVoiceChannel(int channel, bool voiceGoesOn);
 
-    void vibrationStop();                                    // 129: also ends the effects that belong to a rumble
+    // 129, and 127 without strength or while skipping (the second skip test): also ends the effects that belong to a
+    // rumble, the ones with a gain below 0.
+    void vibrationStop();
 
     // --- Every frame, before the script runs commands (Kanon.exe 0x1401f96a0 and 0x1401fb960) ------------------------
     // Moves the volumes on. `running`: the script isn't held (its effects follow the records' volumes only then).
@@ -591,10 +642,13 @@ public:
     // Once after a state was put back: the music the record names. True if this has to wait for the old one to fade.
     // `stepBack`: it went back by one text (+0xf07c). `idBefore`: the music's id before (+0x6508).
     bool keepMusic(bool restored, bool stepBack, int idBefore);
+    // When a jump forward is over (+0xf0c0 is 7): the music the record names, while the old one still fades out.
+    void musicAfterJump();
     // An effect with mode 1 holds the script until it ends. True while one does.
     bool waitForOnce();
     // When a state is put back, right after the records are the old ones again: ends what they don't name (Kanon.exe
-    // 0x140204e60). `before`: the effects' records as they were. True if keepMusic() is needed.
+    // 0x140204e60, CARTAGRA.exe 0x14026a720, LUNARiA.exe 0x1402021b0, AIR.exe 0x14020ac80). `before`: the effects'
+    // records as they were. True if keepMusic() is needed.
     bool restore(const std::array<SoundRecord, SoundPlayer::kEffects>& before, bool stepBack);
 
 private:
@@ -605,12 +659,15 @@ private:
     uint32_t frameTaken_ = 0;  // channels playEffect() has picked itself in this frame (Kanon.exe 0x140593b20)
 };
 
-// The level of a movie's sound (class task::cMovie, Kanon.exe 0x1402d3060, CARTAGRA.exe 0x1403357b0), 0..1.
+// The level of a movie's sound (class task::cMovie, Kanon.exe 0x1402d3060, CARTAGRA.exe 0x1403357b0, slot 12 in
+// LUNARiA.exe and AIR.exe 0x1402d1590), 0..1.
 struct MovieLevel {
-    int music = 0x1400;  // the option it follows: the music's; CARTAGRA.exe: the videos', and the music's while the
-                         // movie fades out. fitted: the music's for SummerPocketsRB.exe, whose options have no volume
-                         // for videos
-    int musicDefault = 0x1400;  // what the music's option is by default; a movie is at full level from there on
+    int music = 0x1400;  // the option it follows: the music's (Kanon.exe, LUNARiA.exe, AIR.exe); CARTAGRA.exe: the
+                         // videos', and the music's while the movie fades out. fitted: the music's for
+                         // SummerPocketsRB.exe, whose options have no volume for videos. guess: for LOOPERS.exe, too
+    // What that option is by default (OptionsRules::defaults); a movie is at full level from there on. 0x1400 in
+    // Kanon.exe, 0x2800 in CARTAGRA.exe, 0x1c00 in LUNARiA.exe, 0x18e2 in AIR.exe.
+    int musicDefault = 0x1400;
     int variable = 0;           // variable 30023: sixteenths to add
     std::optional<int> quarterDb;  // from _movie_adjust, if the movie has a number (GameFiles::findMovie())
     float operand = 1;          // the command's

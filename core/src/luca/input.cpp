@@ -6,6 +6,8 @@
 #include <initializer_list>
 #include <limits>
 
+#include "nyan/luca/exe_image.hpp"
+
 namespace nyan::luca {
 namespace {
 
@@ -30,7 +32,8 @@ constexpr std::array<Key, kAssignableKeys> kKanonPlaces = {
     Key::RewindOnce,   Key::Language,                                                               // 75
 };
 
-// No F5 to F8 in the row of function keys: with the pad's fastest skipping and rewinding they share the last places.
+// No F4 to F8 in the row of function keys. The bits of F5 to F8 have the last places, for the buttons of the pad that
+// were given the fastest skipping and rewinding: the exe doesn't ask the keyboard for these keys (InputRules).
 constexpr std::array<Key, kAssignableKeys> kCartagraPlaces = {
     Key::PadL1,        Key::PadR1,        Key::None,         Key::None,         Key::Up,            // 0
     Key::Down,         Key::Left,         Key::Right,        Key::StickUp,      Key::StickDown,     // 5
@@ -164,13 +167,14 @@ bool Mouse::update(const InputFrame& frame, Pointers& pointers, int width, int h
     if (event) lastEvent_ = frame.now;
 
     const Point before{x, y};
+    previous = before;
     if (event || raw_[Left].counts || raw_[Right].counts) {
         x = reported_.x;
         y = reported_.y;
     }
     // Windows makes mouse events out of touches; those don't count.
     const bool touching = pointers[0].touching && !pointers[0].used;
-    moved = !touching && (x != before.x || y != before.y);
+    moved = changedPlace = !touching && (x != before.x || y != before.y);
     if (!touching && reported_ != seen_) pointers.isMouse = true;
     seen_ = reported_;
     inside = x >= 0.0f && x < static_cast<float>(width) && y >= 0.0f && y < static_cast<float>(height);
@@ -244,6 +248,7 @@ bool Mouse::update(const InputFrame& frame, Pointers& pointers, int width, int h
 void Keys::set(int id, bool pad, uint64_t keys, bool down) {
     const auto key = std::find_if(physical_.begin(), physical_.end(),
                                   [&](const Physical& p) { return p.id == id && p.pad == pad; });
+    if (!pad) keys &= ~unread_;
     if (key == physical_.end()) {
         if (down) physical_.push_back({id, pad, keys, true, true});
         return;
@@ -1026,8 +1031,55 @@ void TouchAreas::unlink() {
 
 // ---- Input
 
+namespace {
+// Kanon.exe 0x14014ac70 takes no notice of keys used along with the mouse; the later exes (CARTAGRA.exe 0x1401a7960,
+// AIR.exe 0x14014b760, LUNARiA.exe 0x140145f80) leave different ones out.
+constexpr uint64_t kKanonCompanions = bits(Key::L, Key::Z, Key::X, Key::C);
+constexpr uint64_t kCartagraCompanions = bits(Key::L, Key::Ctrl, Key::Q, Key::E, Key::Z, Key::X, Key::C);
+constexpr uint64_t kF5ToF8 = bits(Key::F5, Key::F6, Key::F7, Key::F8);
+}  // namespace
+
+// Keys: 0x140468c30, 0x140286000. Pad and stick: 0x140057770, 0x1402869c0, 0x140286b30. Fingers: 0x1402a3350.
+InputRules InputRules::kanon() { return {&kKanonKeys, 0, kKanonCompanions, true, false, false}; }
+
+// 0x1404d3dd0, 0x1402e8fb0; 0x1400a85b0, 0x1402e99c0, 0x1402e9b30; 0x140307c70.
+InputRules InputRules::cartagra() {
+    return {&kCartagraKeys, bit(Key::F4) | kF5ToF8, kCartagraCompanions, true, true, true};
+}
+
+// Not checked in SummerPocketsRB.exe but for the key list at 0x1406bbed0: CARTAGRA.exe's rules. The function that sets
+// up the keys (0x14018c670) and those behind the gestures (0x1402ed990) are as long as there and not as long as in the
+// other exes; the stick's functions (0x1402d14e0, 0x1402d1650) are as long as in all that hide the cursor.
+InputRules InputRules::summerPockets() {
+    return {&kSummerPocketsKeys, kF5ToF8, kCartagraCompanions, true, true, true};
+}
+
+// 0x14045fab0, 0x140286880; 0x140056510, 0x140287260, 0x1402873d0; 0x1402a3630.
+InputRules InputRules::air() { return {&kSummerPocketsKeys, kF5ToF8, kKanonCompanions, true, false, true}; }
+
+// 0x1404654d0, 0x140275b50; 0x140056420, 0x140276560, 0x1402766c0; 0x140292780.
+InputRules InputRules::lunaria() { return {&kSummerPocketsKeys, kF5ToF8, kKanonCompanions, false, false, false}; }
+
+// Not checked in LOOPERS.exe but for the key list at 0x140413590. The stick's functions (0x140236400, 0x140236560) are
+// as long as those of LUNARiA.exe, so they should leave the cursor alone, too.
+InputRules InputRules::loopers() { return {&kKanonKeys, 0, kKanonCompanions, false, false, false}; }
+
+InputRules inputRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Cartagra: return InputRules::cartagra();
+        case LucaGame::SummerPocketsRB: return InputRules::summerPockets();
+        case LucaGame::Air: return InputRules::air();
+        case LucaGame::Lunaria: return InputRules::lunaria();
+        case LucaGame::Loopers: return InputRules::loopers();
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return InputRules::kanon();
+}
+
 Input::Input(const InputRules& rules, int width, int height) : rules_(rules), width_(width), height_(height) {
     keys.list_ = rules_.keys;
+    keys.unread_ = rules_.unreadKeys;
     std::copy(rules_.keys->defaults.begin(), rules_.keys->defaults.end(), keys.assigned.begin());
     pointers.input_ = this;
     setOptions(options_);
@@ -1045,7 +1097,7 @@ void Input::use(Device newDevice) {
 void Input::readMouse(const InputFrame& frame) { active = mouse.update(frame, pointers, width_, height_); }
 
 void Input::readKeysAndTouch(const InputFrame& frame) {
-    if (frame.alive && keys.padInUse()) hideCursor();
+    if (rules_.padHidesCursor && frame.alive && keys.padInUse()) hideCursor();
     keys.update(frame, mouse.wheel);
     const uint64_t held = keys.held & ~bits(Key::WheelUp, Key::WheelDown);
     if (held != 0) active = true;

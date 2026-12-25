@@ -14,8 +14,10 @@
 namespace nyan::luca {
 
 // The tables in PARAM.PAK. Each is a file of the scripts' manager and found by its name:
-//   _cggallery, _voice_param, _char_volume, _se_adjust, _movie_adjust, _se_used in every game,
-//   _music_adjust in Kanon, _samplevoice_volume in Cartagra.
+//   _cggallery (LOOPERS: _cgmode), _voice_param, _char_volume and _se_used in every game,
+//   _se_adjust and _movie_adjust in every one but AIR, _music_adjust in Kanon, AIR, LUNARiA and LOOPERS,
+//   _samplevoice_volume in Cartagra and LUNARiA.
+// Every exe has all the names; which tables there are is up to the game.
 // The functions here take a table's bytes and say what is in it. They throw nyan::Error only for counts that can't be
 // right.
 
@@ -42,7 +44,8 @@ private:
     size_t pos_ = 0;
 };
 
-// ---- _cggallery (Kanon.exe 0x14001ea90, CARTAGRA.exe 0x140022970) ----
+// ---- _cggallery (Kanon.exe 0x14001ea90, CARTAGRA.exe 0x140022970, the same in LUNARiA.exe 0x140020d00 and AIR.exe
+// 0x14001eb60; LOOPERS' _cgmode has the same layout, not checked in LOOPERS.exe) ----
 
 struct CgGallery {
     struct Page {
@@ -71,7 +74,8 @@ void applyCgGallery(const CgGallery& gallery, GameFiles& files);
 int galleryPicture(const CgGallery& gallery, int page, int slot, int number,
                    const std::function<bool(int picture)>& seen);
 
-// ---- _voice_param (Kanon.exe 0x14009b690, CARTAGRA.exe 0x1400f4f30) ----
+// ---- _voice_param (Kanon.exe 0x14009b690, CARTAGRA.exe 0x1400f4f30, LUNARiA.exe 0x14009b650,
+// AIR.exe 0x14009b9e0)
 
 struct VoiceTable {
     struct Character {
@@ -91,7 +95,8 @@ struct VoiceTable {
     std::unordered_map<std::string, int> numbers;
     std::vector<Run> runs;  // point into the table's data
 };
-VoiceTable readVoiceTable(TableReader& table);
+// `languageCount`: FileRules::voiceLanguageCount.
+VoiceTable readVoiceTable(TableReader& table, bool languageCount = true);
 
 // Stores the values with the voices and sound effects.
 void applyVoiceTable(const VoiceTable& table, GameFiles& files);
@@ -104,7 +109,8 @@ std::vector<std::vector<int8_t>> readCharacterVolumes(TableReader& table, int ch
 
 // ---- The tables for single sounds and movies ----
 
-// _music_adjust and _se_adjust (Kanon.exe 0x14008cf40, CARTAGRA.exe 0x1400e3d40).
+// _music_adjust and _se_adjust (Kanon.exe 0x14008cf40, CARTAGRA.exe 0x1400e3d40, LUNARiA.exe 0x14008c3f0, AIR.exe
+// 0x14008d070).
 struct SoundVolume {
     int id = 0;
     int8_t quarterDb = 0;

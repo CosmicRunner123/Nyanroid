@@ -13,6 +13,7 @@
 
 #include "check.hpp"
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/input.hpp"
@@ -843,6 +844,46 @@ void openMenusTakeTheInput() {
     CHECK(w.tasks.active() == &save);
 }
 
+// LUNARiA.exe leaves the children out when it looks for the active task: they get the input a frame later.
+void childrenTakeTheInputAtOnce() {
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::SummerPocketsRB, LucaGame::Air,
+                                LucaGame::Lunaria, LucaGame::Loopers}) {
+        const TaskRules rules = taskRulesFor(game);
+        const bool atOnce = game != LucaGame::Lunaria && game != LucaGame::Loopers;
+        World w(rules);
+        LogTask& save = w.task("V");
+        LogTask& menu = w.task("M");
+        for (LogTask* t : {&save, &menu}) t->notes = false;
+        save.takesInput = menu.takesInput = true;
+        w.app.onInit = [&] {
+            w.tasks.add(save, "task::Save");
+            w.tasks.add(menu, "task::Menu");
+        };
+        menu.onInit = [&] { w.tasks.add(save, "task::Save"); };
+        w.frame();
+        save.start();
+        menu.start();
+        CHECK(w.tasks.active() == (atOnce ? &save : &menu));
+        w.frame();
+        CHECK(w.tasks.active() == &save);
+    }
+}
+
+// Which exe tells its tasks what (their method tables: 83 methods in Kanon.exe, 85, 84, 84, 84, and 82).
+void exesDifferInTheirCalls() {
+    const auto rules = [](LucaGame game) {
+        const TaskRules r = taskRulesFor(game);
+        return (r.afterBackToTitle ? 1 : 0) | (r.drawsBackdrop ? 2 : 0) | (r.childTakesInput ? 4 : 0);
+    };
+    CHECK_EQ(rules(LucaGame::Kanon), 4);
+    CHECK_EQ(rules(LucaGame::Unknown), 4);
+    CHECK_EQ(rules(LucaGame::Cartagra), 7);
+    CHECK_EQ(rules(LucaGame::SummerPocketsRB), 7);
+    CHECK_EQ(rules(LucaGame::Air), 5);
+    CHECK_EQ(rules(LucaGame::Lunaria), 1);
+    CHECK_EQ(rules(LucaGame::Loopers), 0);
+}
+
 void mainWaitsForFiles() {
     World w;
     LogTask& a = w.task("A");
@@ -1156,10 +1197,13 @@ void questionsAreKeptForAFrame() {
     World w;
     LogTask& a = w.task("A");
     LogTask& b = w.task("B");
-    a.notes = b.notes = false;
+    LogTask& game = w.task("Game");
+    a.notes = b.notes = game.notes = false;
     w.app.onInit = [&] {
         w.tasks.add(a, "task::A");
         w.tasks.add(b, "task::B");
+        w.tasks.addGameTask(game, "task::Game");
+        w.tasks.numberGameTasks({});
     };
     w.frame();
     a.rule(TaskRule::NoLog) = true;
@@ -1172,6 +1216,9 @@ void questionsAreKeptForAFrame() {
     w.frame();
     CHECK(w.tasks.anyTask(TaskRule::NoLog));
     CHECK(!w.tasks.anyTask(TaskRule::NoMenus));
+    game.start();
+    w.tasks.endGameTasks();
+    CHECK(game.state() == FiberTask::State::Closed && a.state() == FiberTask::State::Started);
     // endAll leaves those that ask for it.
     b.survivesEndAll = true;
     w.app.survivesEndAll = true;
@@ -1458,6 +1505,8 @@ void taskTests() {
     bootRunsEveryInit();
     startsAndEndsFollowTheOrder();
     openMenusTakeTheInput();
+    childrenTakeTheInputAtOnce();
+    exesDifferInTheirCalls();
     mainWaitsForFiles();
     openingPhasesTakeTheirFrames();
     framesCallEverythingInOrder();
@@ -1713,7 +1762,7 @@ void keysHaveActions() {
     };
     Hands kanon;
     Hands cartagra(InputRules::cartagra());
-    Hands summer(InputRules::cartagra(kSummerPocketsKeys));
+    Hands summer(InputRules::summerPockets());
     for (Hands* hands : {&kanon, &cartagra, &summer}) {
         CHECK(actionOfKey(*hands, Key::Decide) == Action::GoOn);
         CHECK(actionOfKey(*hands, Key::Cancel) == Action::NextWholeMessage);
@@ -1738,8 +1787,19 @@ void keysHaveActions() {
         CHECK(actionOfKey(*hands, Key::Ctrl) == Action::None);
     }
     CHECK(actionOfKey(kanon, Key::F5) == Action::None);
-    CHECK(actionOfKey(cartagra, Key::F5) == Action::SkipWhileHeld);
-    CHECK(actionOfKey(cartagra, Key::F8) == Action::RewindSwitch);
+    // The keyboard's F5 to F8 are dead there; a pad button with the same bit does something.
+    CHECK(actionOfKey(cartagra, Key::F5) == Action::None);
+    CHECK(actionOfKey(cartagra, Key::F8) == Action::None);
+    const auto actionOfPad = [](Hands& hands, Key key, Action action) {
+        hands.input.keys.setPadButton(9, bit(key), true);
+        hands.run();
+        const bool pressed = hands.input.keys.isPressed(action);
+        hands.input.keys.setPadButton(9, bit(key), false);
+        hands.run(2);
+        return pressed;
+    };
+    CHECK(actionOfPad(cartagra, Key::F5, Action::SkipWhileHeld));
+    CHECK(actionOfPad(cartagra, Key::F8, Action::RewindSwitch));
 
     // The numbers of the settings.
     for (const bool fastest : {false, true}) {
@@ -1841,11 +1901,13 @@ void mouseHasButtons() {
     CHECK(mouse.moved && mouse.ignorePosition && mouse.x == 300.0f && mouse.inside);
     hands.run();
     CHECK(mouse.moved && !mouse.ignorePosition && hands.input.device == Device::Mouse);
+    CHECK(!mouse.changedPlace && (mouse.previous == Point{300.0f, 200.0f}));
     hands.run();
     CHECK(!mouse.moved && !hands.input.active);
     mouse.moveTo(1280.0f, 200.0f);
     hands.run();
     CHECK(!mouse.inside && mouse.moved && hands.input.active);
+    CHECK(mouse.changedPlace && (mouse.previous == Point{300.0f, 200.0f}));
 
     mouse.setButton(Mouse::Left, true);
     hands.run();
@@ -2380,6 +2442,78 @@ void oneTakesItAll() {
     CHECK(input.device == Device::Keys);
 }
 
+// What the code of each exe does with the same input (LOOPERS.exe and SummerPocketsRB.exe as far as it can be told).
+void exesDifferInTheirInput() {
+    struct Expected {
+        LucaGame game;
+        bool f4, f5;            // the keyboard has the key
+        bool cursorGoes;        // when the pad is used
+        bool ctrlIsKeyboard;    // Ctrl alone makes it the last device
+        bool secondFinger;      // takes the first one's flick away
+        bool swipeAsks;
+    };
+    constexpr Expected kExpected[] = {
+        {LucaGame::Kanon, true, true, true, true, false, false},
+        {LucaGame::Unknown, true, true, true, true, false, false},
+        {LucaGame::Cartagra, false, false, true, false, true, true},
+        {LucaGame::SummerPocketsRB, true, false, true, false, true, true},
+        {LucaGame::Air, true, false, true, true, false, true},
+        {LucaGame::Lunaria, true, false, false, true, false, false},
+        {LucaGame::Loopers, true, true, false, true, false, false},
+    };
+    for (const Expected& expected : kExpected) {
+        const InputRules rules = inputRulesFor(expected.game);
+        CHECK(rules.forbiddenSkipStopsSwipe == expected.swipeAsks);
+        Hands hands(rules);
+        Input& input = hands.input;
+        input.mouse.moveTo(10.0f, 10.0f);
+        hands.run(2);
+
+        input.device = Device::Mouse;
+        input.keys.setKey(1, bit(Key::Ctrl), true);
+        hands.run();
+        CHECK((input.device == Device::Keys) == expected.ctrlIsKeyboard);
+        input.keys.setKey(1, bit(Key::Ctrl), false);
+        hands.run(2);
+
+        input.keys.setKey(1, bit(Key::F4), true);
+        hands.run();
+        CHECK(input.keys.isPressed(bit(Key::F4)) == expected.f4);
+        input.keys.setKey(1, bit(Key::F4), false);
+        input.keys.setKey(2, bit(Key::F5), true);
+        hands.run();
+        CHECK(input.keys.isPressed(bit(Key::F5)) == expected.f5);
+        input.keys.setKey(2, bit(Key::F5), false);
+        hands.run(2);
+        CHECK(!input.mouse.cursorHidden());
+
+        input.keys.setPadButton(3, bit(Key::F5), true);
+        hands.run();
+        CHECK(input.keys.isPressed(bit(Key::F5)));  // the pad's button counts in all of them
+        CHECK(input.device == Device::Keys);
+        CHECK(input.mouse.cursorHidden() == expected.cursorGoes);
+        input.keys.setPadButton(3, 0, false);
+        hands.run(2);
+        input.setCursor(0);
+        input.keys.setStick(0.5f, 0.0f);
+        hands.run();
+        CHECK(input.mouse.cursorHidden() == expected.cursorGoes);
+        input.keys.setStick(0.0f, 0.0f);
+        hands.run(2);
+
+        input.pointers.touchDown(1, 400.0f, 300.0f);
+        hands.run(2);
+        input.pointers.touchDown(2, 500.0f, 300.0f);
+        hands.run();
+        CHECK(input.pointers[0].usedFlick == expected.secondFinger);
+    }
+    CHECK(inputRulesFor(LucaGame::Kanon).keys == &kKanonKeys && inputRulesFor(LucaGame::Loopers).keys == &kKanonKeys);
+    CHECK(inputRulesFor(LucaGame::Cartagra).keys == &kCartagraKeys);
+    for (const LucaGame game : {LucaGame::SummerPocketsRB, LucaGame::Air, LucaGame::Lunaria}) {
+        CHECK(inputRulesFor(game).keys == &kSummerPocketsKeys);
+    }
+}
+
 void inputTests() {
     keysHaveEdges();
     keysRepeat();
@@ -2397,6 +2531,7 @@ void inputTests() {
     mouseIsAFinger();
     areasAreFound();
     oneTakesItAll();
+    exesDifferInTheirInput();
 }
 
 }  // namespace

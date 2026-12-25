@@ -11,6 +11,7 @@
 
 #include "check.hpp"
 #include "nyan/luca/ogg_tags.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/sound_player.hpp"
 
 using namespace nyan;
@@ -356,6 +357,11 @@ void levelTests() {
     CHECK_EQ(t.fake.volume(100001), 0);
 }
 
+std::array<SoundRules, 6> allRules() {
+    return {SoundRules::kanon(), SoundRules::cartagra(),      SoundRules::lunaria(),
+            SoundRules::air(),   SoundRules::summerPockets(), SoundRules::loopers()};
+}
+
 void speakerTests() {
     Table t;
     SoundSettings& s = t.player.settings;
@@ -492,16 +498,16 @@ void fadeTests() {
         t.go(1);
         CHECK_EQ(t.fake.count(200001), 0);
     }
-    for (const bool cartagra : {false, true}) {
-        // An end for good during a fade-out: CARTAGRA.exe lets the first one go on.
-        Table t(cartagra ? SoundRules::cartagra() : SoundRules{});
+    for (const SoundRules& rules : allRules()) {
+        // An end for good during a fade-out: in some exes the first one goes on.
+        Table t(rules);
         SoundChannel& effect = t.player.effect(0);
         t.run(effect, 200001, 2);
         effect.fadeOut(60);
         t.go(500);
         effect.fadeOutStop(60);
         t.go(250);
-        CHECK_EQ(t.fake.volume(200001), cartagra ? 2160 : 4320);
+        CHECK_EQ(t.fake.volume(200001), rules.stopSinksWithFade ? 2160 : 4320);
         CHECK(!effect.busy());  // free for the next sound
     }
     {
@@ -984,8 +990,8 @@ void effectCommandTests() {
     }
     {
         // Waiting for the end.
-        for (const bool cartagra : {false, true}) {
-            Stage t(cartagra ? SoundRules::cartagra() : SoundRules{});
+        for (const SoundRules& rules : allRules()) {
+            Stage t(rules);
             t.play(1, 200001);
             t.play(2, 200002, 2);
             // Whether it is a loop is only known once it has started.
@@ -1002,7 +1008,7 @@ void effectCommandTests() {
             t.step();
             CHECK(t.script.seWait(-1, -1) == SoundNext::GoOn);
 
-            // The next sound on a channel that had a loop: Kanon.exe takes it for a loop until it has started, too.
+            // The next sound on a channel that had a loop: most exes take it for a loop until it has started.
             t.script.moment.confirm = false;
             t.stopEffect(2, 0);
             t.step();
@@ -1010,7 +1016,7 @@ void effectCommandTests() {
             CHECK(!t.player.effect(2).busy());
             t.play(2, 200003);
             t.script.waiting = false;
-            CHECK(t.script.seWait(2, -1) == (cartagra ? SoundNext::Again : SoundNext::GoOn));
+            CHECK(t.script.seWait(2, -1) == (rules.waitForStart ? SoundNext::Again : SoundNext::GoOn));
             CHECK(!t.script.waiting);
             t.step();
             t.step();
@@ -1134,14 +1140,14 @@ void effectCommandTests() {
         t.step();
         CHECK_EQ(t.player.systemVoice(0).id(), 7);
     }
-    for (const bool cartagra : {false, true}) {
+    for (const SoundRules& rules : allRules()) {
         // The fastest skip: one exe starts the voice of a logged text all the same.
-        Stage t(cartagra ? SoundRules::cartagra() : SoundRules{});
+        Stage t(rules);
         t.script.moment.hardSkip = true;
         CHECK_EQ(t.script.logVoice(2, 3, false), 2);
         t.step();
         t.step();
-        CHECK_EQ(t.player.voice(2).busy(), !cartagra);
+        CHECK_EQ(t.player.voice(2).busy(), !rules.hardSkipDropsLogVoice);
     }
     {
         // What the frame function does with the records.
@@ -1190,6 +1196,124 @@ void effectCommandTests() {
     }
 }
 
+// Where the exes differ; what is expected is worked out from their code.
+void ruleTests() {
+    CHECK(soundRulesFor(LucaGame::Air).oneAutomaticEffect);
+    CHECK(soundRulesFor(LucaGame::Cartagra).waitForStart);
+    CHECK(soundRulesFor(LucaGame::Lunaria).fadesWait && !soundRulesFor(LucaGame::Lunaria).stopSinksWithFade);
+    CHECK(soundRulesFor(LucaGame::SummerPocketsRB).stopSinksWithFade);
+    CHECK(!soundRulesFor(LucaGame::Loopers).hardSkipDropsLogVoice);
+    CHECK(!soundRulesFor(LucaGame::Kanon).fadesWait && !soundRulesFor(LucaGame::Unknown).fadesWait);
+
+    for (const SoundRules& rules : allRules()) {
+        {
+            // Every channel has to stop, half a second later: only where the fade itself waits.
+            Stage t(rules);
+            t.play(0, 200001, 2);
+            t.step();
+            t.step();
+            CHECK(t.stopEffect(-1, 60, 30) == SoundNext::Yield);
+            t.step(750);
+            CHECK_EQ(t.fake.volume(200001), rules.fadesWait ? 8640 : 2880);
+        }
+        {
+            // Skipping takes the fade away, and with it the delay.
+            Stage t(rules);
+            t.play(0, 200001, 2);
+            t.step();
+            t.step();
+            t.script.moment.skipA = t.script.moment.skipB = true;
+            t.stopEffect(0, 60, 30);
+            t.step(1);
+            CHECK_EQ(t.fake.count(200001), 0);
+        }
+        for (const bool hard : {false, true}) {
+            // Which of the two skip tests takes the fade away.
+            for (const bool strict : {false, true}) {
+                Stage t(rules);
+                t.play(0, 200001, 2);
+                t.step();
+                t.step();
+                t.script.moment.skipA = strict;
+                t.script.moment.skipB = !strict;
+                ScriptSounds::Se c;
+                c.channel = 0;
+                c.frames = 60;
+                c.hard = hard;
+                t.script.se(c, t.ahead);
+                t.step(10);
+                const bool asked = hard || rules.stopsByStrictSkip;
+                CHECK_EQ(t.fake.count(200001), asked == strict ? 0 : 1);
+            }
+        }
+        {
+            // Effects without a channel of their own: one exe lets only the last one sound, but for loops.
+            Stage t(rules);
+            t.play(-1, 200001);
+            t.step();
+            t.play(-1, 200002, 2);
+            t.step();
+            t.step();
+            const int others = rules.oneAutomaticEffect ? 0 : 1;
+            CHECK_EQ(t.fake.count(200001), others);
+            CHECK_EQ(t.fake.count(200002), 1);
+            t.play(1, 200004);  // one with a channel doesn't count
+            t.play(-1, 200003);
+            t.step();
+            t.play(-1, 200005);
+            t.step();
+            t.step();
+            CHECK_EQ(t.fake.count(200003), others);
+            CHECK_EQ(t.fake.count(200001), others);
+            CHECK(t.fake.count(200002) == 1 && t.fake.count(200004) == 1 && t.fake.count(200005) == 1);
+        }
+        {
+            // A state is put back while the script's volume of the music still moves.
+            Stage t(rules);
+            t.script.music.id = 100001;
+            t.script.music.mode = 2;
+            CHECK(!t.script.keepMusic(true, false, 0));
+            t.step();
+            t.step();
+            t.script.music.volume.fadeTo(0.5f, 60);
+            t.script.music.volume.delay = 5;
+            t.script.keepMusic(true, false, 100001);  // it plays already: the fade goes on
+            CHECK(t.script.music.volume.length == 60.0f && t.script.music.volume.delay == 5.0f);
+            t.script.music.id = 100002;
+            t.script.keepMusic(true, false, 100001);
+            const VolumeFade& v = t.script.music.volume;
+            if (rules.newMusicEndsFade) {
+                CHECK(v.length == 0.0f && v.delay == 0.0f && v.value == 0.5f);
+            } else {
+                CHECK(v.length == 60.0f && v.delay == 5.0f && v.value == 1.0f);
+            }
+        }
+        {
+            // The end of a jump forward.
+            Stage t(rules);
+            t.run(t.player.music(), 100001, 2);
+            t.script.music.id = 100002;
+            t.script.music.mode = 2;
+            t.script.musicAfterJump();
+            t.step();
+            t.step();
+            CHECK_EQ(t.fake.count(100002), 1);
+            CHECK_EQ(t.fake.count(100001), 1);  // 8 frames are 133 ms
+            t.step(132);
+            CHECK_EQ(t.fake.count(100001), 1);
+            t.step(1);
+            CHECK_EQ(t.fake.count(100001), 0);
+            t.script.musicAfterJump();
+            t.step();
+            CHECK_EQ(t.fake.count(100002), 1);  // it goes on
+            t.script.music.id = 0;
+            t.script.musicAfterJump();
+            t.step();
+            CHECK_EQ(t.fake.count(100002), 0);
+        }
+    }
+}
+
 void movieTests() {
     MovieLevel m;
     CHECK(close(movieGain(m), 0.9375));  // the master volume alone
@@ -1207,6 +1331,14 @@ void movieTests() {
     m = {};
     m.variable = -8;
     CHECK(close(movieGain(m), 0.46876430555));
+    // The option's default is another one in each exe; at it, a movie has its full level.
+    for (const int byDefault : {0x1c00, 0x18e2}) {
+        m = {};
+        m.music = m.musicDefault = byDefault;
+        CHECK(close(movieGain(m), 0.9375));
+        m.music = byDefault / 2;
+        CHECK(close(movieGain(m), 0.46876430555));
+    }
 }
 
 }  // namespace
@@ -1221,6 +1353,7 @@ void soundTests() {
     channelTests();
     musicCommandTests();
     effectCommandTests();
+    ruleTests();
     movieTests();
 }
 

@@ -112,10 +112,10 @@ int galleryPicture(const CgGallery& gallery, int page, int slot, int number,
 
 // ---- _voice_param ----
 
-VoiceTable readVoiceTable(TableReader& table) {
+VoiceTable readVoiceTable(TableReader& table, bool languageCount) {
     VoiceTable v;
     const int characters = table.i32();
-    const int languages = table.i32();
+    const int languages = languageCount ? table.i32() : 3;
     if (characters < 0 || characters > kMaxCharacters)
         fail("The voice table has " + std::to_string(characters) + " characters");
     std::unordered_map<std::string, int> plain;  // only the names of characters that are not versions

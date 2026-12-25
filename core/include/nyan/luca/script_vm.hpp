@@ -58,14 +58,49 @@ public:
     // says (Kanon.exe 0x140095c60, CARTAGRA.exe 0x1400edd80).
     virtual bool runningThrough() { return false; }
 
-    // Variables 24001 to 26000 belong to the game's own code (Kanon.exe 0x1402f4090; CARTAGRA.exe has none: 0).
+    // Variables 24001 to 26000 belong to the game's own code; GameValueRules says what they are. Writing one does nothing
+    // in the four exes that can be read.
     virtual int32_t gameValue(ScriptVm& /*vm*/, int32_t /*number*/) { return 0; }
     virtual void setGameValue(ScriptVm& /*vm*/, int32_t /*number*/, int32_t /*value*/) {}
     // `@name(1,2)` and `task::name` in expressions; nothing if there is no such function or task. Neither Kanon.exe nor
     // CARTAGRA.exe has functions. The name is given as written; the exe compares without regard to ASCII case.
+    // CARTAGRA.exe 0x1402031f0 also knows "task::name.isRunning" when no task has that whole name: whether the task
+    // `name` runs. The dot arrives here as part of the name. No script of any game uses `task::`.
     virtual std::optional<int32_t> call(ScriptVm& /*vm*/, std::u16string_view /*name*/, const std::vector<int32_t>& /*arguments*/) { return {}; }
     virtual std::optional<int32_t> taskValue(ScriptVm& /*vm*/, std::u16string_view /*task*/) { return {}; }
 };
+
+// What the variables from 24001 on give to the scripts. Kanon.exe 0x1402f4090, CARTAGRA.exe 0x140357a70, LUNARiA.exe
+// 0x1402df970, AIR.exe 0x1402f3dd0.
+enum class GameValue : uint8_t {
+    None,           // 0
+    LaunchFlags,    // the flags the exe was started with (Kanon.exe 0x141034f28)
+    Demo,           // 1 with launch flag 0x80, the launch parameter for a demo, or a debug switch (0x140593b42)
+    SkipA,          // 1 while the text is being skipped, Kanon.exe 0x140094f70, CARTAGRA.exe 0x1400ece30
+    SkipB,          // the same, asked as 0x140095210 / 0x1400ed1c0 does
+    Six,            // always 6
+    MusicIs100001,  // 1 while this music is the current one (0x140f44128)
+    RunMode,        // 0x140bf6818
+    PageRestored,   // 1 if the first page of the message window was laid out while the engine was going back to an
+                    // earlier state or a saved one (LUNARiA.exe 0x1411a27e8, set in 0x14034f1e0)
+};
+
+struct GameValueRules {
+    // 24001 to 24005 are the same in all four; what 24006 and 24007 are.
+    GameValue sixth = GameValue::None;
+    GameValue seventh = GameValue::None;
+
+    // `number` as in the script, 24001 being the first.
+    GameValue of(int32_t number) const;
+
+    static GameValueRules kanon();
+    static GameValueRules cartagra();
+    static GameValueRules lunaria();
+    static GameValueRules air();
+    static GameValueRules loopers();
+    static GameValueRules summerPockets();
+};
+GameValueRules gameValueRulesFor(LucaGame game);
 
 // The lists some scripts hold for others: the engine runs them when it starts.
 struct ScriptTables {
@@ -92,9 +127,11 @@ public:
                   ScriptHost& host, int screenWidth, int screenHeight);
 
     // Reads `_build_time` and runs the scripts that hold the engine's tables, in the exe's order. Files that are not
-    // there are left out (Kanon.exe in 0x1401f60c0, CARTAGRA.exe in 0x14025ac70). Before the first context is made.
+    // there are left out (Kanon.exe in 0x1401f60c0, CARTAGRA.exe in 0x14025ac70, LUNARiA.exe in 0x1401f3470, AIR.exe in
+    // 0x1401fbc90). Before the first context is made.
     void boot();
-    // The same for `_ARFLAG`: how many texts each script has. Forgets what has been read (Kanon.exe in 0x14015a540).
+    // The same for `_ARFLAG`: how many texts each script has. Forgets what has been read (Kanon.exe in 0x14015a540,
+    // CARTAGRA.exe in 0x1401b7290, LUNARiA.exe in 0x140155620, AIR.exe in 0x14015b0c0).
     void resetReadFlags();
 
     ScriptLibrary& scripts() { return *scripts_; }

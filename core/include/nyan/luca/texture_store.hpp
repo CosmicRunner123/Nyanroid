@@ -17,6 +17,7 @@ namespace nyan::luca {
 
 struct CzImage;
 struct LoadedFile;
+class PngCache;
 class TextureStore;
 
 // What the exes do differently with textures.
@@ -85,6 +86,8 @@ public:
     bool moving() const { return held_ && held_->movie.slot >= 0; }
     // What the same functions then give the image as if by BMODE: 0 nothing, 1 add, 2 screen (texture +0x81).
     int movieBlend() const { return held_ ? held_->movieBlend : 0; }
+    // It is a movie that plays once and has not ended: WAIT waits for it. Kanon.exe 0x1402a0220.
+    bool playsOnce() const;
     // Whether something shows it (+0x110); a movie that nobody shows stands still. An image says so every frame
     // (Kanon.exe 0x14011fd80: true once it is loaded).
     void setInUse(bool used) {
@@ -170,6 +173,9 @@ public:
     void create(TextureRef& ref, const CzImage& image);
     // A picture file from memory: CZ or PNG (the thumbnails of saves). Kanon.exe 0x14029d050. False if it is neither.
     bool createFromFile(TextureRef& ref, ByteSpan data);
+    // Where to look for a PNG that has been decoded already, before decoding it (Kanon.exe 0x14029d050 goes through the list
+    // 0x1415061d0 of such caches; the save page has the only one). nullptr: none. It must outlive its use here.
+    void setPngCache(const PngCache* cache) { pngCache_ = cache; }
     // The numbers EngineHost knows pictures and targets by; never 0, never twice (Kanon.exe 0x140bd16e0).
     uint32_t newNumber() { return ++lastNumber_; }
 
@@ -263,6 +269,7 @@ private:
     std::array<TextureRef, 256> tones_;
     std::array<Bytes, 256> toneBytes_;
     MovingPictures movies_;
+    const PngCache* pngCache_ = nullptr;
 };
 
 }  // namespace nyan::luca

@@ -113,15 +113,15 @@ int latinIndex(char32_t c) {
 }
 
 // Kanon.exe 0x1400efa90, CARTAGRA.exe 0x140146e70 keep the pixels for these sizes only; there is no kerning at others.
-// Lists: Kanon.exe 0x140573b40 and 0x140573bd0 (wide), CARTAGRA.exe 0x1405a15b0 and 0x1405a1640, which have 47 besides;
-// SummerPocketsRB.exe 0x1407fe5f0 and 0x1407fe680, the same as Kanon.exe's. LUNARiA.exe (wide) and AIR.exe (not wide, no 47)
-// were run for every size.
-bool kernedSize(int size, bool wide, bool newer) {
+// Lists, narrow and wide: Kanon.exe 0x140573b40 and 0x140573bd0; LUNARiA.exe 0x1405755c0, 0x140575650; AIR.exe 0x14056d820,
+// 0x14056d8b0; SummerPocketsRB.exe 0x1407fe5f0, 0x1407fe680; LOOPERS.exe 0x1406f4820, 0x1406f48b0: all the same.
+// CARTAGRA.exe 0x1405a15b0 and 0x1405a1640 have 47 besides.
+bool kernedSize(int size, bool wide, bool with47) {
     static constexpr uint8_t kSizes[] = {11, 12, 14, 15, 16, 18, 19, 20, 22, 24, 25, 26, 27, 28, 29, 30, 31,
                                          32, 33, 34, 35, 36, 37, 38, 40, 42, 44, 46, 48, 52, 56, 60, 64, 72};
     static constexpr uint8_t kWideSizes[] = {11, 12, 16, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
                                              37, 38, 40, 41, 42, 44, 46, 48, 49, 50, 52, 56, 57, 60, 64, 72};
-    if (size == 47) return newer && wide;
+    if (size == 47) return with47;
     if (wide) return std::find(std::begin(kWideSizes), std::end(kWideSizes), size) != std::end(kWideSizes);
     return std::find(std::begin(kSizes), std::end(kSizes), size) != std::end(kSizes);
 }
@@ -130,9 +130,9 @@ int roundAway(float v) {
     return static_cast<int8_t>(static_cast<int>(v > 0.0f ? v + 0.5f : v < 0.0f ? v - 0.5f : v));
 }
 
-int latinPair(int left, int right, int size, bool wide, bool newer) {
+int latinPair(int left, int right, int size, bool wide, const TextRules& rules) {
     // Each exe has one of the lists here whatever the screen's width is: that of the width its game is made for.
-    if (!kernedSize(size, wide, newer)) return 0;
+    if (!kernedSize(size, wide, rules.size47)) return 0;
     const auto place = [](int index) {
         const uint8_t* at = std::find(std::begin(kLatinIndex), std::end(kLatinIndex), index);
         return static_cast<size_t>(at - std::begin(kLatinIndex));
@@ -142,15 +142,15 @@ int latinPair(int left, int right, int size, bool wide, bool newer) {
     float value = pairValue(kLatinPairs[kLatinRow[l]][r]);
     if (size == 33) findPair(kLatin33, left, right, value);
     if (size == 34) findPair(kLatin34, left, right, value);
-    if (newer) findPair(kLatinNew, left, right, value);
+    if (rules.laterPairs) findPair(kLatinNew, left, right, value);
     return roundAway(static_cast<float>(size) * value / 36.0f);
 }
 
 // A pair with a value never loses all of it by rounding.
-int kanaPair(int left, int right, int size, bool wide, bool newer) {
+int kanaPair(int left, int right, int size, bool wide, const TextRules& rules) {
     // The exes' table has 96 sizes to a pair. Other sizes below 256 read on in the pairs behind it, and those below 1 (a
     // size tag cut short makes them) in the pairs before it.
-    const int count = newer ? kKanaCount + 2 : kKanaCount;
+    const int count = rules.commaPairs ? kKanaCount + 2 : kKanaCount;
     if (size > 0xff) return 0;
     if (size < 1 || size > 0x60) {
         const int pairs = size < 1 ? -((0x60 - size) / 0x60) : (size - 1) / 0x60;
@@ -160,10 +160,10 @@ int kanaPair(int left, int right, int size, bool wide, bool newer) {
         left = at / count;
         right = at % count;
     }
-    if (!kernedSize(size, wide, newer)) return 0;
+    if (!kernedSize(size, wide, rules.size47)) return 0;
     float value = pairValue(kKanaPairs[kKanaRow[left]][right]);
     if (size == 15) findPair(kKana15, left, right, value);
-    if (newer) findPair(kKanaNew, left, right, value);
+    if (rules.laterPairs) findPair(kKanaNew, left, right, value);
     const int pixels = roundAway(static_cast<float>(size) * value / 35.0f);
     if (pixels != 0 || value == 0.0f) return pixels;
     return value > 0.0f ? 1 : -1;
@@ -172,24 +172,23 @@ int kanaPair(int left, int right, int size, bool wide, bool newer) {
 }  // namespace
 
 int Kerning::operator()(char32_t left, char32_t right, int size, int language, bool vertical) const {
-    const bool newer = rules == TextRules::kCartagra;
     const auto kana = [&](char32_t c) {
         if (c - 0x3041u < 0xb4) return static_cast<int>(c) - kKana;
-        return newer && c == 0x3001 ? kKanaCount : newer && c == 0x3002 ? kKanaCount + 1 : -1;
+        return rules.commaPairs && c == 0x3001 ? kKanaCount : rules.commaPairs && c == 0x3002 ? kKanaCount + 1 : -1;
     };
     // CARTAGRA.exe: below each other only two kana move, and by the character below alone.
     if (vertical && right - 0x3064u < 2) return static_cast<int>(static_cast<float>(size * 2) / 42.0f + 0.45f);
-    if (!vertical && kana(left) >= 0 && kana(right) >= 0) return kanaPair(kana(left), kana(right), size, wide, newer);
+    if (!vertical && kana(left) >= 0 && kana(right) >= 0) return kanaPair(kana(left), kana(right), size, wide, rules);
 
     constexpr char32_t kLongDash = 0x2015, kShortDash = 0xfe63;
     const auto latin = [&](char32_t l, char32_t r) {
         const int a = latinIndex(l), b = latinIndex(r);
-        return a != 0 && b != 0 ? latinPair(a, b, size, wide, newer) : 0;
+        return a != 0 && b != 0 ? latinPair(a, b, size, wide, rules) : 0;
     };
     const double d = size;
     if (left == kLongDash && right != kLongDash) return static_cast<int>(0.5 - (d + d) / 35.0) + latin(kShortDash, right);
     if (right == kLongDash && left != kLongDash) return static_cast<int>(0.5 - d / 35.0) + latin(left, kShortDash);
-    if (newer && emDashJoins && !vertical && left == 0x2014 && right == 0x2014) return 0;
+    if (rules.emDashUnkerned && !vertical && left == 0x2014 && right == 0x2014) return 0;
     int more = 0;
     for (char32_t* c : {&left, &right})
         if (*c == 0x2013 || *c == 0x2014) {
@@ -214,7 +213,7 @@ int Kerning::operator()(char32_t left, char32_t right, int size, int language, b
             return -static_cast<int>((d + d) / 35.0 + 0.5);
         if (l == kCharClose && right == 0xff1f) return static_cast<int>(d * 6.0 / 35.0 + 0.5);
         if (isHalfWidth(left) || !isHalfWidth(right) || left == 0x30fb) return 0;
-        if (newer && quotesUnkerned && (left == 0x275d || left == 0x275b)) return 0;
+        if (rules.quotesUnkerned && (left == 0x275d || left == 0x275b)) return 0;
     }
     return -static_cast<int>(d / 35.0 + 0.5);
 }
@@ -278,7 +277,7 @@ const TextFont* TextFonts::find(int family, int size, int ch, int lang) const {
 class TextLayoutRun {
 public:
     TextLayoutRun(TextLayout& layout, std::u16string_view text, int more)
-        : T(layout), rules(layout.defaults_.rules), newer(rules == TextRules::kCartagra), in(text), text(text), more(more) {}
+        : T(layout), rules(layout.defaults_.rules), in(text), text(text), more(more) {}
     int run();
 
 private:
@@ -288,7 +287,6 @@ private:
 
     TextLayout& T;
     const TextRules rules;
-    const bool newer;  // the rules of CARTAGRA.exe
     TextReader in;
     std::u16string_view text;
     int more;
@@ -320,8 +318,8 @@ private:
     int lastSpacing = 0;
     int slack = 0;            // letter spacing that may stick out of the line
 
-    bool charTaken = false;   // ch is a dash of $e, whose tag has been read (CARTAGRA.exe)
-    int taken = 0;            // characters this call has put into lines (CARTAGRA.exe)
+    bool charTaken = false;   // ch is a dash of $e, whose tag has been read (dashTagWraps)
+    int taken = 0;            // characters this call has put into lines (for quoteOnlyFirst)
     int digitGroup = 0;       // vertical text of CARTAGRA.exe: 1 a digit (or mark) alone, 2 one of a group side by side
 
     bool wordMark = false;    // a tab marked the start of a word that stays together
@@ -332,18 +330,20 @@ private:
     TextLine& cur() { return *T.current_; }
     bool breakNext() const { return in.at() == u'\r' || in.at() == u'\n' || in.startsWith(u"$d"); }
     TextGlyph& g(int n);
-    const TextFont& fontFor(int size, int c) const;
+    const TextFont& fontFor(int size, int c, int language) const;
+    const TextFont& crushFont() const {
+        return fontFor(T.size, -1, rules.crushInTextLanguage ? T.language : kTextDefaultLanguage);
+    }
+    const TextFont& fontFor(int size, int c) const { return fontFor(size, c, T.language); }
     int classOf(char32_t c) const { return charClass(c, rules); }
     bool isStopMark(char16_t c) const { return charClass(c) == kCharClose || (T.language != 3 && charClass(c) == kCharStop); }
-    // Dashes that are drawn as one line. CARTAGRA.exe does it with the em dash too.
-    bool isDash(char16_t c) const { return c == kDash || (newer && c == kEmDash); }
-    // CARTAGRA.exe lets the no-break space take part wherever a space can be widened, narrowed or dropped.
-    bool isSpace(char16_t c) const { return c == kSpace || (newer && c == 0xa0); }
-    // Kanon.exe 0x1400fac80, CARTAGRA.exe 0x140153a80, where the no-break space is as wide as a space. A text without a
-    // language has the game's spaces.
+    // Dashes that are drawn as one line.
+    bool isDash(char16_t c) const { return c == kDash || (rules.emDashJoins && c == kEmDash); }
+    bool isSpace(char16_t c) const { return c == kSpace || (rules.noBreakSpaceGives && c == 0xa0); }
+    // Kanon.exe 0x1400fac80, CARTAGRA.exe 0x140153a80. A text without a language has the game's spaces.
     int advanceOf(const TextFont& font, char32_t c) const {
         const int language = T.language == kTextDefaultLanguage ? T.fonts_->language : T.language;
-        return font.advanceOf(newer && c == 0xa0 ? U' ' : c, language);
+        return font.advanceOf(rules.noBreakSpace && c == 0xa0 ? U' ' : c, language);
     }
     int startLevel(char32_t c) const;   // 0x140175340
     int endLevel(char32_t c) const;     // 0x1401752e0
@@ -422,8 +422,8 @@ TextGlyph& TextLayoutRun::g(int n) {
     return T.pool_[static_cast<size_t>(i)];
 }
 
-const TextFont& TextLayoutRun::fontFor(int size, int c) const {
-    const TextFont* f = T.font ? T.font : T.fonts_->find(T.family, size, c, T.language);
+const TextFont& TextLayoutRun::fontFor(int size, int c, int language) const {
+    const TextFont* f = T.font ? T.font : T.fonts_->find(T.family, size, c, language);
     if (!f) fail("no font for the text layout");
     return *f;
 }
@@ -507,7 +507,7 @@ void TextLayoutRun::squeeze(int amount, int allowance) {
         for (int pass = 1; pass >= 0; --pass) {
             for (const TextLayout::Squeeze& e : T.squeeze_) {
                 if (amount < 1) break;
-                if (pass != 0 && e.comma && !(newer && T.squeeze_.size() < 2)) continue;
+                if (pass != 0 && e.comma && !(rules.loneCommaGives && T.squeeze_.size() < 2)) continue;
                 if (e.glyph >= T.count) continue;
                 TextGlyph& glyph = g(e.glyph);
                 if (glyph.width <= e.width - e.amount) continue;
@@ -638,7 +638,7 @@ void TextLayoutRun::begin() {
             if (T.slot > 0 && T.wrapped) {
                 // a line that ended just because it was full and got nothing on the next one: go on there
                 const TextLine& before = T.lines_[static_cast<size_t>(T.slot - 1)];
-                if ((newer && before.glyphs == 0) || (before.forcedWidth ? before.forcedWidth : before.width) == 0) {
+                if ((rules.emptyLineIsReused && before.glyphs == 0) || (before.forcedWidth ? before.forcedWidth : before.width) == 0) {
                     --T.slot;
                     firstLine = --T.lineIndex;
                 }
@@ -661,18 +661,18 @@ void TextLayoutRun::begin() {
                 T.wrap = true;
             } else {
                 if (cClass == kCharMark && T.afterMark == 0 && more != -2 && c != 0x266a && T.nameState != 1 &&
-                    T.language != kTextChinese && !(newer && T.newLine != 0))
+                    T.language != kTextChinese && !(rules.noSpaceOnNewLine && T.newLine != 0))
                     T.markSpace = (last.style & TextGlyph::kNoSpaceAfter) ? -1 : 1;
                 if (!T.wrap && T.newLine == 0 && (isStopMark(c) || isSpace(c) || c == kWideSpace) && !isHalfWidth(c) &&
-                    more != -2 && (last.width == last.size >> 1 || (newer && cClass == kCharStop))) {
+                    more != -2 && (last.width == last.size >> 1 || (rules.stopsWidenAgain && cClass == kCharStop))) {
                     // the mark that ended the text so far gets its full width back
                     const int full = last.size, old = last.width;
                     int keep = full >> 1;
-                    if (newer && cClass == kCharStop)
+                    if (rules.stopsWidenAgain && cClass == kCharStop)
                         keep = full * (c == 0x3001 || c == 0xff0c ? T.commaKeep : T.closeKeep) / 100;
                     last.width = static_cast<int16_t>(full);
                     last.srcWidth = static_cast<uint8_t>(fontFor(full, c).size);
-                    T.x += newer ? full - old : keep;
+                    T.x += rules.stopsWidenAgain ? full - old : keep;
                     addSqueeze(c, T.count - 1, full - keep, full);
                     start0 = start1 - 1;
                 }
@@ -798,7 +798,7 @@ TextLayoutRun::Next TextLayoutRun::top() {
     int kept = 0;
     if (T.newLine >= 0 || T.wrap) kept = endLine(breakFollows);
     const Next next = newLine(kept);
-    if (next == Next::kGoOn && newer && spaceDue && classOf(in.at()) == kCharSpace) in.next();
+    if (next == Next::kGoOn && rules.spaceAfterBreakDropped && spaceDue && classOf(in.at()) == kCharSpace) in.next();
     return next;
 }
 
@@ -930,7 +930,7 @@ void TextLayoutRun::widenSpaces() {
     }
     if (T.x + total < T.limit || list.empty()) return;
 
-    if (newer && list.front() == 0) {  // CARTAGRA.exe leaves a space alone that begins the line
+    if (rules.firstSpaceKept && list.front() == 0) {
         list.erase(list.begin());
         if (list.empty()) return;
     }
@@ -1105,12 +1105,11 @@ TextLayoutRun::Next TextLayoutRun::fetch() {
     fullAlnum = cls == kCharFullLetter || cls == kCharFullDigit;
     if (ch == 0x3001 || ch == 0xff0c) width = static_cast<int>(static_cast<float>(T.size) * 0.85f);
 
-    if (cls == kCharOpen || (newer && ch == 0x275b)) {
+    if (cls == kCharOpen || (rules.plainQuotesNest && ch == 0x275b)) {
         if (T.openDepth == 0) T.openSlot = T.slot;
         ++T.openDepth;
-        // CARTAGRA.exe takes only a bracket that begins the text or follows a name
-        if (T.indentAfterQuote && (!newer || T.x == 0 || T.nameState != 0 || T.fullScreen)) {
-            if (T.quoteDepth == 0 && (!newer || taken == 0)) {
+        if (T.indentAfterQuote && (!rules.quoteOnlyAtStart || T.x == 0 || T.nameState != 0 || (rules.quoteInFullScreen && T.fullScreen))) {
+            if (T.quoteDepth == 0 && (!rules.quoteOnlyFirst || taken == 0)) {
                 T.quoteChar = ch;
                 T.quoteDepth = 1;
                 T.tabIndent = T.x + (ch == 0x275b ? static_cast<int16_t>(width) : T.size / 2);
@@ -1119,7 +1118,7 @@ TextLayoutRun::Next TextLayoutRun::fetch() {
             }
         }
     }
-    if (!newer) closeQuote();
+    if (!rules.quoteClosesOnOutput) closeQuote();
     widthFound = static_cast<int16_t>(width);
     half = (isHalfWidth(ch) && cls != kCharMark) || isCyrillic(ch);
 
@@ -1158,7 +1157,7 @@ TextLayoutRun::Next TextLayoutRun::fetch() {
 // Kanon.exe counts a closing bracket whenever it reads one, so also when it reads it again on the next line;
 // CARTAGRA.exe when the bracket is put into the line.
 void TextLayoutRun::closeQuote() {
-    if (cls != kCharClose && !(newer && ch == 0x275c)) return;
+    if (cls != kCharClose && !(rules.plainQuotesNest && ch == 0x275c)) return;
     if (T.openDepth > 0 && --T.openDepth == 0 && T.quoteIndent && T.quoteX != 0 && T.openSlot != T.slot)
         T.lineIndent = T.quoteX;
     if (T.indentAfterQuote && T.quoteDepth != 0 && ch == T.quoteChar + 1 && --T.quoteDepth == 0) T.tabIndent = T.indent;
@@ -1533,7 +1532,7 @@ TextLayoutRun::Next TextLayoutRun::breakAnywhere() {
 
 // An opening bracket behind another mark or at the start of a line loses its empty left half.
 void TextLayoutRun::crushOpening() {
-    const int fontSize = fontFor(T.size, -1).size;
+    const int fontSize = crushFont().size;
     if (ch == 0x300a) {
         width = T.size * 0x1e / 0x34;
         crop = static_cast<int8_t>(fontSize * 0x16 / 0x34);
@@ -1576,7 +1575,7 @@ void TextLayoutRun::narrowMarks() {
     } else if (cls == kCharOpen) {
         if (T.justify == 0 || half) {
         } else if (T.x == std::abs(T.lineIndent) &&
-                   (T.family != 1 || !lineStart || (ch != 0x300c && ch != 0x300e && !(newer && ch == 0xff08)))) {
+                   (T.family != 1 || !lineStart || (ch != 0x300c && ch != 0x300e && !(rules.vertical && ch == 0xff08)))) {
             crushOpening();
             openIndex = 1;
         } else {
@@ -1584,8 +1583,8 @@ void TextLayoutRun::narrowMarks() {
             if (T.marks != 0 || prev == kSpace || prev == kWideSpace) crushOpening();
             if (T.nameState == 1 && ch == 0x3010) {
                 width = size / 2;
-                crop = static_cast<int8_t>(fontFor(size, -1).size / 2);
-            } else if (!afterName && wide() == size && !(newer && T.family == 1 && lineStart)) {
+                crop = static_cast<int8_t>(crushFont().size / 2);
+            } else if (!afterName && wide() == size && !(rules.firstBracketKept && T.family == 1 && lineStart)) {
                 narrow(wide() - wide() / 2);
             }
         }
@@ -1601,7 +1600,7 @@ void TextLayoutRun::narrowMarks() {
         nextClass != kCharMiddleDot) {
         narrow(wide() - size * (ch == 0x3001 || ch == 0xff0c ? T.commaKeep : T.closeKeep) / 100);
     } else if (nextClass != kCharOpen) {
-        if (newer && after == 0xff1f) {  // the question mark has room of its own at its left
+        if (rules.roomBeforeQuestion && after == 0xff1f) {  // the question mark has room of its own at its left
             if (ch == 0x300d || ch == 0x300f) width = size * 0x4e / 100;
             else if (ch == 0xff09) width = size * 0x5a / 100;
         }
@@ -1657,7 +1656,7 @@ int TextLayoutRun::spaceAfterMark() const {
 TextLayoutRun::Next TextLayoutRun::afterMark() {
     if (T.language != kTextChinese && T.language != 3 && classOf(ch) == kCharMark) {
         const auto lower = [](char16_t c) { return c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 0x20) : c; };
-        bool none = T.markKept_ || T.afterMark == 2 || (newer && T.language == kTextEnglish && after == u'*');
+        bool none = T.markKept_ || T.afterMark == 2 || (rules.noSpaceBeforeStar && T.language == kTextEnglish && after == u'*');
         if (!none && T.language >= 0 && T.language < 3)
             for (char16_t c : T.defaults_.noSpaceBefore[static_cast<size_t>(T.language)])
                 if (lower(c) == lower(after)) none = true;
@@ -1687,8 +1686,7 @@ TextLayoutRun::Next TextLayoutRun::afterMark() {
         }
         T.markSpace = 0;
     }
-    // Kanon.exe asks for a space here, CARTAGRA.exe for anything but one
-    if (mark > 0 && T.justify != 0 && ((!T.afterMark && !T.markKept_) || (newer ? !isSpace(ch) : ch == kSpace)) && ch != u'$') {
+    if (mark > 0 && T.justify != 0 && ((!T.afterMark && !T.markKept_) || (rules.afterMarkGives ? !isSpace(ch) : ch == kSpace)) && ch != u'$') {
         const int w = static_cast<int16_t>(width);
         const float full = static_cast<float>(w);
         int amount;
@@ -1800,11 +1798,11 @@ int TextLayoutRun::bracketNumber() {
 // $I: moves on to a column, or makes the place reached the indent of the lines that follow.
 TextLayoutRun::Next TextLayoutRun::tabTag() {
     int mode = -1;
-    if (in.startsWith(newer ? u"0" : u"0{")) {
+    if (in.startsWith(rules.tabDigitAlone ? u"0" : u"0{")) {
         in.skip();
         mode = 0;
     }
-    if (in.startsWith(newer ? u"1" : u"1{")) {
+    if (in.startsWith(rules.tabDigitAlone ? u"1" : u"1{")) {
         in.skip();
         mode = 1;
     }
@@ -1819,7 +1817,7 @@ TextLayoutRun::Next TextLayoutRun::tabTag() {
         int column;
         if (in.accept(u"MAX")) {
             column = T.width;
-            if (in.accept(u"-") || (newer && in.accept(u"\uFE63"))) column -= in.number(0);
+            if (in.accept(u"-") || (rules.tabSmallMinus && in.accept(u"\uFE63"))) column -= in.number(0);
         } else {
             column = in.number(T.x);
             if (T.tabScale != 0.0f) column = static_cast<int>(static_cast<float>(column) * T.tabScale);
@@ -2031,7 +2029,7 @@ TextLayoutRun::Next TextLayoutRun::tag() {
         }
         return Next::kLoop;
     }
-    if (newer && T.family == 1) groupDigits();
+    if (rules.vertical && T.family == 1) groupDigits();
     if (ch == u'@') return nameMark();
     if (T.scrolls || ch != u'$') return T.stopped ? Next::kLoop : iconTag();
 
@@ -2062,8 +2060,8 @@ TextLayoutRun::Next TextLayoutRun::tag() {
             }
             ch = kDash;
             width = static_cast<int>(static_cast<float>(T.baseSize) * length * 0.45f);
-            if (!newer) return output();
-            // CARTAGRA.exe treats it like a character that was just read
+            if (!rules.dashTagWraps) return output();
+            // treated like a character that was just read
             need = width;
             width &= 0xffff;
             charTaken = true;
@@ -2164,6 +2162,9 @@ TextLayoutRun::Next TextLayoutRun::tag() {
             }
             break;
         }
+        case 0xa0:
+            if (!rules.spaceTagNoBreak) return iconTag();
+            [[fallthrough]];
         case u' ':
             width = spaceTagWidth();
             return iconTag();
@@ -2195,7 +2196,7 @@ TextLayoutRun::Next TextLayoutRun::tag() {
             break;
         case 0x30fb:
             width = T.size / 2;
-            crop = static_cast<int8_t>(fontFor(T.size, newer ? ch : -1).size * 0x1e / 100);
+            crop = static_cast<int8_t>(fontFor(T.size, ch).size * 0x1e / 100);
             return iconTag();
         default: return iconTag();
     }
@@ -2229,7 +2230,7 @@ void TextLayoutRun::putIcon(char16_t index, int slot) {
 
 // A full-width number sign, A, B or C and two digits, all full width: cell `nn` of the first, second or third sheet.
 TextLayoutRun::Next TextLayoutRun::iconTag() {
-    if (newer) closeQuote();
+    if (rules.quoteClosesOnOutput) closeQuote();
     ++taken;
     if (ch != 0xff03) return output();
     int slot = -1;
@@ -2563,7 +2564,7 @@ void TextLayoutRun::moveRubyX(int baseWidth) {
         } else {
             dashes = 0;
         }
-        if (newer && glyph.ch == kEmDash) {
+        if (rules.emDashJoins && glyph.ch == kEmDash) {
             const int advance = advanceOf(fontFor(T.baseSize, kEmDash), kEmDash);
             if (emDashes == 0 && glyph.width != advance)
                 glyph.x = static_cast<int16_t>(glyph.x + glyph.width - advance);
@@ -2703,7 +2704,7 @@ void TextLayoutRun::finish(bool textEnd) {
     if (T.count > 0) {
         TextGlyph& last = g(T.count - 1);
         int full = last.size;
-        if (newer) {  // CARTAGRA.exe compares with the width the mark has when nothing narrowed it
+        if (rules.endMarkByFont) {  // the width the mark has when nothing narrowed it
             full = fontFor(last.size, last.ch).advanceOf(last.ch, T.fonts_->language);
             if (last.ch == 0x3001 || last.ch == 0xff0c) full = static_cast<int>(static_cast<float>(last.size) * 0.85f);
         }
@@ -2745,8 +2746,8 @@ void TextLayoutRun::finish(bool textEnd) {
         const TextGlyph last = glyphOf(line, line.glyphs - 1);
         line.width = static_cast<int16_t>(last.width + last.x);
     }
-    // CARTAGRA.exe goes on behind the text as it was placed. (It takes the line by its number, not by its place in the ring.)
-    if (newer && T.lineCount > 0) T.x = T.lines_[static_cast<size_t>(T.lineCount - 1)].width;
+    // (The exe takes the line by its number, not by its place in the ring.)
+    if (rules.goesOnAtPlacedEnd && T.lineCount > 0) T.x = T.lines_[static_cast<size_t>(T.lineCount - 1)].width;
     if (T.separateName && T.nameState != 0 && more == 0 && !T.fullScreen) placeNameLine();
     T.language = entryLanguage;
 }
@@ -2777,7 +2778,7 @@ void TextLayoutRun::measureLines() {
         TextLine& line = T.lines_[slot];
         line.width = 0;
         line.boxWidth = static_cast<int16_t>(T.width);
-        line.language = static_cast<int8_t>(newer ? entryLanguage : T.language);
+        line.language = static_cast<int8_t>(rules.lineLanguageAtStart ? entryLanguage : T.language);
         line.underlineOffset = T.underlineOffset;
         int gap = 0, dashes = 0, emDashes = 0;
         for (int n = std::max(T.nameCount[slot], 0); n < line.glyphs; ++n) {
@@ -2799,7 +2800,7 @@ void TextLayoutRun::measureLines() {
             } else {
                 dashes = 0;
             }
-            if (newer && glyph.ch == kEmDash) {
+            if (rules.emDashJoins && glyph.ch == kEmDash) {
                 const int full = advanceOf(fontFor(glyph.size, kEmDash), kEmDash);
                 if (emDashes == 0 && glyph.width != full) glyph.x = static_cast<int16_t>(glyph.x + glyph.width - full);
                 if (glyph.width > full) {
@@ -2882,8 +2883,8 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
     if (line.align == 3) T.widest = std::max(T.widest, box);
     else if (line.align == 0 || line.align == 1 || line.align == 4) w = box;
     bool over = false;
-    // CARTAGRA.exe compares the line with its indent, though it goes by the width without it below
-    const float beside = newer ? 0.0f : x;
+    // with overWithIndent the comparison has the indent in it, though what follows goes by the width without it
+    const float beside = rules.overWithIndent ? 0.0f : x;
     if (static_cast<float>(line.width) - beside > static_cast<float>(box)) {
         TextGlyph& last = glyphOf(line, line.glyphs - 1);
         if (isStopMark(last.ch) && !isHalfWidth(last.ch) && last.width == last.size) {
@@ -2934,7 +2935,7 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
         int gap = glyph.spacing;
         if (index == firstLine && n < start1 && startAtEntry != 0) {
             // placed by the call before
-            if (newer) {
+            if (rules.placedStays) {
                 x = static_cast<float>(glyph.x + glyph.width);
                 continue;
             }
@@ -2974,7 +2975,7 @@ void TextLayoutRun::joinDashes(TextLine& line) {
     int run = 0, emRun = 0;
     for (int n = 0; n < line.glyphs; ++n) {
         TextGlyph& glyph = glyphOf(line, n);
-        if (newer && glyph.ch == kEmDash && n != 0 && glyph.ruby == 0 && glyphOf(line, n - 1).ch == kEmDash) {
+        if (rules.emDashJoins && glyph.ch == kEmDash && n != 0 && glyph.ruby == 0 && glyphOf(line, n - 1).ch == kEmDash) {
             // the em dash loses twice as much, and stays as wide as it was
             TextGlyph& before = glyphOf(line, n - 1);
             const int full = advanceOf(fontFor(before.size, kEmDash), kEmDash);
@@ -3427,7 +3428,7 @@ void TextReveal::nextLine() {
     ++line_;
     ruby_.at = -1;
     nextRuby_.at = -1;
-    speed_ = rules == TextRules::kCartagra && given_ >= 0 ? given_ : setting * 8;
+    speed_ = rules.speedIsKept && given_ >= 0 ? given_ : setting * 8;
     if (language == kTextEnglish) speed_ = speed_ * 65 / 100;
     if (lineCount_ <= line_) {
         speed_ = 0;

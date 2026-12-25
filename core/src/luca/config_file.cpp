@@ -4,6 +4,7 @@
 #include <string_view>
 #include <utility>
 
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/save_stream.hpp"
 
 namespace nyan::luca {
@@ -27,6 +28,19 @@ void writeBlock(SaveWriter& out, Fill fill) {
 SaveReader readBlock(SaveReader& in) {
     const int16_t length = in.i16();
     return in.sub(length > 0 ? static_cast<size_t>(length) : 0);
+}
+
+// Whether both are as long and have the same seven blocks.
+bool sameBlocks(ByteSpan a, ByteSpan b) {
+    if (a.size() != b.size()) return false;
+    SaveReader x(a.subspan(std::min<size_t>(a.size(), 8))), y(b.subspan(std::min<size_t>(b.size(), 8)));
+    for (int i = 0; i < 7; ++i) {
+        const uint16_t length = x.u16();
+        if (length != y.u16()) return false;
+        x.skip(length);
+        y.skip(length);
+    }
+    return true;
 }
 
 using Field = int Options::*;
@@ -100,12 +114,14 @@ OptionsRules OptionsRules::cartagra(int characters, int language) {
     o.systemVoiceVolume = 0x4800;
     o.voiceVolume = 0x6000;
     o.saveKey = 1;
+    o.shortcutMenu = 2;
     o.own = {1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0};
     OptionsRules rules = rulesOf(std::move(o), characters, language == 2 ? 2 : 1);
     rules.defaults.languageIndex = rules.defaults.language == 2 ? 1 : 0;
     rules.videoVolume = true;
     rules.skipSpeed = true;
     rules.languages = {1, 2};
+    rules.ownSwitches = 13;
     return rules;
 }
 
@@ -124,7 +140,72 @@ OptionsRules OptionsRules::summerPockets(int characters, int language) {
     o.own = {0};
     OptionsRules rules = rulesOf(std::move(o), characters, language);
     rules.skipSpeed = true;
+    rules.ownMissingIsZero = true;
     return rules;
+}
+
+OptionsRules OptionsRules::lunaria(int characters, int language) {
+    Options o;
+    o.windowTransparency = 0xa0;
+    o.readTexts = 1;  // off
+    o.readColour = 8;
+    o.masterVolume = 0x6800;
+    o.musicVolume = 0x1c00;
+    o.effectVolume = 0x2800;
+    o.systemVolume = 0xc00;
+    o.systemVoiceVolume = 0x4800;
+    o.voiceVolume = 0x7000;
+    o.saveKey = 1;
+    OptionsRules rules = rulesOf(std::move(o), characters, language);
+    rules.skipSpeed = true;
+    rules.readTextsOffIsOne = true;
+    return rules;
+}
+
+OptionsRules OptionsRules::air(int characters, int language) {
+    Options o;
+    o.windowTransparency = 0xa0;
+    o.readColour = 8;
+    o.masterVolume = 0x6800;
+    o.musicVolume = 0x18e2;
+    o.effectVolume = 0x3000;
+    o.systemVolume = 0xc00;
+    o.systemVoiceVolume = 0x4800;
+    o.voiceVolume = 0x6804;
+    o.shortcutMenu = 1;
+    o.saveKey = 1;
+    o.own = {1};
+    OptionsRules rules = rulesOf(std::move(o), characters, language);
+    rules.skipSpeed = true;
+    rules.ownMissingIsZero = true;
+    return rules;
+}
+
+OptionsRules OptionsRules::loopers(int characters, int language) {
+    OptionsRules rules = lunaria(characters, language);
+    rules.sameLayoutOnly = true;
+    return rules;
+}
+
+OptionsRules optionsRulesFor(LucaGame game, int characters, int language) {
+    switch (game) {
+        case LucaGame::Cartagra: return OptionsRules::cartagra(characters, language);
+        case LucaGame::Lunaria: return OptionsRules::lunaria(characters, language);
+        case LucaGame::Air: return OptionsRules::air(characters, language);
+        case LucaGame::SummerPocketsRB: return OptionsRules::summerPockets(characters, language);
+        case LucaGame::Loopers: return OptionsRules::loopers(characters, language);
+        case LucaGame::Kanon:
+        case LucaGame::Unknown: break;
+    }
+    return OptionsRules::kanon(characters, language);
+}
+
+bool coloursReadTexts(const Options& o, const OptionsRules& rules) {
+    return o.readTexts == (rules.readTextsOffIsOne ? 0 : 2);
+}
+
+bool coloursReadChoices(const Options& o, const OptionsRules& rules) {
+    return o.readTexts != (rules.readTextsOffIsOne ? 1 : 0);
 }
 
 Bytes writeOptions(const Options& o, const OptionsRules& rules) {
@@ -190,7 +271,7 @@ void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
     o.swipeReversed = block.bit(defaults.swipeReversed);
     o.dragReversed = block.bit(defaults.dragReversed);
     readBytes(block, o, defaults, kPlay2);
-    // Both exes take the default of the setting before it here.
+    // The exes take the default of the setting before it here.
     o.windowTransparency = block.i16(static_cast<int16_t>(defaults.saveKey));
     readBytes(block, o, defaults, kPlay3);
     if (rules.skipSpeed) o.skipSpeed = block.i8(static_cast<int8_t>(defaults.skipSpeed));
@@ -214,6 +295,7 @@ void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
     o.own.resize(defaults.own.size());
     for (size_t i = 0; i < o.own.size(); ++i) {
         o.own[i] = in.i8(rules.ownMissingIsZero ? int8_t{0} : static_cast<int8_t>(defaults.own[i]));
+        if (o.own.size() - i <= static_cast<size_t>(rules.ownSwitches)) o.own[i] = o.own[i] != 0;
     }
 }
 
@@ -261,7 +343,8 @@ bool readConfigFile(ByteSpan file, const OptionsRules& rules, Options& options, 
         SaveReader in(records.front().data);
         const uint64_t check = in.u64();
         const ByteSpan settings = in.bytes(in.remaining());
-        if (check == saveHash(settings)) {
+        const bool ours = !rules.sameLayoutOnly || sameBlocks(settings, writeOptions(rules.defaults, rules));
+        if (check == saveHash(settings) && ours) {
             readOptions(settings, rules, options);
             read = true;
         }
@@ -285,6 +368,7 @@ void readConfig2File(ByteSpan file, const OptionsRules& rules, Options& o) {
     const std::vector<ConfigRecord> records = readConfigRecords(file);
     if (records.empty() || !sameWithoutCase(records.front().name, "config2")) return;
     const Options& defaults = rules.defaults;
+    if (rules.sameLayoutOnly && records.front().data.size() != 6) return;  // as many as writeConfig2File() writes
     SaveReader in(records.front().data);
     o.lowResolutionMovies = in.i8(static_cast<int8_t>(defaults.lowResolutionMovies));
     o.fullScreen = in.i8(static_cast<int8_t>(defaults.fullScreen));
