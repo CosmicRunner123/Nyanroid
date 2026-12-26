@@ -196,7 +196,14 @@ void Text::setLineAlpha(int number, uint8_t alpha) {
 
 // ---- Questions ----
 
-int Text::lineTop(int number) const { return static_cast<int>(static_cast<float>(line(number).y + y) - scrollPixels()); }
+// Kanon.exe 0x14016fff0: any place of the store may be asked for, also one that holds no line (the log asks for line -1 while
+// its lines are still being made, and doesn't use the answer).
+int Text::lineTop(int number) const {
+    int place = ringStart + number;
+    if (place >= maxLines) place -= maxLines;
+    const int at = place >= 0 && static_cast<size_t>(place) < ring().size() ? ring()[static_cast<size_t>(place)].y : 0;
+    return static_cast<int>(static_cast<float>(at + y) - scrollPixels());
+}
 
 int Text::lineEnd(int number) const {
     if (number < 0 || number >= lineCount) return 0;
