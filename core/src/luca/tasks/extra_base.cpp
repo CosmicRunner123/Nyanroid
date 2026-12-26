@@ -267,8 +267,13 @@ void ExtraBase::clearScene() {
 
 void ExtraBase::showTitleAgain(int frames) {
     Task& title = stage->title();
-    // Both every time: filesLoaded() asks for what is missing.
-    while (!title.filesLoaded() || !files.allLoaded(tasks().host().files())) Fiber::yield();
+    // The exe only waits: what it asked for before stays. The port's loader may have given a file back meanwhile.
+    FileLoader& loader = tasks().host().files();
+    while (!title.filesLoaded() || !files.allLoaded(loader)) {
+        title.requestFiles();
+        files.requestOnly(loader);
+        Fiber::yield();
+    }
     for (FiberTask* page : title.children()) {
         page->resume();
         for (FiberTask* child : page->children()) child->resume();

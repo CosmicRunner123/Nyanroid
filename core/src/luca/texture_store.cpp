@@ -38,6 +38,7 @@ struct TextureRef::Record {
     PicturePlace place;
     uint64_t bytes = 0;  // +0x10
     int refs = 0;        // +0xc
+    uint64_t askedAt = 0;  // the frame in which somebody was last told that it is there
     Bytes pixels, colors;  // of one made here, in case it must be made again
     std::list<std::shared_ptr<Record>>::iterator at;  // in order_, with an id
 };
@@ -120,11 +121,19 @@ void TextureStore::drop(const std::shared_ptr<Record>& r) {
     }
 }
 
+bool TextureStore::hasPicture(int picture) const {
+    const auto it = byPicture_.find(picture);
+    if (it == byPicture_.end()) return false;
+    it->second->askedAt = frame_;
+    return true;
+}
+
+// (The exe needs no such care: the file of a texture that goes is still there. The port's loader has given it back.)
 void TextureStore::makeRoom(uint64_t bytes) {
     if (limit_ == 0) return;
     for (auto at = order_.begin(); at != order_.end() && bytes_ + bytes >= limit_;) {
         const std::shared_ptr<Record> r = *at++;
-        if (r->refs == 0) drop(r);
+        if (r->refs == 0 && r->askedAt + 1 < frame_) drop(r);
     }
     sweep();
 }
@@ -576,6 +585,7 @@ void TextureStore::addSolids(Canvas& canvas) const {
 // ---- upkeep
 
 void TextureStore::endFrame(const MovingPictures::Upkeep& upkeep) {
+    ++frame_;
     sweep();
     movies_.endFrame(upkeep);
 }

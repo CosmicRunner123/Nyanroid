@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/lzw.hpp"
@@ -646,6 +647,15 @@ void systemDataTests() {
 }  // namespace
 
 void savesTests() {
+    {
+        // Nyanroid's own file of the trophies.
+        const std::vector<bool> given{false, true, true};
+        const Bytes data = Trophy::writeFile(given);
+        CHECK_EQ(data.size(), size_t(7));
+        CHECK(Trophy::readFile(data) == given);
+        CHECK(Trophy::readFile({}).empty());
+        CHECK(Trophy::readFile(Bytes{1, 2, 3, 4, 1}).empty());
+    }
     hashTests();
     halfTests();
     streamTests();

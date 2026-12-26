@@ -26,6 +26,7 @@ ImageLinkedRules imageLinkedRulesFor(LucaGame game) {
         case LucaGame::Cartagra:  // 0x140275f00, 0x140276430
         case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, not checked in SummerPocketsRB.exe
             rules.jumpClearsPlace = rules.jumpEmptiesTaken = rules.passingStaysOut = rules.pictureEndsIt = true;
+            rules.onlyReadsPlace = true;
             break;
         case LucaGame::Lunaria:  // 0x14020d6c0
             rules.groups = 9;
@@ -59,6 +60,15 @@ void ImageLinkedTask::takePlace(int group, int index, int order) {
         tasks().host().makePictureDrawer(*this);
         hasPictureDrawer = true;
     }
+}
+
+void ImageLinkedTask::scriptCommand(ScriptVm& script) {
+    if (!placeRules_.onlyReadsPlace) return Task::scriptCommand(script);
+    OperandReader& operands = script.asContext()->operands();
+    const int group = operands.s8(kNumberUnset);
+    if (group < 0 || group >= 8) return;
+    operands.s8(kNumberUnset);
+    operands.i16(kNumberUnset);
 }
 
 void ImageLinkedTask::forgetSavedPlace() {

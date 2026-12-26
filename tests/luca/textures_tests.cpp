@@ -385,9 +385,10 @@ void loaderTests() {
         CHECK(loader.request(Images, 64000));
         CHECK(loader.loaded(Images, 64000));  // the small parts are always there
         CHECK(!loader.loaded(Images, kFirstPicture));  // never before the next frame, however fast
+        if (threads == 0) CHECK(!loader.resting());    // nobody has read anything
         CHECK(loader.get(Images, kFirstPicture) == nullptr);
         loader.finish();
-        CHECK(loader.idle());
+        CHECK(loader.resting() && loader.idle());
         for (int i = 0; i < 24; ++i) {
             const int id = kFirstPicture + i;
             CHECK(loader.loaded(Images, id));
@@ -604,6 +605,16 @@ void storeTests() {
             CHECK(store.hasPicture(kFirstPicture + 21));
             CHECK(!store.hasPicture(kFirstPicture + 10));
             CHECK(store.hasPicture(kFirstPicture) && store.hasPicture(kFirstPicture + 1));
+
+            // One somebody has just been told of stays for this frame and the next: its file has been given back.
+            CHECK(store.hasPicture(kFirstPicture + 20));
+            for (int i = 10; i < 20; ++i) CHECK(store.openNow(t, kFirstPicture + i));
+            store.endFrame();
+            CHECK(store.openNow(t, kFirstPicture + 22) && store.hasPicture(kFirstPicture + 20));
+            for (int i = 0; i < 3; ++i) store.endFrame();
+            for (int i = 10; i < 20; ++i) CHECK(store.openNow(t, kFirstPicture + i));
+            CHECK(!store.hasPicture(kFirstPicture + 20));
+            CHECK(store.openNow(t, kFirstPicture + 21));
 
             // A save's picture that was written anew.
             const uint32_t old = t.texture()->id;

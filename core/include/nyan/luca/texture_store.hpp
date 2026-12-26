@@ -158,8 +158,9 @@ public:
     // To be called for each picture that is drawn, once a frame, before its passes: a movie goes on. False when a movie has
     // ended and its picture goes away (MovingPictures::step); the ref is closed then. Kanon.exe 0x1402a0100, CARTAGRA.exe 0x1403049f0.
     bool update(TextureRef& ref);
-    // True if opening the picture takes no decoding: the loader asks.
-    bool hasPicture(int picture) const { return byPicture_.count(picture) != 0; }
+    // True if opening the picture takes no decoding: the loader asks. Whoever is told so may open it in this frame or the next:
+    // until then it doesn't make room for another.
+    bool hasPicture(int picture) const;
 
     // ---- pictures made here
 
@@ -257,6 +258,7 @@ private:
     Services& services_;
     TextureRules rules_;
     uint64_t limit_ = 0;
+    uint64_t frame_ = 2;
     uint64_t bytes_ = 0;
     uint32_t lastNumber_ = 0;
     std::list<std::shared_ptr<Record>> order_;  // the pictures with an id, the one used longest ago first

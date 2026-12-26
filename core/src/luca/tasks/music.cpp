@@ -339,8 +339,11 @@ void Music::addPiece(int index) {
     // LUNARiA.exe 0x14006a630: a new page when the last one is full.
     ItemSelect::Page* page = list_.pageAt(list_.pageCount() - 1);
     if (!page || (page->layout.arrangement != ItemSelect::kFree && page->count == page->layout.columns * page->layout.rows)) page = &list_.addPage();
-    ItemSelect::Item& item = page->addPlain();
-    if (piece.number == 0) return;
+    if (piece.number == 0) {
+        page->addPlain();  // a free place: 0x140236fe0
+        return;
+    }
+    ItemSelect::Item& item = page->add(kUnset, kUnset, nullptr);  // 0x1400691a0, 0x1400622b0
 
     const auto fill = [this](ItemSelect::Caption& caption, uint32_t colour) {
         caption.size.fill(musicRules_.textSize);

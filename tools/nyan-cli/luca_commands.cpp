@@ -570,6 +570,7 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
             shown = std::move(now);
         }
     }
+    engine.suspend();  // what was seen is kept, as when the app goes away
     std::printf("%llu frames, %zu passes%s\n", static_cast<unsigned long long>(done), host.passes(), host.over ? ", the game ended itself" : "");
     return 0;
 }

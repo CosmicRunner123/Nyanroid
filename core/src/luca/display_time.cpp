@@ -28,8 +28,9 @@ double DisplayTime::milliseconds() {
 }
 
 void DisplayTime::sleep(int milliseconds) {
-    if (madeUp_) place_ += milliseconds;
-    else real_.sleep(milliseconds);
+    if (!madeUp_) return real_.sleep(milliseconds);
+    place_ += milliseconds;
+    if (onMadeUpSleep) onMadeUpSleep(milliseconds);
 }
 
 void DisplayTime::frameBegins() {

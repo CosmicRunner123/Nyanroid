@@ -485,6 +485,15 @@ void CGGallery::showBackOf(int tab) {
     if (which < backsBelow_.size() && backsBelow_[which]) backsBelow_[which]->show(0);
 }
 
+// The exe only waits. Its files stay until they are let go; the port's loader gives one back when its texture is made or room
+// is short, unless somebody goes on asking for it.
+void CGGallery::waitForTab() {
+    while (!tabReady(tab_)) {
+        showTab(tab_);
+        Fiber::yield();
+    }
+}
+
 // 0x14006ecdf to 0x14006fd30.
 void CGGallery::openTab() {
     const int chosen = tabs_.choice().item;
@@ -502,7 +511,7 @@ void CGGallery::openTab() {
         name->show();
     }
     showTab(tab_);
-    while (!tabReady(tab_)) Fiber::yield();
+    waitForTab();
 
     list_.clearPages();
     list_.hoverOnly = 1;
@@ -666,7 +675,10 @@ bool CGGallery::view(int tab, int slot) {
     }
     FileList firstFile;
     forViewFiles(pictureOf(first), [&](int file) { firstFile.add(FileKind::Images, file); });
-    while (!firstFile.allLoaded(loader)) Fiber::yield();
+    while (!firstFile.allLoaded(loader)) {
+        firstFile.requestOnly(loader);  // see waitForTab()
+        Fiber::yield();
+    }
     if (!showPicture(pictureOf(first), Arrival::FromBelow, false)) {
         engine_.clock->countNextAsOne();
         Fiber::yield();
@@ -762,10 +774,13 @@ bool CGGallery::view(int tab, int slot) {
     scroll_.end();
     pointers.use(0);
     // The files that were asked for have to be there before they can be let go. (The port's loader gives a file back once its
-    // texture is made, so one that is neither there nor on its way isn't waited for.)
+    // texture is made; one that is neither there nor on its way isn't asked for again.)
     FileList all;
     for (int i = 0; i < count; ++i) forViewFiles(pictureOf(i), [&](int file) { all.add(FileKind::Images, file); });
-    while (!all.allLoaded(loader) && !engine_.loader->idle()) {
+    const auto there = [&] {
+        return std::ranges::all_of(all.entries(), [&](const FileList::Entry& file) { return loader.loaded(file.kind, file.id); });
+    };
+    while (!there() && !engine_.loader->idle()) {
         Fiber::yield();
         slide_.step(true);
     }
@@ -824,7 +839,7 @@ void CGGallery::openFlatPictures() {
 void CGGallery::openFlatList() {
     const CGGalleryRules::Flat& look = galleryRules_.flat;
     showTab(tab_);
-    while (!tabReady(tab_)) Fiber::yield();
+    waitForTab();
     list_.clearPages();
     list_.next.arrangement = 1;
     list_.next.skipsGaps = 1;

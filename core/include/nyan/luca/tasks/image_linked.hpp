@@ -37,6 +37,8 @@ struct ImageLinkedRules {
     bool pictureEndsIt = false;
     // onLayersSwapped() in a jump ends a task that is open. All but Kanon.exe.
     bool swapEndsOpen = true;
+    // scriptCommand() reads the place and does nothing more: no files are queued. CARTAGRA.exe 0x140275eb0 alone.
+    bool onlyReadsPlace = false;
 };
 ImageLinkedRules imageLinkedRulesFor(LucaGame game);
 
@@ -63,6 +65,8 @@ public:
     // 76 (77 in the others): the record at group, index is emptied or gets another picture. Kanon.exe 0x140211400,
     // CARTAGRA.exe 0x140276600, LUNARiA.exe 0x14020dc90.
     void onLayersSwapped(int group, int index) override;
+    // 80: CARTAGRA.exe 0x140275eb0; the others have Task's
+    void scriptCommand(ScriptVm& script) override;
 
 protected:
     // For INIT: a value the task keeps with the script. Scripts know it by the task's name, a dot and the text at `name` in the exe.

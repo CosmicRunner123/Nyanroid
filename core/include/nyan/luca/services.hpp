@@ -73,6 +73,8 @@ public:
     // A line the player can write into, for CARTAGRA.exe's notes on the saves; nullptr = there is none, as on a Steam Deck,
     // and nothing about them is offered. It has to live as long as the engine.
     virtual TextField* textField() { return nullptr; }
+    // A trophy the game has just given (the exes tell Steam), by its number; 0 is the one for all the others.
+    virtual void trophyGiven(int /*trophy*/) {}
 };
 
 // What the pictures, texts, buttons and lists of the engine need around them: the exe's global objects. Tasks get the

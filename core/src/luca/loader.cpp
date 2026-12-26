@@ -432,6 +432,11 @@ void Loader::dropUnused() {
 
 bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && ((history_.empty() && later_.empty()) || !roomForLater_); }
 
+bool Loader::resting() {
+    std::lock_guard hold(lock_);
+    return quiet();
+}
+
 bool Loader::idle() {
     std::lock_guard hold(lock_);
     return quiet() && finished_.empty();

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "nyan/luca/frame_clock.hpp"
 
 namespace nyan::luca {
@@ -37,6 +39,8 @@ public:
 
     double milliseconds() override;
     void sleep(int milliseconds) override;
+    // While the time is made up, somebody who sleeps in the middle of a frame waits for something else that has to go on.
+    std::function<void(int milliseconds)> onMadeUpSleep;
 
 private:
     double read() const { return madeUp_ ? place_ : real_.milliseconds() + offset_; }

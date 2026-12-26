@@ -218,7 +218,10 @@ void CGGallery::placeView(int picture) {
 bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
     forViewFiles(picture, [this](int file) {
         Image::askForFiles(engine_, file);                               // 0x14006ba20
-        while (!Image::filesReady(engine_, file)) Fiber::yield();        // 0x14006c2b0
+        while (!Image::filesReady(engine_, file)) {                      // 0x14006c2b0
+            Image::askForFiles(engine_, file);                           // see waitForTab()
+            Fiber::yield();
+        }
     });
 
     const EvScroll::View look = scroll_.view();
