@@ -434,7 +434,7 @@ public:
     bool countsAsChoice = false;
     // Only CARTAGRA.exe, +0xd3e, its own choice screens: skipping is not ended by a click or a question over it.
     bool skippingGoesOn = false;
-    bool drawsInPicture = false;      // +0xdc0: draws inside the scenario's picture
+    bool drawsInPicture = false;      // +0xdc0: draws inside the scenario's picture; the tasks of the game itself do
     bool hasPictureDrawer = false;    // +0xc51: cScreen has been given its two drawing objects
     uint8_t pictureLayer = 0;         // +0xc56: where in the picture
     uint8_t pictureGroup = 8;         // +0xc57
