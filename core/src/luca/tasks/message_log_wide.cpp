@@ -131,10 +131,10 @@ void MessageLog::drawWideChosenBox(const MessageLogWidePage& page, int x, int y,
             parts.key(1, guide_.icons, kKeyBase, static_cast<float>(textX), static_cast<float>(textY + page.keyDown), 0xff);
             parts.key(1, guide_.icons, kKey, static_cast<float>(textX), static_cast<float>(textY + page.keyDown), 0xff);
         } else {
-            // The pad button the hints drew last. (The exe asks how far a picture of one key stands off, CARTAGRA.exe 0x1400aa180,
+            // The pad's X (its number at CARTAGRA.exe 0x140c45b6c, LUNARiA.exe 0x140c029bc). (The exe asks how far a picture of one key stands off, CARTAGRA.exe 0x1400aa180,
             // LUNARiA.exe 0x140057bd0, but that key's never does. On a screen 1280 wide both exes draw it 2 higher.)
             const int down = width == 0x500 ? -2 : page.padDown;
-            parts.padKeyAgain(static_cast<float>(textX), static_cast<float>(textY + down), 0xff);
+            parts.padKey(bit(Key::PadX), static_cast<float>(textX), static_cast<float>(textY + down), 0xff);
         }
     }
 
