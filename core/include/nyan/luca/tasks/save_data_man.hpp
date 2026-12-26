@@ -37,6 +37,8 @@ struct SaveDataManRules {
     uint64_t voiceName = 0;
     uint64_t systemPicture = 0;
     uint64_t voicePicture = 0;
+    // While a scene is replayed from the list of endings there is no quick save, as with variable 26005. CARTAGRA.exe 0x140246cc0.
+    bool noQuickSaveInEndings = false;
 };
 SaveDataManRules saveDataManRulesFor(LucaGame game);
 
@@ -96,7 +98,7 @@ public:
     // Saves into a place (mode kSavePlace) or the quick save; the task is started until it is done.
     void startSave(int number, int mode);
     // The quick save, or the notice that the script forbids it. Kanon.exe 0x1401e1f20, CARTAGRA.exe 0x140246cc0.
-    void quickSave();
+    void quickSave(bool tells = true);  // tells: a message says so when it is forbidden
     // For the caller's fiber: waits until the task is free, then starts it with kVoiceCollection. Kanon.exe 0x1401e2550.
     void saveVoiceCollection();
     // For the caller's fiber: the system data is written, without a save. waitFirst: a frame passes before. Kanon.exe
@@ -156,6 +158,7 @@ private:
 
     Engine& engine_;
     SaveRules rules_;
+    bool noQuickSaveInEndings_ = false;
     std::string version_;
     std::vector<SaveFile> saves_;       // +0xdf8, 0xfa8 each
     std::vector<Bytes> contents_;       // the records' +8: what readContent() has read
