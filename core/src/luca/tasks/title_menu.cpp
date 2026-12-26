@@ -471,6 +471,7 @@ void TitleMenu::comeBack() {
     chosen = nullptr;
     listFiles(files);
     FileLoader& loader = tasks().host().files();
+    files.complete(loader);
     files.request(loader);
     while (files.wait(loader)) Fiber::yield();
     look_->layOut();

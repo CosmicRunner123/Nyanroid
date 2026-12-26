@@ -95,7 +95,7 @@ public:
     };
 
     // The exe adds only files that exist, and for a picture also those that belong to it (Kanon.exe 0x1400e85f0); here complete()
-    // does that, once the list is written.
+    // does that, once the list is written. requestOnly() and allLoaded() do it for themselves.
     void add(FileKind kind, int id) { entries_.push_back({kind, id}); }
     const std::vector<Entry>& entries() const { return entries_; }
     bool empty() const { return entries_.empty(); }
