@@ -600,6 +600,12 @@ void MovingPictures::pause() {
     }
 }
 
+void MovingPictures::pause(const MovieUser& user) {
+    if (user.slot < 0) return;
+    Slot& slot = *slots_[static_cast<size_t>(user.slot)];
+    if (slot.reader && slot.any && !slot.paused) slot.paused = now() - slot.start;
+}
+
 void MovingPictures::restore() {
     for (const auto& slot : slots_) {
         if (!slot->made) continue;

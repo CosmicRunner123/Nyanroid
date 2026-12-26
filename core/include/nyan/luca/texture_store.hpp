@@ -93,6 +93,8 @@ public:
     void setInUse(bool used) {
         if (held_) held_->movie.inUse = used;
     }
+    // It stands still until it is shown again (Kanon.exe 0x1402aa740).
+    void holdMovie() const;
 
     // The texture repeats beyond its edges (+0x7c).
     void setWrap(bool wrap) {

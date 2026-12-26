@@ -49,6 +49,9 @@ const PicturePlace& TextureRef::place() const {
 }
 
 bool TextureRef::playsOnce() const { return moving() && !held_->alive.expired() && held_->store->movies().playsOnce(held_->movie); }
+void TextureRef::holdMovie() const {
+    if (moving() && !held_->alive.expired()) held_->store->movies().pause(held_->movie);
+}
 
 void TextureRef::close() {
     if (!held_) return;

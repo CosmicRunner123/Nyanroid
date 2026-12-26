@@ -92,6 +92,8 @@ public:
 
     // The app goes to the background: the movies stand still, and go on where they were with their next step.
     void pause();
+    // The user's movie stands still until its next step. Kanon.exe 0x1402aa740.
+    void pause(const MovieUser& user);
     // The device's pictures are lost: makes the movies' again and draws what each showed last.
     void restore();
 
