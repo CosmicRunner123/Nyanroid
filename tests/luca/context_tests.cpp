@@ -249,10 +249,11 @@ void textsRead() {
     CHECK(!mainTextRead(c));
 }
 
-// What the games' exes do at a restore.
+// What the games' exes do with skip mode and at a restore.
 void rulesByGame() {
     const ScriptRules kanon = scriptRulesFor(LucaGame::Kanon), air = scriptRulesFor(LucaGame::Air);
     const ScriptRules lunaria = scriptRulesFor(LucaGame::Lunaria), cartagra = scriptRulesFor(LucaGame::Cartagra);
+    CHECK(lunaria.skipModeRunsAtOnce && !kanon.skipModeRunsAtOnce && !air.skipModeRunsAtOnce && !cartagra.skipModeRunsAtOnce);
     CHECK(kanon.layersCalmed == 9 && cartagra.layersCalmed == 9 && lunaria.layersCalmed == 10 && air.layersCalmed == 10);
     CHECK(air.restoreStopsShakeLists && !kanon.restoreStopsShakeLists && !lunaria.restoreStopsShakeLists && !cartagra.restoreStopsShakeLists);
 }

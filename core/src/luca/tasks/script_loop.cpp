@@ -404,7 +404,7 @@ void Script::main() {
             if (!first) Fiber::yield();
             win.runsDuring[1] = true;  // 0x14113cdd9
             if (keys.isPressed(Action::NextWholeMessage)) setRunMode(RunMarks::kNextWhole);
-            if (keys.isPressed(Action::SkipSwitch) || pointers.skipFlick()) marks.skipAsked = true;
+            if (keys.isPressed(Action::SkipSwitch) || pointers.skipFlick()) askSkipMode();
             // 0x1402a5cd0 looks at the swipe (0x140593b34) itself.
             if (pointers.skipAmount(marks.swipe != 0) > 0.0f) marks.finishText = 1;
             if (mayShorten()) {

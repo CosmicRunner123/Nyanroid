@@ -30,6 +30,10 @@ void rules() {
     CHECK_EQ(air.readTextsOff, 0);
     CHECK_EQ(cartagra.readTextsOff, 0);
     CHECK_EQ(lunaria.readTextsOff, 1);
+    // Skip mode while a choice stands.
+    using Skip = SelectWinRules::SkipMode;
+    CHECK(kanon.skipMode == Skip::AnyKeyEnds && air.skipMode == Skip::AnyKeyEnds);
+    CHECK(lunaria.skipMode == Skip::Nothing && cartagra.skipMode == Skip::ReadItems);
 }
 
 void split() {

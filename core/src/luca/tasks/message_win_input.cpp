@@ -434,12 +434,12 @@ void MessageWin::frameStartSecond() {
                 (!choice.startedWithParents() || choice.notChoosing()) && !hidden() &&
                 (options.skipAll == 1 || (options.skipAll == 0 && script.lineRead())) && (focus || runsDuring[1])) {
                 if (pointers.skipFlick()) {
-                    m.skipAsked = true;
+                    script.askSkipMode();
                     m.rewindMode = m.fastestRewind = 0;
                     if (finger.down && !finger.used) m.swipe = 2;
                 }
                 if (keys.isPressed(Action::SkipSwitch) && !keys.isHeld(Action::RewindWhileHeld)) {
-                    m.skipAsked = true;
+                    script.askSkipMode();
                     m.rewindMode = m.fastestRewind = 0;
                     useHeld(keys.of(Action::SkipSwitch));
                 }

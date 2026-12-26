@@ -44,6 +44,17 @@ struct SelectWinRules {
     int bottomPlace = 0x28b;  // Options::choicePlace 1: the items end here
     int systemMenuVariable = 0;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
     bool autoLooksOn = false;    // the auto mode takes the next item that can be chosen if the one under the cursor can't
+    // Skip mode while a choice stands and nothing is decided.
+    enum class SkipMode {
+        AnyKeyEnds,  // its key asks for it, any other key but those that move the cursor and a click beside the items end it.
+                     // Kanon.exe 0x140212ebe, AIR.exe 0x140217d62
+        Nothing,     // LUNARiA.exe 0x14020ebb0
+        ReadItems,   // its key asks for it if the text behind the item under the cursor was read, and ends it again; so does a
+                     // finger beside the items and the window's buttons. CARTAGRA.exe 0x140278156, 0x14027a0bb
+    };
+    SkipMode skipMode = SkipMode::AnyKeyEnds;
+    // The question for a jump ends skip mode only when the answer is yes. CARTAGRA.exe 0x1402795a2 on; the others before they ask.
+    bool jumpAskedKeepsSkip = false;
     // The key for rewinding at a set speed counts the window's clocks for that already here. CARTAGRA.exe 0x14027913f.
     bool countsFastRewind = false;
     // What Options::readTexts says when what was chosen before has no colour of its own. Kanon.exe 0x1402185d0, AIR.exe
@@ -142,6 +153,8 @@ private:
     Turn undecided();
     bool menus();
     void jumps();
+    bool offerJumps();
+    bool itemRead();
     void jumpForward();
     void askToJump(FixedText text, bool fromLeft);
     void takeItem();

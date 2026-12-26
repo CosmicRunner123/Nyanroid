@@ -205,6 +205,9 @@ bool Script::mayGoBack() { return marks.canGoBack && variable(kVarNoWayBack) == 
 // Kanon.exe 0x140095c60, CARTAGRA.exe 0x1400edd80.
 bool Script::runsQuietly() { return jumpState > 0 || engine_.messageWin().quiet; }
 
+// Kanon.exe 0x1401ced46, 0x1401cedbc, LUNARiA.exe 0x1401cc356, 0x1401cc3cf, and where else the key is asked for.
+void Script::askSkipMode() { (rules().skipModeRunsAtOnce ? marks.skipping : marks.skipAsked) = true; }
+
 // Kanon.exe 0x140095c80, CARTAGRA.exe 0x1400edda0, LUNARiA.exe 0x140095a00, AIR.exe 0x1400962f0. The auto mode stays, and so do
 // swipeStep, scopeSkipped and windowBusy. Kanon.exe has no fastest modes; their marks are never set there.
 void Script::stopSkipping() {

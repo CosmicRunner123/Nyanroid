@@ -48,6 +48,7 @@ ScriptRules lunariaScript() {
     r.lineDropsVoiceWhenHurrying = true;
     r.alwaysSetsSepia = true;
     r.recordsNoPicture = 25417;  // 0x1402e0aa0
+    r.skipModeRunsAtOnce = true;
     return r;
 }
 

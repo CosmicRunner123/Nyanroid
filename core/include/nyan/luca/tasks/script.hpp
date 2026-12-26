@@ -100,6 +100,11 @@ struct ScriptRules {
     // The same layers' SHAKELIST ends, too. AIR.exe alone, 0x14020b590 on.
     bool restoreStopsShakeLists = false;
 
+    // Skip mode's key and flick set the mark RunMarks::skipping instead of skipAsked: slot 22 takes that for the key held down, so
+    // the text goes as with that. LUNARiA.exe alone (0x140589157: 0x1401cc356, 0x1401cc3cf, 0x1401f51cd, 0x140211171); it never sets
+    // its skipAsked (0x140589156).
+    bool skipModeRunsAtOnce = false;
+
     // showRecords() does its DRAW only while no jump runs. CARTAGRA.exe alone, 0x140266ae5.
     bool showsWithoutDrawInJump = false;
 
@@ -210,7 +215,7 @@ struct RunMarks {
 
     int32_t autoMode = 0;         // 0x140583b08 / 0x1405c1de4
     bool skipAsked = false;       // 0x140583b15 / 0x1405b1d86: skip mode is asked for
-    bool skipping = false;        // 0x140583b16 / 0x1405b1dac: skip mode runs, the window has taken it over
+    bool skipping = false;        // 0x140583b16 / 0x1405b1dac: skip mode runs. Set in LUNARiA.exe alone (0x140589157)
     bool fastestSkip = false;     // - / 0x1405b1d85: CARTAGRA.exe's, at a set speed
     bool skipsAll = false;        // 0x140583b14 / 0x1405b1d87: even where skipping is not allowed. Only ever cleared in Kanon.exe
     bool alwaysSkips = false;     // 0x140583b17 / 0x1405b1dad: the same
@@ -648,6 +653,7 @@ public:
     // A jump runs or ends (jumpState above 0), or the message window has asked for a quiet run (its +0x2128). 0x140095c60 /
     // 0x1400edd80.
     bool runsQuietly();
+    void askSkipMode();       // the key or the flick for skip mode: skipAsked, or at once skipping (ScriptRules::skipModeRunsAtOnce)
     void stopSkipping();      // every kind of it: 0x140095c80 / 0x1400edda0
     void stopSkippingForPage();  // the same, unless Task::skippingGoesOn of the task that has the input. CARTAGRA.exe 0x1400ede10
     // 1 from 0: all tasks get onSkipAsked(); 0 from 1: noteRunModeOver(). Not while variable 26013 forbids it. 0x14008bdc0 /
