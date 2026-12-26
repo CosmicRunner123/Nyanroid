@@ -474,9 +474,12 @@ std::optional<int32_t> ScriptCommands::taskValue(ScriptVm& vm, std::u16string_vi
     if (!rules_.taskValuesKnowRunning) return {};
     const size_t dot = name.find('.');
     if (dot == std::string::npos || !sameName(std::string_view(name).substr(dot), ".isRunning")) return {};
-    Task* found = engine_.findTask(std::string_view(name).substr(0, dot));
-    if (found == nullptr) return {};
-    return found->startedWithParents() ? 1 : 0;
+    // 0x140208aa0 looks in 0x1411ba908, where 0x1401e10a0 puts the game's own tasks (0x1411ba800) and no other one: a page of the
+    // menus (Music, its VolumeSetting ...) is not found by its name, and the expression goes on without a value.
+    for (const Task* own : engine_.tasks->gameTasks()) {
+        if (sameName(own->name(), std::string_view(name).substr(0, dot))) return own->startedWithParents() ? 1 : 0;
+    }
+    return {};
 }
 
 // ---- LOOPERS.exe's own commands ----------------------------------------------------------------------------------------------------------

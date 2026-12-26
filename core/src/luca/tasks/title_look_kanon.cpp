@@ -137,7 +137,7 @@ public:
         while (entriesRise_);
     }
 
-    void layOut() override;  // 0x14031d770
+    void layOut() override;  // 0x14031d770, with the list of the entries from 0x14031c270
     void appear(StartEffect& effect) override;
 
     // In 0x14031fdc0.
