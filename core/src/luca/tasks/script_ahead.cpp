@@ -18,6 +18,7 @@
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/system_data.hpp"
+#include "nyan/luca/tasks/ev_scroll.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 
@@ -301,7 +302,8 @@ void Script::lookAtSave(ByteSpan content) {
     SavedState::read(engine_, look, in, SavedState::Read::Full, true);  // 0x140186480(.., 1, 1)
     fromSave = true;         // 0x1414db449
     rebuildsFromSave = true;
-    askForPictures(look);  // 0x1401fbbe0
+    engine_.screen().evScroll().reset();  // 0x140218a90 of 0x1414cbde0, at the start of 0x1401fbbe0: the large picture is let go
+    askForPictures(look);
 }
 
 }  // namespace nyan::luca

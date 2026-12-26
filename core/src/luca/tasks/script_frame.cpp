@@ -120,7 +120,7 @@ void Script::frameStartSecond() {
     look.next = look.position;
     int command = look.fetch();
     for (;;) {
-        if (is(command, Op::END)) return;
+        if (is(command, Op::END) || command == ScriptInstruction::kEnd) return;
         if (!look.runOwn()) {
             command = look.command();
             if (is(command, Op::MESSAGE)) break;
@@ -359,9 +359,9 @@ void Script::frame() {
             clock.countNextAsOne();
             if (!engine_.tasks->scriptMayGoOn()) return;
             if (rebuildStep == 1) {
-                if (rules().rebuildWaitsForPictures && !askForPictures(c)) return;
                 if (engine_.tasks->rebuildUnfinished()) return;
                 if (live(engine_.movie())) return;
+                if (rules().rebuildWaitsForPictures && !askForPictures(c)) return;  // behind the tasks and the film in all three exes
                 if (rules().rebuildWaitsForPictures ? screen.busy() : screen.opening()) {
                     screen.endOpening();
                     FiberTask* const current = engine_.tasks->current();
