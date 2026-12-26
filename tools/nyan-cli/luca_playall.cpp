@@ -130,7 +130,7 @@ private:
         setup.folder = std::make_shared<DirectoryGameFolder>(set_.dir);
         setup.saves = std::make_shared<MemorySaves>();
         setup.host = host_.get();
-        setup.time = &time_;
+        setup.time = &host_->engineTime;
         engine_ = std::make_unique<luca::Engine>(std::move(setup));
         host_->sound.setData(LoaderSounds::data(*engine_->loader));
         if (set_.language >= 0) engine_->setLanguage(static_cast<Language>(set_.language));
