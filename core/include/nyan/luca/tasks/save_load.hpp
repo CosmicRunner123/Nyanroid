@@ -66,6 +66,8 @@ struct SaveLoadRules {
     // After a save the page stays: a notice says so for 60 frames and the list goes on. CARTAGRA.exe 0x14022cf60. In the
     // others a message with a button says so, and the page and the system menu go.
     bool staysAfterSaving = false;
+    // The cursor's sound is another one on a place with a save (13), and the decision has its own (11). CARTAGRA.exe 0x1403785f0.
+    bool ownSounds = false;
     // Where the exe has the names of its pictures: the numbers on the marks ("%d" is the screen's width) and the arrows that turn
     // the pages, for saving and for loading. They are read from the player's exe.
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;

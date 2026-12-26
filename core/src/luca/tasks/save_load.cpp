@@ -90,6 +90,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.brokenInMiddle = true;
             rules.usesExtraShade = true;
             rules.staysAfterSaving = true;
+            rules.ownSounds = true;
             rules.endsRunModes = true;
             rules.comments = rules.retakesByLanguage = true;
             rules.numbersName = 0x1404feb00, rules.saveArrowsName = 0x1404feb20, rules.loadArrowsName = 0x1404feb30;
@@ -360,7 +361,7 @@ void SaveLoad::findNewest() {
     newest_ = mode() != kSave && saves.quickLoad() != 0 ? newestOfAll_ : newestPlace_;
 }
 
-// Kanon.exe 0x1401cc970: the item and the page of a place.
+// Kanon.exe 0x1401cc970, CARTAGRA.exe 0x14022f3e0: the item and the page of a place.
 SaveLoad::Spot SaveLoad::spotOf(int number) {
     if (number < 1 || count_ < number) number = newest_;
     Spot spot;
@@ -477,7 +478,7 @@ void SaveLoad::onStart() {
 }
 
 // In Kanon.exe 0x1401c5d80: where the page begins. CARTAGRA.exe 0x140228190 has the page of the quick
-// save written out as 10, which is what this gives.
+// save written out as 10, which is what this gives; 0x14022f3a0 is the same by itself.
 int SaveLoad::pageOf(int number) const {
     if ((mode() != kQuickLoad && number < 1) || static_cast<unsigned>(count_) < static_cast<unsigned>(number)) number = newest_;
     return (number - 1) / rules_.perPage();
@@ -1093,6 +1094,14 @@ void SaveLoad::makePages() {
     }
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->beforeDraw = [this](ItemSelect::Page& one) { drawEmptyCells(one); };
+        if (!rules_.ownSounds) continue;
+        // CARTAGRA.exe 0x1403785f0, given to the pages at the start of slot 12.
+        page->playSound = [this](ItemSelect::Item&, int sound) {
+            constexpr int kMoved = 3, kDecided = 4;
+            if (sound == kDecided) sound = 11;
+            else if (sound == kMoved && stateOf(chosenPlace()) == SaveState::Valid) sound = 13;
+            engine_.sound->system().play({.id = sound, .mode = -1});
+        };
     }
     const int line = style.guide.lineHeight;
     list_.setMarks(&leftHints_, &rightHints_, ((line - rules_.markHeight) / 2 + height - style.guide.bottomMargin) - line, rules_.markHeight,

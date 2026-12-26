@@ -1162,7 +1162,7 @@ void SelectWin::jumps() {
         // for the button "next choice" (+0x2e7bb, +0x2e7bc).
         int32_t number = list_.item().choice.value2;
         if (number == -2) number = script.context().textNumber;
-        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), std::max(number, 0));
+        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), number == -1 ? 0 : number);
         window.blockUnreadKnown = true;
     }
     if (script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return;  // 0x140507e0c
