@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <ctime>
@@ -244,6 +245,8 @@ public:
     }
 
     void step() override {
+        // Nobody waits for the display here: the loader gets the time it would have had.
+        for (int i = 0; i < 5000 && !engine_->loader->idle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
         time_.setMadeUp(true);
         time_.frameBegins();
         turn();
