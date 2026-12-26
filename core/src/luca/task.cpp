@@ -95,12 +95,16 @@ bool FileList::wait(FileLoader& loader) {
 
 bool FileList::requestOnly(FileLoader& loader) const {
     bool all = true;
-    for (const Entry& e : entries_) all &= loader.request(e.kind, e.id);
+    for (const Entry& e : entries_)
+        for (const int file : loader.filesOf(e.kind, e.id)) all &= loader.request(e.kind, file);
     return all;
 }
 
 bool FileList::allLoaded(FileLoader& loader) const {
-    return std::all_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return loader.loaded(e.kind, e.id); });
+    for (const Entry& e : entries_)
+        for (const int file : loader.filesOf(e.kind, e.id))
+            if (!loader.loaded(e.kind, file)) return false;
+    return true;
 }
 
 void FileList::clear(FileLoader& loader) {

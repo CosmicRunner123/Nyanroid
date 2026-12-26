@@ -54,6 +54,7 @@ void DateEyeCatch::scriptCommand(ScriptVm& script) {
     if (engine_.motion.replay >= 1 || engine_.motion.quiet) return;
     FileList files;
     filesOfDay(files, script.variables.read(kVarMonth), script.variables.read(kVarDay));
+    files.complete(tasks().host().files());
     for (const FileList::Entry& e : files.entries()) tasks().host().files().queue(e.kind, e.id);
 }
 

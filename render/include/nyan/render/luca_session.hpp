@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "nyan/render/session.hpp"
@@ -37,5 +38,9 @@ float lucaVibration(Session& session);
 // there. And whether the cursor is to be seen: the engine hides it when the mouse isn't used.
 std::optional<std::pair<int, int>> lucaTakePointerWarp(Session& session);
 bool lucaCursorHidden(Session& session);
+
+// For tests and captures: once the title is open this script runs from the command at `place` on (Engine::playScript()). False if
+// the game has no script of that name.
+bool lucaStartScript(Session& session, const std::string& name, int place);
 
 }  // namespace nyan::render
