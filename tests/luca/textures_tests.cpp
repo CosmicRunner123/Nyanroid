@@ -385,9 +385,10 @@ void loaderTests() {
         CHECK(loader.request(Images, 64000));
         CHECK(loader.loaded(Images, 64000));  // the small parts are always there
         CHECK(!loader.loaded(Images, kFirstPicture));  // never before the next frame, however fast
+        if (threads == 0) CHECK(!loader.resting());    // nobody has read anything
         CHECK(loader.get(Images, kFirstPicture) == nullptr);
         loader.finish();
-        CHECK(loader.idle());
+        CHECK(loader.resting() && loader.idle());
         for (int i = 0; i < 24; ++i) {
             const int id = kFirstPicture + i;
             CHECK(loader.loaded(Images, id));

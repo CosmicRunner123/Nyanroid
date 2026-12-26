@@ -360,11 +360,18 @@ void madeUpTime() {
     clock.step();
     CHECK_EQ(clock.counter(), begin + 102.0);
     CHECK_EQ(real.slept, 0.0);
+    // Whoever has to go on meanwhile hears of it, but only while the time is made up.
+    int heard = 0;
+    time.onMadeUpSleep = [&heard](int milliseconds) { heard += milliseconds; };
+    time.sleep(5);
+    CHECK_EQ(heard, 5);
     // Back to the real one: it goes on from there.
     const double at = time.milliseconds();
     time.setMadeUp(false);
     real.now += 7.0;
     CHECK(near(time.milliseconds(), at + 7.0, 1e-6));
+    time.sleep(5);
+    CHECK_EQ(heard, 5);
 }
 
 // ---- movies ---------------------------------------------------------------------------------------------------------
