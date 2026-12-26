@@ -182,6 +182,7 @@ int CGGallery::picturesOf(const CgGallery& table, int page, int slot) {
     return set < table.sets.size() ? static_cast<int>(table.sets[set].size()) : 0;
 }
 
+// CARTAGRA.exe has the counts of one place by themselves: 0x140023060, and 0x1400231a0 for those not seen.
 int CGGallery::picturesOfPage(const CgGallery& table, int page) {
     if (page < 0 || page >= static_cast<int>(table.pages.size())) return 0;
     int count = 0;

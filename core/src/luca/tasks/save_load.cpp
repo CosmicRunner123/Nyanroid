@@ -361,7 +361,7 @@ void SaveLoad::findNewest() {
     newest_ = mode() != kSave && saves.quickLoad() != 0 ? newestOfAll_ : newestPlace_;
 }
 
-// Kanon.exe 0x1401cc970: the item and the page of a place.
+// Kanon.exe 0x1401cc970, CARTAGRA.exe 0x14022f3e0: the item and the page of a place.
 SaveLoad::Spot SaveLoad::spotOf(int number) {
     if (number < 1 || count_ < number) number = newest_;
     Spot spot;
@@ -478,7 +478,7 @@ void SaveLoad::onStart() {
 }
 
 // In Kanon.exe 0x1401c5d80: where the page begins. CARTAGRA.exe 0x140228190 has the page of the quick
-// save written out as 10, which is what this gives.
+// save written out as 10, which is what this gives; 0x14022f3a0 is the same by itself.
 int SaveLoad::pageOf(int number) const {
     if ((mode() != kQuickLoad && number < 1) || static_cast<unsigned>(count_) < static_cast<unsigned>(number)) number = newest_;
     return (number - 1) / rules_.perPage();

@@ -162,7 +162,8 @@ public:
 
     // The picture goes away as `amount` goes from 255 to 0. A rule smaller than two pictures by two is one soft rule, drawn
     // with `mode` (kModeMask1 to kModeMaskRev1 + 2); a larger one is a sheet of cells, one step each. `merged`: the render the
-    // picture was merged into, or nullptr. Kanon.exe 0x140118480, CARTAGRA.exe 0x140172f00.
+    // picture was merged into, or nullptr. Kanon.exe 0x140118480, CARTAGRA.exe 0x140172f00. (The
+    // latter has it as a picture's own appearing kind 14, too, but nothing ever gives a picture the rule for it, +0x1830.)
     void ruleWipe(const EffectPicture& picture, const EffectPicture& rule, float amount, int mode, const RenderPicture* merged = nullptr);
     // Makes one soft mask of a sheet's cells: nullptr when it is no sheet, when amount is 255 or no render is free.
     // Kanon.exe 0x140118dc0, CARTAGRA.exe 0x140173830.
@@ -189,7 +190,7 @@ public:
     void softFromTop(const EffectPicture& picture, float time, int length);
     void softFromBottom(const EffectPicture& picture, float time, int length);
     void softFromBothEnds(const EffectPicture& picture, float time, int length);
-    // The pictures' own appearing kind 5: a soft edge from the top that starts at once (0x140115450).
+    // The pictures' own appearing kind 5: a soft edge from the top that starts at once (0x140115450, CARTAGRA.exe 0x14016fe90).
     void softAppear(const EffectPicture& picture, float time, int length);
     // All strips at once, each growing from its left, right, upper or lower edge (parts of the transition, 0x1401eb260).
     void allColumns(const EffectPicture& picture, float time, int length, bool fromRight);

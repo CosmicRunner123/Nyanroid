@@ -240,6 +240,7 @@ void SaveFile::remove(SaveStorage& storage) {
     state_ = SaveState::Missing;
 }
 
+// CARTAGRA.exe sorts them in 0x14024a020 with 0x14024a190, 0x14024a360 and 0x14024a590.
 int newestSave(const std::vector<SaveFile>& saves, int last) {
     std::vector<const SaveFile*> valid;
     for (const SaveFile& save : saves) {
