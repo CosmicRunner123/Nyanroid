@@ -300,6 +300,10 @@ public:
     bool smoothMotion() const override { return smooth_; }
 
     void frame(int width, int height, GLuint target) override {
+        // The app's menu stops the pictures and the sound without a suspend(), some frames after releaseHeld().
+        const double now = systemTime_.milliseconds();
+        if (held_ && now - lastFrame_ > 100.0) time_.dropGap();
+        if (held_ && now - *held_ > 1000.0) held_.reset();
         time_.setMadeUp(false);
         time_.frameBegins();
         turn();
@@ -417,6 +421,7 @@ public:
     }
 
     void releaseHeld() override {
+        held_ = systemTime_.milliseconds();
         engine_->input->keys.releaseAll();
         if (finger_) engine_->input->pointers.cancelTouches();
         finger_ = false;
@@ -586,6 +591,7 @@ private:
     std::unique_ptr<luca::Renderer> renderer_;
     double display_ = 60.0;  // its rate
     bool smooth_ = false;
+    std::optional<double> held_;  // when releaseHeld() was called
     double lastFrame_ = 0.0;  // when a turn began last
     luca::SoundMixer sound_;
     luca::DisplayTime time_;

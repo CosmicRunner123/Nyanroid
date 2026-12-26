@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -62,9 +63,11 @@ void usage() {
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
         "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
         "                   [--click FRAME:X,Y]... [--passes FROM TO] [--all-seen] [--set VARIABLE=VALUE]...\n"
+        "                   [--slow MS]\n"
         "                                                Run the engine without pictures, sound or real time;\n"
         "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames;\n"
-        "                                                --all-seen, --set: put into the title's saves at the end)\n"
+        "                                                --all-seen, --set: put into the title's saves at the end;\n"
+        "                                                --slow: name the frames that take longer)\n"
         "  nyan-cli playall <game-dir> [script,script-script,...] [--click] [--story SEED] [--language 0-2] [--runs N]\n"
         "                   [--quiet N] [--from PLACE] [--list]\n"
         "                                                Run every script to its end in the headless engine, answering the choices\n"
@@ -469,7 +472,14 @@ struct RunOptions {
     // What a player who is further has: put in once the frames have run, which have to end at the title, and saved there.
     std::vector<std::pair<int32_t, int32_t>> variables;
     bool allSeen = false;
+    double slow = 0.0;  // frames that take the engine's thread longer than this (ms) are named, and all are summed up
 };
+
+double threadMilliseconds() {
+    timespec now{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return static_cast<double>(now.tv_sec) * 1000.0 + static_cast<double>(now.tv_nsec) / 1e6;
+}
 
 int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     SystemTime real;
@@ -488,6 +498,7 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));
     uint64_t done = 0;
     std::string shown;
+    std::vector<double> spent;
     const bool saves = options.allSeen || !options.variables.empty();
     for (; done < frames + (saves ? 300 : 0) && !host.over; ++done) {
         if (saves && done == frames) {
@@ -506,15 +517,25 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
             if (done == c.frame || done == c.frame + 6) engine.input->mouse.setButton(Mouse::Left, done == c.frame);
         }
         if (options.ctrl) engine.input->keys.setKey(0x11, bit(Key::Ctrl), engine.inStory());
-        for (int i = 0; i < 5000 && !engine.loader->idle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));  // real time stands still
+        for (int i = 0; i < 5000 && !engine.loader->settled(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));  // real time stands still
         host.showPasses = done >= options.passesFrom && done < options.passesTo;
         if (host.showPasses) std::printf("%llu:\n", static_cast<unsigned long long>(done));
+        const double before = threadMilliseconds();
         engine.frame();
+        if (options.slow > 0.0) {
+            spent.push_back(threadMilliseconds() - before);
+            if (spent.back() > options.slow) std::printf("%llu: %.1f ms, %s\n", static_cast<unsigned long long>(done), spent.back(), engine.whatRuns().c_str());
+        }
         if (!options.trace) continue;
         if (std::string now = engine.whatRuns(); now != shown) {
             std::printf("%llu: %s\n", static_cast<unsigned long long>(done), now.c_str());
             shown = std::move(now);
         }
+    }
+    if (!spent.empty()) {
+        std::sort(spent.begin(), spent.end());
+        const auto place = [&](double part) { return spent[static_cast<size_t>(part * static_cast<double>(spent.size() - 1))]; };
+        std::printf("a frame's time on its thread: half below %.2f ms, 99 %% below %.2f ms, at most %.1f ms\n", place(0.5), place(0.99), spent.back());
     }
     engine.suspend();  // what was seen is kept, as when the app goes away
     std::printf("%llu frames, %zu passes%s\n", static_cast<unsigned long long>(done), host.passes(), host.over ? ", the game ended itself" : "");
@@ -563,6 +584,8 @@ std::optional<int> run(const std::vector<std::string>& args) {
                 if (std::sscanf(args[++i].c_str(), "%llu:%f,%f", &frame, &c.x, &c.y) != 3) return std::nullopt;
                 c.frame = frame;
                 options.clicks.push_back(c);
+            } else if (args[i] == "--slow" && i + 1 < args.size()) {
+                options.slow = std::stod(args[++i]);
             } else if (args[i] == "--passes" && i + 2 < args.size()) {
                 options.passesFrom = std::stoull(args[++i]);
                 options.passesTo = std::stoull(args[++i]);

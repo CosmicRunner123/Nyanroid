@@ -223,6 +223,7 @@ public:
     uint64_t limit() const { return limit_; }
     // Kanon.exe 0x1402b6740: by the design size, a quarter with less than 1 GiB of free memory.
     static uint64_t limitFor(int width, int height, bool littleMemory);
+    static bool littleMemory();  // now
     // The device's pictures are lost (Android: the app was in the background): makes all of them again.
     void restore();
 

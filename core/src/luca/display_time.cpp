@@ -71,6 +71,12 @@ void DisplayTime::pause() {
     paused_ = true;
 }
 
+void DisplayTime::dropGap() {
+    if (paused_ || madeUp_ || !running_) return;
+    offset_ = std::max(left_, last_) - real_.milliseconds();
+    running_ = false;
+}
+
 void DisplayTime::resume() {
     if (!paused_) return;
     paused_ = false;
