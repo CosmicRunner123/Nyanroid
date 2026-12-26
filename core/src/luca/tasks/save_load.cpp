@@ -1114,10 +1114,11 @@ void SaveLoad::putCursorOn(const Spot& spot) {
     list_.last.item = -1;
 }
 
-// What closes the page: the keys, a flick downwards, the hint, the right mouse button. Kanon.exe 0x1401c829c to 0x1401c8321.
+// What closes the page: the keys, a quick pull downwards (0x1402a68e0, less than 600 ms from the press on), the hint, the right
+// mouse button. Kanon.exe 0x1401c829c to 0x1401c8321, CARTAGRA.exe 0x14022ab26, LUNARiA.exe 0x1401c55b0, AIR.exe 0x1401cd486.
 bool SaveLoad::closeAsked() {
     const Input& input = *engine_.input;
-    return input.keys.isPressed(kBack) || input.pointers.flicksDown() || rightHints_.pressed(kCloseHint) || input.mouse.right.clicked();
+    return input.keys.isPressed(kBack) || input.pointers.pullsDown() || rightHints_.pressed(kCloseHint) || input.mouse.right.clicked();
 }
 
 // Kanon.exe 0x1401c8fda on: the page behind it is told, and this one slides away.
