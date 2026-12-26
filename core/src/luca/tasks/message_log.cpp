@@ -290,9 +290,8 @@ void MessageLog::onStart() {
     // (0x1401628e0: the second text writes its characters into the first one's store.)
     entry_.maxTakenBack = text_.maxTakenBack;
     entry_.language = static_cast<int>(engine_.language);
-    // TODO: Kanon.exe 0x1400334d0 to 0x1400335a0 gives the second text the first one's four pictures of characters
-    // (TextLayout::icons: cell sizes, first code, count per row, "outlined" 1, "coloured" 0 and 1), each as a picture of
-    // its own. Text has no way yet to take pictures for them from another text.
+    // (Kanon.exe 0x1400334d0 to 0x1400335a0 gives the second text the first one's four pictures of characters, each as a picture of
+    // its own. Only their sizes matter: this text is laid out and never drawn.)
     entry_.icons = text_.icons;
 
     const Image& window = engine_.messageWin().window;
@@ -1348,8 +1347,8 @@ void MessageLog::setUpPage() {
 
     openNamed(paper_, pageRules_.paperName);
     openNamed(bar_, pageRules_.barName);
-    // TODO Kanon.exe 0x14034f0a6 to 0x14034f13d: four more pictures (+0x5b28.., +0x7908.., +0x96e8.., +0xb4c8..) get their
-    // faders' tables anew if they hold none (a byte of each, +0xf5e): not ported, Image has no such switch.
+    // (Kanon.exe 0x14034f04a to 0x14034f13d: until they are read, four pictures get the texture keeper of the fonts, 0x1415b2370,
+    // which has no limit. Our textures have one keeper.)
     for (std::array<Image, 2>* pair : {&speaker_, &speaker2_}) {
         openNamed((*pair)[0], pageRules_.speakerName);
         (*pair)[0].setSource(0.0f, 0.0f, 40.0f, 40.0f);
