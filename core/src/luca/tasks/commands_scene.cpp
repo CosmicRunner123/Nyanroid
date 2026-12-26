@@ -313,9 +313,8 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
             r->maskKind = false;  // bit 8
             r->source[2] = r->source[3] = 0.0f;
             r->scissor = {};
-            // "Is it a picture": a std::function (Kanon.exe 0x140572878) whose answer is "it isn't 0" as long as nobody puts
-            // another one there, and nobody does.
-            if (picture == 0) {
+            // "Is it a picture": a std::function (Kanon.exe 0x140572878), see ScriptRules::recordsNoPicture.
+            if (picture == rules_.recordsNoPicture) {
                 r->picture = 0;
                 r->x = {x, 0.0f, 0.0f};
                 r->y = {y, 0.0f, 0.0f};
@@ -381,11 +380,11 @@ bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture
                                    bool /*onlyIfShown*/) {
     if (group < 0 || index < 0 || index >= perGroup()) return false;
     const int extras = c.records.form().groups;
-    if (picture != 0 && group == extras) return false;
+    if (picture != rules_.recordsNoPicture && group == extras) return false;
     // With no picture the exe writes into the place behind the records for an extra picture (exe slip).
     PictureRecord* r = pictureRecord(c, group, index);
     if (r) {
-        r->picture = static_cast<uint16_t>(picture);
+        r->picture = picture == rules_.recordsNoPicture ? uint16_t{0} : static_cast<uint16_t>(picture);
         r->layer = static_cast<int8_t>(layer);
         r->flip = static_cast<uint8_t>(flip & 0x1f);
         r->order = static_cast<int16_t>(order);

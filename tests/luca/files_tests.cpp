@@ -696,6 +696,16 @@ void valueTests() {
     CHECK(g.pictureFiles(4) == (std::vector<int>{4, 5}));
     CHECK(g.pictureFiles(7) == (std::vector<int>{7, 6, 1}));
     CHECK(g.pictureFiles(30000).empty());
+    // A row (FileRules::pictureRows): all its files, in every language.
+    FileRules withRow = fileRulesFor(LucaGame::Kanon);
+    withRow.pictureRows = {{4, {2, 1.0f, true}}, {6, {2, 1.0f, false}}};
+    GameFiles rows = openGame(folder, withRow);
+    CHECK(rows.pictureFiles(4) == (std::vector<int>{4, 5, 6, 7}));
+    CHECK_EQ(rows.pictureRow(4).count, 2);
+    CHECK_EQ(rows.pictureRow(5).count, 0);
+    CHECK(!rows.pictureRow(6).loop);
+    CHECK(fileRulesFor(LucaGame::Kanon).pictureRows.empty());
+    CHECK_EQ(fileRulesFor(LucaGame::Lunaria).pictureRows.size(), 10u);
     CHECK_EQ(g.value(FileKind::Images, image_value::kWidth, 1), 640);
     CHECK_EQ(g.value(FileKind::Images, image_value::kHeight, 1), 480);
     CHECK_EQ(g.value(FileKind::Images, image_value::kExtraX, 1), 3);

@@ -129,6 +129,12 @@ FileRules fileRulesFor(LucaGame game) {
             rules.chineseMovies = false;
             rules.systemSoundLevels.clear();
             rules.systemSoundQuarterDb = {{3, 60}, {4, 40}, {2, 40}};
+            // 0x1402e0be0, 0x1402e0ad0
+            rules.pictureRows = {
+                {12000, {9, 2.0f, false}}, {12009, {5, 1.0f, true}},  {12014, {5, 1.0f, true}},  {12019, {30, 2.0f, true}},
+                {12049, {30, 2.0f, true}}, {12079, {5, 2.0f, true}},  {12084, {5, 2.0f, true}},  {12089, {5, 2.0f, true}},
+                {12094, {60, 2.0f, true}}, {12154, {60, 2.0f, true}},
+            };
             break;
         case LucaGame::Loopers:
             // From its files; where they don't tell, as LUNARiA.exe, the nearest in age (guess: not checked in
@@ -608,9 +614,18 @@ std::vector<int> GameFiles::pictureFiles(int id) const {
         if (const int second = static_cast<int>(value(FileKind::Images, image_value::kBase, base)))
             files.push_back(second);
     }
-    const int versions = static_cast<int>(value(FileKind::Images, image_value::kLanguages, id));
-    for (int n = 1; n < versions; ++n) files.push_back(id + n);
+    // The forms in the other languages, and the others of a row (LUNARiA.exe 0x140107560, 0x1401076e0, 0x1400e3790).
+    const int row = std::max(pictureRow(id).count, 1);
+    const int versions = std::max(static_cast<int>(value(FileKind::Images, image_value::kLanguages, id)), 1);
+    for (int n = 1; n < versions * row; ++n) files.push_back(id + n);
     return files;
+}
+
+PictureRow GameFiles::pictureRow(int id) const {
+    for (const auto& [first, row] : rules_.pictureRows) {
+        if (first == id) return row;
+    }
+    return {};
 }
 
 // ---- Movies ----

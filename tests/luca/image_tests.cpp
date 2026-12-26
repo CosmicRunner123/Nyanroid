@@ -135,8 +135,9 @@ struct Stage {
     std::unique_ptr<TaskList> tasks;
     std::unique_ptr<FiberTask> task;
 
-    explicit Stage(LucaGame game = LucaGame::Kanon) {
+    explicit Stage(LucaGame game = LucaGame::Kanon, void (*change)(FileRules&) = nullptr) {
         FileRules rules = fileRulesFor(game);
+        if (change) change(rules);
         rules.verticalFonts = rules.systemFonts = false;
         const Bytes x{'x'};
         auto folder = std::make_shared<MemoryFolder>();
@@ -291,6 +292,17 @@ void rows() {
     once.resume();
     CHECK_EQ(once.textures[0].picture(), kRow);
     CHECK_EQ(once.textures[0].shown(), kRow + 2);
+
+    // One the exe knows as a row (LUNARiA.exe 0x140102420, 0x1402e0be0) is one however it is asked for.
+    Stage known(LucaGame::Kanon, [](FileRules& rules) { rules.pictureRows = {{kRow, {3, 2.0f, true}}}; });
+    Image asked(known.services);
+    CHECK(!asked.open(kRow));
+    known.loader->frame();
+    CHECK(asked.load());
+    CHECK_EQ(asked.frames.count, 3);
+    CHECK_EQ(asked.frames.frames, 2);
+    CHECK(asked.playsFrames());
+    CHECK_EQ(asked.textures[0].count(), 3);
 }
 
 // ---- what the script asks for

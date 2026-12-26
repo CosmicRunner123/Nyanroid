@@ -443,12 +443,16 @@ void Image::reopen() {
     }
 }
 
-// Kanon.exe and its sisters could play a row of pictures for single ids, or draw one by a function of its own (0x1405728b8,
-// 0x1405b3c30); no game does.
+// The exes could also draw a picture by a function of its own (0x1405b3c30, LUNARiA.exe 0x1405b9270): the table is never filled.
 // Kanon.exe 0x140107b40, CARTAGRA.exe 0x140161060, LUNARiA.exe 0x140102420, AIR.exe 0x140106740.
 bool Image::load(bool now) {
     if (asked.picture == 0) return takePicture(now);
     const int id = asked.picture;
+    if (services().files) {
+        if (const PictureRow row = services().files->pictureRow(id); row.count != 0) {
+            return openFrames(id, row.count, row.framesEach, row.loop);
+        }
+    }
     if (picture == id && stateNow() != -1) {
         reopen();
         flip = static_cast<uint8_t>(std::max<int>(asked.flip, 0));
