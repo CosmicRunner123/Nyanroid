@@ -26,12 +26,15 @@
 #include "nyan/luca/loader_sounds.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/system_data.hpp"
+#include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/ogg_tags.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_info.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_output.hpp"
 #include "stb_image_write.h"
 
@@ -55,9 +58,10 @@ void usage() {
         "  nyan-cli dis     <game-dir> <script>          A script's listing, by name or number\n"
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
         "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
-        "                   [--click FRAME:X,Y]... [--passes FROM TO]\n"
+        "                   [--click FRAME:X,Y]... [--passes FROM TO] [--all-seen] [--set VARIABLE=VALUE]...\n"
         "                                                Run the engine without pictures, sound or real time;\n"
-        "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames)");
+        "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames;\n"
+        "                                                --all-seen, --set: put into the title's saves at the end)");
 }
 
 const char* kindName(FileKind kind) {
@@ -516,6 +520,9 @@ struct RunOptions {
         float x, y;
     };
     std::vector<Click> clicks;  // each held for six frames
+    // What a player who is further has: put in once the frames have run, which have to end at the title, and saved there.
+    std::vector<std::pair<int32_t, int32_t>> variables;
+    bool allSeen = false;
 };
 
 int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
@@ -535,7 +542,18 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));
     uint64_t done = 0;
     std::string shown;
-    for (; done < frames && !host.over; ++done) {
+    const bool saves = options.allSeen || !options.variables.empty();
+    for (; done < frames + (saves ? 300 : 0) && !host.over; ++done) {
+        if (saves && done == frames) {
+            for (const auto& [number, value] : options.variables) engine.script().setVariable(number, value);
+            for (int i = 1; options.allSeen && i <= 2000; ++i) {
+                engine.systemData().seePicture(i);
+                engine.systemData().hearMusic(i);
+                engine.systemData().playScript(i);
+            }
+            if (options.allSeen) engine.scriptMachine().readFlags.setAll(true);
+            engine.titleMenu().savesSystemData = true;
+        }
         if (options.mash > 0) engine.input->keys.setKey(0x0d, bit(Key::Decide), done % static_cast<uint64_t>(options.mash) < 3);
         for (const RunOptions::Click& c : options.clicks) {
             if (done + 10 == c.frame) engine.input->mouse.moveTo(c.x, c.y);
@@ -585,6 +603,12 @@ std::optional<int> run(const std::vector<std::string>& args) {
             else if (args[i] == "--saves" && i + 1 < args.size()) options.saveDir = args[++i];
             else if (args[i] == "--trace") options.trace = true;
             else if (args[i] == "--ctrl") options.ctrl = true;
+            else if (args[i] == "--all-seen") options.allSeen = true;
+            else if (args[i] == "--set" && i + 1 < args.size()) {
+                int number = 0, value = 1;
+                if (std::sscanf(args[++i].c_str(), "%d=%d", &number, &value) < 1) return std::nullopt;
+                options.variables.emplace_back(number, value);
+            }
             else if (args[i] == "--click" && i + 1 < args.size()) {
                 RunOptions::Click c{};
                 unsigned long long frame = 0;

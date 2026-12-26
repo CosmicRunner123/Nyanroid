@@ -461,7 +461,9 @@ void TitleMenu::startScenario(const ItemSelect::Choice& choice) {
     chosen = &script;
     const int number = engine_.scriptMachine().scripts().numberOf(utf16ToUtf8(choice.text[0]));
     if (number < 0) return;
-    script.openingAsked = 1;  // 0x1414dffc8
+    // 0x1414dffc8. (2, a place inside the script and no "from the beginning" come only from the developers' choice of a label or a
+    // script: the task of Kanon.exe at +0x7038 is open, or 0x140325690 / 0x140328240 have set +0x5d6d.)
+    script.openingAsked = 1;
     script.startAt(number, 0, true);
     look_->scenarioStarted(choice);
 }
@@ -471,6 +473,7 @@ void TitleMenu::comeBack() {
     chosen = nullptr;
     listFiles(files);
     FileLoader& loader = tasks().host().files();
+    files.complete(loader);  // the pictures of the other languages, too
     files.request(loader);
     while (files.wait(loader)) Fiber::yield();
     look_->layOut();

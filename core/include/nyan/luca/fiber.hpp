@@ -55,6 +55,14 @@ public:
     // fiber is being unwound it doesn't wait. Kanon.exe 0x14024b790, CARTAGRA.exe 0x1402aeb10.
     static void yield();
 
+    // This fiber stands for the program's own thread, whose loop the session runs on a stack of its own: for the engine
+    // nothing runs then, as in the exe. running() is nullptr in it and yield() does nothing.
+    void standForThread() { isThread_ = true; }
+    // The end of a frame in the loop of such a fiber: back to whoever called its run().
+    static void leaveThread();
+    // The running code has a stack made here, small as it is, whether it is a fiber's or that of the loop.
+    static bool onOwnStack();
+
     // The fiber that is running now, nullptr outside of any.
     static Fiber* running();
 
@@ -78,6 +86,7 @@ private:
     bool active_ = false;   // running, or waiting for a fiber it runs itself
     bool started_ = false;  // the function has begun and not returned
     bool unwinding_ = false;
+    bool isThread_ = false;
     std::exception_ptr error_;  // on its way to run()'s caller
     // The C++ runtime keeps the exceptions being handled per thread, but they belong to a stack.
     void* caught_ = nullptr;

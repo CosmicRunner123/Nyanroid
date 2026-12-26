@@ -9,6 +9,7 @@
 //     game's frames, the picture that far between them. With --capture, --between <K> (K >= 2) also
 //     saves, after each captured frame, the K-1 pictures between it and the next at 1/K .. (K-1)/K
 //     as frame_<n>_b<i>.png.
+//   --touch: the left button is a finger (Luca System games, which tell it from a mouse).
 //   --font-dir <dir>: a folder of fonts searched before the bundled fonts/ folder (repeatable).
 //
 // Controls: the game's own key and mouse bindings (CatSystem2: startup.xml KEYCUSTOMIZE), e.g.
@@ -35,6 +36,7 @@
 #include "nyan/ig/game.hpp"
 #include "nyan/render/gl.hpp"
 #include "nyan/render/ig_session.hpp"
+#include "nyan/render/luca_session.hpp"
 #include "nyan/render/session.hpp"
 #include "nyan/render/wa2_session.hpp"
 #include "nyan/wa2/game.hpp"
@@ -89,6 +91,7 @@ struct Options {
     std::string scene;
     bool autoAdvance = false;
     bool mix = false;  // --mix: captures keep the mixer, rendered silently in step with the frames
+    bool touch = false;   // --touch: the left button is a finger (Luca System, which tells them apart)
     bool smooth = false;  // --smooth: smooth motion on (pictures between the game's frames)
     int between = 0;      // --between <K>: captures also save the K-1 pictures between frames
     std::string captureDir;
@@ -141,6 +144,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--saves") o.saveDir = next();
         else if (a == "--mix") o.mix = true;
         else if (a == "--smooth") o.smooth = true;
+        else if (a == "--touch") o.touch = true;
         else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
         else if (a == "--no-bundled-fonts") o.noBundledFonts = true;
@@ -382,6 +386,7 @@ int main(int argc, char** argv) {
         if (!opt.fes.empty()) catSystem2->game().openSystemScreen(opt.fes);
     }
     session->setAuto(opt.autoAdvance);
+    if (opt.touch && session->engine() == Engine::Luca) render::lucaSetPointer(*session, render::LucaPointer::Finger);
     if (opt.smooth) {
         if (session->supportsSmoothMotion()) {
             session->setSmoothMotion(true);

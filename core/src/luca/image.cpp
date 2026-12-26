@@ -602,8 +602,8 @@ bool Image::takePicture(bool now) {
     }
 
     const GameFiles* files = services().files;
-    extra = files ? static_cast<int16_t>(files->value(FileKind::Images, image_value::kBase, picture)) : int16_t{0};
-    extra2 = extra != 0 ? static_cast<int16_t>(files->value(FileKind::Images, image_value::kBase, extra)) : int16_t{0};
+    extra = files ? static_cast<uint16_t>(files->value(FileKind::Images, image_value::kBase, picture)) : uint16_t{0};
+    extra2 = extra != 0 ? static_cast<uint16_t>(files->value(FileKind::Images, image_value::kBase, extra)) : uint16_t{0};
     if (!openTextures(now)) return false;
     ownWidth = textures[0].place().shownWidth;
     ownHeight = textures[0].place().shownHeight;

@@ -201,7 +201,8 @@ size_t roundUp(size_t n, size_t to) { return (n + to - 1) / to * to; }
 
 Fiber::~Fiber() { destroy(); }
 
-Fiber* Fiber::running() { return tRunning; }
+Fiber* Fiber::running() { return tRunning && !tRunning->isThread_ ? tRunning : nullptr; }
+bool Fiber::onOwnStack() { return tRunning != nullptr; }
 
 void Fiber::create(size_t stackSize, std::function<void()> body) {
     destroy();
@@ -346,6 +347,10 @@ void Fiber::entry(Fiber* self) {
 }
 
 void Fiber::yield() {
+    if (running()) leaveThread();
+}
+
+void Fiber::leaveThread() {
     Fiber* self = tRunning;
     if (!self) return;
     if (!self->unwinding_) self->switchOut();
