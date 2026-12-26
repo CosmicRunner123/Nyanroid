@@ -112,7 +112,7 @@ SystemMenu::SystemMenu(Engine& engine)
       hints_(engine) {
     if (!engine.exe || !identifyExe(*engine.exe).knownBuild) fail("Luca System: the system menu can't be read from this build of the exe");
     // Kanon.exe 0x140314bb0, CARTAGRA.exe 0x14037cbc0, LUNARiA.exe 0x140312ac0, AIR.exe 0x1403154c0.
-    // TODO: they also set +0xdba (CARTAGRA.exe +0xd2a, and +0xd48 besides), which Task has no name for.
+    // (They also set +0xdba, CARTAGRA.exe +0xd2a, which nothing reads.)
     rule(TaskRule::KeepsAutoMode) = true;
 }
 
