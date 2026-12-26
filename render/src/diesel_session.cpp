@@ -213,9 +213,10 @@ public:
                dieselr::Renderer::canDrawBetween(host_->drawItems(), host_->renderTargets());
     }
 
-    // Smooth motion's refresh: the frame drawn as always when it is new (captures, kept targets and
-    // the readbacks come from that picture only), the idle counts kept per refresh otherwise, then the
-    // picture `f` of the way to the next frame when it can be shown.
+    // Smooth motion's refresh: one picture is drawn, the one shown. A new frame that is shown itself is
+    // drawn as always; one of which only a picture between it and the next is shown is taken by the
+    // renderer, which draws it as well only if something comes to need it (captures, kept targets and
+    // the readbacks are of the frames' own pictures). The idle counts are kept per refresh.
     void presentSmooth(int width, int height, GLuint target, float f) {
         // No new frame is coming (a message box, settings applying, the script ended) or there is no
         // renderer yet: each refresh draws the frame, as it does with smooth motion off.
@@ -223,13 +224,12 @@ public:
             renderFrame(width, height, target);
             return;
         }
-        if (drawnSerial_ != host_->layoutSerial()) {
-            renderer_->draw(host_->drawItems(), host_->renderTargets());
-            drawnSerial_ = host_->layoutSerial();
-        } else {
-            renderer_->tick();
-        }
+        const bool fresh = drawnSerial_ != host_->layoutSerial();
+        drawnSerial_ = host_->layoutSerial();
         betweenShown_ = canShowBetween(f, true) ? f : 0;
+        if (!fresh) renderer_->tick();
+        else if (betweenShown_ > 0) renderer_->take(host_->drawItems(), host_->renderTargets());
+        else renderer_->draw(host_->drawItems(), host_->renderTargets());
         if (betweenShown_ > 0) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
         else renderer_->showDrawn();
         renderer_->present(width, height, target);
