@@ -96,7 +96,7 @@ OptionsPage::OptionsPage(Services& services, Host& host, const OptionsLayout& pl
       rowHeight(placed.rowHeight), rowGap(placed.rowGap), nextY(placed.viewTop), arrowLeft(services), arrowRight(services),
       icons(services), services_(services), host_(host) {
     rules = optionsPageRulesFor(services.game);
-    hints.setUp(GuideButtons::kLeft);
+    hints.setUp(GuideButtons::kLeft, false);
     selectedSince = hoverSince_ = lastValueSound_ = services.motion.time;
     for (const uint32_t colour : placed.look.edge[0])
         if (colour >> 24 != 0) iconNameX = -placed.rowGap;
