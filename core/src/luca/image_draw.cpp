@@ -655,8 +655,11 @@ void Image::mergeWithParts() {
 
 // Kanon.exe 0x14011fd80, CARTAGRA.exe 0x14017ace0, LUNARiA.exe 0x14011b210, AIR.exe 0x14011f050.
 //
-// Left out: the exe first looks whether the same picture was merged under the same mask a frame ago and takes that render
-// again, which only saves work; and the drawers for single picture ids, of which there are none (drawTurned()).
+// Not ported: the exe first looks whether one of its ten renders still has the same picture for the same mask, and takes that again.
+// It compares the two numbers, the place to the mask, the mask's size, the scale, the second colour, the tone's table and the
+// language, of a picture without rows, movie, zoom, quake and breath. What it does not compare (saturation, contrast, the part that
+// is shown, a turn, a flip, new values in the same table) is therefore seen there only when one of the others changes; here at once.
+// The drawers for single picture ids are left out, of which there are none (drawTurned()).
 void Image::prepareDraw() {
     if (stateNow() == -1 || !visible) return;
     // Movies: one that is hidden is told so, one that is shown goes on (below). The parts stand behind the picture and its versions.
