@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "luca_headless.hpp"
@@ -241,7 +242,7 @@ private:
     // Goes on until the script is over, another one begins, or nothing happens any more.
     void follow(int number) {
         quietSince_ = frames_;
-        bool told = false;
+        bool told = false, sceneBefore = false;
         while (!host_->over) {
             Script& script = engine_->script();
             if (!script.startedWithParents()) return;
@@ -261,11 +262,12 @@ private:
             engine_->input->keys.setKey(0x11, bit(Key::Ctrl), !set_.click && !asked);
             engine_->input->keys.setKey(0x0d, bit(Key::Decide), (set_.click || asked || frames_ - quietSince_ > 600) && frames_ % 8 < 3);
             frame();
-            const uint64_t quiet = frames_ - quietSince_;
-            if (quiet < 10) told = false;
             // A scene of the game's own, such as an end roll, goes on for as long as its music.
             const auto& own = engine_->tasks->gameTasks();
             const bool scene = std::any_of(own.begin(), own.end(), [](const Task* task) { return task->startedWithParents() && (task->holdsScript || task->hasFocus()); });
+            if (std::exchange(sceneBefore, scene) && !scene) quietSince_ = frames_;  // the wait is counted from its end
+            const uint64_t quiet = frames_ - quietSince_;
+            if (quiet < 10) told = false;
             if (quiet > (scene ? set_.quiet * 10 : set_.quiet) && !told) {
                 told = true;
                 report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
