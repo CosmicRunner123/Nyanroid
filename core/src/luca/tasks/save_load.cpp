@@ -90,6 +90,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.brokenInMiddle = true;
             rules.usesExtraShade = true;
             rules.staysAfterSaving = true;
+            rules.ownSounds = true;
             rules.endsRunModes = true;
             rules.comments = rules.retakesByLanguage = true;
             rules.numbersName = 0x1404feb00, rules.saveArrowsName = 0x1404feb20, rules.loadArrowsName = 0x1404feb30;
@@ -1093,6 +1094,14 @@ void SaveLoad::makePages() {
     }
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->beforeDraw = [this](ItemSelect::Page& one) { drawEmptyCells(one); };
+        if (!rules_.ownSounds) continue;
+        // CARTAGRA.exe 0x1403785f0, given to the pages at the start of slot 12.
+        page->playSound = [this](ItemSelect::Item&, int sound) {
+            constexpr int kMoved = 3, kDecided = 4;
+            if (sound == kDecided) sound = 11;
+            else if (sound == kMoved && stateOf(chosenPlace()) == SaveState::Valid) sound = 13;
+            engine_.sound->system().play({.id = sound, .mode = -1});
+        };
     }
     const int line = style.guide.lineHeight;
     list_.setMarks(&leftHints_, &rightHints_, ((line - rules_.markHeight) / 2 + height - style.guide.bottomMargin) - line, rules_.markHeight,

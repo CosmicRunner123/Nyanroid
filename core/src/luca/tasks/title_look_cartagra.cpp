@@ -5,8 +5,9 @@
 // cStartEffect's own parts (CARTAGRA.exe's is far larger than the others') are members here, with their offsets in it.
 //
 // NOT PORTED, each named again where it belongs, for nothing in the game reaches them:
-//  - 0x140392120, an entry's fade while the pages slide: only for entries that stand below each other, which these don't.
-//  - the half of 0x140387b70 for an entry with a text on it: no entry has one.
+//  - 0x140392120, an entry's fade while the pages slide: only for entries that stand below each other. 0x140385a20 puts them at
+//    fixed places, each page's in one row.
+//  - the half of 0x140387b70 for an entry with a text on it: 0x140385a20 gives them pictures only.
 
 #include <algorithm>
 #include <array>
@@ -295,8 +296,9 @@ private:
     PicturePointer<Image> groundCopy_, introPicture_, noticePicture_;  // +0x1710, +0x1748, +0x1780
 };
 
-// The entries are drawn while the title opens or runs, and into the picture that stands in for it. (+0xd50, which the
-// title's START sets to 0, would hide them above 99; TODO: nothing was found that counts it up. Kanon.exe has it at +0xde0.)
+// The entries are drawn while the title opens or runs, and into the picture that stands in for it. (Above 99 a task's +0xd50
+// would hide them. Everything that writes it for a task that isn't a message window or a choice writes 0: the constructor
+// 0x1401bae20, START 0x1401bb180, slot 29 0x1401bb310 and the title's own START 0x14038a830. So it hides nothing.)
 bool CartagraTitleLook::listShows() const {
     if (title_.startedWithParents()) {
         if (title_.usesPhases && title_.phase() == Task::Phase::Open) return true;
@@ -434,11 +436,7 @@ void CartagraTitleLook::layOut() {
     list.turnFrames = kTurnOut;
     list.turnInFrames = kTurnIn;
     list.hoverOnly = 1;
-    const bool row = first.runsAcross();
     for (ItemSelect::Item* item : entries) {
-        if (!row) {
-            // TODO: 0x140392120 (see the head of the file); the entries do stand in a row, so this never happens.
-        }
         item->draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawEntry(one, cursor); };
     }
     std::vector<ItemSelect::Where> places = places_;
