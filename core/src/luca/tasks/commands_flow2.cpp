@@ -79,7 +79,7 @@ void ScriptCommands::movie(Context& c) {
         return;
     }
     // A film ends skipping that is for read texts only, if the text it stands behind was not read.
-    if (engine_.options->skipAll == 0 && !c.machine().readFlags.isRead(s.context().scriptNumber(), c.textNumber)) s.stopSkipping();
+    if (engine_.options->skipAll == 0 && !mainTextRead(s.context(), c.textNumber)) s.stopSkipping();
     if (film.effects[0] != 0) {
         // The second sound is only looked at when there is a first one.
         SoundChannel& effects = engine_.sound->effect(0);

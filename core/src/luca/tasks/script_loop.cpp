@@ -234,8 +234,9 @@ void Script::init() {
     c.write(kVarScriptWidth, static_cast<uint16_t>(width));
     c.write(kVarScriptHeight, static_cast<uint16_t>(height));
 
-    // Every picture record knows its place (+0x88, +0x8c): the first eight groups.
-    for (int group = 0; group < 8; ++group) {
+    // Every picture record knows its place (+0x88, +0x8c), but for the last group: eight groups in Kanon.exe and CARTAGRA.exe,
+    // nine in LUNARiA.exe (0x1401f3470) and AIR.exe (0x1401fbc90).
+    for (int group = 0; group < c.records.form().groups - 1; ++group) {
         for (int index = 0; index < 10; ++index) {
             PictureRecord& record = c.records.picture(group, index);
             record.group = group;
@@ -403,7 +404,7 @@ void Script::main() {
             if (!first) Fiber::yield();
             win.runsDuring[1] = true;  // 0x14113cdd9
             if (keys.isPressed(Action::NextWholeMessage)) setRunMode(RunMarks::kNextWhole);
-            if (keys.isPressed(Action::SkipSwitch) || pointers.skipFlick()) marks.skipAsked = true;
+            if (keys.isPressed(Action::SkipSwitch) || pointers.skipFlick()) askSkipMode();
             // 0x1402a5cd0 looks at the swipe (0x140593b34) itself.
             if (pointers.skipAmount(marks.swipe != 0) > 0.0f) marks.finishText = 1;
             if (mayShorten()) {

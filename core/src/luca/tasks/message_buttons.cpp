@@ -280,11 +280,7 @@ void MessageButtons::updateLineRead() {
 bool MessageButtons::chosenAnswerRead() const {
     SelectWin& choices = engine_.selectWin();
     if (!choices.startedWithParents()) return false;
-    const Context& main = engine_.script().context();
-    int32_t number = choices.itemUnderCursor().choice.value2;
-    if (number == -2) number = main.textNumber;
-    if (number == -1) number = 0;
-    return engine_.scriptMachine().readFlags.isRead(main.scriptNumber(), number);
+    return mainTextRead(engine_.script().context(), choices.itemUnderCursor().choice.value2);
 }
 
 bool MessageButtons::mayBeUsed(const ItemSelect::Item& item) {

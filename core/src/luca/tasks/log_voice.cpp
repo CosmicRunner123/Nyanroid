@@ -1,4 +1,5 @@
 #include "nyan/luca/tasks/log_voice.hpp"
+#include "nyan/luca/tasks/script.hpp"
 
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/exe_image.hpp"
@@ -230,7 +231,7 @@ void LogVoice::main() {
     }
     services_.input->active = true;
     lastActive_ = now();
-    if (services_.options->skipAll == 0 && !context.machine().readFlags.isRead(context.scriptNumber(), context.textNumber)) {
+    if (services_.options->skipAll == 0 && !mainTextRead(context)) {
         stage->endSkipping();
     }
     context.notAtEnd = true;

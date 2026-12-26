@@ -48,8 +48,6 @@ ChoiceAhead readChoice(Context& walker) {
     return out;
 }
 
-bool mainTextRead(const Context& main, int32_t number);
-
 // The item of a choice whose text the walks go by: the first of `items` from `first` on for which `stops` holds; none: -1.
 // The numbers are looked up in the flags of the main context's script (0x1414d1e08), whatever script the walker is in; -2
 // stands for the main context's text number, -1 for 0 (neither can come out of an operand without a sign).
@@ -85,15 +83,13 @@ struct TasksSeen {
     std::vector<std::pair<int32_t, int32_t>> last;
 };
 
-// Kanon.exe 0x14015a960: a text of the main context's script was read. As ReadFlags::isRead(), but -2 stands for the main
-// context's text number and -1 for the text 0.
-bool mainTextRead(const Context& main, int32_t number) {
+}  // namespace
+
+bool mainTextRead(const ScriptVm& main, int32_t number) {
     if (number == -2) number = main.textNumber;
     if (number == -1) number = 0;
     return main.machine().readFlags.isRead(main.scriptNumber(), number);
 }
-
-}  // namespace
 
 // Kanon.exe 0x140201bd0, CARTAGRA.exe 0x140267170, LUNARiA.exe 0x1401fef10: the line on show may be skipped. Ctrl held allows
 // it always; else the text last seen decides, or the one that comes next when there is none. "Read" is 0x14015a860, which is

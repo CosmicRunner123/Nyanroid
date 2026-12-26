@@ -183,7 +183,7 @@ void Script::runCommands() {
         // A jump ends at the first text that was not read, or anywhere once the player has broken it off.
         if (jumping() && c.textPending && c.canStopJump &&
             (jumpBrokenOff ||
-             (!c.machine().readFlags.isRead(c.scriptNumber(), c.textNumber) && c.read(kVarRunsBehindDialogs) == 0))) {
+             (!mainTextRead(c) && c.read(kVarRunsBehindDialogs) == 0))) {
             const int kind = c.textNumber >> 14 & 3;
             const Style& style = *engine_.style;
             if (c.textNumber < 0 || (kind == 3 ? !style.backAtKind3 : kind == 2 ? !style.backAtKind2 : true)) {

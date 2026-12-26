@@ -201,7 +201,7 @@ void KanonEndRoll::beforeFibers() {
     Script& script = engine_.script();
     Context& context = script.context();
     const int option = engine_.options->skipAll;
-    if (option != 1 && (option != 0 || !context.machine().readFlags.isRead(context.scriptNumber(), context.textNumber))) return;
+    if (option != 1 && (option != 0 || !mainTextRead(context))) return;
     if (!input.keys.isPressed(bit(Key::Decide)) && !input.pointers.tapped()) return;
     if (!script.mayShorten()) skipNow();
 }

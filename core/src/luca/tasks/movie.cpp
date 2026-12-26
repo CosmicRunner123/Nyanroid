@@ -269,9 +269,7 @@ bool Movie::scriptLive() { return engine_.script().startedWithParents(); }
 
 // Kanon.exe 0x14015a960 with the main context's text number (0x1414d1df8).
 bool Movie::read() {
-    Script& script = engine_.script();
-    const Context& c = script.context();
-    return engine_.scriptMachine().readFlags.isRead(c.scriptNumber(), c.textNumber);
+    return mainTextRead(engine_.script().context());
 }
 
 // ---- slot 12. Kanon.exe 0x1402d2580 (7556 bytes), CARTAGRA.exe 0x1403357b0, LUNARiA.exe 0x1402b3ab0, AIR.exe 0x1402d1590 --------

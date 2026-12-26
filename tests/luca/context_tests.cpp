@@ -232,9 +232,37 @@ void ring() {
     CHECK_EQ(r.newest().bytes[0], 9);
 }
 
+// A text number of -1 is the script's first text, -2 the one the context stands at.
+void textsRead() {
+    Bench b(twoMessages());
+    Context c(b.machine, contextRulesFor(LucaGame::Kanon, Style{}), true);
+    c.load("one");
+    const int script = c.scriptNumber();
+    b.machine.readFlags.add(script, {4, 0, 0, 0});
+    c.textNumber = -1;  // before the first text
+    CHECK(b.machine.readFlags.isRead(script, -1));
+    CHECK(!mainTextRead(c));
+    CHECK(!mainTextRead(c, -1) && !mainTextRead(c, 2) && mainTextRead(c, 4));
+    b.machine.readFlags.mark(script, 0);
+    CHECK(mainTextRead(c) && mainTextRead(c, -1) && !mainTextRead(c, 1));
+    c.textNumber = 1;
+    CHECK(!mainTextRead(c));
+}
+
+// What the games' exes do with skip mode and at a restore.
+void rulesByGame() {
+    const ScriptRules kanon = scriptRulesFor(LucaGame::Kanon), air = scriptRulesFor(LucaGame::Air);
+    const ScriptRules lunaria = scriptRulesFor(LucaGame::Lunaria), cartagra = scriptRulesFor(LucaGame::Cartagra);
+    CHECK(lunaria.skipModeRunsAtOnce && !kanon.skipModeRunsAtOnce && !air.skipModeRunsAtOnce && !cartagra.skipModeRunsAtOnce);
+    CHECK(kanon.layersCalmed == 9 && cartagra.layersCalmed == 9 && lunaria.layersCalmed == 10 && air.layersCalmed == 10);
+    CHECK(air.restoreStopsShakeLists && !kanon.restoreStopsShakeLists && !lunaria.restoreStopsShakeLists && !cartagra.restoreStopsShakeLists);
+}
+
 }  // namespace
 
 void contextTests() {
+    textsRead();
+    rulesByGame();
     texts();
     reset();
     copies();

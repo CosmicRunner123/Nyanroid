@@ -93,6 +93,17 @@ struct ScriptRules {
     bool fastRewindGoesOn = false;
     // restore(): a face that is only mirrored otherwise than before is shown anew, too. CARTAGRA.exe alone, 0x14026a720.
     bool restoreLooksAtFlip = false;
+    // restore(): so many of the 32 layers have their timed shakes ended: 9 in Kanon.exe (0x140204e60) and CARTAGRA.exe
+    // (0x14026b0dd), 10 in LUNARiA.exe (0x140202962) and AIR.exe (0x14020b62b), as many as the pictures have groups in the first
+    // and the last two.
+    int layersCalmed = 9;
+    // The same layers' SHAKELIST ends, too. AIR.exe alone, 0x14020b590 on.
+    bool restoreStopsShakeLists = false;
+
+    // Skip mode's key and flick set the mark RunMarks::skipping instead of skipAsked: slot 22 takes that for the key held down, so
+    // the text goes as with that. LUNARiA.exe alone (0x140589157: 0x1401cc356, 0x1401cc3cf, 0x1401f51cd, 0x140211171); it never sets
+    // its skipAsked (0x140589156).
+    bool skipModeRunsAtOnce = false;
 
     // showRecords() does its DRAW only while no jump runs. CARTAGRA.exe alone, 0x140266ae5.
     bool showsWithoutDrawInJump = false;
@@ -185,6 +196,11 @@ struct ScriptRules {
 // LOOPERS.exe gets LUNARiA.exe's and SummerPocketsRB.exe CARTAGRA.exe's: guesses, their code can't be read.
 ScriptRules scriptRulesFor(LucaGame game);
 
+// Kanon.exe 0x14015a960, CARTAGRA.exe 0x1401b76c0, LUNARiA.exe 0x140155a70, AIR.exe 0x14015b4e0: a text of the main context's
+// script was read. As ReadFlags::isRead(), but -2 stands for the main context's text number and -1, which that is in a script
+// that has not reached a text yet, for the text 0.
+bool mainTextRead(const ScriptVm& main, int32_t number = -2);
+
 // What the player, the message window and the script have asked for: skipping, rewinding, the auto mode. The menus' keys and
 // the text's end go by these marks. Global variables in the exes, set in many places; framework.md 6.7 has who does what.
 // The window hidden by the player (0x140593b2c) is ImageWorld::lookingAtCg.
@@ -202,7 +218,8 @@ struct RunMarks {
 
     int32_t autoMode = 0;         // 0x140583b08 / 0x1405c1de4
     bool skipAsked = false;       // 0x140583b15 / 0x1405b1d86: skip mode is asked for
-    bool skipping = false;        // 0x140583b16 / 0x1405b1dac: skip mode runs, the window has taken it over
+    // 0x140583b16 / 0x1405b1dac: skip mode runs, the window has taken it over (LUNARiA.exe 0x140589157: at once)
+    bool skipping = false;
     bool fastestSkip = false;     // - / 0x1405b1d85 (U 0x140589154, A 0x14057d594): skip mode at a set speed. Kanon.exe has none
     bool skipsAll = false;        // 0x140583b14 / 0x1405b1d87: even where skipping is not allowed. Only ever cleared in Kanon.exe
     bool alwaysSkips = false;     // 0x140583b17 / 0x1405b1dad: the same
@@ -644,6 +661,7 @@ public:
     // A jump runs or ends (jumpState above 0), or the message window has asked for a quiet run (its +0x2128). 0x140095c60 /
     // 0x1400edd80.
     bool runsQuietly();
+    void askSkipMode();       // the key or the flick for skip mode: skipAsked, or at once skipping (ScriptRules::skipModeRunsAtOnce)
     void stopSkipping();      // every kind of it: 0x140095c80 / 0x1400edda0
     void stopSkippingForPage();  // the same, unless Task::skippingGoesOn of the task that has the input. CARTAGRA.exe 0x1400ede10
     // 1 from 0: all tasks get onSkipAsked(); 0 from 1: noteRunModeOver(). Not while variable 26013 forbids it. 0x14008bdc0 /

@@ -27,12 +27,15 @@ ScriptRules airScript() {
     r.wipeHasEdge = true;
     r.datePicture = ScriptRules::DatePicture::Air;
     r.forbiddenSkipStopsCtrl = true;
+    r.layersCalmed = 10;
+    r.restoreStopsShakeLists = true;
     return r;
 }
 
 ScriptRules lunariaScript() {
     ScriptRules r;
     r.findsTextsByNumber = true;
+    r.layersCalmed = 10;
     r.goesBackOncePerFrame = r.fastRewindGoesOn = true;
     r.lineEndUsesRewindInput = true;
     r.customMoveList = true;
@@ -45,6 +48,7 @@ ScriptRules lunariaScript() {
     r.lineDropsVoiceWhenHurrying = true;
     r.alwaysSetsSepia = true;
     r.recordsNoPicture = 25417;  // 0x1402e0aa0
+    r.skipModeRunsAtOnce = true;
     return r;
 }
 
