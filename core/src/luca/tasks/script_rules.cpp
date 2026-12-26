@@ -80,6 +80,7 @@ ScriptRules cartagraScript() {
     r.facesAskPlaces = true;
     r.wipeHasEdge = true;
     r.quakeHasSlot = true;
+    r.shakeWaitsForScreen = false;
     r.forbiddenSkipStopsCtrl = true;
     r.setSpeedSkipsBehindTasks = true;
     r.fastestKeyBeginsRewind = true;

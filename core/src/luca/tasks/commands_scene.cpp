@@ -1795,6 +1795,7 @@ void ScriptCommands::waitSkippable(Context& c) {
         s.setRunMode(RunMarks::kNone);
         s.marks.finishText = 0;
         s.marks.skipping = false;
+        s.marks.fastestSkip = false;  // not in Kanon.exe, where nothing ever sets it
         s.marks.skipAsked = false;
         engine_.input->keys.use(~uint64_t{0});  // 0x14003e280
         engine_.input->pointers.use(0);         // 0x1402a6970
@@ -2007,7 +2008,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         const int group = in.s8(), index = in.s8(), length = in.u16(), swings = in.i16(), x = in.i16(), y = in.i16(), now = in.s8();
         const float vibration = in.half();
         const int wave = in.s8(1), delay = in.i16(), slot = in.s8(-1), wait = in.s8();
-        if (now == 0 && !s.jumping() && screen.busy()) return c.repeat(), true;
+        if (rules_.shakeWaitsForScreen && now == 0 && !s.jumping() && screen.busy()) return c.repeat(), true;
         if (group >= 0 && group < screen.facesGroup()) {
             // A picture that shows nothing and gets nothing: no shake.
             const PictureRecord* pr = pictureRecord(c, group, index);
