@@ -44,6 +44,7 @@ ScriptRules lunariaScript() {
     r.rebuildWaitsForPictures = true;
     r.lineDropsVoiceWhenHurrying = true;
     r.alwaysSetsSepia = true;
+    r.recordsNoPicture = 25417;  // 0x1402e0aa0
     return r;
 }
 
@@ -99,7 +100,11 @@ ScriptRules scriptRulesFor(LucaGame game) {
             rules.customMoveList = true;  // Data: its scripts use the numbers 1 to 28 and 200 to 206 of LUNARiA.exe's list
             return rules;
         }
-        case LucaGame::Loopers: return lunariaScript();           // guess: not checked in LOOPERS.exe
+        case LucaGame::Loopers: {  // guess: not checked in LOOPERS.exe
+            ScriptRules r = lunariaScript();
+            r.recordsNoPicture = 0;  // its pictures have other ids
+            return r;
+        }
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

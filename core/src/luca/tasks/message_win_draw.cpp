@@ -48,8 +48,7 @@ bool onShow(const Image& image) {
 
 }  // namespace
 
-// Only the fields the functions of this file read. The rest of the differences of the four readable exes is with the functions
-// that are not ported yet (tasks-message-2.md).
+// Where the four readable exes differ (tasks-message-2.md).
 MessageWinRules messageWinRulesFor(LucaGame game) {
     MessageWinRules rules;
     switch (game) {

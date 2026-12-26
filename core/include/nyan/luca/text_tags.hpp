@@ -113,7 +113,8 @@ struct TextRules {
 };
 TextRules textRulesFor(LucaGame game);
 
-// The class of a character (Kanon.exe table 0x140f47d80, filled by 0x1400184e0). Classes 8 and 9 are asked for by the
+// The class of a character (Kanon.exe table 0x140f47d80, filled by 0x1400184e0; the brackets < and > are added when the game
+// starts, in cApp's slot 39: 0x1402b6a40, CARTAGRA.exe 0x14031a9a0, LUNARiA.exe 0x1402dfb80, AIR.exe 0x1402b5fe0). Classes 8 and 9 are asked for by the
 // code but no character has them.
 enum CharClass : int {
     kCharOther = 0,

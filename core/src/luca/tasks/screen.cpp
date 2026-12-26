@@ -61,7 +61,7 @@ bool idInFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
         for (size_t i = 0; i < prefix.size() && same; ++i) same = lower(name[i]) == lower(prefix[i]);
         if (!same) continue;
         // CARTAGRA.exe 0x1401275a0 (Kanon.exe 0x1400cea60): 0 <= id - first id (pak +8) < count (pak +4), and the archive has
-        // such a file (0x140126e80). guess: that has() says the last, and that `firstId` is what the exe has at +8.
+        // such a file (0x140126e80, Kanon.exe 0x1400ce1a0: its entry in the table of files is there and says a kind).
         const int64_t n = static_cast<int64_t>(id) - static_cast<int64_t>(archive.firstId);
         return n >= 0 && archive.pak && n < static_cast<int64_t>(archive.pak->count()) && files.has(FileKind::Images, id);
     }
@@ -562,9 +562,9 @@ void Screen::prepareDraw() {
                             !(rules_.filmsGoOnByVariable && script.variable(kFilmsGoOn) != 0);
     if (filmCovers) return;
     if (!engine_.canvas->drawingRender() && !ImageWorld::of(engine_).prepareAgain && filmsOnly != 0) {
-        // TODO, not ported: here the clock of the films among the list's pictures is started if it stood still (Kanon.exe
-        // 0x14013ca40 with 0x1402aa740, CARTAGRA.exe 0x140198a40), and in the old list while a transition runs. Nothing in the
-        // exes sets filmsOnly, so nothing comes here; MovingPictures has no call for it.
+        // Here the exes start the clock of the films among the list's pictures if it stood still (Kanon.exe 0x14013ca40 with
+        // 0x1402aa740, CARTAGRA.exe 0x140198a40), and in the old list while a transition runs. Nothing in the four exes sets
+        // filmsOnly, so nothing ever comes here.
         return;
     }
     if (engine_.motion.replay == 1 || engine_.motion.replay == 2 || script.jumpedBack) return;

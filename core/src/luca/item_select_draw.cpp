@@ -177,7 +177,7 @@ int part(int value, int of1280) { return value * of1280 / 0x500; }
 
 // ---- A page's box ---------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x1402380d0, CARTAGRA.exe 0x14029e660, AIR.exe 0x14023b4e0.
+// Kanon.exe 0x1402380d0, CARTAGRA.exe 0x14029e660, LUNARiA.exe 0x140233500, AIR.exe 0x14023b4e0.
 ItemSelect::Box ItemSelect::Page::bounds() {
     const auto box = around(*this);
     if (!box.there()) return {};
@@ -646,8 +646,9 @@ void ItemSelect::drawCaption(Item& item, const Caption& caption) {
     StringLook look = StringLook::plain(placed.width, placed.height, placed.back);
     look.spaceWidth = placed.spaceWidth;
     look.language = placed.language;
-    // TODO: with narrowTextLosesWidest the exe takes the text's x for the language, its y for x and the size for y, and
-    // scales by size / spaceWidth: nothing is seen with the space width 0 that every caption begins with.
+    // With narrowTextLosesWidest the exe takes the text's x for the language, its y for x and the size for y, and scales by size /
+    // spaceWidth: nothing is seen, for the captions in this style have the space width 0. (The BGM list's chosen title has one, but
+    // the rows there are as wide as the widest title, so it is never made narrower.)
     const bool lost = caption.style == 4 && rules_.narrowTextLosesWidest && !caption.drawFont;
     if (caption.style >= 2 && caption.style <= 4 && !lost) fonts.drawOutline(*placed.font, x, y, look, *placed.text, caption.style);
     look.colors.fill(placed.colour);

@@ -189,8 +189,8 @@ void MessageWin::init() {
         area.box = [this, place] { return areaBoxes[static_cast<size_t>(place)]; };
         areas.add(std::move(area));
     }
-    // (0x141640625, Style +0x4d5: a render of the window's own (+0x22e10, cRender) is made, 0x140287c10. No exe sets the mark:
-    // not ported. TODO if a game's data sets it.)
+    // (0x141640625, Style +0x4d5: a render of the window's own (+0x22e10, cRender) would be made, 0x140287c10. No exe sets the mark,
+    // and no game's data can: the style is written by the exe's own code, Style's constructor.)
     makeLook();
 }
 
@@ -933,7 +933,7 @@ bool MessageWin::frameOfPageEnd() {
     do {
         if (engine_.options->textSpeed == 0 && (!rules_.typingSpeedUnset || script.variable(kVarTypingSpeed) < 1)) {
             const int line = perPage() + firstLine;
-            if (line < shownText().lineCount) shownText().setLineAlpha(line, 0xff);  // 0x14017b190
+            if (line < shownText().lineCount) shownText().setLineAlpha(line, 0xff);  // 0x14017b190, LUNARiA.exe 0x140177060
         }
         const int height = nextLineHeight();
         // Variable 26025: the scroll waits until 180 frames have gone by since the layout.

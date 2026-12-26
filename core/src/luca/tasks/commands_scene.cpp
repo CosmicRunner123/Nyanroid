@@ -4,6 +4,15 @@
 // Addresses are Kanon.exe's first, then CARTAGRA.exe's, LUNARiA.exe's and AIR.exe's where they were looked up. "Exe slip" marks
 // what the exes do by mistake and the port does with them. private/docs/luca-trace/tasks-commands-scene.md has the table of
 // functions and what was compared; screen.md 14 and screen-commands.md the commands and their operands.
+//
+// LUNARiA.exe's functions: initPictures 0x140193f40, loadPicture 0x140192ac0, updatePicture 0x1401939b0, move 0x140195180,
+// stopMoves 0x140196590, arc 0x1401958a0, rotate 0x140196720, pend 0x140196a80, fade 0x1401944c0, scale 0x140194b00, shake
+// 0x140195ff0, shakeList 0x140196490, base 0x1401985c0, moveForEver 0x140196b60, arcForEver 0x140196f70, rotateForEver
+// 0x1401971a0, shakeForEver 0x1401961e0, fadeForEver 0x1401977e0, scissor 0x140197d00, delay 0x140197590, raster 0x140197640,
+// tone 0x140197c20, swing 0x140198830, swingLimited 0x140198990, blendMode 0x140198a30, layerSize 0x140198680, spline
+// 0x140197a30, display 0x140198a90, mask 0x1401992e0, sepia 0x1401993a0, saturation 0x140199e70, contrast 0x140199f40,
+// priority 0x14019a010, source 0x14019a070, followsScroll 0x14019a1b0, colourLevel 0x14019a230, negative 0x14019a310,
+// toneCurve 0x14019a420, quake 0x140199930.
 
 #include "nyan/luca/tasks/script.hpp"
 
@@ -313,9 +322,8 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
             r->maskKind = false;  // bit 8
             r->source[2] = r->source[3] = 0.0f;
             r->scissor = {};
-            // "Is it a picture": a std::function (Kanon.exe 0x140572878) whose answer is "it isn't 0" as long as nobody puts
-            // another one there, and nobody does.
-            if (picture == 0) {
+            // "Is it a picture": a std::function (Kanon.exe 0x140572878), see ScriptRules::recordsNoPicture.
+            if (picture == rules_.recordsNoPicture) {
                 r->picture = 0;
                 r->x = {x, 0.0f, 0.0f};
                 r->y = {y, 0.0f, 0.0f};
@@ -381,11 +389,11 @@ bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture
                                    bool /*onlyIfShown*/) {
     if (group < 0 || index < 0 || index >= perGroup()) return false;
     const int extras = c.records.form().groups;
-    if (picture != 0 && group == extras) return false;
+    if (picture != rules_.recordsNoPicture && group == extras) return false;
     // With no picture the exe writes into the place behind the records for an extra picture (exe slip).
     PictureRecord* r = pictureRecord(c, group, index);
     if (r) {
-        r->picture = static_cast<uint16_t>(picture);
+        r->picture = picture == rules_.recordsNoPicture ? uint16_t{0} : static_cast<uint16_t>(picture);
         r->layer = static_cast<int8_t>(layer);
         r->flip = static_cast<uint8_t>(flip & 0x1f);
         r->order = static_cast<int16_t>(order);
@@ -418,7 +426,7 @@ void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, 
         if (!r) return;
         if (round) {
             // Which of the two: the exe asks the PICTURE record group * 10 + index, which for a layer lies before the pictures'
-            // records (exe slip). guess: taken as "the first is free".
+            // records, in other memory (exe slip). Here the first one is free. Data: no script of the four games moves a layer.
             LayerMotion& m = r->motion[0];
             m.kind = 1, m.frames = length;
             m.a = static_cast<int16_t>(static_cast<int>(x)), m.b = static_cast<int16_t>(static_cast<int>(y));

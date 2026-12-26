@@ -237,6 +237,8 @@ void testCharacters() {
     CHECK_EQ(charClass(0x2015), kCharDash);
     CHECK_EQ(charClass(0x3002), kCharStop);
     CHECK_EQ(charClass(u'.'), kCharOther);
+    CHECK_EQ(charClass(u'<'), kCharOpen);
+    CHECK_EQ(charClass(u'>'), kCharClose);
     CHECK_EQ(charClass(0x3083), kCharSmallKana);
     CHECK_EQ(charClass(0xff15), kCharFullDigit);
     CHECK_EQ(charClass(0x30fb), kCharMiddleDot);

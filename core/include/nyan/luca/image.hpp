@@ -200,8 +200,8 @@ public:
         TextureRef second;                    // +0x1430
     } pages;
 
-    // +0xad0: a picture of the scene has kind 1 and its place there; clear() tells the tasks. guess: that the two numbers
-    // are its layer and its own number.
+    // +0xad0: a picture of the scene has kind 1 and its place there: its group (`layer`) and its index in it. clear() tells
+    // the tasks (slot 76).
     struct {
         int8_t kind = 0, layer = -2, number = -2;
     } inScene;

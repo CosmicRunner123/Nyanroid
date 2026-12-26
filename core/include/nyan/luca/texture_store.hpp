@@ -176,7 +176,7 @@ public:
     bool createFromFile(TextureRef& ref, ByteSpan data);
     // Where to look for a PNG that has been decoded already, before decoding it (Kanon.exe 0x14029d050 goes through the list
     // 0x1415061d0 of such caches; the save page has the only one). nullptr: none. It must outlive its use here.
-    void setPngCache(const PngCache* cache) { pngCache_ = cache; }
+    void setPngCache(PngCache* cache) { pngCache_ = cache; }
     // The numbers EngineHost knows pictures and targets by; never 0, never twice (Kanon.exe 0x140bd16e0).
     uint32_t newNumber() { return ++lastNumber_; }
 
@@ -271,7 +271,7 @@ private:
     std::array<TextureRef, 256> tones_;
     std::array<Bytes, 256> toneBytes_;
     MovingPictures movies_;
-    const PngCache* pngCache_ = nullptr;
+    PngCache* pngCache_ = nullptr;
 };
 
 }  // namespace nyan::luca

@@ -145,6 +145,9 @@ struct ScriptRules {
     // IMAGELOAD leaves the place of the record's second slot as "not given" instead of 0. CARTAGRA.exe: its start (0x140355d30)
     // clears the second of three switches (0x1417c18d9; Kanon.exe 0x141642775) that 0x1401f7730 asks.
     bool loadKeepsSecondPlace = false;
+    // IMAGELOAD, IMAGEUPDATE: the record of a picture with this id says "no picture". LUNARiA.exe 0x1402e0aa0 has the id of a picture
+    // there, which so is gone when a save is loaded; the others 0 (Kanon.exe's std::function 0x140572878).
+    int recordsNoPicture = 0;
     // MOVE_SKIP ends behind its two operands. CARTAGRA.exe; the others run on into ARC's case (Kanon.exe 0x14018f96c).
     bool moveSkipEnds = false;
     // QUAKE: amount and vibration are f32 in the script's pixels and a slot is its last operand. CARTAGRA.exe (0x1401fe410).

@@ -387,7 +387,7 @@ public:
     Timer swipeStepped;                // +0x24e98 (0x14113c4e8): since the last step of a swipe that skips or rewinds
     Timer swipeBegan;                  // +0x24ec0 (0x14113c510): since its first step
     double value24f20 = 0.0;           // +0x24f20: the clock's count when the window was made (0x1401cd450); nothing else seen to use it
-    int32_t value24f3c = 0;            // +0x24f3c: not 0: slot 22 lets the waiting sign fade. guess: nothing in 0x1401cdb10..0x1401d6c00 sets it
+    int32_t value24f3c = 0;            // +0x24f3c: not 0: slot 22 lets the waiting sign fade. Only ever set to 0 (0x1401cd450, 0x1401dad50)
     std::array<TouchAreas::Box, 3> areaBoxes{};  // +0x24f5c, +0x24f7c, +0x24f6c
     bool notLaidOut = false;           // +0x24f2c / +0x29114: a text was taken over, but not laid out
     // +0x24f2d / +0x29115: only while restoring, of a message that goes on by itself: the block's empty closing message does NOT

@@ -334,8 +334,8 @@ Bytes SaveDataMan::slotContent(std::array<SaveInfo::Page, SaveInfo::kLanguages>&
 bool SaveDataMan::saveStep(int number, bool newPicture) {
     SaveStorage& storage = engine_.saves();
     if (number == save_number::kVoiceCollection) {
-        // 0x14017b6d0 fills it. TODO: the voice collection's own data is another class's (0x14109e190); nothing of the six
-        // games starts this mode, the file stays empty of content.
+        // 0x14017b6d0 fills it with the voice collection's data (0x14109e190). That task, cVoiceCollection, is registered by none of
+        // the four exes, and only it starts this mode: the file stays empty of content.
         std::array<SaveInfo::Page, SaveInfo::kLanguages> pages;
         for (size_t i = 0; i < pages.size(); ++i) pages[i].chapter = nameOf(saveDataManRulesFor(engine_.game).voiceName, "Voice Collection Data", i);
         voiceSave_.write(storage, rules_, pages, {}, gamePicture(saveDataManRulesFor(engine_.game).voicePicture), false);  // 0x1401e54f0
@@ -447,9 +447,7 @@ void SaveDataMan::main() {
     };
     const auto dropPicture = [this](int number) {
         const int id = GameFiles::kFirstSavePicture + number;
-        engine_.loader->forget(FileKind::Images, id);  // 0x1400cd5c0, 0x1400cf290
-        // TODO 0x1402a1120: the renderer's picture of it is let go if nobody shows it. The texture store does that when the
-        // file is forgotten (TextureStore, 0x1402a0be0 on); not checked that it is the same moment.
+        engine_.textures->forget(id);  // 0x1400cd5c0, 0x1400cf290; 0x1402a1120: what the store still has of it goes, too
     };
 
     if (mode() == kSavePlace) {

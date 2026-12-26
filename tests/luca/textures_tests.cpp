@@ -1640,16 +1640,18 @@ void pngCacheTests() {
     PngCache cache(b.files);
     CHECK(!cache.decode(kFirst));  // closed
     cache.open(kFirst, 3);
-    CHECK(!cache.find(kFirst));
+    CHECK(!cache.take(kFirst));
     CHECK(cache.decode(kFirst));
     CHECK(cache.decode(kFirst));
     CHECK(!cache.decode(kFirst + 1));  // no PNG
     CHECK(!cache.decode(kFirst + 2));  // no file
     CHECK(!cache.decode(kFirst + 3));  // no room for it
     CHECK(!cache.decode(kFirst - 1));
-    const auto image = cache.find(kFirst);
+    const auto image = cache.take(kFirst);
     CHECK(image && image->width == 3 && image->height == 2 && image->channels == 3 && image->pixels[17] == 27);
-    CHECK(!cache.find(kFirst + 1) && !cache.find(kFirst + 3));
+    CHECK(!cache.take(kFirst + 1) && !cache.take(kFirst + 3));
+    CHECK(!cache.take(kFirst));  // only once
+    CHECK(cache.decode(kFirst));
 
     // The store takes it from there; else it decodes the file itself. The picture is the same.
     TextureStore store(b.services, {}, greyDecoders(), false);
@@ -1663,9 +1665,16 @@ void pngCacheTests() {
     CHECK_EQ(b.host.pictures.size(), 2u);
     const Bytes expected{10, 11, 12, 255, 13, 14, 15, 255, 16, 17, 18, 255, 19, 20, 21, 255, 22, 23, 24, 255, 25, 26, 27, 255};
     CHECK(b.host.pictures[first.texture()->id].pixels == expected);
-    CHECK(b.host.pictures[second.texture()->id].pixels == expected);  // the cache still has the old file
+    CHECK(b.host.pictures[second.texture()->id].pixels == expected);  // the cache had the old file
+
+    // A save that is written while the page is open: the store and the cache have nothing left of the picture before.
+    first.close(), second.close();
+    store.forget(kFirst);
+    CHECK(store.openNow(first, kFirst));
+    CHECK_EQ(b.host.pictures[first.texture()->id].pixels[0], 99);
+    CHECK(cache.decode(kFirst));
     cache.close();
-    CHECK(!cache.find(kFirst));
+    CHECK(!cache.take(kFirst));
     CHECK(image->width == 3);
     store.forget(kFirst);
     CHECK(store.openNow(first, kFirst + 3) && first.width() == 2);

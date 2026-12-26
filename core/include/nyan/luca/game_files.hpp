@@ -57,6 +57,13 @@ inline constexpr int kChannel = 7;     // system sounds: 1 = the second channel 
 
 enum class Language { Japanese = 0, English = 1, Chinese = 2 };
 
+// A picture that is a row of files with ids one after another, shown in turns.
+struct PictureRow {
+    int count = 0;           // 0: an ordinary picture
+    float framesEach = 1.0f;
+    bool loop = true;        // else it stops at the last one
+};
+
 // What the exes do differently with their files. The defaults are Kanon.exe's.
 struct FileRules {
     int baseWidth = 1280;  // the width the game is made for, which the font folders have in their names
@@ -91,6 +98,10 @@ struct FileRules {
     int savePictures = 202;
     // The CG gallery's table in PARAM.PAK. LOOPERS has "_cgmode", which is laid out in the same way (Data).
     std::string galleryTable = "_cggallery";
+    // The pictures that are rows, by the first one's id. LUNARiA.exe puts two functions of its own into the exes' places for that
+    // (0x1402e0be0: how many, below 0 for one that runs once; 0x1402e0ad0: frames each); in Kanon.exe, CARTAGRA.exe and AIR.exe the
+    // functions there answer 0 for every picture. Not checked in SummerPocketsRB.exe and LOOPERS.exe, whose code can't be read.
+    std::vector<std::pair<int, PictureRow>> pictureRows;
     // The voice table says how many languages its characters' names are in. LOOPERS' doesn't: they are three (Data).
     bool voiceLanguageCount = true;
 
@@ -190,6 +201,8 @@ public:
     // the picture, the one under it, the one under that, and every language's version. Empty if there is no such
     // picture.
     std::vector<int> pictureFiles(int id) const;
+    // FileRules::pictureRows; count 0 for every other picture.
+    PictureRow pictureRow(int id) const;
 
     // ---- Movies ----
 

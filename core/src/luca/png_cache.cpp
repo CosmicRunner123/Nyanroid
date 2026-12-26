@@ -51,10 +51,10 @@ bool PngCache::decode(int id) {
     return true;
 }
 
-std::shared_ptr<const ThumbnailImage> PngCache::find(int id) const {
+std::shared_ptr<const ThumbnailImage> PngCache::take(int id) {
     const std::lock_guard<std::mutex> hold(lock_);
-    const auto* place = const_cast<PngCache*>(this)->entry(id);
-    return place ? *place : nullptr;
+    auto* place = entry(id);
+    return place ? std::exchange(*place, nullptr) : nullptr;
 }
 
 }  // namespace nyan::luca

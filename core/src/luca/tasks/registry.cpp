@@ -1,8 +1,7 @@
 #include "registry.hpp"
 
-// Which task objects a game has (private/docs/luca-trace/tasks-by-game.md), and the class of each. A class that isn't written
-// yet has no header: its name is logged and left out, the engine runs without it, and Engine's accessor for it throws. When
-// the header appears under the name used here, the class is made, with an Engine& as its constructor's argument.
+// Which task objects a game has (private/docs/luca-trace/tasks-by-game.md), and the class of each. Two classes of
+// SummerPocketsRB.exe, whose code can't be read, have no port: their names are logged and left out (lacks()).
 //
 // Not made, as in a player's start of the exes: DebugConnect, DebugConsole, DebugScriptValEdit, DebugTenKey, DebugImageView,
 // DebugSelect, LUNARiA.exe's TestTask; and VolumeSetting, a child that Music and Movies each register (Kanon.exe 0x140082050,
@@ -10,21 +9,39 @@
 // tasks alone and CARTAGRA.exe looks for `task::name.isRunning` among those, too (0x1401e10a0).
 
 #include "nyan/luca/exe_image.hpp"
-#include "nyan/luca/tasks/all_out.hpp"
 #include "nyan/luca/tasks/air_end_roll.hpp"
 #include "nyan/luca/tasks/air_event.hpp"
+#include "nyan/luca/tasks/all_out.hpp"
+#include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/archive_date.hpp"
+#include "nyan/luca/tasks/back_to_title.hpp"
+#include "nyan/luca/tasks/bgm_select.hpp"
+#include "nyan/luca/tasks/boot_logo.hpp"
+#include "nyan/luca/tasks/cg_gallery.hpp"
+#include "nyan/luca/tasks/chapter_select.hpp"
+#include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/date_eye_catch.hpp"
 #include "nyan/luca/tasks/date_win.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/eff_noise.hpp"
 #include "nyan/luca/tasks/end_roll900.hpp"
 #include "nyan/luca/tasks/end_roll995.hpp"
+#include "nyan/luca/tasks/ending_list.hpp"
+#include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/flash.hpp"
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
+#include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/line_noise.hpp"
+#include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/lunaria_end_roll.hpp"
+#include "nyan/luca/tasks/manual.hpp"
+#include "nyan/luca/tasks/manual_help.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/moji000.hpp"
+#include "nyan/luca/tasks/moji0206.hpp"
 #include "nyan/luca/tasks/moji269.hpp"
 #include "nyan/luca/tasks/moji414.hpp"
 #include "nyan/luca/tasks/moji415.hpp"
@@ -33,83 +50,34 @@
 #include "nyan/luca/tasks/moji512.hpp"
 #include "nyan/luca/tasks/moji513.hpp"
 #include "nyan/luca/tasks/moji514.hpp"
-#include "nyan/luca/tasks/moji0206.hpp"
 #include "nyan/luca/tasks/moji_a1.hpp"
 #include "nyan/luca/tasks/moji_a2.hpp"
 #include "nyan/luca/tasks/moji_op1.hpp"
 #include "nyan/luca/tasks/moji_op2.hpp"
 #include "nyan/luca/tasks/moji_prologue.hpp"
-#include "nyan/luca/tasks/particle.hpp"
-#include "nyan/luca/tasks/snow_cartagra.hpp"
-#include "nyan/luca/tasks/snow_kanon.hpp"
-#include "nyan/luca/tasks/white_flash.hpp"
-#include "nyan/luca/tasks/app.hpp"
-#include "nyan/luca/tasks/back_to_title.hpp"
-#include "nyan/luca/tasks/boot_logo.hpp"
-#include "nyan/luca/tasks/chapter_select.hpp"
-#include "nyan/luca/tasks/dialog.hpp"
-#include "nyan/luca/tasks/exit.hpp"
-#include "nyan/luca/tasks/language_indicator.hpp"
-#include "nyan/luca/tasks/language_list.hpp"
-#include "nyan/luca/tasks/log_voice.hpp"
-#include "nyan/luca/tasks/message_log.hpp"
-#include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
+#include "nyan/luca/tasks/movies.hpp"
+#include "nyan/luca/tasks/music.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
+#include "nyan/luca/tasks/particle.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/scenario_select.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
+#include "nyan/luca/tasks/shortcut_menu.hpp"
+#include "nyan/luca/tasks/snow_cartagra.hpp"
+#include "nyan/luca/tasks/snow_kanon.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
-#include "nyan/luca/tasks/shortcut_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
-#include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
+#include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
+#include "nyan/luca/tasks/white_flash.hpp"
 
 #include <type_traits>
-
-#if __has_include("nyan/luca/tasks/clear_save.hpp")
-#include "nyan/luca/tasks/clear_save.hpp"
-#define NYAN_LUCA_CLEAR_SAVE 1
-#endif
-#if __has_include("nyan/luca/tasks/save_data_man.hpp")
-#include "nyan/luca/tasks/save_data_man.hpp"
-#define NYAN_LUCA_SAVE_DATA_MAN 1
-#endif
-#if __has_include("nyan/luca/tasks/select_win.hpp")
-#include "nyan/luca/tasks/select_win.hpp"
-#define NYAN_LUCA_SELECT_WIN 1
-#endif
-#if __has_include("nyan/luca/tasks/manual.hpp")
-#include "nyan/luca/tasks/manual.hpp"
-#define NYAN_LUCA_MANUAL 1
-#endif
-#if __has_include("nyan/luca/tasks/manual_help.hpp")
-#include "nyan/luca/tasks/manual_help.hpp"
-#define NYAN_LUCA_MANUAL_HELP 1
-#endif
-#if __has_include("nyan/luca/tasks/bgm_select.hpp")
-#include "nyan/luca/tasks/bgm_select.hpp"
-#define NYAN_LUCA_BGM_SELECT 1
-#endif
-#if __has_include("nyan/luca/tasks/cg_gallery.hpp")
-#include "nyan/luca/tasks/cg_gallery.hpp"
-#define NYAN_LUCA_CG_GALLERY 1
-#endif
-#if __has_include("nyan/luca/tasks/music.hpp")
-#include "nyan/luca/tasks/music.hpp"
-#define NYAN_LUCA_MUSIC 1
-#endif
-#if __has_include("nyan/luca/tasks/movies.hpp")
-#include "nyan/luca/tasks/movies.hpp"
-#define NYAN_LUCA_MOVIES 1
-#endif
-#if __has_include("nyan/luca/tasks/ending_list.hpp")
-#include "nyan/luca/tasks/ending_list.hpp"
-#define NYAN_LUCA_ENDING_LIST 1
-#endif
 
 namespace nyan::luca {
 
@@ -161,19 +129,11 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.backToTitle->stage = stage;
     set.bootLogo = make<BootLogo>(engine, set, "task::BootLogo");
     set.messageWin = make<MessageWin>(engine, set, "task::MessageWin");
-#ifdef NYAN_LUCA_SELECT_WIN
     set.selectWin = make<SelectWin>(engine, set, "task::SelectWin");
-#else
-    lacks(engine, set, "task::SelectWin");
-#endif
     set.movie = make<Movie>(engine, set, "task::Movie");
     set.logVoice = make<LogVoice>(engine, set, "task::LogVoice");
     set.logVoice->stage = stage;
-#ifdef NYAN_LUCA_CLEAR_SAVE
     set.clearSave = make<ClearSave>(engine, set, "task::ClearSave");
-#else
-    lacks(engine, set, "task::ClearSave");
-#endif
 
     // ---- the game's own (tasks-by-game.md 2), in the exe's order: a script's TASK command counts them. Kanon.exe 0x1402f62f0,
     // CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0. TODO: those of LOOPERS.exe and
@@ -272,23 +232,11 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.saveLoad = make<SaveLoad>(engine, set, "task::SaveLoad");
     set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
     set.trophy = make<Trophy>(engine, set, "task::Trophy");
-#ifdef NYAN_LUCA_SAVE_DATA_MAN
     set.saveDataMan = make<SaveDataMan>(engine, set, "task::SaveDataMan");
-#else
-    lacks(engine, set, "task::SaveDataMan");
-#endif
     set.dialog = make<Dialog>(engine, set, "task::Dialog", Dialog::Which::Dialog);
     set.languageIndicator = make<LanguageIndicator>(engine, set, "task::LanguageIndicator");
-#ifdef NYAN_LUCA_MANUAL
     set.manual = make<Manual>(engine, set, "task::Manual");
-#else
-    lacks(engine, set, "task::Manual");
-#endif
-#ifdef NYAN_LUCA_MANUAL_HELP
     set.manualHelp = make<ManualHelp>(engine, set, "task::ManualHelp");
-#else
-    lacks(engine, set, "task::ManualHelp");
-#endif
     if (summer) lacks(engine, set, "task::HelpViewer");
     set.dialog3 = make<Dialog>(engine, set, "task::Dialog3", Dialog::Which::Dialog3);
 
@@ -306,38 +254,18 @@ void makeTasks(Engine& engine, TaskSet& set) {
         set.scenarioSelect = make<ScenarioSelect>(engine, set, "task::ScenarioSelect");
         set.scenarioSelect->stage = stage;
     }
-#ifdef NYAN_LUCA_CG_GALLERY
     set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
     set.cgGallery->stage = stage;
-#else
-    lacks(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
-#endif
-#ifdef NYAN_LUCA_BGM_SELECT
     set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
-#else
-    lacks(engine, set, "task::BGMSelect");
-#endif
-#ifdef NYAN_LUCA_MUSIC
     set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
     set.music->stage = stage;
-#else
-    lacks(engine, set, loopers ? "task::MusicMode" : "task::Music");
-#endif
     if (cartagra) {
-#ifdef NYAN_LUCA_ENDING_LIST
         set.endingList = make<EndingList>(engine, set, "task::EndingList");
         set.endingList->stage = stage;
-#else
-        lacks(engine, set, "task::EndingList");
-#endif
     }
     if (!loopers) {
-#ifdef NYAN_LUCA_MOVIES
         set.movies = make<Movies>(engine, set, "task::Movies");
         set.movies->stage = stage;
-#else
-        lacks(engine, set, "task::Movies");
-#endif
     }
     if (summer) lacks(engine, set, "task::RecordList");
     // The class is in all four exes, but none of them registers an object of it: no TASK command can reach it. It is made for

@@ -1,12 +1,9 @@
 #include "nyan/luca/tasks/stage.hpp"
 
 // SceneStage, LogVoiceStage and OptionsPage::Host by calling the tasks. Each method stands for one function or variable of the
-// exe; the address is in the interface (tasks/scene_stage.hpp, tasks/log_voice.hpp, options_page.hpp). A method whose
-// function has no port yet says so once in the log and does nothing: these are the TODOs marked "notYet" below, and
-// private/docs/luca-trace/tasks-engine.md lists them.
+// exe; the address is in the interface (tasks/scene_stage.hpp, tasks/log_voice.hpp, options_page.hpp).
 
 #include <cmath>
-#include <set>
 #include <string>
 
 #include "nyan/common/error.hpp"
@@ -255,11 +252,9 @@ public:
         asked.menu = 0;
         return true;
     }
-    // Slot 8 of the task 0x1410f1fa0 (task::Manual). TODO: the class has no port yet (tasks/registry.cpp); until then
-    // nothing opens.
+    // Slot 8 of the task 0x1410f1fa0 (task::Manual).
     void openManual() override {
         if (Task* manual = e.findTask("task::Manual")) manual->start();
-        else notYet("task::Manual (Kanon.exe 0x1410f1fa0), which the help key opens");
     }
     void openLog(bool withKey) override { e.messageLog().open(withKey); }
     void quickSave() override { e.saveDataMan().quickSave(); }  // 0x1401e1f20
@@ -296,18 +291,7 @@ private:
         }
     }
 
-    // TODO, one per caller: the exe's function or variable behind a method of the stage that has no port yet.
-    void notYet(const char* what) {
-        if (told_.insert(what).second) e.log(std::string("Luca System: not ported yet, left out: ") + what);
-    }
-    template <typename T>
-    T notYet(const char* what, T answer) {
-        notYet(what);
-        return answer;
-    }
-
     Engine& e;
-    std::set<std::string> told_;
     std::unique_ptr<ScriptLabels> labels_;
 };
 
@@ -368,8 +352,7 @@ public:
         }
         return *start_;
     }
-    // The page's +0x6680 is task::ManualHelp, a child of the options. TODO: no class yet (tasks/registry.cpp); when it is
-    // there, the hint for it shows by itself.
+    // The page's +0x6680 is task::ManualHelp, a child of the options.
     bool hasHelp() override { return e.findTask("task::ManualHelp") != nullptr; }
     void openHelp(int page) override {
         Task* help = e.findTask("task::ManualHelp");

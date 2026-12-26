@@ -94,8 +94,8 @@ bool MessageWin::wantsToHide() {
     if (options.rightClick == 1 && input.mouse.right.clicked()) return true;
     if (options.wheelButton == 1 && input.mouse.middle.clicked()) return true;
     if (options.twoFingers != 0) return false;
-    // TODO 0x1416324c8 = 1, and 0x1416324c9 = 1 if it was 0: two marks of the pointers that input.hpp has no name for (as in
-    // SaveLoad's keys).
+    // (The marks 0x1416324c8 and 0x1416324c9, which the exe sets here and wherever it asks for the pointers, are read by nobody
+    // but the code that sets them.)
     return input.pointers.pressed(1) || (input.pointers.down(1) && input.pointers.pressed(0));
 }
 

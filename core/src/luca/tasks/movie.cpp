@@ -622,7 +622,7 @@ void Movie::leave() {
         if (command_.picture != 0 && resetsScene_) {
             // IMAGELOAD 0, 0 with the picture, everything else as the command leaves it out; the picture counts as seen.
             // IMAGELOAD's other operands are all 0 here. DRAW: edx 0, r9d -1, on the stack -1, -1 and a byte 0; r8d is not set
-            // by the caller (guess: 0).
+            // by the caller, and the function doesn't read it.
             script.commands().loadPicture(script.context(), 0, 0, command_.picture, 0, 0, 0.0f, 0.0f, 0, false);
             script.markCgSeen(command_.picture);  // 0x140078df0
             screen.startDraw(0, 0, -1, -1, -1, false);

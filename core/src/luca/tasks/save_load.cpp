@@ -1,6 +1,7 @@
 // The page to save and load: what it does. Addresses without a name are Kanon.exe's.
 //
-// What is not here yet is listed at the end of private/docs/luca-trace/tasks-save-load.md and marked TODO below.
+// The exe keeps the textures of the saves' pictures in a store of their own (0x141227050, beside SaveDataMan), which it gives to each
+// picture here (Image +0x1448, +0x1740 and every 0x118 on). Their ids are the saves' own, so one TextureStore does for all.
 
 #include "nyan/luca/tasks/save_load.hpp"
 
@@ -439,8 +440,6 @@ void SaveLoad::onStart() {
     numbers_ = track(images_.open(exeName(rules_.numbersName, width)));
     pictures_.clear();
     for (int i = 0; i < rules_.quick() + 1; ++i) {
-        // TODO 0x141227050: unless the picture is locked, its seven textures get the saves' own store here (+0x1448, +0x1740 and
-        // every 0x118 on), which is what keeps their pictures apart from the game's (ImageList's TODO on +0xc8).
         pictures_.push_back(images_.track(images_.add()));
     }
     growing_ = images_.track(images_.add());
@@ -841,7 +840,6 @@ void SaveLoad::saveTo(int number) {
     const int id = firstPicture() + number;
     Image* const growing = growing_.get();
     if (!growing) fail("Luca System: the save page has lost its pictures");
-    // TODO 0x141227050: as in onStart(), the saves' own store for the textures of this picture.
     while (!growing->open(id, false)) {  // 0x140107800 with (id, 0, -1)
         Image::askForFiles(engine_, id);
         Fiber::yield();
