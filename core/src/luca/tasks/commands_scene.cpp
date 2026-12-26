@@ -2260,7 +2260,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         const int64_t data = rules_.customMoveList ? in.i64() : in.i32();
         const bool reset = in.s8() != 0;
         const int slot = in.s8();
-        if (index < 0 || index >= (group < 0 ? 32 : 10) || group > screen.extrasGroup()) fail("Luca System: CUSTOMMOVE for a picture that is not there");
+        if (index < 0 || index >= (group < 0 ? 32 : perGroup()) || group > screen.extrasGroup()) fail("Luca System: CUSTOMMOVE for a picture that is not there");
         // The body of a person keeps going while its picture changes.
         if (group == rules_.customMoveGroup) screen.picture(group, index).asked.updating = true;
         // The data goes into the record before the id. A slot other than 0 falls on the fields behind in the exe (the record has
