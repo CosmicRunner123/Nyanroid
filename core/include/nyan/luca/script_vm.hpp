@@ -191,6 +191,9 @@ public:
     bool load(std::string_view name, bool setUp = true);
     const std::shared_ptr<const ScriptFile>& script() const { return script_; }
     int scriptNumber() const { return number_; }  // +0; -1 after a reset
+    // The number alone becomes 0, "no scenario"; the script stays. cScript writes it at the end of its MAIN and, for the context
+    // that reads ahead, in its END (Kanon.exe 0x1401f7c00, 0x1401f9410).
+    void forgetNumber() { number_ = 0; }
 
     int32_t position = 0;  // +0x20: the current command
     int32_t next = -1;     // +0x24: the one to fetch; below 0: the current one again
@@ -221,6 +224,13 @@ public:
     std::array<Call, kCallLevels + 1> calls{};
     int32_t buildTime = 0;   // +0x24ec, of the script
     uint64_t fileValue = 0;  // +0x24f0
+
+    // A saved state's place (context_save.cpp; Kanon.exe in 0x140186480, CARTAGRA.exe in 0x1401e6aa0): this script, whether
+    // there is one of that number or not, the command at `at` next, both text numbers `text`, the texts that wait to count
+    // as read forgotten; started and not at its end.
+    void putAt(int number, int32_t at, int32_t text);
+    // The script alone, as a line of the voice collection changes it (context_save.cpp; Kanon.exe in 0x140189650).
+    void takeScript(int number);
 
     // ---- running
 

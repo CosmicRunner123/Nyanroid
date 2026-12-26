@@ -58,6 +58,13 @@ void TextSample::unlink() {
     for (int l = 0; l < 3; ++l) texts_[l].unlink();
 }
 
+// The end of the options' slot 1 (Kanon.exe 0x140302240, CARTAGRA.exe 0x140363f30, LUNARiA.exe 0x1402ff240, AIR.exe
+// 0x140301370; the same in all four): 0x140583ac4 = 0 and 0x14024a7a0(0x140507eb0, 1).
+void TextSample::restart() {
+    phase_ = Phase::New;
+    reveal_.finish(true);
+}
+
 double TextSample::waitUnits() {
     const Options& options = *engine_.options;
     int units = options.baseWait * 15;

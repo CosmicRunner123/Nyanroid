@@ -39,6 +39,7 @@ bool RenderPicture::filled() const { return filled_ && there(); }
 // The picture side as begin() leaves it (Kanon.exe 0x140287f10, 0x14010fac0).
 void RenderPicture::rest() {
     params = DrawParams{};
+    smooth = 1;  // 0x14010fac0; begin() then turns +0xee5 off (0x140287f10)
     params.mode = kModeOpaque;
     params.pictureId = -1;
     x = y = 0.0f;
@@ -101,17 +102,29 @@ void fade(DrawParams& p, int alpha) {
 
 }  // namespace
 
+// Kanon.exe 0x1401138d0, what a render can have of it: nothing moves it, it has no layer, and its texture is never of format 8.
+void RenderPicture::prepare() const {
+    params.texture = &target_.texture;
+    params.linear = smooth > 0;
+    if (scale_ != 1.0f) params.linear = true;
+}
+
 DrawParams RenderPicture::prepared(int alpha) const {
+    prepare();
     DrawParams p = params;
-    p.texture = &target_.texture;
-    if (scale_ != 1.0f) p.linear = true;  // Kanon.exe 0x1401138d0
     fade(p, alpha);
     return p;
 }
 
 EffectPicture RenderPicture::view() const {
+    prepare();
+    return viewAsIs();
+}
+
+EffectPicture RenderPicture::viewAsIs() const {
     EffectPicture v;
-    v.params = prepared(0xff);
+    v.params = params;
+    v.params.texture = &target_.texture;
     v.x = v.firstX = v.movesX = v.stillX = x;
     v.y = v.firstY = v.movesY = v.stillY = y;
     v.width = shownWidth, v.height = shownHeight;
@@ -146,7 +159,8 @@ void RenderPicture::draw(int alpha) const {
     }
     if (turn_ != 0.0f) {
         const float rad = turn_ * 3.1415927410125732f / 180.0f;
-        const float cosine = std::cos(rad), sine = std::sin(rad);
+        // (the exe's cosf and sinf work in f64 and round once)
+        const float cosine = static_cast<float>(std::cos(static_cast<double>(rad))), sine = static_cast<float>(std::sin(static_cast<double>(rad)));
         const float cx = x + turnX_;
         for (size_t i = 0; i < 12; i += 3) {
             const float d = p[i] - cx;

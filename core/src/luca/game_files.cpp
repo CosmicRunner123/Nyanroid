@@ -115,6 +115,7 @@ FileRules fileRulesFor(LucaGame game) {
             rules.movieAliases = true;
             rules.savePictures = 203;
             rules.systemSoundLevels = {{3, 16383}, {6, 16383}, {12, 36043}};
+            rules.systemSoundChannels = true;
             break;
         case LucaGame::SummerPocketsRB:
             rules.baseWidth = 1920;
@@ -173,6 +174,7 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
         defineValues(kind, sound_value::kLevel, 16);
         defineValues(kind, sound_value::kQuarterDb, -8);
     }
+    if (rules_.systemSoundChannels) defineValues(FileKind::SystemSounds, sound_value::kChannel, 8);
     defineValues(FileKind::Voices, sound_value::kFadeTail, 1, 0xFF);
     defineValues(FileKind::Voices, sound_value::kLengthMs, 16);
 

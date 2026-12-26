@@ -100,9 +100,9 @@ bool ClearSave::answered() {
     return box.answer >= 0 && (box.leaving || box.list.decided != ItemSelect::kNothing || !box.startedWithParents());
 }
 
-// CARTAGRA.exe plays it on a channel of the game's own (0x140fe32f0) if its archive of kind 7 has a sound 2 (0x1401284f0),
-// TODO as in SystemMenu::playOpenSound(): SoundPlayer has no such channel yet.
-void ClearSave::playMenuSound() { engine_.sound->system().play({.id = kMenuSound, .mode = -1}); }
+// CARTAGRA.exe plays it on its second channel (0x140fe32f0) if the system sounds' table 7 has 1 for sound 2 (0x1401284f0):
+// SoundPlayer::playSystem(). The other exes have no such table.
+void ClearSave::playMenuSound() { engine_.sound->playSystem(kMenuSound); }
 
 // A notice with one button over the menus' shade.
 void ClearSave::refuse(FixedText text) {
@@ -219,9 +219,9 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
         engine_.messageLog().open(withKey);
         return Turn::GoOn;
     }
-    // Quick load: its key, or L if the options give it that. The exe asks the keyboard's own table for L (Kanon.exe
-    // 0x141074044, unless LanguageIndicator::nextLanguage() has used it up, 0x141074244); Input keeps the key in its mask.
-    if (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.isPressed(bit(Key::L)))) {
+    // Quick load: its key, or L if the options give it that: L of the keyboard's own table (Kanon.exe 0x141074044, unless
+    // LanguageIndicator::nextLanguage() has used it up, 0x141074244).
+    if (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.codePressed(Keys::kCodeL))) {
         if (engine_.saveLoad().startedWithParents() || tasks().anyTask(TaskRule::NoMenus) || script.variable(kNoQuickSaves) != 0 ||
             script.variable(kNoQuickSavesQuietly) != 0) {
             if (script.variable(kNoQuickSavesQuietly) == 0) refuse(FixedText::QuickLoadForbidden);

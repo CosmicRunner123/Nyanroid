@@ -75,6 +75,11 @@ void SystemData::setFlag(Bytes& flags, int number, int count) {
     if (number >= 1 && number <= count && bit / 8 < flags.size()) flags[bit / 8] |= static_cast<uint8_t>(1 << bit % 8);
 }
 
+void SystemData::clearFlag(Bytes& flags, int number, int count) {
+    const size_t bit = static_cast<size_t>(number) - 1;
+    if (number >= 1 && number <= count && bit / 8 < flags.size()) flags[bit / 8] &= static_cast<uint8_t>(~(1 << bit % 8));
+}
+
 int SystemData::item(const Bytes& choices, int choice) const {
     return choice >= 0 && choice < counts_.choiceFlags ? choices[static_cast<size_t>(choice)] - 1 : -1;
 }

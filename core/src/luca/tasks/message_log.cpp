@@ -94,6 +94,13 @@ void rulesOfAir(MessageLogRules& r) {
     r.barName = 0x140497f28;
     r.speakerName = 0x140497f58;
     r.pictureGroups = 9;
+    r.chosenFrame = 0xd28c28;   // 0x14034f440
+    r.jumpBox = 0xc8785f;
+    r.soundingRim = 0xfffaf0e1; // 0x14034f000
+    r.strip = {0xffebb4a0, 0xffebb4a0, 0xffe1a08c, 0xffe1a08c};  // 0x14034ef41 to 0x14034ef60
+    r.barInStripColours = false;
+    r.barPlain = 0xffc8785f;    // 0x14034ee10
+    r.jumpBoxMindsDialog = true;
 }
 // LOOPERS.exe has another class for its log (cBackLog), whose code can't be read: it gets Kanon.exe's page without the
 // pictures' names. Not checked in LOOPERS.exe.
@@ -335,18 +342,9 @@ bool MessageLog::pointerInLines(int left, int columnWidth) const {
            static_cast<float>(text_.y) <= at.y && at.y < static_cast<float>(text_.y + text_.height);
 }
 
-// Kanon.exe 0x140286b30 asks Steam for the pad's stick, up or down: 128 at most, nothing below 32, the rest of 96 as a
-// part of `range`.
-// fitted: Keys::stickY is the stick after the engine's own dead zone, -1 to 1; the number Steam gives is not kept.
-float MessageLog::stickScroll(int range, int) const {
-    float f = engine_.input->keys.stickY * 128.0f;
-    if ((0.0f <= f && f < 32.0f) || (f < 0.0f && -32.0f < f)) return 0.0f;
-    if (f != 0.0f) {
-        if (0.0f < f) f = ((f - 32.0f) * static_cast<float>(range)) / 96.0f;
-        if (f < 0.0f) f = (-(-f - 32.0f) * static_cast<float>(range)) / 96.0f;
-    }
-    return f;
-}
+// Kanon.exe 0x140286b30: the pad's stick, up or down: 128 at most, nothing below 32, the rest of 96 as a part of `range`
+// (Keys::stickYIn, the same function for every task that scrolls by the stick).
+float MessageLog::stickScroll(int range, int) const { return engine_.input->keys.stickYIn(range); }
 
 // ---- MAIN ---------------------------------------------------------------------------------------------------------------
 
@@ -1338,11 +1336,16 @@ void MessageLog::drawPage() {
 
     const Style& style = *engine_.style;
     const int y = ((height - topHeight_) + style.guide.bottomMargin) + pageY_;
-    const std::array<uint32_t, 4> gold{0xffe1c37d, 0xffe1c37d, 0xffd7aa55, 0xffd7aa55};
+    const std::array<uint32_t, 4>& gold = pageRules_.strip;
     canvas.fillRectAtTask(0.0f, static_cast<float>(y), static_cast<float>(width), static_cast<float>(style.guide.lineHeight), gold, 1);
     const int room = style.guide.lineHeight - bar_.canvasHeight();  // 0x1401108c0
     bar_.setPlace((width - bar_.canvasWidth()) / 2, y + room / 2);
-    bar_.drawRect(gold);
+    if (pageRules_.barInStripColours) {
+        bar_.drawRect(gold);
+    } else {
+        // AIR.exe 0x14034ee10 hands this colour to the function that takes an alpha; the number goes on as it is.
+        bar_.drawPlain(static_cast<int>(pageRules_.barPlain));
+    }
     drawHints();
     canvas.clipShape(0, 0, 0, 0, 0);
 }
@@ -1367,7 +1370,7 @@ void MessageLog::drawEntryBox(int x, int y, int boxWidth, int boxHeight, int kin
     parts.frame(8, left, top, w, h, 1, colour);
     ring();
     if (kind != 3) return;
-    parts.frame(8, left, top, static_cast<float>(boxWidth + 10), static_cast<float>(boxHeight - 1), 1, 0xfffaf0d7);
+    parts.frame(8, left, top, static_cast<float>(boxWidth + 10), static_cast<float>(boxHeight - 1), 1, pageRules_.soundingRim);
 }
 
 // Kanon.exe 0x14034fe60: the chosen entry's box and, right of it, the box that goes back to the entry.
@@ -1376,7 +1379,7 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
     const Input& input = *engine_.input;
     if ((input.device == Device::Mouse && mouseOn_ != 0) || 0xff < alpha) alpha = 0xff;
     parts.frame(8, static_cast<float>(x - 4), static_cast<float>(y), static_cast<float>(boxWidth + 10), static_cast<float>(boxHeight - 3), 8,
-                static_cast<uint32_t>(alpha) << 24 | 0xaa6432);
+                static_cast<uint32_t>(alpha) << 24 | pageRules_.chosenFrame);
 
     const TextFont* font = engine_.fonts->find(0x19);
     const LanguageStrings& words = engine_.dialog().fixedText(FixedText::HintJump);  // 0x1410365b0
@@ -1390,12 +1393,13 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
     chosenBoxes_[0] = {textLeft - 0xc, textTop - 4, inner + 0x18, 0x21};
 
     const float bx = static_cast<float>(textLeft - 0xc), by = static_cast<float>(textTop - 4), bw = static_cast<float>(inner + 0x18);
+    const uint32_t dim = 0x7f000000 | pageRules_.jumpBox, full = 0xff000000 | pageRules_.jumpBox;
     bool lit;
     if (!canReturn) {
-        parts.frame(4, bx, by, bw, 33.0f, 1, std::array<uint32_t, 4>{0x7fd29600, 0x7fd29600, 0x7fd29600, 0x7fd29600}, 1);
+        parts.frame(4, bx, by, bw, 33.0f, 1, std::array<uint32_t, 4>{dim, dim, dim, dim}, 1);
         lit = builderAsked_ != 0;
     } else {
-        parts.frame(4, bx, by, bw, 33.0f, 1, std::array<uint32_t, 4>{0xffd29600, 0xffd29600, 0xffd29600, 0xffd29600}, 1);
+        parts.frame(4, bx, by, bw, 33.0f, 1, std::array<uint32_t, 4>{full, full, full, full}, 1);
         // Kanon.exe 0x140285d20: the mouse is on it, above the hints.
         const Point mouse{input.mouse.x, input.mouse.y};
         float left = static_cast<float>(chosenBoxes_[0][0]) - 0.0f, top = static_cast<float>(chosenBoxes_[0][1]) - 0.0f;
@@ -1405,7 +1409,11 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
         }
         const bool over = !(mouse.x < left || static_cast<float>(chosenBoxes_[0][2]) + 0.0f + left <= mouse.x || mouse.y < top) &&
                           mouse.y < static_cast<float>(chosenBoxes_[0][3]) + 0.0f + top;
-        lit = (over && !(static_cast<float>(here(above_) + text_.y + text_.height) <= mouse.y)) || builderAsked_ != 0;
+        bool onIt = over && !(static_cast<float>(here(above_) + text_.y + text_.height) <= mouse.y);
+        // AIR.exe 0x14034f440 (at 0x14034f78e's jumps): nor while a dialog runs (0x1400c55a0 of the dialog, AIR.exe's
+        // 0x1400c5c20) or the chosen frame flickers (text +0x150).
+        if (pageRules_.jumpBoxMindsDialog && (engine_.dialog().startedWithParents() || flashing_ != 0)) onIt = false;
+        lit = onIt || builderAsked_ != 0;
     }
     if (lit) {
         // A tap makes it flicker for 12 units; main() waits for the -1 at their end.

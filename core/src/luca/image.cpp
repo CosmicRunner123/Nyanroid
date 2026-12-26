@@ -1814,6 +1814,7 @@ void Image::setPath(int id, int loop) {
     const auto list = world_.splines.find(id);
     static const std::vector<SplineEntry> none;
     path.set(list == world_.splines.end() ? none : list->second, loop, startX, startY, world_.splineScale());
+    path.list = id;  // +0x5d4
 }
 
 // Kanon.exe 0x140123ec0, CARTAGRA.exe 0x14017fa30, LUNARiA.exe 0x14011f6d0, AIR.exe 0x140123810.

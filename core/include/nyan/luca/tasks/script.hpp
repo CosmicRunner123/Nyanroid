@@ -54,6 +54,15 @@ struct ScriptRules {
     // Variable 26044: the end writes the system data and asks for no save. CARTAGRA.exe alone, in 0x14025cb60.
     bool mayEndWithSystemData = false;
 
+    // ---- script_state2.cpp
+    // A jump forward begins with both counts of waiting frames (ScriptWaits::frames, pictureFrames) at 0. LUNARiA.exe alone,
+    // the end of 0x1402059e0.
+    bool jumpEndsWaits = false;
+    // The look for the next text stops at a TASK command it has seen before; what it remembers: false: the last such command
+    // alone (its task and the script's line); true: for every task the script and the place of its last command, and only
+    // commands behind a text count. CARTAGRA.exe 0x14026c9b0 (the tasks' +0xd58, +0xd5c).
+    bool looksRememberEachTask = false;
+
     // ---- commands_flow.cpp
     // FFSTOP 4 that ends a jump marks the jump as ended at an unread text (Script::jumpEndedAtUnread). CARTAGRA.exe alone.
     bool skipStopMarksUnread = false;
@@ -455,6 +464,24 @@ public:
     // 0x1401fbe30 / 0x140260ce0 (U 0x1401f8f90, A 0x140201bb0), with 0x140201650, 0x140201740, 0x140201920 / 0x140266b80,
     // 0x140266cc0, 0x140266eb0.
     bool showRecords(bool everything);
+    // showRecords in two files. script_state.cpp has showRecords itself: it asks for the files, puts the layers back (to
+    // 0x1401fd4a0), drops the pictures that show something else, and of each picture does what comes before its scale: the
+    // question "does it already do what the record says", the picture, the layer, the positions, the size, the order and the
+    // alpha (0x1401fd4a8 to 0x1401fe838). Then it calls, in this order, the three of script_show2.cpp:
+    //   showPictureRest(g, i)  0x1401fe838 to 0x1401ffa5a: one picture with a known id from the test in front of the scale on
+    //                          (centre mode, scale, motions 5 and 6 ... the 'scrolls' mark); it finds everything in the
+    //                          picture and its record, no local value of the first part is needed
+    //   showMotions(everything) 0x1401ffac0 to 0x200c..: the third loop over the pictures (groups 0..8, or the last alone)
+    //   showLayerMotions()     the layers once more, the apply of every layer with something asked, the DRAW of 0 frames;
+    //                          only called with 'everything'
+    void showPictureRest(int group, int index);
+    void showMotions(bool everything);
+    void showLayerMotions();
+    // A picture's position of a slot from its record, asked of the picture: 0x140201650 (U ..., see script_state.cpp).
+    void askPosition(int group, int index, int slot);
+    // The record's x / y in screen pixels, as the picture of that place counts them: 0x140201740, 0x140201920.
+    int recordX(int group, int index, int x);
+    int recordY(int group, int index, int y);
     // The pictures of the records are in memory; those that aren't are asked for. 0x1401fbbe0 / 0x140260a90.
     bool askForPictures(const Context& c);
     // Both rings are empty; jumpedBack, restoredFromLog and the context's historySinceUndo are off (SceneStage::forgetWaysBack).

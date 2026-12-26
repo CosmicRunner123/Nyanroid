@@ -40,6 +40,15 @@ public:
     // It takes a step of its fader with each frame in which it is drawn. AIR.exe 0x140119150.
     void draw(int base);
 
+    // wanted by others: a picture the caller draws itself (the viewer's last picture, Kanon.exe 0x140074440): what is drawn
+    // between begin() (0x140287f10 with 1) and end() (0x1402715f0) goes into it; and where it is drawn. | CGGallery
+    void begin() {
+        there_ = true;
+        picture_.begin(true);
+    }
+    void end() { picture_.end(true); }
+    void setPlace(float x, float y) { picture_.setPosition(x, y); }
+
     Fader<int> alpha;  // +0x10f8
 
 private:

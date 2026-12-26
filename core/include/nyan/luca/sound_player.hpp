@@ -41,6 +41,7 @@ struct SoundFile {
     uint16_t level = 0;     // 32767 = as recorded; 0 = not used
     int8_t quarterDb = 0;   // added to the level, in quarters of a dB
     bool fadeTail = false;  // true for every voice, see SoundPlayer
+    bool secondChannel = false;  // a system sound whose table 7 says 1 (CARTAGRA.exe 0x1401284f0 with 7), see playSystem()
     std::array<uint32_t, 8> speakers{};  // bit n: character n speaks
 };
 
@@ -112,6 +113,7 @@ struct SoundSettings {
 
     std::vector<int> musicQuarterDb;   // by SoundFile::number, from _music_adjust
     std::vector<int> effectQuarterDb;  // the same, from _se_adjust
+    std::vector<int> movieQuarterDb;   // by GameFiles::findMovie(), from _movie_adjust: for task::cMovie
 };
 
 // Where the exes differ.
@@ -439,6 +441,14 @@ public:
     SoundChannel& systemVoice(int channel) { return channels_[static_cast<size_t>(kEffects + 1 + kVoices + channel)]; }
     // Clicks and the like: up to four at once.
     SoundChannel& system() { return channels_[kEffects + 1 + kVoices + 2]; }
+    // ---- wanted by others (the menus of CARTAGRA.exe)
+    // CARTAGRA.exe's second object for system sounds, 0x140fe32f0: as the first (0x140fe2cf0), but two at once (its +0xf4,
+    // set beside the first one's 4). The other exes have none, and nothing plays on it there.
+    SoundChannel& system2() { return channels_[kEffects + 1 + kVoices + 3]; }
+    // A menu's sound as CARTAGRA.exe plays it, 0x1400f4ec0(id, volume): on the second channel if the system sounds' table 7
+    // has 1 for it (0x1401284f0; no archive of the game sets it), else on the first; mode -1. With the other exes' files
+    // table 7 is empty, and this is system().play().
+    bool playSystem(int id, float volume = 1.0f);
 
 private:
     friend class SoundChannel;

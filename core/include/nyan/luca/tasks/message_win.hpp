@@ -58,11 +58,17 @@ struct MessageWinRules {
     // The empty closing message of a block needs the mark "wait" for the sign "go on". CARTAGRA.exe 0x140241ad0, AIR.exe
     // 0x1401e2890.
     bool endNeedsWait = false;
-    // The look for the next picture ends where one music follows another; else it goes on. CARTAGRA.exe 0x14023be90, AIR.exe
-    // 0x1401dd3a0.
+    // The look for the next picture ends where a music follows one that was stopped; else it goes on. CARTAGRA.exe 0x14023be90
+    // (AIR.exe 0x1401dd3a0 goes on, as Kanon.exe).
     bool musicEndsLook = false;
     // Variable 30020, the typing speed, is unset (-1) when a block is over. CARTAGRA.exe 0x14023be90.
     bool typingSpeedUnset = false;
+
+    // ==== message_win_show.cpp ===========================================================================================
+
+    // A message whose block ends without a wait (0x1401e35c0) is not one with the next: the menus need not wait, and quick load
+    // is not asked for there. AIR.exe 0x1401dc640.
+    bool blockEndLooksAhead = false;
 };
 MessageWinRules messageWinRulesFor(LucaGame game);
 
@@ -104,6 +110,34 @@ public:
     void frameStartSecond() override;  // slot 22, 0x1401cdb50 / 0x1402308f0: input becomes RunMarks
     void onLanguageChange() override;  // slot 68, 0x1401d03b0: the text on show starts anew in the other language
     void stop();                       // MAIN's part for a window that is stopped: 0x1401d0b93 to 0x1401d0d0e
+
+    // ---- MAIN's parts (0x1401d0a80), in the order main() calls them once a frame. The split between the two files is the
+    // exe's label 0x1401d48fb, where every path of a frame that isn't over yet comes together:
+    //   message_win.cpp       0x1401d0a80 to 0x1401d48fb but for the frame behind the gate
+    //   message_win_main2.cpp frameBehindGate() and frameRest(): 0x1401d0dd0 to 0x1401d0e7a, and 0x1401d48fb to the end
+    // State 1 or -1, 0x1401d0e7b to 0x1401d3664: the text is laid out in the three languages and the typing begins.
+    // False: again in the next frame (the old voice still fades out).
+    bool layOut(bool restoring);
+    // In the layout, 0x1401d1a8f to 0x1401d1e8a: the next message of this block is its empty closing one.
+    bool closingMessageComes();
+    // In the layout, 0x1401d2d13 on: the typing of the text on show begins (or it is there at once).
+    void beginTyping(bool onlyWaits, const std::array<int32_t, 3>& startLine, const std::array<int32_t, 3>& startGlyph);
+    // In the layout: what comes behind a message that goes on by itself: voiceFollows, choiceFollows, choiceIsTask.
+    void lookBehindMessage();
+    // State 2, 0x1401d3664 to 0x1401d3929: waits for the window and starts the voice. True: it stays in state 2, and of
+    // this frame only frameRest() follows.
+    bool waitForWindow(bool restoring);
+    // 0x1401d3929 to 0x1401d48fb: state 3 of a message that goes on by itself, the wait at a page's end and its scrolling,
+    // the menus' keys, the reading time. False: the frame is over.
+    bool frameMiddle();
+    void countReadingTime();           // in it, 0x1401d3ca4 to 0x1401d48fb: RunMarks::readTime
+    // The frame while a question about a jump is open, or 0x140ba2880 is set (the gate at 0x1401d0db0 is shut): the auto
+    // mode's rest alone. message_win_main2.cpp.
+    void frameBehindGate();
+    // 0x1401d48fb to the end: the hidden window, going back, the menus, the jump questions, the block that goes on, the
+    // auto mode, skipping, "go on", the end of the message. `stays`: waitForWindow() said so (the exe's local at
+    // 0x1401d48fb, bl). message_win_main2.cpp.
+    void frameRest(bool stays, bool restoring);
 
     // Something of the menus was asked for and waits until the message can be left. 0x1401cd030 / 0x14022fc90.
     bool menuAsked() const;
@@ -181,6 +215,15 @@ public:
     // CARTAGRA.exe only: the clock of the fastest rewinding begins anew: 0x14125b5b8 = 0, 0x14125b5b0 = [0x14189c360] *
     // [0x140518388] / [0x140518278] + 0.0 (in 0x140212890 at 0x140213222; LogVoiceStage::restartRewindClock). Wanted by ClearSave.
     void restartRewindClock();
+    // CARTAGRA.exe +0x290c8 (0x14125b5b8; LUNARiA.exe 0x14118d9f8, AIR.exe 0x1411a1ec0): ms since the last step of rewinding
+    // at a set speed; LogVoice steps when skipStepMs(fastRewindFor) <= this, and sets it to 0. Slot 22 counts it up
+    // (framework.md 6.7.3). Wanted by the stage (LogVoiceStage::fastestRewindDue).
+    double fastRewindClock = 0.0;
+    // The drawing in LogVoice's slot 18 (Kanon.exe 0x1401bb170; the same lines as the end of drawSign()): the sign +0x2b988
+    // at (0x420, 0x290), its second place (0x14, 0x14), +0xeb8 and +0xebc = 20.0, turned (+0x6d0) by
+    // (float)(int)(((float)((int)(clock's counter - signSince) % 0x168) / [0x1404a5870]) * [0x1404a5870] / [0x1404a5708]) *
+    // [0x1404a5708] + [0x1404a53f0], drawn with alpha 0xff (0x140119f30). Wanted by the stage (LogVoiceStage::drawGoOnSign).
+    void drawSignAlone();
 
     // ==== fields =========================================================================================================
 
@@ -237,6 +280,7 @@ public:
     TouchAreas areas;
     Timer swipeStepped;                // +0x24e98 (0x14113c4e8): since the last step of a swipe that skips or rewinds
     Timer swipeBegan;                  // +0x24ec0 (0x14113c510): since its first step
+    double value24f20 = 0.0;           // +0x24f20: the clock's count when the window was made (0x1401cd450); nothing else seen to use it
     int32_t value24f3c = 0;            // +0x24f3c: not 0: slot 22 lets the waiting sign fade. guess: nothing in 0x1401cdb10..0x1401d6c00 sets it
     std::array<TouchAreas::Box, 3> areaBoxes{};  // +0x24f5c, +0x24f7c, +0x24f6c
     bool notLaidOut = false;           // +0x24f2c / +0x29114: a text was taken over, but not laid out
@@ -293,6 +337,8 @@ public:
     bool value2131 = false;          // +0x2131: keeps the window out of a capture at its own step (0x1401d8c60)
     // CARTAGRA.exe +0x2e7bb, +0x2e7bc: the block on show has unread text, and that has been looked up (0x14023a870).
     bool blockUnread = false, blockUnreadKnown = false;
+    // CARTAGRA.exe +0x29133: the key for the log does nothing (0x14023ad60 reads it). guess: who sets it was not looked up.
+    bool value29133 = false;
 
     const MessageWinRules& rules() const { return rules_; }
 
@@ -307,7 +353,7 @@ private:
     bool wantsToHide();              // the keys, buttons and fingers that hide the window
     bool jumpsToChoicesOnly() const;  // Options +0xc8 (0x140514d88) == 1
     void beginQuestion();            // the common start of 0x1401d79d0 and 0x1401d7bd0
-    bool lookForPicture();           // the two looks ahead of 0x1401d7de0; not ported yet
+    bool lookForPicture();           // the two looks ahead of 0x1401d7de0 (message_win_show.cpp)
     void lookForEmptyText();
 
     Engine& engine_;

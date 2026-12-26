@@ -50,6 +50,7 @@ struct OptionsDrawing {
     std::array<Colours, 2> light{all(0xffdcd2ff), all(0xffdcd2ff)};      // 0x140507f50: over the selected one
     std::array<Colours, 2> edge{};                                       // 0x140bfb420: alpha 0 = there is none
     std::array<Colours, 2> lightEdge{};                                  // 0x140bfb440
+    int edgeWidth = 2;                                                   // LUNARiA.exe 0x1404e8ccc, CARTAGRA.exe 0x140564cec; else 2 in the code
     bool steadyLight = false;                                            // 0x140583aa9
     uint32_t line = 0xffc6c8b8;                                          // 0x140507e9c: below a row (Row::lineBelow)
 
@@ -67,6 +68,12 @@ struct OptionsDrawing {
     int boxX = 0;                  // 0x140bfb478
     int boxCloser = 0;             // 0x140583ab8
     bool boxFitsText = false;      // 0x140583aae: as wide as the text, else as its place
+    // With OptionsPageRules::drawnChoiceBox there is no picture: a box of `boxHeight` with round corners in these colours, a
+    // second one over it (Parts::frame style 9) and a ring (style 3), each only if one of its colours shows.
+    int boxHeight = 48;            // LUNARiA.exe 0x1404e8cc4, CARTAGRA.exe 0x140564ce4; Kanon.exe and AIR.exe have 48 in the code
+    int boxRadius = 24;            // LUNARiA.exe 0x1404e8cc8; the others have 24 in the page's constructor (Kanon.exe +0x2f58)
+    Colours boxColours = all(0xff808080);  // LUNARiA.exe 0x140509c90, CARTAGRA.exe 0x140585c20
+    Colours boxOver = all(0), boxRing = all(0);  // LUNARiA.exe 0x140c026c0, 0x140c026d0; CARTAGRA.exe 0x140c41590, 0x140c415a0
 
     // ---- sliders and steps
     Cut knobOfSteps, knobOfSlider;                       // 0x140bf67b8, 0x140bf67c0: a picture, or else a box of knobW x knobH
@@ -85,6 +92,7 @@ struct OptionsDrawing {
     int barWidth = 8;                                    // 0x1404e7cfc
     int barX = 0, barY = 0;                              // 0x140bf2b50
     int barMargin = 0;                                   // 0x140583ad8: at its ends
+    int barKnobRadius = 4;                               // LUNARiA.exe 0x1404e8cd8, CARTAGRA.exe 0x140564cf8; else 4 in the code
     int barKnobX = 0, barKnobY = 0;                      // 0x140bf2b58
     uint32_t barLine = 0xff4a5480, barKnob = 0xffc2c3dc, barKnobRing = 0;      // 0x140507fd0, 0x140507fd4, 0x140507fd8
 
@@ -160,6 +168,21 @@ struct OptionsPageRules {
     bool stillMouseIsQuiet = false;
     // A slider has a line below it, as steps have (CARTAGRA.exe 0x14005b480).
     bool lineBelowSlider = false;
+    // The box around the chosen one is drawn in colours (OptionsDrawing::boxColours) and not put together from a picture, and
+    // the scroll bar's knob has no ring of its own colour: LUNARiA.exe 0x14004ccb0, 0x14004d240, CARTAGRA.exe 0x140056d80,
+    // 0x140057340.
+    bool drawnChoiceBox = false;
+    // The light over the selected row goes from bright to dark in so many units of time (LUNARiA.exe 0x14004a63a: 30), and
+    // while another task has the input it is set back to so long before now: 45 of 45 is the darkest, -15 keeps it at its
+    // brightest until 15 after (LUNARiA.exe 0x1400472e0).
+    // A row's light is asked for as "as bright as it gets" (below 0) while another task has the input; else it is what
+    // the time makes of it (LUNARiA.exe 0x14004a6a0).
+    bool lightNeedsFront = true;
+    // A name beside a picture of `icons` has only the room that the picture and OptionsPage::nameNarrower leave, when it is
+    // looked at whether it is too long (CARTAGRA.exe 0x140053e2d); else all of nameWidth (Kanon.exe 0x14004a4e6).
+    bool iconNarrowsName = false;
+    double lightHalf = 45.0;
+    double lightBehind = 45.0;
 };
 OptionsPageRules optionsPageRulesFor(LucaGame game);
 
@@ -424,15 +447,14 @@ public:
     uint32_t blink = 0;                // +0x2f70: not 0: the light over the selected row goes on and off with its bit 3
 
     bool helpOpen = false;    // Kanon.exe 0x140583aa8
+    // ---- wanted by others (OptionsMenu::beforeFibers reads it): Kanon.exe 0x140583aad, which 0x14003f4f0 sets at 0x140044c78
+    // and 0x140045911 and clears at 0x140044eec and 0x140045af2: something the page has opened is on the screen, and the key
+    // for the next language isn't asked for meanwhile. All four places lie in the show of a page's own help pictures (Kanon.exe
+    // 0x140044630 to 0x140045af0), which step() leaves out because no page gets there (see help()): so nothing sets it.
+    bool openedSomething = false;
 
-    // ---- wanted by others: what the pages Sound and Voice of the options set and draw() reads (tasks/options_menu_pages.cpp)
-    bool noScrollBar = false;  // +0x65a8; draw() asks at 0x1400469f6
-    // A picture beside every row that stands for one of Options::characterVolume, cut by the character's number; none
-    // without a picture in it (0x140046800, before the names; a row's name then stands in what is left of nameWidth).
-    std::unique_ptr<Image> faces;                // +0x2f98
-    std::vector<OptionsDrawing::Cut> faceCuts;   // +0x4d78
-    int facesX = 6, facesY = 0;                  // +0x5578: from the page's and the row's corner
-    std::array<int, 3> nameNarrower{};           // only CARTAGRA.exe +0x5eec: the room of the names beside them, by language
+    // ---- wanted by others: set by the page Voice (tasks/options_menu_pages.cpp), read by drawName()
+    std::array<int, 3> nameNarrower{};           // only CARTAGRA.exe +0x5eec: the room of the names beside `icons`, by language
 
     // Kanon.exe 0x140583aac: a character's voice was tried from its volume row (cOptions' MAIN reads and clears it).
     bool voiceTried = false;

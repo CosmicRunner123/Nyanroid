@@ -670,9 +670,14 @@ Dialog::Turn Dialog::useInput() {
     return Turn::Close;
 }
 
-// TODO: the keys Y and N (Kanon.exe 0x141074051 and 0x141074046 with the marks 0x141074251 and 0x141074246, LUNARiA.exe and
-// AIR.exe alike): Input has no such keys, as only this asks for them.
-int Dialog::yesOrNo() const { return -1; }
+// The keys Y and N of the keyboard's own table: Kanon.exe 0x1401b43ab (0x141074051 newly pressed and 0x141074251 not used)
+// and 0x1401b4411 (0x141074046, 0x141074246); Y is asked first. LUNARiA.exe and AIR.exe alike, CARTAGRA.exe has no such keys.
+int Dialog::yesOrNo() const {
+    const Keys& keys = engine_.input->keys;
+    if (keys.codePressed(Keys::kCodeY)) return 0;
+    if (keys.codePressed(Keys::kCodeN)) return 1;
+    return -1;
+}
 
 // The cancel key, the way back the box came from (a flick, Q and E, the mouse's side buttons), or the right mouse button.
 bool Dialog::wantsToCancel() {

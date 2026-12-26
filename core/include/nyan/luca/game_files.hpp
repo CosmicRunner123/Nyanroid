@@ -81,6 +81,9 @@ struct FileRules {
     std::vector<std::pair<int, int>> systemSoundLevels = {{3, 13106}, {6, 18021}, {7, 18021}};
     // LUNARiA.exe gives some of them quarters of a decibel instead: id, number (0x1402b6d50).
     std::vector<std::pair<int, int>> systemSoundQuarterDb;
+    // CARTAGRA.exe: the system sounds have the table sound_value::kChannel, a byte each (private notes, files.md 5 and 8;
+    // read by 0x1401284f0 with 7). No archive of the game brings it, so every value is 0.
+    bool systemSoundChannels = false;
     // LOOPERS: all fonts are in files/FONT.PAK and files/FONT_ZC.PAK (Data); the others have folders for them.
     bool fontsInOneArchive = false;
     // How many save slots have a picture, from GameFiles::kFirstSavePicture on. CARTAGRA.exe (0x140141650) has one

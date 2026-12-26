@@ -145,11 +145,23 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
 
 // ---- what the pages share ---------------------------------------------------------------------------------------------
 
-OptionsPage& OptionsMenu::makePage(OptionsTab tab, const std::function<void(OptionsPage&)>& prepare) {
+OptionsPage& OptionsMenu::makePage(OptionsTab tab, const std::function<void(OptionsPage&)>& prepare,
+                                   const std::function<void(OptionsPage&, size_t row)>& afterRow) {
     const OptionsTabRows& rows = optionsTabRows(engine_.game, tab);
     OptionsPage& page = list_.addOptionsPage(optionWords(*engine_.exe, rows.name));
     if (prepare) prepare(page);
-    addOptionRows(page, rows, *engine_.exe, options());
+    if (!afterRow) {
+        addOptionRows(page, rows, *engine_.exe, options());
+        return page;
+    }
+    // Row by row, for a maker that does something between two rows.
+    for (size_t i = 0; i < rows.rows.size(); ++i) {
+        OptionsTabRows one;
+        one.tab = rows.tab;
+        one.rows.push_back(rows.rows[i]);
+        addOptionRows(page, one, *engine_.exe, options());
+        afterRow(page, i);
+    }
     return page;
 }
 

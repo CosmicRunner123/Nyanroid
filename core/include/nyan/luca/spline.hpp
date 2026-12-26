@@ -46,6 +46,9 @@ public:
     bool step(const MotionFrame& frame);
 
     int state = Off;            // +0x00
+    // +0x04: the number of the list it was set from (Kanon.exe 0x140123a20 writes it; reset() leaves it). Script::showPictureRest()
+    // asks whether a record's path runs already.
+    int list = 0;
     float x = 0.0f, y = 0.0f;   // +0x08: where it is now
     const std::vector<Key>& keys() const { return keys_; }
 

@@ -105,6 +105,9 @@ public:
     bool reacting() const { return busy(); }  // a list or page behind it waits until its tap has done its work; 0x140220110
     // Some row of the running task has a hint that glows or counts down, and none that was pressed. 0x140220110.
     static bool anyBusy(const Services& services);
+    // ---- wanted by others (OptionsMenu::main): update(enabled) of every row of the running task that was set up with
+    // `argument` (+0x9ad). Kanon.exe 0x140224fa0, CARTAGRA.exe 0x14028a810.
+    static void updateAll(const Services& services, bool enabled);
     // Hint 4 becomes the one for the skip key with this text. 0x14021fb00.
     void setSkipText(std::u16string_view text);
     void setColours(uint32_t top, uint32_t bottom);  // 0x14021fc90

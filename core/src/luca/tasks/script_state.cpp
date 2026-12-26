@@ -778,4 +778,244 @@ void Script::startReadingAhead(bool forgetRequests) {
     rewindRequest = 0;
 }
 
+// ---- the screen from the records: Kanon.exe 0x1401fbe30, first part -------------------------------------------------------
+// (CARTAGRA.exe 0x140260ce0, LUNARiA.exe 0x1401f8f90, AIR.exe 0x140201bb0.) The second part is script_show2.cpp; the header
+// says where the cut is. Read in Kanon.exe; what was compared with the others is in tasks-script-state.md, section 6.
+
+namespace {
+
+// Kanon.exe 0x140056940 on a picture's scale (+0x728): it moves, breathes or quakes.
+bool zoomRuns(const Zoom& zoom) { return !(zoom.frames == 0.0f && zoom.quake == 0.0f && zoom.breath == 0.0f); }
+
+// The exe reads a motion's frames as a signed word wherever it hands them on.
+int framesOf(uint16_t frames) { return static_cast<int16_t>(frames); }
+int kindOf(uint16_t kind) { return kind & 0x1f; }
+int slotOf(uint16_t kind) { return static_cast<int16_t>(kind) >> 5; }
+
+}  // namespace
+
+// Kanon.exe 0x140201740, CARTAGRA.exe 0x140266cc0, LUNARiA.exe 0x1401fea80, AIR.exe 0x140207520. A place of a record in screen
+// pixels. 0x7fff: the picture's left edge at the screen's; 0x7ffd: its right edge at the right one; 0x7ffb: in the middle.
+// The picture's size and its own offset (image_value 5, 7) are the file's; the task's width is +0xc70 (CARTAGRA.exe +0xbe0).
+int Script::recordX(int group, int index, int x) {
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9) return x;
+    const int id = mainContext.records.picture(group, index).picture;
+    const GameFiles& files = *engine_.files;
+    if (x == 0x7fff) return -static_cast<int>(static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraX, id)));
+    if (x == 0x7ffd) {
+        const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraX, id));
+        const int64_t wide = files.value(FileKind::Images, image_value::kWidth, id);
+        return static_cast<int>(((-static_cast<int>(extra) - wide) * rules.edgeWidth) / static_cast<int64_t>(this->width)) + rules.edgeWidth;
+    }
+    if (x == 0x7ffb) {
+        const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraX, id));
+        // 0x14008fa90 of 0x140572a40: variable 30001 as the pictures count with it.
+        const int16_t scriptWidth = static_cast<int16_t>(engine_.images->scriptWidth);
+        const int w = this->width;
+        const int64_t wide = files.value(FileKind::Images, image_value::kWidth, id);
+        return static_cast<int>((static_cast<int64_t>(this->width) - wide) / 2) - (static_cast<int>(extra) * static_cast<int>(scriptWidth)) / w;
+    }
+    return engine_.images->toScreenX(x);
+}
+
+// Kanon.exe 0x140201920, CARTAGRA.exe 0x140266eb0, LUNARiA.exe 0x1401fec60, AIR.exe 0x140207710: 0x7ffe the upper edge,
+// 0x7ffc the lower one, 0x7ffb the middle (image_value 6, 8; the task's height +0xc74, variable 30002).
+int Script::recordY(int group, int index, int y) {
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9) return y;
+    const int id = mainContext.records.picture(group, index).picture;
+    const GameFiles& files = *engine_.files;
+    if (y == 0x7ffe) return -static_cast<int>(static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraY, id)));
+    if (y == 0x7ffc) {
+        const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraY, id));
+        const int64_t high = files.value(FileKind::Images, image_value::kHeight, id);
+        return static_cast<int>(((-static_cast<int>(extra) - high) * rules.edgeHeight) / static_cast<int64_t>(this->height)) + rules.edgeHeight;
+    }
+    if (y == 0x7ffb) {
+        const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraY, id));
+        const int16_t scriptHeight = static_cast<int16_t>(engine_.images->scriptHeight);
+        const int h = this->height;
+        const int64_t high = files.value(FileKind::Images, image_value::kHeight, id);
+        return static_cast<int>((static_cast<int64_t>(this->height) - high) / 2) - (static_cast<int>(extra) * static_cast<int>(scriptHeight)) / h;
+    }
+    return engine_.images->toScreenY(y);
+}
+
+// Kanon.exe 0x140201650, CARTAGRA.exe 0x140266b80: the record's place of one slot is asked of the picture, unless it is "not
+// given". (CARTAGRA.exe's was only seen to have the same shape: not compared line by line.)
+void Script::askPosition(int group, int index, int slot) {
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9 ||
+        static_cast<unsigned>(slot) > 2)
+        return;
+    const PictureRecord& r = mainContext.records.picture(group, index);
+    Image& image = engine_.screen().picture(group, index);
+    const size_t s = static_cast<size_t>(slot);
+    if (!std::isnan(r.x[s])) image.asked.x[s] = recordX(group, index, static_cast<int>(r.x[s]));
+    if (!std::isnan(r.y[s])) image.asked.y[s] = recordY(group, index, static_cast<int>(r.y[s]));
+}
+
+// The files of a group's records: asked for where they are not in memory. A motion of kind 17 names a second picture (its a).
+// Kanon.exe 0x1401fbe30 to 0x1401fc000 (written out twice there).
+bool Script::askForRecordFiles(int group) {
+    Screen& screen = engine_.screen();
+    bool there = true;
+    for (int index = 0; index < 10; ++index) {
+        const PictureRecord& r = mainContext.records.picture(group, index);
+        if (r.picture == 0) continue;
+        if (!screen.fileThere(r.picture)) {
+            screen.askForPicture(r.picture);
+            there = false;
+        }
+        if (r.motion[0].kind == 0x11) {
+            const int second = static_cast<int>(r.motion[0].a);
+            if (!screen.fileThere(second)) {
+                screen.askForPicture(second);
+                there = false;
+            }
+        }
+    }
+    return there;
+}
+
+// One layer from its record. Kanon.exe 0x1401fc000 to 0x1401fd480, the body of the loop over the 32 layers.
+void Script::showLayerRecord(int index) {
+    Screen& screen = engine_.screen();
+    const ImageWorld& world = *engine_.images;
+    const LayerRecord& r = mainContext.records.layers[static_cast<size_t>(index)];
+    Layer& layer = screen.layer(index);
+    const LayerMotion& a = r.motion[0];
+    const LayerMotion& b = r.motion[1];
+    bool keeps = false;      // the layer does already what the record says
+    bool wasReset = false;
+
+    const auto putBack = [&] {
+        layer.reset();  // 0x140140870(layer, 1)
+        layer.clearAsked();
+    };
+    // A MOVE of the kinds 30 to 39 that runs for this record: from the record's place to the motion's. The exe converts both
+    // ends with the function for x (0x140078c10).
+    const auto moveIsRecords = [&](const LayerMotion& m, float toX, float toY) {
+        const Move& live = layer.move[static_cast<size_t>(slotOf(m.kind))];
+        (void)toX, (void)toY;
+        return live.fromX == static_cast<float>(static_cast<int>(r.x)) && live.fromY == static_cast<float>(static_cast<int>(r.y)) &&
+               live.toX == static_cast<float>(world.toScreenX(static_cast<int>(m.a))) &&
+               live.toY == static_cast<float>(world.toScreenX(static_cast<int>(m.b)));
+    };
+    // The move is asked for again: the kind is the motion's x, the delay its y, which the exe converts like a place (0x1401ad460).
+    const auto askMove = [&](const LayerMotion& m) {
+        putBack();
+        MoveRequest& asked = layer.askedMove[0];
+        asked.kind = static_cast<int16_t>(static_cast<int>(m.x));
+        asked.frames = static_cast<float>(framesOf(m.frames));
+        asked.x = static_cast<float>(world.toScreenX(static_cast<int>(m.a)));
+        asked.y = static_cast<float>(world.toScreenY(static_cast<int>(m.b)));
+        asked.delay = static_cast<float>(world.toScreenY(m.y));
+        wasReset = true;
+    };
+    if (kindOf(a.kind) == 2) {
+        if (moveIsRecords(a, 0, 0)) keeps = true;
+        else askMove(a);
+    } else if (kindOf(b.kind) == 2) {
+        if (moveIsRecords(b, 0, 0)) keeps = true;
+        else askMove(b);
+    }
+
+    // SCALE mode 3, swinging for ever: the start values with 0 frames, then the swing.
+    const auto swing = [&](const LayerMotion& m) {
+        if (kindOf(m.kind) != 6) return;
+        const Zoom& z = layer.scale;
+        if (z.keep == 3 && z.from.x == r.scaleX && z.from.y == r.scaleY && z.to.x == m.x && z.to.y == m.y) {
+            keeps = true;
+            return;
+        }
+        if (!wasReset) {
+            putBack();
+            wasReset = true;
+        }
+        layer.askZoom(0, r.scaleX, r.scaleY, 0, m.a, m.b, 0, slotOf(m.kind), kUnset);
+        layer.askZoom(framesOf(m.frames), m.x, m.y, 3, m.a, m.b, 0, slotOf(m.kind), kUnset);
+    };
+    swing(a);
+    swing(b);
+
+    // A MOVE that goes round (kinds 20 to 29); both motions are compared with the first slot's move.
+    const auto loopIsRecords = [&](const LayerMotion& m) {
+        const Move& live = layer.move[0];
+        return kindOf(m.kind) == 1 && live.fromX == static_cast<float>(static_cast<int>(r.x)) &&
+               live.fromY == static_cast<float>(static_cast<int>(r.y)) &&
+               live.toX == static_cast<float>(world.toScreenX(static_cast<int>(m.a))) &&
+               live.toY == static_cast<float>(world.toScreenX(static_cast<int>(m.b)));
+    };
+    if (loopIsRecords(a)) keeps = true;
+    if (loopIsRecords(b)) keeps = true;
+    // An arc for ever.
+    const auto arcIsRecords = [&](const LayerMotion& m, const Arc& live) {
+        return kindOf(m.kind) == 3 && live.forEver && live.frames == static_cast<int16_t>(m.frames) && live.from == m.x &&
+               live.to == m.y && live.radiusX == static_cast<float>(static_cast<int>(m.a)) &&
+               live.radiusY == static_cast<float>(static_cast<int>(m.b));
+    };
+    if (arcIsRecords(a, layer.arc[0])) keeps = true;
+    if (!arcIsRecords(b, layer.arc[1]) && !keeps && !wasReset) putBack();
+
+    layer.asked.x = world.toScreenX(static_cast<int>(r.x));
+    layer.asked.y = world.toScreenY(static_cast<int>(r.y));
+    layer.baseX = static_cast<float>(world.toScreenX(static_cast<int>(r.baseX)));
+    layer.baseY = static_cast<float>(world.toScreenY(static_cast<int>(r.baseY)));
+    if (kindOf(a.kind) != 6 && kindOf(b.kind) != 6) {
+        ZoomRequest& zoom = layer.asked.zoom;
+        zoom.x = r.scaleX, zoom.y = r.scaleY;
+        zoom.fromCentreX = zoom.centreX = static_cast<float>(world.toScreenX(static_cast<int>(r.scaleCentreX)));
+        zoom.fromCentreY = zoom.centreY = static_cast<float>(world.toScreenY(static_cast<int>(r.scaleCentreY)));
+        zoom.centreMode = static_cast<int16_t>(r.centreMode & 0xf);
+    }
+    // SCALE mode 2, breathing: of the first motion alone.
+    if (kindOf(a.kind) == 5) layer.askZoom(framesOf(a.frames), a.x, a.y, 2, a.a, a.b, 0, slotOf(a.kind), kUnset);
+    if (r.width != 0) layer.width = static_cast<float>(world.toScreenX(static_cast<int>(r.width)));
+    if (r.height != 0) layer.height = static_cast<float>(world.toScreenY(static_cast<int>(r.height)));
+    screen.rotate(-1, index, 0, 0, 0, 0);
+    screen.rotate(-1, index, 0, r.turn[0], r.turn[1], r.turn[2]);
+    screen.rotateForEver(-1, index, r.spinFrames);
+    if (r.picture != 0) {  // a plain colour of COLORBG
+        screen.loadPicture(-1, index, r.picture, 0, 0, 0, 0, 0);
+        screen.move(-1, index, 0, 0, 0, world.toScreenX(static_cast<int>(r.x)), world.toScreenY(static_cast<int>(r.y)), 0);
+    }
+    screen.fade(-1, index, r.alpha, 0, 0, 0, 0, 0, 0);
+    // The move that goes round. Here the whole word is compared, so one with a slot is none (exe).
+    if (a.kind == 1) {
+        layer.apply();
+        layer.setLoopMove(framesOf(a.frames), static_cast<float>(world.toScreenX(static_cast<int>(a.a))),
+                          static_cast<float>(world.toScreenY(static_cast<int>(a.b))), 0);
+    } else if (b.kind == 1) {
+        layer.setLoopMove(framesOf(b.frames), static_cast<float>(world.toScreenX(static_cast<int>(b.a))),
+                          static_cast<float>(world.toScreenY(static_cast<int>(b.b))), 0);
+    } else {
+        layer.setLoopMove(0, 0.0f, 0.0f, 0);
+    }
+    for (size_t i = 0; i < 4; ++i) layer.asked.scissor[i] = r.scissor[i];  // 0x14020b810
+    if (r.width != 0 && r.height != 0)
+        layer.askSize(world.toScreenX(static_cast<int>(r.width)), world.toScreenY(static_cast<int>(r.height)));
+    // MCFADE. The second motion's never runs while a key is held (exe).
+    if (a.kind == 8) layer.setWave(framesOf(a.frames), static_cast<int>(a.x), static_cast<int>(a.y), a.a, a.b != 0);
+    else if (b.kind == 8) layer.setWave(framesOf(b.frames), static_cast<int>(b.x), static_cast<int>(b.y), b.a, false);
+    else layer.setWave(0, 0, 0, 0, false);
+    layer.asked.visible = r.shown ? 1 : 0;
+    layer.asked.negative = r.negative ? 1 : 0;
+    layer.asked.sepia = r.sepia;
+    layer.askSaturation(halfToFloat(r.saturation));
+    layer.askContrast(halfToFloat(r.contrast));
+    const int custom = static_cast<int16_t>(r.custom.id);
+    if (custom == 0) {
+        if (layer.custom.id != 0) {  // 0x14020b780(layer, 0): the one that runs is to end
+            CustomRequest& asked = layer.askedCustom;
+            asked.id = 0;
+            asked.move.reset();
+            asked.waited = asked.flag6 = asked.flag7 = false;
+            asked.data = 0;
+            asked.text.clear();
+        }
+    } else if (layer.custom.id != custom || layer.custom.data != static_cast<int32_t>(r.custom.data)) {
+        commands_.customMove(mainContext, -1, index, custom, static_cast<int32_t>(r.custom.data), false, true, 0);
+    }
+    layer.apply();
+}
+
 }  // namespace nyan::luca

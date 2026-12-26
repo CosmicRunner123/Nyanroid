@@ -137,6 +137,10 @@ public:
     // The line is over because the script jumps away from it: as when the player goes on, but the script doesn't run on, and
     // the task ends. Written out where it is needed: LUNARiA.exe 0x1402f9d8e (ChapterSelect).
     void endForJump();
+    // FFSTOP: +0xe38 = 0 (Kanon.exe 0x1410ecc88, in the cases 52 of the big switch).
+    void forgetFinishing() { wasFinishing_ = false; }
+    // 0x140593b28 = Options::baseWait * 15: written by SelectWin's START (Kanon.exe 0x1402120a0) | SelectWin.
+    void setReadingTime(int frames) { readingTime_ = frames; }
 
     // Set by the engine before the first frame.
     LogVoiceStage* stage = nullptr;

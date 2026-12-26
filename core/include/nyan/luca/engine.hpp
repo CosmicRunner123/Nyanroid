@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "nyan/luca/services.hpp"
@@ -13,6 +14,8 @@ class ScriptMachine;
 class ScriptSounds;
 class SystemData;
 class TimeSource;  // frame_clock.hpp
+class LogVoiceStage;  // tasks/log_voice.hpp
+class Task;
 
 // The engine's tasks, each in tasks/<file>.hpp under the exe's own name.
 class App;
@@ -46,6 +49,8 @@ class SelectWin;
 class SystemMenu;
 class TitleMenu;
 class Trophy;
+class WallPaperPopup;
+struct CgGallery;  // params.hpp
 
 struct EngineSetup {
     std::shared_ptr<const GameFolder> folder;
@@ -92,6 +97,16 @@ public:
     ScriptMachine& scriptMachine();
     ScriptSounds& scriptSounds();
 
+    // ---- for the App (tasks/app.hpp) and the stage
+    // The object made for a task's name ("task::Script", a game's own "Snow"); nullptr if the game has none of that name or
+    // this build has no class for it yet (tasks/registry.cpp says which).
+    Task* findTask(std::string_view name);
+    // The game's own tasks in the order the exe registers them (Kanon.exe 0x1402f62f0), those without a class left out.
+    const std::vector<std::string>& gameTaskNames();
+    // What the tasks ask the engine for instead of each other: SceneStage and LogVoiceStage (stage.cpp).
+    LogVoiceStage& stage();
+    void log(const std::string& line);
+
     // ---- tasks
     App& app();
     AllOut& allOut();
@@ -119,6 +134,9 @@ public:
     SystemMenu& systemMenu();
     TitleMenu& titleMenu();
     Trophy& trophy();
+    WallPaperPopup& wallPaperPopup();  // cWallPaperPopup, tasks/wall_paper_popup.hpp: started by the script's TASK command
+    // Wanted by WallPaperPopup: the table _cggallery as readCgGallery() gives it (Kanon.exe 0x140bd23b0).
+    const CgGallery& galleryTable();
     // The extras: pages of the title. The last three are only there in the game that has them (CARTAGRA.exe; LUNARiA.exe; AIR.exe);
     // elsewhere they throw nyan::Error.
     CGGallery& cgGallery();

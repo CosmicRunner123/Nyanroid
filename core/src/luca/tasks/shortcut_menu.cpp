@@ -138,9 +138,7 @@ void ShortcutMenuMinimum::prepareDraw() {
 }
 
 // CARTAGRA.exe 0x1403626d0 (the rows' sounds; ItemSelect::Page::playSound) and 0x1400f4ec0.
-// TODO: CARTAGRA.exe plays it on a channel of the game's own (0x140fe32f0) if its archive of kind 7 has this sound
-// (0x1401284f0), as SystemMenu::playOpenSound(): SoundPlayer has no such channel yet.
-void ShortcutMenuMinimum::playSound(int sound) { engine_.sound->system().play({.id = sound, .mode = -1}); }
+void ShortcutMenuMinimum::playSound(int sound) { engine_.sound->playSystem(sound); }
 
 ItemSelect::Box ShortcutMenuMinimum::rows() const {
     const ItemSelect::Page& page = *list_.pages[static_cast<size_t>(list_.page)];

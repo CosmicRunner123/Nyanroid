@@ -527,8 +527,7 @@ void ItemSelect::drawOptions(Page& one, int x) {
 
     options.extraWidth = x;  // +0x2f28 is where the page is drawn, which the mouse is compared with
     if (0 < screen + x && x < screen) drawBehindOptions(options, x);
-    // TODO: call OptionsPage::draw() (Kanon.exe 0x140046800: the rows, their names and values, the scroll bar) when it is there.
-    if (optionsLook && optionsLook->drawRows) optionsLook->drawRows(options, left);
+    options.draw(left);  // Kanon.exe 0x140046800: the rows, their names and values, the scroll bar
     if (optionHintsDrawn_) return;
     if (turnsNow() && (target == kUnset || page != one.index || !pages[static_cast<size_t>(target)]->options)) return;
 

@@ -324,8 +324,11 @@ struct SavedState {
 
     // The shortest form, for a collection of voices that no menu leads to: script, text number, what is on show, the texts.
     // Kanon.exe 0x140185b50, 0x140189650; CARTAGRA.exe 0x1401e61f0, 0x1401e9dd0.
-    static void writeLine(Engine& engine, Context& context, SaveWriter& out, bool withMarks);
+    // LUNARiA.exe 0x140181d00, 0x140185850; AIR.exe 0x1401873b0, 0x14018adf0. measure: filled up to 16 texts.
+    static void writeLine(Engine& engine, Context& context, SaveWriter& out, bool measure);
     static void readLine(Engine& engine, Context& into, SaveReader& in);
+    static void writeLine(const SlotFormat& format, Context& context, SaveWriter& out, bool measure);
+    static void readLine(Context& into, SaveReader& in);
 
     // The same without an Engine: what the functions above do.
     static void write(const StateWorld& world, Context& context, SaveWriter& out, Tasks tasks);

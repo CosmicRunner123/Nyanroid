@@ -400,6 +400,17 @@ bool GuideButtons::anyPressed() const {
     return false;
 }
 
+// Kanon.exe 0x140224fa0, CARTAGRA.exe 0x14028a810, LUNARiA.exe 0x140220d20, AIR.exe 0x140229fb0 (the same in all four):
+// every row among the running task's parts (task +0xc00) that was set up with `argument` (+0x9ad) is updated.
+void GuideButtons::updateAll(const Services& services, bool enabled) {
+    FiberTask* task = services.tasks != nullptr ? services.tasks->current() : nullptr;
+    if (task == nullptr) return;
+    for (ObjectLink* o = task->parts.first; o != nullptr; o = o->next()) {
+        auto* row = dynamic_cast<GuideButtons*>(o);
+        if (row != nullptr && row->argument_) row->update(enabled);
+    }
+}
+
 void GuideButtons::update(bool enabled) {
     enabled_ = enabled;
     if (skipUpdate) {

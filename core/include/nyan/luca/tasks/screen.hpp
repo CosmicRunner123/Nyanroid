@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "nyan/luca/draw.hpp"
@@ -58,9 +60,25 @@ struct ScreenRules {
     // load(): a picture of the EVENTCG archives that is larger than the screen is given to EvScroll. Kanon.exe 0x140355680,
     // AIR.exe 0x140355780; CARTAGRA.exe 0x1403c34a0 and LUNARiA.exe 0x140352c30 leave it alone.
     bool eventPicturesScroll = true;
+    // load(), CARTAGRA.exe 0x1403c34a0: a picture of these groups gets its number in the group as its order (4 and 5).
+    std::vector<int> orderedByNumber;
+    // load(), CARTAGRA.exe 0x1403c34a0: the second part of the place of an EVENTCG picture gets half the screen's width as x.
+    bool eventPicturesMiddle = false;
+    // load(), CARTAGRA.exe 0x1403c34a0: a picture whose name stands in a list gets the list's number as the x of the second
+    // part of its place. The list is written out in the exe's set-up (35 names, 0x1403c3151 to 0x1403c3476, into the map
+    // 0x14187cfd0) and read from the player's exe.
+    bool placesByName = false;
+    // load(), LUNARiA.exe 0x140352c30: the second part of the place of a picture of this group gets half the screen's width as
+    // x (and 0 as y when a picture was loaded); that of any other picture with an anchor (Image::centreX, centreY [0]) gets
+    // the screen's middle. -1: neither.
+    int middleGroup = -1;
     // ---- screen_draw.cpp (part two)
     // The old picture also moves on while variable 26046 is set, as with 26032. CARTAGRA.exe 0x140253580, 0x140252f20.
     bool oldMovesBySecondVariable = false;
+    // ---- screen_requests.cpp
+    // MOVE of a layer is cut short by skipping when its kind has not bit 0x20 (CARTAGRA.exe 0x1402567a0); else when the kind is
+    // below 10 (Kanon.exe 0x1401f1de0, LUNARiA.exe 0x1401ef050, AIR.exe 0x1401f7860).
+    bool layerMoveKeptByBit = false;
 };
 // What rests on LOOPERS.exe and SummerPocketsRB.exe is a guess: they get LUNARiA.exe's and CARTAGRA.exe's.
 ScreenRules screenRulesFor(LucaGame game);
@@ -300,6 +318,9 @@ private:
     // The groups, then the faces, then the extras. Made before the lists and gone after them.
     std::vector<std::unique_ptr<Image>> pictures_, oldPictures_;
     Image* optional_ = nullptr;       // +0x226da0: ScreenRules::optionalPicture
+    // ScreenRules::placesByName: names in small letters and their x (CARTAGRA.exe 0x14187cfd0).
+    std::vector<std::pair<std::string, int>> placesByName_;
+    void readPlacesByName();
     ImageList list_, oldList_;
 };
 

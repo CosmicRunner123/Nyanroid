@@ -88,6 +88,14 @@ public:
     std::string string();
     std::u16string string16();  // Kanon.exe in 0x140186480
 
+    // What is left, from the next whole byte on, without taking it.
+    ByteSpan rest() const { return data_.subspan(pos()); }
+    // Goes on at another place of the same data; past the end = at the end.
+    void seek(size_t to) {
+        pos_ = to < data_.size() ? to : data_.size();
+        bits_ = 0;
+    }
+
     // Where the next value that is not a bit starts.
     size_t pos() const { return bits_ > 0 ? pos_ + 1 : pos_; }
     size_t remaining() const { return data_.size() - pos(); }

@@ -24,6 +24,7 @@ namespace {
 
 constexpr int kSavedEffects = 16;  // of the 24 records only these are in a state
 constexpr int kSavedCalls = 8;
+constexpr int kLineLanguages = 3;  // a line has no count of its own: the game's (Kanon.exe 0x140b9dee8)
 
 // Where a volume ends up: the goal of a change that runs, else what it is. Kanon.exe 0x14003d920 (and the same lines inside
 // the writer for the effects). The exe asks for "moving, and with a length"; VolumeFade has a length only while it moves.
@@ -72,6 +73,35 @@ bool textsAt(const ScriptFile* script, uint32_t offset, int languages, ShownText
     return true;
 }
 
+// The same for a line of the voice collection, whose reader walks the languages in its own way (Kanon.exe 0x140189650 at
+// 0x1401898c0 to 0x140189a90, the same in CARTAGRA.exe 0x1401e9dd0, LUNARiA.exe 0x140185850, AIR.exe 0x14018adf0): the first
+// language as everywhere; from the second on it takes a text of n UTF-16 units to be n bytes long and steps on from the
+// text's length instead of its end, so the second text has half its letters and the third is whatever lies there. The exe
+// does not look at the script's end; here a text that would reach past it is empty.
+void lineTextsAt(const ScriptFile& script, uint32_t offset, int languages, ShownText& out) {
+    const Bytes& data = script.data();
+    const auto piece = [&](size_t at, int32_t bytes, bool wide) {
+        std::u16string text;
+        if (at + static_cast<size_t>(bytes) > data.size()) return text;
+        if (!wide) return utf8ToUtf16(std::string_view(reinterpret_cast<const char*>(data.data()) + at, static_cast<size_t>(bytes)));
+        for (int32_t i = 0; i + 1 < bytes; i += 2) text.push_back(static_cast<char16_t>(data[at + static_cast<size_t>(i)] | data[at + static_cast<size_t>(i) + 1] << 8));
+        return text;
+    };
+    out = {};
+    out.offset = static_cast<int32_t>(offset);
+    int32_t length = offset >= 2 ? wordAt(data, offset - 2) : 0;  // the exe reads in front of the script for a place below 2
+    int32_t bytes = length < 0 ? -length : length * 2;
+    out.text[0] = piece(offset, bytes, length >= 0);
+    size_t at = offset;
+    for (int language = 1; language < languages && language < 3; ++language) {
+        at += static_cast<size_t>((length < 0 ? 1 : 2) + bytes);
+        if (at + 2 > data.size()) break;
+        length = wordAt(data, at);
+        bytes = length < 0 ? -length : length;
+        out.text[static_cast<size_t>(language)] = piece(at + 2, bytes, length >= 0);
+    }
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------------------------------------- the parts' values
@@ -95,6 +125,13 @@ void ScriptVm::putAt(int number, int32_t at, int32_t text) {
     position = next = at;       // +0x20, +0x24
     textNumber = lastTextNumber = text;  // +0x40, +0x44
     olderText = -1;             // +0x24f8
+}
+
+// The script alone, for a line of the voice collection: the place and the text numbers stay (Kanon.exe 0x140189650 up to
+// 0x1401897a0; the same condition as in putAt).
+void ScriptVm::takeScript(int number) {
+    if (number != number_ || !script_) script_ = number >= 0 ? machine_->scripts().script(number) : nullptr;
+    number_ = number;
 }
 
 // --------------------------------------------------------------------------------------------------------- writing
@@ -279,6 +316,93 @@ void SavedState::write(const StateWorld& world, Context& context, SaveWriter& ou
     out.patch16(start, static_cast<uint16_t>(length));
 }
 
+// ------------------------------------------------------------------------------------------- one line of the log
+
+// Kanon.exe 0x140185b50, CARTAGRA.exe 0x1401e61f0, LUNARiA.exe 0x140181d00, AIR.exe 0x1401873b0. Its only caller measures
+// with it (Kanon.exe 0x1401f7c00: SHRINK_VC_SIZE in the log); no exe of the six writes a line into a file.
+void SavedState::writeLine(Engine& engine, Context& context, SaveWriter& out, bool measure) {
+    writeLine(slotFormatFor(engine.game), context, out, measure);
+}
+
+void SavedState::writeLine(const SlotFormat& format, Context& context, SaveWriter& out, bool measure) {
+    out.u16(static_cast<uint32_t>(context.scriptNumber()));  // +0
+    // The text's number: of the command, or, between two commands that have one, of the text on show; of the first one
+    // while the block has a log of its own (variable 30009 is 0).
+    int32_t number = context.textNumber;  // +0x40
+    if (number < 0) {
+        number = context.variables.read(kVarNoHistory) == 0 ? context.shown.numbers[0]
+                                                            : context.shown.numbers[static_cast<size_t>(context.shown.index)];
+    }
+    out.u16(static_cast<uint32_t>(number));
+    out.u8(static_cast<uint32_t>(context.shown.what));  // +0x1ca4
+    // Up to the last text that has letters: unlike the whole state, which stops at the first text that is not there.
+    int texts = 0;
+    for (int i = 0; i < ShownBlock::kTexts; ++i) {
+        if (!context.shown.texts[static_cast<size_t>(i)].text[0].empty()) texts = i + 1;
+    }
+    out.u8(static_cast<uint32_t>(texts));
+    const ScriptFile* script = context.script().get();
+    const int64_t size = script ? static_cast<int64_t>(script->data().size()) : 0;
+    for (int i = 0; i < texts; ++i) {
+        // A text that does not lie in the script (an emptied one among the others) has the place 0.
+        const int32_t offset = context.shown.texts[static_cast<size_t>(i)].offset;
+        out.u24(offset >= 0 && offset < size ? static_cast<uint32_t>(offset) : 0);
+        out.u16(static_cast<uint32_t>(context.shown.numbers[static_cast<size_t>(i)]));  // +0x2438
+    }
+    if (measure) {
+        for (int i = texts; i < ShownBlock::kTexts; ++i) out.bytes(Bytes(5, 0));
+    }
+    out.u8(static_cast<uint32_t>(context.shown.index));       // +0x1ca8
+    out.u8(static_cast<uint32_t>(context.shown.windowFrom));  // +0x1cac
+    out.u16(static_cast<uint32_t>(context.voice));            // +0x2478
+    out.u16(static_cast<uint32_t>(context.choice.item));      // +0x2480
+    out.u32(static_cast<uint32_t>(context.machine().scripts().buildTimes().of(context.scriptNumber())));  // 0x140b9f660
+    // Kanon.exe, LUNARiA.exe and AIR.exe have no file value here, although the reader below asks for one: see there.
+    if (format.lineFileValue) out.u64(context.fileValue);  // CARTAGRA.exe +0x2458
+    out.u8(static_cast<uint32_t>(context.variables.read(kVarNoHistory)));
+}
+
+// Kanon.exe 0x140189650, CARTAGRA.exe 0x1401e9dd0, LUNARiA.exe 0x140185850, AIR.exe 0x14018adf0.
+void SavedState::readLine(Engine&, Context& into, SaveReader& in) { readLine(into, in); }
+
+void SavedState::readLine(Context& into, SaveReader& in) {
+    into.takeScript(in.u16());
+    into.lastTextNumber = into.textNumber = in.u16();  // +0x44, +0x40
+    const ScriptFile* script = into.script().get();
+    const uint32_t size = script ? static_cast<uint32_t>(script->data().size()) : 0;
+    into.shown.what = in.i8();  // +0x1ca4
+    const int texts = in.i8();
+    // CARTAGRA.exe +0x1c04. LUNARiA.exe's and AIR.exe's readers of a line leave theirs (+0x1ccc) as it was, Kanon.exe has
+    // none; nothing in those three reads it between a line and the next whole state.
+    into.shown.textsRead = texts;
+    for (int i = 0; i < texts; ++i) {
+        if (i >= ShownBlock::kTexts) {
+            in.u24();  // the exe's slip: it leaves the number of such a text where it is
+            continue;
+        }
+        if (in.remaining() >= 4) {
+            const uint32_t offset = in.u24();
+            // A place outside of the script leaves the text that was there.
+            if (offset != 0 && offset < size) lineTextsAt(*script, offset, kLineLanguages, into.shown.texts[static_cast<size_t>(i)]);
+        }
+        into.shown.numbers[static_cast<size_t>(i)] = in.u16();  // +0x2438
+    }
+    for (int i = std::max(texts, 0); i < ShownBlock::kTexts; ++i) into.shown.texts[static_cast<size_t>(i)] = {};
+    // The line's own byte for the text on show is passed over: it is the number of texts, 15 at most.
+    in.u8();
+    into.shown.index = std::min<int32_t>(texts, ShownBlock::kTexts - 1);  // +0x1ca8
+    into.shown.windowFrom = in.i8();                                        // +0x1cac
+    if (into.shown.index < into.shown.windowFrom) into.shown.windowFrom = 0;
+    into.voice = in.u16();                                                  // +0x2478
+    into.choice.item = in.i16();                                            // +0x2480
+    into.buildTime = static_cast<int32_t>(in.u32());                        // +0x24ec
+    // The writer has no file value but in CARTAGRA.exe. The exe's reader takes eight bytes if they are there, so a line that something else
+    // follows in the same data reads that as its file value; a line at the end of its data gets 0.
+    into.fileValue = in.u64();                                              // +0x24f0
+    into.variables.write(kVarNoHistory, in.i8());
+    into.choice.id = -1;                                                    // +0x2500
+}
+
 void SavedState::writeTasks(const StateWorld& world, Context& context, SaveWriter& out, bool measure) {
     static const std::vector<Task*> none;
     const std::vector<Task*>& list = world.tasks ? world.tasks->gameTasks() : none;      // 0x1410b5970, count 0x1410b5980
@@ -459,6 +583,7 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
     into.shown.what = in.i8();
     into.emptyTexts();
     const int texts = in.i8();
+    into.shown.textsRead = texts;  // CARTAGRA.exe +0x1c04, LUNARiA.exe and AIR.exe +0x1ccc; Kanon.exe has no such field
     for (int i = 0; i < texts; ++i) {
         if (i >= ShownBlock::kTexts) {
             in.skip(5);

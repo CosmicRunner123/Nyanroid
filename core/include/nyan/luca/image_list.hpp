@@ -137,6 +137,9 @@ public:
     // The files of all pictures that are asked for are there. Once a frame; after a true it starts from the beginning.
     // Kanon.exe 0x14013caf0, CARTAGRA.exe 0x140198af0. (The exe also makes textures of them, for part of a frame's time.)
     bool filesReady();
+    // filesReady() has begun to wait and not found everything yet (+0x228 == 1): the screen goes on asking then, even where it
+    // would not begin to (Kanon.exe 0x1401e7340).
+    bool waitsForFiles() const { return waits_; }
     // The next DRAW changes a picture: one is asked for, or one that is shown goes back to its start. Kanon.exe 0x14013a9a0.
     bool pictureAsked() const;
     // Something in it moves, may move or cannot be drawn from what was drawn before. Kanon.exe 0x14013aa20, CARTAGRA.exe

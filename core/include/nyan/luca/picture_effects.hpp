@@ -51,6 +51,9 @@ struct EffectRules {
     // Kind 18 sets how soft the rule picture's edge is (CARTAGRA.exe 0x14024ff80, LUNARiA.exe 0x1401e8770, AIR.exe
     // 0x1401f0eb0). Kanon.exe leaves it at a half.
     bool setsMaskWidth = false;
+    // Kind 20 without a length jumps into the page turn of kind 29, behind its question for the length (Kanon.exe
+    // 0x1401eb260 case 0x14, LUNARiA.exe 0x1401e8770, AIR.exe 0x1401f0eb0). CARTAGRA.exe 0x14024ff80 draws nothing then.
+    bool wavesWithoutLengthTurnPage = false;
     // Kind 44: the old screen goes in nine slats, all at once, each towards its lower edge (AIR.exe 0x1401f0eb0).
     bool slats = false;
 };
@@ -264,6 +267,9 @@ public:
 
     // The old screen's picture (Kanon.exe 0x1410441f0). Its sepia is set by the screen.
     RenderPicture& capture() { return capture_; }
+    // The screen's two renders for the kinds that need more than one picture (+0x222e50, +0x224de8).
+    RenderPicture& first() { return first_; }
+    RenderPicture& second() { return second_; }
     // When a transition starts: everything that is on the screen, over black (Kanon.exe 0x1401ee160, second half).
     void captureScreen(const TransitionScene& scene);
     // The new screen instead: kinds 19 and 20 in their second half, or from the start when the old screen is only black

@@ -30,6 +30,7 @@ ScriptRules lunariaScript() {
     ScriptRules r;
     r.lineEndUsesRewindInput = true;
     r.customMoveList = true;
+    r.jumpEndsWaits = true;
     r.rebuildWaitsForPictures = true;
     r.lineDropsVoiceWhenHurrying = true;
     r.alwaysSetsSepia = true;
@@ -42,6 +43,7 @@ ScriptRules cartagraScript() {
     r.voiceWaitsForFastRewind = true;
     r.lineEndUsesRewindInput = true;
     r.tasksFirstAfterJump = true;
+    r.looksRememberEachTask = true;
     r.rebuildWaitsForPictures = true;
     r.preparesStateAgain = true;
     r.lineDropsVoiceWhenHurrying = true;

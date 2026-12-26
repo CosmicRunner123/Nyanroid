@@ -331,6 +331,20 @@ public:
     void setPadButton(int id, uint64_t keys, bool down) { set(id, true, keys, down); }
     // The analogue stick of the pad, -1 to 1, right and down positive.
     void setStick(float x, float y) { stick_ = {x, y}; }
+    // Wanted by EvScroll: the stick as a way per frame of up to `range`, with nothing in the middle quarter; what the exe
+    // asks the pad for wherever a task scrolls by the stick. Kanon.exe 0x1402869c0 (x), 0x140286b30 (y). (The exe's
+    // functions also take a stick that is moved for "the player uses the pad" and hide the cursor, 0x1402856c0.)
+    float stickXIn(int range) const { return stickIn(stick_.x, range); }
+    float stickYIn(int range) const { return stickIn(stick_.y, range); }
+    static float stickIn(float value, int range) {
+        value *= 128.0f;
+        if ((0.0f <= value && value < 32.0f) || (value < 0.0f && -32.0f < value)) return 0.0f;
+        if (value != 0.0f) {
+            if (0.0f < value) value = ((value - 32.0f) * static_cast<float>(range)) / 96.0f;
+            if (value < 0.0f) value = (-(-value - 32.0f) * static_cast<float>(range)) / 96.0f;
+        }
+        return value;
+    }
     // While Alt, a Windows key or the menu key is held no key counts: the shortcut belongs to the system.
     void setSystemKey(bool down) { systemKey_ = down; }
     // Everything is up: the window has lost the keyboard, or the pad is gone.
@@ -395,6 +409,20 @@ public:
     // 0x1401a88a0; no task of the other exes does this.
     void withhold(Key key);
 
+    // ---- wanted by others (Dialog, ClearSave, MessageLog): the keyboard's own table, by Windows' virtual key code. The exes
+    // keep it beside the mask for the text fields and for the few keys that have no bit: Y and N answer a question, L loads
+    // the quick save, Enter jumps in the log. Kanon.exe 0x1410740f8 (held), 0x141073ff8 (newly pressed), 0x1410741f8 (used),
+    // filled at the end of 0x140286000 for the codes 2 to 0x5a and 0x60 to 0x7b (CARTAGRA.exe 0x1402e8fb0 alike).
+    static constexpr int kCodeEnter = 0x0d, kCodeL = 0x4c, kCodeN = 0x4e, kCodeY = 0x59;
+    // The host: a key of the keyboard goes down or up, whatever setKey() is told about it besides.
+    void setCode(int code, bool down);
+    // Newly pressed and not used in this frame. Kanon.exe 0x14003e150.
+    bool codePressed(int code) const;
+    // Nobody else takes it in this frame; the mark goes with the next update while the key is or was held. useCode() is
+    // Kanon.exe 0x1400a7630 (only a held key is marked); markCodeUsed() is the plain write of 0x14009fca0 (0x141074244 = 1).
+    void useCode(int code);
+    void markCodeUsed(int code);
+
 private:
     friend class Input;
     struct Physical {
@@ -431,6 +459,12 @@ private:
     bool useAllNext_ = false;
     bool stickIsDirection_ = true;
     int automaticFrames_ = 0;
+    // The keyboard's own table. `codeDown_` is what the host has told (bit 0: down now, bit 1: went down since the last
+    // frame); the other three are the exe's.
+    void updateCodes(const InputFrame& frame);
+    static bool codeRead(int code) { return (code >= 2 && code < 0x5b) || (code >= 0x60 && code < 0x7c); }
+    std::array<uint8_t, 256> codeDown_ = {};
+    std::array<bool, 256> codeHeld_ = {}, codePressed_ = {}, codeUsed_ = {};
 };
 
 // ---- fingers, and the mouse as a finger
@@ -454,6 +488,7 @@ struct Pointer {
     int pressCount = 0;  // 1 with the first tap or as soon as it rests, then 2
 
     Point start;
+    Point downAt;  // where it really came down: holdHere() moves only `start`. Only CARTAGRA.exe keeps it (+0x420, 0x140307c70)
     Timer sincePress;
     Point drag;          // from the start
     Point previousDrag;
@@ -565,6 +600,11 @@ public:
     void hold();
     void holdHere();
 
+    // ---- wanted by others
+    // A flick of the first pointer counts for the message: its press began in the window's area 1, and it is a finger or a
+    // mouse that may flick. Written out twice in Kanon.exe 0x1401cdb50 (0x1401cee48 to 0x1401ceee0) | MessageWin.
+    bool flickOverMessage() const { return overMessage() && mayFlick(); }
+
 private:
     friend class Input;
     struct Finger {
@@ -620,6 +660,7 @@ public:
         float right = 0.0f;
         float bottom = 0.0f;
         float radius = 0.0f;       // not 0: a circle around the box's corner instead, which `offset` doesn't move
+        bool off = false;          // nothing touches it (CARTAGRA.exe +0x38 of an entry, 0x14030b8f0; the others have no such mark)
     };
 
     void add(Area area) { areas_.push_back(std::move(area)); }
@@ -631,6 +672,9 @@ public:
     }
     bool empty() const { return areas_.empty(); }
     int count() const { return static_cast<int>(areas_.size()); }  // Kanon.exe 0x140056ae0
+    void setOff(int place, bool off) {
+        if (place >= 0 && place < count()) areas_[static_cast<size_t>(place)].off = off;
+    }
     // Where one of them is now, in the order of adding; nothing if there is no such area.
     Box boxOf(int place) const {
         const bool there = place >= 0 && place < count() && areas_[static_cast<size_t>(place)].box;

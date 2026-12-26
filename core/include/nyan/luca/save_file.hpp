@@ -54,14 +54,24 @@ struct SlotFormat {
     // 0x1402014c0, AIR.exe 0x140209f10. History: 0x140203460, 0x140268bf0, 0x1402007d0, 0x140209210.
     int undoStates = 30;
     int historyStates = 500;
+    // The length a state begins with counts from the start of the buffer it is written into, not from its own start.
+    // Only Kanon.exe (0x140181a90 at its end), whose states all begin a buffer or get their length from the caller.
+    bool lengthFromBufferStart = false;
+    // A state that is only measured (SavedState::Tasks::Measure) is filled up to so many pictures. LUNARiA.exe 30, the
+    // others 14 (run in the interpreter: private/tests/luca/context_save_exe.cpp).
+    int measuredPictures = 14;
+    // A line of the voice collection (SavedState::writeLine) has the script's file value before its last byte. Only
+    // CARTAGRA.exe writes it (0x1401e61f0 at 0x1401e6a52); every reader asks for it.
+    bool lineFileValue = false;
 
-    static SlotFormat kanon() { return {false, 3, 0x60, 0x88, 9, 4, 30, 500}; }
-    static SlotFormat cartagra() { return {true, 2, 0x60, 0x98, 9, 5, 100, 500}; }
-    static SlotFormat lunaria() { return {true, 2, 0x68, 0xa8, 10, 4, 30, 500}; }
+    static SlotFormat kanon() { return {false, 3, 0x60, 0x88, 9, 4, 30, 500, true}; }
+    static SlotFormat cartagra() { return {true, 2, 0x60, 0x98, 9, 5, 100, 500, false, 14, true}; }
+    static SlotFormat lunaria() { return {true, 2, 0x68, 0xa8, 10, 4, 30, 500, false, 30}; }
     static SlotFormat air() { return {true, 2, 0x60, 0x88, 10, 4, 100, 500}; }
     // Data: version, numbers, the sizes and the bits, from its files. guess: the groups and the rings are CARTAGRA.exe's, whose
     // bits per task it shares (not checked in SummerPocketsRB.exe).
-    static SlotFormat summerPockets() { return {true, 2, 0x60, 0x9c, 9, 5, 100, 500}; }
+    // guess: a line's file value as CARTAGRA.exe too (no file holds a line; not checked in SummerPocketsRB.exe).
+    static SlotFormat summerPockets() { return {true, 2, 0x60, 0x9c, 9, 5, 100, 500, false, 14, true}; }
     // guess: all of it as LUNARiA.exe, the nearest in age (not checked in LOOPERS.exe, no save of it at hand).
     static SlotFormat loopers() { return lunaria(); }
 };
@@ -167,6 +177,8 @@ public:
 
     // Kanon.exe 0x14028baa0, CARTAGRA.exe 0x1402eedd0, LUNARiA.exe 0x14027b3e0, AIR.exe 0x14028bd40.
     void remove(SaveStorage& storage);
+    // The save page couldn't open the picture of a valid save (in Kanon.exe 0x1401cc290: the record's +0x30 = 2).
+    void markBroken() { state_ = SaveState::Broken; }
 
 private:
     int number_;

@@ -61,6 +61,9 @@ public:
     // From the first music file on (Kanon.exe 0x14009aad0, 0x14009ac60: whenever music starts).
     bool musicHeard(int number) const { return flag(music_, number, counts_.musicFlags); }
     void hearMusic(int number) { setFlag(music_, number, counts_.musicFlags); }
+    // SETCGFLAG and SETBGMFLAG can take a flag away, too: Kanon.exe 0x14015a810, 0x14015aa20 with 0x14015d9a0.
+    void setPictureSeen(int cgNumber, bool on) { on ? seePicture(cgNumber) : clearFlag(pictures_, cgNumber, counts_.pictureFlags); }
+    void setMusicHeard(int number, bool on) { on ? hearMusic(number) : clearFlag(music_, number, counts_.musicFlags); }
     // Scripts that were played to their end (Kanon.exe in 0x1401f7c00, unless engine variable 26015 is set).
     bool scriptPlayed(int number) const { return flag(scripts_, number, counts_.scriptFlags); }
     void playScript(int number) { setFlag(scripts_, number, counts_.scriptFlags); }
@@ -94,6 +97,7 @@ private:
 
     static bool flag(const Bytes& flags, int number, int count);
     static void setFlag(Bytes& flags, int number, int count);
+    static void clearFlag(Bytes& flags, int number, int count);
     int item(const Bytes& choices, int choice) const;
     void setItem(Bytes& choices, int choice, int item);
 

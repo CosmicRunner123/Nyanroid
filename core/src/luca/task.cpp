@@ -933,6 +933,34 @@ bool TaskList::rebuildAfterLoad() {
     return more;
 }
 
+// Kanon.exe in 0x1401f96a0 (rebuild step 1): as rebuildAfterLoad(), but only for the tasks that still have to, and a task that
+// begins to leave with the picture does not count.
+bool TaskList::rebuildUnfinished() {
+    bool more = false;
+    rebuilding_ = true;
+    for (Task* task : tasks_) {
+        if (!task->rebuilding) continue;
+        if (task->drawsInPicture && task->startedInScript && !task->filesLoaded()) {
+            task->requestFiles();
+            task->rebuilding = true;
+            more = true;
+            continue;
+        }
+        if (task->hasNumbers) task->numbers = task->savedNumbers;
+        const bool shown = task->shownBeforeLoad;
+        const bool started = task->startedInScript;
+        {
+            const Current now(*this, task);
+            task->rebuilding = task->rebuild();
+        }
+        if (task->rebuilding) more = true;
+        task->startedInScript = started;
+        task->shownBeforeLoad = shown;
+    }
+    rebuilding_ = false;
+    return more;
+}
+
 bool TaskList::windowMessage(uint32_t message, uint64_t wParam, int64_t lParam) {
     for (ObjectLink* o = run_.first; o; o = o->next_) o->messageMark_ = false;
     return run_.first && offerMessage(*first(), message, wParam, lParam);

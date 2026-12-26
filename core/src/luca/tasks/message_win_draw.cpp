@@ -47,8 +47,8 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
     case LucaGame::Air:
         rules.fastKeysStopJumps = true;
         rules.backNeedsWait = true;
+        rules.blockEndLooksAhead = true;
         rules.endNeedsWait = true;
-        rules.musicEndsLook = true;
         break;
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:  // not checked in SummerPocketsRB.exe: CARTAGRA.exe's, as everywhere in the script's part
@@ -312,22 +312,10 @@ void MessageWin::markRead() {
     script.lastScript = -1;
 }
 
-// The first look ahead of 0x1401d7de0 (0x1401d8130 to 0x1401d8780): with the light copy of the main context, whether a WAIT, DRAW
-// or WIPE comes before the walk stops (script.md 13.11 has what it passes). On its way it sets facesGo, nameShown 2 -> 3 and
-// value2110.
-// TODO: not ported; it answers "no", so that a transition that still runs is not ended when the block is over.
-bool MessageWin::lookForPicture() { return false; }
-
-// The second look ahead of 0x1401d7de0 (0x1401d8790 to 0x1401d88f0): a message that goes on without a wait, with a text in the
-// language on show, in run mode 1: if the next MESSAGE has an empty text and variable 26019 is 0, the run mode ends
-// (noteRunModeOver(), runMode = 0) and RunMarks::emptyTexts = 1.
-// TODO: not ported.
-void MessageWin::lookForEmptyText() {}
-
 // The message on show is over and the script goes on. Kanon.exe 0x1401d7de0.
-// TODO: the two looks ahead above. CARTAGRA.exe 0x14023be90, LUNARiA.exe 0x1401d5460 and AIR.exe 0x1401dd3a0 were not compared
-// with qd.py; what script.md 13.11 names of CARTAGRA.exe is here as rules (typingSpeedUnset), except: variable 26021 there tells
-// all tasks slot 76 and only if variable 26013 is 0, and its broadcast at the end is slot 72.
+// CARTAGRA.exe 0x14023be90, LUNARiA.exe 0x1401d5460 and AIR.exe 0x1401dd3a0, compared with qd.py: the same but for the rules
+// named here and in the looks ahead (message_win_show.cpp); CARTAGRA.exe and AIR.exe have 0x14008bdc0 written out where
+// Kanon.exe calls it. TODO: CARTAGRA.exe stops the voices with another function (0x1400f4e70 with 8), not read.
 void MessageWin::endMessage() {
     if (held == 0) return;
     Script& script = engine_.script();
@@ -337,7 +325,7 @@ void MessageWin::endMessage() {
 
     if (reveals[0].waiting() && marks.finish) {
         reveals[0].nextLine();
-        // TODO: +0x41fd8 = -1 (TextReveal::pauseAt_, which has no setter).
+        reveals[0].dropPause();  // +0x41fd8 = -1
     }
     held = 0;
     if (!marks.cont) {
@@ -399,6 +387,7 @@ void MessageWin::endMessage() {
         context.notAtEnd = true;
     }
 
+    script.look.copyLight(context);  // 0x140180a50
     bool picture = false;
     if (script.variable(26021) == 0 && marks.finish) {
         picture = lookForPicture();
@@ -413,6 +402,7 @@ void MessageWin::endMessage() {
         script.setVariable(kVarPagesAlone, 0);
         if (rules_.typingSpeedUnset) script.setVariable(kVarTypingSpeed, -1);
         engine_.tasks->forEach([](Task& task) { task.onNewLine(); });
+        laidOutRestoring = false;  // not in Kanon.exe: CARTAGRA.exe +0x666f4, LUNARiA.exe +0x3c988, AIR.exe +0x46b70
     }
     if (script.movieComesNext()) script.setVariable(kVarMovieNext, 1);
 }
@@ -424,7 +414,6 @@ namespace {
 [[noreturn]] void notPorted(const char* what) { fail(std::string("luca: message window: not ported yet: ") + what); }
 }  // namespace
 
-bool MessageWin::menus(bool) { notPorted("menus, Kanon.exe 0x1401d70b0"); }
 void MessageWin::prepareDraw() { notPorted("slot 3, Kanon.exe 0x1401d8c90"); }
 void MessageWin::afterCapture() { notPorted("slot 17, Kanon.exe 0x1401d8ff0"); }
 void MessageWin::draw(DrawStep) { notPorted("slot 18, Kanon.exe 0x1401d9190 with 0x1401d99f0"); }
@@ -432,13 +421,6 @@ void MessageWin::onEnd() { notPorted("slot 25, Kanon.exe 0x1401dad50"); }
 void MessageWin::show(const std::array<std::u16string, 3>&) { notPorted("show, Kanon.exe 0x1401dbd50"); }
 void MessageWin::prepareText() { notPorted("prepareText, Kanon.exe 0x1401dafb0"); }
 bool MessageWin::close(int, bool) { notPorted("close, Kanon.exe 0x1401db360"); }
-void MessageWin::textsOff() { notPorted("textsOff, Kanon.exe 0x1401dc400"); }
-void MessageWin::takeTextsAway() { notPorted("takeTextsAway, Kanon.exe 0x1401dc520"); }
-void MessageWin::resetLines(int) { notPorted("resetLines, Kanon.exe 0x1401dc870"); }
-bool MessageWin::showAll(bool) { notPorted("showAll, Kanon.exe 0x1401dcc50"); }
-bool MessageWin::endPageWait() { notPorted("endPageWait, Kanon.exe 0x1401dcda0"); }
 void MessageWin::takeFaces() { notPorted("takeFaces, Kanon.exe 0x1401dcfe0"); }
-void MessageWin::forgetRead() { notPorted("forgetRead, Kanon.exe 0x1401dd3e0"); }
-MessageWin::Following MessageWin::following(const MessageMarks*) { notPorted("following, Kanon.exe 0x1401dd4e0"); }
 
 }  // namespace nyan::luca

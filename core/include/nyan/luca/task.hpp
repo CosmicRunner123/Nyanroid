@@ -16,6 +16,7 @@ namespace nyan::luca {
 
 enum class FileKind;  // game_files.hpp
 enum class LucaGame;  // exe_image.hpp
+class Text;           // text_object.hpp
 class ScriptVm;       // script_vm.hpp: the script's context, for the slots that only pass it on
 class FiberTask;
 class FrameClock;
@@ -319,8 +320,14 @@ enum class TaskRule {
     NoLanguageChange,  // +0xdbc
     NoButtonHelp,     // +0xdca
     StillMoves,       // +0xdb9: the script's WAIT for the pictures waits for it, too (Kanon.exe 0x1401ef830)
+    // +0xdae: while the scenario's picture changes, the old one is drawn anew in every frame (Kanon.exe 0x1401ee790; the
+    // answer 0x14107e15e also counts tasks with afterWipe, see Screen::tasksMoveOldSide()).
+    OldPictureMoves,
+    // +0xdbb: the player can't hide the window to look at the picture (EvScroll::open, Kanon.exe 0x140219010; the answer
+    // is 0x14107e166). Only AllOut sets it.
+    NoPictureLook,
 };
-inline constexpr int kTaskRules = 14;
+inline constexpr int kTaskRules = 16;
 
 // A task with the engine's opening phases and what the scenario needs to know about it (class cTask). All tasks a
 // player can see are of this kind; the script's TASK command starts those the game's _task file names.
@@ -392,6 +399,9 @@ public:
     // 80: the TASK command as the reader ahead of the script meets it. 81, the command as the log sees it, and what
     // both return belong to the areas script and text.
     virtual void scriptCommandAhead(ScriptVm& /*script*/) {}
+    // 81 (wanted by MessageLog, Kanon.exe 0x14003a740 at 0x14003cbd0): the task's part of the history as lines of the
+    // message log: it lays them out in `into`; a line's user[0] is its voice or 0. `context` is the history's entry.
+    virtual void writeLog(Text& /*into*/, ScriptVm& /*context*/, int /*language*/) {}
     // 82. Kanon.exe 0x140023ce0.
     virtual void setStartedInScript(bool started) { startedInScript = started; }
 
@@ -409,6 +419,16 @@ public:
     bool scriptWaits = true;          // +0xdad: the script waits until the task's files are there
     bool survivesEndAll = false;      // +0xda5
     bool commandsInOrder = false;     // +0xdb2: TASK commands for it wait for the reader
+    // What the looks ahead in the script make of its TASK commands. +0xdc7 / CARTAGRA.exe +0xd37: they go past them for the next
+    // picture and the next voices. +0xdc8 / +0xd38: a message block, or a line without a window, goes on over them.
+    bool overPictures = false, overMessages = false;
+    // +0xdb3: the looks ahead for the next text stop at its TASK command, as at a choice. cCustomSelectBase sets it (Kanon.exe
+    // 0x14020ba10); read by 0x1402072a0, 0x1402079f0, 0x1402081c0 and the message window's slot 12.
+    bool stopsLooks = false;
+    // +0xdcc: its TASK command counts as a choice for "next choice" (Kanon.exe 0x1402081c0). cCustomSelectBase sets it, too.
+    bool countsAsChoice = false;
+    // Only CARTAGRA.exe, +0xd3e, its own choice screens: skipping is not ended by a click or a question over it.
+    bool skippingGoesOn = false;
     bool drawsInPicture = false;      // +0xdc0: draws inside the scenario's picture
     bool hasPictureDrawer = false;    // +0xc51: cScreen has been given its two drawing objects
     uint8_t pictureLayer = 0;         // +0xc56: where in the picture
@@ -424,10 +444,39 @@ public:
     bool hasNumbers = false;
     std::array<int, 2> numbers = {0, 0};       // +0xdf8, fc
     std::array<int, 2> savedNumbers = {0, 0};  // +0xe08, 0c
+    // ---- for the scenario's state in a save (SavedState, context_save.cpp; Kanon.exe 0x140181a90, 0x140186480)
+    // The pair is a picture's group and index; with them goes a third number, and a mark that the three are set. A number
+    // that isn't set is 0xcccccccc.
+    static constexpr int kNumberUnset = static_cast<int>(0xcccccccc);
+    int thirdNumber = 0;              // +0xe00
+    bool numbersSet = false;          // +0xe04
+    int savedThirdNumber = 0;         // +0xe10
+    bool savedNumbersSet = false;     // +0xe14: nothing in the state's reader sets it
+    bool savedMark = false;           // +0xc4d: only saved and restored
+    bool startedInState = false;      // +0xdc4: what startedInScript was in the state that was read last
+    bool tookInputInState = false;    // +0xdc5: what takesInput was in it
+    // ---- for the TASK command (commands_flow.cpp, case 124 of Kanon.exe 0x14018de40)
+    // +0xdc1 / CARTAGRA.exe +0xd31: a class's own mark (no class of Kanon.exe sets it): a TASK command reaches scriptCommand()
+    // only while numbersSet is 0 and no state is being put back; else the script waits at it until scriptMayGoOn().
+    bool commandOnlyOnce = false;
+    bool inFirstCommand = false;      // +0xe07 / +0xd7f: set around scriptCommand() in that case
+    bool waitedStart = false;         // CARTAGRA.exe +0xbc5 (see ScriptRules::startsWaitedTaskAgain): its fifth bit in a state
     bool rebuilding = false;          // +0xdf0: the last rebuild() was not done
+    // +0xddc: while it isn't 0 the script runs no commands: cScript's frame looks at the message window's and the screen's
+    // (Kanon.exe 0x1401f96a0: 0x14111842c, 0x1412aaf7c).
+    int32_t holdsScript = 0;
+    // The phase Run is over, onClose() runs from the next step on: cScript writes +0xd9c = 3 into the dialog of a jump that
+    // has stood for 120 frames (Kanon.exe 0x1401f96a0).
+    void beginClose() { phase_ = Phase::Close; }
+    // A task that was closing runs on: cScript writes +0xd9c = 2 into itself when a state is put back while it closes
+    // (Kanon.exe 0x140204e60).
+    void runOn() { phase_ = Phase::Run; }
     std::array<bool, kTaskRules> rules = {};
 
 protected:
+    // The opening phase begins again with the next step: cScreen writes +0xd9c = 1 when it is asked for another picture
+    // while it is open (Kanon.exe 0x1401edcf0, 0x1401f1100).
+    void openAgain() { phase_ = Phase::Open; }
     // What the plain phase methods do: this phase is over, and the next one begins in the same frame.
     bool goOn() {
         straightOn_ = true;
@@ -510,6 +559,8 @@ public:
     // From 1 on; nullptr for a number without a task. Kanon.exe 0x1410b5a30.
     Task* byScriptNumber(int number) const;
     const std::vector<Task*>& scriptTasks() const { return scriptTasks_; }
+    // The game's own tasks in the order they were added: the order of their bits in a saved state. Kanon.exe 0x1410b5970.
+    const std::vector<Task*>& gameTasks() const { return gameTasks_; }
 
     const std::vector<Task*>& all() const { return tasks_; }
     FiberTask* first() const { return static_cast<FiberTask*>(run_.first); }
@@ -581,6 +632,9 @@ public:
     void drawOldBehind();
     // After a load, once a frame until it returns false. Kanon.exe 0x14015e930, CARTAGRA.exe 0x1401bba50.
     bool rebuildAfterLoad();
+    // The same for the tasks whose rebuild() was not done the last time (Task::rebuilding), once a frame: the first step of
+    // cScript's rebuild. True while one is left. Kanon.exe in 0x1401f96a0, CARTAGRA.exe in 0x14025e6d0.
+    bool rebuildUnfinished();
     // Offers a window message to the open tasks, from the first one down. Kanon.exe 0x1400c79b0.
     bool windowMessage(uint32_t message, uint64_t wParam, int64_t lParam);
 

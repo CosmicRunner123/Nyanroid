@@ -86,7 +86,38 @@ struct ItemSelectRules {
     bool closingClearsFlags = false;
     // The pages are placed before the fiber's step, too, not only after it (CARTAGRA.exe 0x14028d600).
     bool placesBeforeStep = false;
-    // ---- item_select_main.cpp
+    // ---- item_select_main.cpp (all of them CARTAGRA.exe 0x14028da50)
+    // In the code so far: blockedStaysBeginning, hoverOnlyMoves (and the reset that belongs to keepsSoundItem).
+    // TODO: the fields from carriesItems to tapDecidesWhatIsHit are set for the game but no code asks for them yet, and
+    // Item::waitAfter, waitAfterTouch, decideKeys, Carried::move, Page::decideKeys, wheelArea, wheelSideways and Choice::how
+    // are used by nothing: that part of 0x14028da50 is not ported (item-select.md, chapter 2).
+    // With `decided` at kBlocked the list doesn't begin: `begins` stays set, and the frame goes on.
+    bool blockedStaysBeginning = false;
+    // The mouse over the items: it is not asked while a page is in the hand (edgeX, edgeY); an item that scrolls counts only
+    // inside the page's `inner`; and the sound of moving is made only if the cursor was on another item.
+    bool hoverOnlyMoves = false;
+    // Items can be picked up and carried onto others (Item::Carried).
+    bool carriesItems = false;
+    // A page is only scrolled along a bar that has been drawn (Page::barTouch): by dragging, wheel and stick.
+    bool scrollsByDrawnBar = false;
+    // A page that goes on by itself goes by the time that has passed, and gets slower by the width of the screen; else a frame is
+    // a step, and it is the height.
+    bool runsByTime = false;
+    // A finger scrolls a page only from its `inner`, if it has one, and not while an item is carried. (The others always go by
+    // the page's own area.)
+    bool dragsFromInner = false;
+    // What a press is on: an item has to be under the finger where it is and where it came down, moved along with the page since;
+    // nothing while the page is in the hand.
+    bool pressGoesByStart = false;
+    // The wheel gets no other work while it can scroll the page, it also scrolls sideways (Page::wheelSideways), and each
+    // notch sounds.
+    bool wheelIsKept = false;
+    // A key that moves the cursor from no item starts at the item under the mouse, if that is one that can't be chosen.
+    bool keysStartAtMouse = false;
+    // While the list waits after a decision somebody may take it back (`decided` = kNothing), which ends the wait.
+    bool waitCanBeTakenBack = false;
+    // A tap decides the item it is on, even if the cursor is on another.
+    bool tapDecidesWhatIsHit = false;
     // ---- item_select_layout.cpp
     // The frames turnTo() is given count (LUNARiA.exe 0x1402306c0, CARTAGRA.exe 0x14029a670); the others take no notice of them
     // (Kanon.exe 0x140234ed0, AIR.exe 0x140238040).
@@ -176,6 +207,12 @@ public:
         std::array<std::u16string, 4> text;  // +0x28
         std::array<std::array<std::u16string, 3>, 4> names;  // +0xc8: by language
         Task* task = nullptr;                // +0x2a8: opened while the list waits after the decision
+        // How it was decided: CARTAGRA.exe +0x2f0, +0x2f1, +0x2f8. start() forgets it in every item (0x14028cd00). No page that
+        // was read asks for it.
+        struct How {
+            bool byFinger = false, byMouse = false;
+            uint64_t keys = 0;  // which of the deciding keys were pressed
+        } how;
     };
 
     // A text drawn on an item (0x120 bytes, item +0x740 and +0x860, list +0x1ea8). Kanon.exe 0x140061e30.
@@ -263,9 +300,18 @@ public:
         double since = 0.0;                        // +0x738: its page has been opened
         Caption caption, caption2;                 // +0x740, +0x860
         bool touched = false;                      // +0x980: the pointer is on it in this frame
+        // CARTAGRA.exe +0xac9 to +0xacb: `touched` of the frame before (kept by 0x14028d600), and the one frame in which the
+        // pointer comes on the item and leaves it (0x14028fa5c; pages of the game ask for them).
+        bool wasTouched = false, cameUnder = false, wentFrom = false;
 
-        // CARTAGRA.exe alone: an item that a finger can carry onto another one. Only what draw() does with it is here; picking
-        // it up and letting it go (0x14028da50) isn't.
+        // CARTAGRA.exe alone: how long this item waits after its decision, instead of its page's and the list's; and the keys that
+        // decide it, instead of its page's (0 = those).
+        int waitAfter = kUnset, waitAfterTouch = kUnset;  // +0x454, +0x458
+        uint64_t decideKeys = 0;                   // +0x460
+        // CARTAGRA.exe +0x2c8: called in every frame with the place of the mouse in the item, wherever the mouse is.
+        std::function<void(Item&, Point mouse)> onMouse;
+
+        // CARTAGRA.exe alone: an item that a finger can carry onto another one.
         struct Carried {
             enum State { kNever = 0, kCan = 1, kNow = 3, kLetGo = 4 };
             int state = kNever;  // +0x468
@@ -273,6 +319,9 @@ public:
             int onto = 0;        // +0x470: the item it is over, -1 = none
             Point pointer;       // +0x474
             float byX = 0.0f, byY = 0.0f;                 // +0x47c: how far it has been carried
+            // +0x488: called in every frame in the hand (kNow; `onto`: the item under it, below 0 = none; false = not there) and
+            // once when it is let go (kLetGo, `onto`: the last one that was right).
+            std::function<bool(Item&, State state, Point pointer, int onto)> move;
             std::function<void(Item&, Point pointer)> draw;  // +0x4c8: draws the copy instead of the item's own function
         } carried;
         bool inInner = true;                       // CARTAGRA.exe +0x450: cut to the page's `inner`; it alone scrolls
@@ -359,6 +408,12 @@ public:
         float mouseY = std::numeric_limits<float>::quiet_NaN();
         int soundItem = -1, soundId = -1;    // AIR.exe +0x570, CARTAGRA.exe +0x6e8: see ItemSelectRules::keepsSoundItem
         bool placed = false;                 // +0x570: place(true) has been here
+        // CARTAGRA.exe alone: the keys that decide (+0x6e0, 0 = Key::Decide), and where in the page the mouse has to be for the
+        // wheel to scroll it (+0x138, from its place; without a width everywhere).
+        uint64_t decideKeys = 0;
+        Box wheelArea;
+        bool wheelSideways = false;          // CARTAGRA.exe +0x2a4: the wheel scrolls it to the left and right
+        TouchAreas touchFixed;               // CARTAGRA.exe +0x5f0: of the items without `inInner`; those come first
         AskedFader<int> strength{fullStrength()};  // CARTAGRA.exe +0x90: see ItemSelectRules::pageHasStrength
         bool inOrder = false;                // CARTAGRA.exe +0x50: every item stands where the arrangement has it
         Box inner;                           // CARTAGRA.exe +0x148: from the page's corner: where the items with `inInner` are seen
@@ -410,7 +465,11 @@ public:
         // one now. At the edge it may turn the page instead, with its sound. Kanon.exe 0x140231140 (item_select_layout).
         bool moveCursor(int& item, Direction direction);
         // An area of `touch` for every item that has none yet. Kanon.exe 0x140237c90 (item_select_layout).
+        // In CARTAGRA.exe 0x14029e060 it also switches off those of the items that have been scrolled out of `inner`.
         void addTouchAreas();
+        // The item that is touched there, -1 = none: also for a pointer that has not been anywhere yet (-1, -1).
+        // Kanon.exe 0x1402a6ea0, CARTAGRA.exe 0x1402272a0 (item_select_main).
+        int itemAt(Point point) const;
         // The box around all items, without what scrolls. Kanon.exe 0x1402380d0 (item_select_draw).
         Box bounds();
         // Moves the page to that box and makes it so large. Kanon.exe 0x1402384b0 (item_select_draw).
@@ -558,6 +617,20 @@ public:
     int waitAfterTouch = 30;                              // +0x194: the same after a tap or a click
     bool cursorTurnsPages = false;                        // +0x198: over the edge of a page to the next one
     uint32_t flags = 0;                                   // +0x19c: see item_select_main.cpp
+    // ---- wanted by others (TitleMenu, CARTAGRA.exe's title sets all three; TODO for the list: nothing reads them yet)
+    // CARTAGRA.exe +0x24d8: 2 = turnByNumber() (0x14028b510, 0x14028b5d0) doesn't slide: the page fades out in turnFrames
+    // and the next one in in turnInFrames (state +0x24d4 = 2, +0x24dc the page, +0x24e0 the half, +0x24e4, +0x24e8 the frames,
+    // +0x24f0 FrameClock::counter() at its start; 0x1400314f0 counts it as pagesSlide()).
+    int turnStyle = 0;
+    int turnInFrames = -1;                                // CARTAGRA.exe +0x190
+    // CARTAGRA.exe +0x1a4, the word behind `flags` (0x14028b4f0 and 0x14028baa0 go through both): the title sets it to 1
+    // while its StartEffect lets it appear, and to 0 after that.
+    uint32_t flags2 = 0;
+    // ---- wanted by others (the stage, SceneStage::wakeLists for the pages of CARTAGRA.exe's title)
+    // CARTAGRA.exe 0x140293990 called alone (in 0x14002cad0, for every list of the page): what enter() does behind goTo():
+    // the cursor's item is flipped or put on 0, Page::soundItem and soundId = -1, every item, button and page looks at itself
+    // (touched = false, onFrame), and every page is placed (0x14029cf60(page, 0)) with its time +0x9d0 = the clock's counter.
+    void wakeAgain();
     bool begins = false;                                  // +0x1a0: the first frame after start()
     double lastRun = -1.0;                                // +0x1a8
     double lastInput = 0.0;                               // +0x1b0: FrameClock::now()
@@ -599,6 +672,9 @@ public:
     int pagesBelow = 0;                                   // +0x2030: 0 = the pages stand side by side, 1 = one below the other
     bool strictUpDown = false, strictLeftRight = false;   // +0x2034, +0x2035: the cursor stays in its column, in its row
     bool mouseMoved = false;                              // +0x2036: putMouseOnCursor() has been at work
+    // AIR.exe +0x2147, CARTAGRA.exe +0x231f: a mouse that rests counts as one that has just come. Nothing that was read sets it;
+    // CARTAGRA.exe 0x14029f4f0 (draw) clears it. Kanon.exe and LUNARiA.exe have no such mark.
+    bool mouseCounts = false;
     int dragging = 0;                                     // +0x2038: a scroll bar: 1 its groove, 2 its thumb was hit
     int edgeX = 0, edgeY = 0;                             // +0x203c, +0x2040
     int runsThisFrame = 0;                                // +0x2044
@@ -684,8 +760,13 @@ private:
         int hit = -1;    // the item under the pointer
     };
     struct Axis;  // one direction of scrolling
+    // CARTAGRA.exe's items that are carried.
+    static bool carries(const Page& on);
+    bool pointerInInner(const Page& on, int item) const;
     void frame(Running& run);
     void noteInput() { lastInput = services_.clock->now(); }
+    // CARTAGRA.exe 0x14028b4f0: every test of the flags in the body goes through both words. The others have one.
+    uint32_t allFlags() const { return flags | flags2; }
     void stopRunning() { runX = runY = 0.0f; }
     void light(Cursor& cursor) const { cursor.since = services_.clock->counter() - static_cast<double>(-glowLead); }
     void nothingTouched();      // forgetTouched(), and the pages' cursors come anew
@@ -696,24 +777,30 @@ private:
     void leaveHiddenItem(Page& on) const;
     bool followSlideScreens();
     bool hover(Running& run, Page& on);
-    void hoverPutOn(Running& run, Page& on, int item, bool withSound);
+    void hoverPutOn(Running& run, Page& on, int item, bool withSound, bool onlyIfMoved);
     static void goRound(const Services& services, AskedFader<float>& scroll, float reach, int size);
     bool scrollWithPointer(Running& run, Page& on, const Axis& axis);
     bool dragBar(Running& run, Page& on, const Axis& axis);
     void dragPage(Running& run, Page& on, const Axis& axis);
     void runOn(Page& on, const Axis& axis);
     void press(Running& run, Page& on);
+    void letPageGoForItem(Page& on);            // CARTAGRA.exe 0x140290b1a
+    void pressByStart(Running& run, Page& on);  // CARTAGRA.exe 0x140290cd3
+    void carryItems(Running& run, Page& on);    // CARTAGRA.exe 0x140291150
     bool scrollWithWheel(Running& run, Page& on);
+    bool scrollWithWheelKept(Page& on);         // CARTAGRA.exe 0x1402913d9
     bool scrollStep(Page& on, bool down, float goal) const;
     bool scrollWithStick(Page& on, const Axis& axis);
     bool moveWithKeys(Running& run, Page& on);
     bool moveAcross(Running& run, Page& on, bool right);
     bool moveAlong(Running& run, Page& on, bool down);
+    int startAtMouse(Running& run, Page& on, bool setsHit) const;  // CARTAGRA.exe 0x140291c75
     void movedByKey(Running& run, Page& on, int direction, bool always);
     bool turnWithInput(Page& on);
     bool turnedBy(int by);
     bool decide(Running& run, Page& on);
-    void waitAfterDecision(Running& run, Page& on);
+    bool waitAfterDecision(Running& run, Page& on);
+    uint64_t decideKeys(const Page& on, bool forOnlyItem) const;  // CARTAGRA.exe 0x140292e95
 
     // ---- item_select_layout.cpp (0x140230c50 to 0x1402380d0) --------------------------------------------------------------
     // Gives an item its pictures, its place and everything else of `source`. Kanon.exe 0x140235d00.
@@ -726,7 +813,7 @@ private:
 
     // ---- item_select_draw.cpp (0x1402380d0 to 0x14023eff0) ----------------------------------------------------------------
 public:
-    // What lies behind the rows of an options page, and what OptionsPage can't do itself yet. One for a whole game: the
+    // What lies behind the rows of an options page (the rows are OptionsPage::draw()). One for a whole game: the
     // options' INIT (Kanon.exe 0x140303b90) puts its numbers in. The list only points to it.
     struct OptionsLook {
         Image* picture = nullptr;                          // 0x140bf4940: if it has a picture, it is all there is
@@ -738,9 +825,6 @@ public:
         int radius = 8;                                    // 0x1404e7cf0
         std::array<uint32_t, 4> colours{0x80808080, 0x80808080, 0x80808080, 0x80808080};  // 0x140507f20: of its corners
         int wider = 0;                                     // 0x140bfb470: the box, for the scroll bar
-        // TODO: Kanon.exe 0x140046800 (the rows) is OptionsPage::draw(), which isn't written yet. Until it is, whoever has put
-        // it in here is called; `left`: how far the page is from its place.
-        std::function<void(OptionsPage&, int left)> drawRows;
     };
     const OptionsLook* optionsLook = nullptr;
     // For addOptionsPage(): a page needs more of the game than the list knows.

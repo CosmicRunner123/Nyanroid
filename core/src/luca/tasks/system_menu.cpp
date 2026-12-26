@@ -137,8 +137,9 @@ void SystemMenu::onStart() {
     engine_.input->pointers.use();
 }
 
-// TODO: CARTAGRA.exe plays it on a channel of the game's own (0x140fe32f0) if its archive of kind 7 has a sound 2 (0x1401284f0).
-void SystemMenu::playOpenSound() { engine_.sound->system().play({.id = kOpenSound, .mode = -1}); }
+// CARTAGRA.exe plays it on its second channel (0x140fe32f0) if the system sounds' table 7 has 1 for sound 2 (0x1401284f0):
+// SoundPlayer::playSystem(). The other exes have no such table.
+void SystemMenu::playOpenSound() { engine_.sound->playSystem(kOpenSound); }
 
 // The first part of Kanon.exe 0x140315270.
 void SystemMenu::openPictures() {
@@ -419,6 +420,29 @@ void SystemMenu::resetFields() {
     retakeScreen_ = false;
     engine_.saveLoad().opensFrom = {kUnset, kUnset};
     withoutSaving = false;
+}
+
+// Written out in the tasks that close over the menu: Kanon.exe 0x14030352b to 0x14030368f and 0x140303821 to 0x1403038c5
+// (cOptions' MAIN; the second place calls 0x140235a80 and 0x1400795b0, the first has them in place). The caller has asked
+// that its parent is this menu.
+void SystemMenu::cursorAfterOptions() {
+    if (engine_.input->device == Device::Mouse) {  // 0x141034ba8 == 2
+        list_.takeCursorAway();
+        return;
+    }
+    // 0x1400795b0: what was decided, or an empty Choice (0x140061c00) while the list still runs (+0x185).
+    const int item = list_.running ? ItemSelect::Choice{}.item : list_.chosen.item;
+    ItemSelect::Page* page = list_.pageAt(list_.page);
+    if (!page || item < 0 || item >= page->count) return;
+    page->cursor.item = item;
+    list_.last.item = -1;
+}
+
+// In the save page's MAIN, after the quick save's page is gone: Kanon.exe 0x1401c8ca8 to 0x1401c8ce0. The caller has asked
+// that the menu is started (0x1401c8c81).
+void SystemMenu::quickSaveGone() {
+    ItemSelect::Page* page = list_.pageAt(list_.page);  // 0x140026880 (an empty page if the list has none)
+    if (page && page->items.size() > 5) page->items[5].usable = false;  // the page's +0x38 and +0x20: its items; item +0x2a1
 }
 
 // Kanon.exe 0x14031acb0.

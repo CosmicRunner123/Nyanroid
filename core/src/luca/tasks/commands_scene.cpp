@@ -405,13 +405,100 @@ void ScriptCommands::stopMoves(Context& c, int group, int index, int kind) {
     if (!script().jumping() && !c.recordsOnly) engine_.screen().stopMoves(group, index, kind);
 }
 
-// 57 ARC. Kanon.exe 0x140199c80 (1820 bytes), CARTAGRA.exe 0x1401fa3c0.
-// TODO(luca, not ported): the whole command. No script of the six games has it (Data). What it does is in screen.md 14; its sines
-// and the test at its end have to be read in the machine code, the decompiler loses them.
-// It matters all the same: MOVE_SKIP (59) runs into ARC's operands in Kanon.exe, LUNARiA.exe and AIR.exe, so each of them ends in
-// this function with frames, angles and radii 0 (the record's marks +0x5f/+0x60 or +0x86 are set, then Screen::arc 0x1401f2180).
-void ScriptCommands::arc(Context& /*c*/, int /*group*/, int /*index*/, int /*frames*/, int /*from*/, int /*to*/, float /*radiusX*/,
-                         float /*radiusY*/, int /*mode*/) {
+// 57 ARC: along a part of an ellipse, from one angle to another (degrees). Kanon.exe 0x140199c80 (1820 bytes), CARTAGRA.exe
+// 0x1401fa3c0, LUNARiA.exe 0x1401958a0, AIR.exe 0x14019b550: the same but for the records' sizes and the number of groups. Read in
+// the machine code; the decompiler loses the sines and the tests at the end.
+// mode 0, 1: the record's place moves by the arc's whole way at once. 2, 3: the place stays and the record keeps the movement
+// (kind 3 or 4). No script of the six games has the command (Data), but MOVE_SKIP (59) runs into it in Kanon.exe, LUNARiA.exe
+// and AIR.exe.
+void ScriptCommands::arc(Context& c, int group, int index, int frames, int from, int to, float radiusX, float radiusY, int mode) {
+    // The exe's sinf and cosf (0x140445c70, 0x140441900) work in f64 and round once.
+    const auto cosine = [](float v) { return static_cast<float>(std::cos(static_cast<double>(v))); };
+    const auto sine = [](float v) { return static_cast<float>(std::sin(static_cast<double>(v))); };
+    const float pi = 3.14159274f;
+    const float endAngle = static_cast<float>(to) * pi / 180.0f, startAngle = static_cast<float>(from) * pi / 180.0f;
+    // The way from the start to the end, pushed away from 0 by a thousandth. The first test's addend is negative and the second
+    // comes after it, so a way between -0.001 and 0 becomes positive (as the exe has it).
+    float wayX = cosine(endAngle) * radiusX - cosine(startAngle) * radiusX;
+    if (0.0f > wayX) wayX += -0.001f;
+    if (wayX > 0.0f) wayX += 0.001f;
+    float wayY = sine(startAngle) * radiusY - sine(endAngle) * radiusY;
+    if (0.0f > wayY) wayY += -0.001f;
+    if (wayY > 0.0f) wayY += 0.001f;
+
+    // The way as a part of the radius, in whole numbers: 1 for anything from one radius on, and 1 again for less (0 becomes 1).
+    const auto part = [](float way, float radius) {
+        float v = 1.0f;
+        if (radius != 0.0f) v = static_cast<float>(static_cast<int>(way / radius * 1000.0f) / 1000);
+        return v == 0.0f ? 1.0f : v;
+    };
+    const ImageWorld& world = *engine_.images;
+    float stepX = 0.0f, stepY = 0.0f;  // how far the record's place went on the screen, by that part; with the radius's sign
+    if (group < 0) {
+        if (static_cast<unsigned>(index) > 31) return;
+        LayerRecord& r = c.records.layers[static_cast<size_t>(index)];
+        const int oldX = r.x, oldY = r.y;
+        r.used = true;
+        if (mode <= 1) {
+            r.x = static_cast<int16_t>(r.x + static_cast<int16_t>(static_cast<int>(wayX)));
+            r.y = static_cast<int16_t>(r.y + static_cast<int16_t>(static_cast<int>(wayY)));
+        }
+        const float partX = part(wayX, radiusX), partY = part(wayY, radiusY);
+        stepX = std::fabs(static_cast<float>(world.toScreenX(static_cast<int>(r.x)) - world.toScreenX(oldX)) / partX);  // 0x140078c10
+        stepY = std::fabs(static_cast<float>(world.toScreenY(static_cast<int>(r.y)) - world.toScreenY(oldY)) / partY);  // 0x140078d00
+        if (0.0f > radiusX) stepX = -stepX;
+        if (0.0f > radiusY) stepY = -stepY;
+        if (mode >= 2) {
+            LayerMotion& m = r.motion[r.motion[0].kind != 0 ? 1 : 0];
+            m.kind = mode != 2 ? 4 : 3, m.frames = static_cast<uint16_t>(frames);
+            m.x = static_cast<float>(from), m.y = static_cast<float>(to);
+            m.a = static_cast<int16_t>(static_cast<int>(radiusX)), m.b = static_cast<int16_t>(static_cast<int>(radiusY));
+        }
+        r.shaken = 1;
+    } else if (group < c.records.form().groups) {
+        if (static_cast<unsigned>(index) > 9) return;
+        PictureRecord& r = c.records.picture(group, index);
+        const int oldX = static_cast<int>(r.x[0]), oldY = static_cast<int>(r.y[0]);
+        if (mode <= 1) {
+            r.x[0] = static_cast<float>(static_cast<int>(wayX)) + r.x[0];
+            r.y[0] = static_cast<float>(static_cast<int>(wayY)) + r.y[0];
+        }
+        const float partX = part(wayX, radiusX), partY = part(wayY, radiusY);
+        stepX = std::fabs(static_cast<float>(world.toScreenX(r.x[0]) - world.toScreenX(oldX)) / partX);  // 0x1401ad4f0, 0x140078c10
+        stepY = std::fabs(static_cast<float>(world.toScreenY(r.y[0]) - world.toScreenY(oldY)) / partY);  // 0x1401ad460, 0x140078d00
+        if (0.0f > radiusX) stepX = -stepX;
+        if (0.0f > radiusY) stepY = -stepY;
+        if (mode >= 2) {
+            PictureMotion& m = r.motion[r.motion[0].kind != 0 ? 1 : 0];
+            m.kind = mode != 2 ? 4 : 3, m.frames = static_cast<uint16_t>(frames);
+            m.x = static_cast<float>(from), m.y = static_cast<float>(to);
+            m.a = static_cast<float>(static_cast<int>(radiusX)), m.b = static_cast<float>(static_cast<int>(radiusY));
+            m.unused &= 0xffff0000u;  // +0x14, 16 bits
+        }
+        r.shaken = 1;
+    }
+    if (script().jumping() || c.recordsOnly) return;
+
+    // The radii for the screen (0x14019a213 on). Where the place moved along one axis only, the radius of that axis becomes the
+    // step when the two are closer than half the radius. As the exe has it: in the second case the x radius stays in the script's
+    // pixels when it is not replaced, and the y radius is converted twice then.
+    float rx = radiusX, ry = radiusY;
+    const bool both = rx != 0.0f && ry != 0.0f;
+    if (stepX == 0.0f && stepY != 0.0f) {
+        rx = c.toScreenX(rx);                                           // 0x1401ad340
+        ry = ry * 0.5f > std::fabs(ry - stepY) ? stepY : c.toScreenY(ry);  // 0x1401ad3d0
+    } else if (stepX != 0.0f && stepY == 0.0f && (both || std::abs(to - from) < 360)) {
+        if (rx * 0.5f > std::fabs(rx - stepX)) {
+            rx = stepX;
+        } else {
+            ry = c.toScreenY(ry);
+        }
+        ry = c.toScreenY(ry);
+    } else {
+        rx = c.toScreenX(rx);
+        ry = c.toScreenY(ry);
+    }
+    engine_.screen().arc(group, index, frames, from, to, rx, ry, mode);  // 0x1401f2180
 }
 
 // 59 MOVE_SKIP: the move that runs is at its end now. In the switch: Kanon.exe 0x14018f96c.

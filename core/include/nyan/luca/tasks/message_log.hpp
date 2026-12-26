@@ -35,6 +35,14 @@ struct MessageLogLinesRules {
     // Where an entry's empty lines are dropped, "$n" ends a line as "$d" does. CARTAGRA.exe 0x1400445c0 (the word at
     // 0x1404ef7f0); Kanon.exe, LUNARiA.exe and AIR.exe have no such word.
     bool newLineTagEndsLine = false;
+    // A wrapped entry's last line goes when it has no forced width and no width (Kanon.exe 0x14003a740, LUNARiA.exe
+    // 0x14003bcd0, AIR.exe 0x14003ade0: line +0xc and +6). CARTAGRA.exe 0x1400445c0 also drops it whenever it has no
+    // characters (line +4), whatever its forced width.
+    bool lastLineWithoutGlyphsGoes = false;
+    // With the mouse, the chosen entry can be gone back to only while the mouse is in the picture, above the hints and
+    // off the scroll bar, unless the going back is under way, a dialog runs or the chosen frame flickers: CARTAGRA.exe
+    // 0x1400434e0 (at 0x1400442e0), LUNARiA.exe 0x14003ac10, AIR.exe 0x140039c70. Kanon.exe 0x14003d4c0 has none of it.
+    bool returnLooksAtMouse = false;
 };
 MessageLogLinesRules messageLogLinesRulesFor(LucaGame game);
 
@@ -48,6 +56,23 @@ struct MessageLogRules {
     uint64_t paperName = 0, barName = 0, speakerName = 0;
     // The picture groups that going back to an entry clears: Kanon.exe 8 (0x140035b1f), AIR.exe 9 (in 0x140034030).
     int pictureGroups = 8;
+    // ---- the page's colours
+    // The frame around the chosen entry, without its alpha. Kanon.exe 0x14034fe60, AIR.exe 0x14034f440.
+    uint32_t chosenFrame = 0xaa6432;
+    // The box with the word that goes back to the entry, without its alpha (0xff, or 0x7f where there is no going back).
+    uint32_t jumpBox = 0xd29600;
+    // The rim of the entry whose voice sounds. Kanon.exe 0x14034fa20, AIR.exe 0x14034f000.
+    uint32_t soundingRim = 0xfffaf0d7;
+    // The strip behind the hints: top left, top right, bottom left, bottom right. Kanon.exe 0x14034f810, AIR.exe
+    // 0x14034ee10.
+    std::array<uint32_t, 4> strip{0xffe1c37d, 0xffe1c37d, 0xffd7aa55, 0xffd7aa55};
+    // The bar's picture on the strip takes the strip's colours for its corners (Kanon.exe, 0x140113e10). AIR.exe draws
+    // it plain (its 0x1401133c0, Kanon.exe's 0x140114220) and hands `barPlain` over where the alpha goes.
+    bool barInStripColours = true;
+    uint32_t barPlain = 0;
+    // AIR.exe 0x14034f440 (Kanon.exe 0x14034fe60 has none of it): the box of the word that goes back does not light up
+    // under the mouse while a dialog runs or the chosen frame flickers.
+    bool jumpBoxMindsDialog = false;
 };
 MessageLogRules messageLogRulesFor(LucaGame game);
 

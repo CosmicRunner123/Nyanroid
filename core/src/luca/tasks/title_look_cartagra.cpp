@@ -2,9 +2,9 @@
 // last entry of each page leads to the other one), a text before the first title, and drifting specks over the background.
 // Every address here is CARTAGRA.exe's.
 //
+// cStartEffect's own parts (CARTAGRA.exe's is far larger than the others') are members here, with their offsets in it.
+//
 // NOT PORTED YET, each named again where it belongs:
-//  - cStartEffect: MAIN 0x140388a40, slot 3 0x14038a3c0, slot 18 0x14038a6c0 (the text before the title, the pictures that
-//    lead to it, the music's start). appear() below only keeps the title's fiber going.
 //  - the specks: 550 objects of 0x120 bytes (made by 0x1403cec00, set up by 0x1403ced70, moved by 0x1403cf130, drawn by
 //    0x1403cf640), the title's +0x197c8.
 //  - 0x140392120, an entry's fade while the pages slide: only for entries that stand below each other, which these don't.
@@ -17,9 +17,12 @@
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
+#include "nyan/luca/font_store.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/options.hpp"
+#include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/cg_gallery.hpp"
@@ -35,6 +38,7 @@
 #include "nyan/luca/tasks/start_effect.hpp"
 #include "nyan/luca/tasks/title_look.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
+#include "nyan/luca/text_object.hpp"
 
 namespace nyan::luca {
 
@@ -85,6 +89,26 @@ constexpr double kDecidedGrow = 35.0;   // 0x140518248
 
 // The script a new game begins with: only the exe has its name.
 constexpr uint64_t kFirstScript = 0x14050e850;
+
+// StartEffect: 0x140388a40.
+// The notice before the first title, in the three languages (UTF-8): only the exe has it. Named in 0x140388730.
+constexpr std::array<uint64_t, 3> kNotice{0x140508630, 0x14050e760, 0x14050e860};
+constexpr int kNoticeLines = 16;
+constexpr int kNoticeSpacing = 40;                        // between its lines
+constexpr int kNoticeSize = 44, kNoticeSizeEnglish = 40;  // of its letters, and the system font of that size
+constexpr std::array<int, 3> kMusicDelayFirst{1900, 1500, 1700};  // ms, by the state
+constexpr int kCoverFalls = 120;       // frames
+constexpr float kGroundStays = 120.0f; // frames the ground's copy stays before it goes, in as many
+constexpr int kGroundFalls = 120;
+constexpr float kNoticeWaits = 120.0f; // frames before the notice rises, in as many
+constexpr int kNoticeRises = 120;
+constexpr double kNoticeStays = 720.0;   // 0x140518368: units; Decide, Cancel or a tap end it
+constexpr int kNoticeFalls = 60, kNoticeFallsSkipped = 30;
+constexpr float kIntroStays = 60.0f;     // frames after the notice before the picture under it goes
+constexpr int kIntroFalls = 120;
+constexpr double kUsableAfter = 190.0;        // 0x1405182d8: units from the cover's fall until the title can be used
+constexpr double kUsableAfterIntro = 60.0;    // 0x140518278: the same behind the notice
+constexpr double kEntriesAfterIntro = 90.0;   // 0x1405182a0: and until its entries are there
 
 void setScale(Image& image, float s, float centreX, float centreY) {
     // What 0x14017edd0 writes, without its look at what is drawn of it (0x1401dca60): the exe has this written out.
@@ -239,9 +263,8 @@ bool CartagraTitleLook::listShows() const {
     return title_.drawingRender();
 }
 
-// 0x1400f4ec0. TODO: the exe plays it on a channel of the game's own (0x140fe32f0) if its archive of kind 7 has this
-// sound (0x1401284f0), as SystemMenu::playOpenSound() notes.
-void CartagraTitleLook::playSystem(int id) { engine_.sound->system().play({.id = id, .mode = -1, .volume = 1.0f}); }
+// 0x1400f4ec0.
+void CartagraTitleLook::playSystem(int id) { engine_.sound->playSystem(id); }
 
 // 0x1400b4b90.
 int CartagraTitleLook::strength(ItemSelect::Item& item) {

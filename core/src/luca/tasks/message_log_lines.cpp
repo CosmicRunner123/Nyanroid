@@ -16,6 +16,7 @@
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/script.hpp"
 
 namespace nyan::luca {
@@ -58,7 +59,8 @@ size_t sizedBlankEnd(std::u16string_view text, size_t at) {
 
 // One line end at `at`: the first of "\r\n", "\n\r", "$d", "\r", "\n" (0x1404846b4, b8, bc). Moves `at` behind it.
 bool passLineEnd(std::u16string_view text, size_t& at, const MessageLogLinesRules& rules) {
-    // guess: CARTAGRA.exe's "$n" is tried wherever "$d" is; the word was read, the tries around it were not.
+    // CARTAGRA.exe 0x1400445c0 tries "$n" right behind "$d" in both places (after the sized blank and after spaces); no
+    // other word begins as it does, so its place in the order makes no difference.
     if (rules.newLineTagEndsLine && goesOnWith(text, at, u"$n")) {
         at += 2;
         return true;
@@ -114,16 +116,23 @@ MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::Cartagra:
             rules.newLineTagEndsLine = true;
+            rules.lastLineWithoutGlyphsGoes = true;
+            rules.returnLooksAtMouse = true;
             break;
-        case LucaGame::Kanon:
         case LucaGame::Lunaria:
         case LucaGame::Air:
+            rules.returnLooksAtMouse = true;
+            break;
+        case LucaGame::Kanon:
+            break;
+        case LucaGame::Loopers:
+            // guess: as LUNARiA.exe, the oldest; LOOPERS.exe has another class for its log. Not checked in LOOPERS.exe,
+            // whose code can't be read.
+            rules.returnLooksAtMouse = true;
             break;
         case LucaGame::SummerPocketsRB:
-        case LucaGame::Loopers:
         case LucaGame::Unknown:
-            // guess: as Kanon.exe, the nearest in time of SummerPocketsRB.exe, and as LUNARiA.exe for LOOPERS.exe, which has
-            // another class for its log. Not checked in SummerPocketsRB.exe and LOOPERS.exe, whose code can't be read.
+            // guess: as Kanon.exe, the nearest in time. Not checked in SummerPocketsRB.exe, whose code can't be read.
             break;
     }
     return rules;
@@ -424,7 +433,10 @@ int MessageLog::layOutMessage(Context& entry, int number, bool newest, int& glyp
         if (entry_.wrapped && entry_.lineCount > 0) {
             // A last line that is empty because the one before it was full.
             const TextLine& last = entry_.lines_[static_cast<size_t>(entry_.lineCount - 1)];
-            if (last.forcedWidth == 0 && last.width == 0) --entry_.lineCount;
+            if ((messageLogLinesRulesFor(engine_.game).lastLineWithoutGlyphsGoes && last.glyphs == 0) ||
+                (last.forcedWidth == 0 && last.width == 0)) {
+                --entry_.lineCount;
+            }
         }
         entry_.wrapped = false;
         if (titlesOnly_ && entry.read(kVarNoHistory) == 0) {
@@ -997,13 +1009,25 @@ bool MessageLog::pointerOnMark() const {
     return false;
 }
 
-// Kanon.exe 0x14003d4c0 (the other three exes have no function of their own for it): the history can
-// be gone back in, and the chosen line is one the game can go back to (user[2]) or a choice the player made.
+// Kanon.exe 0x14003d4c0 (the other three exes have it written into their 0x140039750): the history can be gone back
+// in, and the chosen line is one the game can go back to (user[2]) or a choice the player made.
 bool MessageLog::chosenCanBeReturnedTo() {
     if (hasHistory_ == 0) return false;
     const int line = static_cast<int>(chosenLine_);
-    if (text_.lineUser(line, 2) != 0) return true;
-    return text_.lineUser(line, 0) == kChosenMark;
+    if (text_.lineUser(line, 2) == 0 && text_.lineUser(line, 0) != kChosenMark) return false;
+    if (!messageLogLinesRulesFor(engine_.game).returnLooksAtMouse) return true;
+
+    // AIR.exe 0x140039c70 (CARTAGRA.exe 0x1400434e0 and LUNARiA.exe 0x14003ac10 have the same test with their own
+    // places), written into the function: with the mouse, not while it is outside the
+    // picture, on the scroll bar (area 1, unless the mouse stands at -1, -1) or at the hints' height; all the same while
+    // the going back is under way, a dialog runs or the chosen frame flickers.
+    const Input& input = *engine_.input;
+    if (input.device != Device::Mouse) return true;
+    const Point mouse{input.mouse.x, input.mouse.y};
+    const bool away = !input.mouse.inside || ((mouse.x != -1.0f || mouse.y != -1.0f) && areas_.at(mouse) == 1) ||
+                      static_cast<float>(((pageY_ - (guide_.lineHeight * 3) / 2) + height) - engine_.style->guide.bottomMargin) <= mouse.y;
+    if (!away) return true;
+    return !(builderAsked_ == 0 && !engine_.dialog().startedWithParents() && flashing_ == 0);
 }
 
 }  // namespace nyan::luca

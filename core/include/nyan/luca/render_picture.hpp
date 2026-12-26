@@ -57,9 +57,12 @@ public:
 
     // ---- as a picture
 
-    // Colours white, mode kModeOpaque (the alpha that was drawn into it is not looked at), sampling points. A caller may
-    // change what it likes between end() and draw(); the texture is set by draw().
-    DrawParams params;
+    // Colours white, mode kModeOpaque (the alpha that was drawn into it is not looked at). A caller may change what it likes
+    // between end() and draw(); the texture is set by draw(). `params.linear` is the exe's +0xee5: begin() leaves it off, and
+    // every drawing that prepares the picture first (draw, drawPlain, prepare) sets it from `smooth`. It stays until the
+    // next begin(), so what does not prepare samples as the last drawing did. Mutable for that.
+    mutable DrawParams params;
+    int8_t smooth = 1;                           // +0xf63: 1 = linear, 0 = points, below 0 = linear only when scaled
     float x = 0.0f, y = 0.0f;                    // where it is drawn
     float shownWidth = 0.0f, shownHeight = 0.0f; // +0xe78, +0xe84
     float sourceX = 0.0f, sourceY = 0.0f, sourceWidth = 0.0f, sourceHeight = 0.0f;  // +0xe88
@@ -78,9 +81,12 @@ public:
     void draw(int alpha = 255) const;
     // Without them. Kanon.exe 0x140114220, 0x140113cd0.
     void drawPlain(int alpha = 255) const;
-    // For the wipes.
+    // What of Kanon.exe 0x1401138d0 a render has: how it samples.
+    void prepare() const;
+    // For the wipes, prepared (every wipe does it, most of them in their strips: 0x140119780).
     EffectPicture view() const;
-
+    // The same as it was prepared last, for what reads +0xec8 as it is.
+    EffectPicture viewAsIs() const;
 private:
     void rest();
     bool there() const;

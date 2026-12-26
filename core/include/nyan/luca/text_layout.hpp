@@ -318,7 +318,9 @@ public:
 
 private:
     friend class TextLayoutRun;
+    friend class MessageLog;  // wanted by others: it lays out its entries in one text and moves the lines into another (Kanon.exe 0x14003a740)
     friend class TextReveal;
+    friend class MessageWin;  // wanted by others: 0x1401dc400 sets its name lines back with resetLine (Kanon.exe 0x140175b10)
 
     struct Squeeze {  // Kanon.exe 0x14109e170: a glyph that may give way when the line is too long
         int16_t glyph, amount, width;
@@ -381,6 +383,17 @@ public:
     bool showAll();
     // Behind the pause: one line more (Kanon.exe 0x14024a8b0, CARTAGRA.exe 0x1402adc50). The box scrolls meanwhile.
     void nextLine();
+
+    // wanted by others (MessageWin, Kanon.exe 0x1401dc520 and 0x1401dc870, written out there behind finish(true)): the text is
+    // let go and everything but +4 and +0x1c is 0, the pause too (+0x18 = 0, not -1).
+    void forget() {
+        text_ = nullptr;
+        speed_ = 0, line_ = 0, time_ = 0.0f, lineTime_ = 0, lineCount_ = 0, pauseAt_ = 0, first_ = 0;
+        waiting_ = false;
+        skipLines = skipGlyphs = extraGlyphs = 0;
+    }
+    // wanted by others (MessageWin::endMessage, Kanon.exe 0x1401d7de0): +0x18 = -1, no pause any more.
+    void dropPause() { pauseAt_ = -1; }
 
     bool running() const { return text_ != nullptr && speed_ != 0; }
     bool waiting() const { return waiting_; }   // +0x20: stopped at the pause

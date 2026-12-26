@@ -13,6 +13,10 @@ namespace nyan::luca {
 
 namespace {
 
+// The exe's sinf and cosf (Kanon.exe 0x140445c70, 0x140441900) work in f64 and round once.
+float exeSin(float radians) { return static_cast<float>(std::sin(static_cast<double>(radians))); }
+float exeCos(float radians) { return static_cast<float>(std::cos(static_cast<double>(radians))); }
+
 constexpr float kPi = 3.1415927410125732f;
 constexpr uint32_t kBlack = 0xff000000;
 
@@ -38,9 +42,10 @@ EffectRules effectRulesFor(LucaGame game) {
     EffectRules r;
     switch (game) {
     case LucaGame::Unknown:
-    case LucaGame::Kanon: break;
+    case LucaGame::Kanon: r.wavesWithoutLengthTurnPage = true; break;
     case LucaGame::Lunaria:
-    case LucaGame::Loopers:
+    case LucaGame::Loopers:  // not checked in LOOPERS.exe
+        r.wavesWithoutLengthTurnPage = true;
         r.maskPlaces = EffectRules::MaskPlaces::Air;
         r.mergedShakes = EffectRules::MergedShakes::Off;
         r.maskTaskKind = 8;
@@ -54,6 +59,7 @@ EffectRules effectRulesFor(LucaGame game) {
         r.narrowRightStrips = true;
         r.setsMaskWidth = true;
         r.slats = true;
+        r.wavesWithoutLengthTurnPage = true;
         break;
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:
@@ -372,9 +378,9 @@ void PictureEffects::drawFaceMask(RenderPicture& into, int windowWidth, int wind
         int v;
         if (rules_.faceMaskIsSine) {
             if (i <= 24)
-                v = std::min(255, truncated(255.0f - (1.0f - std::fabs(std::sin(whole(24 - i) * kPi / 48.0f))) * 128.0f));
+                v = std::min(255, truncated(255.0f - (1.0f - std::fabs(exeSin(whole(24 - i) * kPi / 48.0f))) * 128.0f));
             else
-                v = truncated(127.0f - std::fabs(std::sin(whole(i - 24) * kPi * 0.015625f)) * 127.0f);
+                v = truncated(127.0f - std::fabs(exeSin(whole(i - 24) * kPi * 0.015625f)) * 127.0f);
         } else if (i <= 24) {
             v = truncated(255.0f - (whole(i) * whole(i) / 24.0f / 24.0f + 0.0f) * 128.0f);
         } else {
@@ -448,8 +454,8 @@ RenderPicture* PictureEffects::sheetMask(const EffectPicture& p, const EffectPic
     Canvas& canvas = *services_.canvas;
     const int columns = truncated(whole(rule.canvasWidth) / p.width), rowCount = truncated(whole(rule.canvasHeight) / p.height);
     if ((columns < 2 && rowCount < 2) || amount == 255.0f || sheetOverlap < 1) return nullptr;
+    // (A sheet of one row that is lower than the picture has no cells: its mask stays black, and nothing of the picture shows. Exe.)
     const int cells = rowCount * columns, overlap = sheetOverlap;
-    if (cells <= 0) return nullptr;  // the exe would hand out an empty mask: a sheet of a single row and too low has no cells
     RenderPicture* render = nextRender();
     if (!render) return nullptr;
     render->begin();
@@ -729,6 +735,8 @@ void PictureEffects::randomRows(const EffectPicture& p, float time, int length) 
     if (!shown(p, length)) return;
     RandomGenerator random(1);  // made anew every time: the same order in every frame
     const int count = truncated(p.height);
+    // (Not more than there are: the exe would look for a free one for ever. It happens when more time is left than the
+    // length in whole frames, which a length with a fraction gives in the first frame.)
     const int lines = std::min(truncated(whole(count) * time / whole(length)), count);
     std::vector<bool> done(static_cast<size_t>(std::max(count, 0)));
     DrawParams params = p.params;
@@ -763,7 +771,7 @@ void PictureEffects::randomColumns(const EffectPicture& p, float time, int lengt
 
 uint32_t PictureEffects::frameColor(uint32_t color, int amount) const {
     const float c = whole(amount);
-    const float eased = rules_.framesAreSine ? std::fabs(std::sin(c * kPi / 510.0f)) : 1.0f - (c - 255.0f) * (c - 255.0f) / 255.0f / 255.0f;
+    const float eased = rules_.framesAreSine ? std::fabs(exeSin(c * kPi / 510.0f)) : 1.0f - (c - 255.0f) * (c - 255.0f) / 255.0f / 255.0f;
     return withAlpha(color, static_cast<uint8_t>(truncated(eased * 255.0f)));
 }
 
@@ -831,12 +839,15 @@ void PictureEffects::framesFromEdge(const EffectPicture& p, float time, int leng
 void PictureEffects::framesFromMiddle(const EffectPicture& p, float time, int length) { frames(p, time, length, true); }
 
 void PictureEffects::diagonal(const EffectPicture& p, float passed, int length) {
-    if (!ready(p, length)) return;
-    if (passed == 0.0f) drawWhole(p);  // and goes on
-    if (passed == whole(length)) return;
+    // Whether it is on the screen, or shown at all, is not asked here (exe).
+    if (passed == 0.0f)
+        drawWhole(p);  // and goes on
+    else if (passed == whole(length))
+        return;
     Canvas& canvas = *services_.canvas;
     const Texture* t = p.params.texture;
-    if (!canvas.select(t, p.params.linear, p.params.mode, false)) return;
+    if (!t) return;
+    canvas.select(t, p.params.linear, p.params.mode, false);
     const float w = p.width, h = p.height, sw = p.sourceWidth, sh = p.sourceHeight;
     const float way = whole(truncated(w + h)) * passed / whole(length);
     const float sourceWay = whole(truncated(sw + sh)) * passed / whole(length);
@@ -844,31 +855,33 @@ void PictureEffects::diagonal(const EffectPicture& p, float passed, int length) 
         float x, y, u, v;
     };
     float ay = 0.0f, av = 0.0f, bx = 0.0f, bu = 0.0f;
-    if (w <= way)
+    // Asked as the exe asks (comiss, jbe): with a length of 0 the way is no number, and that counts as "the way is longer".
+    const bool pastWidth = !(w > way), pastHeight = !(h > way);
+    if (pastWidth)
         ay = way - w, av = sourceWay - sw;
     else
         bx = w - way, bu = sw - sourceWay;
     float cx, cu, cy, cv;
-    if (h <= way)
+    if (pastHeight)
         cx = w - (way - h), cu = sw - (sourceWay - sh), cy = h, cv = sh;
     else
         cx = w, cu = sw, cy = way, cv = sourceWay;
     const Point a{0.0f, h, 0.0f, sh}, b{cx, h, cu, sh}, c{0.0f, ay, 0.0f, av}, e{bx, ay, bu, av}, f{cx, cy, cu, cv};
     const Point g{bx, cy, cu, av};  // the source is wrong here: exe slip
     std::vector<std::array<Point, 3>> triangles{{a, b, c}};
-    if (way < w) {
-        if (h <= way)
+    if (!pastWidth) {
+        if (pastHeight)
             triangles.push_back({b, e, c});
         else
             triangles.push_back({b, f, c}), triangles.push_back({f, e, c});
     }
     triangles.push_back({g, f, e});
-    const float tw = whole(t->width), th = whole(t->height), z = canvas.baseZ();
+    const float uScale = canvas.uScale(), vScale = canvas.vScale(), z = canvas.baseZ();
     const uint32_t at = canvas.allocate(triangles.size() * 3 * sizeof(TextureVertex));
     uint32_t to = at;
     for (const auto& triangle : triangles) {
         for (const Point& q : triangle) {
-            canvas.put(to, TextureVertex{(q.u + p.sourceX) / tw, (q.v + p.sourceY) / th, p.params.color[0], p.firstX + q.x, p.firstY + q.y, z});
+            canvas.put(to, TextureVertex{uScale * (q.u + p.sourceX), vScale * (q.v + p.sourceY), p.params.color[0], p.firstX + q.x, p.firstY + q.y, z});
             to += static_cast<uint32_t>(sizeof(TextureVertex));
         }
     }
@@ -884,7 +897,7 @@ void call(const std::function<void()>& f) {
     if (f) f();
 }
 
-float sine(float v) { return std::fabs(std::sin(v)); }
+float sine(float v) { return std::fabs(exeSin(v)); }
 
 }  // namespace
 
@@ -981,7 +994,7 @@ void Transition::shrink(RenderPicture& from, RenderPicture* into, float w, float
     from.drawPlain();
     into->end();
     into->sourceWidth = w, into->sourceHeight = h;
-    into->params.linear = smooth;
+    into->smooth = smooth, into->params.linear = smooth;  // +0xf63 and +0xee5
 }
 
 // Kinds 31, 32 and 35 to 41 of slot 16.
@@ -1043,7 +1056,8 @@ void Transition::mosaics(const TransitionState& state, const TransitionScene& sc
         });
         if (second) e = truncated(length - passed);
         e = std::min(truncated(whole(e) * 0.5f + whole(half) * 0.4f), half);
-        const float small = mosaicWidth(state, {.passed = whole(e), .length = whole(half), .power = 3, .start = w / 2, .step = 1, .largest = w / 2});
+        // (No largest width here: with a second parameter the first frames keep the whole width. Kanon.exe 0x1401e8930.)
+        const float small = mosaicWidth(state, {.passed = whole(e), .length = whole(half), .power = 3, .start = w / 2, .step = 1});
         near_ = effects_.nextRender();
         shrink(capture_, near_, small, rowsFor(small), false);
         into(capture_, stretched);
@@ -1181,7 +1195,7 @@ void Transition::prepare(TransitionState& state, const TransitionScene& scene, b
             e = e + e;
             if (length <= e) e = length + length - e;
         }
-        if (length != 0.0f) zoomBlur(capture_, e * 0.04f / length);
+        zoomBlur(capture_, e * 0.04f / length);  // (a length of 0 is not asked for: the exe draws its seven pictures of no size too)
         first_.end();
     } else if (kind == 18 && state.hasRule) {
         capture_.setPosition(0.0f, 0.0f);
@@ -1250,7 +1264,7 @@ void Transition::waves(const TransitionState& state) {
             if (onlyHalf) a = reach - sine(e * kPi / (length + length)) * reach;
         }
         for (int y = 0; y < height(); ++y) {
-            const float x = std::cos((whole(y) * 1.5f + whole(state.wavePhase)) * kPi / 180.0f) * a;
+            const float x = exeCos((whole(y) * 1.5f + whole(state.wavePhase)) * kPi / 180.0f) * a;
             canvas.batchRect(params, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, picture.x + x, picture.y + whole(y), whole(width()), 1.0f, 0.0f,
                              whole(y), whole(width()), 1.0f);
         }
@@ -1259,7 +1273,7 @@ void Transition::waves(const TransitionState& state) {
         if (onlyHalf && !isNew) a = (1.0f - sine((length - e) * kPi / (length + length))) * 60.0f;
         if (onlyHalf && isNew) a = sine((120.0f - e) * kPi / (length + length)) * 60.0f;  // 120 for the length: a slip of the exes
         for (int x = 0; x < width(); ++x) {
-            const float y = std::cos((whole(x) * 1.5f + whole(state.wavePhase)) * kPi / 180.0f) * a;
+            const float y = exeCos((whole(x) * 1.5f + whole(state.wavePhase)) * kPi / 180.0f) * a;
             canvas.batchColumn(params, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, whole(x), y, 1.0f, whole(height()), whole(x), 0.0f, height());
         }
     }
@@ -1270,7 +1284,6 @@ void Transition::waves(const TransitionState& state) {
 
 // Kind 29: the page turns over the middle column; the other side of it is the new screen.
 void Transition::pageTurn(const TransitionState& state) {
-    if (state.length == 0.0f) return;  // the exe divides by it
     const float half = whole(width() / 2), h = whole(height());
     if (state.length * 0.5f > state.passed) {
         capture_.setPart(0.0f, 0.0f, 0.0f, 0.0f, half, h);
@@ -1381,15 +1394,20 @@ void Transition::drawOver(const TransitionState& state, const TransitionScene& s
         break;
     }
     case 19:
-    case 20:
         if (lasts) waves(state);
+        break;
+    case 20:
+        if (lasts)
+            waves(state);
+        else if (effects_.rules().wavesWithoutLengthTurnPage)
+            pageTurn(state);  // behind its question for the length: the turn is no number
         break;
     case 21:
     case 22:
     case 23:
     case 24: {
         const bool across = kind <= 22;
-        const float way = lasts ? (across ? w : h) * state.value : 0.0f, shift = kind == 21 || kind == 23 ? way : -way;
+        const float way = lasts ? (across ? w : h) * state.value : 0.0f, shift = kind == 21 || kind == 23 ? 0.0f + way : 0.0f - way;  // (0 - 0 is 0, not -0)
         capture_.setPosition(across ? shift : 0.0f, across ? 0.0f : shift);
         capture_.draw(0xff);
         break;
@@ -1416,7 +1434,9 @@ void Transition::drawOver(const TransitionState& state, const TransitionScene& s
         break;
     }
     case 28: first_.drawPlain(faded); break;
-    case 29: pageTurn(state); break;
+    case 29:
+        if (lasts) pageTurn(state);
+        break;
     case 30: effects_.diagonal(capture_.view(), state.passed, length); break;
     case 31:
     case 32:
@@ -1453,7 +1473,11 @@ void Transition::drawOver(const TransitionState& state, const TransitionScene& s
             zoomBlur(second_, state.passed < middle ? 0.04f : (middle - (state.passed - middle)) * 0.04f / middle);
         }
         first_.setPosition(0.0f, 0.0f);
-        first_.draw(truncated(sine(sine(left * kPi / 510.0f) * kPi * 0.5f) * 255.0f));
+        // Kind 43 jumps past the first sine of kind 42 (Kanon.exe 0x1401edae2 to 0x1401ed871): its copy fades by one sine alone.
+        if (kind == 43)
+            first_.draw(truncated(std::fabs(sine(left * kPi / 510.0f)) * 255.0f));
+        else
+            first_.draw(truncated(std::fabs(sine(std::fabs(sine(left * kPi / 510.0f)) * kPi * 0.5f)) * 255.0f));
         break;
     case 44:
         if (effects_.rules().slats) {

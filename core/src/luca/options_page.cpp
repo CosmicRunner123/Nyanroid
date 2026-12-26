@@ -59,6 +59,8 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
             rules.rollsByTime = true;
             rules.pressHolds = true;
             rules.lineBelowSlider = true;
+            rules.drawnChoiceBox = true;
+            rules.iconNarrowsName = true;
             rules.touchIsRemembered = false;
             rules.stillMouseIsQuiet = true;
             rules.pageHasActions = true;
@@ -69,10 +71,14 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
         case LucaGame::Loopers:  // not checked in LOOPERS.exe: its code can't be read; the oldest exe that can is LUNARiA's
             rules.showsLastRow = false;
             rules.opensWithoutRows = true;
+            rules.drawnChoiceBox = true;
             rules.touchIsRemembered = false;
             rules.remembersRow = false;
             rules.mouseLeavesNone = true;
             rules.fixedBarEnds = true;
+            rules.lightNeedsFront = false;
+            rules.lightHalf = 30.0;
+            rules.lightBehind = -15.0;
             break;
         default:
             break;
@@ -94,6 +100,8 @@ OptionsPage::OptionsPage(Services& services, Host& host, const OptionsLayout& pl
         if (colour >> 24 != 0) iconNameX = -placed.rowGap;
 }
 
+// Kanon.exe 0x14004e7c0: the next row of the list (a std::deque), made new by 0x14003e7d0. The other exes have it inside
+// their row makers.
 OptionsPage::Row& OptionsPage::addRow() {
     rows_.push_back(std::make_unique<Row>());
     rows_.back()->index = static_cast<int>(rows_.size()) - 1;

@@ -85,6 +85,20 @@ public:
     // the old side of a change of the picture). | Screen
     float x();
     float y();
+    // wanted by others: the viewer keeps the look at a picture over a change of the picture (Kanon.exe 0x140072910): the
+    // five values as 0x14003e730 gives them (+0xee0, +0xf78, +0x1008, +0xda8, +0xe38, in the exe's order), and all five
+    // put back at once; where the scroll began (+0xed8, +0xedc). | CGGallery
+    struct View {
+        float x = 0.0f, y = 0.0f, zoom = 0.0f, zoomedX = 0.0f, zoomedY = 0.0f;
+    };
+    View view() {
+        View v;
+        v.zoom = read(zoom_), v.zoomedX = read(zoomedX_), v.zoomedY = read(zoomedY_), v.x = read(x_), v.y = read(y_);
+        return v;
+    }
+    void setView(const View& v) { zoom_.put(v.zoom), zoomedX_.put(v.zoomedX), zoomedY_.put(v.zoomedY), x_.put(v.x), y_.put(v.y); }
+    float startX() const { return startX_; }
+    float startY() const { return startY_; }
 
     // ---- slots
     void prepareDraw() override;  // 3. Kanon.exe 0x14021c2a0, CARTAGRA.exe 0x140281a20, LUNARiA.exe 0x1402184a0, AIR.exe 0x1402211e0

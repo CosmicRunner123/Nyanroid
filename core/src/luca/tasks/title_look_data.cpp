@@ -1,0 +1,328 @@
+// The titles of LOOPERS.exe and SummerPocketsRB.exe. Their code is encrypted on disk and was not read, so NOTHING here is
+// from their code: not checked in LOOPERS.exe, not checked in SummerPocketsRB.exe. What is here comes from
+//   Data:   the title pictures in their archives (which there are, their sizes, where they hold something), the classes and
+//           the function sizes in the plain parts of the exes;
+//   fitted: places worked out from those pictures;
+//   guess:  everything else: the order of things and the steps are Kanon.exe's, whose title has the same parts (a ground,
+//           a sheet of entries standing in a row, two pages).
+// Every number of the rules says which of the three it is. A PC screenshot of each title would settle the guesses.
+//
+// Known to be missing (the pictures are there, what the exes do with them is not known):
+//   TODO LOOPERS.exe: the title's opening (its StartEffect, vtable 0x140444c38), the pictures of the arrows, the bar, the
+//        fragments and the three lines of the extras; the page's own sounds.
+//   TODO SummerPocketsRB.exe: what is behind the entries (the game's task TitleShowAnime and two moving pictures), the rows of
+//        entries for a story that has gone on (rows 1, 2, 3 and 5 of the sheet; which state shows which is in the code), the
+//        entry of the records (the game's own task, not ported), the band of light and the bar.
+
+#include <vector>
+
+#include "nyan/luca/engine.hpp"
+#include "nyan/luca/fiber.hpp"
+#include "nyan/luca/image_list.hpp"
+#include "nyan/luca/sound_player.hpp"
+#include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/cg_gallery.hpp"
+#include "nyan/luca/tasks/chapter_select.hpp"
+#include "nyan/luca/tasks/exit.hpp"
+#include "nyan/luca/tasks/manual.hpp"
+#include "nyan/luca/tasks/music.hpp"
+#include "nyan/luca/tasks/options_menu.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
+#include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/start_effect.hpp"
+#include "nyan/luca/tasks/title_look.hpp"
+#include "nyan/luca/tasks/title_menu.hpp"
+
+namespace nyan::luca {
+
+namespace {
+
+enum class Opens { Scenario, SaveLoad, Chapters, Options, Manual, Exit, Gallery, Music, NextPage, FirstPage, Nothing };
+
+struct DataTitleRules {
+    struct Placed {
+        int id, x, y;
+    };
+    struct Cell {
+        int page;
+        Opens opens;
+        int x;             // on the screen
+        int cutX, cutRow;  // on the sheet; the row counts in entryHeight
+        int width;
+    };
+    struct Arrow {
+        int x, y;
+        ItemCut normal, over;
+    };
+
+    std::vector<Placed> back;      // from the lowest up; the first one is the picture MAIN waits for
+    int underEntries = 0;          // a band as wide as the screen, at the entries' height; 0 = none
+    int overEntries = 0;           // the same, drawn over them
+    int sheet = 0;                 // the entries
+    int overSheet = 0;             // the look under the cursor, if it has a sheet of its own
+    int glowSheet = 0;             // what glows under that look, if there is one
+    int overRows = 0;              // on the sheet itself: how many rows below the plain look the lit one is
+    int entriesY = 0, entryHeight = 0;
+    std::vector<Cell> cells;
+    int arrows = 0;                // 0: entries turn the pages
+    Arrow back1, forth;            // to the first page, to the second one
+    int music = 0;
+    bool whiteIntoScenario = false;
+    int coverGoes = 90;            // frames
+    int leaveFrames = 60, musicOut = 58;
+};
+
+// LOOPERS.exe. Data: the pictures 60047..60054 of its SYSCG (1920x1080 screen): the ground (screen-sized), the name
+// (1184x300), a sheet of ten entries in two rows of 114 (plain, lit), a band and a mask of 1920x114.
+DataTitleRules loopersTitleRules() {
+    DataTitleRules r;
+    r.back = {
+        {60049, 0, 0},      // Data: as large as the screen
+        {60050, 360, 135},  // guess: Kanon.exe's place (240, 90) on a screen 1.5 times as large
+    };
+    r.underEntries = 60052;
+    r.overEntries = 60053;
+    r.sheet = 60051;
+    r.overRows = 1;      // Data: the sheet has two rows
+    r.entryHeight = 114;  // Data: half the sheet, and the height of band and mask
+    r.entriesY = 801;     // guess: Kanon.exe's 534 of 720
+    // fitted: each cell is the word on the sheet and 38 dots on both sides (the first seven words are 76 apart); a page's
+    // cells stand side by side in the middle of the screen, as Kanon.exe's do (0x140573320). The order is the sheet's.
+    r.cells = {
+        {0, Opens::Scenario, 58, 0, 0, 233},     {0, Opens::SaveLoad, 291, 233, 0, 208}, {0, Opens::Chapters, 499, 441, 0, 314},
+        {0, Opens::Options, 813, 755, 0, 300},   {0, Opens::Manual, 1113, 1055, 0, 291}, {0, Opens::NextPage, 1404, 1346, 0, 275},
+        {0, Opens::Exit, 1679, 1621, 0, 182},
+        {1, Opens::Gallery, 566, 1820, 0, 303},  {1, Opens::Music, 869, 2155, 0, 235},   {1, Opens::FirstPage, 1104, 2422, 0, 250},
+    };
+    r.music = 100001;  // guess: the first track. Which one the title plays is in the code.
+    r.whiteIntoScenario = false;  // guess: LUNARiA.exe's, the nearest exe in time
+    return r;
+}
+
+// SummerPocketsRB.exe. Data: the pictures 60088..60096 of its SYSCG: three sheets of 1920x456 with the same six rows of 76
+// (light, dark, a white glow), two screen-sized pictures with one line at the bottom, arrows of 68x68 (two by two).
+DataTitleRules summerPocketsTitleRules() {
+    DataTitleRules r;
+    r.back = {
+        {60090, 0, 0},  // Data: as large as the screen. guess: that it is the first of the two that is shown
+    };
+    r.sheet = 60092;
+    r.overSheet = 60094;  // guess: the dark sheet is the look under the cursor
+    r.glowSheet = 60095;  // guess: and the white one glows under it, as Kanon.exe's third row does
+    r.entryHeight = 76;   // Data: the rows of the sheets
+    r.entriesY = 801;     // guess: Kanon.exe's 534 of 720
+    // fitted: the sheets are as wide as the screen and every row is centred, so an entry stands where it is on the sheet;
+    // a cell is the word and half the gap to its neighbours (80 dots in row 0, 90 in row 4). Row 0 is a new game's; the
+    // other rows: see the top of this file.
+    r.cells = {
+        {0, Opens::Scenario, 176, 176, 0, 300}, {0, Opens::SaveLoad, 476, 476, 0, 279}, {0, Opens::Options, 755, 755, 0, 362},
+        {0, Opens::Manual, 1117, 1117, 0, 360}, {0, Opens::Exit, 1477, 1477, 0, 268},
+        {1, Opens::Gallery, 420, 420, 4, 380},  {1, Opens::Music, 800, 800, 4, 330},    {1, Opens::Nothing, 1130, 1130, 4, 370},
+    };
+    r.arrows = 60088;
+    // fitted: as Kanon.exe's arrows stand to its rows: one at the right end of the first page, one left of the second.
+    r.back1 = {352, 805, {0, 0, 68, 68}, {0, 68, 68, 68}};
+    r.forth = {1745, 805, {68, 0, 68, 68}, {68, 68, 68, 68}};
+    r.music = 100076;  // fitted: the track the archive names as this release's title piece
+    r.whiteIntoScenario = true;  // guess: Kanon.exe's, one month older
+    return r;
+}
+
+class DataTitleLook final : public TitleLook {
+public:
+    DataTitleLook(TitleMenu& title, DataTitleRules rules) : TitleLook(title), rules_(std::move(rules)) {}
+
+    void listFiles(FileList& files) override {
+        files.add(FileKind::Music, rules_.music);
+        for (const auto& picture : rules_.back) files.add(FileKind::Images, picture.id);
+        for (const int id : {rules_.underEntries, rules_.overEntries, rules_.sheet, rules_.overSheet, rules_.glowSheet, rules_.arrows})
+            if (id != 0) files.add(FileKind::Images, id);
+    }
+
+    // guess: Kanon.exe's order (0x1403223b0).
+    void draw() override {
+        title_.back.draw();
+        if (title_.itemsShown) {
+            if (underEntries_) underEntries_->draw(255);
+            if (!title_.list.pages.empty()) title_.list.draw(255);
+        }
+        title_.front.draw();
+    }
+
+    int music() override { return rules_.music; }
+
+    void layOut() override;
+    void appear(StartEffect& effect) override;
+
+    // guess: Kanon.exe's (in 0x14031fdc0), LUNARiA.exe's colour for LOOPERS.exe.
+    void leaveForScenario() override {
+        Fader<int>& over = rules_.whiteIntoScenario ? engine_.app().whiteOver() : engine_.app().blackOver();
+        over.put(255);
+        over.rise(rules_.leaveFrames);
+        engine_.sound->music().stop(rules_.musicOut);
+        for (;;) {
+            over.look(engine_.motion, engine_.motionRules);
+            if (!over.busy()) break;
+            yield();
+        }
+    }
+    int startColour() const override { return rules_.whiteIntoScenario ? kWhite : kBlack; }
+
+private:
+    Task* taskOf(Opens opens) const;
+    void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
+
+    DataTitleRules rules_;
+    PicturePointer<Image> underEntries_, overEntries_;
+};
+
+Task* DataTitleLook::taskOf(Opens opens) const {
+    switch (opens) {
+        case Opens::Scenario: return &engine_.script();
+        case Opens::SaveLoad: return &engine_.saveLoad();
+        case Opens::Chapters: return &engine_.chapterSelect();
+        case Opens::Options: return &engine_.optionsMenu();
+        case Opens::Manual: return &engine_.manual();
+        case Opens::Exit: return &engine_.exit();
+        case Opens::Gallery: return &engine_.cgGallery();
+        case Opens::Music: return &engine_.music();
+        case Opens::NextPage:
+        case Opens::FirstPage:
+        case Opens::Nothing: break;
+    }
+    return nullptr;
+}
+
+// guess: the shape of Kanon.exe 0x14031d770.
+void DataTitleLook::layOut() {
+    ItemSelect& list = title_.list;
+    bool first = true;
+    for (const auto& placed : rules_.back) {
+        Image* picture = title_.back.open(placed.id);
+        if (!picture) continue;
+        picture->setPlace(placed.x, placed.y);
+        if (first) title_.ground = title_.back.track(*picture);
+        first = false;
+        picture->show();
+    }
+    const auto band = [this](int id) {
+        PicturePointer<Image> pointer;
+        if (id == 0) return pointer;
+        if (Image* picture = title_.menuPictures.open(id)) {
+            picture->setPlace(0, rules_.entriesY);
+            picture->show();
+            pointer = title_.menuPictures.track(*picture);
+        }
+        return pointer;
+    };
+    underEntries_ = band(rules_.underEntries);
+    const Image* sheet = title_.menuPictures.open(rules_.sheet);
+    const Image* overSheet = rules_.overSheet != 0 ? title_.menuPictures.open(rules_.overSheet) : nullptr;
+    const Image* glowSheet = rules_.glowSheet != 0 ? title_.menuPictures.open(rules_.glowSheet) : nullptr;
+    overEntries_ = band(rules_.overEntries);
+
+    const auto height = static_cast<int16_t>(rules_.entryHeight);
+    for (const auto& cell : rules_.cells) {
+        while (static_cast<int>(list.pages.size()) <= cell.page) list.addPage();
+        ItemSelect::Page& page = *list.pages[static_cast<size_t>(cell.page)];
+        const auto cut = [&](int row) {
+            return ItemCut{static_cast<int16_t>(cell.cutX), static_cast<int16_t>(row * rules_.entryHeight),
+                           static_cast<int16_t>(cell.width), height};
+        };
+        const ItemCut plain = cut(cell.cutRow), lit = cut(cell.cutRow + rules_.overRows);
+        ItemSelect::Item& item = page.add(cell.x, rules_.entriesY, sheet, plain, overSheet, lit, glowSheet, glowSheet ? lit : ItemCut{});
+        item.choice.task = taskOf(cell.opens);
+        item.choice.value2 = kUnset;
+        item.choice.text[1].clear();
+        item.sound = item.soundAfter = 0;
+        // What each task is started with: Kanon.exe 0x14031d770 and LUNARiA.exe 0x14031c440 agree on these.
+        switch (cell.opens) {
+            case Opens::Scenario:
+                item.choice.value = 0;
+                item.choice.text[0] = firstScript();
+                break;
+            case Opens::SaveLoad:
+            case Opens::Manual: item.choice.value = 1; break;
+            case Opens::NextPage:
+                item.choice.value = kUnset;
+                item.onDecided = [&list](ItemSelect::Item&) { list.turnByNumber(1, false); };
+                break;
+            case Opens::FirstPage:
+                item.choice.value = kUnset;
+                item.onDecided = [&list](ItemSelect::Item&) { list.turnByNumber(-1, false); };
+                break;
+            case Opens::Nothing:
+                // TODO SummerPocketsRB.exe: the records (the game's task RecordList). The entry is seen and can't be chosen.
+                item.choice.value = kUnset;
+                item.usable = false;
+                break;
+            default: item.choice.value = 0; break;
+        }
+        item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawEntry(one, cursor); };
+    }
+
+    for (const auto& page : list.pages) page->layout.wrapX = 0;
+    list.pageWidth = title_.width;
+    if (rules_.arrows != 0) {
+        list.cursorTurnsPages = true;
+        const Image* arrows = title_.back.open(rules_.arrows);
+        std::vector<ItemSelect::ItemSource> sources(2);
+        const DataTitleRules::Arrow* places[2] = {&rules_.back1, &rules_.forth};
+        for (size_t i = 0; i < sources.size(); ++i) {
+            ItemSelect::ItemSource& source = sources[i];
+            source.used = true;
+            source.x = places[i]->x;
+            source.y = places[i]->y;
+            source.normal = arrows;
+            source.normalCut = places[i]->normal;
+            source.overCut = places[i]->over;
+            source.value = source.value2 = kUnset;
+        }
+        list.setTurnButtons(sources);
+    }
+    list.afterDraw = [this](ItemSelect&) {
+        if (overEntries_) overEntries_->draw(255);
+    };
+    list.goTo(title_.place);
+    list.enter();
+}
+
+// guess: Kanon.exe 0x140324110; without a picture that glows, the lit look alone.
+void DataTitleLook::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
+    const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 255; };
+    if (item.index != cursor.item || !item.over) {
+        if (item.normal) item.normal->drawPlain(strength());
+        return;
+    }
+    const int alpha = strength();
+    if (item.pressed) item.pressed->drawPlain(title_.list.glow(cursor) * alpha / 255);
+    item.over->drawPlain(alpha);
+}
+
+// guess: Kanon.exe 0x14031f200 as it runs when the title has been open before: the screen stays covered while the title is
+// made ready under it, then the cover goes. (SummerPocketsRB.exe has no class StartEffect at all; what it has instead is in
+// its MAIN, 0x1403815c0, 8849 bytes against Kanon.exe's 8128.)
+void DataTitleLook::appear(StartEffect& effect) {
+    ImageList& pictures = effect.pictures;
+    Image* cover = pictures.open(engine_.screen().coveringPicture() == kWhite ? kWhite : kBlack);
+    if (cover) cover->show();
+    colourFadesOff();
+    effect.stage = 1;
+    do yield();
+    while (effect.stage == 1);
+    if (cover) cover->fadeOut(rules_.coverGoes);
+    while (fading(cover)) yield();
+    pictures.unlink();
+    effect.done = true;
+}
+
+}  // namespace
+
+std::unique_ptr<TitleLook> loopersTitleLook(TitleMenu& title) { return std::make_unique<DataTitleLook>(title, loopersTitleRules()); }
+
+std::unique_ptr<TitleLook> summerPocketsTitleLook(TitleMenu& title) {
+    return std::make_unique<DataTitleLook>(title, summerPocketsTitleRules());
+}
+
+}  // namespace nyan::luca

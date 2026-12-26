@@ -54,6 +54,8 @@ ItemSelectRules itemSelectRulesFor(LucaGame game) {
     r.closingClearsFlags = air || cartagra;
     r.placesBeforeStep = cartagra;
     // ---- item_select_main.cpp
+    r.blockedStaysBeginning = r.hoverOnlyMoves = r.carriesItems = r.scrollsByDrawnBar = r.runsByTime = r.dragsFromInner = cartagra;
+    r.pressGoesByStart = r.wheelIsKept = r.keysStartAtMouse = r.waitCanBeTakenBack = r.tapDecidesWhatIsHit = cartagra;
     r.centresSideways = cartagra;
     // ---- item_select_layout.cpp
     r.turnHasFrames = lunaria || cartagra;
@@ -113,7 +115,7 @@ void ItemSelect::Item::take(const ItemSource& source) {
 // its areas link themselves to the running task: they live as long as the page.
 ItemSelect::Page::Page(ItemSelect& owner) : list(owner), pictures(std::make_unique<ImageList>(owner.services())) {
     pictures->noAutoLink = true;
-    touch.noAutoLink = true;
+    touch.noAutoLink = touchFixed.noAutoLink = true;
     cursor.page = this;
     cursor.since = cursor.moved = cursor.decidedAt = owner.services().clock->counter();
 }
@@ -220,6 +222,10 @@ void ItemSelect::start() {
         begins = true;
         if (!running) {
             if (task != nullptr) {
+                // CARTAGRA.exe 0x14028cd00.
+                for (auto& one : pages)
+                    if (task->parts.first != nullptr)
+                        for (Item& item : one->items) item.choice.how = {};
                 for (ObjectLink* part = task->parts.first; part != nullptr; part = part->next()) {
                     if (auto* screen = dynamic_cast<SlideScreen*>(part)) {
                         slide = screen;

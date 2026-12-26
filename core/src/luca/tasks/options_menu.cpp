@@ -283,7 +283,7 @@ void rulesOfKanonAndAir(OptionsMenuRules& r) {
     r.notePad = 12;
     r.noteGap = 7;
     r.noteRadius = 8;
-    r.mouseRowHeight = 57;
+    r.basicRowHeight = r.mouseRowHeight = 57;  // task +0x60c4, AIR.exe +0x6424
     r.voicePage = {64, 60, 9, -1, 30, 46};
     r.arrowRight = {266, 2, 76, 61};
     r.arrowLeft = {346, 2, 76, 61};
@@ -350,32 +350,28 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.basic[2].text = at(0x492710, 0x4928c0, 0x492850);
             r.basic[3].text = at(0x492990, 0x492930, 0x492a30);
             r.drag = {at(0x492b40, 0x492c40, 0x492be0), at(0x492ce0, 0x492c90, 0x492e10)};
-            // The first pair is the one AIR.exe 0x1403053d0 takes with the jumps' goal at its default (run in the interpreter).
-            r.flickChoice = {at(0x492d70, 0x492ed0, 0x492e70), at(0x492f90, 0x492f40, 0x4930a0)};
-            // guess: which of the other two pairs is for both and which for jump points; taken in the order of the code.
+            // AIR.exe 0x1403053d0, read at 0x140305c6e to 0x140305dc8: the first pair if the goal is 0 or has bit 1 without
+            // bit 0, the second with both bits, the third without bit 1. (Run in the interpreter the goal is 0, hence the
+            // first pair there.)
+            r.flickPoint = {at(0x492d70, 0x492ed0, 0x492e70), at(0x492f90, 0x492f40, 0x4930a0)};
             r.flickBoth = {at(0x493000, 0x493140, 0x4930e0), at(0x493200, 0x4931b0, 0x493310)};
-            r.flickPoint = {at(0x493280, 0x4933c0, 0x493360), at(0x493490, 0x493440, 0x493500)};
+            r.flickChoice = {at(0x493280, 0x4933c0, 0x493360), at(0x493490, 0x493440, 0x493500)};
+            r.flickNothingIsPoint = true;
             r.text1Notes = {at(0x493870, 0x4937e0, 0x4939d0), at(0x493950, 0x493b00, 0x493a90)};
             // AIR.exe 0x140307c20, the same code as Kanon.exe 0x140308540 (qd.py: ratio 1.000), read in its order.
             r.whiteWindowEnd = at(0x4934f8, 0x493548, 0x493540);
             r.otherWindowEnd = at(0x493558, 0x493550, 0x493558);
-            // TODO AIR.exe 0x140304770 (the notes of Basic) looks for a fourth row, which Kanon.exe 0x140305410 doesn't: not
-            // read. The left arrow's cut, the turn buttons' places and cuts (0x14056c718, 0x14056c768, 0x14047a910) are the
-            // same numbers as Kanon.exe's.
+            // AIR.exe 0x140304770 (the notes of Basic) has a fourth note, for the row of the skipping speed, as LUNARiA.exe
+            // 0x1403023d0 does; its page has no such row and AIR.exe 0x140303620 gives the note no text, so nothing is seen
+            // of it. An English one would stand 5 lower.
+            r.basic[4].box.englishDown = 5;
+            // The left arrow's cut, the turn buttons' places and cuts (0x14056c718, 0x14056c768, 0x14047a910) are the same
+            // numbers as Kanon.exe's.
             r.complete = true;
             break;
         case LucaGame::Lunaria:
-            // TODO LUNARiA.exe: START 0x1402ff5a0, the turn buttons 0x140300130, slot 78 0x1402ff2b0 (names with the
-            // platform and the screen's width), the pages 0x140301560, 0x1403030f0, 0x140304200 and their notes
-            // 0x1403023d0, 0x140303ee0, 0x140305d30 are not ported. What is here was read as data only.
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfLunaria(layout, list, foot); };
-            r.turn = OptionsMenuRules::Turn::InMargin;
-            r.tabHeight = 98;
-            // Static data 0x14001f6f0.
-            r.tabsFrom = {432, 432, 432};
-            r.tabWidths = {{{110, 188, 192, 172, 142, 210, 140, 140, 172},
-                            {142, 140, 150, 162, 146, 220, 168, 158, 180},
-                            {216, 174, 180, 154, 152, 154, 150, 154, 132}}};
+            optionsMenuRulesOfLunaria(r);
             break;
         case LucaGame::Cartagra:
             // TODO CARTAGRA.exe: START 0x1403641a0, the turn buttons 0x140365120, slot 3 0x140365cf0, slot 78 0x140363fa0, the
@@ -557,12 +553,13 @@ void OptionsMenu::beforeFibers() {
     if (engine_.languageIndicator().nextLanguage()) sample_.restart();
 }
 
-// Slot 77. Kanon.exe 0x1403022b0, AIR.exe 0x1403013e0 (the same): a long piece of work elsewhere has time to bring one of
+// Slot 77. Kanon.exe 0x1403022b0, AIR.exe 0x1403013e0 (the same), LUNARiA.exe's 78: 0x1402ff2b0 (eight pictures, two of them
+// named with the platform and the screen's width: longStepName()): a long piece of work elsewhere has time to bring one of
 // the screen's pictures into memory; it makes a picture, opens it and lets it go.
 void OptionsMenu::onLongStep(int step, int /*percent*/) {
     if (step < 0 || step >= static_cast<int>(rules.longSteps.size())) return;
     Image picture(engine_);
-    const std::optional<int> id = engine_.files->find(FileKind::Images, pictureName(rules.longSteps[static_cast<size_t>(step)]));
+    const std::optional<int> id = engine_.files->find(FileKind::Images, longStepName(rules.longSteps[static_cast<size_t>(step)]));
     // guess: the picture's slot at +0x48, which the exe calls after naming it, is taken as "load it now".
     if (id && *id >= 0) picture.open(*id, true);
 }
@@ -584,14 +581,16 @@ void OptionsMenu::setCartagraDrawing() {
 
 // ---- START ------------------------------------------------------------------------------------------------------------
 
-// Slot 14. Kanon.exe 0x1403023e0, AIR.exe 0x140301510 (the same but for the numbers of the pictures).
+// Slot 14. Kanon.exe 0x1403023e0, AIR.exe 0x140301510 (the same but for the numbers of the pictures). LUNARiA.exe
+// 0x1402ff5a0: no picture for the sample's window and none for a pressed tab, narrower notes, hints of its own colour, the
+// turn buttons placed here; it also works out the tabs' widths here, which the rules hold as they come out.
 void OptionsMenu::onStart() {
     if (!rules.complete) fail("Luca System: the options screen of this game is not written yet (see optionsMenuRulesFor)");
     takesInput = true;
     tasks().findActive();
     // (The exe reads the clock here and does nothing with it.)
     openPictures();
-    noteWidth_ = layout_.viewWidth;
+    noteWidth_ = layout_.viewWidth - width * rules.noteNarrower / 0x500;  // LUNARiA.exe 0x1402ffb4b: 20 of 1280
 
     furnish(list_);
     makeBasicPage();
@@ -607,6 +606,7 @@ void OptionsMenu::onStart() {
 
     hints_.setUp(GuideButtons::kRight, true);
     hints_.add(kCloseHint, bit(Key::X), engine_.dialog().fixedText(FixedText::HintClose));
+    if (rules.hintColour != 0) hints_.setColours(rules.hintColour, rules.hintColour);  // LUNARiA.exe 0x14021bbb0
     // The pages' own hints get the colours of this row (0x14021fd80, written out).
     for (const auto& page : list_.optionsPages) page->hints.copyColours(hints_);
 
@@ -627,8 +627,10 @@ void OptionsMenu::openPictures() {
     };
     sample_.background.open(find(rules.sampleBackground));
     sample_.background.setPlace2(0, -1);
-    sample_.window.open(find(rules.sampleWindow));
-    sample_.window.setPlace2(0, -1);
+    if (rules.sampleWindow != 0) {  // LUNARiA.exe has none: the window is a plain box
+        sample_.window.open(find(rules.sampleWindow));
+        sample_.window.setPlace2(0, -1);
+    }
     if (Image* picture = pictures_.open(pictureName(rules.preview))) picturePreview_ = pictures_.track(*picture);
 
     if (Image* picture = pictures_.open(rules.background)) {
@@ -637,7 +639,9 @@ void OptionsMenu::openPictures() {
     }
     if (Image* picture = pictures_.open(rules.allTabs)) tabsShown_ = pictures_.track(*picture);
     if (Image* picture = pictures_.open(rules.tabsOver[0])) tabsOver_[0] = pictures_.track(*picture);
-    if (Image* picture = pictures_.open(rules.tabsPressed)) tabsPressed_ = pictures_.track(*picture);
+    if (rules.tabsPressed != 0) {  // LUNARiA.exe has none
+        if (Image* picture = pictures_.open(rules.tabsPressed)) tabsPressed_ = pictures_.track(*picture);
+    }
     if (tabsShown_) tabsShown_->show();
 
     layout_.place(width, height);  // 0x14003eaf0, which also forgets that a voice was tried (0x140583aac)
@@ -665,7 +669,7 @@ void OptionsMenu::addTabs() {
             source.over = over;
             source.pressed = pressed;
             source.overCut = cut;
-            source.pressedCut = cut;
+            if (rules.tabsPressed != 0) source.pressedCut = cut;  // LUNARiA.exe 0x1402ff5a0 leaves both empty
             list_.addPageButton(language, source);
             x += w;
         }
@@ -674,9 +678,11 @@ void OptionsMenu::addTabs() {
     }
 }
 
-// Kanon.exe 0x140302fe0, AIR.exe 0x140302260.
+// Kanon.exe 0x140302fe0, AIR.exe 0x140302260, LUNARiA.exe 0x140300130.
 void OptionsMenu::placeTurnButtons() {
-    if (rules.turn != OptionsMenuRules::Turn::BesideRows) return;  // TODO LUNARiA.exe 0x140300130, CARTAGRA.exe 0x140365120
+    if (rules.turn == OptionsMenuRules::Turn::OwnPicture) return;  // TODO CARTAGRA.exe 0x140365120
+    const bool inMargin = rules.turn == OptionsMenuRules::Turn::InMargin;
+    if (inMargin) placeTurnButtonsInMargin();
     std::vector<ItemSelect::ItemSource> buttons(2);
     for (size_t i = 0; i < 2; ++i) {
         ItemSelect::ItemSource& source = buttons[i];
@@ -685,6 +691,7 @@ void OptionsMenu::placeTurnButtons() {
         source.x = place[0];
         source.y = place[1];
         source.normal = &sheet_;
+        if (inMargin) source.over = &sheet_;  // Kanon.exe gives none: the item takes the other cut of the same picture
         source.normalCut = rules.turnCut[i];
         source.overCut = rules.turnCutOver[i];
         source.value = source.value2 = kUnset;
@@ -707,7 +714,7 @@ int OptionsMenu::shownTab() const {
     return list_.pressedPageButton >= 0 ? list_.pressedPageButton : list_.page;
 }
 
-// Kanon.exe 0x14030ecd0, AIR.exe 0x140302100.
+// Kanon.exe 0x14030ecd0, AIR.exe 0x140302100, LUNARiA.exe 0x14030dc30 (the same).
 void OptionsMenu::drawTab(ItemSelect::Item& item) {
     const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 0xff; };  // 0x140062070
     if (shownTab() == item.index) {
@@ -733,7 +740,7 @@ void OptionsMenu::drawTab(ItemSelect::Item& item) {
     item.over->draw(0xff);
 }
 
-// Kanon.exe 0x14030ec20: its other cut while the pointer is on it, or the first pointer is held down on it.
+// Kanon.exe 0x14030ec20, LUNARiA.exe 0x14007d6e0, AIR.exe 0x14030e4b0: its other cut while the pointer is on it, or the first pointer is held down on it.
 void OptionsMenu::drawTurnButton(ItemSelect::Item& item) {
     bool over = item.touched;
     if (!over) {
@@ -772,8 +779,8 @@ void OptionsMenu::main() {
         if (slide_.state >= SlideScreen::Resting) tellParent();
         if (slide_.state == SlideScreen::SlidingOut || slide_.state == SlideScreen::SlidingBack) break;
     }
-    // CARTAGRA.exe takes a channel of the game's own for it if its archive of kind 7 has the sound (0x1401284f0).
-    engine_.sound->system().play({.id = 2, .mode = -1});
+    // CARTAGRA.exe takes its second channel for it if the system sounds' table 7 says so (0x1401284f0): playSystem().
+    engine_.sound->playSystem(2);
     engine_.images->framesStandStill = false;
     bool voiceTried = false;
     for (const auto& page : list_.optionsPages) voiceTried = voiceTried || page->voiceTried;
@@ -818,7 +825,8 @@ void OptionsMenu::tellParent() {
     if (opener == &engine_.systemMenu()) engine_.systemMenu().cursorAfterOptions();
 }
 
-// Slot 18. Kanon.exe 0x1403039b0, AIR.exe 0x140302ce0 (the same).
+// Slot 18. Kanon.exe 0x1403039b0, AIR.exe 0x140302ce0, LUNARiA.exe 0x140300b10 (the same; LUNARiA.exe's drawing step has
+// the number 8 where the others have 7).
 void OptionsMenu::draw(DrawStep step) {
     if (step != DrawStep::Menu) return;
     // (+0x4118, a picture the screen could have been drawn into, is drawn instead if it is shown; nothing ever makes it.)
@@ -838,7 +846,7 @@ void OptionsMenu::draw(DrawStep step) {
     list_.draw(0xff);
 }
 
-// Slot 26. Kanon.exe 0x140303b00, AIR.exe 0x140302e30.
+// Slot 26. Kanon.exe 0x140303b00, AIR.exe 0x140302e30, LUNARiA.exe 0x140300c60.
 void OptionsMenu::resetFields() {
     lastPlace_ = list_.where();
     sample_.unlink();
@@ -870,9 +878,12 @@ void OptionsMenu::drawNote(OptionsPage& page, LanguageTexts& note, const Options
 
 // ---- Basic --------------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x140304340, AIR.exe 0x140303620.
+// Kanon.exe 0x140304340, AIR.exe 0x140303620, LUNARiA.exe 0x140301560. The first two make the page's rows as low as those of
+// the page Mouse (0x1403043f5); LUNARiA.exe doesn't, and has a fourth note, which has no English or Chinese text.
 void OptionsMenu::makeBasicPage() {
-    OptionsPage& page = makePage(OptionsTab::Basic);
+    OptionsPage& page = makePage(OptionsTab::Basic, [this](OptionsPage& p) {
+        if (rules.basicRowHeight != 0) p.rowHeight = rules.basicRowHeight;
+    });
     for (size_t i = 0; i < rules.basic.size(); ++i) {
         if (rules.basic[i].text.empty()) continue;
         setUpNote(basicNotes_[i], 3);
@@ -881,15 +892,16 @@ void OptionsMenu::makeBasicPage() {
     page.onDraw = [this](OptionsPage& p) { drawBasicNotes(p); };
 }
 
-// Kanon.exe 0x140305410. TODO AIR.exe 0x140304770 looks for a fourth row; what it does with it was not read.
+// Kanon.exe 0x140305410; LUNARiA.exe 0x1403023d0 and AIR.exe 0x140304770 also have a note for the row of the skipping speed,
+// which is on neither's page.
 void OptionsMenu::drawBasicNotes(OptionsPage& page) {
     const int rows = static_cast<int>(page.rows().size());
     const int rumble = rowOf(page, &options().rumble);
     // Without a controller the row is grey. (The exe doesn't ask whether the row is there, either.)
     if (rumble < rows) page.row(rumble).grey = engine_.parts->pad() == PadKind::None;  // 0x140bfb528
     const std::array<const int*, 5> settings{&options().keepVoice, nullptr, &options().firstCursor, &options().rumble, &options().skipSpeed};
-    // In the exe's order: the voice, the cursor, the rumble.
-    for (const size_t i : {size_t{0}, size_t{2}, size_t{3}}) {
+    // In the exe's order: the voice, the cursor, the rumble, the skipping speed.
+    for (const size_t i : {size_t{0}, size_t{2}, size_t{3}, size_t{4}}) {
         if (rules.basic[i].text.empty() || page.selected != rowOf(page, settings[i])) continue;
         drawNote(page, basicNotes_[i], rules.basic[i].box);
     }
@@ -897,7 +909,7 @@ void OptionsMenu::drawBasicNotes(OptionsPage& page) {
 
 // ---- Touch --------------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x140305d50, AIR.exe 0x1403053d0.
+// Kanon.exe 0x140305d50, AIR.exe 0x1403053d0, LUNARiA.exe 0x1403030f0.
 void OptionsMenu::makeTouchPage() {
     OptionsPage& page = makePage(OptionsTab::Touch);
     page.addHint(OptionsPage::kHelp);
@@ -909,7 +921,12 @@ void OptionsMenu::makeTouchPage() {
     touchNotes_[1].setTexts(words(rules.drag[1]));
     // What a flick outside of the message window jumps to.
     const uint32_t goal = static_cast<uint32_t>(jumpGoal());
-    const std::array<ExeTexts, 2>& flick = (goal & 2) != 0 && (goal & 1) != 0 ? rules.flickBoth : (goal & 2) == 0 ? rules.flickChoice : rules.flickPoint;
+    // (AIR.exe looks at the low 16 bits for "nothing", 0x140305c6e.)
+    const bool nothingIsPoint = rules.flickNothingIsPoint && (goal & 0xffff) == 0;
+    const std::array<ExeTexts, 2>& flick = nothingIsPoint                        ? rules.flickPoint
+                                           : (goal & 2) != 0 && (goal & 1) != 0 ? rules.flickBoth
+                                           : (goal & 2) == 0                    ? rules.flickChoice
+                                                                                : rules.flickPoint;
     touchNotes_[2].setTexts(words(flick[0]));
     touchNotes_[3].setTexts(words(flick[1]));
 
@@ -933,7 +950,7 @@ void OptionsMenu::showLanguagesHint(OptionsPage& page) {
     page.hints.setState(OptionsPage::kRowAction, shown ? GuideButtons::kUsable : GuideButtons::kHidden);
 }
 
-// Kanon.exe 0x140306a50, AIR.exe 0x140306070: each of the first four rows has its note. The widest text of all of them, in
+// Kanon.exe 0x140306a50, AIR.exe 0x140306070, LUNARiA.exe 0x140303ee0: each of the first four rows has its note. The widest text of all of them, in
 // any language, stands in the middle of the box.
 void OptionsMenu::drawTouchNotes(OptionsPage& page) {
     if (static_cast<uint32_t>(page.selected) < 4) {
@@ -948,10 +965,15 @@ void OptionsMenu::drawTouchNotes(OptionsPage& page) {
 
 // ---- Text 1 -------------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x140306d20, AIR.exe 0x140306340.
+// Kanon.exe 0x140306d20, AIR.exe 0x140306340, LUNARiA.exe 0x140304200.
 void OptionsMenu::makeText1Page() {
-    OptionsPage& page = makePage(OptionsTab::Text1);
     const std::vector<OptionRow>& rows = optionsTabRows(engine_.game, OptionsTab::Text1).rows;
+    // The second row of the font stands where the first one does: after the first the exes step back by a row
+    // (Kanon.exe 0x140306d20 at "+0x2f48 -= +0x2f30 + rowGap", CARTAGRA.exe 0x14036a0c0, LUNARiA.exe 0x140304200,
+    // AIR.exe 0x140306340 the same).
+    OptionsPage& page = makePage(OptionsTab::Text1, {}, [&rows](OptionsPage& p, size_t row) {
+        if (rows[row].maker == OptionRow::Maker::ChoicesByWidth) p.nextY -= p.rowHeight + p.rowGap;
+    });
     // The font has two rows, of which one is there: the first for Japanese and English, the one below it for Chinese
     // (Kanon.exe 0x14030ebf0, 0x14030ebc0).
     for (size_t i = 0; i + 1 < rows.size(); ++i) {
@@ -960,11 +982,11 @@ void OptionsMenu::makeText1Page() {
         page.row(static_cast<int>(i) + 1).hidden = [this] { return static_cast<uint32_t>(engine_.language) - 2u >= 2u; };
         break;
     }
-    // The colour of texts read before, only while they have one (0x14030eb60); the words at its ends follow the window.
+    // The colour of texts read before, only while they have one (0x14030eb60, LUNARiA.exe 0x14030db50); the words at its ends follow the window.
     const int colour = rowOf(page, &options().readColour);
     if (colour < static_cast<int>(page.rows().size())) {
         OptionsPage::Row& row = page.row(colour);
-        row.hidden = [this] { return options().readTexts == 0; };
+        row.hidden = [this] { return options().readTexts == rules.readColourHiddenAt; };
         row.onFrame = [this](OptionsPage::Row& r) { nameReadColours(r); };
     }
 
@@ -975,7 +997,7 @@ void OptionsMenu::makeText1Page() {
     list_.pages.back()->afterDraw = [this](ItemSelect::Page& p) { drawSample(p, 1); };  // 0x14030ea10
 }
 
-// Kanon.exe 0x140308540, AIR.exe 0x140307c20: the first and the twenty-first choice of the row are its two ends.
+// Kanon.exe 0x140308540, AIR.exe 0x140307c20, LUNARiA.exe 0x140305d30: the first and the twenty-first choice of the row are its two ends.
 void OptionsMenu::nameReadColours(OptionsPage::Row& row) {
     const bool white = engine_.style->box[0] == 0xffffffff;  // 0x14164072c
     const OptionsPage::Texts ends = words(white ? rules.whiteWindowEnd : rules.otherWindowEnd);

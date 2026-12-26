@@ -79,6 +79,17 @@ public:
     // TaskRules::afterBackToTitle is false for it.
     void afterBackToTitle() override { scenePlaying_ = false; }
 
+    // ---- wanted by others: what every page's slot 18 draws of the base's own pictures (+0x6260, +0x6298, +0x62d0, +0x6308,
+    // which 0x14007be70 opens). Not implemented yet. | CGGallery::draw (Kanon.exe 0x140074950)
+    // How much has been seen, in percent (percentSeen), with its caption: the one for everything (group -1) or the one for
+    // a single group, at x, y. Kanon.exe 0x14007d290.
+    void drawSeen(int x, int y, int group);
+    // "page / pages" under a list of more than one page; y: the height the row is counted from. Kanon.exe 0x14007d770.
+    void drawPageNumber(int y, int page, int pages);
+    // One cell of a row of cells `width` wide in a picture, the cell `index`, at x, y; afterwards the picture's source
+    // begins where it did. Kanon.exe 0x14007d600.
+    static void drawCell(Image* picture, int x, int y, int width, int index);
+
     // Set by the engine before the first frame.
     SceneStage* stage = nullptr;
 

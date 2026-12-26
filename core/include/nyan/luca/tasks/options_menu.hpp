@@ -5,6 +5,8 @@
 // below. A page changes the settings at once; what a setting does is read by whoever uses it.
 //
 // options_menu.cpp:       the task itself, and the pages Basic, Touch and Text 1 (Kanon.exe 0x140302200 to 0x140308900)
+// options_menu_lunaria.cpp: what only LUNARiA.exe does (0x1402ff240 to 0x140305d30): its rules, its turn buttons, the names of
+//                         the pictures it brings into memory beforehand
 // options_menu_pages.cpp: the pages Text 2, Sound, Voice, Keyboard, Mouse and System, and what the settings of keys, mouse and
 //                         touch do to the input (Kanon.exe 0x140308900 to 0x14030f3a0)
 
@@ -104,6 +106,7 @@ struct OptionsMenuRules {
     uint32_t sheet = 0;                      // boxes, knobs, arrows
     uint32_t knob = 0;                       // a slider's knob has a picture of its own
     uint32_t platform = 0;                   // names with "%s" and "%d" get this word and the screen's width
+    uint32_t hintColour = 0;                 // of the row of hints, top and bottom (LUNARiA.exe 0x1402ff5a0); 0 = the game's
     std::vector<uint32_t> longSteps;         // onLongStep(): which name is opened at which step
 
     // ---- tabs and turn buttons
@@ -152,6 +155,12 @@ struct OptionsMenuRules {
     // A size is said for pictures of arrows on the page Touch.
     OptionsDrawing::Cut arrowRight, arrowLeft;
     bool touchLanguages = true;              // two fingers can open the choice of languages: there is a hint for it
+    // A flick that jumps to nothing (the goal 0) has the notes of the jump points; else those of the choices.
+    // AIR.exe 0x1403053d0 at 0x140305c6e.
+    bool flickNothingIsPoint = false;
+    // The row for the colour of read texts is hidden while Options::readTexts is this: Kanon.exe 0x14030eb60 (0),
+    // LUNARiA.exe 0x14030db50 (1), where the setting is a switch that is on at 0.
+    int readColourHiddenAt = 0;
     // The words at both ends of the row for the colour of read texts, on a white window and on another.
     ExeTexts whiteWindowEnd, otherWindowEnd;
 
@@ -161,6 +170,8 @@ struct OptionsMenuRules {
     std::array<int, 6> voicePage{};          // +0x264cc to +0x264dc and +0x264e4
 };
 OptionsMenuRules optionsMenuRulesFor(LucaGame game);
+// LUNARiA.exe's, but for `look` (options_menu_lunaria.cpp).
+void optionsMenuRulesOfLunaria(OptionsMenuRules& rules);
 
 class OptionsMenu : public Task {
 public:
@@ -170,7 +181,7 @@ public:
     // ---- slots (Kanon.exe, CARTAGRA.exe)
     void beforeFibers() override;     // 1: 0x140302240, 0x140363f30, LUNARiA.exe 0x1402ff240
     void init() override;             // 11: 0x140303b90, 0x140365f80, LUNARiA.exe 0x140300d00, AIR.exe 0x140302eb0
-    void onStart() override;          // 14: 0x1403023e0, 0x1403641a0, LUNARiA.exe 0x1402ff540, AIR.exe 0x140301510
+    void onStart() override;          // 14: 0x1403023e0, 0x1403641a0, LUNARiA.exe 0x1402ff5a0, AIR.exe 0x140301510
     void main() override;             // 12: 0x140303430, 0x140365680, LUNARiA.exe 0x140300590, AIR.exe 0x140302780
     void draw(DrawStep step) override;    // 18: 0x1403039b0, 0x140365e70
     void resetFields() override;      // 26: 0x140303b00, 0x140365f00
@@ -223,8 +234,10 @@ private:
 
     // ---- for the pages of options_menu_pages.cpp, there too
 
-    // Adds a page with a tab's name and rows. `prepare` sets what the makers of rows go by.
-    OptionsPage& makePage(OptionsTab tab, const std::function<void(OptionsPage&)>& prepare = {});
+    // Adds a page with a tab's name and rows. `prepare` sets what the makers of rows go by; `afterRow` is called when the
+    // row of that number is made, before the next one.
+    OptionsPage& makePage(OptionsTab tab, const std::function<void(OptionsPage&)>& prepare = {},
+                          const std::function<void(OptionsPage&, size_t row)>& afterRow = {});
     void markStartValues(OptionsPage& page, OptionsTab tab);
     // On Keyboard and Mouse the row of `setting` opens the choice of languages while it has the value `languages`.
     void openLanguages(OptionsPage& page, const int* setting, int languages);
@@ -265,6 +278,9 @@ private:
     void openPictures();
     void addTabs();
     void placeTurnButtons();
+    void placeTurnButtonsInMargin();              // LUNARiA.exe 0x140300130: where they stand
+    // The name of a picture for onLongStep(), with the platform's word and the screen's width in it. LUNARiA.exe 0x1402ff2b0.
+    std::string longStepName(uint32_t where) const;
     void drawTab(ItemSelect::Item& item);         // 0x14030ecd0, CARTAGRA.exe 0x1403725b0, LUNARiA.exe 0x14030dc30, AIR.exe 0x140302100
     void drawTurnButton(ItemSelect::Item& item);  // 0x14030ec20, CARTAGRA.exe 0x1403724c0, LUNARiA.exe 0x14007d6e0
     int shownTab() const;

@@ -83,7 +83,34 @@ MessageWin::MessageWin(Engine& engine)
       window(engine),
       buttons(engine),
       engine_(engine),
-      rules_(messageWinRulesFor(engine.game)) {}
+      rules_(messageWinRulesFor(engine.game)) {
+    // Kanon.exe 0x1401cd450, after the members' constructors. The members from +0x27c10 on (pictures, two picture lists,
+    // an ImageRef, a pImage, an ImageList, the three records at +0x41fc0) are the game's own look: makeLook() and the
+    // functions from 0x1403505e0 on. TODO 0x1401cd450: they have no members here until that class is ported.
+    const double now = engine.clock->counter();  // 0x14170b1d8
+    rewindSince = now;                 // +0x2138
+    signSince = now;                   // +0x24db0
+    value24db8 = now;                  // +0x24db8
+    autoSince = now;                   // +0x24dc0
+    laidOutAt = now;                   // +0x24dc8
+    // +0x24e98, +0x24ec0 and a third one at +0x24ef0 that nothing else names: timers, made with the time of day and not
+    // started.
+    value24f20 = now;                  // +0x24f20
+    marks = MessageMarks{};            // +0x24f33: 01 01 00 01, +0x24f37 = 0
+    marks.undo = true;
+    marks.wait = true;
+    marks.cont = false;
+    marks.finish = true;
+    marks.log = false;
+    messageBegan = now;                // +0x25840
+    blockBegan = now;                  // +0x25848
+    stackSize = 0x40000;               // +0xe0
+    asksOnce = true;                   // +0xda
+    blockNumbers.fill(-1);             // +0x25748: sixteen times -1 (0x1404a6960)
+    // Written as 0 and so by their declarations: +0x20bc, +0x20ac to +0x20b8, +0x20d8, +0x212c, +0x24f4e, +0x210c, +0x25788
+    // to 8b, +0x2130, +0x24f30, +0x24f2f, +0x2578f, +0x20a0, +0x2114 to +0x211a, +0x25828, +0x2582c, +0x24f32, +0x24f4b,
+    // +0x24f38, +0x27c08 to 0a.
+}
 
 // Slot 0, 0x1401cdb10: the destructor 0x1401cd1e0, which gives back the members.
 MessageWin::~MessageWin() = default;

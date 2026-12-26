@@ -15,9 +15,11 @@
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/pak_archive.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/tasks/ev_scroll.hpp"
@@ -58,9 +60,10 @@ bool inFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
         bool same = true;
         for (size_t i = 0; i < prefix.size() && same; ++i) same = lower(name[i]) == lower(prefix[i]);
         if (!same) continue;
-        // guess: that "the id belongs to this archive and has a file" (pak +4, +8 and 0x1400ce1a0) is what has() and the
-        // archive's first id say; the archive's own count of files was not asked here.
-        return id >= static_cast<int>(archive.firstId) && files.has(FileKind::Images, id);
+        // CARTAGRA.exe 0x1401275a0 (Kanon.exe 0x1400cea60): 0 <= id - first id (pak +8) < count (pak +4), and the archive has
+        // such a file (0x140126e80). guess: that has() says the last, and that `firstId` is what the exe has at +8.
+        const int64_t n = static_cast<int64_t>(id) - static_cast<int64_t>(archive.firstId);
+        return n >= 0 && archive.pak && n < static_cast<int64_t>(archive.pak->count()) && files.has(FileKind::Images, id);
     }
     return false;
 }
@@ -87,12 +90,15 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.keepsSepia = false;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
+            rules.orderedByNumber = {4, 5};
+            rules.eventPicturesMiddle = rules.placesByName = true;
             break;
         case LucaGame::Lunaria:
             rules.listed = {1, 2, 3, 4, 5, 8};  // 0x14049db10
             rules.groups = 9;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
+            rules.middleGroup = 1;
             break;
         case LucaGame::Air:
             rules.listed = {1, 2, 4, 5, 6, 7, 8};  // 0x140498470
@@ -110,6 +116,10 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.keepsSepia = false;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
+            // not checked in SummerPocketsRB.exe: CARTAGRA.exe's. A list of names like CARTAGRA.exe's would lie in its
+            // code, which is encrypted: it has none here.
+            rules.orderedByNumber = {4, 5};
+            rules.eventPicturesMiddle = true;
             break;
         case LucaGame::Loopers:
         case LucaGame::Unknown:
@@ -118,6 +128,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.groups = 9;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
+            rules.middleGroup = 1;
             break;
     }
     return rules;
@@ -240,6 +251,35 @@ void Screen::setUpPictures() {
     }
 
     if (rules_.optionalPicture >= 0) optional_ = pictures_.at(static_cast<size_t>(rules_.optionalPicture)).get();
+    if (rules_.placesByName) readPlacesByName();
+}
+
+// ScreenRules::placesByName: the end of CARTAGRA.exe's set-up, 0x1403c3151 to 0x1403c3476, puts 35 names with a number each
+// into the map 0x14187cfd0 (0x1403c38c0; a name given twice keeps the later number). Each is 23 bytes of code: the number
+// (C7 45 67, 32 bits), the number's address (4C 8D 45 67), the name's address (48 8D 15, relative) and the call.
+void Screen::readPlacesByName() {
+    constexpr uint64_t kFirst = 0x1403c3151, kEnd = 0x1403c3476, kInsert = 0x1403c38c0;
+    constexpr size_t kStep = 23;
+    placesByName_.clear();
+    if (!engine_.exe || !identifyExe(*engine_.exe).knownBuild)
+        fail("Luca System: this build of the game's exe is not known, its list of pictures' places can't be found");
+    const ExeImage& exe = *engine_.exe;
+    const Bytes code = exe.read(kFirst, static_cast<size_t>(kEnd - kFirst));
+    for (size_t at = 0; at + kStep <= code.size(); at += kStep) {
+        const uint8_t* b = code.data() + at;
+        const uint64_t next = kFirst + at + kStep;
+        const bool fits = b[0] == 0xc7 && b[1] == 0x45 && b[2] == 0x67 && b[11] == 0x48 && b[12] == 0x8d && b[13] == 0x15 &&
+                          b[18] == 0xe8 && next + static_cast<int32_t>(readLE32(b + 19)) == kInsert;
+        if (!fits) fail("Luca System: the exe's list of pictures' places is not where it was read");
+        const int number = static_cast<int32_t>(readLE32(b + 3));
+        std::string name = exe.string(kFirst + at + 18 + static_cast<int32_t>(readLE32(b + 14)));
+        for (char& c : name) c = lower(c);
+        bool known = false;
+        for (auto& entry : placesByName_) {
+            if (entry.first == name) entry.second = number, known = true;
+        }
+        if (!known) placesByName_.emplace_back(std::move(name), number);
+    }
 }
 
 // Slot 41: one change of the picture. True: not done, call again in the next frame. Kanon.exe 0x1401e7340, CARTAGRA.exe
@@ -534,17 +574,25 @@ void Screen::renderTextures() {
 // Puts a picture that is asked for into its place. False: its file is not there yet. A function of each game's own: Kanon.exe
 // 0x140355680, AIR.exe 0x140355780 (the same), CARTAGRA.exe 0x1403c34a0, LUNARiA.exe 0x140352c30.
 //
-// TODO, not ported, the other exes' own parts:
-// - CARTAGRA.exe 0x1403c34a0: a picture of scene group 4 or 5 gets its number in the group into its +0x1060; a picture of the
-//   EVENTCG archives gets the x of its second place put to half the screen's width, and one whose name stands in the table
-//   0x14187cfd0 the number from there.
-// - LUNARiA.exe 0x140352c30: before the picture is taken and after it, a picture of the scene (+0xd11 == 1) gets the x of its
-//   second place put to half the screen's width; any other with one of two values (+0x1108, +0x110c) not 0 gets x and y put to
-//   the screen's middle.
+// What CARTAGRA.exe and LUNARiA.exe do on their own is in the rules orderedByNumber, eventPicturesMiddle, placesByName and
+// middleGroup. "Half the screen's width" is a whole number, (W / 2), in both.
 bool Screen::load(Image& image) {
     const int asked = image.asked.picture;
+    // LUNARiA.exe: 0x140353004 and 0x140352d1f.
+    const auto toMiddle = [&](bool loaded) {
+        if (rules_.middleGroup < 0) return;
+        if (image.inScene.layer == rules_.middleGroup) {
+            image.place[1].x.put(static_cast<float>(width / 2));
+            if (loaded) image.place[1].y.put(0.0f);  // the exe writes the state and the value as one 64-bit 2
+        } else if (image.centreX[0] != 0.0f || image.centreY[0] != 0.0f) {
+            image.place[1].put(static_cast<float>(width / 2), static_cast<float>(height / 2));
+        }
+    };
     if (asked < 1) {
-        if (asked != 0 || image.asked.init || image.anythingAsked()) image.apply();
+        if (asked != 0 || image.asked.init || image.anythingAsked()) {
+            image.apply();
+            toMiddle(false);
+        }
         image.setPlace3(0.0f, 0.0f);
         return true;
     }
@@ -559,6 +607,12 @@ bool Screen::load(Image& image) {
     }
 
     const GameFiles& files = *engine_.files;
+    toMiddle(true);
+    // CARTAGRA.exe 0x1403c3586 to 0x1403c35fa. The archive is asked about the number that was asked for.
+    for (int group : rules_.orderedByNumber) {
+        if (image.inScene.layer == group) image.order = image.inScene.number;
+    }
+    if (rules_.eventPicturesMiddle && inFirstArchive(files, "EVENTCG", asked)) image.place[1].x.put(static_cast<float>(width / 2));
     // A picture of the GENCG archives counts as the one its first value names (all four exes).
     int id = image.picture;
     if (inFirstArchive(files, "GENCG", id))
@@ -571,6 +625,15 @@ bool Screen::load(Image& image) {
     // "scale" and a number in the picture's name: hundredths, kept as a 16-bit float is.
     image.distance = 0.0f;
     const std::string name = files.name(FileKind::Images, id);
+    if (!placesByName_.empty()) {
+        // CARTAGRA.exe 0x1403c3676: the map's key is the name with A to Z as small letters (its hash folds them, 0x14011b270).
+        // guess: that the whole name must be the same; the comparison itself (0x14011bb10) was not read.
+        std::string key = name;
+        for (char& c : key) c = lower(c);
+        for (const auto& entry : placesByName_) {
+            if (entry.first == key) image.place[1].x.put(static_cast<float>(entry.second));
+        }
+    }
     if (const size_t at = findWord(name, "scale"); at != std::string::npos) {
         // guess: the number's form. The exe reads it with its own reader of numbers (0x1400c2610), which was not read here.
         const int number = static_cast<int>(std::strtol(name.c_str() + at + 5, nullptr, 10));

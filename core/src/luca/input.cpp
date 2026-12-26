@@ -264,6 +264,52 @@ void Keys::releaseAll() {
     physical_.clear();
     stick_ = {};
     systemKey_ = false;
+    codeDown_.fill(0);
+}
+
+// ---- the keyboard's own table
+
+void Keys::setCode(int code, bool down) {
+    if (code < 0 || code > 0xff) return;
+    uint8_t& state = codeDown_[static_cast<size_t>(code)];
+    if (down && (state & 1) == 0) state |= 2;
+    state = static_cast<uint8_t>(down ? state | 1 : state & ~1);
+}
+
+// The end of Kanon.exe 0x140286000 (0x140286a.. the two loops over 2 to 0x5a and 0x60 to 0x7b, then the one over all 256):
+// a key counts while the window has the keyboard, no system key is held (Alt, the Windows keys, the menu key) and nothing
+// of the system is in front (0x141633f18). The used mark goes for every key that is held or was held the frame before.
+// As with the mask, a key that went down and up again between two frames counts as held for one frame (the exe asks the
+// state at the frame's start and would miss it).
+void Keys::updateCodes(const InputFrame& frame) {
+    const std::array<bool, 256> previous = codeHeld_;
+    for (int code = 0; code < 0x100; ++code) {
+        if (!codeRead(code)) continue;
+        const auto i = static_cast<size_t>(code);
+        codePressed_[i] = false;
+        const bool down = codeDown_[i] != 0 && frame.alive && !systemKey_ && !frame.interrupted;
+        if (down && !codeHeld_[i]) codePressed_[i] = true;
+        codeHeld_[i] = down;
+        codeDown_[i] &= 1;
+    }
+    for (size_t i = 0; i < 0x100; ++i)
+        if (codeHeld_[i] || previous[i]) codeUsed_[i] = false;
+}
+
+// Kanon.exe 0x14003e150.
+bool Keys::codePressed(int code) const {
+    if (code < 0 || code > 0xff) return false;
+    return codePressed_[static_cast<size_t>(code)] && !codeUsed_[static_cast<size_t>(code)];
+}
+
+// Kanon.exe 0x1400a7630.
+void Keys::useCode(int code) {
+    if (code < 0 || code > 0xff) return;
+    if (codeHeld_[static_cast<size_t>(code)]) codeUsed_[static_cast<size_t>(code)] = true;
+}
+
+void Keys::markCodeUsed(int code) {
+    if (code >= 0 && code <= 0xff) codeUsed_[static_cast<size_t>(code)] = true;
 }
 
 bool Keys::padInUse() const {
@@ -321,6 +367,7 @@ void Keys::update(const InputFrame& frame, int wheel) {
         pressed |= bit(Key::WheelDown);
     }
 
+    updateCodes(frame);
     updateRepeat(frame.units);
     if (stickXUsed && std::abs(stickX) < 0.5f) stickXUsed = false;
     if (stickYUsed && std::abs(stickY) < 0.5f) stickYUsed = false;
@@ -544,7 +591,7 @@ bool Pointers::update(const InputFrame& frame) {
         Pointer& pointer = pointers_[static_cast<size_t>(i)];
         if (pointer.pressed) {
             reset(pointer, frame.now);
-            pointer.start = pointer.movePlace = pointer.previous = pointer.position;
+            pointer.start = pointer.downAt = pointer.movePlace = pointer.previous = pointer.position;
             pointer.drag = pointer.previousDrag = {};
             if (i == 1) firstWhenSecondCame = first.position;
         }
@@ -990,6 +1037,7 @@ void Pointers::holdHere() {
 int TouchAreas::at(Point point, Point offset) const {
     int found = -1;
     for (const Area& area : areas_) {
+        if (area.off) continue;
         const Box box = area.box ? area.box() : Box{};
         bool hit;
         if (area.radius == 0.0f) {

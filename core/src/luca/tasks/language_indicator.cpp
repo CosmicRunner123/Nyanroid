@@ -195,6 +195,7 @@ bool LanguageIndicator::nextLanguage(bool /*byTask*/) {
     input.pointers.use(1);
     input.mouse.left.used = input.mouse.both.used = true;
     input.keys.use(input.keys.held & bit(Key::L));
+    input.keys.useCode(Keys::kCodeL);  // 0x141074144 held: 0x141074244 = 1, so that L doesn't load the quick save besides
 
     engine_.fonts->setLanguage(options.language);
     start();

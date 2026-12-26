@@ -9,9 +9,12 @@
 
 #include "nyan/luca/tasks/screen.hpp"
 
+#include <cmath>
+
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/game_files.hpp"
+#include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/script.hpp"
 
@@ -426,6 +429,518 @@ void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind) {
     transition.param2 = 0x40;
     if (inFrames == 0) frames = 1;
     beginOpening();
+}
+
+// ---- what moves the pictures ------------------------------------------------------------------------------------------------
+
+// SCALE. Kanon.exe 0x1401f1950, CARTAGRA.exe 0x140256310, LUNARiA.exe 0x1401eebc0, AIR.exe 0x1401f73d0. The exe's order is frames,
+// x, y, thereAndBack, mode ... A zoom there and back starts at once on the new side alone. Else it waits for the next DRAW,
+// unless it is `live` while a transition runs, or the first zoom of a layer in so many frames: those start at once on both sides.
+void Screen::scale(int group, int index, int inFrames, float x, float y, int thereAndBack, int mode, int centreX, int centreY,
+                   int startDelay, int easing, bool live, int centreMode) {
+    const MotionFrame& motion = engine_.motion;
+    if (thereAndBack != 0) {
+        Zoom& zoom = group < 0 ? layer(index).scale : picture(group, index).scale;
+        if (centreMode != kUnset) zoom.centreMode = centreMode;
+        zoom.set(motion, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
+                 thereAndBack != 0, mode);
+        return;
+    }
+    const bool layerNow = !rules_.layerScaleWaits && group < 0 && inFrames > 0 && layer(index).asked.zoom.x < 0.0f;
+    if (layerNow || (live && transition.running)) {
+        if (group < 0) {
+            for (Layer* l : {&layer(index), &oldLayer(index)}) {
+                if (centreMode != kUnset) l->scale.centreMode = centreMode;
+                l->scale.set(motion, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
+                             false, mode);
+            }
+        } else {
+            // The centre of a picture's is what the caller gave as easing and centre mode (exe).
+            for (Image* image : {&picture(group, index), &oldPicture(group, index)}) {
+                image->scale.set(motion, x, y, static_cast<float>(easing), static_cast<float>(centreMode), inFrames, 0, 0, false,
+                                 mode);
+            }
+        }
+        return;
+    }
+    if (group < 0) {
+        layer(index).askZoom(inFrames, x, y, mode, centreX, centreY, startDelay, easing, centreMode);
+        if (live) oldLayer(index).askZoom(inFrames, x, y, mode, centreX, centreY, startDelay, easing, centreMode);
+        return;
+    }
+    picture(group, index).askZoom(inFrames, x, y, mode, centreX, centreY, startDelay, easing, centreMode);
+}
+
+// MOVE. Kanon.exe 0x1401f1de0, CARTAGRA.exe 0x1402567a0, LUNARiA.exe 0x1401ef050, AIR.exe 0x1401f7860. The exe's order is slot,
+// kind, frames, x, y, delay. 0 frames: the place for the next DRAW. A layer has one move, whatever the slot.
+void Screen::move(int group, int index, int slot, int kind, int inFrames, int x, int y, int startDelay) {
+    const auto ask = [&](MoveRequest& request) {
+        request.kind = static_cast<int16_t>(kind);
+        request.frames = static_cast<float>(inFrames);
+        request.x = static_cast<float>(x);
+        request.y = static_cast<float>(y);
+        request.delay = static_cast<float>(startDelay);
+    };
+    if (group < 0) {
+        Layer& l = layer(index);
+        const bool shortened = rules_.layerMoveKeptByBit ? (kind & 0x20) == 0 : kind / 10 == 0;
+        if (inFrames == 0 || (shortened && engine_.script().mayShorten())) {
+            if (l.gliding()) l.finishMove();
+            l.asked.x = x;
+            l.asked.y = y;
+        } else {
+            ask(l.askedMove[0]);
+        }
+        return;
+    }
+    const auto at = static_cast<size_t>(slot);
+    if (group == extrasGroup()) {
+        Image& image = picture(group, index);
+        // An extra picture of which nothing else is asked moves at once.
+        if (image.asked.picture == 0 && !image.asked.init && !image.anythingAsked() && inFrames != 0) {
+            image.move[0].kind = static_cast<int16_t>(kind);
+            image.moveTo(x, y, inFrames, startDelay);
+            return;
+        }
+        if (inFrames == 0) {
+            image.asked.x.at(at) = x;
+            image.asked.y.at(at) = y;
+        } else {
+            ask(image.askedMove.at(at));
+        }
+        return;
+    }
+    Image& image = picture(group, index);
+    if (image.asked.picture == 0) image.finishMove(slot);
+    if (inFrames == 0) {
+        // The layer asked is the one of the picture's index, not the picture's layer (exe).
+        if (layer(index).gliding()) image.finishMove();
+        image.asked.x.at(at) = x;
+        image.asked.y.at(at) = y;
+        return;
+    }
+    ask(image.askedMove.at(at));
+    Image& old = oldPicture(group, index);
+    if (transition.running && (image.asked.update || old.asked.updating)) {
+        // A picture that only shows another one goes on moving on both sides.
+        ask(old.askedMove.at(at));
+        old.apply();
+        image.apply();
+    }
+}
+
+// ARC. Kanon.exe 0x1401f2180, CARTAGRA.exe 0x140256b70, LUNARiA.exe 0x1401ef3e0, AIR.exe 0x1401f7c50. While the script hurries an
+// arc that is not kept is left out: the place its record has is asked for instead.
+void Screen::arc(int group, int index, int inFrames, int from, int to, float radiusX, float radiusY, int mode) {
+    const bool shown = !engine_.script().mayShorten() || mode != 0;
+    ScreenRecords& records = engine_.script().context().records;
+    const ImageWorld& world = *engine_.images;
+    if (group < 0) {
+        Layer& l = layer(index);
+        if (!shown) {
+            const LayerRecord& record = records.layers.at(static_cast<size_t>(index));
+            l.asked.x = world.toScreenX(static_cast<int>(record.x));
+            l.asked.y = world.toScreenY(static_cast<int>(record.y));
+        } else if (!transition.running) {
+            l.askArc(inFrames, from, to, radiusX, radiusY, 0, mode);
+        } else {
+            l.setArc(inFrames, from, to, radiusX, radiusY, 0, mode);
+            oldLayer(index).setArc(inFrames, from, to, radiusX, radiusY, 0, mode);
+        }
+        return;
+    }
+    Image& image = picture(group, index);
+    if (!shown) {
+        const PictureRecord& record = records.picture(group, index);
+        image.asked.x[0] = world.toScreenX(record.x[0]);
+        image.asked.y[0] = world.toScreenY(record.y[0]);
+        return;
+    }
+    Image& old = oldPicture(group, index);
+    // During a transition it starts at once on both sides, unless the picture is a new one that neither side is changing.
+    if (!transition.running || (!image.asked.update && !old.asked.updating && image.picture != old.picture)) {
+        image.askArc(inFrames, from, to, radiusX, radiusY, 0, mode);
+    } else {
+        image.setArc(inFrames, from, to, radiusX, radiusY, 0, mode);
+        old.setArc(inFrames, from, to, radiusX, radiusY, 0, mode);
+    }
+}
+
+// SHAKE. Kanon.exe 0x1401f24b0, CARTAGRA.exe 0x140256ea0, LUNARiA.exe 0x1401ef710, AIR.exe 0x1401f7fc0. slot below 0: the first
+// of the two that nothing is asked of; none free: nothing is written. With a transition under way a layer's starts at once on
+// both sides; a picture's does when this is the last SHAKE for it (`last`), and on the old side only if the picture is the
+// same there or only shows another one, and the scenario is not being put back.
+void Screen::shake(int group, int index, int length, int swings, int x, int y, int now, float vibration, int wave, int startDelay,
+                   bool last, int slot) {
+    const auto freeSlot = [](const std::array<ShakeRequest, 2>& requests) {
+        int free = 0;
+        while (free < 2 && requests[static_cast<size_t>(free)].frames >= 0) ++free;
+        return free;
+    };
+    const auto ask = [&](ShakeRequest& request) {
+        request.frames = static_cast<int16_t>(length);
+        request.count = static_cast<int16_t>(swings);
+        request.x = static_cast<float>(x);  // floats in the exe: the caller hands them over as such
+        request.y = static_cast<float>(y);
+        request.uncut = static_cast<int16_t>(now);
+        request.motor = vibration;
+        request.wave = static_cast<int16_t>(wave);
+        request.delay = static_cast<int16_t>(startDelay);
+    };
+    if (group < 0) {
+        Layer& l = layer(index);
+        Layer& old = oldLayer(index);
+        if (slot < 0) slot = freeSlot(l.asked.shake);
+        if (static_cast<unsigned>(slot) < 2u) {
+            ask(l.asked.shake[static_cast<size_t>(slot)]);
+            if (length == 0 || !transition.running) return;
+            ask(old.asked.shake[static_cast<size_t>(slot)]);
+        } else if (length == 0) {
+            return;
+        }
+        if (!transition.running) return;
+        l.apply();
+        old.apply();
+        return;
+    }
+    Image& image = picture(group, index);
+    if (slot < 0) slot = freeSlot(image.asked.shake);
+    if (static_cast<unsigned>(slot) < 2u) ask(image.asked.shake[static_cast<size_t>(slot)]);
+    if (length == 0 || !last || !transition.running) return;
+    Image& old = oldPicture(group, index);
+    const Script& script = engine_.script();
+    if (!script.restoring && !script.fromSave &&
+        (image.asked.update || image.asked.updating || old.asked.updating || image.picture == old.picture)) {
+        if (transition.oldSide == kStill) transition.oldSide = kStillAsked;
+        if (!old.hasPicture()) return;  // 0x140032170
+        if (static_cast<unsigned>(slot) < 2u) ask(old.asked.shake[static_cast<size_t>(slot)]);
+        image.apply();
+        old.apply();
+        return;
+    }
+    image.apply();
+}
+
+// QUAKE. Kanon.exe 0x1401f29e0, CARTAGRA.exe 0x1402573d0, LUNARiA.exe 0x1401efc10, AIR.exe 0x1401f8500. The exe's order is type,
+// frames, amount, direction, runs, fadeRuns, vibration, slot. A picture's has no vibration.
+void Screen::quake(int group, int index, int type, int inFrames, float amount, int direction, int runs, int fadeRuns,
+                   float vibration, int slot) {
+    if (group < 0) {
+        Layer& l = layer(index);
+        l.askQuake(type, inFrames, amount, direction, runs, fadeRuns, vibration, static_cast<unsigned>(slot));
+        if (inFrames != 0 && transition.running && updates) {
+            Layer& old = oldLayer(index);
+            old.askQuake(type, inFrames, amount, direction, runs, fadeRuns, vibration, static_cast<unsigned>(slot));
+            l.apply();
+            old.apply();
+        }
+        return;
+    }
+    auto& q = picture(group, index).asked.quake;
+    q.frames = static_cast<int16_t>(inFrames);
+    q.direction = static_cast<int16_t>(direction);
+    q.runs = static_cast<int16_t>(runs);
+    q.fadeRuns = static_cast<int16_t>(fadeRuns);
+    q.slot = static_cast<int8_t>(slot);
+    q.size = amount;
+    q.type = static_cast<int8_t>(type);
+}
+
+// SHAKELIST. Kanon.exe 0x1401f2b90, CARTAGRA.exe 0x140257570, LUNARiA.exe 0x1401efdb0, AIR.exe 0x1401f86a0 (the three have
+// drawChangesPictures() written out in it). A layer's starts at once on both sides when a transition runs or the next DRAW
+// would change pictures, unless the scenario is being put back.
+void Screen::shakeList(int group, int index, bool forEver, int list, int vibration) {
+    if (group >= 0) {
+        Image& image = picture(group, index);
+        if (forEver) {
+            image.asked.shakeListAgain = list;
+        } else {
+            image.asked.shakeList = list;
+            image.asked.shakeListMotor = vibration;
+        }
+        return;
+    }
+    Layer& l = layer(index);
+    if (forEver) {
+        l.asked.shakeListAgain = list;
+        return;
+    }
+    l.asked.shakeList = list;
+    l.asked.shakeListMotor = vibration;  // the exe keeps it as a float here (+0x10c4); nothing reads it
+    if (!transition.running && !drawChangesPictures()) return;
+    const Script& script = engine_.script();
+    if (script.restoring || script.fromSave) return;
+    Layer& old = oldLayer(index);
+    old.asked.shakeList = list;
+    old.apply();
+    l.apply();
+}
+
+// MCARC. Kanon.exe 0x1401f2ca0, CARTAGRA.exe 0x1402577f0, LUNARiA.exe 0x1401f0030, AIR.exe 0x1401f8920. index below 0: all layers,
+// or the ten pictures of the group. A layer's is always its first; an extra picture gets `pause` as the slot and no pause (exe).
+void Screen::arcForEver(int group, int index, int inFrames, int from, int to, float radiusX, float radiusY, int slot, int pause) {
+    const auto one = [&](int at) {
+        Image& image = picture(group, at);
+        Image& old = oldPicture(group, at);
+        image.askEndlessArc(inFrames, from, to, radiusX, radiusY, slot, pause);
+        if (transition.running && (image.asked.update || old.asked.updating || image.picture == old.picture)) {
+            old.askEndlessArc(inFrames, from, to, radiusX, radiusY, slot, pause);
+            image.apply();
+            old.apply();
+        }
+    };
+    if (index < 0) {
+        if (group < 0) {
+            for (int i = 0; i < ImageList::kLayers; ++i) layer(i).askEndlessArc(inFrames, from, to, radiusX, radiusY, 0);
+        } else {
+            for (int i = 0; i < 10; ++i) one(i);
+        }
+        return;
+    }
+    if (group < 0) {
+        layer(index).askEndlessArc(inFrames, from, to, radiusX, radiusY, 0);
+    } else if (group == extrasGroup()) {
+        picture(group, index).askEndlessArc(inFrames, from, to, radiusX, radiusY, pause, 0);
+    } else {
+        one(index);
+    }
+}
+
+// MCSHAKE. Kanon.exe 0x1401f2ff0, CARTAGRA.exe 0x140257b40, LUNARiA.exe 0x1401f0390, AIR.exe 0x1401f8c80. x and y are floats in
+// the exe.
+void Screen::shakeForEver(int group, int index, int length, int swings, int x, int y, int pause, float vibration, int wave,
+                          int slot) {
+    const auto ask = [&](EndlessRequest& request) {
+        request.kind = 7;
+        request.frames = static_cast<int16_t>(length);
+        request.count = static_cast<int16_t>(swings);
+        request.x = static_cast<float>(x);
+        request.y = static_cast<float>(y);
+        request.pause = static_cast<int16_t>(pause);
+        request.motor = vibration;
+        request.wave = static_cast<int16_t>(wave);
+    };
+    const auto at = static_cast<size_t>(slot);
+    if (group < 0) {
+        ask(layer(index).asked.endless.at(at));
+        return;
+    }
+    Image& image = picture(group, index);
+    ask(image.asked.endless.at(at));
+    Image& old = oldPicture(group, index);
+    const Script& script = engine_.script();
+    if (transition.running && !script.restoring && !script.fromSave &&
+        (image.asked.update || old.asked.updating || image.picture == old.picture)) {
+        ask(old.asked.endless.at(at));
+        image.apply();
+        old.apply();
+    }
+}
+
+// Kanon.exe 0x1401f3230, CARTAGRA.exe 0x140257d80, LUNARiA.exe 0x1401f05c0, AIR.exe 0x1401f8eb0: both shakes of a layer, one of a
+// picture.
+void Screen::endShakeForEver(int group, int index, int slot) {
+    if (group < 0) {
+        Layer& l = layer(index);
+        for (Shake& shake : l.shake) shake.reset();
+        return;
+    }
+    picture(group, index).shake.at(static_cast<size_t>(slot)).reset();
+}
+
+// STOP. Kanon.exe 0x1401f32c0, CARTAGRA.exe 0x140257e10, LUNARiA.exe 0x1401f0650, AIR.exe 0x1401f8f40 (loops written out). The
+// number asked for is the kind plus one, 1 for a kind below 0; with a transition under way of the old side, too. index below
+// 0: all layers, or the ten pictures of the group.
+void Screen::stopMoves(int group, int index, int kind) {
+    const auto stop = static_cast<uint8_t>(kind >= 0 ? kind + 1 : 1);
+    const auto ofLayer = [&](int i) {
+        layer(i).asked.stop = stop;
+        if (transition.running) oldLayer(i).asked.stop = stop;
+    };
+    const auto ofPicture = [&](int i) {
+        picture(group, i).asked.stop = stop;
+        if (transition.running) oldPicture(group, i).asked.stop = stop;
+    };
+    if (index < 0) {
+        if (group < 0) {
+            for (int i = 0; i < ImageList::kLayers; ++i) ofLayer(i);
+        } else {
+            for (int i = 0; i < 10; ++i) ofPicture(i);
+        }
+    } else if (group < 0) {
+        ofLayer(index);
+    } else {
+        ofPicture(index);
+    }
+}
+
+// ROT. Kanon.exe 0x1401f3980, CARTAGRA.exe 0x140258550, LUNARiA.exe 0x1401f0d90, AIR.exe 0x1401f9680. A layer turns about three
+// axes, a picture in its plane only (z). A picture that only shows another one turns at once on both sides while a transition
+// runs. index below 0: all layers, or the ten pictures of the group.
+void Screen::rotate(int group, int index, int inFrames, int x, int y, int z) {
+    if (group < 0) {
+        // Turned in time, the y axis goes the other way round.
+        const std::array<int, 3> degrees{x, inFrames == 0 ? y : -y, z};
+        const auto ask = [&](Layer& l) {
+            for (size_t axis = 0; axis < 3; ++axis) {
+                l.asked.turn[axis] = degrees[axis];
+                l.asked.turnFrames[axis] = inFrames;
+            }
+        };
+        if (index < 0) {
+            for (int i = 0; i < ImageList::kLayers; ++i) ask(layer(i));
+        } else {
+            ask(layer(index));
+        }
+        return;
+    }
+    const auto one = [&](int at) {
+        Image& image = picture(group, at);
+        if (inFrames != 0 && transition.running && image.asked.update) {
+            image.turn[2].set(static_cast<float>(z), 0.0f, 0.0f, inFrames);
+            oldPicture(group, at).turn[2].set(static_cast<float>(z), 0.0f, 0.0f, inFrames);
+        } else {
+            image.asked.turn[2] = z;
+            image.asked.turnFrames[2] = inFrames;
+        }
+    };
+    if (index < 0) {
+        for (int i = 0; i < 10; ++i) one(i);
+    } else {
+        one(index);
+    }
+}
+
+// PEND: layers only. Kanon.exe 0x1401f4140, CARTAGRA.exe 0x140258d80, LUNARiA.exe 0x1401f15c0, AIR.exe 0x1401f9eb0 (Layer::askPend
+// written out). An axis with 0 degrees is left as it is. With a count the frames are those of one way: half of both.
+void Screen::pend(int group, int index, int inFrames, int count, int x, int y, int z, int keep) {
+    if (group >= 0) return;
+    const std::array<int, 3> degrees{x, y, z};
+    const int oneWay = count == 0 ? inFrames : inFrames / 2;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        if (degrees[axis] == 0) continue;
+        const float amount = static_cast<float>(degrees[axis]);
+        if (index < 0) {
+            for (int i = 0; i < ImageList::kLayers; ++i) layer(i).askPend(axis, oneWay, count / 2, amount, keep != 0);
+        } else {
+            layer(index).askPend(axis, oneWay, count / 2, amount, keep != 0);
+        }
+    }
+}
+
+// MCROT. Kanon.exe 0x1401f4780, CARTAGRA.exe 0x1402593a0, LUNARiA.exe 0x1401f1bf0, AIR.exe 0x1401fa2a0. index below 0: all layers,
+// or the ten pictures of the group.
+void Screen::rotateForEver(int group, int index, int inFrames) {
+    if (group < 0) {
+        if (index >= 0) {
+            layer(index).asked.spinFrames = inFrames;
+        } else {
+            for (int i = 0; i < ImageList::kLayers; ++i) layer(i).asked.spinFrames = inFrames;
+        }
+        return;
+    }
+    const auto spin = static_cast<int16_t>(inFrames);
+    if (group == extrasGroup() || index >= 0) {
+        picture(group, index).asked.spinFrames = spin;
+    } else {
+        for (int i = 0; i < 10; ++i) picture(group, i).asked.spinFrames = spin;
+    }
+}
+
+// TONE: pictures only. Kanon.exe 0x1401f4a60, CARTAGRA.exe 0x140259630, LUNARiA.exe 0x1401f1e80, AIR.exe 0x1401fa530. For the next
+// DRAW, as 16-bit floats. While a transition runs the three levels, cut to whole numbers, become the picture's colour
+// instead (exe).
+void Screen::tone(int group, int index, float r, float g, float b) {
+    if (group < 0) return;
+    Image& image = picture(group, index);
+    if (transition.running) {
+        image.setColor(-1, static_cast<int>(r), static_cast<int>(g), static_cast<int>(b));
+        return;
+    }
+    // The conversion is written out in the function; a -0 keeps its sign there.
+    const auto half = [](float v) { return v == 0.0f && std::signbit(v) ? uint16_t{0x8000} : floatToHalf(v); };
+    image.asked.toneAsked = true;
+    image.asked.tone = {half(r), half(g), half(b)};
+}
+
+// A layer's scissor for the next DRAW: at once, or moved there in so many frames (corner and size are two plain moves).
+// Kanon.exe 0x1401f5c10, CARTAGRA.exe 0x14025a6a0, LUNARiA.exe 0x1401f2fd0, AIR.exe 0x1401fb6a0. The exe also keeps the frames
+// as whole numbers at +0x118c and +0x11bc and for the size at +0x11b8; Layer has the one field for all of them.
+static void askScissor(Layer& l, int16_t x, int16_t y, int16_t width, int16_t height, int inFrames) {
+    if (inFrames == 0) {
+        l.asked.scissor2 = {x, y, width, height};
+        return;
+    }
+    auto& r = l.asked.rectMove;
+    r.kind = r.sizeKind = l.world().rules.moveKindsFromOne ? int16_t{1} : int16_t{0};
+    r.x = static_cast<float>(x);
+    r.y = static_cast<float>(y);
+    r.w = static_cast<float>(width);
+    r.h = static_cast<float>(height);
+    r.frames = static_cast<float>(inFrames);
+}
+
+// SCISSOR. Kanon.exe 0x1401f4d50, CARTAGRA.exe 0x140259910, LUNARiA.exe 0x1401f2170, AIR.exe 0x1401fa810. The four numbers are
+// 16 bits each in the exe. Pictures of the groups only (not faces, not extras), and at once with the DRAW; index below 0: all
+// layers, or the ten pictures of the group.
+void Screen::scissor(int group, int index, int x, int y, int width, int height, int inFrames) {
+    const auto x16 = static_cast<int16_t>(x), y16 = static_cast<int16_t>(y);
+    const auto w16 = static_cast<int16_t>(width), h16 = static_cast<int16_t>(height);
+    if (group >= 0) {
+        if (group >= rules_.groups) return;
+        if (index >= 0) {
+            picture(group, index).asked.clip = {x16, y16, w16, h16};
+        } else {
+            for (int i = 0; i < 10; ++i) picture(group, i).asked.clip = {x16, y16, w16, h16};
+        }
+        return;
+    }
+    if (index >= 0) {
+        askScissor(layer(index), x16, y16, w16, h16, inFrames);
+    } else {
+        for (int i = 0; i < ImageList::kLayers; ++i) askScissor(layer(i), x16, y16, w16, h16, inFrames);
+    }
+}
+
+// DISP. Kanon.exe 0x1401f53b0, CARTAGRA.exe 0x140259eb0, LUNARiA.exe 0x1401f27c0, AIR.exe 0x1401fadb0. index below 0: the ten
+// pictures of the group; a layer's number that is none: all layers.
+void Screen::display(int group, int index, bool on) {
+    if (group >= 0) {
+        if (index >= 0) {
+            picture(group, index).asked.shown = on;
+        } else {
+            for (int i = 0; i < 10; ++i) picture(group, i).asked.shown = on;
+        }
+        return;
+    }
+    if (static_cast<unsigned>(index) < static_cast<unsigned>(ImageList::kLayers)) {
+        layer(index).asked.visible = on;
+    } else {
+        for (int i = 0; i < ImageList::kLayers; ++i) layer(i).asked.visible = on;
+    }
+}
+
+// MASK: pictures and faces. Kanon.exe 0x1401f5670, CARTAGRA.exe 0x14025a130, LUNARiA.exe 0x1401f2a40, AIR.exe 0x1401fb030. Kind 0
+// takes the mask away (-1); a group that is none leaves it as it is.
+void Screen::mask(int group, int index, int maskGroup, int kind) {
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(facesGroup()) || static_cast<unsigned>(index) >= 10u) return;
+    Image& image = picture(group, index);
+    if (static_cast<unsigned>(maskGroup) < 10u) {
+        image.asked.maskKind = static_cast<int16_t>(kind);
+        image.asked.maskIndex = kind != 0 ? maskGroup : -1;
+    } else {
+        image.asked.maskIndex = kUnset;
+    }
+}
+
+// SEPIA. Kanon.exe 0x1401f56d0, CARTAGRA.exe 0x14025a190, LUNARiA.exe 0x1401f2aa0, AIR.exe 0x1401fb090. Of the layers only the
+// first ten (exe).
+void Screen::sepia(int group, int index, int level) {
+    if (group < 0) {
+        if (static_cast<unsigned>(index) < 10u) layer(index).asked.sepia = static_cast<int16_t>(level);
+        return;
+    }
+    picture(group, index).asked.sepia = static_cast<int16_t>(level);
 }
 
 }  // namespace nyan::luca

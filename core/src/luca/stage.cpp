@@ -5,6 +5,7 @@
 // function has no port yet says so once in the log and does nothing: these are the TODOs marked "notYet" below, and
 // private/docs/luca-trace/tasks-engine.md lists them.
 
+#include <cmath>
 #include <set>
 #include <string>
 
@@ -15,17 +16,21 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/item_select.hpp"
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
+#include "nyan/luca/text_object.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
@@ -101,8 +106,10 @@ public:
     // ---- the picture
     void clearPicture(int picture) override { e.screen().showPicture(picture, 0); }
     int coveringPicture() override { return e.screen().coveringPicture(); }
-    int startColour() override { return notYet("AIR.exe 0x14158ff34: the colour a scene begins with", 65001); }
-    void setBackground(int) override { notYet("AIR.exe [0x141582770]+0x4c: the main context's background record"); }
+    int startColour() override { return e.script().startColour; }  // Kanon.exe 0x1414dffc4, AIR.exe 0x14158ff34
+    // AIR.exe [0x141582770]+0x4c in 0x140305f1b: the first record of the main context's pictures, as Script's own loop
+    // does it at the start of a scenario.
+    void setBackground(int picture) override { ctx().records.picture(0, 0).picture = static_cast<uint16_t>(picture); }
     void initScene(int groups) override {
         ScriptCommands& commands = e.script().commands();
         commands.initPictures(ctx(), -1, 0);
@@ -112,11 +119,36 @@ public:
         for (int i = 0; i < 32; ++i) e.screen().layer(i).reset();
     }
     void commitScene() override { e.script().commands().draw(ctx(), 0, 0, -1, -1, -1, -1, false); }
-    void resetPictures() override { notYet("Kanon.exe 0x140110610, 0x1401102d0 for every picture of the scene and their INIT marks"); }
+    // In Kanon.exe 0x1401bb570 (CARTAGRA.exe 0x14021cdd0, LUNARiA.exe 0x1401b8530, AIR.exe 0x1401c01c0): the pictures of
+    // the groups and the faces, which follow each other up to the extras (90 in Kanon.exe and CARTAGRA.exe, 100 in LUNARiA.exe
+    // and AIR.exe); the extras and the old side stay. Each: 0x140110610, +0xf59 = 0, 0x1401102d0.
+    void resetPictures() override {
+        Screen& screen = e.screen();
+        for (int group = 0; group <= screen.facesGroup(); ++group) {
+            for (int i = 0; i < 10; ++i) {
+                Image& image = screen.picture(group, i);
+                image.init();
+                image.asked.init = false;
+                image.clearAsked();
+            }
+        }
+    }
 
     // ---- sounds
     void stopMusic(int frames) override { e.scriptSounds().stopMusic(frames, false); }
-    void stopEffects() override { notYet("the 24 effects end and the main context's records (0x1414d29c8 on) are emptied"); }
+    // In Kanon.exe 0x1401bb570: 0x1401558a0(effect, 0) for each of the 24, and of the main context's record (0x1414d29c8
+    // on) the first eight bytes, the eight at +0x98 and the byte at +0xa8 = 0; CARTAGRA.exe +0x90 and +0xa0, its record
+    // being 8 bytes shorter. The volume and endMs stay.
+    void stopEffects() override {
+        for (int i = 0; i < SoundPlayer::kEffects; ++i) {
+            e.sound->effect(i).stop(0);
+            SoundRecord& record = ctx().sounds.effects[static_cast<size_t>(i)];
+            record.id = record.mode = 0;
+            record.pan = 0;
+            record.gain = 0;
+            record.sounded = false;
+        }
+    }
     void playMusic(int number) override {
         if (number != 0) e.scriptSounds().playMusic(number, 2, 1.0f);
     }
@@ -132,21 +164,27 @@ public:
     }
     int answer() override { return e.dialog().answer; }
     bool dialogLeaves() override { return e.dialog().leaving; }
-    bool dialogListRuns() override { return notYet("the dialog's list +0x185, +0x186", false); }
+    // 0x1410b89d5, 0x1410b89d6: the dialog's list (+0x1e60) between its start and its decision, or in an item's callback.
+    bool dialogListRuns() override { return e.dialog().list.running || e.dialog().list.inCallback; }
     void keepDialog(bool on) override { e.dialog().staysAnswered = on; }
     void forgetWaysBack() override {
         Script& s = e.script();
-        s.history.clear();
-        s.undo.clear();
+        // In Kanon.exe 0x1401bb570: 0x140b9f698, 0x1414db440, 0x140b9deec, 0x1414dffcc, 0x1414db448, 0x1414d42a0 = 0.
+        s.history.count = 0;
+        s.history.place = 0;
+        s.undo.count = 0;
+        s.restoredFromLog = false;
         s.jumpedBack = false;
-        ctx().voice = 0;
-        notYet("0x1414db440 and 0x1414dffcc = 0 (the script's marks beside the ways back)");
+        ctx().historySinceUndo = 0;
     }
-    bool systemDataChanged() override { return !SystemData::same(e.app().systemDataBytes(), e.app().systemDataWritten()); }
-    // The exe shows a box meanwhile (0x1401b3710(dialog, 6, 0x141035730)) and has SaveDataMan's thread write (0x1401e2450).
-    // Here the file is written at once, so there is no meanwhile. TODO: SaveDataMan's function, once that task is written.
-    void saveSystemData() override { e.app().writeSystemData(); }
-    void wakeLists(FiberTask&) override { notYet("CARTAGRA.exe 0x140293990 for every list of the page"); }
+    bool systemDataChanged() override { return e.saveDataMan().systemDataChanged(); }  // 0x1401e5010
+    // In Kanon.exe 0x1401bb570 at its end: the box without a fade, then SaveDataMan's function for the caller's fiber.
+    void saveSystemData() override {
+        Dialog& d = e.dialog();
+        d.ask(Dialog::kNoticeAtOnce, d.fixedText(FixedText::SystemDataSavingBox));
+        e.saveDataMan().writeSystemData(false);
+    }
+    void wakeLists(FiberTask& page) override { wakePageLists(page); }
 
     // ==== LogVoiceStage ====
 
@@ -177,7 +215,12 @@ public:
     void prepareState() override { e.script().prepareState(); }
     void pushHistory() override { e.script().pushHistory(); }
     void endMessageBlock() override { ctx().endBlock(); }
-    void nextTextPlace() override { notYet("ctx+0x1ca8 + 1, at most 15, unless ctx+0xb47"); }
+    // In Kanon.exe 0x1401ba450 at 0x1401bafb0 on: the block's next text, unless the last message had the mark "finish"
+    // (ctx+0xb47, the fourth of 0x1401b03b0's marks) or the block is full.
+    void nextTextPlace() override {
+        Context& c = ctx();
+        if (!c.marks.finish && c.shown.index + 1 < ShownBlock::kTexts) ++c.shown.index;
+    }
     void markLogTexts() override {
         Context& c = ctx();
         ReadFlags& flags = e.scriptMachine().readFlags;
@@ -186,36 +229,92 @@ public:
         c.logTextNumber = c.olderText = -1;
     }
     void forgetVoiceToRepeat() override { ctx().voice = 0; }
-    void clearLineTimes() override { notYet("0x1414dffec, 0x1414dfff0 = -1"); }
-    int lettersOfLine() override { return notYet("0x140162440, 0x1401634b0: the line laid out in the task's width", 0); }
-    void clearWindowTexts() override { notYet("0x140162c90 for the message window's three texts (0x1411186d0 on)"); }
+    // 0x1414dffec, 0x1414dfff0 (the script's +0xf09c, +0xf0a0) = -1: no text was seen last.
+    void clearLineTimes() override { e.script().lastNumber = e.script().lastScript = -1; }
+    // In Kanon.exe 0x1401b9d60: the task's own text (+0xe40) gets a box of the task's width (+0xc70) for 16 lines, the
+    // block's text on show in the language in use is laid out in it (0x1401634b0 with -1), the lines' characters without
+    // ruby (line +2) are added up, and the text gives everything back (its slot 4).
+    int lettersOfLine() override {
+        const Context& c = ctx();
+        Text text(e);
+        text.create(e.logVoice().width, 0x10, 0, 0);
+        text.setText(c.shown.texts[static_cast<size_t>(c.shown.index)].text[static_cast<size_t>(e.options->language)], -1);
+        int letters = 0;
+        for (int i = 0; i < text.lineCount; ++i) letters += text.line(i).mainGlyphs;
+        text.unlink();
+        return letters;
+    }
+    // 0x140162c90 for the three texts of the message window (0x1411186d0, 0x560 bytes each).
+    void clearWindowTexts() override {
+        for (int language = 0; language < 3; ++language) e.messageWin().texts[language].clear();
+    }
     void endRestore() override { e.script().endRestore(); }
-    bool endQuickJump() override { return notYet("in 0x1401ba450: a quick jump arrives", false); }
+    // In Kanon.exe 0x1401ba450 at 0x1401ba5f0: the dialog ends, and what follows is 0x140208460(script, 1) written out.
+    bool endQuickJump() override {
+        Script& s = e.script();
+        if (!s.jumpedBack) return false;
+        e.dialog().end();
+        s.jumpedBack = false;
+        s.startReadingAhead(true);
+        return true;
+    }
 
     bool picturesPending() override { return e.screen().anythingPending(); }
     bool picturesMove() override { return e.screen().stillMoves(-1, -1, 0); }
     bool windowHidden() override { return e.images->lookingAtCg; }
     void readyGoOnSign() override { e.messageWin().readySign(); }
-    void drawGoOnSign() override { notYet("0x1401bb170: the sign where the line is"); }
+    void drawGoOnSign() override { e.messageWin().drawSignAlone(); }  // the drawing in Kanon.exe 0x1401bb170
 
     int windowQuestion() override { return e.messageWin().question; }
     void endWindowQuestion() override { e.messageWin().question = 0; }
     bool jumpBack() override { return e.script().jumpBack(); }
-    bool takeMenuWish() override { return notYet("CARTAGRA.exe 0x141234cf1: a double click asks for the system menu", false); }
-    void openManual() override { notYet("0x1410f1fa0: the manual opens"); }
+    // CARTAGRA.exe 0x141234cf1 (the message window's +0x2801) in 0x14021baf0.
+    bool takeMenuWish() override {
+        MessageWin::Asked& asked = e.messageWin().asked;
+        if (asked.menu == 0) return false;
+        asked.menu = 0;
+        return true;
+    }
+    // Slot 8 of the task 0x1410f1fa0 (task::Manual). TODO: the class has no port yet (tasks/registry.cpp); until then
+    // nothing opens.
+    void openManual() override {
+        if (Task* manual = e.findTask("task::Manual")) manual->start();
+        else notYet("task::Manual (Kanon.exe 0x1410f1fa0), which the help key opens");
+    }
     void openLog(bool withKey) override { e.messageLog().open(withKey); }
-    void quickSave() override { notYet("0x1401e1f20: SaveDataMan's quick save"); }
-    void refuseQuickLoad() override { notYet("CARTAGRA.exe 0x1402141f0(dialog, 9, 0x1410e6540)"); }
+    void quickSave() override { e.saveDataMan().quickSave(); }  // 0x1401e1f20
+    // CARTAGRA.exe 0x1402141f0(dialog, 9, 0x1410e6540), Kanon.exe's text 0x141034e30.
+    void refuseQuickLoad() override {
+        Dialog& d = e.dialog();
+        d.ask(Dialog::kButton, d.fixedText(FixedText::QuickLoadForbidden));
+    }
     bool mayRewind() override { return e.script().mayGoBack(); }
     void rewind() override { e.script().goBack(false); }
     double sinceRewind() override { return e.clock->counter() - e.messageWin().rewindSince; }
     bool rewindMode() override { return e.script().marks.rewindMode != 0; }
-    bool rewindSwipe() override { return notYet("CARTAGRA.exe 0x14125b5b0, 0x14030a970: a swipe goes back", false); }
-    bool fastestRewindDue() override { return notYet("CARTAGRA.exe 0x14125b5b8 >= 0x14021b0f0", false); }
-    void restartRewindClock() override { notYet("CARTAGRA.exe 0x14125b5b8 = 0"); }
+    // In CARTAGRA.exe 0x14021baf0 (LUNARiA.exe 0x1401b73d0, AIR.exe 0x1401bf070): rewinding at a set speed runs (0x14125b5b0
+    // != 0.0), or the finger swipes back (0x14030a970, LUNARiA.exe 0x140295120, AIR.exe 0x1402a6120; "a swipe already runs"
+    // is the mark 0x1405c1dc0 there).
+    bool rewindSwipe() override {
+        return e.messageWin().fastRewindFor != 0.0 || e.input->pointers.rewindAmount(e.script().marks.swipe != 0) != 0.0f;
+    }
+    // CARTAGRA.exe 0x14021baf0 at its key for rewinding at a set speed: 0x14021b0f0(0x14125b5b0) <= 0x14125b5b8.
+    bool fastestRewindDue() override {
+        const MessageWin& window = e.messageWin();
+        return skipStepMs(window.fastRewindFor, e.options->skipSpeed) <= window.fastRewindClock;
+    }
+    void restartRewindClock() override { e.messageWin().fastRewindClock = 0.0; }  // 0x14125b5b8 = 0.0
 
 private:
     Context& ctx() { return e.script().context(); }
+
+    // CARTAGRA.exe 0x14002cad0 at 0x14002e1a0: every part of the running task (the page; its list +0xb70, Kanon.exe's
+    // +0xc00) that is a cItemSelect.
+    void wakePageLists(FiberTask& page) {
+        for (ObjectLink* part = page.parts.first; part != nullptr; part = part->next()) {
+            if (auto* list = dynamic_cast<ItemSelect*>(part)) list->wakeAgain();
+        }
+    }
 
     // TODO, one per caller: the exe's function or variable behind a method of the stage that has no port yet.
     void notYet(const char* what) {
@@ -306,6 +405,25 @@ private:
 };
 
 }  // namespace
+
+// CARTAGRA.exe 0x14021b0f0. sin is the exe's 0x1404a7c60 (double), sinf 0x1404a8540; the constants 0x140518180 (the float
+// pi as a double), 0x140518260 (pi), 0x140517f78 (0.0625), 0x140517f88 (0.125), 0x140518060 (1.0), 0x140518240 (3.0).
+double skipStepMs(double heldMs, int speed, const SkipCurve& curve) {
+    const float v = static_cast<float>(speed);
+    const float slowest = static_cast<float>(curve.slowest);
+    const double first = static_cast<double>(curve.firstWait);
+    const double since = heldMs - first;
+    const double past = 0.0 > since ? 0.0 : since;                        // maxsd
+    const double whole = static_cast<double>(curve.quickerFor);
+    const double x = whole < past ? whole : past;                          // minsd
+    const float q = v * slowest * 0.125f;
+    const double wave = std::sin((whole - x) * 3.1415927410125732 / static_cast<double>(curve.quickerFor * 2));
+    const float e = 1.0f - std::fabs(static_cast<float>(wave));
+    const float w = std::fabs(std::sin(v * 3.14159274f * 0.0625f)) * slowest;
+    const float step = slowest - e * ((w + (q + q)) / 3.0f);
+    if (first > heldMs) return static_cast<double>(static_cast<float>(curve.firstWait));
+    return static_cast<double>(step);
+}
 
 std::unique_ptr<LogVoiceStage> makeStage(Engine& engine) { return std::make_unique<Stage>(engine); }
 std::unique_ptr<OptionsPage::Host> makeOptionsHost(Engine& engine) { return std::make_unique<OptionsHost>(engine); }

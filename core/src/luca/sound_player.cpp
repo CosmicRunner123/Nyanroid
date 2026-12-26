@@ -56,6 +56,7 @@ std::optional<SoundFile> describeSound(const GameFiles& files, SoundArchive arch
     out.level = static_cast<uint16_t>(files.value(kind, sound_value::kLevel, id));
     out.quarterDb = static_cast<int8_t>(files.value(kind, sound_value::kQuarterDb, id));
     out.fadeTail = files.value(kind, sound_value::kFadeTail, id) != 0;
+    out.secondChannel = archive == SoundArchive::System && files.value(kind, sound_value::kChannel, id) == 1;
     const Bytes speakers = files.valueBytes(kind, sound_value::kCharacters, id);
     for (size_t i = 0; i < speakers.size() && i < 32; ++i) {
         out.speakers[i / 4] |= static_cast<uint32_t>(speakers[i]) << (i % 4 * 8);
@@ -796,6 +797,14 @@ SoundPlayer::SoundPlayer(SoundFiles& files, SoundOutput& output, const SoundRule
     add({Archive::Music}, Volume::Music, 0);
     for (int i = 0; i < kVoices + 2; ++i) add({Archive::Voice}, Volume::Voices, 0);
     add({Archive::System}, Volume::System, 4);
+    add({Archive::System}, Volume::System, 2);  // CARTAGRA.exe 0x140fe32f0, see system2()
+}
+
+// CARTAGRA.exe 0x1400f4ec0.
+bool SoundPlayer::playSystem(int id, float volume) {
+    const std::optional<SoundFile> file = files_.find({SoundArchive::System}, id);
+    SoundChannel& channel = file && file->secondChannel ? system2() : system();
+    return channel.play({.id = id, .mode = -1, .volume = volume});
 }
 
 SoundPlayer::~SoundPlayer() {

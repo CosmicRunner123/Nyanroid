@@ -541,10 +541,12 @@ void SaveLoad::resetFields() {
     lookA_ = lookB_ = nullptr;
 }
 
-// Slot 68, Kanon.exe 0x1401c6cf0: a pointer that is down when the language changes is taken as used.
+// Slot 68, Kanon.exe 0x1401c6cf0: a pointer that is down when the language changes can't drag any more.
+// Gestures +0x34 (down) and +0x19c (tap) of the first pointer, +0xe98 its "drag is used" (the sixth of the marks from +0xdd0
+// on, 0x28 apart: used, press, long press, flick, tap, drag).
 void SaveLoad::onLanguageChange() {
-    // TODO 0x1416324f4, 0x14163265c, 0x141633358: `if (first pointer's or second pointer's field != 0) gestures +0xe98 = 1`;
-    // which fields of Pointers these are is not settled.
+    Pointer& first = engine_.input->pointers[0];
+    if (first.down || first.tap) first.usedDrag = true;
 }
 
 bool SaveLoad::canBeDeleted(int number) {
@@ -905,8 +907,9 @@ void SaveLoad::loadFrom(int number) {
     shadeOff(-1);
     engine_.images->framesStandStill = false;
     capturedStep.reset();
-    // TODO 0x1416324f4, 0x14163265c, 0x141632f20, 0x141632f48 -> 0x141633290 = 1 (the pointers that are down count as used):
-    // not settled which members of Pointers these are.
+    // Written out in the exe: down, tap or flick of the first pointer (gestures +0x34, +0x19c, +0xa60, +0xa88) -> used (+0xdd0),
+    // which is 0x1402a6970 for pointer 0.
+    engine_.input->pointers.use(0);
     engine_.input->keys.use(engine_.input->keys.held);  // 0x141075708 |= 0x141073fd8
     loading_ = false;
     engine_.script().marks.skipKeyHeld = false;  // 0x140593b40

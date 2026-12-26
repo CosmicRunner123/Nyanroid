@@ -115,6 +115,10 @@ public:
     // Scrolls at once until height y of the text stands at the top. Kanon.exe 0x140170480.
     void scrollTo(float y);
 
+    // ---- wanted by others
+    // There is text, laid out or waiting. Kanon.exe 0x14003dfb0 (wanted by MessageLog).
+    bool hasText() const { return glyphTotal > 0 || (queued && !queue_.empty()); }
+
     // ---- drawing
 
     // Kanon.exe 0x1401709d0, CARTAGRA.exe 0x1401cf080: lays out what waits, moves the scrolling and draws the box.

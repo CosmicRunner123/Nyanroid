@@ -628,7 +628,17 @@ void ItemSelect::Page::place(bool settled) {
 
 // Kanon.exe 0x140237c90, AIR.exe 0x14023b050; the other two do it where they need it.
 void ItemSelect::Page::addTouchAreas() {
-    for (int i = touch.count(); i < count; ++i) {
+    // The exe takes the item's number for its place among the areas that scroll, which is right only if no fixed item comes
+    // before it (CARTAGRA.exe 0x14029e060).
+    if (list.rules_.onlyInnerScrolls && inner.w != 0 && inner.h != 0) {
+        for (int i = 0; i < count; ++i) {
+            const Item& item = items[static_cast<size_t>(i)];
+            if (!item.inInner) continue;
+            touch.setOff(i, static_cast<float>(inner.x + x + inner.w) <= item.x || item.x + item.width < static_cast<float>(inner.x + x) ||
+                                static_cast<float>(inner.h + inner.y + y) <= item.y || item.y + item.height < static_cast<float>(inner.y + y));
+        }
+    }
+    for (int i = touchFixed.count() + touch.count(); i < count; ++i) {
         const Item* item = &items[static_cast<size_t>(i)];
         TouchAreas::Area area;
         area.id = static_cast<int16_t>(i);
@@ -641,7 +651,7 @@ void ItemSelect::Page::addTouchAreas() {
             area.radius = static_cast<float>(item->circle[0]);
             area.box = [item, middleX, middleY] { return TouchAreas::Box{middleX + item->x, middleY + item->y, 0.0f, 0.0f}; };
         }
-        touch.add(std::move(area));
+        (list.rules_.onlyInnerScrolls && !item->inInner ? touchFixed : touch).add(std::move(area));
     }
 }
 

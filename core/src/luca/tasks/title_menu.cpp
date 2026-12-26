@@ -397,6 +397,12 @@ void TitleMenu::useList() {
         // scripts in a thread: Kanon.exe 0x140321d80 with 0x140323680, and its report's text, 0x140323800 with 0x140324460,
         // 0x1403247b0, 0x140324b80, 0x140324ee0 and 0x1403252c0 (CARTAGRA.exe 0x14038cf50, 0x14038eb20, 0x14038f480; its
         // StartEffect also prints a number for them, 0x14038e980 with 0x14038ecc0 and what that calls up to 0x140391cf0).
+        // The same in LUNARiA.exe: 0x140320e00, the folders the check reads from 0x1403228a0, 0x140322c30 with 0x140323860,
+        // 0x140323bc0, 0x140323f90, 0x1403242f0, 0x1403246d0, and 0x140324a60 (does a line of the script list name a label);
+        // a list's copy 0x1403225e0. In AIR.exe: 0x140322210, 0x140324140 with 0x140324920, 0x140324ca0, 0x140325070,
+        // 0x140325400, 0x1403257e0; two lines for the developers' log, 0x140323b50 and 0x140323cf0 (from 0x140323310); a
+        // list's copy 0x140323e90. Letting go of parts and files is 0x140321eb0 in LUNARiA.exe and 0x1403231e0 in AIR.exe
+        // (dropParts()); AIR.exe's StartEffect is destroyed by 0x14031f740.
         if (!demo || quiet <= kDemoWaits) continue;
         afterMovie_ = true;
         chosen = movie_.get();
