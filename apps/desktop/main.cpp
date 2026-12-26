@@ -326,6 +326,11 @@ int main(int argc, char** argv) {
         if (!render::lucaStartScript(*session, opt.scene.substr(0, colon), place)) std::fprintf(stderr, "no script %s\n", opt.scene.c_str());
         opt.scene.clear();
     }
+    // Its --lang is the language's place in the game's list, from 0.
+    if (session->engine() == Engine::Luca && !opt.language.empty()) {
+        session->setLanguage(std::atoi(opt.language.c_str()));
+        opt.language.clear();
+    }
     if (!catSystem2 &&
         (!opt.scene.empty() || !opt.conf.empty() || !opt.vars.empty() || !opt.language.empty() || !opt.fes.empty() ||
          opt.skipTo)) {
