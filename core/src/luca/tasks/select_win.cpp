@@ -176,6 +176,8 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.slidesIn = false;
         rules.itemWidth = 0x480, rules.itemHeight = 0x60;  // LUNARiA.exe 0x140212be1
         rules.readTextsOff = 1;
+        rules.mouseFollows = 1;
+        rules.placedForMouse = false;
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         rules.skipMode = SelectWinRules::SkipMode::NotHere;
@@ -188,6 +190,8 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.systemMenuVariable = 26043;
         rules.autoLooksOn = true;
         rules.countsFastRewind = true;
+        rules.mouseFollows = 1;
+        rules.mouseBelowText = true;
         rules.slidesIn = false;
         rules.itemWidth = 0x438, rules.itemHeight = 0x7a;  // CARTAGRA.exe 0x14027c092
         rules.itemStep = 0xa0;
@@ -209,6 +213,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.textSize = {44, 44, 44};
         rules.readTextsOff = game == LucaGame::Loopers ? 1 : 0;  // guess, as in text_sample.cpp
         // guess: LUNARiA.exe's and CARTAGRA.exe's, as their script rules.
+        rules.mouseFollows = 1;
         rules.skipMode = game == LucaGame::Loopers ? SelectWinRules::SkipMode::NotHere : SelectWinRules::SkipMode::ReadAnswer;
         rules.questionEndsSkipMode = false;
         break;
@@ -605,7 +610,7 @@ void SelectWin::restartGlow() {
 // Slot 3. Kanon.exe 0x140215670.
 void SelectWin::prepareDraw() {
     if (list_.pageCount() == 0) return;  // the exe has an empty page for this case
-    if (mode_ == 2 && engine_.input->device == Device::Mouse && engine_.options->snapPointer != 0) {
+    if (rules_.placedForMouse && mode_ == 2 && engine_.input->device == Device::Mouse && engine_.options->snapPointer != 0) {
         ItemSelect::Page& page = list_.currentPage();
         if (!page.items.empty()) {
             const int at = page.cursor.item < 0 ? ~page.cursor.item : page.cursor.item;
@@ -723,11 +728,16 @@ void SelectWin::begin() {
         const int at = page.cursor.item < 0 ? ~page.cursor.item : page.cursor.item;
         const ItemSelect::Item& item = page.items[static_cast<size_t>(at)];
         const ItemSelect::Box text = list_.captionBox(item);
-        page.mouseFollows = 0;
-        page.mouseX = static_cast<float>((text.w + static_cast<int>(item.width)) / 2 + kMouseShift);
-        page.mouseY = std::numeric_limits<float>::quiet_NaN();
+        page.mouseFollows = rules_.mouseFollows;
+        if (rules_.mouseBelowText) {
+            page.mouseX = static_cast<float>(static_cast<int>(item.width) / 2);
+            page.mouseY = static_cast<float>(text.y + text.h);
+        } else {
+            page.mouseX = static_cast<float>((text.w + static_cast<int>(item.width)) / 2 + kMouseShift);
+            page.mouseY = std::numeric_limits<float>::quiet_NaN();
+        }
     }
-    if (!page.items.empty() && engine_.options->snapPointer != 0) {
+    if (rules_.placedForMouse && !page.items.empty() && engine_.options->snapPointer != 0) {
         placePage(page);
         page.place(false);
         page.place(true);
@@ -1316,7 +1326,7 @@ void SelectWin::main() {
         }
         if (settled && mode_ == -1) {
             mode_ = 0;
-            if (list_.pageCount() != 0 && !list_.currentPage().items.empty() && options.snapPointer != 0)
+            if (rules_.placedForMouse && list_.pageCount() != 0 && !list_.currentPage().items.empty() && options.snapPointer != 0)
                 list_.currentPage().putMouseOnCursor(false);
         }
         engine_.messageWin().autoSince = engine_.clock->counter();  // 0x14113c410

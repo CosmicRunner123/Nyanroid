@@ -20,6 +20,10 @@ void rules() {
     CHECK(kanon.itemWidth == 1280 && kanon.itemHeight == 74);
     CHECK(air.itemWidth == 1280 && air.itemHeight == 74);
     const SelectWinRules lunaria = selectWinRulesFor(LucaGame::Lunaria), cartagra = selectWinRulesFor(LucaGame::Cartagra);
+    // The mouse goes with the cursor by itself in the two later ones: slot 12 of each.
+    CHECK_EQ(kanon.mouseFollows + air.mouseFollows, 0);
+    CHECK_EQ(lunaria.mouseFollows + cartagra.mouseFollows, 2);
+    CHECK(cartagra.mouseBelowText && !lunaria.mouseBelowText && !lunaria.placedForMouse);
     CHECK(lunaria.itemWidth == 1152 && lunaria.itemHeight == 96);
     CHECK(cartagra.itemWidth == 1080 && cartagra.itemHeight == 122);
     for (const LucaGame game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
