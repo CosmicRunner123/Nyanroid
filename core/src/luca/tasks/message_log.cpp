@@ -89,6 +89,7 @@ void rulesOfKanon(MessageLogRules& r) {
 }
 // AIR.exe 0x140034030 and 0x14034e590: Kanon.exe's but for the places and one more picture group.
 void rulesOfAir(MessageLogRules& r) {
+    r.boxColour = 0xffd28c28;   // 0x140033690
     r.showsSixteenLines = true;
     r.paperName = 0x140497f40;
     r.barName = 0x140497f28;
