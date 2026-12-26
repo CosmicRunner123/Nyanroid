@@ -104,7 +104,7 @@ public:
 private:
     template <typename Result, typename Ask>
     Result ask(const Ask& question) const {
-        if (!luca::Fiber::running() && std::this_thread::get_id() == owner_) return question();
+        if (!luca::Fiber::onOwnStack() && std::this_thread::get_id() == owner_) return question();
         Result result;
         FolderThread::get().run([&] { result = question(); });
         return result;
@@ -211,6 +211,7 @@ public:
 
         // The engine's main loop, on a stack of its own: present() leaves it where the exe waits for the display, so that what
         // comes after Present (the clock) runs when the display has taken the picture. The exe's main thread has 1 MiB, too.
+        loop_.standForThread();
         loop_.create(0x100000, [this] {
             while (!quit_) {
                 if (wanted_ && engine_->playScript(wanted_->first, wanted_->second)) wanted_.reset();
@@ -470,7 +471,7 @@ private:
     }
     void present() override {
         presented_ = true;
-        luca::Fiber::yield();
+        luca::Fiber::leaveThread();
     }
     void quit() override { quit_ = true; }
     void vibrate(float strength) override { vibration_ = strength; }

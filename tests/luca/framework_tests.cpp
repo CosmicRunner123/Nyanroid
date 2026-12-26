@@ -71,6 +71,34 @@ void fibersTakeTurns() {
     CHECK_EQ(log, "a1 b1 a2 b2 a3 again");
 }
 
+// The loop the session runs on a stack of its own is no fiber for the engine: yield() does nothing there.
+void theLoopIsNoFiber() {
+    std::string log;
+    Fiber loop, task;
+    task.create(0x20000, [&] {
+        CHECK(Fiber::running() == &task);
+        log += "t1 ";
+        Fiber::yield();
+        log += "t2 ";
+    });
+    loop.standForThread();
+    loop.create(0x20000, [&] {
+        CHECK(Fiber::running() == nullptr && Fiber::onOwnStack());
+        task.run();
+        log += "l1 ";
+        Fiber::yield();
+        log += "l2 ";
+        Fiber::leaveThread();
+        task.run();
+        log += "l3 ";
+    });
+    loop.run();
+    CHECK_EQ(log, "t1 l1 l2 ");
+    loop.run();
+    CHECK_EQ(log, "t1 l1 l2 t2 l3 ");
+    CHECK(!Fiber::onOwnStack());
+}
+
 void nestedFibersReturnToTheirRunner() {
     std::string log;
     Fiber outer;
@@ -354,6 +382,7 @@ void fibersHaveRoom() {
 
 void fiberTests() {
     fibersTakeTurns();
+    theLoopIsNoFiber();
     nestedFibersReturnToTheirRunner();
     exceptionsStayOnTheirStack();
     exceptionsComeOutOfRun();
