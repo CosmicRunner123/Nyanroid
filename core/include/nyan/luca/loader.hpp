@@ -125,7 +125,7 @@ public:
     // queue() takes more: the exe's queue 1 has 8000 places, and more than 500 have to be free. Kanon.exe 0x1400d5190 says the
     // opposite. (Its second condition is about the queue 3, which has no part here.)
     bool roomToQueue();
-    // Lets go of everything nobody keeps (0x1400cf7e0; also for Android's wish for memory).
+    // Lets go of everything nobody keeps but the saves' pictures (0x1400cf7e0; also for Android's wish for memory).
     void dropUnused();
     // True when nothing is waiting or being read.
     bool idle();

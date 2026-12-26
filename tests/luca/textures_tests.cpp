@@ -483,6 +483,20 @@ void loaderTests() {
     CHECK(!keeper.loaded(FileKind::Images, kFirstPicture + 2));
     keeper.dropUnused();
     CHECK(!keeper.loaded(FileKind::Images, kFirstPicture));
+
+    // The saves' pictures stay, whatever room there is, until one is forgotten for its new file.
+    const auto thumbnail = [](size_t size) { return std::make_shared<MemoryFile>(Bytes(size, 1)); };
+    b.files.setSavePicture(1, thumbnail(8 * one));
+    b.files.setSavePicture(2, thumbnail(8 * one));
+    for (const int slot : {1, 2}) CHECK(keeper.request(FileKind::Images, GameFiles::kFirstSavePicture + slot));
+    for (int frame = 0; frame < 5; ++frame) keeper.frame();
+    keeper.dropUnused();
+    for (int frame = 0; frame < 5; ++frame) keeper.frame();
+    for (const int slot : {1, 2}) CHECK(keeper.loaded(FileKind::Images, GameFiles::kFirstSavePicture + slot));
+    keeper.forget(FileKind::Images, GameFiles::kFirstSavePicture + 1);
+    CHECK(!keeper.loaded(FileKind::Images, GameFiles::kFirstSavePicture + 1));
+    b.files.setSavePicture(1, nullptr);
+    b.files.setSavePicture(2, nullptr);
 }
 
 // ---- texture store ----------------------------------------------------------------------------------------------------
