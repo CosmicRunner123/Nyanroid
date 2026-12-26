@@ -107,8 +107,11 @@ void SlideScreen::slideIn(int askedStrip) {
     const int screen = services_.height;
     if (FiberTask* now = current()) {
         TaskOffsets& own = offsets();
+        // The run list's first task is the program itself (0x1410441d0, Kanon.exe 0x140247e40): a page opened from it slides in
+        // over what stands there, which stays where it is, as do the dialogs.
         parent = now->parent();
-        parentIsRoot = parent == nullptr;
+        parentIsRoot = parent == nullptr || parent == services_.tasks->first();
+        if (parentIsRoot) parent = nullptr;
         task = now;
         own.y[0].fader.put(static_cast<float>(screen));
         if (parentIsRoot) {
@@ -156,7 +159,8 @@ void SlideScreen::slideDeeper(int askedStrip) {
         if (level > 1) {
             own.drawnY.fader.glide(product(level - 1, screen), kFrames);
             parent = now->parent();
-            parentIsRoot = false;
+            parentIsRoot = parent && parent == services_.tasks->first();
+            if (parentIsRoot) parent = nullptr;
         } else {
             own.drawnY.fader.glide(product(level, screen) - home, kFrames);
         }

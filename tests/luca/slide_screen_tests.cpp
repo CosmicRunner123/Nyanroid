@@ -32,7 +32,7 @@ struct Watch final : TimeSource {
     void sleep(int) override {}
 };
 
-// A page and a second one that was opened from it. The second one is the running task.
+// The program, a page of it and a second one that was opened from the page. The second one is the running task.
 struct Bench {
     Watch watch;
     FrameClock clock{watch};
@@ -42,10 +42,10 @@ struct Bench {
     Input input;
     Options options;
     Services services;
-    Task root, child;
+    Task app, root, child;
 
     explicit Bench(LucaGame game = LucaGame::Kanon, int width = 1280, int height = 720)
-        : tasks(host, width, height), input(inputRules, width, height), root(tasks), child(tasks) {
+        : tasks(host, width, height), input(inputRules, width, height), app(tasks), root(tasks), child(tasks) {
         services.game = game;
         services.clock = &clock;
         services.tasks = &tasks;
@@ -53,6 +53,8 @@ struct Bench {
         services.options = &options;
         services.width = width;
         services.height = height;
+        tasks.registerTask(app, "App");
+        tasks.setCurrent(&app);
         tasks.registerTask(root, "Root");
         tasks.setCurrent(&root);
         tasks.registerTask(child, "Child");
@@ -99,6 +101,26 @@ void strips() {
     CHECK_EQ(slideRulesFor(LucaGame::Air).strip, 28);       // 0x140247940
     CHECK_EQ(slideRulesFor(LucaGame::Lunaria).strip, 42);   // 0x140509a6c
     CHECK_EQ(slideRulesFor(LucaGame::Cartagra).strip, 42);  // 0x1405859f8
+}
+
+// A page of the program itself comes in alone: nothing else of the program moves.
+void fromTheProgram() {
+    Bench b;
+    b.tasks.setCurrent(&b.root);
+    SlideScreen slide(b.services);
+    slide.slideIn(0);
+    CHECK(slide.parentIsRoot && slide.parent == nullptr && slide.task == &b.root);
+    b.frame();
+    slide.step(true);
+    CHECK_EQ(b.app.y(), 0.0f);
+    CHECK_EQ(b.root.y(), 660.0f);
+    b.settle(slide);
+    CHECK_EQ(b.app.y(), 0.0f);
+    CHECK_EQ(b.root.y(), 0.0f);
+    slide.slideOut();
+    b.settle(slide);
+    CHECK_EQ(b.app.y(), 0.0f);
+    CHECK(b.root.y() >= 720.0f);
 }
 
 // Twelve frames of 1/12 of the screen each; the page behind moves up, the new one stands one screen below it.
@@ -303,6 +325,7 @@ namespace luca_tests {
 void slideScreenTests() {
     strips();
     slidingIn();
+    fromTheProgram();
     slidingInAsTheFirst();
     slidingInAlone();
     deeper();
