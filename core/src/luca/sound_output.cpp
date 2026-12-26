@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <numeric>
 
 #include "nyan/audio/mixer.hpp"
@@ -114,6 +115,45 @@ std::unique_ptr<SampleSource> openOgg(std::shared_ptr<const Bytes> data, bool lo
 
 // ----------------------------------------------------------------------------------------------------------- Resampler
 
+namespace {
+
+std::vector<float> filterTable(int up, int down, int phases) {
+    constexpr int kTaps = Resampler::kTaps;
+    // A sinc that lets through what both rates can hold, under a Kaiser window: 48 input samples long, -90 dB beside it.
+    constexpr double kBeta = 9.0;
+    constexpr double kPi = 3.14159265358979323846;
+    const double pass = std::min(1.0, static_cast<double>(up) / down) * 0.97;
+    const double half = kTaps / 2;
+    std::vector<float> table(static_cast<size_t>(phases + 1) * kTaps);
+    for (int p = 0; p <= phases; ++p) {
+        float* row = &table[static_cast<size_t>(p) * kTaps];
+        double sum = 0;
+        double value[kTaps];
+        for (int i = 0; i < kTaps; ++i) {
+            const double x = (i - (half - 1)) - static_cast<double>(p) / phases;  // from the output frame, in input frames
+            const double sinc = x == 0 ? 1.0 : std::sin(kPi * pass * x) / (kPi * pass * x);
+            const double inside = 1.0 - (x / half) * (x / half);
+            value[i] = inside <= 0 ? 0.0 : sinc * bessel(kBeta * std::sqrt(inside)) / bessel(kBeta);
+            sum += value[i];
+        }
+        // Every row adds up to one, or a constant sound would tremble.
+        for (int i = 0; i < kTaps; ++i) row[i] = static_cast<float>(value[i] / sum);
+    }
+    return table;
+}
+
+// One table for all sounds of the same two rates: it takes milliseconds on a tablet, in the frame that starts a sound.
+std::shared_ptr<const std::vector<float>> sharedTable(int up, int down, int phases) {
+    static std::mutex lock;
+    static std::map<std::pair<int, int>, std::shared_ptr<const std::vector<float>>> tables;
+    std::lock_guard hold(lock);
+    auto& table = tables[{up, down}];
+    if (!table) table = std::make_shared<const std::vector<float>>(filterTable(up, down, phases));
+    return table;
+}
+
+}  // namespace
+
 Resampler::Resampler(int fromRate, int toRate, int channels) : channels_(channels), through_(fromRate == toRate) {
     if (fromRate <= 0 || toRate <= 0) fail("A sound without a sample rate");
     if (through_) return;
@@ -125,26 +165,7 @@ Resampler::Resampler(int fromRate, int toRate, int channels) : channels_(channel
     first_ = -(kTaps / 2 - 1);
     buffer_.assign(static_cast<size_t>(-first_) * static_cast<size_t>(channels_), 0.0f);
 
-    // A sinc that lets through what both rates can hold, under a Kaiser window: 48 input samples long, -90 dB beside it.
-    constexpr double kBeta = 9.0;
-    constexpr double kPi = 3.14159265358979323846;
-    const double pass = std::min(1.0, static_cast<double>(toRate) / fromRate) * 0.97;
-    const double half = kTaps / 2;
-    table_.resize(static_cast<size_t>(phases_ + 1) * kTaps);
-    for (int p = 0; p <= phases_; ++p) {
-        float* row = &table_[static_cast<size_t>(p) * kTaps];
-        double sum = 0;
-        double value[kTaps];
-        for (int i = 0; i < kTaps; ++i) {
-            const double x = (i - (half - 1)) - static_cast<double>(p) / phases_;  // from the output frame, in input frames
-            const double sinc = x == 0 ? 1.0 : std::sin(kPi * pass * x) / (kPi * pass * x);
-            const double inside = 1.0 - (x / half) * (x / half);
-            value[i] = inside <= 0 ? 0.0 : sinc * bessel(kBeta * std::sqrt(inside)) / bessel(kBeta);
-            sum += value[i];
-        }
-        // Every row adds up to one, or a constant sound would tremble.
-        for (int i = 0; i < kTaps; ++i) row[i] = static_cast<float>(value[i] / sum);
-    }
+    table_ = sharedTable(up_, down_, phases_);
 }
 
 void Resampler::push(const float* in, int frames) {
@@ -176,7 +197,7 @@ int Resampler::pull(float* out, int frames) {
         const double place = static_cast<double>(phase_) * phases_ / up_;
         const int row = static_cast<int>(place);
         const auto between = static_cast<float>(place - row);  // 0 whenever the table has a row for every phase
-        const float* a = &table_[static_cast<size_t>(row) * kTaps];
+        const float* a = &(*table_)[static_cast<size_t>(row) * kTaps];
         const float* b = a + kTaps;
         for (size_t c = 0; c < channels; ++c) {
             float sum = 0;

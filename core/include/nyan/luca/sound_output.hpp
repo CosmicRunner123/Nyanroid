@@ -39,6 +39,8 @@ std::unique_ptr<SampleSource> openOgg(std::shared_ptr<const Bytes> data, bool lo
 // own). With equal rates the samples pass through unchanged. The first sample comes out at once: no delay.
 class Resampler {
 public:
+    static constexpr int kTaps = 48;
+
     Resampler(int fromRate, int toRate, int channels);
     // Interleaved input, as much as it likes.
     void push(const float* in, int frames);
@@ -48,14 +50,13 @@ public:
     void finish() { finished_ = true; }
 
 private:
-    static constexpr int kTaps = 48;
     static constexpr int kMostPhases = 512;
 
     int channels_;
     int up_ = 1, down_ = 1;  // toRate / fromRate, reduced
     int phases_ = 1;         // rows of the table between two input frames
     bool through_;
-    std::vector<float> table_;   // phases_ + 1 rows of kTaps
+    std::shared_ptr<const std::vector<float>> table_;  // phases_ + 1 rows of kTaps
     std::vector<float> buffer_;  // the input still needed, interleaved, from frame first_ on
     int64_t first_ = 0;          // below 0 at the start: the silence before the sound
     int64_t pushed_ = 0;         // frames of input so far
