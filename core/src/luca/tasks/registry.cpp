@@ -225,15 +225,13 @@ void makeTasks(Engine& engine, TaskSet& set) {
     }
 
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
-    // LOOPERS.exe: its log is the older class cBackLog, registered as task::BackLog. Not checked in LOOPERS.exe.
-    if (loopers) lacks(engine, set, "task::BackLog");
-    else set.messageLog = make<MessageLog>(engine, set, "task::MessageLog");
+    // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
+    // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
+    set.messageLog = make<MessageLog>(engine, set, loopers ? "task::BackLog" : "task::MessageLog");
     set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
     set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
     set.saveLoad = make<SaveLoad>(engine, set, "task::SaveLoad");
-    // LOOPERS.exe: cConfigWin, registered as task::ConfigWin. Not checked in LOOPERS.exe.
-    if (loopers) lacks(engine, set, "task::ConfigWin");
-    else set.optionsMenu = make<OptionsMenu>(engine, set, "task::Options");
+    set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
     set.trophy = make<Trophy>(engine, set, "task::Trophy");
 #ifdef NYAN_LUCA_SAVE_DATA_MAN
     set.saveDataMan = make<SaveDataMan>(engine, set, "task::SaveDataMan");
@@ -261,17 +259,16 @@ void makeTasks(Engine& engine, TaskSet& set) {
     else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
     set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
-    if (lunaria) {
+    if (lunaria || loopers) {
         set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
         set.chapterSelect->stage = stage;
     }
-    if (loopers) lacks(engine, set, "task::ChapterSelect");  // another class than LUNARiA.exe's? Not checked in LOOPERS.exe
     if (air) {
         set.scenarioSelect = make<ScenarioSelect>(engine, set, "task::ScenarioSelect");
         set.scenarioSelect->stage = stage;
     }
 #ifdef NYAN_LUCA_CG_GALLERY
-    set.cgGallery = make<CGGallery>(engine, set, "task::CGGallery");
+    set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
     set.cgGallery->stage = stage;
 #else
     lacks(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
@@ -282,7 +279,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     lacks(engine, set, "task::BGMSelect");
 #endif
 #ifdef NYAN_LUCA_MUSIC
-    set.music = make<Music>(engine, set, "task::Music");
+    set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
     set.music->stage = stage;
 #else
     lacks(engine, set, loopers ? "task::MusicMode" : "task::Music");

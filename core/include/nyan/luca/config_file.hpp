@@ -87,7 +87,8 @@ struct Options {
     int firstOwn = 0;          // +0xcb74 / +0xcb80 (AIR.exe +0xcb84): in the file, but not read back
     // Kanon.exe: [0] the date display (+0xcb70). AIR.exe: the same (+0xcb80). CARTAGRA.exe: [0] which pictures the
     // message window has (+0xcb84), [1..13] what the shortcut menu shows (+0xcb88..). LUNARiA.exe: none.
-    // SummerPocketsRB.exe: one, its meaning is not known.
+    // SummerPocketsRB.exe: [0] the window's colour (fitted: the only row of its options that Kanon.exe doesn't have, and the one
+    // save at hand has 0 there and shows the first colour). LOOPERS.exe: [0] the colour of the window's frame (guess, by its words).
     std::vector<int> own;
 
     // ---- config2.dat ----

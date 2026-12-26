@@ -96,18 +96,29 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             return rules;
         case LucaGame::SummerPocketsRB:
             // guess: Kanon.exe's page, a month older, with CARTAGRA.exe's cells, the other game of 1920 pixels with five columns (its
-            // saves' pictures are 320 wide, CARTAGRA.exe's 328). Not checked in SummerPocketsRB.exe. The names of its pictures are not
-            // known, so the page fails when it opens.
-            rules.look = SaveLoadRules::Look::Kanon;
+            // saves' pictures are 320 wide, CARTAGRA.exe's 328). Not checked in SummerPocketsRB.exe. Data: the pictures' names stand in
+            // its plain data beside each other as Kanon.exe's do.
+            rules.look = SaveLoadRules::Look::SummerPockets;
             rules.cellWidth = 0x153, rules.cellHeight = 0xc3;
             rules.cutMargin = 0xe;
+            rules.textSize = {0x28, 0x28, 0x28};
+            rules.lineSpacing = {3, 3, 3};
+            rules.headMargin = 0x30;
             rules.pagesDown = 0;
+            rules.emptyMargin = 4;  // Data: the picture of an empty place is 8 larger than a save's
+            rules.markHeight = 0x3e, rules.markMargin = 0x12;
+            rules.textWidth = 0x5c8;
+            rules.numbersName = 0x1406ea280, rules.saveArrowsName = 0x1406ea2a0, rules.loadArrowsName = 0x1406ea2b0;
             return rules;
         case LucaGame::Loopers:
-            // guess: LUNARiA.exe's page, the nearest in age. Not checked in LOOPERS.exe, which is of an older generation; the names
-            // of its pictures are not known, so the page fails when it opens.
+            // guess: LUNARiA.exe's page, the nearest in age. Not checked in LOOPERS.exe, which is of an older generation. Data: the
+            // pictures; between the edges of the page's background is room for four columns of its saves' pictures.
             rules = saveLoadRulesFor(LucaGame::Lunaria);
-            rules.numbersName = rules.saveArrowsName = rules.loadArrowsName = 0;
+            rules.look = SaveLoadRules::Look::Loopers;
+            rules.cellWidth = 0x186, rules.cellHeight = 0xe6;
+            rules.numbersName = 0x140433418;
+            rules.saveArrowsName = rules.loadArrowsName = 0;
+            rules.saveArrows = 63667, rules.loadArrows = 63536;
             return rules;
         default:
             fail("Luca System: the save page of this game is not known");
@@ -424,7 +435,8 @@ void SaveLoad::onStart() {
     }
     growing_ = images_.track(images_.add());
     loaded_ = images_.track(images_.addRef());
-    turns_ = track(images_.open(exeName(mode() == kSave ? rules_.saveArrowsName : rules_.loadArrowsName, 0)));
+    const int arrows = mode() == kSave ? rules_.saveArrows : rules_.loadArrows;
+    turns_ = track(arrows != 0 ? images_.open(arrows) : images_.open(exeName(mode() == kSave ? rules_.saveArrowsName : rules_.loadArrowsName, 0)));
 
     const size_t language = static_cast<size_t>(languageIndex(engine_));
     oneLine_.create(rules_.textWidth, 1, 100, 1);

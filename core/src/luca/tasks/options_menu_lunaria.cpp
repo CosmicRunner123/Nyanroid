@@ -88,6 +88,71 @@ void optionsMenuRulesOfLunaria(OptionsMenuRules& r) {
     r.complete = true;
 }
 
+// SummerPocketsRB.exe and LOOPERS.exe, whose code can't be read. Not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe. Data:
+// their sheets of boxes, knobs and arrows are cut as LUNARiA.exe's, their tabs too, and they have the notes' words. guess: everything
+// that isn't said here is LUNARiA.exe's. The tabs' widths are measured in the pictures.
+void optionsMenuRulesOfSummerPockets(OptionsMenuRules& r) {
+    optionsMenuRulesOfLunaria(r);
+    r.background = 64128;
+    r.allTabs = 64138;
+    r.tabsOver = {64141, 0, 0};
+    r.plainTitle = 0x6f8a30;
+    r.preview = r.sampleBackground = r.sheet = r.platform = 0;
+    r.previewNumber = 64042;
+    r.sampleBackgroundNumber = 64043;
+    r.sheetNumber = 64129;
+    r.longSteps.clear();
+    r.hintColour = 0;
+    r.tabsFrom = {432, 432, 432};
+    r.tabWidths = {{{116, 188, 192, 167, 138, 205, 142, 141, 180},
+                    {145, 143, 148, 155, 149, 221, 157, 143, 208},
+                    {229, 172, 173, 150, 150, 150, 149, 151, 145}}};
+    r.turnCut = {ItemCut{425, 8, 46, 118}, ItemCut{493, 8, 46, 118}};
+    r.turnCutOver = {ItemCut{425, 136, 46, 118}, ItemCut{493, 136, 46, 118}};
+    r.basic[0].text = at(0x6f8f60, 0x6f8eb0, 0x6f90d0);
+    r.basic[2].text = at(0x6f9030, 0x6f91d0, 0x6f9170);
+    r.basic[3].text = at(0x6f92a0, 0x6f9240, 0x6f93d0);
+    r.basic[4].text = {};
+    r.drag = {at(0x6f9670, 0x6f9620, 0x6f9790), at(0x6f9700, 0x6f9850, 0x6f97f0)};
+    r.flickBoth = {at(0x6f9910, 0x6f98a0, 0x6f9a30), at(0x6f99b0, 0x6f9b00, 0x6f9a90)};
+    r.flickPoint = {at(0x6f9bc0, 0x6f9b50, 0x6f9cd0), at(0x6f9c60, 0x6f9d70, 0x6f9d28)};
+    r.flickChoice = {at(0x6f9e40, 0x6f9dc0, 0x6f9f40), at(0x6f9ed0, 0x6f9fe0, 0x6f9f98)};
+    r.text1Notes = {at(0x6fa400, 0x6fa370, 0x6fa560), at(0x6fa4e0, 0x6fa690, 0x6fa620)};
+    r.whiteWindowEnd = at(0x6fa02c, 0x6fa024, 0x6fa034);
+    r.otherWindowEnd = at(0x6fa030, 0x6fa050, 0x6fa030);
+    r.readColourHiddenAt = 0;  // guess: as Kanon.exe, whose rows these are
+}
+
+void optionsMenuRulesOfLoopers(OptionsMenuRules& r) {
+    optionsMenuRulesOfLunaria(r);
+    r.background = 63560;
+    r.allTabs = 63564;
+    r.tabsOver = {63567, 0, 0};
+    r.plainTitle = r.preview = r.sampleBackground = r.sheet = r.platform = 0;
+    r.previewNumber = 63562;
+    r.sampleBackgroundNumber = 63563;
+    r.sheetNumber = 63561;
+    r.longSteps.clear();
+    r.hintColour = 0;
+    r.tabsFrom = {430, 430, 430};
+    r.tabWidths = {{{112, 187, 193, 172, 140, 211, 141, 140, 170},
+                    {143, 140, 151, 162, 145, 220, 168, 159, 180},
+                    {216, 174, 182, 153, 153, 153, 151, 153, 123}}};
+    r.tabHeight = 120;
+    r.turnCut = {ItemCut{0x1a6, 0x20, 60, 60}, ItemCut{0x1e2, 0x20, 60, 60}};
+    r.basic[0].text = at(0x4402e0, 0x440470, 0x4403d0);
+    r.basic[2].text = at(0x440580, 0x440510, 0x4406b0);
+    r.basic[3].text = at(0x440620, 0x440770, 0x440710);
+    r.basic[4].text = {};
+    r.drag = {at(0x441b00, 0x441ab0, 0x441c20), at(0x441b90, 0x441ce0, 0x441c80)};
+    r.flickBoth = {at(0x441da0, 0x441d30, 0x441ec0), at(0x441e40, 0x441f90, 0x441f20)};
+    r.flickPoint = {at(0x442050, 0x441fe0, 0x442160), at(0x4420f0, 0x442200, 0x4421b8)};
+    r.flickChoice = {at(0x4422d0, 0x442250, 0x4423d0), at(0x442360, 0x442470, 0x442428)};
+    r.text1Notes = {at(0x440aa0, 0x440c50, 0x440b90), at(0x440d40, 0x440ce0, 0x440dc0)};
+    r.whiteWindowEnd = at(0x440a4c, 0x440a44, 0x440a4c);  // its colours have no orange
+    r.otherWindowEnd = r.whiteWindowEnd;
+}
+
 // LUNARiA.exe 0x140300130: in the middle between the edges of the screen and those of the rows' window with its margin.
 // 0x140c026b0, which moves the right one, is 0: nothing writes it.
 void OptionsMenu::placeTurnButtonsInMargin() {

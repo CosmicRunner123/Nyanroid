@@ -166,6 +166,8 @@ struct SaveLoad::Look {
     static Look air();
     static Look lunaria();
     static Look cartagra();
+    static Look summerPockets();
+    static Look loopers();
 };
 
 // Kanon.exe 0x1403102a0 and the functions behind it.
@@ -257,9 +259,53 @@ SaveLoad::Look SaveLoad::Look::cartagra() {
     return look;
 }
 
+// SummerPocketsRB.exe, whose code can't be read: not checked in SummerPocketsRB.exe. Data: the pictures and texts, by their names and
+// words in its plain sections. fitted: the colours, from those pictures. guess: the shape is Kanon.exe's, the places LUNARiA.exe's,
+// whose screen is as large.
+SaveLoad::Look SaveLoad::Look::summerPockets() {
+    Look look = lunaria();
+    look.load = {.background = {0, 0x1406fca40}, .empty = {0, 0x1406fca28}, .frame = {0, 0x1406fca10}, .hint = 0xfff08250, .greyBox = 0x80f08250,
+                 .greyText = 0x50ffffff, .mark = 0xfff0aa82, .markBelow = 0xfff0aa82, .now = 0xffd2643c, .box = 0xfff08250, .dots = 0xfff0aa82,
+                 .light = 0xfff5a0, .strip = 0x20c8ffff};
+    look.save = {.background = {0, 0x1406fca90}, .empty = {0, 0x1406fca78}, .frame = {0, 0x1406fca50}, .hint = 0xff8250e6, .greyBox = 0x808250e6,
+                 .greyText = 0x50ffffff, .mark = 0xffaa8cf0, .markBelow = 0xffaa8cf0, .now = 0xff6432c8, .box = 0xff8250e6, .dots = 0xffaa8cf0,
+                 .light = 0xb4b4ff, .strip = 0x20ffc8c8};
+    look.frame = Frame::Light, look.frameOut = 4;  // Data: the frame's picture is 8 larger than a save's
+    look.englishChapter = false;
+    look.dotsText = 0x1406fcb10;
+    look.numberFormat = 0x1406fcb9c, look.englishDate = 0x1406fcba8, look.timeFormat = 0x1406fcbb8, look.dateFormat = 0x1406fcb88;
+    look.months = 0x1407feab0;
+    look.quickNames = {0x1406fae58, 0x1406fae48, 0x1406fae88};
+    look.styledStart = 0x1406fcbd8, look.styledSize = 0x1406fcbc8, look.noNewLineTag = 0x1406fcc08;
+    return look;
+}
+
+// LOOPERS.exe, whose code can't be read: not checked in LOOPERS.exe. Data: the pictures (their names are not in its plain sections, so
+// they go by number) and the texts. fitted: the colours, from the pictures. guess: the rest is LUNARiA.exe's.
+SaveLoad::Look SaveLoad::Look::loopers() {
+    Look look = lunaria();
+    look.load = {.background = {63532}, .empty = {63533}, .frame = {63534}, .hint = 0xff202020, .greyBox = 0x3c202020,
+                 .greyText = 0x3cffffff, .mark = 0xff303030, .markBelow = 0xff303030, .now = 0xff8200d2, .box = 0xff303030, .dots = 0xff505050,
+                 .light = 0xffffff, .strip = 0x10ffffff, .frameTurn = 0xffffffff};
+    look.save = look.load;
+    look.save.background = {63663}, look.save.empty = {63664}, look.save.frame = {63665};
+    look.foot = 0xff202020;
+    look.turnOver = 0, look.turnFaint = true, look.turnPlain = false;  // Data: the arrows have one look only
+    look.englishChapter = false;
+    look.dotsText = 0;
+    look.numberFormat = 0x140443ddc, look.englishDate = 0x140443e28, look.timeFormat = 0x140443df0, look.dateFormat = 0x140443e00;
+    look.months = 0x1406f4cc0;
+    look.quickNames = {0x140441188, 0x1404411b8, 0x1404411a8};
+    look.styledStart = look.styledStart2 = look.styledSize = look.noNewLineTag = 0;
+    return look;
+}
+
 const SaveLoad::Look& SaveLoad::look() const {
-    static const Look kanon = Look::kanon(), air = Look::air(), lunaria = Look::lunaria(), cartagra = Look::cartagra();
+    static const Look kanon = Look::kanon(), air = Look::air(), lunaria = Look::lunaria(), cartagra = Look::cartagra(),
+                      summerPockets = Look::summerPockets(), loopers = Look::loopers();
     switch (rules_.look) {
+        case SaveLoadRules::Look::SummerPockets: return summerPockets;
+        case SaveLoadRules::Look::Loopers: return loopers;
         case SaveLoadRules::Look::Air: return air;
         case SaveLoadRules::Look::Lunaria: return lunaria;
         case SaveLoadRules::Look::Cartagra: return cartagra;

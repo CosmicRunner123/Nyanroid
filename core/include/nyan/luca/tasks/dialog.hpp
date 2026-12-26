@@ -124,6 +124,8 @@ struct DialogRules {
         Cells,  // a frame of nine cells; the button under the cursor has a frame and a glow of its own. Kanon.exe, AIR.exe
         Glow,   // the same with one picture for all, the glow between button and frame. LUNARiA.exe
         Rows,   // a large picture cut to the box; buttons are rows of a picture. CARTAGRA.exe
+        Plain,  // guess: plain frames in the game's colours (`plain`), for LOOPERS.exe and SummerPocketsRB.exe, whose archives have no
+                // picture with the parts of a dialog
     };
     struct Ink {
         uint32_t colour = 0xff000000;
@@ -159,6 +161,12 @@ struct DialogRules {
     bool framesCount = true;       // ask() listens to `frames`; else it is always 12
     bool buttonsLift = false;      // with buttons the box is 8 lower and 16 less high
     bool shadow = false;           // a soft shadow lies under the box
+    struct Plain {
+        uint32_t box = 0, line = 0;            // `box` 0: framePicture, stretched to the box
+        uint32_t button = 0, buttonLine = 0;
+        uint32_t over = 0, overLine = 0;       // the button under the cursor
+        int choiceRow = 0;                     // listPicture has two rows of this height, the choice and its glow; 0: frames, too
+    } plain;
 };
 DialogRules dialogRulesFor(LucaGame game);
 

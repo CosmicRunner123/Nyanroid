@@ -65,8 +65,8 @@ struct OptionsTabRows {
     std::vector<OptionRow> rows;  // of Voice: none, its rows are the characters of _voice_param
 };
 
-// All nine in the order of the screen's tabs. Throws nyan::Error for a game whose code can't be read (LOOPERS.exe,
-// SummerPocketsRB.exe): where their words lie is not known.
+// All nine in the order of the screen's tabs. Those of LOOPERS.exe and SummerPocketsRB.exe are put
+// together from their plain data: options_rows_data.cpp.
 const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game);
 const OptionsTabRows& optionsTabRows(LucaGame game, OptionsTab tab);
 

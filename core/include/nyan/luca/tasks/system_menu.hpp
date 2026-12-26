@@ -27,6 +27,7 @@ struct SystemMenuRules {
     // ---- the two pictures: by number, or where the exe has their names (only good for the build that was read)
     int background = 64395;  // Kanon.exe 0x1403152dc, LUNARiA.exe 65000 (plain white)
     int icons = 64396;       // Kanon.exe 0x1403155e4, LUNARiA.exe 64394
+    int iconsOther = 0;      // guess, SummerPocketsRB.exe: the same with English words, for every language but the first
     uint64_t backgroundName = 0, iconsName = 0;  // CARTAGRA.exe 0x14037d389, 0x14037d7d4
     // The background is made as large as the screen, in this colour: alpha, red, green, blue.
     bool backgroundFills = false;
@@ -35,6 +36,8 @@ struct SystemMenuRules {
 
     // ---- the icons: cells of one picture
     bool chapterSelect = false;  // LUNARiA.exe: a ninth one behind "load"
+    // An icon behind "load" for this page (LOOPERS.exe: the chapters, SummerPocketsRB.exe: the records). Not there: it can't be chosen.
+    const char* third = nullptr;
     int cellWidth = 230, cellHeight = 200;  // Kanon.exe 0x140314780
     int firstRow = 4;                       // icons in the first row; the others are in the second
     std::array<int, 2> rowWidth{980, 980};  // of each row, to put it in the middle

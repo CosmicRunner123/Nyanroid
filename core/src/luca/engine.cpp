@@ -651,7 +651,17 @@ SaveStorage& Engine::saves() { return *state_->setup.saves; }
 SystemData& Engine::systemData() { return *state_->systemData; }
 ScriptMachine& Engine::scriptMachine() { return *state_->machine; }
 ScriptSounds& Engine::scriptSounds() { return *state_->scriptSounds; }
-Task* Engine::findTask(std::string_view name) { return state_->set.find(name); }
+Task* Engine::findTask(std::string_view name) {
+    if (Task* task = state_->set.find(name)) return task;
+    if (game != LucaGame::Loopers) return nullptr;
+    // LOOPERS.exe has older names for the same pages (Data: its strings).
+    static constexpr std::pair<std::string_view, std::string_view> kOlder[] = {
+        {"task::Options", "task::ConfigWin"}, {"task::MessageLog", "task::BackLog"}, {"task::CGGallery", "task::CGMode"},
+        {"task::Music", "task::MusicMode"},   {"task::OptionsSampleVoiceAdjust", "task::ConfigSampleVoiceAdjust"}};
+    for (const auto& [newer, older] : kOlder)
+        if (newer == name) return state_->set.find(older);
+    return nullptr;
+}
 const std::vector<std::string>& Engine::gameTaskNames() { return state_->set.gameTasks; }
 LogVoiceStage& Engine::stage() { return *state_->stage; }
 PadRumble& Engine::rumble() { return *state_->rumble; }

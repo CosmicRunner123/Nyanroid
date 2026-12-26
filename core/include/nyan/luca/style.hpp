@@ -156,8 +156,8 @@ public:
 };
 
 // cDefineBase's constructor and then the game's. Kanon.exe, CARTAGRA.exe, LUNARiA.exe and AIR.exe as above. LOOPERS has
-// LUNARiA.exe's values, Summer Pockets CARTAGRA.exe's, the exes nearest in age and with the same size of screen: a guess,
-// not checked in LOOPERS.exe and in SummerPocketsRB.exe, whose constructors can't be read.
+// LUNARiA.exe's values, Summer Pockets CARTAGRA.exe's, the exes nearest in age and with the same size of screen, but for the
+// message window's sizes, which are fitted to their pictures: a guess, not checked in LOOPERS.exe and in SummerPocketsRB.exe, whose constructors can't be read.
 Style styleFor(LucaGame game);
 
 }  // namespace nyan::luca

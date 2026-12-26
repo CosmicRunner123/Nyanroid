@@ -105,6 +105,8 @@ struct OptionsMenuRules {
     uint32_t sampleBackground = 0, sampleWindow = 0;
     std::array<uint32_t, 2> sampleWindows{}; // or one for each value of the game's own setting
     uint32_t sheet = 0;                      // boxes, knobs, arrows
+    // SummerPocketsRB.exe, LOOPERS.exe: the same by number, as no name of them is in the plain part of the exe.
+    int previewNumber = 0, sampleBackgroundNumber = 0, sheetNumber = 0;
     uint32_t knob = 0;                       // a slider's knob has a picture of its own
     uint32_t platform = 0;                   // names with "%s" and "%d" get this word and the screen's width
     uint32_t hintColour = 0;                 // of the row of hints, top and bottom (LUNARiA.exe 0x1402ff5a0); 0 = the game's
@@ -178,6 +180,8 @@ void optionsMenuRulesOfCartagra(OptionsMenuRules& rules);
 void cartagraDrawing(OptionsDrawing& look, Services& services, Image& knob);
 // LUNARiA.exe's, but for `look` (options_menu_lunaria.cpp).
 void optionsMenuRulesOfLunaria(OptionsMenuRules& rules);
+void optionsMenuRulesOfSummerPockets(OptionsMenuRules& rules);
+void optionsMenuRulesOfLoopers(OptionsMenuRules& rules);
 
 class OptionsMenu : public Task {
 public:
