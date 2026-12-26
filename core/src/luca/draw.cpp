@@ -481,7 +481,7 @@ void Canvas::clipRectAgain(int x, int y, int w, int h) {
         region_ = want;
         return;
     }
-    if (want == Region{-1, -1, -1, -1}) want = Region{-1, -1, width_, height_};
+    if (want == Region{-1, -1, -1, -1}) want = Region{0, 0, width_, height_};  // 0x14017d71c
     if (origin().task) {
         want.x = int(origin().x + float(want.x));
         want.y = int(origin().y + float(want.y));
@@ -573,12 +573,13 @@ void Canvas::clipTriangles(const std::vector<std::array<float, 3>>& points) {
     selectFill(kModeNormal);
     std::vector<std::array<float, 3>> list = points;
     if (list.size() == 4) list = {points[0], points[1], points[2], points[1], points[2], points[3]};
-    if (!list.empty() && list.size() % 3 == 0) {
-        uint32_t at = allocate(list.size() * sizeof(FillVertex));
-        for (size_t i = 0; i < list.size(); ++i)
-            put(at + uint32_t(i * sizeof(FillVertex)), FillVertex{0, list[i][0], list[i][1], baseZ_});
-        drawTriangles(at, int(list.size() / 3));
+    if (list.empty() || list.size() % 3 != 0) {  // the exe leaves everything as it is here, the depth, too
+        regionChanged_ = true;
+        return;
     }
+    uint32_t at = allocate(list.size() * sizeof(FillVertex));
+    for (size_t i = 0; i < list.size(); ++i) put(at + uint32_t(i * sizeof(FillVertex)), FillVertex{0, list[i][0], list[i][1], baseZ_});
+    drawTriangles(at, int(list.size() / 3));
     baseZ_ += 1.0f;
     setDepth(2);
     region_ = Region{-1, -1, -1, -1};
@@ -587,8 +588,8 @@ void Canvas::clipTriangles(const std::vector<std::array<float, 3>>& points) {
 
 void Canvas::applyClip(const DrawParams& p) {
     if (p.clipKind == -1) {
-        // CARTAGRA.exe 0x1401af080 only.
-        if (rules_.noClipResets && !(region_ == Region{0, 0, width_, height_})) clipRect(0, 0, 0, 0);
+        // CARTAGRA.exe 0x1401af080 only: back to the region the last clipRect() has set.
+        if (rules_.noClipResets && !(region_ == Region{0, 0, width_, height_})) clipRectAgain(0, 0, 0, 0);
         return;
     }
     if (p.clipKind == 0) clipRectAgain(p.clip[0], p.clip[1], p.clip[2], p.clip[3]);

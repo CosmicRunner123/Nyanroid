@@ -363,15 +363,35 @@ void clipRegions() {
     CHECK_EQ(pass.commands[1].count, uint32_t(39));  // 50 * pi / 4 = 39.27
     auto top = vertexAt<FillVertex>(pass, pass.commands[1], 1);
     CHECK(top.x == 100 && top.y == 80);
-    // CARTAGRA.exe takes a region away for a picture without one.
-    p.clipKind = -1;
+    // A picture without a region after one that had its own: CARTAGRA.exe goes back to the last clipRect()'s, Kanon.exe keeps
+    // what is there.
     for (bool resets : {false, true}) {
         Canvas other(1280, 720, resets ? DrawRules::cartagra() : DrawRules::kanon());
         other.beginPass(nullptr);
         other.clipRect(10, 20, 30, 40);
+        p.clipKind = 0;
+        p.clip = {100, 100, 5, 5};
         other.drawRect(p, 0, 0, 100, 100, 0, 0, 8, 8);
-        CHECK((finish(other).commands.back().depth == Depth::Always) == resets);
+        p.clipKind = -1;
+        other.drawRect(p, 0, 0, 100, 100, 0, 0, 8, 8);
+        pass = finish(other);
+        CHECK_EQ(pass.commands.size(), size_t(resets ? 5 : 4));
+        CHECK(pass.commands.back().depth == Depth::GreaterEqual);
+        if (resets) CHECK(vertexAt<FillVertex>(pass, pass.commands[3], 0).x == 10);
     }
+    // Four times -1 is the whole screen, from its corner on. Points that make no triangles leave the depth as it is.
+    Canvas last(1280, 720, DrawRules::kanon());
+    last.beginPass(nullptr);
+    last.clipRectAgain(-1, -1, -1, -1);
+    CHECK(last.baseZ() == 59991);
+    last.clipTriangles({{0, 0, 0}, {9, 0, 0}});
+    CHECK(last.baseZ() == 59981 && last.depth() == 1);
+    pass = finish(last);
+    CHECK_EQ(pass.commands.size(), size_t(1));
+    region = vertexAt<FillVertex>(pass, pass.commands[0], 0);
+    CHECK(region.x == 0 && region.y == 0);
+    region = vertexAt<FillVertex>(pass, pass.commands[0], 3);
+    CHECK(region.x == 1280 && region.y == 720);
 }
 
 void glyphs() {
