@@ -278,7 +278,7 @@ void LunariaEndRoll::afterFibers() {
             Script& script = engine_.script();
             const Context& c = script.context();
             const bool may = !script.startedWithParents() ||
-                             (c.textPending && engine_.scriptMachine().readFlags.isRead(c.scriptNumber(), c.textNumber)) ||
+                             (c.textPending && mainTextRead(c)) ||
                              engine_.options->skipAll == 1;
             ends = (may && (input.keys.isPressed(bit(Key::Decide)) || input.pointers.tapped(0))) || slept_;
         }

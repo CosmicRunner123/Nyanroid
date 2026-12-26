@@ -459,7 +459,7 @@ void CustomSelect::jumps() {
     if (rules_.upDownStopJumps && cursorKeysHeld()) return;
     if (rules_.notesUnread) {
         MessageWin& window = engine_.messageWin();
-        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), list_.item().choice.value2);
+        window.blockUnread = !mainTextRead(script.context(), list_.item().choice.value2);
         window.blockUnreadKnown = true;
     }
     if (noJumps_ || script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return;
@@ -490,7 +490,7 @@ void CustomSelect::jumpForward() {
     if (!mayJumpFromItem()) return;
     // Only past an item that was taken before, if it has a text number at all.
     const int text = list_.item().choice.value2;
-    if (text != 0 && (!usable() || !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), text))) return;
+    if (text != 0 && (!usable() || !mainTextRead(script.context(), text))) return;
     if (decidesBeforeQuestion_) decided();
     if (rules_.jumpNeedsReadBlock && !script.blockRead()) return;
 

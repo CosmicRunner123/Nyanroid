@@ -138,7 +138,7 @@ bool AirTimedRoll::cancelled() { return engine_.input->keys.isPressed(bits(Key::
 bool AirTimedRoll::decided() {
     const Context& c = engine_.script().context();
     const int all = engine_.options->skipAll;
-    if (all != 1 && !(all == 0 && engine_.scriptMachine().readFlags.isRead(c.scriptNumber(), c.textNumber))) return false;
+    if (all != 1 && !(all == 0 && mainTextRead(c))) return false;
     return engine_.input->keys.isPressed(bit(Key::Decide)) || engine_.input->pointers.tapped(0);
 }
 

@@ -188,6 +188,10 @@ struct ScriptRules {
 // LOOPERS.exe gets LUNARiA.exe's and SummerPocketsRB.exe CARTAGRA.exe's: guesses, their code can't be read.
 ScriptRules scriptRulesFor(LucaGame game);
 
+// Kanon.exe 0x14015a960, CARTAGRA.exe 0x1401b76c0, LUNARiA.exe 0x140155a70, AIR.exe 0x14015b4e0: a text of the main context's
+// script was read. As ReadFlags::isRead(), but -2 stands for the main context's text number and -1, which that is in a script
+// that has not reached a text yet, for the text 0.
+bool mainTextRead(const ScriptVm& main, int32_t number = -2);
 
 // What the player, the message window and the script have asked for: skipping, rewinding, the auto mode. The menus' keys and
 // the text's end go by these marks. Global variables in the exes, set in many places; framework.md 6.7 has who does what.
