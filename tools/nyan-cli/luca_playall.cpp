@@ -180,8 +180,13 @@ private:
                 for (int n = 0; n < 5; ++n) frame();
                 return;
             }
-            if (engine_->inStory() && i % 50 == 0) engine_->returnToTitle();
-            engine_->input->keys.setKey(0x0d, bit(Key::Decide), i % 40 < 3 && !(engine_->hasScript() && engine_->titleMenu().startedWithParents()));
+            if (engine_->inStory() && engine_->script().context().started && i % 50 == 0) engine_->returnToTitle();
+            // It asks whether that is wanted: Y, and for CARTAGRA.exe, which doesn't know that key, one button and then the other.
+            const bool started = engine_->hasScript();
+            const bool asked = started && engine_->dialog().startedWithParents();
+            engine_->input->keys.setCode(0x59, asked && i % 20 < 3);
+            engine_->input->keys.setKey(0x25, bit(Key::Left), asked && i % 120 >= 60 && i % 120 < 63);
+            engine_->input->keys.setKey(0x0d, bit(Key::Decide), !started || asked ? i % 60 >= 40 && i % 60 < 43 : false);
             frame();
         }
         fail("the title doesn't come: " + engine_->whatRuns().substr(0, 300));
