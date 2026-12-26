@@ -34,6 +34,11 @@ public:
     void resetFields() override;
     // 38: the place, then i16 the text's number.
     void startFromScript(ScriptVm& script) override;
+    // 53: as ImageLinkedTask's, but nothing has to wait for it: one call is enough. 0x1403cc0c0
+    bool rebuild() override {
+        ImageLinkedTask::rebuild();
+        return false;
+    }
 
 protected:
     // A text's three strings in the exe, by language; 0 = there is none.

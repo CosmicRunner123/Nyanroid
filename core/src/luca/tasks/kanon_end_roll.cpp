@@ -190,7 +190,12 @@ void KanonEndRoll::skipNow() {
 // Kanon.exe 0x140358ee0. (At its end the exe keeps Windows from switching the display off, once a frame.)
 void KanonEndRoll::beforeFibers() {
     if (static_cast<uint32_t>(step_) > 50 && step_ != kWindowGoes) return;
-    if (fadesRun()) return;
+    // (Both would have to run, exe; the white one alone holds the keys back only once it shows.)
+    black_.look(engine_.motion, engine_.motionRules);
+    if (black_.busy()) {
+        white_.look(engine_.motion, engine_.motionRules);
+        if (white_.busy()) return;
+    }
     white_.look(engine_.motion, engine_.motionRules);
     if (white_.value() != 0) return;
     if (engine_.dialog3().startedWithParents()) return;

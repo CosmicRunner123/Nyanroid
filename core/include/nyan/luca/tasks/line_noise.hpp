@@ -17,6 +17,8 @@ public:
     void startFromScript(ScriptVm& script) override;
     void main() override;               // 12: 0x1403cb610
     void draw(DrawStep step) override;  // 18: 0x1403cb6c0
+    // 53: cTask's own again (0x14005d860). A state that comes back neither begins nor ends it, though its place comes back.
+    bool rebuild() override { return false; }
 
     // How far a line is shifted. `random`: the generator's number, not used while width is 0. In 0x1403cb6c0.
     static float shift(int width, int frames, double passed, int random);

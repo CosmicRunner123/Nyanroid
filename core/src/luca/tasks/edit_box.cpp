@@ -153,7 +153,7 @@ void EditBox::main() {
             state_ = State::Open;
             continue;
         }
-        openNow_ = false;
+        if (!input.pointers.down()) openNow_ = false;
         if (state_ == State::Open && active_) state_ = State::Writing;
     }
 }
