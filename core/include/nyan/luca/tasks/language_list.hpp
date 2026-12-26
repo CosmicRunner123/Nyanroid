@@ -1,0 +1,99 @@
+#pragma once
+
+// The small window over the options in which the player ticks the languages the language key goes through (class
+// task::cLanguageList, Kanon.exe vtable 0x1404998b8, object 0x141651510; a child of the options). CARTAGRA.exe has none.
+
+#include <array>
+#include <string>
+#include <vector>
+
+#include "nyan/luca/guide_buttons.hpp"
+#include "nyan/luca/image.hpp"
+#include "nyan/luca/item_select.hpp"
+#include "nyan/luca/slide_screen.hpp"
+#include "nyan/luca/task.hpp"
+#include "nyan/luca/text_object.hpp"
+
+namespace nyan::luca {
+
+class Engine;
+
+// Where the exes differ: Kanon.exe 0x1402fed70, 0x1402feee0, 0x1402fffa0, 0x1403004e0; LUNARiA.exe 0x1402fb760, 0x1402fb8e0,
+// 0x1402fca40, 0x1402fd060; AIR.exe 0x1402fdd00, 0x1402fde60, 0x1402feeb0, 0x1402ff410. Kanon.exe's stand here.
+struct LanguageListRules {
+    bool present = true;
+    // The rows.
+    int nameSize = 35, nameRoom = 100;      // the widest name and so much more is their width
+    int rowHeight = 70, rowStep = 74;
+    ItemSelect::Box captionEdge{68, 0, 32, 0};  // left, top, right, bottom: what stays free of a row
+    int radius = 8;
+    uint32_t rowGlow = 0xfffaf0d7;          // laid over the white of the row under the cursor ...
+    int rowGlowMost = 255;                  // ... at most so strong
+    int shineStyle = 8;                     // and drawn over it once more
+    uint32_t shine = 0xffdcbe78;
+    int shineMost = 255;
+    // The box and its tick.
+    int boxSize = 35;
+    int boxRight = 0;                       // of 1280, from where both would stand
+    uint32_t boxColour = 0xffd2bea0;
+    int tickPicture = 64032;                // the one for a picture 1280 pixels wide, the next one for larger ones
+    int tickRight = 4;                      // the same
+    uint32_t tickColour = 0xffd29600;
+    // The question above them.
+    std::array<int, 3> titleSize{32, 30, 32};
+    int titleLineSpacing = 12;
+    uint32_t titleColour = 0xffffffff;
+    uint32_t titleBox = 0xd8823c14;
+    // The window around the rows, and the hint below them.
+    uint32_t window = 0xd8823c14;
+    int windowSide = 10, windowTop = 49, windowBelow = 10;
+    int hintDown = 10;                      // from the window's top edge ...
+    int hintAbove = 33;                     // ... and how far that is above the rows
+    uint32_t line = 0;                      // a box right behind the rows, 4 of 1280 larger; 0 = none
+    std::array<uint32_t, 2> hintBox{0xfff0f0f0, 0xffe6e6e6}, hintGreyBox{0, 0};
+    uint32_t hintText = 0xff000000;
+    std::array<uint32_t, 3> hintGreyText{};  // only with ownGreyText
+    bool ownGreyText = false;
+    uint32_t hintHighlight = 0xffe6d296;    // 0 = the game's
+    int hintLineHeight = 36;
+    bool hintMayLeaveScreen = true;
+};
+LanguageListRules languageListRulesFor(LucaGame game);
+
+class LanguageList : public Task {
+public:
+    explicit LanguageList(Engine& engine);
+
+    void beforeFibers() override;       // 1, Kanon.exe 0x1402fee90, LUNARiA.exe 0x1402fb890, AIR.exe 0x1402fde10
+    void prepareDraw() override;        // 3, 0x1403004a0, 0x1402fd020, 0x1402ff3d0
+    void main() override;               // 12, 0x1402feee0, 0x1402fb8e0, 0x1402fde60
+    void draw(DrawStep step) override;  // 18, 0x1403004e0, 0x1402fd060, 0x1402ff410
+    void resetFields() override;        // 26, 0x1403008d0, 0x1402fd4e0, 0x1402ff810
+
+    // A colour as strong as its alpha times amount / 255, over white. In 0x1402fffa0.
+    static uint32_t overWhite(uint32_t colour, int amount);
+    // The colour alone, so much fainter.
+    static uint32_t fainter(uint32_t colour, int amount);
+
+private:
+    void openParts();
+    void addRows();
+    bool closeAsked();
+    void drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x1402fffa0, 0x1402fca40, 0x1402feeb0
+    ItemSelect::Box rows() const;
+
+    Engine& engine_;
+    LanguageListRules rules_;
+    std::vector<int> languages_;  // 0x140514d6c: the ones the game offers
+    std::array<std::u16string, 3> names_;
+    SlideScreen slide_;        // +0xdf8
+    ItemSelect list_;          // +0xe68
+    GuideButtons hint_;        // +0x3208
+    Image tick_;               // +0x3d70
+    LanguageTexts title_;      // +0x5b50
+    AskedFader<int> shade_;    // +0x6b88: black over everything behind the window
+    int columnWidth_ = 0;
+    bool open_ = false;        // +0x6c18
+};
+
+}  // namespace nyan::luca
