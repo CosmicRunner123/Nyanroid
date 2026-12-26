@@ -340,6 +340,7 @@ bool Screen::queuePicture(int number) {
     FileLoader& loader = engine_.tasks->host().files();
     listPicture(number);
     const bool any = !files.empty();
+    files.complete(loader);
     for (const FileList::Entry& entry : files.entries()) loader.queue(entry.kind, entry.id);
     files.clear(loader);
     return any;

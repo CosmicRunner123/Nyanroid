@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -116,6 +117,9 @@ public:
     bool urgentWaiting();
     // cancel() was called, and a thread is still at a file from before it. Kanon.exe 0x1400d50e0 (0x140633c9c, 0x140633c94).
     bool emptying();
+    // Nothing urgent waits and no thread is at a file; what is only queued ahead may wait on. In Kanon.exe 0x1402d2580 (the queue 2,
+    // 0x140633c7c, 0x140633c9c and 0x140633c94).
+    bool resting();
     // queue() takes more: the exe's queue 1 has 8000 places, and more than 500 have to be free. Kanon.exe 0x1400d5190 says the
     // opposite. (Its second condition is about the queue 3, which has no part here.)
     bool roomToQueue();
@@ -127,6 +131,9 @@ public:
     bool resting();
     // Waits until that is so and takes everything over.
     void finish();
+
+    // Told of a file that somebody has asked for and that the game doesn't have. For nyan-cli's `playall`.
+    std::function<void(FileKind, int)> onMissing;
 
     size_t bytes() const { return pictureBytes_ + soundBytes_; }
     size_t files() const { return entries_.size(); }

@@ -218,6 +218,7 @@ bool Script::askForCommand(Context& walker) {
         if (FilmTask* const film = commands_.filmTask(name)) {  // 0x140079100
             FileList files;
             film->listFilmFiles(files, name);
+            files.complete(loader);
             for (const FileList::Entry& entry : files.entries()) loader.queue(entry.kind, entry.id);  // 0x1400e80d0
         }
         break;

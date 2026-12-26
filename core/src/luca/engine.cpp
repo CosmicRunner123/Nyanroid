@@ -611,6 +611,48 @@ bool Engine::returnToTitle() {
     return true;
 }
 
+bool Engine::playScript(int number, int place) {
+    State& s = *state_;
+    Task& title = *s.set.titleMenu;
+    Script& script = *s.set.script;
+    if (!title.startedWithParents() || script.startedWithParents() || s.set.backToTitle->startedWithParents()) return false;
+    SceneStage& stage = *s.stage;
+    loader->cancel();
+    stage.resetScript();
+    script.openingAsked = 0;
+    stage.clearPicture(Screen::kBlack);
+    script.startAt(number, 0, false);
+    Context& c = script.context();
+    if (place != 0) {
+        // The script's own first part, which a start behind it would leave out.
+        c.fetch();
+        if (c.command() == static_cast<int>(Op::STARTUP_BETGIN)) {
+            while (c.notAtEnd && c.command() != static_cast<int>(Op::STARTUP_END)) {
+                c.fetch();
+                c.runOwn();
+            }
+        }
+        // The first command at the place or behind it.
+        if (const std::shared_ptr<const ScriptFile> file = s.machine->scripts().script(number)) {
+            int32_t at = 0;
+            while (at < place) {
+                const ScriptInstruction one = file->at(at);
+                if (one.command == ScriptInstruction::kEnd || one.next <= at) break;
+                at = one.next;
+            }
+            place = at;
+        }
+        c.position = c.next = place;
+        c.notAtEnd = c.started = true;
+    }
+    script.look.copyLight(c);
+    script.findNextText();
+    stage.chooseScript(nullptr);
+    title.end();
+    for (FiberTask* page : title.children()) page->end();
+    return true;
+}
+
 bool Engine::openOptions() {
     State& s = *state_;
     if (!s.set.optionsMenu || s.set.optionsMenu->startedWithParents() || s.set.dialog->startedWithParents()) return false;

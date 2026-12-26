@@ -95,7 +95,7 @@ public:
     };
 
     // The exe adds only files that exist, and for a picture also those that belong to it (Kanon.exe 0x1400e85f0); here complete()
-    // does that, once the list is written.
+    // does that, once the list is written. requestOnly() and allLoaded() do it for themselves.
     void add(FileKind kind, int id) { entries_.push_back({kind, id}); }
     const std::vector<Entry>& entries() const { return entries_; }
     bool empty() const { return entries_.empty(); }
@@ -398,7 +398,8 @@ public:
     virtual void onLayersSwapped(int /*a*/, int /*b*/) {}  // 76: two picture layers were exchanged
     virtual void onLongStep(int /*step*/, int /*percent*/) {}  // 77: a long piece of work gives a frame back
     virtual void onAppMain() {}          // CARTAGRA.exe only, its 79 (empty in every class)
-    // 78: the TASK command for this task; the plain one queues its files. Kanon.exe 0x14015e260.
+    // 78: the walk ahead has come to a TASK command for this task (Script::askForCommand()); the plain one queues its files.
+    // Kanon.exe 0x14015e260.
     virtual void scriptCommand(ScriptVm& script);
     // 80: Script::findPlace() (Kanon.exe 0x140189fc0) has come to this task's TASK command, which stands in `look`; `into` is
     // the state whose place it is. Only cCustomSelectBase does something (Kanon.exe 0x14020c390, CARTAGRA.exe 0x140271460): it
@@ -461,10 +462,10 @@ public:
     bool startedInState = false;      // +0xdc4: what startedInScript was in the state that was read last
     bool tookInputInState = false;    // +0xdc5: what takesInput was in it
     // ---- for the TASK command (commands_flow.cpp, case 124 of Kanon.exe 0x14018de40)
-    // +0xdc1 / CARTAGRA.exe +0xd31: a class's own mark (no class of Kanon.exe sets it): a TASK command reaches scriptCommand()
+    // +0xdc1 / CARTAGRA.exe +0xd31: a class's own mark (no class of Kanon.exe sets it): a TASK command reaches startFromScript()
     // only while numbersSet is 0 and no state is being put back; else the script waits at it until scriptMayGoOn().
     bool commandOnlyOnce = false;
-    bool inFirstCommand = false;      // +0xe07 / +0xd7f: set around scriptCommand() in that case
+    bool inFirstCommand = false;      // +0xe07 / +0xd7f: set around startFromScript() in that case
     bool waitedStart = false;         // CARTAGRA.exe +0xbc5 (see ScriptRules::startsWaitedTaskAgain): its fifth bit in a state
     bool rebuilding = false;          // +0xdf0: the last rebuild() was not done
     // +0xdd8 / +0xd4c: how far the task is; each class counts its own steps. A START and a reset put it and holdsScript to 0.

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "commands.hpp"
+#include "luca_headless.hpp"
 #include "nyan/common/bytes.hpp"
 #include "nyan/common/error.hpp"
 #include "nyan/common/file_source.hpp"
@@ -41,6 +42,8 @@
 namespace fs = std::filesystem;
 using namespace nyan;
 using namespace nyan::luca;
+using nyan::cli::HeadlessHost;
+using nyan::cli::MemorySaves;
 
 namespace {
 
@@ -61,7 +64,13 @@ void usage() {
         "                   [--click FRAME:X,Y]... [--passes FROM TO] [--all-seen] [--set VARIABLE=VALUE]...\n"
         "                                                Run the engine without pictures, sound or real time;\n"
         "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames;\n"
-        "                                                --all-seen, --set: put into the title's saves at the end)");
+        "                                                --all-seen, --set: put into the title's saves at the end)\n"
+        "  nyan-cli playall <game-dir> [script,script-script,...] [--click] [--story SEED] [--language 0-2] [--runs N]\n"
+        "                   [--quiet N] [--from PLACE] [--list]\n"
+        "                                                Run every script to its end in the headless engine, answering the choices\n"
+        "                                                in all ways, then from every command that wasn't reached; report what goes\n"
+        "                                                wrong. Skips; --click: Enter instead. --story: the game from this script on\n"
+        "                                                through all that follow. --quiet: frames without progress that are reported");
 }
 
 const char* kindName(FileKind kind) {
@@ -445,69 +454,6 @@ int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
 
 // ---- the engine without a window -------------------------------------------------------------------------------------
 
-class HeadlessHost final : public EngineHost {
-public:
-    explicit HeadlessHost(DisplayTime& time) : time_(time) {}
-    void createPicture(uint32_t, int, int, int8_t, const uint8_t*) override {}
-    void updatePicture(uint32_t, int, int, int, int, const uint8_t*, int) override {}
-    void updateMoviePicture(uint32_t, const MoviePlanes&) override {}
-    void destroyPicture(uint32_t) override {}
-    void createTarget(const RenderTarget& target) override { targets_[target.id] = size_t(target.width) * size_t(target.height) * 4; }
-    void destroyTarget(const RenderTarget& target) override { targets_.erase(target.id); }
-    void run(const std::vector<DrawPass>& passes) override {
-        passes_ += passes.size();
-        if (!showPasses) return;
-        for (const DrawPass& p : passes) {
-            std::printf("  pass to %u %dx%d:", p.target, p.width, p.height);
-            for (const DrawCommand& c : p.commands) {
-                if (c.kind == DrawCommand::Kind::Clear) std::printf(" clear");
-                else if (c.kind == DrawCommand::Kind::Scissor) std::printf(" scissor(%d %d %d %d)", c.scissor[0], c.scissor[1], c.scissor[2], c.scissor[3]);
-                else std::printf(" draw(%u of %u, blend %d, program %d)", c.count, c.texture[0], static_cast<int>(c.blend), c.pair);
-            }
-            std::printf("\n");
-        }
-    }
-    std::vector<uint8_t> readTarget(uint32_t target) override { return std::vector<uint8_t>(targets_[target]); }
-    SoundOutput& soundOutput() override { return sound; }
-    void log(const std::string& line) override { std::printf("%s\n", line.c_str()); }
-    int64_t wallClock() override { return 1735689600; }  // always the same day, so runs are alike
-    void present() override {
-        time_.frameLeaves();
-        time_.frameBegins();
-        sound.passSilently(1000.0 / time_.refreshRate());
-    }
-    void quit() override { over = true; }
-    void vibrate(float) override {}
-    void setWindowTitle(const std::string& title) override { std::printf("window title: %s\n", title.c_str()); }
-
-    SoundMixer sound{48000};
-    bool over = false;
-    bool showPasses = false;
-    size_t passes() const { return passes_; }
-
-private:
-    DisplayTime& time_;
-    std::map<uint32_t, size_t> targets_;
-    size_t passes_ = 0;
-};
-
-class MemorySaves final : public SaveStorage {
-public:
-    Bytes read(const std::string& name) const override {
-        const auto it = files_.find(name);
-        return it == files_.end() ? Bytes{} : it->second;
-    }
-    bool write(const std::string& name, ByteSpan data) override {
-        files_[name].assign(data.begin(), data.end());
-        return true;
-    }
-    bool exists(const std::string& name) const override { return files_.count(name) != 0; }
-    bool remove(const std::string& name) override { return files_.erase(name) != 0; }
-
-private:
-    std::map<std::string, Bytes> files_;
-};
-
 struct RunOptions {
     int language = -1;
     std::string saveDir;
@@ -597,6 +543,7 @@ std::optional<int> run(const std::vector<std::string>& args) {
     }
     if (cmd == "scripts" && args.size() == 2) return cmdScripts(args[1]);
     if (cmd == "dis" && args.size() == 3) return cmdDis(args[1], args[2]);
+    if (cmd == "playall") return nyan::cli::playAll(args);
     if (cmd == "run" && args.size() >= 3) {
         RunOptions options;
         for (size_t i = 3; i < args.size(); ++i) {

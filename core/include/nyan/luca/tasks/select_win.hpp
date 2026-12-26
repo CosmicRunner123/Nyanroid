@@ -112,6 +112,8 @@ public:
 
     // wanted by others (MessageWin::drawWindow, 0x1414ee27c): the open choice is the script's SELECT.
     bool bySelect() const { return bySelect_; }
+    // For the tools: how many items there are to choose from.
+    int itemCount() { return list_.pageCount() == 0 ? 0 : static_cast<int>(list_.currentPage().items.size()); }
     // wanted by others (MessageButtons, CARTAGRA.exe 0x1400b4fc0): the item under the cursor, an empty one if there is none.
     ItemSelect::Item& itemUnderCursor() { return list_.item(); }
 

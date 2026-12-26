@@ -175,7 +175,7 @@ void ExtraBase::leaveTitle(bool forGood) {
     letGo(*this);
     stage->clearPicture(kBlack);
     services_.loader->cancel();
-    while (!services_.loader->idle()) Fiber::yield();
+    while (services_.loader->emptying()) Fiber::yield();  // 0x1400d50e0
 }
 
 void ExtraBase::setUpScript(const SceneCall& call) {

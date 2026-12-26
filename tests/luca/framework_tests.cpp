@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -531,8 +532,10 @@ public:
     void queue(FileKind, int) override { ++queued; }
     void keep(FileKind, int) override { ++kept; }
     void release(FileKind, int) override { --kept; }
+    std::vector<int> filesOf(FileKind, int id) override { return parts.contains(id) ? parts[id] : std::vector<int>{id}; }
     bool here(int id) const { return id < loadedUpTo; }
 
+    std::map<int, std::vector<int>> parts;  // a picture that is made of several files
     int loadedUpTo = 1000;
     int requests = 0;
     int queued = 0;
@@ -1291,6 +1294,11 @@ void scriptNumbersFollowTheFile() {
     // They come behind the engine's own tasks in the list of the broadcasts.
     CHECK_EQ(w.tasks.all().size(), size_t{6});
     CHECK_EQ(row1->number(), 5);
+    // A game's own tasks draw inside the scenario's picture: each start gets a place among the pictures.
+    CHECK(one->drawsInPicture && row1->drawsInPicture);
+    w.log.clear();
+    one->start();
+    CHECK(w.log.find("drawer:task::One") != std::string::npos);
 }
 
 void childFibersHaveNamesOfTheirOwn() {
@@ -1375,6 +1383,19 @@ void messagesGoDownTheTree() {
     b.start();
     CHECK(w.tasks.windowMessage(6, 0, 0));
     SAME(w.log, "a5 a6 b6 ");
+}
+
+void listsKnowThePartsOfAPicture() {
+    FakeFiles loader;
+    loader.parts[5] = {20, 5};
+    loader.loadedUpTo = 10;
+    FileList list;
+    list.add(static_cast<FileKind>(0), 5);
+    CHECK(!list.allLoaded(loader));  // the picture itself is there, the one it is drawn on isn't
+    CHECK(!list.requestOnly(loader));
+    CHECK_EQ(loader.requests, 2);
+    loader.loadedUpTo = 30;
+    CHECK(list.allLoaded(loader) && list.requestOnly(loader));
 }
 
 void loadsRebuildTheTasks() {
@@ -1547,6 +1568,7 @@ void taskTests() {
     scriptNumbersFollowTheFile();
     childFibersHaveNamesOfTheirOwn();
     messagesGoDownTheTree();
+    listsKnowThePartsOfAPicture();
     loadsRebuildTheTasks();
     broadcastsReachTheirTasks();
     positionsAddUp();

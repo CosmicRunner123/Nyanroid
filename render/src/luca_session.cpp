@@ -25,6 +25,7 @@
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/loader_sounds.hpp"
 #include "nyan/luca/save_file.hpp"
+#include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_output.hpp"
 
 namespace nyan::render {
@@ -263,7 +264,10 @@ public:
         // comes after Present (the clock) runs when the display has taken the picture. The exe's main thread has 1 MiB, too.
         loop_.standForThread();
         loop_.create(0x100000, [this] {
-            while (!quit_) engine_->frame();
+            while (!quit_) {
+                if (wanted_ && engine_->playScript(wanted_->first, wanted_->second)) wanted_.reset();
+                engine_->frame();
+            }
         });
     }
 
@@ -465,6 +469,12 @@ public:
         return std::pair{static_cast<int>(x), static_cast<int>(y)};
     }
     bool cursorHidden() const { return engine_->input->mouse.cursorHidden(); }
+    bool startScript(const std::string& name, int place) {
+        luca::ScriptLibrary& scripts = engine_->scriptMachine().scripts();
+        const int number = scripts.numberOf(name);
+        if (number >= 0) wanted_ = {number, place};
+        return number >= 0;
+    }
 
 private:
     static constexpr int64_t kFinger = 1;
@@ -535,6 +545,7 @@ private:
     std::mutex logLock_;
     std::function<void(const std::string&)> log_;
     bool presented_ = false;
+    std::optional<std::pair<int, int>> wanted_;  // a script to play and the place in it, once the title is open
     bool quit_ = false;
     uint64_t frames_ = 0;
     int width_ = 0, height_ = 0;  // of the last picture
@@ -565,6 +576,7 @@ void lucaSetRefreshRate(Session& session, double hertz) { sessionOf(session).set
 void lucaSetPointer(Session& session, LucaPointer pointer) { sessionOf(session).setPointer(pointer); }
 float lucaVibration(Session& session) { return sessionOf(session).vibration(); }
 std::optional<std::pair<int, int>> lucaTakePointerWarp(Session& session) { return sessionOf(session).takePointerWarp(); }
+bool lucaStartScript(Session& session, const std::string& name, int place) { return sessionOf(session).startScript(name, place); }
 bool lucaCursorHidden(Session& session) { return sessionOf(session).cursorHidden(); }
 
 }  // namespace nyan::render

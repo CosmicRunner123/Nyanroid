@@ -143,7 +143,10 @@ void Loader::drop(std::map<Key, Entry>::iterator it) {
 bool Loader::ask(Key key, Rank rank) {
     auto it = entries_.find(key);
     if (it == entries_.end()) {
-        if (!services_.files->has(key.kind, key.id)) return false;
+        if (!services_.files->has(key.kind, key.id)) {
+            if (onMissing) onMissing(key.kind, key.id);
+            return false;
+        }
         if (hasTexture(key)) return true;
         it = entries_.emplace(key, Entry{}).first;
         it->second.rank = rank;
@@ -413,6 +416,11 @@ bool Loader::emptying() {
     std::lock_guard hold(lock_);
     std::erase_if(cancelled_, [this](const Key& key) { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
     return !cancelled_.empty();
+}
+
+bool Loader::resting() {
+    std::lock_guard hold(lock_);
+    return urgent_.empty() && reading_.empty();
 }
 
 bool Loader::roomToQueue() {
