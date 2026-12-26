@@ -11,6 +11,7 @@
 #include "nyan/common/engine.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/kif_seed_search.hpp"
+#include "nyan/render/luca_session.hpp"
 #include "nyan/render/session.hpp"
 #include "saf_folder.hpp"
 
@@ -211,6 +212,31 @@ JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_setSmoothMotion(JNIEnv*, j
     } catch (const std::exception& e) {
         LOGE("setSmoothMotion: %s", e.what());
     }
+}
+
+// ---- Luca System: the display's rate and the kind of pointer (nothing for the other engines) ----
+
+namespace {
+bool isLuca(jlong h) { return from(h)->session->engine() == nyan::Engine::Luca; }
+}  // namespace
+
+JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_setDisplayRate(JNIEnv*, jobject, jlong h, jfloat hertz) {
+    if (isLuca(h)) nyan::render::lucaSetRefreshRate(*from(h)->session, hertz);
+}
+
+JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_setMousePointer(JNIEnv*, jobject, jlong h, jboolean mouse) {
+    if (isLuca(h)) nyan::render::lucaSetPointer(*from(h)->session, mouse ? nyan::render::LucaPointer::Mouse : nyan::render::LucaPointer::Finger);
+}
+
+// Where the game has put its pointer since the last call, x and y in surface pixels, or null.
+JNIEXPORT jintArray JNICALL Java_dev_nyanroid_NativeBridge_takePointerWarp(JNIEnv* env, jobject, jlong h) {
+    if (!isLuca(h)) return nullptr;
+    const auto warp = nyan::render::lucaTakePointerWarp(*from(h)->session);
+    if (!warp) return nullptr;
+    const jint place[2] = {warp->first, warp->second};
+    jintArray out = env->NewIntArray(2);
+    env->SetIntArrayRegion(out, 0, 2, place);
+    return out;
 }
 
 // ---- The app's menu (Back) ----

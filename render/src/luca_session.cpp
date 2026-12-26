@@ -267,12 +267,7 @@ public:
         // The engine's main loop, on a stack of its own: present() leaves it where the exe waits for the display, so that what
         // comes after Present (the clock) runs when the display has taken the picture. The exe's main thread has 1 MiB, too.
         loop_.standForThread();
-        loop_.create(0x100000, [this] {
-            while (!quit_) {
-                if (wanted_ && engine_->playScript(wanted_->first, wanted_->second)) wanted_.reset();
-                engine_->frame();
-            }
-        });
+        startLoop();
     }
 
     ~LucaSession() override {
@@ -294,6 +289,15 @@ public:
         std::lock_guard guard(logLock_);
         log_ = std::move(log);
     }
+
+    // The exe draws a frame for every picture of the display, whatever its rate. Here that is the player's choice, for a
+    // display of 90 Hz and more: it takes a device's battery.
+    bool supportsSmoothMotion() const override { return true; }
+    void setSmoothMotion(bool on) override {
+        smooth_ = on;
+        applyRate();
+    }
+    bool smoothMotion() const override { return smooth_; }
 
     void frame(int width, int height, GLuint target) override {
         time_.setMadeUp(false);
@@ -453,8 +457,8 @@ public:
     // ---- beyond Session
 
     void setRefreshRate(double hertz) {
-        time_.setRefreshRate(hertz);
-        engine_->clock->setRefreshRate(static_cast<int>(std::lround(time_.refreshRate())));
+        display_ = hertz >= 1.0 ? hertz : 60.0;
+        applyRate();
     }
     void setPointer(LucaPointer pointer) {
         if (pointer == pointer_) return;
@@ -497,15 +501,36 @@ private:
         log("Luca System: a new GL context, the pictures were made again");
     }
 
+    void applyRate() {
+        time_.setRefreshRate(smooth_ || display_ < 76.0 ? display_ : 60.0);
+        engine_->clock->setRefreshRate(static_cast<int>(std::lround(time_.refreshRate())));
+    }
+
     // One turn of the engine's main loop, from where it waits for the display to the next time it does.
     void turn() {
         checkContext();
         if (hover_) engine_->input->mouse.moveTo(hover_->x, hover_->y);
         hover_.reset();
         presented_ = false;
-        // Something in the engine that gives its frame away outside of the tasks does nothing in the exe.
-        while (!presented_ && loop_.canRun()) loop_.run();
         ++frames_;
+        // Something in the engine that gives its frame away outside of the tasks does nothing in the exe.
+        try {
+            while (!presented_ && loop_.canRun()) loop_.run();
+        } catch (...) {
+            // The caller is told. Should it go on all the same (the app does), the next frame begins the loop anew instead of
+            // showing the same picture for ever.
+            if (!quit_) startLoop();
+            throw;
+        }
+    }
+
+    void startLoop() {
+        loop_.create(0x100000, [this] {
+            while (!quit_) {
+                if (wanted_ && engine_->playScript(wanted_->first, wanted_->second)) wanted_.reset();
+                engine_->frame();
+            }
+        });
     }
 
     luca::Point place(float x, float y) const {
@@ -559,6 +584,8 @@ private:
     luca::SystemTime systemTime_;
     luca::DrawRules::Shaders shaders_{};
     std::unique_ptr<luca::Renderer> renderer_;
+    double display_ = 60.0;  // its rate
+    bool smooth_ = false;
     double lastFrame_ = 0.0;  // when a turn began last
     luca::SoundMixer sound_;
     luca::DisplayTime time_;

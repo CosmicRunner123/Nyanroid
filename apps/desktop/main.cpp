@@ -507,6 +507,16 @@ int main(int argc, char** argv) {
     std::unique_ptr<PulseOutput> audioOut;
     if (!capture) audioOut = std::make_unique<PulseOutput>(mixer);
 
+    // Luca System: a frame for every picture of the display, and the pointer as the game has it.
+    const bool luca = session->engine() == Engine::Luca && !capture;
+    bool lucaCursorShown = true;
+    const auto lucaRate = [&] {
+        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        if (luca && mode && mode->refresh_rate > 0) render::lucaSetRefreshRate(*session, mode->refresh_rate);
+    };
+    if (luca) session->setSmoothMotion(true);
+    lucaRate();
+
     bool running = true;
     uint64_t shots = 0;
     float mouseX = 0, mouseY = 0;
@@ -559,6 +569,8 @@ int main(int argc, char** argv) {
             case SDL_EVENT_MOUSE_WHEEL:
                 if (ev.wheel.y != 0) session->wheel(ev.wheel.y > 0 ? 1 : -1);
                 break;
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: lucaRate(); break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 if (!capture) session->windowActive(ev.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
@@ -725,6 +737,17 @@ int main(int argc, char** argv) {
             session->frame(w, h);
             SDL_GL_SwapWindow(window);
             if (session->quitRequested()) running = false;
+            if (luca) {
+                if (auto warp = render::lucaTakePointerWarp(*session)) {
+                    const float density = SDL_GetWindowPixelDensity(window);
+                    SDL_WarpMouseInWindow(window, static_cast<float>(warp->first) / density, static_cast<float>(warp->second) / density);
+                }
+                if (render::lucaCursorHidden(*session) == lucaCursorShown) {
+                    lucaCursorShown = !lucaCursorShown;
+                    if (lucaCursorShown) SDL_ShowCursor();
+                    else SDL_HideCursor();
+                }
+            }
             if (flowers) {
                 // The window mode the game's frame applied (NotifyFrameBuffer): full screen or the window.
                 const bool fs = render::igFullScreen(*session);

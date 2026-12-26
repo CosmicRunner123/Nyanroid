@@ -2,6 +2,7 @@ package dev.nyanroid
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Bundle
@@ -93,6 +94,8 @@ class GameActivity : Activity() {
                         // Smooth motion: whether the game's engine has it (asked once), and the
                         // player's choice applied to it.
                         val smooth = NativeBridge.supportsSmoothMotion(made)
+                        mouseTold = virtualCursor
+                        NativeBridge.setMousePointer(made, mouseTold)
                         if (smooth && smoothMotion) NativeBridge.setSmoothMotion(made, true)
                         runOnUiThread {
                             cursorView.screenWidth = size[0]
@@ -101,6 +104,7 @@ class GameActivity : Activity() {
                             applyCursorMode(recentre = true)
                             smoothSupported = smooth
                             applyFrameRate()
+                            tellDisplayRate()
                         }
                     }
                 }
@@ -122,6 +126,9 @@ class GameActivity : Activity() {
                                 cursorSeen = c[0]
                                 runOnUiThread { cursorView.setImage(c) }
                             }
+                            // The game moves the pointer to a button (Luca System).
+                            val warp = NativeBridge.takePointerWarp(h)
+                            if (warp != null) runOnUiThread { moveCursorTo(warp[0].toFloat(), warp[1].toFloat()) }
                         }
                         if (NativeBridge.quitRequested(h)) runOnUiThread { if (!isFinishing) finish() }
                         val d = NativeBridge.dialog(h)
@@ -136,7 +143,10 @@ class GameActivity : Activity() {
             // from the background) has no request of its own.
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) = applyFrameRate()
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = applyFrameRate()
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    applyFrameRate()
+                    tellDisplayRate()
+                }
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
                     surfaceRate = 0f
                 }
@@ -344,6 +354,18 @@ class GameActivity : Activity() {
         }
     }
 
+    /** For engines that draw a frame for every picture of the display. */
+    private fun tellDisplayRate() {
+        val rate = gameDisplay()?.refreshRate ?: return
+        native { NativeBridge.setDisplayRate(it, rate) }
+    }
+
+    private val displayWatch = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) = tellDisplayRate()
+    }
+
     /** The display's mode with the highest refresh rate at its current resolution. */
     private fun fastestMode(): Display.Mode? {
         val d = gameDisplay() ?: return null
@@ -519,7 +541,9 @@ class GameActivity : Activity() {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (handle == 0L) return true
-        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) return mouseEvent(event)
+        val mouse = event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+        tellPointer(mouse || virtualCursor)
+        if (mouse) return mouseEvent(event)
         if (virtualCursor) return trackpadEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -660,6 +684,7 @@ class GameActivity : Activity() {
             return
         }
         cursorSeen = -1
+        tellPointer(true)
         if (!cursorPlaced || recentre) {
             cursorPlaced = true
             cursorView.post {
@@ -774,6 +799,15 @@ class GameActivity : Activity() {
         return true
     }
 
+    // What the engine was last told its pointer is: a mouse (a real one, the virtual cursor) or a finger.
+    @Volatile private var mouseTold = false
+
+    private fun tellPointer(mouse: Boolean) {
+        if (mouse == mouseTold) return
+        mouseTold = mouse
+        native { NativeBridge.setMousePointer(it, mouse) }
+    }
+
     /** A real mouse: buttons and pointer as they are. */
     private fun mouseEvent(event: MotionEvent): Boolean {
         lastX = event.x; lastY = event.y
@@ -799,6 +833,7 @@ class GameActivity : Activity() {
         if (handle == 0L) return super.onGenericMotionEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> {
+                tellPointer(true)
                 lastX = event.x; lastY = event.y
                 if (virtualCursor) cursorView.moveTo(event.x, event.y)
                 val x = lastX
@@ -857,6 +892,7 @@ class GameActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         if (isFinishing) closing = true
         val h = if (isFinishing) takeHandle() else handle
         if (h != 0L) {
@@ -880,6 +916,7 @@ class GameActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, null)
         view.onResume()
         val h = handle
         if (h != 0L) view.queueEvent { NativeBridge.pauseAudio(h, false) }
