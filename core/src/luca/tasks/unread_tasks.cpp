@@ -187,7 +187,10 @@ void RollingCredits::draw(DrawStep step) {
 
 // ---- the map ----------------------------------------------------------------------------------------------------------------
 
-PlaceChoice::PlaceChoice(Engine& engine) : Task(*engine.tasks), engine_(engine) {}
+PlaceChoice::PlaceChoice(Engine& engine) : Task(*engine.tasks), engine_(engine) {
+    // What comes next depends on the place: the walk ahead ends here (without it, it went round the days for ever).
+    commandsInOrder = true;
+}
 
 std::span<const int8_t> PlaceChoice::placesOf(int day) {
     if (day < 0 || day >= kDays) return {};
