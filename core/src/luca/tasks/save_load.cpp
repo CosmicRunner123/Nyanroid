@@ -91,7 +91,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.usesExtraShade = true;
             rules.staysAfterSaving = true;
             rules.endsRunModes = true;
-            rules.comments = true;
+            rules.comments = rules.retakesByLanguage = true;
             rules.numbersName = 0x1404feb00, rules.saveArrowsName = 0x1404feb20, rules.loadArrowsName = 0x1404feb30;
             return rules;
         case LucaGame::SummerPocketsRB:
@@ -222,12 +222,14 @@ SaveLoad::SaveLoad(Engine& engine)
       scene_(engine),
       frozen_(engine),
       cache_(*engine.files),
-      threads_(cache_) {
+      threads_(cache_),
+      pen_(engine) {
     // Kanon.exe 0x1401c5520, CARTAGRA.exe 0x140227610, LUNARiA.exe 0x1401c2750, AIR.exe 0x1401ca540. A load ends all tasks but
     // this one, which shows it.
     survivesEndAll = true;                 // +0xda5
     rule(TaskRule::NoSkipping) = true;     // +0xda8
     rule(TaskRule::HoldsScene) = true;     // +0xdaf
+    if (rules_.comments) memo_ = std::make_unique<EditBox>(engine);
 }
 
 SaveLoad::~SaveLoad() { threads_.finish(); }
@@ -256,8 +258,8 @@ std::string SaveLoad::exeName(uint64_t address, int number) const {
 }
 
 // Slot 13, Kanon.exe 0x1401c59f0. The exe also makes the pool of the threads here (0x14024cea0) and a lock (+0x15aa0).
-// TODO CARTAGRA.exe 0x140227ca0: the three comment boxes (0x140378e60 on +0x91a0 and +0xb4a8 on) and the task "MemoEdit"
-// (+0x2a120), and the quick save's page is the eleventh whatever is newest.
+// CARTAGRA.exe 0x140227ca0 makes the task "MemoEdit" here, too, and the four pictures it writes comments into (0x140378e60 on
+// +0x91a0, +0xb4a8 and on), which drawMemo() doesn't need.
 void SaveLoad::afterAllInits() {
     marksGap_ = width * rules_.marksGap / 0x500;
     textSize_ = rules_.textSize;
@@ -286,6 +288,7 @@ void SaveLoad::afterAllInits() {
         counts = false;
     }
     if (counts) page = number / rules_.perPage();
+    if (memo_) tasks().registerTask(*memo_, "MemoEdit");
     askAround(page, false);
     for (int i = 1; i <= rules_.quick() + 1; ++i) saves.askInfo(i, false);
 }
@@ -514,7 +517,9 @@ void SaveLoad::afterFibers() {
     if (hasFocus() && !moving && !listBusy()) engine_.languageIndicator().nextLanguage();
 
     SystemMenu& menu = engine_.systemMenu();
-    if (menu.retakeAsked() && !engine_.saveDataMan().screenKept()) {
+    const bool otherLanguage = rules_.retakesByLanguage && engine_.saveDataMan().screenLanguage() != engine_.language;
+    const bool may = !rules_.retakesByLanguage || (mode() == kSave && !engine_.script().fromSave);
+    if ((menu.retakeAsked() || otherLanguage) && may && !engine_.saveDataMan().screenWaits()) {
         engine_.saveDataMan().keepScreen(true);
         menu.retakeAsked() = false;
     }
@@ -686,6 +691,7 @@ void SaveLoad::draw(DrawStep step) {
         }
         if (mode() != kQuickLoad) leftHints_.draw(255);
         rightHints_.draw(255);
+        if (!writing()) drawMemo();
         list_.draw(255);
         if (Image* picture = growing_.get()) picture->draw(255);
         return;
@@ -693,6 +699,7 @@ void SaveLoad::draw(DrawStep step) {
     if (step != DrawStep::Popup) return;
     // CARTAGRA.exe 0x14022e460: also while its second shade is there, which counts from 0 to 140.
     const int extra = rules_.usesExtraShade ? engine_.app().extraShade().value() : 0;
+    if (writing()) drawMemo();
     if (!asking() && extra == 0) return;
     const ItemSelect::Item& item = list_.item();
     const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
@@ -1123,6 +1130,7 @@ void SaveLoad::leave() {
 
 // Saving, once a place is decided: Kanon.exe 0x1401c7742 on. True: it has saved, and the page is gone.
 bool SaveLoad::askToSave() {
+    if (memo_) memo_->end();
     while (list_.running || list_.inCallback) Fiber::yield();
     const int number = chosenPlace();
     Dialog& dialog = engine_.dialog();
@@ -1140,6 +1148,7 @@ bool SaveLoad::askToSave() {
         }
         waitForShade(false);
         asksToSave_ = false;
+        if (memo_) memo_->startWithMode(16);
     }
     list_.start();
     return false;
@@ -1157,6 +1166,7 @@ void SaveLoad::readFailed(int number) {
 
 // Loading, once a place is decided: Kanon.exe 0x1401c7a1b on. True: it has loaded.
 bool SaveLoad::askToLoad() {
+    if (memo_) memo_->end();
     while (list_.running || list_.inCallback) Fiber::yield();
     const int number = chosenPlace();
     Dialog& dialog = engine_.dialog();
@@ -1192,6 +1202,7 @@ bool SaveLoad::askToLoad() {
         }
         asksToLoad_ = false;
     }
+    if (memo_) memo_->startWithMode(16);
     list_.start();
     relightCursors();
     return false;
@@ -1335,6 +1346,7 @@ void SaveLoad::main() {
         // 0x140026950, whole: something of the list is being turned or dragged.
         if (listBusy()) {
             relightCursors();
+            if (memo_) memo_->waits = true;
             continue;
         }
         if (slide_.step(true)) {
@@ -1355,13 +1367,24 @@ void SaveLoad::main() {
         // The exe: every row of hints among the running task's parts that is set up (+0x9ad), 0x14021fe10.
         leftHints_.update(true);
         rightHints_.update(true);
-        if (GuideButtons::anyBusy(engine_)) continue;
+        if (GuideButtons::anyBusy(engine_)) {
+            if (memo_) memo_->waits = true;
+            continue;
+        }
+        if (memo_) {
+            // While a comment is being written the page takes nothing.
+            if (!hasFocus()) continue;
+            if (stateOf(chosenPlace()) == SaveState::Broken) memo_->waits = true;
+        }
 
         if (list_.decided != ItemSelect::kNothing) {
             if (mode() == kSave && askToSave()) return;
             if (mode() == kLoad && askToLoad()) return;
         }
-        if (closeAsked()) return close();
+        if (closeAsked()) {
+            if (memo_) memo_->end();
+            return close();
+        }
 
         if (input.keys.isPressed(kPageKeys) && engine_.saveDataMan().quickLoad() == 1) {
             // "1" to "9" and "0" show the pages one to ten, the key alone the quick save's.
@@ -1386,7 +1409,11 @@ void SaveLoad::main() {
         bool byHint = false;
         if (!deletes && (leftHints_.pressed(kDeleteHint) || rightHints_.pressed(kDeleteHint))) deletes = byHint = true;
         if (deletes) {
+            // (With nothing to delete the exe leaves the box ended until the page asks something else or opens anew.)
+            const bool asks = canBeDeleted(chosenPlace());
+            if (memo_) memo_->end();
             askToDelete(byHint);
+            if (memo_ && asks) memo_->startWithMode(0);
             continue;
         }
         if (mode() == kQuickLoad) continue;
