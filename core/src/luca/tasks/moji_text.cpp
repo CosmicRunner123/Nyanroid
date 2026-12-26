@@ -68,14 +68,6 @@ void MojiText::startFromScript(ScriptVm& script) {
     number() = 0;
 }
 
-void MojiText::scriptCommand(ScriptVm& script) {
-    OperandReader& operands = script.asContext()->operands();
-    const int group = operands.s8(kNumberUnset);
-    if (group < 0 || group >= 8) return;
-    operands.s8(kNumberUnset);
-    operands.i16(kNumberUnset);
-}
-
 void MojiText::renderTextures() {
     const Script& script = engine_.script();
     const int wanted = number();
