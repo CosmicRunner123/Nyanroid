@@ -1262,6 +1262,11 @@ void scriptNumbersFollowTheFile() {
     // They come behind the engine's own tasks in the list of the broadcasts.
     CHECK_EQ(w.tasks.all().size(), size_t{6});
     CHECK_EQ(row1->number(), 5);
+    // A game's own tasks draw inside the scenario's picture: each start gets a place among the pictures.
+    CHECK(one->drawsInPicture && row1->drawsInPicture);
+    w.log.clear();
+    one->start();
+    CHECK(w.log.find("drawer:task::One") != std::string::npos);
 }
 
 void childFibersHaveNamesOfTheirOwn() {

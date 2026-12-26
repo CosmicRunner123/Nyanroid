@@ -161,7 +161,10 @@ private:
     void frame() {
         ++frames_;
         // Real time stands still for the engine: what it waits for gets the time to come.
-        for (int i = 0; i < 2000 && (!engine_->loader->resting() || engine_->loader->emptying()); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        // (A film's file is being read for as long as it plays: only a moment for that.)
+        luca::Loader& loader = *engine_->loader;
+        for (int i = 0; i < 2000 && (loader.urgentWaiting() || loader.emptying() || (i < 20 && !loader.resting())); ++i)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
         engine_->frame();
     }
 
@@ -256,7 +259,7 @@ private:
             if (quiet < 10) told = false;
             // A scene of the game's own, such as an end roll, goes on for as long as its music.
             const auto& own = engine_->tasks->gameTasks();
-            const bool scene = std::any_of(own.begin(), own.end(), [](const Task* task) { return task->startedWithParents() && task->holdsScript; });
+            const bool scene = std::any_of(own.begin(), own.end(), [](const Task* task) { return task->startedWithParents() && (task->holdsScript || task->hasFocus()); });
             if (quiet > (scene ? set_.quiet * 10 : set_.quiet) && !told) {
                 told = true;
                 report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
