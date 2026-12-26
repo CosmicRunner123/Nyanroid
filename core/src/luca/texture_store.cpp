@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <string>
 
 #include "nyan/common/error.hpp"
@@ -62,7 +63,7 @@ void TextureRef::close() {
 // ---- TextureStore
 
 TextureStore::TextureStore(Services& services, TextureRules rules, VideoDecoderMaker decoders, bool threads)
-    : services_(services), rules_(rules), limit_(limitFor(services.width, services.height, false)),
+    : services_(services), rules_(rules), limit_(limitFor(services.width, services.height, littleMemory())),
       movies_(services, [this] { return newNumber(); }, std::move(decoders), threads) {}
 
 TextureStore::~TextureStore() {
@@ -79,6 +80,18 @@ TextureStore::~TextureStore() {
 
 void TextureStore::log(const std::string& line) const {
     if (services_.host) services_.host->log("Luca System: " + line);
+}
+
+// Kanon.exe 0x1402b6740 (GlobalMemoryStatusEx: less than 1024 MiB of ullAvailPhys). Linux and Android say the same in kB.
+bool TextureStore::littleMemory() {
+    std::ifstream in("/proc/meminfo");
+    std::string name, unit;
+    uint64_t kilobytes = 0;
+    while (in >> name >> kilobytes) {
+        if (name == "MemAvailable:") return kilobytes >> 10 < 0x400;
+        std::getline(in, unit);
+    }
+    return false;
 }
 
 uint64_t TextureStore::limitFor(int width, int height, bool littleMemory) {

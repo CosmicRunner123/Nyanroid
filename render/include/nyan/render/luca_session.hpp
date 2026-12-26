@@ -21,8 +21,8 @@ std::unique_ptr<Session> createLucaSession(std::unique_ptr<GameFolder> folder, a
 luca::Engine& lucaEngine(Session& session);
 
 // The display's rate in Hz, as exactly as the platform knows it: Android's Display.getRefreshRate(), SDL's display mode.
-// The engine runs one frame per picture of the display, as the exe does. 60 until somebody says so; then a faster display
-// gets 60 frames a second.
+// With Session::setSmoothMotion() the engine runs one frame per picture of the display, as the exe does; without it a
+// display of more than 75 Hz gets 60 frames a second. 60 until somebody says so.
 void lucaSetRefreshRate(Session& session, double hertz);
 
 // What the pointer events of the session come from. The engine tells fingers and mouse apart: a finger taps, flicks and

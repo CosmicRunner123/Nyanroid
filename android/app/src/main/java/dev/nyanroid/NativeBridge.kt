@@ -50,6 +50,12 @@ object NativeBridge {
     /** Smooth motion on or off: at each display refresh between two of the game's frames, the
      *  picture that far between them. Presentation only; off by default. */
     external fun setSmoothMotion(handle: Long, on: Boolean)
+    /** Engines that draw a frame for every picture of the display (Luca System): its rate in Hz. */
+    external fun setDisplayRate(handle: Long, hertz: Float)
+    /** Engines that tell fingers from a mouse (Luca System): what [pointer] and [mouseButton] come from. */
+    external fun setMousePointer(handle: Long, mouse: Boolean)
+    /** Where the game has put its pointer since the last call: [x, y] in surface pixels, or null. */
+    external fun takePointerWarp(handle: Long): IntArray?
     /** Writes global data (settings, global flags) now; saves themselves are written as they are made. */
     external fun flush(handle: Long)
 

@@ -44,6 +44,12 @@ public:
     // (Kanon.exe 0x1402aa480, CARTAGRA.exe 0x14030ef60). To be drawn with kModeYuv.
     void updateYuv(uint32_t id, const YuvPicture& picture);
     void destroyPicture(uint32_t id);
+    // False once the context all of this lived in is gone (Android may take it while the app is in the background): the
+    // context that is current now knows nothing of it. Then forget(), and a new Renderer.
+    bool alive() const { return glIsBuffer(quadIndices_) == GL_TRUE; }
+    // Nothing is given back at the end: the numbers may be another context's by now.
+    void forget() { forgotten_ = true; }
+
     bool hasPicture(uint32_t id) const { return pictures_.count(id) != 0; }
     size_t pictureBytes() const { return bytes_; }  // what the pictures and targets take, without the depth buffers
 
@@ -96,6 +102,7 @@ private:
     std::unordered_map<uint32_t, Target> targets_;
     std::unordered_map<uint32_t, GLuint> programs_;  // by vertex program, 3D and pixel program
     size_t bytes_ = 0;
+    bool forgotten_ = false;
     GLint maxTexture_ = 0;
 
     GLuint constants_ = 0, vertices_ = 0, wideVertices_ = 0, quadIndices_ = 0;

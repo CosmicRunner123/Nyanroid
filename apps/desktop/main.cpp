@@ -10,6 +10,7 @@
 //     saves, after each captured frame, the K-1 pictures between it and the next at 1/K .. (K-1)/K
 //     as frame_<n>_b<i>.png.
 //   --touch: the left button is a finger (Luca System games, which tell it from a mouse).
+//   --lose-context <frame>: a new, empty GL context before that frame of a capture (Luca System games make their pictures anew).
 //   --font-dir <dir>: a folder of fonts searched before the bundled fonts/ folder (repeatable).
 //
 // Controls: the game's own key and mouse bindings (CatSystem2: startup.xml KEYCUSTOMIZE), e.g.
@@ -122,6 +123,7 @@ struct Options {
     // --press / --move / --release frame:x,y (a drag with the left button), --blur / --focus frame
     // (the window losing or gaining the focus)
     std::vector<Click> clicks;
+    uint64_t loseContext = 0;  // --lose-context <frame>: with a new, empty GL context from then on, as Android may do
     // Answers to the game's dialogs (name entry, questions), in order: `--answer ok`, `--answer no`,
     // `--answer "ok:Text"`. Without one a dialog is accepted as it stands.
     std::vector<std::string> answers;
@@ -145,6 +147,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--mix") o.mix = true;
         else if (a == "--smooth") o.smooth = true;
         else if (a == "--touch") o.touch = true;
+        else if (a == "--lose-context") o.loseContext = std::stoull(next());
         else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
         else if (a == "--no-bundled-fonts") o.noBundledFonts = true;
@@ -488,21 +491,31 @@ int main(int argc, char** argv) {
     // --between: the pictures between frames have a target of their own, so that the frame's target
     // still holds the frame for the captures that read it afterwards (--pages).
     GLuint betweenFbo = 0, betweenTex = 0;
+    const auto makeTarget = [&](GLuint& fbo, GLuint& tex) {
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, capW, capH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    };
     if (capture) {
         std::filesystem::create_directories(opt.captureDir);
-        auto makeTarget = [&](GLuint& fbo, GLuint& tex) {
-            glGenTextures(1, &tex);
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, capW, capH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glGenFramebuffers(1, &fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        };
         if (opt.between) makeTarget(betweenFbo, betweenTex);
         makeTarget(capFbo, capTex);  // last, so that it stays bound as before
     }
     std::unique_ptr<PulseOutput> audioOut;
     if (!capture) audioOut = std::make_unique<PulseOutput>(mixer);
+
+    // Luca System: a frame for every picture of the display, and the pointer as the game has it.
+    const bool luca = session->engine() == Engine::Luca && !capture;
+    bool lucaCursorShown = true;
+    const auto lucaRate = [&] {
+        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        if (luca && mode && mode->refresh_rate > 0) render::lucaSetRefreshRate(*session, mode->refresh_rate);
+    };
+    if (luca) session->setSmoothMotion(true);
+    lucaRate();
 
     bool running = true;
     uint64_t shots = 0;
@@ -556,6 +569,8 @@ int main(int argc, char** argv) {
             case SDL_EVENT_MOUSE_WHEEL:
                 if (ev.wheel.y != 0) session->wheel(ev.wheel.y > 0 ? 1 : -1);
                 break;
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: lucaRate(); break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 if (!capture) session->windowActive(ev.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
@@ -645,7 +660,15 @@ int main(int argc, char** argv) {
                 std::this_thread::sleep_until(next);
                 next = std::max(next, std::chrono::steady_clock::now() - std::chrono::milliseconds(17)) + std::chrono::microseconds(16667);
             }
-            session->step();
+            if (opt.loseContext && opt.loseContext == session->frameNumber()) {
+                SDL_GL_DestroyContext(ctx);
+                ctx = SDL_GL_CreateContext(window);
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                session->step();  // makes its own pictures before anybody else makes one
+                makeTarget(capFbo, capTex);
+            } else {
+                session->step();
+            }
             if (opt.mix) {
                 static std::vector<float> silent(48000 / 60 * 2);
                 mixer.render(silent.data(), 48000 / 60);
@@ -714,6 +737,17 @@ int main(int argc, char** argv) {
             session->frame(w, h);
             SDL_GL_SwapWindow(window);
             if (session->quitRequested()) running = false;
+            if (luca) {
+                if (auto warp = render::lucaTakePointerWarp(*session)) {
+                    const float density = SDL_GetWindowPixelDensity(window);
+                    SDL_WarpMouseInWindow(window, static_cast<float>(warp->first) / density, static_cast<float>(warp->second) / density);
+                }
+                if (render::lucaCursorHidden(*session) == lucaCursorShown) {
+                    lucaCursorShown = !lucaCursorShown;
+                    if (lucaCursorShown) SDL_ShowCursor();
+                    else SDL_HideCursor();
+                }
+            }
             if (flowers) {
                 // The window mode the game's frame applied (NotifyFrameBuffer): full screen or the window.
                 const bool fs = render::igFullScreen(*session);

@@ -86,16 +86,15 @@ std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
 void Loader::work() {
     std::unique_lock hold(lock_);
     for (;;) {
-        const auto later = [this] {
-            return !(history_.empty() && later_.empty()) && roomForLater_ && finishedBytes_ < setup_.pictureBytes / 4;
-        };
-        work_.wait(hold, [&] { return stop_ || !urgent_.empty() || later(); });
+        work_.wait(hold, [&] { return stop_ || !urgent_.empty() || laterGoesOn(); });
         if (stop_) return;
         std::deque<Key>& from = !urgent_.empty() ? urgent_ : !history_.empty() ? history_ : later_;
         const Key key = from.front();
         from.pop_front();
         reading_.push_back(key);
-        const bool decode = heldBytes_ + finishedBytes_ < setup_.pictureBytes / 2;
+        // What is asked for or comes next is on the screen soon: decoded here, it costs the frame that opens it nothing (a
+        // picture of 3840 x 2160 would hold a tablet up for a quarter of a second).
+        const bool decode = heldBytes_ + finishedBytes_ < setup_.pictureBytes;
         hold.unlock();
         std::shared_ptr<const LoadedFile> file = make(key, decode);
         hold.lock();
@@ -382,7 +381,8 @@ void Loader::frame() {
     {
         std::lock_guard hold(lock_);
         heldBytes_ = pictureBytes_;
-        roomForLater_ = pictureBytes_ < setup_.pictureBytes / 4 * 3;
+        // No further ahead than there is room for them decoded; the others follow as the first ones are used.
+        roomForLater_ = pictureBytes_ < setup_.pictureBytes / 2;
         wake = !(history_.empty() && later_.empty()) && roomForLater_;
     }
     if (wake) work_.notify_all();
@@ -456,7 +456,12 @@ void Loader::dropUnused() {
     }
 }
 
-bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && ((history_.empty() && later_.empty()) || !roomForLater_); }
+// The threads go on with what is only queued ahead: there is room, and not too much waits for frame() already.
+bool Loader::laterGoesOn() const {
+    return !(history_.empty() && later_.empty()) && roomForLater_ && finishedBytes_ < setup_.pictureBytes / 4;
+}
+
+bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && !laterGoesOn(); }
 
 bool Loader::settled() {
     std::lock_guard hold(lock_);

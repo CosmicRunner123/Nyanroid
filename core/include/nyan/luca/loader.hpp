@@ -177,6 +177,7 @@ private:
     void setFile(Key key, Entry& entry, std::shared_ptr<const LoadedFile> file);
     void drop(std::map<Key, Entry>::iterator it);
     void makeRoom();
+    bool laterGoesOn() const;  // with lock_ held
     bool quiet() const;  // with lock_ held: nothing is waiting or being read
     static bool isSound(FileKind kind);
     size_t& room(FileKind kind) { return isSound(kind) ? soundBytes_ : pictureBytes_; }

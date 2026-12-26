@@ -12,14 +12,21 @@
 
 #if defined(__SANITIZE_ADDRESS__)
 #define NYAN_LUCA_ASAN 1
+#elif defined(__SANITIZE_THREAD__)
+#define NYAN_LUCA_TSAN 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define NYAN_LUCA_ASAN 1
+#elif __has_feature(thread_sanitizer)
+#define NYAN_LUCA_TSAN 1
 #endif
 #endif
 
 #if defined(NYAN_LUCA_ASAN)
 #include <sanitizer/common_interface_defs.h>
+#endif
+#if defined(NYAN_LUCA_TSAN)
+#include <sanitizer/tsan_interface.h>
 #endif
 
 // The switch itself. Android has no ucontext, so it is written here: nyan_luca_fiber_switch(from, to) keeps the
@@ -271,6 +278,10 @@ void Fiber::destroy() {
     if (!created()) return;
     if (active_) fail("A fiber can't be destroyed while it runs");
     if (started_) unwind();
+#if defined(NYAN_LUCA_TSAN)
+    if (tsanFiber_) __tsan_destroy_fiber(tsanFiber_);
+    tsanFiber_ = nullptr;
+#endif
     munmap(memory_, mapped_);
     memory_ = stack_ = nullptr;
     mapped_ = usable_ = 0;
@@ -306,6 +317,11 @@ void Fiber::switchIn() {
     void* fake = nullptr;
     __sanitizer_start_switch_fiber(&fake, stack_, usable_);
 #endif
+#if defined(NYAN_LUCA_TSAN)
+    if (!tsanFiber_) tsanFiber_ = __tsan_create_fiber(0);
+    tsanResumer_ = __tsan_get_current_fiber();
+    __tsan_switch_to_fiber(tsanFiber_, 0);
+#endif
     nyan_luca_fiber_switch(&resumerSp_, sp_);
 #if defined(NYAN_LUCA_ASAN)
     __sanitizer_finish_switch_fiber(fake, nullptr, nullptr);
@@ -321,6 +337,9 @@ void Fiber::switchIn() {
 void Fiber::switchOut() {
 #if defined(NYAN_LUCA_ASAN)
     __sanitizer_start_switch_fiber(started_ ? &fakeStack_ : nullptr, resumerStack_, resumerSize_);
+#endif
+#if defined(NYAN_LUCA_TSAN)
+    __tsan_switch_to_fiber(tsanResumer_, 0);
 #endif
     nyan_luca_fiber_switch(&sp_, resumerSp_);
 #if defined(NYAN_LUCA_ASAN)

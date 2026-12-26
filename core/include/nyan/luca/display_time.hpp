@@ -33,6 +33,8 @@ public:
     void pause();
     void resume();
     bool paused() const { return paused_; }
+    // Nothing has run since the last frameLeaves(), and nobody said pause() then: that time didn't pass.
+    void dropGap();
 
     void setMadeUp(bool on);
     bool madeUp() const { return madeUp_; }

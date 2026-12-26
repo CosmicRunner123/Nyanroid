@@ -142,6 +142,7 @@ Renderer::Renderer(DrawRules::Shaders shaders) : shaders_(shaders) {
 }
 
 Renderer::~Renderer() {
+    if (forgotten_) return;
     for (auto& [number, target] : targets_) {
         glDeleteFramebuffers(1, &target.framebuffer);
         glDeleteRenderbuffers(1, &target.depth);

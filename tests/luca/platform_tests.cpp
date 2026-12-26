@@ -325,6 +325,13 @@ void displayTime() {
     CHECK(near(time.milliseconds(), before, 1.0));
     real.now += 5.0;
     CHECK(near(time.milliseconds(), before + 5.0, 1.0));
+    // The same without anybody having said so before (the app's menu).
+    time.frameLeaves();
+    const double held = time.milliseconds();
+    real.now += 60000.0;
+    time.dropGap();
+    time.frameBegins();
+    CHECK(near(time.milliseconds(), held, 0.01));
     // Another display.
     time.setRefreshRate(120.0);
     clock.setRefreshRate(120);

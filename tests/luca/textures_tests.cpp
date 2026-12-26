@@ -2,6 +2,8 @@
 // transitions. Everything here is made up. The numbers that drawing is checked against were worked out by hand from the
 // exes' arithmetic (notes: render.md 8.2 to 8.5, screen.md 15.10, 15.11).
 
+#include <thread>
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -498,6 +500,25 @@ void loaderTests() {
     CHECK(!keeper.loaded(FileKind::Images, GameFiles::kFirstSavePicture + 1));
     b.files.setSavePicture(1, nullptr);
     b.files.setSavePicture(2, nullptr);
+    // More queued ahead than there is room for: the threads read a part of it and rest, whether or not a frame comes, and
+    // go on once frame() has taken what they have finished.
+    Loader ahead(b.services, {.threads = 2, .pictureBytes = 16 * one, .packedBytes = 0});
+    for (int i = 0; i < 24; ++i) ahead.queue(FileKind::Images, kFirstPicture + i);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!ahead.settled() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(ahead.settled());
+    CHECK(!ahead.idle());  // the finished files wait for frame()
+    ahead.finish();
+    CHECK(ahead.idle());
+    int read = 0;
+    for (int i = 0; i < 24; ++i) read += ahead.loaded(FileKind::Images, kFirstPicture + i) ? 1 : 0;
+    CHECK(read >= 4 && read < 24);
+    CHECK(ahead.bytes() <= 16 * one);
+    // What is asked for comes all the same, and decoded.
+    CHECK(ahead.request(FileKind::Images, kFirstPicture + 23));
+    ahead.finish();
+    CHECK(ahead.loaded(FileKind::Images, kFirstPicture + 23));
+    CHECK(ahead.get(FileKind::Images, kFirstPicture + 23)->picture.has_value());
 }
 
 // ---- texture store ----------------------------------------------------------------------------------------------------
