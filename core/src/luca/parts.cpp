@@ -169,6 +169,7 @@ DrawParams paramsFor(const TextureRef& ref, int mode) {
     p.pictureId = ref.picture();
     p.linear = p.texture && p.texture->format != kFormatIndexed;
     p.mode = mode;
+    p.depthMode = -1;  // as every picture object: the clip region that is set goes on
     return p;
 }
 
