@@ -59,7 +59,9 @@ struct CustomSelectRules {
     bool notesUnread = false;          // tells the message window's buttons whether the item under the cursor was read
     bool jumpNeedsReadBlock = false;   // only on from a message block that was read (Script::blockRead())
     bool logSeesFlick = false;         // the log is told that a flick opens it; one that can't open it isn't used up
-    bool quickLoadAsksItself = false;  // SaveLoad finds out whether there is a quick save, not the choice
+    // SaveLoad finds out whether there is a quick save, not the choice. CARTAGRA.exe 0x14027460d, LUNARiA.exe in 0x14020a650.
+    bool quickLoadAsksItself = false;
+    bool questionEndsSkipMode = true;  // a question before a jump ends skip mode; not in LUNARiA.exe
     bool swipeNeedsFinger = false;     // the mouse only swipes back where it may make gestures
 };
 CustomSelectRules customSelectRulesFor(LucaGame game);

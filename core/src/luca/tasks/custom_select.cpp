@@ -125,8 +125,10 @@ CustomSelectRules customSelectRulesFor(LucaGame game) {
     if (game == LucaGame::Cartagra) {
         rules.screensWithoutList = rules.eachFrameUnlessDone = rules.fastestRewindHeld = rules.upDownStopJumps = true;
         rules.stickIsNoJump = rules.notesUnread = rules.jumpNeedsReadBlock = rules.logSeesFlick = true;
-        rules.quickLoadAsksItself = rules.swipeNeedsFinger = rules.windowButtonsAsk = true;
+        rules.swipeNeedsFinger = rules.windowButtonsAsk = true;
     }
+    rules.quickLoadAsksItself = game == LucaGame::Cartagra || game == LucaGame::Lunaria;
+    rules.questionEndsSkipMode = game != LucaGame::Lunaria;
     // Not checked in SummerPocketsRB.exe: it has the keys of LUNARiA.exe and AIR.exe.
     rules.fastestRewindSwitch = game == LucaGame::Cartagra || game == LucaGame::Lunaria || game == LucaGame::Air ||
                                 game == LucaGame::SummerPocketsRB;
@@ -475,7 +477,7 @@ void CustomSelect::askToJump(FixedText text, bool fromLeft) {
     Dialog& dialog = engine_.dialog();
     dialog.shadeAtOnce(engine_.style->pageShade);
     dialog.reserved4234 = true;
-    engine_.script().marks.skipAsked = false;
+    if (rules_.questionEndsSkipMode) engine_.script().marks.skipAsked = false;
     dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
     dialog.slideX = static_cast<float>(fromLeft ? -width : width);
     playSound(kOpenSound);
@@ -554,7 +556,9 @@ CustomSelect::Turn CustomSelect::menus() {
         engine_.stage().openManual();
         if (const Task* manual = engine_.findTask("task::Manual")) waitWhileOpen(*manual, false);
     }
-    if (keys.isPressedAlone(Action::Log) || input.pointers.flicksDown()) {
+    // CARTAGRA.exe 0x140274195 and 0x1402744cb: a flick where no log may open leaves the rest of this alone.
+    if (keys.isPressedAlone(Action::Log) ||
+        (input.pointers.flicksDown() && !(rules_.logSeesFlick && tasks.anyTask(TaskRule::NoLog)))) {
         // The others use the flick up first, so that it never counts for `withKey`.
         if (!rules_.logSeesFlick) input.pointers.use(0);
         if (!engine_.messageLog().startedWithParents() && !tasks.anyTask(TaskRule::NoLog)) {
@@ -581,7 +585,7 @@ CustomSelect::Turn CustomSelect::menus() {
 }
 
 void CustomSelect::quickLoad() {
-    if (rules_.quickLoadAsksItself) {  // CARTAGRA.exe 0x14027460d
+    if (rules_.quickLoadAsksItself) {
         engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
         return;
     }

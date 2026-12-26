@@ -51,6 +51,8 @@ void taskRules() {
                             lunaria = customSelectRulesFor(LucaGame::Lunaria), air = customSelectRulesFor(LucaGame::Air);
     CHECK(cartagra.fastestRewindHeld && !kanon.fastestRewindHeld && !lunaria.fastestRewindHeld && !air.fastestRewindHeld);
     CHECK(cartagra.fastestRewindSwitch && !kanon.fastestRewindSwitch && lunaria.fastestRewindSwitch && air.fastestRewindSwitch);
+    CHECK(cartagra.quickLoadAsksItself && lunaria.quickLoadAsksItself && !kanon.quickLoadAsksItself && !air.quickLoadAsksItself);
+    CHECK(cartagra.questionEndsSkipMode && !lunaria.questionEndsSkipMode && kanon.questionEndsSkipMode && air.questionEndsSkipMode);
 }
 
 void split() {
