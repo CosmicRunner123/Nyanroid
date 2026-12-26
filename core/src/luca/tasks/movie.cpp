@@ -317,7 +317,7 @@ void Movie::waitForScene() {
     for (;;) {
         SelectWin& choices = engine_.selectWin();
         if (!(choices.startedWithParents())) {
-            if (engine_.loader->idle() && !engine_.images->lookingAtCg) return;
+            if (engine_.loader->resting() && !engine_.images->lookingAtCg) return;
         }
         yield();
     }
