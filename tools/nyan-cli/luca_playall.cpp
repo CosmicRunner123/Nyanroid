@@ -126,7 +126,7 @@ private:
         host_ = std::make_unique<HeadlessHost>(time_);
         host_->silentFilms = true;
         host_->onLog = [this](const std::string& line) {
-            if (line.find("no class yet") != std::string::npos) return;  // known, and no story needs it
+            if (line.find("no class yet") != std::string::npos || line.find(": trophy ") != std::string::npos) return;  // known, or news and no fault
             if (line.find("Luca System") != std::string::npos || line.find("SCR") != std::string::npos || line.find("VARSTR") != std::string::npos) report(line);
         };
         EngineSetup setup;
