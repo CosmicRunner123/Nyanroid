@@ -165,6 +165,9 @@ void SystemMenu::init() {
     tasks().add(engine_.optionsMenu(), "task::Options");
     tasks().add(engine_.manual(), "task::Manual");
     if (rules_.chapterSelect) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // LUNARiA.exe 0x140312e10
+    if (rules_.third) {  // Data: LOOPERS.exe names the page among this menu's texts
+        if (Task* task = engine_.findTask(rules_.third)) tasks().add(*task, rules_.third);
+    }
 }
 
 // Kanon.exe 0x1403151a0, CARTAGRA.exe 0x14037d1f0.
