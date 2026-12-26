@@ -123,10 +123,13 @@ std::u16string taskChoiceText(std::u16string_view text, int number, bool firstLa
 CustomSelectRules customSelectRulesFor(LucaGame game) {
     CustomSelectRules rules;
     if (game == LucaGame::Cartagra) {
-        rules.screensWithoutList = rules.eachFrameUnlessDone = rules.fastestRewind = rules.upDownStopJumps = true;
+        rules.screensWithoutList = rules.eachFrameUnlessDone = rules.fastestRewindHeld = rules.upDownStopJumps = true;
         rules.stickIsNoJump = rules.notesUnread = rules.jumpNeedsReadBlock = rules.logSeesFlick = true;
         rules.quickLoadAsksItself = rules.swipeNeedsFinger = rules.windowButtonsAsk = true;
     }
+    // Not checked in SummerPocketsRB.exe: it has the keys of LUNARiA.exe and AIR.exe.
+    rules.fastestRewindSwitch = game == LucaGame::Cartagra || game == LucaGame::Lunaria || game == LucaGame::Air ||
+                                game == LucaGame::SummerPocketsRB;
     return rules;
 }
 
@@ -419,7 +422,7 @@ void CustomSelect::goBackByKey() {
         script.goBack(false);
     }
     // CARTAGRA.exe 0x1402730ac: the key for rewinding at a set speed; its clock begins anew.
-    if (rules_.fastestRewind && keys.isPressed(Action::FastestRewindWhileHeld) && list_.page == 0) {
+    if (rules_.fastestRewindHeld && keys.isPressed(Action::FastestRewindWhileHeld) && list_.page == 0) {
         window.restartRewindClock();
         askHistoryAhead();
         script.goBack(false);
@@ -624,7 +627,7 @@ void CustomSelect::waysBack() {
         const MessageButtons* const bar = engine_.messageWin().bar.get();
         const bool button = rules_.windowButtonsAsk && bar != nullptr && bar->goBackAsked, usual = engine_.options->skipSpeed == 8;
         if (keys.isPressed(Action::RewindSwitch) || (button && usual)) rewindOn(marks.rewindMode, Action::RewindSwitch);
-        if (rules_.fastestRewind && (keys.isPressed(Action::FastestRewindSwitch) || (button && !usual)))
+        if (rules_.fastestRewindSwitch && (keys.isPressed(Action::FastestRewindSwitch) || (button && !usual)))
             rewindOn(marks.fastestRewind, Action::FastestRewindSwitch);
     }
 

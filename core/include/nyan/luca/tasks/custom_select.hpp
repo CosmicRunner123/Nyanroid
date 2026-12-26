@@ -44,11 +44,15 @@ std::vector<TaskChoiceItem> splitTaskChoice(const std::array<std::u16string, 3>&
 std::u16string taskChoiceText(std::u16string_view text, int number, bool firstLanguage,
                               const std::function<int32_t(std::u16string_view)>& evaluate);
 
-// What CARTAGRA.exe's waiting loop (0x140272c20) does otherwise than the one of Kanon.exe (0x14020dcc0), LUNARiA.exe and AIR.exe.
+// Where the waiting loops differ: Kanon.exe 0x14020dcc0, CARTAGRA.exe 0x140272c20 (its own where no other is named), LUNARiA.exe
+// 0x14020a650, AIR.exe 0x1402132e0.
 struct CustomSelectRules {
     bool screensWithoutList = false;   // a screen without a page in list_ is asked by decidesNow() and answerState(), and has a sound
     bool eachFrameUnlessDone = false;  // eachFrame() is only called if reserved85() is false
-    bool fastestRewind = false;        // the keys for rewinding at a set speed
+    bool fastestRewindHeld = false;    // the key that rewinds at a set speed while it is held
+    // The key that switches that on. LUNARiA.exe 0x14020c0e9 (in 0x14020a650) and AIR.exe 0x140214e4b (in 0x1402132e0) have it, but
+    // not the held one.
+    bool fastestRewindSwitch = false;
     bool windowButtonsAsk = false;     // the message window's buttons ask for the way back and both jumps
     bool upDownStopJumps = false;      // no jump while up or down is held, nor L1 behind the first page: they move the cursor
     bool stickIsNoJump = false;        // a jump key doesn't count in the frame in which the stick goes to its side

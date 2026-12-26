@@ -5,6 +5,7 @@
 #include <string>
 
 #include "check.hpp"
+#include "nyan/luca/tasks/custom_select.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/select_win.hpp"
 
@@ -44,6 +45,14 @@ void rules() {
     CHECK(cartagra.goOnNeedsUsable && !kanon.goOnNeedsUsable && !air.goOnNeedsUsable && !lunaria.goOnNeedsUsable);
 }
 
+void taskRules() {
+    // Only CARTAGRA.exe's choices of a task know both keys for rewinding at a set speed; Kanon.exe has no such keys at all.
+    const CustomSelectRules kanon = customSelectRulesFor(LucaGame::Kanon), cartagra = customSelectRulesFor(LucaGame::Cartagra),
+                            lunaria = customSelectRulesFor(LucaGame::Lunaria), air = customSelectRulesFor(LucaGame::Air);
+    CHECK(cartagra.fastestRewindHeld && !kanon.fastestRewindHeld && !lunaria.fastestRewindHeld && !air.fastestRewindHeld);
+    CHECK(cartagra.fastestRewindSwitch && !kanon.fastestRewindSwitch && lunaria.fastestRewindSwitch && air.fastestRewindSwitch);
+}
+
 void split() {
     std::array<std::u16string, 16> items;
     const auto zero = [](std::u16string_view) { return 0; };
@@ -55,6 +64,7 @@ void split() {
 
 void selectWinTests() {
     rules();
+    taskRules();
     split();
 }
 
