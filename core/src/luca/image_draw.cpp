@@ -613,7 +613,20 @@ void Image::mergeUnderMask(const EffectPicture& m) {
     // The exes merge under every kind but Fixed. Kind None gets here with a mask that a task of the script draws; mergeForMask()
     // refuses it and makes no difference between the others.
     const MaskKind kind = static_cast<MaskKind>(maskKind);
-    world_.effects->mergeForMask(maskMerge, me, m, kind == MaskKind::None ? MaskKind::Below : kind, draw);
+    MergeOf of;
+    of.picture = this->picture;
+    if (const RenderPicture* task = maskTask()) {
+        of.mask = -1;  // a render's begin takes its number away (Kanon.exe 0x140287f10)
+        if (maskIsTask && world_.maskTask) of.maskStamp = task->stamp();
+    } else if (const Image* picture = maskPicture()) {
+        of.mask = picture->picture;
+    }
+    of.maskIsTask = maskIsTask;
+    of.steady = static_cast<uint16_t>(frames.count) < 2 && !(texture && texture->moving());
+    of.tone = hasToneTable ? 0x100u + toneTableLife : curve;
+    of.language = static_cast<int>(services().language);
+    of.versions = languages != 0;
+    world_.effects->mergeForMask(maskMerge, me, m, kind == MaskKind::None ? MaskKind::Below : kind, draw, of);
 }
 
 // A half transparent picture with a part: both are drawn into a render, which is then drawn with the alpha.
@@ -654,11 +667,6 @@ void Image::mergeWithParts() {
 }
 
 // Kanon.exe 0x14011fd80, CARTAGRA.exe 0x14017ace0, LUNARiA.exe 0x14011b210, AIR.exe 0x14011f050.
-//
-// Not ported: the exe first looks whether one of its ten renders still has the same picture for the same mask, and takes that again.
-// It compares the two numbers, the place to the mask, the mask's size, the scale, the second colour, the tone's table and the
-// language, of a picture without rows, movie, zoom, quake and breath. What it does not compare (saturation, contrast, the part that
-// is shown, a turn, a flip, new values in the same table) is therefore seen there only when one of the others changes; here at once.
 // The drawers for single picture ids are left out, of which there are none (drawTurned()).
 void Image::prepareDraw() {
     if (stateNow() == -1 || !visible) return;
@@ -693,7 +701,7 @@ void Image::prepareDraw() {
     const Layer* in = layer();
     if (!in || !raster.on || raster.period == 0 || in->spinFrames == 0) return;
     // Rows cannot be turned: they are drawn upright into a render, which is then turned with the layer.
-    RenderPicture* render = fx->nextRender();
+    RenderPicture* render = fx->nextRender(false);
     if (!render) return;  // Kanon.exe writes behind its last render here
     render->begin();
     drawRows(a);

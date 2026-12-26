@@ -86,7 +86,9 @@ enum class Key : uint8_t {
     Digit7 = 59,
     WheelUp = 60,
     WheelDown = 61,
-    Unnamed = 62,  // has a place in the lists below, but nothing sets it
+    // Has a place in the lists below, but nothing sets it where anybody asks: CARTAGRA.exe 0x1402e8fb0 sets it with the
+    // keyboard's Enter, only among what the devices hold (0x141178d30), of which nobody reads this bit.
+    Unnamed = 62,
     M = 63,
     None = 0xff,
 };

@@ -63,7 +63,11 @@ void RenderPicture::begin(bool reset) {
         made_ = true;
         filled_ = false;
     }
-    ++stamp_;
+    if (reset) {
+        static uint64_t begins = 0;  // CARTAGRA.exe 0x140585a28
+        stamp_ = ++begins;
+        merge = {};
+    }
     services_.canvas->beginPass(&target_);
     if (reset) rest();
 }

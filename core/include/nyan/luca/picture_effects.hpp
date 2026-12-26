@@ -98,9 +98,20 @@ enum class MaskKind : int16_t {
 
 // How a picture was merged into a render for its mask.
 struct MergedPicture {
-    RenderPicture* render = nullptr;  // nullptr: not merged, the picture itself is drawn
+    RenderPicture* render = nullptr;  // nullptr: not merged, the picture itself is drawn. What follows is its `merge` then
     int x = 0, y = 0;                 // +0x1f58, +0x1f5c
     int sourceX = 0, sourceY = 0;     // CARTAGRA.exe +0x2280, +0x2284
+};
+
+// By what PictureEffects::mergeForMask() knows a merged picture again, beside what the two EffectPictures say.
+struct MergeOf {
+    int picture = 0, mask = 0;  // their numbers (+0xd48; -1 = a render); 0 = never the same
+    bool steady = true;         // no row of pictures (+0x12a0 below 2) and no movie
+    uint64_t tone = 0;          // which tone table it has (+0xf08, else +0xf00)
+    int language = 0;           // the language in use (Kanon.exe 0x140514d64)
+    bool versions = false;      // it has pictures for the languages (+0xf64)
+    bool maskIsTask = false;    // CARTAGRA.exe +0x17c6, LUNARiA.exe +0x185e, AIR.exe +0x1846
+    uint64_t maskStamp = 0;     // the render's stamp() when a task's render is the mask
 };
 
 class PictureEffects {
@@ -114,10 +125,13 @@ public:
 
     // ---- the ten renders pictures are merged into (Kanon.exe 0x1414f0990, CARTAGRA.exe 0x14166cbf0)
 
-    // The next one that is free in this frame, or nullptr: the picture is drawn as it is then.
-    RenderPicture* nextRender();
+    // The next one that is free in this frame, or nullptr: the picture is drawn as it is then. `passTaken` = false: also one that
+    // was taken again in this frame (RenderPicture::Merged::again), as some of the exe's users have it.
+    RenderPicture* nextRender(bool passTaken = true);
+    // The next one was drawn into by somebody who does not take it: nothing in it can be taken again (Kanon.exe 0x140074440).
+    void forgetNextRender();
     // All are free again: after the frame's passes were made (Kanon.exe 0x1402719a0). Renders that have not been used for
-    // ten seconds give their memory back (fitted: the exe keeps them).
+    // ten seconds and hold nothing that could be taken again give their memory back (fitted: the exe keeps them all).
     void endFrame();
 
     // ---- mask pictures
@@ -133,9 +147,11 @@ public:
     // Before the frame's passes (slot 3 of the image class; Kanon.exe 0x14011fd80, CARTAGRA.exe 0x14017ace0): draws
     // the picture into a render, for a mask of any kind but Fixed. `picture` and `mask` as they are now. `draw` returns where the
     // picture stood while it was drawn (0x140110af0, 0x140111320). False: no render is free, the picture shows unmerged.
-    // Not ported: the exe looks first whether one of its renders still has the same picture (see Image::prepareDraw).
+    // A render that still has the same picture for the same mask is taken again without drawing. What is not compared
+    // (saturation, contrast, the part that is shown, a turn, a flip, new values in the same tone table) is then seen only when
+    // something that is compared changes.
     bool mergeForMask(MergedPicture& out, const EffectPicture& picture, const EffectPicture& mask, MaskKind kind,
-                      const std::function<std::array<float, 2>(const MergeDraw&)>& draw);
+                      const std::function<std::array<float, 2>(const MergeDraw&)>& draw, const MergeOf& of = {});
     // Draws a picture under its mask. `colors` as top left, top right, bottom left, bottom right, with the alpha it is to
     // have. Kanon.exe 0x140120d90, LUNARiA.exe 0x14011c2f0, AIR.exe 0x1401202c0, CARTAGRA.exe 0x14017bfc0.
     void drawMasked(const EffectPicture& picture, const std::array<uint32_t, 4>& colors, const EffectPicture& mask, MaskKind kind,

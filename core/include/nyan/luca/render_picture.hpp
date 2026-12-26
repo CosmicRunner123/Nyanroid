@@ -45,9 +45,25 @@ public:
     // Something was drawn into it and is still there: false before the first end(), after resize() and after the device's
     // pictures were lost (TextureStore::restore). Renders that are made only once ask this and draw again.
     bool filled() const;
+    // What was merged into it for a mask (+0x1f50 to +0x1f80; CARTAGRA.exe +0x2270 to +0x22b8, LUNARiA.exe +0x21b0 to +0x21f0,
+    // AIR.exe +0x2198 to +0x21d8), for PictureEffects::mergeForMask(), which takes it again while all of it is as it was.
+    // begin() clears it.
+    struct Merged {
+        int picture = 0, mask = 0;        // +0x1f50, +0x1f54: their numbers
+        int x = 0, y = 0;                 // +0x1f58: where the picture was
+        int sourceX = 0, sourceY = 0;     // CARTAGRA.exe +0x2280
+        int width = 0, height = 0;        // +0x1f60: the mask's size
+        float scaleX = 0.0f, scaleY = 0.0f;  // +0x1f68: the picture's
+        uint32_t color2 = 0;              // +0x1f70
+        bool again = false;               // +0x1f74: it was taken again in this frame, nobody else may have it
+        uint64_t tone = 0;                // +0x1f78: which tone table (the exe: its address)
+        int language = 0;                 // +0x1f80: 0 for a picture without versions
+        uint64_t stamp = 0;               // CARTAGRA.exe +0x22b8, LUNARiA.exe +0x21f0, AIR.exe +0x21d8: of the task's render that is the mask
+    };
+    Merged merge;
     // Lets go of the renderer's target; begin() makes it anew.
     void release();
-    // Counts the begins (CARTAGRA.exe +0x2268): another number, another content.
+    // The number of its last begin among those of all renders (CARTAGRA.exe +0x2268, counted in 0x140585a28): another number, another content.
     uint64_t stamp() const { return stamp_; }
 
     // What drawing takes of it.

@@ -194,6 +194,7 @@ std::vector<Image*> CGGallery::viewerPictures() const {
 void CGGallery::captureView() {
     lastViewFollows_ = false;
     lastViewX_ = 0;
+    if (engine_.images->effects) engine_.images->effects->forgetNextRender();
     lastView_.begin();
     engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0xff000000, 1);
     drawViewer();
