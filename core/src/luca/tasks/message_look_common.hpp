@@ -29,9 +29,6 @@ struct LookRules {
     std::array<int, 3> arrowsDown{};   // from there, by language
     int arrowsY = -1;                  // 0 or more: always there instead, wherever the window is (CARTAGRA.exe)
     // ---- the buttons beside the text (Kanon.exe and AIR.exe)
-    // "Menu" and "voice again" stay lit while the menu is open and the voice speaks (+0x42750, +0x42754). Kanon.exe reads the same two
-    // marks (+0x3e040, +0x3e044) and never sets them.
-    bool buttonsStayLit = false;
     int plates = 0;           // pictures of the window, from 0xfa63 on: none, a name, other plates for some names
     bool signTurns = false;   // the sign in the corner turns; else it floats up and down
 };

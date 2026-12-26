@@ -46,7 +46,6 @@ LookRules lookRulesFor(LucaGame game) {
         r.rubyOverhang = 70;
         r.marksRestored = true;
         r.arrowsDown = {0x10, 0x10, 0x10};
-        r.buttonsStayLit = true;
         r.plates = 5;
         break;
     case LucaGame::Lunaria:

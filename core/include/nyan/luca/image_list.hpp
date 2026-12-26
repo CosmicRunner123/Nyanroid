@@ -68,7 +68,7 @@ private:
 
 // Not ported, since nothing comes of it: +0xc8, the store that a new picture's six textures belong to (here there is one for all,
 // texture_store.hpp); +0xe8, -1 from the constructor on; CARTAGRA.exe 0x140196290, "something moves", which only its end roll asks, a
-// task that exe never registers (tasks/air_end_roll.hpp); Kanon.exe 0x14013ca40, the clock of the films alone (Screen::filmsOnly).
+// task that exe never registers (tasks/air_end_roll.hpp); Kanon.exe 0x14013ca40, the clock of the films alone (see Screen::prepareDraw).
 class ImageList : public ObjectLink {
 public:
     explicit ImageList(Services& services);  // Kanon.exe 0x1400257c0

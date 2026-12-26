@@ -146,8 +146,7 @@ bool MessageWin::menus(bool notMenu) {
     }
 
     // ---- the system menu, when quick load is not asked for
-    const bool loadKey = keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.isPressed(bit(Key::L)));
-    if ((!loadKey && asked.quickLoad == 0) || behindDialogs) {
+    if ((!quickLoadPressed() && asked.quickLoad == 0) || behindDialogs) {
         const auto menuAllowed = [&] { return !rules_.menusByVariables || script.variable(kVarNoSystemMenu) == 0; };
         // CARTAGRA.exe: variable 26037, or skipping that is asked for, lets it be asked inside any message.
         const auto inside = [&] {
@@ -360,7 +359,8 @@ void MessageWin::prepareDraw() {
             else window.hide();
         }
     }
-    if (!onShow(window) && !script.restoring && held == 0 && textOnShow) textOnShow = false;
+    // 0x1414d1edc, the main context's mark: a window that only fades in or out keeps its text while the script has it open.
+    if (!onShow(window) && !script.context().windowOnShow && held == 0) textOnShow = false;
 
     for (int i = 0; i < 10; ++i) {
         Image& face = screen.picture(screen.facesGroup(), i);
@@ -476,7 +476,10 @@ void MessageWin::drawSigns() {
             if (!behindDialogs) engine_.parts->indicator(kJumpSign, engine_.language, 0, 0xff);
             return;
         }
-        if (m.skipAsked || m.fastestSkip) {
+        // "Skip" was asked for: CARTAGRA.exe shows the sign before anything else, the others only when nothing is being skipped,
+        // so that it is gone while something else has the keys.
+        const bool asked = m.skipAsked || m.fastestSkip;
+        if (asked && rules_.skipAskedShowsFirst) {
             draw(kSkipSign, 0x3c);
             return;
         }
@@ -487,6 +490,10 @@ void MessageWin::drawSigns() {
             !tasks.anyTask(TaskRule::NoSkipping) && question == kNoQuestion && m.runMode != RunMarks::kFinish &&
             optionsSkip(engine_) && !script.jumpedBack && script.variable(kVarNoSigns) == 0) {
             if (script.startedWithParents() && (script.hasFocus() || ranDuring[1] || swipeSkips)) draw(kSkipSign, 0x3c);
+            return;
+        }
+        if (asked) {
+            draw(kSkipSign, 0x3c);
             return;
         }
         const Keys& keys = engine_.input->keys;

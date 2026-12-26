@@ -650,7 +650,7 @@ void SelectWin::onStart() {
 
 // Slot 18. Kanon.exe 0x1402157b0: step 5.
 void SelectWin::draw(DrawStep step) {
-    if (step != DrawStep::Message || !drawn_ || engine_.screen().filmsOnly >= 1) return;
+    if (step != DrawStep::Message || !drawn_ || engine_.images->framesStandStill) return;
     if (engine_.screen().evScrollStarted()) {
         restartGlow();
         return;

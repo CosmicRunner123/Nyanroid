@@ -7,7 +7,7 @@
 
 namespace nyan::luca {
 
-EditBox::EditBox(Engine& engine) : FiberTask(*engine.tasks), engine_(engine), field(engine.host ? engine.host->textField() : nullptr) {}
+EditBox::EditBox(Engine& engine) : FiberTask(*engine.tasks), field(engine.host ? engine.host->textField() : nullptr), engine_(engine) {}
 
 // Slot 7, CARTAGRA.exe 0x1400b1190.
 void EditBox::startWithMode(int mode) {

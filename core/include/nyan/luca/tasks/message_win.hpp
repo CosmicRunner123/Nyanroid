@@ -64,6 +64,9 @@ struct MessageWinRules {
     bool choicesTakeInputToo = false;
     // Variable 26006 refuses the key for the quick save, too. CARTAGRA.exe 0x1402308f0.
     bool quickSaveByVariable = false;
+    // The sign "skip" is there as soon as skip mode is asked for, whoever has the keys. CARTAGRA.exe 0x14023d2b0; Kanon.exe
+    // 0x1401d9190, LUNARiA.exe 0x1401d6810 and AIR.exe 0x1401de7b0 ask first whether something is being skipped.
+    bool skipAskedShowsFirst = false;
     // The time between the steps of a swipe falls by a sine and not by a parabola. CARTAGRA.exe 0x1402308f0.
     bool swipeStepsBySine = false;
     // The picture with the shortcut menu's strips, 0 = the game has none. CARTAGRA.exe 0x1403bf790: 0xf879.
