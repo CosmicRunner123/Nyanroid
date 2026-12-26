@@ -121,11 +121,11 @@ void Movies::beforeFibers() {
     engine_.languageIndicator().nextLanguage();
 }
 
-// 0x1400d5500: the finger that has changed the language goes on moving nothing. (A task of CARTAGRA.exe alone has this slot.)
+// 0x1400d5500: the finger that has changed the language goes on moving nothing. (LUNARiA.exe 0x140078ef0, AIR.exe 0x140079ed0; Kanon.exe has the empty one.)
 void Movies::onLanguageChange() {
-    if (engine_.game != LucaGame::Cartagra) return;
+    if (engine_.game == LucaGame::Kanon) return;
     Pointers& pointers = engine_.input->pointers;
-    if (listBusy() && (pointers[0].down || pointers[1].down)) pointers[0].usedDrag = true;
+    if (listBusy() && (pointers[0].down || pointers[0].tap)) pointers[0].usedDrag = true;
 }
 
 // The first part of 0x1400d5540.

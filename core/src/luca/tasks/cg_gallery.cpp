@@ -278,6 +278,14 @@ void CGGallery::beforeFibers() {
     engine_.languageIndicator().nextLanguage(false);
 }
 
+// CARTAGRA.exe 0x1400ccb30, LUNARiA.exe 0x1400755a0, AIR.exe 0x140076850: the finger that has changed the language goes on
+// moving nothing.
+void CGGallery::onLanguageChange() {
+    if (!galleryRules_.languageWaitsForPages || !listBusy()) return;
+    Pointer& first = engine_.input->pointers[0];
+    if (first.down || first.tap) first.usedDrag = true;
+}
+
 // ---- MAIN with tabs: Kanon.exe 0x14006dec0, AIR.exe 0x14006dbc0 ------------------------------------------------------------------------------------
 
 void CGGallery::openPictures() {

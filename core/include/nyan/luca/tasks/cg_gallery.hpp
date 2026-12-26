@@ -192,6 +192,7 @@ public:
 
     // ---- slots, cg_gallery.cpp
     void beforeFibers() override;              // 1, 0x14006de30
+    void onLanguageChange() override;          // 69, in Kanon.exe the empty one
     void init() override;                      // 11, 0x14006d350
     void main() override;                      // 12, 0x14006dec0
     void onStart() override;                   // 14, 0x14006db20
