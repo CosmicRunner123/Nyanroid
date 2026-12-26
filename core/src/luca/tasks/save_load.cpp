@@ -1361,7 +1361,7 @@ void SaveLoad::main() {
     beforeFibers();
     makePages();
     const Spot spot = spotOf(mode() != kQuickLoad ? lastLoaded : rules_.quick());
-    list_.turnTo(spot.page, false, false, false, 0);  // 0x14023c3d0: the page is shown at once
+    list_.showPage(spot.page);  // CARTAGRA.exe 0x14022982a: at once, as a slide would be forgotten by start()
     putCursorOn(spot);
     list_.start();
     if (parent() == &engine_.messageWin()) {
