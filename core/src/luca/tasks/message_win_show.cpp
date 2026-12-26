@@ -359,7 +359,8 @@ void MessageWin::prepareDraw() {
             else window.hide();
         }
     }
-    if (!onShow(window) && !script.restoring && held == 0 && textOnShow) textOnShow = false;
+    // 0x1414d1edc, the main context's mark: a window that only fades in or out keeps its text while the script has it open.
+    if (!onShow(window) && !script.context().windowOnShow && held == 0) textOnShow = false;
 
     for (int i = 0; i < 10; ++i) {
         Image& face = screen.picture(screen.facesGroup(), i);
