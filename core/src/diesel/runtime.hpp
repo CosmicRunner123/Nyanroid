@@ -17,6 +17,7 @@
 #include <squirrel.h>
 
 #include "nyan/diesel/action.hpp"
+#include "nyan/diesel/between.hpp"
 #include "nyan/diesel/draw_item.hpp"
 #include "nyan/diesel/font.hpp"
 #include "nyan/diesel/sound_events.hpp"
@@ -171,8 +172,9 @@ struct ScriptHost::Impl {
     // Smooth motion (presentation only). With `previewEnabled`, the end of each frame lays out again
     // the state the task updates left (buildPreview: into previewItems / previewTargets): what the
     // next frame draws wherever its script changes nothing. While `previewing`, layout() and the
-    // objects' emit() change nothing: no hit-test quad, blur history, typing state, node, particle
-    // hand-over, target clear or screen capture is written, and no id is taken. `layoutSerial`
+    // objects' emit() change nothing that anything else reads: no hit-test quad, blur history, typing
+    // state, node, target clear or screen capture is written, no id is taken, and what a particle
+    // system is handed to be laid out is put back. `layoutSerial`
     // counts the frame's own layouts; `previewSerial` is the one the preview follows.
     bool previewEnabled = false;
     bool previewing = false;
@@ -180,11 +182,12 @@ struct ScriptHost::Impl {
     uint64_t previewSerial = 0;
     std::vector<DrawItem> previewItems;
     std::vector<RenderTarget> previewTargets;
+    ScriptMotion scriptMotion;  // what the scripts add to it frame after frame
     void buildPreview();
-    // Why an object's items must stay as the frame drew them (DrawItem::kHold*), from its state and
-    // its parents' (`after`: the state the task updates left, else the frame's before them).
-    uint8_t smoothHold(const SpriteImage* im, bool after) const;
-    uint8_t tweenHold(const Tween& t, bool after) const;
+    // Whether an object's items must stay as the frame drew them (DrawItem::kHoldCut), from its state
+    // and its parents'.
+    uint8_t smoothHold(const SpriteImage* im) const;
+    uint8_t tweenHold(const Tween& t) const;
     int screenWidth() const { return game.screenWidth(); }
     int screenHeight() const { return game.screenHeight(); }
 

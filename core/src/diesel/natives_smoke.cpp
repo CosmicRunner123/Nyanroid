@@ -117,13 +117,12 @@ struct SmokeObject final : NativeObject, FrameTask, Drawable {
     // 0x40ebf0: the sprite at alpha 1 when the fade is above 0, not erased): the ribbons as one
     // textured mesh on the object's target.
     void emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) override {
-        // Smooth motion's preview: the build writes the nodes the next update reads; the frame's
-        // mesh stays as drawn.
-        if (h.previewing || !made || !(fade.now[0] > 0.0f)) return;
+        if (!made || !(fade.now[0] > 0.0f)) return;
+        float now = ruleNow, rate = ruleRate;
         if (transitionChanged) {
-            ruleNow = std::clamp(transition.now[0], 0.0f, 1.0f);
-            ruleRate = transitionParam;
-            transitionChanged = 0;
+            now = std::clamp(transition.now[0], 0.0f, 1.0f);
+            rate = transitionParam;
+            if (!h.previewing) ruleNow = now, ruleRate = rate, transitionChanged = 0;
         }
         // The target's size (0x40dc8d: the smoke's vtable +0x50, 0x471c10, its surface (+0xb8; else
         // its parent's, +0xb4 vtable +0x98: none, link does nothing); that one's vtable +0x84,
@@ -166,9 +165,20 @@ struct SmokeObject final : NativeObject, FrameTask, Drawable {
         }
         view.rotation = rot;
         view.fade = fade.now[0];
-        sys.pictureHeight = static_cast<float>(pictureH);
         auto mesh = std::make_shared<std::vector<ParticleVertex>>();
-        sys.build(view, *mesh);
+        if (h.previewing) {
+            // Smooth motion's preview: the build writes the nodes the next update reads, so it works
+            // on a copy of those in use.
+            SmokeSystem copy;
+            copy.nodes.assign(sys.nodes.begin(), sys.nodes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(sys.used, sys.nodes.size())));
+            copy.used = sys.used;
+            copy.layers = sys.layers;
+            copy.pictureHeight = static_cast<float>(pictureH);
+            copy.build(view, *mesh);
+        } else {
+            sys.pictureHeight = static_cast<float>(pictureH);
+            sys.build(view, *mesh);
+        }
         if (mesh->empty()) return;
         DrawItem d;
         d.kind = DrawItem::Kind::Texture;
@@ -193,15 +203,15 @@ struct SmokeObject final : NativeObject, FrameTask, Drawable {
         d.uvOffsetX = 0.0f, d.uvOffsetY = 1e-5f;
         if (!rule.empty()) {
             d.transitionRule = rule;
-            d.transitionNow = ruleNow;
-            d.transitionRate = ruleRate;
+            d.transitionNow = now;
+            d.transitionRate = rate;
         }
         if (displacement) {
             d.displacementMap = displacement->target;
             d.displacementScaleX = displacement->scaleX;
             d.displacementScaleY = displacement->scaleY;
         }
-        d.smoothId = 0;  // smooth motion leaves it as drawn: the nodes move by the simulation
+        d.smoothId = smoothId;  // a ribbon's nodes are the same ones from frame to frame, by their place in it
         d.mesh = std::move(mesh);
         out.push_back(std::move(d));
     }

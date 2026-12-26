@@ -55,7 +55,7 @@ struct TextImage final : SmoothHoldSource {
     TextImage& operator=(const TextImage&) = delete;
     // Smooth motion only: the text's own holds (its shake, its tweens), which also go to what hangs
     // from its node; the walk up its parents is the caller's.
-    uint8_t smoothHold(const void* host, bool after) const override;
+    uint8_t smoothHold(const void* host) const override;
     int32_t type = 0;                    // initialize(): 0 CText, 1 English, 2 vertical
     std::string font, rubyFont;          // +0xbc / +0xd4
     std::string text;                    // +0xec: what create / print gave
@@ -281,12 +281,11 @@ struct TextImage final : SmoothHoldSource {
     }
 };
 
-uint8_t TextImage::smoothHold(const void* host, bool after) const {
+uint8_t TextImage::smoothHold(const void* host) const {
     const auto& h = *static_cast<const ScriptHost::Impl*>(host);
     uint8_t hold = 0;
-    if (shake && shake->shaking()) hold |= DrawItem::kHoldShake;
     // forEachTween is the update's own walk; the lambda only reads.
-    const_cast<TextImage*>(this)->forEachTween([&](Tween& tw) { hold |= h.tweenHold(tw, after); });
+    const_cast<TextImage*>(this)->forEachTween([&](Tween& tw) { hold |= h.tweenHold(tw); });
     return hold;
 }
 
@@ -468,9 +467,9 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         int sw = h.layoutWidth, sh = h.layoutHeight;  // the target it draws into
         // (The preview leaves the node alone: the update synced it, and world() reads the placement.)
         if (!h.previewing) t.syncNode();
-        // Smooth motion: the text's holds (its shake, its tweens, what it hangs from), each glyph
+        // Smooth motion: the text's holds (its tweens, what it hangs from), each glyph
         // adding its own character's.
-        const uint8_t textHold = h.previewEnabled ? t.smoothHold(&h, h.previewing) | h.smoothHold(t.node.parent, h.previewing) : 0;
+        const uint8_t textHold = h.previewEnabled ? t.smoothHold(&h) | h.smoothHold(t.node.parent) : 0;
         Mat4 world = t.world(sw, sh);
         float halfW = static_cast<float>(t.settings.fieldWidth) * 0.5f;
         float halfH = static_cast<float>(t.settings.fieldHeight) * 0.5f;
@@ -534,10 +533,9 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             d.smoothPart = 1u + (static_cast<uint32_t>(e) << 1 | (c.ruby ? 1u : 0u));
             d.smoothHold = textHold;
             if (h.previewEnabled) {
-                if (c.shake && c.shake->shaking()) d.smoothHold |= DrawItem::kHoldShake;
-                for (const Tween* tw : {&c.fade, &c.move, &c.scale, &c.rotate}) d.smoothHold |= h.tweenHold(*tw, h.previewing);
+                for (const Tween* tw : {&c.fade, &c.move, &c.scale, &c.rotate}) d.smoothHold |= h.tweenHold(*tw);
                 if (c.colorSet) {
-                    for (const auto& tw : c.color) d.smoothHold |= h.tweenHold(tw, h.previewing);
+                    for (const auto& tw : c.color) d.smoothHold |= h.tweenHold(tw);
                 }
             }
             if (!c.image->page.empty()) {
@@ -610,26 +608,25 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
         };
         for (size_t k = 0; k < 2; ++k) {
             auto& frames = t.blurFrames[k];
-            if (h.previewing) {
-                // Smooth motion's preview: this frame's glyphs only (a trail's ghosts are the history's
-                // frames: held).
-                for (const auto& g : current[k]) {
-                    put(g, fade);
-                    if (t.blur.levels > 0) glyphs.back().smoothHold |= DrawItem::kHoldTrail;
-                }
-                continue;
-            }
             if (t.blur.levels <= 0) {
-                frames.clear();
+                if (!h.previewing) frames.clear();
                 for (const auto& g : current[k]) put(g, fade);
                 continue;
             }
-            frames.push_back(std::move(current[k]));
-            if (frames.size() > blurHistoryLimit(t.blur) && frames.size() > 1) frames.pop_front();
-            size_t size = frames.size();
-            auto same = [&frames](size_t i, size_t j) {
-                const auto& x = frames[i];
-                const auto& y = frames[j];
+            // The history with this frame in it (smooth motion's preview only looks at what it will be).
+            size_t size = frames.size() + 1, gone = size > blurHistoryLimit(t.blur) && size > 1 ? 1 : 0;
+            size -= gone;
+            if (!h.previewing) {
+                frames.push_back(std::move(current[k]));
+                if (gone) frames.pop_front();
+                gone = 0;
+            }
+            auto at = [&](size_t i) -> const std::vector<TextGlyphDraw>& {
+                return i + gone < frames.size() ? frames[i + gone] : current[k];
+            };
+            auto same = [&at](size_t i, size_t j) {
+                const auto& x = at(i);
+                const auto& y = at(j);
                 if (x.size() != y.size()) return false;
                 for (size_t q = 0; q < x.size(); ++q) {
                     if (x[q].item.glyph != y[q].item.glyph || x[q].item.texture != y[q].item.texture ||
@@ -642,11 +639,15 @@ struct TextObject final : NativeObject, FrameTask, Drawable {
             auto pick = blurPicks(t.blur, size, same);
             for (size_t i = 0; i < pick.size(); ++i) {
                 float mul = pick[i] == size - 1 ? fade : std::clamp(fade * blurWeight(t.blur, i, pick.size()), 0.0f, 1.0f);
-                for (const auto& g : frames[pick[i]]) {
+                const size_t age = size - 1 - pick[i];
+                for (const auto& g : at(pick[i])) {
                     put(g, mul);
-                    // A trail: held; its ghosts (older frames' glyphs) are never paired.
-                    glyphs.back().smoothHold |= DrawItem::kHoldTrail;
-                    if (pick[i] != size - 1) glyphs.back().smoothPart |= 0x80000000u;
+                    // Smooth motion: a ghost goes on to where the glyph was a frame later, the ghost of
+                    // the same age in the next frame (too old or too many to name: never paired).
+                    auto& d = glyphs.back();
+                    if (age == 0) continue;
+                    if (age < 0x7ff && d.smoothPart < 0x100000u) d.smoothPart |= 0x80000000u | static_cast<uint32_t>(age) << 20;
+                    else d.smoothId = 0;
                 }
             }
         }

@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "diesel/renderer.hpp"  // (render/src: the renderer behind the Diesel session)
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cst_scene.hpp"
@@ -1189,6 +1190,138 @@ void testIgSession(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion on the Diesel renderer (drawBetween), on made-up lists: a white bar slides under a
+// live capture of it, a capture of that capture, a mask and a copied target. Each shows the bar where
+// the picture between has it, and what draw() keeps (its picture, captures, targets) is untouched.
+void testDieselBetween() {
+    using nyan::diesel::DrawItem;
+    using nyan::diesel::RenderTarget;
+    using nyan::render::dieselr::Renderer;
+    constexpr int kW = 64, kH = 64;
+    Renderer r(kW, kH, [](const std::string&) { return std::nullopt; }, [](const std::string&) {});
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    auto quad = [](uint64_t id, DrawItem::Kind kind, float x, float y, float w, float h) {
+        DrawItem d;
+        d.kind = kind;
+        d.smoothId = id;
+        d.blendMode = 1;
+        d.filtering = false;
+        d.quad.corner = {{{x, y, 1.0f}, {x + w, y, 1.0f}, {x, y + h, 1.0f}, {x + w, y + h, 1.0f}}};
+        for (auto& c : d.color) c = {1.0f, 1.0f, 1.0f, 1.0f};
+        return d;
+    };
+    auto capture = [&](uint64_t id, uint32_t screen, int srcX, int srcY, float x, float y, float w, float h) {
+        DrawItem d = quad(id, DrawItem::Kind::Screen, x, y, w, h);
+        d.screen = screen;
+        d.srcX = srcX, d.srcY = srcY, d.srcW = static_cast<int>(w), d.srcH = static_cast<int>(h);
+        return d;
+    };
+    auto shown = [&](uint64_t id, uint32_t target, float y) {
+        DrawItem d = quad(id, DrawItem::Kind::Target, 0, y, kW, 8);
+        d.renderTarget = target;
+        d.srcW = kW, d.srcH = 8;
+        return d;
+    };
+    // Rows: 0-15 the bar; 16-31 a capture of it; 32-47 a capture of that; 48-55 target 2, a copy of
+    // target 1, which has the bar too; 56-63 a white strip through mask 3, which has the bar.
+    auto frame = [&](float x) {
+        std::vector<DrawItem> l;
+        l.push_back(quad(1, DrawItem::Kind::Color, x, 0, 8, 16));
+        l.push_back(capture(2, 7, 0, 0, 0, 16, kW, 16));
+        l.push_back(capture(3, 8, 0, 16, 0, 32, kW, 16));
+        l.push_back(quad(4, DrawItem::Kind::Color, x, 0, 8, 8));
+        l.back().target = 1;
+        l.push_back(shown(5, 2, 48));
+        l.push_back(quad(6, DrawItem::Kind::Color, x, 0, 8, kH));
+        l.back().target = 3;
+        l.push_back(quad(7, DrawItem::Kind::Color, 0, 56, kW, 8));
+        l.back().mask = 3;
+        return l;
+    };
+    std::vector<RenderTarget> targets(3);
+    for (uint32_t i = 0; i < 3; ++i) targets[i].id = i + 1, targets[i].width = kW, targets[i].height = kH;
+    targets[1].reset = false, targets[1].copyFrom = 1;
+    targets[2].mask = true;
+    auto picture = [&]() {
+        std::vector<uint8_t> px(kW * kH * 4);
+        r.present(kW, kH, fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    // The first white column of a row, and whether the 8 from there are all there is.
+    auto bar = [&](const std::vector<uint8_t>& px, int y) {
+        const uint8_t* row = &px[static_cast<size_t>(kH - 1 - y) * kW * 4];
+        int first = -1, count = 0;
+        for (int x = 0; x < kW; ++x) {
+            if (row[x * 4] < 128) continue;
+            if (first < 0) first = x;
+            ++count;
+        }
+        return count == 8 ? first : -count - 1;
+    };
+    const int kRows[5] = {8, 24, 40, 51, 60};
+    const auto a = frame(0), b = frame(16);
+    r.draw(a, targets);
+    r.draw(a, targets);
+    const auto before = picture();
+    std::vector<uint8_t> kept[4], after;
+    r.readScreen(7, kW, kH, kept[0]), r.readScreen(8, kW, kH, kept[1]);
+    r.readTarget(2, kW, kH, kept[2]), r.readTarget(3, kW, kH, kept[3]);
+    for (int y : kRows) CHECK_EQ(bar(before, y), 0);
+    for (float f : {0.25f, 0.5f, 0.75f}) {
+        r.drawBetween(a, targets, b, f);
+        const auto between = picture();
+        for (int y : kRows) CHECK_EQ(bar(between, y), static_cast<int>(16 * f));
+    }
+    r.readScreen(7, kW, kH, after);
+    CHECK(after == kept[0]);
+    r.readScreen(8, kW, kH, after);
+    CHECK(after == kept[1]);
+    r.readTarget(2, kW, kH, after);
+    CHECK(after == kept[2]);
+    r.readTarget(3, kW, kH, after);
+    CHECK(after == kept[3]);
+    r.showDrawn();
+    CHECK(picture() == before);
+    // Nothing moves: the frame's own picture. A capture turned off keeps the picture it had.
+    r.drawBetween(a, targets, a, 0.5f);
+    CHECK(picture() == before);
+    auto still = a, next = b;
+    still[1].capture = next[1].capture = false;
+    r.draw(still, targets);
+    r.drawBetween(still, targets, next, 0.5f);
+    const auto off = picture();
+    CHECK_EQ(bar(off, 8), 8);
+    CHECK_EQ(bar(off, 24), 0);
+    // A copy of the last frame (the app's fade) is only read: it stays while the bar beside it moves.
+    auto fade = [&](float x) {
+        std::vector<DrawItem> l{quad(1, DrawItem::Kind::Color, x, 0, 8, 16), capture(2, 9, 0, 0, 0, 16, kW, 16)};
+        l[1].capture = false;
+        l[1].takeLastFrame = true;
+        return l;
+    };
+    r.draw(a, targets);
+    r.draw(fade(16), {});
+    r.readScreen(9, kW, kH, kept[0]);
+    CHECK_EQ(bar(picture(), 24), 0);
+    r.drawBetween(fade(16), {}, fade(32), 0.5f);
+    const auto faded = picture();
+    CHECK_EQ(bar(faded, 8), 24);
+    CHECK_EQ(bar(faded, 24), 0);
+    r.readScreen(9, kW, kH, after);
+    CHECK(after == kept[0]);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+}
+
 }  // namespace
 
 int main() {
@@ -1224,6 +1357,7 @@ int main() {
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testDieselBetween();
     }
     SDL_GL_DestroyContext(ctx);
     SDL_DestroyWindow(window);

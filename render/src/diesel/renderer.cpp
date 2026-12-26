@@ -12,6 +12,7 @@
 #include <cstddef>
 
 #include "nyan/common/error.hpp"
+#include "nyan/diesel/between.hpp"
 #include "nyan/diesel/image.hpp"
 
 namespace nyan::render::dieselr {
@@ -715,6 +716,9 @@ Renderer::~Renderer() {
     glDeleteTextures(1, &backTex_);
     if (displayFbo_) glDeleteFramebuffers(1, &displayFbo_);
     if (displayTex_) glDeleteTextures(1, &displayTex_);
+    for (auto& [id, t] : displayScreens_) {
+        if (t.tex) glDeleteTextures(1, &t.tex);
+    }
     for (auto& [id, t] : displayTargets_) {
         if (t.tex) glDeleteTextures(1, &t.tex);
         if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
@@ -1364,8 +1368,9 @@ bool Renderer::readFramebuffer(GLuint fbo, int screenW, int screenH, int width, 
 }
 
 void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
-    // (Smooth motion's in-between pass runs this with display_ set: no capture taken or loaded, no
-    // count, no idle release; it draws into the display buffer and the targets' display copies.)
+    // (Smooth motion's in-between pass runs this with display_ set: no last frame or saved picture put
+    // in, no count, no idle release; it draws into the display buffer and into the display copies of
+    // the targets in redraw_ and of the live captures.)
     if (!display_) {
         ++draws_;
         showDisplay_ = false;
@@ -1386,29 +1391,10 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
     }
     std::map<uint32_t, std::vector<const diesel::DrawItem*>> lists;
     for (const auto& d : items) lists[d.target].push_back(&d);
-    std::vector<uint32_t> order;
-    std::map<uint32_t, int> state;  // 1 visiting (a loop is cut there), 2 done
-    std::function<void(uint32_t)> visit = [&](uint32_t id) {
-        if (state[id]) return;
-        state[id] = 1;
-        auto need = [&](uint32_t dep) {
-            if (dep && dep != id && byId.count(dep)) visit(dep);
-        };
-        if (auto it = byId.find(id); it != byId.end()) need(it->second->copyFrom);
-        if (auto it = lists.find(id); it != lists.end()) {
-            for (const auto* d : it->second) {
-                if (d->kind == diesel::DrawItem::Kind::Target) need(d->renderTarget);
-                need(d->mask);
-                need(d->displacementMap);
-            }
-        }
-        state[id] = 2;
-        if (id) order.push_back(id);
-    };
-    visit(0);
-    for (const auto& [id, t] : byId) visit(id);
+    const std::vector<uint32_t> order = diesel::targetOrder(items, targets);
     static const std::vector<const diesel::DrawItem*> kNone;
     auto drawTarget = [&](uint32_t id) {
+        if (display_ && !redraw_.count(id)) return;  // read as the frame left it
         const diesel::RenderTarget& t = *byId[id];
         TargetTexture& tt = targets_[id];
         bindTarget(tt.fbo, tt.w, tt.h);
@@ -1452,7 +1438,8 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
             drawTarget(d->renderTarget);
             bindTarget(backFbo_, screenW_, screenH_);
         }
-        if (d->kind == diesel::DrawItem::Kind::Screen && d->capture && d->screen && !display_) {
+        if (d->kind == diesel::DrawItem::Kind::Screen && d->capture && d->screen &&
+            (!display_ || retake_.count(d->screen))) {
             flush();
             captureNow(*d, backFbo_);
         }
@@ -2066,224 +2053,52 @@ void Renderer::present(int width, int height, GLuint target) {
 
 // ---- Smooth motion (presentation only) ------------------------------------------------------
 
-namespace {
-
-struct SmoothKey {
-    uint64_t id;
-    uint32_t part;
-    bool operator==(const SmoothKey& o) const { return id == o.id && part == o.part; }
-};
-struct SmoothKeyHash {
-    size_t operator()(const SmoothKey& k) const { return std::hash<uint64_t>()(k.id * 0x9e3779b97f4a7c15ull ^ k.part); }
-};
-
-// The items of `list` by their smooth-motion name; a name that comes twice pairs with nothing.
-std::unordered_map<SmoothKey, const diesel::DrawItem*, SmoothKeyHash> byKey(const std::vector<diesel::DrawItem>& list) {
-    std::unordered_map<SmoothKey, const diesel::DrawItem*, SmoothKeyHash> out;
-    out.reserve(list.size());
-    for (const auto& d : list) {
-        if (!d.smoothId) continue;
-        auto [it, fresh] = out.emplace(SmoothKey{d.smoothId, d.smoothPart}, &d);
-        if (!fresh) it->second = nullptr;
-    }
-    return out;
-}
-
-// What a mix cannot change: the same picture, part and way of drawing on both sides.
-bool sameLook(const diesel::DrawItem& a, const diesel::DrawItem& b) {
-    const auto &fa = a.filter, &fb = b.filter;
-    return a.kind == b.kind && a.texture == b.texture && a.picture == b.picture && a.subresource == b.subresource &&
-           a.subRect == b.subRect && a.glyph == b.glyph && a.textureWidth == b.textureWidth &&
-           a.textureHeight == b.textureHeight && a.srcX == b.srcX && a.srcY == b.srcY && a.srcW == b.srcW &&
-           a.srcH == b.srcH && a.partUv == b.partUv && a.uv == b.uv && a.blendMode == b.blendMode &&
-           a.filtering == b.filtering && a.transitionRule == b.transitionRule && a.dither == b.dither &&
-           a.ditherTexture == b.ditherTexture && a.displacementMap == b.displacementMap && a.target == b.target &&
-           a.mask == b.mask && a.maskInverse == b.maskInverse && a.renderTarget == b.renderTarget && a.screen == b.screen &&
-           a.capture == b.capture && a.takeLastFrame == b.takeLastFrame && a.screenPicture == b.screenPicture &&
-           a.movie == b.movie && a.movieAlpha == b.movieAlpha && fa.wrap == fb.wrap && fa.shadingLevel == fb.shadingLevel &&
-           fa.ripple() == fb.ripple() && fa.raster() == fb.raster() && fa.radial() == fb.radial() &&
-           fa.directionalBlur() == fb.directionalBlur() && fa.lens() == fb.lens() && fa.shading() == fb.shading() &&
-           fa.negaposiOn() == fb.negaposiOn() && fa.monochromeOn() == fb.monochromeOn() && fa.sepiaOn() == fb.sepiaOn() &&
-           fa.colorLevelOn() == fb.colorLevelOn() && fa.hsvOn() == fb.hsvOn();
-}
-
-float mixf(float a, float b, float f) { return a + (b - a) * f; }
-
-// A quad's signed area on the screen (corners: top left, top right, bottom left, bottom right).
-float quadArea(const diesel::SpriteQuad& q) {
-    const auto& c = q.corner;
-    const int order[4] = {0, 1, 3, 2};
-    float sum = 0.0f;
-    for (int i = 0; i < 4; ++i) {
-        const auto& p = c[static_cast<size_t>(order[i])];
-        const auto& n = c[static_cast<size_t>(order[(i + 1) % 4])];
-        sum += p[0] * n[1] - n[0] * p[1];
-    }
-    return sum * 0.5f;
-}
-
-// Motion a straight line would draw badly between the two frames: a turn of more than 30 degrees,
-// a flip, or corners whose midway quad shrinks below three quarters of both ends (a fast spin or
-// zoom burst): the exe shows those stepping, so they stay as the frame drew them.
-bool bendsTooMuch(const diesel::SpriteQuad& a, const diesel::SpriteQuad& b) {
-    auto edge = [](const diesel::SpriteQuad& q) {
-        return std::array<float, 2>{q.corner[1][0] - q.corner[0][0], q.corner[1][1] - q.corner[0][1]};
-    };
-    auto ea = edge(a), eb = edge(b);
-    float cross = ea[0] * eb[1] - ea[1] * eb[0], dot = ea[0] * eb[0] + ea[1] * eb[1];
-    if ((ea[0] != 0.0f || ea[1] != 0.0f) && (eb[0] != 0.0f || eb[1] != 0.0f) &&
-        std::fabs(std::atan2(cross, dot)) > 0.5235988f)
-        return true;
-    float aa = quadArea(a), ab = quadArea(b);
-    if ((aa > 0.0f && ab < 0.0f) || (aa < 0.0f && ab > 0.0f)) return true;
-    diesel::SpriteQuad m;
-    for (size_t i = 0; i < 4; ++i) {
-        for (size_t k = 0; k < 3; ++k) m.corner[i][k] = mixf(a.corner[i][k], b.corner[i][k], 0.5f);
-    }
-    float small = std::min(std::fabs(aa), std::fabs(ab));
-    return small > 1.0f && std::fabs(quadArea(m)) < 0.75f * small;
-}
-
-// A phase that wraps at 1, the shortest way round (none: too near half a turn to tell).
-std::optional<float> mixPhase(float a, float b, float f) {
-    float d = b - a;
-    d -= std::round(d);
-    if (std::fabs(d) > 0.45f) return std::nullopt;
-    return a + d * f;
-}
-
-// `a` moved `f` of the way towards `b` (sameLook): every value that changes smoothly.
-std::optional<diesel::DrawItem> mixItem(const diesel::DrawItem& a, const diesel::DrawItem& b, float f) {
-    diesel::DrawItem m = a;
-    for (size_t i = 0; i < 4; ++i) {
-        for (size_t k = 0; k < 3; ++k) m.quad.corner[i][k] = mixf(a.quad.corner[i][k], b.quad.corner[i][k], f);
-        for (size_t k = 0; k < 4; ++k) m.color[i][k] = mixf(a.color[i][k], b.color[i][k], f);
-    }
-    m.uvOffsetX = mixf(a.uvOffsetX, b.uvOffsetX, f);
-    m.uvOffsetY = mixf(a.uvOffsetY, b.uvOffsetY, f);
-    m.transitionNow = mixf(a.transitionNow, b.transitionNow, f);
-    m.transitionRate = mixf(a.transitionRate, b.transitionRate, f);
-    m.ditherX = mixf(a.ditherX, b.ditherX, f);
-    m.ditherY = mixf(a.ditherY, b.ditherY, f);
-    m.displacementScaleX = mixf(a.displacementScaleX, b.displacementScaleX, f);
-    m.displacementScaleY = mixf(a.displacementScaleY, b.displacementScaleY, f);
-    auto& o = m.filter;
-    const auto &x = a.filter, &y = b.filter;
-    for (size_t k = 0; k < 2; ++k) {
-        o.radialCenter[k] = mixf(x.radialCenter[k], y.radialCenter[k], f);
-        o.directional[k] = mixf(x.directional[k], y.directional[k], f);
-        o.rippleCenter[k] = mixf(x.rippleCenter[k], y.rippleCenter[k], f);
-        o.lensCenter[k] = mixf(x.lensCenter[k], y.lensCenter[k], f);
-    }
-    o.radialPower = mixf(x.radialPower, y.radialPower, f);
-    o.directionalPower = mixf(x.directionalPower, y.directionalPower, f);
-    o.rippleFrequency = mixf(x.rippleFrequency, y.rippleFrequency, f);
-    o.ripplePower = mixf(x.ripplePower, y.ripplePower, f);
-    o.rasterRotate = mixf(x.rasterRotate, y.rasterRotate, f);
-    o.rasterFrequency = mixf(x.rasterFrequency, y.rasterFrequency, f);
-    o.rasterPower = mixf(x.rasterPower, y.rasterPower, f);
-    o.lensRadius = mixf(x.lensRadius, y.lensRadius, f);
-    o.lensDistance = mixf(x.lensDistance, y.lensDistance, f);
-    o.shadingPower = mixf(x.shadingPower, y.shadingPower, f);
-    o.shadingDensity = mixf(x.shadingDensity, y.shadingDensity, f);
-    o.negaposi = mixf(x.negaposi, y.negaposi, f);
-    o.sepia = mixf(x.sepia, y.sepia, f);
-    for (size_t k = 0; k < 3; ++k) {
-        o.monochrome[k] = mixf(x.monochrome[k], y.monochrome[k], f);
-        o.colorLevel[k] = mixf(x.colorLevel[k], y.colorLevel[k], f);
-    }
-    for (size_t k = 0; k < 4; ++k) o.hsv[k] = mixf(x.hsv[k], y.hsv[k], f);
-    auto ripple = mixPhase(x.ripplePhase, y.ripplePhase, f), raster = mixPhase(x.rasterPhase, y.rasterPhase, f);
-    if (!ripple || !raster) return std::nullopt;
-    o.ripplePhase = *ripple;
-    o.rasterPhase = *raster;
-    return m;
-}
-
-// The item drawn between the frames: `a` as the frame drew it unless it pairs with `b` and may move.
-const diesel::DrawItem& pick(const diesel::DrawItem& a, const diesel::DrawItem* b, float f, diesel::DrawItem& scratch) {
-    if (!b || a.smoothHold || b->smoothHold || !sameLook(a, *b) || bendsTooMuch(a.quad, b->quad)) return a;
-    auto m = mixItem(a, *b, f);
-    if (!m) return a;
-    scratch = std::move(*m);
-    return scratch;
-}
-
-}  // namespace
-
 void Renderer::tick() {
     ++draws_;
     if (movies_) movies_->endFrame();
     if (draws_ % 60 == 0) releaseIdle();
 }
 
-bool Renderer::canDrawBetween(const std::vector<diesel::DrawItem>& from, const std::vector<diesel::RenderTarget>& targets) {
-    for (const auto& d : from) {
-        if (d.takeLastFrame) return false;
-        if (d.kind == diesel::DrawItem::Kind::Screen && d.capture && d.screen) return false;
-    }
-    for (const auto& t : targets) {
-        if (t.copyFrom) return false;
-    }
-    return true;
-}
-
 void Renderer::drawBetween(const std::vector<diesel::DrawItem>& from, const std::vector<diesel::RenderTarget>& targets,
                            const std::vector<diesel::DrawItem>& to, float f) {
-    f = std::clamp(f, 0.0f, 1.0f);
-    // The mixed list: the frame's items in its order, each moved where it may.
-    auto next = byKey(to);
-    std::vector<diesel::DrawItem> mixed;
-    mixed.reserve(from.size());
-    for (const auto& a : from) {
-        const diesel::DrawItem* b = nullptr;
-        if (a.smoothId) {
-            auto it = next.find(SmoothKey{a.smoothId, a.smoothPart});
-            if (it != next.end()) b = it->second;
-        }
-        if (a.kind == diesel::DrawItem::Kind::Shadow && a.shadow && b && b->kind == a.kind && b->shadow && !a.smoothHold &&
-            !b->smoothHold) {
-            // A text's shadow: its glyphs pair by their own names, as the text's glyphs do.
-            auto batch = std::make_shared<diesel::ShadowBatch>(*a.shadow);
-            auto glyphs = byKey(b->shadow->glyphs);
-            for (auto& g : batch->glyphs) {
-                const diesel::DrawItem* h = nullptr;
-                if (auto it = glyphs.find(SmoothKey{g.smoothId, g.smoothPart}); g.smoothId && it != glyphs.end()) h = it->second;
-                diesel::DrawItem scratch;
-                const diesel::DrawItem& chosen = pick(g, h, f, scratch);
-                if (&chosen != &g) g = chosen;
-            }
-            for (size_t k = 0; k < 4; ++k) batch->color[k] = mixf(a.shadow->color[k], b->shadow->color[k], f);
-            diesel::DrawItem s = a;
-            s.shadow = std::move(batch);
-            mixed.push_back(std::move(s));
-            continue;
-        }
-        diesel::DrawItem scratch;
-        mixed.push_back(pick(a, b, f, scratch));
+    std::vector<bool> moved;
+    const std::vector<diesel::DrawItem> mixed = diesel::mixItems(from, to, std::clamp(f, 0.0f, 1.0f), moved);
+    if (std::find(moved.begin(), moved.end(), true) == moved.end()) {
+        showDrawn();  // the frame's own picture
+        return;
     }
-    // The targets the frame draws from scratch are drawn again into display copies (swapped in for
-    // the pass); the others keep the picture draw() left and are only read.
-    std::vector<diesel::RenderTarget> list = targets;
-    std::set<uint32_t> again;
-    for (auto& t : list) {
-        if (t.draw && t.reset && !t.copyFrom && !t.clear && t.width > 0 && t.height > 0) {
-            again.insert(t.id);
-        } else {
-            t.draw = false;
-            t.clear = false;
-            t.reset = false;
-            t.copyFrom = 0;
-        }
+    redraw_ = diesel::targetsToRedraw(mixed, targets, moved);
+    // The live captures the screen's pass takes and shows (one drawn into a target takes none, and is
+    // read as it is).
+    retake_.clear();
+    std::set<uint32_t> screens, kept;
+    for (const auto& d : mixed) {
+        if (d.kind != diesel::DrawItem::Kind::Screen || !d.screen) continue;
+        screens.insert(d.screen);
+        const bool visible = std::any_of(d.color.begin(), d.color.end(), [](const auto& c) { return c[3] > 0.0f; });
+        if (d.target != 0) kept.insert(d.screen);
+        else if (d.capture && visible) retake_.insert(d.screen);
     }
+    for (uint32_t id : kept) retake_.erase(id);
+    // The copies of targets and captures that are gone are let go.
+    std::set<uint32_t> ids;
+    for (const auto& t : targets) ids.insert(t.id);
     for (auto it = displayTargets_.begin(); it != displayTargets_.end();) {
-        if (again.count(it->first)) {
+        if (ids.count(it->first)) {
             ++it;
             continue;
         }
         if (it->second.tex) glDeleteTextures(1, &it->second.tex);
         if (it->second.fbo) glDeleteFramebuffers(1, &it->second.fbo);
         it = displayTargets_.erase(it);
+    }
+    for (auto it = displayScreens_.begin(); it != displayScreens_.end();) {
+        if (screens.count(it->first)) {
+            ++it;
+            continue;
+        }
+        if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+        it = displayScreens_.erase(it);
     }
     if (!displayTex_) {
         glGenTextures(1, &displayTex_);
@@ -2294,18 +2109,17 @@ void Renderer::drawBetween(const std::vector<diesel::DrawItem>& from, const std:
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, displayTex_, 0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
-    auto swapTargets = [&]() {
-        for (uint32_t id : again) std::swap(targets_[id], displayTargets_[id]);
+    auto swapCopies = [&]() {
+        for (uint32_t id : redraw_) std::swap(targets_[id], displayTargets_[id]);
+        for (uint32_t id : retake_) std::swap(screens_[id], displayScreens_[id]);
+        std::swap(backTex_, displayTex_);
+        std::swap(backFbo_, displayFbo_);
     };
-    swapTargets();
-    std::swap(backTex_, displayTex_);
-    std::swap(backFbo_, displayFbo_);
+    swapCopies();
     display_ = true;
-    draw(mixed, list);
+    draw(mixed, targets);
     display_ = false;
-    std::swap(backTex_, displayTex_);
-    std::swap(backFbo_, displayFbo_);
-    swapTargets();
+    swapCopies();
     showDisplay_ = true;
 }
 

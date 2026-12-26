@@ -159,14 +159,15 @@ struct DrawItem {
     // Smooth motion (presentation only: nothing in the engine or in the frame's own drawing reads
     // these). Which object drew the item (Drawable::smoothId) and which part of it, so that the
     // pictures shown between two engine frames can pair it with the same part in the next state's
-    // list (ScriptHost::previewItems); and why it must stay as the frame drew it (kHold*): the
-    // exe shows it stepping at its frame rate.
+    // list (ScriptHost::previewItems; between.hpp); and why it must stay as the frame drew it.
     uint64_t smoothId = 0;
     uint32_t smoothPart = 0;
     uint8_t smoothHold = 0;
-    static constexpr uint8_t kHoldShake = 1;  // a shake moves it (its own, a parent's, its camera's)
-    static constexpr uint8_t kHoldTween = 2;  // a tween on it steps too unevenly for a straight line
-    static constexpr uint8_t kHoldTrail = 4;  // a blur trail: its ghosts are frames of the history
+    // A tween on it (or on what it hangs from, or its camera) begins and ends within one frame: a cut,
+    // which would show a place or a mix of two pictures that neither frame has.
+    static constexpr uint8_t kHoldCut = 1;
+    // The script moved it in the last frame in a way that says nothing of the next (ScriptMotion).
+    static constexpr uint8_t kHoldScript = 2;
 };
 
 // A render target or a mask of the frame: an offscreen texture the items with its id as `target`

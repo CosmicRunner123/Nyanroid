@@ -202,15 +202,13 @@ public:
     }
 
     // Whether the picture `f` of the way to the next frame can be shown: the host has the preview of
-    // the frame on screen, the last step laid it out, and the frame takes no screen capture, last-frame
-    // copy or target copy (those are the frame's own pictures). Near 0 the frame itself is shown, and
-    // so it is on every refresh of a display no faster than the game (`checkRate`: measured from the
-    // calls; a 60 Hz display shows exactly what it shows with smooth motion off).
+    // the frame on screen, and the last step laid it out. Near 0 the frame itself is shown, and so it
+    // is on every refresh of a display no faster than the game (`checkRate`: measured from the calls; a
+    // 60 Hz display shows exactly what it shows with smooth motion off).
     bool canShowBetween(float f, bool checkRate) const {
         if (checkRate && !fasterDisplay()) return false;
         return smooth_ && rebootSteps_ == 0 && renderer_ && !freshRenderer_ && !frozen_ && f >= 1.0f / 64.0f &&
-               host_->previewReady() && drawnSerial_ == host_->layoutSerial() &&
-               dieselr::Renderer::canDrawBetween(host_->drawItems(), host_->renderTargets());
+               host_->previewReady() && drawnSerial_ == host_->layoutSerial();
     }
 
     // Smooth motion's refresh: the frame drawn as always when it is new (captures, kept targets and

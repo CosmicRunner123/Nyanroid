@@ -23,10 +23,9 @@ struct CameraView {
     // shake moves only as drawn).
     std::array<float, 3> eye{}, at{0.0f, 0.0f, 1.0f}, up{0.0f, 1.0f, 0.0f};
     std::array<float, 3> target{0.0f, 0.0f, 1.0f};
-    // Smooth motion only (nothing else reads these): a shake ran in the camera's last update, and the
-    // holds (DrawItem::kHold*) of its own tweens for the step that update took and for the next one.
-    bool shaking = false;
-    uint8_t holdAfter = 0, holdNext = 0;
+    // Smooth motion only (nothing else reads it): DrawItem::kHoldCut if one of the camera's own tweens
+    // began and ended in the step its last update took.
+    uint8_t cut = 0;
 };
 
 }  // namespace nyan::diesel

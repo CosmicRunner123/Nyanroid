@@ -119,6 +119,36 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
         system->parent = nodeOf(linkHolder, linkParticle, depth);
         system->emitterParent = nodeOf(emitterHolder, emitterParticle, depth);
     }
+    // What resolveNodes writes to a system, to put back after smooth motion's preview.
+    struct Handed {
+        ParticleSystem* system;
+        float fade;
+        std::array<float, 3> color, emitterPosition;
+        Mat4 local;
+        std::optional<ParticleSystem::Node> parent, emitterParent;
+        explicit Handed(ParticleSystem& s)
+            : system(&s), fade(s.fade), color(s.color), emitterPosition(s.emitterPosition), local(s.local),
+              parent(s.parent), emitterParent(s.emitterParent) {}
+        void putBack() const {
+            system->fade = fade, system->color = color, system->emitterPosition = emitterPosition, system->local = local;
+            system->parent = parent, system->emitterParent = emitterParent;
+        }
+    };
+    // Every system resolveNodes reaches (the same walk; one reached twice is put back to the first).
+    void keepHanded(std::vector<Handed>& out, int depth = 0) {
+        if (!system) return;
+        out.emplace_back(*system);
+        if (depth >= 8) return;
+        if (!linkHolder.parent && linkParticle) linkParticle->keepHanded(out, depth + 1);
+        if (!emitterHolder.parent && emitterParticle) emitterParticle->keepHanded(out, depth + 1);
+    }
+    // Smooth motion: cut by a tween of its own, of what it hangs from or of its camera.
+    uint8_t particleHold(const ScriptHost::Impl& h) const {
+        uint8_t hold = h.smoothHold(linkHolder.parent);
+        for (const Tween* t : {&fade, &move, &scale, &rotate, &color}) hold |= h.tweenHold(*t);
+        if (camera && h.previewing) hold |= camera->cut;
+        return hold;
+    }
     Drawable* drawable() override { return this; }
     // A system made for a scene is a CSceneObject<ISceneParticle> (TokyoNecro_en.exe vtable
     // 0x5ad58c): valid once made.
@@ -182,14 +212,21 @@ struct ParticleObject final : NativeObject, FrameTask, Drawable {
     // the object draws on.
     void emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) override {
         if (!system || renderingScene) return;
-        // Smooth motion's preview: the hand-over and the system's build write what the next update
-        // reads, so particles are not laid out again (they stay as the frame drew them).
-        if (h.previewing) return;
+        // Smooth motion's preview: the hand-over writes what the next update reads (this system's and
+        // those it hangs from), so what was there is put back once the particles are laid out.
+        std::vector<Handed> before;
+        if (h.previewing) keepHanded(before);
         resolveNodes();
+        auto batches = system->buildBatches(h.layoutWidth, h.layoutHeight, h.previewing);
+        for (auto it = before.rbegin(); it != before.rend(); ++it) it->putBack();
         // A batch per texture the particles draw with, in the order of the system's pool.
-        for (auto& batch : system->buildBatches(h.layoutWidth, h.layoutHeight)) {
+        for (size_t i = 0; i < batches.size(); ++i) {
+            auto& batch = batches[i];
             if (batch->vertices.empty()) continue;
             DrawItem d;
+            d.smoothId = smoothId;
+            d.smoothPart = static_cast<uint32_t>(i);
+            if (h.previewEnabled) d.smoothHold = particleHold(h);
             d.kind = DrawItem::Kind::Particles;
             d.texture = batch->texture;
             d.textureWidth = batch->textureWidth;
