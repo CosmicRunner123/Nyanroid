@@ -126,6 +126,9 @@ struct MessageWinRules {
     int32_t nameGapEnglish = -8;  // between name and text, English; LUNARiA.exe 0x1401d7080: -7
     // A message ends run modes by CARTAGRA.exe's rules (its modes 4 and 5, the texts read at once). 0x140240110.
     bool messageEndsRunModes = false;
+    // At the end of the layout a run mode shows a page whole only if something is on show that is still typed; else the run mode
+    // and its marks stay as they are. CARTAGRA.exe 0x140236b8e; the other three ask, too, and pass over the answer.
+    bool hurryNeedsTyping = false;
 
     // ==== message_win_text.cpp ===========================================================================================
 
@@ -152,6 +155,9 @@ struct MessageWinRules {
     bool menusWithoutMessage = false;
 };
 MessageWinRules messageWinRulesFor(LucaGame game);
+// Whether a run mode shows the page of a message that has just been laid out whole (Kanon.exe, before 0x1401d3637). `place`:
+// of the message in its block; `emptyText`: it has no text in the first language; `finish`: it ends the block.
+bool hurriesOverPage(const MessageWinRules& rules, int place, bool emptyText, bool finish, bool onShow, bool typed);
 
 class MessageWin : public Task {
 public:

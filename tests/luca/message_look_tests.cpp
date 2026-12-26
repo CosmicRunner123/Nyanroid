@@ -2,6 +2,7 @@
 
 #include "check.hpp"
 #include "luca/tasks/message_look_common.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
 
 namespace luca_tests {
 
@@ -28,11 +29,28 @@ void testPlaces() {
     CHECK_EQ(lookRulesFor(LucaGame::Lunaria).beside, 0);
 }
 
+void testHurry() {
+    // (rules, place, no text, ends the block, on show, all typed)
+    const MessageWinRules kanon = messageWinRulesFor(LucaGame::Kanon), cartagra = messageWinRulesFor(LucaGame::Cartagra);
+    for (const MessageWinRules& rules : {kanon, cartagra}) {
+        CHECK(hurriesOverPage(rules, 0, false, false, true, false));
+        CHECK(!hurriesOverPage(rules, 0, false, true, true, false));
+        CHECK(hurriesOverPage(rules, 1, true, true, true, false));
+        CHECK(!hurriesOverPage(rules, 1, true, false, true, true));
+    }
+    // Nothing is left to type: only CARTAGRA.exe leaves the run mode alone then.
+    CHECK(hurriesOverPage(kanon, 0, true, false, false, true));
+    CHECK(!hurriesOverPage(cartagra, 0, true, false, false, true));
+    CHECK(hurriesOverPage(kanon, 1, false, false, true, true));
+    CHECK(!hurriesOverPage(cartagra, 1, false, false, true, true));
+}
+
 }  // namespace
 
 void messageLookTests() {
     testSameWord();
     testPlaces();
+    testHurry();
 }
 
 }  // namespace luca_tests
