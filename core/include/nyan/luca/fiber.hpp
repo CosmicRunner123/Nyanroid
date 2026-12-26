@@ -95,6 +95,9 @@ private:
     [[maybe_unused]] void* fakeStack_ = nullptr;
     [[maybe_unused]] const void* resumerStack_ = nullptr;
     [[maybe_unused]] size_t resumerSize_ = 0;
+    // And so has ThreadSanitizer.
+    [[maybe_unused]] void* tsanFiber_ = nullptr;
+    [[maybe_unused]] void* tsanResumer_ = nullptr;
 };
 
 }  // namespace nyan::luca
