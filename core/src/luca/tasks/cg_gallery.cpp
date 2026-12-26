@@ -17,6 +17,7 @@
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
@@ -115,7 +116,7 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             r.viewerScreens = 1;
             // 0x1400c0e00.
             r.specialPictureName = 0x1404f56e4;
-            r.mainKnown = r.viewerKeepsLanguage = true;
+            r.mainKnown = r.viewerKeepsLanguage = r.givesLastPictures = true;
             r.trophy = 0;
             r.flat = {true, 0, 5, 3, 301, 169, 351, 241, 107, 240, 101, 565, {{{34, 679, 84, 62}, {118, 679, 34, 62}}}, false};
             break;
@@ -918,7 +919,17 @@ void CGGallery::openFlatList() {
     list_.hoverOnly = 1;
     engine_.clock->countNextAsOne();
     list_.enter();
+    giveLastPictures();
     list_.start();
+}
+
+// CARTAGRA.exe 0x1400c2b38 to 0x1400c2bcf: two pictures count as seen once no more than two are missing, whichever these are.
+void CGGallery::giveLastPictures() {
+    if (!galleryRules_.givesLastPictures || unseen(-1) != 2) return;
+    while (slide_.step(true)) Fiber::yield();
+    for (const int picture : {0x4c7, 0x4c6}) engine_.script().markCgSeen(picture);
+    engine_.saveDataMan().writeSystemData(false);
+    for (int page = 0; page < pages_; ++page) unseens_[static_cast<size_t>(page)] = unseenOfPage(page);
 }
 
 // LUNARiA.exe alone: a place of the gallery that plays a film.
