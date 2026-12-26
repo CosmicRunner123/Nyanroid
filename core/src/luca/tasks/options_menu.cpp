@@ -686,7 +686,12 @@ int OptionsMenu::shownTab() const {
 
 // Kanon.exe 0x14030ecd0, AIR.exe 0x140302100, LUNARiA.exe 0x14030dc30 (the same); CARTAGRA.exe 0x1403725b0 puts no grey over it.
 void OptionsMenu::drawTab(ItemSelect::Item& item) {
-    const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 0xff; };  // 0x140062070
+    // Kanon.exe 0x140062070, CARTAGRA.exe 0x1400b4b90. A tab belongs to no page; only CARTAGRA.exe has tabs with a picture at rest,
+    // and asks for that.
+    const auto strength = [&] {
+        const int own = (item.usable ? item.alpha : item.greyAlpha).now(engine_);
+        return item.page != nullptr ? own * item.page->drawnAlpha / 0xff : own;
+    };
     if (shownTab() == item.index) {
         if (item.over == nullptr) {
             if (item.normal != nullptr) item.normal->draw(strength());
