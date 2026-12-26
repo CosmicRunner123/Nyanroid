@@ -69,6 +69,7 @@ struct SaveLoadRules {
     // After a load the script counts as standing at its place, too, when a TASK command that waits comes again and a text has gone
     // before it (its number is 0 or more). In the others only a command that doesn't come again ends that run. CARTAGRA.exe 0x14022d9c8.
     bool loadEndsAtWaitingTask = false;
+    bool placesBeforeMouse = false;  // 0x1402292f0: the newest save's page is placed at once, then the mouse goes to it
     // The cursor's sound is another one on a place with a save (13), and the decision has its own (11). CARTAGRA.exe 0x1403785f0.
     bool ownSounds = false;
     // Where the exe has the names of its pictures: the numbers on the marks ("%d" is the screen's width) and the arrows that turn

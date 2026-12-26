@@ -134,7 +134,7 @@ void Exit::quickSave() {
     if (context.notAtEnd || !shows || !context.marks.undo) script.goBack(true);
     engine_.images->lookingAtCg = false;  // the window isn't hidden any more
     SaveDataMan& saves = engine_.saveDataMan();
-    saves.quickSave();
+    saves.quickSave(false);  // only CARTAGRA.exe comes here
     while (saves.startedWithParents()) Fiber::yield();
     engine_.app().writeSettings();
 }

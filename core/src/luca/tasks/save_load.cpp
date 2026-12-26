@@ -92,6 +92,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.usesExtraShade = true;
             rules.staysAfterSaving = true;
             rules.loadEndsAtWaitingTask = true;
+            rules.placesBeforeMouse = true;
             rules.ownSounds = true;
             rules.endsRunModes = true;
             rules.comments = rules.retakesByLanguage = true;
@@ -1340,7 +1341,10 @@ void SaveLoad::showNewest(bool byHint) {
     // read the files themselves.)
     askAround(spot.page, true);
     if (mode() == kLoad && lastLoaded > -1 && lastLoaded != newest_) lastLoaded = -1;
-    if (ItemSelect::Page* there = list_.pageAt(spot.page)) there->putMouseOnCursor(true);
+    if (ItemSelect::Page* there = list_.pageAt(spot.page)) {
+        if (rules_.placesBeforeMouse) there->place(true);
+        there->putMouseOnCursor(true);
+    }
 }
 
 // Slot 12, Kanon.exe 0x1401c6d10 (CARTAGRA.exe 0x1402292f0, the same but for its comments; LUNARiA.exe 0x1401c3fa0, AIR.exe 0x1401cbdf0).

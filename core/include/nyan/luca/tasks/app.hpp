@@ -80,6 +80,7 @@ public:
     // 0x140331c50); `now`: and written (0x1402d0710, 0x1403336a0), else the main loop does that within a second.
     void buildSettings(bool now);
     void writeSettings() { buildSettings(true); }
+    void writeBuiltSettings();
     // The main loop's part (Kanon.exe 0x1402bb5a0 on): every 60th frame, if something was built since.
     void settingsFrame();
     // Kanon.exe 0x1402ceed0, CARTAGRA.exe 0x140331de0: the settings from both files; without them the defaults stay.

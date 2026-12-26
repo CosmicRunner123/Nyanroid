@@ -12,6 +12,14 @@ namespace {
 // Letting go of a file of these kinds drops it at once (state 9 instead of 8 in Kanon.exe 0x1400cd5c0).
 bool goesAtOnce(FileKind kind) { return kind == FileKind::Fonts || kind == FileKind::Voices; }
 
+// The saves' pictures lie in a cache of their own, with room for all of them, that nothing empties: Kanon.exe 0x141048700
+// (0x1402b6a40), CARTAGRA.exe 0x1410fc980 (0x14031a9a0), LUNARiA.exe 0x14109c2c0 (0x1402a0b00), AIR.exe 0x1410a0960
+// (0x1402b5fe0). The save page counts on it: it asks for a file only once and around the page it opens with. They are
+// few and as small as they are in the save folder.
+bool staysForGood(const GameFiles& files, FileKind kind, int id) {
+    return kind == FileKind::Images && id >= GameFiles::kFirstSavePicture && id < GameFiles::kFirstSavePicture + files.rules().savePictures;
+}
+
 }  // namespace
 
 Loader::Loader(Services& services, Setup setup) : services_(services), setup_(setup) {
@@ -287,7 +295,7 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
 
 void Loader::opened(FileKind kind, int id) {
     const auto it = entries_.find({kind, id});
-    if (it == entries_.end() || !it->second.file || it->second.file->movie) return;
+    if (it == entries_.end() || !it->second.file || it->second.file->movie || staysForGood(*services_.files, kind, id)) return;
     keepPackedOf(it->first, it->second);
     if (it->second.uses == 0) drop(it);
     else setFile(it->first, it->second, nullptr);
@@ -336,7 +344,7 @@ void Loader::makeRoom() {
     for (auto at = order_.begin(); at != order_.end() && (pictureBytes_ > setup_.pictureBytes || soundBytes_ > setup_.soundBytes);) {
         const auto it = entries_.find(*at++);
         const Entry& e = it->second;
-        if (e.uses > 0 || !e.file || e.askedAt + 1 >= frame_) continue;
+        if (e.uses > 0 || !e.file || e.askedAt + 1 >= frame_ || staysForGood(*services_.files, it->first.kind, it->first.id)) continue;
         const bool sound = isSound(it->first.kind);
         if (sound ? soundBytes_ > setup_.soundBytes : pictureBytes_ > setup_.pictureBytes) {
             keepPackedOf(it->first, e);
@@ -443,7 +451,8 @@ void Loader::dropUnused() {
     packedBytes_ = 0;
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto at = it++;
-        if (at->second.state == State::Loaded && at->second.uses == 0) drop(at);
+        if (at->second.state != State::Loaded || at->second.uses != 0) continue;
+        if (!staysForGood(*services_.files, at->first.kind, at->first.id)) drop(at);
     }
 }
 

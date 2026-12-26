@@ -58,7 +58,7 @@ SaveDataManRules saveDataManRulesFor(LucaGame game) {
         case LucaGame::Kanon: return {0x1404981a0, 0x14048f370, 0x14048f330, 0x14048f320, 0x14048f310};
         // The names in CARTAGRA.exe 0x140248200, LUNARiA.exe 0x1401e0900, AIR.exe 0x1401e8d00; the pictures in 0x14024ab90,
         // 0x1401e2870 and 0x1401e2a00, 0x1401eb610 and 0x1401eb7a0.
-        case LucaGame::Cartagra: return {0x1405082c8, 0x1404ff2f0, 0, 0x1404ff308, 0};
+        case LucaGame::Cartagra: return {0x1405082c8, 0x1404ff2f0, 0, 0x1404ff308, 0, true};
         case LucaGame::Lunaria: return {0x140493ae8, 0x14048c3d0, 0x14048c390, 0x14048c380, 0x14048c370};
         case LucaGame::Air: return {0x1404905b0, 0x1404876f0, 0x1404876b0, 0x1404876a0, 0x140487690};
         // Data: the only string at this place of SummerPocketsRB.exe's plain data, and what its save's .info carries.
@@ -74,6 +74,7 @@ SaveDataMan::SaveDataMan(Engine& engine) : Task(*engine.tasks), engine_(engine) 
     const SaveDataManRules places = saveDataManRulesFor(engine.game);
     std::string title;
     const bool known = engine.exe && identifyExe(*engine.exe).knownBuild;
+    noQuickSaveInEndings_ = places.noQuickSaveInEndings;
     if (known && places.title != 0) title = engine.exe->string(places.title);
     rules_ = saveRulesFor(engine.game, std::move(title));
     // Kanon.exe 0x1402b46c0: the exe's own file version, 0x1416401a8.
@@ -380,15 +381,18 @@ void SaveDataMan::startSave(int number, int mode) {
     startWithMode(mode);
 }
 
-// Kanon.exe 0x1401e1f20.
-void SaveDataMan::quickSave() {
-    if (engine_.script().variable(kVarNoQuickSave) == 0) {
+// Kanon.exe 0x1401e1f20; CARTAGRA.exe 0x140246cc0. (Its third argument, for a quick save after a question, is never 1: the message
+// window's +0xd70 stays 0.)
+void SaveDataMan::quickSave(bool tells) {
+    const Task* const endings = noQuickSaveInEndings_ ? engine_.findTask("task::EndingList") : nullptr;  // 0x140fa8770
+    if (!(endings && endings->startedWithParents()) && engine_.script().variable(kVarNoQuickSave) == 0) {
         setMode(kQuickSave);
         chosen = quick();
         keptForSave_ = keepScreen(false);
         start();
         return;
     }
+    if (!tells) return;
     Dialog& dialog = engine_.dialog();
     dialog.ask(Dialog::kButton, dialog.fixedText(FixedText::QuickSaveForbidden), -1, 0);
     dialog.shade = 2;  // 0x1410bac04
