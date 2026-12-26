@@ -161,7 +161,7 @@ private:
     void frame() {
         ++frames_;
         // Real time stands still for the engine: what it waits for gets the time to come.
-        for (int i = 0; i < 2000 && (engine_->loader->urgentWaiting() || engine_->loader->emptying()); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        for (int i = 0; i < 2000 && (!engine_->loader->resting() || engine_->loader->emptying()); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
         engine_->frame();
     }
 
@@ -254,7 +254,10 @@ private:
             frame();
             const uint64_t quiet = frames_ - quietSince_;
             if (quiet < 10) told = false;
-            if (quiet > set_.quiet && !told) {
+            // A scene of the game's own, such as an end roll, goes on for as long as its music.
+            const auto& own = engine_->tasks->gameTasks();
+            const bool scene = std::any_of(own.begin(), own.end(), [](const Task* task) { return task->startedWithParents() && task->holdsScript; });
+            if (quiet > (scene ? set_.quiet * 10 : set_.quiet) && !told) {
                 told = true;
                 report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
             }
