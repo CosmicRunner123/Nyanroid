@@ -116,7 +116,7 @@ public:
     static constexpr float kNextStep = -1.0f;  // step(): this frame's step, once a frame
     static constexpr float kNoStep = -2.0f;    // step(): look again, no time passes
 
-    // Slot 7, Kanon.exe 0x140024e10.
+    // Slot 7, Kanon.exe 0x140024e10; 0x14003d7d0 is the one that first puts itself into its task's list.
     void reset();
     // At once: what the exe writes out wherever a position is set.
     void put(T value);
@@ -124,7 +124,7 @@ public:
     void putAlpha(T value, const MotionRules& rules);
     // Moves what it holds, and whatever ran ends there.
     void nudge(T by);
-    // Slot 8: to a value in so many frames; 0 = at once. Kanon.exe 0x140025a70, 0x140025de0.
+    // Slot 8: to a value in so many frames; 0 = at once. Kanon.exe 0x140025a70, 0x140025de0, 0x14003d750.
     void glide(T to, int frames, int easing = 0);
     // Slot 9: the same, not cut short by skipping. Kanon.exe 0x140024e50, 0x140025e30.
     void glideKept(T to, int frames, int easing = 0);
