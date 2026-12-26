@@ -285,14 +285,14 @@ void GuideButtons::add(int id, uint64_t keys, const Texts& texts, int sound, int
 }
 
 void GuideButtons::add(int id, uint64_t keys, std::u16string_view text, int sound, int delay, const std::array<int, 3>& widths) {
-    append(id, keys, sound, delay == 0 && !rules.zeroDelayIsLong ? 1 : delay, widths).texts.fill(std::u16string(text));
+    append(id, keys, sound, delay == 0 && !rules.zeroDelayIsLong ? 1 : delay, widths).texts = {std::u16string(text)};
 }
 
 void GuideButtons::setSkipText(std::u16string_view text) {
     for (Entry& e : entries_) {
         if (e.id != kSkipHint) continue;
         e.keys = bit(Key::PadY);
-        e.texts.fill(std::u16string(text));
+        e.texts = {std::u16string(text)};
     }
 }
 

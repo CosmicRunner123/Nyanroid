@@ -85,7 +85,8 @@ public:
     // 0 = its own. Sets the row up at the right if nobody has.
     // Kanon.exe 0x14021f9a0, CARTAGRA.exe 0x140285100.
     void add(int id, uint64_t keys, const Texts& texts, int sound = 0, int delay = 0, const std::array<int, 3>& widths = {});
-    // One text for all languages. Kanon.exe 0x14021f840, CARTAGRA.exe 0x140284f90 (where a delay of 0 becomes 20).
+    // One text: the Japanese one, which the other languages fall back to, in its font.
+    // Kanon.exe 0x14021f840, CARTAGRA.exe 0x140284f90 (a delay of 0 becomes 20).
     void add(int id, uint64_t keys, std::u16string_view text, int sound = 0, int delay = 0, const std::array<int, 3>& widths = {});
     void clear() { entries_.clear(); }
     bool empty() const { return entries_.empty(); }
@@ -108,7 +109,7 @@ public:
     // ---- wanted by others (OptionsMenu::main): update(enabled) of every row of the running task that was set up with
     // `argument` (+0x9ad). Kanon.exe 0x140224fa0, CARTAGRA.exe 0x14028a810.
     static void updateAll(const Services& services, bool enabled);
-    // Hint 4 becomes the one for the skip key with this text. 0x14021fb00.
+    // Hint 4 becomes the one for the skip key with this (Japanese) text alone. 0x14021fb00.
     void setSkipText(std::u16string_view text);
     void setColours(uint32_t top, uint32_t bottom);  // 0x14021fc90
     void copyColours(const GuideButtons& from);      // 0x14021fd80

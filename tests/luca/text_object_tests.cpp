@@ -503,6 +503,23 @@ void hints() {
     };
     CHECK_EQ(marked.extent(1), 6 + static_cast<int>(22 + 8 + 54 - 13.5f) + 4 + 24);
     GuideButtons::widthHook() = nullptr;
+    // One text is the Japanese one; the other languages have none of their own.
+    int seen = 0;
+    GuideButtons::widthHook() = [&seen](const GuideButtons&, const TextFont&, int, const GuideButtons::Texts& texts, bool&) {
+        seen += texts[0] == u"m" && texts[1].empty() && texts[2].empty();
+        return 0;
+    };
+    GuideButtons single(s.services);
+    single.add(4, bit(Key::F1), u"m");
+    single.extent(1);
+    CHECK_EQ(seen, 1);
+    single.setSkipText(u"n");
+    single.extent(1);
+    CHECK_EQ(seen, 1);
+    single.setSkipText(u"m");
+    single.extent(1);
+    CHECK_EQ(seen, 2);
+    GuideButtons::widthHook() = nullptr;
 
     // F5 to F8 have pictures only in Kanon.exe; 24 is the room for none.
     for (LucaGame game : {LucaGame::Kanon, LucaGame::Air}) {
