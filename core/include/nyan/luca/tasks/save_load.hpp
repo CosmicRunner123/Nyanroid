@@ -66,6 +66,9 @@ struct SaveLoadRules {
     // After a save the page stays: a notice says so for 60 frames and the list goes on. CARTAGRA.exe 0x14022cf60. In the
     // others a message with a button says so, and the page and the system menu go.
     bool staysAfterSaving = false;
+    // After a load the script counts as standing at its place, too, when a TASK command that waits comes again and a text has gone
+    // before it (its number is 0 or more). In the others only a command that doesn't come again ends that run. CARTAGRA.exe 0x14022d9c8.
+    bool loadEndsAtWaitingTask = false;
     // The cursor's sound is another one on a place with a save (13), and the decision has its own (11). CARTAGRA.exe 0x1403785f0.
     bool ownSounds = false;
     // Where the exe has the names of its pictures: the numbers on the marks ("%d" is the screen's width) and the arrows that turn
@@ -81,6 +84,9 @@ struct SaveLoadRules {
 };
 // Throws nyan::Error for a game whose page is not known.
 SaveLoadRules saveLoadRulesFor(LucaGame game);
+// In Kanon.exe 0x1401cae30 and CARTAGRA.exe 0x14022d630, after the script has run on from a save: it stands where the player
+// left it, and the page may let go of it.
+bool loadedScriptStands(const SaveLoadRules& rules, const ScriptVm& context);
 
 // The pictures of the saves are decoded by threads while the page is open (class cSaveLoad::cPngThread, Kanon.exe vtable
 // 0x14048ed98: one object for each place in the exe, all run by its pool 0x140572a90).
