@@ -146,8 +146,7 @@ bool MessageWin::menus(bool notMenu) {
     }
 
     // ---- the system menu, when quick load is not asked for
-    const bool loadKey = keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.isPressed(bit(Key::L)));
-    if ((!loadKey && asked.quickLoad == 0) || behindDialogs) {
+    if ((!quickLoadPressed() && asked.quickLoad == 0) || behindDialogs) {
         const auto menuAllowed = [&] { return !rules_.menusByVariables || script.variable(kVarNoSystemMenu) == 0; };
         // CARTAGRA.exe: variable 26037, or skipping that is asked for, lets it be asked inside any message.
         const auto inside = [&] {
