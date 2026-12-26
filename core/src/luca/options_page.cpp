@@ -100,6 +100,7 @@ OptionsPage::OptionsPage(Services& services, Host& host, const OptionsLayout& pl
     selectedSince = hoverSince_ = lastValueSound_ = services.motion.time;
     for (const uint32_t colour : placed.look.edge[0])
         if (colour >> 24 != 0) iconNameX = -placed.rowGap;
+    if (services_.tasks != nullptr) services_.tasks->link(*this);
 }
 
 // Kanon.exe 0x14004e7c0: the next row of the list (a std::deque), made new by 0x14003e7d0. The other exes have it inside
