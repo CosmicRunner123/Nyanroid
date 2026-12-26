@@ -698,7 +698,8 @@ struct KeyPress {
 // by the renderer's own rules (between.hpp): kept (in a target that cannot be drawn again), cut, look,
 // bends, nopair, unsteady (moved by the script, ScriptMotion),
 // script (not foreseen); overshoot: moved on though the script had stopped it. Particles, models and meshes (SQSmoke's)
-// are counted apart: the frames that draw some, and those in which some move.
+// are counted apart: the frames that draw some, those in which some move, and
+// those whose preview was further from the next frame than the frame itself (worse).
 struct MotionCount {
     std::vector<DrawItem> was, ahead;
     std::set<uint32_t> keptTargets;
@@ -736,6 +737,43 @@ struct MotionCount {
         for (auto& c : d.quad.corner) x0 = std::min(x0, c[0]), x1 = std::max(x1, c[0]), y0 = std::min(y0, c[1]), y1 = std::max(y1, c[1]);
         return std::max(0.f, x1 - x0) * std::max(0.f, y1 - y0);
     }
+    // How far two states of a particle system, mesh or model are from each other (what both have).
+    static double apart(const DrawItem& a, const DrawItem& b) {
+        double sum = 0.0;
+        auto vertices = [&](const nyan::diesel::ParticleVertex* v, const nyan::diesel::ParticleVertex* w, size_t count) {
+            for (size_t i = 0; i < count; ++i) {
+                if (!(v[i].w > 0.0f) || !(w[i].w > 0.0f)) continue;
+                sum += std::fabs(v[i].x / v[i].w - w[i].x / w[i].w) + std::fabs(v[i].y / v[i].w - w[i].y / w[i].w);
+            }
+        };
+        if (a.particles && b.particles) {
+            std::map<uint64_t, size_t> at;
+            for (size_t i = 0; i < b.particles->ids.size(); ++i) at[b.particles->ids[i]] = i;
+            for (size_t i = 0; i < a.particles->ids.size(); ++i) {
+                if (auto it = at.find(a.particles->ids[i]); it != at.end())
+                    vertices(&a.particles->vertices[i * 4], &b.particles->vertices[it->second * 4], 4);
+            }
+        } else if (a.mesh && b.mesh) {
+            vertices(a.mesh->data(), b.mesh->data(), std::min(a.mesh->size(), b.mesh->size()));
+        } else if (a.model && b.model) {
+            // Where the origin of each mesh and a point beside it are on the target.
+            for (size_t i = 0; i < std::min(a.model->meshes.size(), b.model->meshes.size()); ++i) {
+                auto point = [i](const nyan::diesel::ModelBatch& m, size_t axis) {
+                    std::array<double, 4> p{};
+                    const auto &w = m.meshes[i].world, &c = m.viewProjection;
+                    for (size_t k = 0; k < 4; ++k) {
+                        for (size_t j = 0; j < 4; ++j) p[k] += (w[12 + j] + (axis < 3 ? 10.0 * w[axis * 4 + j] : 0.0)) * c[j * 4 + k];
+                    }
+                    return p;
+                };
+                for (size_t axis = 0; axis < 4; ++axis) {
+                    const auto x = point(*a.model, axis), y = point(*b.model, axis);
+                    if (x[3] > 0.0 && y[3] > 0.0) sum += std::fabs(x[0] / x[3] - y[0] / y[3]) + std::fabs(x[1] / x[3] - y[1] / y[3]);
+                }
+            }
+        }
+        return sum;
+    }
     void frame(ScriptHost& host) {
         const auto& now = host.drawItems();
         ++frames;
@@ -750,6 +788,8 @@ struct MotionCount {
                 kinds.insert(kind);
                 const Between r = mixItem(a, p.find(a), 0.5f, half);
                 kinds.insert(kind + "-" + (r == Between::Moved ? "smooth" : name(r)));
+                const DrawItem *b = n.find(a), *q = p.find(a);
+                if (r == Between::Moved && b && apart(*q, *b) > 1.05 * apart(a, *b) + 1e-3) kinds.insert(kind + "-worse");
                 continue;
             }
             if (!a.smoothId || !shown(a) || area(a) < 400) continue;

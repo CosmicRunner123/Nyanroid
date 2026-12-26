@@ -1300,6 +1300,21 @@ void testDieselBetween() {
     const auto off = picture();
     CHECK_EQ(bar(off, 8), 8);
     CHECK_EQ(bar(off, 24), 0);
+    // A capture shown by its name before the pass takes it: the picture between shows the frame's own
+    // capture there (it is all that is left), never an empty or older copy.
+    auto early = [&](float x) {
+        std::vector<DrawItem> l{capture(8, 11, 0, 0, 0, 16, kW, 16), quad(1, DrawItem::Kind::Color, x, 0, 8, 16),
+                                capture(2, 11, 0, 0, 0, 32, kW, 16)};
+        l[0].capture = false;
+        return l;
+    };
+    r.draw(early(0), {});
+    r.draw(early(0), {});
+    r.drawBetween(early(0), {}, early(16), 0.5f);
+    const auto named = picture();
+    CHECK_EQ(bar(named, 8), 8);
+    CHECK_EQ(bar(named, 24), 0);
+    CHECK_EQ(bar(named, 40), 0);
     // A copy of the last frame (the app's fade) is only read: it stays while the bar beside it moves.
     auto fade = [&](float x) {
         std::vector<DrawItem> l{quad(1, DrawItem::Kind::Color, x, 0, 8, 16), capture(2, 9, 0, 0, 0, 16, kW, 16)};

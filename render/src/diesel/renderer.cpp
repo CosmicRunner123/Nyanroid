@@ -882,21 +882,26 @@ void Renderer::releaseIdle() {
             ++it;
         }
     }
-    for (auto it = targets_.begin(); it != targets_.end();) {
-        if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
-            if (it->second.tex) glDeleteTextures(1, &it->second.tex);
-            if (it->second.fbo) glDeleteFramebuffers(1, &it->second.fbo);
-            it = targets_.erase(it);
-        } else {
-            ++it;
+    // (Smooth motion's display copies too: they go once it is off or nothing moves in them any more.)
+    for (auto* list : {&targets_, &displayTargets_}) {
+        for (auto it = list->begin(); it != list->end();) {
+            if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
+                if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+                if (it->second.fbo) glDeleteFramebuffers(1, &it->second.fbo);
+                it = list->erase(it);
+            } else {
+                ++it;
+            }
         }
     }
-    for (auto it = screens_.begin(); it != screens_.end();) {
-        if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
-            if (it->second.tex) glDeleteTextures(1, &it->second.tex);
-            it = screens_.erase(it);
-        } else {
-            ++it;
+    for (auto* list : {&screens_, &displayScreens_}) {
+        for (auto it = list->begin(); it != list->end();) {
+            if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
+                if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+                it = list->erase(it);
+            } else {
+                ++it;
+            }
         }
     }
     for (auto it = movieTextures_.begin(); it != movieTextures_.end();) {
@@ -2068,18 +2073,11 @@ void Renderer::drawBetween(const std::vector<diesel::DrawItem>& from, const std:
         return;
     }
     redraw_ = diesel::targetsToRedraw(mixed, targets, moved);
-    // The live captures the screen's pass takes and shows (one drawn into a target takes none, and is
-    // read as it is).
-    retake_.clear();
-    std::set<uint32_t> screens, kept;
+    retake_ = diesel::capturesToRetake(mixed);
+    std::set<uint32_t> screens;
     for (const auto& d : mixed) {
-        if (d.kind != diesel::DrawItem::Kind::Screen || !d.screen) continue;
-        screens.insert(d.screen);
-        const bool visible = std::any_of(d.color.begin(), d.color.end(), [](const auto& c) { return c[3] > 0.0f; });
-        if (d.target != 0) kept.insert(d.screen);
-        else if (d.capture && visible) retake_.insert(d.screen);
+        if (d.kind == diesel::DrawItem::Kind::Screen && d.screen) screens.insert(d.screen);
     }
-    for (uint32_t id : kept) retake_.erase(id);
     // The copies of targets and captures that are gone are let go.
     std::set<uint32_t> ids;
     for (const auto& t : targets) ids.insert(t.id);

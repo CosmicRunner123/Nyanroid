@@ -143,6 +143,10 @@ void mixVertex(ParticleVertex& m, const ParticleVertex& a, const ParticleVertex&
     mixArray(m.color, a.color, b.color, f);
 }
 
+bool sameVertex(const ParticleVertex& a, const ParticleVertex& b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w && a.u == b.u && a.v == b.v && a.color == b.color;
+}
+
 // A particle's quad where it is on its target, to judge its turn by (any scale does).
 std::optional<SpriteQuad> particleQuad(const ParticleVertex* v) {
     SpriteQuad q;
@@ -167,6 +171,7 @@ std::shared_ptr<const ParticleBatch> mixParticles(const std::shared_ptr<const Pa
         const ParticleVertex *va = &a->vertices[i * 4], *vb = &b.vertices[it->second * 4];
         const auto qa = particleQuad(va), qb = particleQuad(vb);
         if (!qa || !qb) continue;  // behind the eye
+        if (std::equal(va, va + 4, vb, sameVertex)) continue;  // at rest
         if (!m) m = std::make_shared<ParticleBatch>(*a);
         ParticleVertex* vm = &m->vertices[i * 4];
         if (!bendsTooMuch(*qa, *qb)) {
@@ -340,6 +345,17 @@ std::set<uint32_t> redraws(const std::vector<DrawItem>& items, const std::vector
             if (std::find(order.begin(), order.end(), d.renderTarget) == order.end()) order.push_back(d.renderTarget);
         }
     }
+    // Where in the screen's pass each capture is last taken, and each delayed target drawn (a target that
+    // is not delayed is drawn before the pass: 0).
+    std::map<uint32_t, size_t> captured, reached;
+    if (auto screen = lists.find(0); screen != lists.end()) {
+        for (size_t k = 0; k < screen->second.size(); ++k) {
+            const DrawItem& d = items[screen->second[k]];
+            if (d.kind == DrawItem::Kind::Screen && d.capture && d.screen) captured[d.screen] = k + 1;
+            if (d.kind == DrawItem::Kind::Target && byId.count(d.renderTarget) && byId[d.renderTarget]->delayed)
+                reached.emplace(d.renderTarget, k + 1);
+        }
+    }
     std::set<uint32_t> later;  // drawn or cleared by the frame, and not yet where the walk has come to
     for (uint32_t id : order) {
         if (byId[id]->draw || byId[id]->clear) later.insert(id);
@@ -357,6 +373,11 @@ std::set<uint32_t> redraws(const std::vector<DrawItem>& items, const std::vector
         if (auto it = lists.find(id); it != lists.end()) {
             for (size_t i : it->second) {
                 eachTargetRead(items[i], reads);
+                // (A capture under a shared name, taken after this target showed the one before it.)
+                if (items[i].kind == DrawItem::Kind::Screen) {
+                    auto c = captured.find(items[i].screen);
+                    if (c != captured.end() && c->second > (reached.count(id) ? reached[id] : 0)) can = false;
+                }
                 changed = changed || (moved && (*moved)[i]);
             }
         }
@@ -369,11 +390,9 @@ std::set<uint32_t> redraws(const std::vector<DrawItem>& items, const std::vector
 }  // namespace
 
 void ScriptMotion::correct(const std::vector<DrawItem>& drawn, std::vector<DrawItem>& next) {
-    // (A text's glyphs are many and move with their text; the kinds without a quad of their own have
-    // nothing to correct.)
-    auto plain = [](const DrawItem& d) {
-        return d.smoothId && d.kind != DrawItem::Kind::Glyph && !d.shadow && !d.particles && !d.model && !d.mesh;
-    };
+    // (A text's glyphs too, or a text would step in a window that glides; the kinds without a quad of
+    // their own have nothing to correct.)
+    auto plain = [](const DrawItem& d) { return d.smoothId && !d.shadow && !d.particles && !d.model && !d.mesh; };
     const BetweenIndex now(drawn);
     std::map<std::pair<uint64_t, uint32_t>, Seen> seen;
     for (auto& q : next) {
@@ -402,13 +421,91 @@ void ScriptMotion::correct(const std::vector<DrawItem>& drawn, std::vector<DrawI
         if (most < 0.25f || mostBefore < 0.25f) continue;
         if (change > 0.25f * most) {
             q.smoothHold |= DrawItem::kHoldScript;
+            s.unsteady = true;
             continue;
         }
+        s.expected = true;
         for (size_t i = 0; i < 4; ++i) {
             for (size_t k = 0; k < 2; ++k) q.quad.corner[i][k] += s.added[i][k];
         }
     }
+    // A text's shadow is made of its glyphs, by the same names: each goes where its glyph does.
+    for (auto& q : next) {
+        if (!q.shadow) continue;
+        std::shared_ptr<ShadowBatch> batch;
+        for (size_t g = 0; g < q.shadow->glyphs.size(); ++g) {
+            const DrawItem& glyph = q.shadow->glyphs[g];
+            auto it = seen.find({glyph.smoothId, glyph.smoothPart});
+            if (it == seen.end() || !(it->second.expected || it->second.unsteady)) continue;
+            if (!batch) batch = std::make_shared<ShadowBatch>(*q.shadow);
+            DrawItem& moved = batch->glyphs[g];
+            if (it->second.unsteady) moved.smoothHold |= DrawItem::kHoldScript;
+            for (size_t i = 0; it->second.expected && i < 4; ++i) {
+                for (size_t k = 0; k < 2; ++k) moved.quad.corner[i][k] += it->second.added[i][k];
+            }
+        }
+        if (batch) q.shadow = std::move(batch);
+    }
     last_ = std::move(seen);
+    correctCameras(drawn, next);
+}
+
+void ScriptMotion::correctCameras(const std::vector<DrawItem>& drawn, std::vector<DrawItem>& next) {
+    // Each target's scene has one camera; its models' places are what its steps are measured by.
+    std::map<uint32_t, std::vector<const ModelBatch*>> scenes;
+    for (const auto& d : drawn) {
+        if (d.model) scenes[d.target].push_back(d.model.get());
+    }
+    std::map<uint32_t, Camera> seen;
+    std::map<uint32_t, bool> hold;  // the scenes to correct: held, or `added` once more
+    for (const auto& q : next) {
+        if (!q.model || seen.count(q.target)) continue;
+        Camera& c = seen[q.target];
+        c.foreseen = q.model->viewProjection, c.foreseenEye = q.model->eye;
+        auto scene = scenes.find(q.target);
+        auto before = cameras_.find(q.target);
+        if (scene == scenes.end() || before == cameras_.end()) continue;
+        const Camera& b = before->second;
+        const ModelBatch& now = *scene->second.front();
+        std::array<float, 16> asBefore = now.viewProjection;  // the frame's, had the script added the same
+        for (size_t i = 0; i < 16; ++i) {
+            c.added[i] = now.viewProjection[i] - b.foreseen[i];
+            asBefore[i] = b.foreseen[i] + b.added[i];
+        }
+        for (size_t i = 0; i < 3; ++i) c.addedEye[i] = now.eye[i] - b.foreseenEye[i];
+        // How far apart two cameras show the scene's meshes, in halves of the target.
+        auto apart = [&](const std::array<float, 16>& x, const std::array<float, 16>& y) {
+            float most = 0.0f;
+            for (const ModelBatch* m : scene->second) {
+                for (const auto& mesh : m->meshes) {
+                    float p[4] = {}, r[4] = {};
+                    for (size_t k = 0; k < 4; ++k) {
+                        for (size_t j = 0; j < 4; ++j) p[k] += mesh.world[12 + j] * x[j * 4 + k], r[k] += mesh.world[12 + j] * y[j * 4 + k];
+                    }
+                    if (!(p[3] > 0.0f) || !(r[3] > 0.0f)) continue;
+                    most = std::max({most, std::fabs(p[0] / p[3] - r[0] / r[3]), std::fabs(p[1] / p[3] - r[1] / r[3])});
+                }
+            }
+            return most;
+        };
+        // Fitted, as for the items: a quarter of a pixel of 1280 across, and a quarter's change.
+        const float step = apart(now.viewProjection, b.foreseen);
+        c.moved = step >= 0.0004f;
+        if (c.moved && b.moved) hold[q.target] = apart(now.viewProjection, asBefore) > 0.25f * step;
+    }
+    for (auto& q : next) {
+        if (!q.model || !hold.count(q.target)) continue;
+        if (hold[q.target]) {
+            q.smoothHold |= DrawItem::kHoldScript;
+            continue;
+        }
+        const Camera& c = seen[q.target];
+        auto m = std::make_shared<ModelBatch>(*q.model);
+        for (size_t i = 0; i < 16; ++i) m->viewProjection[i] += c.added[i];
+        for (size_t i = 0; i < 3; ++i) m->eye[i] += c.addedEye[i];
+        q.model = std::move(m);
+    }
+    cameras_ = std::move(seen);
 }
 
 BetweenIndex::BetweenIndex(const std::vector<DrawItem>& list) {
@@ -466,6 +563,8 @@ Between mixItem(const DrawItem& a, const DrawItem* b, float f, DrawItem& out) {
         return Between::Moved;
     }
     if (a.mesh) {
+        if (samePlain(a, *b) && std::equal(a.mesh->begin(), a.mesh->end(), b->mesh->begin(), b->mesh->end(), sameVertex))
+            return Between::Still;
         auto m = mixMesh(*a.mesh, *b->mesh, f);
         if (!m) return Between::Look;
         out = a;
@@ -482,6 +581,11 @@ Between mixItem(const DrawItem& a, const DrawItem* b, float f, DrawItem& out) {
         return Between::Moved;
     }
     if (samePlain(a, *b)) return Between::Still;
+    // Nothing is drawn at alpha 0: a hidden thing on the move is no reason to draw the picture again.
+    auto hidden = [](const DrawItem& d) {
+        return std::all_of(d.color.begin(), d.color.end(), [](const auto& c) { return !(c[3] > 0.0f); });
+    };
+    if (hidden(a) && hidden(*b)) return Between::Still;
     if (bendsTooMuch(a.quad, b->quad)) return Between::Bends;
     out = a;
     return mixPlain(out, a, *b, f) ? Between::Moved : Between::Bends;
@@ -531,6 +635,27 @@ std::vector<uint32_t> targetOrder(const std::vector<DrawItem>& items, const std:
 std::set<uint32_t> targetsToRedraw(const std::vector<DrawItem>& items, const std::vector<RenderTarget>& targets,
                                    const std::vector<bool>& moved) {
     return redraws(items, targets, &moved);
+}
+
+std::set<uint32_t> capturesToRetake(const std::vector<DrawItem>& items) {
+    std::set<uint32_t> taken, shown, kept;
+    for (const auto& d : items) {
+        if (d.kind != DrawItem::Kind::Screen || !d.screen) continue;
+        const bool visible = std::any_of(d.color.begin(), d.color.end(), [](const auto& c) { return c[3] > 0.0f; });
+        if (d.target != 0) {
+            kept.insert(d.screen);
+            continue;
+        }
+        if (d.capture) taken.insert(d.screen);
+        if (!visible) continue;
+        shown.insert(d.screen);
+        if (!taken.count(d.screen)) kept.insert(d.screen);
+    }
+    std::set<uint32_t> again;
+    for (uint32_t id : taken) {
+        if (shown.count(id) && !kept.count(id)) again.insert(id);
+    }
+    return again;
 }
 
 std::set<uint32_t> redrawableTargets(const std::vector<DrawItem>& items, const std::vector<RenderTarget>& targets) {

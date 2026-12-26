@@ -32,19 +32,28 @@ enum class Between {
 // places anew, or a wire it stretches after a moving end) is not in it, and a half-foreseen motion can
 // even point the wrong way. This looks at what the script added to the last two frames' previews: the
 // same twice, it is expected a third time and added; twice but not the same, the item stays as the
-// frame drew it.
+// frame drew it. A 3D scene's camera is looked at the same way: one the script places anew each frame
+// (behind a running model) would else stand still while the model runs on, away from it.
 class ScriptMotion {
 public:
     // `drawn`: a frame as drawn; `next`: its preview as laid out, corrected here. Called once a frame.
     void correct(const std::vector<DrawItem>& drawn, std::vector<DrawItem>& next);
-    void clear() { last_.clear(); }
+    void clear() { last_.clear(), cameras_.clear(); }
 
 private:
     struct Seen {
         std::array<std::array<float, 3>, 4> foreseen{}, added{};  // the corners laid out; what the script added
         bool once = true;  // the name came once
+        bool expected = false, unsteady = false;  // `added` went into the preview; the item was held
     };
     std::map<std::pair<uint64_t, uint32_t>, Seen> last_;
+    struct Camera {
+        std::array<float, 16> foreseen{}, added{};  // the view x projection
+        std::array<float, 3> foreseenEye{}, addedEye{};
+        bool moved = false;  // the script had moved it, by `added`
+    };
+    std::map<uint32_t, Camera> cameras_;  // by the target the scene is drawn on
+    void correctCameras(const std::vector<DrawItem>& drawn, std::vector<DrawItem>& next);
 };
 
 // The items of a list by DrawItem::smoothId / smoothPart; a name that comes twice pairs with nothing.
@@ -81,10 +90,15 @@ std::vector<uint32_t> targetOrder(const std::vector<DrawItem>& items, const std:
 // The targets the picture between draws again (into display copies): those the frame made from
 // scratch (cleared, or another's picture copied over them) out of what is still there to be read, in
 // which something moved. The others are shown as the frame left them: one that keeps its picture, or
-// that read itself or a target drawn after it, was made from a picture that is gone.
+// that read itself or a target or capture made after it, was made from a picture that is gone.
 std::set<uint32_t> targetsToRedraw(const std::vector<DrawItem>& items, const std::vector<RenderTarget>& targets,
                                    const std::vector<bool>& moved);
 // The same whether or not anything moved in them (nyan-cli's counts).
 std::set<uint32_t> redrawableTargets(const std::vector<DrawItem>& items, const std::vector<RenderTarget>& targets);
+
+// The live captures the picture between takes again (into display copies): those the screen's pass takes
+// and then shows. Several objects can show one capture by its name: where one shows it in a target, or
+// before the pass takes it, the picture it showed is not this pass's, and all are shown the frame's.
+std::set<uint32_t> capturesToRetake(const std::vector<DrawItem>& items);
 
 }  // namespace nyan::diesel

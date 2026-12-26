@@ -2168,6 +2168,9 @@ void testBetweenItems() {
     fade.screen = faded.screen = 5;
     fade.takeLastFrame = true;
     CHECK(mixItem(fade, &faded, 0.5f, out) == Between::Moved && out.takeLastFrame && out.color[0][3] == 0.5f);
+    // Hidden on both sides: nothing to draw again for.
+    DrawItem hidden = box(1, 0.0f, 0.0f, 10.0f, 10.0f, 0.0f), away = box(1, 8.0f, 0.0f, 10.0f, 10.0f, 0.0f);
+    CHECK(mixItem(hidden, &away, 0.5f, out) == Between::Still);
     // A name that comes twice pairs with nothing; the order is the frame's.
     std::vector<bool> moved;
     auto list = mixItems({box(1, 0, 0), box(3, 0, 0), box(0, 0, 0)}, {box(3, 2, 0), box(1, 2, 0), box(1, 4, 0), box(0, 9, 9)}, 0.5f, moved);
@@ -2182,6 +2185,7 @@ void testBetweenItems() {
     a.mesh = mesh(0.0f, 0.95f), b.mesh = mesh(1.0f, 0.05f);
     a.kind = b.kind = DrawItem::Kind::Texture;
     CHECK(mixItem(a, &b, 0.5f, out) == Between::Moved);
+    CHECK(mixItem(a, &a, 0.5f, out) == Between::Still);
     CHECK(out.mesh && (*out.mesh)[0].x == 0.5f && std::fabs((*out.mesh)[2].v - 1.0f) < 1e-5f);
 }
 
@@ -2245,6 +2249,7 @@ void testBetweenParticles() {
     for (size_t i = 0; i < 16; ++i) same = same && b.particles->vertices[i].y == c.particles->vertices[i].y;
     CHECK(same);
     DrawItem out;
+    CHECK(mixItem(a, &a, 0.5f, out) == Between::Still);  // a system at rest
     CHECK(mixItem(a, &b, 0.5f, out) == Between::Moved);
     // Each in the same life is halfway; one born again keeps the frame's place.
     size_t halfway = 0, reborn = 0;
@@ -2301,6 +2306,25 @@ void testBetweenTargets() {
     // A delayed one is drawn when the screen comes to it; one it never comes to was not drawn.
     items = {on(box(1, 0, 0), 1), on(box(2, 0, 0), 2), shows(3, 1)};
     CHECK(redrawableTargets(items, {target(1, true, 0, true, true), target(2, true, 0, true, true)}) == (Set{1}));
+    // Captures. Taken and shown by the screen's pass: again. Shown by its name before that, or in a
+    // target: the frame's, and the target, made from the capture before it, stays too.
+    auto screen = [](uint64_t id, uint32_t s, bool capture, float alpha = 1.0f) {
+        DrawItem d = box(id, 0, 0, 10, 10, alpha);
+        d.kind = DrawItem::Kind::Screen;
+        d.screen = s, d.capture = capture;
+        return d;
+    };
+    CHECK(capturesToRetake({screen(1, 7, true), screen(2, 7, false), screen(3, 8, false)}) == (Set{7}));
+    CHECK(capturesToRetake({screen(1, 7, true, 0.0f), screen(2, 7, false)}) == (Set{7}));
+    CHECK(capturesToRetake({screen(1, 7, true, 0.0f)}).empty());
+    CHECK(capturesToRetake({screen(2, 7, false), screen(1, 7, true)}).empty());
+    CHECK(capturesToRetake({on(screen(2, 7, false), 1), screen(1, 7, true)}).empty());
+    items = {on(screen(1, 7, false), 1), shows(2, 1), screen(3, 7, true)};
+    CHECK(redrawableTargets(items, {target(1)}).empty());
+    CHECK(redrawableTargets(items, {target(1, true, 0, true, true)}).empty());
+    items = {on(screen(1, 7, false), 1), screen(3, 7, true), shows(2, 1)};
+    CHECK(redrawableTargets(items, {target(1)}).empty());
+    CHECK(redrawableTargets(items, {target(1, true, 0, true, true)}) == (Set{1}));
 }
 
 void testScriptMotion() {
@@ -2324,6 +2348,59 @@ void testScriptMotion() {
     // Back and forth is not steady.
     next(20.0f), next(12.0f);
     CHECK(next(20.0f).smoothHold == DrawItem::kHoldScript);
+    // A text in a window the script moves goes with the window, and its shadow with the text.
+    ScriptMotion t;
+    std::vector<DrawItem> p;
+    auto frame = [](float x) {
+        DrawItem glyph = box(2, x, 0.0f);
+        glyph.kind = DrawItem::Kind::Glyph;
+        glyph.smoothPart = 3;
+        DrawItem shadow;
+        shadow.kind = DrawItem::Kind::Shadow;
+        shadow.smoothId = 2, shadow.smoothPart = 9;
+        auto batch = std::make_shared<ShadowBatch>();
+        batch->glyphs = {glyph};
+        shadow.shadow = batch;
+        return std::vector<DrawItem>{box(1, x, 0.0f, 50.0f), shadow, glyph};
+    };
+    for (float x : {0.0f, 4.0f, 8.0f}) {
+        p = frame(x);
+        t.correct(frame(x), p);
+    }
+    CHECK(p[0].quad.corner[0][0] == 12.0f && p[2].quad.corner[0][0] == 12.0f);
+    CHECK(p[1].shadow->glyphs[0].quad.corner[0][0] == 12.0f);
+    p = frame(30.0f);
+    t.correct(frame(30.0f), p);
+    CHECK(p[0].smoothHold == DrawItem::kHoldScript && p[2].smoothHold == DrawItem::kHoldScript);
+    CHECK(p[1].shadow->glyphs[0].smoothHold == DrawItem::kHoldScript);
+    // A scene whose camera the script moves after a running model: foreseen once more while it is steady,
+    // else the whole scene is held (the model would run out of a camera that stands).
+    ScriptMotion c;
+    auto model = [](float at, float eye) {
+        auto b = std::make_shared<ModelBatch>();
+        b->meshes.emplace_back();
+        b->meshes[0].world[12] = at;
+        b->viewProjection = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -eye, 0, 0, 1};
+        b->eye = {eye, 0.0f, 0.0f};
+        DrawItem d;
+        d.kind = DrawItem::Kind::Model;
+        d.smoothId = 4;
+        d.model = b;
+        return d;
+    };
+    auto run = [&](float eye) {
+        p = {model(eye + 0.25f, eye)};
+        c.correct({model(eye, eye)}, p);
+        return p[0];
+    };
+    run(0.0f);
+    CHECK(run(0.25f).model->viewProjection[12] == -0.25f);  // the first step: no telling yet
+    DrawItem scene = run(0.5f);
+    CHECK(scene.smoothHold == 0 && scene.model->viewProjection[12] == -0.75f && scene.model->eye[0] == 0.75f);
+    CHECK(run(2.0f).smoothHold == DrawItem::kHoldScript);
+    run(2.0f);
+    scene = run(2.0f);  // at rest: as the engine lays it out
+    CHECK(scene.smoothHold == 0 && scene.model->viewProjection[12] == -2.0f);
 }
 
 int main() {
