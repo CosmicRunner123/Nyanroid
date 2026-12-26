@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -119,8 +120,9 @@ struct MessageWinRules {
     int32_t readTextsOn = 2;
     // LOG_END waits for the voices of the log without a window: the sign "go on" stands there. LUNARiA.exe 0x1401d7080.
     bool signAtLogEnd = false;
-    // The text is ahead of a window that fades out only if the fade has no length. AIR.exe 0x1401df020.
-    bool textFadesUntimed = false;
+    // The text is ahead of a window that fades out if the fade takes no more frames than this. AIR.exe 0x1401df020 (at
+    // 0x1401df54e: 90); the others don't ask.
+    float textAheadUpTo = std::numeric_limits<float>::infinity();
     // The name stands left of the text (the text is vertical) and not above it. CARTAGRA.exe 0x14023daa0.
     bool nameStandsBeside = false;
     int32_t nameGapEnglish = -8;  // between name and text, English; LUNARiA.exe 0x1401d7080: -7

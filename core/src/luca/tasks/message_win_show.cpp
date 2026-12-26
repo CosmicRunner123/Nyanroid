@@ -624,7 +624,7 @@ void MessageWin::drawOpenWindow(bool faces) {
     // While the window fades out its text is ahead of it: 1 - |cos| of 1 - |cos|.
     int textAlpha = alpha;
     window.alpha.look(engine_.motion, engine_.motionRules);
-    if (window.alpha.state == Fader<int>::Falling && (!rules_.textFadesUntimed || window.alpha.edgeLength <= 1.4e-45f)) {
+    if (window.alpha.state == Fader<int>::Falling && window.alpha.edgeLength <= rules_.textAheadUpTo) {
         constexpr float kPi = 3.1415927f;
         const float first = std::fabs(std::cos(static_cast<float>(0xff - alpha) * kPi / 510.0f));
         const float second = std::fabs(std::cos((1.0f - (1.0f - first)) * kPi * 0.5f));

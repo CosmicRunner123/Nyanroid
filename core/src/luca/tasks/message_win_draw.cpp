@@ -72,7 +72,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.backToChapterByVariable = true;
         rules.fastKeysStopJumps = true;
         rules.fastestModes = true;
-        rules.textFadesUntimed = true;
+        rules.textAheadUpTo = 90.0f;
         rules.voiceDropsWhenHurrying = true;
         rules.backNeedsWait = true;
         rules.blockEndLooksAhead = true;

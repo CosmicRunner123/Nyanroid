@@ -46,6 +46,13 @@ void testHurry() {
     CHECK(!hurriesOverPage(cartagra, 1, false, false, true, true));
 }
 
+void testTextAhead() {
+    // 0x1401df54e: a slow fade of AIR's window takes its text along.
+    CHECK(60.0f <= messageWinRulesFor(LucaGame::Air).textAheadUpTo);
+    CHECK(!(91.0f <= messageWinRulesFor(LucaGame::Air).textAheadUpTo));
+    CHECK(6000.0f <= messageWinRulesFor(LucaGame::Kanon).textAheadUpTo);
+}
+
 void testLogRules() {
     CHECK_EQ(messageLogRulesFor(LucaGame::Kanon).boxColour, 0xffd29600u);
     CHECK_EQ(messageLogRulesFor(LucaGame::Air).boxColour, 0xffd28c28u);  // 0x140033690
@@ -58,6 +65,7 @@ void testLogRules() {
 }  // namespace
 
 void messageLookTests() {
+    testTextAhead();
     testLogRules();
     testSameWord();
     testPlaces();
