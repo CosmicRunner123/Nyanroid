@@ -125,8 +125,6 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             break;
         case LucaGame::Air:
             rules.ownTrackIsTitles = false;
-            rules.numberSize = {28, 28, 28};
-            rules.numberDown = {-2, -2, -2};
             rules.headingRoom = 0;
             rules.headingByItsLanguage = false;
             rules.glow = {0x4cc8b464, 0x4cc8b464};
@@ -408,7 +406,6 @@ void BGMSelect::main() {
 void BGMSelect::drawNumber(int number, int x, int y) {
     const size_t language = languageNow();
     const int size = rules_.numberSize[language];
-    if (size == 0) return;  // Kanon.exe in its third language: letters without a size
     const TextFont* font = engine_.fonts->find(size);
     if (font == nullptr) return;
     std::string digits = std::to_string(number);
