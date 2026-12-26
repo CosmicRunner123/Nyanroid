@@ -1,8 +1,6 @@
 #include "nyan/luca/tasks/movie.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <thread>
 
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/context.hpp"
@@ -412,7 +410,7 @@ void Movie::run() {
             if (rules_.framesWhileOpening) {
                 yield();
             } else {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                engine_.clock->time().sleep(1);
             }
             continue;
         }
