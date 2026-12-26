@@ -513,10 +513,13 @@ struct TaskRules {
     // When a page opens, its open children come before it at once. LUNARiA.exe (0x1400c4230) and LOOPERS.exe only go by
     // the run order, which has them behind the page from the next frame on.
     bool childTakesInput = true;
+    // After a load only a task that the script has started takes its saved numbers back. CARTAGRA.exe 0x1401bba50; the others
+    // (Kanon.exe 0x14015e930) give them to every task that has numbers.
+    bool numbersOnlyIfStarted = false;
 
     static TaskRules kanon() { return {}; }
-    static TaskRules cartagra() { return {true, true, true}; }
-    static TaskRules summerPockets() { return {true, true, true}; }
+    static TaskRules cartagra() { return {true, true, true, true}; }
+    static TaskRules summerPockets() { return {true, true, true, true}; }
     static TaskRules air() { return {true, false, true}; }
     static TaskRules lunaria() { return {true, false, false}; }
     static TaskRules loopers() { return {false, false, false}; }

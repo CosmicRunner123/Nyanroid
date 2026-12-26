@@ -943,7 +943,7 @@ bool TaskList::rebuildAfterLoad() {
         const bool wasLeaving = task->leaveWithPicture != 0;
         const bool shown = task->shownBeforeLoad;
         const bool started = task->startedInScript;
-        if (task->hasNumbers) task->numbers = task->savedNumbers;
+        if (task->hasNumbers && (started || !rules_.numbersOnlyIfStarted)) task->numbers = task->savedNumbers;
         {
             const Current now(*this, task);
             task->rebuilding = task->rebuild();

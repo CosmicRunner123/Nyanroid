@@ -39,9 +39,9 @@ constexpr int32_t kVarFilmStarted = 26003;     // MOVIE sets it; the main loop a
 constexpr int32_t kVarFilmStartedToo = 26038;  // the same, for the message window alone
 
 // The scene is only what the records say from now on: nothing but one picture, at group 0, index 0. In MOVIE, written out twice.
-void recordsOfOnePicture(Context& c, int picture) {
+void recordsOfOnePicture(Script& script, Context& c, int picture) {
     for (int group = 0; group < c.records.form().groups; ++group) {
-        for (int index = 0; index < c.records.form().perGroup; ++index) c.records.picture(group, index).reset();
+        for (int index = 0; index < c.records.form().perGroup; ++index) script.resetRecord(c.records.picture(group, index));
     }
     for (LayerRecord& layer : c.records.layers) layer.reset(true);
     c.records.picture(0, 0).picture = static_cast<uint16_t>(picture);
@@ -75,7 +75,7 @@ void ScriptCommands::movie(Context& c) {
     film.effects[1] = in.i32();
     c.write(kVarMovieNext, 0);
     if (s.jumping()) {
-        recordsOfOnePicture(c, film.picture);
+        recordsOfOnePicture(script(), c, film.picture);
         return;
     }
     // A film ends skipping that is for read texts only, if the text it stands behind was not read.
@@ -98,7 +98,7 @@ void ScriptCommands::movie(Context& c) {
             return;
         }
         if (film.picture != 0) {
-            recordsOfOnePicture(c, film.picture);
+            recordsOfOnePicture(script(), c, film.picture);
             screen.showPicture(film.picture, 1);
         }
         s.context().leaveText();  // 0x1402081b0
@@ -187,6 +187,7 @@ void ScriptCommands::prefetchTexture(Context& c) {
     if (!s.jumping()) {
         Screen& screen = engine_.screen();
         if (screen.busy() && !screen.transition.running) {
+            s.waiting = 1;  // 0x14018e238
             c.repeat();
             return;
         }
@@ -284,7 +285,7 @@ void ScriptCommands::clearUndoInfo(Context& c) {
     const int32_t index = c.operands().s8();
     // (A group below 0 passes the exe's test, too, and would write in front of the records; no script has one.)
     if (group < 0 || group >= 8 || index >= engine_.screen().perGroup()) return;
-    for (int i = index < 0 ? 0 : index; i < (index < 0 ? 10 : index + 1); ++i) c.records.picture(group, i).reset();
+    for (int i = index < 0 ? 0 : index; i < (index < 0 ? 10 : index + 1); ++i) script().resetRecord(c.records.picture(group, i));
 }
 
 // ---- 24, 25, 28 and the developers' two: what the machine hands on (0x14018b810, CARTAGRA.exe 0x1401ec030) ---------------------

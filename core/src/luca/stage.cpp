@@ -98,8 +98,8 @@ public:
     void setBackground(int picture) override { ctx().records.picture(0, 0).picture = static_cast<uint16_t>(picture); }
     void initScene(int groups) override {
         ScriptCommands& commands = e.script().commands();
-        commands.initPictures(ctx(), -1, 0);
-        for (int group = 0; group < groups; ++group) commands.initPictures(ctx(), group, 0);
+        commands.initPictures(ctx(), -1, -1);
+        for (int group = 0; group < groups; ++group) commands.initPictures(ctx(), group, -1);
     }
     void resetLayers() override {
         for (int i = 0; i < 32; ++i) e.screen().layer(i).reset();

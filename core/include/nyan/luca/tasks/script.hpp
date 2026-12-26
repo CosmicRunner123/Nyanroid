@@ -152,6 +152,9 @@ struct ScriptRules {
     bool moveSkipEnds = false;
     // QUAKE: amount and vibration are f32 in the script's pixels and a slot is its last operand. CARTAGRA.exe (0x1401fe410).
     bool quakeHasSlot = false;
+    // SHAKE without its `now` waits until the screen's change is over. CARTAGRA.exe 0x1401f0291 only asks whether a jump runs and does
+    // nothing with the answer.
+    bool shakeWaitsForScreen = true;
     // SHAKELIST does nothing at all while Script::maySkipScene(). AIR.exe alone, its case 65 (0x1400957e0).
     bool shakeListNotWhenSkipping = false;
     // WIPE has a fifth operand, the width of the mask's soft edge, -1 when left out: case 75 in all but Kanon.exe (Summer Pockets'
@@ -200,7 +203,7 @@ struct RunMarks {
     int32_t autoMode = 0;         // 0x140583b08 / 0x1405c1de4
     bool skipAsked = false;       // 0x140583b15 / 0x1405b1d86: skip mode is asked for
     bool skipping = false;        // 0x140583b16 / 0x1405b1dac: skip mode runs, the window has taken it over
-    bool fastestSkip = false;     // - / 0x1405b1d85: CARTAGRA.exe's, at a set speed
+    bool fastestSkip = false;     // - / 0x1405b1d85 (U 0x140589154, A 0x14057d594): skip mode at a set speed. Kanon.exe has none
     bool skipsAll = false;        // 0x140583b14 / 0x1405b1d87: even where skipping is not allowed. Only ever cleared in Kanon.exe
     bool alwaysSkips = false;     // 0x140583b17 / 0x1405b1dad: the same
     int32_t rewindMode = 0;       // 0x140593b50 / 0x1405c1ddc: 1 asked for, 2 it runs
@@ -610,6 +613,10 @@ public:
     void showLayerMotions();
     // A picture's position of a slot from its record, asked of the picture: 0x140201650 (U 0x1401fe960, A 0x1402073e0).
     void askPosition(int group, int index, int slot);
+    // A picture's record goes back to its start; while a jump runs the tasks that hang on that picture are told (their slot 76), so
+    // that they don't come back behind the jump. Kanon.exe 0x140181510, CARTAGRA.exe 0x1401e1ce0, LUNARiA.exe 0x14017d5a0, AIR.exe
+    // 0x140182d90.
+    void resetRecord(PictureRecord& record);
     // The record's x / y in screen pixels, as the picture of that place counts them: 0x140201740, 0x140201920.
     int recordX(int group, int index, int x);
     int recordY(int group, int index, int y);

@@ -58,12 +58,12 @@ LayerRecord* layerRecord(Context& c, int index) {
 }
 
 // A picture's record goes back to its start, and so does the record of the picture that is its mask (+0x78 from 100 on).
-void resetWithMask(Context& c, int group, int index) {
+void resetWithMask(Script& script, Context& c, int group, int index) {
     PictureRecord& record = c.records.picture(group, index);
     if (record.mask >= 100) {
-        if (PictureRecord* mask = pictureRecord(c, record.mask - 100, index)) mask->reset();
+        if (PictureRecord* mask = pictureRecord(c, record.mask - 100, index)) script.resetRecord(*mask);
     }
-    record.reset();
+    script.resetRecord(record);
 }
 
 // Kanon.exe 0x1404a5904 to 0x1404a5914: places that stand for an edge or the middle of the screen (screen.md 2).
@@ -210,8 +210,7 @@ bool ScriptCommands::ownCommand(Context& c) {
     };
 
     if (number != background.picture) {
-        background.reset();
-        if (s.jumping()) engine_.tasks->layersSwapped(0, 0, true);  // the end of AIR.exe 0x140182d90
+        s.resetRecord(background);
         background.picture = number;
         if (c.isMain() && screen.picture(0, 0).picture != number) show();
         return true;
@@ -220,8 +219,7 @@ bool ScriptCommands::ownCommand(Context& c) {
     if (records.picture(2, 0).picture != 0 || static_cast<uint16_t>(number - 1) <= 0x85) return true;
     number = static_cast<uint16_t>(c.read(kVarBackgroundKept));
     if (locked != 0 || number == 0 || number == background.picture) return true;
-    background.reset();
-    if (s.jumping()) engine_.tasks->layersSwapped(0, 0, true);
+    s.resetRecord(background);
     background.picture = number;
     if (!c.isMain()) return true;
     bool forget = s.jumping();
@@ -243,7 +241,7 @@ void ScriptCommands::initPictures(Context& c, int group, int index) {
         if (const PictureRecord* record = pictureRecord(c, g, i); record && record->picture != 0) engine_.tasks->layersSwapped(g, i, true);
     };
     auto resetGroup = [&](int g) {
-        for (int i = 0; i < perGroup(); ++i) resetWithMask(c, g, i);
+        for (int i = 0; i < perGroup(); ++i) resetWithMask(s, c, g, i);
     };
 
     if (replay && !all && group >= 0) {
@@ -265,7 +263,7 @@ void ScriptCommands::initPictures(Context& c, int group, int index) {
             c.records.layers[static_cast<size_t>(index)].reset();
         } else if (group != groups) {
             if (group > groups - 1 || index >= perGroup()) return;
-            resetWithMask(c, group, index);
+            resetWithMask(s, c, group, index);
         }
     } else if (group < 0) {
         for (LayerRecord& layer : c.records.layers) layer.reset();
@@ -300,7 +298,7 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
         if (PictureRecord* r = pictureRecord(c, group, index)) {
             pictureBefore = r->picture;
             if (r->mask >= 100) {
-                if (PictureRecord* mask = pictureRecord(c, r->mask - 100, index)) mask->reset();
+                if (PictureRecord* mask = pictureRecord(c, r->mask - 100, index)) s.resetRecord(*mask);
             }
             r->shown = true;     // +0x84 bit 2
             r->updated = false;   // bit 0x10
@@ -658,10 +656,10 @@ void ScriptCommands::fade(Context& c, int group, int index, int alpha, int frame
         PictureRecord& r = c.records.picture(group, index);
         r.alpha = static_cast<uint8_t>(alpha);
         r.newAlpha = static_cast<int16_t>(alpha);
-        if (drop != 0) r.reset();
+        if (drop != 0) script().resetRecord(r);
     } else if (drop != 0) {
         // No test for the place here (exe slip).
-        if (PictureRecord* r = pictureRecord(c, group, index)) r->reset();
+        if (PictureRecord* r = pictureRecord(c, group, index)) script().resetRecord(*r);
     }
 }
 
@@ -1797,6 +1795,7 @@ void ScriptCommands::waitSkippable(Context& c) {
         s.setRunMode(RunMarks::kNone);
         s.marks.finishText = 0;
         s.marks.skipping = false;
+        s.marks.fastestSkip = false;  // not in Kanon.exe, where nothing ever sets it
         s.marks.skipAsked = false;
         engine_.input->keys.use(~uint64_t{0});  // 0x14003e280
         engine_.input->pointers.use(0);         // 0x1402a6970
@@ -2009,7 +2008,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         const int group = in.s8(), index = in.s8(), length = in.u16(), swings = in.i16(), x = in.i16(), y = in.i16(), now = in.s8();
         const float vibration = in.half();
         const int wave = in.s8(1), delay = in.i16(), slot = in.s8(-1), wait = in.s8();
-        if (now == 0 && !s.jumping() && screen.busy()) return c.repeat(), true;
+        if (rules_.shakeWaitsForScreen && now == 0 && !s.jumping() && screen.busy()) return c.repeat(), true;
         if (group >= 0 && group < screen.facesGroup()) {
             // A picture that shows nothing and gets nothing: no shake.
             const PictureRecord* pr = pictureRecord(c, group, index);
@@ -2143,7 +2142,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         return true;
     }
     case 88: {  // MASK
-        const int group = in.s8(), index = in.s8(), maskGroup = in.s8(), kind = in.s8();
+        const int group = in.s8(), index = in.s8(), maskGroup = in.s8(-1), kind = in.s8();  // not given: no mask
         mask(c, group, index, maskGroup, kind);
         return true;
     }
@@ -2282,7 +2281,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         }
         customMove(c, group, index, id, data, reset, false, slot);
         if (reset) {
-            if (PictureRecord* record = pictureRecord(c, group, index)) record->reset();  // 0x140181510
+            if (PictureRecord* record = pictureRecord(c, group, index)) s.resetRecord(*record);  // 0x140181510
         }
         return true;
     }
