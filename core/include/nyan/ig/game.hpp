@@ -47,6 +47,12 @@ public:
     void tick();
     // Moves the clock on by `ms` (a front end that follows real time).
     void advance(uint32_t ms) { now_ += ms; }
+    // For smooth motion's notes, nothing the game reads: how long the frames between two readings `ms` apart really
+    // took. The frames are all as long, the clock's whole milliseconds are not (18 or 19 of 18.18), and a motion shown
+    // by them goes now 5 % faster and now slower. Readings no whole number of frames lies between (advance) are taken
+    // as they are.
+    double even(uint32_t ms) const;
+    double period() const { return period_ / 65536.0; }
 
 private:
     uint32_t period_;   // 16.16
@@ -316,6 +322,7 @@ public:
     Volume volume() const { return volume_; }
     const GameFiles& files() const { return *files_; }
     FrameClock& clock() { return clock_; }
+    const FrameClock& clock() const { return clock_; }
     uint32_t now() const { return clock_.now(); }
 
     // --- The exports the host calls (Script.dll Hiver 0x1000c930..0x1000ca00) ---

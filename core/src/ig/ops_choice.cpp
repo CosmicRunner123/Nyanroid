@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -1269,6 +1270,7 @@ void ChoiceState::draw(Game& g) {
         // stays in 0..179, so the alpha in 0..255; besides 0 and 90 no angle's sine * 255 lies within 0.001 of an
         // integer, so the x87 precision cannot change an alpha (at 24 bits the 90-degree product rounds back to
         // 255.0), and menuSine pins 90 to the CRT's 1.0.
+        const double sinceStep = g.clock().even(g.now() - particleTime);
         for (size_t i = 0; i < particles.size(); ++i) {
             const ChoiceParticle& p = particles[i];
             const int32_t size = p.size;
@@ -1276,7 +1278,19 @@ void ChoiceState::draw(Game& g) {
             const size_t before = g.opCount();
             drawLayerXYWHAlpha(g, particleSheet, selLeft() + p.x - size / 2 + 0x10, selTop() + p.y - size / 2 + 0x10, size,
                                size, static_cast<int16_t>(p.kind) * 0x21, 0, 0x20, 0x20, static_cast<int32_t>(v));
-            g.track(before, {.key = trackKey(TrackedThing::Particle, i, sel, p.kind), .guarded = true});
+            if (g.opCount() == before) continue;
+            // The particles take a step every second frame (stepParticles): smooth motion shows each step spread over
+            // the two, the last one still on its way while the frame has it done.
+            Track note{.key = trackKey(TrackedThing::Particle, i, sel, p.kind), .guarded = true};
+            const float left = 1.0f - static_cast<float>(std::min(sinceStep / (2 * g.clock().period()), 1.0));
+            const float wide = size >= 0x20 ? 32.0f : std::max(static_cast<float>(size) - left, 0.0f);
+            const double turn = std::max(static_cast<double>(p.phase) - left * p.step, 0.0);
+            note.pose = poseOf(g.lastOp());
+            note.pose->dx = static_cast<float>(selLeft() + p.x + 0x10) - wide / 2;
+            note.pose->dy = static_cast<float>(selTop() + p.y + 0x10) - wide / 2;
+            note.pose->dw = note.pose->dh = wide;
+            note.pose->alpha = static_cast<float>(std::sin(turn * std::numbers::pi / 180) * 255);
+            g.track(before, std::move(note));
         }
         // Then the hovered row (0x10024833) and its own mark from (0x5c, 0x96) (0x1002488b): the flag at
         // table - 1 + id * 4 + sel.

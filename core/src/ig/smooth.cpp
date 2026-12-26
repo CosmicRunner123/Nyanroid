@@ -141,6 +141,26 @@ BetweenPlan planBetween(const Frame& now, const Frame& next) {
         if (item.from == item.to) continue;
         plan.items.push_back(item);
     }
+    // A run the script cut short goes on from where it was to where the script put it, and of two sprites of one picture
+    // that take turns each takes up what the other had: the notes know neither. Such a draw no note found goes to the one
+    // of its picture nobody else came from, if the step between them is small enough for motion.
+    const auto loose = [](const DrawOp& op) { return op.track.key != 0 && !op.track.guarded && plain(op); };
+    for (size_t i = 0; i < now.ops.size(); ++i) {
+        const DrawOp& op = now.ops[i];
+        if (found[i] || !loose(op) || seen[op.track.key] != 1) continue;
+        size_t to = kNone;
+        for (size_t j = 0; j < next.ops.size(); ++j) {
+            if (nowOf[j] != kNone || !loose(next.ops[j]) || !sameSource(op.source, next.ops[j].source)) continue;
+            if (!byKey.at(next.ops[j].track.key) || !smallStep(op, next.ops[j])) continue;
+            to = j;
+            break;
+        }
+        if (to == kNone) continue;
+        found[i] = 1;
+        nowOf[to] = i;
+        const BetweenPlan::Item item{i, poseOf(op), poseOf(next.ops[to])};
+        if (item.from != item.to) plan.items.push_back(item);
+    }
     // A fade's first and last steps: a draw that comes at an alpha a single step reaches was not there before, and one
     // that goes at such an alpha is over by the next frame. (Not one the other frame draws too, as another motion.)
     const auto faint = [](const DrawOp& op) { return op.alpha > 0 && op.alpha <= kAlphaStep && plain(op); };
