@@ -1439,6 +1439,20 @@ void loadsRebuildTheTasks() {
     CHECK(!w.tasks.rebuildAfterLoad());
     CHECK_EQ(extra.calls, 2);
     CHECK(!w.tasks.rebuilding());
+
+    // A task that the script hasn't started: CARTAGRA.exe leaves its numbers alone.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra}) {
+        World other(taskRulesFor(game));
+        auto& idle = other.own<Extra>(other.tasks);
+        idle.hasNumbers = true;
+        idle.savedNumbers = {7, 8};
+        other.app.onInit = [&] { other.tasks.add(idle, "task::Extra"); };
+        other.frame();
+        idle.calls = 1;
+        idle.numbers = {1, 2};
+        other.tasks.rebuildAfterLoad();
+        CHECK(idle.numbers == (game == LucaGame::Cartagra ? std::array<int, 2>{1, 2} : std::array<int, 2>{7, 8}));
+    }
 }
 
 void broadcastsReachTheirTasks() {
