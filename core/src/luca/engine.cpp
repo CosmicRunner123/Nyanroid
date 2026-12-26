@@ -364,6 +364,8 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile));
     makeScript(*this, s.set, *s.commands);
     s.scriptSounds = std::make_unique<ScriptSounds>(*s.sound, s.set.script->context().sounds);
+    // Kanon.exe 0x14009aad0, 0x14009ac60: music that starts counts as heard; ids count from the first music file (0x140f5b3c4) on.
+    s.scriptSounds->heard = [&s](int id) { s.systemData->hearMusic(id - 100000); };
     s.stage = makeStage(*this);
     makeTasks(*this, s.set);
 
