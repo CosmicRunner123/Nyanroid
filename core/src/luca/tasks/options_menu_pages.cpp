@@ -272,7 +272,7 @@ void OptionsMenu::drawText2Notes(OptionsPage& page) {
 }
 
 void OptionsMenu::drawSample(ItemSelect::Page& page, int neighbour) {
-    // Kanon.exe 0x1400269f0: the page that comes, once it can be seen. 0x140301b30: the one it takes the place of.
+    // Kanon.exe 0x1400269f0, LUNARiA.exe 0x140028940: the page that comes, once it can be seen. 0x140301b30: the one it takes the place of.
     const bool slides = list_.target != kUnset;
     const int beside = page.index + neighbour;
     if (slides && list_.page == beside) return;  // that one draws it

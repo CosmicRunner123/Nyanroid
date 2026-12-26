@@ -4,6 +4,15 @@
 // Addresses are Kanon.exe's first, then CARTAGRA.exe's, LUNARiA.exe's and AIR.exe's where they were looked up. "Exe slip" marks
 // what the exes do by mistake and the port does with them. private/docs/luca-trace/tasks-commands-scene.md has the table of
 // functions and what was compared; screen.md 14 and screen-commands.md the commands and their operands.
+//
+// LUNARiA.exe's functions: initPictures 0x140193f40, loadPicture 0x140192ac0, updatePicture 0x1401939b0, move 0x140195180,
+// stopMoves 0x140196590, arc 0x1401958a0, rotate 0x140196720, pend 0x140196a80, fade 0x1401944c0, scale 0x140194b00, shake
+// 0x140195ff0, shakeList 0x140196490, base 0x1401985c0, moveForEver 0x140196b60, arcForEver 0x140196f70, rotateForEver
+// 0x1401971a0, shakeForEver 0x1401961e0, fadeForEver 0x1401977e0, scissor 0x140197d00, delay 0x140197590, raster 0x140197640,
+// tone 0x140197c20, swing 0x140198830, swingLimited 0x140198990, blendMode 0x140198a30, layerSize 0x140198680, spline
+// 0x140197a30, display 0x140198a90, mask 0x1401992e0, sepia 0x1401993a0, saturation 0x140199e70, contrast 0x140199f40,
+// priority 0x14019a010, source 0x14019a070, followsScroll 0x14019a1b0, colourLevel 0x14019a230, negative 0x14019a310,
+// toneCurve 0x14019a420, quake 0x140199930.
 
 #include "nyan/luca/tasks/script.hpp"
 

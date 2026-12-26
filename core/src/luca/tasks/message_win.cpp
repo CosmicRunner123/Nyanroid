@@ -933,7 +933,7 @@ bool MessageWin::frameOfPageEnd() {
     do {
         if (engine_.options->textSpeed == 0 && (!rules_.typingSpeedUnset || script.variable(kVarTypingSpeed) < 1)) {
             const int line = perPage() + firstLine;
-            if (line < shownText().lineCount) shownText().setLineAlpha(line, 0xff);  // 0x14017b190
+            if (line < shownText().lineCount) shownText().setLineAlpha(line, 0xff);  // 0x14017b190, LUNARiA.exe 0x140177060
         }
         const int height = nextLineHeight();
         // Variable 26025: the scroll waits until 180 frames have gone by since the layout.

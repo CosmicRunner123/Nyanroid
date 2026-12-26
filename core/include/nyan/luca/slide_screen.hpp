@@ -95,7 +95,7 @@ public:
 
     // Once a frame. mayPull: the page takes input, so that it can be pulled down. True while something still moves or is
     // held. A page waits for the end of its opening with it, and closes when it has pulled itself out (state()).
-    // Kanon.exe 0x140248220, CARTAGRA.exe 0x1402ab160, LUNARiA.exe 0x14023f250, AIR.exe 0x140247d50.
+    // Kanon.exe 0x140248220, CARTAGRA.exe 0x1402ab160, LUNARiA.exe 0x14023f250 (with 0x140240940), AIR.exe 0x140247d50.
     bool step(bool mayPull);
 
     // Out at the bottom. Kanon.exe 0x140249280, CARTAGRA.exe 0x1402ac540, LUNARiA.exe 0x140240190, AIR.exe 0x140248f30.
