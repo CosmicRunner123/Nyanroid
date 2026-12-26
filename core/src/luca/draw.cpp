@@ -453,9 +453,9 @@ void Canvas::clipRect(int x, int y, int w, int h) {
         w = width_;
         h = height_;
     } else {
-        if (origin_.task) {
-            x = int(origin_.x + float(x));
-            y = int(origin_.y + float(y));
+        if (origin().task) {
+            x = int(origin().x + float(x));
+            y = int(origin().y + float(y));
         }
         baseZ_ += -10.0f;
         setDepth(1);
@@ -482,9 +482,9 @@ void Canvas::clipRectAgain(int x, int y, int w, int h) {
         return;
     }
     if (want == Region{-1, -1, -1, -1}) want = Region{-1, -1, width_, height_};
-    if (origin_.task) {
-        want.x = int(origin_.x + float(want.x));
-        want.y = int(origin_.y + float(want.y));
+    if (origin().task) {
+        want.x = int(origin().x + float(want.x));
+        want.y = int(origin().y + float(want.y));
     }
     baseZ_ += -10.0f;
     setDepth(1);
@@ -532,9 +532,9 @@ void Canvas::clipShape(int kind, int x, int y, int w, int h) {
     } else if (kind == 3 || kind == 4) {
         begin();
         float cx = float(x), cy = float(y), rx = float(w), ry = float(h);
-        if (origin_.task) {
-            cx += origin_.x;
-            cy += origin_.y;
+        if (origin().task) {
+            cx += origin().x;
+            cy += origin().y;
         }
         int count = std::max(16, int(std::max(ry, rx) * kPi * 0.25f));
         float half = float(unsigned(count) >> 1);
@@ -731,7 +731,7 @@ void Canvas::drawCorners(const DrawParams& p, const std::array<float, 12>& point
         maxY = std::max(maxY, points[size_t(3 * i + 1)]);
     }
     if (p.clip[2] != 0 && p.clip[3] != 0) {
-        int left = p.clip[0] + int(origin_.x), top = p.clip[1] + int(origin_.y);
+        int left = p.clip[0] + int(origin().x), top = p.clip[1] + int(origin().y);
         if (float(p.clip[2] + left) <= minX || float(p.clip[3] + top) <= minY || maxX < float(left) || maxY < float(top)) return;
     } else if (float(width_) <= minX || float(height_) <= minY || maxX < 0.0f || maxY < 0.0f) {
         return;
@@ -916,14 +916,15 @@ void Canvas::fillCorners(float x, float y, float w, float h, const std::array<ui
 }
 
 void Canvas::toTask(float& x, float& y, float& w, float& h) const {
-    if (!origin_.task) return;
-    x += origin_.x;
-    y += origin_.y;
-    if (origin_.width == 0) return;
-    x = float(width_) * x / float(origin_.width);
-    y = float(height_) * y / float(origin_.height);
-    w = float(width_) * w / float(origin_.width);
-    h = float(height_) * h / float(origin_.height);
+    const Origin at = origin();
+    if (!at.task) return;
+    x += at.x;
+    y += at.y;
+    if (at.width == 0) return;
+    x = float(width_) * x / float(at.width);
+    y = float(height_) * y / float(at.height);
+    w = float(width_) * w / float(at.width);
+    h = float(height_) * h / float(at.height);
 }
 
 void Canvas::fillRectAtTask(float x, float y, float w, float h, uint32_t color, int mode) {
@@ -937,11 +938,11 @@ void Canvas::fillRectAtTask(float x, float y, float w, float h, const std::array
 }
 
 void Canvas::lineAtTask(float x1, float y1, float x2, float y2, uint32_t color) {
-    if (origin_.task) {
-        x1 += origin_.x;
-        y1 += origin_.y;
-        x2 += origin_.x;
-        y2 += origin_.y;
+    if (const Origin at = origin(); at.task) {
+        x1 += at.x;
+        y1 += at.y;
+        x2 += at.x;
+        y2 += at.y;
     }
     if (!selectFill(kModeNormal)) return;
     uint32_t at = allocate(2 * sizeof(FillVertex));
@@ -979,9 +980,9 @@ bool Canvas::fillSolid(int id, uint8_t alpha, float x, float y, float w, float h
 
 void Canvas::glyph(const Texture* atlas, int mode, const std::array<uint32_t, 4>& colors, float x, float y, float w, float h, float u, float v,
                    float sw, float sh, const Slant* slant) {
-    if (origin_.task) {
-        x += origin_.x;
-        y += origin_.y;
+    if (origin().task) {
+        x += origin().x;
+        y += origin().y;
     }
     if (0.0f > x + w || x > float(width_) || 0.0f > y + h || y > float(height_)) return;
     bool leaning = slant && !std::isnan(slant->y);

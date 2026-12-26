@@ -449,7 +449,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
         runOn();
     } else {
         start();
-        valueDd8 = -1;
+        step = -1;
     }
     engine_.rumble().jump();  // 0x140205166: a vibration with a length ends
 

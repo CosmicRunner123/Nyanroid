@@ -704,8 +704,7 @@ public:
     bool fromSave = false;             // +0xa4f9 / +0xa211 (0x1414db449): MAIN has not come past it yet
     bool rebuildsFromSave = false;     // +0xa4fa / +0xa212: what fromSave was
     bool placeToFind = false;          // +0xa4fc / +0xa214
-    // +0xdd8: -1 when restore() has started the task (Kanon.exe 0x140204e60); script_state.cpp never reads it.
-    int32_t valueDd8 = 0;
+    // `step` (Task): -1 when restore() has started the task (Kanon.exe 0x140204e60); 1 lets it read ahead while it opens.
     int32_t rebuildStep = 0;           // +0xf08c / +0xec74: 1 tasks and records, 2 the screen, 3 the music; 0 none
     bool showsFacesAgain = false;      // +0xf090 / +0xec78: the faces' records are to be shown once more
     bool waitForScreen = false;        // +0xa4fe / +0xa216: once, before the first command

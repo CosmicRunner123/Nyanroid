@@ -55,7 +55,7 @@ void usage() {
         "  nyan-cli dis     <game-dir> <script>          A script's listing, by name or number\n"
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
         "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
-        "                   [--click FRAME:X,Y]...\n"
+        "                   [--click FRAME:X,Y]... [--passes FROM TO]\n"
         "                                                Run the engine without pictures, sound or real time;\n"
         "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames)");
 }
@@ -450,7 +450,19 @@ public:
     void destroyPicture(uint32_t) override {}
     void createTarget(const RenderTarget& target) override { targets_[target.id] = size_t(target.width) * size_t(target.height) * 4; }
     void destroyTarget(const RenderTarget& target) override { targets_.erase(target.id); }
-    void run(const std::vector<DrawPass>& passes) override { passes_ += passes.size(); }
+    void run(const std::vector<DrawPass>& passes) override {
+        passes_ += passes.size();
+        if (!showPasses) return;
+        for (const DrawPass& p : passes) {
+            std::printf("  pass to %u %dx%d:", p.target, p.width, p.height);
+            for (const DrawCommand& c : p.commands) {
+                if (c.kind == DrawCommand::Kind::Clear) std::printf(" clear");
+                else if (c.kind == DrawCommand::Kind::Scissor) std::printf(" scissor(%d %d %d %d)", c.scissor[0], c.scissor[1], c.scissor[2], c.scissor[3]);
+                else std::printf(" draw(%u of %u, blend %d, program %d)", c.count, c.texture[0], static_cast<int>(c.blend), c.pair);
+            }
+            std::printf("\n");
+        }
+    }
     std::vector<uint8_t> readTarget(uint32_t target) override { return std::vector<uint8_t>(targets_[target]); }
     SoundOutput& soundOutput() override { return sound; }
     void log(const std::string& line) override { std::printf("%s\n", line.c_str()); }
@@ -466,6 +478,7 @@ public:
 
     SoundMixer sound{48000};
     bool over = false;
+    bool showPasses = false;
     size_t passes() const { return passes_; }
 
 private:
@@ -497,6 +510,7 @@ struct RunOptions {
     bool trace = false;  // a line whenever another task opens or closes, or the script goes on
     int mash = 0;        // presses Enter for a moment every so many frames
     bool ctrl = false;   // holds Ctrl once the story runs
+    uint64_t passesFrom = 0, passesTo = 0;  // these frames' drawing is written out
     struct Click {
         uint64_t frame;
         float x, y;
@@ -529,6 +543,8 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
         }
         if (options.ctrl) engine.input->keys.setKey(0x11, bit(Key::Ctrl), engine.inStory());
         for (int i = 0; i < 5000 && !engine.loader->idle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));  // real time stands still
+        host.showPasses = done >= options.passesFrom && done < options.passesTo;
+        if (host.showPasses) std::printf("%llu:\n", static_cast<unsigned long long>(done));
         engine.frame();
         if (!options.trace) continue;
         if (std::string now = engine.whatRuns(); now != shown) {
@@ -575,6 +591,9 @@ std::optional<int> run(const std::vector<std::string>& args) {
                 if (std::sscanf(args[++i].c_str(), "%llu:%f,%f", &frame, &c.x, &c.y) != 3) return std::nullopt;
                 c.frame = frame;
                 options.clicks.push_back(c);
+            } else if (args[i] == "--passes" && i + 2 < args.size()) {
+                options.passesFrom = std::stoull(args[++i]);
+                options.passesTo = std::stoull(args[++i]);
             } else if (args[i] == "--mash" && i + 1 < args.size()) options.mash = std::stoi(args[++i]);
             else return std::nullopt;
         }

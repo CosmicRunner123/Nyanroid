@@ -582,7 +582,7 @@ void Script::main() {
 void Script::afterSceneAll() {
     if (!jumping()) {
         // The task runs: without phases, in its running phase, or in its opening phase with +0xdd8 at 1.
-        const bool opened = usesPhases && phase() == Phase::Open && valueDd8 == 1;
+        const bool opened = usesPhases && phase() == Phase::Open && step == 1;
         if (live(*this) && (opened || !usesPhases || phase() == Phase::Run)) {
             if (rewindRequest == 3 && readsHistoryAhead) {
                 readHistoryAhead();

@@ -107,6 +107,16 @@ void ScenarioSelect::onStart() {
     chosen_ = busy_ = false;
 }
 
+void ScenarioSelect::queueFiles() {
+    ExtraBase::queueFiles();
+    for (FiberTask* child : children()) child->queueFiles();
+}
+
+void ScenarioSelect::requestFiles() {
+    ExtraBase::requestFiles();
+    for (FiberTask* child : children()) child->requestFiles();
+}
+
 // AIR.exe 0x140312c30, 0x14006c690. (The movie it also asks for, [0x14057d520], is never there: nothing writes that pointer.)
 void ScenarioSelect::beforeFibers() {
     if (hasFocus() && !scenePlaying() && slide_.state == SlideScreen::Resting && !busy_ && !chosen_) {

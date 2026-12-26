@@ -235,7 +235,8 @@ public:
     // Where the task stands: the sum of its offsets, and its parent's place. `firstOnly`: of the y offsets only the
     // first counts (a state of the drawing, Kanon.exe 0x1405b3c26). Kanon.exe 0x1400c5c60, 0x1400c5d70.
     float x() const;
-    float y(bool firstOnly = false) const;
+    float y(bool firstOnly) const;
+    float y() const;  // as the drawing is now
     // Runs the task from inside another one's fiber, now; ends it if it asked for that. Leaves no current task, as in
     // the exe. Kanon.exe 0x1400c7570, CARTAGRA.exe 0x140120580.
     void runNested();
@@ -466,6 +467,8 @@ public:
     bool inFirstCommand = false;      // +0xe07 / +0xd7f: set around scriptCommand() in that case
     bool waitedStart = false;         // CARTAGRA.exe +0xbc5 (see ScriptRules::startsWaitedTaskAgain): its fifth bit in a state
     bool rebuilding = false;          // +0xdf0: the last rebuild() was not done
+    // +0xdd8 / +0xd4c: how far the task is; each class counts its own steps. A START and a reset put it and holdsScript to 0.
+    int32_t step = 0;
     // +0xddc: while it isn't 0 the script runs no commands: cScript's frame looks at the message window's and the screen's
     // (Kanon.exe 0x1401f96a0: 0x14111842c, 0x1412aaf7c).
     int32_t holdsScript = 0;
@@ -490,7 +493,7 @@ protected:
 private:
     friend class TaskList;
 
-    void step();
+    void stepPhases();
 
     Phase phase_ = Phase::None;  // +0xd9c
     bool straightOn_ = false;    // +0xdf1
@@ -525,6 +528,7 @@ public:
     virtual ~TaskHost() = default;
     virtual FileLoader& files() = 0;
     // The state of the drawing that every task may expect when its draw() is called. Kanon.exe 0x140271860.
+    virtual bool drawsIntoRender() const { return false; }  // Kanon.exe 0x1405b3c26
     virtual void resetDrawState() {}
     // Draws the picture a task was captured into (capturedStep). Kanon.exe 0x140119f30.
     virtual void drawCaptured(FiberTask& /*task*/) {}

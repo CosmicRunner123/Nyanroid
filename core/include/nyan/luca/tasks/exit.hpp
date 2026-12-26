@@ -37,6 +37,7 @@ public:
     void beforeFibers() override;  // 1: Kanon.exe 0x1402d14c0, CARTAGRA.exe 0x140334480
     // 12: Kanon.exe 0x1402d14e0, CARTAGRA.exe 0x1403344a0, LUNARiA.exe 0x1402b2960, AIR.exe 0x1402d03f0
     void main() override;
+    void onStart() override;       // 14: Kanon.exe 0x1400799a0, CARTAGRA.exe 0x1400d0480, LUNARiA.exe 0x140078ea0, AIR.exe 0x140079e80
     void resetFields() override;   // 26: Kanon.exe 0x1402d1c50, CARTAGRA.exe 0x140334ef0
 
 private:

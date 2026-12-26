@@ -45,6 +45,10 @@ public:
     // How faint the other entries are while the chosen one's scenario is about to begin, `left` frames before it does.
     static int fadingAlpha(float left);
 
+    // Its own files and those of its fibers.
+    void queueFiles() override;    // 33, 0x140312b60
+    void requestFiles() override;  // 34, 0x140312ba0
+
 private:
     void openPictures();
     void addEntries();

@@ -84,6 +84,9 @@ public:
     void draw(DrawStep step) override;  // 18: Kanon.exe 0x1402157b0, CARTAGRA.exe 0x14027ad10
     void onEnd() override;              // 25: Kanon.exe 0x140215930, CARTAGRA.exe 0x14027ae90
     void resetFields() override;        // 26: Kanon.exe 0x1402159d0, CARTAGRA.exe 0x14027af30
+    // 55 and 67 are one function: Kanon.exe 0x14020ff60, CARTAGRA.exe 0x140274fd0, LUNARiA.exe 0x14020c880, AIR.exe 0x140215550
+    void onJump() override;
+    void onBackToTitle() override { onJump(); }
     // The class's own slots. 83: starts it and lets it fade in (Kanon.exe 0x140215a00; no partner in CARTAGRA.exe); 85: the
     // items go (Kanon.exe 0x140215b00, CARTAGRA.exe 0x14027af40).
     virtual bool open();

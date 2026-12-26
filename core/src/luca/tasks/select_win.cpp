@@ -667,6 +667,10 @@ void SelectWin::onEnd() {
 }
 
 // Slot 26. Kanon.exe 0x1402159d0.
+void SelectWin::onJump() {
+    if (startedWithParents()) end();
+}
+
 void SelectWin::resetFields() {
     list_.unlink();
     // (+0x72b0, 12 bytes, = 0.)

@@ -42,11 +42,12 @@ public:
     void onStart() override;            // 14: 0x140358b80
     void afterFibers() override;        // 15: 0x14035b6e0
     void draw(DrawStep step) override;  // 18: 0x14035ba50
+    void startFromScript(ScriptVm& script) override;  // 38: 0x14008c340
     void onSleep() override;            // 56: 0x14035bc10
     // 31 (0x14035c6a0) hands the file list on to slot 84, which is empty here: FilmTask::listFilmFiles().
 
     // ---- as a film
-    void playFilm(const std::string& name, int32_t picture) override;  // 0x14008c190
+    void playFilm(const std::string& name, int32_t picture) override;  // 0x14008c360
     bool filmStopped() const override { return stopped_; }
 
 private:

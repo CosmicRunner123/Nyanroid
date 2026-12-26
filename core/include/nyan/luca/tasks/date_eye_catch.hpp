@@ -20,6 +20,11 @@ public:
     void main() override;                               // 12: 0x1403c4ec0
     void draw(DrawStep step) override;                  // 18: 0x140276b40 (the exe has one body for several classes)
     void listFiles(FileList& files) override;           // 31: 0x1403c4d30
+    // 53: 0x140213530
+    bool rebuild() override {
+        end();
+        return false;
+    }
     void startFromScript(ScriptVm& script) override;    // 38: 0x1403c4bb0
     void scriptCommand(ScriptVm& script) override;      // 80: 0x1403c4c00
 

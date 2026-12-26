@@ -4,7 +4,9 @@
 #include <cmath>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/image.hpp"
 #include "nyan/luca/picture_effects.hpp"
+#include "nyan/luca/task.hpp"
 #include "nyan/luca/texture_store.hpp"
 
 namespace nyan::luca {
@@ -121,12 +123,21 @@ EffectPicture RenderPicture::view() const {
     return viewAsIs();
 }
 
+// What a render has of Kanon.exe 0x140110af0, 0x140111320 (Image::drawX(), drawY()): its place, the scene's shift and the place of the task that draws.
+float RenderPicture::drawnAt(bool across) const {
+    float at = across ? x : y;
+    if (services_.images) at += across ? services_.images->shiftX : services_.images->shiftY;
+    if (const FiberTask* task = services_.tasks ? services_.tasks->current() : nullptr) at += across ? task->x() : task->y();
+    return params.linear ? at : static_cast<float>(static_cast<int>(at));
+}
+
 EffectPicture RenderPicture::viewAsIs() const {
     EffectPicture v;
     v.params = params;
     v.params.texture = &target_.texture;
-    v.x = v.firstX = v.movesX = v.stillX = x;
-    v.y = v.firstY = v.movesY = v.stillY = y;
+    v.firstX = v.movesX = v.stillX = x;
+    v.firstY = v.movesY = v.stillY = y;
+    v.x = drawnAt(true), v.y = drawnAt(false);
     v.width = shownWidth, v.height = shownHeight;
     v.sourceX = sourceX, v.sourceY = sourceY, v.sourceWidth = sourceWidth, v.sourceHeight = sourceHeight;
     v.canvasWidth = target_.width, v.canvasHeight = target_.height;
@@ -139,13 +150,15 @@ EffectPicture RenderPicture::viewAsIs() const {
 void RenderPicture::drawPlain(int alpha) const {
     if (!visible || !filled() || !onScreen(*services_.canvas, view())) return;
     const DrawParams p = prepared(alpha);
-    services_.canvas->drawRect(p, x, y, shownWidth, shownHeight, sourceX, sourceY, sourceWidth, sourceHeight);
+    services_.canvas->drawRect(p, drawnAt(true), drawnAt(false), shownWidth, shownHeight, sourceX, sourceY, sourceWidth, sourceHeight);
 }
 
 // Of Kanon.exe 0x14011c7e0 what a render can have: a scale about a point (scale mode 0) and a turn about a vertical line.
 void RenderPicture::draw(int alpha) const {
     if (scale_ == 1.0f && turn_ == 0.0f) return drawPlain(alpha);
     if (!visible || !filled()) return;
+    prepare();
+    const float x = drawnAt(true), y = drawnAt(false);  // not the plain place
     const float right = x + shownWidth, bottom = y + shownHeight;
     std::array<float, 12> p{x, y, 0.0f, right, y, 0.0f, x, bottom, 0.0f, right, bottom, 0.0f};
     const std::array<float, 12> plain = p;

@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -306,7 +307,8 @@ public:
         int width = 0, height = 0;
     };
     void setOrigin(const Origin& origin) { origin_ = origin; }
-    const Origin& origin() const { return origin_; }
+    Origin origin() const { return originNow ? originNow() : origin_; }
+    std::function<Origin()> originNow;  // the engine's: of the task that draws
 
     // -- state
     // Kanon.exe 0x140273200, CARTAGRA.exe 0x1402d6f80. False: nothing to draw with. A repeated texture, filter and effect

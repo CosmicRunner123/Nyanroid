@@ -83,6 +83,8 @@ public:
     // 53: while it runs, the rebuilding of a state waits for it. Kanon.exe 0x1402d47a0, CARTAGRA.exe 0x140337b20, LUNARiA.exe
     // 0x1402b5d20, AIR.exe 0x1402d3ae0.
     bool rebuild() override { return startedWithParents(); }
+    // 56: Kanon.exe 0x1402d47d0, CARTAGRA.exe 0x140337b50, LUNARiA.exe 0x1402b5d50, AIR.exe 0x1402d3b10
+    void onSleep() override { endsNow_ = true; }
     void onJump() override;        // 55: Kanon.exe 0x1402d4720, CARTAGRA.exe 0x140337aa0, LUNARiA.exe 0x1402b5ca0, AIR.exe 0x1402d3a60
 
     // ---- wanted by others
@@ -145,7 +147,7 @@ private:
     bool jumpsOn_ = false;       // +0x56a4: "next choice" was answered with yes
     bool jumpsBack_ = false;     // +0x56a5: "last choice"
     bool goOnSkips_ = false;     // +0x56a8: nothing sets it
-    bool endsNow_ = false;       // +0x56aa: nothing sets it
+    bool endsNow_ = false;       // +0x56aa: the machine went to sleep before the first picture
     int32_t lastMouse_ = 0;      // +0x56ac
     bool opening_ = false;       // CARTAGRA.exe +0x5c4c: MAIN runs and has no picture yet
     bool whiteFilm_ = false;     // AIR.exe +0x5b2c: this is the film of MovieTaskRules::whiteFilm

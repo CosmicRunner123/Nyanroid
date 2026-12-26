@@ -130,6 +130,7 @@ public:
     void afterScene() override;      // slot 20, 0x1401edc30 / 0x140252a00: the CG on show counts as seen
     void onEnd() override;           // slot 25, 0x1401edc80 / 0x140252a50
     bool onOpen() override;          // slot 41, 0x1401e7340 / 0x14024c260: one change of the picture, by `step`
+    bool onContinue() override { return true; }  // slot 42, 0x1401e8400: once open the screen stays, and is drawn
     bool rebuild() override;         // slot 53, 0x1401efc10 / 0x140254670
     void onJump() override;          // slot 55, 0x1401efc40 / 0x1402546a0
     // The groups, orders and links the pictures of this game start with, of both sides. 0x140354110 / 0x1403c1b10.
@@ -258,7 +259,7 @@ public:
     // The change that runs: kind +0xdfc / +0xd74, param1 and param2 +0xe00, +0xe04 / +0xd78, +0xd7c, and what draws it.
     TransitionState transition;
     Fader<float> fader;               // +0x21fda8 / ...: 0 to 1 in `frames`; the state's passed, length and value are its
-    int32_t step = 0;                 // +0xdd8 / +0xd4c: of onOpen(): 0 waits for files, 1 loads, 2 the transition runs
+    // `step` (Task) is of onOpen(): 0 waits for files, 1 loads, 2 the transition runs
     int32_t frames = 0;               // +0xdf8 / +0xd70
     // +0xe08 / +0xd80 (a byte there). onOpen() gives it to the fader as its easing (+0x5c of cFadeCore), not as a delay; every
     // writer in Kanon.exe and CARTAGRA.exe makes it 0.

@@ -174,6 +174,7 @@ struct Engine::State final : TaskHost, FrameHost {
         if (!passes.empty()) e.host->run(passes);
     }
     FileLoader& files() override { return *loader; }
+    bool drawsIntoRender() const override { return canvas->drawingRender(); }
     void resetDrawState() override { canvas->resetState(); }  // Kanon.exe 0x140271860
     // Kanon.exe 0x140119f30 on 0x1410441f0.
     void drawCaptured(FiberTask&) override { e.screen().capture().draw(0xff); }
@@ -283,6 +284,11 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     motionRules = motionRulesOf(game);
     s.canvas = std::make_unique<Canvas>(width, height, drawRulesFor(game));
     canvas = s.canvas.get();
+    canvas->originNow = [this]() -> Canvas::Origin {
+        const FiberTask* task = tasks ? tasks->current() : nullptr;
+        if (!task) return {};
+        return {true, task->x(), task->y(), task->ownWidth, task->ownHeight};
+    };
     s.clock = std::make_unique<FrameClock>(*s.time);
     clock = s.clock.get();
     s.input = std::make_unique<Input>(inputRulesFor(game), width, height);
@@ -693,6 +699,16 @@ std::string Engine::whatRuns() {
     }
     if (hasScript() && script().context().scriptNumber() >= 0)
         line += " | script " + std::to_string(script().context().scriptNumber()) + " at " + std::to_string(script().context().position) + " text " + std::to_string(script().context().textNumber);
+    if (state_->set.screen) {
+        Screen& shown = *state_->set.screen;
+        line += " | screen phase " + std::to_string(static_cast<int>(shown.phase())) + " step " + std::to_string(shown.step);
+        for (const auto& node : shown.list().nodes()) {
+            Image* image = node->image();
+            if (!image || (image->stateNow() == -1 && image->asked.picture == 0)) continue;
+            line += " [" + std::to_string(image->picture) + (image->usable() ? "" : " not usable") + " asked " + std::to_string(image->asked.picture) +
+                    " alpha " + std::to_string(image->alphaNow(255)) + (image->visible ? "" : " hidden") + "]";
+        }
+    }
     return line;
 }
 

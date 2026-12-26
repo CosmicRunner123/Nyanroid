@@ -562,12 +562,9 @@ Image* Image::maskPicture() const {
 
 bool Image::maskView(EffectPicture& out, bool prepared) {
     if (const RenderPicture* task = maskTask()) {
-        out = task->view();
-        // It lies where any picture of its place is drawn: moved with the screen and with the task that draws. On whole pixels until
-        // it is prepared: a render's begin leaves the smoothing off, and preparing puts it on (+0xf63 is 1, Kanon.exe 0x14010fac0).
-        out.x += world_.shiftX, out.y += world_.shiftY;
-        if (const FiberTask* drawing = services().tasks ? services().tasks->current() : nullptr) out.x += drawing->x(), out.y += drawing->y();
-        if (!prepared) out.x = static_cast<float>(static_cast<int>(out.x)), out.y = static_cast<float>(static_cast<int>(out.y));
+        // On whole pixels until it is prepared: a render's begin leaves the smoothing off, and preparing puts it on (+0xf63 is 1,
+        // Kanon.exe 0x14010fac0).
+        out = prepared ? task->view() : task->viewAsIs();
     } else if (Image* picture = maskPicture()) {
         out = prepared ? picture->view() : picture->viewAsLeft();
     } else {

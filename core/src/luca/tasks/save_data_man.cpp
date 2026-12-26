@@ -493,6 +493,11 @@ void SaveDataMan::main() {
 }
 
 // Slot 26, Kanon.exe 0x1401e32a0: a frame the quick save took itself is let go.
+void SaveDataMan::onStart() {
+    takesInput = true;
+    tasks().findActive();
+}
+
 void SaveDataMan::resetFields() {
     if (keptForSave_) forgetScreen();
 }

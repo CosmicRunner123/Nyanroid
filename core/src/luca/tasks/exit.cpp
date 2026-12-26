@@ -63,6 +63,11 @@ void Exit::beforeFibers() {
     engine_.script().noteInput();
 }
 
+void Exit::onStart() {
+    takesInput = true;
+    tasks().findActive();
+}
+
 void Exit::resetFields() { engine_.script().noteRunModeOver(); }
 
 bool Exit::unsaved() {

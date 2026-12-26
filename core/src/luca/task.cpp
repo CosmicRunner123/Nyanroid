@@ -212,6 +212,8 @@ float FiberTask::x() const {
     return parent_ ? sum + parent_->x() : sum;
 }
 
+float FiberTask::y() const { return y(tasks_.host_.drawsIntoRender()); }
+
 float FiberTask::y(bool firstOnly) const {
     if (fixedY) return 0.0f;
     float sum = 0.0f;
@@ -351,6 +353,7 @@ void Task::start() {
     if (!startedWithParents()) {
         FiberTask::start();
         phase_ = usesPhases ? Phase::Open : Phase::Run;
+        step = holdsScript = 0;
     }
     startedInScript = true;
     if (startedWithParents() && drawsInPicture && !hasPictureDrawer) {
@@ -370,11 +373,11 @@ void Task::main() {
 
 void Task::runPhases() {
     usesPhases = true;
-    step();
+    stepPhases();
 }
 
 // Kanon.exe 0x14015deb0, CARTAGRA.exe 0x1401bafe0.
-void Task::step() {
+void Task::stepPhases() {
     const Current now(tasks(), this);
     straightOn_ = false;
     if (phase_ == Phase::Open) {
@@ -401,6 +404,7 @@ void Task::resetBase() {
     if (!tasks().rebuilding()) startedInScript = false;
     afterWipe = 0;
     phase_ = Phase::None;
+    step = holdsScript = 0;
     visible = wasVisible = true;
 }
 

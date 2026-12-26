@@ -115,10 +115,13 @@ void AirEndRoll::init() {
 
 // 0x14008c190.
 void AirEndRoll::playFilm(const std::string& name, int32_t picture) {
-    if (engine_.script().runsQuietly()) return;
     name_ = name;
-    picture_ = picture;
-    start();
+    picture_ = picture != 0 ? picture : 65001;  // 0x14008c360
+    if (!engine_.script().runsQuietly()) start();
+}
+
+void AirEndRoll::startFromScript(ScriptVm&) {
+    if (!engine_.script().runsQuietly()) start();
 }
 
 // Slot 14.

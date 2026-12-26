@@ -53,6 +53,7 @@ public:
 
     void init() override;          // 11. Kanon.exe 0x1401e1ba0, CARTAGRA.exe 0x140246930
     void main() override;          // 12. Kanon.exe 0x1401e28c0, CARTAGRA.exe 0x1402478b0
+    void onStart() override;       // 14. Kanon.exe 0x1400799a0, CARTAGRA.exe 0x1400d0480, LUNARiA.exe 0x140078ea0, AIR.exe 0x140079e80
     void resetFields() override;   // 26. Kanon.exe 0x1401e32a0, CARTAGRA.exe 0x1402481b0
     void beforeFibers() override;  // not in the exe: the info thread's turn (0x1401e45e0), see above
 

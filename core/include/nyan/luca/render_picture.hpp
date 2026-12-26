@@ -91,6 +91,7 @@ private:
     void rest();
     bool there() const;
     DrawParams prepared(int alpha) const;
+    float drawnAt(bool across) const;
 
     Services& services_;
     RenderTarget target_;
