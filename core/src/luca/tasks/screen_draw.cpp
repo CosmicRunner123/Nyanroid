@@ -309,10 +309,11 @@ void Screen::showPicture(int number, int inFrames) {
 
 // ---- a picture's file ---------------------------------------------------------------------------------------------------
 
-// What 0x1400e8ab0 puts on the list: the picture if there is one. (Its table of pictures that draw themselves, 0x1405b3c30,
+// What 0x1400e8ab0 puts on the list: the picture if there is one, and what belongs to it (0x1400e85f0). (Its table of pictures that draw themselves, 0x1405b3c30,
 // is never filled.)
 void Screen::listPicture(int number) {
     if (number < kWhite && engine_.files->has(FileKind::Images, number)) files.add(FileKind::Images, number);
+    files.complete(engine_.tasks->host().files());
 }
 
 // Kanon.exe 0x1401edff0, CARTAGRA.exe 0x140252db0.
