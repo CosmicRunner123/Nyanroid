@@ -1,7 +1,11 @@
 #include "nyan/luca/tasks/trophy.hpp"
 
+#include <algorithm>
+#include <array>
+
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/save_file.hpp"
 
 namespace nyan::luca {
 
@@ -29,12 +33,42 @@ bool Trophy::mark(int trophy) {
 }
 
 void Trophy::give(int trophy) {
-    if (mark(trophy) && onNew) onNew(trophy);
+    if (mark(trophy)) tell(trophy);
     if (rules_.count == 0) return;
     for (int other = 1; other < rules_.count; ++other) {
         if (!given(other)) return;
     }
-    if (mark(0) && onNew) onNew(0);
+    if (mark(0)) tell(0);
+}
+
+void Trophy::tell(int trophy) {
+    if (saves_) saves_->write(kFile, writeFile(given_));
+    if (onNew) onNew(trophy);
+}
+
+namespace {
+constexpr std::array<uint8_t, 4> kMark{'N', 'Y', 'T', '1'};
+}
+
+std::vector<bool> Trophy::readFile(ByteSpan data) {
+    std::vector<bool> given;
+    if (data.size() < kMark.size() || !std::equal(kMark.begin(), kMark.end(), data.begin())) return given;
+    for (const uint8_t one : data.subspan(kMark.size())) given.push_back(one == 1);
+    return given;
+}
+
+Bytes Trophy::writeFile(const std::vector<bool>& given) {
+    Bytes data(kMark.begin(), kMark.end());
+    for (const bool one : given) data.push_back(one ? 1 : 0);
+    return data;
+}
+
+void Trophy::keepIn(SaveStorage& saves) {
+    saves_ = &saves;
+    const std::vector<bool> given = readFile(saves.read(kFile));
+    for (size_t i = 0; i < given.size(); ++i) {
+        if (given[i]) restore(static_cast<int>(i));
+    }
 }
 
 }  // namespace nyan::luca

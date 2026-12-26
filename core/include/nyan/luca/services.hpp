@@ -69,6 +69,8 @@ public:
     // A pad's or the device's vibration, 0 to 1; 0 = off.
     virtual void vibrate(float strength) = 0;
     virtual void setWindowTitle(const std::string& title) = 0;
+    // A trophy the game has just given (the exes tell Steam), by its number; 0 is the one for all the others.
+    virtual void trophyGiven(int /*trophy*/) {}
 };
 
 // What the pictures, texts, buttons and lists of the engine need around them: the exe's global objects. Tasks get the

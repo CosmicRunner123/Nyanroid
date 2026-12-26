@@ -44,6 +44,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
+#include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/texture_store.hpp"
 #include "tasks/registry.hpp"
 
@@ -368,6 +369,13 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.scriptSounds->heard = [&s](int id) { s.systemData->hearMusic(id - 100000); };
     s.stage = makeStage(*this);
     makeTasks(*this, s.set);
+    if (s.set.trophy) {
+        s.set.trophy->keepIn(saves());
+        s.set.trophy->onNew = [this](int trophy) {
+            host->log("Luca System: trophy " + std::to_string(trophy));
+            host->trophyGiven(trophy);
+        };
+    }
 
     // The App is registered and started (0x1400c4ef0, its slot 8); its INIT, which registers the others, runs in the first
     // frames. Then the first step of the clock (0x1402a7610).
