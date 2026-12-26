@@ -122,7 +122,8 @@ private:
     std::vector<std::unique_ptr<Image>> plates_;
     ImageList buttonPictures_;    // +0x3dde8
     PlateLayout at_;
-    // LookRules::buttonsStayLit: "menu" and "voice again" were chosen.
+    // "Menu" and "voice again" were chosen: they stay lit while the menu is open and the voice speaks. Kanon.exe +0x3e040, +0x3e044 (its
+    // buttons set them by their addresses, 0x141155690 and 0x141155694), AIR.exe +0x42750, +0x42754.
     bool menuAsked_ = false, voiceAsked_ = false;
 };
 
@@ -234,8 +235,7 @@ void PlateMessageLook::buttonFrame(ItemSelect::Item& item) {
     item.hidden = engine_.options->shortcutMenu == 0;
 }
 
-// Kanon.exe 0x140351770, AIR.exe 0x140353810. (Two clocks it keeps for the buttons "skip" and "auto", +0x3dd98 and +0x3dda8, are read by nothing else, and
-// two marks +0x3e040 and +0x3e044 for another look are never set.)
+// Kanon.exe 0x140351770, AIR.exe 0x140353810. (Two clocks it keeps for the buttons "skip" and "auto", +0x3dd98 and +0x3dda8, are read by nothing else.)
 void PlateMessageLook::drawButton(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const RunMarks& marks = engine_.script().marks;
     const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 0xff; };  // 0x140062070
@@ -251,14 +251,12 @@ void PlateMessageLook::drawButton(ItemSelect::Item& item, ItemSelect::Cursor& cu
     }
     const bool decided = (cursor.waits != 0.0f || win_.buttons.decided != 0) && item.index == cursor.item;
     if (decided) win_.buttons.glow(cursor);
-    if (rules_.buttonsStayLit) {
-        if (!engine_.sound->voice(0).busy()) voiceAsked_ = false;
-        if (!engine_.systemMenu().startedWithParents()) menuAsked_ = false;
-        if ((item.index == kVoice && voiceAsked_) || (item.index == kMenu && menuAsked_)) {
-            item.normal->drawPlain(strength());
-            item.over->drawPlain(strength());
-            return;
-        }
+    if (!engine_.sound->voice(0).busy()) voiceAsked_ = false;
+    if (!engine_.systemMenu().startedWithParents()) menuAsked_ = false;
+    if ((item.index == kVoice && voiceAsked_) || (item.index == kMenu && menuAsked_)) {
+        item.normal->drawPlain(strength());
+        item.over->drawPlain(strength());
+        return;
     }
     const bool pointed = item.touched && !commandsRunThrough() && engine_.script().rewindRequest < 3 && marks.rewindMode == 0 && !win_.window.fades();
     if (!(pointed || decided) || item.hidden || !item.usable) {
