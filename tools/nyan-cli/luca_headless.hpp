@@ -22,6 +22,21 @@ namespace nyan::cli {
 
 using namespace nyan::luca;
 
+// The mixer without being known as one: a film then plays without its sound, for which it would wait in real time.
+class MixerBehind final : public SoundOutput {
+public:
+    explicit MixerBehind(SoundMixer& mixer) : mixer_(mixer) {}
+    int start(const SoundFile& file, int id, bool loop) override { return mixer_.start(file, id, loop); }
+    bool running(int handle) override { return mixer_.running(handle); }
+    bool ended(int handle) override { return mixer_.ended(handle); }
+    OggTags tags(int handle) override { return mixer_.tags(handle); }
+    void setLevel(int handle, float gain, float pan) override { mixer_.setLevel(handle, gain, pan); }
+    void stop(int handle) override { mixer_.stop(handle); }
+
+private:
+    SoundMixer& mixer_;
+};
+
 class HeadlessHost final : public EngineHost {
 public:
     explicit HeadlessHost(DisplayTime& time) : engineTime{*this}, time_(time) {}
@@ -62,7 +77,7 @@ public:
         }
     }
     std::vector<uint8_t> readTarget(uint32_t target) override { return std::vector<uint8_t>(targets_[target]); }
-    SoundOutput& soundOutput() override { return sound; }
+    SoundOutput& soundOutput() override { return silentFilms ? static_cast<SoundOutput&>(behind_) : sound; }
     void log(const std::string& line) override {
         if (onLog) onLog(line);
         else std::printf("%s\n", line.c_str());
@@ -83,9 +98,11 @@ public:
     SoundMixer sound{48000};
     bool over = false;
     bool showPasses = false;
+    bool silentFilms = false;
     size_t passes() const { return passes_; }
 
 private:
+    MixerBehind behind_{sound};
     DisplayTime& time_;
     std::map<uint32_t, size_t> targets_;
     size_t passes_ = 0;

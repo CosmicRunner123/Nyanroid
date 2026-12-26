@@ -123,6 +123,7 @@ private:
     void fresh() {
         engine_.reset();
         host_ = std::make_unique<HeadlessHost>(time_);
+        host_->silentFilms = true;
         host_->onLog = [this](const std::string& line) {
             if (line.find("Luca System") != std::string::npos || line.find("SCR") != std::string::npos || line.find("VARSTR") != std::string::npos) report(line);
         };
