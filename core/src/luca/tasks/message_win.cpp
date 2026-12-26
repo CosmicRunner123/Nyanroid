@@ -578,9 +578,7 @@ bool MessageWin::layOut(bool restoring) {
 
     // A run mode that finishes texts: this one is shown up to the end of its page.
     if (m.runMode == RunMarks::kNextWhole || m.finishText != 0 || m.emptyTexts != 0) {
-        const bool nothingToType = !textOnShow || typed();
-        const bool leave = index != 0 ? nothingToType && blockTexts[place].text[0].empty() : c.marks.finish;
-        if (!leave) {
+        if (hurriesOverPage(rules_, index, blockTexts[place].text[0].empty(), c.marks.finish, textOnShow, typed())) {
             m.emptyTexts = endPageWait() ? 1 : 0;
             if (m.runMode == RunMarks::kNextWhole) script.setRunMode(RunMarks::kFinish);
             m.finishText = 0;

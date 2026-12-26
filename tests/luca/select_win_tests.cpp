@@ -5,6 +5,7 @@
 #include <string>
 
 #include "check.hpp"
+#include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/select_win.hpp"
 
 namespace luca_tests {
@@ -30,10 +31,13 @@ void rules() {
     CHECK_EQ(air.readTextsOff, 0);
     CHECK_EQ(cartagra.readTextsOff, 0);
     CHECK_EQ(lunaria.readTextsOff, 1);
-    // Skip mode while a choice stands.
-    using Skip = SelectWinRules::SkipMode;
-    CHECK(kanon.skipMode == Skip::AnyKeyEnds && air.skipMode == Skip::AnyKeyEnds);
-    CHECK(lunaria.skipMode == Skip::Nothing && cartagra.skipMode == Skip::ReadItems);
+    // LUNARiA.exe's choices know nothing of skip mode; CARTAGRA.exe asks whether the answer's text is read, and keeps the mode
+    // while the question before a jump stands.
+    using Mode = SelectWinRules::SkipMode;
+    CHECK(kanon.skipMode == Mode::AnyKeyEnds && air.skipMode == Mode::AnyKeyEnds && lunaria.skipMode == Mode::NotHere &&
+          cartagra.skipMode == Mode::ReadAnswer);
+    CHECK(kanon.questionEndsSkipMode && air.questionEndsSkipMode && !lunaria.questionEndsSkipMode && !cartagra.questionEndsSkipMode);
+    CHECK(cartagra.goOnNeedsUsable && !kanon.goOnNeedsUsable && !air.goOnNeedsUsable && !lunaria.goOnNeedsUsable);
 }
 
 void split() {

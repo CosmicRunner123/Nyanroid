@@ -9,6 +9,7 @@
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/script_file.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/screen.hpp"
@@ -27,11 +28,10 @@ constexpr int32_t kVarCentred = 26023;
 }  // namespace
 
 bool sameWord(std::u16string_view shown, std::string_view word) {
-    if (shown.size() != word.size()) return false;
-    const auto low = [](uint32_t c) { return c >= 'A' && c <= 'Z' ? c + 0x20 : c; };
-    for (size_t i = 0; i < shown.size(); ++i)
-        if (low(shown[i]) != low(static_cast<uint8_t>(word[i]))) return false;
-    return true;
+    // The exe's names are UTF-8, some of them Japanese and Chinese.
+    const std::u16string other = utf8ToUtf16(word);
+    const auto low = [](char16_t c) { return c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 0x20) : c; };
+    return std::equal(shown.begin(), shown.end(), other.begin(), other.end(), [&](char16_t a, char16_t b) { return low(a) == low(b); });
 }
 
 LookRules lookRulesFor(LucaGame game) {
@@ -41,6 +41,7 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsDown = {0x31, 0x31, 0x31};
         r.plates = 4;
         r.signTurns = true;
+        r.beside = 166;
         break;
     case LucaGame::Air:
         r.rubyOverhang = 70;
@@ -63,6 +64,7 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsX = 0xf0;
         r.arrowsDown = {0x49, 0x49, 0x49};
         r.plates = 5;  // Data: as many pictures
+        r.beside = 249;
         break;
     case LucaGame::Loopers:  // guess: as LUNARiA.exe; not checked in LOOPERS.exe
         r.rubyOverhang = 70;

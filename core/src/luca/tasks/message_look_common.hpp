@@ -31,6 +31,7 @@ struct LookRules {
     // ---- the buttons beside the text (Kanon.exe and AIR.exe)
     int plates = 0;           // pictures of the window, from 0xfa63 on: none, a name, other plates for some names
     bool signTurns = false;   // the sign in the corner turns; else it floats up and down
+    int beside = 0;           // so many pixels at both sides of the window are not the message's own place
 };
 
 LookRules lookRulesFor(LucaGame game);

@@ -102,7 +102,8 @@ struct ScriptRules {
 
     // Skip mode's key and flick set the mark RunMarks::skipping instead of skipAsked: slot 22 takes that for the key held down, so
     // the text goes as with that. LUNARiA.exe alone (0x140589157: 0x1401cc356, 0x1401cc3cf, 0x1401f51cd, 0x140211171); it never sets
-    // its skipAsked (0x140589156).
+    // its skipAsked (0x140589156). Commands then run through only while skipKeyHeld, and the menus stay shut as long as the mode runs
+    // (0x1401cad70, 0x1401f4ea0, 0x14020ebb0).
     bool skipModeRunsAtOnce = false;
 
     // showRecords() does its DRAW only while no jump runs. CARTAGRA.exe alone, 0x140266ae5.

@@ -44,22 +44,23 @@ struct SelectWinRules {
     int bottomPlace = 0x28b;  // Options::choicePlace 1: the items end here
     int systemMenuVariable = 0;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
     bool autoLooksOn = false;    // the auto mode takes the next item that can be chosen if the one under the cursor can't
-    // Skip mode while a choice stands and nothing is decided.
-    enum class SkipMode {
-        AnyKeyEnds,  // its key asks for it, any other key but those that move the cursor and a click beside the items end it.
-                     // Kanon.exe 0x140212ebe, AIR.exe 0x140217d62
-        Nothing,     // LUNARiA.exe 0x14020ebb0
-        ReadItems,   // its key asks for it if the text behind the item under the cursor was read, and ends it again; so does a
-                     // finger beside the items and the window's buttons. CARTAGRA.exe 0x140278156, 0x14027a0bb
-    };
-    SkipMode skipMode = SkipMode::AnyKeyEnds;
-    // The question for a jump ends skip mode only when the answer is yes. CARTAGRA.exe 0x1402795a2 on; the others before they ask.
-    bool jumpAskedKeepsSkip = false;
     // The key for rewinding at a set speed counts the window's clocks for that already here. CARTAGRA.exe 0x14027913f.
     bool countsFastRewind = false;
     // What Options::readTexts says when what was chosen before has no colour of its own. Kanon.exe 0x1402185d0, AIR.exe
     // 0x14021d4b3: 0; LUNARiA.exe 0x140214873: 1.
     int readTextsOff = 0;
+    // Skip mode while the choices wait. In all but LUNARiA.exe its key asks for it.
+    enum class SkipMode {
+        AnyKeyEnds,    // and any key but those for the cursor ends it, or a press beside the items. Kanon.exe 0x140212ebe, AIR.exe 0x140217d62
+        ReadAnswer,    // only if the text behind the answer under the cursor is read; a finger beside the items ends it, at the
+                       // end of the frame. CARTAGRA.exe 0x140278156, 0x14027a0bb
+        NotHere,       // nothing of it: LUNARiA.exe 0x14020f62f
+    };
+    SkipMode skipMode = SkipMode::AnyKeyEnds;
+    bool questionEndsSkipMode = true;  // the question before a jump; CARTAGRA.exe 0x140277660: only the answer "yes"
+    bool goOnNeedsUsable = false;      // "go on" does nothing on an item that can't be chosen. CARTAGRA.exe 0x140277660 (+0xef4)
+    // The auto mode's choice also begins skipping at a set speed if the key for that is pressed. CARTAGRA.exe 0x140278d85.
+    bool autoBeginsFastestSkip = false;
     uint32_t readBackColour = 0xff000000;  // the edge's colour of what was chosen before
 };
 SelectWinRules selectWinRulesFor(LucaGame game);
@@ -152,9 +153,9 @@ private:
     enum class Turn { GoesOn, Takes, Leaves };   // undecided(): nothing; decide() comes; one message back
     Turn undecided();
     bool menus();
-    void jumps();
-    bool offerJumps();
-    bool itemRead();
+    bool jumps();  // true: one was asked for, or refused by the item under the cursor
+    bool answerRead();
+    void endSkipMode();
     void jumpForward();
     void askToJump(FixedText text, bool fromLeft);
     void takeItem();

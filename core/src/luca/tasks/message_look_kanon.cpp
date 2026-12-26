@@ -135,7 +135,12 @@ PlateMessageLook::PlateMessageLook(MessageWin& window, Engine& engine) : CommonM
 // at +0x383f0, 0xfa2d at +0x3a1d0: the buttons' words, which the exe places and doesn't draw), a render nobody uses (+0x40028) and
 // five small rectangles in three globals (0x1416e3850) that nothing reads.
 void PlateMessageLook::make() {
-    // (Kanon.exe sets areaBoxes[1], too; applyTextOptions() does it again before anything looks at it.)
+    // Only the middle of the window is the message's own place in Kanon.exe: beside it a finger that rests doesn't start the auto mode.
+    // Nothing sets the box's sides again.
+    if (rules_.beside != 0) {
+        win_.areaBoxes[1].x = static_cast<float>(rules_.beside);
+        win_.areaBoxes[1].width = static_cast<float>(win_.width - rules_.beside * 2);
+    }
     for (size_t i = 0; i < plates_.size(); ++i) plates_[i]->open(at_.plates + static_cast<int>(i));
     win_.window.refer(*plates_[0]);
     lieInLayer(win_.window);

@@ -61,6 +61,7 @@ if(BUILD_TESTING)
     tests/luca/options_rows_tests.cpp
     tests/luca/shortcut_menu_tests.cpp
     tests/luca/select_win_tests.cpp
+    tests/luca/message_look_tests.cpp
     tests/luca/title_specks_tests.cpp
     tests/luca/unread_games_tests.cpp
     tests/luca/title_text_tests.cpp

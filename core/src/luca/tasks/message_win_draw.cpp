@@ -85,6 +85,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         // Fitted: the picture of a message that SummerPocketsRB.exe has put into a save has the name on a line above the text.
         rules.nameStandsBeside = game == LucaGame::Cartagra;
         rules.messageEndsRunModes = true;
+        rules.hurryNeedsTyping = true;
         rules.voiceDropsWhenHurrying = true;
         rules.goesOnWithVoice = true;
         rules.restoredPagesGoOn = true;
@@ -114,6 +115,12 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         break;
     }
     return rules;
+}
+
+bool hurriesOverPage(const MessageWinRules& rules, int place, bool emptyText, bool finish, bool onShow, bool typed) {
+    const bool nothingToType = !onShow || typed;
+    if (rules.hurryNeedsTyping && nothingToType) return false;
+    return !(place != 0 ? nothingToType && emptyText : finish);
 }
 
 bool MessageWin::nothingAsked() const {
