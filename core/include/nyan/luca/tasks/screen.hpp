@@ -274,9 +274,7 @@ public:
     // CARTAGRA.exe +0x24ac93, LUNARiA.exe +0x268b2b, AIR.exe +0x26747b: a film is on, onOpen() doesn't wait for files that other
     // parts have asked for. Kanon.exe has no such byte.
     bool filmIsOn = false;
-    // +0x222d8c / +0x24de2c (AIR.exe +0x26a5f4): the films among the pictures go on and nothing else is updated. Nothing in the
-    // four exes writes it.
-    int32_t filmsOnly = 0;
+    // +0x222d8c / +0x24de2c (AIR.exe +0x26a5f4), the global 0x1414ccf2c: ImageWorld::framesStandStill.
     // 0x140573f94: the time step (the counter, truncated) in which onOpen() last told the tasks that the picture is shown.
     int32_t toldAt = -1;
     // CARTAGRA.exe 0x141663b50: the snow that is falling (class cSnow puts itself here); a new picture ends it.

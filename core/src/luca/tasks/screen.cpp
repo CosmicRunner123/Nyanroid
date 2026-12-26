@@ -561,12 +561,11 @@ void Screen::prepareDraw() {
     const bool filmCovers = movie.startedWithParents() && movie.coversScene() &&
                             !(rules_.filmsGoOnByVariable && script.variable(kFilmsGoOn) != 0);
     if (filmCovers) return;
-    if (!engine_.canvas->drawingRender() && !ImageWorld::of(engine_).prepareAgain && filmsOnly != 0) {
-        // TODO, not ported: here the clock of the films among the list's pictures is started if it stood still (Kanon.exe
-        // 0x14013ca40 with 0x1402aa740, CARTAGRA.exe 0x140198a40), and in the old list while a transition runs. Nothing in the
-        // exes sets filmsOnly, so nothing comes here; MovingPictures has no call for it.
-        return;
-    }
+    // A page stands over the scene and the pictures stand still (+0x222d8c, the global 0x1414ccf2c). The exe also starts the
+    // clocks of films in the lists that nobody looks at (0x14013ca40, CARTAGRA.exe 0x140198a40); they are stopped again at the
+    // end of the frame (0x14005e790), so that is left out.
+    const ImageWorld& world = ImageWorld::of(engine_);
+    if (!engine_.canvas->drawingRender() && !world.prepareAgain && world.framesStandStill) return;
     if (engine_.motion.replay == 1 || engine_.motion.replay == 2 || script.jumpedBack) return;
     list_.updates = true;
     if (optional_ && engine_.options && !engine_.options->own.empty()) optional_->visible = engine_.options->own[0] != 0;
