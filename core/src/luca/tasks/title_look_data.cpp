@@ -1,7 +1,7 @@
 // The titles of LOOPERS.exe and SummerPocketsRB.exe. Their code is encrypted on disk and was not read, so NOTHING here is
 // from their code: not checked in LOOPERS.exe, not checked in SummerPocketsRB.exe. What is here comes from
-//   Data:   the title pictures in their archives (which there are, their sizes, where they hold something), the classes and
-//           the function sizes in the plain parts of the exes;
+//   Data:   the title pictures in their archives (which there are, their sizes, where they hold something), the classes,
+//           the function sizes and the constants in the plain parts of the exes;
 //   fitted: places worked out from those pictures;
 //   guess:  everything else: the order of things and the steps are Kanon.exe's, whose title has the same parts (a ground,
 //           a sheet of entries standing in a row, two pages).
@@ -87,13 +87,16 @@ DataTitleRules loopersTitleRules() {
     r.overRows = 1;      // Data: the sheet has two rows
     r.entryHeight = 114;  // Data: half the sheet, and the height of band and mask
     r.entriesY = 801;     // guess: Kanon.exe's 534 of 720
-    // fitted: each cell is the word on the sheet and 38 dots on both sides (the first seven words are 76 apart); a page's
-    // cells stand side by side in the middle of the screen, as Kanon.exe's do (0x140573320). The order is the sheet's.
+    // Data: 58, 292, 500, 814 stand together as one constant in the exe (0x14044af40). They are where the first four entries
+    // begin if the sheet is cut in the middle between its words and the first page's part of it, 0 to 1804, stands in the
+    // middle of the screen.
+    // fitted: the other cells, by the same rule. The second page's part is the rest of the sheet, 1804 to its end at 2688;
+    // that it ends half a gap behind the last word speaks for the rule there, too. The order is the sheet's.
     r.cells = {
-        {0, Opens::Scenario, 58, 0, 0, 233},     {0, Opens::SaveLoad, 291, 233, 0, 208}, {0, Opens::Chapters, 499, 441, 0, 314},
-        {0, Opens::Options, 813, 755, 0, 300},   {0, Opens::Manual, 1113, 1055, 0, 291}, {0, Opens::NextPage, 1404, 1346, 0, 275},
-        {0, Opens::Exit, 1679, 1621, 0, 182},
-        {1, Opens::Gallery, 566, 1820, 0, 303},  {1, Opens::Music, 869, 2155, 0, 235},   {1, Opens::FirstPage, 1104, 2422, 0, 250},
+        {0, Opens::Scenario, 58, 0, 0, 234},     {0, Opens::SaveLoad, 292, 234, 0, 208}, {0, Opens::Chapters, 500, 442, 0, 314},
+        {0, Opens::Options, 814, 756, 0, 300},   {0, Opens::Manual, 1114, 1056, 0, 291}, {0, Opens::NextPage, 1405, 1347, 0, 275},
+        {0, Opens::Exit, 1680, 1622, 0, 182},
+        {1, Opens::Gallery, 518, 1804, 0, 336},  {1, Opens::Music, 854, 2140, 0, 266},   {1, Opens::FirstPage, 1120, 2406, 0, 282},
     };
     r.music = 100001;  // guess: the first track. Which one the title plays is in the code.
     r.whiteIntoScenario = false;  // guess: LUNARiA.exe's, the nearest exe in time

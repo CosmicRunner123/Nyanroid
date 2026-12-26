@@ -548,7 +548,11 @@ int Image::drawUnmasked(int base) {
 
 // The mask: a picture, one of an array of them, or what a task of the script draws in its place (LUNARiA.exe, AIR.exe,
 // CARTAGRA.exe).
-const RenderPicture* Image::maskTask() const { return maskIsTask && maskIndex >= 0 && world_.maskTask ? world_.maskTask(maskIndex) : nullptr; }
+const RenderPicture* Image::maskTask() const {
+    if (maskIndex < 0) return nullptr;
+    if (maskIsTask && world_.maskTask) return world_.maskTask(maskIndex);
+    return maskRender;
+}
 
 // The picture; nullptr without a mask, and when a task draws it.
 Image* Image::maskPicture() const {

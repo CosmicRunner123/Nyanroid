@@ -15,20 +15,50 @@
 #include <vector>
 
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/image.hpp"
+#include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/item_select.hpp"
 #include "nyan/luca/task.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
 
 namespace nyan::luca {
 
 class Context;
 
-// Splits the text of a choice into its items (Kanon.exe 0x140216f80; the save's description and the message log call it).
-// TODO: not ported, see tasks-choices.md.
+// What the games set for themselves (slot 11).
+struct SelectWinRules {
+    int barPicture = 0;    // the number of the bars' picture
+    uint64_t barName = 0;  // or where the exe holds its name; 0 = none
+    std::array<int, 3> textSize{32, 28, 32};  // by language
+    // What stands behind an item's text. Each game has its own function for it, bound to the items in setup().
+    enum class Look {
+        Bars,    // two ends of one picture, as wide as the longest text needs. Kanon.exe 0x1403690d0, AIR.exe 0x140363970
+        Frames,  // drawn boxes with round corners, no picture. LUNARiA.exe 0x140369a70
+        Strip,   // one picture in its own width. CARTAGRA.exe 0x1403cfb30
+    };
+    Look look = Look::Bars;
+    bool slidesIn = true;   // the items come from the top (0x140368ae0, AIR.exe 0x140363620); else they are just there
+    int itemStep = 100;     // from one item to the next, before the page is laid out
+    int bottomPlace = 0x28b;  // Options::choicePlace 1: the items end here
+    int systemMenuVariable = 0;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
+    bool autoLooksOn = false;    // the auto mode takes the next item that can be chosen if the one under the cursor can't
+    uint32_t readBackColour = 0xff000000;  // the edge's colour of what was chosen before
+};
+SelectWinRules selectWinRulesFor(LucaGame game);
+
+// The letters of a choice's text as the bar's width counts them (in Kanon.exe 0x1403690d0): as if it were UTF-8.
+int choiceLetters(std::u16string_view text, bool utf16);
+
+// Splits the text of a SELECT into what its items say, without conditions, readings and "$S"; returns how many there are.
+// `leaveOut`: an item whose first condition is 0 doesn't count. The exe's object is not used, and `evaluate` is the context's.
+// Kanon.exe 0x140216f80, LUNARiA.exe 0x1402131d0, AIR.exe 0x14021be70, CARTAGRA.exe 0x14027c390 | MessageLog.
+int splitChoice(std::array<std::u16string, 16>& items, std::u16string_view text,
+                const std::function<int32_t(std::u16string_view)>& evaluate, bool leaveOut);
 
 class SelectWin : public Task {
 public:
-    explicit SelectWin(Engine& engine);  // TODO: the constructor (CARTAGRA.exe 0x140276f90; Kanon.exe's was not looked for)
+    explicit SelectWin(Engine& engine);  // Kanon.exe 0x140211c80, CARTAGRA.exe 0x140276f90
 
     // How an item's text is written: colour, kind of edge, the edge's colour (ItemSelect::Caption +0xd8 to +0xe0).
     struct Ink {
@@ -39,13 +69,14 @@ public:
 
     // ---- for the script's SELECT (script.md)
     // Makes the items from the command's text, one per piece between "$d", and opens. `number`: the place of the choice's
-    // flags, below 0 = none; `firstText`: the text number of the first item. Kanon.exe 0x140215b20, CARTAGRA.exe 0x14027c390.
+    // flags, below 0 = none; `firstText`: the text number of the first item. Kanon.exe 0x140215b20, CARTAGRA.exe 0x14027b070.
     bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts);
     // Puts the cursor on the item that gives this answer, if there is one. Kanon.exe 0x14017e990.
     void select(int32_t answer);
 
     // ---- slots
     void prepareDraw() override;        // 3: Kanon.exe 0x140215670, CARTAGRA.exe 0x14027abd0
+    void init() override;               // 11: Kanon.exe 0x140212090 (0x140368c40), CARTAGRA.exe 0x1402773d0 (0x1403cf7e0)
     void main() override;               // 12: Kanon.exe 0x1402122f0, CARTAGRA.exe 0x140277660
     void onStart() override;            // 14: Kanon.exe 0x1402120a0, CARTAGRA.exe 0x1402773e0
     void draw(DrawStep step) override;  // 18: Kanon.exe 0x1402157b0, CARTAGRA.exe 0x14027ad10
@@ -63,33 +94,70 @@ public:
     // +0x6e0f (0x1414ee27f): the end of a jump waits for it (script.md, the frame function's step 5) | Script.
     bool holdsJumpEnd = false;
 
-    // ---- fields the constructor and the game's own code fill
+    // ---- fields init() and the game's own code fill
     std::array<int, 3> textSize{}, textSpacing{}, textLineSpacing{}, textSpaceWidth{};  // +0x6d60, 78, 90, a8: by language
     Ink ink;           // +0x6dc0
     Ink readInk;       // +0x6dcc: of an item chosen before, see prepareDraw()
     Ink lockedInk;     // +0x6dd8: of an item that can't be chosen
     int32_t operand = 0;  // +0x6de4: SELECT's last operand but one; nothing reads it
-    std::function<void(int alpha)> drawUnder, drawOver;  // +0x71a8, +0x71e8: around the items
-    std::function<void()> whenStarted;                   // +0x7228: at the end of onStart()
-    std::function<void()> whenAnswered, whenKept;        // pointers +0x7268, +0x72a8: before the undo state, after the history
+    // The impl pointers are at +0x71a8, +0x71e8, +0x7228, +0x7268, +0x72a8. No code of Kanon.exe that was found sets them.
+    std::function<void(int alpha)> drawUnder, drawOver;  // around the items
+    std::function<void()> whenStarted;                   // at the end of onStart()
+    std::function<void()> whenAnswered, whenKept;        // before the undo state, after the history
+
+    // wanted by others (MessageWin::drawWindow, 0x1414ee27c): the open choice is the script's SELECT.
+    bool bySelect() const { return bySelect_; }
 
 private:
     void noteSelected();                         // Kanon.exe 0x140218470
     void inkFor(ItemSelect::Item& item);         // Kanon.exe 0x1402185d0: an item's onPrepareDraw
-    void drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // Kanon.exe 0x1403690d0: an item's draw. TODO
+    void drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // Kanon.exe 0x1403690d0: an item's draw
+    void drawBars(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
+    void drawFrames(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
+    void drawStrip(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
+    // While the items move, the lower ones are not drawn where the uppermost one's bar lies. False: nothing to leave out.
+    bool leaveOutTop(ItemSelect::Item& item, float barWidth);
+    int barWidth();                              // in Kanon.exe 0x1403690d0
+    void itemComes(ItemSelect::Item& item, int x, int y, int frames, int delay);  // Kanon.exe 0x140368ae0
+    void itemGoes(ItemSelect::Item& item);       // Kanon.exe 0x140368fb0
+    void itemsGo();
     void placePage(ItemSelect::Page& page);      // written out in prepareDraw() and main()
     void restartGlow();                          // Kanon.exe 0x140062530
     void begin();                                // main() up to its loop
-    void decide();                               // main() from 0x140214e3a: the item under the cursor is the answer
+    // The loop, 0x140212b06 to 0x140214e3a, in pieces.
+    enum class Turn { GoesOn, Takes, Leaves };   // undecided(): nothing; decide() comes; one message back
+    Turn undecided();
+    bool menus();
+    void jumps();
+    void jumpForward();
+    void askToJump(FixedText text, bool fromLeft);
+    void takeItem();
+    bool wantsToHide();
+    bool pointerOnItem();
+    bool pointIn(int px, int py, float left, float top, float w, float h);
+    bool swipesBack(bool sideways);
+    void goBackBySwipe();
+    void askHistoryAhead();
+    void switchOff();
+    void quickSave();
+    static void waitWhileOpen(const FiberTask& other);
+    void readAheadAnew();
+    void lookAhead();
+    void writeAnswer(bool jumping);
+    void decide();                               // main() from 0x140214e3a: the auto mode takes the item under the cursor
     void leave();                                // main() from 0x14021518a: it fades out and the script goes on
     void playSound(int id);                      // Kanon.exe 0x140154f20 on the system's sounds
     bool restoring();                            // Kanon.exe 0x1414dffcd or 0x1414db449
 
     Engine& engine_;
+    SelectWinRules rules_;
     ItemSelect list_;            // +0xdf8
+    Image bar_;                  // +0x31a0: the bars of the items, in three rows
     int32_t width_ = 0;          // +0x3198: of all items together
     int32_t height_ = 0;         // +0x319c
     int32_t asked_ = 0;          // +0x6de8
+    int32_t menusOff_ = 0;       // +0x6df0: not 0: no system menu and no log; setup() makes it 0, nothing found sets it
+    int firstCursor_ = 0;  // where the cursor was when MAIN began
     int32_t selected_ = -1;      // +0x6dec: the number of the item the cursor is on
     int32_t number_ = 0;         // +0x6dfc
     int32_t firstText_ = 0;      // +0x6e00
@@ -100,6 +168,7 @@ private:
     bool drawn_ = false;         // +0x6e0e: MAIN has begun
     std::array<std::u16string, 3> texts_;  // +0x6e10: the command's
     AskedFader<int> alpha_;      // +0x6e88
+    ImageList pictures_;         // +0x6f18: nothing found puts a picture in
 };
 
 }  // namespace nyan::luca

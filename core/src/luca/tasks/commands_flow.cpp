@@ -16,15 +16,20 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/rumble.hpp"
+#include "nyan/luca/skipping.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
+#include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
+#include "nyan/luca/tasks/stage.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
 
 namespace nyan::luca {
@@ -35,6 +40,9 @@ constexpr int op(Op o) { return static_cast<int>(o); }
 
 // The first id of the music files: the kind's own (Kanon.exe 0x140f5b3c4, set up in 0x140085a50).
 constexpr int kFirstMusic = 100000;
+constexpr int32_t kVarAsksChoice = 26041;       // CARTAGRA.exe: the next choice is asked even while an ending is replayed
+constexpr int32_t kVarWindowStaysOpen = 26036;
+constexpr int32_t kVarOpenFrames = 30013;  // the window opens in so many frames less one; 0 = as usual
 
 // The commands behind the one that runs, on a light copy of the context (0x14003de70(copy, context, 1)): the machine's own
 // commands are run on the copy and passed over. The exe writes this loop out wherever it looks ahead.
@@ -115,8 +123,11 @@ void ScriptCommands::command(ScriptVm& vm) {
         case Op::SAVE_THUMBNAIL: saveThumbnail(c); break;
         case Op::TEXTURE_PREFETCH: prefetchTexture(c); break;
         case Op::CLOSE_PRELOAD_FILE: closePreloadedFile(c); break;
+        case Op::CLEAR_UNDO_INFO: clearUndoInfo(c); break;
+        case Op::COUNTER_SET: ownCounterSet(c); break;
+        case Op::OWN_COUNTER_WAIT: ownCounterWait(c); break;
         // BGM_PUSH (110), BGM_POP (111) and VIB_FILE (128) have an empty case in all four exes. Numbers the switch has no
-        // case for (CLEAR_UNDO_INFO, BACKJUMP_LOG_RESTORE_POINT in Kanon.exe, MANPU, SCENARIO, ...) do nothing, either.
+        // case for (BACKJUMP_LOG_RESTORE_POINT, MANPU, SCENARIO, ...) do nothing, either.
         default: break;
     }
 }
@@ -138,6 +149,404 @@ void ScriptCommands::startupEnds(Context& /*c*/) {
         layer.sepia = 0;  // so that reset() leaves the layer unused, as the exe's loop does (+0x5f and +0x60 = 0)
         layer.reset();
     }
+}
+
+// ---- 36: MESSAGE ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A text of the window is being typed: any language's lines run and don't wait at the end of a page (0x14024a9a0 and not
+// 0x14024a8a0 on each of the three at MessageWin +0x41fc0). Unlike MessageWin::typing(), which counts a waiting page, too.
+bool linesRun(const MessageWin& win) {
+    return std::any_of(win.reveals.begin(), win.reveals.end(), [](const TextReveal& r) { return r.running() && !r.waiting(); });
+}
+
+// The texts of a block behind `index` are gone, their numbers 0.
+void forgetTextsBehind(ShownBlock& shown, int index) {
+    for (int i = index + 1; i < ShownBlock::kTexts; ++i) shown.texts[static_cast<size_t>(i)] = {};
+}
+void forgetNumbersBehind(ShownBlock& shown, int index) {
+    for (int i = index + 1; i < ShownBlock::kTexts; ++i) shown.numbers[static_cast<size_t>(i)] = 0;
+}
+
+// The line breaks a text begins with are taken off, LFs and CRs in any order: 0x140192560 to 0x1401926c2.
+void dropLineBreaks(std::u16string& text) {
+    size_t at = 0;
+    while (at < text.size() && (text[at] == u'\n' || text[at] == u'\r')) ++at;
+    text.erase(0, at);
+}
+
+}  // namespace
+
+// Case 36: U voice, S per language, M the marks, D the makers' line. The script stops (running and notAtEnd off) until the
+// window's task lets it go on. CARTAGRA.exe 0x1401ee3f0, LUNARiA.exe 0x140189c80, AIR.exe 0x14018f3b0, their cases 36.
+void ScriptCommands::message(Context& c) {
+    Script& s = script();
+    RunMarks& m = s.marks;
+    MessageWin& win = engine_.messageWin();
+    Screen& screen = engine_.screen();
+    SoundChannel& channel = engine_.sound->voice(0);
+
+    int32_t voice = c.operands().u16();
+    if (c.read(kVarWindowStaysClosed) == 2) c.write(kVarWindowStaysClosed, 1);
+    if (!s.jumping()) {
+        if (!screen.opening()) {
+            c.records.commit();  // 0x140198d70
+            draw(c, 0, 0, -1, -1, -1, -1, false);
+        } else {
+            if (!s.restoringOrLoaded()) {
+                // Whoever waits for a new picture is told now (0x1414ccf50).
+                std::vector<std::function<void()>> calls;
+                calls.swap(screen.opened);
+                for (auto& call : calls) call();
+            }
+            if (!screen.list().pictureAsked()) draw(c, 0, 0, -1, -1, -1, -1, false);  // 0x14013a9a0(0x1414c9a98)
+        }
+        if (c.shown.index != 0) win.takeFaces();
+        // One voice after the other inside a block: the next message waits until the last voice is over, and a while longer.
+        int32_t gap = static_cast<int16_t>(c.read(kVarVoiceLeast));
+        if (gap == -1) gap = engine_.style->voiceGap;
+        const bool unread = engine_.options->skipAll == 0 &&
+                            !c.machine().readFlags.isRead(s.mainContext.scriptNumber(), c.textNumber);
+        if (voice != 0 && (channel.busy() || static_cast<float>(channel.sinceEnd()) < static_cast<float>(gap)) &&
+            (unread || !s.maySkipScene() || m.runMode == RunMarks::kFinish) && !s.restoringOrLoaded() && c.marks.cont &&
+            c.shown.index != 0 && m.runMode != RunMarks::kUntilMessage) {
+            if (m.finishText == 0 && linesRun(win)) {
+                if (m.runMode == RunMarks::kNextWhole) s.setRunMode(RunMarks::kNone);
+            } else {
+                if (!engine_.input->keys.isPressed(Action::NextWholeMessage)) s.setRunMode(RunMarks::kNone);
+                if (s.mayShorten() && !win.ranWhenBegun) engine_.scriptSounds().stopVoices(8);
+            }
+            s.waiting = 1;
+            c.repeat();
+            return;
+        }
+        if (channel.busy() && s.maySkipScene() && engine_.options->keepVoice != 0 && m.runMode != RunMarks::kFinish) {
+            engine_.scriptSounds().stopVoices(8);
+        }
+    }
+
+    ShownText text = c.readTexts();
+    const MessageMarks before = c.marks;
+    c.marks = c.operands().messageMarks();
+    if (c.marks.wait) c.blockWaited = true;
+    // Whatever the script gave, also when that was 0.
+    const uint16_t base = static_cast<uint16_t>(c.read(kVarVoiceBase));
+    if (base != 0) voice = base + c.read(kVarVoiceOffset);
+    c.windowOnShow = true;
+
+    if (s.jumping()) {
+        messageInJump(c, text, voice);
+    } else {
+        c.makersLine = c.operands().i32();
+        int32_t sounding = 0;
+        if (!messageMayBegin(c, text, voice, sounding)) {
+            c.repeat();
+            return;
+        }
+        messageBegins(c, text, before, voice, sounding);
+        // 0x1401929b6: what every message does at its end.
+        c.textPending = false;
+        c.drawnSinceText = false;
+        if (c.olderText >= 0) {
+            c.machine().readFlags.mark(s.mainContext.scriptNumber(), c.olderText);
+            s.mainContext.olderText = -1;
+        }
+        if (c.marks.finish) c.write(kVarVoiceLeast, -1);
+    }
+    c.textNumber = -1;
+}
+
+// MESSAGE, 0x140191961 to 0x14019201e: the window, the faces and the voice's file are ready for the text. False: again in the
+// next frame. voice: 0 when it is left out; sounding: the one to start with the text, also when that is an earlier one that a
+// restored state repeats.
+bool ScriptCommands::messageMayBegin(Context& c, const ShownText& text, int32_t& voice, int32_t& sounding) {
+    Script& s = script();
+    RunMarks& m = s.marks;
+    MessageWin& win = engine_.messageWin();
+    Screen& screen = engine_.screen();
+    const auto signOff = [&] { fadeWaitingSign(engine_.app().waitingSign(), engine_.motionRules); };  // 0x140095ce0
+
+    if (!c.machine().readFlags.isRead(s.mainContext.scriptNumber(), c.textNumber)) win.quiet = false;
+
+    // The face a restored state had.
+    const int faces = screen.facesGroup();
+    const PictureRecord& face = c.records.picture(faces, 0);
+    if (face.picture != 0 && s.restoringOrLoaded()) {
+        const int picture = face.picture;
+        if (!Image::filesReady(engine_, picture)) {
+            signOff();
+            Image::askForFiles(engine_, picture);
+            return false;
+        }
+        Image& image = screen.picture(faces, 0);
+        if (image.asked.picture == 0) {
+            if (image.picture != 0) {
+                updatePicture(c, faces, 0, picture, face.layer, 0, kNotGiven, kNotGiven, 0, false);
+            } else {
+                loadPicture(c, faces, 0, picture, face.layer, 0, 0.0f, 0.0f, 0, false);
+            }
+        }
+        if (image.asked.init) image.apply();  // 0x14010d430
+    }
+
+    // The window stands still.
+    Fader<int>& fade = win.window.alpha;
+    fade.look(engine_.motion, engine_.motionRules);
+    if (fade.busy() && s.restoringOrLoaded()) {
+        fade.finish();
+    } else if ((win.startedWithParents() && win.usesPhases && win.phase() == Task::Phase::Close) || fade.busy() ||
+               (win.startedWithParents() && win.window.fadesOut() && !s.mayShorten())) {  // 0x1401ad880, 0x140138e70
+        return false;
+    }
+    // The last text is still typed, and this one is not the empty end of its block.
+    const Image& window = win.window;
+    const bool windowSeen = window.stateNow() != -1 && window.visible &&
+                            (window.alpha.state != Fader<int>::Rising || window.alpha.delay == 0.0f);  // 0x140032170
+    const std::u16string& shown = text.text[static_cast<size_t>(engine_.language)];
+    if (win.startedWithParents() && windowSeen && linesRun(win) && !s.restoringOrLoaded() &&
+        (!shown.empty() || !c.marks.cont || c.marks.wait || c.marks.finish)) {
+        return false;
+    }
+    if (c.shown.index == 0 && m.runMode == RunMarks::kUntilMessage) s.setRunMode(RunMarks::kNone);
+
+    const bool hurries = s.hurries();
+    sounding = voice;
+    if (voice == 0 && (s.restoringOrLoaded() || s.jumpJustEnded)) sounding = c.voice;
+    if (sounding != 0) {
+        SoundPlayer& player = *engine_.sound;
+        SoundChannel& channel = player.voice(0);
+        bool anyBusy = false;
+        for (int i = 0; i < SoundPlayer::kVoices; ++i) anyBusy |= player.voice(i).busy();
+        if (channel.holds(sounding)) {  // 0x140154e90 knows the archive of its number
+            if (!hurries) {
+                if (!channel.load(sounding)) {
+                    signOff();
+                    // [0x141640624]: the old text goes meanwhile, unless it is this one.
+                    if (engine_.style->closeStopsLook && win.blockTexts[0].text[0] != c.shown.texts[0].text[0]) win.textsOff();
+                    return false;
+                }
+            } else {
+                // The exe also lets go of the file or of the request for it (0x1400cd6e0, 0x1400cf430): the Loader's business.
+                if (c.voice == 0) {
+                    c.voice = voice;
+                    c.voiceLine = c.line;
+                }
+                voice = 0;
+            }
+            if (engine_.options->keepVoice != 0 && anyBusy) engine_.scriptSounds().stopVoices(8);
+        }
+        if (channel.askedFor()) {  // 0x140157fe0
+            signOff();
+            win.textsOff();
+            return false;
+        }
+    }
+    // The voices of the next messages. (CARTAGRA.exe, LUNARiA.exe and AIR.exe also go on for the first 250 ms of the fastest
+    // rewinding; SkipCurve::quickerFor.)
+    if (!hurries && !engine_.input->keys.isHeld(Action::RewindWhileHeld) &&
+        engine_.input->pointers.rewindAmount(m.swipe != 0) == 0.0f &&
+        win.fastRewindFor < static_cast<double>(skipCurveFor(engine_.game).quickerFor)) {
+        s.askForVoices(c);
+    }
+    return true;
+}
+
+// MESSAGE, 0x14019201e to 0x1401929b6: the text becomes the block's next one and is handed to the window.
+void ScriptCommands::messageBegins(Context& c, ShownText& text, const MessageMarks& before, int32_t voice, int32_t sounding) {
+    Script& s = script();
+    RunMarks& m = s.marks;
+    MessageWin& win = engine_.messageWin();
+    ShownBlock& shown = c.shown;
+    const auto place = [&] { return static_cast<size_t>(shown.index); };
+    const auto goesOn = [&] { c.running = c.notAtEnd = true; };
+    // A restored state may already hold this text: then the block stays as it is.
+    const auto isNew = [&] {
+        return !s.restoringOrLoaded() || shown.index < 1 || shown.numbers[place() - 1] != c.textNumber || !c.marks.cont;
+    };
+
+    shown.what = ShownBlock::kMessage;
+    if (isNew()) {
+        shown.texts[place()] = text;
+        shown.numbers[place()] = c.textNumber;
+        forgetNumbersBehind(shown, shown.index);
+    }
+    c.running = c.notAtEnd = false;
+    // (The exe would set emptyTexts to 0 here for a text that is empty and begins with a U+3000: none does, 0x1401920bf.)
+    if (voice != 0) {
+        c.voice = voice;
+        c.voiceLine = c.line;
+    }
+    m.goOnAnswer = 0;
+    if (win.voice == 0 && !m.skipsAll) win.voice = sounding;
+    win.marks = c.marks;
+
+    if (c.read(kVarWholeBlockAtOnce) != 0 && shown.index == 0 && !c.marks.finish) {
+        // The block's other texts are put behind this one, up to the one that ends it. (An exe slip: the place starts again at
+        // the first with every message, and counts up once per language.)
+        Walk walk(c);
+        for (;;) {
+            const int next = walk.next();
+            if (next == Walk::kStopped) break;
+            if (next != op(Op::MESSAGE)) continue;
+            walk.copy.operands().u16();
+            const ShownText other = walk.copy.readTexts();
+            const int languages = std::min<int>(c.machine().dialect().languages, 3);
+            for (int i = 0; i < languages; ++i) {
+                ShownText& into = shown.texts[static_cast<size_t>(shown.index + 1 + i)];
+                into.text[static_cast<size_t>(i)] = other.text[static_cast<size_t>(i)];
+                if (i == 0) into.offset = other.offset;
+            }
+            if (walk.copy.operands().messageMarks().finish) break;
+        }
+    }
+
+    // An empty message that ends a block whose texts have been read: nothing is shown.
+    if (c.marks.finish && !before.finish && !before.wait && !win.textOnShow && text.text[0].empty()) {
+        for (int i = 0; i <= shown.index; ++i) {
+            c.machine().readFlags.mark(s.mainContext.scriptNumber(), shown.numbers[static_cast<size_t>(i)]);
+        }
+        c.marks.undo = false;
+        s.pushHistory();
+        goesOn();
+        c.endBlock();
+        return;
+    }
+
+    const bool onlyVoiced = c.read(kVarReadingAhead) != 0;
+    if (onlyVoiced && c.read(kVarNotOnlyVoiced) == 0 && c.voice == 0 && c.marks.wait) {
+        if (shown.index == 0) {
+            // Only voiced lines are wanted, and this one has no voice.
+            goesOn();
+            s.setRunMode(RunMarks::kNextWhole);
+            m.finishText = 0;
+            shown.index = 0;
+            c.emptyTexts();
+            shown.numbers.fill(0);
+            if (preparesState(c) && c.read(kVarNoHistory) == 0) s.prepareState();
+            c.blockWaited = false;
+            return;
+        }
+    } else if (shown.index == 0) {
+        win.index = 0;
+    }
+    // Only CARTAGRA.exe has the field; nothing reads it elsewhere.
+    if (!s.restoringOrLoaded()) shown.jumpedTo = -1;
+    if (onlyVoiced && c.voice != 0) {
+        if (c.marks.wait) {
+            s.setRunMode(RunMarks::kNone);
+            win.marks.finish = true;
+        }
+        if (shown.index == 0) {
+            for (std::u16string& t : text.text) dropLineBreaks(t);
+        }
+    }
+    win.show(text.text);
+
+    // A message that goes into the log with the line behind it doesn't stop the script.
+    bool log = c.marks.log;
+    if (!log) {
+        Walk walk(c);
+        if (walk.next() == op(Op::MESSAGE)) {
+            walk.copy.operands().u16();
+            walk.copy.readTexts();
+            log = walk.copy.operands().messageMarks().log;
+        }
+    }
+    if (log) {
+        goesOn();
+        // (The exe has no bound here: a 17th text would be written behind its 16 places.)
+        shown.index = std::min(shown.index + 1, ShownBlock::kTexts - 1);
+    }
+    if (!c.running && preparesState(c) && (c.read(kVarNoHistory) == 0 || !c.marks.wait)) s.prepareState();
+    ShownBlock& saved = s.toSave.shown;
+    if (isNew()) {
+        if (rules_.preparedIndexFollows && c.undoPending != 0) saved.index = shown.index;
+        saved.texts[place()] = text;
+        forgetTextsBehind(saved, shown.index);
+        saved.numbers[place()] = shown.numbers[place()];
+    }
+    forgetNumbersBehind(saved, shown.index);
+}
+
+// The state to save is made (again): 0x1414db44d; CARTAGRA.exe 0x141658bb5 with 0x1417c18c3.
+bool ScriptCommands::preparesState(const Context& c) const {
+    return !script().stateReady || (rules_.preparesStateAgain && !engine_.style->closeKeepsState && c.marks.wait);
+}
+
+// MESSAGE while a jump runs, from 0x1401913cf on: the text is only written down, and counts as read.
+void ScriptCommands::messageInJump(Context& c, const ShownText& text, int32_t voice) {
+    Script& s = script();
+    ShownBlock& shown = c.shown;
+    const auto place = [&] { return static_cast<size_t>(shown.index); };
+    c.records.commit();  // 0x140198d70
+    shown.what = ShownBlock::kMessage;
+    shown.texts[place()] = text;
+    forgetTextsBehind(shown, shown.index);
+    shown.numbers[place()] = c.textNumber;
+    forgetNumbersBehind(shown, shown.index);
+    if (voice != 0) {
+        c.voice = voice;
+        c.voiceLine = c.line;
+    }
+    bool nextLogs = false;
+    if (c.marks.cont) {
+        // The next command is read with this very context, and only its place put back: its line and its text's number stay
+        // (CARTAGRA.exe puts the number back, too), and the text of this message counts as read now.
+        const int32_t position = c.position, next = c.next, number = c.textNumber;
+        if (c.fetch() == op(Op::MESSAGE)) {
+            c.operands().u16();
+            c.readTexts();
+            nextLogs = c.operands().messageMarks().log;
+        }
+        c.position = position;
+        c.next = next;
+        if (rules_.jumpKeepsTextNumber) c.textNumber = number;
+    }
+    const bool noHistory = c.read(kVarNoHistory) != 0;
+    const bool wait = c.marks.wait;
+    if (preparesState(c) && (!rules_.preparesOnlyWhenStopped || !c.running) && (!noHistory || !wait) && !c.marks.log && !nextLogs) {
+        s.prepareState();
+    }
+    ShownBlock& saved = s.toSave.shown;
+    if (rules_.preparedIndexFollows && c.undoPending != 0) saved.index = shown.index;
+    saved.texts[place()] = text;
+    forgetTextsBehind(saved, shown.index);
+    saved.numbers[place()] = c.textNumber;
+    forgetNumbersBehind(saved, shown.index);
+
+    if (c.marks.finish) {
+        if (wait || s.stateReady) {
+            s.pushHistory();
+        } else if (c.undoPending != 0) {
+            s.pushUndo();
+        }
+        c.endBlock();
+        c.voice = 0;
+    } else if (!c.marks.cont || wait) {
+        if (wait) {
+            if (noHistory) {
+                s.pushHistory();
+            } else if (!engine_.style->closeKeepsState) {
+                s.dropPreparedState();
+            }
+        }
+        shown.index = std::min(shown.index + 1, ShownBlock::kTexts - 1);
+        shown.windowFrom = shown.index;
+        if (noHistory) c.voice = 0;
+    } else {
+        shown.index = std::min(shown.index + 1, ShownBlock::kTexts - 1);
+        if (!c.marks.log && s.stateReady && !s.mainContext.blockWaited) saved.index = s.mainContext.shown.windowFrom + 1;
+    }
+    s.mainContext.leaveText();  // 0x140189ec0
+    ++s.jumpTexts;
+    c.write(kVarTypingSpeed, rules_.typingSpeedAfterJump);
+    c.write(kVarOpenFrames, 0);
+    for (int i = 0; i < 10; ++i) {
+        PictureRecord& face = c.records.picture(engine_.screen().facesGroup(), i);
+        if (face.picture != 0) face.reset();  // 0x140181510
+    }
+    shown.jumpedTo = shown.index;  // CARTAGRA.exe
 }
 
 // ---- 37 to 39, 42: the window -------------------------------------------------------------------------------------------
@@ -228,6 +637,330 @@ void ScriptCommands::fadeWindow(Context& c) {
     const int32_t alpha = c.operands().i16();
     const int32_t frames = c.operands().i16();
     engine_.messageWin().window.alpha.glide(alpha, s.mayShorten() ? 0 : frames, 0);
+}
+
+// ---- 40, 41: SELECT, CLOSE_WINDOW -----------------------------------------------------------------------------------------
+
+// Case 40: I the variable for the answer, I the choice's number, I its id, U the text number of its first item, S per language,
+// I (SelectWin::operand), I the number of items. CARTAGRA.exe in 0x1401ee3f0 at 0x1401f4600, read whole.
+void ScriptCommands::select(Context& c) {
+    Script& s = script();
+    MessageWin& win = engine_.messageWin();
+    SelectWin& window = engine_.selectWin();
+    SystemData& data = engine_.systemData();
+    const bool closesWindow = engine_.style->choiceClosesWindow;
+    if (s.jumping()) {
+        // A choice always ends a jump.
+        if (closesWindow) {
+            win.close(1, false);
+            win.choiceNext = true;
+        }
+        s.jumpState = 2;
+        c.repeat();
+        return;
+    }
+    if (s.restoringOrLoaded() && !closesWindow && c.windowOnShow) {
+        // The block before the choice goes back into the window.
+        Context before = Context::light(c);
+        const int entry = s.historyCount() - 2;
+        if (entry >= 0 && s.readHistoryEntry(before, entry)) {
+            for (int i = 0; i <= before.shown.index; ++i) {
+                win.show(before.shown.texts[static_cast<size_t>(i)].text);
+                win.runNested();  // 0x1400c7570
+            }
+            win.held = 0;
+        }
+    }
+    // CARTAGRA.exe: while a scene is replayed from the list of endings, its choices answer themselves as they were answered on the
+    // way to that ending, unless variable 26041 asks for this one.
+    bool answersItself = false;
+    if (rules_.endingsAnswerChoices) {
+        const Task* endings = engine_.findTask("task::EndingList");  // 0x140fa8770
+        answersItself = endings && endings->startedWithParents();
+    }
+    if (c.read(kVarAsksChoice) != 0) {
+        answersItself = false;
+        c.write(kVarAsksChoice, 0);
+    }
+    const auto chosen = [&](int32_t n) { return answersItself ? data.chosenBeforeEnd(n) : data.chosen(n); };
+
+    OperandReader& in = c.operands();
+    const int32_t variable = in.i16();
+    int32_t number = in.i16();
+    c.choice.id = in.i16();
+    const int32_t firstText = in.u16();
+    const ShownText text = c.readTexts();
+    const int32_t operand = in.i16();
+    const int32_t items = in.i16();
+
+    if (c.isMain()) {
+        // The first of its texts that has been read, for "this line may be skipped".
+        s.lastScript = s.mainContext.scriptNumber();
+        s.lastNumber = firstText;
+        for (int32_t i = 0; i < items; ++i) {
+            if (c.machine().readFlags.isRead(s.mainContext.scriptNumber(), firstText + i)) {
+                s.lastNumber = firstText + i;
+                break;
+            }
+        }
+    }
+    if (!s.restoringOrLoaded() && !s.jumpedBack) {
+        // The same choice again and again keeps every answer under a number of its own.
+        int32_t& repeat = c.choice.repeat;
+        if (number == c.choice.number) {
+            const int last = chosen(repeat + number);
+            for (int32_t i = 0; i < repeat; ++i) {
+                if (chosen(i + number) == last) {
+                    --repeat;
+                    break;
+                }
+            }
+            if (repeat < items) {
+                ++repeat;
+            } else {
+                number = -1;
+            }
+        } else {
+            repeat = 0;
+        }
+    }
+    c.choice.number = number;
+    // `_select_count`: a group of choices counts together. (For the number -1 the exe looks one byte before its table, at a part of
+    // the undo ring's count that is 0, and adds the count of group 0, which is 0 in a game without the file; here: no group.)
+    const size_t place = static_cast<size_t>(number);
+    if (number >= 0) {
+        const int group = place < s.choiceGroupPlaces.size() ? static_cast<int8_t>(s.choiceGroupPlaces[place]) : -1;
+        number += group < 0 ? c.choice.repeat : static_cast<int8_t>(c.choice.groupCounts[static_cast<size_t>(group)]);
+    }
+    s.marks.goOnAnswer = 0;
+    c.jumpPointKind = 1;
+    c.shown.what = ShownBlock::kChoice;
+    c.shown.texts[0] = text;
+    c.marks = {};
+    c.makersLine = 0;
+
+    int32_t selected = 0;
+    if ((!s.restoringOrLoaded() && !s.jumpedBack) || s.fromSave) {
+        if (number >= 0) selected = std::max(0, chosen(number));
+    } else {
+        selected = c.choice.item;
+        c.choice.item = 0;
+    }
+    if (answersItself) {
+        c.write(variable, engine_.style->firstChoiceNumber + selected);
+        return;
+    }
+    if (closesWindow) {
+        win.close(0, false);
+        win.choiceNext = true;
+    }
+    window.operand = operand;
+    window.setup(variable, number, firstText, text.text);
+    window.select(selected);
+    if (closesWindow && c.shown.index == 0) win.textsOff();
+    win.pageMode = 0;
+    c.running = c.notAtEnd = false;
+}
+
+// Case 41: I frames = 20 (-2: 20, too; -1: the texts alone go, at once), B the script goes on if a WAIT follows.
+void ScriptCommands::closeWindow(Context& c) {
+    Script& s = script();
+    MessageWin& win = engine_.messageWin();
+    if (c.read(kVarWindowStaysClosed) == 1) c.write(kVarWindowStaysClosed, 2);
+    if (c.read(kVarWindowStaysOpen) == 0) win.staysOpen = false;
+    c.windowOnShow = false;
+    c.makersLine = 0;
+    const auto emptyFaces = [&] {
+        for (int i = 0; i < 10; ++i) c.records.picture(engine_.screen().facesGroup(), i).reset();
+    };
+    if (s.jumping() || c.read(kVarReadingAhead) != 0) {
+        if (!engine_.style->closeKeepsFaces) emptyFaces();
+        // A block without an end ends here.
+        Context& all = s.mainContext;
+        if (!all.marks.finish && !c.shown.texts[0].text[0].empty() && c.read(kVarNoHistory) == 0) {
+            for (int i = 0; i <= c.shown.index; ++i) {
+                c.machine().readFlags.mark(all.scriptNumber(), c.shown.numbers[static_cast<size_t>(i)]);
+            }
+            ++all.shown.index;
+            if (s.stateReady) s.toSave.shown.index = all.shown.windowFrom + 1;
+            all.marks.undo = false;
+            s.pushHistory();
+            all.endBlock();
+        }
+        all.records.commit();  // 0x140198d70
+        return;
+    }
+    const auto windowSeen = [&] {  // 0x140032170
+        const Image& window = win.window;
+        return window.stateNow() != -1 && window.visible &&
+               (window.alpha.state != Fader<int>::Rising || window.alpha.delay == 0.0f);
+    };
+    // The text on show is typed to its end first.
+    const bool lines = std::any_of(win.reveals.begin(), win.reveals.end(), [](const TextReveal& r) { return r.running(); });
+    if (win.startedWithParents() && windowSeen() && lines) {
+        c.repeat();
+        return;
+    }
+    if (c.read(kVarNoHistory) == 0 && !c.marks.finish && !c.shown.texts[0].text[0].empty()) {
+        c.marks.undo = false;
+        s.pushHistory();
+        c.endBlock();
+        c.marks = {};
+    }
+    if (win.startedWithParents() && win.usesPhases && win.phase() == Task::Phase::Close) return;  // 0x1401ad880
+    if (win.startedWithParents() && win.window.fadesOut() && !s.mayShorten()) return;             // 0x140138e70
+    if (!win.startedWithParents() || !windowSeen()) return;
+    int32_t frames = c.operands().i16(20);
+    const bool goesOn = c.operands().s8() != 0;
+    if (frames == -1) {
+        win.textsOff();
+        emptyFaces();
+        return;
+    }
+    if (frames == -2) frames = 20;
+    if (win.startedWithParents() && (!win.usesPhases || win.phase() == Task::Phase::Run) &&  // 0x14017b680
+        (!win.window.fadesOut() || s.mayShorten())) {
+        if (s.jumping() || s.mayShorten()) frames = 0;
+        win.close(frames, goesOn);
+    }
+    if (!engine_.style->closeKeepsFaces) emptyFaces();
+    Walk walk(c);
+    const int next = walk.next();
+    if (next == op(Op::SELECT)) win.choiceNext = true;
+    if (!goesOn || next != op(Op::WAIT)) c.running = false;
+}
+
+// ---- 43: LOG_BEGIN ------------------------------------------------------------------------------------------------------
+
+// Case 43: B the voice's channel, U voice, S per language, M: a line without the message window (LogVoice). CARTAGRA.exe,
+// LUNARiA.exe and AIR.exe have the same but for the lines about the fastest skipping and rewinding.
+void ScriptCommands::logBegin(Context& c) {
+    Script& s = script();
+    RunMarks& m = s.marks;
+    MessageWin& win = engine_.messageWin();
+    LogVoice& line = engine_.logVoice();
+    ShownBlock& shown = c.shown;
+    // A message on show that goes on and has the mark "log" holds this line already. The exe finds the marks from the last
+    // language's text and misses them where that one is empty (0x140192def: it then reads half of the text's length, 0).
+    const int languages = std::min<int>(c.machine().dialect().languages, static_cast<int>(ShownText{}.text.size()));
+    const size_t lastLanguage = static_cast<size_t>(std::max(languages, 1) - 1);
+    for (int i = 0; i < s.mainContext.shown.index; ++i) {
+        const ShownText& text = s.mainContext.shown.texts[static_cast<size_t>(i)];
+        if (text.text[0].empty() || text.text[lastLanguage].empty()) continue;
+        const MessageMarks marks = s.mainContext.marksBehind(text);  // 0x1401ad830
+        if (marks.cont && marks.log) return;
+    }
+    const int32_t channel = c.operands().s8();
+    int32_t voice = c.operands().u16();
+    if (c.read(kVarReadingAhead) != 0) {
+        // Only the voice is wanted.
+        if (voice != 0) {
+            SoundChannel::Request request;
+            request.id = voice;
+            request.mode = -1;
+            engine_.sound->voice(0).play(request);  // 0x140154f20
+        }
+        return;
+    }
+    const auto place = [&] { return static_cast<size_t>(shown.index); };
+    shown.what = ShownBlock::kLogLine;
+    shown.texts[place()] = c.readTexts();
+    shown.numbers[place()] = c.textNumber;
+    c.marks = c.operands().messageMarks();
+    if (!c.marks.cont) c.voice = voice;
+    if (voice != 0) c.voiceLine = c.line;
+    if (shown.texts[place()].text[0].empty() && c.read(kVarNoHistory) == 0) c.endBlock();
+    shown.jumpedTo = shown.index;  // CARTAGRA.exe
+    // Not in a jump: there the line's marks stay those of the last one.
+    const LogVoice::Marks marks{c.marks.undo, c.marks.wait, c.marks.cont, c.marks.finish, c.marks.log};
+
+    if (c.marks.cont) {
+        line.marks = marks;
+        // The line belongs to the message on show: only its text is kept.
+        ShownBlock& saved = s.toSave.shown;
+        saved.texts[place()] = shown.texts[place()];
+        forgetTextsBehind(saved, shown.index);
+        saved.numbers[place()] = c.textNumber;
+        forgetNumbersBehind(saved, shown.index);
+        // (No bound in the exe, as in MESSAGE.)
+        shown.index = std::min(shown.index + 1, ShownBlock::kTexts - 1);
+        return;
+    }
+    if (s.jumping()) {
+        line.begin(0, false, false);
+        return;
+    }
+    if (!s.skipsLine()) {
+        m.fastestSkip = false;  // not in Kanon.exe, where nothing ever sets it
+        m.skipAsked = false;
+        m.skipping = false;
+    }
+    if (s.restoringOrLoaded()) win.close(-1, false);
+    Keys& keys = engine_.input->keys;
+    Pointers& pointers = engine_.input->pointers;
+    if (!s.mayGoBack()) {
+        m.rewindMode = 0;
+        // CARTAGRA.exe 0x1401de630: the fastest rewinding ends, its key is used up. In Kanon.exe it never runs.
+        m.fastestRewind = false;
+        const bool ran = win.fastRewindFor != 0.0;
+        win.fastRewindFor = win.fastRewindClock = 0.0;
+        if (ran) {
+            keys.use(keys.of(Action::FastestRewindWhileHeld) & keys.held);
+            s.updateRunMarks();
+        }
+    }
+    const int32_t finishes = m.finishText != 0 ? 1 : 0;
+    m.emptyTexts = 0;
+    if (voice > 0) {
+        // The exe lets go of the file of a voice that is left out (0x140156c30): the Loader's business.
+        if (s.maySkipScene() || (rules_.lineDropsVoiceWhenHurrying && m.hurrying)) {
+            voice = -1;
+            engine_.scriptSounds().stopVoices(8);
+        } else if (s.mayGoBack() && ((keys.isHeld(Action::RewindWhileHeld) && engine_.clock->counter() - win.rewindSince >= 12.0) ||
+                                     m.rewindMode != 0 || pointers.rewindAmount(m.swipe != 0) >= 0.6f)) {
+            voice = -1;
+        } else {
+            SoundChannel& first = engine_.sound->voice(0);
+            if (!first.load(voice)) {
+                c.repeat();
+                m.finishText = finishes;
+                return;
+            }
+            if (first.busy()) first.fadeOutStop(8);  // 0x140155db0
+            line.play(channel, voice);
+            const Point start = pointers[0].start;
+            const bool onWindow = start != Point{-1.0f, -1.0f} && win.areas.at(start) == 1;  // 0x1401b1680
+            if (!s.maySkipScene() && !keys.isHeld(Action::RewindWhileHeld) &&
+                (!onWindow || pointers.rewindAmount(m.swipe != 0) == 0.0f)) {
+                s.askForVoices(c);
+            }
+        }
+    }
+    c.logTextNumber = c.textNumber;
+    c.textPending = false;
+    m.finishText = finishes;
+    line.marks = marks;
+
+    // How the line ends: at once with a LOG_END whose mode is below 0; tasks that run over messages may stand between.
+    bool endsAtOnce = false, tasksBetween = false;
+    Walk walk(c);
+    const int next = walk.next();
+    if (next == op(Op::TASK)) {
+        const Task* task = s.askedTask(walk.copy);
+        if (task && task->overMessages) {
+            int after = walk.next();
+            while (after == op(Op::TASK)) after = walk.next();
+            tasksBetween = after == op(Op::LOG_END);
+        }
+    } else if (next == op(Op::LOG_END)) {
+        endsAtOnce = walk.copy.operands().i16() < 0;
+    }
+    Screen& screen = engine_.screen();
+    if (!endsAtOnce && screen.anythingPending() && (!screen.opening() || screen.takenOver())) {
+        c.records.commit();
+        draw(c, 0, 0, -1, -1, -1, -1, false);
+    }
+    line.begin(voice, endsAtOnce, tasksBetween);
 }
 
 // ---- 44, 46, 47: the log's line, voices -----------------------------------------------------------------------------------
@@ -540,26 +1273,9 @@ void ScriptCommands::task(Context& c) {
 
 // Case 130 CHAR_VOLUME: I set. The player's volumes go back into their set, and those of the new set become the ones in use.
 void ScriptCommands::charVolume(Context& c) {
-    Script& s = script();
     const int32_t set = c.operands().i16();
     if (c.volumeSet == set) return;
-    const auto row = [](std::vector<std::vector<int8_t>>& sets, int32_t i) -> std::vector<int8_t>& {
-        if (i < 0 || static_cast<size_t>(i) >= sets.size()) fail("Luca System: CHAR_VOLUME names a set the game has not");
-        return sets[static_cast<size_t>(i)];
-    };
-    const int characters = engine_.style->voiceVolumes;  // cDefine +0x458, 0x1416405a8
-    const auto count = [&](const std::vector<int8_t>& r) { return std::min(static_cast<int>(r.size()), characters); };
-    if (s.playerQuarterDb.size() < static_cast<size_t>(characters)) s.playerQuarterDb.resize(static_cast<size_t>(characters));
-    if (s.gameQuarterDb.size() < static_cast<size_t>(characters)) s.gameQuarterDb.resize(static_cast<size_t>(characters));
-    std::vector<int8_t>& old = row(s.playerVolumeSets, c.volumeSet);
-    for (int i = 0; i < count(old); ++i) old[static_cast<size_t>(i)] = static_cast<int8_t>(s.playerQuarterDb[static_cast<size_t>(i)]);
-    const std::vector<int8_t>& game = row(s.gameVolumeSets, set);
-    const std::vector<int8_t>& player = row(s.playerVolumeSets, set);
-    for (int i = 0; i < count(game); ++i) {
-        s.gameQuarterDb[static_cast<size_t>(i)] = game[static_cast<size_t>(i)];
-        // The exe reads the player's row without looking at its length; both rows are as long (params.hpp).
-        if (static_cast<size_t>(i) < player.size()) s.playerQuarterDb[static_cast<size_t>(i)] = player[static_cast<size_t>(i)];
-    }
+    changeVolumeSet(c.volumeSet, set);
     c.volumeSet = set;
 }
 
@@ -802,28 +1518,12 @@ void ScriptCommands::sound(Context& c) {
 }
 
 // The pad's vibration: 0x140286cb0(0x141074300, strength, frames, -, 1.0, -, loops, pause, 0, 0) and 0x140286dc0
-// (CARTAGRA.exe 0x1402e9db0, 0x1402e9ea0; framework.md "Pad vibration").
-// TODO(pad rumble): the record 0x141074300 and its step in the main loop are not ported yet (wanted.md: PadRumble). Until
-// then VIB_PLAY and VIB_STOP only end the sounds that belong to a rumble.
-void ScriptCommands::padRumble(float /*strength*/, int /*frames*/, int /*loops*/, int /*pause*/, int /*delay*/) {}
-void ScriptCommands::padRumbleStop() {}
+// (CARTAGRA.exe 0x1402e9db0, 0x1402e9ea0; framework.md "Pad vibration"). The exe hands the strength over and overwrites it with 1.0.
+void ScriptCommands::padRumble(float /*strength*/, int frames, int loops, int pause, int delay) {
+    engine_.rumble().start(frames, loops, pause, delay, false, false);
+}
+void ScriptCommands::padRumbleStop() { engine_.rumble().stop(); }
 
-// ---- TODO: not ported yet. These members of ScriptCommands are declared in script.hpp for this file and have no body, so
-// that nothing links before they are written (addresses Kanon.exe / CARTAGRA.exe; tasks-commands-flow.md has what was read):
-//   message()             case 36, MESSAGE; read up to the voice's file, see the notes
-//   select()              case 40, SELECT
-//   closeWindow()         case 41, CLOSE_WINDOW
-//   logBegin()            case 43, LOG_BEGIN
-//   movie()               case 119, MOVIE: 0x1402d2230 / 0x1403354d0, hands a Movie::Command to Movie::play()
-//   sceneReplayEnd()      case 131: empty in Kanon.exe; CARTAGRA.exe, LUNARiA.exe and AIR.exe have code
-//   saveThumbnail()       case 132: the same
-//   prefetchTexture()     case 133, TEXTURE_PREFETCH
-//   closePreloadedFile()  case 134, CLOSE_PRELOAD_FILE
-//   CLEAR_UNDO_INFO (135), BACKJUMP_LOG_RESTORE_POINT (136) of CARTAGRA.exe and SummerPocketsRB.exe: no case in command()
-//   ownCommand()          0x1402f8800 / 0x14035bcd0 (LUNARiA.exe 0x1402e4b40, AIR.exe 0x1402f7520 with HAIKEI_SET; LOOPERS.exe's
-//                         COUNTER_SET, OWN_COUNTER_WAIT, SCRIPTLINE, LOG_PAUSE)
-//   jumpPoint(), atEnd(), scriptForTask(): 0x14018b810 / 0x1401ec030, cases 24, 25, 28, and the start of 0x14018de40
-//   print(), dialog(), log(), textLeft() 0x140189ec0, scriptBegins(), readFlagsReset(), runningThrough() 0x140095c60
-//   gameValue(), setGameValue() 0x1402f4090 / 0x140357a70, taskValuesReset(), call(), taskValue() (CARTAGRA.exe 0x1402031f0)
+// The rest is in commands_flow2.cpp: MOVIE (119), 131 to 135, LOOPERS.exe's commands and what the machine asks its host for.
 
 }  // namespace nyan::luca

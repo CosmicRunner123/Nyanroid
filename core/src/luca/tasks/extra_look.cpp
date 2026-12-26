@@ -1,0 +1,69 @@
+#include "nyan/luca/tasks/extra_look.hpp"
+
+namespace nyan::luca {
+
+ExtraLookRules extraLookRulesFor(LucaGame game) {
+    switch (game) {
+        case LucaGame::Kanon: return {true, 60008, 60009, 60004, {0, 88, 0, 0, 1280, 50}, {64120, 64120}};
+        case LucaGame::Air: return {true, 60011, 60012, 0, {445, 76, 0, 720, 390, 60}, {64001, 64007}};
+        // SummerPocketsRB.exe and LOOPERS.exe: not checked in either.
+        default: return {};
+    }
+}
+
+ExtraLook::ExtraLook(Services& services)
+    : hints{GuideButtons(services), GuideButtons(services), GuideButtons(services), GuideButtons(services)},
+      services_(services),
+      rules_(extraLookRulesFor(services.game)) {}
+
+void ExtraLook::placeTitle(PicturePointer<ImageRef>& which, int number, int y) {
+    if (which) which->setPart(0.0f, static_cast<float>(y), 0.0f, static_cast<float>(number * 120), 421, 120);
+}
+
+void ExtraLook::showTitleBelow(int number) {
+    placeTitle(titleBelow, number, services_.height);
+    if (titleBelow) titleBelow->show();
+}
+
+void ExtraLook::open(ImageList& front, int number) {
+    const auto opened = [&](int id) {
+        Image* const made = front.open(id);
+        return made ? front.track(*made) : PicturePointer<Image>();
+    };
+    const auto cellOf = [&](const PicturePointer<Image>& sheet) {
+        return sheet ? front.track(front.add(*sheet)) : PicturePointer<ImageRef>();
+    };
+    if (rules_.known) {
+        if (number >= 0) {
+            frame = opened(rules_.frame);
+            parts = opened(rules_.parts);
+            if (rules_.strip != 0) stripPicture = opened(rules_.strip);
+            title = cellOf(parts);
+            titleBelow = cellOf(parts);
+            for (PicturePointer<ImageRef>& cell : cells) cell = cellOf(parts);
+            if (number == 0) {
+                strip = cellOf(rules_.strip != 0 ? stripPicture : parts);
+                const std::array<int, 6>& s = rules_.stripPart;
+                if (strip) {
+                    strip->setPart(static_cast<float>(s[0]), static_cast<float>(s[1]), static_cast<float>(s[2]), static_cast<float>(s[3]),
+                                   s[4], s[5]);
+                    strip->show();
+                }
+            }
+            placeTitle(title, number, 0);
+            placeTitle(titleBelow, number, services_.height);
+            if (title) title->show();
+        }
+        sign = opened(rules_.sign[services_.width == 1280 ? 0 : 1]);
+    }
+    hints[kLeft].setUp(GuideButtons::kLeft);
+    hints[kRight].setUp(GuideButtons::kRight);
+    for (const auto& [row, side] : {std::pair{kLeftBelow, GuideButtons::kLeft}, std::pair{kRightBelow, GuideButtons::kRight}}) {
+        GuideButtons& below = hints[row];
+        below.setUp(side);
+        // (The exe reads the fader's start value; setUp() has just put it.)
+        below.place.y.put(static_cast<float>(services_.height) + below.place.y.value());
+    }
+}
+
+}  // namespace nyan::luca

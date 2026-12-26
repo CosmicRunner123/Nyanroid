@@ -6,9 +6,13 @@
 
 #include "nyan/luca/tasks/message_win.hpp"
 
+#include <algorithm>
+#include <string_view>
+
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/frame_clock.hpp"
+#include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
@@ -21,6 +25,16 @@
 namespace nyan::luca {
 
 namespace {
+
+constexpr int op(Op o) { return static_cast<int>(o); }
+
+// 0x1400c2f80 of AIR.exe: the word starts with that, capitals or not.
+bool beginsWith(std::string_view word, std::string_view start) {
+    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) : c; };
+    return word.size() >= start.size() &&
+           std::equal(start.begin(), start.end(), word.begin(), [&](char x, char y) { return low(x) == low(y); });
+}
+bool sameWord(std::string_view a, std::string_view b) { return a.size() == b.size() && beginsWith(a, b); }
 
 // The sound of a question that opens: SYSSE 2 (0x140154f20 on 0x140f47140 with 2, 1.0, -1, 0).
 constexpr int kQuestionSound = 2;
@@ -42,10 +56,21 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         break;
     case LucaGame::Lunaria:
     case LucaGame::Loopers:  // not checked in LOOPERS.exe: LUNARiA.exe's, the nearest in time
+        rules.facesArePlaced = false;
+        rules.goOnEndsAutoMode = true;
+        rules.voiceDropsWhenHurrying = true;
+        rules.heldYOpensLogAbove = true;
         rules.fastKeysStopJumps = true;
+        rules.fastestModes = true;
+        rules.readTextsOn = 0;
+        rules.signAtLogEnd = true;
+        rules.nameGapEnglish = -7;
         break;
     case LucaGame::Air:
         rules.fastKeysStopJumps = true;
+        rules.fastestModes = true;
+        rules.textFadesUntimed = true;
+        rules.voiceDropsWhenHurrying = true;
         rules.backNeedsWait = true;
         rules.blockEndLooksAhead = true;
         rules.endNeedsWait = true;
@@ -53,13 +78,29 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:  // not checked in SummerPocketsRB.exe: CARTAGRA.exe's, as everywhere in the script's part
         rules.fastKeysStopJumps = true;
+        rules.fastestModes = true;
+        rules.nameStandsBeside = true;
+        rules.messageEndsRunModes = true;
+        rules.voiceDropsWhenHurrying = true;
+        rules.goesOnWithVoice = true;
+        rules.restoredPagesGoOn = true;
+        rules.scrollWaitsForTyping = true;
         rules.jumpNotesUnread = true;
         rules.jumpEndsSkipping = true;
         rules.jumpHasOwnText = true;
         rules.menusByVariables = true;
+        rules.runModesKnowWaits = true;
+        rules.menusWithoutMessage = true;
         rules.endNeedsWait = true;
         rules.musicEndsLook = true;
         rules.typingSpeedUnset = true;
+        rules.savingNeedsRest = true;
+        rules.typingSpeedFromZero = true;
+        rules.fastestSkipByPages = true;
+        rules.swipeStepsBySine = true;
+        rules.shortcutPicture = 0xf879;
+        rules.faceMaskByScript = true;
+        rules.facesInScenarioLayer = true;
         break;
     default:
         break;
@@ -76,9 +117,37 @@ bool MessageWin::nothingAsked() const {
 // TODO: the Options struct has no name for this setting yet (config_file.hpp); until it has, the setting counts as 0.
 bool MessageWin::jumpsToChoicesOnly() const { return false; }
 
-// AIR.exe 0x1401e35c0 (1154 bytes): walks the commands behind the message with the look-ahead context.
-// TODO: not ported. Until it is, AIR.exe's "last choice" is never refused by it.
-bool MessageWin::endsWithoutWait() { return false; }
+// AIR.exe 0x1401e35c0: whether this message's block runs into something other than its waiting closing message. From the main
+// context on, over the messages up to the closing one (finish without cont); its "wait" is the answer. Anything else that stops
+// the look, a task over the messages, AllOut and the end roll among it, means: no wait. AIR.exe only.
+bool MessageWin::endsWithoutWait() {
+    if (marks.finish) return !marks.wait;
+    if (marks.wait || !marks.cont) return false;
+    Script& script = engine_.script();
+    Context& look = script.look;
+    look.copyLight(script.context());  // 0x140181ec0
+    for (;;) {
+        const int fetched = look.fetch();
+        if (look.command() != op(Op::MESSAGE)) {
+            if (fetched == op(Op::END) || look.command() < 0) return true;
+            if (look.runOwn()) continue;  // 0x14018ce50
+            const int command = look.command();
+            if (command == op(Op::VOICE) || command == op(Op::DRAW) || command == op(Op::MESSAGE_WAIT) || command == op(Op::SE))
+                continue;
+            // INIT to QUAKE but WAIT: the pictures' commands.
+            if (command >= op(Op::INIT) && command <= op(Op::QUAKE) && command != op(Op::WAIT)) continue;
+            if (command != op(Op::TASK)) return true;
+            const Task* task = script.askedTask(look);
+            if (!task || task->overMessages || sameWord(task->name(), "task::AllOut") || beginsWith(task->name(), "task::EndRoll"))
+                return true;
+            continue;
+        }
+        look.operands().i16();
+        look.readTexts();
+        const MessageMarks next = look.operands().messageMarks();
+        if (next.finish && !next.cont) return !next.wait;
+    }
+}
 
 // The keys, the side buttons of the mouse and the flicks outside the window that ask for "next choice" and "last choice".
 // A message that goes on into the next one is finished first (run mode 2), and the question comes when it stands.
@@ -237,7 +306,7 @@ void MessageWin::askJumpBack() {
 
 // Slot 19, Kanon.exe 0x1401d8c60: in a capture the window is drawn at the scenario's step, and at its own only if nothing
 // keeps it out (+0x2110, +0x2131).
-// TODO: the step numbers are Kanon.exe's 1 and 5; CARTAGRA.exe 0x14023cd70 was not compared.
+// CARTAGRA.exe 0x14023cd70 the same.
 void MessageWin::drawForCapture(DrawStep step) {
     if (step != DrawStep::Scene && (step != DrawStep::Message || value2110 != 0 || value2131)) return;
     draw(step);
@@ -299,14 +368,7 @@ bool MessageWin::rebuild() {
 // script forgets which text it saw last.
 void MessageWin::markRead() {
     Script& script = engine_.script();
-    Context& context = script.context();
-    if (textOnShow) {
-        for (int i = 0; i <= context.shown.index; ++i) {
-            const int32_t number = context.shown.numbers[static_cast<size_t>(i)];
-            // 0x14015d9a0 on the script's record, written out in the exe: a number without a flag is passed over.
-            if (number >= 0) context.machine().readFlags.mark(context.scriptNumber(), number);
-        }
-    }
+    if (textOnShow) markBlockRead();
     blockNumbers.fill(-1);
     script.lastNumber = -1;
     script.lastScript = -1;
@@ -402,25 +464,9 @@ void MessageWin::endMessage() {
         script.setVariable(kVarPagesAlone, 0);
         if (rules_.typingSpeedUnset) script.setVariable(kVarTypingSpeed, -1);
         engine_.tasks->forEach([](Task& task) { task.onNewLine(); });
-        laidOutRestoring = false;  // not in Kanon.exe: CARTAGRA.exe +0x666f4, LUNARiA.exe +0x3c988, AIR.exe +0x46b70
+        pageRestored = false;  // not in Kanon.exe: CARTAGRA.exe +0x666f4, LUNARiA.exe +0x3c988, AIR.exe +0x46b70
     }
     if (script.movieComesNext()) script.setVariable(kVarMovieNext, 1);
 }
-
-// ---- not ported yet: see "unfinished" in tasks-message-2.md. Each of these is a function of the exe that this file owns; they
-// throw, so that nothing runs on a function that looks finished and is not.
-
-namespace {
-[[noreturn]] void notPorted(const char* what) { fail(std::string("luca: message window: not ported yet: ") + what); }
-}  // namespace
-
-void MessageWin::prepareDraw() { notPorted("slot 3, Kanon.exe 0x1401d8c90"); }
-void MessageWin::afterCapture() { notPorted("slot 17, Kanon.exe 0x1401d8ff0"); }
-void MessageWin::draw(DrawStep) { notPorted("slot 18, Kanon.exe 0x1401d9190 with 0x1401d99f0"); }
-void MessageWin::onEnd() { notPorted("slot 25, Kanon.exe 0x1401dad50"); }
-void MessageWin::show(const std::array<std::u16string, 3>&) { notPorted("show, Kanon.exe 0x1401dbd50"); }
-void MessageWin::prepareText() { notPorted("prepareText, Kanon.exe 0x1401dafb0"); }
-bool MessageWin::close(int, bool) { notPorted("close, Kanon.exe 0x1401db360"); }
-void MessageWin::takeFaces() { notPorted("takeFaces, Kanon.exe 0x1401dcfe0"); }
 
 }  // namespace nyan::luca

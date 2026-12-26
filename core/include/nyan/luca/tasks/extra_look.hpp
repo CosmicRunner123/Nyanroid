@@ -1,0 +1,64 @@
+#pragma once
+
+// What every page behind the title's "extras" shows of the pages' common look, and its four rows of hints (part of class
+// task::cExtraBase: Kanon.exe +0xdf8 to +0x3b97 and +0x5fc0 to +0x6373). A page has it as a member and calls open() at the
+// beginning of its MAIN; the captions and digits of "how much has been seen" are ExtraBase::openSeenPictures().
+//
+// Offsets are Kanon.exe's.
+
+#include <array>
+
+#include "nyan/luca/guide_buttons.hpp"
+#include "nyan/luca/image_list.hpp"
+#include "nyan/luca/services.hpp"
+
+namespace nyan::luca {
+
+// Where the exes differ.
+struct ExtraLookRules {
+    // CARTAGRA.exe 0x1400d2560 and LUNARiA.exe 0x14007b6a0 have other pictures in other places.
+    // TODO, not ported: with them open() sets up only the rows of hints.
+    bool known = false;
+    int frame = 0;  // the picture of the frame's pieces
+    int parts = 0;  // of the pages' titles and other cells
+    // The strip under the title of page 0: its picture (0 = a cell of `parts`), place, corner in the picture, size.
+    int strip = 0;
+    std::array<int, 6> stripPart{};
+    // The last one: as the screen is 1280 wide, or not.
+    std::array<int, 2> sign{};
+};
+ExtraLookRules extraLookRulesFor(LucaGame game);
+
+class ExtraLook {
+public:
+    // The rows: left and right for the page, left and right for the list one screen lower.
+    enum Row { kLeft, kRight, kLeftBelow, kRightBelow };
+
+    explicit ExtraLook(Services& services);
+
+    // `front`: the list its pictures go into. `number`: which page it is, the row of its title in the sheet; below 0: only
+    // the sign and the hints. Kanon.exe 0x14007be70 without 0x14007c3a0 to 0x14007c9a0 (ExtraBase::openSeenPictures),
+    // AIR.exe 0x14007c5b0.
+    void open(ImageList& front, int number);
+    // The title one screen lower comes up with the list: placed again and shown. Kanon.exe 0x14007cb50, in AIR.exe in line.
+    void showTitleBelow(int number);
+
+    std::array<GuideButtons, 4> hints;   // +0xdf8, +0x1960, +0x24c8, +0x3030
+    PicturePointer<ImageRef> title;      // +0x5fc0: 421 x 120
+    PicturePointer<ImageRef> titleBelow; // +0x5ff8
+    // Cells of `parts` that the page cuts itself. +0x6030, +0x6068, +0x60a0, +0x60d8.
+    std::array<PicturePointer<ImageRef>, 4> cells;
+    PicturePointer<ImageRef> strip;      // +0x6110: only on page 0
+    PicturePointer<Image> frame;         // +0x6180
+    PicturePointer<Image> parts;         // +0x61b8
+    PicturePointer<Image> stripPicture;  // +0x61f0
+    PicturePointer<Image> sign;          // +0x6340
+
+private:
+    void placeTitle(PicturePointer<ImageRef>& which, int number, int y);
+
+    Services& services_;
+    ExtraLookRules rules_;
+};
+
+}  // namespace nyan::luca

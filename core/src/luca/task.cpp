@@ -1052,6 +1052,7 @@ void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimis
         tasks.runFibers();
         tasks.afterFibers();
     }
+    host.afterTasks();
     tasks.host().setDrawOffset({0.0f, 0.0f});
     tasks.prepareDraw();
     const bool backdrop = tasks.rules().drawsBackdrop;

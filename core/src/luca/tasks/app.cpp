@@ -15,6 +15,7 @@
 #include "nyan/luca/tasks/boot_logo.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/exit.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 
@@ -53,6 +54,13 @@ bool App::drawsOverBars() {
 // Kanon.exe 0x14015a4a0: everything the system data hold goes back (0x14015a540), the CG table is read (0x14001ea90). The
 // exe also writes the data once to know their size (0x140b9d6ac), which only its buffer needs.
 void App::resetSystemData() {
+    engine_.systemData().reset();
+    VariableStore& variables = engine_.script().context().variables;
+    std::fill(variables.systemBits.begin(), variables.systemBits.end(), uint8_t{0});
+    std::fill(variables.systemBytes.begin(), variables.systemBytes.end(), uint8_t{0});
+    std::fill(variables.systemShorts.begin(), variables.systemShorts.end(), uint16_t{0});
+    std::fill(variables.systemInts.begin(), variables.systemInts.end(), 0);
+    engine_.scriptMachine().strings.names = systemDataNames(*engine_.exe, engine_.game);
     engine_.scriptMachine().resetReadFlags();
     GameFiles& files = *engine_.files;
     if (const std::optional<int> table = files.find(FileKind::Scripts, files.rules().galleryTable)) {
@@ -67,7 +75,8 @@ void App::resetSystemData() {
 void App::init() {
     // The exe: its threads' priority (0x140507ddc = 0), no IME.
     resetSystemData();
-    readSystemData();
+    systemContent_ = engine_.saveDataMan().readSystemSave().value_or(Bytes());
+    takeSystemData(systemContent_);
     // Then the exe sorts the picture archives into groups by their names (0x1400ce900), reads the tone curves and sets the
     // levels of three system sounds: GameFiles (FileRules::systemSoundLevels) and TextureStore::loadToneCurves() have that.
     registerChildren();
@@ -104,9 +113,11 @@ void App::registerChildren() {
 
 // Kanon.exe 0x1402d6c40: all INITs are over.
 void App::afterAllInits() {
-    // The second reading (0x14015c030 with 1) and the exe's buffer for the file, filled once (0x14015aa80 into 0x1412230e8).
-    readSystemData();
-    systemWritten_ = systemDataBytes();
+    // The second reading (0x14015c030 with 1), after which the content is let go. The exe also makes the data once here, for the
+    // size of its buffer (0x1412230e8).
+    engine_.systemData().readAgain();
+    takeSystemData(systemContent_);
+    systemContent_.clear();
     // config.dat once more for the tasks' own records (0x1402cfce0): readSettings() gives them out when it is called with
     // the tasks there.
     readSettings();
@@ -116,24 +127,20 @@ void App::afterAllInits() {
 // the window closes) is left out.
 void App::main() {
     Dialog& dialog = engine_.dialog();
-    const std::string systemFile = saveContentName(save_number::kSystem);
-    const auto broken = [&] {
-        const Bytes file = engine_.saves().read(systemFile);
-        return !file.empty() && !unpackSaveFile(file);
-    };
-    if (broken()) {
-        while (broken()) {
+    // Damaged system data (state 2, 0x14028c0c0): the question is whether to look once more. Yes reads the file again until it
+    // is a good one; no goes on with none, and the next save deletes the damaged one first.
+    SaveDataMan& saves = engine_.saveDataMan();
+    if (saves.systemState() == SaveState::Broken) {
+        while (saves.systemState() == SaveState::Broken) {
             dialog.ask(Dialog::kQuestion, dialog.fixedText(FixedText::SystemDataBroken));
             dialog.rightClickCancels = false;
             while (dialog.startedWithParents()) Fiber::yield();
             if (dialog.answer != 1) break;
-            // The file is opened anew and, if it can be written, begun again: 0x140289c30, 0x14028b430, 0x14015a4a0,
-            // 0x14015c030, and SaveDataMan writes it (0x1401e4fa0; here at once).
-            resetSystemData();
-            systemRead_ = false;
-            engine_.saves().remove(systemFile);
-            readSystemData();
-            writeSystemData();
+            if (std::optional<Bytes> content = saves.readSystemSave()) {
+                resetSystemData();
+                takeSystemData(*content);
+                saves.keepSystemData();
+            }
         }
         readSettings();
         engine_.fonts->setFace(engine_.options->font, false);
@@ -291,19 +298,8 @@ struct NameLists {
 };
 }  // namespace
 
-// Kanon.exe 0x140289c30, 0x14028b430 (the file, with its head "SAVEDATA"), 0x14015c030.
-void App::readSystemData() {
-    Bytes content;
-    if (!systemRead_) {
-        const Bytes file = engine_.saves().read(saveContentName(save_number::kSystem));
-        if (!file.empty()) {
-            if (std::optional<Bytes> data = unpackSaveFile(file)) content = std::move(*data);
-        }
-        systemWritten_ = content;
-        systemRead_ = true;
-    } else {
-        content = systemWritten_;
-    }
+// Kanon.exe 0x14015c030.
+void App::takeSystemData(const Bytes& content) {
     ScriptMachine& machine = engine_.scriptMachine();
     NameLists names(machine.strings);
     engine_.systemData().read(content, {engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists});
@@ -315,13 +311,6 @@ Bytes App::systemDataBytes() {
     ScriptMachine& machine = engine_.scriptMachine();
     NameLists names(machine.strings);
     return engine_.systemData().write({engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists});
-}
-
-bool App::writeSystemData() {
-    Bytes content = systemDataBytes();
-    if (!engine_.saves().write(saveContentName(save_number::kSystem), packSaveFile(content, false))) return false;
-    systemWritten_ = std::move(content);
-    return true;
 }
 
 }  // namespace nyan::luca

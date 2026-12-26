@@ -2,18 +2,22 @@
 
 // cScript: the second half of Script::showRecords(), Kanon.exe 0x1401fbe30 (CARTAGRA.exe 0x140260ce0, LUNARiA.exe
 // 0x1401f8f90, AIR.exe 0x140201bb0), from 0x1401fe838 to its end, and Script::findPlace(), 0x140189fc0. The first half
-// (showRecords() itself, script_state.cpp) calls the three parts in the order they stand here. Read in Kanon.exe; what was compared with the other
-// exes is said at each function. Not checked in LOOPERS.exe, not checked in SummerPocketsRB.exe.
+// (showRecords() itself, script_state.cpp) calls the three parts in the order they stand here. Read in Kanon.exe and compared
+// with the other three; what differs is in RecordForm and ScriptRules. Not checked in LOOPERS.exe, not checked in
+// SummerPocketsRB.exe.
 
 #include <algorithm>
 #include <bit>
+#include <memory>
 
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/screen_records.hpp"
+#include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/task.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 
 namespace nyan::luca {
@@ -52,9 +56,11 @@ void Script::showPictureRest(int group, int index) {
     ImageWorld& world = *engine_.images;
 
     // The scale (0x1401fe83a): not when the picture stays, a kept scale runs and goes to what the record says.
+    const bool centre = mainContext.records.form().keepsScaleCentre;  // CARTAGRA.exe, LUNARiA.exe: the centre counts, too
     const Zoom& zoom = image.scale;
     if ((image.picture != r.picture && !image.asked.update) || (zoom.frames == 0.0f && zoom.quake == 0.0f && zoom.breath == 0.0f) ||
-        zoom.keep == 0 || zoom.to.x != r.scaleX || zoom.to.y != r.scaleY) {
+        zoom.keep == 0 || zoom.to.x != r.scaleX || zoom.to.y != r.scaleY ||
+        (centre && (zoom.to.centreX != static_cast<float>(r.scaleCentreX) || zoom.to.centreY != static_cast<float>(r.scaleCentreY)))) {
         image.asked.zoom.centreMode = r.centreMode;  // +0xfb0
         image.asked.zoom.x = r.scaleX;               // +0xfb4
         image.asked.zoom.y = r.scaleY;
@@ -73,6 +79,10 @@ void Script::showPictureRest(int group, int index) {
                     image.askZoom(static_cast<int16_t>(m.frames), m.x, m.y, 3, cx, cy, 0, aboveKind(m.kind), kUnset);
                 }
             }
+        }
+        if (centre) {  // behind the movements: LUNARiA.exe 0x1401fc493, CARTAGRA.exe 0x1402646b1; in the screen's pixels
+            image.asked.zoom.centreX = static_cast<float>(world.toScreenX(static_cast<int>(r.scaleCentreX)));
+            image.asked.zoom.centreY = static_cast<float>(world.toScreenY(static_cast<int>(r.scaleCentreY)));
         }
     }
 
@@ -96,12 +106,14 @@ void Script::showPictureRest(int group, int index) {
 
     // The custom move (0x1401ff4a5). One that runs already with the same number and data: the picture only counts as
     // updated (+0xfad).
+    const int64_t data = mainContext.records.form().wideCustomMoves ? static_cast<int64_t>(r.custom.data)
+                                                                  : static_cast<int32_t>(r.custom.data);
     if (r.custom.id == 0) {
         if (image.custom.id != 0) askNoCustomMove(image);
     } else if (image.custom.id == r.custom.id && image.custom.data == static_cast<int32_t>(r.custom.data)) {
         image.asked.update = true;
     } else {
-        commands_.customMove(mainContext, group, index, r.custom.id, static_cast<int32_t>(r.custom.data), false, true, 0);  // 0x1402f8890
+        commands_.customMove(mainContext, group, index, r.custom.id, data, false, true, 0);  // 0x1402f8890
     }
 
     image.asked.clip = r.scissor;  // +0x1618
@@ -113,10 +125,8 @@ void Script::showPictureRest(int group, int index) {
         if (kindOf(m.kind) == 7) {
             const float x = (m.a * static_cast<float>(world.width())) / static_cast<float>(static_cast<int16_t>(world.scriptWidth));
             const float y = (m.b * static_cast<float>(world.height())) / static_cast<float>(static_cast<int16_t>(world.scriptHeight));
-            // TODO(luca, wanted from Screen): shakeForEver() takes whole pixels; the exe hands over the fractions x and y here
-            // (0x1401ff648). They are whole numbers whenever the screen is as large as the script's (Kanon.exe, AIR.exe).
             screen.shakeForEver(group, index, static_cast<int16_t>(m.frames), static_cast<int16_t>(static_cast<int>(m.x)),
-                                static_cast<int>(x), static_cast<int>(y), static_cast<int16_t>(static_cast<int>(m.y)), 0.0f,
+                                x, y, static_cast<int16_t>(static_cast<int>(m.y)), 0.0f,
                                 static_cast<int16_t>(aboveKind(m.kind)), slot);
         } else {
             screen.endShakeForEver(group, index, slot);
@@ -266,9 +276,7 @@ void Script::showMotions(bool everything) {
                     const float ry = static_cast<float>(world.toScreenY(m.b)), rx = static_cast<float>(world.toScreenX(m.a));
                     image.askEndlessArc(static_cast<int16_t>(m.frames), static_cast<int>(m.x), static_cast<int>(m.y), rx, ry, slot, 0);  // 0x1401238c0
                 } else if (m0.kind == 4) {
-                    // TODO(luca, wanted from Arc): the exe asks for the arc's mode byte (+0x01) == 3; the port's Arc keeps only
-                    // "not cut by skipping" (mode 1 or 3), so an arc of mode 1 with the same numbers is left alone here.
-                    if (!arc.forEver && arc.keep && same) continue;
+                    if (!arc.forEver && arc.keep == 3 && same) continue;
                     const float ry = static_cast<float>(world.toScreenY(m.b)), rx = static_cast<float>(world.toScreenX(m.a));
                     image.askArc(static_cast<int16_t>(m.frames), static_cast<int>(m.x), static_cast<int>(m.y), rx, ry, slot, 3);  // 0x140123410
                 } else {
@@ -276,9 +284,11 @@ void Script::showMotions(bool everything) {
                 }
             }
 
-            // The picture it hangs on (record +0x78, groups 1 to 7): the one of the same number in that group, or, if that
-            // has no picture, the one before it (0x1402008f3). 0x14020b6b0: with all its parts, without its shakes.
-            if (r.mask != 0 && r.mask < 8) {
+            // The picture it hangs on (record +0x78, group 1 to the one before the faces: 7 in Kanon.exe and CARTAGRA.exe, 8 in
+            // LUNARiA.exe and AIR.exe): the one of the same number in that group, or, if that has no picture, the one before it
+            // (0x1402008f3). 0x14020b6b0: with all its parts, without its shakes. A number below 0 would read in front of the
+            // exe's arrays; here records.picture() refuses it.
+            if (r.mask != 0 && r.mask < groups - 1) {
                 Image* other = nullptr;
                 if (mainContext.records.picture(r.mask, index).picture != 0) other = &screen.picture(r.mask, index);
                 else if (index != 0 && mainContext.records.picture(r.mask, index - 1).picture != 0) other = &screen.picture(r.mask, index - 1);
@@ -293,6 +303,228 @@ void Script::showMotions(bool everything) {
             if (m0.kind == 16) screen.shakeList(group, index, true, m0.frames, 0);
         }
     }
+}
+
+// Kanon.exe 0x140200c9e to 0x1402015ec, inside 0x1401fbe30: the layers once more, for the moves that never end; then every
+// layer that something is asked of takes it, and the scene is committed. Only when everything is shown.
+void Script::showLayerMotions() {
+    Screen& screen = engine_.screen();
+    ImageWorld& world = *engine_.images;
+    for (int index = 0; index < 32; ++index) {
+        const LayerRecord& r = mainContext.records.layers[static_cast<size_t>(index)];
+        Layer& layer = screen.layer(index);
+        const LayerMotion& m0 = r.motion[0];
+        const LayerMotion& m1 = r.motion[1];
+
+        // The arcs (0x140200cd0, 0x140200ef8). Here each slot asks its own motion's kind; but whether slot 1's arc runs
+        // already is asked with the first motion's numbers (exe slip, 0x140200f1d and 0x140201014).
+        const auto arcOf = [&](const LayerMotion& m, int slot) {
+            const Arc& arc = layer.arc[static_cast<size_t>(slot)];
+            const int kind = kindOf(m.kind);
+            if (kind != 3 && kind != 4) {
+                layer.askEndlessArc(0, 0, 0, 0.0f, 0.0f, slot);
+                return;
+            }
+            // For kind 4 the exe asks for "for ever" and mode 3 together, which no arc is (0x140200dda): it always starts anew.
+            if (arc.forEver && (kind == 3 || arc.keep == 3) && arc.frames == static_cast<int16_t>(m0.frames) && arc.from == m0.x &&
+                arc.to == m0.y && arc.radiusX == static_cast<float>(m0.a) && arc.radiusY == static_cast<float>(m0.b))
+                return;
+            const float ry = static_cast<float>(world.toScreenY(static_cast<int>(m.b)));
+            const float rx = static_cast<float>(world.toScreenX(static_cast<int>(m.a)));
+            const int frames = static_cast<int16_t>(m.frames), from = static_cast<int>(m.x), to = static_cast<int>(m.y);
+            if (kind == 3) layer.askEndlessArc(frames, from, to, rx, ry, slot);
+            else layer.askArc(frames, from, to, rx, ry, slot, 3);
+        };
+        arcOf(m0, 0);
+        arcOf(m1, 1);
+
+        // MCSHAKE (kind 7) and QUAKE for ever (kind 15), 0x140201122. A second MCSHAKE counts only behind a first one.
+        const auto shakeOf = [&](const LayerMotion& m, int slot) {
+            screen.shakeForEver(-1, index, static_cast<int16_t>(m.frames), static_cast<int>(m.x), world.partX(m.a), world.partY(m.b),
+                                static_cast<int>(m.y), 0.0f, aboveKind(m.kind), slot);
+        };
+        const auto quakeOf = [&](const LayerMotion& m, unsigned slot) {
+            layer.askQuake(m.a, static_cast<int16_t>(m.frames), static_cast<float>(m.b) / 100.0f, static_cast<int>(m.x), 0, 0,
+                           m.y / 100.0f, slot);
+        };
+        if (kindOf(m0.kind) == 7) {
+            shakeOf(m0, 0);
+            if (kindOf(m1.kind) == 7) shakeOf(m1, 1);
+        } else if (m0.kind == 15 || m1.kind == 15) {
+            if (m1.kind == 15) quakeOf(m1, 1);
+            else layer.shake[1].reset();
+            if (m0.kind == 15) quakeOf(m0, 0);
+            else layer.shake[0].reset();
+        } else {
+            screen.endShakeForEver(-1, index, 0);
+        }
+
+        // SHAKELIST for ever (0x140201368); -1 ends the one there is.
+        screen.shakeList(-1, index, true, m0.kind == 16 ? static_cast<int16_t>(m0.frames) : -1, 0);
+
+        // SCALECOSSIN (0x14020139f): kind 13 with the cosine, 14 with the sine; 13 goes before 14, slot 0 before slot 1. None:
+        // asked for with nothing.
+        const LayerMotion* swing = m0.kind == 13 ? &m0 : m1.kind == 13 ? &m1 : m0.kind == 14 ? &m0 : m1.kind == 14 ? &m1 : nullptr;
+        if (swing) {
+            const int both = static_cast<int16_t>(swing->frames);
+            layer.askSwing(both >> 8, both & 0xff, static_cast<float>(swing->a) / 100.0f, swing->x / 100.0f, swing->kind == 14 ? 1 : 0);
+        } else {
+            layer.askSwing(0, 0, 0.0f, 0.0f, 0);
+        }
+
+        // PEND about z (0x1402014b5), of the first motion alone: kind 9 for ever, 10 so many times and it stays.
+        if (m0.kind == 9) layer.askPend(2, static_cast<int16_t>(m0.frames), -1, static_cast<float>(m0.a), false);
+        else if (m0.kind == 10) layer.askPend(2, static_cast<int16_t>(m0.frames), m0.b, static_cast<float>(m0.a), true);
+        else layer.askPend(2, 0, 0, 0.0f, false);
+    }
+
+    for (int index = 0; index < 32; ++index) {
+        Layer& layer = screen.layer(index);
+        if (!layer.anythingAsked()) continue;  // 0x1401410f0
+        layer.apply();                         // 0x1401413b0
+        layer.prepare();                       // 0x14013eef0
+    }
+    // Not while a loaded place is built up step by step (0x1402015b3), in CARTAGRA.exe not in a jump either.
+    if (rebuildStep == 0 && (jumpState == 0 || !rules().showsWithoutDrawInJump))
+        commands_.draw(mainContext, 0, 0, -1, -1, -1, -1, false);  // 0x140198630
+}
+
+// Kanon.exe 0x140189fc0, CARTAGRA.exe 0x1401ea6a0, LUNARiA.exe 0x140186180, AIR.exe 0x14018b730: the place of a state is looked
+// for by the number of its text, since the script may have been changed after the state was made. The script is walked from its
+// beginning (behind STARTUP_END), or from `before`, an older state of the same script, one command after the other: no jump is
+// followed. What is found goes into `c`: the place, the texts on show, the voice. The exe exchanges the main context's record
+// of the read flags (0x1414d1e08) meanwhile; here the flags are looked up by the script's number.
+bool Script::findPlace(Context& c, const Context* before, bool onlyIfChanged) {
+    Context look(c.machine(), c.rules());  // 0x14015db40
+    if (!look.load(c.scriptNumber())) return false;  // 0x14019ee50
+    ScriptLibrary& scripts = c.machine().scripts();
+    const auto scriptFile = scripts.script(c.scriptNumber());
+    const uint64_t fileValue = scriptFile ? scriptFile->fileValue() : 0;  // 0x1400cf9c0 with 11
+    const ScriptBuildTimes& times = scripts.buildTimes();  // 0x140b9f660, with a place more than times.size() (0x140b9f668)
+    const int32_t buildTime = times.of(c.scriptNumber());
+    const bool timeKnown = c.scriptNumber() > 0 && static_cast<size_t>(c.scriptNumber()) <= times.times.size();
+    // The exe answers -1 here and 1 at the end; nobody tells the two apart.
+    if (onlyIfChanged && timeKnown && c.buildTime == buildTime && !c.placeUnsure && c.fileValue == fileValue) return true;
+
+    ShownBlock& shown = c.shown;
+    int n = 0;  // the text of the block that comes next
+    if (before && before->scriptNumber() == c.scriptNumber() && before->textNumber < c.textNumber) {
+        if (shown.index != 0) {
+            n = std::max(before->shown.index - 1, 0);
+            if (n != 0) shown.texts = before->shown.texts;
+        }
+        look.position = look.next = before->next;
+    }
+    if (n == 0) c.emptyTexts();
+    if (!before && c.textNumber == 0xffff) c.textNumber = shown.numbers.at(static_cast<size_t>(shown.index));
+
+    const auto is = [](int command, Op op) { return command == static_cast<int>(op); };
+    const auto placeHere = [&] { c.position = c.next = look.position; };
+    // The next text belongs to the same block unless this one has the mark "finish". The 16th is written over.
+    const auto textIsOver = [&](const MessageMarks& marks) {
+        if (marks.finish) n = 0;
+        else if (n + 1 < ShownBlock::kTexts) ++n;
+    };
+    const bool byNumber = rules().findsTextsByNumber;
+    int found = 0;
+    for (;;) {
+        const int command = look.fetch();  // 0x1401816c0
+        OperandReader& in = look.operands();
+        if (is(command, Op::MESSAGE)) {
+            if (byNumber && c.choice.id != -1) continue;
+            int32_t voice = in.u16();
+            const ShownText text = look.readTexts();
+            const MessageMarks marks = in.messageMarks();  // 0x1401b03b0
+            // The state's variables, not those of the walk. The first is cut to 16 bits.
+            if (const uint16_t base = static_cast<uint16_t>(c.read(kVarVoiceBase)); base != 0) voice = base + c.read(kVarVoiceOffset);
+            if (byNumber) {
+                for (int i = 0; i < shown.textsRead; ++i) {
+                    if (look.textNumber != shown.numbers.at(static_cast<size_t>(i))) continue;
+                    shown.texts.at(static_cast<size_t>(i)) = text;
+                    if (i == 0) c.voice = voice;
+                    if (c.textNumber == look.textNumber) {
+                        if (voice != 0) c.voice = voice;
+                        c.voiceLine = look.line;
+                        placeHere();
+                    }
+                    ++found;
+                }
+                if (found >= shown.textsRead && (shown.textsRead != 0 || rules().noTextEndsSearch)) break;
+                continue;
+            }
+            shown.texts[static_cast<size_t>(n)] = text;
+            for (size_t i = static_cast<size_t>(n) + 1; i < shown.texts.size(); ++i) shown.texts[i] = {};
+            if (n == 0) c.voice = 0;
+            shown.numbers[static_cast<size_t>(n)] = look.textNumber;
+            textIsOver(marks);
+            if (voice != 0) {
+                c.voice = voice;
+                c.voiceLine = look.line;
+            }
+            if (look.textNumber == c.textNumber) {
+                placeHere();
+                if (c.choice.id == -1) break;
+            } else if (c.choice.id == -1 && c.textNumber <= look.textNumber && !marks.cont) {
+                // The number is gone: the end of the block that has a later one.
+                placeHere();
+                break;
+            }
+        } else if (is(command, Op::LOG_BEGIN)) {
+            in.s8();  // read and dropped
+            const int32_t voice = in.u16();
+            shown.texts[static_cast<size_t>(n)] = look.readTexts();
+            // The number that is looked for, not the line's own (exe, 0x14018af49).
+            if (!byNumber) shown.numbers[static_cast<size_t>(n)] = c.textNumber;
+            textIsOver(in.messageMarks());
+            if (look.textNumber == c.textNumber) {
+                if (voice != 0) c.voiceLine = look.line;
+                c.voice = voice;
+                placeHere();
+                if (c.choice.id == -1) break;
+            }
+        } else if (is(command, Op::LOG_END)) {
+            n = 0;
+        } else if (is(command, Op::SELECT)) {
+            if (shown.what != ShownBlock::kChoice) continue;
+            in.i16();
+            in.i16();
+            const int32_t id = in.i16();
+            in.u16();
+            if (c.choice.id < 0 || c.choice.id != id) continue;
+            shown.texts[0] = look.readTexts();
+            placeHere();
+            break;
+        } else if (is(command, Op::TASK)) {
+            if (look.textNumber != c.textNumber) continue;
+            if (look.textPending) placeHere();
+            if (Task* task = askedTask(look)) task->scriptCommandAhead(c, look);  // 0x1401ae4e0, slot 80
+            break;
+        } else if (look.textPending && look.textNumber == c.textNumber) {
+            placeHere();
+            // A script whose last command has the number that is looked for, and no SELECT with the choice's: the exe comes back
+            // to the end for ever. No script ends so (END has no number), and here it is over.
+            if (c.choice.id == -1 || command < 0) break;
+        } else if (command < 0) {
+            break;  // the end: the state keeps its place
+        }
+    }
+    c.buildTime = buildTime;
+    c.fileValue = fileValue;
+    c.placeUnsure = false;
+    return true;
+}
+
+// Kanon.exe 0x1401ae4e0, CARTAGRA.exe 0x14020ee60: the task that a TASK command names, by its number from 1 on; the number is
+// kept in the context. nullptr (and nothing kept) if there is none. A missing number names none.
+Task* Script::askedTask(ScriptVm& vm) {
+    OperandReader& in = vm.operands();
+    const int32_t number = in.i16();
+    if (!in.present() || number < 1) return nullptr;
+    Task* task = engine_.tasks->byScriptNumber(number);
+    if (task) {
+        if (Context* context = vm.asContext()) context->taskNumber = number;
+    }
+    return task;
 }
 
 }  // namespace nyan::luca

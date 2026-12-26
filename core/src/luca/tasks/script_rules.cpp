@@ -1,5 +1,4 @@
-// What the games' scripts and screens do differently, one function for each kind of rules.
-#include "nyan/luca/tasks/screen.hpp"
+// What the games' scripts do differently. (The screen's rules are in screen.cpp.)
 #include "nyan/luca/tasks/script.hpp"
 
 namespace nyan::luca {
@@ -15,22 +14,32 @@ ScriptRules kanonScript() {
 
 ScriptRules airScript() {
     ScriptRules r;
+    r.findsTextsByNumber = true;
+    r.goesBackOncePerFrame = r.fastRewindGoesOn = true;
     r.lineEndUsesRewindInput = true;
     r.rebuildWaitsForPictures = true;
     r.lineDropsVoiceWhenHurrying = true;
     r.slowWhenPicturesGo = true;
     r.slowExceptFrames = 6;
+    r.noTextEndsSearch = true;
     r.shakeListNotWhenSkipping = true;
     r.customMoveGroup = 2;
+    r.wipeHasEdge = true;
     r.datePicture = ScriptRules::DatePicture::Air;
     return r;
 }
 
 ScriptRules lunariaScript() {
     ScriptRules r;
+    r.findsTextsByNumber = true;
+    r.goesBackOncePerFrame = r.fastRewindGoesOn = true;
     r.lineEndUsesRewindInput = true;
     r.customMoveList = true;
+    r.wipeHasEdge = true;
     r.jumpEndsWaits = true;
+    r.noTextEndsSearch = true;
+    r.edgeWidth = 1920, r.edgeHeight = 1080;
+    r.facesAskPlaces = true;
     r.rebuildWaitsForPictures = true;
     r.lineDropsVoiceWhenHurrying = true;
     r.alwaysSetsSepia = true;
@@ -39,11 +48,21 @@ ScriptRules lunariaScript() {
 
 ScriptRules cartagraScript() {
     ScriptRules r;
+    r.findsTextsByNumber = true;
+    r.goesBackOncePerFrame = r.fastRewindGoesOn = true;
+    r.preparesOnlyWhenStopped = true;
+    r.endingsAnswerChoices = true;
+    r.taskValuesKnowRunning = true;
+    r.preparedIndexFollows = false;
+    r.jumpKeepsTextNumber = true;
     r.skipStopMarksUnread = true;
     r.voiceWaitsForFastRewind = true;
     r.lineEndUsesRewindInput = true;
     r.tasksFirstAfterJump = true;
+    r.showsWithoutDrawInJump = true;
     r.looksRememberEachTask = true;
+    r.startReleasesJobs = false;
+    r.restoreLooksAtFlip = true;
     r.rebuildWaitsForPictures = true;
     r.preparesStateAgain = true;
     r.lineDropsVoiceWhenHurrying = true;
@@ -53,7 +72,12 @@ ScriptRules cartagraScript() {
     r.alwaysSetsSepia = true;
     r.loadKeepsSecondPlace = true;
     r.moveSkipEnds = true;
+    r.asksKeptMovesOfAllSlots = true;
+    r.pictureThatStays = 65005;
+    r.swingStartsAtRecordsCentre = true;
+    r.facesAskPlaces = true;
     r.wipeHasEdge = true;
+    r.quakeHasSlot = true;
     return r;
 }
 
@@ -70,27 +94,6 @@ ScriptRules scriptRulesFor(LucaGame game) {
         case LucaGame::Unknown: break;
     }
     return kanonScript();
-}
-
-ScreenRules screenRulesFor(LucaGame game) {
-    ScreenRules r;
-    switch (game) {
-        case LucaGame::Air:
-        case LucaGame::Lunaria:
-        case LucaGame::Loopers:  // guess: not checked in LOOPERS.exe
-            r.groups = 9;
-            break;
-        case LucaGame::SummerPocketsRB:  // the groups are Data, the rest a guess: not checked in SummerPocketsRB.exe
-        case LucaGame::Cartagra:
-            if (game == LucaGame::SummerPocketsRB) r.groups = 7;
-            r.layerScaleWaits = true;
-            r.filmsGoOnByVariable = true;
-            r.endsSnow = true;
-            break;
-        case LucaGame::Kanon:
-        case LucaGame::Unknown: break;
-    }
-    return r;
 }
 
 }  // namespace nyan::luca

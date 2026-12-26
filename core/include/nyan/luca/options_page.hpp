@@ -98,6 +98,17 @@ struct OptionsDrawing {
 
     // Draws a knob instead: its place, and whether the row is grey. 0x140bfb4a0 (steps) and 0x140bfb4e0 (slider).
     std::function<void(OptionsPage&, int x, int y, bool grey)> drawKnobOfSteps, drawKnobOfSlider;
+
+    // ---- only CARTAGRA.exe: its options' INIT 0x140365f80 draws these itself (options_menu_cartagra.cpp). Empty: the page's own.
+    // The box behind a name, light and all, into the batch of all of them. 0x140585c30.
+    std::function<void(OptionsPage&, Parts::Rectangles* plain, int x, int y, int w, int h, int light, bool grey, bool joined)> drawBack;
+    // A line above the first row and below each row with OptionsPage::Row::lineBelow, over all values. 0x140585c70.
+    std::function<void(OptionsPage&, int x, int y)> drawRowLine;
+    // Behind a choice and all names, for every choice there is, `index` counted from 0. 0x140c457c0.
+    std::function<void(OptionsPage&, int x, int y, int w, int h, int alpha, int index, bool chosen)> drawBehindChoice;
+    bool noChoiceBox = false;      // 0x140585cb0 has a function that does nothing: no box around the chosen one
+    // The groove of steps, and that of a slider. 0x140585d70, 0x140c45800.
+    std::function<void(OptionsPage&, int x, int y, int w, float part, bool grey)> drawTrackOfSteps, drawTrackOfSlider;
 };
 
 // Where the rows stand on the screen: globals that every page of a game shares (Kanon.exe 0x1404e7ce0 to 0x1404e7d10 and
@@ -166,6 +177,9 @@ struct OptionsPageRules {
     bool languageByIndex = false;
     // A row that comes under a mouse that stays where it is makes no sound.
     bool stillMouseIsQuiet = false;
+    // The boxes behind the names, and what is behind the choices, are drawn before the values (CARTAGRA.exe 0x1400509a0), and
+    // for the rows outside of the window, too; else after them.
+    bool backsFirst = false;
     // A slider has a line below it, as steps have (CARTAGRA.exe 0x14005b480).
     bool lineBelowSlider = false;
     // The box around the chosen one is drawn in colours (OptionsDrawing::boxColours) and not put together from a picture, and
@@ -179,7 +193,7 @@ struct OptionsPageRules {
     // the time makes of it (LUNARiA.exe 0x14004a6a0).
     bool lightNeedsFront = true;
     // A name beside a picture of `icons` has only the room that the picture and OptionsPage::nameNarrower leave, when it is
-    // looked at whether it is too long (CARTAGRA.exe 0x140053e2d); else all of nameWidth (Kanon.exe 0x14004a4e6).
+    // looked at whether it is too long (CARTAGRA.exe 0x140053e2d), and so has a text with sizes in it; else all of nameWidth (Kanon.exe 0x14004a4e6).
     bool iconNarrowsName = false;
     double lightHalf = 45.0;
     double lightBehind = 45.0;
@@ -484,6 +498,9 @@ private:
     void drawParts(Row& row, int y, int value);            // Wrapping
     void drawKnobBox(int x, int y);
     void drawBacks();
+    void drawBehindChoices(Row& row, int y, int value);
+    // The place and width of the box around choice `i` of a row, whose place begins at x.
+    std::array<int, 2> choiceBox(const Row& row, int i, int x) const;
     void drawIcons();
     void drawName(Row& row, int y);
     int lightOf(const Row& row) const;
@@ -492,7 +509,7 @@ private:
     void drawChoiceBox(int x, int y, int w, int h, int alpha);         // 0x14004c6a0
     void drawBar(int x, int y, int w, int h, float at, int thumb);     // 0x14004c950
     void drawTick(Parts::Rectangles& plain, int x, int y, int kind, bool grey);  // 0x14004cc80
-    void drawTrack(int x, int y, int w, float part, bool grey);        // 0x14004ce00
+    void drawTrack(int x, int y, int w, float part, bool grey, bool slider = false);        // 0x14004ce00
 
     Row& at(int index) { return *rows_[static_cast<size_t>(index)]; }
     bool valid(int index) const { return index >= 0 && static_cast<size_t>(index) < rows_.size(); }

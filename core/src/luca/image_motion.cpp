@@ -1,7 +1,9 @@
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/rumble.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <type_traits>
 #include <utility>
 
@@ -753,7 +755,10 @@ void Zoom::set(const MotionFrame& frame, float sx, float sy, float cx, float cy,
     keep = static_cast<int8_t>(mode);
 }
 
-void Zoom::setQuake(int inFrames, float size, int times, int fade, float cx, float cy) {
+void Zoom::setQuake(int inFrames, float size, int times, int fade, float cx, float cy, float motor) {
+    if (rumble && vibration != 0.0f) rumble->stop();
+    vibration = motor;
+    if (rumble && motor != 0.0f) rumble->startList(static_cast<int>(motor));  // the strength as the length (exe)
     fadeRuns = static_cast<int16_t>(fade);
     runs = static_cast<int16_t>(times);
     time = 0.0f;
@@ -843,6 +848,15 @@ void Zoom::step(const MotionFrame& frame, const MotionRules& rules) {
             now = {size, size, from.centreX, from.centreY};
         }
     }
+    if (vibration != 0.0f) {
+        if (quake == 0.0f) {
+            if (rumble) rumble->stop();
+            vibration = 0.0f;
+        } else if (rumble) {
+            if (!rumble->running()) rumble->startList(0);
+            rumble->setStrength((std::max(now.x, now.y) - 1.0f) / vibration);
+        }
+    }
 }
 
 // ---- SHAKE, MCSHAKE, QUAKE ------------------------------------------------------------------------------------------
@@ -854,7 +868,10 @@ void Shake::set(bool uncut, int frames, int count, float sx, float sy, float mot
     if (halfPeriod < 2.0f) halfPeriod = 2.0f;
     sizeX = sx;
     sizeY = sy;
+    if (rumble && vibration != 0.0f) rumble->stop();
     vibration = std::isnan(motor) ? 0.0f : std::fabs(motor);
+    if (rumble && rumble->noShakes) vibration = 0.0f;
+    if (rumble && vibration != 0.0f) rumble->startShake(0);
     elapsed = waveTime = 0.0f;
     length = frames;
     baseX = baseY = 0.0f;
@@ -872,6 +889,8 @@ void Shake::setEndless(int frames, int count, float sx, float sy, int pauseFrame
     swings = std::max(1.0f, static_cast<float>(count));
     const float half = std::max(1.0f, static_cast<float>(frames) / swings);
     if (halfPeriod != half || sizeX != sx || sizeY != sy || length != frames || pause != pauseFrames) {
+        // It ends the vibration of the shake before it, and never starts one of its own (exe).
+        if (rumble && vibration != 0.0f) rumble->stop();
         vibration = std::isnan(motor) ? 0.0f : std::fabs(motor);
         halfPeriod = half;
         sizeX = sx;
@@ -933,7 +952,10 @@ void Shake::setQuake(const MotionRules& rules, int type, int frames, float size,
         halfPeriod = static_cast<float>(frames);
         length = frames;
     }
+    if (rumble && vibration != 0.0f) rumble->stop();
     vibration = std::isnan(motor) ? 0.0f : motor;
+    if (rumble && rumble->noShakes) vibration = 0.0f;
+    if (rumble && vibration != 0.0f) rumble->startShake(static_cast<int>(halfPeriod));
     wave = 1;
     delay = 0.0;
     last = -1.0;
@@ -971,6 +993,7 @@ void Shake::reset() {
     elapsed = waveTime = 0.0f;
     halfPeriod = 0.0f;
     dying = false;
+    if (rumble && vibration != 0.0f) rumble->release();
     vibration = 0.0f;
     skipTest = 0;
 }
@@ -1115,13 +1138,23 @@ void Shake::step(const MotionFrame& frame, const MotionRules& rules) {
         }
     }
     if (state == Off) {
+        if (rumble && vibration != 0.0f) rumble->release();
         vibration = 0.0f;
         skipTest = 0;
     }
 }
 
-void ShakeList::set(std::vector<Key> keys, bool loop) {
+void ShakeList::set(std::vector<Key> keys, bool loop, float motor) {
     if (keys.empty()) return;
+    if (rumble) {
+        if (vibration != 0.0f) rumble->stop();
+        vibration = rumble->noShakes ? 0.0f : motor;
+        if (vibration != 0.0f) {
+            int all = 0;
+            for (const Key& key : keys) all += key.frames;
+            rumble->startList(all);
+        }
+    }
     keys_ = std::move(keys);
     next_ = 0;
     moving_ = false;
@@ -1133,10 +1166,22 @@ void ShakeList::set(std::vector<Key> keys, bool loop) {
 void ShakeList::stop() {
     x = y = 0.0f;
     active = false;
+    if (rumble && vibration != 0.0f) rumble->stop();
+    vibration = 0.0f;
 }
 
 void ShakeList::step(const MotionFrame& frame) {
-    if (!active) return;
+    if (!active) {
+        if (vibration != 0.0f) stop();
+        return;
+    }
+    move(frame);
+    // The larger way of the two in whole pixels.
+    if (active && vibration != 0.0f && rumble)
+        rumble->setStrength(static_cast<float>(std::max(std::abs(static_cast<int>(x)), std::abs(static_cast<int>(y)))) / vibration);
+}
+
+void ShakeList::move(const MotionFrame& frame) {
     if (moving_) {
         elapsed_ = later(elapsed_, frame.step);
         const float length = static_cast<float>(frames_);
@@ -1152,7 +1197,8 @@ void ShakeList::step(const MotionFrame& frame) {
     elapsed_ = 0.0f;
     if (next_ == keys_.size()) {
         if (!again) {
-            stop();
+            x = y = 0.0f;
+            active = false;  // the vibration ends in the next frame (exe)
             return;
         }
         next_ = 0;

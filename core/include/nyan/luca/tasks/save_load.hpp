@@ -108,6 +108,9 @@ public:
         newest_ = mode() != 0 && quickLoadFound ? newestOfAll : newestPlace;
         lastLoaded = -1;
     }
+    // SaveDataMan, for the chapter of a save: the size of the page's texts in the first language, 0 before INIT. The exe reads
+    // +0xe00 whatever the language is (Kanon.exe 0x1402f80b6, CARTAGRA.exe 0x14035b5d7).
+    int textSizeForSave() const { return textSize_[0]; }
     // A question is open that the save under the cursor belongs to (+0x8b48, 49, 4a).
     bool asking() const { return asksToSave_ || asksToLoad_ || asksToDelete_; }
     // A save is being loaded, and its picture grows over the screen (+0x101f8). Pictures don't move meanwhile (screen.md 973).

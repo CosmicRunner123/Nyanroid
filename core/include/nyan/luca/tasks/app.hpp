@@ -86,13 +86,10 @@ public:
     void readSettings();
     // The exe's end (Kanon.exe 0x1402bbc49, CARTAGRA.exe 0x14031fe0c): config.dat as it was last built, without comparing.
     void writeSettingsAtEnd();
-    // The system data from its file (Kanon.exe 0x140289c30, 0x14028b430, 0x14015c030), and into it (0x14015aa80 into the
-    // buffer 0x1412230e8, written by SaveDataMan's thread in the exe).
-    void readSystemData();
+    // The system data as the game goes on with them (Kanon.exe 0x14015c030), and as they are to be written (0x14015aa80).
+    // Reading and writing the file is SaveDataMan's.
+    void takeSystemData(const Bytes& content);
     Bytes systemDataBytes();
-    bool writeSystemData();
-    // What the file held when it was last read or written, for SceneStage::systemDataChanged().
-    const Bytes& systemDataWritten() const { return systemWritten_; }
 
     // The window is to close (+0xdc8; the window procedure sets it at WM_CLOSE): Exit opens with its question.
     void askToClose() { closeAsked_ = true; }
@@ -124,8 +121,7 @@ private:
     Bytes config_, configWritten_, config2_, config2Written_;
     bool settingsBuilt_ = false;
     int settingsFrames_ = 0;
-    Bytes systemWritten_;
-    bool systemRead_ = false;
+    Bytes systemContent_;  // of the file (0x141220f88), between INIT and the end of all INITs
 
     friend class Engine;
 };

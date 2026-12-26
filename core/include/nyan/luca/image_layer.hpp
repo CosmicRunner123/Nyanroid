@@ -151,6 +151,9 @@ public:
     // Skips one step of the messages: the list animations of pictures listen to it (Kanon.exe 0x1400955d0).
     std::function<bool()> skipsOneText;
 
+    // The pad's vibration, which shakes start (rumble.hpp). Set before the first picture is made; nullptr = none.
+    PadRumble* rumble = nullptr;
+
     // Wipes, masks and the renders pictures are merged into (picture_effects.hpp): image_draw.cpp needs it. Set by who makes it.
     PictureEffects* effects = nullptr;
     // The render of the script's task that stands in for the mask picture of this number, nullptr = none: of the last shown one
@@ -178,12 +181,15 @@ public:
 
     int width() const { return services.width; }
     int height() const { return services.height; }
-    // Script pixels to screen pixels: of whole numbers (Kanon.exe 0x140078c10, 0x140078d00, 0x140138c90, 0x140138d20) and of
-    // fractions (0x1401ad4f0, 0x1401ad460).
+    // Script pixels to screen pixels: of whole numbers (Kanon.exe 0x140078c10, 0x140078d00) and of fractions (0x1401ad4f0,
+    // 0x1401ad460).
     int toScreenX(int v) const;
     int toScreenY(int v) const;
     int toScreenX(float v) const;
     int toScreenY(float v) const;
+    // Without cutting, as the shakes take them: Kanon.exe 0x140138c90, 0x140138d20.
+    float partX(int v) const;
+    float partY(int v) const;
     SplinePath::Scale splineScale() const { return {width(), height(), scriptWidth, scriptHeight}; }
 };
 

@@ -37,21 +37,35 @@ void letGo(const FiberTask& task) {
 ExtraRules extraRulesFor(LucaGame game) {
     ExtraRules rules;
     switch (game) {
-        case LucaGame::Kanon: break;
+        case LucaGame::Kanon:
+            rules.seenLook = ExtraRules::SeenLook::TwoCaptions;
+            rules.captionPicture = 60009;
+            rules.digitPicture = 60008;
+            rules.englishCaption = true;
+            rules.digitsMove = true;
+            break;
         case LucaGame::Cartagra:  // 0x1400d24d0, 0x14002dec0, 0x14002cad0
             rules.pictures = {60003, 60019, 60016, 60017, 60018, 60021, 0};
             rules.music = -1;
+            rules.seenLook = ExtraRules::SeenLook::TopRight;
+            rules.captionPicture = rules.digitPicture = 60017;
             rules.wakesLists = true;
             break;
         case LucaGame::Lunaria:  // 0x14007b600, 0x140025280, 0x140023ee0
             rules.pictures = {60014, 60028, 60049, 60029, 60011, 60012, 60013};
             rules.music = 100001;
+            rules.seenLook = ExtraRules::SeenLook::LanguageCaption;
+            rules.captionPicture = 60029;
+            rules.digitPicture = 60011;
             rules.sceneGroups = 9;
             break;
         case LucaGame::Air:  // 0x140079e10, 0x140023a40, 0x140022420
             rules.pictures = {60027, 60011, 60012, 0, 0, 0, 0};
             rules.music = 0;
             rules.sceneGroups = 9;
+            rules.seenLook = ExtraRules::SeenLook::TwoCaptions;
+            rules.captionPicture = 60012;
+            rules.digitPicture = 60011;
             rules.ownFade = true;
             rules.writesVariable0 = true;
             break;
@@ -97,6 +111,8 @@ void ExtraBase::playMusic(int number) {
 int ExtraBase::percentSeen(int group) {
     const int left = unseen(group);
     const int all = total(group);
+    // (LUNARiA.exe 0x14007cb70 and CARTAGRA.exe 0x1400d3b00 ask first; the others divide by it.)
+    if (all == 0 && rules_.seenLook != ExtraRules::SeenLook::TwoCaptions) return left != 0 ? 1 : 0;
     if (all == 0) fail("Luca System: a page's group has nothing in it");  // the exe divides by it
     const int percent = (all - left) * 100 / all;
     return percent == 0 && all != left ? 1 : percent;

@@ -959,8 +959,34 @@ bool ItemSelect::turnTo(int to, bool sound, bool asNeighbour, bool toEdge, int f
 }
 
 // Kanon.exe 0x140235720, CARTAGRA.exe 0x14029ae20, LUNARiA.exe 0x140230ef0, AIR.exe 0x1402387f0. CARTAGRA.exe can also fade from
-// one page to the next (list +0x24d8 = 2), but nothing in it asks for that.
+// one page to the next (turnStyle 2), which its title does.
 bool ItemSelect::turning() {
+    if (fadingTurn.on) {
+        // Page 0 for a number below it, as the exe's walk along its list of pages does; one behind the last is a crash there.
+        const auto strengthOf = [&](int number) -> AskedFader<int>& {
+            if (number >= pageCount_) fail("Luca System: a page behind the last one fades in");
+            return pages[static_cast<size_t>(std::max(number, 0))]->strength;
+        };
+        const double passed = services_.clock->counter() - fadingTurn.since;
+        if (fadingTurn.half == 0) {
+            if (passed < static_cast<double>(fadingTurn.outFrames)) {
+                strengthOf(page).put(static_cast<int>(255.0 - passed * 255.0 / static_cast<double>(fadingTurn.outFrames)));
+                return true;
+            }
+            fadingTurn.since = services_.clock->counter();
+            strengthOf(page).put(255);
+            fadingTurn.half = 1;
+            turnTo(fadingTurn.to, false, false, fadingTurn.toEdge, 0);
+            strengthOf(fadingTurn.to).put(0);
+            strengthOf(fadingTurn.to).glide(255, fadingTurn.inFrames);
+        }
+        if (fadingTurn.half == 1) {
+            if (services_.clock->counter() - fadingTurn.since < static_cast<double>(fadingTurn.inFrames / 2)) return true;
+            fadingTurn.half = 0;
+        }
+    }
+    const bool faded = fadingTurn.on;
+    if (target == kUnset) fadingTurn.on = false;
     if (target == kUnset) return false;
     lastInput = services_.clock->now();
     slideX.stepsWhenAsked = false;
@@ -977,8 +1003,11 @@ bool ItemSelect::turning() {
     Page& from = currentPage();
     page = target;
     target = kUnset;
-    slideX.put(page * (pageWidth != 0 ? pageWidth : services_.width));
-    slideNeighbour.put(0);
+    fadingTurn.on = false;
+    if (!faded) {
+        slideX.put(page * (pageWidth != 0 ? pageWidth : services_.width));
+        slideNeighbour.put(0);
+    }
     turnSide = 0;
     Page& here = currentPage();
     if (onTurned) onTurned(from, here);

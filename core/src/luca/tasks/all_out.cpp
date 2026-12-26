@@ -38,10 +38,12 @@ AllOutRules allOutRulesFor(LucaGame game) {
     return rules;
 }
 
-// The exe's constructor also sets +0xdbb (CARTAGRA.exe +0xd2b), which nothing reads. Its slot 26 (Kanon.exe 0x140357360,
+// The exe's constructor sets +0xdbb (CARTAGRA.exe +0xd2b): the player can't hide the window to look at the picture. Its slot 26 (Kanon.exe 0x140357360,
 // CARTAGRA.exe 0x1403c4a90, LUNARiA.exe 0x140354a80, AIR.exe 0x1403570d0) sets the volume while a manual is open back to full
 // (0x1405216d0), which changes nothing: no sound is marked for it (sound.md).
-AllOut::AllOut(Engine& engine) : Task(*engine.tasks), engine_(engine), rules_(allOutRulesFor(engine.game)) {}
+AllOut::AllOut(Engine& engine) : Task(*engine.tasks), engine_(engine), rules_(allOutRulesFor(engine.game)) {
+    rule(TaskRule::NoPictureLook) = true;
+}
 
 void AllOut::emptyScene(Context& context) {
     ScriptCommands& commands = engine_.script().commands();

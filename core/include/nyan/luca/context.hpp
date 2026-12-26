@@ -56,7 +56,7 @@ inline constexpr int32_t kVarNotOnlyVoiced = 26028;     // with kVarReadingAhead
 inline constexpr int32_t kVarOldPictureMoves = 26032;   // the old picture is drawn anew in every frame of a wipe
 inline constexpr int32_t kVarMusicNotHeard = 26033;     // BGM doesn't mark the music as heard
 inline constexpr int32_t kVarFullLayersCut = 26034;     // a layer as large as the screen cuts pictures like any other
-inline constexpr int32_t kVarMouseStays = 26035;        // the mouse pointer doesn't hide by itself
+inline constexpr int32_t kVarHidesMouse = 26035;        // the mouse cursor hides by itself while the script has the input
 inline constexpr int32_t kVarPicturesAtOnce = 26039;    // DRAW takes all pictures in one frame, however long it takes
 inline constexpr int32_t kVarRunsWhileHidden = 26040;   // the script runs on while the window is hidden
 inline constexpr int32_t kVarSystemDataAtEnd = 26044;   // c: the end writes the system data and doesn't ask for a save
@@ -229,6 +229,8 @@ public:
     ShownText readTexts();
     // The marks behind the last language of a text in the script. Kanon.exe 0x140189520, CARTAGRA.exe 0x1401e9cb0.
     MessageMarks marksBehind(const ShownText& text) const;
+    // The byte that holds them, 0 = none: a caller without defaults (Kanon.exe in 0x1402f6b50).
+    uint8_t markByteBehind(const ShownText& text) const;
     // A message block is over. Kanon.exe 0x1401a1270, CARTAGRA.exe 0x1402025b0, LUNARiA.exe 0x14019ded0, AIR.exe 0x1401a38d0.
     void endBlock();
     void emptyTexts();  // its first part: the 16 texts alone

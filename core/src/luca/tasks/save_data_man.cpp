@@ -12,6 +12,7 @@
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/save_stream.hpp"
+#include "nyan/luca/save_text.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
@@ -21,15 +22,11 @@
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 
-// task::cSaveDataMan. tasks-saves.md has the table of its functions. What is not here:
-//   TODO Kanon.exe 0x1402f8010 and 0x1402f6b50 (CARTAGRA.exe 0x14035b530, 0x1403594b0): the chapter and the text a save's
-//        .info shows. Both need the text class to lay a string out and read it back; until then the pages are empty.
-//   TODO Kanon.exe 0x1401e25c0: the save into place 202 when the graphics card is lost.
-//   TODO Kanon.exe 0x1401e5360, 0x1401e54f0: the system data and number 255 get a picture file, one of the game's own
-//        small pictures. Here they have none (a save without one counts all the same, SaveRules).
-//   TODO in 0x1401e28c0: the last call, slot 9 of the object at +0xc99d0, which has not been read.
+// task::cSaveDataMan. tasks-saves.md has the table of its functions. Not here: MAIN's last call (0x1401e28c0), which lets the
+// render target at +0xc99d0 go that the frame is made small in (cRender's slot 9, 0x140288100); the port has none.
 
 namespace nyan::luca {
 
@@ -58,14 +55,14 @@ private:
 
 SaveDataManRules saveDataManRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::Kanon: return {0x1404981a0, 0x14048f370, 0x14048f330};
-        // TODO CARTAGRA.exe 0x140248200, LUNARiA.exe 0x1401e0900, AIR.exe 0x1401e8d00: where the names of the system data are
-        // has not been read there.
-        case LucaGame::Cartagra: return {0x1405082c8, 0, 0};
-        case LucaGame::Lunaria: return {0x140493ae8, 0, 0};
-        case LucaGame::Air: return {0x1404905b0, 0, 0};
+        case LucaGame::Kanon: return {0x1404981a0, 0x14048f370, 0x14048f330, 0x14048f320, 0x14048f310};
+        // The names in CARTAGRA.exe 0x140248200, LUNARiA.exe 0x1401e0900, AIR.exe 0x1401e8d00; the pictures in 0x14024ab90,
+        // 0x1401e2870 and 0x1401e2a00, 0x1401eb610 and 0x1401eb7a0.
+        case LucaGame::Cartagra: return {0x1405082c8, 0x1404ff2f0, 0, 0x1404ff308, 0};
+        case LucaGame::Lunaria: return {0x140493ae8, 0x14048c3d0, 0x14048c390, 0x14048c380, 0x14048c370};
+        case LucaGame::Air: return {0x1404905b0, 0x1404876f0, 0x1404876b0, 0x1404876a0, 0x140487690};
         // Data: the only string at this place of SummerPocketsRB.exe's plain data, and what its save's .info carries.
-        case LucaGame::SummerPocketsRB: return {0x1406f3cd0, 0, 0};
+        case LucaGame::SummerPocketsRB: return {0x1406f3cd0};
         // TODO LOOPERS.exe: the title's place is not known (no save of it at hand to tell it by).
         case LucaGame::Loopers:
         case LucaGame::Unknown: break;
@@ -81,6 +78,7 @@ SaveDataMan::SaveDataMan(Engine& engine) : Task(*engine.tasks), engine_(engine) 
     rules_ = saveRulesFor(engine.game, std::move(title));
     // Kanon.exe 0x1402b46c0: the exe's own file version, 0x1416401a8.
     if (engine.exe) version_ = engine.exe->version().fileText();
+    lastSlot_ = saveLoadRulesFor(engine.game).places;
     saves_.reserve(kPlaces);
     for (int i = 0; i < kPlaces; ++i) saves_.emplace_back(i);
     contents_.resize(kPlaces);
@@ -177,9 +175,9 @@ void SaveDataMan::beforeFibers() {
 
 // Kanon.exe 0x1401e1ba0. Not here: the room the renderer gets for the saves' pictures (+0x14da38 on).
 void SaveDataMan::init() {
-    newestFound = {newest(save_number::kQuick), newest(save_number::kLastSlot)};
-    askInfo(save_number::kEmergency, true);
-    askInfo(save_number::kQuick, true);
+    newestFound = {newest(quick()), newest(lastSlot_)};
+    askInfo(emergency(), true);
+    askInfo(quick(), true);
     holdJobs();
     for (int i = 1; i < kPlaces; ++i) askInfo(i, true);
     // The thread starts and reads them all; INIT waits for that.
@@ -189,7 +187,7 @@ void SaveDataMan::init() {
         workOffQueues();
         if (!first_.empty()) Fiber::yield();
     }
-    newestFound = {newest(save_number::kQuick), newest(save_number::kLastSlot)};
+    newestFound = {newest(quick()), newest(lastSlot_)};
 }
 
 // ---- the picture ----------------------------------------------------------------------------------------------------
@@ -246,13 +244,57 @@ std::string SaveDataMan::nameOf(uint64_t address, const char* english, size_t la
     return english;
 }
 
+// The bytes of one of the game's own pictures as the PARTS archive has them (it is no PNG); none if it isn't there, as in the
+// games at hand: then the save gets no picture's file. In Kanon.exe 0x1401e5360, 0x1401e54f0.
+Bytes SaveDataMan::gamePicture(uint64_t name) const {
+    if (name == 0 || !engine_.exe || !identifyExe(*engine_.exe).knownBuild) return {};
+    const std::optional<int> id = engine_.files->find(FileKind::Images, engine_.exe->string(name));
+    if (!id || !engine_.files->has(FileKind::Images, *id)) return {};
+    return engine_.files->read(FileKind::Images, *id);
+}
+
+// Kanon.exe 0x1402f6b50, see save_text.hpp. The box for a task's lines is made for every text there; here only if it is used.
+std::string SaveDataMan::sceneText(Context& context, int language) {
+    SaveTextSources sources;
+    sources.choiceItems = [&](std::array<std::u16string, 16>& items, const std::u16string& text) {
+        return splitChoice(items, text, [&](std::u16string_view e) { return context.evaluate(e); }, true);  // 0x140216f80, at 0x1402f6dfa with 1: only what could be chosen
+    };
+    sources.taskLines = [&](int32_t number, int l) {
+        Task* const task = number > 0 ? engine_.tasks->byScriptNumber(number) : nullptr;
+        if (task == nullptr) return std::vector<SaveTextLine>();
+        Text box(engine_);
+        box.create(0x43d, 10, engine_.style->keptLines * 10);
+        box.justify = 0;         // +0x28c
+        box.nameBeside = false;  // +0x293
+        box.trimTail = false;    // +0x25f
+        task->writeLog(box, context, l);
+        std::vector<SaveTextLine> lines = saveTextLines(box);
+        box.unlink();
+        return lines;
+    };
+    return utf16ToUtf8(savedSceneText(saveTextRulesFor(engine_.game), context, language, static_cast<int>(engine_.language), sources));
+}
+
+// Kanon.exe 0x1402f8010: as wide as the texts of the save page, and in their size.
+std::string SaveDataMan::chapter(Context& context, int language) {
+    Text box(engine_);
+    box.create(saveLoadRulesFor(engine_.game).textWidth, 1, engine_.style->keptLines, 1);
+    box.size = box.baseSize = engine_.saveLoad().textSizeForSave();
+    std::string text = utf16ToUtf8(savedChapter(context, language, box));
+    box.unlink();
+    return text;
+}
+
 // The content of a slot, in Kanon.exe 0x1401e32f0 (CARTAGRA.exe 0x140248200): the version where the game has one, the state,
 // the undo steps, the history, and what every task adds (slot 51).
 Bytes SaveDataMan::slotContent(std::array<SaveInfo::Page, SaveInfo::kLanguages>& pages) {
     Script& script = engine_.script();
     Context& main = script.context();
-    // TODO 0x1402f8010(main, language) for the chapters, 0x1402f6b50(main, language) for the texts: see the top of the file.
     pages = {};
+    for (size_t i = 0; i < pages.size(); ++i) {
+        pages[i].chapter = chapter(main, static_cast<int>(i));
+        pages[i].text = sceneText(main, static_cast<int>(i));
+    }
     SaveWriter out;
     const SlotFormat format = slotFormatFor(engine_.game);
     if (format.version) out.string(version_);
@@ -266,7 +308,8 @@ Bytes SaveDataMan::slotContent(std::array<SaveInfo::Page, SaveInfo::kLanguages>&
             // Nothing of this message is on show yet: the state before it is saved, and it leaves the history.
             script.takeHistory(1);
             SavedState::write(engine_, script.toSave, out, SavedState::Tasks::With);
-            // TODO 0x1402f6b50(toSave, language): the texts are made again from this state.
+            // The texts are that state's; the chapters stay.
+            for (size_t i = 0; i < pages.size(); ++i) pages[i].text = sceneText(script.toSave, static_cast<int>(i));
         }
     } else {
         SavedState::write(engine_, script.toSave, out, SavedState::Tasks::With);
@@ -292,7 +335,7 @@ bool SaveDataMan::saveStep(int number, bool newPicture) {
         // games starts this mode, the file stays empty of content.
         std::array<SaveInfo::Page, SaveInfo::kLanguages> pages;
         for (size_t i = 0; i < pages.size(); ++i) pages[i].chapter = nameOf(saveDataManRulesFor(engine_.game).voiceName, "Voice Collection Data", i);
-        voiceSave_.write(storage, rules_, pages, {}, {}, false);
+        voiceSave_.write(storage, rules_, pages, {}, gamePicture(saveDataManRulesFor(engine_.game).voicePicture), false);  // 0x1401e54f0
         return false;
     }
     if (number >= 0) {
@@ -312,11 +355,11 @@ bool SaveDataMan::saveStep(int number, bool newPicture) {
         // The exe has read its info at the start (0x140289c30); a broken one is deleted first (0x14028baa0).
         if (systemSave_.state() == SaveState::Unread) systemSave_.readInfo(storage, rules_, SaveDate::now().year);
         if (systemSave_.state() == SaveState::Broken) systemSave_.remove(storage);
-        systemSave_.write(storage, rules_, pages, content, {}, false);
+        systemSave_.write(storage, rules_, pages, content, gamePicture(saveDataManRulesFor(engine_.game).systemPicture), false);  // 0x1401e5360
         systemCopy_ = std::move(content);  // +0xc9998
     }
 
-    if (number >= 0 && number != save_number::kEmergency) {
+    if (number >= 0 && number != emergency()) {
         // The picture's file is another now, and the info is read again.
         const int id = GameFiles::kFirstSavePicture + number;
         engine_.loader->forget(FileKind::Images, id);  // 0x1400cf290
@@ -338,7 +381,7 @@ void SaveDataMan::startSave(int number, int mode) {
 void SaveDataMan::quickSave() {
     if (engine_.script().variable(kVarNoQuickSave) == 0) {
         setMode(kQuickSave);
-        chosen = save_number::kQuick;
+        chosen = quick();
         keptForSave_ = keepScreen(false);
         start();
         return;
@@ -346,6 +389,17 @@ void SaveDataMan::quickSave() {
     Dialog& dialog = engine_.dialog();
     dialog.ask(Dialog::kButton, dialog.fixedText(FixedText::QuickSaveForbidden), -1, 0);
     dialog.shade = 2;  // 0x1410bac04
+}
+
+// Kanon.exe 0x1401e25c0.
+void SaveDataMan::emergencySave() {
+    picture_ = {};
+    picture_.width = engine_.style->thumbnailWidth;
+    picture_.height = engine_.style->thumbnailHeight;
+    picture_.pixels.assign(static_cast<size_t>(picture_.width) * static_cast<size_t>(picture_.height) * 3, 0);  // 0x14025c480
+    frame_ = {};
+    while (saveStep(emergency(), false)) Fiber::yield();
+    engine_.app().buildSettings(false);  // 0x1402cead0(0)
 }
 
 // Kanon.exe 0x1401e2550.
@@ -363,6 +417,12 @@ void SaveDataMan::writeSystemData(bool waitFirst) {
 
 // Kanon.exe 0x1401e4fa0.
 void SaveDataMan::keepSystemData() { systemCopy_ = engine_.app().systemDataBytes(); }
+
+// Kanon.exe 0x140289c30 and 0x14028b430 on 0x141220f80, as cApp's slots 11 and 12 call them.
+std::optional<Bytes> SaveDataMan::readSystemSave() {
+    systemSave_.readInfo(engine_.saves(), rules_, SaveDate::now().year);
+    return systemSave_.load(engine_.saves());
+}
 
 // Kanon.exe 0x1401e5010: both without their first block, which is a length and that many bytes.
 bool SaveDataMan::systemDataChanged() { return !SystemData::same(engine_.app().systemDataBytes(), systemCopy_); }
@@ -408,11 +468,11 @@ void SaveDataMan::main() {
         quickSaveBegan_ = engine_.clock->time().milliseconds();
         // (The exe goes on yielding while the notice is in its first state, 0x1410bad10 == 1: it has no fade, that is a frame.)
         Fiber::yield();
-        waitForPicture(save_number::kQuick);
+        waitForPicture(quick());
         releaseJobs();
-        if (engine_.loader->pictureLoaded(GameFiles::kFirstSavePicture + save_number::kQuick)) dropPicture(save_number::kQuick);
-        while (saveStep(save_number::kQuick, true)) Fiber::yield();
-        engine_.saveLoad().quickSaved(newest(save_number::kQuick), newest(save_number::kLastSlot), quickLoad() != 0);
+        if (engine_.loader->pictureLoaded(GameFiles::kFirstSavePicture + quick())) dropPicture(quick());
+        while (saveStep(quick(), true)) Fiber::yield();
+        engine_.saveLoad().quickSaved(newest(quick()), newest(lastSlot_), quickLoad() != 0);
         engine_.app().buildSettings(false);  // 0x1402cead0(0)
         engine_.clock->countNextAsOne();
         while (engine_.clock->time().milliseconds() - quickSaveBegan_ < kQuickNoticeMs) Fiber::yield();
@@ -478,7 +538,8 @@ bool SaveDataMan::load(int number) {
     SoundPlayer& sound = *engine_.sound;
     if (sound.music().busy()) sound.music().fadeOut(16);  // 0x140f443c4, 0x140155a30
     engine_.messageWin().end();
-    script.rewindRequest = 0;  // 0x1414dffd0. TODO 0x1414dffd4 = 0, its step: the field is not in Script.
+    script.rewindRequest = 0;           // 0x1414dffd0
+    script.readsHistoryAhead = false;  // 0x1414dffd4
     if (script.startedWithParents()) engine_.tasks->backToTitle();  // 0x14015eea0
     engine_.tasks->endAll();                                         // 0x14015e670
     TitleMenu& title = engine_.titleMenu();
@@ -501,8 +562,10 @@ bool SaveDataMan::load(int number) {
     }
     content.clear();
 
-    // TODO 0x140633c9c = 3, the loader's count of resets: not in Loader.
-    engine_.loader->finish();  // 0x1400d50a0, in a loop that gives no frame away
+    // 0x140633c9c = 3: the queues are emptied and the caches as well (0x1400d1f10; here only what is waiting), then a loop until
+    // the thread is idle (0x1400d50a0) that gives no frame away.
+    engine_.loader->cancel();
+    engine_.loader->finish();
     Screen& screen = engine_.screen();
     for (int group = 0; group < 8; ++group) screen.initPicture(group, -1);  // 0x1401f0770
     for (int i = 0; i < 32; ++i) {

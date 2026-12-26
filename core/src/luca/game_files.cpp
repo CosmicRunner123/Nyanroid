@@ -414,6 +414,36 @@ void GameFiles::setSavePicture(int slot, std::shared_ptr<RandomAccessFile> file)
     savePictures_[static_cast<size_t>(slot)] = std::move(file);
 }
 
+// Kanon.exe 0x1400ceac0, 0x140032340, 0x1400cecf0; CARTAGRA.exe 0x140127600, 0x140127830; LUNARiA.exe 0x1400cb070,
+// 0x1400cb2a0; AIR.exe 0x1400cd680, 0x1400cd8c0.
+std::vector<int> GameFiles::filesOfGroup(FileKind kind, std::string_view prefix) const {
+    struct Range {
+        int64_t from, to;
+    };
+    std::vector<Range> group;
+    const Manager& m = manager(kind);
+    int64_t first = -1, end = -1;
+    for (const Archive& archive : archives_) {
+        if (archive.kind != kind || !archive.pak || !startsWithNoCase(fileName(archive.path), prefix)) continue;
+        const int64_t from = archive.firstId, to = from + static_cast<int64_t>(archive.pak->count());
+        group.push_back({from, to});
+        if (first == -1 || from < first) first = from;
+        end = std::max(end, to);
+    }
+    if (first == -1) first = m.first;
+    if (end == -1) end = m.first + static_cast<int64_t>(m.records.size());
+
+    std::vector<int> ids;
+    for (int64_t id = first; id < end; ++id) {
+        const int number = static_cast<int>(id);
+        if (!record(kind, number)) continue;
+        // Only the first one is taken without a look at its archive and its length.
+        const bool belongs = std::any_of(group.begin(), group.end(), [&](const Range& r) { return id >= r.from && id < r.to; });
+        if (ids.empty() || (belongs && length(kind, number) != 0)) ids.push_back(number);
+    }
+    return ids;
+}
+
 bool GameFiles::has(FileKind kind, int id) const {
     return record(kind, id) || (kind == FileKind::Images && savePicture(id));
 }

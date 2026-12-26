@@ -133,7 +133,12 @@ ShownText Context::readTexts() {
 }
 
 MessageMarks Context::marksBehind(const ShownText& text) const {
-    if (!text.given() || !script()) return {};
+    const uint8_t byte = markByteBehind(text);
+    return OperandReader(ByteSpan(&byte, 1), machine().dialect()).messageMarks();
+}
+
+uint8_t Context::markByteBehind(const ShownText& text) const {
+    if (!text.given() || !script()) return 0;
     const Bytes& data = script()->data();
     const auto word = [&](size_t at) -> int32_t {
         if (at + 2 > data.size()) fail("a text's place lies outside of its script");
@@ -153,8 +158,7 @@ MessageMarks Context::marksBehind(const ShownText& text) const {
     }
     for (int i = 0; i < std::max(1, machine().dialect().languages); ++i) at = past(at);
     // The exe looks at one byte only, wherever it is.
-    if (at >= data.size()) return {};
-    return OperandReader(ByteSpan(data).subspan(at, 1), machine().dialect()).messageMarks();
+    return at < data.size() ? data[at] : uint8_t{0};
 }
 
 void Context::emptyTexts() {

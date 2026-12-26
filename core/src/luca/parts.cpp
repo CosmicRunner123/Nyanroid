@@ -532,6 +532,7 @@ int Parts::padKeyWidth(uint64_t keys) { return padRef(keys).place().shownWidth; 
 void Parts::padKey(uint64_t keys, float x, float y, int alpha) {
     const TextureRef& ref = padRef(keys);
     if (!ref) return;
+    lastPadKeys_ = keys;
     const Canvas::Origin& o = services_.canvas->origin();
     if (o.task && o.width != 0) {
         x = static_cast<float>(services_.width) * x / static_cast<float>(o.width);
@@ -539,6 +540,12 @@ void Parts::padKey(uint64_t keys, float x, float y, int alpha) {
     }
     const auto w = static_cast<float>(ref.place().shownWidth), h = static_cast<float>(ref.place().shownHeight);
     drawPart(ref, x, y, w, h, 0, 0, w, h, alpha);
+}
+
+void Parts::padKeyAgain(float x, float y, int alpha) {
+    if (lastPadKeys_ == 0) return;
+    const float by = padKeyShift(lastPadKeys_).x != 0 ? -3.0f : 0.0f;  // (up, too: not padKeyShift()'s 2)
+    padKey(lastPadKeys_, x + by, y + by, alpha);
 }
 
 // ---- Numbers --------------------------------------------------------------------------------------------------------

@@ -32,6 +32,8 @@
 
 namespace nyan::luca {
 
+class ScriptVm;  // script_vm.hpp
+
 class GuideButtons;  // guide_buttons.hpp
 class Image;         // image.hpp
 class ImageList;     // image_list.hpp: the pictures of a page
@@ -230,7 +232,7 @@ public:
         int left = 0, top = 0, right = 0, bottom = 0;  // +0xec: what stays free of the item
         int shiftX = kUnset, shiftY = kUnset;          // +0xfc
         // +0x104
-        const void* font = nullptr;          // +0x108: the script whose variables fill its tags (cText +0x2e8); null = none do
+        ScriptVm* font = nullptr;            // +0x108: the script whose variables fill its tags (cText +0x2e8); null = none do
         int fontArgument = 0;                // +0x110: how far ruby may stand out (cText +0x1e8)
         const void* drawFont = nullptr;      // +0x118: a TextFont of its own; the text is then one plain line. With
                                              // drawFontByLanguage the first of three const TextFont*, by language
@@ -533,6 +535,7 @@ public:
     void start();
     // Puts the pages in their places, once. start() does it; a page that is seen before it calls it itself. 0x140226e60.
     void enter();
+    void lookAndPlace();  // its end, and that of wakeAgain()
 
     // One frame: true = nothing has been decided yet. Kanon.exe 0x140227650.
     bool run();
@@ -553,7 +556,7 @@ public:
     Page* pageAt(int page) { return page >= 0 && page < static_cast<int>(pages.size()) ? pages[static_cast<size_t>(page)].get() : nullptr; }
     Page& currentPage() { return *pages[static_cast<size_t>(page)]; }
     // The pages slide, or are about to. Kanon.exe 0x140026a60.
-    bool pagesSlide() { return target != kUnset || slideX.moving(services_) || slideNeighbour.moving(services_); }
+    bool pagesSlide() { return turnsNow(); }
 
     // Slides to a page; false: it is there or on its way. `sound`: with the sound of turning. `asNeighbour`: a page further
     // away comes from the side as if it stood beside this one. `toEdge`: the cursor goes on the side it comes from.
@@ -595,6 +598,8 @@ public:
     int glow(Cursor& cursor, float period = std::numeric_limits<float>::quiet_NaN());
     // Kanon.exe 0x14023a8f0 and 0x14023b7e0 (item_select_draw).
     void drawCaption(Item& item, const Caption& caption);
+    // Its caption, or caption2 or a fainter one if it can't be chosen. Kanon.exe 0x1400620c0 | SelectWin.
+    void drawItemText(Item& item);
     Box captionBox(const Item& item) const;
 
     // SlidingList
@@ -617,16 +622,24 @@ public:
     int waitAfterTouch = 30;                              // +0x194: the same after a tap or a click
     bool cursorTurnsPages = false;                        // +0x198: over the edge of a page to the next one
     uint32_t flags = 0;                                   // +0x19c: see item_select_main.cpp
-    // ---- wanted by others (TitleMenu, CARTAGRA.exe's title sets all three; TODO for the list: nothing reads them yet)
-    // CARTAGRA.exe +0x24d8: 2 = turnByNumber() (0x14028b510, 0x14028b5d0) doesn't slide: the page fades out in turnFrames
-    // and the next one in in turnInFrames (state +0x24d4 = 2, +0x24dc the page, +0x24e0 the half, +0x24e4, +0x24e8 the frames,
-    // +0x24f0 FrameClock::counter() at its start; 0x1400314f0 counts it as pagesSlide()).
+    // CARTAGRA.exe +0x24d8: 2 = turning to the page beside (turnByNumber(), turnToNext(), turnToPrevious()) doesn't slide:
+    // the page fades out in turnFrames and the next one in in turnInFrames, half of which the list waits for.
     int turnStyle = 0;
     int turnInFrames = -1;                                // CARTAGRA.exe +0x190
     // CARTAGRA.exe +0x1a4, the word behind `flags` (0x14028b4f0 and 0x14028baa0 go through both): the title sets it to 1
     // while its StartEffect lets it appear, and to 0 after that.
     uint32_t flags2 = 0;
-    // ---- wanted by others (the stage, SceneStage::wakeLists for the pages of CARTAGRA.exe's title)
+    // One page fades out and the other in (turnStyle 2; CARTAGRA.exe +0x24d4 to +0x24f9). Counts as sliding, 0x1400314f0.
+    struct FadingTurn {
+        bool on = false;           // +0x24d4 == 2
+        int to = 0;                // +0x24dc
+        int half = 0;              // +0x24e0: 0 out, 1 in
+        int outFrames = 0, inFrames = 0;  // +0x24e4, +0x24e8
+        double since = 0.0;        // +0x24f0: FrameClock::counter()
+        bool toEdge = false;       // +0x24f9 (+0x24f8 is always 0)
+    } fadingTurn;
+    bool startFadingTurn(int to, bool toEdge);
+    bool fadesBetweenPages() const;
     // CARTAGRA.exe 0x140293990 called alone (in 0x14002cad0, for every list of the page): what enter() does behind goTo():
     // the cursor's item is flipped or put on 0, Page::soundItem and soundId = -1, every item, button and page looks at itself
     // (touched = false, onFrame), and every page is placed (0x14029cf60(page, 0)) with its time +0x9d0 = the clock's counter.
@@ -831,6 +844,7 @@ public:
     std::function<std::unique_ptr<OptionsPage>()> makeOptionsPage;
 
 private:
+    void sayFor(int event) const;
     bool turnsNow();                              // a page is sliding in, or back; 0x140026a60
     bool slides() const;                          // a slide screen of the task is moving
     bool onScreen(const Page& one) const;

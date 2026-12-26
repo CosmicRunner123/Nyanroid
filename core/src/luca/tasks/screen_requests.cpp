@@ -1,15 +1,11 @@
 // The scenario's picture, part two: what the commands ask of it, and the start of a DRAW or WIPE.
 // Kanon.exe 0x1401f02c0 to 0x1401f5c10 (class cScreen, object 0x1412aa1a0). private/docs/luca-trace/tasks-screen-draw.md has the
-// table, and the list of what is not ported yet.
-//
-// TODO, not ported (Kanon.exe): scale 0x1401f1950, move 0x1401f1de0, arc 0x1401f2180, shake 0x1401f24b0, quake 0x1401f29e0,
-// shakeList 0x1401f2b90, arcForEver 0x1401f2ca0, shakeForEver 0x1401f2ff0, endShakeForEver 0x1401f3230, stopMoves 0x1401f32c0,
-// rotate 0x1401f3980, pend 0x1401f4140, rotateForEver 0x1401f4780, tone 0x1401f4a60, scissor 0x1401f4d50 (with 0x1401f5c10),
-// display 0x1401f53b0, mask 0x1401f5670, sepia 0x1401f56d0, customMove 0x1401f5720.
+// table.
 
 #include "nyan/luca/tasks/screen.hpp"
 
 #include <cmath>
+#include <string>
 
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
@@ -22,19 +18,23 @@ namespace nyan::luca {
 
 namespace {
 
-// Kanon.exe 0x1400cd060 and 0x1400cd5c0 one after the other, for a picture and then for the one it lies on (value 1): the
-// data is taken and let go at once.
-// fitted: taken as "keep, then release", which drops a file nobody else holds. Whether 0x1400cd060 waits for the file here
-// (its last argument) was not read.
-void takeAndLetGo(Engine& engine, int picture) {
+// Kanon.exe 0x1400cd060 without waiting (its last argument is 0 in 0x1401f02c0, 0x1401f04e0 and 0x1401f16d0) and 0x1400cd5c0: a
+// file that is there is taken and let go at once, which drops one that nobody else holds; one that isn't is asked for (0x1400d1220).
+void takeAndLetGo(Engine& engine, int file) {
     FileLoader& loader = engine.tasks->host().files();
-    loader.keep(FileKind::Images, picture);
-    loader.release(FileKind::Images, picture);
-    const int under = static_cast<int>(engine.files->value(FileKind::Images, 1, picture));
-    if (under != 0) {
-        loader.keep(FileKind::Images, under);
-        loader.release(FileKind::Images, under);
+    if (!loader.loaded(FileKind::Images, file)) {
+        loader.request(FileKind::Images, file);
+        return;
     }
+    loader.keep(FileKind::Images, file);
+    loader.release(FileKind::Images, file);
+}
+
+// The same for a picture and then for the one it lies on (value 1).
+void takeAndLetGoBoth(Engine& engine, int picture) {
+    takeAndLetGo(engine, picture);
+    const int under = static_cast<int>(engine.files->value(FileKind::Images, 1, picture));
+    if (under != 0) takeAndLetGo(engine, under);
 }
 
 // The picture counts as seen in the gallery, or the one its file names instead (value 0), unless variable 30022 forbids it
@@ -85,7 +85,7 @@ bool Screen::loadPicture(int group, int index, int number, int layerIndex, int f
         image.asked.x[0] = x;
         image.asked.y[0] = y;
     } else {
-        if (image.asked.picture != 0) takeAndLetGo(engine_, image.asked.picture);
+        if (image.asked.picture != 0) takeAndLetGoBoth(engine_, image.asked.picture);
         image.asked.layer = static_cast<int8_t>(layerIndex);
         image.asked.picture = number;
         if (x != kUnset) image.asked.x[0] = x;
@@ -115,7 +115,7 @@ bool Screen::updatePicture(int group, int index, int number, int layerIndex, int
         if (y != kUnset) image.asked.y[0] = y;
     } else {
         if (x != kUnset || y != kUnset) image.finishShortMove();
-        if (image.asked.picture != 0) takeAndLetGo(engine_, image.asked.picture);
+        if (image.asked.picture != 0) takeAndLetGoBoth(engine_, image.asked.picture);
         image.asked.picture = number;
         if (layerIndex != kUnset) image.asked.layer = static_cast<int8_t>(layerIndex);
         if (x != kUnset) image.asked.x[0] = x;
@@ -170,7 +170,7 @@ void Screen::initPicture(int group, int index) {
     initOne(image);
 }
 
-// FADE. Kanon.exe 0x1401f0bc0, LUNARiA.exe 0x1401edf90, AIR.exe 0x1401f67d0; CARTAGRA.exe 0x1402556d0 was not compared.
+// FADE. Kanon.exe 0x1401f0bc0, CARTAGRA.exe 0x1402556d0, LUNARiA.exe 0x1401edf90, AIR.exe 0x1401f67d0.
 // The exe's order is frames, alpha. A fade while the script hurries is there at once, unless it is kept or goes there and back.
 void Screen::fade(int group, int index, int alpha, int inFrames, int keep, int turns, int startDelay, int drop, int easing) {
     const auto length = [&] {
@@ -216,6 +216,7 @@ void Screen::fade(int group, int index, int alpha, int inFrames, int keep, int t
         l.wave.fader.put(l.asked.alphaNow);
         l.asked.alphaNow = -1;
     }
+    if (engine_.motionRules.newFadesDropKeep) l.wave.fader.forgetFall();  // CARTAGRA.exe, with each put()
     l.wave.fader.glide(alpha, inFrames, 0);
 }
 
@@ -246,7 +247,7 @@ void Screen::contrast(int group, int index, float level) {
 
 // ---- questions --------------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x1401f1030, CARTAGRA.exe 0x14025a930.
+// Kanon.exe 0x1401f1030, CARTAGRA.exe 0x1402559f0.
 bool Screen::anythingPending() {
     for (int group = 0; group < rules_.groups; ++group) {
         for (int index = 0; index < 10; ++index) {
@@ -311,7 +312,7 @@ int Screen::askedChange(int least, bool byGroup) {
     return level;
 }
 
-// Kanon.exe 0x1401f0ec0, CARTAGRA.exe 0x14025a790. No partner was found in LUNARiA.exe and AIR.exe.
+// Kanon.exe 0x1401f0ec0. The others have it written out where they use it: LUNARiA.exe in 0x1401efdb0, CARTAGRA.exe in 0x140257570.
 bool Screen::drawChangesPictures() { return askedChange(0, false) == 2; }
 
 // ---- DRAW and WIPE --------------------------------------------------------------------------------------------------------
@@ -349,7 +350,7 @@ void Screen::applyFaces() {
     }
 }
 
-// Kanon.exe 0x1401f1100, LUNARiA.exe 0x1401ee350, AIR.exe 0x1401f6b90; CARTAGRA.exe 0x140255ab0 was not compared. `param` is not
+// Kanon.exe 0x1401f1100, LUNARiA.exe 0x1401ee350, AIR.exe 0x1401f6b90; CARTAGRA.exe 0x140255ab0 (the same). `param` is not
 // looked at (exe).
 void Screen::startDraw(int inFrames, int /*param*/, int kind, int a, int b, bool goOnAfter) {
     goOn = goOnAfter;
@@ -403,8 +404,8 @@ void Screen::startDraw(int inFrames, int /*param*/, int kind, int a, int b, bool
     applyFaces();
 }
 
-// Kanon.exe 0x1401f16d0, CARTAGRA.exe 0x140256080 (not compared). `param` is not looked at (exe).
-void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind) {
+// Kanon.exe 0x1401f16d0, CARTAGRA.exe 0x140256080, LUNARiA.exe 0x1401ee940, AIR.exe 0x1401f7150. `param` is not looked at (exe).
+void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind, int edge) {
     engine_.messageWin().value2110 = 0;
     transition.ruleMode = kind >= 10 && kind <= 15 ? kind : 10;  // kModeMask1 on
 
@@ -415,9 +416,7 @@ void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind) {
     }
     if (!go) {
         // Nothing to wipe: the mask's file is taken and let go.
-        FileLoader& loader = engine_.tasks->host().files();
-        loader.keep(FileKind::Images, mask);     // 0x1400cd060; fitted: see takeAndLetGo()
-        loader.release(FileKind::Images, mask);  // 0x1400cd5c0
+        takeAndLetGo(engine_, mask);
         return;
     }
     askForAskedPictures();
@@ -426,7 +425,7 @@ void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind) {
     frames = inFrames;
     transition.kind = 18;
     transition.param1 = 0;
-    transition.param2 = 0x40;
+    transition.param2 = rules_.wipeTakesEdge ? edge : 0x40;
     if (inFrames == 0) frames = 1;
     beginOpening();
 }
@@ -570,7 +569,7 @@ void Screen::arc(int group, int index, int inFrames, int from, int to, float rad
 // of the two that nothing is asked of; none free: nothing is written. With a transition under way a layer's starts at once on
 // both sides; a picture's does when this is the last SHAKE for it (`last`), and on the old side only if the picture is the
 // same there or only shows another one, and the scenario is not being put back.
-void Screen::shake(int group, int index, int length, int swings, int x, int y, int now, float vibration, int wave, int startDelay,
+void Screen::shake(int group, int index, int length, int swings, float x, float y, int now, float vibration, int wave, int startDelay,
                    bool last, int slot) {
     const auto freeSlot = [](const std::array<ShakeRequest, 2>& requests) {
         int free = 0;
@@ -580,8 +579,8 @@ void Screen::shake(int group, int index, int length, int swings, int x, int y, i
     const auto ask = [&](ShakeRequest& request) {
         request.frames = static_cast<int16_t>(length);
         request.count = static_cast<int16_t>(swings);
-        request.x = static_cast<float>(x);  // floats in the exe: the caller hands them over as such
-        request.y = static_cast<float>(y);
+        request.x = x;
+        request.y = y;
         request.uncut = static_cast<int16_t>(now);
         request.motor = vibration;
         request.wave = static_cast<int16_t>(wave);
@@ -666,7 +665,7 @@ void Screen::shakeList(int group, int index, bool forEver, int list, int vibrati
         return;
     }
     l.asked.shakeList = list;
-    l.asked.shakeListMotor = vibration;  // the exe keeps it as a float here (+0x10c4); nothing reads it
+    l.asked.shakeListMotor = vibration;  // the exe keeps it as a float here (+0x10c4)
     if (!transition.running && !drawChangesPictures()) return;
     const Script& script = engine_.script();
     if (script.restoring || script.fromSave) return;
@@ -706,16 +705,15 @@ void Screen::arcForEver(int group, int index, int inFrames, int from, int to, fl
     }
 }
 
-// MCSHAKE. Kanon.exe 0x1401f2ff0, CARTAGRA.exe 0x140257b40, LUNARiA.exe 0x1401f0390, AIR.exe 0x1401f8c80. x and y are floats in
-// the exe.
-void Screen::shakeForEver(int group, int index, int length, int swings, int x, int y, int pause, float vibration, int wave,
+// MCSHAKE. Kanon.exe 0x1401f2ff0, CARTAGRA.exe 0x140257b40, LUNARiA.exe 0x1401f0390, AIR.exe 0x1401f8c80.
+void Screen::shakeForEver(int group, int index, int length, int swings, float x, float y, int pause, float vibration, int wave,
                           int slot) {
     const auto ask = [&](EndlessRequest& request) {
         request.kind = 7;
         request.frames = static_cast<int16_t>(length);
         request.count = static_cast<int16_t>(swings);
-        request.x = static_cast<float>(x);
-        request.y = static_cast<float>(y);
+        request.x = x;
+        request.y = y;
         request.pause = static_cast<int16_t>(pause);
         request.motor = vibration;
         request.wave = static_cast<int16_t>(wave);
@@ -781,16 +779,16 @@ void Screen::rotate(int group, int index, int inFrames, int x, int y, int z) {
     if (group < 0) {
         // Turned in time, the y axis goes the other way round.
         const std::array<int, 3> degrees{x, inFrames == 0 ? y : -y, z};
-        const auto ask = [&](Layer& l) {
-            for (size_t axis = 0; axis < 3; ++axis) {
-                l.asked.turn[axis] = degrees[axis];
-                l.asked.turnFrames[axis] = inFrames;
-            }
+        const auto ask = [&](Layer& l, size_t axis) {
+            l.asked.turn[axis] = degrees[axis];
+            l.asked.turnFrames[axis] = inFrames;
         };
         if (index < 0) {
-            for (int i = 0; i < ImageList::kLayers; ++i) ask(layer(i));
+            // Only about the x axis: the loop over the layers counts with the index itself, so that the other two axes go to a
+            // layer 32 (slip, in all four exes).
+            for (int i = 0; i < ImageList::kLayers; ++i) ask(layer(i), 0);
         } else {
-            ask(layer(index));
+            for (size_t axis = 0; axis < 3; ++axis) ask(layer(index), axis);
         }
         return;
     }
@@ -821,6 +819,7 @@ void Screen::pend(int group, int index, int inFrames, int count, int x, int y, i
         if (degrees[axis] == 0) continue;
         const float amount = static_cast<float>(degrees[axis]);
         if (index < 0) {
+            if (axis != 0) break;  // the same slip as in rotate()
             for (int i = 0; i < ImageList::kLayers; ++i) layer(i).askPend(axis, oneWay, count / 2, amount, keep != 0);
         } else {
             layer(index).askPend(axis, oneWay, count / 2, amount, keep != 0);
@@ -941,6 +940,61 @@ void Screen::sepia(int group, int index, int level) {
         return;
     }
     picture(group, index).asked.sepia = static_cast<int16_t>(level);
+}
+
+// CUSTOMMOVE. Kanon.exe 0x1401f5720, CARTAGRA.exe 0x14025a1e0, LUNARiA.exe 0x1401f2af0, AIR.exe 0x1401fb0e0. id 0 ends the one there
+// is. Nothing is done in the first two states of a jump. The exe's caller hands the movement itself over; here it is looked up
+// by its number in ImageWorld::customMoves.
+// The object has room for one movement: a slot other than 0 falls on the fields behind it in the exe (slip); the port has slot 0
+// for all. `reset`: a picture is dropped when the movement is over (flag7). `rebuilding` is only kept (flag6).
+void Screen::customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int /*slot*/) {
+    const int jump = engine_.script().jumpState;
+    if (jump == 1 || jump == 2) return;
+    if (group >= rules_.groups || static_cast<unsigned>(index) >= (group < 0 ? static_cast<unsigned>(ImageList::kLayers) : 10u)) return;
+    const bool drops = reset && rules_.customMoveDrops;
+    std::shared_ptr<const CustomMove> movement;
+    if (id != 0) {
+        const auto found = engine_.images->customMoves.find(id);
+        if (found == engine_.images->customMoves.end())
+            fail("Luca System: custom move " + std::to_string(id) + " is not known for this game");
+        movement = found->second;
+    }
+    const auto ask = [&](CustomRequest& request) {
+        request.id = id;
+        request.move = movement;
+        request.data = static_cast<int32_t>(data);
+        request.waited = false;
+        request.flag6 = rebuilding;
+        request.flag7 = drops;
+        request.text.clear();
+    };
+    if (group < 0) {
+        Layer& l = layer(index);
+        ask(l.askedCustom);
+        if (!transition.running) return;
+        Layer& old = oldLayer(index);
+        ask(old.askedCustom);
+        l.apply();
+        old.apply();
+        return;
+    }
+    Image& image = picture(group, index);
+    if (image.asked.update) {
+        // The picture only shows another one: at once. What there is ends with its next frame.
+        if (!movement && image.custom.move) {
+            image.custom.ended = true;
+        } else {
+            image.setCustom(id, movement, static_cast<int32_t>(data), {}, false, drops, rebuilding);
+        }
+        return;
+    }
+    ask(image.askedCustom);
+    if (image.asked.updating && transition.running) {
+        // Only the old side takes it at once (exe).
+        Image& old = oldPicture(group, index);
+        ask(old.askedCustom);
+        old.apply();
+    }
 }
 
 }  // namespace nyan::luca

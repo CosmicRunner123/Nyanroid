@@ -25,19 +25,33 @@ struct SystemDataRules {
     // to its end while engine variable 26044 is not 0 (0x14025cb60). All write it after a save, on the way back to the
     // title and from the title menu.
     bool writtenByGalleryAndScriptEnd = false;
+    // What the names are before a file is read (Kanon.exe 0x14015a540, CARTAGRA.exe 0x1401b7290): string variables 2 and 3, each by
+    // language, as UTF-16 in the exe; 0 = empty. The exes' definitions (Kanon.exe 0x1402f5110, CARTAGRA.exe 0x140357c50, LUNARiA.exe
+    // 0x1402e0e70, AIR.exe 0x1402f3f30) say which: only LUNARiA.exe has its third language's in the third place, the others write them
+    // over the first one's.
+    std::array<std::array<uint64_t, 3>, 2> names{};
 
-    static SystemDataRules kanon() { return {}; }
-    static SystemDataRules cartagra() { return {true, true}; }
-    static SystemDataRules lunaria() { return {}; }  // 0x140157360; writers of the file: callers of 0x1401dfb10
+    static SystemDataRules kanon() { return {false, false, {{{0x1404981d8, 0, 0}, {0x1404981d4, 0, 0}}}}; }
+    static SystemDataRules cartagra() {
+        return {true, true, {{{0x1405082ec, 0x1405082d8, 0}, {0x140508304, 0x1405082f8, 0}}}};
+    }
+    // 0x140157360; writers of the file: callers of 0x1401dfb10
+    static SystemDataRules lunaria() {
+        return {false, false, {{{0x140493af0, 0x140493b08, 0x140493af0}, {0x140493b1c, 0x140493b38, 0x140493b1c}}}};
+    }
     // 0x14015cd80. Its title menu writes the file in one more place, at the end of its cStartEffect (0x14031f880).
-    static SystemDataRules air() { return {}; }
+    static SystemDataRules air() {
+        return {false, false, {{{0x1404905e8, 0x1404905d8, 0}, {0x1404905e4, 0x1404905c8, 0}}}};
+    }
     // Data: the names in its file are empty, though the exe counted the room for its defaults. guess: when it is written, as
-    // Kanon.exe (not checked in SummerPocketsRB.exe).
+    // Kanon.exe (not checked in SummerPocketsRB.exe). TODO: the names of these two are empty here, their code can't be read.
     static SystemDataRules summerPockets() { return {}; }
     // guess: as LUNARiA.exe, the nearest in age (not checked in LOOPERS.exe).
     static SystemDataRules loopers() { return {}; }
 };
 SystemDataRules systemDataRulesFor(LucaGame game);  // Kanon's for an unknown one
+// SystemDataRules::names from the player's exe; empty for a build that isn't known.
+std::array<std::array<std::u16string, 3>, 2> systemDataNames(const ExeImage& exe, LucaGame game);
 
 class SystemData {
 public:
@@ -83,8 +97,11 @@ public:
     Bytes write(const Parts& parts);
     // Kanon.exe 0x14015c030, CARTAGRA.exe 0x1401b9050, LUNARiA.exe 0x140157360, AIR.exe 0x14015cd80. Flags are added to
     // those that are set. Everything else is only taken the first time, and only if nothing was written before: the engine
-    // reads the file twice at the start. Without a file `data` is empty.
+    // reads the file twice at the start, and forgets before the second time that there was a first (readAgain()). Without a file
+    // `data` is empty.
     void read(ByteSpan data, const Parts& parts);
+    void readAgain() { known_ = false; }  // Kanon.exe 0x1402d6c40, 0x14015a4a0: the mark 0x140b9d6a8 goes
+    void reset();                         // what of 0x14015a540 is kept here: nothing seen, heard, played or chosen
 
     // Whether two such files say the same: the engine writes on the way back to the title only if not (Kanon.exe
     // 0x1401e5010).

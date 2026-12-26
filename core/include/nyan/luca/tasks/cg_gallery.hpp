@@ -22,6 +22,7 @@
 #include "nyan/luca/params.hpp"
 #include "nyan/luca/tasks/ev_scroll.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
+#include "nyan/luca/tasks/extra_look.hpp"
 #include "nyan/luca/tasks/page_render.hpp"
 
 namespace nyan::luca {
@@ -117,12 +118,12 @@ private:
     CGGalleryRules galleryRules_;
 
     // ---- what the exe's cExtraBase holds and this page uses
-    std::array<GuideButtons, 4> hints_;        // +0xdf8, +0x1960, +0x24c8, +0x3030: left and right for the tabs, then for the thumbnails
+    ExtraLook look_;                           // +0xdf8, +0x5fc0: hints, titles, cells, the frame's sheet (tasks/extra_look.hpp)
     PageRender render_;                        // +0x3c08
     ImageList basePictures_;                   // +0x5ba8
     PicturePointer<Image> back_;               // +0x5e00: picture 60007
     PicturePointer<Image> backBelow_;          // +0x5e38: the same one screen lower, behind the thumbnails
-    PicturePointer<Image> frame_;              // +0x6180: picture 60008 of the pages' common look (0x14007be70)
+    // +0x6180, picture 60008: look_.frame
     PicturePointer<Image> tabCells_;           // +0x6378: picture 60003
     PicturePointer<Image> tabCellsOver_;       // +0x63b0
     ItemSelect tabs_;                          // +0x6420
@@ -131,7 +132,7 @@ private:
     ImageList pictures_;                       // +0x8d90
     ImageList thumbPictures_;                  // +0x8fe8
     ImageList tabPictures_;                    // +0x9240
-    std::array<PicturePointer<ImageRef>, 3> framePieces_;  // +0x96a0, +0x96d8, +0x9710: cuts of frame_
+    std::array<PicturePointer<ImageRef>, 3> framePieces_;  // +0x96a0, +0x96d8, +0x9710: cuts of look_.frame
     PicturePointer<Image> markSideways_;       // +0x9748
     PicturePointer<Image> markUpDown_;         // +0x9780
     PicturePointer<Image> titles_;             // +0x97b8: picture 60001

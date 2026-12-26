@@ -20,6 +20,8 @@
 
 namespace nyan::luca {
 
+class ScriptVm;  // script_vm.hpp
+
 class Text : public ObjectLink, public TextLayout {
 public:
     // What a line draws behind its characters (TextLine::style). Any other number: nothing.
@@ -67,6 +69,9 @@ public:
     int setText(std::u16string_view text, int more = 0);
     // The same without the filling in. Kanon.exe 0x140163270; CARTAGRA.exe 0x1401c0b60 fills in "{name}".
     int setRawText(std::u16string_view text, int more = 0);
+    // +0x2e8: whose variables the text is filled with. nullptr: the main context's (FontStore::fill), as every text begins. The
+    // message log puts the state of each of its entries here.
+    ScriptVm* values = nullptr;
     // With `queued` (+0x3f0) texts only wait; they are laid out by the next draw(). Kanon.exe 0x140171b10.
     bool queued = false;
     void layoutQueued();
@@ -138,6 +143,7 @@ public:
     float drawnScroll() const { return drawnScroll_; }
 
 private:
+    std::u16string filled(std::u16string_view text) const;
     struct Pen;
     struct Queued {
         std::u16string text;

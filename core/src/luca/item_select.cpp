@@ -283,7 +283,12 @@ void ItemSelect::enter() {
     for (auto& one : pages) {
         for (Item& item : one->items) item.since = counter;
     }
-    // Everything has a chance to look at itself before it is placed.
+    lookAndPlace();
+    entered = true;
+}
+
+// Everything has a chance to look at itself before it is placed. The end of enter().
+void ItemSelect::lookAndPlace() {
     const auto look = [](Item& item) {
         item.touched = false;
         if (item.onFrame) item.onFrame(item);
@@ -300,7 +305,20 @@ void ItemSelect::enter() {
         one->place(false);
         one->cursor.moved = services_.clock->counter();
     }
-    entered = true;
+}
+
+// CARTAGRA.exe 0x140293990, which its enter() (0x14028ce70) calls, too.
+void ItemSelect::wakeAgain() {
+    if (!pages.empty()) {
+        Page& now = currentPage();
+        if (withMouse(services_) && snapPointer(services_) < 2 && hoverOnly == 1) {
+            if (now.cursor.item >= 0 || rules_.enteringFlipsNone) now.cursor.item = ~now.cursor.item;
+        } else if (now.cursor.item < 0 || static_cast<int>(now.items.size()) <= now.cursor.item) {
+            now.cursor.item = 0;
+        }
+        if (rules_.keepsSoundItem) now.soundItem = now.soundId = -1;
+    }
+    lookAndPlace();
 }
 
 // Kanon.exe 0x140227650, CARTAGRA.exe 0x14028d600, LUNARiA.exe 0x140223390, AIR.exe 0x14022cb10.
@@ -314,17 +332,32 @@ bool ItemSelect::run() {
             forgetTouchedIn(now.items);
         }
         forgetTouched();
+        if (rules_.hoverOnlyMoves) {  // CARTAGRA.exe also clears these of the page buttons
+            for (auto& ofLanguage : pageButtons) {
+                for (Item& item : ofLanguage) item.cameUnder = item.wentFrom = false;
+            }
+        }
         light(buttonCursor);
         return false;
     }
     if (lastRun != counter) {  // once a frame, though the page and slot 2 both ask
         lastRun = counter;
+        const auto forgetMouse = [](Item& item) { item.cameUnder = item.wentFrom = false; };
+        if (rules_.hoverOnlyMoves) {
+            for (auto& one : pages) {
+                for (Item& item : one->items) forgetMouse(item);
+            }
+        }
         if (!fiber_.canRun()) fiber_.create(0, [this] { body(); });
         if (rules_.placesBeforeStep) {
             for (auto& one : pages) one->place(false);
         }
         fiber_.run();
-        for (auto& one : pages) one->place(false);
+        for (auto& one : pages) {
+            one->place(false);
+            if (!rules_.hoverOnlyMoves) continue;
+            for (Item& item : one->items) item.wasTouched = item.touched;
+        }
         runsThisFrame = 1;
     }
     return running || inCallback;
@@ -433,6 +466,7 @@ void ItemSelect::slidBack(const SlideScreen& screen, int level) {
 bool ItemSelect::turnToNext() {
     if (pageCount_ <= 1) return false;
     if (!wraps && page == (fromRight ? 0 : pageCount_ - 1)) return false;
+    if (turnStyle == 2) return startFadingTurn(fromRight ? page - 1 : page + 1, true);
     return turnTo(fromRight ? page - 1 : page + 1, false, false, true);
 }
 
@@ -440,6 +474,7 @@ bool ItemSelect::turnToNext() {
 bool ItemSelect::turnToPrevious() {
     if (pageCount_ <= 1) return false;
     if (!wraps && page == (fromRight ? pageCount_ - 1 : 0)) return false;
+    if (turnStyle == 2) return startFadingTurn(fromRight ? page + 1 : page - 1, true);
     return turnTo(fromRight ? page + 1 : page - 1, false, false, true);
 }
 
@@ -447,7 +482,22 @@ bool ItemSelect::turnToPrevious() {
 bool ItemSelect::turnByNumber(int by, bool sound) {
     if (pageCount_ <= 1) return false;
     if (!wraps && page == (by > 0 ? pageCount_ - 1 : 0)) return false;
+    if (turnStyle == 2) return startFadingTurn(page + by, false);  // without the sound (exe)
     return turnTo(page + by, sound);
+}
+
+// In CARTAGRA.exe 0x14028b510, 0x14028b5d0, 0x14028b690, 0x14028b780 alike.
+bool ItemSelect::startFadingTurn(int to, bool toEdge) {
+    fadingTurn = {true, to, 0, turnFrames, turnInFrames, services_.clock->counter(), toEdge};
+    return true;
+}
+
+// The last part of CARTAGRA.exe 0x1400314f0.
+bool ItemSelect::fadesBetweenPages() const {
+    if (!fadingTurn.on) return false;
+    const int frames = fadingTurn.half == 0 ? fadingTurn.outFrames : fadingTurn.half == 1 ? fadingTurn.inFrames : 0;
+    return (fadingTurn.half == 0 || fadingTurn.half == 1) &&
+           services_.clock->counter() - fadingTurn.since < static_cast<double>(frames);
 }
 
 // Kanon.exe 0x1402278f0, CARTAGRA.exe 0x14028d970, LUNARiA.exe 0x140223630, AIR.exe 0x14022cda0. A task that draws

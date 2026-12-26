@@ -159,6 +159,12 @@ public:
     static constexpr int kFirstSavePicture = 64798;
     void setSavePicture(int slot, std::shared_ptr<RandomAccessFile> file);
 
+    // The files of the archives whose name begins with `prefix` (small letters), by ascending id: the exe's groups of
+    // archives, "MANUAL.*" and its like, and how its loops go over one. Two things as the exe has them: the first id with
+    // a file is always given, even if the file is empty or, when there is no such archive, somebody else's; after it only
+    // files that are not empty. Kanon.exe 0x1400ceac0 (first), 0x140032340 (next), 0x1400cecf0 (end), the groups 0x1400ce900.
+    std::vector<int> filesOfGroup(FileKind kind, std::string_view prefix) const;
+
     // ---- Values per file ----
 
     // 0 for unknown files and for values the kind doesn't have (Kanon.exe 0x1400cf9c0).

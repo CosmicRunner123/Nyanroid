@@ -55,31 +55,17 @@ void coverOff(Fader<int>& cover) {
     cover.edgeLength = edgeLength;
 }
 
-// TODO(loader): Kanon.exe 0x1400d5000: the loader's ring of urgent requests (0x141048328 to 0x141048320, 0x20 bytes each) is
-// not empty. The port's Loader has no question for it yet (Loader::idle() also counts what is read ahead, which the exe does
-// not wait for). guess: nothing is waiting; the commands wait for their own files as they do in the exe.
-bool urgentFilesWaiting(Engine&) { return false; }
-
-// TODO(loader): Kanon.exe 0x140633c9c (CARTAGRA.exe 0x140661f38): the loader is being emptied (set to 5 when the reading ahead
-// starts again after a state was put back, counted down by its thread). Loader::cancel() is done when it returns.
-bool loaderBeingEmptied(Engine&) { return false; }
-
-// TODO(loader): Kanon.exe 0x1400d50e0: that, or 0x140633c94 (its thread still has the files of the last scene in its
-// hands). The same guess.
-bool archiveWork(Engine& engine) { return loaderBeingEmptied(engine); }
-
-// A sound is being opened or read. Kanon.exe in 0x1401f96a0, over the list of all sounds 0x1410757b0: a file of kind 1 whose
-// state (+0x384) is none of 0, 10, 11; of the other kinds one in state 10 with +0x118 == 0, or in none of 0, 10, 11.
-// fitted: asked with SoundChannel::starting() (0x140157f80), which is what the channels show of those states.
+// A sound was asked for and doesn't sound yet. Kanon.exe in 0x1401f96a0, over the list of all sounds (0x1410757b0, which every
+// one joins in its constructor 0x140154c50), with the question of 0x140157f80 written out.
 bool soundsLoading(SoundPlayer& sound) {
-    if (sound.music().starting()) return true;
+    if (sound.music().starting() || sound.system().starting() || sound.system2().starting()) return true;
     for (int i = 0; i < SoundPlayer::kEffects; ++i) {
         if (sound.effect(i).starting()) return true;
     }
     for (int i = 0; i < SoundPlayer::kVoices; ++i) {
         if (sound.voice(i).starting()) return true;
     }
-    return false;
+    return sound.systemVoice(0).starting() || sound.systemVoice(1).starting();
 }
 
 bool keepsSounding(const SoundRecord& record) { return record.mode == 2 || record.mode == 4; }
@@ -169,7 +155,7 @@ void Script::runCommands() {
                 if (kJumpSliceMs <= time.milliseconds() - began) return;
             }
         } else {
-            if (loaderBeingEmptied(engine_)) return;
+            if (engine_.loader->emptying()) return;
             // A command with a text number doesn't begin while a question is open or the window has something to end.
             if (c.nextTextNumber() >= 0 && c.read(kVarRunsBehindDialogs) == 0 &&
                 ((dialogStops() && !live(engine_.saveLoad())) || win.question != MessageWin::kNoQuestion ||
@@ -229,7 +215,7 @@ bool Script::endJump() {
         return false;
     }
     if (jumpState == 3) {
-        if (archiveWork(engine_)) return false;
+        if (engine_.loader->emptying()) return false;
         const int groups = c.records.form().groups;
         for (int group = 0; group < groups; ++group) {
             for (int index = 0; index < 10; ++index) {
@@ -330,7 +316,7 @@ void Script::frame() {
     ranCommands = false;
     waitedBefore = waiting != 0;
     waiting = 0;
-    if (urgentFilesWaiting(engine_)) {
+    if (engine_.loader->urgentWaiting()) {
         if (jumpJustEnded) {
             win.startsScript = true;
             marks.mayBeSaved = 0;
@@ -352,7 +338,7 @@ void Script::frame() {
 
     if (!jumping()) {
         if (soundsLoading(sound)) return stillLoading();
-        if (archiveWork(engine_)) return stillLoading();
+        if (engine_.loader->emptying()) return stillLoading();
 
         // ---- after a state was put back: the tasks, the screen, the music
         if (rebuildStep != 0) {
@@ -434,7 +420,7 @@ void Script::frame() {
         }
 
         // ---- the sounds the records name
-        bool soundsThere = !loaderBeingEmptied(engine_);
+        bool soundsThere = !engine_.loader->emptying();
         if (soundsThere) {
             for (int i = 0; i < 16; ++i) {
                 const SoundRecord& record = c.sounds.effects[static_cast<size_t>(i)];
@@ -557,8 +543,8 @@ void Script::frame() {
         if (w.countMode < 0) {
             // A wait that nothing shortens ends every kind of skipping.
             marks.skipKeyHeld = false;
-            if (marks.runMode == RunMarks::kNextWhole) noteRunModeOver();
-            marks.runMode = RunMarks::kNone;
+            setRunMode(RunMarks::kNone);
+            marks.fastestSkip = false;  // CARTAGRA.exe 0x1405b1d85; the others never set it
             marks.finishText = 0;
             marks.skipping = false;
             marks.skipAsked = false;

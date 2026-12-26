@@ -1090,6 +1090,12 @@ uint64_t ItemSelect::decideKeys(const Page& on, bool forOnlyItem) const {
     return keys != 0 ? keys : bit(Key::Decide);
 }
 
+// The menus' voices, Kanon.exe 0x1402f2dd0 (with the character of the options).
+void ItemSelect::sayFor(int event) const {
+    if (playVoice) playVoice(event);
+    else if (services_.menuVoice) services_.menuVoice(event);
+}
+
 // True: the frame is used up.
 bool ItemSelect::decide(Running& run, Page& on) {
     Input& input = *services_.input;
@@ -1138,7 +1144,7 @@ bool ItemSelect::decide(Running& run, Page& on) {
             if (!item.mayDecide(item)) decided = kNothing;
         } else {
             on.sound(4);
-            if (item.sound != 0 && playVoice) playVoice(item.sound);
+            if (item.sound != 0) sayFor(item.sound);
         }
         if (decided == kNothing) return true;
         if (!waitAfterDecision(run, on)) return true;
@@ -1149,7 +1155,7 @@ bool ItemSelect::decide(Running& run, Page& on) {
     // Somebody took the cursor away during the wait: the exe goes on with what lies before the items.
     if (chosen.item < 0 || on.count <= chosen.item) return false;
     Item& item = on.items[static_cast<size_t>(chosen.item)];
-    if (item.soundAfter != 0 && playVoice) playVoice(item.soundAfter);
+    if (item.soundAfter != 0) sayFor(item.soundAfter);
     if (item.onDecided) {
         inCallback = true;
         item.onDecided(item);

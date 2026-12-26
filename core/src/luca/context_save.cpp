@@ -143,9 +143,10 @@ StateWorld stateWorldOf(Engine& engine) {
     world.replaying = engine.script().jumping();
     world.tasks = engine.tasks;
     world.beforeRecords = [&engine](Context& context) { engine.script().commands().startupEnds(context); };
-    // TODO(saves, with the owner of CHAR_VOLUME): world.volumeSetChanges, the exchange of the players' character volumes
-    // (Kanon.exe 0x140186480 at 0x1401880a0). Command 130 is not ported yet; until it is, a state of another set leaves the
-    // players' volumes as they are.
+    // Kanon.exe 0x140186480 at 0x1401880a0. A game without sets has only states of set 0.
+    world.volumeSetChanges = [&engine](Context&, int32_t from, int32_t to) {
+        if (!engine.script().gameVolumeSets.empty()) engine.script().commands().changeVolumeSet(from, to);
+    };
     world.windowGone = [&engine](Context&) { engine.messageWin().closeAfterLoad(); };
     return world;
 }
@@ -536,8 +537,12 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
         into.records.read(in);
     }
 
-    // ---- sounds. The music's are read in every mode.
-    {
+    // ---- sounds. A state that is only looked at leaves them as they are.
+    if (skip) {
+        in.skip(2);
+        in.skip(1);
+        in.skip(2);
+    } else {
         SoundRecord& music = into.sounds.music;
         const int id = in.i16();
         music.id = id == 0 ? 0 : id + 100000;
@@ -556,7 +561,11 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
     const int effects = in.u8();
     for (int i = 0; i < effects; ++i) {
         if (i >= kSavedEffects || skip) {
-            in.skip(9);
+            in.u24();  // each value for itself, for a state that ends in between
+            in.skip(1);
+            in.skip(2);
+            in.skip(1);
+            in.skip(2);
             continue;
         }
         SoundRecord& effect = into.sounds.effects[static_cast<size_t>(i)];
@@ -567,10 +576,9 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
         effect.gain = in.half();
     }
     const int volumeSet = in.i8();
+    // Any other context keeps the one it has: so a state of the history that is read and written again has another number.
     if (into.isMain() && into.volumeSet != volumeSet) {
         if (world.volumeSetChanges) world.volumeSetChanges(into, into.volumeSet, volumeSet);
-        into.volumeSet = volumeSet;
-    } else if (!into.isMain()) {
         into.volumeSet = volumeSet;
     }
 
@@ -586,7 +594,8 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
     into.shown.textsRead = texts;  // CARTAGRA.exe +0x1c04, LUNARiA.exe and AIR.exe +0x1ccc; Kanon.exe has no such field
     for (int i = 0; i < texts; ++i) {
         if (i >= ShownBlock::kTexts) {
-            in.skip(5);
+            in.u24();
+            in.skip(2);
             continue;
         }
         ShownText& text = into.shown.texts[static_cast<size_t>(i)];
@@ -616,7 +625,7 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
     if (skip) {
         in.skip(2);
         in.skip(1);
-        in.skip(in.u8());
+        for (int i = in.u8(); i > 0; --i) in.skip(1);
     } else {
         into.choice.number = in.i16();                                       // +0x2570
         into.choice.repeat = in.u8();                                        // +0x256c
@@ -669,8 +678,10 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
                 const int group = task->savedNumbers[0] = unset(in.i8());  // +0xe08
                 const int index = task->savedNumbers[1] = unset(in.i8());  // +0xe0c
                 // The picture it belongs to is not in the state: it isn't open either.
-                const RecordForm& form = into.records.form();
-                if (group < 0 || index < 0 || group >= form.groups || index >= 10 || into.records.picture(group, index).picture == 0) {
+                // (The exe looks at place group * 10 + index, whatever the two are.)
+                const int64_t place = int64_t{group} * 10 + index;
+                if (group < 0 || index < 0 || place >= int64_t{into.records.form().groups} * 10 ||
+                    into.records.picture(static_cast<int>(place / 10), static_cast<int>(place % 10)).picture == 0) {
                     task->startedInScript = false;
                 }
                 task->savedThirdNumber = unset(in.i16());                 // +0xe10

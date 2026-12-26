@@ -116,6 +116,10 @@ public:
     // after a quick save it slides the menu away and ends it (0x1416920c0); it keeps the frame anew after a change of
     // language (0x141693a10).
     SlideScreen& slide() { return slide_; }
+    // It is on the screen and doesn't slide. Kanon.exe 0x1401758f0, CARTAGRA.exe 0x140023980 | the texts (FontStore::logMoves).
+    bool atRest() const {
+        return startedWithParents() && (!usesPhases || phase() == Phase::Run) && shown_ && slide_.state == SlideScreen::Resting;
+    }
     bool& retakeAsked() { return retakeScreen_; }
     // The quick save was deleted while the menu is open: the sixth item of the list's page can't be used any more (its +0x2a1
     // = 0; Kanon.exe 0x1401c8d2b on). Nothing if the page has no more than five.

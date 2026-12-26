@@ -1059,7 +1059,7 @@ void Image::takeEndless() {
         a.raster.on = -1;
     }
     if (a.shakeList >= 0) {
-        shakeList.set(shakeKeys(a.shakeList), false);
+        shakeList.set(shakeKeys(a.shakeList), false, static_cast<float>(a.shakeListMotor));
         a.shakeList = kUnset;
         a.shakeListMotor = 0;
     }
@@ -1729,7 +1729,7 @@ void Image::setArc(int inFrames, int from, int to, float radiusX, float radiusY,
         a.elapsed = 0.0f;
         a.forEver = mode == 2;
         a.x = a.y = 0.0f;
-        a.keep = mode == 1 || mode == 3;
+        a.keep = static_cast<int8_t>(mode == 1 || mode == 3 ? mode : 0);
         a.from = static_cast<float>(from);
         a.to = static_cast<float>(to);
         a.radiusX = radiusX;
@@ -1747,7 +1747,7 @@ void Image::askArc(int inFrames, int from, int to, float radiusX, float radiusY,
     a.x = a.y = 0.0f;
     a.from = static_cast<float>(from);
     a.to = static_cast<float>(to);
-    a.keep = mode == 1 || mode == 3;
+    a.keep = static_cast<int8_t>(mode == 1 || mode == 3 ? mode : 0);
     a.radiusX = radiusX;
     a.radiusY = radiusY;
     a.frames = static_cast<int16_t>(inFrames);
@@ -1764,7 +1764,7 @@ void Image::askEndlessArc(int inFrames, int from, int to, float radiusX, float r
     }
     a.frames = static_cast<int16_t>(inFrames);
     a.forEver = true;
-    a.keep = false;
+    a.keep = 0;
     a.elapsed = 0.0f;
     a.x = a.y = 0.0f;
     a.from = static_cast<float>(from);

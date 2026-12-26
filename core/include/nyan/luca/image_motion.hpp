@@ -7,6 +7,8 @@
 
 namespace nyan::luca {
 
+class PadRumble;  // rumble.hpp
+
 // The running movements of pictures and picture layers: what the script's MOVE, SHAKE, ROT, SCALE, ARC, FADE and their
 // endless relatives set going. One class for each kind, with the exe's fields and its step for one frame; image_layer.hpp
 // puts them together. Nothing here draws or knows about tasks.
@@ -289,7 +291,7 @@ struct RectMove {
 // A part of an ellipse as an offset to the position; two for each picture and layer add up.
 struct Arc {
     bool forEver = false;      // +0x00
-    bool keep = false;         // +0x01: not cut short by skipping
+    int8_t keep = 0;           // +0x01: ARC's mode if it is 1 or 3 (not cut short by skipping), else 0
     int8_t stopAtStart = 0;    // +0x02: a ring that ends when it is back at the start; -1 = it is
     int16_t frames = 0;        // +0x04: 0 = none
     float elapsed = 0.0f;      // +0x08
@@ -371,8 +373,11 @@ struct Zoom {
 
     // `mode` 2 = breathe between the present size and the given one, for ever. Kanon.exe 0x14017beb0, CARTAGRA.exe 0x1401dba60.
     void set(const MotionFrame& frame, float sx, float sy, float cx, float cy, int inFrames, int startDelay, int ease, bool back, int mode);
+    float vibration = 0.0f;                 // +0x88: the pad's while it quakes
+    PadRumble* rumble = nullptr;            // as Shake's
+
     // Kanon.exe 0x14017cfb0.
-    void setQuake(int inFrames, float size, int times, int fade, float cx, float cy);
+    void setQuake(int inFrames, float size, int times, int fade, float cx, float cy, float motor = 0.0f);
     // Kanon.exe 0x14017c0f0, CARTAGRA.exe 0x1401dbca0.
     void step(const MotionFrame& frame, const MotionRules& rules);
     // Its values are all 1.
@@ -382,8 +387,7 @@ struct Zoom {
 
 // ---- SHAKE, MCSHAKE, QUAKE ------------------------------------------------------------------------------------------
 
-// A shaking offset (0x88 bytes); two for each picture and layer add up. The strength for the gamepad's motors is kept, but
-// nothing here drives them.
+// A shaking offset (0x88 bytes); two for each picture and layer add up. One with a vibration starts the pad's (rumble.hpp).
 struct Shake {
     enum State { Off = 0, Timed = 1, TimedUncut = 2, Endless = 3, Quake = 4 };
 
@@ -412,6 +416,7 @@ struct Shake {
     double delay = 0.0;                    // +0x78
     int wave = 1;                          // +0x80
     int8_t skipTest = 0;                   // +0x84: 1 = only real skipping ends it, 2 = nothing does
+    PadRumble* rumble = nullptr;           // the pad's; whoever makes the picture or layer sets it. May stay nullptr
 
     // SHAKE. Kanon.exe 0x140154070, CARTAGRA.exe 0x1401b0e40.
     void set(bool uncut, int frames, int count, float sx, float sy, float motor, int waveKind, int startDelay);
@@ -449,14 +454,19 @@ struct ShakeList {
     bool active = false;        // its kind 7
     bool again = false;
 
+    float vibration = 0.0f;       // +0x108: with it the pad's follows the size of the shake, which is full at this many pixels
+    PadRumble* rumble = nullptr;  // as Shake's
+
     // The list without its end mark (frames 0). An empty one changes nothing. Kanon.exe 0x140152530, CARTAGRA.exe 0x1401af380.
-    void set(std::vector<Key> keys, bool loop);
+    void set(std::vector<Key> keys, bool loop, float motor = 0.0f);
     // Kanon.exe 0x140152980, CARTAGRA.exe 0x1401af730.
     void step(const MotionFrame& frame);
     // Kanon.exe 0x1401528c0, 0x140152460.
     void stop();
 
 private:
+    void move(const MotionFrame& frame);
+
     std::vector<Key> keys_;
     size_t next_ = 0;
     bool moving_ = false;

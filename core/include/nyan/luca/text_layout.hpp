@@ -396,6 +396,7 @@ public:
     void dropPause() { pauseAt_ = -1; }
 
     bool running() const { return text_ != nullptr && speed_ != 0; }
+    bool hasText() const { return text_ != nullptr; }  // +0x28
     bool waiting() const { return waiting_; }   // +0x20: stopped at the pause
     // Nothing left to show (Kanon.exe 0x1401dcf30 asks this of all three).
     bool done() const { return !running() && !waiting_; }

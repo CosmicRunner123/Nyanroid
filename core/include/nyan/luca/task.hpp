@@ -396,9 +396,10 @@ public:
     virtual void onAppMain() {}          // CARTAGRA.exe only, its 79 (empty in every class)
     // 78: the TASK command for this task; the plain one queues its files. Kanon.exe 0x14015e260.
     virtual void scriptCommand(ScriptVm& script);
-    // 80: the TASK command as the reader ahead of the script meets it. 81, the command as the log sees it, and what
-    // both return belong to the areas script and text.
-    virtual void scriptCommandAhead(ScriptVm& /*script*/) {}
+    // 80: Script::findPlace() (Kanon.exe 0x140189fc0) has come to this task's TASK command, which stands in `look`; `into` is
+    // the state whose place it is. Only cCustomSelectBase does something (Kanon.exe 0x14020c390, CARTAGRA.exe 0x140271460): it
+    // reads its choice from `look` and gives the first text of it to `into`.
+    virtual void scriptCommandAhead(ScriptVm& /*into*/, ScriptVm& /*look*/) {}
     // 81 (wanted by MessageLog, Kanon.exe 0x14003a740 at 0x14003cbd0): the task's part of the history as lines of the
     // message log: it lays them out in `into`; a line's user[0] is its voice or 0. `context` is the history's entry.
     virtual void writeLog(Text& /*into*/, ScriptVm& /*context*/, int /*language*/) {}
@@ -703,6 +704,8 @@ public:
     virtual void readKeysAndTouch(uint64_t /*ownKeys*/) {}
     // Any other input ends skipping and rewinding (Kanon.exe 0x1402b9190 on).
     virtual void endSkipByInput() {}
+    // The tasks have run, the drawing hasn't begun (CARTAGRA.exe 0x14031b270: a click ends skipping only here).
+    virtual void afterTasks() {}
     // The app went to sleep, or came back: true once each.
     virtual bool wentToSleep() { return false; }
     virtual bool wokeUp() { return false; }  // the host has made the sound devices again

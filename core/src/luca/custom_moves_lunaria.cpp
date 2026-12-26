@@ -30,6 +30,7 @@
 #include "custom_moves_lunaria_parts.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_layer.hpp"
+#include "nyan/luca/rumble.hpp"
 
 namespace nyan::luca {
 
@@ -285,18 +286,19 @@ const ZoomMove kZoomMoves[] = {{202, kZoom202}, {203, kZoom203}, {204, kZoom204}
 bool beatDue(float clock, double step) {
     return clock == 0.0f || static_cast<int>(clock / 50.0f) != static_cast<int>((static_cast<double>(clock) + step) / 50.0);
 }
-// TODO(pad rumble): the beat itself is not ported, since the pad's rumble record is not there yet (wanted.md: PadRumble;
-// LUNARiA.exe's record is 0x1410c85d0). What the exe does at 0x1402ea25f..0x1402ea362 once a beat is due: nothing while
-// skipping goes on by itself (0x140094e90), while [0x140599178] is set and 0x1402953d0(0x1416c56a0) says more than 0.2
-// (not read what that is), or with the rumble option [0x140516a3c] at 0. Else a running rumble is stopped (0x140057610)
-// and a new one starts: 20 frames, no loops, pause 20, also under the system menu, strength 0x140276950(record, 1.0);
-// `strengths` (for the option at 3 or more, at 2, at 1) is written into the record first and overwritten by that call.
-// When the move is taken away the record is stopped the same way.
-void beat(ImageLayer&, const float* /*strengths*/) {}
-void beatOff(ImageLayer&) {}
-constexpr float kBeat200[] = {1.0f, 0.7f, 0.4f};     // [0x1404a26b8], [0x1404a2678], [0x1404a2630]
-constexpr float kBeat201[] = {0.75f, 0.525f, 0.3f};  // [0x1404a268c], [0x1404a2648], [0x1404a2620]
-bool beatingZoom(ImageLayer& object, CustomMoveState& state, bool on, std::span<const Key> keys, const float* strengths) {
+// The beat, 0x1402ea25f to 0x1402ea362: nothing while skipping goes on by itself (0x140094e90) or a finger skips
+// (0x1402953d0 above 0.2), or with the rumble option at 0. Else a running rumble is stopped and a new one starts, also
+// under the system menu. The strengths of the two moves (1, 0.7, 0.4 and 0.75, 0.525, 0.3) are written into the record
+// first and overwritten by the start's own (0x140276950), so they are without effect. When the move is taken away the
+// record is stopped the same way.
+void beat(ImageLayer& object) {
+    PadRumble* rumble = object.shake[0].rumble;
+    if (rumble && !rumble->noShakes) rumble->start(20, 0, 20, 0, true, false);
+}
+void beatOff(ImageLayer& object) {
+    if (PadRumble* rumble = object.shake[0].rumble) rumble->stop();
+}
+bool beatingZoom(ImageLayer& object, CustomMoveState& state, bool on, std::span<const Key> keys) {
     if (!on) {
         zoomAboutMiddle(object, 1.0f);
         beatOff(object);
@@ -304,7 +306,7 @@ bool beatingZoom(ImageLayer& object, CustomMoveState& state, bool on, std::span<
     }
     const Keyed k = keyed(keys, keyTimeNow(state), 128);
     zoomAboutMiddle(object, k.value * 0.0078125f);
-    if (beatDue(clockOf(state), object.services().motion.step)) beat(object, strengths);
+    if (beatDue(clockOf(state), object.services().motion.step)) beat(object);
     advance(object, state);
     return k.running;
 }
@@ -342,8 +344,8 @@ std::map<int, std::shared_ptr<const CustomMove>> lunariaCustomMoves() {
     moves[25] = std::make_shared<const CustomMove>(move25);
     moves[26] = std::make_shared<const CustomMove>(move26);
     moves[100] = std::make_shared<const CustomMove>(move100);
-    moves[200] = std::make_shared<const CustomMove>([](ImageLayer& object, CustomMoveState& state, bool on) { return beatingZoom(object, state, on, kZoom203, kBeat200); });
-    moves[201] = std::make_shared<const CustomMove>([](ImageLayer& object, CustomMoveState& state, bool on) { return beatingZoom(object, state, on, kZoom202, kBeat201); });
+    moves[200] = std::make_shared<const CustomMove>([](ImageLayer& object, CustomMoveState& state, bool on) { return beatingZoom(object, state, on, kZoom203); });
+    moves[201] = std::make_shared<const CustomMove>([](ImageLayer& object, CustomMoveState& state, bool on) { return beatingZoom(object, state, on, kZoom202); });
     moves[999] = std::make_shared<const CustomMove>(move999);
     return moves;
 }

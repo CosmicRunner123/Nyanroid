@@ -216,6 +216,9 @@ public:
     Image* mask = nullptr;         // +0x1608: a picture, or the first of an array (MaskKind)
     int16_t maskIndex = -1;        // +0x1610
     int16_t maskKind = 0;          // +0x1612: MaskKind
+    // The same pointer when it is a render of a task's own (its renders are pictures, too): the message window's faces and the
+    // window itself. It wins over `mask`.
+    const RenderPicture* maskRender = nullptr;
     bool maskIsTask = false;       // CARTAGRA.exe +0x17c6: a task of the script stands in for it
 
     // ---- what prepareDraw() made for this frame
@@ -602,7 +605,7 @@ private:
     void followQuake();
     void showMerged(int base);
     EffectPicture viewAsLeft();                   // view() without preparing it: as the last drawing left it
-    const RenderPicture* maskTask() const;        // the task that draws the mask, else nullptr
+    const RenderPicture* maskTask() const;        // the render that is the mask (maskRender or a task's), else nullptr
     Image* maskPicture() const;                   // the picture that is the mask, else nullptr
     bool maskView(EffectPicture& out, bool prepared = true);  // false: it has no mask
     void mergeUnderMask(const EffectPicture& mask);

@@ -16,6 +16,7 @@ namespace nyan::luca {
 namespace save_number {
 constexpr int kSystem = 0;       // what all saves share (system_data.hpp); has no picture
 constexpr int kFirstSlot = 1;
+// The next three are 120, 121 and 122 in LUNARiA.exe: SaveDataMan::lastSlot(), quick(), emergency().
 constexpr int kLastSlot = 200;
 constexpr int kQuick = 201;
 constexpr int kEmergency = 202;  // made just before the exe gives up because the graphics card is gone

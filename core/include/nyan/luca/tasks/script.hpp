@@ -24,6 +24,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/task.hpp"
+#include "nyan/luca/texture_store.hpp"
 
 namespace nyan::luca {
 
@@ -44,6 +45,14 @@ struct ScriptRules {
     // The state to save is prepared again at every message with the mark "wait", even if one is ready. CARTAGRA.exe alone,
     // [0x1417c18c3] == 0.
     bool preparesStateAgain = false;
+    // In a jump MESSAGE prepares that state only while Context::running is off. CARTAGRA.exe alone, its case 36.
+    bool preparesOnlyWhenStopped = false;
+    // MESSAGE keeps the prepared state's place in the block (ShownBlock::index of Script::toSave) up to date while an
+    // undo step is kept ready. All but CARTAGRA.exe.
+    bool preparedIndexFollows = true;
+    // MESSAGE in a jump looks at the next command and puts its own text number back. CARTAGRA.exe alone; in the others the message
+    // is written down with the number of the next text (exe slip).
+    bool jumpKeepsTextNumber = false;
     // LOG_BEGIN drops its voice also while RunMarks::hurrying. All but Kanon.exe: 0x1400ed7f0, LUNARiA.exe 0x140095410, AIR.exe
     // 0x140095d40.
     bool lineDropsVoiceWhenHurrying = false;
@@ -54,6 +63,39 @@ struct ScriptRules {
     // Variable 26044: the end writes the system data and asks for no save. CARTAGRA.exe alone, in 0x14025cb60.
     bool mayEndWithSystemData = false;
 
+    // ---- showRecords() (script_state.cpp)
+    // The screen's size where a record's picture lies at the right or lower edge (0x7ffd, 0x7ffc): numbers in the code of
+    // Kanon.exe 0x140201740, 0x140201920. 1920 and 1080 in LUNARiA.exe 0x1401fea80, 0x1401fec60. CARTAGRA.exe 0x140266cc0,
+    // 0x140266eb0 has 1280 and 720, although its screen is larger (exe slip).
+    int32_t edgeWidth = 1280, edgeHeight = 720;
+    // A move that skipping doesn't cut is looked for in the three slots of the script, each with its own place; else in slot 0
+    // alone. CARTAGRA.exe 0x140260ce0.
+    bool asksKeptMovesOfAllSlots = false;
+    // A picture of this number that is shown stays as it is, like a background. CARTAGRA.exe alone (65005, 0x14026323c on).
+    int32_t pictureThatStays = -1;
+    // The places of a face that stays are asked for even if it is there already. CARTAGRA.exe, LUNARiA.exe 0x1401f8f90.
+    bool facesAskPlaces = false;
+    // A layer whose first motion is an endless swing of its scale starts it about the centre of the record; else about the
+    // swing's own. CARTAGRA.exe alone.
+    bool swingStartsAtRecordsCentre = false;
+
+    // MAIN lets the thread that reads the saves' headers go on (SaveDataMan::releaseJobs(), 0x1401e3fd0) before it waits for the
+    // loader. All but CARTAGRA.exe, whose 0x14025cb60 leaves that to the menu that has stopped it.
+    bool startReleasesJobs = true;
+
+    // ---- script_state.cpp
+    // goBack() for the scene does nothing when it already went back in this frame (the clock's counter is the same). All but
+    // Kanon.exe: CARTAGRA.exe 0x140269de0, LUNARiA.exe 0x140201980, AIR.exe 0x14020a3d0.
+    bool goesBackOncePerFrame = false;
+    // While rewinding at a set speed runs (MessageWin::fastRewindFor), a state put back is not the end of going back either. All
+    // but Kanon.exe: CARTAGRA.exe 0x14026bff0, LUNARiA.exe 0x140203890, AIR.exe 0x14020c5b0.
+    bool fastRewindGoesOn = false;
+    // restore(): a face that is only mirrored otherwise than before is shown anew, too. CARTAGRA.exe alone, 0x14026a720.
+    bool restoreLooksAtFlip = false;
+
+    // showRecords() does its DRAW only while no jump runs. CARTAGRA.exe alone, 0x140266ae5.
+    bool showsWithoutDrawInJump = false;
+
     // ---- script_state2.cpp
     // A jump forward begins with both counts of waiting frames (ScriptWaits::frames, pictureFrames) at 0. LUNARiA.exe alone,
     // the end of 0x1402059e0.
@@ -63,7 +105,19 @@ struct ScriptRules {
     // commands behind a text count. CARTAGRA.exe 0x14026c9b0 (the tasks' +0xd58, +0xd5c).
     bool looksRememberEachTask = false;
 
+    // ---- script_show2.cpp
+    // Finding a state's place again takes the texts of messages by the numbers the state has (ShownBlock::textsRead of them), is
+    // done when all are found, and passes messages while a choice is open. All but Kanon.exe: CARTAGRA.exe 0x1401ea6a0,
+    // LUNARiA.exe 0x140186180, AIR.exe 0x14018b730. Kanon.exe gathers the texts of the blocks as they come.
+    bool findsTextsByNumber = false;
+    // The same, with a state that has no text: the first MESSAGE ends the search, and the place stays as it is. LUNARiA.exe
+    // and AIR.exe; CARTAGRA.exe tests for it.
+    bool noTextEndsSearch = false;
+
     // ---- commands_flow.cpp
+    // While the list of endings runs, SELECT answers with SystemData::chosenBeforeEnd() and shows nothing. CARTAGRA.exe alone,
+    // 0x1401f469c.
+    bool endingsAnswerChoices = false;
     // FFSTOP 4 that ends a jump marks the jump as ended at an unread text (Script::jumpEndedAtUnread). CARTAGRA.exe alone.
     bool skipStopMarksUnread = false;
     // VOICE without an id and without a time waits while the fastest rewinding runs or its key is held. CARTAGRA.exe alone.
@@ -85,14 +139,19 @@ struct ScriptRules {
     DatePicture datePicture = DatePicture::None;
 
     // ---- the commands of pictures and layers (commands_scene.cpp)
+    // `task::name.isRunning` says whether that task runs. CARTAGRA.exe in 0x1402031f0; SummerPocketsRB.exe has the text, too.
+    bool taskValuesKnowRunning = false;
     // IMAGELOAD leaves the place of the record's second slot as "not given" instead of 0. CARTAGRA.exe: its start (0x140355d30)
     // clears the second of three switches (0x1417c18d9; Kanon.exe 0x141642775) that 0x1401f7730 asks.
     bool loadKeepsSecondPlace = false;
     // MOVE_SKIP ends behind its two operands. CARTAGRA.exe; the others run on into ARC's case (Kanon.exe 0x14018f96c).
     bool moveSkipEnds = false;
+    // QUAKE: amount and vibration are f32 in the script's pixels and a slot is its last operand. CARTAGRA.exe (0x1401fe410).
+    bool quakeHasSlot = false;
     // SHAKELIST does nothing at all while Script::maySkipScene(). AIR.exe alone, its case 65 (0x1400957e0).
     bool shakeListNotWhenSkipping = false;
-    // WIPE has a fifth operand, the width of the mask's soft edge (Screen::maskEdge). CARTAGRA.exe (and Summer Pockets' scripts: Data).
+    // WIPE has a fifth operand, the width of the mask's soft edge, -1 when left out: case 75 in all but Kanon.exe (Summer Pockets'
+    // scripts have it: Data).
     bool wipeHasEdge = false;
     // CUSTOMMOVE: the pictures of this group go on as they are when the next picture comes (Image::asked.updating).
     // Kanon.exe, CARTAGRA.exe, LUNARiA.exe 1; AIR.exe 2 (its case 92).
@@ -125,7 +184,8 @@ struct RunMarks {
     bool skipsAll = false;        // 0x140583b14 / 0x1405b1d87: even where skipping is not allowed. Only ever cleared in Kanon.exe
     bool alwaysSkips = false;     // 0x140583b17 / 0x1405b1dad: the same
     int32_t rewindMode = 0;       // 0x140593b50 / 0x1405c1ddc: 1 asked for, 2 it runs
-    bool fastestRewind = false;   // - / 0x1405c1db0
+    // - / 0x1405c1db0 (U 0x140599164, A 0x14058d5a4): 1 asked for, 2 it runs, as rewindMode. Kanon.exe has none: 0.
+    int32_t fastestRewind = 0;
     bool skipKeyHeld = false;     // 0x140593b40 / 0x1405b1dae
     int32_t swipe = 0;            // 0x140593b34 / 0x1405c1dc0: 1 first step of skipping, 2 going on; -1, -2 rewinding
     int32_t swipeStep = 0;        // 0x140593b30 / 0x1405c1dc4: one step per frame
@@ -183,6 +243,15 @@ struct StateRing {
 //
 // A command's operands wait in context.operands(). To wait it calls context.repeat() or clears running and notAtEnd; see script.md
 // 13.5. Functions with parameters are those that other parts call, too; they get what the script says, in the script's pixels.
+// A task of the game that stands for a film (class cMovieTask, CARTAGRA.exe): MOVIE with one of its names starts it instead.
+class FilmTask {
+public:
+    virtual ~FilmTask() = default;
+    // Notes the name (+0xdf8) and the picture that is shown afterwards (+0xe20; 0 = black, kBlackPicture) and starts the task,
+    // unless Script::runsQuietly(). Kanon.exe 0x14008c190.
+    virtual void playFilm(const std::string& name, int32_t picture) = 0;
+};
+
 class ScriptCommands : public ScriptHost {
 public:
     explicit ScriptCommands(Engine& engine);
@@ -246,8 +315,21 @@ public:
     void saveThumbnail(Context& c);        // 132
     void prefetchTexture(Context& c);      // 133
     void closePreloadedFile(Context& c);   // 134
+    void clearUndoInfo(Context& c);        // 135, CARTAGRA.exe alone
 
     // The part of a text's end that MESSAGE, SELECT, LOG_BEGIN and their tasks share is Context::endBlock().
+    // The tasks that take a film's place, by the films' names; they enter themselves in their INIT (CARTAGRA.exe 0x1403c80f0).
+    // Kanon.exe 0x140f637e0, CARTAGRA.exe 0x140fff390. Empty but in CARTAGRA.exe.
+    std::vector<std::pair<std::string, FilmTask*>> filmTasks;
+    FilmTask* filmTask(const std::string& name) const;  // 0x140079100
+    // CARTAGRA.exe at a script's end: the item the player took at this choice (or the last one) is kept in the system data.
+    void noteLastChoice(std::optional<int32_t> choice);
+    void endJumpHere(Context& c);     // in 24 and 25, 0x14018d84c
+    void ownCounterSet(Context& c);   // LOOPERS.exe's COUNTER_SET and COUNTER_WAIT
+    void ownCounterWait(Context& c);
+    // The character volumes in use go back into their set and another set's become them. In 0x14018de40 (130), 0x14019ee50 and
+    // 0x140186480 | wanted by SavedState::read (StateWorld::volumeSetChanges).
+    void changeVolumeSet(int32_t from, int32_t to);
     // What ScriptSounds asks about skipping and jumping, for this moment. In every sound command of the big switch.
     void prepareSounds(Context& c);
 
@@ -325,11 +407,24 @@ public:
 
 private:
     Script& script() const;
-    void padRumble(float strength, int frames, int loops, int pause, int delay);  // VIB_PLAY's 0x140286cb0; TODO, see commands_flow.cpp
+    // MESSAGE's parts, see commands_flow.cpp.
+    bool messageMayBegin(Context& c, const ShownText& text, int32_t& voice, int32_t& sounding);
+    void messageBegins(Context& c, ShownText& text, const MessageMarks& before, int32_t voice, int32_t sounding);
+    void messageInJump(Context& c, const ShownText& text, int32_t voice);
+    bool preparesState(const Context& c) const;
+    void padRumble(float strength, int frames, int loops, int pause, int delay);  // VIB_PLAY's 0x140286cb0
     void padRumbleStop();                                              // 0x140286dc0
 
     Engine& engine_;
     ScriptRules rules_;
+
+    // TEXTURE_PREFETCH's list, 0x1410b5ac0; empty between two such commands.
+    struct Prefetched {
+        int picture = 0;
+        TextureRef texture;
+        bool done = false;
+    };
+    std::vector<Prefetched> prefetched_;
 };
 
 class Script : public Task {
@@ -442,7 +537,7 @@ public:
     SavedState* takeHistory(int count);
     // Puts a state back: sounds, tasks, and what of the screen has to be made again. 0x140204e60 / 0x14026a720.
     void restore(const SavedState& state, bool findItsPlace);
-    void restoreUndo();                  // 0x140205f40 / 0x14026b6d0
+    void restoreUndo(int steps = 1);     // 0x140205f40 / 0x14026b6d0; more than one: LUNARiA.exe 0x140202fa0 alone
     void dropUndo();                     // the newest, if saving is allowed here: 0x140206250
     bool undoIsScenarioStart();          // 0x1402062a0 / 0x14026b970
     bool mayJumpBack();                  // "previous choice": 0x1402063e0 / 0x14026bad0
@@ -474,10 +569,17 @@ public:
     //   showMotions(everything) 0x1401ffac0 to 0x200c..: the third loop over the pictures (groups 0..8, or the last alone)
     //   showLayerMotions()     the layers once more, the apply of every layer with something asked, the DRAW of 0 frames;
     //                          only called with 'everything'
+    // The steps of the first part, in the exe's order (all inside 0x1401fbe30).
+    bool askForRecordFiles(int group);
+    void showLayerRecord(int index);
+    void dropOtherPicture(int group, int index);
+    void showPictureRecord(int group, int index);
+    void decidePictureStays(int group, int index);
+    bool alphaGoesToRecord(int group, int index);
     void showPictureRest(int group, int index);
     void showMotions(bool everything);
     void showLayerMotions();
-    // A picture's position of a slot from its record, asked of the picture: 0x140201650 (U ..., see script_state.cpp).
+    // A picture's position of a slot from its record, asked of the picture: 0x140201650 (U 0x1401fe960, A 0x1402073e0).
     void askPosition(int group, int index, int slot);
     // The record's x / y in screen pixels, as the picture of that place counts them: 0x140201740, 0x140201920.
     int recordX(int group, int index, int x);
@@ -541,6 +643,10 @@ public:
     // the exe's order, or the states of the original don't fit. CARTAGRA.exe 0x1403cc9d0.
     size_t newTaskValue() { return taskValueCount++; }
     size_t taskValueCount = 0;
+    // The names of those values, for `task::name` and TASKSCRVAR: the task's name, a dot and the value's. The task that owns one enters
+    // it (CARTAGRA.exe 0x1403ccb40, LUNARiA.exe 0x14035c230).
+    std::vector<std::pair<std::string, size_t>> taskValueNames;  // 0x1414e2600 / 0x14165fbd0
+    std::optional<size_t> namedTaskValue(std::string_view name) const;  // 0x1401a8310, 0x1401a8df0 / 0x140207ad0, 0x1402087d0
 
     // ---- for commands_flow.cpp
     // 0x140507dd4: variable 30001 at STARTUP_BETGIN, to see whether the part up to STARTUP_END changes it. -1 until onStart()
@@ -559,6 +665,7 @@ public:
 
     // ---- the ways back (saves.md 6.6)
     StateRing history;                 // +0xa4e8, +0xa4f0, 0x140b9f698 / +0xa200, +0xa208, 0x140be28b8: 500
+    double wentBackAt = 0.0;           // - / 0x14189db80: the clock's counter when goBack() last ran (goesBackOncePerFrame)
     StateRing undo;                    // 0x140b9f688, +0xa4f4, 0x140b9deec / 0x140be2890.., +0xa20c, 0x140be110c: 30 or 100
     SavedState pending;                // 0x140b9f690: the next undo step; Context::undoPending says whether there is one
     // The size of a slot, for the exe's own log and for what a state may be at most. 0x140b9dee0 / 0x140be1100.
@@ -606,6 +713,8 @@ public:
     // ---- reading ahead
     bool waitForReadAhead = false;     // +0xf0bc / +0xeca4
     bool readAheadIsNew = false;       // +0xf0bd / +0xeca5
+    // +0x352b / +0x340b, a mark of the context readAhead: the walk has stopped at a full queue, until there is room again.
+    bool readAheadHeld = false;
     // 0x140bd23aa: it started again and waits until the archives' threads are idle.
     bool readAheadRestarted = false;
 

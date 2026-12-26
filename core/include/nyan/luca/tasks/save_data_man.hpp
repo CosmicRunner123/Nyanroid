@@ -25,13 +25,18 @@
 
 namespace nyan::luca {
 
+class Context;
+
 // Where a game's exe keeps what its saves name: the title every .info carries (copied into the definitions by Kanon.exe
-// 0x1402f5110, CARTAGRA.exe 0x140357c50, LUNARiA.exe 0x1402e0e70, AIR.exe 0x1402f3f30) and the name the system data and
-// number 255 have in the first language (in 0x1401e32f0). 0 = not known: no title, the English name.
+// 0x1402f5110, CARTAGRA.exe 0x140357c50, LUNARiA.exe 0x1402e0e70, AIR.exe 0x1402f3f30), the name the system data and
+// number 255 have in the first language (in 0x1401e32f0), and the names of the pictures of the game's that these two get
+// (0x1401e5360, 0x1401e54f0). 0 = not known: no title, the English name, no picture. CARTAGRA.exe has no number 255.
 struct SaveDataManRules {
     uint64_t title = 0;
     uint64_t systemName = 0;
     uint64_t voiceName = 0;
+    uint64_t systemPicture = 0;
+    uint64_t voicePicture = 0;
 };
 SaveDataManRules saveDataManRulesFor(LucaGame game);
 
@@ -65,9 +70,14 @@ public:
     // The info thread takes no new work while a menu is open, and goes on. Kanon.exe 0x1401e3f10, 0x1401e3fd0.
     void holdJobs();
     void releaseJobs();
-    // What the quick load would find: 0 nothing, 1 a save, 2 a broken one; -1 before INIT. The state of place 201
+    // The last place of the save page, the quick save's behind it and the emergency save's: 200, 201 and 202, in LUNARiA.exe
+    // 120, 121 and 122 (0x1401df110, 0x1401df490, 0x1401e0900).
+    int lastSlot() const { return lastSlot_; }
+    int quick() const { return lastSlot_ + 1; }
+    int emergency() const { return lastSlot_ + 2; }
+    // What the quick load would find: 0 nothing, 1 a save, 2 a broken one; -1 before INIT. The state of place quick()
     // (0x14121f060).
-    int quickLoad() { return static_cast<int>(save(save_number::kQuick).state()); }
+    int quickLoad() { return static_cast<int>(save(quick()).state()); }
 
     // ---- saving
     // The frame for a save's picture is there (+0xc9838, the mark 0x141222f88; its number +0x38: 1 kept, -1 kept and made
@@ -89,7 +99,9 @@ public:
     // One step of a save; true = call again in the next frame. number -1: the system data alone. Kanon.exe 0x1401e32f0,
     // CARTAGRA.exe 0x140248200, LUNARiA.exe 0x1401e0900, AIR.exe 0x1401e8d00.
     bool saveStep(int number, bool newPicture);
-    // TODO Kanon.exe 0x1401e25c0, the save into place 202 when the graphics card is lost: not ported (nothing here loses one).
+    // The save into place emergency(), with a black picture, when the graphics card is lost in the middle of the scenario. Kanon.exe
+    // 0x1401e25c0; its one caller, 0x1402719a0, belongs to Direct3D and is not ported: nothing here loses a card.
+    void emergencySave();
 
     // ---- loading
     // The content of a valid save is read, checked and kept; false: it is damaged, and the save counts as broken. Kanon.exe
@@ -110,6 +122,10 @@ public:
     // Keeps what the system data is now, to tell later whether it has changed. Kanon.exe 0x1401e4fa0.
     void keepSystemData();
     bool systemDataChanged();  // Kanon.exe 0x1401e5010
+    // The record of number 0 (0x141220f80), read anew with its content: nothing if it isn't there or is broken. For App.
+    // Kanon.exe 0x140289c30, then 0x14028b430.
+    std::optional<Bytes> readSystemSave();
+    SaveState systemState() const { return systemSave_.state(); }
 
     // The game's version as its saves have it ("1.0.0.0"), and the rules with its title: from the player's exe.
     const std::string& version() const { return version_; }
@@ -118,13 +134,18 @@ public:
     int chosen = 0;  // +0xc9960: the place to save into
 
 private:
-    static constexpr int kPlaces = 203;  // 0 to 202
+    static constexpr int kPlaces = 203;  // 0 to 202, in every exe
+    int lastSlot_ = save_number::kLastSlot;
 
     void workOffQueues();
     void workOff(int number);
     void makePicture();  // Kanon.exe 0x1401e4a50
     void setPictureFile(int number);
     Bytes slotContent(std::array<SaveInfo::Page, SaveInfo::kLanguages>& pages);
+    // What a page of the .info says of a context. Kanon.exe 0x1402f6b50, 0x1402f8010: save_text.hpp with this engine's parts.
+    std::string sceneText(Context& context, int language);
+    std::string chapter(Context& context, int language);
+    Bytes gamePicture(uint64_t name) const;
     std::string nameOf(uint64_t address, const char* english, size_t language) const;
 
     Engine& engine_;

@@ -93,6 +93,9 @@ struct Services {
     int width = 1280, height = 720;  // the design size (Kanon.exe 0x140507e00, 0x140507e04)
     Language language = Language::Japanese;  // of the texts (Kanon.exe 0x140514d64)
 
+    // The menus' voices, for a list's entries that have one (Engine::playMenuVoice). May be empty.
+    std::function<void(int event)> menuVoice;
+
     // What the running movements go by, filled in once per frame.
     MotionRules motionRules;
     MotionFrame motion;

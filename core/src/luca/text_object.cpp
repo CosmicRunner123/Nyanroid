@@ -1,5 +1,7 @@
 #include "nyan/luca/text_object.hpp"
 
+#include "nyan/luca/script_vm.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -124,6 +126,20 @@ void Text::unlink() {
     ObjectLink::unlink();
 }
 
+// With the names and values the text's own fields ask for. The head of Kanon.exe 0x140173dc0.
+std::u16string Text::filled(std::u16string_view text) const {
+    TextFill fill = services_.fonts->fill;
+    fill.rules = services_.fonts->defaults.rules;
+    fill.language = language == kTextDefaultLanguage ? static_cast<int>(services_.language) : language;
+    fill.nameColour = nameColour;
+    fill.nameInBrackets = nameInBrackets;
+    if (values) {
+        fill.variable = [vm = values](int number, int of) { return vm->strings.get(number, of); };
+        fill.value = [vm = values](std::u16string_view expression) { return vm->evaluate(expression); };
+    }
+    return fillText(text, fill);
+}
+
 int Text::setText(std::u16string_view text, int more) {
     if (text.empty()) return lineCount;
     if (queued) {
@@ -131,7 +147,7 @@ int Text::setText(std::u16string_view text, int more) {
         return 1;
     }
     if (scrolls) more = written ? 1 : 0;
-    return layout(fillText(text, services_.fonts->fill), more);
+    return layout(filled(text), more);
 }
 
 int Text::setRawText(std::u16string_view text, int more) {
@@ -145,7 +161,7 @@ int Text::setRawText(std::u16string_view text, int more) {
 void Text::layoutQueued() {
     if (!queued) return;
     const std::vector<Queued> waiting = std::exchange(queue_, {});
-    for (const Queued& q : waiting) layout(q.raw ? q.text : fillText(q.text, services_.fonts->fill), -1);
+    for (const Queued& q : waiting) layout(q.raw ? q.text : filled(q.text), -1);
     if (scrolls && !waiting.empty() && textHeight() > height) scroll.put(static_cast<float>(firstLineToFit()));
 }
 

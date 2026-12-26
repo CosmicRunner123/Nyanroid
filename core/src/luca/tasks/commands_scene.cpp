@@ -31,6 +31,7 @@
 #include "nyan/luca/texture_store.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/title_menu.hpp"
 
 namespace nyan::luca {
 
@@ -61,6 +62,15 @@ constexpr float kMiddle = 32763.0f, kBottom = 32764.0f, kRight = 32765.0f, kTop 
 constexpr float kNoPlace = -32768.0f;
 
 float orNotGiven(int64_t v) { return v != kUnset ? static_cast<float>(v) : kNotGiven; }
+
+// Lengths from the script's pixels to the screen's, by variables 30001 and 30002 as they are for the scenario, whichever context
+// runs. Kanon.exe 0x1401ad340 and 0x1401ad3d0, CARTAGRA.exe 0x14020dca0.
+float screenX(const ImageWorld& world, float x) {
+    return static_cast<float>(world.width()) * x / static_cast<float>(static_cast<int16_t>(world.scriptWidth));
+}
+float screenY(const ImageWorld& world, float y) {
+    return static_cast<float>(world.height()) * y / static_cast<float>(static_cast<int16_t>(world.scriptHeight));
+}
 
 // A place as IMAGELOAD, IMAGEUPDATE and MOVE get it, from the script's pixels to the screen's, in whole pixels or "not given";
 // 32763 to 32767 stand for the edges and the middle and go by the values of picture `id`. Inlined in Kanon.exe 0x140196b50,
@@ -145,6 +155,71 @@ void waitForScreen(Script& script, Context& c) {
     c.repeat();
 }
 }  // namespace
+
+// The game's own commands, asked before the big switch. Kanon.exe 0x1402f8800, CARTAGRA.exe 0x14035bcd0, LUNARiA.exe 0x1402e4b40:
+// the EX alone (the same in all four); AIR.exe 0x1402f7520 has HAIKEI_SET, too.
+//
+// EX 998 ends a demonstration (0x140593b42): a jump gets the state 2, else the script stops. Its operand is read with any EX, so
+// that one would be gone for the switch, whose case for EX is empty. While a scene is only looked through (26021) nothing here counts.
+//
+// HAIKEI_SET: the picture whose number stands in variable 8002, or in 8001 when that is 0, becomes the background (picture 0 of
+// group 0), alone: its record starts anew with the picture's number, and layer 0 goes back to its start.
+bool ScriptCommands::ownCommand(Context& c) {
+    if (c.read(kVarReadingAhead) != 0) return false;
+    Script& s = script();
+    if (c.command() == static_cast<int>(Op::EX)) {
+        if (c.operands().i16(0) == 998 && engine_.titleMenu().demo) {
+            if (s.jumping()) {
+                s.jumpState = 2;
+                c.next = c.position;
+            } else {
+                c.started = false;
+            }
+            c.running = false;
+        }
+        return false;
+    }
+    if (c.command() != static_cast<int>(Op::HAIKEI_SET)) return false;
+
+    constexpr int32_t kVarBackground = 8002, kVarBackgroundKept = 8001;
+    const int32_t locked = c.read(101);
+    auto number = static_cast<uint16_t>(c.read(kVarBackground));  // 16 bits are looked at
+    if (number == 0) number = static_cast<uint16_t>(c.read(kVarBackgroundKept));
+    // The records looked at are the main context's, whichever context runs the command.
+    ScreenRecords& records = s.context().records;
+    PictureRecord& background = records.picture(0, 0);
+    Screen& screen = engine_.screen();
+
+    // The picture and layer 0 go back on the screen; the picture is asked for unless it is asked for already.
+    const auto show = [&]() -> bool {
+        screen.initPicture(-1, 0);
+        records.layers[0].reset(true);  // AIR.exe 0x1401b5710(layer, 1)
+        const int asked = screen.picture(0, 0).asked.picture;
+        if (asked != 0 && asked == background.picture) return false;
+        if (!s.jumping()) screen.loadPicture(0, 0, background.picture, 0, 0, kUnset, kUnset, 0);
+        return true;
+    };
+
+    if (number != background.picture) {
+        background.reset();
+        if (s.jumping()) engine_.tasks->layersSwapped(0, 0, true);  // the end of AIR.exe 0x140182d90
+        background.picture = number;
+        if (c.isMain() && screen.picture(0, 0).picture != number) show();
+        return true;
+    }
+    // The picture is there already. With nothing in picture 0 of group 2 and a number above 134 the kept one takes its place.
+    if (records.picture(2, 0).picture != 0 || static_cast<uint16_t>(number - 1) <= 0x85) return true;
+    number = static_cast<uint16_t>(c.read(kVarBackgroundKept));
+    if (locked != 0 || number == 0 || number == background.picture) return true;
+    background.reset();
+    if (s.jumping()) engine_.tasks->layersSwapped(0, 0, true);
+    background.picture = number;
+    if (!c.isMain()) return true;
+    bool forget = s.jumping();
+    if (screen.picture(0, 0).picture != number && show()) forget = true;
+    if (forget) c.write(kVarBackground, 0);
+    return true;
+}
 
 // 53 INIT. Kanon.exe 0x140197f60, CARTAGRA.exe 0x1401f8ba0, LUNARiA.exe 0x140193f40, AIR.exe 0x1401996e0: the same but for the
 // number of groups (RecordForm::groups).
@@ -331,10 +406,13 @@ bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture
 }
 
 // 58 MOVE. Kanon.exe 0x140199590, CARTAGRA.exe 0x1401f9ce0. Kinds 20 to 29 go round for ever, 30 to 39 are kept as a motion with
-// their kind; everything else is only where it ends, so a save made during a move has the end.
+// their kind; everything else is only where it ends, so a save made during a move has the end. In CARTAGRA.exe, whose kinds are bits
+// (MotionRules::MoveKinds), 0x80 goes round and 0x40 without it is kept; the rest of the function is the same.
 void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, int frames, float x, float y, int delay) {
     const uint16_t length = static_cast<uint16_t>(frames);
-    const bool round = static_cast<unsigned>(kind - 20) < 10, kept = static_cast<unsigned>(kind - 30) < 10;
+    const bool bits = engine_.motionRules.moveKinds == MotionRules::MoveKinds::Bits;
+    const bool round = bits ? (kind & 0x80) != 0 : static_cast<unsigned>(kind - 20) < 10;
+    const bool kept = bits ? !round && (kind & 0x40) != 0 : static_cast<unsigned>(kind - 30) < 10;
     if (group < 0) {
         LayerRecord* r = layerRecord(c, index);
         if (!r) return;
@@ -485,18 +563,18 @@ void ScriptCommands::arc(Context& c, int group, int index, int frames, int from,
     float rx = radiusX, ry = radiusY;
     const bool both = rx != 0.0f && ry != 0.0f;
     if (stepX == 0.0f && stepY != 0.0f) {
-        rx = c.toScreenX(rx);                                           // 0x1401ad340
-        ry = ry * 0.5f > std::fabs(ry - stepY) ? stepY : c.toScreenY(ry);  // 0x1401ad3d0
+        rx = screenX(world, rx);
+        ry = ry * 0.5f > std::fabs(ry - stepY) ? stepY : screenY(world, ry);
     } else if (stepX != 0.0f && stepY == 0.0f && (both || std::abs(to - from) < 360)) {
         if (rx * 0.5f > std::fabs(rx - stepX)) {
             rx = stepX;
         } else {
-            ry = c.toScreenY(ry);
+            ry = screenY(world, ry);
         }
-        ry = c.toScreenY(ry);
+        ry = screenY(world, ry);
     } else {
-        rx = c.toScreenX(rx);
-        ry = c.toScreenY(ry);
+        rx = screenX(world, rx);
+        ry = screenY(world, ry);
     }
     engine_.screen().arc(group, index, frames, from, to, rx, ry, mode);  // 0x1401f2180
 }
@@ -649,9 +727,9 @@ void ScriptCommands::shake(Context& c, int group, int index, int length, int swi
     }
     if (script().jumping() || c.recordsOnly) return;
     ImageWorld& world = *engine_.images;
-    const int sx = world.toScreenX(x);  // 0x140138c90
+    const float sx = world.partX(x);  // 0x140138c90
     const float v = (static_cast<float>(world.height()) * vibration) / static_cast<float>(static_cast<int>(static_cast<int16_t>(world.scriptHeight)));
-    const int sy = world.toScreenY(y);  // 0x140138d20
+    const float sy = world.partY(y);  // 0x140138d20
     screen.shake(group, index, length, swings, sx, sy, now, v, wave, delay, last, slot);
 }
 
@@ -745,8 +823,8 @@ void ScriptCommands::arcForEver(Context& c, int group, int index, int frames, in
             if (index > 31) return;
             LayerRecord& r = c.records.layers[static_cast<size_t>(index)];
             r.used = true;
-            which = r.motion[0].kind != 0 ? 1 : 0;
-            LayerMotion& m = r.motion[static_cast<size_t>(which)];
+            // The screen gets 0 for a layer, whichever motion the record takes (exe).
+            LayerMotion& m = r.motion[r.motion[0].kind != 0 ? 1 : 0];
             m.kind = 3, m.frames = static_cast<uint16_t>(frames);
             m.x = static_cast<float>(from), m.y = static_cast<float>(to);
             m.a = static_cast<int16_t>(static_cast<int>(radiusX)), m.b = static_cast<int16_t>(static_cast<int>(radiusY));
@@ -763,7 +841,7 @@ void ScriptCommands::arcForEver(Context& c, int group, int index, int frames, in
         }
     }
     if (!script().jumping() && !c.recordsOnly) {
-        const float rx = c.toScreenX(radiusX), ry = c.toScreenY(radiusY);  // 0x1401ad340, 0x1401ad3d0
+        const float rx = screenX(*engine_.images, radiusX), ry = screenY(*engine_.images, radiusY);  // 0x1401ad340, 0x1401ad3d0
         engine_.screen().arcForEver(group, index, frames, from, to, rx, ry, which, pause);
     }
 }
@@ -811,7 +889,7 @@ void ScriptCommands::shakeForEver(Context& c, int group, int index, int length, 
         m.kind = static_cast<uint16_t>(7 | static_cast<int16_t>(wave) << 4);
     }
     if (!script().jumping() && !c.recordsOnly) {
-        const int sx = engine_.images->toScreenX(x), sy = engine_.images->toScreenY(y);
+        const float sx = engine_.images->partX(x), sy = engine_.images->partY(y);  // 0x140138c90, 0x140138d20
         screen.shakeForEver(group, index, length, swings, sx, sy, pause, vibration, wave, which);
     }
 }
@@ -1121,23 +1199,33 @@ void ScriptCommands::priority(Context& c, int group, int index, int order) {
     engine_.screen().picture(group, index).asked.order = static_cast<uint16_t>(order);
 }
 
-// 99 UVWH: the part of the picture that is shown. Kanon.exe 0x14019e710; CARTAGRA.exe 0x1401feba0 takes four f32 and was not read.
-// TODO(luca, not ported): CARTAGRA.exe's form (RecordForm::sourceAsFloats, ImageRules::sourceInParts), which Summer Pockets has too.
+// 99 UVWH: the part of the picture that is shown. Kanon.exe 0x14019e710: whole numbers, of which a picture's record keeps the size
+// alone. CARTAGRA.exe 0x1401feba0 (no function of its own in the lists: it has no unwind data): four f32, all kept, which stand for
+// parts of the picture's size (RecordForm::sourceAsFloats, ImageRules::sourceInParts).
 void ScriptCommands::source(Context& c, int group, int index, float x, float y, float width, float height) {
-    const int16_t w = static_cast<int16_t>(width), h = static_cast<int16_t>(height);
+    const bool parts = c.records.form().sourceAsFloats;
+    if (!parts) {
+        x = static_cast<int16_t>(x), y = static_cast<int16_t>(y);
+        width = static_cast<int16_t>(width), height = static_cast<int16_t>(height);
+    }
     if (group < 0) {
-        if (LayerRecord* r = layerRecord(c, index)) r->width = w, r->height = h;
+        if (LayerRecord* r = layerRecord(c, index)) {
+            r->width = static_cast<int16_t>(static_cast<int>(width)), r->height = static_cast<int16_t>(static_cast<int>(height));
+        }
     } else if (index >= 0 && index < 10) {
-        if (PictureRecord* r = pictureRecord(c, group, index)) r->source[2] = w, r->source[3] = h;  // no test for the group
+        if (PictureRecord* r = pictureRecord(c, group, index)) {  // no test for the group
+            if (parts) r->source = {x, y, width, height};
+            else r->source[2] = width, r->source[3] = height;
+        }
     }
     if (script().jumping() || c.recordsOnly) return;
     Screen& screen = engine_.screen();
     if (group < 0) {
         // The size as it is, not from the script's pixels to the screen's.
-        if (index >= 0 && index < 32) screen.layer(index).asked.width = w, screen.layer(index).asked.height = h;
+        if (index < 0 || index > 31) return;
+        screen.layer(index).asked.width = static_cast<int>(width), screen.layer(index).asked.height = static_cast<int>(height);
     } else if (group < screen.facesGroup() + 1 && index >= 0 && index < 10) {
-        screen.picture(group, index).asked.source = {static_cast<float>(static_cast<int16_t>(x)), static_cast<float>(static_cast<int16_t>(y)),
-                                                     static_cast<float>(w), static_cast<float>(h)};
+        screen.picture(group, index).asked.source = {x, y, width, height};
     }
 }
 
@@ -1188,14 +1276,14 @@ void ScriptCommands::toneCurve(Context& c, int group, int index, int number) {
     engine_.screen().picture(group, index).asked.curve = static_cast<uint8_t>(number);
 }
 
-// 106 QUAKE. Kanon.exe 0x14019dff0; CARTAGRA.exe 0x1401fe410 was not read.
-// TODO(luca, not ported): CARTAGRA.exe's form: amount and vibration as f32 in the script's pixels and a slot as last operand
-// (screen-commands.md), which Summer Pockets has too. `slot` below 0: Kanon.exe's way, the slot is the motion's.
+// 106 QUAKE. Kanon.exe 0x14019dff0, CARTAGRA.exe 0x1401fe410, which has a slot as an operand of its own (ScriptRules::quakeHasSlot):
+// from 0 on it says which of the record's motions is taken, too. Below 0, as Kanon.exe always has it, the slot is the motion's.
 // One without an end (runs and fadeRuns 0) is kept as a motion; an amount of 0 ends those; one with an end only marks the record.
 void ScriptCommands::quake(Context& c, int group, int index, int type, int frames, float amount, int direction, int runs, int fadeRuns,
                            float vibration, int slot) {
     const uint16_t length = static_cast<uint16_t>(frames);
-    int which = 0;
+    int which = std::max(slot, 0);
+    if (which > 1) return;  // the exe would write behind the two motions (exe slip); no script does
     if (group < 0) {
         LayerRecord* r = layerRecord(c, index);
         if (!r) return;
@@ -1211,7 +1299,7 @@ void ScriptCommands::quake(Context& c, int group, int index, int type, int frame
         } else if (runs == 0 && fadeRuns == 0) {
             const float a = amount * 100.0f, v = vibration * 100.0f;
             // The second motion only if the first is a quake already; else the first, whatever it holds.
-            which = r->motion[0].kind == 15 ? 1 : 0;
+            if (slot < 0) which = r->motion[0].kind == 15 ? 1 : 0;
             r->used = true;
             LayerMotion& m = r->motion[static_cast<size_t>(which)];
             m.kind = 15, m.frames = length, m.a = static_cast<int16_t>(type), m.b = static_cast<int16_t>(static_cast<int>(a));
@@ -1240,19 +1328,22 @@ void ScriptCommands::quake(Context& c, int group, int index, int type, int frame
             if (r) r->shaken = 1;
         } else if (r) {
             const float a = amount * 100.0f;
-            which = r->motion[0].kind != 0 ? 1 : 0;
+            if (slot < 0) which = r->motion[0].kind != 0 ? 1 : 0;
             PictureMotion& m = r->motion[static_cast<size_t>(which)];
             m.kind = 15, m.frames = length, m.a = static_cast<float>(type), m.b = a;
             m.x = static_cast<float>(direction), m.y = 0.0f;
         }
     }
     if (script().jumping() || c.recordsOnly) return;
-    engine_.screen().quake(group, index, type, frames, amount, direction, runs, fadeRuns, vibration, slot < 0 ? which : slot);
+    engine_.screen().quake(group, index, type, frames, amount, direction, runs, fadeRuns, vibration, which);
 }
 
 namespace {
 // Kanon.exe's picture of the date: the name is a format in the player's exe with one number of two digits.
 constexpr uint64_t kKanonDateFormat = 0x14048d950;
+// AIR.exe has two of them, for a day of variable 6003 below 16 and from 16 on, and a picture that comes with it (0x14019a1df).
+constexpr uint64_t kAirDateFormat = 0x140485c78, kAirDateFormatFrom16 = 0x140485c68;
+constexpr uint16_t kAirSecondPicture = 0x634a;
 
 std::string dateName(const std::string& format, int32_t number) {
     const size_t at = format.find("%02d");
@@ -1266,7 +1357,7 @@ std::string dateName(const std::string& format, int32_t number) {
 }  // namespace
 
 // DRAW and WIPE: the records take what was said since the last one, and the screen begins to change. Kanon.exe 0x140198630,
-// CARTAGRA.exe 0x1401f9180, LUNARiA.exe 0x140194610, AIR.exe 0x140199cd0. Only Kanon.exe's was read line by line; the others'
+// CARTAGRA.exe 0x1401f9180, LUNARiA.exe 0x140194610, AIR.exe 0x140199cd0. Kanon.exe's and AIR.exe's were read line by line; the others'
 // differences are those screen.md 15.4 names (ScriptRules: slowWhenPicturesGo, slowExceptFrames, alwaysSetsSepia, datePicture).
 void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, int b, int mask, bool goOn) {
     Script& s = script();
@@ -1284,6 +1375,16 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
         if (slow) frames = 30;
     }
 
+    // A picture goes with the next change, as by INIT; a STOP that is asked of it stays.
+    const auto takeAway = [](Image& image) {
+        if (image.stateNow() == -1) return;
+        const uint8_t stop = image.asked.stop;
+        image.asked.toneAsked = false;
+        if (image.asked.picture != 0 || image.asked.init || image.anythingAsked()) image.clearAsked();
+        image.asked.init = true;
+        image.asked.x[0] = kUnset, image.asked.y[0] = kUnset;
+        image.asked.stop = stop;
+    };
     if (rules_.datePicture == ScriptRules::DatePicture::Kanon) {
         // The date on the scene: picture 0 of group 5, on layer 2, while variable 1 is set and the background is one of the
         // game's places (numbers 1 to 0x74, 0x7b, 0x7c).
@@ -1302,20 +1403,48 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
                 record.picture = static_cast<uint16_t>(id);
             }
         } else {
-            // It goes with the next change, as by INIT; a STOP that is asked of it stays.
-            if (image.stateNow() != -1) {
-                const uint8_t stop = image.asked.stop;
-                image.asked.toneAsked = false;
-                if (image.asked.picture != 0 || image.asked.init || image.anythingAsked()) image.clearAsked();
-                image.asked.init = true;
-                image.asked.x[0] = kUnset, image.asked.y[0] = kUnset;
-                image.asked.stop = stop;
-            }
+            takeAway(image);
             record.picture = 0;
         }
+    } else if (rules_.datePicture == ScriptRules::DatePicture::Air) {
+        // The same in AIR.exe: picture 0 of group 6 while variable 70 is set and the background is 1 to 0x78 or 1001 to 1006.
+        // Variable 6003 is the day: below 16 of one month, else of the month before. With variable 100 a second picture, 0 of
+        // group 1 on layer 3, comes with it and the date stands 64 lines lower.
+        const uint16_t background = c.records.picture(0, 0).picture;
+        const bool place = static_cast<uint16_t>(background - 1) <= 0x77 || (background >= 0x3e9 && background <= 0x3ee);
+        PictureRecord& record = c.records.picture(6, 0);
+        Image& image = screen.picture(6, 0);
+        if (c.read(70) != 0 && place) {
+            if (!identifyExe(*engine_.exe).knownBuild) fail("Luca System: this build of AIR.exe is not known, the date's picture can't be found");
+            const int32_t day = c.read(6003);
+            const std::string name = dateName(engine_.exe->string(day < 16 ? kAirDateFormat : kAirDateFormatFrom16), day);
+            const int id = engine_.files->find(FileKind::Images, name).value_or(-1);
+            if (id > 0 && image.picture != id) {
+                if (s.jumpState != 1) {
+                    screen.stopMoves(-1, -1, 0);
+                    screen.loadPicture(6, 0, id, 2, 0, -10, c.read(100) != 0 ? 54 : -10, 0);
+                    if (image.asked.picture == 0) image.finishMove(2);  // (never: loadPicture() has just asked for one)
+                    if (screen.layer(0).gliding()) image.finishMove();
+                    image.asked.x[2] = image.asked.y[2] = 16;
+                }
+                record.picture = static_cast<uint16_t>(id);
+            }
+        } else {
+            takeAway(image);
+            record.picture = 0;
+        }
+        Image& second = screen.picture(1, 0);
+        PictureRecord& secondRecord = c.records.picture(1, 0);
+        if (c.read(100) != 0 && place) {
+            if (second.picture != kAirSecondPicture) {
+                if (s.jumpState != 1) screen.loadPicture(1, 0, kAirSecondPicture, 3, 0, 0, 0, 0);
+                secondRecord.picture = kAirSecondPicture;
+            }
+        } else {
+            takeAway(second);
+            secondRecord.picture = 0;
+        }
     }
-    // TODO(luca, not ported): AIR.exe's date (ScriptRules::DatePicture::Air), in 0x140199cd0 behind the commit: variable 70, the
-    // background 1 to 0x78 or 0x3e9 to 0x3ee, a name by variable 6003 from one of two formats of the exe, on picture 0 of group 6.
 
     c.records.takeScales();
 
@@ -1333,7 +1462,7 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
         }
         if (differs || rules_.alwaysSetsSepia) screen.askSepiaTone(c.sepia);
         if (mask < 0) screen.startDraw(frames, param, kind, a, b, goOn);
-        else screen.startWipe(mask, param, frames, kind);
+        else screen.startWipe(mask, param, frames, kind, b);
     }
     // The exe's last loop takes the places and the alpha of all 90 records once more: a part of commit(), which every caller ran
     // just before (0x140198d70), so that only what the date's picture changed is left for it.
@@ -1470,16 +1599,10 @@ void ScriptCommands::wipe(Context& c) {
         return;
     }
     const int kind = in.i16(), mask = in.i16(), frames = in.u16(), param = in.i16();
-    if (rules_.wipeHasEdge) {
-        // CARTAGRA.exe: how wide the mask's soft edge is. Taken from screen.md 15.3 (0x140585a00), not read again here.
-        const int width = in.i16(-1);
-        float edge = std::min(static_cast<float>(width) / 255.0f, 1.0f);
-        if (width < 1 || edge == 0.0f) edge = 0.5f;
-        screen.maskEdge = edge;
-    }
+    const int edge = rules_.wipeHasEdge ? in.i16(-1) : -1;  // how wide the mask's soft edge is; Transition makes the width of it
     if (mask != 0 && !engine_.loader->pictureLoaded(mask)) {
         engine_.loader->requestPicture(mask);  // 0x1400d10a0
-        c.repeat();                            // guess: the exe goes to 0x14018dee2, which was not read
+        c.repeat();                            // 0x14018dee2
         return;
     }
     if (c.olderText >= 0) {
@@ -1487,7 +1610,7 @@ void ScriptCommands::wipe(Context& c) {
         c.olderText = -1;
     }
     c.records.commit();
-    draw(c, frames, param, kind, -1, -1, mask, false);
+    draw(c, frames, param, kind, -1, edge, mask, false);
     if (!s.mayShorten()) {
         c.running = false;
     } else {
@@ -1782,7 +1905,9 @@ bool ScriptCommands::sceneCommand(Context& c) {
     }
     case 58: {  // MOVE
         if (!s.jumping() && screen.busy() && !screen.takenOver()) return c.repeat(), true;
-        const int group = in.s8(), index = in.s8(), slot = in.s8(), kind = in.s8(), frames = in.u16();
+        const int group = in.s8(), index = in.s8(), slot = in.s8();
+        const bool bits = engine_.motionRules.moveKinds == MotionRules::MoveKinds::Bits;  // CARTAGRA.exe reads 16 bits
+        const int kind = bits ? in.i16() : in.s8(), frames = in.u16();
         float x0 = 0.0f, y0 = 0.0f;  // what the record has
         if (group < 0) {
             if (const LayerRecord* r = layerRecord(c, index)) x0 = static_cast<float>(r->x), y0 = static_cast<float>(r->y);
@@ -1957,9 +2082,11 @@ bool ScriptCommands::sceneCommand(Context& c) {
             if (limit == 0) swing(c, group, index, periods, a, b, d, e, sine);
             else swingLimited(c, group, index, limit, periods, a, b, d, e, sine);
         } else if (group < 0) {
-            // TODO(luca, not ported): a layer's scale quakes at once, Zoom::setQuake() (Kanon.exe 0x14017cfb0) with periodX frames,
-            // d / 100 and `runs` (0x140190625); which argument `runs` is was not settled. No script of the six games has the command.
-            (void)runs;
+            // A layer's scale quakes at once, jump or not, `now` times and `runs` more to fade out (0x14019061b to 0x140190668).
+            // With periodX frames each and by d hundredths; the other operands count for nothing.
+            if (index >= 0 && index < 32) {
+                screen.layer(index).scale.setQuake(periodX, static_cast<float>(d) / 100.0f, now, runs, 0.0f, 0.0f);
+            }
         }
         return true;
     }
@@ -2084,10 +2211,13 @@ bool ScriptCommands::sceneCommand(Context& c) {
         return true;
     case 106: {  // QUAKE
         const int group = in.s8(), index = in.s8(), type = in.s8(), frames = in.u16();
-        const float amount = in.half();
+        // CARTAGRA.exe in the switch (0x1401f0dcd): both sizes as f32 in the script's pixels, and by its height (0x14020dca0); then the slot.
+        const auto size = [&]() { return rules_.quakeHasSlot ? screenY(*engine_.images, in.f32()) : in.half(); };
+        const float amount = size();
         const int direction = in.s8(), runs = in.s8(), fadeRuns = in.s8();
-        const float vibration = in.half();
-        quake(c, group, index, type, frames, amount, direction, runs, fadeRuns, vibration, -1);
+        const float vibration = size();
+        const int slot = rules_.quakeHasSlot ? in.s8(-1) : -1;
+        quake(c, group, index, type, frames, amount, direction, runs, fadeRuns, vibration, slot);
         return true;
     }
     case 74:  // DRAW

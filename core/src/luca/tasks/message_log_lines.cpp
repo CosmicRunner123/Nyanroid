@@ -18,6 +18,7 @@
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
 
 namespace nyan::luca {
 
@@ -315,11 +316,9 @@ void MessageLog::addVoice(int16_t gap, int32_t voice) {
     ++voiceCount_;
 }
 
-// TODO, Kanon.exe 0x140216f80 (5335 bytes, SelectWin's, object 0x1414e7470): takes the text of a SELECT apart into its
-// items. No file of the port has it yet (private/docs/luca-trace/wanted.md); until then a choice the player made leaves
-// no line in the log.
-bool MessageLog::choiceTexts(std::array<std::u16string, 16>& /*items*/, const std::u16string& /*text*/, Context& /*entry*/) {
-    return false;
+// The items of a SELECT's text, those with a false condition too (the last argument at Kanon.exe 0x14003af28 is 0).
+bool MessageLog::choiceTexts(std::array<std::u16string, 16>& items, const std::u16string& text, Context& entry) {
+    return splitChoice(items, text, [&](std::u16string_view e) { return entry.evaluate(e); }, false) != 0;
 }
 
 // A MESSAGE or a LOG_BEGIN (ShownBlock::what 1 or 2). In 0x14003a740, 0x14003a9a0 to 0x14003cb90. Returns the first of its
@@ -624,8 +623,7 @@ void MessageLog::buildLines() {
         if (entry.position < 0) continue;
 
         // The entry's text is laid out as the main text is, with the main text's marks and widths.
-        // TODO: the exe gives `entry_` the context (cText +0x2e8, 0x14003a931) and clears its byte +0x2df; text_layout.hpp
-        // has neither: what a text fills in comes from FontStore::fill, whoever sets that.
+        entry_.values = context_.get();  // 0x14003a931. (The byte +0x2df that is cleared here is not in text_layout.hpp.)
         entry_.widest = text_.widest;
         entry_.rubyOverhang = text_.rubyOverhang;
         entry_.language = static_cast<int>(engine_.language);
@@ -686,6 +684,7 @@ void MessageLog::buildLines() {
     while (line > 0 && !rawLine(line).rubyFull) --line;
     chosenLine_ = static_cast<float>(line);
 
+    entry_.values = nullptr;
     context_.reset();  // 0x140180ca0
 }
 

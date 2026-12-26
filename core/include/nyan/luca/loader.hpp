@@ -97,8 +97,23 @@ public:
     void frame();
     // The file has changed (a save's picture): the next one who asks gets it read anew.
     void forget(FileKind kind, int id);
-    // Forgets what is waiting (Kanon.exe 0x1400cf700: a scene is left). Files that are kept stay.
+    // Forgets what queue() and queueHistory() have left waiting (Kanon.exe 0x1400cf700: 0x140633c9c = 1, which the thread
+    // 0x1400d1f10 answers by emptying its queues 1, 3, 4 and 5). What tasks have asked for, the queue 2, stays, and so do files
+    // that are kept.
     void cancel();
+    // The next ones for the script (tasks/script_*.cpp).
+    // As queue(), in a queue of its own that is read before that one: the pictures and music of earlier messages. Kanon.exe
+    // 0x1400d0e90, the thread's queue 5.
+    void queueHistory(FileKind kind, int id);
+    // That queue alone is forgotten: 0x140633c9c = 5, in Kanon.exe 0x1402068c0.
+    void cancelHistory();
+    // Files that tasks have asked for wait to be read: the queue 2 isn't empty. Kanon.exe 0x1400d5000.
+    bool urgentWaiting();
+    // cancel() was called, and a thread is still at a file from before it. Kanon.exe 0x1400d50e0 (0x140633c9c, 0x140633c94).
+    bool emptying();
+    // queue() takes more: the exe's queue 1 has 8000 places, and more than 500 have to be free. Kanon.exe 0x1400d5190 says the
+    // opposite. (Its second condition is about the queue 3, which has no part here.)
+    bool roomToQueue();
     // Lets go of everything nobody keeps (0x1400cf7e0; also for Android's wish for memory).
     void dropUnused();
     // True when nothing is waiting or being read.
@@ -111,6 +126,7 @@ public:
 
 private:
     enum class State : uint8_t { Asked, Loaded };
+    enum class Rank : uint8_t { Later, History, Urgent };
     struct Key {
         FileKind kind;
         int id;
@@ -119,7 +135,7 @@ private:
     struct Entry {
         State state = State::Asked;
         int uses = 0;  // +2 of the exe's record
-        bool urgent = false;
+        Rank rank = Rank::Later;
         bool again = false;     // loaded, its pixels let go, and on its way once more
         uint64_t askedAt = 0;   // the frame somebody last wanted it
         std::shared_ptr<const LoadedFile> file;  // nullptr when loaded: opened()
@@ -131,7 +147,10 @@ private:
     };
 
     bool hasTexture(Key key) const;
-    bool ask(Key key, bool urgent);
+    bool ask(Key key, Rank rank);
+    std::deque<Key>& waiting(Rank rank) { return rank == Rank::Urgent ? urgent_ : rank == Rank::History ? history_ : later_; }
+    void forgetWaiting(std::deque<Key>& queue);
+    void eraseWaiting(const Key& key);  // with lock_ held
     void accept(Done done);
     void touch(Entry& entry);
     void setFile(Key key, Entry& entry, std::shared_ptr<const LoadedFile> file);
@@ -152,8 +171,9 @@ private:
 
     std::mutex lock_;  // everything below
     std::condition_variable work_, done_;
-    std::deque<Key> urgent_, later_;
+    std::deque<Key> urgent_, history_, later_;
     std::vector<Key> reading_;
+    std::vector<Key> cancelled_;  // in reading_ when cancel() was called
     std::vector<Done> finished_;
     size_t finishedBytes_ = 0;
     size_t heldBytes_ = 0;      // pictureBytes_ as of the last frame

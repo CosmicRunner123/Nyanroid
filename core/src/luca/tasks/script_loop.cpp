@@ -79,10 +79,6 @@ void coverOff(Fader<int>& cover) {
     cover.edgeLength = edgeLength;
 }
 
-// TODO(loader): Kanon.exe 0x1400d50e0: the loader is being emptied or its thread still holds files of the last scene
-// (0x140633c9c, 0x140633c94). Loader::cancel() is done when it returns; see script_frame.cpp.
-bool archiveWork(Engine&) { return false; }
-
 int characters(Engine& engine) { return engine.style->voiceVolumes; }  // cDefine +0x458, 0x1416405a8
 
 // The player's volumes of the set in use become the ones the sounds go by (0x140515638). Kanon.exe in 0x1401f7410.
@@ -212,15 +208,9 @@ void Script::init() {
         }
     }
 
-    // TODO(params): Kanon.exe 0x14009efb0 (3182 bytes, outside of this file's range, not read): `_voice_param` and what
-    // follows it. What params.hpp knows of it is done here.
-    if (const std::optional<int> id = files.find(FileKind::Scripts, "_voice_param")) {
-        const Bytes bytes = files.read(FileKind::Scripts, *id);
-        TableReader table(bytes);
-        VoiceTable voices = readVoiceTable(table, files.rules().voiceLanguageCount);
-        applyVoiceTable(voices, files);
-        // guess: App::setVoices() wants the table's bytes kept; whoever owns `_voice_param` in the App reads it there.
-    }
+    // (Kanon.exe 0x14009efb0, CARTAGRA.exe 0x1400f86c0, comes here: it reads a file `voice_param` of the save folder with other
+    // volumes and speakers, which only the developers' volume menu 0x14009d3d0 / 0x1400f6b30 writes. Not ported. The table
+    // `_voice_param` itself is read when the program starts, 0x14009b690: Engine.)
 
     // The size the scripts count in is the task's (+0xc70, +0xc74), as 16 bits each.
     c.write(kVarScriptWidth, static_cast<uint16_t>(width));
@@ -311,9 +301,9 @@ void Script::startAt(int number, int place, bool fromBeginning) {
     } else {
         c.resetMusic();
     }
-    // cDefine's values that are script variables go back to their first values: the list 0x1410440c0 (made in 0x14008c1f0;
-    // each entry writes its +0x40 to where its +0x38 points). guess: the one that style.hpp names is 30003, what a jump goes
-    // to; the list was not walked.
+    // cDefine's values that are script variables go back to their first values: the list 0x1410440c0. The start of cDefine
+    // (0x14008c1f0) puts its one member in it, 30003, what a jump goes to; the objects of 30001 and 30002 (0x140572a40,
+    // 0x1405729f0) are no part of a list.
     c.write(kVarJumpGoal, engine_.style->jumpsTo);
     c.notAtEnd = true;
     c.load(number, true);
@@ -396,8 +386,8 @@ void Script::main() {
             win.runsDuring[1] = true;  // 0x14113cdd9
             if (keys.isPressed(Action::NextWholeMessage)) setRunMode(RunMarks::kNextWhole);
             if (keys.isPressed(Action::SkipSwitch) || pointers.skipFlick()) marks.skipAsked = true;
-            // guess: the argument of 0x1402a5cd0 here; the decompiler dropped it.
-            if (pointers.skipAmount(false) > 0.0f) marks.finishText = 1;
+            // 0x1402a5cd0 looks at the swipe (0x140593b34) itself.
+            if (pointers.skipAmount(marks.swipe != 0) > 0.0f) marks.finishText = 1;
             if (mayShorten()) {
                 coverThere(cover);
                 if (sound.systemVoice(0).busy()) sound.systemVoice(0).stop(0);
@@ -443,10 +433,10 @@ void Script::main() {
     }
 
     // ---- the files of the last scene are forgotten
-    engine_.saveDataMan().releaseJobs();
+    if (rules().startReleasesJobs) engine_.saveDataMan().releaseJobs();
     engine_.loader->cancel();
     const auto signOff = [&] { fadeWaitingSign(app.waitingSign(), engine_.motionRules); };
-    while (archiveWork(engine_)) {
+    while (engine_.loader->emptying()) {
         signOff();
         Fiber::yield();
     }
@@ -470,9 +460,21 @@ void Script::main() {
     // ---- one scenario after the other: a task may have started the next one when this one's commands are over
     do {
         scriptWaits = true;  // +0xdad: frame() runs the commands
+        // With variable 26035 set the mouse cursor goes while the script or the message window has the input, and comes back when
+        // neither does: at once here, later after three seconds.
+        bool cursorHidden = false;
+        double hideFrom = engine_.clock->now();
+        const auto playing = [&] { return (hasFocus() || engine_.messageWin().hasFocus()) && marks.swipe == 0; };  // 0x1401fbbb0
         while (c.started) {
-            // (Here the exe lets the mouse pointer go away after a while without movement, unless variable 26035 is set or
-            // neither the script nor the message window has the input: the window's business, left to the host.)
+            const bool now = playing();
+            if (!now) hideFrom = engine_.clock->now() + 180.0;  // 0x1404a59f0
+            if (c.read(kVarHidesMouse) == 0 || !now) {
+                if (cursorHidden) engine_.input->setCursor(0);  // 0x1402857b0, written out here
+                cursorHidden = false;
+            } else if (!cursorHidden && 0.0 <= engine_.clock->now() - hideFrom) {
+                engine_.input->setCursor(1);
+                cursorHidden = true;
+            }
             Fiber::yield();
         }
         scriptWaits = false;
@@ -518,7 +520,7 @@ void Script::main() {
     jumpedBack = false;
     c.historySinceUndo = 0;
     engine_.loader->cancel();
-    while (archiveWork(engine_)) Fiber::yield();
+    while (engine_.loader->emptying()) Fiber::yield();
 
     engine_.tasks->backToTitle();
     marks.autoMode = 0;
@@ -562,8 +564,6 @@ void Script::main() {
         }
         // Every started task that doesn't outlive a scenario ends (written out here; 0x14015e670 is the same loop).
         engine_.tasks->endAll();
-        // (If 0x140633c34 is 1 the exe sorts its list of fibers anew, 0x14014a8a0 and 0x1400c5b00, and looks for the task
-        // with the input, 0x1400c7a10. TaskList keeps its order itself; not checked whether findActive() is due here.)
         // Slot 39 of all tasks: only these two have one besides the App, whose slot is GameFiles' and TextureStore's work.
         engine_.systemMenu().forgetPlace();
         title.forgetPlace();

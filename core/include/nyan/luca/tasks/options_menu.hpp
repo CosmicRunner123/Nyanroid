@@ -273,7 +273,6 @@ private:
     void drawNote(OptionsPage& page, LanguageTexts& note, const OptionsPagesRules::NoteBox& how);
 
     // ---- the parts of onStart(), main() and draw() (options_menu.cpp)
-    class Host;
     std::string pictureName(uint32_t where) const;
     void openPictures();
     void addTabs();

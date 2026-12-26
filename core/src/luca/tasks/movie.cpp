@@ -1,5 +1,6 @@
 #include "nyan/luca/tasks/movie.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 
@@ -38,6 +39,7 @@ constexpr int32_t kVarAfterFilmB = 26038;
 
 constexpr int kBlackPicture = 0xfde9;       // the picture "nothing" (Kanon.exe 0x1402d3fd7)
 constexpr int kCoverPicture = 0xfdee;       // the solid the cover is drawn with when there is no such solid as the picture
+constexpr int kWhiteCover = 0xfde8;         // AIR.exe: the solid for its white film
 constexpr uint64_t kCancelKeys = 0x4000800004000;  // B, Esc, X
 constexpr uint64_t kDecideKey = 0x2000;            // Enter, pad A
 constexpr int kEnd = 0x19;                  // the script's END
@@ -49,12 +51,17 @@ constexpr int kWhiteFall = 60;              // AIR.exe: 0x42700000
 
 void yield() { Fiber::yield(); }
 
+// Without regard to the case of A to Z, as the exes compare names.
+bool sameName(std::string_view a, std::string_view b) {
+    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) : c; };
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](char x, char y) { return low(x) == low(y); });
+}
+
 }  // namespace
 
 // The four readable exes, slot 12 against Kanon.exe's with qd.py; the offsets in the comments below are Kanon.exe's.
 MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
     MovieTaskRules rules;
-    (void)exe;
     switch (game) {
         case LucaGame::Kanon:
             break;
@@ -65,9 +72,8 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
         case LucaGame::Air:
             rules.holdsMessages = rules.screenOpensAtOnce = rules.waitsForCover = true;
             rules.sceneGroups = 9;
-            // TODO: whiteFilm. AIR.exe compares the film's name with one its code names (0x1402d1110, 0x1402d3540, 0x1402d1590);
-            // where that name lies in the exe's data has to be given here (ExeImage::knownBuild), and draw()'s white part
-            // (AIR.exe 0x1402d3540, 966 bytes) is not ported.
+            // The name is read from the exe, so only of a build whose addresses are known; another one goes without the white.
+            if (identifyExe(exe).knownBuild) rules.whiteFilm = 0x14048ef00;
             break;
         case LucaGame::Cartagra:
             rules.holdsMessages = rules.screenOpensAtOnce = true;
@@ -87,9 +93,12 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
     return rules;
 }
 
-// Kanon.exe 0x1402d1e70 (not read line by line: the fields' first values are those resetFields() and onStart() write).
+// Kanon.exe 0x1402d1e70, AIR.exe 0x1402d0ca0, LUNARiA.exe 0x1402b3310, CARTAGRA.exe 0x140335110.
 Movie::Movie(Engine& engine) : Task(*engine.tasks), engine_(engine), rules_(movieTaskRulesFor(*engine.exe, engine.game)) {
     level_.put(-1);
+    rule(TaskRule::Selection) = true;   // +0xda7
+    rule(TaskRule::NoSkipping) = true;  // +0xda8
+    rule(TaskRule::NoMenus) = true;     // +0xdb7
 }
 
 Movie::~Movie() {
@@ -130,8 +139,7 @@ void Movie::onStart() {
     shown_ = false;
     takesInput = true;
     engine_.tasks->findActive();
-    // AIR.exe 0x1402d1110 begins with: whiteFilm_ = the film's name is the one the exe names, without regard to case.
-    whiteFilm_ = false;  // TODO: see movieTaskRulesFor()
+    whiteFilm_ = rules_.whiteFilm != 0 && sameName(command_.name, engine_.exe->string(rules_.whiteFilm));  // AIR.exe 0x1402d1110
     // The message window is there, not fading in with a delay, and not fading at all: it closes, at once while texts are skipped.
     const ImageRef& box = window.window;
     const bool there = box.stateNow() != -1 && box.visible;
@@ -180,12 +188,12 @@ void Movie::draw(DrawStep step) {
         cover_.stepsWhenRead = false;
         const int state = cover_.step(engine_.motion, engine_.motionRules, 1);
         if (state == 0) return;
-        // TODO: AIR.exe 0x1402d3540 draws white here for its white film (not ported, see movieTaskRulesFor()).
-        const int picture = command_.picture;
+        // AIR.exe 0x1402d3540: the white film's cover is this solid, whatever picture the command names.
+        const int picture = whiteFilm_ ? kWhiteCover : command_.picture;
         const int value = cover_.value();
         const auto alpha = static_cast<uint8_t>(value);
         const float w = static_cast<float>(width), h = static_cast<float>(height);  // +0xc70, +0xc74
-        if (canvas.solid(picture)) {
+        if (whiteFilm_ || canvas.solid(picture)) {  // (without that solid AIR.exe draws nothing)
             canvas.fillSolid(picture, alpha, 0.0f, 0.0f, w, h);
         } else if (picture == 0) {
             canvas.fillRectAtTask(0.0f, 0.0f, w, h, static_cast<uint32_t>(value > 0xff ? 0xff : value) << 24, 1);
@@ -531,9 +539,13 @@ void Movie::setLevel(bool fading) {
 void Movie::clearScene() {
     const int ms = engine_.script().variable(kVarSceneGoes);
     if (ms == 0 || shown_ || !player_->started()) return;
-    // TODO: CARTAGRA.exe 0x14033698b: if (!0x1402559f0(screen)) 0x140255280(screen, group, index) for groups 0 to 7, indexes
-    // 0 to 9; then Screen::startDraw(ms * 60 / 1000, ..., -1, -1). The two functions of cScreen are not in screen.hpp
-    // (wanted.md).
+    Screen& screen = engine_.screen();
+    if (!screen.anythingPending()) {
+        for (int group = 0; group < 8; ++group) {
+            for (int index = 0; index < 10; ++index) screen.initPicture(group, index);
+        }
+    }
+    screen.startDraw(ms * 60 / 1000, 0, -1, -1, -1, false);
 }
 
 // From the end of the pictures on. Kanon.exe 0x1402d3b50.

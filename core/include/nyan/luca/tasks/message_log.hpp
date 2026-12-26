@@ -100,6 +100,10 @@ public:
     void onEnd() override;              // 25, Kanon.exe 0x14003a660
     void resetFields() override;        // 26, Kanon.exe 0x14003a620
 
+    // It is on the screen and neither comes nor goes. In Kanon.exe 0x140175b90, CARTAGRA.exe 0x1400239e0 | the texts
+    // (FontStore::choiceMoves).
+    bool atRest() { return startedWithParents() && scriptWaits && !leaving_ && !pageFade_.busy(); }
+
 private:
     // What buildLines() writes into a line's TextLine::user: [0] kFirstVoice - n for an entry whose voices begin at n of
     // `voices_` (kFirstVoice itself: no voice), -2 for the choice the player made, -1 for a line in a box (a text of kind
@@ -165,7 +169,7 @@ private:
     void takeEntryLines(int first, int glyphsBefore);
     void placeLines(int from);                  // every line's y, from the oldest
     void setBottomLine();
-    // The texts of a choice's items. TODO: SelectWin's Kanon.exe 0x140216f80, which no file has yet (wanted.md).
+    // The texts of a choice's items. splitChoice() of select_win.hpp; false: none.
     bool choiceTexts(std::array<std::u16string, 16>& items, const std::u16string& text, Context& entry);
 
     // Gives the frame back when the builder has worked long enough in it (not in the exes, whose thread runs beside the

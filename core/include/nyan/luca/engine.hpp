@@ -40,12 +40,15 @@ class Movie;
 class Movies;
 class Music;
 class OptionsMenu;  // class cOptions; Options are the settings themselves
+class PadRumble;    // rumble.hpp
+class SampleVoiceAdjust;
 class SaveDataMan;
 class SaveLoad;
 class ScenarioSelect;
 class Screen;
 class Script;
 class SelectWin;
+class ShortcutMenuMinimum;
 class SystemMenu;
 class TitleMenu;
 class Trophy;
@@ -105,6 +108,15 @@ public:
     const std::vector<std::string>& gameTaskNames();
     // What the tasks ask the engine for instead of each other: SceneStage and LogVoiceStage (stage.cpp).
     LogVoiceStage& stage();
+    // The menus' voices (Kanon.exe 0x1402f2dd0, CARTAGRA.exe 0x140355a90, LUNARiA.exe 0x1402de650, AIR.exe 0x1402f1bb0).
+    // event 0x15: a sample of the character, as loud as their volume; 0x14: what sounds of them ends, and so does the
+    // first voice of the scenario; others end the menus' voices alone, if these are on. character -1 = Options::systemVoice.
+    void playMenuVoice(int event, int character = -1);  // core/src/luca/menu_voice.cpp
+    // The pad's vibration (Kanon.exe 0x141074300).
+    PadRumble& rumble();
+    // The exe has one object for the settings (0x140514cc0) that sounds and vibration read; here they have their own copies,
+    // which are filled in every frame. Whoever changes a setting and uses it in the same frame calls this.
+    void fillSettings();
     void log(const std::string& line);
 
     // ---- tasks
@@ -128,9 +140,11 @@ public:
     OptionsMenu& optionsMenu();
     SaveDataMan& saveDataMan();
     SaveLoad& saveLoad();
+    SampleVoiceAdjust& sampleVoiceAdjust();  // child of the options
     Screen& screen();
     Script& script();
     SelectWin& selectWin();
+    ShortcutMenuMinimum& shortcutMenuMinimum();  // only in CARTAGRA.exe
     SystemMenu& systemMenu();
     TitleMenu& titleMenu();
     Trophy& trophy();

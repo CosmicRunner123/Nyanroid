@@ -79,6 +79,11 @@ struct ScreenRules {
     // MOVE of a layer is cut short by skipping when its kind has not bit 0x20 (CARTAGRA.exe 0x1402567a0); else when the kind is
     // below 10 (Kanon.exe 0x1401f1de0, LUNARiA.exe 0x1401ef050, AIR.exe 0x1401f7860).
     bool layerMoveKeptByBit = false;
+    // CUSTOMMOVE's reset operand: the picture is dropped when its movement is over. LUNARiA.exe 0x1402e4bd0 doesn't hand it on.
+    bool customMoveDrops = true;
+    // WIPE's edge goes into the transition's second number, from which the effect takes the edge's width; Kanon.exe 0x1401f16d0 has
+    // 0x40 there, which nothing reads. CARTAGRA.exe 0x140256080, LUNARiA.exe 0x1401ee940, AIR.exe 0x1401f7150 (their last operand).
+    bool wipeTakesEdge = false;
 };
 // What rests on LOOPERS.exe and SummerPocketsRB.exe is a guess: they get LUNARiA.exe's and CARTAGRA.exe's.
 ScreenRules screenRulesFor(LucaGame game);
@@ -111,6 +116,8 @@ public:
     Layer& oldLayer(int index);               // [+0x150390] / [+0x165a70]
     ImageList& list() { return list_; }       // +0x21f8f8 / +0x24a740
     ImageList& oldList() { return oldList_; }  // +0x21fb50 / +0x24a998
+    // Both draw this task inside the picture from now on, once each (0x14015e330, which the task's START calls).
+    void addTaskDrawer(FiberTask& task) { list_.add(taskNode(task)), oldList_.add(taskNode(task)); }
 
     // ==== screen.cpp =====================================================================================================
     // Who writes what (round 4b, by address): screen.cpp has Kanon.exe 0x1401e7200 to 0x1401eb260 (slots 3, 11, 16, 41),
@@ -132,8 +139,9 @@ public:
     void showPicture(int picture, int frames);
     // A DRAW for what is asked for now. goOn: text windows are not told. 0x1401f1100 / 0x140255ab0.
     void startDraw(int frames, int param, int kind, int a, int b, bool goOn);
-    // A WIPE with a mask picture. 0x1401f16d0 / 0x140256080.
-    void startWipe(int mask, int param, int frames, int kind);
+    // A WIPE with a mask picture. edge: WIPE's fifth operand, how wide the mask's soft edge is, -1 = none given.
+    // 0x1401f16d0 / 0x140256080.
+    void startWipe(int mask, int param, int frames, int kind, int edge);
     // The transition is over: the old side is empty. 0x1401ee860 / 0x140253670.
     void endTransition();
     // A picture that is still being faded in is there at the next step. 0x1401ef7e0 / 0x140254260.
@@ -159,7 +167,7 @@ public:
     bool takenOver() const;
     // Something moves that WAIT waits for; group or index below 0: anywhere. flag: see WAIT. 0x1401ef830 / 0x1402542b0.
     bool stillMoves(int group, int index, int flag);
-    bool anythingPending();       // is anything asked for: 0x1401f1030 / 0x14025a930
+    bool anythingPending();       // is anything asked for: 0x1401f1030 / 0x1402559f0
     bool drawChangesPictures();   // a DRAW now would change pictures, not only move them: 0x1401f0ec0
     bool oldSideMoves();          // 0x1401ee790
     // The picture that covers the whole screen: its number, or 0. 0x1401ee980; of the old side 0x1401eefa0.
@@ -182,13 +190,13 @@ public:
     void move(int group, int index, int slot, int kind, int frames, int x, int y, int delay);  // 0x1401f1de0 / 0x1402567a0
     void arc(int group, int index, int frames, int from, int to, float radiusX, float radiusY, int mode);  // 0x1401f2180 / 0x140256b70
     // last: with a transition under way it starts at once, unless another SHAKE for this picture follows. 0x1401f24b0 / 0x140256ea0
-    void shake(int group, int index, int length, int swings, int x, int y, int now, float vibration, int wave, int delay,
+    void shake(int group, int index, int length, int swings, float x, float y, int now, float vibration, int wave, int delay,
                bool last, int slot);
     void quake(int group, int index, int type, int frames, float amount, int direction, int runs, int fadeRuns, float vibration,
                int slot);  // 0x1401f29e0 / 0x1402573d0
     void shakeList(int group, int index, bool forEver, int list, int vibration);  // 0x1401f2b90 / 0x140257570
     void arcForEver(int group, int index, int frames, int from, int to, float radiusX, float radiusY, int slot, int pause);  // 0x1401f2ca0 / 0x1402577f0
-    void shakeForEver(int group, int index, int length, int swings, int x, int y, int pause, float vibration, int wave, int slot);  // 0x1401f2ff0 / 0x140257b40
+    void shakeForEver(int group, int index, int length, int swings, float x, float y, int pause, float vibration, int wave, int slot);  // 0x1401f2ff0 / 0x140257b40
     void endShakeForEver(int group, int index, int slot);           // 0x1401f3230 / 0x140257d80
     void stopMoves(int group, int index, int kind);                 // 0x1401f32c0 / 0x140257e10
     void rotate(int group, int index, int frames, int x, int y, int z);  // 0x1401f3980 / 0x140258550
@@ -236,6 +244,9 @@ public:
     // clamp((s16)(int)(v * 127 + 128), 0, 255). 0x1401f5a90, 0x1401f5b30 (screen_requests.cpp) | ScriptCommands.
     void saturation(int group, int index, float level);
     void contrast(int group, int index, float level);
+    // The picture lies in the first archive whose name begins so ("BGCG": the exe's group 2), and is there. 0x1400cea60
+    // (screen.cpp) | Script::showRecords.
+    bool inFirstArchive(std::string_view prefix, int id) const;
     // Called when a new picture begins to appear, until the scenario ends (+0x222db0, 0x1414ccf50).
     void whenPictureOpens(std::function<void()> call) { opened.push_back(std::move(call)); }
 
@@ -269,7 +280,6 @@ public:
     int32_t maskPicture = 0;          // +0x21fe54 / +0x24ac94
     // +0x21fe58 / +0x24ac98; its mode is transition.ruleMode.
     std::unique_ptr<Image> maskImage;
-    float maskEdge = 0.5f;            // CARTAGRA.exe 0x140585a00: WIPE's fifth operand
 
     // ---- a DRAW for prepareDraw() to start when the transition ends. Nothing in Kanon.exe sets it.
     struct WaitingDraw {

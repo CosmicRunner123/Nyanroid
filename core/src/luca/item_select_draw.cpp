@@ -255,8 +255,10 @@ bool ItemSelect::Item::setPictures(const Image* normalPicture, Cut normalCut, co
 
 // ---- Drawing --------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x140026a60.
-bool ItemSelect::turnsNow() { return target != kUnset || slideX.moving(services_) || slideNeighbour.moving(services_); }
+// Kanon.exe 0x140026a60, CARTAGRA.exe 0x1400314f0.
+bool ItemSelect::turnsNow() {
+    return target != kUnset || slideX.moving(services_) || slideNeighbour.moving(services_) || fadesBetweenPages();
+}
 
 // Inlined in Kanon.exe 0x140238f70 and 0x14023d240.
 bool ItemSelect::slides() const {
@@ -606,6 +608,11 @@ void ItemSelect::drawOneItem(Item& item, Cursor& cursor) {
         }
     }
 
+    drawItemText(item);
+}
+
+// Kanon.exe 0x1400620c0; in the function above it is written out.
+void ItemSelect::drawItemText(Item& item) {
     if (!item.usable && !textOf(item.caption2, -1).empty()) {
         drawCaption(item, item.caption2);
         return;
@@ -698,7 +705,7 @@ ItemSelect::PlacedCaption ItemSelect::placeCaption(Item& item, const Caption& ca
     box.language = rules_.captionPicksLanguage ? as : from;
     box.rubyOverhang = caption.fontArgument;
     if (caption.alignX == 0) box.centred = true;
-    // TODO: `font` is the script whose variables fill the text in (cText +0x2e8); Text takes them from FontStore::fill.
+    box.values = caption.font;
     if (caption.font)
         box.setText(text, -1);
     else
@@ -773,6 +780,7 @@ ItemSelect::Box ItemSelect::captionBox(const Item& item) const {
     laid.spaceWidth = caption.spaceWidth[language];
     colour(laid, caption);
     laid.baseColour |= 0xff000000;
+    laid.values = caption.font;
     if (caption.font)
         laid.setText(text, -1);
     else
@@ -1005,7 +1013,7 @@ void ItemSelect::arrive(Page& from, int to) {
 
 // Kanon.exe 0x14023db10, CARTAGRA.exe 0x1402a4fe0, LUNARiA.exe 0x140239120, AIR.exe 0x140241770.
 bool ItemSelect::pressMarks(bool letGo) {
-    if (pageCount_ < 2 || (flags & kNoTurning) != 0) return false;
+    if (pageCount_ < 2 || (allFlags() & kNoTurning) != 0) return false;
     if (target != kUnset && slideNeighbour.moving(services_)) return false;
     Page& from = currentPage();
     const int width = pageWidth != 0 ? pageWidth : services_.width;
@@ -1059,7 +1067,7 @@ bool ItemSelect::pressMarks(bool letGo) {
         // The digits: 1 is the first page, 0 the tenth.
         constexpr uint64_t kDigits = bits(Key::Digit0, Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4, Key::Digit5, Key::Digit6, Key::Digit7,
                                           Key::Digit8, Key::Digit9);
-        if ((flags & 0x180) != 0 || (input.keys.pressed & ~input.keys.used & kDigits) == 0) return false;
+        if ((allFlags() & 0x180) != 0 || (input.keys.pressed & ~input.keys.used & kDigits) == 0) return false;
         int to = input.keys.digitPressed() - 1;
         if (to == -1) to = 9;
         if (to < 0 || pageCount_ <= to) return false;

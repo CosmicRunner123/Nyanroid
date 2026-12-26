@@ -23,6 +23,7 @@
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/stage.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 
@@ -391,65 +392,6 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
     return r;
 }
 
-// ---- what the pages ask the game for (OptionsPage::Host) -----------------------------------------------------------------
-//
-// The calls are in the pages' own code (Kanon.exe 0x14003f4f0 and 0x140046800), not in the range of this file; what each
-// has to do is taken from options_page.hpp, where the addresses stand.
-class OptionsMenu::Host final : public OptionsPage::Host {
-public:
-    explicit Host(OptionsMenu& menu) : menu_(menu), engine_(menu.engine_) {}
-
-    // guess: the order of the calls, as options_page.hpp describes them; 0x14003f4f0 was not read for this.
-    bool askForDefaults() override {
-        Dialog& dialog = engine_.dialog();
-        dialog.shadeAtOnce(engine_.style->pageShade);
-        dialog.ask(Dialog::kQuestion, dialog.fixedText(FixedText::AskDefaults));
-        while (dialog.open()) Fiber::yield();
-        return dialog.answer == 1;
-    }
-    bool asks() override { return engine_.dialog().startedWithParents(); }
-    // TODO Kanon.exe 0x140046060: the box "please wait" (dialog 5 with FixedText::ChangingFonts), the fade 0x1405221a0 and
-    // the new glyphs (0x1400f11b0, 0x1400f0e70) are not ported; the fonts change when the texts are made anew.
-    void changeFonts(bool, bool) override {}
-    // TODO Kanon.exe 0x140045ff0: dialog 9 with FixedText::SoundOutputLater is not ported.
-    void soundOutputChanged() override {}
-    void languageChanged() override { engine_.setLanguage(static_cast<Language>(engine_.options->language)); }
-    int languageAt(int index) override {
-        const std::vector<Language> all = engine_.languages();
-        return index >= 0 && index < static_cast<int>(all.size()) ? static_cast<int>(all[static_cast<size_t>(index)]) : 0;
-    }
-    void settingsChanged() override { engine_.app().writeSettings(); }
-    // TODO Kanon.exe 0x1402f2dd0 (the menus' voices) has no port yet.
-    void playMenuVoice(int, int) override {}
-    // TODO Kanon.exe 0x140286cb0 (strength 1 for 20 frames on the first controller) has no port yet.
-    void tryRumble() override {}
-    const Options& startValues() override {
-        if (!start_) {
-            start_ = optionsRulesFor(engine_.game, static_cast<int>(engine_.app().voices().characters.size()),
-                                     static_cast<int>(engine_.language))
-                         .defaults;
-        }
-        return *start_;
-    }
-    // TODO task::ManualHelp (Kanon.exe object 0x140bd23e0, page +0x6680) has no class yet: no page has help.
-    bool hasHelp() override { return false; }
-    void openHelp(int) override {}
-    const OptionsPage::Texts& hintTexts(int hint) override {
-        Dialog& dialog = engine_.dialog();
-        switch (hint) {
-            case OptionsPage::kDecide: return dialog.fixedText(FixedText::HintSampleVoice);
-            case OptionsPage::kHelp: return dialog.fixedText(FixedText::HintControls);
-            default: return dialog.fixedText(FixedText::HintDefaults);
-        }
-    }
-    bool hasManual() override { return false; }  // TODO with task::Manual
-
-private:
-    OptionsMenu& menu_;
-    Engine& engine_;
-    std::optional<Options> start_;
-};
-
 // ---- the task ---------------------------------------------------------------------------------------------------------
 
 // Kanon.exe 0x140301e20 (it sets no flags of the task; the place the list was at begins as page -1).
@@ -458,7 +400,7 @@ OptionsMenu::OptionsMenu(Engine& engine)
       rules(optionsMenuRulesFor(engine.game)),
       pagesRules(optionsPagesRulesFor(engine.game)),
       engine_(engine),
-      host_(std::make_unique<Host>(*this)),
+      host_(makeOptionsHost(engine)),
       pictures_(engine),
       sheet_(engine),
       knob_(engine),
@@ -539,9 +481,10 @@ void OptionsMenu::init() {
     }
 
     if (rules.childLanguageList) tasks().add(engine_.languageList(), "task::LanguageList");
-    // TODO "task::OptionsSampleVoiceAdjust" (Kanon.exe object 0x14167e6b0) and "task::ManualHelp" (0x140bd23e0) are the
-    // other two children; neither is a class of the port yet. CARTAGRA.exe 0x140365f80 registers
-    // "task::ShortcutMenuMinimum" first.
+    // Those the engine has (tasks/registry.cpp): CARTAGRA.exe 0x140365f80 has the first in place of the list of languages;
+    // the voices' volumes are Kanon.exe's object 0x14167e6b0. TODO: task::ManualHelp (0x140bd23e0) has no class yet.
+    for (const char* name : {"task::ShortcutMenuMinimum", "task::OptionsSampleVoiceAdjust", "task::ManualHelp"})
+        if (Task* task = engine_.findTask(name)) tasks().add(*task, name);
 }
 
 // Slot 1. Kanon.exe 0x140302240, CARTAGRA.exe 0x140363f30, LUNARiA.exe 0x1402ff240, AIR.exe 0x140301370: the key for the

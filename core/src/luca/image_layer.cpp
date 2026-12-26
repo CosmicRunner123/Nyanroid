@@ -141,12 +141,19 @@ int ImageWorld::toScreenX(int v) const { return toScreen(v, width(), scriptWidth
 int ImageWorld::toScreenY(int v) const { return toScreen(v, height(), scriptHeight); }
 int ImageWorld::toScreenX(float v) const { return toScreen(v, width(), scriptWidth); }
 int ImageWorld::toScreenY(float v) const { return toScreen(v, height(), scriptHeight); }
+float ImageWorld::partX(int v) const {
+    return (static_cast<float>(width()) * static_cast<float>(v)) / static_cast<float>(static_cast<int16_t>(scriptWidth));
+}
+float ImageWorld::partY(int v) const {
+    return (static_cast<float>(height()) * static_cast<float>(v)) / static_cast<float>(static_cast<int16_t>(scriptHeight));
+}
 
 // ---- What pictures and layers have in common ------------------------------------------------------------------------
 
 // Kanon.exe 0x140139810.
 ImageLayer::ImageLayer(Services& services) : world_(ImageWorld::of(services)) {
     askedMove.fill(MoveRequest{.kind = noMove()});
+    shake[0].rumble = shake[1].rumble = scale.rumble = shakeList.rumble = world_.rumble;
 }
 
 // Kanon.exe 0x140139db0, CARTAGRA.exe 0x140195420, LUNARiA.exe 0x1401346d0, AIR.exe 0x1401397a0. The one there was is called
@@ -179,10 +186,11 @@ void ImageLayer::setCustom(int id, std::shared_ptr<const CustomMove> move, int d
 // Kanon.exe 0x140139520.
 void ImageLayer::endCustom() { setCustom(0, nullptr, 0, {}, false, false, false); }
 
+// Asked to end (custom.ended): the call says so, as a last time. In Kanon.exe 0x14011a930, LUNARiA.exe 0x140115bd0 (pictures).
 void ImageLayer::stepCustom() {
     if (!custom.move) return;
     const std::shared_ptr<const CustomMove> move = custom.move;
-    if (!(*move)(*this, custom, true)) endCustom();
+    if (!(*move)(*this, custom, !custom.ended)) endCustom();
 }
 
 // Kanon.exe 0x1401392a0, CARTAGRA.exe 0x140194760.
@@ -287,7 +295,7 @@ void Layer::reset() {
     clearMove(rectMove.corner);
     clearMove(rectMove.size);
     for (Arc& a : arc) {
-        const bool keep = a.keep;
+        const int8_t keep = a.keep;
         a = {};
         a.keep = keep;
     }
@@ -475,7 +483,7 @@ void Layer::apply() {
         for (Turn& t : turn) t.stopSwing();
         a.stop = 0;
         for (Arc& r : arc) {
-            const bool keep = r.keep;
+            const int8_t keep = r.keep;
             r = {};
             r.keep = keep;
         }
@@ -486,7 +494,7 @@ void Layer::apply() {
     if (a.saturation >= 0) saturation = static_cast<int16_t>(std::exchange(a.saturation, int16_t{-1}) & 0xff);
     if (a.contrast >= 0) contrast = static_cast<int16_t>(std::exchange(a.contrast, int16_t{-1}) & 0xff);
     if (a.shakeList >= 0) {
-        shakeList.set(shakeKeys(a.shakeList), false);
+        shakeList.set(shakeKeys(a.shakeList), false, static_cast<float>(a.shakeListMotor));
         a.shakeList = kUnset;
     }
     if (a.shakeListAgain >= 0) shakeList.set(shakeKeys(a.shakeListAgain), true);
@@ -948,7 +956,7 @@ namespace {
 void startArc(Arc& arc, int frames, int from, int to, float radiusX, float radiusY, int mode) {
     arc.frames = static_cast<int16_t>(frames);
     arc.forEver = mode == 2;
-    arc.keep = mode == 1 || mode == 3;
+    arc.keep = static_cast<int8_t>(mode == 1 || mode == 3 ? mode : 0);
     arc.elapsed = 0.0f;
     arc.x = arc.y = 0.0f;
     arc.from = static_cast<float>(from);

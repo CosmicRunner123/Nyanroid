@@ -121,6 +121,7 @@ bool OptionsPage::draw(int left) {
     const auto shown = [&](const Row& row, int y) {
         return layout.viewTop <= row.height + y && y < (layout.viewTop - insetBottom) + layout.outerHeight;
     };
+    if (rules.backsFirst) drawBacks();
     for (const auto& each : rows_) {
         Row& row = *each;
         if (row.hidden()) continue;
@@ -144,7 +145,13 @@ bool OptionsPage::draw(int left) {
             }
         }
     }
-    drawBacks();
+    if (!rules.backsFirst) drawBacks();
+    if (const auto& line = layout.look.drawRowLine; line && !rows_.empty()) {
+        // CARTAGRA.exe 0x140053a93. The first one is there even if its row is hidden.
+        line(*this, extraWidth, rowY(*rows_.front()));
+        for (const auto& row : rows_)
+            if (row->lineBelow && !row->hidden()) line(*this, extraWidth, whole(number(row->height + row->y) - scrolled()));
+    }
     drawIcons();
     for (const auto& each : rows_) {
         Row& row = *each;
@@ -200,6 +207,34 @@ void OptionsPage::drawArrow(Row& row, Image& arrow, int x, int y, int lineY, int
     arrow.drawRect();
 }
 
+std::array<int, 2> OptionsPage::choiceBox(const Row& row, int i, int x) const {
+    const size_t l = slot(language());
+    const int width = row.widths[l][slot(i)], screen = services_.width;
+    if (!layout.look.boxFitsText) return {x - row.boxWider, width + row.boxWider * 2};
+    const int room = (row.boxWider * 2 - screen * 16 / 0x500) + width;
+    std::u16string measured = inLanguage(row.choices[slot(i)], language());
+    std::erase(measured, u'\u3000');
+    const float height = number(row.choiceSize[l]), wide = height * row.choiceStretch[l];
+    const TextFont* font = services_.fonts->find(row.choiceSize[l]);
+    const float needed = number(font != nullptr ? services_.fonts->width(*font, wide, measured, language()) : 0) + (height + height);
+    const int least = std::min(row.boxLeast != 0 ? row.boxLeast : kLeastBox, room);
+    const int w = std::min(std::max(whole(needed), least), room);
+    return {screen * 8 / 0x500 + x + ((room - w) / 2 - row.boxWider), w};
+}
+
+// CARTAGRA.exe 0x140050f03: for all choices of a row, before any of them is drawn.
+void OptionsPage::drawBehindChoices(Row& row, int y, int value) {
+    const OptionsDrawing& look = layout.look;
+    const size_t l = slot(language());
+    int x = valuesLeft();
+    for (int i = 0; i < row.places && slot(i) < row.choices.size(); ++i) {
+        const auto [boxX, boxW] = choiceBox(row, i, x);
+        look.drawBehindChoice(*this, boxX, kChoiceDown + look.choiceDown + y, boxW, row.height, row.greyBox || row.grey ? kGrey : kFull, i,
+                              i + row.lowest == value);
+        x += row.widths[l][slot(i)];
+    }
+}
+
 void OptionsPage::drawChoices(Row& row, int y, int value) {
     const OptionsDrawing& look = layout.look;
     FontStore& fonts = *services_.fonts;
@@ -226,18 +261,8 @@ void OptionsPage::drawChoices(Row& row, int y, int value) {
         const float height = number(size), wide = height * row.choiceStretch[l];
         if (chosen) {
             const int alpha = row.greyBox || row.grey ? kGrey : kFull;
-            if (!look.boxFitsText) {
-                drawChoiceBox(x - row.boxWider, y, width + row.boxWider * 2, row.height, alpha);
-            } else {
-                const int room = (row.boxWider * 2 - services_.width * 16 / 0x500) + width;
-                std::u16string measured = text;
-                std::erase(measured, u'\u3000');
-                const TextFont* font = fonts.find(size);
-                const float needed = number(font != nullptr ? fonts.width(*font, wide, measured, language()) : 0) + (height + height);
-                const int least = std::min(row.boxLeast != 0 ? row.boxLeast : kLeastBox, room);
-                const int w = std::min(std::max(whole(needed), least), room);
-                drawChoiceBox(services_.width * 8 / 0x500 + x + ((room - w) / 2 - row.boxWider), y, w, row.height, alpha);
-            }
+            const auto [boxX, boxW] = choiceBox(row, i, x);
+            drawChoiceBox(boxX, y, boxW, row.height, alpha);
         }
         const bool twoLines = text.find(u'\n') != std::u16string::npos;
         if (twoLines) y -= size / 2;
@@ -461,7 +486,7 @@ void OptionsPage::drawSlider(Row& row, int y, int value) {
             drawTick(ticks, x, look.trackShift + middle + look.trackDown, kind, row.grey);
         }
     }
-    drawTrack(left, look.trackDown + middle, width, number(value - row.lowest) / number(row.span), row.grey);
+    drawTrack(left, look.trackDown + middle, width, number(value - row.lowest) / number(row.span), row.grey, true);
     if (look.drawKnobOfSlider) {
         look.drawKnobOfSlider(*this, now + left + look.knobX, look.knobY + middle + (look.trackDown - 4), row.grey);
     } else if (!look.knobOfSteps.empty()) {
@@ -514,9 +539,11 @@ void OptionsPage::drawBacks() {
     if (layout.look.radius == 0) plain.emplace(*services_.canvas, static_cast<int>(rows_.size()) * 4);
     Parts::Rectangles* batch = plain ? &*plain : nullptr;
     for (const auto& each : rows_) {
-        const Row& row = *each;
+        Row& row = *each;
         if (row.hidden()) continue;
         const int y = rowY(row);
+        if (row.kind == Kind::Choices && layout.look.drawBehindChoice)
+            drawBehindChoices(row, y, row.reversed ? row.span - *row.value : *row.value);
         if (inLanguage(row.name, language()).empty()) continue;
         const int light = lightOf(row);
         // One box behind all the rows that go under this name.
@@ -557,7 +584,7 @@ void OptionsPage::drawName(Row& row, int y) {
     if (const int voice = icons.stateNow() != -1 ? voiceIndex(row.value) : -1; voice >= 0 && slot(voice) < iconCuts.size()) {
         const int taken = iconCuts[slot(voice)].w + iconX;
         middle = (nameWidth - taken) / 2 + iconNameX + taken + extraWidth;
-        // CARTAGRA.exe 0x140053e2d. Read, not run; whether its box of two lines ("$S") takes the smaller room, too, is not read.
+        // CARTAGRA.exe 0x140053e2d.
         if (rules.iconNarrowsName) room -= nameNarrower[l] + taken;
     }
     const int size = row.nameSize[l], spacing = row.spacing[l];
@@ -578,13 +605,13 @@ void OptionsPage::drawName(Row& row, int y) {
             down = downOfTwo();
         }
         Text both(services_);
-        both.create(nameWidth, 2, 100, 0);
+        both.create(room, 2, 100, 0);
         both.baseSize = both.size = size;
         both.baseSpacing = spacing;
         both.lineSpacing = row.lineSpacing[l];
         both.baseColour = colour;
         both.setRawText(text, -1);
-        both.x = middle - nameWidth / 2;
+        both.x = middle - room / 2;
         both.y = down;
         both.draw(kFull);
         return;
@@ -630,6 +657,10 @@ void OptionsPage::drawLine(int y) {
 // 0x14004b8b0, LUNARiA.exe 0x14004bb90.
 void OptionsPage::drawBack(Parts::Rectangles* plain, int x, int y, int w, int h, int light, bool grey, bool joined) {
     const OptionsDrawing& look = layout.look;
+    if (look.drawBack) {
+        look.drawBack(*this, plain, x, y, w, h, light, grey, joined);
+        return;
+    }
     Parts& parts = *services_.parts;
     x += look.insetX;
     y += look.insetY;
@@ -675,6 +706,7 @@ void OptionsPage::drawBack(Parts::Rectangles* plain, int x, int y, int w, int h,
 // 0x14004c6a0, AIR.exe 0x14004c8e0, LUNARiA.exe 0x14004ccb0, CARTAGRA.exe 0x140056d80.
 void OptionsPage::drawChoiceBox(int x, int y, int w, int h, int alpha) {
     const OptionsDrawing& look = layout.look;
+    if (look.noChoiceBox) return;
     if (rules.drawnChoiceBox) {
         // LUNARiA.exe 0x14004ccb0, CARTAGRA.exe 0x140056d80. A box that is lower than its corners need stands lower by half
         // of what is missing; the two boxes over the first one go down with the texts.
@@ -739,8 +771,13 @@ void OptionsPage::drawTick(Parts::Rectangles& plain, int x, int y, int kind, boo
 
 // The groove of steps and sliders, `part` of it filled. Kanon.exe 0x14004ce00, CARTAGRA.exe 0x140057840, AIR.exe 0x14004d090,
 // LUNARiA.exe 0x14004d710.
-void OptionsPage::drawTrack(int x, int y, int w, float part, bool grey) {
+void OptionsPage::drawTrack(int x, int y, int w, float part, bool grey, bool slider) {
     const OptionsDrawing& look = layout.look;
+    // A slider without a groove of its own has that of steps.
+    if (const auto& own = slider && look.drawTrackOfSlider ? look.drawTrackOfSlider : look.drawTrackOfSteps) {
+        own(*this, x, y, w, part, grey);
+        return;
+    }
     const int alpha = grey ? kGrey : kFull, half = services_.width * 4 / 0x500;
     const auto shade = [&](uint32_t colour) { return faded(colour, alpha); };
     const auto down = [&](uint32_t top, uint32_t bottom) { return Colours{shade(top), shade(top), shade(bottom), shade(bottom)}; };

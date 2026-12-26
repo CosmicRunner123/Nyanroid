@@ -54,6 +54,18 @@ SystemDataRules systemDataRulesFor(LucaGame game) {
     return SystemDataRules::kanon();
 }
 
+std::array<std::array<std::u16string, 3>, 2> systemDataNames(const ExeImage& exe, LucaGame game) {
+    std::array<std::array<std::u16string, 3>, 2> names;
+    if (!identifyExe(exe).knownBuild) return names;
+    const SystemDataRules rules = systemDataRulesFor(game);
+    for (size_t which = 0; which < names.size(); ++which) {
+        for (size_t language = 0; language < names[which].size(); ++language) {
+            if (const uint64_t at = rules.names[which][language]) names[which][language] = utf8ToUtf16(exe.wideString(at));
+        }
+    }
+    return names;
+}
+
 SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile)
     : counts_(counts),
       namesWithoutFile_(std::move(namesWithoutFile)),
@@ -139,6 +151,11 @@ Bytes SystemData::write(const Parts& parts) {
     out.u32(0);
     known_ = true;
     return out.take();
+}
+
+void SystemData::reset() {
+    for (Bytes* flags : {&pictures_, &music_, &scripts_, &choices_, &endingChoices_}) std::fill(flags->begin(), flags->end(), uint8_t{0});
+    known_ = false;
 }
 
 void SystemData::read(ByteSpan data, const Parts& parts) {

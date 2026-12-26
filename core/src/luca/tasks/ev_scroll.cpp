@@ -128,6 +128,8 @@ float EvScroll::read(Fader<float>& fader) const {
 }
 
 float EvScroll::zoom() { return read(zoom_); }
+float EvScroll::x() { return read(x_); }
+float EvScroll::y() { return read(y_); }
 
 // The picture's centre: CARTAGRA.exe has one for each language and clears all of them in some places, the one of the
 // language in use in others; the other exes have one.
@@ -372,8 +374,7 @@ void EvScroll::open(int mode) {
 
 // Slot 14, Kanon.exe 0x1402195f0 (the same in the other three): the cursor key down, which hides the window, is nobody's
 // while it is held.
-// TODO: the exe also marks the second stick's up and down as used until the stick is back in the middle (0x141074448 =
-// 1). The port's Keys has one stick only; when it gets the second one, that mark belongs here.
+// (The exe also sets a mark for a second stick, 0x141074448. Only the keys' own step 0x14014ac70 looks at it, to clear it.)
 void EvScroll::onStart() {
     Keys& keys = engine_.input->keys;
     keys.used |= keys.held & bit(Key::Down);

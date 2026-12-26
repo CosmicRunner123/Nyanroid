@@ -721,9 +721,8 @@ void MessageLog::main() {
             // (Where the pointer has rested for 80 units the exe writes a line to the developers' console, 0x1400a1180.)
             bool back = closing_ == 0 && dragState_ == 0 && longPress();
             if (!back) {
-                // TODO: the Enter key of the keyboard itself goes back, too (0x141074005 without 0x141074205, the table of
-                // Windows' virtual keys, which Keys does not keep): only pad X, the hint, the tap and the double click do here.
-                back = ((keys.held & ~(kSticks | bit(Key::PadX))) == 0 && keys.isPressed(bit(Key::PadX))) || hintPressed(kHintBack) ||
+                back = ((keys.held & ~(kSticks | bit(Key::PadX))) == 0 && keys.isPressed(bit(Key::PadX))) ||
+                       keys.codePressed(Keys::kCodeEnter) || hintPressed(kHintBack) ||
                        (pointers.tapped() && pointerInChosenBox()) ||
                        (input.mouse.left.doubleClicked && !input.mouse.left.used && !input.mouse.lastWasRight);
             }
@@ -1442,8 +1441,8 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
         parts.key(1, guide_.icons, kKeyBase, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
         parts.key(1, guide_.icons, kKey, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
     } else {
-        // TODO Kanon.exe 0x1403503aa to 0x140350404: with a pad the exe draws the pad's own picture (0x140bfb880) as it
-        // was cut last, at (textLeft, textTop - 2), 3 less each way for two of the PlayStation 4's: not ported.
+        // 0x1403503aa: the picture of whichever pad button the hints drew last.
+        parts.padKeyAgain(static_cast<float>(textLeft), static_cast<float>(textTop - 2), wordAlpha);
     }
 }
 

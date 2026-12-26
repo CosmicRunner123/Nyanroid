@@ -8,12 +8,15 @@
 // does not fit. Here a slot holds the state's bytes alone; see fitSlot().
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstring>
 
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/rumble.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/skipping.hpp"
@@ -21,6 +24,7 @@
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/ev_scroll.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 
@@ -153,8 +157,8 @@ void Script::readHistory(SaveReader& in) {
         history.count = 0;
         return;
     }
-    // The exe counts the entries on from 0x140b9f698 as it stands, into a list of 500 on its stack; the loader has emptied
-    // the history before (TODO check: 0x1401e1fb0 does not write 0x140b9f698 itself). Here it always starts at none.
+    // The exe counts the entries on from 0x140b9f698 as it stands, into a list of 500 on its stack; its only caller, the loader
+    // 0x1401e1fb0, has set it to 0 just before (Script::forgetWaysBack()).
     const std::vector<ByteSpan> entries = readEntries(in, std::min<int>(said, history.size()));
     history.place = history.size() - 1;
     history.count = 0;
@@ -267,6 +271,11 @@ void Script::readUndo(SaveReader& in) {
 // Kanon.exe 0x140204610, CARTAGRA.exe 0x140269de0. Back to the last message that has the mark "undo" and allows it
 // (variable 26008).
 bool Script::goBack(bool stateOnly) {
+    if (rules().goesBackOncePerFrame && !stateOnly) {
+        const double now = engine_.clock->counter();
+        if (wentBackAt == now) return false;
+        wentBackAt = now;
+    }
     ClearSave& clearSave = engine_.clearSave();
     if (clearSave.startedWithParents() && clearSave.dropsUndo) dropUndo();
     SavedState* entry = takeHistory(1);
@@ -441,9 +450,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
         start();
         valueDd8 = -1;
     }
-    // TODO Kanon.exe 0x140204e60 at 0x140205166: [0x141074304] == 1 and [0x141074308] == 0: 0x141074318 = 0x141074304 =
-    // 0x141074320 = 0 and 0x140058bf0(.., 0). Not ported: what the object at 0x141074300 is was not looked up (guess: the
-    // pad's rumble).
+    engine_.rumble().jump();  // 0x140205166: a vibration with a length ends
 
     // Sounds the old records don't name end; the music is looked at below (in the exe after the records' comparison).
     const bool musicDiffers = engine_.scriptSounds().restore(old.sounds.effects, restoredFromLog);
@@ -457,21 +464,25 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
     // ---- what of the screen has to be made again
     const RecordForm& form = mainContext.records.form();
     const int faces = screen.facesGroup();
+    const auto turnedOver = [&](const PictureRecord& now, const PictureRecord& was) {
+        return rules().restoreLooksAtFlip && now.flip != was.flip;
+    };
     bool scene = false;
     for (int group = 0; group < faces; ++group) {
         for (int index = 0; index < 10; ++index) {
             const PictureRecord& now = mainContext.records.picture(group, index);
             const PictureRecord& was = old.records.picture(group, index);
             Image& image = screen.picture(group, index);
-            if (now.picture == was.picture && static_cast<int>(now.picture) == image.picture && now.alpha == was.alpha) {
+            if (now.picture == was.picture && static_cast<int>(now.picture) == image.picture && now.alpha == was.alpha &&
+                !turnedOver(now, was)) {
                 if (now.picture != 0 && !sameRecord(now, was, form)) scene = true;
             } else {
                 scene = true;
             }
-            // A move of the kinds 0 to 9 runs. The exe looks at five of them (+0xaf4 on, 0x30 bytes each).
+            // A move that skipping ends runs. The exe looks at five of them (+0xaf4 on, 0x30 bytes each).
             for (const Move& move : image.move)
-                if (move.kind / 10 == 0 && move.frames != 0) scene = true;
-            // TODO Kanon.exe 0x140204e60: the fifth one, +0xbb4 and +0xbb6 of the picture, which ImageLayer has no name for.
+                if (move.frames != 0 && moveMode(engine_.motionRules, move.kind).cuttable) scene = true;
+            // The fifth, +0xb98, belongs to the part of the place that no MOVE has (Image::move has four): never seen to run.
         }
     }
     bool faceDiffers = false, anyFace = false;
@@ -479,7 +490,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
         const PictureRecord& now = mainContext.records.picture(faces, index);
         const PictureRecord& was = old.records.picture(faces, index);
         if (now.picture == was.picture && static_cast<int>(now.picture) == screen.picture(faces, index).picture &&
-            now.alpha == was.alpha) {
+            now.alpha == was.alpha && !turnedOver(now, was)) {
             if (now.picture != 0 && !sameRecord(now, was, form)) faceDiffers = true;
         } else {
             showsFacesAgain = true;
@@ -524,7 +535,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
             break;
         }
     }
-    if (rewindBegins() || marks.rewindMode == 1) {
+    if (rewindBegins() || marks.rewindMode == 1 || marks.fastestRewind == 1) {
         engine_.loader->cancel();
         rewindRequest = 1;
     }
@@ -558,18 +569,20 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
     }
     if (rebuildStep != 0 && mainContext.read(kVarNoHistory) != old.read(kVarNoHistory)) engine_.messageWin().close(0, false);
     if (marks.rewindMode == 1) marks.rewindMode = 2;
+    if (marks.fastestRewind == 1) marks.fastestRewind = 2;
     restoredAt = engine_.clock->counter();
     openingFade = 0;
 }
 
-// TODO Options +0xc8 (Kanon.exe 0x140514d88) == 1, "jumps go to choices only": Options (config_file.hpp) has no field for it
-// yet, and MessageWin::jumpsToChoicesOnly(), which stands for the same, is private and answers false. Until the field is
-// there this answers false, too: jump points at a scenario's start then count like choices.
+// Options +0xc8 (Kanon.exe 0x140514d88, CARTAGRA.exe 0x140592a24, LUNARiA.exe 0x140516a44, AIR.exe 0x14050ea64) == 1, "jumps go
+// to choices only". The four exes read it in seven places each and write it nowhere (neither cOptionsData's start 0x140060a10,
+// 0x14008fb90 nor its reader 0x140090370, 0x140060b20): it is always 0.
 static bool jumpsToChoicesOnly(Engine&) { return false; }
 
 // Kanon.exe 0x140205f40, CARTAGRA.exe 0x14026b6d0: back to the newest undo step, with the history entries since it. With the
-// option "jumps go to choices only" the beginnings of scenarios are passed over.
-void Script::restoreUndo() {
+// option "jumps go to choices only" the beginnings of scenarios are passed over. LUNARiA.exe 0x140202fa0 goes back several
+// steps when it is asked to, as many as there are.
+void Script::restoreUndo(int steps) {
     if (undo.count == 0 && mainContext.undoPending != 0) pushUndo();
     if (marks.mayBeSaved == 0 || undo.count <= 0) return;
     int32_t entries = mainContext.historySinceUndo;
@@ -582,22 +595,25 @@ void Script::restoreUndo() {
     }
     mainContext.undoPending = 0;
     SavedState* step = nullptr;
-    do {
-        step = &undo.newest();
-        for (int i = 0; i < entries && history.count != 0; ++i) history.drop();
-        look.copyLight(mainContext);
-        step->readInto(engine_, look, SavedState::Read::Alone, true);
-        entries = look.historySinceUndo;
-        if (look.undoPending > 1) entries = entries - 1 + look.undoPending;
-        undo.drop();
-    } while (jumpsToChoicesOnly(engine_) && look.jumpPointKind == 2 && undo.count != 0);
+    for (int i = 0; i < steps && undo.count != 0; ++i) {
+        do {
+            step = &undo.newest();
+            for (int n = 0; n < entries && history.count != 0; ++n) history.drop();
+            look.copyLight(mainContext);
+            step->readInto(engine_, look, SavedState::Read::Alone, true);
+            entries = look.historySinceUndo;
+            if (look.undoPending > 1) entries = entries - 1 + look.undoPending;
+            undo.drop();
+        } while (jumpsToChoicesOnly(engine_) && look.jumpPointKind == 2 && undo.count != 0);
+    }
+    if (!step) return;
     jumpedBack = true;
     restore(*step, true);
     endRestore();
     engine_.messageWin().close(-1, false);
 }
 
-// Kanon.exe 0x140206250 (CARTAGRA.exe: not paired here).
+// Kanon.exe 0x140206250 (inlined in the others).
 void Script::dropUndo() {
     if (marks.mayBeSaved == 0 || undo.count <= 0) return;
     mainContext.undoPending = 0;
@@ -652,20 +668,19 @@ void Script::undoBecomesPending() {
     pending.readInto(engine_, pendingState, SavedState::Read::Alone, true);
 }
 
-// Kanon.exe 0x1402068c0, CARTAGRA.exe 0x14026bff0: the message or choice that a state was put back for is on show.
+// Kanon.exe 0x1402068c0, CARTAGRA.exe 0x14026bff0, LUNARiA.exe 0x140203890, AIR.exe 0x14020c5b0: the message or choice that a state was put back for is on show.
 void Script::endRestore() {
     const Input& input = *engine_.input;
     const bool rewindsOn = (input.keys.isHeld(Action::RewindWhileHeld) || input.pointers.rewindAmount(marks.swipe != 0) != 0.0f ||
-                            marks.rewindMode != 0) &&
+                            marks.rewindMode != 0 ||
+                            (rules().fastRewindGoesOn && engine_.messageWin().fastRewindFor != 0.0)) &&
                            marks.canGoBack && mainContext.read(kVarNoWayBack) == 0;
-    // guess: the exe sets no second operand for 0x1402a5ed0 here (dl is what the code before left); the other callers pass
-    // "a swipe runs" (0x140593b34 != 0).
     if (!restoring || rewindsOn || jumpedBack) {
         if (rewindRequest == 1) rewindRequest = 2;
     } else {
         // Reading ahead starts again at this place: as startReadingAhead(), but with no voices to pass.
-        // TODO Kanon.exe 0x1402068c0: [0x140633c9c] = 5 under the loader's lock (0x141048358): "the loader is being reset",
-        // which holds requests back for five of its turns. The port's Loader has no such count.
+        engine_.loader->cancelHistory();  // [0x140633c9c] = 5
+        readAheadHeld = false;
         readAheadRestarted = true;
         readAhead = mainContext;
         readAhead.next = readAhead.position;
@@ -704,7 +719,16 @@ bool Script::readHistoryEntry(Context& into, int i) {
 
 // Kanon.exe 0x140208cb0, CARTAGRA.exe 0x14026e5c0: "previous choice". CARTAGRA.exe has one more branch here and in pushUndo(),
 // for a state from another memory (context +0x5c), which no code sets: not ported.
-bool Script::jumpBack() {
+bool Script::jumpBack() { return jumpBack(1); }
+
+// The same over several steps: LUNARiA.exe 0x140205ce0, whose other callers all pass 1. 0: the state that is kept ready
+// becomes a step, and it goes back to that.
+bool Script::jumpBack(int steps) {
+    if (steps == 0) {
+        if (mainContext.undoPending == 0) return false;
+        pushUndo();
+        steps = 1;
+    }
     if (undo.count < 1 && mainContext.undoPending == 0) return false;
     rewindRequest = 0;
     readsHistoryAhead = false;
@@ -719,7 +743,8 @@ bool Script::jumpBack() {
     }
     screen.forgetOldPicture();
     screen.keepOldPicture(true, false);
-    restoreUndo();
+    restoreUndo(steps);
+    if (rules().jumpEndsWaits) mainContext.waits.frames = mainContext.waits.pictureFrames = 0.0;
     rebuildStep = 1;
     startReadingAhead();
     return true;
@@ -761,6 +786,7 @@ void Script::startReadingAhead() {
     readAhead.choice.passed = 0;
     readAhead.choice.lastPassed = {-1, -1, -1};
     readAheadIsNew = true;
+    readAheadHeld = false;
     rewindRequest = 0;
 }
 
@@ -775,12 +801,14 @@ void Script::startReadingAhead(bool forgetRequests) {
     readAhead.notAtEnd = readAhead.started = true;
     readAhead.choice.lastPassed = {-1, -1, -1};
     readAheadIsNew = true;
+    readAheadHeld = false;
     rewindRequest = 0;
 }
 
 // ---- the screen from the records: Kanon.exe 0x1401fbe30, first part -------------------------------------------------------
 // (CARTAGRA.exe 0x140260ce0, LUNARiA.exe 0x1401f8f90, AIR.exe 0x140201bb0.) The second part is script_show2.cpp; the header
-// says where the cut is. Read in Kanon.exe; what was compared with the others is in tasks-script-state.md, section 6.
+// says where the cut is. Read in Kanon.exe and compared with the other three (tasks-script-state.md, section 6). Not checked in
+// LOOPERS.exe, not checked in SummerPocketsRB.exe.
 
 namespace {
 
@@ -791,6 +819,20 @@ bool zoomRuns(const Zoom& zoom) { return !(zoom.frames == 0.0f && zoom.quake == 
 int framesOf(uint16_t frames) { return static_cast<int16_t>(frames); }
 int kindOf(uint16_t kind) { return kind & 0x1f; }
 int slotOf(uint16_t kind) { return static_cast<int16_t>(kind) >> 5; }
+// The kinds of a running move that this function tells apart. Kanon.exe, AIR.exe, LUNARiA.exe: tens (and "endless" up to 59);
+// CARTAGRA.exe: bits (0x14002ef20 with 0x20, 0x80, 0x40).
+enum class LiveMove { Kept, Again, Endless };
+bool moveIs(const MotionRules& rules, int kind, LiveMove which) {
+    const bool bits = rules.moveKinds == MotionRules::MoveKinds::Bits;
+    switch (which) {
+        case LiveMove::Kept: return bits ? (kind & 0x20) != 0 : kind >= 10 && kind < 20;
+        case LiveMove::Again: return bits ? (kind & 0x80) != 0 : kind >= 20 && kind < 30;
+        case LiveMove::Endless: return bits ? (kind & 0x40) != 0 : kind >= 30 && kind < 60;
+    }
+    return false;
+}
+// cvttss2si: a place that is not given (NaN) becomes the smallest int.
+int whole(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : INT32_MIN; }
 
 }  // namespace
 
@@ -805,7 +847,7 @@ int Script::recordX(int group, int index, int x) {
     if (x == 0x7ffd) {
         const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraX, id));
         const int64_t wide = files.value(FileKind::Images, image_value::kWidth, id);
-        return static_cast<int>(((-static_cast<int>(extra) - wide) * rules.edgeWidth) / static_cast<int64_t>(this->width)) + rules.edgeWidth;
+        return static_cast<int>(((-static_cast<int>(extra) - wide) * rules().edgeWidth) / static_cast<int64_t>(this->width)) + rules().edgeWidth;
     }
     if (x == 0x7ffb) {
         const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraX, id));
@@ -828,7 +870,7 @@ int Script::recordY(int group, int index, int y) {
     if (y == 0x7ffc) {
         const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraY, id));
         const int64_t high = files.value(FileKind::Images, image_value::kHeight, id);
-        return static_cast<int>(((-static_cast<int>(extra) - high) * rules.edgeHeight) / static_cast<int64_t>(this->height)) + rules.edgeHeight;
+        return static_cast<int>(((-static_cast<int>(extra) - high) * rules().edgeHeight) / static_cast<int64_t>(this->height)) + rules().edgeHeight;
     }
     if (y == 0x7ffb) {
         const int16_t extra = static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraY, id));
@@ -840,8 +882,8 @@ int Script::recordY(int group, int index, int y) {
     return engine_.images->toScreenY(y);
 }
 
-// Kanon.exe 0x140201650, CARTAGRA.exe 0x140266b80: the record's place of one slot is asked of the picture, unless it is "not
-// given". (CARTAGRA.exe's was only seen to have the same shape: not compared line by line.)
+// Kanon.exe 0x140201650, CARTAGRA.exe 0x140266b80, LUNARiA.exe 0x1401fe960, AIR.exe 0x1402073e0: the record's place of one slot is
+// asked of the picture, unless it is "not given".
 void Script::askPosition(int group, int index, int slot) {
     if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9 ||
         static_cast<unsigned>(slot) > 2)
@@ -853,7 +895,7 @@ void Script::askPosition(int group, int index, int slot) {
     if (!std::isnan(r.y[s])) image.asked.y[s] = recordY(group, index, static_cast<int>(r.y[s]));
 }
 
-// The files of a group's records: asked for where they are not in memory. A motion of kind 17 names a second picture (its a).
+// The files of a group's records: asked for where they are not in memory. A motion of kind 17 names a second picture (its x).
 // Kanon.exe 0x1401fbe30 to 0x1401fc000 (written out twice there).
 bool Script::askForRecordFiles(int group) {
     Screen& screen = engine_.screen();
@@ -866,7 +908,7 @@ bool Script::askForRecordFiles(int group) {
             there = false;
         }
         if (r.motion[0].kind == 0x11) {
-            const int second = static_cast<int>(r.motion[0].a);
+            const int second = whole(r.motion[0].x);
             if (!screen.fileThere(second)) {
                 screen.askForPicture(second);
                 there = false;
@@ -893,9 +935,10 @@ void Script::showLayerRecord(int index) {
     };
     // A MOVE of the kinds 30 to 39 that runs for this record: from the record's place to the motion's. The exe converts both
     // ends with the function for x (0x140078c10).
-    const auto moveIsRecords = [&](const LayerMotion& m, float toX, float toY) {
-        const Move& live = layer.move[static_cast<size_t>(slotOf(m.kind))];
-        (void)toX, (void)toY;
+    const auto moveIsRecords = [&](const LayerMotion& m) {
+        const int slot = slotOf(m.kind);
+        if (slot < 0 || slot >= static_cast<int>(layer.move.size())) return false;  // the exe reads behind its array
+        const Move& live = layer.move[static_cast<size_t>(slot)];
         return live.fromX == static_cast<float>(static_cast<int>(r.x)) && live.fromY == static_cast<float>(static_cast<int>(r.y)) &&
                live.toX == static_cast<float>(world.toScreenX(static_cast<int>(m.a))) &&
                live.toY == static_cast<float>(world.toScreenX(static_cast<int>(m.b)));
@@ -912,15 +955,15 @@ void Script::showLayerRecord(int index) {
         wasReset = true;
     };
     if (kindOf(a.kind) == 2) {
-        if (moveIsRecords(a, 0, 0)) keeps = true;
+        if (moveIsRecords(a)) keeps = true;
         else askMove(a);
     } else if (kindOf(b.kind) == 2) {
-        if (moveIsRecords(b, 0, 0)) keeps = true;
+        if (moveIsRecords(b)) keeps = true;
         else askMove(b);
     }
 
     // SCALE mode 3, swinging for ever: the start values with 0 frames, then the swing.
-    const auto swing = [&](const LayerMotion& m) {
+    const auto swing = [&](const LayerMotion& m, bool recordsCentre) {
         if (kindOf(m.kind) != 6) return;
         const Zoom& z = layer.scale;
         if (z.keep == 3 && z.from.x == r.scaleX && z.from.y == r.scaleY && z.to.x == m.x && z.to.y == m.y) {
@@ -931,11 +974,12 @@ void Script::showLayerRecord(int index) {
             putBack();
             wasReset = true;
         }
-        layer.askZoom(0, r.scaleX, r.scaleY, 0, m.a, m.b, 0, slotOf(m.kind), kUnset);
+        layer.askZoom(0, r.scaleX, r.scaleY, 0, recordsCentre ? r.scaleCentreX : m.a, recordsCentre ? r.scaleCentreY : m.b, 0,
+                      slotOf(m.kind), kUnset);
         layer.askZoom(framesOf(m.frames), m.x, m.y, 3, m.a, m.b, 0, slotOf(m.kind), kUnset);
     };
-    swing(a);
-    swing(b);
+    swing(a, rules().swingStartsAtRecordsCentre);
+    swing(b, false);
 
     // A MOVE that goes round (kinds 20 to 29); both motions are compared with the first slot's move.
     const auto loopIsRecords = [&](const LayerMotion& m) {
@@ -976,7 +1020,9 @@ void Script::showLayerRecord(int index) {
     screen.rotateForEver(-1, index, r.spinFrames);
     if (r.picture != 0) {  // a plain colour of COLORBG
         screen.loadPicture(-1, index, r.picture, 0, 0, 0, 0, 0);
-        screen.move(-1, index, 0, 0, 0, world.toScreenX(static_cast<int>(r.x)), world.toScreenY(static_cast<int>(r.y)), 0);
+        // A plain move; in CARTAGRA.exe that is kind 1.
+        const int plain = engine_.motionRules.moveKinds == MotionRules::MoveKinds::Bits ? 1 : 0;
+        screen.move(-1, index, 0, plain, 0, world.toScreenX(static_cast<int>(r.x)), world.toScreenY(static_cast<int>(r.y)), 0);
     }
     screen.fade(-1, index, r.alpha, 0, 0, 0, 0, 0, 0);
     // The move that goes round. Here the whole word is compared, so one with a slot is none (exe).
@@ -1016,6 +1062,218 @@ void Script::showLayerRecord(int index) {
         commands_.customMove(mainContext, -1, index, custom, static_cast<int32_t>(r.custom.data), false, true, 0);
     }
     layer.apply();
+}
+
+// The first half of the loop over the pictures that go: what is shown and not in the record any more is let go. Kanon.exe
+// 0x1401fd4a8 to 0x1401fd700. In a picture that gives way to another one of the record, what an update would keep stays.
+void Script::dropOtherPicture(int group, int index) {
+    Screen& screen = engine_.screen();
+    Image& image = screen.picture(group, index);
+    const PictureRecord& r = mainContext.records.picture(group, index);
+    if (!image.hasPicture() || image.picture == r.picture || image.asked.updating || r.updated) return;
+    // The shakes and the arcs outlive it: 0x14020b720 keeps the bytes, 0x14020b6e0 puts them back at the end of the block.
+    const auto shakes = image.shake;
+    const auto arcs = image.arc;
+    const bool sameCustom = r.custom.id != 0 && static_cast<int16_t>(r.custom.id) == image.custom.id;
+    if (sameCustom || (image.wave.state != 0 && kindOf(r.motion[0].kind) == 8)) {
+        image.asked.update = true;
+        image.letGo(true);
+    } else if (group != screen.facesGroup()) {
+        image.drop();
+    }
+    image.arc = arcs;
+    image.shake = shakes;
+}
+
+// Does the picture go on as it is? Kanon.exe 0x1401fd590 to 0x1401fe0b0, in front of the requests: Asked::update says so
+// afterwards; what can't go on is put back to its start.
+void Script::decidePictureStays(int group, int index) {
+    Screen& screen = engine_.screen();
+    Image& image = screen.picture(group, index);
+    const PictureRecord& r = mainContext.records.picture(group, index);
+    const PictureMotion& m = r.motion[0];  // the second motion is never asked here (exe)
+    const int kind = kindOf(m.kind);
+    const int slot = slotOf(m.kind);
+    const bool sameId = image.picture == r.picture;
+    const bool known = sameId || image.asked.updating;
+    const bool sameCustom = r.custom.id != 0 && static_cast<int16_t>(r.custom.id) == image.custom.id;
+
+    // The slot's move is one of these and goes to this place of the record.
+    const auto movesTo = [&](int ofSlot, LiveMove which, float x, float y) {
+        // The exe reads behind its array for a slot it doesn't have; no such move runs here.
+        if (ofSlot < 0 || ofSlot >= static_cast<int>(image.move.size())) return false;
+        const Move& live = image.move[static_cast<size_t>(ofSlot)];
+        return moveIs(engine_.motionRules, live.kind, which) && live.toX == static_cast<float>(recordX(group, index, whole(x))) &&
+               live.toY == static_cast<float>(recordY(group, index, whole(y)));
+    };
+    // LUNARiA.exe and CARTAGRA.exe, whose records have the scale's centre, compare it too.
+    const auto zoomGoesTo = [&](float x, float y) {
+        const Zoom::Values& to = image.scale.to;
+        return to.x == x && to.y == y &&
+               (!mainContext.records.form().keepsScaleCentre ||
+                (to.centreX == static_cast<float>(r.scaleCentreX) && to.centreY == static_cast<float>(r.scaleCentreY)));
+    };
+    // A kept move goes to the record's place. CARTAGRA.exe asks this of all three slots, before everything else, and if the record
+    // has an endless move too, that one must run from the record's place to its goal; which one is always read from the first
+    // motion's kind, also when the second motion is the endless move (exe slip).
+    const auto keptMoveGoesOn = [&] {
+        if (!rules().asksKeptMovesOfAllSlots) return movesTo(0, LiveMove::Kept, r.x[0], r.y[0]);
+        for (int i = 0; i < 3; ++i) {
+            const size_t s = static_cast<size_t>(i);
+            if (!movesTo(i, LiveMove::Kept, r.x[s], r.y[s])) continue;
+            const int endless = kindOf(m.kind) == 2 || kindOf(r.motion[1].kind) == 2 ? slot : -1;
+            if (endless < 0) return true;
+            if (endless >= static_cast<int>(image.move.size())) continue;  // the exe reads behind its array
+            // The record has no place for the fourth slot: the exe reads on into the fields behind the three (+0x3c, +0x48).
+            const size_t e = static_cast<size_t>(endless);
+            const uint32_t level = static_cast<uint32_t>(r.level[0]) | static_cast<uint32_t>(r.level[1]) << 8 |
+                                   static_cast<uint32_t>(r.level[2]) << 16 | static_cast<uint32_t>(r.level[3]) << 24;
+            const float fromX = e < r.x.size() ? r.x[e] : r.y[0];
+            const float fromY = e < r.y.size() ? r.y[e] : std::bit_cast<float>(level);
+            const Move& live = image.move[e];
+            if (live.fromX == static_cast<float>(recordX(group, index, whole(fromX))) &&
+                live.fromY == static_cast<float>(recordY(group, index, whole(fromY))) &&
+                live.toX == static_cast<float>(recordX(group, index, whole(m.a))) &&
+                live.toY == static_cast<float>(recordY(group, index, whole(m.b))))
+                return true;
+        }
+        return false;
+    };
+    const auto goesOn = [&] {
+        if (sameId && image.playsFrames()) return true;
+        if (!known) return false;
+        if (keptMoveGoesOn()) return true;
+        if (kind == 1 && movesTo(slot, LiveMove::Again, m.a, m.b)) return true;
+        if (kind == 2 && movesTo(slot, LiveMove::Endless, m.a, m.b)) return true;
+        if (kind == 7 && image.shake[0].state == Shake::Endless) return true;
+        if (kind == 3 && image.arc[0].forEver) return true;
+        if (kind == 4 && image.arc[0].keep == 3) return true;
+        if (!zoomRuns(image.scale)) return false;
+        if (kind == 6 && image.scale.keep == 3 && zoomGoesTo(m.x, m.y)) return true;
+        return image.scale.keep != 0 && zoomGoesTo(r.scaleX, r.scaleY);
+    };
+    // Whatever the picture shows: an arc for ever or a path that is the record's.
+    const auto sameWay = [&] {
+        const Arc& arc = image.arc[0];
+        if (kind == 3 && arc.forEver && arc.frames == static_cast<int>(m.frames) && arc.from == m.x && arc.to == m.y &&
+            arc.radiusX == m.a && arc.radiusY == m.b)
+            return true;
+        return kind == 12 && image.path.state == 2 && image.path.list == static_cast<int>(m.frames);
+    };
+    if (goesOn()) {
+        image.asked.update = true;
+    } else if (image.wave.state != 0 && kind == 8) {
+        const PictureWave& wave = image.wave;
+        if (wave.frames == static_cast<int>(m.frames) && static_cast<float>(wave.from) == m.x && static_cast<float>(wave.to) == m.y &&
+            static_cast<float>(wave.pause) == m.a)
+            image.asked.update = true;
+    } else if (sameWay()) {
+        image.asked.update = true;
+    } else if (sameCustom) {
+        image.asked.update = true;
+        for (int i = 0; i < 4; ++i) image.undoMove(i);
+    } else if ((sameId && (screen.inFirstArchive("BGCG", r.picture) || image.picture == rules().pictureThatStays)) ||
+               alphaGoesToRecord(group, index)) {
+        image.asked.update = true;
+    } else if (group != screen.facesGroup()) {
+        image.init();
+    }
+}
+
+// FADE with "keep" runs to the alpha of the record. Kanon.exe 0x140025480 of the fader +0x10f8, which steps it first if its
+// picture hasn't yet, with +0x1170 and +0x117c.
+bool Script::alphaGoesToRecord(int group, int index) {
+    Fader<int>& alpha = engine_.screen().picture(group, index).alpha;
+    alpha.look(engine_.motion, engine_.motionRules);
+    return alpha.busy() && alpha.keep != 0 && alpha.to == static_cast<int>(mainContext.records.picture(group, index).alpha);
+}
+
+// One picture from its record, up to its scale. Kanon.exe 0x1401fd720 to 0x1401fe838, the body of the second loop over the
+// pictures; showPictureRest() goes on from there.
+void Script::showPictureRecord(int group, int index) {
+    Screen& screen = engine_.screen();
+    const PictureRecord& r = mainContext.records.picture(group, index);
+    Image& image = screen.picture(group, index);
+    {
+        const auto arcs = image.arc;  // kept as in dropOtherPicture()
+        const auto shakes = image.shake;
+        image.clearAsked();
+        const std::array<Move, 3> moves{image.move[0], image.move[1], image.move[2]};
+        decidePictureStays(group, index);
+        // The moves that start again and again go on from where they were, whatever has been put back. Kanon.exe, AIR.exe and
+        // LUNARiA.exe: only those of kind 20 itself, not 21 to 29 (exe). CARTAGRA.exe: every one with the bit 0x80.
+        const bool bits = engine_.motionRules.moveKinds == MotionRules::MoveKinds::Bits;
+        for (size_t i = 0; i < moves.size(); ++i)
+            if (bits ? (moves[i].kind & 0x80) != 0 : moves[i].kind == 20) image.move[i] = moves[i];
+        image.shake = shakes;
+        image.arc = arcs;
+    }
+
+    // No picture, or one that is neither a file nor a plain colour. The first face stays as it is.
+    if (r.picture == 0 || (!engine_.files->has(FileKind::Images, r.picture) && !(engine_.canvas && engine_.canvas->solid(r.picture)))) {
+        if (group != screen.facesGroup() || index != 0) screen.initPicture(group, index);
+        return;
+    }
+    image.asked.picture = r.picture;
+    image.asked.layer = r.layer;
+    if (!image.asked.update && image.picture != r.picture) {
+        // (With fromSave the exe also writes a line for its developers' log here, 0x1402090c0.)
+        for (int slot = 0; slot < 3; ++slot) askPosition(group, index, slot);
+    } else {
+        // (A picture in another layer gets picture and layer asked for a second time here: the same values.)
+        // Only the places it isn't at already, and none while a kept move goes to the record's first place.
+        const bool known = image.picture == r.picture || image.asked.updating;
+        bool onItsWay = false;  // once true it is so for the slots behind, too (exe)
+        for (int slot = 0; slot < 3; ++slot) {
+            const size_t s = static_cast<size_t>(slot);
+            const size_t asks = rules().asksKeptMovesOfAllSlots ? s : 0;
+            const Move& live = image.move[asks];
+            if (known && moveIs(engine_.motionRules, live.kind, LiveMove::Kept) &&
+                live.toX == static_cast<float>(recordX(group, index, whole(r.x[asks]))) &&
+                live.toY == static_cast<float>(recordY(group, index, whole(r.y[asks]))))
+                onItsWay = true;
+            const auto isAt = [&](Fader<float>& place, int there) {
+                place.look(engine_.motion, engine_.motionRules);
+                return place.value() == static_cast<float>(there);
+            };
+            const bool there = !(rules().facesAskPlaces && group == screen.facesGroup()) &&
+                               isAt(image.place[s].x, recordX(group, index, whole(r.x[s]))) &&
+                               isAt(image.place[s].y, recordY(group, index, whole(r.y[s])));
+            if (!there && !onItsWay) askPosition(group, index, slot);
+        }
+    }
+    // UVWH. Kanon.exe and AIR.exe keep the size alone; a size of 0 is not given. CARTAGRA.exe, LUNARiA.exe: x and y always.
+    if (mainContext.records.form().sourceAsFloats) {
+        image.asked.source[0] = r.source[0];
+        image.asked.source[1] = r.source[1];
+    }
+    if (r.source[2] != 0.0f) image.asked.source[2] = r.source[2];
+    if (r.source[3] != 0.0f) image.asked.source[3] = r.source[3];
+    image.asked.order = r.order;
+    // Not while a kept fade goes to the same alpha.
+    if (!alphaGoesToRecord(group, index)) image.asked.alphaNow = static_cast<int16_t>(r.alpha);
+    showPictureRest(group, index);
+}
+
+// Kanon.exe 0x1401fbe30, CARTAGRA.exe 0x140260ce0, LUNARiA.exe 0x1401f8f90, AIR.exe 0x140201bb0.
+bool Script::showRecords(bool everything) {
+    Screen& screen = engine_.screen();
+    const int faces = screen.facesGroup();
+    if (everything) screen.evScroll().reset();  // 0x140218a90 of 0x1414cbde0
+    bool there = true;
+    for (int group = everything ? 0 : faces; group <= faces; ++group) there = askForRecordFiles(group) && there;
+    if (!there) return false;
+    if (everything) {
+        // (Slot 54 of all tasks follows, 0x14015fb00: no task of any of the exes does anything there.)
+        for (int index = 0; index < 32; ++index) showLayerRecord(index);
+    }
+    for (int group = everything ? 0 : faces; group <= faces; ++group)
+        for (int index = 0; index < 10; ++index) dropOtherPicture(group, index);
+    for (int group = everything ? 0 : faces; group <= faces; ++group)
+        for (int index = 0; index < 10; ++index) showPictureRecord(group, index);
+    showMotions(everything);
+    if (everything) showLayerMotions();
+    return true;
 }
 
 }  // namespace nyan::luca

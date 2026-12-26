@@ -78,11 +78,11 @@ void Loader::work() {
     std::unique_lock hold(lock_);
     for (;;) {
         const auto later = [this] {
-            return !later_.empty() && roomForLater_ && finishedBytes_ < setup_.pictureBytes / 4;
+            return !(history_.empty() && later_.empty()) && roomForLater_ && finishedBytes_ < setup_.pictureBytes / 4;
         };
         work_.wait(hold, [&] { return stop_ || !urgent_.empty() || later(); });
         if (stop_) return;
-        std::deque<Key>& from = urgent_.empty() ? later_ : urgent_;
+        std::deque<Key>& from = !urgent_.empty() ? urgent_ : !history_.empty() ? history_ : later_;
         const Key key = from.front();
         from.pop_front();
         reading_.push_back(key);
@@ -118,13 +118,13 @@ void Loader::drop(std::map<Key, Entry>::iterator it) {
 }
 
 // False if there is no such file.
-bool Loader::ask(Key key, bool urgent) {
+bool Loader::ask(Key key, Rank rank) {
     auto it = entries_.find(key);
     if (it == entries_.end()) {
         if (!services_.files->has(key.kind, key.id)) return false;
         if (hasTexture(key)) return true;
         it = entries_.emplace(key, Entry{}).first;
-        it->second.urgent = urgent;
+        it->second.rank = rank;
     } else {
         Entry& e = it->second;
         touch(e);
@@ -132,13 +132,14 @@ bool Loader::ask(Key key, bool urgent) {
             if (e.file || e.again || hasTexture(key)) return true;
             e.again = true;  // kept, but the picture made of it has been given up meanwhile
         } else {
-            if (e.urgent || !urgent) return true;
-            e.urgent = true;
+            if (e.rank >= rank) return true;
             std::lock_guard hold(lock_);
-            const auto at = std::find(later_.begin(), later_.end(), key);
-            if (at == later_.end()) return true;  // being read already
-            later_.erase(at);
-            urgent_.push_back(key);
+            std::deque<Key>& from = waiting(e.rank);
+            e.rank = rank;
+            const auto at = std::find(from.begin(), from.end(), key);
+            if (at == from.end()) return true;  // being read already
+            from.erase(at);
+            waiting(rank).push_back(key);
             work_.notify_one();
             return true;
         }
@@ -146,7 +147,7 @@ bool Loader::ask(Key key, bool urgent) {
     it->second.askedAt = frame_;
     {
         std::lock_guard hold(lock_);
-        (urgent ? urgent_ : later_).push_back(key);
+        waiting(rank).push_back(key);
     }
     work_.notify_one();
     return true;
@@ -154,11 +155,15 @@ bool Loader::ask(Key key, bool urgent) {
 
 bool Loader::request(FileKind kind, int id) {
     if (services_.files->inMemory(kind, id)) return true;
-    return ask({kind, id}, true);
+    return ask({kind, id}, Rank::Urgent);
 }
 
 void Loader::queue(FileKind kind, int id) {
-    if (!services_.files->inMemory(kind, id)) ask({kind, id}, false);
+    if (!services_.files->inMemory(kind, id)) ask({kind, id}, Rank::Later);
+}
+
+void Loader::queueHistory(FileKind kind, int id) {
+    if (!services_.files->inMemory(kind, id)) ask({kind, id}, Rank::History);
 }
 
 bool Loader::loaded(FileKind kind, int id) {
@@ -176,8 +181,7 @@ void Loader::keep(FileKind kind, int id) {
     if (e.state != State::Loaded) {  // the texture store has it, or it lies in an archive that is always there
         if (!fresh) {
             std::lock_guard hold(lock_);
-            std::erase(urgent_, it->first);
-            std::erase(later_, it->first);
+            eraseWaiting(it->first);
         }
         e.state = State::Loaded;
         e.place = order_.insert(order_.end(), it->first);
@@ -229,8 +233,7 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
     {
         // A thread may have it in hand.
         std::unique_lock hold(lock_);
-        std::erase(urgent_, key);
-        std::erase(later_, key);
+        eraseWaiting(key);
         done_.wait(hold, [&] { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
         const auto at = std::find_if(finished_.begin(), finished_.end(), [&](const Done& d) { return d.key == key; });
         if (at != finished_.end()) {
@@ -255,8 +258,7 @@ void Loader::forget(FileKind kind, int id) {
     const Key key{kind, id};
     {
         std::unique_lock hold(lock_);
-        std::erase(urgent_, key);
-        std::erase(later_, key);
+        eraseWaiting(key);
         done_.wait(hold, [&] { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
         std::erase_if(finished_, [&](const Done& d) {
             if (d.key != key) return false;
@@ -308,9 +310,10 @@ void Loader::frame() {
         urgent.swap(urgent_);
         for (const Key& key : urgent) accept({key, make(key, pictureBytes_ < setup_.pictureBytes / 2)});
         makeRoom();
-        while (!later_.empty() && pictureBytes_ < setup_.pictureBytes / 4 * 3) {
-            const Key key = later_.front();
-            later_.pop_front();
+        while (!(history_.empty() && later_.empty()) && pictureBytes_ < setup_.pictureBytes / 4 * 3) {
+            std::deque<Key>& from = !history_.empty() ? history_ : later_;
+            const Key key = from.front();
+            from.pop_front();
             accept({key, make(key, pictureBytes_ < setup_.pictureBytes / 2)});
         }
         makeRoom();
@@ -328,19 +331,20 @@ void Loader::frame() {
         std::lock_guard hold(lock_);
         heldBytes_ = pictureBytes_;
         roomForLater_ = pictureBytes_ < setup_.pictureBytes / 4 * 3;
-        wake = !later_.empty() && roomForLater_;
+        wake = !(history_.empty() && later_.empty()) && roomForLater_;
     }
     if (wake) work_.notify_all();
 }
 
-void Loader::cancel() {
-    std::vector<Key> waiting;
+void Loader::eraseWaiting(const Key& key) {
+    for (std::deque<Key>* queue : {&urgent_, &history_, &later_}) std::erase(*queue, key);
+}
+
+void Loader::forgetWaiting(std::deque<Key>& queue) {
+    std::deque<Key> waiting;
     {
         std::lock_guard hold(lock_);
-        waiting.assign(urgent_.begin(), urgent_.end());
-        waiting.insert(waiting.end(), later_.begin(), later_.end());
-        urgent_.clear();
-        later_.clear();
+        waiting.swap(queue);
     }
     for (const Key& key : waiting) {
         const auto it = entries_.find(key);
@@ -350,6 +354,31 @@ void Loader::cancel() {
     }
 }
 
+void Loader::cancel() {
+    forgetWaiting(later_);
+    forgetWaiting(history_);
+    std::lock_guard hold(lock_);
+    cancelled_ = reading_;
+}
+
+void Loader::cancelHistory() { forgetWaiting(history_); }
+
+bool Loader::urgentWaiting() {
+    std::lock_guard hold(lock_);
+    return !urgent_.empty();
+}
+
+bool Loader::emptying() {
+    std::lock_guard hold(lock_);
+    std::erase_if(cancelled_, [this](const Key& key) { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
+    return !cancelled_.empty();
+}
+
+bool Loader::roomToQueue() {
+    std::lock_guard hold(lock_);
+    return later_.size() < 8000 - 500;
+}
+
 void Loader::dropUnused() {
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto at = it++;
@@ -357,7 +386,7 @@ void Loader::dropUnused() {
     }
 }
 
-bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && (later_.empty() || !roomForLater_); }
+bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && ((history_.empty() && later_.empty()) || !roomForLater_); }
 
 bool Loader::idle() {
     std::lock_guard hold(lock_);

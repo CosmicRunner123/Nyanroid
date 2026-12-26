@@ -18,6 +18,7 @@
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/item_select.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/rumble.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
@@ -87,20 +88,8 @@ public:
         s.findNextText();
     }
     void letScriptRun() override { ctx().notAtEnd = true; }
-    // fitted: which marks lie between 0x140583b10 and b17 and between 0x140593b34 and b50 is taken from RunMarks' addresses;
-    // the function that does this (in BackToTitle and the pages) was not read again here.
-    void stopRunning() override {
-        Script& s = e.script();
-        if (s.marks.runMode == RunMarks::kNextWhole) s.noteRunModeOver();
-        s.marks.runMode = RunMarks::kNone;
-        s.marks.autoMode = 0;
-        s.marks.finishText = 0;
-        s.marks.skipsAll = s.marks.skipAsked = s.marks.skipping = s.marks.alwaysSkips = false;
-        s.marks.swipe = s.marks.goOnAnswer = s.marks.emptyTexts = 0;
-        s.marks.skipKeyHeld = false;
-        s.marks.rewindMode = 0;
-        s.updateRunMarks();
-    }
+    // In Kanon.exe 0x140021f20: 0x140095c80 written out. The auto mode (0x140583b08) stays.
+    void stopRunning() override { e.script().stopSkipping(); }
     void forbidSaving() override { e.script().marks.mayBeSaved = 0; }
 
     // ---- the picture
@@ -167,16 +156,7 @@ public:
     // 0x1410b89d5, 0x1410b89d6: the dialog's list (+0x1e60) between its start and its decision, or in an item's callback.
     bool dialogListRuns() override { return e.dialog().list.running || e.dialog().list.inCallback; }
     void keepDialog(bool on) override { e.dialog().staysAnswered = on; }
-    void forgetWaysBack() override {
-        Script& s = e.script();
-        // In Kanon.exe 0x1401bb570: 0x140b9f698, 0x1414db440, 0x140b9deec, 0x1414dffcc, 0x1414db448, 0x1414d42a0 = 0.
-        s.history.count = 0;
-        s.history.place = 0;
-        s.undo.count = 0;
-        s.restoredFromLog = false;
-        s.jumpedBack = false;
-        ctx().historySinceUndo = 0;
-    }
+    void forgetWaysBack() override { e.script().forgetWaysBack(); }
     bool systemDataChanged() override { return e.saveDataMan().systemDataChanged(); }  // 0x1401e5010
     // In Kanon.exe 0x1401bb570 at its end: the box without a fade, then SaveDataMan's function for the caller's fiber.
     void saveSystemData() override {
@@ -301,7 +281,7 @@ public:
     // CARTAGRA.exe 0x14021baf0 at its key for rewinding at a set speed: 0x14021b0f0(0x14125b5b0) <= 0x14125b5b8.
     bool fastestRewindDue() override {
         const MessageWin& window = e.messageWin();
-        return skipStepMs(window.fastRewindFor, e.options->skipSpeed) <= window.fastRewindClock;
+        return skipStepMs(window.fastRewindFor, e.options->skipSpeed, skipCurveFor(e.game)) <= window.fastRewindClock;
     }
     void restartRewindClock() override { e.messageWin().fastRewindClock = 0.0; }  // 0x14125b5b8 = 0.0
 
@@ -373,10 +353,13 @@ public:
         return index >= 0 && static_cast<size_t>(index) < all.size() ? static_cast<int>(all[static_cast<size_t>(index)]) : e.options->language;
     }
     void settingsChanged() override { e.app().buildSettings(false); }  // 0x1402cead0(0)
-    // TODO Kanon.exe 0x1402f2dd0 (sound.md 11.5): the menus' voices; ItemSelect::playVoice waits for the same function.
-    void playMenuVoice(int, int) override {}
-    // TODO Kanon.exe 0x140286cb0 (strength 1, 20 frames): the pads' vibration records are not ported (framework.md 8).
-    void tryRumble() override { e.host->vibrate(0.0f); }
+    void playMenuVoice(int event, int character) override { e.playMenuVoice(event, character); }
+    // Kanon.exe 0x14003f4f0 near its end: the first record that doesn't run (there is one here) gets 20 frames, without
+    // loops or a pause, felt under the system menu, too.
+    void tryRumble() override {
+        e.fillSettings();
+        if (!e.rumble().running()) e.rumble().start(20, 0, 0, 0, true, false);
+    }
     // The table 0x140508140 behind 0x140093890: the settings of a new player.
     const Options& startValues() override {
         if (!start_) {
@@ -385,26 +368,39 @@ public:
         }
         return *start_;
     }
-    // TODO: the page's task with help (page +0x6680, ManualHelp) is not written yet.
-    bool hasHelp() override { return false; }
-    void openHelp(int) override {}
+    // The page's +0x6680 is task::ManualHelp, a child of the options. TODO: no class yet (tasks/registry.cpp); when it is
+    // there, the hint for it shows by itself.
+    bool hasHelp() override { return e.findTask("task::ManualHelp") != nullptr; }
+    void openHelp(int page) override {
+        Task* help = e.findTask("task::ManualHelp");
+        if (!help) return;
+        help->startWithMode(page);
+        while (help->startedWithParents()) Fiber::yield();
+    }
     const OptionsPage::Texts& hintTexts(int hint) override {
-        if (hints_.empty()) {
-            if (!e.exe || !identifyExe(*e.exe).knownBuild) fail("Luca System: the settings' hints can't be read from this build of the exe");
-            // 0x141036330, 0x1410363b0, 0x141036430: the three that follow each other in the exe's table.
-            for (const FixedText text : {FixedText::HintDefaults, FixedText::HintSampleVoice, FixedText::HintControls}) hints_.push_back(fixedText(*e.exe, text));
+        Dialog& d = e.dialog();
+        switch (hint) {
+            case OptionsPage::kDecide: return d.fixedText(FixedText::HintSampleVoice);  // 0x1410363b0
+            case OptionsPage::kHelp: return d.fixedText(FixedText::HintControls);       // 0x141036430
+            default: return d.fixedText(FixedText::HintDefaults);                       // 0x141036330
         }
-        return hints_.at(static_cast<size_t>(hint));
     }
     bool hasManual() override { return e.findTask("task::Manual") != nullptr; }
 
 private:
     Engine& e;
     std::unique_ptr<Options> start_;
-    std::vector<OptionsPage::Texts> hints_;
 };
 
 }  // namespace
+
+SkipCurve skipCurveFor(LucaGame game, bool window) {
+    // not checked in LOOPERS.exe: LUNARiA.exe's.
+    if (game == LucaGame::Lunaria || game == LucaGame::Air || game == LucaGame::Loopers) return {0, 150, 350, true};
+    SkipCurve curve;
+    if (window) curve.firstWait = 0;
+    return curve;
+}
 
 // CARTAGRA.exe 0x14021b0f0. sin is the exe's 0x1404a7c60 (double), sinf 0x1404a8540; the constants 0x140518180 (the float
 // pi as a double), 0x140518260 (pi), 0x140517f78 (0.0625), 0x140517f88 (0.125), 0x140518060 (1.0), 0x140518240 (3.0).
@@ -418,14 +414,25 @@ double skipStepMs(double heldMs, int speed, const SkipCurve& curve) {
     const double x = whole < past ? whole : past;                          // minsd
     const float q = v * slowest * 0.125f;
     const double wave = std::sin((whole - x) * 3.1415927410125732 / static_cast<double>(curve.quickerFor * 2));
-    const float e = 1.0f - std::fabs(static_cast<float>(wave));
+    const float part = static_cast<float>(x) / static_cast<float>(curve.quickerFor);
+    const float e = curve.squared ? part * part : 1.0f - std::fabs(static_cast<float>(wave));
     const float w = std::fabs(std::sin(v * 3.14159274f * 0.0625f)) * slowest;
     const float step = slowest - e * ((w + (q + q)) / 3.0f);
     if (first > heldMs) return static_cast<double>(static_cast<float>(curve.firstWait));
     return static_cast<double>(step);
 }
 
-std::unique_ptr<LogVoiceStage> makeStage(Engine& engine) { return std::make_unique<Stage>(engine); }
+std::unique_ptr<LogVoiceStage> makeStage(Engine& engine) {
+    engine.menuVoice = [&engine](int event) { engine.playMenuVoice(event); };
+    // What every text is filled with unless it says otherwise (cText +0x2e8, which 0x140161e30 points to 0x1414d1db8).
+    engine.fonts->fill.variable = [&engine](int number, int language) { return engine.script().context().strings.get(number, language); };
+    engine.fonts->fill.value = [&engine](std::u16string_view expression) { return engine.script().context().evaluate(expression); };
+    // (The two menus are made after this; no text is drawn before them.)
+    engine.fonts->skips = [&engine] { return engine.script().rewindGoesOn(); };
+    engine.fonts->logMoves = [&engine] { return engine.systemMenu().atRest(); };
+    engine.fonts->choiceMoves = [&engine] { return engine.messageLog().atRest(); };
+    return std::make_unique<Stage>(engine);
+}
 std::unique_ptr<OptionsPage::Host> makeOptionsHost(Engine& engine) { return std::make_unique<OptionsHost>(engine); }
 
 }  // namespace nyan::luca

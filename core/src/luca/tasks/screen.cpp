@@ -7,7 +7,6 @@
 #include "nyan/luca/tasks/screen.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -19,6 +18,7 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/ogg_tags.hpp"
 #include "nyan/luca/pak_archive.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/script_ops.hpp"
@@ -51,7 +51,7 @@ size_t findWord(std::string_view text, std::string_view word) {
 
 // The id lies in the first archive whose file's name begins with `prefix` (the exe's groups of archives: 5 "EVENTCG.*",
 // 6 "GENCG.*", made in Kanon.exe 0x1402d5510), and there is such a file. Kanon.exe 0x1400cea60.
-bool inFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
+bool idInFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
     for (const GameFiles::Archive& archive : files.archives()) {
         if (archive.kind != FileKind::Images) continue;
         const size_t slash = archive.path.find_last_of('/');
@@ -77,16 +77,20 @@ void tellTransition(TransitionState& state, const Fader<float>& fader) {
 
 }  // namespace
 
+bool Screen::inFirstArchive(std::string_view prefix, int id) const { return idInFirstArchive(*engine_.files, prefix, id); }
+
 ScreenRules screenRulesFor(LucaGame game) {
     ScreenRules rules;
     switch (game) {
         case LucaGame::Kanon:
+        case LucaGame::Unknown:  // as the scripts' rules and the records have it
             break;
         case LucaGame::Cartagra:
             rules.listed = {1, 2, 3, 4, 5, 6, 7};  // 0x140510180
             rules.aboveIsGroup = true;
             rules.layerScaleWaits = rules.filmsGoOnByVariable = rules.endsSnow = true;
             rules.oldMovesBySecondVariable = true;  // screen_draw.cpp
+            rules.layerMoveKeptByBit = true;        // screen_requests.cpp
             rules.keepsSepia = false;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
@@ -99,6 +103,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
             rules.middleGroup = 1;
+            rules.customMoveDrops = false;  // screen_requests.cpp
             break;
         case LucaGame::Air:
             rules.listed = {1, 2, 4, 5, 6, 7, 8};  // 0x140498470
@@ -113,6 +118,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.aboveIsGroup = true;
             rules.layerScaleWaits = rules.filmsGoOnByVariable = rules.endsSnow = true;
             rules.oldMovesBySecondVariable = true;  // screen_draw.cpp
+            rules.layerMoveKeptByBit = true;        // screen_requests.cpp
             rules.keepsSepia = false;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
@@ -122,15 +128,16 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.eventPicturesMiddle = true;
             break;
         case LucaGame::Loopers:
-        case LucaGame::Unknown:
             // guess: LUNARiA.exe's. Not checked in LOOPERS.exe.
             rules.listed = {1, 2, 3, 4, 5, 8};
             rules.groups = 9;
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
             rules.middleGroup = 1;
+            rules.customMoveDrops = false;  // screen_requests.cpp
             break;
     }
+    rules.wipeTakesEdge = game != LucaGame::Kanon && game != LucaGame::Unknown;  // screen_requests.cpp
     return rules;
 }
 
@@ -549,8 +556,9 @@ void Screen::prepareDraw() {
                             !(rules_.filmsGoOnByVariable && script.variable(kFilmsGoOn) != 0);
     if (filmCovers) return;
     if (!engine_.canvas->drawingRender() && !ImageWorld::of(engine_).prepareAgain && filmsOnly != 0) {
-        // TODO, not ported: the films among the pictures of the list go on (Kanon.exe 0x14013ca40, CARTAGRA.exe 0x140198a40),
-        // and those of the old list while a transition runs. Nothing in the exes sets filmsOnly, so nothing comes here.
+        // TODO, not ported: here the clock of the films among the list's pictures is started if it stood still (Kanon.exe
+        // 0x14013ca40 with 0x1402aa740, CARTAGRA.exe 0x140198a40), and in the old list while a transition runs. Nothing in the
+        // exes sets filmsOnly, so nothing comes here; MovingPictures has no call for it.
         return;
     }
     if (engine_.motion.replay == 1 || engine_.motion.replay == 2 || script.jumpedBack) return;
@@ -598,9 +606,9 @@ bool Screen::load(Image& image) {
     }
     if (!image.asked.update) image.drop();
     const bool there = image.load();
-    // TODO, not ported: the exe looks at its six textures for one that could not be made (+0x17a3 and five more, unless
-    // +0xf5e): it writes "TextureOpenError!", the picture lets go of everything (slot 4) and is asked for again in the next
-    // frame. Image has no such mark.
+    // Not needed: the exe asks each of its six textures whether Direct3D failed to make it (+0x17a3 and five more, unless
+    // +0xf5e); then it writes "TextureOpenError!", lets go of the picture (slot 4) and says it is done. TextureStore fails
+    // with nyan::Error for a picture it can't make.
     if (!there) {
         image.asked.picture = asked;
         return false;
@@ -612,10 +620,10 @@ bool Screen::load(Image& image) {
     for (int group : rules_.orderedByNumber) {
         if (image.inScene.layer == group) image.order = image.inScene.number;
     }
-    if (rules_.eventPicturesMiddle && inFirstArchive(files, "EVENTCG", asked)) image.place[1].x.put(static_cast<float>(width / 2));
+    if (rules_.eventPicturesMiddle && idInFirstArchive(files, "EVENTCG", asked)) image.place[1].x.put(static_cast<float>(width / 2));
     // A picture of the GENCG archives counts as the one its first value names (all four exes).
     int id = image.picture;
-    if (inFirstArchive(files, "GENCG", id))
+    if (idInFirstArchive(files, "GENCG", id))
         id = static_cast<int>(files.value(FileKind::Images, image_value::kSeenAs, image.picture));
     // The plain colours from black on, as large as the screen, are not moved by a quake.
     image.shakesOff = id >= kBlack && id < kBlack + 99 && static_cast<int>(image.width) == width &&
@@ -627,7 +635,7 @@ bool Screen::load(Image& image) {
     const std::string name = files.name(FileKind::Images, id);
     if (!placesByName_.empty()) {
         // CARTAGRA.exe 0x1403c3676: the map's key is the name with A to Z as small letters (its hash folds them, 0x14011b270).
-        // guess: that the whole name must be the same; the comparison itself (0x14011bb10) was not read.
+        // The whole name has to be the same, letters without regard to case (0x14011bb10).
         std::string key = name;
         for (char& c : key) c = lower(c);
         for (const auto& entry : placesByName_) {
@@ -635,12 +643,12 @@ bool Screen::load(Image& image) {
         }
     }
     if (const size_t at = findWord(name, "scale"); at != std::string::npos) {
-        // guess: the number's form. The exe reads it with its own reader of numbers (0x1400c2610), which was not read here.
-        const int number = static_cast<int>(std::strtol(name.c_str() + at + 5, nullptr, 10));
+        std::string_view text = std::string_view(name).substr(at + 5);
+        const int number = readDecimal(text, 0);
         image.distance = halfToFloat(SaveWriter::toHalf(static_cast<float>(static_cast<double>(number) / 100.0)));
     }
 
-    if (rules_.eventPicturesScroll && inFirstArchive(files, "EVENTCG", id)) {
+    if (rules_.eventPicturesScroll && idInFirstArchive(files, "EVENTCG", id)) {
         const int start = static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
         if (image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
         else if (image.canvasHeight() > height) evScroll_->setTall(&image, start);

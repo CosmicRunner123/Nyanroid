@@ -8,6 +8,7 @@
 // (0x14008b2e0) are the Loader's room.
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #include "nyan/common/error.hpp"
@@ -22,6 +23,7 @@
 #include "nyan/luca/params.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/picture_effects.hpp"
+#include "nyan/luca/rumble.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
@@ -31,13 +33,17 @@
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/stage.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
+#include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/texture_store.hpp"
 #include "tasks/registry.hpp"
 
@@ -45,24 +51,31 @@ namespace nyan::luca {
 
 namespace {
 
-// How input ends a running skip mode, in the main loop before the tasks run (framework.md 6.7.2).
+// How input ends a running skip mode, in the main loop before the tasks run (framework.md 6.7.2; read in the main functions
+// of Kanon.exe and CARTAGRA.exe, versions-base.md 4 for the other two).
 struct SkipEndRules {
-    // Kanon.exe (0x1402b9190 on): skip and rewind mode end together, and the keys of the actions 5 and 7 count as used.
-    // LUNARiA.exe (0x1402a2ea3 on), AIR.exe (0x1402b85f3 on) and CARTAGRA.exe: the two fastest modes end with them, and the
-    // keys of the actions 5, 7, 9, 0xb, decide and cancel are used.
-    bool fastestModes = false;
-    // The second block, for the asked skip mode: the actions whose keys are used up. Kanon.exe 5 and 7, LUNARiA.exe and
-    // AIR.exe 5 and 9, CARTAGRA.exe 5, 7 and 9.
+    // The marks of the first block beside skip and rewind mode: LUNARiA.exe, AIR.exe both of the fastest ones, CARTAGRA.exe only
+    // the rewinding one.
+    bool fastestSkip = false, fastestRewind = false;
+    // The keys that it uses up: of these actions, and decide and cancel.
+    std::vector<Action> runningUses = {Action::SkipSwitch, Action::FastestSkipSwitch};
+    bool usesDecideAndCancel = false;
+    // The second block, for the skip mode that is asked for.
     std::vector<Action> askedUses = {Action::SkipSwitch, Action::FastestSkipSwitch};
-    // CARTAGRA.exe: a click that ends the asked skip mode does so only after the frame's tasks have run, may open the system
-    // menu, and does not count on a linked word of the message. TODO: CARTAGRA.exe 0x14031b270, the second block (framework.md
-    // 6.7.2); its clicks are handled as Kanon.exe's until then.
+    // CARTAGRA.exe: it is there for the fastest skip mode, too. A click ends them only after the frame's tasks have run, and may open
+    // the system menu then; it doesn't count on a button of the message window, nor over a choice of the game's own.
     bool clickEndsLater = false;
 
     static SkipEndRules kanon() { return {}; }
-    static SkipEndRules lunaria() { return {true, {Action::SkipSwitch, Action::RewindSwitch}, false}; }
+    static SkipEndRules lunaria() {
+        return {true, true, {Action::SkipSwitch, Action::FastestSkipSwitch, Action::RewindSwitch, Action::FastestRewindSwitch}, true,
+                {Action::SkipSwitch, Action::RewindSwitch}, false};
+    }
     static SkipEndRules air() { return lunaria(); }
-    static SkipEndRules cartagra() { return {true, {Action::SkipSwitch, Action::FastestSkipSwitch, Action::RewindSwitch}, true}; }
+    static SkipEndRules cartagra() {
+        return {false, true, {Action::SkipSwitch, Action::RewindSwitch, Action::FastestRewindSwitch}, true,
+                {Action::SkipSwitch, Action::FastestSkipSwitch, Action::RewindSwitch}, true};
+    }
 };
 
 SkipEndRules skipEndRulesFor(LucaGame game) {
@@ -137,6 +150,7 @@ struct Engine::State final : TaskHost, FrameHost {
     std::unique_ptr<Options> options;
     std::unique_ptr<LoaderSounds> soundFiles;
     std::unique_ptr<SoundPlayer> sound;
+    std::unique_ptr<PadRumble> rumble;
     std::unique_ptr<ImageWorld> world;
     std::unique_ptr<PictureEffects> effects;
     std::unique_ptr<FontStore> fonts;
@@ -151,6 +165,7 @@ struct Engine::State final : TaskHost, FrameHost {
     bool minimised = false;  // Kanon.exe 0x140ba2880, kept by runFrame()
     bool asleep = false;     // suspend() was called; the next frame wakes everything
     bool madeCapture = false;
+    bool clickEnds = false, clickMenu = false;  // CARTAGRA.exe: what a click asks for once the tasks have run
 
     // ---- TaskHost
     // The passes that are finished go to the renderer.
@@ -163,8 +178,8 @@ struct Engine::State final : TaskHost, FrameHost {
     // Kanon.exe 0x140119f30 on 0x1410441f0.
     void drawCaptured(FiberTask&) override { e.screen().capture().draw(0xff); }
     bool scenarioHidden() override { return e.script().restoringOrLoaded(); }  // Kanon.exe 0x140095bf0
-    // TODO Kanon.exe 0x14015e330: the objects that draw a task inside the scenario's two pictures. Nothing of it is ported.
-    void makePictureDrawer(Task&) override {}
+    // Kanon.exe 0x14015e330; the task's own mark for it (+0xc51) is Task::start()'s.
+    void makePictureDrawer(Task& task) override { e.screen().addTaskDrawer(task); }
     std::array<float, 2> drawOffset() override { return {world->shiftX, world->shiftY}; }  // Kanon.exe 0x140b9d680, 0x140b9d67c
     void setDrawOffset(std::array<float, 2> offset) override { world->shiftX = offset[0], world->shiftY = offset[1]; }
 
@@ -175,6 +190,7 @@ struct Engine::State final : TaskHost, FrameHost {
     void readMouse() override { input->readMouse(inputFrame(0)); }
     void readKeysAndTouch(uint64_t ownKeys) override;
     void endSkipByInput() override;
+    void afterTasks() override;
     bool wentToSleep() override { return false; }  // suspend() tells the tasks itself, between two frames
     bool wokeUp() override { return std::exchange(asleep, false); }
     Capture captureAsked() override;
@@ -188,14 +204,14 @@ struct Engine::State final : TaskHost, FrameHost {
     void present() override;
 
     void readParams();
-    void fillSoundSettings();
+    void fillSettings();
 };
 
 // ---- the start ---------------------------------------------------------------------------------------------------------
 
 // Kanon.exe 0x14008cf40, the tables of PARAM.PAK: the characters and what each voice file has (0x14009b690), and the
 // volumes of single pieces of music, effects and movies, which the exe keeps in its settings object (+0xe84, +0x1e24).
-// TODO of that function: variable 0x7533's count (its first lines) belongs to the script's variables.
+// Its first lines give script variable 30003 its value outside of a scenario: Style has it.
 void Engine::State::readParams() {
     const auto table = [&](const char* name) -> Bytes {
         const std::optional<int> id = gameFiles->find(FileKind::Scripts, name);
@@ -230,8 +246,8 @@ void Engine::State::readParams() {
     }
 }
 
-// The sounds' copy of the settings (Kanon.exe reads its settings object 0x140514cc0 wherever a volume is worked out).
-void Engine::State::fillSoundSettings() {
+// The copies of the settings (Kanon.exe reads its settings object 0x140514cc0 wherever a volume is worked out).
+void Engine::State::fillSettings() {
     SoundSettings& settings = sound->settings;
     settings.effects = options->effectVolume;
     settings.system = options->systemVolume;
@@ -241,6 +257,8 @@ void Engine::State::fillSoundSettings() {
     settings.characters = static_cast<int>(set.app->voices().characters.size());
     settings.characterVolume = options->characterVolume;
     settings.characterParent = set.app->voices().parents;
+    if (set.script) settings.characterQuarterDb.assign(set.script->playerQuarterDb.begin(), set.script->playerQuarterDb.end());
+    rumble->setting = options->rumble;
 }
 
 Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
@@ -286,7 +304,13 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.soundFiles = std::make_unique<LoaderSounds>(*files, *loader);
     s.sound = std::make_unique<SoundPlayer>(*s.soundFiles, host->soundOutput(), soundRulesFor(game));
     sound = s.sound.get();
+    s.rumble = std::make_unique<PadRumble>(rumbleRulesFor(game), [this](float strength) { host->vibrate(strength); });
+    s.rumble->systemMenuOpen = [&s] { return s.set.systemMenu && s.set.systemMenu->startedWithParents(); };
+    s.rumble->pageOpen = [&s] {
+        return (s.set.saveLoad && s.set.saveLoad->startedWithParents()) || (s.set.messageLog && s.set.messageLog->startedWithParents());
+    };
     s.world = std::make_unique<ImageWorld>(*this, imageRulesFor(game));
+    s.world->rumble = s.rumble.get();
     s.effects = std::make_unique<PictureEffects>(*this, effectRulesFor(game));
     s.world->effects = s.effects.get();
 
@@ -297,7 +321,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     // config.dat and config2.dat (0x1402ceed0), before the fonts, whose face they name.
     s.set.app->readSettings();
     language = static_cast<Language>(options->language);
-    s.fillSoundSettings();
+    s.fillSettings();
 
     // The fonts (0x1400ec570), then the sounds' channels (0x1402904c0 and what follows it: SoundPlayer has them), then the
     // parts every screen uses ("CommonDefine::InitParts", 0x140093c20).
@@ -310,8 +334,8 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     parts->sceneShiftX = &s.world->shiftX;
     parts->sceneShiftY = &s.world->shiftY;
     textures->loadToneCurves();
-    // fitted: the window's title is the product name of the exe's version resource; the exe takes a string of its cDefine
-    // (0x1416401f8 + 0x28 * language) that 0x1402f5110 fills in.
+    // The window's title: a string of cDefine for each language (0x1416401f8 + 0x28 * language), which 0x1402f5110 (CARTAGRA.exe
+    // 0x140357c50, LUNARiA.exe 0x1402e0e70) fills with the same text for all three: the product name of the version resource.
     host->setWindowTitle(exe->version().text("ProductName"));
 
     // The script: its files, how many variables there are, the tables its first scripts set up.
@@ -321,7 +345,12 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     if (const std::optional<int> id = files->find(FileKind::Scripts, "_varnum")) counts = VariableCounts::parse(files->read(FileKind::Scripts, *id));
     s.machine = std::make_unique<ScriptMachine>(std::move(scripts), dialectFor(game), counts, *s.commands, width, height);
     s.machine->boot();
-    s.systemData = std::make_unique<SystemData>(counts);
+    std::vector<std::u16string> namesWithoutFile;
+    if (systemDataRulesFor(game).defaultNames) {
+        const auto names = systemDataNames(*exe, game);
+        namesWithoutFile.assign(names[1].begin(), names[1].end());
+    }
+    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile));
     makeScript(*this, s.set, *s.commands);
     s.scriptSounds = std::make_unique<ScriptSounds>(*s.sound, s.set.script->context().sounds);
     s.stage = makeStage(*this);
@@ -357,10 +386,13 @@ InputFrame Engine::State::inputFrame(uint64_t ownKeys) {
     frame.ownKeys = ownKeys;
     Script& script = *set.script;
     const bool forbidden = taskList->anyTask(TaskRule::NoSkipping);
-    // fitted: from InputFrame's own description; the exe asks these inside 0x14014ac70.
+    // Kanon.exe 0x14014ac70: at 0x14014b6b0 on for the keys, at 0x14014b6cc on for the text: the one seen last, and if there is none
+    // the one that comes next.
     frame.skipKeysOff = forbidden || !script.startedWithParents() || input->keys.ctrlOff != 0;
     frame.mouseGestures = taskList->anyTask(TaskRule::MouseFlicks);
-    frame.messageRead = script.marks.lineMayBeSkipped;
+    const ReadFlags& read = machine->readFlags;
+    if (script.lastNumber >= 0 && script.lastScript >= 0) frame.messageRead = read.isRead(script.lastScript, script.lastNumber);
+    else if (script.nextNumber >= 0 && script.nextScript >= 0) frame.messageRead = read.isRead(script.nextScript, script.nextNumber);
     if (inputRulesFor(e.game).forbiddenSkipStopsSwipe) frame.ctrlSkips = !forbidden && script.variable(0x659d) == 0;
     if (set.messageWin) frame.messageAreas = &set.messageWin->areas;
     return frame;
@@ -378,6 +410,7 @@ bool Engine::State::beginFrame() {
 
 // Kanon.exe 0x140157d20, twice a frame.
 void Engine::State::soundTick() {
+    fillSettings();
     SoundFrame frame = sound->frame();
     frame.now = time->milliseconds();
     frame.frames = clock->counter();
@@ -388,59 +421,84 @@ void Engine::State::soundTick() {
 // Kanon.exe 0x14014ac70, 0x1402a3350 (both in Input), then 0x140095770.
 void Engine::State::readKeysAndTouch(uint64_t ownKeys) {
     input->readKeysAndTouch(inputFrame(ownKeys));
+    rumble->readFrame(clock->units());  // in 0x140286000
     set.script->updateRunMarks();
+    set.script->tellOthers();
+    // 0x140095210, and the finger's way with the threshold 0x1404a5334, as 0x140154070 asks when a shake begins.
+    const int swipe = set.script->marks.swipe;
+    rumble->noShakes = e.motion.hurrying || (swipe != 0 && 0.2f < input->pointers.skipAmount(true));
 }
 
 // Kanon.exe 0x1402b7310 from 0x1402b9190 on; LUNARiA.exe 0x1402a1310 from 0x1402a2ea3, AIR.exe 0x1402b68b0 from 0x1402b85f3
-// (versions-base.md 4). fitted: the pointer's and the mouse's raw marks are asked through Pointers' and Mouse's own
-// questions, and the two marks 0x1416324c8 and 0x1416324c9 that Kanon.exe sets to 1 here have no name in input.hpp.
+// (versions-base.md 4), CARTAGRA.exe 0x14031b270. The two marks 0x1416324c8 and 0x1416324c9 that the exe sets here and wherever
+// it asks for the fingers are read by nobody but the code that sets them. (fitted: the pointer's press is asked with
+// Pointers::pressed(), which also wants it unused; the exe looks at the bare press.)
 void Engine::State::endSkipByInput() {
     RunMarks& marks = set.script->marks;
     Keys& keys = input->keys;
     Mouse& mouse = input->mouse;
     Pointers& pointers = input->pointers;
-    const auto clicked = [&] {
-        return pointers.pressed(0) || (mouse.middle.pressed && !mouse.middle.used) || (mouse.right.pressed && !mouse.right.used);
-    };
-    const auto useClick = [&] {
-        if (mouse.right.pressed && !mouse.right.used) mouse.right.used = true;
+    const uint64_t newKeys = keys.pressed & ~keys.used;
+    const bool pressed = pointers.pressed(0);
+    const bool middle = mouse.middle.pressed && !mouse.middle.used, right = mouse.right.pressed && !mouse.right.used;
+    const bool clicked = pressed || middle || right;
+    const auto useTap = [&] {
         if (pointers.down(0) || pointers.tapped(0)) pointers[0].usedTap = true;
     };
-    const auto bits = [&](std::initializer_list<Action> actions) {
-        uint64_t all = 0;
-        for (const Action action : actions) all |= keys.of(action);
-        return all;
+    const auto useKeys = [&](const std::vector<Action>& actions, uint64_t more) {
+        for (const Action action : actions) more |= keys.of(action);
+        keys.used |= keys.held & more;
     };
-    const bool running = marks.skipping || marks.rewindMode != 0 || (skipEnd.fastestModes && (marks.fastestSkip || marks.fastestRewind));
-    if (running && ((keys.pressed & ~keys.used) != 0 || clicked())) {
-        useClick();
+    const bool running = marks.skipping || marks.rewindMode != 0 || (skipEnd.fastestSkip && marks.fastestSkip) ||
+                         (skipEnd.fastestRewind && marks.fastestRewind);
+    if (running && (newKeys != 0 || clicked)) {
+        if (right) mouse.right.used = true;
         marks.skipping = false;
         marks.rewindMode = 0;
-        uint64_t used = bits({Action::SkipSwitch, Action::FastestSkipSwitch});
-        if (skipEnd.fastestModes) {
-            marks.fastestSkip = marks.fastestRewind = false;
-            used |= bits({Action::RewindSwitch, Action::FastestRewindSwitch}) | bit(Key::Decide) | bit(Key::Cancel);
-        }
-        keys.used |= keys.held & used;
+        if (skipEnd.fastestSkip) marks.fastestSkip = false;
+        if (skipEnd.fastestRewind) marks.fastestRewind = false;
+        useTap();
+        useKeys(skipEnd.runningUses, skipEnd.usesDecideAndCancel ? bit(Key::Decide) | bit(Key::Cancel) : 0);
     }
-    if (!marks.skipAsked) return;
+    if (!marks.skipAsked && !(skipEnd.clickEndsLater && marks.fastestSkip)) return;
     // Only while the message window or the script has the input (Kanon.exe 0x1400c74f0 of each).
     const bool window = set.messageWin && set.messageWin->hasFocus();
     if (!window && !set.script->hasFocus()) return;
-    if ((keys.pressed & ~keys.used) != 0) {
+    // What the first block has used up doesn't count here any more.
+    const bool rightLeft = right && !mouse.right.used;
+    if ((newKeys & ~keys.used) != 0) {
         marks.skipAsked = false;
-        uint64_t used = 0;
-        for (const Action action : skipEnd.askedUses) used |= keys.of(action);
-        keys.used |= keys.held & used;
+        if (skipEnd.clickEndsLater) marks.fastestSkip = false;
+        useKeys(skipEnd.askedUses, 0);
     }
-    if (clicked()) {
-        useClick();
+    if (!pressed && !middle && !rightLeft) return;
+    if (!skipEnd.clickEndsLater) {
+        if (rightLeft) mouse.right.used = true;
         marks.skipAsked = false;
+        useTap();
+        return;
     }
+    // The page of the message window's buttons that is on show (Options::shortcutMenu says which of its lists), 0x1402272a0.
+    if (pressed && e.options->shortcutMenu != 0 && set.messageWin) {
+        ItemSelect& buttons = set.messageWin->buttons;
+        if (!buttons.pages.empty() && buttons.currentPage().itemAt(pointers[0].position) >= 0) return;
+    }
+    if (const Task* active = dynamic_cast<const Task*>(taskList->active()); active && active->skippingGoesOn) return;
+    clickMenu = (rightLeft && e.options->rightClick == 0) || (middle && e.options->wheelButton == 2);
+    clickEnds = true;
+    useTap();
 }
 
-// Kanon.exe 0x1402b7310 at 0x1402b9a60: the mark 0x140593b4e. TODO: the exe also makes the picture in every frame while
-// Style's +0x4d5 (0x141640625) is set and the message window's fade 0x14111a908 runs; nothing of the port sets that yet.
+// CARTAGRA.exe 0x14031b270 behind the tasks' fibers.
+void Engine::State::afterTasks() {
+    if (!std::exchange(clickEnds, false)) return;
+    const bool menu = std::exchange(clickMenu, false);
+    if (menu && set.messageWin && !(set.systemMenu && set.systemMenu->startedWithParents())) set.messageWin->asked.menu = 1;
+    set.script->marks.skipAsked = set.script->marks.fastestSkip = false;
+}
+
+// Kanon.exe 0x1402b7310 at 0x1402b9a60: the mark 0x140593b4e. The other way there, a picture in every frame in which the message
+// window fades while Style's +0x4d5 (0x141640625) is set, is left out: no exe sets that mark.
 FrameHost::Capture Engine::State::captureAsked() {
     App& app = *set.app;
     if (app.captureAsked == 0) {
@@ -482,11 +540,11 @@ void Engine::State::beforeStep(DrawStep step) {
     set.app->drawFades(step);
 }
 
-// Kanon.exe 0x1402bab80 on: EndScene, the pads' vibration (framework.md 8; TODO: the records at 0x141074300 and their
-// start 0x140286cb0, with VIB_PLAY and the voices' patterns), the moving pictures' upkeep (0x14005e790).
+// Kanon.exe 0x1402bab80 on: EndScene, the pad's vibration, the moving pictures' upkeep (0x14005e790).
 void Engine::State::endScene() {
     canvas->endPass();
     host_run();
+    rumble->endFrame(clock->units(), clock->counter());
     effects->endFrame();
     MovingPictures::Upkeep upkeep;
     if (set.screen) upkeep.screenOpening = set.screen->startedWithParents() && set.screen->opening();
@@ -508,7 +566,10 @@ void Engine::suspend() {
     State& s = *state_;
     App& app = *s.set.app;
     if (app.state() != FiberTask::State::Closed && !tasks->bootStep()) {
-        if (!SystemData::same(app.systemDataBytes(), app.systemDataWritten())) app.writeSystemData();
+        SaveDataMan& saves = saveDataMan();
+        if (saves.systemDataChanged()) {
+            while (saves.saveStep(-1, true)) {}
+        }
     }
     app.buildSettings(true);
     app.writeSettingsAtEnd();
@@ -582,6 +643,10 @@ ScriptSounds& Engine::scriptSounds() { return *state_->scriptSounds; }
 Task* Engine::findTask(std::string_view name) { return state_->set.find(name); }
 const std::vector<std::string>& Engine::gameTaskNames() { return state_->set.gameTasks; }
 LogVoiceStage& Engine::stage() { return *state_->stage; }
+PadRumble& Engine::rumble() { return *state_->rumble; }
+void Engine::fillSettings() { state_->fillSettings(); }
+const CgGallery& Engine::galleryTable() { return app().gallery; }
+
 void Engine::log(const std::string& line) { host->log(line); }
 
 namespace {
@@ -618,6 +683,9 @@ SelectWin& Engine::selectWin() { return there(state_->set.selectWin, "SelectWin"
 SystemMenu& Engine::systemMenu() { return there(state_->set.systemMenu, "SystemMenu"); }
 TitleMenu& Engine::titleMenu() { return there(state_->set.titleMenu, "TitleMenu"); }
 Trophy& Engine::trophy() { return there(state_->set.trophy, "Trophy"); }
+WallPaperPopup& Engine::wallPaperPopup() { return there(state_->set.wallPaperPopup, "WallPaperPopup"); }
+SampleVoiceAdjust& Engine::sampleVoiceAdjust() { return there(state_->set.sampleVoiceAdjust, "OptionsSampleVoiceAdjust"); }
+ShortcutMenuMinimum& Engine::shortcutMenuMinimum() { return there(state_->set.shortcutMenuMinimum, "ShortcutMenuMinimum"); }
 CGGallery& Engine::cgGallery() { return there(state_->set.cgGallery, "CGGallery"); }
 Movies& Engine::movies() { return there(state_->set.movies, "Movies"); }
 Music& Engine::music() { return there(state_->set.music, "Music"); }

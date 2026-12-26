@@ -8,7 +8,9 @@
 
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/message_look.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 
@@ -75,7 +77,8 @@ void MessageWin::takeTextsAway() {
 // lines with the name are gone; the faces too, unless a state is being put back or they stay by the game's style.
 void MessageWin::textsOff() {
     takeTextsAway();
-    for (TextLine& name : names) {
+    for (size_t l = 0; l < 3; ++l) {
+        TextLine& name = names[l];
         TextLayout::resetLine(name);  // 0x140175b10, written out
         // The exe's own gives the line the height of the first language's text while the program runs (0x140572b68 > 0).
         name.height = static_cast<int16_t>(engine_.style->textSize[0]);
@@ -139,6 +142,70 @@ bool MessageWin::endPageWait() {
     return any;
 }
 
+// Kanon.exe 0x1401dcfe0, CARTAGRA.exe 0x140241570, LUNARiA.exe 0x1401da5f0, AIR.exe 0x1401e2380: the ten faces take what the script
+// asked for. If a new picture is among them, all ten are set up anew and shown at once, under the mask at the screen's left edge.
+void MessageWin::takeFaces() {
+    Screen& screen = engine_.screen();
+    TaskList& tasks = *engine_.tasks;
+    FiberTask* const before = tasks.current();
+    tasks.setCurrent(this);  // 0x140633c58: whole and own pixels below are the window's
+
+    bool any = false;
+    for (int i = 0; i < 10; ++i) {
+        const int asked = screen.picture(screen.facesGroup(), i).asked.picture;
+        if (asked <= 0) continue;
+        facePicture = asked;
+        any = true;
+    }
+    if (!any) {
+        for (int i = 0; i < 10; ++i) {
+            Image& face = screen.picture(screen.facesGroup(), i);
+            if (face.stateNow() != -1) face.apply();
+        }
+    } else {
+        // CARTAGRA.exe asks the main context's record of the first face: 0x1416502b8 +0x3b54, bit 8.
+        const bool scriptsMask = rules_.faceMaskByScript && engine_.script().context().records.picture(screen.facesGroup(), 0).maskKind;
+        for (int i = 0; i < 10; ++i) {
+            Image& face = screen.picture(screen.facesGroup(), i);
+            face.load();  // slot 8. (The picture's name is looked up then, 0x1400cf050, and not used.)
+            if (rules_.facesArePlaced) face.setPlace3(106.0f, static_cast<float>(height));
+            face.saturation2 = 0x80;
+            if (scriptsMask) {
+                face.mask = &screen.picture(screen.facesGroup() - 1, 0);  // the group of the masks; the index stays the one MASK gave
+                face.maskRender = nullptr;
+                face.maskKind = static_cast<int16_t>(MaskKind::Item);
+            } else {
+                face.mask = nullptr;
+                face.maskRender = &look().faceMask;
+                face.maskIndex = 0;
+                face.maskKind = static_cast<int16_t>(MaskKind::Below);
+            }
+            face.maskIsTask = false;  // (Kanon.exe has no such mark)
+            if (rules_.facesInScenarioLayer) {
+                // CARTAGRA.exe gives them the layers of the scenario itself: the exe counts none for them (+0x1066 = 0), so LAYER
+                // can't move them away.
+                face.layers = &screen.layer(0);
+                face.layerIndex = 9;
+                if (face.stateNow() == -1) face.homeLayer = 9;
+                face.layerCount = 0;
+            } else if (face.layers && face.layerCount > 9) {
+                face.layerIndex = 9;
+            }
+        }
+        for (int i = 0; i < 10; ++i) {
+            Image& face = screen.picture(screen.facesGroup(), i);
+            if (face.stateNow() == -1) continue;
+            face.ObjectLink::unlink();  // 0x14014a940: the window draws them, no list
+            if (face.layerIndex >= 0 && face.layerIndex < 32) {
+                if (const uint8_t sepia = screen.layer(face.layerIndex).sepia; sepia != 0) face.sepia = sepia;
+            }
+            face.show();  // written out
+        }
+    }
+    facesTaken = true;
+    tasks.setCurrent(before);
+}
+
 // Kanon.exe 0x1401dd3e0: the script is started from the window, and until it runs nothing may be saved (0x140507e0c = 0).
 void MessageWin::forgetRead() {
     startsScript = true;
@@ -161,6 +228,7 @@ MessageWin::Following MessageWin::following(const MessageMarks* start) {
     Script& script = engine_.script();
     const MessageMarks& from = start ? *start : marks;  // CARTAGRA.exe's third argument; the others have the window's only
     bool skipScope = script.context().waits.skipScope;        // 0x1414d4258
+    out.waitComes = from.wait || from.finish;
     if (from.finish) {
         out.onlyEnd = out.before = true;
         return out;
@@ -227,6 +295,7 @@ MessageWin::Following MessageWin::following(const MessageMarks* start) {
             out.goesOn = false;
             return out;
         }
+        if (next.wait || next.finish) out.waitComes = true;
         if (next.finish) {
             out.onlyEnd = out.before = true;
             // CARTAGRA.exe, AIR.exe: without "wait" the closing message doesn't go on by itself.

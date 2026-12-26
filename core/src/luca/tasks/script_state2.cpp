@@ -15,9 +15,13 @@
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
 
 namespace nyan::luca {
 
@@ -262,6 +266,53 @@ bool Script::choiceComesFirst() {
     return false;
 }
 
+// Kanon.exe 0x1402084e0 (the loader's lock) and 0x140208570, CARTAGRA.exe 0x14026ddf0, 0x14026de80: reads ahead for the loader
+// for 1.5 ms of the frame, or with waitForReadAhead until the walk stops. It stops for good at the script's end or where
+// askForCommand() clears notAtEnd (then `started` goes off), and until the next frame at a full queue.
+void Script::readAheadSome() {
+    if (jumpState >= 1 || engine_.messageWin().quiet) return;
+    if (readAheadRestarted) {
+        if (engine_.loader->emptying()) return;
+        readAheadRestarted = false;
+    }
+    // The exe makes readAhead the context that native values go by (0x140b9ded8) for the time of this; ScriptHost's functions get
+    // their context as a parameter.
+    if (!readAhead.started) return;
+    const Input& input = *engine_.input;
+    const auto rewinds = [&] {
+        return input.keys.isHeld(Action::RewindWhileHeld) || input.pointers.rewindAmount(marks.swipe != 0) != 0.0f || marks.rewindMode != 0;
+    };
+    if (!waitForReadAhead && mayGoBack() && rewinds()) return;
+    if (rewindRequest > 1 && (!rewinds() || !mayGoBack())) startReadingAhead();
+    // (0x140593b4c has to be 0, too: nothing in the exe writes it.)
+    if (placeToFind || rebuildStep != 0 || !ranCommands || engine_.systemMenu().startedWithParents() ||
+        engine_.messageLog().startedWithParents())
+        return;
+    Loader& loader = *engine_.loader;
+    if (loader.emptying() || loader.urgentWaiting()) return;
+
+    if (readAhead.notAtEnd && readAheadHeld && loader.roomToQueue()) readAheadHeld = false;
+    // (Here a held walk begins anew when 0x140593b54 is set, which nothing does.)
+    readAhead.running = true;
+    TimeSource& time = engine_.clock->time();
+    const double began = time.milliseconds();
+    while (readAhead.started && readAhead.notAtEnd && !readAheadHeld) {
+        if (!waitForReadAhead && 1.5 <= time.milliseconds() - began) return;  // 0x1404a5460
+        if (loader.emptying() || loader.urgentWaiting()) return;
+        if (!loader.roomToQueue()) break;
+        readAhead.fetch();
+        askForCommand(readAhead);
+        if (!readAhead.notAtEnd) {
+            readAhead.next = readAhead.position;
+            readAhead.running = false;
+            readAhead.started = false;
+            readAhead.forgetNumber();
+        }
+        // (0x140633ca0, a request found the queue full, ends it here, too: roomToQueue() has left 500 places for a command.)
+    }
+    if (readAhead.notAtEnd) readAheadHeld = true;
+}
+
 // Kanon.exe 0x140206ac0, CARTAGRA.exe 0x14026c1b0: after the rewind key was held, the music and the pictures of the newest
 // history entries are asked for, 2 ms of it a frame, from historyPlace down; not more than the newest 50 entries. The exe
 // holds the loader's lock meanwhile (0x141048358).
@@ -273,9 +324,7 @@ void Script::readHistoryAhead() {
     const RecordForm& form = temp.records.form();
     std::vector<int32_t> last(static_cast<size_t>(form.groups) * 10, 0);
     const std::vector<ScriptTables::Colour>& colours = temp.machine().tables.colours;
-    // fitted: the exe puts these into the loader's fifth queue with 0x1400d0e90, which the port's Loader doesn't have (see
-    // wanted.md); FileLoader::queue() is its 0x1400d0c90, the queue that is read when nothing else is wanted.
-    const auto ask = [this](FileKind kind, int id) { engine_.loader->queue(kind, id); };
+    const auto ask = [this](FileKind kind, int id) { engine_.loader->queueHistory(kind, id); };
 
     while (historyPlace >= 0) {
         if (historyPlace < history.count - 0x31) return;
@@ -304,6 +353,25 @@ void Script::readHistoryAhead() {
         --historyPlace;
     }
     readsHistoryAhead = false;
+}
+
+// CARTAGRA.exe 0x1402672e0; written out in Kanon.exe 0x140095770: some entry of the history may be gone back to (variable 26008).
+bool Script::somethingToGoBackTo() {
+    for (int i = 0; i < history.count; ++i) {
+        readHistoryEntry(look, i);
+        if (look.started && look.read(kVarNoWayBack) == 0) return true;
+    }
+    return false;
+}
+
+// Kanon.exe in 0x1401bb570 and 0x1401e1fb0: the scenario ends for the title or for a save, its ways back are gone.
+void Script::forgetWaysBack() {
+    history.count = 0;  // 0x140b9f698
+    history.place = 0;  // 0x1414db440
+    undo.count = 0;     // 0x140b9deec; its place stays
+    restoredFromLog = false;
+    jumpedBack = false;
+    mainContext.historySinceUndo = 0;
 }
 
 // Kanon.exe 0x1402089d0, CARTAGRA.exe 0x14026e2e0, LUNARiA.exe 0x1402059e0, AIR.exe 0x14020e780: the jump forward begins. The
@@ -349,6 +417,11 @@ void Script::startJump(int count) {
     // Slot 58 of every started task.
     engine_.tasks->forEachStarted([](Task& task) { task.onScriptInit(); });
     if (rules().jumpEndsWaits) mainContext.waits.frames = mainContext.waits.pictureFrames = 0.0;
+}
+
+// Kanon.exe 0x140078df0 (its first argument, a script, is not used); CARTAGRA.exe 0x1400cf7c0.
+void Script::markCgSeen(int picture) {
+    engine_.systemData().seePicture(static_cast<int>(engine_.files->value(FileKind::Images, image_value::kCgNumber, picture)));
 }
 
 }  // namespace nyan::luca

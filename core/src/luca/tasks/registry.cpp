@@ -28,7 +28,10 @@
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
+#include "nyan/luca/tasks/shortcut_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
+#include "nyan/luca/tasks/voice_adjust.hpp"
+#include "nyan/luca/tasks/wall_paper_popup.hpp"
 
 #if __has_include("nyan/luca/tasks/clear_save.hpp")
 #include "nyan/luca/tasks/clear_save.hpp"
@@ -106,7 +109,7 @@ void makeScript(Engine& engine, TaskSet& set, ScriptCommands& commands) {
 
 void makeTasks(Engine& engine, TaskSet& set) {
     const LucaGame game = engine.game;
-    const bool kanon = game == LucaGame::Kanon, cartagra = game == LucaGame::Cartagra, lunaria = game == LucaGame::Lunaria,
+    const bool cartagra = game == LucaGame::Cartagra, lunaria = game == LucaGame::Lunaria,
                air = game == LucaGame::Air, summer = game == LucaGame::SummerPocketsRB, loopers = game == LucaGame::Loopers;
     LogVoiceStage* stage = &engine.stage();
 
@@ -171,8 +174,8 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // ---- children of the others (tasks-by-game.md 3); their parents register them
     // Options: LanguageList in every game but CARTAGRA.exe, which has ShortcutMenuMinimum instead.
     if (!cartagra) set.languageList = make<LanguageList>(engine, set, "task::LanguageList");
-    else lacks(engine, set, "task::ShortcutMenuMinimum");
-    lacks(engine, set, loopers ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
+    else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
+    set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
     if (lunaria) {
         set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
@@ -215,7 +218,9 @@ void makeTasks(Engine& engine, TaskSet& set) {
 #endif
     }
     if (summer) lacks(engine, set, "task::RecordList");
-    (void)kanon;
+    // The class is in all four exes, but none of them registers an object of it: no TASK command can reach it. It is made for
+    // whoever calls it directly, and stays out of the list of tasks.
+    set.wallPaperPopup = make<WallPaperPopup>(engine, set, "WallPaperPopup");
 }
 
 }  // namespace nyan::luca

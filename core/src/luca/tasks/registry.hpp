@@ -44,15 +44,18 @@ struct TaskSet {
     Movies* movies = nullptr;
     Music* music = nullptr;
     OptionsMenu* optionsMenu = nullptr;
+    SampleVoiceAdjust* sampleVoiceAdjust = nullptr;
     SaveDataMan* saveDataMan = nullptr;
     SaveLoad* saveLoad = nullptr;
     ScenarioSelect* scenarioSelect = nullptr;
     Screen* screen = nullptr;
     Script* script = nullptr;
     SelectWin* selectWin = nullptr;
+    ShortcutMenuMinimum* shortcutMenuMinimum = nullptr;
     SystemMenu* systemMenu = nullptr;
     TitleMenu* titleMenu = nullptr;
     Trophy* trophy = nullptr;
+    WallPaperPopup* wallPaperPopup = nullptr;
 
     Task* find(std::string_view name) const;
     // Ends the objects, the last made first.
