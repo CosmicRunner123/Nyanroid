@@ -139,7 +139,7 @@ void AirEndRoll::onStart() {
     script.marks.skipAsked = false;
     Keys& keys = engine_.input->keys;
     keys.use(keys.held & (keys.of(Action::SkipWhileHeld) | bit(Key::Ctrl)));
-    slept_ = false;
+    slept_ = running_ = false;
 }
 
 // Slot 56.
