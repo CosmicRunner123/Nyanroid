@@ -398,6 +398,7 @@ bool Movie::open() {
 void Movie::run() {
     MessageWin& window = engine_.messageWin();
     Input& input = *engine_.input;
+    int turnsInFrame = 0;
     while (player_->advance()) {
         takePicture();
         if (engine_.style->value261f) {
@@ -407,7 +408,10 @@ void Movie::run() {
         if ((input.mouse.cursorMode == 0 && input.pointers.isMouse) || (input.mouse.moved && !input.mouse.ignorePosition)) cursorGoes_ = false;
         if (player_->taken() < 1) {
             // Before the first picture the exe keeps the frame: Sleep(1) and again. CARTAGRA.exe gives the frame away.
-            if (rules_.framesWhileOpening) {
+            // (fitted: so does this after a while, as the sound the film waits for may need frames to pass: no device plays it,
+            // or the pictures are being recorded.)
+            if (rules_.framesWhileOpening || ++turnsInFrame > 200) {
+                turnsInFrame = 0;
                 yield();
             } else {
                 engine_.clock->time().sleep(1);

@@ -137,6 +137,10 @@ private:
         if (set_.language >= 0) engine_->setLanguage(static_cast<Language>(set_.language));
         engine_->options->skipAll = 1;
         toTitle();
+        engine_->loader->onMissing = [this](FileKind kind, int id) {
+            static constexpr const char* kKinds[kFileKinds] = {"script", "image", "voice", "music", "effect", "system sound", "font"};
+            report(std::string("there is no ") + kKinds[static_cast<int>(kind)] + " " + std::to_string(id));
+        };
         engine_->script().watched = [this](const Context& c) { command(c); };
     }
 

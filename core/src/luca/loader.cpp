@@ -121,7 +121,10 @@ void Loader::drop(std::map<Key, Entry>::iterator it) {
 bool Loader::ask(Key key, Rank rank) {
     auto it = entries_.find(key);
     if (it == entries_.end()) {
-        if (!services_.files->has(key.kind, key.id)) return false;
+        if (!services_.files->has(key.kind, key.id)) {
+            if (onMissing) onMissing(key.kind, key.id);
+            return false;
+        }
         if (hasTexture(key)) return true;
         it = entries_.emplace(key, Entry{}).first;
         it->second.rank = rank;
