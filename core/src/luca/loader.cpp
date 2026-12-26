@@ -412,6 +412,15 @@ bool Loader::urgentWaiting() {
     return !urgent_.empty();
 }
 
+bool Loader::urgentOpen() {
+    std::lock_guard hold(lock_);
+    const auto asked = [this](const Key& key) {
+        const auto it = entries_.find(key);
+        return it != entries_.end() && it->second.state != State::Loaded && it->second.rank == Rank::Urgent;
+    };
+    return !urgent_.empty() || std::any_of(reading_.begin(), reading_.end(), asked);
+}
+
 bool Loader::emptying() {
     std::lock_guard hold(lock_);
     std::erase_if(cancelled_, [this](const Key& key) { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });

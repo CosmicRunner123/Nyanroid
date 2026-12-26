@@ -10,6 +10,7 @@
 namespace nyan::luca {
 
 struct EffectPicture;  // picture_effects.hpp
+class Layer;           // image_layer.hpp
 
 // A picture that is drawn into (class cRender: Kanon.exe 0x140287c10, CARTAGRA.exe 0x1402eaca0, LUNARiA.exe 0x140277780,
 // AIR.exe 0x1402883f0). It has a colour texture and a depth buffer of its own, and is drawn like any picture afterwards.
@@ -67,6 +68,7 @@ public:
     float shownWidth = 0.0f, shownHeight = 0.0f; // +0xe78, +0xe84
     float sourceX = 0.0f, sourceY = 0.0f, sourceWidth = 0.0f, sourceHeight = 0.0f;  // +0xe88
     bool visible = true;                         // +0x118c
+    const Layer* layer = nullptr;                // CARTAGRA.exe +0xf18, +0x1062: the scenario's layer it lies in
     int16_t steps = 0;                           // +0x1188: how wide a wipe's strips are, 0 = the wipe's own
 
     void setPosition(float left, float top) { x = left, y = top; }        // 0x140113150

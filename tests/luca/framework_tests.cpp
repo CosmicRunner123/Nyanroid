@@ -1248,6 +1248,7 @@ void questionsAreKeptForAFrame() {
     w.frame();
     CHECK(w.tasks.anyTask(TaskRule::NoLog));
     CHECK(!w.tasks.anyTask(TaskRule::NoMenus));
+    CHECK(game.drawsInPicture && !a.drawsInPicture);  // only the game's own tasks draw inside the scenario's picture
     game.start();
     w.tasks.endGameTasks();
     CHECK(game.state() == FiberTask::State::Closed && a.state() == FiberTask::State::Started);

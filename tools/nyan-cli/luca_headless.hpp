@@ -2,12 +2,15 @@
 
 // The Luca System engine without a window, for nyan-cli's `run` and `playall`.
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "nyan/luca/display_time.hpp"
@@ -36,7 +39,24 @@ private:
 
 class HeadlessHost final : public EngineHost {
 public:
-    explicit HeadlessHost(DisplayTime& time) : time_(time) {}
+    explicit HeadlessHost(DisplayTime& time) : engineTime{*this}, time_(time) {}
+
+    // The engine's clock: what sleeps in the middle of a frame until a sound runs or a picture is decoded gets there.
+    struct Time final : TimeSource {
+        explicit Time(HeadlessHost& of) : host(of) {}
+        // Each look at the clock takes a microsecond: what does as much as fits into 1.5 ms (reading ahead, in a script that
+        // goes round in a circle) comes to an end.
+        double milliseconds() override { return last = std::max(last + 0.001, host.time_.milliseconds()); }
+        void sleep(int milliseconds) override {
+            host.time_.sleep(milliseconds);
+            host.sound.passSilently(milliseconds);
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        HeadlessHost& host;
+        double last = 0.0;
+    };
+    Time engineTime;
+
     void createPicture(uint32_t, int, int, int8_t, const uint8_t*) override {}
     void updatePicture(uint32_t, int, int, int, int, const uint8_t*, int) override {}
     void updateMoviePicture(uint32_t, const MoviePlanes&) override {}

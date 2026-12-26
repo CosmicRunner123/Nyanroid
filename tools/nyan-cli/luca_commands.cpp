@@ -482,7 +482,7 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     if (options.saveDir.empty()) setup.saves = std::make_shared<MemorySaves>();
     else setup.saves = std::make_shared<FolderSaveStorage>(fs::path(options.saveDir));
     setup.host = &host;
-    setup.time = &time;
+    setup.time = &host.engineTime;
     luca::Engine engine(std::move(setup));
     host.sound.setData(LoaderSounds::data(*engine.loader));
     if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));

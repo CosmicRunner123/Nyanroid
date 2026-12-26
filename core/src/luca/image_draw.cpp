@@ -557,7 +557,7 @@ const RenderPicture* Image::maskTask() const {
 // The picture; nullptr without a mask, and when a task draws it.
 Image* Image::maskPicture() const {
     if (maskIndex < 0 || !mask || maskTask()) return nullptr;
-    return static_cast<MaskKind>(maskKind) == MaskKind::Item ? mask + maskIndex : mask;
+    return static_cast<MaskKind>(maskKind) == MaskKind::Item && maskItems ? maskItems[maskIndex] : mask;
 }
 
 bool Image::maskView(EffectPicture& out, bool prepared) {

@@ -1,8 +1,6 @@
 #include "nyan/luca/tasks/movie.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <thread>
 
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/context.hpp"

@@ -133,7 +133,7 @@ private:
         setup.folder = std::make_shared<DirectoryGameFolder>(set_.dir);
         setup.saves = std::make_shared<MemorySaves>();
         setup.host = host_.get();
-        setup.time = &time_;
+        setup.time = &host_->engineTime;
         engine_ = std::make_unique<luca::Engine>(std::move(setup));
         host_->sound.setData(LoaderSounds::data(*engine_->loader));
         if (set_.language >= 0) engine_->setLanguage(static_cast<Language>(set_.language));
@@ -168,9 +168,9 @@ private:
     void frame() {
         ++frames_;
         // Real time stands still for the engine: what it waits for gets the time to come.
-        // (A film's file is being read for as long as it plays: only a moment for that.)
+        // (A film's file is being read for as long as it plays: only a moment for what isn't urgent.)
         luca::Loader& loader = *engine_->loader;
-        for (int i = 0; i < 2000 && (loader.urgentWaiting() || loader.emptying() || (i < 20 && !loader.resting())); ++i)
+        for (int i = 0; i < 100000 && (loader.urgentOpen() || loader.emptying() || (i < 20 && !loader.resting())); ++i)
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         engine_->frame();
     }
