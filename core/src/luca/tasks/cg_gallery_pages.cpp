@@ -664,19 +664,21 @@ void CGGallery::writeConfig(Bytes& out) {
     out.push_back(static_cast<uint8_t>(music >> 8));
 }
 
-// 0x140076470, CARTAGRA.exe 0x1400ccdd0.
+// 0x140076470, CARTAGRA.exe 0x1400ccdd0, AIR.exe 0x140076a50.
 int CGGallery::total(int group) {
     if (group >= 0) return totals_.at(static_cast<size_t>(firstPage_ + group));
     return std::accumulate(totals_.begin(), totals_.begin() + countedPages(), 0);
 }
 
-// 0x140076520, CARTAGRA.exe 0x1400cce80, LUNARiA.exe 0x140075790, AIR.exe 0x140076a50.
+// 0x140076520, CARTAGRA.exe 0x1400cce80, LUNARiA.exe 0x140075790, AIR.exe 0x140076ae0.
 int CGGallery::unseen(int group) {
     if (group >= 0) return unseens_.at(static_cast<size_t>(firstPage_ + group));
     return std::accumulate(unseens_.begin(), unseens_.begin() + countedPages(), 0);
 }
 
-int CGGallery::countedPages() const { return std::clamp(engine_.galleryTable().countedPages, 0, kMaxPages); }
+int CGGallery::countedPages(bool byTabs, int tabs, int counted) { return std::clamp(byTabs ? tabs : counted, 0, kMaxPages); }
+
+int CGGallery::countedPages() const { return countedPages(galleryRules_.threeTabs, pages_, engine_.galleryTable().countedPages); }
 
 // 0x140076310, LUNARiA.exe 0x1400755e0, AIR.exe 0x140076890, CARTAGRA.exe 0x1400ccb70: called again and again, until what should
 // sound does. (All music counts as heard with a switch of the developers'.)
