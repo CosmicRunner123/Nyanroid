@@ -286,7 +286,8 @@ public:
         if (quit_) return;
         // The PC's frame thread has not left an earlier UpdateFrame (a hang, or the dispatcher's message box it waits
         // in): nothing runs and nothing new is presented. renderFrame keeps drawing Game::frame(), the last finished
-        // frame, whose serial the renderer already holds: the window keeps its last picture.
+        // frame, under the serial the renderer has it by (drawn then if smooth motion showed only mixes of it): the
+        // window keeps its last picture.
         if (game_->hung() || game_->messageBoxOpen()) return;
         const auto started = std::chrono::steady_clock::now();
         if (game_->frameOpen()) {
