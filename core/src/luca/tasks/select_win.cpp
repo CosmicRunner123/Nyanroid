@@ -174,6 +174,8 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.textSize = {44, 44, 44};
         rules.look = SelectWinRules::Look::Frames;
         rules.slidesIn = false;
+        rules.itemWidth = 0x480, rules.itemHeight = 0x60;  // LUNARiA.exe 0x140212be1
+        rules.readTextsOff = 1;
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         break;
@@ -185,6 +187,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.autoLooksOn = true;
         rules.countsFastRewind = true;
         rules.slidesIn = false;
+        rules.itemWidth = 0x438, rules.itemHeight = 0x7a;  // CARTAGRA.exe 0x14027c092
         rules.itemStep = 0xa0;
         rules.bottomPlace = 0x3d0;
         break;
@@ -194,9 +197,11 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         // not checked in SummerPocketsRB.exe.
         rules.look = SelectWinRules::Look::Frames;
         rules.slidesIn = false;
+        rules.itemWidth = 0x480, rules.itemHeight = 0x60;
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         rules.textSize = {44, 44, 44};
+        rules.readTextsOff = game == LucaGame::Loopers ? 1 : 0;  // guess, as in text_sample.cpp
         break;
     }
     return rules;
@@ -271,7 +276,14 @@ bool SelectWin::open() {
 // that read UTF-8 or UTF-16 as the string says; here they are UTF-16 already. Read in the decompiled code, not run against
 // the exe's function.
 bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts) {
-    // (The exe makes itself the task that new parts belong to, 0x140633c58, for the time of the call.)
+    // The task that new parts belong to is this one for the time of the call (0x140633c58): the script's task calls it, and the
+    // list listens to the keys and the mouse only while the task it belongs to is in front.
+    struct AsCurrent {
+        TaskList& tasks;
+        FiberTask* const before = tasks.current();
+        ~AsCurrent() { tasks.setCurrent(before); }
+    } const asCurrent{*engine_.tasks};
+    engine_.tasks->setCurrent(this);
     clearItems();
     ItemSelect::Page& page = list_.addPage();
     bySelect_ = true;
@@ -325,7 +337,7 @@ bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const
             caption.colour = ink.colour, caption.style = ink.style, caption.backColour = ink.backColour;
             caption.font = &script.context();  // the main context: its variables fill the text's tags
             // Kanon.exe 0x1400622b0: an item without pictures at (0, y) with this text.
-            ItemSelect::Item& made = page.add(0, static_cast<int16_t>(y), nullptr);
+            ItemSelect::Item& made = page.add(0, static_cast<int16_t>(y), nullptr, {0, 0, static_cast<int16_t>(rules_.itemWidth), static_cast<int16_t>(rules_.itemHeight)});
             made.caption = caption;
             made.alpha.put(255);
             made.greyAlpha.put(kLockedAlpha);
@@ -373,7 +385,7 @@ void SelectWin::inkFor(ItemSelect::Item& item) {
     const Ink* chosen = &ink;
     if (item.hidden || !item.usable) {
         chosen = &lockedInk;
-    } else if (engine_.options->readTexts != 0) {
+    } else if (engine_.options->readTexts != rules_.readTextsOff) {
         const Context& c = engine_.script().context();
         if (engine_.scriptMachine().readFlags.isRead(c.scriptNumber(), item.choice.value2)) chosen = &readInk;
     }
@@ -1145,6 +1157,14 @@ void SelectWin::jumps() {
     const Options& options = *engine_.options;
     MessageWin& window = engine_.messageWin();
     Dialog& dialog = engine_.dialog();
+    if (window.rules().jumpNotesUnread && list_.pageCount() != 0) {
+        // CARTAGRA.exe 0x1402793b7 to 0x14027947f: here it is the text behind the answer under the cursor that has to be read
+        // for the button "next choice" (+0x2e7bb, +0x2e7bc).
+        int32_t number = list_.item().choice.value2;
+        if (number == -2) number = script.context().textNumber;
+        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), std::max(number, 0));
+        window.blockUnreadKnown = true;
+    }
     if (script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return;  // 0x140507e0c
     const auto outside = [&] { return window.areas.under(input.pointers) == 0; };
     const bool sides = options.sideButtons == 1;

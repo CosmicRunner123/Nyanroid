@@ -397,7 +397,7 @@ int MessageLog::layOutMessage(Context& entry, int number, bool newest, int& glyp
     if (lead == u'@' || 0 < voiceOf) {
         // Words somebody says.
         if (0 < voiceOf) {
-            // TODO: the exe also sets the byte cText +0x2df of `entry_` (0x14003cb04), which text_layout.hpp doesn't have.
+            // (The exe also sets the byte cText +0x2df of `entry_`, 0x14003cb04; nothing reads it.)
             entry_.noCentreTag = true;
         }
         for (int k = from; k < upTo; ++k) {
@@ -611,7 +611,7 @@ void MessageLog::buildLines() {
     voiceCount_ = 1;
     const int newest = script.history.count;  // [0x140b9f698]
     text_.slot = text_.maxLines;
-    // (The exe also sets the text's +0x22c to 0, which text_layout.hpp doesn't have.)
+    // (The exe also sets the text's +0x22c to 0; nothing reads it.)
 
     int glyphsBefore = 0;
     for (int at = newest; at >= 0; --at) {
