@@ -648,12 +648,12 @@ void Script::setVariable(int32_t number, int32_t value) { mainContext.write(numb
 void Script::noteInput() { sinceInput.restart(engine_.clock->time().milliseconds()); }
 
 // Kanon.exe 0x1401fbbe0, CARTAGRA.exe 0x140260a90, LUNARiA.exe 0x1401f8d40, AIR.exe 0x140201960 (the same but for the
-// records' size): the exe asks its file list (0x1414cced0) for each picture that has a
-// file; Screen's two questions are those for one picture. A record whose first movement is of kind 0x11 names a second
-// picture as that movement's first number.
+// records' size): the exe asks its file list (0x1414cced0) for each picture that has a file; Screen's two questions are those
+// for one picture. A record whose first movement is of kind 0x11 names a second picture as that movement's first number. The
+// function also lets the large picture go first; the frame of the other three exes, where the same loop is written out,
+// doesn't: lookAtSave() has it.
 bool Script::askForPictures(const Context& c) {
     Screen& screen = engine_.screen();
-    screen.evScroll().reset();  // 0x140218a90 of 0x1414cbde0: the large picture is let go
     bool all = true;
     const auto ask = [&](int picture) {
         if (screen.fileThere(picture)) return;
