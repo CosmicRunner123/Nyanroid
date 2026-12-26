@@ -107,6 +107,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.choicesTakeInputToo = true;
         rules.quickSaveByVariable = true;
         rules.shortcutPicture = 0xf879;
+        rules.skipAskedShowsFirst = true;
         rules.faceMaskByScript = true;
         rules.facesInScenarioLayer = true;
         break;
