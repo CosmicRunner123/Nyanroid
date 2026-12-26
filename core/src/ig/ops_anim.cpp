@@ -4,12 +4,15 @@
 // them). Traced in all four Script.dlls (private notes innocentgrey-trace/op_72.md .. op_75.md,
 // op_bf.md, op_c0.md, op_b0.md, op_b1.md); addresses are Hiver's unless a game is named.
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <optional>
 
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/interp_bytes.hpp"
 
 namespace nyan::ig {
@@ -453,6 +456,85 @@ void AnimState::finishSlot(Game& g, int slot) {
     t.x1 = t.y1 = t.w1 = t.h1 = 0;
     t.x = t.y = t.w = t.h = 0;
     t.mode = 0;
+}
+
+namespace {
+
+// tweenFrame's curves at `e` ms without its truncations (the turn to whole degrees, the place to whole pixels); the
+// slot's rectangle as its draw takes it. nullopt outside the tween's time, and for a curve tweenFrame has no case for.
+std::optional<Pose> tweenPose(const SlotTween& t, int32_t e, bool printemps, const SlotRect& r) {
+    if (t.duration <= 0 || t.mode > (printemps ? 3 : 5)) return std::nullopt;
+    // Past its end (a run's last frame can be, by less than a frame) it is where the game put it.
+    if (e < 0 || e > t.duration) return std::nullopt;
+    const double part = static_cast<double>(e) / t.duration;
+    const double turn = t.angle * part * std::numbers::pi / 180.0;
+    const double sine = std::sin(turn), twice = std::sin(2 * turn);
+    double x = part, y = part, size = part;  // 3: linear
+    switch (t.mode) {
+    case 0:
+        if (!(sine * 9.0 + 1.0 > 0.0)) return std::nullopt;
+        x = y = size = std::log10(sine * 9.0 + 1.0);
+        break;
+    case 1: x = y = size = sine; break;
+    case 2: x = y = size = std::cos(turn); break;
+    case 4: y = twice, size = sine; break;
+    case 5: x = twice, y = size = sine; break;
+    default: break;
+    }
+    const auto at = [](int32_t from, int32_t to, double f) {
+        return static_cast<float>(from + (static_cast<double>(to) - from) * f);
+    };
+    return Pose{at(t.x0, t.x1, x) - static_cast<float>(t.halfWidth), at(t.y0, t.y1, y), at(t.w0, t.w1, size),
+                at(t.h0, t.h1, size), 0, 0, static_cast<float>(r.sw), static_cast<float>(r.sh), at(t.a0, t.a1, part)};
+}
+
+// Whether a pose is the place of a sprite at rest, but for a rounding.
+bool restsAt(const Pose& p, const SlotRect& r) {
+    const auto near = [](float a, int32_t b) { return std::fabs(a - static_cast<float>(b)) <= 1.0f; };
+    return p.alpha == 255.0f && near(p.dx, r.x) && near(p.dy, r.y) && near(p.dw, r.w) && near(p.dh, r.h) && r.sx == 0 &&
+           r.sy == 0;
+}
+
+}  // namespace
+
+Track AnimState::slotTrack(const Game& g, int slot) const {
+    const size_t i = static_cast<size_t>(slot);
+    const SlotTween& t = tween[i];
+    const SlotRect& r = g.scene.rect[i];
+    const uint64_t name = trackName(g.scene.slots[i].image);
+    const bool printemps = g.volume() == Volume::Printemps;
+    // The time this frame's values were computed from: tweenFrame may have stored the next run's start already.
+    const uint32_t start = g.now() - static_cast<uint32_t>(t.elapsed);
+    const uint64_t run = trackKey(TrackedThing::SlotTween, slot, name, start);
+    const auto rest = [&](int32_t x, int32_t y, int32_t w, int32_t h) {
+        return trackKey(TrackedThing::Slot, slot, name, static_cast<uint32_t>(x), static_cast<uint32_t>(y),
+                        static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+    };
+    Track note;
+    if (t.running) {
+        note.key = run;
+        note.pose = tweenPose(t, t.elapsed, printemps, r);
+        // Its first frame moves on from where the sprite stood, if it stood there.
+        if (const auto first = tweenPose(t, 0, printemps, r); first && first->alpha == 255.0f)
+            note.from = rest(static_cast<int32_t>(std::lround(first->dx)), static_cast<int32_t>(std::lround(first->dy)),
+                             static_cast<int32_t>(std::lround(first->dw)), static_cast<int32_t>(std::lround(first->dh)));
+        // Started again in this frame's tweenFrame (a loop, a repeat), from the place it ends at (a hop on the spot).
+        if (t.start != start) {
+            const auto near = [](float a, float b) { return std::fabs(a - b) <= 1.0f; };
+            const auto last = tweenPose(t, t.duration, printemps, r), again = tweenPose(t, 0, printemps, r);
+            if (last && again && near(last->dx, again->dx) && near(last->dy, again->dy) && near(last->dw, again->dw) &&
+                near(last->dh, again->dh) && last->alpha == again->alpha)
+                note.onto = trackKey(TrackedThing::SlotTween, slot, name, t.start);
+        }
+        return note;
+    }
+    note.key = rest(r.x, r.y, r.w, r.h);
+    // Ended by its own time in this frame's tweenFrame, at the end of its curve: still that run.
+    if (t.duration > 0 && t.elapsed >= t.duration && t.start == start) {
+        const auto last = tweenPose(t, t.duration, printemps, r);
+        if (last && restsAt(*last, r)) note.key = run;
+    }
+    return note;
 }
 
 void AnimState::animate(Game& g, int index) {

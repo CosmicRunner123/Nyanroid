@@ -158,24 +158,41 @@ bool equalsIgnoreCase(const std::string& a, const std::string& b) {
 // manager deletes the decoder (0x100022aa..0x10002301) and CreateSoundInstance returns 0
 // (0x10001301..0x10001319): the sound is silently absent and nothing stops. It is recorded as a warning
 // (Diagnostics::warnings), which ends nothing.
+struct OggFacts {
+    bool vorbis = false;
+    stb_vorbis_info info{};
+    uint32_t samples = 0;
+};
+OggFacts oggFacts(const Bytes& data) {
+    OggFacts f;
+    int err = 0;
+    stb_vorbis* vorbis = stb_vorbis_open_memory(data.data(), static_cast<int>(data.size()), &err, nullptr);
+    if (!vorbis) return f;
+    f.vorbis = true;
+    f.info = stb_vorbis_get_info(vorbis);
+    f.samples = stb_vorbis_stream_length_in_samples(vorbis);
+    stb_vorbis_close(vorbis);
+    return f;
+}
+
 bool readOgg(Game& g, const std::string& path, const RandomAccessFile& file, SoundChannel& c) {
-    Bytes data;
+    // (Read ahead: the bytes are in memory and looked over already, GameFiles::prefetch.)
+    const HeldFile* held = dynamic_cast<const HeldFile*>(&file);
+    std::shared_ptr<const Bytes> data;
     try {
-        data = file.readAll();
+        data = held ? held->bytes() : std::make_shared<const Bytes>(file.readAll());
     } catch (const std::exception& e) {
         g.diagnostics().warnings.push_back(path + ": unreadable (" + e.what() + "); Sound.dll makes no sound");
         return false;
     }
-    int err = 0;
-    stb_vorbis* vorbis = stb_vorbis_open_memory(data.data(), static_cast<int>(data.size()), &err, nullptr);
-    if (!vorbis) {
+    const OggFacts f = held && held->facts() ? *static_cast<const OggFacts*>(held->facts().get()) : oggFacts(*data);
+    if (!f.vorbis) {
         g.diagnostics().warnings.push_back(path + ": not an Ogg Vorbis stream; Sound.dll makes no sound");
         return false;
     }
-    const stb_vorbis_info info = stb_vorbis_get_info(vorbis);
-    const uint32_t samples = stb_vorbis_stream_length_in_samples(vorbis);
-    stb_vorbis_close(vorbis);
-    c.data = std::make_shared<const Bytes>(std::move(data));  // the decoder's buffer (+4)
+    const stb_vorbis_info& info = f.info;
+    const uint32_t samples = f.samples;
+    c.data = std::move(data);  // the decoder's buffer (+4)
 
     c.rate = info.sample_rate;
     c.channels = static_cast<uint16_t>(info.channels);
@@ -680,6 +697,8 @@ uint32_t waitReadSite(Volume v) {
 }
 
 }  // namespace
+
+std::shared_ptr<const void> inspectOgg(const Bytes& data) { return std::make_shared<const OggFacts>(oggFacts(data)); }
 
 // --- SoundChannel ---
 

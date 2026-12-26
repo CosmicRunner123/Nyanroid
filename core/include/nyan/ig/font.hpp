@@ -48,7 +48,7 @@ public:
     bool empty() const { return faces_.empty(); }
 
 private:
-    std::vector<std::unique_ptr<FontFace>> faces_;
+    std::vector<std::shared_ptr<const FontFace>> faces_;
 };
 
 // The LOGFONT fields D3D9Font's SetFont (0x10001810) uses: CreateFontW(lfHeight, 0, 0, 0, 0, italic,
@@ -109,6 +109,16 @@ public:
     const std::u16string& text() const;
     // FillRectLayer(layer, NULL, argb): every texel this colour (the layer is made with 0).
     void fill(uint32_t argb);
+
+    // While one lives, no text layer changes on this thread: every call above that would does nothing. Smooth
+    // motion's look at the next frame (smooth.hpp) runs on a copy of the Game that shares the game's own text layers.
+    class Frozen {
+    public:
+        Frozen();
+        ~Frozen();
+        Frozen(const Frozen&) = delete;
+        Frozen& operator=(const Frozen&) = delete;
+    };
 
     // The pixels now, for a draw (shares them until the next change).
     std::shared_ptr<const TextBitmap> bitmap() const;

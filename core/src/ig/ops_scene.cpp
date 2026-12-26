@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/interp_bytes.hpp"
 
 namespace nyan::ig {
@@ -324,21 +325,28 @@ void sceneDraw(Game& g) {
     if (s.shakeActive) d = shakeOffset(g);  // 10023d99..10023da9
     s.shakeOffset = d;
     // The background at (-d, d) (10023db7..10023dc3).
+    size_t n = g.opCount();  // (for smooth motion's notes, Game::track)
     drawLayerXY(g, s.backgroundLayer, -d, d);
+    g.track(n, {.key = trackKey(TrackedThing::Background, trackName(s.backgroundLayer.image))});
     // The CG layer: a 1280 x 720 window at (x, y) of it, unshaken (10023dcc..10023e21).
-    if (s.cgShown)
+    if (s.cgShown) {
+        n = g.opCount();
         drawLayerXYWHAlpha(g, s.cgLayer, 0, 0, kFrameW, kFrameH, static_cast<int16_t>(s.cgX),
                            static_cast<int16_t>(s.cgY), kFrameW, kFrameH, s.cgAlpha);
+        g.track(n, {.key = trackKey(TrackedThing::CgLayer, trackName(s.cgLayer.image), s.panStart.value())});
+    }
     // The ten slots (10023e76..10023f4e): an idle slot at its rectangle, shaken, alpha 255; a tweening
     // one at the tween's place from its whole picture (source size G+0x1724 / 0x174c), unshaken.
     for (int i = 0; i < 10; ++i) {
         if (!s.slots[i].exists) continue;
         const SlotRect& r = s.rect[i];
         const SlotTween& t = g.anim.tween[i];
+        n = g.opCount();
         if (!t.running)
             drawLayerXYWHAlpha(g, s.slots[i], r.x - d, r.y + d, r.w, r.h, r.sx, r.sy, r.sw, r.sh, 0xff);
         else
             drawLayerXYWHAlpha(g, s.slots[i], t.x, t.y, t.w, t.h, 0, 0, r.sw, r.sh, t.alpha);
+        g.track(n, g.anim.slotTrack(g, i));
     }
     // The animated sprites from the sheet layer (10023f54..10023fed): the animator (whose effect types draw
     // from the sheet first), then the sprite, shaken.

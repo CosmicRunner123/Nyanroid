@@ -25,6 +25,7 @@ struct Mixer::Track {
     float volume = 1.0f;
     float panL = 1.0f, panR = 1.0f;  // setPan: per-side gain
     float gain = 1.0f, gainTarget = 1.0f, gainStep = 0.0f;  // setGain
+    bool gainAlone = false;  // the bus's volume left out
     float target = 1.0f;
     float step = 0.0f;  // volume change per output frame
     bool stopAtTarget = false;
@@ -150,7 +151,7 @@ void Mixer::setVolume(Bus bus, int channel, float volume, uint32_t ms, float fro
     }
 }
 
-void Mixer::setGain(Bus bus, int channel, float gain, uint32_t ms) {
+void Mixer::setGain(Bus bus, int channel, float gain, uint32_t ms, bool alone) {
     std::lock_guard lock(mu_);
     gain = std::clamp(gain, 0.0f, 1.0f);
     auto& busTracks = tracks_[static_cast<size_t>(bus)];
@@ -159,6 +160,7 @@ void Mixer::setGain(Bus bus, int channel, float gain, uint32_t ms) {
         auto& t = busTracks[static_cast<size_t>(c)];
         if (!t) continue;
         t->gainTarget = gain;
+        t->gainAlone = alone;
         if (ms == 0) {
             t->gain = gain;
             t->gainStep = 0;
@@ -233,7 +235,7 @@ bool Mixer::mixTrack(Track& t, float* out, size_t frames, float busVol) {
             size_t nxt = std::min(idx + 1, t.bufFrames - 1);
             float l = t.buf[idx * 2] + (t.buf[nxt * 2] - t.buf[idx * 2]) * frac;
             float r = t.buf[idx * 2 + 1] + (t.buf[nxt * 2 + 1] - t.buf[idx * 2 + 1]) * frac;
-            float v = t.volume * t.gain * busVol;
+            float v = t.volume * t.gain * (t.gainAlone ? 1.0f : busVol);
             out[i * 2] += l * v * t.panL;
             out[i * 2 + 1] += r * v * t.panR;
             t.pos += ratio;

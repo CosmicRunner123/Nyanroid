@@ -2,8 +2,10 @@
 
 #include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/kcs_code.hpp"
+#include "nyan/cs2/pe_resources.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <sstream>
@@ -12,7 +14,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
+#include "nyan/common/phase_times.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/common/xml.hpp"
 
@@ -22,58 +26,26 @@ namespace {
 // Marks global data whose system voices started from startup.xml (see setSaveDirectory).
 constexpr const char* kSysplayMark = "sysplay defaults";
 }  // namespace
+
 namespace {
-
-// FileVersion of a Windows executable (from VS_FIXEDFILEINFO in its .rsrc section), packed as
-// major.minor.build.revision in 16-bit fields; 0 if it has none.
-uint64_t peFileVersion(const RandomAccessFile& f) {
-    try {
-        if (f.size() < 0x40) return 0;
-        Bytes dos = f.readAt(0, 0x40);
-        if (dos[0] != 'M' || dos[1] != 'Z') return 0;
-        uint32_t pe = readLE32(&dos[0x3C]);
-        Bytes coff = f.readAt(pe, 24);
-        if (std::memcmp(coff.data(), "PE\0\0", 4) != 0) return 0;
-        uint16_t sections = static_cast<uint16_t>(coff[6] | (coff[7] << 8));
-        uint16_t optSize = static_cast<uint16_t>(coff[20] | (coff[21] << 8));
-        Bytes table = f.readAt(pe + 24 + optSize, static_cast<size_t>(sections) * 40);
-        for (uint16_t i = 0; i < sections; ++i) {
-            const uint8_t* sec = &table[i * 40];
-            if (std::memcmp(sec, ".rsrc", 5) != 0) continue;
-            uint32_t rawSize = readLE32(sec + 16), rawOff = readLE32(sec + 20);
-            if (static_cast<uint64_t>(rawOff) + rawSize > f.size()) return 0;
-            Bytes rsrc = f.readAt(rawOff, rawSize);
-            for (size_t k = 0; k + 16 <= rsrc.size(); k += 4) {
-                if (readLE32(&rsrc[k]) != 0xFEEF04BD) continue;
-                uint32_t ms = readLE32(&rsrc[k + 8]), ls = readLE32(&rsrc[k + 12]);
-                return (static_cast<uint64_t>(ms) << 32) | ls;
-            }
-        }
-    } catch (const std::exception&) {
-    }
-    return 0;
-}
-
 
 // How well a face answers a LOGFONT naming `want` at `weight`, upright (the engine's fonts,
 // cs2.exe 0x6a8160: weight 400 unless bold is on, never italic), as Windows' font mapper chooses: -1
 // if no name of the face is `want`; 0 for a face named by its own full name; else, for a face of
 // that family, the distance from the weight, italic faces after upright ones (at 400 meiryo.ttc's
 // メイリオ, at 700 meiryob.ttc's bold face of the same family). Lower is better.
-int faceMatchScore(const Bytes& data, int face, const std::string& want, int32_t weight) {
-    if (!fontRenderable(data, face)) return -1;
-    const auto names = fontFaceNames(data, face);
+int faceMatchScore(const FontFace& face, const std::string& want, int32_t weight) {
+    if (!face.renderable) return -1;
     const auto equals = [&](const std::string& n) { return fontNameEquals(n, want); };
-    if (std::none_of(names.begin(), names.end(), equals)) return -1;
-    const auto families = fontFamilyNames(data, face);
-    if (std::none_of(families.begin(), families.end(), equals)) return 0;
-    const FontFamilyInfo info = fontFamilyInfo(data, face);
-    return std::abs(info.weight - weight) + (info.italic ? 1000 : 0);
+    if (std::none_of(face.names.begin(), face.names.end(), equals)) return -1;
+    if (std::none_of(face.families.begin(), face.families.end(), equals)) return 0;
+    return std::abs(face.info.weight - weight) + (face.info.italic ? 1000 : 0);
 }
 }  // namespace
 
 Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     : folder_(std::move(folder)), assets_(AssetIndex::load(*folder_)), player_(assets_, vars_), mixer_(mixer) {
+    PhaseTimes::startPart("archives");
     seedRandomFromClock();  // at startup, as the exe (0x7669e0)
     loadConfig();
     loadSoundConf();
@@ -106,7 +78,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // image load (0x06f5a0), every later one from its per-frame step too (Happiness 2 0x08abbf), the
     // engine version no guide (REBELLIONS' 2.6.1.63 has the later sscript). One call: Fruit's.
     if (assets_.find("sscript.kcs")) {
-        const Bytes sscript = assets_.read("sscript.kcs");
+        const KcsCode sscript(assets_.read("sscript.kcs"));
         const bool laterSscript = kcsNativeCallSites(sscript, 737) != 1;
         player_.setModeEachFrame(laterSscript);
         // The same two, Fruit's (0x09685f) and Ikinari's (0x092f76), let the voices play on under a
@@ -140,6 +112,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     }
     // The skip test asked again as the lines run (ScenePlayer::setSkipTested), for the modes as the
     // front end last gave them.
+    player_.novelReturnBreaks = [this](const std::string& style) {
+        const WindowLayout* L = theme_.find(style);
+        return L && L->returnBreaks;
+    };
     player_.skipTest = [this] {
         return (skipMode_ && skipModeCounts(autoMode_)) || (forceSkipKey_ && forceSkipCounts(autoMode_));
     };
@@ -151,7 +127,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // same two records, which nothing there uses), which sscript writes with the global flags.
     bool advAutoLeft = false;
     if (assets_.find("main.kcs")) {
-        const Bytes main = assets_.read("main.kcs");
+        const KcsCode main(assets_.read("main.kcs"));
         for (const auto& [key, var] : kcsGlobalStringReads(main)) globalStrings_.push_back(var);
         // `autoleft` is adv.xml's where main.kcs reads it (Amakano 1 0x00503a -> m[0x800058a8], which
         // request 2 tests at 0x0d42af; Amakano+, REBELLIONS, Hatsumira, Eden, Labyrinth, Himawari),
@@ -186,7 +162,6 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         return FesInstance::load(assets_, vars_, name, frame, &engineConfig_, this);
     });
     loadUserFont();
-    theme_ = loadWindowTheme(assets_, config_.width, config_.height);
     // Engine config defaults (getconf/setconf), from the game's startup.xml where it defines them.
     engineConfig_["wndframe"] = 1;
     // `wndcolor` (cs2.exe 0x71ec40, grisaia.exe 0x5ac630): startup.xml's colour, its alpha made a
@@ -281,7 +256,8 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // shows Sub Language OFF.
         engineConfig_["lang_text_sub"] = -1;
     }
-    applyLanguage();
+    applyLanguage();  // loads the window theme in the game's language
+    if (languages_.empty()) theme_ = loadWindowTheme(assets_, config_.width, config_.height);
     placeWindowLayouts();
     window_ = std::make_unique<WindowScript>(assets_, vars_, theme_, engineConfig_, this);
     window_->log = [this](const std::string& m) {
@@ -377,7 +353,7 @@ void Game::loadEngineVersion() {
     // top-level program with a version resource. Launchers, boot menus and uninstallers are far
     // smaller.
     if (const auto& codes = assets_.vcodes()) {
-        if (auto f = folder_->open(codes->sourceFile)) engineVersion_ = peFileVersion(*f);
+        engineVersion_ = codes->fileVersion;
         if (engineVersion_) return;
     }
     uint64_t best = 0;
@@ -438,7 +414,7 @@ void Game::placeWindowLayouts() {
         const int32_t dx = x - L.originX, dy = y - L.originY;
         if (dx == 0 && dy == 0) continue;
         L.originX += dx, L.originY += dy;
-        for (IRect* r : {&L.text, &L.name, &L.faceClip}) r->x += dx, r->y += dy;
+        for (IRect* r : {&L.text, &L.name, &L.faceClip, &L.faceMaskRect}) r->x += dx, r->y += dy;
         L.faceX += dx, L.faceY += dy;
     }
 }
@@ -548,7 +524,7 @@ void Game::loadConfig() {
         auto v = static_cast<uint32_t>(std::strtoul(c->c_str(), nullptr, 0));
         readColor_ = (v & 0xFF00FF00) | ((v & 0xFF) << 16) | ((v >> 16) & 0xFF);
     }
-    player_.setLogLimit(static_cast<size_t>(std::max(1, doc->intValue("GAME/log/col", 1000))));
+    player_.setLogEscapes(doc->intValue("GAME/log/escape", 1) != 0);
     logNameFirst_ = doc->value("GAME/log/nameformat/first").value_or("");
     logNameLast_ = doc->value("GAME/log/nameformat/last").value_or("");
     strFrameTenths_ = doc->intValue("GAME/strframe_frame", strFrameTenths_);
@@ -577,6 +553,9 @@ void Game::loadConfig() {
             voices_.push_back(std::move(e));
         }
         startupVoices_ = !voices_.empty();
+    }
+    if (const XmlNode* groups = doc->child("SOUNDGROUP")) {  // eight at most (grisaia.exe 0x5abe12)
+        for (const auto& g : groups->children) soundGroups_.emplace(g->intValue("id", -1), toLowerAscii(g->value("type").value_or("")));
     }
     if (const XmlNode* c = doc->find("GAME/wndcolor")) {
         auto ch = [&](const char* n, int d) { return static_cast<uint32_t>(c->intValue(n, d) & 0xFF); };
@@ -750,6 +729,41 @@ float Game::volumeFor(int group, const VoiceEntry* v) const {
     return vol;
 }
 
+bool Game::groupMuted(const std::string& type) const {
+    // `mute_master`, `mute_bgm`, `mute_se`, `mute_voice` (grisaia.exe 0x5a2350, REBELLIONS 0x427f70,
+    // Amakano 1 0x5de290, Nekopara 0x7131d0). Amakano 1's, + 's and SS+'s sound settings set them.
+    auto on = [&](const char* k) {
+        auto it = engineConfig_.find(k);
+        return it != engineConfig_.end() && it->second != 0;
+    };
+    return on("mute_master") || (type == "bgm" && on("mute_bgm")) || (type == "se" && on("mute_se")) ||
+           ((type == "voice" || type == "sysvoice") && on("mute_voice"));
+}
+
+float Game::groupLevel(const std::string& type) const {
+    // A sound group's level without a soundconf.xml (grisaia.exe 0x5a2290, REBELLIONS 0x427ed0,
+    // Amakano 1 0x5de1d0, SS 0x6d1e40, Yukikoi 0x66ce50, Nekopara 0x713110): its volume x vol_master
+    // (0x5a2650), 0 while muted; any other name is at full level, whatever vol_master says.
+    auto conf = [&](const char* k, int32_t def) {
+        auto it = engineConfig_.find(k);
+        return it == engineConfig_.end() ? def : it->second;
+    };
+    if (groupMuted(type)) return 0;
+    const bool voice = type == "voice" || type == "sysvoice";
+    if (!voice && type != "bgm" && type != "se") return 1;
+    const int32_t v = conf(voice ? "vol_voice" : type == "bgm" ? "vol_bgm" : "vol_se", 100);
+    return static_cast<float>(std::clamp(conf("vol_master", 100), 0, 100) * std::clamp(v, 0, 100)) / 10000.0f;
+}
+
+bool Game::entryPlays(const VoiceEntry* v) const {
+    // A <VOICE> entry's `play` (0x5a2400), counted as the settings count them (`play <g> [c]`); a
+    // file with no entry has none.
+    if (!v) return false;
+    const auto n = v - voices_.data();
+    auto it = engineConfig_.find(n < 3 ? "play " + std::to_string(n) : "play 3 " + std::to_string(n - 3));
+    return it == engineConfig_.end() || it->second != 0;
+}
+
 void Game::applyBusVolumes() {
     if (!mixer_) return;
     auto conf = [&](const std::string& k, int32_t def) {
@@ -776,13 +790,16 @@ void Game::applyBusVolumes() {
         updateSoundGains();
         return;
     }
-    // Newer config screens have a master volume over the groups (`vol_master`).
-    const float master = std::clamp(conf("vol_master", 100), 0, 100) / 100.0f;
-    mixer_->setBusVolume(Bus::Bgm, conf("play 0", 1) ? master * std::clamp(conf("vol_bgm", 100), 0, 100) / 100.0f : 0);
-    mixer_->setBusVolume(Bus::Se, conf("play 1", 1) ? master * std::clamp(conf("vol_se", 100), 0, 100) / 100.0f : 0);
-    mixer_->setBusVolume(Bus::Voice, conf("play 2", 1) ? master * std::clamp(conf("vol_voice", 100), 0, 100) / 100.0f : 0);
-    // Movies: `vol_play`, the config screens' movie volume.
-    mixer_->setBusVolume(Bus::Movie, master * std::clamp(conf("vol_play", 100), 0, 100) / 100.0f);
+    // Each group's volume x `vol_master`, 0 while it or everything is muted (groupLevel), and off with
+    // its first <VOICE> entry's `play` (entry 0 is music, 1 the effects: a story sound asks its entry's
+    // before it starts, Fruit's sscript 0x07c4a2). `play 2` is the second entry of effects, not voices.
+    mixer_->setBusVolume(Bus::Bgm, conf("play 0", 1) ? groupLevel("bgm") : 0);
+    mixer_->setBusVolume(Bus::Se, conf("play 1", 1) ? groupLevel("se") : 0);
+    mixer_->setBusVolume(Bus::Voice, groupLevel("voice"));
+    // A movie plays at the music's level; nothing reads `vol_play` / `mute_play` (native 417:
+    // grisaia.exe 0x50e720, REBELLIONS 0x4a5d10, Amakano 1 0x53de70, SS 0x62a720, Yukikoi 0x59ee90).
+    mixer_->setBusVolume(Bus::Movie, groupLevel("bgm"));
+    updateSoundGains();
 }
 
 bool Game::cgEntrySeen(const std::string& entry) { return player_.cgEntrySeen(entry); }
@@ -839,17 +856,64 @@ void Game::applyScriptDefaults() {
     // script (SET_DEFAULTDATA, which runs anyway); newer ones keep them only in the settings screen's
     // reset (Love's Sweet Garnish's config.fes RESETCONF: master 100, BGM 80, SE 70, voices 60, ...,
     // what the original shows on a fresh install). Run that reset once, off screen, to seed them.
+    struct Candidate {
+        std::string script;
+        AssetRef ref;
+    };
+    std::vector<Candidate> scripts;
     for (const auto& archive : assets_.archives()) {
         for (const auto& e : archive->entries()) {
-            std::string name = AssetIndex::normalizeName(e.name);
-            if (!name.ends_with(".fes")) continue;
-            std::string script = name.substr(0, name.size() - 4);
-            auto inst = FesInstance::load(assets_, vars_, script, 0, &engineConfig_, this);
-            if (!inst || !inst->hasLabel("RESETCONF")) continue;
+            if (!AssetIndex::hasExtension(e.name, ".fes")) continue;
+            const std::string name = AssetIndex::normalizeName(e.name);
+            if (auto ref = assets_.find(name)) scripts.push_back({name.substr(0, name.size() - 4), *ref});
+        }
+    }
+    // The first with the label: a game has hundreds, so they are read and searched for its text on
+    // several threads (a loose file here: only this thread may open those).
+    const auto named = [](const AssetRef& ref) {
+        try {
+            const Bytes text = unpackFes(ref.archive->read(*ref.entry));
+            static constexpr std::string_view kLabel = "#RESETCONF";
+            return std::string_view(reinterpret_cast<const char*>(text.data()), text.size()).find(kLabel) != std::string_view::npos;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+    for (size_t from = 0; from < scripts.size();) {
+        std::atomic<size_t> next{from}, first{scripts.size()};
+        const auto found = [&](size_t i) {
+            for (size_t was = first; i < was && !first.compare_exchange_weak(was, i);) {}
+        };
+        const auto search = [&] {
+            for (size_t i; (i = next++) < first;) {
+                if (scripts[i].ref.archive->loose()) continue;
+                if (named(scripts[i].ref)) found(i);
+            }
+        };
+        std::vector<std::thread> threads(std::min<size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u) - 1, scripts.size() / 8));
+        for (auto& t : threads) t = std::thread(search);
+        for (size_t i = from; i < first; ++i) {
+            if (scripts[i].ref.archive->loose() && named(scripts[i].ref)) found(i);
+        }
+        search();
+        for (auto& t : threads) t.join();
+        if (first >= scripts.size()) return;
+        const std::string& script = scripts[first].script;
+        auto inst = FesInstance::load(assets_, vars_, script, 0, &engineConfig_, this);
+        if (inst && inst->hasLabel("RESETCONF")) {
+            // The sounds' switches stay on, as they start: Ikinari's reset writes the characters'
+            // from variables only its open settings screen has filled, 0 here.
+            FesInstance::Config switches;
+            for (const auto& [k, v] : engineConfig_) {
+                if (k.starts_with("play ")) switches[k] = v;
+            }
             inst->invoke("RESETCONF");
+            std::erase_if(engineConfig_, [](const auto& e) { return e.first.starts_with("play "); });
+            engineConfig_.insert(switches.begin(), switches.end());
             if (player_.log) player_.log("config defaults from " + script + ".fes RESETCONF");
             return;
         }
+        from = first + 1;  // the text was not a label
     }
 }
 
@@ -858,7 +922,12 @@ void Game::setSaveDirectory(const std::string& dir) {
     loadedGlobal_ = saves_.loadGlobal();
     choicePicked_ = loadedGlobal_ && loadedGlobal_->choicePicked;
     if (loadedGlobal_) {
-        for (const auto& [k, v] : loadedGlobal_->config) engineConfig_[k] = v;
+        // Nyanroid 0.4.0 and before kept a screen's `play 3+<c>` as "play <3+c>" and never used it.
+        // Those go: many are zeros the reset above left, not the player's choice.
+        for (const auto& [k, v] : loadedGlobal_->config) {
+            const int32_t n = k.starts_with("play ") && k.find(' ', 5) == std::string::npos ? std::atoi(k.c_str() + 5) : 0;
+            if (n < 3) engineConfig_[k] = v;
+        }
         if (auto f = loadedGlobal_->configText.find("font"); f != loadedGlobal_->configText.end()) setConfigFont(f->second);
         // Global data from before the system voices came from startup.xml has Fruit's first-launch
         // ones (only the first voice on): a game whose startup.xml says otherwise takes its own once,
@@ -1387,6 +1456,11 @@ void Game::endKcs(const std::string& name) {
     if (std::exchange(kcsScreen_, false)) systemScreen_.reset();  // the program's task is deleted
     sceneRunning_ = false;  // an open system screen closes at the end of this tick (it may be the caller)
     baseImage_.clear();
+    // So does a load waiting for its fade.
+    fadeStep_ = FadeStep::None;
+    fadeFrame_ = 0;
+    fadeLoad_ = nullptr;
+    player_.foreseeEnd();
     if (menuStep_ != MenuStep::None) {  // a menu's fade ends with the story
         menuStep_ = MenuStep::None;
         menuWindowBack_ = false;
@@ -1732,7 +1806,7 @@ bool Game::autoDue() const {
     // sscript 0x0643fe / 0x064505: auto goes on once the clock reaches the deadline set as the
     // message went up, unless `waitpcm` is on and a voice still plays (0x06453e). The sscript also
     // holds while images or planes are busy (0x067aff, 0x08b64c); we hold until the text is out.
-    if (player_.state() != ScenePlayer::State::Input) return false;
+    if (player_.state() != ScenePlayer::State::Input || player_.rerunPending()) return false;
     const auto& w = player_.stage().window;
     if (w.revealed < w.revealTotal()) return false;
     if (player_.frame() < autoFrom(player_.inputFrame()) + autoWaitFrames(player_.inputChars())) return false;
@@ -1980,6 +2054,19 @@ float Game::feLevel(const PlayingSound& s) const {
     // (0x716c90), 0 when that part is muted or the file has none (0x717110); x its own volume. With
     // TYPE not 0 (+0x184), MASTER x its own volume. Unlike a story sound's: the parents' values and
     // mastervol are not in it, and it neither ducks under voices nor follows skipping.
+    if (!soundConf_) {
+        // Without one (grisaia.exe 0x5245b0, REBELLIONS 0x492ea0, Amakano 1 0x55d730): its GROUP's
+        // level, or the level of its file's <SOUNDGROUP> (0x5a2190, full if none), without the
+        // entry's mastervol, which only the story's sounds have (native 607); with TYPE not 0 its own
+        // volume alone, 0 while its GROUP is muted (0x5a2350). A switched off entry (0x4f6c80, message
+        // 0x13) stops a playing one and starts it over later; here it goes on silently (fitted).
+        if (!s.fe.force && !entryPlays(s.entry)) return 0.0f;
+        const std::string group = toLowerAscii(s.fe.group);
+        if (s.fe.masterOnly) return groupMuted(group) ? 0.0f : 1.0f;
+        if (!group.empty()) return groupLevel(group);
+        auto g = s.entry ? soundGroups_.find(s.entry->group) : soundGroups_.end();
+        return groupLevel(g == soundGroups_.end() ? std::string() : g->second);
+    }
     if (s.fe.masterOnly) return 1.0f;
     if (s.path.empty()) return 0.0f;
     const auto& [p, key] = s.path.back();
@@ -2002,8 +2089,9 @@ void Game::startSound(int bus, int channel, const std::string& name, const Media
     // sscript at a sound's start (0x0a093c): it ducks under voices when its part's voicevol is set
     // (native 947, >= 0; no part counts as 100), and keeps its part's skipvol (native 948, -1 none).
     PlayingSound s;
-    s.path = filePath(name);
+    if (soundConf_) s.path = filePath(name);
     s.fe = fe;
+    if (fe.on && !soundConf_) s.entry = voiceFor(name);
     if (!s.path.empty()) {
         const auto& [p, key] = s.path.back();
         s.duck = soundValue(*p, key, "voicebgm") >= 0;
@@ -2016,7 +2104,7 @@ void Game::startSound(int bus, int channel, const std::string& name, const Media
 }
 
 void Game::updateSoundGains() {
-    if (!mixer_ || !soundConf_) return;
+    if (!mixer_) return;
     // sscript 0x0a35e9, each frame: while a voice plays (its slots 12-21), a ducking sound takes
     // its parts' voicevol instead of volume (native 995 for 964); while skipping, x skipvol / 100
     // when set. A change is faded in over 8 frames (native 163). Settings changed from the config
@@ -2036,7 +2124,7 @@ void Game::updateSoundGains() {
             if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
                 player_.log("MEDIA gain bus " + std::to_string(it->first.first) + " ch " + std::to_string(it->first.second) + " " +
                             std::to_string(s.gain) + " -> " + std::to_string(g) + (voice ? " (voice)" : "") + (skipping ? " (skip)" : ""));
-            mixer_->setGain(bus, it->first.second, g, s.gain < 0 || s.fe.on ? 0 : 8 * 1000 / 60);
+            mixer_->setGain(bus, it->first.second, g, s.gain < 0 || s.fe.on ? 0 : 8 * 1000 / 60, !soundConf_);
             s.gain = g;
         }
         ++it;
@@ -2570,6 +2658,7 @@ bool Game::quickLoad() {
     if (!sceneRunning_ || quickCount_ <= 0) return false;
     int32_t slot = saves_.newest(quickStart_, quickStart_ + quickCount_ - 1);
     if (loading() || !saves_.exists(slot)) return false;
+    if (auto r = saves_.resume(slot, player_.frame())) player_.foresee(*r);
     loadThroughFade([this, slot] {
         if (auto r = saves_.resume(slot, player_.frame())) player_.load(*r, globalFrom_, globalTo_);
     });
@@ -2582,6 +2671,7 @@ bool Game::returnToLastChoice() {
     // Happiness 2 0x0e3ef3, Amakano 2 0x0e308a) and never shows them again: its load restarts
     // slots 0 and 1 as the point kept them (ScenePlayer::restore); 2 and 3 run on hidden.
     player_.showDisplayScripts(false);
+    player_.foresee(*player_.lastChoice());
     loadThroughFade([this] {
         if (!player_.lastChoice()) return;
         ScenePlayer::Resume r = *player_.lastChoice();
@@ -2605,6 +2695,7 @@ void Game::stepFade() {
         player_.holdRerun(true);
         if (auto load = std::exchange(fadeLoad_, nullptr)) load();
         player_.holdRerun(false);
+        player_.foreseeEnd();
         fadeStep_ = FadeStep::In;
     } else {
         fadeStep_ = FadeStep::None;
@@ -2673,7 +2764,8 @@ void Game::tick() {
     stepFade();
     stepMenu();
     player_.tick();
-    window_->setDramaHidden(player_.dramaVoice());
+    // The load and the returns hide it too (MES_SHOW 0) until their step runs (ScenePlayer::retypeStep).
+    window_->setDramaHidden(player_.dramaVoice() || player_.rerunPending());
     stepTouch();
     // The scene's own auto mode (`auto on`) runs whatever the player's auto button says.
     if (player_.sceneAuto() && !systemScreen_ && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
@@ -2791,6 +2883,7 @@ void Game::tick() {
             if (code == -2 && logScreen_ && logRetFlag_ >= 0 && sceneRunning_) {
                 const auto id = static_cast<uint32_t>(vars_.get(logRetFlag_));
                 player_.endDisplayScripts();
+                player_.foreseeLog(id);
                 loadThroughFade([this, id] { player_.returnToLog(id, globalFrom_, globalTo_); });
             } else if (logScreen_ && sceneRunning_) {
                 player_.showDisplayScripts(true);
@@ -2804,6 +2897,7 @@ void Game::tick() {
             }
             if (!logScreen_) logSelectWake_ = false;
             if (code >= 0 && wasSave && !logScreen_ && sceneRunning_ && saves_.exists(code)) {
+                if (auto r = saves_.resume(code, player_.frame())) player_.foresee(*r);
                 loadThroughFade([this, code] {
                     if (auto r = saves_.resume(code, player_.frame())) {
                         player_.load(*r, globalFrom_, globalTo_);
@@ -2852,7 +2946,7 @@ void Game::tick() {
     if (player_.takeAutosaveRequest()) autosaveRequested_ = true;
     if (player_.takeGlobalSaveRequest() && !restartFlow_) saveGlobal();  // `end_of_kaisou`
     const auto& w = player_.stage().window;
-    bool waiting = player_.state() == ScenePlayer::State::Input && w.revealed >= w.revealTotal();
+    bool waiting = player_.state() == ScenePlayer::State::Input && !player_.rerunPending() && w.revealed >= w.revealTotal();
     if (extraScreen_ && !systemScreen_) {  // closed some other way (a load, the title)
         extraScreen_ = false;
         window_->setSuppressed(false);
@@ -2923,9 +3017,23 @@ void Game::dispatchMedia() {
                                 (m.fe.on ? " fe" : ""));
                 return;
             }
-            // A voice's entry as native 844 finds it (voiceFor); BGM and SE keep their archive's entry
-            // for its mastervol (Fitted: their volume path is not traced).
-            const VoiceEntry* v = group == 2 ? voiceFor(m.name) : soundEntryFor(m.name);
+            const VoiceEntry* v = voiceFor(m.name);
+            if (m.fe.on) {
+                // An FE screen's own sound: its level is all in its gain (feLevel). One that plays to an
+                // end does not start while its entry's `play` is off (0x5a2400; a file with no entry has
+                // it off), unless `play`'s third word forces it.
+                if (!m.fe.force && !m.loop && !entryPlays(v)) return;
+                mixer_->play(bus, m.channel, player_.soundFile(m.name), m.loop, 0, level, m.crossfadeFrames * 1000 / 60,
+                             m.delayFrames * 1000 / 60);
+                startSound(static_cast<int>(bus), m.channel, m.name, m.fe);
+                if (std::getenv("NYAN_MEDIA_TRACE") && player_.log)
+                    player_.log("MEDIA " + m.name + ": level " + std::to_string(playingSounds_[{static_cast<int>(bus), m.channel}].gain) +
+                                " x " + std::to_string(level) + " fe");
+                return;
+            }
+            // A story sound's level: its group's (the bus) x its entry's mastervol (natives 605 and 607 in
+            // every sscript, Fruit 0x07c2a0 / 0x07c318), the entry found by its name as a voice's.
+            playingSounds_.erase({static_cast<int>(bus), m.channel});
             // The record's start delay goes to the sound task in milliseconds, frames x 1000 / 60
             // (native 936, cs2.exe 0x645574; see ScenePlayer::soundPlay).
             mixer_->play(bus, m.channel, player_.soundFile(m.name), m.loop, 0, volumeFor(group, v) * level,
@@ -2970,39 +3078,51 @@ void Game::dispatchMedia() {
     }
 }
 
-std::vector<Game::FontCandidate> Game::fontCandidates() const {
-    return fontCandidates(assets_, *folder_, fontDirs_, addedFonts_);
+const std::vector<Game::FontCandidate>& Game::fontCandidates() const {
+    if (!fontCandidates_) fontCandidates_ = fontCandidates(&assets_, *folder_, fontDirs_, addedFonts_);
+    return *fontCandidates_;
 }
 
-std::vector<Game::FontCandidate> Game::fontCandidates(const AssetIndex& assets, const GameFolder& folder,
+Bytes Game::FontCandidate::read() const {
+    const auto file = open();
+    return file ? file->readAll() : Bytes{};
+}
+
+const std::vector<FontFace>& Game::FontCandidate::faces() const {
+    if (!faces_) {
+        const auto file = open();
+        faces_ = file ? fontFaces(*file) : std::vector<FontFace>{};
+    }
+    return *faces_;
+}
+
+std::vector<Game::FontCandidate> Game::fontCandidates(const AssetIndex* assets, const GameFolder& folder,
                                                       const std::vector<std::string>& dirs,
                                                       const std::vector<std::string>& added) {
-    auto isFont = [](const std::string& n) {
-        std::string l = toLowerAscii(n);
-        return l.ends_with(".ttf") || l.ends_with(".otf") || l.ends_with(".ttc");
+    using File = std::shared_ptr<RandomAccessFile>;
+    auto isFont = [](std::string_view n) {
+        if (n.size() < 4) return false;
+        const std::string l = toLowerAscii(std::string(n.substr(n.size() - 4)));
+        return l == ".ttf" || l == ".otf" || l == ".ttc";
     };
     std::vector<FontCandidate> candidates;
-    for (const auto& archive : assets.archives()) {
-        if (archive->loose()) continue;  // the font/ folder: below
-        for (const auto& e : archive->entries()) {
-            if (!isFont(e.name)) continue;
-            const KifArchive* a = archive.get();
-            const KifEntry* entry = &e;
-            candidates.push_back({e.name, true, [a, entry] { return a->read(*entry); }});
+    if (assets) {
+        for (const auto& archive : assets->archives()) {
+            if (archive->loose()) continue;  // the font/ folder: below
+            for (const auto& e : archive->entries()) {
+                if (!isFont(e.name)) continue;
+                const KifArchive* a = archive.get();
+                const KifEntry* entry = &e;
+                candidates.push_back({e.name, true, [a, entry] { return a->openEntry(*entry); }});
+            }
         }
     }
     const GameFolder* f = &folder;
     for (const auto& n : folder.listDir("font")) {
-        if (isFont(n)) candidates.push_back({n, true, [f, n] {
-            auto file = f->open("font/" + n);
-            return file ? file->readAll() : Bytes{};
-        }});
+        if (isFont(n)) candidates.push_back({n, true, [f, n] { return File(f->open("font/" + n)); }});
     }
     for (const auto& n : folder.list()) {
-        if (isFont(n)) candidates.push_back({n, false, [f, n] {
-            auto file = f->open(n);
-            return file ? file->readAll() : Bytes{};
-        }, true});
+        if (isFont(n)) candidates.push_back({n, false, [f, n] { return File(f->open(n)); }, true});
     }
     // User font folders: system fonts the game expects from Windows (e.g. MS Gothic).
     for (const auto& dir : dirs) {
@@ -3010,27 +3130,23 @@ std::vector<Game::FontCandidate> Game::fontCandidates(const AssetIndex& assets, 
         for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
             std::string path = e.path().string();
             if (!e.is_regular_file() || !isFont(path)) continue;
-            candidates.push_back({e.path().filename().string(), false, [path] {
-                auto file = FdFile::open(path);
-                return file ? file->readAll() : Bytes{};
-            }});
+            candidates.push_back({e.path().filename().string(), false, [path] { return File(FdFile::open(path)); }});
         }
     }
     // Files a script added (`fontcom add`), relative to the game folder.
-    for (const auto& n : added) {
-        candidates.push_back({n, true, [f, n] {
-            auto file = f->open(n);
-            return file ? file->readAll() : Bytes{};
-        }});
-    }
+    for (const auto& n : added) candidates.push_back({n, true, [f, n] { return File(f->open(n)); }});
     return candidates;
 }
 
 std::vector<std::string> Game::missingFonts(const GameFolder& folder, const std::vector<std::string>& fontDirs) {
-    const AssetIndex assets = AssetIndex::load(folder);
+    std::optional<AssetIndex> assets;  // the archives, read only if they are needed
     Bytes xml;
-    if (auto file = folder.open("config/startup.xml")) xml = file->readAll();
-    else if (assets.find("startup.xml")) xml = assets.read("startup.xml");
+    if (auto file = folder.open("config/startup.xml")) {
+        xml = file->readAll();
+    } else {
+        assets = AssetIndex::load(folder);
+        if (assets->find("startup.xml")) xml = assets->read("startup.xml");
+    }
     std::vector<std::string> faces;
     if (!xml.empty()) {
         auto root = parseXml(decodeGameText(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())));
@@ -3050,22 +3166,24 @@ std::vector<std::string> Game::missingFonts(const GameFolder& folder, const std:
     if (faces.empty()) return {};
     // As loadFont finds the message font: any of the faces, else the engine's own default.ttf, else
     // a font beside the game (a patch's).
-    for (const auto& c : fontCandidates(assets, folder, fontDirs, {})) {
-        if ((c.bundled && toLowerAscii(c.name) == "default.ttf") || c.beside) return {};
-        const Bytes data = c.read();
-        for (int face = 0; face < fontFaceCount(data); ++face) {
-            for (const auto& want : faces) {
-                if (faceMatchScore(data, face, want, 400) >= 0) return {};
-            }
-        }
-    }
+    const auto oneFits = [&](const std::vector<FontCandidate>& candidates) {
+        return std::any_of(candidates.begin(), candidates.end(), [&](const FontCandidate& c) {
+            if ((c.bundled && toLowerAscii(c.name) == "default.ttf") || c.beside) return true;
+            return std::any_of(c.faces().begin(), c.faces().end(), [&](const FontFace& face) {
+                return std::any_of(faces.begin(), faces.end(), [&](const std::string& want) { return faceMatchScore(face, want, 400) >= 0; });
+            });
+        });
+    };
+    if (oneFits(fontCandidates(nullptr, folder, fontDirs, {}))) return {};
+    if (!assets) assets = AssetIndex::load(folder);
+    if (oneFits(fontCandidates(&*assets, folder, {}, {}))) return {};
     return faces;
 }
 
 Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bool* fakeBold) const {
     if (wanted.empty()) faceTried_ = true;
     if (fakeBold) *fakeBold = false;
-    std::vector<FontCandidate> candidates = fontCandidates();
+    const std::vector<FontCandidate>& candidates = fontCandidates();
     if (candidates.empty()) return {};
     // Bold asked for (CreateFontIndirectW with lfWeight 700) of a face that is not bold: Windows
     // emboldens it (the renderer's FontAtlas fakeBold). Wine's rule: a weight above 550 and a face
@@ -3084,12 +3202,11 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
         if (data.empty() || (fontFamilyInfo(data, face).codePages & (1u << 17))) return;
         for (const char* want : {"ＭＳ Ｐゴシック", "MS PGothic", "MS UI Gothic"}) {
             for (const auto& c : candidates) {
-                Bytes d = c.read();
-                for (int f = 0; f < fontFaceCount(d); ++f) {
-                    if (faceMatchScore(d, f, want, weight) < 0) continue;
+                for (size_t f = 0; f < c.faces().size(); ++f) {
+                    if (faceMatchScore(c.faces()[f], want, weight) < 0) continue;
                     if (player_.log) player_.log(std::string("font: ") + c.name + " (" + want + ", for a face without Shift-JIS)");
-                    data = std::move(d);
-                    face = f;
+                    data = c.read();
+                    face = static_cast<int>(f);
                     return;
                 }
             }
@@ -3111,18 +3228,19 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
                 return data;
             }
         }
-        Bytes best;
+        const FontCandidate* chosen = nullptr;
         int bestFace = 0, bestScore = -1;
         for (const auto& c : candidates) {
-            Bytes data = c.read();
-            for (int f = 0; f < fontFaceCount(data); ++f) {
-                const int score = faceMatchScore(data, f, face, weight);
+            for (size_t f = 0; f < c.faces().size(); ++f) {
+                const int score = faceMatchScore(c.faces()[f], face, weight);
                 if (score < 0 || (bestScore >= 0 && score >= bestScore)) continue;
-                bestScore = score, bestFace = f, best = data;
+                bestScore = score, bestFace = static_cast<int>(f), chosen = &c;
             }
             if (bestScore == 0) break;
         }
-        if (bestScore >= 0) {
+        Bytes best;
+        if (chosen) {
+            best = chosen->read();
             shiftJisFace(best, bestFace);
             chose(best, bestFace);
         }
@@ -3135,31 +3253,28 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
     // startup.xml names that it has.)
     if (launcherFontChoice_) {
         for (const auto& c : candidates) {
-            if (!c.beside) continue;
+            if (!c.beside || c.faces().empty()) continue;
             Bytes data = c.read();
-            if (fontFaceCount(data) <= 0) continue;
             if (player_.log) player_.log("font: " + c.name + " (beside the game, as picked in the launcher)");
             chose(data, 0);
             return data;
         }
     }
     // 1. The face startup.xml asks for, by any of the font's names.
-    std::vector<std::optional<Bytes>> loaded(candidates.size());
     for (const auto& want : fontFaces_) {
         size_t bestCandidate = 0;
         int bestFace = 0, bestScore = -1;
         for (size_t ci = 0; ci < candidates.size() && bestScore != 0; ++ci) {
-            if (!loaded[ci]) loaded[ci] = candidates[ci].read();
-            const Bytes& data = *loaded[ci];
-            for (int face = 0; face < fontFaceCount(data); ++face) {
-                const int score = faceMatchScore(data, face, want, weight);
+            const std::vector<FontFace>& faces = candidates[ci].faces();
+            for (size_t face = 0; face < faces.size(); ++face) {
+                const int score = faceMatchScore(faces[face], want, weight);
                 if (score < 0 || (bestScore >= 0 && score >= bestScore)) continue;
-                bestScore = score, bestFace = face, bestCandidate = ci;
+                bestScore = score, bestFace = static_cast<int>(face), bestCandidate = ci;
             }
         }
         if (bestScore < 0) continue;
         if (player_.log) player_.log("font: " + candidates[bestCandidate].name + " (" + want + (weight > 550 ? ", bold" : "") + ")");
-        Bytes data = *loaded[bestCandidate];
+        Bytes data = candidates[bestCandidate].read();
         shiftJisFace(data, bestFace);
         chose(data, bestFace);
         resolvedFace_ = want;
@@ -3177,9 +3292,8 @@ Bytes Game::loadFont(int* faceOut, const std::string& wanted, int32_t weight, bo
     }
     // 3. A font the game keeps beside its exe (see 0), before the platform's.
     for (const auto& c : candidates) {
-        if (!c.beside) continue;
+        if (!c.beside || c.faces().empty()) continue;
         Bytes data = c.read();
-        if (fontFaceCount(data) <= 0) continue;
         if (player_.log) player_.log("font: " + c.name + " (beside the game; the configured faces are missing)");
         chose(data, 0);
         return data;
@@ -3203,10 +3317,9 @@ std::vector<std::string> Game::fontList(int32_t charset) const {
     if (auto it = fontLists_.find(key); it != fontLists_.end()) return it->second;
     std::vector<std::string> out;
     for (const auto& c : fontCandidates()) {
-        const Bytes data = c.read();
-        for (int f = 0; f < fontFaceCount(data); ++f) {
-            if (!fontRenderable(data, f)) continue;
-            const FontFamilyInfo info = fontFamilyInfo(data, f);
+        for (const FontFace& face : c.faces()) {
+            if (!face.renderable) continue;
+            const FontFamilyInfo& info = face.info;
             if (info.family.empty() || info.family[0] == '@') continue;
             if (charset != -1 && !(info.codePages & (1u << bit->second))) continue;
             if (!fontProportional_ && !info.fixedPitch) continue;
@@ -3221,7 +3334,7 @@ void Game::addFontFile(const std::string& file) {
     // `fontcom add <file>` (AddFontResourceA): a font file, a path in the game folder.
     std::string n = file;
     std::replace(n.begin(), n.end(), '\\', '/');
-    if (std::find(addedFonts_.begin(), addedFonts_.end(), n) == addedFonts_.end()) addedFonts_.push_back(n);
+    if (std::find(addedFonts_.begin(), addedFonts_.end(), n) == addedFonts_.end()) addedFonts_.push_back(n), fontCandidates_.reset();
 }
 
 std::string Game::defaultFontFace() const {

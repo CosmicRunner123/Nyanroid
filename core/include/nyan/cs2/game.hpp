@@ -11,6 +11,7 @@
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cursor_image.hpp"
+#include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/key_map.hpp"
 #include "nyan/cs2/save_data.hpp"
 #include "nyan/cs2/scene_player.hpp"
@@ -99,7 +100,6 @@ public:
     bool request(FesInstance& from, int64_t code, int32_t a, int32_t b) override;
     std::optional<int32_t> exVar(const std::string& name) override;
     void configSet(const std::string& key) override;
-    uint64_t engineFileVersion() const override { return engineVersion_; }
     std::array<int32_t, 2> screenSize() const override { return {config_.width, config_.height}; }
     bool cgEntrySeen(const std::string& entry) override;
     // The one pointer the scripts' input side sees (GameSession::applyPointer; `automove` moves it).
@@ -362,7 +362,7 @@ public:
     // Whether the game's image load sizes a blurred picture by its scale again (cs2::imageLoad).
     bool resizesAfterBlur() const { return resizeAfterBlur_; }
     // Extra folders searched for the configured face (e.g. Windows fonts the user copied over).
-    void setFontDirectories(std::vector<std::string> dirs) { fontDirs_ = std::move(dirs); }
+    void setFontDirectories(std::vector<std::string> dirs) { fontDirs_ = std::move(dirs), fontCandidates_.reset(); }
     // The faces startup.xml names (FONT/face) when Nyanroid can find none of them among the game's
     // fonts and those folders and the game ships no default.ttf, so the message font would be a
     // stand-in; empty otherwise. Reads only the archives' indexes, startup.xml and the font files,
@@ -385,6 +385,11 @@ private:
         std::map<std::string, int32_t> def;
         std::vector<SoundPart> parts;
     };
+    struct VoiceEntry {
+        std::string head, archive;
+        int32_t group = 0, mastervol = 100;
+        int32_t character = -1;  // index among the voice group's entries
+    };
     // The part a sound file belongs to and its parents, top first (each with its settings key):
     // cs2.exe 0x71ae60 / 0x71af30. Empty: no part.
     using PartPath = std::vector<std::pair<const SoundPart*, std::string>>;
@@ -393,7 +398,8 @@ private:
     // sscript's level for a sound (natives 964 / 995, cs2.exe 0x71b4e0 / 0x71b790): over the part
     // and each parent, volume (or voicevol) x mastervol, 0 if muted.
     float partLevel(const PartPath& path, bool voicevol) const;
-    // The scene's sounds with soundconf.xml (sscript 0x0a35e9 each frame): their part, whether they
+    // The scene's sounds with soundconf.xml (sscript 0x0a35e9 each frame), and the FE screens' own in
+    // every game: their part, whether they
     // duck while a voice plays and their skipvol (-1: none), and the gain last sent.
     struct PlayingSound {
         PartPath path;
@@ -401,6 +407,7 @@ private:
         int32_t skipvol = -1;
         float gain = -1;
         MediaCommand::FeSound fe{};
+        const VoiceEntry* entry = nullptr;  // an FE screen's sound without soundconf.xml: its <VOICE> entry
     };
     std::map<std::pair<int, int>, PlayingSound> playingSounds_;  // (bus, channel)
     float feLevel(const PlayingSound& s) const;
@@ -555,13 +562,18 @@ private:
     struct FontCandidate {
         std::string name;
         bool bundled;  // in the font archive or font/ folder (the engine's own fonts)
-        std::function<Bytes()> read;
+        std::function<std::shared_ptr<RandomAccessFile>()> open;  // null if it can't be
         bool beside = false;  // in the game's own folder, beside its exe (a patch's font)
+        Bytes read() const;
+        const std::vector<FontFace>& faces() const;  // its faces' names and styles, read once
+        mutable std::optional<std::vector<FontFace>> faces_ = {};
     };
-    std::vector<FontCandidate> fontCandidates() const;
+    const std::vector<FontCandidate>& fontCandidates() const;
+    mutable std::optional<std::vector<FontCandidate>> fontCandidates_;
     // The font files a game can use: its archives', its font/ folder's and its own folder's, the
     // extra folders', and those `fontcom add` gave. The readers refer to `assets` and `folder`.
-    static std::vector<FontCandidate> fontCandidates(const AssetIndex& assets, const GameFolder& folder,
+    // Without `assets` the archives' are left out.
+    static std::vector<FontCandidate> fontCandidates(const AssetIndex* assets, const GameFolder& folder,
                                                      const std::vector<std::string>& dirs,
                                                      const std::vector<std::string>& added);
     mutable std::string resolvedFace_;          // the fontFaces_ entry the message font came from
@@ -670,18 +682,17 @@ private:
     uint64_t lastGlobalCheck_ = 0;
 
     // startup.xml <VOICE>: sound channels with their file prefix, group and archive.
-    struct VoiceEntry {
-        std::string head, archive;
-        int32_t group = 0, mastervol = 100;
-        int32_t character = -1;  // index among the voice group's entries
-    };
     std::vector<VoiceEntry> voices_;
     bool startupVoices_ = false;  // voices_ is startup.xml's <VOICE> (else soundconf.xml's parts)
     // The <VOICE> entry of a voice the script plays, as the engine finds it (by name).
     const VoiceEntry* voiceFor(const std::string& name) const;
-    // The entry whose <int> is the archive a sound's file is in (BGM / SE mastervol).
+    // The entry whose <int> is the archive a sound's file is in (games without a <VOICE>).
     const VoiceEntry* soundEntryFor(const std::string& asset) const;
     float volumeFor(int group, const VoiceEntry* v) const;
+    std::map<int32_t, std::string> soundGroups_;  // <SOUNDGROUP>: a <VOICE> group's type (bgm, se, voice, sysvoice)
+    bool groupMuted(const std::string& type) const;
+    float groupLevel(const std::string& type) const;
+    bool entryPlays(const VoiceEntry* v) const;
     void applyBusVolumes();
 };
 

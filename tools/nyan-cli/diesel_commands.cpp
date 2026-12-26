@@ -679,6 +679,79 @@ struct KeyPress {
     int vk = 0;
 };
 
+
+// NYAN_DIESEL_MOTION=1 (playall, with NYAN_DIESEL_PREVIEW=1): of the frames where something visible moves or fades to the next one, how many smooth
+// motion shows moving (smooth), and why not the others (blocked: a live capture; shake, trail, tween: held; script: not foreseen).
+struct MotionCount {
+    std::vector<DrawItem> was, ahead;
+    bool wasBlocked = false;
+    uint64_t frames = 0, moving = 0, movie = 0, particles = 0;
+    std::map<std::string, uint64_t> why;
+    static bool shown(const DrawItem& d) { for (auto& c : d.color) if (c[3] > 0.02f) return true; return false; }
+    static float moved(const DrawItem& a, const DrawItem& b) {
+        float m = 0;
+        for (int i = 0; i < 4; ++i) for (int k = 0; k < 2; ++k) m = std::max(m, std::fabs(a.quad.corner[i][k] - b.quad.corner[i][k]));
+        return m;
+    }
+    static float faded(const DrawItem& a, const DrawItem& b) {
+        float m = 0;
+        for (int i = 0; i < 4; ++i) for (int k = 0; k < 4; ++k) m = std::max(m, std::fabs(a.color[i][k] - b.color[i][k]));
+        return std::max({m, std::fabs(a.transitionNow - b.transitionNow), std::fabs(a.uvOffsetX - b.uvOffsetX) * 4, std::fabs(a.uvOffsetY - b.uvOffsetY) * 4});
+    }
+    static bool look(const DrawItem& a, const DrawItem& b) {
+        return a.kind == b.kind && a.texture == b.texture && a.picture == b.picture && a.glyph == b.glyph && a.subRect == b.subRect &&
+               a.srcX == b.srcX && a.srcY == b.srcY && a.srcW == b.srcW && a.srcH == b.srcH;
+    }
+    static float area(const DrawItem& d) {
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (auto& c : d.quad.corner) x0 = std::min(x0, c[0]), x1 = std::max(x1, c[0]), y0 = std::min(y0, c[1]), y1 = std::max(y1, c[1]);
+        return std::max(0.f, x1 - x0) * std::max(0.f, y1 - y0);
+    }
+    void frame(ScriptHost& host) {
+        const auto& now = host.drawItems();
+        ++frames;
+        std::map<std::pair<uint64_t, uint32_t>, const DrawItem*> n, p;
+        for (auto& d : now) if (d.smoothId) n[{d.smoothId, d.smoothPart}] = &d;
+        for (auto& d : ahead) if (d.smoothId) p[{d.smoothId, d.smoothPart}] = &d;
+        std::set<std::string> kinds;
+        bool any = false, mov = false, part = false;
+        for (auto& d : now) mov |= d.kind == DrawItem::Kind::Movie, part |= (d.particles || d.mesh || d.model);
+        for (auto& a : was) {
+            if (!a.smoothId || !shown(a) || area(a) < 400) continue;
+            auto it = n.find({a.smoothId, a.smoothPart});
+            if (it == n.end() || !look(a, *it->second)) continue;
+            const DrawItem& b = *it->second;
+            float m = moved(a, b), f = faded(a, b);
+            if (m < 0.2f && f < 0.004f) continue;
+            const char* what = m >= 0.2f ? "move" : "fade";
+            any = true;
+            std::string w;
+            auto pt = p.find({a.smoothId, a.smoothPart});
+            const DrawItem* q = pt == p.end() ? nullptr : pt->second;
+            if (m > 60 || f > 0.5f) w = "jump";
+            else if (wasBlocked) w = "blocked";
+            else if (!q) w = "nopair";
+            else if ((a.smoothHold | q->smoothHold) & 1) w = "shake";
+            else if ((a.smoothHold | q->smoothHold) & 4) w = "trail";
+            else if ((a.smoothHold | q->smoothHold) & 2) w = "tween";
+            else if (moved(*q, b) > 0.25f * m + 0.05f || faded(*q, b) > 0.25f * f + 0.01f) w = "script";
+            else w = "smooth";
+            kinds.insert(w + "-" + what);
+        }
+        for (auto& k : kinds) ++why[k];
+        moving += any; movie += mov; particles += part;
+        was = now; ahead = host.previewReady() ? host.previewItems() : std::vector<DrawItem>{};
+        wasBlocked = false;
+        for (const auto& d : now) if (d.takeLastFrame || (d.kind == DrawItem::Kind::Screen && d.capture && d.screen)) wasBlocked = true;
+        for (const auto& t : host.renderTargets()) if (t.copyFrom) wasBlocked = true;
+    }
+    void print(const std::string& scene) const {
+        std::string s = "== motion " + scene + " frames " + std::to_string(frames) + " moving " + std::to_string(moving) + " movie " + std::to_string(movie) + " particles " + std::to_string(particles);
+        for (auto& [k, v] : why) s += " " + k + " " + std::to_string(v);
+        std::printf("%s\n", s.c_str());
+    }
+};
+
 struct Watch {
     uint64_t from = 0, to = 0;
     std::string text;  // part of the texture's name
@@ -1647,6 +1720,9 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
     const std::string ownFile = "media/script/nut/" + utf8ToSjis(scene) + ".nut:";
     std::string waitingAt;
     int w = g.screenWidth(), h = g.screenHeight();
+    static const bool countMotion = std::getenv("NYAN_DIESEL_MOTION") != nullptr;
+    struct Printed { MotionCount m; std::string name; ~Printed() { if (countMotion) m.print(name); } } motion;
+    motion.name = scene;
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < maxFrames) {
         uint64_t f = host.frameNumber();
         if (roundTripEvery && r.started && trip == Trip::Idle && f >= nextTrip) {
@@ -1717,6 +1793,7 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
                 host.answerMessageBox(1);
                 host.frame();
             }
+            if (countMotion) motion.m.frame(host);
             // One scene's log: Tokyo Necro's 3D every 120 frames while the frame draws any (its
             // items, meshes, triangles, textured subsets and point lights).
             if (verbose && f % 120 == 0) {

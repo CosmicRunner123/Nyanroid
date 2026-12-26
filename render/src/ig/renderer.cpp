@@ -208,6 +208,17 @@ struct Renderer::Loader {
         cv.notify_all();
     }
 
+    // Whether it is read and decoded; the picture decoded longest ago that nothing has taken.
+    bool ready(const std::string& path) {
+        std::lock_guard lock(m);
+        const auto it = items.find(path);
+        return it != items.end() && it->second.state == State::Ready;
+    }
+    std::optional<std::string> firstReady() {
+        std::lock_guard lock(m);
+        return order.empty() ? std::nullopt : std::optional(order.front());
+    }
+
     // The decoded picture, waited for if a worker has it; null if it was never asked for or not yet begun (then
     // taken off the queue: the caller decodes it).
     std::shared_ptr<Decoded> take(const std::string& path) {
@@ -395,6 +406,8 @@ Renderer::~Renderer() {
     release(snapshot_);
     glDeleteFramebuffers(1, &scratchFbo_);
     glDeleteFramebuffers(1, &backFbo_);
+    glDeleteFramebuffers(1, &betweenFbo_);
+    glDeleteTextures(1, &betweenTex_);
     glDeleteTextures(1, &backTex_);
     glDeleteSamplers(1, &sampler_);
     glDeleteBuffers(1, &vbo_);
@@ -480,6 +493,23 @@ Renderer::Picture* Renderer::picture(const std::string& path) {
     return &p;
 }
 
+bool Renderer::ready(const std::vector<DrawOp>& ops) {
+    bool all = true;
+    for (const DrawOp& op : ops) {
+        if (op.source.kind != LayerSource::Kind::Image || pictures_.count(op.source.path)) continue;
+        if (!files_.locate(op.source.path)) return false;  // (the frame that draws it reads it, or finds it missing)
+        if (loader().ready(op.source.path)) picture(op.source.path);
+        else loader().request(op.source.path, true), all = false;
+    }
+    return all;
+}
+
+void Renderer::uploadAhead() {
+    // (Past the budget, the next frame lets the pictures drawn longest ago go: evictPictures.)
+    if (!loader_) return;
+    if (const std::optional<std::string> path = loader_->firstReady()) picture(*path);
+}
+
 void Renderer::preparePictures(const ig::Frame& frame) {
     // Every new picture of the frame handed to the workers at once; then each taken in draw order and uploaded here,
     // before the back buffer is bound, so that no draw waits on a read and the GPU never leaves the frame midway.
@@ -519,7 +549,8 @@ void Renderer::evictPictures() {
 Renderer::TextTexture* Renderer::textTexture(const std::shared_ptr<const ig::TextBitmap>& bitmap) {
     const ig::TextBitmap& bm = *bitmap;
     if (bm.textureWidth <= 0 || bm.textureHeight <= 0 ||
-        bm.argb.size() != static_cast<size_t>(bm.textureWidth) * static_cast<size_t>(bm.textureHeight)) {
+        bm.argb.size() != static_cast<size_t>(bm.textureWidth) * static_cast<size_t>(bm.textureHeight) ||
+        bm.rows.size() != static_cast<size_t>(bm.textureHeight)) {
         return nullptr;
     }
     auto it = texts_.find(bitmap.get());
@@ -545,6 +576,7 @@ Renderer::TextTexture* Renderer::textTexture(const std::shared_ptr<const ig::Tex
         int first = -1, last = -1;
         for (int y = 0; y < bm.textureHeight; ++y) {
             const size_t at = static_cast<size_t>(y) * w;
+            if (bm.rows[static_cast<size_t>(y)] == entry.shown->rows[static_cast<size_t>(y)]) continue;
             if (std::memcmp(&bm.argb[at], &entry.shown->argb[at], w * 4) != 0) {
                 if (first < 0) first = y;
                 last = y;
@@ -619,7 +651,8 @@ void Renderer::quad(GLuint tex, int texW, int texH, bool bgra, const float solid
     const auto wrap = [](int32_t a, int32_t b) {
         return static_cast<double>(static_cast<uint32_t>(static_cast<uint32_t>(a) + static_cast<uint32_t>(b)));
     };
-    const double x0 = dx, y0 = dy, x1 = wrap(dx, dw), y1 = wrap(dy, dh);
+    double x0 = dx, y0 = dy, x1 = wrap(dx, dw), y1 = wrap(dy, dh);
+    if (pose_) x0 = pose_->dx, y0 = pose_->dy, x1 = x0 + pose_->dw, y1 = y0 + pose_->dh;
     if ((x1 - x0) * (y1 - y0) <= 0) return;
     // guess: a corner past 2^31 (dx + dw < 0 with the quad otherwise on screen) is far beyond any guard band and
     // what the PC's driver does with it is not known (draw-himorogi.md open question 10); GL clips it, which
@@ -631,6 +664,12 @@ void Renderer::quad(GLuint tex, int texW, int texH, bool bgra, const float solid
         v0 = sy / static_cast<double>(texH);
         u1 = wrap(sx, sw) / static_cast<double>(texW);
         v1 = wrap(sy, sh) / static_cast<double>(texH);
+        if (pose_) {
+            u0 = pose_->sx / static_cast<double>(texW);
+            v0 = pose_->sy / static_cast<double>(texH);
+            u1 = (static_cast<double>(pose_->sx) + pose_->sw) / static_cast<double>(texW);
+            v1 = (static_cast<double>(pose_->sy) + pose_->sh) / static_cast<double>(texH);
+        }
     }
     // At 1:1 D3D9's -0.5 frame offset (BeginDraw 0x10004baf) and GL's pixel centres at +0.5 cancel: the quad sits
     // at the integer corners and every texel lands on one pixel (draw-himorogi.md 5.4).
@@ -643,7 +682,7 @@ void Renderer::quad(GLuint tex, int texW, int texH, bool bgra, const float solid
     glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
     glUniform1i(uMode_, tex ? (bgra ? 1 : 0) : 2);
     if (!tex) glUniform4f(uSolid_, solid[0], solid[1], solid[2], solid[3]);
-    glUniform1f(uAlpha_, alpha / 255.0f);
+    glUniform1f(uAlpha_, pose_ ? pose_->alpha / 255.0f : alpha / 255.0f);
     if (tex) glBindTexture(GL_TEXTURE_2D, tex);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -726,6 +765,37 @@ void Renderer::copyBackBuffer(Texture& t, int w, int h) {
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, kFrameW, kFrameH);
 }
 
+void Renderer::beginDraws(GLuint fbo) {
+    // BeginDraw (H:0x10004b40): the whole frame cleared to 0xff000000; Z, lighting and culling are left to the
+    // quad test above; sampler LINEAR / CLAMP.
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, kFrameW, kFrameH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    // D3D9's DITHERENABLE is never set and defaults to FALSE (draw-layer.md 8.3); GL's GL_DITHER defaults to on.
+    glDisable(GL_DITHER);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    // Every quad: ALPHABLENDENABLE, SRCALPHA / INVSRCALPHA, BLENDOP ADD (L:0x1000181d..0x10001840). The PC's back
+    // buffer has no alpha (the desktop format); this one keeps its alpha at 1.
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    glUseProgram(prog_);
+    glUniform2f(uSize_, static_cast<float>(kFrameW), static_cast<float>(kFrameH));
+    glBindVertexArray(vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindSampler(0, sampler_);
+}
+
+void Renderer::endDraws() {
+    glBindSampler(0, 0);
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+}
+
 void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
     if (serial == executed_) return;  // the back buffer already holds it
     executed_ = serial;
@@ -764,29 +834,7 @@ void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
 
     preparePictures(frame);
 
-    // BeginDraw (H:0x10004b40): the whole frame cleared to 0xff000000; Z, lighting and culling are left to the
-    // quad test above; sampler LINEAR / CLAMP.
-    glBindFramebuffer(GL_FRAMEBUFFER, backFbo_);
-    glViewport(0, 0, kFrameW, kFrameH);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_SCISSOR_TEST);
-    // D3D9's DITHERENABLE is never set and defaults to FALSE (draw-layer.md 8.3); GL's GL_DITHER defaults to on.
-    glDisable(GL_DITHER);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    // Every quad: ALPHABLENDENABLE, SRCALPHA / INVSRCALPHA, BLENDOP ADD (L:0x1000181d..0x10001840). The PC's back
-    // buffer has no alpha (the desktop format); this one keeps its alpha at 1.
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-    glUseProgram(prog_);
-    glUniform2f(uSize_, static_cast<float>(kFrameW), static_cast<float>(kFrameH));
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glActiveTexture(GL_TEXTURE0);
-    glBindSampler(0, sampler_);
-
+    beginDraws(backFbo_);
     for (const DrawOp& op : frame.ops) draw(op);
 
     // The transition overlay after UpdateFrame (H:FUN_10009570 1000969c..10009730; type 0, H:FUN_1000eae0): the
@@ -801,9 +849,7 @@ void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
     // EndDrawFrameBuffer's black bars (H:0x10003770) lie outside the back buffer in a window; here nothing is
     // drawn outside the frame, which is what they are for.
 
-    glBindSampler(0, 0);
-    glBindVertexArray(0);
-    glDisable(GL_BLEND);
+    endDraws();
     // The finished frame's captures (H:FUN_10009570 after EndScene): GetFrameImage's (100097d8..100098f9: the
     // frame layer reloaded with the back buffer, an A8R8G8B8 texture of the next powers of two, 2048 x 1024, the
     // frame at its top left; alpha 0xff, inferred in draw-himorogi.md open question 1), then a transition begun
@@ -829,7 +875,66 @@ void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
 }
 
+void Renderer::drawBetween(const ig::Frame& frame, const ig::BetweenPlan& plan, float f) {
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    if (!betweenFbo_) {
+        glGenTextures(1, &betweenTex_);
+        glBindTexture(GL_TEXTURE_2D, betweenTex_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFrameW, kFrameH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &betweenFbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, betweenFbo_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, betweenTex_, 0);
+    }
+    beginDraws(betweenFbo_);
+    auto item = plan.items.begin();
+    auto entering = plan.entering.begin();
+    const auto enter = [&](size_t before) {
+        for (; entering != plan.entering.end() && entering->before <= before; ++entering) {
+            ig::Pose at = ig::poseOf(entering->op);
+            at.alpha *= f;
+            pose_ = &at;
+            draw(entering->op);
+            pose_ = nullptr;
+        }
+    };
+    for (const DrawOp& op : plan.nextOps) draw(op);
+    for (size_t i = 0; !plan.begins && i < frame.ops.size(); ++i) {
+        enter(i);
+        ig::Pose at;
+        if (item != plan.items.end() && item->op == i) {
+            at = ig::mix(item->from, item->to, f);
+            pose_ = &at;
+            ++item;
+        }
+        draw(frame.ops[i]);
+        pose_ = nullptr;
+    }
+    enter(SIZE_MAX);
+    if ((frame.transition || plan.begins) && snapshot_.tex) {
+        const float none[4] = {0, 0, 0, 0};
+        ig::Pose at{0, 0, kFrameW, kFrameH, 0, 0, kFrameW, kFrameH, 0};
+        if (plan.transition) {
+            at.alpha = std::clamp(plan.transitionFrom + (plan.transitionTo - plan.transitionFrom) * f, 0.0f, 255.0f);
+            pose_ = &at;
+        }
+        quad(snapshot_.tex, snapshot_.w, snapshot_.h, false, none, 0, 0, kFrameW, kFrameH, 0, 0, kFrameW, kFrameH,
+             frame.transitionAlpha);
+        pose_ = nullptr;
+    }
+    endDraws();
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
+}
+
 void Renderer::present(int width, int height, GLuint target, int enlargeMode) {
+    presentTexture(backTex_, width, height, target, enlargeMode);
+}
+
+void Renderer::presentBetween(int width, int height, GLuint target, int enlargeMode) {
+    presentTexture(betweenTex_, width, height, target, enlargeMode);
+}
+
+void Renderer::presentTexture(GLuint tex, int width, int height, GLuint target, int enlargeMode) {
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
@@ -851,7 +956,7 @@ void Renderer::present(int width, int height, GLuint target, int enlargeMode) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, backTex_);
+    glBindTexture(GL_TEXTURE_2D, tex);
     glBindSampler(0, sampler_);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindSampler(0, 0);

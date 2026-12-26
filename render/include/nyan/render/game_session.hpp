@@ -5,6 +5,7 @@
 
 #include "nyan/audio/mixer.hpp"
 #include "nyan/cs2/game.hpp"
+#include "nyan/render/display_clock.hpp"
 #include "nyan/render/session.hpp"
 #include "nyan/render/stage_renderer.hpp"
 
@@ -102,6 +103,8 @@ private:
     bool skipping_ = false;
     bool auto_ = false;
     bool forceSkip_ = false;   // Force Skip key held
+    int confirmKey_ = 0;       // the Confirm key held (0: none): its repeats are no press to the FE scripts
+    bool confirmTaken_ = false;  // a screen or the window took that press: its repeats are not the story's either
     bool frontForceSkip_ = false;  // setForceSkip
     bool focusLost_ = false;   // the window lost the focus: the next step stops skip and auto
     // What a `fex` screen keeps for its return (sscript's m[0x84454] skip, m[0x2ba38] auto, the
@@ -150,7 +153,8 @@ private:
     void applyPointer(float x, float y);
     void markInputTargets();
     uint32_t skipWait_ = 0;  // frames until the next skipped message  // story: button pressed, acting on its release
-    std::chrono::steady_clock::time_point last_;
+    DisplayClock display_;
+    int sinceStep_ = 0;  // framesDue's
     double accumulator_ = 0;
     uint64_t preparedSerial_ = 0;  // the list loadAhead last gave the renderer
     void loadAhead();

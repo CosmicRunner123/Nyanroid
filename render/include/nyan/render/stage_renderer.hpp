@@ -9,6 +9,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <initializer_list>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <limits>
@@ -67,6 +69,9 @@ public:
         // fixed blocks (the 2.6.1.76 and later exes) or by spans; REBELLIONS' second resize after a
         // blur (cs2::Game::resizesAfterBlur).
         bool blockShrink = false;
+        // A line break pulls no character down with one that may not start a line and does not fit
+        // (2.6.1.23; see engineBreak).
+        bool noBreakPullBack = false;
         bool resizeAfterBlur = false;
         // Textures named "@..." (e.g. save thumbnails) come from here: RGBA, top row first.
         std::function<bool(const std::string& name, int& w, int& h, Bytes& rgba)> externalTexture;
@@ -87,7 +92,7 @@ public:
     std::optional<std::pair<int32_t, int32_t>> novelTextEnd() const { return novelEnd_; }
     // `top`: engine screens over everything (the in-game options screen).
     // Pictures and E-mote models the story will show soon (cs2::ScenePlayer::setLoadAhead). prepare
-    // has the pictures decoded, resized and blurred on a thread; warm, after a picture is drawn, sends
+    // has the pictures decoded, resized and blurred on threads; warm, after a picture is drawn, sends
     // a part of what is ready to the GPU. What is drawn is the same without them.
     void prepare(const std::vector<cs2::StageImage>& pictures, uint64_t frame);
     void warm(const std::vector<std::shared_ptr<const cs2::EmoteModel>>& models);
@@ -244,6 +249,11 @@ private:
     struct PictureName;
     static Picture finishPicture(cs2::RgbaImage px, const cs2::HgFrame& f, const PictureName& name, bool blockShrink);
     std::unique_ptr<LoadAhead<Picture>> picturesAhead_;  // the story's coming pictures (prepare)
+    // The pictures a frame is about to draw that nobody has made yet, decoded side by side (after a
+    // load, a jump or a skip a whole scene's come at once); texture() takes them from fetched_.
+    void fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
+    std::map<std::string, Picture> fetched_;
+    std::set<std::string> undrawn_;  // fetched once and not asked for, or not to be decoded: not fetched again
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
     // `drawX` / `drawY`: the scale to draw it at (1 once resized); `none`: resized to nothing.
     std::string loadSuffix(const cs2::StageImage& img, uint64_t frame, float* drawX = nullptr, float* drawY = nullptr,
@@ -329,11 +339,28 @@ private:
         // The same on floats or on vectors of them.
         template <class T>
         std::pair<T, T> map(T x, T y) const;
+        // 1 / w over the screen (x, y, constant) for a tilted plane: the engine's vertices carry
+        // rhw = 1 / (1000 - z) (the matrix 0x57ca10 has 1 / (1000 - z) at its corner; Nekopara
+        // 0x678160, Amakano 2 0x608880, Cyanotype 0x57cfc0, grisaia.exe 0x52e8c0, REBELLIONS
+        // 0x52ed30 the same) in Direct3D's XYZRHW format, which maps the texture in true
+        // perspective whatever tiles kc2DDivModel (0x587d50) cuts the plane into.
+        std::array<float, 3> rhw() const;
     };
+    // While it lives, batches are drawn with a tilted plane's 1 / w (nothing for a flat one).
+    class Perspective {
+    public:
+        Perspective(StageRenderer& r, const PlaneXform& xf, float scale = 1, float ox = 0, float oy = 0);
+        ~Perspective();
+        Perspective(const Perspective&) = delete;
+        Perspective& operator=(const Perspective&) = delete;
+
+    private:
+        StageRenderer& r_;
+        bool on_ = false;
+    };
+    std::array<float, 3> rhw_{0, 0, 1};
     // A quad of the plane's surface (plane-local corners as quadCorners') through its transform,
-    // then scaled and moved on the target. A tilted one is cut into a grid: the engine's
-    // kc2DDivModel (0x587d50) maps the texture in straight triangles over tiles too, whose size
-    // was not read, so these are fitted (small enough to look as a true perspective).
+    // then scaled and moved on the target.
     void planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1, float v1,
                    uint32_t argb, float alpha, float scale = 1, float ox = 0, float oy = 0);
     // The camera's part of a plane's transform (PlaneXform::camera).
@@ -361,6 +388,11 @@ private:
     void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;
+    // Each plane's own images; what of them lies in plane n's window w; a plane's in depth order.
+    std::map<int32_t, std::vector<PlaneItem>> ownItems(const cs2::Stage& stage) const;
+    std::vector<PlaneItem> windowItems(const cs2::Stage& stage, const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
+                                       int32_t n, const std::array<int32_t, 4>& w) const;
+    void sortByDepth(std::vector<PlaneItem>& items) const;
     void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
@@ -401,6 +433,7 @@ private:
     void drawQuads(const std::vector<cs2::FesQuad>& quads);
     std::vector<cs2::FesQuad> lastOverlay_;  // the screen drawn over the stage last frame (thumbnails)
     void drawTextBox(const cs2::FesQuad& q);
+    void drawStringObject(const cs2::FesQuad& q);
     // drawTextBox's layout (in the box font, cur_): code points, their sizes and cell widths, lines.
     struct BoxLayout {
         std::vector<uint32_t> cps;
@@ -434,6 +467,9 @@ private:
         // it that glyph's time); -1 for the text's own glyphs. Ruby glyphs follow all the others.
         int32_t revealAt = -1;
         float lead = 0;  // the letter spacing of the control codes right before it
+        // The same of the codes after it that end its line (a wrap before the next character).
+        float trail = 0;
+        bool newline = false;  // a line break
     };
     // The glyphs before the ruby ones (the text's own, one per character of MessageText::length()).
     static size_t baseGlyphs(const std::vector<LaidGlyph>& glyphs) {
@@ -493,9 +529,10 @@ private:
     FontAtlas* atlasFor(const std::string& key, int32_t weight = 0);  // weight 0: the config's
 
     GLuint quadProgram_ = 0, transitionProgram_ = 0;
-    GLint uTarget_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
-    GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1;
+    GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
+    GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1, uMaskBeside_ = -1;
     GLuint screenMask_ = 0;  // while set, drawing is limited by this texture over screenMaskRect_
+    float screenMaskBeside_ = 0.0f;  // what screenMask_ leaves beside its rect
     uint8_t screenMaskChannel_ = 3;  // the channel of screenMask_ that limits it: 0-3 red, green, blue, alpha
     Rect screenMaskRect_{};
     bool premul_ = false;  // the current batch's texture holds premultiplied colour

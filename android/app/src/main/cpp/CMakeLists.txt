@@ -12,7 +12,7 @@ add_library(nyanroid SHARED
   saf_folder.cpp
   aaudio_output.cpp
 )
-target_link_libraries(nyanroid PRIVATE nyan_render nyan_core aaudio android log)
+target_link_libraries(nyanroid PRIVATE nyan_render nyan_core aaudio android log EGL)
 target_compile_options(nyanroid PRIVATE -Wall -Wextra -Wno-unused-parameter)
 # Calls newer than minSdk link weakly and must sit behind __builtin_available (unguarded ones fail
 # to compile), so the app still loads on older Android.

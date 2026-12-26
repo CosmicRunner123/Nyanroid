@@ -18,6 +18,7 @@
 #include "nyan/diesel/save_store.hpp"
 #include "nyan/diesel/script_host.hpp"
 #include "nyan/diesel/sound_player.hpp"
+#include "nyan/render/display_clock.hpp"
 
 namespace nyan::render {
 
@@ -53,28 +54,6 @@ std::vector<DevEval> devEvals() {
     return out;
 }
 
-// Smooth motion: the display's refresh period, as the median of the last calls' intervals (it
-// follows a rate change within a few dozen refreshes). Only used to tell whether the display is
-// faster than the game: if not, there is nothing to show between frames, and each refresh shows the
-// frame itself.
-struct RefreshMeter {
-    std::array<double, 31> samples{};
-    size_t count = 0, next = 0;
-    void add(double interval) {
-        if (!(interval > 0.0) || interval > 0.25) return;
-        samples[next] = interval;
-        next = (next + 1) % samples.size();
-        count = std::min(count + 1, samples.size());
-    }
-    // 0 until enough intervals were seen.
-    double period() const {
-        if (count < 8) return 0.0;
-        std::array<double, 31> sorted = samples;
-        std::sort(sorted.begin(), sorted.begin() + static_cast<long>(count));
-        return sorted[count / 2];
-    }
-};
-
 // A Diesel Engine game's Session: the exe's MAIN task (the scripts on Squirrel) stepped at the frame
 // rate the game sets, its draw list (sprites, text, movies) drawn each frame, its sounds and movies'
 // sound through the mixer, the platform's input fed to Mware's keyboard and mouse, the app menu's
@@ -93,7 +72,7 @@ public:
         }
         startHost();
         if (host_->state() == diesel::ScriptHost::State::Failed) fail("Diesel: " + host_->lastError());
-        last_ = std::chrono::steady_clock::now();
+        display_.start(clockNow());
     }
 
     Engine engine() const override { return Engine::Diesel; }
@@ -105,14 +84,12 @@ public:
     void setLog(std::function<void(const std::string&)> log) override { log_ = std::move(log); }
 
     void frame(int width, int height, GLuint target) override {
-        auto now = std::chrono::steady_clock::now();
-        double dt = std::chrono::duration<double>(now - last_).count();
-        last_ = now;
-        refresh_.add(dt);
+        const double dt = display_.advance(clockNow());
         host_->setMonitorSize(width, height);  // the display GetActiveMonitorInfo answers with
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;
-        int steps = static_cast<int>(accumulator_ * rate);
+        // (Where smooth motion shows the time itself, its frames need not keep to the refreshes.)
+        int steps = framesDue(accumulator_, dt, 1.0 / rate, smooth_ && fasterDisplay() ? 0 : display_.period(), sinceStep_);
         accumulator_ -= steps / static_cast<double>(rate);
         if (steps > 4) {
             steps = 4;  // after a stall, do not try to catch up
@@ -219,17 +196,18 @@ public:
         }
     }
 
+    bool fasterDisplay() const {
+        const double period = display_.period();
+        return period > 0.0 && period * std::max(1, host_->frameRate()) < 0.9;
+    }
+
     // Whether the picture `f` of the way to the next frame can be shown: the host has the preview of
     // the frame on screen, the last step laid it out, and the frame takes no screen capture, last-frame
     // copy or target copy (those are the frame's own pictures). Near 0 the frame itself is shown, and
     // so it is on every refresh of a display no faster than the game (`checkRate`: measured from the
     // calls; a 60 Hz display shows exactly what it shows with smooth motion off).
     bool canShowBetween(float f, bool checkRate) const {
-        if (checkRate) {
-            double period = refresh_.period();
-            int rate = std::max(1, host_->frameRate());
-            if (period <= 0.0 || period * rate >= 0.9) return false;
-        }
+        if (checkRate && !fasterDisplay()) return false;
         return smooth_ && rebootSteps_ == 0 && renderer_ && !freshRenderer_ && !frozen_ && f >= 1.0f / 64.0f &&
                host_->previewReady() && drawnSerial_ == host_->layoutSerial() &&
                dieselr::Renderer::canDrawBetween(host_->drawItems(), host_->renderTargets());
@@ -251,7 +229,8 @@ public:
         } else {
             renderer_->tick();
         }
-        if (canShowBetween(f, true)) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
+        betweenShown_ = canShowBetween(f, true) ? f : 0;
+        if (betweenShown_ > 0) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
         else renderer_->showDrawn();
         renderer_->present(width, height, target);
         viewW_ = width;
@@ -260,6 +239,7 @@ public:
 
     // Counted on through a restart (the frames of the earlier runs and of the wait between them).
     uint64_t frameNumber() const override { return frameBase_ + host_->frameNumber(); }
+    double shownFrame() const override { return static_cast<double>(frameNumber()) + (smooth_ ? betweenShown_ : 0.0f); }
 
     // The platform's pointer and buttons, fed to Mware's mouse (Fitted: what a touch screen gives is
     // made to read as a mouse would).
@@ -571,7 +551,11 @@ private:
 
     // The host's fonts stand for the Windows fonts a game names by family (MS PGothic, ...).
     void addSystemFonts() {
-        if (!options_.fallbackFont.empty()) host_->addSystemFont(std::make_shared<const Bytes>(options_.fallbackFont));
+        if (!options_.fallbackFont.empty()) {
+            host_->addSystemFont(std::make_shared<const Bytes>(options_.fallbackFont));
+        } else if (!options_.fallbackFontFile.empty()) {
+            if (Bytes font = options_.takeFallbackFont(); !font.empty()) host_->addSystemFont(std::make_shared<const Bytes>(std::move(font)));
+        }
         for (const auto& dir : options_.fontDirectories) {
             std::error_code ec;
             for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
@@ -615,8 +599,9 @@ private:
     uint64_t frameBase_ = 0;
     std::vector<DevEval> evals_ = devEvals();
     std::function<void(const std::string&)> log_;
-    std::chrono::steady_clock::time_point last_;
-    RefreshMeter refresh_;
+    DisplayClock display_;
+    int sinceStep_ = 0;  // framesDue's
+    float betweenShown_ = 0;
     double accumulator_ = 0;
     // Smooth motion: on; the layout the renderer last drew (0: none); the last step laid nothing out.
     bool smooth_ = false;

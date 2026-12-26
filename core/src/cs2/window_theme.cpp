@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nyan/common/sjis.hpp"
+#include "nyan/common/words.hpp"
 #include "nyan/common/xml.hpp"
 #include "nyan/common/zlib_util.hpp"
 #include "nyan/cs2/fes_script.hpp"
@@ -20,12 +21,7 @@ namespace {
 // `#OBJECT` tables of an FE script: object name -> column name -> value text.
 using ObjectTable = std::map<std::string, std::map<std::string, std::string>>;
 
-std::vector<std::string> split(const std::string& line) {
-    std::vector<std::string> out;
-    std::istringstream in(line);
-    for (std::string t; in >> t;) out.push_back(t);
-    return out;
-}
+std::vector<std::string> split(const std::string& line) { return splitWords(line); }
 
 ObjectTable parseObjects(const std::string& text, std::vector<std::string>& lines) {
     ObjectTable table;
@@ -69,7 +65,7 @@ std::map<int32_t, FrameInfo> frameMap(const AssetIndex& assets, const std::strin
     auto ref = assets.find(image + ".hg3");
     if (!ref) return out;
     try {
-        HgImage img = HgImage::parse(ref->archive->read(*ref->entry));
+        const HgImage img = HgImage::open(ref->archive->openEntry(*ref->entry));  // the frame headers alone
         for (const auto& f : img.frames()) {
             out.emplace(static_cast<int32_t>(f.id), FrameInfo{f.offsetX, f.offsetY, static_cast<int32_t>(f.width),
                                                               static_cast<int32_t>(f.height)});
@@ -288,17 +284,26 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
         fallback = name;
         if (type == "NVSTRING") {
             L.novel = true;
+            for (const auto& line : lines) {
+                const auto tok = split(line);
+                if (tok.size() >= 2 && tok[0].starts_with("NVSTRING") && baseName(tok[1]) == name)
+                    L.returnBreaks = tok[0] != "NVSTRING";
+            }
             if (auto d = row.find("DIV"); d != row.end()) L.nameColumn = std::atoi(d->second.c_str());
         }
     }
     if (textObj.empty()) textObj = fallback.empty() ? "str" : fallback;
     L.textObject = textObj;
 
-    // Face plane: positioned at a window-image frame, sized like the face mask image's first frame.
+    // Face plane: positioned at a window-image frame, sized as its SIZE2 says (most name the face
+    // mask image's first frame).
     if (!facePlane.empty()) {
         FrameInfo fpl;
         if (frameRef(obj[facePlane]["POS2"], fpl)) {
             L.faceClip = {L.originX + fpl.x, L.originY + fpl.y, fpl.w, fpl.h};
+            FrameInfo size;
+            auto sz = obj[facePlane].find("SIZE2");
+            if (sz != obj[facePlane].end() && frameRef(sz->second, size)) L.faceClip.w = size.w, L.faceClip.h = size.h;
             // The mask: the MASK object of the face plane (`fmask $str902 ...`), else img01.
             std::string maskFile = stripExt(images[1]);
             for (const auto& [name, row] : obj) {
@@ -307,21 +312,19 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             }
             const auto& mask = framesOf(maskFile);
             auto m0 = mask.lower_bound(0);
-            // A mask frame that lies wholly outside the plane leaves the face unmasked within the
-            // plane: Amakano 1's sys_meswnd_fmask1 frame sits at (640,74) of its canvas, past the
-            // 220x240 face plane, and its faces show whole at the window's left on PC (fitted to
-            // the PC screenshots; the MASK object's own drawing is not decoded).
+            // The mask is one more picture of the plane, over the faces, where its frame sits in its
+            // canvas; its draw mode multiplies the alpha under it, inside its rectangle and the
+            // plane's (grisaia.exe 0x540390, Happiness 2's cs2.exe 0x64d550 -> 0x58e3c0). So Amakano
+            // 1's, whose frame sits past its 220x240 plane, does nothing, and its faces show whole
+            // within the plane, as on PC.
             if (m0 != mask.end()) {
                 const FrameInfo& f = m0->second;
-                if (f.x >= fpl.w || f.y >= fpl.h || f.x + f.w <= 0 || f.y + f.h <= 0) m0 = mask.end();
+                if (f.x >= L.faceClip.w || f.y >= L.faceClip.h || f.x + f.w <= 0 || f.y + f.h <= 0) m0 = mask.end();
             }
             if (m0 != mask.end()) {
                 L.faceMask = maskFile;
                 L.faceMaskId = m0->first;
-                // The mask frame's own offset within its canvas shifts the visible area.
-                L.faceClip.x += m0->second.x;
-                L.faceClip.y += m0->second.y;
-                L.faceClip.w = m0->second.w, L.faceClip.h = m0->second.h;
+                L.faceMaskRect = {L.faceClip.x + m0->second.x, L.faceClip.y + m0->second.y, m0->second.w, m0->second.h};
             }
         }
     }
@@ -429,13 +432,17 @@ const WindowLayout* WindowTheme::find(const std::string& style) const {
     return it != styles.end() ? &it->second : nullptr;
 }
 
-std::string decodeFes(ByteSpan file) {
+Bytes unpackFes(ByteSpan file) {
     ByteReader r(file, "FES header");
     if (r.fixedString(4) != "FES") fail("Not an FE script");
     uint32_t compressed = r.u32();
     uint32_t decompressed = r.u32();
     r.skip(4);
-    Bytes text = zlibInflate(r.span(compressed), decompressed);
+    return zlibInflate(r.span(compressed), decompressed);
+}
+
+std::string decodeFes(ByteSpan file) {
+    const Bytes text = unpackFes(file);
     std::string s(text.begin(), text.end());
     // Scripts are Shift-JIS, but some were saved as UTF-8 (Amakano 2's translated name entry,
     // Yukikoi's font names and `【$str1001】`); Shift-JIS text with non-ASCII bytes is almost
@@ -462,8 +469,7 @@ WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32
     std::vector<std::string> candidates;
     for (const auto& archive : assets.archives()) {
         for (const auto& entry : archive->entries()) {
-            std::string lower = AssetIndex::normalizeName(entry.name);
-            if (lower.ends_with(".xml")) candidates.push_back(entry.name);
+            if (AssetIndex::hasExtension(entry.name, ".xml")) candidates.push_back(entry.name);
         }
     }
     for (const auto& name : candidates) {

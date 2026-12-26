@@ -14,6 +14,7 @@
 
 #include "nyan/ig/interp_bytes.hpp"
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/globals.hpp"
 
 namespace nyan::ig {
@@ -1238,11 +1239,14 @@ void pagesFrame(Game& g, const PagesParams& p) {
 void hiverTimeline(Game& g, CreditsHiverRoll& o, const Names& n) {
     const uint32_t now = g.now();
     if (o.rolling != 0) {
-        auto pos = [now](uint32_t start) { return scaled(now, start, 0xad0, 39000); };
-        if (o.roll < 2) o.rollPos[0] = pos(o.rollStart[0]);
-        if (o.roll > 0 && o.roll < 3) o.rollPos[1] = pos(o.rollStart[1]);
-        if (o.roll > 1 && o.roll < 4) o.rollPos[2] = pos(o.rollStart[2]);
-        if (o.roll == 3) o.rollPos[3] = pos(o.rollStart[3]);
+        auto scroll = [&](size_t i, uint32_t start) {
+            o.rollPos[i] = scaled(now, start, 0xad0, 39000);
+            o.rollAt[i] = static_cast<float>(static_cast<double>(now - start) * 0xad0 / 39000);
+        };
+        if (o.roll < 2) scroll(0, o.rollStart[0]);
+        if (o.roll > 0 && o.roll < 3) scroll(1, o.rollStart[1]);
+        if (o.roll > 1 && o.roll < 4) scroll(2, o.rollStart[2]);
+        if (o.roll == 3) scroll(3, o.rollStart[3]);
     }
     // A veil-out step pair (stamp, then fade): returns true when the veil is gone.
     auto veilOut = [&](int32_t d) {
@@ -1397,12 +1401,27 @@ void hiverRollFrame(Game& g, const Names& n) {
     }
 }
 
+// Smooth motion's note of a roll's draw (Game::track): the same window with the fraction of a pixel `at` has over `pos`,
+// taken where the scroll is (the top edge while the roll comes in, the source's row after it).
+Track rollTrack(int index, int32_t pos, float at, int32_t x, int32_t top, int32_t w, int32_t h, int32_t sy) {
+    const auto f = [](int32_t v) { return static_cast<float>(v); };
+    const float more = at - f(pos);
+    Track note{.key = trackKey(TrackedThing::Roll, index)};
+    if (!(more >= 0.0f && more < 1.0f)) return note;
+    if (pos < 0x2d0) note.pose = Pose{f(x), f(top) - more, f(w), f(h) + more, 0, 0, f(w), f(h) + more, 255};
+    else if (h == 0x2d0) note.pose = Pose{f(x), 0, f(w), f(h), 0, f(sy) + more, f(w), f(h), 255};
+    else note.pose = Pose{f(x), 0, f(w), f(h) - more, 0, f(sy) + more, f(w), f(h) - more, 255};
+    return note;
+}
+
 // One roll of the rolling credits (sh FUN_10016120, sp FUN_10014470): `pos` pixels scrolled up from the
 // bottom. Below 0x2d0 its top part at the bottom of the screen, up to `pivot` (0x801; sp's last roll 0x515)
 // a 0x2d0-high window of it, past that its bottom part shrinking from the top, (0xad0 - pos) high (sp's last
 // roll keeps 0x2d0); DrawLayerXYWHAlpha(frame, roll, dst (x, top, w, h) src (0, sy, w, h), 0xff). Returns
-// true when it is past the pivot (the caller then starts the next roll).
-bool drawRoll(Game& g, MiscLayer& roll, int32_t pos, int32_t x, int32_t w, int32_t pivot, bool lastKeepsHeight) {
+// true when it is past the pivot (the caller then starts the next roll). `index` and `at` (`pos` with its fraction) are
+// smooth motion's (Game::track).
+bool drawRoll(Game& g, MiscLayer& roll, int32_t pos, int32_t x, int32_t w, int32_t pivot, bool lastKeepsHeight, int index,
+              float at) {
     int32_t top = 0, sy = 0, h = 0x2d0;
     bool past = false;
     if (pos < 0x2d0) {
@@ -1415,7 +1434,9 @@ bool drawRoll(Game& g, MiscLayer& roll, int32_t pos, int32_t x, int32_t w, int32
         sy = pos - 0x2d0;
         h = lastKeepsHeight ? 0x2d0 : 0xad0 - pos;
     }
+    const size_t n = g.opCount();
     drawLayerXYWHAlpha(g, roll, x, top, w, h, 0, sy, w, h, 0xff);
+    g.track(n, rollTrack(index, pos, at, x, top, w, h, sy));
     return past;
 }
 
@@ -1433,17 +1454,22 @@ void hiverRollDraw(Game& g) {
         // Roll i is on screen while i <= byte 3 <= i + 1 (re-read after the roll before it moved it on).
         const int32_t pos = o.rollPos[static_cast<size_t>(i)];
         if (pos >= 0xad0 || o.roll < i || o.roll > i + 1) continue;
-        if (drawRoll(g, o.rolls[static_cast<size_t>(i)], pos, 0x44, 0x23c, 0x801, false) && o.roll == i) {
+        if (drawRoll(g, o.rolls[static_cast<size_t>(i)], pos, 0x44, 0x23c, 0x801, false, i,
+                     o.rollAt[static_cast<size_t>(i)]) &&
+            o.roll == i) {
             o.roll = static_cast<int8_t>(i + 1);
             o.rollStart[static_cast<size_t>(i + 1)] = g.now();  // +0x44 / +0x48 / +0x4c
         }
     }
     const int32_t pos = o.rollPos[3];
     if (pos < 0xad0 && o.roll > 2 && o.roll < 5) {
-        if (pos < 0x2d0)
+        const bool in = pos < 0x2d0;
+        const size_t n = g.opCount();
+        if (in)
             drawLayerXYWHAlpha(g, o.rolls[3], 0x44, 0x2d0 - pos, 0x23c, pos, 0, 0, 0x23c, pos, 0xff);
         else
             drawLayerXYWHAlpha(g, o.rolls[3], 0x44, 0, 0x23c, 0x2d0, 0, pos - 0x2d0, 0x23c, 0x2d0, 0xff);
+        g.track(n, rollTrack(3, pos, o.rollAt[3], 0x44, in ? 0x2d0 - pos : 0, 0x23c, in ? pos : 0x2d0, in ? 0 : pos - 0x2d0));
     }
 }
 
@@ -1483,12 +1509,15 @@ void printempsRollFrame(Game& g, const Names& n) {
         break;
     }
     case 2: {  // FUN_10014e10
-        auto pos = [&g](uint32_t start) { return scaled(g.now(), start, 0xad0, 0xe06a); };
-        if (o.roll < 2) o.rollPos[0] = pos(o.t0);
-        if (o.roll > 0 && o.roll < 3) o.rollPos[1] = pos(o.rollStart[0]);
-        if (o.roll > 1 && o.roll < 4) o.rollPos[2] = pos(o.rollStart[1]);
-        if (o.roll > 2 && o.roll < 5) o.rollPos[3] = pos(o.rollStart[2]);
-        if (o.roll == 4) o.rollPos[4] = pos(o.rollStart[3]);
+        auto scroll = [&](size_t i, uint32_t start) {
+            o.rollPos[i] = scaled(g.now(), start, 0xad0, 0xe06a);
+            o.rollAt[i] = static_cast<float>(static_cast<double>(g.now() - start) * 0xad0 / 0xe06a);
+        };
+        if (o.roll < 2) scroll(0, o.t0);
+        if (o.roll > 0 && o.roll < 3) scroll(1, o.rollStart[0]);
+        if (o.roll > 1 && o.roll < 4) scroll(2, o.rollStart[1]);
+        if (o.roll > 2 && o.roll < 5) scroll(3, o.rollStart[2]);
+        if (o.roll == 4) scroll(4, o.rollStart[3]);
         break;
     }
     case 10:  // FUN_10014f00
@@ -1563,7 +1592,8 @@ void printempsRollDraw(Game& g) {
             const int32_t pos = o.rollPos[static_cast<size_t>(i)];
             if (pos >= 0xad0 || o.roll < i || o.roll > i + 1) continue;  // i <= byte 1 <= i + 1
             const bool last = i == 4;
-            if (drawRoll(g, o.rolls[static_cast<size_t>(i)], pos, 0xfa, 0x118, last ? 0x515 : 0x801, last) &&
+            if (drawRoll(g, o.rolls[static_cast<size_t>(i)], pos, 0xfa, 0x118, last ? 0x515 : 0x801, last, i,
+                         o.rollAt[static_cast<size_t>(i)]) &&
                 o.roll == i) {
                 o.roll = static_cast<int8_t>(i + 1);
                 if (!last) {

@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,10 @@ struct TextBitmap {
     int textureWidth = 0, textureHeight = 0;  // powers of two
     std::vector<uint32_t> argb;                // textureWidth * textureHeight, 0xAARRGGBB
     uint64_t version = 0;
+    // One number per row, for whoever keeps an earlier bitmap: where the same row of two bitmaps this wide has one
+    // number, it holds the same texels, so only the others need be copied or uploaded. (Different numbers tell nothing,
+    // nor does one number at two different rows.)
+    std::vector<uint64_t> rows;
 };
 
 // Pixels the core holds rather than a file: a save file's thumbnail as GDI+ decodes it (LoadImageLayerFromStream,
@@ -57,6 +62,24 @@ struct LayerSource {
     int width = 0, height = 0;  // the layer's size (CreateLayer's, or the picture's): sets the texture size
 };
 
+// The place and alpha of a draw as numbers with fractions, for smooth motion's pictures between two frames.
+struct Pose {
+    float dx = 0, dy = 0, dw = 0, dh = 0, sx = 0, sy = 0, sw = 0, sh = 0, alpha = 0;
+    bool operator==(const Pose&) const = default;
+};
+
+// What smooth motion (smooth.hpp) needs to know of a draw that moves: Nyanroid's own note beside the call, which the
+// frame itself never reads. A draw without one can only have its alpha mixed, with a draw of the same picture at the
+// same place.
+struct Track {
+    uint64_t key = 0;      // the thing that moves, and the run of its motion: two frames' draws with one key are one
+                           // motion at two times (0: no note)
+    uint64_t from = 0;     // a motion's first frame: the key the thing had while it stood where the motion starts
+    uint64_t onto = 0;     // a motion's last frame, when it goes round again from where it ends: the next run's key
+    bool guarded = false;  // the key names the thing only: a step too large for motion (smooth.cpp) is a jump
+    std::optional<Pose> pose;  // where the motion is before the game rounds it to whole pixels
+};
+
 // One DrawLayer* call (Himorogi DrawLayer 0x10005b00, DrawLayerXY, DrawLayerXYWH, DrawLayerXYWHAlpha):
 // destination and source rectangles in frame pixels and texture pixels, and the alpha the layer draws
 // with (its stored byte: the *Alpha exports set it, the others reuse it).
@@ -65,6 +88,7 @@ struct DrawOp {
     int32_t dx = 0, dy = 0, dw = 0, dh = 0;
     int32_t sx = 0, sy = 0, sw = 0, sh = 0;
     uint8_t alpha = 0xff;
+    Track track;  // smooth motion's note; nothing the frame shows
 };
 
 // One frame as the PC builds it in the back buffer.
@@ -75,6 +99,7 @@ struct Frame {
     // clamp(256 - progress, 0, 255) with progress = ((now - start) << 8) / duration.
     bool transition = false;
     uint8_t transitionAlpha = 0;
+    float transitionFine = 0;  // smooth motion's note, as Track is: 256 - progress before its rounding and clamp
     // The frame end captures the finished back buffer as the next snapshot (a transition begun this
     // frame: 10009900..1000994f), and drops the old one when a transition is done (1000974c..).
     bool captureSnapshot = false;

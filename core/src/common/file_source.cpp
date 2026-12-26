@@ -53,6 +53,21 @@ void FdFile::readAt(uint64_t offset, void* dst, size_t length) const {
     }
 }
 
+void SpanFile::readAt(uint64_t offset, void* dst, size_t length) const {
+    if (offset > data_.size() || length > data_.size() - offset) fail("Read past the end of the data");
+    if (length) std::memcpy(dst, data_.data() + offset, length);
+}
+
+void PagedBytes::turnTo(size_t page) const {
+    auto it = pages_.find(page);
+    if (it == pages_.end()) {
+        const size_t at = page * kPage;
+        if (at >= size_) fail("Read past the end of a file");
+        it = pages_.emplace(page, file_.readAt(at, std::min(kPage, size_ - at))).first;
+    }
+    page_ = page, bytes_ = it->second.data();
+}
+
 std::string GameFolder::resolve(const std::string& name) const {
     std::string want = toLowerAscii(name);
     for (const auto& entry : list()) {

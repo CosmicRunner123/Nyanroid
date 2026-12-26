@@ -29,8 +29,8 @@ android {
         }
         minSdk = 27  // Android 8.1, the first with a dependable AAudio; newer calls check the version
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.4.0"
+        versionCode = 12
+        versionName = "0.4.1"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

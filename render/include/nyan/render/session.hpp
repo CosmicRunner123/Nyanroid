@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -27,6 +28,13 @@ public:
     struct Options {
         size_t textureBudgetBytes = 384u * 1024 * 1024;
         Bytes fallbackFont;  // used if the game ships no font
+        std::string fallbackFontFile;  // the same as a file, read only when it is needed
+        Bytes takeFallbackFont() {
+            if (fallbackFont.empty() && !fallbackFontFile.empty()) {
+                if (auto f = FdFile::open(fallbackFontFile)) return f->readAll();
+            }
+            return std::move(fallbackFont);
+        }
         std::string saveDirectory;  // this game's saves; empty = not kept between runs
         std::vector<std::string> fontDirectories;  // extra fonts (Windows system fonts the user supplied)
     };
@@ -62,6 +70,13 @@ public:
     virtual void renderFrame(int width, int height, GLuint target = 0) = 0;
     // The game's frame counter (60 Hz), which captures and scripted input are timed by.
     virtual uint64_t frameNumber() const = 0;
+
+    // The moment of the game the picture last shown is of, in game frames: frameNumber(), and with smooth motion the
+    // part of the way to the next. For measuring how evenly motion is shown.
+    virtual double shownFrame() const { return static_cast<double>(frameNumber()); }
+    // The clock frame() reads (steady_clock's now); a test gives its own, to run a display's refreshes in its own time.
+    using Time = std::chrono::steady_clock::time_point;
+    void setClock(std::function<Time()> clock) { clock_ = std::move(clock); }
 
     // Smooth motion: at each display refresh between two of the game's frames, frame() shows the
     // picture that far between them (the engine's own states, not an image guess), so motion follows
@@ -129,6 +144,12 @@ public:
         int hotX = 0, hotY = 0;
     };
     virtual const Cursor* cursor() { return nullptr; }
+
+protected:
+    Time clockNow() const { return clock_ ? clock_() : std::chrono::steady_clock::now(); }
+
+private:
+    std::function<Time()> clock_;
 };
 
 // Creates the session for the game in `folder`, of the engine detectEngine() finds there.

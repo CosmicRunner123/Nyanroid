@@ -10,12 +10,17 @@ namespace nyan {
 // CPU time a frame, the whole frame's mean and worst, the worst frame's phases, and the longest any
 // frame took by the clock (with its waits for other threads). A phase inside
 // another counts for itself alone, so the phases add up to the frame. Other threads are not counted.
+// Before them, one line for the start: each part's time by the clock (and the main thread's CPU time),
+// from startBegins() to the first picture.
 class PhaseTimes {
 public:
     enum Phase { Step, Emote, Load, Look, Draw, Pose, Picture, Count };
 
     static bool on();
     static void frameDone(uint64_t frame);  // a picture was drawn: the frame's phases are complete
+
+    static void startBegins();                // a session is being made
+    static void startPart(const char* name);  // the time since the last call (or the begin) was for this
 
     class Scope {
     public:

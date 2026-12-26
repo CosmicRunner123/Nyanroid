@@ -38,8 +38,9 @@ public:
     // Sounds that are already fading out to stop are left alone.
     void setVolume(Bus bus, int channel, float volume, uint32_t ms = 0, float from = -1);
     // A second factor on a channel, apart from its volume: the engine's level for the sound (its
-    // sound part's settings, ducking, skipping), faded over `ms`. Each new sound starts at 1.
-    void setGain(Bus bus, int channel, float gain, uint32_t ms = 0);
+    // sound part's settings, ducking, skipping), faded over `ms`. Each new sound starts at 1. With
+    // `alone` it stands in for the bus's volume too, until the next setGain.
+    void setGain(Bus bus, int channel, float gain, uint32_t ms = 0, bool alone = false);
     // Stereo pan of a channel, -100 (left) .. 100 (right), as the engine's DirectSound pan
     // (grisaia.exe 0x4a2ca0): the far side plays at (100 - |pan|)%, the near side at full volume.
     void setPan(Bus bus, int channel, int pan);

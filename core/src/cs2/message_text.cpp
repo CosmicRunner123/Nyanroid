@@ -486,6 +486,61 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
     return msg;
 }
 
+std::string logText(std::string_view raw, bool utf8, bool escapes) {
+    std::string out;
+    const auto lower = [&](size_t k) { return k < raw.size() ? static_cast<char>(raw[k] | 0x20) : '\0'; };
+    // A number after a code (0x730060): a sign, decimal or 0x hex, and one `;`.
+    const auto number = [&](size_t k) {
+        if (k < raw.size() && (raw[k] == '+' || raw[k] == '-')) ++k;
+        if (k + 1 < raw.size() && raw[k] == '0' && lower(k + 1) == 'x') {
+            for (k += 2; k < raw.size() && std::isxdigit(static_cast<unsigned char>(raw[k]));) ++k;
+        } else {
+            while (k < raw.size() && std::isdigit(static_cast<unsigned char>(raw[k]))) ++k;
+        }
+        return k < raw.size() && raw[k] == ';' ? k + 1 : k;
+    };
+    for (size_t i = 0; i < raw.size();) {
+        const auto c = static_cast<uint8_t>(raw[i]);
+        if (!utf8 && ((c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC)) && i + 1 < raw.size()) {
+            out.append(raw.substr(i, 2));
+            i += 2;
+            continue;
+        }
+        if (c != '\\' || i + 1 >= raw.size()) {
+            out += raw[i++];
+            continue;
+        }
+        const char e = raw[i + 1] == '@' ? '@' : lower(i + 1);
+        size_t end = i;  // past the code when it goes
+        if (escapes) {
+            if (e == '@') end = i + 2;
+            else if (e == 'r') end = i + 2 < raw.size() && raw[i + 2] == '\\' && lower(i + 3) == 'n' ? i + 4 : i + 2;
+        } else if (e == '@' || e == 'n') {
+            end = i + 2;
+        } else if (e == 'c') {
+            end = number(lower(i + 2) == 'r' || lower(i + 2) == 's' ? i + 3 : i + 2);
+        } else if (e == 'f') {
+            const char f = lower(i + 2);
+            if (f == 'r') end = number(i + 3);
+            else if (f == 'n' || f == 's' || f == 'l') {
+                end = f != 'n' && lower(i + 3) == f ? i + 4 : i + 3;
+                if (end < raw.size() && raw[end] == ';') ++end;
+            } else end = number(i + 2);
+        } else if (e == 'p') {
+            const char p = lower(i + 2);
+            end = p == 'c' || p == 'l' || p == 'r' ? i + 3 : i + 2;
+        } else if (e == 'w' || e == 'x' || e == 'y') {
+            end = number(i + 2);
+        }
+        if (end == i) {  // it stays, its character with it (`\[`, `\\`)
+            out.append(raw.substr(i, 2));
+            end = i + 2;
+        }
+        i = end;
+    }
+    return out;
+}
+
 std::string cleanLabel(std::string_view raw, bool utf8) {
     return parseMessage(raw, utf8).plain();
 }

@@ -71,6 +71,10 @@ if(BUILD_TESTING)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
   target_include_directories(nyan_luca_tests PRIVATE core/src)
   add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)
+  # The display clock every engine's session paces by (header only: no GPU).
+  add_executable(nyan_pacing_tests tests/pacing_tests.cpp)
+  target_include_directories(nyan_pacing_tests PRIVATE render/include)
+  add_test(NAME nyan_pacing_tests COMMAND nyan_pacing_tests)
 
   # The renderer's message layout, on made-up text: an OpenGL ES context from SDL's offscreen
   # driver (the desktop player's SDL); without one the tests are skipped.

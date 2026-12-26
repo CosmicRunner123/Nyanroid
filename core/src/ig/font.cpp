@@ -712,8 +712,8 @@ void FontLibrary::add(Bytes data) {
     auto shared = std::make_shared<const Bytes>(std::move(data));
     const int count = shared->size() >= 12 ? stbtt_GetNumberOfFonts(shared->data()) : 0;
     if (count <= 0) fail("not a TrueType or OpenType font");  // C: Nyanroid's reader (FontFace)
-    std::vector<std::unique_ptr<FontFace>> faces;
-    for (int i = 0; i < count; ++i) faces.push_back(std::unique_ptr<FontFace>(new FontFace(shared, i)));
+    std::vector<std::shared_ptr<const FontFace>> faces;
+    for (int i = 0; i < count; ++i) faces.push_back(std::shared_ptr<const FontFace>(new FontFace(shared, i)));
     for (auto& f : faces) faces_.push_back(std::move(f));
 }
 
@@ -751,6 +751,34 @@ uint64_t nextVersion() {
     return ++counter;
 }
 
+// TextBitmap::rows' number of a row that is one colour from end to end.
+constexpr uint64_t filledRow(uint32_t argb) { return uint64_t{1} << 63 | argb; }
+
+// The bitmaps text layers gave up for a changed one while a draw still held them, newest last: free again once the draws
+// have moved on, a frame or two later. (A layer's own come back to it: the one with the fewest rows to bring up.)
+thread_local std::vector<std::shared_ptr<TextBitmap>> spareBitmaps;
+constexpr size_t kSpares = 4;
+
+void leaveSpare(std::shared_ptr<TextBitmap> bitmap) {
+    if (spareBitmaps.size() >= kSpares) spareBitmaps.erase(spareBitmaps.begin());
+    spareBitmaps.push_back(std::move(bitmap));
+}
+
+std::shared_ptr<TextBitmap> takeSpare(const TextBitmap& like) {
+    size_t best = spareBitmaps.size(), fewest = SIZE_MAX;
+    for (size_t i = 0; i < spareBitmaps.size(); ++i) {
+        const TextBitmap& b = *spareBitmaps[i];
+        if (spareBitmaps[i].use_count() != 1 || b.textureWidth != like.textureWidth || b.rows.size() != like.rows.size()) continue;
+        size_t apart = 0;
+        for (size_t y = 0; y < b.rows.size(); ++y) apart += b.rows[y] != like.rows[y];
+        if (apart < fewest) best = i, fewest = apart;
+    }
+    if (best == spareBitmaps.size()) return nullptr;
+    std::shared_ptr<TextBitmap> b = std::move(spareBitmaps[best]);
+    spareBitmaps.erase(spareBitmaps.begin() + static_cast<ptrdiff_t>(best));
+    return b;
+}
+
 // D3D9Layer's texture size (0x100027b0): the smallest power of two at or above the size (at least 1).
 int powerOfTwo(int v) {
     int p = 1;
@@ -763,6 +791,12 @@ struct Rect {
 };
 
 }  // namespace
+
+namespace {
+thread_local int frozenLayers = 0;  // TextLayer::Frozen objects alive on this thread
+}
+TextLayer::Frozen::Frozen() { ++frozenLayers; }
+TextLayer::Frozen::~Frozen() { --frozenLayers; }
 
 struct TextLayer::State {
     std::shared_ptr<TextBitmap> bitmap;
@@ -777,9 +811,25 @@ struct TextLayer::State {
     bool vertical = false;           // Font+0x58
     std::vector<uint8_t> glyphBuffer;  // Font+0x50: lfHeight^2 * 4 bytes, shared by every glyph
 
-    // The pixels, copied first if a draw still holds them.
+    // The pixels, in a bitmap no draw holds. A layer's is megabytes and typed text changes it many times a second, a few
+    // rows at a time: one that draws have let go of (spareBitmaps) is brought up to date by the rows it differs in.
     TextBitmap& writable() {
-        if (bitmap.use_count() > 1) bitmap = std::make_shared<TextBitmap>(*bitmap);
+        if (bitmap.use_count() > 1) {
+            std::shared_ptr<TextBitmap> next = takeSpare(*bitmap);
+            if (next) {
+                const size_t w = static_cast<size_t>(bitmap->textureWidth);
+                for (size_t y = 0; y < bitmap->rows.size(); ++y) {
+                    if (next->rows[y] == bitmap->rows[y]) continue;
+                    std::copy_n(bitmap->argb.data() + y * w, w, next->argb.data() + y * w);
+                    next->rows[y] = bitmap->rows[y];
+                }
+                next->version = bitmap->version;
+            } else {
+                next = std::make_shared<TextBitmap>(*bitmap);
+            }
+            leaveSpare(std::move(bitmap));
+            bitmap = std::move(next);
+        }
         return *bitmap;
     }
 };
@@ -792,6 +842,7 @@ TextLayer::TextLayer(int width, int height, const FontLibrary* fonts, const Font
     bm->textureWidth = powerOfTwo(width);
     bm->textureHeight = powerOfTwo(height);
     bm->argb.assign(static_cast<size_t>(bm->textureWidth) * static_cast<size_t>(bm->textureHeight), 0);
+    bm->rows.assign(static_cast<size_t>(bm->textureHeight), filledRow(0));
     bm->version = nextVersion();
     state_->bitmap = std::move(bm);
     // InstantiationLayer's SetFont with the default LOGFONT (lfHeight -32, the DLL's default face): every
@@ -801,6 +852,7 @@ TextLayer::TextLayer(int width, int height, const FontLibrary* fonts, const Font
 }
 
 void TextLayer::setFont(const FontRequest& request) {
+    if (frozenLayers) return;
     // The "SetFont" command (0x10001545): the LOGFONTW (0x17 dwords) copied to ext+0x18, then Font::SetFont
     // (0x10001810, vtable slot 0) with (lfFaceName ext+0x34, lfHeight, lfItalic != 0, 0, 1); its result (1, or 0
     // when operator new fails) is returned and read by no caller. Only lfHeight, lfItalic and lfFaceName are used.
@@ -830,6 +882,7 @@ void TextLayer::setFont(const FontRequest& request) {
 }
 
 void TextLayer::setTextPos(int x, int y) {
+    if (frozenLayers) return;
     // "SetTextPos" (0x1000144f): ext+0x7c = a, ext+0x80 = b; returns 1.
     state_->penX = x;
     state_->penY = y;
@@ -842,14 +895,19 @@ void TextLayer::textPos(int& x, int& y) const {
 }
 
 // "SetTextColor" (0x100014b7): ext+0x10 = a, all 32 bits (the glyph blit takes its RGB); returns 1.
-void TextLayer::setTextColor(uint32_t argb) { state_->colour = argb; }
+void TextLayer::setTextColor(uint32_t argb) {
+    if (!frozenLayers) state_->colour = argb;
+}
 
 // "SetShadowColor" (0x100014fe): ext+0x14 = a; returns 1. Only "GetShadowColor" (0x10001526, no caller) reads it.
-void TextLayer::setShadowColor(uint32_t argb) { state_->shadow = argb; }
+void TextLayer::setShadowColor(uint32_t argb) {
+    if (!frozenLayers) state_->shadow = argb;
+}
 
 const std::u16string& TextLayer::text() const { return state_->text; }
 
 void TextLayer::addText(const std::u16string& units) {
+    if (frozenLayers) return;
     State& s = *state_;
     // Hiver's fan patch: the AppendTextA detour (UIF 0x1001d7ce..0x1001d7d4) clears Font+0x58 before every
     // call, and AppendTextA is Script.dll's only way to AddText.
@@ -870,6 +928,7 @@ void TextLayer::addText(const std::u16string& units) {
     const int x0 = s.penX, y0 = s.penY;
     int x = x0, y = y0;
     TextBitmap* bm = nullptr;  // made writable at the first blit
+    uint64_t rowsNow = 0;      // the number of the rows this call changes (TextBitmap::rows)
     // Printemps and Ete: the two branches to 0x10001fce run into the localiser's cave JMP (FontPatches::
     // caveCoversJoin; E9 2F 50 01 00 at 0x10001fcc): the CPU runs PUSH EAX, then ADD [EAX],EAX at 0x10001fcf with
     // EAX the unit's code as the loop left it (0xd for CR, 0 for LF, 0x3000), an address in the first 64 KB,
@@ -943,10 +1002,14 @@ void TextLayer::addText(const std::u16string& units) {
                 // table[level] << 24 | colour's RGB. The source row starts at row * pitch + src.l and the column
                 // index starts at src.l too (0x10002348, 0x10002364), so a glyph clipped at the left edge reads
                 // 2 * src.l onwards, past its row at the end (the padding, the next row, or older bytes).
-                if (!bm) bm = &s.writable();
+                if (!bm) {
+                    bm = &s.writable();
+                    rowsNow = nextVersion();
+                }
                 const uint32_t rgb = s.colour & 0xffffff;
                 const std::vector<uint8_t>& buf = s.glyphBuffer;
                 for (int row = src.t, dy = dst.t; row < src.b; ++row, ++dy) {
+                    bm->rows[static_cast<size_t>(dy)] = rowsNow;
                     const size_t from = static_cast<size_t>(row) * pitch + static_cast<size_t>(src.l);
                     uint32_t* out = bm->argb.data() + static_cast<size_t>(dy) * static_cast<size_t>(w) + static_cast<size_t>(dst.l);
                     for (int col = src.l; col < src.r; ++col) {
@@ -968,6 +1031,7 @@ void TextLayer::addText(const std::u16string& units) {
 }
 
 void TextLayer::clear() {
+    if (frozenLayers) return;
     // TextClear (0x10001622): the text (ext+0x0c) is freed, the pen goes to (0, 0), and the layer's own command
     // gets "FillRect" with the text colour's RGB (0x100017c0), which falls to D3D9Layer's FillRect: every texel is
     // that colour at alpha 0. Its result (FillRect's != 0) is read by no caller.
@@ -977,9 +1041,15 @@ void TextLayer::clear() {
 }
 
 void TextLayer::fill(uint32_t argb) {
+    if (frozenLayers) return;
     // D3D9Layer FillRect (0x100021b6 -> 0x10003066): every texel of the whole texture, the rectangle ignored.
     TextBitmap& bm = state_->writable();
-    std::fill(bm.argb.begin(), bm.argb.end(), argb);
+    const size_t w = static_cast<size_t>(bm.textureWidth);
+    for (size_t y = 0; y < bm.rows.size(); ++y) {
+        if (bm.rows[y] == filledRow(argb)) continue;
+        std::fill_n(bm.argb.begin() + static_cast<ptrdiff_t>(y * w), w, argb);
+        bm.rows[y] = filledRow(argb);
+    }
     bm.version = nextVersion();
 }
 

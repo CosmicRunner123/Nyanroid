@@ -167,21 +167,12 @@ std::optional<GameFiles::Found> resolve(const GameFiles& files, const std::strin
 
 namespace {
 
-// An archive entry's bytes held in memory: reads as the entry's EntryFile does (iga_archive.cpp), the same bounds test.
-class HeldEntry final : public RandomAccessFile {
-public:
-    explicit HeldEntry(std::shared_ptr<const Bytes> bytes) : bytes_(std::move(bytes)) {}
-    uint64_t size() const override { return bytes_->size(); }
-    void readAt(uint64_t offset, void* dst, size_t length) const override {
-        if (offset > bytes_->size() || length > bytes_->size() - offset) fail("Read past the end of an archive entry");
-        std::copy_n(bytes_->data() + offset, length, static_cast<uint8_t*>(dst));
-    }
-
-private:
-    std::shared_ptr<const Bytes> bytes_;
-};
-
 }  // namespace
+
+void HeldFile::readAt(uint64_t offset, void* dst, size_t length) const {
+    if (offset > bytes_->size() || length > bytes_->size() - offset) fail("Read past the end of an archive entry");
+    std::copy_n(bytes_->data() + offset, length, static_cast<uint8_t*>(dst));
+}
 
 struct GameFiles::ReadAhead {
     enum class State { Queued, Reading, Ready, Failed };
@@ -189,6 +180,8 @@ struct GameFiles::ReadAhead {
         State state = State::Queued;
         const IgaArchive* archive = nullptr;
         std::shared_ptr<const Bytes> bytes;
+        Inspect inspect = nullptr;
+        std::shared_ptr<const void> facts;
         std::list<const IgaEntry*>::iterator lru;  // with Ready: its place in `order`
     };
 
@@ -214,13 +207,14 @@ struct GameFiles::ReadAhead {
         thread.join();
     }
 
-    void add(const IgaArchive* archive, const IgaEntry* entry) {
+    void add(const IgaArchive* archive, const IgaEntry* entry, Inspect inspect) {
         std::lock_guard lock(m);
         if (entry->size > budget / 4 || items.count(entry)) return;
         constexpr size_t kQueueMax = 64;
         if (queue.size() >= kQueueMax) return;
         Item& it = items[entry];
         it.archive = archive;
+        it.inspect = inspect;
         queue.push_back(entry);
         cv.notify_all();
     }
@@ -247,7 +241,7 @@ struct GameFiles::ReadAhead {
         }
         order.splice(order.end(), order, it->second.lru);
         ++hits;
-        return std::make_shared<HeldEntry>(it->second.bytes);
+        return std::make_shared<HeldFile>(it->second.bytes, it->second.facts);
     }
 
     void run() {
@@ -260,10 +254,13 @@ struct GameFiles::ReadAhead {
             Item& item = items[entry];
             item.state = State::Reading;
             const IgaArchive* archive = item.archive;
+            const Inspect inspect = item.inspect;
+            std::shared_ptr<const void> facts;
             lock.unlock();
             std::shared_ptr<const Bytes> bytes;
             try {
                 bytes = std::make_shared<const Bytes>(archive->read(*entry));
+                if (inspect) facts = inspect(*bytes);
             } catch (const std::exception&) {
             }
             lock.lock();
@@ -271,6 +268,7 @@ struct GameFiles::ReadAhead {
             if (bytes) {
                 done.state = State::Ready;
                 done.bytes = std::move(bytes);
+                done.facts = std::move(facts);
                 held += done.bytes->size();
                 done.lru = order.insert(order.end(), entry);
                 // Over the budget: the least recently opened go (never the one just read).
@@ -324,11 +322,11 @@ GameFiles::ReadAhead& GameFiles::readAhead() const {
     return *readAhead_;
 }
 
-void GameFiles::prefetch(std::string_view path) const {
+void GameFiles::prefetch(std::string_view path, Inspect inspect) const {
     // Only what the archives hold (mode 1's "/data/" try), read with pread on the archive's own file.
     const std::optional<Found> found = locate(path);
     if (!found) return;
-    readAhead().add(found->archive, found->entry);
+    readAhead().add(found->archive, found->entry, inspect);
 }
 
 void GameFiles::setPrefetchBudget(size_t budgetBytes) {

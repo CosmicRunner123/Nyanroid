@@ -1,7 +1,13 @@
 // JNI entry points for dev.nyanroid.NativeBridge.
 
 #include <android/log.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <jni.h>
+#include <sys/system_properties.h>
+
+#include <deque>
+#include <ctime>
 
 #include <memory>
 #include <string>
@@ -65,7 +71,7 @@ JNIEXPORT jlong JNICALL Java_dev_nyanroid_NativeBridge_create(JNIEnv* env, jobje
         opt.saveDirectory = toStd(env, saveDir);
         // Bundled fonts and the user's extra fonts, newline-separated.
         opt.fontDirectories = splitDirs(toStd(env, userFontDir));
-        if (auto f = nyan::FdFile::open(toStd(env, fontPath))) opt.fallbackFont = f->readAll();
+        opt.fallbackFontFile = toStd(env, fontPath);
         inst->session = nyan::render::createSession(std::make_unique<SafGameFolder>(env, folder), &inst->mixer,
                                                     std::move(opt));
         inst->session->setLog([](const std::string& m) { LOGI("%s", m.c_str()); });
@@ -141,9 +147,51 @@ JNIEXPORT jobjectArray JNICALL Java_dev_nyanroid_NativeBridge_missingFonts(JNIEn
     return out;
 }
 
+// `setprop debug.nyan.pace 1` before the start: every refresh's game time beside when it was on the display (CSV in the log).
+struct PaceTrace {
+    struct Row { EGLuint64KHR id; int64_t call, done; double shown; };
+    bool on = false;
+    std::deque<Row> rows;
+    PFNEGLGETNEXTFRAMEIDANDROIDPROC nextId = nullptr;
+    PFNEGLGETFRAMETIMESTAMPSANDROIDPROC stamps = nullptr;
+    PaceTrace() {
+        char v[PROP_VALUE_MAX] = {};
+        on = __system_property_get("debug.nyan.pace", v) > 0 && v[0] == '1';
+        nextId = reinterpret_cast<decltype(nextId)>(eglGetProcAddress("eglGetNextFrameIdANDROID"));
+        stamps = reinterpret_cast<decltype(stamps)>(eglGetProcAddress("eglGetFrameTimestampsANDROID"));
+        on = on && nextId && stamps;
+    }
+    static int64_t now() {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return t.tv_sec * 1000000000ll + t.tv_nsec;
+    }
+    void add(int64_t call, double shown) {
+        EGLDisplay d = eglGetCurrentDisplay();
+        EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+        eglSurfaceAttrib(d, surface, EGL_TIMESTAMPS_ANDROID, EGL_TRUE);
+        EGLuint64KHR id = 0;
+        if (!nextId(d, surface, &id)) return;
+        rows.push_back({id, call, now(), shown});
+        while (rows.size() > 7) {
+            const EGLint names[] = {EGL_DISPLAY_PRESENT_TIME_ANDROID, EGL_RENDERING_COMPLETE_TIME_ANDROID};
+            EGLnsecsANDROID t[2] = {-9, -9};
+            stamps(d, surface, rows.front().id, 2, names, t);
+            const Row& r = rows.front();
+            __android_log_print(ANDROID_LOG_INFO, "nyanpace", "%llu,%lld,%lld,%.4f,%lld,%lld", static_cast<unsigned long long>(r.id),
+                                static_cast<long long>(r.call), static_cast<long long>(r.done), r.shown, static_cast<long long>(t[0]),
+                                static_cast<long long>(t[1]));
+            rows.pop_front();
+        }
+    }
+};
+
 JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_frame(JNIEnv*, jobject, jlong h, jint w, jint hgt) {
     try {
+        static PaceTrace trace;
+        const int64_t call = trace.on ? PaceTrace::now() : 0;
         from(h)->session->frame(w, hgt);
+        if (trace.on) trace.add(call, from(h)->session->shownFrame());
     } catch (const std::exception& e) {
         LOGE("frame: %s", e.what());
     }

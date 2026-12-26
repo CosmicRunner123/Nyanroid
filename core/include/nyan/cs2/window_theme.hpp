@@ -68,13 +68,16 @@ struct WindowLayout {
     bool nameText = false;
     // The name string is of no size (its frames are not in the window image), so it shows nothing.
     bool nameHidden = false;
-    // The face plane's mask image frame (its alpha shapes the face window; faceClip is its rect).
+    // The face plane's mask image frame: it multiplies the faces' alpha by its own inside its
+    // rectangle (faceMaskRect, window coordinates as faceClip), and leaves the plane beside it alone.
+    IRect faceMaskRect;
     std::string faceMask;
     int32_t faceMaskId = -1;
     // Novel (NVL) windows: the text object is an NVSTRING, which keeps the page's messages one under
     // another, each speaker's name right-aligned in a column of `DIV` pixels at the left of the text
     // box and the text after it, `marginLeft` further on.
     bool novel = false;
+    bool returnBreaks = false;  // an NVSTRING8, whose lines end at `\r` too (YukikoiMelt.exe 0x5f2860)
     int32_t nameColumn = 0;
     int32_t marginLeft = 0;
 };
@@ -107,6 +110,8 @@ struct WindowTheme {
 
 // Decompresses an FE script (.fes) to its Shift-JIS source text.
 std::string decodeFes(ByteSpan file);
+// The same before its lines are brought to one encoding (they may be UTF-8).
+Bytes unpackFes(ByteSpan file);
 
 // Loads the message window theme (meswnd*.xml) for a game with the given virtual screen size.
 WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32_t screenHeight);

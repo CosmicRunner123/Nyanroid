@@ -11,6 +11,7 @@
 
 #include "nyan/common/error.hpp"
 #include "nyan/ig/game.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/ig/screens.hpp"
 
 namespace nyan::ig {
@@ -902,6 +903,7 @@ void cgDraw(Game& g) {
     if (c.sub >= 10 && c.picture.exists) {
         const int32_t w = c.pictureWidth, h = c.pictureHeight, s = c.scroll, pa = c.pictureAlpha;
         auto black = [&] { drawLayerXYWHAlpha(g, c.black, 0, 0, 1280, 720, 0, 0, 1280, 720, pa); };
+        const size_t n = g.opCount();
         if (w > 1280 && h == 720) {
             drawLayerXYWHAlpha(g, c.picture, 0, 0, 1280, 720, s, 0, 1280, 720, pa);
         } else if (w == 1280 && h > 720) {
@@ -916,6 +918,8 @@ void cgDraw(Game& g) {
             black();
             drawLayerXYWHAlpha(g, c.picture, (1280 - w) / 2, (720 - h) / 2, w, h, 0, 0, w, h, pa);
         }
+        // (Smooth motion's: the picture is the last of these draws; its scroll moves the source, 12 pixels at most.)
+        g.track(n, {.key = trackKey(TrackedThing::GalleryPicture, trackName(c.picture.image)), .guarded = true});
     }
 }
 
