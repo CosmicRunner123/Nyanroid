@@ -63,7 +63,7 @@ struct DisplacementMap {
 // node (DrawItem::kHold*), read-only. `after`: for the state the task updates left.
 struct SmoothHoldSource {
     virtual ~SmoothHoldSource() = default;
-    virtual uint8_t smoothHold(const void* host, bool after) const = 0;
+    virtual uint8_t smoothHold(const void* host) const = 0;
 };
 
 struct SpriteImage {

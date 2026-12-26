@@ -83,11 +83,13 @@ void fillScene(ScriptHost::Impl& h, ModelBatch& b) {
     b.fogNear = s.fogNear, b.fogFar = s.fogFar, b.fogColor = s.fogColor;
 }
 
-DrawItem modelItem(std::shared_ptr<const ModelBatch> batch, const Drawable& d) {
+DrawItem modelItem(const ScriptHost::Impl& h, std::shared_ptr<const ModelBatch> batch, const Drawable& d) {
     DrawItem item;
     item.kind = DrawItem::Kind::Model;
     item.model = std::move(batch);
     item.smoothId = d.smoothId;
+    // Smooth motion: a camera that cuts takes the whole scene with it.
+    if (h.sceneCamera && h.previewing) item.smoothHold = h.sceneCamera->cut;
     return item;
 }
 
@@ -512,7 +514,7 @@ struct ModelObject final : NativeObject, FrameTask, Drawable, TaskFlags {
             batch->meshes.push_back(std::move(md));
         }
         if (batch->meshes.empty()) return;
-        DrawItem item = modelItem(std::move(batch), *this);
+        DrawItem item = modelItem(h, std::move(batch), *this);
         out.push_back(std::move(item));
     }
 
@@ -1840,7 +1842,7 @@ struct Sprite3DObject final : NativeObject, FrameTask, Drawable, TaskFlags {
         s.wrap = false;
         md.subsets.push_back(std::move(s));
         batch->meshes.push_back(std::move(md));
-        DrawItem item = modelItem(std::move(batch), *this);
+        DrawItem item = modelItem(h, std::move(batch), *this);
         out.push_back(std::move(item));
     }
 };

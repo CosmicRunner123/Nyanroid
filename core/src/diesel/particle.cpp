@@ -202,6 +202,7 @@ std::optional<ParticleFile> parseParticleFile(const uint8_t* data, size_t size) 
 // One particle (Diesel::Particle::CParticleObject, 0x66c bytes; offsets are its).
 struct ParticleSystem::Particle {
     uint32_t index = 0;        // +0xb4
+    uint32_t lives = 0;        // smooth motion's name for this life (ParticleBatch::ids); not the exe's
     int32_t alive = 0;         // +0xb8
     int32_t started = 0;       // +0xbc: its delay is over
     float time = 0.0f;         // +0xc0: ms since it started this life
@@ -735,6 +736,7 @@ void ParticleSystem::initParticle(Particle& o) {
     const ParticleFile& p = file_;
     MwareRandom& r = random_;
     o.first = 1;
+    ++o.lives;
     o.texture = pickTexture();
     o.alive = 1;
     o.time = 0.0f;
@@ -1288,7 +1290,7 @@ std::shared_ptr<ParticleBatch> ParticleSystem::build(int targetW, int targetH) {
     return batches.empty() ? nullptr : batches.front();
 }
 
-std::vector<std::shared_ptr<ParticleBatch>> ParticleSystem::buildBatches(int targetW, int targetH) {
+std::vector<std::shared_ptr<ParticleBatch>> ParticleSystem::buildBatches(int targetW, int targetH, bool peek) {
     std::vector<std::shared_ptr<ParticleBatch>> batches;
     if (!visible_ || !(fade > 0.0f) || textures_.empty()) return batches;
     // The system's world (0x478930).
@@ -1355,20 +1357,21 @@ std::vector<std::shared_ptr<ParticleBatch>> ParticleSystem::buildBatches(int tar
             m = rotationZXY(o.spin[0].angle, o.spin[1].angle, o.spin[2].angle);
         }
         m *= board;
+        V3 emitterOffset = o.emitterOffset;
         if (o.first) {
             // Where the emitter is in the system's space when the particle first draws: its world
             // position through the system's inverse, rescaled by the system's scale over the
             // emitter's (its parent's). Hung from the system (the default) that is the origin
             // (Fitted: exactly 0 here; the exe's inverse leaves rounding).
-            o.emitterOffset = {};
+            emitterOffset = {};
             if (emitterParent) {
                 const V3 at{emitterParent->world.at(3, 0), emitterParent->world.at(3, 1), emitterParent->world.at(3, 2)};
                 const V3 local = transformCoord(at, inverse(world));
-                for (size_t k = 0; k < 3; ++k) o.emitterOffset[k] = local[k] * (positionScale_[k] / emitterParent->scale[k]);
+                for (size_t k = 0; k < 3; ++k) emitterOffset[k] = local[k] * (positionScale_[k] / emitterParent->scale[k]);
             }
-            o.first = 0;
+            if (!peek) o.emitterOffset = emitterOffset, o.first = 0;
         }
-        V3 at = add(mul(o.next, particleScale_), o.emitterOffset);
+        V3 at = add(mul(o.next, particleScale_), emitterOffset);
         m.at(3, 0) = at[0], m.at(3, 1) = at[1], m.at(3, 2) = at[2];
         // 0x4b6d30: drawn while alive and started.
         if (!o.alive || !o.started) continue;
@@ -1399,6 +1402,7 @@ std::vector<std::shared_ptr<ParticleBatch>> ParticleSystem::buildBatches(int tar
             vtx.color = c;
             batch.vertices.push_back(vtx);
         }
+        batch.ids.push_back(uint64_t{o.index} << 32 | o.lives);
     }
     return batches;
 }

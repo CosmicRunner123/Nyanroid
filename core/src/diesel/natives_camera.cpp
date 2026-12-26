@@ -114,7 +114,7 @@ struct CameraObject final : NativeObject, FrameTask {
         uint8_t taking = 0;
         if (h.previewEnabled) {
             for (const Tween* t : {&move, &rotate, &bezier.t, &moveLine.t, &rotateLine.t, &fovLine.t})
-                taking |= h.tweenHold(*t, false);
+                taking |= h.tweenHold(*t);
         }
         move.step(h.clock);
         rotate.step(h.clock);
@@ -126,15 +126,7 @@ struct CameraObject final : NativeObject, FrameTask {
             if (shake->shaking()) shake->update(h.clock);
             else shake.reset();
         }
-        view->shaking = shake != nullptr;
-        if (h.previewEnabled) {  // smooth motion: read-only checks of the steps just taken and next
-            view->holdAfter = taking;
-            view->holdNext = 0;
-            for (const Tween* t : {&move, &rotate, &bezier.t, &moveLine.t, &rotateLine.t, &fovLine.t}) {
-                view->holdAfter |= h.tweenHold(*t, true);
-                view->holdNext |= h.tweenHold(*t, false);
-            }
-        }
+        view->cut = taking;
         apply();
     }
 };

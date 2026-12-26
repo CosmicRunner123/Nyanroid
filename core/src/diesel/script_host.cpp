@@ -897,6 +897,7 @@ const std::vector<DrawItem>& ScriptHost::drawItems() const { return impl_->drawI
 const std::vector<RenderTarget>& ScriptHost::renderTargets() const { return impl_->renderTargets; }
 void ScriptHost::setPreview(bool on) {
     impl_->previewEnabled = on;
+    impl_->scriptMotion.clear();
     if (!on) {
         impl_->previewItems.clear();
         impl_->previewTargets.clear();
