@@ -175,6 +175,7 @@ void Script::runCommands() {
         const int script = c.scriptNumber();
         c.running = true;
         c.fetch();
+        if (watched) watched(c);
         if (c.textNumber != number || c.scriptNumber() != script) {
             lastScript = c.scriptNumber();
             lastNumber = c.textNumber;

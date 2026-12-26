@@ -497,6 +497,8 @@ public:
     // Begins script `number` at `place`; -1: with the state that was read from a save. fromBeginning: nothing stays of the last
     // scene; else only the music's record is reset. 0x1401f7410 / 0x14025c2e0.
     void startAt(int number, int place, bool fromBeginning);
+    // For the tools: told of every command the scenario is about to run. Not in the exes.
+    std::function<void(const Context&)> watched;
     // The script goes on after a choice or a task that filled the screen. 0x140201b00 / 0x140267090.
     void goOn();
 
