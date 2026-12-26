@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -124,6 +125,9 @@ public:
     bool idle();
     // Waits until that is so and takes everything over.
     void finish();
+
+    // Told of a file that somebody has asked for and that the game doesn't have. For nyan-cli's `playall`.
+    std::function<void(FileKind, int)> onMissing;
 
     size_t bytes() const { return pictureBytes_ + soundBytes_; }
     size_t files() const { return entries_.size(); }

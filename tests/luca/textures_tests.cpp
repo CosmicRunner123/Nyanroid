@@ -380,7 +380,10 @@ void loaderTests() {
         Loader loader(b.services, {.threads = threads});
         for (int i = 0; i < 24; ++i) CHECK(loader.request(Images, kFirstPicture + i));
         for (int i = 0; i < 6; ++i) loader.queue(Voices, 1 + i);
+        int missing = 0;
+        loader.onMissing = [&](FileKind kind, int id) { missing = kind == Images ? id : -1; };
         CHECK(!loader.request(Images, 5000));
+        CHECK_EQ(missing, 5000);
         CHECK(loader.loaded(Images, 5000));  // nothing waits for a file that is not there
         CHECK(loader.request(Images, 64000));
         CHECK(loader.loaded(Images, 64000));  // the small parts are always there
@@ -435,7 +438,9 @@ void loaderTests() {
 
         // Forgetting what waits.
         loader.dropUnused();
+        CHECK(loader.resting());
         for (int i = 0; i < 24; ++i) loader.queue(Images, kFirstPicture + i);
+        if (threads == 0) CHECK(loader.resting() && !loader.idle());  // what is queued ahead may wait on
         loader.cancel();
         loader.finish();
         CHECK(loader.request(Images, kFirstPicture + 3));
