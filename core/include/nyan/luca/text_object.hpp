@@ -167,7 +167,7 @@ private:
 };
 
 // Which of three texts stands for a language when its own is missing: English for Chinese, then Japanese, then any.
-// Kanon.exe 0x14017d3a0, 0x14017d190.
+// Kanon.exe 0x14017d3a0, 0x14017d190, 0x14017d2a0.
 int languageWithText(const std::array<std::u16string, 3>& texts, int language);
 
 // A plain string in the current language, or in the one that stands for it, with the font for that one. Kanon.exe

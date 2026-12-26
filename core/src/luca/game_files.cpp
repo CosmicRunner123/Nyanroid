@@ -65,7 +65,7 @@ void sortAsWindowsLists(std::vector<std::string>& names) {
         return out;
     };
     std::sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b) { return key(a) < key(b); });
-    // The exe's listing leaves these out (Kanon.exe 0x14024aaf0).
+    // The exe's listing leaves these out (Kanon.exe 0x14024aaf0, its comparison 0x14024b460).
     std::erase_if(names, [](const std::string& n) { return n.starts_with('.') || toLowerAscii(n) == "thumbs.db"; });
 }
 

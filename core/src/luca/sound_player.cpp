@@ -446,7 +446,8 @@ void SoundChannel::updateLevel() {
 }
 
 // Takes one of the exe's players for the file that is to start. False: there is none, try again next frame. Part of
-// Kanon.exe 0x140156d20, CARTAGRA.exe 0x1401b3920, LUNARiA.exe 0x140152110, AIR.exe 0x140157720.
+// Kanon.exe 0x140156d20, CARTAGRA.exe 0x1401b3920, LUNARiA.exe 0x140152110, AIR.exe 0x140157720; the player takes the
+// file in its slot 1 (Kanon.exe 0x14028d750), which also makes all others one older: here `serial`.
 bool SoundChannel::startCodec() {
     float gain = -1.0f;
     if (0.0f <= now_.gain) {

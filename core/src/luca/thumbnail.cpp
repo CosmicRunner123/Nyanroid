@@ -138,7 +138,7 @@ ThumbnailImage scaleThumbnail(const ThumbnailImage& from, int width, int height)
     if (from.channels != 3 || from.width <= 0 || from.height <= 0 || width <= 0 || height <= 0 ||
         from.pixels.size() != static_cast<size_t>(from.width) * static_cast<size_t>(from.height) * 3)
         fail("scaling a save's picture: only three channels and real sizes");
-    if (from.width == width && from.height == height) return from;  // Kanon.exe 0x14025bda0
+    if (from.width == width && from.height == height) return from;  // Kanon.exe 0x14025bda0, 0x140261940
 
     const size_t w = static_cast<size_t>(width) * 3, fromW = static_cast<size_t>(from.width) * 3;
     const bool shrinkingWidth = width < from.width;

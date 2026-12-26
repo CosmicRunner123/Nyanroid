@@ -297,7 +297,7 @@ public:
     void letShakesDie();
     // STOP, any other number: both are off; pictures have Image::stopShakes(). Kanon.exe 0x1401545a0 twice.
     void resetShakes() { shake[0].reset(), shake[1].reset(); }
-    // One of the shakes is one WAIT waits for. Kanon.exe 0x140138de0 (asks for a picture first).
+    // One of the shakes is one WAIT waits for. Kanon.exe 0x140138de0 (asks for a picture first), 0x140147fb0 (doesn't).
     bool shakesWaited() const { return shake[0].waited() || shake[1].waited(); }
     bool shaking() const { return shake[0].state != Shake::Off || shake[1].state != Shake::Off; }  // 0x140138f40
     // What the two add, in the exe's order.
