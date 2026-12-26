@@ -200,6 +200,22 @@ void enteringWithMouse() {
     }
 }
 
+// CARTAGRA.exe forgets a slide that has begun before the list does (0x14028ce70), so a page has to be shown at once to be there.
+void enteringOnAPage() {
+    const auto pageAfter = [](LucaGame game, bool slides) {
+        Bench b(game);
+        ItemSelect list(b.services);
+        for (int i = 0; i < 3; ++i) pageWith(list, 2);
+        if (slides) list.turnTo(2, false, false, false, 0);
+        else list.showPage(2);
+        list.start();
+        return std::pair{list.page, list.target};
+    };
+    CHECK((pageAfter(LucaGame::Cartagra, false) == std::pair{2, kUnset}));
+    CHECK((pageAfter(LucaGame::Cartagra, true) == std::pair{0, kUnset}));
+    CHECK((pageAfter(LucaGame::Kanon, true) == std::pair{0, 2}));
+}
+
 void closing() {
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Lunaria, LucaGame::Air, LucaGame::Cartagra}) {
         Bench b(game);
@@ -353,6 +369,7 @@ void itemSelectTests() {
     removing();
     entering();
     enteringWithMouse();
+    enteringOnAPage();
     closing();
     carrying();
     turning();
