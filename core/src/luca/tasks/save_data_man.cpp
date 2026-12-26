@@ -192,32 +192,32 @@ void SaveDataMan::init() {
 
 // ---- the picture ----------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x1401e43d0. The exe takes the frame on show (0x140273af0), or draws the steps 1 to 5 anew into a target of its
-// own and takes that. Here both are the picture the main loop makes of the scene with its message window, which is those
-// steps.
-// guess: that the frame on show holds nothing more than these steps when the callers ask for it (SystemMenu before it opens,
-// the quick save).
+// Kanon.exe 0x1401e43d0, CARTAGRA.exe around 0x1402d78d0: the picture on the back buffer (0x140273af0), or the scene with its
+// text drawn anew, in the middle of the frame, and that taken. For a window on a screen of another scale the exe takes the
+// target it has drawn that frame into: the same picture.
 bool SaveDataMan::keepScreen(bool redraw) {
     if (redraw ? screenCount_ >= 1 : screenCount_ != 0) return false;
-    App& app = engine_.app();
-    for (;;) {
-        app.captureAsked = 2;
-        Fiber::yield();
-        if (!app.sceneCapture.filled()) continue;
-        const std::vector<uint8_t> pixels = engine_.host->readTarget(app.sceneCapture.target().id);
-        const int width = app.sceneCapture.width(), height = app.sceneCapture.height();
-        if (pixels.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4) continue;
-        frame_.width = width;
-        frame_.height = height;
-        frame_.channels = 3;
-        frame_.pixels.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 3);
-        for (size_t i = 0, n = static_cast<size_t>(width) * static_cast<size_t>(height); i < n; ++i) {
-            frame_.pixels[i * 3] = pixels[i * 4];
-            frame_.pixels[i * 3 + 1] = pixels[i * 4 + 1];
-            frame_.pixels[i * 3 + 2] = pixels[i * 4 + 2];
-        }
-        break;
+    const int width = engine_.width, height = engine_.height;
+    uint32_t from = 0;  // the back buffer
+    RenderPicture scene(engine_);
+    if (redraw) {
+        const bool still = std::exchange(engine_.images->framesStandStill, false);  // 0x1414ccf2c
+        scene.resize(width, height);
+        scene.begin();
+        for (DrawStep step = DrawStep::Scene; step <= DrawStep::Message; step = static_cast<DrawStep>(static_cast<int>(step) + 1)) engine_.tasks->draw(step);
+        scene.end();
+        engine_.images->framesStandStill = still;
+        engine_.host->run(engine_.canvas->takePasses());
+        from = scene.target().id;
     }
+    std::vector<uint8_t> pixels = engine_.host->readTarget(from);
+    const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+    pixels.resize(count * 4);  // black before the first frame; the exe asks again for good
+    frame_.width = width;
+    frame_.height = height;
+    frame_.channels = 3;
+    frame_.pixels.resize(count * 3);
+    for (size_t i = 0; i < count; ++i) std::copy_n(&pixels[i * 4], 3, &frame_.pixels[i * 3]);
     screenCount_ = 1;  // 0x140060960
     return true;
 }
