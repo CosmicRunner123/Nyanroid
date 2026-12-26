@@ -638,18 +638,31 @@ void ItemSelect::Page::addTouchAreas() {
                                 static_cast<float>(inner.h + inner.y + y) <= item.y || item.y + item.height < static_cast<float>(inner.y + y));
         }
     }
+    // An area that is kept as a pointer to a box of the task stands where the task does (kinds 2 and 3 in 0x1402a6ea0). A box is
+    // moved by the task once more, along with what its drawing is moved: TouchAreas::at() does that for all of them.
+    const auto placeOfTask = [this] {
+        const TaskList* const tasks = services().tasks;
+        const FiberTask* const now = tasks ? tasks->current() : nullptr;
+        return now ? Point{now->x(), now->y()} : Point{};
+    };
     for (int i = touchFixed.count() + touch.count(); i < count; ++i) {
         const Item* item = &items[static_cast<size_t>(i)];
         TouchAreas::Area area;
         area.id = static_cast<int16_t>(i);
         if (item->circle[0] == 0) {
-            area.box = [item] { return TouchAreas::Box{item->touchFrom.x, item->touchFrom.y, item->touchSize.x, item->touchSize.y}; };
+            area.box = [item, placeOfTask] {
+                const Point place = placeOfTask();
+                return TouchAreas::Box{item->touchFrom.x + place.x, item->touchFrom.y + place.y, item->touchSize.x, item->touchSize.y};
+            };
         } else {
             // Its middle, from the item's corner; set when the area is made.
             const float middleX = static_cast<float>(item->circle[1]);
             const float middleY = static_cast<float>(item->circle[2]);
             area.radius = static_cast<float>(item->circle[0]);
-            area.box = [item, middleX, middleY] { return TouchAreas::Box{middleX + item->x, middleY + item->y, 0.0f, 0.0f}; };
+            area.box = [item, middleX, middleY, placeOfTask] {
+                const Point place = placeOfTask();
+                return TouchAreas::Box{middleX + item->x + place.x, middleY + item->y + place.y, 0.0f, 0.0f};
+            };
         }
         (list.rules_.onlyInnerScrolls && !item->inInner ? touchFixed : touch).add(std::move(area));
     }
