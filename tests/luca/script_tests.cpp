@@ -17,6 +17,7 @@
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/script_vm.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 
 namespace luca_tests {
@@ -1040,6 +1041,15 @@ void rest() {
     CHECK(b->host.commands == std::vector<int>{static_cast<int>(Op::BGM)});
 }
 
+// Both only in CARTAGRA.exe (0x1402292f0, 0x140246cc0).
+void savesByGame() {
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Lunaria, LucaGame::Air, LucaGame::Cartagra}) {
+        const bool cartagra = game == LucaGame::Cartagra;
+        CHECK(saveLoadRulesFor(game).placesBeforeMouse == cartagra);
+        CHECK(saveDataManRulesFor(game).noQuickSaveInEndings == cartagra);
+    }
+}
+
 // Where the run after a load ends: at a command that lets the script go on, and in Cartagra at a TASK that waits, too.
 void standsAfterLoad() {
     const SaveLoadRules kanon = saveLoadRulesFor(LucaGame::Kanon), cartagra = saveLoadRulesFor(LucaGame::Cartagra);
@@ -1082,6 +1092,7 @@ void scriptTests() {
     reading();
     tables();
     rest();
+    savesByGame();
     standsAfterLoad();
 }
 
