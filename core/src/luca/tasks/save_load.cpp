@@ -91,6 +91,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.brokenInMiddle = true;
             rules.usesExtraShade = true;
             rules.staysAfterSaving = true;
+            rules.loadEndsAtWaitingTask = true;
             rules.ownSounds = true;
             rules.endsRunModes = true;
             rules.comments = rules.retakesByLanguage = true;
@@ -911,6 +912,11 @@ void SaveLoad::scaleToOwn(float& wide, float& high) const {
     high = (static_cast<float>(engine_.height) * high) / static_cast<float>(current->ownHeight);
 }
 
+bool loadedScriptStands(const SaveLoadRules& rules, const ScriptVm& context) {
+    if (context.next != context.position) return true;
+    return rules.loadEndsAtWaitingTask && !context.running && context.command() == static_cast<int>(Op::TASK) && context.lastTextNumber >= 0;
+}
+
 // Kanon.exe 0x1401cae30: the scenario goes on from the save, and while it does the save's picture grows from its place over
 // the whole screen, with the new scene fading in over it.
 void SaveLoad::loadFrom(int number) {
@@ -937,7 +943,7 @@ void SaveLoad::loadFrom(int number) {
     }
     while (script.mainContext.notAtEnd) {
         script.runCommands();
-        if (script.mainContext.next != script.mainContext.position) break;
+        if (loadedScriptStands(rules_, script.mainContext)) break;
         Fiber::yield();
     }
     lastLoaded = number;

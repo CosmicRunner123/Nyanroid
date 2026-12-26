@@ -17,6 +17,7 @@
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/script_vm.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
 
 namespace luca_tests {
 
@@ -1039,6 +1040,30 @@ void rest() {
     CHECK(b->host.commands == std::vector<int>{static_cast<int>(Op::BGM)});
 }
 
+// Where the run after a load ends: at a command that lets the script go on, and in Cartagra at a TASK that waits, too.
+void standsAfterLoad() {
+    const SaveLoadRules kanon = saveLoadRulesFor(LucaGame::Kanon), cartagra = saveLoadRulesFor(LucaGame::Cartagra);
+    const auto waitsAt = [](Op op, int text) {
+        Script s;
+        if (text >= 0) s.add(Op::PRINTF, Operands().i16(0).wideNul(u"x"), 1, text);
+        s.add(op, Operands().i16(3));
+        auto bench = std::make_unique<Bench>(Files{{"one", s.bytes()}});
+        CHECK(bench->vm.load("one"));
+        bench->host.onCommand = [](ScriptVm& vm) { vm.repeat(); };
+        bench->run();
+        return bench;
+    };
+    const auto task = waitsAt(Op::TASK, 5), silent = waitsAt(Op::TASK, -1), music = waitsAt(Op::BGM, 5);
+    CHECK(!loadedScriptStands(kanon, task->vm));
+    CHECK(loadedScriptStands(cartagra, task->vm));
+    CHECK(!loadedScriptStands(cartagra, silent->vm));  // no text yet
+    CHECK(!loadedScriptStands(cartagra, music->vm));
+    task->vm.running = true;  // it was not the command that ended the run
+    CHECK(!loadedScriptStands(cartagra, task->vm));
+    task->vm.next = task->vm.position + 4;
+    CHECK(loadedScriptStands(kanon, task->vm));
+}
+
 }  // namespace
 
 void scriptTests() {
@@ -1057,6 +1082,7 @@ void scriptTests() {
     reading();
     tables();
     rest();
+    standsAfterLoad();
 }
 
 }  // namespace luca_tests
