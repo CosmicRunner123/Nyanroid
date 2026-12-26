@@ -119,9 +119,10 @@ public:
 
     // ---- what a text asks while it is drawn; the engine sets them. No function: no.
 
-    // Two outlines are left out while the game hurries (Text::kSoftShadow, kGlow): Ctrl held or automatic skipping (Kanon.exe
-    // 0x140095700); the system menu stands on the screen (`logMoves`, SystemMenu::atRest(), 0x1401758f0, CARTAGRA.exe
-    // 0x140023980); the message log does (`choiceMoves`, MessageLog::atRest(), in 0x140175b90, CARTAGRA.exe 0x1400239e0).
+    // Two outlines are left out while the game hurries (Text::kSoftShadow, kGlow): skipping, or rewinding that goes on (`skips`,
+    // Script::rewindGoesOn(), Kanon.exe 0x140095700); the system menu stands on the screen (`logMoves`, SystemMenu::atRest(),
+    // 0x1401758f0, CARTAGRA.exe 0x140023980); the message log does (`choiceMoves`, MessageLog::atRest(), in 0x140175b90,
+    // CARTAGRA.exe 0x1400239e0).
     std::function<bool()> skips, logMoves, choiceMoves;
     // How much lower lines of text are drawn while the scene is moved as a whole: Kanon.exe 0x140b9d67c, CARTAGRA.exe
     // 0x140be08a0, which is ImageWorld::shiftY (image_layer.hpp).
