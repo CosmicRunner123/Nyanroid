@@ -610,6 +610,10 @@ public:
     void showLayerMotions();
     // A picture's position of a slot from its record, asked of the picture: 0x140201650 (U 0x1401fe960, A 0x1402073e0).
     void askPosition(int group, int index, int slot);
+    // A picture's record goes back to its start; while a jump runs the tasks that hang on that picture are told (their slot 76), so
+    // that they don't come back behind the jump. Kanon.exe 0x140181510, CARTAGRA.exe 0x1401e1ce0, LUNARiA.exe 0x14017d5a0, AIR.exe
+    // 0x140182d90.
+    void resetRecord(PictureRecord& record);
     // The record's x / y in screen pixels, as the picture of that place counts them: 0x140201740, 0x140201920.
     int recordX(int group, int index, int x);
     int recordY(int group, int index, int y);

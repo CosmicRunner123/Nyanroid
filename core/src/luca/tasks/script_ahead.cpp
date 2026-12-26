@@ -146,9 +146,9 @@ bool Script::askForCommand(Context& walker) {
                 records.layers[static_cast<size_t>(index)].reset(true);
             }
         } else if (index < 0) {
-            for (int i = 0; i < records.form().perGroup && group < groups; ++i) records.picture(group, i).reset();
+            for (int i = 0; i < records.form().perGroup && group < groups; ++i) resetRecord(records.picture(group, i));
         } else if (isPlace(group, index)) {
-            records.picture(group, index).reset();
+            resetRecord(records.picture(group, index));
         }
         break;
     }

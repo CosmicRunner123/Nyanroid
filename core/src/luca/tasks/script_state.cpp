@@ -884,6 +884,11 @@ int Script::recordY(int group, int index, int y) {
     return engine_.images->toScreenY(y);
 }
 
+void Script::resetRecord(PictureRecord& record) {
+    record.reset();
+    if (jumping() && record.group >= 0 && record.index >= 0) engine_.tasks->layersSwapped(record.group, record.index, true);
+}
+
 // Kanon.exe 0x140201650, CARTAGRA.exe 0x140266b80, LUNARiA.exe 0x1401fe960, AIR.exe 0x1402073e0: the record's place of one slot is
 // asked of the picture, unless it is "not given".
 void Script::askPosition(int group, int index, int slot) {
