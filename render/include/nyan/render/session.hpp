@@ -157,7 +157,11 @@ protected:
     Time clockNow() const { return clock_ ? clock_() : std::chrono::steady_clock::now(); }
     // The seconds of game time the frame() called at `now` stands for since the last one.
     double refreshed(DisplayClock& clock, Time now) {
-        if (const auto s = std::exchange(showing_, std::nullopt)) return clock.show(now, s->at, s->period);
+        // (Only smooth motion is paced: without it a told time or period changes nothing.)
+        clock.remember(smoothMotion());
+        const auto s = std::exchange(showing_, std::nullopt);
+        if (!smoothMotion()) return clock.advance(now);
+        if (s) return clock.show(now, s->at, s->period);
         clock.setKnownPeriod(displayPeriod_);
         return clock.advance(now);
     }

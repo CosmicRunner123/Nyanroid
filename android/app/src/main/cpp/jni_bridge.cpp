@@ -78,20 +78,30 @@ Refreshes g_refreshes;
 // session that refresh and the system not to show the picture before it, and learns from the system when the pictures
 // were really finished and shown. What a device lacks of EGL's calls for it is done without.
 //
+// Off unless asked for (`setprop debug.nyan.plan 1` before the start), and only ever with smooth motion on: in every other
+// case the calls below do nothing and the pictures are drawn and swapped as they come.
+//
 // `setprop debug.nyan.pace 1` before the start logs every picture (CSV): its number, when it was begun and when its calls
 // were made, its game time, when it was on the display and when the graphics chip had finished it, and the refresh it was
-// meant for. `debug.nyan.plan 0`: no plan, the session goes by the calls (to compare).
+// meant for, and when its buffer was free again.
 class Pacer {
 public:
     Pacer() {
         trace_ = property("debug.nyan.pace") == "1";
-        planning_ = property("debug.nyan.plan") != "0";
+        planning_ = property("debug.nyan.plan") == "1";
     }
 
     // The view's surface was made anew. Its handle may be the old one's again, so the handles alone do not tell.
     void surfaceChanged() { renewed_ = true; }
 
     void begin(nyan::render::Session& session) {
+        const bool plan = planning_ && session.smoothMotion();
+        active_ = plan || trace_;
+        if (!active_) {
+            release(session);
+            return;
+        }
+        held_ = true;
         surface();
         collect();
         meant_ = {};
@@ -103,9 +113,9 @@ public:
         }
         if (period == 0) plan_.forget();
         // The rate alone where the system cannot be told when to show a picture.
-        session.setDisplayPeriod(planning_ ? period : 0);
+        session.setDisplayPeriod(plan ? period : 0);
         begun_ = now();
-        if (!planning_ || !presentAt_ || !plan_.known(begun_)) return;
+        if (!plan || !presentAt_ || !plan_.known(begun_)) return;
         // No more than two pictures under way at the graphics chip: more only make each wait longer.
         if (rows_.size() >= 2) finished(rows_[rows_.size() - 2], 100'000'000);
         const Time wake = std::min(plan_.begin(), now() + std::chrono::milliseconds(50));
@@ -123,6 +133,7 @@ public:
 
     // After the picture's calls, before the swap.
     void end(double shown) {
+        if (!active_) return;
         const bool meant = meant_ != Time{};
         if (meant) {
             // Half a refresh before: the system shows a picture at the first refresh that is not before its time.
@@ -149,6 +160,24 @@ private:
     static std::string property(const char* name) {
         char v[PROP_VALUE_MAX] = {};
         return __system_property_get(name, v) > 0 ? v : "";
+    }
+
+    // Nothing of the plan stays once it is no longer wanted.
+    void release(nyan::render::Session& session) {
+        if (!held_) return;
+        held_ = false;
+        if (eglGetCurrentDisplay() == display_ && eglGetCurrentSurface(EGL_DRAW) == surface_ && !renewed_ && stamps_) {
+            eglSurfaceAttrib(display_, surface_, EGL_TIMESTAMPS_ANDROID, EGL_FALSE);
+        }
+        for (Row& r : rows_)
+            if (r.fence && eglGetCurrentContext() == context_) glDeleteSync(r.fence);
+        rows_.clear();
+        plan_.forget();
+        meant_ = {};
+        stamps_ = nullptr;
+        presentAt_ = nullptr;
+        renewed_ = true;  // (looked at anew when it is wanted again)
+        session.setDisplayPeriod(0);
     }
 
     // A new surface (the app was away) knows nothing of the pictures before it.
@@ -216,14 +245,16 @@ private:
                     if (pending && rows_.size() < 8) return;
                     if (t[0] > 0) report.done = Time(std::chrono::nanoseconds(t[0]));
                     if (shown && t[shown] > 0) report.shown = Time(std::chrono::nanoseconds(t[shown]));
-                    if (buffer && t[buffer] > 0) report.buffer = Time(std::chrono::nanoseconds(t[buffer]));
+                    // (t[buffer] is when the picture's own buffer was free again, after it was shown. It is not when the
+                    // picture got its buffer, which Report::buffer asks for and EGL does not say.)
                 }
                 if (trace_) {
-                    __android_log_print(ANDROID_LOG_INFO, "nyanpace", "%llu,%lld,%lld,%.4f,%lld,%lld,%lld",
+                    __android_log_print(ANDROID_LOG_INFO, "nyanpace", "%llu,%lld,%lld,%.4f,%lld,%lld,%lld,%lld",
                                         static_cast<unsigned long long>(r.id), static_cast<long long>(nanoseconds(r.begun)),
                                         static_cast<long long>(nanoseconds(r.called)), r.shown,
                                         static_cast<long long>(shown ? t[shown] : EGL_TIMESTAMP_INVALID_ANDROID),
-                                        static_cast<long long>(t[0]), static_cast<long long>(nanoseconds(r.meant)));
+                                        static_cast<long long>(t[0]), static_cast<long long>(nanoseconds(r.meant)),
+                                        static_cast<long long>(buffer ? t[buffer] : EGL_TIMESTAMP_INVALID_ANDROID));
                 }
             } else {
                 // Seen finished now: a little later than it was.
@@ -236,7 +267,9 @@ private:
         }
     }
 
-    bool trace_ = false, planning_ = true, renewed_ = false;
+    bool trace_ = false, planning_ = false, renewed_ = false;
+    bool active_ = false;  // this picture is planned or traced
+    bool held_ = false;    // something is there to release
     nyan::render::PresentPlan plan_;
     EGLDisplay display_ = EGL_NO_DISPLAY;
     EGLSurface surface_ = EGL_NO_SURFACE;

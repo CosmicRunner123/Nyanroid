@@ -575,9 +575,37 @@ void testRefreshBeat() {
     }
 }
 
+// Without smooth motion the clock goes by the calls alone: what the host tells of the display changes nothing, and nothing
+// is kept from when smooth motion was on.
+void testNotRemembering() {
+    std::mt19937 random(11);
+    std::uniform_real_distribution<double> part(0, 1);
+    DisplayClock plain, told;
+    plain.remember(false);
+    told.remember(false);
+    plain.start(at(0));
+    told.start(at(0));
+    double t = 0;
+    for (int i = 0; i < 4000; ++i) {
+        t += (part(random) < 0.1 ? 2 : 1) / 90.0 + 0.002 * part(random);
+        if (i % 40 == 0) told.setKnownPeriod(i % 80 ? 1 / 60.0 : 1 / 120.0);
+        CHECK(plain.advance(at(t)) == told.advance(at(t)));
+        CHECK(plain.period() == told.period());
+    }
+    // On, with every picture told its refresh, then off again: the calls are measured anew.
+    told.remember(true);
+    for (int i = 0; i < 100; ++i, t += 1 / 60.0) told.show(at(t), at(t + 0.03), 1 / 60.0);
+    told.remember(false);
+    CHECK(told.period() == 0);
+    t -= 1 / 60.0;  // (the last call's time)
+    for (int i = 0; i < 100; ++i) told.advance(at(t += 1 / 90.0));
+    CHECK(std::abs(told.period() * 90 - 1) < 0.001);
+}
+
 }  // namespace
 
 int main() {
+    testNotRemembering();
     testEven();
     testBeat();
     testMissed();

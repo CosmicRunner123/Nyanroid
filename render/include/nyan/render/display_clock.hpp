@@ -22,13 +22,23 @@ public:
     using Time = std::chrono::steady_clock::time_point;
 
     void start(Time now) {
+        const bool remembers = remembers_;
         *this = DisplayClock{};
+        remembers_ = remembers;
         last_ = now;
+    }
+    // Whether the display's period is kept through missed refreshes and may be told (smooth motion). Without it the clock
+    // goes by the calls alone, exactly as it did up to 0.4.1.
+    void remember(bool on) {
+        if (on == remembers_) return;
+        remembers_ = on;
+        if (planned_) planned_ = locked_ = false, count_ = next_ = 0;
+        display_ = known_ = slowFor_ = 0;
     }
     // The display's period in seconds as the system states it (0: not known). It is only when the calls come steadily at
     // another rate that they are believed instead.
     void setKnownPeriod(double period) {
-        if (std::abs(period - known_) <= 0.001 * known_) return;
+        if (!remembers_ || std::abs(period - known_) <= 0.001 * known_) return;
         known_ = period;
         display_ = period;
         locked_ = false;
@@ -69,7 +79,7 @@ public:
         } else if (!locked_) {
             step = -ahead_;
             // A beat lost to a few late pictures is taken up again as soon as the calls keep to it.
-            if (fits(display_)) {
+            if (remembers_ && fits(display_)) {
                 beat_ = display_;
                 locked_ = true;
                 missed_ = 0;
@@ -124,7 +134,7 @@ private:
     // are pictures that miss refreshes, or a display that slowed down: at a multiple of the period it makes no difference
     // (framesDue counts the refreshes), at another rate it is the display's once it has lasted.
     void believe(double raw) {
-        if (!locked_) return;
+        if (!remembers_ || !locked_) return;
         const double times = display_ > 0 ? beat_ / display_ : 1;
         if (times < 1.03) {
             // (A stated period is kept while the calls agree with it.)
@@ -181,6 +191,7 @@ private:
     double known_ = 0;    // as the system states it
     double slowFor_ = 0;  // seconds of calls at a slower rate than it
     bool planned_ = false;
+    bool remembers_ = true;
     Time shown_{};        // the last picture's time on the display (show)
     int missed_ = 0;
     std::array<double, 31> samples_{};

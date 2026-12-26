@@ -329,9 +329,17 @@ class GameActivity : Activity() {
     private var smoothSupported = false         // the game's engine has it (asked once it is loaded)
     private var surfaceRate = 0f                // the rate asked for the current surface (0: none)
 
+    private var resumed = false
+
+    /** The display's refreshes are looked at only while smooth motion is on. */
+    private fun watchRefreshes() {
+        if (resumed && smoothMotion && smoothSupported) vsyncs.start() else vsyncs.stop()
+    }
+
     /** Asks for the display's highest refresh rate while smooth motion is on, and takes the
      *  request back once it is off. */
     private fun applyFrameRate() {
+        watchRefreshes()
         val mode = if (smoothMotion && smoothSupported) fastestMode() else null
         // The window's preferred mode (0: no preference).
         val id = mode?.modeId ?: 0
@@ -886,7 +894,8 @@ class GameActivity : Activity() {
                 }
             }
         }
-        vsyncs.stop()
+        resumed = false
+        watchRefreshes()
         view.onPause()  // waits for the render thread, so for an engine still loading
         val loaded = handle
         if (h == 0L && loaded != 0L) view.queueEvent { NativeBridge.pauseAudio(loaded, true) }
@@ -894,7 +903,8 @@ class GameActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        vsyncs.start()
+        resumed = true
+        watchRefreshes()
         view.onResume()
         val h = handle
         if (h != 0L) view.queueEvent { NativeBridge.pauseAudio(h, false) }
