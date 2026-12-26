@@ -90,7 +90,7 @@ void AirTimedRoll::initPictures(std::initializer_list<int> pictures) {
 void AirTimedRoll::begin() {
     takesInput = true;
     engine_.tasks->findActive();
-    for (int i = 0; i < SoundPlayer::kVoices; ++i) engine_.sound->voice(i).fadeOutStop(8, 1);
+    for (int i = 0; i < SoundPlayer::kVoices; ++i) engine_.sound->voice(i).fadeOutStop(8);  // 0x140156870 with (8, 1); the 1 is "for good"
     while (engine_.dialog().startedWithParents()) Fiber::yield();
 }
 

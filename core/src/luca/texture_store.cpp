@@ -285,7 +285,7 @@ std::shared_ptr<TextureStore::Record> TextureStore::fromFile(int id, const Loade
     }
     static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
     if (file.data.size() < sizeof kPng || !std::equal(kPng, kPng + sizeof kPng, file.data.begin())) return nullptr;
-    if (const auto image = pngCache_ && id > 0 ? pngCache_->find(id) : nullptr)
+    if (const auto image = pngCache_ && id > 0 ? pngCache_->take(id) : nullptr)
         return make(id, image->width, image->height, kFormatColor, toRgba(*image).data(), nullptr);
     int width = 0, height = 0, channels = 0;
     const std::unique_ptr<uint8_t, void (*)(void*)> pixels(

@@ -447,9 +447,7 @@ void SaveDataMan::main() {
     };
     const auto dropPicture = [this](int number) {
         const int id = GameFiles::kFirstSavePicture + number;
-        engine_.loader->forget(FileKind::Images, id);  // 0x1400cd5c0, 0x1400cf290
-        // TODO 0x1402a1120: the renderer's picture of it is let go if nobody shows it. The texture store does that when the
-        // file is forgotten (TextureStore, 0x1402a0be0 on); not checked that it is the same moment.
+        engine_.textures->forget(id);  // 0x1400cd5c0, 0x1400cf290; 0x1402a1120: what the store still has of it goes, too
     };
 
     if (mode() == kSavePlace) {
