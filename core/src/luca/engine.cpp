@@ -622,6 +622,16 @@ bool Engine::playScript(int number, int place) {
                 c.runOwn();
             }
         }
+        // The first command at the place or behind it.
+        if (const std::shared_ptr<const ScriptFile> file = s.machine->scripts().script(number)) {
+            int32_t at = 0;
+            while (at < place) {
+                const ScriptInstruction one = file->at(at);
+                if (one.command == ScriptInstruction::kEnd || one.next <= at) break;
+                at = one.next;
+            }
+            place = at;
+        }
         c.position = c.next = place;
         c.notAtEnd = c.started = true;
     }
