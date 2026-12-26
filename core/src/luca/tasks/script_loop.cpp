@@ -436,8 +436,8 @@ void Script::main() {
         if (openingAsked == 1) c.write(kVarJumpPointDue, 1);
         openingAsked = 0;
         if (c.next == 0) {
-            // The script's first part is passed over. (The exe fetches with its second argument 0 here, 1 elsewhere: not
-            // looked up what that changes.)
+            // The script's first part is passed over. (The exe fetches with its second argument 0 here, 1 elsewhere: that
+            // is for the developers' trace alone, 0x14018186c.)
             c.fetch();
             if (is(c.command(), Op::STARTUP_BETGIN)) {
                 while (c.notAtEnd) {
@@ -452,7 +452,7 @@ void Script::main() {
     }
 
     // ---- the files of the last scene are forgotten
-    if (rules().startReleasesJobs) engine_.saveDataMan().releaseJobs();
+    engine_.saveDataMan().releaseJobs();  // 0x1401e3fd0, in CARTAGRA.exe written out (0x14025d2da)
     engine_.loader->cancel();
     const auto signOff = [&] { fadeWaitingSign(app.waitingSign(), engine_.motionRules); };
     while (engine_.loader->emptying()) {

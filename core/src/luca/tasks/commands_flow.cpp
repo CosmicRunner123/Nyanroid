@@ -1045,7 +1045,7 @@ void ScriptCommands::voice(Context& c) {
         if (next == Walk::kStopped) break;
         if (s.passChoice(walk.copy)) continue;
         if (next != op(Op::MESSAGE) && next != op(Op::VOICE)) continue;
-        const int32_t following = walk.copy.operands().i16();
+        const int32_t following = static_cast<uint16_t>(walk.copy.operands().i16());
         if (following == 0) continue;
         player.voice(0).load(following);
         if (++asked == 2) break;

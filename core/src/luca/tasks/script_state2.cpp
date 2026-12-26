@@ -280,7 +280,12 @@ void Script::readAheadSome() {
     const auto rewinds = [&] {
         return input.keys.isHeld(Action::RewindWhileHeld) || input.pointers.rewindAmount(marks.swipe != 0) != 0.0f || marks.rewindMode != 0;
     };
-    if (!waitForReadAhead && mayGoBack() && rewinds()) return;
+    // For this first question a swipe counts only when it began on the message window.
+    const Point start = input.pointers[0].start;
+    const bool swipes = start != Point{-1.0f, -1.0f} && engine_.messageWin().areas.at(start) == 1;
+    if (!waitForReadAhead && mayGoBack() &&
+        (input.keys.isHeld(Action::RewindWhileHeld) || marks.rewindMode != 0 || (swipes && rewinds())))
+        return;
     if (rewindRequest > 1 && (!rewinds() || !mayGoBack())) startReadingAhead();
     // (0x140593b4c has to be 0, too: nothing in the exe writes it.)
     if (placeToFind || rebuildStep != 0 || !ranCommands || engine_.systemMenu().startedWithParents() ||

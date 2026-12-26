@@ -1664,6 +1664,15 @@ void keysHaveEdges() {
     hands.run();
     CHECK(keys.used == 0);
 
+    // A key that isn't held can't be used up: it counts when it is pressed later.
+    keys.use(~uint64_t{0});
+    CHECK(keys.used == 0);
+    keys.setKey(3, bits(Key::Cancel), true);
+    hands.run();
+    CHECK(keys.isPressed(bit(Key::Cancel)));
+    keys.setKey(3, bits(Key::Cancel), false);
+    hands.run(2);
+
     // The same for everything, from the next frame on.
     keys.setKey(4, bit(Key::Up), true);
     hands.run();

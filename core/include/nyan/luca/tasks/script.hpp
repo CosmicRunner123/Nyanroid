@@ -80,10 +80,6 @@ struct ScriptRules {
     // swing's own. CARTAGRA.exe alone.
     bool swingStartsAtRecordsCentre = false;
 
-    // MAIN lets the thread that reads the saves' headers go on (SaveDataMan::releaseJobs(), 0x1401e3fd0) before it waits for the
-    // loader. All but CARTAGRA.exe, whose 0x14025cb60 leaves that to the menu that has stopped it.
-    bool startReleasesJobs = true;
-
     // ---- script_state.cpp
     // goBack() for the scene does nothing when it already went back in this frame (the clock's counter is the same). All but
     // Kanon.exe: CARTAGRA.exe 0x140269de0, LUNARiA.exe 0x140201980, AIR.exe 0x14020a3d0.
@@ -444,7 +440,7 @@ public:
     void source(Context& c, int group, int index, float x, float y, float width, float height);  // 99 UVWH; 0x14019e710 / 0x1401feba0
     void followsScroll(Context& c, int group, int index, bool on);  // 100 EVSCROLL; 0x14019e840 / 0x1401fece0
     void colourLevel(Context& c, int group, int index, int amount, int r, int g, int b);  // 101; 0x14019e8c0 / 0x1401fed60
-    void negative(Context& c, int group, int index, bool on);  // 102; 0x14019e9a0 / 0x1401fee50
+    void negative(Context& c, int group, int index, int on);  // 102; 0x14019e9a0 / 0x1401fee50
     void toneCurve(Context& c, int group, int index, int number);  // 103; 0x14019eaa0 / 0x1401fef50
     void quake(Context& c, int group, int index, int type, int frames, float amount, int direction, int runs, int fadeRuns,
                float vibration, int slot);  // 106; 0x14019dff0 / 0x1401fe410

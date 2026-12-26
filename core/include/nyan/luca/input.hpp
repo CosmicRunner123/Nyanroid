@@ -369,7 +369,8 @@ public:
     bool isPressed(uint64_t keys) const { return (pressed & ~used & keys) != 0; }
     bool isHeld(uint64_t keys) const { return (held & ~used & keys) != 0; }
     bool isRepeated(uint64_t keys) const { return (repeated & ~used & keys) != 0; }
-    void use(uint64_t keys) { used |= keys; }
+    // Only what is held can be used up: Kanon.exe 0x14003e280, CARTAGRA.exe 0x1400486d0.
+    void use(uint64_t keys) { used |= keys & held; }
     // Everything held now is used from the next frame on, until it is let go; so is a key pressed in the frame after
     // that. Kanon.exe 0x141074428.
     void useHeldFromNextFrame() { useAllNext_ = true; }

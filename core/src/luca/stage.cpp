@@ -305,27 +305,45 @@ public:
         Dialog& d = e.dialog();
         d.shadeAtOnce(e.style->pageShade);
         d.ask(Dialog::kQuestion, d.fixedText(FixedText::AskDefaults));
+        d.slideY = static_cast<float>(e.height);  // the box comes from below (0x1410bacdc) and goes back there
+        d.fromBelow = true;
         while (d.startedWithParents()) Fiber::yield();
         return d.answer == 1;
     }
     bool asks() override { return e.dialog().startedWithParents(); }  // 0x1400c5c20
     // Kanon.exe 0x1400f11b0, 0x1400f0e70 at 0x140046060: the box "please wait" (dialog 5 with 0x1410359b0) while the glyphs
-    // are read, the shade 0x1405221a0 behind it.
+    // are read, the shade 0x1405221a0 behind it. The reading, which holds the exe up, begins when both have come all the way.
     void changeFonts(bool first, bool second) override {
         Dialog& d = e.dialog();
-        d.ask(Dialog::kNotice, d.fixedText(FixedText::ChangingFonts));
-        if (first) e.fonts->requestFace(e.options->font, false);
-        if (second) e.fonts->requestFace(e.options->secondFont, true);
-        do Fiber::yield();
-        while (!e.fonts->ready());
-        if (first) e.fonts->setFace(e.options->font, false);
-        if (second) e.fonts->setFace(e.options->secondFont, true);
-        d.end();
+        Fader<int>& shade = e.app().menuShade();
+        const auto change = [&](int face, bool chinese) {
+            do Fiber::yield();
+            while (shade.busy() || (d.startedWithParents() && d.boxFade.state == Fader<int>::Rising) || !e.fonts->ready());
+            e.fonts->setFace(face, chinese);
+            e.clock->countNextAsOne();
+        };
+        if (first) {
+            e.fonts->requestFace(e.options->font, false);
+            showOverMenus(Dialog::kNotice, FixedText::ChangingFonts);
+            change(e.options->font, false);
+            if (!second) endOverMenus();
+        }
+        if (second) {
+            e.fonts->requestFace(e.options->secondFont, true);
+            if (shade.value() == 0 || shade.state == Fader<int>::Falling)
+                showOverMenus(Dialog::kNotice, FixedText::ChangingFonts);
+            else
+                e.input->pointers.use(0);
+            change(e.options->secondFont, true);
+            endOverMenus();
+        }
     }
     // Dialog 9 with 0x141036e20 at 0x140045ff0. The sound device is the host's here: nothing else changes.
     void soundOutputChanged() override {
-        Dialog& d = e.dialog();
-        d.ask(Dialog::kButton, d.fixedText(FixedText::SoundOutputLater));
+        showOverMenus(Dialog::kButton, FixedText::SoundOutputLater);
+        while (e.dialog().startedWithParents()) Fiber::yield();
+        e.clock->countNextAsOne();
+        endOverMenus();
     }
     // The exe has one variable for both (0x140514d64); then every task makes its texts new (0x14015eef0).
     void languageChanged() override {
@@ -371,6 +389,21 @@ public:
     bool hasManual() override { return e.findTask("task::Manual") != nullptr; }
 
 private:
+    // A dialog over the page, with the menus' shade behind it.
+    void showOverMenus(int kind, FixedText text) {
+        Fader<int>& shade = e.app().menuShade();
+        shade.put(0xff);
+        shade.rise(12, e.motionRules);
+        Dialog& d = e.dialog();
+        d.ask(kind, d.fixedText(text));
+        e.input->pointers.use(0);  // 0x1402a6970
+    }
+    void endOverMenus() {
+        e.dialog().end();
+        e.input->keys.useHeldFromNextFrame();
+        e.app().menuShade().fall(12, e.motionRules);
+    }
+
     Engine& e;
     std::unique_ptr<Options> start_;
 };

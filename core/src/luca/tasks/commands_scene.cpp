@@ -1260,20 +1260,22 @@ void ScriptCommands::colourLevel(Context& c, int group, int index, int amount, i
 }
 
 // 102 NEGA. Kanon.exe 0x14019e9a0, CARTAGRA.exe 0x1401fee50, AIR.exe 0x14019ff40.
-void ScriptCommands::negative(Context& c, int group, int index, bool on) {
+// The records keep the lowest bit of the operand, the pictures take any number but 0.
+void ScriptCommands::negative(Context& c, int group, int index, int on) {
+    const bool lowest = (on & 1) != 0;
     if (group < 0) {
         LayerRecord* r = layerRecord(c, index);
         if (!r) return;
-        r->negative = on, r->used = true;
+        r->negative = lowest, r->used = true;
     } else if (index >= 0 && index < perGroup()) {
-        if (PictureRecord* r = pictureRecord(c, group, index)) r->negative = on, r->newNegative = on ? 1 : 0;
+        if (PictureRecord* r = pictureRecord(c, group, index)) r->negative = lowest, r->newNegative = static_cast<int16_t>(on);
     }
     if (script().jumping() || c.recordsOnly) return;
     Screen& screen = engine_.screen();
     if (group < 0) {
-        screen.layer(index).asked.negative = on ? 1 : 0;
+        screen.layer(index).asked.negative = static_cast<int8_t>(on);
     } else if (group < screen.facesGroup() + 1 && index >= 0 && index < perGroup()) {
-        screen.picture(group, index).asked.negative = on ? 1 : 0;
+        screen.picture(group, index).asked.negative = static_cast<int8_t>(on);
     }
 }
 
@@ -2222,7 +2224,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
     }
     case 102: {  // NEGA
         const int group = in.s8(), index = in.s8(), on = in.s8();
-        negative(c, group, index, (on & 1) != 0);
+        negative(c, group, index, on);
         return true;
     }
     case 103: {  // TONECURVE
