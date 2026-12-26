@@ -990,8 +990,8 @@ void LanguageTexts::setShadow(uint8_t red, uint8_t green, uint8_t blue) {
     for (auto& t : texts_) t->setShadow(red, green, blue);
 }
 
-void LanguageTexts::setTitleStyle() {
-    for (auto& t : texts_) t->setStyle(Text::kWideOutline, 0xff782800);
+void LanguageTexts::setTitleStyle(uint32_t colour) {
+    for (auto& t : texts_) t->setStyle(Text::kWideOutline, colour);
 }
 
 }  // namespace nyan::luca

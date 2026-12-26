@@ -43,6 +43,7 @@ struct LanguageListRules {
     std::array<int, 3> titleSize{32, 30, 32};
     int titleLineSpacing = 12;
     uint32_t titleColour = 0xffffffff;
+    uint32_t titleEdge = 0xff782800;  // Kanon.exe 0x140172270, LUNARiA.exe 0x14016e1a0, AIR.exe 0x1401730e0
     uint32_t titleBox = 0xd8823c14;
     // The window around the rows, and the hint below them.
     uint32_t window = 0xd8823c14;

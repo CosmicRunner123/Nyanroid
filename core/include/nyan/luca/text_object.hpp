@@ -188,7 +188,7 @@ struct LanguageTexts {
     void setTexts(const std::array<std::u16string, 3>& texts);
     void draw(int alpha);                                       // 0x140171ff0
     void setShadow(uint8_t red, uint8_t green, uint8_t blue);   // 0x140172060
-    void setTitleStyle();                                       // 0x140172270: a wide dark blue outline
+    void setTitleStyle(uint32_t colour);                        // 0x140172270: a wide outline
 
 private:
     Services& services_;
