@@ -2141,7 +2141,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         return true;
     }
     case 88: {  // MASK
-        const int group = in.s8(), index = in.s8(), maskGroup = in.s8(), kind = in.s8();
+        const int group = in.s8(), index = in.s8(), maskGroup = in.s8(-1), kind = in.s8();  // not given: no mask
         mask(c, group, index, maskGroup, kind);
         return true;
     }
@@ -2280,7 +2280,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         }
         customMove(c, group, index, id, data, reset, false, slot);
         if (reset) {
-            if (PictureRecord* record = pictureRecord(c, group, index)) record->reset();  // 0x140181510
+            if (PictureRecord* record = pictureRecord(c, group, index)) s.resetRecord(*record);  // 0x140181510
         }
         return true;
     }
