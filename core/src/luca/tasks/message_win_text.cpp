@@ -172,6 +172,7 @@ void MessageWin::takeFaces() {
             face.saturation2 = 0x80;
             if (scriptsMask) {
                 face.mask = &screen.picture(screen.facesGroup() - 1, 0);  // the group of the masks; the index stays the one MASK gave
+                face.maskItems = screen.maskPictures[0].data();
                 face.maskRender = nullptr;
                 face.maskKind = static_cast<int16_t>(MaskKind::Item);
             } else {

@@ -214,6 +214,7 @@ public:
     bool linkedShakes = false;     // +0x1604: and its shakes, arcs and path
     Image* quakeOwner = nullptr;   // +0x15e8: scale2 is this one's
     Image* mask = nullptr;         // +0x1608: a picture, or the first of an array (MaskKind)
+    Image* const* maskItems = nullptr;  // that array for MaskKind::Item, by number: here the ten don't lie side by side
     int16_t maskIndex = -1;        // +0x1610
     int16_t maskKind = 0;          // +0x1612: MaskKind
     // The same pointer when it is a render of a task's own (its renders are pictures, too): the message window's faces and the
