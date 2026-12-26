@@ -1,0 +1,326 @@
+// nyan-cli playall for the Luca System: every script of a game from its start to its end in the engine without a window, and
+// what goes wrong on the way: errors, files that are missing, tasks without a class, waits that never end, commands no run
+// has reached.
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "luca_headless.hpp"
+#include "nyan/common/error.hpp"
+#include "nyan/common/file_source.hpp"
+#include "nyan/luca/config_file.hpp"
+#include "nyan/luca/context.hpp"
+#include "nyan/luca/engine.hpp"
+#include "nyan/luca/input.hpp"
+#include "nyan/luca/loader.hpp"
+#include "nyan/luca/loader_sounds.hpp"
+#include "nyan/luca/script_file.hpp"
+#include "nyan/luca/tasks/back_to_title.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
+#include "nyan/luca/tasks/title_menu.hpp"
+
+namespace nyan::cli {
+namespace {
+
+constexpr int kSelect = static_cast<int>(Op::SELECT);
+constexpr uint64_t kGivesUpAfter = 40000;  // frames without another command: longer than any end roll
+
+struct Settings {
+    std::string dir;
+    std::vector<std::pair<int, int>> scripts;  // from, to
+    bool click = false;
+    bool story = false;
+    bool list = false;
+    uint32_t seed = 1;
+    int language = -1;
+    int runs = 24;  // from a script's start, at most
+    int from = 0;
+    uint64_t quiet = 3000;
+};
+
+struct Place {
+    int script = 0, at = 0;
+    bool operator<(const Place& o) const { return script != o.script ? script < o.script : at < o.at; }
+};
+
+class Player {
+public:
+    explicit Player(const Settings& settings) : set_(settings), time_(real_), random_(settings.seed) {
+        time_.setMadeUp(true);
+        time_.frameBegins();
+        fresh();
+    }
+
+    ScriptLibrary& scripts() { return engine_->scriptMachine().scripts(); }
+
+    // All commands of a script, in order.
+    const std::vector<int>& commandsOf(int number) {
+        std::vector<int>& all = commands_[number];
+        if (!all.empty()) return all;
+        const std::shared_ptr<const ScriptFile> script = scripts().script(number);
+        for (int32_t at = 0; script;) {
+            const ScriptInstruction one = script->at(at);
+            if (one.command == ScriptInstruction::kEnd || one.next <= at) break;
+            all.push_back(at);
+            at = one.next;
+        }
+        return all;
+    }
+
+    // One script, from its start in all ways and then from what is left.
+    void playScript(int number) {
+        const std::string name = scripts().nameOf(number);
+        const std::vector<int> all = commandsOf(number);
+        int idle = 0, runs = 0;
+        for (; runs < set_.runs && idle < 2; ++runs) {
+            const size_t before = reached_[number].size();
+            run(number, set_.from);
+            idle = reached_[number].size() == before ? idle + 1 : 0;
+            if (reached_[number].size() == all.size()) break;
+        }
+        const size_t fromStart = reached_[number].size();
+        int more = 0;
+        for (size_t i = 0; i < all.size(); ++i) {
+            if (all[i] < set_.from || reached_[number].count(all[i])) continue;
+            if (set_.list) std::printf("  %s: not reached from the start: %d\n", name.c_str(), all[i]);
+            run(number, all[i]);
+            ++more;
+            if (!reached_[number].count(all[i])) {
+                report("a start at a command that never ran");
+                reached_[number].insert(all[i]);
+            }
+        }
+        std::printf("== %d %s: %zu of %zu commands reached from the start in %d runs, the rest in %d more; %llu frames\n", number, name.c_str(),
+                    fromStart, all.size(), runs, more, static_cast<unsigned long long>(frames_));
+        std::fflush(stdout);
+    }
+
+    // The game from this script on, through all that follow, until it is over.
+    void playStory(int number) {
+        run(number, set_.from);
+        size_t all = 0, reached = 0;
+        for (const auto& [script, places] : reached_) {
+            all += commandsOf(script).size();
+            reached += places.size();
+        }
+        std::printf("== story %u from %d: %zu of %zu commands of %zu scripts; %llu frames, then %s\n", set_.seed, number, reached, all, reached_.size(),
+                    static_cast<unsigned long long>(frames_), engine_->whatRuns().substr(0, 200).c_str());
+    }
+
+    int faults() const { return faults_; }
+
+private:
+    void fresh() {
+        engine_.reset();
+        host_ = std::make_unique<HeadlessHost>(time_);
+        host_->onLog = [this](const std::string& line) {
+            if (line.find("Luca System") != std::string::npos || line.find("SCR") != std::string::npos || line.find("VARSTR") != std::string::npos) report(line);
+        };
+        EngineSetup setup;
+        setup.folder = std::make_shared<DirectoryGameFolder>(set_.dir);
+        setup.saves = std::make_shared<MemorySaves>();
+        setup.host = host_.get();
+        setup.time = &time_;
+        engine_ = std::make_unique<luca::Engine>(std::move(setup));
+        host_->sound.setData(LoaderSounds::data(*engine_->loader));
+        if (set_.language >= 0) engine_->setLanguage(static_cast<Language>(set_.language));
+        engine_->options->skipAll = 1;
+        toTitle();
+        engine_->script().watched = [this](const Context& c) { command(c); };
+    }
+
+    void report(const std::string& line) {
+        if (!told_.insert(line).second) return;  // each only once
+        ++faults_;
+        std::string where;
+        if (engine_ && engine_->hasScript() && engine_->script().context().scriptNumber() > 0) {
+            const Context& c = engine_->script().context();
+            where = " [" + scripts().nameOf(c.scriptNumber()) + " " + std::to_string(c.position) + "]";
+        }
+        std::printf("  ! %s%s\n", line.c_str(), where.c_str());
+        std::fflush(stdout);
+    }
+
+    void command(const Context& c) {
+        last_ = {c.scriptNumber(), c.position};
+        quietSince_ = frames_;
+        reached_[last_.script].insert(last_.at);
+        if (c.command() == static_cast<int>(Op::SELECT)) choosing_ = last_;
+    }
+
+    void frame() {
+        ++frames_;
+        // Real time stands still for the engine: what it waits for gets the time to come.
+        for (int i = 0; i < 2000 && (engine_->loader->urgentWaiting() || engine_->loader->emptying()); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        engine_->frame();
+    }
+
+    // Presses a key for `held` frames and waits as long.
+    void press(int code, Key key, int held = 3) {
+        engine_->input->keys.setKey(code, bit(key), true);
+        for (int i = 0; i < held; ++i) frame();
+        engine_->input->keys.setKey(code, bit(key), false);
+        for (int i = 0; i < held; ++i) frame();
+    }
+
+    void toTitle() {
+        for (int i = 0; i < 20000; ++i) {
+            if (engine_->hasScript() && engine_->titleMenu().startedWithParents() && !engine_->script().startedWithParents() &&
+                !engine_->backToTitle().startedWithParents() && engine_->tasks->active() == &engine_->titleMenu()) {
+                for (int n = 0; n < 5; ++n) frame();
+                return;
+            }
+            if (engine_->inStory() && i % 50 == 0) engine_->returnToTitle();
+            engine_->input->keys.setKey(0x0d, bit(Key::Decide), i % 40 < 3 && !(engine_->hasScript() && engine_->titleMenu().startedWithParents()));
+            frame();
+        }
+        fail("the title doesn't come: " + engine_->whatRuns().substr(0, 300));
+    }
+
+    // The way through a choice that was taken least often so far.
+    void choose() {
+        SelectWin& choice = engine_->selectWin();
+        const int items = choice.itemCount();
+        if (items <= 0) return;
+        std::vector<int>& taken = taken_[choosing_];
+        taken.resize(static_cast<size_t>(items));
+        int item = 0;
+        for (int i = 1; i < items; ++i) {
+            if (taken[static_cast<size_t>(i)] < taken[static_cast<size_t>(item)]) item = i;
+        }
+        if (set_.story) {  // another way with every seed
+            random_ = random_ * 1103515245u + 12345u;
+            item = static_cast<int>((random_ >> 16) % static_cast<uint32_t>(items));
+        }
+        ++taken[static_cast<size_t>(item)];
+        for (int i = 0; i < 20 && choice.itemCount() == items; ++i) {
+            if (choice.itemUnderCursor().index == item) break;
+            press(0x28, Key::Down);
+        }
+        press(0x0d, Key::Decide);
+        for (int i = 0; i < 600 && !choice.notChoosing(); ++i) frame();
+    }
+
+    void run(int number, int place) {
+        try {
+            toTitle();
+            if (!engine_->playScript(number, place)) fail("the script can't be started");
+            follow(number);
+        } catch (const std::exception& e) {
+            report(std::string("error: ") + e.what());
+            fresh();
+        }
+        engine_->input->keys.setKey(0x11, bit(Key::Ctrl), false);
+        engine_->input->keys.setKey(0x0d, bit(Key::Decide), false);
+    }
+
+    // Goes on until the script is over, another one begins, or nothing happens any more.
+    void follow(int number) {
+        quietSince_ = frames_;
+        bool told = false;
+        while (!host_->over) {
+            Script& script = engine_->script();
+            if (!script.startedWithParents()) return;
+            const Context& c = script.context();
+            if (!set_.story && c.scriptNumber() != number && c.scriptNumber() > 0 && c.variables.callDepth == 0) return;
+            const bool choosing = engine_->selectWin().startedWithParents() && !engine_->selectWin().notChoosing();
+            if (choosing) {
+                engine_->input->keys.setKey(0x11, bit(Key::Ctrl), false);
+                engine_->input->keys.setKey(0x0d, bit(Key::Decide), false);
+                for (int i = 0; i < 40; ++i) frame();
+                choose();
+                quietSince_ = frames_;
+                continue;
+            }
+            // A question ("save now?") is answered, whatever else is open is clicked away.
+            const bool asked = engine_->dialog().startedWithParents() || !c.started;
+            engine_->input->keys.setKey(0x11, bit(Key::Ctrl), !set_.click && !asked);
+            engine_->input->keys.setKey(0x0d, bit(Key::Decide), (set_.click || asked || frames_ - quietSince_ > 600) && frames_ % 8 < 3);
+            frame();
+            const uint64_t quiet = frames_ - quietSince_;
+            if (quiet < 10) told = false;
+            if (quiet > set_.quiet && !told) {
+                told = true;
+                report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
+            }
+            if (quiet > kGivesUpAfter) fail("gave up at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
+        }
+        if (host_->over) {
+            report("the game ended itself");
+            fresh();
+        }
+    }
+
+    Settings set_;
+    SystemTime real_;
+    DisplayTime time_;
+    uint32_t random_;
+    std::unique_ptr<HeadlessHost> host_;
+    std::unique_ptr<luca::Engine> engine_;
+    std::map<int, std::vector<int>> commands_;
+    std::map<int, std::set<int>> reached_;
+    std::map<Place, std::vector<int>> taken_;
+    std::set<std::string> told_;
+    Place last_, choosing_;
+    uint64_t frames_ = 0, quietSince_ = 0;
+    int faults_ = 0;
+};
+
+}  // namespace
+
+std::optional<int> playAll(const std::vector<std::string>& args) {
+    Settings set;
+    set.dir = args[1];
+    std::string which;
+    for (size_t i = 2; i < args.size(); ++i) {
+        const bool more = i + 1 < args.size();
+        if (args[i] == "--click") set.click = true;
+        else if (args[i] == "--list") set.list = true;
+        else if (args[i] == "--story" && more) {
+            set.story = true;
+            set.seed = static_cast<uint32_t>(std::stoul(args[++i]));
+        } else if (args[i] == "--language" && more) set.language = std::clamp(std::stoi(args[++i]), 0, 2);
+        else if (args[i] == "--runs" && more) set.runs = std::stoi(args[++i]);
+        else if (args[i] == "--from" && more) set.from = std::stoi(args[++i]);
+        else if (args[i] == "--quiet" && more) set.quiet = std::stoull(args[++i]);
+        else if (which.empty() && args[i][0] != '-') which = args[i];
+        else return std::nullopt;
+    }
+    Player player(set);
+    ScriptLibrary& scripts = player.scripts();
+    const int first = scripts.firstNumber(), last = first + static_cast<int>(scripts.count()) - 1;
+    std::vector<int> wanted;
+    for (size_t at = 0; at < which.size();) {  // numbers, ranges, names
+        const size_t end = std::min(which.find(',', at), which.size());
+        const std::string one = which.substr(at, end - at);
+        at = end + 1;
+        int from = 0, to = 0;
+        if (std::sscanf(one.c_str(), "%d-%d", &from, &to) == 2) {
+            for (int n = from; n <= to; ++n) wanted.push_back(n);
+        } else if (const int n = scripts.numberOf(one); n >= 0) wanted.push_back(n);
+        else wanted.push_back(std::atoi(one.c_str()));
+    }
+    if (which.empty()) {
+        for (int n = first; n <= last; ++n) wanted.push_back(n);
+    }
+    for (const int n : wanted) {
+        const std::string name = scripts.nameOf(n);
+        if (n < first || n > last || name.empty() || name[0] == '_') continue;  // the last are tables
+        if (set.story) player.playStory(n);
+        else player.playScript(n);
+    }
+    std::printf("%d faults\n", player.faults());
+    return player.faults() ? 1 : 0;
+}
+
+}  // namespace nyan::cli
