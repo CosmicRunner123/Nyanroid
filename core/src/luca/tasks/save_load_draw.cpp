@@ -211,7 +211,7 @@ SaveLoad::Look SaveLoad::Look::lunaria() {
     look.foot = 0xffffffff;
     look.emptyAlpha = 0xff;
     look.hintWidths = true;
-    look.widths = {{{-0x4d, -0x4d, 0}, {-0x50, -0x50, 0}, {-0x58, -0x58, 0}}};
+    look.widths = {{{0xb3, 0xb3, 0}, {0xb0, 0xb0, 0}, {0xa8, 0xa8, 0}}};
     look.stripGap = 15, look.stripWidth = 24, look.stripMore = 1;
     look.turnMargin = 0x1b, look.turnMargin1280 = 0xc, look.turnSize = 0, look.turnOver = 0x3c, look.turnTouchMore = true, look.turnPlain = true;
     look.rowRadius = 4, look.nowRadius = 12, look.rowDown = 0, look.rowMore = 4, look.nowIn = 3, look.nowDown = 3;
