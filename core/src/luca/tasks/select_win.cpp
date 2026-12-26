@@ -642,7 +642,8 @@ void SelectWin::onStart() {
     }
     drawn_ = false;
     if (script.marks.runMode == RunMarks::kNextWhole) script.noteRunModeOver();
-    input.keys.used |= input.keys.of(Action::RewindSwitch) & input.keys.held;  // 0x141074f30
+    // 0x141074f30; CARTAGRA.exe 0x141179ce8 and 0x141179ce0, LUNARiA.exe and AIR.exe the same two. (Kanon.exe has no second key.)
+    input.keys.used |= (input.keys.of(Action::RewindSwitch) | input.keys.of(Action::FastestRewindWhileHeld)) & input.keys.held;
     script.marks.runMode = RunMarks::kNone;
     script.marks.skipping = false;
     script.marks.rewindMode = 0;
