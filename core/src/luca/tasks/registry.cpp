@@ -176,54 +176,53 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // ---- the game's own (tasks-by-game.md 2), in the exe's order: a script's TASK command counts them. Kanon.exe 0x1402f62f0,
     // CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0. TODO: those of LOOPERS.exe and
     // SummerPocketsRB.exe, whose code can't be read.
-    const char* const allOut = loopers || summer ? "task::AllOut" : "AllOut";  // Data: the names their archives count
-    set.allOut = make<AllOut>(engine, set, allOut);
-    set.gameTasks.emplace_back(allOut);
+    set.allOut = make<AllOut>(engine, set, "task::AllOut");
+    set.gameTasks.emplace_back("task::AllOut");
     const auto own = [&]<typename T>(std::type_identity<T>, std::string_view name, auto... args) {
         make<T>(engine, set, name, args...);
         set.gameTasks.emplace_back(name);
     };
     if (game == LucaGame::Kanon) {
-        own(std::type_identity<KanonEndRoll>{}, "Kanon_EndRoll");
-        own(std::type_identity<WhiteFlash>{}, "WhiteFlash");
-        own(std::type_identity<SnowKanon>{}, "Snow");
-        own(std::type_identity<Moji000>{}, "Moji000");
-        own(std::type_identity<Moji269>{}, "Moji269");
-        own(std::type_identity<Moji414>{}, "Moji414");
-        own(std::type_identity<Moji415>{}, "Moji415");
-        own(std::type_identity<Moji424>{}, "Moji424");
-        own(std::type_identity<Moji511>{}, "Moji511");
-        own(std::type_identity<Moji512>{}, "Moji512");
-        own(std::type_identity<Moji513>{}, "Moji513");
-        own(std::type_identity<Moji514>{}, "Moji514");
+        own(std::type_identity<KanonEndRoll>{}, "task::Kanon_EndRoll");
+        own(std::type_identity<WhiteFlash>{}, "task::WhiteFlash");
+        own(std::type_identity<SnowKanon>{}, "task::Snow");
+        own(std::type_identity<Moji000>{}, "task::Moji000");
+        own(std::type_identity<Moji269>{}, "task::Moji269");
+        own(std::type_identity<Moji414>{}, "task::Moji414");
+        own(std::type_identity<Moji415>{}, "task::Moji415");
+        own(std::type_identity<Moji424>{}, "task::Moji424");
+        own(std::type_identity<Moji511>{}, "task::Moji511");
+        own(std::type_identity<Moji512>{}, "task::Moji512");
+        own(std::type_identity<Moji513>{}, "task::Moji513");
+        own(std::type_identity<Moji514>{}, "task::Moji514");
     }
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
         own(std::type_identity<DateEyeCatch>{}, "task::DateEyeCatch");
         own(std::type_identity<SnowCartagra>{}, "task::Snow");
         own(std::type_identity<LineNoise>{}, "task::LineNoise");
-        own(std::type_identity<MojiPrologue>{}, "MojiPrologue");
-        own(std::type_identity<MojiOp1>{}, "MojiOp1");
-        own(std::type_identity<MojiOp2>{}, "MojiOp2");
-        own(std::type_identity<MojiA1>{}, "MojiA1");
-        own(std::type_identity<Moji0206>{}, "Moji0206");
-        own(std::type_identity<MojiA2>{}, "MojiA2");
+        own(std::type_identity<MojiPrologue>{}, "task::MojiPrologue");
+        own(std::type_identity<MojiOp1>{}, "task::MojiOp1");
+        own(std::type_identity<MojiOp2>{}, "task::MojiOp2");
+        own(std::type_identity<MojiA1>{}, "task::MojiA1");
+        own(std::type_identity<Moji0206>{}, "task::Moji0206");
+        own(std::type_identity<MojiA2>{}, "task::MojiA2");
     }
     if (lunaria) {
-        own(std::type_identity<LunariaEndRoll>{}, "EndRoll");
-        own(std::type_identity<Particle>{}, "Particle");
-        own(std::type_identity<Fragment>{}, "Fragment");
-        own(std::type_identity<ArchiveDate>{}, "ArchiveDate");
-        own(std::type_identity<EFFNoise>{}, "EFFNoise");
+        own(std::type_identity<LunariaEndRoll>{}, "task::EndRoll");
+        own(std::type_identity<Particle>{}, "task::Particle");
+        own(std::type_identity<Fragment>{}, "task::Fragment");
+        own(std::type_identity<ArchiveDate>{}, "task::ArchiveDate");
+        own(std::type_identity<EFFNoise>{}, "task::EFFNoise");
     }
     if (air) {
-        own(std::type_identity<AirEndRoll>{}, "EndRoll");
-        own(std::type_identity<EndRoll900>{}, "EndRoll900");
-        own(std::type_identity<EndRoll995>{}, "EndRoll995");
-        own(std::type_identity<Event996Leaf>{}, "Event996_LEAF");
-        own(std::type_identity<Flash>{}, "Flash", Flash::Which::Plain);
-        own(std::type_identity<Flash>{}, "Flash_CHAR", Flash::Which::Character);
-        own(std::type_identity<EventScroll>{}, "EventScroll");
+        own(std::type_identity<AirEndRoll>{}, "task::EndRoll");
+        own(std::type_identity<EndRoll900>{}, "task::EndRoll900");
+        own(std::type_identity<EndRoll995>{}, "task::EndRoll995");
+        own(std::type_identity<Event996Leaf>{}, "task::Event996_LEAF");
+        own(std::type_identity<Flash>{}, "task::Flash", Flash::Which::Plain);
+        own(std::type_identity<Flash>{}, "task::Flash_CHAR", Flash::Which::Character);
+        own(std::type_identity<EventScroll>{}, "task::EventScroll");
     }
     // The next two exes can't be read: what their tasks do here is a guess, and most do nothing (unread_tasks.hpp). The names are
     // those their archives count (Data). TODO: write them if their code can ever be read.

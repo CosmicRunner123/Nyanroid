@@ -1228,7 +1228,7 @@ void ScriptCommands::logEnd(Context& c) {
 
 // ---- 124: tasks -----------------------------------------------------------------------------------------------------------
 
-// Case 124 TASK: the task's number, then whatever the task reads itself (its slot 78, FiberTask's scriptCommand()).
+// Case 124 TASK: the task's number, then whatever the task reads itself (its slot 38, Task::startFromScript()).
 void ScriptCommands::task(Context& c) {
     Script& s = script();
     Task* task = s.askedTask(c);
@@ -1256,10 +1256,10 @@ void ScriptCommands::task(Context& c) {
         const bool wasOpen = open();
         if (firstOfOnce) {
             task->inFirstCommand = true;
-            task->scriptCommand(c);
+            task->startFromScript(c);
             task->inFirstCommand = false;
         } else {
-            task->scriptCommand(c);
+            task->startFromScript(c);
         }
         if (!wasOpen && open()) task->shownBeforeLoad = true;  // +0xc54
         tasks.setCurrent(before);
