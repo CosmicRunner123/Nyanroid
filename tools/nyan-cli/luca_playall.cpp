@@ -130,7 +130,7 @@ private:
         setup.folder = std::make_shared<DirectoryGameFolder>(set_.dir);
         setup.saves = std::make_shared<MemorySaves>();
         setup.host = host_.get();
-        setup.time = &time_;
+        setup.time = &host_->engineTime;
         engine_ = std::make_unique<luca::Engine>(std::move(setup));
         host_->sound.setData(LoaderSounds::data(*engine_->loader));
         if (set_.language >= 0) engine_->setLanguage(static_cast<Language>(set_.language));
@@ -181,6 +181,8 @@ private:
                 return;
             }
             if (engine_->inStory() && i % 50 == 0) engine_->returnToTitle();
+            // The question is answered with yes, wherever the cursor stands at first.
+            engine_->input->keys.setKey(0x25, bit(Key::Left), i % 40 == 30 && engine_->dialog().startedWithParents());
             engine_->input->keys.setKey(0x0d, bit(Key::Decide), i % 40 < 3 && !(engine_->hasScript() && engine_->titleMenu().startedWithParents()));
             frame();
         }
