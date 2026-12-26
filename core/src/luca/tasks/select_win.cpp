@@ -174,6 +174,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.textSize = {44, 44, 44};
         rules.look = SelectWinRules::Look::Frames;
         rules.slidesIn = false;
+        rules.itemWidth = 0x480, rules.itemHeight = 0x60;  // LUNARiA.exe 0x140212be1
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         break;
@@ -185,6 +186,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.autoLooksOn = true;
         rules.countsFastRewind = true;
         rules.slidesIn = false;
+        rules.itemWidth = 0x438, rules.itemHeight = 0x7a;  // CARTAGRA.exe 0x14027c092
         rules.itemStep = 0xa0;
         rules.bottomPlace = 0x3d0;
         break;
@@ -194,6 +196,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         // not checked in SummerPocketsRB.exe.
         rules.look = SelectWinRules::Look::Frames;
         rules.slidesIn = false;
+        rules.itemWidth = 0x480, rules.itemHeight = 0x60;
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         rules.textSize = {44, 44, 44};
@@ -325,7 +328,7 @@ bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const
             caption.colour = ink.colour, caption.style = ink.style, caption.backColour = ink.backColour;
             caption.font = &script.context();  // the main context: its variables fill the text's tags
             // Kanon.exe 0x1400622b0: an item without pictures at (0, y) with this text.
-            ItemSelect::Item& made = page.add(0, static_cast<int16_t>(y), nullptr);
+            ItemSelect::Item& made = page.add(0, static_cast<int16_t>(y), nullptr, {0, 0, static_cast<int16_t>(rules_.itemWidth), static_cast<int16_t>(rules_.itemHeight)});
             made.caption = caption;
             made.alpha.put(255);
             made.greyAlpha.put(kLockedAlpha);

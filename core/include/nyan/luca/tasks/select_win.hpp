@@ -39,6 +39,7 @@ struct SelectWinRules {
     };
     Look look = Look::Bars;
     bool slidesIn = true;   // the items come from the top (0x140368ae0, AIR.exe 0x140363620); else they are just there
+    int itemWidth = 0x500, itemHeight = 0x4a;  // an item's own size. Kanon.exe 0x140216980, AIR.exe 0x14021bb8c
     int itemStep = 100;     // from one item to the next, before the page is laid out
     int bottomPlace = 0x28b;  // Options::choicePlace 1: the items end here
     int systemMenuVariable = 0;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
