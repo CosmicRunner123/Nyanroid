@@ -1011,7 +1011,7 @@ void titleIntro(Game& g) {
         const double a = std::sin(static_cast<double>(s) * kPi / 180.0) * 9.0 + 1.0;
         t.sheetX = 0x500 - truncInt(std::log10(a) * 200.0);
         {
-            const double turn = std::min((g.now() - t.t) / 1200.0, 1.0) * kPi / 2;
+            const double turn = std::min(g.clock().even(g.now() - t.t) / 1200.0, 1.0) * kPi / 2;
             t.sheetAt = static_cast<float>(0x500 - std::log10(std::sin(turn) * 9.0 + 1.0) * 200.0);
         }
         if (s <= 90 && !skipInput(g)) return;

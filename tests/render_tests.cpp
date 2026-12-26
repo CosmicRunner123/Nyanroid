@@ -1189,6 +1189,109 @@ void testIgSession(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion in the session: a refresh that shows a mix draws it alone (the frame itself only where it is shown or
+// copied from), and a display known to be faster than the game stays that through a spell of missed refreshes.
+void testIgSmooth(const nyan::Bytes& font) {
+    namespace fs = std::filesystem;
+    using nyan::render::Session;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-ig-smooth-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "plugin");
+    const auto write = [&](const char* name, const nyan::Bytes& b) {
+        std::ofstream(dir / name, std::ios::binary) << std::string(reinterpret_cast<const char*>(b.data()), b.size());
+    };
+    write("plugin/Script.dll", igHiverPe());
+    // Slot 1 moves from x 100 to x 1100 in 900 ms (ops 72 and 73, linear), then Halt.
+    nyan::Bytes m = {0x72, 0x14, 0, 1};
+    for (int v : {100, 50, 100, 100, 255, 0, 0, 0}) m.push_back(v & 0xff), m.push_back(static_cast<uint8_t>(v >> 8));
+    m.insert(m.end(), {0x73, 0x14, 1, 3});
+    for (int v : {1100, 50, 100, 100}) m.push_back(v & 0xff), m.push_back(static_cast<uint8_t>(v >> 8));
+    m.insert(m.end(), {255, 0, 0, 0, 0x84, 3, 0, 0, 0x74, 0x04, 0, 0, 0x5a, 0x04, 0, 0});
+    write("script.iga", igArchive({{"m.s", m}}));
+    Session::Options o;
+    o.fallbackFont = font;
+    const auto open = [&](bool smooth) {
+        auto s = nyan::render::createIgSession(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        nyan::ig::Game& g = nyan::render::igGame(*s);
+        g.startScript("m.s");
+        nyan::ig::createLayer(g.scene.slots[1], 200, 100);
+        nyan::ig::fillLayer(g.scene.slots[1], 0xff40c080);
+        nyan::ig::SlotRect& r = g.scene.rect[1];
+        r.x = 0, r.y = 50, r.w = r.sw = 200, r.h = r.sh = 100;
+        s->setSmoothMotion(smooth);
+        return s;
+    };
+    constexpr int kW = 320, kH = 180;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto shown = [&](Session& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    {
+        // The slide, and a cross-fade begun in it from another colour: `alone` draws no frame but those shown.
+        auto alone = open(true), both = open(true), off = open(false);
+        int moved = 0;
+        for (int f = 0; f < 70; ++f) {
+            for (Session* s : {alone.get(), both.get(), off.get()}) {
+                nyan::ig::Game& g = nyan::render::igGame(*s);
+                if (f == 15) g.setTransitionType(0), g.beginTransition(500);
+                s->step();
+                if (f == 15) nyan::ig::fillLayer(g.scene.slots[1], 0xffc04010);
+            }
+            const nyan::Bytes frame = shown(*off, 0);
+            CHECK(shown(*both, 0) == frame);
+            const nyan::Bytes mix = shown(*alone, 0.5f);
+            CHECK(shown(*both, 0.5f) == mix);
+            moved += mix != frame;
+            if (f % 7 == 3) CHECK(shown(*alone, 0) == frame);
+            // Turned off and on again in the middle.
+            if (f % 20 == 10) {
+                alone->setSmoothMotion(false);
+                CHECK(shown(*alone, 0.5f) == frame);
+                alone->setSmoothMotion(true);
+                CHECK(shown(*alone, 0.5f) == mix);
+            }
+        }
+        CHECK(moved > 40);
+    }
+    {
+        auto s = open(true);
+        Session::Time now = std::chrono::steady_clock::now();
+        s->setClock([&] { return now; });
+        // `calls` refreshes of `ms` each: how many of them showed a frame itself, not a mix.
+        const auto run = [&](int calls, double ms) {
+            int whole = 0;
+            for (int i = 0; i < calls; ++i) {
+                now += std::chrono::nanoseconds(static_cast<int64_t>(ms * 1e6));
+                s->frame(kW, kH, fbo);
+                whole += s->shownFrame() == static_cast<double>(s->frameNumber());
+            }
+            return whole;
+        };
+        run(60, 1000.0 / 90);
+        CHECK_EQ(run(90, 1000.0 / 90), 0);
+        CHECK_EQ(run(60, 1000.0 / 45), 0);  // every second refresh missed for 1.3 s
+        CHECK_EQ(run(90, 1000.0 / 90), 0);
+        run(100, 1000.0 / 40);  // another display, slower than the game: its frames as they are
+        CHECK_EQ(run(40, 1000.0 / 40), 40);
+        run(60, 1000.0 / 90);
+        CHECK_EQ(run(60, 1000.0 / 90), 0);
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -1224,6 +1327,7 @@ int main() {
         testWindowBand();
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
     }
     SDL_GL_DestroyContext(ctx);
     SDL_DestroyWindow(window);

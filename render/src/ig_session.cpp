@@ -254,7 +254,11 @@ public:
         }
         // (Smooth motion shows the time itself, so its frames need not keep to the refreshes.)
         const double period = display_.period() * 1000;
-        const bool faster = period > 0 && period < 0.97 * kPeriodMs;
+        // A display once seen to be faster stays so through a spell of missed refreshes, which look like a slower one:
+        // the pictures between are what keeps the motion even there, and going to and fro would show. (fitted: 2 s)
+        if (period > 0 && period < 0.97 * kPeriodMs) slowFor_ = 0, faster_ = true;
+        else if (faster_ && (slowFor_ += passed) > 2000) faster_ = false;
+        const bool faster = faster_;
         int due = framesDue(behind_, passed, kPeriodMs, smooth_ && faster ? 0 : period, sinceStep_), steps = 0;
         while (due-- > 0 && !quit_) {
             step();
@@ -282,7 +286,8 @@ public:
         if (quit_) return;
         // The PC's frame thread has not left an earlier UpdateFrame (a hang, or the dispatcher's message box it waits
         // in): nothing runs and nothing new is presented. renderFrame keeps drawing Game::frame(), the last finished
-        // frame, whose serial the renderer already holds: the window keeps its last picture.
+        // frame, under the serial the renderer has it by (drawn then if smooth motion showed only mixes of it): the
+        // window keeps its last picture.
         if (game_->hung() || game_->messageBoxOpen()) return;
         const auto started = std::chrono::steady_clock::now();
         if (game_->frameOpen()) {
@@ -410,7 +415,6 @@ public:
         plannedFor_ = UINT64_MAX;
     }
     void renderBetween(int width, int height, float f, GLuint target) override {
-        // The frame first, as always (the frame-end captures are of it, and what the mix draws is loaded).
         shown_ = static_cast<double>(frames_);
         // (A frozen game shows its last frame: the plan was for the frame that did not finish.)
         if (!smooth_ || game_->frozen() || !(f >= 1.0f / 64)) {
@@ -418,7 +422,9 @@ public:
             return;
         }
         shown_ = static_cast<double>(frames_) + std::min(f, 1.0f);
-        renderer().execute(game_->frame(), frames_);
+        // The frame itself is not drawn where the mix is all that is seen of it: one pass over the picture for each
+        // refresh, not two for those the game steps on. (A frame something is copied from was drawn in its step.)
+        renderer().prepare(game_->frame(), frames_);
         if (plannedFor_ != frames_) {
             plannedFor_ = frames_;
             // Not in the middle of a long frame, nor before the first.
@@ -919,6 +925,8 @@ private:
     double shown_ = 0;
     DisplayClock display_;
     int sinceStep_ = 0;  // framesDue's
+    bool faster_ = false;  // the display is faster than the game, and for how long (ms) it has not looked so
+    double slowFor_ = 0;
     ig::FramePreview preview_;
     ig::BetweenPlan plan_;
     uint64_t plannedFor_ = UINT64_MAX;

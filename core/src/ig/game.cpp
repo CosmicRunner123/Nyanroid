@@ -1,6 +1,7 @@
 #include "nyan/ig/game.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -19,6 +20,11 @@ void FrameClock::tick() {
     const uint32_t acc = (fraction_ & 0xffff) + period_;
     fraction_ = acc;
     now_ += acc >> 16;
+}
+
+double FrameClock::even(uint32_t ms) const {
+    const double frames = std::round(ms / period()) * period();
+    return std::fabs(frames - ms) < 1.0 ? frames : ms;
 }
 
 uint8_t stateFor(Volume v, StateKind kind) {
@@ -597,7 +603,7 @@ void Game::transitionFrameEnd() {
             frame_.transition = true;
             frame_.transitionAlpha = static_cast<uint8_t>(a < 0 ? 0 : a > 255 ? 255 : a);
             frame_.transitionFine =
-                256.0f - static_cast<float>(256.0 * static_cast<double>(now() - t.start) / static_cast<double>(t.duration));
+                256.0f - static_cast<float>(256.0 * clock_.even(now() - t.start) / static_cast<double>(t.duration));
         }
         if (t.done) {
             t.active = t.started = false;

@@ -462,11 +462,11 @@ namespace {
 
 // tweenFrame's curves at `e` ms without its truncations (the turn to whole degrees, the place to whole pixels); the
 // slot's rectangle as its draw takes it. nullopt outside the tween's time, and for a curve tweenFrame has no case for.
-std::optional<Pose> tweenPose(const SlotTween& t, int32_t e, bool printemps, const SlotRect& r) {
+std::optional<Pose> tweenPose(const SlotTween& t, double e, bool printemps, const SlotRect& r) {
     if (t.duration <= 0 || t.mode > (printemps ? 3 : 5)) return std::nullopt;
     // Past its end (a run's last frame can be, by less than a frame) it is where the game put it.
     if (e < 0 || e > t.duration) return std::nullopt;
-    const double part = static_cast<double>(e) / t.duration;
+    const double part = e / t.duration;
     const double turn = t.angle * part * std::numbers::pi / 180.0;
     const double sine = std::sin(turn), twice = std::sin(2 * turn);
     double x = part, y = part, size = part;  // 3: linear
@@ -513,7 +513,9 @@ Track AnimState::slotTrack(const Game& g, int slot) const {
     Track note;
     if (t.running) {
         note.key = run;
-        note.pose = tweenPose(t, t.elapsed, printemps, r);
+        // (By the frames' own time, FrameClock::even, which can lie a part of a millisecond past the end.)
+        if (t.elapsed >= 0 && t.elapsed <= t.duration)
+            note.pose = tweenPose(t, std::min(g.clock().even(static_cast<uint32_t>(t.elapsed)), double(t.duration)), printemps, r);
         // Its first frame moves on from where the sprite stood, if it stood there.
         if (const auto first = tweenPose(t, 0, printemps, r); first && first->alpha == 255.0f)
             note.from = rest(static_cast<int32_t>(std::lround(first->dx)), static_cast<int32_t>(std::lround(first->dy)),

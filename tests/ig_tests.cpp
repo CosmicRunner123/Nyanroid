@@ -14658,13 +14658,24 @@ void testSmoothPlan() {
     CHECK(p.items.size() == 1 && p.items[0].from.dx == 10.0f && p.items[0].to.dx == 12.75f);
     p = plan({smoothOp(1, r, 250, run)}, {smoothOp(1, {12, 20, 64, 64, 0, 0, 64, 64}, 3, run)});
     CHECK(p.items.size() == 1 && p.items[0].to.alpha == 250.0f);
-    // Another run, another picture under the key, a key drawn twice: held.
-    CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 110, {.key = 9})}).moves());
+    // Another picture under the key, a key drawn twice: held.
     CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(2, r, 110, run)}).moves());
     CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 110, run), smoothOp(1, r, 111, run)}).moves());
     // From rest into a run, and from one run into the next.
     CHECK(plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 110, {.key = 9, .from = 7})}).moves());
     CHECK(plan({smoothOp(1, r, 100, {.key = 7, .onto = 9})}, {smoothOp(1, r, 110, {.key = 9})}).moves());
+    // A run cut short: the sprite goes on to where the script put it, unless that is a jump; two sprites of one picture
+    // that take turns (each fade starts over as the other ends) take each other's place. Not where the name alone is
+    // noted, nor onto a draw another one came from.
+    p = plan({smoothOp(1, r, 240, run)}, {smoothOp(1, {14, 20, 64, 64, 0, 0, 64, 64}, 255, {.key = 9})});
+    CHECK(p.items.size() == 1 && p.items[0].from.dx == 10.0f && p.items[0].to.dx == 14.0f && p.items[0].to.alpha == 255.0f);
+    CHECK(!plan({smoothOp(1, r, 240, run)}, {smoothOp(1, {90, 20, 64, 64, 0, 0, 64, 64}, 255, {.key = 9})}).moves());
+    CHECK(!plan({smoothOp(1, r, 100, run)}, {smoothOp(1, r, 255, {.key = 9})}).moves());
+    CHECK(!plan({smoothOp(1, r, 240, run)}, {smoothOp(1, r, 250, {.key = 9, .guarded = true})}).moves());
+    p = plan({smoothOp(1, r, 249, {.key = 1}), smoothOp(1, r, 8, {.key = 2})}, {smoothOp(1, r, 6, {.key = 3}), smoothOp(1, r, 240, {.key = 4})});
+    CHECK(p.items.size() == 2 && p.items[0].to.alpha == 240.0f && p.items[1].to.alpha == 6.0f && p.entering.empty());
+    p = plan({smoothOp(1, r, 100, run), smoothOp(1, r, 104, {.key = 8})}, {smoothOp(1, r, 110, {.key = 8})});
+    CHECK(p.items.size() == 1 && p.items[0].op == 1);
     // A guarded key names the thing only: a jump is held.
     const Track named{.key = 7, .guarded = true};
     CHECK(plan({smoothOp(1, r, 100, named)}, {smoothOp(1, {30, 20, 64, 64, 0, 0, 64, 64}, 100, named)}).moves());
@@ -14700,8 +14711,9 @@ void testSmoothPlan() {
     p = plan({under, smoothOp(3, r, 5), over}, {under, over});
     CHECK(p.entering.empty() && p.items.size() == 1 && p.items[0].op == 1 && p.items[0].from.alpha == 5 && p.items[0].to.alpha == 0);
     CHECK(!plan({under, smoothOp(3, r, 200)}, {under}).moves());
-    // The same picture in both under other keys is no fade of either.
-    CHECK(!plan({smoothOp(3, r, 5, {.key = 7})}, {smoothOp(3, r, 9, {.key = 9})}).moves());
+    // The same picture in both under other keys is no fade from or to nothing.
+    p = plan({smoothOp(3, r, 5, {.key = 7})}, {smoothOp(3, r, 9, {.key = 9})});
+    CHECK(p.entering.empty() && p.items.size() == 1 && p.items[0].to.alpha == 9.0f);
 }
 
 // The rows' numbers (TextBitmap::rows): whatever draws hold, a bitmap keeps its texels, and a row of one number is the same in any.
@@ -14821,7 +14833,7 @@ void testSmoothTransition() {
             if (!plan.transition) continue;
             for (const float f : {0.25f, 0.5f, 0.75f}) {
                 const float shown = std::clamp(plan.transitionFrom + (plan.transitionTo - plan.transitionFrom) * f, 0.0f, 255.0f);
-                const double when = at + f * (g->now() - at) - start;
+                const double when = g->clock().even(at - start) + f * g->clock().period();
                 worst = std::max(worst, std::fabs(shown - std::clamp(256 - 256 * when / duration, 0.0, 255.0)));
                 ++between;
             }
@@ -14829,6 +14841,81 @@ void testSmoothTransition() {
         CHECK(worst < 0.01);
         CHECK(between >= static_cast<int>(3 * (duration / 18.19 - 1)));
     }
+}
+
+// The motion's own time: the frames are all as long, whatever whole milliseconds the clock gives them.
+void testSmoothEvenTime() {
+    FrameClock clock;
+    const uint32_t start = clock.now();
+    CHECK_EQ(clock.even(0), 0.0);
+    double worst = 0;
+    for (int i = 1; i < 20000; ++i) {
+        clock.tick();
+        worst = std::max(worst, std::fabs(clock.even(clock.now() - start) - i * clock.period()));
+    }
+    CHECK(worst < 1e-6);
+    CHECK_EQ(clock.even(27), 27.0);  // no whole number of frames: the reading itself
+    // A slide at a steady speed takes steps of one length: to the end of the run, whole milliseconds or not.
+    auto g = smoothGame(3, 700);
+    FramePreview preview;
+    double shortest = 1e9, longest = 0;
+    int steps = 0;
+    for (int f = 0; f < 60; ++f) {
+        g->updateFrame();
+        g->clock().tick();
+        const Frame* next = preview.next(*g);
+        CHECK(next != nullptr);
+        if (!next || g->anim.tween[1].elapsed > 660 || g->anim.tween[1].elapsed == 0) continue;
+        for (const auto& i : planBetween(g->frame(), *next).items) {
+            if (g->frame().ops[i.op].source.fill != kAnimSlot) continue;
+            shortest = std::min<double>(shortest, i.to.dx - i.from.dx);
+            longest = std::max<double>(longest, i.to.dx - i.from.dx);
+            ++steps;
+        }
+    }
+    CHECK(steps > 30);
+    CHECK(longest - shortest < 0.01);
+}
+
+// The choice's particles step every second frame; between pictures show each grow and turn by as much in every frame.
+void testSmoothParticles() {
+    Bytes c = {0x1c, 0x04, 0x00, 0x00, 0x1d, 0x08, 0x02, 0x00};
+    put32le(c, 0x18);
+    c.insert(c.end(), {'A', 0x00, 0x1b, 0x04, 0x05, 0x00, 0x5a, 0x04, 0x00, 0x00});
+    Game g(madeUpGame({{"c.s", c}}));
+    g.startScript("c.s");
+    for (int i = 0; i < 12 && g.choice.subState != 2; ++i) g.updateFrame(), g.clock().tick();
+    CHECK_EQ(g.state(), states::Choice);
+    int x = 0, y = 0;
+    g.choice.firstOptionCentre(g, x, y);
+    g.mouseMove(x, y);
+    std::array<Pose, 48> last{};
+    std::array<int32_t, 48> lastWide{};
+    int grew = 0, stood = 0, whole = 0;
+    for (int f = 0; f < 60; ++f) {
+        g.updateFrame();
+        std::vector<const DrawOp*> ops;
+        for (const DrawOp& op : g.frame().ops)
+            if (op.track.key != 0 && op.sw == 0x20) ops.push_back(&op);
+        if (f >= 4) CHECK_EQ(ops.size(), 48u);
+        for (size_t i = 0; i < ops.size() && i < 48; ++i) {
+            const Pose at = poseOf(*ops[i]);
+            CHECK(std::fabs(at.dw - static_cast<float>(ops[i]->dw)) <= 1.0f);
+            // (Growing still, and not begun anew.)
+            if (f > 4 && at.dw > 1 && at.dw < 31 && at.dw >= last[i].dw) {
+                const float grown = at.dw - last[i].dw;
+                CHECK(std::fabs(grown - 0.5f) < 0.01f);
+                CHECK(std::fabs(at.dx + at.dw / 2 - last[i].dx - last[i].dw / 2) < 0.01f);
+                ++grew;
+                stood += ops[i]->dw == lastWide[i], whole += ops[i]->dw != lastWide[i];
+            }
+            last[i] = at;
+            lastWide[i] = ops[i]->dw;
+        }
+        g.clock().tick();
+    }
+    CHECK(grew > 200);
+    CHECK(stood > 50 && whole > 50);  // the frames themselves: a step, then none
 }
 
 void testSmoothTiming() {
@@ -14841,7 +14928,7 @@ void testSmoothTiming() {
             auto g = smoothGame(mode, kDuration);
             FramePreview preview;
             BetweenPlan plan;
-            uint32_t frameTime = 0, nextTime = 0;
+            uint32_t frameTime = 0;
             double worst = 0, last = -1;
             int shown = 0, distinct = 0, frames = 0;
             for (double t = kPeriod; t < 1200; t += 1000.0 / hz) {
@@ -14849,7 +14936,6 @@ void testSmoothTiming() {
                     frameTime = g->now();
                     g->updateFrame();
                     g->clock().tick();
-                    nextTime = g->now();
                     ++frames;
                     const Frame* next = preview.next(*g);
                     CHECK(next != nullptr);
@@ -14862,7 +14948,7 @@ void testSmoothTiming() {
                 double x = poseOf(ops[0]).dx;
                 for (const auto& i : plan.items)
                     if (g->frame().ops[i.op].source.fill == kAnimSlot) x = mix(i.from, i.to, f).dx;
-                const double at = frameTime + f * (nextTime - frameTime) - w.start;
+                const double at = g->clock().even(frameTime - w.start) + f * kPeriod;
                 const double part = std::clamp(at / kDuration, 0.0, 1.0);
                 const double want = 1000 *  // (100 less half the width, to 1000)
                                      (mode == 1 ? std::sin(part * kPi / 2) : part);
@@ -14974,6 +15060,8 @@ int main() {
     testSmoothPlan();
     testSmoothPreview();
     testSmoothTiming();
+    testSmoothEvenTime();
+    testSmoothParticles();
     testSmoothTransition();
     testTextRows();
     if (failures) {
