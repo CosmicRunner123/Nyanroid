@@ -183,6 +183,7 @@ static void lookOfSummerPockets(OptionsLayout& layout, ItemSelect::OptionsLook& 
     OptionsDrawing& look = layout.look;
     constexpr uint32_t own = 0xffbfac00;  // its blue green
     look.boxColours = all(own);
+    look.boxRadius = 12;  // Data: the sheet's plate
     look.light = {all(0xfffaf5dc), all(0xfff5f0b4)};
     look.edge[0] = all(0xffd2c896);
     look.line = 0xffd2c896;
@@ -197,6 +198,8 @@ static void lookOfLoopers(OptionsLayout& layout, ItemSelect::OptionsLook& list, 
     constexpr uint32_t magenta = 0xff8200d2, lime = 0xff5afac8;
     list.colours = all(0xf0202020);
     look.boxColours = all(magenta);
+    look.boxRadius = 8;                             // Data: the sheet's plate, whose white corners are left out here
+    look.choice = look.label = all(0xffffffff);     // fitted: the rows stand on a dark ground
     look.back = {all(0xffffffff), all(magenta)};
     look.light = {all(0xffc8ffee), all(lime)};
     look.edge[0] = all(0xff505050);
