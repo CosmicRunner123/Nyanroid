@@ -283,6 +283,7 @@ public:
     std::vector<FiberTask*> snow;
 
     // ---- the mask of a WIPE
+    std::array<std::vector<Image*>, 2> maskPictures{};  // the pictures of the group of masks, the new side's and the old one's: Image::maskItems
     int32_t maskPicture = 0;          // +0x21fe54 / +0x24ac94
     // +0x21fe58 / +0x24ac98; its mode is transition.ruleMode.
     std::unique_ptr<Image> maskImage;

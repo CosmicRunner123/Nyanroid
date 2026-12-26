@@ -239,13 +239,18 @@ void Screen::setUpPictures() {
     // them for its mask (MASK says which).
     const int masks = rules_.groups - 1;
     for (auto* side : {&pictures_, &oldPictures_}) {
-        Image* first = (*side)[static_cast<size_t>(masks * perGroup())].get();
-        for (int i = 0; i < perGroup(); ++i) (*side)[static_cast<size_t>(masks * perGroup() + i)]->neverDrawn = true;
+        std::vector<Image*>& items = maskPictures[side == &pictures_ ? 0 : 1];
+        items.resize(static_cast<size_t>(perGroup()));
+        for (int i = 0; i < perGroup(); ++i) {
+            items[static_cast<size_t>(i)] = (*side)[static_cast<size_t>(masks * perGroup() + i)].get();
+            items[static_cast<size_t>(i)]->neverDrawn = true;
+        }
         for (int group = 0; group < rules_.groups; ++group) {
             if (group == masks) continue;
             for (int i = 0; i < perGroup(); ++i) {
                 Image& p = *(*side)[static_cast<size_t>(group * perGroup() + i)];
-                p.mask = first;
+                p.mask = items[0];
+                p.maskItems = items.data();
                 p.maskKind = static_cast<int16_t>(MaskKind::Item);
             }
         }
