@@ -107,7 +107,8 @@ void SlideScreen::slideIn(int askedStrip) {
     const int screen = services_.height;
     if (FiberTask* now = current()) {
         TaskOffsets& own = offsets();
-        parent = now->parent();
+        // The first task of the run order, cApp, counts as none (Kanon.exe 0x140247ec7): its children slide themselves.
+        parent = now->parent() == services_.tasks->first() ? nullptr : now->parent();
         parentIsRoot = parent == nullptr;
         task = now;
         own.y[0].fader.put(static_cast<float>(screen));
