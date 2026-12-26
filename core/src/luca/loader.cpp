@@ -295,7 +295,7 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
 
 void Loader::opened(FileKind kind, int id) {
     const auto it = entries_.find({kind, id});
-    if (it == entries_.end() || !it->second.file || it->second.file->movie) return;
+    if (it == entries_.end() || !it->second.file || it->second.file->movie || staysForGood(*services_.files, kind, id)) return;
     keepPackedOf(it->first, it->second);
     if (it->second.uses == 0) drop(it);
     else setFile(it->first, it->second, nullptr);

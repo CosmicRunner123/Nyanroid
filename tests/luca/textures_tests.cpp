@@ -490,6 +490,7 @@ void loaderTests() {
     b.files.setSavePicture(2, thumbnail(8 * one));
     for (const int slot : {1, 2}) CHECK(keeper.request(FileKind::Images, GameFiles::kFirstSavePicture + slot));
     for (int frame = 0; frame < 5; ++frame) keeper.frame();
+    keeper.opened(FileKind::Images, GameFiles::kFirstSavePicture + 2);
     keeper.dropUnused();
     for (int frame = 0; frame < 5; ++frame) keeper.frame();
     for (const int slot : {1, 2}) CHECK(keeper.loaded(FileKind::Images, GameFiles::kFirstSavePicture + slot));
