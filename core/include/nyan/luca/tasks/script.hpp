@@ -80,10 +80,6 @@ struct ScriptRules {
     // swing's own. CARTAGRA.exe alone.
     bool swingStartsAtRecordsCentre = false;
 
-    // MAIN lets the thread that reads the saves' headers go on (SaveDataMan::releaseJobs(), 0x1401e3fd0) before it waits for the
-    // loader. All but CARTAGRA.exe, whose 0x14025cb60 leaves that to the menu that has stopped it.
-    bool startReleasesJobs = true;
-
     // ---- script_state.cpp
     // goBack() for the scene does nothing when it already went back in this frame (the clock's counter is the same). All but
     // Kanon.exe: CARTAGRA.exe 0x140269de0, LUNARiA.exe 0x140201980, AIR.exe 0x14020a3d0.

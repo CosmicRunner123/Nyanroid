@@ -67,7 +67,6 @@ ScriptRules cartagraScript() {
     r.tasksFirstAfterJump = true;
     r.showsWithoutDrawInJump = true;
     r.looksRememberEachTask = true;
-    r.startReleasesJobs = false;
     r.restoreLooksAtFlip = true;
     r.rebuildWaitsForPictures = true;
     r.preparesStateAgain = true;
