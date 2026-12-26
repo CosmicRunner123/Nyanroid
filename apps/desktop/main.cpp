@@ -672,8 +672,20 @@ int main(int argc, char** argv) {
         } else {
             int w, h;
             SDL_GetWindowSizeInPixels(window, &w, &h);
+            // NYAN_PACE=1: each refresh as Android's debug.nyan.pace has it (the swap's return for the time shown).
+            static const bool pace = std::getenv("NYAN_PACE") != nullptr;
+            const Uint64 called = pace ? SDL_GetTicksNS() : 0;
             session->frame(w, h);
+            const Uint64 drawn = pace ? SDL_GetTicksNS() : 0;
             SDL_GL_SwapWindow(window);
+            if (pace) {
+                static Uint64 id = 0;
+                const Uint64 shown = SDL_GetTicksNS();
+                std::fprintf(stderr, "nyanpace: %llu,%llu,%llu,%.4f,%llu,%llu\n", static_cast<unsigned long long>(id++),
+                             static_cast<unsigned long long>(called), static_cast<unsigned long long>(drawn),
+                             session->shownFrame(), static_cast<unsigned long long>(shown),
+                             static_cast<unsigned long long>(shown));
+            }
             if (session->quitRequested()) running = false;
             if (flowers) {
                 // The window mode the game's frame applied (NotifyFrameBuffer): full screen or the window.
