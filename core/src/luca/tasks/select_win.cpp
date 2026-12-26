@@ -274,7 +274,14 @@ bool SelectWin::open() {
 // that read UTF-8 or UTF-16 as the string says; here they are UTF-16 already. Read in the decompiled code, not run against
 // the exe's function.
 bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts) {
-    // (The exe makes itself the task that new parts belong to, 0x140633c58, for the time of the call.)
+    // The task that new parts belong to is this one for the time of the call (0x140633c58): the script's task calls it, and the
+    // list listens to the keys and the mouse only while the task it belongs to is in front.
+    struct AsCurrent {
+        TaskList& tasks;
+        FiberTask* const before = tasks.current();
+        ~AsCurrent() { tasks.setCurrent(before); }
+    } const asCurrent{*engine_.tasks};
+    engine_.tasks->setCurrent(this);
     clearItems();
     ItemSelect::Page& page = list_.addPage();
     bySelect_ = true;
