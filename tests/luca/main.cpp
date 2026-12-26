@@ -36,6 +36,7 @@ void titleTextTests();
 void voiceAdjustTests();
 void snowKanonTests();
 void siglusTests();
+void selectWinTests();
 }  // namespace luca_tests
 
 int main() {
@@ -66,6 +67,7 @@ int main() {
     luca_tests::evScrollTests();
     luca_tests::manualTests();
     luca_tests::optionsRowsTests();
+    luca_tests::selectWinTests();
     luca_tests::shortcutMenuTests();
     luca_tests::titleSpecksTests();
     luca_tests::titleTextTests();

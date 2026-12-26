@@ -291,6 +291,8 @@ void boxes() {
     same("two lines", s.drawn(), {whole(u'n', 21, 100, 200), whole(u'm', 21, 110, 200), whole(u'\u3042', 21, 100, 226)});
     CHECK(t->box().x == 100.0f && t->box().y == 200.0f && t->box().height == 46.0f);
     CHECK_EQ(t->lineTop(1), 225);
+    t->lineTop(-1);  // a line that isn't there may be asked for (the log does while its lines are made)
+    t->lineTop(100000);
     CHECK_EQ(t->lineEnd(0), 120);
     CHECK_EQ(t->lineWidth(0), 20);
     CHECK_EQ(t->textHeight(), 48);  // two pixels more than the lines have
