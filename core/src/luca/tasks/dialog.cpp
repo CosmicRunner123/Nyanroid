@@ -664,8 +664,9 @@ Dialog::Turn Dialog::useInput() {
             return Turn::Close;
         }
         // The keys Y and N choose the first or the second of two buttons, at once and without a sound: the list takes the
-        // choice in the next frame.
-        if (rules_.yesNoKeys && (kind == kQuestion || kind == kQuestion1) && last == 2) {
+        // choice in the next frame. (Not while the box still appears: the list takes nothing then, and the exe, which doesn't ask,
+        // would wait for it for ever.)
+        if (rules_.yesNoKeys && !boxFade.moving(engine_) && (kind == kQuestion || kind == kQuestion1) && last == 2) {
             const int key = yesOrNo();
             if (key >= 0) {
                 list.setCursor(key);
