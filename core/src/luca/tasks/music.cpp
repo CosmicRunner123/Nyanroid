@@ -529,7 +529,7 @@ void Music::main() {
     for (bool yields = false;; yields = true) {
         if (yields) Fiber::yield();
         if (slide_.step(true)) {
-            if (slide_.state >= 0 && fromTitle) engine_.titleMenu().retakePicture(true);
+            if (engine_.input->device == Device::Mouse && slide_.state >= SlideScreen::Resting && fromTitle) engine_.titleMenu().retakePicture(true);
             if (slide_.state == SlideScreen::SlidingOut || slide_.state == SlideScreen::SlidingBack) break;  // pulled off the screen
             continue;
         }
