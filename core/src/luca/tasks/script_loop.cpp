@@ -234,8 +234,9 @@ void Script::init() {
     c.write(kVarScriptWidth, static_cast<uint16_t>(width));
     c.write(kVarScriptHeight, static_cast<uint16_t>(height));
 
-    // Every picture record knows its place (+0x88, +0x8c): the first eight groups.
-    for (int group = 0; group < 8; ++group) {
+    // Every picture record knows its place (+0x88, +0x8c), but for the last group: eight groups in Kanon.exe and CARTAGRA.exe,
+    // nine in LUNARiA.exe (0x1401f3470) and AIR.exe (0x1401fbc90).
+    for (int group = 0; group < c.records.form().groups - 1; ++group) {
         for (int index = 0; index < 10; ++index) {
             PictureRecord& record = c.records.picture(group, index);
             record.group = group;

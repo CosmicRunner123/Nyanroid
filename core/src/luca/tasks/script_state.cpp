@@ -397,14 +397,10 @@ bool sameRecord(const LayerRecord& a, const LayerRecord& b, const RecordForm& fo
 
 bool arcRuns(const Arc& arc) { return arc.frames != 0 || arc.forEver; }
 
-// Kanon.exe: the first 9 of the 32 layers have their timed shakes ended when a state is put back (the loop's count in
-// 0x140204e60; the pictures' loop beside it has 9 groups).
-constexpr int kLayersCalmed = 9;
-
 }  // namespace
 
-// Kanon.exe 0x140204e60, CARTAGRA.exe 0x14026a720, LUNARiA.exe 0x1402021b0, AIR.exe 0x14020ac80. Read in Kanon.exe; the loops
-// over the groups go by Screen::facesGroup(), the others were not compared here.
+// Kanon.exe 0x140204e60, CARTAGRA.exe 0x14026a720, LUNARiA.exe 0x1402021b0, AIR.exe 0x14020ac80. The loops over
+// the groups go by Screen::facesGroup().
 void Script::restore(const SavedState& state, bool findItsPlace) {
     Screen& screen = engine_.screen();
     rebuildsFromSave = fromSave;
@@ -501,7 +497,9 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
     for (size_t i = 0; i < mainContext.records.layers.size(); ++i)
         if (!sameRecord(mainContext.records.layers[i], old.records.layers[i], form)) scene = true;
 
-    for (int i = 0; i < kLayersCalmed; ++i) {
+    if (rules().restoreStopsShakeLists)
+        for (int i = 0; i < rules().layersCalmed; ++i) screen.layer(i).shakeList.stop();
+    for (int i = 0; i < rules().layersCalmed; ++i) {
         for (Shake& shake : screen.layer(i).shake)
             if (shake.state == Shake::Timed || shake.state == Shake::TimedUncut) shake.reset();
     }

@@ -27,12 +27,15 @@ ScriptRules airScript() {
     r.wipeHasEdge = true;
     r.datePicture = ScriptRules::DatePicture::Air;
     r.forbiddenSkipStopsCtrl = true;
+    r.layersCalmed = 10;
+    r.restoreStopsShakeLists = true;
     return r;
 }
 
 ScriptRules lunariaScript() {
     ScriptRules r;
     r.findsTextsByNumber = true;
+    r.layersCalmed = 10;
     r.goesBackOncePerFrame = r.fastRewindGoesOn = true;
     r.lineEndUsesRewindInput = true;
     r.customMoveList = true;

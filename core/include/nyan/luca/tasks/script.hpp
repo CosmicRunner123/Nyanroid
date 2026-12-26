@@ -93,6 +93,12 @@ struct ScriptRules {
     bool fastRewindGoesOn = false;
     // restore(): a face that is only mirrored otherwise than before is shown anew, too. CARTAGRA.exe alone, 0x14026a720.
     bool restoreLooksAtFlip = false;
+    // restore(): so many of the 32 layers have their timed shakes ended: 9 in Kanon.exe (0x140204e60) and CARTAGRA.exe
+    // (0x14026b0dd), 10 in LUNARiA.exe (0x140202962) and AIR.exe (0x14020b62b), as many as the pictures have groups in the first
+    // and the last two.
+    int layersCalmed = 9;
+    // The same layers' SHAKELIST ends, too. AIR.exe alone, 0x14020b590 on.
+    bool restoreStopsShakeLists = false;
 
     // showRecords() does its DRAW only while no jump runs. CARTAGRA.exe alone, 0x140266ae5.
     bool showsWithoutDrawInJump = false;
@@ -181,6 +187,7 @@ struct ScriptRules {
 };
 // LOOPERS.exe gets LUNARiA.exe's and SummerPocketsRB.exe CARTAGRA.exe's: guesses, their code can't be read.
 ScriptRules scriptRulesFor(LucaGame game);
+
 
 // What the player, the message window and the script have asked for: skipping, rewinding, the auto mode. The menus' keys and
 // the text's end go by these marks. Global variables in the exes, set in many places; framework.md 6.7 has who does what.

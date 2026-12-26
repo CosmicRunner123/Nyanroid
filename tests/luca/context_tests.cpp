@@ -232,9 +232,18 @@ void ring() {
     CHECK_EQ(r.newest().bytes[0], 9);
 }
 
+// What the games' exes do at a restore.
+void rulesByGame() {
+    const ScriptRules kanon = scriptRulesFor(LucaGame::Kanon), air = scriptRulesFor(LucaGame::Air);
+    const ScriptRules lunaria = scriptRulesFor(LucaGame::Lunaria), cartagra = scriptRulesFor(LucaGame::Cartagra);
+    CHECK(kanon.layersCalmed == 9 && cartagra.layersCalmed == 9 && lunaria.layersCalmed == 10 && air.layersCalmed == 10);
+    CHECK(air.restoreStopsShakeLists && !kanon.restoreStopsShakeLists && !lunaria.restoreStopsShakeLists && !cartagra.restoreStopsShakeLists);
+}
+
 }  // namespace
 
 void contextTests() {
+    rulesByGame();
     texts();
     reset();
     copies();
