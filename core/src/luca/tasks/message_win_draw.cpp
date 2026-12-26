@@ -83,7 +83,8 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
     case LucaGame::SummerPocketsRB:  // not checked in SummerPocketsRB.exe: CARTAGRA.exe's, as everywhere in the script's part
         rules.fastKeysStopJumps = true;
         rules.fastestModes = true;
-        rules.nameStandsBeside = true;
+        // Fitted: the picture of a message that SummerPocketsRB.exe has put into a save has the name on a line above the text.
+        rules.nameStandsBeside = game == LucaGame::Cartagra;
         rules.messageEndsRunModes = true;
         rules.voiceDropsWhenHurrying = true;
         rules.goesOnWithVoice = true;
