@@ -114,6 +114,7 @@ public:
     std::array<uint32_t, 256> toneEntries{};
     TextureRef toneTable;
     bool hasToneTable = false;                   // +0xf08 is not 0
+    uint64_t toneTableLife = 0;                  // counts up when one is made: the table's address there
     uint8_t curve = 0;                           // +0xf00: the number of its tone curve, 0 = none; params.tone is it
 
     // ---- showing and hiding

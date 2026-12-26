@@ -89,12 +89,18 @@ struct PictureEffects::Pool {
     };
     std::array<Entry, kCount> entries;
     int next = 0;  // Kanon.exe 0x140ba286c
+
+    bool taken(int i) const { return entries[static_cast<size_t>(i)].render && entries[static_cast<size_t>(i)].render->merge.again; }
+    void passTaken() {
+        while (next < kCount && taken(next)) ++next;
+    }
 };
 
 PictureEffects::PictureEffects(Services& services, EffectRules rules) : services_(services), rules_(rules), pool_(std::make_unique<Pool>()) {}
 PictureEffects::~PictureEffects() = default;
 
-RenderPicture* PictureEffects::nextRender() {
+RenderPicture* PictureEffects::nextRender(bool passTaken) {
+    if (passTaken) pool_->passTaken();
     if (pool_->next >= Pool::kCount) return nullptr;
     Pool::Entry& e = pool_->entries[static_cast<size_t>(pool_->next++)];
     if (!e.render) e.render = std::make_unique<RenderPicture>(services_);
@@ -102,12 +108,20 @@ RenderPicture* PictureEffects::nextRender() {
     return e.render.get();
 }
 
+void PictureEffects::forgetNextRender() {
+    if (pool_->next >= Pool::kCount) return;
+    if (Pool::Entry& e = pool_->entries[static_cast<size_t>(pool_->next)]; e.render) e.render->merge = {};
+}
+
 void PictureEffects::endFrame() {
-    pool_->next = 0;
+    pool_->next = 0;  // Kanon.exe 0x140ba2868, which nobody changes
     for (Pool::Entry& e : pool_->entries) {
         e.idle = e.used ? 0 : std::min(e.idle + 1, Pool::kKeptFrames);
         e.used = false;
-        if (e.render && e.idle == Pool::kKeptFrames) e.render->release();
+        if (!e.render) continue;
+        e.render->merge.again = false;
+        // One that was merged for a mask may be taken again however late.
+        if (e.idle == Pool::kKeptFrames && (e.render->merge.picture == 0 || e.render->merge.mask == 0)) e.render->release();
     }
 }
 
@@ -158,10 +172,35 @@ void PictureEffects::drawWhole(const EffectPicture& picture, int alpha) {
 // ---- Mask pictures
 
 bool PictureEffects::mergeForMask(MergedPicture& out, const EffectPicture& picture, const EffectPicture& mask, MaskKind kind,
-                                  const std::function<std::array<float, 2>(const MergeDraw&)>& draw) {
+                                  const std::function<std::array<float, 2>(const MergeDraw&)>& draw, const MergeOf& of) {
+    const bool cartagra = rules_.maskPlaces == EffectRules::MaskPlaces::Cartagra;
     out = {};
     if (kind == MaskKind::None || kind == MaskKind::Fixed) return false;  // Fixed: the picture is drawn unmerged
     const bool big = rules_.bigMasks && (whole(services_.width) < mask.width || whole(services_.height) < mask.height);
+    if (pool_->next >= Pool::kCount) return false;
+    const auto taken = [&out](RenderPicture& r) {
+        out.render = &r;
+        out.x = r.merge.x, out.y = r.merge.y, out.sourceX = r.merge.sourceX, out.sourceY = r.merge.sourceY;
+        return true;
+    };
+    if (of.steady && !picture.scaling) {
+        const float left = picture.x - mask.x, top = picture.y - mask.y;
+        for (Pool::Entry& e : pool_->entries) {
+            if (!e.render || !e.render->filled()) continue;
+            RenderPicture::Merged& m = e.render->merge;
+            if (m.picture == 0 || m.picture != of.picture || m.mask != of.mask) continue;
+            // Kanon.exe, LUNARiA.exe and AIR.exe keep the place on the screen, so this holds only for a mask at 0, 0 (exe).
+            if (whole(m.x) != left || whole(m.y) != top) continue;
+            if (cartagra && (whole(m.sourceX) != picture.sourceX || whole(m.sourceY) != picture.sourceY)) continue;
+            if (m.width != truncated(mask.width) || m.height != truncated(mask.height)) continue;
+            if (m.scaleX != picture.scaleX || m.scaleY != picture.scaleY) continue;
+            if (m.tone != of.tone || m.language != of.language || m.color2 != picture.params.color2) continue;
+            if (of.maskIsTask && m.stamp != of.maskStamp) continue;
+            m.again = true;
+            e.used = true;
+            return taken(*e.render);
+        }
+    }
     RenderPicture* render = nextRender();
     if (!render) return false;
 
@@ -173,16 +212,22 @@ bool PictureEffects::mergeForMask(MergedPicture& out, const EffectPicture& pictu
     const std::array<float, 2> place = draw(how);
     render->end();
     render->params.mode = picture.params.mode;
-    out.render = render;
-    if (rules_.maskPlaces == EffectRules::MaskPlaces::Cartagra) {
-        // CARTAGRA.exe 0x14017ace0 keeps the place the picture was drawn at, beside the mask's; Kanon.exe writes the one on
+    RenderPicture::Merged& m = render->merge;
+    m.picture = of.picture, m.mask = of.mask;
+    if (cartagra) {
+        // CARTAGRA.exe 0x14017ace0 keeps the place the picture was drawn at, beside the mask's; the others write the one on
         // the screen over it.
-        out.x = truncated(place[0]), out.y = truncated(place[1]);
-        out.sourceX = truncated(picture.sourceX), out.sourceY = truncated(picture.sourceY);
+        m.x = truncated(place[0]), m.y = truncated(place[1]);
+        m.sourceX = truncated(picture.sourceX), m.sourceY = truncated(picture.sourceY);
     } else {
-        out.x = truncated(picture.x), out.y = truncated(picture.y);
+        m.x = truncated(picture.x), m.y = truncated(picture.y);
     }
-    return true;
+    m.width = truncated(mask.width), m.height = truncated(mask.height);
+    m.scaleX = picture.scaleX, m.scaleY = picture.scaleY;
+    m.tone = of.tone, m.color2 = picture.params.color2, m.language = of.versions ? of.language : 0;
+    m.stamp = of.maskStamp;
+    pool_->passTaken();
+    return taken(*render);
 }
 
 // One quad: at x, y; the picture's part from u, v and the mask's from maskU, maskV, each with a size of its own.
@@ -206,8 +251,10 @@ PictureEffects::MaskPlace PictureEffects::placeUnderMask(const EffectPicture& p,
     q.maskU = m.sourceX, q.maskV = m.sourceY;
     float ox = 0.0f, oy = 0.0f;
     if (isMerged) {
-        ox = whole(merged.x), oy = whole(merged.y);
-        if (places == Places::Cartagra) q.u -= whole(merged.sourceX), q.v -= whole(merged.sourceY);
+        // (What the render says now: another user may have drawn into it since. Exe.)
+        const RenderPicture::Merged& at = merged.render->merge;
+        ox = whole(at.x), oy = whole(at.y);
+        if (places == Places::Cartagra) q.u -= whole(at.sourceX), q.v -= whole(at.sourceY);
     } else if (kind == MaskKind::Below) {
         q.maskU += ix, q.maskV += iy;
         q.x = ix, q.y = iy;
@@ -364,6 +411,7 @@ RenderPicture* PictureEffects::mergeParts(const PartsPlace& place, const std::fu
     if (!cornersMoved || !cornersMoved())
         render->setPart(whole(place.x), whole(place.y), whole(place.x), whole(place.y), whole(place.width), whole(place.height));
     render->params.mode = place.mode;
+    pool_->passTaken();
     return render;
 }
 
@@ -456,7 +504,7 @@ RenderPicture* PictureEffects::sheetMask(const EffectPicture& p, const EffectPic
     if ((columns < 2 && rowCount < 2) || amount == 255.0f || sheetOverlap < 1) return nullptr;
     // (A sheet of one row that is lower than the picture has no cells: its mask stays black, and nothing of the picture shows. Exe.)
     const int cells = rowCount * columns, overlap = sheetOverlap;
-    RenderPicture* render = nextRender();
+    RenderPicture* render = nextRender(false);
     if (!render) return nullptr;
     render->begin();
     canvas.fillRectAtTask(0.0f, 0.0f, whole(services_.width), whole(services_.height), kBlack, kModeNormal);
@@ -1072,7 +1120,7 @@ void Transition::mosaics(const TransitionState& state, const TransitionScene& sc
                                                 .always = is37, .largest = w / 2});
         near_ = effects_.nextRender();
         if (is37 || state.mosaicMode == 0) {
-            far_ = effects_.nextRender();
+            far_ = effects_.nextRender(false);
             if (!far_) break;
             into(*far_, scene.newList);
             shrink(*far_, near_, small, rowsFor(small), false);
@@ -1084,7 +1132,7 @@ void Transition::mosaics(const TransitionState& state, const TransitionScene& sc
         const int e2 = std::min(truncated(whole(end - truncated(passed)) * 0.5f + whole(end) * 0.4f), end);
         const float small2 = mosaicWidth(state, {.passed = whole(e2), .length = whole(end), .power = 3, .start = w / 2, .step = 1});
         far_ = effects_.nextRender();
-        RenderPicture* next = effects_.nextRender();
+        RenderPicture* next = effects_.nextRender(false);
         if (!far_ || !next) break;
         into(*next, scene.newList);
         shrink(*next, far_, small2, rowsFor(small2), false);

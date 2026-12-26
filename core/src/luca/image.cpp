@@ -1235,6 +1235,11 @@ void Image::dropToneTable() {
 }
 
 void Image::sendToneTable() {
+    if (!hasToneTable) {
+        // Another one for each table: the exe's memory does not come back at the same place as a rule, either.
+        static uint64_t lives = 0;
+        toneTableLife = ++lives;
+    }
     hasToneTable = true;
     if (!services().textures) return;
     // A new texture each time: a pass that is still open may use the old one.

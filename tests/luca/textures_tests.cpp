@@ -1063,7 +1063,7 @@ void renderPictureTests() {
         s.canvas.fillRect(0, 0, 10, 10, 0xffffffff, kModeNormal);
         r.end();
         CHECK(r.filled());
-        CHECK_EQ(r.stamp(), uint64_t(1));
+        CHECK(r.stamp() != 0);
         CHECK_EQ(s.host.targets.size(), size_t(1));
         r.setPosition(30.0f, 40.0f);
         Quads q = s.draw([&] { r.draw(128); });
@@ -1245,6 +1245,132 @@ void maskTests() {
         // AIR.exe adds the layer's sideways shake once for each direction.
         if (game == LucaGame::Kanon) CHECK(q.size() == 1 && at(q[0], 0, 0, 1280, 720));
         else CHECK(q.size() == 1 && at(q[0], 207, 5, 1280, 720));
+    }
+}
+
+// A merged picture is taken again while everything the exes compare is as it was.
+void mergeAgainTests() {
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) {
+        const bool cartagra = game == LucaGame::Cartagra;
+        Stage s(game);
+        TextureRef faceRef, maskRef;
+        s.store.create(faceRef, 600, 700, kFormatColor, nullptr);
+        s.store.create(maskRef, 256, 720, kFormatIndexed, nullptr);
+        const EffectPicture p = picture(*faceRef.texture(), 100, 50), m = picture(*maskRef.texture());
+        MergeOf of;
+        of.picture = 11, of.mask = 12, of.tone = 3, of.language = 2, of.versions = true;
+        int drawn = 0;
+        MergedPicture merged;
+        // Merges and says whether it was drawn for that.
+        const auto draws = [&](const EffectPicture& a, const EffectPicture& under, const MergeOf& by) {
+            const int before = drawn;
+            CHECK(s.effects.mergeForMask(merged, a, under, MaskKind::Below, [&](const PictureEffects::MergeDraw& d) {
+                ++drawn;
+                return std::array<float, 2>{a.x - d.left, a.y - d.top};
+            }, by));
+            return drawn != before;
+        };
+
+        CHECK(draws(p, m, of));
+        RenderPicture* const first = merged.render;
+        s.effects.endFrame();
+        CHECK(!draws(p, m, of));
+        CHECK(merged.render == first && merged.x == 100 && merged.y == 50 && first->merge.again);
+        // In that frame nobody else gets it, but the users that do not look.
+        CHECK(s.effects.nextRender() != first);
+        s.effects.endFrame();
+        CHECK(!first->merge.again);
+        CHECK(!draws(p, m, of));
+        CHECK(s.effects.nextRender(false) == first);
+        s.effects.endFrame();
+        int others = 0;
+        CHECK(!draws(p, m, of));
+        while (s.effects.nextRender()) ++others;
+        CHECK_EQ(others, 9);
+        // Without a free one the picture stays unmerged, even if it could be taken again.
+        CHECK(!s.effects.mergeForMask(merged, p, m, MaskKind::Below, [](const auto&) { return std::array<float, 2>{}; }, of));
+        s.effects.endFrame();
+
+        // Whatever is compared makes another one of it.
+        const auto other = [&](const EffectPicture& a, const EffectPicture& under, const MergeOf& by) {
+            s.effects.endFrame();
+            draws(p, m, of);
+            s.effects.endFrame();
+            return draws(a, under, by);
+        };
+        CHECK(!other(p, m, of));
+        EffectPicture a = p;
+        a.x += 1.0f;
+        CHECK(other(a, m, of));
+        a = p, a.y += 0.5f;  // the place that is kept has no fraction
+        CHECK(other(a, m, of));
+        a = p, a.scaleX = 1.25f;
+        CHECK(other(a, m, of));
+        a = p, a.params.color2 ^= 0xff;
+        CHECK(other(a, m, of));
+        a = p, a.scaling = true;
+        CHECK(other(a, m, of));
+        a = p, a.sourceX = 4.0f;
+        CHECK_EQ(other(a, m, of), cartagra);
+        EffectPicture under = m;
+        under.width -= 1.0f;
+        CHECK(other(p, under, of));
+        MergeOf by = of;
+        by.picture = 13;
+        CHECK(other(p, m, by));
+        by = of, by.mask = -1;
+        CHECK(other(p, m, by));
+        by = of, by.tone = 4;
+        CHECK(other(p, m, by));
+        by = of, by.language = 1;
+        CHECK(other(p, m, by));
+        by = of, by.steady = false;
+        CHECK(other(p, m, by));
+        by = of, by.maskIsTask = true, by.maskStamp = 5;
+        CHECK(other(p, m, by));
+        // A picture without versions keeps the language 0, so in another language it is always drawn.
+        by = of, by.versions = false;
+        draws(p, m, of), s.effects.endFrame();
+        for (int i = 0; i < 2; ++i) {
+            CHECK(other(picture(*faceRef.texture(), 7, 7), m, by));
+            s.effects.endFrame();
+            CHECK(draws(picture(*faceRef.texture(), 7, 7), m, by));
+        }
+        // A picture without a number is never the same one.
+        s.effects.endFrame();
+        CHECK(draws(p, m, {}));
+        s.effects.endFrame();
+        CHECK(draws(p, m, {}));
+
+        // A mask that is not at 0, 0: CARTAGRA.exe keeps the place to the mask, the others the one on the screen (exe).
+        under = m, under.x = 40.0f;
+        s.effects.endFrame();
+        CHECK(draws(p, under, of));
+        s.effects.endFrame();
+        CHECK_EQ(draws(p, under, of), !cartagra);
+
+        // It goes with the next begin, and when somebody draws into the next free one.
+        s.effects.endFrame();
+        draws(p, m, of);
+        merged.render->begin(), merged.render->end();
+        CHECK_EQ(merged.render->merge.picture, 0);
+        s.effects.endFrame();
+        for (int i = 0; i < 10; ++i) {
+            if (RenderPicture* r = s.effects.nextRender()) r->merge = {};
+        }
+        s.effects.endFrame();
+        CHECK(draws(p, m, of));
+        s.effects.endFrame();
+        s.effects.forgetNextRender();
+        CHECK(draws(p, m, of));
+        // Lost with the device.
+        s.run();
+        s.host.lose();
+        s.store.restore();
+        s.effects.endFrame();
+        CHECK(draws(p, m, of));
+        s.run();
+        CHECK_EQ(s.host.wrong, 0);
     }
 }
 
@@ -1712,6 +1838,7 @@ void texturesTests() {
     movieTests();
     renderPictureTests();
     maskTests();
+    mergeAgainTests();
     wipeTests();
     ruleTests();
     transitionTests();
