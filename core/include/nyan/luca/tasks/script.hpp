@@ -440,7 +440,7 @@ public:
     void source(Context& c, int group, int index, float x, float y, float width, float height);  // 99 UVWH; 0x14019e710 / 0x1401feba0
     void followsScroll(Context& c, int group, int index, bool on);  // 100 EVSCROLL; 0x14019e840 / 0x1401fece0
     void colourLevel(Context& c, int group, int index, int amount, int r, int g, int b);  // 101; 0x14019e8c0 / 0x1401fed60
-    void negative(Context& c, int group, int index, bool on);  // 102; 0x14019e9a0 / 0x1401fee50
+    void negative(Context& c, int group, int index, int on);  // 102; 0x14019e9a0 / 0x1401fee50
     void toneCurve(Context& c, int group, int index, int number);  // 103; 0x14019eaa0 / 0x1401fef50
     void quake(Context& c, int group, int index, int type, int frames, float amount, int direction, int runs, int fadeRuns,
                float vibration, int slot);  // 106; 0x14019dff0 / 0x1401fe410
