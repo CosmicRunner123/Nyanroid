@@ -616,7 +616,7 @@ public:
     // ---- questions and broadcasts
 
     // Kept until the next forgetAnswers() (twice a frame), except for the first two. Kanon.exe 0x14015eaa0 to
-    // 0x14015f390.
+    // 0x14015f390; Selection 0x14015eb00.
     bool anyTask(TaskRule rule);
     void forgetAnswers() { answers_.fill(-1); }
 

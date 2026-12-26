@@ -253,7 +253,7 @@ public:
     // Turns those into ones for good (slot 13 of every file).
     void keepFadingOut();
     // A fade-out for good that has more than `ms` left ends now (Kanon.exe 0x140155ce0, CARTAGRA.exe 0x1401b2980,
-    // LUNARiA.exe 0x140151190, AIR.exe 0x1401567a0).
+    // LUNARiA.exe 0x140151190, AIR.exe 0x1401567a0); for one file it is slot 15 of the codec (Kanon.exe 0x140159170).
     void endFade(int ms);
     // While a cross fade runs: ends it, only the new sound stays (Kanon.exe 0x1401564a0, CARTAGRA.exe 0x1401b3100,
     // LUNARiA.exe 0x140151910, AIR.exe 0x140156f20).
