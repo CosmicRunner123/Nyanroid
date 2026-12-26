@@ -89,6 +89,9 @@ public:
     // The scenario runs, so that returnToTitle() and openOptions() make sense.
     bool inStory();
     bool returnToTitle();  // without a question (BackToTitle). False if it can't be done now
+    // From the open title: runs script `number` from the command at `place` as if a page of the title had begun it (what
+    // ExtraBase::playScene() does with SceneCall::forGood). False if the title isn't open. For nyan-cli's `playall`.
+    bool playScript(int number, int place);
     bool openOptions();    // the game's own screen. False if it can't be done now
     void setSkip(bool on);
     void setAuto(bool on);
