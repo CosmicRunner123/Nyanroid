@@ -9,6 +9,38 @@
 
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/tasks/all_out.hpp"
+#include "nyan/luca/tasks/air_end_roll.hpp"
+#include "nyan/luca/tasks/air_event.hpp"
+#include "nyan/luca/tasks/archive_date.hpp"
+#include "nyan/luca/tasks/date_eye_catch.hpp"
+#include "nyan/luca/tasks/date_win.hpp"
+#include "nyan/luca/tasks/eff_noise.hpp"
+#include "nyan/luca/tasks/end_roll900.hpp"
+#include "nyan/luca/tasks/end_roll995.hpp"
+#include "nyan/luca/tasks/flash.hpp"
+#include "nyan/luca/tasks/fragment.hpp"
+#include "nyan/luca/tasks/kanon_end_roll.hpp"
+#include "nyan/luca/tasks/line_noise.hpp"
+#include "nyan/luca/tasks/lunaria_end_roll.hpp"
+#include "nyan/luca/tasks/moji000.hpp"
+#include "nyan/luca/tasks/moji269.hpp"
+#include "nyan/luca/tasks/moji414.hpp"
+#include "nyan/luca/tasks/moji415.hpp"
+#include "nyan/luca/tasks/moji424.hpp"
+#include "nyan/luca/tasks/moji511.hpp"
+#include "nyan/luca/tasks/moji512.hpp"
+#include "nyan/luca/tasks/moji513.hpp"
+#include "nyan/luca/tasks/moji514.hpp"
+#include "nyan/luca/tasks/moji0206.hpp"
+#include "nyan/luca/tasks/moji_a1.hpp"
+#include "nyan/luca/tasks/moji_a2.hpp"
+#include "nyan/luca/tasks/moji_op1.hpp"
+#include "nyan/luca/tasks/moji_op2.hpp"
+#include "nyan/luca/tasks/moji_prologue.hpp"
+#include "nyan/luca/tasks/particle.hpp"
+#include "nyan/luca/tasks/snow_cartagra.hpp"
+#include "nyan/luca/tasks/snow_kanon.hpp"
+#include "nyan/luca/tasks/white_flash.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/boot_logo.hpp"
@@ -32,6 +64,8 @@
 #include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
+
+#include <type_traits>
 
 #if __has_include("nyan/luca/tasks/clear_save.hpp")
 #include "nyan/luca/tasks/clear_save.hpp"
@@ -138,11 +172,57 @@ void makeTasks(Engine& engine, TaskSet& set) {
     lacks(engine, set, "task::ClearSave");
 #endif
 
-    // ---- the game's own (tasks-by-game.md 2). Only AllOut, which every game has first, is written. TODO: Kanon.exe's 12
-    // others (registered by 0x1402f62f0), CARTAGRA.exe's 10 (0x140358d90), LUNARiA.exe's 5 (0x1402e29a0), AIR.exe's 7
-    // (0x1402f50b0), and those of LOOPERS.exe and SummerPocketsRB.exe. Each comes here, in the exe's order, with its name.
+    // ---- the game's own (tasks-by-game.md 2), in the exe's order: a script's TASK command counts them. Kanon.exe 0x1402f62f0,
+    // CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0. TODO: those of LOOPERS.exe and
+    // SummerPocketsRB.exe, whose code can't be read.
     set.allOut = make<AllOut>(engine, set, "AllOut");
     set.gameTasks.emplace_back("AllOut");
+    const auto own = [&]<typename T>(std::type_identity<T>, std::string_view name, auto... args) {
+        make<T>(engine, set, name, args...);
+        set.gameTasks.emplace_back(name);
+    };
+    if (game == LucaGame::Kanon) {
+        own(std::type_identity<KanonEndRoll>{}, "Kanon_EndRoll");
+        own(std::type_identity<WhiteFlash>{}, "WhiteFlash");
+        own(std::type_identity<SnowKanon>{}, "Snow");
+        own(std::type_identity<Moji000>{}, "Moji000");
+        own(std::type_identity<Moji269>{}, "Moji269");
+        own(std::type_identity<Moji414>{}, "Moji414");
+        own(std::type_identity<Moji415>{}, "Moji415");
+        own(std::type_identity<Moji424>{}, "Moji424");
+        own(std::type_identity<Moji511>{}, "Moji511");
+        own(std::type_identity<Moji512>{}, "Moji512");
+        own(std::type_identity<Moji513>{}, "Moji513");
+        own(std::type_identity<Moji514>{}, "Moji514");
+    }
+    if (cartagra) {
+        own(std::type_identity<DateWin>{}, "task::DateWin");
+        own(std::type_identity<DateEyeCatch>{}, "task::DateEyeCatch");
+        own(std::type_identity<SnowCartagra>{}, "task::Snow");
+        own(std::type_identity<LineNoise>{}, "task::LineNoise");
+        own(std::type_identity<MojiPrologue>{}, "MojiPrologue");
+        own(std::type_identity<MojiOp1>{}, "MojiOp1");
+        own(std::type_identity<MojiOp2>{}, "MojiOp2");
+        own(std::type_identity<MojiA1>{}, "MojiA1");
+        own(std::type_identity<Moji0206>{}, "Moji0206");
+        own(std::type_identity<MojiA2>{}, "MojiA2");
+    }
+    if (lunaria) {
+        own(std::type_identity<LunariaEndRoll>{}, "EndRoll");
+        own(std::type_identity<Particle>{}, "Particle");
+        own(std::type_identity<Fragment>{}, "Fragment");
+        own(std::type_identity<ArchiveDate>{}, "ArchiveDate");
+        own(std::type_identity<EFFNoise>{}, "EFFNoise");
+    }
+    if (air) {
+        own(std::type_identity<AirEndRoll>{}, "EndRoll");
+        own(std::type_identity<EndRoll900>{}, "EndRoll900");
+        own(std::type_identity<EndRoll995>{}, "EndRoll995");
+        own(std::type_identity<Event996Leaf>{}, "Event996_LEAF");
+        own(std::type_identity<Flash>{}, "Flash", Flash::Which::Plain);
+        own(std::type_identity<Flash>{}, "Flash_CHAR", Flash::Which::Character);
+        own(std::type_identity<EventScroll>{}, "EventScroll");
+    }
 
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
     // LOOPERS.exe: its log is the older class cBackLog, registered as task::BackLog. Not checked in LOOPERS.exe.

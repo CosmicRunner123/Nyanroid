@@ -42,7 +42,7 @@ constexpr std::array<int32_t, ScenarioSelect::kScenarios> kStartColours = {65000
 
 constexpr int kBackHint = 1;
 constexpr uint64_t kBackKeys = 0x4000;             // the hint's picture
-constexpr uint64_t kBack = 0x4000000004000;        // Escape and the pad's B
+constexpr uint64_t kBack = 0x4000000004000;        // X and the pad's B, not Escape
 constexpr int kCloseSound = 2;                     // of SYSSE.PAK
 constexpr int kCoverFrames = 60;                   // the white over the page goes and comes
 constexpr int kUnderFrames = 30;                   // the same of the shades a scene has left
@@ -154,7 +154,7 @@ int ScenarioSelect::fadingAlpha(float left) { return left < 0.0f ? 0 : static_ca
 // shows here, and sets up four rows of hints, of which only one gets a hint.
 void ScenarioSelect::openPictures() {
     hints_.setUp(GuideButtons::kRight);
-    hints_.add(kBackHint, kBackKeys, GuideButtons::Texts{}, 0, -1);
+    hints_.add(kBackHint, kBackKeys, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
     count_ = reached();
 
     Image* const background = pictures_.open(kBackground);

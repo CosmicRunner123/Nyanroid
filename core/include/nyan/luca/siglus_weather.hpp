@@ -56,7 +56,7 @@ private:
     int scaleX_ = 0, scaleY_ = 0;   // +0x68; +0x4c (6000), +0x50 to +0x60: read by nobody
     int right_ = 0, left_ = 0;      // +0x70: where a piece comes in again
     int bottom_ = 0, top_ = 0;      // +0x78
-    double frames_ = 0.0;           // +0x80: since begin()
+    double frames_ = 0.0;           // +0x80: since attach()
     std::vector<Piece> pieces_;     // +0x88
 };
 

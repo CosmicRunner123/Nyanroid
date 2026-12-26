@@ -198,6 +198,11 @@ void Loader::release(FileKind kind, int id) {
     if (goesAtOnce(kind) || !it->second.file) drop(it);
 }
 
+std::vector<int> Loader::filesOf(FileKind kind, int id) {
+    if (kind == FileKind::Images) return services_.files->pictureFiles(id);
+    return services_.files->has(kind, id) ? std::vector<int>{id} : std::vector<int>{};
+}
+
 bool Loader::requestPicture(int id) {
     if (id < 0) return true;
     bool all = true;

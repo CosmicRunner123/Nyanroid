@@ -36,6 +36,9 @@ public:
     // 12: Kanon.exe 0x140356ec0, CARTAGRA.exe 0x1403c4550, LUNARiA.exe 0x1403545e0, AIR.exe 0x140356c30
     void main() override;
     void draw(DrawStep step) override;  // 18: Kanon.exe 0x140357290, CARTAGRA.exe 0x1403c49c0
+    // 53: it ends when a state is put back. Kanon.exe 0x1401b2410, CARTAGRA.exe 0x140213530, LUNARiA.exe 0x1401af870,
+    // AIR.exe 0x1401b69f0.
+    bool rebuild() override;
 
 private:
     friend struct AllOutProbe;  // tests

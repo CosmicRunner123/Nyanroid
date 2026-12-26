@@ -18,6 +18,7 @@
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/ev_scroll.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
+#include "nyan/luca/tasks/message_buttons.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -33,9 +34,12 @@ namespace nyan::luca {
 namespace {
 
 constexpr int kOpenSound = 2;             // of the system's sounds
+constexpr int kDecidedSound = 4;
+constexpr int kRefusedSound = 5;
 constexpr float kSwipeBack = 100.0f;      // pixels: 0x1404a57c0, and -100.0 at 0x1404a5a28
 constexpr double kRewindAgainAfter = 12.0;  // frames the key for rewinding is held: 0x1404a5530
 constexpr uint64_t kLeftRight = 0xa0;
+constexpr uint64_t kDirections = bits(Key::Up, Key::Right, Key::Down, Key::Left);  // 0xf0
 constexpr int32_t kVarNothingBack = 26008;
 
 constexpr char16_t kOpen = u'[', kClose = u']', kComma = u',';
@@ -116,7 +120,18 @@ std::u16string taskChoiceText(std::u16string_view text, int number, bool firstLa
 
 // (Its slot 0 is 0x14020baf0. CARTAGRA.exe's sets two fields more, +0x343d = 0 and +0x3450 = 20, for the parts of its loop that are
 // not here: see choose().)
-CustomSelect::CustomSelect(Engine& engine) : Task(*engine.tasks), engine_(engine), list_(engine), hints_(engine) {
+CustomSelectRules customSelectRulesFor(LucaGame game) {
+    CustomSelectRules rules;
+    if (game == LucaGame::Cartagra) {
+        rules.screensWithoutList = rules.eachFrameUnlessDone = rules.fastestRewind = rules.upDownStopJumps = true;
+        rules.stickIsNoJump = rules.notesUnread = rules.jumpNeedsReadBlock = rules.logSeesFlick = true;
+        rules.quickLoadAsksItself = rules.swipeNeedsFinger = rules.windowButtonsAsk = true;
+    }
+    return rules;
+}
+
+CustomSelect::CustomSelect(Engine& engine)
+    : Task(*engine.tasks), engine_(engine), rules_(customSelectRulesFor(engine.game)), list_(engine), hints_(engine) {
     countsAsChoice = true;
     stopsLooks = true;
     rule(TaskRule::Selection) = true;
@@ -322,11 +337,27 @@ void CustomSelect::waitWhileOpen(const FiberTask& other, bool listBegins) {
     }
 }
 
-// Waits for the decision, with everything the player can do meanwhile.
-//
-// TODO CARTAGRA.exe 0x140272c20 is not ported where it differs: it knows the key of the fastest rewinding, marks at every frame
-// whether the item under the cursor was read (0x141260cab, cac), takes the item for a jump by its slots 89 to 92 and its fields +0xdd0,
-// +0x343c and +0x343d, and asks Script::blockRead() first. Its games have no class that uses it but the developers'.
+// CARTAGRA.exe 0x140274e80.
+void CustomSelect::onTaken() { playSound(kDecidedSound); }
+
+// A screen without a list: Decide or a tap takes its answer. True: nothing else happens in this turn.
+// CARTAGRA.exe 0x140272e61 to 0x140273019.
+bool CustomSelect::takesWithoutList(bool& taken) {
+    Input& input = *engine_.input;
+    const uint64_t decide = bit(Key::Decide);
+    if (!input.keys.isPressed(decide) && !input.pointers.tapped()) return false;
+    input.keys.use(input.keys.held & kDirections);
+    const bool hit = reserved85();
+    if (answerState() == 1 && (input.keys.isPressed(decide) || hit)) {
+        taken = decided();
+        return true;
+    }
+    if (answerState() == 0) playSound(kRefusedSound);
+    return false;
+}
+
+// Waits for the decision, with everything the player can do meanwhile. CARTAGRA.exe also prints a developers' line at the key W
+// (0x1400f9720, to the debugger or its log file), which is left out.
 void CustomSelect::choose() {
     Script& script = engine_.script();
     list_.start();
@@ -339,17 +370,35 @@ void CustomSelect::choose() {
         }
         GuideButtons::updateAll(engine_, true);
         if (GuideButtons::anyBusy(engine_)) continue;
-        if (list_.decided != ItemSelect::kNothing) break;
+        if (list_.decided != ItemSelect::kNothing && (!list_.pages.empty() || !rules_.screensWithoutList)) {
+            if (decided()) {
+                script.startReadingAhead();
+                while (list_.running || list_.inCallback) Fiber::yield();
+                break;
+            }
+            // Only CARTAGRA.exe's slot can refuse: the list goes on.
+            if (list_.running || list_.inCallback) list_.decided = ItemSelect::kNothing;
+            else list_.start();
+            continue;
+        }
+        if (bool taken = false; list_.pages.empty() && rules_.screensWithoutList && takesWithoutList(taken)) {
+            if (!taken) continue;
+            script.startReadingAhead();
+            double left = waitAfter_;  // +0x3470
+            onTaken();
+            while (left != 0.0) {
+                left = std::max(0.0, left - engine_.clock->units());
+                Fiber::yield();
+            }
+            break;
+        }
         goBackByKey();
         jumps();
         if (menus() == Turn::FromTheTop) continue;
         waysBack();
-        eachFrame();
+        if (!rules_.eachFrameUnlessDone || !reserved85()) eachFrame();
         engine_.languageIndicator().nextLanguage();
     }
-    decided();
-    script.startReadingAhead();
-    while (list_.running || list_.inCallback) Fiber::yield();
     hideItems();
     takesInput = false;
     engine_.tasks->findActive();
@@ -365,9 +414,23 @@ void CustomSelect::goBackByKey() {
     const bool goes = pressed || (!isChoice_ && ((keys.isHeld(Action::RewindWhileHeld) &&
                                                   kRewindAgainAfter <= engine_.clock->counter() - window.rewindSince) ||
                                                  script.marks.rewindMode != 0));
-    if (!goes || list_.page != 0) return;
-    if (pressed) window.rewindSince = engine_.clock->counter();
-    script.goBack(false);
+    if (goes && list_.page == 0) {
+        if (pressed) window.rewindSince = engine_.clock->counter();
+        script.goBack(false);
+    }
+    // CARTAGRA.exe 0x1402730ac: the key for rewinding at a set speed; its clock begins anew.
+    if (rules_.fastestRewind && keys.isPressed(Action::FastestRewindWhileHeld) && list_.page == 0) {
+        window.restartRewindClock();
+        askHistoryAhead();
+        script.goBack(false);
+    }
+}
+
+// Up and down belong to the cursor, and so does L1 on a page behind the first one.
+bool CustomSelect::cursorKeysHeld() {
+    uint64_t own = bits(Key::Up, Key::Down);
+    if (!list_.pages.empty() && list_.pageCount() > 1 && list_.page > 0) own |= bit(Key::PadL1);
+    return engine_.input->keys.isHeld(own);
 }
 
 // A flick outside the message, the key, or the mouse's side button.
@@ -382,13 +445,23 @@ bool CustomSelect::jumpAsked(bool forward) {
                (options.swipeReversed == 1 - toTheRight && pointers.flicksLeft());
     };
     if (flicks()) return true;
-    if (input.keys.isPressed(forward ? Action::JumpForward : Action::JumpBackward)) return true;
-    return options.sideButtons == 1 && (forward ? input.mouse.forward : input.mouse.back).clicked();
+    const bool stick = rules_.stickIsNoJump && input.keys.isPressed(bit(forward ? Key::StickRight : Key::StickLeft));
+    if (!stick && input.keys.isPressed(forward ? Action::JumpForward : Action::JumpBackward)) return true;
+    if (options.sideButtons == 1 && (forward ? input.mouse.forward : input.mouse.back).clicked()) return true;
+    // CARTAGRA.exe 0x141260ca9, caa: the buttons of its message window.
+    const MessageButtons* const bar = engine_.messageWin().bar.get();
+    return rules_.windowButtonsAsk && bar != nullptr && (forward ? bar->nextChoiceAsked : bar->lastChoiceAsked);
 }
 
 // 0x14020ddd0 to 0x14020eb96.
 void CustomSelect::jumps() {
     Script& script = engine_.script();
+    if (rules_.upDownStopJumps && cursorKeysHeld()) return;
+    if (rules_.notesUnread) {
+        MessageWin& window = engine_.messageWin();
+        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), list_.item().choice.value2);
+        window.blockUnreadKnown = true;
+    }
     if (noJumps_ || script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return;
     if (!noJumpForward_ && jumpAsked(true)) jumpForward();
     else if (script.undo.count >= 1 && jumpAsked(false)) jumpBackward();
@@ -408,11 +481,18 @@ void CustomSelect::askToJump(FixedText text, bool fromLeft) {
 
 void CustomSelect::jumpForward() {
     Script& script = engine_.script();
-    const ItemSelect::Item& item = list_.item();
-    if (item.hidden || !item.usable || !mayJumpFromItem()) return;
+    const auto usable = [&] { return !list_.item().hidden && list_.item().usable; };
+    if (rules_.screensWithoutList && list_.pages.empty()) {
+        if (answerState() != 1 || !decided()) return;
+    } else if (!(rules_.screensWithoutList && list_.pageCount() == 0) && !usable()) {
+        return;
+    }
+    if (!mayJumpFromItem()) return;
     // Only past an item that was taken before, if it has a text number at all.
     const int text = list_.item().choice.value2;
-    if (text != 0 && !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), text)) return;
+    if (text != 0 && (!usable() || !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), text))) return;
+    if (decidesBeforeQuestion_) decided();
+    if (rules_.jumpNeedsReadBlock && !script.blockRead()) return;
 
     const uint32_t goal = static_cast<uint32_t>(script.variable(kVarJumpGoal));
     const bool choicesOnly = engine_.messageWin().jumpsToChoicesOnly();
@@ -424,7 +504,7 @@ void CustomSelect::jumpForward() {
     }
     askToJump(question, engine_.options->swipeReversed == 0);
     if (engine_.dialog().answer != 1) return;
-    decided();
+    if (!decidesBeforeQuestion_) decided();
     list_.stop();
     script.pushUndo();
     script.pushHistory();
@@ -472,10 +552,12 @@ CustomSelect::Turn CustomSelect::menus() {
         if (const Task* manual = engine_.findTask("task::Manual")) waitWhileOpen(*manual, false);
     }
     if (keys.isPressedAlone(Action::Log) || input.pointers.flicksDown()) {
-        input.pointers.use(0);
+        // The others use the flick up first, so that it never counts for `withKey`.
+        if (!rules_.logSeesFlick) input.pointers.use(0);
         if (!engine_.messageLog().startedWithParents() && !tasks.anyTask(TaskRule::NoLog)) {
             const bool withKey = !keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
             if (engine_.messageLog().open(withKey)) playSound(kOpenSound);
+            input.pointers.use(0);
             waitWhileOpen(engine_.messageLog(), true);
             return Turn::FromTheTop;
         }
@@ -496,6 +578,10 @@ CustomSelect::Turn CustomSelect::menus() {
 }
 
 void CustomSelect::quickLoad() {
+    if (rules_.quickLoadAsksItself) {  // CARTAGRA.exe 0x14027460d
+        engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
+        return;
+    }
     const int found = engine_.saveDataMan().quickLoad();  // 0x14121f060
     if (found == 1) {
         playSound(kOpenSound);
@@ -515,6 +601,16 @@ void CustomSelect::askHistoryAhead() {
     script.rewindRequest = 3;
 }
 
+// Rewinding goes on by itself from here, at the usual speed or at a set one.
+void CustomSelect::rewindOn(int32_t& mode, Action key) {
+    Keys& keys = engine_.input->keys;
+    mode = 1;
+    keys.use(keys.held & keys.of(key));
+    askHistoryAhead();
+    engine_.script().goBack(false);
+    endAndYield();
+}
+
 // The key that switches rewinding on, and a swipe that begins in swipeArea_. 0x14020f6f0 to 0x14020fb34.
 void CustomSelect::waysBack() {
     Script& script = engine_.script();
@@ -523,15 +619,17 @@ void CustomSelect::waysBack() {
     Keys& keys = input.keys;
     const auto mayGoBack = [&] { return marks.canGoBack && script.variable(kVarNothingBack) == 0; };
     if (!mayGoBack()) return;
-    if (!keys.isHeld(Action::SkipWhileHeld) && !engine_.tasks->anyTask(TaskRule::NoRewinding) && keys.isPressed(Action::RewindSwitch)) {
-        marks.rewindMode = 1;
-        keys.use(keys.held & keys.of(Action::RewindSwitch));
-        askHistoryAhead();
-        script.goBack(false);
-        endAndYield();
+    if (!keys.isHeld(Action::SkipWhileHeld) && !engine_.tasks->anyTask(TaskRule::NoRewinding)) {
+        // CARTAGRA.exe's window has a button for the way the player has chosen (0x141260ca8, 0x1405929ac).
+        const MessageButtons* const bar = engine_.messageWin().bar.get();
+        const bool button = rules_.windowButtonsAsk && bar != nullptr && bar->goBackAsked, usual = engine_.options->skipSpeed == 8;
+        if (keys.isPressed(Action::RewindSwitch) || (button && usual)) rewindOn(marks.rewindMode, Action::RewindSwitch);
+        if (rules_.fastestRewind && (keys.isPressed(Action::FastestRewindSwitch) || (button && !usual)))
+            rewindOn(marks.fastestRewind, Action::FastestRewindSwitch);
     }
 
     const Pointers& pointers = input.pointers;
+    if (rules_.swipeNeedsFinger && !pointers.flickOverMessage()) return;
     const Point start = pointers[0].start;
     const float drag = pointers.dragX();
     const int direction = engine_.options->dragReversed;

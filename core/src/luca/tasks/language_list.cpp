@@ -212,8 +212,8 @@ bool LanguageList::closeAsked() {
     Input& input = *engine_.input;
     if (input.keys.isPressed(kClose)) return true;
     if (hint_.pressed(kCloseHint)) return true;
-    if ((engine_.options->wheelTurnsPages && input.mouse.wheel < 0) || input.pointers.flickY() > 0.0f) {
-        // Kanon.exe 0x1402a6ac0
+    if (input.pointers.flicksDown()) {  // written out in Kanon.exe 0x1402feee0: the early flick, 0x141632f98 and 0x141632f70
+        // Kanon.exe 0x1402a6ac0: where the finger is now, 0x14163256c.
         const Point at = input.pointers[0].position;
         const ItemSelect::Box area = rows();
         const float left = static_cast<float>(area.x) + x(), top = static_cast<float>(area.y) + y();

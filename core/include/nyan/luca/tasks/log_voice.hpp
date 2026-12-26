@@ -131,6 +131,12 @@ public:
     void main() override;          // Kanon.exe 0x1401ba450, CARTAGRA.exe 0x14021baf0, LUNARiA.exe 0x1401b73d0, AIR.exe 0x1401bf070
     void draw(DrawStep step) override;     // Kanon.exe 0x1401bb170
     void resetFields() override;           // Kanon.exe 0x1401bb2d0
+    // 53: it ends when a state is put back; the scenario starts it again if it is to be there. Kanon.exe 0x1401b2410, CARTAGRA.exe
+    // 0x140213530, LUNARiA.exe 0x1401af870, AIR.exe 0x1401b69f0.
+    bool rebuild() override {
+        end();
+        return false;
+    }
     void onJump() override { end(); }      // Kanon.exe 0x1401bb2f0
 
     // ---- wanted by others

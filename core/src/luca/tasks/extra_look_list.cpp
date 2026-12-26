@@ -20,6 +20,7 @@ struct ListLook {
     std::array<int, 2> up{};
     bool centred = false;
     bool halves = false;    // CARTAGRA.exe: the picture is the two arrows side by side, square ones
+    bool inParts = false;   // LUNARiA.exe: cells of ExtraLook::parts
     bool wideTouch = false; // the part that reacts begins 10 and 16 further on and is as much larger
     // An arrow only lights up while the list has the keys (Kanon.exe 0x14007dc70, AIR.exe 0x14007e5c0).
     bool lightNeedsKeys = false;
@@ -46,7 +47,7 @@ ListLook listLookFor(LucaGame game) {
             look.arrow = {{{0x33e, 0x64, 0x38, 0x38}, {0x376, 0x64, 0x38, 0x38}}};
             look.arrowOver = {{{0x3ae, 0x64, 0x38, 0x38}, {0x3e6, 0x64, 0x38, 0x38}}};
             look.up = {0x1c, 0x1c};
-            look.centred = look.wideTouch = true;
+            look.centred = look.wideTouch = look.inParts = true;
             break;
         case LucaGame::Cartagra:
             look.markHeight = 0x2b;
@@ -110,7 +111,7 @@ void ExtraLook::setMarks(ItemSelect& list, int below) {
 void ExtraLook::addTurnButtons(ItemSelect& list, int left, int y) {
     const ListLook look = listLookFor(services_.game);
     std::vector<ItemSelect::ItemSource> buttons(2);
-    const Image* const picture = sign.get();
+    const Image* const picture = look.inParts ? parts.get() : sign.get();
     std::array<ItemCut, 2> normal = look.arrow;
     std::array<int, 2> up = look.up;
     if (look.halves) {

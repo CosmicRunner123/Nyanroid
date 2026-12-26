@@ -3099,7 +3099,7 @@ void TextLayout::resetLine(TextLine& line) {
 }
 
 void TextLayout::create(int boxWidth, int lines, int capacity, int visibleLines) {
-    if (lines < 1 || capacity < 0) fail("text layout: a box needs lines and glyphs");
+    if (lines < 0 || capacity < 0) fail("text layout: a box needs lines and glyphs");  // no lines: Text::unlink gives them back
     rubySize = defaults_.rubySize;
     rubyPitch = defaults_.rubyPitch;
     rubyHeight = defaults_.rubyHeight;

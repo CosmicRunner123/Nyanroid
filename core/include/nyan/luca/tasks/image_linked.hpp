@@ -9,6 +9,7 @@
 // The bases of Kanon.exe's Snow, CARTAGRA.exe's DateWin, LineNoise, Snow and text tasks, LUNARiA.exe's Fragment, ArchiveDate,
 // EFFNoise and Particle.
 
+#include <cstdint>
 #include <memory>
 
 #include "nyan/luca/task.hpp"
@@ -16,6 +17,9 @@
 namespace nyan::luca {
 
 class Engine;
+class Image;
+class ImageList;
+class TaskValue;  // context.hpp
 
 struct ImageLinkedRules {
     // Groups the TASK command takes: LUNARiA.exe has 9, the others 8.
@@ -61,6 +65,14 @@ public:
     void onLayersSwapped(int group, int index) override;
 
 protected:
+    // For INIT: a value the task keeps with the script. Scripts know it by the task's name, a dot and the text at `name` in the exe.
+    // CARTAGRA.exe 0x1403cc9d0, LUNARiA.exe 0x14035c0c0.
+    std::unique_ptr<TaskValue> keepValue(uint64_t name);
+
+    // Another picture in the task's own list that lies in the first of the scenario's layers and moves with it. In LUNARiA.exe's
+    // MAINs (0x14035ad70, 0x140355400, 0x140356ca0, 0x140368830).
+    Image& addPicture(ImageList& list);
+
     Engine& engine_;
 
 private:

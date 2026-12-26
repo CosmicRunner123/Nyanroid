@@ -103,7 +103,7 @@ void AllOut::endSounds() {
         record.sounded = false;
     }
     if (engine_.options->keepVoice != 0) return;
-    for (int channel = 0; channel < SoundPlayer::kVoices; ++channel) sound.voice(channel).fadeOutStop(0, 1);
+    for (int channel = 0; channel < SoundPlayer::kVoices; ++channel) sound.voice(channel).fadeOutStop(0);
 }
 
 void AllOut::main() {
@@ -125,6 +125,11 @@ void AllOut::main() {
         engine_.screen().forgetOldPicture();
         engine_.screen().keepOldPicture(true, false);
     }
+}
+
+bool AllOut::rebuild() {
+    end();
+    return false;
 }
 
 void AllOut::draw(DrawStep step) {

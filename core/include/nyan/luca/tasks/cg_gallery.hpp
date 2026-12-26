@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "nyan/luca/guide_buttons.hpp"
@@ -42,14 +43,36 @@ struct CGGalleryRules {
     // The formats of the thumbnails' names: tab, slot; and tab, slot, number in the slot (0x14006dec0).
     uint64_t thumbName = 0;
     uint64_t thumbOfSetName = 0;
-    // A name a slot's first seen picture is compared with in 0x14006dec0 at 0x14006f6a0 (Kanon.exe only).
+    // The beginning of a picture's name: a slot that has it shows the last thumbnail that has been seen, all others the first
+    // (0x14006dec0 at 0x14006f6df).
     uint64_t specialPictureName = 0;
     int trophy = 12;         // given when everything has been seen (0x14006eba0)
     int trophyPercent = 100;
     int trophyTabs = 0;      // only with this many tabs, 0 = with any number (AIR.exe 0x14006dbc0)
-    // MAIN of this exe is ported. TODO: LUNARiA.exe 0x14006d0e0 and CARTAGRA.exe 0x1400c0e00 with the viewer 0x1400c3610 have
-    // other pictures and places and no level of tabs; until then main() fails with a message.
-    bool mainKnown = false;
+    bool mainKnown = false;  // MAIN of this exe has been read
+    // The gallery without a level of tabs: the thumbnails of all pages in one list, on the page itself, and the viewer one screen
+    // lower (LUNARiA.exe 0x14006d0e0, CARTAGRA.exe 0x1400c0e00). `back` to `titleOfTab` don't count there.
+    struct Flat {
+        bool on = false;
+        int page = 0;  // of the extras, for ExtraLook::open()
+        int columns = 0, rows = 0, itemWidth = 0, itemHeight = 0, stepX = 0, stepY = 0, x = 0, y = 0;
+        int arrowsLeft = 0, arrowsY = 0;
+        // "No." and the digits of the viewer's number: u, v, width, height in the black pattern's picture, or in ExtraLook::list.
+        std::array<std::array<int, 4>, 2> number{};
+        bool numberInPattern = false;
+    } flat;
+    uint32_t hintColour = 0;  // of the hints' texts, 0 = the usual ones
+    // Two fingers change no language while the viewer is open, and one more thing is asked (CARTAGRA.exe 0x1400c0d58 to 0x1400c0dc4).
+    bool viewerKeepsLanguage = false;
+    // Places in the gallery that stand for a film, in the order of CGGalleryPageRules::Thumb::specialPictures (LUNARiA.exe
+    // 0x140015f80, vector 0x140f4f6a8).
+    struct Film {
+        uint64_t name = 0;                     // +0x00
+        float volume = 1.0f;                   // +0x28
+        int before = 65001, after = 65001;     // +0x2c, +0x30: the colours the page goes into and comes back from
+        int wait = 0;                          // +0x38: frames the last one stays, if the film has run to its end
+    };
+    std::vector<Film> films;
     int back = 60007;                    // behind the tabs
     std::vector<int> backsBelow{60007};  // behind the thumbnails: one for all tabs, or one for each
     // The tabs: cells of one picture side by side, their glow in the same picture.
@@ -93,6 +116,7 @@ struct CGGalleryPageRules {
         int secondX = 0, secondY = 0;
     };
     std::vector<Place> places;
+    std::vector<std::pair<int, int>> overOther;  // a picture and the one whose file has to be there with it
     bool placesTall = false;  // a picture higher than the screen is placed, too; else it stays where it is (CARTAGRA.exe)
     // Pictures that aren't higher than the screen stand half the screen further to the right, but not those with these names
     // (CARTAGRA.exe 0x1400c5370).
@@ -189,10 +213,19 @@ private:
     // The level of the tabs, one frame after the other. False: the page closes (pulled away or left).
     bool chooseTab();          // 0x14006ec10 to 0x14006ef80
     void openTab();            // 0x14006ecdf: the thumbnails of the chosen tab come up from below
-    void addThumbs();          // 0x14006f0e9 to 0x14006fb00
+    void addThumbs(int tab);   // 0x14006f0e9 to 0x14006fb00
     // The level of the thumbnails. False: the page was pulled away; true: back to the tabs.
     bool chooseThumb();        // 0x14006fd30 to 0x1400707a0
     void backToTabs();         // 0x1400707a6
+    void askForSlot(const ItemSelect::Choice& choice);  // its pictures are asked for while the list still waits after the decision
+    void play(int sound);      // of SYSSE.PAK; CARTAGRA.exe has two channels for them (0x1400f4ec0)
+    void retakeTitleIfMouse();
+    // The gallery without tabs (CGGalleryRules::Flat).
+    void openFlatPictures();   // LUNARiA.exe 0x14006d0e0 to 0x14006d603, CARTAGRA.exe 0x1400c0e00 to 0x1400c13a0
+    void openCommonPictures(); // 0x14006e1a0 on: the thumbnails, the viewer's and the signs, alike in all exes
+    void openFlatList();       // LUNARiA.exe 0x14006de60 to 0x14006ed40, CARTAGRA.exe 0x1400c1c00 to 0x1400c2c00
+    void flatLoop();           // LUNARiA.exe 0x14006ed54 on, CARTAGRA.exe 0x1400c2c07 on
+    void playFilm(int film);   // in LUNARiA.exe 0x14006d0e0: 0x14006f0c0 to 0x14006f7d0
     void chooseMusic();        // 0x1400702bc and 0x14006ee8f: BGMSelect, and the wait for it
     bool musicAsked(GuideButtons& left, GuideButtons& right);
     bool backAsked(GuideButtons& first, GuideButtons* second);
@@ -243,6 +276,15 @@ private:
     void drawSeenOfSlot(int x, int y, int tab, int slot);
     template <typename Each>
     bool forThumbFiles(int tab, Each&& each) const;
+    // The files a picture of the viewer needs: its own and, for two of them in CARTAGRA.exe, the one that lies over it.
+    // 0x14006ba20, CARTAGRA.exe 0x1400bee50, 0x1400bf050, 0x1400bf250.
+    template <typename Each>
+    void forViewFiles(int picture, Each&& each) const {
+        each(picture);
+        for (const auto& [one, over] : pageRules_.overOther) {
+            if (one == picture) each(over);
+        }
+    }
     bool named(int picture, const CGGalleryPageRules::Name& name) const;
     void placeView(int picture);  // the part of showPicture() that puts it in its place
     CGGalleryPageRules pageRules_ = cgGalleryPageRulesFor(services_);
@@ -270,6 +312,7 @@ private:
     ImageList thumbPictures_;                  // +0x8fe8
     ImageList tabPictures_;                    // +0x9240
     std::array<PicturePointer<ImageRef>, 3> framePieces_;  // +0x96a0, +0x96d8, +0x9710: cuts of look_.frame
+    PicturePointer<Image> pattern_;            // LUNARiA.exe +0x96f0: the black pattern, which has the digits, too
     PicturePointer<Image> markSideways_;       // +0x9748
     PicturePointer<Image> markUpDown_;         // +0x9780
     PicturePointer<Image> titles_;             // +0x97b8: picture 60001

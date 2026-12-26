@@ -28,6 +28,7 @@ namespace nyan::luca {
 class Context;
 class Engine;
 enum class FixedText;
+enum class LucaGame;
 
 // One item of a choice's text, "[show,lock]text$d..." (see splitTaskChoice()).
 struct TaskChoiceItem {
@@ -42,6 +43,22 @@ std::vector<TaskChoiceItem> splitTaskChoice(const std::array<std::u16string, 3>&
 // Item `number` of one language's text; empty if there is none. In slot 81, Kanon.exe 0x14020ffb0.
 std::u16string taskChoiceText(std::u16string_view text, int number, bool firstLanguage,
                               const std::function<int32_t(std::u16string_view)>& evaluate);
+
+// What CARTAGRA.exe's waiting loop (0x140272c20) does otherwise than the one of Kanon.exe (0x14020dcc0), LUNARiA.exe and AIR.exe.
+struct CustomSelectRules {
+    bool screensWithoutList = false;   // a screen without a page in list_ is asked by decidesNow() and answerState(), and has a sound
+    bool eachFrameUnlessDone = false;  // eachFrame() is only called if reserved85() is false
+    bool fastestRewind = false;        // the keys for rewinding at a set speed
+    bool windowButtonsAsk = false;     // the message window's buttons ask for the way back and both jumps
+    bool upDownStopJumps = false;      // no jump while up or down is held, nor L1 behind the first page: they move the cursor
+    bool stickIsNoJump = false;        // a jump key doesn't count in the frame in which the stick goes to its side
+    bool notesUnread = false;          // tells the message window's buttons whether the item under the cursor was read
+    bool jumpNeedsReadBlock = false;   // only on from a message block that was read (Script::blockRead())
+    bool logSeesFlick = false;         // the log is told that a flick opens it; one that can't open it isn't used up
+    bool quickLoadAsksItself = false;  // SaveLoad finds out whether there is a quick save, not the choice
+    bool swipeNeedsFinger = false;     // the mouse only swipes back where it may make gestures
+};
+CustomSelectRules customSelectRulesFor(LucaGame game);
 
 class CustomSelect : public Task {
 public:
@@ -66,20 +83,36 @@ public:
     void scriptCommand(ScriptVm& script) override;     // 78, 0x14020c280, 0x140271350, 0x140208bf0, 0x140211850
     void scriptCommandAhead(ScriptVm& into, ScriptVm& look) override;  // 80, 0x14020c390, 0x140271460, 0x140208d00, 0x140211960
     void writeLog(Text& into, ScriptVm& context, int language) override;  // 81, 0x14020ffb0, 0x140275020, 0x14020c8d0, 0x1402155a0
+    // 53: it ends when a state is put back; the scenario starts it again if it is to be there. Kanon.exe 0x1401b2410, CARTAGRA.exe
+    // 0x140213530, LUNARiA.exe 0x1401af870, AIR.exe 0x1401b69f0.
+    bool rebuild() override {
+        end();
+        return false;
+    }
 
 protected:
     // ---- the derived class's part, Kanon.exe's slots 83 to 88 (CARTAGRA.exe 85 to 91, LUNARiA.exe and AIR.exe 84 to 89)
     // 83: makes the items in list_ and lets them come; it may take frames. `loaded`: a save that was loaded stands at the choice.
     virtual void showItems(const std::vector<TaskChoiceItem>& /*items*/, int /*selected*/, bool /*loaded*/) {}
     virtual void eachFrame() {}                 // 84: at the end of every turn of the loop
-    virtual bool reserved85() { return false; }  // 85: nothing in the base calls it
+    // 85: nothing in Kanon.exe's base calls it. CARTAGRA.exe's 87 (0x14005d860): called at the end of every turn, and true leaves out
+    // eachFrame(); in a screen without a list also at Decide or a tap, where true says that the tap hit an answer.
+    virtual bool reserved85() { return false; }
     // 86: the items go; it may take frames. (Between them the exe writes the time to +0x31e0, which nothing found reads.)
     virtual void hideItems() {}
-    virtual void decided() {}                   // 87: the item under the cursor is the answer
+    // 87: the item under the cursor is the answer. CARTAGRA.exe's 89 (0x14024d430) says whether it is taken; false: the choice goes on.
+    // The others' gives nothing back: a derived class returns true for them.
+    virtual bool decided() { return true; }
     // 88: the item under the cursor counts as the answer for now, so that a jump may go on from it. False: it may not.
-    virtual bool mayJumpFromItem() { return true; }
+    virtual bool mayJumpFromItem() { return true; }  // CARTAGRA.exe 91, 0x14024d430
+    // CARTAGRA.exe alone, for a screen without a list. 90 (0x14002e060): 1 there is an answer to take, 0 there is one that can't be
+    // taken (the sound of refusing), anything else: none.
+    virtual int answerState() { return 1; }
+    // 92 (0x140274e80): it has been taken; plays the sound of deciding. The screen stays for waitAfter_ frames.
+    virtual void onTaken();
 
     Engine& engine_;
+    const CustomSelectRules rules_;
     std::vector<TaskChoiceItem> items_;  // +0xdf8
     ItemSelect list_;                    // +0xe10
     Command command_;                    // +0x31b0
@@ -92,12 +125,16 @@ protected:
     bool leftRightOwn_ = false;          // +0x31cc: left and right belong to it
     TouchAreas::Box swipeArea_;          // +0x31d0: where a swipe that goes back may begin
     GuideButtons hints_;                 // +0x3200
+    bool decidesBeforeQuestion_ = false;  // CARTAGRA.exe +0x343d: decided() is called before the question of a jump, not behind it
+    int waitAfter_ = 20;                 // CARTAGRA.exe +0x3450: frames behind onTaken()
 
 private:
     enum class Turn { GoesOn, FromTheTop };  // the rest of the frame, or at once the next one
     int countRepeats();
     void forgetRunMarks();
-    void choose();                                       // 0x14020dcc0, LUNARiA.exe 0x14020a650, AIR.exe 0x1402132e0
+    void choose();  // 0x14020dcc0, CARTAGRA.exe 0x140272c20, LUNARiA.exe 0x14020a650, AIR.exe 0x1402132e0
+    bool takesWithoutList(bool& taken);
+    bool cursorKeysHeld();
     void goBackByKey();
     void jumps();
     bool jumpAsked(bool forward);
@@ -107,6 +144,7 @@ private:
     Turn menus();
     void quickLoad();
     void waysBack();
+    void rewindOn(int32_t& mode, Action key);
     void askHistoryAhead();
     void playSound(int id);
     void waitWhileOpen(const FiberTask& other, bool listBegins);

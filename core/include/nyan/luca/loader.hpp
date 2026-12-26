@@ -74,6 +74,7 @@ public:
     bool loaded(FileKind kind, int id) override;
     void queue(FileKind kind, int id) override;
     void keep(FileKind kind, int id) override;
+    std::vector<int> filesOf(FileKind kind, int id) override;
     void release(FileKind kind, int id) override;
 
     // ---- pictures and what goes with them

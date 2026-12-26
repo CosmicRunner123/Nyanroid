@@ -422,6 +422,13 @@ public:
     // Kanon.exe 0x1400a7630 (only a held key is marked); markCodeUsed() is the plain write of 0x14009fca0 (0x141074244 = 1).
     void useCode(int code);
     void markCodeUsed(int code);
+    // wanted by EditBox: a button of the pad is down, used or not. CARTAGRA.exe 0x141178d38.
+    bool padHeld() const {
+        for (const Physical& key : physical_) {
+            if (key.pad && key.down && key.keys != 0) return true;
+        }
+        return false;
+    }
 
 private:
     friend class Input;

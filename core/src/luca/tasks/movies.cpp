@@ -36,7 +36,7 @@ constexpr int kFrameEdge = 24;                  // the cursor stands out so far
 constexpr int kWhite = 65000, kBlack = 65001;
 constexpr int kCloseHint = 0;
 constexpr uint64_t kCloseHintKeys = 0x4000;
-constexpr uint64_t kCloseKeys = 0x4000000004000;  // Escape and the pad's B
+constexpr uint64_t kCloseKeys = 0x4000000004000;  // X and the pad's B, not Escape
 constexpr int kCloseSound = 2;                    // of SYSSE.PAK
 constexpr int kSlideStrip = 60;
 constexpr int kFadeFrames = 60;

@@ -293,8 +293,7 @@ void Music::openPictures() {
     else if (musicRules_.backgrounds[1] != 0 && engine_.script().variable(kSecondBackground) != 0) which = 1;
     if (const PicturePointer<Image> background = open(pictures_, musicRules_.backgrounds[which])) background->show(0);
     look_.open(pictures_, musicRules_.page);
-    // TODO, not ported: LUNARiA.exe shows one more picture of the common look here (+0x6110, in 0x140082160); ExtraLook doesn't
-    // open that game's pictures yet (LUNARiA.exe 0x14007b6a0).
+    // (LUNARiA.exe 0x140082160 shows the title, +0x6110, once more here: open() has done it.)
     openSeenPictures(basePictures_, pictures_);
 
     const int cells = musicRules_.cells;

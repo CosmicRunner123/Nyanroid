@@ -45,6 +45,12 @@ public:
     void onStart() override;
     // 25: Kanon.exe 0x1401b2300, CARTAGRA.exe 0x140213420, LUNARiA.exe 0x1401af760, AIR.exe 0x1401b68e0.
     void onEnd() override;
+    // 53: it ends when a state is put back; the scenario starts it again if it is to be there. Kanon.exe 0x1401b2410, CARTAGRA.exe
+    // 0x140213530, LUNARiA.exe 0x1401af870, AIR.exe 0x1401b69f0.
+    bool rebuild() override {
+        end();
+        return false;
+    }
 
 private:
     enum class Turn { GoOn, Leave };

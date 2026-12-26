@@ -337,6 +337,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     parts->load();
     parts->sceneShiftX = &s.world->shiftX;
     parts->sceneShiftY = &s.world->shiftY;
+    textures->addSolids(*canvas);  // 0x1402f42b0
     textures->loadToneCurves();
     // The window's title: a string of cDefine for each language (0x1416401f8 + 0x28 * language), which 0x1402f5110 (CARTAGRA.exe
     // 0x140357c50, LUNARiA.exe 0x1402e0e70) fills with the same text for all three: the product name of the version resource.
@@ -682,6 +683,19 @@ OptionsMenu& Engine::optionsMenu() { return there(state_->set.optionsMenu, "Opti
 SaveDataMan& Engine::saveDataMan() { return there(state_->set.saveDataMan, "SaveDataMan"); }
 SaveLoad& Engine::saveLoad() { return there(state_->set.saveLoad, "SaveLoad"); }
 Screen& Engine::screen() { return there(state_->set.screen, "Screen"); }
+std::string Engine::whatRuns() {
+    std::string line;
+    for (const Task* task : tasks->all()) {
+        if (!task->startedWithParents()) continue;
+        std::string name = task->name();
+        if (name.starts_with("task::")) name.erase(0, 6);
+        line += (line.empty() ? "" : " ") + name + (tasks->active() == task ? "*" : "");
+    }
+    if (hasScript() && script().context().scriptNumber() >= 0)
+        line += " | script " + std::to_string(script().context().scriptNumber()) + " at " + std::to_string(script().context().position) + " text " + std::to_string(script().context().textNumber);
+    return line;
+}
+
 bool Engine::hasScript() const { return state_->set.script != nullptr; }
 Script& Engine::script() { return there(state_->set.script, "Script"); }
 SelectWin& Engine::selectWin() { return there(state_->set.selectWin, "SelectWin"); }

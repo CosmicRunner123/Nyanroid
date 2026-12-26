@@ -47,6 +47,7 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
         case LucaGame::Cartagra: {
             rules.placesTall = rules.placesFromMiddle = rules.upDownToo = rules.signsNearNumber = true;
             rules.viewerLevel = 2;
+            rules.overOther = {{0x6285, 0x6282}, {0x62bf, 0x62c0}};
             rules.hintsBelowAlways = true;
             rules.seenOfTab = false;
             rules.number = {0x52, 0x54, 0x22, 0xa9, 0x55, 0xcb, 0x77, 0x55};
@@ -215,8 +216,10 @@ void CGGallery::placeView(int picture) {
 
 // 0x140072910, CARTAGRA.exe 0x1400c5370, LUNARiA.exe 0x140071ca0, AIR.exe 0x140072c70.
 bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
-    Image::askForFiles(engine_, picture);                                // 0x14006ba20
-    while (!Image::filesReady(engine_, picture)) Fiber::yield();         // 0x14006c2b0
+    forViewFiles(picture, [this](int file) {
+        Image::askForFiles(engine_, file);                               // 0x14006ba20
+        while (!Image::filesReady(engine_, file)) Fiber::yield();        // 0x14006c2b0
+    });
 
     const EvScroll::View look = scroll_.view();
     const float startX = scroll_.startX(), startY = scroll_.startY();
@@ -481,7 +484,6 @@ bool CGGallery::forThumbFiles(int tab, Each&& each) const {
 
 // 0x140075040, CARTAGRA.exe 0x1400cb990.
 void CGGallery::showTab(int tab) {
-    if (!thumbBack_ && !thumbDigits_) openThumbParts();
     forThumbFiles(tab, [this](int id) {
         engine_.loader->requestPicture(id);  // 0x1400d10a0
         return true;

@@ -142,7 +142,7 @@ void ChapterSelect::openPictures() {
     light_ = piece(kFrameHeight);
     glow_ = piece(kFrameHeight);
 
-    right_.add(kBackHint, kBackKeys, GuideButtons::Texts{}, 0, -1);
+    right_.add(kBackHint, kBackKeys, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
     right_.setColours(kHintColour, kHintColour);
 }
 

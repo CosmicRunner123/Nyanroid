@@ -39,6 +39,12 @@ public:
     void draw(DrawStep step) override;
     // 26: Kanon.exe 0x1402118d0, CARTAGRA.exe 0x140276b10, LUNARiA.exe 0x14020e180, AIR.exe 0x140216780
     void resetFields() override;
+    // 53: it ends when a state is put back; the scenario starts it again if it is to be there. Kanon.exe 0x1401b2410, CARTAGRA.exe
+    // 0x140213530, LUNARiA.exe 0x1401af870, AIR.exe 0x1401b69f0.
+    bool rebuild() override {
+        end();
+        return false;
+    }
 
     // Which of the page's slots show a picture the player has seen. In 0x140211610 and 0x140211920.
     std::vector<bool> seenNow();

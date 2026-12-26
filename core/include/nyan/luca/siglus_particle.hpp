@@ -33,11 +33,11 @@ public:
         int from = 0, to = 0;
     };
     // What begin() is told. The exe's function takes them one by one, with others that are the same in every call and stand in it as
-    // fixed numbers: across from -960 to 960, a time of 11000 to 13000, a middle at x = 960.
+    // fixed numbers: across from -960 to 960, a time of 11000 to 13000, gatherX = 960.
     struct Course {
-        int middleY = 0;       // where y counts from
+        int gatherY = 0;       // Gather's
         Range y;               // where it begins
-        Range speedX, speedY;  // a tenth of a pixel in 1/1000 s x 10: way = speed * t / 10 / 10
+        Range speedX, speedY;  // way = speed * t / 10 / 10
         Range pullX, pullY;    // way = pull * t * t / 2 / 10000 / 10
         Range scaleX, scaleY;  // 1/1000
         Range angle;           // 1/10 degree
@@ -78,8 +78,12 @@ public:
     void start(State state);
     // Off, and what is shown goes away. 0x140361d20.
     void stop();
-    // The sum colour subtracted from every picture, for grey `level`: SiglusDraw's kind of that number. 0x14035c7b0.
-    void subtractGrey(int level);
+    // SiglusDraw's kinds Bright, Dark, MoveX and MoveY: white laid over all its pictures, this strong (0x14035c750), a grey taken
+    // from them (0x14035c7b0), and all of them moved (in 0x14035e300).
+    void brighten(int level);
+    void darken(int level);
+    void shiftTo(int x);
+    void shiftToY(int y);
 
     // Once a frame. Slot 1, 0x140361da0.
     virtual void step();
@@ -91,17 +95,16 @@ public:
     // ---- set by the owner. begin() leaves the first group alone and puts the others back to what stands here.
     bool ownScales = false;            // +0x14 == 1: each piece keeps the scale it has drawn; else all have 1000
     int columns = 0, rows = 0;         // +0xb4: of a sheet the picture is; 0 = it is none
+    bool turns = false;                // +0xcc: from angle to angleTo; aim() sets it
 
     float stretchX = 1.0f, stretchY = 1.0f;  // +0x28: of all places (about baseX, baseY) and sizes
+    int shiftX = 0, shiftY = 0;        // +0x20: what shiftTo() and shiftToY() were told last
     int baseX = 0, baseY = 0;          // +0x30
-    int gatherX = 960, gatherY = 0;    // +0x40; begin() takes Course::middleY for the second
-    int blend = 0;                     // +0x4c: 1 to 4, read by begin(), which has just made it 0 (exe)
-    int turnsAboutCorner = 0;          // +0x90: 2 = scaled and turned about the picture's own point (as ownScales)
-    Range cells;                       // +0xac: of the sheet; begin() makes both 0 before it draws from them (exe)
+    int gatherX = 960, gatherY = 0;    // +0x40; begin() takes the second from the Course
+    bool aboutPoint = false;           // +0x90 == 2: scaled and turned about the picture's own point (as with ownScales), not its middle
     int onceCount = 0;                 // +0xbc: how many Once moves; begin() makes it `count`
     bool fades = false;                // +0xc0: from 255 to 0
     bool shrinks = false;              // +0xc4: from its scale to 0
-    bool turns = false;                // +0xcc: from angle to angleTo; aim() sets it
     int alphaPoints = 0;               // +0xd0: 1 or 2: `alpha` with one or two turning points
     Shape alpha;                       // +0xd4
     int scalePoints = 0;               // +0xf4: the same for the scales
@@ -117,18 +120,18 @@ public:
     int64_t frames() const { return frames_; }
 
 private:
-    void put(int number, int x, int y);  // 0x140360cb0
-    void move(int number, int t);        // what the three states of step() have in common
+    void put(size_t number, int x, int y);  // 0x140360cb0
+    // Strength, sizes and turn at `t` of its time: what the three states of step() have in common.
+    void look(size_t number, int t);
     // 0x140364950, 0x1403649b0.
     static int along(int t, int length, int points, const Shape& shape);
-    double nowLess(int64_t frames) const;
 
     Services& services_;
     std::vector<Image*> pictures_;  // +0x08, +0x10
     int count_ = 0;                 // +0x1c; +0x18 the picture's number
     std::vector<Piece> pieces_;     // +0x138
     int64_t frames_ = 0;            // +0x150: 1/60 s since `since_`
-    double since_ = 0.0;            // +0x158: FrameClock::now()
+    double since_ = 0.0;            // +0x158: the clock, in milliseconds
     int state_ = Off;               // +0x160
 };
 

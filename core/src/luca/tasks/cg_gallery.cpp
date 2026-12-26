@@ -13,20 +13,24 @@
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/movie.hpp"
+#include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
-#if __has_include("nyan/luca/tasks/bgm_select.hpp")
+#include "nyan/luca/loader.hpp"
 #include "nyan/luca/tasks/bgm_select.hpp"
-#define NYAN_LUCA_GALLERY_MUSIC 1
-#endif
 
 namespace nyan::luca {
 namespace {
 
 // Pictures that every game numbers the same.
 constexpr int kBackground = 60007, kFrame = 60008, kParts = 60009, kCells = 60003, kStrip = 60004, kTitles = 60001, kNumbers = 60002;
+
+constexpr int kWhite = 65000, kBlack = 65001;  // pictures of one colour, made by the engine
+constexpr int kFadeFrames = 60;
 
 constexpr int kMusicHint = 0, kBackHint = 1;
 constexpr uint64_t kMusicKeys = 0x100000001000, kBackKeys = 0x4000800004000;
@@ -81,6 +85,7 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             names(0x14047e880, 0x14047e898, 0x14047e8b0, 0x14047e8d8, 0x14047e848, 0x14047e828);
             r.files = {60001, 60002, 60003, 60004, 60005, 60006, 60007, 60008};  // 0x14006d530
             r.languageWaitsForPages = r.threeTabs = true;
+            r.specialPictureName = 0x14047e8fc;
             // 0x14006dbc0, 0x14007d990, 0x14007d200.
             r.mainKnown = true;
             r.trophy = 13;
@@ -96,12 +101,23 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             names(0x140483740, 0x140483758, 0x140483770, 0x140483798, 0x140483688, 0x140483668);
             r.listsThumbs = r.languageWaitsForPages = true;
             r.viewerScreens = 1;
+            // 0x14006d0e0.
+            r.specialPictureName = 0x1404837bc;
+            r.mainKnown = true;
+            r.flat = {true, 1, 3, 2, 554, 312, 594, 358, 89, 225, 81, 560, {{{0, 39, 98, 62}, {98, 39, 82, 62}}}, true};
+            r.hintColour = 0xffd7462d;
+            r.films = {{0x1404836a0, 1.059f, kBlack, kBlack, 30}, {0x1404836dc, 1.059f, kBlack, kWhite, 30}};
             break;
         case LucaGame::Cartagra:
             names(0x1404f5668, 0x1404f5680, 0x1404f5698, 0x1404f56c0, 0x1404f5630, 0x1404f5610);
             r.files = {60020};
             r.listsThumbs = r.languageWaitsForPages = true;
             r.viewerScreens = 1;
+            // 0x1400c0e00.
+            r.specialPictureName = 0x1404f56e4;
+            r.mainKnown = r.viewerKeepsLanguage = true;
+            r.trophy = 0;
+            r.flat = {true, 0, 5, 3, 301, 169, 351, 241, 107, 240, 101, 565, {{{34, 679, 84, 62}, {118, 679, 34, 62}}}, false};
             break;
         default: break;  // SummerPocketsRB.exe, LOOPERS.exe: not checked in either
     }
@@ -173,9 +189,7 @@ int CGGallery::unseenOfPage(int page) const {
 // Kanon.exe 0x14006d350, CARTAGRA.exe 0x1400c0020, LUNARiA.exe 0x14006c2a0, AIR.exe 0x14006d410.
 void CGGallery::init() {
     tasks().registerTask(scroll_, "EvScroll");
-#ifdef NYAN_LUCA_GALLERY_MUSIC
     tasks().add(engine_.bgmSelect(), "task::BGMSelect");
-#endif
     const CgGallery& table = engine_.galleryTable();
     if (table.pages.size() > static_cast<size_t>(kMaxPages)) fail("Luca System: the gallery has too many pages");
     for (int page = 0; page < static_cast<int>(table.pages.size()); ++page) totals_[static_cast<size_t>(page)] = picturesOfPage(table, page);
@@ -220,22 +234,26 @@ void CGGallery::onStart() {
 }
 
 // Kanon.exe 0x14006de30 with 0x14006b9c0, LUNARiA.exe 0x14006d040, AIR.exe 0x14006db20. (The movie it also asks for,
-// [0x140583aa0], is never there: nothing writes that pointer.) TODO, with CARTAGRA.exe's viewer: its 0x1400c0d00 also holds the
-// language back for keys and buttons of the viewer (0x1400c0d58 to 0x1400c0dc4).
+// [0x140583aa0], is never there: nothing writes that pointer.) CARTAGRA.exe 0x1400c0d00.
 void CGGallery::beforeFibers() {
     if (!(hasFocus() && !scenePlaying()) && !scroll_.hasFocus()) return;
     if (slide_.state != SlideScreen::Resting) return;
     // The language doesn't change under two fingers that zoom.
-    if (wantsFingers_ && engine_.input->pointers.pressed(1)) return;
+    Pointers& pointers = engine_.input->pointers;
+    if (!galleryRules_.viewerKeepsLanguage) {
+        if (wantsFingers_ && pointers.pressed(1)) return;
+    } else if (!engine_.input->keys.isPressed(Action::Language) &&
+               !(engine_.options->bothButtons == 1 && engine_.input->mouse.both.clicked())) {
+        const auto down = [&pointers](int i) { return pointers[i].down && !pointers[i].used; };
+        if ((!down(0) && !down(1)) || wantsFingers_) return;
+    }
     if (galleryRules_.languageWaitsForPages && listBusy()) return;
     engine_.languageIndicator().nextLanguage(false);
 }
 
-// ---- MAIN: Kanon.exe 0x14006dec0, AIR.exe 0x14006dbc0 ------------------------------------------------------------------------------------
+// ---- MAIN with tabs: Kanon.exe 0x14006dec0, AIR.exe 0x14006dbc0 ------------------------------------------------------------------------------------
 
 void CGGallery::openPictures() {
-    if (galleryRules_.thumbName == 0) fail("Luca System: the gallery's names can't be read from this build of the exe");
-    if (!galleryRules_.mainKnown) fail("Luca System: this game's gallery isn't ported yet");
     back_ = tracked(pictures_, pictures_.open(galleryRules_.back));
     if (back_) back_->show(0);
     backsBelow_.clear();
@@ -276,7 +294,10 @@ void CGGallery::openPictures() {
     }
     titles_ = tracked(pictures_, pictures_.open(kTitles));
     numbers_ = tracked(pictures_, pictures_.open(kNumbers));
+    openCommonPictures();
+}
 
+void CGGallery::openCommonPictures() {
     // As many as the fullest of the pages that count has slots.
     const CgGallery& table = engine_.galleryTable();
     int most = 0;
@@ -299,11 +320,17 @@ void CGGallery::addHints() {
     const GuideButtons::Texts music = fixedText(*engine_.exe, FixedText::HintMusic);
     look_.hints[ExtraLook::kLeft].add(kMusicHint, kMusicKey, music, 4, -1);
     look_.hints[ExtraLook::kRight].add(kBackHint, kBackKey, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
+    if (galleryRules_.hintColour != 0) {
+        look_.hints[ExtraLook::kLeft].setColours(galleryRules_.hintColour, galleryRules_.hintColour);
+        look_.hints[ExtraLook::kRight].copyColours(look_.hints[ExtraLook::kLeft]);
+    }
+    if (galleryRules_.flat.on) return;
     look_.hints[ExtraLook::kLeftBelow].add(kMusicHint, kMusicKey, music, 4, -1);
     look_.hints[ExtraLook::kRightBelow].add(kBackHint, kBackKey, fixedText(*engine_.exe, FixedText::HintBack2), 0, -1);
 }
 
 void CGGallery::giveTrophy() {
+    if (galleryRules_.trophy == 0) return;
     if (galleryRules_.trophyTabs != 0 && pages_ != galleryRules_.trophyTabs) return;
     const int all = total(-1);
     if (all <= 0) return;  // (the exe would divide by 0)
@@ -332,17 +359,13 @@ bool CGGallery::backAsked(GuideButtons& first, GuideButtons* second) {
 void CGGallery::chooseMusic() {
     list_.restarts = true;
     if (engine_.input->keys.isPressed(kMusicKey) || engine_.input->pointers.flicksUp()) {
-        engine_.sound->system().play({.id = kCloseSound, .mode = -1});
+        play(kCloseSound);
     }
-#ifdef NYAN_LUCA_GALLERY_MUSIC
     engine_.bgmSelect().open(music_);  // 0x1401bc260
     while (engine_.bgmSelect().startedWithParents()) {
         if (ItemSelect::Page* const page = list_.pageAt(list_.page)) page->cursor.since = engine_.clock->counter() - static_cast<double>(list_.glowLead);
         Fiber::yield();
     }
-#else
-    fail("Luca System: the choice of the gallery's music is missing");  // TODO: task::BGMSelect, 0x1401bbfe0
-#endif
     if (list_.restarts) list_.begins = true;
     list_.restarts = false;
 }
@@ -363,9 +386,7 @@ bool CGGallery::chooseTab() {
     for (bool yields = false;; yields = true) {
         if (yields) Fiber::yield();
         if (slide_.step(true)) {
-            if (engine_.input->device == Device::Mouse && slide_.state >= SlideScreen::Resting && parent() == &engine_.titleMenu()) {
-                engine_.titleMenu().retakePicture(true);
-            }
+            retakeTitleIfMouse();
             if (slide_.state == SlideScreen::SlidingOut || slide_.state == SlideScreen::SlidingBack) break;
             continue;
         }
@@ -384,7 +405,7 @@ bool CGGallery::chooseTab() {
             break;
         }
     }
-    engine_.sound->system().play({.id = kCloseSound, .mode = -1});
+    play(kCloseSound);
     tabs_.stop();
     list_.stop();
     while (slide_.step(true)) Fiber::yield();
@@ -425,12 +446,12 @@ std::string CGGallery::thumbName(int tab, int slot) const {
 }
 
 // 0x14006f0e9 to 0x14006fb00.
-void CGGallery::addThumbs() {
+void CGGallery::addThumbs(int tab) {
     const CgGallery& table = engine_.galleryTable();
-    const int page = tab_ + firstPage_;
+    const int page = tab + firstPage_;
     const int slots = page < static_cast<int>(table.pages.size()) ? static_cast<int>(table.pages[static_cast<size_t>(page)].slots.size()) : 0;
     for (int slot = 0; slot < slots; ++slot) {
-        const std::optional<int> id = engine_.files->find(FileKind::Images, thumbName(tab_, slot));
+        const std::optional<int> id = engine_.files->find(FileKind::Images, thumbName(tab, slot));
         if (list_.pages.empty() ||
             (list_.pages.back()->layout.arrangement != ItemSelect::kFree &&
              list_.pages.back()->count == list_.pages.back()->layout.rows * list_.pages.back()->layout.columns)) {
@@ -442,10 +463,11 @@ void CGGallery::addThumbs() {
             while (!(picture = last.pictures->open(*id))) Fiber::yield();
         }
         ItemSelect::Item& item = last.add(kUnset, kUnset, picture);
-        item.choice.value = tab_;
+        item.choice.value = tab;
         item.choice.value2 = slot;
         item.onFrame = [this](ItemSelect::Item& one) { thumbFrame(one); };
         item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawThumb(one, cursor); };
+        if (galleryRules_.flat.on) continue;  // the whole of it reacts
         item.circle = {};
         item.touchX = static_cast<float>(static_cast<int>(item.x) - 3);
         item.touchY = static_cast<float>(static_cast<int>(item.y) - 3);
@@ -494,7 +516,7 @@ void CGGallery::openTab() {
     list_.next.stepY = 174;
     list_.next.x = 55;
     list_.next.y = height + 131;
-    addThumbs();
+    addThumbs(tab_);
     look_.addTurnButtons(list_, 0, height + 381);
     list_.wraps = true;
     list_.goTo(listWhere_);
@@ -526,7 +548,7 @@ bool CGGallery::chooseThumb() {
                 restoreTab();
             list_.begins = true;
             if (slide_.state != SlideScreen::SlidingOut && slide_.state != SlideScreen::SlidingBack) continue;
-            engine_.sound->system().play({.id = kCloseSound, .mode = -1});
+            play(kCloseSound);
             while (slide_.step(true)) Fiber::yield();
             return false;
         }
@@ -540,15 +562,7 @@ bool CGGallery::chooseThumb() {
             continue;
         }
 
-        // Its pictures are asked for already while the list waits after the decision. 0x14006ba20.
-        const ItemSelect::Choice& choice = list_.choice();
-        const CgGallery& table = engine_.galleryTable();
-        const auto isSeen = [this](int picture) { return seen(picture); };
-        for (int i = 0; i < picturesOf(table, choice.value + firstPage_, choice.value2); ++i) {
-            FileList wanted;
-            wanted.add(FileKind::Images, galleryPicture(table, choice.value + firstPage_, choice.value2, i, isSeen));
-            wanted.requestOnly(tasks().host().files());
-        }
+        askForSlot(list_.choice());
         while (list_.running || list_.inCallback) Fiber::yield();
         if (view(list_.choice().value, list_.choice().value2)) {
             while (slide_.step(true)) Fiber::yield();
@@ -581,7 +595,7 @@ bool CGGallery::flicksUpOnList() {
 // 0x1400707a6.
 void CGGallery::backToTabs() {
     listWhere_ = list_.where();
-    engine_.sound->system().play({.id = kCloseSound, .mode = -1});
+    play(kCloseSound);
     if (engine_.input->device == Device::Mouse)
         tabs_.takeCursorAway();
     else
@@ -591,7 +605,7 @@ void CGGallery::backToTabs() {
     engine_.input->pointers.use(0);
 }
 
-// ---- the viewer: Kanon.exe 0x140070a10, AIR.exe 0x140070800 -------------------------------------------------------------------------------
+// ---- the viewer: Kanon.exe 0x140070a10, AIR.exe 0x140070800, LUNARiA.exe 0x14006fec0, CARTAGRA.exe 0x1400c3610 -------------------------------------------------------------------------------
 
 int CGGallery::nextSeen(int tab, int slot, int from, int step) const {
     const CgGallery& table = engine_.galleryTable();
@@ -614,7 +628,7 @@ void CGGallery::stopFifthPlace() {
 
 // 0x140071826 and 0x140071ee6 on.
 void CGGallery::turnTo(int picture, int side) {
-    engine_.sound->system().play({.id = 6, .mode = -1});
+    play(6);
     captureView();
     showPicture(picture, Arrival::AtOnce, true);
     for (Image* const one : viewerPictures()) {
@@ -636,7 +650,6 @@ bool CGGallery::view(int tab, int slot) {
     const int count = picturesOf(table, tab + firstPage_, slot);
     Pointers& pointers = engine_.input->pointers;
     FileLoader& loader = tasks().host().files();
-    const auto play = [this](int sound) { engine_.sound->system().play({.id = sound, .mode = -1}); };
     const auto showAll = [this] {
         for (Image* const one : viewerPictures()) {
             if (one->stateNow() != -1 || one == viewed_.get()) one->show(0);
@@ -652,7 +665,7 @@ bool CGGallery::view(int tab, int slot) {
         return false;
     }
     FileList firstFile;
-    firstFile.add(FileKind::Images, pictureOf(first));
+    forViewFiles(pictureOf(first), [&](int file) { firstFile.add(FileKind::Images, file); });
     while (!firstFile.allLoaded(loader)) Fiber::yield();
     if (!showPicture(pictureOf(first), Arrival::FromBelow, false)) {
         engine_.clock->countNextAsOne();
@@ -748,10 +761,11 @@ bool CGGallery::view(int tab, int slot) {
     for (Image* const one : viewerPictures()) one->drop();
     scroll_.end();
     pointers.use(0);
-    // The files that were asked for have to be there before they can be let go.
+    // The files that were asked for have to be there before they can be let go. (The port's loader gives a file back once its
+    // texture is made, so one that is neither there nor on its way isn't waited for.)
     FileList all;
-    for (int i = 0; i < count; ++i) all.add(FileKind::Images, pictureOf(i));
-    while (!all.allLoaded(loader)) {
+    for (int i = 0; i < count; ++i) forViewFiles(pictureOf(i), [&](int file) { all.add(FileKind::Images, file); });
+    while (!all.allLoaded(loader) && !engine_.loader->idle()) {
         Fiber::yield();
         slide_.step(true);
     }
@@ -768,8 +782,207 @@ bool CGGallery::view(int tab, int slot) {
     return true;
 }
 
+void CGGallery::play(int sound) { engine_.sound->playSystem(sound); }
+
+// While the page moves over the title, the mouse may light up another entry there.
+void CGGallery::retakeTitleIfMouse() {
+    if (engine_.input->device == Device::Mouse && slide_.state >= SlideScreen::Resting && parent() == &engine_.titleMenu()) {
+        engine_.titleMenu().retakePicture(true);
+    }
+}
+
+void CGGallery::askForSlot(const ItemSelect::Choice& choice) {
+    const CgGallery& table = engine_.galleryTable();
+    const auto isSeen = [this](int picture) { return seen(picture); };
+    for (int i = 0; i < picturesOf(table, choice.value + firstPage_, choice.value2); ++i) {
+        forViewFiles(galleryPicture(table, choice.value + firstPage_, choice.value2, i, isSeen),
+                     [this](int file) { Image::askForFiles(engine_, file); });
+    }
+}
+
+// ---- MAIN without tabs: LUNARiA.exe 0x14006d0e0, CARTAGRA.exe 0x1400c0e00 ------------------------------------------------
+
+// (LUNARiA.exe opens picture 60015 for the digits here, CARTAGRA.exe the white pattern, 60020 and a green rectangle as large as a
+// thumbnail besides, which it never shows.)
+void CGGallery::openFlatPictures() {
+    look_.open(pictures_, galleryRules_.flat.page);
+    openSeenPictures(basePictures_, pictures_);
+    pattern_ = tracked(pictures_, pictures_.open(filledIn(engine_.exe->string(galleryRules_.patternBlackName), {width})));
+    const Image* const sheet = galleryRules_.flat.numberInPattern ? pattern_.get() : look_.list.get();
+    for (size_t i = 0; i < galleryRules_.flat.number.size(); ++i) {
+        framePieces_[i] = sheet ? pictures_.track(pictures_.add(*sheet)) : PicturePointer<ImageRef>();
+        const std::array<int, 4>& cut = galleryRules_.flat.number[i];
+        if (framePieces_[i]) {
+            framePieces_[i]->setSource(static_cast<float>(cut[0]), static_cast<float>(cut[1]), static_cast<float>(cut[2]),
+                                       static_cast<float>(cut[3]));
+        }
+    }
+    openThumbParts();
+    openCommonPictures();
+}
+
+void CGGallery::openFlatList() {
+    const CGGalleryRules::Flat& look = galleryRules_.flat;
+    showTab(tab_);
+    while (!tabReady(tab_)) Fiber::yield();
+    list_.clearPages();
+    list_.next.arrangement = 1;
+    list_.next.skipsGaps = 1;
+    list_.next.columns = look.columns;
+    list_.next.rows = look.rows;
+    list_.next.itemWidth = look.itemWidth;
+    list_.next.itemHeight = look.itemHeight;
+    list_.next.stepX = look.stepX;
+    list_.next.stepY = look.stepY;
+    list_.next.x = look.x;
+    list_.next.y = look.y;
+    // The pages of the table follow each other without a gap; addThumbs() waits for the files that showTab() didn't ask for.
+    for (int tab = 0; tab < pages_; ++tab) addThumbs(tab);
+    look_.setMarks(list_);
+    look_.addTurnButtons(list_, look.arrowsLeft, look.arrowsY);
+    list_.wraps = true;
+    list_.goTo(listWhere_);
+    list_.hoverOnly = 1;
+    engine_.clock->countNextAsOne();
+    list_.enter();
+    list_.start();
+}
+
+// LUNARiA.exe alone: a place of the gallery that plays a film.
+void CGGallery::playFilm(int number) {
+    if (number >= static_cast<int>(galleryRules_.films.size())) fail("Luca System: the gallery has a film the exe doesn't know");
+    const CGGalleryRules::Film& film = galleryRules_.films[static_cast<size_t>(number)];
+    const std::string name = engine_.exe->string(film.name);
+    rule(TaskRule::NoLanguageChange) = true;
+    FilmTask* const own = engine_.script().commands().filmTask(name);  // 0x1400782b0
+    auto* const task = dynamic_cast<FiberTask*>(own);
+    if (task) task->requestFiles();
+    while (list_.running || list_.inCallback) Fiber::yield();
+    // (+0xf6d0 = 1 until the end: nothing asks for it.)
+    engine_.sound->music().stop(kFadeFrames);
+
+    Fader<int>& black = engine_.app().blackUnderMenus();
+    Fader<int>& white = engine_.app().whiteUnderMenus();
+    Fader<int>& before = film.before == kWhite ? white : black;
+    rise(before, kFadeFrames);
+    while (busy(before)) Fiber::yield();
+    ready_ = false;
+    if (before.state != Fader<int>::Off && (before.state != Fader<int>::Rising || before.delay == 0.0f)) before.switchOff();
+    TitleMenu& title = engine_.titleMenu();
+    title.shown = false;
+    title.capturedStep.reset();
+    Screen& screen = engine_.screen();
+    screen.showPicture(film.before == kWhite ? kWhite : kBlack, 0);
+    // The name of a language that was just chosen goes first (0x1416e3de0).
+    while (engine_.languageIndicator().startedWithParents()) Fiber::yield();
+
+    bool stopped = false;
+    if (own) {
+        for (int i = 0; i < 30; ++i) Fiber::yield();
+        own->playFilm(name, film.after);
+        while (task && task->startedWithParents()) Fiber::yield();
+        stopped = own->filmStopped();
+    } else {
+        Movie& movie = engine_.movie();
+        movie.play(name, film.volume, film.after);  // 0x1402b3780
+        stopped = movie.stopped();
+        while (movie.startedWithParents()) {
+            Fiber::yield();
+            stopped = movie.stopped();
+        }
+    }
+    screen.showPicture(film.after == kWhite ? kWhite : kBlack, stopped ? 0 : 8);
+    if (!stopped) {
+        for (int i = film.wait - 1; i > 0; --i) Fiber::yield();
+    }
+    while (screen.opening()) Fiber::yield();
+
+    title.keepPicture();  // 0x140321720
+    ready_ = true;
+    Fader<int>& after = film.after == kWhite ? white : black;
+    fall(after, kFadeFrames);
+    // 0x14022f050: the glow stays only if the mouse is on a place.
+    ItemSelect::Page* const page = list_.pageAt(list_.page);
+    if (engine_.input->device == Device::Mouse && page && list_.hoverOnly != 0) {
+        const double now = engine_.clock->counter();
+        page->cursor.since = now;
+        for (ItemSelect::Item& item : page->items) item.touched = false;
+        const Mouse& mouse = engine_.input->mouse;
+        const int at = mouse.x != -1.0f || mouse.y != -1.0f ? page->itemAt({mouse.x, mouse.y}) : -1;
+        ItemSelect::Item* const under = at >= 0 && at < page->count ? &page->items[static_cast<size_t>(at)] : nullptr;
+        if (under && !under->hidden && under->usable) {
+            under->touched = true;
+            page->cursor.since = now - static_cast<double>(list_.glowLead);
+        } else {
+            page->cursor.item = -1;
+        }
+    }
+    while (busy(after)) Fiber::yield();
+    list_.start();
+    rule(TaskRule::NoLanguageChange) = false;
+}
+
+void CGGallery::flatLoop() {
+    GuideButtons& left = look_.hints[ExtraLook::kLeft];
+    GuideButtons& right = look_.hints[ExtraLook::kRight];
+    for (bool yields = false;; yields = true) {
+        if (yields) Fiber::yield();
+        if (const ItemSelect::Page* const page = list_.pageAt(list_.page)) {
+            const int item = page->cursor.item;
+            if (item >= 0 && item < page->count) tab_ = page->items[static_cast<size_t>(item)].choice.value;
+        }
+        if (!hasFocus() || scenePlaying() || listBusy()) continue;
+        if (slide_.step(true)) {
+            retakeTitleIfMouse();
+            if (slide_.state == SlideScreen::SlidingOut || slide_.state == SlideScreen::SlidingBack) break;  // pulled off the screen
+            continue;
+        }
+        keepMusic();
+        GuideButtons::updateAll(engine_, true);
+        if (GuideButtons::anyBusy(engine_)) continue;
+        if (list_.decided != ItemSelect::kNothing) {
+            const ItemSelect::Choice choice = list_.choice();
+            const int film = galleryRules_.films.empty() ? -1 : specialOfSlot(choice.value, choice.value2);
+            if (film != -1) {
+                playFilm(film);
+                continue;
+            }
+            askForSlot(choice);
+            while (list_.running || list_.inCallback) Fiber::yield();
+            if (view(choice.value, choice.value2)) {
+                while (slide_.step(true)) Fiber::yield();
+            }
+            list_.start();
+            continue;
+        }
+        if (backAsked(right, &look_.hints[ExtraLook::kRightBelow])) {
+            listWhere_ = list_.where();
+            retakeTitleIfMouse();
+            slide_.slideOut();
+            break;
+        }
+        if (musicAsked(left, look_.hints[ExtraLook::kLeftBelow]) || flicksUpOnList()) chooseMusic();
+        // (With a developers' switch, LUNARiA.exe 0x14058914c, CARTAGRA.exe 0x1405c1de8, a key writes a list of what hasn't been seen.)
+    }
+    play(kCloseSound);
+    list_.stop();
+    while (slide_.step(true)) Fiber::yield();
+}
+
 void CGGallery::main() {
     if (!stage) fail("Luca System: a page without a stage");
+    if (!galleryRules_.mainKnown) fail("Luca System: the gallery's names can't be read from this build of the exe");
+    if (galleryRules_.flat.on) {
+        openFlatPictures();
+        addHints();
+        ready_ = true;
+        engine_.clock->countNextAsOne();
+        slide_.slideIn(60);
+        giveTrophy();
+        openFlatList();
+        flatLoop();
+        return;
+    }
     openPictures();
     addHints();
     ready_ = true;

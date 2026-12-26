@@ -207,23 +207,24 @@ void ItemSelect::Page::fitWidth() {
 
 // ---- Pictures -------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x140238ba0, CARTAGRA.exe 0x14029f120, LUNARiA.exe 0x140233f60, AIR.exe 0x14023bf70. Only for items of a page:
-// the exe takes its list of pictures without looking whether there is one.
+// Kanon.exe 0x140238ba0, CARTAGRA.exe 0x14029f120, LUNARiA.exe 0x140233f60, AIR.exe 0x14023bf70. The exe takes
+// the page's list of pictures without looking whether there is one.
 bool ItemSelect::Item::setPictures(const Image* normalPicture, Cut normalCut, const Image* overPicture, Cut overCut, const Image* pressedPicture,
                                    Cut pressedCut, int atX, int atY) {
     if (!normalPicture) return false;
-    ImageList& images = *page->pictures;
+    // Only for a picture it doesn't have yet or loses: turn and page buttons have no page, but all their pictures.
+    const auto images = [&]() -> ImageList& { return *page->pictures; };
     const auto show = [&](Image*& own, const Image& picture) {
         if (own)
             static_cast<ImageRef*>(own)->follow(const_cast<Image&>(picture));
         else
-            own = &images.add(picture);
+            own = &images().add(picture);
     };
     const auto cutTo = [](Image& own, Cut c) {
         if (!c.empty()) own.setSource(c.x, c.y, c.w, c.h);
     };
     const auto forget = [&](Image*& own) {
-        if (own) images.remove(*own);
+        if (own) images().remove(*own);
         own = nullptr;
     };
 

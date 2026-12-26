@@ -958,7 +958,7 @@ void MessageLog::main() {
                 nextPlaying_ = voice;
                 playing_ = voice;
                 if (playingLine_ < 0.0f) {
-                    for (int i = 0; i < SoundPlayer::kVoices; ++i) engine_.sound->voice(i).fadeOutStop(8, 1);
+                    for (int i = 0; i < SoundPlayer::kVoices; ++i) engine_.sound->voice(i).fadeOutStop(8);
                 }
                 engine_.sound->voice(0).play({.id = voices_[static_cast<size_t>(playing_)], .mode = -1});
                 chosenLine_ = static_cast<float>(line);

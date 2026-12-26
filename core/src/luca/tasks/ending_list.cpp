@@ -29,7 +29,7 @@ constexpr int kListWidth = 1482, kListTop = 226;
 
 constexpr int kCloseHint = 1;
 constexpr uint64_t kCloseHintKeys = 0x4000;
-constexpr uint64_t kCloseKeys = 0x4000000004000;  // Escape and the pad's B
+constexpr uint64_t kCloseKeys = 0x4000000004000;  // X and the pad's B, not Escape
 constexpr int kCloseSound = 2;                    // of SYSSE.PAK
 constexpr int kSlideStrip = 60;
 constexpr int kSceneFade = 60;

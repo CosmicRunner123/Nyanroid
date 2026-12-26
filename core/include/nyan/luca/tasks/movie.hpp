@@ -69,7 +69,8 @@ public:
     // 0x1402b36d0, AIR.exe 0x1402d1060.
     void play(const Command& command);
     // The same for the title and the gallery: everybody may skip it, at once. Written out in Kanon.exe 0x140322df0 and 0x14007e690.
-    void play(std::string_view name, float volume = 1.0f);
+    // `after`: the picture that is on the screen then, 0 = black (LUNARiA.exe 0x1402b3780).
+    void play(std::string_view name, float volume = 1.0f, int32_t after = 0);
 
     // ---- slots
     void init() override;          // 11: Kanon.exe 0x1402d21e0, CARTAGRA.exe 0x140335480, LUNARiA.exe 0x1402b3680, AIR.exe 0x1402d1010
@@ -79,6 +80,9 @@ public:
     void onEnd() override;         // 25: Kanon.exe 0x1402d44e0, CARTAGRA.exe 0x140337930, LUNARiA.exe 0x1402b5a50, AIR.exe 0x1402d3910
     void resetFields() override;   // 26: Kanon.exe 0x1402d4580, CARTAGRA.exe 0x1403379c0, LUNARiA.exe 0x1402b5af0, AIR.exe 0x1402d39a0
     void beforePresent() override;  // 28: Kanon.exe 0x1402d4310
+    // 53: while it runs, the rebuilding of a state waits for it. Kanon.exe 0x1402d47a0, CARTAGRA.exe 0x140337b20, LUNARiA.exe
+    // 0x1402b5d20, AIR.exe 0x1402d3ae0.
+    bool rebuild() override { return startedWithParents(); }
     void onJump() override;        // 55: Kanon.exe 0x1402d4720, CARTAGRA.exe 0x140337aa0, LUNARiA.exe 0x1402b5ca0, AIR.exe 0x1402d3a60
 
     // ---- wanted by others

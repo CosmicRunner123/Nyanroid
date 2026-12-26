@@ -461,6 +461,7 @@ void TitleMenu::startScenario(const ItemSelect::Choice& choice) {
     chosen = &script;
     const int number = engine_.scriptMachine().scripts().numberOf(utf16ToUtf8(choice.text[0]));
     if (number < 0) return;
+    script.openingAsked = 1;  // 0x1414dffc8
     script.startAt(number, 0, true);
     look_->scenarioStarted(choice);
 }

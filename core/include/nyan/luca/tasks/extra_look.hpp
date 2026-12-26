@@ -18,8 +18,7 @@ class ItemSelect;
 
 // Where the exes differ.
 struct ExtraLookRules {
-    // CARTAGRA.exe 0x1400d2560 and LUNARiA.exe 0x14007b6a0 have other pictures in other places; the first are openCartagra()'s.
-    // TODO, not ported: LUNARiA.exe's; with them open() sets up only the rows of hints.
+    // CARTAGRA.exe 0x1400d2560 and LUNARiA.exe 0x14007b6a0 have other pictures in other places: openCartagra(), openLunaria().
     bool known = false;
     int frame = 0;  // the picture of the frame's pieces
     int parts = 0;  // of the pages' titles and other cells
@@ -62,16 +61,19 @@ public:
     PicturePointer<Image> frame;         // +0x6180
     PicturePointer<Image> parts;         // +0x61b8
     PicturePointer<Image> stripPicture;  // +0x61f0
-    PicturePointer<Image> sign;          // +0x6340
+    PicturePointer<Image> sign;          // +0x6340, LUNARiA.exe +0x64c8
 
     // CARTAGRA.exe's (extra_look_cartagra.cpp; its offsets).
-    PicturePointer<Image> background;    // +0x5e68: under everything
+    PicturePointer<Image> background;    // +0x5e68: under everything; LUNARiA.exe +0x6068
     std::array<PicturePointer<Image>, 3> languageTitles;  // +0x5f10, +0x5f48, +0x5f80: 400 x 112, one per language
-    PicturePointer<Image> bigTitleBelow; // +0x5fb8: `titleBelow`, not shown yet
+    PicturePointer<Image> bigTitle;      // LUNARiA.exe +0x6110: 440 x 100
+    PicturePointer<Image> bigTitleBelow; // +0x5fb8, LUNARiA.exe +0x6148: `titleBelow`, not shown yet
     PicturePointer<Image> list;          // +0x6418
 
 private:
     void openCartagra(ImageList& front, int number);  // CARTAGRA.exe 0x1400d2560
+    // LUNARiA.exe 0x14007b6a0 (extra_look_lunaria.cpp): a number of 0 or below has no title, there the pages begin with 1.
+    void openLunaria(ImageList& front, int number);
     void placeTitle(PicturePointer<ImageRef>& which, int number, int y);
 
     Services& services_;

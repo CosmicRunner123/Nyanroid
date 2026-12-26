@@ -65,6 +65,13 @@ void ObjectLink::removeFromList() {
 
 // ---- FileList
 
+void FileList::complete(FileLoader& loader) {
+    std::vector<Entry> all;
+    for (const Entry& e : entries_)
+        for (const int file : loader.filesOf(e.kind, e.id)) all.push_back({e.kind, file});
+    entries_ = std::move(all);
+}
+
 void FileList::request(FileLoader& loader) {
     if (entries_.empty()) return;
     for (const Entry& e : entries_) loader.request(e.kind, e.id);
@@ -250,6 +257,7 @@ void FiberTask::start() {
         onStart();
         listFiles(files);
         FileLoader& loader = tasks_.host_.files();
+        files.complete(loader);
         if (asksOnce) {
             files.requestOnly(loader);
         } else {
@@ -302,24 +310,28 @@ void FiberTask::runNested() {
 void FiberTask::queueFiles() {
     FileList list;
     listFiles(list);
+    list.complete(tasks_.host_.files());
     for (const FileList::Entry& e : list.entries()) tasks_.host_.files().queue(e.kind, e.id);
 }
 
 void FiberTask::requestFiles() {
     FileList list;
     listFiles(list);
+    list.complete(tasks_.host_.files());
     list.requestOnly(tasks_.host_.files());
 }
 
 void FiberTask::releaseFiles() {
     FileList list;
     listFiles(list);
+    list.complete(tasks_.host_.files());
     for (const FileList::Entry& e : list.entries()) tasks_.host_.files().release(e.kind, e.id);
 }
 
 bool FiberTask::filesLoaded() {
     FileList list;
     listFiles(list);
+    list.complete(tasks_.host_.files());
     return list.allLoaded(tasks_.host_.files());
 }
 

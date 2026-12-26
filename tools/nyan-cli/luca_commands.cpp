@@ -22,7 +22,11 @@
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/game_files.hpp"
+#include "nyan/luca/input.hpp"
 #include "nyan/luca/loader_sounds.hpp"
+#include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/ogg_tags.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_info.hpp"
@@ -50,9 +54,10 @@ void usage() {
         "  nyan-cli scripts <game-dir>                   Walk every script; how often each command is used\n"
         "  nyan-cli dis     <game-dir> <script>          A script's listing, by name or number\n"
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
-        "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR]\n"
+        "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
+        "                   [--click FRAME:X,Y]...\n"
         "                                                Run the engine without pictures, sound or real time;\n"
-        "                                                print its log (saves go to memory without --saves)");
+        "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames)");
 }
 
 const char* kindName(FileKind kind) {
@@ -486,7 +491,20 @@ private:
     std::map<std::string, Bytes> files_;
 };
 
-int cmdRun(const std::string& dir, uint64_t frames, int language, const std::string& saveDir) {
+struct RunOptions {
+    int language = -1;
+    std::string saveDir;
+    bool trace = false;  // a line whenever another task opens or closes, or the script goes on
+    int mash = 0;        // presses Enter for a moment every so many frames
+    bool ctrl = false;   // holds Ctrl once the story runs
+    struct Click {
+        uint64_t frame;
+        float x, y;
+    };
+    std::vector<Click> clicks;  // each held for six frames
+};
+
+int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     SystemTime real;
     DisplayTime time(real);
     time.setMadeUp(true);
@@ -494,15 +512,30 @@ int cmdRun(const std::string& dir, uint64_t frames, int language, const std::str
     HeadlessHost host(time);
     EngineSetup setup;
     setup.folder = std::make_shared<DirectoryGameFolder>(dir);
-    if (saveDir.empty()) setup.saves = std::make_shared<MemorySaves>();
-    else setup.saves = std::make_shared<FolderSaveStorage>(fs::path(saveDir));
+    if (options.saveDir.empty()) setup.saves = std::make_shared<MemorySaves>();
+    else setup.saves = std::make_shared<FolderSaveStorage>(fs::path(options.saveDir));
     setup.host = &host;
     setup.time = &time;
     luca::Engine engine(std::move(setup));
     host.sound.setData(LoaderSounds::data(*engine.loader));
-    if (language >= 0) engine.setLanguage(static_cast<Language>(language));
+    if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));
     uint64_t done = 0;
-    for (; done < frames && !host.over; ++done) engine.frame();
+    std::string shown;
+    for (; done < frames && !host.over; ++done) {
+        if (options.mash > 0) engine.input->keys.setKey(0x0d, bit(Key::Decide), done % static_cast<uint64_t>(options.mash) < 3);
+        for (const RunOptions::Click& c : options.clicks) {
+            if (done + 10 == c.frame) engine.input->mouse.moveTo(c.x, c.y);
+            if (done == c.frame || done == c.frame + 6) engine.input->mouse.setButton(Mouse::Left, done == c.frame);
+        }
+        if (options.ctrl) engine.input->keys.setKey(0x11, bit(Key::Ctrl), engine.inStory());
+        for (int i = 0; i < 5000 && !engine.loader->idle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));  // real time stands still
+        engine.frame();
+        if (!options.trace) continue;
+        if (std::string now = engine.whatRuns(); now != shown) {
+            std::printf("%llu: %s\n", static_cast<unsigned long long>(done), now.c_str());
+            shown = std::move(now);
+        }
+    }
     std::printf("%llu frames, %zu passes%s\n", static_cast<unsigned long long>(done), host.passes(), host.over ? ", the game ended itself" : "");
     return 0;
 }
@@ -530,14 +563,22 @@ std::optional<int> run(const std::vector<std::string>& args) {
     if (cmd == "scripts" && args.size() == 2) return cmdScripts(args[1]);
     if (cmd == "dis" && args.size() == 3) return cmdDis(args[1], args[2]);
     if (cmd == "run" && args.size() >= 3) {
-        int language = -1;
-        std::string saves;
+        RunOptions options;
         for (size_t i = 3; i < args.size(); ++i) {
-            if (args[i] == "--language" && i + 1 < args.size()) language = std::clamp(std::stoi(args[++i]), 0, 2);
-            else if (args[i] == "--saves" && i + 1 < args.size()) saves = args[++i];
+            if (args[i] == "--language" && i + 1 < args.size()) options.language = std::clamp(std::stoi(args[++i]), 0, 2);
+            else if (args[i] == "--saves" && i + 1 < args.size()) options.saveDir = args[++i];
+            else if (args[i] == "--trace") options.trace = true;
+            else if (args[i] == "--ctrl") options.ctrl = true;
+            else if (args[i] == "--click" && i + 1 < args.size()) {
+                RunOptions::Click c{};
+                unsigned long long frame = 0;
+                if (std::sscanf(args[++i].c_str(), "%llu:%f,%f", &frame, &c.x, &c.y) != 3) return std::nullopt;
+                c.frame = frame;
+                options.clicks.push_back(c);
+            } else if (args[i] == "--mash" && i + 1 < args.size()) options.mash = std::stoi(args[++i]);
             else return std::nullopt;
         }
-        return cmdRun(args[1], std::stoull(args[2]), language, saves);
+        return cmdRun(args[1], std::stoull(args[2]), options);
     }
     return std::nullopt;
 }

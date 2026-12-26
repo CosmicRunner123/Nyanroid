@@ -234,6 +234,9 @@ public:
 
     // ==== wanted by others ===============================================================================================
 
+    // The picture is one of the backgrounds and CGs. Wanted by CARTAGRA.exe's Snow (0x1401ebd40), which asks it of the records.
+    bool isBackgroundPicture(int number) const { return isBackground(number); }
+
     // The scenario's picture that is larger than the screen, and how it is looked at (+0x221c40 / +0x24cd98, 0x1414cbde0). A task of
     // its own, made in init().
     EvScroll& evScroll();

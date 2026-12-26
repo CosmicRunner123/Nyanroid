@@ -144,6 +144,8 @@ public:
     SampleVoiceAdjust& sampleVoiceAdjust();  // child of the options
     Screen& screen();
     Script& script();
+    // For the tools: the tasks that are open, the one with the input marked by a star, and where the script stands.
+    std::string whatRuns();
     bool hasScript() const;  // not yet while the first scripts of SCRIPT.PAK set up its tables, before any task is made
     SelectWin& selectWin();
     ShortcutMenuMinimum& shortcutMenuMinimum();  // only in CARTAGRA.exe

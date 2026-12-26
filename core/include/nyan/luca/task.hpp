@@ -82,6 +82,8 @@ public:
     // Keeps a file in memory, and lets it go again (Kanon.exe 0x1400cd6e0). Letting go may come without keeping.
     virtual void keep(FileKind kind, int id) = 0;
     virtual void release(FileKind kind, int id) = 0;
+    // All files that belong to one: none if it doesn't exist, and for a picture also those it is drawn over and its other languages.
+    virtual std::vector<int> filesOf(FileKind /*kind*/, int id) { return {id}; }
 };
 
 // The files a task needs before its MAIN begins (class cFileList, at a task's +0xb98).
@@ -92,11 +94,12 @@ public:
         int id;
     };
 
-    // The exe adds only files that exist, and for a picture also the files of its other languages
-    // (Kanon.exe 0x1400e85f0; GameFiles knows them).
+    // The exe adds only files that exist, and for a picture also those that belong to it (Kanon.exe 0x1400e85f0); here complete()
+    // does that, once the list is written.
     void add(FileKind kind, int id) { entries_.push_back({kind, id}); }
     const std::vector<Entry>& entries() const { return entries_; }
     bool empty() const { return entries_.empty(); }
+    void complete(FileLoader& loader);
 
     // Asks for all of them. Kanon.exe 0x1400e7d90.
     void request(FileLoader& loader);

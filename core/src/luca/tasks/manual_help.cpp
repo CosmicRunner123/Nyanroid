@@ -154,8 +154,7 @@ void ManualHelp::onStart() {
 
 // Slot 31: every picture of the manual's archives. Kanon.exe 0x140027160 (0x1400e8870).
 void ManualHelp::listFiles(FileList& files) {
-    for (const int id : engine_.files->filesOfGroup(FileKind::Images, "manual"))
-        for (const int file : engine_.files->pictureFiles(id)) files.add(FileKind::Images, file);
+    for (const int id : engine_.files->filesOfGroup(FileKind::Images, "manual")) files.add(FileKind::Images, id);
 }
 
 // Slot 68. Kanon.exe 0x140027170: the title behind it takes its own picture anew, and the finger that touched the hint drags

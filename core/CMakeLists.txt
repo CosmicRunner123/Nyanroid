@@ -234,6 +234,41 @@ add_library(nyan_core STATIC
   src/luca/tasks/extra_base.cpp
   src/luca/tasks/back_to_title.cpp
   src/luca/tasks/log_voice.cpp
+  src/luca/tasks/air_end_roll.cpp
+  src/luca/tasks/air_event.cpp
+  src/luca/tasks/air_timed_roll.cpp
+  src/luca/tasks/archive_date.cpp
+  src/luca/tasks/date_eye_catch.cpp
+  src/luca/tasks/date_win.cpp
+  src/luca/tasks/edit_box.cpp
+  src/luca/tasks/eff_noise.cpp
+  src/luca/tasks/end_roll900.cpp
+  src/luca/tasks/end_roll995.cpp
+  src/luca/tasks/flash.cpp
+  src/luca/tasks/fragment.cpp
+  src/luca/tasks/image_linked.cpp
+  src/luca/tasks/kanon_end_roll.cpp
+  src/luca/tasks/line_noise.cpp
+  src/luca/tasks/lunaria_end_roll.cpp
+  src/luca/tasks/moji.cpp
+  src/luca/tasks/moji000.cpp
+  src/luca/tasks/moji269.cpp
+  src/luca/tasks/moji414.cpp
+  src/luca/tasks/moji415.cpp
+  src/luca/tasks/moji424.cpp
+  src/luca/tasks/moji511.cpp
+  src/luca/tasks/moji512.cpp
+  src/luca/tasks/moji513.cpp
+  src/luca/tasks/moji514.cpp
+  src/luca/tasks/moji_parts.cpp
+  src/luca/tasks/moji_text.cpp
+  src/luca/tasks/particle.cpp
+  src/luca/tasks/snow_cartagra.cpp
+  src/luca/tasks/snow_kanon.cpp
+  src/luca/tasks/white_flash.cpp
+  src/luca/siglus_particle.cpp
+  src/luca/siglus_weather.cpp
+  src/luca/tasks/extra_look_lunaria.cpp
   src/luca/context.cpp
   src/luca/context_save.cpp
   src/luca/custom_moves_lunaria.cpp

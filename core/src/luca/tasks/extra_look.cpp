@@ -59,6 +59,8 @@ void ExtraLook::open(ImageList& front, int number) {
         sign = opened(rules_.sign[services_.width == 1280 ? 0 : 1]);
     } else if (services_.game == LucaGame::Cartagra) {
         openCartagra(front, number);
+    } else if (services_.game == LucaGame::Lunaria) {
+        openLunaria(front, number);
     }
     hints[kLeft].setUp(GuideButtons::kLeft);
     hints[kRight].setUp(GuideButtons::kRight);

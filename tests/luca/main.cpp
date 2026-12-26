@@ -34,6 +34,8 @@ void shortcutMenuTests();
 void titleSpecksTests();
 void titleTextTests();
 void voiceAdjustTests();
+void snowKanonTests();
+void siglusTests();
 }  // namespace luca_tests
 
 int main() {
@@ -68,6 +70,8 @@ int main() {
     luca_tests::titleSpecksTests();
     luca_tests::titleTextTests();
     luca_tests::voiceAdjustTests();
+    luca_tests::snowKanonTests();
+    luca_tests::siglusTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;
