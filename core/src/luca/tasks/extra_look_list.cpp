@@ -83,7 +83,7 @@ void drawArrow(const Services& services, const ItemSelect& list, ItemSelect::Ite
     const bool light = item.touched || ((!look.lightNeedsKeys || list.inFront()) && underPointer(services, item));
     if (look.halves) {
         if (!item.normal) return;
-        item.normal->params.color.fill(light ? 0xffffffff : 0xff808080);
+        item.normal->color.fill(light ? 0xffffffff : 0xff808080);
         item.normal->drawRect();
         return;
     }

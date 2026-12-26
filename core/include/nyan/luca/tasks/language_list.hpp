@@ -36,7 +36,7 @@ struct LanguageListRules {
     int boxSize = 35;
     int boxRight = 0;                       // of 1280, from where both would stand
     uint32_t boxColour = 0xffd2bea0;
-    int tickPicture = 64032;                // the one for a picture 1280 pixels wide, the next one for larger ones
+    int tickPicture = 64033;                // the one for a picture 1280 pixels wide, the next one for larger ones
     int tickRight = 4;                      // the same
     uint32_t tickColour = 0xffd29600;
     // The question above them.

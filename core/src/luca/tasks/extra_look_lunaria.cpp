@@ -33,7 +33,7 @@ void ExtraLook::openLunaria(ImageList& front, int number) {
         if (bigTitle) bigTitle->show();
     }
     sign = opened(services_.width == 1280 ? kSign : kSignWide);
-    if (sign) sign->params.color.fill(0xffc8c8c8);
+    if (sign) sign->color.fill(0xffc8c8c8);
 }
 
 }  // namespace nyan::luca
