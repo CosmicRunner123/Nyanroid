@@ -46,6 +46,9 @@ struct SelectWinRules {
     bool autoLooksOn = false;    // the auto mode takes the next item that can be chosen if the one under the cursor can't
     // The key for rewinding at a set speed counts the window's clocks for that already here. CARTAGRA.exe 0x14027913f.
     bool countsFastRewind = false;
+    // What Options::readTexts says when what was chosen before has no colour of its own. Kanon.exe 0x1402185d0, AIR.exe
+    // 0x14021d4b3: 0; LUNARiA.exe 0x140214873: 1.
+    int readTextsOff = 0;
     uint32_t readBackColour = 0xff000000;  // the edge's colour of what was chosen before
 };
 SelectWinRules selectWinRulesFor(LucaGame game);

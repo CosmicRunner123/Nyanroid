@@ -175,6 +175,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.look = SelectWinRules::Look::Frames;
         rules.slidesIn = false;
         rules.itemWidth = 0x480, rules.itemHeight = 0x60;  // LUNARiA.exe 0x140212be1
+        rules.readTextsOff = 1;
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         break;
@@ -200,6 +201,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
         rules.textSize = {44, 44, 44};
+        rules.readTextsOff = game == LucaGame::Loopers ? 1 : 0;  // guess, as in text_sample.cpp
         break;
     }
     return rules;
@@ -383,7 +385,7 @@ void SelectWin::inkFor(ItemSelect::Item& item) {
     const Ink* chosen = &ink;
     if (item.hidden || !item.usable) {
         chosen = &lockedInk;
-    } else if (engine_.options->readTexts != 0) {
+    } else if (engine_.options->readTexts != rules_.readTextsOff) {
         const Context& c = engine_.script().context();
         if (engine_.scriptMachine().readFlags.isRead(c.scriptNumber(), item.choice.value2)) chosen = &readInk;
     }
