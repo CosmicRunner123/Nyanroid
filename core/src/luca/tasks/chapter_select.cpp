@@ -22,6 +22,7 @@
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
+#include "nyan/luca/tasks/trophy.hpp"
 
 namespace nyan::luca {
 
@@ -512,7 +513,6 @@ bool ChapterSelect::goTo(int chapter) {
     return true;
 }
 
-// (The achievements the exe gives when all chapters have been seen, 11 and 18, are Steam's.)
 void ChapterSelect::main() {
     if (!stage) fail("Luca System: a page without a stage");
     readChapters();
@@ -520,11 +520,16 @@ void ChapterSelect::main() {
     shown_ = true;
     engine_.clock->countNextAsOne();
     slide_.slideIn(60);
+    // (LOOPERS.exe: not checked, what it gives isn't known.) The exe asks for the same thing again when the list is there, and then
+    // names a trophy that LUNARiA doesn't have: that only looks whether the first one, for all the others, is due.
+    const bool allSeen = engine_.game == LucaGame::Lunaria && total(-1) != 0 && (total(-1) - unseen(-1)) * 100 / total(-1) == 100;
+    if (allSeen) engine_.trophy().startWithMode(11);
     addItems();
     showCurrentChapter();
     engine_.clock->countNextAsOne();
     list_.enter();
     list_.start();
+    if (allSeen) engine_.trophy().startWithMode(18);
 
     const bool fromTitle = parent() == &engine_.titleMenu();
     for (bool yields = false;; yields = true) {

@@ -15,7 +15,7 @@ class Engine;
 struct AllOutRules {
     // How many groups of pictures it empties; Kanon.exe and CARTAGRA.exe leave the faces (group 8).
     int groups = 8;
-    // CARTAGRA.exe: the effects end when it is dark, their records are emptied, and the voices stop then, not at the start.
+    // CARTAGRA.exe: when it is dark the effects and the voices that still sound end for good, and the records of the effects are emptied.
     bool endsSoundsAfter = false;
 };
 AllOutRules allOutRulesFor(LucaGame game);

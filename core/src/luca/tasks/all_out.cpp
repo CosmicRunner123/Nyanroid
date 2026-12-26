@@ -86,7 +86,7 @@ void AllOut::fadeSounds() {
     for (int channel = 0; channel < SoundPlayer::kEffects; ++channel) {
         if (sound.effect(channel).busy()) sound.effect(channel).fadeOut(frames_);
     }
-    if (rules_.endsSoundsAfter || engine_.options->keepVoice != 0) return;
+    if (engine_.options->keepVoice != 0) return;
     for (int channel = 0; channel < SoundPlayer::kVoices; ++channel) {
         if (sound.voice(channel).busy()) sound.voice(channel).fadeOut(frames_);
     }

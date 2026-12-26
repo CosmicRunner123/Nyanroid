@@ -68,6 +68,7 @@ struct CGGalleryRules {
     uint32_t hintColour = 0;  // of the hints' texts, 0 = the usual ones
     // Two fingers change no language while the viewer is open, and one more thing is asked (CARTAGRA.exe 0x1400c0d58 to 0x1400c0dc4).
     bool viewerKeepsLanguage = false;
+    bool givesLastPictures = false;  // giveLastPictures()
     // Places in the gallery that stand for a film, in the order of CGGalleryPageRules::Thumb::specialPictures (LUNARiA.exe
     // 0x140015f80, vector 0x140f4f6a8).
     struct Film {
@@ -191,6 +192,7 @@ public:
 
     // ---- slots, cg_gallery.cpp
     void beforeFibers() override;              // 1, 0x14006de30
+    void onLanguageChange() override;          // 69, in Kanon.exe the empty one
     void init() override;                      // 11, 0x14006d350
     void main() override;                      // 12, 0x14006dec0
     void onStart() override;                   // 14, 0x14006db20
@@ -240,6 +242,7 @@ private:
     void openFlatPictures();   // LUNARiA.exe 0x14006d0e0 to 0x14006d603, CARTAGRA.exe 0x1400c0e00 to 0x1400c13a0
     void openCommonPictures(); // 0x14006e1a0 on: the thumbnails, the viewer's and the signs, alike in all exes
     void openFlatList();       // LUNARiA.exe 0x14006de60 to 0x14006ed40, CARTAGRA.exe 0x1400c1c00 to 0x1400c2c00
+    void giveLastPictures();
     void flatLoop();           // LUNARiA.exe 0x14006ed54 on, CARTAGRA.exe 0x1400c2c07 on
     void playFilm(int film);   // in LUNARiA.exe 0x14006d0e0: 0x14006f0c0 to 0x14006f7d0
     void chooseMusic();        // 0x1400702bc and 0x14006ee8f: BGMSelect, and the wait for it

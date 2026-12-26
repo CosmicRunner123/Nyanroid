@@ -136,7 +136,7 @@ void EndingList::beforeFibers() {
 // The finger that has changed the language goes on moving nothing.
 void EndingList::onLanguageChange() {
     Pointers& pointers = engine_.input->pointers;
-    if (listBusy() && (pointers[0].down || pointers[1].down)) pointers[0].usedDrag = true;
+    if (listBusy() && (pointers[0].down || pointers[0].tap)) pointers[0].usedDrag = true;
 }
 
 // The first part of 0x1400d0510.
