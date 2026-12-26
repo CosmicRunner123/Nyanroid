@@ -8,6 +8,7 @@
 #include <ctime>
 #include <deque>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -247,6 +248,7 @@ public:
         setup.folder = shared;
         if (options.saveDirectory.empty()) setup.saves = std::make_shared<MemorySaves>();
         else setup.saves = std::make_shared<luca::FolderSaveStorage>(options.saveDirectory);
+        if (!options.saveDirectory.empty()) screenshots_ = std::filesystem::path(options.saveDirectory) / "screenshot";
         setup.host = this;
         setup.time = &time_;
         time_.onMadeUpSleep = [this](int milliseconds) {
@@ -518,6 +520,10 @@ private:
         std::lock_guard guard(logLock_);
         if (log_) log_(line);
     }
+    // The exe has the folder beside itself; the game's own folder is only read here.
+    void screenshot(const std::string& name, const std::vector<uint8_t>& png) override {
+        if (screenshots_.empty() || !luca::FolderSaveStorage(screenshots_).write(name, png)) log("no screenshot kept: " + name);
+    }
     int64_t wallClock() override {
         const std::time_t now = std::time(nullptr);
         std::tm local{};
@@ -542,6 +548,7 @@ private:
     luca::Fiber loop_;
 
     std::string title_;
+    std::filesystem::path screenshots_;  // empty: none are kept
     std::mutex logLock_;
     std::function<void(const std::string&)> log_;
     bool presented_ = false;

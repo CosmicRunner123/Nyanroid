@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <utility>
 
 #include "nyan/common/error.hpp"
@@ -25,6 +26,7 @@
 #include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/rumble.hpp"
 #include "nyan/luca/save_file.hpp"
+#include "nyan/luca/save_info.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
@@ -46,6 +48,7 @@
 #include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/texture_store.hpp"
+#include "nyan/luca/thumbnail.hpp"
 #include "tasks/registry.hpp"
 
 namespace nyan::luca {
@@ -202,6 +205,7 @@ struct Engine::State final : TaskHost, FrameHost {
     bool drawCapture() override;
     void beforeStep(DrawStep step) override;
     void endScene() override;
+    void keepScreenshot();
     void housekeeping() override;
     void present() override;
 
@@ -567,6 +571,7 @@ void Engine::State::beforeStep(DrawStep step) {
 void Engine::State::endScene() {
     canvas->endPass();
     host_run();
+    if (input->keys.codePressed(0x7b)) keepScreenshot();
     rumble->endFrame(clock->units(), clock->counter());
     effects->endFrame();
     MovingPictures::Upkeep upkeep;
@@ -574,7 +579,27 @@ void Engine::State::endScene() {
     textures->endFrame(upkeep);
 }
 
-// Kanon.exe 0x1402bb5a0 on: the loader's turn, config.dat when something changed. The screenshot thread is left out.
+// F12: the frame on show as a PNG named after the time (Kanon.exe 0x1402b5d90 asks for it in 0x141633e98, 0x1402b7310 takes it
+// with 0x140273af0 at 0x1402bb550, 0x1402bbfa0 on a thread of its own names and writes it, through 0x1402592a0 and 0x14025ae40;
+// CARTAGRA.exe 0x1403200e0, LUNARiA.exe 0x1402a5bb0, AIR.exe 0x1402bb390). The option for it (0x140514e2c) is on from the start
+// and no page has it. A system hot key, Alt and Print Screen, does the same there; it is the desktop's here.
+void Engine::State::keepScreenshot() {
+    const std::vector<uint8_t> pixels = e.host->readTarget(0);
+    const size_t count = static_cast<size_t>(e.width) * static_cast<size_t>(e.height);
+    if (count == 0 || pixels.size() < count * 4) return;
+    ThumbnailImage image;
+    image.width = e.width;
+    image.height = e.height;
+    image.pixels.resize(count * 3);
+    for (size_t i = 0; i < count; ++i) std::copy_n(&pixels[i * 4], 3, &image.pixels[i * 3]);
+    const SaveDate date = SaveDate::now();
+    std::array<char, 64> name{};
+    std::snprintf(name.data(), name.size(), "%04d.%02d.%02d-%02d.%02d.%02d.png", date.year, date.month, date.day, date.hour, date.minute,
+                  date.second);
+    e.host->screenshot(name.data(), writeThumbnail(image));
+}
+
+// Kanon.exe 0x1402bb5a0 on: the loader's turn, config.dat when something changed.
 void Engine::State::housekeeping() {
     loader->frame();
     set.app->settingsFrame();
