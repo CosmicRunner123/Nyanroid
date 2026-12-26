@@ -5,7 +5,9 @@
 // the header appears under the name used here, the class is made, with an Engine& as its constructor's argument.
 //
 // Not made, as in a player's start of the exes: DebugConnect, DebugConsole, DebugScriptValEdit, DebugTenKey, DebugImageView,
-// DebugSelect, LUNARiA.exe's TestTask.
+// DebugSelect, LUNARiA.exe's TestTask; and VolumeSetting, a child that Music and Movies each register (Kanon.exe 0x140082050,
+// 0x14007e4b0): only the developers' switch starts it, and no script can ask for it, because a TASK command counts the game's own
+// tasks alone and CARTAGRA.exe looks for `task::name.isRunning` among those, too (0x1401e10a0).
 
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/tasks/all_out.hpp"
@@ -321,7 +323,6 @@ void makeTasks(Engine& engine, TaskSet& set) {
 #else
     lacks(engine, set, loopers ? "task::MusicMode" : "task::Music");
 #endif
-    lacks(engine, set, "task::VolumeSetting");
     if (cartagra) {
 #ifdef NYAN_LUCA_ENDING_LIST
         set.endingList = make<EndingList>(engine, set, "task::EndingList");
