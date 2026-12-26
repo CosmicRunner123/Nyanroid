@@ -49,8 +49,8 @@ size_t findWord(std::string_view text, std::string_view word) {
     return std::string_view::npos;
 }
 
-// The id lies in the first archive whose file's name begins with `prefix` (the exe's groups of archives: 5 "EVENTCG.*",
-// 6 "GENCG.*", made in Kanon.exe 0x1402d5510), and there is such a file. Kanon.exe 0x1400cea60.
+// The id lies in the first archive whose file's name begins with `prefix`, in any case (the exe's groups of archives: 1 "BGCG.*",
+// 5 "EVENTCG.*", 6 "GENCG.*", made in Kanon.exe 0x1402d5510), and there is such a file. Kanon.exe 0x1400cea60.
 bool idInFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
     for (const GameFiles::Archive& archive : files.archives()) {
         if (archive.kind != FileKind::Images) continue;
@@ -61,9 +61,9 @@ bool idInFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
         for (size_t i = 0; i < prefix.size() && same; ++i) same = lower(name[i]) == lower(prefix[i]);
         if (!same) continue;
         // CARTAGRA.exe 0x1401275a0 (Kanon.exe 0x1400cea60): 0 <= id - first id (pak +8) < count (pak +4), and the archive has
-        // such a file (0x140126e80, Kanon.exe 0x1400ce1a0: its entry in the table of files is there and says a kind).
+        // such a file (0x140126e80, Kanon.exe 0x1400ce1a0: its length isn't 0).
         const int64_t n = static_cast<int64_t>(id) - static_cast<int64_t>(archive.firstId);
-        return n >= 0 && archive.pak && n < static_cast<int64_t>(archive.pak->count()) && files.has(FileKind::Images, id);
+        return n >= 0 && archive.pak && n < static_cast<int64_t>(archive.pak->count()) && files.length(FileKind::Images, id) != 0;
     }
     return false;
 }

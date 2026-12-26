@@ -311,32 +311,34 @@ public:
         return d.answer == 1;
     }
     bool asks() override { return e.dialog().startedWithParents(); }  // 0x1400c5c20
-    // Kanon.exe 0x1400f11b0, 0x1400f0e70 at 0x140046060: the box "please wait" (dialog 5 with 0x1410359b0) while the glyphs
-    // are read, the shade 0x1405221a0 behind it. The reading, which holds the exe up, begins when both have come all the way.
+    // Kanon.exe 0x140046060 to 0x140046369, CARTAGRA.exe 0x14004fffe to 0x14005022e: the box "please wait" (dialog 5 with 0x1410359b0)
+    // over the menus' shade, which rises with it. The glyphs are read once both stand there (0x1400f11b0, 0x1400f0e70); here they
+    // may have come later still. One face after the other; the box and the shade stay between them.
     void changeFonts(bool first, bool second) override {
         Dialog& d = e.dialog();
         Fader<int>& shade = e.app().menuShade();
+        const auto look = [&]() -> Fader<int>& {
+            shade.look(e.motion, e.motionRules);
+            return shade;
+        };
         const auto change = [&](int face, bool chinese) {
+            e.fonts->requestFace(face, chinese);
+            if (look().value() == 0 || shade.state == Fader<int>::Falling) {
+                shade.put(0xff);
+                shade.rise(12, e.motionRules);
+                d.ask(Dialog::kNotice, d.fixedText(FixedText::ChangingFonts));
+            }
+            e.input->pointers.use(0);
             do Fiber::yield();
-            while (shade.busy() || (d.startedWithParents() && d.boxFade.state == Fader<int>::Rising) || !e.fonts->ready());
+            while (look().busy() || (d.startedWithParents() && d.boxFade.state == Fader<int>::Rising) || !e.fonts->ready());
             e.fonts->setFace(face, chinese);
             e.clock->countNextAsOne();
         };
-        if (first) {
-            e.fonts->requestFace(e.options->font, false);
-            showOverMenus(Dialog::kNotice, FixedText::ChangingFonts);
-            change(e.options->font, false);
-            if (!second) endOverMenus();
-        }
-        if (second) {
-            e.fonts->requestFace(e.options->secondFont, true);
-            if (shade.value() == 0 || shade.state == Fader<int>::Falling)
-                showOverMenus(Dialog::kNotice, FixedText::ChangingFonts);
-            else
-                e.input->pointers.use(0);
-            change(e.options->secondFont, true);
-            endOverMenus();
-        }
+        if (first) change(e.options->font, false);
+        if (second) change(e.options->secondFont, true);
+        d.end();
+        e.input->keys.useHeldFromNextFrame();
+        shade.fall(12, e.motionRules);
     }
     // Dialog 9 with 0x141036e20 at 0x140045ff0. The sound device is the host's here: nothing else changes.
     void soundOutputChanged() override {

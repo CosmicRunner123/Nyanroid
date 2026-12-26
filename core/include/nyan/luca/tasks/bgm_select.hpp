@@ -25,8 +25,8 @@ struct BGMSelectRules {
     // ---- the rows
     int rows = 10, rowHeight = 64;          // as many as are seen
     int textSize = 30, textSpaceWidth = 9;  // 0x141651480, 0x1416514c8
-    std::array<int, 3> numberSize{28, 28, 0};  // 0x140572f00, by language. (Kanon.exe has none for the third: no numbers there.)
-    std::array<int, 3> numberDown{-2, -2, 0};  // 0x140572f10
+    std::array<int, 3> numberSize{28, 28, 28};     // 0x140572f00, by language; the third comes from the start-up code (0x14001c2b0)
+    std::array<int, 3> numberDown{-2, -2, -2};     // 0x140572f10, 0x14001c300
     int rowRoom = 37;                       // beside number and name
     int headingSize = 27;
     int headingRoom = 40;                   // between heading and hint. (Kanon.exe adds 40.5 and cuts the sum: the same)
