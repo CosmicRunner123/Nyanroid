@@ -212,6 +212,7 @@ private:
     void restoreTab();         // the tab under the cursor is the one that was left; written out three times in MAIN
     // The level of the tabs, one frame after the other. False: the page closes (pulled away or left).
     bool chooseTab();          // 0x14006ec10 to 0x14006ef80
+    void waitForTab();
     void openTab();            // 0x14006ecdf: the thumbnails of the chosen tab come up from below
     void addThumbs(int tab);   // 0x14006f0e9 to 0x14006fb00
     // The level of the thumbnails. False: the page was pulled away; true: back to the tabs.
