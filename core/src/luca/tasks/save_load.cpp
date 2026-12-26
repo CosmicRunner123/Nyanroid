@@ -1194,6 +1194,9 @@ bool SaveLoad::askToLoad() {
                 loadFrom(number);
                 return true;
             }
+            // CARTAGRA.exe 0x1402292f0 lets the question go here. Kanon.exe (0x1401c7a1b on), LUNARiA.exe and AIR.exe forget to and
+            // wait for it for ever; a damaged file must not end the game here.
+            dialog.staysAnswered = false;
             waitForDialog();
             readFailed(number);
         } else {
@@ -1241,6 +1244,7 @@ bool SaveLoad::askQuickLoad() {
             // (The exe then waits for a thread, 0x1412a9150, and closes its handle: the screen's, which here has none.)
             return true;
         } else {
+            dialog.staysAnswered = false;  // as above
             readFailed(number);
         }
     } else {
