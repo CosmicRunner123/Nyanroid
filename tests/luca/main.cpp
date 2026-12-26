@@ -30,6 +30,7 @@ void contextTests();
 void evScrollTests();
 void manualTests();
 void optionsRowsTests();
+void unreadGamesTests();
 void shortcutMenuTests();
 void titleSpecksTests();
 void titleTextTests();
@@ -66,6 +67,7 @@ int main() {
     luca_tests::evScrollTests();
     luca_tests::manualTests();
     luca_tests::optionsRowsTests();
+    luca_tests::unreadGamesTests();
     luca_tests::shortcutMenuTests();
     luca_tests::titleSpecksTests();
     luca_tests::titleTextTests();

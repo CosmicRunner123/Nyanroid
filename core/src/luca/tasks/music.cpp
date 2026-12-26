@@ -47,7 +47,10 @@ constexpr std::array<int, 2> kRollPieces = {100029, 100030};
 constexpr int kLongTitlesFrom = 25;          // LUNARiA.exe 0x140084090: their bars are longer in English
 
 // The bars of LUNARiA.exe, 0x140081be0: left end, middle, right end.
-constexpr std::array<Parts::Cell, 3> barAt(int16_t y) { return {{{0, y, 40, 74}, {200, y, 40, 74}, {808, y, 40, 74}}}; }
+std::array<Parts::Cell, 3> barAt(int y, int length) {
+    const auto v = static_cast<int16_t>(y);
+    return {{{0, v, 40, 74}, {200, v, 40, 74}, {static_cast<int16_t>(length - 40), v, 40, 74}}};
+}
 
 // Data: SummerPocketsRB.exe's painted lists: titles in rows of 72, and in rows of 90 with who wrote them; the 45 of the first game
 // behind a first row for one not heard yet, then 15 more in pictures of their own. Each picture is there in three languages.
@@ -147,6 +150,13 @@ MusicRules musicRulesFor(LucaGame game) {
                 rules.files = {60030, 60031};
                 rules.cells = 60033;
                 rules.barRows = {200, 348, 274};
+                rules.longTitles = false;
+                rules.stepX = 840;
+                rules.itemWidth = 800;
+                rules.listWidth = 1640;
+                rules.textSize = 36;
+                rules.plateX = 168;
+                rules.hintColour = 0xff9600e6;
                 rules.mark = 60030;
                 rules.plate = 60031;
                 rules.unheardText = 0x1404435d8;
@@ -373,7 +383,7 @@ void Music::openPictures() {
         }
     }
     look_.hints[ExtraLook::kRight].add(kBackHint, kBackKeys, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
-    if (musicRules_.rows == MusicRules::Rows::Bars) look_.hints[ExtraLook::kRight].setColours(0xffd7462d, 0xffd7462d);
+    if (musicRules_.rows == MusicRules::Rows::Bars) look_.hints[ExtraLook::kRight].setColours(musicRules_.hintColour, musicRules_.hintColour);
 }
 
 // One piece of the list, or a free place for a record without a number.
@@ -382,8 +392,12 @@ void Music::addPiece(int index) {
     // LUNARiA.exe 0x14006a630: a new page when the last one is full.
     ItemSelect::Page* page = list_.pageAt(list_.pageCount() - 1);
     if (!page || (page->layout.arrangement != ItemSelect::kFree && page->count == page->layout.columns * page->layout.rows)) page = &list_.addPage();
-    ItemSelect::Item& item = page->addPlain();
-    if (piece.number == 0) return;
+    // (Only a record without a number is one of addPlain()'s, which are hidden: Kanon.exe 0x140082c67.)
+    if (piece.number == 0) {
+        page->addPlain();
+        return;
+    }
+    ItemSelect::Item& item = page->add(kUnset, kUnset, nullptr);
 
     const auto fill = [this](ItemSelect::Caption& caption, uint32_t colour) {
         caption.size.fill(musicRules_.textSize);
@@ -585,9 +599,9 @@ void Music::drawFramed(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
 // LUNARiA.exe 0x140084090.
 void Music::drawBar(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
-    int length = 848;
+    int length = musicRules_.itemWidth;
     // (The exe looks for the number in the table with the empty first record.)
-    if (item.choice.value + 1 >= kLongTitlesFrom && engine_.language == Language::English) length = 1068;
+    if (musicRules_.longTitles && item.choice.value + 1 >= kLongTitlesFrom && engine_.language == Language::English) length = 1068;
     item.width = static_cast<float>(length);
     item.height = 74.0f;
     const bool plays = item.choice.value2 == playing_;
@@ -595,10 +609,10 @@ void Music::drawBar(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     if (sheet && sheet->texture) {
         const auto bar = [&](const std::array<Parts::Cell, 3>& cells, int alpha) { engine_.parts->bar(*sheet->texture, cells, left, top, length, alpha); };
         const std::array<int, 3>& rows = musicRules_.barRows;
-        bar(barAt(static_cast<int16_t>(rows[0])), 255);
+        bar(barAt(rows[0], musicRules_.itemWidth), 255);
         // (Row +0xb670 of one not heard yet is the same bar as +0xb590; the light of the one that plays the same as the other's.)
-        if (!item.hidden && item.usable && plays) bar(barAt(static_cast<int16_t>(rows[1])), 255);
-        if (under(item, cursor)) bar(barAt(static_cast<int16_t>(rows[2])), list_.glow(cursor));
+        if (!item.hidden && item.usable && plays) bar(barAt(rows[1], musicRules_.itemWidth), 255);
+        if (under(item, cursor)) bar(barAt(rows[2], musicRules_.itemWidth), list_.glow(cursor));
     }
     if (plays) drawAt(mark_, left + 4, top);
     for (ItemSelect::Caption* caption : {&item.caption, &item.caption2}) {
@@ -667,7 +681,7 @@ void Music::draw(DrawStep step) {
     if (musicRules_.rows == MusicRules::Rows::Panel) drawPanel();
     list_.draw(255);
     if (musicRules_.showsCredits) {
-        drawAt(plate_, 0, 766);
+        drawAt(plate_, musicRules_.plateX, 766);
         drawShown();
     }
     drawSeen(-30, 0, -2);  // of everything; the exe says -2

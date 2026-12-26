@@ -44,6 +44,9 @@ struct MusicRules {
     int cells = 0;                         // the sheet of the strips or bars
     int frames = 0;                        // Frames: the one of the frames
     std::array<int, 3> barRows{200, 274, 348};  // Bars: where the bar, the one of what plays and the light begin
+    bool longTitles = true;                // Bars: the last ones have longer bars in English
+    uint32_t hintColour = 0xffd7462d;      // Bars
+    int plateX = 0;
     int mark = 0;                          // Bars: beside the piece that plays
     int plate = 0;                         // Bars: behind the title at the bottom
     uint64_t unheardText = 0;              // where the exe has what stands for the title of a piece not heard yet
