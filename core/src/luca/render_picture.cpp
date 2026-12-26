@@ -126,6 +126,7 @@ EffectPicture RenderPicture::view() const {
 // What a render has of Kanon.exe 0x140110af0, 0x140111320 (Image::drawX(), drawY()): its place, the scene's shift and the place of the task that draws.
 float RenderPicture::drawnAt(bool across) const {
     float at = across ? x : y;
+    if (layer) at += across ? layer->x(true) : layer->y(true);
     if (services_.images) at += across ? services_.images->shiftX : services_.images->shiftY;
     if (const FiberTask* task = services_.tasks ? services_.tasks->current() : nullptr) at += across ? task->x() : task->y();
     return params.linear ? at : static_cast<float>(static_cast<int>(at));
@@ -137,6 +138,11 @@ EffectPicture RenderPicture::viewAsIs() const {
     v.params.texture = &target_.texture;
     v.firstX = v.movesX = v.stillX = x;
     v.firstY = v.movesY = v.stillY = y;
+    if (layer) {
+        v.stillX += layer->x(true), v.stillY += layer->y(true);
+        v.inLayer = true;
+        v.layerShakeX = layer->shakeX();
+    }
     v.x = drawnAt(true), v.y = drawnAt(false);
     v.width = shownWidth, v.height = shownHeight;
     v.sourceX = sourceX, v.sourceY = sourceY, v.sourceWidth = sourceWidth, v.sourceHeight = sourceHeight;

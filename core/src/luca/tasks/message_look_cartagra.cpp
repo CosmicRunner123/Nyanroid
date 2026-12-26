@@ -134,7 +134,8 @@ void CartagraMessageLook::make() {
 
     openArrows(usual ? 0xf852 : 0xf853, usual ? 0xf854 : 0xf855);
     engine_.images->effects->drawFaceMask(faceMask, win_.width, win_.height);
-    // TODO: the mask shakes with the scenario's layer 9 (+0x63048 = the layers, +0x63192 = 9); a RenderPicture has no layer.
+    // This game's faces' mask lies in the window's layer as the window does (+0x63048, +0x63192; the box's own mask doesn't).
+    faceMask.layer = &engine_.screen().layer(kWindowLayer);
     if (win_.bar) win_.bar->make();  // 0x1403bf790
     // The pages the window can open are its children, too.
     engine_.tasks->add(engine_.saveLoad(), "task::SaveLoad");

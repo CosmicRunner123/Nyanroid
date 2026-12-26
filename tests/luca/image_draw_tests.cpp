@@ -384,11 +384,47 @@ void takesTheMaskOfATask() {
     CHECK_EQ(image.maskMerge.x, 40);
     CHECK_EQ(image.maskMerge.y, 26);
     scene.effects->endFrame();
+    // CARTAGRA.exe's faces' mask lies in the window's layer: it moves and shakes with it, and the picture stands the other way to it.
+    Layer window(scene.services);
+    window.shake[0].x = 7.0f, window.shake[0].y = -3.0f;
+    task.layer = &window;
+    CHECK_EQ(task.viewAsIs().x, 162.0f);
+    CHECK_EQ(task.viewAsIs().y, 67.0f);
+    CHECK(task.viewAsIs().inLayer);
+    CHECK_EQ(task.viewAsIs().layerShakeX, 7.0f);
+    task.layer = nullptr;
     // No task draws a mask of this number, and there is no mask picture either.
     image.maskIndex = 1;
     image.maskMerge = {};
     image.prepareDraw();
     CHECK(image.maskMerge.render == nullptr);
+}
+
+// A mask of a kind that names one of several pictures (MASK in a script): they are objects of their own, not one array.
+void takesTheMaskByItsPlace() {
+    const auto drawn = [](int number) {
+        Scene scene;
+        Image image(scene.services), first(scene.services), second(scene.services);
+        Layer layer(scene.services);
+        arrange(0, image, layer, first, scene.textures);
+        arrange(0, image, layer, second, scene.textures);
+        second.texture = &scene.textures[1];
+        Image* const items[2] = {&first, &second};
+        image.mask = &first, image.maskItems = items;
+        image.maskKind = static_cast<int16_t>(MaskKind::Item);
+        image.maskIndex = static_cast<decltype(image.maskIndex)>(number);
+        image.prepareDraw();
+        scene.canvas.beginPass(nullptr);
+        image.draw(255);
+        scene.canvas.endPass();
+        std::vector<std::array<uint32_t, 3>> textures;
+        for (const DrawPass& pass : scene.canvas.takePasses())
+            for (const DrawCommand& c : pass.commands)
+                if (c.kind == DrawCommand::Kind::Draw) textures.push_back(c.texture);
+        return textures;
+    };
+    CHECK(!drawn(0).empty() && drawn(0).back()[1] != 0);
+    CHECK(drawn(0).back()[1] != drawn(1).back()[1]);
 }
 
 // Of a picture with versions for languages the one of the player's is shown, at its own size.
@@ -420,6 +456,7 @@ void imageDrawTests() {
     drawsAsTheExe();
     drawsNothing();
     takesTheMaskOfATask();
+    takesTheMaskByItsPlace();
     takesTheLanguage();
 }
 }  // namespace luca_tests
