@@ -443,8 +443,11 @@ void loaderTests() {
         if (threads == 0) CHECK(loader.resting() && !loader.idle());  // what is queued ahead may wait on
         loader.cancel();
         loader.finish();
+        CHECK(!loader.urgentOpen());
         CHECK(loader.request(Images, kFirstPicture + 3));
+        if (threads == 0) CHECK(loader.urgentOpen());  // asked for and not there yet
         loader.finish();
+        CHECK(!loader.urgentOpen());
         CHECK(loader.loaded(Images, kFirstPicture + 3));
         CHECK_EQ(b.host.wrong, 0);
     }
