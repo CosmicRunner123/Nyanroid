@@ -1,0 +1,527 @@
+// Unit tests for the Diesel renderer, on made-up frames: quads drawn together, filters' kept results,
+// and smooth motion's frames that are drawn only when something needs them. All compare pixels with
+// the same frames drawn the plain way. The OpenGL ES 3 context is SDL's offscreen driver's (ctest sets
+// it); without one the tests are skipped.
+
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <random>
+#include <vector>
+
+#include <SDL3/SDL.h>
+
+#include "diesel/renderer.hpp"
+
+namespace {
+
+using nyan::diesel::DrawItem;
+using nyan::diesel::RenderTarget;
+using nyan::render::dieselr::Renderer;
+using Items = std::vector<DrawItem>;
+using Targets = std::vector<RenderTarget>;
+using Pixels = std::vector<uint8_t>;
+
+int failures = 0;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                 \
+        }                                                               \
+    } while (0)
+
+constexpr int kW = 96, kH = 64;
+
+std::unique_ptr<Renderer> makeRenderer() {
+    return std::make_unique<Renderer>(
+        kW, kH, [](const std::string&) { return std::optional<nyan::Bytes>(); }, nullptr);
+}
+
+std::shared_ptr<const nyan::diesel::Image> noise(int w, int h, uint32_t seed) {
+    auto img = std::make_shared<nyan::diesel::Image>();
+    std::mt19937 r(seed);
+    img->width = w, img->height = h;
+    img->rgba.resize(static_cast<size_t>(w * h * 4));
+    for (auto& b : img->rgba) b = static_cast<uint8_t>(r());
+    return img;
+}
+
+std::shared_ptr<const nyan::diesel::GlyphImage> glyph(int pitch, int rows, uint32_t seed) {
+    auto g = std::make_shared<nyan::diesel::GlyphImage>();
+    std::mt19937 r(seed);
+    g->pitch = pitch, g->rows = rows;
+    g->alpha.resize(static_cast<size_t>(pitch * rows));
+    for (auto& b : g->alpha) b = static_cast<uint8_t>(r());
+    return g;
+}
+
+void place(DrawItem& d, float x, float y, float w, float h, float shear = 0) {
+    d.quad.corner = {{{x, y, 1}, {x + w, y + shear, 1}, {x - shear, y + h, 1}, {x + w - shear, y + h + shear, 1}}};
+}
+
+void colour(DrawItem& d, float r, float g, float b, float a) {
+    for (auto& c : d.color) c = {r, g, b, a};
+}
+
+// The frame as present() shows it, at the game's size.
+Pixels shown(Renderer& r) {
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    r.present(kW, kH, fbo);
+    Pixels px(static_cast<size_t>(kW * kH * 4));
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    return px;
+}
+
+// Made-up frames that go on from each other: the same pictures and ids, moved, with targets that are
+// drawn afresh, kept, added to or copied, and captures taken, frozen or taken of the last frame.
+struct Script {
+    std::mt19937 rng{7};
+    std::vector<std::shared_ptr<const nyan::diesel::Image>> pictures{noise(40, 30, 1), noise(64, 64, 2), noise(20, 50, 3)};
+    std::vector<std::shared_ptr<const nyan::diesel::GlyphImage>> glyphs{glyph(8, 9, 4), glyph(12, 7, 5), glyph(4, 4, 6)};
+    Targets targets;
+    Items items;
+
+    int pick(int n) { return static_cast<int>(rng() % static_cast<uint32_t>(n)); }
+    float real(float a, float b) { return a + (b - a) * static_cast<float>(rng() % 10000) / 10000.0f; }
+
+    DrawItem item(uint32_t target) {
+        DrawItem d;
+        d.target = target;
+        place(d, real(-30, kW), real(-30, kH), real(5, 60), real(5, 60), real(-6, 6));
+        colour(d, real(0, 1), real(0, 1), real(0, 1), real(0, 1));
+        d.blendMode = pick(4) ? 1 : pick(21);
+        d.filtering = pick(2) != 0;
+        if (pick(3) == 0) {
+            d.kind = DrawItem::Kind::Color;
+        } else {
+            d.picture = pictures[static_cast<size_t>(pick(3))];
+            d.srcW = d.picture->width, d.srcH = d.picture->height;
+            if (pick(5) == 0) d.uvOffsetX = real(0, 1);
+            if (pick(5) == 0) d.filter.shadingPower = 1.0f, d.filter.shadingDensity = 40.0f;
+            if (pick(5) == 0) d.filter.rasterPower = 0.1f, d.filter.rasterFrequency = 1.0f, d.filter.rasterPhase = real(0, 1);
+            if (pick(6) == 0) d.filter.sepia = 0.5f;
+        }
+        if (pick(8) == 0) d.dither = true;
+        return d;
+    }
+    void text(uint32_t target) {
+        Items line;
+        auto batch = std::make_shared<nyan::diesel::ShadowBatch>();
+        const float x = real(0, 40), y = real(0, 50);
+        for (int i = 0; i < 6; ++i) {
+            DrawItem d;
+            d.kind = DrawItem::Kind::Glyph;
+            d.target = target;
+            d.glyph = glyphs[static_cast<size_t>(pick(3))];
+            place(d, x + static_cast<float>(i) * 7, y, static_cast<float>(d.glyph->pitch), static_cast<float>(d.glyph->rows));
+            colour(d, 1, 1, 0.5f, 1);
+            line.push_back(d);
+            batch->glyphs.push_back(d);
+            batch->offsets.push_back({{1, 1}, {2, 1}});
+        }
+        batch->color = {0.1f, 0, 0.2f, 0.7f};
+        DrawItem s;
+        s.kind = DrawItem::Kind::Shadow;
+        s.target = target;
+        s.shadow = batch;
+        items.push_back(s);
+        items.insert(items.end(), line.begin(), line.end());
+    }
+    void next() {
+        items.clear();
+        targets.clear();
+        // Targets 1 .. 3 and mask 4, each there most of the time and made in one of the ways.
+        for (uint32_t id = 1; id <= 4; ++id) {
+            if (pick(12) == 0) continue;
+            RenderTarget t;
+            t.id = id;
+            t.mask = id == 4;
+            t.width = id == 4 ? kW : 50, t.height = id == 4 ? kH : 40;
+            switch (pick(60)) {
+            case 0: t.draw = false; t.reset = false; break;
+            case 1: t.draw = false; break;
+            case 2: t.reset = false; break;
+            case 3: t.clear = true; break;
+            case 4: t.copyFrom = id == 1 ? 2 : 1; break;
+            case 5: t.delayed = true; break;
+            default: break;
+            }
+            targets.push_back(t);
+            for (int i = pick(3); i >= 0; --i) items.push_back(item(id));
+            if (pick(3) == 0) items.push_back(shows(id == 1 ? 2 : 1, id));
+        }
+        for (int i = 2 + pick(5); i > 0; --i) items.push_back(item(0));
+        for (int i = pick(4); i >= 0; --i) text(pick(5) ? 0 : 1);
+        for (uint32_t id = 1; id <= 3; ++id) {
+            if (pick(3)) items.push_back(shows(id, 0));
+        }
+        if (pick(3) == 0) items.back().mask = 4;
+        if (pick(3) == 0) {
+            DrawItem d = item(0);
+            d.kind = DrawItem::Kind::Screen;
+            d.picture = nullptr;
+            d.screen = 9;
+            d.srcW = kW, d.srcH = kH;
+            d.capture = pick(5) == 0;
+            d.takeLastFrame = !d.capture && pick(4) == 0;
+            items.push_back(d);
+        }
+        for (size_t i = 0; i < items.size(); ++i) items[i].smoothId = i + 1;
+    }
+    DrawItem shows(uint32_t id, uint32_t target) {
+        DrawItem d = item(target);
+        d.kind = DrawItem::Kind::Target;
+        d.picture = nullptr;
+        d.renderTarget = id;
+        d.srcW = 50, d.srcH = 40;
+        return d;
+    }
+    // The next state as the host foresees it: everything a little further.
+    Items ahead() {
+        Items to = items;
+        for (auto& d : to) {
+            for (auto& c : d.quad.corner) c[0] += 3.0f;
+        }
+        return to;
+    }
+};
+
+// Items drawn together come out as items drawn one by one (a Shadow item with nothing in it draws
+// nothing, but what waits is drawn before it).
+void testBatches() {
+    auto together = makeRenderer(), single = makeRenderer();
+    Script s;
+    for (int f = 0; f < 80; ++f) {
+        s.next();
+        // (Runs of the same state are what the games' text is: some here too.)
+        for (int i = 0; i < 40; ++i) {
+            DrawItem d;
+            d.kind = DrawItem::Kind::Glyph;
+            d.glyph = s.glyphs[static_cast<size_t>(i % 3)];
+            place(d, s.real(-5, kW), s.real(-5, kH), 12.5f, 9.25f, s.real(-3, 3));
+            colour(d, s.real(0, 1), 1, 0, 0.6f);
+            s.items.push_back(d);
+        }
+        Items apart;
+        for (const auto& d : s.items) {
+            apart.push_back(d);
+            // (A shadow's own copy with a dither whose pattern is never 0 is laid over everything, so it
+            // is not drawn ahead, nor are those after it.)
+            if (d.kind == DrawItem::Kind::Shadow && f % 2) {
+                DrawItem all = d;
+                all.shadow = std::make_shared<nyan::diesel::ShadowBatch>();
+                all.dither = true;
+                apart.insert(apart.end() - 1, all);
+            }
+            DrawItem stop;
+            stop.kind = DrawItem::Kind::Shadow;
+            stop.target = d.target;
+            apart.push_back(stop);
+        }
+        together->draw(s.items, s.targets);
+        single->draw(apart, s.targets);
+        CHECK(shown(*together) == shown(*single));
+    }
+    CHECK(together->counts().batches * 2 < single->counts().batches);
+
+    // Shadows drawn before the target's pass leave the glyphs their places in the atlas: from another
+    // place, a glyph drawn between pixels can come out a level off.
+    auto ahead = makeRenderer(), inTurn = makeRenderer();
+    for (uint32_t f = 0; f < 40; ++f) {
+        Items items;
+        for (uint32_t i = 0; i < 30; ++i) {
+            DrawItem d;
+            d.kind = DrawItem::Kind::Glyph;
+            d.glyph = glyph(5 + s.pick(90), 5 + s.pick(60), f * 30 + i);
+            place(d, s.real(0, 60), s.real(0, 40), s.real(5, 40), s.real(5, 40));
+            for (auto& c : d.color) c = {s.real(0, 1), s.real(0, 1), s.real(0, 1), s.real(0, 1)};
+            d.blendMode = 1;
+            items.push_back(d);
+        }
+        DrawItem shadow;
+        shadow.kind = DrawItem::Kind::Shadow;
+        auto batch = std::make_shared<nyan::diesel::ShadowBatch>();
+        batch->glyphs = {items.back()};
+        batch->offsets = {{{1, 1}}};
+        shadow.shadow = batch;
+        items.back() = shadow;
+        // (An empty one with a dither first: none is drawn ahead.)
+        Items turn = items;
+        shadow.shadow = std::make_shared<nyan::diesel::ShadowBatch>();
+        shadow.dither = true;
+        turn.insert(turn.begin(), shadow);
+        ahead->draw(items, {});
+        inTurn->draw(turn, {});
+        CHECK(shown(*ahead) == shown(*inTurn));
+    }
+
+    // One line of text is one call, whatever its length; a mode that reads the picture is never joined.
+    auto r = makeRenderer();
+    Items line(20000);
+    for (size_t i = 0; i < line.size(); ++i) {
+        line[i].kind = DrawItem::Kind::Glyph;
+        line[i].glyph = s.glyphs[i % 3];
+        place(line[i], static_cast<float>(i % 90), static_cast<float>(i / 90 % 60), 5, 5);
+        colour(line[i], 1, 1, 1, 0.5f);
+    }
+    r->draw(line, {});
+    CHECK(r->counts().quads == 20000 && r->counts().batches == 3);  // (8192 quads at most)
+    for (auto& d : line) d.blendMode = 6;
+    line.resize(5);
+    r->draw(line, {});
+    CHECK(r->counts().batches == 8);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// A filter chain on a picture that does not change runs once while its values stay, and its kept
+// result is what running it again gives; on a target it runs every time.
+void testKeptFilters() {
+    Script s;
+    auto r = makeRenderer();
+    Items items(3);
+    for (size_t i = 0; i < 3; ++i) {
+        items[i].picture = s.pictures[i];
+        items[i].srcW = s.pictures[i]->width, items[i].srcH = s.pictures[i]->height;
+        place(items[i], static_cast<float>(i) * 20, 5, 40, 40);
+        colour(items[i], 1, 1, 1, 0.8f);
+    }
+    items[0].filter.shadingPower = 1.0f, items[0].filter.shadingDensity = 60.0f;
+    items[1].filter.rasterPower = 0.2f, items[1].filter.rasterFrequency = 2.0f, items[1].filter.sepia = 1.0f;
+    items[2].filter.monochrome[0] = 1.0f;
+    for (int f = 0; f < 200; ++f) {
+        items[0].filter.ripplePhase = static_cast<float>(f) * 0.01f;  // the ripple is off: no change
+        items[1].filter.rasterPhase = static_cast<float>(f) * 0.01f;
+        const uint64_t before = r->counts().filtered;
+        r->draw(items, {});
+        CHECK(r->counts().filtered - before == (f == 0 ? 3u : 1u));
+        if (f % 20 == 0) {
+            auto fresh = makeRenderer();
+            fresh->draw(items, {});
+            CHECK(shown(*r) == shown(*fresh));
+        }
+    }
+    // What is not seen is not filtered.
+    uint64_t before = r->counts().filtered;
+    place(items[1], -50, 5, 40, 40);
+    items[1].filter.rasterPhase = 0.5f;
+    colour(items[2], 1, 1, 1, 0);
+    items[2].filter.monochrome[0] = 0.5f;
+    r->draw(items, {});
+    CHECK(r->counts().filtered == before);
+    // A result unused for a while is let go, and made again.
+    for (int f = 0; f < 200; ++f) r->draw({}, {});
+    colour(items[2], 1, 1, 1, 0);
+    r->draw(items, {});
+    CHECK(r->counts().filtered == before + 1);
+
+    // Only what the target shows of a picture is filtered: nothing changes in it. (An item that names its
+    // corners' places in the picture, here the ones it has anyway, is filtered whole.)
+    for (int f = 0; f < 300; ++f) {
+        Items one(1);
+        DrawItem& d = one[0];
+        d.picture = s.pictures[static_cast<size_t>(s.pick(3))];
+        d.srcX = s.pick(8), d.srcY = s.pick(8);
+        d.srcW = d.picture->width - d.srcX - s.pick(8), d.srcH = d.picture->height - d.srcY - s.pick(8);
+        const float w = s.real(5, 900), h = s.real(5, 900);
+        place(d, s.real(-w, kW), s.real(-h, kH), s.pick(4) ? w : -w, h, s.pick(2) ? s.real(-80, 80) : 0);
+        colour(d, 1, 1, 1, 1);
+        d.filtering = s.pick(3) != 0;
+        d.filter.rasterPower = 0.3f, d.filter.rasterFrequency = 3.0f, d.filter.rasterPhase = s.real(0, 1);
+        if (s.pick(3) == 0) d.filter.hsv[0] = 0.3f;
+        Items whole = one;
+        whole[0].partUv = true;
+        whole[0].uv = {{{0, 0}, {1, 0}, {0, 1}, {1, 1}}};
+        auto part = makeRenderer(), full = makeRenderer();
+        // (Used before, so that what is left out holds something else.)
+        Items other = one;
+        other[0].filter.negaposi = 1.0f;
+        for (int i = 0; i < 3; ++i) part->draw(other, {}), other[0].filter.rasterPhase += 0.1f;
+        part->draw(one, {});
+        full->draw(whole, {});
+        CHECK(shown(*part) == shown(*full));
+        for (auto& c : one[0].quad.corner) c[0] += 20.0f, c[1] -= 10.0f;
+        whole[0].quad = one[0].quad;
+        part->draw(one, {});
+        full->draw(whole, {});
+        CHECK(shown(*part) == shown(*full));
+        if (failures > 5) break;
+    }
+
+    RenderTarget t;
+    t.id = 1, t.width = 50, t.height = 40;
+    Items target{s.item(1), s.shows(1, 0)};
+    target[1].filter.sepia = 1.0f;
+    place(target[1], 0, 0, 50, 40);
+    colour(target[1], 1, 1, 1, 1);
+    r->draw(target, {t});
+    before = r->counts().filtered;
+    for (int f = 0; f < 5; ++f) r->draw(target, {t});
+    CHECK(r->counts().filtered >= before + 5);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// Smooth motion's refreshes, one renderer drawing each frame as well (as with smooth motion off), the
+// other only when it has to: every picture shown, every readback and every kept picture the same.
+void testWaitingFrames() {
+    auto plain = makeRenderer(), lazy = makeRenderer();
+    Script s;
+    int reads = 0;
+    for (int f = 0; f < 600; ++f) {
+        s.next();
+        plain->draw(s.items, s.targets);
+        lazy->take(s.items, s.targets);
+        const Items to = s.ahead();
+        plain->drawBetween(s.items, s.targets, to, 0.5f);
+        lazy->drawBetween(s.items, s.targets, to, 0.5f);
+        CHECK(shown(*plain) == shown(*lazy));
+        // (What reads back does so while the next frame's script runs.)
+        if (s.pick(8) == 0) {
+            Pixels a, b;
+            const uint32_t id = static_cast<uint32_t>(s.pick(5));
+            const bool target = id && s.pick(2);
+            const bool okA = target ? plain->readTarget(id, 30, 20, a) : plain->readScreen(id ? 9 : 0, 30, 20, a);
+            const bool okB = target ? lazy->readTarget(id, 30, 20, b) : lazy->readScreen(id ? 9 : 0, 30, 20, b);
+            CHECK(okA == okB && a == b);
+            ++reads;
+        }
+        if (s.pick(8) == 0) {
+            plain->showDrawn();
+            lazy->showDrawn();
+            CHECK(shown(*plain) == shown(*lazy));
+        }
+    }
+    CHECK(reads > 40);
+    CHECK(plain->counts().frames == 600);
+    std::printf("of 600 made-up frames %d drawn\n", static_cast<int>(lazy->counts().frames));
+    CHECK(lazy->counts().frames < 500);
+
+    // Frames of a story that only moves: none is drawn, and one read back late is the last one.
+    auto quiet = makeRenderer(), check = makeRenderer();
+    Items line(1);
+    line[0].kind = DrawItem::Kind::Color;
+    colour(line[0], 1, 0.5f, 0, 1);
+    for (int f = 0; f < 50; ++f) {
+        place(line[0], static_cast<float>(f), 3, 20, 20);
+        quiet->take(line, {});
+        quiet->drawBetween(line, {}, line, 0.5f);
+    }
+    CHECK(quiet->counts().frames == 0);
+    check->draw(line, {});
+    Pixels a, b;
+    CHECK(quiet->readScreen(0, kW, kH, a) && check->readScreen(0, kW, kH, b) && a == b);
+    CHECK(quiet->counts().frames == 1);
+    // The next frame's fade copies the last one, which was not drawn until then.
+    Items fade(1);
+    fade[0].kind = DrawItem::Kind::Screen;
+    fade[0].screen = 5, fade[0].capture = false, fade[0].takeLastFrame = true;
+    fade[0].srcW = kW, fade[0].srcH = kH;
+    place(fade[0], 0, 0, kW, kH);
+    colour(fade[0], 1, 1, 1, 1);
+    place(line[0], 60, 30, 20, 20);
+    quiet->take(line, {});
+    quiet->drawBetween(line, {}, line, 0.5f);
+    check->draw(line, {});
+    quiet->take(fade, {});
+    check->draw(fade, {});
+    CHECK(shown(*quiet) == shown(*check));
+
+    // Two targets that read each other, one by copying: the copy comes first and takes the last frame's
+    // picture of the other, which was not drawn until then.
+    RenderTarget source, copy;
+    source.id = 1, source.width = 50, source.height = 40;
+    copy = source;
+    copy.id = 2, copy.copyFrom = 1;
+    line[0].target = 1;
+    Items after(2);
+    after[0] = line[0];
+    after[0].kind = DrawItem::Kind::Target, after[0].renderTarget = 2;
+    after[0].srcW = 50, after[0].srcH = 40;
+    after[1] = after[0];
+    after[1].target = 0, after[1].renderTarget = 1;
+    for (auto& d : after) place(d, 0, 0, 50, 40), colour(d, 1, 1, 1, 1);
+    place(line[0], 5, 5, 20, 20);
+    quiet->take(line, {source});
+    quiet->drawBetween(line, {source}, line, 0.5f);
+    check->draw(line, {source});
+    quiet->take(after, {source, copy});
+    check->draw(after, {source, copy});
+    CHECK(shown(*quiet) == shown(*check));
+
+    // Something moves on the screen beside a target in which nothing does: the frame itself is not drawn, so
+    // the target is drawn for the picture between, whatever the frame before had in it.
+    for (int f = 0; f < 4; ++f) {
+        Items still(3), next;
+        still[0] = line[0];  // in the target, another colour each frame
+        colour(still[0], 0.2f * static_cast<float>(f + 1), 1, 0, 1);
+        still[1] = after[1];
+        still[2] = line[0];
+        still[2].target = 0, still[2].smoothId = 7;
+        place(still[2], static_cast<float>(10 * f), 40, 9, 9);
+        next = still;
+        place(next[2], static_cast<float>(10 * f + 10), 40, 9, 9);
+        const auto drawn = quiet->counts().frames;
+        quiet->take(still, {source});
+        quiet->drawBetween(still, {source}, next, 0.5f);
+        check->draw(still, {source});
+        check->drawBetween(still, {source}, next, 0.5f);
+        CHECK(shown(*quiet) == shown(*check));
+        CHECK(quiet->counts().frames == drawn);
+    }
+
+    // What a waiting frame held is let go once frames are drawn as they come (smooth motion turned off).
+    auto held = noise(8, 8, 9);
+    Items one(1);
+    one[0].picture = held;
+    one[0].srcW = one[0].srcH = 8;
+    colour(one[0], 1, 1, 1, 0);  // (at alpha 0, but its texture is made all the same and kept for a while)
+    auto off = makeRenderer();
+    off->take(one, {});
+    CHECK(held.use_count() == 3);  // here twice, and in the waiting frame
+    off->draw({}, {});
+    CHECK(held.use_count() == 2);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+}  // namespace
+
+int main() {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::printf("diesel render tests skipped: SDL_Init: %s\n", SDL_GetError());
+        return 0;
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_Window* window = SDL_CreateWindow("nyan_diesel_render_tests", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    SDL_GLContext ctx = window ? SDL_GL_CreateContext(window) : nullptr;
+    if (!ctx) {
+        std::printf("diesel render tests skipped: no OpenGL ES 3 context: %s\n", SDL_GetError());
+        if (window) SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 0;
+    }
+    std::printf("on %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    testBatches();
+    testKeptFilters();
+    testWaitingFrames();
+    SDL_GL_DestroyContext(ctx);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    if (failures) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::puts("diesel render tests passed");
+    return 0;
+}

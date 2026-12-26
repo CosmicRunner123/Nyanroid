@@ -1283,7 +1283,7 @@ void testIgSmooth(const nyan::Bytes& font) {
         CHECK_EQ(run(90, 1000.0 / 90), 0);
         CHECK_EQ(run(60, 1000.0 / 45), 0);  // every second refresh missed for 1.3 s
         CHECK_EQ(run(90, 1000.0 / 90), 0);
-        run(100, 1000.0 / 40);  // another display, slower than the game: its frames as they are
+        run(130, 1000.0 / 40);  // another display, slower than the game: its frames as they are (once it has lasted 2 s)
         CHECK_EQ(run(40, 1000.0 / 40), 40);
         run(60, 1000.0 / 90);
         CHECK_EQ(run(60, 1000.0 / 90), 0);

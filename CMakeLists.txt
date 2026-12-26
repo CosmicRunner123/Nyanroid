@@ -59,6 +59,12 @@ if(BUILD_TESTING)
     target_include_directories(nyan_render_tests PRIVATE render/src)  # the Diesel renderer (testDieselBetween)
     add_test(NAME nyan_render_tests COMMAND nyan_render_tests)
     set_tests_properties(nyan_render_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
+    # The Diesel renderer, on made-up frames.
+    add_executable(nyan_diesel_render_tests tests/diesel_render_tests.cpp)
+    target_include_directories(nyan_diesel_render_tests PRIVATE render/src)
+    target_link_libraries(nyan_diesel_render_tests PRIVATE nyan_render SDL3::SDL3-static ${CMAKE_DL_LIBS})
+    add_test(NAME nyan_diesel_render_tests COMMAND nyan_diesel_render_tests)
+    set_tests_properties(nyan_diesel_render_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
   endif()
 endif()
 

@@ -51,7 +51,7 @@ void Renderer::initModelSamplers() {
 }
 
 void Renderer::setModelScene(const diesel::ModelBatch& b) {
-    auto loc = [&](const char* n) { return glGetUniformLocation(progModel_, n); };
+    auto loc = [&](const char* n) { return location(progModel_, n); };
     glUniformMatrix4fv(loc("uViewProj"), 1, GL_FALSE, b.viewProjection.data());
     glUniform3fv(loc("uLightColor"), 1, b.lightColor.data());
     glUniform3fv(loc("uLight"), 1, b.lightDirection.data());
@@ -73,7 +73,7 @@ void Renderer::setModelScene(const diesel::ModelBatch& b) {
 }
 
 void Renderer::setModelSubset(const diesel::ModelSubsetDraw& s, const diesel::ModelBatch& b) {
-    auto loc = [&](const char* n) { return glGetUniformLocation(progModel_, n); };
+    auto loc = [&](const char* n) { return location(progModel_, n); };
     GLuint wrapSampler = s.wrap ? samplerRepeat_ : samplerLinear_;
     // A map on its unit: true if it has a picture.
     auto bind = [&](const std::string& path, int unit, GLuint sampler) {

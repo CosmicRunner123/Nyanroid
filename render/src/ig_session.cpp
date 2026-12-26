@@ -254,11 +254,9 @@ public:
         }
         // (Smooth motion shows the time itself, so its frames need not keep to the refreshes.)
         const double period = display_.period() * 1000;
-        // A display once seen to be faster stays so through a spell of missed refreshes, which look like a slower one:
-        // the pictures between are what keeps the motion even there, and going to and fro would show. (fitted: 2 s)
-        if (period > 0 && period < 0.97 * kPeriodMs) slowFor_ = 0, faster_ = true;
-        else if (faster_ && (slowFor_ += passed) > 2000) faster_ = false;
-        const bool faster = faster_;
+        // (The clock keeps a display's period through missed refreshes: the pictures between are what keeps the motion even
+        // there, and going to and fro would show.)
+        const bool faster = period > 0 && period < 0.97 * kPeriodMs;
         int due = framesDue(behind_, passed, kPeriodMs, smooth_ && faster ? 0 : period, sinceStep_), steps = 0;
         while (due-- > 0 && !quit_) {
             step();
@@ -925,8 +923,6 @@ private:
     double shown_ = 0;
     DisplayClock display_;
     int sinceStep_ = 0;  // framesDue's
-    bool faster_ = false;  // the display is faster than the game, and for how long (ms) it has not looked so
-    double slowFor_ = 0;
     ig::FramePreview preview_;
     ig::BetweenPlan plan_;
     uint64_t plannedFor_ = UINT64_MAX;
