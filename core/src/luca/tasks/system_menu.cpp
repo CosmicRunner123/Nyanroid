@@ -124,16 +124,15 @@ void SystemMenu::init() {
     // TODO: LUNARiA.exe 0x140312e10 also adds "task::ChapterSelect", its icon's task; the engine has no such class yet.
 }
 
-// Kanon.exe 0x1403151a0.
+// Kanon.exe 0x1403151a0, CARTAGRA.exe 0x14037d1f0.
 void SystemMenu::onStart() {
-    // TODO: CARTAGRA.exe leaves this out while the active task is one of the game's own choices (its +0xd3e).
-    if (rules_.stopsRunningAtStart) engine_.script().endRunModes();
+    if (rules_.stopsRunningAtStart) engine_.script().stopSkippingForPage();  // CARTAGRA.exe 0x14037d1f0
     takesInput = true;
     tasks().findActive();
     playOpenSound();
     // The exe also sets +0xda4, which nothing is known to read.
     shown_ = false;
-    engine_.motion.swiped = false;  // 0x140583b10
+    engine_.script().marks.finishText = 0;  // 0x140583b10
     engine_.input->pointers.use();
 }
 
@@ -311,7 +310,7 @@ void SystemMenu::retakeScreen() {
 
 bool SystemMenu::frame() {
     retakeScreen();
-    engine_.motion.swiped = false;
+    engine_.script().marks.finishText = 0;  // 0x140583b10
     engine_.script().noteInput();  // the open menu counts as input
     if (!slide_.step(true)) {
         list_.flags = ItemSelect::kNoPageButtons;
@@ -442,7 +441,10 @@ void SystemMenu::cursorAfterOptions() {
 // that the menu is started (0x1401c8c81).
 void SystemMenu::quickSaveGone() {
     ItemSelect::Page* page = list_.pageAt(list_.page);  // 0x140026880 (an empty page if the list has none)
-    if (page && page->items.size() > 5) page->items[5].usable = false;  // the page's +0x38 and +0x20: its items; item +0x2a1
+    // The quick load's icon: written out as 5 in Kanon.exe, AIR.exe and CARTAGRA.exe, as 6 in LUNARiA.exe 0x1401c3fa0, which has
+    // one icon more before it.
+    const size_t place = rules_.chapterSelect ? 6 : 5;
+    if (page && page->items.size() > place) page->items[place].usable = false;  // the page's +0x38 and +0x20: its items; item +0x2a1
 }
 
 // Kanon.exe 0x14031acb0.

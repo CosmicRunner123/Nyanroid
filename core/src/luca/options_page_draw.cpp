@@ -57,37 +57,131 @@ const std::u16string& inLanguage(const OptionsPage::Texts& texts, int language) 
 
 size_t slot(int index) { return static_cast<size_t>(index); }
 
-// Kanon.exe 0x140055570 with one number, for "%f" and its relatives (0x1400544f0): the C library's printf with a double. Of a
-// plain "%f" the zeros at the end go, and a point without any behind it.
-// TODO: 0x140054220, 0x140054830, 0x140054b20, 0x140054e80 and 0x1400551c0 print whole numbers and numbers in the wide digits of
-// Japanese; no page of the four exes that can be read asks for them here ("%f" is all there is).
+// ---- the number beside steps: Kanon.exe 0x140055570 with one number
+
+// As cvttss2si has it: what doesn't fit is the lowest number.
+int64_t wholeOf(float value) {
+    if (!(value >= -9223372036854775808.0f && value < 9223372036854775808.0f)) return std::numeric_limits<int64_t>::min();
+    return static_cast<int64_t>(value);
+}
+
+// The C library's printf with one whole number. `spec` ends with its letter; `wide`: 64 bits, else the lower 32 ("l" on Windows).
+std::string printed(const std::string& spec, int64_t value, bool wide) {
+    std::string format = spec.substr(0, spec.size() - 1);
+    while (!format.empty() && format.back() == 'l') format.pop_back();
+    if (wide) format += "ll";
+    format += spec.back();
+    char digits[0x100];
+    if (wide) std::snprintf(digits, sizeof digits, format.c_str(), static_cast<long long>(value));
+    else std::snprintf(digits, sizeof digits, format.c_str(), static_cast<int>(value));
+    return digits;
+}
+std::string printed(const std::string& spec, float value) {
+    char digits[0x100];
+    std::snprintf(digits, sizeof digits, spec.c_str(), static_cast<double>(value));
+    std::string text = digits;
+    // Of a plain "%f" the zeros at the end go, and a point without any behind it.
+    if (spec == "%f") {
+        text.erase(text.find_last_not_of('0') + 1);
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return text;
+}
+
+// The wide letters of Japanese (0x140054830, 0x140054b20); `point`: the point stays narrow.
+void addWide(std::u16string& out, const std::string& text, bool point) {
+    for (const char c : text) {
+        const int letter = c;
+        if (letter == ' ') out += u'\u3000';
+        else if (letter > ' ' && letter < 0x7f && !(point && letter == '.')) out += static_cast<char16_t>(letter + 0xfee0);
+        else out += static_cast<char16_t>(letter);
+    }
+}
+
+// The digits as Japanese writes them (0x140054e80).
+void addKanji(std::u16string& out, const std::string& text) {
+    static constexpr char16_t kDigits[] = {0x3007, 0x4e00, 0x4e8c, 0x4e09, 0x56db, 0x4e94, 0x516d, 0x4e03, 0x516b, 0x4e5d};
+    for (const char c : text) out += c >= '0' && c <= '9' ? kDigits[c - '0'] : static_cast<char16_t>(c);
+}
+
+// Up to 9999 with the words for thousand, hundred and ten: 0x140030970. A 1 before them isn't written, nor is a 0 at the end.
+void addKanjiGroup(std::u16string& out, const std::string& spec, int value) {
+    static constexpr std::array<std::pair<int, char16_t>, 3> kWords{{{1000, 0x5343}, {100, 0x767e}, {10, 0x5341}}};
+    for (const auto& [unit, word] : kWords) {
+        if (value < unit) continue;
+        if (value >= unit * 2) addKanji(out, printed(spec, value / unit, false));
+        out += word;
+        value %= unit;
+    }
+    if (value != 0) addKanji(out, std::to_string(value));  // 0x1400318e0 with a format of its own
+}
+
+// 0x1400551c0: the same with the words for each four digits more. A 0 is nothing. The first step takes numbers from 10^15 on
+// but divides by 10^16 (exe).
+void addKanjiNumber(std::u16string& out, const std::string& spec, int64_t value) {
+    struct Step {
+        int64_t from, unit, rest;
+        char16_t word;
+    };
+    static constexpr std::array<Step, 4> kSteps{{{1000000000000000, 10000000000000000, 1000000000000000, 0x4eac},
+                                                 {1000000000000, 1000000000000, 1000000000000, 0x5146},
+                                                 {100000000, 100000000, 100000000, 0x5104},
+                                                 {10000, 10000, 10000, 0x4e07}}};
+    for (const Step& step : kSteps) {
+        if (value < step.from) continue;
+        addKanjiGroup(out, spec, static_cast<int>(value / step.unit));
+        out += step.word;
+        value %= step.rest;
+    }
+    if (value != 0) addKanjiGroup(out, spec, static_cast<int>(value));
+}
+
+// Kanon.exe 0x140055570: the first letter after "%" that is a kind of number ends it; capitals write in wide letters. What
+// follows the number is taken as it is. (The options of the exes that can be read ask for "%f" only.)
 std::u16string numberText(std::u16string_view format, float value) {
     std::u16string out;
-    for (size_t i = 0; i < format.size(); ++i) {
-        if (format[i] != u'%') {
-            out += format[i];
-            continue;
-        }
-        if (i + 1 < format.size() && format[i + 1] == u'%') {
-            out += format[++i];
-            continue;
-        }
+    size_t at = 0;
+    while (true) {
+        const size_t percent = format.find(u'%', at);
+        out += format.substr(at, percent == std::u16string_view::npos ? percent : percent - at);
+        if (percent == std::u16string_view::npos) return out;
         std::string spec = "%";
-        for (++i; i < format.size() && (format[i] == u'.' || format[i] == u'-' || format[i] == u'+' || format[i] == u'#' ||
-                                        (format[i] >= u'0' && format[i] <= u'9')); ++i)
-            spec += static_cast<char>(format[i]);
-        if (i >= format.size() || (format[i] != u'f' && format[i] != u'e' && format[i] != u'g')) fail("luca: a number format of the options that isn't known");
-        spec += static_cast<char>(format[i]);
-        char digits[0x100];
-        std::snprintf(digits, sizeof digits, spec.c_str(), static_cast<double>(value));
-        std::string text = digits;
-        if (spec == "%f") {
-            text.erase(text.find_last_not_of('0') + 1);
-            if (!text.empty() && text.back() == '.') text.pop_back();
+        size_t i = percent + 1;
+        bool again = false;
+        for (; i < format.size(); ++i) {
+            const char16_t letter = format[i];
+            if (letter == u'%') {
+                out += u'%';
+                again = true;
+                break;
+            }
+            const char small = static_cast<char>(letter >= u'A' && letter <= u'Z' ? letter + 0x20 : letter);
+            if (std::u16string_view(u"duxDUXeEfFgGkKps").find(letter) == std::u16string_view::npos) {
+                spec += small;
+                continue;
+            }
+            const std::string number = spec + small, whole = spec + 'd';  // for the kinds k and K
+            const int64_t v = wholeOf(value);
+            switch (letter) {
+                case u'd': case u'u': case u'x':  // 0x140054220
+                    // It adds "ll", but nothing to an "l" that is there: that one means 32 bits.
+                    for (const char c : printed(number, v, spec.back() != 'l')) out += static_cast<char16_t>(c);
+                    break;
+                case u'D': case u'U': case u'X': addWide(out, printed(number, v, false), false); break;  // 0x140054830
+                case u'e': case u'f': case u'g':  // 0x1400544f0
+                    for (const char c : printed(number, value)) out += static_cast<char16_t>(c);
+                    break;
+                case u'E': case u'F': case u'G': addWide(out, printed(number, value), true); break;  // 0x140054b20
+                case u'k': addKanji(out, printed(whole, v, false)); break;                           // 0x140054e80
+                case u'K': addKanjiNumber(out, whole, v); break;                                     // 0x1400551c0
+                default: break;  // a text where a number is given: nothing
+            }
+            out += format.substr(i + 1);
+            return out;
         }
-        for (const char c : text) out += static_cast<char16_t>(c);
+        if (!again) return out;
+        at = i + 1;
     }
-    return out;
 }
 
 }  // namespace
@@ -147,7 +241,7 @@ bool OptionsPage::draw(int left) {
     }
     if (!rules.backsFirst) drawBacks();
     if (const auto& line = layout.look.drawRowLine; line && !rows_.empty()) {
-        // CARTAGRA.exe 0x140053a93. The first one is there even if its row is hidden.
+        // CARTAGRA.exe 0x140053aca and 0x140053b53. The first one is there even if its row is hidden.
         line(*this, extraWidth, rowY(*rows_.front()));
         for (const auto& row : rows_)
             if (row->lineBelow && !row->hidden()) line(*this, extraWidth, whole(number(row->height + row->y) - scrolled()));
@@ -222,7 +316,7 @@ std::array<int, 2> OptionsPage::choiceBox(const Row& row, int i, int x) const {
     return {screen * 8 / 0x500 + x + ((room - w) / 2 - row.boxWider), w};
 }
 
-// CARTAGRA.exe 0x140050f03: for all choices of a row, before any of them is drawn.
+// CARTAGRA.exe 0x140050fa4, 0x140051204 and 0x14005127e: for all choices of a row, before any of them is drawn.
 void OptionsPage::drawBehindChoices(Row& row, int y, int value) {
     const OptionsDrawing& look = layout.look;
     const size_t l = slot(language());
@@ -313,6 +407,7 @@ void OptionsPage::drawSteps(Row& row, int y, int value) {
             drawTick(ticks, x, tickY, 1, row.grey);
             for (int i = 0; i < 2; ++i) {
                 x = whole(number(row.places - 1) * 0.5f * row.stepWidth + number(x));
+                if (i == 0 && rules.middleTickNeedsMinus && row.lowest >= 0) continue;
                 drawTick(ticks, x, tickY, 1, row.grey);
             }
         } else {

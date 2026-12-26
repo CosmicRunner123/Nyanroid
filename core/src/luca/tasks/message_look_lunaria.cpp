@@ -54,17 +54,19 @@ public:
     void drawSignAlone() override;
 
 private:
+    void drawWhite();
     int tabWidth();
     void drawBox(int x, int y, int tab, int alpha, bool intoRender);
 
     Image windowPicture_;          // +0x2a8a8
+    RenderPicture white_;          // +0x2c8e0: stands in for windowPicture_ if the game has no such picture
     std::array<Image, 2> boxes_;   // +0x3b40, +0x5b78 (0xfa6d, 0xfa6e; 0xfa6f, 0xfa70 on screens that aren't 1280 wide): without and with a tab
     RenderPicture boxMask_;        // +0x3a788
     int maskTab_ = -1, maskLanguage_ = -1;  // 0x140575ad4, 0x140575ad8: what it was drawn for
 };
 
 LunariaMessageLook::LunariaMessageLook(MessageWin& window, Engine& engine)
-    : CommonMessageLook(window, engine), windowPicture_(engine), boxes_{Image(engine), Image(engine)}, boxMask_(engine, engine.width, kBoxHeight) {}
+    : CommonMessageLook(window, engine), windowPicture_(engine), white_(engine), boxes_{Image(engine), Image(engine)}, boxMask_(engine, engine.width, kBoxHeight) {}
 
 // LUNARiA.exe 0x14034eab0.
 void LunariaMessageLook::make() {
@@ -73,8 +75,7 @@ void LunariaMessageLook::make() {
         if (!engine_.exe || !identifyExe(*engine_.exe).knownBuild) fail("Luca System: the message window's picture can't be looked up in this build of LUNARiA.exe");
         const std::optional<int> id = engine_.files->find(FileKind::Images, engine_.exe->string(kWindowPicture));
         if (id && *id >= 0) windowPicture_.open(*id);
-        // TODO: LUNARiA.exe shows a white rectangle (its render +0x2c8e0) if there is no such picture.
-        if (windowPicture_.stateNow() == -1) fail("Luca System: the message window's picture is missing");
+        if (windowPicture_.stateNow() == -1) drawWhite();
     }
     const bool usual = win_.width == 0x500;
     for (int i = 0; i < 2; ++i) boxes_[static_cast<size_t>(i)].open((usual ? 0xfa6d : 0xfa6f) + i);
@@ -87,6 +88,14 @@ void LunariaMessageLook::make() {
     atText_.show();
     openArrows(usual ? 0xfa38 : 0xfa39, usual ? 0xfa3a : 0xfa3b);
     engine_.images->effects->drawFaceMask(faceMask, win_.width, win_.height);
+}
+
+// In LUNARiA.exe 0x14034eab0, at 0x14034eb90: a render of the design size, all white.
+void LunariaMessageLook::drawWhite() {
+    white_.resize(0, 0);
+    white_.begin();
+    engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(win_.width), static_cast<float>(win_.height), 0xffffffff, kModeNormal);
+    white_.end();
 }
 
 // LUNARiA.exe 0x14034f800.
@@ -123,7 +132,12 @@ int LunariaMessageLook::tabWidth() {
 void LunariaMessageLook::prepareDraw() {
     if (!engine_.style->pageFadePicture) return;
     ImageRef& window = win_.window;
-    window.follow(windowPicture_);
+    if (windowPicture_.stateNow() == -1) {
+        if (!white_.filled()) drawWhite();  // the device's pictures were lost
+        window.follow(white_);
+    } else {
+        window.follow(windowPicture_);
+    }
     const int height = engine_.style->nameFromBottom[tableLanguage()];
     window.setSource(0.0f, static_cast<float>(win_.height - height), static_cast<float>(win_.width), static_cast<float>(height));
     window.prepareDraw();

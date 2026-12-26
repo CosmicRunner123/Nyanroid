@@ -40,11 +40,7 @@ private:
 std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine) {
     switch (engine.game) {
     case LucaGame::Kanon: return kanonMessageLook(window, engine);
-    // TODO: CARTAGRA.exe's own window: make 0x1403bc1a0 with the buttons' bar 0x1403bf790, 0x1403c01f0, 0x1403c0960, 0x1403c0b90,
-    // applyTextOptions 0x1403bce10, textX 0x1403bd630, prepareDraw 0x1403bd790 with the box 0x1403be7a0, drawWindow 0x1403bdfd0 with
-    // 0x1403bf710, drawSwipeSign 0x1403bec80, readySign 0x1403bf2e0, drawSign 0x1403bf4a0.
-    case LucaGame::Cartagra:
-        return std::make_unique<MissingMessageLook>(window, engine, "the look of CARTAGRA.exe's message window (0x1403bc1a0 to 0x1403c1a00) is not ported");
+    case LucaGame::Cartagra: return cartagraMessageLook(window, engine);
     case LucaGame::Lunaria: return lunariaMessageLook(window, engine);
     case LucaGame::Air: return airMessageLook(window, engine);
     // TODO: the looks of these two are in code that can't be read (not checked in LOOPERS.exe, SummerPocketsRB.exe). Another game's look

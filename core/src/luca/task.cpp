@@ -1033,6 +1033,7 @@ DrawStep next(DrawStep step) { return static_cast<DrawStep>(static_cast<int>(ste
 
 void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimised) {
     const bool wasMinimised = std::exchange(minimised, host.beginFrame());
+    tasks.windowMinimised = minimised;
     if (minimised != wasMinimised) tasks.minimisedChanged();
     // The INITs get two turns a frame: here and below.
     tasks.bootStep();

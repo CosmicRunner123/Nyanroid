@@ -6,6 +6,7 @@
 #include "nyan/render/diesel_session.hpp"
 #include "nyan/render/game_session.hpp"
 #include "nyan/render/ig_session.hpp"
+#include "nyan/render/luca_session.hpp"
 #include "nyan/render/wa2_session.hpp"
 
 namespace nyan::render {
@@ -19,6 +20,7 @@ std::unique_ptr<Session> createSession(std::unique_ptr<GameFolder> folder, audio
     case Engine::WA2: return createWa2Session(std::move(folder), mixer, std::move(options));
     case Engine::Diesel: return createDieselSession(std::move(folder), mixer, std::move(options));
     case Engine::InnocentGrey: return createIgSession(std::move(folder), mixer, std::move(options));
+    case Engine::Luca: return createLucaSession(std::move(folder), mixer, std::move(options));
     }
     fail(std::string("No session for ") + engineName(*engine));
 }

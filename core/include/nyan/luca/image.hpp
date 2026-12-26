@@ -610,6 +610,8 @@ private:
     bool maskView(EffectPicture& out, bool prepared = true);  // false: it has no mask
     void mergeUnderMask(const EffectPicture& mask);
     void mergeWithParts();
+
+protected:
     // A stand-in for a render: it has this picture instead of `texture`.
     const RenderPicture* ofRender_ = nullptr;
 };
@@ -626,10 +628,12 @@ public:
     void refer(Image& other);
     // Only the picture, its source and size again. Kanon.exe 0x140126400.
     void follow(Image& other);
+    // The same with a render, which is an image in the exes, too (LUNARiA.exe 0x14034f920 gives it one).
+    void follow(const RenderPicture& other);
 
     bool load(bool now = false) override;                        // slot 8, 0x140126520
     void drop() override;                                        // slot 9, 0x1401264c0
-    int stateNow() const override { return source ? source->state : -1; }  // slot 10, 0x140126540
+    int stateNow() const override { return source ? source->state : ofRender_ ? 5 : -1; }  // slot 10, 0x140126540
     void unlink() override { ObjectLink::unlink(); }
     void pause() override {}
     void resume() override {}

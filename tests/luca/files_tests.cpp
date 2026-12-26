@@ -640,6 +640,10 @@ void patchTests() {
     CHECK_EQ(g.find(FileKind::Images, "new3").value_or(-1), 3);
     CHECK_EQ(g.find(FileKind::Images, "NEW5").value_or(-1), 5);
     CHECK_EQ(g.name(FileKind::Images, 5), std::string("new5"));
+    // The files of a group of archives; without such an archive only the first file of all (Kanon.exe 0x1400ceac0).
+    CHECK(g.filesOfGroup(FileKind::Images, "othcg") == (std::vector<int>{300, 301}));
+    CHECK(g.filesOfGroup(FileKind::Images, "zlast") == std::vector<int>{8});
+    CHECK(g.filesOfGroup(FileKind::Images, "nothing") == std::vector<int>{1});
     CHECK(!g.find(FileKind::Images, "bg2"));
     CHECK(!g.find(FileKind::Images, "bg4"));
     CHECK_EQ(g.find(FileKind::Images, "bg3").value_or(-1), 4);

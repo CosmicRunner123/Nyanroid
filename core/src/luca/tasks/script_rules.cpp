@@ -26,6 +26,7 @@ ScriptRules airScript() {
     r.customMoveGroup = 2;
     r.wipeHasEdge = true;
     r.datePicture = ScriptRules::DatePicture::Air;
+    r.forbiddenSkipStopsCtrl = true;
     return r;
 }
 
@@ -78,6 +79,11 @@ ScriptRules cartagraScript() {
     r.facesAskPlaces = true;
     r.wipeHasEdge = true;
     r.quakeHasSlot = true;
+    r.forbiddenSkipStopsCtrl = true;
+    r.setSpeedSkipsBehindTasks = true;
+    r.fastestKeyBeginsRewind = true;
+    r.nextWholeKnowsWaits = true;
+    r.unreadLineEndsFastestSkip = true;
     return r;
 }
 

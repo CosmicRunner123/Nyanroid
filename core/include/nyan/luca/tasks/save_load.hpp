@@ -40,17 +40,28 @@ struct SaveLoadRules {
     std::array<int, 3> letterSpacing{0, 0, 0};
     std::array<int, 3> lineSpacing{2, 3, 2};
     int headMargin = 0x1f;
-    int marksGap = 0xc;         // beside the row of marks for the pages (ItemSelect::setMarks)
+    int marksGap = 0xc;         // +0xe3c, by the screen's width; nothing ported reads it
+    // The row of marks for the pages (ItemSelect::setMarks): how high one is, how wide at most, what is free beside the row.
+    // LUNARiA.exe 0x1401c43d6, CARTAGRA.exe 0x140229770, AIR.exe 0x1401cc251.
+    int markHeight = 0x1e, markWidest = 0x9c, markMargin = 0xc;
     // Opened by something else than the system menu, the running modes end (skipping, auto mode). CARTAGRA.exe 0x1402280b0.
     bool endsRunModes = false;
     // The player can write a comment to each save. CARTAGRA.exe.
     bool comments = false;
-    // A place that can't be loaded puts the mouse back on the item under the cursor, too. CARTAGRA.exe 0x14022c410 (0x1400b5200),
-    // the others 0x140062530, which only starts the glow anew.
     // The text of a save is so wide at most.
     int textWidth = 0x40c;
     // The pages stand so much lower than the middle between head and foot (Kanon.exe and AIR.exe: 1).
     int pagesDown = 1;
+    // The picture of an empty place is so much larger than the place at each side: LUNARiA.exe 0x1401c7230 2, CARTAGRA.exe
+    // 0x14022c7a0 4, Kanon.exe 0x1401ca060 and AIR.exe 0x1401cf050 1.
+    int emptyMargin = 1;
+    // The mark of a broken save stands in the middle of its place, not at its corner. CARTAGRA.exe 0x14022c600.
+    bool brokenInMiddle = false;
+    // The place under the menus' extra shade is drawn over it, too. CARTAGRA.exe 0x14022e460.
+    bool usesExtraShade = false;
+    // After a save the page stays: a notice says so for 60 frames and the list goes on. CARTAGRA.exe 0x14022cf60. In the
+    // others a message with a button says so, and the page and the system menu go.
+    bool staysAfterSaving = false;
     // Where the exe has the names of its pictures: the numbers on the marks ("%d" is the screen's width) and the arrows that turn
     // the pages, for saving and for loading. They are read from the player's exe.
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;
@@ -131,7 +142,8 @@ public:
     void onLanguageChange() override;             // 68, 0x1401c6cf0
 
 private:
-    static constexpr int kDeleteHint = 0, kNewestHint = 1;  // in both rows of hints
+    static constexpr int kDeleteHint = 0, kNewestHint = 1;  // asked for in both rows of hints
+    static constexpr int kCloseHint = 2;                    // in the right one
 
     // ---- save_load.cpp
     SaveFile& save(int number) const;
@@ -175,30 +187,41 @@ private:
     void loadFrom(int number);                    // 0x1401cae30
     void scaleToOwn(float& wide, float& high) const;
     void drawSceneInto(RenderPicture& picture);   // 0x1401cc400
+    void freeze();                                // 0x1400c6210 for this task
     void hint(int id, GuideButtons::State state);
+    void prepareHints();
     const LanguageStrings& text(FixedText which);
 
     // ---- save_load_draw.cpp
-    void openLook();                              // 0x1403102a0, CARTAGRA.exe 0x140377c40, LUNARiA.exe 0x14030f220, AIR.exe 0x14030fa70
-    void addTurnButtons(int y);                   // 0x140312020, 0x140376fe0, 0x140311170, 0x140311b90
-    void drawMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth);  // 0x140312400, 0x140377830
-    void drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x14007dc70
+    struct Look;                                  // the colours and pictures of one game
+    const Look& look() const;
+    std::string exeText(uint64_t address) const;
+    void drawInfoBox(int top);
+    void openLook();                              // 0x1403102a0, CARTAGRA.exe 0x140374570, LUNARiA.exe 0x14030f220, AIR.exe 0x14030fa70
+    void prepareLook();                           // slot 3: LUNARiA.exe 0x14030fae0, CARTAGRA.exe 0x140375950
+    void addTurnButtons(int y);                   // 0x140312020, 0x140376fe0, 0x140311170, 0x1403116e0
+    void drawMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth);  // 0x140312400, 0x140377830, 0x140311620, 0x140311b90
+    void drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x14007dc70, 0x1403784a0, 0x14007d6e0, 0x14007e5c0
     void drawCell(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x1401cccb0
     void drawEmptyCells(ItemSelect::Page& page);  // 0x1401ca060
-    void drawHead(int x);                         // 0x140311d10
-    void drawInfo(int number, bool known);        // 0x140310ae0
-    void drawFrame(int x, int y, int alpha);      // 0x140311e60
+    void drawBroken(int left, int top);
+    void drawHead(int x);                         // 0x140311d10, no function in CARTAGRA.exe, 0x140310da0, 0x140311380
+    void drawInfo(int number, bool known);        // 0x140310ae0, 0x140375dc0, 0x14030fdd0, 0x140310270
+    void drawFrame(int x, int y, int alpha);      // 0x140311e60, 0x140376e90, 0x140310f00, 0x1403114f0
 
     Engine& engine_;
     SaveLoadRules rules_;
 
-    int headHeight_ = 0;                          // +0xdf8, +0xdfc
+    int headHeight_ = 0;                          // +0xdf8
     int marksGap_ = 0;                            // +0xe3c: SaveLoadRules::marksGap for this screen's width
     int footHeight_ = 0;                          // +0x8058: hints and marks
     std::array<int, 3> textSize_{}, letterSpacing_{}, lineSpacing_{};  // +0xe00, +0xe0c, +0xe18
+    uint32_t footColour_ = 0;                     // +0xe28: a bar behind the hints; 0 = none
     uint32_t markColour_ = 0, nowColour_ = 0;     // +0xe2c, +0xe30: the row of marks, the light one
+    uint32_t markColourBelow_ = 0;                // LUNARiA.exe +0xe34: the row's lower edge
     uint32_t nowNumber_ = 0, markNumber_ = 0;     // +0xe34, +0xe38: the numbers on them
     Image frame_;                                 // +0xe40: around the cell under the cursor
+    Image underFrame_;                            // CARTAGRA.exe +0x2eb0: under frame_
     ItemSelect list_;                             // +0x2c20
     int pagesX_ = 0, pagesY_ = 0;                 // +0x4fc0, +0x4fc4
     int turnY_ = 0;                               // +0x4fc8: the middle of the buttons that turn the pages
@@ -211,6 +234,7 @@ private:
     Image* lookA_ = nullptr;                      // +0x7f00, +0x7f08: two pictures of the look (openLook), forgotten at START and
     Image* lookB_ = nullptr;                      //   when the task closes
     PicturePointer<Image> empty_;                 // +0x7f10: a place without a save
+    PicturePointer<Image> savedFrame_;            // CARTAGRA.exe +0x19720: over each valid save
     PicturePointer<Image> cellFrame_;             // +0x7f48: or a picture for every place that is known
     PicturePointer<Image> broken_;                // +0x7f80
     PicturePointer<Image> numbers_;               // +0x7fb8: on the marks
@@ -234,9 +258,11 @@ private:
     GuideButtons leftHints_, rightHints_;         // +0xab60, +0xb6c8
     std::vector<ItemSelect::Item*> turnButtons_;  // +0xc230: the two that turn the pages (addTurnButtons)
     bool closing_ = false;                        // +0xc2c0
-    // (+0xc2c8: one more picture to draw into; only slot 26 touches it in the functions ported so far.)
+    RenderPicture infoBox_;                       // +0xc2c8, LUNARiA.exe +0xb5f0: the head's box, drawn once; only LUNARiA.exe's
+    int infoBoxFor_ = -1;                         // LUNARiA.exe +0xdfc: the headHeight_ it was drawn for
     RenderPicture scene_;                         // +0xe260: what a loaded save shows, over its own picture
-    bool sceneShown_ = false;
+    RenderPicture frozen_;                        // 0x141697560: the page as it was when loading began (0x1400c6210) ...
+    bool frozenShown_ = false;                    // ... which shows in the menus' step from then on (task +0xbf8 = 7)
     int sceneAlpha_ = 0;                          // the exe keeps it in the picture's four corner colours (+0xf0f8)
     bool loading_ = false;                        // +0x101f8
     bool keepsScreen_ = false;                    // +0x101f9

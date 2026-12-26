@@ -136,6 +136,15 @@ void ExtraBase::rise(Fader<int>& fade, int frames) const {
     fade.rise(frames);
 }
 
+void ExtraBase::fall(Fader<int>& fade, int frames) const {
+    fade.put(255);
+    if (services_.motionRules.newFadesDropKeep) {
+        fade.keep = 0;
+        fade.forgetFall();
+    }
+    fade.fall(frames);
+}
+
 void ExtraBase::fadeOut(int frames) {
     SoundPlayer& sound = *services_.sound;
     if (!rules_.ownFade) {

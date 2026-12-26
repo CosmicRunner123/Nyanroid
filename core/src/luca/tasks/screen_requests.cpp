@@ -947,7 +947,8 @@ void Screen::sepia(int group, int index, int level) {
 // by its number in ImageWorld::customMoves.
 // The object has room for one movement: a slot other than 0 falls on the fields behind it in the exe (slip); the port has slot 0
 // for all. `reset`: a picture is dropped when the movement is over (flag7). `rebuilding` is only kept (flag6).
-void Screen::customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int /*slot*/) {
+// `waited`: WAIT waits for its end.
+void Screen::customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int /*slot*/, bool waited) {
     const int jump = engine_.script().jumpState;
     if (jump == 1 || jump == 2) return;
     if (group >= rules_.groups || static_cast<unsigned>(index) >= (group < 0 ? static_cast<unsigned>(ImageList::kLayers) : 10u)) return;
@@ -963,7 +964,7 @@ void Screen::customMove(int group, int index, int id, int64_t data, bool reset, 
         request.id = id;
         request.move = movement;
         request.data = static_cast<int32_t>(data);
-        request.waited = false;
+        request.waited = waited;
         request.flag6 = rebuilding;
         request.flag7 = drops;
         request.text.clear();
@@ -984,7 +985,7 @@ void Screen::customMove(int group, int index, int id, int64_t data, bool reset, 
         if (!movement && image.custom.move) {
             image.custom.ended = true;
         } else {
-            image.setCustom(id, movement, static_cast<int32_t>(data), {}, false, drops, rebuilding);
+            image.setCustom(id, movement, static_cast<int32_t>(data), {}, waited, drops, rebuilding);
         }
         return;
     }

@@ -97,6 +97,8 @@ public:
         return v;
     }
     void setView(const View& v) { zoom_.put(v.zoom), zoomedX_.put(v.zoomedX), zoomedY_.put(v.zoomedY), x_.put(v.x), y_.put(v.y); }
+    // wanted by others: the finger moves the picture (+0x10dc is 0 or more). | CGGallery
+    bool dragging() const { return dragging_ >= 0; }
     float startX() const { return startX_; }
     float startY() const { return startY_; }
 

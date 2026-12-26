@@ -644,6 +644,9 @@ public:
     void backToTitle();       // 67, all. Kanon.exe 0x14015eea0, CARTAGRA.exe 0x1401bbfc0
     void languageChanged();   // 68, started. Kanon.exe 0x14015eef0
     void minimisedChanged();  // 70, all. Kanon.exe 0x14015ef70
+    // The game's window is minimised: what runFrame() was last told. Kanon.exe 0x140ba2880, CARTAGRA.exe 0x140be5488, LUNARiA.exe
+    // 0x140ba7ecc, AIR.exe 0x140bad288.
+    bool windowMinimised = false;
     void layersSwapped(int a, int b, bool scriptLoading);  // 76. Kanon.exe 0x14015f010
     // Calls something for every task with that task as the current one: the other broadcasts (45, 47 to 55, 58, 59, 62
     // to 66, 71 to 75, 77), which their areas make.

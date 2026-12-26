@@ -15,16 +15,10 @@
 // is cut into parts in the exe's order. A part that answers true has used the frame up: the exe goes back to the top of
 // its loop there, which gives the frame back.
 //
-// Proven against the emulated Kanon.exe only (private/tests/luca/items_main_body_exe.cpp, items_main_step_exe.cpp). The other
-// exes have the function with differences of their own: CARTAGRA.exe 0x14028da50, AIR.exe 0x14022ce80, LUNARiA.exe
-// 0x140223710. Of those only this is in here (ItemSelectRules, "item_select_main.cpp"; private/docs/luca-trace/item-select.md,
-// chapter 2): CARTAGRA.exe's start with a blocked list, both exes' mouse over the items (hover()) and the marks and the call
-// an item gets there.
-// TODO, all of it read in no more than part, by address in the notes: CARTAGRA.exe's scrolling (only along a drawn bar, by
-// the time that has passed, from `inner`), items that are carried, a press that goes by where it began, its wheel, its keys
-// (a page's and an item's own deciding keys, starting at the mouse), its decision (an item's own waits, a wait that is taken
-// back, the record of how it was decided); everything of AIR.exe after hover(); all of LUNARiA.exe. Until then those three
-// games run Kanon.exe's code there. Not checked in SummerPocketsRB.exe or LOOPERS.exe.
+// Proven frame by frame against all four exes in the interpreter, the cursor's steps with it (private/tests/luca/
+// items_main_body_exe.cpp, items_main_step_exe.cpp): LUNARiA.exe 0x140223710, AIR.exe 0x14022ce80, CARTAGRA.exe 0x14028da50.
+// AIR.exe does what Kanon.exe does but for Page::soundItem and mouseCounts; what else differs is in ItemSelectRules,
+// "item_select_main.cpp". Not checked in SummerPocketsRB.exe or LOOPERS.exe.
 // The exes' lines of text for the debug console (Kanon.exe 0x1400a1180 on a tap, AIR.exe 0x1400a0350, CARTAGRA.exe 0x1400f9720)
 // are left out.
 //
@@ -159,7 +153,7 @@ float goalOf(const Services& services, AskedFader<float>& scroll) {
 
 // ---- the loop
 
-// Kanon.exe 0x1402279d0.
+// Kanon.exe 0x1402279d0, LUNARiA.exe 0x140223710, AIR.exe 0x14022ce80, CARTAGRA.exe 0x14028da50.
 void ItemSelect::body() {
     Running run;
     dragging = 0;
@@ -367,7 +361,7 @@ void ItemSelect::hoverPutOn(Running& run, Page& on, int item, bool withSound, bo
         if (run.overItem) {
             // CARTAGRA.exe, after 0x14028f6ce: not for the item it was on already, and not while an item is carried.
             if (onlyIfMoved && (from == item || carries(on))) withSound = false;
-            if (withSound) on.sound(3);
+            if (withSound) on.sound(3, -1, !onlyIfMoved);  // CARTAGRA.exe 0x14028f82b
             on.cursor.moved = services_.clock->counter();
         }
     }
@@ -384,8 +378,8 @@ bool ItemSelect::hover(Running& run, Page& on) {
     const bool snaps = (snap != 0 && on.mouseFollows != 0) || snap == 2;
     const bool mouseCame = mouse.moved && !mouse.ignorePosition;  // Kanon.exe 0x140247e20
 
-    // One list puts it in a frame (0x14170c758 of the exe is one for all of them).
-    static double lastPut = -1.0;
+    // One list puts it in a frame.
+    double& lastPut = input.listPutMouseAt;
     bool put = false;
     if (lastPut != services_.clock->counter() && (allFlags() & kKeepMouse) == 0 && !mouseMoved && snaps) {
         put = on.putMouseOnCursor(false);
@@ -450,7 +444,7 @@ bool ItemSelect::hover(Running& run, Page& on) {
     if (input.device == Device::Mouse && hoverOnly != 0 && decided == kNothing) {
         bool any = false;
         for (const Item& item : on.items) any = any || item.touched;
-        if (!any && on.cursor.item > -1) on.cursor.item = ~on.cursor.item;
+        if (!any && on.cursor.item > -1) on.cursor.item = rules_.forgetsItem ? -1 : ~on.cursor.item;
     }
     run.startedByMouse = false;
     if (rules_.hoverOnlyMoves) {
@@ -904,7 +898,7 @@ bool ItemSelect::moveWithKeys(Running& run, Page& on) {
         stopRunning();
         const int to = on.nextItem(on, on.cursor.item, static_cast<Direction>(direction));
         if (to > -1 && to < on.count && to != on.cursor.item) {
-            input.hideCursor();
+            if (rules_.freeMoveHidesMouse) input.hideCursor();
             on.cursor.item = to;
             movedByKey(run, on, direction, false);
         }
@@ -914,7 +908,7 @@ bool ItemSelect::moveWithKeys(Running& run, Page& on) {
         noteInput();
         stopRunning();
         if (on.moveCursor(on.cursor.item, static_cast<Direction>(direction))) {
-            input.hideCursor();
+            if (rules_.freeMoveHidesMouse) input.hideCursor();
             movedByKey(run, on, direction, false);
         }
         return false;
@@ -1062,7 +1056,7 @@ bool ItemSelect::turnedBy(int by) {
     noteInput();
     const int last = by > 0 ? pageCount_ - 1 : 0;
     if (pageCount_ <= 1 || (!wraps && page == last)) return false;
-    if (!turnTo(page + by, true)) return false;
+    if (!turnByNumber(by, true)) return false;  // CARTAGRA.exe 0x14028b510, 0x14028b5d0, which may let the pages fade
     Pointers& pointers = services_.input->pointers;
     if (pointers.down()) pointers[0].usedTap = true;
     return true;
@@ -1298,7 +1292,9 @@ struct Line {
 
 }  // namespace
 
-// Kanon.exe 0x14022f1e0 (left), 0x140230030 (up), 0x14022f8e0 (right), 0x1402305e0 (down).
+// Kanon.exe 0x14022f1e0 (left), 0x140230030 (up), 0x14022f8e0 (right), 0x1402305e0 (down); in this order LUNARiA.exe
+// 0x14022ac10, 0x14022b7d0, 0x14022b1d0, 0x14022bc40, AIR.exe 0x1402318b0, 0x140232730, 0x140231fd0, 0x140232d50, CARTAGRA.exe
+// 0x140293bd0, 0x140294990, 0x140294290, 0x140294fb0.
 bool ItemSelect::step(Page& on, int& item, const StepGrid& how, Direction direction) {
     const bool vertical = direction == kUp || direction == kDown;
     const bool forth = direction == kRight || direction == kDown;
@@ -1312,7 +1308,7 @@ bool ItemSelect::step(Page& on, int& item, const StepGrid& how, Direction direct
     AskedFader<int>& slid = vertical ? slideY : slideX;
 
     // From nowhere: into the line where the cursor was, on the side the key comes from.
-    const bool fromNone = item < 0;
+    const bool fromNone = item < 0 && !rules_.forgetsItem;
     if (fromNone && how.arrangement != kFree) {
         const int was = ~item;
         int column = grid.columnOf(was), row = grid.rowOf(was);

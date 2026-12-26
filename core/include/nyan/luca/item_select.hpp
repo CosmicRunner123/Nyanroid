@@ -88,11 +88,13 @@ struct ItemSelectRules {
     bool closingClearsFlags = false;
     // The pages are placed before the fiber's step, too, not only after it (CARTAGRA.exe 0x14028d600).
     bool placesBeforeStep = false;
-    // ---- item_select_main.cpp (all of them CARTAGRA.exe 0x14028da50)
-    // In the code so far: blockedStaysBeginning, hoverOnlyMoves (and the reset that belongs to keepsSoundItem).
-    // TODO: the fields from carriesItems to tapDecidesWhatIsHit are set for the game but no code asks for them yet, and
-    // Item::waitAfter, waitAfterTouch, decideKeys, Carried::move, Page::decideKeys, wheelArea, wheelSideways and Choice::how
-    // are used by nothing: that part of 0x14028da50 is not ported (item-select.md, chapter 2).
+    // ---- item_select_main.cpp (from blockedStaysBeginning on all of them CARTAGRA.exe 0x14028da50)
+    // A cursor that is on no item doesn't know where it was: `item` is -1 and not ~item, and the first key starts at the first
+    // item or the last (LUNARiA.exe 0x140223710, 0x14022ac10 to 0x14022bc40).
+    bool forgetsItem = false;
+    // A key that has moved the cursor by Page::nextItem or on a page whose items stand anywhere hides the mouse, as on the
+    // other pages (not in LUNARiA.exe 0x140223710, at 0x140228a18).
+    bool freeMoveHidesMouse = true;
     // With `decided` at kBlocked the list doesn't begin: `begins` stays set, and the frame goes on.
     bool blockedStaysBeginning = false;
     // The mouse over the items: it is not asked while a page is in the hand (edgeX, edgeY); an item that scrolls counts only
@@ -685,8 +687,8 @@ public:
     int pagesBelow = 0;                                   // +0x2030: 0 = the pages stand side by side, 1 = one below the other
     bool strictUpDown = false, strictLeftRight = false;   // +0x2034, +0x2035: the cursor stays in its column, in its row
     bool mouseMoved = false;                              // +0x2036: putMouseOnCursor() has been at work
-    // AIR.exe +0x2147, CARTAGRA.exe +0x231f: a mouse that rests counts as one that has just come. Nothing that was read sets it;
-    // CARTAGRA.exe 0x14029f4f0 (draw) clears it. Kanon.exe and LUNARiA.exe have no such mark.
+    // AIR.exe +0x2147, CARTAGRA.exe +0x231f: a mouse that rests counts as one that has just come. No instruction of
+    // either exe sets it; drawing clears it (CARTAGRA.exe 0x14029f4f0, AIR.exe 0x14023c74a). Kanon.exe and LUNARiA.exe have no such mark.
     bool mouseCounts = false;
     int dragging = 0;                                     // +0x2038: a scroll bar: 1 its groove, 2 its thumb was hit
     int edgeX = 0, edgeY = 0;                             // +0x203c, +0x2040

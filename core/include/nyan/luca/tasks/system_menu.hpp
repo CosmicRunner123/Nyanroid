@@ -121,6 +121,8 @@ public:
         return startedWithParents() && (!usesPhases || phase() == Phase::Run) && shown_ && slide_.state == SlideScreen::Resting;
     }
     bool& retakeAsked() { return retakeScreen_; }
+    // The save page slides out after a save: the menu under it isn't drawn any more (0x141692130 = 0, Kanon.exe 0x1401ca720).
+    void hideAtOnce() { shown_ = false; }
     // The quick save was deleted while the menu is open: the sixth item of the list's page can't be used any more (its +0x2a1
     // = 0; Kanon.exe 0x1401c8d2b on). Nothing if the page has no more than five.
     void quickSaveGone();

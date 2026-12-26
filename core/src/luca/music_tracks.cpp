@@ -1,11 +1,13 @@
 #include "nyan/luca/music_tracks.hpp"
 
 #include <cstdint>
+#include <iterator>
 #include <span>
 
 #include "nyan/common/error.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/services.hpp"
+#include "nyan/luca/text_object.hpp"
 #include "nyan/luca/title_text.hpp"
 
 namespace nyan::luca {
@@ -92,6 +94,27 @@ constexpr Record kAir[] = {
     {100026, 1.3125f, {0x491c58, 0x491c58, 0x491c58}}, {100027, 1.0f, {0x491c48, 0x491c78, 0x491c68}},
 };
 
+// LUNARiA.exe 0x14001d3e0: the two lines of credits of each record above, in the same order.
+constexpr uint32_t kLunariaCredits[][2][3] = {
+    {{0x0, 0x0, 0x0}, {0x0, 0x0, 0x0}}, {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}},
+    {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
+    {{0x496b08, 0x496ae0, 0x496b48}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
+    {{0x496b08, 0x496ae0, 0x496b48}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
+    {{0x496b28, 0x496b80, 0x496b60}, {0x0, 0x0, 0x0}}, {{0x496b08, 0x496ae0, 0x496b48}, {0x0, 0x0, 0x0}},
+    {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
+    {{0x496b08, 0x496ae0, 0x496b48}, {0x0, 0x0, 0x0}}, {{0x496bd8, 0x496ba8, 0x496c28}, {0x0, 0x0, 0x0}},
+    {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}}, {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}},
+    {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}}, {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}},
+    {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
+    {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
+    {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}}, {{0x496bf8, 0x496c78, 0x496c48}, {0x0, 0x0, 0x0}},
+    {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}}, {{0x496cd8, 0x496cb0, 0x496d38}, {0x496cf0, 0x496d98, 0x496d50}},
+    {{0x496cd8, 0x496cb0, 0x496d38}, {0x496cf0, 0x496d98, 0x496d50}}, {{0x496cd8, 0x496cb0, 0x496d38}, {0x496e10, 0x496dd0, 0x496ea0}},
+    {{0x496cd8, 0x496cb0, 0x496d38}, {0x496e10, 0x496dd0, 0x496ea0}}, {{0x496e68, 0x496f18, 0x496ef0}, {0x0, 0x0, 0x0}},
+    {{0x496cd8, 0x496cb0, 0x496d38}, {0x496f90, 0x496f18, 0x496f50}},
+};
+static_assert(std::size(kLunariaCredits) == std::size(kLunaria));
+
 std::span<const Record> recordsOf(LucaGame game) {
     switch (game) {
         case LucaGame::Kanon: return kKanon;
@@ -112,14 +135,20 @@ std::vector<MusicTrack> readMusicTracks(const Services& services) {
     const LucaExe exe = services.exe ? identifyExe(*services.exe) : LucaExe{};
     const std::span<const Record> records = exe.knownBuild ? recordsOf(exe.game) : std::span<const Record>();
     if (records.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
+    const auto text = [&](uint32_t at) {
+        return at ? utf8ToUtf16(services.exe->string(0x140000000u + uint64_t{at})) : std::u16string();
+    };
     std::vector<MusicTrack> tracks;
     tracks.reserve(records.size());
     for (const Record& record : records) {
         MusicTrack& track = tracks.emplace_back();
         track.number = record.number;
         track.volume = record.volume;
-        for (size_t i = 0; i < track.title.size(); ++i) {
-            if (record.titles[i]) track.title[i] = utf8ToUtf16(services.exe->string(0x140000000u + uint64_t{record.titles[i]}));
+        for (size_t i = 0; i < track.title.size(); ++i) track.title[i] = text(record.titles[i]);
+        if (exe.game != LucaGame::Lunaria) continue;
+        const auto& credits = kLunariaCredits[tracks.size() - 1];
+        for (size_t line = 0; line < track.credits.size(); ++line) {
+            for (size_t i = 0; i < track.title.size(); ++i) track.credits[line][i] = text(credits[line][i]);
         }
     }
     return tracks;
@@ -133,7 +162,10 @@ std::vector<MusicTrack> listedMusicTracks(const Services& services) {
 
 std::array<std::u16string, 3> shownTitles(const MusicTrack& track, int use) {
     std::array<std::u16string, 3> titles;
-    for (size_t i = 0; i < titles.size(); ++i) titles[i] = shownTitle(track.title[i], use);
+    // (The exe takes the text of each language from 0x14017d190: where one is missing, the one that stands for it.)
+    for (size_t i = 0; i < titles.size(); ++i) {
+        titles[i] = shownTitle(track.title[static_cast<size_t>(languageWithText(track.title, static_cast<int>(i)))], use);
+    }
     return titles;
 }
 

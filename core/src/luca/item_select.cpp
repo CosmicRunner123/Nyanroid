@@ -54,6 +54,8 @@ ItemSelectRules itemSelectRulesFor(LucaGame game) {
     r.closingClearsFlags = air || cartagra;
     r.placesBeforeStep = cartagra;
     // ---- item_select_main.cpp
+    r.forgetsItem = lunaria;
+    r.freeMoveHidesMouse = !lunaria;
     r.blockedStaysBeginning = r.hoverOnlyMoves = r.carriesItems = r.scrollsByDrawnBar = r.runsByTime = r.dragsFromInner = cartagra;
     r.pressGoesByStart = r.wheelIsKept = r.keysStartAtMouse = r.waitCanBeTakenBack = r.tapDecidesWhatIsHit = cartagra;
     r.centresSideways = cartagra;
@@ -235,6 +237,7 @@ void ItemSelect::start() {
                 }
             }
             if (turnFrames < 16) turnFrames = 16;
+            if (turnInFrames < 16) turnInFrames = 16;  // CARTAGRA.exe 0x14028cd00; the others have no such number
             decided = kNothing;
             running = true;
             mouseMoved = false;

@@ -62,6 +62,7 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
             rules.drawnChoiceBox = true;
             rules.iconNarrowsName = true;
             rules.backsFirst = true;
+            rules.middleTickNeedsMinus = true;
             rules.touchIsRemembered = false;
             rules.stillMouseIsQuiet = true;
             rules.pageHasActions = true;

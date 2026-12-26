@@ -81,7 +81,6 @@ bool touching(const Pointer& p) { return p.down || p.tap || p.flick.x != 0.0f ||
 
 namespace {
 void rulesOfKanon(MessageLogRules& r) {
-    r.ported = true;
     r.paperName = 0x14049fb70;
     r.barName = 0x14049fb58;
     r.speakerName = 0x14049fb88;
@@ -89,7 +88,7 @@ void rulesOfKanon(MessageLogRules& r) {
 }
 // AIR.exe 0x140034030 and 0x14034e590: Kanon.exe's but for the places and one more picture group.
 void rulesOfAir(MessageLogRules& r) {
-    r.ported = true;
+    r.showsSixteenLines = true;
     r.paperName = 0x140497f40;
     r.barName = 0x140497f28;
     r.speakerName = 0x140497f58;
@@ -104,12 +103,68 @@ void rulesOfAir(MessageLogRules& r) {
 }
 // LOOPERS.exe has another class for its log (cBackLog), whose code can't be read: it gets Kanon.exe's page without the
 // pictures' names. Not checked in LOOPERS.exe.
-void rulesOfLoopers(MessageLogRules& r) { r.ported = true; }
+void rulesOfLoopers(MessageLogRules&) {}
 // Not checked in SummerPocketsRB.exe.
-void rulesOfSummerPocketsRB(MessageLogRules& r) { r.ported = true; }
-// CARTAGRA.exe 0x1403baac0, LUNARiA.exe 0x1400a14b0: pages of their own, not ported.
-void rulesOfCartagra(MessageLogRules&) {}
-void rulesOfLunaria(MessageLogRules&) {}
+void rulesOfSummerPocketsRB(MessageLogRules&) {}
+// CARTAGRA.exe: INIT 0x14003d1c0, START 0x14003d380, slot 1 0x14003da90, the page 0x1403baac0 to 0x1403bc19e.
+void rulesOfCartagra(MessageLogRules& r) {
+    r.paperName = 0x14050fdb8;
+    r.barName = 0x14050fda0;
+    r.speakerName = 0x1405077b8;
+    r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
+    r.marginAbove = false;
+    r.showsSixteenLines = true;
+    r.endsRunModesFirst = true;
+    r.holdsFrames = false;  // 0x1403baac0 clears it
+    r.glidesByTime = true;
+    r.jumpBoxMindsDialog = true;
+    MessageLogWidePage& w = r.wide.emplace();
+    w.englishLineSpacing = 10;
+    w.paperFillsScreen = true;
+    w.speakerX = -94;
+    w.speakerStill = 0xb2ffffff;
+    w.thumb = 0xffc8b8b0;
+    w.hints.shine = {0xffffff, 0xffffff};  // 0x140285420 with no colour at all
+    w.hints.text = {0xffffffff, 0xffffffff, 0};
+    w.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
+    w.hints.radius = 8;
+    w.hintBox = {0, 5, 0, -9};  // 0x140519780
+    w.hintsMayLeaveScreen = true;
+    w.strip = {0x5a727272, 0x5a727272};
+    w.linesEndAboveStrip = true;
+    w.returnable = 0x26ffffff;
+    w.others = 0xffffff, w.othersAlpha = {0x1e, 0x14};
+    w.sounding = 0x66c88c3c, w.soundingAlone = true;
+    w.chosenMode = kModeAdd, w.chosen = 0x8080766c, w.chosenLight = 0xffebe1;
+    w.jumpBox = {0x80808080, 0x40808080, 0x80808080, 0x40808080};
+    w.wordDown = 0, w.keyDown = 0, w.padDown = -2;
+}
+// LUNARiA.exe: INIT 0x140034690, START 0x140034850, slot 1 0x140034fa0, the page 0x14034d270 to 0x14034eaa7.
+void rulesOfLunaria(MessageLogRules& r) {
+    r.paperName = 0x14049d988;
+    r.barName = 0x14049d9a0;
+    r.speakerName = 0x140493298;
+    r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
+    r.marginAbove = false;
+    r.languageWaitsForFlash = false;
+    r.pictureGroups = 9;
+    r.jumpBoxMindsDialog = true;
+    MessageLogWidePage& w = r.wide.emplace();
+    w.speakerX = -92;
+    w.thumb = 0xffd7462d;
+    w.hints.box = {0xffd7462d, 0xffd7462d};
+    w.hints.over = w.hints.shine = {0xd7462d, 0xd7462d};
+    w.hints.text = {0xffffffff, 0xffffffff, 0};
+    w.hints.greyBox = {0x50d7462d, 0x50d7462d};
+    w.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
+    w.strip = {0xff6e321e, 0xff5a1905};
+    w.returnable = 0xff5a1905;
+    w.others = 0xaf8478, w.othersAlpha = {0x87, 100};
+    w.sounding = 0xffb9aa05;
+    w.chosenMode = kModeNormal, w.chosen = 0xff46fffa, w.chosenLight = 0x46fffa;
+    w.jumpBox = {0xffd7462d, 0xffd7462d, 0xffd7462d, 0xffd7462d};
+    w.wordDown = 3, w.keyDown = 2, w.padDown = 1;
+}
 }  // namespace
 
 MessageLogRules messageLogRulesFor(LucaGame game) {
@@ -144,7 +199,7 @@ MessageLog::MessageLog(Engine& engine)
     rule(TaskRule::MouseFlicks) = true;     // +0xdb6
     rule(TaskRule::KeepsAutoMode) = true;   // +0xdb8
     // TODO: the exe also sets +0xdba, which Task has no name for (the system menu sets it, too).
-    holdsFrames_ = true;                    // +0x38b4
+    holdsFrames_ = pageRules_.holdsFrames;  // +0x38b4
     touchX_ = touchWidth_ = -1;             // +0x38c0
     guide_ = engine.style->guide;           // +0xc78 to +0xd30, Kanon.exe 0x1400c4690
 }
@@ -162,12 +217,12 @@ int MessageLog::language() const {
 void MessageLog::init() {
     at386c_ = 0x10;
     outside_ = false;
-    titleColour_ = 0xff000000;
-    boxColour_ = 0xffd29600;
+    titleColour_ = pageRules_.titleColour;
+    boxColour_ = pageRules_.boxColour;
     const int margin = (width << 4) / 0x500;
     guide_.bottomMargin = margin;  // +0xd30
-    // +0xd2c, which the game's style gives every task (Style::taskD2c), is the same here: prepareDraw() reads it.
-    topInset_ = margin;
+    // +0xd2c, which the game's style gives every task: prepareDraw() reads it. Kanon.exe and AIR.exe change it, too.
+    topInset_ = pageRules_.marginAbove ? margin : engine_.style->taskD2c;
     markWidth_ = (width * 0xa8) / 0x500;
     topMargin_ = (width * 7) / 0x500;
 }
@@ -191,6 +246,10 @@ bool MessageLog::open(bool withKey) {
 void MessageLog::onStart() {
     Input& input = *engine_.input;
     const Style& style = *engine_.style;
+    if (pageRules_.endsRunModesFirst) {  // CARTAGRA.exe 0x1400edda0
+        const auto* active = dynamic_cast<const Task*>(tasks().active());
+        if (active == nullptr || !active->skippingGoesOn) engine_.script().endRunModes();
+    }
     topHeight_ = guide_.bottomMargin + guide_.lineHeight;
     if (input.keys.isPressed(bits(Key::Up, Key::PageUp))) input.hideCursor();
     at386c_ = 0x10;
@@ -272,7 +331,7 @@ void MessageLog::onStart() {
     Pointers& pointers = input.pointers;
     pointers.use();
     input.keys.use(input.keys.held);
-    engine_.script().endRunModes();  // 0x140593b40 to 0x140583b17, 0x1400a1180, 0x140095770
+    if (!pageRules_.endsRunModesFirst) engine_.script().endRunModes();  // 0x140593b40 to 0x140583b17, 0x1400a1180, 0x140095770
     page_.release();                 // 0x140287c10 makes the render anew
     input.keys.use(input.keys.held & bit(Key::M));
 }
@@ -287,7 +346,7 @@ void MessageLog::beforeFibers() {
     pageFade_.look(engine_.motion, engine_.motionRules);
     if (pageFade_.busy()) return;
     pageAlpha_.look(engine_.motion, engine_.motionRules);
-    if (pageAlpha_.busy() || flashing_ != 0) return;
+    if (pageAlpha_.busy() || (pageRules_.languageWaitsForFlash && flashing_ != 0)) return;
     engine_.languageIndicator().nextLanguage();  // 0x14009fca0
 }
 
@@ -928,11 +987,19 @@ void MessageLog::main() {
 
         // The text goes on by itself after a drag, slower with every frame.
         if (dragFrom_ == -1.0f) {
-            const double slower = (static_cast<double>(width) * clock.unitsPerFrame()) / 1280.0;
+            const bool byTime = pageRules_.glidesByTime;
+            const double slower = byTime ? (clock.unitsPerFrame() * 1280.0) / static_cast<double>(width)
+                                         : (static_cast<double>(width) * clock.unitsPerFrame()) / 1280.0;
             float speed = glide_;
             if (0.0f < speed) {
-                const float most = static_cast<float>((height * 0x2e) / 0x220);
-                text_.scrollTo(static_cast<float>(static_cast<int>(text_.scrollPixels()) + static_cast<int>(std::min(most, speed))));
+                int by;
+                if (byTime) {
+                    const float most = static_cast<float>((height * 80) / 720);
+                    by = static_cast<int>(static_cast<double>(std::min(most, speed)) * clock.unitsPerFrame());
+                } else {
+                    by = static_cast<int>(std::min(static_cast<float>((height * 0x2e) / 0x220), speed));
+                }
+                text_.scrollTo(static_cast<float>(static_cast<int>(text_.scrollPixels()) + by));
                 scrollTo_ = scrollNow();
                 if (0.0f <= scrollTo_) {
                     speed = glide_;
@@ -955,8 +1022,15 @@ void MessageLog::main() {
                 speed = 0.0f;
             }
             if (speed < 0.0f) {
-                const float most = static_cast<float>((height * -0x2e) / 0x220);
-                text_.scrollTo(static_cast<float>(static_cast<int>(text_.scrollPixels()) + static_cast<int>(std::max(most, speed))));
+                float by;
+                if (byTime) {
+                    // Upwards the time is in the limit only, not in the speed: CARTAGRA.exe 0x1400415fd, as it stands.
+                    const double most = ((clock.unitsPerFrame() * -80.0) * static_cast<double>(height)) / 720.0;
+                    by = static_cast<double>(speed) < most ? static_cast<float>(most) : speed;
+                } else {
+                    by = std::max(static_cast<float>((height * -0x2e) / 0x220), speed);
+                }
+                text_.scrollTo(static_cast<float>(static_cast<int>(text_.scrollPixels()) + static_cast<int>(by)));
                 scrollTo_ = scrollNow();
                 if (scrollTo_ < 0.0f) {
                     scrollTo_ = 0.0f;
@@ -1246,9 +1320,17 @@ void MessageLog::draw(DrawStep step) {
     }
 }
 
+// The names stand in the player's exe, with the screen's width in one of them.
+void MessageLog::openNamed(Image& image, uint64_t name) {
+    if (name == 0 || !engine_.exe || !identifyExe(*engine_.exe).knownBuild) return;
+    std::string file = engine_.exe->string(name);
+    if (const size_t at = file.find("%d"); at != std::string::npos) file.replace(at, 2, std::to_string(width));
+    if (const std::optional<int> id = engine_.files->find(FileKind::Images, file)) image.open(*id);
+}
+
 // Kanon.exe 0x14034ee30, AIR.exe 0x14034e590: the page's pictures, its text and its hints.
 void MessageLog::setUpPage() {
-    if (!pageRules_.ported) fail("Luca System: this game's message log page is not ported");
+    if (pageRules_.wide) return setUpWidePage(*pageRules_.wide);
     const Style& style = *engine_.style;
     lineSpacing_ = {style.lineSpacing[0], style.lineSpacing[1], style.lineSpacing[0]};
     above_[0] = (width * 10) / 0x500;
@@ -1258,35 +1340,36 @@ void MessageLog::setUpPage() {
     above_[2] = above_[0];
     gap_[2] = gap_[0];
 
-    // The names stand in the player's exe.
-    if (pageRules_.paperName != 0 && engine_.exe && identifyExe(*engine_.exe).knownBuild) {
-        const auto open = [this](Image& image, std::string name) {
-            if (const size_t at = name.find("%d"); at != std::string::npos) name.replace(at, 2, std::to_string(width));
-            if (const std::optional<int> id = engine_.files->find(FileKind::Images, name)) image.open(*id);
-        };
-        open(paper_, engine_.exe->string(pageRules_.paperName));
-        open(bar_, engine_.exe->string(pageRules_.barName));
-        // TODO Kanon.exe 0x14034f0a6 to 0x14034f13d: four more pictures (+0x5b28.., +0x7908.., +0x96e8.., +0xb4c8..) get their
-        // faders' tables anew if they hold none (a byte of each, +0xf5e): not ported, Image has no such switch.
-        for (std::array<Image, 2>* pair : {&speaker_, &speaker2_}) {
-            const std::string name = engine_.exe->string(pageRules_.speakerName);
-            open((*pair)[0], name);
-            (*pair)[0].setSource(0.0f, 0.0f, 40.0f, 40.0f);
-            (*pair)[0].setPlace2(-60, -4);
-            open((*pair)[1], name);
-            (*pair)[1].setCells(40, 40, 0, 5, 120);  // 0x1401235e0, written out in the exe
-            (*pair)[1].setPlace2(-60, -4);
-        }
+    openNamed(paper_, pageRules_.paperName);
+    openNamed(bar_, pageRules_.barName);
+    // TODO Kanon.exe 0x14034f0a6 to 0x14034f13d: four more pictures (+0x5b28.., +0x7908.., +0x96e8.., +0xb4c8..) get their
+    // faders' tables anew if they hold none (a byte of each, +0xf5e): not ported, Image has no such switch.
+    for (std::array<Image, 2>* pair : {&speaker_, &speaker2_}) {
+        openNamed((*pair)[0], pageRules_.speakerName);
+        (*pair)[0].setSource(0.0f, 0.0f, 40.0f, 40.0f);
+        (*pair)[0].setPlace2(-60, -4);
+        openNamed((*pair)[1], pageRules_.speakerName);
+        (*pair)[1].setCells(40, 40, 0, 5, 120);  // 0x1401235e0, written out in the exe
+        (*pair)[1].setPlace2(-60, -4);
     }
 
-    textSize_ = style.textSize;          // 0x141640420
-    textSpacing_ = style.letterSpacing;  // 0x14164042c
-    lineWidth_ = style.textWidth;        // 0x141640444
-    text_.create(here(lineWidth_), 3000, 0);
+    setUpLines(pageRules_.showsSixteenLines ? at386c_ : 0);
     const int textHeight = (((height - topHeight_) - topMargin_) - guide_.bottomMargin) - style.guide.bottomMargin;
     text_.height = textHeight;
     text_.bar.height = textHeight + style.guide.bottomMargin + 5;
     text_.bar.y = -5;
+    text_.bar.thumb = 0xffd29600;
+    text_.rubyOverhang = style.rubySize;
+    addHints();
+    textShift_ = -16;
+}
+
+void MessageLog::setUpLines(int visibleLines) {
+    const Style& style = *engine_.style;
+    textSize_ = style.textSize;          // 0x141640420
+    textSpacing_ = style.letterSpacing;  // 0x14164042c
+    lineWidth_ = style.textWidth;        // 0x141640444
+    text_.create(here(lineWidth_), 3000, 0, visibleLines);
     text_.nameBeside = true;
     text_.quoteIndent = false;
     text_.nameInBrackets = false;
@@ -1296,16 +1379,16 @@ void MessageLog::setUpPage() {
     text_.alphaColours = true;
     text_.dropLowLines = 2;
     text_.bar.groove = 0x505050;
-    text_.bar.thumb = 0xffd29600;
     text_.maxTakenBack = language() != 0 ? here(textSize_) * 0xc : 0;
-    text_.rubyOverhang = style.rubySize;
     text_.afterMark = style.afterMark;
     skipsBlankLines_ = true;
     text_.bar.shown = 2;
     text_.bar.x = 0;
     text_.bar.touchX = 4.0f;
     text_.bar.touchY = 0.0f;
+}
 
+void MessageLog::addHints() {
     hints_.setUp(GuideButtons::kLeft, true);
     hints2_.setUp(GuideButtons::kRight);
     if (engine_.exe && identifyExe(*engine_.exe).knownBuild) {
@@ -1315,7 +1398,6 @@ void MessageLog::setUpPage() {
         hints2_.add(kHintClose, uint64_t{0x4000}, GuideButtons::Texts{}, 0, -1);
         hints2_.add(kHintPlay, uint64_t{0x2000}, GuideButtons::Texts{});
     }
-    textShift_ = -16;
 }
 
 // Kanon.exe 0x14034f810: the page as it stands.
@@ -1324,6 +1406,7 @@ void MessageLog::drawPage() {
         if (pageAlpha_.stepOwn(engine_.motion, engine_.motionRules) == 0) return;
     }
     if (!pageOpen_) return;
+    if (pageRules_.wide) return drawWidePage(*pageRules_.wide);
     Canvas& canvas = *engine_.canvas;
     paper_.setPlace(0, pageY_);
     paper_.drawRect();
@@ -1352,6 +1435,7 @@ void MessageLog::drawPage() {
 // Kanon.exe 0x14034fa20.
 void MessageLog::drawEntryBox(int x, int y, int boxWidth, int boxHeight, int kind, int read) {
     if ((kind & ~4) == 0) return;
+    if (pageRules_.wide) return drawWideEntryBox(*pageRules_.wide, x, y, boxWidth, boxHeight, kind, read);
     Parts& parts = *engine_.parts;
     const float left = static_cast<float>(x - 4), top = static_cast<float>(y - 2);
     const float w = static_cast<float>(boxWidth + 8), h = static_cast<float>(boxHeight - 3);
@@ -1372,8 +1456,40 @@ void MessageLog::drawEntryBox(int x, int y, int boxWidth, int boxHeight, int kin
     parts.frame(8, left, top, static_cast<float>(boxWidth + 10), static_cast<float>(boxHeight - 1), 1, pageRules_.soundingRim);
 }
 
+bool MessageLog::mouseOnJumpBox(bool mindsDialog) const {
+    const Input& input = *engine_.input;
+    const Point mouse{input.mouse.x, input.mouse.y};
+    float left = static_cast<float>(chosenBoxes_[0][0]) - 0.0f, top = static_cast<float>(chosenBoxes_[0][1]) - 0.0f;
+    if (const FiberTask* task = engine_.tasks->current()) {
+        left = left + task->x();
+        top = top + task->y();
+    }
+    const bool over = !(mouse.x < left || static_cast<float>(chosenBoxes_[0][2]) + 0.0f + left <= mouse.x || mouse.y < top) &&
+                      mouse.y < static_cast<float>(chosenBoxes_[0][3]) + 0.0f + top;
+    if (!over || static_cast<float>(here(above_) + text_.y + text_.height) <= mouse.y) return false;
+    // CARTAGRA.exe, LUNARiA.exe, AIR.exe 0x14034f440 (at 0x14034f78e's jumps): nor while a dialog runs (0x1400c55a0 of the
+    // dialog, AIR.exe's 0x1400c5c20) or the chosen frame flickers (text +0x150).
+    return !(mindsDialog && (engine_.dialog().startedWithParents() || flashing_ != 0));
+}
+
+int MessageLog::jumpBoxShine() {
+    int shine = 0xff;
+    if (builderAsked_ == 1) {
+        builderAsked_ = 2;
+        tapFlash_ = 12.0;
+    }
+    if (builderAsked_ == 2 && tapFlash_ != 0.0) {
+        const double was = tapFlash_;
+        tapFlash_ = was - engine_.clock->units();
+        shine = static_cast<int>(static_cast<float>(static_cast<int>(was) & 4) * 0.25f * 127.0f + 128.0f);
+        if (tapFlash_ <= 0.0) builderAsked_ = -1;
+    }
+    return std::min(shine, 0xff);
+}
+
 // Kanon.exe 0x14034fe60: the chosen entry's box and, right of it, the box that goes back to the entry.
 void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, int, int, int alpha, bool canReturn) {
+    if (pageRules_.wide) return drawWideChosenBox(*pageRules_.wide, x, y, boxWidth, boxHeight, alpha, canReturn);
     Parts& parts = *engine_.parts;
     const Input& input = *engine_.input;
     if ((input.device == Device::Mouse && mouseOn_ != 0) || 0xff < alpha) alpha = 0xff;
@@ -1399,35 +1515,10 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
         lit = builderAsked_ != 0;
     } else {
         parts.frame(4, bx, by, bw, 33.0f, 1, std::array<uint32_t, 4>{full, full, full, full}, 1);
-        // Kanon.exe 0x140285d20: the mouse is on it, above the hints.
-        const Point mouse{input.mouse.x, input.mouse.y};
-        float left = static_cast<float>(chosenBoxes_[0][0]) - 0.0f, top = static_cast<float>(chosenBoxes_[0][1]) - 0.0f;
-        if (const FiberTask* task = engine_.tasks->current()) {
-            left = left + task->x();
-            top = top + task->y();
-        }
-        const bool over = !(mouse.x < left || static_cast<float>(chosenBoxes_[0][2]) + 0.0f + left <= mouse.x || mouse.y < top) &&
-                          mouse.y < static_cast<float>(chosenBoxes_[0][3]) + 0.0f + top;
-        bool onIt = over && !(static_cast<float>(here(above_) + text_.y + text_.height) <= mouse.y);
-        // AIR.exe 0x14034f440 (at 0x14034f78e's jumps): nor while a dialog runs (0x1400c55a0 of the dialog, AIR.exe's
-        // 0x1400c5c20) or the chosen frame flickers (text +0x150).
-        if (pageRules_.jumpBoxMindsDialog && (engine_.dialog().startedWithParents() || flashing_ != 0)) onIt = false;
-        lit = onIt || builderAsked_ != 0;
+        lit = mouseOnJumpBox(pageRules_.jumpBoxMindsDialog) || builderAsked_ != 0;
     }
     if (lit) {
-        // A tap makes it flicker for 12 units; main() waits for the -1 at their end.
-        int shine = 0xff;
-        if (builderAsked_ == 1) {
-            builderAsked_ = 2;
-            tapFlash_ = 12.0;
-        }
-        if ((builderAsked_ == 2) && tapFlash_ != 0.0) {
-            const double was = tapFlash_;
-            tapFlash_ = was - engine_.clock->units();
-            shine = static_cast<int>(static_cast<float>(static_cast<int>(was) & 4) * 0.25f * 127.0f + 128.0f);
-            if (tapFlash_ <= 0.0) builderAsked_ = -1;
-        }
-        if (0xff < shine) shine = 0xff;
+        const int shine = jumpBoxShine();
         parts.frame(4, bx, by, bw, 33.0f, 9, static_cast<uint32_t>(shine) << 24 | 0xffffff);
     }
 

@@ -2,7 +2,7 @@
 
 // What the message windows of Kanon.exe, AIR.exe and LUNARiA.exe have in common beyond tasks/message_look.hpp: the texts' sizes, the
 // arrows of a swipe and the sign behind the text. Each exe has its own copy of these functions; what differs is in LookRules.
-// (CARTAGRA.exe's are other functions.)
+// (CARTAGRA.exe has the arrows and little else in common with them: message_look_cartagra.cpp.)
 
 #include <array>
 #include <string_view>
@@ -27,6 +27,7 @@ struct LookRules {
     int arrowsX = 0xa0;
     bool arrowsByLanguage = false;  // where the window's strip begins is looked up by language; else always the first
     std::array<int, 3> arrowsDown{};   // from there, by language
+    int arrowsY = -1;                  // 0 or more: always there instead, wherever the window is (CARTAGRA.exe)
     // ---- the buttons beside the text (Kanon.exe and AIR.exe)
     // "Menu" and "voice again" stay lit while the menu is open and the voice speaks (+0x42750, +0x42754). Kanon.exe reads the same two
     // marks (+0x3e040, +0x3e044) and never sets them.

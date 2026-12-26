@@ -37,7 +37,7 @@ TextSampleRules textSampleRulesFor(LucaGame game) {
 }
 
 TextSample::TextSample(Engine& engine)
-    : background(engine), window(engine), rules(textSampleRulesFor(engine.game)), engine_(engine), texts_(engine) {
+    : background(engine), window(engine), chosenWindow(engine), rules(textSampleRulesFor(engine.game)), engine_(engine), texts_(engine) {
     reveal_.rules = textRulesFor(engine.game);
 }
 
@@ -116,7 +116,8 @@ void TextSample::draw(int x, int y) {
     const int boxWidth = width(), boxHeight = height();
     background.setPlace(x, y);
     background.drawRect();
-    if (window.stateNow() == -1) {
+    Image& frame = chosenWindow.source != nullptr ? chosenWindow : window;
+    if (frame.stateNow() == -1) {
         const auto faded = [&options](uint32_t colour) {
             const uint32_t alpha = std::min((colour >> 24) * static_cast<uint32_t>(options.windowTransparency) / 0xff, 0xffu);
             return alpha << 24 | (colour & 0xffffff);
@@ -126,9 +127,9 @@ void TextSample::draw(int x, int y) {
         engine_.parts->frame(rules.radius, static_cast<float>(x + rules.insetX), static_cast<float>(y + rules.insetY),
                              static_cast<float>(boxWidth - rules.insetX * 2), static_cast<float>(boxHeight - rules.insetY * 2), 1, corners);
     } else {
-        if (rules.windowInset) window.setPlace(x + rules.insetX, y + rules.insetY);
-        else window.setPlace(x, y);
-        window.drawPlain(options.windowTransparency);
+        if (rules.windowInset) frame.setPlace(x + rules.insetX, y + rules.insetY);
+        else frame.setPlace(x, y);
+        frame.drawPlain(options.windowTransparency);
     }
 
     reveal_.step(engine_.clock->units());

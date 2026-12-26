@@ -556,8 +556,9 @@ void MessageWin::drawWindow(bool faces) {
                 if (rules_.signAtLogEnd && script.context().command() == op(Op::LOG_END) && !script.context().notAtEnd)
                     look().drawSign(0xff, true);
                 signSince = engine_.clock->counter();
-                // (CARTAGRA.exe has several sets of buttons, by 0x140592ad4, and one mark more, +0x2e7b4.)
-                if (engine_.selectWin().startedWithParents() || choiceNext || staysOpen) buttons.draw(0xff);
+                if (engine_.selectWin().startedWithParents() || choiceNext || staysOpen) {
+                    if (ItemSelect* list = shownButtons()) list->draw(0xff);
+                }
             }
         }
     }
@@ -587,8 +588,8 @@ void MessageWin::drawOpenWindow(bool faces) {
     int layer = window.layerIndex;
     if (layer < 0 && screen.onlyBlack() && pageMode == 0) layer = 0;
     if (layer >= 0) {
-        // TODO: CARTAGRA.exe, LUNARiA.exe and AIR.exe add two more moving values here (their layer's +0xad0 and +0xbf0; LUNARiA.exe
-        // 0x1401336f0, 0x1401335a0) that ImageLayer doesn't have; Layer::x() leaves them out just the same.
+        // (CARTAGRA.exe 0x140194190, LUNARiA.exe 0x1401336f0 and 0x1401335a0 and AIR.exe add two more moving values of the layer,
+        // LUNARiA.exe's +0xad0 and +0xbf0. They are only ever set back to 0 and copied from layer to layer: 0 is added.)
         const Layer& moves = screen.layer(layer);
         const bool byList = moves.shakeList.active;
         placeX = static_cast<int32_t>(byList ? moves.shakeList.x : moves.shakeX());

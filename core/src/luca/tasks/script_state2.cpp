@@ -97,9 +97,11 @@ bool mainTextRead(const Context& main, int32_t number) {
 
 // Kanon.exe 0x140201bd0, CARTAGRA.exe 0x140267170, LUNARiA.exe 0x1401fef10: the line on show may be skipped. Ctrl held allows
 // it always; else the text last seen decides, or the one that comes next when there is none. "Read" is 0x14015a860, which is
-// ReadFlags::isRead(): a text without a flag, or a script without a record, counts as read.
+// ReadFlags::isRead(): a text without a flag, or a script without a record, counts as read. AIR.exe 0x1402079c0.
 bool Script::lineRead() {
-    if (engine_.input->keys.isHeld(bit(Key::Ctrl))) return true;
+    const bool ctrlCounts = !rules().forbiddenSkipStopsCtrl ||
+                            (!engine_.tasks->anyTask(TaskRule::NoSkipping) && mainContext.read(kVarNoSkipping) == 0);
+    if (ctrlCounts && engine_.input->keys.isHeld(bit(Key::Ctrl))) return true;
     const ReadFlags& flags = mainContext.machine().readFlags;
     if (lastNumber >= 0 && lastScript >= 0) return flags.isRead(lastScript, lastNumber);
     if (nextNumber >= 0 && nextScript >= 0) return flags.isRead(nextScript, nextNumber);
@@ -359,7 +361,7 @@ void Script::readHistoryAhead() {
 bool Script::somethingToGoBackTo() {
     for (int i = 0; i < history.count; ++i) {
         readHistoryEntry(look, i);
-        if (look.started && look.read(kVarNoWayBack) == 0) return true;
+        if (look.marks.undo && look.read(kVarNoWayBack) == 0) return true;  // +0xb44: a message one can go back to
     }
     return false;
 }
@@ -384,6 +386,7 @@ void Script::startJump(int count) {
     beforeJump = mainContext;
     jumpsLeft = count;
     jumpState = 1;
+    tellOthers();
     rewindRequest = 0;
     readsHistoryAhead = false;
     // Reading ahead is off: the context's +0x121 and +0x122, and its script number.

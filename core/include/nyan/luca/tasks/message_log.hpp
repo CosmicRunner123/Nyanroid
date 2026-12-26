@@ -7,12 +7,14 @@
 //
 //   message_log.cpp        opening, the keys and fingers, scrolling, closing, the page's picture
 //   message_log_lines.cpp  the text: laying out the history's entries, what stands behind and beside them
+//   message_log_wide.cpp   the page of CARTAGRA.exe (0x1403baac0 to 0x1403bc19e) and LUNARiA.exe (0x14034d270 to 0x14034eaa7)
 //
 // LOOPERS.exe has another class, cBackLog: not checked in LOOPERS.exe, whose code can't be read; it gets this one.
 
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "nyan/luca/context.hpp"
@@ -46,15 +48,59 @@ struct MessageLogLinesRules {
 };
 MessageLogLinesRules messageLogLinesRulesFor(LucaGame game);
 
-// What the exes do differently in message_log.cpp. Kanon.exe's and AIR.exe's page is one design (setUpPage(): Kanon.exe
-// 0x14034ee30, AIR.exe 0x14034e590). CARTAGRA.exe 0x1403baac0 and LUNARiA.exe 0x1400a14b0 set up pages of their own, which
-// are not ported: `ported` says so, and the task fails clearly for them.
+// The page of CARTAGRA.exe (0x1403baac0 to 0x1403bc19e) and LUNARiA.exe (0x14034d270 to 0x14034eaa7): one design, made for a
+// screen 1920 wide, that differs in numbers only. Colours are ARGB.
+struct MessageLogWidePage {
+    int englishLineSpacing = 0;         // 0 = 11 for 1280 pixels of width
+    bool paperFillsScreen = false;      // the background is drawn as large as the screen
+    int speakerX = 0;                   // of the speakers' mark, from an entry's corner; 8 above it
+    uint32_t speakerStill = 0xffffffff; // the colour of the mark that stands still
+    uint32_t thumb = 0;                 // of the scroll bar
+    GuideButtons::Look hints;           // the rows of hints
+    std::array<int, 4> hintBox{};       // GuideButtons::boxChange
+    bool hintsMayLeaveScreen = false;   // GuideButtons::mayLeaveScreen
+    // The strip behind the hints: above, below. The bar's picture on it: the first of the two under a white of 0x32.
+    std::array<uint32_t, 2> strip{};
+    bool linesEndAboveStrip = false;    // the lines are cut off 2 above the strip, else where the hints' row would begin at the
+                                        // lower edge of the screen
+    // An entry's box: a shadow, then a line around it.
+    uint32_t returnable = 0;            // the game can go back to it
+    uint32_t others = 0;                // without its alpha
+    std::array<int, 2> othersAlpha{};   // a speaker's voice; words that are no speaker's
+    uint32_t sounding = 0;              // while its voice sounds
+    bool soundingAlone = false;         // ... which takes the place of `returnable`
+    // The chosen entry, drawn with one mode: a ring, and over it a light, without its alpha.
+    int chosenMode = 1;
+    uint32_t chosen = 0, chosenLight = 0;
+    std::array<uint32_t, 4> jumpBox{};  // the box of the word that goes back, a corner each
+    // From that box's top + 8 down to the word, the key's picture, the pad's on a screen 1920 wide.
+    int wordDown = 0, keyDown = 0, padDown = 0;
+};
+
+// What the exes do differently in message_log.cpp. There are two designs of the page: Kanon.exe 0x14034ee30 with AIR.exe
+// 0x14034e590, and `wide`.
 struct MessageLogRules {
-    bool ported = false;
+    std::optional<MessageLogWidePage> wide;
+    // INIT: the colours of a line in a box and of a title (+0x10b18, +0x10b20), and whether the page keeps the hints' lower
+    // margin free above its lines, too (+0xd2c), or what the game's style says.
+    uint32_t boxColour = 0xffd29600, titleColour = 0xff000000;
+    bool marginAbove = true;
+    // The text is told to show 16 lines (+0x386c). Without effect on the box, whose height is set.
+    bool showsSixteenLines = false;
+    bool languageWaitsForFlash = true;  // slot 1: no other language while the chosen entry flickers
+    // START ends skipping and going on alone first, not last, and not if one of the game's own choices has the input.
+    bool endsRunModesFirst = false;
+    // The page counts as the scene's end for the pictures' cells: they stand still behind it (+0x38b4).
+    bool holdsFrames = true;
     // Where the exe has the names of the page's pictures: the background, the bar at the bottom (with the screen's width
     // in it) and the speakers' moving mark. Only for a known build.
     uint64_t paperName = 0, barName = 0, speakerName = 0;
-    // The picture groups that going back to an entry clears: Kanon.exe 8 (0x140035b1f), AIR.exe 9 (in 0x140034030).
+    // The text that goes on by itself after a drag. Kanon.exe 0x140037618, LUNARiA.exe 0x140038b98: by at most 46/544 of the
+    // height in every frame, and it slows down by width / 1280 a sixtieth of a second. CARTAGRA.exe 0x140041447: by at
+    // most 80/720 of the height, downwards times the frame's sixtieths, and it slows down by 1280 / width.
+    bool glidesByTime = false;
+    // The picture groups that going back to an entry clears: Kanon.exe 8 (0x140035b1f), AIR.exe 9 (in 0x140034030),
+    // CARTAGRA.exe 8 and LUNARiA.exe 9 (in 0x14003db20 and 0x140035020).
     int pictureGroups = 8;
     // ---- the page's colours
     // The frame around the chosen entry, without its alpha. Kanon.exe 0x14034fe60, AIR.exe 0x14034f440.
@@ -104,6 +150,9 @@ public:
     // (FontStore::choiceMoves).
     bool atRest() { return startedWithParents() && scriptWaits && !leaving_ && !pageFade_.busy(); }
 
+    // ---- wanted by others (CustomSelect::writeLog): the colour of a line in a box, 0x140bf2b28.
+    uint32_t boxColour() const { return boxColour_; }
+
 private:
     // What buildLines() writes into a line's TextLine::user: [0] kFirstVoice - n for an entry whose voices begin at n of
     // `voices_` (kFirstVoice itself: no voice), -2 for the choice the player made, -1 for a line in a box (a text of kind
@@ -122,6 +171,19 @@ private:
     void setUpPage();
     // The page into the picture that is on show. Kanon.exe 0x14034f810.
     void drawPage();
+    // The same four of MessageLogRules::wide (message_log_wide.cpp).
+    void setUpWidePage(const MessageLogWidePage& page);
+    void drawWidePage(const MessageLogWidePage& page);
+    void drawWideEntryBox(const MessageLogWidePage& page, int x, int y, int width, int height, int kind, int read);
+    void drawWideChosenBox(const MessageLogWidePage& page, int x, int y, int width, int height, int alpha, bool canReturn);
+    // Shared by the two: the texts' sizes and the box of the lines; the hints; the pictures, whose names the exe holds.
+    void setUpLines(int visibleLines);
+    void addHints();
+    void openNamed(Image& image, uint64_t name);
+    // The mouse is on the box that goes back to the entry, above the hints. Kanon.exe 0x140285d20 and what is around it.
+    bool mouseOnJumpBox(bool mindsDialog) const;
+    // How bright that box is after a tap: it flickers for 12 units; main() waits for the -1 at their end.
+    int jumpBoxShine();
     // The page is drawn although it isn't open yet. Kanon.exe 0x140039110.
     void drawHidden();
 

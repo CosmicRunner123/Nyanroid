@@ -28,7 +28,7 @@ struct ManualHelpDrawRules {
     // The box of the page that is shown is drawn a second time when its number is (LUNARiA.exe).
     bool marksThumbTwice = false;
 };
-// LOOPERS.exe and SummerPocketsRB.exe have no such class in their type information: Kanon.exe's values, never used.
+// For LOOPERS.exe and SummerPocketsRB.exe the colours and places of the marks are guesses, said there.
 ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game);
 
 }  // namespace nyan::luca

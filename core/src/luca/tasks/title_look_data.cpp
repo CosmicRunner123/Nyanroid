@@ -10,24 +10,22 @@
 // Known to be missing (the pictures are there, what the exes do with them is not known):
 //   TODO LOOPERS.exe: the title's opening (its StartEffect, vtable 0x140444c38), the pictures of the arrows, the bar, the
 //        fragments and the three lines of the extras; the page's own sounds.
-//   TODO SummerPocketsRB.exe: what is behind the entries (the game's task TitleShowAnime and two moving pictures), the rows of
-//        entries for a story that has gone on (rows 1, 2, 3 and 5 of the sheet; which state shows which is in the code), the
-//        entry of the records (the game's own task, not ported), the band of light and the bar.
+//   TODO SummerPocketsRB.exe: what is behind the entries (the game's task TitleShowAnime and two moving pictures; the script
+//        behind a new game keeps how far the player is in variable 6003: 0, 1, 2, probably for that), the last row of the
+//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported), the band of light
+//        and the bar.
 
+#include <algorithm>
+#include <string>
 #include <vector>
 
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/app.hpp"
-#include "nyan/luca/tasks/cg_gallery.hpp"
-#include "nyan/luca/tasks/chapter_select.hpp"
 #include "nyan/luca/tasks/exit.hpp"
-#include "nyan/luca/tasks/manual.hpp"
-#include "nyan/luca/tasks/music.hpp"
-#include "nyan/luca/tasks/options_menu.hpp"
-#include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/start_effect.hpp"
@@ -50,6 +48,7 @@ struct DataTitleRules {
         int x;             // on the screen
         int cutX, cutRow;  // on the sheet; the row counts in entryHeight
         int width;
+        int story = 0;     // for Opens::Scenario: which one, see storyVariable
     };
     struct Arrow {
         int x, y;
@@ -64,7 +63,15 @@ struct DataTitleRules {
     int glowSheet = 0;             // what glows under that look, if there is one
     int overRows = 0;              // on the sheet itself: how many rows below the plain look the lit one is
     int entriesY = 0, entryHeight = 0;
-    std::vector<Cell> cells;
+    std::vector<Cell> cells;       // at the beginning
+    // The entries once the player has got further, the furthest first: the first set counts whose variables are all set.
+    struct Further {
+        std::vector<int> variables;
+        std::vector<Cell> cells;
+    };
+    std::vector<Further> further;
+    int storyVariable = 0;         // says to the script which entry it was started by; 0: there is only one
+    uint64_t firstScript = 0;      // where the exe has the name of the script a new game begins with
     int arrows = 0;                // 0: entries turn the pages
     Arrow back1, forth;            // to the first page, to the second one
     int music = 0;
@@ -98,6 +105,10 @@ DataTitleRules loopersTitleRules() {
         {0, Opens::Exit, 1680, 1622, 0, 182},
         {1, Opens::Gallery, 518, 1804, 0, 336},  {1, Opens::Music, 854, 2140, 0, 266},   {1, Opens::FirstPage, 1120, 2406, 0, 282},
     };
+    // Data: the name stands behind the chapters' names, as in LUNARiA.exe (0x1404970f0), and the script calls all chapters one
+    // after the other. (The first script of the archive, which LUNARiA.exe and Kanon.exe take, is the first chapter itself
+    // here: the game would end behind it.)
+    r.firstScript = 0x14043fb88;
     r.music = 100001;  // guess: the first track. Which one the title plays is in the code.
     r.whiteIntoScenario = false;  // guess: LUNARiA.exe's, the nearest exe in time
     return r;
@@ -116,13 +127,47 @@ DataTitleRules summerPocketsTitleRules() {
     r.entryHeight = 76;   // Data: the rows of the sheets
     r.entriesY = 801;     // guess: Kanon.exe's 534 of 720
     // fitted: the sheets are as wide as the screen and every row is centred, so an entry stands where it is on the sheet;
-    // a cell is the word and half the gap to its neighbours (80 dots in row 0, 90 in row 4). Row 0 is a new game's; the
-    // other rows: see the top of this file.
-    r.cells = {
+    // a cell is the word and half the gap to its neighbours.
+    using Cells = std::vector<DataTitleRules::Cell>;
+    const Cells extras = {
+        {1, Opens::Gallery, 420, 420, 4, 380}, {1, Opens::Music, 800, 800, 4, 330}, {1, Opens::Nothing, 1130, 1130, 4, 370},
+    };
+    const auto withExtras = [&extras](Cells cells) {
+        cells.insert(cells.end(), extras.begin(), extras.end());
+        return cells;
+    };
+    r.cells = withExtras({
         {0, Opens::Scenario, 176, 176, 0, 300}, {0, Opens::SaveLoad, 476, 476, 0, 279}, {0, Opens::Options, 755, 755, 0, 362},
         {0, Opens::Manual, 1117, 1117, 0, 360}, {0, Opens::Exit, 1477, 1477, 0, 268},
-        {1, Opens::Gallery, 420, 420, 4, 380},  {1, Opens::Music, 800, 800, 4, 330},    {1, Opens::Nothing, 1130, 1130, 4, 370},
+    });
+    // Data: the sheet has a row where a second story stands in the place of the first, one where a third does, and one with all
+    // three. The script behind a new game (its name stands among the title's strings) goes to the second story if variable 6004
+    // is 1 and to the third if it is 2, and no script ever sets it: so it comes from the title. The same script sets a variable
+    // at the end of each of the seven parts of the first story (12003 to 12006, 12573 to 12575), of the second (12007) and of
+    // the third (12008).
+    // guess: that a row follows as soon as the story before it is done.
+    r.storyVariable = 6004;
+    r.further = {
+        {{12008},
+         withExtras({
+             {0, Opens::Scenario, 175, 175, 3, 218, 0}, {0, Opens::Scenario, 393, 393, 3, 198, 1}, {0, Opens::Scenario, 591, 591, 3, 208, 2},
+             {0, Opens::SaveLoad, 799, 799, 3, 199},    {0, Opens::Options, 998, 998, 3, 282},     {0, Opens::Manual, 1280, 1280, 3, 279},
+             {0, Opens::Exit, 1559, 1559, 3, 187},
+         })},
+        {{12007},
+         withExtras({
+             {0, Opens::Scenario, 182, 182, 2, 289, 2}, {0, Opens::SaveLoad, 471, 471, 2, 280}, {0, Opens::Options, 751, 751, 2, 362},
+             {0, Opens::Manual, 1113, 1113, 2, 359},    {0, Opens::Exit, 1472, 1472, 2, 268},
+         })},
+        {{12003, 12004, 12005, 12006, 12573, 12574, 12575},
+         withExtras({
+             {0, Opens::Scenario, 185, 185, 1, 280, 1}, {0, Opens::SaveLoad, 465, 465, 1, 280}, {0, Opens::Options, 745, 745, 1, 362},
+             {0, Opens::Manual, 1107, 1107, 1, 360},    {0, Opens::Exit, 1467, 1467, 1, 268},
+         })},
     };
+    // Data: the name stands among the title's strings, between a page's and those of the developers' parts. (The first script of
+    // the archive is the developers' own menu here.)
+    r.firstScript = 0x1406fd928;
     r.arrows = 60088;
     // fitted: as Kanon.exe's arrows stand to its rows: one at the right end of the first page, one left of the second.
     r.back1 = {352, 805, {0, 0, 68, 68}, {0, 68, 68, 68}};
@@ -171,30 +216,55 @@ public:
         }
     }
     int startColour() const override { return rules_.whiteIntoScenario ? kWhite : kBlack; }
+    // guess: that it is told so late; the variable is empty again when a scenario starts, so it can't be before.
+    void scenarioStarted(const ItemSelect::Choice& choice) override {
+        if (rules_.storyVariable != 0 && choice.value2 != kUnset) engine_.script().setVariable(rules_.storyVariable, choice.value2);
+    }
 
 private:
     Task* taskOf(Opens opens) const;
+    const std::vector<DataTitleRules::Cell>& cellsNow() const;
+    std::u16string newGameScript() const;
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
 
     DataTitleRules rules_;
     PicturePointer<Image> underEntries_, overEntries_;
 };
 
+// The pages by their names (Data: in both exes; the second one of a pair is LOOPERS.exe's own). One that isn't there yet makes
+// an entry that can't be chosen, rather than no title.
 Task* DataTitleLook::taskOf(Opens opens) const {
+    const auto page = [this](const char* name, const char* older = nullptr) {
+        Task* task = older ? engine_.findTask(older) : nullptr;
+        return task ? task : engine_.findTask(name);
+    };
     switch (opens) {
         case Opens::Scenario: return &engine_.script();
-        case Opens::SaveLoad: return &engine_.saveLoad();
-        case Opens::Chapters: return &engine_.chapterSelect();
-        case Opens::Options: return &engine_.optionsMenu();
-        case Opens::Manual: return &engine_.manual();
+        case Opens::SaveLoad: return page("task::SaveLoad");
+        case Opens::Chapters: return page("task::ChapterSelect");
+        case Opens::Options: return page("task::Options", "task::ConfigWin");
+        case Opens::Manual: return page("task::Manual");
         case Opens::Exit: return &engine_.exit();
-        case Opens::Gallery: return &engine_.cgGallery();
-        case Opens::Music: return &engine_.music();
+        case Opens::Gallery: return page("task::CGGallery", "task::CGMode");
+        case Opens::Music: return page("task::Music", "task::MusicMode");
         case Opens::NextPage:
         case Opens::FirstPage:
         case Opens::Nothing: break;
     }
     return nullptr;
+}
+
+const std::vector<DataTitleRules::Cell>& DataTitleLook::cellsNow() const {
+    for (const auto& further : rules_.further) {
+        if (std::ranges::all_of(further.variables, [this](int number) { return variable(number) != 0; })) return further.cells;
+    }
+    return rules_.cells;
+}
+
+std::u16string DataTitleLook::newGameScript() const {
+    if (!engine_.exe || !identifyExe(*engine_.exe).knownBuild)
+        fail("Luca System: the script a new game begins with can't be read from this build of the exe");
+    return utf8ToUtf16(engine_.exe->string(rules_.firstScript));
 }
 
 // guess: the shape of Kanon.exe 0x14031d770.
@@ -226,7 +296,7 @@ void DataTitleLook::layOut() {
     overEntries_ = band(rules_.overEntries);
 
     const auto height = static_cast<int16_t>(rules_.entryHeight);
-    for (const auto& cell : rules_.cells) {
+    for (const auto& cell : cellsNow()) {
         while (static_cast<int>(list.pages.size()) <= cell.page) list.addPage();
         ItemSelect::Page& page = *list.pages[static_cast<size_t>(cell.page)];
         const auto cut = [&](int row) {
@@ -243,7 +313,8 @@ void DataTitleLook::layOut() {
         switch (cell.opens) {
             case Opens::Scenario:
                 item.choice.value = 0;
-                item.choice.text[0] = firstScript();
+                item.choice.value2 = cell.story;
+                item.choice.text[0] = newGameScript();
                 break;
             case Opens::SaveLoad:
             case Opens::Manual: item.choice.value = 1; break;
@@ -258,10 +329,10 @@ void DataTitleLook::layOut() {
             case Opens::Nothing:
                 // TODO SummerPocketsRB.exe: the records (the game's task RecordList). The entry is seen and can't be chosen.
                 item.choice.value = kUnset;
-                item.usable = false;
                 break;
             default: item.choice.value = 0; break;
         }
+        if (!item.choice.task && cell.opens != Opens::NextPage && cell.opens != Opens::FirstPage) item.usable = false;
         item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawEntry(one, cursor); };
     }
 

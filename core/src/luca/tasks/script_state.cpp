@@ -416,6 +416,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
     stateReady = false;
     if (marks.runMode == RunMarks::kNextWhole) noteRunModeOver();
     marks.runMode = RunMarks::kNone;
+    tellOthers();
     mainContext.textPending = false;
     mainContext.waits.skipScope = false;
     marks.scopeSkipped = 0;
@@ -695,6 +696,7 @@ void Script::endRestore() {
     fromSave = false;
     for (Task* task : engine_.tasks->scriptTasks())
         if (task) task->startedInState = false;
+    tellOthers();
 }
 
 // Kanon.exe 0x140207130, CARTAGRA.exe 0x14026c820: the notice of the jump back goes (0x1410b69f0, the dialog; its slot 10).

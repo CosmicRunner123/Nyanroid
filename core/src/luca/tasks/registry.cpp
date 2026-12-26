@@ -53,6 +53,10 @@
 #include "nyan/luca/tasks/manual_help.hpp"
 #define NYAN_LUCA_MANUAL_HELP 1
 #endif
+#if __has_include("nyan/luca/tasks/bgm_select.hpp")
+#include "nyan/luca/tasks/bgm_select.hpp"
+#define NYAN_LUCA_BGM_SELECT 1
+#endif
 #if __has_include("nyan/luca/tasks/cg_gallery.hpp")
 #include "nyan/luca/tasks/cg_gallery.hpp"
 #define NYAN_LUCA_CG_GALLERY 1
@@ -192,7 +196,11 @@ void makeTasks(Engine& engine, TaskSet& set) {
 #else
     lacks(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
 #endif
+#ifdef NYAN_LUCA_BGM_SELECT
+    set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
+#else
     lacks(engine, set, "task::BGMSelect");
+#endif
 #ifdef NYAN_LUCA_MUSIC
     set.music = make<Music>(engine, set, "task::Music");
     set.music->stage = stage;

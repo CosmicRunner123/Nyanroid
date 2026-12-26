@@ -54,7 +54,15 @@ if(BUILD_TESTING)
     tests/luca/slide_screen_tests.cpp tests/luca/options_page_tests.cpp tests/luca/scene_tasks_tests.cpp
     tests/luca/motion_tests.cpp tests/luca/image_tests.cpp tests/luca/image_update_tests.cpp
     tests/luca/image_draw_tests.cpp tests/luca/layer_tests.cpp tests/luca/item_select_tests.cpp
-    tests/luca/items_layout_tests.cpp tests/luca/item_select_draw_tests.cpp)
+    tests/luca/items_layout_tests.cpp tests/luca/item_select_draw_tests.cpp
+    tests/luca/context_tests.cpp
+    tests/luca/ev_scroll_tests.cpp
+    tests/luca/manual_tests.cpp
+    tests/luca/options_rows_tests.cpp
+    tests/luca/shortcut_menu_tests.cpp
+    tests/luca/title_specks_tests.cpp
+    tests/luca/title_text_tests.cpp
+    tests/luca/voice_adjust_tests.cpp)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
   target_include_directories(nyan_luca_tests PRIVATE core/src)
   add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)

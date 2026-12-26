@@ -301,4 +301,8 @@ private:
     OperandReader operands_;
 };
 
+// The value of an expression that has numbers, signs, brackets and operators only, as ScriptVm::evaluate() works it out; 0 if it
+// is empty or wrong. `used`: how far it was read. Kanon.exe 0x1400c0340 without an object for the other operands.
+int32_t plainExpression(std::u16string_view text, size_t& used);
+
 }  // namespace nyan::luca

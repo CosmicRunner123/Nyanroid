@@ -112,6 +112,26 @@ public:
     void setSkipText(std::u16string_view text);
     void setColours(uint32_t top, uint32_t bottom);  // 0x14021fc90
     void copyColours(const GuideButtons& from);      // 0x14021fd80
+    // ---- wanted by others (SaveLoad::openLook)
+    // Text, "/" and rings of the usable ones, box and texts of the grey ones, to be called behind setColours(), which sets the
+    // grey box too. Written out in Kanon.exe 0x1403102a0 and its like (+0x974, +0x980, +0x988),
+    // CARTAGRA.exe 0x140362e90 and LUNARiA.exe 0x1402fdef0 (Manual).
+    void setTextColours(const std::array<uint32_t, 3>& text, const std::array<uint32_t, 2>& greyBox, const std::array<uint32_t, 3>& greyText) {
+        text_ = text;
+        greyBox_ = greyBox;
+        greyText_ = greyText;
+    }
+    // The widths of a hint that is there, as add() takes them. LUNARiA.exe 0x14021bd30.
+    void setWidths(int id, const std::array<int, 3>& widths);
+    // Everything a page can paint a row in; CARTAGRA.exe 0x1403baac0 and LUNARiA.exe 0x14034d270 write the fields themselves.
+    struct Look {
+        std::array<uint32_t, 2> box{}, over{}, shine{};
+        std::array<uint32_t, 3> text{};
+        std::array<uint32_t, 2> greyBox{};
+        std::array<uint32_t, 3> greyText{};
+        int radius = 0;
+    };
+    void setLook(const Look& look);
 
     // The far end of the row: for a row at the left its right edge. `language` -1 = the current one. Kanon.exe 0x140220300,
     // CARTAGRA.exe 0x140285ab0.

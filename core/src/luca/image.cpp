@@ -2004,6 +2004,7 @@ void ImageRef::refer(Image& other) {
 // Kanon.exe 0x140126400, CARTAGRA.exe 0x140182180, LUNARiA.exe 0x140121bc0, AIR.exe 0x140125cf0.
 void ImageRef::follow(Image& other) {
     source = &other;
+    ofRender_ = nullptr;
     picture = other.picture;
     extra = other.extra;
     extra2 = other.extra2;
@@ -2020,6 +2021,21 @@ void ImageRef::follow(Image& other) {
     loadedNow = other.loadedNow;
 }
 
+void ImageRef::follow(const RenderPicture& other) {
+    source = nullptr;
+    ofRender_ = &other;
+    extra = extra2 = 0;
+    languages = 0;
+    onlyLanguage = -1;
+    texture = extras = nullptr;
+    width = other.shownWidth;
+    height = other.shownHeight;
+    sourceX = other.sourceX;
+    sourceY = other.sourceY;
+    sourceWidth = other.sourceWidth;
+    sourceHeight = other.sourceHeight;
+}
+
 // Kanon.exe 0x140126520.
 bool ImageRef::load(bool now) { return source && source->load(now); }
 
@@ -2029,6 +2045,7 @@ void ImageRef::drop() {
     languages = 0;
     onlyLanguage = -1;
     source = nullptr;
+    ofRender_ = nullptr;
     texture = extras = nullptr;
     width = height = 0.0f;
     params.depthMode = -1;

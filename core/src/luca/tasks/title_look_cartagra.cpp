@@ -4,16 +4,16 @@
 //
 // cStartEffect's own parts (CARTAGRA.exe's is far larger than the others') are members here, with their offsets in it.
 //
-// NOT PORTED YET, each named again where it belongs:
-//  - the specks: 550 objects of 0x120 bytes (made by 0x1403cec00, set up by 0x1403ced70, moved by 0x1403cf130, drawn by
-//    0x1403cf640), the title's +0x197c8.
+// NOT PORTED, each named again where it belongs, for nothing in the game reaches them:
 //  - 0x140392120, an entry's fade while the pages slide: only for entries that stand below each other, which these don't.
 //  - the half of 0x140387b70 for an entry with a text on it: no entry has one.
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <vector>
 
+#include "nyan/luca/config_file.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
@@ -21,7 +21,6 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/input.hpp"
-#include "nyan/luca/options.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/app.hpp"
@@ -38,6 +37,7 @@
 #include "nyan/luca/tasks/start_effect.hpp"
 #include "nyan/luca/tasks/title_look.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
+#include "nyan/luca/tasks/title_specks.hpp"
 #include "nyan/luca/text_object.hpp"
 
 namespace nyan::luca {
@@ -125,7 +125,20 @@ void setScale(Image& image, float s, float centreX, float centreY) {
 
 class CartagraTitleLook final : public TitleLook {
 public:
-    explicit CartagraTitleLook(TitleMenu& title) : TitleLook(title), middle_(title.engine()) {}
+    explicit CartagraTitleLook(TitleMenu& title)
+        : TitleLook(title),
+          middle_(title.engine()),
+          speckPicture_(title.engine()),
+          random_(static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count())),
+          speckRandom_(random_.next()),
+          under_(title.engine()),
+          intro_(title.engine()),
+          introOver_(title.engine()),
+          introRender_(title.engine()),
+          noticeRender_(title.engine()),
+          notice_(title.engine()) {
+        speckPicture_.noAutoLink = true;
+    }
 
     // 0x140385850. (Two voices may follow, as in the others.)
     void listFiles(FileList& files) override {
@@ -143,16 +156,15 @@ public:
         files.add(FileKind::Music, kMusic[static_cast<size_t>(now)]);
     }
 
-    // In 0x14038aaa0: the specks are made here, and slot 26 (0x14038de10) lets go of them.
-    void mainBegins() override {
-        // TODO: the specks, see the head of the file.
-    }
+    // In 0x14038aaa0: the specks are made here, none of them in use, and slot 26 (0x14038de10) lets go of them.
+    void mainBegins() override { specks_ = std::make_unique<TitleSpecks>(); }
+    void ended() override { specks_.reset(); }
 
     // In 0x14038d680.
     void draw() override {
         title_.back.draw();
         if (state() != 1 && !title_.startEffect().startedWithParents() && !title_.drawingRender()) {
-            // TODO: the specks, in one batch of the picture kSpeck (0x14016e230, 0x1401a9b50, 0x1403cf640, 0x1401a9d50).
+            drawSpecks();
         }
         middle_.draw();
         if (title_.itemsShown && listShows() && !title_.list.pages.empty()) title_.list.draw(255);
@@ -160,8 +172,14 @@ public:
         // (Two more fades follow, +0x6730 and +0x67b8, which nothing ever starts.)
     }
 
-    // In 0x14038d5b0: TODO: every speck that is in use moves (0x1403cf130).
-    void prepareDraw() override {}
+    // In 0x14038d5b0.
+    void prepareDraw() override {
+        if (!specks_) return;
+        // fitted: the exe asks for the picture only when it lays the title out (0x140385a20), and nothing was found that takes
+        // it if its file comes later; the specks would be missing until a page has been opened.
+        if (!speckPicture_.hasPicture() && speckPicture_.picture != 0) speckPicture_.open(kSpeck);
+        specks_->step(speckFrame());
+    }
 
     int music() override { return kMusic[static_cast<size_t>(state())]; }  // also 0x14038e6e0
     // In 0x14038aaa0. The first time StartEffect starts it.
@@ -185,18 +203,14 @@ public:
 
     void layOut() override;  // 0x140385a20
 
-    // TODO: 0x140388a40 is not ported. This is only what the title's own fiber waits for, in the order the other games have
-    // it; nothing of what CARTAGRA.exe shows before its title is here.
-    void appear(StartEffect& effect) override {
-        Image* cover = effect.pictures.open(engine_.screen().coveringPicture() == kWhite ? kWhite : kBlack);
-        if (cover) cover->show();
-        colourFadesOff();
-        effect.stage = 1;
-        do yield();
-        while (effect.stage == 1);
-        effect.pictures.unlink();
-        effect.done = true;
-    }
+    // StartEffect lets the title be used by itself, after a time (see appear()): MAIN (0x14038aaa0) doesn't tell it, as the
+    // others do, that the title has been laid out.
+    void coverReady() override {}
+    void effectStarts(StartEffect&) override { introHasSpecks_ = title_.firstTime; }  // in 0x1403889c0
+    void appear(StartEffect& effect) override;         // 0x140388a40
+    void prepareEffect(StartEffect& effect) override;  // 0x14038a3c0
+    void drawEffect(StartEffect& effect) override;     // 0x14038a6c0
+    void effectEnds(StartEffect& effect) override { effectDown(effect); }
 
     // In 0x14038aaa0: while StartEffect is past the covered screen the list is held by its second word of flags, before that
     // it begins anew in every frame.
@@ -241,6 +255,17 @@ private:
     void playSystem(int id);
     int strength(ItemSelect::Item& item);
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
+    void drawSpecks();
+    TitleSpeck::Frame speckFrame() {
+        return {engine_.clock->now(), engine_.clock->units(), engine_.width, engine_.height, &speckRandom_};
+    }
+    static PicturePointer<Image> openIn(ImageList& in, int id) {
+        Image* picture = in.open(id);
+        return picture ? in.track(*picture) : PicturePointer<Image>{};
+    }
+    void drawNotice(const StartEffect& effect);
+    bool goOn() const;
+    void effectDown(StartEffect& effect);
 
     ImageList middle_;                          // +0x3680: between the background and the entries
     std::array<PicturePointer<Image>, 3> name_;  // +0x4188: by language
@@ -250,7 +275,24 @@ private:
     std::array<PicturePointer<Image>, 2> groundParts_;  // +0x6650, +0x6688 (+0x6618 is the ground once more)
     std::vector<ItemSelect::Where> places_;      // +0x3408
     Fader<int> rowsFade_;                        // +0x27000: of the entries that leave the title, while the pages change
-    Fader<int> fade6868_;                        // +0x6868: 255 when the title is laid out; TODO: read by the parts not ported
+    Fader<int> fade6868_;                        // +0x6868: 255 when the title is laid out; nothing was found that reads it
+
+    std::unique_ptr<TitleSpecks> specks_;  // +0x197c8
+    Image speckPicture_;                   // +0x176d0
+    RandomGenerator random_;               // +0x15f8c
+    RandomGenerator speckRandom_;          // 0x1418993e0, which the exe's snow (cSnow) uses, too
+
+    // ---- StartEffect's: offsets in it. Its list +0xf60 is StartEffect::pictures, over everything.
+    ImageList under_;                   // +0xd08
+    ImageList intro_, introOver_;       // +0x11b8, +0x1410: state 1 only: the picture behind the notice and the notice
+    RenderPicture introRender_;         // +0x1898: the two and the specks between them, which go as one
+    Fader<int> introFade_;              // +0x3b68: how strong that is; 0 = it isn't used
+    RenderPicture noticeRender_;        // +0x4440: the notice's letters, white on black: the mask of noticePicture_
+    Text notice_;                       // +0x3c78
+    Language noticeLanguage_{};         // +0x4438: the one it was drawn in
+    std::array<std::u16string, 3> noticeTexts_;  // +0x3bf0
+    bool introHasSpecks_ = false;       // +0x3b65
+    PicturePointer<Image> groundCopy_, introPicture_, noticePicture_;  // +0x1710, +0x1748, +0x1780
 };
 
 // The entries are drawn while the title opens or runs, and into the picture that stands in for it. (+0xd50, which the
@@ -277,11 +319,7 @@ int CartagraTitleLook::strength(ItemSelect::Item& item) {
 void CartagraTitleLook::layOut() {
     ItemSelect& list = title_.list;
     const size_t now = static_cast<size_t>(state());
-    const auto open = [](ImageList& in, int id) {
-        PicturePointer<Image> pointer;
-        if (Image* picture = in.open(id)) pointer = in.track(*picture);
-        return pointer;
-    };
+    const auto open = openIn;
 
     title_.ground = open(title_.back, kGrounds[now]);
     if (title_.ground) title_.ground->show();
@@ -412,7 +450,8 @@ void CartagraTitleLook::layOut() {
         // (The exe opens the ground a second time first, +0x6618.)
         for (size_t i = 0; i < groundParts_.size(); ++i) groundParts_[i] = open(title_.back, kGroundParts[i]);
     }
-    // TODO: the specks' picture kSpeck (+0x176d0, 0x140160d10) and their first places, see the head of the file.
+    speckPicture_.open(kSpeck);
+    if (specks_) specks_->place(speckFrame(), random_);
     fade6868_.put(255);
 }
 
@@ -483,6 +522,175 @@ void CartagraTitleLook::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cu
         over->draw(strength(item));
         pressed->draw(list.decided == ItemSelect::kNothing ? list.glow(cursor) * strength(item) / 0xff : strength(item));
     }
+}
+
+void CartagraTitleLook::drawSpecks() {
+    if (!specks_) return;
+    speckPicture_.prepare();
+    specks_->draw(*engine_.canvas, speckPicture_.params, engine_.clock->now(), engine_.motion, engine_.motionRules);
+}
+
+// ---- StartEffect
+
+// Decide and what else leads to the next message, or a tap.
+bool CartagraTitleLook::goOn() const {
+    const Input& input = *engine_.input;
+    return input.keys.isPressed(Action::GoOn) || input.keys.isPressed(Action::NextWholeMessage) || input.pointers.tapped();
+}
+
+// In 0x140388a40, and again in 0x14038a3c0 when the language has changed: the notice in the middle of a black picture.
+void CartagraTitleLook::drawNotice(const StartEffect& effect) {
+    const int language = static_cast<int>(engine_.language);
+    const bool english = language == 1;
+    noticeRender_.begin();
+    engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(effect.width), static_cast<float>(effect.height), 0xff000000, kModeNormal);
+    notice_.create(effect.width, kNoticeLines, 0);
+    notice_.lineSpacing = kNoticeSpacing;
+    notice_.size = notice_.baseSize = english ? kNoticeSizeEnglish : kNoticeSize;
+    const FontStore& fonts = *engine_.fonts;
+    const TextFont* font = language == 2 ? fonts.systemFont(kNoticeSize, true) : nullptr;
+    notice_.font = font ? font : fonts.systemFont(english ? kNoticeSizeEnglish : kNoticeSize);
+    notice_.centred = true;
+    notice_.setRawText(noticeTexts_[static_cast<size_t>(languageWithText(noticeTexts_, language))], -1);
+    notice_.x = 0;
+    notice_.y = (effect.height - notice_.textHeight()) / 2;
+    notice_.draw(255);
+    noticeRender_.end();
+    noticeLanguage_ = engine_.language;
+}
+
+// The first time the notice stands over a picture (state 1: both with specks between them) before the title is seen; else only
+// the colour that covers the screen goes, and the title's ground slower than that. The exe's number for the developers at the
+// end (0x14038e980) is left out.
+void CartagraTitleLook::appear(StartEffect& effect) {
+    const int now = state();
+    const bool first = title_.firstTime;
+    FrameClock& clock = *engine_.clock;
+    PicturePointer<Image> cover = openIn(effect.pictures, engine_.screen().coveringPicture() == kWhite ? kWhite : kBlack);
+    if (cover) cover->show();
+    introFade_.put(0);
+    if (noticeTexts_[0].empty()) {  // 0x140388730
+        for (size_t i = 0; i < kNotice.size(); ++i) noticeTexts_[i] = utf8ToUtf16(engine_.exe->string(kNotice[i]));
+    }
+    drawNotice(effect);
+
+    groundCopy_.reset(), introPicture_.reset(), noticePicture_.reset();
+    const bool alone = now == 1 && first;  // the notice and its picture are drawn into introRender_
+    if (!alone) groundCopy_ = openIn(under_, now == 0 ? kGrounds[0] : now == 1 ? kState1Picture : kGrounds[2]);
+    if (first) {
+        introPicture_ = openIn(alone ? intro_ : under_, kIntro1);
+        noticePicture_ = openIn(alone ? introOver_ : effect.pictures, kIntro2);
+        if (noticePicture_) {
+            noticePicture_->maskRender = &noticeRender_;
+            noticePicture_->maskIndex = 0;
+            noticePicture_->maskKind = static_cast<int16_t>(MaskKind::Fixed);
+            noticePicture_->maskIsTask = false;
+        }
+        if (alone) introFade_.put(255);
+    } else if (groundCopy_) {
+        groundCopy_->show();
+        groundCopy_->alpha.delay = kGroundStays;
+        groundCopy_->fadeOut(kGroundFalls);
+    }
+    clock.countNextAsOne();
+    colourFadesOff();
+    effect.stage = 1;
+    if (cover) cover->fadeOut(kCoverFalls);
+
+    if (first) {
+        if (groundCopy_) groundCopy_->show();
+        if (introPicture_) introPicture_->show();
+        if (noticePicture_) {
+            noticePicture_->alpha.delay = kNoticeWaits;
+            noticePicture_->show(kNoticeRises);
+        }
+        // The first key makes the notice stand there at once, the next one ends it.
+        bool skipped = false;
+        for (const double from = clock.counter(); clock.counter() - from < kNoticeStays; yield()) {
+            if (!goOn()) continue;
+            if (!fading(noticePicture_.get())) {
+                skipped = true;
+                break;
+            }
+            noticePicture_->alpha.look(engine_.motion, engine_.motionRules);
+            noticePicture_->alpha.finish();
+        }
+        title_.playTrack(music(), kMusicDelayFirst[static_cast<size_t>(state())]);
+        if (noticePicture_) noticePicture_->fadeOut(skipped ? kNoticeFallsSkipped : kNoticeFalls);
+        introFade_.look(engine_.motion, engine_.motionRules);
+        if (introFade_.value() != 0) {
+            introFade_.delay = kIntroStays;
+            introFade_.fall(kIntroFalls, engine_.motionRules);
+            for (;; yield()) {
+                introFade_.look(engine_.motion, engine_.motionRules);
+                if (!introFade_.busy()) break;
+            }
+            if (specks_) specks_->fall(1, engine_.motionRules);
+        } else {
+            if (introPicture_) {
+                introPicture_->alpha.delay = kIntroStays;
+                introPicture_->fadeOut(kIntroFalls);
+            }
+            while (fading(introPicture_.get())) yield();
+        }
+        if (groundCopy_) groundCopy_->fadeOut(kGroundFalls);
+    }
+
+    if (engine_.options && engine_.options->snapPointer == 2 && !title_.list.pages.empty()) title_.list.pages[0]->putMouseOnCursor(false);
+    const double from = clock.counter();
+    while (fading(groundCopy_.get()) || fading(cover.get())) {
+        // Usable before all of it is gone; a key then ends the rest.
+        const double since = clock.counter() - from;
+        if (since > (first ? kUsableAfterIntro : kUsableAfter)) {
+            effect.done = true;
+            if (effect.stage == 1 && (!first || since >= kEntriesAfterIntro)) effect.stage = 2;
+            if (goOn()) {
+                engine_.input->keys.use(engine_.input->keys.held);
+                engine_.input->pointers.use();
+                break;
+            }
+        }
+        yield();
+    }
+    effect.done = true;
+    effectDown(effect);
+}
+
+// Slot 3.
+void CartagraTitleLook::prepareEffect(StartEffect& effect) {
+    if (engine_.language != noticeLanguage_) drawNotice(effect);
+    introFade_.look(engine_.motion, engine_.motionRules);
+    if (introFade_.value() != 0) {
+        introRender_.begin();
+        intro_.draw();
+        if (introHasSpecks_) drawSpecks();
+        introOver_.draw();
+        introRender_.end();
+    }
+    introFade_.stepOwn(engine_.motion, engine_.motionRules);
+}
+
+// Slot 18.
+void CartagraTitleLook::drawEffect(StartEffect& effect) {
+    under_.draw();
+    introFade_.look(engine_.motion, engine_.motionRules);
+    if (const int strong = introFade_.value(); strong != 0) {
+        introRender_.drawPlain(strong);
+    } else if (state() != 1) {
+        drawSpecks();
+    }
+    effect.pictures.draw();
+}
+
+// 0x14038a7b0: at the end of MAIN and as its slot 25.
+void CartagraTitleLook::effectDown(StartEffect& effect) {
+    under_.unlink();
+    effect.pictures.unlink();
+    intro_.unlink();
+    introOver_.unlink();
+    introRender_.release();
+    noticeRender_.release();
+    notice_.unlink();
 }
 
 }  // namespace

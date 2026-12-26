@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -633,6 +634,17 @@ void expressions() {
         const int32_t got = vm.evaluate(text);
         if (got != value) std::printf("  %s: %d, not %d\n", utf16ToUtf8(text).c_str(), got, value);
         CHECK(got == value);
+    }
+
+    // Without a script (the widths of choices): the values and places are Kanon.exe's 0x1400c0340.
+    const std::tuple<std::u16string_view, int32_t, size_t> plain[] = {
+        {u"120]abc", 120, 3}, {u"10-2*3+4]abc", 0, 8}, {u"1 + -2 * 3]abc", -5, 10}, {u"!0+4]abc", 5, 4}, {u"0x20>>1]abc", 64, 7},
+        {u"7/0]abc", 0, 3},   {u"(5]abc", 0, 2},       {u"", 0, 0},                 {u"]abc", 0, 0},     {u"$94*2]abc", 0, 0},
+    };
+    for (const auto& [text, value, end] : plain) {
+        size_t used = 99;
+        CHECK_EQ(plainExpression(text, used), value);
+        CHECK_EQ(used, end);
     }
 
     bench.machine.strings.names[0] = {u"Abc", u"English", u""};

@@ -734,6 +734,9 @@ public:
     Pointers pointers;
     // The last one used. The exes start with the mouse; without one the platform sets Touch.
     Device device = Device::Mouse;
+    // FrameClock::counter() of the frame in which a list last put the mouse on its cursor: one list does it in a frame.
+    // Kanon.exe 0x14170c758, LUNARiA.exe 0x1417888a0, CARTAGRA.exe 0x14189db88 (ItemSelect::hover()).
+    double listPutMouseAt = 0.0;
     // Not to switch to this one; -1 = none. The text box of CARTAGRA.exe keeps typing from counting as the keyboard.
     int ignoredDevice = -1;
     // The player did something in this frame: the time without input begins again.

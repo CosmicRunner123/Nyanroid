@@ -7,6 +7,7 @@
 // options_menu.cpp:       the task itself, and the pages Basic, Touch and Text 1 (Kanon.exe 0x140302200 to 0x140308900)
 // options_menu_lunaria.cpp: what only LUNARiA.exe does (0x1402ff240 to 0x140305d30): its rules, its turn buttons, the names of
 //                         the pictures it brings into memory beforehand
+// options_menu_cartagra.cpp: the same for CARTAGRA.exe (0x140363f30 to 0x140373390), and how it draws the rows
 // options_menu_pages.cpp: the pages Text 2, Sound, Voice, Keyboard, Mouse and System, and what the settings of keys, mouse and
 //                         touch do to the input (Kanon.exe 0x140308900 to 0x14030f3a0)
 
@@ -135,6 +136,7 @@ struct OptionsMenuRules {
     bool swipeNeedsTop = false;              // a page that is scrolled down isn't closed by a swipe
     bool stopsRunningAtStart = false;        // skipping and going back end when it opens from the game
     bool mouseTakesNoRow = false;            // with a mouse no row is selected when it opens
+    bool shortcutsRow = false;               // on the page Basic a row opens the window for the shortcut menu
     bool aloneOverMessage = false;            // called by the message window it slides in alone
 
     // ---- the notes under the rows
@@ -170,6 +172,10 @@ struct OptionsMenuRules {
     std::array<int, 6> voicePage{};          // +0x264cc to +0x264dc and +0x264e4
 };
 OptionsMenuRules optionsMenuRulesFor(LucaGame game);
+// CARTAGRA.exe's: the numbers in the first, the functions that draw the rows in the second, with the picture of the sliders'
+// knob (options_menu_cartagra.cpp).
+void optionsMenuRulesOfCartagra(OptionsMenuRules& rules);
+void cartagraDrawing(OptionsDrawing& look, Services& services, Image& knob);
 // LUNARiA.exe's, but for `look` (options_menu_lunaria.cpp).
 void optionsMenuRulesOfLunaria(OptionsMenuRules& rules);
 
@@ -281,6 +287,15 @@ private:
     // The name of a picture for onLongStep(), with the platform's word and the screen's width in it. LUNARiA.exe 0x1402ff2b0.
     std::string longStepName(uint32_t where) const;
     void drawTab(ItemSelect::Item& item);         // 0x14030ecd0, CARTAGRA.exe 0x1403725b0, LUNARiA.exe 0x14030dc30, AIR.exe 0x140302100
+    void placeTurnButtonsOfCartagra();            // 0x140365120, with their own picture
+    struct TurnPlaces {
+        std::array<int, 2> back{}, on{};
+        std::array<ItemCut, 2> cut{};
+    };
+    static TurnPlaces turnPlacesOfCartagra(const OptionsLayout& layout, int height, float pictureWidth);
+    void openTabsOfCartagra();                    // in 0x1403641a0: the tabs' and the sample window's pictures
+    // The row for the shortcut menu opens the window in which the player fills it. 0x140366d40 from 0x14036808b on.
+    void openShortcuts(OptionsPage& page);
     void drawTurnButton(ItemSelect::Item& item);  // 0x14030ec20, CARTAGRA.exe 0x1403724c0, LUNARiA.exe 0x14007d6e0
     int shownTab() const;
     bool mayClose();

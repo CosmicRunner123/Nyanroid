@@ -19,6 +19,7 @@ namespace nyan::luca {
 class Image;
 class PictureEffects;
 class RenderPicture;
+struct SepiaTone;
 class ImageLayer;
 class Layer;
 
@@ -101,14 +102,19 @@ struct CustomMoveState {
     std::string text;      // +0xce8
 };
 
-// LUNARiA.exe's own moves by number, as far as they are ported (custom_moves_lunaria.cpp; the table is LUNARiA.exe
+// LUNARiA.exe's own moves by number (custom_moves_lunaria.cpp, custom_moves_lunaria2.cpp; the table is LUNARiA.exe
 // 0x1402e4bd0). A move there keeps a float clock in CustomMoveState::work.
 std::map<int, std::shared_ptr<const CustomMove>> lunariaCustomMoves();
 // The numbers from 207 on (custom_moves_lunaria2.cpp); lunariaCustomMoves() calls it.
 void addLunariaCustomMoves2(std::map<int, std::shared_ptr<const CustomMove>>& moves);
-// Whether CUSTOMMOVE writes this number into the picture's record of the scene (LUNARiA.exe 0x1402e4bd0); every other
-// number clears the record's. `data`: the command's parameter, which number 1001 asks.
-bool lunariaCustomMoveIsRecorded(int id, int64_t data);
+// Whether that table has the number at all; one it lacks leaves the move that runs alone.
+bool lunariaHasCustomMove(int id);
+// Whether CUSTOMMOVE writes the number into the record of the scene (LUNARiA.exe 0x1402e4bd0); every other number clears the
+// record's. PicturesOnly: for a layer the exe writes to a picture's place all the same (exe slip): with no group, layer
+// n >= 10 falls on picture n - 10 counted through the groups, a lower one in front of the records. `data`: the command's
+// parameter, which number 1001 asks.
+enum class CustomMoveRecording : uint8_t { None, PicturesOnly, PicturesAndLayers };
+CustomMoveRecording lunariaCustomMoveRecording(int id, int64_t data);
 
 // The global objects that only pictures and layers use. One for each running game; it has to be there before the first
 // picture is made and outlive them all.
@@ -160,18 +166,22 @@ public:
     // of its kind (EffectRules::maskTaskKind; empty where that is 0). CARTAGRA.exe 0x14017ace0, LUNARiA.exe 0x14011b210, AIR.exe 0x14011f050.
     std::function<RenderPicture*(int number)> maskTask;
 
+    // What LUNARiA.exe's custom moves reach besides their picture (custom_moves_lunaria2.cpp); set by the engine, empty = left out.
+    // The shown scene's picture 0 of group 0 (number 267 turns with it, [0x141375120]), and the script's sepia colours, which
+    // number 1004 sets with the canvas' ([0x141567098] on).
+    std::function<const Image*()> firstPicture;
+    std::function<void(const SepiaTone&)> scriptSepia;
+
     // Lists the scripts set: SPLINE_SET, SHAKELIST_SET (Kanon.exe 0x14109e250, 0x1410a9dd0).
     std::map<int, std::vector<SplineEntry>> splines;
     std::map<int, std::vector<SplineEntry>> shakeLists;
     // CUSTOMMOVE's, by number. With ImageRules::breathesByCustomMove the constructor puts number 5 here.
-    // TODO: of LUNARiA.exe's 77 (the table in 0x1402e4bd0) only numbers 1 and 5 are ported: lunariaCustomMoves() in
-    // custom_moves_lunaria.cpp, whose head lists the rest by address. Summer Pockets' (0..208, 34 of them used) and LOOPERS'
-    // lie in encrypted code. Whoever makes an ImageWorld for LUNARiA puts lunariaCustomMoves() here; for the other two the
-    // list stays empty.
+    // The engine puts lunariaCustomMoves() here for LUNARiA.
+    // TODO: Summer Pockets' (0..208, 34 of them used) and LOOPERS' lie in encrypted code; the list stays empty for them.
     std::map<int, std::shared_ptr<const CustomMove>> customMoves;
     // The C runtime's rand() of the engine's thread (LUNARiA.exe 0x140407d1c: seed * 0x343fd + 0x269ec3, bits 16 to 30; it
-    // starts at 1; guess: nothing seeds it, srand was not looked for). LUNARiA.exe's custom moves draw from it
-    // (custom_moves_lunaria2.cpp); its weather and particles do, too.
+    // starts at 1, and no other code writes the seed: the exe has no srand). LUNARiA.exe's custom moves draw from it
+    // (custom_moves_lunaria2.cpp); its weather and particles (0x140360e80 to 0x140368830) do, too.
     uint32_t crtRandSeed = 1;
 
     // The picture Image::swapWith() copies through. It is never made anew (Kanon.exe 0x14170c920), so what copyFrom() does not

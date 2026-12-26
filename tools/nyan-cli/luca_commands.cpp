@@ -436,9 +436,6 @@ int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
 
 // ---- the engine without a window -------------------------------------------------------------------------------------
 
-#ifdef NYAN_LUCA_ENGINE
-// TODO(luca integrator): the engine's own source isn't there yet. Once core/src/luca/engine.cpp is in the build, define
-// NYAN_LUCA_ENGINE for this file, and later take the #ifdef out.
 class HeadlessHost final : public EngineHost {
 public:
     explicit HeadlessHost(DisplayTime& time) : time_(time) {}
@@ -509,11 +506,6 @@ int cmdRun(const std::string& dir, uint64_t frames, int language, const std::str
     std::printf("%llu frames, %zu passes%s\n", static_cast<unsigned long long>(done), host.passes(), host.over ? ", the game ended itself" : "");
     return 0;
 }
-#else
-int cmdRun(const std::string&, uint64_t, int, const std::string&) {
-    fail("this nyan-cli was built without the Luca System engine (NYAN_LUCA_ENGINE)");
-}
-#endif
 
 std::optional<int> run(const std::vector<std::string>& args) {
     const std::string& cmd = args[0];

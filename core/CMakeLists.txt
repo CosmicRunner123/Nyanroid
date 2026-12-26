@@ -234,6 +234,104 @@ add_library(nyan_core STATIC
   src/luca/tasks/extra_base.cpp
   src/luca/tasks/back_to_title.cpp
   src/luca/tasks/log_voice.cpp
+  src/luca/context.cpp
+  src/luca/context_save.cpp
+  src/luca/custom_moves_lunaria.cpp
+  src/luca/custom_moves_lunaria2.cpp
+  src/luca/engine.cpp
+  src/luca/menu_voice.cpp
+  src/luca/music_tracks.cpp
+  src/luca/options_page_draw.cpp
+  src/luca/options_page_rows.cpp
+  src/luca/options_rows.cpp
+  src/luca/rumble.cpp
+  src/luca/save_text.cpp
+  src/luca/siglus_draw.cpp
+  src/luca/skipping.cpp
+  src/luca/stage.cpp
+  src/luca/title_text.cpp
+  src/luca/tasks/all_out.cpp
+  src/luca/tasks/app.cpp
+  src/luca/tasks/bgm_select.cpp
+  src/luca/tasks/boot_logo.cpp
+  src/luca/tasks/cg_gallery.cpp
+  src/luca/tasks/cg_gallery_pages.cpp
+  src/luca/tasks/chapter_select.cpp
+  src/luca/tasks/clear_save.cpp
+  src/luca/tasks/commands_flow.cpp
+  src/luca/tasks/commands_flow2.cpp
+  src/luca/tasks/commands_scene.cpp
+  src/luca/tasks/custom_select.cpp
+  src/luca/tasks/dialog.cpp
+  src/luca/tasks/dialog_texts.cpp
+  src/luca/tasks/ending_list.cpp
+  src/luca/tasks/ev_scroll.cpp
+  src/luca/tasks/exit.cpp
+  src/luca/tasks/extra_base_look.cpp
+  src/luca/tasks/extra_look.cpp
+  src/luca/tasks/extra_look_cartagra.cpp
+  src/luca/tasks/extra_look_list.cpp
+  src/luca/tasks/language_indicator.cpp
+  src/luca/tasks/language_list.cpp
+  src/luca/tasks/manual.cpp
+  src/luca/tasks/manual_help.cpp
+  src/luca/tasks/manual_help_draw.cpp
+  src/luca/tasks/message_buttons.cpp
+  src/luca/tasks/message_log.cpp
+  src/luca/tasks/message_log_lines.cpp
+  src/luca/tasks/message_log_wide.cpp
+  src/luca/tasks/message_look.cpp
+  src/luca/tasks/message_look_cartagra.cpp
+  src/luca/tasks/message_look_common.cpp
+  src/luca/tasks/message_look_kanon.cpp
+  src/luca/tasks/message_look_lunaria.cpp
+  src/luca/tasks/message_win.cpp
+  src/luca/tasks/message_win_draw.cpp
+  src/luca/tasks/message_win_input.cpp
+  src/luca/tasks/message_win_main2.cpp
+  src/luca/tasks/message_win_show.cpp
+  src/luca/tasks/message_win_text.cpp
+  src/luca/tasks/movie.cpp
+  src/luca/tasks/movies.cpp
+  src/luca/tasks/music.cpp
+  src/luca/tasks/options_menu.cpp
+  src/luca/tasks/options_menu_cartagra.cpp
+  src/luca/tasks/options_menu_lunaria.cpp
+  src/luca/tasks/options_menu_pages.cpp
+  src/luca/tasks/page_render.cpp
+  src/luca/tasks/registry.cpp
+  src/luca/tasks/run_marks.cpp
+  src/luca/tasks/save_data_man.cpp
+  src/luca/tasks/save_load.cpp
+  src/luca/tasks/save_load_draw.cpp
+  src/luca/tasks/scenario_select.cpp
+  src/luca/tasks/screen.cpp
+  src/luca/tasks/screen_draw.cpp
+  src/luca/tasks/screen_requests.cpp
+  src/luca/tasks/script_ahead.cpp
+  src/luca/tasks/script_frame.cpp
+  src/luca/tasks/script_loop.cpp
+  src/luca/tasks/script_rules.cpp
+  src/luca/tasks/script_show2.cpp
+  src/luca/tasks/script_state.cpp
+  src/luca/tasks/script_state2.cpp
+  src/luca/tasks/select_win.cpp
+  src/luca/tasks/shortcut_menu.cpp
+  src/luca/tasks/start_effect.cpp
+  src/luca/tasks/system_menu.cpp
+  src/luca/tasks/text_sample.cpp
+  src/luca/tasks/title_look.cpp
+  src/luca/tasks/title_look_air.cpp
+  src/luca/tasks/title_look_cartagra.cpp
+  src/luca/tasks/title_look_data.cpp
+  src/luca/tasks/title_look_kanon.cpp
+  src/luca/tasks/title_look_lunaria.cpp
+  src/luca/tasks/title_menu.cpp
+  src/luca/tasks/title_movie.cpp
+  src/luca/tasks/title_specks.cpp
+  src/luca/tasks/trophy.cpp
+  src/luca/tasks/voice_adjust.cpp
+  src/luca/tasks/wall_paper_popup.cpp
   src/third_party_impl.cpp
 )
 
@@ -276,18 +374,13 @@ set_source_files_properties(src/cs2/particle.cpp PROPERTIES COMPILE_OPTIONS "-ff
 set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Innocent Grey's tweens and animated sprites: the Script.dlls' x87 double operations, unfused.
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-# Luca System's movements, clock and gestures: the exes' SSE float operations, unfused.
-set_source_files_properties(src/luca/image_motion.cpp src/luca/frame_clock.cpp src/luca/input.cpp
-                            src/luca/render_picture.cpp src/luca/picture_effects.cpp src/luca/thumbnail.cpp
-                            src/luca/parts.cpp src/luca/text_object.cpp src/luca/guide_buttons.cpp
-                            src/luca/slide_screen.cpp src/luca/options_page.cpp src/luca/spline.cpp
-                            src/luca/image.cpp src/luca/image_update.cpp src/luca/image_draw.cpp
-                            src/luca/image_layer.cpp src/luca/image_list.cpp src/luca/item_select.cpp
-                            src/luca/item_select_main.cpp src/luca/item_select_layout.cpp src/luca/item_select_draw.cpp
-                            PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# Luca System: the exes' SSE float operations, unfused, in every file.
+get_target_property(NYAN_LUCA_SOURCES nyan_core SOURCES)
+list(FILTER NYAN_LUCA_SOURCES INCLUDE REGEX "^src/luca/")
+set_source_files_properties(${NYAN_LUCA_SOURCES} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Its fibers change the stack by hand, which a hardware shadow stack does not allow.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")
-  set_source_files_properties(src/luca/fiber.cpp PROPERTIES COMPILE_OPTIONS "-fcf-protection=none")
+  set_source_files_properties(src/luca/fiber.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fcf-protection=none")
 endif()
 # Vendored single-header libraries: don't hold them to our warning level.
 set_source_files_properties(src/third_party_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")

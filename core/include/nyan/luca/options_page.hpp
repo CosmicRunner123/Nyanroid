@@ -180,6 +180,8 @@ struct OptionsPageRules {
     // The boxes behind the names, and what is behind the choices, are drawn before the values (CARTAGRA.exe 0x1400509a0), and
     // for the rows outside of the window, too; else after them.
     bool backsFirst = false;
+    // Kind::Steps2 has a tick in its middle only if its values begin below 0 (CARTAGRA.exe 0x1400509a0); else always.
+    bool middleTickNeedsMinus = false;
     // A slider has a line below it, as steps have (CARTAGRA.exe 0x14005b480).
     bool lineBelowSlider = false;
     // The box around the chosen one is drawn in colours (OptionsDrawing::boxColours) and not put together from a picture, and

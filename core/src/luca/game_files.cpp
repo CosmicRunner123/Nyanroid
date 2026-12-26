@@ -621,6 +621,8 @@ std::optional<int> GameFiles::findMovie(std::string_view name) const {
     return it->second;
 }
 
+bool GameFiles::movieFileThere(std::string_view name) const { return movieFiles_.contains(toLowerAscii(std::string(name)) + ".webm"); }
+
 int GameFiles::movieNumber(std::string_view name) {
     // Kanon.exe 0x1400a1820
     const auto [it, added] =

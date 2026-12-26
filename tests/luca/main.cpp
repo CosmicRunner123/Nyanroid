@@ -26,6 +26,14 @@ void layerTests();
 void itemSelectTests();
 void itemsLayoutTests();
 void itemSelectDrawTests();
+void contextTests();
+void evScrollTests();
+void manualTests();
+void optionsRowsTests();
+void shortcutMenuTests();
+void titleSpecksTests();
+void titleTextTests();
+void voiceAdjustTests();
 }  // namespace luca_tests
 
 int main() {
@@ -52,6 +60,14 @@ int main() {
     luca_tests::itemSelectTests();
     luca_tests::itemsLayoutTests();
     luca_tests::itemSelectDrawTests();
+    luca_tests::contextTests();
+    luca_tests::evScrollTests();
+    luca_tests::manualTests();
+    luca_tests::optionsRowsTests();
+    luca_tests::shortcutMenuTests();
+    luca_tests::titleSpecksTests();
+    luca_tests::titleTextTests();
+    luca_tests::voiceAdjustTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;

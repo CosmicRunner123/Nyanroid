@@ -36,6 +36,8 @@ public:
     // it; without one in `window` the window is a plain box.
     Image background;  // 0x140bf7850
     Image window;      // 0x140bf9630
+    // Only CARTAGRA.exe (0x140c3fad0): shows one of the options' own pictures as the window, in place of the one above.
+    ImageRef chosenWindow;
 
     // The part of START with the texts (Kanon.exe 0x1403023e0, CARTAGRA.exe 0x1403641a0, AIR.exe 0x140301510), and of
     // slot 26, which gives them back (0x140303b00).

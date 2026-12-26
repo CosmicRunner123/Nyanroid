@@ -17,6 +17,8 @@ struct MusicTrack {
     int number = 0;       // +0x00; 0 = none
     float volume = 0.0f;  // +0x04: in dB (Kanon.exe 0x140082050 takes tenths of it)
     std::array<std::u16string, 3> title;  // +0x08, by language; an empty one is another's
+    // Only LUNARiA.exe has them, in a second table (0x1416e4ec8, 0xf0 bytes each, 0x14001d3e0): who wrote it, who sings it.
+    std::array<std::array<std::u16string, 3>, 2> credits;
 };
 
 // All records, the first of which stands for "none" and is no piece of its own. Read from the player's exe; nyan::Error for one

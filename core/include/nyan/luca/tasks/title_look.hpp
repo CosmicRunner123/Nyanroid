@@ -81,6 +81,8 @@ public:
     virtual void leaveForScenario() = 0;
     // The colour a scenario begins with if the entry doesn't say another one: a picture number, 65000 white, 65001 black.
     virtual int startColour() const { return kBlack; }
+    // The script has just been put at its beginning; it runs from the next frame on.
+    virtual void scenarioStarted(const ItemSelect::Choice& /*choice*/) {}
 
     static void colourFadeOff(Fader<int>& fade);
 

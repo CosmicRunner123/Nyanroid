@@ -311,6 +311,10 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     };
     s.world = std::make_unique<ImageWorld>(*this, imageRulesFor(game));
     s.world->rumble = s.rumble.get();
+    if (game == LucaGame::Lunaria) s.world->customMoves = lunariaCustomMoves();  // LUNARiA.exe 0x1402e4bd0
+    // What those reach besides their picture: numbers 267 and 1004 (LUNARiA.exe 0x1402ef6f0, 0x1402eb5a0).
+    s.world->firstPicture = [this]() -> const Image* { return &screen().picture(0, 0); };
+    s.world->scriptSepia = [this](const SepiaTone& tone) { script().context().sepia = tone; };
     s.effects = std::make_unique<PictureEffects>(*this, effectRulesFor(game));
     s.world->effects = s.effects.get();
 
@@ -480,8 +484,8 @@ void Engine::State::endSkipByInput() {
     }
     // The page of the message window's buttons that is on show (Options::shortcutMenu says which of its lists), 0x1402272a0.
     if (pressed && e.options->shortcutMenu != 0 && set.messageWin) {
-        ItemSelect& buttons = set.messageWin->buttons;
-        if (!buttons.pages.empty() && buttons.currentPage().itemAt(pointers[0].position) >= 0) return;
+        ItemSelect* const buttons = set.messageWin->shownButtons();
+        if (buttons && buttons->currentPage().itemAt(pointers[0].position) >= 0) return;
     }
     if (const Task* active = dynamic_cast<const Task*>(taskList->active()); active && active->skippingGoesOn) return;
     clickMenu = (rightLeft && e.options->rightClick == 0) || (middle && e.options->wheelButton == 2);
@@ -678,6 +682,7 @@ OptionsMenu& Engine::optionsMenu() { return there(state_->set.optionsMenu, "Opti
 SaveDataMan& Engine::saveDataMan() { return there(state_->set.saveDataMan, "SaveDataMan"); }
 SaveLoad& Engine::saveLoad() { return there(state_->set.saveLoad, "SaveLoad"); }
 Screen& Engine::screen() { return there(state_->set.screen, "Screen"); }
+bool Engine::hasScript() const { return state_->set.script != nullptr; }
 Script& Engine::script() { return there(state_->set.script, "Script"); }
 SelectWin& Engine::selectWin() { return there(state_->set.selectWin, "SelectWin"); }
 SystemMenu& Engine::systemMenu() { return there(state_->set.systemMenu, "SystemMenu"); }
@@ -686,6 +691,7 @@ Trophy& Engine::trophy() { return there(state_->set.trophy, "Trophy"); }
 WallPaperPopup& Engine::wallPaperPopup() { return there(state_->set.wallPaperPopup, "WallPaperPopup"); }
 SampleVoiceAdjust& Engine::sampleVoiceAdjust() { return there(state_->set.sampleVoiceAdjust, "OptionsSampleVoiceAdjust"); }
 ShortcutMenuMinimum& Engine::shortcutMenuMinimum() { return there(state_->set.shortcutMenuMinimum, "ShortcutMenuMinimum"); }
+BGMSelect& Engine::bgmSelect() { return there(state_->set.bgmSelect, "BGMSelect"); }
 CGGallery& Engine::cgGallery() { return there(state_->set.cgGallery, "CGGallery"); }
 Movies& Engine::movies() { return there(state_->set.movies, "Movies"); }
 Music& Engine::music() { return there(state_->set.music, "Music"); }

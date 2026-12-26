@@ -8,11 +8,12 @@
 // can be opened.
 //
 // Addresses without a name are Kanon.exe's. The file is shared by two agents: cg_gallery.cpp has 0x14006d310 to
-// 0x140072910 (INIT, the slots 1, 14 and 31, MAIN and the viewer), cg_gallery_draw.cpp the rest of the class (0x140072910 to
+// 0x140072910 (INIT, the slots 1, 14 and 31, MAIN and the viewer), cg_gallery_pages.cpp the rest of the class (0x140072910 to
 // 0x1400787e0).
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -45,8 +46,100 @@ struct CGGalleryRules {
     uint64_t specialPictureName = 0;
     int trophy = 12;         // given when everything has been seen (0x14006eba0)
     int trophyPercent = 100;
+    int trophyTabs = 0;      // only with this many tabs, 0 = with any number (AIR.exe 0x14006dbc0)
+    // MAIN of this exe is ported. TODO: LUNARiA.exe 0x14006d0e0 and CARTAGRA.exe 0x1400c0e00 with the viewer 0x1400c3610 have
+    // other pictures and places and no level of tabs; until then main() fails with a message.
+    bool mainKnown = false;
+    int back = 60007;                    // behind the tabs
+    std::vector<int> backsBelow{60007};  // behind the thumbnails: one for all tabs, or one for each
+    // The tabs: cells of one picture side by side, their glow in the same picture.
+    struct Tabs {
+        int picture = 60003;
+        int width = 216, height = 510, y = 144;
+        int glowX = 1080, glowY = 0;  // of the glow
+        bool glowPerTab = false;      // each tab has its own, side by side like the tabs
+    } tabs;
+    // Where the tabs stand: with three of them, and with more or fewer; empty: every 229 from 74 on.
+    std::vector<int> tabsXOfThree, tabsX;
+    bool titleOfTab = false;           // over the title one screen lower stands the one of the tab: row 2 + tab
+    std::vector<int> files;            // slot 31, besides the signs and patterns
+    bool listsThumbs = false;          // and the thumbnails of the current tab (LUNARiA.exe 0x14006c510, CARTAGRA.exe 0x1400c0140)
+    int viewerScreens = 2;             // how many screens lower the viewer stands: +0x11034
+    bool languageWaitsForPages = false;  // the language doesn't change while the list turns its pages (slot 1)
+    bool threeTabs = false;            // AIR.exe 0x14006da80: three tabs, a fourth once variable 12079 is set
 };
 CGGalleryRules cgGalleryRulesFor(const Services& services);
+
+// The same for what cg_gallery_pages.cpp has: cgGalleryPageRulesFor() there.
+struct CGGalleryPageRules {
+    // A name in the exe that a picture's is compared with, without regard to case: the whole of it, or its beginning.
+    struct Name {
+        uint64_t address = 0;
+        bool whole = false;
+    };
+    // Pictures larger than the screen, by name: 1 = they scroll sideways, 2 = up and down (0x140074660, CARTAGRA.exe
+    // 0x1400c9780). LUNARiA.exe and AIR.exe have none.
+    struct Scrolling {
+        Name name;
+        int ways = 0;
+    };
+    std::vector<Scrolling> scrolling;
+    // Where the viewer puts a picture that isn't put in the middle, and a second picture that lies over it (CARTAGRA.exe
+    // 0x1400c5370).
+    struct Place {
+        Name name;
+        int y = kUnset, x = kUnset;  // kUnset: in the middle
+        uint64_t second = 0;      // the name of the second one, 0 = none
+        int secondX = 0, secondY = 0;
+    };
+    std::vector<Place> places;
+    bool placesTall = false;  // a picture higher than the screen is placed, too; else it stays where it is (CARTAGRA.exe)
+    // Pictures that aren't higher than the screen stand half the screen further to the right, but not those with these names
+    // (CARTAGRA.exe 0x1400c5370).
+    bool placesFromMiddle = false;
+    std::vector<Name> notFromMiddle;
+    bool forgetsAnchor = false;     // a picture's own anchor doesn't count (LUNARiA.exe 0x140071ca0)
+    bool upDownToo = false;         // the sign for up and down comes along with the one for sideways (CARTAGRA.exe)
+    bool signsNearNumber = false;   // the two signs of scrolling are drawn beside the number (CARTAGRA.exe 0x1400cb1c0)
+    int viewerLevel = 3;            // SlideScreen::level of the viewer; 2 where the hints of the thumbnails don't ask for tabs
+    bool hintsBelowAlways = false;  // the hints one screen lower are drawn even if there is only one tab
+    // Which "how much has been seen" are drawn: that of everything, that of a tab one screen lower; the group of the first one.
+    bool seenOfTab = true;
+    int seenX = -30, seenGroup = -1;
+    // The number of a picture in its slot: from the bottom and the right of the screen; the width of its caption and digits.
+    struct Number {
+        int bottom = 0x30, caption = 0x44, digit = 0x1c;
+        int captionAtOne = 0x70, one = 0x2a;                // with one digit
+        int captionAtTwo = 0x90, ten = 0x52, unit = 0x32;   // with two
+    } number;
+    // A place in the grid of thumbnails (0x140075ab0, LUNARiA.exe 0x140074bb0, CARTAGRA.exe 0x1400cc310). Kanon.exe and AIR.exe
+    // have whole pictures for it, titles_ and numbers_; the others cut theirs out of one (openThumbParts()).
+    struct Thumb {
+        struct Cut {
+            int u = 0, v = 0, w = 0, h = 0;
+        };
+        int sheet = 0;             // the picture they are cut out of; 0 = none is; -1 = ExtraLook::list
+        Cut back, over, glow;      // under the thumbnail; over the chosen one; over that one, as strong as the cursor glows
+        Cut special;               // over a thumbnail whose first picture is one of `specialPictures`
+        std::vector<int> specialPictures;
+        int shift = -5;            // where they stand from the thumbnail, but `special`
+        int width = 0, height = 0;  // of the thumbnail; 0 = the picture's own
+        // "Seen / all": the picture its cells are cut out of (0 = framePieces_[2] has them, -1 = ExtraLook::list) and the first one;
+        // where it begins; from a digit to the next, and to a stroke; from the stroke on to the next.
+        int digitSheet = 0;
+        Cut digit;
+        int digitsX = 0xd1, digitsY = 0x77, step = 0x13, stepAfterStroke = 0x13;
+        int stroke = 0;            // the width of the stroke, which then stands left of the first digit; 0 = it is the cell after the 9
+        bool marks = true;         // the signs of scrolling
+        // From the thumbnail; sidewaysWithBothX: of a picture that scrolls both ways. In parts of a screen 1280 wide if marksGrow.
+        int sidewaysX = 2, sidewaysWithBothX = 2, sidewaysY = -15, upDownX = -11, upDownY = 0;
+        bool marksGrow = false;    // (only the sideways one's)
+    } thumb;
+    // The title's music, which sounds here if the player has chosen none (0x140076310); -1 = the one variables 12003 to 12005 say;
+    // 0 = the title has a sound in its place.
+    int music = 100012;
+};
+CGGalleryPageRules cgGalleryPageRulesFor(const Services& services);
 
 class CGGallery : public ExtraBase {
 public:
@@ -63,7 +156,7 @@ public:
     void main() override;                      // 12, 0x14006dec0
     void onStart() override;                   // 14, 0x14006db20
     void listFiles(FileList& files) override;  // 31, 0x14006d5c0
-    // ---- slots, cg_gallery_draw.cpp
+    // ---- slots, cg_gallery_pages.cpp
     void prepareDraw() override;               // 3, 0x1400747a0
     void draw(DrawStep step) override;         // 18, 0x140074950
     void resetFields() override;               // 26, 0x1400762e0
@@ -82,6 +175,7 @@ public:
     bool seen(int picture) const;
     // Of the pictures of a page, how many haven't been seen. The loop of START, 0x14006db20.
     int unseenOfPage(int page) const;
+    static int unseenOfPage(const CgGallery& table, int page, const std::function<bool(int picture)>& seen);
 
     // ---- wanted by others
     // (nothing yet)
@@ -102,17 +196,60 @@ private:
     void chooseMusic();        // 0x1400702bc and 0x14006ee8f: BGMSelect, and the wait for it
     bool musicAsked(GuideButtons& left, GuideButtons& right);
     bool backAsked(GuideButtons& first, GuideButtons* second);
-    std::string thumbName(int tab, int slot, int number) const;
-    // The viewer: the pictures of a thumbnail, until the player leaves. True: the page was pulled away meanwhile.
-    bool view(int tab);        // 0x140070a10
+    std::string thumbName(int tab, int slot) const;
+    void showBackOf(int tab);
+    bool listBusy();
+    bool flicksUpOnList();
+    // The viewer: the pictures of a thumbnail, until the player leaves. False: none of them has been seen. 0x140070a10.
+    bool view(int tab, int slot);
+    void turnTo(int picture, int side);  // the next one comes in from this side, 1 = from the right, and pushes the last one out
+    void stopFifthPlace();               // 0x1400765d0
+    int nextSeen(int tab, int slot, int from, int step) const;  // the number of the next picture that has been seen, -1 = none
 
-    // ---- cg_gallery_draw.cpp (declared here because MAIN calls them)
+    // ---- cg_gallery_pages.cpp (declared here because MAIN calls them)
     void keepMusic();                  // 0x140076310: the music of the page, or the one chosen in BGMSelect, plays
     void showTab(int tab);             // 0x140075040
     bool tabReady(int tab);            // 0x140075530: false = come again in the next frame
     void drawThumb(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x140075ab0, bound in 0x14006fa60
     void drawTab(ItemSelect::Item& item, ItemSelect::Cursor& cursor);    // the lambda of 0x14007d140
     void thumbFrame(ItemSelect::Item& item);  // the lambda 0x1400787c0 set as the thumbnails' Item::onFrame
+
+    // ---- cg_gallery_pages.cpp: the viewer's picture (view() calls them)
+    // How the next picture of the viewer comes.
+    enum class Arrival {
+        AtOnce = 0,     // its moves are over at once
+        OverOld = 1,    // the picture before it (captureView()) fades out over it, and its moves begin when that is done
+        FromBelow = 2,  // the first one: the page slides one screen deeper
+    };
+    // Shows another picture in the viewer: waits for its files, places it, counts it as seen, and lets it move until it stands
+    // still or the player presses something. keepsLook: the scroll and zoom of the one before stay. True: frames have passed
+    // with it moving. The exe's last argument is the opposite of keepsLook. 0x140072910.
+    bool showPicture(int picture, Arrival arrival, bool keepsLook);
+    // Keeps what the viewer shows as a picture of its own, lastView_, which lies over the next one. 0x140074440.
+    void captureView();
+    // Which ways a picture scrolls, by its name: CGGalleryPageRules::scrolling. 0x140074660.
+    int waysOf(int picture) const;
+    // The same of the first picture of a slot that scrolls. 0x14006c7b0, CARTAGRA.exe 0x1400bf4b0.
+    int waysOfSlot(int tab, int slot) const;
+    // The viewer's picture and the eight that belong to it, in the exe's order; empty ones left out.
+    std::vector<Image*> viewerPictures() const;
+    void drawViewer();           // viewed_ between viewerA_ and viewerB_, written out in 0x140074440 and 0x140074950
+    void drawViewerNumber();     // the end of 0x140074950
+    void drawScrollSigns(int x, int y);  // the end of CARTAGRA.exe 0x1400cb1c0
+    std::string thumbFileName(int tab, int slot, int number) const;
+    int countedPages() const;    // how many of totals_ and unseens_ count for the whole
+    void openThumbParts();       // of the games that cut them out of a picture; in LUNARiA.exe 0x14006d0e0, CARTAGRA.exe 0x1400c0e00
+    int specialOfSlot(int tab, int slot) const;  // LUNARiA.exe 0x1400758f0: which special picture is its first, -1 = none
+    void drawSeenOfSlot(int x, int y, int tab, int slot);
+    template <typename Each>
+    bool forThumbFiles(int tab, Each&& each) const;
+    bool named(int picture, const CGGalleryPageRules::Name& name) const;
+    void placeView(int picture);  // the part of showPicture() that puts it in its place
+    CGGalleryPageRules pageRules_ = cgGalleryPageRulesFor(services_);
+    PicturePointer<ImageRef> thumbBack_, thumbOver_, thumbGlow_, thumbSpecial_, thumbDigits_;  // +0x98a8, +0x9918, +0x9950, +0x9988, +0x9800
+    PageRender lastView_;        // the exe takes the next of the renders for masks (0x1414f0990 + n * 0x1f98), which nobody else needs then
+    bool lastViewFollows_ = false;  // its +0x15e0, +0x1600: it stands beside viewed_ and moves with that one's fifth place
+    int lastViewX_ = 0;             // its first place; captureView() puts both back
 
     Engine& engine_;
     CGGalleryRules galleryRules_;
@@ -122,7 +259,7 @@ private:
     PageRender render_;                        // +0x3c08
     ImageList basePictures_;                   // +0x5ba8
     PicturePointer<Image> back_;               // +0x5e00: picture 60007
-    PicturePointer<Image> backBelow_;          // +0x5e38: the same one screen lower, behind the thumbnails
+    std::vector<PicturePointer<Image>> backsBelow_;  // +0x5e38: one screen lower, behind the thumbnails; AIR.exe has four, +0x60b8
     // +0x6180, picture 60008: look_.frame
     PicturePointer<Image> tabCells_;           // +0x6378: picture 60003
     PicturePointer<Image> tabCellsOver_;       // +0x63b0
@@ -148,8 +285,13 @@ private:
     int only_ = -1;                            // +0xfa3c: below 0 the whole gallery; else one of 0x140468680's kinds, each a single tab
     int firstPage_ = 0;                        // +0xfa40: the table's page the first tab stands for
     int tab_ = 0;                              // +0xfa44
+    int viewedNumber_ = 0;                     // +0xfc88: of the viewer's picture in its slot, from 0
     EvScroll scroll_;                          // +0xfc90, task "EvScroll"
     int music_ = 0;                            // +0x10d78: chosen in BGMSelect; 0 = the page's, below 0 = none
+    // The signs of the viewer: whole when a picture comes, gone a second and a half later (prepareDraw()).
+    Fader<int> numberSign_;                    // +0x10d80: the picture's number, if the slot has more than one
+    Fader<int> sidewaysSign_;                  // +0x10e10: it scrolls sideways
+    Fader<int> upDownSign_;                    // +0x10ea0: up and down
     bool wantsFingers_ = false;                // +0x10f30: the viewer is open: two fingers zoom
     std::array<int, kMaxPages> totals_{};      // +0x10f34: pictures of each page
     std::array<int, kMaxPages> unseens_{};     // +0x10fb4: of them not seen, as START found it

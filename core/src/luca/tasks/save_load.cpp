@@ -24,6 +24,7 @@
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
+#include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
@@ -70,6 +71,8 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.lineSpacing = {3, 3, 3};
             rules.headMargin = 0x30;
             rules.pagesDown = 0;
+            rules.emptyMargin = 2;
+            rules.markHeight = 0x3e, rules.markMargin = 0x12;
             rules.textWidth = 0x5c8;
             rules.numbersName = 0x14048bcc0, rules.saveArrowsName = 0x14048bce0, rules.loadArrowsName = 0x14048bcf0;
             return rules;
@@ -82,6 +85,11 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.headMargin = 0x30;
             rules.pagesDown = 0;
             rules.textWidth = 0x578;
+            rules.emptyMargin = 4;
+            rules.markHeight = 0x2f, rules.markMargin = 0x12;
+            rules.brokenInMiddle = true;
+            rules.usesExtraShade = true;
+            rules.staysAfterSaving = true;
             rules.endsRunModes = true;
             rules.comments = true;
             rules.numbersName = 0x1404feb00, rules.saveArrowsName = 0x1404feb20, rules.loadArrowsName = 0x1404feb30;
@@ -201,6 +209,7 @@ SaveLoad::SaveLoad(Engine& engine)
       engine_(engine),
       rules_(saveLoadRulesFor(engine.game)),
       frame_(engine),
+      underFrame_(engine),
       list_(engine),
       images_(engine),
       oneLine_(engine),
@@ -209,7 +218,9 @@ SaveLoad::SaveLoad(Engine& engine)
       render_(engine),
       leftHints_(engine),
       rightHints_(engine),
+      infoBox_(engine),
       scene_(engine),
+      frozen_(engine),
       cache_(*engine.files),
       threads_(cache_) {}
 
@@ -366,9 +377,9 @@ bool SaveLoad::openPicture(int page, int column, int row) {
 }
 
 // Slot 7, Kanon.exe 0x1401c5cc0. (LUNARiA.exe 0x1401c2f70 hands the dialog whatever its fourth register holds as the frames.)
-// TODO CARTAGRA.exe 0x1402280b0: opened by another task than the system menu it ends the running modes first (0x1400edda0), unless
-// the task that has the input has +0xd3e set (SaveLoadRules::endsRunModes).
+// CARTAGRA.exe 0x1402280b0.
 void SaveLoad::startWithMode(int mode) {
+    if (rules_.endsRunModes && parent() != &engine_.systemMenu()) engine_.script().stopSkippingForPage();
     if (mode == kQuickLoad) {
         const int quick = engine_.saveDataMan().quickLoad();
         if (quick != 1) {
@@ -444,7 +455,8 @@ void SaveLoad::onStart() {
     closing_ = false;
 }
 
-// In Kanon.exe 0x1401c5d80: where the page begins. TODO CARTAGRA.exe 0x140228190 has another rule (the quick save is page 10).
+// In Kanon.exe 0x1401c5d80: where the page begins. CARTAGRA.exe 0x140228190 has the page of the quick
+// save written out as 10, which is what this gives.
 int SaveLoad::pageOf(int number) const {
     if ((mode() != kQuickLoad && number < 1) || static_cast<unsigned>(count_) < static_cast<unsigned>(number)) number = newest_;
     return (number - 1) / rules_.perPage();
@@ -535,7 +547,9 @@ void SaveLoad::resetFields() {
     turnButtons_.clear();
     opensFrom = {kUnset, kUnset};
     render_.drop();    // slot 9 of the picture at +0x8bc8
-    // TODO slot 4 (unlink) of the picture at +0xc2c8, which nothing ported here uses.
+    frozenShown_ = false;
+    infoBox_.release();  // slot 4 of the picture at +0xc2c8
+    infoBoxFor_ = -1;
     loaded_.reset();
     loadedOver_ = nullptr;
     lookA_ = lookB_ = nullptr;
@@ -564,18 +578,25 @@ void SaveLoad::hint(int id, GuideButtons::State state) {
     rightHints_.setState(id, state);
 }
 
-// Slot 3, Kanon.exe 0x1401cb830: which of the two hints can be used: "the newest" (1) and "delete" (0).
+// Slot 3, Kanon.exe 0x1401cb830: which of the two hints can be used: "the newest" (1) and "delete" (0). In LUNARiA.exe
+// 0x1401c8b00 and CARTAGRA.exe 0x14022e170 the look has its own part behind it, whatever the hints did.
 void SaveLoad::prepareDraw() {
+    prepareHints();
+    // The exes set +0xc55 for the look's part alone: it is drawn as if the page stood at 0.
+    fixedY = true;
+    prepareLook();
     fixedY = false;
+}
+
+void SaveLoad::prepareHints() {
     if (mode() == kQuickSave) return;
     const int number = chosenPlace();
     bool onItem = true;
     if (engine_.input->device == Device::Mouse) {
         const Mouse& mouse = engine_.input->mouse;
         onItem = list_.currentPage().itemAt({mouse.x, mouse.y}) >= 0;
-        // TODO check 0x14170ae20 (a counter of the mouse, here taken as its hidden cursor) and 0x1416335a0 (gestures +0x10e0, here
-        // taken as "the first pointer is the mouse").
-        if (engine_.input->mouse.cursorHidden() || !engine_.input->pointers.isMouse || list_.page == rules_.pages() || number == newest_) onItem = true;
+        // The cursor's mode 0x14170ae20, and 0x1416335a0: the first pointer is the mouse (framework.md 6).
+        if (mouse.cursorMode != 0 || !engine_.input->pointers.isMouse || list_.page == rules_.pages() || number == newest_) onItem = true;
     }
     if (number < 0 || !hasFocus()) return;
     // 0x1401b2e30: a decision is waiting.
@@ -587,7 +608,7 @@ void SaveLoad::prepareDraw() {
 
 // Kanon.exe 0x1401c9e50, the items' question before a decision counts: saving goes everywhere but onto a save whose picture
 // isn't there yet; loading needs a save with its picture, or a broken one, which is refused with a message later.
-// TODO CARTAGRA.exe 0x14022c410: a refusal also puts the mouse back on the item (0x1400b5200).
+// CARTAGRA.exe 0x14022c410 is the same (0x1400b5200 is its function for the glow).
 bool SaveLoad::mayDecide(ItemSelect::Item& item) {
     const int number = item.choice.value2;
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
@@ -636,6 +657,10 @@ bool seen(const Image* image) {
 void SaveLoad::draw(DrawStep step) {
     if (!shown_) return;
     if (step == DrawStep::Menu) {
+        if (frozenShown_) {  // the exe's list of tasks does this in place of slot 18 (0x140119f30)
+            frozen_.draw(255);
+            return;
+        }
         if (seen(loaded_.get())) return;
         // (0x140593b5c: not inside another render's pass.)
         if (!engine_.canvas->drawingRender() && render_.shown()) {
@@ -648,38 +673,42 @@ void SaveLoad::draw(DrawStep step) {
         // While the save is being written its place shows what it had.
         const bool known = !asksToSave_ || !engine_.saveDataMan().startedWithParents();
         drawInfo(list_.choice().value2, known);
-        // TODO +0xe28 != 0: 0x140095d50(0), a rectangle over the page; nothing in the functions ported here sets +0xe28.
+        if (footColour_ != 0) {
+            const GuideStyle& guide = engine_.style->guide;
+            engine_.canvas->fillRectAtTask(0.0f, static_cast<float>(height - guide.bottomMargin - guide.lineHeight), static_cast<float>(width),
+                                           static_cast<float>(guide.lineHeight), footColour_, kModeNormal);
+        }
         if (mode() != kQuickLoad) leftHints_.draw(255);
         rightHints_.draw(255);
         list_.draw(255);
         if (Image* picture = growing_.get()) picture->draw(255);
         return;
     }
-    if (step != DrawStep::Popup || !asking()) return;
+    if (step != DrawStep::Popup) return;
+    // CARTAGRA.exe 0x14022e460: also while its second shade is there, which counts from 0 to 140.
+    const int extra = rules_.usesExtraShade ? engine_.app().extraShade().value() : 0;
+    if (!asking() && extra == 0) return;
     const ItemSelect::Item& item = list_.item();
     const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
     const int number = chosenPlace();
-    const int shade = engine_.app().menuShade().value();
+    int shade = engine_.app().menuShade().value();
+    if (shade == 0 && extra != 0) shade = extra * 0xff / 0x8c;
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!picture || picture->stateNow() == -1) {
         if (mode() == kSave) {
-            // TODO check: 0x140119780 on the background with the shade's value as its only readable argument (one rectangle
-            // of it, where the place is); then the empty place itself.
+            // The part of the background that lies there, then the empty place itself.
+            const float x = static_cast<float>(left), y = static_cast<float>(top);
+            if (Image* back = background_.get()) back->drawStrip(shade, x, y, x, y, engine_.style->thumbnailWidth, engine_.style->thumbnailHeight);
             if (Image* empty = empty_.get(); empty && empty->stateNow() > 4) {
                 empty->prepare(shade);
-                engine_.canvas->drawRect(empty->params, empty->drawX(), empty->drawY(), empty->width, empty->height, empty->sourceX, empty->sourceY,
-                                         empty->sourceWidth, empty->sourceHeight);
+                engine_.canvas->drawRect(empty->params, static_cast<float>(left - rules_.emptyMargin), static_cast<float>(top - rules_.emptyMargin),
+                                         empty->width, empty->height, empty->sourceX, empty->sourceY, empty->sourceWidth, empty->sourceHeight);
             }
         }
     } else {
         picture->drawPlain(shade);
     }
-    if (stateOf(number) == SaveState::Broken) {
-        if (Image* broken = broken_.get()) {
-            broken->setPlace(left, top);
-            broken->drawRect();
-        }
-    }
+    if (stateOf(number) == SaveState::Broken) drawBroken(left, top);
     drawFrame(left, top, 255);
     if (Image* growing = growing_.get()) growing->draw(255);
     ImageRef* const loaded = loaded_.get();
@@ -688,7 +717,18 @@ void SaveLoad::draw(DrawStep step) {
     scene_.draw(sceneAlpha_);
 }
 
-// Kanon.exe 0x1401cccb0, an item: the save's picture, the mark of a broken one, and under the cursor the frame.
+void SaveLoad::drawBroken(int left, int top) {
+    Image* const broken = broken_.get();
+    if (!broken) return;
+    if (rules_.brokenInMiddle) {
+        left += (engine_.style->thumbnailWidth - broken->canvasWidth()) / 2;
+        top += (engine_.style->thumbnailHeight - broken->canvasHeight()) / 2;
+    }
+    broken->setPlace(left, top);
+    broken->drawRect();
+}
+
+// Kanon.exe 0x1401cccb0, CARTAGRA.exe 0x14022c600, LUNARiA.exe 0x1401c9f70, AIR.exe 0x1401d1df0, an item: the save's picture, the mark of a broken one, and under the cursor the frame.
 void SaveLoad::drawCell(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const int number = item.choice.value2;
     const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
@@ -696,12 +736,11 @@ void SaveLoad::drawCell(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
         picture->setPlace(left, top);
         picture->drawRect();
     }
-    if (stateOf(number) == SaveState::Broken) {
-        if (Image* broken = broken_.get()) {
-            broken->setPlace(left, top);
-            broken->drawRect();
-        }
+    if (Image* saved = savedFrame_.get(); saved && stateOf(number) == SaveState::Valid) {
+        saved->setPlace(left - rules_.emptyMargin, top - rules_.emptyMargin);
+        saved->drawRect();
     }
+    if (stateOf(number) == SaveState::Broken) drawBroken(left, top);
     if (item.index == cursor.item) drawFrame(left, top, list_.glow(cursor));  // 0x14023bef0 with a period of NaN (0x1404a5934): the list's own
 }
 
@@ -717,8 +756,8 @@ void SaveLoad::drawEmptyCells(ItemSelect::Page& page) {
         const SaveState state = stateOf(item.choice.value2);
         if (frame ? state == SaveState::Unread : state != SaveState::Missing) continue;
         const uint32_t colour = picture->color[0];
-        engine_.canvas->batchRect(picture->params, colour, colour, colour, colour, picture->drawX() + static_cast<float>(static_cast<int>(item.x) - 1),
-                                  picture->drawY() + static_cast<float>(static_cast<int>(item.y) - 1), picture->width, picture->height, picture->sourceX,
+        engine_.canvas->batchRect(picture->params, colour, colour, colour, colour, picture->drawX() + static_cast<float>(static_cast<int>(item.x) - rules_.emptyMargin),
+                                  picture->drawY() + static_cast<float>(static_cast<int>(item.y) - rules_.emptyMargin), picture->width, picture->height, picture->sourceX,
                                   picture->sourceY, picture->sourceWidth, picture->sourceHeight);
     }
     engine_.canvas->endBatch(picture->params);
@@ -728,18 +767,36 @@ void SaveLoad::drawEmptyCells(ItemSelect::Page& page) {
 // it and of the message, drawn into a picture of its own.
 void SaveLoad::drawSceneInto(RenderPicture& picture) {
     picture.resize(0, 0);  // 0x140287c10
-    // TODO 0x1414c9b6a = 1 (a mark of the script's task, not settled), and the twelve bytes from 0x1414d4330 on, which go to
-    // the picture's +0x1f84 (the scene's tone, as it seems).
+    // (0x1414c9b6a = 1: written here and read nowhere.)
+    ImageWorld& world = ImageWorld::of(engine_);
     tasks().prepareDraw();
+    picture.sepia() = engine_.script().context().sepia;  // 0x1414d4330, twelve bytes, to +0x1f84
     picture.begin(true);  // 0x140287f10
-    engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(engine_.width), static_cast<float>(engine_.height), 0xff000000, 0);  // TODO check: 0x140095d50(0, 0)
+    world.prepareAgain = true;  // 0x140593b5a
+    engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0xff000000, kModeNormal);
     tasks().draw(DrawStep::Scene);
     tasks().draw(DrawStep::SceneOver);
-    // TODO 0x140b9d680 = 0, 0x140b9d67c = 0 here (not settled).
+    world.shiftX = world.shiftY = 0.0f;
     tasks().draw(DrawStep::Message);
-    picture.end(true);    // 0x1402715f0, the picture's scale 0x140507dc0 back to 1
+    world.zoom = 1.0f;
+    picture.end(true);    // 0x1402715f0
     picture.visible = true;
-    sceneShown_ = true;
+    world.prepareAgain = false;
+}
+
+// Kanon.exe 0x1400c6210 for this task and the picture 0x141697560 (nobody else fills that one; 0x14031c8c0 only makes it): the
+// page as it is now, which shows from here on instead of the page.
+void SaveLoad::freeze() {
+    if (!startedWithParents()) return;
+    FiberTask* const before = tasks().current();
+    tasks().setCurrent(this);
+    frozenShown_ = false;
+    frozen_.begin(true);
+    drawForCapture(DrawStep::Menu);
+    ImageWorld::of(engine_).zoom = 1.0f;
+    frozen_.end(true);
+    frozenShown_ = startedWithParents();
+    tasks().setCurrent(before);
 }
 
 // ---- saving and loading ---------------------------------------------------------------------------------------------
@@ -800,12 +857,23 @@ void SaveLoad::saveTo(int number) {
     if (Image* picture = pictures_[static_cast<size_t>(number)].get()) picture->open(id, false);  // 0x140107800 with (id, 0, 2)
 
     Dialog& dialog = engine_.dialog();
+    if (rules_.staysAfterSaving) {
+        constexpr double kNoticeFrames = 60.0;  // CARTAGRA.exe 0x140518278
+        dialog.ask(Dialog::kNotice, text(FixedText::Saved));
+        const double since = engine_.clock->counter();
+        while (engine_.clock->counter() - since < kNoticeFrames) Fiber::yield();
+        dialog.end();
+        engine_.images->framesStandStill = false;
+        shadeOff(12);
+        growing->drop();
+        return;
+    }
     dialog.ask(Dialog::kButton, text(FixedText::Saved));
     while (dialog.startedWithParents()) Fiber::yield();
     engine_.images->framesStandStill = false;
     shadeOff(12);
     slide_.slideOut();
-    // TODO 0x141692130 = 0: a field of the system menu (+0x3520), not settled.
+    engine_.systemMenu().hideAtOnce();
     while (slide_.step(true)) Fiber::yield();
     engine_.systemMenu().end();
     growing->drop();
@@ -829,22 +897,31 @@ void SaveLoad::loadFrom(int number) {
     engine_.script().lookAtSave(saves.content(number));
 
     Dialog& dialog = engine_.dialog();
-    // (0x1400d5000: the loader is at work.)
-    while ((!dialog.list.pages.empty() && dialog.list.currentPage().cursor.waits != 0.0f) || !engine_.loader->idle()) Fiber::yield();
+    // 0x1400d5000: files that tasks asked for are still to be read.
+    while ((!dialog.list.pages.empty() && dialog.list.currentPage().cursor.waits != 0.0f) || engine_.loader->urgentWaiting()) Fiber::yield();
     Fiber::yield();
     slide_.unlink();
     saves.load(number);
-    // TODO 0x1401cb046: the exe waits here until the waiting sign (0x140522230) is up or off, 0x1414dffdc is not 1 or 2, the
-    // screen (0x1412aa1a0) is started with state +0xd34 = 2, the tasks let the script go on (0x14015e500) and the loader rests;
-    // then until the script's main context has run to its first stop (0x1414d1ed9, 0x1401fb4b0, 0x1414d1ddc == 0x1414d1dd8).
-    // Of these only the tasks and the loader are asked here.
-    while (!tasks().scriptMayGoOn() || !engine_.loader->idle()) Fiber::yield();
+    // Until the waiting sign is off or has yet to begin, the script has put its tasks and the screen back, all tasks are ready
+    // and nothing asked for is still to be read; then the script runs until it stops at something other than a
+    // command it has to repeat.
+    Script& script = engine_.script();
+    const Fader<int>& sign = engine_.app().waitingSign();
+    while (!(sign.state == Fader<int>::Off || (sign.state == Fader<int>::Rising && sign.delay != 0.0f)) || script.rebuildStep == 1 ||
+           script.rebuildStep == 2 || !engine_.screen().startedWithParents() || !tasks().scriptMayGoOn() || engine_.loader->urgentWaiting()) {
+        Fiber::yield();
+    }
+    while (script.mainContext.notAtEnd) {
+        script.runCommands();
+        if (script.mainContext.next != script.mainContext.position) break;
+        Fiber::yield();
+    }
     lastLoaded = number;
     engine_.app().buildSettings(false);
-    // TODO 0x14107e16b: one frame, and on until no started task has +0xdcb set (not settled which rule that is).
+    // (0x14107e16b: and on until no started task has +0xdcb set. The constructor clears it and nothing sets it.)
     Fiber::yield();
+    freeze();
 
-    // TODO 0x1400c6210(this, 0x141697560): not settled.
     ImageRef* const loaded = loaded_.get();
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!loaded || !picture) fail("Luca System: the save page has lost its pictures");
@@ -901,12 +978,12 @@ void SaveLoad::loadFrom(int number) {
     }
 
     scene_.release();  // slot 4 of the picture
-    sceneShown_ = false;
     static_cast<Task&>(engine_.messageWin()).rules[static_cast<size_t>(TaskRule::NoSaving)] = false;  // 0x1411183f6
     saves.dropContent(number);
     shadeOff(-1);
     engine_.images->framesStandStill = false;
-    capturedStep.reset();
+    frozenShown_ = false;  // +0xbf8 = -1
+    frozen_.release();     // (the exe keeps it; it is drawn anew before it shows again)
     // Written out in the exe: down, tap or flick of the first pointer (gestures +0x34, +0x19c, +0xa60, +0xa88) -> used (+0xdd0),
     // which is 0x1402a6970 for pointer 0.
     engine_.input->pointers.use(0);
@@ -924,7 +1001,6 @@ constexpr uint64_t kDeleteKeys = 0x20000001000;
 constexpr uint64_t kNewestKeys = 0x400008000;
 constexpr uint64_t kNewestAlone = 0xfffffffbfff07fff;  // none of these may be down with it
 constexpr uint64_t kPageKeys = 1ull << 0x2b;    // a number key, or the key for the quick save's page
-constexpr int kCloseHint = 2;                   // in the right row
 
 // Kanon.exe 0x14014b980: the number key that was pressed, "0" as 0; -1 = none.
 int numberKey(const Keys& keys) {
@@ -993,10 +1069,10 @@ void SaveLoad::makePages() {
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->beforeDraw = [this](ItemSelect::Page& one) { drawEmptyCells(one); };
     }
-    constexpr int kMarkHeight = 0x1e;
     const int line = style.guide.lineHeight;
-    list_.setMarks(&leftHints_, &rightHints_, ((line - kMarkHeight) / 2 + height - style.guide.bottomMargin) - line, kMarkHeight,
-                   [this](int current, int count, int x, int y, int w, int h, float at, int markWidth) { drawMarks(current, count, x, y, w, h, at, markWidth); });
+    list_.setMarks(&leftHints_, &rightHints_, ((line - rules_.markHeight) / 2 + height - style.guide.bottomMargin) - line, rules_.markHeight,
+                   [this](int current, int count, int x, int y, int w, int h, float at, int markWidth) { drawMarks(current, count, x, y, w, h, at, markWidth); },
+                   rules_.markMargin, rules_.markWidest);
     if (mode() == kQuickLoad) {
         list_.flags = 2;
     } else {
@@ -1052,9 +1128,10 @@ bool SaveLoad::askToSave() {
         waitForDialog();
         if (dialog.answer == 1) {
             saveTo(number);
-            return true;
+            if (!rules_.staysAfterSaving) return true;
+        } else {
+            shadeOff(16);
         }
-        shadeOff(16);
         waitForShade(false);
         asksToSave_ = false;
     }
@@ -1212,13 +1289,14 @@ void SaveLoad::showNewest(bool byHint) {
     putCursorOn(spot);
     if (ItemSelect::Page* shown = list_.pageAt(list_.page)) shown->cursor.since = engine_.clock->counter() + static_cast<double>(list_.glowLead);  // 0x140062530
     engine_.saveDataMan().forgetAsked();
-    // TODO 0x140633c98 = 4 if the loader has work waiting (0x141048280): not settled what that is.
+    // (0x140633c98 = 4: the loader forgets its queue 6, the pictures the saves' threads wait for, 0x1400d17b0. Here those threads
+    // read the files themselves.)
     askAround(spot.page, true);
     if (mode() == kLoad && lastLoaded > -1 && lastLoaded != newest_) lastLoaded = -1;
     if (ItemSelect::Page* there = list_.pageAt(spot.page)) there->putMouseOnCursor(true);
 }
 
-// Slot 12, Kanon.exe 0x1401c6d10 (CARTAGRA.exe 0x1402292f0, LUNARiA.exe 0x1401c3fa0, AIR.exe 0x1401cbdf0: not compared yet).
+// Slot 12, Kanon.exe 0x1401c6d10 (CARTAGRA.exe 0x1402292f0, the same but for its comments; LUNARiA.exe 0x1401c3fa0, AIR.exe 0x1401cbdf0).
 //
 // Left out: the page growing out of the system menu's icon (opensFrom) instead of sliding in, for a parent whose +0xdcd is
 // 0. Every task's constructor sets that to 1 in all four exes and nothing clears it, so that half of the function, with its
@@ -1292,8 +1370,7 @@ void SaveLoad::main() {
             continue;
         }
 
-        // TODO 0x1416324c8 = 1, and 0x1416324c9 = 1 if it was 0: two marks of the pointers (not settled; as it seems, that
-        // somebody listens for long presses).
+        // (0x1416324c8 = 1, and 0x1416324c9 = 1 if it was 0: that somebody asked for the pointers. Nothing in the port reads it.)
         // A long press on a save deletes it (the exe has Pointers::longPress() written out, with 80 units); a press so long also
         // ends a run mode's line in the log (0x1400a1180).
         const bool longPress = input.pointers.longPress(80.0f);

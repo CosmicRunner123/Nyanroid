@@ -14,10 +14,12 @@
 
 namespace nyan::luca {
 
+class ItemSelect;
+
 // Where the exes differ.
 struct ExtraLookRules {
-    // CARTAGRA.exe 0x1400d2560 and LUNARiA.exe 0x14007b6a0 have other pictures in other places.
-    // TODO, not ported: with them open() sets up only the rows of hints.
+    // CARTAGRA.exe 0x1400d2560 and LUNARiA.exe 0x14007b6a0 have other pictures in other places; the first are openCartagra()'s.
+    // TODO, not ported: LUNARiA.exe's; with them open() sets up only the rows of hints.
     bool known = false;
     int frame = 0;  // the picture of the frame's pieces
     int parts = 0;  // of the pages' titles and other cells
@@ -43,6 +45,14 @@ public:
     // The title one screen lower comes up with the list: placed again and shown. Kanon.exe 0x14007cb50, in AIR.exe in line.
     void showTitleBelow(int number);
 
+    // ---- extra_look_list.cpp: what the page's list gets.
+    // The marks between the hints that show which page of the list it is; `below` = 1: the list stands one screen lower.
+    // Kanon.exe 0x14007cc20, AIR.exe 0x14007d390, LUNARiA.exe 0x14007c230, CARTAGRA.exe 0x1400d3510.
+    void setMarks(ItemSelect& list, int below = 0);
+    // The arrows that turn its pages, cells of `sign`, so high; `left`: how much is free beside the list (LUNARiA.exe and
+    // CARTAGRA.exe alone). Kanon.exe 0x14007cd70, AIR.exe 0x14007d4f0, LUNARiA.exe 0x14007c370, CARTAGRA.exe 0x1400d3670.
+    void addTurnButtons(ItemSelect& list, int left, int y);
+
     std::array<GuideButtons, 4> hints;   // +0xdf8, +0x1960, +0x24c8, +0x3030
     PicturePointer<ImageRef> title;      // +0x5fc0: 421 x 120
     PicturePointer<ImageRef> titleBelow; // +0x5ff8
@@ -54,7 +64,14 @@ public:
     PicturePointer<Image> stripPicture;  // +0x61f0
     PicturePointer<Image> sign;          // +0x6340
 
+    // CARTAGRA.exe's (extra_look_cartagra.cpp; its offsets).
+    PicturePointer<Image> background;    // +0x5e68: under everything
+    std::array<PicturePointer<Image>, 3> languageTitles;  // +0x5f10, +0x5f48, +0x5f80: 400 x 112, one per language
+    PicturePointer<Image> bigTitleBelow; // +0x5fb8: `titleBelow`, not shown yet
+    PicturePointer<Image> list;          // +0x6418
+
 private:
+    void openCartagra(ImageList& front, int number);  // CARTAGRA.exe 0x1400d2560
     void placeTitle(PicturePointer<ImageRef>& which, int number, int y);
 
     Services& services_;

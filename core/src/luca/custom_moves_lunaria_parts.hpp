@@ -37,10 +37,10 @@ struct Keyed {
 };
 
 // The walk through a list that every keyed move has in line (LUNARiA.exe 0x1402e6660, 0x1402e7040): before a key begins
-// the last value stays; behind the last key the move is over. The first key counts from 0 whatever its `start` says.
+// the last value stays; behind the last key the move is over. The first key's `start` counts, too (222).
 // `first`: the value before the first key (128 for the zooms, 80 for one list of number 100).
 inline Keyed keyed(std::span<const Key> keys, int t, int first = 0) {
-    int start = 0, last = first;
+    int start = keys.empty() ? 0 : keys[0].start, last = first;
     for (size_t i = 0; i < keys.size(); ++i) {
         const Key& k = keys[i];
         if (t < start) return {static_cast<float>(last), true};

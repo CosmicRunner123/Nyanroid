@@ -419,7 +419,8 @@ void ScriptCommands::readFlagsReset() {
     for (int language = 0; language < 3; ++language) {
         Text& text = win.texts[language];
         TextLine& name = win.names[static_cast<size_t>(language)];
-        TextGlyph* glyphs = const_cast<TextGlyph*>(text.glyphs(name));
+        // 0x1401ade30 (CARTAGRA.exe 0x14020e6a0, LUNARiA.exe 0x1401ab250, AIR.exe 0x1401b1a10), only if the text has a name.
+        TextGlyph* glyphs = text.nameState != 0 ? const_cast<TextGlyph*>(text.glyphs(name)) : nullptr;
         for (int i = 0; glyphs != nullptr && i < name.glyphs; ++i) {
             glyphs[i].marks = static_cast<uint8_t>((glyphs[i].marks & ~TextGlyph::kPalette) | (entry & TextGlyph::kPalette));
         }
@@ -427,7 +428,8 @@ void ScriptCommands::readFlagsReset() {
     }
 }
 
-bool ScriptCommands::runningThrough() { return script().runsQuietly(); }  // 0x140095c60, CARTAGRA.exe 0x1400edd80
+// 0x140095c60, CARTAGRA.exe 0x1400edd80. While the first scripts run there is no Script here yet; in the exe its marks are still 0.
+bool ScriptCommands::runningThrough() { return engine_.hasScript() && script().runsQuietly(); }
 
 // ---- values from 24001 on, and the tasks' ------------------------------------------------------------------------------------------
 

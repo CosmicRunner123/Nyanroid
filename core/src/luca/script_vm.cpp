@@ -112,10 +112,12 @@ constexpr std::array<int, 19> kPriority = {0, 1, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 4
 //     again with what it held before.
 class Evaluator {
 public:
-    Evaluator(ScriptVm& vm, Cursor& in) : vm_(vm), in_(in) {}
+    Evaluator(ScriptVm& vm, Cursor& in) : vm_(&vm), in_(in) {}
+    // Without a script: variables, names and functions are no operands then (the exe's object that reads them is empty).
+    explicit Evaluator(Cursor& in) : in_(in) { now_.left.value = 0; }
 
-    int32_t run() {
-        if (in_.atEnd()) return kNone;
+    int32_t run(int32_t none = kNone) {
+        if (in_.atEnd()) return none;
         walk();
         // What is still open is closed from the inside out.
         while (used_ > 0 && !finished_) {
@@ -124,7 +126,7 @@ public:
         }
         if (now_.phase == 3) calculate();
         else now_.left = now_.left.settled();
-        return wrong_ || open_ > 0 ? kNone : now_.left.value;
+        return wrong_ || open_ > 0 ? none : now_.left.value;
     }
 
 private:
@@ -299,7 +301,8 @@ private:
             in_.take();
             return true;
         }
-        if (c == u'#') return in_.take(), is(vm_.read(variableNumber()));
+        if (vm_ == nullptr) return false;
+        if (c == u'#') return in_.take(), is(vm_->read(variableNumber()));
         if (c == u'$') return in_.take(), text(side);
         if (c == u'@') {
             in_.take();
@@ -307,7 +310,7 @@ private:
             return v && is(*v);
         }
         if (c == u't' && in_.skip(u"task::")) {
-            const std::optional<int32_t> v = vm_.host().taskValue(vm_, name());
+            const std::optional<int32_t> v = vm_->host().taskValue(*vm_, name());
             return v && is(*v);
         }
         return false;
@@ -320,13 +323,13 @@ private:
         const size_t start = in_.position();
         if (!in_.skipBracket(u'[', u']')) return plus(number, kNone);
         Cursor inner(in_.from(start + 1));
-        return plus(number, Evaluator(vm_, inner).run());
+        return plus(number, Evaluator(*vm_, inner).run());
     }
 
     // "$3.size" ends the expression with the string's length. "$3==$4" and "$3!=\"text\"" give 1 or 0 but are not taken
     // for a finished operand, so nothing useful can follow them outside of brackets.
     bool text(Side& side) {
-        const std::u16string first = vm_.strings.get(in_.number(10), 0);
+        const std::u16string first = vm_->strings.get(in_.number(10), 0);
         if (in_.skip(u".size")) {
             side.value = static_cast<int32_t>(first.size());
             return false;
@@ -336,7 +339,7 @@ private:
         std::u16string second;
         if (in_.peek() == u'$') {
             in_.take();
-            second = vm_.strings.get(in_.number(10), 0);
+            second = vm_->strings.get(in_.number(10), 0);
         } else {
             if (in_.peek() != u'"') return false;
             const size_t quote = in_.position();
@@ -356,7 +359,7 @@ private:
 
     std::u16string_view name() {
         const size_t start = in_.position();
-        const bool digits = vm_.machine().dialect().digitsInNames;
+        const bool digits = vm_->machine().dialect().digitsInNames;
         while (!in_.atEnd() && !endsName(in_.peek(), digits)) in_.take();
         return in_.from(start);
     }
@@ -372,15 +375,15 @@ private:
                     break;
                 }
                 const size_t before = in_.position();
-                arguments.push_back(Evaluator(vm_, in_).run());
+                arguments.push_back(Evaluator(*vm_, in_).run());
                 if (in_.peek() == u',') in_.take();
                 else if (in_.position() == before) break;  // the exe would never come back
             }
         }
-        return vm_.host().call(vm_, called, arguments);
+        return vm_->host().call(*vm_, called, arguments);
     }
 
-    ScriptVm& vm_;
+    ScriptVm* vm_ = nullptr;
     Cursor& in_;
     State now_ = {{kNone, false, false}, {}, 0, 0, kNoOperator};
     std::array<State, 32> stack_{};
@@ -661,6 +664,13 @@ void ScriptVm::write(int32_t number, int32_t value) {
 int32_t ScriptVm::evaluate(std::u16string_view text) {
     Cursor in(text);
     return Evaluator(*this, in).run();
+}
+
+int32_t plainExpression(std::u16string_view text, size_t& used) {
+    Cursor in(text);
+    const int32_t value = Evaluator(in).run(0);
+    used = in.position();
+    return value;
 }
 
 // "$(3)", "$(3,1)": a string variable, in the first or another language. "$v(..)", "$V(..)", "$V2(..)": a number in

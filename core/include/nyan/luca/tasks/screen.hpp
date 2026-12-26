@@ -207,7 +207,7 @@ public:
     void display(int group, int index, bool on);                    // 0x1401f53b0 / 0x140259eb0
     void mask(int group, int index, int maskGroup, int kind);       // 0x1401f5670 / 0x14025a130
     void sepia(int group, int index, int level);                    // 0x1401f56d0 / 0x14025a190
-    void customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot);  // 0x1401f5720 / 0x14025a1e0
+    void customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, bool waited = false);  // 0x1401f5720 / 0x14025a1e0
     // For the next change of the picture. Nothing of it is seen before that.
     void askSepiaTone(const SepiaTone& tone) { sepiaAsked = true, nextSepia = tone; }  // LUNARiA.exe 0x1401ed5d0, CARTAGRA.exe 0x140254d20
 

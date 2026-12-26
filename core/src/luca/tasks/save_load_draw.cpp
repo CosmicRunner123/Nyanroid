@@ -1,47 +1,645 @@
-// The page to save and load: how it looks. Each game has functions of its own for this, outside of the class's own code.
-//
-// TODO: NOTHING OF THIS FILE IS PORTED YET. The functions below are named so that the task compiles and its logic can run; a
-// page drawn with them shows the saves' pictures and the hints but no background, no head, no frame under the cursor, no
-// marks and no arrows. What is to be read:
+// The page to save and load: how it looks. Each game has functions of its own for this, outside of the class's own code:
 //
 //                     Kanon.exe      CARTAGRA.exe   LUNARiA.exe    AIR.exe
-//   openLook          0x1403102a0    0x140377c40    0x14030f220    0x14030fa70   (CARTAGRA.exe's START calls 0x140374570)
-//   drawInfo          0x140310ae0
-//   drawHead          0x140311d10
-//   drawFrame         0x140311e60
-//   addTurnButtons    0x140312020    0x140376fe0    0x140311170    0x140311b90
-//   drawMarks         0x140312400    0x140377830
-//   drawTurnButton    0x14007dc70
+//   openLook          0x1403102a0    0x140374570    0x14030f220    0x14030fa70
+//   prepareLook       -              0x140375950    0x14030fae0    -              (from slot 3)
+//   drawInfo          0x140310ae0    0x140375dc0    0x14030fdd0    0x140310270
+//   drawHead          0x140311d10    -              0x140310da0    0x140311380
+//   drawFrame         0x140311e60    0x140376e90    0x140310f00    0x1403114f0
+//   addTurnButtons    0x140312020    0x140376fe0    0x140311170    0x1403116e0
+//   drawMarks         0x140312400    0x140377830    0x140311620    0x140311b90
+//   drawTurnButton    0x14007dc70    0x1403784a0    0x14007d6e0    0x14007e5c0
 //
-// The addresses of the other exes are the earlier agent's pairing and have not been looked at.
+// The pictures' names and the texts that are only in the exe are read from the player's exe, by address.
+//
+// TODO CARTAGRA.exe's comments are not here: 0x140377510 (the comment and its pen), the second half of 0x140375950 and of
+// 0x140374570, the end of 0x140375dc0. drawFrame() doesn't know the state in which a comment is being written either.
 
+#include <algorithm>
+
+#include "nyan/common/error.hpp"
+#include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/font_store.hpp"
+#include "nyan/luca/frame_clock.hpp"
+#include "nyan/luca/game_files.hpp"
+#include "nyan/luca/input.hpp"
+#include "nyan/luca/parts.hpp"
+#include "nyan/luca/script_file.hpp"
+#include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 
 namespace nyan::luca {
 
-// TODO Kanon.exe 0x1403102a0 (2099 bytes): the page's own pictures (background_, background2_, empty_, cellFrame_, frame_,
-// lookA_, lookB_), the two rows of hints (leftHints_, rightHints_: "delete" is 0 and "the newest" is 1 in both, "close" 2 in the
-// right one), the colours of the marks, cuts_.
-void SaveLoad::openLook() {}
+namespace {
 
-// TODO Kanon.exe 0x140312020 (981 bytes): the two buttons that turn the pages, from turns_, at the height `y`; they go into
-// the list (ItemSelect::setTurnButtons) and into turnButtons_, and are drawn by drawTurnButton().
-void SaveLoad::addTurnButtons(int /*y*/) {}
+// A picture: by number, or by the address of its name in the exe.
+struct Picture {
+    int id = 0;
+    uint64_t name = 0;
+};
 
-// TODO Kanon.exe 0x140312400 (870 bytes): the row of marks for the pages, with numbers_ on them.
-void SaveLoad::drawMarks(int /*current*/, int /*count*/, int /*x*/, int /*y*/, int /*w*/, int /*h*/, float /*at*/, int /*markWidth*/) {}
+// What saving and loading have each for itself.
+struct Colours {
+    Picture background, empty, frame;
+    uint32_t hint = 0, greyBox = 0, greyText = 0;
+    uint32_t mark = 0, markBelow = 0, now = 0;
+    uint32_t box = 0;    // of the head (where the game draws one)
+    uint32_t dots = 0;
+    uint32_t light = 0;  // over the place under the cursor, without alpha
+    uint32_t strip = 0;  // drawHead(): at the pages' sides
+    uint32_t frameTurn = 0xffffffff;  // of the buttons that turn the pages
+};
 
-// TODO Kanon.exe 0x14007dc70.
-void SaveLoad::drawTurnButton(ItemSelect::Item& /*item*/, ItemSelect::Cursor& /*cursor*/) {}
+// The three languages' texts in the exe.
+using Addresses = std::array<uint64_t, 3>;
 
-// TODO Kanon.exe 0x140311d10 (335 bytes): the head's background, from `x` on.
-void SaveLoad::drawHead(int /*x*/) {}
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
-// TODO Kanon.exe 0x140310ae0 (4648 bytes): what is known of a place, in the head: its number, the date, the chapter and the
-// words of the save (words_, wordsOf_, wordsLanguage_). `known` false: while it is being written.
-void SaveLoad::drawInfo(int /*number*/, bool /*known*/) {}
+// The exes' search for these ignores the case of ASCII letters.
+size_t findAnyCase(const std::string& text, const std::string& part, size_t from = 0) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+    const auto at = std::search(text.begin() + static_cast<std::ptrdiff_t>(std::min(from, text.size())), text.end(), part.begin(), part.end(),
+                                [&](char a, char b) { return lower(a) == lower(b); });
+    return at == text.end() && !part.empty() ? std::string::npos : static_cast<size_t>(at - text.begin());
+}
 
-// TODO Kanon.exe 0x140311e60 (444 bytes): the frame around the place under the cursor (frame_), so bright.
-void SaveLoad::drawFrame(int /*x*/, int /*y*/, int /*alpha*/) {}
+void removeAll(std::string& text, const std::string& part) {
+    if (part.empty()) return;
+    for (size_t at = 0; (at = findAnyCase(text, part, at)) != std::string::npos;) text.erase(at, part.size());
+}
+
+// The exes' formatter, as far as their dates need it: %d, %4d, %04d, %s.
+struct Value {
+    Value(int value) : number(value) {}
+    Value(std::string value) : text(std::move(value)) {}
+    int number = 0;
+    std::string text;
+};
+std::string formatted(const std::string& format, std::initializer_list<Value> values) {
+    std::string result;
+    auto value = values.begin();
+    for (size_t i = 0; i < format.size(); ++i) {
+        if (format[i] != '%' || i + 1 == format.size()) {
+            result += format[i];
+            continue;
+        }
+        size_t at = i + 1;
+        const bool zeros = format[at] == '0';
+        size_t wide = 0;
+        while (at < format.size() && format[at] >= '0' && format[at] <= '9') wide = wide * 10 + static_cast<size_t>(format[at++] - '0');
+        if (at == format.size() || (format[at] != 'd' && format[at] != 's') || value == values.end()) fail("Luca System: an unknown format in the exe");
+        const std::string one = format[at] == 'd' ? std::to_string(value->number) : value->text;
+        if (one.size() < wide) result.append(wide - one.size(), zeros ? '0' : ' ');
+        result += one;
+        ++value;
+        i = at;
+    }
+    return result;
+}
+
+uint32_t withAlpha(int alpha, uint32_t colour) { return static_cast<uint32_t>(std::min(alpha, 0xff)) << 24 | (colour & 0xffffff); }
+
+void paint(Image& image, uint32_t colour) { image.color = {colour, colour, colour, colour}; }
+
+void setAlphas(Image& image, uint32_t alpha) {
+    for (uint32_t& corner : image.color) corner = (corner & 0xffffff) | alpha << 24;
+}
+
+}  // namespace
+
+struct SaveLoad::Look {
+    Colours save, load;
+    uint32_t nowNumber = 0xffffffff, markNumber = 0xffffffff;
+    uint32_t foot = 0;
+    uint32_t emptyAlpha = 0;                       // 0 = as it is
+    bool hintWidths = false;
+    std::array<std::array<int, 3>, 3> widths{};    // of the hints 0, 1 and 2
+    Picture quickBackground, underFrame, savedFrame;
+
+    // drawHead()
+    bool strips = true;
+    int stripGap = 10, stripWidth = 16, stripMore = 2;
+
+    // addTurnButtons(): the picture is `turnSheet` (by the screen's width) or the one the logic has opened.
+    int turnSheet = 0, turnSheet1280 = 0;
+    int turnMargin = 6, turnMargin1280 = 6;
+    int turnSize = 40;                             // 0 = half the picture's width
+    int turnOver = 40;                             // how far down the light one is in the picture
+    bool turnTouchMore = false;
+    bool turnFaint = false;                        // drawn in one colour, half as strong without the pointer
+    bool turnPlain = false;                        // drawn without what moves a picture (0x140113cd0)
+
+    // drawMarks()
+    int rowRadius = 0, nowRadius = 0;              // 0 = 8 at 1280, larger on larger screens
+    int rowDown = 1, rowMore = 0;
+    int nowIn = 2, nowDown = 3;
+    int numberDown1280 = 2, numberDown = -1;       // against the middle
+
+    // drawFrame()
+    enum class Frame { Light, LightAndLine, Pictures } frame = Frame::Light;
+    int frameOut = 1;
+
+    // drawInfo(): the head's box.
+    bool boxEachTime = true;                       // else prepareLook() has drawn it into infoBox_
+    bool hasBox = true;
+    int boxX = 0xda, boxAround = 5, boxWidth = 0x40c;
+    int dotsSize = 0x1c;
+    uint64_t dotsText = 0;
+    // Number and date.
+    bool rightAligned = false;                     // they end at x = 0x186, and the quick save has no name
+    int left = 0x10, down = 5, quickDown = 0x11;
+    bool outlineInHintColour = false;              // else the outline of the number is of colour 0, which nobody sees
+    int fixedDateSize = 0;                         // 0 = 0x18 at 1280, 0x26 on others
+    int fixedNumberSize = 0;                       // 0 = 32 at 1280, larger on larger screens
+    uint64_t numberFormat = 0, englishDate = 0, timeFormat = 0, dateFormat = 0, months = 0;
+    Addresses quickNames{};
+    // Chapter and words.
+    int textX = 0xda, chapterSize = 0x1c, chapterDown = 5, wordsDown = 0x29;
+    int wordsDownEnglish1920 = 0;                  // 0 = no other
+    uint32_t textColour = 0xff000000;
+    bool englishChapter = false;                   // the chapter is the English one in every language
+    bool alwaysNew = false;                        // the words are laid out in every frame
+    uint64_t styledStart = 0, styledStart2 = 0, styledSize = 0, noNewLineTag = 0;
+
+    static Look kanon();
+    static Look air();
+    static Look lunaria();
+    static Look cartagra();
+};
+
+// Kanon.exe 0x1403102a0 and the functions behind it.
+SaveLoad::Look SaveLoad::Look::kanon() {
+    Look look;
+    look.load = {.background = {0xfa56}, .empty = {0xfa59}, .frame = {0xfa5c}, .hint = 0xffaa6432, .greyBox = 0x80aa6432, .greyText = 0x50ffffff,
+                 .mark = 0xffbe7d4b, .markBelow = 0xffbe7d4b, .now = 0xff87461e, .box = 0xff965528, .dots = 0xffbe7d4b, .light = 0xfff5a0, .strip = 0x20c8ffff};
+    look.save = {.background = {0xfae9}, .empty = {0xfaec}, .frame = {0xfaed}, .hint = 0xffd29600, .greyBox = 0x80d29600, .greyText = 0x50ffffff,
+                 .mark = 0xffd7aa55, .markBelow = 0xffd7aa55, .now = 0xff8c5a00, .box = 0xffd29600, .dots = 0xffd7aa55, .light = 0xfff5a0, .strip = 0x20ffc8c8};
+    look.dotsText = 0x14049d420;
+    look.numberFormat = 0x14049d4ac, look.englishDate = 0x14049d4b8, look.timeFormat = 0x14049d4c8, look.dateFormat = 0x14049d498;
+    look.months = 0x140573ff0;
+    look.quickNames = {0x14049bb30, 0x14049bb20, 0x14049bb60};
+    look.styledStart = 0x14049d4e8, look.styledSize = 0x14049d4d8, look.noNewLineTag = 0x14049d518;
+    return look;
+}
+
+// AIR.exe 0x14030fa70 and the functions behind it.
+SaveLoad::Look SaveLoad::Look::air() {
+    Look look = kanon();
+    look.load = {.background = {0xfa56}, .empty = {0xfa59}, .frame = {0xfa5c}, .hint = 0xffc8785f, .greyBox = 0x80c8785f, .greyText = 0x50ffffff,
+                 .mark = 0xffe1a08c, .markBelow = 0xffe1a08c, .now = 0xffc3644b, .box = 0xffc8785f, .dots = 0xffe1a08c, .light = 0xfff5a0, .strip = 0x20c8ffff};
+    look.save = {.background = {0xfaea}, .empty = {0xfaed}, .frame = {0xfaee}, .hint = 0xffe1a54b, .greyBox = 0x80e1a54b, .greyText = 0x50ffffff,
+                 .mark = 0xffdcaf69, .markBelow = 0xffdcaf69, .now = 0xffcd8200, .box = 0xffe1a54b, .dots = 0xffdcaf69, .light = 0xfff5a0, .strip = 0x20ffc8c8};
+    look.dotsText = 0x140495850;
+    look.numberFormat = 0x140495844, look.englishDate = 0x140495918, look.timeFormat = 0x1404958c0, look.dateFormat = 0x1404958d0;
+    look.months = 0x14056dcd0;
+    look.quickNames = {0x140493f68, 0x140493f98, 0x140493f88};
+    look.styledStart = 0x1404958e8, look.styledSize = 0x140495930, look.noNewLineTag = 0x140495924;
+    return look;
+}
+
+// LUNARiA.exe 0x14030f220 and the functions behind it.
+SaveLoad::Look SaveLoad::Look::lunaria() {
+    Look look;
+    look.load = {.background = {0, 0x14049b248}, .empty = {0, 0x14049b288}, .frame = {0, 0x14049b258}, .hint = 0xffd7462d, .greyBox = 0x3cd7462d,
+                 .greyText = 0x3cffffff, .mark = 0xfffabe7d, .markBelow = 0xfff0aa64, .now = 0xffd7462d, .box = 0xffe69646, .dots = 0xffe69646,
+                 .light = 0xfff5a0, .strip = 0x10c8ffff};
+    look.save = {.background = {0, 0x14049b2b8}, .empty = {0, 0x14049b2a0}, .frame = {0, 0x14049b270}, .hint = 0xff4b2dcd, .greyBox = 0x3c4b2dcd,
+                 .greyText = 0x3cffffff, .mark = 0xffaa91ff, .markBelow = 0xff9678ff, .now = 0xff4b2dcd, .box = 0xff6941ff, .dots = 0xff6941ff,
+                 .light = 0xb4b4ff, .strip = 0x10ffc8c8};
+    look.foot = 0xffffffff;
+    look.emptyAlpha = 0xff;
+    look.hintWidths = true;
+    look.widths = {{{-0x4d, -0x4d, 0}, {-0x50, -0x50, 0}, {-0x58, -0x58, 0}}};
+    look.stripGap = 15, look.stripWidth = 24, look.stripMore = 1;
+    look.turnMargin = 0x1b, look.turnMargin1280 = 0xc, look.turnSize = 0, look.turnOver = 0x3c, look.turnTouchMore = true, look.turnPlain = true;
+    look.rowRadius = 4, look.nowRadius = 12, look.rowDown = 0, look.rowMore = 4, look.nowIn = 3, look.nowDown = 3;
+    look.numberDown1280 = look.numberDown = 0;
+    look.frame = Frame::LightAndLine, look.frameOut = 2;
+    look.boxEachTime = false, look.boxX = 0x174, look.boxAround = 8, look.boxWidth = 0x5c8, look.dotsSize = 0x28, look.dotsText = 0x14049b2d0;
+    look.left = 0x18, look.down = 8, look.quickDown = 20;
+    look.outlineInHintColour = true;
+    look.numberFormat = 0x14049b38c, look.englishDate = 0x14049b3f8, look.timeFormat = 0x14049b3a0, look.dateFormat = 0x14049b3b0;
+    look.months = 0x140575a70;
+    look.quickNames = {0x1404999d8, 0x140499a08, 0x1404999f8};
+    look.textX = 0x174, look.chapterSize = 0x28, look.chapterDown = 8, look.wordsDown = 0x3c;
+    look.englishChapter = true;
+    look.styledStart = 0x14049b3c8, look.styledSize = 0x14049b410, look.noNewLineTag = 0x14049b404;
+    return look;
+}
+
+// CARTAGRA.exe 0x140374570 and the functions behind it.
+SaveLoad::Look SaveLoad::Look::cartagra() {
+    Look look;
+    look.load = {.background = {0, 0x14050d400}, .empty = {0, 0x14050d3b8}, .frame = {0, 0x14050d3a0}, .hint = 0xff583c3c, .greyBox = 0x3c583c3c,
+                 .greyText = 0x3cffffff, .mark = 0xc8000000, .markBelow = 0xc8000000, .now = 0xff583c3c, .frameTurn = 0xff783c3c};
+    // (The grey box of the page to save is of another colour than its hints: exe.)
+    look.save = {.background = {0, 0x14050d410}, .empty = {0, 0x14050d3b8}, .frame = {0, 0x14050d3a0}, .hint = 0xff222251, .greyBox = 0x3c4e345d,
+                 .greyText = 0x3cffffff, .mark = 0xc8000000, .markBelow = 0xc8000000, .now = 0xff222251, .frameTurn = 0xff1e1e96};
+    look.markNumber = 0xffa0a0a0;
+    look.foot = 0xff191919;
+    look.emptyAlpha = 0x80;
+    look.quickBackground = {0, 0x14050d3f0}, look.underFrame = {0, 0x14050d388}, look.savedFrame = {0, 0x14050d3d0};
+    look.strips = false;
+    look.turnSheet = 0xf817, look.turnSheet1280 = 0xf810;
+    look.turnMargin = 0x12, look.turnMargin1280 = 0xc, look.turnSize = 0, look.turnOver = 0, look.turnFaint = true;
+    look.nowRadius = 12, look.nowIn = 3, look.nowDown = 4;
+    look.numberDown1280 = look.numberDown = 1;
+    look.frame = Frame::Pictures, look.frameOut = 0xb;
+    look.hasBox = false;
+    look.rightAligned = true, look.fixedDateSize = 0x25, look.fixedNumberSize = 0x28;
+    look.numberFormat = 0x14050d4c4, look.englishDate = 0x14050d530, look.timeFormat = 0x14050d4d8, look.dateFormat = 0x14050d4e8;
+    look.months = 0x1405a1a70;
+    look.textX = 0x1a6, look.chapterSize = 0x28, look.chapterDown = 8, look.wordsDown = 0x3c, look.wordsDownEnglish1920 = 0x48;
+    look.textColour = 0xffffffff;
+    look.alwaysNew = true;
+    look.styledStart = 0x14050d500, look.styledSize = 0x14050d548, look.noNewLineTag = 0x14050d53c, look.styledStart2 = 0x14050d564;
+    return look;
+}
+
+const SaveLoad::Look& SaveLoad::look() const {
+    static const Look kanon = Look::kanon(), air = Look::air(), lunaria = Look::lunaria(), cartagra = Look::cartagra();
+    switch (rules_.look) {
+        case SaveLoadRules::Look::Air: return air;
+        case SaveLoadRules::Look::Lunaria: return lunaria;
+        case SaveLoadRules::Look::Cartagra: return cartagra;
+        case SaveLoadRules::Look::Kanon: break;
+    }
+    return kanon;
+}
+
+// A text of the exe, by its address.
+std::string SaveLoad::exeText(uint64_t address) const {
+    if (address == 0) return {};
+    if (!engine_.exe || !identifyExe(*engine_.exe).knownBuild) fail("Luca System: the save page's texts can't be read from this build of the exe");
+    return engine_.exe->string(address);
+}
+
+// Kanon.exe 0x1403102a0, CARTAGRA.exe 0x140374570, LUNARiA.exe 0x14030f220, AIR.exe 0x14030fa70. The exes have it all written
+// out for the modes 1 and 3 and once more for 0.
+void SaveLoad::openLook() {
+    const Look& look = this->look();
+    const Colours& colours = mode() == kSave ? look.save : look.load;
+    const auto open = [this](const Picture& picture) {
+        if (picture.id != 0) return track(images_.open(picture.id));
+        if (picture.name != 0) return track(images_.open(exeName(picture.name, 0)));
+        return PicturePointer<Image>();
+    };
+    const auto openOwn = [this](Image& image, const Picture& picture) {
+        if (picture.id != 0) {
+            image.open(picture.id);
+        } else if (picture.name != 0) {
+            if (const auto id = engine_.files->find(FileKind::Images, exeName(picture.name, 0))) image.open(*id);
+        }
+    };
+
+    leftHints_.setUp(GuideButtons::kLeft, true);
+    rightHints_.setUp(GuideButtons::kRight, true);
+    rightHints_.add(kCloseHint, 0x4000, text(FixedText::HintClose), 0, -1);
+    leftHints_.add(kDeleteHint, 0x20000000000, text(FixedText::HintDelete), 4, -1);
+    leftHints_.add(kNewestHint, 0x400000000, text(FixedText::HintLatest), 4, -1);
+    if (look.hintWidths) {
+        leftHints_.setWidths(kDeleteHint, look.widths[kDeleteHint]);
+        leftHints_.setWidths(kNewestHint, look.widths[kNewestHint]);
+        rightHints_.setWidths(kCloseHint, look.widths[kCloseHint]);
+    }
+
+    background_ = open(colours.background);
+    if (Image* picture = background_.get()) picture->show(0);
+    background2_ = open(look.quickBackground);
+    empty_ = open(colours.empty);
+    if (Image* picture = empty_.get(); picture && look.emptyAlpha != 0) setAlphas(*picture, look.emptyAlpha);
+    savedFrame_ = open(look.savedFrame);
+    openOwn(frame_, colours.frame);
+    openOwn(underFrame_, look.underFrame);
+
+    leftHints_.setColours(colours.hint, colours.hint);
+    leftHints_.setTextColours({0xffffffff, 0xffffffff, 0}, {colours.greyBox, colours.greyBox}, {colours.greyText, colours.greyText, 0});
+    rightHints_.copyColours(leftHints_);
+    markColour_ = colours.mark;
+    markColourBelow_ = colours.markBelow;
+    nowColour_ = colours.now;
+    nowNumber_ = look.nowNumber;
+    markNumber_ = look.markNumber;
+    footColour_ = look.foot;
+    infoBoxFor_ = -1;
+}
+
+// From slot 3: LUNARiA.exe 0x14030fae0 draws the head's box once into a picture of its own; CARTAGRA.exe 0x140375950 has
+// another background for the page of the quick save. (LUNARiA.exe does it in mode 2 as well, where nothing of it is seen.)
+void SaveLoad::prepareLook() {
+    if (!shown_) return;
+    const Look& look = this->look();
+    const Colours& colours = mode() == kSave ? look.save : look.load;
+    if (!look.boxEachTime && (headHeight_ != infoBoxFor_ || !infoBox_.filled())) {
+        infoBox_.resize(width, headHeight_);
+        infoBox_.begin(true);
+        engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(headHeight_), colours.box, kModeNormal);
+        drawInfoBox(0);
+        infoBox_.end(true);
+        infoBox_.visible = true;
+        infoBoxFor_ = headHeight_;
+    }
+    if (look.quickBackground.name != 0 && mode() != kSave && !list_.pages.empty()) {
+        const bool quick = list_.choice().value2 >= rules_.quick();
+        Image* const on = (quick ? background2_ : background_).get();
+        Image* const off = (quick ? background_ : background2_).get();
+        if (on) on->show(0);
+        if (off && off->visible) {
+            if (off->leavesAtEnd) {
+                off->drop();
+            } else {
+                off->hide();
+            }
+        }
+    }
+}
+
+// The light box for the words with its dots, in Kanon.exe 0x140310ae0, AIR.exe 0x140310270 and LUNARiA.exe 0x14030fae0.
+void SaveLoad::drawInfoBox(int top) {
+    const Look& look = this->look();
+    const Colours& colours = mode() == kSave ? look.save : look.load;
+    const float x = static_cast<float>(look.boxX), y = static_cast<float>(top + look.boxAround);
+    const float w = static_cast<float>(look.boxWidth + 8 * width / 0x500), h = static_cast<float>(headHeight_ - 2 * look.boxAround);
+    engine_.parts->frame(4, x, y, w, h, 0, 0x64ffffff);
+    engine_.parts->frame(4, x, y, w, h, 1, 0xffffffff);
+    if (const TextFont* font = engine_.fonts->find(look.dotsSize)) {
+        const int down = look.boxAround + look.dotsSize;  // 0x21; LUNARiA.exe 0x30
+        engine_.fonts->draw(*font, static_cast<float>(look.boxX + 4 * width / 0x500), static_cast<float>(top + down - 3 * width / 0x500),
+                            static_cast<float>(look.dotsSize), colours.dots, utf8ToUtf16(exeText(look.dotsText)));
+    }
+}
+
+// Kanon.exe 0x140312020, CARTAGRA.exe 0x140376fe0, LUNARiA.exe 0x140311170, AIR.exe 0x1403116e0: the two buttons that turn the
+// pages, their middle at `y`.
+void SaveLoad::addTurnButtons(int y) {
+    const Look& look = this->look();
+    Image* const sheet = look.turnSheet != 0 ? images_.open(width == 0x500 ? look.turnSheet1280 : look.turnSheet) : turns_.get();
+    if (!sheet) return;
+    const int size = look.turnSize != 0 ? look.turnSize : static_cast<int>(sheet->width) / 2;
+    const int margin = width == 0x500 ? look.turnMargin1280 : look.turnMargin;
+    const int top = look.turnSize != 0 ? y - 0x13 : y - size / 2;
+    const auto s = static_cast<int16_t>(size), over = static_cast<int16_t>(look.turnOver);
+    std::vector<ItemSelect::ItemSource> buttons(2);
+    for (size_t i = 0; i < 2; ++i) {
+        ItemSelect::ItemSource& source = buttons[i];
+        const auto from = static_cast<int16_t>(i == 0 ? 0 : size);
+        source.used = true;
+        source.x = i == 0 ? margin : width - size - margin;
+        source.y = top;
+        source.normal = source.over = sheet;
+        source.normalCut = {from, 0, s, s};
+        source.overCut = {from, over, s, s};
+        source.value = source.value2 = kUnset;
+    }
+    list_.setTurnButtons(buttons);
+    turnButtons_.clear();
+    for (ItemSelect::Item& button : list_.turnButtons) {
+        button.draw = [this](ItemSelect::Item& item, ItemSelect::Cursor& cursor) { drawTurnButton(item, cursor); };
+        if (look.turnTouchMore) {
+            // (The exe stores whole numbers here.)
+            button.circle = {0, 0, 0};
+            button.touchX = static_cast<float>(static_cast<int>(button.x) + 10);
+            button.touchY = static_cast<float>(static_cast<int>(button.y) + 0x10);
+            button.touchW = static_cast<float>(static_cast<int>(button.width) + 10);
+            button.touchH = static_cast<float>(static_cast<int>(button.height) + 0x10);
+        }
+        turnButtons_.push_back(&button);
+    }
+}
+
+// Kanon.exe 0x140312400, CARTAGRA.exe 0x140377830, LUNARiA.exe 0x140311620, AIR.exe 0x140311b90: the row of marks for the pages,
+// with their numbers. (CARTAGRA.exe takes the 18th number for the 16th mark; there are never so many.)
+void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth) {
+    if (mode() == kQuickLoad) return;
+    const Look& look = this->look();
+    const int radius = 8 * width / 0x500;
+    const int top = y + look.rowDown;
+    const auto number = [](int value) { return static_cast<float>(value); };
+    engine_.parts->frame(look.rowRadius != 0 ? look.rowRadius : radius, number(x), number(top), number(w), number(h + look.rowMore), 1, markColour_,
+                         markColourBelow_);
+    engine_.parts->frame(look.nowRadius != 0 ? look.nowRadius : radius, at + number(look.nowIn), number(y + look.nowDown),
+                         number(markWidth - 2 * look.nowIn), number(h - 2 * look.nowIn), 1, nowColour_);
+    Image* const numbers = numbers_.get();
+    if (!numbers) return;
+    for (int i = 0; i < count; ++i) {
+        const int own = numbers->canvasWidth(), cell = numbers->canvasHeight() / 12;
+        const int numberTop = (h - cell) / 2 + y + (width == 0x500 ? look.numberDown1280 : look.numberDown);
+        numbers->setPart(number((markWidth / 2 - own / 2) + i * w / count + x), number(numberTop), 0.0f, number((i + 1) * cell), own, cell);
+        paint(*numbers, i == current ? nowNumber_ : markNumber_);
+        numbers->drawRect();
+    }
+}
+
+// Kanon.exe 0x14007dc70, CARTAGRA.exe 0x1403784a0, LUNARiA.exe 0x14007d6e0, AIR.exe 0x14007e5c0: light while the pointer is on
+// it, or a finger is held on it.
+void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& /*cursor*/) {
+    const Look& look = this->look();
+    bool light = item.touched;
+    const ItemSelect* const list = item.page ? &item.page->list : item.list;
+    const Pointers& pointers = engine_.input->pointers;
+    if (!light && (!list || list->inFront()) && pointers.down()) {
+        const Point at = pointers[0].position;
+        const float left = item.touchFrom.x + this->x(), top = item.touchFrom.y + this->y();
+        light = !(at.x < left) && !(item.touchSize.x + left <= at.x) && !(at.y < top) && at.y < item.touchSize.y + top;
+    }
+    if (look.turnFaint) {
+        // The glow under the cursor stays at its beginning meanwhile.
+        if (ItemSelect::Page* page = list_.pageAt(list_.page)) page->cursor.since = engine_.clock->counter() + static_cast<double>(list_.glowLead);
+        if (!item.normal) return;
+        paint(*item.normal, (mode() == kSave ? look.save : look.load).frameTurn);
+        item.normal->drawPlain(light ? 0xff : 0x80);
+        return;
+    }
+    Image* const picture = light ? item.over : item.normal;
+    if (!picture) return;
+    if (look.turnPlain) {
+        picture->drawRect();
+    } else {
+        picture->draw(0xff);
+    }
+}
+
+// Kanon.exe 0x140311d10, LUNARiA.exe 0x140310da0, AIR.exe 0x140311380: a strip at both sides of the pages that takes
+// a little light away and fades to the outside.
+void SaveLoad::drawHead(int x) {
+    const Look& look = this->look();
+    if (!look.strips) return;
+    const GuideStyle& guide = engine_.style->guide;
+    const uint32_t colour = (mode() == kSave ? look.save : look.load).strip;
+    const float top = static_cast<float>(headHeight_), wide = static_cast<float>(look.stripWidth);
+    const float high = static_cast<float>(height - headHeight_ - guide.bottomMargin - guide.lineHeight + look.stripMore);
+    const int inner = x - look.stripGap;
+    engine_.canvas->fillRectAtTask(static_cast<float>(inner - look.stripWidth), top, wide, high, std::array<uint32_t, 4>{0, colour, 0, colour}, kModeSubtract);
+    engine_.canvas->fillRectAtTask(static_cast<float>(width - inner), top, wide, high, std::array<uint32_t, 4>{colour, 0, colour, 0}, kModeSubtract);
+}
+
+// Kanon.exe 0x140310ae0, CARTAGRA.exe 0x140375dc0, LUNARiA.exe 0x14030fdd0, AIR.exe 0x140310270: what is known of a place, in the
+// head: its number, the date, the chapter and the words of the save. `known` false: while it is being written.
+void SaveLoad::drawInfo(int number, bool known) {
+    const Look& look = this->look();
+    const Colours& colours = mode() == kSave ? look.save : look.load;
+    FontStore& fonts = *engine_.fonts;
+    const int language = static_cast<int>(engine_.language);
+    const auto own = static_cast<size_t>(language < 3 ? language : 0);
+    const bool english = engine_.language == Language::English;
+    const auto real = [](int value) { return static_cast<float>(value); };
+    // CARTAGRA.exe and LUNARiA.exe leave the head at the top of the page.
+    const int top = look.hasBox && look.boxEachTime ? engine_.style->taskD2c : 0;
+
+    oneLine_.baseSize = textSize_[own];
+    oneLine_.baseSpacing = letterSpacing_[own];
+    words_.baseSize = textSize_[own];
+    words_.baseSpacing = letterSpacing_[own];
+    words_.lineSpacing = lineSpacing_[own];
+    words_.alphaColours = true;
+    words_.noSizeTag = true;
+    words_.afterMark = static_cast<int8_t>(engine_.style->afterMark);
+
+    if (look.hasBox) {
+        if (look.boxEachTime) {
+            engine_.canvas->fillRectAtTask(0.0f, real(top), real(width), real(headHeight_), colours.box, kModeNormal);
+            drawInfoBox(top);
+        } else {
+            infoBox_.drawPlain(0xb2);
+        }
+    }
+
+    const uint32_t outline = look.outlineInHintColour ? colours.hint : 0;
+    const auto draw = [&](float x, float y, int size, const std::u16string& text, uint32_t colour) {
+        if (const TextFont* font = fonts.find(size)) fonts.draw(*font, x, y, real(size), colour, text);
+    };
+    const auto drawOutlined = [&](float x, float y, int size, const std::u16string& text) {
+        const TextFont* const font = fonts.find(size);
+        if (!font) return;
+        if (outline != 0) fonts.drawOutline(*font, x, y, StringLook::plain(real(size), outline), text, 2);
+        fonts.draw(*font, x, y, real(size), 0xffffffff, text);
+    };
+    const auto widthOf = [&](int size, const std::u16string& text) {
+        const TextFont* const font = fonts.find(size);
+        return font ? fonts.width(*font, real(size), text) : 0;
+    };
+    constexpr int kRightEnd = 0x186;
+
+    // ---- the number
+    if (look.rightAligned) {
+        if (number < rules_.quick()) {
+            const std::u16string text = utf8ToUtf16(formatted(exeText(look.numberFormat), {number}));
+            draw(real(kRightEnd - widthOf(look.fixedNumberSize, text)), real(20 * width / 0x500 + 8), look.fixedNumberSize, text, 0xffffffff);
+        }
+    } else if (number < rules_.quick()) {
+        drawOutlined(real(look.left), real(8 * width / 0x500 + look.down + top), 32 * width / 0x500,
+                     utf8ToUtf16(formatted(exeText(look.numberFormat), {number})));
+    } else {
+        std::array<std::u16string, 3> names;
+        for (size_t i = 0; i < 3; ++i) names[i] = utf8ToUtf16(exeText(look.quickNames[i]));
+        const int which = languageWithText(names, language);
+        if (which >= 0) drawOutlined(real(look.left), real(top + look.quickDown), width == 0x500 ? 0x1b : 0x28, names[static_cast<size_t>(which)]);
+    }
+
+    if (!known || !written(number)) {
+        wordsOf_ = -1;
+        return;
+    }
+    Image* const picture = pictures_[static_cast<size_t>(number)].get();
+    if (!picture || picture->stateNow() == -1) {
+        if (look.alwaysNew) wordsOf_ = -1;
+        return;
+    }
+    const SaveInfo& info = save(number).info();
+
+    // ---- the date
+    const SaveDate& date = info.date;
+    std::u16string day;
+    if (english) {
+        const unsigned month = static_cast<unsigned>(date.month) - 1u;
+        const std::string format = exeText(look.englishDate);  // (fails for an unknown build, before the table is read)
+        const std::string name = exeText(engine_.exe->u64(look.months + 8 * static_cast<uint64_t>(month > 11u ? 0u : month)));
+        day = utf8ToUtf16(formatted(format, {name, date.day, date.year}));
+    } else {
+        day = utf8ToUtf16(formatted(exeText(look.dateFormat), {date.year, date.month, date.day}));
+    }
+    const std::u16string time = utf8ToUtf16(formatted(exeText(look.timeFormat), {date.hour, date.minute, date.second}));
+    if (look.rightAligned) {
+        const int size = look.fixedDateSize;
+        draw(real(kRightEnd - widthOf(size, day)), 125.0f, size, day, 0xffffffff);
+        draw(real(kRightEnd - widthOf(size, time)), real(32 * width / 0x500 + 0x7d), size, time, 0xffffffff);
+    } else {
+        const int size = width == 0x500 ? 0x18 : 0x26;
+        const int down = 56 * width / 0x500 + look.down + top;
+        draw(real(look.left), real(down), size, day, 0xffffffff);
+        const int across = english ? 74 * width / 0x500 : widthOf(size, day) - widthOf(size, time);
+        draw(real(across + look.left), real(32 * width / 0x500 + down), size, time, 0xffffffff);
+    }
+
+    // ---- the chapter
+    {
+        // LUNARiA.exe sets the language to English for this one line.
+        const int spoken = look.englishChapter ? 1 : std::min(language, 2);
+        const Language before = engine_.language;
+        if (look.englishChapter) fonts.setLanguage(spoken);
+        const int down = 7 * width / 0x500 + look.chapterDown + top - (spoken == 1 ? 1 : 0);
+        draw(real(look.textX + 4 * width / 0x500), real(down), look.chapterSize, 
+             utf8ToUtf16(info.pages[static_cast<size_t>(spoken)].chapter), look.textColour);
+        if (look.englishChapter) fonts.setLanguage(static_cast<int>(before));
+    }
+
+    // ---- the words
+    words_.baseColour = look.textColour;
+    if (number != wordsOf_ || language != wordsLanguage_) {
+        words_.clear();
+        words_.language = language;
+        std::string text = info.pages[static_cast<size_t>(std::min(language, 2))].text;
+        // One speaker's lines are smaller in the script; here they are as large as all the others, and in one piece.
+        if (const std::string start = exeText(look.styledStart); findAnyCase(text, start) == 0) {
+            removeAll(text, exeText(look.styledSize));
+            removeAll(text, exeText(look.noNewLineTag));
+        }
+        words_.size = words_.baseSize;
+        const bool space = words_.newLineTagIsSpace;
+        if (look.styledStart2 != 0 && contains(text, exeText(look.styledStart2))) words_.newLineTagIsSpace = false;
+        words_.setText(utf8ToUtf16(text), -1);
+        words_.newLineTagIsSpace = space;
+        wordsLanguage_ = language;
+        words_.x = 4 * width / 0x500 + look.textX;
+        words_.y = 10 * width / 0x500 + look.wordsDown + top;
+        if (look.wordsDownEnglish1920 != 0 && english && width == 0x780) words_.y = look.wordsDownEnglish1920;
+    }
+    words_.draw(0xff);
+    wordsOf_ = look.alwaysNew ? -1 : number;
+}
+
+// Kanon.exe 0x140311e60, CARTAGRA.exe 0x140376e90, LUNARiA.exe 0x140310f00, AIR.exe 0x1403114f0: the frame around the place under
+// the cursor, so bright.
+void SaveLoad::drawFrame(int x, int y, int alpha) {
+    if (!hasFocus() || asking()) return;
+    const Look& look = this->look();
+    const Colours& colours = mode() == kSave ? look.save : look.load;
+    const int wide = engine_.style->thumbnailWidth, high = engine_.style->thumbnailHeight;
+    const auto real = [](int value) { return static_cast<float>(value); };
+    const int left = x - look.frameOut, top = y - look.frameOut;
+    switch (look.frame) {
+        case Look::Frame::Light:
+            frame_.setPlace(left, top);
+            frame_.drawPlain(alpha);
+            engine_.canvas->fillRectAtTask(real(left), real(top), real(wide + 2 * look.frameOut), real(high + 2 * look.frameOut),
+                                           withAlpha(alpha * 32 / 0xff, colours.light), kModeAdd);
+            return;
+        case Look::Frame::LightAndLine:
+            engine_.canvas->fillRectAtTask(real(x), real(y), real(wide), real(high), withAlpha(alpha * 16 / 0xff, colours.light), kModeAdd);
+            engine_.parts->frame(0, real(x), real(y), real(wide), real(high), 9, withAlpha(alpha, 0xffffff));
+            frame_.setPlace(left, top);
+            frame_.drawPlain(0xff);
+            return;
+        case Look::Frame::Pictures:
+            // Not while the pages slide or a mark is held.
+            if (list_.pagesSlide() || list_.marks.pressed >= 0) return;
+            underFrame_.setPlace(left, top);
+            underFrame_.drawRect();
+            frame_.setPlace(left, top);
+            frame_.drawPlain(alpha);
+            return;
+    }
+}
 
 }  // namespace nyan::luca

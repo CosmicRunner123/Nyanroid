@@ -38,6 +38,8 @@ bool sameWord(std::string_view a, std::string_view b) { return a.size() == b.siz
 
 // The sound of a question that opens: SYSSE 2 (0x140154f20 on 0x140f47140 with 2, 1.0, -1, 0).
 constexpr int kQuestionSound = 2;
+// The string variable that may hold the question for "next choice" (CARTAGRA.exe 0x141651c78 +0x20).
+constexpr int32_t kJumpText = 4;
 
 // A picture is on show: it has a source, is between show() and hide(), and no fade-in waits for its delay. 0x140032170.
 bool onShow(const Image& image) {
@@ -65,8 +67,10 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.readTextsOn = 0;
         rules.signAtLogEnd = true;
         rules.nameGapEnglish = -7;
+        rules.jumpKeepsSkipAsked = true;
         break;
     case LucaGame::Air:
+        rules.backToChapterByVariable = true;
         rules.fastKeysStopJumps = true;
         rules.fastestModes = true;
         rules.textFadesUntimed = true;
@@ -96,8 +100,11 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.typingSpeedUnset = true;
         rules.savingNeedsRest = true;
         rules.typingSpeedFromZero = true;
+        rules.languageRestartsPages = true;
         rules.fastestSkipByPages = true;
         rules.swipeStepsBySine = true;
+        rules.choicesTakeInputToo = true;
+        rules.quickSaveByVariable = true;
         rules.shortcutPicture = 0xf879;
         rules.faceMaskByScript = true;
         rules.facesInScenarioLayer = true;
@@ -114,7 +121,7 @@ bool MessageWin::nothingAsked() const {
 }
 
 // Options +0xc8 (0x140514d88) == 1: jumps go to choices only, and JUMPPOINT is passed (script.md 13.6).
-// TODO: the Options struct has no name for this setting yet (config_file.hpp); until it has, the setting counts as 0.
+// The four exes read it and write it nowhere, so it is always 0 (script_state.cpp has the places).
 bool MessageWin::jumpsToChoicesOnly() const { return false; }
 
 // AIR.exe 0x1401e35c0: whether this message's block runs into something other than its waiting closing message. From the main
@@ -236,16 +243,15 @@ void MessageWin::askToJump() {
 // with the dialog as the current task), skip mode is no longer asked for.
 void MessageWin::beginQuestion() {
     Dialog& dialog = engine_.dialog();
+    if (rules_.jumpEndsSkipping) engine_.script().stopSkippingForPage();
     engine_.script().marks.swipe = 0;
     dialog.shadeAtOnce(engine_.style->pageShade);
     dialog.reserved4234 = true;
-    engine_.script().marks.skipAsked = false;
+    if (!rules_.jumpKeepsSkipAsked) engine_.script().marks.skipAsked = false;
     dialog.shadeColour = engine_.style->pageShade;
 }
 
-// "Jump to the next choice?" Kanon.exe 0x1401d79d0.
-// TODO: CARTAGRA.exe 0x14023b760 (rules: jumpEndsSkipping, jumpHasOwnText) is another function and not ported; LUNARiA.exe's and
-// AIR.exe's were not compared (qd.py finds no partner by itself).
+// "Jump to the next choice?" Kanon.exe 0x1401d79d0, CARTAGRA.exe 0x14023b760, LUNARiA.exe 0x1401d5070, AIR.exe 0x1401dcf80.
 void MessageWin::askJumpForward() {
     Script& script = engine_.script();
     Dialog& dialog = engine_.dialog();
@@ -255,6 +261,10 @@ void MessageWin::askJumpForward() {
     // only while the script runs.
     const uint32_t goal = static_cast<uint32_t>(script.variable(kVarJumpGoal));
     const bool choicesOnly = jumpsToChoicesOnly();
+    LanguageStrings own;
+    if (rules_.jumpHasOwnText) {
+        for (size_t i = 0; i < own.size(); ++i) own[i] = script.context().strings.get(kJumpText, static_cast<int>(i));
+    }
     FixedText text;
     if ((goal & 1) == 0 || (goal & 2) == 0 || choicesOnly) {
         text = (goal & 2) == 0 || choicesOnly ? FixedText::AskJumpToChoice : FixedText::AskJumpToChapter;
@@ -263,7 +273,9 @@ void MessageWin::askJumpForward() {
     } else {
         text = FixedText::AskJumpToEither;
     }
-    dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
+    // A text in any language counts: the dialog shows it where its own language has none (0x1401dcdc0).
+    const bool hasOwn = std::any_of(own.begin(), own.end(), [](const std::u16string& s) { return !s.empty(); });
+    dialog.ask(Dialog::kQuestion, hasOwn ? own : dialog.fixedText(text), -1, 0);
 
     // The box comes from the side the finger went to.
     int from = width;
@@ -274,8 +286,8 @@ void MessageWin::askJumpForward() {
     engine_.input->keys.use(engine_.input->keys.held & bits(Key::Right, Key::Left));
 }
 
-// "Back to the last choice?", or to the start of the chapter or of the game. Kanon.exe 0x1401d7bd0, CARTAGRA.exe 0x14023bc80.
-// TODO: CARTAGRA.exe's differences (rules: jumpEndsSkipping) were not read.
+// "Back to the last choice?", or to the start of the chapter or of the game. Kanon.exe 0x1401d7bd0, CARTAGRA.exe 0x14023bc80,
+// LUNARiA.exe 0x1401d5260, AIR.exe 0x1401dd180.
 void MessageWin::askJumpBack() {
     Script& script = engine_.script();
     Dialog& dialog = engine_.dialog();
@@ -284,7 +296,8 @@ void MessageWin::askJumpBack() {
 
     FixedText text;
     if ((!style.value2611 && !style.value2612) || !script.undoWaitsForJumpPoint() || script.undo.count > 1) {
-        if (!script.undoIsScenarioStart() || jumpsToChoicesOnly()) {
+        const bool chapters = !rules_.backToChapterByVariable || (script.variable(kVarJumpGoal) & 2) != 0;
+        if (!chapters || !script.undoIsScenarioStart() || jumpsToChoicesOnly()) {
             text = script.mayJumpBack() ? FixedText::AskBackToChoice : FixedText::AskToGameStart;
         } else if (script.context().undoPending == 0 || script.undo.count < 1) {
             text = FixedText::AskToChapterStart;
@@ -377,7 +390,7 @@ void MessageWin::markRead() {
 // The message on show is over and the script goes on. Kanon.exe 0x1401d7de0.
 // CARTAGRA.exe 0x14023be90, LUNARiA.exe 0x1401d5460 and AIR.exe 0x1401dd3a0, compared with qd.py: the same but for the rules
 // named here and in the looks ahead (message_win_show.cpp); CARTAGRA.exe and AIR.exe have 0x14008bdc0 written out where
-// Kanon.exe calls it. TODO: CARTAGRA.exe stops the voices with another function (0x1400f4e70 with 8), not read.
+// Kanon.exe calls it. (CARTAGRA.exe's voices stop with 0x1400f4e70, which gets the 8 frames that Kanon.exe's 0x14009b640 has in it.)
 void MessageWin::endMessage() {
     if (held == 0) return;
     Script& script = engine_.script();

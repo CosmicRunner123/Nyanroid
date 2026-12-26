@@ -1,5 +1,7 @@
 #include "nyan/luca/tasks/extra_look.hpp"
 
+#include "nyan/luca/exe_image.hpp"
+
 namespace nyan::luca {
 
 ExtraLookRules extraLookRulesFor(LucaGame game) {
@@ -55,6 +57,8 @@ void ExtraLook::open(ImageList& front, int number) {
             if (title) title->show();
         }
         sign = opened(rules_.sign[services_.width == 1280 ? 0 : 1]);
+    } else if (services_.game == LucaGame::Cartagra) {
+        openCartagra(front, number);
     }
     hints[kLeft].setUp(GuideButtons::kLeft);
     hints[kRight].setUp(GuideButtons::kRight);

@@ -22,6 +22,7 @@ class App;
 class AllOut;
 class BackToTitle;
 class BootLogo;
+class BGMSelect;
 class CGGallery;
 class ChapterSelect;
 class ClearSave;
@@ -143,6 +144,7 @@ public:
     SampleVoiceAdjust& sampleVoiceAdjust();  // child of the options
     Screen& screen();
     Script& script();
+    bool hasScript() const;  // not yet while the first scripts of SCRIPT.PAK set up its tables, before any task is made
     SelectWin& selectWin();
     ShortcutMenuMinimum& shortcutMenuMinimum();  // only in CARTAGRA.exe
     SystemMenu& systemMenu();
@@ -153,6 +155,7 @@ public:
     const CgGallery& galleryTable();
     // The extras: pages of the title. The last three are only there in the game that has them (CARTAGRA.exe; LUNARiA.exe; AIR.exe);
     // elsewhere they throw nyan::Error.
+    BGMSelect& bgmSelect();  // the choice of the gallery's music, a child of CGGallery and RecordList
     CGGallery& cgGallery();
     Movies& movies();
     Music& music();

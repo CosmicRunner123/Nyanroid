@@ -1810,12 +1810,23 @@ void ScriptCommands::customMove(Context& c, int group, int index, int id, int64_
     // The exe writes outside its records for a group or an index it doesn't have.
     if (!picture && !layer) fail("Luca System: CUSTOMMOVE for a picture that is not there");
     if (rules_.customMoveList) {
-        // TODO(luca, not ported): LUNARiA.exe 0x1402e4bd0, 6021 bytes: which of its numbers stay in the record and which movement
-        // each one is (ImageWorld::customMoves has none of them either). Only "none" is done here.
-        if (id != 0) fail("Luca System: LUNARiA's custom moves are not ported");
-        if (picture) picture->setCustomMove(slot, 0, form);
-        else layer->setCustomMove(slot, 0, form);
-        screen.customMove(group, index, 0, 0, false, false, 0);
+        // LUNARiA.exe 0x1402e4bd0. The movements are ImageWorld::customMoves (custom_moves_lunaria.cpp).
+        const CustomMoveRecording recorded = lunariaCustomMoveRecording(id, data);
+        const auto number = static_cast<uint16_t>(id);
+        if (picture) {
+            picture->setCustomMove(slot, recorded != CustomMoveRecording::None ? number : uint16_t{0}, form);
+        } else {
+            layer->setCustomMove(slot, recorded == CustomMoveRecording::PicturesAndLayers ? number : uint16_t{0}, form);
+            // The exe counts from group -1: ten pictures too early. What falls in front of the records is left out.
+            if (recorded == CustomMoveRecording::PicturesOnly && index >= 10) {
+                if (PictureRecord* other = pictureRecord(c, (index - 10) / 10, (index - 10) % 10)) other->setCustomMove(slot, number, form);
+            }
+        }
+        if (!lunariaHasCustomMove(id)) return;
+        // While empty texts are passed over (0x140599184) there is no 224.
+        if (id == 224 && script().marks.emptyTexts != 0) return;
+        // "reset" is not handed on; "rebuilding" not by 0 and 14; WAIT waits for 202 and 203 alone.
+        screen.customMove(group, index, id, id == 0 ? 0 : data, false, rebuilding && id != 0 && id != 14, slot, id == 202 || id == 203);
         return;
     }
     if (picture) picture->setCustomMove(slot, static_cast<uint16_t>(id), form);

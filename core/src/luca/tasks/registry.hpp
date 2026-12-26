@@ -25,6 +25,7 @@ struct TaskSet {
     AllOut* allOut = nullptr;
     BackToTitle* backToTitle = nullptr;
     BootLogo* bootLogo = nullptr;
+    BGMSelect* bgmSelect = nullptr;
     CGGallery* cgGallery = nullptr;
     ChapterSelect* chapterSelect = nullptr;
     ClearSave* clearSave = nullptr;

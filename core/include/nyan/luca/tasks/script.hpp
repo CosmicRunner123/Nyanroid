@@ -158,6 +158,22 @@ struct ScriptRules {
     int customMoveGroup = 1;
     // CUSTOMMOVE goes by LUNARiA.exe's list (0x1402e4bd0) and its data has 8 bytes.
     bool customMoveList = false;
+
+    // ---- run_marks.cpp
+    // Ctrl held doesn't let an unread line be skipped while a task (TaskRule::NoSkipping) or variable 26013 forbids skipping:
+    // Script::lineRead(). Nor does a held skip key count then: frameStartSecond(). CARTAGRA.exe 0x140267170, 0x14025bff0, AIR.exe
+    // 0x1402079c0, 0x1401fce90; Kanon.exe and LUNARiA.exe don't ask.
+    bool forbiddenSkipStopsCtrl = false;
+    // While skipping at a set speed runs, the commands run through behind a task of the game's own, too (maySkipCommands() with
+    // MessageWin::maySkipFastest()). CARTAGRA.exe alone, 0x1400ed390.
+    bool setSpeedSkipsBehindTasks = false;
+    // The key held for the fastest rewinding begins it as the other rewind keys do (rewindBegins()). CARTAGRA.exe alone, 0x1400ed640.
+    bool fastestKeyBeginsRewind = false;
+    // "The next message whole" during a script's wait looks at what follows the text on show: RunMarks::kToNextWait or
+    // kPastOneWait unless the block ends. CARTAGRA.exe alone, 0x1400ed880.
+    bool nextWholeKnowsWaits = false;
+    // A line that may not be skipped ends the switched-on fastest skipping as it ends skip mode. CARTAGRA.exe alone, 0x1400ed880.
+    bool unreadLineEndsFastestSkip = false;
 };
 // LOOPERS.exe gets LUNARiA.exe's and SummerPocketsRB.exe CARTAGRA.exe's: guesses, their code can't be read.
 ScriptRules scriptRulesFor(LucaGame game);
@@ -250,6 +266,11 @@ public:
     // Notes the name (+0xdf8) and the picture that is shown afterwards (+0xe20; 0 = black, kBlackPicture) and starts the task,
     // unless Script::runsQuietly(). Kanon.exe 0x14008c190.
     virtual void playFilm(const std::string& name, int32_t picture) = 0;
+    // The player has ended it: +0xe24, CARTAGRA.exe +0xd9c | Movies.
+    virtual bool filmStopped() const { return false; }
+    // The files the film will need, for the walk ahead (Script::askForCommand). Slot 84 of LUNARiA.exe's cEndRoll (0x140358e70),
+    // the only one that names any; empty in AIR.exe (84) and CARTAGRA.exe (85), and Kanon.exe has no such task.
+    virtual void listFilmFiles(FileList& /*files*/, const std::string& /*name*/) {}
 };
 
 class ScriptCommands : public ScriptHost {
@@ -609,6 +630,7 @@ public:
     // 0x1400edd80.
     bool runsQuietly();
     void stopSkipping();      // every kind of it: 0x140095c80 / 0x1400edda0
+    void stopSkippingForPage();  // the same, unless Task::skippingGoesOn of the task that has the input. CARTAGRA.exe 0x1400ede10
     // 1 from 0: all tasks get onSkipAsked(); 0 from 1: noteRunModeOver(). Not while variable 26013 forbids it. 0x14008bdc0 /
     // 0x1400e2c90.
     void setRunMode(int mode);

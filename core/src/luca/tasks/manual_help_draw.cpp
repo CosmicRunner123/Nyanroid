@@ -1,9 +1,11 @@
 // The help pages of the options (class task::cManualHelp): what its lists call back while they run and draw. These are
 // the lambdas and the bound method that MAIN (Kanon.exe 0x1400271d0) and 0x14002a820 hand to their ItemSelects.
 //
-// The rest of Kanon.exe 0x14002c4f0..0x140032fa0 needs no port: it is the exe's printf for its own strings (0x14002c4f0
-// with the numbers 0x14002d3b0..0x14002e350, reached only from the developers' log lines 0x14002bbd0 and 0x14002bd40),
-// members of that string class, the C++ library's streams and locale, and vector and std::function helpers.
+// The rest of Kanon.exe 0x14002c4f0..0x140032fa0 needs no port here. It is the exe's printf for its own strings
+// (0x14002c4f0 with the numbers 0x14002d3b0..0x14002e350, reached only from the developers' log lines 0x14002bbd0 and
+// 0x14002bd40), members of that string class, the C++ library's streams and locale, and vector and std::function helpers.
+// Elsewhere: 0x140032340, the next picture of a group of archives, is in GameFiles::filesOfGroup(); 0x140032700 is a touch
+// list's constructor; 0x140032900 and 0x140032b60 are the message log's destructor and constructor (message_log.cpp).
 
 #include "nyan/luca/tasks/manual_help.hpp"
 
@@ -40,6 +42,10 @@ ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game) {
             rules.marksNumberShown = 0xff1e1e1e;
             rules.marksNumber = 0xffdcdcdc;
             break;
+        // LOOPERS.exe: its nextItem is a function without a frame and at most 48 bytes long, so it calls nothing, like
+        // LUNARiA.exe's of 36; what it calls after a list is empty. guess: the marks, as LUNARiA.exe's; not checked in
+        // LOOPERS.exe.
+        case LucaGame::Loopers:
         case LucaGame::Lunaria:
             rules.wrapHidesMouse = false;
             rules.marksDown = 0;
@@ -50,7 +56,9 @@ ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game) {
             rules.marksThumbTwice = true;
             break;
         default:
-            break;  // Kanon.exe, AIR.exe
+            // Kanon.exe, AIR.exe. SummerPocketsRB.exe has Kanon.exe's own nextItem (the same lambda, 107 bytes) and an empty
+            // function after a list. guess: the marks, as Kanon.exe's; not checked in SummerPocketsRB.exe.
+            break;
     }
     return rules;
 }

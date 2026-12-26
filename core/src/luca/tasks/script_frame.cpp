@@ -74,12 +74,18 @@ bool keepsSounding(const SoundRecord& record) { return record.mode == 2 || recor
 
 // Slot 1, Kanon.exe 0x1401f9560, CARTAGRA.exe 0x14025e590.
 void Script::beforeFibers() {
-    if (jumpState != 1) frame();
+    if (jumpState == 1) return;
+    tellOthers();  // the window and the menus have looked at the input since the last time
+    frame();
+    tellOthers();
 }
 
 // Slot 15, Kanon.exe 0x1401f9600, CARTAGRA.exe 0x14025e630: a jump runs its commands after the other tasks.
 void Script::afterFibers() {
-    if (jumpState == 1) frame();
+    if (jumpState != 1) return;
+    tellOthers();
+    frame();
+    tellOthers();
 }
 
 // Kanon.exe 0x1401f5d00 (of the dialog 0x1410b69f0).
@@ -98,10 +104,11 @@ void Script::frameStartSecond() {
     if (jumping()) return;
     marks.skipKeyHeld = false;
     if (((engine_.images->lookingAtCg && c.read(kVarRunsWhileHidden) == 0) || !live(*this)) && !win.runsDuring[1]) return;
-    // CARTAGRA.exe also wants no task with TaskRule::NoSkipping and variable 26013 at 0 (script.md 13.12): both are in
-    // MotionFrame::taskForbids and the keys' own rules there. not checked in CARTAGRA.exe beyond the notes.
-    if (((marks.skipping && marks.lineMayBeSkipped) || keys.isHeld(Action::SkipWhileHeld) || keys.isHeld(bit(Key::Ctrl))) &&
-        !keys.isHeld(Action::FastestSkipWhileHeld) && marks.swipe == 0) {
+    // CARTAGRA.exe 0x14025bff0 and AIR.exe 0x1401fce90 (not LUNARiA.exe 0x1401f4410) also want that nothing forbids skipping.
+    const bool allowed = !rules().forbiddenSkipStopsCtrl ||
+                         (!engine_.tasks->anyTask(TaskRule::NoSkipping) && c.read(kVarNoSkipping) == 0);
+    if (allowed && ((marks.skipping && marks.lineMayBeSkipped) || keys.isHeld(Action::SkipWhileHeld) || keys.isHeld(bit(Key::Ctrl))) &&
+        !keys.isHeld(Action::RewindWhileHeld) && marks.swipe == 0) {
         if (engine_.motion.skipKeyOff) return;  // 0x141075710, 0x141075711
         marks.skipKeyHeld = true;
         return;

@@ -43,6 +43,8 @@ struct SelectWinRules {
     int bottomPlace = 0x28b;  // Options::choicePlace 1: the items end here
     int systemMenuVariable = 0;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
     bool autoLooksOn = false;    // the auto mode takes the next item that can be chosen if the one under the cursor can't
+    // The key for rewinding at a set speed counts the window's clocks for that already here. CARTAGRA.exe 0x14027913f.
+    bool countsFastRewind = false;
     uint32_t readBackColour = 0xff000000;  // the edge's colour of what was chosen before
 };
 SelectWinRules selectWinRulesFor(LucaGame game);
@@ -107,6 +109,8 @@ public:
 
     // wanted by others (MessageWin::drawWindow, 0x1414ee27c): the open choice is the script's SELECT.
     bool bySelect() const { return bySelect_; }
+    // wanted by others (MessageButtons, CARTAGRA.exe 0x1400b4fc0): the item under the cursor, an empty one if there is none.
+    ItemSelect::Item& itemUnderCursor() { return list_.item(); }
 
 private:
     void noteSelected();                         // Kanon.exe 0x140218470

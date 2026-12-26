@@ -2,6 +2,7 @@
 // adds a row then goes on with the last one of the list, which is what these return.
 
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/script_vm.hpp"
 
 #include <string_view>
 
@@ -20,22 +21,15 @@ constexpr int kOverRow = 12;
 constexpr int kMostChoices = 256;  // there is room for the widths of so many
 constexpr float kLeastFree = 45.0f;
 
-// "[120]text": the width, and the text without it. False: there is none. The exe reads an expression between the brackets
-// (0x1400c0340); no text that an exe holds has brackets, so only a plain number is read here.
-// TODO: 0x1400c0340, the expressions of texts, if a label with one turns up.
+// "[120]text": the width, an expression without variables, and the text without the brackets. False: there is none. In Kanon.exe
+// 0x14004d600 (with 0x1400c0340); what stands between the expression's end and the bracket is passed over.
 bool takeWidth(std::u16string& text, int& width) {
     const size_t open = text.find(u'[');
     if (open == std::u16string::npos) return false;
-    size_t at = open + 1;
-    const bool minus = at < text.size() && text[at] == u'-';
-    if (minus) ++at;
-    int value = 0;
-    for (; at < text.size() && text[at] != u']'; ++at) {
-        if (text[at] < u'0' || text[at] > u'9') fail("a choice of an options page has something else than a number as its width");
-        value = value * 10 + (text[at] - u'0');
-    }
-    width = minus ? -value : value;
-    text = text.substr(0, open) + (at < text.size() ? text.substr(at + 1) : std::u16string());
+    size_t used = 0;
+    width = plainExpression(std::u16string_view(text).substr(open + 1), used);
+    const size_t close = text.find(u']', open + 1 + used);
+    text = text.substr(0, open) + (close != std::u16string::npos ? text.substr(close + 1) : std::u16string());
     return true;
 }
 

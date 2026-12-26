@@ -115,14 +115,14 @@ void Movie::play(const Command& command) {
 }
 
 // Written out in Kanon.exe 0x140322df0 and 0x14007e690.
-void Movie::play(std::string_view name) {
+void Movie::play(std::string_view name, float volume) {
     if (engine_.script().jumping()) return;
     command_ = {};
     command_.name = std::string(name);
     command_.skipFrames = engine_.style->movieSkipDelay;
     command_.picture = 0;
     command_.kind = 4;
-    command_.volume = 1.0f;
+    command_.volume = volume;
     byScript_ = false;
     start();
 }

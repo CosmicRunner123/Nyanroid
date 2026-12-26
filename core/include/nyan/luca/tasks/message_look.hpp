@@ -46,6 +46,9 @@ public:
     // `ends`: the block ends with this message. Kanon.exe 0x140353620, CARTAGRA.exe 0x1403bf4a0, LUNARiA.exe 0x140350e80,
     // AIR.exe 0x140352df0.
     virtual void drawSign(int alpha, bool ends) = 0;
+    // The script has put the text somewhere else on the screen, so that the window isn't drawn. Only in CARTAGRA.exe (+0x666c4,
+    // +0x666d0): MessageButtons asks.
+    virtual bool textHasOwnPlace() const { return false; }
     // The sign in the message window's usual place, for LogVoice (its slot 18, Kanon.exe 0x1401bb170).
     virtual void drawSignAlone() = 0;
 
@@ -60,6 +63,7 @@ protected:
 std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine);
 
 std::unique_ptr<MessageLook> kanonMessageLook(MessageWin& window, Engine& engine);
+std::unique_ptr<MessageLook> cartagraMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> lunariaMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> airMessageLook(MessageWin& window, Engine& engine);
 

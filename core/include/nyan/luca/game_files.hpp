@@ -196,6 +196,8 @@ public:
     // The movies' names by number. The exe keeps each movie's volume under its number; no save file has them.
     const std::vector<std::string>& movies() const { return movies_; }
     std::optional<int> findMovie(std::string_view name) const;
+    // files/movie/<name>.webm is there, by exactly this name: Kanon.exe 0x14008bf50, CARTAGRA.exe 0x1400e2e10 | Movies.
+    bool movieFileThere(std::string_view name) const;
     // The same, but a new name gets the next free number: for the names in the movie volume table.
     int movieNumber(std::string_view name);
     // The file to play, in the game's folder (Kanon.exe 0x1402a8400, CARTAGRA.exe 0x14030ce60). `small` asks for the

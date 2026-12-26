@@ -136,6 +136,14 @@ static void lookOfLunaria(OptionsLayout& layout, ItemSelect::OptionsLook& list, 
     list.frameAlpha = 0xdc;
 
     OptionsDrawing& look = layout.look;
+    look.boxHeight = 64;    // 0x1404e8cc4
+    look.boxRadius = 30;    // 0x1404e8cc8
+    look.edgeWidth = 3;     // 0x1404e8ccc
+    look.barKnobRadius = 6; // 0x1404e8cd8
+    look.boxColours = all(0xebd7c323);  // 0x140509c90; 0x140c026c0 and 0x140c026d0 stay 0
+    look.steadyLight = true;  // 0x1405890e9: only LUNARiA.exe sets it
+    // INIT also has a function draw the sliders' knob (0x140c02730, 0x14030e250). It does what the rows' drawing does with a
+    // knob from a picture, to the pixel, so it is left out.
     look.radius = 0;
     look.back = {all(0xffffffff), all(0xff46b4ff)};
     look.light = {all(0xffffe1dc), all(0xfff5ebb4)};
@@ -185,6 +193,11 @@ static void lookOfCartagra(OptionsLayout& layout, ItemSelect::OptionsLook& list,
     list.colours = all(0xff0c0c0c);
 
     OptionsDrawing& look = layout.look;
+    look.boxHeight = 60;
+    look.boxRadius = 24;
+    look.edgeWidth = 3;
+    look.barKnobRadius = 6;
+    look.boxColours = all(0xebbe825a);  // nothing is seen of the box: noChoiceBox
     look.radius = 0;
     look.back = {Colours{0xff0c0c0c, 0xff181818, 0xff0c0c0c, 0xff181818}, all(0xff46b4ff)};
     look.light = {all(0xffc8c8c8), all(0xfff5ebb4)};
@@ -375,15 +388,8 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             optionsMenuRulesOfLunaria(r);
             break;
         case LucaGame::Cartagra:
-            // TODO CARTAGRA.exe: START 0x1403641a0, the turn buttons 0x140365120, slot 3 0x140365cf0, slot 78 0x140363fa0, the
-            // hooks its INIT 0x140365f80 puts into the rows' drawing, the pages 0x140366d40, 0x140369030, 0x14036a0c0 and
-            // their notes 0x1403682c0, 0x140369df0, 0x14036b700 are not ported.
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfCartagra(layout, list, foot); };
-            r.turn = OptionsMenuRules::Turn::OwnPicture;
-            r.swipeNeedsTop = true;
-            r.aloneOverMessage = true;
-            r.childLanguageList = false;
-            r.touchLanguages = false;
+            optionsMenuRulesOfCartagra(r);
             break;
         default:
             // Not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe: their code can't be read.
@@ -480,9 +486,11 @@ void OptionsMenu::init() {
         turnOnAt_ = {w + rules.turnOn[0] - 0x3b, (h - 0x50) / 2 + rules.turnOn[1] - 0x11};
     }
 
+    if (rules.knob != 0) setCartagraDrawing();
+
     if (rules.childLanguageList) tasks().add(engine_.languageList(), "task::LanguageList");
     // Those the engine has (tasks/registry.cpp): CARTAGRA.exe 0x140365f80 has the first in place of the list of languages;
-    // the voices' volumes are Kanon.exe's object 0x14167e6b0. TODO: task::ManualHelp (0x140bd23e0) has no class yet.
+    // the voices' volumes are Kanon.exe's object 0x14167e6b0. task::ManualHelp is 0x140bd23e0.
     for (const char* name : {"task::ShortcutMenuMinimum", "task::OptionsSampleVoiceAdjust", "task::ManualHelp"})
         if (Task* task = engine_.findTask(name)) tasks().add(*task, name);
 }
@@ -503,23 +511,16 @@ void OptionsMenu::onLongStep(int step, int /*percent*/) {
     if (step < 0 || step >= static_cast<int>(rules.longSteps.size())) return;
     Image picture(engine_);
     const std::optional<int> id = engine_.files->find(FileKind::Images, longStepName(rules.longSteps[static_cast<size_t>(step)]));
-    // guess: the picture's slot at +0x48, which the exe calls after naming it, is taken as "load it now".
-    if (id && *id >= 0) picture.open(*id, true);
+    // Opening it asks for its files (0x140107750); then it lets them go (slot 9, 0x140109410), and they stay read.
+    if (!id || *id < 0) return;
+    picture.open(*id);
+    picture.drop();
 }
 
 // Slot 68. Kanon.exe 0x1403033e0, CARTAGRA.exe 0x140365630, AIR.exe 0x140302730: the title takes its picture anew.
 void OptionsMenu::onLanguageChange() {
     TitleMenu& title = engine_.titleMenu();
     if (title.startedWithParents()) title.retakePicture(false);
-}
-
-// Slot 3, only in CARTAGRA.exe.
-void OptionsMenu::prepareDraw() {
-    // TODO CARTAGRA.exe 0x140365cf0 is not ported.
-}
-
-void OptionsMenu::setCartagraDrawing() {
-    // TODO the hooks CARTAGRA.exe 0x140365f80 puts into the rows' drawing (OptionsDrawing) are not ported.
 }
 
 // ---- START ------------------------------------------------------------------------------------------------------------
@@ -529,6 +530,8 @@ void OptionsMenu::setCartagraDrawing() {
 // turn buttons placed here; it also works out the tabs' widths here, which the rules hold as they come out.
 void OptionsMenu::onStart() {
     if (!rules.complete) fail("Luca System: the options screen of this game is not written yet (see optionsMenuRulesFor)");
+    // CARTAGRA.exe 0x1403641e5
+    if (rules.stopsRunningAtStart && parent() != &engine_.systemMenu()) engine_.script().stopSkippingForPage();
     takesInput = true;
     tasks().findActive();
     // (The exe reads the clock here and does nothing with it.)
@@ -558,6 +561,13 @@ void OptionsMenu::onStart() {
     list_.wraps = true;
     placeTurnButtons();
     list_.goTo(lastPlace_);
+    if (rules.mouseTakesNoRow && engine_.input->device == Device::Mouse) {  // CARTAGRA.exe 0x14036508c
+        for (const auto& page : list_.pages) {
+            page->cursor.item = -1;
+            list_.last.item = -1;
+            if (page->options != nullptr) page->options->selected = -1;
+        }
+    }
     list_.hoverOnly = 1;
     list_.start();
 }
@@ -565,7 +575,7 @@ void OptionsMenu::onStart() {
 // The first part of Kanon.exe 0x1403023e0.
 void OptionsMenu::openPictures() {
     const auto find = [this](uint32_t where) {
-        const std::optional<int> id = engine_.files->find(FileKind::Images, pictureName(where));
+        const std::optional<int> id = engine_.files->find(FileKind::Images, longStepName(where));
         return id && *id >= 0 ? *id : 0;
     };
     sample_.background.open(find(rules.sampleBackground));
@@ -574,14 +584,21 @@ void OptionsMenu::openPictures() {
         sample_.window.open(find(rules.sampleWindow));
         sample_.window.setPlace2(0, -1);
     }
-    if (Image* picture = pictures_.open(pictureName(rules.preview))) picturePreview_ = pictures_.track(*picture);
+    if (Image* picture = pictures_.open(longStepName(rules.preview))) picturePreview_ = pictures_.track(*picture);
 
-    if (Image* picture = pictures_.open(rules.background)) {
+    if (Image* picture = rules.backgroundName != 0 ? pictures_.open(pictureName(rules.backgroundName)) : pictures_.open(rules.background)) {
         background_ = pictures_.track(*picture);
         picture->show();
+        if (rules.backgroundName != 0) picture->setSize(width, height);  // CARTAGRA.exe 0x14016dfb0
     }
-    if (Image* picture = pictures_.open(rules.allTabs)) tabsShown_ = pictures_.track(*picture);
-    if (Image* picture = pictures_.open(rules.tabsOver[0])) tabsOver_[0] = pictures_.track(*picture);
+    if (rules.allTabs != 0) {
+        if (Image* picture = pictures_.open(rules.allTabs)) tabsShown_ = pictures_.track(*picture);
+    }
+    if (rules.tabs[0] != 0) {
+        openTabsOfCartagra();
+    } else if (Image* picture = pictures_.open(rules.tabsOver[0])) {
+        tabsOver_[0] = pictures_.track(*picture);
+    }
     if (rules.tabsPressed != 0) {  // LUNARiA.exe has none
         if (Image* picture = pictures_.open(rules.tabsPressed)) tabsPressed_ = pictures_.track(*picture);
     }
@@ -595,20 +612,27 @@ void OptionsMenu::openPictures() {
 }
 
 // In Kanon.exe 0x1403023e0: a tab for every page, in each language's own widths. A tab has no picture of its own at rest:
-// the row of all tabs is one picture behind them.
+// the row of all tabs is one picture behind them. CARTAGRA.exe 0x1403641a0 has pictures of the tabs alone, at rest and shown,
+// for each language.
 void OptionsMenu::addTabs() {
-    const Image* over = tabsOver_[0].get();
+    const bool ownPictures = rules.tabs[0] != 0;
     const Image* pressed = tabsPressed_.get();
     for (int language = 0; language < 3; ++language) {
         const size_t l = static_cast<size_t>(language);
+        const Image* over = tabsOver_[ownPictures ? l : 0].get();
         int x = rules.tabsFrom[l];
+        const int cutFrom = rules.tabsCutFromZero ? x : 0;
         for (int i = 0; i < kOptionsTabs; ++i) {
             const int16_t w = rules.tabWidths[l][static_cast<size_t>(i)];
-            const ItemCut cut{static_cast<int16_t>(x), 0, w, static_cast<int16_t>(rules.tabHeight)};
+            const ItemCut cut{static_cast<int16_t>(x - cutFrom), 0, w, static_cast<int16_t>(rules.tabHeight)};
             ItemSelect::ItemSource source;
             source.used = true;
             source.x = x;
             source.y = 0;
+            if (ownPictures) {
+                source.normal = tabs_[l].get();
+                source.normalCut = cut;
+            }
             source.over = over;
             source.pressed = pressed;
             source.overCut = cut;
@@ -623,7 +647,10 @@ void OptionsMenu::addTabs() {
 
 // Kanon.exe 0x140302fe0, AIR.exe 0x140302260, LUNARiA.exe 0x140300130.
 void OptionsMenu::placeTurnButtons() {
-    if (rules.turn == OptionsMenuRules::Turn::OwnPicture) return;  // TODO CARTAGRA.exe 0x140365120
+    if (rules.turn == OptionsMenuRules::Turn::OwnPicture) {
+        placeTurnButtonsOfCartagra();
+        return;
+    }
     const bool inMargin = rules.turn == OptionsMenuRules::Turn::InMargin;
     if (inMargin) placeTurnButtonsInMargin();
     std::vector<ItemSelect::ItemSource> buttons(2);
@@ -657,7 +684,7 @@ int OptionsMenu::shownTab() const {
     return list_.pressedPageButton >= 0 ? list_.pressedPageButton : list_.page;
 }
 
-// Kanon.exe 0x14030ecd0, AIR.exe 0x140302100, LUNARiA.exe 0x14030dc30 (the same).
+// Kanon.exe 0x14030ecd0, AIR.exe 0x140302100, LUNARiA.exe 0x14030dc30 (the same); CARTAGRA.exe 0x1403725b0 puts no grey over it.
 void OptionsMenu::drawTab(ItemSelect::Item& item) {
     const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 0xff; };  // 0x140062070
     if (shownTab() == item.index) {
@@ -665,7 +692,7 @@ void OptionsMenu::drawTab(ItemSelect::Item& item) {
             if (item.normal != nullptr) item.normal->draw(strength());
             return;
         }
-        item.over->params.color2 = 0;
+        if (!rules.tabsStayDark) item.over->params.color2 = 0;
         item.over->draw(0xff);
         return;
     }
@@ -679,7 +706,7 @@ void OptionsMenu::drawTab(ItemSelect::Item& item) {
     if (!hasFocus() || slide_.mover == nullptr) return;
     if (slide_.mover->y[static_cast<size_t>(slide_.pair)].value() != 0.0f) return;
     if (item.over == nullptr) return;  // the exe would crash
-    item.over->params.color2 = 0x80dcdcdc;
+    if (!rules.tabsStayDark) item.over->params.color2 = 0x80dcdcdc;
     item.over->draw(0xff);
 }
 
@@ -691,8 +718,16 @@ void OptionsMenu::drawTurnButton(ItemSelect::Item& item) {
         over = pointers.down() && inBox(engine_, pointers[0].position, static_cast<int>(item.touchFrom.x), static_cast<int>(item.touchFrom.y),
                                         static_cast<int>(item.touchSize.x), static_cast<int>(item.touchSize.y));
     }
+    if (rules.turn == OptionsMenuRules::Turn::OwnPicture) {  // CARTAGRA.exe 0x1403724c0: its own picture, lighter
+        if (item.normal == nullptr) return;
+        item.normal->color = OptionsDrawing::all(over ? 0xffffffff : 0xffbababa);
+        item.normal->drawRect();
+        return;
+    }
     Image* picture = over ? item.over : item.normal;
-    if (picture != nullptr) picture->draw(0xff);
+    if (picture == nullptr) return;
+    if (rules.turn == OptionsMenuRules::Turn::InMargin) picture->drawRect();  // LUNARiA.exe 0x14010ef80
+    else picture->draw(0xff);
 }
 
 // ---- MAIN -------------------------------------------------------------------------------------------------------------
@@ -832,6 +867,7 @@ void OptionsMenu::makeBasicPage() {
         setUpNote(basicNotes_[i], 3);
         basicNotes_[i].setTexts(words(rules.basic[i].text));
     }
+    if (rules.shortcutsRow) openShortcuts(page);
     page.onDraw = [this](OptionsPage& p) { drawBasicNotes(p); };
 }
 
@@ -925,6 +961,9 @@ void OptionsMenu::makeText1Page() {
         page.row(static_cast<int>(i) + 1).hidden = [this] { return static_cast<uint32_t>(engine_.language) - 2u >= 2u; };
         break;
     }
+    // The rows with steps show where they stand at first (row +0xd94, Kanon.exe 0x140307984 and 0x14030815e; the others the same).
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].maker == OptionRow::Maker::Steps) page.row(static_cast<int>(i)).mark = pageHost().startValues().*rows[i].setting;
     // The colour of texts read before, only while they have one (0x14030eb60, LUNARiA.exe 0x14030db50); the words at its ends follow the window.
     const int colour = rowOf(page, &options().readColour);
     if (colour < static_cast<int>(page.rows().size())) {

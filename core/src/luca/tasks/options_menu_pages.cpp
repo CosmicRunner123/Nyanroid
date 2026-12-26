@@ -206,6 +206,8 @@ void OptionsMenu::prepareTouchHints(OptionsPage& page) {
 
 // Not ported, since they only ask Steam for a Steam Deck (see the top of the file): 0x14030ee80 (onPrepareDraw of System: its
 // hint kDefaults greyed), 0x14030f180 (of Keyboard: every row's +0xdbb), and the second halves of 0x14030f0b0 and 0x14030ef50.
+// CARTAGRA.exe has the four at 0x140372780, 0x140372a30, 0x140372960 and 0x140372850; the first halves of the last two set the
+// state of a hint kRowAction that its pages Keyboard and Mouse never add.
 
 // The box of a note, and the note in its middle. `height`: of the text; `textWidth`: what is put into the middle.
 void OptionsMenu::drawNoteBox(OptionsPage& page, Text& text, int height, int textWidth, const OptionsPagesRules::NoteBox& how) {
@@ -448,9 +450,10 @@ void OptionsMenu::drawSystemNotes(OptionsPage& page) {
 // Kanon.exe 0x14030e140, CARTAGRA.exe 0x1403717f0, LUNARiA.exe 0x14030cf70, AIR.exe 0x14030d8d0: which key does what
 // (Keys::applyOptions(), where the four differ). The rest of the function follows the window's size, which a player changes by
 // pulling at its frame: nothing of that is there on our side.
-// TODO: the function also reads the settings +0x54 and +0x58 (0x140514d14, 0x140514d18: what two more keys do, table entries
-// 0x1405216f0 and 0x1405216ec), +0x68, +0x78 and +0x84 (InputOptions::down, select, stick). Options has no members for these
-// five, which are on no page; they stay at InputOptions' first values here.
+// The function also reads five settings that no page changes and no file holds: the exes' constructors (Kanon.exe 0x14008fb90,
+// 0x140060a10; CARTAGRA.exe 0x1400e8260, 0x1400b31c0; LUNARiA.exe 0x14008fc90, 0x14005eaf0; AIR.exe 0x140090370, 0x140061210) give
+// them their only values. +0x54 and +0x58 are 0 = nothing for the controller's two triggers (Kanon.exe's table entries
+// 0x1405216f0 and 0x1405216ec, Key::None in the port's list); InputOptions::down is 0, select 1 and stick 0, as they begin there.
 void OptionsMenu::frameStartSecond() {
     const Options& o = options();
     InputOptions input;

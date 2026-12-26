@@ -303,6 +303,14 @@ void GuideButtons::setColours(uint32_t top, uint32_t bottom) {
     greyBox_ = {dimmed(top, 0x50), dimmed(bottom, 0x50)};
 }
 
+void GuideButtons::setLook(const Look& look) {
+    box_ = look.box, over_ = look.over, shine_ = look.shine;
+    text_ = look.text;
+    greyBox_ = look.greyBox;
+    greyText_ = look.greyText;
+    radius_ = look.radius;
+}
+
 void GuideButtons::copyColours(const GuideButtons& from) {
     box_ = from.box_;
     over_ = from.over_;
@@ -350,6 +358,10 @@ void GuideButtons::press(int id) {
 void GuideButtons::setState(int id, State state) {
     for (Entry& e : entries_)
         if (e.id == id) e.state = state;
+}
+
+void GuideButtons::setWidths(int id, const std::array<int, 3>& widths) {
+    if (Entry* e = find(id)) e->widths = widths;
 }
 
 void GuideButtons::setReactsToDown(int id, bool down) {

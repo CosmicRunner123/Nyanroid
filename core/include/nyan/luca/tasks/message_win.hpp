@@ -30,6 +30,7 @@
 namespace nyan::luca {
 
 class Engine;
+class MessageButtons;  // tasks/message_buttons.hpp
 class MessageLook;  // tasks/message_look.hpp
 struct RunMarks;  // tasks/script.hpp
 
@@ -52,9 +53,17 @@ struct MessageWinRules {
     // The typing speed (variable 30020) counts from 0 on when the text is typed anew for another language; else any but 0, and only
     // with Style::value2615. CARTAGRA.exe 0x1402338b0.
     bool typingSpeedFromZero = false;
+    // The text typed anew for another language counts as laid out now: the pages that turn by themselves (variable 26025) wait anew.
+    // CARTAGRA.exe 0x1402338b0 (+0x28f90), only without Style::value2615.
+    bool languageRestartsPages = false;
     // The switch for skipping at a set speed uses its key up, and a step at a page's end only opens the next page. CARTAGRA.exe
     // 0x1402308f0.
     bool fastestSkipByPages = false;
+    // Skipping and going back also work while the choices have the input, and the swipe that skips while a task lets the keys for
+    // skipping through (runsDuring[1]). CARTAGRA.exe 0x1402311f0, 0x140231860.
+    bool choicesTakeInputToo = false;
+    // Variable 26006 refuses the key for the quick save, too. CARTAGRA.exe 0x1402308f0.
+    bool quickSaveByVariable = false;
     // The time between the steps of a swipe falls by a sine and not by a parabola. CARTAGRA.exe 0x1402308f0.
     bool swipeStepsBySine = false;
     // The picture with the shortcut menu's strips, 0 = the game has none. CARTAGRA.exe 0x1403bf790: 0xf879.
@@ -79,6 +88,10 @@ struct MessageWinRules {
     // CARTAGRA.exe 0x14023b760, 0x14023bc80.
     bool jumpEndsSkipping = false;
     bool jumpHasOwnText = false;
+    // The question leaves "skip" asked for. LUNARiA.exe 0x1401d5070, 0x1401d5260.
+    bool jumpKeepsSkipAsked = false;
+    // "Back to the chapter" is offered only if variable 30003 has its bit 2. AIR.exe 0x1401dd180.
+    bool backToChapterByVariable = false;
     // Variables 26010 and 26043 refuse the log and the system menu; 26037 lets the menu open inside a block. CARTAGRA.exe
     // 0x14023ad60.
     bool menusByVariables = false;
@@ -210,8 +223,8 @@ public:
     bool menusOfEndedMessage(bool restoring);
     bool ownTypingSpeed() const;       // the script has set a typing speed (variable 30020)
     void setRevealOptions();           // the typing objects' copies of the player's text speed and language
-    // The frame while a question about a jump is open, or 0x140ba2880 is set (the gate at 0x1401d0db0 is shut): the auto
-    // mode's rest alone. message_win_main2.cpp.
+    // The frame while a question about a jump is open or the game's window is minimised (the gate at 0x1401d0db0 is shut): the
+    // auto mode's rest alone. message_win_main2.cpp.
     void frameBehindGate();
     // 0x1401d48fb to the end: the hidden window, going back, the menus, the jump questions, the block that goes on, the
     // auto mode, skipping, "go on", the end of the message. `stays`: waitForWindow() said so (the exe's local at
@@ -414,6 +427,10 @@ public:
     // a finger.
     ItemSelect buttons;
     TouchAreas buttonAreas;
+    // CARTAGRA.exe +0x29a50 on: its two lists of buttons and what they do; null in the other games, which have `buttons`.
+    std::unique_ptr<MessageButtons> bar;
+    // The list that is on the window now, null = none: `buttons` with a page in it, or the bar's list that the player chose.
+    ItemSelect* shownButtons();
     int32_t firstLine = 0;             // +0x25828 / +0x29a20: on show
     bool moreLines = false;            // +0x2582c / +0x29a24: than fit
     float pageWaited = 0.0f;           // +0x25830 / +0x29a28: frames at the end of a page
@@ -479,7 +496,10 @@ private:
     bool blockGoesOn() const;        // this message and what follows it are one: menus have to wait
     bool endsWithoutWait();          // AIR.exe 0x1401e35c0
     bool wantsToHide();              // the keys, buttons and fingers that hide the window
+    friend class MessageButtons;      // asks maySkipFastest()
     friend class SelectWin;           // wanted by others: asks jumpsToChoicesOnly() before its jumps, too
+    friend class CustomSelect;        // wanted by others: as SelectWin
+    friend class Script;              // wanted by others: asks maySkipFastest() (Script::maySkipCommands())
     bool jumpsToChoicesOnly() const;  // Options +0xc8 (0x140514d88) == 1
     void beginQuestion();            // the common start of 0x1401d79d0 and 0x1401d7bd0
     bool lookForPicture();           // the two looks ahead of 0x1401d7de0 (message_win_show.cpp)

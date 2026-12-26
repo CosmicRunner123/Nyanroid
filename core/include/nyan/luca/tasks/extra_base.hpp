@@ -129,6 +129,11 @@ protected:
     ExtraRules rules_;
     SlideScreen slide_;  // +0x3b98
 
+    // A colour over everything goes up from nothing (rise) or down from the full (fall): Movies::main() has both in line.
+    void rise(Fader<int>& fade, int frames) const;
+    void fall(Fader<int>& fade, int frames) const;
+    bool busy(Fader<int>& fade) const;
+
 private:
     void fadeOut(int frames);
     void startForGood(bool backToPage);
@@ -137,10 +142,8 @@ private:
     void waitForScene();
     void clearScene();
     void showTitleAgain(int frames);
-    bool busy(Fader<int>& fade) const;
     // It isn't black, nor on its way: off, or still waiting to begin.
     static bool idle(const Fader<int>& fade);
-    void rise(Fader<int>& fade, int frames) const;
 
     bool scenePlaying_ = false;  // +0x5ba1
 };

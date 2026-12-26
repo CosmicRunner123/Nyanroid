@@ -6,19 +6,9 @@
 // What a move keeps between frames is the float at +0xf20, counted in frames from 0: CustomMoveState::work holds its bits
 // here (Kanon.exe has an int there, +0xcdc, and the same reset to 0 when a move is set: LUNARiA.exe 0x1401346d0).
 //
-// PORTED SO FAR: see lunariaCustomMoves() at the end. Each was run whole against the exe's body in the interpreter on
-// random clocks, steps and skipping (private/tests/luca/custom_moves_game_tests.cpp).
-// TODO(custom moves of LUNARiA.exe): the other 63, by number and address of the body:
-//   3 0x1402e6b60, 4 0x1402e6de0, 11 0x1402e7740, 13 0x1402e7c50, 16 0x1402e83d0, 18 0x1402e88d0, 24 0x1402e9080,
-//   25 0x1402e9300, 26 0x1402e94d0, 100 0x1402e9d00, 200 0x1402e9f80, 201 0x1402ea3b0, 202 0x1402eaaa0,
-//   203 and 1200 0x1402ea7e0, 204 0x1402ead60, 205 0x1402eb020, 206 0x1402eb2e0 (and a second function object, see the
-//   notes), 221 0x1402ecb10, 222 0x1402ecc90, 223 0x1402ecf10, 224 0x1402eddf0, 225 0x1402ed190, 226 0x1402ed400,
-//   227 0x1402ed7b0, 228 0x1402edb60, 229/239/241/243/245/247 0x1402ee260, 230 0x1402ee4a0, 233 0x1402ee660,
-//   234 0x1402ee850, 235/237/240/242/244/246 0x1402eea40, 236 0x1402eec20, 238 0x1402eed50, 248 0x1402eeee0,
-//   249 0x1402ef170, 266 0x1402ef4c0, 267 0x1402ef6f0, 1000 0x1402f2120, 1001 0x1402eb9f0, 1004 0x1402eb5a0,
-//   1005 0x1402eb7b0, and those whose body lies in the function object's own call (their addresses are in
-//   private/docs/luca-trace/tasks-effects.md): 20, 231, 232, 250 to 265, 1002, 1003.
-// Until then lunariaCustomMoves() leaves these numbers out, and a script that asks for one gets no movement.
+// Here are the numbers up to 206, 999 and 1200, all of them; custom_moves_lunaria2.cpp has the rest and says what is
+// missing there. Each was run whole against the exe's function object in the interpreter on random clocks, steps and
+// skipping (private/tests/luca/custom_moves_game_tests.cpp).
 //
 // LOOPERS' table lies in encrypted code (not checked in LOOPERS.exe); nothing here is used for it.
 
@@ -314,8 +304,7 @@ bool beatingZoom(ImageLayer& object, CustomMoveState& state, bool on, std::span<
 // Number 999, LUNARiA.exe 0x1402f1860 (the function object's own call): the picture's centre, about which it turns and
 // is scaled, comes from the command's parameter: x in its low 16 bits, y in the next 16, both with sign. Only for a
 // picture of the scene (its layer there, +0xd11, is not below 0); it never ends, and is over at once when taken away.
-// TODO(layers): on a layer the exe writes the same two floats to its +0x1108 and +0x110c and asks its +0xd11; what a
-// layer has there was not read (guess: no script sets 999 on a layer). A layer gets nothing here.
+// A layer is never one: its +0xd11 stays the -2 of the constructor both share.
 bool move999(ImageLayer& object, CustomMoveState& state, bool on) {
     Image* picture = dynamic_cast<Image*>(&object);
     if (!on || !picture || picture->inScene.layer < 0) return false;
@@ -327,7 +316,7 @@ bool move999(ImageLayer& object, CustomMoveState& state, bool on) {
 
 }  // namespace
 
-// The table of LUNARiA.exe 0x1402e4bd0, as far as it is ported (see the TODO at the top).
+// The table of LUNARiA.exe 0x1402e4bd0.
 std::map<int, std::shared_ptr<const CustomMove>> lunariaCustomMoves() {
     std::map<int, std::shared_ptr<const CustomMove>> moves;
     // (Number 0 is no move: it ends the one there is. 0x1402e4bd0, case 0.)
@@ -347,21 +336,32 @@ std::map<int, std::shared_ptr<const CustomMove>> lunariaCustomMoves() {
     moves[200] = std::make_shared<const CustomMove>([](ImageLayer& object, CustomMoveState& state, bool on) { return beatingZoom(object, state, on, kZoom203); });
     moves[201] = std::make_shared<const CustomMove>([](ImageLayer& object, CustomMoveState& state, bool on) { return beatingZoom(object, state, on, kZoom202); });
     moves[999] = std::make_shared<const CustomMove>(move999);
+    addLunariaCustomMoves2(moves);
     return moves;
 }
 
-// LUNARiA.exe 0x1402e4bd0: which numbers are written into the picture's record of the scene (the i16 at +0x58 of the
-// record, or of a layer's), so that a saved game sets them again. Any other number clears what was there.
-bool lunariaCustomMoveIsRecorded(int id, int64_t data) {
+// LUNARiA.exe 0x1402e4bd0: whether the table has this number (0, "no move", is one, too). Any other only clears the record
+// and leaves the move that runs alone.
+bool lunariaHasCustomMove(int id) {
+    if (id >= 0 && id <= 28) return !(id >= 8 && id <= 10) && id != 23;
+    return id == 100 || (id >= 200 && id <= 206) || (id >= 221 && id <= 267) || (id >= 999 && id <= 1005) || id == 1200;
+}
+
+// LUNARiA.exe 0x1402e4bd0: which numbers are written into the record of the scene, so that a saved game sets them again. Any
+// other number clears what was there.
+CustomMoveRecording lunariaCustomMoveRecording(int id, int64_t data) {
     switch (id) {
+    // These are written as if the target were always a picture.
     case 3: case 11: case 13: case 16: case 18: case 20: case 25: case 26:
-    case 221: case 222: case 228: case 236:
+    case 221: case 222: case 228: case 266: case 267:
+    case 999: case 1003: case 1004: case 1005:
+        return CustomMoveRecording::PicturesOnly;
+    case 236:
     case 250: case 251: case 252: case 253: case 254: case 255: case 256: case 257: case 258: case 259: case 260: case 261:
-    case 262: case 263: case 264: case 266: case 267:
-    case 1003: case 1004: case 1005:
-        return true;
-    case 1001: return data < 100;
-    default: return false;
+    case 262: case 263: case 264:
+        return CustomMoveRecording::PicturesAndLayers;
+    case 1001: return data < 100 ? CustomMoveRecording::PicturesAndLayers : CustomMoveRecording::None;
+    default: return CustomMoveRecording::None;
     }
 }
 

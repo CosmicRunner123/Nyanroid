@@ -56,7 +56,10 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsByLanguage = true;
         r.arrowsDown = {99, 0x68, 99};
         break;
-    case LucaGame::Cartagra:
+    case LucaGame::Cartagra:  // its applyTextOptions() is one of its own; only the arrows are shared
+        r.arrowsX = 0xef;
+        r.arrowsY = 0x356;
+        break;
     case LucaGame::SummerPocketsRB:
     case LucaGame::Loopers:
     case LucaGame::Unknown: break;  // no look of this kind
@@ -178,7 +181,8 @@ bool CommonMessageLook::swipeShows(float amount) {
     return script.hasFocus() || win_.ranDuring[1] || reversed == 1;
 }
 
-// Kanon.exe 0x140352e90, LUNARiA.exe 0x140350690, AIR.exe 0x140352630: a band of arrows across the window, soft at both ends, that runs as fast as the finger is far.
+// Kanon.exe 0x140352e90, LUNARiA.exe 0x140350690, AIR.exe 0x140352630, CARTAGRA.exe 0x1403bec80 (which also asks for the bit 0x10 of two marks
+// of its Pointers, 0x1417b1e78 and 0x1417b1e7c, that nothing ever sets): a band of arrows across the window, soft at both ends, that runs as fast as the finger is far.
 bool CommonMessageLook::drawSwipeSign() {
     Script& script = engine_.script();
     const float amount = engine_.input->pointers.swipeAmount();
@@ -196,7 +200,7 @@ bool CommonMessageLook::drawSwipeSign() {
     const bool rewinds = (engine_.options->dragReversed == 0 ? amount < 0.0f : amount > 0.0f) || amount == 0.0f;
     arrows_.refer(rewinds ? rewindArrows_ : skipArrows_);
     const size_t l = rules_.arrowsByLanguage ? tableLanguage() : 0;
-    arrows_.setPlace(rules_.arrowsX, engine_.style->windowTop[l] + rules_.arrowsDown[l]);
+    arrows_.setPlace(rules_.arrowsX, rules_.arrowsY >= 0 ? rules_.arrowsY : engine_.style->windowTop[l] + rules_.arrowsDown[l]);
     const float width = static_cast<float>(arrows_.canvasWidth());
     arrows_.setSource(0.0f, 0.0f, width, static_cast<float>(arrows_.canvasHeight()));
     arrows_.sourceX = static_cast<float>(std::fmod(static_cast<double>(arrowsBy_), static_cast<double>(arrows_.canvasWidth())));

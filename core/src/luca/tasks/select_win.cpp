@@ -26,6 +26,7 @@
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/message_buttons.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
@@ -182,6 +183,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.look = SelectWinRules::Look::Strip;
         rules.systemMenuVariable = 26043;
         rules.autoLooksOn = true;
+        rules.countsFastRewind = true;
         rules.slidesIn = false;
         rules.itemStep = 0xa0;
         rules.bottomPlace = 0x3d0;
@@ -886,8 +888,8 @@ bool SelectWin::pointerOnItem() {
     const Point at = input.pointers[0].position;
     MessageWin& window = engine_.messageWin();
     bool on = false;
-    if (window.buttons.pageCount() != 0 && (window.choiceNext || window.staysOpen)) {
-        for (const ItemSelect::Item& item : window.buttons.currentPage().items) {
+    if (ItemSelect* const list = window.shownButtons(); list && (window.choiceNext || window.staysOpen)) {
+        for (const ItemSelect::Item& item : list->currentPage().items) {
             on = on || pointIn(static_cast<int>(at.x), static_cast<int>(at.y), static_cast<float>(static_cast<int>(item.x)),
                                static_cast<float>(static_cast<int>(item.y)), static_cast<float>(static_cast<int>(item.width)),
                                static_cast<float>(static_cast<int>(item.height)));
@@ -1081,16 +1083,33 @@ SelectWin::Turn SelectWin::undecided() {
         marks.autoMode = marks.autoMode == 0 ? 1 : 0;
         keys.use(keys.held & keys.of(Action::AutoMode));
     } else if (mayGoBack() && !keys.isHeld(Action::SkipWhileHeld) && !tasks.anyTask(TaskRule::NoRewinding)) {
-        if (keys.isPressed(Action::RewindWhileHeld) || keys.isPressed(Action::RewindOnce) || keys.isPressed(Action::RewindSwitch)) {
-            if (keys.isPressed(Action::RewindSwitch)) {
+        // Rewinding at a set speed has keys of its own (MessageWinRules::fastestModes), and CARTAGRA.exe's window a button for the way
+        // the player has chosen (+0x2e7b8).
+        MessageWin& window = engine_.messageWin();
+        const bool fastest = window.rules().fastestModes;
+        const bool button = window.bar && window.bar->goBackAsked, usual = engine_.options->skipSpeed == 8;
+        if (keys.isPressed(Action::RewindWhileHeld) || keys.isPressed(Action::RewindOnce) || keys.isPressed(Action::RewindSwitch) ||
+            (fastest && (keys.isPressed(Action::FastestRewindWhileHeld) || keys.isPressed(Action::FastestRewindSwitch))) || button) {
+            if (keys.isPressed(Action::RewindSwitch) || (button && usual)) {
                 marks.rewindMode = 1;
                 keys.use(keys.held & keys.of(Action::RewindSwitch));
+                askHistoryAhead();
+            }
+            if ((fastest && keys.isPressed(Action::FastestRewindSwitch)) || (button && !usual)) {
+                marks.fastestRewind = 1;
+                keys.use(keys.held & keys.of(Action::FastestRewindSwitch));
                 askHistoryAhead();
             }
             asked_ = 0;
             switchOff();
             if (script.rewindRequest == 2 || marks.swipe == 0) askHistoryAhead();
             script.goBack(false);
+            if (rules_.countsFastRewind && keys.isPressed(Action::FastestRewindWhileHeld)) {
+                const double passed = engine_.clock->units() * 1000.0 / 60.0;
+                window.fastRewindFor += passed;
+                if (window.fastRewindClock < skipStepMs(window.fastRewindFor, engine_.options->skipSpeed, skipCurveFor(engine_.game)))
+                    window.fastRewindClock += passed;
+            }
             endAndYield();
         }
         if (swipesBack(false)) {
@@ -1128,7 +1147,7 @@ void SelectWin::jumps() {
 
     if ((options.swipeReversed == 0 && input.pointers.flicksRight() && outside()) ||
         (options.swipeReversed == 1 && input.pointers.flicksLeft() && outside()) || input.keys.isPressed(Action::JumpForward) ||
-        (sides && input.mouse.forward.clicked())) {
+        (sides && input.mouse.forward.clicked()) || (window.bar && window.bar->nextChoiceAsked)) {
         // Only past a choice whose item under the cursor was taken before, if the choice keeps that at all.
         if (number_ >= 0) {
             const ItemSelect::Item& item = list_.item();
@@ -1154,12 +1173,13 @@ void SelectWin::jumps() {
     if (script.undo.count > 0 &&  // 0x140b9deec
         ((options.swipeReversed == 0 && input.pointers.flicksLeft() && outside()) ||
          (options.swipeReversed == 1 && input.pointers.flicksRight() && outside()) || input.keys.isPressed(Action::JumpBackward) ||
-         (sides && input.mouse.back.clicked()))) {
+         (sides && input.mouse.back.clicked()) || (window.bar && window.bar->lastChoiceAsked))) {
         const Style& style = *engine_.style;
         FixedText text;
         if ((style.value2611 || style.value2612) && script.undoWaitsForJumpPoint() && script.undo.count == 1) {
             text = FixedText::AskToGameStart;
-        } else if (!script.undoIsScenarioStart() || window.jumpsToChoicesOnly()) {
+        } else if ((window.rules().backToChapterByVariable && (script.variable(kVarJumpGoal) & 2) == 0) ||  // AIR.exe 0x1402172b0
+                   !script.undoIsScenarioStart() || window.jumpsToChoicesOnly()) {
             text = script.mayJumpBack() ? FixedText::AskBackToChoice : FixedText::AskToGameStart;
         } else {
             text = script.context().undoPending == 0 || script.undo.count < 1 ? FixedText::AskToChapterStart : FixedText::AskBackToChapter;

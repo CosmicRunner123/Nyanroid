@@ -74,6 +74,22 @@ void TitleMenu::init() {
 // The order is the one the exe asks for the files in, and a page's name stands in saves.
 void TitleMenu::addPages() {
     const LucaGame game = engine_.game;
+    if (game == LucaGame::Loopers) {
+        // Data: the names among the title's texts in the exe (0x140444720 to 0x140444798), older classes than the others'; it has
+        // no page for movies. guess: the order, and that the choice of chapters is the title's child as in LUNARiA.exe. Not
+        // checked in LOOPERS.exe.
+        struct Page {
+            const char *name, *newer;
+        };
+        for (const Page& page : {Page{"task::SaveLoad", nullptr}, Page{"task::ConfigWin", "task::Options"}, Page{"task::Manual", nullptr},
+                                 Page{"task::CGMode", "task::CGGallery"}, Page{"task::MusicMode", "task::Music"},
+                                 Page{"task::ChapterSelect", nullptr}}) {
+            Task* task = engine_.findTask(page.name);
+            if (!task && page.newer) task = engine_.findTask(page.newer);  // the newer class in its place
+            if (task) tasks().add(*task, page.name);
+        }
+        return;
+    }
     if (game == LucaGame::Air) tasks().add(engine_.scenarioSelect(), "task::ScenarioSelect");
     tasks().add(engine_.saveLoad(), "task::SaveLoad");
     tasks().add(engine_.optionsMenu(), "task::Options");
@@ -444,7 +460,9 @@ void TitleMenu::startScenario(const ItemSelect::Choice& choice) {
     look_->leaveForScenario();
     chosen = &script;
     const int number = engine_.scriptMachine().scripts().numberOf(utf16ToUtf8(choice.text[0]));
-    if (number >= 0) script.startAt(number, 0, true);
+    if (number < 0) return;
+    script.startAt(number, 0, true);
+    look_->scenarioStarted(choice);
 }
 
 void TitleMenu::comeBack() {
