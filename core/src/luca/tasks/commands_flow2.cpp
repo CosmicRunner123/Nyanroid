@@ -187,6 +187,7 @@ void ScriptCommands::prefetchTexture(Context& c) {
     if (!s.jumping()) {
         Screen& screen = engine_.screen();
         if (screen.busy() && !screen.transition.running) {
+            s.waiting = 1;  // 0x14018e238
             c.repeat();
             return;
         }
