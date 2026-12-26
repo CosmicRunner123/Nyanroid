@@ -119,7 +119,7 @@ bool Script::askForCommand(Context& walker) {
     Loader& loader = *engine_.loader;
     ScreenRecords& records = walker.records;
     const int groups = records.form().groups;
-    const auto isPlace = [&](int group, int index) { return group >= 0 && group < groups && index >= 0 && index < 10; };
+    const auto isPlace = [&](int group, int index) { return group >= 0 && group < groups && index >= 0 && index < records.form().perGroup; };
     const auto isLayer = [&](int index) { return index >= 0 && index < static_cast<int>(records.layers.size()); };
     OperandReader& in = walker.operands();
 
@@ -145,7 +145,7 @@ bool Script::askForCommand(Context& walker) {
                 records.layers[static_cast<size_t>(index)].reset(true);
             }
         } else if (index < 0) {
-            for (int i = 0; i < 10 && group < groups; ++i) records.picture(group, i).reset();
+            for (int i = 0; i < records.form().perGroup && group < groups; ++i) records.picture(group, i).reset();
         } else if (isPlace(group, index)) {
             records.picture(group, index).reset();
         }
@@ -158,8 +158,8 @@ bool Script::askForCommand(Context& walker) {
         engine_.screen().queuePicture(picture);  // 0x1401ee070
         // The exe asks for no more than 0 or above: a place beyond the tenth is one of the next group's.
         if (index < 0) break;
-        const int at = group * 10 + index;
-        if (at < groups * 10) records.picture(at / 10, at % 10).picture = static_cast<uint16_t>(picture);
+        const int at = group * records.form().perGroup + index;
+        if (at < groups * records.form().perGroup) records.picture(at / records.form().perGroup, at % records.form().perGroup).picture = static_cast<uint16_t>(picture);
         break;
     }
     case Op::SCALE: {

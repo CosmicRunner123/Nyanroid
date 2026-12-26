@@ -131,6 +131,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             // guess: LUNARiA.exe's. Not checked in LOOPERS.exe.
             rules.listed = {1, 2, 3, 4, 5, 8};
             rules.groups = 9;
+            rules.perGroup = 40;  // Data: RecordForm::loopers()
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
             rules.middleGroup = 1;
@@ -145,7 +146,7 @@ ScreenRules screenRulesFor(LucaGame game) {
 // 100): the groups, the faces, and the extras with one that nothing uses.
 Screen::Screen(Engine& engine)
     : Task(*engine.tasks), engine_(engine), rules_(screenRulesFor(engine.game)), list_(engine), oldList_(engine) {
-    const size_t count = static_cast<size_t>(rules_.groups + 1) * 10 + kExtras + 1;
+    const size_t count = static_cast<size_t>(rules_.groups + 1) * perGroup() + kExtras + 1;
     for (auto* side : {&pictures_, &oldPictures_}) {
         side->reserve(count);
         for (size_t i = 0; i < count; ++i) side->push_back(std::make_unique<Image>(engine));
@@ -156,8 +157,8 @@ Screen::Screen(Engine& engine)
     usesPhases = true;      // +0xd98
     asksOnce = true;        // +0xda
     survivesEndAll = true;  // +0xda5
-    newNumbers.assign(static_cast<size_t>(rules_.groups) * 10, 0);
-    oldNumbers.assign(static_cast<size_t>(rules_.groups) * 10, 0);
+    newNumbers.assign(static_cast<size_t>(rules_.groups) * perGroup(), 0);
+    oldNumbers.assign(static_cast<size_t>(rules_.groups) * perGroup(), 0);
 }
 
 // Kanon.exe 0x1401e6ab0, CARTAGRA.exe 0x14024ba00.
@@ -212,7 +213,7 @@ void Screen::setUpPictures() {
 
     // A picture of the scene knows its place: kind 1 on the new side, 2 on the old one.
     const auto place = [this](int group, int index) {
-        const size_t at = static_cast<size_t>(group * 10 + index);
+        const size_t at = static_cast<size_t>(group * perGroup() + index);
         Image& now = *pictures_[at];
         Image& old = *oldPictures_[at];
         list_.link(now);
@@ -221,14 +222,14 @@ void Screen::setUpPictures() {
         old.inScene = {2, static_cast<int8_t>(group), static_cast<int8_t>(index)};
     };
     // The backgrounds, then the tasks that draw themselves into the scene, then the other groups in the exe's order.
-    for (int i = 0; i < 10; ++i) place(0, i);
+    for (int i = 0; i < perGroup(); ++i) place(0, i);
     list_.add(tasksNode());
     oldList_.add(renderedTasksNode());
     for (const int group : rules_.listed) {
         const uint8_t above = rules_.aboveIsGroup ? static_cast<uint8_t>(group == 4 ? 5 : group) : 0;
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             place(group, i);
-            const size_t at = static_cast<size_t>(group * 10 + i);
+            const size_t at = static_cast<size_t>(group * perGroup() + i);
             pictures_[at]->above = above;
             if (rules_.aboveIsGroup) oldPictures_[at]->above = above;
         }
@@ -238,12 +239,12 @@ void Screen::setUpPictures() {
     // them for its mask (MASK says which).
     const int masks = rules_.groups - 1;
     for (auto* side : {&pictures_, &oldPictures_}) {
-        Image* first = (*side)[static_cast<size_t>(masks * 10)].get();
-        for (int i = 0; i < 10; ++i) (*side)[static_cast<size_t>(masks * 10 + i)]->neverDrawn = true;
+        Image* first = (*side)[static_cast<size_t>(masks * perGroup())].get();
+        for (int i = 0; i < perGroup(); ++i) (*side)[static_cast<size_t>(masks * perGroup() + i)]->neverDrawn = true;
         for (int group = 0; group < rules_.groups; ++group) {
             if (group == masks) continue;
-            for (int i = 0; i < 10; ++i) {
-                Image& p = *(*side)[static_cast<size_t>(group * 10 + i)];
+            for (int i = 0; i < perGroup(); ++i) {
+                Image& p = *(*side)[static_cast<size_t>(group * perGroup() + i)];
                 p.mask = first;
                 p.maskKind = static_cast<int16_t>(MaskKind::Item);
             }
@@ -251,7 +252,7 @@ void Screen::setUpPictures() {
     }
 
     // The extras lie over everything. The faces are in no list: the message window draws them.
-    const size_t extras = static_cast<size_t>(rules_.groups + 1) * 10;
+    const size_t extras = static_cast<size_t>(rules_.groups + 1) * perGroup();
     for (size_t i = 0; i < kExtras; ++i) {
         list_.link(*pictures_[extras + i]);
         oldList_.link(*oldPictures_[extras + i]);
@@ -297,7 +298,7 @@ void Screen::readPlacesByName() {
 // picture goes.
 bool Screen::onOpen() {
     Script& script = engine_.script();
-    const size_t grouped = static_cast<size_t>(rules_.groups) * 10;
+    const size_t grouped = static_cast<size_t>(rules_.groups) * perGroup();
 
     if (step == 0) {
         // The files of what is asked for. Not waited for where time must not pass, unless the wait has begun.
@@ -334,7 +335,7 @@ bool Screen::onOpen() {
             if (p.asked.picture != 0) newNumbers[i] = static_cast<int16_t>(p.asked.picture);
             if ((p.asked.picture != 0 && p.asked.picture != p.picture) || p.asked.init) {
                 if (p.stateNow() != -1) oldNumbers[i] = static_cast<int16_t>(p.picture);
-                if (i < 10 && (!p.asked.init || p.stateNow() != -1)) firstChanges = true;
+                if (i < perGroup() && (!p.asked.init || p.stateNow() != -1)) firstChanges = true;
             }
             if (p.stateNow() != -1 || p.asked.picture != 0) anything = true;
         }
@@ -388,7 +389,7 @@ bool Screen::onOpen() {
                     Image& other = *pictures_[j];
                     if (other.linked != &p) continue;
                     other.drop();
-                    script.context().records.picture(static_cast<int>(j / 10), static_cast<int>(j % 10)).reset();
+                    script.context().records.picture(static_cast<int>(j / perGroup()), static_cast<int>(j % perGroup())).reset();
                 }
             }
             if (evScroll_->picture() == &p) evScroll_->reset();

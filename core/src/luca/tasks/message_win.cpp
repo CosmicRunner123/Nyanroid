@@ -279,7 +279,7 @@ void MessageWin::stop() {
     }
     // The ten pictures of the faces' group, 0x1413c0710 (Screen +0x80f70 + 80 * 0x1de0).
     Screen& screen = engine_.screen();
-    for (int i = 0; i < 10; ++i) screen.picture(screen.rules().groups, i).init();  // 0x140107710
+    for (int i = 0; i < engine_.screen().perGroup(); ++i) screen.picture(screen.rules().groups, i).init();  // 0x140107710
     facesGo = false;
     namePlate.visible = false;  // +0x22874
     restoredText = false;       // CARTAGRA.exe +0x27bc
@@ -546,7 +546,7 @@ bool MessageWin::layOut(bool restoring) {
     if (!signOnShow) readySign();
     state = kLaidOut;
     if (!facesTaken) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < engine_.screen().perGroup(); ++i) {
             Image& face = screen.picture(screen.facesGroup(), i);
             if (face.asked.init) {
                 face.clear();  // 0x14010fa60

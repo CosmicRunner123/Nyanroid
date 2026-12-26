@@ -20,7 +20,8 @@ enum class LucaGame;
 // How the exes' records differ. A record is saved as it lies in the exe's memory.
 struct RecordForm {
     int layers = 32, savedLayers = 8;  // of all layers, the first 8 that are in use
-    int groups = 9;                    // of 10 pictures each
+    int groups = 9;
+    int perGroup = 10;                 // pictures in a group; Data: LOOPERS' scripts use 0 to 39
     int layerSize = 0x60, pictureSize = 0x88;
     // The centre a picture is scaled about is kept (CARTAGRA.exe 0x1401e1ce0, LUNARiA.exe 0x14017d5a0).
     bool keepsScaleCentre = false;
@@ -182,7 +183,7 @@ public:
 
 private:
     RecordForm form_;
-    std::array<std::array<PictureRecord, 10>, 10> pictures_;
+    std::array<std::array<PictureRecord, 40>, 10> pictures_;
 };
 
 }  // namespace nyan::luca

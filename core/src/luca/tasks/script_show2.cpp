@@ -197,7 +197,7 @@ void Script::showMotions(bool everything) {
     const int groups = mainContext.records.form().groups;  // Kanon.exe: 9, the faces are the last
     for (int group = 0; group < groups; ++group) {
         if (!everything && group < groups - 1) continue;
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < engine_.screen().perGroup(); ++index) {
             const PictureRecord& r = mainContext.records.picture(group, index);
             if (r.picture == 0) continue;
             Image& image = screen.picture(group, index);

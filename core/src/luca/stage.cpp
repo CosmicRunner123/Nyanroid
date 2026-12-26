@@ -114,7 +114,7 @@ public:
     void resetPictures() override {
         Screen& screen = e.screen();
         for (int group = 0; group <= screen.facesGroup(); ++group) {
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < screen.perGroup(); ++i) {
                 Image& image = screen.picture(group, i);
                 image.init();
                 image.asked.init = false;

@@ -41,7 +41,7 @@ constexpr int32_t kVarFilmStartedToo = 26038;  // the same, for the message wind
 // The scene is only what the records say from now on: nothing but one picture, at group 0, index 0. In MOVIE, written out twice.
 void recordsOfOnePicture(Context& c, int picture) {
     for (int group = 0; group < c.records.form().groups; ++group) {
-        for (int index = 0; index < 10; ++index) c.records.picture(group, index).reset();
+        for (int index = 0; index < c.records.form().perGroup; ++index) c.records.picture(group, index).reset();
     }
     for (LayerRecord& layer : c.records.layers) layer.reset(true);
     c.records.picture(0, 0).picture = static_cast<uint16_t>(picture);
@@ -283,7 +283,7 @@ void ScriptCommands::clearUndoInfo(Context& c) {
     const int32_t group = c.operands().s8();
     const int32_t index = c.operands().s8();
     // (A group below 0 passes the exe's test, too, and would write in front of the records; no script has one.)
-    if (group < 0 || group >= 8 || index >= 10) return;
+    if (group < 0 || group >= 8 || index >= engine_.screen().perGroup()) return;
     for (int i = index < 0 ? 0 : index; i < (index < 0 ? 10 : index + 1); ++i) c.records.picture(group, i).reset();
 }
 

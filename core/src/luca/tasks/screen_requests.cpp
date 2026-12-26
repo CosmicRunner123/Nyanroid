@@ -136,7 +136,7 @@ void Screen::initPicture(int group, int index) {
     if (group == kUnset) {
         for (int i = 0; i < ImageList::kLayers; ++i) initLayer(layer(i), false);
         for (int g = 0; g <= facesGroup(); ++g) {
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < perGroup(); ++i) {
                 Image& image = picture(g, i);
                 if (g != facesGroup() || image.hasPicture()) initOne(image);
             }
@@ -148,7 +148,7 @@ void Screen::initPicture(int group, int index) {
             for (int i = 0; i < ImageList::kLayers; ++i) initLayer(layer(i), false);
             return;
         }
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             Image& image = picture(group, i);
             if (group == facesGroup() && !image.hasPicture()) continue;
             initOne(image);
@@ -250,7 +250,7 @@ void Screen::contrast(int group, int index, float level) {
 // Kanon.exe 0x1401f1030, CARTAGRA.exe 0x1402559f0.
 bool Screen::anythingPending() {
     for (int group = 0; group < rules_.groups; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < perGroup(); ++index) {
             if (picture(group, index).drawWaits()) return true;
         }
     }
@@ -280,7 +280,7 @@ int Screen::askedChange(int least, bool byGroup) {
     if (byGroup) {
         // Of every group the first picture that waits for the DRAW.
         for (int group = 0; group < rules_.groups; ++group) {
-            for (int index = 0; index < 10; ++index) {
+            for (int index = 0; index < perGroup(); ++index) {
                 const Image& image = picture(group, index);
                 if (!image.drawWaits()) continue;
                 if (changes(image)) return 2;
@@ -292,7 +292,7 @@ int Screen::askedChange(int least, bool byGroup) {
         // Picture by picture through the groups; the first that waits decides, and after a layer that only moves the first
         // row of pictures is all that is looked at.
         bool done = false;
-        for (int index = 0; index < 10 && !done; ++index) {
+        for (int index = 0; index < perGroup() && !done; ++index) {
             for (int group = 0; group < rules_.groups; ++group) {
                 const Image& image = picture(group, index);
                 if (!image.drawWaits()) continue;
@@ -320,7 +320,7 @@ bool Screen::drawChangesPictures() { return askedChange(0, false) == 2; }
 void Screen::askForAskedPictures() {
     if (engine_.script().startedWithParents()) return;  // the script asks for its pictures itself
     for (int group = 0; group < rules_.groups; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < perGroup(); ++index) {
             const int asked = picture(group, index).asked.picture;
             if (asked > 0) askForPicture(asked);
         }
@@ -344,7 +344,7 @@ void Screen::callOpened() {
 
 // The faces don't wait for the picture's change: what is asked of one that keeps its picture comes true now.
 void Screen::applyFaces() {
-    for (int index = 0; index < 10; ++index) {
+    for (int index = 0; index < perGroup(); ++index) {
         Image& face = picture(facesGroup(), index);
         if (face.asked.picture == 0 && (face.asked.init || face.anythingAsked())) face.apply();
     }
@@ -412,7 +412,7 @@ void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind, int edge
     bool go = transition.oldSide < 0;
     for (int i = 0; i < ImageList::kLayers && !go; ++i) go = layer(i).anythingAsked();
     for (int group = 0; group < rules_.groups && !go; ++group) {
-        for (int index = 0; index < 10 && !go; ++index) go = picture(group, index).drawWaits();
+        for (int index = 0; index < perGroup() && !go; ++index) go = picture(group, index).drawWaits();
     }
     if (!go) {
         // Nothing to wipe: the mask's file is taken and let go.
@@ -692,7 +692,7 @@ void Screen::arcForEver(int group, int index, int inFrames, int from, int to, fl
         if (group < 0) {
             for (int i = 0; i < ImageList::kLayers; ++i) layer(i).askEndlessArc(inFrames, from, to, radiusX, radiusY, 0);
         } else {
-            for (int i = 0; i < 10; ++i) one(i);
+            for (int i = 0; i < perGroup(); ++i) one(i);
         }
         return;
     }
@@ -763,7 +763,7 @@ void Screen::stopMoves(int group, int index, int kind) {
         if (group < 0) {
             for (int i = 0; i < ImageList::kLayers; ++i) ofLayer(i);
         } else {
-            for (int i = 0; i < 10; ++i) ofPicture(i);
+            for (int i = 0; i < perGroup(); ++i) ofPicture(i);
         }
     } else if (group < 0) {
         ofLayer(index);
@@ -803,7 +803,7 @@ void Screen::rotate(int group, int index, int inFrames, int x, int y, int z) {
         }
     };
     if (index < 0) {
-        for (int i = 0; i < 10; ++i) one(i);
+        for (int i = 0; i < perGroup(); ++i) one(i);
     } else {
         one(index);
     }
@@ -842,7 +842,7 @@ void Screen::rotateForEver(int group, int index, int inFrames) {
     if (group == extrasGroup() || index >= 0) {
         picture(group, index).asked.spinFrames = spin;
     } else {
-        for (int i = 0; i < 10; ++i) picture(group, i).asked.spinFrames = spin;
+        for (int i = 0; i < perGroup(); ++i) picture(group, i).asked.spinFrames = spin;
     }
 }
 
@@ -890,7 +890,7 @@ void Screen::scissor(int group, int index, int x, int y, int width, int height, 
         if (index >= 0) {
             picture(group, index).asked.clip = {x16, y16, w16, h16};
         } else {
-            for (int i = 0; i < 10; ++i) picture(group, i).asked.clip = {x16, y16, w16, h16};
+            for (int i = 0; i < perGroup(); ++i) picture(group, i).asked.clip = {x16, y16, w16, h16};
         }
         return;
     }
@@ -908,7 +908,7 @@ void Screen::display(int group, int index, bool on) {
         if (index >= 0) {
             picture(group, index).asked.shown = on;
         } else {
-            for (int i = 0; i < 10; ++i) picture(group, i).asked.shown = on;
+            for (int i = 0; i < perGroup(); ++i) picture(group, i).asked.shown = on;
         }
         return;
     }

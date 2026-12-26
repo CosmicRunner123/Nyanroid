@@ -439,6 +439,7 @@ private:
 
     Engine& engine_;
     ScriptRules rules_;
+    int perGroup() const;  // pictures in a group
     std::set<int> unreadMoves_;  // those that were logged: customMove()
 
     // TEXTURE_PREFETCH's list, 0x1410b5ac0; empty between two such commands.

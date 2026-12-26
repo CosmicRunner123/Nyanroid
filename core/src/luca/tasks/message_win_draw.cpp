@@ -365,7 +365,7 @@ bool MessageWin::rebuild() {
     }
     // The ten pictures of the faces' group: 0x1413c0710 is Screen +0x80f70 + 80 * 0x1de0 in Kanon.exe.
     Screen& screen = engine_.screen();
-    for (int i = 0; i < 10; ++i) screen.picture(screen.rules().groups, i).stopShakes();
+    for (int i = 0; i < engine_.screen().perGroup(); ++i) screen.picture(screen.rules().groups, i).stopShakes();
     state = kNone;
     textOnShow = false;
     voice = 0;
@@ -424,7 +424,7 @@ void MessageWin::endMessage() {
                 shake.letDie(engine_.motion, engine_.motionRules);
             }
         };
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < engine_.screen().perGroup(); ++i) {
             stop(first, first.shake[0]);
             stop(second, second.shake[1]);
         }
@@ -437,7 +437,7 @@ void MessageWin::endMessage() {
         script.lastNumber = -1;
         script.lastScript = -1;
         if (!style.closeKeepsFaces) {
-            for (int i = 0; i < 10; ++i) context.records.picture(screen.rules().groups, i).reset();
+            for (int i = 0; i < engine_.screen().perGroup(); ++i) context.records.picture(screen.rules().groups, i).reset();
         }
         letters = 0;
         indexStays = true;
