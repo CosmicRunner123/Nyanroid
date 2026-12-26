@@ -105,7 +105,7 @@ struct CGGalleryRules {
     bool listsThumbs = false;          // and the thumbnails of the current tab (LUNARiA.exe 0x14006c510, CARTAGRA.exe 0x1400c0140)
     int viewerScreens = 2;             // how many screens lower the viewer stands: +0x11034
     bool languageWaitsForPages = false;  // the language doesn't change while the list turns its pages (slot 1)
-    bool threeTabs = false;            // AIR.exe 0x14006da80: three tabs, a fourth once variable 12079 is set
+    bool threeTabs = false;            // AIR.exe 0x14006da80: three tabs, a fourth once variable 12079 is set; they alone count
 };
 CGGalleryRules cgGalleryRulesFor(const Services& services);
 
@@ -217,6 +217,9 @@ public:
     // Of the pictures of a page, how many haven't been seen. The loop of START, 0x14006db20.
     int unseenOfPage(int page) const;
     static int unseenOfPage(const CgGallery& table, int page, const std::function<bool(int picture)>& seen);
+    // How many pages count for the whole: as many as the table says (0x140bd23b4), in AIR.exe those with a tab (+0xfebc),
+    // so that the fourth one is left out for as long as it is hidden.
+    static int countedPages(bool byTabs, int tabs, int counted);
 
     // ---- wanted by others
     // (nothing yet)

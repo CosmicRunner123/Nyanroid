@@ -17,6 +17,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
+#include "nyan/luca/tasks/cg_gallery.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
 
@@ -591,6 +592,13 @@ void lines() {
     }
 }
 
+// Which pages of the gallery count for the total: Kanon.exe 0x140076470, AIR.exe 0x140076a50.
+void galleryTotal() {
+    CHECK_EQ(CGGallery::countedPages(false, 3, 4), 4);
+    CHECK_EQ(CGGallery::countedPages(true, 3, 4), 3);
+    CHECK_EQ(CGGallery::countedPages(true, 4, 4), 4);
+}
+
 }  // namespace
 
 namespace luca_tests {
@@ -601,6 +609,7 @@ void sceneTasksTests() {
     sceneForGood();
     backToTitle();
     lines();
+    galleryTotal();
 }
 
 }  // namespace luca_tests
