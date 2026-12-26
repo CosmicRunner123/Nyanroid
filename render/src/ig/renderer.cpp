@@ -796,18 +796,15 @@ void Renderer::endDraws() {
     glDisable(GL_BLEND);
 }
 
-void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
-    if (serial == executed_) return;  // the back buffer already holds it
-    executed_ = serial;
-    serial_ = serial;
-    GLint prevFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-
+void Renderer::prepare(const ig::Frame& frame, uint64_t serial) {
+    if (serial == prepared_) return;
+    prepared_ = serial_ = serial;
     // A transition done in the frame before let its snapshot go after drawing it (H:0x1000974c..0x1000975f).
     if (dropPending_) {
         release(snapshot_);
         dropPending_ = false;
     }
+    if (frame.dropSnapshot) dropPending_ = true;
     // Text textures no draw of this frame shows go to the pool (most are a layer's previous version, whose
     // texture the next version reuses); those unused for a while are let go.
     {
@@ -833,6 +830,16 @@ void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
     }
 
     preparePictures(frame);
+    // The movie layer's texture goes with its layer (DestroyLayer: the movie's teardown, movie.md 7.6).
+    if (movieTex_.tex && (!movie_ || !movie_->graph)) release(movieTex_);
+}
+
+void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
+    if (serial == executed_) return;  // the back buffer already holds it
+    prepare(frame, serial);
+    executed_ = serial;
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
 
     beginDraws(backFbo_);
     for (const DrawOp& op : frame.ops) draw(op);
@@ -845,7 +852,6 @@ void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
         quad(snapshot_.tex, snapshot_.w, snapshot_.h, false, none, 0, 0, kFrameW, kFrameH, 0, 0, kFrameW, kFrameH,
              frame.transitionAlpha);
     }
-    if (frame.dropSnapshot) dropPending_ = true;
     // EndDrawFrameBuffer's black bars (H:0x10003770) lie outside the back buffer in a window; here nothing is
     // drawn outside the frame, which is what they are for.
 
@@ -870,8 +876,6 @@ void Renderer::execute(const ig::Frame& frame, uint64_t serial) {
         copyBackBuffer(snapshot_, kFrameW, kFrameH);
     }
     evictPictures();
-    // The movie layer's texture goes with its layer (DestroyLayer: the movie's teardown, movie.md 7.6).
-    if (movieTex_.tex && (!movie_ || !movie_->graph)) release(movieTex_);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
 }
 
@@ -923,6 +927,7 @@ void Renderer::drawBetween(const ig::Frame& frame, const ig::BetweenPlan& plan, 
         pose_ = nullptr;
     }
     endDraws();
+    evictPictures();
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
 }
 
