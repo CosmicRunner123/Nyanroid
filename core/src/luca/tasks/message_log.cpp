@@ -6,6 +6,7 @@
 // Not checked in LOOPERS.exe and SummerPocketsRB.exe, whose code can't be read.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include "nyan/luca/draw.hpp"
@@ -352,13 +353,16 @@ void MessageLog::beforeFibers() {
 
 // ---- the builder ------------------------------------------------------------------------------------------------------
 
-// The exe's thread runs beside the game. Here the builder gets a turn in every frame of the task, before the tasks run.
+// The exe's thread runs beside the game and lays out hundreds of entries within a frame or two. Here the builder gets a turn in
+// every frame of the task, before the tasks run. fitted: of 8 ms at most, which keeps the frames short.
 void MessageLog::runBuilder() {
-    if (building()) builder_.run();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
+    while (building()) {
+        builder_.run();
+        if (std::chrono::steady_clock::now() >= until) break;
+    }
 }
 
-// fitted: an entry a frame keeps the frames short, and the page is on show as soon as its first screen is laid out
-// (Lines::PageReady), whatever comes later.
 void MessageLog::builderPause() {
     if (Fiber::running() == &builder_) Fiber::yield();
 }
@@ -418,7 +422,9 @@ bool MessageLog::waitForPage() {
     for (bool first = true;; first = false) {
         if (!building()) break;
         if (!first) Fiber::yield();
-        const bool ready = lines_ == Lines::PageReady;
+        // fitted: the exe shows the page while its thread is still at the entries further up. Until the thread has ended the
+        // lines have no lasting places in the store, which in the exe is over before the page can be seen; here it is waited for.
+        const bool ready = lines_ == Lines::PageReady && !building();
         chosenAt_ = clock.counter() - kPulseOpen;
         if (ready) break;
     }
