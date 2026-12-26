@@ -12,6 +12,7 @@
 #include <string>
 
 #include "nyan/luca/task.hpp"
+#include "nyan/luca/text_field.hpp"
 
 namespace nyan::luca {
 
@@ -19,21 +20,8 @@ class Engine;
 
 class EditBox : public FiberTask {
 public:
-    struct Box {
-        int x = 0, y = 0, width = 0, height = 0;
-    };
-
-    // What the platform does for it.
-    class Field {
-    public:
-        virtual ~Field() = default;
-        // Opens with this text at this place of the screen's design; at most `maxBytes` bytes of UTF-8 come back.
-        virtual void open(const std::string& text, const Box& place, size_t maxBytes) = 0;
-        // Once a frame: `text` as it is now. False when the player is done, or has gone away from it.
-        virtual bool edit(std::string& text) = 0;
-        // Goes away, whoever ended it.
-        virtual void close() = 0;
-    };
+    using Box = TextField::Box;
+    using Field = TextField;  // what the platform does for it
 
     explicit EditBox(Engine& engine);  // in 0x140227610
 
@@ -54,7 +42,10 @@ public:
     // Opens by itself in the next frame.
     void openNow() { openNow_ = true; }
 
-    Field* field = nullptr;
+    // For the page's mark over the place it writes to: open, or about to be (+0xd2c > 0 or +0x119e).
+    bool inFront() const { return state_ != State::Idle || openNow_; }
+
+    Field* field = nullptr;  // the host's, from the constructor on
     Box place;             // +0xd0c: of the text
     Box touchArea;         // +0xd1c: a press here opens it, one elsewhere closes it
     size_t maxBytes = 0;   // +0x1188: with the 0 at the end

@@ -32,7 +32,7 @@ struct Watch final : TimeSource {
     void sleep(int) override {}
 };
 
-// A page and a second one that was opened from it. The second one is the running task.
+// A page, child of the first task as all of a game's are, and a second one that was opened from it. The second one is the running task.
 struct Bench {
     Watch watch;
     FrameClock clock{watch};
@@ -42,10 +42,10 @@ struct Bench {
     Input input;
     Options options;
     Services services;
-    Task root, child;
+    Task app, root, child;
 
     explicit Bench(LucaGame game = LucaGame::Kanon, int width = 1280, int height = 720)
-        : tasks(host, width, height), input(inputRules, width, height), root(tasks), child(tasks) {
+        : tasks(host, width, height), input(inputRules, width, height), app(tasks), root(tasks), child(tasks) {
         services.game = game;
         services.clock = &clock;
         services.tasks = &tasks;
@@ -53,6 +53,8 @@ struct Bench {
         services.options = &options;
         services.width = width;
         services.height = height;
+        tasks.registerTask(app, "App");
+        tasks.setCurrent(&app);
         tasks.registerTask(root, "Root");
         tasks.setCurrent(&root);
         tasks.registerTask(child, "Child");
@@ -134,7 +136,7 @@ void slidingIn() {
     CHECK_EQ(b.root.y(), 0.0f);
 }
 
-// A page without one behind it moves itself.
+// A page without one behind it moves itself, not the first task, which is everybody's parent.
 void slidingInAsTheFirst() {
     Bench b(LucaGame::Lunaria, 1920, 1080);
     b.tasks.setCurrent(&b.root);
@@ -145,6 +147,7 @@ void slidingInAsTheFirst() {
     b.frame();
     slide.step(true);
     CHECK_EQ(b.root.y(), 990.0f);  // 1080 - 1080 / 12
+    CHECK_EQ(b.app.y(), 0.0f);
     b.settle(slide);
     CHECK_EQ(b.root.y(), 0.0f);
     slide.slideOut();

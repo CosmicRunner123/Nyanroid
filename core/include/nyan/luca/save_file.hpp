@@ -176,6 +176,9 @@ public:
     // CARTAGRA.exe 0x1402ee7a0, LUNARiA.exe 0x14027adb0, AIR.exe 0x14028b710).
     std::optional<Bytes> load(const SaveStorage& storage);
 
+    // CARTAGRA.exe 0x1402ef6a0: the player's note on the save. Only the .info is written again, with the date it had.
+    bool setComment(SaveStorage& storage, const SaveRules& rules, std::u16string_view comment);
+
     // Kanon.exe 0x14028baa0, CARTAGRA.exe 0x1402eedd0, LUNARiA.exe 0x14027b3e0, AIR.exe 0x14028bd40.
     void remove(SaveStorage& storage);
     // The save page couldn't open the picture of a valid save (in Kanon.exe 0x1401cc290: the record's +0x30 = 2).

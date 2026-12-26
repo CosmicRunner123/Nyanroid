@@ -12,8 +12,8 @@
 //
 // The pictures' names and the texts that are only in the exe are read from the player's exe, by address.
 //
-// TODO CARTAGRA.exe's comments are not here: 0x140377510 (the comment and its pen), the second half of 0x140375950 and of
-// 0x140374570, the end of 0x140375dc0. drawFrame() doesn't know the state in which a comment is being written either.
+// CARTAGRA.exe alone has the player's comments: drawMemo() is 0x140377510, and the ends of 0x140374570, 0x140375950 and
+// 0x140375dc0 are placeMemo(), keepMemo() and prepareMemo().
 
 #include <algorithm>
 
@@ -115,7 +115,8 @@ struct SaveLoad::Look {
     uint32_t emptyAlpha = 0;                       // 0 = as it is
     bool hintWidths = false;
     std::array<std::array<int, 3>, 3> widths{};    // of the hints 0, 1 and 2
-    Picture quickBackground, underFrame, savedFrame;
+    Picture quickBackground, underFrame, savedFrame, pen;
+    Addresses memoHint{};                          // what stands where a comment is missing
 
     // drawHead()
     bool strips = true;
@@ -210,7 +211,7 @@ SaveLoad::Look SaveLoad::Look::lunaria() {
     look.foot = 0xffffffff;
     look.emptyAlpha = 0xff;
     look.hintWidths = true;
-    look.widths = {{{-0x4d, -0x4d, 0}, {-0x50, -0x50, 0}, {-0x58, -0x58, 0}}};
+    look.widths = {{{0xb3, 0xb3, 0}, {0xb0, 0xb0, 0}, {0xa8, 0xa8, 0}}};
     look.stripGap = 15, look.stripWidth = 24, look.stripMore = 1;
     look.turnMargin = 0x1b, look.turnMargin1280 = 0xc, look.turnSize = 0, look.turnOver = 0x3c, look.turnTouchMore = true, look.turnPlain = true;
     look.rowRadius = 4, look.nowRadius = 12, look.rowDown = 0, look.rowMore = 4, look.nowIn = 3, look.nowDown = 3;
@@ -240,6 +241,7 @@ SaveLoad::Look SaveLoad::Look::cartagra() {
     look.foot = 0xff191919;
     look.emptyAlpha = 0x80;
     look.quickBackground = {0, 0x14050d3f0}, look.underFrame = {0, 0x14050d388}, look.savedFrame = {0, 0x14050d3d0};
+    look.pen = {0, 0x14050d420}, look.memoHint = {0x1404f9bb0, 0x1404f9bd0, 0x1404f9bf0};
     look.strips = false;
     look.turnSheet = 0xf817, look.turnSheet1280 = 0xf810;
     look.turnMargin = 0x12, look.turnMargin1280 = 0xc, look.turnSize = 0, look.turnOver = 0, look.turnFaint = true;
@@ -323,6 +325,86 @@ void SaveLoad::openLook() {
     markNumber_ = look.markNumber;
     footColour_ = look.foot;
     infoBoxFor_ = -1;
+    if (memo_) {
+        openOwn(pen_, look.pen);
+        placeMemo();
+    }
+}
+
+// ---- the comments ----
+
+namespace {
+
+constexpr int kMemoWidth = 0x59c, kMemoHeight = 0x2b;
+constexpr int kMemoSize = 34, kMemoHintSize = 28;  // 0x1405184ec, 0x1405184d0
+constexpr uint32_t kMemoColour = 0xffbebebe;       // (0xff808080 on a Steam Deck, where it can't be written)
+
+// As the exe compares them: without the case of the letters A to Z, so that a comment changed in nothing else stays as it was.
+bool sameButForCase(std::u16string_view a, std::u16string_view b) {
+    const auto low = [](char16_t c) { return c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 0x20) : c; };
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](char16_t x, char16_t y) { return low(x) == low(y); });
+}
+
+}  // namespace
+
+// The end of CARTAGRA.exe 0x140374570. Not in mode 3, which shows no page.
+void SaveLoad::placeMemo() {
+    memoOf_ = -1;
+    if (mode() == kQuickLoad) return;
+    const auto language = static_cast<size_t>(engine_.language);
+    const size_t own = language < 3 ? language : 0;
+    const int x = 4 * width / 0x500, y = 7 * width / 0x500 + (textSize_[own] + lineSpacing_[own] + 9) * 3;
+    memo_->place = {x + 0x1d0, y, kMemoWidth, kMemoHeight};
+    memo_->touchArea = {x + 0x1a2, y, kMemoWidth, kMemoHeight};
+    memo_->maxBytes = 0x7e;
+    memo_->start();
+    memo_->clear();
+}
+
+// CARTAGRA.exe 0x140375950, its second half: what the player has written goes to the save.
+void SaveLoad::keepMemo() {
+    if (memoOf_ < 0 || !memo_->takeChanged()) return;
+    const std::u16string text = utf8ToUtf16(memo_->text());
+    if (!sameButForCase(text, save(memoOf_).info().comment)) engine_.saveDataMan().setComment(memoOf_, text);
+}
+
+// In CARTAGRA.exe 0x140375dc0. The picture of the pen has two halves, the lower one for while it writes.
+void SaveLoad::prepareMemo(int number, bool shown) {
+    pen_.setPlace(0x1ab, 0xa2);
+    const int half = pen_.canvasHeight() / 2;
+    pen_.setSource(0.0f, writing() ? static_cast<float>(half) : 0.0f, static_cast<float>(pen_.canvasWidth()), static_cast<float>(half));
+    if (!shown) {
+        memo_->clear();
+        memoOf_ = -1;
+        return;
+    }
+    memo_->setText(utf16ToUtf8(save(number).info().comment));
+    memo_->keyCode = 0x4e;
+    memoOf_ = number;
+}
+
+// CARTAGRA.exe 0x140377510. The exe has the comment and the hints written by Windows (DirectWrite, 0x1400a8080) with fonts of
+// Windows, chosen by its language: "Arial", "Microsoft YaHei" or the Japanese one at 0x14050d458.
+// fitted: the game's own font in the same sizes, in the middle of the line, where the exe's stand to within two pixels.
+void SaveLoad::drawMemo() {
+    if (!memo_) return;
+    // A device without a field is the exe's Steam Deck: the pen half as strong, and no hint.
+    const bool can = memo_->field != nullptr;
+    setAlphas(pen_, can ? 0xff : 0x80);
+    pen_.drawPlain(0xff);
+    if (writing() || memoOf_ < 0) return;
+    std::u16string text = save(memoOf_).info().comment;
+    int size = kMemoSize;
+    if (text.empty()) {
+        if (!can || !engine_.exe || !identifyExe(*engine_.exe).knownBuild) return;
+        const auto language = static_cast<size_t>(engine_.language);
+        text = exeTexts(*engine_.exe, look().memoHint)[language < 3 ? language : 0];
+        size = kMemoHintSize;
+    }
+    const TextFont* const font = engine_.fonts->find(size);
+    if (!font) return;
+    engine_.fonts->draw(*font, static_cast<float>(memo_->place.x), static_cast<float>(memo_->place.y + (kMemoHeight - size) / 2),
+                        static_cast<float>(size), can ? kMemoColour : 0xff808080, text);
 }
 
 // From slot 3: LUNARiA.exe 0x14030fae0 draws the head's box once into a picture of its own; CARTAGRA.exe 0x140375950 has
@@ -353,6 +435,7 @@ void SaveLoad::prepareLook() {
             }
         }
     }
+    if (memo_) keepMemo();
 }
 
 // The light box for the words with its dots, in Kanon.exe 0x140310ae0, AIR.exe 0x140310270 and LUNARiA.exe 0x14030fae0.
@@ -521,6 +604,10 @@ void SaveLoad::drawInfo(int number, bool known) {
     };
     constexpr int kRightEnd = 0x186;
 
+    Image* const picture = known && written(number) ? pictures_[static_cast<size_t>(number)].get() : nullptr;
+    const bool shown = picture && picture->stateNow() != -1;
+    if (memo_) prepareMemo(number, shown);
+
     // ---- the number
     if (look.rightAligned) {
         if (number < rules_.quick()) {
@@ -541,8 +628,7 @@ void SaveLoad::drawInfo(int number, bool known) {
         wordsOf_ = -1;
         return;
     }
-    Image* const picture = pictures_[static_cast<size_t>(number)].get();
-    if (!picture || picture->stateNow() == -1) {
+    if (!shown) {
         if (look.alwaysNew) wordsOf_ = -1;
         return;
     }
@@ -612,7 +698,10 @@ void SaveLoad::drawInfo(int number, bool known) {
 // Kanon.exe 0x140311e60, CARTAGRA.exe 0x140376e90, LUNARiA.exe 0x140310f00, AIR.exe 0x1403114f0: the frame around the place under
 // the cursor, so bright.
 void SaveLoad::drawFrame(int x, int y, int alpha) {
-    if (!hasFocus() || asking()) return;
+    if (writing() && !list_.pages.empty()) {  // CARTAGRA.exe: it stands still at its brightest
+        if (ItemSelect::Page* page = list_.pageAt(list_.page)) page->cursor.since = engine_.clock->counter() + static_cast<double>(list_.glowLead);
+    }
+    if ((!hasFocus() && !writing()) || asking()) return;
     const Look& look = this->look();
     const Colours& colours = mode() == kSave ? look.save : look.load;
     const int wide = engine_.style->thumbnailWidth, high = engine_.style->thumbnailHeight;

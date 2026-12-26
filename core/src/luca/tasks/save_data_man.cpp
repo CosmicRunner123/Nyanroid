@@ -120,6 +120,8 @@ void SaveDataMan::readInfo(int number) {
     setPictureFile(number);
 }
 
+void SaveDataMan::setComment(int number, std::u16string_view comment) { save(number).setComment(engine_.saves(), rules_, comment); }
+
 // Kanon.exe 0x1401e4e20.
 int SaveDataMan::newest(int last) { return newestSave(saves_, last); }
 
@@ -197,6 +199,7 @@ void SaveDataMan::init() {
 // target it has drawn that frame into: the same picture.
 bool SaveDataMan::keepScreen(bool redraw) {
     if (redraw ? screenCount_ >= 1 : screenCount_ != 0) return false;
+    screenLanguage_ = engine_.language;
     const int width = engine_.width, height = engine_.height;
     uint32_t from = 0;  // the back buffer
     RenderPicture scene(engine_);
