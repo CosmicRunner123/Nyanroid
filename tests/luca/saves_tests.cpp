@@ -257,6 +257,23 @@ void saveTests() {
     CHECK_EQ(system.readInfo(storage, rules, 2020), SaveState::Valid);
     CHECK(!storage.exists("data000") && system.load(storage) == picture);
 
+    // CARTAGRA.exe: the player's note goes into the .info alone; the next save onto the place is without it.
+    {
+        const SaveRules own = saveRulesFor(LucaGame::Cartagra, "A Game");
+        SaveFile noted(9), again(9);
+        noted.write(storage, own, info.pages, content, picture, true, info.date);
+        storage.order.clear();
+        CHECK(noted.setComment(storage, own, u"before the door \u3042"));
+        CHECK_EQ(storage.order, "data009.info ");
+        CHECK_EQ(again.readInfo(storage, own, 2020), SaveState::Valid);
+        CHECK(again.info().comment == u"before the door \u3042" && again.info().date == info.date && again.info().pages[1].chapter == "Chapter");
+        noted.setComment(storage, own, std::u16string(SaveInfo::kCommentLength + 5, u'x'));
+        CHECK_EQ(noted.info().comment.size(), SaveInfo::kCommentLength);
+        noted.write(storage, own, info.pages, content, picture, true, info.date);
+        CHECK(noted.info().comment.empty());
+        noted.remove(storage);
+    }
+
     // Number 255: Kanon.exe, LUNARiA.exe and AIR.exe don't ask for its picture, CARTAGRA.exe does.
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) {
         const SaveRules own = saveRulesFor(game, "A Game");

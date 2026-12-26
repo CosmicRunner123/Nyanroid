@@ -24,6 +24,7 @@
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/edit_box.hpp"
 #include "nyan/luca/tasks/page_render.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -46,8 +47,11 @@ struct SaveLoadRules {
     int markHeight = 0x1e, markWidest = 0x9c, markMargin = 0xc;
     // Opened by something else than the system menu, the running modes end (skipping, auto mode). CARTAGRA.exe 0x1402280b0.
     bool endsRunModes = false;
-    // The player can write a comment to each save. CARTAGRA.exe.
+    // The player can write a comment to each save, in a task of the page's own (EditBox). CARTAGRA.exe.
     bool comments = false;
+    // The frame kept for a save is taken anew when the language is another one, too; only in the page to save, and not
+    // before the script goes on from a save. CARTAGRA.exe 0x14022caf0.
+    bool retakesByLanguage = false;
     // The text of a save is so wide at most.
     int textWidth = 0x40c;
     // The pages stand so much lower than the middle between head and foot (Kanon.exe and AIR.exe: 1).
@@ -207,6 +211,11 @@ private:
     void drawBroken(int left, int top);
     void drawHead(int x);                         // 0x140311d10, no function in CARTAGRA.exe, 0x140310da0, 0x140311380
     void drawInfo(int number, bool known);        // 0x140310ae0, 0x140375dc0, 0x14030fdd0, 0x140310270
+    void placeMemo();                             // the end of CARTAGRA.exe 0x140374570
+    void keepMemo();                              // the second half of CARTAGRA.exe 0x140375950
+    void prepareMemo(int number, bool shown);     // in CARTAGRA.exe 0x140375dc0: the pen, and what the box writes to
+    void drawMemo();                              // CARTAGRA.exe 0x140377510
+    bool writing() const { return memo_ && memo_->inFront(); }
     void drawFrame(int x, int y, int alpha);      // 0x140311e60, 0x140376e90, 0x140310f00, 0x1403114f0
 
     Engine& engine_;
@@ -269,6 +278,9 @@ private:
     PngCache cache_;                              // +0x10200
     PngThreads threads_;                          // +0x10240
     bool cuts_ = false;                           // +0x15ae0: the pages are cut to their box (set by the look)
+    std::unique_ptr<EditBox> memo_;               // CARTAGRA.exe +0x2a120, "MemoEdit": what writes the comments
+    Image pen_;                                   // CARTAGRA.exe +0x4fb0
+    int memoOf_ = -1;                             // CARTAGRA.exe +0x14088: the place whose comment shows
 };
 
 }  // namespace nyan::luca

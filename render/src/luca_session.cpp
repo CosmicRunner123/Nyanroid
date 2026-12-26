@@ -179,6 +179,52 @@ constexpr int kForcedSkip = 0x10000;  // a key of its own for setForceSkip()
 constexpr double kDoubleClickMs = 500.0;
 constexpr float kDoubleClickPixels = 2.0f;
 
+// The line of text the platform asks for, as one of Session's dialogs.
+class LineDialog final : public luca::TextField {
+public:
+    void open(const std::string& text, const Box&, size_t maxBytes) override {
+        dialog_ = Session::Dialog{};
+        dialog_.serial = ++serial_;
+        dialog_.input = true;
+        dialog_.value = text;
+        // The limit is in bytes, a dialog's in characters: none is shorter than a byte, and EditBox cuts what is too long.
+        dialog_.maxChars = maxBytes > 0 ? static_cast<int32_t>(maxBytes - 1) : 0;
+        open_ = true;
+        answered_ = false;
+        asked_ = 0;
+    }
+    bool edit(std::string& text) override {
+        if (!answered_ || asked_ < 2) {
+            ++asked_;
+            return true;
+        }
+        text = dialog_.value;
+        return false;
+    }
+    void close() override { open_ = false; }
+
+    std::optional<Session::Dialog> dialog() const {
+        if (!open_ || answered_) return std::nullopt;
+        return dialog_;
+    }
+    // Cancelled, the text stays as it was, as with the exe's Escape.
+    void answer(bool ok, const std::string& text) {
+        if (!open_ || answered_) return;
+        answered_ = true;
+        if (!ok) return;
+        dialog_.value.clear();
+        for (const char c : text) {
+            if (c != '\r' && c != '\n') dialog_.value += c;
+        }
+    }
+
+private:
+    Session::Dialog dialog_;
+    uint32_t serial_ = 0;
+    bool open_ = false, answered_ = false;
+    int asked_ = 0;
+};
+
 // ---- the session -----------------------------------------------------------------------------------------------------
 
 class LucaSession final : public Session, private luca::EngineHost {
@@ -317,6 +363,8 @@ public:
     void key(int vk, bool down) override {
         if (isSystemKey(vk)) engine_->input->keys.setSystemKey(down);
         else if (const uint64_t bits = keyBits(vk)) engine_->input->keys.setKey(vk, bits, down);
+        // The exe reads the whole keyboard besides (Kanon.exe 0x140286000), for the few keys that are asked for by themselves.
+        engine_->input->keys.setCode(vk, down);
     }
 
     void cancelPress() override {
@@ -332,9 +380,9 @@ public:
         }
     }
 
-    // The engine draws its dialogs itself.
-    std::optional<Dialog> dialog() override { return std::nullopt; }
-    void answerDialog(bool, const std::string&) override {}
+    // The engine draws its dialogs itself. Only the line the player writes to a save (CARTAGRA.exe) is the platform's.
+    std::optional<Dialog> dialog() override { return line_.dialog(); }
+    void answerDialog(bool ok, const std::string& text) override { line_.answer(ok, text); }
 
     void setSkip(bool on) override { engine_->setSkip(on); }
     void setAuto(bool on) override { engine_->setAuto(on); }
@@ -475,11 +523,13 @@ private:
     void quit() override { quit_ = true; }
     void vibrate(float strength) override { vibration_ = strength; }
     void setWindowTitle(const std::string& title) override { title_ = title; }
+    luca::TextField* textField() override { return &line_; }
 
     luca::SystemTime systemTime_;
     std::unique_ptr<luca::Renderer> renderer_;
     luca::SoundMixer sound_;
     luca::DisplayTime time_;
+    LineDialog line_;
     std::unique_ptr<luca::Engine> engine_;
     luca::Fiber loop_;
 

@@ -219,6 +219,11 @@ bool SaveFile::write(SaveStorage& storage, const SaveRules& rules,
     return written;
 }
 
+bool SaveFile::setComment(SaveStorage& storage, const SaveRules& rules, std::u16string_view comment) {
+    info_.comment = comment.substr(0, SaveInfo::kCommentLength);
+    return storage.write(saveInfoName(number_), writeSaveInfo(info_, rules.info));
+}
+
 std::optional<Bytes> SaveFile::load(const SaveStorage& storage) {
     if (state_ != SaveState::Valid) return std::nullopt;
     const Bytes file = storage.read(saveContentName(number_));

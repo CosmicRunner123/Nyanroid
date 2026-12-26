@@ -295,7 +295,6 @@ void makeTasks(Engine& engine, TaskSet& set) {
 #else
         lacks(engine, set, "task::EndingList");
 #endif
-        lacks(engine, set, "task::MemoEdit");
     }
     if (!loopers) {
 #ifdef NYAN_LUCA_MOVIES

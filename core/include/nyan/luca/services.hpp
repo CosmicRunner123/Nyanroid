@@ -12,6 +12,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/text_field.hpp"
 
 namespace nyan::luca {
 
@@ -69,6 +70,9 @@ public:
     // A pad's or the device's vibration, 0 to 1; 0 = off.
     virtual void vibrate(float strength) = 0;
     virtual void setWindowTitle(const std::string& title) = 0;
+    // A line the player can write into, for CARTAGRA.exe's notes on the saves; nullptr = there is none, as on a Steam Deck,
+    // and nothing about them is offered. It has to live as long as the engine.
+    virtual TextField* textField() { return nullptr; }
 };
 
 // What the pictures, texts, buttons and lists of the engine need around them: the exe's global objects. Tasks get the

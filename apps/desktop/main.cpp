@@ -505,6 +505,17 @@ int main(int argc, char** argv) {
     uint64_t pagesSaved = 0;
     uint64_t dialogFrame = 0;
     size_t nextAnswer = 0;
+    // A line of text the game asks for, at the screen: typed blind into the window's title. Return or a click takes it, Escape
+    // leaves the text as it was.
+    bool typing = false;
+    std::string typed;
+    const auto typedShown = [&] { SDL_SetWindowTitle(window, (title + ": " + typed + "_").c_str()); };
+    const auto typedDone = [&](bool ok) {
+        typing = false;
+        SDL_StopTextInput(window);
+        SDL_SetWindowTitle(window, title.c_str());
+        session->answerDialog(ok, typed);
+    };
     while (running) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -522,6 +533,10 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP: {
+                if (typing && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    typedDone(true);
+                    break;
+                }
                 int button = ev.button.button == SDL_BUTTON_LEFT ? 1 : ev.button.button == SDL_BUTTON_RIGHT ? 3 : 0;
                 if (button) {
                     session->mouseButton(button, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN, ev.button.x * density,
@@ -540,6 +555,16 @@ int main(int argc, char** argv) {
             case SDL_EVENT_KEY_UP: {
                 bool down = ev.type == SDL_EVENT_KEY_DOWN;
                 SDL_Keycode k = ev.key.key;
+                if (typing && down) {
+                    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) typedDone(true);
+                    else if (k == SDLK_ESCAPE) typedDone(false);
+                    else if (k == SDLK_BACKSPACE && !typed.empty()) {
+                        while (typed.size() > 1 && (static_cast<unsigned char>(typed.back()) & 0xc0) == 0x80) typed.pop_back();
+                        typed.pop_back();
+                        typedShown();
+                    }
+                    break;
+                }
                 if (down && k == SDLK_F11) {
                     // Flowers: the game's own switch (Alt+Enter's), which the window then follows.
                     if (flowers) render::igToggleWindowMode(*session);
@@ -550,19 +575,31 @@ int main(int argc, char** argv) {
                 if (int vk = virtualKey(k)) session->key(vk, down);
                 break;
             }
+            case SDL_EVENT_TEXT_INPUT:
+                if (typing) {
+                    typed += ev.text.text;
+                    typedShown();
+                }
+                break;
             default: break;
             }
         }
 
         // Dialogs the game opens (a window of their own on PC): answered from --answer after
-        // half a second, so captures show the screen behind them.
+        // half a second, so captures show the screen behind them. Text without a prepared answer is typed.
         if (auto d = session->dialog()) {
             if (d->serial != dialogSerial) {
                 dialogSerial = d->serial;
                 dialogFrame = session->frameNumber();
                 if (d->input) std::printf("dialog: input \"%s\" [%s] max %d%s\n", d->title.c_str(), d->value.c_str(), d->maxChars, d->cancel ? "" : " no cancel");
                 else std::printf("dialog: message %d \"%s\" %s\n", d->type, d->title.c_str(), d->message.c_str());
-            } else if (session->frameNumber() >= dialogFrame + 30) {
+                if (d->input && !capture && nextAnswer >= opt.answers.size()) {
+                    typing = true;
+                    typed = d->value;
+                    SDL_StartTextInput(window);
+                    typedShown();
+                }
+            } else if (!typing && session->frameNumber() >= dialogFrame + 30) {
                 std::string a = nextAnswer < opt.answers.size() ? opt.answers[nextAnswer++] : "ok";
                 bool ok = !a.starts_with("no");
                 std::string text = a.size() > 3 && a[2] == ':' ? a.substr(3) : d->value;

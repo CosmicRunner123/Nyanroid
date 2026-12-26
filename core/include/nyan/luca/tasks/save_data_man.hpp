@@ -65,6 +65,7 @@ public:
     bool askInfo(int number, bool now);
     void forgetAsked() { first_.clear(); }  // in 0x1401c86d0: +0xc97d8 is emptied
     void readInfo(int number);              // again and at once. Kanon.exe 0x1401e4310
+    void setComment(int number, std::u16string_view comment);  // CARTAGRA.exe 0x1402ef6a0
     int newest(int last);                   // Kanon.exe 0x1401e4e20
     // What newest() gave for the quick save's number and for the last place, at INIT and after each save. +0xc99c8, cc
     std::array<int, 2> newestFound = {-1, -1};
@@ -84,6 +85,10 @@ public:
     // The frame for a save's picture is there (+0xc9838, the mark 0x141222f88; its number +0x38: 1 kept, -1 kept and made
     // small already, 0 none).
     bool screenKept() const { return screenCount_ != 0; }
+    // It is there and not made small yet: nothing may take its place (Kanon.exe 0x1401fdb0 on the mark, > 0).
+    bool screenWaits() const { return screenCount_ > 0; }
+    // The language it was taken in. CARTAGRA.exe +0xd9940 (0x141372660)
+    Language screenLanguage() const { return screenLanguage_; }
     // Keeps it: false = the frame on show, true = the scene drawn anew without the menus. Waits frame by frame until that
     // works. Kanon.exe 0x1401e43d0.
     bool keepScreen(bool redraw);
@@ -162,6 +167,7 @@ private:
     bool initDone_ = false;
     ThumbnailImage frame_;              // +0xc9880: the frame a save's picture is made from
     int screenCount_ = 0;               // +0xc9870
+    Language screenLanguage_ = Language::Japanese;
     bool keptForSave_ = false;          // +0xc9878: kept by the quick save itself, let go when the task closes
     ThumbnailImage picture_;            // +0xc9930: the small picture, scaled from the frame
     Bytes systemCopy_;                  // +0xc9998: the system data as it was written last
