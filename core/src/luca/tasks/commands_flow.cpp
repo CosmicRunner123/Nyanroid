@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include "nyan/common/error.hpp"
 #include "nyan/luca/config_file.hpp"
@@ -1317,22 +1318,27 @@ namespace {
 // the copy, as the cases 107, 113, 114 and 118 have it.
 class AheadOf final : public SoundLookAhead {
 public:
-    explicit AheadOf(const Context& from) : from_(from), copy_(Context::light(from)) {}
+    explicit AheadOf(const Context& from) : from_(from) {}
 
-    void restart() override { copy_.copyLight(from_); }
+    void restart() override {
+        if (copy_) copy_->copyLight(from_);
+    }
 
     SoundAhead next() override {
         SoundAhead a;
-        if (!copy_.notAtEnd) {
+        // Not before somebody looks ahead: a jump over chapters runs thousands of these commands in one frame.
+        if (!copy_) copy_ = std::make_unique<Context>(Context::light(from_));
+        Context& copy = *copy_;
+        if (!copy.notAtEnd) {
             a.kind = SoundAhead::Kind::Stopped;
             return a;
         }
-        const int command = copy_.fetch();
-        if (copy_.runOwn()) {
+        const int command = copy.fetch();
+        if (copy.runOwn()) {
             a.kind = SoundAhead::Kind::Flow;
             return a;
         }
-        OperandReader& in = copy_.operands();
+        OperandReader& in = copy.operands();
         if (command == op(Op::SE)) {
             a.kind = SoundAhead::Kind::Effect;
             a.channel = in.s8();
@@ -1360,7 +1366,7 @@ public:
 
 private:
     const Context& from_;
-    Context copy_;
+    std::unique_ptr<Context> copy_;
 };
 
 }  // namespace

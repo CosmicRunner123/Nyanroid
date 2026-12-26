@@ -196,7 +196,13 @@ void Script::runCommands() {
         if (!fromSave) openingFade = 0;
         c.run();
         // (The exe prints a line for its developers when the context's +0x14c is set: 0x14002beb0.)
-        if (jumping()) c.running = c.notAtEnd = true;
+        if (jumping()) {
+            // A command that waits for a sound's channel is run again and again until the jump's 62 ms are over. Nothing happens to
+            // the channel before the next frame here, so the frame is given back at once.
+            const bool again = !c.running && c.next == c.position;
+            c.running = c.notAtEnd = true;
+            if (again) return;
+        }
     }
 }
 
