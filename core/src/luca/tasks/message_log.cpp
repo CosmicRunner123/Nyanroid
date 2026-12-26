@@ -89,6 +89,7 @@ void rulesOfKanon(MessageLogRules& r) {
 }
 // AIR.exe 0x140034030 and 0x14034e590: Kanon.exe's but for the places and one more picture group.
 void rulesOfAir(MessageLogRules& r) {
+    r.boxColour = 0xffd28c28;   // 0x140033690
     r.showsSixteenLines = true;
     r.paperName = 0x140497f40;
     r.barName = 0x140497f28;
@@ -1548,8 +1549,8 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
         parts.key(1, guide_.icons, kKeyBase, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
         parts.key(1, guide_.icons, kKey, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
     } else {
-        // 0x1403503aa: the picture of whichever pad button the hints drew last.
-        parts.padKeyAgain(static_cast<float>(textLeft), static_cast<float>(textTop - 2), wordAlpha);
+        // 0x1403503aa: the picture whose number stands at 0x140bfb734, the pad's X (AIR.exe 0x140c07fac, the same).
+        parts.padKey(bit(Key::PadX), static_cast<float>(textLeft), static_cast<float>(textTop - 2), wordAlpha);
     }
 }
 

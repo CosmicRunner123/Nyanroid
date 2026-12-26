@@ -61,6 +61,7 @@ LanguageListRules languageListRulesFor(LucaGame game) {
             rules.titleSize = {48, 44, 48};
             rules.titleLineSpacing = 18;
             rules.titleColour = 0xffdcdcdc;
+            rules.titleEdge = 0xc8696969;
             rules.titleBox = 0xc83c3c3c;
             rules.window = 0xffc8c8c8;
             rules.windowSide = 15;
@@ -84,6 +85,7 @@ LanguageListRules languageListRulesFor(LucaGame game) {
             rules.shine = 0xffdcbe82;
             rules.boxColour = 0xffdcc3b4;
             rules.tickColour = 0xffd28c28;
+            rules.titleEdge = 0xffa5462d;
             rules.titleBox = 0xc83c3c3c;
             rules.window = 0xd8be644b;
             break;
@@ -160,7 +162,7 @@ void LanguageList::openParts() {
         text.baseSpacing = 0;
         text.lineSpacing = rules_.titleLineSpacing;
     }
-    title_.setTitleStyle();
+    title_.setTitleStyle(rules_.titleEdge);
     title_.setTexts(fixedText(*engine_.exe, FixedText::ChooseLanguages));
 }
 

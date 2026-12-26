@@ -5,6 +5,7 @@
 #include <string>
 
 #include "check.hpp"
+#include "nyan/luca/tasks/custom_select.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/select_win.hpp"
 
@@ -20,6 +21,10 @@ void rules() {
     CHECK(kanon.itemWidth == 1280 && kanon.itemHeight == 74);
     CHECK(air.itemWidth == 1280 && air.itemHeight == 74);
     const SelectWinRules lunaria = selectWinRulesFor(LucaGame::Lunaria), cartagra = selectWinRulesFor(LucaGame::Cartagra);
+    // The mouse goes with the cursor by itself in the two later ones: slot 12 of each.
+    CHECK_EQ(kanon.mouseFollows + air.mouseFollows, 0);
+    CHECK_EQ(lunaria.mouseFollows + cartagra.mouseFollows, 2);
+    CHECK(cartagra.mouseBelowText && !lunaria.mouseBelowText && !lunaria.placedForMouse);
     CHECK(lunaria.itemWidth == 1152 && lunaria.itemHeight == 96);
     CHECK(cartagra.itemWidth == 1080 && cartagra.itemHeight == 122);
     for (const LucaGame game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
@@ -40,6 +45,16 @@ void rules() {
     CHECK(cartagra.goOnNeedsUsable && !kanon.goOnNeedsUsable && !air.goOnNeedsUsable && !lunaria.goOnNeedsUsable);
 }
 
+void taskRules() {
+    // Only CARTAGRA.exe's choices of a task know both keys for rewinding at a set speed; Kanon.exe has no such keys at all.
+    const CustomSelectRules kanon = customSelectRulesFor(LucaGame::Kanon), cartagra = customSelectRulesFor(LucaGame::Cartagra),
+                            lunaria = customSelectRulesFor(LucaGame::Lunaria), air = customSelectRulesFor(LucaGame::Air);
+    CHECK(cartagra.fastestRewindHeld && !kanon.fastestRewindHeld && !lunaria.fastestRewindHeld && !air.fastestRewindHeld);
+    CHECK(cartagra.fastestRewindSwitch && !kanon.fastestRewindSwitch && lunaria.fastestRewindSwitch && air.fastestRewindSwitch);
+    CHECK(cartagra.quickLoadAsksItself && lunaria.quickLoadAsksItself && !kanon.quickLoadAsksItself && !air.quickLoadAsksItself);
+    CHECK(cartagra.questionEndsSkipMode && !lunaria.questionEndsSkipMode && kanon.questionEndsSkipMode && air.questionEndsSkipMode);
+}
+
 void split() {
     std::array<std::u16string, 16> items;
     const auto zero = [](std::u16string_view) { return 0; };
@@ -51,6 +66,7 @@ void split() {
 
 void selectWinTests() {
     rules();
+    taskRules();
     split();
 }
 

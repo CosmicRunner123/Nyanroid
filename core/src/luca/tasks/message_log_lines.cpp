@@ -119,6 +119,7 @@ MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
             rules.newLineTagEndsLine = true;
             rules.lastLineWithoutGlyphsGoes = true;
             rules.returnLooksAtMouse = true;
+            rules.taskChoiceAsksUndo = true;
             break;
         case LucaGame::Lunaria:
         case LucaGame::Air:
@@ -347,8 +348,11 @@ int MessageLog::layOutMessage(Context& entry, int number, bool newest, int& glyp
         for (int k = shown.index - 1; k >= 0; --k) {
             if (k >= ShownBlock::kTexts) continue;
             const ShownText& text = shown.texts[static_cast<size_t>(k)];
-            // (The exe asks whether the text of the script's last language is there and not the empty one.)
-            if (!text.given() || (text.text[0].empty() && text.text[1].empty() && text.text[2].empty())) continue;
+            if (!text.given()) continue;
+            // The exe looks for the marks behind the text of the script's last language. An empty one's place is its length,
+            // and the word in front of that (the zero at another text's end) taken for the length gives a zero as the marks.
+            const int languages = std::clamp<int>(entry.machine().dialect().languages, 1, static_cast<int>(text.text.size()));
+            if (text.text[static_cast<size_t>(languages - 1)].empty()) break;
             const MessageMarks marks = entry.marksBehind(text);
             if (marks.wait || !marks.cont) break;
             from = k;
@@ -506,7 +510,7 @@ int MessageLog::layOutTaskLines(Context& entry, int number) {
             line.height = static_cast<int16_t>(line.height + static_cast<int16_t>(here(gap_)));
         }
         line.user[1] = number;
-        line.user[2] = 1;
+        line.user[2] = !messageLogLinesRulesFor(engine_.game).taskChoiceAsksUndo || entry.marks.undo ? 1 : 0;
     }
     if (lastVoice == 0) entry_.lines_[static_cast<size_t>(first)].user[0] = kBoxMark;
     return first;

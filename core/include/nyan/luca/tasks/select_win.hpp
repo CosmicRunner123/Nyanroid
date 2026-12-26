@@ -62,6 +62,14 @@ struct SelectWinRules {
     // The auto mode's choice also begins skipping at a set speed if the key for that is pressed. CARTAGRA.exe 0x140278d85.
     bool autoBeginsFastestSkip = false;
     uint32_t readBackColour = 0xff000000;  // the edge's colour of what was chosen before
+    // The mouse goes along with what the keys choose already with Options::snapPointer 1. LUNARiA.exe 0x14020ebb0, CARTAGRA.exe
+    // 0x140277660; in Kanon.exe 0x1402122f0 and AIR.exe 0x1402172b0 only with 2.
+    int mouseFollows = 0;
+    // It is put below the text, and not to the right of it. CARTAGRA.exe 0x140277660.
+    bool mouseBelowText = false;
+    // For that the items are laid out before the first frame, and it is put there while and as soon as they have come in. Not in
+    // LUNARiA.exe 0x14020ebb0, 0x140211970.
+    bool placedForMouse = true;
 };
 SelectWinRules selectWinRulesFor(LucaGame game);
 

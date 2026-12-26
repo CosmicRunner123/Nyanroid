@@ -45,6 +45,9 @@ struct MessageLogLinesRules {
     // off the scroll bar, unless the going back is under way, a dialog runs or the chosen frame flickers: CARTAGRA.exe
     // 0x1400434e0 (at 0x1400442e0), LUNARiA.exe 0x14003ac10, AIR.exe 0x140039c70. Kanon.exe 0x14003d4c0 has none of it.
     bool returnLooksAtMouse = false;
+    // The lines of a choice made by a task can be gone back to only if the entry has the mark "undo": CARTAGRA.exe 0x1400445c0
+    // (entry +0xb44). Kanon.exe, LUNARiA.exe and AIR.exe write a 1.
+    bool taskChoiceAsksUndo = false;
 };
 MessageLogLinesRules messageLogLinesRulesFor(LucaGame game);
 

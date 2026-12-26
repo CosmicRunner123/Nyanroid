@@ -136,9 +136,6 @@ public:
     // How wide it is, in whole pixels.
     int padKeyWidth(uint64_t keys);
     void padKey(uint64_t keys, float x, float y, int alpha);
-    // The one that was drawn last once more, 3 to the left and up if it is one of those two. The exe has one picture for all of them (0x140bfb880)
-    // and draws it as it is. In Kanon.exe 0x14034fe60, 0x1403503aa: the message log's "jump". Nothing before the first one.
-    void padKeyAgain(float x, float y, int alpha);
     // The picture for a mask of keys (Key, input.hpp); 0 = there is none. Kanon.exe 0x140058fc0.
     int padPicture(uint64_t keys) const;
     // Which of Steam's buttons it is: a number of k_EInputActionOrigin, 0 = none.
@@ -229,7 +226,6 @@ private:
     std::array<TextureRef, 2> padSheet_, keySheet_;
     std::array<std::array<Indicator, kIndicators>, 3> indicators_;
     PadKind pad_ = PadKind::None;
-    uint64_t lastPadKeys_ = 0;  // of padKey()
     mutable std::unordered_map<int, int> padIds_;  // picture ids by Steam's number
     std::unordered_map<int, TextureRef> padPictures_;
 };

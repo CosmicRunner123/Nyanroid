@@ -123,10 +123,15 @@ std::u16string taskChoiceText(std::u16string_view text, int number, bool firstLa
 CustomSelectRules customSelectRulesFor(LucaGame game) {
     CustomSelectRules rules;
     if (game == LucaGame::Cartagra) {
-        rules.screensWithoutList = rules.eachFrameUnlessDone = rules.fastestRewind = rules.upDownStopJumps = true;
+        rules.screensWithoutList = rules.eachFrameUnlessDone = rules.fastestRewindHeld = rules.upDownStopJumps = true;
         rules.stickIsNoJump = rules.notesUnread = rules.jumpNeedsReadBlock = rules.logSeesFlick = true;
-        rules.quickLoadAsksItself = rules.swipeNeedsFinger = rules.windowButtonsAsk = true;
+        rules.swipeNeedsFinger = rules.windowButtonsAsk = true;
     }
+    rules.quickLoadAsksItself = game == LucaGame::Cartagra || game == LucaGame::Lunaria;
+    rules.questionEndsSkipMode = game != LucaGame::Lunaria;
+    // Not checked in SummerPocketsRB.exe: it has the keys of LUNARiA.exe and AIR.exe.
+    rules.fastestRewindSwitch = game == LucaGame::Cartagra || game == LucaGame::Lunaria || game == LucaGame::Air ||
+                                game == LucaGame::SummerPocketsRB;
     return rules;
 }
 
@@ -419,7 +424,7 @@ void CustomSelect::goBackByKey() {
         script.goBack(false);
     }
     // CARTAGRA.exe 0x1402730ac: the key for rewinding at a set speed; its clock begins anew.
-    if (rules_.fastestRewind && keys.isPressed(Action::FastestRewindWhileHeld) && list_.page == 0) {
+    if (rules_.fastestRewindHeld && keys.isPressed(Action::FastestRewindWhileHeld) && list_.page == 0) {
         window.restartRewindClock();
         askHistoryAhead();
         script.goBack(false);
@@ -472,7 +477,7 @@ void CustomSelect::askToJump(FixedText text, bool fromLeft) {
     Dialog& dialog = engine_.dialog();
     dialog.shadeAtOnce(engine_.style->pageShade);
     dialog.reserved4234 = true;
-    engine_.script().marks.skipAsked = false;
+    if (rules_.questionEndsSkipMode) engine_.script().marks.skipAsked = false;
     dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
     dialog.slideX = static_cast<float>(fromLeft ? -width : width);
     playSound(kOpenSound);
@@ -551,7 +556,9 @@ CustomSelect::Turn CustomSelect::menus() {
         engine_.stage().openManual();
         if (const Task* manual = engine_.findTask("task::Manual")) waitWhileOpen(*manual, false);
     }
-    if (keys.isPressedAlone(Action::Log) || input.pointers.flicksDown()) {
+    // CARTAGRA.exe 0x140274195 and 0x1402744cb: a flick where no log may open leaves the rest of this alone.
+    if (keys.isPressedAlone(Action::Log) ||
+        (input.pointers.flicksDown() && !(rules_.logSeesFlick && tasks.anyTask(TaskRule::NoLog)))) {
         // The others use the flick up first, so that it never counts for `withKey`.
         if (!rules_.logSeesFlick) input.pointers.use(0);
         if (!engine_.messageLog().startedWithParents() && !tasks.anyTask(TaskRule::NoLog)) {
@@ -578,7 +585,7 @@ CustomSelect::Turn CustomSelect::menus() {
 }
 
 void CustomSelect::quickLoad() {
-    if (rules_.quickLoadAsksItself) {  // CARTAGRA.exe 0x14027460d
+    if (rules_.quickLoadAsksItself) {
         engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
         return;
     }
@@ -624,7 +631,7 @@ void CustomSelect::waysBack() {
         const MessageButtons* const bar = engine_.messageWin().bar.get();
         const bool button = rules_.windowButtonsAsk && bar != nullptr && bar->goBackAsked, usual = engine_.options->skipSpeed == 8;
         if (keys.isPressed(Action::RewindSwitch) || (button && usual)) rewindOn(marks.rewindMode, Action::RewindSwitch);
-        if (rules_.fastestRewind && (keys.isPressed(Action::FastestRewindSwitch) || (button && !usual)))
+        if (rules_.fastestRewindSwitch && (keys.isPressed(Action::FastestRewindSwitch) || (button && !usual)))
             rewindOn(marks.fastestRewind, Action::FastestRewindSwitch);
     }
 

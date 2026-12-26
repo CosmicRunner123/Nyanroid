@@ -46,7 +46,7 @@ constexpr int32_t kVarAutoStays = 26003;
 constexpr int32_t kVarNoSigns = 26038;  // with 26003: no sign at the top; alone: neither the one for skipping nor for rewinding
 
 constexpr int32_t kVarOneTextColour = 26014;    // texts read before have no colour of their own
-constexpr int32_t kVarWindowStaysOpen = 26036;  // close() leaves choiceNext and staysOpen alone
+constexpr int32_t kVarWindowStaysOpen = 26036;  // close() leaves staysOpen and variable26036 alone
 
 // Parts::indicator()'s rows: Kanon.exe 0x140fe0a30, 0x140fe63d0, 0x140febd70, 0x140ff1710.
 enum Sign : int { kSkipSign = 0, kRewindSign = 1, kAutoSign = 2, kJumpSign = 3 };
@@ -624,7 +624,7 @@ void MessageWin::drawOpenWindow(bool faces) {
     // While the window fades out its text is ahead of it: 1 - |cos| of 1 - |cos|.
     int textAlpha = alpha;
     window.alpha.look(engine_.motion, engine_.motionRules);
-    if (window.alpha.state == Fader<int>::Falling && (!rules_.textFadesUntimed || window.alpha.edgeLength <= 1.4e-45f)) {
+    if (window.alpha.state == Fader<int>::Falling && window.alpha.edgeLength <= rules_.textAheadUpTo) {
         constexpr float kPi = 3.1415927f;
         const float first = std::fabs(std::cos(static_cast<float>(0xff - alpha) * kPi / 510.0f));
         const float second = std::fabs(std::cos((1.0f - (1.0f - first)) * kPi * 0.5f));
@@ -898,7 +898,7 @@ bool MessageWin::close(int frames, bool withText) {
     const MotionFrame& now = engine_.motion;
     const MotionRules& motionRules = engine_.motionRules;
 
-    if (script.variable(kVarWindowStaysOpen) == 0) choiceNext = staysOpen = false;
+    if (script.variable(kVarWindowStaysOpen) == 0) staysOpen = variable26036 = false;  // 16 bits at +0x27c09
     if (textOnShow && !marks.wait && marks.cont && pageMode == 0) markBlockRead();
 
     // ---- the faces: each waits until the window is gone, and goes in a frame then
