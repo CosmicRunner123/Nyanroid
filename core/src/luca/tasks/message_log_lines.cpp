@@ -119,6 +119,7 @@ MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
             rules.newLineTagEndsLine = true;
             rules.lastLineWithoutGlyphsGoes = true;
             rules.returnLooksAtMouse = true;
+            rules.taskChoiceAsksUndo = true;
             break;
         case LucaGame::Lunaria:
         case LucaGame::Air:
@@ -506,7 +507,7 @@ int MessageLog::layOutTaskLines(Context& entry, int number) {
             line.height = static_cast<int16_t>(line.height + static_cast<int16_t>(here(gap_)));
         }
         line.user[1] = number;
-        line.user[2] = 1;
+        line.user[2] = !messageLogLinesRulesFor(engine_.game).taskChoiceAsksUndo || entry.marks.undo ? 1 : 0;
     }
     if (lastVoice == 0) entry_.lines_[static_cast<size_t>(first)].user[0] = kBoxMark;
     return first;

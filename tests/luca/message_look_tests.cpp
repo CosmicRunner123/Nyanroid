@@ -2,6 +2,7 @@
 
 #include "check.hpp"
 #include "luca/tasks/message_look_common.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 
 namespace luca_tests {
@@ -45,9 +46,19 @@ void testHurry() {
     CHECK(!hurriesOverPage(cartagra, 1, false, false, true, true));
 }
 
+void testLogRules() {
+    CHECK_EQ(messageLogRulesFor(LucaGame::Kanon).boxColour, 0xffd29600u);
+    CHECK_EQ(messageLogRulesFor(LucaGame::Air).boxColour, 0xffd28c28u);  // 0x140033690
+    // A task's choice in the log: only CARTAGRA.exe asks for the entry's mark "undo".
+    CHECK(messageLogLinesRulesFor(LucaGame::Cartagra).taskChoiceAsksUndo);
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Lunaria, LucaGame::Air})
+        CHECK(!messageLogLinesRulesFor(game).taskChoiceAsksUndo);
+}
+
 }  // namespace
 
 void messageLookTests() {
+    testLogRules();
     testSameWord();
     testPlaces();
     testHurry();
