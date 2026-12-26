@@ -6,6 +6,8 @@
 #include "message_look_common.hpp"
 
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -58,6 +60,45 @@ PlateNames plateNamesFor(LucaGame game) {
     return {};
 }
 
+// Pictures and places. The numbers given here are Kanon.exe's and AIR.exe's, whose screens are 1280 wide.
+struct PlateLayout {
+    int plates = 0xfa63, sign = 0xfa62, signAtText = 0xfa2f, sheet = 0xfa55;
+    int buttonX = 0x460, buttonY = 0x220, buttonW = 0x78, buttonH = 0x28, sheetX = 0xa0;
+    float buttonsW = 140.0f, buttonsTop = 544.0f, lastH = 60.0f;
+    float textX = 190.0f;
+    int textDown = 0x44 - 3 + 20;
+    int signX = 0x420, signY = 0x290, signHalf = 0x14;
+    int signCells = 0;        // the sign is an animation of so many cells of its height
+    bool plateByWidth = false;  // the narrowest plate with a tab that holds the name
+};
+
+PlateLayout plateLayoutFor(LucaGame game) {
+    PlateLayout r;
+    if (game != LucaGame::SummerPocketsRB) return r;
+    // Not checked in SummerPocketsRB.exe, whose code can't be read. Data: the pictures, among them the same sheet of buttons as
+    // Kanon.exe's, half as large again, and the picture of a window that the exe itself has put into a save.
+    r.plates = 64107, r.sign = 64000, r.signAtText = 64049, r.sheet = 64093;
+    r.buttonW = 180, r.buttonH = 60, r.sheetX = 240;
+    r.buttonsW = 210.0f, r.lastH = 90.0f;           // guess: Kanon.exe's, half as large again
+    r.buttonX = 1738, r.buttonY = 838;              // fitted to that picture, which is a sixth of the screen's size: 3 pixels more or less
+    r.buttonsTop = 838.0f;
+    r.textX = 0.0f, r.textDown = 0;                 // Style::windowX and windowY are the whole of it
+    r.signX = 1584, r.signY = 984, r.signHalf = 36;  // guess: Kanon.exe's place, half as large again
+    r.signCells = 24;                               // Data: the picture
+    r.plateByWidth = true;                          // guess: the tabs differ in nothing but their width
+    return r;
+}
+
+// guess: the window's tint in SummerPocketsRB.exe, whose plates are white; Options::own[0] chooses it. The first is fitted to the
+// picture in the save (the water beside and under the window); the other two go by their names alone.
+constexpr std::array<uint32_t, 3> kWindowTints{0x008fae, 0x0a2350, 0x000000};
+// Data: where the tabs of the four plates end, and their order from the narrowest.
+struct TabEnd {
+    size_t plate;
+    int end;
+};
+constexpr TabEnd kTabs[] = {{1, 672}, {4, 766}, {2, 954}, {3, 1229}};
+
 class PlateMessageLook final : public CommonMessageLook {
 public:
     PlateMessageLook(MessageWin& window, Engine& engine);
@@ -80,11 +121,12 @@ private:
     // name, with one, and with other plates.
     std::vector<std::unique_ptr<Image>> plates_;
     ImageList buttonPictures_;    // +0x3dde8
+    PlateLayout at_;
     // LookRules::buttonsStayLit: "menu" and "voice again" were chosen.
     bool menuAsked_ = false, voiceAsked_ = false;
 };
 
-PlateMessageLook::PlateMessageLook(MessageWin& window, Engine& engine) : CommonMessageLook(window, engine), buttonPictures_(engine) {
+PlateMessageLook::PlateMessageLook(MessageWin& window, Engine& engine) : CommonMessageLook(window, engine), buttonPictures_(engine), at_(plateLayoutFor(engine.game)) {
     for (int i = 0; i < rules_.plates; ++i) plates_.push_back(std::make_unique<Image>(engine));
 }
 
@@ -93,17 +135,20 @@ PlateMessageLook::PlateMessageLook(MessageWin& window, Engine& engine) : CommonM
 // five small rectangles in three globals (0x1416e3850) that nothing reads.
 void PlateMessageLook::make() {
     // (Kanon.exe sets areaBoxes[1], too; applyTextOptions() does it again before anything looks at it.)
-    for (size_t i = 0; i < plates_.size(); ++i) plates_[i]->open(0xfa63 + static_cast<int>(i));
+    for (size_t i = 0; i < plates_.size(); ++i) plates_[i]->open(at_.plates + static_cast<int>(i));
     win_.window.refer(*plates_[0]);
     lieInLayer(win_.window);
-    turning_.open(0xfa62);
+    turning_.open(at_.sign);
     turnAboutMiddle(turning_);
     lieInLayer(turning_);
-    atText_.open(0xfa2f, true);
+    atText_.open(at_.signAtText, true);
     atText_.show();
     turnAboutMiddle(atText_);
     const bool usual = win_.width == 0x500;
-    openArrows(usual ? 0xfa31 : 0xfa32, usual ? 0xfa33 : 0xfa34);
+    if (engine_.game == LucaGame::SummerPocketsRB)
+        openArrows(64053, 64055);  // Data: the same two pictures
+    else
+        openArrows(usual ? 0xfa31 : 0xfa32, usual ? 0xfa33 : 0xfa34);
 
     engine_.images->effects->drawFaceMask(faceMask, win_.width, win_.height);
 
@@ -117,16 +162,18 @@ void PlateMessageLook::make() {
 // The end of 0x1403505e0: four buttons under each other at the right of the text, 120 x 40. Each has its row in the picture and the
 // three looks beside each other, from 160 on. (The page's own function before the drawing, 0x140353e40, does nothing.)
 void PlateMessageLook::makeButtons() {
-    const Image* const sheet = buttonPictures_.open(0xfa55);
+    const Image* const sheet = buttonPictures_.open(at_.sheet);
     ItemSelect::Page& page = win_.buttons.addPage();
-    win_.buttonAreas.add({.id = 0, .box = [] { return TouchAreas::Box{1120.0f, 544.0f, 140.0f, 500.0f}; }});  // +0x27bf8
+    win_.buttonAreas.add({.id = 0, .box = [this] { return TouchAreas::Box{static_cast<float>(at_.buttonX), at_.buttonsTop, at_.buttonsW, 500.0f}; }});  // +0x27bf8
     for (int i = 0; i < 4; ++i) {
-        const int16_t row = static_cast<int16_t>(0x28 * i);
-        const auto cut = [row](int16_t x) { return ItemSelect::Cut{x, row, 0x78, 0x28}; };
-        ItemSelect::Item& item = page.add(0x460, 0x220 + 0x28 * i, sheet, cut(0xa0), sheet, cut(0x140), sheet, cut(0x1e0));
+        const int16_t row = static_cast<int16_t>(at_.buttonH * i);
+        const auto cut = [this, row](int look) {
+            return ItemSelect::Cut{static_cast<int16_t>(at_.sheetX * look), row, static_cast<int16_t>(at_.buttonW), static_cast<int16_t>(at_.buttonH)};
+        };
+        ItemSelect::Item& item = page.add(at_.buttonX, at_.buttonY + at_.buttonH * i, sheet, cut(1), sheet, cut(2), sheet, cut(3));
         item.touchX = item.touchY = 0.0f;
-        item.touchW = 140.0f;
-        item.touchH = item.index == 3 ? 60.0f : 40.0f;
+        item.touchW = at_.buttonsW;
+        item.touchH = item.index == 3 ? at_.lastH : static_cast<float>(at_.buttonH);
         item.circle = {};
         item.alpha.put(0xff);
         item.greyAlpha.put(0x99);
@@ -231,19 +278,26 @@ int PlateMessageLook::textX() {
         return (win_.width - style.pageTextWidth[l]) / 2 - (style.letterSpacing[l] + style.textSize[l]) / 2;
     }
     const Layer& layer = engine_.screen().layer(kWindowLayer);
-    return static_cast<int>(static_cast<float>(style.windowX[language()]) + layer.shake[0].x + 0.0f + layer.shake[1].x + 190.0f);
+    return static_cast<int>(static_cast<float>(style.windowX[language()]) + layer.shake[0].x + 0.0f + layer.shake[1].x + at_.textX);
 }
 
 // Kanon.exe 0x140352670, AIR.exe 0x1403508a0.
 int PlateMessageLook::textY() {
     const Layer& layer = engine_.screen().layer(kWindowLayer);
-    const float y = static_cast<float>(engine_.style->windowY[language()] + 0x44) + layer.shakeY();
-    return static_cast<int>(win_.pageMode != 0 ? (y - 13.0f) + 8.0f : (y - 3.0f) + 20.0f);
+    const float y = static_cast<float>(engine_.style->windowY[language()]) + layer.shakeY();
+    if (win_.pageMode != 0) return static_cast<int>(y + 68.0f - 13.0f + 8.0f);
+    return static_cast<int>(y + static_cast<float>(at_.textDown));
 }
 
 // At the start of 0x140352700 and of AIR.exe 0x140350940: the window's picture goes by the speaker's name.
 Image& PlateMessageLook::plate(const TextLine& name, const std::u16string& text) {
     if ((name.forcedWidth != 0 ? name.forcedWidth : name.width) == 0) return *plates_[0];
+    if (at_.plateByWidth) {
+        const int end = engine_.style->windowX[language()] + (name.forcedWidth != 0 ? name.forcedWidth : name.width);
+        for (const TabEnd& tab : kTabs)
+            if (end <= tab.end) return *plates_[tab.plate];
+        return *plates_[kTabs[std::size(kTabs) - 1].plate];
+    }
     if (engine_.exe && identifyExe(*engine_.exe).knownBuild) {
         const PlateNames names = plateNamesFor(engine_.game);
         const auto isOne = [&](const std::vector<uint64_t>& list) {
@@ -277,7 +331,13 @@ int PlateMessageLook::drawWindow(int x, int y) {
     } else {
         window.setPlace(x, (win_.height - style.nameFromBottom[tableLanguage()]) + y);
         alpha = windowAlpha();
-        window.setColor(opaque, 0xff, 0xff, 0xff);  // written out: below 0 the alpha stays
+        uint32_t tint = 0xffffff;
+        if (at_.plateByWidth) {
+            const std::vector<int>& own = engine_.options->own;
+            tint = kWindowTints[own.empty() ? 0 : static_cast<size_t>(std::clamp(own[0], 0, static_cast<int>(kWindowTints.size()) - 1))];
+        }
+        // written out: below 0 the alpha stays
+        window.setColor(opaque, static_cast<int>(tint >> 16), static_cast<int>(tint >> 8 & 0xff), static_cast<int>(tint & 0xff));
         window.draw(0xff);
         buttons = window.alpha.value();
     }
@@ -293,7 +353,9 @@ int PlateMessageLook::drawWindow(int x, int y) {
 void PlateMessageLook::readySign() {
     win_.signSince = engine_.clock->counter() - 0.0;
     turning_.show(engine_.script().mayShorten() ? 0 : 15);
-    if (!rules_.signTurns) {
+    if (at_.signCells != 0) {
+        turning_.setCells(at_.signHalf * 2, at_.signHalf * 2, 0, at_.signCells - 1, 100);  // guess: LUNARiA.exe's time, whose sign has as many
+    } else if (!rules_.signTurns) {
         // It floats up and down instead, 2 pixels in 120 frames, again and again. One that does so already goes on.
         turning_.setSource(0.0f, 0.0f, 46.0f, 38.0f);
         Arc& arc = turning_.arc[0];
@@ -339,9 +401,9 @@ void PlateMessageLook::drawSign(int alpha, bool ends) {
 // The end of the two, and written out in LogVoice's slot 18 (0x1401bb170, AIR.exe 0x1401bfe40) with 0xff. Kanon's sign turns: a step of
 // 15 degrees every 15 units.
 void PlateMessageLook::drawTurning(int alpha) {
-    turning_.setPlace(0x420, 0x290);
-    turning_.setPlace2(0x14, 0x14);
-    turning_.centreX[0] = turning_.centreY[0] = 20.0f;
+    turning_.setPlace(at_.signX, at_.signY);
+    turning_.setPlace2(at_.signHalf, at_.signHalf);
+    turning_.centreX[0] = turning_.centreY[0] = static_cast<float>(at_.signHalf);
     if (rules_.signTurns) {
         const int since = static_cast<int>(engine_.clock->counter() - win_.signSince) % 0x168;
         turning_.turn[2].angle = static_cast<float>(static_cast<int>(((static_cast<float>(since) / 360.0f) * 360.0f) / 15.0f)) * 15.0f + 1.5f;

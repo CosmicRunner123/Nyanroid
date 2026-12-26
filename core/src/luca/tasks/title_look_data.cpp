@@ -10,10 +10,9 @@
 // Known to be missing (the pictures are there, what the exes do with them is not known):
 //   TODO LOOPERS.exe: the title's opening (its StartEffect, vtable 0x140444c38), the pictures of the arrows, the bar, the
 //        fragments and the three lines of the extras; the page's own sounds.
-//   TODO SummerPocketsRB.exe: what is behind the entries (the game's task TitleShowAnime and two moving pictures; the script
+//   TODO SummerPocketsRB.exe: the motion behind the entries (the game's task TitleShowAnime and two moving pictures; the script
 //        behind a new game keeps how far the player is in variable 6003: 0, 1, 2, probably for that), the last row of the
-//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported), the band of light
-//        and the bar.
+//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported), the band of light.
 
 #include <algorithm>
 #include <string>
@@ -23,6 +22,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/image_list.hpp"
+#include "nyan/luca/input.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/exit.hpp"
@@ -57,6 +57,7 @@ struct DataTitleRules {
 
     std::vector<Placed> back;      // from the lowest up; the first one is the picture MAIN waits for
     int underEntries = 0;          // a band as wide as the screen, at the entries' height; 0 = none
+    int underHeight = 0;           // it is a strip that is drawn as wide as the screen, so high; 0 = as it is
     int overEntries = 0;           // the same, drawn over them
     int sheet = 0;                 // the entries
     int overSheet = 0;             // the look under the cursor, if it has a sheet of its own
@@ -68,6 +69,7 @@ struct DataTitleRules {
     struct Further {
         std::vector<int> variables;
         std::vector<Cell> cells;
+        std::vector<Placed> ground{};  // in place of the first picture of `back`
     };
     std::vector<Further> further;
     int storyVariable = 0;         // says to the script which entry it was started by; 0: there is only one
@@ -118,9 +120,16 @@ DataTitleRules loopersTitleRules() {
 // (light, dark, a white glow), two screen-sized pictures with one line at the bottom, arrows of 68x68 (two by two).
 DataTitleRules summerPocketsTitleRules() {
     DataTitleRules r;
+    // The exe has a task of its own for what is behind the entries (TitleShowAnime, which moves the pieces of a cut up sky, and two
+    // moving pictures). Data: the pictures that are named for the title's ground (1920 square, the figures at the bottom) and for its
+    // name. guess: that they rest here with their lower edge at the screen's, and the name's place.
     r.back = {
+        {25179, 0, -840},
+        {25160, 432, 60},
         {60090, 0, 0},  // Data: as large as the screen. guess: that it is the first of the two that is shown
     };
+    r.underEntries = 60089;
+    r.underHeight = 108;  // Data: the picture is a strip of 24 x 108, white fading up and down. guess: that it is drawn as wide as the screen
     r.sheet = 60092;
     r.overSheet = 60094;  // guess: the dark sheet is the look under the cursor
     r.glowSheet = 60095;  // guess: and the white one glows under it, as Kanon.exe's third row does
@@ -153,12 +162,14 @@ DataTitleRules summerPocketsTitleRules() {
              {0, Opens::Scenario, 175, 175, 3, 218, 0}, {0, Opens::Scenario, 393, 393, 3, 198, 1}, {0, Opens::Scenario, 591, 591, 3, 208, 2},
              {0, Opens::SaveLoad, 799, 799, 3, 199},    {0, Opens::Options, 998, 998, 3, 282},     {0, Opens::Manual, 1280, 1280, 3, 279},
              {0, Opens::Exit, 1559, 1559, 3, 187},
-         })},
+         }),
+         {{25180, 0, -840}}},  // guess: the picture with the butterflies, once all is done
         {{12007},
          withExtras({
              {0, Opens::Scenario, 182, 182, 2, 289, 2}, {0, Opens::SaveLoad, 471, 471, 2, 280}, {0, Opens::Options, 751, 751, 2, 362},
              {0, Opens::Manual, 1113, 1113, 2, 359},    {0, Opens::Exit, 1472, 1472, 2, 268},
-         })},
+         }),
+         {{25178, 0, 0}}},  // guess: the sky above the mirrored sky belongs to the third story
         {{12003, 12004, 12005, 12006, 12573, 12574, 12575},
          withExtras({
              {0, Opens::Scenario, 185, 185, 1, 280, 1}, {0, Opens::SaveLoad, 465, 465, 1, 280}, {0, Opens::Options, 745, 745, 1, 362},
@@ -184,6 +195,8 @@ public:
     void listFiles(FileList& files) override {
         files.add(FileKind::Music, rules_.music);
         for (const auto& picture : rules_.back) files.add(FileKind::Images, picture.id);
+        for (const auto& further : rules_.further)
+            for (const auto& picture : further.ground) files.add(FileKind::Images, picture.id);
         for (const int id : {rules_.underEntries, rules_.overEntries, rules_.sheet, rules_.overSheet, rules_.glowSheet, rules_.arrows})
             if (id != 0) files.add(FileKind::Images, id);
     }
@@ -224,7 +237,9 @@ public:
 private:
     Task* taskOf(Opens opens) const;
     const std::vector<DataTitleRules::Cell>& cellsNow() const;
+    const DataTitleRules::Further* furtherNow() const;
     std::u16string newGameScript() const;
+    void turn(int by);
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
 
     DataTitleRules rules_;
@@ -255,10 +270,15 @@ Task* DataTitleLook::taskOf(Opens opens) const {
 }
 
 const std::vector<DataTitleRules::Cell>& DataTitleLook::cellsNow() const {
+    const DataTitleRules::Further* further = furtherNow();
+    return further ? further->cells : rules_.cells;
+}
+
+const DataTitleRules::Further* DataTitleLook::furtherNow() const {
     for (const auto& further : rules_.further) {
-        if (std::ranges::all_of(further.variables, [this](int number) { return variable(number) != 0; })) return further.cells;
+        if (std::ranges::all_of(further.variables, [this](int number) { return variable(number) != 0; })) return &further;
     }
-    return rules_.cells;
+    return nullptr;
 }
 
 std::u16string DataTitleLook::newGameScript() const {
@@ -271,7 +291,9 @@ std::u16string DataTitleLook::newGameScript() const {
 void DataTitleLook::layOut() {
     ItemSelect& list = title_.list;
     bool first = true;
-    for (const auto& placed : rules_.back) {
+    std::vector<DataTitleRules::Placed> back = rules_.back;
+    if (const DataTitleRules::Further* further = furtherNow(); further && !further->ground.empty()) back[0] = further->ground[0];
+    for (const auto& placed : back) {
         Image* picture = title_.back.open(placed.id);
         if (!picture) continue;
         picture->setPlace(placed.x, placed.y);
@@ -290,6 +312,10 @@ void DataTitleLook::layOut() {
         return pointer;
     };
     underEntries_ = band(rules_.underEntries);
+    if (underEntries_ && rules_.underHeight != 0) {
+        underEntries_->setPlace(0, rules_.entriesY + (rules_.entryHeight - rules_.underHeight) / 2);
+        underEntries_->setSize(title_.width, rules_.underHeight);
+    }
     const Image* sheet = title_.menuPictures.open(rules_.sheet);
     const Image* overSheet = rules_.overSheet != 0 ? title_.menuPictures.open(rules_.overSheet) : nullptr;
     const Image* glowSheet = rules_.glowSheet != 0 ? title_.menuPictures.open(rules_.glowSheet) : nullptr;
@@ -320,11 +346,11 @@ void DataTitleLook::layOut() {
             case Opens::Manual: item.choice.value = 1; break;
             case Opens::NextPage:
                 item.choice.value = kUnset;
-                item.onDecided = [&list](ItemSelect::Item&) { list.turnByNumber(1, false); };
+                item.onDecided = [this](ItemSelect::Item&) { turn(1); };
                 break;
             case Opens::FirstPage:
                 item.choice.value = kUnset;
-                item.onDecided = [&list](ItemSelect::Item&) { list.turnByNumber(-1, false); };
+                item.onDecided = [this](ItemSelect::Item&) { turn(-1); };
                 break;
             case Opens::Nothing:
                 // TODO SummerPocketsRB.exe: the records (the game's task RecordList). The entry is seen and can't be chosen.
@@ -337,6 +363,14 @@ void DataTitleLook::layOut() {
     }
 
     for (const auto& page : list.pages) page->layout.wrapX = 0;
+    if (rules_.arrows == 0 && list.pages.size() > 1) {
+        // guess: Cancel goes back to the first page, as in LUNARiA.exe 0x14031e000.
+        list.pages[1]->takesOver = [this](ItemSelect::Page&) {
+            if (!engine_.input->keys.isPressed(bit(Key::Cancel)) && !engine_.input->mouse.right.clicked()) return false;
+            title_.list.turnByNumber(-1, true);
+            return true;
+        };
+    }
     list.pageWidth = title_.width;
     if (rules_.arrows != 0) {
         list.cursorTurnsPages = true;
@@ -363,6 +397,12 @@ void DataTitleLook::layOut() {
 }
 
 // guess: Kanon.exe 0x140324110; without a picture that glows, the lit look alone.
+// By an entry: the choice has ended the list, so it begins anew (as LUNARiA.exe 0x14031db60).
+void DataTitleLook::turn(int by) {
+    title_.list.turnByNumber(by, false);
+    title_.list.start();
+}
+
 void DataTitleLook::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 255; };
     if (item.index != cursor.item || !item.over) {

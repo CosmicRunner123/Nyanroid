@@ -282,7 +282,7 @@ void MessageWin::settleRunMode() {
     } else {
         if (m.runMode != RunMarks::kNone) {
             for (int group = 0; group < screen.rules().groups; ++group) {
-                for (int i = 0; i < 10; ++i) {
+                for (int i = 0; i < engine_.screen().perGroup(); ++i) {
                     Image& image = screen.picture(group, i);
                     if (image.gliding()) image.finishShortMove();
                 }

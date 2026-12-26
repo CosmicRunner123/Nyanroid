@@ -176,6 +176,38 @@ static void lookOfLunaria(OptionsLayout& layout, ItemSelect::OptionsLook& list, 
     look.barKnob = 0xffffffff;
 }
 
+// fitted: the colours of the two, from their sheets of parts, as LUNARiA.exe's are those of its sheet. Not checked in
+// SummerPocketsRB.exe, not checked in LOOPERS.exe.
+static void lookOfSummerPockets(OptionsLayout& layout, ItemSelect::OptionsLook& list, int foot) {
+    lookOfLunaria(layout, list, foot);
+    OptionsDrawing& look = layout.look;
+    constexpr uint32_t own = 0xffbfac00;  // its blue green
+    look.boxColours = all(own);
+    look.boxRadius = 12;  // Data: the sheet's plate
+    look.light = {all(0xfffaf5dc), all(0xfff5f0b4)};
+    look.edge[0] = all(0xffd2c896);
+    look.line = 0xffd2c896;
+    look.groove = {0xffd2c896, 0x00d2c896, 0x50d2c896};
+    look.filled = {own, own, own};
+}
+
+static void lookOfLoopers(OptionsLayout& layout, ItemSelect::OptionsLook& list, int foot) {
+    lookOfLunaria(layout, list, foot);
+    layout.givenHeight = 827;  // its tabs are 22 higher
+    OptionsDrawing& look = layout.look;
+    constexpr uint32_t magenta = 0xff8200d2, lime = 0xff5afac8;
+    list.colours = all(0xf0202020);
+    look.boxColours = all(magenta);
+    look.boxRadius = 8;                             // Data: the sheet's plate, whose white corners are left out here
+    look.choice = look.label = all(0xffffffff);     // fitted: the rows stand on a dark ground
+    look.back = {all(0xffffffff), all(magenta)};
+    look.light = {all(0xffc8ffee), all(lime)};
+    look.edge[0] = all(0xff505050);
+    look.line = 0xff505050;
+    look.groove = {0xffa0a0a0, 0x00a0a0a0, 0x50a0a0a0};
+    look.filled = {lime, lime, lime};
+}
+
 // CARTAGRA.exe 0x140365f80.
 static void lookOfCartagra(OptionsLayout& layout, ItemSelect::OptionsLook& list, int foot) {
     layout.nameWidth = 534;
@@ -391,9 +423,15 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfCartagra(layout, list, foot); };
             optionsMenuRulesOfCartagra(r);
             break;
-        default:
-            // Not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe: their code can't be read.
+        case LucaGame::SummerPocketsRB:
+            r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfSummerPockets(layout, list, foot); };
+            optionsMenuRulesOfSummerPockets(r);
             break;
+        case LucaGame::Loopers:
+            r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfLoopers(layout, list, foot); };
+            optionsMenuRulesOfLoopers(r);
+            break;
+        case LucaGame::Unknown: break;
     }
     return r;
 }
@@ -578,13 +616,13 @@ void OptionsMenu::openPictures() {
         const std::optional<int> id = engine_.files->find(FileKind::Images, longStepName(where));
         return id && *id >= 0 ? *id : 0;
     };
-    sample_.background.open(find(rules.sampleBackground));
+    sample_.background.open(rules.sampleBackgroundNumber != 0 ? rules.sampleBackgroundNumber : find(rules.sampleBackground));
     sample_.background.setPlace2(0, -1);
     if (rules.sampleWindow != 0) {  // LUNARiA.exe has none: the window is a plain box
         sample_.window.open(find(rules.sampleWindow));
         sample_.window.setPlace2(0, -1);
     }
-    if (Image* picture = pictures_.open(longStepName(rules.preview))) picturePreview_ = pictures_.track(*picture);
+    if (Image* picture = rules.previewNumber != 0 ? pictures_.open(rules.previewNumber) : pictures_.open(longStepName(rules.preview))) picturePreview_ = pictures_.track(*picture);
 
     if (Image* picture = rules.backgroundName != 0 ? pictures_.open(pictureName(rules.backgroundName)) : pictures_.open(rules.background)) {
         background_ = pictures_.track(*picture);
@@ -607,7 +645,7 @@ void OptionsMenu::openPictures() {
     layout_.place(width, height);  // 0x14003eaf0, which also forgets that a voice was tried (0x140583aac)
     for (const auto& page : list_.optionsPages) page->voiceTried = false;
     sample_.setUp();
-    sheet_.open(find(rules.sheet));
+    sheet_.open(rules.sheetNumber != 0 ? rules.sheetNumber : find(rules.sheet));
     layout_.look.sheet = &sheet_;
 }
 

@@ -80,7 +80,7 @@ void ExtraBase::drawSeen(int x, int y, int group) {
     Image* const ofLanguage = languageCaptions_[static_cast<size_t>(services_.language)].get();
     if (rules_.seenLook == Look::LanguageCaption) {  // LUNARiA.exe 0x14007cb70
         const int percent = percentSeen(group < 0 ? -1 : group);
-        if (Image* const caption = group == -1 ? captionOfAll_.get() : ofLanguage) {
+        if (Image* const caption = group == -1 && rules_.captionPicture != rules_.digitPicture ? captionOfAll_.get() : ofLanguage) {
             caption->setPlace(1090, y);
             caption->drawRect();
         }

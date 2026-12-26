@@ -22,7 +22,7 @@ struct MusicTrack {
 };
 
 // All records, the first of which stands for "none" and is no piece of its own. Read from the player's exe; nyan::Error for one
-// whose table isn't known (LOOPERS.exe, SummerPocketsRB.exe, other builds).
+// whose table isn't known (other builds).
 std::vector<MusicTrack> readMusicTracks(const Services& services);
 
 // What the extras list: all but the first. Kanon.exe 0x1410f1f70, put together in 0x1401bc020; CARTAGRA.exe 0x1411f6ce8, 0x14021d960;

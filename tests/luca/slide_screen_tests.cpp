@@ -156,7 +156,7 @@ void slidingIn() {
     CHECK_EQ(b.root.y(), 0.0f);
 }
 
-// A page without one behind it moves itself.
+// A page without one behind it moves itself, not the first task, which is everybody's parent.
 void slidingInAsTheFirst() {
     Bench b(LucaGame::Lunaria, 1920, 1080);
     b.tasks.setCurrent(&b.root);
@@ -167,6 +167,7 @@ void slidingInAsTheFirst() {
     b.frame();
     slide.step(true);
     CHECK_EQ(b.root.y(), 990.0f);  // 1080 - 1080 / 12
+    CHECK_EQ(b.app.y(), 0.0f);
     b.settle(slide);
     CHECK_EQ(b.root.y(), 0.0f);
     slide.slideOut();

@@ -95,6 +95,7 @@ struct MessageLogRules {
     // Where the exe has the names of the page's pictures: the background, the bar at the bottom (with the screen's width
     // in it) and the speakers' moving mark. Only for a known build.
     uint64_t paperName = 0, barName = 0, speakerName = 0;
+    int speakerCell = 40;  // the side of one of the speaker's cells
     // The text that goes on by itself after a drag. Kanon.exe 0x140037618, LUNARiA.exe 0x140038b98: by at most 46/544 of the
     // height in every frame, and it slows down by width / 1280 a sixtieth of a second. CARTAGRA.exe 0x140041447: by at
     // most 80/720 of the height, downwards times the frame's sixtieths, and it slows down by 1280 / width.

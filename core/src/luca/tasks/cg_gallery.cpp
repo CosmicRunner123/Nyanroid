@@ -119,7 +119,32 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             r.trophy = 0;
             r.flat = {true, 0, 5, 3, 301, 169, 351, 241, 107, 240, 101, 565, {{{34, 679, 84, 62}, {118, 679, 34, 62}}}, false};
             break;
-        default: break;  // SummerPocketsRB.exe, LOOPERS.exe: not checked in either
+        case LucaGame::Loopers:  // guess: LUNARiA.exe's page. Data: its pictures, which have the same cells. Not checked in LOOPERS.exe
+            r.namesByTable = true;
+            r.markPictures = {60037, 60040};
+            r.listsThumbs = r.languageWaitsForPages = true;
+            r.viewerScreens = 1;
+            r.mainKnown = true;
+            r.flat = {true, 1, 3, 2, 512, 288, 552, 334, 152, 235, 81, 560, {{{330, 1362, 98, 62}, {428, 1362, 82, 62}}}, false};
+            r.hintColour = 0xff9600e6;
+            break;
+        case LucaGame::SummerPocketsRB:  // guess: Kanon.exe's page. Data: names and pictures. Not checked in SummerPocketsRB.exe
+            names(0x1406e13a0, 0x1406e13b8, 0x1406e13d0, 0x1406e13f8, 0x1406e1328, 0x1406e1308);
+            r.specialPictureName = 0x1406e141c;
+            r.mainKnown = r.languageWaitsForPages = true;
+            r.back = 60051;
+            r.backsBelow = {60051};
+            r.files = {60012, 60046, 60051};
+            r.tabs = {60046, 346, 342, 140, 0, 342, true, 5, 400};
+            r.tabsX = {95, 441, 787, 1133, 1479};
+            r.grid = {4, 3, 384, 216, 432, 264, 120, 220, 580};
+            r.underThumb = {0, 60012};
+            r.closedThumb = 60002;
+            r.heading = 60013;
+            r.headingX = 108, r.headingY = 134;
+            r.numbersInPattern = true;
+            break;
+        case LucaGame::Unknown: break;
     }
     return r;
 }
@@ -198,7 +223,7 @@ void CGGallery::init() {
 // Kanon.exe 0x14006d5c0, CARTAGRA.exe 0x1400c0140, LUNARiA.exe 0x14006c510, AIR.exe 0x14006d530.
 void CGGallery::listFiles(FileList& files) {
     ExtraBase::listFiles(files);
-    if (galleryRules_.thumbName == 0) return;
+    if (galleryRules_.thumbName == 0 && !galleryRules_.namesByTable) return;
     if (galleryRules_.listsThumbs) {
         const CgGallery& table = engine_.galleryTable();
         const int page = tab_ + firstPage_;
@@ -278,8 +303,9 @@ void CGGallery::openPictures() {
     ItemSelect::Page& page = tabs_.addPage();
     for (int i = 0; i < pages_; ++i) {
         const ItemCut cell = cellAt(i * look.width, 0);
-        const int at = static_cast<size_t>(i) < places.size() ? places[static_cast<size_t>(i)] : i * 229 + 74;
-        ItemSelect::Item& item = page.add(at, look.y, tabCells_.get(), cell, nullptr, cell, tabCellsOver_.get(),
+        const int row = look.perRow != 0 ? i / look.perRow : 0, column = look.perRow != 0 ? i % look.perRow : i;
+        const int at = static_cast<size_t>(column) < places.size() ? places[static_cast<size_t>(column)] : column * 229 + 74;
+        ItemSelect::Item& item = page.add(at, look.y + row * look.rowStep, tabCells_.get(), cell, nullptr, cell, tabCellsOver_.get(),
                                           cellAt(look.glowX + (look.glowPerTab ? i * look.width : 0), look.glowY));
         item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawTab(one, cursor); };
     }
@@ -292,9 +318,33 @@ void CGGallery::openPictures() {
         framePieces_[i] = look_.frame ? pictures_.track(pictures_.add(*look_.frame)) : PicturePointer<ImageRef>();
         if (framePieces_[i]) framePieces_[i]->setSource(kPieces[i].u, kPieces[i].v, kPieces[i].w, kPieces[i].h);
     }
-    titles_ = tracked(pictures_, pictures_.open(kTitles));
-    numbers_ = tracked(pictures_, pictures_.open(kNumbers));
+    if (galleryRules_.numbersInPattern) {
+        pattern_ = tracked(pictures_, openMark(pictures_, galleryRules_.patternBlackName, 0));
+        static constexpr std::array<Cut, 3> kInPattern{{{0.0f, 39.0f, 98.0f, 62.0f}, {98.0f, 39.0f, 82.0f, 62.0f}, {28.0f, 0.0f, 30.0f, 38.0f}}};
+        for (size_t i = 0; i < framePieces_.size(); ++i) {
+            framePieces_[i] = pattern_ ? pictures_.track(pictures_.add(*pattern_)) : PicturePointer<ImageRef>();
+            if (framePieces_[i]) framePieces_[i]->setSource(kInPattern[i].u, kInPattern[i].v, kInPattern[i].w, kInPattern[i].h);
+        }
+    }
+    closed_.clear();
+    for (int i = 0; galleryRules_.closedThumb != 0 && i < pages_; ++i) {
+        closed_.push_back(tracked(pictures_, pictures_.open(galleryRules_.closedThumb + i)));
+    }
+    if (galleryRules_.underThumb[0] != 0) titles_ = tracked(pictures_, pictures_.open(galleryRules_.underThumb[0]));
+    numbers_ = tracked(pictures_, pictures_.open(galleryRules_.underThumb[1]));
     openCommonPictures();
+}
+
+// By its name, or, where the exe's isn't known, by its number.
+Image* CGGallery::openMark(ImageList& list, uint64_t name, int number) {
+    if (name != 0) return list.open(filledIn(engine_.exe->string(name), {width}));
+    return number != 0 ? list.open(number) : nullptr;
+}
+
+std::string CGGallery::thumbFormat(bool ofSet) const {
+    if (!galleryRules_.namesByTable) return engine_.exe->string(ofSet ? galleryRules_.thumbOfSetName : galleryRules_.thumbName);
+    const std::string_view table = engine_.files->rules().galleryTable;
+    return std::string(table.substr(1)) + (ofSet ? "_ch%02d_%03d_%02d" : "_ch%02d_%03d");
 }
 
 void CGGallery::openCommonPictures() {
@@ -310,8 +360,8 @@ void CGGallery::openCommonPictures() {
         viewerA_[i] = thumbPictures_.track(thumbPictures_.add());
         viewerB_[i] = thumbPictures_.track(thumbPictures_.add());
     }
-    markSideways_ = tracked(thumbPictures_, thumbPictures_.open(filledIn(engine_.exe->string(galleryRules_.markSidewaysName), {width})));
-    markUpDown_ = tracked(thumbPictures_, thumbPictures_.open(filledIn(engine_.exe->string(galleryRules_.markUpDownName), {width})));
+    markSideways_ = tracked(thumbPictures_, openMark(thumbPictures_, galleryRules_.markSidewaysName, galleryRules_.markPictures[0]));
+    markUpDown_ = tracked(thumbPictures_, openMark(thumbPictures_, galleryRules_.markUpDownName, galleryRules_.markPictures[1]));
 }
 
 // The words are the ones the dialog's task keeps: 0x1410366b0, 0x141036030, 0x1410361b0; AIR.exe 0x14108d390, 0x14108cc40,
@@ -423,13 +473,13 @@ std::string CGGallery::thumbName(int tab, int slot) const {
     };
     const auto isSeen = [this](int picture) { return seen(picture); };
     const int page = tab + firstPage_;
-    std::string name = filledIn(engine_.exe->string(galleryRules_.thumbName), {page + 1, slot + 1});
+    std::string name = filledIn(thumbFormat(false), {page + 1, slot + 1});
     if (!there(name)) name.clear();
     std::string first;
-    const std::string special = engine_.exe->string(galleryRules_.specialPictureName);
+    const std::string special = galleryRules_.specialPictureName != 0 ? engine_.exe->string(galleryRules_.specialPictureName) : std::string("\x01");
     // (The exe counts the slot's pictures by the tab and not by the page; the first page is always 0.)
     for (int number = 0; number < picturesOf(table, tab, slot); ++number) {
-        const std::string one = filledIn(engine_.exe->string(galleryRules_.thumbOfSetName), {page + 1, slot + 1, number + 1});
+        const std::string one = filledIn(thumbFormat(true), {page + 1, slot + 1, number + 1});
         if (!there(one)) continue;
         if (first.empty()) first = one;
         const int picture = galleryPicture(table, page, slot, number, isSeen);
@@ -510,6 +560,12 @@ void CGGallery::openTab() {
         name->setPart(0.0f, static_cast<float>(height), 0.0f, static_cast<float>((tab_ + 2) * 120), 421, 120);
         name->show();
     }
+    if (galleryRules_.heading != 0) {
+        for (int language = 0; language < 3; ++language) {
+            PicturePointer<Image>& one = headings_[static_cast<size_t>(language)];
+            one = tracked(tabPictures_, tabPictures_.open(galleryRules_.heading + tab_ * 3 + language));
+        }
+    }
     showTab(tab_);
     waitForTab();
 
@@ -517,16 +573,17 @@ void CGGallery::openTab() {
     list_.hoverOnly = 1;
     list_.next.arrangement = 1;
     list_.next.skipsGaps = 1;
-    list_.next.columns = kColumns;
-    list_.next.rows = kRows;
-    list_.next.itemWidth = 286;
-    list_.next.itemHeight = 162;
-    list_.next.stepX = 298;
-    list_.next.stepY = 174;
-    list_.next.x = 55;
-    list_.next.y = height + 131;
+    const CGGalleryRules::Grid& grid = galleryRules_.grid;
+    list_.next.columns = grid.columns;
+    list_.next.rows = grid.rows;
+    list_.next.itemWidth = grid.itemWidth;
+    list_.next.itemHeight = grid.itemHeight;
+    list_.next.stepX = grid.stepX;
+    list_.next.stepY = grid.stepY;
+    list_.next.x = grid.x;
+    list_.next.y = height + grid.y;
     addThumbs(tab_);
-    look_.addTurnButtons(list_, 0, height + 381);
+    look_.addTurnButtons(list_, 0, height + grid.turnY);
     list_.wraps = true;
     list_.goTo(listWhere_);
     list_.onTurned = [this](ItemSelect::Page&, ItemSelect::Page&) { list_.begins = true; };  // 0x140078680
@@ -822,7 +879,7 @@ void CGGallery::askForSlot(const ItemSelect::Choice& choice) {
 void CGGallery::openFlatPictures() {
     look_.open(pictures_, galleryRules_.flat.page);
     openSeenPictures(basePictures_, pictures_);
-    pattern_ = tracked(pictures_, pictures_.open(filledIn(engine_.exe->string(galleryRules_.patternBlackName), {width})));
+    pattern_ = tracked(pictures_, openMark(pictures_, galleryRules_.patternBlackName, 0));
     const Image* const sheet = galleryRules_.flat.numberInPattern ? pattern_.get() : look_.list.get();
     for (size_t i = 0; i < galleryRules_.flat.number.size(); ++i) {
         framePieces_[i] = sheet ? pictures_.track(pictures_.add(*sheet)) : PicturePointer<ImageRef>();

@@ -150,10 +150,28 @@ DialogRules dialogRulesFor(LucaGame game) {
             rules.buttonsLift = true;
             rules.shadow = true;
             return rules;
+        // Their setup is code that can't be read: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe. guess: the sizes and
+        // ways are LUNARiA.exe's, made for a screen as large.
+        case LucaGame::SummerPocketsRB:
+        case LucaGame::Loopers:
+            rules = dialogRulesFor(LucaGame::Lunaria);
+            rules.look = DialogRules::Look::Plain;
+            rules.framePicture = rules.buttonPicture = rules.listPicture = rules.listMask = 0;
+            if (game == LucaGame::SummerPocketsRB) {
+                rules.framePicture = 64051;                    // Data: a picture named for it, as large as the screen
+                rules.listPicture = rules.listMask = 64311;    // Data: LUNARiA.exe's form, two rows of 1920 x 111
+                rules.plain = {0, 0xffc8b42f, 0xffffffff, 0xffc8b42f, 0xfffaf4c8, 0xffae8f00, 111};
+                rules.text = {0xff4c4020, 0, 0xff000000};
+                rules.button = {0xff4c4020, 0, 0xff000000};
+                rules.slideMovesMouse = true;  // Kanon.exe's ways, a month older
+                rules.choiceTouch = true;
+            } else {
+                rules.plain = {0xf0000000, 0xff8200d2, 0xff262626, 0xffffffff, 0xff8200d2, 0xff5afac8, 0};
+                rules.button = {0xffffffff, 0, 0xff000000};
+            }
+            return rules;
         default: break;
     }
-    // TODO: SummerPocketsRB and LOOPERS. Their setup is code that can't be read (not checked in SummerPocketsRB.exe, not checked
-    // in LOOPERS.exe), and none of their system pictures has the size of one of the pictures above.
     fail("Luca System: the dialogs of this game are not known");
 }
 
@@ -910,6 +928,25 @@ Dialog::Box Dialog::framed(Box box) const {
 // curves), AIR.exe 0x1402f9200, CARTAGRA.exe 0x14035dcc0 and 0x14035e230.
 void Dialog::drawFrame(const Box& inside, int alpha, bool mask) {
     const Box box = framed(inside);
+    if (rules_.look == DialogRules::Look::Plain) {
+        const float x = static_cast<float>(box.x), y = static_cast<float>(box.y), w = static_cast<float>(box.w), h = static_cast<float>(box.h);
+        Parts& parts = *engine_.parts;
+        const auto part = [alpha](uint32_t colour) { return withAlpha(colour, static_cast<int>(colour >> 24) * std::min(alpha, 0xff) / 0xff); };
+        if (mask) {
+            parts.frame(0, x, y, w, h, 1, kWhite);
+            return;
+        }
+        if (rules_.plain.box != 0) {
+            parts.frame(0, x, y, w, h, 1, part(rules_.plain.box));
+        } else if (frame_ && frame_->hasPicture()) {
+            frame_->setSource(0.0f, 0.0f, static_cast<float>(frame_->canvasWidth()), static_cast<float>(frame_->canvasHeight()));
+            frame_->setSize(box.w, box.h);
+            frame_->setPlace(box.x, box.y);
+            frame_->drawPlain(alpha * 0xf0 / 0xff);
+        }
+        parts.frame(0, x, y, w, h, 3, part(rules_.plain.line));
+        return;
+    }
     if (rules_.look != DialogRules::Look::Rows) {
         if (!frame_ || !frame_->texture) return;
         const auto& nine = rules_.look == DialogRules::Look::Cells ? kKanonFrame : kLunariaFrame;
@@ -964,7 +1001,13 @@ void Dialog::drawButton(Item& item, Cursor& cursor) {
     const int alpha = alphaOf(engine_, item);
     const int x = static_cast<int>(item.x), y = static_cast<int>(item.y);
     const bool on = under(item, cursor);
-    if (rules_.look == DialogRules::Look::Rows) {
+    if (rules_.look == DialogRules::Look::Plain) {
+        const float fx = static_cast<float>(x), fy = static_cast<float>(y + 4), w = item.width, h = item.height - 8.0f;
+        Parts& parts = *engine_.parts;
+        parts.frame(8, fx, fy, w, h, 1, withAlpha(rules_.plain.button, alpha));
+        if (on) parts.frame(8, fx, fy, w, h, 1, withAlpha(rules_.plain.over, (0xa0 + list.glow(cursor) * 0x5f / 0xff) * alpha / 0xff));
+        parts.frame(8, fx, fy, w, h, 6, withAlpha(on ? rules_.plain.overLine : rules_.plain.buttonLine, alpha));
+    } else if (rules_.look == DialogRules::Look::Rows) {
         if (buttons_ && buttons_->hasPicture()) {
             const int row = buttons_->canvasHeight() / 3, wide = buttons_->canvasWidth();
             const auto draw = [&](int number, int strength) {
@@ -1045,6 +1088,15 @@ void Dialog::drawChoice(Item& item, Cursor& cursor) {
     } else if (rules_.look == DialogRules::Look::Glow && there) {
         choices_->drawStrip(alpha, 0.0f, static_cast<float>(y - 0x2c), 0.0f, 0.0f, 0x780, 0xb2);
         if (on) choices_->drawStrip(glow(), 0.0f, static_cast<float>(y - 0x2c), 0.0f, 178.0f, 0x780, 0xb2);
+    } else if (rules_.look == DialogRules::Look::Plain && there) {
+        const int high = rules_.plain.choiceRow, up = (high - static_cast<int>(item.height)) / 2;
+        choices_->drawStrip(alpha, 0.0f, static_cast<float>(y - up), 0.0f, 0.0f, width, high);
+        if (on) choices_->drawStrip(glow(), 0.0f, static_cast<float>(y - up), 0.0f, static_cast<float>(high), width, high);
+    } else if (rules_.look == DialogRules::Look::Plain) {
+        Parts& parts = *engine_.parts;
+        parts.frame(8, item.x, item.y, item.width, item.height, 1, withAlpha(rules_.plain.button, alpha * 0xe0 / 0xff));
+        if (on) parts.frame(8, item.x, item.y, item.width, item.height, 1, withAlpha(rules_.plain.over, glow()));
+        parts.frame(8, item.x, item.y, item.width, item.height, 6, withAlpha(on ? rules_.plain.overLine : rules_.plain.buttonLine, alpha));
     } else if (rules_.look == DialogRules::Look::Rows && there) {
         drawChoiceOfRows(item, on ? 1 : 0, alpha);
         if (on) {
@@ -1083,6 +1135,13 @@ void Dialog::drawChoiceMask(Item& item, Cursor& cursor) {
         if (!picture || !picture->hasPicture()) return;
         picture->params.color2 = kWhite;
         picture->drawStrip(0xff, 0.0f, static_cast<float>(y - 0x2c), 0.0f, 0.0f, 0x780, 0xb2);
+        picture->params.color2 = 0;
+        return;
+    }
+    if (rules_.look == DialogRules::Look::Plain && picture && picture->hasPicture()) {
+        const int high = rules_.plain.choiceRow, up = (high - static_cast<int>(item.height)) / 2;
+        picture->params.color2 = kWhite;
+        picture->drawStrip(0xff, 0.0f, static_cast<float>(y - up), 0.0f, 0.0f, width, high);
         picture->params.color2 = 0;
         return;
     }

@@ -7,6 +7,7 @@
 // The other readable exes have no such class. LOOPERS.exe has the name among its system menu's texts and is taken to work the
 // same way (not checked in LOOPERS.exe); SummerPocketsRB.exe has none.
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -16,6 +17,7 @@
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -23,9 +25,30 @@ namespace nyan::luca {
 
 class Engine;
 
+// What the two games' pages have of their own.
+struct ChapterSelectRules {
+    int chapters = 10;
+    int firstPicture = 64033;        // of the chapters, 0xfa21 on
+    std::vector<int> files;          // slot 31, beyond those
+    int background = 64043, arrows = 64044, digits = 64045, frames = 64046, plate = 64047;
+    int seenFrom = 12002;            // variables, one for each chapter: the player has been there
+    bool firstAlwaysOpen = false;
+    std::array<float, 4> frame{0, 0, 535, 311}, light{0, 311, 535, 311}, glow{0, 311, 535, 311};
+    std::array<float, 4> plateCut{};     // of `plate`; no width = all of it
+    std::array<float, 4> digitCut{};     // of the ten digits in `digits`; no width = all of it
+    int twoDigits = 0;               // the number has two digits, so far apart; 0 = one digit
+    int pictureInset = 7;
+    std::array<int, 2> first{141, 327}, step{556, 332};
+    std::array<int, 2> plateAt{360, 173};
+    int titleMiddle = 171;
+    bool arrowsHaveLight = true;     // their picture has a second row
+    bool ownNames = false;           // the scripts are found by their whole names, not by the digits in front
+    uint32_t hintColour = 0xffd7462d;
+};
+ChapterSelectRules chapterSelectRulesFor(LucaGame game);
+
 class ChapterSelect : public ExtraBase {
 public:
-    static constexpr int kChapters = 10;
 
     explicit ChapterSelect(Engine& engine);
 
@@ -34,7 +57,7 @@ public:
     void onStart() override;                   // 14, 0x1402f84c0
     void draw(DrawStep step) override;         // 18, 0x1402fa0a0
     void listFiles(FileList& files) override;  // 31, 0x1402f8130
-    int total(int) override { return kChapters; }   // 84, 0x1402faa00
+    int total(int) override { return look_.chapters; }   // 84, 0x1402faa00
     int unseen(int) override { return unseen_; }    // 85, 0x1402faa10
     // Not here: 26, 0x1402f8570. It clears a list at +0xb628 into which nothing in the exe puts anything.
 
@@ -50,8 +73,8 @@ public:
 private:
     struct Chapter {
         std::string script;      // its first one
-        std::u16string title;    // over the pictures
-        std::string question;    // the title as the question has it
+        LanguageStrings title;                // over the pictures
+        std::array<std::string, 3> question;  // the title as the question has it
     };
 
     void readChapters();
@@ -71,6 +94,7 @@ private:
     void jumpForward(int chapters);
     void startNewGame(int chapter);
 
+    const ChapterSelectRules look_;
     Engine& engine_;
     std::vector<Chapter> chapters_;     // 0x1416f0af8, 0x1416f0b10: the ten, and the script a new game begins with
     ImageList pictures_;                // +0x8e50
@@ -82,7 +106,7 @@ private:
     ItemSelect list_;                   // +0x92a0
     GuideButtons left_, right_;         // +0xdf8, +0x1960 (the other two rows, +0x24c8 and +0x3030, stay empty)
     bool shown_ = false;                // +0xb620
-    int unseen_ = kChapters;            // +0xb624
+    int unseen_ = 0;                    // +0xb624
     Text title_;                        // +0xb6b8
 };
 

@@ -85,16 +85,16 @@ private:
 
 // ---- pictures and layers ------------------------------------------------------------------------------------------------
 
-// The exe counts from the first picture of a side: group * 10 + index, which reaches the faces as the group behind the last
+// The exe counts from the first picture of a side: group * perGroup() + index, which reaches the faces as the group behind the last
 // one and the extras as the one behind that.
 Image& Screen::picture(int group, int index) {
-    const int at = group * 10 + index;
+    const int at = group * perGroup() + index;
     if (group < 0 || index < 0 || at >= static_cast<int>(pictures_.size())) fail("Luca System: the scenario has no picture " + std::to_string(group) + ", " + std::to_string(index));
     return *pictures_[static_cast<size_t>(at)];
 }
 
 Image& Screen::oldPicture(int group, int index) {
-    const int at = group * 10 + index;
+    const int at = group * perGroup() + index;
     if (group < 0 || index < 0 || at >= static_cast<int>(oldPictures_.size())) fail("Luca System: the scenario has no old picture " + std::to_string(group) + ", " + std::to_string(index));
     return *oldPictures_[static_cast<size_t>(at)];
 }
@@ -251,7 +251,7 @@ void Screen::onJump() {
     }
     // Ninety pictures in all four exes: with the faces in Kanon.exe and CARTAGRA.exe, without them in the other two.
     for (int group = 0; group < 9; ++group) {
-        for (int index = 0; index < 10; ++index) picture(group, index).clearAsked();
+        for (int index = 0; index < perGroup(); ++index) picture(group, index).clearAsked();
     }
 }
 
@@ -278,7 +278,7 @@ void Screen::showPicture(int number, int inFrames) {
     first.asked.picture = number;
     for (size_t slot = 0; slot < 3; ++slot) first.asked.x[slot] = first.asked.y[slot] = 0;
     first.asked.layer = 0;
-    for (int index = 1; index < 10; ++index) {
+    for (int index = 1; index < perGroup(); ++index) {
         Image& image = picture(0, index);
         image.asked.toneAsked = false;
         const uint8_t stop = image.asked.stop;
@@ -292,7 +292,7 @@ void Screen::showPicture(int number, int inFrames) {
     // Unless the script runs, which asks for its pictures itself.
     if (!engine_.script().startedWithParents()) {
         for (int group = 0; group < rules_.groups; ++group) {
-            for (int index = 0; index < 10; ++index) {
+            for (int index = 0; index < perGroup(); ++index) {
                 const int asked = picture(group, index).asked.picture;
                 if (asked > 0) askForPicture(asked);
             }
@@ -309,10 +309,11 @@ void Screen::showPicture(int number, int inFrames) {
 
 // ---- a picture's file ---------------------------------------------------------------------------------------------------
 
-// What 0x1400e8ab0 puts on the list: the picture if there is one. (Its table of pictures that draw themselves, 0x1405b3c30,
+// What 0x1400e8ab0 puts on the list: the picture if there is one, and what belongs to it (0x1400e85f0). (Its table of pictures that draw themselves, 0x1405b3c30,
 // is never filled.)
 void Screen::listPicture(int number) {
     if (number < kWhite && engine_.files->has(FileKind::Images, number)) files.add(FileKind::Images, number);
+    files.complete(engine_.tasks->host().files());
 }
 
 // Kanon.exe 0x1401edff0, CARTAGRA.exe 0x140252db0.
@@ -449,7 +450,7 @@ void Screen::keepOldPicture(bool keepOld, bool toCapture) {
 void Screen::endTransition() {
     transition.oldSide = kNone;
     for (int group = 0; group < rules_.groups; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < perGroup(); ++index) {
             Image& image = oldPicture(group, index);
             image.init();
             image.asked.init = false;
@@ -503,7 +504,7 @@ bool Screen::covers(Image& image, int group) {
 int Screen::coveringPicture() {
     int found = 0;
     for (int group = 0; group < rules_.groups; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < perGroup(); ++index) {
             Image& image = picture(group, index);
             if (covers(image, group)) found = image.picture;
         }
@@ -521,7 +522,7 @@ int Screen::coveringPicture() {
 int Screen::oldCoveringPicture() {
     int found = 0;
     for (int group = 0; group < rules_.groups; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < perGroup(); ++index) {
             Image& image = oldPicture(group, index);
             if (!image.hasPicture()) continue;
             image.update(0xff);
@@ -539,8 +540,8 @@ bool Screen::onlyBlackOf(bool old) {
     const auto look = [&](const Image& image) {
         if (shows(image)) found = image.picture == kBlack ? kBlack : 0;
     };
-    for (int index = 0; index < 10; ++index) look(old ? oldPicture(0, index) : picture(0, index));
-    for (int index = 0; index < 10; ++index) {
+    for (int index = 0; index < perGroup(); ++index) look(old ? oldPicture(0, index) : picture(0, index));
+    for (int index = 0; index < perGroup(); ++index) {
         for (int group = 1; group < rules_.groups; ++group) look(old ? oldPicture(group, index) : picture(group, index));
     }
     for (int i = 0; i < ImageList::kLayers; ++i) {
@@ -586,13 +587,13 @@ bool Screen::stillMoves(int group, int index, int flag) {
         return shows(image) && !script.maySkipScene() && fadeWaitedFor(image.alpha, engine_);
     };
     for (int g = 0; g < rules_.groups; ++g) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             if (waited(picture(g, i))) return true;
         }
     }
     // The faces, while the message window is to be seen (its picture 0x141119810).
     if (shows(engine_.messageWin().window)) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             if (waited(picture(facesGroup(), i))) return true;
         }
     }

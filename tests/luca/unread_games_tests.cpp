@@ -1,0 +1,72 @@
+// The parts made for LOOPERS and Summer Pockets REFLECTION BLUE, whose code can't be read: what holds the guesses together.
+
+#include <set>
+#include <string>
+
+#include "check.hpp"
+#include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/options_page.hpp"
+#include "nyan/luca/tasks/exit.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/cg_gallery.hpp"
+#include "nyan/luca/tasks/chapter_select.hpp"
+#include "nyan/luca/tasks/extra_base.hpp"
+#include "nyan/luca/tasks/music.hpp"
+#include "nyan/luca/tasks/unread_tasks.hpp"
+
+namespace luca_tests {
+
+using namespace nyan;
+using namespace nyan::luca;
+
+void unreadGamesTests() {
+    // The days of the map: every place once, in order, and none of the numbers that lead to games of their own or once more.
+    for (int day = 0; day < PlaceChoice::kDays; ++day) {
+        const auto places = PlaceChoice::placesOf(day);
+        CHECK(!places.empty() && places.size() < 12);
+        for (size_t i = 0; i < places.size(); ++i) {
+            CHECK(places[i] >= 0 && places[i] != 31 && places[i] != 33 && places[i] != 99);
+            CHECK(i == 0 || places[i - 1] < places[i]);
+        }
+    }
+    CHECK(PlaceChoice::placesOf(-1).empty());
+    CHECK(PlaceChoice::placesOf(PlaceChoice::kDays).empty());
+
+    // A choice gives the number of its piece, so the numbers in between are empty pieces, which make no item.
+    const int8_t some[] = {0, 2, 3};
+    CHECK(PlaceChoice::pieces(some, {u"a", u"b", u"c"}) == u"a$d$db$dc");
+    const int8_t later[] = {2};
+    CHECK(PlaceChoice::pieces(later, {u"x"}) == u"$d$dx");
+    CHECK(PlaceChoice::pieces({}, {}).empty());
+
+    // A script that waits for a task's answer gets one.
+    CHECK(UnreadTask::answerOf("task::DagashiSelect") && UnreadTask::answerOf("task::DagashiSelect")->value >= 300);
+    CHECK(!UnreadTask::answerOf("task::Mayohiga"));
+
+    // The credits begin below the screen and go up evenly.
+    CHECK_EQ(RollingCredits::top(0, 80, 1080), 1080.0f);
+    CHECK_EQ(RollingCredits::top(1000, 80, 1080), 1000.0f);
+    CHECK_EQ(RollingCredits::top(20000, 80, 1080), -520.0f);
+
+    // Only these two have anything of a panel; both have pictures for every kind of row they use.
+    const MusicRules loopers = musicRulesFor(LucaGame::Loopers), summer = musicRulesFor(LucaGame::SummerPocketsRB);
+    CHECK(loopers.rows == MusicRules::Rows::Bars && loopers.cells != musicRulesFor(LucaGame::Lunaria).cells);
+    CHECK(summer.rows == MusicRules::Rows::Panel && summer.rowCount * summer.stepY + summer.listY < 1080);
+    CHECK_EQ(musicRulesFor(LucaGame::Lunaria).rowCount, 6);
+    CHECK(extraRulesFor(LucaGame::Loopers).seenLook == ExtraRules::SeenLook::LanguageCaption);
+
+    const ChapterSelectRules chapters = chapterSelectRulesFor(LucaGame::Loopers);
+    CHECK(chapters.firstAlwaysOpen && chapters.chapters == 17);
+    CHECK(!chapterSelectRulesFor(LucaGame::Lunaria).firstAlwaysOpen);
+
+    // A question without a text answers itself: every game has one before it ends, in each of its languages.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        for (const uint64_t text : exitRulesFor(game).question) CHECK(text != 0);
+    }
+    // The speaker's name stands beside the text in CARTAGRA.exe alone.
+    CHECK(messageWinRulesFor(LucaGame::Cartagra).nameStandsBeside && !messageWinRulesFor(LucaGame::SummerPocketsRB).nameStandsBeside);
+    // What is chosen in the options stands on a plate.
+    CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).drawnChoiceBox && optionsPageRulesFor(LucaGame::Loopers).drawnChoiceBox);
+}
+
+}  // namespace luca_tests

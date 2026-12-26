@@ -60,9 +60,19 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsX = 0xef;
         r.arrowsY = 0x356;
         break;
-    case LucaGame::SummerPocketsRB:
-    case LucaGame::Loopers:
-    case LucaGame::Unknown: break;  // no look of this kind
+    case LucaGame::SummerPocketsRB:  // guess: Kanon.exe's on a larger screen; not checked in SummerPocketsRB.exe
+        r.arrowsX = 0xf0;
+        r.arrowsDown = {0x49, 0x49, 0x49};
+        r.plates = 5;  // Data: as many pictures
+        break;
+    case LucaGame::Loopers:  // guess: as LUNARiA.exe; not checked in LOOPERS.exe
+        r.rubyOverhang = 70;
+        r.marksRestored = true;
+        r.arrowsX = 0x16c;
+        r.arrowsByLanguage = true;
+        r.arrowsDown = {99, 0x68, 99};
+        break;
+    case LucaGame::Unknown: break;
     }
     return r;
 }

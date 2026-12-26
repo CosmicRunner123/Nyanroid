@@ -232,7 +232,7 @@ bool Script::endJump() {
         if (engine_.loader->emptying()) return false;
         const int groups = c.records.form().groups;
         for (int group = 0; group < groups; ++group) {
-            for (int index = 0; index < 10; ++index) {
+            for (int index = 0; index < engine_.screen().perGroup(); ++index) {
                 const uint16_t picture = c.records.picture(group, index).picture;
                 if (picture != 0) screen.askForPicture(picture);
             }

@@ -5,6 +5,7 @@
 #include "nyan/common/error.hpp"
 #include "nyan/common/file_source.hpp"
 #include "nyan/luca/script_file.hpp"
+#include "options_rows_data.hpp"
 
 namespace nyan::luca {
 
@@ -699,8 +700,14 @@ const VoiceRules& voiceRulesFor(LucaGame game) {
         case LucaGame::Cartagra: return cartagra;
         case LucaGame::Lunaria: return lunaria;
         case LucaGame::Air: return air;
-        case LucaGame::SummerPocketsRB:  // TODO, as below
-        case LucaGame::Loopers:
+        case LucaGame::SummerPocketsRB: {  // guess: every character with the name in _voice_param; not checked in SummerPocketsRB.exe
+            static const VoiceRules summerPockets{{44, 44}, {}};
+            return summerPockets;
+        }
+        case LucaGame::Loopers: {  // guess: the same; not checked in LOOPERS.exe
+            static const VoiceRules loopers{{44, 44}, {}};
+            return loopers;
+        }
         case LucaGame::Unknown: break;
     }
     fail("Luca System: the voices on this game's options screen are not known");
@@ -709,7 +716,12 @@ const VoiceRules& voiceRulesFor(LucaGame game) {
 OptionsPage::Texts read(const ExeImage& exe, const OptionWords& words) {
     OptionsPage::Texts texts;
     for (size_t i = 0; i < texts.size(); ++i) {
-        if (words.at[i] != 0) texts[i] = utf8ToUtf16(exe.string(exe.base() + words.at[i]));
+        if (words.at[i] == 0) continue;
+        texts[i] = utf8ToUtf16(exe.string(exe.base() + words.at[i]));
+        // LOOPERS.exe writes a number in front of some words, "[398]...": guess, their width; it isn't shown. No other exe has it.
+        if (const size_t end = texts[i].find(u']'); texts[i].starts_with(u'[') && end != std::u16string::npos &&
+                                                    texts[i].find_first_not_of(u"0123456789", 1) == end)
+            texts[i].erase(0, end + 1);
     }
     return texts;
 }
@@ -734,9 +746,14 @@ const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game) {
             static const std::vector<OptionsTabRows> tabs = airTabs();
             return tabs;
         }
-        // TODO: their exes have the words, too (plain data), but which belongs where is in the encrypted code only.
-        case LucaGame::SummerPocketsRB:
-        case LucaGame::Loopers:
+        case LucaGame::SummerPocketsRB: {
+            static const std::vector<OptionsTabRows> tabs = summerPocketsTabs();
+            return tabs;
+        }
+        case LucaGame::Loopers: {
+            static const std::vector<OptionsTabRows> tabs = loopersTabs();
+            return tabs;
+        }
         case LucaGame::Unknown: break;
     }
     fail("Luca System: the rows of this game's options screen are not known");

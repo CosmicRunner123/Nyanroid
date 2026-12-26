@@ -102,11 +102,21 @@ void rulesOfAir(MessageLogRules& r) {
     r.barPlain = 0xffc8785f;    // 0x14034ee10
     r.jumpBoxMindsDialog = true;
 }
-// LOOPERS.exe has another class for its log (cBackLog), whose code can't be read: it gets Kanon.exe's page without the
-// pictures' names. Not checked in LOOPERS.exe.
-void rulesOfLoopers(MessageLogRules&) {}
-// Not checked in SummerPocketsRB.exe.
-void rulesOfSummerPocketsRB(MessageLogRules&) {}
+// LOOPERS.exe has another class for its log (cBackLog), whose code can't be read: it gets Kanon.exe's page (guess) with the
+// own names of its pictures (Data). Not checked in LOOPERS.exe.
+void rulesOfLoopers(MessageLogRules& r) {
+    r.paperName = 0x14043cb38;
+    r.barName = 0x14043cb20;
+    r.speakerName = 0x14043aac0;
+    r.speakerCell = 64;  // Data: the picture
+}
+// guess: Kanon.exe's page with the names this exe has (Data). Not checked in SummerPocketsRB.exe.
+void rulesOfSummerPocketsRB(MessageLogRules& r) {
+    r.paperName = 0x1406fed18;
+    r.barName = 0x1406fed00;
+    r.speakerName = 0x1406f31a8;
+    r.speakerCell = 60;  // Data: the picture
+}
 // CARTAGRA.exe: INIT 0x14003d1c0, START 0x14003d380, slot 1 0x14003da90, the page 0x1403baac0 to 0x1403bc19e.
 void rulesOfCartagra(MessageLogRules& r) {
     r.paperName = 0x14050fdb8;
@@ -1349,13 +1359,14 @@ void MessageLog::setUpPage() {
     openNamed(bar_, pageRules_.barName);
     // (Kanon.exe 0x14034f04a to 0x14034f13d: until they are read, four pictures get the texture keeper of the fonts, 0x1415b2370,
     // which has no limit. Our textures have one keeper.)
+    const int cell = pageRules_.speakerCell, back = cell * -3 / 2, up = cell / -10;
     for (std::array<Image, 2>* pair : {&speaker_, &speaker2_}) {
         openNamed((*pair)[0], pageRules_.speakerName);
-        (*pair)[0].setSource(0.0f, 0.0f, 40.0f, 40.0f);
-        (*pair)[0].setPlace2(-60, -4);
+        (*pair)[0].setSource(0.0f, 0.0f, static_cast<float>(cell), static_cast<float>(cell));
+        (*pair)[0].setPlace2(back, up);
         openNamed((*pair)[1], pageRules_.speakerName);
-        (*pair)[1].setCells(40, 40, 0, 5, 120);  // 0x1401235e0, written out in the exe
-        (*pair)[1].setPlace2(-60, -4);
+        (*pair)[1].setCells(cell, cell, 0, 5, 120);  // 0x1401235e0, written out in the exe
+        (*pair)[1].setPlace2(back, up);
     }
 
     setUpLines(pageRules_.showsSixteenLines ? at386c_ : 0);

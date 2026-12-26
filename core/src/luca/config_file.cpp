@@ -184,6 +184,9 @@ OptionsRules OptionsRules::air(int characters, int language) {
 OptionsRules OptionsRules::loopers(int characters, int language) {
     OptionsRules rules = lunaria(characters, language);
     rules.sameLayoutOnly = true;
+    // Data: one more row on the options' screen, the colour of the window's frame. guess: kept as the other exes keep their own.
+    rules.defaults.own = {0};
+    rules.ownMissingIsZero = true;
     return rules;
 }
 

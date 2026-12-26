@@ -69,11 +69,16 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.ownFade = true;
             rules.writesVariable0 = true;
             break;
+        case LucaGame::Loopers:  // guess: as LUNARiA.exe. Data: the pictures. Not checked in LOOPERS.exe
+            rules.pictures = {60029, 60033, 60034, 60035, 60036, 0, 0};
+            rules.music = 100001;
+            rules.seenLook = ExtraRules::SeenLook::LanguageCaption;
+            rules.captionPicture = rules.digitPicture = 60033;
+            rules.sceneGroups = 9;
+            break;
         case LucaGame::SummerPocketsRB:
-        case LucaGame::Loopers:
         case LucaGame::Unknown:
-            // guess: Kanon.exe's way, without pictures and music of its own. Not checked in LOOPERS.exe and
-            // SummerPocketsRB.exe, whose code can't be read.
+            // guess: Kanon.exe's way, without pictures and music of its own. Not checked in SummerPocketsRB.exe, whose code can't be read.
             rules.pictures = {};
             rules.music = 0;
             break;

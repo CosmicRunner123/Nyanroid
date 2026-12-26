@@ -279,6 +279,7 @@ add_library(nyan_core STATIC
   src/luca/options_page_draw.cpp
   src/luca/options_page_rows.cpp
   src/luca/options_rows.cpp
+  src/luca/options_rows_data.cpp
   src/luca/rumble.cpp
   src/luca/save_text.cpp
   src/luca/siglus_draw.cpp
@@ -320,6 +321,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/message_look_common.cpp
   src/luca/tasks/message_look_kanon.cpp
   src/luca/tasks/message_look_lunaria.cpp
+  src/luca/tasks/message_look_loopers.cpp
   src/luca/tasks/message_win.cpp
   src/luca/tasks/message_win_draw.cpp
   src/luca/tasks/message_win_input.cpp
@@ -366,6 +368,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/title_specks.cpp
   src/luca/tasks/trophy.cpp
   src/luca/tasks/voice_adjust.cpp
+  src/luca/tasks/unread_tasks.cpp
   src/luca/tasks/wall_paper_popup.cpp
   src/third_party_impl.cpp
 )

@@ -8,7 +8,18 @@ ExtraLookRules extraLookRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::Kanon: return {true, 60008, 60009, 60004, {0, 88, 0, 0, 1280, 50}, {64120, 64120}};
         case LucaGame::Air: return {true, 60011, 60012, 0, {445, 76, 0, 720, 390, 60}, {64001, 64007}};
-        // SummerPocketsRB.exe and LOOPERS.exe: not checked in either.
+        // guess: LOOPERS.exe as LUNARiA.exe, SummerPocketsRB.exe with its background alone. Data: the pictures. Not checked in either.
+        case LucaGame::Loopers: {
+            ExtraLookRules rules;
+            rules.simple = {60029, 60033, 60036};
+            rules.titleWidth = 504, rules.titleHeight = 128;
+            return rules;
+        }
+        case LucaGame::SummerPocketsRB: {
+            ExtraLookRules rules;
+            rules.simple = {60051, 0, 0};
+            return rules;
+        }
         default: return {};
     }
 }
@@ -59,7 +70,11 @@ void ExtraLook::open(ImageList& front, int number) {
         sign = opened(rules_.sign[services_.width == 1280 ? 0 : 1]);
     } else if (services_.game == LucaGame::Cartagra) {
         openCartagra(front, number);
-    } else if (services_.game == LucaGame::Lunaria) {
+    } else if (services_.game == LucaGame::SummerPocketsRB) {
+        background = opened(rules_.simple[0]);
+        if (background) background->show();
+        sign = opened(64012);
+    } else if (services_.game == LucaGame::Lunaria || services_.game == LucaGame::Loopers) {
         openLunaria(front, number);
     }
     hints[kLeft].setUp(GuideButtons::kLeft);

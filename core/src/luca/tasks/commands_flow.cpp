@@ -543,7 +543,7 @@ void ScriptCommands::messageInJump(Context& c, const ShownText& text, int32_t vo
     ++s.jumpTexts;
     c.write(kVarTypingSpeed, rules_.typingSpeedAfterJump);
     c.write(kVarOpenFrames, 0);
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < engine_.screen().perGroup(); ++i) {
         PictureRecord& face = c.records.picture(engine_.screen().facesGroup(), i);
         if (face.picture != 0) face.reset();  // 0x140181510
     }
@@ -772,7 +772,7 @@ void ScriptCommands::closeWindow(Context& c) {
     c.windowOnShow = false;
     c.makersLine = 0;
     const auto emptyFaces = [&] {
-        for (int i = 0; i < 10; ++i) c.records.picture(engine_.screen().facesGroup(), i).reset();
+        for (int i = 0; i < engine_.screen().perGroup(); ++i) c.records.picture(engine_.screen().facesGroup(), i).reset();
     };
     if (s.jumping() || c.read(kVarReadingAhead) != 0) {
         if (!engine_.style->closeKeepsFaces) emptyFaces();

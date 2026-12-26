@@ -221,7 +221,11 @@ RecordForm RecordForm::summerPockets() {
 }
 
 // guess: LUNARiA.exe's, the nearest in age (not checked in LOOPERS.exe, no save of it at hand).
-RecordForm RecordForm::loopers() { return lunaria(); }
+RecordForm RecordForm::loopers() {
+    RecordForm form = lunaria();
+    form.perGroup = 40;  // Data: the highest number its scripts give a picture is 39, in several groups
+    return form;
+}
 
 RecordForm recordFormFor(LucaGame game) {
     switch (game) {
@@ -286,12 +290,12 @@ void LayerRecord::load(ByteSpan bytes, const RecordForm& form) { unpack(*this, b
 
 ScreenRecords::ScreenRecords(const RecordForm& form) : form_(form) {
     for (int g = 0; g < form_.groups; ++g) {
-        for (int i = 0; i < 10; ++i) picture(g, i).group = g, picture(g, i).index = i;
+        for (int i = 0; i < form_.perGroup; ++i) picture(g, i).group = g, picture(g, i).index = i;
     }
 }
 
 const PictureRecord& ScreenRecords::picture(int group, int index) const {
-    if (group < 0 || group >= form_.groups || index < 0 || index >= 10) fail("Luca System: no such picture on the screen");
+    if (group < 0 || group >= form_.groups || index < 0 || index >= form_.perGroup) fail("Luca System: no such picture on the screen");
     return pictures_[static_cast<size_t>(group)][static_cast<size_t>(index)];
 }
 
@@ -300,13 +304,13 @@ PictureRecord& ScreenRecords::picture(int group, int index) { return const_cast<
 void ScreenRecords::reset(bool forLoading) {
     for (LayerRecord& layer : layers) layer.reset(forLoading);
     for (int g = 0; g < form_.groups; ++g) {
-        for (int i = 0; i < 10; ++i) picture(g, i).reset();
+        for (int i = 0; i < form_.perGroup; ++i) picture(g, i).reset();
     }
 }
 
 void ScreenRecords::commit() {
     for (int g = 0; g < form_.groups; ++g) {
-        for (int i = 0; i < 10; ++i) picture(g, i).commit(form_);
+        for (int i = 0; i < form_.perGroup; ++i) picture(g, i).commit(form_);
     }
 }
 
@@ -318,7 +322,7 @@ void ScreenRecords::takeScales() {
         next = kNotGiven;
     };
     for (int g = 0; g < form_.groups - 1; ++g) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < form_.perGroup; ++i) {
             PictureRecord& p = picture(g, i);
             take(p.scaleX, p.newScaleX, p.scaleCentreX, p.newCentreX);
             take(p.scaleY, p.newScaleY, p.scaleCentreY, p.newCentreY);
@@ -340,12 +344,12 @@ void ScreenRecords::write(SaveWriter& out) const {
 
     uint32_t pictures = 0;
     for (int g = 0; g < form_.groups; ++g) {
-        for (int i = 0; i < 10; ++i) pictures += picture(g, i).picture != 0;
+        for (int i = 0; i < form_.perGroup; ++i) pictures += picture(g, i).picture != 0;
     }
     out.u8(pictures);
     out.u8(static_cast<uint32_t>(form_.pictureSize));
     for (int g = 0; g < form_.groups; ++g) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < form_.perGroup; ++i) {
             const PictureRecord& record = picture(g, i);
             if (record.picture == 0) continue;
             out.u8(static_cast<uint32_t>(g));
@@ -373,7 +377,7 @@ void ScreenRecords::read(SaveReader& in) {
         const int group = in.u8(), index = in.u8();
         if (in.remaining() < pictureSize) continue;
         const ByteSpan bytes = in.bytes(pictureSize);
-        if (group < form_.groups && index < 10) picture(group, index).load(bytes, form_);
+        if (group < form_.groups && index < form_.perGroup) picture(group, index).load(bytes, form_);
     }
 }
 

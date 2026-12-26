@@ -324,7 +324,7 @@ void Script::readHistoryAhead() {
     TimeSource& time = engine_.clock->time();
     const double began = time.milliseconds();
     const RecordForm& form = temp.records.form();
-    std::vector<int32_t> last(static_cast<size_t>(form.groups) * 10, 0);
+    std::vector<int32_t> last(static_cast<size_t>(form.groups) * form.perGroup, 0);
     const std::vector<ScriptTables::Colour>& colours = temp.machine().tables.colours;
     const auto ask = [this](FileKind kind, int id) { engine_.loader->queueHistory(kind, id); };
 
@@ -338,9 +338,9 @@ void Script::readHistoryAhead() {
         }
         if (temp.sounds.music.id != 0) ask(FileKind::Music, temp.sounds.music.id);
         for (int group = 0; group < form.groups; ++group) {
-            for (int index = 0; index < 10; ++index) {
+            for (int index = 0; index < form.perGroup; ++index) {
                 const int32_t picture = temp.records.picture(group, index).picture;
-                int32_t& before = last[static_cast<size_t>(group * 10 + index)];
+                int32_t& before = last[static_cast<size_t>(group * form.perGroup + index)];
                 // Not the one this place had in the entry before, and not a plain colour (the list 0x141044168).
                 if (picture != 0 && before != picture &&
                     std::none_of(colours.begin(), colours.end(), [&](const ScriptTables::Colour& c) { return c.picture == picture; }))

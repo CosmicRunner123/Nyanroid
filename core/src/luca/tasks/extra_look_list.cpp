@@ -41,6 +41,7 @@ ListLook listLookFor(LucaGame game) {
             look.lightNeedsKeys = look.inFrame = true;
             break;
         case LucaGame::Lunaria:
+        case LucaGame::Loopers:  // guess: the same, its picture has the arrows in the same place. Not checked in LOOPERS.exe
             look.markHeight = 0x2b;
             look.markGap = 0x12;
             look.markWidest = 0xea;
@@ -49,15 +50,20 @@ ListLook listLookFor(LucaGame game) {
             look.arrowOver = {{{0x3ae, 0x64, 0x38, 0x38}, {0x3e6, 0x64, 0x38, 0x38}}};
             look.up = {0x1c, 0x1c};
             look.centred = look.wideTouch = look.inParts = true;
+            if (game == LucaGame::Loopers) {
+                look.markColours = {0xffffffff, 0xffffffff, 0xff5afac8, 0xffffffff, 0xff5afac8, 0xff5afac8};
+                look.arrow = look.arrowOver = {{{0x33e, 0x64, 0x38, 0x4e}, {0x376, 0x64, 0x38, 0x4e}}};
+            }
             break;
         case LucaGame::Cartagra:
+        case LucaGame::SummerPocketsRB:  // guess: two arrows in one picture, too. Not checked in SummerPocketsRB.exe
             look.markHeight = 0x2b;
             look.markGap = 0x12;
             look.markWidest = 0xea;
             look.centred = look.wideTouch = look.halves = true;
             break;
         case LucaGame::Kanon:
-        default:  // guess: Kanon.exe's. Not checked in SummerPocketsRB.exe and LOOPERS.exe.
+        default:  // guess: Kanon.exe's. Not checked in other exes.
             look.arrow = {{{0xcb, 2, 0x1e, 0x1e}, {0xeb, 2, 0x1e, 0x1e}}};
             look.arrowOver = {{{0xcb, 0x20, 0x1e, 0x1e}, {0xeb, 0x20, 0x1e, 0x1e}}};
             look.x = 11;

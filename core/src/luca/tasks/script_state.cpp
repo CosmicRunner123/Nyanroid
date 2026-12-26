@@ -107,7 +107,7 @@ void Script::pushHistory() {
                 if (mainContext.records.layers[i].shaken) toSave.records.layers[i].shaken = 1;
             const int groups = mainContext.records.form().groups - 1;
             for (int group = 0; group < groups; ++group)
-                for (int index = 0; index < 10; ++index)
+                for (int index = 0; index < engine_.screen().perGroup(); ++index)
                     if (mainContext.records.picture(group, index).shaken) toSave.records.picture(group, index).shaken = 1;
             if (!mainContext.marks.undo) {
                 if (mainContext.undoPending == 1) mainContext.historySinceUndo = 0;
@@ -470,7 +470,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
     };
     bool scene = false;
     for (int group = 0; group < faces; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < engine_.screen().perGroup(); ++index) {
             const PictureRecord& now = mainContext.records.picture(group, index);
             const PictureRecord& was = old.records.picture(group, index);
             Image& image = screen.picture(group, index);
@@ -487,7 +487,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
         }
     }
     bool faceDiffers = false, anyFace = false;
-    for (int index = 0; index < 10; ++index) {
+    for (int index = 0; index < engine_.screen().perGroup(); ++index) {
         const PictureRecord& now = mainContext.records.picture(faces, index);
         const PictureRecord& was = old.records.picture(faces, index);
         if (now.picture == was.picture && static_cast<int>(now.picture) == screen.picture(faces, index).picture &&
@@ -506,7 +506,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
             if (shake.state == Shake::Timed || shake.state == Shake::TimedUncut) shake.reset();
     }
     for (int group = 0; group <= faces; ++group) {
-        for (int index = 0; index < 10; ++index) {
+        for (int index = 0; index < engine_.screen().perGroup(); ++index) {
             Image& image = screen.picture(group, index);
             for (Shake& shake : image.shake)
                 if (shake.state == Shake::Timed) shake.reset();
@@ -553,7 +553,7 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
             if (moves && !mainContext.records.layers[static_cast<size_t>(i)].shaken) screen.stopMoves(-1, i, 0);
         }
         for (int group = 0; group < faces; ++group) {
-            for (int index = 0; index < 10; ++index) {
+            for (int index = 0; index < engine_.screen().perGroup(); ++index) {
                 Image& image = screen.picture(group, index);
                 const bool there = image.stateNow() != -1;
                 const bool shakes = image.shake[0].state != Shake::Off || image.shake[1].state != Shake::Off;
@@ -842,7 +842,7 @@ int whole(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_ca
 // pixels. 0x7fff: the picture's left edge at the screen's; 0x7ffd: its right edge at the right one; 0x7ffb: in the middle.
 // The picture's size and its own offset (image_value 5, 7) are the file's; the task's width is +0xc70 (CARTAGRA.exe +0xbe0).
 int Script::recordX(int group, int index, int x) {
-    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9) return x;
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) >= static_cast<unsigned>(engine_.screen().perGroup())) return x;
     const int id = mainContext.records.picture(group, index).picture;
     const GameFiles& files = *engine_.files;
     if (x == 0x7fff) return -static_cast<int>(static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraX, id)));
@@ -865,7 +865,7 @@ int Script::recordX(int group, int index, int x) {
 // Kanon.exe 0x140201920, CARTAGRA.exe 0x140266eb0, LUNARiA.exe 0x1401fec60, AIR.exe 0x140207710: 0x7ffe the upper edge,
 // 0x7ffc the lower one, 0x7ffb the middle (image_value 6, 8; the task's height +0xc74, variable 30002).
 int Script::recordY(int group, int index, int y) {
-    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9) return y;
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) >= static_cast<unsigned>(engine_.screen().perGroup())) return y;
     const int id = mainContext.records.picture(group, index).picture;
     const GameFiles& files = *engine_.files;
     if (y == 0x7ffe) return -static_cast<int>(static_cast<int16_t>(files.value(FileKind::Images, image_value::kExtraY, id)));
@@ -887,7 +887,7 @@ int Script::recordY(int group, int index, int y) {
 // Kanon.exe 0x140201650, CARTAGRA.exe 0x140266b80, LUNARiA.exe 0x1401fe960, AIR.exe 0x1402073e0: the record's place of one slot is
 // asked of the picture, unless it is "not given".
 void Script::askPosition(int group, int index, int slot) {
-    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) > 9 ||
+    if (static_cast<unsigned>(group) > static_cast<unsigned>(engine_.screen().facesGroup()) || static_cast<unsigned>(index) >= static_cast<unsigned>(engine_.screen().perGroup()) ||
         static_cast<unsigned>(slot) > 2)
         return;
     const PictureRecord& r = mainContext.records.picture(group, index);
@@ -902,7 +902,7 @@ void Script::askPosition(int group, int index, int slot) {
 bool Script::askForRecordFiles(int group) {
     Screen& screen = engine_.screen();
     bool there = true;
-    for (int index = 0; index < 10; ++index) {
+    for (int index = 0; index < engine_.screen().perGroup(); ++index) {
         const PictureRecord& r = mainContext.records.picture(group, index);
         if (r.picture == 0) continue;
         if (!screen.fileThere(r.picture)) {
@@ -1270,9 +1270,9 @@ bool Script::showRecords(bool everything) {
         for (int index = 0; index < 32; ++index) showLayerRecord(index);
     }
     for (int group = everything ? 0 : faces; group <= faces; ++group)
-        for (int index = 0; index < 10; ++index) dropOtherPicture(group, index);
+        for (int index = 0; index < engine_.screen().perGroup(); ++index) dropOtherPicture(group, index);
     for (int group = everything ? 0 : faces; group <= faces; ++group)
-        for (int index = 0; index < 10; ++index) showPictureRecord(group, index);
+        for (int index = 0; index < engine_.screen().perGroup(); ++index) showPictureRecord(group, index);
     showMotions(everything);
     if (everything) showLayerMotions();
     return true;

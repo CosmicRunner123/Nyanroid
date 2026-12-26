@@ -96,10 +96,52 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.closeText = {0x1404850b8, 0x1404850c4, 0x1404866e0};
             rules.keepsAfterScene = true;
             return rules;
+        // The menus of these two stand in code that can't be read: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe.
+        // Data: the pictures, cells of 315 and of 264 with the plain and the lit look below each other, and the hint's texts. guess:
+        // the order (each icon says what it is), the places (each row in the middle), the ways of LUNARiA.exe.
+        case LucaGame::SummerPocketsRB:
+            rules.background = 65000;
+            rules.icons = 64403;
+            rules.iconsOther = 64404;
+            rules.backgroundFills = true;
+            rules.backgroundColour = {180, 0, 0, 0};
+            rules.backgroundAlpha = 0xff;
+            rules.third = "task::RecordList";
+            rules.cellWidth = rules.cellHeight = 315;
+            rules.firstRow = 5;
+            rules.rowWidth = {1575, 1260};
+            rules.stepX = 315, rules.stepY = 330;
+            rules.top = 220;
+            rules.cellY = {0, 630};
+            rules.rowsHaveCells = true;
+            rules.exitColumn = 3;
+            rules.pressedBelow = 315;
+            rules.toPage = {1260, 0, 315, 315};
+            rules.toPageOver = rules.toPagePressed = {1260, 315, 315, 315};
+            rules.greyAlpha = 0x50;
+            rules.closeText = {0x1406e2dc8, 0x1406e2dd4, 0x1406e2ddc};
+            return rules;
+        case LucaGame::Loopers:
+            rules.background = 63821;
+            rules.icons = 63820;
+            rules.backgroundFills = true;
+            rules.third = "task::ChapterSelect";
+            rules.cellWidth = rules.cellHeight = 264;
+            rules.firstRow = 5;
+            rules.rowWidth = {1416, 1128};
+            rules.stepX = rules.stepY = 288;
+            rules.top = 264;
+            rules.cellY = {0, 528};
+            rules.rowsHaveCells = true;
+            rules.exitColumn = 3;
+            rules.pressedBelow = 264;
+            rules.toPage = {1320, 0, 264, 264};
+            rules.toPageOver = rules.toPagePressed = {1320, 264, 264, 264};
+            rules.greyAlpha = 0x50;
+            rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
+            return rules;
         default: break;
     }
-    // Their menus' numbers and names stand in code that can't be read: not checked in SummerPocketsRB.exe, not checked in
-    // LOOPERS.exe. TODO: what their own data says about the pictures.
     fail("Luca System: the system menu of this game is not known");
 }
 
@@ -123,6 +165,9 @@ void SystemMenu::init() {
     tasks().add(engine_.optionsMenu(), "task::Options");
     tasks().add(engine_.manual(), "task::Manual");
     if (rules_.chapterSelect) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // LUNARiA.exe 0x140312e10
+    if (rules_.third) {  // Data: LOOPERS.exe names the page among this menu's texts
+        if (Task* task = engine_.findTask(rules_.third)) tasks().add(*task, rules_.third);
+    }
 }
 
 // Kanon.exe 0x1403151a0, CARTAGRA.exe 0x14037d1f0.
@@ -188,6 +233,7 @@ void SystemMenu::addEntries() {
     sources.reserve(9);
     sources = {{Entry::Save, &saves, 0, 10}, {Entry::Load, &saves, 1, 11}};
     if (rules_.chapterSelect) sources.push_back({Entry::ChapterSelect, &engine_.chapterSelect(), -1, 0});
+    if (rules_.third) sources.push_back({Entry::ChapterSelect, engine_.findTask(rules_.third), -1, 0});
     sources.insert(sources.end(), {{Entry::Options, &engine_.optionsMenu(), -1, 7},
                                    {Entry::Title, &engine_.backToTitle(), -1, 8},
                                    {Entry::QuickSave, &saves, 2, 0},
@@ -195,7 +241,7 @@ void SystemMenu::addEntries() {
                                    {Entry::Manual, &engine_.manual(), -1, 0},
                                    {Entry::Exit, &engine_.exit(), -1, 0}});
 
-    Image* picture = rules_.iconsName != 0 ? pictures_.open(engine_.exe->string(rules_.iconsName)) : pictures_.open(rules_.icons);
+    Image* picture = rules_.iconsName != 0 ? pictures_.open(engine_.exe->string(rules_.iconsName)) : pictures_.open(rules_.iconsOther != 0 && engine_.language != Language::Japanese ? rules_.iconsOther : rules_.icons);
     if (picture) icons_ = pictures_.track(*picture);
     const Image* icons = icons_.get();
     const int w = rules_.cellWidth, h = rules_.cellHeight;

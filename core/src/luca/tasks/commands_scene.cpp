@@ -39,7 +39,7 @@ namespace {
 
 // The record of a picture; nullptr for a place the records don't have (the extra pictures, and what lies beyond).
 PictureRecord* pictureRecord(Context& c, int group, int index) {
-    if (group < 0 || group >= c.records.form().groups || index < 0 || index > 9) return nullptr;
+    if (group < 0 || group >= c.records.form().groups || index < 0 || index >= c.records.form().perGroup) return nullptr;
     return &c.records.picture(group, index);
 }
 
@@ -136,12 +136,12 @@ void toScreenPlace(Engine& engine, int id, float& x, float& y, Places kind) {
     }
 }
 
-// The picture at group * 10 + index of the screen's row, as the exe counts: the extra pictures follow the faces. nullptr outside
+// The picture at group * perGroup() + index of the screen's row, as the exe counts: the extra pictures follow the faces. nullptr outside
 // of the row, where the exe reads other memory.
 Image* screenPicture(Screen& screen, int group, int index) {
-    const int n = group * 10 + index, extras = screen.extrasGroup() * 10;
+    const int n = group * screen.perGroup() + index, extras = screen.extrasGroup() * screen.perGroup();
     if (n < 0 || n >= extras + Screen::kExtras) return nullptr;
-    return n >= extras ? &screen.picture(screen.extrasGroup(), n - extras) : &screen.picture(n / 10, n % 10);
+    return n >= extras ? &screen.picture(screen.extrasGroup(), n - extras) : &screen.picture(n / screen.perGroup(), n % screen.perGroup());
 }
 
 }  // namespace
@@ -234,18 +234,18 @@ void ScriptCommands::initPictures(Context& c, int group, int index) {
         if (const PictureRecord* record = pictureRecord(c, g, i); record && record->picture != 0) engine_.tasks->layersSwapped(g, i, true);
     };
     auto resetGroup = [&](int g) {
-        for (int i = 0; i < 10; ++i) resetWithMask(c, g, i);
+        for (int i = 0; i < perGroup(); ++i) resetWithMask(c, g, i);
     };
 
     if (replay && !all && group >= 0) {
         // The exe looks at the main context's records here whatever group and index are; outside of them it reads other memory.
         if (index >= 0) announce(group, index);
-        else for (int i = 0; i < 10; ++i) announce(group, i);
+        else for (int i = 0; i < perGroup(); ++i) announce(group, i);
     }
     if (all) {
         if (replay) {
             for (int g = 0; g < groups; ++g) {
-                for (int i = 0; i < 10; ++i) announce(g, i);
+                for (int i = 0; i < perGroup(); ++i) announce(g, i);
             }
         }
         for (LayerRecord& layer : c.records.layers) layer.reset();
@@ -255,7 +255,7 @@ void ScriptCommands::initPictures(Context& c, int group, int index) {
             if (index > 31) return;
             c.records.layers[static_cast<size_t>(index)].reset();
         } else if (group != groups) {
-            if (group > groups - 1 || index > 9) return;
+            if (group > groups - 1 || index >= perGroup()) return;
             resetWithMask(c, group, index);
         }
     } else if (group < 0) {
@@ -286,7 +286,7 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
         record->x = static_cast<int16_t>(static_cast<int16_t>(world.scriptWidth) / 2);
         record->y = static_cast<int16_t>(static_cast<int16_t>(world.scriptHeight) / 2);
     } else {
-        if (index < 0 || index > 9) return false;
+        if (index < 0 || index >= perGroup()) return false;
         // The extra pictures have no record; the exe writes the first part of one behind the records all the same (exe slip).
         if (PictureRecord* r = pictureRecord(c, group, index)) {
             pictureBefore = r->picture;
@@ -379,7 +379,7 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
 // 56 IMAGEUPDATE. Kanon.exe 0x140197a20, CARTAGRA.exe 0x1401f8600.
 bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture, int layer, int flip, float x, float y, int order,
                                    bool /*onlyIfShown*/) {
-    if (group < 0 || index < 0 || index > 9) return false;
+    if (group < 0 || index < 0 || index >= perGroup()) return false;
     const int extras = c.records.form().groups;
     if (picture != 0 && group == extras) return false;
     // With no picture the exe writes into the place behind the records for an extra picture (exe slip).
@@ -433,7 +433,7 @@ void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, 
             r->x = static_cast<int16_t>(static_cast<int>(x)), r->y = static_cast<int16_t>(static_cast<int>(y));
         }
     } else if (group < engine_.screen().facesGroup()) {
-        if (index < 0 || index > 9) return;
+        if (index < 0 || index >= perGroup()) return;
         PictureRecord& r = c.records.picture(group, index);
         if (round || kept) {
             PictureMotion& m = r.motion[r.motion[0].kind != 0 ? 1 : 0];
@@ -467,7 +467,7 @@ void ScriptCommands::stopMoves(Context& c, int group, int index, int kind) {
             // The mark "shaken" that is cleared is that of layer `index`, which is below 0 here: none of them (exe slip).
             for (LayerRecord& r : c.records.layers) stopLayer(r);
         } else {
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < perGroup(); ++i) {
                 if (PictureRecord* r = pictureRecord(c, group, i)) stopPicture(*r);
             }
         }
@@ -477,7 +477,7 @@ void ScriptCommands::stopMoves(Context& c, int group, int index, int kind) {
         stopLayer(r);
         r.shaken = 0;
     } else {
-        if (index > 9) return;
+        if (index >= perGroup()) return;
         if (PictureRecord* r = pictureRecord(c, group, index)) stopPicture(*r);
     }
     if (!script().jumping() && !c.recordsOnly) engine_.screen().stopMoves(group, index, kind);
@@ -534,7 +534,7 @@ void ScriptCommands::arc(Context& c, int group, int index, int frames, int from,
         }
         r.shaken = 1;
     } else if (group < c.records.form().groups) {
-        if (static_cast<unsigned>(index) > 9) return;
+        if (static_cast<unsigned>(index) >= static_cast<unsigned>(perGroup())) return;
         PictureRecord& r = c.records.picture(group, index);
         const int oldX = static_cast<int>(r.x[0]), oldY = static_cast<int>(r.y[0]);
         if (mode <= 1) {
@@ -611,7 +611,7 @@ void ScriptCommands::rotate(Context& c, int group, int index, int frames, int x,
             // The record adds the turn to what it has, whatever the layer was turned to before (exe slip).
             r->turn = {turned(r->turn[0] + x), turned(r->turn[1] - y), turned(r->turn[2] + z)};
         }
-    } else if (index >= 0 && index < 10) {
+    } else if (index >= 0 && index < perGroup()) {
         PictureRecord* r = pictureRecord(c, group, index);  // the exe has no test for the group
         if (frames == 0) {
             if (r) r->turn = static_cast<int16_t>(z);
@@ -646,7 +646,7 @@ void ScriptCommands::fade(Context& c, int group, int index, int alpha, int frame
             if (LayerRecord* r = layerRecord(c, index)) r->used = true, r->alpha = static_cast<int16_t>(alpha);
             return;
         }
-        if (group > engine_.screen().facesGroup() - 1 || index < 0 || index > 9) return;
+        if (group > engine_.screen().facesGroup() - 1 || index < 0 || index >= perGroup()) return;
         PictureRecord& r = c.records.picture(group, index);
         r.alpha = static_cast<uint8_t>(alpha);
         r.newAlpha = static_cast<int16_t>(alpha);
@@ -688,7 +688,7 @@ void ScriptCommands::scale(Context& c, int group, int index, int frames, float x
         }
         r->used = true;
     } else if (group < screen.facesGroup() + 1) {
-        if (index < 0 || index > 9) return;
+        if (index < 0 || index >= perGroup()) return;
         PictureRecord& r = c.records.picture(group, index);
         // Which of the two motions: the exe asks the LAYER's record of this index (exe slip).
         PictureMotion& m = r.motion[c.records.layers[static_cast<size_t>(index)].motion[0].kind != 0 ? 1 : 0];
@@ -717,7 +717,7 @@ void ScriptCommands::shake(Context& c, int group, int index, int length, int swi
                            int delay, bool last, int slot) {
     Screen& screen = engine_.screen();
     if (group >= 0 && group < screen.facesGroup()) {
-        if (index < 0 || index > 9) return;
+        if (index < 0 || index >= perGroup()) return;
         PictureRecord& r = c.records.picture(group, index);
         if (r.picture == 0 && screen.picture(group, index).stateNow() == -1) return;
         r.shaken = 1;
@@ -784,14 +784,14 @@ void ScriptCommands::moveForEver(Context& c, int group, int index, int frames, f
         if (group < 0) {
             for (LayerRecord& r : c.records.layers) keepLayer(r);
         } else {
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < perGroup(); ++i) {
                 if (PictureRecord* r = pictureRecord(c, group, i)) keepPicture(*r);  // the exe has no test for the group
             }
         }
     } else if (group < 0) {
         if (index > 31) return;
         keepLayer(c.records.layers[static_cast<size_t>(index)]);
-    } else if (index < 10) {
+    } else if (index < perGroup()) {
         if (PictureRecord* r = pictureRecord(c, group, index)) keepPicture(*r);
     }
     if (script().jumping() || c.recordsOnly) return;
@@ -802,7 +802,7 @@ void ScriptCommands::moveForEver(Context& c, int group, int index, int frames, f
         if (group < 0) {
             for (int i = 0; i < 32; ++i) screen.layer(i).setLoopMove(frames, sx, sy, delay);  // 0x140143e50
         } else {
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < perGroup(); ++i) {
                 if (Image* image = screenPicture(screen, group, i)) image->moveAgain(frames, sx, sy, delay);  // 0x1401236e0
             }
         }
@@ -829,7 +829,7 @@ void ScriptCommands::arcForEver(Context& c, int group, int index, int frames, in
             m.x = static_cast<float>(from), m.y = static_cast<float>(to);
             m.a = static_cast<int16_t>(static_cast<int>(radiusX)), m.b = static_cast<int16_t>(static_cast<int>(radiusY));
         } else {
-            if (index > 9) return;
+            if (index >= perGroup()) return;
             if (PictureRecord* r = pictureRecord(c, group, index)) {  // the exe has no test for the group
                 which = r->motion[0].kind != 0 ? 1 : 0;
                 PictureMotion& m = r->motion[static_cast<size_t>(which)];
@@ -905,7 +905,7 @@ void ScriptCommands::fadeForEver(Context& c, int group, int index, int frames, i
         m.kind = 8, m.frames = static_cast<uint16_t>(frames);
         m.x = static_cast<float>(from), m.y = static_cast<float>(to);
         m.a = static_cast<int16_t>(pause), m.b = held;
-    } else if (index >= 0 && index < 10) {
+    } else if (index >= 0 && index < perGroup()) {
         if (PictureRecord* r = pictureRecord(c, group, index)) {  // the exe has no test for the group
             PictureMotion& m = r->motion[r->motion[0].kind != 0 ? 1 : 0];
             m.kind = 8, m.frames = static_cast<uint16_t>(frames);
@@ -937,10 +937,10 @@ void ScriptCommands::scissor(Context& c, int group, int index, int x, int y, int
             r.used = true, r.scissor = rect;
         }
     } else if (group < engine_.screen().facesGroup() && index >= 0) {
-        if (index < 10) {
+        if (index < perGroup()) {
             c.records.picture(group, index).scissor = rect;
         } else {
-            for (int i = 0; i < 10; ++i) c.records.picture(group, i).scissor = rect;
+            for (int i = 0; i < perGroup(); ++i) c.records.picture(group, i).scissor = rect;
         }
     }
     if (!script().jumping() && !c.recordsOnly) engine_.screen().scissor(group, index, x, y, width, height, frames);
@@ -972,7 +972,7 @@ void ScriptCommands::raster(Context& c, int group, int index, int on, int amplit
                 m.kind = 11, m.a = 0.0f, m.x = 0.0f, m.frames = 0, m.y = 0.0f;
             }
         } else {
-            if (index < 0 || index > 9) return;
+            if (index < 0 || index >= perGroup()) return;
             if (PictureRecord* r = pictureRecord(c, group, index)) {
                 PictureMotion& m = r->motion[r->motion[0].kind != 0 ? 1 : 0];
                 m.kind = 11, m.a = static_cast<float>(on), m.x = static_cast<float>(amplitude);
@@ -993,7 +993,7 @@ void ScriptCommands::raster(Context& c, int group, int index, int on, int amplit
 
 // 82 TONE. Kanon.exe 0x14019bf70, CARTAGRA.exe 0x1401fc630.
 void ScriptCommands::tone(Context& c, int group, int index, float r, float g, float b) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* record = pictureRecord(c, group, index)) {  // the exe has no test for the group
         record->tone = {floatToHalf(r), floatToHalf(g), floatToHalf(b)};  // 0x1401396c0
     }
@@ -1036,7 +1036,7 @@ void ScriptCommands::swingLimited(Context& c, int group, int index, int limit, i
 
 // 84 BMODE. Kanon.exe 0x14019d140 (read in the machine code), CARTAGRA.exe 0x1401fd540. The screen is asked in a jump, too.
 void ScriptCommands::blendMode(Context& c, int group, int index, int mode) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* r = pictureRecord(c, group, index)) r->blend = static_cast<uint8_t>(mode & 7);  // no test for the group
     if (c.recordsOnly) return;
     if (Image* image = screenPicture(engine_.screen(), group, index)) image->asked.mode = static_cast<int8_t>(mode);
@@ -1062,7 +1062,7 @@ void ScriptCommands::layerSize(Context& c, int group, int index, int width, int 
 
 // 86 SPLINE: along a list of SPLINE_SET. Kanon.exe 0x14019bd80, CARTAGRA.exe 0x1401fc440. Pictures only.
 void ScriptCommands::spline(Context& c, int group, int index, int forEver, int path) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     PictureRecord* r = pictureRecord(c, group, index);  // the exe has no test for the group
     if (forEver == 0) {
         // Once: the record has the place where the path ends, the last entry before the one with 0 frames.
@@ -1107,8 +1107,8 @@ void ScriptCommands::display(Context& c, int group, int index, bool on) {
         auto set = [&](int i) {
             if (PictureRecord* r = pictureRecord(c, group, i); r && r->picture != 0) r->shown = on;
         };
-        if (index >= 0 && index < 10) set(index);
-        else for (int i = 0; i < 10; ++i) set(i);
+        if (index >= 0 && index < perGroup()) set(index);
+        else for (int i = 0; i < perGroup(); ++i) set(i);
     }
     if (!c.recordsOnly) engine_.screen().display(group, index, on);
 }
@@ -1116,7 +1116,7 @@ void ScriptCommands::display(Context& c, int group, int index, bool on) {
 // 88 MASK: another picture cuts this one. Kanon.exe 0x14019d980 (read in the machine code), CARTAGRA.exe 0x1401fddc0.
 void ScriptCommands::mask(Context& c, int group, int index, int maskGroup, int kind) {
     Screen& screen = engine_.screen();
-    if (group < 0 || group > screen.facesGroup() || index < 0 || index > 9) return;
+    if (group < 0 || group > screen.facesGroup() || index < 0 || index >= perGroup()) return;
     PictureRecord& r = c.records.picture(group, index);
     r.maskGroup = static_cast<uint8_t>(maskGroup & 0xf);
     r.maskKind = (kind & 1) != 0;
@@ -1144,8 +1144,8 @@ void ScriptCommands::sepia(Context& c, int group, int index, int level) {
         auto set = [&](int i) {
             if (PictureRecord* r = pictureRecord(c, group, i)) r->sepia = static_cast<uint8_t>(level), r->newSepia = static_cast<int16_t>(level);
         };
-        if (index >= 0 && index < 10) set(index);
-        else for (int i = 0; i < 10; ++i) set(i);
+        if (index >= 0 && index < perGroup()) set(index);
+        else for (int i = 0; i < perGroup(); ++i) set(i);
     }
     if (!c.recordsOnly) engine_.screen().sepia(group, index, level);
 }
@@ -1171,7 +1171,7 @@ void ScriptCommands::saturation(Context& c, int group, int index, float level) {
         if (!r) return;
         r->saturation = floatToHalf(level), r->used = true;
     } else {
-        if (index < 0 || index > 9) return;
+        if (index < 0 || index >= perGroup()) return;
         if (PictureRecord* r = pictureRecord(c, group, index)) r->saturation = floatToHalf(level);  // no test for the group
     }
     if (!script().jumping() && !c.recordsOnly) engine_.screen().saturation(group, index, level);
@@ -1184,7 +1184,7 @@ void ScriptCommands::contrast(Context& c, int group, int index, float level) {
         r->contrast = floatToHalf(level), r->used = true;
         // A layer's goes to the screen even if the context only keeps records (0x14019e672 has no test of +0x2576).
         if (!script().jumping()) engine_.screen().contrast(group, index, level);
-    } else if (index >= 0 && index < 10) {
+    } else if (index >= 0 && index < perGroup()) {
         if (PictureRecord* r = pictureRecord(c, group, index)) r->contrast = floatToHalf(level);
         if (!script().jumping() && !c.recordsOnly) engine_.screen().contrast(group, index, level);
     }
@@ -1192,7 +1192,7 @@ void ScriptCommands::contrast(Context& c, int group, int index, float level) {
 
 // 98 PRIORITY: the order within the group. Kanon.exe 0x14019e6b0 (read in the machine code), CARTAGRA.exe 0x1401feb40.
 void ScriptCommands::priority(Context& c, int group, int index, int order) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* r = pictureRecord(c, group, index)) r->order = static_cast<int16_t>(order);  // no test for the group
     if (script().jumping() || c.recordsOnly || group >= engine_.screen().facesGroup()) return;
     // As 16 bits without a sign: an order below 0 is asked for as a large one.
@@ -1212,7 +1212,7 @@ void ScriptCommands::source(Context& c, int group, int index, float x, float y, 
         if (LayerRecord* r = layerRecord(c, index)) {
             r->width = static_cast<int16_t>(static_cast<int>(width)), r->height = static_cast<int16_t>(static_cast<int>(height));
         }
-    } else if (index >= 0 && index < 10) {
+    } else if (index >= 0 && index < perGroup()) {
         if (PictureRecord* r = pictureRecord(c, group, index)) {  // no test for the group
             if (parts) r->source = {x, y, width, height};
             else r->source[2] = width, r->source[3] = height;
@@ -1224,14 +1224,14 @@ void ScriptCommands::source(Context& c, int group, int index, float x, float y, 
         // The size as it is, not from the script's pixels to the screen's.
         if (index < 0 || index > 31) return;
         screen.layer(index).asked.width = static_cast<int>(width), screen.layer(index).asked.height = static_cast<int>(height);
-    } else if (group < screen.facesGroup() + 1 && index >= 0 && index < 10) {
+    } else if (group < screen.facesGroup() + 1 && index >= 0 && index < perGroup()) {
         screen.picture(group, index).asked.source = {x, y, width, height};
     }
 }
 
 // 100 EVSCROLL: the picture goes along when the scene is looked at (EvScroll). Kanon.exe 0x14019e840, CARTAGRA.exe 0x1401fece0.
 void ScriptCommands::followsScroll(Context& c, int group, int index, bool on) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* r = pictureRecord(c, group, index)) r->scrolls = on;  // no test for the group
     if (script().jumping() || c.recordsOnly || group >= engine_.screen().facesGroup()) return;
     engine_.screen().picture(group, index).asked.flag1288 = on ? 1 : 0;
@@ -1239,7 +1239,7 @@ void ScriptCommands::followsScroll(Context& c, int group, int index, bool on) {
 
 // 101 COLORLEVEL. Kanon.exe 0x14019e8c0, CARTAGRA.exe 0x1401fed60.
 void ScriptCommands::colourLevel(Context& c, int group, int index, int amount, int r, int g, int b) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* record = pictureRecord(c, group, index)) {  // no test for the group
         record->level = {static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b), static_cast<uint8_t>(amount)};
     }
@@ -1256,21 +1256,21 @@ void ScriptCommands::negative(Context& c, int group, int index, bool on) {
         LayerRecord* r = layerRecord(c, index);
         if (!r) return;
         r->negative = on, r->used = true;
-    } else if (index >= 0 && index < 10) {
+    } else if (index >= 0 && index < perGroup()) {
         if (PictureRecord* r = pictureRecord(c, group, index)) r->negative = on, r->newNegative = on ? 1 : 0;
     }
     if (script().jumping() || c.recordsOnly) return;
     Screen& screen = engine_.screen();
     if (group < 0) {
         screen.layer(index).asked.negative = on ? 1 : 0;
-    } else if (group < screen.facesGroup() + 1 && index >= 0 && index < 10) {
+    } else if (group < screen.facesGroup() + 1 && index >= 0 && index < perGroup()) {
         screen.picture(group, index).asked.negative = on ? 1 : 0;
     }
 }
 
 // 103 TONECURVE. Kanon.exe 0x14019eaa0 (read in the machine code), CARTAGRA.exe 0x1401fef50.
 void ScriptCommands::toneCurve(Context& c, int group, int index, int number) {
-    if (group < 0 || index < 0 || index > 9) return;
+    if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* r = pictureRecord(c, group, index)) r->curve = static_cast<uint8_t>(number);  // no test for the group
     if (script().jumping() || c.recordsOnly || group > engine_.screen().facesGroup()) return;
     engine_.screen().picture(group, index).asked.curve = static_cast<uint8_t>(number);
@@ -1311,7 +1311,7 @@ void ScriptCommands::quake(Context& c, int group, int index, int type, int frame
             r->shaken = 1;
         }
     } else {
-        if (index < 0 || index > 9) return;
+        if (index < 0 || index >= perGroup()) return;
         vibration = 0.0f;  // a picture's quake has none
         PictureRecord* r = pictureRecord(c, group, index);  // the exe has no test for the group
         if (amount == 0.0f) {
@@ -1366,7 +1366,7 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
     if (rules_.slowWhenPicturesGo && frames != rules_.slowExceptFrames) {
         // A picture of group 1 goes (INIT, no new one) while the background stays: 30 frames.
         bool slow = false;
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             const Image& image = screen.picture(1, i);
             if (image.picture != 0 && image.asked.init && image.asked.picture == 0) slow = true;
         }
@@ -1523,7 +1523,7 @@ void ScriptCommands::draw(Context& c) {
         } else if (index != kUnset) {
             applyPicture(screenPicture(screen, group, index));
         } else {
-            for (int i = 0; i < 10; ++i) applyPicture(screenPicture(screen, group, i));
+            for (int i = 0; i < perGroup(); ++i) applyPicture(screenPicture(screen, group, i));
         }
     } else {
         s.mayShorten();  // asked and not used
@@ -1576,7 +1576,7 @@ void ScriptCommands::draw(Context& c) {
     c.textPending = false;
     c.drawnSinceText = true;
     // The faces of the message window take what is asked of them.
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < perGroup(); ++i) {
         Image& face = screen.picture(screen.facesGroup(), i);
         if (face.asked.init) face.init();
         else if (face.drawWaits()) face.apply();  // 0x14010d0b0, 0x14010d430
@@ -1668,7 +1668,7 @@ void ScriptCommands::wait(Context& c) {
     int asked = 0;
     bool allThere = true;
     for (int g = 0; g < screen.facesGroup(); ++g) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             const int picture = screen.picture(g, i).asked.picture;
             if (picture < Screen::kWhite) {
                 if (picture != 0) {
@@ -1684,7 +1684,7 @@ void ScriptCommands::wait(Context& c) {
         }
     }
     if (c.marks.cont) {
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < perGroup(); ++i) {
             const int picture = screen.picture(screen.facesGroup(), i).asked.picture;
             if (picture != 0 && !screen.fileThere(picture)) {
                 screen.askForPicture(picture);
@@ -1700,7 +1700,7 @@ void ScriptCommands::wait(Context& c) {
         // The pictures are put into their places when all their textures are made, or at once when skipping.
         bool ready = true;
         for (int g = 0; g < screen.facesGroup(); ++g) {
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < perGroup(); ++i) {
                 const int picture = screen.picture(g, i).asked.picture;
                 if (picture == 0 || !engine_.files->has(FileKind::Images, picture)) continue;
                 if (!engine_.textures->hasPicture(picture)) ready = false;
@@ -1710,11 +1710,11 @@ void ScriptCommands::wait(Context& c) {
         }
         if (ready || s.maySkipScene()) {
             for (int g = 0; g < screen.facesGroup(); ++g) {
-                for (int i = 0; i < 10; ++i) screen.load(screen.picture(g, i));  // 0x140355680
+                for (int i = 0; i < perGroup(); ++i) screen.load(screen.picture(g, i));  // 0x140355680
             }
         }
     }
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < perGroup(); ++i) {
         Image& face = screen.picture(screen.facesGroup(), i);
         if (face.asked.picture == 0 && face.drawWaits()) {
             face.apply();
@@ -1802,6 +1802,8 @@ void ScriptCommands::waitSkippable(Context& c) {
 // 92 CUSTOMMOVE: a movement the exe has under a number. Kanon.exe 0x1402f8890, CARTAGRA.exe 0x14035bd60, AIR.exe 0x1402f78c0:
 // they know number 5 alone (the other numbers only stand in the record); what differs in CARTAGRA.exe is in the record's
 // setCustomMove(). LUNARiA.exe 0x1402e4bd0 has a list of its own.
+int ScriptCommands::perGroup() const { return engine_.screen().perGroup(); }
+
 void ScriptCommands::customMove(Context& c, int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot) {
     Screen& screen = engine_.screen();
     const RecordForm& form = c.records.form();
@@ -1817,12 +1819,18 @@ void ScriptCommands::customMove(Context& c, int group, int index, int id, int64_
             picture->setCustomMove(slot, recorded != CustomMoveRecording::None ? number : uint16_t{0}, form);
         } else {
             layer->setCustomMove(slot, recorded == CustomMoveRecording::PicturesAndLayers ? number : uint16_t{0}, form);
-            // The exe counts from group -1: ten pictures too early. What falls in front of the records is left out.
-            if (recorded == CustomMoveRecording::PicturesOnly && index >= 10) {
-                if (PictureRecord* other = pictureRecord(c, (index - 10) / 10, (index - 10) % 10)) other->setCustomMove(slot, number, form);
+            // The exe counts from group -1: a whole group too early. What falls in front of the records is left out.
+            if (recorded == CustomMoveRecording::PicturesOnly && index >= perGroup()) {
+                if (PictureRecord* other = pictureRecord(c, index / perGroup() - 1, index % perGroup())) other->setCustomMove(slot, number, form);
             }
         }
         if (!lunariaHasCustomMove(id)) return;
+        if (engine_.game != LucaGame::Lunaria && id > 206 && id != 1200) {
+            // Data: LOOPERS has 207 to 220 and Summer Pockets REFLECTION BLUE 207 and 208, movements of their own in code that
+            // can't be read. The picture rests. Not checked in LOOPERS.exe, SummerPocketsRB.exe.
+            if (unreadMoves_.insert(id).second) engine_.log("Luca System: the movement " + std::to_string(id) + " of this game is not known, the picture rests");
+            return;
+        }
         // While empty texts are passed over (0x140599184) there is no 224.
         if (id == 224 && script().marks.emptyTexts != 0) return;
         // "reset" is not handed on; "rebuilding" not by 0 and 14; WAIT waits for 202 and 203 alone.
@@ -2252,7 +2260,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         const int64_t data = rules_.customMoveList ? in.i64() : in.i32();
         const bool reset = in.s8() != 0;
         const int slot = in.s8();
-        if (index < 0 || index >= (group < 0 ? 32 : 10) || group > screen.extrasGroup()) fail("Luca System: CUSTOMMOVE for a picture that is not there");
+        if (index < 0 || index >= (group < 0 ? 32 : perGroup()) || group > screen.extrasGroup()) fail("Luca System: CUSTOMMOVE for a picture that is not there");
         // The body of a person keeps going while its picture changes.
         if (group == rules_.customMoveGroup) screen.picture(group, index).asked.updating = true;
         // The data goes into the record before the id. A slot other than 0 falls on the fields behind in the exe (the record has

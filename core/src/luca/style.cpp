@@ -73,6 +73,34 @@ void lunaria(Style& s) {
     s.value2612 = false;
 }
 
+// SummerPocketsRB.exe, whose constructors can't be read: CARTAGRA.exe's switches (guess), and the window's sizes fitted to the picture
+// of an English message that the exe has put into a save, a sixth of the screen's size.
+void summerPockets(Style& s) {
+    cartagra(s);
+    s.letterSpacing = {1, 0, 1};
+    s.lettersPerLine = {27, 30, 30};
+    s.textWidth = {1260, 1260, 1260};  // fitted: more than 1194, less than 1289, where that message's first line breaks
+    s.lineSpacing = {20, 13, 20};      // fitted: 55 from line to line in English
+    s.textLines = {3, 3, 3};           // guess: Kanon.exe's
+    s.nameFromBottom = {345, 345, 345};  // Data: as high as the window's pictures
+    s.windowTop = {735, 735, 735};
+    s.windowX = {396, 396, 396};       // fitted
+    s.windowY = {850, 850, 850};       // fitted
+    s.jumpsTo = 1;                     // guess: Kanon.exe's, whose dialogs' texts it has
+    s.box = {0xffae8f00, 0xffae8f00, 0xffae8f00, 0xffae8f00};  // the window's first tint (message_look_kanon.cpp), for the options' sample
+}
+
+// LOOPERS.exe, whose constructors can't be read: LUNARiA.exe's (guess), and the window's place fitted to the inside of its pictures.
+void loopers(Style& s) {
+    lunaria(s);
+    s.textWidth = {1240, 1240, 1240};
+    s.nameFromBottom = {350, 350, 350};  // Data: as high as the pictures
+    s.windowTop = {730, 730, 730};
+    s.windowX = {480, 480, 480};
+    s.windowY = {750, 750, 750};
+    s.box = {0xff000000, 0xff000000, 0xff000000, 0xff000000};  // Data: the pictures are black
+}
+
 // AIR.exe 0x1402f1e50, 0x1402f3f30: Kanon.exe's but for these.
 void air(Style& s) {
     s.windowTop = {536, 536, 480};
@@ -91,9 +119,9 @@ uint32_t Style::readColor(int choice, int set) const {
 Style styleFor(LucaGame game) {
     Style s;  // Kanon.exe 0x1402f3070, 0x1402f5110 over 0x14008c1f0
     switch (game) {
-        case LucaGame::SummerPocketsRB:  // guess: see the header
+        case LucaGame::SummerPocketsRB: summerPockets(s); break;
         case LucaGame::Cartagra: cartagra(s); break;
-        case LucaGame::Loopers:  // guess: see the header
+        case LucaGame::Loopers: loopers(s); break;
         case LucaGame::Lunaria: lunaria(s); break;
         case LucaGame::Air: air(s); break;
         case LucaGame::Kanon:

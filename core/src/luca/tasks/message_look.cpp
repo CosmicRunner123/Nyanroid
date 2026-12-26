@@ -3,8 +3,6 @@
 
 #include "nyan/luca/tasks/message_look.hpp"
 
-#include <string>
-
 #include "nyan/common/error.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
@@ -13,41 +11,15 @@ namespace nyan::luca {
 
 MessageLook::MessageLook(MessageWin& window, Engine& engine) : faceMask(engine, 1, 1), win_(window), engine_(engine) {}
 
-namespace {
-
-// Stands in for a window that isn't ported: whatever needs it fails and says what is missing.
-class MissingMessageLook final : public MessageLook {
-public:
-    MissingMessageLook(MessageWin& window, Engine& engine, const char* what) : MessageLook(window, engine), what_(what) {}
-    void make() override { missing(); }
-    void applyTextOptions() override { missing(); }
-    int textX() override { missing(); }
-    int textY() override { missing(); }
-    void prepareDraw() override { missing(); }
-    int drawWindow(int, int) override { missing(); }
-    bool drawSwipeSign() override { missing(); }
-    void readySign() override { missing(); }
-    void drawSign(int, bool) override { missing(); }
-    void drawSignAlone() override { missing(); }
-
-private:
-    [[noreturn]] void missing() const { fail(std::string("Luca System: ") + what_); }
-    const char* what_;
-};
-
-}  // namespace
-
 std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine) {
     switch (engine.game) {
     case LucaGame::Kanon: return kanonMessageLook(window, engine);
     case LucaGame::Cartagra: return cartagraMessageLook(window, engine);
     case LucaGame::Lunaria: return lunariaMessageLook(window, engine);
     case LucaGame::Air: return airMessageLook(window, engine);
-    // TODO: the looks of these two are in code that can't be read (not checked in LOOPERS.exe, SummerPocketsRB.exe). Another game's look
-    // would ask for that game's pictures, so there is none.
-    case LucaGame::Loopers: return std::make_unique<MissingMessageLook>(window, engine, "the look of LOOPERS.exe's message window is not known");
-    case LucaGame::SummerPocketsRB:
-        return std::make_unique<MissingMessageLook>(window, engine, "the look of SummerPocketsRB.exe's message window is not known");
+    // Neither is checked in its exe, whose code can't be read: message_look_kanon.cpp and message_look_loopers.cpp say what they rest on.
+    case LucaGame::SummerPocketsRB: return kanonMessageLook(window, engine);
+    case LucaGame::Loopers: return loopersMessageLook(window, engine);
     case LucaGame::Unknown: break;
     }
     fail("Luca System: no message window for an unknown game");

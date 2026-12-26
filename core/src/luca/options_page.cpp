@@ -53,6 +53,7 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
         case LucaGame::Kanon:
         case LucaGame::SummerPocketsRB:  // a month younger than Kanon.exe; not checked in SummerPocketsRB.exe
             rules.knobTakesTap = false;
+            rules.drawnChoiceBox = game == LucaGame::SummerPocketsRB;  // guess: its sheet's plate is one flat colour with round corners
             break;
         case LucaGame::Cartagra:
             rules.opensWithoutRows = true;

@@ -681,7 +681,7 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
                 // (The exe looks at place group * 10 + index, whatever the two are.)
                 const int64_t place = int64_t{group} * 10 + index;
                 if (group < 0 || index < 0 || place >= int64_t{into.records.form().groups} * 10 ||
-                    into.records.picture(static_cast<int>(place / 10), static_cast<int>(place % 10)).picture == 0) {
+                    into.records.picture(static_cast<int>(place / into.records.form().perGroup), static_cast<int>(place % into.records.form().perGroup)).picture == 0) {
                     task->startedInScript = false;
                 }
                 task->savedThirdNumber = unset(in.i16());                 // +0xe10

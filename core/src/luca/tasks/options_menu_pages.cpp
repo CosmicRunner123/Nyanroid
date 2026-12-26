@@ -95,8 +95,17 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             r.closerLines = true;
             r.trackDown = 3;
             r.versionColour = 0xff000000;
-            if (game == LucaGame::Loopers) break;  // guess: LUNARiA.exe's looks. Not checked in LOOPERS.exe, whose options are
-                                                   // of an older class (cConfig); its words have no known places
+            if (game == LucaGame::Loopers) {
+                // guess: LUNARiA.exe's looks. Not checked in LOOPERS.exe, whose options are of an older class (cConfig). Data: the
+                // words, and the faces, ten in a row.
+                r.facePicture = 0x441020;
+                r.faceSize = 96;
+                r.facesAcross = 10;
+                r.mouseNotes = {{{0x441720, 0x4416c0, 0x441890}, {0x4417d0, 0x441970, 0x441900}}};
+                r.windowSizeNote = {0x4425a0, 0x442820, 0x442700};
+                r.versionWords = 0x440060;
+                break;
+            }
             // 0x140307c60
             r.faces = {{0x499670, 0, -1}, {0x4996cc, 12014, 4}, {0x49973c, 0, -1}, {0x499788, 12015, 5}};
             r.otherFace = 6;
@@ -130,6 +139,8 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
                 r.mouseNotes = {{{0x6fb370, 0x6fb310, 0x6fb4e0}, {0x6fb420, 0x6fb5c0, 0x6fb550}}};
                 r.windowSizeNote = {0x6fb8c0, 0x6fb7a0, 0x6fba10};
                 r.versionWords = 0x6fb668;
+                r.facePicture = 0x6f3208;  // eighteen in a row, 111 high
+                r.faceSize = 111;
                 break;
             }
             // Kanon.exe 0x14030a0c0

@@ -523,6 +523,9 @@ void TaskList::addGameTask(Task& task, std::string_view name) {
     task.drawsInPicture = true;  // Kanon.exe 0x1402f62f0, CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0
     gameTasks_.push_back(&task);
     registerTask(task, name);
+    // Written in line behind each registration: Kanon.exe 0x1402f62f0, CARTAGRA.exe 0x140358d90 (+0xd30), LUNARiA.exe
+    // 0x1402e29a0, AIR.exe 0x1402f50b0.
+    task.drawsInPicture = true;
 }
 
 void TaskList::numberGameTasks(ByteSpan names) {

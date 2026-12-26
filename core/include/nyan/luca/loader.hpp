@@ -130,7 +130,7 @@ public:
     // True when nothing is waiting or being read.
     bool idle();
     // Nothing is being read or waits to be; what has been read may still have to be taken over by the next frame().
-    bool resting();
+    bool settled();
     // Waits until that is so and takes everything over.
     void finish();
 

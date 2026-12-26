@@ -37,6 +37,7 @@ struct ScreenRules {
     // 8 and 9 in Kanon.exe and CARTAGRA.exe, 9 and 10 in LUNARiA.exe and AIR.exe. The faces of Summer Pockets are 7 (Data: its table of
     // groups and all its scripts); that its extra pictures are 8 is a guess.
     int groups = 8;
+    int perGroup = 10;  // as RecordForm::perGroup
     // SCALE of a layer: the zoom waits for the next DRAW; else it starts at once. CARTAGRA.exe alone ([0x1417c18d1] = 0, in
     // 0x140256310).
     bool layerScaleWaits = false;
@@ -107,6 +108,7 @@ public:
 
     const ScreenRules& rules() const { return rules_; }
     int facesGroup() const { return rules_.groups; }
+    int perGroup() const { return rules_.perGroup; }
     int extrasGroup() const { return rules_.groups + 1; }
 
     // ---- pictures and layers. A place that isn't there: nyan::Error.
@@ -281,7 +283,7 @@ public:
     std::vector<FiberTask*> snow;
 
     // ---- the mask of a WIPE
-    std::array<std::array<Image*, 10>, 2> maskPictures{};  // the pictures of the group of masks, the new side's and the old one's: Image::maskItems
+    std::array<std::vector<Image*>, 2> maskPictures{};  // the pictures of the group of masks, the new side's and the old one's: Image::maskItems
     int32_t maskPicture = 0;          // +0x21fe54 / +0x24ac94
     // +0x21fe58 / +0x24ac98; its mode is transition.ruleMode.
     std::unique_ptr<Image> maskImage;

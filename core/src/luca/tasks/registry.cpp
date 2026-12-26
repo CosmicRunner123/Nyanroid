@@ -63,6 +63,7 @@
 #include "nyan/luca/tasks/shortcut_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
+#include "nyan/luca/tasks/unread_tasks.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
 
 #include <type_traits>
@@ -223,17 +224,51 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Flash>{}, "task::Flash_CHAR", Flash::Which::Character);
         own(std::type_identity<EventScroll>{}, "task::EventScroll");
     }
+    // The next two exes can't be read: what their tasks do here is a guess, and most do nothing (unread_tasks.hpp). The names are
+    // those their archives count (Data). TODO: write them if their code can ever be read.
+    const auto credits = [&](std::string_view name, RollingCredits::Rules rules) {
+        make<RollingCredits>(engine, set, name, std::move(rules));
+        set.gameTasks.emplace_back(name);
+    };
+    if (loopers) {
+        for (const char* name : {"task::Light_disp", "task::Side_Change", "task::EfDizzy", "task::AutoEventControl", "task::GlassParticle"})
+            own(std::type_identity<UnreadTask>{}, name, std::string(name));
+        // Data: the pictures, in four pieces. fitted: the song, the long version of the one the credits call the theme.
+        credits("task::EndRoll", {{{{60105, 60106, 60107, 60108}, {60101, 60102, 60103, 60104}, {}}}, 100026, 80});
+    }
+    if (summer) {
+        for (const char* name : {
+            "task::DateEyeCatch", "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
+            "task::ShimakingSelect", "task::TitleShowAnime", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
+            "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
+            "task::Mayohiga", "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821",
+            "task::EfButterflyLine01", "task::EfButterflyUM0803", "task::BGPanLoop", "task::BGPanLoop2", "task::GetRecord",
+            "task::PrologueDialog", "task::EfButterflySR0821_10", "task::EfThrob", "task::EfButterfly", "task::EfButterfly2",
+            "task::EfButterflyCmb3", "task::EfButterflyCmb4", "task::EfButterflyCmb10", "task::EfLightBall",
+            "task::EfLightBall2", "task::EfButterflyRel", "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
+            "task::FontEffect", "task::AOFontEffect", "task::AOEndFontEffect", "task::PocketFontEffect",
+            "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", "task::SCFlash",
+            "task::UmiDialog", "task::RenderShake", "task::DateEyeCatchMK", "task::ShimaponSelect",
+            "task::RBTennisPartnerSelect", "task::RBTennisTournament", "task::RB_mng_table_tennis_flow",
+            "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB", "task::BGPanLoopEX",
+            "task::EfButterfly3", "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
+            own(std::type_identity<UnreadTask>{}, name, std::string(name));
+        own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
+        // Data: the pictures. guess: which belongs to which task, and that the song is the title's.
+        credits("task::StaffRoll2", {{{{25688}, {25710}, {}}}, 100076, 50});
+        credits("task::StaffRoll3", {{{{25659}, {}, {}}}, 100076, 40});
+        credits("task::StaffRoll4", {{{{26916}, {}, {}}}, 100076, 40});
+        credits("task::StaffRollRBTennis", {{{{26017}, {26018}, {}}}, 0, 60});
+    }
 
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
-    // LOOPERS.exe: its log is the older class cBackLog, registered as task::BackLog. Not checked in LOOPERS.exe.
-    if (loopers) lacks(engine, set, "task::BackLog");
-    else set.messageLog = make<MessageLog>(engine, set, "task::MessageLog");
+    // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
+    // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
+    set.messageLog = make<MessageLog>(engine, set, loopers ? "task::BackLog" : "task::MessageLog");
     set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
     set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
     set.saveLoad = make<SaveLoad>(engine, set, "task::SaveLoad");
-    // LOOPERS.exe: cConfigWin, registered as task::ConfigWin. Not checked in LOOPERS.exe.
-    if (loopers) lacks(engine, set, "task::ConfigWin");
-    else set.optionsMenu = make<OptionsMenu>(engine, set, "task::Options");
+    set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
     set.trophy = make<Trophy>(engine, set, "task::Trophy");
 #ifdef NYAN_LUCA_SAVE_DATA_MAN
     set.saveDataMan = make<SaveDataMan>(engine, set, "task::SaveDataMan");
@@ -261,17 +296,16 @@ void makeTasks(Engine& engine, TaskSet& set) {
     else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
     set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
-    if (lunaria) {
+    if (lunaria || loopers) {
         set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
         set.chapterSelect->stage = stage;
     }
-    if (loopers) lacks(engine, set, "task::ChapterSelect");  // another class than LUNARiA.exe's? Not checked in LOOPERS.exe
     if (air) {
         set.scenarioSelect = make<ScenarioSelect>(engine, set, "task::ScenarioSelect");
         set.scenarioSelect->stage = stage;
     }
 #ifdef NYAN_LUCA_CG_GALLERY
-    set.cgGallery = make<CGGallery>(engine, set, "task::CGGallery");
+    set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
     set.cgGallery->stage = stage;
 #else
     lacks(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
@@ -282,7 +316,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     lacks(engine, set, "task::BGMSelect");
 #endif
 #ifdef NYAN_LUCA_MUSIC
-    set.music = make<Music>(engine, set, "task::Music");
+    set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
     set.music->stage = stage;
 #else
     lacks(engine, set, loopers ? "task::MusicMode" : "task::Music");
