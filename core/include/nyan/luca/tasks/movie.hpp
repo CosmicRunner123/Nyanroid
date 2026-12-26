@@ -130,6 +130,7 @@ private:
     bool byScript_ = true;       // +0x5680 = 0
     std::unique_ptr<MoviePlayer> player_;  // +0xdf8
     std::array<Texture, 2> pictures_;      // the player's +0xb0, +0x1c8
+    uint64_t losses_ = 0;        // TextureStore::losses() when they were made
     int32_t number_ = -1;        // +0x18c8: in GameFiles::movies()
     bool shown_ = false;         // +0x3750: a picture of it is on the screen
     bool resetsScene_ = false;   // +0x1968: it runs in the scenario, whose pictures go

@@ -28,6 +28,7 @@
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_output.hpp"
+#include "nyan/luca/texture_store.hpp"
 
 namespace nyan::render {
 
@@ -242,7 +243,8 @@ public:
         const luca::ExeImage exe(shared->open(exeName), exeName);
         title_ = exe.version().text("ProductName");
         if (title_.empty()) title_ = shared->displayName();
-        renderer_ = std::make_unique<luca::Renderer>(luca::drawRulesFor(luca::identifyExe(exe).game).shaders);
+        shaders_ = luca::drawRulesFor(luca::identifyExe(exe).game).shaders;
+        renderer_ = std::make_unique<luca::Renderer>(shaders_);
 
         luca::EngineSetup setup;
         setup.folder = shared;
@@ -481,8 +483,23 @@ public:
 private:
     static constexpr int64_t kFinger = 1;
 
+    // Android can take the GL context away while nothing is drawn, and the app gets a new, empty one: the engine makes all
+    // of its pictures again, as the exe does for a lost device.
+    void checkContext() {
+        const double now = systemTime_.milliseconds();
+        const bool gap = now - lastFrame_ > 100.0;  // it doesn't happen between one frame and the next
+        lastFrame_ = now;
+        if (!gap || renderer_->alive()) return;
+        renderer_->forget();
+        renderer_ = std::make_unique<luca::Renderer>(shaders_);
+        renderer_->setBackBuffer(engine_->width, engine_->height);
+        engine_->textures->restore();
+        log("Luca System: a new GL context, the pictures were made again");
+    }
+
     // One turn of the engine's main loop, from where it waits for the display to the next time it does.
     void turn() {
+        checkContext();
         if (hover_) engine_->input->mouse.moveTo(hover_->x, hover_->y);
         hover_.reset();
         presented_ = false;
@@ -540,7 +557,9 @@ private:
     luca::TextField* textField() override { return &line_; }
 
     luca::SystemTime systemTime_;
+    luca::DrawRules::Shaders shaders_{};
     std::unique_ptr<luca::Renderer> renderer_;
+    double lastFrame_ = 0.0;  // when a turn began last
     luca::SoundMixer sound_;
     luca::DisplayTime time_;
     LineDialog line_;

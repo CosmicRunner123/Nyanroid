@@ -377,6 +377,7 @@ bool Movie::open() {
         t.height = static_cast<int16_t>(player_->height());
         engine_.host->createPicture(t.id, t.width, t.height, t.format, nullptr);
     }
+    losses_ = engine_.textures->losses();
     number_ = -1;
     if (const auto n = engine_.files->findMovie(command_.name)) number_ = *n;
     for (size_t i = 0; i < command_.effects.size(); ++i) {
@@ -430,6 +431,10 @@ void Movie::run() {
 void Movie::takePicture() {
     const MoviePlanes* planes = player_->takeNew();
     if (!planes) return;
+    if (losses_ != engine_.textures->losses()) {  // the device's pictures are gone (TextureStore::restore())
+        losses_ = engine_.textures->losses();
+        for (const Texture& lost : pictures_) engine_.host->createPicture(lost.id, lost.width, lost.height, lost.format, nullptr);
+    }
     const Texture& t = pictures_[static_cast<size_t>(player_->newest())];
     engine_.host->run(engine_.canvas->takePasses());
     EngineHost::MoviePlanes view;
