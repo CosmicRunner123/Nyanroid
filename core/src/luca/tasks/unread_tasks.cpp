@@ -71,7 +71,16 @@ constexpr int kFade = 60;
 
 UnreadTask::UnreadTask(Engine& engine, std::string name) : Task(*engine.tasks), engine_(engine), name_(std::move(name)) {}
 
+// What the scripts wait for (Data: the commands behind the TASK). The sweets are asked for again until 300 are spent; the matches
+// go on for as long as the variable has one of some numbers, of which 0 is none, so an old one must not stay in it.
+std::optional<UnreadTask::Answer> UnreadTask::answerOf(std::string_view name) {
+    if (name == "task::DagashiSelect") return Answer{10013, 300};
+    if (name == "task::TableTennis" || name == "task::ShimakingFight" || name == "task::ShimakingSelectDeck") return Answer{10010, 0};
+    return std::nullopt;
+}
+
 void UnreadTask::startFromScript(ScriptVm&) {
+    if (const auto answer = answerOf(name_)) engine_.script().setVariable(answer->variable, answer->value);
     if (logged_) return;
     logged_ = true;
     engine_.log("Luca System: the task " + name_ + " is not known (its code can't be read); the story goes on without it");

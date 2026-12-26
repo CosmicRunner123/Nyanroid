@@ -39,6 +39,10 @@ void unreadGamesTests() {
     CHECK(PlaceChoice::pieces(later, {u"x"}) == u"$d$dx");
     CHECK(PlaceChoice::pieces({}, {}).empty());
 
+    // A script that waits for a task's answer gets one.
+    CHECK(UnreadTask::answerOf("task::DagashiSelect") && UnreadTask::answerOf("task::DagashiSelect")->value >= 300);
+    CHECK(!UnreadTask::answerOf("task::Mayohiga"));
+
     // The credits begin below the screen and go up evenly.
     CHECK_EQ(RollingCredits::top(0, 80, 1080), 1080.0f);
     CHECK_EQ(RollingCredits::top(1000, 80, 1080), 1000.0f);

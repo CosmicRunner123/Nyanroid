@@ -4,6 +4,7 @@
 // made from the scripts that start the tasks and from the pictures, and is a guess where nothing else is said. Not checked in
 // LOOPERS.exe, not checked in SummerPocketsRB.exe.
 
+#include <optional>
 #include <array>
 #include <memory>
 #include <span>
@@ -24,6 +25,12 @@ class Engine;
 class UnreadTask : public Task {
 public:
     UnreadTask(Engine& engine, std::string name);
+    // The variable its script looks at next, and the value with which the story goes on.
+    struct Answer {
+        int variable = 0;
+        int32_t value = 0;
+    };
+    static std::optional<Answer> answerOf(std::string_view name);
     void startFromScript(ScriptVm& script) override;
 
 private:
