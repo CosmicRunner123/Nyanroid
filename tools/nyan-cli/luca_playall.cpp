@@ -161,7 +161,7 @@ private:
     void frame() {
         ++frames_;
         // Real time stands still for the engine: what it waits for gets the time to come.
-        for (int i = 0; i < 2000 && (engine_->loader->urgentWaiting() || engine_->loader->emptying()); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        for (int i = 0; i < 100000 && (engine_->loader->urgentOpen() || engine_->loader->emptying()); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
         engine_->frame();
     }
 
