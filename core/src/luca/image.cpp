@@ -586,7 +586,7 @@ bool Image::takePicture(bool now) {
         return true;
     };
     if (isSolid(picture)) {
-        const Canvas::Solid& solid = *services().canvas->solid(picture);
+        const Canvas::Solid& solid = *services().canvas->solid(picture);  // its size: 0x1400c4290, 0x1400c42e0
         state = 5;
         ownWidth = static_cast<int16_t>(solid.width);
         ownHeight = static_cast<int16_t>(solid.height);

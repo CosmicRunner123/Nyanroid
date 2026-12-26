@@ -5,7 +5,7 @@ namespace nyan::luca {
 namespace {
 
 // Where `what` stands in the text, from `from` on. The exe's comparisons take a small ASCII letter for its capital and the
-// other way round ("$D" is "$d").
+// other way round ("$D" is "$d"; Kanon.exe 0x1400ad5d0, 0x1400ad7b0).
 size_t find(std::u16string_view text, std::u16string_view what, size_t from) {
     const auto small = [](char16_t c) { return c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 0x20) : c; };
     for (size_t at = from; at + what.size() <= text.size(); ++at) {

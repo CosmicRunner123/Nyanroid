@@ -171,7 +171,7 @@ CGGallery::~CGGallery() = default;
 
 // ---- the table ------------------------------------------------------------------------------------------------------
 
-// Kanon.exe 0x14001f130.
+// Kanon.exe 0x14001f130; 0x14006c750 with the page counted from the first one shown.
 int CGGallery::picturesOf(const CgGallery& table, int page, int slot) {
     if (page < 0 || page >= static_cast<int>(table.pages.size())) return 0;
     const std::vector<int16_t>& slots = table.pages[static_cast<size_t>(page)].slots;

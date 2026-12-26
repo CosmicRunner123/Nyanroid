@@ -32,6 +32,8 @@ bool startsWithNoCase(std::string_view text, std::string_view lowerPrefix) {
     return toLowerAscii(std::string(text.substr(0, lowerPrefix.size()))) == lowerPrefix;
 }
 
+// The pieces of a path: Kanon.exe 0x1400e2bf0 (the name with its ending), 0x1400e3390 and 0x1400ac200
+// (without), 0x1400e3030 (the ending).
 std::string_view fileName(std::string_view path) {
     const size_t slash = path.find_last_of('/');
     return slash == std::string_view::npos ? path : path.substr(slash + 1);

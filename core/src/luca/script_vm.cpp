@@ -49,7 +49,7 @@ public:
         return true;
     }
     // One sign and digits; without a digit nothing is read and `missing` is the result.
-    // Kanon.exe 0x1400c2610 (10), 0x1400c2f90 (16), 0x1400c3280 (2).
+    // Kanon.exe 0x1400c2610 (10), 0x1400c2f90 (16), 0x1400c3280 (2); for UTF-16 0x1400c3190 (16), 0x1400c3420 (2).
     int32_t number(uint32_t base, int32_t missing = 0) {
         const size_t start = at_;
         const bool minus = peek() == u'-';
@@ -204,7 +204,8 @@ private:
         }
     }
 
-    // An operator of two characters goes before one of one (Kanon.exe 0x1400c1750).
+    // An operator of two characters goes before one of one (Kanon.exe 0x1400c1750; the text goes on behind it by the
+    // operator's own length, 0x1400c1620).
     uint8_t takeOperator() {
         for (const size_t length : {size_t{2}, size_t{1}}) {
             for (uint8_t i = 1; i < kOperatorTexts.size(); ++i) {

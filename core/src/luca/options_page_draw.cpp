@@ -290,7 +290,7 @@ void OptionsPage::drawScrollBar() {
 
 // ---- choices side by side
 
-// Where Kanon.exe 0x140046edb and 0x140047049 have a picture instead of "→" and "←".
+// Where Kanon.exe 0x140046edb and 0x140047049 have a picture instead of "→" and "←" (0x1400566b0 compares the text).
 void OptionsPage::drawArrow(Row& row, Image& arrow, int x, int y, int lineY, int width, bool chosen) {
     if (row.lineBelow) drawLine((lineY - layout.look.edgeWidth) + row.height);
     if (chosen)

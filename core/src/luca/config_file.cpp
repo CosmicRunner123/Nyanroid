@@ -334,7 +334,7 @@ Bytes writeConfigFile(const Options& options, const OptionsRules& rules, const s
     SaveWriter config;
     config.u64(saveHash(settings));
     config.bytes(settings);
-    std::vector<ConfigRecord> records = {{"config", config.take()}};
+    std::vector<ConfigRecord> records = {{"config", config.take()}};  // Kanon.exe 0x140090230
     records.insert(records.end(), tasks.begin(), tasks.end());
     return writeConfigRecords(records);
 }

@@ -364,7 +364,7 @@ void Dialog::addButton(const LanguageStrings& caption) {
             ++number;
         }
     // With "the cursor begins on no" it begins there. (The exe compares the Japanese word with the one of the present language,
-    // and it is always the third dialog's cursor that moves.)
+    // 0x1400569a0, and it is always the third dialog's cursor that moves.)
     if (engine_.options->firstCursor == 1 && in(caption, 0) == in(no, language)) engine_.dialog3().firstItem = number;
 
     Page* page = lastPage();
