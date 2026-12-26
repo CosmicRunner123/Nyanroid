@@ -1823,6 +1823,12 @@ void ScriptCommands::customMove(Context& c, int group, int index, int id, int64_
             }
         }
         if (!lunariaHasCustomMove(id)) return;
+        if (engine_.game != LucaGame::Lunaria && id > 206 && id != 1200) {
+            // Data: LOOPERS has 207 to 220 and Summer Pockets REFLECTION BLUE 207 and 208, movements of their own in code that
+            // can't be read. The picture rests. Not checked in LOOPERS.exe, SummerPocketsRB.exe.
+            if (unreadMoves_.insert(id).second) engine_.log("Luca System: the movement " + std::to_string(id) + " of this game is not known, the picture rests");
+            return;
+        }
         // While empty texts are passed over (0x140599184) there is no 224.
         if (id == 224 && script().marks.emptyTexts != 0) return;
         // "reset" is not handed on; "rebuilding" not by 0 and 14; WAIT waits for 202 and 203 alone.

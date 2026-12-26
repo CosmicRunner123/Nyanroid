@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -438,6 +439,7 @@ private:
 
     Engine& engine_;
     ScriptRules rules_;
+    std::set<int> unreadMoves_;  // those that were logged: customMove()
 
     // TEXTURE_PREFETCH's list, 0x1410b5ac0; empty between two such commands.
     struct Prefetched {

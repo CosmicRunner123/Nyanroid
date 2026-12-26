@@ -63,6 +63,7 @@
 #include "nyan/luca/tasks/shortcut_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
+#include "nyan/luca/tasks/unread_tasks.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
 
 #include <type_traits>
@@ -175,8 +176,9 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // ---- the game's own (tasks-by-game.md 2), in the exe's order: a script's TASK command counts them. Kanon.exe 0x1402f62f0,
     // CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0. TODO: those of LOOPERS.exe and
     // SummerPocketsRB.exe, whose code can't be read.
-    set.allOut = make<AllOut>(engine, set, "AllOut");
-    set.gameTasks.emplace_back("AllOut");
+    const char* const allOut = loopers || summer ? "task::AllOut" : "AllOut";  // Data: the names their archives count
+    set.allOut = make<AllOut>(engine, set, allOut);
+    set.gameTasks.emplace_back(allOut);
     const auto own = [&]<typename T>(std::type_identity<T>, std::string_view name, auto... args) {
         make<T>(engine, set, name, args...);
         set.gameTasks.emplace_back(name);
@@ -222,6 +224,42 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Flash>{}, "Flash", Flash::Which::Plain);
         own(std::type_identity<Flash>{}, "Flash_CHAR", Flash::Which::Character);
         own(std::type_identity<EventScroll>{}, "EventScroll");
+    }
+    // The next two exes can't be read: what their tasks do here is a guess, and most do nothing (unread_tasks.hpp). The names are
+    // those their archives count (Data). TODO: write them if their code can ever be read.
+    const auto credits = [&](std::string_view name, RollingCredits::Rules rules) {
+        make<RollingCredits>(engine, set, name, std::move(rules));
+        set.gameTasks.emplace_back(name);
+    };
+    if (loopers) {
+        for (const char* name : {"task::Light_disp", "task::Side_Change", "task::EfDizzy", "task::AutoEventControl", "task::GlassParticle"})
+            own(std::type_identity<UnreadTask>{}, name, std::string(name));
+        // Data: the pictures, in four pieces. fitted: the song, the long version of the one the credits call the theme.
+        credits("task::EndRoll", {{{{60105, 60106, 60107, 60108}, {60101, 60102, 60103, 60104}, {}}}, 100026, 80});
+    }
+    if (summer) {
+        for (const char* name : {
+            "task::DateEyeCatch", "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
+            "task::ShimakingSelect", "task::TitleShowAnime", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
+            "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
+            "task::Mayohiga", "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821",
+            "task::EfButterflyLine01", "task::EfButterflyUM0803", "task::BGPanLoop", "task::BGPanLoop2", "task::GetRecord",
+            "task::PrologueDialog", "task::EfButterflySR0821_10", "task::EfThrob", "task::EfButterfly", "task::EfButterfly2",
+            "task::EfButterflyCmb3", "task::EfButterflyCmb4", "task::EfButterflyCmb10", "task::EfLightBall",
+            "task::EfLightBall2", "task::EfButterflyRel", "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
+            "task::FontEffect", "task::AOFontEffect", "task::AOEndFontEffect", "task::PocketFontEffect",
+            "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", "task::SCFlash",
+            "task::UmiDialog", "task::RenderShake", "task::DateEyeCatchMK", "task::ShimaponSelect",
+            "task::RBTennisPartnerSelect", "task::RBTennisTournament", "task::RB_mng_table_tennis_flow",
+            "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB", "task::BGPanLoopEX",
+            "task::EfButterfly3", "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
+            own(std::type_identity<UnreadTask>{}, name, std::string(name));
+        own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
+        // Data: the pictures. guess: which belongs to which task, and that the song is the title's.
+        credits("task::StaffRoll2", {{{{25688}, {25710}, {}}}, 100076, 50});
+        credits("task::StaffRoll3", {{{{25659}, {}, {}}}, 100076, 40});
+        credits("task::StaffRoll4", {{{{26916}, {}, {}}}, 100076, 40});
+        credits("task::StaffRollRBTennis", {{{{26017}, {26018}, {}}}, 0, 60});
     }
 
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);

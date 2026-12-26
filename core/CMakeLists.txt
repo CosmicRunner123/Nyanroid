@@ -368,6 +368,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/title_specks.cpp
   src/luca/tasks/trophy.cpp
   src/luca/tasks/voice_adjust.cpp
+  src/luca/tasks/unread_tasks.cpp
   src/luca/tasks/wall_paper_popup.cpp
   src/third_party_impl.cpp
 )

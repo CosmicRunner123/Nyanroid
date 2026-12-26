@@ -94,7 +94,11 @@ ScriptRules scriptRulesFor(LucaGame game) {
         case LucaGame::Air: return airScript();
         case LucaGame::Lunaria: return lunariaScript();
         case LucaGame::Cartagra: return cartagraScript();
-        case LucaGame::SummerPocketsRB: return cartagraScript();  // guess: not checked in SummerPocketsRB.exe
+        case LucaGame::SummerPocketsRB: {  // guess: not checked in SummerPocketsRB.exe
+            ScriptRules rules = cartagraScript();
+            rules.customMoveList = true;  // Data: its scripts use the numbers 1 to 28 and 200 to 206 of LUNARiA.exe's list
+            return rules;
+        }
         case LucaGame::Loopers: return lunariaScript();           // guess: not checked in LOOPERS.exe
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
