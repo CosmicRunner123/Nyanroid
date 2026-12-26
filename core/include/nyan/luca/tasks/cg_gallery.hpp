@@ -43,6 +43,10 @@ struct CGGalleryRules {
     // The formats of the thumbnails' names: tab, slot; and tab, slot, number in the slot (0x14006dec0).
     uint64_t thumbName = 0;
     uint64_t thumbOfSetName = 0;
+    // LOOPERS.exe, whose strings don't show them (guess): the thumbnails' names are the table's with the same numbers behind it, and
+    // the signs of the pictures that scroll go by numbers (sideways, up and down).
+    bool namesByTable = false;
+    std::array<int, 2> markPictures{};
     // The beginning of a picture's name: a slot that has it shows the last thumbnail that has been seen, all others the first
     // (0x14006dec0 at 0x14006f6df).
     uint64_t specialPictureName = 0;
@@ -81,9 +85,20 @@ struct CGGalleryRules {
         int width = 216, height = 510, y = 144;
         int glowX = 1080, glowY = 0;  // of the glow
         bool glowPerTab = false;      // each tab has its own, side by side like the tabs
+        int perRow = 0, rowStep = 0;  // not 0: they stand in rows (SummerPocketsRB.exe, guess)
     } tabs;
     // Where the tabs stand: with three of them, and with more or fewer; empty: every 229 from 74 on.
     std::vector<int> tabsXOfThree, tabsX;
+    // The thumbnails of a tab, one screen lower, and the buttons that turn their pages.
+    struct Grid {
+        int columns = 4, rows = 3, itemWidth = 286, itemHeight = 162, stepX = 298, stepY = 174, x = 55, y = 131, turnY = 381;
+    } grid;
+    std::array<int, 2> underThumb{60001, 60002};  // under each thumbnail (0 = nothing), and over the chosen one
+    // SummerPocketsRB.exe (guess): what stands for a slot not seen yet, one picture for each tab from this one on; the heading of a
+    // tab, three for each (by language); 0 = none. And the viewer's numbers come from the black pattern.
+    int closedThumb = 0, heading = 0;
+    int headingX = 0, headingY = 0;
+    bool numbersInPattern = false;
     bool titleOfTab = false;           // over the title one screen lower stands the one of the tab: row 2 + tab
     std::vector<int> files;            // slot 31, besides the signs and patterns
     bool listsThumbs = false;          // and the thumbnails of the current tab (LUNARiA.exe 0x14006c510, CARTAGRA.exe 0x1400c0140)
@@ -230,6 +245,8 @@ private:
     bool musicAsked(GuideButtons& left, GuideButtons& right);
     bool backAsked(GuideButtons& first, GuideButtons* second);
     std::string thumbName(int tab, int slot) const;
+    std::string thumbFormat(bool ofSet) const;
+    Image* openMark(ImageList& list, uint64_t name, int number);
     void showBackOf(int tab);
     bool listBusy();
     bool flicksUpOnList();
@@ -315,6 +332,8 @@ private:
     PicturePointer<Image> pattern_;            // LUNARiA.exe +0x96f0: the black pattern, which has the digits, too
     PicturePointer<Image> markSideways_;       // +0x9748
     PicturePointer<Image> markUpDown_;         // +0x9780
+    std::vector<PicturePointer<Image>> closed_;  // see CGGalleryRules::closedThumb
+    std::array<PicturePointer<Image>, 3> headings_;
     PicturePointer<Image> titles_;             // +0x97b8: picture 60001
     PicturePointer<Image> numbers_;            // +0x9828: picture 60002
     std::vector<PicturePointer<Image>> thumbs_;  // +0x9898, 0x38 bytes each: as many as the fullest page has slots

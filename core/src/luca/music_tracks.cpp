@@ -115,15 +115,70 @@ constexpr uint32_t kLunariaCredits[][2][3] = {
 };
 static_assert(std::size(kLunariaCredits) == std::size(kLunaria));
 
+// The two exes whose code can't be read. Data: the titles, and which files there are. fitted: which title belongs to which file, from
+// the order of both, from which scripts play them and, in SummerPocketsRB.exe, from the painted lists, whose order this is. guess:
+// the loudness. Not checked in SummerPocketsRB.exe and LOOPERS.exe.
+constexpr Record kSummerPockets[] = {
+    {0, 1.0f, {0x6f772c, 0x6f7728, 0x6f7748}}, {100001, 1.0f, {0x6f7738, 0x6f7738, 0x6f7738}},
+    {100002, 1.0f, {0x6f7768, 0x6f7768, 0x6f7768}}, {100005, 1.0f, {0x6f7758, 0x6f7758, 0x6f7758}},
+    {100006, 1.0f, {0x6f7788, 0x6f7788, 0x6f7788}}, {100007, 1.0f, {0x6f7778, 0x6f7778, 0x6f7778}},
+    {100008, 1.0f, {0x6f77b8, 0x6f77b8, 0x6f77b8}}, {100009, 1.0f, {0x6f77a0, 0x6f77a0, 0x6f77a0}},
+    {100010, 1.0f, {0x6f77d8, 0x6f77d8, 0x6f77d8}}, {100011, 1.0f, {0x6f77c8, 0x6f77c8, 0x6f77c8}},
+    {100012, 1.0f, {0x6f7808, 0x6f77e8, 0x6f7840}}, {100013, 1.0f, {0x6f7820, 0x6f7868, 0x6f7850}},
+    {100014, 1.0f, {0x6f78b0, 0x6f7890, 0x6f78d8}}, {100017, 1.0f, {0x6f78c8, 0x6f7908, 0x6f78f0}},
+    {100018, 1.0f, {0x6f7930, 0x6f7918, 0x6f7970}}, {100019, 1.0f, {0x6f7950, 0x6f79a0, 0x6f7980}},
+    {100020, 1.0f, {0x6f79e8, 0x6f79c8, 0x6f7a10}}, {100021, 1.0f, {0x6f7a00, 0x6f7a38, 0x6f7a28}},
+    {100022, 1.0f, {0x6f7a68, 0x6f7a48, 0x6f7a98}}, {100023, 1.0f, {0x6f7a78, 0x6f7ac8, 0x6f7ab0}},
+    {100024, 1.0f, {0x6f7b00, 0x6f7af0, 0x6f7b38}}, {100025, 1.0f, {0x6f7b18, 0x6f7b68, 0x6f7b48}},
+    {100026, 1.0f, {0x6f7bc0, 0x6f7b90, 0x6f7c10}}, {100027, 1.0f, {0x6f7be8, 0x6f7c48, 0x6f7c28}},
+    {100028, 1.0f, {0x6f7c90, 0x6f7c78, 0x6f7cd0}}, {100029, 1.0f, {0x6f7ca0, 0x6f7cf8, 0x6f7ca0}},
+    {100030, 1.0f, {0x6f7ce0, 0x6f7d20, 0x6f7d10}}, {100031, 1.0f, {0x6f7d48, 0x6f7d30, 0x6f7d70}},
+    {100032, 1.0f, {0x6f7d58, 0x6f7d98, 0x6f7d80}}, {100033, 1.0f, {0x6f7dd0, 0x6f7dc0, 0x6f7e00}},
+    {100034, 1.0f, {0x6f7de0, 0x6f7e30, 0x6f7e10}}, {100036, 1.0f, {0x6f7e78, 0x6f7ea8, 0x6f7e98}},
+    {100038, 1.0f, {0x6f7ed8, 0x6f7ed8, 0x6f7ed8}}, {100039, 1.0f, {0x6f7ec8, 0x6f7ec8, 0x6f7ec8}},
+    {100040, 1.0f, {0x6f7f20, 0x6f7f20, 0x6f7f20}}, {100041, 1.0f, {0x6f7ef0, 0x6f7f58, 0x6f7ef0}},
+    {100042, 1.0f, {0x6f7f30, 0x6f7fa0, 0x6f7f80}}, {100043, 1.0f, {0x6f7fd8, 0x6f7fc8, 0x6f8018}},
+    {100044, 1.0f, {0x6f7ff8, 0x6f8048, 0x6f8028}}, {100045, 1.0f, {0x6f8070, 0x6f8070, 0x6f8070}},
+    {100051, 1.0f, {0x6f8268, 0x6f8258, 0x6f8268}}, {100046, 1.0f, {0x6f8290, 0x6f8290, 0x6f8290}},
+    {100048, 1.0f, {0x6f8280, 0x6f82b8, 0x6f8280}}, {100047, 1.0f, {0x6f82a0, 0x6f82e8, 0x6f82d8}},
+    {100052, 1.0f, {0x6f8310, 0x6f82f8, 0x6f8338}}, {100050, 1.0f, {0x6f83b8, 0x6f8438, 0x6f8408}},
+    {100035, 1.0f, {0x6f7e68, 0x6f7e50, 0x6f7e88}}, {100055, 1.0f, {0x6f8060, 0x6f8060, 0x6f8060}},
+    {100056, 1.0f, {0x6f8090, 0x6f8090, 0x6f8090}}, {100057, 1.0f, {0x6f8080, 0x6f8080, 0x6f8080}},
+    {100058, 1.0f, {0x6f80b0, 0x6f80b0, 0x6f80b0}}, {100060, 1.0f, {0x6f80a0, 0x6f80d0, 0x6f80c0}},
+    {100061, 1.0f, {0x6f80f8, 0x6f80e0, 0x6f8130}}, {100063, 1.0f, {0x6f8108, 0x6f8170, 0x6f8108}},
+    {100066, 1.0f, {0x6f8140, 0x6f81b0, 0x6f8140}}, {100067, 1.0f, {0x6f8198, 0x6f8198, 0x6f8198}},
+    {100068, 1.0f, {0x6f8200, 0x6f81d8, 0x6f8238}}, {100069, 1.0f, {0x6f8228, 0x6f8228, 0x6f8228}},
+    {100072, 1.0f, {0x6f8328, 0x6f8360, 0x6f8328}}, {100073, 1.0f, {0x6f8350, 0x6f8380, 0x6f8370}},
+    {100074, 1.0f, {0x6f83a8, 0x6f8398, 0x6f83f8}},
+};
+
+constexpr Record kLoopers[] = {
+    {0, 1.0f, {0x43dfe4, 0x43dfe0, 0x43e000}}, {100001, 1.0f, {0x43dff0, 0x43dff0, 0x43dff0}},
+    {100002, 1.0f, {0x43e020, 0x43e010, 0x0}}, {100003, 1.0f, {0x43e058, 0x43e048, 0x0}},
+    {100004, 1.0f, {0x43e088, 0x43e068, 0x0}}, {100005, 1.0f, {0x43e0a0, 0x43e0a0, 0x43e0a0}},
+    {100006, 1.0f, {0x43e0b0, 0x43e0b0, 0x43e0b0}}, {100007, 1.0f, {0x43e0c0, 0x43e0c0, 0x43e0c0}},
+    {100008, 1.0f, {0x43e0d0, 0x43e0d0, 0x43e0d0}}, {100009, 1.0f, {0x43e0ec, 0x43e0e0, 0x0}},
+    {100010, 1.0f, {0x43e108, 0x43e108, 0x43e108}}, {100011, 1.0f, {0x43e0f8, 0x43e130, 0x0}},
+    {100012, 1.0f, {0x43e118, 0x43e158, 0x0}}, {100013, 1.0f, {0x43e148, 0x43e180, 0x0}},
+    {100014, 1.0f, {0x43e190, 0x43e190, 0x43e190}}, {100015, 1.0f, {0x43e170, 0x43e1a0, 0x0}},
+    {100016, 1.0f, {0x43e1b8, 0x43e1b8, 0x43e1b8}}, {100017, 1.0f, {0x43e1ac, 0x43e1d0, 0x0}},
+    {100018, 1.0f, {0x43e1c4, 0x43e1f0, 0x0}}, {100019, 1.0f, {0x43e1e0, 0x43e228, 0x0}},
+    {100020, 1.0f, {0x43e238, 0x43e2a8, 0x0}}, {100021, 1.0f, {0x43e3a0, 0x43e418, 0x0}},
+    {100022, 1.0f, {0x43e3f0, 0x43e468, 0x0}}, {100023, 1.0f, {0x43e440, 0x43e4b8, 0x0}},
+    {100025, 1.0f, {0x43e200, 0x43e260, 0x0}}, {100026, 1.0f, {0x43e280, 0x43e2f0, 0x0}},
+    {100027, 1.0f, {0x43e358, 0x43e3c8, 0x0}}, {100028, 1.0f, {0x43e4e0, 0x43e548, 0x0}},
+    {100029, 1.0f, {0x43e490, 0x43e500, 0x0}}, {100030, 1.0f, {0x43e2d0, 0x43e330, 0x0}},
+    {100031, 1.0f, {0x43e310, 0x43e378, 0x0}},
+};
+
 std::span<const Record> recordsOf(LucaGame game) {
     switch (game) {
         case LucaGame::Kanon: return kKanon;
         case LucaGame::Cartagra: return kCartagra;
         case LucaGame::Lunaria: return kLunaria;
         case LucaGame::Air: return kAir;
-        // Where these two keep theirs isn't known: not checked in LOOPERS.exe and SummerPocketsRB.exe.
-        case LucaGame::Loopers:
-        case LucaGame::SummerPocketsRB:
+        case LucaGame::Loopers: return kLoopers;
+        case LucaGame::SummerPocketsRB: return kSummerPockets;
         case LucaGame::Unknown: break;
     }
     return {};

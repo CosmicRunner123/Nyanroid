@@ -34,6 +34,7 @@ struct MusicRules {
         Painted,  // Kanon.exe 0x140083de0, AIR.exe 0x1400844c0: strips of one sheet
         Frames,   // CARTAGRA.exe 0x1400db570: strips of one sheet, frames of another one
         Bars,     // LUNARiA.exe 0x140084090: bars of three cells, as long as the title needs
+        Panel,    // guess, from the pictures alone: SummerPocketsRB.exe's lists of painted titles on one panel
     } rows = Rows::Painted;
     bool titlesPainted = false;            // Painted: a strip of the sheet with the title lies under the text (Kanon.exe)
     int page = 1;                          // its number among the pages of the common look (ExtraLook::open)
@@ -42,10 +43,12 @@ struct MusicRules {
     std::array<int, 3> backgrounds{};
     int cells = 0;                         // the sheet of the strips or bars
     int frames = 0;                        // Frames: the one of the frames
+    std::array<int, 3> barRows{200, 274, 348};  // Bars: where the bar, the one of what plays and the light begin
     int mark = 0;                          // Bars: beside the piece that plays
     int plate = 0;                         // Bars: behind the title at the bottom
     uint64_t unheardText = 0;              // where the exe has what stands for the title of a piece not heard yet
     // ---- the list
+    int rowCount = 6;
     int stepX = 0, stepY = 0, itemWidth = 0, itemHeight = 0;
     int listWidth = 0, listY = 0;          // the list stands in the middle
     int turnY = 0;                         // of the buttons that turn the pages
@@ -107,6 +110,8 @@ private:
     void drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor);        // 0x140083de0, AIR.exe 0x1400844c0
     void drawFramed(ItemSelect::Item& item, ItemSelect::Cursor& cursor);      // CARTAGRA.exe 0x1400db570
     void drawBar(ItemSelect::Item& item, ItemSelect::Cursor& cursor);         // LUNARiA.exe 0x140084090
+    void drawOnPanel(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
+    void drawPanel();
     void drawShown();                          // in LUNARiA.exe 0x140083d30
 
     Engine& engine_;
@@ -123,6 +128,7 @@ private:
     int playing_ = 0;                          // +0xb394: the number of the piece that was chosen
     // Cuts of the sheets. Painted: +0xb4e8 a row, +0xb520 the one that plays, +0xb558 the light of the cursor, +0xb600 the sign
     // beside the one that plays, +0xb638 the titles. Frames: CARTAGRA.exe +0xbbe8, +0xbc90, +0xbc58, -, -, and two more.
+    std::array<std::array<PicturePointer<Image>, 2>, 3> painted_, paintedNow_;  // Rows::Panel, by language: the titles; what plays
     PicturePointer<Image> row_, playingRow_, light_, sign_, titles_;
     PicturePointer<Image> unheardRow_;         // CARTAGRA.exe +0xbbb0
     PicturePointer<Image> frame_;              // CARTAGRA.exe +0xbc20

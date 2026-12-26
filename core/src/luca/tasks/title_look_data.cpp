@@ -22,6 +22,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/image_list.hpp"
+#include "nyan/luca/input.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/exit.hpp"
@@ -238,6 +239,7 @@ private:
     const std::vector<DataTitleRules::Cell>& cellsNow() const;
     const DataTitleRules::Further* furtherNow() const;
     std::u16string newGameScript() const;
+    void turn(int by);
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
 
     DataTitleRules rules_;
@@ -344,11 +346,11 @@ void DataTitleLook::layOut() {
             case Opens::Manual: item.choice.value = 1; break;
             case Opens::NextPage:
                 item.choice.value = kUnset;
-                item.onDecided = [&list](ItemSelect::Item&) { list.turnByNumber(1, false); };
+                item.onDecided = [this](ItemSelect::Item&) { turn(1); };
                 break;
             case Opens::FirstPage:
                 item.choice.value = kUnset;
-                item.onDecided = [&list](ItemSelect::Item&) { list.turnByNumber(-1, false); };
+                item.onDecided = [this](ItemSelect::Item&) { turn(-1); };
                 break;
             case Opens::Nothing:
                 // TODO SummerPocketsRB.exe: the records (the game's task RecordList). The entry is seen and can't be chosen.
@@ -361,6 +363,14 @@ void DataTitleLook::layOut() {
     }
 
     for (const auto& page : list.pages) page->layout.wrapX = 0;
+    if (rules_.arrows == 0 && list.pages.size() > 1) {
+        // guess: Cancel goes back to the first page, as in LUNARiA.exe 0x14031e000.
+        list.pages[1]->takesOver = [this](ItemSelect::Page&) {
+            if (!engine_.input->keys.isPressed(bit(Key::Cancel)) && !engine_.input->mouse.right.clicked()) return false;
+            title_.list.turnByNumber(-1, true);
+            return true;
+        };
+    }
     list.pageWidth = title_.width;
     if (rules_.arrows != 0) {
         list.cursorTurnsPages = true;
@@ -387,6 +397,12 @@ void DataTitleLook::layOut() {
 }
 
 // guess: Kanon.exe 0x140324110; without a picture that glows, the lit look alone.
+// By an entry: the choice has ended the list, so it begins anew (as LUNARiA.exe 0x14031db60).
+void DataTitleLook::turn(int by) {
+    title_.list.turnByNumber(by, false);
+    title_.list.start();
+}
+
 void DataTitleLook::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const auto strength = [&] { return (item.usable ? item.alpha : item.greyAlpha).now(engine_) * item.page->drawnAlpha / 255; };
     if (item.index != cursor.item || !item.over) {

@@ -5,8 +5,6 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int kBackground = 60014, kParts = 60011, kTitles = 60049;
-constexpr int kTitleWidth = 440, kTitleHeight = 100;
 constexpr int kSign = 64001, kSignWide = 64007;  // on a screen 1280 wide, or not
 
 }  // namespace
@@ -20,17 +18,21 @@ void ExtraLook::openLunaria(ImageList& front, int number) {
         return made ? front.track(*made) : PicturePointer<Image>();
     };
     if (number > 0) {
-        background = opened(kBackground);
+        background = opened(rules_.simple[0]);
         if (background) background->show();
-        parts = opened(kParts);
-        bigTitle = opened(kTitles);
-        bigTitleBelow = opened(kTitles);
+        parts = opened(rules_.simple[1]);
+        bigTitle = opened(rules_.simple[2]);
+        bigTitleBelow = opened(rules_.simple[2]);
         const auto cut = [&](PicturePointer<Image>& title, int y) {
-            if (title) title->setPart(0.0f, static_cast<float>(y), 0.0f, static_cast<float>(number * kTitleHeight), kTitleWidth, kTitleHeight);
+            if (title) title->setPart(0.0f, static_cast<float>(y), 0.0f, static_cast<float>(number * rules_.titleHeight), rules_.titleWidth, rules_.titleHeight);
         };
         cut(bigTitle, 0);
         cut(bigTitleBelow, services_.height);
         if (bigTitle) bigTitle->show();
+    }
+    if (services_.game == LucaGame::Loopers) {  // the numbers are cut out of the parts, too; it has no sign
+        list = parts;
+        return;
     }
     sign = opened(services_.width == 1280 ? kSign : kSignWide);
     if (sign) sign->params.color.fill(0xffc8c8c8);

@@ -27,6 +27,9 @@ struct ExtraLookRules {
     std::array<int, 6> stripPart{};
     // The last one: as the screen is 1280 wide, or not.
     std::array<int, 2> sign{};
+    // openLunaria(): background, parts, titles; a title's size.
+    std::array<int, 3> simple{60014, 60011, 60049};
+    int titleWidth = 440, titleHeight = 100;
 };
 ExtraLookRules extraLookRulesFor(LucaGame game);
 

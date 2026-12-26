@@ -29,7 +29,7 @@ namespace nyan::luca {
 namespace {
 
 constexpr int kFirstMusic = 100000;   // the archive's numbers begin behind it (0x140f5b3c4)
-constexpr int kColumns = 2, kRows = 6;
+constexpr int kColumns = 2;
 
 constexpr int kBackHint = 0;
 constexpr uint64_t kBackKeys = 0x4000;       // the hint's picture
@@ -48,7 +48,10 @@ constexpr int kLongTitlesFrom = 25;          // LUNARiA.exe 0x140084090: their b
 
 // The bars of LUNARiA.exe, 0x140081be0: left end, middle, right end.
 constexpr std::array<Parts::Cell, 3> barAt(int16_t y) { return {{{0, y, 40, 74}, {200, y, 40, 74}, {808, y, 40, 74}}}; }
-constexpr std::array<Parts::Cell, 3> kBar = barAt(200), kBarPlaying = barAt(274), kBarLight = barAt(348);
+
+// Data: SummerPocketsRB.exe's painted lists: titles in rows of 72, and in rows of 90 with who wrote them; the 45 of the first game
+// behind a first row for one not heard yet, then 15 more in pictures of their own. Each picture is there in three languages.
+constexpr int kPanelX = 76, kPanelY = 118, kPanelFirst = 45;
 
 Engine& checked(Engine& engine) {
     if (!engine.tasks) fail("Luca System: a page of music without a task list");
@@ -112,6 +115,7 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.secondChannel = true;
             break;
         case LucaGame::Lunaria:  // 0x140082160, 0x140081ed0
+        case LucaGame::Loopers:  // guess: the same page, its pictures have the same names and nearly the same cells
             rules.rows = MusicRules::Rows::Bars;
             rules.page = 2;
             rules.files = {60044, 60045, 60008, 60009};
@@ -139,6 +143,14 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.trophy = 13;
             rules.languageKey = true;
             rules.showsCredits = true;
+            if (game == LucaGame::Loopers) {  // Data: the pictures; not checked in LOOPERS.exe
+                rules.files = {60030, 60031};
+                rules.cells = 60033;
+                rules.barRows = {200, 348, 274};
+                rules.mark = 60030;
+                rules.plate = 60031;
+                rules.unheardText = 0x1404435d8;
+            }
             break;
         case LucaGame::Air:  // 0x140082ca0, 0x140082b50
             painted();
@@ -151,8 +163,7 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.languageKey = true;
             break;
         case LucaGame::Kanon:  // 0x1400822d0, 0x1400821f0
-        case LucaGame::SummerPocketsRB:  // guess, as Kanon.exe: not checked in SummerPocketsRB.exe
-        case LucaGame::Loopers:          // has another class
+        case LucaGame::SummerPocketsRB:  // guess, as Kanon.exe but for the look: not checked in SummerPocketsRB.exe
         case LucaGame::Unknown:
             painted();
             rules.titlesPainted = true;
@@ -163,6 +174,25 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.textColour = 0xff4a4a4a;
             rules.unheardColour = 0x50000000;
             rules.trophy = 13;
+            if (game == LucaGame::SummerPocketsRB) {
+                rules.rows = MusicRules::Rows::Panel;
+                rules.page = 0;
+                rules.titlesPainted = rules.drawsPageNumber = false;
+                rules.files = {60085, 60078, 60081};
+                rules.backgrounds = {};
+                rules.cells = 60085;
+                rules.unheardText = 0x1406e1868;
+                rules.rowCount = 9;
+                rules.stepX = 884;
+                rules.stepY = 74;
+                rules.itemWidth = 884;
+                rules.itemHeight = 72;
+                rules.listWidth = 1768;
+                rules.listY = 220;
+                rules.turnY = 385;
+                rules.pageMarks = rules.languageKey = true;
+                rules.textColour = rules.unheardColour = 0;
+            }
             break;
     }
     return rules;
@@ -180,7 +210,7 @@ float Music::gainOf(int tenths) { return std::pow(10.0f, static_cast<float>(tent
 void Music::init() {
     const LucaExe exe = engine_.exe ? identifyExe(*engine_.exe) : LucaExe{};
     // Without the exe's table the page stays empty; MAIN says so if somebody opens it.
-    if (!exe.knownBuild || exe.game == LucaGame::SummerPocketsRB || exe.game == LucaGame::Loopers) return;
+    if (!exe.knownBuild) return;
     pieces_ = listedMusicTracks(engine_);
     if (musicRules_.unheardText != 0) unheardTitle_[0] = utf8ToUtf16(engine_.exe->string(musicRules_.unheardText));
     count_ = static_cast<int>(pieces_.size());
@@ -328,6 +358,19 @@ void Music::openPictures() {
             mark_ = open(itemPictures_, musicRules_.mark);
             plate_ = open(pictures_, musicRules_.plate);
             break;
+        case MusicRules::Rows::Panel: {
+            plate_ = cut(pictures_, cells, 0.0f, 1768.0f, 770.0f);
+            row_ = cut(pictures_, cells, 770.0f, 884.0f, 72.0f);
+            light_ = cut(pictures_, cells, 842.0f, 884.0f, 72.0f);
+            sign_ = cut(itemPictures_, cells, 914.0f, 884.0f, 72.0f);
+            for (int language = 0; language < 3; ++language) {
+                auto& titles = painted_[static_cast<size_t>(language)];
+                titles = {open(pictures_, 60078 + language), open(pictures_, 60081 + language)};
+                auto& lines = paintedNow_[static_cast<size_t>(language)];
+                lines = {open(pictures_, 60072 + language), open(pictures_, 60075 + language)};
+            }
+            break;
+        }
     }
     look_.hints[ExtraLook::kRight].add(kBackHint, kBackKeys, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
     if (musicRules_.rows == MusicRules::Rows::Bars) look_.hints[ExtraLook::kRight].setColours(0xffd7462d, 0xffd7462d);
@@ -369,6 +412,7 @@ void Music::addPiece(int index) {
             case MusicRules::Rows::Painted: return drawItem(one, cursor);
             case MusicRules::Rows::Frames: return drawFramed(one, cursor);
             case MusicRules::Rows::Bars: return drawBar(one, cursor);
+            case MusicRules::Rows::Panel: return drawOnPanel(one, cursor);
         }
     };
 }
@@ -380,7 +424,7 @@ void Music::addItems() {
     list_.next.arrangement = ItemSelect::kColumns;
     list_.next.skipsGaps = 0;
     list_.next.columns = kColumns;
-    list_.next.rows = kRows;
+    list_.next.rows = rules.rowCount;
     list_.next.itemWidth = rules.itemWidth;
     list_.next.itemHeight = rules.itemHeight;
     list_.next.stepX = rules.stepX;
@@ -550,10 +594,11 @@ void Music::drawBar(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const Image* const sheet = cells_.get();
     if (sheet && sheet->texture) {
         const auto bar = [&](const std::array<Parts::Cell, 3>& cells, int alpha) { engine_.parts->bar(*sheet->texture, cells, left, top, length, alpha); };
-        bar(kBar, 255);
+        const std::array<int, 3>& rows = musicRules_.barRows;
+        bar(barAt(static_cast<int16_t>(rows[0])), 255);
         // (Row +0xb670 of one not heard yet is the same bar as +0xb590; the light of the one that plays the same as the other's.)
-        if (!item.hidden && item.usable && plays) bar(kBarPlaying, 255);
-        if (under(item, cursor)) bar(kBarLight, list_.glow(cursor));
+        if (!item.hidden && item.usable && plays) bar(barAt(static_cast<int16_t>(rows[1])), 255);
+        if (under(item, cursor)) bar(barAt(static_cast<int16_t>(rows[2])), list_.glow(cursor));
     }
     if (plays) drawAt(mark_, left + 4, top);
     for (ItemSelect::Caption* caption : {&item.caption, &item.caption2}) {
@@ -561,6 +606,36 @@ void Music::drawBar(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
         caption->shiftY = musicRules_.shiftY;
     }
     list_.drawItemText(item);
+}
+
+// Rows::Panel.
+void Music::drawOnPanel(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
+    const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
+    const bool open = !item.hidden && item.usable;
+    const bool plays = open && item.choice.value2 == playing_;
+    if (plays) drawAt(row_, left, top);
+    if (under(item, cursor)) drawAt(light_, left, top, list_.glow(cursor));
+    const int number = open ? item.choice.value : -1;
+    const bool later = number >= kPanelFirst;
+    if (Image* const titles = painted_[static_cast<size_t>(engine_.language)][later ? 1 : 0].get()) {
+        titles->setSource(0.0f, static_cast<float>((later ? number - kPanelFirst : number + 1) * 72), 884.0f, 72.0f);
+        titles->setPlace(left, top);
+        titles->drawRect();
+    }
+    if (plays) drawAt(sign_, left, top);
+}
+
+void Music::drawPanel() {
+    drawAt(plate_, kPanelX, kPanelY);
+    const auto found = std::find_if(pieces_.begin(), pieces_.end(), [this](const MusicTrack& one) { return one.number != 0 && one.number == playing_; });
+    if (found == pieces_.end()) return;
+    const int number = static_cast<int>(found - pieces_.begin());
+    const bool later = number >= kPanelFirst;
+    if (Image* const line = paintedNow_[static_cast<size_t>(engine_.language)][later ? 1 : 0].get()) {
+        line->setSource(0.0f, static_cast<float>((later ? number - kPanelFirst : number + 1) * 90), 1768.0f, 90.0f);
+        line->setPlace(kPanelX, kPanelY);
+        line->drawRect();
+    }
 }
 
 // In LUNARiA.exe 0x140083d30: the piece that plays, who wrote it and who sings it.
@@ -589,6 +664,7 @@ void Music::drawShown() {
 void Music::draw(DrawStep step) {
     if (step != DrawStep::Menu || !shown_) return;
     pictures_.draw();
+    if (musicRules_.rows == MusicRules::Rows::Panel) drawPanel();
     list_.draw(255);
     if (musicRules_.showsCredits) {
         drawAt(plate_, 0, 766);

@@ -119,8 +119,28 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
             rules.thumb.sidewaysX = 5, rules.thumb.sidewaysWithBothX = 20, rules.thumb.sidewaysY = -5;
             rules.thumb.upDownX = -6, rules.thumb.upDownY = 5;
             rules.thumb.marksGrow = true;
+            if (services.game != LucaGame::Loopers) break;
+            // Data: where its picture of the parts, laid out as LUNARiA.exe's, has them.
+            rules.thumb.sheet = rules.thumb.digitSheet = -1;
+            rules.thumb.back = {0, 496, 526, 302};
+            rules.thumb.over = {526, 496, 526, 302};
+            rules.thumb.glow = {0, 798, 526, 302};
+            rules.thumb.special = {526, 798, 526, 302};
+            rules.thumb.specialPictures.clear();
+            rules.thumb.width = 512, rules.thumb.height = 288;
+            rules.thumb.digit = {21, 1363, 28, 38};
+            rules.thumb.digitsX = 0x1a0, rules.thumb.digitsY = 0xee;
+            rules.thumb.step = 0x1c, rules.thumb.stepAfterStroke = rules.thumb.stroke = 0x15;
             break;
         case LucaGame::SummerPocketsRB:  // guess: as Kanon.exe, a month older. Not checked in SummerPocketsRB.exe
+            if (known) rules.scrolling = {{Name{0x1406e1480}, 1}, {Name{0x1406e1488}, 2}, {Name{0x1406e1490}, 3}};
+            rules.number = {0x52, 0x62, 0x35, 0xa9, 0x47, 0xde, 0x7c, 0x47};
+            rules.thumb.shift = -12;
+            rules.thumb.digitsX = 0x120, rules.thumb.digitsY = 0xaa;
+            rules.thumb.digitSheet = 60053;
+            rules.thumb.digit = {28, 0, 30, 38};
+            rules.thumb.step = 0x1f, rules.thumb.stepAfterStroke = 0x1a, rules.thumb.stroke = 0x1a;
+            break;
         case LucaGame::Unknown:
             break;
     }
@@ -351,6 +371,10 @@ void CGGallery::draw(DrawStep step) {
     if (step != DrawStep::Scene || !ready_) return;
     basePictures_.draw();
     pictures_.draw();
+    if (Image* const heading = headings_[static_cast<size_t>(engine_.language)].get()) {
+        heading->setPlace(galleryRules_.headingX, height + galleryRules_.headingY);
+        heading->drawRect();
+    }
     tabs_.draw(255);
     list_.draw(255);
     drawSeen(pageRules_.seenX, 0, pageRules_.seenGroup);
@@ -445,7 +469,7 @@ void CGGallery::drawScrollSigns(int x, int y) {
 
 // The name of a slot's thumbnail, or (number from 0) of one of its pictures'. The numbers in the names begin with 1.
 std::string CGGallery::thumbFileName(int tab, int slot, int number) const {
-    std::string name = engine_.exe->string(number < 0 ? galleryRules_.thumbName : galleryRules_.thumbOfSetName);
+    std::string name = thumbFormat(number >= 0);
     for (const int value : {tab + firstPage_ + 1, slot + 1, number + 1}) {
         const size_t percent = name.find('%');
         if (percent == std::string::npos) break;
@@ -542,6 +566,7 @@ void CGGallery::drawThumb(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     drawAt(cuts ? thumbBack_.get() : titles_.get(), x + look.shift, y + look.shift);
     // (Then a second picture at 90 of 255, +0x97f0, LUNARiA.exe +0x98e0. No exe opens one.)
     const bool there = !item.hidden && item.usable;
+    if (!there && tab >= 0 && static_cast<size_t>(tab) < closed_.size()) drawAt(closed_[static_cast<size_t>(tab)].get(), x + look.shift, y + look.shift);
     if (there && item.normal) {
         if (look.width != 0) item.normal->setSize(look.width, look.height);
         item.normal->draw(255);
