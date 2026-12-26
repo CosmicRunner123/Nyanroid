@@ -48,6 +48,16 @@ ExitRules exitRulesFor(LucaGame game) {
             rules.question = {0x14048ec10, 0x14048ebe8, 0x14048ec38};
             rules.unsavedQuestion = {0x14048eb00, 0x14048eba0, 0x14048eb60};
             break;
+        // Data: Kanon.exe's texts, each once in both exes. guess: asked as there; not checked in LOOPERS.exe, not checked in
+        // SummerPocketsRB.exe.
+        case LucaGame::Loopers:
+            rules.question = {0x140439b20, 0x140439b48, 0x140439b70};
+            rules.unsavedQuestion = {0x140439a40, 0x140439aa0, 0x140439ae8};
+            break;
+        case LucaGame::SummerPocketsRB:
+            rules.question = {0x1406f2280, 0x1406f2258, 0x1406f22a8};
+            rules.unsavedQuestion = {0x1406f2170, 0x1406f2210, 0x1406f21d0};
+            break;
         default: break;
     }
     return rules;
