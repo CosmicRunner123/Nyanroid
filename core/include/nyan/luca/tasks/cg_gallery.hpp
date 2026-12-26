@@ -331,7 +331,7 @@ private:
     int tab_ = 0;                              // +0xfa44
     int viewedNumber_ = 0;                     // +0xfc88: of the viewer's picture in its slot, from 0
     EvScroll scroll_;                          // +0xfc90, task "EvScroll"
-    int music_ = 0;                            // +0x10d78: chosen in BGMSelect; 0 = the page's, below 0 = none
+    int music_ = -1;                           // +0x10d78: chosen in BGMSelect; 0 = none ("Off"), below 0 = the title's, as it is made (0x14006cc9e)
     // The signs of the viewer: whole when a picture comes, gone a second and a half later (prepareDraw()).
     Fader<int> numberSign_;                    // +0x10d80: the picture's number, if the slot has more than one
     Fader<int> sidewaysSign_;                  // +0x10e10: it scrolls sideways
