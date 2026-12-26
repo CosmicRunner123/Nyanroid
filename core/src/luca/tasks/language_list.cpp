@@ -55,7 +55,7 @@ LanguageListRules languageListRulesFor(LucaGame game) {
             rules.boxSize = 52;
             rules.boxRight = 4;
             rules.boxColour = 0xff808080;
-            rules.tickPicture = 64047;
+            rules.tickPicture = 64048;
             rules.tickRight = 8;
             rules.tickColour = 0xff72e205;
             rules.titleSize = {48, 44, 48};
@@ -300,7 +300,7 @@ void LanguageList::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     if (engine_.options->languageShown[static_cast<size_t>(item.index)]) {
         if (tick_.stateNow() == -1) tick_.load();
         tick_.setPlace(width * rules_.tickRight / 1280 + markX, boxY - width * 4 / 1280);
-        tick_.params.color.fill(rules_.tickColour);
+        tick_.color.fill(rules_.tickColour);
         tick_.drawRect();
     }
     list_.drawCaption(item, item.caption);

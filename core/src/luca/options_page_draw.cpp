@@ -686,7 +686,9 @@ void OptionsPage::drawName(Row& row, int y) {
     const float height = number(size);
     float width = height * row.nameStretch[l];
     uint32_t colour = layout.look.name[row.joined ? 1 : 0];
-    const std::u16string &name = inLanguage(row.name, language()), &help = inLanguage(row.help, language());
+    // The second line is there in English alone: the exes give an empty text for the others (Kanon.exe 0x1404843fc,
+    // CARTAGRA.exe 0x1404ef51c, LUNARiA.exe 0x140480bbc, AIR.exe 0x14047b20c), which counts as one (0x14017d190).
+    const std::u16string &name = inLanguage(row.name, language()), &help = row.help[l];
     int down = (row.height - size) / 2 + row.down[l] + y;
     // With a second line both stand in the middle; the exe takes the space between characters for the one between lines.
     const auto downOfTwo = [&] { return ((row.height - (size + spacing) * 2) + spacing) / 2 + row.down[l] + y; };

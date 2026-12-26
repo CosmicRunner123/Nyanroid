@@ -7,6 +7,7 @@
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
+#include "nyan/luca/tasks/chapter_select.hpp"
 #include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/manual.hpp"
@@ -121,7 +122,7 @@ void SystemMenu::init() {
     tasks().add(engine_.saveLoad(), "task::SaveLoad");
     tasks().add(engine_.optionsMenu(), "task::Options");
     tasks().add(engine_.manual(), "task::Manual");
-    // TODO: LUNARiA.exe 0x140312e10 also adds "task::ChapterSelect", its icon's task; the engine has no such class yet.
+    if (rules_.chapterSelect) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // LUNARiA.exe 0x140312e10
 }
 
 // Kanon.exe 0x1403151a0, CARTAGRA.exe 0x14037d1f0.
@@ -183,9 +184,10 @@ void SystemMenu::addEntries() {
         int voice;  // the menus' voice, after the wait
     };
     Task& saves = engine_.saveLoad();
-    std::vector<Source> sources{{Entry::Save, &saves, 0, 10}, {Entry::Load, &saves, 1, 11}};
-    // Without its task the icon can't be chosen, as in the exe (TODO, see init()).
-    if (rules_.chapterSelect) sources.push_back({Entry::ChapterSelect, nullptr, -1, 0});
+    std::vector<Source> sources;
+    sources.reserve(9);
+    sources = {{Entry::Save, &saves, 0, 10}, {Entry::Load, &saves, 1, 11}};
+    if (rules_.chapterSelect) sources.push_back({Entry::ChapterSelect, &engine_.chapterSelect(), -1, 0});
     sources.insert(sources.end(), {{Entry::Options, &engine_.optionsMenu(), -1, 7},
                                    {Entry::Title, &engine_.backToTitle(), -1, 8},
                                    {Entry::QuickSave, &saves, 2, 0},

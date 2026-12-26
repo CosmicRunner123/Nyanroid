@@ -447,7 +447,7 @@ void loaderTests() {
     // Room: files nobody keeps go, the one used longest ago first. A picture of 32 bits takes 16 * 8 * 4 + its palette.
     Bench b;
     const size_t one = 16 * 8 * 4 + 0x400;
-    Loader loader(b.services, {.threads = 0, .pictureBytes = 4 * one});
+    Loader loader(b.services, {.threads = 0, .pictureBytes = 4 * one, .packedBytes = 0});
     for (int i = 0; i < 24; i += 2) {
         loader.request(FileKind::Images, kFirstPicture + i);
         loader.frame();
@@ -457,6 +457,23 @@ void loaderTests() {
     CHECK(loader.bytes() <= 4 * one);
     CHECK(!loader.loaded(FileKind::Images, kFirstPicture));
     CHECK(loader.loaded(FileKind::Images, kFirstPicture + 22));
+
+    // With room for the files as they are packed, what was read once is there at once.
+    Loader keeper(b.services, {.threads = 0, .pictureBytes = 4 * one});
+    CHECK(!keeper.loaded(FileKind::Images, kFirstPicture));
+    for (int i = 0; i < 24; i += 2) {
+        keeper.request(FileKind::Images, kFirstPicture + i);
+        for (int frame = 0; frame < 3; ++frame) keeper.frame();
+    }
+    CHECK(keeper.bytes() <= 4 * one);
+    CHECK(keeper.loaded(FileKind::Images, kFirstPicture));
+    CzImage into;
+    const auto again = keeper.get(FileKind::Images, kFirstPicture);
+    CHECK(again && again->image(into) != nullptr);
+    keeper.forget(FileKind::Images, kFirstPicture + 2);
+    CHECK(!keeper.loaded(FileKind::Images, kFirstPicture + 2));
+    keeper.dropUnused();
+    CHECK(!keeper.loaded(FileKind::Images, kFirstPicture));
 }
 
 // ---- texture store ----------------------------------------------------------------------------------------------------

@@ -317,7 +317,7 @@ void ShortcutMenuMinimum::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cu
               {u"\u25a1", u"", u""});
     if (switches()[item.index] != 0) {
         tick_.setPlace(markX, markY);
-        tick_.params.color.fill(0xffffffff);
+        tick_.color.fill(0xffffffff);
         tick_.drawRect();
     }
     // The strip of the picture that the message window has for its shortcuts (0x14128e2f0): 0x1400d45d0, 0x14016eb50. The

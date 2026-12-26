@@ -32,7 +32,7 @@ struct Watch final : TimeSource {
     void sleep(int) override {}
 };
 
-// A page, child of the first task as all of a game's are, and a second one that was opened from it. The second one is the running task.
+// The program, a page of it and a second one that was opened from the page. The second one is the running task.
 struct Bench {
     Watch watch;
     FrameClock clock{watch};
@@ -103,6 +103,26 @@ void strips() {
     CHECK_EQ(slideRulesFor(LucaGame::Cartagra).strip, 42);  // 0x1405859f8
 }
 
+// A page of the program itself comes in alone: nothing else of the program moves.
+void fromTheProgram() {
+    Bench b;
+    b.tasks.setCurrent(&b.root);
+    SlideScreen slide(b.services);
+    slide.slideIn(0);
+    CHECK(slide.parentIsRoot && slide.parent == nullptr && slide.task == &b.root);
+    b.frame();
+    slide.step(true);
+    CHECK_EQ(b.app.y(), 0.0f);
+    CHECK_EQ(b.root.y(), 660.0f);
+    b.settle(slide);
+    CHECK_EQ(b.app.y(), 0.0f);
+    CHECK_EQ(b.root.y(), 0.0f);
+    slide.slideOut();
+    b.settle(slide);
+    CHECK_EQ(b.app.y(), 0.0f);
+    CHECK(b.root.y() >= 720.0f);
+}
+
 // Twelve frames of 1/12 of the screen each; the page behind moves up, the new one stands one screen below it.
 void slidingIn() {
     Bench b;
@@ -136,7 +156,7 @@ void slidingIn() {
     CHECK_EQ(b.root.y(), 0.0f);
 }
 
-// A page without one behind it moves itself, not the first task, which is everybody's parent.
+// A page without one behind it moves itself.
 void slidingInAsTheFirst() {
     Bench b(LucaGame::Lunaria, 1920, 1080);
     b.tasks.setCurrent(&b.root);
@@ -147,7 +167,6 @@ void slidingInAsTheFirst() {
     b.frame();
     slide.step(true);
     CHECK_EQ(b.root.y(), 990.0f);  // 1080 - 1080 / 12
-    CHECK_EQ(b.app.y(), 0.0f);
     b.settle(slide);
     CHECK_EQ(b.root.y(), 0.0f);
     slide.slideOut();
@@ -306,6 +325,7 @@ namespace luca_tests {
 void slideScreenTests() {
     strips();
     slidingIn();
+    fromTheProgram();
     slidingInAsTheFirst();
     slidingInAlone();
     deeper();
