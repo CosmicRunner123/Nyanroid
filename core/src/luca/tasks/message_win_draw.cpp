@@ -229,7 +229,7 @@ void MessageWin::askToJump() {
     }
     if (marks_.mayBeSaved != 0 && !marks_.skipping && !engine_.tasks->anyTask(TaskRule::NoSaving) &&
         script.variable(kVarRunsBehindDialogs) == 0 && scrollIdle() && question == kNoQuestion && !quiet && !script.mayShorten() &&
-        endsIn == 0 &&
+        endsIn == 0 && !(rules_.backNeedsWait && endsWithoutWait()) &&
         ((flickCounts() && ((options.swipeReversed == 0 && input.pointers.flicksRight()) ||
                             (options.swipeReversed == 1 && input.pointers.flicksLeft()))) ||
          keys.isPressed(Action::JumpForward) || asked.jumpForward != 0 ||

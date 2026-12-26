@@ -84,8 +84,8 @@ struct MessageWinRules {
     // No question for a jump while a key for the fastest skipping or rewinding is held. All but Kanon.exe: CARTAGRA.exe 0x14023a870,
     // LUNARiA.exe 0x1401d4290, AIR.exe 0x1401dc170.
     bool fastKeysStopJumps = false;
-    // Going back needs an undo step (not only one that is kept ready) and a message that waits, or that is followed by a text.
-    // AIR.exe 0x1401dc170 with 0x1401e35c0.
+    // Going back needs an undo step (not only one that is kept ready), and both jumps a message that waits, or that is followed
+    // by a text. AIR.exe 0x1401dc170 with 0x1401e35c0.
     bool backNeedsWait = false;
     // A question for a jump ends skipping first, and "next choice" may have a question of the script's own: string variable 4.
     // CARTAGRA.exe 0x14023b760, 0x14023bc80.
