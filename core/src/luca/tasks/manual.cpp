@@ -158,6 +158,9 @@ int ManualChapters::same(int page, const ManualChapters& other) const {
 Manual::Manual(Engine& engine)
     : Task(*engine.tasks), engine_(engine), rules_(manualRulesFor(engine.game)), leftHints_(engine), rightHints_(engine), slide_(engine), images_(engine) {
     for (auto& list : lists_) list = std::make_unique<ItemSelect>(engine);
+    // Kanon.exe 0x1401c0660, CARTAGRA.exe 0x140222320, LUNARiA.exe 0x1401bd620, AIR.exe 0x1401c5460.
+    rule(TaskRule::NoSkipping) = true;     // +0xda8
+    rule(TaskRule::KeepsAutoMode) = true;  // +0xdb8
 }
 
 Manual::~Manual() = default;

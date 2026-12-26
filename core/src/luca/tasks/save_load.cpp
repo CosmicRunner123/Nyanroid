@@ -222,7 +222,13 @@ SaveLoad::SaveLoad(Engine& engine)
       scene_(engine),
       frozen_(engine),
       cache_(*engine.files),
-      threads_(cache_) {}
+      threads_(cache_) {
+    // Kanon.exe 0x1401c5520, CARTAGRA.exe 0x140227610, LUNARiA.exe 0x1401c2750, AIR.exe 0x1401ca540. A load ends all tasks but
+    // this one, which shows it.
+    survivesEndAll = true;                 // +0xda5
+    rule(TaskRule::NoSkipping) = true;     // +0xda8
+    rule(TaskRule::HoldsScene) = true;     // +0xdaf
+}
 
 SaveLoad::~SaveLoad() { threads_.finish(); }
 

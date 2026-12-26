@@ -199,7 +199,7 @@ MessageLog::MessageLog(Engine& engine)
     holdsLoader = true;                     // +0xd9
     rule(TaskRule::MouseFlicks) = true;     // +0xdb6
     rule(TaskRule::KeepsAutoMode) = true;   // +0xdb8
-    // TODO: the exe also sets +0xdba, which Task has no name for (the system menu sets it, too).
+    // (The exe also sets +0xdba, as in the system menu; nothing reads it.)
     holdsFrames_ = pageRules_.holdsFrames;  // +0x38b4
     touchX_ = touchWidth_ = -1;             // +0x38c0
     guide_ = engine.style->guide;           // +0xc78 to +0xd30, Kanon.exe 0x1400c4690
