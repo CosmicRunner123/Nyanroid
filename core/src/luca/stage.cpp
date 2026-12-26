@@ -179,7 +179,8 @@ public:
     void decide(bool on) override { e.script().marks.emptyTexts = on ? 1 : 0; }
     void endSkipping() override {
         Script& s = e.script();
-        const int mode = s.marks.runMode;
+        // Whatever mode ran, the next message is to be whole (a truth value in the exes: Kanon.exe 0x1401ba450).
+        const int mode = s.marks.runMode != RunMarks::kNone ? RunMarks::kNextWhole : RunMarks::kNone;
         s.stopSkipping();
         s.setRunMode(mode);
         s.marks.finishText = mode;

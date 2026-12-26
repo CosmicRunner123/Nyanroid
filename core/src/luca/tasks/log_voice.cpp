@@ -341,6 +341,7 @@ void LogVoice::menus() {
 
     const bool systemMenu = input.keys.isPressedAlone(Action::SystemMenu) || (input.pointers.flicksUp() && noKeyHeld) || menuButton();
     if (rules_.menusAsk ? !noMenus() && context.read(kNoSystemMenu) == 0 && (systemMenu || stage->takeMenuWish()) : systemMenu) {
+        if (rules_.menusAsk) stage->takeMenuWish();  // however it was asked for, the wish is fulfilled
         stage->systemMenu().start();
         return;
     }
