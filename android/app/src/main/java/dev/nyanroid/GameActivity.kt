@@ -106,7 +106,7 @@ class GameActivity : Activity() {
                     }
                 }
 
-                override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {}
+                override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = NativeBridge.surfaceChanged()
 
                 override fun onDrawFrame(gl: GL10?) {
                     // Read the handle once: the UI thread zeroes it when finishing (destroy is

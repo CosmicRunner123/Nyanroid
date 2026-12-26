@@ -286,6 +286,7 @@ struct Device {
     int buffers = 5;
     double wakeLateMs = 0.3;
     bool feedback = true, drawnKnown = true;
+    bool leavesOut = false;                  // a late picture is never shown where the next one is ready too (Android 11-)
     double phaseError = 0;                   // the refreshes less where the system says they are, in refreshes
 };
 
@@ -299,7 +300,7 @@ std::vector<Shown> present(const Device& d, double seconds) {
     PresentPlan plan;
     DisplayClock clock;
     clock.start(at(0));
-    struct Drawn { double begun, meant, buffer, done, shown; };
+    struct Drawn { double begun, meant, buffer, done, shown; bool leftOut = false; };
     std::vector<Drawn> all;
     std::vector<Shown> out;
     std::vector<double> refreshes;
@@ -321,7 +322,7 @@ std::vector<Shown> present(const Device& d, double seconds) {
             const Drawn& r = all[reported];
             PresentPlan::Report report{at(r.begun), at(r.meant), {}, {}, {}};
             if (d.drawnKnown) report.done = at(r.done), report.buffer = at(r.buffer);
-            if (d.feedback) report.shown = at(r.shown);
+            if (d.feedback && !r.leftOut) report.shown = at(r.shown);
             plan.report(report);
         }
         CHECK(plan.known(at(now)));
@@ -338,6 +339,14 @@ std::vector<Shown> present(const Device& d, double seconds) {
         const double p = refreshes[i] - refreshes[i - 1];
         while (refreshes[i] < r.meant - 0.5 * p || (k && refreshes[i] < all[k - 1].shown + 0.5 * p)) ++i;
         r.shown = refreshes[i];
+        if (d.leavesOut && k) {
+            Drawn& before = all[k - 1];
+            const double there = before.shown + 0.5 * p;
+            if (before.shown > before.meant + 0.5 * p && r.done + d.compose <= before.shown && r.meant <= there) {
+                before.leftOut = true;
+                r.shown = before.shown;
+            }
+        }
         out.push_back({r.begun, r.meant, r.shown, step, plan.lead()});
         all.push_back(r);
         now = drawn;
@@ -467,6 +476,19 @@ void testPlanTrouble() {
         CHECK(std::abs(all[500].step - (all[500].shown - all[499].shown)) < 0.6 * p);
         CHECK(all[500].step > 7.4);
     }
+    // A picture left out gives its buffer back together with another's. That is not taken for fewer buffers for good: the
+    // pictures come one a refresh again.
+    for (const double hz : {60.0, 90.0, 120.0}) {
+        Device d;
+        d.hz = hz;
+        d.leavesOut = true;
+        d.gpu = [hz](int) { return 0.6 / hz; };
+        d.compose = d.told + 1.3 / hz;
+        const Seen s = look(present(d, 60), hz, 3);
+        say("left out", hz, s);
+        CHECK(s.wrong <= 20);
+        CHECK(s.pictures > 0.995 * 57 * hz);
+    }
     // The display changes its rate: followed as soon as it is told, a fifth of a second later here.
     Device d;
     d.rate = [](double t) { return t < 10 ? 120.0 : t < 20 ? 60.0 : t < 30 ? 90.0 : 120.0; };
@@ -478,6 +500,17 @@ void testPlanTrouble() {
         CHECK(s.wrong == 0 && s.refreshes.size() == 1);
     }
     for (const Shown& s : all) CHECK(std::abs(s.meant - s.shown) < 0.3);
+    // Told and not told by turns (the app left and come back to): no time is lost or won by it.
+    {
+        DisplayClock clock;
+        clock.start(at(0));
+        double told = 0, now = 0;
+        for (int k = 0; k < 9000; ++k) {
+            now += k % 300 == 299 ? 0.4 : 1 / 90.0;
+            told += k / 150 % 2 ? clock.show(at(now), at(now + 0.03), 1 / 90.0) : clock.advance(at(now));
+        }
+        CHECK(std::abs(told - now) < 0.1);
+    }
     // Nothing told, or long ago: not known.
     PresentPlan plan;
     CHECK(!plan.known(at(0)));

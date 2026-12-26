@@ -88,6 +88,9 @@ public:
         planning_ = property("debug.nyan.plan") != "0";
     }
 
+    // The view's surface was made anew. Its handle may be the old one's again, so the handles alone do not tell.
+    void surfaceChanged() { renewed_ = true; }
+
     void begin(nyan::render::Session& session) {
         surface();
         collect();
@@ -127,7 +130,7 @@ public:
             presentAt_(display_, surface_, nanoseconds(meant_ - half));
         }
         if (!meant && !trace_) return;
-        Row row{0, begun_, now(), meant_, shown, nullptr};
+        Row row{0, begun_, now(), meant_, shown, nullptr, {}};
         if (stamps_ && !nextId_(display_, surface_, &row.id)) return;
         if (meant) row.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         rows_.push_back(row);
@@ -139,6 +142,7 @@ private:
         Time begun, called, meant;
         double shown;
         GLsync fence;
+        Time drawn;  // when the fence was seen passed
     };
 
     static Time now() { return std::chrono::steady_clock::now(); }
@@ -152,7 +156,8 @@ private:
         const EGLDisplay d = eglGetCurrentDisplay();
         const EGLSurface s = eglGetCurrentSurface(EGL_DRAW);
         const EGLContext c = eglGetCurrentContext();
-        if (d == display_ && s == surface_ && c == context_) return;
+        if (!renewed_ && d == display_ && s == surface_ && c == context_) return;
+        renewed_ = false;
         for (Row& r : rows_)
             if (r.fence && c == context_) glDeleteSync(r.fence);
         rows_.clear();
@@ -190,6 +195,7 @@ private:
         if (e == GL_TIMEOUT_EXPIRED) return false;
         glDeleteSync(r.fence);
         r.fence = nullptr;
+        r.drawn = now();
         return true;
     }
 
@@ -222,7 +228,7 @@ private:
             } else {
                 // Seen finished now: a little later than it was.
                 if (!finished(r, 0) && rows_.size() < 8) return;
-                report.done = now();
+                if (r.drawn != Time{}) report.done = r.drawn;
             }
             if (r.fence) glDeleteSync(r.fence);
             if (r.meant != Time{}) plan_.report(report);
@@ -230,7 +236,7 @@ private:
         }
     }
 
-    bool trace_ = false, planning_ = true;
+    bool trace_ = false, planning_ = true, renewed_ = false;
     nyan::render::PresentPlan plan_;
     EGLDisplay display_ = EGL_NO_DISPLAY;
     EGLSurface surface_ = EGL_NO_SURFACE;
@@ -243,6 +249,12 @@ private:
     Time begun_{}, meant_{};
     double period_ = 0;
 };
+
+// The render thread's (there is one).
+Pacer& pacer() {
+    static Pacer p;
+    return p;
+}
 
 }  // namespace
 
@@ -344,12 +356,15 @@ JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_vsync(JNIEnv*, jobject, jl
     g_refreshes.compose = static_cast<double>(compose) * 1e-9;
 }
 
+JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_surfaceChanged(JNIEnv*, jobject) {
+    pacer().surfaceChanged();
+}
+
 JNIEXPORT void JNICALL Java_dev_nyanroid_NativeBridge_frame(JNIEnv*, jobject, jlong h, jint w, jint hgt) {
-    static Pacer pacer;  // (the render thread's; there is one)
     try {
-        pacer.begin(*from(h)->session);
+        pacer().begin(*from(h)->session);
         from(h)->session->frame(w, hgt);
-        pacer.end(from(h)->session->shownFrame());
+        pacer().end(from(h)->session->shownFrame());
     } catch (const std::exception& e) {
         LOGE("frame: %s", e.what());
     }

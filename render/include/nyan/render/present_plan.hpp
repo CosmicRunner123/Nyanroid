@@ -140,6 +140,12 @@ private:
             Planned& own = pictures_[(count_ - back) % pictures_.size()];
             if (std::abs(own.meant - meant) > 1e-6) continue;
             if (r.shown) own.shown = seconds(*r.shown);
+            // One that had its buffer before that earlier picture was shown: there are more buffers than was thought. (A
+            // picture the system left out frees its own together with another's, which looks like fewer.)
+            if (buffers_ > 0 && r.buffer && back + buffers_ <= held &&
+                pictures_[(count_ - back - buffers_) % pictures_.size()].shown > seconds(std::max(*r.buffer, r.begun)) + 0.0005) {
+                buffers_ = 0;
+            }
             if (!r.buffer || *r.buffer <= r.begun) return;
             const double free = seconds(*r.buffer);
             if (r.done) filling_ = std::clamp(seconds(*r.done) - free, std::max(0.0, filling_ - 0.01 * period_), kLongest);

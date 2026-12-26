@@ -32,6 +32,8 @@ object NativeBridge {
      *  how long before a refresh its picture must be finished; ns. A few in a row now and then ([VsyncWatch]); [refresh] 0:
      *  no longer told. Any thread. */
     external fun vsync(refresh: Long, spacing: Long, compose: Long)
+    /** The view's surface was made anew (render thread). */
+    external fun surfaceChanged()
     external fun destroy(handle: Long)
     /** True once the game asked to quit (Quit Game on its title screen). */
     external fun quitRequested(handle: Long): Boolean
