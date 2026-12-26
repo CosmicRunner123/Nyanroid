@@ -5,6 +5,9 @@
 
 #include "check.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/options_page.hpp"
+#include "nyan/luca/tasks/exit.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/cg_gallery.hpp"
 #include "nyan/luca/tasks/chapter_select.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
@@ -51,6 +54,15 @@ void unreadGamesTests() {
     const ChapterSelectRules chapters = chapterSelectRulesFor(LucaGame::Loopers);
     CHECK(chapters.firstAlwaysOpen && chapters.chapters == 17);
     CHECK(!chapterSelectRulesFor(LucaGame::Lunaria).firstAlwaysOpen);
+
+    // A question without a text answers itself: every game has one before it ends, in each of its languages.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        for (const uint64_t text : exitRulesFor(game).question) CHECK(text != 0);
+    }
+    // The speaker's name stands beside the text in CARTAGRA.exe alone.
+    CHECK(messageWinRulesFor(LucaGame::Cartagra).nameStandsBeside && !messageWinRulesFor(LucaGame::SummerPocketsRB).nameStandsBeside);
+    // What is chosen in the options stands on a plate.
+    CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).drawnChoiceBox && optionsPageRulesFor(LucaGame::Loopers).drawnChoiceBox);
 }
 
 }  // namespace luca_tests
