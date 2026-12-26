@@ -238,7 +238,7 @@ public:
         // its schedule again instead of catching up.
         const auto now = clockNow();
         const auto gapStart = last_;
-        const double passed = display_.advance(now) * 1000;
+        const double passed = refreshed(display_, now) * 1000;
         behind_ += passed;
         last_ = now;
         if (behind_ >= 250) {

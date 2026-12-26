@@ -37,6 +37,7 @@ class GameActivity : Activity() {
     private lateinit var cursorView: CursorView
     @Volatile private var handle = 0L
     private var failed = false
+    private val vsyncs = VsyncWatch(this) { gameDisplay() }
     // Left while the engine was still loading: what it loads is freed as soon as it is there.
     @Volatile private var closing = false
     // Shown until the engine has drawn its first picture (loading takes seconds in some games).
@@ -314,6 +315,15 @@ class GameActivity : Activity() {
     // The game still steps at its own rate; at each display refresh between two of its frames the
     // engine shows the picture that far between them. While it is on, Android is asked for the
     // display's highest refresh rate; while it is off (the default) nothing is asked.
+    //
+    // Asked twice, because phones differ in what they listen to:
+    // - the surface's frame rate (Android 11+), the documented way for games. It also lifts the 60 frames a second that
+    //   Android 15 may hold games to by default, and the system tells the app the refreshes of that rate. "Always"
+    //   (Android 12+) also allows a change that is not seamless: some displays have their fast modes only behind one, and
+    //   it comes just once, as the player turns the option on or the game opens.
+    // - the window's preferred mode, all there is before Android 11. Many phones run every window at 60 but for those that
+    //   ask here, whatever their surfaces say. preferredRefreshRate says the same rate for systems that only read that.
+    // Battery saver and the display settings' own limit stand above both.
 
     @Volatile private var smoothMotion = false  // the player's choice (app menu), one for every game
     private var smoothSupported = false         // the game's engine has it (asked once it is loaded)
@@ -323,24 +333,27 @@ class GameActivity : Activity() {
      *  request back once it is off. */
     private fun applyFrameRate() {
         val mode = if (smoothMotion && smoothSupported) fastestMode() else null
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            val rate = mode?.refreshRate ?: 0f
-            val surface = view.holder.surface
-            if (rate == surfaceRate || surface == null || !surface.isValid) return
-            try {
+        // The window's preferred mode (0: no preference).
+        val id = mode?.modeId ?: 0
+        val rate = mode?.refreshRate ?: 0f
+        val attributes = window.attributes
+        if (attributes.preferredDisplayModeId != id || attributes.preferredRefreshRate != rate) {
+            attributes.preferredDisplayModeId = id
+            attributes.preferredRefreshRate = rate
+            window.attributes = attributes
+        }
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        val surface = view.holder.surface
+        if (rate == surfaceRate || surface == null || !surface.isValid) return
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS)
+            } else {
                 surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                surfaceRate = rate
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "setFrameRate($rate): $e")
             }
-        } else {
-            // Android 8.1-10: the window's preferred display mode (0: no preference).
-            val id = mode?.modeId ?: 0
-            val attributes = window.attributes
-            if (attributes.preferredDisplayModeId != id) {
-                attributes.preferredDisplayModeId = id
-                window.attributes = attributes
-            }
+            surfaceRate = rate
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "setFrameRate($rate): $e")
         }
     }
 
@@ -873,6 +886,7 @@ class GameActivity : Activity() {
                 }
             }
         }
+        vsyncs.stop()
         view.onPause()  // waits for the render thread, so for an engine still loading
         val loaded = handle
         if (h == 0L && loaded != 0L) view.queueEvent { NativeBridge.pauseAudio(loaded, true) }
@@ -880,6 +894,7 @@ class GameActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        vsyncs.start()
         view.onResume()
         val h = handle
         if (h != 0L) view.queueEvent { NativeBridge.pauseAudio(h, false) }

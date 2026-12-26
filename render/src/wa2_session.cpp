@@ -49,7 +49,7 @@ public:
     void setLog(std::function<void(const std::string&)> log) override { game_->logSink = std::move(log); }
 
     void frame(int width, int height, GLuint target) override {
-        const double dt = display_.advance(clockNow());
+        const double dt = refreshed(display_, clockNow());
         if (movie_) {
             // The game does not tick while a movie plays (0x4335ae); the movie runs by the clock.
             movieTime_ += std::min(dt, 0.25);

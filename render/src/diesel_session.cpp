@@ -84,7 +84,7 @@ public:
     void setLog(std::function<void(const std::string&)> log) override { log_ = std::move(log); }
 
     void frame(int width, int height, GLuint target) override {
-        const double dt = display_.advance(clockNow());
+        const double dt = refreshed(display_, clockNow());
         host_->setMonitorSize(width, height);  // the display GetActiveMonitorInfo answers with
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;

@@ -449,7 +449,7 @@ void GameSession::syncRenderer() {
 }
 
 void GameSession::frame(int width, int height, GLuint target) {
-    const double dt = display_.advance(clockNow());
+    const double dt = refreshed(display_, clockNow());
     accumulator_ += dt;
     int steps = framesDue(accumulator_, dt, 1 / 60.0, display_.period(), sinceStep_);
     accumulator_ -= steps / 60.0;

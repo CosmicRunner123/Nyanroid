@@ -219,6 +219,16 @@ void savePng(const std::string& path, int w, int h) {
     stbi_write_png(path.c_str(), w, h, 4, px.data(), w * 4);
 }
 
+// The refresh period of the display the window is on, in seconds; 0 if the system does not say.
+double displayPeriod(SDL_Window* window) {
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    if (!mode) return 0;
+    if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0) {
+        return static_cast<double>(mode->refresh_rate_denominator) / mode->refresh_rate_numerator;
+    }
+    return mode->refresh_rate > 1 ? 1.0 / static_cast<double>(mode->refresh_rate) : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -497,12 +507,17 @@ int main(int argc, char** argv) {
     uint64_t pagesSaved = 0;
     uint64_t dialogFrame = 0;
     size_t nextAnswer = 0;
+    // The display's rate, which the pictures' pace is taken from: asked again when the window is on another display or the
+    // display changes its mode.
+    session->setDisplayPeriod(displayPeriod(window));
     while (running) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             float density = SDL_GetWindowPixelDensity(window);
             switch (ev.type) {
             case SDL_EVENT_QUIT: running = false; break;
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: session->setDisplayPeriod(displayPeriod(window)); break;
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 // FLOWERS.exe: WM_CLOSE -> Exit -> the quit dialog; a window that does not answer is ended.
                 if (flowers && render::igCloseWindow(*session)) running = false;

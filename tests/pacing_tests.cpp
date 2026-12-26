@@ -1,13 +1,18 @@
-// DisplayClock and framesDue on made-up displays: calls that come late at random, missed refreshes, other rates, stalls.
+// DisplayClock, framesDue, PresentPlan and RefreshBeat on made-up displays: calls that come late at random, missed
+// refreshes, slow pictures, other rates, stalls.
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <random>
 #include <vector>
 
 #include "nyan/render/display_clock.hpp"
+#include "nyan/render/present_plan.hpp"
 
 using nyan::render::DisplayClock;
 using nyan::render::framesDue;
+using nyan::render::PresentPlan;
+using nyan::render::RefreshBeat;
 using Time = DisplayClock::Time;
 
 namespace {
@@ -211,6 +216,332 @@ void testChanges() {
     CHECK(call(0) < 0.03);
 }
 
+double secondsOf(Time t) {
+    return std::chrono::duration<double>(t.time_since_epoch()).count() - 1000;
+}
+
+void testKeptPeriod() {
+    // Pictures that miss refreshes for a while are not another display: its period stays known through them, stated or
+    // measured, and the even steps are back within a few calls of the last miss.
+    for (const bool stated : {false, true}) {
+        for (const double hz : {90.0, 120.0, 144.0, 165.0}) {
+            std::mt19937 random(3);
+            DisplayClock clock;
+            clock.start(at(0));
+            if (stated) clock.setKnownPeriod(1 / hz);
+            double now = 0, told = 0, worst = 0, after = 0;
+            int others = 0, sinceMiss = 0;
+            for (int k = 0; k < 6000; ++k) {
+                // Every 5 seconds or so a second in which pictures take one refresh or two, or 1.8 without a beat.
+                const bool rough = k > 600 && k % 600 < 120;
+                const double took = !rough ? 1 : k % 1200 < 600 ? 1.0 + random() % 2 : 1.8;
+                now += took / hz;
+                const double step = clock.advance(at(now));
+                told += step;
+                worst = std::max(worst, std::abs(told - now) * hz);
+                sinceMiss = took == 1 ? sinceMiss + 1 : 0;
+                if (k > 40 && std::abs(clock.period() * hz - 1) > 0.04) ++others;
+                if (k > 40 && sinceMiss > 12) after = std::max(after, std::abs(step * hz - 1));
+            }
+            CHECK(others == 0);
+            CHECK(after < 0.1);
+            CHECK(worst < 1);
+        }
+    }
+    // A stated period is there from the first call on, and gives way to calls that come steadily at another rate: faster
+    // ones at once, slower ones that are no multiple of it once they have lasted.
+    DisplayClock clock;
+    clock.start(at(0));
+    clock.setKnownPeriod(1 / 60.0);
+    double now = 0;
+    const auto calls = [&](double hz, int n) {
+        for (int i = 0; i < n; ++i) clock.advance(at(now += 1 / hz));
+        return 1 / clock.period();
+    };
+    CHECK(std::abs(calls(60, 1) - 60) < 0.01);
+    CHECK(std::abs(calls(165, 60) - 165) < 1);
+    CHECK(std::abs(calls(165, 600) - 165) < 0.1);
+    clock.setKnownPeriod(1 / 165.0);
+    CHECK(std::abs(calls(165, 20) - 165) < 0.1);
+    CHECK(std::abs(calls(60, 60) - 165) < 0.1);
+    CHECK(std::abs(calls(60, 200) - 60) < 0.1);
+    // A display drawn at half its rate is still that display.
+    clock.setKnownPeriod(1 / 120.0);
+    CHECK(std::abs(calls(60, 1000) - 120) < 0.1);
+    // Calls that never wait (no vertical sync): the time told stays the real one.
+    double told = 0;
+    const double from = now;
+    for (int i = 0; i < 20000; ++i) told += clock.advance(at(now += 0.0007));
+    CHECK(std::abs(told - (now - from)) < 0.02);
+}
+
+// A display and the system before it, as Android has them: a picture is begun, drawn by the processor, then by the
+// graphics chip (one at a time), and shown at the first refresh after it is finished and its asked time has come, one a
+// refresh. Its buffer is free again when the next picture is shown.
+struct Device {
+    double hz = 90, cpu = 0.002, compose = 0.012, told = 0.012;
+    std::function<double(int)> gpu = [](int) { return 0.006; };
+    std::function<double(double)> rate;      // the display's rate at a time, where it changes
+    std::function<double(int)> away;         // time lost before picture k
+    int buffers = 5;
+    double wakeLateMs = 0.3;
+    bool feedback = true, drawnKnown = true;
+    double phaseError = 0;                   // the refreshes less where the system says they are, in refreshes
+};
+
+struct Shown {
+    double begun, meant, shown, step, lead;
+};
+
+std::vector<Shown> present(const Device& d, double seconds) {
+    std::mt19937 random(7);
+    std::exponential_distribution<double> late(1.0);
+    PresentPlan plan;
+    DisplayClock clock;
+    clock.start(at(0));
+    struct Drawn { double begun, meant, buffer, done, shown; };
+    std::vector<Drawn> all;
+    std::vector<Shown> out;
+    std::vector<double> refreshes;
+    for (double t = -0.0531; t < seconds + 2; t += 1 / (d.rate ? d.rate(t) : d.hz)) refreshes.push_back(t);
+    const auto refreshAfter = [&](double t) { return std::upper_bound(refreshes.begin(), refreshes.end(), t) - refreshes.begin(); };
+    size_t reported = 0;
+    double now = 0, toldAt = -1;
+    for (int k = 0; now < seconds; ++k) {
+        if (d.away) now += d.away(k);
+        // No more than two pictures under way at the graphics chip.
+        if (k >= 2) now = std::max(now, all[k - 2].done);
+        if (now - toldAt > 0.2) {
+            const size_t i = refreshAfter(now);
+            const double p = refreshes[i] - refreshes[i - 1];
+            plan.display(at(refreshes[i] - d.phaseError * p), p, d.told);
+            toldAt = now;
+        }
+        for (; reported < all.size() && all[reported].shown + 0.002 < now; ++reported) {
+            const Drawn& r = all[reported];
+            PresentPlan::Report report{at(r.begun), at(r.meant), {}, {}, {}};
+            if (d.drawnKnown) report.done = at(r.done), report.buffer = at(r.buffer);
+            if (d.feedback) report.shown = at(r.shown);
+            plan.report(report);
+        }
+        CHECK(plan.known(at(now)));
+        now = std::max(now, secondsOf(plan.begin()) + std::min(late(random) * d.wakeLateMs / 1000, 0.004));
+        const auto picture = plan.next(at(now));
+        Drawn r{now, secondsOf(picture.shown), 0, 0, 0};
+        const double step = clock.show(at(now), picture.shown, picture.period);
+        CHECK(k == 0 || std::abs(step - (r.meant - all[k - 1].meant)) < 1e-6);
+        CHECK(std::abs(clock.period() - picture.period) < 1e-9);
+        r.buffer = k >= d.buffers ? all[k - d.buffers + 1].shown : 0;
+        const double drawn = std::max(now + d.cpu, r.buffer);
+        r.done = std::max(drawn, k ? all[k - 1].done : 0) + d.gpu(k);
+        size_t i = refreshAfter(r.done + d.compose);
+        const double p = refreshes[i] - refreshes[i - 1];
+        while (refreshes[i] < r.meant - 0.5 * p || (k && refreshes[i] < all[k - 1].shown + 0.5 * p)) ++i;
+        r.shown = refreshes[i];
+        out.push_back({r.begun, r.meant, r.shown, step, plan.lead()});
+        all.push_back(r);
+        now = drawn;
+    }
+    return out;
+}
+
+struct Seen {
+    int pictures = 0, wrong = 0;      // steps that were not the display's own interval
+    std::map<int, int> refreshes;     // how many refreshes each picture was shown for
+    double latency = 0, most = 0, least = 1, longest = 0;
+};
+
+Seen look(const std::vector<Shown>& all, double hz, double from, double to = 1e9) {
+    Seen s;
+    for (size_t k = 1; k < all.size(); ++k) {
+        if (all[k].begun < from || all[k].begun > to) continue;
+        const double interval = all[k].shown - all[k - 1].shown;
+        ++s.pictures;
+        s.wrong += std::abs(all[k].step - interval) * hz > 0.2;
+        ++s.refreshes[static_cast<int>(std::round(interval * hz))];
+        s.latency += all[k].shown - all[k].begun;
+        s.longest = std::max(s.longest, all[k].shown - all[k].begun);
+        s.most = std::max(s.most, all[k].lead), s.least = std::min(s.least, all[k].lead);
+    }
+    s.latency /= std::max(1, s.pictures);
+    return s;
+}
+
+void say(const char* what, double hz, const Seen& s) {
+    std::printf("%s, %.0f Hz: %d pictures, %d wrong steps, latency %.1f ms, shown for", what, hz, s.pictures, s.wrong,
+                s.latency * 1000);
+    for (const auto& [n, count] : s.refreshes) std::printf(" %d:%d", n, count);
+    std::printf(", lead %.1f to %.1f ms\n", s.least * 1000, s.most * 1000);
+}
+
+void testPlan() {
+    for (const double hz : {60.0, 90.0, 120.0, 144.0, 165.0}) {
+        const double p = 1 / hz;
+        // Pictures that take less than a refresh: one each, meant for the refresh it is shown at, soon after its begin.
+        Device d;
+        d.hz = hz;
+        d.gpu = [p](int k) { return (0.5 + 0.1 * (k % 3)) * p; };
+        d.wakeLateMs = 0.7;
+        if (hz > 130) d.buffers = 6;  // (Android gives more of them the more refreshes a picture is under way.)
+        Seen s = look(present(d, 30), hz, 1);
+        say("light", hz, s);
+        CHECK(s.wrong == 0 && s.refreshes.size() == 1 && s.refreshes.count(1));
+        CHECK(s.latency < 0.002 + 0.7 * p + 0.012 + 1.6 * p + 0.005);
+        // Without reports from the display, and without any: the same.
+        d.feedback = false;
+        s = look(present(d, 30), hz, 1);
+        CHECK(s.wrong == 0 && s.refreshes.size() == 1);
+        d.drawnKnown = false;
+        s = look(present(d, 30), hz, 1);
+        CHECK(s.wrong == 0 && s.refreshes.size() == 1);
+        // Two passes on every other refresh, as where the game steps.
+        d.feedback = d.drawnKnown = true;
+        d.gpu = [p](int k) { return k % 2 ? 1.2 * p : 0.6 * p; };
+        s = look(present(d, 30), hz, 2);
+        say("uneven", hz, s);
+        CHECK(s.wrong == 0 && s.refreshes.size() == 1);
+        // Overloaded: 20 ms a picture on 90 Hz, and the like. The steps are the display's own intervals all the same, no
+        // picture is shown for more than a refresh longer than another, and the graphics chip is kept busy.
+        for (const double load : {1.1, 1.5, 1.8, 2.5}) {
+            d.gpu = [p, load](int k) { return load * p * (1 + 0.02 * (k % 5 - 2)); };
+            s = look(present(d, 30), hz, 2);
+            say("overloaded", hz, s);
+            CHECK(s.wrong <= 2);
+            CHECK(s.refreshes.rbegin()->first - s.refreshes.begin()->first <= 1);
+            CHECK(s.pictures > 0.97 * 28 * hz / load);
+            CHECK(s.most - s.least < 0.6 * p);
+        }
+    }
+}
+
+void testPlanTrouble() {
+    for (const double hz : {60.0, 90.0, 120.0, 165.0}) {
+        const double p = 1 / hz;
+        // Bursts of slow pictures: right again after each, and the lead comes down again.
+        Device d;
+        d.hz = hz;
+        d.gpu = [p](int k) { return k % 1500 >= 1000 && k % 1500 < 1010 ? 2.2 * p : 0.6 * p; };
+        std::vector<Shown> all = present(d, 40);
+        Seen s = look(all, hz, 2);
+        say("bursts", hz, s);
+        CHECK(s.wrong < 6 * (40 * hz / 1500 + 1));
+        CHECK(std::abs((all.back().meant - all.back().shown)) < 0.1 * p);
+        // One slow picture now and then does not move the lead.
+        d.gpu = [p](int k) { return k % 400 == 399 ? 1.4 * p : 0.6 * p; };
+        s = look(present(d, 40), hz, 2);
+        say("one slow", hz, s);
+        CHECK(s.most - s.least < 0.6 * p);
+        CHECK(s.wrong <= 2 * (40 * hz / 400));
+        // The system needs longer than it says: learnt from the display's times, once.
+        d.gpu = [p](int) { return 0.5 * p; };
+        d.compose = d.told + 1.3 * p;
+        all = present(d, 60);
+        s = look(all, hz, 0);
+        say("slow to show", hz, s);
+        CHECK(s.wrong <= 40);
+        CHECK(look(all, hz, 3, 7).wrong == 0);
+        d.compose = d.told;
+        // The refreshes are not where the system says: found from the pictures' times.
+        for (const double error : {-0.4, 0.3, 0.45}) {
+            d.phaseError = error;
+            all = present(d, 20);
+            s = look(all, hz, 1);
+            CHECK(s.wrong == 0 && s.refreshes.size() == 1);
+            CHECK(std::abs(all.back().meant - all.back().shown) < 0.02 * p);
+        }
+        d.phaseError = 0;
+        // Few buffers: the lead does not run away waiting for them.
+        for (const int buffers : {3, 4}) {
+            d.buffers = buffers;
+            s = look(present(d, 30), hz, 2);
+            say("few buffers", hz, s);
+            CHECK(s.wrong <= 8);
+            CHECK(s.most < 0.002 + 0.012 + 3 * p + 0.005);
+        }
+        d.buffers = 5;
+        // Away for a time: the first picture back moves by it, the rest as before.
+        d.away = [](int k) { return k == 500 ? 7.5 : k == 900 ? 0.18 : 0.0; };
+        all = present(d, 40);
+        s = look(all, hz, 1);
+        CHECK(s.wrong <= 1);
+        CHECK(std::abs(all[500].step - (all[500].shown - all[499].shown)) < 0.6 * p);
+        CHECK(all[500].step > 7.4);
+    }
+    // The display changes its rate: followed as soon as it is told, a fifth of a second later here.
+    Device d;
+    d.rate = [](double t) { return t < 10 ? 120.0 : t < 20 ? 60.0 : t < 30 ? 90.0 : 120.0; };
+    d.gpu = [](int) { return 0.004; };
+    const std::vector<Shown> all = present(d, 40);
+    for (const auto& [from, hz] : {std::pair{1.0, 120.0}, {10.5, 60.0}, {20.5, 90.0}, {30.5, 120.0}}) {
+        const Seen s = look(all, hz, from, from + 8);
+        say("another rate", hz, s);
+        CHECK(s.wrong == 0 && s.refreshes.size() == 1);
+    }
+    for (const Shown& s : all) CHECK(std::abs(s.meant - s.shown) < 0.3);
+    // Nothing told, or long ago: not known.
+    PresentPlan plan;
+    CHECK(!plan.known(at(0)));
+    plan.display(at(1), 1 / 90.0, 0.01);
+    CHECK(plan.known(at(1.5)) && !plan.known(at(5)));
+}
+
+void testPlannedFrames() {
+    // The game's frames on planned pictures (smooth motion off): as even as by the calls, from the first second on.
+    for (const auto& [hz, rate, each] : {std::tuple{60.0, 60.0, 1}, {120.0, 60.0, 2}, {165.0, 55.0, 3}, {90.0, 60.0, 0}, {144.0, 60.0, 0}}) {
+        Device d;
+        d.hz = hz;
+        d.gpu = [](int) { return 0.003; };
+        const std::vector<Shown> all = present(d, 60);
+        std::map<int, int> refreshes;
+        double behind = 0;
+        int since = 0, shown = 0, frames = 0;
+        for (const Shown& s : all) {
+            behind += s.step;
+            const int due = framesDue(behind, s.step, 1 / rate, 1 / hz, since);
+            behind -= due / rate;
+            ++shown;
+            if (s.begun < 1) {
+                if (due) shown = 0;
+                continue;
+            }
+            frames += due;
+            if (due) ++refreshes[shown], shown = 0;
+        }
+        CHECK(std::abs(frames - 59 * rate) <= 2);
+        if (each) CHECK(refreshes.size() == 1 && refreshes.begin()->first == each);
+        else CHECK(refreshes.rbegin()->first - refreshes.begin()->first <= 1);
+    }
+}
+
+void testRefreshBeat() {
+    // Four consecutive refreshes looked at every fifth of a second, told with some error, some of them missed.
+    std::mt19937 random(11);
+    std::uniform_real_distribution<double> error(-0.00004, 0.00004);
+    for (const double hz : {60.0, 90.0, 120.0, 144.0, 165.0}) {
+        RefreshBeat beat;
+        long k = 0;
+        for (int run = 0; run < 100; ++run) {
+            for (int i = 0; i < 4; ++i) {
+                k += run > 3 && random() % 10 == 0 ? 2 : 1;
+                beat.add(at(k / hz + error(random)));
+            }
+            if (run > 0) CHECK(std::abs(beat.period() * hz - 1) < 0.02);
+            k += static_cast<long>(0.2 * hz);
+        }
+        CHECK(std::abs(beat.period() * hz - 1) < 0.004);
+        // Half the rate, and back.
+        double t = k / hz;
+        for (const double other : {hz / 2, hz, hz * 0.75}) {
+            for (int run = 0; run < 4; ++run, t += 0.2)
+                for (int i = 0; i < 4; ++i) beat.add(at(t += 1 / other));
+            CHECK(std::abs(beat.period() * other - 1) < 0.004);
+        }
+        // Where the system says when the next one is, one look is enough.
+        beat.add(at(t + 1), 1 / 80.0);
+        CHECK(std::abs(beat.period() * 80 - 1) < 1e-6);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -218,6 +549,11 @@ int main() {
     testBeat();
     testMissed();
     testChanges();
+    testKeptPeriod();
+    testPlan();
+    testPlanTrouble();
+    testPlannedFrames();
+    testRefreshBeat();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;
