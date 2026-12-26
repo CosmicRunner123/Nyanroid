@@ -300,32 +300,48 @@ class OptionsHost final : public OptionsPage::Host {
 public:
     explicit OptionsHost(Engine& engine) : e(engine) {}
 
-    // The dialog 0x1410b69f0 with its text 0x141035930 over a dimmed screen (0x140032880), waited for (0x14024b790).
+    // The dialog 0x1410b69f0 with its text 0x141035930 over a dimmed screen (0x140032880), waited for (0x14024b790). It comes
+    // from below.
     bool askForDefaults() override {
         Dialog& d = e.dialog();
         d.shadeAtOnce(e.style->pageShade);
-        d.ask(Dialog::kQuestion, d.fixedText(FixedText::AskDefaults));
+        d.askWithButton(Dialog::kQuestion, d.fixedText(FixedText::AskDefaults));
+        d.slideY = static_cast<float>(e.app().height);
+        d.fromBelow = true;
         while (d.startedWithParents()) Fiber::yield();
         return d.answer == 1;
     }
     bool asks() override { return e.dialog().startedWithParents(); }  // 0x1400c5c20
-    // Kanon.exe 0x1400f11b0, 0x1400f0e70 at 0x140046060: the box "please wait" (dialog 5 with 0x1410359b0) while the glyphs
-    // are read, the shade 0x1405221a0 behind it.
+    // Kanon.exe at 0x140046060 (CARTAGRA.exe 0x1400494e0, LUNARiA.exe 0x140040890, AIR.exe 0x14003f990, each near its end): the
+    // box "please wait" over the menus' shade, and once both stand the glyphs are read within one frame (0x1400f0e70; asked for
+    // before, 0x1400f11b0). The second font has a box of its own only if the first one's has gone.
     void changeFonts(bool first, bool second) override {
         Dialog& d = e.dialog();
-        d.ask(Dialog::kNotice, d.fixedText(FixedText::ChangingFonts));
-        if (first) e.fonts->requestFace(e.options->font, false);
-        if (second) e.fonts->requestFace(e.options->secondFont, true);
-        do Fiber::yield();
-        while (!e.fonts->ready());
-        if (first) e.fonts->setFace(e.options->font, false);
-        if (second) e.fonts->setFace(e.options->secondFont, true);
-        d.end();
+        const auto change = [&](int face, bool chinese) {
+            e.fonts->requestFace(face, chinese);
+            if (!chinese || !shadeStands()) {
+                raiseShade();
+                d.ask(Dialog::kNotice, d.fixedText(FixedText::ChangingFonts));
+            }
+            e.input->pointers.use(0);
+            do Fiber::yield();
+            while (shadeMoves() || (d.startedWithParents() && d.boxFade.state == Fader<int>::Rising));
+            e.fonts->setFace(face, chinese);
+            e.clock->countNextAsOne();
+        };
+        if (first) change(e.options->font, false);
+        if (second) change(e.options->secondFont, true);
+        if (first || second) endBox();
     }
     // Dialog 9 with 0x141036e20 at 0x140045ff0. The sound device is the host's here: nothing else changes.
     void soundOutputChanged() override {
         Dialog& d = e.dialog();
+        raiseShade();
         d.ask(Dialog::kButton, d.fixedText(FixedText::SoundOutputLater));
+        e.input->pointers.use(0);
+        while (d.startedWithParents()) Fiber::yield();
+        e.clock->countNextAsOne();
+        endBox();
     }
     // The exe has one variable for both (0x140514d64); then every task makes its texts new (0x14015eef0).
     void languageChanged() override {
@@ -371,6 +387,29 @@ public:
     bool hasManual() override { return e.findTask("task::Manual") != nullptr; }
 
 private:
+    // The shade behind the menus' boxes (0x1405221a0, CARTAGRA.exe 0x1405a0040): it holds 255 and rises to it in 12 frames.
+    void raiseShade() {
+        Fader<int>& shade = e.app().menuShade();
+        shade.put(255);
+        shade.rise(12, e.motionRules);
+    }
+    // 0x140025480: it rises or falls. 0x140023620: it is there, even if it only just goes.
+    bool shadeMoves() {
+        Fader<int>& shade = e.app().menuShade();
+        shade.look(e.motion, e.motionRules);
+        return shade.busy();
+    }
+    bool shadeStands() {
+        Fader<int>& shade = e.app().menuShade();
+        shade.look(e.motion, e.motionRules);
+        return shade.value() != 0 && shade.state != Fader<int>::Falling;
+    }
+    void endBox() {
+        e.dialog().end();
+        e.input->keys.useHeldFromNextFrame();  // 0x141074428
+        e.app().menuShade().fall(12, e.motionRules);
+    }
+
     Engine& e;
     std::unique_ptr<Options> start_;
 };
