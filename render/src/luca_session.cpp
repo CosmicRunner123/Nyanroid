@@ -202,6 +202,10 @@ public:
         else setup.saves = std::make_shared<luca::FolderSaveStorage>(options.saveDirectory);
         setup.host = this;
         setup.time = &time_;
+        time_.onMadeUpSleep = [this](int milliseconds) {
+            std::this_thread::sleep_for(std::chrono::microseconds(200));  // a film's pictures are decoded meanwhile
+            sound_.passSilently(milliseconds);
+        };
         engine_ = std::make_unique<luca::Engine>(std::move(setup));
         renderer_->setBackBuffer(engine_->width, engine_->height);
         engine_->clock->setRefreshRate(static_cast<int>(std::lround(time_.refreshRate())));
@@ -246,7 +250,7 @@ public:
 
     void step() override {
         // Nobody waits for the display here: the loader gets the time it would have had.
-        for (int i = 0; i < 5000 && !engine_->loader->idle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        for (int i = 0; i < 5000 && !engine_->loader->resting(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
         time_.setMadeUp(true);
         time_.frameBegins();
         turn();
