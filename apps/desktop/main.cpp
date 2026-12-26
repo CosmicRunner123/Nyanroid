@@ -35,6 +35,7 @@
 #include "nyan/ig/game.hpp"
 #include "nyan/render/gl.hpp"
 #include "nyan/render/ig_session.hpp"
+#include "nyan/render/luca_session.hpp"
 #include "nyan/render/session.hpp"
 #include "nyan/render/wa2_session.hpp"
 #include "nyan/wa2/game.hpp"
@@ -316,6 +317,13 @@ int main(int argc, char** argv) {
         std::string name = opt.scene;
         if (name.find('.') == std::string::npos) name += ".s";
         render::igGame(*session).startScript(name);
+        opt.scene.clear();
+    }
+    // Luca System: a scene argument is the script to play once the title is open, with :<place> from that command on.
+    if (session->engine() == Engine::Luca && !opt.scene.empty()) {
+        const size_t colon = opt.scene.find(':');
+        const int place = colon == std::string::npos ? 0 : std::atoi(opt.scene.c_str() + colon + 1);
+        if (!render::lucaStartScript(*session, opt.scene.substr(0, colon), place)) std::fprintf(stderr, "no script %s\n", opt.scene.c_str());
         opt.scene.clear();
     }
     if (!catSystem2 &&
