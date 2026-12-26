@@ -447,9 +447,10 @@ void Engine::State::readKeysAndTouch(uint64_t ownKeys) {
     rumble->readFrame(clock->units());  // in 0x140286000
     set.script->updateRunMarks();
     set.script->tellOthers();
-    // 0x140095210, and the finger's way with the threshold 0x1404a5334, as 0x140154070 asks when a shake begins.
+    // 0x140095210, and the finger's way with the threshold 0x1404a5334, as 0x140154070 asks when a shake begins:
+    // to the right, also with the option that rewinds in that direction.
     const int swipe = set.script->marks.swipe;
-    rumble->noShakes = e.motion.hurrying || (swipe != 0 && 0.2f < input->pointers.skipAmount(true));
+    rumble->noShakes = e.motion.hurrying || (swipe != 0 && 0.2f < input->pointers.swipeAmount());
 }
 
 // Kanon.exe 0x1402b7310 from 0x1402b9190 on; LUNARiA.exe 0x1402a1310 from 0x1402a2ea3, AIR.exe 0x1402b68b0 from 0x1402b85f3

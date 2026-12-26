@@ -2262,6 +2262,10 @@ void fingersSwipe() {
     input.setOptions(options);
     swipe(800.0f, 600.0f, -256.0f, 0.0f);
     CHECK(pointers.skipAmount(false) == 0.5f && pointers.skipSwipe == 0.5f && pointers.rewindAmount(false) == 0.0f);
+    // The signed way knows nothing of the option.
+    CHECK(pointers.swipeAmount() == -0.5f);
+    swipe(200.0f, 600.0f, 128.0f, 0.0f);
+    CHECK(pointers.skipAmount(true) == 0.0f && pointers.rewindAmount(false) == 0.25f && pointers.swipeAmount() == 0.25f);
 
     // Lines not read yet need Ctrl, and Ctrl may be forbidden; rewinding never is.
     options = {};

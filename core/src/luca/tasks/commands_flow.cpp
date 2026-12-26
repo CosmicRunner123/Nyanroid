@@ -1389,7 +1389,8 @@ void ScriptCommands::prepareSounds(Context& /*c*/) {
     now.skipC = s.maySkipCommands();
     now.hardSkip = s.hurries();
     now.confirm = s.hasFocus() && (input.keys.isPressed(Action::GoOn) || input.pointers.tapped(0));
-    now.swipe = s.marks.swipe != 0 && s.marks.skipSwipe > 0.2f;
+    // The finger's way as it stands (0x1402a6180, CARTAGRA.exe 0x14030ab00), to the right also where rewinding is there.
+    now.swipe = s.marks.swipe != 0 && input.pointers.swipeAmount() > 0.2f;
     now.runMode = s.marks.runMode != RunMarks::kNone;
 }
 
