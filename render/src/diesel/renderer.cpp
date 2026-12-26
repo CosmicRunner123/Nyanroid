@@ -1264,6 +1264,31 @@ void Renderer::shadowsAhead(const std::vector<const diesel::DrawItem*>& list, in
         apart.emplace_back(d, p);
     }
     if (apart.empty()) return;
+    // The glyphs new to the atlas go in as the list has them, not the shadows' first: a glyph drawn
+    // between pixels can come out a level off from another place in the atlas. Where they might fill
+    // it, so that it starts again, everything is drawn in its turn.
+    std::vector<const std::shared_ptr<const diesel::GlyphImage>*> glyphs;
+    int wide = 0, tall = atlasRow_;
+    int64_t across = 0;
+    bool fresh = false;
+    auto see = [&](const diesel::DrawItem& g, bool shadows) {
+        if (g.kind == diesel::DrawItem::Kind::Texture || !g.glyph || g.filter.any() || glyphSlots_.count(g.glyph.get())) return;
+        glyphs.push_back(&g.glyph);
+        wide = std::max(wide, g.glyph->pitch), tall = std::max(tall, g.glyph->rows);
+        across += g.glyph->pitch + 1;
+        fresh = fresh || shadows;
+    };
+    for (const auto* d : list) {
+        if (d->kind == diesel::DrawItem::Kind::Glyph) see(*d, false);
+        if (d->kind != diesel::DrawItem::Kind::Shadow || !d->shadow) continue;
+        for (const auto& g : d->shadow->glyphs) see(g, true);
+        if (d == apart.back().first) break;
+    }
+    if (fresh) {
+        const int64_t rows = across / std::max(1, kAtlasSize - wide - 2) + 2;
+        if (atlasY_ + rows * (tall + 1) > kAtlasSize) return;
+        for (const auto* g : glyphs) glyphSlot(*g);
+    }
     currentW_ = w, currentH_ = h;
     uSize_.set(static_cast<float>(w), static_cast<float>(h));
     beginShadows();
@@ -1546,6 +1571,8 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
     // (A frame that waited, drawn now, was counted when take() took it.)
     if (!display_ && !late_) {
         leaveWaiting(items, targets);
+        waiting_.items.clear();  // (its pictures are not held on to while no frame waits)
+        waiting_.targets.clear();
         ++draws_;
         showDisplay_ = false;
     }
@@ -2557,11 +2584,12 @@ bool drawnAfresh(const diesel::RenderTarget& t) {
 // target's last picture by coming first: no delayed target, no two that read each other.
 bool targetsInOrder(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
     std::set<uint32_t> open;  // not yet known to come before their readers
+    std::set<std::pair<uint32_t, uint32_t>> reads;
     for (const auto& t : targets) {
         if (t.delayed) return false;
         open.insert(t.id);
+        if (t.copyFrom) reads.insert({t.id, t.copyFrom});
     }
-    std::set<std::pair<uint32_t, uint32_t>> reads;
     for (const auto& d : items) {
         if (!d.target) continue;
         if (d.kind == diesel::DrawItem::Kind::Target) reads.insert({d.target, d.renderTarget});

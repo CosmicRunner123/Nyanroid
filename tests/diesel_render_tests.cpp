@@ -235,6 +235,37 @@ void testBatches() {
     }
     CHECK(together->counts().batches * 2 < single->counts().batches);
 
+    // Shadows drawn before the target's pass leave the glyphs their places in the atlas: from another
+    // place, a glyph drawn between pixels can come out a level off.
+    auto ahead = makeRenderer(), inTurn = makeRenderer();
+    for (uint32_t f = 0; f < 40; ++f) {
+        Items items;
+        for (uint32_t i = 0; i < 30; ++i) {
+            DrawItem d;
+            d.kind = DrawItem::Kind::Glyph;
+            d.glyph = glyph(5 + s.pick(90), 5 + s.pick(60), f * 30 + i);
+            place(d, s.real(0, 60), s.real(0, 40), s.real(5, 40), s.real(5, 40));
+            for (auto& c : d.color) c = {s.real(0, 1), s.real(0, 1), s.real(0, 1), s.real(0, 1)};
+            d.blendMode = 1;
+            items.push_back(d);
+        }
+        DrawItem shadow;
+        shadow.kind = DrawItem::Kind::Shadow;
+        auto batch = std::make_shared<nyan::diesel::ShadowBatch>();
+        batch->glyphs = {items.back()};
+        batch->offsets = {{{1, 1}}};
+        shadow.shadow = batch;
+        items.back() = shadow;
+        // (An empty one with a dither first: none is drawn ahead.)
+        Items turn = items;
+        shadow.shadow = std::make_shared<nyan::diesel::ShadowBatch>();
+        shadow.dither = true;
+        turn.insert(turn.begin(), shadow);
+        ahead->draw(items, {});
+        inTurn->draw(turn, {});
+        CHECK(shown(*ahead) == shown(*inTurn));
+    }
+
     // One line of text is one call, whatever its length; a mode that reads the picture is never joined.
     auto r = makeRenderer();
     Items line(20000);
@@ -404,6 +435,40 @@ void testWaitingFrames() {
     quiet->take(fade, {});
     check->draw(fade, {});
     CHECK(shown(*quiet) == shown(*check));
+
+    // Two targets that read each other, one by copying: the copy comes first and takes the last frame's
+    // picture of the other, which was not drawn until then.
+    RenderTarget source, copy;
+    source.id = 1, source.width = 50, source.height = 40;
+    copy = source;
+    copy.id = 2, copy.copyFrom = 1;
+    line[0].target = 1;
+    Items after(2);
+    after[0] = line[0];
+    after[0].kind = DrawItem::Kind::Target, after[0].renderTarget = 2;
+    after[0].srcW = 50, after[0].srcH = 40;
+    after[1] = after[0];
+    after[1].target = 0, after[1].renderTarget = 1;
+    for (auto& d : after) place(d, 0, 0, 50, 40), colour(d, 1, 1, 1, 1);
+    place(line[0], 5, 5, 20, 20);
+    quiet->take(line, {source});
+    quiet->drawBetween(line, {source}, line, 0.5f);
+    check->draw(line, {source});
+    quiet->take(after, {source, copy});
+    check->draw(after, {source, copy});
+    CHECK(shown(*quiet) == shown(*check));
+
+    // What a waiting frame held is let go once frames are drawn as they come (smooth motion turned off).
+    auto held = noise(8, 8, 9);
+    Items one(1);
+    one[0].picture = held;
+    one[0].srcW = one[0].srcH = 8;
+    colour(one[0], 1, 1, 1, 0);  // (at alpha 0, but its texture is made all the same and kept for a while)
+    auto off = makeRenderer();
+    off->take(one, {});
+    CHECK(held.use_count() == 3);  // here twice, and in the waiting frame
+    off->draw({}, {});
+    CHECK(held.use_count() == 2);
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
