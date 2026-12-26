@@ -297,7 +297,7 @@ std::optional<int> playAll(const std::vector<std::string>& args) {
         else return std::nullopt;
     }
     Player player(set);
-    ScriptLibrary& scripts = player.scripts();
+    const ScriptLibrary& scripts = player.scripts();  // until the first run: an error makes a new engine
     const int first = scripts.firstNumber(), last = first + static_cast<int>(scripts.count()) - 1;
     std::vector<int> wanted;
     for (size_t at = 0; at < which.size();) {  // numbers, ranges, names
@@ -314,7 +314,7 @@ std::optional<int> playAll(const std::vector<std::string>& args) {
         for (int n = first; n <= last; ++n) wanted.push_back(n);
     }
     for (const int n : wanted) {
-        const std::string name = scripts.nameOf(n);
+        const std::string name = player.scripts().nameOf(n);
         if (n < first || n > last || name.empty() || name[0] == '_') continue;  // the last are tables
         if (set.story) player.playStory(n);
         else player.playScript(n);

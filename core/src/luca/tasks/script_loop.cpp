@@ -6,7 +6,9 @@
 
 #include <algorithm>
 
+#include "nyan/luca/draw.hpp"
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/game_files.hpp"
@@ -186,6 +188,22 @@ void Script::init() {
     // _VARSTR, _SPLINE, _SHAKELIST, _COLORBG, _SCISSOR_TRIANGLELIST run in a context of their own (0x1417138e0), then
     // `_build_time` is read.
     engine_.scriptMachine().boot();
+    // The colours of COLORBG_SET stand in the same list as the engine's own (0x141044168, Kanon.exe 0x1400c3ca0).
+    for (const ScriptTables::Colour& one : engine_.scriptMachine().tables.colours)
+        engine_.canvas->addSolid({one.picture, one.colour, one.width, one.height});
+    // SPLINE_SET, SHAKELIST_SET: s16 of frames, x and y, one entry after the other (0x14109e250, 0x1410a9dd0; read by 0x140152530
+    // up to one of 0 frames).
+    const auto takeLists = [](const std::map<int32_t, Bytes>& from, std::map<int, std::vector<SplineEntry>>& into) {
+        into.clear();
+        for (const auto& [number, bytes] : from) {
+            std::vector<SplineEntry>& list = into[number];
+            const auto at = [&bytes](size_t i) { return static_cast<int16_t>(bytes[i] | bytes[i + 1] << 8); };
+            for (size_t i = 0; i + 6 <= bytes.size(); i += 6) list.push_back({at(i), at(i + 2), at(i + 4)});
+        }
+    };
+    takeLists(engine_.scriptMachine().tables.splines, engine_.images->splines);
+    takeLists(engine_.scriptMachine().tables.shakes, engine_.images->shakeLists);
+    engine_.canvas->setClipPolygons(engine_.scriptMachine().tables.triangles);  // 0x1410b5a48
 
     // `_char_volume`: the game's rows, and the player's, which begin as the same.
     gameVolumeSets.clear();

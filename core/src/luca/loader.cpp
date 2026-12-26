@@ -379,6 +379,11 @@ bool Loader::emptying() {
     return !cancelled_.empty();
 }
 
+bool Loader::resting() {
+    std::lock_guard hold(lock_);
+    return urgent_.empty() && reading_.empty();
+}
+
 bool Loader::roomToQueue() {
     std::lock_guard hold(lock_);
     return later_.size() < 8000 - 500;
