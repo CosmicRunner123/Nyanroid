@@ -1157,6 +1157,14 @@ void SelectWin::jumps() {
     const Options& options = *engine_.options;
     MessageWin& window = engine_.messageWin();
     Dialog& dialog = engine_.dialog();
+    if (window.rules().jumpNotesUnread && list_.pageCount() != 0) {
+        // CARTAGRA.exe 0x1402793b7 to 0x14027947f: here it is the text behind the answer under the cursor that has to be read
+        // for the button "next choice" (+0x2e7bb, +0x2e7bc).
+        int32_t number = list_.item().choice.value2;
+        if (number == -2) number = script.context().textNumber;
+        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), std::max(number, 0));
+        window.blockUnreadKnown = true;
+    }
     if (script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return;  // 0x140507e0c
     const auto outside = [&] { return window.areas.under(input.pointers) == 0; };
     const bool sides = options.sideButtons == 1;
