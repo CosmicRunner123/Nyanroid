@@ -110,7 +110,7 @@ public:
     // ---- the exe's fields, which the pages read and write
     FiberTask* task = nullptr;    // +0x30: whose place is moved in the first place; nullptr: only `mover` counts
     FiberTask* parent = nullptr;  // +0x38: the page it came from
-    bool parentIsRoot = false;    // the exe keeps the address of the run list in +0x38 for a task without a parent
+    bool parentIsRoot = false;    // `parent` is the first task of the run order (0x1410441d0), the program itself
     float home = 0.0f;            // +0x40: where the mover's y was
     int side = 0;                 // +0x44: a strip so wide at the left (> 0) or right (< 0) side pulls the page away
                                   // sideways. Nothing in the exes sets it

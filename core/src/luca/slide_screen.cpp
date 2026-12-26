@@ -107,8 +107,11 @@ void SlideScreen::slideIn(int askedStrip) {
     const int screen = services_.height;
     if (FiberTask* now = current()) {
         TaskOffsets& own = offsets();
-        parent = now->parent();
-        parentIsRoot = parent == nullptr;
+        // The first task of the run order is the program itself. It never moves: a page of its own slides in over what is there, and
+        // the dialogs, which are its children, too, stay where they are.
+        FiberTask* const first = services_.tasks->first();
+        parent = now->parent() ? now->parent() : first;
+        parentIsRoot = parent == first;
         task = now;
         own.y[0].fader.put(static_cast<float>(screen));
         if (parentIsRoot) {
@@ -156,7 +159,7 @@ void SlideScreen::slideDeeper(int askedStrip) {
         if (level > 1) {
             own.drawnY.fader.glide(product(level - 1, screen), kFrames);
             parent = now->parent();
-            parentIsRoot = false;
+            parentIsRoot = parent && parent == services_.tasks->first();
         } else {
             own.drawnY.fader.glide(product(level, screen) - home, kFrames);
         }

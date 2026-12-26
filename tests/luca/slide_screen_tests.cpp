@@ -42,10 +42,10 @@ struct Bench {
     Input input;
     Options options;
     Services services;
-    Task root, child;
+    Task app, root, child;  // app: the program itself, which no page moves
 
     explicit Bench(LucaGame game = LucaGame::Kanon, int width = 1280, int height = 720)
-        : tasks(host, width, height), input(inputRules, width, height), root(tasks), child(tasks) {
+        : tasks(host, width, height), input(inputRules, width, height), app(tasks), root(tasks), child(tasks) {
         services.game = game;
         services.clock = &clock;
         services.tasks = &tasks;
@@ -53,6 +53,8 @@ struct Bench {
         services.options = &options;
         services.width = width;
         services.height = height;
+        tasks.registerTask(app, "App");
+        tasks.setCurrent(&app);
         tasks.registerTask(root, "Root");
         tasks.setCurrent(&root);
         tasks.registerTask(child, "Child");
@@ -140,7 +142,7 @@ void slidingInAsTheFirst() {
     b.tasks.setCurrent(&b.root);
     SlideScreen slide(b.services);
     slide.slideIn(100);
-    CHECK(slide.parentIsRoot && slide.parent == nullptr);
+    CHECK(slide.parentIsRoot && slide.parent == &b.app);
     CHECK_EQ(slide.strip, 100);
     b.frame();
     slide.step(true);
