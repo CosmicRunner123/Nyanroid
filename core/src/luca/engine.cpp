@@ -695,7 +695,7 @@ bool Engine::openOptions() {
 // The skip mode's mark, as the key for it sets it (RunMarks::skipAsked; the message window takes it over).
 void Engine::setSkip(bool on) {
     Script& script = *state_->set.script;
-    if (on) script.marks.skipAsked = true;
+    if (on) script.beginSkipMode();
     else script.stopSkipping();
 }
 

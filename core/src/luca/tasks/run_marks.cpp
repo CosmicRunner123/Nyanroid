@@ -182,6 +182,8 @@ void Script::updateRunMarks() {
     if (marks.swipe != 0) marks.skipAsked = false;
 }
 
+void Script::beginSkipMode() { (rules().skipKeySkipsAtOnce ? marks.skipping : marks.skipAsked) = true; }
+
 // Kanon.exe 0x140095b00, CARTAGRA.exe 0x1400edbd0, LUNARiA.exe 0x140095830, AIR.exe 0x140096120. The last condition is not in
 // Kanon.exe, where both clocks stand at 0. The time is the options' 0x1405169d4 / 0x1405929b8, the one stepFastestModes() goes by.
 bool Script::hurries() {

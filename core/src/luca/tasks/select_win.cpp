@@ -178,6 +178,8 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.readTextsOff = 1;
         rules.itemStep = 0x94;
         rules.bottomPlace = 0x3d0;
+        rules.skipMode = SelectWinRules::SkipMode::NotHere;
+        rules.questionEndsSkipMode = false;
         break;
     case LucaGame::Cartagra:
         rules.barName = 0x140508a40;
@@ -189,6 +191,10 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.slidesIn = false;
         rules.itemWidth = 0x438, rules.itemHeight = 0x7a;  // CARTAGRA.exe 0x14027c092
         rules.itemStep = 0xa0;
+        rules.skipMode = SelectWinRules::SkipMode::ReadAnswer;
+        rules.questionEndsSkipMode = false;
+        rules.goOnNeedsUsable = true;
+        rules.autoBeginsFastestSkip = true;
         rules.bottomPlace = 0x3d0;
         break;
     default:
@@ -809,7 +815,8 @@ void SelectWin::decide() {
     Script& script = engine_.script();
     Input& input = *engine_.input;
     MessageWin& window = engine_.messageWin();
-    if (input.keys.isPressed(Action::SkipSwitch)) script.marks.skipAsked = true;  // 0x140583b15
+    if (input.keys.isPressed(Action::SkipSwitch)) script.beginSkipMode();  // 0x140583b15
+    if (rules_.autoBeginsFastestSkip && input.keys.isPressed(Action::FastestSkipSwitch)) script.marks.fastestSkip = true;
     if (input.keys.isPressed(Action::GoOn)) input.hideCursor();                   // 0x1402856c0
     if (input.keys.isPressed(Action::NextWholeMessage)) script.setRunMode(RunMarks::kNextWhole);  // 0x14008bdc0(1)
     playSound(kDecideSound);
@@ -1073,15 +1080,24 @@ SelectWin::Turn SelectWin::undecided() {
     TaskList& tasks = *engine_.tasks;
 
     // ---- skip mode: its key asks for it, any other one but those that move the cursor ends it
-    if (!marks.skipAsked && keys.isPressed(Action::SkipSwitch) && !keys.isHeld(Action::RewindWhileHeld)) {
-        marks.skipAsked = true;
-        marks.rewindMode = 0;
-        keys.use(keys.held & keys.of(Action::SkipSwitch));
-    } else if (keys.isPressed(~uint64_t{0}) && !keys.isPressed(kKeepSkipKeys)) {
-        marks.skipAsked = false;
-        keys.use(keys.held & keys.of(Action::SkipSwitch));
+    if (rules_.skipMode == SelectWinRules::SkipMode::ReadAnswer) {
+        if (!marks.skipAsked && keys.isPressed(Action::SkipSwitch) && !keys.isHeld(Action::RewindWhileHeld) && answerRead()) {
+            marks.skipAsked = true;
+            marks.rewindMode = marks.fastestRewind = 0;
+            keys.use(keys.held & keys.of(Action::SkipSwitch));
+        }
+    } else if (rules_.skipMode == SelectWinRules::SkipMode::AnyKeyEnds) {
+        if (!marks.skipAsked && keys.isPressed(Action::SkipSwitch) && !keys.isHeld(Action::RewindWhileHeld)) {
+            marks.skipAsked = true;
+            marks.rewindMode = 0;
+            keys.use(keys.held & keys.of(Action::SkipSwitch));
+        } else if (keys.isPressed(~uint64_t{0}) && !keys.isPressed(kKeepSkipKeys)) {
+            marks.skipAsked = false;
+            keys.use(keys.held & keys.of(Action::SkipSwitch));
+        }
+        if (!pointerOnItem() && (input.pointers[0].pressed || input.mouse.middle.clicked() || input.mouse.right.clicked()))
+            marks.skipAsked = false;
     }
-    if (!pointerOnItem() && (input.pointers[0].pressed || input.mouse.middle.clicked() || input.mouse.right.clicked())) marks.skipAsked = false;
 
     const auto mayGoBack = [&] { return marks.canGoBack && script.variable(kVarNothingBack) == 0; };  // 0x140bd23a8
     if (mayGoBack() && swipesBack(true)) {
@@ -1143,7 +1159,7 @@ void SelectWin::askToJump(FixedText text, bool fromLeft) {
     Keys& keys = engine_.input->keys;
     dialog.shadeAtOnce(engine_.style->pageShade);
     dialog.reserved4234 = true;
-    engine_.script().marks.skipAsked = false;
+    if (rules_.questionEndsSkipMode) engine_.script().marks.skipAsked = false;
     keys.use(keys.held & bits(Key::Right, Key::Left));
     dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
     dialog.slideX = static_cast<float>(fromLeft ? -width : width);
@@ -1151,7 +1167,7 @@ void SelectWin::askToJump(FixedText text, bool fromLeft) {
 }
 
 // Kanon.exe 0x14021415f to 0x140214e35: "next choice" and "last choice" by a flick outside the message, a key or a side button.
-void SelectWin::jumps() {
+bool SelectWin::jumps() {
     Script& script = engine_.script();
     Input& input = *engine_.input;
     const Options& options = *engine_.options;
@@ -1160,12 +1176,10 @@ void SelectWin::jumps() {
     if (window.rules().jumpNotesUnread && list_.pageCount() != 0) {
         // CARTAGRA.exe 0x1402793b7 to 0x14027947f: here it is the text behind the answer under the cursor that has to be read
         // for the button "next choice" (+0x2e7bb, +0x2e7bc).
-        int32_t number = list_.item().choice.value2;
-        if (number == -2) number = script.context().textNumber;
-        window.blockUnread = !engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), number == -1 ? 0 : number);
+        window.blockUnread = !answerRead();
         window.blockUnreadKnown = true;
     }
-    if (script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return;  // 0x140507e0c
+    if (script.marks.mayBeSaved == 0 || engine_.tasks->anyTask(TaskRule::NoSaving)) return false;  // 0x140507e0c
     const auto outside = [&] { return window.areas.under(input.pointers) == 0; };
     const bool sides = options.sideButtons == 1;
 
@@ -1175,8 +1189,8 @@ void SelectWin::jumps() {
         // Only past a choice whose item under the cursor was taken before, if the choice keeps that at all.
         if (number_ >= 0) {
             const ItemSelect::Item& item = list_.item();
-            if (item.hidden || !item.usable) return;
-            if (!engine_.scriptMachine().readFlags.isRead(script.context().scriptNumber(), item.choice.value2)) return;
+            if (item.hidden || !item.usable) return true;
+            if (!answerRead()) return true;
         }
         const uint32_t goal = static_cast<uint32_t>(script.variable(kVarJumpGoal));  // 0x14008fa90 of 0x1416406b8
         const bool choicesOnly = window.jumpsToChoicesOnly();
@@ -1189,9 +1203,12 @@ void SelectWin::jumps() {
         askToJump(text, options.swipeReversed == 0);
         list_.flags = 0xffffffff;
         while (dialog.startedWithParents() && (dialog.answer < 0 || !dialog.leaving)) Fiber::yield();
-        if (dialog.answer == 1) jumpForward();
+        if (dialog.answer == 1) {
+            script.marks.skipAsked = false;
+            jumpForward();
+        }
         list_.flags = 0;
-        return;
+        return true;
     }
 
     if (script.undo.count > 0 &&  // 0x140b9deec
@@ -1210,8 +1227,39 @@ void SelectWin::jumps() {
         }
         askToJump(text, options.swipeReversed != 0);
         waitWhileOpen(dialog);
-        if (dialog.answer == 1 && script.jumpBack()) endAndYield();
+        if (dialog.answer == 1) {
+            script.marks.skipAsked = false;
+            if (script.jumpBack()) endAndYield();
+        }
+        return true;
     }
+    return false;
+}
+
+// CARTAGRA.exe 0x1402793b7 on: the text behind the answer under the cursor has been read.
+bool SelectWin::answerRead() {
+    const Context& context = engine_.script().context();
+    int32_t number = list_.item().choice.value2;
+    if (number == -2) number = context.textNumber;
+    return engine_.scriptMachine().readFlags.isRead(context.scriptNumber(), number == -1 ? 0 : number);
+}
+
+// CARTAGRA.exe 0x14027a0bb to 0x14027a1e0, the end of a frame without a jump: a finger beside the items and beside the buttons on the
+// message window ends every kind of skipping, its key skip mode alone.
+void SelectWin::endSkipMode() {
+    RunMarks& marks = engine_.script().marks;
+    if ((marks.skipping || marks.skipAsked) && engine_.input->keys.isPressed(Action::SkipSwitch)) {
+        marks.skipping = marks.skipAsked = false;
+        return;
+    }
+    const Pointer& finger = engine_.input->pointers[0];
+    if (!finger.down || finger.used) return;
+    if (engine_.options->shortcutMenu != 0) {
+        ItemSelect* const buttons = engine_.messageWin().shownButtons();
+        if (buttons && buttons->currentPage().itemAt(finger.position) >= 0) return;
+    }
+    if (list_.pageCount() != 0 && list_.currentPage().itemAt(finger.position) >= 0) return;
+    marks.skipping = marks.skipAsked = marks.fastestSkip = false;
 }
 
 // Kanon.exe 0x140214700 to 0x140214d89: the item under the cursor is the answer, and the jump begins behind it.
@@ -1252,6 +1300,9 @@ void SelectWin::main() {
     Input& input = *engine_.input;
     const Options& options = *engine_.options;
     begin();
+    const auto jumpsOrEnd = [this] {
+        if (!jumps() && rules_.skipMode == SelectWinRules::SkipMode::ReadAnswer) endSkipMode();
+    };
     for (bool first = true;; first = false) {
         // ---- 0x140212b06: the list's part of the frame
         if (holdsScript < 0) break;  // +0xddc
@@ -1289,10 +1340,11 @@ void SelectWin::main() {
 
         // ---- while the choices come in, and always at the end of a turn: the jumps
         if (flag6e0d_ || alpha_.moving(engine_)) {
-            jumps();
+            jumpsOrEnd();
             continue;
         }
-        if (input.keys.isPressed(Action::GoOn) && list_.decided == ItemSelect::kNothing) {
+        if (input.keys.isPressed(Action::GoOn) && list_.decided == ItemSelect::kNothing &&
+            !(rules_.goOnNeedsUsable && (list_.item().hidden || !list_.item().usable))) {
             list_.decided = ItemSelect::kBlocked;
             playSound(kDecideSound);
         }
@@ -1300,7 +1352,7 @@ void SelectWin::main() {
             const Turn turn = undecided();
             if (turn == Turn::Takes) decide();
             if (turn != Turn::GoesOn) break;
-            jumps();
+            jumpsOrEnd();
             continue;
         }
         takeItem();

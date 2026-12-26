@@ -178,6 +178,10 @@ struct ScriptRules {
     bool nextWholeKnowsWaits = false;
     // A line that may not be skipped ends the switched-on fastest skipping as it ends skip mode. CARTAGRA.exe alone, 0x1400ed880.
     bool unreadLineEndsFastestSkip = false;
+    // The key and the flick for skip mode set `skipping` and not `skipAsked`: Script::beginSkipMode(). Commands then run through only
+    // while skipKeyHeld, and the menus stay shut as long as the mode runs. LUNARiA.exe alone, 0x1401cad70 (0x140589157), 0x1401f4ea0,
+    // 0x14020ebb0.
+    bool skipKeySkipsAtOnce = false;
 };
 // LOOPERS.exe gets LUNARiA.exe's and SummerPocketsRB.exe CARTAGRA.exe's: guesses, their code can't be read.
 ScriptRules scriptRulesFor(LucaGame game);
@@ -199,7 +203,7 @@ struct RunMarks {
 
     int32_t autoMode = 0;         // 0x140583b08 / 0x1405c1de4
     bool skipAsked = false;       // 0x140583b15 / 0x1405b1d86: skip mode is asked for
-    bool skipping = false;        // 0x140583b16 / 0x1405b1dac: skip mode runs, the window has taken it over
+    bool skipping = false;        // 0x140583b16 / 0x1405b1dac: skip mode runs. Only LUNARiA.exe ever sets it (0x140589157)
     bool fastestSkip = false;     // - / 0x1405b1d85: CARTAGRA.exe's, at a set speed
     bool skipsAll = false;        // 0x140583b14 / 0x1405b1d87: even where skipping is not allowed. Only ever cleared in Kanon.exe
     bool alwaysSkips = false;     // 0x140583b17 / 0x1405b1dad: the same
@@ -628,6 +632,7 @@ public:
     bool rewindBegins();      // 0x1400955d0 / 0x1400ed640
     bool rewindGoesOn();      // 0x140095700 / 0x1400ed780
     void updateRunMarks();    // once a frame: 0x140095770 / 0x1400ed880
+    void beginSkipMode();     // what the key and the flick for skip mode do (ScriptRules::skipKeySkipsAtOnce)
     bool hurries();           // skips or rewinds right now, for RunMarks::hurrying: 0x140095b00 / 0x1400edbd0
     // The line on show may be skipped and is being skipped. 0x140095af0 / 0x1400edbc0.
     bool skipsLine() { return marks.lineMayBeSkipped && mayShorten(); }

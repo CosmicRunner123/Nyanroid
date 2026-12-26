@@ -478,8 +478,7 @@ void MessageWin::drawSigns() {
         }
         // "Skip" was asked for: CARTAGRA.exe shows the sign before anything else, the others only when nothing is being skipped,
         // so that it is gone while something else has the keys.
-        const bool asked = m.skipAsked || m.fastestSkip;
-        if (asked && rules_.skipAskedShowsFirst) {
+        if (rules_.skipAskedShowsFirst && (m.skipAsked || m.fastestSkip)) {
             draw(kSkipSign, 0x3c);
             return;
         }
@@ -492,7 +491,7 @@ void MessageWin::drawSigns() {
             if (script.startedWithParents() && (script.hasFocus() || ranDuring[1] || swipeSkips)) draw(kSkipSign, 0x3c);
             return;
         }
-        if (asked) {
+        if (m.skipAsked) {
             draw(kSkipSign, 0x3c);
             return;
         }
