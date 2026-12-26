@@ -71,7 +71,7 @@ constexpr int kFade = 60;
 
 UnreadTask::UnreadTask(Engine& engine, std::string name) : Task(*engine.tasks), engine_(engine), name_(std::move(name)) {}
 
-void UnreadTask::scriptCommand(ScriptVm&) {
+void UnreadTask::startFromScript(ScriptVm&) {
     if (logged_) return;
     logged_ = true;
     engine_.log("Luca System: the task " + name_ + " is not known (its code can't be read); the story goes on without it");
@@ -206,7 +206,7 @@ std::u16string PlaceChoice::pieces(std::span<const int8_t> places, const std::ve
 }
 
 // The operands (Data): the variable for the answer, a number that is always the same, the day. The rest isn't known.
-void PlaceChoice::scriptCommand(ScriptVm& vm) {
+void PlaceChoice::startFromScript(ScriptVm& vm) {
     Context* const context = vm.asContext();
     if (!context) return;
     Context& c = *context;

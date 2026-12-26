@@ -24,7 +24,7 @@ class Engine;
 class UnreadTask : public Task {
 public:
     UnreadTask(Engine& engine, std::string name);
-    void scriptCommand(ScriptVm& script) override;
+    void startFromScript(ScriptVm& script) override;
 
 private:
     Engine& engine_;
@@ -73,7 +73,7 @@ private:
 class PlaceChoice : public Task {
 public:
     explicit PlaceChoice(Engine& engine);
-    void scriptCommand(ScriptVm& script) override;
+    void startFromScript(ScriptVm& script) override;
 
     static constexpr int kDays = 27;
     // The places the script knows on one of its days, without the two that lead to games of their own.

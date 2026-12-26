@@ -86,6 +86,7 @@ void summerPockets(Style& s) {
     s.windowTop = {735, 735, 735};
     s.windowX = {396, 396, 396};       // fitted
     s.windowY = {788, 788, 788};       // fitted
+    s.nameInOwnLine = false;           // fitted: that message has the name in a line above it
     s.jumpsTo = 1;                     // guess: Kanon.exe's, whose dialogs' texts it has
     s.box = {0xffae8f00, 0xffae8f00, 0xffae8f00, 0xffae8f00};  // the window's first tint (message_look_kanon.cpp), for the options' sample
 }
