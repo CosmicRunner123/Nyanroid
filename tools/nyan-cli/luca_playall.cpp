@@ -324,10 +324,10 @@ std::optional<int> playAll(const std::vector<std::string>& args) {
         const std::string one = which.substr(at, end - at);
         at = end + 1;
         int from = 0, to = 0;
-        if (std::sscanf(one.c_str(), "%d-%d", &from, &to) == 2) {
-            for (int n = from; n <= to; ++n) wanted.push_back(n);
-        } else if (const int n = scripts.numberOf(one); n >= 0) wanted.push_back(n);
-        else wanted.push_back(std::atoi(one.c_str()));
+        if (const int n = scripts.numberOf(one); n >= 0) wanted.push_back(n);  // first: a name may look like a range
+        else if (std::sscanf(one.c_str(), "%d-%d", &from, &to) == 2) {
+            for (int i = from; i <= to; ++i) wanted.push_back(i);
+        } else wanted.push_back(std::atoi(one.c_str()));
     }
     if (which.empty()) {
         for (int n = first; n <= last; ++n) wanted.push_back(n);
