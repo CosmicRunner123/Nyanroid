@@ -296,7 +296,7 @@ private:
 };
 
 // The entries are drawn while the title opens or runs, and into the picture that stands in for it. (+0xd50, which the
-// title's START sets to 0, would hide them above 99; TODO: nothing was found that counts it up. Kanon.exe has it at +0xde0.)
+// title's START sets to 0, would hide them above 99; nothing in the exe writes anything else to it. Kanon.exe has it at +0xde0.)
 bool CartagraTitleLook::listShows() const {
     if (title_.startedWithParents()) {
         if (title_.usesPhases && title_.phase() == Task::Phase::Open) return true;
@@ -434,11 +434,7 @@ void CartagraTitleLook::layOut() {
     list.turnFrames = kTurnOut;
     list.turnInFrames = kTurnIn;
     list.hoverOnly = 1;
-    const bool row = first.runsAcross();
     for (ItemSelect::Item* item : entries) {
-        if (!row) {
-            // TODO: 0x140392120 (see the head of the file); the entries do stand in a row, so this never happens.
-        }
         item->draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawEntry(one, cursor); };
     }
     std::vector<ItemSelect::Where> places = places_;

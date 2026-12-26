@@ -454,15 +454,14 @@ void Engine::State::readKeysAndTouch(uint64_t ownKeys) {
 
 // Kanon.exe 0x1402b7310 from 0x1402b9190 on; LUNARiA.exe 0x1402a1310 from 0x1402a2ea3, AIR.exe 0x1402b68b0 from 0x1402b85f3
 // (versions-base.md 4), CARTAGRA.exe 0x14031b270. The two marks 0x1416324c8 and 0x1416324c9 that the exe sets here and wherever
-// it asks for the fingers are read by nobody but the code that sets them. (fitted: the pointer's press is asked with
-// Pointers::pressed(), which also wants it unused; the exe looks at the bare press.)
+// it asks for the fingers are read by nobody but the code that sets them.
 void Engine::State::endSkipByInput() {
     RunMarks& marks = set.script->marks;
     Keys& keys = input->keys;
     Mouse& mouse = input->mouse;
     Pointers& pointers = input->pointers;
     const uint64_t newKeys = keys.pressed & ~keys.used;
-    const bool pressed = pointers.pressed(0);
+    const bool pressed = pointers[0].pressed;  // used up or not
     const bool middle = mouse.middle.pressed && !mouse.middle.used, right = mouse.right.pressed && !mouse.right.used;
     const bool clicked = pressed || middle || right;
     const auto useTap = [&] {
@@ -605,7 +604,7 @@ bool Engine::inStory() {
     return script.startedWithParents() && !state_->set.titleMenu->startedWithParents();
 }
 
-// As the system menu's entry does once its question is answered: BackToTitle starts.
+// As the system menu's entry does: BackToTitle starts, which asks whether that is wanted.
 bool Engine::returnToTitle() {
     State& s = *state_;
     if (!inStory() || s.set.backToTitle->startedWithParents() || s.set.dialog->startedWithParents()) return false;
@@ -727,7 +726,7 @@ void Engine::log(const std::string& line) { host->log(line); }
 namespace {
 template <typename T>
 T& there(T* task, const char* name) {
-    if (!task) fail(std::string("Luca System: the task ") + name + " is not in this game, or not written yet");
+    if (!task) fail(std::string("Luca System: the task ") + name + " is not in this game");
     return *task;
 }
 }  // namespace

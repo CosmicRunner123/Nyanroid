@@ -253,8 +253,8 @@ private:
 
 // A part of a task that keeps a value in the scenario's state: the parts of a task's third list (FiberTask::savedParts).
 // Slots 7 and 8 of the exe's parts. `context` is the one that is written; reading goes into the exe's "current context"
-// (Kanon.exe 0x140b9ded8, CARTAGRA.exe 0x140be10f8), which the writer sets and the reader doesn't: here the one that is read
-// (guess: who sets it before a state is read was not traced).
+// (Kanon.exe 0x140b9ded8, CARTAGRA.exe 0x140be10f8), which the writer sets and the reader doesn't: whoever runs or restores a context
+// has set it to that one before (Kanon.exe 0x1401f5e80, 0x140208570, 0x14018b810, 0x140181a90). Here it is the one that is read.
 class SavedPart : public ObjectLink {
 public:
     virtual void writeState(SaveWriter& out, Context& context) = 0;

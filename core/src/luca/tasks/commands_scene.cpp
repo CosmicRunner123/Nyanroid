@@ -417,7 +417,7 @@ void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, 
         if (!r) return;
         if (round) {
             // Which of the two: the exe asks the PICTURE record group * 10 + index, which for a layer lies before the pictures'
-            // records (exe slip). guess: taken as "the first is free".
+            // records, in other memory (exe slip). Here the first one is free. Data: no script of the four games moves a layer.
             LayerMotion& m = r->motion[0];
             m.kind = 1, m.frames = length;
             m.a = static_cast<int16_t>(static_cast<int>(x)), m.b = static_cast<int16_t>(static_cast<int>(y));

@@ -382,8 +382,9 @@ void Dialog::addButton(const LanguageStrings& caption) {
 
 // Kanon.exe 0x1401b73a0, CARTAGRA.exe 0x140218560, LUNARiA.exe 0x1401b4310, AIR.exe 0x1401bbcf0. The number of lines, or of
 // choices.
-// TODO: CARTAGRA.exe also gives its texts two tables of 1024 places (+0xb630, +0xb6a0; cText +0x588 and +0x730: objects inside a
-// text and the names for "{name}"), and empties them when it closes. Nothing was found that puts anything into them.
+// CARTAGRA.exe also gives its texts two tables of 1024 places (+0xb630, +0xb6a0; cText +0x588 and +0x730: objects inside a
+// text and the names for "{name}"), and empties them when it closes. Nothing puts anything into them: only its constructor, this
+// function and slot 26 name them.
 int Dialog::setText(const LanguageStrings& text) {
     TaskList& all = tasks();
     FiberTask* const before = all.current();

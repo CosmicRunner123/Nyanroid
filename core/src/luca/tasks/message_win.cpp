@@ -189,8 +189,8 @@ void MessageWin::init() {
         area.box = [this, place] { return areaBoxes[static_cast<size_t>(place)]; };
         areas.add(std::move(area));
     }
-    // (0x141640625, Style +0x4d5: a render of the window's own (+0x22e10, cRender) is made, 0x140287c10. No exe sets the mark:
-    // not ported. TODO if a game's data sets it.)
+    // (0x141640625, Style +0x4d5: a render of the window's own (+0x22e10, cRender) would be made, 0x140287c10. No exe sets the mark,
+    // and no game's data can: the style is written by the exe's own code, Style's constructor.)
     makeLook();
 }
 
