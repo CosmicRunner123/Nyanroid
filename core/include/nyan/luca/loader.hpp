@@ -26,6 +26,7 @@ struct LoadedFile {
     FileKind kind = FileKind::Images;
     int id = 0;
     Bytes data;  // empty for a movie of BGMOVIE.PAK, which is read while it plays
+    std::shared_ptr<const Bytes> packed;  // the data of a picture that has been decoded ahead, for the loader's own keeping
     // A CZ picture that has been decoded ahead; the data is then no longer kept. With little room left files stay packed:
     // use image().
     std::optional<CzImage> picture;
@@ -58,6 +59,9 @@ public:
         // Room for files nobody has asked to keep. The exe's caches hold 256 MiB of pictures, 100 MB of sounds and 10 MB
         // of voices, packed; here pictures count decoded.
         size_t pictureBytes = size_t(96) << 20, soundBytes = size_t(24) << 20;
+        // Of the pictures' files as they are in the archives: what was read once is there at once when a page opens it again,
+        // as in the exe.
+        size_t packedBytes = size_t(64) << 20;
     };
 
     Loader(Services& services, Setup setup);
@@ -148,6 +152,11 @@ private:
     };
 
     bool hasTexture(Key key) const;
+    bool hasPacked(Key key) const { return packed_.contains(key); }
+    void keepPacked(Key key, std::shared_ptr<const Bytes> bytes);
+    void forgetPacked(Key key);
+    // A file that is let go stays as it was read.
+    void keepPackedOf(Key key, const Entry& entry);
     bool ask(Key key, Rank rank);
     std::deque<Key>& waiting(Rank rank) { return rank == Rank::Urgent ? urgent_ : rank == Rank::History ? history_ : later_; }
     void forgetWaiting(std::deque<Key>& queue);
@@ -169,6 +178,13 @@ private:
     std::list<Key> order_;  // loaded files, the one used longest ago first
     size_t pictureBytes_ = 0, soundBytes_ = 0;
     uint64_t frame_ = 0;
+    struct Packed {
+        std::shared_ptr<const Bytes> bytes;
+        std::list<Key>::iterator place;  // in packedOrder_
+    };
+    std::map<Key, Packed> packed_;
+    std::list<Key> packedOrder_;  // the one used longest ago first
+    size_t packedBytes_ = 0;
 
     std::mutex lock_;  // everything below
     std::condition_variable work_, done_;

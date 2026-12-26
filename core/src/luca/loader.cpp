@@ -65,6 +65,7 @@ std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
         if (decode && pictures && isCz(out->data)) {
             out->picture.emplace();
             decodeCz(out->data, *out->picture);
+            out->packed = std::make_shared<const Bytes>(std::move(out->data));
             Bytes().swap(out->data);
         }
     } catch (const std::exception& e) {
@@ -98,6 +99,27 @@ void Loader::work() {
 }
 
 // ---- the engine's thread
+
+void Loader::keepPacked(Key key, std::shared_ptr<const Bytes> bytes) {
+    if (key.kind != FileKind::Images || !bytes || bytes->empty() || bytes->size() > setup_.packedBytes / 4) return;
+    forgetPacked(key);
+    packedBytes_ += bytes->size();
+    packed_[key] = {std::move(bytes), packedOrder_.insert(packedOrder_.end(), key)};
+    while (packedBytes_ > setup_.packedBytes) forgetPacked(packedOrder_.front());
+}
+
+void Loader::forgetPacked(Key key) {
+    const auto it = packed_.find(key);
+    if (it == packed_.end()) return;
+    packedBytes_ -= it->second.bytes->size();
+    packedOrder_.erase(it->second.place);
+    packed_.erase(it);
+}
+
+void Loader::keepPackedOf(Key key, const Entry& entry) {
+    if (key.kind == FileKind::Images && entry.file && !entry.file->data.empty() && !hasPacked(key))
+        keepPacked(key, std::make_shared<const Bytes>(entry.file->data));
+}
 
 void Loader::touch(Entry& entry) {
     entry.askedAt = frame_;
@@ -170,7 +192,7 @@ bool Loader::loaded(FileKind kind, int id) {
     const Key key{kind, id};
     const auto it = entries_.find(key);
     if (it != entries_.end() && it->second.state == State::Loaded) return true;
-    return hasTexture(key) || services_.files->inMemory(kind, id) || !services_.files->has(kind, id);
+    return hasTexture(key) || hasPacked(key) || services_.files->inMemory(kind, id) || !services_.files->has(kind, id);
 }
 
 // Kanon.exe 0x1400d0da0: only counts for a file that is there.
@@ -221,7 +243,7 @@ std::shared_ptr<const LoadedFile> Loader::get(FileKind kind, int id) {
     const auto it = entries_.find({kind, id});
     if (it != entries_.end() && it->second.state == State::Loaded) return read(kind, id);
     if (services_.files->inMemory(kind, id)) return read(kind, id);
-    if (hasTexture({kind, id})) return read(kind, id);
+    if (hasTexture({kind, id}) || hasPacked({kind, id})) return read(kind, id);
     request(kind, id);
     return nullptr;
 }
@@ -247,6 +269,14 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
             finished_.erase(at);
         }
     }
+    if (const auto packed = packed_.find(key); !file && packed != packed_.end()) {
+        auto again = std::make_shared<LoadedFile>();
+        again->kind = kind;
+        again->id = id;
+        again->data = *packed->second.bytes;
+        file = std::move(again);
+        packedOrder_.splice(packedOrder_.end(), packedOrder_, packed->second.place);
+    }
     if (!file) file = make(key, false);
     accept({key, file});
     return file;
@@ -255,12 +285,14 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
 void Loader::opened(FileKind kind, int id) {
     const auto it = entries_.find({kind, id});
     if (it == entries_.end() || !it->second.file || it->second.file->movie) return;
+    keepPackedOf(it->first, it->second);
     if (it->second.uses == 0) drop(it);
     else setFile(it->first, it->second, nullptr);
 }
 
 void Loader::forget(FileKind kind, int id) {
     const Key key{kind, id};
+    forgetPacked(key);
     {
         std::unique_lock hold(lock_);
         eraseWaiting(key);
@@ -291,6 +323,7 @@ void Loader::accept(Done done) {
         e.place = order_.insert(order_.end(), done.key);
     }
     e.again = false;
+    if (done.file->packed) keepPacked(done.key, done.file->packed);
     setFile(done.key, e, std::move(done.file));
 }
 
@@ -302,7 +335,10 @@ void Loader::makeRoom() {
         const Entry& e = it->second;
         if (e.uses > 0 || !e.file || e.askedAt + 1 >= frame_) continue;
         const bool sound = isSound(it->first.kind);
-        if (sound ? soundBytes_ > setup_.soundBytes : pictureBytes_ > setup_.pictureBytes) drop(it);
+        if (sound ? soundBytes_ > setup_.soundBytes : pictureBytes_ > setup_.pictureBytes) {
+            keepPackedOf(it->first, e);
+            drop(it);
+        }
     }
 }
 
@@ -385,6 +421,9 @@ bool Loader::roomToQueue() {
 }
 
 void Loader::dropUnused() {
+    packed_.clear();
+    packedOrder_.clear();
+    packedBytes_ = 0;
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto at = it++;
         if (at->second.state == State::Loaded && at->second.uses == 0) drop(at);
