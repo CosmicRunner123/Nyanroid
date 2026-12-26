@@ -49,7 +49,7 @@ public:
     int16_t ownWidth = 0, ownHeight = 0; // +0xeb4: the picture's own size
     int8_t languages = 0;                // +0xf64: how many versions for languages it has, 0 or 1 = no others
     int8_t onlyLanguage = -1;            // +0xf65: it is shown in this language alone; negative = in all
-    int16_t extra = 0, extra2 = 0;       // +0x12b0, +0x12b2: ids of the parts drawn with it, 0 = none
+    uint16_t extra = 0, extra2 = 0;      // +0x12b0, +0x12b2: ids of the parts drawn with it, 0 = none; without a sign (movzx), as ids go beyond 0x7fff
 
     // The layers it can lie in (+0xd50, the 32 of its list) and the one it lies in (+0xeaa, -1 = none).
     Layer* layers = nullptr;
