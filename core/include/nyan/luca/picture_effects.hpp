@@ -133,7 +133,7 @@ public:
     // Before the frame's passes (slot 3 of the image class; Kanon.exe 0x14011fd80, CARTAGRA.exe 0x14017ace0): draws
     // the picture into a render, for a mask of any kind but Fixed. `picture` and `mask` as they are now. `draw` returns where the
     // picture stood while it was drawn (0x140110af0, 0x140111320). False: no render is free, the picture shows unmerged.
-    // Left out: the exe looks first whether the same picture was merged a frame ago, which only saves work.
+    // Not ported: the exe looks first whether one of its renders still has the same picture (see Image::prepareDraw).
     bool mergeForMask(MergedPicture& out, const EffectPicture& picture, const EffectPicture& mask, MaskKind kind,
                       const std::function<std::array<float, 2>(const MergeDraw&)>& draw);
     // Draws a picture under its mask. `colors` as top left, top right, bottom left, bottom right, with the alpha it is to

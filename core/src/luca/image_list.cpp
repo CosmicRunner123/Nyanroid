@@ -287,6 +287,11 @@ void ImageList::unlink() {
     autoLinked_ = false;
 }
 
+void ImageList::holdMovies() const {
+    for (const auto& node : nodes_)
+        if (node->image_ && node->image_->texture) node->image_->texture->holdMovie();
+}
+
 void ImageList::pause() {
     for (const auto& node : nodes_)
         if (node->image_) node->image_->pause();

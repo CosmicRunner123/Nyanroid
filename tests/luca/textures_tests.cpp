@@ -794,6 +794,25 @@ void movieTests() {
             CHECK(store.update(a));
             CHECK(movies.shownPictures(0) <= before + 1);
 
+            // Held while a page stands over it: nobody says that it isn't shown, but it goes on from where it was, too, a new
+            // picture every second frame and not one in every frame until it has caught up.
+            const auto shownIn = [&](int frames) {
+                const int64_t from = movies.shownPictures(0);
+                for (int i = 0; i < frames; ++i) {
+                    settle();
+                    CHECK(store.update(a));
+                    frame(1000.0 / 60);
+                }
+                return movies.shownPictures(0) - from;
+            };
+            shownIn(4);
+            for (int i = 0; i < 30; ++i) {
+                a.holdMovie();
+                frame(1000.0 / 60);
+            }
+            const int64_t held = shownIn(8);
+            CHECK(held >= 3 && held <= 5);
+
             // Another place that shows it joins; a third movie finds no player.
             TextureRef c, d, e;
             CHECK(store.openNow(c, kLoop));

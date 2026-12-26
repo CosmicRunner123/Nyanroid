@@ -34,7 +34,8 @@ struct DrawRules {
     bool alphaMaskAllSamplers = false;
     // CARTAGRA.exe's state cache also compares the 3D flag (0x1402d7170); Kanon.exe's does not.
     bool cacheCompares3D = false;
-    // Clip kind "none" (-1): CARTAGRA.exe goes back to the whole screen (0x1401af080), Kanon.exe keeps the region (0x1401520e0).
+    // Clip kind "none" (-1): CARTAGRA.exe goes back to the last clipRect()'s region (0x1401af080, 0x1401dd290 with zeros),
+    // Kanon.exe keeps the region (0x1401520e0).
     bool noClipResets = false;
     // g_mask_width. Kanon.exe: always 2.0 (0x14026d3f0). CARTAGRA.exe: 1 / a value that starts as 0.5 (0x1402d0ef0) and that
     // the screen's wipe sets (0x14024ff80).

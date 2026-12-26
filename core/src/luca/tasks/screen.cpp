@@ -561,11 +561,14 @@ void Screen::prepareDraw() {
     const bool filmCovers = movie.startedWithParents() && movie.coversScene() &&
                             !(rules_.filmsGoOnByVariable && script.variable(kFilmsGoOn) != 0);
     if (filmCovers) return;
-    // A page stands over the scene and the pictures stand still (+0x222d8c, the global 0x1414ccf2c). The exe also starts the
-    // clocks of films in the lists that nobody looks at (0x14013ca40, CARTAGRA.exe 0x140198a40); they are stopped again at the
-    // end of the frame (0x14005e790), so that is left out.
+    // A page stands over the scene and the pictures stand still (+0x222d8c, the global 0x1414ccf2c), and so do the films in
+    // them: nobody says that they are not shown (TextureRef::setInUse), so the frame's end would let them go on.
     const ImageWorld& world = ImageWorld::of(engine_);
-    if (!engine_.canvas->drawingRender() && !world.prepareAgain && world.framesStandStill) return;
+    if (!engine_.canvas->drawingRender() && !world.prepareAgain && world.framesStandStill) {
+        list_.holdMovies();
+        if (transition.running) oldList_.holdMovies();
+        return;
+    }
     if (engine_.motion.replay == 1 || engine_.motion.replay == 2 || script.jumpedBack) return;
     list_.updates = true;
     if (optional_ && engine_.options && !engine_.options->own.empty()) optional_->visible = engine_.options->own[0] != 0;

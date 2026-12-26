@@ -68,7 +68,7 @@ private:
 
 // Not ported, since nothing comes of it: +0xc8, the store that a new picture's six textures belong to (here there is one for all,
 // texture_store.hpp); +0xe8, -1 from the constructor on; CARTAGRA.exe 0x140196290, "something moves", which only its end roll asks, a
-// task that exe never registers (tasks/air_end_roll.hpp); Kanon.exe 0x14013ca40, the clock of the films alone (see Screen::prepareDraw).
+// task that exe never registers (tasks/air_end_roll.hpp).
 class ImageList : public ObjectLink {
 public:
     explicit ImageList(Services& services);  // Kanon.exe 0x1400257c0
@@ -132,6 +132,9 @@ public:
     void unlink() override;
     void pause() override;   // slot 5, 0x14013a370
     void resume() override;  // slot 6, 0x14013a3c0
+    // The films in its pictures stand still until they are shown again. Kanon.exe 0x14013ca40, CARTAGRA.exe 0x140198a40, LUNARiA.exe
+    // 0x140137560, AIR.exe 0x14013c8c0.
+    void holdMovies() const;
 
     // ---- questions
 
