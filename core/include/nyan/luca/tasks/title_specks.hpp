@@ -62,6 +62,8 @@ public:
     void place(const TitleSpeck::Frame& frame, RandomGenerator& choice);
     void step(const TitleSpeck::Frame& frame);  // in 0x14038d5b0
     void fall(int frames, const MotionRules& rules);  // in 0x140388a40
+    // From how strong each one is now, whatever ran. In 0x14038aaa0.
+    void fadeOut(int frames, const MotionFrame& motion, const MotionRules& rules);
     // In one batch of the picture `params` shows (made ready by the caller). In 0x14038d680, 0x14038a3c0 and 0x14038a6c0.
     void draw(Canvas& canvas, DrawParams& params, double now, const MotionFrame& motion, const MotionRules& rules);
 

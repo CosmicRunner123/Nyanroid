@@ -53,6 +53,21 @@ void titleSpecksTests() {
     speck.kind = 2;
     CHECK(speck.colour(0.0, 128, argb) && argb == 0x80ffffffu);
     CHECK(!speck.colour(-1.0, 255, argb));
+
+    // A page takes them away from where they are, also while they still rise.
+    {
+        TitleSpecks specks;
+        RandomGenerator choice(7), numbers(8);
+        const MotionRules rules = MotionRules::cartagra();
+        specks.place({0.0, 1.0, 1920, 1080, &numbers}, choice);
+        MotionFrame motion;
+        motion.now = 1.0, motion.time = 30.0, motion.step = 30.0, motion.firstStep = 30.0;
+        specks.fadeOut(34, motion, rules);
+        const Fader<int>& alpha = specks[0].alpha;
+        CHECK_EQ(alpha.state, Fader<int>::Falling);
+        CHECK_EQ(alpha.edgeLength, 34.0f);
+        CHECK_EQ(alpha.held, 127);
+    }
 }
 
 }  // namespace luca_tests

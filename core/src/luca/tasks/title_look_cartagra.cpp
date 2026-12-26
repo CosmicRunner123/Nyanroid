@@ -81,6 +81,7 @@ constexpr int kMoviesRow = 6, kMoviesRowOthers = 8;  // rows of the sheet: Japan
 
 constexpr int kTurnOut = 20, kTurnIn = 60;  // frames a page fades out and the other one in
 constexpr int kWaitAfter = 0x20;
+constexpr int kSpecksFall = 34;             // frames
 constexpr int kSoundBack = 2, kSoundDecide = 4, kSoundDecideHere = 12;
 
 // 0x140387b70.
@@ -226,6 +227,12 @@ public:
     }
     void effectIsOver() override { title_.list.flags2 = 0; }
 
+    // In 0x14038aaa0 (0x14038b06a to 0x14038b230): the specks go before the picture of the title is taken, unless a new game
+    // begins, the other page is asked for or the program ends.
+    void deciding() override {
+        if (specks_ && pageHidesSpecks(title_.list)) specks_->fadeOut(kSpecksFall, engine_.motion, engine_.motionRules);
+    }
+
     // In 0x14038aaa0. For the scenario nothing is kept: the music goes in 120 frames, and black comes over everything in
     // 150. (The exe also hides the mouse's cursor here.) Else the picture is kept one frame after it was drawn.
     void makeRoom(const ItemSelect::Choice& choice) override {
@@ -243,7 +250,8 @@ public:
             yield();
         }
     }
-    void leaveForScenario() override {}  // done in makeRoom()
+    // The rest is done in makeRoom(). What the movies have left of the white falls once more, as long as the last time.
+    void leaveForScenario() override { engine_.app().whiteUnderMenus().fall(-1, engine_.motionRules); }
     int startColour() const override { return kBlack; }
 
 private:
@@ -253,6 +261,7 @@ private:
         return variable(kFirstRead) != 0 ? 1 : 0;
     }
     bool listShows() const;
+    static bool pageHidesSpecks(const ItemSelect& list);
     void playSystem(int id);
     int strength(ItemSelect::Item& item);
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
@@ -275,7 +284,7 @@ private:
     PicturePointer<Image> shade_;                // +0x17000
     std::array<PicturePointer<Image>, 2> groundParts_;  // +0x6650, +0x6688 (+0x6618 is the ground once more)
     std::vector<ItemSelect::Where> places_;      // +0x3408
-    Fader<int> rowsFade_;                        // +0x27000: of the entries that leave the title, while the pages change
+    Fader<int> rowsFade_;                        // +0x6978: of the entries that leave the title, while the pages change
     Fader<int> fade6868_;                        // +0x6868: 255 when the title is laid out; nothing was found that reads it
 
     std::unique_ptr<TitleSpecks> specks_;  // +0x197c8
@@ -305,6 +314,15 @@ bool CartagraTitleLook::listShows() const {
         if (!title_.usesPhases || title_.phase() == Task::Phase::Run) return true;
     }
     return title_.drawingRender();
+}
+
+// Loading, the options and the manual, and everything on the second page.
+bool CartagraTitleLook::pageHidesSpecks(const ItemSelect& list) {
+    if (list.page >= 0 && static_cast<size_t>(list.page) < list.pages.size()) {
+        const ItemSelect::Page& page = *list.pages[static_cast<size_t>(list.page)];
+        if (page.cursor.item >= 1 && page.cursor.item <= 3 && page.cursor.item < page.count) return true;
+    }
+    return list.page > 0;
 }
 
 // 0x1400f4ec0.
@@ -573,8 +591,8 @@ void CartagraTitleLook::appear(StartEffect& effect) {
     drawNotice(effect);
 
     groundCopy_.reset(), introPicture_.reset(), noticePicture_.reset();
-    const bool alone = now == 1 && first;  // the notice and its picture are drawn into introRender_
-    if (!alone) groundCopy_ = openIn(under_, now == 0 ? kGrounds[0] : now == 1 ? kState1Picture : kGrounds[2]);
+    const bool alone = now == 1 && first;  // the notice and its picture are drawn into introRender_, over the ground's copy
+    groundCopy_ = openIn(under_, now == 0 ? kGrounds[0] : now == 1 ? kState1Picture : kGrounds[2]);
     if (first) {
         introPicture_ = openIn(alone ? intro_ : under_, kIntro1);
         noticePicture_ = openIn(alone ? introOver_ : effect.pictures, kIntro2);

@@ -127,6 +127,14 @@ void TitleSpecks::fall(int frames, const MotionRules& rules) {
     for (TitleSpeck& speck : specks_) speck.alpha.fall(frames, rules);
 }
 
+void TitleSpecks::fadeOut(int frames, const MotionFrame& motion, const MotionRules& rules) {
+    for (TitleSpeck& speck : specks_) {
+        speck.alpha.look(motion, rules);
+        speck.alpha.put(speck.alpha.value());
+        speck.alpha.fall(frames, rules);
+    }
+}
+
 void TitleSpecks::draw(Canvas& canvas, DrawParams& params, double now, const MotionFrame& motion, const MotionRules& rules) {
     canvas.beginBatch(params, params.texture, kBatch);
     for (TitleSpeck& speck : specks_) {
