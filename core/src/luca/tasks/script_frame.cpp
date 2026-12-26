@@ -120,7 +120,7 @@ void Script::frameStartSecond() {
     look.next = look.position;
     int command = look.fetch();
     for (;;) {
-        if (is(command, Op::END)) return;
+        if (is(command, Op::END) || command == ScriptInstruction::kEnd) return;
         if (!look.runOwn()) {
             command = look.command();
             if (is(command, Op::MESSAGE)) break;
