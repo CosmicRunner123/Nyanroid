@@ -101,6 +101,8 @@ ScriptRules cartagraScript() {
 ScriptRules littleBustersScript() {
     ScriptRules r;
     r.early = true;
+    r.startFadesMusic = 60;
+    r.skippedStartEndsSounds = r.endAsksByScript = r.endCoversOnlyPictures = false;
     r.drawCommits = false;
     r.datePicture = ScriptRules::DatePicture::LittleBusters;
     r.menusStopSkipping = false;

@@ -50,8 +50,13 @@ void stopWalk(Context& walker) {
 // (the first one if there was none), and the walk goes on: false. True: the walk ends here, for one of three reasons: a
 // demonstration's end, a choice that is among the last three passed (the script goes round), or a TASK command whose task wants them in
 // order (Task::commandsInOrder); it gets the command first.
-bool Script::passChoice(Context& walker) {
-    if (walker.read(kVarReadingAhead) == 0 && is(walker.command(), Op::EX)) {
+bool Script::passChoice(Context& walker, bool forFiles) {
+    if (rules().early) {
+        if (earlyPassGame(walker, forFiles)) {
+            stopWalk(walker);
+            return true;
+        }
+    } else if (walker.read(kVarReadingAhead) == 0 && is(walker.command(), Op::EX)) {
         const OperandReader operands = walker.operands();
         if (walker.operands().i16() == 998 && engine_.titleMenu().demo) {  // 0x140593b42
             // The title comes next: its files and those of its pages are queued (slot 33).
@@ -116,6 +121,7 @@ bool Script::askForCommand(Context& walker) {
         if (is(command, Op::EX)) return true;
         if (walker.runOwn()) return true;
     }
+    if (rules().early && earlyAskForCommand(walker)) return true;
 
     Loader& loader = *engine_.loader;
     ScreenRecords& records = walker.records;
@@ -257,6 +263,7 @@ bool Script::askForCommand(Context& walker) {
 // for pictures don't pass, or the tenth message without a voice in a row. (The exe puts them into a queue of their own, 0x1401ad580;
 // the Loader has one for all that is wanted later.)
 void Script::askForVoices(const Context& from) {
+    if (rules().early) return earlyAskForVoices(from);
     Context walker = Context::light(from);
     walker.notAtEnd = true;
     int voices = 0, silent = 0;

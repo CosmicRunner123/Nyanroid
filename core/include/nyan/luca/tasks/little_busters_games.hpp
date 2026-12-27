@@ -9,9 +9,9 @@
 
 #include <cstdint>
 
-namespace nyan::luca {
+#include "nyan/luca/context.hpp"
 
-class Context;
+namespace nyan::luca {
 
 class LittleBustersGames {
 public:
@@ -29,12 +29,17 @@ public:
     virtual void battleFunction(Context& /*context*/) {}
     // BATTLE: the operands are cBattle's own (0x56c1a0). The frame's run has ended already.
     virtual void battle(Context& /*context*/) {}
+    // A look ahead for files comes to a BATTLE: it asks for what the fight needs (cBattle slot 62). True: the walk ends here, which
+    // is so for the function 10 alone.
+    virtual bool battleAhead(Context& walker) { return walker.operands().i16() == 10; }
     // BT_ACCESSORY_SELECT (0x5164a0): a choice among the things a fighter owns.
     virtual void chooseAccessory(Context& /*context*/) {}
     // PTFUNC with the function 0, in the main context alone (0x5c5210).
     virtual void partyFunction(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
     // PT (0x595090). The frame's run has ended already.
     virtual void party(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
+    // A look ahead comes to a PT (0x59b010). True: the walk ends here, but for the first value 20.
+    virtual bool partyAhead(Context& /*walker*/, int32_t first, int32_t /*second*/, int32_t /*third*/) { return first != 20; }
     // GMFUNC: H function (0x515190).
     virtual void smallGame(Context& /*context*/) {}
     // LBFUNC: H function (0x515190).

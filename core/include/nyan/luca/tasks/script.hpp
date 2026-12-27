@@ -43,6 +43,16 @@ struct ScriptRules {
     // CLOSE_WINDOW do it (0x48e4f0).
     bool drawCommits = true;
 
+    // ---- main() (script_loop.cpp). LITBUS_WIN32.exe 0x4ba740 has the older form of three things:
+    // Skipping the way from the title into the story ends its sounds, too, and the story waits for the music's end.
+    bool skippedStartEndsSounds = true;
+    int startFadesMusic = 58;  // frames; 60 there
+    // The end asks for a save once for each script (a variable and what the system data knows), and the script counts as
+    // played from then on; else every time, and it counts once the pictures are gone.
+    bool endAsksByScript = true;
+    // Pictures that are plain black already go at once; else a black or white cover comes first, 30 frames long, whatever is there.
+    bool endCoversOnlyPictures = true;
+
     // ---- the frame
     // The end of a jump tells the tasks (slot 59) before the DRAW, not after it. CARTAGRA.exe in 0x14025e6d0; the others don't.
     bool tasksFirstAfterJump = false;
@@ -576,6 +586,13 @@ public:
     bool earlyEndJump();           // in 0x4bb800
     void earlyFrameStartSecond();  // slot 17, 0x4ba180
 
+    // script_ahead_litbus.cpp
+    bool earlyPassGame(Context& walker, bool forFiles);  // 0x517340
+    bool earlyAskForCommand(Context& walker);            // 0x5172c0 and in 0x490e80
+    void earlyAskForVoices(const Context& from);         // 0x490570
+    void earlyFindNextText(Context& walker, int32_t& number, int32_t& script);  // 0x4c11a0
+    void earlyFindBlockEnd();                            // 0x4c1310
+
     // ==== script_loop.cpp ================================================================================================
 
     void init() override;            // slot 11, 0x1401f60c0 / 0x14025ac70: ScriptMachine::boot(), the variables' first values
@@ -603,7 +620,8 @@ public:
     // What one command will need is asked for. False: the walk stops here. 0x1401a1380 / 0x1402026d0.
     bool askForCommand(Context& walker);
     // A choice is taken as the player did the last time. 0x1401a2560 / 0x140202fa0.
-    bool passChoice(Context& walker);
+    // forFiles: the walk asks for files (LITBUS_WIN32.exe alone makes a difference).
+    bool passChoice(Context& walker, bool forFiles = true);
     // The voices of the next messages. 0x14019eb00 / 0x1401fefc0.
     void askForVoices(const Context& from);
 
