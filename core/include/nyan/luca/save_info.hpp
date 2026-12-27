@@ -35,6 +35,7 @@ struct SaveInfo {
     static constexpr size_t kChapterSize = 0x80;
     static constexpr size_t kTextSize = 0x400;
     static constexpr size_t kCommentLength = 0x80;  // UTF-16 units
+    static constexpr size_t kRecordSize = 0x5cc;    // SaveInfoFormat::plainRecord
 
     struct Page {
         std::string chapter;
@@ -54,9 +55,13 @@ struct SaveInfoFormat {
     // CARTAGRA.exe 0x1402ed120 writes {i16 mark; u16 n; n UTF-16 units of comment} after the date. Kanon.exe 0x140289ce0,
     // LUNARiA.exe 0x1402799c0, AIR.exe 0x14028a470 and SummerPocketsRB.exe (Data: its files) end with the date.
     bool comment = false;
+    // LITBUS_WIN32.exe has an older form: its record in memory as it is, always 0x5cc bytes, two languages, shorter fields,
+    // no lengths and no check value (writer 0x4f29c0, reader 0x4f1ef0). SaveInfo::kRecordSize and the functions below.
+    bool plainRecord = false;
 
+    static SaveInfoFormat littleBusters() { return {false, true}; }
     static SaveInfoFormat kanon() { return {}; }
-    static SaveInfoFormat cartagra() { return {true}; }
+    static SaveInfoFormat cartagra() { return {true, false}; }
     static SaveInfoFormat summerPockets() { return {}; }
     static SaveInfoFormat air() { return {}; }
     static SaveInfoFormat lunaria() { return {}; }
@@ -72,9 +77,18 @@ Bytes writeSaveInfo(const SaveInfo& info, const SaveInfoFormat& format = {});
 // Kanon.exe in 0x1402884e0, CARTAGRA.exe in 0x1402eb610, LUNARiA.exe in 0x140278080, AIR.exe in 0x140288d00. Nothing if the check value is wrong.
 std::optional<SaveInfo> readSaveInfo(ByteSpan file, const SaveInfoFormat& format = {});
 
+// The plain record (SaveInfoFormat::plainRecord). LITBUS_WIN32.exe keeps it from the start of the game on and only writes over
+// it, so behind the 0 of a text stands what was there before, and some of it (0x544 to 0x58b, 0x59c to the end) is never
+// written: `record` is what the place had. In file order: u32 0; title, 0x40 bytes; two languages of {chapter 0x80 bytes, text 0x200
+// bytes}; 0x48 bytes; the date. A text that is too long is cut by bytes, so half a letter can be left at its end.
+// texts: false for the system data, which only gets its chapters (0x4f3800).
+void putSaveInfoRecord(const SaveInfo& info, Bytes& record, bool texts = true);
+// Of a longer file the first bytes are taken. Nothing if it is shorter. `record` becomes what the exe keeps.
+std::optional<SaveInfo> readSaveInfoRecord(ByteSpan file, Bytes& record);
+
 // The second half of the same functions: whether the date makes sense and the save is this game's. The day is not
-// looked at, and the title is compared without regard to ASCII case.
-bool saveInfoFits(const SaveInfo& info, std::string_view gameTitle, int thisYear);
+// looked at, and the title is compared without regard to ASCII case (LITBUS_WIN32.exe: byte by byte).
+bool saveInfoFits(const SaveInfo& info, std::string_view gameTitle, int thisYear, const SaveInfoFormat& format = {});
 
 // The start of a text that fits into `room` bytes, cut between characters (Kanon.exe 0x140056430).
 std::string_view cutSaveText(std::string_view utf8, size_t room);

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "nyan/luca/exe_image.hpp"
+#include "config_early.hpp"
 #include "nyan/luca/save_stream.hpp"
 
 namespace nyan::luca {
@@ -197,8 +198,8 @@ OptionsRules optionsRulesFor(LucaGame game, int characters, int language) {
         case LucaGame::Air: return OptionsRules::air(characters, language);
         case LucaGame::SummerPocketsRB: return OptionsRules::summerPockets(characters, language);
         case LucaGame::Loopers: return OptionsRules::loopers(characters, language);
+        case LucaGame::LittleBusters: return OptionsRules::littleBusters(language);
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return OptionsRules::kanon(characters, language);
@@ -213,6 +214,7 @@ bool coloursReadChoices(const Options& o, const OptionsRules& rules) {
 }
 
 Bytes writeOptions(const Options& o, const OptionsRules& rules) {
+    if (rules.earlyForm) return writeEarlyOptions(o);
     SaveWriter out;
     out.u32(0);  // the length of all this, filled in at the end; nothing reads it
     out.u32(0);
@@ -252,6 +254,7 @@ Bytes writeOptions(const Options& o, const OptionsRules& rules) {
 }
 
 void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
+    if (rules.earlyForm) return readEarlyOptions(bytes, rules, o);
     const Options& defaults = rules.defaults;
     SaveReader in(bytes);
     in.u32();
@@ -331,6 +334,7 @@ std::vector<ConfigRecord> readConfigRecords(ByteSpan file) {
 }
 
 Bytes writeConfigFile(const Options& options, const OptionsRules& rules, const std::vector<ConfigRecord>& tasks) {
+    if (rules.earlyForm) return writeEarlyConfigFile(options, tasks);
     const Bytes settings = writeOptions(options, rules);
     SaveWriter config;
     config.u64(saveHash(settings));
@@ -341,6 +345,7 @@ Bytes writeConfigFile(const Options& options, const OptionsRules& rules, const s
 }
 
 bool readConfigFile(ByteSpan file, const OptionsRules& rules, Options& options, std::vector<ConfigRecord>* tasks) {
+    if (rules.earlyForm) return readEarlyConfigFile(file, rules, options, tasks);
     std::vector<ConfigRecord> records = readConfigRecords(file);
     bool read = false;
     if (!records.empty() && sameWithoutCase(records.front().name, "config")) {

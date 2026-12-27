@@ -195,9 +195,11 @@ add_library(nyan_core STATIC
   src/luca/ogg_tags.cpp
   src/luca/sound_player.cpp
   src/luca/save_stream.cpp
+  src/luca/md5.cpp
   src/luca/save_info.cpp
   src/luca/save_file.cpp
   src/luca/config_file.cpp
+  src/luca/config_early.cpp
   src/luca/system_data.cpp
   src/luca/fiber.cpp
   src/luca/frame_clock.cpp

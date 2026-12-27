@@ -117,7 +117,7 @@ bool SaveDataMan::askInfo(int number, bool now) {
 // Kanon.exe 0x1401e4310.
 void SaveDataMan::readInfo(int number) {
     SaveFile& file = save(number);
-    file = SaveFile(number);  // state -1
+    file.forget();  // state -1
     file.readInfo(engine_.saves(), rules_, SaveDate::now().year);
     setPictureFile(number);
 }
@@ -135,7 +135,7 @@ void SaveDataMan::releaseJobs() { jobsRun_ = true; }
 void SaveDataMan::setPictureFile(int number) {
     if (number < 0 || number >= engine_.files->rules().savePictures) return;
     Bytes picture;
-    if (saves_[static_cast<size_t>(number)].state() != SaveState::Missing) picture = engine_.saves().read(savePictureName(number));
+    if (saves_[static_cast<size_t>(number)].state() != SaveState::Missing) picture = engine_.saves().read(savePictureName(number, rules_.check));
     engine_.files->setSavePicture(number, picture.empty() ? nullptr : std::make_shared<PictureFile>(std::move(picture)));
 }
 
@@ -359,7 +359,7 @@ bool SaveDataMan::saveStep(int number, bool newPicture) {
         for (size_t i = 0; i < pages.size(); ++i) pages[i].chapter = nameOf(saveDataManRulesFor(engine_.game).systemName, "System Data", i);
         // The exe has read its info at the start (0x140289c30); a broken one is deleted first (0x14028baa0).
         if (systemSave_.state() == SaveState::Unread) systemSave_.readInfo(storage, rules_, SaveDate::now().year);
-        if (systemSave_.state() == SaveState::Broken) systemSave_.remove(storage);
+        if (systemSave_.state() == SaveState::Broken) systemSave_.remove(storage, rules_);
         systemSave_.write(storage, rules_, pages, content, gamePicture(saveDataManRulesFor(engine_.game).systemPicture), false);  // 0x1401e5360
         systemCopy_ = std::move(content);  // +0xc9998
     }
@@ -369,7 +369,7 @@ bool SaveDataMan::saveStep(int number, bool newPicture) {
         const int id = GameFiles::kFirstSavePicture + number;
         engine_.loader->forget(FileKind::Images, id);  // 0x1400cf290
         contents_[static_cast<size_t>(number)].clear();
-        saves_[static_cast<size_t>(number)] = SaveFile(number);
+        saves_[static_cast<size_t>(number)].forget();
         saves_[static_cast<size_t>(number)].readInfo(storage, rules_, SaveDate::now().year);  // 0x1402884e0
         setPictureFile(number);
         if (newPicture && number < engine_.files->rules().savePictures && !engine_.loader->pictureLoaded(id)) engine_.loader->requestPicture(id);
@@ -429,7 +429,7 @@ void SaveDataMan::keepSystemData() { systemCopy_ = engine_.app().systemDataBytes
 // Kanon.exe 0x140289c30 and 0x14028b430 on 0x141220f80, as cApp's slots 11 and 12 call them.
 std::optional<Bytes> SaveDataMan::readSystemSave() {
     systemSave_.readInfo(engine_.saves(), rules_, SaveDate::now().year);
-    return systemSave_.load(engine_.saves());
+    return systemSave_.load(engine_.saves(), rules_);
 }
 
 // Kanon.exe 0x1401e5010: both without their first block, which is a length and that many bytes.
@@ -512,7 +512,7 @@ void SaveDataMan::resetFields() {
 
 // Kanon.exe 0x14028b430.
 bool SaveDataMan::readContent(int number) {
-    std::optional<Bytes> content = save(number).load(engine_.saves());
+    std::optional<Bytes> content = save(number).load(engine_.saves(), rules_);
     if (!content) return false;
     contents_[static_cast<size_t>(number)] = std::move(*content);
     return true;
@@ -531,7 +531,7 @@ void SaveDataMan::dropContent(int number) {
 // Kanon.exe 0x14028ba00.
 bool SaveDataMan::deleteSave(int number) {
     SaveFile& file = save(number);
-    file.remove(engine_.saves());
+    file.remove(engine_.saves(), rules_);
     contents_[static_cast<size_t>(number)].clear();
     setPictureFile(number);
     engine_.loader->forget(FileKind::Images, GameFiles::kFirstSavePicture + number);
