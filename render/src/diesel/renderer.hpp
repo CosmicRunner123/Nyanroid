@@ -93,8 +93,9 @@ public:
     // Smooth motion: the next frame, for a refresh that shows drawBetween's picture of it. All that
     // draw() does but the drawing: the frame's own picture is drawn later, from a copy of the lists,
     // when something turns out to need it (a readback, the next frame's copy of the last one, a target
-    // the next frame does not draw again, present() after showDrawn()), and never when nothing does. A
-    // frame that itself takes or keeps a picture is drawn at once.
+    // the next frame does not draw again, a screen capture it takes and the next frame shows without
+    // taking it anew, present() after showDrawn()), and never when nothing does. A frame that keeps the
+    // last one's picture, or one from a save, is drawn at once.
     void take(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets);
     // What the renderer did since it was made (tests and measuring).
     struct Counts {
@@ -102,6 +103,7 @@ public:
         uint64_t batches = 0;   // the sprite program's draw calls
         uint64_t quads = 0;     // and the quads in them
         uint64_t filtered = 0;  // filter chains run
+        uint64_t targets = 0;   // render targets and masks drawn
     };
     const Counts& counts() const { return counts_; }
     // present() shows draw()'s picture again (after drawBetween's).
@@ -124,6 +126,7 @@ private:
         int w = 0, h = 0;
         uint64_t lastUsed = 0;
         bool failed = false;
+        bool opaque = false;  // every pixel of it (told for files)
     };
     // A picture file's texture (`rect`: only that part of it, createSubresource's), loaded once.
     Texture* texture(const std::string& path, const std::array<int, 4>* rect = nullptr);
@@ -220,14 +223,14 @@ private:
     // The material's texture filters (DrawItem::filter) on a texture `w` x `h`: the filtered picture,
     // or `src` when none runs. `fixed`: `src` is a picture that never changes (a file's or one made in
     // memory; not a movie, capture or target), so the same filters on it need not run again while the
-    // result is kept. `part` (x0, y0, x1, y1): the texels the item can show (shownPart); the last filter
-    // draws no more than those. Leaves the frame's program, framebuffer, viewport and blending as they
+    // result is kept. `part` (x0, y0, x1, y1): the texels the item can show (shownPart); the filters
+    // draw no more than those and what the later ones need for them. Leaves the frame's program, framebuffer, viewport and blending as they
     // were.
     using Part = std::array<int, 4>;
     GLuint applyFilter(GLuint src, int w, int h, const diesel::TextureFilter& f, bool fixed, Part part);
-    // The texels of a texture w x h that the item's quad can show on a target of tw x th, those its
-    // sampling reaches included (all of them where that is not simply told).
-    static Part shownPart(const diesel::DrawItem& d, int w, int h, int tw, int th);
+    // The texels of a texture w x h that the item's quad can show in the part `seen` of its target, those
+    // its sampling reaches included (all of them where that is not simply told).
+    static Part shownPart(const diesel::DrawItem& d, int w, int h, const Part& seen);
     // Runs the filters of the frame's fixed pictures before its passes begin: run in the middle of one,
     // each makes a tile-based GPU store the target and load it again.
     void filterAhead(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets);
@@ -274,15 +277,37 @@ private:
     uint64_t pass_ = 0;  // pictures drawn, of either kind
     // Shading on `src`, into `out` (or its own full-size buffer when that is null); `next`: the pass
     // buffer the next pass draws into, moved on as it uses them.
-    GLuint shade(GLuint src, int w, int h, const diesel::TextureFilter& f, FilterBuffers& b, int& next, const Surface* out);
+    // Only `part` of the result is drawn.
+    GLuint shade(GLuint src, int w, int h, const diesel::TextureFilter& f, FilterBuffers& b, int& next, const Surface* out,
+                 const Part& part);
+    struct ShadeParts {
+        Part out, across, source;  // the result and the blur down, the blur across, what is read of the picture
+        std::array<Part, 4> level, levelAcross, levelDown;  // each copy blurred down, across, and as made
+    };
+    static ShadeParts shadeParts(int w, int h, const diesel::TextureFilter& f, const Part& out);
     GLuint filterVao_ = 0;
     // Render targets and masks: their textures, kept by id while they are named.
     struct TargetTexture {
         GLuint tex = 0, fbo = 0;
         int w = 0, h = 0;
         uint64_t lastUsed = 0;
+        Part ink{};  // outside this part its alpha is 0
+        // What was drawn in it, where that can be told: the same again need not be.
+        struct Made {
+            std::array<float, 4> clearColor{};
+            std::vector<diesel::DrawItem> items;
+            std::vector<uint64_t> reads;  // the serials of the targets they read
+        };
+        std::optional<Made> made;
+        uint64_t serial = 0;  // new each time it is drawn
     };
+    uint64_t serials_ = 0;
+    bool madeAlready(TargetTexture& tt, const diesel::RenderTarget& t, const std::vector<const diesel::DrawItem*>& list);
     std::map<uint32_t, TargetTexture> targets_;
+    // An item is drawn into the target: its part grows by the item's.
+    static void addInk(TargetTexture& t, const diesel::DrawItem& d);
+    // The part of the current target in which a textured item's mask lets anything of it show.
+    Part maskedPart(const diesel::DrawItem& d) const;
     // Reads a framebuffer of sw x sh (rows from the bottom) and stretches it to width x height.
     bool readFramebuffer(GLuint fbo, int sw, int sh, int width, int height, std::vector<uint8_t>& rgba);
     // Screen captures (createScreen): each sprite's picture of the screen, taken when the screen's
@@ -300,6 +325,8 @@ private:
     TargetTexture* targetTexture(const diesel::RenderTarget& t);
     void bindTarget(GLuint fbo, int w, int h);
     void drawList(const std::vector<const diesel::DrawItem*>& list);
+    size_t covered(const std::vector<const diesel::DrawItem*>& list);
+    void usePictures(const diesel::DrawItem& d);
     void drawParticles(const diesel::DrawItem& d);
     // Tokyo Necro's 3D (DrawItem::Kind::Model): the meshes with a depth buffer on the current
     // target (cleared at its first model of the frame), lit and fogged as the batch says.
@@ -371,6 +398,13 @@ private:
         std::vector<diesel::RenderTarget> targets;
     } waiting_;
     bool late_ = false;  // draw() is drawing it now
+    // Targets a frame did not draw, as nothing visible showed them: what it would have drawn in them.
+    Waiting putOff_;
+    bool settling_ = false;  // draw() is drawing them now, and nothing else
+    std::set<uint32_t> putOff(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets);
+    // Draws them, if there are any; for a new frame, only when it does not draw each of them anew.
+    void settleTargets();
+    void settleTargets(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets);
     // Whether nothing but its own picture comes of a frame, so that it can wait.
     bool canWait(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) const;
     // Draws the waiting frame, if there is one.
