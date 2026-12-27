@@ -14,6 +14,8 @@
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/script_vm.hpp"
+#include "nyan/luca/tasks/little_busters_games.hpp"
+#include "nyan/luca/tasks/script.hpp"
 
 namespace luca_tests {
 
@@ -339,6 +341,31 @@ void flow() {
     CHECK_EQ(b.vm.scriptNumber(), 1);
 }
 
+// RETURN as FFSTOP 4 uses it: with a number below 0 only the calls are forgotten, else the script stops where nothing called it.
+void returnsBy() {
+    Maker one;
+    one.op(Op::EQUN).i16(8001).i16(3).i16(0);
+    Bench b({{"ONE", one.done()}});
+    CHECK(b.vm.load("one"));
+    b.vm.running = b.vm.notAtEnd = b.vm.started = true;
+    b.vm.variables.callDepth = 2;
+    b.vm.returnBy(-1);
+    CHECK_EQ(b.vm.variables.callDepth, 0);
+    CHECK(b.vm.notAtEnd && b.vm.running);
+    b.vm.returnBy(0);
+    CHECK(!b.vm.started && !b.vm.running);
+}
+
+// What stands for the games as long as nobody plays them.
+void noGames() {
+    const LittleBustersGames games;
+    CHECK_EQ(games.matchTable(3, 4), 0);
+    CHECK(!games.hidesDate());
+    const ScriptRules rules = scriptRulesFor(LucaGame::LittleBusters);
+    CHECK(rules.early && !rules.drawCommits && !rules.menusStopSkipping && !rules.runModesSkipScene && !rules.menuStopsGoingBack);
+    CHECK(!scriptRulesFor(LucaGame::Kanon).early && scriptRulesFor(LucaGame::Cartagra).drawCommits);
+}
+
 void strings() {
     Maker m;
     m.op(Op::VARSTR).i16(0).i16(4);
@@ -384,6 +411,8 @@ void scriptEarlyTests() {
     operands();
     variables();
     flow();
+    returnsBy();
+    noGames();
     strings();
     onlyLooking();
 }

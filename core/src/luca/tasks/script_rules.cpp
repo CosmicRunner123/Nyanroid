@@ -133,8 +133,8 @@ ScriptRules scriptRulesFor(LucaGame game) {
             r.recordsNoPicture = 0;  // its pictures have other ids
             return r;
         }
-        case LucaGame::Kanon:
         case LucaGame::LittleBusters: return littleBustersScript();
+        case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
     return kanonScript();

@@ -478,7 +478,13 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
 
 // 0x48e8a0: a place that is added to a picture's own.
 void ScriptCommands::earlySecondPlace(Context& c, int group, int index, int x, int y) {
-    if (group < 0 || group >= c.records.form().groups || index < 0 || index >= perGroup() || script().jumping()) return;
+    if (group < 0 || group >= c.records.form().groups || index < 0 || index >= perGroup()) return;
+    if (group < 5) {
+        PictureRecord& record = c.records.picture(group, index);
+        record.x[1] = static_cast<float>(x);
+        record.y[1] = static_cast<float>(y);
+    }
+    if (script().jumping()) return;
     Image& image = engine_.screen().picture(group, index);
     image.asked.x[2] = static_cast<int>(engine_.images->partX(static_cast<float>(x)));
     image.asked.y[2] = static_cast<int>(engine_.images->partY(static_cast<float>(y)));
