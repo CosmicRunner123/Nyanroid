@@ -304,7 +304,7 @@ std::vector<OptionsDrawing::Cut> optionsVoiceFaces(const OptionsPagesRules& r, c
         const auto character = static_cast<size_t>(voices[row].character);
         const std::vector<std::string>& names = table.characters[character].names;
         const auto special = std::find_if(r.faces.begin(), r.faces.end(), [&](const OptionsPagesRules::Face& f) {
-            return !names.empty() && names[0] == exe.string(kBase + f.tableName);
+            return !names.empty() && toLowerAscii(names[0]) == toLowerAscii(exe.string(kBase + f.tableName));
         });
         int column = voices[row].character, line = 0;
         if (special == r.faces.end()) {
