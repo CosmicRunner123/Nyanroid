@@ -288,6 +288,11 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     files = s.gameFiles.get();
     width = files->rules().baseWidth;
     height = width * 9 / 16;
+    if (files->rules().systemCnf) {
+        cnf = readSystemCnf(*s.setup.folder);
+        width = cnf.screenWidth;
+        height = cnf.screenHeight;
+    }
     motionRules = motionRulesOf(game);
     s.canvas = std::make_unique<Canvas>(width, height, drawRulesFor(game));
     canvas = s.canvas.get();

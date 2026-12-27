@@ -12,10 +12,12 @@
 #include "check.hpp"
 #include "nyan/common/error.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/pak_archive.hpp"
 #include "nyan/luca/params.hpp"
 #include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/system_cnf.hpp"
 
 namespace luca_tests {
 
@@ -460,6 +462,31 @@ void exeTests() {
     CHECK(isLucaExe(small));  // by its name: it has no shaders inside
     CHECK(identifyExe(small).game == LucaGame::LittleBusters);
     CHECK(identifyExe(small).knownBuild);
+    // A table of numbers and texts in it: two rows of i32, i16, two u8, f32 and a pointer to each kind of text.
+    Writer rows;
+    for (int i = 0; i < 2; ++i) {
+        rows.u32(static_cast<uint32_t>(-5 + i));
+        rows.u32(0x0201FFFEu);  // -2, 1, 2
+        rows.u32(0x3FC00000u);  // 1.5
+        rows.u32(i == 0 ? kNarrowBase + 0x1028 : 0);
+        rows.u32(i == 0 ? kNarrowBase + 0x102C : 0);
+    }
+    rows.string("one");
+    for (const uint32_t wide : {0x00410042u, 0x00003042u}) rows.u32(wide);
+    const ExeImage tables(memoryFile(makeExe(rows.data, {}, 0, 0x14C)), "tables.exe");
+    const ExeTable table{kNarrowBase + 0x1000, "ihbbfsw", 2};
+    CHECK_EQ(rowBytes(table, 4), size_t{20});
+    CHECK_EQ(rowBytes(table, 8), size_t{28});
+    const std::vector<ExeRow> read = readExeTable(tables, table);
+    CHECK_EQ(read.size(), size_t{2});
+    CHECK(read[0][0].number == -5 && read[0][1].number == -2 && read[0][2].number == 1 && read[0][3].number == 2);
+    CHECK(read[0][4].real == 1.5f && read[0][5].text == "one" && read[0][6].text == "BA\xE3\x81\x82");
+    CHECK(read[1][0].number == -4 && read[1][5].text.empty() && read[1][6].text.empty());
+    CHECK(readExeNumbers(tables, {kNarrowBase + 0x1000, "i", 2}) == (std::vector<int32_t>{-5, 0x0201FFFE}));
+    CHECK(throws([&] { readExeTable(tables, {kNarrowBase + 0x900000, "i", 1}); }));
+    CHECK(throws([&] { readExeTable(tables, {kNarrowBase + 0x1000, "x", 1}); }));
+    CHECK_EQ(little_busters::allTables().size(), size_t{53});
+
     // The names of the script's commands lie behind pointers too.
     Writer names;
     for (const uint32_t at : {0x1020u, 0x1024u, 0u, 0x1029u, 0x102Eu, 0u}) names.u32(at ? kNarrowBase + at : 0);
@@ -1097,6 +1124,30 @@ void tableTests() {
     CHECK(readSampleVoiceVolumes(qt, 2) == (std::vector<int32_t>{-6, 2}));
 }
 
+void systemCnfTests() {
+    const auto bytes = [](std::string_view s) { return Bytes(s.begin(), s.end()); };
+    const SystemCnf none = readSystemCnf(MemoryFolder());
+    CHECK_EQ(none.screenWidth, 1280);
+    CHECK_EQ(none.messageFontSize[1], 28);
+    CHECK(!none.language && !none.steamCloud);
+    const SystemCnf c = readSystemCnf(bytes("\xEF\xBB\xBFTARGET_PLATFORM\tPS4\r\n//LANG EN\r\n  GAMENAME x\nCOMPANY\t\"A \xC3\xA9\" b\n"
+                                            "GAMENAME Made up\r\rSCREEN_WIDTH 640x\nSCREEN_HEIGHT none\nMSG_FONT_SIZE 24 , -3\n"
+                                            "SAVEDATA_PATH Steam_Cloud\nLANG\tEN\nMASK_REV 1\nSTEAM_DEBUG 2\nSELECT_FIRST_NUMBER +4"));
+    CHECK(c.platform == SystemCnf::Platform::Ps4);
+    CHECK_EQ(c.company, std::string("A \xC3\xA9"));
+    CHECK_EQ(c.gameName, std::string("Made up"));  // the first one has a gap in front, so its word is empty
+    CHECK_EQ(c.screenWidth, 640);
+    CHECK_EQ(c.screenHeight, 720);
+    CHECK_EQ(c.messageFontSize[0], 24);
+    CHECK_EQ(c.messageFontSize[1], -3);
+    CHECK(c.steamCloud && c.steamDebug);
+    CHECK_EQ(c.language.value_or(-1), 1);
+    CHECK_EQ(c.maskReverse, 1);
+    CHECK_EQ(c.selectFirstNumber, 4);
+    const SystemCnf wide = readSystemCnf(Bytes{0xFF, 0xFE, 'L', 0, 'A', 0, 'N', 0, 'G', 0, ' ', 0, 'J', 0, 'P', 0});
+    CHECK_EQ(wide.language.value_or(-1), 0);
+}
+
 // LITBUS_WIN32.exe: a fixed list of archives, all in files/, and tables of its own.
 void fixedArchiveTests() {
     MemoryFolder f;
@@ -1222,6 +1273,7 @@ void filesTests() {
     rulesTests();
     tableTests();
     fixedArchiveTests();
+    systemCnfTests();
 }
 
 }  // namespace luca_tests

@@ -13,6 +13,7 @@
 
 #include "check.hpp"
 #include "nyan/luca/draw.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "renderer.hpp"
 
 namespace luca_tests {
@@ -212,6 +213,72 @@ void stateCache() {
     CHECK(pass.target == 5 && pass.width == 100 && pass.height == 100);
     CHECK(near(pass.sepiaColor[0], 1) && near(pass.sepiaColor[1], 0.2f) && pass.sepiaColor[3] == 1.0f);
     CHECK(near(pass.sepiaOffset[0], -128.0f / 255) && near(pass.sepiaOffset[1], 127.0f / 255) && pass.sepiaGamma[0] == 1.0f);
+}
+
+// LITBUS_WIN32.exe.
+void earlyRules() {
+    CHECK_EQ(modeFromEarly(5), int(kModeLevelAdd));
+    CHECK_EQ(modeFromEarly(6), int(kModeCopy));
+    CHECK_EQ(modeFromEarly(7), int(kModeKeepAlpha));
+    CHECK_EQ(modeFromEarly(8), int(kModeMask1));
+    CHECK_EQ(modeFromEarly(13), int(kModeMaskRev1) + 2);
+    CHECK_EQ(modeFromEarly(14), int(kModeAlphaMask));
+    CHECK_EQ(modeFromEarly(15), int(kModeYuv));
+    CHECK_EQ(modeFromEarly(16), -1);
+    CHECK_EQ(modeFromEarly(-1), -1);
+    CHECK_EQ(shaderNames(kPairMap), (std::array<std::string, 2>{"lb_map3d_vs", "lb_map3d_ps"}));
+    CHECK_EQ(vertexStride(VertexProgram::Map), 36);
+
+    Canvas canvas(1280, 720, drawRulesFor(LucaGame::LittleBusters));
+    Texture color = texture(1, 64, 32), mask = texture(2, 64, 32, kFormatIndexed), tone = texture(3, 256, 1);
+    canvas.beginPass(nullptr);
+    CHECK(canvas.select(&color, false, kModeAlphaMask, false, &mask, &tone));
+    canvas.drawQuads(canvas.allocate(160));
+    CHECK(canvas.select(&color, false, kModeNormal, false, nullptr, &tone));
+    canvas.drawQuads(canvas.allocate(96));
+    DrawParams p;
+    p.texture = &color;
+    p.color2 = 0x80ffffff;
+    for (int mode : {int(kModeKeepAlpha), int(kModeSubtract), int(kModeCopy), int(kModeAdd)}) {
+        p.mode = mode;
+        canvas.drawRect(p, 0, 0, 8, 8, 0, 0, 8, 8);
+    }
+    DrawPass pass = finish(canvas);
+    CHECK_EQ(pass.commands.size(), size_t{6});
+    CHECK_EQ(pass.commands[0].pair, 9);
+    CHECK_EQ(pass.commands[1].pair, 13);
+    for (size_t i = 2; i < 6; ++i) {
+        CHECK_EQ(pass.commands[i].pair, 2);
+        CHECK(pass.commands[i].blend == (i == 5 ? Blend::Add : Blend::Normal));
+    }
+
+    // The maze's program: its light goes with the draw, and what follows it is chosen anew.
+    RenderTarget render;
+    render.id = 5;
+    render.width = render.height = 8;
+    render.texture = texture(6, 8, 8);
+    render.depth = 4;
+    canvas.beginPass(&render);
+    CHECK(canvas.select(&color, false, kModeNormal, false));
+    MapLight light;
+    light.light[0] = 7;
+    canvas.selectMap(&color, light);
+    CHECK_EQ(canvas.uScale(), 1.0f / 64);
+    canvas.drawTriangles(canvas.allocate(3 * 36));
+    light.light[0] = 8;
+    canvas.selectMap(&color, light);
+    canvas.drawQuads(canvas.allocate(4 * 36));
+    CHECK(canvas.select(&color, false, kModeNormal, false));
+    canvas.drawQuads(canvas.allocate(96));
+    pass = finish(canvas);
+    CHECK_EQ(pass.commands.size(), size_t{3});
+    CHECK(pass.commands[0].pair == kPairMap && pass.commands[0].depth == Depth::Less && pass.commands[0].blend == Blend::Normal);
+    CHECK_EQ(pass.lights[pass.commands[1].light].light[0], 8.0f);
+    CHECK_EQ(pass.lights[pass.commands[0].light].light[0], 7.0f);
+    CHECK_EQ(pass.commands[2].pair, 1);
+
+    const Matrices flat = drawMatrices(1280, 720, nearestDepth(DrawRules::Shaders::LittleBusters));
+    CHECK(flat.perspective[8] == 0 && flat.perspective[9] == 0 && flat.perspective[10] == 1.0f && flat.perspective[11] == flat.perspective[15]);
 }
 
 void rectangles() {
@@ -497,7 +564,8 @@ void blendModes(Board& board) {
         {kModeMultiply, 0, rgba(89, 104, 119, 128)},   // 200 a * 100/255 + 100 (1 - a) ...
         {kModeNormal, kRed, rgba(157, 112, 118, 128)}, // the texel first becomes 213.8 74.9 37.45
         {kModeAdd, kRed, rgba(207, 188, 219, 128)},
-        {kModeSubtract, kRed, rgba(0, 112, 181, 128)},
+        // LITBUS_WIN32.exe has the second colour only with the modes normal and add: any other is drawn as normal.
+        {kModeSubtract, kRed, board.canvas.rules().twoLevelModes ? rgba(157, 112, 118, 128) : rgba(0, 112, 181, 128)},
     };
     DrawParams p;
     p.texture = &picture;
@@ -718,6 +786,90 @@ void lines(Board& board) {
     CHECK(board.at(20, 10) == rgba(0, 255, 0) && board.at(29, 19) == rgba(0, 255, 0) && board.at(30, 20) == none && board.at(21, 10) == none);
 }
 
+void earlyPrograms(Board& board) {
+    // Every index of a palette comes out as itself, although the exe cuts and doesn't round.
+    std::vector<uint8_t> colors(256 * 4), indexes(256);
+    for (int i = 0; i < 256; ++i) {
+        indexes[size_t(i)] = uint8_t(i);
+        colors[size_t(4 * i)] = uint8_t(i);
+        colors[size_t(4 * i + 3)] = 255;
+    }
+    board.renderer.createPicture(1, 64, 4, kFormatIndexed, indexes.data());
+    board.renderer.createPicture(2, 256, 1, kFormatColor, colors.data());
+    Texture picture = texture(1, 64, 4, kFormatIndexed);
+    picture.palette = 2;
+    DrawParams p;
+    p.texture = &picture;
+    p.mode = kModeCopy;
+    board.canvas.beginPass(nullptr);
+    board.canvas.drawRect(p, 0, 0, 64, 4, 0, 0, 64, 4);
+    board.show();
+    int wrong = 0;
+    for (int i = 0; i < 256; ++i) wrong += board.at(i % 64, i / 64) != rgba(i, 0, 0, 255);
+    CHECK_EQ(wrong, 0);
+
+    // The corners' colours don't reach a picture under a mask; two of the wipes find no rule picture.
+    const uint8_t texel[] = {200, 100, 50, 128}, half[] = {96};
+    board.renderer.createPicture(3, 1, 1, kFormatColor, texel);
+    board.renderer.createPicture(4, 1, 1, kFormatIndexed, half);
+    Texture plain = texture(3, 1, 1), mask = texture(4, 1, 1, kFormatIndexed);
+    board.canvas.beginPass(nullptr);
+    CHECK(board.canvas.select(&plain, false, kModeAlphaMask | kModeCopy << 16, false, &mask));
+    uint32_t at = board.canvas.allocate(4 * sizeof(AlphaMaskVertex));
+    for (uint32_t i = 0; i < 4; ++i)
+        board.canvas.put(at + i * 40, AlphaMaskVertex{float(i & 1) * 8, float(i >> 1) * 8, board.canvas.baseZ(), 0, 0, 0, 0, rgba(9, 9, 9, 9), 0xffffffff, 0xffffffff});
+    board.canvas.drawQuads(at);
+    board.show();
+    CHECK(close(board.at(3, 3), rgba(200, 100, 50, 48)));
+    for (const auto& [mode, alpha] : {std::pair{kModeMask1 + 2, 0}, {kModeMaskRev1 + 2, 255}, {kModeMask1, 63}}) {
+        board.canvas.beginPass(nullptr);
+        CHECK(board.canvas.select(&plain, false, mode | kModeCopy << 16, false, &mask));
+        at = board.canvas.allocate(4 * sizeof(MaskVertex));
+        for (uint32_t i = 0; i < 4; ++i) board.canvas.put(at + i * 32, MaskVertex{0, 0, 0, 0, rgba(255, 255, 255, 128), float(i & 1) * 8, float(i >> 1) * 8, board.canvas.baseZ()});
+        board.canvas.drawQuads(at);
+        board.show();
+        CHECK(close(board.at(3, 3), rgba(200, 100, 50, alpha)));
+    }
+
+    // The maze: darker with the distance and by the angle, and what is nearer stays in front.
+    RenderTarget render;
+    render.id = 7;
+    render.width = 16;
+    render.height = 16;
+    render.texture = texture(8, 16, 16);
+    render.depth = int(Depth::Less);
+    board.renderer.createTarget(render);
+    auto wall = [&](float w, float depth, const std::array<float, 3>& normal, uint32_t color) {
+        MapLight light;  // the middle of the picture is the eye's axis; all four corners are equally far away
+        light.clip = {w, 0, 0, 0, 0, w, 0, 0, 0, 0, w, 0, 0, 0, 0, w};
+        light.world = {0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};  // x and y change places
+        light.light = {0, 0.5f, 1, 0};
+        board.canvas.selectMap(&plain, light);
+        const uint32_t from = board.canvas.allocate(4 * sizeof(MapVertex));
+        for (uint32_t i = 0; i < 4; ++i)
+            board.canvas.put(from + i * 36, MapVertex{0, 0, color, i & 1 ? 1.0f : -1.0f, i >> 1 ? 1.0f : -1.0f, depth, normal[0], normal[1], normal[2]});
+        board.canvas.drawQuads(from);
+    };
+    auto shade = [](float w, float depth, float dot) {
+        return (1.0f - (w * std::sqrt(2.0f + depth * depth) - 70.0f) / 350.0f) * (dot * 0.4f + 0.6f);
+    };
+    board.canvas.beginPass(&render);
+    wall(100, 0.5f, {0, 0, 3}, kWhite);
+    wall(100, 0.75f, {0, 0, 1}, rgba(255, 0, 0));  // behind it
+    board.show(7, 16);
+    float want = shade(100, 0.5f, 1);
+    CHECK(close(board.at(8, 8), rgba(int(200 * want / 2), int(100 * want / 2), int(50 * want / 2), 128), 2));
+    board.canvas.beginPass(&render);
+    wall(200, 0.5f, {2, 0, 0}, kWhite);  // turned: along y, where half of the light comes from
+    board.show(7, 16);
+    want = shade(200, 0.5f, 0.5f);
+    CHECK(close(board.at(3, 12), rgba(int(200 * want / 2), int(100 * want / 2), int(50 * want / 2), 128), 2));
+    board.canvas.beginPass(&render);
+    wall(300, 0.5f, {0, 0, 1}, kWhite);  // too far: black
+    board.show(7, 16);
+    CHECK(close(board.at(8, 8), rgba(0, 0, 0, 128)));
+}
+
 void rendersAndWindow(Board& board) {
     RenderTarget render;
     render.id = 1;
@@ -805,6 +957,7 @@ void renderTests() {
     pairs();
     sums();
     stateCache();
+    earlyRules();
     rectangles();
     batches();
     clipRegions();
@@ -814,13 +967,14 @@ void renderTests() {
         std::printf("Luca System renderer tests skipped: no OpenGL ES 3 context\n");
         return;
     }
-    for (const DrawRules& rules : {DrawRules::kanon(), DrawRules::cartagra(), DrawRules::summerPockets()}) {
+    for (const DrawRules& rules : {DrawRules::kanon(), DrawRules::cartagra(), DrawRules::summerPockets(), DrawRules::littleBusters()}) {
         Board board(rules);
         board.renderer.compileAll();
         blendModes(board);
         colorMath(board);
         palettes(board);
-        masks(board, rules);
+        if (rules.shaders == DrawRules::Shaders::LittleBusters) earlyPrograms(board);
+        else masks(board, rules);
         clipping(board);
         lines(board);
         rendersAndWindow(board);

@@ -32,6 +32,11 @@ struct TextureRules {
     // Curve 3 is made by a formula unless the table of curves has one. SummerPocketsRB.exe has the table and no names of
     // files, so whether its number 3 is made at all is not known (guess: the table's counts).
     bool toneTableFirst = false;
+    // Curve 3 is made by that formula where the table has none. LITBUS_WIN32.exe has the table's curves only (0x42e090 is the
+    // one place that writes them).
+    bool toneFormula = true;
+    // Of the plain pictures only 65000, 65001 and 65004. LITBUS_WIN32.exe 0x513980.
+    bool threeSolids = false;
 };
 // SummerPocketsRB.exe and LOOPERS.exe: taken from their nearest neighbours (not checked in SummerPocketsRB.exe, not checked
 // in LOOPERS.exe).

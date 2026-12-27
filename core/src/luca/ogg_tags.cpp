@@ -43,10 +43,10 @@ bool readPage(ByteSpan file, size_t pos, Page& page) {
 char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
 // Moves `text` behind `prefix` if it starts with it.
-bool skipPrefix(std::string_view& text, std::string_view prefix) {
+bool skipPrefix(std::string_view& text, std::string_view prefix, bool withCase) {
     if (text.size() < prefix.size()) return false;
     for (size_t i = 0; i < prefix.size(); ++i) {
-        if (lowerAscii(text[i]) != lowerAscii(prefix[i])) return false;
+        if (withCase ? text[i] != prefix[i] : lowerAscii(text[i]) != lowerAscii(prefix[i])) return false;
     }
     text.remove_prefix(prefix.size());
     return true;
@@ -71,13 +71,13 @@ int32_t readDecimal(std::string_view& text, int32_t none) {
     return static_cast<int32_t>(value * sign);
 }
 
-void readLoopComment(std::string_view comment, int32_t& loopStart, int32_t& loopEnd) {
+void readLoopComment(std::string_view comment, int32_t& loopStart, int32_t& loopEnd, OggRules rules) {
     std::string_view text = comment;
-    if (skipPrefix(text, "LOOPSTART=")) loopStart = readDecimal(text, 0);
-    if (skipPrefix(text, "LOOPEND=")) loopEnd = readDecimal(text, 0);
+    if (skipPrefix(text, "LOOPSTART=", rules.early)) loopStart = readDecimal(text, 0);
+    if (skipPrefix(text, "LOOPEND=", rules.early)) loopEnd = readDecimal(text, 0);
 }
 
-OggTags readOggTags(ByteSpan ogg) {
+OggTags readOggTags(ByteSpan ogg, OggRules rules) {
     OggTags tags;
     // The first two packets: what the sound is, and the comments. The first has a page of its own.
     Bytes packets[2];
@@ -110,7 +110,7 @@ OggTags readOggTags(ByteSpan ogg) {
         const ByteSpan text = in.span(in.u32());
         // The exe takes a comment as a string that a 0 ends.
         const auto* chars = reinterpret_cast<const char*>(text.data());
-        readLoopComment(std::string_view(chars, strnlen(chars, text.size())), tags.loopStart, tags.loopEnd);
+        readLoopComment(std::string_view(chars, strnlen(chars, text.size())), tags.loopStart, tags.loopEnd, rules);
     }
 
     // The last page on which a packet ends says how long the sound is. Searching for it from the back would be wrong:
@@ -122,7 +122,7 @@ OggTags readOggTags(ByteSpan ogg) {
     return tags;
 }
 
-ByteSpan pickOggFile(ByteSpan file, int deviceRate) {
+ByteSpan pickOggFile(ByteSpan file, int deviceRate, OggRules rules) {
     // Kanon.exe 0x14028df30..0x14028e1ca.
     if (file.size() < 6 || std::memcmp(file.data(), "OGGPAK", 6) != 0) return file;
     size_t pos = 0;
@@ -147,6 +147,7 @@ ByteSpan pickOggFile(ByteSpan file, int deviceRate) {
             pos += length;
         }
         if (rate == deviceRate) break;
+        if (rules.early) continue;
         if ((rate < deviceRate && dividesBoth(rate, 48000.0f)) || dividesBoth(rate, 44100.0f)) break;
     }
     return last;

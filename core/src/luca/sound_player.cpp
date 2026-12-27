@@ -58,6 +58,7 @@ std::optional<SoundFile> describeSound(const GameFiles& files, SoundArchive arch
     out.number = archive == SoundArchive::Music ? id - 100000 : archive == SoundArchive::Effect ? id - 200000 : id;
     out.level = static_cast<uint16_t>(files.value(kind, sound_value::kLevel, id));
     out.quarterDb = static_cast<int8_t>(files.value(kind, sound_value::kQuarterDb, id));
+    out.ogg.early = files.rules().earlySounds;
     out.fadeTail = files.value(kind, sound_value::kFadeTail, id) != 0;
     out.secondChannel = archive == SoundArchive::System && files.value(kind, sound_value::kChannel, id) == 1;
     const Bytes speakers = files.valueBytes(kind, sound_value::kCharacters, id);
@@ -74,8 +75,8 @@ SoundRules soundRulesFor(LucaGame game) {
         case LucaGame::Air: return SoundRules::air();
         case LucaGame::SummerPocketsRB: return SoundRules::summerPockets();
         case LucaGame::Loopers: return SoundRules::loopers();
+        case LucaGame::LittleBusters: return SoundRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SoundRules::kanon();
@@ -140,8 +141,25 @@ bool SoundChannel::play(const Request& request) {
 
 bool SoundChannel::crossFade(const Request& request) { return this->request(request, 60); }
 
+// LITBUS_WIN32.exe 0x46b4a0 and, with a cross fade, 0x46b790.
+bool SoundChannel::replayedEarly(bool crossFade) {
+    bool over = false, fading = false;
+    for (const Codec& c : codecs_) {
+        if (c.state == 0) continue;
+        if (c.out < 0 || c.stop < 0) over = true;
+        if (c.fadesOut()) fading = true;
+    }
+    if (over && !crossFade) return false;
+    if (!fading) return true;
+    const SoundFrame& f = player_.frame();
+    if (!f.goingBack && !f.jumping) return false;
+    cancelFadeOut();
+    return true;
+}
+
 // The loop that is wanted plays already. True: it stays as it is. False: it is started again.
 bool SoundChannel::replayed(bool crossFade) {
+    if (player_.rules_.early) return replayedEarly(crossFade);
     if (someFadingOut()) return true;
     bool over = false, active = false;
     for (const Codec& c : codecs_) {
@@ -171,7 +189,7 @@ bool SoundChannel::request(const Request& request, int fadeFrames) {
     } else if (mode < 0) {
         mode = 0;
     }
-    if (!crossFade && next_.id != 0 && state_ < 0) {
+    if (!crossFade && next_.id != 0 && state_ < 0 && !player_.rules_.early) {
         state_ = 0;
         step_ = 0;
     }
@@ -192,7 +210,7 @@ bool SoundChannel::request(const Request& request, int fadeFrames) {
             const bool going = c.stop < 0 || c.stop == 2;
             if (!going) {
                 codecFadeStop(c, fadeFrames);
-            } else if (!crossFade && mode == 2 && (f.goingBack || f.jumping)) {
+            } else if (!player_.rules_.early && !crossFade && mode == 2 && (f.goingBack || f.jumping)) {
                 codecFadeStop(c, 8);
             }
         }
@@ -410,6 +428,10 @@ void SoundChannel::updateLevel() {
         level_ = 0;
         return;
     }
+    if (player_.rules_.early) {
+        updateLevelEarly();
+        return;
+    }
     const float script = scriptVolume();
     if (1 <= f.fastRun && f.fastRun <= 5) {
         level_ = lastLevel_;
@@ -447,6 +469,36 @@ void SoundChannel::updateLevel() {
     if (all != SoundSettings::kFull) level = level * static_cast<float>(all) * kPerFull;
     level = level * static_cast<float>(s.master) * kPerFull;
     level_ = lastLevel_ = level;
+}
+
+// LITBUS_WIN32.exe 0x46bf00. The script's volume is a whole number up to 255 there; whoever divided it by 255 gets it back.
+void SoundChannel::updateLevelEarly() {
+    const SoundFrame& f = player_.frame();
+    const SoundSettings& s = player_.settings;
+    const int script = static_cast<int>(scriptVolume() * 255.0f + 0.001f);
+    if (0 < f.fastRun) {
+        level_ = lastLevel_;
+        return;
+    }
+    int volume = 0, all = SoundSettings::kFull;
+    speaker_ = now_.id != 0 ? pickSpeaker(now_.file.speakers) : -1;
+    if (ownVolume) {
+        volume = *ownVolume;
+    } else if (speaker_ >= 0) {
+        volume = at(s.characterVolume, speaker_, SoundSettings::kFull);
+        all = s.voices;
+    } else {
+        switch (follows_) {
+            case Volume::Effects: volume = s.effects; break;
+            case Volume::System: volume = s.system; break;
+            case Volume::Music: volume = s.music; break;
+            case Volume::Voices: volume = at(s.characterVolume, 0, SoundSettings::kFull); break;
+        }
+        if (follows_ == Volume::Voices && 0 < s.characters) all = s.voices;
+    }
+    int64_t v = std::max<int64_t>(0, int64_t{volume} * (script * 32768 / 255) / 32768);
+    v = v * all / 32768 * s.master / 32768;
+    level_ = lastLevel_ = static_cast<float>(std::min<int64_t>(v, 32768));
 }
 
 // Takes one of the exe's players for the file that is to start. False: there is none, try again next frame. Part of
@@ -580,6 +632,18 @@ void SoundChannel::step() {
 void SoundChannel::codecFadeOut(Codec& c, int frames, int delay) {
     if (c.state <= 0) return;
     const double now = player_.frame_.now;
+    if (player_.rules_.early) {
+        if (c.out == 2) return;
+        c.heldOut = level_;
+        if (frames == 0 || scriptVolume() == 0.0f) {
+            codecStop(c);
+            return;
+        }
+        c.out = 2;
+        c.outTimer.start(now);
+        c.outLength = frameMs(frames);
+        return;
+    }
     if (c.out == 0) c.heldOut = static_cast<float>(static_cast<int>(level_));
     if ((frames == 0 && delay == 0) || (scriptVolume() == 0.0f && now_.gain == 0.0f)) {
         codecStop(c);
@@ -602,7 +666,14 @@ void SoundChannel::codecFadeOut(Codec& c, int frames, int delay) {
 void SoundChannel::codecFadeStop(Codec& c, int frames) {
     if (c.state <= 0) return;
     const double now = player_.frame_.now;
+    if (player_.rules_.early && c.stop == 2) return;
     c.heldOut = static_cast<float>(static_cast<int>(level_));
+    if (player_.rules_.early && frames != 0 && scriptVolume() != 0.0f) {
+        c.stop = 2;
+        c.stopTimer.start(now);
+        c.stopLength = frameMs(frames);
+        return;
+    }
     if (frames == 0 || scriptVolume() == 0.0f || c.state < 11) {
         codecStop(c);
         return;
@@ -669,6 +740,7 @@ void SoundChannel::codecStop(Codec& c) {
 // effect.
 int SoundChannel::codecVolume(const Codec& c, bool perFile) {
     if (c.state < 0) return 0;
+    if (player_.rules_.early) return codecVolumeEarly(c);
     const double now = player_.frame_.now;
     float v = level_;
     if (0.0f <= c.gain) {
@@ -728,6 +800,25 @@ int SoundChannel::codecVolume(const Codec& c, bool perFile) {
     }
     if (!(v <= 32768.0f)) v = 32768.0f;
     return static_cast<int>(v);
+}
+
+// LITBUS_WIN32.exe, slot 12: 0x46e010.
+int SoundChannel::codecVolumeEarly(const Codec& c) const {
+    const double now = player_.frame_.now;
+    int v = static_cast<int>(0.0f <= c.heldOut ? c.heldOut : level_);
+    if (0.0f < c.gain) v = static_cast<int>(static_cast<float>(v) * c.gain);
+    const double played = c.state == 11 ? c.play.elapsed(now) : -1.0;
+    if (now_.fadeInMs != 0 && 0.0 <= played && played < static_cast<double>(now_.fadeInMs)) {
+        v = static_cast<int>(played * static_cast<double>(v) / static_cast<double>(now_.fadeInMs));
+    }
+    const auto fade = [&](int kind, const SoundTimer& timer, int length) {
+        if (length == 0 || (kind != 1 && kind != 2)) return;
+        const int passed = std::min(static_cast<int>(timer.elapsed(now)), length);
+        v = static_cast<int>(int64_t{kind == 1 ? passed : length - passed} * v / length);
+    };
+    fade(c.out, c.outTimer, c.outLength);
+    fade(c.stop, c.stopTimer, c.stopLength);
+    return v;
 }
 
 // What the thread of a file does in each round: Kanon.exe 0x14028dbe0, CARTAGRA.exe 0x1402f1fb0, LUNARiA.exe

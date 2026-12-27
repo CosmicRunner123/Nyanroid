@@ -33,7 +33,7 @@ public:
 // An Ogg Vorbis file. A looping one plays to OggTags::loopEndSample(), goes on at loopStart and never ends; the seam is
 // exact to the sample (Kanon.exe 0x14028dbe0, CARTAGRA.exe 0x1402f1fb0). nullptr if the data is no such file. Of a set of
 // files with several rates (pickOggFile) it is the one the exe would take with a device of `outputRate`.
-std::unique_ptr<SampleSource> openOgg(std::shared_ptr<const Bytes> data, bool loop, int outputRate);
+std::unique_ptr<SampleSource> openOgg(std::shared_ptr<const Bytes> data, bool loop, int outputRate, OggRules rules = {});
 
 // From one rate to another: a windowed sinc, so nothing is heard of it (Windows does it for the exe with a resampler of its
 // own). With equal rates the samples pass through unchanged. The first sample comes out at once: no delay.

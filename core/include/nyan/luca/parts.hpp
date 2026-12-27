@@ -29,6 +29,9 @@ struct PartsRules {
     uint64_t padPictureIds = 0, padPictureNames = 0;
     // The key without a name (Key::Unnamed) is shown as the pad's A, not as its X. CARTAGRA.exe 0x1400a9fd0.
     bool unnamedKeyIsA = false;
+    // The older set of pictures: windows, buttons and five frames with one name each, none of the frames by radius and no
+    // numbers, and one sign for both languages. LITBUS_WIN32.exe 0x42e090.
+    bool early = false;
 };
 PartsRules partsRulesFor(LucaGame game);
 
@@ -41,9 +44,15 @@ struct PartsNames {
     std::string padSheet;                            // cells with pad buttons
     std::array<std::string, 2> keySheet;             // cells with keys, white and black, for the width of the screen;
                                                      // LOOPERS.exe has no black one ("")
+    // Of the older set alone (PartsRules::early), which has none of `frame` and `number`.
+    std::array<std::string, 4> windows;
+    std::array<std::string, 2> buttons;
+    std::array<std::string, 5> frames;
 };
 // Reads them from any build. Throws nyan::Error if the exe has no such strings.
 PartsNames readPartsNames(const ExeImage& exe, int width);
+// The same for the older set.
+PartsNames readEarlyPartsNames(const ExeImage& exe);
 
 // The controllers whose buttons the exes have pictures for. The exe asks Steam which one it is.
 enum class PadKind : uint8_t { None, XboxOne, Xbox360, Ps4, Ps5, Switch, SteamDeck };
@@ -99,6 +108,27 @@ public:
                               float atY, int instead = -1);
     // The picture for a radius, in kFrameSizes: its own, or the next smaller one, which keeps its corners.
     static int frameIndex(int radius);
+
+    // ---- the frames of the older set (PartsRules::early)
+
+    // Which picture, and how its nine cells lie around the rectangle.
+    enum class EarlyFrame : uint8_t {
+        Round4,    // LITBUS_WIN32.exe 0x431030, 0x431210: styles 16 pixels apart
+        Round8,    // 0x431520: 32 apart
+        Round16,   // 0x4316f0, 0x4318c0, 0x431be0: 64 apart
+        Window,    // 0x430f00: a notice's
+        Cursor,    // 0x430d40: around a chosen line
+        LongRow,   // 0x430b70: a row of the options; its middle is always 1110 wide
+    };
+    // One colour per corner, as frame(); the exe has functions for one colour and for two, too. Those for several colours
+    // (0x4318c0, 0x431be0) put Round16 in style 4 two pixels to the right and down: that is left to who calls this.
+    void earlyFrame(EarlyFrame which, int style, float x, float y, int w, int h, const std::array<uint32_t, 4>& corners,
+                    int mode = kModeNormal);
+    static Pieces earlyFramePieces(EarlyFrame which, int style, float x, float y, int w, int h, const std::array<uint32_t, 4>& corners,
+                                   float atX, float atY);
+    const TextureRef& windowPicture(int index) const { return windows_[size_t(index)]; }
+    const TextureRef& buttonPicture(int index) const { return buttons_[size_t(index)]; }
+    const TextureRef& earlyFramePicture(int index) const { return earlyFrames_[size_t(index)]; }
 
     // ---- cells
 
@@ -224,6 +254,9 @@ private:
     std::array<TextureRef, 26> frames_;
     std::array<TextureRef, 7> numbers_;
     std::array<TextureRef, 2> padSheet_, keySheet_;
+    std::array<TextureRef, 4> windows_;
+    std::array<TextureRef, 2> buttons_;
+    std::array<TextureRef, 5> earlyFrames_;
     std::array<std::array<Indicator, kIndicators>, 3> indicators_;
     PadKind pad_ = PadKind::None;
     mutable std::unordered_map<int, int> padIds_;  // picture ids by Steam's number

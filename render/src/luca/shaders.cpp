@@ -51,10 +51,16 @@ out vec4 o0;
 vec4 load(int i) { return i >= 0 && i < textureSize(t2, 0).x ? texelFetch(t2, ivec2(i, 0), 0) : vec4(0.0); }
 )";
 
-// The colour a palette picture means: its alpha is the index.
-constexpr const char* kPaletteColor = R"(
-vec4 paletteColor() { return load(int(roundEven(texture(t0, uv0).a * 255.0))); }
-)";
+// The colour a palette picture means: its alpha is the index. LITBUS_WIN32.exe doesn't round the product; 8 bits / 255 * 255
+// gives back the whole number in single precision for every one of them, but not every GPU divides that well, so half of the
+// smallest step of a filtered value is added there.
+std::string paletteIndex(DrawRules::Shaders shaders) {
+    return shaders == DrawRules::Shaders::LittleBusters ? "\nint paletteIndex(float a) { return int(a * 255.0 + 0.001953125); }\n"
+                                                        : "\nint paletteIndex(float a) { return int(roundEven(a * 255.0)); }\n";
+}
+std::string paletteFunctions(DrawRules::Shaders shaders) {
+    return paletteIndex(shaders) + "vec4 paletteColor() { return load(paletteIndex(texture(t0, uv0).a)); }\n";
+}
 
 // Mixing with the second colour (col2, its alpha is the amount), then with the sepia colour (col1.a is the amount).
 constexpr const char* kLevels = R"(
@@ -114,15 +120,47 @@ float yuvRed(vec2 uv) {
 // maskRev1 is, which looks at g_mask_width only in LOOPERS.exe.
 std::string maskFunctions(DrawRules::Shaders shaders) {
     if (shaders == DrawRules::Shaders::Loopers)
-        return "\n#define MASK x\n#define REV_WIDTH(v) ((v) * g_mask_width.x)\n"
+        return "\n#define RULE t1\n#define MASK x\n#define REV_WIDTH(v) ((v) * g_mask_width.x)\n"
                "float threshold() { return col0.a * 1.5 + -0.5; }\n";
-    const std::string channel = "\n#define MASK a\n#define REV_WIDTH(v) ((v) + (v))\n";
-    if (shaders == DrawRules::Shaders::Kanon) return channel + "float threshold() { return col0.a * 1.5 + -0.5; }\n";
+    const std::string channel = std::string(shaders == DrawRules::Shaders::LittleBusters ? "\n#define RULE t2" : "\n#define RULE t1") +
+                                "\n#define MASK a\n#define REV_WIDTH(v) ((v) + (v))\n";
+    if (shaders == DrawRules::Shaders::Kanon || shaders == DrawRules::Shaders::LittleBusters) return channel + "float threshold() { return col0.a * 1.5 + -0.5; }\n";
     return channel + "float threshold() {\n    float w = 1.0 / g_mask_width.x;\n    return (w + 1.0) * col0.a - w;\n}\n";
 }
 
 constexpr const char* kSmooth = R"(
 float smoothEdge(float a) { return -cos(a * 3.14159012) * 0.5 + 0.5; }
+)";
+
+// lb_map3d_vs, LITBUS_WIN32.exe only: farther than 70 it gets darker, all black at 420.
+constexpr const char* kMapVertex = R"(
+layout(std140) uniform Light {
+    vec4 wvp[4];
+    vec4 world[4];
+    vec4 light;
+};
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec2 texcoord0;
+layout(location = 3) in vec4 color0;
+layout(location = 6) in vec3 normal;
+out vec2 uv0;
+out vec2 uv1;
+out vec4 col0;
+out vec4 col1;
+out vec4 col2;
+void main() {
+    vec4 p = vec4(position, 1.0);
+    vec4 o = vec4(dot(p, wvp[0]), dot(p, wvp[1]), dot(p, wvp[2]), dot(p, wvp[3]));
+    float fog = -(sqrt(dot(o.xyz, o.xyz)) + -70.0) * 0.00285714283 + 1.0;
+    vec3 n = vec3(dot(normal, world[0].xyz), dot(normal, world[1].xyz), dot(normal, world[2].xyz));
+    n = inversesqrt(dot(n, n)) * n;
+    float lit = dot(n, light.xyz) * 0.400000006 + 0.600000024;
+    gl_Position = vec4(o.x, -o.y, o.z * 2.0 - o.w, o.w);
+    uv0 = texcoord0;
+    uv1 = vec2(0.0);
+    col0 = vec4(vec3(fog * lit), 1.0) * color0;
+    col1 = col2 = vec4(0.0);
+}
 )";
 
 std::string pixelMain(const char* body) { return std::string("\nvoid main() {\n") + body + "}\n"; }
@@ -133,6 +171,7 @@ std::string vertexShaderSource(VertexProgram program, bool is3D) {
     // fill_vs; texture2D_vs, texture3D_vs; texture2D_colorlevel_vs, texture3D_colorlevel_vs; texture2D_sepia_vs,
     // texture3D_sepia_vs; alphamask_vs, alphamask3d_vs; mask_vs
     std::string text = kConstants;
+    if (program == VertexProgram::Map) return text + kMapVertex;
     text += "layout(location = 0) in vec3 position;\nlayout(location = 3) in vec4 color0;\n";
     bool uv0 = program != VertexProgram::Fill;
     bool uv1 = program == VertexProgram::AlphaMask || program == VertexProgram::Mask;
@@ -180,9 +219,9 @@ std::string pixelShaderSource(PixelProgram program, DrawRules::Shaders shaders) 
             return head + maskFunctions(shaders) + kSmooth + pixelMain(R"(    float a = clamp((texture(t1, uv1).MASK - threshold()) * g_mask_width.x, 0.0, 1.0);
     o0 = vec4(texture(t0, uv0).rgb, smoothEdge(a));
 )");
-        // mask3_ps
+        // mask3_ps. LITBUS_WIN32.exe reads the rule picture from slot 2, where 0x4eb7a0 puts nothing: the picture is gone.
         case PixelProgram::Mask3:
-            return head + maskFunctions(shaders) + pixelMain(R"(    float a = col0.a >= texture(t1, uv1).MASK ? 0.0 : 1.0;
+            return head + maskFunctions(shaders) + pixelMain(R"(    float a = col0.a >= texture(RULE, uv1).MASK ? 0.0 : 1.0;
     o0 = vec4(texture(t0, uv0).rgb * col0.rgb, a);
 )");
         // maskRev1_ps (another threshold in Kanon.exe). The steepness is 2 here whatever g_mask_width says, but in
@@ -196,13 +235,16 @@ std::string pixelShaderSource(PixelProgram program, DrawRules::Shaders shaders) 
             return head + maskFunctions(shaders) + kSmooth + pixelMain(R"(    float x = (1.0 - texture(t1, uv1).MASK) - threshold();
     o0 = vec4(texture(t0, uv0).rgb, smoothEdge(clamp(x + x, 0.0, 1.0)));
 )");
-        // maskRev3_ps
+        // maskRev3_ps (slot 2 as well)
         case PixelProgram::MaskRev3:
-            return head + maskFunctions(shaders) + pixelMain(R"(    float a = col0.a >= 1.0 - texture(t1, uv1).MASK ? 0.0 : 1.0;
+            return head + maskFunctions(shaders) + pixelMain(R"(    float a = col0.a >= 1.0 - texture(RULE, uv1).MASK ? 0.0 : 1.0;
     o0 = vec4(texture(t0, uv0).rgb * col0.rgb, a);
 )");
         // texture_N_alphamask_ps
         case PixelProgram::AlphaMask:
+            // LITBUS_WIN32.exe's alphamask_ps, one for all samplers, takes neither colour nor alpha of the corners.
+            if (shaders == DrawRules::Shaders::LittleBusters)
+                return head + pixelMain("    vec4 t = texture(t0, uv0);\n    o0 = vec4(t.rgb, texture(t1, uv1).a * t.a);\n");
             return head + kLevels + pixelMain(R"(    vec4 t = texture(t0, uv0);
     vec3 c = sepiaMix(secondColor(t.rgb));
     o0 = vec4(c, t.a * texture(t1, uv1).a) * col0;
@@ -264,13 +306,13 @@ std::string pixelShaderSource(PixelProgram program, DrawRules::Shaders shaders) 
 )");
         // texture_N_palette_noalpha_ps: it samples the palette, not the picture
         case PixelProgram::PaletteNoAlpha:
-            return head + pixelMain("    vec4 p = load(int(roundEven(texture(t2, uv0).a * 255.0)));\n    o0 = vec4(p.rgb, 1.0) * col0;\n");
+            return head + paletteIndex(shaders) + pixelMain("    vec4 p = load(paletteIndex(texture(t2, uv0).a));\n    o0 = vec4(p.rgb, 1.0) * col0;\n");
         // texture_N_palette_ps
         case PixelProgram::Palette:
-            return head + kPaletteColor + pixelMain("    o0 = paletteColor() * col0;\n");
+            return head + paletteFunctions(shaders) + pixelMain("    o0 = paletteColor() * col0;\n");
         // texture_N_palette_colorlevel_ps
         case PixelProgram::PaletteColorLevel:
-            return head + kPaletteColor + pixelMain(R"(    vec4 t = paletteColor();
+            return head + paletteFunctions(shaders) + pixelMain(R"(    vec4 t = paletteColor();
     vec3 d = -t.rgb * col0.rgb + col1.rgb;
     vec4 c = t * col0;
     o0 = vec4(d * col1.a + c.rgb, c.a);
@@ -278,23 +320,26 @@ std::string pixelShaderSource(PixelProgram program, DrawRules::Shaders shaders) 
         // texture_N_palette_colorlevel_screen_ps
         case PixelProgram::PaletteColorLevelScreen:
             if (shaders == DrawRules::Shaders::Loopers) return pixelShaderSource(PixelProgram::PaletteColorLevel, shaders);
-            return head + kPaletteColor + pixelMain(R"(    vec4 t = paletteColor();
+            return head + paletteFunctions(shaders) + pixelMain(R"(    vec4 t = paletteColor();
     vec3 d = -t.rgb * col0.rgb + col1.rgb;
     vec4 c = t * col0;
     o0 = vec4((d * col1.a + c.rgb) * c.a, c.a);
 )");
         // texture_N_palette_screen_ps
         case PixelProgram::PaletteScreen:
-            return head + kPaletteColor + pixelMain("    vec4 c = paletteColor() * col0;\n    o0 = vec4(c.rgb * c.a, c.a);\n");
+            return head + paletteFunctions(shaders) + pixelMain("    vec4 c = paletteColor() * col0;\n    o0 = vec4(c.rgb * c.a, c.a);\n");
         // texture_N_palette_sepia_ps: no saturation here
         case PixelProgram::PaletteSepia:
-            return head + kPaletteColor + kLevels + pixelMain("    vec4 t = paletteColor();\n    o0 = vec4(sepiaMixGamma(secondColor(t.rgb)), t.a) * col0;\n");
+            return head + paletteFunctions(shaders) + kLevels + pixelMain("    vec4 t = paletteColor();\n    o0 = vec4(sepiaMixGamma(secondColor(t.rgb)), t.a) * col0;\n");
         // fill_ps
         case PixelProgram::Fill:
             return head + pixelMain("    o0 = col0;\n");
         // fill_alphamask_ps
         case PixelProgram::FillAlphaMask:
             return head + pixelMain("    o0 = vec4(col0.rgb, texture(t0, uv0).a * col0.a);\n");
+        // lb_map3d_ps
+        case PixelProgram::Map:
+            return head + pixelMain("    o0 = texture(t0, uv0) * col0;\n");
         // yuvtoalpha_ps: a movie with its alpha in the left half and its colours in the right one. CARTAGRA.exe takes the
         // alpha half's Y as it is; the two others turn it into a colour first.
         case PixelProgram::YuvToAlpha:

@@ -98,6 +98,38 @@ void namesTests() {
     CHECK(throws([] { readPartsNames(*exeWith({}), 1280); }));
 }
 
+// The older set: LITBUS_WIN32.exe.
+void earlyPartsTests() {
+    std::vector<std::string> names;
+    for (int i = 0; i < 17; ++i) names.push_back("PARTS/p" + std::to_string(i));
+    const PartsNames n = readEarlyPartsNames(*exeWith(names));
+    CHECK_EQ(n.windows[3], "PARTS/p3");
+    CHECK_EQ(n.cursor, "PARTS/p4");
+    CHECK_EQ(n.buttons[1], "PARTS/p6");
+    CHECK_EQ(n.frames[4], "PARTS/p11");
+    CHECK_EQ(n.tabFrame, "PARTS/p12");
+    CHECK_EQ(n.keySheet[0], "PARTS/p15");
+    CHECK(n.frame.empty() && n.number.empty() && n.keySheet[1].empty());
+    names.pop_back();
+    CHECK(throws([&] { readEarlyPartsNames(*exeWith(names)); }));
+
+    // A box of 100 x 50 at 10, 20 in style 2, moved by 0.75: the first cell at (int)(0.75 + 10 - 4), cells of 6, 97 and 6.
+    const std::array<uint32_t, 4> c{1, 2, 3, 4};
+    Parts::Pieces p = Parts::earlyFramePieces(Parts::EarlyFrame::Round4, 2, 10.0f, 20.0f, 100, 50, c, 0.75f, 0.0f);
+    CHECK((p[0] == Parts::Piece{{1, 1, 1, 1}, 6, 16, 6, 6, 32, 0, 6, 6}));
+    CHECK((p[1] == Parts::Piece{{1, 2, 1, 2}, 12, 16, 97, 6, 38, 0, 4, 6}));
+    CHECK((p[4] == Parts::Piece{{1, 2, 3, 4}, 12, 22, 97, 47, 38, 6, 4, 4}));
+    CHECK((p[5] == Parts::Piece{{2, 2, 4, 4}, 109, 22, 6, 47, 42, 6, 6, 4}));
+    CHECK((p[8] == Parts::Piece{{4, 4, 4, 4}, 109, 69, 6, 6, 42, 10, 6, 6}));
+    // Too low a box has one row in its middle, but one narrower than its corners goes back to the left.
+    p = Parts::earlyFramePieces(Parts::EarlyFrame::Round16, 0, 0, 0, 4, 4, c, 0, 0);
+    CHECK(p[4].h == 1.0f && p[4].w == -8.0f && p[5].x == 0.0f);
+    p = Parts::earlyFramePieces(Parts::EarlyFrame::LongRow, 0, 100, 0, 4, 61, c, 0, 0);
+    CHECK(p[0].x == 90.0f && p[0].y == -5.0f && p[4].w == 1110.0f && p[4].h == 50.0f);
+    p = Parts::earlyFramePieces(Parts::EarlyFrame::Window, 0, 100, 0, 200, 122, c, 0, 0);
+    CHECK(p[0].x == 80.0f && p[0].y == -8.0f && p[4].w == 204.0f && p[4].h == 100.0f);
+}
+
 // The faces beside the rows of voices: the exe's name and the table's are the same whatever the case of their ASCII letters.
 void voiceFacesTests() {
     OptionsPagesRules rules;
@@ -342,6 +374,7 @@ void indicatorTests() {
 }  // namespace
 
 void partsTests() {
+    earlyPartsTests();
     namesTests();
     voiceFacesTests();
     frameTests();

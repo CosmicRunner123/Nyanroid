@@ -44,6 +44,15 @@ struct MovieTaskRules {
     // The groups of pictures that go when the scenario's film is over: INIT 0 to 7 in Kanon.exe and CARTAGRA.exe, 0 to 8 in
     // LUNARiA.exe and AIR.exe.
     int sceneGroups = 8;
+    // The oldest form, LITBUS_WIN32.exe 0x50df30. Who may skip it: kind 0 nobody; Cancel always; Decide and a tap with kind 2
+    // always, with the others as the options allow skipping. A skipped film ends at once, and the right mouse button does nothing.
+    bool early = false;
+    // Its level is this, by the music's volume in the options against its default, and is set once at the start; the command's
+    // level, variable 30023 and _movie_adjust count for nothing. LITBUS_WIN32.exe has it as an option without a row (0x88e648).
+    // 0 = the others' way.
+    int fixedLevel = 0;
+    // The sounds that began with it end with it. All but LITBUS_WIN32.exe.
+    bool stopsEffects = true;
 };
 MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game);
 

@@ -141,6 +141,10 @@ struct FileRules {
     bool languagesTimesRow = true;
     // The gallery's table has no number of counted pages and no names (LITBUS_WIN32.exe 0x436d60; readCgMode() in params.hpp).
     bool plainGalleryTable = false;
+    // There is a system.cnf (system_cnf.hpp), which also says how large the game's picture is: LITBUS_WIN32.exe.
+    bool systemCnf = false;
+    // Sets of sound files are chosen from as LITBUS_WIN32.exe does (OggRules).
+    bool earlySounds = false;
     // The pictures are read as LITBUS_WIN32.exe does (CzRules).
     bool earlyPictures = false;
     // LITBUS_WIN32.exe 0x444da0: the font tables are the files from the archive's first on, as long as their names begin with

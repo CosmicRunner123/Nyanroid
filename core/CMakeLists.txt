@@ -177,6 +177,7 @@ add_library(nyan_core STATIC
   # Luca System (Kanon, AIR, LUNARiA, Cartagra, Summer Pockets, LOOPERS)
   src/luca/pak_archive.cpp
   src/luca/exe_image.cpp
+  src/luca/exe_tables.cpp
   src/luca/game_files.cpp
   src/luca/params.cpp
   src/luca/lzw.cpp
@@ -198,6 +199,7 @@ add_library(nyan_core STATIC
   src/luca/save_info.cpp
   src/luca/save_file.cpp
   src/luca/config_file.cpp
+  src/luca/system_cnf.cpp
   src/luca/system_data.cpp
   src/luca/fiber.cpp
   src/luca/frame_clock.cpp

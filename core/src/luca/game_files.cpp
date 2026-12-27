@@ -197,6 +197,8 @@ FileRules fileRulesFor(LucaGame game) {
             rules.mostLanguages = 4;
             rules.languagesTimesRow = false;
             rules.earlyPictures = true;
+            rules.earlySounds = true;
+            rules.systemCnf = true;
             rules.chineseMovies = false;  // 0x503270
             rules.galleryTable = "_cgmode";
             rules.plainGalleryTable = true;
