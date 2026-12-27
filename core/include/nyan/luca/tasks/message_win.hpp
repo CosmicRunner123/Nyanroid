@@ -136,6 +136,7 @@ struct MessageWinRules {
 
     // A new face gets its third place anew: 106 to the right, the window's height down. All but LUNARiA.exe 0x1401da5f0.
     bool facesArePlaced = true;
+    float faceX = 106.0f, faceY = 0.0f;  // that place; y 0: the screen's height
     // A mask the script gave the first face counts for all of them, in the place of the window's own. CARTAGRA.exe 0x140241570.
     bool faceMaskByScript = false;
     // New faces lie in the scenario's layer 9 whatever list they had; else only if theirs has so many. CARTAGRA.exe 0x140241570.

@@ -38,6 +38,8 @@ public:
     // Draws the window itself, moved by so much, with its buttons. Returns how opaque it is, 0 to 255: the text follows it.
     // Kanon.exe 0x140352700, CARTAGRA.exe 0x1403bdfd0, LUNARiA.exe 0x14034fb30, AIR.exe 0x140350940.
     virtual int drawWindow(int x, int y) = 0;
+    // What lies on the faces. guess: LOOPERS.exe's alone has something there (message_look_loopers.cpp).
+    virtual void drawOnFaces(int) {}
     // The arrows that run over the screen while a swipe skips or goes back. True (and MessageWin::swipeSignDrawn): they were
     // drawn. Kanon.exe 0x140352e90, CARTAGRA.exe 0x1403bec80, LUNARiA.exe 0x140350690, AIR.exe 0x140352630.
     virtual bool drawSwipeSign() = 0;

@@ -618,6 +618,7 @@ void MessageWin::drawOpenWindow(bool faces) {
             Image& face = screen.picture(screen.facesGroup(), i);
             if (onShow(face)) face.draw(alpha);
         }
+        look().drawOnFaces(alpha);
     }
     if (alpha == 0) return;
 

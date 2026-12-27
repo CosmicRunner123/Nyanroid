@@ -6,6 +6,7 @@
 #include "check.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/screen_records.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
@@ -71,6 +72,13 @@ void unreadGamesTests() {
     CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).drawnChoiceBox && optionsPageRulesFor(LucaGame::Loopers).drawnChoiceBox);
     // Event pictures: CARTAGRA.exe's x counts from the middle of the screen, Summer Pockets' from its left edge.
     CHECK(screenRulesFor(LucaGame::Cartagra).eventPicturesMiddle && !screenRulesFor(LucaGame::SummerPocketsRB).eventPicturesMiddle);
+    // LOOPERS' table of groups ends with 7: the faces are 8, and a record has room for them. Its figures count from the screen's middle.
+    const ScreenRules screen = screenRulesFor(LucaGame::Loopers);
+    CHECK_EQ(screen.groups, 8);
+    CHECK_EQ(recordFormFor(LucaGame::Loopers).groups, screen.groups + 1);
+    CHECK(screen.middleGroup < 0 && screen.anchoredMiddle);
+    CHECK(screenRulesFor(LucaGame::Lunaria).middleGroup == 1 && screenRulesFor(LucaGame::Lunaria).anchoredMiddle);
+    CHECK(messageWinRulesFor(LucaGame::Loopers).facesArePlaced && !messageWinRulesFor(LucaGame::Lunaria).facesArePlaced);
     // Three lines of LOOPERS' text stand in the large box of its window's pictures, 815 to 1053.
     const Style window = styleFor(LucaGame::Loopers);
     for (size_t l = 0; l < 3; ++l) {

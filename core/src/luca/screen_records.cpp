@@ -223,6 +223,7 @@ RecordForm RecordForm::summerPockets() {
 // guess: LUNARiA.exe's, the nearest in age (not checked in LOOPERS.exe, no save of it at hand).
 RecordForm RecordForm::loopers() {
     RecordForm form = lunaria();
+    form.groups = 9;     // Data: the table of its groups ends with 7 (ScreenRules::listed), and the faces are 8
     form.perGroup = 40;  // Data: the highest number its scripts give a picture is 39, in several groups
     return form;
 }

@@ -26,6 +26,8 @@ namespace {
 
 // Numbers in the archive of the shared pictures.
 constexpr int kPlates = 63542;  // three pairs: the plate and its outline
+constexpr int kFaceMask = 63538;     // black where the text's box is
+constexpr int kOutlineOnFace = 63541;  // the part of the outline that the third plate leaves out
 constexpr int kSign = 63506, kSignAtText = 63509, kSkipArrows = 63515, kRewindArrows = 63517;
 constexpr int kPlateHeight = 350;
 // Data: the two colours of the game's option pictures. guess: that the outline has just these.
@@ -48,7 +50,17 @@ public:
         atText_.open(kSignAtText, true);
         atText_.show();
         openArrows(kSkipArrows, kRewindArrows);
-        engine_.images->effects->drawFaceMask(faceMask, win_.width, win_.height);
+        // guess: which picture is the mask (the pictures' names say so), and that the face is not cut off elsewhere.
+        Image mask(engine_);
+        mask.open(kFaceMask);
+        mask.show();
+        faceMask.resize(win_.width, win_.height);
+        faceMask.begin();
+        mask.drawPlain(0xff);
+        faceMask.end();
+        onFace_ = std::make_unique<Image>(engine_);
+        onFace_->open(kOutlineOnFace);
+        onFace_->show();
     }
 
     int textX() override {
@@ -84,12 +96,17 @@ public:
         window.setColor(opaque, 0xff, 0xff, 0xff);
         window.draw(0xff);
         Image& outline = *pictures_[kind * 2 + 1];
-        const std::vector<int>& own = engine_.options->own;
-        const uint32_t colour = kOutlines[!own.empty() && own[0] == 1 ? 1 : 0];
-        outline.setColor(0xff, static_cast<int>(colour >> 16), static_cast<int>(colour >> 8 & 0xff), static_cast<int>(colour & 0xff));
+        colourOutline(outline);
         outline.setPlace(static_cast<int>(window.drawX()), static_cast<int>(window.drawY()));
         outline.drawPlain(alpha);
         return alpha;
+    }
+
+    void drawOnFaces(int alpha) override {
+        if (plate() != 2 || !onFace_) return;
+        colourOutline(*onFace_);
+        onFace_->setPlace(static_cast<int>(win_.window.drawX()), static_cast<int>(win_.window.drawY()));
+        onFace_->drawPlain(alpha);
     }
 
     void readySign() override {
@@ -138,6 +155,11 @@ private:
         const TextLine& name = win_.names[language()];
         return (name.forcedWidth != 0 ? name.forcedWidth : name.width) > 0 ? 1 : 0;
     }
+    void colourOutline(Image& outline) {
+        const std::vector<int>& own = engine_.options->own;
+        const uint32_t colour = kOutlines[!own.empty() && own[0] == 1 ? 1 : 0];
+        outline.setColor(0xff, static_cast<int>(colour >> 16), static_cast<int>(colour >> 8 & 0xff), static_cast<int>(colour & 0xff));
+    }
     // fitted: the lower right corner of the plate, with room for the sign.
     void drawTurning(int alpha) {
         turning_.setPlace(1690, 1000);
@@ -145,6 +167,7 @@ private:
     }
 
     std::array<std::unique_ptr<Image>, 6> pictures_;
+    std::unique_ptr<Image> onFace_;
 };
 
 }  // namespace

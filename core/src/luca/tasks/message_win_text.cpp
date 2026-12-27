@@ -168,7 +168,7 @@ void MessageWin::takeFaces() {
         for (int i = 0; i < 10; ++i) {
             Image& face = screen.picture(screen.facesGroup(), i);
             face.load();  // slot 8. (The picture's name is looked up then, 0x1400cf050, and not used.)
-            if (rules_.facesArePlaced) face.setPlace3(106.0f, static_cast<float>(height));
+            if (rules_.facesArePlaced) face.setPlace3(rules_.faceX, rules_.faceY != 0.0f ? rules_.faceY : static_cast<float>(height));
             face.saturation2 = 0x80;
             if (scriptsMask) {
                 face.mask = &screen.picture(screen.facesGroup() - 1, 0);  // the group of the masks; the index stays the one MASK gave

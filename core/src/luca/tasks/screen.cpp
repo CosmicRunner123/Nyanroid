@@ -103,6 +103,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
             rules.middleGroup = 1;
+            rules.anchoredMiddle = true;
             rules.customMoveDrops = false;  // screen_requests.cpp
             break;
         case LucaGame::Air:
@@ -131,12 +132,14 @@ ScreenRules screenRulesFor(LucaGame game) {
             break;
         case LucaGame::Loopers:
             // guess: LUNARiA.exe's. Not checked in LOOPERS.exe.
-            rules.listed = {1, 2, 3, 4, 5, 8};
-            rules.groups = 9;
+            rules.listed = {1, 2, 3, 4, 5, 6, 7};  // Data: 0x140445470. So the faces are group 8, as all its scripts have it.
             rules.perGroup = 40;  // Data: RecordForm::loopers()
             rules.optionalPicture = -1;
             rules.eventPicturesScroll = false;
-            rules.middleGroup = 1;
+            // Data: its scripts place the figures of group 1 at 0, -260 (LUNARiA.exe's at 0, 370) and one as large as the screen
+            // at -960, -540: both of their numbers count from the screen's middle.
+            rules.middleGroup = -1;
+            rules.anchoredMiddle = true;
             rules.customMoveDrops = false;  // screen_requests.cpp
             break;
     }
@@ -598,11 +601,10 @@ bool Screen::load(Image& image) {
     const int asked = image.asked.picture;
     // LUNARiA.exe: 0x140353004 and 0x140352d1f.
     const auto toMiddle = [&](bool loaded) {
-        if (rules_.middleGroup < 0) return;
-        if (image.inScene.layer == rules_.middleGroup) {
+        if (rules_.middleGroup >= 0 && image.inScene.layer == rules_.middleGroup) {
             image.place[1].x.put(static_cast<float>(width / 2));
             if (loaded) image.place[1].y.put(0.0f);  // the exe writes the state and the value as one 64-bit 2
-        } else if (image.centreX[0] != 0.0f || image.centreY[0] != 0.0f) {
+        } else if (rules_.anchoredMiddle && (image.centreX[0] != 0.0f || image.centreY[0] != 0.0f)) {
             image.place[1].put(static_cast<float>(width / 2), static_cast<float>(height / 2));
         }
     };

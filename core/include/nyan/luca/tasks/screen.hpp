@@ -70,9 +70,10 @@ struct ScreenRules {
     // 0x14187cfd0) and read from the player's exe.
     bool placesByName = false;
     // load(), LUNARiA.exe 0x140352c30: the second part of the place of a picture of this group gets half the screen's width as
-    // x (and 0 as y when a picture was loaded); that of any other picture with an anchor (Image::centreX, centreY [0]) gets
-    // the screen's middle. -1: neither.
+    // x (and 0 as y when a picture was loaded). -1: no group.
     int middleGroup = -1;
+    // The same place of any other picture with an anchor (Image::centreX, centreY [0]) gets the screen's middle.
+    bool anchoredMiddle = false;
     // ---- screen_draw.cpp (part two)
     // The old picture also moves on while variable 26046 is set, as with 26032. CARTAGRA.exe 0x140253580, 0x140252f20.
     bool oldMovesBySecondVariable = false;
