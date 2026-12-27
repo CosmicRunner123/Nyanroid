@@ -435,18 +435,7 @@ int Dialog::setChoices(const LanguageStrings& text) {
     int rows = 0;
     for (int room = height; rules_.choiceHeight <= room; room -= rules_.choiceStep) ++rows;
     Page& page = list.addPage();
-    ItemSelect::Layout& layout = page.layout;
-    layout.arrangement = ItemSelect::kRows;
-    layout.columns = 1;
-    layout.rows = rows;
-    layout.itemWidth = listWidth_;
-    layout.itemHeight = rules_.choiceHeight;
-    layout.stepX = rules_.listWidth;
-    layout.stepY = rules_.choiceStep;
-    layout.skipsGaps = 0;
-    page.width = listWidth_;
-    page.height = (rows - 1) * rules_.choiceStep + rules_.choiceHeight;
-    page.touch.unlink();
+    page.standInRows(rows, listWidth_, rules_.choiceHeight, rules_.listWidth, rules_.choiceStep);
 
     std::array<std::u16string_view, 3> rest;
     for (int i = 0; i < 3; ++i) rest[static_cast<size_t>(i)] = text[static_cast<size_t>(languageWithText(text, i))];

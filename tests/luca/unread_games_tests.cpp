@@ -8,6 +8,7 @@
 #include "nyan/luca/options_page.hpp"
 #include "nyan/luca/screen_records.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/cg_gallery.hpp"
@@ -80,6 +81,10 @@ void unreadGamesTests() {
     CHECK(screenRulesFor(LucaGame::Lunaria).middleGroup == 1 && screenRulesFor(LucaGame::Lunaria).anchoredMiddle);
     CHECK(messageWinRulesFor(LucaGame::Loopers).facesArePlaced && !messageWinRulesFor(LucaGame::Lunaria).facesArePlaced);
     // Three lines of LOOPERS' text stand in the large box of its window's pictures, 815 to 1053.
+    // Summer Pockets has a picture for its choices, LOOPERS none.
+    CHECK(selectWinRulesFor(LucaGame::SummerPocketsRB).look == SelectWinRules::Look::Plate && selectWinRulesFor(LucaGame::SummerPocketsRB).barPicture != 0);
+    CHECK(selectWinRulesFor(LucaGame::Loopers).look == SelectWinRules::Look::Frames && selectWinRulesFor(LucaGame::Loopers).barPicture == 0);
+
     const Style window = styleFor(LucaGame::Loopers);
     for (size_t l = 0; l < 3; ++l) {
         CHECK(window.windowY[l] >= 815);

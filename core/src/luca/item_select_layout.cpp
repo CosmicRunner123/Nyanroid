@@ -761,6 +761,22 @@ ItemSelect::Item& ItemSelect::Page::add(int atX, int atY, const Image* normalPic
     return item;
 }
 
+void ItemSelect::Page::standInRows(int rows, int itemWidth, int itemHeight, int stepX, int stepY) {
+    layout.arrangement = kRows;
+    layout.columns = 1;
+    layout.rows = rows;
+    layout.itemWidth = itemWidth;
+    layout.itemHeight = itemHeight;
+    layout.stepX = stepX;
+    layout.stepY = stepY;
+    layout.skipsGaps = 0;
+    width = itemWidth;
+    height = (rows - 1) * stepY + itemHeight;
+    touch.unlink();
+    touchFixed.unlink();
+    inOrder = true;
+}
+
 // A gap in the arrangement: nothing is drawn there, and the cursor passes over it. Kanon.exe 0x140236fe0,
 // CARTAGRA.exe 0x14029cb20, LUNARiA.exe 0x140232710, AIR.exe 0x14023a2a0.
 ItemSelect::Item& ItemSelect::Page::addPlain() {

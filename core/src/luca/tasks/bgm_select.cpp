@@ -260,16 +260,7 @@ void BGMSelect::addRows() {
     list_.hoverOnly = 1;
     ItemSelect::Page& page = list_.addPage();
     page.scrolledByHand = true;
-    // Kanon.exe 0x140062230: one column.
-    page.layout.arrangement = ItemSelect::kRows;
-    page.layout.columns = 1;
-    page.layout.rows = rules_.rows;
-    page.layout.itemWidth = page.layout.stepX = across;
-    page.layout.itemHeight = page.layout.stepY = rules_.rowHeight;
-    page.layout.skipsGaps = 0;
-    page.width = across;
-    page.height = rules_.rows * rules_.rowHeight;
-    page.touch.unlink();
+    page.standInRows(rules_.rows, across, rules_.rowHeight, across, rules_.rowHeight);
 
     for (size_t i = 0; i < tracks_.size(); ++i) {
         const MusicTrack& track = tracks_[i];

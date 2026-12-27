@@ -186,18 +186,8 @@ void ShortcutMenuMinimum::openParts() {
 
 void ShortcutMenuMinimum::addRows() {
     ItemSelect::Page& page = list_.addPage();
-    // 0x1400b4dc0 with (1, 2), (width, 0x3c), (width, 0x42): one column; the two rows it names are widened by fitToItems().
-    page.layout.arrangement = ItemSelect::kRows;
-    page.layout.columns = 1;
-    page.layout.rows = 2;
-    page.layout.itemWidth = page.layout.stepX = columnWidth_;
-    page.layout.itemHeight = kRowHeight;
-    page.layout.stepY = kRowStep;
-    page.layout.skipsGaps = 0;
-    page.width = columnWidth_;
-    page.height = (2 - 1) * kRowStep + kRowHeight;
-    page.touch.unlink();
-    page.touchFixed.unlink();
+    // Two rows: fitToItems() takes in the others.
+    page.standInRows(2, columnWidth_, kRowHeight, columnWidth_, kRowStep);
 
     for (int number = 0; number < kItems; ++number) {
         ItemSelect::Item& item = page.add(kUnset, kUnset, nullptr);
