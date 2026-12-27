@@ -139,7 +139,7 @@ public:
     TouchAreas::Box box() const { return box_; }            // +0x3ac
     TouchAreas::Box barTouch() const { return barTouch_; }  // +0x3bc: around the scroll bar
     TouchAreas::Box thumb() const { return thumb_; }        // +0x3d4
-    // Kanon.exe 0x140170a30 writes +0x130: the scroll at the last drawing.
+    // Kanon.exe 0x140170a30 writes +0x130: the scroll at the last drawing; -1 since the text was cleared.
     float drawnScroll() const { return drawnScroll_; }
 
 private:
@@ -150,6 +150,7 @@ private:
         bool raw = false;
     };
 
+    void scrollToTop();
     void drawHorizontal(int alpha, bool lively);
     void drawVertical(int alpha, bool lively);
     void drawScrollBar(int alpha, int boxHeight, int boxTop);
@@ -163,7 +164,7 @@ private:
     Services& services_;
     std::vector<Queued> queue_;
     TouchAreas::Box box_, barTouch_, thumb_;
-    float drawnScroll_ = 0.0f;
+    float drawnScroll_ = -1.0f;
 };
 
 // Which of three texts stands for a language when its own is missing: English for Chinese, then Japanese, then any.
