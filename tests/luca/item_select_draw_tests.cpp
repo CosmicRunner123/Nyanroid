@@ -561,6 +561,24 @@ void theMouseFollows() {
         page.cursor.item = 1;
         CHECK(!page.putMouseOnCursor(true));
     }
+    // An item that has moved since: CARTAGRA.exe's page of saves places the page first (0x14029cf60), and the mouse goes to where the
+    // item is; without that it goes to where the item was.
+    Bench b(LucaGame::Cartagra);
+    b.input.pointers.isMouse = true;
+    ItemSelect list(b.services);
+    ItemSelect::Page& page = list.addPage();
+    ItemSelect::Item& item = addItem(page, 0, 0, 100, 50);
+    const auto wish = [&] {
+        CHECK(page.putMouseOnCursor(true));
+        const auto place = b.input.takeCursorWish();
+        return place ? *place : Point{-1, -1};
+    };
+    page.place(true);
+    const float before = wish().x;
+    item.placeX.put(200.0f);
+    CHECK_EQ(wish().x, before);
+    page.place(true);
+    CHECK_EQ(wish().x, before + 200.0f);
 }
 
 void captions() {
