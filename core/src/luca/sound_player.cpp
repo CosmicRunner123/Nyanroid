@@ -1537,10 +1537,10 @@ float movieGain(const MovieLevel& m) {
     if (m.quarterDb) v = static_cast<int>(quarterDbGain(*m.quarterDb) * static_cast<float>(v));
     const int32_t shifted = static_cast<int32_t>(static_cast<uint32_t>(v) << 15);
     v = static_cast<int>(static_cast<float>(shifted / m.musicDefault) * m.operand);
-    if (0 <= m.fade) v = v * m.fade / 32768;
     if (0 <= m.fadeAlpha) {
         v = static_cast<int>((static_cast<float>(255 - m.fadeAlpha) / 255.0f) * static_cast<float>(v));
     }
+    if (0 <= m.fade) v = v * m.fade / 32768;
     v = std::min(v, 0x7fff);
     return (static_cast<float>(v) / 32767.0f) * static_cast<float>(m.master) * kPerFull;
 }

@@ -1327,6 +1327,16 @@ void movieTests() {
     CHECK(close(movieGain(m), 5155.0 / 32767 * 0.9375));
     m.fadeAlpha = 51;
     CHECK(close(movieGain(m), 4124.0 / 32767 * 0.9375));
+    {   // The fade out comes first, then the task's own: each cuts off what is behind the point.
+        MovieLevel small = m;
+        small.operand = 5.0f / 32768.0f;
+        small.quarterDb.reset();
+        small.variable = 0;
+        small.music = small.musicDefault;
+        small.fade = 0x4000;
+        small.fadeAlpha = 128;
+        CHECK(close(movieGain(small), 1.0 / 32767 * 0.9375));
+    }
     m.fadeAlpha = 255;
     CHECK_EQ(movieGain(m), 0.0f);
     m = {};
