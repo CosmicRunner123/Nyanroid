@@ -602,6 +602,36 @@ void testWaitingCaptures() {
         for (int f = 0; f < 5; ++f) both(kept, 3);
         CHECK(quiet->counts().frames == 1);
     }
+
+    // A capture with a picture from a save, taken for two frames and then kept: the save's picture is
+    // back at once, on the screen and for the next save.
+    {
+        auto quiet = makeRenderer(), check = makeRenderer();
+        auto saved = std::make_shared<nyan::diesel::ScreenPicture>();
+        saved->width = kW, saved->height = kH;
+        saved->rgba.assign(static_cast<size_t>(kW * kH * 4), 200);
+        for (int f = 0; f < 8; ++f) {
+            Items now(2);
+            now[0].kind = DrawItem::Kind::Color, now[0].smoothId = 1;
+            place(now[0], static_cast<float>(f * 3), 6, 25, 25);
+            colour(now[0], 1, 0.2f, 0.1f, 1);
+            now[1] = screenItem(9, f == 3 || f == 4, 10, 1);
+            now[1].smoothId = 2;
+            now[1].screenPicture = saved;
+            Items to = now;
+            for (auto& c : to[0].quad.corner) c[0] += 3;
+            check->draw(now, {});
+            check->drawBetween(now, {}, to, 0.5f);
+            quiet->take(now, {});
+            quiet->drawBetween(now, {}, to, 0.5f);
+            CHECK(shown(*check) == shown(*quiet));
+            if (f == 5) {
+                Pixels a, b;
+                CHECK(check->readScreen(9, kW, kH, a) && quiet->readScreen(9, kW, kH, b) && a == b);
+                CHECK(!b.empty() && b[0] == 200);
+            }
+        }
+    }
     CHECK(glGetError() == GL_NO_ERROR);
 }
 

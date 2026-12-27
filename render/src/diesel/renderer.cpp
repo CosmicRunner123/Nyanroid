@@ -2841,6 +2841,8 @@ bool Renderer::canWait(const std::vector<diesel::DrawItem>& items, const std::ve
         if (d.takeLastFrame) return false;
         if (d.kind != diesel::DrawItem::Kind::Screen || !d.screen || d.capture) continue;
         if (d.screenPicture) {  // one from a save, put in by captureScreens
+            // (And not when the frame before has yet to take over that capture: its picture would stay in.)
+            if (waiting_.on && takes(waiting_.items, d.screen)) return false;
             auto it = screens_.find(d.screen);
             if (it == screens_.end() || it->second.picture != d.screenPicture.get()) return false;
         }
