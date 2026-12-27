@@ -141,15 +141,15 @@ void rulesOfLoopers(MessageLogRules& r) {
     // guess: LUNARiA.exe's blue is this game's pink, black and green, as in its other pages. The hints' pink is that of the system
     // menu (fitted: the game's own manual).
     MessageLogWidePage& w = *r.wide;
-    w.thumb = 0xff8e00e5;
-    w.hints.box = {0xff8e00e5, 0xff8e00e5};
-    w.hints.over = w.hints.shine = {0x8e00e5, 0x8e00e5};
-    w.hints.greyBox = {0x508e00e5, 0x508e00e5};
+    w.thumb = 0xff9600e6;
+    w.hints.box = {0xff9600e6, 0xff9600e6};
+    w.hints.over = w.hints.shine = {0x9600e6, 0x9600e6};
+    w.hints.greyBox = {0x509600e6, 0x509600e6};
     w.strip = {0xff3c3c3c, 0xff141414};
     w.returnable = 0xff000000;
     w.others = 0x787878;
     w.chosen = 0xff5afac8, w.chosenLight = 0x5afac8;
-    w.jumpBox = {0xff8e00e5, 0xff8e00e5, 0xff8e00e5, 0xff8e00e5};
+    w.jumpBox = {0xff9600e6, 0xff9600e6, 0xff9600e6, 0xff9600e6};
 }
 // guess: Kanon.exe's page with the names this exe has (Data). Not checked in SummerPocketsRB.exe.
 void rulesOfSummerPocketsRB(MessageLogRules& r) {

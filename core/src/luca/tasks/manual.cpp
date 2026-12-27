@@ -68,7 +68,8 @@ ManualRules manualRulesFor(LucaGame game) {
         default:
             break;  // Kanon.exe. Also LOOPERS.exe and SummerPocketsRB.exe: a guess, not checked in either
     }
-    if (game == LucaGame::Cartagra || game == LucaGame::Lunaria) {
+    // guess: LOOPERS.exe as LUNARiA.exe, the nearest in time, in the pink of its other pages. Not checked in LOOPERS.exe.
+    if (game == LucaGame::Cartagra || game == LucaGame::Lunaria || game == LucaGame::Loopers) {
         rules.markHeight = 0x25;
         rules.markGap = 0x12;
         rules.markWidest = 0xea;
@@ -80,6 +81,7 @@ ManualRules manualRulesFor(LucaGame game) {
         rules.marksThumb = 0xffdcdcdc;
         rules.markShown = 0xff1e1e1e;
         rules.mark = 0xffdcdcdc;
+        if (game == LucaGame::Loopers) rules.marksThumb = 0xff9600e6, rules.markShown = 0xffffffff;
     }
     return rules;
 }
@@ -249,7 +251,9 @@ void Manual::setUpHints() {
 
     const std::array<uint32_t, 3> white{0xffffffff, 0xffffffff, 0}, faint{0x50ffffff, 0x50ffffff, 0};
     if (rules_.hintLook == ManualRules::HintLook::Lunaria) {  // LUNARiA.exe 0x1402fdef0
-        rightHints_.setColours(0xffd7462d, 0xffd7462d);
+        // guess: LOOPERS.exe's in the pink of its system menu.
+        const uint32_t box = engine_.game == LucaGame::Loopers ? 0xff9600e6 : 0xffd7462d;
+        rightHints_.setColours(box, box);
         rightHints_.setTextColours(white, {0x3c805040, 0x3c805040}, faint);
         leftHints_.copyColours(rightHints_);
     }
