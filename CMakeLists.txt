@@ -67,7 +67,8 @@ if(BUILD_TESTING)
     tests/luca/title_text_tests.cpp
     tests/luca/voice_adjust_tests.cpp
     tests/luca/snow_kanon_tests.cpp
-    tests/luca/siglus_tests.cpp)
+    tests/luca/siglus_tests.cpp
+    tests/luca/made_game.cpp tests/luca/game_story_tests.cpp)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
   target_include_directories(nyan_luca_tests PRIVATE core/src)
   add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)
