@@ -97,6 +97,7 @@ bool Script::dialogStops() {
 // Slot 22, Kanon.exe 0x1401f70a0, CARTAGRA.exe 0x14025bff0: the skip key is held; when it is let go, skipping goes on until
 // the next message begins.
 void Script::frameStartSecond() {
+    if (rules().early) return earlyFrameStartSecond();
     Context& c = mainContext;
     MessageWin& win = engine_.messageWin();
     Keys& keys = engine_.input->keys;
@@ -149,6 +150,7 @@ void Script::commandFiber() {
 
 // Kanon.exe 0x1401fb4b0, CARTAGRA.exe 0x140260420.
 void Script::runCommands() {
+    if (rules().early) return earlyRunCommands();
     Context& c = mainContext;
     MessageWin& win = engine_.messageWin();
     TimeSource& time = engine_.clock->time();
@@ -307,6 +309,7 @@ bool Script::endJump() {
 
 // Kanon.exe 0x1401f96a0, CARTAGRA.exe 0x14025e6d0, LUNARiA.exe 0x1401f68a0, AIR.exe 0x1401ff430.
 void Script::frame() {
+    if (rules().early) return earlyFrame();
     Context& c = mainContext;
     MessageWin& win = engine_.messageWin();
     Screen& screen = engine_.screen();

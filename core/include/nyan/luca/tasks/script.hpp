@@ -36,6 +36,13 @@ class Script;
 // Where the exes' scripts differ beyond the context (ContextRules), the save's format (SlotFormat), the records (RecordForm: the
 // centres of a scale) and the commands' operands (ScriptDialect). Whoever ports a function adds its differences here.
 struct ScriptRules {
+    // ---- LITBUS_WIN32.exe
+    // Its commands (commands_litbus.cpp) and its frame (script_frame_litbus.cpp) take the place of the newer engines'.
+    bool early = false;
+    // DRAW and WIPE take what was asked for into the records. Not in LITBUS_WIN32.exe 0x5170b0: there MESSAGE, WAIT and
+    // CLOSE_WINDOW do it (0x48e4f0).
+    bool drawCommits = true;
+
     // ---- the frame
     // The end of a jump tells the tasks (slot 59) before the DRAW, not after it. CARTAGRA.exe in 0x14025e6d0; the others don't.
     bool tasksFirstAfterJump = false;
@@ -148,7 +155,8 @@ struct ScriptRules {
     int32_t slowExceptFrames = -1;
     // It puts the date on the scene, a picture of its own whose name is in the exe: Kanon.exe on picture 5, 0 by variables 1 and
     // 6001, AIR.exe on picture 6, 0 by variables 70 and 6003.
-    enum class DatePicture { None, Kanon, Air };
+    // LITBUS_WIN32.exe on picture 4, 0 by variables 1, 6002 and 6003.
+    enum class DatePicture { None, Kanon, Air, LittleBusters };
     DatePicture datePicture = DatePicture::None;
 
     // ---- the commands of pictures and layers (commands_scene.cpp)
@@ -184,6 +192,13 @@ struct ScriptRules {
     bool customMoveList = false;
 
     // ---- run_marks.cpp
+    // What LITBUS_WIN32.exe does otherwise (0x42eac0, 0x42ec10, 0x42ee90, 0x42ef60, 0x42f070). Skipping goes on over the options
+    // menu, the log and while Ctrl means something else; the run modes are for texts alone, so that they
+    // neither skip a scene nor count as hurrying; the menu doesn't keep the player from going back; what begins an unread line
+    // or a swipe doesn't end skip mode, which is not there yet.
+    bool menusStopSkipping = true;
+    bool runModesSkipScene = true;
+    bool menuStopsGoingBack = true;
     // Ctrl held doesn't let an unread line be skipped while a task (TaskRule::NoSkipping) or variable 26013 forbids skipping:
     // Script::lineRead(). Nor does a held skip key count then: frameStartSecond(). CARTAGRA.exe 0x140267170, 0x14025bff0, AIR.exe
     // 0x1402079c0, 0x1401fce90; Kanon.exe and LUNARiA.exe don't ask.
@@ -466,8 +481,33 @@ public:
 
     // Its games. Whoever has a real one puts it here before the first frame.
     std::unique_ptr<LittleBustersGames> games;
+    // FW: this picture becomes the face of the message window (0x4aed30; alpha below 0: as it is).
+    std::function<void(int picture, int alpha, int order)> showFace;
+    // FULLQUAKE_ZOOM: 0x4859b0 of the whole screen.
+    std::function<void(int percent, int frames, int runs, int centreX, int centreY)> fullQuake;
 
 private:
+    // The whole of its switch, for command() (ScriptRules::earlyCommands), and its parts.
+    void earlyCommand(Context& c);
+    bool earlySceneCommand(Context& c);
+    bool earlyGameCommand(Context& c);
+    void earlySecondPlace(Context& c, int group, int index, int x, int y);
+    void earlyBackground(Context& c);
+    void earlyDraw(Context& c);
+    void earlyWait(Context& c);
+    void earlyMessage(Context& c);
+    void earlySelect(Context& c);
+    void endJumpAtChoice(Context& c);
+    void earlyCloseWindow(Context& c);
+    void earlyLog(Context& c);
+    void earlyLogEnd(Context& c);
+    void earlyVoice(Context& c);
+    void earlySkipStop(Context& c);
+    void earlySound(Context& c);
+    void earlyEffect(Context& c);
+    void earlyStopEffect(int channel, int32_t frames);
+    void earlyMovie(Context& c);
+
     Script& script() const;
     std::optional<int32_t> matchValue(ScriptVm& vm);
     // MESSAGE's parts, see commands_flow.cpp.
@@ -528,6 +568,13 @@ public:
     bool dialogStops();
     // The end of a jump, state by state (the first part of frame()). True: the frame goes on.
     bool endJump();
+
+    // ==== script_frame_litbus.cpp: the same for LITBUS_WIN32.exe (ScriptRules::early) =====================================
+
+    void earlyFrame();             // 0x4bb800
+    void earlyRunCommands();       // 0x4bc4d0
+    bool earlyEndJump();           // in 0x4bb800
+    void earlyFrameStartSecond();  // slot 17, 0x4ba180
 
     // ==== script_loop.cpp ================================================================================================
 

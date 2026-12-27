@@ -430,15 +430,16 @@ ScriptExpression OperandReader::expression() {
 MessageMarks OperandReader::messageMarks() {
     begin();
     MessageMarks m;
-    if (dialect_->plainTexts) m.wait = false;
     present_ = pos_ < data_.size() && data_[pos_] != 0;  // a zero byte is not consumed
     if (!present_) return m;
-    m.undo = bit();
-    m.wait = bit();
-    if (dialect_->plainTexts) {  // LITBUS_WIN32.exe 0x491db0; without a byte: undo and finish alone
+    if (dialect_->plainTexts) {  // LITBUS_WIN32.exe 0x491db0: three marks, by its own line for the log
+        m.wait = bit();
+        m.cont = bit();
         m.finish = bit();
         return m;
     }
+    m.undo = bit();
+    m.wait = bit();
     m.cont = bit();
     m.finish = bit();
     m.log = bit();

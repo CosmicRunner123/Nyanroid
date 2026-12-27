@@ -84,6 +84,7 @@ void ScriptCommands::command(ScriptVm& vm) {
     Context* context = vm.asContext();
     if (context == nullptr) return;  // the context for the engine's tables runs only the machine's own commands
     Context& c = *context;
+    if (rules_.early) return earlyCommand(c);
     if (ownCommand(c)) return;
     const int command = c.command();
     // Every command but SE forgets the channels that SEs in a row have picked (+0x24e0).

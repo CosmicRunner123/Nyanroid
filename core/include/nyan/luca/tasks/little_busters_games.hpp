@@ -21,6 +21,9 @@ public:
     // looked that both are 0 to 19.
     virtual int32_t matchTable(int32_t /*row*/, int32_t /*column*/) const { return 0; }
 
+    // One of the four pages of the fights is open (0x4388f0 of 0xf99910, 0xfa4b88, 0xf98d68 and 0xfa36d8): no date on the scene.
+    virtual bool hidesDate() const { return false; }
+
     // BTFUNC: H the variable for the answer, H function; what follows is by the function (0x515190). Most leave their answer in
     // the variable.
     virtual void battleFunction(Context& /*context*/) {}

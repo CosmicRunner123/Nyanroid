@@ -635,6 +635,16 @@ void ScriptVm::push(int32_t id) {
     ++depth;
 }
 
+void ScriptVm::returnBy(int32_t number) {
+    if (number < 0) {
+        variables.callDepth = 0;
+        return;
+    }
+    // A jump that comes out of the scenario ends here, as at END.
+    if (variables.callDepth == 0 && isMain() && host().jumping() && host().atEnd(*this)) return;
+    returnFromCall();
+}
+
 void ScriptVm::returnFromCall() {
     int32_t& depth = variables.callDepth;
     if (depth == 0) return stop();
@@ -1000,14 +1010,10 @@ bool ScriptVm::runOwn() {
             return true;
         case Op::RETURN: case Op::FARRETURN:
             if (machine_->dialect().returnForgets) {
-                if (in.i16() < 0) {
-                    variables.callDepth = 0;
-                    return true;
-                }
-                // A jump that comes out of the scenario ends here, as at END.
-                if (variables.callDepth == 0 && isMain() && host().jumping() && host().atEnd(*this)) return true;
+                returnBy(in.i16());
+            } else {
+                returnFromCall();
             }
-            returnFromCall();
             return true;
         case Op::JUMP: {
             const std::u16string script = expandedText();

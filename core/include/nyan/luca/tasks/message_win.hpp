@@ -409,6 +409,7 @@ public:
     bool signOnShow = false;           // +0x24f2e / +0x29116
     int32_t finishNextPage = 0;        // +0x24f32 / +0x2911a: becomes RunMarks::finishText when a page starts to scroll
     MessageMarks marks;                // +0x24f33 / +0x2911b: of the message on show
+    int32_t messageFace = 0;           // LITBUS_WIN32.exe 0xc3a500: the picture of a face that comes with the message, 0 = none
     int32_t facePicture = 0;           // +0x24f38 / +0x29120: the last picture that was asked for a face; nothing reads it
     // +0x24f48 to +0x24f4a / +0x29130: what a look ahead has found: a later message of this block has a voice; a choice comes
     // next; it is a task's.

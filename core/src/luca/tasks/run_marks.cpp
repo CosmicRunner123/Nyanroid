@@ -91,10 +91,11 @@ bool Script::mayShorten() {
     const MessageWin& window = engine_.messageWin();
     const bool asks = window.question != MessageWin::kNoQuestion;
     if (!asks && ctrlSkips(engine_)) return true;
-    if (engine_.optionsMenu().startedWithParents() || engine_.messageLog().startedWithParents()) return false;
+    const bool menusStop = rules().menusStopSkipping;
+    if (menusStop && (engine_.optionsMenu().startedWithParents() || engine_.messageLog().startedWithParents())) return false;
     const bool behindTask = window.runsDuring[1];
     if (!(startedWithParents() && scriptShows(engine_)) && !behindTask) return false;
-    if (ctrlIsOff(engine_)) return false;
+    if (menusStop && ctrlIsOff(engine_)) return false;
     const bool wants = ((marks.lineMayBeSkipped || behindTask) && !asks && (marks.skipKeyHeld || marks.skipAsked)) ||
                        marks.runMode != RunMarks::kNone || marks.finishText != 0 || marks.emptyTexts != 0 || marks.alwaysSkips ||
                        marks.goOnAnswer == 2 || marks.skipsAll || window.quiet || jumpedBack || goOnAsked() || marks.scopeSkipped != 0;
@@ -107,8 +108,9 @@ bool Script::maySkipScene() {
     if (!startedWithParents() || !scriptShows(engine_)) return false;
     const bool swiped = marks.swipe != 0 && kSwipeSteps <= marks.skipSwipe;
     const bool wants = (marks.lineMayBeSkipped && (marks.skipKeyHeld || marks.skipAsked || swiped)) ||
-                       marks.runMode == RunMarks::kFinish || marks.runMode == RunMarks::kUntilMessage || marks.skipsAll ||
-                       engine_.messageWin().quiet || marks.scopeSkipped == 1;
+                       (rules().runModesSkipScene &&
+                        (marks.runMode == RunMarks::kFinish || marks.runMode == RunMarks::kUntilMessage)) ||
+                       marks.skipsAll || engine_.messageWin().quiet || marks.scopeSkipped == 1;
     return wants && !engine_.images->lookingAtCg;
 }
 
@@ -173,7 +175,7 @@ void Script::updateRunMarks() {
         setRunMode(mode);
     }
     marks.hurrying = hurries();
-    marks.canGoBack = !engine_.systemMenu().startedWithParents() && somethingToGoBackTo();
+    marks.canGoBack = !(rules().menuStopsGoingBack && engine_.systemMenu().startedWithParents()) && somethingToGoBackTo();
 
     if (!marks.lineMayBeSkipped && mainContext.notAtEnd) {
         marks.skipAsked = false;
@@ -193,6 +195,7 @@ bool Script::hurries() {
         return true;
     if (keys.isHeld(Action::RewindWhileHeld) && rewindRequest >= 2) return true;
     if (marks.rewindMode != 0 || (marks.swipe <= -2 && kSwipeGoesOn <= marks.rewindSwipe)) return true;
+    if (!rules().runModesSkipScene) return false;
     if (marks.runMode == RunMarks::kUntilMessage) return true;
     const MessageWin& window = engine_.messageWin();
     const double soon = static_cast<double>(skipCurveFor(engine_.game, true).quickerFor) / 3.0;

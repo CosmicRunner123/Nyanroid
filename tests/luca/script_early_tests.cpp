@@ -190,7 +190,7 @@ void operands() {
     CHECK_EQ(d.list.size(), size_t{5});
     CHECK(d.list[1].text.str() == u"ab");
     CHECK(d.list[2].present && d.list[2].text.empty());
-    CHECK_EQ(d.list[3].value, 3);  // undo and wait, not finish
+    CHECK_EQ(d.list[3].value, 7);  // undo (always), wait and cont, not finish
     CHECK_EQ(d.list[4].value, -5);
     d = next();
     CHECK_EQ(d.list[3].value, 255);  // the volume that is not given
@@ -204,14 +204,14 @@ void operands() {
     d = next();
     CHECK(d.list[2].present);
 
-    // The marks: a byte with two of the three; without one, undo and finish.
+    // The marks: a byte with two of the three; without one, wait and finish.
     const Bytes two = {6}, none = {0};
     OperandReader r(two, kDialect);
     MessageMarks marks = r.messageMarks();
-    CHECK(!marks.undo && marks.wait && marks.finish);
+    CHECK(!marks.wait && marks.cont && marks.finish);
     OperandReader r2(none, kDialect);
     marks = r2.messageMarks();
-    CHECK(marks.undo && !marks.wait && marks.finish);
+    CHECK(marks.wait && !marks.cont && marks.finish);
 }
 
 void variables() {

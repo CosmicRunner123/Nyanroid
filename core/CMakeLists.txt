@@ -299,6 +299,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/clear_save.cpp
   src/luca/tasks/commands_flow.cpp
   src/luca/tasks/commands_flow2.cpp
+  src/luca/tasks/commands_litbus.cpp
   src/luca/tasks/commands_scene.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
@@ -350,6 +351,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/screen_requests.cpp
   src/luca/tasks/script_ahead.cpp
   src/luca/tasks/script_frame.cpp
+  src/luca/tasks/script_frame_litbus.cpp
   src/luca/tasks/script_loop.cpp
   src/luca/tasks/script_rules.cpp
   src/luca/tasks/script_show2.cpp

@@ -1456,7 +1456,9 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
         }
     }
 
-    c.records.takeScales();
+    if (rules_.datePicture == ScriptRules::DatePicture::LittleBusters) earlyBackground(c);
+
+    if (rules_.drawCommits) c.records.takeScales();
 
     if (s.jumpState == 1 || c.recordsOnly) {
         c.write(kVarPictureNotSeen, 0);
@@ -1476,7 +1478,7 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
     }
     // The exe's last loop takes the places and the alpha of all 90 records once more: a part of commit(), which every caller ran
     // just before (0x140198d70), so that only what the date's picture changed is left for it.
-    c.records.commit();
+    if (rules_.drawCommits) c.records.commit();
 }
 
 // 74 DRAW. In the switch: Kanon.exe 0x14018e884.

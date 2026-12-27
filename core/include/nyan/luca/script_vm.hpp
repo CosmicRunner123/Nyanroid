@@ -253,6 +253,8 @@ public:
     void run();
     // The machine's own commands; false if this is none of them. 0x14018b810 / 0x1401ec030.
     bool runOwn();
+    // RETURN with its number, where that ends every call (ScriptDialect::returnForgets). LITBUS_WIN32.exe in 0x515190.
+    void returnBy(int32_t number);
     // For commands that wait: the script stops for this frame and this command runs again in the next one.
     void repeat() {
         running = false;
