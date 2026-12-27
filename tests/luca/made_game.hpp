@@ -4,7 +4,6 @@
 // film, tables and scripts, and somebody who plays it. Nothing in it comes from a real game but what tells the exes apart
 // (exe_image.cpp has the same product names and times); every picture is the same small one, every text is made up.
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -184,8 +183,9 @@ public:
     std::vector<std::string> screenshots;
     float vibration = 0.0f;
     bool over = false;
+    int width = 0, height = 0;  // the screen's
 
-    void lose();  // the device's pictures are gone
+    void lose();  // the device's pictures are gone; TextureStore::restore() makes them again
 
     void createPicture(uint32_t id, int width, int height, int8_t format, const uint8_t* pixels) override;
     void updatePicture(uint32_t id, int x, int y, int width, int height, const uint8_t* pixels, int pitch) override;
@@ -231,8 +231,13 @@ public:
     bool inScript(int32_t place);               // waits until the script stands there
     bool messageShown();                        // waits until the next message is typed to its end and wants to be read
     bool goOn();                                // that, then Enter, and the script goes on
+    bool playToEnd();                           // Enter now and then until the scenario is over, then to the title
+    // The quick save from where the story stands, and the load of it from there or from the title.
+    bool quickSave();
+    bool quickLoad();
     std::string state() { return engine->whatRuns(); }
-    std::vector<std::string> faults() const { return host.faults; }
+    // True if the host has noted no fault since the last time; else they are printed.
+    bool noFaults(const std::string& where);
 
 private:
     void frame();

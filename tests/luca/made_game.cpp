@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <thread>
 
@@ -12,6 +14,7 @@
 #include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
@@ -464,6 +467,13 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         chinese.emplace_back("zc_info" + std::to_string(size), madeFont(size));
         sheets.emplace_back("sheet" + std::to_string(size), picture);
     }
+    if (which == LucaGame::Cartagra) {  // the texts in the scene have fonts of their own
+        for (const int size : {18, 20, 40, 42, 44}) {
+            infos.emplace_back("infosys" + std::to_string(size), madeFont(size));
+            chinese.emplace_back("zc_infosys" + std::to_string(size), madeFont(size));
+            sheets.emplace_back("sheetsys" + std::to_string(size), picture);
+        }
+    }
     if (luca::fileRulesFor(which).fontsInOneArchive) {
         const auto both = [&](std::vector<MadeFile> of) {
             for (int face = 0; face < 3; ++face) of.insert(of.end(), sheets.begin(), sheets.end());
@@ -626,6 +636,7 @@ void MadeHost::run(const std::vector<luca::DrawPass>& more) {
     }
 }
 std::vector<uint8_t> MadeHost::readTarget(uint32_t target) {
+    if (target == 0) return std::vector<uint8_t>(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);  // the picture itself
     const auto it = targets.find(target);
     if (it == targets.end()) {
         faults.push_back("a target that isn't there is read");
@@ -656,6 +667,8 @@ MadePlay::MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> kept) : save
     setup.host = &host;
     setup.time = &host.time;
     engine = std::make_unique<luca::Engine>(std::move(setup));
+    host.width = engine->width;
+    host.height = engine->height;
     engine->loader->onMissing = [this](luca::FileKind kind, int id) {
         host.faults.push_back("no file " + std::to_string(id) + " of kind " + std::to_string(static_cast<int>(kind)));
     };
@@ -728,6 +741,49 @@ bool MadePlay::toTitle() {
     }, 6000);
     frames(5);
     return there;
+}
+
+// The credits take their time.
+bool MadePlay::playToEnd() {
+    int turn = 0;
+    const bool ended = until([&] {
+        hold(Key::Decide, turn++ % 20 < 3);
+        return open(engine->clearSave()) || !open(engine->script());
+    }, 60000);
+    hold(Key::Decide, false);
+    return ended && toTitle();
+}
+
+bool MadePlay::noFaults(const std::string& where) {
+    for (const std::string& fault : host.faults) std::printf("     %s: %s\n", where.c_str(), fault.c_str());
+    const bool none = host.faults.empty();
+    host.faults.clear();
+    return none;
+}
+
+bool MadePlay::quickSave() {
+    const size_t before = saves->written.size();
+    engine->saveDataMan().quickSave();
+    frames(6);
+    return until([&] { return !open(engine->saveDataMan()) && !open(engine->dialog()); }) && saves->written.size() > before;
+}
+
+bool MadePlay::quickLoad() {
+    if (engine->saveDataMan().quickLoad() != 1) return false;
+    engine->saveLoad().startWithMode(luca::SaveLoad::kQuickLoad);
+    int turn = 0;
+    const bool gone = until([&] {
+        const bool asked = open(engine->dialog()) && engine->dialog().answer == -1;
+        engine->input->keys.setCode(luca::Keys::kCodeY, asked && turn % 20 < 3);
+        engine->input->keys.setKey(0x25, luca::bit(Key::Left), asked && turn % 120 >= 60 && turn % 120 < 63);
+        hold(Key::Decide, asked && turn % 60 >= 40 && turn % 60 < 43);
+        return ++turn > 10 && !open(engine->saveLoad()) && !open(engine->dialog()) && open(engine->script()) &&
+               engine->script().rebuildStep == 0;
+    });
+    engine->input->keys.setCode(luca::Keys::kCodeY, false);
+    engine->input->keys.setKey(0x25, luca::bit(Key::Left), false);
+    hold(Key::Decide, false);
+    return gone;
 }
 
 bool MadePlay::play(int script, int place) {

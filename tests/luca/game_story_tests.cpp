@@ -18,12 +18,6 @@ using luca::Op;
 
 namespace {
 
-// Every fault the host took note of is one here.
-void noFaults(const MadePlay& play, const MadeGame& game, const char* where) {
-    for (const std::string& fault : play.host.faults) std::printf("     %s, %s: %s\n", nameOf(game.game).c_str(), where, fault.c_str());
-    CHECK(play.host.faults.empty());
-}
-
 // A new game, line by line, up to the question at its end, and back at the title.
 void storyTests(LucaGame which) {
     MadeGame game(which);
@@ -36,7 +30,7 @@ void storyTests(LucaGame which) {
     CHECK(play.until([&] { return play.open(play->clearSave()); }));
     CHECK(play.toTitle());
     CHECK(play->systemData().scriptPlayed(1));
-    noFaults(play, game, "a story");
+    CHECK(play.noFaults(nameOf(which) + ", a story"));
 }
 
 }  // namespace

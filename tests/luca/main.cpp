@@ -39,6 +39,7 @@ void snowKanonTests();
 void siglusTests();
 void selectWinTests();
 void gameStoryTests();
+void gameTaskTests();
 void messageLookTests();
 }  // namespace luca_tests
 
@@ -73,6 +74,7 @@ int main() {
     luca_tests::selectWinTests();
     luca_tests::messageLookTests();
     luca_tests::gameStoryTests();
+    luca_tests::gameTaskTests();
     luca_tests::unreadGamesTests();
     luca_tests::shortcutMenuTests();
     luca_tests::titleSpecksTests();
