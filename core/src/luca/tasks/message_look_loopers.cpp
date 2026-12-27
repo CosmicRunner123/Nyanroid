@@ -26,7 +26,10 @@ namespace {
 
 // Numbers in the archive of the shared pictures.
 constexpr int kPlates = 63542;  // three pairs: the plate and its outline
+constexpr int kFaceMask = 63538;     // black where the text's box is
+constexpr int kOutlineOnFace = 63541;  // the part of the outline that the third plate leaves out
 constexpr int kSign = 63506, kSignAtText = 63509, kSkipArrows = 63515, kRewindArrows = 63517;
+constexpr std::array<int, 4> kAutoMark{63510, 63507, 63511, 63508};  // the arrows and the word, green; the same in pink
 constexpr int kPlateHeight = 350;
 // Data: the two colours of the game's option pictures. guess: that the outline has just these.
 constexpr std::array<uint32_t, 2> kOutlines{0xd20082, 0xc8fa5a};
@@ -48,7 +51,22 @@ public:
         atText_.open(kSignAtText, true);
         atText_.show();
         openArrows(kSkipArrows, kRewindArrows);
-        engine_.images->effects->drawFaceMask(faceMask, win_.width, win_.height);
+        for (size_t i = 0; i < autoMark_.size(); ++i) {
+            autoMark_[i] = std::make_unique<Image>(engine_);
+            autoMark_[i]->open(kAutoMark[i]);
+            autoMark_[i]->show();
+        }
+        // guess: which picture is the mask (the pictures' names say so), and that the face is not cut off elsewhere.
+        Image mask(engine_);
+        mask.open(kFaceMask);
+        mask.show();
+        faceMask.resize(win_.width, win_.height);
+        faceMask.begin();
+        mask.drawPlain(0xff);
+        faceMask.end();
+        onFace_ = std::make_unique<Image>(engine_);
+        onFace_->open(kOutlineOnFace);
+        onFace_->show();
     }
 
     int textX() override {
@@ -83,19 +101,26 @@ public:
         const int alpha = windowAlpha();
         window.setColor(opaque, 0xff, 0xff, 0xff);
         window.draw(0xff);
-        Image& outline = *pictures_[kind * 2 + 1];
-        const std::vector<int>& own = engine_.options->own;
-        const uint32_t colour = kOutlines[!own.empty() && own[0] == 1 ? 1 : 0];
-        outline.setColor(0xff, static_cast<int>(colour >> 16), static_cast<int>(colour >> 8 & 0xff), static_cast<int>(colour & 0xff));
-        outline.setPlace(static_cast<int>(window.drawX()), static_cast<int>(window.drawY()));
-        outline.drawPlain(alpha);
+        Image& around = *pictures_[kind * 2 + 1];
+        colourOutline(around);
+        around.setPlace(static_cast<int>(window.drawX()), static_cast<int>(window.drawY()));
+        around.drawPlain(alpha);
         return alpha;
+    }
+
+    void drawOnFaces(int alpha) override {
+        if (plate() != 2 || !onFace_) return;
+        colourOutline(*onFace_);
+        onFace_->setPlace(static_cast<int>(win_.window.drawX()), static_cast<int>(win_.window.drawY()));
+        onFace_->drawPlain(alpha);
     }
 
     void readySign() override {
         win_.signSince = engine_.clock->counter() - 0.0;
         turning_.show(engine_.script().mayShorten() ? 0 : 15);
-        turning_.setCells(50, 48, 0, 35, 50);  // Data: twelve cells in each of three rows. guess: the time of each
+        turning_.setCells(50, 24, 0, 62, 50);  // Data: a line that is drawn and goes again, 63 cells, twelve in a row. guess: the time of each
+        // fitted: it has the other of the two colours in the game's own manual.
+        colour(turning_, kOutlines[outline() == 0 ? 1 : 0]);
         atText_.show(engine_.script().mayShorten() ? 0 : 15);
         atText_.setCells(48, 48, 0, 7, 100);  // Data: eight cells
         atText_.setPlace3(0.0f, -8.0f);       // guess: Kanon.exe's, whose picture is as large
@@ -130,6 +155,18 @@ public:
 
     void drawSignAlone() override { drawTurning(0xff); }
 
+    // Data: the mark in the game's own manual, two arrows that go round and the word beside them, green; the pictures of both, also in
+    // pink. guess: it stands where the sign "go on" does, which isn't shown then, and has its colour.
+    bool drawAutoMark() override {
+        const size_t colour = outline() == 0 ? 0 : 1;
+        for (size_t i = 0; i < 2; ++i) {
+            Image& part = *autoMark_[colour * 2 + i];
+            part.setPlace(1616 + static_cast<int>(i) * 58, 980);
+            part.drawPlain(0xff);
+        }
+        return true;
+    }
+
 private:
     // 0 without a name, 1 with one, 2 with a face beside the text.
     size_t plate() const {
@@ -138,13 +175,23 @@ private:
         const TextLine& name = win_.names[language()];
         return (name.forcedWidth != 0 ? name.forcedWidth : name.width) > 0 ? 1 : 0;
     }
-    // fitted: the lower right corner of the plate, with room for the sign.
+    size_t outline() const {
+        const std::vector<int>& own = engine_.options->own;
+        return !own.empty() && own[0] == 1 ? 1 : 0;
+    }
+    static void colour(Image& image, uint32_t rgb) {
+        image.setColor(0xff, static_cast<int>(rgb >> 16), static_cast<int>(rgb >> 8 & 0xff), static_cast<int>(rgb & 0xff));
+    }
+    void colourOutline(Image& picture) { colour(picture, kOutlines[outline()]); }
+    // fitted, to within 3: a message in the game's own manual.
     void drawTurning(int alpha) {
-        turning_.setPlace(1690, 1000);
+        turning_.setPlace(1685, 993);
         turning_.draw(alpha);
     }
 
     std::array<std::unique_ptr<Image>, 6> pictures_;
+    std::unique_ptr<Image> onFace_;
+    std::array<std::unique_ptr<Image>, 4> autoMark_;
 };
 
 }  // namespace

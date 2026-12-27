@@ -6,12 +6,18 @@
 #include "check.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/screen_records.hpp"
+#include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/extra_look.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/cg_gallery.hpp"
 #include "nyan/luca/tasks/chapter_select.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/tasks/music.hpp"
+#include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -43,6 +49,18 @@ void unreadGamesTests() {
     CHECK(UnreadTask::answerOf("task::DagashiSelect") && UnreadTask::answerOf("task::DagashiSelect")->value >= 300);
     CHECK(!UnreadTask::answerOf("task::Mayohiga"));
 
+    // The system menu of both: the lit look of an icon is the row above (LOOPERS) or below (Summer Pockets), never outside the picture.
+    for (const auto game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        const SystemMenuRules menu = systemMenuRulesFor(game);
+        const int over = menu.overBelow != 0 ? menu.overBelow : menu.cellHeight;
+        CHECK_EQ(over, menu.pressedBelow);
+        for (size_t row = 0; row < 2; ++row) {
+            CHECK(menu.cellY[row] + over >= 0 && menu.cellY[row] + over < 4 * menu.cellHeight);
+            CHECK_EQ(menu.rowWidth[row], menu.cellWidth + (row == 0 ? 4 : 3) * menu.stepX);
+        }
+        CHECK_EQ(menu.toPageOver.y - menu.toPage.y, over);
+    }
+
     // The credits begin below the screen and go up evenly.
     CHECK_EQ(RollingCredits::top(0, 80, 1080), 1080.0f);
     CHECK_EQ(RollingCredits::top(1000, 80, 1080), 1000.0f);
@@ -67,6 +85,31 @@ void unreadGamesTests() {
     CHECK(messageWinRulesFor(LucaGame::Cartagra).nameStandsBeside && !messageWinRulesFor(LucaGame::SummerPocketsRB).nameStandsBeside);
     // What is chosen in the options stands on a plate.
     CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).drawnChoiceBox && optionsPageRulesFor(LucaGame::Loopers).drawnChoiceBox);
+    // Event pictures: CARTAGRA.exe's x counts from the middle of the screen, Summer Pockets' from its left edge.
+    CHECK(screenRulesFor(LucaGame::Cartagra).eventPicturesMiddle && !screenRulesFor(LucaGame::SummerPocketsRB).eventPicturesMiddle);
+    // LOOPERS' table of groups ends with 7: the faces are 8, and a record has room for them. Its figures count from the screen's middle.
+    const ScreenRules screen = screenRulesFor(LucaGame::Loopers);
+    CHECK_EQ(screen.groups, 8);
+    CHECK_EQ(recordFormFor(LucaGame::Loopers).groups, screen.groups + 1);
+    CHECK(screen.middleGroup < 0 && screen.anchoredMiddle);
+    CHECK(screenRulesFor(LucaGame::Lunaria).middleGroup == 1 && screenRulesFor(LucaGame::Lunaria).anchoredMiddle);
+    CHECK(messageWinRulesFor(LucaGame::Loopers).facesArePlaced && !messageWinRulesFor(LucaGame::Lunaria).facesArePlaced);
+    // Three lines of LOOPERS' text stand in the large box of its window's pictures, 815 to 1053.
+    // Summer Pockets has a picture for its choices, LOOPERS none.
+    CHECK(selectWinRulesFor(LucaGame::SummerPocketsRB).look == SelectWinRules::Look::Plate && selectWinRulesFor(LucaGame::SummerPocketsRB).barPicture != 0);
+    CHECK(selectWinRulesFor(LucaGame::Loopers).look == SelectWinRules::Look::Frames && selectWinRulesFor(LucaGame::Loopers).barPicture == 0);
+
+    // How much has been seen: LOOPERS' caption stands lower than LUNARiA's, Summer Pockets has a picture of two rows for each language.
+    const ExtraRules lunariaPages = extraRulesFor(LucaGame::Lunaria), loopersPages = extraRulesFor(LucaGame::Loopers);
+    CHECK(lunariaPages.seenY == 0 && lunariaPages.lastDigitX == -1 && loopersPages.seenY > 0 && loopersPages.lastDigitX > 1740);
+    CHECK(extraRulesFor(LucaGame::SummerPocketsRB).seenLook == ExtraRules::SeenLook::LanguageRows);
+    CHECK(extraLookRulesFor(LucaGame::SummerPocketsRB).simple[2] != 0);
+
+    const Style window = styleFor(LucaGame::Loopers);
+    for (size_t l = 0; l < 3; ++l) {
+        CHECK(window.windowY[l] >= 815);
+        CHECK(window.windowY[l] + 3 * window.textSize[l] + 2 * window.lineSpacing[l] <= 1053);
+    }
 }
 
 }  // namespace luca_tests

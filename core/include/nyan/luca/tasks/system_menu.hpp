@@ -48,6 +48,7 @@ struct SystemMenuRules {
     bool rowsHaveCells = false;
     int exitColumn = 7;
     bool hasOver = true;         // a picture of its own under the cursor, one cell below
+    int overBelow = 0;           // or so far below, if it isn't 0
     int pressedBelow = 400;      // the light, or what lies over the icon: so far below its own cell
     // The way out leads back to a page of the title.
     ItemCut toPage{920, 400, 230, 200}, toPageOver{}, toPagePressed{920, 600, 230, 200};
@@ -60,6 +61,7 @@ struct SystemMenuRules {
 
     // ---- the rest
     bool greyHints = false;  // the hint is dark grey with white letters (CARTAGRA.exe, LUNARiA.exe)
+    uint32_t hintGround = 0xff3c3c3c;  // or this colour in place of the grey
     // Where the exe has the three texts of the hint that closes the menu; 0 = not known.
     std::array<uint64_t, 3> closeText{};
     // The frame for a save's picture is kept when the scene is done (slot 20), not after a screen capture (slot 17).

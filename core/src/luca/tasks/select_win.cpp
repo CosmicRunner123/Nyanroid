@@ -202,9 +202,8 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.bottomPlace = 0x3d0;
         break;
     default:
-        // TODO: LOOPERS.exe's and SummerPocketsRB.exe's picture: their slot 11 is encrypted. The sizes are LUNARiA.exe's and
-        // CARTAGRA.exe's, and so is the rest; the look is LUNARiA.exe's, which needs no picture. Guesses: not checked in LOOPERS.exe,
-        // not checked in SummerPocketsRB.exe.
+        // Their slot 11 is encrypted: not checked in LOOPERS.exe, not checked in SummerPocketsRB.exe. guess: the sizes are LUNARiA.exe's
+        // and CARTAGRA.exe's, and so is the rest; so is LOOPERS.exe's look, for which it has no picture.
         rules.look = SelectWinRules::Look::Frames;
         rules.slidesIn = false;
         rules.itemWidth = 0x480, rules.itemHeight = 0x60;
@@ -216,6 +215,11 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.mouseFollows = 1;
         rules.skipMode = game == LucaGame::Loopers ? SelectWinRules::SkipMode::NotHere : SelectWinRules::SkipMode::ReadAnswer;
         rules.questionEndsSkipMode = false;
+        if (game == LucaGame::SummerPocketsRB) {
+            rules.look = SelectWinRules::Look::Plate;
+            rules.barPicture = 64311;  // Data: it bears the name that Kanon.exe's and CARTAGRA.exe's pictures for this have
+            rules.itemHeight = 0x6f;   // Data: half the picture's height
+        }
         break;
     }
     return rules;
@@ -496,6 +500,7 @@ void SelectWin::drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     case SelectWinRules::Look::Bars: drawBars(item, cursor, alpha); break;
     case SelectWinRules::Look::Frames: drawFrames(item, cursor, alpha); break;
     case SelectWinRules::Look::Strip: drawStrip(item, cursor, alpha); break;
+    case SelectWinRules::Look::Plate: drawPlate(item, cursor, alpha); break;
     }
     list_.drawItemText(item);  // 0x1400620c0
     if (leftOut) engine_.canvas->clipShape(0, 0, 0, 0, 0);
@@ -522,6 +527,7 @@ bool SelectWin::leaveOutTop(ItemSelect::Item& item, float barWidth) {
         break;
     case SelectWinRules::Look::Frames: engine_.parts->ball(44, x, y, w, h, 0); break;
     case SelectWinRules::Look::Strip: engine_.parts->ball(16, x + 14.0f, y + 8.0f, w - 28.0f, h - 16.0f, 0); break;
+    case SelectWinRules::Look::Plate: break;  // (its items don't slide in)
     }
     canvas.moveBaseZ(2.0f);
     canvas.setDepth(3);
@@ -575,6 +581,16 @@ void SelectWin::drawFrames(ItemSelect::Item& item, ItemSelect::Cursor& cursor, i
     box(kModeAdd, 1, glow * 30 / 100, 0xc4a088);
     box(kModeAdd, 7, glow * 20 / 100, 0xffebe1);
     box(kModeAdd, 8, glow * 40 / 100, 0xffebe1);
+}
+
+// guess, as LUNARiA.exe draws the choices of its dialogs (0x1402f3ea0) from a picture of the same form.
+void SelectWin::drawPlate(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha) {
+    const int row = bar_.canvasHeight() / 2;
+    const auto draw = [&](int from, int withAlpha) {
+        bar_.drawStrip(withAlpha, 0.0f, static_cast<float>(static_cast<int>(item.y)), 0.0f, static_cast<float>(from), width, row);
+    };
+    draw(0, alpha);
+    if (item.index == cursor.item) draw(row, list_.glow(cursor) * alpha / 0xff);
 }
 
 // One picture without its outer 100 pixels; its rows are those of drawBars(), the glow is added.

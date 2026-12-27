@@ -95,6 +95,8 @@ public:
     // The texture store has made a picture of the file: its decoded pixels are not needed twice. The file still counts as
     // loaded for those who keep it.
     void opened(FileKind kind, int id);
+    // The texture store has let a picture go. If the story ahead was going to use it, it is read again.
+    void textureGone(int picture);
 
     // ---- the engine's side
 
@@ -153,6 +155,8 @@ private:
         int uses = 0;  // +2 of the exe's record
         Rank rank = Rank::Later;
         bool again = false;     // loaded, its pixels let go, and on its way once more
+        bool left = false;      // loaded for something that cancel() has ended, and not wanted since
+        uint64_t turn = 0;      // in which order files were asked for first: that of the story, for what is ahead
         uint64_t askedAt = 0;   // the frame somebody last wanted it
         std::shared_ptr<const LoadedFile> file;  // nullptr when loaded: opened()
         std::list<Key>::iterator place;          // in order_, when loaded
@@ -171,6 +175,11 @@ private:
     bool ask(Key key, Rank rank);
     std::deque<Key>& waiting(Rank rank) { return rank == Rank::Urgent ? urgent_ : rank == Rank::History ? history_ : later_; }
     void forgetWaiting(std::deque<Key>& queue);
+    void letLeftGo();
+    // Read ahead for the story and not used yet.
+    bool isAhead(const Entry& e) const { return e.rank == Rank::Later && !e.left && e.uses == 0 && e.turn > reached_; }
+    // And what the story has passed without it, or left.
+    bool isBehind(const Entry& e) const { return e.uses == 0 && (e.left || (e.rank == Rank::Later && e.turn <= reached_)); }
     void eraseWaiting(const Key& key);  // with lock_ held
     void accept(Done done);
     void touch(Entry& entry);
@@ -188,6 +197,9 @@ private:
     Setup setup_;
     std::map<Key, Entry> entries_;
     std::list<Key> order_;  // loaded files, the one used longest ago first
+    std::map<int, std::vector<uint64_t>> coming_;  // where the story ahead uses each picture (Entry::turn)
+    uint64_t reached_ = 0;                         // and how far it has come, by the last file that was opened
+    uint64_t turn_ = 0;
     size_t pictureBytes_ = 0, soundBytes_ = 0;
     uint64_t frame_ = 0;
     struct Packed {

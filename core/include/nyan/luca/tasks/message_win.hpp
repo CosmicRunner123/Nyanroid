@@ -125,6 +125,7 @@ struct MessageWinRules {
     float textAheadUpTo = std::numeric_limits<float>::infinity();
     // The name stands left of the text (the text is vertical) and not above it. CARTAGRA.exe 0x14023daa0.
     bool nameStandsBeside = false;
+    int32_t nameGap = -5;
     int32_t nameGapEnglish = -8;  // between name and text, English; LUNARiA.exe 0x1401d7080: -7
     // A message ends run modes by CARTAGRA.exe's rules (its modes 4 and 5, the texts read at once). 0x140240110.
     bool messageEndsRunModes = false;
@@ -136,6 +137,7 @@ struct MessageWinRules {
 
     // A new face gets its third place anew: 106 to the right, the window's height down. All but LUNARiA.exe 0x1401da5f0.
     bool facesArePlaced = true;
+    float faceX = 106.0f, faceY = 0.0f;  // that place; y 0: the screen's height
     // A mask the script gave the first face counts for all of them, in the place of the window's own. CARTAGRA.exe 0x140241570.
     bool faceMaskByScript = false;
     // New faces lie in the scenario's layer 9 whatever list they had; else only if theirs has so many. CARTAGRA.exe 0x140241570.

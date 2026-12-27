@@ -136,10 +136,11 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
             if (known) rules.scrolling = {{Name{0x1406e1480}, 1}, {Name{0x1406e1488}, 2}, {Name{0x1406e1490}, 3}};
             rules.number = {0x52, 0x62, 0x35, 0xa9, 0x47, 0xde, 0x7c, 0x47};
             rules.thumb.shift = -12;
-            rules.thumb.digitsX = 0x120, rules.thumb.digitsY = 0xaa;
-            rules.thumb.digitSheet = 60053;
-            rules.thumb.digit = {28, 0, 30, 38};
-            rules.thumb.step = 0x1f, rules.thumb.stepAfterStroke = 0x1a, rules.thumb.stroke = 0x1a;
+            // Data: a row of small numbers in the picture of the pages' titles; the place is a guess.
+            rules.thumb.digitsX = 294, rules.thumb.digitsY = 170;
+            rules.thumb.digitSheet = 64060;
+            rules.thumb.digit = {0, 524, 34, 44};
+            rules.thumb.step = 27, rules.thumb.stepAfterStroke = 24;
             break;
         case LucaGame::Unknown:
             break;

@@ -30,6 +30,7 @@ struct ExtraLookRules {
     // openLunaria(): background, parts, titles; a title's size.
     std::array<int, 3> simple{60014, 60011, 60049};
     int titleWidth = 440, titleHeight = 100;
+    int titleY = 0;  // of `bigTitle` in SummerPocketsRB.exe
 };
 ExtraLookRules extraLookRulesFor(LucaGame game);
 

@@ -36,6 +36,7 @@ struct SelectWinRules {
         Bars,    // two ends of one picture, as wide as the longest text needs. Kanon.exe 0x1403690d0, AIR.exe 0x140363970
         Frames,  // drawn boxes with round corners, no picture. LUNARiA.exe 0x140369a70
         Strip,   // one picture in its own width. CARTAGRA.exe 0x1403cfb30
+        Plate,   // one picture as wide as the screen with two rows, the second is the glow. Data: SummerPocketsRB.exe's picture
     };
     Look look = Look::Bars;
     bool slidesIn = true;   // the items come from the top (0x140368ae0, AIR.exe 0x140363620); else they are just there
@@ -147,6 +148,7 @@ private:
     void drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // Kanon.exe 0x1403690d0: an item's draw
     void drawBars(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
     void drawFrames(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
+    void drawPlate(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
     void drawStrip(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha);
     // While the items move, the lower ones are not drawn where the uppermost one's bar lies. False: nothing to leave out.
     bool leaveOutTop(ItemSelect::Item& item, float barWidth);

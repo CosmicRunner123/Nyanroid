@@ -441,6 +441,11 @@ public:
         Item* at(int item) { return item >= 0 && item < static_cast<int>(items.size()) ? &items[static_cast<size_t>(item)] : nullptr; }
         Services& services() const { return list.services_; }
 
+        // One column of items without pictures: so many rows are seen, each of this size and `step` below the one before. The page
+        // is as large as those rows. Kanon.exe 0x140062230, LUNARiA.exe 0x140060e20, AIR.exe 0x140062c50, CARTAGRA.exe
+        // 0x1400b4dc0 (which also says that the items stand in order: 0x1400b4e4c).
+        void standInRows(int rows, int itemWidth, int itemHeight, int stepX, int stepY);
+
         // An item with pictures. x and y kUnset: where the arrangement has it. The sizes come from the first cut or picture,
         // unless the layout has them. Kanon.exe 0x140236600 (item_select_layout).
         Item& add(int atX, int atY, const Image* normalPicture, Cut normalCut = {}, const Image* overPicture = nullptr, Cut overCut = {},

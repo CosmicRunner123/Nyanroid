@@ -168,17 +168,7 @@ void LanguageList::openParts() {
 
 void LanguageList::addRows() {
     ItemSelect::Page& page = list_.addPage();
-    // 0x140062230 (LUNARiA.exe 0x140060e20, AIR.exe 0x140062c50): one column.
-    page.layout.arrangement = ItemSelect::kRows;
-    page.layout.columns = 1;
-    page.layout.rows = kLanguages;
-    page.layout.itemWidth = page.layout.stepX = columnWidth_;
-    page.layout.itemHeight = rules_.rowHeight;
-    page.layout.stepY = rules_.rowStep;
-    page.layout.skipsGaps = 0;
-    page.width = columnWidth_;
-    page.height = (kLanguages - 1) * rules_.rowStep + rules_.rowHeight;
-    page.touch.unlink();
+    page.standInRows(kLanguages, columnWidth_, rules_.rowHeight, columnWidth_, rules_.rowStep);
 
     for (const int language : languages_) {
         ItemSelect::Item& item = page.add(kUnset, kUnset, nullptr);

@@ -55,7 +55,7 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
             rules.marksHeight = 0x2b;
             rules.marksGap = 0;
             rules.marksWidest = 0xd6;
-            rules.hintBox = 0xffd7462d;
+            rules.hintBox = game == LucaGame::Loopers ? 0xff9600e6 : 0xffd7462d;  // guess: the pink of its system menu
             rules.closeWidth = 0x9a;
             break;
         case LucaGame::Air: rules.turnPicture = 0xfa79; break;  // 0x1402ffb20 has Kanon.exe's numbers

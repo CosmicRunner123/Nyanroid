@@ -342,6 +342,7 @@ void CGGallery::openPictures() {
     }
     if (galleryRules_.underThumb[0] != 0) titles_ = tracked(pictures_, pictures_.open(galleryRules_.underThumb[0]));
     numbers_ = tracked(pictures_, pictures_.open(galleryRules_.underThumb[1]));
+    if (pageRules_.thumb.digitSheet != 0) openThumbParts();  // guess: SummerPocketsRB.exe's
     openCommonPictures();
 }
 
@@ -593,7 +594,7 @@ void CGGallery::openTab() {
     list_.next.x = grid.x;
     list_.next.y = height + grid.y;
     addThumbs(tab_);
-    look_.addTurnButtons(list_, 0, height + grid.turnY);
+    look_.addTurnButtons(list_, grid.x, height + grid.turnY);  // (only SummerPocketsRB.exe's arrows stand in the space beside the list)
     list_.wraps = true;
     list_.goTo(listWhere_);
     list_.onTurned = [this](ItemSelect::Page&, ItemSelect::Page&) { list_.begins = true; };  // 0x140078680

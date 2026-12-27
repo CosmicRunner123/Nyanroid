@@ -506,6 +506,7 @@ void MessageWin::drawSigns() {
         }
         if (m.autoMode == 0 || script.variable(kVarAutoStays) != 0 || !scriptRuns(script) || script.context().line < 1 || behindDialogs)
             return;
+        if (look().drawAutoMark()) return;
         // Always the language's own, four pixels (at 1280) further to the left.
         engine_.parts->indicator(kAutoSign, engine_.language, shift(-4), 0xff);
     };
@@ -618,6 +619,7 @@ void MessageWin::drawOpenWindow(bool faces) {
             Image& face = screen.picture(screen.facesGroup(), i);
             if (onShow(face)) face.draw(alpha);
         }
+        look().drawOnFaces(alpha);
     }
     if (alpha == 0) return;
 
@@ -677,7 +679,7 @@ void MessageWin::drawOpenWindow(bool faces) {
             name.x = static_cast<int16_t>(x - 3 * (size + 10));
             name.top = static_cast<float>(textY);
         } else {
-            const int gap = language == 1 ? rules_.nameGapEnglish : -5;
+            const int gap = language == 1 ? rules_.nameGapEnglish : rules_.nameGap;
             name.x = static_cast<int16_t>(textX);
             name.top = static_cast<float>(gap - style.lineSpacing[table] - style.textSize[table] + textY);
         }

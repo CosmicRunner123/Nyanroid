@@ -103,13 +103,53 @@ void rulesOfAir(MessageLogRules& r) {
     r.barPlain = 0xffc8785f;    // 0x14034ee10
     r.jumpBoxMindsDialog = true;
 }
-// LOOPERS.exe has another class for its log (cBackLog), whose code can't be read: it gets Kanon.exe's page (guess) with the
-// own names of its pictures (Data). Not checked in LOOPERS.exe.
+// LUNARiA.exe: INIT 0x140034690, START 0x140034850, slot 1 0x140034fa0, the page 0x14034d270 to 0x14034eaa7.
+void rulesOfLunaria(MessageLogRules& r) {
+    r.paperName = 0x14049d988;
+    r.barName = 0x14049d9a0;
+    r.speakerName = 0x140493298;
+    r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
+    r.marginAbove = false;
+    r.languageWaitsForFlash = false;
+    r.pictureGroups = 9;
+    r.jumpBoxMindsDialog = true;
+    MessageLogWidePage& w = r.wide.emplace();
+    w.speakerX = -92;
+    w.thumb = 0xffd7462d;
+    w.hints.box = {0xffd7462d, 0xffd7462d};
+    w.hints.over = w.hints.shine = {0xd7462d, 0xd7462d};
+    w.hints.text = {0xffffffff, 0xffffffff, 0};
+    w.hints.greyBox = {0x50d7462d, 0x50d7462d};
+    w.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
+    w.strip = {0xff6e321e, 0xff5a1905};
+    w.returnable = 0xff5a1905;
+    w.others = 0xaf8478, w.othersAlpha = {0x87, 100};
+    w.sounding = 0xffb9aa05;
+    w.chosenMode = kModeNormal, w.chosen = 0xff46fffa, w.chosenLight = 0x46fffa;
+    w.jumpBox = {0xffd7462d, 0xffd7462d, 0xffd7462d, 0xffd7462d};
+    w.wordDown = 3, w.keyDown = 2, w.padDown = 1;
+}
+// LOOPERS.exe has another class for its log (cBackLog), whose code can't be read: it gets LUNARiA.exe's page (guess: the
+// nearest in time, and a paper as dark as this one's needs light letters) with the own names of its pictures (Data). Not checked in
+// LOOPERS.exe.
 void rulesOfLoopers(MessageLogRules& r) {
+    rulesOfLunaria(r);
     r.paperName = 0x14043cb38;
     r.barName = 0x14043cb20;
     r.speakerName = 0x14043aac0;
     r.speakerCell = 64;  // Data: the picture
+    // guess: LUNARiA.exe's blue is this game's pink, black and green, as in its other pages. The hints' pink is that of the system
+    // menu (fitted: the game's own manual).
+    MessageLogWidePage& w = *r.wide;
+    w.thumb = 0xff9600e6;
+    w.hints.box = {0xff9600e6, 0xff9600e6};
+    w.hints.over = w.hints.shine = {0x9600e6, 0x9600e6};
+    w.hints.greyBox = {0x509600e6, 0x509600e6};
+    w.strip = {0xff3c3c3c, 0xff141414};
+    w.returnable = 0xff000000;
+    w.others = 0x787878;
+    w.chosen = 0xff5afac8, w.chosenLight = 0x5afac8;
+    w.jumpBox = {0xff9600e6, 0xff9600e6, 0xff9600e6, 0xff9600e6};
 }
 // guess: Kanon.exe's page with the names this exe has (Data). Not checked in SummerPocketsRB.exe.
 void rulesOfSummerPocketsRB(MessageLogRules& r) {
@@ -150,32 +190,6 @@ void rulesOfCartagra(MessageLogRules& r) {
     w.chosenMode = kModeAdd, w.chosen = 0x8080766c, w.chosenLight = 0xffebe1;
     w.jumpBox = {0x80808080, 0x40808080, 0x80808080, 0x40808080};
     w.wordDown = 0, w.keyDown = 0, w.padDown = -2;
-}
-// LUNARiA.exe: INIT 0x140034690, START 0x140034850, slot 1 0x140034fa0, the page 0x14034d270 to 0x14034eaa7.
-void rulesOfLunaria(MessageLogRules& r) {
-    r.paperName = 0x14049d988;
-    r.barName = 0x14049d9a0;
-    r.speakerName = 0x140493298;
-    r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
-    r.marginAbove = false;
-    r.languageWaitsForFlash = false;
-    r.pictureGroups = 9;
-    r.jumpBoxMindsDialog = true;
-    MessageLogWidePage& w = r.wide.emplace();
-    w.speakerX = -92;
-    w.thumb = 0xffd7462d;
-    w.hints.box = {0xffd7462d, 0xffd7462d};
-    w.hints.over = w.hints.shine = {0xd7462d, 0xd7462d};
-    w.hints.text = {0xffffffff, 0xffffffff, 0};
-    w.hints.greyBox = {0x50d7462d, 0x50d7462d};
-    w.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
-    w.strip = {0xff6e321e, 0xff5a1905};
-    w.returnable = 0xff5a1905;
-    w.others = 0xaf8478, w.othersAlpha = {0x87, 100};
-    w.sounding = 0xffb9aa05;
-    w.chosenMode = kModeNormal, w.chosen = 0xff46fffa, w.chosenLight = 0x46fffa;
-    w.jumpBox = {0xffd7462d, 0xffd7462d, 0xffd7462d, 0xffd7462d};
-    w.wordDown = 3, w.keyDown = 2, w.padDown = 1;
 }
 }  // namespace
 

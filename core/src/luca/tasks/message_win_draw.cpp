@@ -67,6 +67,14 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.signAtLogEnd = true;
         rules.nameGapEnglish = -7;
         rules.jumpKeepsSkipAsked = true;
+        if (game == LucaGame::Loopers) {
+            // Data: its scripts give the faces no place, and the figures' anchors are near their faces (up to 120 above or below,
+            // by how tall they are). fitted: the middle of the place for a face in the third plate, and as low as the face of the
+            // smallest one is still seen whole.
+            rules.facesArePlaced = true;
+            rules.faceX = 275.0f, rules.faceY = 855.0f;
+            rules.nameGap = -14, rules.nameGapEnglish = -17;  // fitted: the English one from the game's own manual, the name in the small box
+        }
         break;
     case LucaGame::Air:
         rules.backToChapterByVariable = true;

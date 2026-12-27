@@ -244,6 +244,26 @@ void closing() {
     }
 }
 
+// One column: its items have the layout's size, and not that of a picture they don't have. In CARTAGRA.exe that asks for the
+// page's order (0x1400b4e4c), which every item put somewhere by hand ends.
+void column() {
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Lunaria, LucaGame::Air, LucaGame::Cartagra, LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        Bench b(game);
+        ItemSelect list(b.services);
+        ItemSelect::Page& page = list.addPage();
+        page.standInRows(3, 400, 50, 400, 70);
+        CHECK(page.width == 400 && page.height == 190);
+        for (int i = 0; i < 2; ++i) {
+            const ItemSelect::Item& item = page.add(kUnset, kUnset, nullptr);
+            CHECK(item.width == 400.0f && item.height == 50.0f);
+            CHECK(item.placeX.held == 0.0f && item.placeY.held == static_cast<float>(70 * i));
+        }
+        CHECK(page.inOrder);
+        page.add(5, 6, nullptr);
+        CHECK(!page.inOrder);
+    }
+}
+
 // Slot 1 of CARTAGRA.exe: Escape while the finger is down puts back the item in the hand, and nobody else gets the key.
 void carrying() {
     Bench b(LucaGame::Cartagra);
@@ -371,6 +391,7 @@ void itemSelectTests() {
     enteringWithMouse();
     enteringOnAPage();
     closing();
+    column();
     carrying();
     turning();
     preparing();
