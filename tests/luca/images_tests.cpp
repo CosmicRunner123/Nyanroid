@@ -1,5 +1,6 @@
 // LZW, CZ pictures, font info files and moving pictures, on data made up here.
 
+#include <functional>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -280,6 +281,59 @@ void czTests() {
         CHECK_EQ(image.palette[4 * 15 + 3], 0xff);
         CHECK_EQ(image.palette[4 * 16 + 3], 0);
     }
+
+    // LITBUS_WIN32.exe: its CZ2 keeps the differences of whole numbers, and its palettes are of kinds 0 and 3.
+    const CzRules early{true};
+    for (const int height : {1, 5, 8}) {
+        for (const int width : {3, 4, 8, 16, 32}) {
+            const Picture p{2, width, height, 32, 0};
+            const size_t rowBytes = static_cast<size_t>(width) * 4;
+            const Bytes pixels = noise(rowBytes * static_cast<size_t>(height), static_cast<uint32_t>(width + height));
+            Bytes stored = pixels;
+            for (int y = 1; y < height; ++y) {
+                if (y % ((height + 2) / 3) == 0) continue;
+                for (size_t x = 0; x < rowBytes; x += 4) {
+                    const size_t at = static_cast<size_t>(y) * rowBytes + x;
+                    const uint32_t less = readLE32(&pixels[at]) - readLE32(&pixels[at - rowBytes]);
+                    for (int b = 0; b < 4; ++b) stored[at + static_cast<size_t>(b)] = static_cast<uint8_t>(less >> (8 * b));
+                }
+            }
+            Bytes file = czHeader(p);
+            append(file, blockList(stored));
+            CHECK_EQ(decodeCz(file, 2, early).pixels, pixels);
+        }
+    }
+    const auto earlyPalette = [&](int kind, const std::function<uint32_t(uint32_t)>& color) {
+        Bytes file = czHeader({0, 4, 1, 8, kind, 0x12});
+        for (uint32_t i = 0; i < 256; ++i) put32(file, color(i));
+        append(file, Bytes{0, 1, 2, 200});
+        return decodeCz(file, 1, early);
+    };
+    const auto mixed = [](uint32_t i) { return 0x010203u * (i % 80) | i << 24; };
+    CHECK_EQ(earlyPalette(0, mixed).palette[4 * 2], 2);  // red is the third byte
+    CHECK_EQ(earlyPalette(0, mixed).palette[4 * 2 + 2], 6);
+    CHECK_EQ(earlyPalette(0, mixed).palette[4 * 2 + 3], 2);
+    CHECK_EQ(earlyPalette(0, [&](uint32_t i) { return mixed(i) & 0xffffff; }).palette[4 * 2 + 3], 0xff);
+    CHECK(earlyPalette(0, [](uint32_t) { return 0xffffffu; }).format == CzFormat::Indexed);
+    CHECK_EQ(earlyPalette(3, mixed).palette[4 * 2], 6);
+    CHECK(earlyPalette(3, mixed).format == CzFormat::Indexed);
+    CHECK(earlyPalette(3, [](uint32_t i) { return i << 24; }).format == CzFormat::Alpha);
+    CHECK(earlyPalette(3, [](uint32_t i) { return i << 24 | 0xffffff; }).format == CzFormat::Alpha);
+    CHECK(earlyPalette(3, [](uint32_t i) { return i * 0x010101; }).format == CzFormat::Alpha);
+    CHECK(earlyPalette(3, [](uint32_t i) { return i * 0x01010101; }).format == CzFormat::Indexed);  // one alpha is full
+    CHECK(throws([&] { earlyPalette(4, mixed); }));
+    {
+        Bytes file = czHeader({0, 4, 2, 4, 0, 0x1c});
+        for (int i = 0; i < 16; ++i) put32(file, 0x030201u * static_cast<uint32_t>(i + 1));
+        append(file, Bytes{0x21, 0x43, 0x65, 0xf7});
+        const CzImage image = decodeCz(file, 1, early);
+        CHECK_EQ(image.palette[4 * 1], 6);
+        CHECK_EQ(image.palette[4 * 1 + 1], 4);
+        CHECK_EQ(image.palette[4 * 1 + 2], 4);
+        CHECK_EQ(image.palette[4 * 1 + 3], 0xff);
+        CHECK(throws([&] { decodeCz(file); }));
+    }
+    CHECK(throws([&] { decodeCz(czHeader({4, 4, 4, 32, 4}), 1, early); }));
 
     CHECK(isCz(Bytes{'c', 'Z', '3', 0}));
     CHECK(!isCz(Bytes{'C', 'Z', '6', 0}));

@@ -15,6 +15,7 @@
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/pak_archive.hpp"
 #include "nyan/luca/params.hpp"
+#include "nyan/luca/script_ops.hpp"
 
 namespace luca_tests {
 
@@ -278,6 +279,8 @@ struct Resource {
 };
 
 // Two sections: .data at 0x1000, whose last 64 bytes are not in the file, and .rsrc at 0x2000.
+constexpr uint32_t kNarrowBase = 0x400000;  // of a 32-bit exe
+
 Bytes makeExe(const Bytes& data, const std::vector<Resource>& resources, uint32_t timestamp = 0x12345678,
               uint16_t machine = 0x8664) {
     Writer rsrc;
@@ -344,18 +347,19 @@ Bytes makeExe(const Bytes& data, const std::vector<Resource>& resources, uint32_
     w.u32(timestamp);
     w.u32(0);
     w.u32(0);
-    w.u16(240);
+    const bool narrow = machine == 0x14C;  // PE32, whose list of directories starts 16 bytes earlier
+    w.u16(narrow ? 224 : 240);
     w.u16(0x22);
-    const size_t optional = w.data.size();
-    w.u16(0x20B);
-    w.data.resize(optional + 24);
-    w.number(kBase, 8);
-    w.data.resize(optional + 108);
+    const size_t optional = w.data.size(), list = optional + (narrow ? 96 : 112);
+    w.u16(narrow ? 0x10B : 0x20B);
+    w.data.resize(optional + (narrow ? 28 : 24));
+    w.number(narrow ? kNarrowBase : kBase, narrow ? 4 : 8);
+    w.data.resize(list - 4);
     w.u32(16);
-    w.data.resize(optional + 112 + 16);
+    w.data.resize(list + 16);
     w.u32(resources.empty() ? 0 : 0x2000);
     w.u32(resources.empty() ? 0 : rsrc.data.size());
-    w.data.resize(optional + 240);
+    w.data.resize(optional + (narrow ? 224 : 240));
     const size_t dataAt = 0x400, rsrcAt = dataAt + ((data.size() + 0x1FF) & ~size_t{0x1FF});
     auto section = [&](std::string_view name, size_t size, uint32_t address, size_t fileSize, size_t at) {
         w.text(name);
@@ -430,7 +434,7 @@ void exeTests() {
     CHECK(identifyExe(known).knownBuild);
 
     CHECK(throws([&] { ExeImage(memoryFile(Bytes(10, 0)), "tiny.exe"); }));
-    CHECK(throws([&] { ExeImage(memoryFile(makeExe(d.data, {}, 0, 0x14C)), "32bit.exe"); }));
+    CHECK(throws([&] { ExeImage(memoryFile(makeExe(d.data, {}, 0, 0xAA64)), "arm.exe"); }));
     CHECK(throws([&] { ExeImage(memoryFile(Bytes(data.begin(), data.end() - 1)), "cut.exe"); }));
     CHECK(throws([&] { readExeVersion(Bytes(3, 0)); }));
 
@@ -440,6 +444,30 @@ void exeTests() {
     CHECK_EQ(findLucaExe(folder), std::string());
     folder.files["Game.EXE"] = data;
     CHECK_EQ(findLucaExe(folder), std::string("Game.EXE"));
+
+    // A 32-bit exe: other places in its headers, and pointers of four bytes.
+    Writer narrow;
+    narrow.u32(kNarrowBase + 0x1008);
+    narrow.u32(kNarrowBase + 0x100C);
+    narrow.string("one");
+    narrow.string("two");
+    const ExeImage small(memoryFile(makeExe(narrow.data, {{"#16", 1, versionResource("Little Busters! English Edition")}}, 0x5AB8E714, 0x14C)), "small.exe");
+    CHECK_EQ(small.base(), uint64_t{kNarrowBase});
+    CHECK_EQ(small.pointerSize(), 4u);
+    CHECK_EQ(small.string(small.pointer(kNarrowBase + 0x1000 + small.pointerSize())), std::string("two"));
+    CHECK_EQ(exe.pointerSize(), 8u);
+    CHECK_EQ(exe.pointer(kBase + 0x1000), exe.u64(kBase + 0x1000));
+    CHECK(isLucaExe(small));  // by its name: it has no shaders inside
+    CHECK(identifyExe(small).game == LucaGame::LittleBusters);
+    CHECK(identifyExe(small).knownBuild);
+    // The names of the script's commands lie behind pointers too.
+    Writer names;
+    for (const uint32_t at : {0x1020u, 0x1024u, 0u, 0x1029u, 0x102Eu, 0u}) names.u32(at ? kNarrowBase + at : 0);
+    names.data.resize(0x20);
+    for (const char* name : {"EQU", "EQUN", "MINE", "UNKNOWN"}) names.string(name);
+    const CommandNames commands = CommandNames::read(ExeImage(memoryFile(makeExe(names.data, {}, 0, 0x14C)), "names.exe"));
+    CHECK(commands.common == (std::vector<std::string>{"EQU", "EQUN"}));
+    CHECK(commands.game == (std::vector<std::string>{"MINE"}));
 }
 
 // ---- A game folder ----
@@ -1069,6 +1097,119 @@ void tableTests() {
     CHECK(readSampleVoiceVolumes(qt, 2) == (std::vector<int32_t>{-6, 2}));
 }
 
+// LITBUS_WIN32.exe: a fixed list of archives, all in files/, and tables of its own.
+void fixedArchiveTests() {
+    MemoryFolder f;
+    f.files["system.cnf"] = Bytes{1};
+    f.files["files/SCRIPT.PAK"] = make(numbered(700, "script", 3));
+    CHECK(!isGameFolder(f));
+    f.files["files/PARTS.PAK"] = make(numbered(64001, "part", 2));  // no prefix of its own
+    CHECK(isGameFolder(f));
+    Pak beeps = numbered(1, "beep", 7);
+    beeps.tables = {{1, 2, {0, 100, 200, 300, 400, 500, 600}}, {2, 1, {1, 1, 1, 1, 1, 1, 1}}};
+    f.files["files/SYSSE.PAK"] = make(beeps);
+    Pak fonts = numbered(1, "sheet", 3);
+    fonts.files.insert(fonts.files.begin(), {{"info32", "x"}, {"info36", "x"}, {"info12", "x"}});
+    fonts.files.push_back({"info16", "x"});  // behind the sheets: not in the list
+    f.files["files/FONT.PAK"] = make(fonts);
+    Pak bg = numbered(1, "bg", 8);
+    bg.files[4].second.clear();
+    bg.tables = {{1, 2, {0, 0, 0, 0, 7, 1, 6, 0}}, {3, 1, {9, 1, 1, 2, 1, 0, 0, 0xFE}}, {4, 2, {0, 5, 0, 0, 0, 0, 0, 0}}};
+    bg.info.assign(8, PakPictureInfo{640, 480, 1, 2, 3, 4});
+    f.files["files/BGCG.PAK"] = make(bg);
+    f.files["files/BGCG_patch.PAK"] = make(numbered(1, "new", 8));
+    Pak noise = numbered(200001, "noise", 3);
+    noise.tables = {{0, 2, {0, 2, 0x4001}}, {1, 2, {0, 9, 0}}, {2, 1, {4, 4, 4}}, {7, 1, {1, 1, 1}}, {6, 1, {1, 1, 1}}};
+    f.files["files/SE.PAK"] = make(noise);
+    f.files["files/VOICE0.PAK"] = make(numbered(1, "voice", 20));
+    f.files["files/image/OTHER.PAK"] = make(numbered(500, "other", 1));
+
+    GameFiles g = openGame(f, fileRulesFor(LucaGame::LittleBusters));
+    CHECK(openedNames(g) == (std::vector<std::string>{"PARTS.PAK", "SYSSE.PAK", "SCRIPT.PAK", "FONT.PAK", "BGCG.PAK", "SE.PAK", "VOICE0.PAK"}));
+    CHECK_EQ(g.find(FileKind::Images, "parts/PART1").value_or(-1), 64002);
+    CHECK(!g.find(FileKind::Images, "part1"));
+    CHECK(!g.find(FileKind::Images, "bg1"));
+    CHECK_EQ(g.name(FileKind::Images, 2), std::string("bg1"));
+    CHECK_EQ(g.find(FileKind::Scripts, "SCRIPT2").value_or(-1), 3);
+    CHECK_EQ(g.find(FileKind::SystemSounds, "beep0").value_or(-1), 1);
+    // The fonts: ids from 0, in the archive's order, up to the first name that is no table's.
+    CHECK_EQ(g.fonts().japanese.size(), size_t{3});
+    CHECK_EQ(g.fonts().japanese[1].id, 1);
+    CHECK_EQ(g.fonts().japanese[1].size, 36);
+    CHECK_EQ(g.fonts().japanese[2].size, 12);
+    CHECK(g.fonts().chinese.empty());
+    // Three system sounds have the exe's level, the others the archive's.
+    const auto level = [&](int id) { return g.value(FileKind::SystemSounds, sound_value::kLevel, id); };
+    CHECK_EQ(level(2), 100);
+    CHECK_EQ(level(3), 17038);
+    CHECK_EQ(level(4), 29490);
+    CHECK_EQ(level(5), 400);
+    CHECK_EQ(level(6), 18021);
+    CHECK_EQ(g.value(FileKind::SystemSounds, sound_value::kQuarterDb, 1), 0);
+    CHECK_EQ(g.value(FileKind::Images, image_value::kWidth, 1), 0);
+    CHECK_EQ(g.value(FileKind::Images, image_value::kStartY, 2), 5);
+    // An effect's characters come from its archive; the fifth table doesn't count.
+    CHECK_EQ(g.value(FileKind::Effects, sound_value::kCharacters, 200003), 0x4001);
+    CHECK_EQ(g.value(FileKind::Effects, sound_value::kLevel, 200002), 9);
+    CHECK_EQ(g.value(FileKind::Effects, sound_value::kQuarterDb, 200002), 0);
+
+    // One picture below another at most, and four languages.
+    CHECK(g.pictureFiles(6) == (std::vector<int>{6, 1}));
+    CHECK(g.pictureFiles(7) == (std::vector<int>{7, 6}));
+    CHECK_EQ(g.pictureInLanguage(1, static_cast<Language>(5)), 4);
+    CHECK_EQ(g.pictureInLanguage(1, Language::English), 2);
+    CHECK_EQ(g.pictureRow(25915).count, 30);
+    CHECK_EQ(g.pictureRow(25915).framesEach, 2.5f);
+    CHECK_EQ(g.pictureRow(25916).count, 0);
+
+    // The voices: runs without extra waits, and a voice's first number is 0 to 255.
+    Writer v;
+    v.u32(2);
+    v.u32(3);
+    for (int q : {1, 200, 3}) v.u8(static_cast<uint64_t>(q));
+    v.u32(6);
+    for (int c : {1, 0x4000, 0}) v.u16(static_cast<uint64_t>(c));
+    v.u32(50);
+    v.u32(0);
+    v.u32(0);
+    TableReader vt(v.data);
+    const VoiceTable voices = readVoiceRuns(vt, 15);
+    CHECK_EQ(vt.remaining(), size_t{0});
+    CHECK_EQ(voices.characters.size(), size_t{15});
+    CHECK_EQ(voices.runs.size(), size_t{2});
+    applyVoiceTable(voices, g);
+    CHECK_EQ(g.value(FileKind::Voices, sound_value::kQuarterDb, 3), 200);
+    CHECK_EQ(g.value(FileKind::Voices, sound_value::kCharacters, 3), 0x4000);
+    CHECK_EQ(g.value(FileKind::Voices, sound_value::kFadeTail, 3), 1);
+    CHECK_EQ(g.value(FileKind::Effects, sound_value::kCharacters, 200003), 0x4001);  // still there
+
+    // The gallery's table without names and without the number of counted pages.
+    Writer c;
+    for (int i : {0, 0, 0, 2}) c.u16(static_cast<uint64_t>(i));
+    for (int i : {2, 5, 0xFFFF}) c.u16(static_cast<uint64_t>(i));
+    for (int i : {1, 0, 1, 2, 8, 9}) c.u16(static_cast<uint64_t>(i));
+    c.u32(1);
+    for (int i : {2, 4, 0xFFFF}) c.u16(static_cast<uint64_t>(i));
+    c.u32(0);
+    c.u16(0);
+    TableReader ct(c.data);
+    const CgGallery gallery = readCgGallery(ct, true);
+    CHECK_EQ(ct.remaining(), size_t{0});
+    CHECK_EQ(gallery.pages.size(), size_t{2});
+    CHECK_EQ(gallery.countedPages, 2);
+    CHECK(gallery.pages[0].slots == (std::vector<int16_t>{5, -1}));
+    CHECK(gallery.sets == (std::vector<std::vector<int16_t>>{{8, 9}}));
+    applyCgGallery(gallery, g);
+    CHECK_EQ(g.value(FileKind::Images, image_value::kCgNumber, 1), 5);
+    CHECK_EQ(g.value(FileKind::Images, image_value::kCgNumber, 2), 0);
+
+    CHECK_EQ(g.moviePath("x", Language::Chinese, true), std::string("files/movie/x.webm"));
+    f.files.erase("files/SYSSE.PAK");
+    openGame(f, fileRulesFor(LucaGame::LittleBusters));  // the game starts without
+    f.files.erase("files/FONT.PAK");
+    CHECK(throws([&] { openGame(f, fileRulesFor(LucaGame::LittleBusters)); }));
+}
+
 }  // namespace
 
 void filesTests() {
@@ -1080,6 +1221,7 @@ void filesTests() {
     movieTests();
     rulesTests();
     tableTests();
+    fixedArchiveTests();
 }
 
 }  // namespace luca_tests
