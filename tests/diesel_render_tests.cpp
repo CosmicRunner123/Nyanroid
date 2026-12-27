@@ -493,6 +493,118 @@ void testWaitingFrames() {
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+// Frames that take the screen into a capture wait as well: the picture between takes it for itself, and
+// the frame is drawn only for a capture that something shows or reads as the frame took it.
+void testWaitingCaptures() {
+    auto screenItem = [](uint32_t id, bool capture, float x, float alpha) {
+        DrawItem d;
+        d.kind = DrawItem::Kind::Screen;
+        d.screen = id, d.capture = capture;
+        d.srcW = kW, d.srcH = kH;
+        place(d, x, 4, 70, 40);
+        colour(d, 1, 0.9f, 0.8f, alpha);
+        d.filtering = true;
+        return d;
+    };
+    auto plain = makeRenderer(), lazy = makeRenderer();
+    Script s;
+    int captures = 0, reads = 0;
+    // Three captures, each taken for a run of frames, then kept for some, hidden or gone; some shown
+    // before they are taken, twice, through a filter, or in a target.
+    int mode[4] = {};
+    for (int f = 0; f < 900; ++f) {
+        s.items.clear(), s.targets.clear();
+        RenderTarget t;
+        t.id = 1, t.width = 50, t.height = 40;
+        t.delayed = s.pick(40) == 0;
+        s.targets.push_back(t);
+        s.items.push_back(s.item(1));
+        if (s.pick(12) == 0) {
+            DrawItem in = screenItem(static_cast<uint32_t>(1 + s.pick(3)), s.pick(2) == 0, 0, 1);
+            in.target = 1;
+            s.items.push_back(in);
+        }
+        for (int i = 1 + s.pick(3); i > 0; --i) s.items.push_back(s.item(0));
+        for (uint32_t id = 1; id <= 3; ++id) {
+            if (s.pick(15) == 0) mode[id] = s.pick(6);
+            const float x = s.real(-20, 40);
+            const float alpha = s.pick(12) ? 0.7f : 0.0f;
+            const int m = mode[id];
+            if (m == 1 && s.pick(4) == 0) s.items.push_back(screenItem(id, false, x + 9, alpha));  // the one before
+            if (m == 1 || m == 2 || m == 5) s.items.push_back(screenItem(id, true, x, alpha)), ++captures;
+            if (m == 2) s.items.push_back(screenItem(id, false, x - 9, 0.5f));
+            if (m == 3) s.items.push_back(screenItem(id, false, x, alpha));
+            if (m == 5) s.items.back().filter.sepia = 0.7f;
+            if (s.pick(2)) s.items.push_back(s.item(0));
+        }
+        s.items.push_back(s.shows(1, 0));
+        if (s.pick(40) == 0) {
+            s.items.push_back(screenItem(2, false, 0, 1));
+            s.items.back().takeLastFrame = true;
+        }
+        for (size_t i = 0; i < s.items.size(); ++i) s.items[i].smoothId = i + 1;
+        plain->draw(s.items, s.targets);
+        lazy->take(s.items, s.targets);
+        Items to = s.ahead();
+        if (s.pick(10) == 0) to = s.items;  // (nothing moves: the frame itself is shown)
+        for (float between : {0.3f, 0.7f}) {
+            plain->drawBetween(s.items, s.targets, to, between);
+            lazy->drawBetween(s.items, s.targets, to, between);
+            CHECK(shown(*plain) == shown(*lazy));
+        }
+        if (s.pick(12) == 0) {
+            const uint32_t id = static_cast<uint32_t>(s.pick(4));
+            Pixels a, b;
+            CHECK(plain->readScreen(id, kW, kH, a) == lazy->readScreen(id, kW, kH, b) && a == b);
+            ++reads;
+        }
+        if (failures > 5) return;
+    }
+    CHECK(captures > 500 && reads > 40);
+    std::printf("of 900 made-up frames with captures %d drawn\n", static_cast<int>(lazy->counts().frames));
+    CHECK(lazy->counts().frames < 700);
+
+    // One capture taken frame after frame: none is drawn. The frame that keeps it needs the one before,
+    // however the game comes to it: shown at once, after frames without it, or read for a save.
+    for (int way = 0; way < 4; ++way) {
+        auto quiet = makeRenderer(), check = makeRenderer();
+        Items live(2);
+        live[0].kind = DrawItem::Kind::Color, live[0].smoothId = 1;
+        colour(live[0], 0.2f, 0.9f, 0.4f, 1);
+        live[1] = screenItem(9, true, 0, way == 3 ? 0.0f : 0.6f);
+        live[1].smoothId = 2;
+        auto both = [&](const Items& now, float ahead) {
+            Items to = now;
+            for (auto& c : to[0].quad.corner) c[0] += ahead;
+            check->draw(now, {});
+            check->drawBetween(now, {}, to, 0.5f);
+            quiet->take(now, {});
+            quiet->drawBetween(now, {}, to, 0.5f);
+            CHECK(shown(*check) == shown(*quiet));
+        };
+        for (int f = 0; f < 30; ++f) {
+            place(live[0], static_cast<float>(f * 2), 6, 25, 25);
+            both(live, 2);
+        }
+        CHECK(quiet->counts().frames == 0);
+        if (way == 2) {
+            Pixels a, b;
+            CHECK(quiet->readScreen(9, kW, kH, a) && check->readScreen(9, kW, kH, b) && a == b);
+            CHECK(quiet->counts().frames == 1);
+        }
+        if (way == 1) {
+            const Items without(1, live[0]);
+            for (int f = 0; f < 3; ++f) both(without, 2);
+        }
+        Items kept = live;
+        kept[1] = screenItem(9, false, 10, 1);
+        kept[1].smoothId = 2;
+        for (int f = 0; f < 5; ++f) both(kept, 3);
+        CHECK(quiet->counts().frames == 1);
+    }
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
 }  // namespace
 
 int main() {
@@ -515,6 +627,7 @@ int main() {
     testBatches();
     testKeptFilters();
     testWaitingFrames();
+    testWaitingCaptures();
     SDL_GL_DestroyContext(ctx);
     SDL_DestroyWindow(window);
     SDL_Quit();

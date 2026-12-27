@@ -93,8 +93,9 @@ public:
     // Smooth motion: the next frame, for a refresh that shows drawBetween's picture of it. All that
     // draw() does but the drawing: the frame's own picture is drawn later, from a copy of the lists,
     // when something turns out to need it (a readback, the next frame's copy of the last one, a target
-    // the next frame does not draw again, present() after showDrawn()), and never when nothing does. A
-    // frame that itself takes or keeps a picture is drawn at once.
+    // the next frame does not draw again, a screen capture it takes and the next frame shows without
+    // taking it anew, present() after showDrawn()), and never when nothing does. A frame that keeps the
+    // last one's picture, or one from a save, is drawn at once.
     void take(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets);
     // What the renderer did since it was made (tests and measuring).
     struct Counts {

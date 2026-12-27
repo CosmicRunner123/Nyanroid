@@ -612,6 +612,13 @@ bool anyAlpha(const diesel::DrawItem& d) {
     return false;
 }
 
+// Whether the frame takes that capture.
+bool takes(const std::vector<diesel::DrawItem>& items, uint32_t screen) {
+    return std::any_of(items.begin(), items.end(), [&](const auto& d) {
+        return d.kind == diesel::DrawItem::Kind::Screen && d.capture && d.screen == screen && d.target == 0;
+    });
+}
+
 }  // namespace
 
 Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile open)
@@ -1517,6 +1524,7 @@ void Renderer::captureNow(const diesel::DrawItem& d, GLuint current) {
 bool Renderer::readScreen(uint32_t screen, int width, int height, std::vector<uint8_t>& rgba) {
     if (width <= 0 || height <= 0) return false;
     GLuint fbo = backFbo_, tmp = 0;
+    if (screen && waiting_.on && takes(waiting_.items, screen)) drawWaiting();
     auto it = screens_.find(screen);
     if (screen && it != screens_.end() && it->second.taken) {
         glGenFramebuffers(1, &tmp);
@@ -2427,6 +2435,18 @@ bool drawnAfresh(const diesel::RenderTarget& t) {
     return t.draw && t.reset && !t.copyFrom && t.width > 0 && t.height > 0 && !t.delayed;
 }
 
+// Whether the frame takes that capture before anything in it can show the one before.
+bool takesFirst(const std::vector<diesel::DrawItem>& items, uint32_t screen) {
+    bool taken = false;
+    for (const auto& d : items) {
+        if (d.kind != diesel::DrawItem::Kind::Screen || d.screen != screen) continue;
+        if (d.target != 0) return false;  // (a target is drawn before the screen, or in its midst)
+        if (d.capture) taken = true;
+        else if (!taken) return false;
+    }
+    return taken;
+}
+
 // Whether each target the frame draws is drawn before whatever reads it, so that nothing shows a
 // target's last picture by coming first: no delayed target, no two that read each other.
 bool targetsInOrder(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
@@ -2464,8 +2484,7 @@ bool targetsInOrder(const std::vector<diesel::DrawItem>& items, const std::vecto
 bool Renderer::canWait(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) const {
     for (const auto& d : items) {
         if (d.takeLastFrame) return false;
-        if (d.kind != diesel::DrawItem::Kind::Screen || !d.screen) continue;
-        if (d.capture) return false;
+        if (d.kind != diesel::DrawItem::Kind::Screen || !d.screen || d.capture) continue;
         if (d.screenPicture) {  // one from a save, put in by captureScreens
             auto it = screens_.find(d.screen);
             if (it == screens_.end() || it->second.picture != d.screenPicture.get()) return false;
@@ -2521,6 +2540,11 @@ void Renderer::leaveWaiting(const std::vector<diesel::DrawItem>& items, const st
         auto t = std::find_if(targets.begin(), targets.end(), [&](const auto& x) { return x.id == w.id; });
         needed = t == targets.end() || !drawnAfresh(*t);
     }
+    // A capture it would have taken is kept too, unless the new frame takes that one before showing it.
+    for (const auto& d : waiting_.items) {
+        if (needed) break;
+        needed = d.kind == diesel::DrawItem::Kind::Screen && d.capture && d.screen && d.target == 0 && !takesFirst(items, d.screen);
+    }
     if (needed || !targetsInOrder(items, targets)) drawWaiting();
     waiting_.on = false;
 }
@@ -2533,13 +2557,20 @@ void Renderer::drawBetween(const std::vector<diesel::DrawItem>& from, const std:
         showDrawn();  // the frame's own picture
         return;
     }
+    retake_ = diesel::capturesToRetake(mixed);
+    // A capture of the frame's that this picture cannot take again, but shows, is the frame's own.
+    if (waiting_.on && std::any_of(mixed.begin(), mixed.end(), [&](const auto& d) {
+            return d.kind == diesel::DrawItem::Kind::Screen && d.screen && anyAlpha(d) && !retake_.count(d.screen) &&
+                   takes(waiting_.items, d.screen);
+        })) {
+        drawWaiting();
+    }
     // (While the frame itself is not drawn, a target in which nothing moved has no picture to show either.)
     redraw_ = waiting_.on ? diesel::redrawableTargets(mixed, targets) : diesel::targetsToRedraw(mixed, targets, moved);
     if (waiting_.on && std::any_of(targets.begin(), targets.end(), [&](const auto& t) { return t.draw && !redraw_.count(t.id); })) {
         drawWaiting();
         redraw_ = diesel::targetsToRedraw(mixed, targets, moved);
     }
-    retake_ = diesel::capturesToRetake(mixed);
     std::set<uint32_t> screens;
     for (const auto& d : mixed) {
         if (d.kind == diesel::DrawItem::Kind::Screen && d.screen) screens.insert(d.screen);
