@@ -189,6 +189,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.look = SelectWinRules::Look::Strip;
         rules.systemMenuVariable = 26043;
         rules.autoLooksOn = true;
+        rules.startKeepsFastestSkip = true;
         rules.countsFastRewind = true;
         rules.mouseFollows = 1;
         rules.mouseBelowText = true;
@@ -651,7 +652,8 @@ void SelectWin::onStart() {
     input.keys.used |= (input.keys.of(Action::RewindSwitch) | input.keys.of(Action::FastestRewindWhileHeld)) & input.keys.held;
     script.marks.runMode = RunMarks::kNone;
     script.marks.skipping = false;
-    script.marks.rewindMode = 0;
+    if (!rules_.startKeepsFastestSkip) script.marks.fastestSkip = false;
+    script.marks.rewindMode = script.marks.fastestRewind = 0;  // (Kanon.exe has no fastest modes)
     Pointer& first = input.pointers[0];
     if (first.down || first.tap || first.flick.x != 0.0f || first.flick.y != 0.0f) first.used = true;
     asked_ = 0;

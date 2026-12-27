@@ -280,21 +280,9 @@ int CustomSelect::countRepeats() {
     return number + static_cast<int8_t>(choice.groupCounts[static_cast<size_t>(group)]);
 }
 
-// Skipping, rewinding and swipes begin anew. In MAIN, 0x14020d661 to 0x14020d6c1.
-void CustomSelect::forgetRunMarks() {
-    Script& script = engine_.script();
-    RunMarks& marks = script.marks;
-    marks.skipKeyHeld = false;
-    if (marks.runMode == RunMarks::kNextWhole) script.noteRunModeOver();
-    marks.runMode = RunMarks::kNone;
-    marks.skipping = marks.skipAsked = marks.skipsAll = marks.alwaysSkips = false;
-    marks.rewindMode = 0;
-    marks.finishText = 0;
-    marks.emptyTexts = 0;
-    marks.goOnAnswer = 0;
-    marks.swipe = 0;
-    script.updateRunMarks();
-}
+// Skipping, rewinding and swipes begin anew. In MAIN, 0x14020d661 to 0x14020d6c1: stopSkipping() written out, in CARTAGRA.exe
+// 0x1402715f0, LUNARiA.exe 0x140208e90 and AIR.exe 0x140211af0 with the marks of the fastest modes.
+void CustomSelect::forgetRunMarks() { engine_.script().stopSkipping(); }
 
 void CustomSelect::main() {
     Script& script = engine_.script();

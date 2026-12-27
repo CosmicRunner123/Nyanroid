@@ -25,6 +25,7 @@ void rules() {
     CHECK_EQ(kanon.mouseFollows + air.mouseFollows, 0);
     CHECK_EQ(lunaria.mouseFollows + cartagra.mouseFollows, 2);
     CHECK(cartagra.mouseBelowText && !lunaria.mouseBelowText && !lunaria.placedForMouse);
+    CHECK(cartagra.startKeepsFastestSkip && !lunaria.startKeepsFastestSkip && !air.startKeepsFastestSkip);
     CHECK(lunaria.itemWidth == 1152 && lunaria.itemHeight == 96);
     CHECK(cartagra.itemWidth == 1080 && cartagra.itemHeight == 122);
     for (const LucaGame game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
