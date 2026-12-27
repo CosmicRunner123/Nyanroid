@@ -546,6 +546,13 @@ void SaveLoad::addTurnButtons(int y) {
             button.touchW = static_cast<float>(static_cast<int>(button.width) + 10);
             button.touchH = static_cast<float>(static_cast<int>(button.height) + 0x10);
         }
+        if (rules_.look == SaveLoadRules::Look::LittleBusters) {  // LITBUS_WIN32.exe 0x4a386e, 0x4a3913
+            button.circle = {0, 0, 0};
+            button.touchX = turnButtons_.empty() ? 0.0f : static_cast<float>(width - 60);
+            button.touchY = static_cast<float>(top - 30);
+            button.touchW = 60.0f;
+            button.touchH = 80.0f;
+        }
         turnButtons_.push_back(&button);
     }
 }

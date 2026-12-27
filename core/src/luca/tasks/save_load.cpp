@@ -132,7 +132,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.headMargin = 0x1c;
             rules.textWidth = 0x3d8;
             rules.emptyMargin = 0;
-            rules.pagesTop = 146, rules.turnMiddle = 401 + 0x13;
+            rules.pagesTop = 146, rules.turnMiddle = 401 + 20;
             rules.brokenPicture = 0xfa06, rules.numbersPicture = 0xfa53, rules.lightBoxPicture = 64038;
             rules.saveArrows = 0xfa52, rules.loadArrows = 0xfa31;
             return rules;
