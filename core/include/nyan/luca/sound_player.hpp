@@ -161,7 +161,8 @@ struct SoundRules {
 };
 SoundRules soundRulesFor(LucaGame game);  // Kanon's for an unknown one
 
-// What the rest of the engine tells the sounds, once per frame.
+// What the rest of the engine tells the sounds: the time once per frame, the script's marks whenever they are asked for
+// (SoundPlayer::scriptMarks).
 struct SoundFrame {
     double now = 0;      // milliseconds of a clock that never goes back
     double frames = 0;   // 60ths of a second since the start, the count that script fades go by
@@ -170,7 +171,7 @@ struct SoundFrame {
     bool goingBack = false;       // the script's state is put back (class cScript, Kanon.exe +0xf07d)
     bool jumping = false;         // the script starts from a state that was put back (+0xa4f9)
     bool skipping = false;        // the second of the engine's skip tests (Kanon.exe 0x140095210)
-    bool pictureOpening = false;  // a picture change has just begun: nothing starts before its first frame
+    bool pictureOpening = false;  // a picture change waits for its files: no sound starts before they are there
     // Variable 30024 as it is: -1 unless a script sets it (it is put back to that with every message). Two things go by
     // it: how long a message waits after the voice of the one before (-1 = kGap), and what counts as passed since the
     // end when a sound is stopped (0 = kGap). There the exe reads it without its sign: -1 is 65535 ms, so nothing waits
@@ -431,7 +432,13 @@ public:
     // The part the exe's sound threads do: starts files, moves fades on, sets the levels. update() does it too; between
     // frames it may be called as often as the volumes are to follow the fades.
     void tick(double now);
-    const SoundFrame& frame() const { return frame_; }
+    const SoundFrame& frame() {
+        if (scriptMarks) scriptMarks(frame_);
+        return frame_;
+    }
+    // Fills everything of the frame below `minimised`. The exe has no copy: each place that asks reads the script's own marks,
+    // which change in the middle of a frame (Kanon.exe 0x1414e0010, 0x1414dffcd, 0x1414db449).
+    std::function<void(SoundFrame&)> scriptMarks;
     const SoundRules& rules() const { return rules_; }
 
     SoundChannel& music() { return channels_[kEffects]; }

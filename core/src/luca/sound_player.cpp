@@ -149,7 +149,7 @@ bool SoundChannel::replayed(bool crossFade) {
     if (over && !crossFade) return false;
     if (!allFadingOut()) return true;
     // It is fading out. When the script goes back or jumps, the fade is taken back.
-    const SoundFrame& f = player_.frame_;
+    const SoundFrame& f = player_.frame();
     if ((f.goingBack || f.jumping) && (active || crossFade)) {
         cancelFadeOut();
         return true;
@@ -182,7 +182,7 @@ bool SoundChannel::request(const Request& request, int fadeFrames) {
     next_.endMs = request.endMs;
 
     if (atOnce_ == 0) {
-        const SoundFrame& f = player_.frame_;
+        const SoundFrame& f = player_.frame();
         for (Codec& c : codecs_) {
             if (c.state == 0) continue;
             const bool going = c.stop < 0 || c.stop == 2;
@@ -210,7 +210,7 @@ bool SoundChannel::request(const Request& request, int fadeFrames) {
 
 // Kanon.exe 0x140155990, 0x140155f3e (0x1401055e0 reads the variable), CARTAGRA.exe 0x1401b2561, 0x1401b2b9c.
 void SoundChannel::setGap() {
-    const uint16_t gap = static_cast<uint16_t>(player_.frame_.gap);
+    const uint16_t gap = static_cast<uint16_t>(player_.frame().gap);
     gap_ = gap != 0 ? gap : SoundFrame::kGap;
 }
 
@@ -400,7 +400,7 @@ int SoundChannel::pickSpeaker(const std::array<uint32_t, 8>& speakers) const {
 // How loud the options and the script let the channel be, 32768 = full. Kanon.exe 0x140156670, CARTAGRA.exe
 // 0x1401b32a0, LUNARiA.exe 0x140151ab0, AIR.exe 0x1401570c0.
 void SoundChannel::updateLevel() {
-    const SoundFrame& f = player_.frame_;
+    const SoundFrame& f = player_.frame();
     const SoundSettings& s = player_.settings;
     if (f.minimised) {
         level_ = 0;
@@ -513,7 +513,7 @@ void SoundChannel::step() {
         step_ = 1;
     }
     if (step_ == 1) {
-        if (f.pictureOpening) return;
+        if (player_.frame().pictureOpening) return;
         delay_.start(f.now, -static_cast<double>(next_.delayMs));  // counts from the frame in which the file is there
         if (next_.id != 0 && !player_.files_.load(next_.file, next_.id)) return;
         now_ = next_;

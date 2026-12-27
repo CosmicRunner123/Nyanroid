@@ -305,13 +305,7 @@ public:
     std::vector<int32_t> newNumbers, oldNumbers;
     FileList files;                   // +0x222d30: what fileThere() and the others ask with
     std::vector<std::function<void()>> opened;
-    // 0x1414d42b0: the text that counts as read once the picture it came with has been shown (afterScene(); the script's
-    // 0x140189ec0 marks it too and makes it -1). A text's number as ReadFlags takes it, not a CG.
-    int32_t pictureToMark = -1;
     int32_t tasksHiddenAt = -1;       // 0x140573f90: the frame (FrameClock::counter()) keepOldPicture() last hid the leaving tasks in
-    // 0x1414d432e: an INIT changes the script's records alone, the pictures on the screen stay. For a task that lets the scene go
-    // behind itself (class cWhiteFlash, Kanon.exe 0x140367760), which then uses whenPictureOpens().
-    bool initHeld = false;
 
 private:
     std::vector<std::unique_ptr<Image>>& side(bool old) { return old ? oldPictures_ : pictures_; }

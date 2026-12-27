@@ -271,7 +271,7 @@ void ScriptCommands::initPictures(Context& c, int group, int index) {
         resetGroup(group);
     }
 
-    if (c.isMain() && !s.jumping() && !engine_.screen().initHeld) engine_.screen().initPicture(group, index);
+    if (c.isMain() && !s.jumping() && !c.recordsOnly) engine_.screen().initPicture(group, index);
 }
 
 // 55 IMAGELOAD. Kanon.exe 0x140196b50, CARTAGRA.exe 0x1401f7730, LUNARiA.exe 0x140192ac0, AIR.exe 0x1401982d0.
