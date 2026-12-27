@@ -94,11 +94,13 @@ void summerPockets(Style& s) {
 void loopers(Style& s) {
     lunaria(s);
     s.textWidth = {1240, 1240, 1240};
+    s.lineSpacing = {26, 23, 26};  // fitted: 64 from line to line in the English picture of the game's own manual
     s.nameFromBottom = {350, 350, 350};  // Data: as high as the pictures
     s.windowTop = {730, 730, 730};
     s.windowX = {480, 480, 480};
     // fitted: the name stands in the middle of the pictures' small box (750 to 815), and three lines in the large one (815 to 1053).
-    s.windowY = {822, 822, 822};
+    // The English one is fitted to that picture.
+    s.windowY = {841, 841, 841};
     s.box = {0xff000000, 0xff000000, 0xff000000, 0xff000000};  // Data: the pictures are black
 }
 

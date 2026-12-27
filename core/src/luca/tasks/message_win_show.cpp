@@ -678,7 +678,7 @@ void MessageWin::drawOpenWindow(bool faces) {
             name.x = static_cast<int16_t>(x - 3 * (size + 10));
             name.top = static_cast<float>(textY);
         } else {
-            const int gap = language == 1 ? rules_.nameGapEnglish : -5;
+            const int gap = language == 1 ? rules_.nameGapEnglish : rules_.nameGap;
             name.x = static_cast<int16_t>(textX);
             name.top = static_cast<float>(gap - style.lineSpacing[table] - style.textSize[table] + textY);
         }

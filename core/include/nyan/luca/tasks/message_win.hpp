@@ -125,6 +125,7 @@ struct MessageWinRules {
     float textAheadUpTo = std::numeric_limits<float>::infinity();
     // The name stands left of the text (the text is vertical) and not above it. CARTAGRA.exe 0x14023daa0.
     bool nameStandsBeside = false;
+    int32_t nameGap = -5;
     int32_t nameGapEnglish = -8;  // between name and text, English; LUNARiA.exe 0x1401d7080: -7
     // A message ends run modes by CARTAGRA.exe's rules (its modes 4 and 5, the texts read at once). 0x140240110.
     bool messageEndsRunModes = false;

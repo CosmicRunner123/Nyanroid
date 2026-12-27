@@ -73,6 +73,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
             // smallest one is still seen whole.
             rules.facesArePlaced = true;
             rules.faceX = 275.0f, rules.faceY = 855.0f;
+            rules.nameGap = -14, rules.nameGapEnglish = -17;  // fitted: the English one from the game's own manual, the name in the small box
         }
         break;
     case LucaGame::Air:

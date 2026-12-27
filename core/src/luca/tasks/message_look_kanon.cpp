@@ -83,7 +83,7 @@ PlateLayout plateLayoutFor(LucaGame game) {
     r.buttonX = 1738, r.buttonY = 838;              // fitted to that picture, which is a sixth of the screen's size: 3 pixels more or less
     r.buttonsTop = 838.0f;
     r.textX = 0.0f, r.textDown = 0;                 // Style::windowX and windowY are the whole of it
-    r.signX = 1584, r.signY = 984, r.signHalf = 36;  // guess: Kanon.exe's place, half as large again
+    r.signX = 1651, r.signY = 989, r.signHalf = 36;  // fitted, to within 4: a message in the game's own manual
     r.signCells = 24;                               // Data: the picture
     r.plateByWidth = true;                          // guess: the tabs differ in nothing but their width
     return r;
@@ -146,6 +146,7 @@ void PlateMessageLook::make() {
     lieInLayer(win_.window);
     turning_.open(at_.sign);
     turnAboutMiddle(turning_);
+    if (at_.signCells != 0) turning_.setCentre(static_cast<float>(at_.signHalf), static_cast<float>(at_.signHalf));  // of a cell, not of the sheet
     lieInLayer(turning_);
     atText_.open(at_.signAtText, true);
     atText_.show();

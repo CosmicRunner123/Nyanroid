@@ -95,10 +95,10 @@ public:
         const int alpha = windowAlpha();
         window.setColor(opaque, 0xff, 0xff, 0xff);
         window.draw(0xff);
-        Image& outline = *pictures_[kind * 2 + 1];
-        colourOutline(outline);
-        outline.setPlace(static_cast<int>(window.drawX()), static_cast<int>(window.drawY()));
-        outline.drawPlain(alpha);
+        Image& around = *pictures_[kind * 2 + 1];
+        colourOutline(around);
+        around.setPlace(static_cast<int>(window.drawX()), static_cast<int>(window.drawY()));
+        around.drawPlain(alpha);
         return alpha;
     }
 
@@ -112,7 +112,9 @@ public:
     void readySign() override {
         win_.signSince = engine_.clock->counter() - 0.0;
         turning_.show(engine_.script().mayShorten() ? 0 : 15);
-        turning_.setCells(50, 48, 0, 35, 50);  // Data: twelve cells in each of three rows. guess: the time of each
+        turning_.setCells(50, 24, 0, 62, 50);  // Data: a line that is drawn and goes again, 63 cells, twelve in a row. guess: the time of each
+        // fitted: it has the other of the two colours in the game's own manual.
+        colour(turning_, kOutlines[outline() == 0 ? 1 : 0]);
         atText_.show(engine_.script().mayShorten() ? 0 : 15);
         atText_.setCells(48, 48, 0, 7, 100);  // Data: eight cells
         atText_.setPlace3(0.0f, -8.0f);       // guess: Kanon.exe's, whose picture is as large
@@ -155,14 +157,17 @@ private:
         const TextLine& name = win_.names[language()];
         return (name.forcedWidth != 0 ? name.forcedWidth : name.width) > 0 ? 1 : 0;
     }
-    void colourOutline(Image& outline) {
+    size_t outline() const {
         const std::vector<int>& own = engine_.options->own;
-        const uint32_t colour = kOutlines[!own.empty() && own[0] == 1 ? 1 : 0];
-        outline.setColor(0xff, static_cast<int>(colour >> 16), static_cast<int>(colour >> 8 & 0xff), static_cast<int>(colour & 0xff));
+        return !own.empty() && own[0] == 1 ? 1 : 0;
     }
-    // fitted: the lower right corner of the plate, with room for the sign.
+    static void colour(Image& image, uint32_t rgb) {
+        image.setColor(0xff, static_cast<int>(rgb >> 16), static_cast<int>(rgb >> 8 & 0xff), static_cast<int>(rgb & 0xff));
+    }
+    void colourOutline(Image& picture) { colour(picture, kOutlines[outline()]); }
+    // fitted, to within 3: a message in the game's own manual.
     void drawTurning(int alpha) {
-        turning_.setPlace(1690, 1000);
+        turning_.setPlace(1685, 993);
         turning_.draw(alpha);
     }
 
