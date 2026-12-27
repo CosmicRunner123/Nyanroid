@@ -793,13 +793,13 @@ void testUnseen() {
             CHECK(shown(*keep) == px);
         }
         // What it reads, and the colour it is cleared to.
-        Items now{under, d, show};
+        Items now{under, below, d, show};
         colour(now[0], 0.1f, 0.3f, 1, 1);
         keep->draw(now, two);
         CHECK(shown(*keep) != last);
         last = shown(*keep);
         two[0].clearColor = {0, 1, 0, 0.5f};
-        place(now[1], 0, 0, 20, 20);
+        place(now[1], 0, 0, 20, 20), place(now[2], 0, 0, 20, 20);
         keep->draw(now, two);
         two[0].clearColor = {1, 0, 0, 0.5f};
         const Pixels green = shown(*keep);
@@ -831,6 +831,30 @@ void testUnseen() {
     full->draw(items, targets);
     CHECK(shown(*r) == shown(*full));
     CHECK(r->counts().targets >= 2);
+
+    // One that is not shown but read by another that is drawn (it has text in it) is drawn before that one.
+    {
+        auto lazy = makeRenderer(), whole = makeRenderer();
+        for (auto& t : targets) t.draw = true;
+        DrawItem letter;
+        letter.kind = DrawItem::Kind::Glyph, letter.target = 2, letter.glyph = s.glyphs[0];
+        place(letter, 1, 1, 8, 9);
+        colour(letter, 1, 1, 1, 1);
+        Items chain{items[0], s.shows(1, 2), letter, items[2]};
+        chain[1].filter = {}, chain[1].blendMode = 1, chain[1].dither = false;
+        place(chain[1], 0, 0, 50, 40);
+        colour(chain[1], 1, 1, 1, 1);
+        colour(chain[0], 1, 1, 1, 1);
+        place(chain[0], 3, 3, 40, 30);
+        colour(chain[3], 1, 1, 1, 0);
+        lazy->draw(chain, targets);
+        whole->draw(allDrawn(chain, targets), targets);
+        for (auto& t : targets) t.draw = false;
+        colour(chain[3], 1, 1, 1, 1);
+        lazy->draw(chain, targets);
+        whole->draw(chain, targets);
+        CHECK(shown(*lazy) == shown(*whole));
+    }
 
     // A filtered capture that its mask hides runs no filter.
     Items masked(2);
