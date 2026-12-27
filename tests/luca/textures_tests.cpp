@@ -519,6 +519,43 @@ void loaderTests() {
     ahead.finish();
     CHECK(ahead.loaded(FileKind::Images, kFirstPicture + 23));
     CHECK(ahead.get(FileKind::Images, kFirstPicture + 23)->picture.has_value());
+
+    // What was read ahead for a story that has been left makes way for what comes now.
+    ahead.dropUnused();
+    ahead.cancel();
+    for (int i = 0; i < 24; ++i) ahead.queue(FileKind::Images, kFirstPicture + i);
+    ahead.finish();
+    CHECK(ahead.bytes() >= 8 * one);  // no more is read ahead
+    CHECK(!ahead.loaded(FileKind::Images, kFirstPicture + 22));
+    ahead.cancel();
+    for (int i = 20; i < 23; ++i) ahead.queue(FileKind::Images, kFirstPicture + i);
+    ahead.finish();
+    for (int i = 20; i < 23; ++i) CHECK(ahead.loaded(FileKind::Images, kFirstPicture + i));
+
+    // If there is too much, the first of what is ahead stays: it is needed next.
+    Loader full(b.services, {.threads = 2, .pictureBytes = 8 * one, .packedBytes = 0});
+    for (int i = 0; i < 4; ++i) full.queue(FileKind::Images, kFirstPicture + i);
+    full.finish();
+    for (int i = 10; i < 16; ++i) CHECK(full.request(FileKind::Images, kFirstPicture + i));
+    for (int i = 0; i < 4; ++i) full.finish(), full.frame();
+    CHECK(full.loaded(FileKind::Images, kFirstPicture));
+    CHECK(!full.loaded(FileKind::Images, kFirstPicture + 3));
+    for (int i = 10; i < 16; ++i) CHECK(full.loaded(FileKind::Images, kFirstPicture + i));
+
+    // A picture the story uses twice: when its texture has gone after the first time it is read again, after the last not.
+    Loader twice(b.services, {.threads = 2, .packedBytes = 0});
+    for (const int i : {0, 1, 0, 2}) twice.queue(FileKind::Images, kFirstPicture + i);
+    twice.finish();
+    twice.opened(FileKind::Images, kFirstPicture);
+    CHECK(!twice.loaded(FileKind::Images, kFirstPicture));
+    twice.textureGone(kFirstPicture);
+    twice.finish();
+    CHECK(twice.loaded(FileKind::Images, kFirstPicture));
+    twice.opened(FileKind::Images, kFirstPicture);
+    twice.opened(FileKind::Images, kFirstPicture + 2);
+    twice.textureGone(kFirstPicture);
+    twice.finish();
+    CHECK(!twice.loaded(FileKind::Images, kFirstPicture));
 }
 
 // ---- texture store ----------------------------------------------------------------------------------------------------

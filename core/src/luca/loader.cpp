@@ -20,6 +20,9 @@ bool staysForGood(const GameFiles& files, FileKind kind, int id) {
     return kind == FileKind::Images && id >= GameFiles::kFirstSavePicture && id < GameFiles::kFirstSavePicture + files.rules().savePictures;
 }
 
+// What was asked for so many frames ago or less is about to be used.
+constexpr uint64_t kStillWanted = 120;
+
 }  // namespace
 
 Loader::Loader(Services& services, Setup setup) : services_(services), setup_(setup) {
@@ -88,13 +91,15 @@ void Loader::work() {
     for (;;) {
         work_.wait(hold, [&] { return stop_ || !urgent_.empty() || laterGoesOn(); });
         if (stop_) return;
+        const bool now = !urgent_.empty();
         std::deque<Key>& from = !urgent_.empty() ? urgent_ : !history_.empty() ? history_ : later_;
         const Key key = from.front();
         from.pop_front();
         reading_.push_back(key);
         // What is asked for or comes next is on the screen soon: decoded here, it costs the frame that opens it nothing (a
         // picture of 3840 x 2160 would hold a tablet up for a quarter of a second).
-        const bool decode = heldBytes_ + finishedBytes_ < setup_.pictureBytes;
+        // With the room full, only what is asked for: makeRoom() lets others go for it.
+        const bool decode = heldBytes_ + finishedBytes_ < (now ? setup_.pictureBytes / 2 * 3 : setup_.pictureBytes);
         hold.unlock();
         std::shared_ptr<const LoadedFile> file = make(key, decode);
         hold.lock();
@@ -129,6 +134,7 @@ void Loader::keepPackedOf(Key key, const Entry& entry) {
 }
 
 void Loader::touch(Entry& entry) {
+    entry.left = false;
     entry.askedAt = frame_;
     if (entry.state == State::Loaded) order_.splice(order_.end(), order_, entry.place);
 }
@@ -148,6 +154,8 @@ void Loader::drop(std::map<Key, Entry>::iterator it) {
 
 // False if there is no such file.
 bool Loader::ask(Key key, Rank rank) {
+    ++turn_;
+    if (rank == Rank::Later && key.kind == FileKind::Images) coming_[key.id].push_back(turn_);
     auto it = entries_.find(key);
     if (it == entries_.end()) {
         if (!services_.files->has(key.kind, key.id)) {
@@ -157,6 +165,7 @@ bool Loader::ask(Key key, Rank rank) {
         if (hasTexture(key)) return true;
         it = entries_.emplace(key, Entry{}).first;
         it->second.rank = rank;
+        it->second.turn = turn_;
     } else {
         Entry& e = it->second;
         touch(e);
@@ -295,9 +304,26 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
 void Loader::opened(FileKind kind, int id) {
     const auto it = entries_.find({kind, id});
     if (it == entries_.end() || !it->second.file || it->second.file->movie || staysForGood(*services_.files, kind, id)) return;
+    if (it->second.rank == Rank::Later) reached_ = std::max(reached_, it->second.turn);
     keepPackedOf(it->first, it->second);
     if (it->second.uses == 0) drop(it);
     else setFile(it->first, it->second, nullptr);
+}
+
+void Loader::textureGone(int picture) {
+    const auto coming = coming_.find(picture);
+    if (coming == coming_.end()) return;
+    std::vector<uint64_t>& turns = coming->second;
+    turns.erase(turns.begin(), std::upper_bound(turns.begin(), turns.end(), reached_));
+    if (turns.empty()) {
+        coming_.erase(coming);
+        return;
+    }
+    const uint64_t turn = turns.front();
+    const Key key{FileKind::Images, picture};
+    if (entries_.contains(key) || !ask(key, Rank::Urgent)) return;
+    // Read at once, but as one of those ahead, at the place it had among them.
+    if (const auto it = entries_.find(key); it != entries_.end()) it->second.rank = Rank::Later, it->second.turn = turn;
 }
 
 void Loader::forget(FileKind kind, int id) {
@@ -339,16 +365,48 @@ void Loader::accept(Done done) {
 
 // Kanon.exe 0x1400cf7e0 and its cache's limits: files nobody keeps go, the one used longest ago first. One that was
 // asked for in this frame or the last stays: its task is still waiting for others.
+// Of what was read ahead for the story, which is still to come, the last goes first: the first is what is needed next.
 void Loader::makeRoom() {
-    for (auto at = order_.begin(); at != order_.end() && (pictureBytes_ > setup_.pictureBytes || soundBytes_ > setup_.soundBytes);) {
+    const auto tooMuch = [&] { return pictureBytes_ > setup_.pictureBytes || soundBytes_ > setup_.soundBytes; };
+    const auto letGo = [&](Key key, bool ahead, uint64_t frames) {
+        const auto it = entries_.find(key);
+        const Entry& e = it->second;
+        if (isAhead(e) != ahead || e.uses > 0 || !e.file || e.askedAt + frames >= frame_ || staysForGood(*services_.files, key.kind, key.id)) return;
+        if (isSound(key.kind) ? soundBytes_ > setup_.soundBytes : pictureBytes_ > setup_.pictureBytes) {
+            const uint64_t turn = e.turn;
+            keepPackedOf(key, e);
+            drop(it);
+            if (!ahead || isSound(key.kind)) return;
+            // Once more when there is room again.
+            Entry& again = entries_[key];
+            again.turn = turn;
+            again.askedAt = frame_;
+            std::lock_guard hold(lock_);
+            later_.push_front(key);
+        }
+    };
+    for (auto at = order_.begin(); at != order_.end() && tooMuch();) letGo(*at++, false, kStillWanted);
+    if (!tooMuch()) return;
+    std::vector<std::pair<uint64_t, Key>> ahead;
+    for (const Key& key : order_) {
+        if (const Entry& e = entries_.find(key)->second; isAhead(e)) ahead.push_back({e.turn, key});
+    }
+    std::sort(ahead.begin(), ahead.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto at = ahead.begin(); at != ahead.end() && tooMuch(); ++at) letGo(at->second, true, 1);
+    for (auto at = order_.begin(); at != order_.end() && tooMuch();) letGo(*at++, false, 1);
+}
+
+// Pictures nobody has opened before what they were read for ended (a title's, another branch's of the story) would take the room
+// that is needed to read ahead for ever: they stay as they are in the archives, and the ones used longest ago go first.
+void Loader::letLeftGo() {
+    const size_t enough = setup_.pictureBytes / 2;
+    if (pictureBytes_ < enough || (history_.empty() && later_.empty())) return;
+    for (auto at = order_.begin(); at != order_.end() && pictureBytes_ >= enough;) {
         const auto it = entries_.find(*at++);
         const Entry& e = it->second;
-        if (e.uses > 0 || !e.file || e.askedAt + 1 >= frame_ || staysForGood(*services_.files, it->first.kind, it->first.id)) continue;
-        const bool sound = isSound(it->first.kind);
-        if (sound ? soundBytes_ > setup_.soundBytes : pictureBytes_ > setup_.pictureBytes) {
-            keepPackedOf(it->first, e);
-            drop(it);
-        }
+        if (!isBehind(e) || !e.file || isSound(it->first.kind) || staysForGood(*services_.files, it->first.kind, it->first.id)) continue;
+        keepPackedOf(it->first, e);
+        drop(it);
     }
 }
 
@@ -380,6 +438,7 @@ void Loader::frame() {
     bool wake = false;
     {
         std::lock_guard hold(lock_);
+        letLeftGo();
         heldBytes_ = pictureBytes_;
         // No further ahead than there is room for them decoded; the others follow as the first ones are used.
         roomForLater_ = pictureBytes_ < setup_.pictureBytes / 2;
@@ -409,6 +468,11 @@ void Loader::forgetWaiting(std::deque<Key>& queue) {
 void Loader::cancel() {
     forgetWaiting(later_);
     forgetWaiting(history_);
+    for (auto& [key, entry] : entries_) {
+        if (entry.state == State::Loaded && entry.uses == 0) entry.left = true;
+    }
+    coming_.clear();
+    reached_ = turn_;
     std::lock_guard hold(lock_);
     cancelled_ = reading_;
 }

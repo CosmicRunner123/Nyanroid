@@ -134,6 +134,7 @@ void TextureStore::drop(const std::shared_ptr<Record>& r) {
     } else if (hold->picture) {
         order_.erase(hold->at);
         if (const auto it = byPicture_.find(hold->picture); it != byPicture_.end() && it->second == hold) byPicture_.erase(it);
+        if (services_.loader) services_.loader->textureGone(hold->picture);
     }
 }
 
