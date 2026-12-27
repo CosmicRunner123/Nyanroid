@@ -605,6 +605,155 @@ void testWaitingCaptures() {
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+// The frame with something in each target that keeps it from being put off and its mask from being
+// known to be clear anywhere, but draws nothing: every target drawn, every filter run whole.
+Items allDrawn(const Items& items, const Targets& targets) {
+    Items out;
+    for (const auto& t : targets) {
+        DrawItem d;
+        d.kind = DrawItem::Kind::Shadow;
+        d.target = t.id;
+        out.push_back(d);
+    }
+    out.insert(out.end(), items.begin(), items.end());
+    return out;
+}
+
+// What nothing shows is not drawn, and no picture changes for it: targets put off until something wants
+// them, filters and captures only where a mask lets them through.
+void testUnseen() {
+    auto all = makeRenderer(), some = makeRenderer(), smooth = makeRenderer();
+    Script s;
+    int hidden[5] = {};
+    for (int f = 0; f < 1200; ++f) {
+        s.items.clear(), s.targets.clear();
+        for (uint32_t id = 1; id <= 4; ++id) {
+            if (s.pick(25) == 0) hidden[id] = s.pick(2);
+            if (s.pick(30) == 0) continue;
+            RenderTarget t;
+            t.id = id, t.mask = id == 4;
+            t.width = id == 4 ? (f / 300 % 2 ? 130 : kW) : 50, t.height = id == 4 ? (f / 300 % 2 ? 50 : kH) : 40;
+            const int way = s.pick(90);
+            t.draw = way != 0 && way != 1, t.reset = way != 0 && way != 2;
+            t.clear = way == 3;
+            if (way == 4) t.copyFrom = id == 1 ? 2 : 1;
+            t.delayed = way == 5;
+            if (way == 6) t.clearColor = {0.2f, 0.4f, 0.1f, 0.5f};
+            s.targets.push_back(t);
+            for (int i = s.pick(3); i > 0; --i) {
+                s.items.push_back(s.item(id));
+                if (s.pick(3) == 0) colour(s.items.back(), 1, 1, 1, 0);
+            }
+            if (s.pick(20) == 0) s.text(id);
+            if (s.pick(5) == 0) {
+                s.items.push_back(s.shows(id == 1 ? 2 : 1, id));
+                if (s.pick(2)) s.items.back().mask = 4;
+            }
+        }
+        for (int i = 1 + s.pick(3); i > 0; --i) s.items.push_back(s.item(0));
+        for (uint32_t id = 1; id <= 3; ++id) {
+            s.items.push_back(s.shows(id, 0));
+            DrawItem& d = s.items.back();
+            if (hidden[id]) colour(d, 1, 1, 1, 0);
+            if (hidden[4] == 0 && s.pick(2)) d.mask = 4, d.maskInverse = s.pick(6) == 0;
+        }
+        for (uint32_t id = 8; id <= 9; ++id) {
+            DrawItem d = s.item(0);
+            d.kind = DrawItem::Kind::Screen;
+            d.picture = nullptr;
+            d.screen = id;
+            d.srcW = kW, d.srcH = kH;
+            d.capture = s.pick(8) != 0;
+            if (s.pick(2)) place(d, 0, 0, kW, kH);
+            if (s.pick(3)) {
+                d.filter.shadingPower = s.real(0.1f, 1), d.filter.shadingDensity = s.real(1, 200);
+                d.filter.shadingLevel = 2 * s.pick(3);
+            }
+            if (s.pick(4) == 0) d.filter.monochrome[0] = 0.5f;
+            if (s.pick(8) == 0) d.filter.lensRadius = 20, d.filter.lensDistance = 1;
+            if (hidden[4] == 0 && s.pick(6)) d.mask = 4;
+            if (s.pick(8) == 0) d.displacementMap = 3, d.displacementScaleX = 0.1f;
+            s.items.push_back(d);
+        }
+        for (size_t i = 0; i < s.items.size(); ++i) s.items[i].smoothId = i + 1;
+        Items to = s.ahead();
+        for (auto& d : to) {
+            if (d.target == 0 && s.pick(20) == 0) colour(d, 1, 1, 1, 0.5f);  // (a hidden one begins to show)
+        }
+        const Items whole = allDrawn(s.items, s.targets), wholeTo = allDrawn(to, s.targets);
+        all->draw(whole, s.targets);
+        some->draw(s.items, s.targets);
+        CHECK(shown(*all) == shown(*some));
+        smooth->take(s.items, s.targets);
+        all->drawBetween(whole, s.targets, wholeTo, 0.5f);
+        some->drawBetween(s.items, s.targets, to, 0.5f);
+        smooth->drawBetween(s.items, s.targets, to, 0.5f);
+        const Pixels between = shown(*all);
+        CHECK(between == shown(*some));
+        CHECK(between == shown(*smooth));
+        if (s.pick(6) == 0) {
+            const uint32_t id = static_cast<uint32_t>(1 + s.pick(4));
+            Pixels a, b, c;
+            const bool ok = all->readTarget(id, 50, 40, a);
+            CHECK(some->readTarget(id, 50, 40, b) == ok && smooth->readTarget(id, 50, 40, c) == ok && a == b && a == c);
+        }
+        if (s.pick(6) == 0) {
+            const uint32_t id = static_cast<uint32_t>(8 + s.pick(2));
+            Pixels a, b, c;
+            CHECK(all->readScreen(id, kW, kH, a) && some->readScreen(id, kW, kH, b) && smooth->readScreen(id, kW, kH, c));
+            CHECK(a == b && a == c);
+        }
+        if (failures > 5) return;
+    }
+    std::printf("of %d made-up targets %d drawn\n", static_cast<int>(all->counts().targets), static_cast<int>(some->counts().targets));
+    CHECK(some->counts().targets * 10 < all->counts().targets * 9);
+
+    // A target that nothing shows is never drawn, one it masks neither; shown by a frame that does not
+    // draw it again, it is what the last frame that drew it would have made.
+    auto r = makeRenderer(), full = makeRenderer();
+    Targets targets(2);
+    targets[0].id = 1, targets[1].id = 2;
+    for (auto& t : targets) t.width = 50, t.height = 40;
+    Items items{s.item(1), s.item(2), s.shows(1, 0)};
+    items[0].filter = {}, items[1].filter = {}, items[2].filter = {};
+    items[1].mask = 1;
+    place(items[2], 0, 0, 50, 40);
+    items[2].renderTarget = 2;
+    colour(items[2], 1, 1, 1, 0);
+    for (int f = 0; f < 30; ++f) {
+        place(items[0], static_cast<float>(f), 0, 30, 30);
+        r->draw(items, targets);
+        full->draw(allDrawn(items, targets), targets);
+    }
+    CHECK(r->counts().targets == 0);
+    colour(items[2], 1, 1, 1, 1);
+    for (auto& t : targets) t.draw = false;
+    r->draw(items, targets);
+    full->draw(items, targets);
+    CHECK(shown(*r) == shown(*full));
+    CHECK(r->counts().targets >= 2);
+
+    // A filtered capture that its mask hides runs no filter.
+    Items masked(2);
+    masked[0].kind = DrawItem::Kind::Color, masked[0].target = 1;
+    colour(masked[0], 1, 1, 1, 0);
+    masked[1].kind = DrawItem::Kind::Screen, masked[1].screen = 9, masked[1].mask = 1, masked[1].blendMode = 1;
+    masked[1].srcW = kW, masked[1].srcH = kH;
+    masked[1].filter.shadingPower = 1, masked[1].filter.shadingDensity = 50;
+    place(masked[1], 0, 0, kW, kH);
+    colour(masked[1], 1, 1, 1, 1);
+    targets.resize(1);
+    targets[0].draw = true;
+    const auto before = r->counts().filtered;
+    r->draw(masked, targets);
+    CHECK(r->counts().filtered == before);
+    colour(masked[0], 1, 1, 1, 0.5f);
+    place(masked[0], 5, 5, 9, 9);
+    r->draw(masked, targets);
+    CHECK(r->counts().filtered == before + 1);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
 }  // namespace
 
 int main() {
@@ -628,6 +777,7 @@ int main() {
     testKeptFilters();
     testWaitingFrames();
     testWaitingCaptures();
+    testUnseen();
     SDL_GL_DestroyContext(ctx);
     SDL_DestroyWindow(window);
     SDL_Quit();
