@@ -324,6 +324,10 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.rumble->pageOpen = [&s] {
         return (s.set.saveLoad && s.set.saveLoad->startedWithParents()) || (s.set.messageLog && s.set.messageLog->startedWithParents());
     };
+    // CARTAGRA.exe 0x1401b43f0 to 0x1401b446d.
+    sound->vibrates = [&rumble = *s.rumble] {
+        if (!rumble.running()) rumble.start(10, 0, 0, 0, true, false);
+    };
     s.world = std::make_unique<ImageWorld>(*this, imageRulesFor(game));
     s.world->rumble = s.rumble.get();
     // LUNARiA.exe 0x1402e4bd0. guess: the numbers up to 206 and 1200 mean the same in LOOPERS.exe and SummerPocketsRB.exe, whose

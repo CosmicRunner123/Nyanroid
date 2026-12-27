@@ -538,6 +538,7 @@ void SoundChannel::step() {
                 now_.delayMs = 0;
             }
             if (!startCodec()) return;
+            if (player_.rules_.gainVibrates && 0.0f < now_.gain && player_.vibrates) player_.vibrates();
             step_ = 3;
         }
     }

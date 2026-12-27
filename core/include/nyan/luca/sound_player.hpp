@@ -143,9 +143,12 @@ struct SoundRules {
     // AIR.exe (0x1401ff430 with 0x14003ddd0): when a state was put back and its music isn't the one that plays, the
     // script's fade of the music volume is over at once.
     bool newMusicEndsFade = false;
+    // CARTAGRA.exe (0x1401b43c7): a sound with a gain above 0 makes the first pad at rest vibrate when it starts. For ten
+    // frames always: the length it asks for (slot 6, 0x1402f4220) isn't known before the file has been opened.
+    bool gainVibrates = false;
 
     static SoundRules kanon() { return {}; }
-    static SoundRules cartagra() { return {true, true, true, true, false, false, false}; }
+    static SoundRules cartagra() { return {true, true, true, true, false, false, false, true}; }
     static SoundRules lunaria() { return {true, false, false, true, false, false, false}; }
     static SoundRules air() { return {true, false, false, true, true, true, true}; }
     // Not checked in SummerPocketsRB.exe. fitted: by its table of functions, which is plain. 17 of the 27 functions of
@@ -424,6 +427,7 @@ public:
     SoundPlayer& operator=(const SoundPlayer&) = delete;
 
     SoundSettings settings;
+    std::function<void()> vibrates;  // SoundRules::gainVibrates
 
     // Once per frame: every channel starts what is due and ends what is over (Kanon.exe 0x140157d20, CARTAGRA.exe
     // 0x1401b4990, LUNARiA.exe 0x140152f80, AIR.exe 0x1401586e0). The exe does it twice per frame, before and after the
