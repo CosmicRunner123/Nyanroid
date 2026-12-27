@@ -354,7 +354,12 @@ void boxes() {
     waiting->draw(255);
     CHECK_EQ(waiting->lineCount, 1);
     CHECK_EQ(s.drawn().size(), 2u);
+    waiting->scroll.glide(1.0f, 8);
     waiting->clear();
+    // A cleared text holds its first line, whatever moved it.
+    CHECK(waiting->drawnScroll() == -1.0f);
+    CHECK_EQ(waiting->scroll.state, static_cast<int>(Fader<float>::Holding));
+    CHECK(!waiting->scroll.busy());
     waiting->draw(255);
     CHECK(s.drawn().empty());
 }

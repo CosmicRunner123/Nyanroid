@@ -105,16 +105,22 @@ Text::Text(Services& services) : TextLayout(services.fonts->fonts(), services.fo
 Text::~Text() = default;
 
 void Text::create(int boxWidth, int lines, int capacity, int visibleLines) {
-    queue_.clear();
-    scroll.reset();
+    scrollToTop();
     TextLayout::create(boxWidth, lines, capacity, visibleLines);
     if (services_.tasks != nullptr && !linked() && !noAutoLink && services_.tasks->current() != nullptr) services_.tasks->link(*this);
 }
 
 void Text::clear() {
-    queue_.clear();
-    scroll.reset();
+    scrollToTop();
     TextLayout::clear();
+}
+
+// In Kanon.exe 0x140162d40 (CARTAGRA.exe 0x1401c04c0, which also forgets a fall that waits): the scrolling holds 0, but its
+// time goes on. (What waits to be laid out, see `queued`, is not touched.)
+void Text::scrollToTop() {
+    scroll.put(0.0f);
+    if (services_.motionRules.newFadesDropKeep) scroll.forgetFall();
+    drawnScroll_ = -1.0f;
 }
 
 void Text::unlink() {

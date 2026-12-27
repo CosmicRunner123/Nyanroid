@@ -15,6 +15,7 @@
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/parts.hpp"
+#include "nyan/luca/tasks/options_menu.hpp"
 
 namespace luca_tests {
 
@@ -95,6 +96,27 @@ void namesTests() {
 
     CHECK(throws([] { readPartsNames(*exeWith({"PARTS/mark", "nothing"}), 1280); }));
     CHECK(throws([] { readPartsNames(*exeWith({}), 1280); }));
+}
+
+// The faces beside the rows of voices: the exe's name and the table's are the same whatever the case of their ASCII letters.
+void voiceFacesTests() {
+    OptionsPagesRules rules;
+    rules.faces = {{0x1000, 0, -1}, {0x1008, 7, 5}};
+    rules.otherFace = 9;
+    VoiceTable table;
+    table.characters = {{{"dog"}}, {{"Ann"}}, {{"CAT"}}, {{"dot"}}};
+    std::vector<VoiceRow> rows(4);
+    for (int i = 0; i < 4; ++i) rows[static_cast<size_t>(i)].character = i;
+    const auto exe = exeWith({"Dog", "cat"});
+    int met = 0;
+    const auto columns = [&] {
+        std::vector<int> out;
+        for (const auto& cut : optionsVoiceFaces(rules, *exe, table, rows, [&](int) { return met; }, false, 10, 10)) out.push_back(cut.x / 10);
+        return out;
+    };
+    CHECK(columns() == (std::vector<int>{0, 9, 5, 9}));
+    met = 1;
+    CHECK(columns() == (std::vector<int>{0, 9, 2, 9}));
 }
 
 using Piece = Parts::Piece;
@@ -321,6 +343,7 @@ void indicatorTests() {
 
 void partsTests() {
     namesTests();
+    voiceFacesTests();
     frameTests();
     shapeTests();
     padTests();
