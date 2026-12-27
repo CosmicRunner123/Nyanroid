@@ -37,16 +37,16 @@ namespace {
 constexpr int op(Op o) { return static_cast<int>(o); }
 
 // Variables of CARTAGRA.exe's scripts (0x14023ad60).
-constexpr int32_t kVarMenuInsideBlock = 26037;  // the system menu may be asked for inside a block
-constexpr int32_t kVarNoSystemMenu = 26043;     // the system menu is refused
+constexpr EngineVar kVarMenuInsideBlock{26037};  // the system menu may be asked for inside a block
+constexpr EngineVar kVarNoSystemMenu{26043};     // the system menu is refused
 
 constexpr uint64_t kStick = bits(Key::StickUp, Key::StickDown, Key::StickLeft, Key::StickRight);  // 0xf0000
 
-constexpr int32_t kVarAutoStays = 26003;
-constexpr int32_t kVarNoSigns = 26038;  // with 26003: no sign at the top; alone: neither the one for skipping nor for rewinding
+constexpr EngineVar kVarAutoStays{26003};
+constexpr EngineVar kVarNoSigns{26038};  // with 26003: no sign at the top; alone: neither the one for skipping nor for rewinding
 
-constexpr int32_t kVarOneTextColour = 26014;    // texts read before have no colour of their own
-constexpr int32_t kVarWindowStaysOpen = 26036;  // close() leaves staysOpen and variable26036 alone
+constexpr EngineVar kVarOneTextColour{26014};    // texts read before have no colour of their own
+constexpr EngineVar kVarWindowStaysOpen{26036};  // close() leaves staysOpen and variable26036 alone
 
 // Parts::indicator()'s rows: Kanon.exe 0x140fe0a30, 0x140fe63d0, 0x140febd70, 0x140ff1710.
 enum Sign : int { kSkipSign = 0, kRewindSign = 1, kAutoSign = 2, kJumpSign = 3 };

@@ -34,7 +34,7 @@ constexpr int kRuleWipe = 18;       // WIPE: the old picture goes by a mask pict
 constexpr int kWaves = 19;          // 19 and 20
 constexpr int kMosaicPlain = 35;    // what 36 turns into between two pictures that both cover the screen
 constexpr int kMosaicByPicture = 36;
-constexpr int kFilmsGoOn = 30025;   // CARTAGRA.exe's variable 0x7549
+constexpr EngineVar kFilmsGoOn{30025};   // CARTAGRA.exe's variable 0x7549
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) : c; }
 

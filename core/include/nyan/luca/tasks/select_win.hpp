@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/engine_var.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
@@ -43,7 +44,7 @@ struct SelectWinRules {
     int itemWidth = 0x500, itemHeight = 0x4a;  // an item's own size. Kanon.exe 0x140216980, AIR.exe 0x14021bb8c
     int itemStep = 100;     // from one item to the next, before the page is laid out
     int bottomPlace = 0x28b;  // Options::choicePlace 1: the items end here
-    int systemMenuVariable = 0;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
+    EngineVar systemMenuVariable;  // while this variable is set the system menu's keys do nothing here; 0 = there is none
     bool autoLooksOn = false;    // the auto mode takes the next item that can be chosen if the one under the cursor can't
     // The key for rewinding at a set speed counts the window's clocks for that already here. CARTAGRA.exe 0x14027913f.
     bool countsFastRewind = false;

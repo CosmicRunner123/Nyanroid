@@ -22,8 +22,8 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarSceneRuns = 26019;   // 0x65a3: no task holds the scene (Kanon.exe 0x14015f130)
-constexpr int32_t kVarNoScroll = 26011;    // 0x659b: the picture stays where it is (CARTAGRA.exe, LUNARiA.exe)
+constexpr EngineVar kVarSceneRuns{26019};   // 0x65a3: no task holds the scene (Kanon.exe 0x14015f130)
+constexpr EngineVar kVarNoScroll{26011};    // 0x659b: the picture stays where it is (CARTAGRA.exe, LUNARiA.exe)
 
 constexpr uint64_t kFast = bits(Key::Ctrl, Key::PadR1);  // 0x100000800: ten times as far
 constexpr int kHeldLong = 320;             // ms after which a held cursor key scrolls on

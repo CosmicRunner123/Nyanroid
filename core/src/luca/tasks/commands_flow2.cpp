@@ -35,8 +35,8 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarFilmStarted = 26003;     // MOVIE sets it; the main loop and the message window look at it
-constexpr int32_t kVarFilmStartedToo = 26038;  // the same, for the message window alone
+constexpr EngineVar kVarFilmStarted{26003};     // MOVIE sets it; the main loop and the message window look at it
+constexpr EngineVar kVarFilmStartedToo{26038};  // the same, for the message window alone
 
 // The scene is only what the records say from now on: nothing but one picture, at group 0, index 0. In MOVIE, written out twice.
 void recordsOfOnePicture(Script& script, Context& c, int picture) {
@@ -430,12 +430,13 @@ void ScriptCommands::readFlagsReset() {
 }
 
 // 0x140095c60, CARTAGRA.exe 0x1400edd80. While the first scripts run there is no Script here yet; in the exe its marks are still 0.
+bool ScriptCommands::jumping() { return engine_.hasScript() && script().jumping(); }
 bool ScriptCommands::runningThrough() { return engine_.hasScript() && script().runsQuietly(); }
 
 // ---- values from 24001 on, and the tasks' ------------------------------------------------------------------------------------------
 
 // Kanon.exe 0x1402f4090, CARTAGRA.exe 0x140357a70, LUNARiA.exe 0x1402df970, AIR.exe 0x1402f3dd0.
-int32_t ScriptCommands::gameValue(ScriptVm& /*vm*/, int32_t number) {
+int32_t ScriptCommands::gameValue(ScriptVm& vm, int32_t number) {
     Script& s = script();
     switch (gameValueRulesFor(engine_.game).of(number)) {
         // The developers' command line sets the flags (0x141034f28); there is none here. 0x80 of them or a launch parameter means a
@@ -448,12 +449,26 @@ int32_t ScriptCommands::gameValue(ScriptVm& /*vm*/, int32_t number) {
         case GameValue::Six: return 6;
         case GameValue::MusicIs100001: return engine_.sound->music().id() == 100001 ? 1 : 0;
         case GameValue::RunMode: return s.marks.runMode;
+        // LITBUS_WIN32.exe 0x5137e0.
+        case GameValue::Three: return 3;
+        case GameValue::MatchTable: return matchValue(vm).value_or(0);
+        case GameValue::MatchVariable: {
+            const std::optional<int32_t> value = matchValue(vm);
+            return value ? vm.read(6076 + *value) : 0;
+        }
         case GameValue::PageRestored: return engine_.messageWin().pageRestored ? 1 : 0;
     }
     return 0;
 }
 
-// Empty in the four exes that can be read.
+// What the battles' table says of the fighters in the variables 6073 and 6074; nothing if one of the two is none of the 20.
+std::optional<int32_t> ScriptCommands::matchValue(ScriptVm& vm) {
+    const int32_t column = vm.read(6073), row = vm.read(6074);
+    if (column < 0 || column >= 20 || row < 0 || row >= 20) return {};
+    return games->matchTable(row, column);
+}
+
+// Empty in the exes that can be read.
 void ScriptCommands::setGameValue(ScriptVm& /*vm*/, int32_t /*number*/, int32_t /*value*/) {}
 
 // CARTAGRA.exe 0x1401de760 asks slot 20 of each value (0x1403cc9b0): it takes what it was made with, which is 0 for all six;

@@ -10,7 +10,7 @@ namespace nyan::luca {
 namespace {
 
 constexpr int kBlack = 65001;               // a picture of one colour, made by the engine
-constexpr int32_t kPlayedFromPage = 26015;  // set by ExtraBase::playScene()
+constexpr EngineVar kPlayedFromPage{26015};  // set by ExtraBase::playScene()
 constexpr int kEffects = 24;
 constexpr int kVoices = 4;
 
@@ -24,7 +24,7 @@ Services& checked(Services& services) {
 BackToTitleRules backToTitleRulesFor(LucaGame game) {
     BackToTitleRules rules;
     // LOOPERS.exe and SummerPocketsRB.exe: guess, as in Kanon.exe (their code can't be read).
-    if (game == LucaGame::Cartagra) rules.pageVariable = 30021;
+    if (game == LucaGame::Cartagra) rules.pageVariable = EngineVar{30021};
     return rules;
 }
 
@@ -41,7 +41,7 @@ void BackToTitle::waitForLoader() {
 void BackToTitle::ask() {
     using Question = SceneStage::Question;
     Question question = Question::ToPage;
-    if (rules_.pageVariable != 0 && stage->variable(rules_.pageVariable) != 0) {
+    if (rules_.pageVariable && stage->variable(rules_.pageVariable) != 0) {
         question = Question::ToPageOfVariable;
     } else if (!stage->pageBehind() && stage->variable(kPlayedFromPage) == 0) {
         question = Question::ToTitle;

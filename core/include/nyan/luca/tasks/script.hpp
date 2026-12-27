@@ -25,6 +25,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/task.hpp"
+#include "nyan/luca/tasks/little_busters_games.hpp"
 #include "nyan/luca/texture_store.hpp"
 
 namespace nyan::luca {
@@ -328,6 +329,7 @@ public:
     void scriptBegins(ScriptVm& vm) override;  // in 0x14019ee50 / 0x1401ff290
     void readFlagsReset() override;
     bool runningThrough() override;            // 0x140095c60 / 0x1400edd80
+    bool jumping() override;
     // 0x1402f4090 / 0x140357a70 (U 0x1402df970, A 0x1402f3dd0), by GameValueRules.
     int32_t gameValue(ScriptVm& vm, int32_t number) override;
     void setGameValue(ScriptVm& vm, int32_t number, int32_t value) override;
@@ -460,8 +462,14 @@ public:
 
     const ScriptRules& rules() const { return rules_; }
 
+    // ==== commands_litbus.cpp: what LITBUS_WIN32.exe alone has ===========================================================
+
+    // Its games. Whoever has a real one puts it here before the first frame.
+    std::unique_ptr<LittleBustersGames> games;
+
 private:
     Script& script() const;
+    std::optional<int32_t> matchValue(ScriptVm& vm);
     // MESSAGE's parts, see commands_flow.cpp.
     bool messageMayBegin(Context& c, const ShownText& text, int32_t& voice, int32_t& sounding);
     void messageBegins(Context& c, ShownText& text, const MessageMarks& before, int32_t voice, int32_t sounding);
@@ -693,6 +701,8 @@ public:
     Context& context() { return mainContext; }                              // 0x1414d1db8
     int32_t variable(int32_t number);                                // of the main context: 0x14015e280, 0x1401055e0
     void setVariable(int32_t number, int32_t value);                 // 0x140105a70
+    int32_t variable(EngineVar variable);
+    void setVariable(EngineVar variable, int32_t value);
     // Back over so many jump points; 0: the state that is kept ready counts as one more, and it goes back to that (nothing
     // happens if there is none). False: there is nothing to go back to. LUNARiA.exe 0x140205ce0 | ChapterSelect.
     bool jumpBack(int steps);

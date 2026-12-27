@@ -34,11 +34,11 @@ namespace {
 
 constexpr int op(Op o) { return static_cast<int>(o); }
 
-constexpr int32_t kVarClickWaits = 26018;      // a click while the text is typed does nothing
-constexpr int32_t kVarRestLater = 26020;       // what ends the typing doesn't show the rest: that comes a frame later
-constexpr int32_t kVarEndKeepsVoice = 26027;   // the end of a message doesn't stop the voice
-constexpr int32_t kVarNoSystemMenu = 26043;    // CARTAGRA.exe's: the system menu is refused
-constexpr int32_t kVarMenusAnyTime = 26037;    // the menus open while no message is on show, too
+constexpr EngineVar kVarClickWaits{26018};      // a click while the text is typed does nothing
+constexpr EngineVar kVarRestLater{26020};       // what ends the typing doesn't show the rest: that comes a frame later
+constexpr EngineVar kVarEndKeepsVoice{26027};   // the end of a message doesn't stop the voice
+constexpr EngineVar kVarNoSystemMenu{26043};    // CARTAGRA.exe's: the system menu is refused
+constexpr EngineVar kVarMenusAnyTime{26037};    // the menus open while no message is on show, too
 
 constexpr double kRewindEvery = 12.0;  // frames a held key waits between two steps back: 0x1404a5530
 constexpr int kMenuSound = 2;          // of the system's sounds (0x140154f20 on 0x140f47140 with 2, 1.0, -1, 0)

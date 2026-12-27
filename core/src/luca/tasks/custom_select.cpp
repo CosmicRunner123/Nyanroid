@@ -40,7 +40,7 @@ constexpr float kSwipeBack = 100.0f;      // pixels: 0x1404a57c0, and -100.0 at 
 constexpr double kRewindAgainAfter = 12.0;  // frames the key for rewinding is held: 0x1404a5530
 constexpr uint64_t kLeftRight = 0xa0;
 constexpr uint64_t kDirections = bits(Key::Up, Key::Right, Key::Down, Key::Left);  // 0xf0
-constexpr int32_t kVarNothingBack = 26008;
+constexpr EngineVar kVarNothingBack{26008};
 
 constexpr char16_t kOpen = u'[', kClose = u']', kComma = u',';
 constexpr std::u16string_view kNextItem = u"$d";  // 0x1404846bc

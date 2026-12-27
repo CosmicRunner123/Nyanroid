@@ -43,13 +43,13 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarAutoStays = 26003;       // "go on" doesn't end the auto mode, and its key is off
-constexpr int32_t kVarBehindDialogs = 26019;
-constexpr int32_t kVarRestLater = 26020;
-constexpr int32_t kVarPagesByThemselves = 26025;
-constexpr int32_t kVarKeepsOpen = 26036;
-constexpr int32_t kVarNoSystemMenu = 26043;    // CARTAGRA.exe's: the system menu is refused
-constexpr int32_t kVarOpenFrames = 30013;   // the window opens in so many frames less one; 0 = 20
+constexpr EngineVar kVarAutoStays{26003};       // "go on" doesn't end the auto mode, and its key is off
+constexpr EngineVar kVarBehindDialogs{26019};
+constexpr EngineVar kVarRestLater{26020};
+constexpr EngineVar kVarPagesByThemselves{26025};
+constexpr EngineVar kVarKeepsOpen{26036};
+constexpr EngineVar kVarNoSystemMenu{26043};    // CARTAGRA.exe's: the system menu is refused
+constexpr EngineVar kVarOpenFrames{30013};   // the window opens in so many frames less one; 0 = 20
 
 constexpr float kSwipeAtEnd = 0.6f;        // of a swipe's way: 0x1404a5368
 constexpr double kPagesWithin = 180.0;     // frames since the layout, with variable 26025: 0x1404a5600
@@ -350,7 +350,7 @@ bool MessageWin::layOut(bool restoring) {
     RunMarks& m = script.marks;
     Context& c = script.context();
     const Style& style = *engine_.style;
-    const auto var = [&script](int32_t number) { return script.variable(number); };
+    const auto var = [&script](EngineVar number) { return script.variable(number); };
 
     variable26036 = var(kVarKeepsOpen) != 0;
     typingSpeed = var(kVarTypingSpeed);
@@ -680,7 +680,7 @@ void MessageWin::beginTyping(bool onlyWaits, const std::array<int32_t, 3>& start
     const size_t language = tableLanguage(engine_);
     Text& text = texts[static_cast<int>(language)];
     const int32_t lines = lineCounts[language];
-    const auto var = [&script](int32_t number) { return script.variable(number); };
+    const auto var = [&script](EngineVar number) { return script.variable(number); };
     // At once if a task (+0xdb1) or the script wants it, else at the player's speed.
     const auto usualSpeed = [&] {
         return engine_.tasks->anyTask(TaskRule::PlainMessage) || var(kVarTextAtOnce) != 0 ? 0 : -1;  // 0x14015f1e0

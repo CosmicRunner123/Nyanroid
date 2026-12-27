@@ -59,7 +59,7 @@ void TitleMovie::main() {
     screen.showPicture(TitleLook::kBlack, 0);
     screen.forgetOldPicture();
     screen.keepOldPicture(true, false);
-    engine_.script().setVariable(30023, 0);
+    engine_.script().setVariable(EngineVar{30023}, 0);
     Movie& movie = engine_.movie();
     movie.play(engine_.exe->string(name));  // nothing in a fast run
     while (movie.startedWithParents()) Fiber::yield();

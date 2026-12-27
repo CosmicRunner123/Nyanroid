@@ -13,7 +13,7 @@ namespace nyan::luca {
 struct BackToTitleRules {
     // A script variable that says the scenario was started from a page, 0 = there is none; it goes before all others and
     // only chooses the question (CARTAGRA.exe 0x14021cdd0).
-    int pageVariable = 0;
+    EngineVar pageVariable;
 };
 BackToTitleRules backToTitleRulesFor(LucaGame game);
 

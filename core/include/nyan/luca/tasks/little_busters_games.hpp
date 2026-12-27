@@ -1,0 +1,41 @@
+#pragma once
+
+// The games inside LITBUS_WIN32.exe: the ranking battles, the party's fights, baseball practice, the small games. The script
+// machine only knows their commands; whoever plays them fills these functions. The plain versions answer nothing and hold nothing
+// up, so that the story goes on without them. Addresses are LITBUS_WIN32.exe's.
+//
+// A function that takes a context reads its operands from it (script_ops_litbus.cpp says which) and may stop the frame's run with
+// context.running = false or have the command come again with context.repeat().
+
+#include <cstdint>
+
+namespace nyan::luca {
+
+class Context;
+
+class LittleBustersGames {
+public:
+    virtual ~LittleBustersGames() = default;
+
+    // Variable 24005: the table at 0xa65ab0, 20 fighters by 20, `row` from variable 6074 and `column` from 6073. The caller has
+    // looked that both are 0 to 19.
+    virtual int32_t matchTable(int32_t /*row*/, int32_t /*column*/) const { return 0; }
+
+    // BTFUNC: H the variable for the answer, H function; what follows is by the function (0x515190). Most leave their answer in
+    // the variable.
+    virtual void battleFunction(Context& /*context*/) {}
+    // BATTLE: the operands are cBattle's own (0x56c1a0). The frame's run has ended already.
+    virtual void battle(Context& /*context*/) {}
+    // BT_ACCESSORY_SELECT (0x5164a0): a choice among the things a fighter owns.
+    virtual void chooseAccessory(Context& /*context*/) {}
+    // PTFUNC with the function 0, in the main context alone (0x5c5210).
+    virtual void partyFunction(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
+    // PT (0x595090). The frame's run has ended already.
+    virtual void party(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
+    // GMFUNC: H function (0x515190).
+    virtual void smallGame(Context& /*context*/) {}
+    // LBFUNC: H function (0x515190).
+    virtual void baseball(Context& /*context*/) {}
+};
+
+}  // namespace nyan::luca

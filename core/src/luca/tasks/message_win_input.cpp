@@ -28,11 +28,11 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarAutoStays = 26003;       // "go on" doesn't end the auto mode, and its key is off
-constexpr int32_t kVarNoSaving = 26007;
-constexpr int32_t kVarNothingBack = 26008;
-constexpr int32_t kVarNoSkip = 26013;
-constexpr int32_t kVarBehindDialogs = 26019;
+constexpr EngineVar kVarAutoStays{26003};       // "go on" doesn't end the auto mode, and its key is off
+constexpr EngineVar kVarNoSaving{26007};
+constexpr EngineVar kVarNothingBack{26008};
+constexpr EngineVar kVarNoSkip{26013};
+constexpr EngineVar kVarBehindDialogs{26019};
 
 constexpr double kRewindEvery = 12.0;      // frames a held key waits between two steps back: 0x1404a5530
 constexpr float kSwipeStepEvery = 700.0f;  // ms between two steps of a swipe that is not at its end: 0x1404a58b8
@@ -215,7 +215,7 @@ void MessageWin::frameStartSecond() {
     const Options& options = *engine_.options;
     const double now = engine_.clock->counter();
     const auto ms = [this] { return engine_.clock->time().milliseconds(); };
-    const auto var = [&script](int32_t number) { return script.variable(number); };
+    const auto var = [&script](EngineVar number) { return script.variable(number); };
     const auto useHeld = [&keys](uint64_t which) { keys.use(which & keys.held); };
     const auto hidden = [this] { return engine_.images->lookingAtCg; };
     SelectWin& choice = engine_.selectWin();

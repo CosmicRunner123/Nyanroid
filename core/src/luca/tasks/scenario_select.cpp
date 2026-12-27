@@ -33,7 +33,7 @@ constexpr int kBackground = 60041, kFront = 60042, kEntries = 60043;  // picture
 constexpr std::array<int32_t, 3> kWaysSeen = {12073, 12074, 12075};
 constexpr int32_t kSecondSeen = 12076;
 constexpr int32_t kThirdSeen = 12077;
-constexpr int32_t kScenarioChosen = 26001;  // the script knows by it that it was begun here
+constexpr EngineVar kScenarioChosen{26001};  // the script knows by it that it was begun here
 
 // Where the exe has the scripts' names (0x1403132fc to 0x14031332d).
 constexpr std::array<uint64_t, ScenarioSelect::kScenarios> kScriptNames = {0x140495978, 0x140495988, 0x140495980, 0x140495990};
@@ -277,7 +277,7 @@ void ScenarioSelect::begin() {
     }
     engine_.script().startColour = kStartColours[static_cast<size_t>(std::max(index, 0))];
     SceneCall call;
-    call.variable = kScenarioChosen;
+    call.variable = kScenarioChosen.number;
     call.value = 1;
     call.script = script_;
     call.forGood = true;

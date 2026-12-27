@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/script_expression.hpp"
 
 namespace nyan::luca {
 
@@ -23,6 +24,12 @@ int32_t times(int32_t a, int32_t b) { return wrap(bits(a) * bits(b)); }
 bool showsSomething(int command) {
     return command == -1 || command == 0 || command == 28 || command == 36 || command == 43 || command == 45 ||
            (command >= 53 && command <= 107) || command == 130;
+}
+
+// The same in LITBUS_WIN32.exe (0x488fe0), whose commands have other numbers.
+bool showsSomethingEarly(int command) {
+    return command == -1 || command == 0 || command == 1 || command == 31 || command == 35 || command == 37 ||
+           (command >= 42 && command <= 78);
 }
 
 char16_t lower(char16_t c) { return c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 0x20) : c; }
@@ -432,8 +439,8 @@ GameValue GameValueRules::of(int32_t number) const {
         case 24001: return GameValue::LaunchFlags;
         case 24002: return GameValue::Demo;
         case 24003: return GameValue::SkipA;
-        case 24004: return GameValue::SkipB;
-        case 24005: return GameValue::Six;
+        case 24004: return fourth;
+        case 24005: return fifth;
         case 24006: return sixth;
         case 24007: return seventh;
         default: return GameValue::None;
@@ -444,6 +451,9 @@ GameValueRules GameValueRules::kanon() { return {GameValue::MusicIs100001, GameV
 GameValueRules GameValueRules::cartagra() { return {}; }
 GameValueRules GameValueRules::lunaria() { return {GameValue::PageRestored, GameValue::None}; }
 GameValueRules GameValueRules::air() { return {}; }
+GameValueRules GameValueRules::littleBusters() {  // LITBUS_WIN32.exe 0x5137e0
+    return {GameValue::MatchVariable, GameValue::None, GameValue::Three, GameValue::MatchTable};
+}
 
 // Fitted, not checked in LOOPERS.exe: its one script that reads 24006 leaves a sound out when it is set, right after the
 // text before it, which is what LUNARiA's scripts do with theirs.
@@ -459,6 +469,7 @@ GameValueRules gameValueRulesFor(LucaGame game) {
         case LucaGame::Air: return GameValueRules::air();
         case LucaGame::Loopers: return GameValueRules::loopers();
         case LucaGame::SummerPocketsRB: return GameValueRules::summerPockets();
+        case LucaGame::LittleBusters: return GameValueRules::littleBusters();
         default: return GameValueRules::kanon();
     }
 }
@@ -493,7 +504,10 @@ void ScriptMachine::boot() {
     strings = ScriptStrings(counts_, dialect_);
     strings.names = names;
     tables = {};
-    for (const std::string_view name : {"_VARSTR", "_SPLINE", "_SHAKELIST", "_COLORBG", "_SCISSOR_TRIANGLELIST"}) runFile(name);
+    static constexpr std::array<std::string_view, 5> kScripts = {"_VARSTR", "_SPLINE", "_SHAKELIST", "_COLORBG", "_SCISSOR_TRIANGLELIST"};
+    for (const std::string_view name : dialect_.tableScripts.empty() ? std::span<const std::string_view>(kScripts) : dialect_.tableScripts) {
+        runFile(name);
+    }
 }
 
 void ScriptMachine::resetReadFlags() {
@@ -528,10 +542,26 @@ void ScriptVm::reset() {
 
 bool ScriptVm::load(std::string_view name, bool setUp) {
     const int number = machine_->scripts().numberOf(name);
+    if (machine_->dialect().simpleLoads) return loadPlainly(number);
     return number >= 0 && load(number, setUp);
 }
 
+// LITBUS_WIN32.exe 0x490880 by name, 0x4907a0 by number. Without such a script the one before goes on.
+bool ScriptVm::loadPlainly(int number) {
+    bool found = number >= 0;
+    if (found && (number != number_ || !script_)) {
+        number_ = number;
+        script_ = machine_->scripts().script(number);
+        found = script_ != nullptr;
+    }
+    if (!started) position = next = 0;
+    notAtEnd = started = true;
+    if (!script_) running = false;
+    return found;
+}
+
 bool ScriptVm::load(int number, bool setUp) {
+    if (machine_->dialect().simpleLoads) return loadPlainly(number);
     if (number >= 0 && number != number_) {
         std::shared_ptr<const ScriptFile> file = machine_->scripts().script(number);
         if (!file) return false;
@@ -573,22 +603,25 @@ void ScriptVm::leaveText() {
 }
 
 int ScriptVm::fetch() {
-    if (textPending && position != next && next >= 0) leaveText();
+    const ScriptDialect& dialect = machine_->dialect();
+    const int32_t least = dialect.simpleLoads ? 1 : 0;
+    if (textPending && position != next && next >= least) leaveText();
     while (true) {
-        if (next >= 0) position = next;
+        if (next >= least) position = next;
         if (!script_ || position >= script_->size()) {
             notAtEnd = false;
             return command_ = ScriptInstruction::kEnd;
         }
         instruction_ = script_->at(position);
-        command_ = static_cast<int>(machine_->dialect().op(instruction_.command));
+        command_ = static_cast<int>(dialect.op(instruction_.command));
         if (instruction_.hasLine()) line = instruction_.line;
         hasTextNumber = textPending = instruction_.hasTextNumber();
         if (hasTextNumber) textNumber = lastTextNumber = instruction_.textNumber;
         canStopJump = instruction_.canStopJump();
         next = instruction_.next;
-        operands_ = OperandReader(instruction_.operands, machine_->dialect());
-        if (host().runningThrough() || read(kVarReadingAhead) == 0 || showsSomething(command_)) return command_;
+        operands_ = OperandReader(instruction_.operands, dialect);
+        if (host().runningThrough() || read(kVarReadingAhead) == 0) return command_;
+        if (dialect.looksAtOlderList ? showsSomethingEarly(instruction_.command) : showsSomething(command_)) return command_;
     }
 }
 
@@ -615,8 +648,10 @@ void ScriptVm::returnFromCall() {
     if (number_ != call.script) load(call.script);
     position = next = call.position;
     // A state from another build of the script: the place is looked for by the call's own number.
-    const std::shared_ptr<const ScriptFile> file = machine_->scripts().script(call.script);
-    if (call.buildTime != buildTime || call.fileValue != (file ? file->fileValue() : 0)) {
+    // LITBUS_WIN32.exe knows it by the count of builds alone.
+    const bool counts = machine_->dialect().simpleLoads;
+    const std::shared_ptr<const ScriptFile> file = counts ? nullptr : machine_->scripts().script(call.script);
+    if (counts ? call.buildTime != buildTime : call.buildTime != buildTime || call.fileValue != (file ? file->fileValue() : 0)) {
         const int32_t found = findCall(number_, call.id);
         if (found >= 0) position = next = found;
     }
@@ -640,12 +675,32 @@ int32_t ScriptVm::value(int32_t missing) {
     const ScriptExpression e = operands_.expression();
     switch (e.kind) {
         case ScriptExpression::Kind::Number: return e.number;
-        case ScriptExpression::Kind::Text: return evaluate(e.text.str());
+        case ScriptExpression::Kind::Text: return machine_->dialect().twoRanks ? evaluatePlain(e.text.utf8()) : evaluate(e.text.str());
         default: return missing;
     }
 }
 
-std::u16string ScriptVm::expandedText() { return expand(operands_.textToExpand().str()); }
+std::u16string ScriptVm::expandedText() {
+    const ScriptText text = operands_.textToExpand();
+    return machine_->dialect().stringsFromZero ? expandNumbers(text.str()) : expand(text.str());
+}
+
+// "$3" stands for the string that variable 3 holds, 1 and 2 for the player's names (LITBUS_WIN32.exe 0x491ab0, 0x469f80 and
+// 0x490cb0, in 0x4894a0's case 20).
+std::u16string ScriptVm::expandNumbers(std::u16string_view text) {
+    std::u16string out;
+    Cursor in(text);
+    while (!in.atEnd()) {
+        const char16_t c = in.take();
+        if (c == u'$') out += strings.get(in.number(10), 0);
+        else out += c;
+    }
+    return out;
+}
+
+int32_t ScriptVm::evaluatePlain(std::string_view text) {
+    return evaluateTwoRanks(text, [this](int32_t number) { return read(number); }, [this](const char* what) { host().log(what); });
+}
 
 // A variable's number; below 0 an expression follows, and the number is added to its value.
 int32_t ScriptVm::variableOperand() {
@@ -663,6 +718,7 @@ void ScriptVm::write(int32_t number, int32_t value) {
 }
 
 int32_t ScriptVm::evaluate(std::u16string_view text) {
+    if (machine_->dialect().twoRanks) return evaluatePlain(utf16ToUtf8(text));
     Cursor in(text);
     return Evaluator(*this, in).run();
 }
@@ -729,7 +785,17 @@ void ScriptVm::run() {
 void ScriptVm::setString() {
     const ScriptDialect& dialect = machine_->dialect();
     const VariableCounts& counts = machine_->counts();
-    const int32_t variable = operands_.i16(), kind = operands_.i16();
+    const int32_t variable = operands_.i16();
+    if (dialect.stringsFromZero) {  // LITBUS_WIN32.exe 0x4894a0, case 11
+        if (variable >= counts.stringVariables) return host().log("VARSTR: no string variable " + std::to_string(variable));
+        for (int language = 0; variable >= 0 && language < dialect.languages; ++language) {
+            std::array<int32_t, 3>& numbers = strings.choice(variable).numbers;
+            const int32_t string = operands_.i16(-1);
+            numbers[static_cast<size_t>(language)] = string != -1 ? string : language > 0 ? numbers[0] : 0;
+        }
+        return;
+    }
+    const int32_t kind = operands_.i16();
     const auto isChoice = [&](int32_t n) { return n >= 1 && n <= counts.stringVariables && n < StringVariables::kChoices; };
 
     if (isChoice(variable)) {  // it holds the number of a constant string
@@ -806,18 +872,19 @@ void ScriptVm::setConstantString() {
     int script = 0;
     if (machine_->dialect().stringsByScript) script = machine_->scripts().numberOf(utf16ToUtf8(expandedText()));
     const int32_t string = operands_.i16();
+    if (machine_->dialect().stringsFromZero && (string < 0 || string >= machine_->counts().constantStrings)) return;
     std::vector<std::u16string> texts;
     for (int i = 0; i < (machine_->dialect().stringsByScript ? 3 : 1); ++i) texts.push_back(operands_.text().str());
     machine_->strings.setConstant(script, string, std::move(texts));
 }
 
 float ScriptVm::toScreenX(float x) {
-    const int width = isMain() ? static_cast<int16_t>(read(kVarScreenWidth)) : machine_->screenWidth();
+    const int width = isMain() || machine_->dialect().fixedSize ? static_cast<int16_t>(read(kVarScreenWidth)) : machine_->screenWidth();
     return static_cast<float>(machine_->screenWidth()) * x / static_cast<float>(width);
 }
 
 float ScriptVm::toScreenY(float y) {
-    const int height = isMain() ? static_cast<int16_t>(read(kVarScreenHeight)) : machine_->screenHeight();
+    const int height = isMain() || machine_->dialect().fixedSize ? static_cast<int16_t>(read(kVarScreenHeight)) : machine_->screenHeight();
     return static_cast<float>(machine_->screenHeight()) * y / static_cast<float>(height);
 }
 
@@ -900,6 +967,14 @@ bool ScriptVm::runOwn() {
             }
             std::u16string script;
             int32_t label = -1;
+            if (machine_->dialect().plainOnGoto) {
+                for (int32_t i = 0; i <= index; ++i) {
+                    label = in.atEnd() ? 0 : in.label();
+                    if (label == 0 && in.atEnd()) break;  // nothing but zeros would come
+                }
+                if (label > 0) next = label;
+                return true;
+            }
             for (int32_t i = 0; i <= index; ++i) {
                 script = expandedText();
                 label = in.label(-1);
@@ -923,7 +998,17 @@ bool ScriptVm::runOwn() {
                 stop();
             }
             return true;
-        case Op::RETURN: case Op::FARRETURN: returnFromCall(); return true;
+        case Op::RETURN: case Op::FARRETURN:
+            if (machine_->dialect().returnForgets) {
+                if (in.i16() < 0) {
+                    variables.callDepth = 0;
+                    return true;
+                }
+                // A jump that comes out of the scenario ends here, as at END.
+                if (variables.callDepth == 0 && isMain() && host().jumping() && host().atEnd(*this)) return true;
+            }
+            returnFromCall();
+            return true;
         case Op::JUMP: {
             const std::u16string script = expandedText();
             leaveText();
@@ -934,14 +1019,25 @@ bool ScriptVm::runOwn() {
             position = next;
             ++jumps;
             textNumber = lastTextNumber = -1;
+            if (machine_->dialect().jumpEndsRun && !host().jumping()) running = false;
             return true;
         }
         case Op::FARCALL: {
+            const bool early = machine_->dialect().farCallFirst != 20001;
             const int32_t id = in.i16();
-            const std::u16string script = expandedText();
+            const std::u16string script = early ? in.utf8Text().str() : expandedText();
             const int32_t label = in.label();
             push(id);
-            for (int32_t i = 0; i < machine_->counts().parameters; ++i) {
+            if (early) {  // LITBUS_WIN32.exe in 0x515190: worked out at the new depth, all before the first is written
+                std::vector<int32_t> values;
+                while (values.size() < 10) {
+                    const ScriptExpression e = in.expression();
+                    if (e.kind == ScriptExpression::Kind::Missing) break;
+                    values.push_back(evaluatePlain(e.text.utf8()));
+                }
+                for (size_t i = 0; i < values.size(); ++i) write(machine_->dialect().farCallFirst + static_cast<int32_t>(i), values[i]);
+            }
+            for (int32_t i = 0; !early && i < machine_->counts().parameters; ++i) {
                 const int32_t v = value(kNone);
                 if (v == kNone) break;
                 write(20001 + i, v);
@@ -971,7 +1067,21 @@ bool ScriptVm::runOwn() {
         }
 
         // ---- tables for the rest of the engine
+        case Op::TALKNAME_SET: {
+            const int32_t number = in.i16();
+            machine_->tables.talkNames[number] = in.text().str();
+            return true;
+        }
         case Op::ARFLAGSET: {
+            if (machine_->dialect().flagSetsAsList) {
+                const int32_t before = in.i16(), scripts = in.i16();
+                for (int32_t i = 1; i <= scripts; ++i) {
+                    std::array<int32_t, 4> counts{};
+                    for (int32_t& n : counts) n = in.i16();
+                    machine_->readFlags.add(before + i, counts);
+                }
+                return true;
+            }
             const int32_t script = in.i16();
             if (script > 0) {
                 std::array<int32_t, 4> counts{};

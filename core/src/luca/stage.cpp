@@ -67,6 +67,8 @@ public:
     void resetScript() override { ctx().reset(); }
     int32_t variable(int32_t number) override { return e.script().variable(number); }
     void setVariable(int32_t number, int32_t value) override { e.script().setVariable(number, value); }
+    int32_t variable(EngineVar variable) override { return e.script().variable(variable); }
+    void setVariable(EngineVar variable, int32_t value) override { e.script().setVariable(variable, value); }
     void startScript(std::string_view name, std::string_view label) override {
         Script& s = e.script();
         s.openingAsked = 0;

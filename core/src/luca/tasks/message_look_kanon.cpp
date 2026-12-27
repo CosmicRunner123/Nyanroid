@@ -41,7 +41,7 @@ enum Button { kMenu = 0, kSkip = 1, kAuto = 2, kVoice = 3 };
 
 constexpr int kSwitchSound = 4;
 
-constexpr int32_t kVarNoButtons = 26019;
+constexpr EngineVar kVarNoButtons{26019};
 
 // Speakers whose names stand on another plate than the usual one, because they are long or because of the plate's picture: where the
 // exe has the names. In another build they lie elsewhere, and the plate is the usual one.

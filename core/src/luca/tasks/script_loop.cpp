@@ -41,9 +41,9 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarLinesOnly = 26021;      // a scene is only looked through
-constexpr int32_t kVarScriptWidth = 30001;    // the size the scripts count in
-constexpr int32_t kVarScriptHeight = 30002;
+constexpr EngineVar kVarLinesOnly{26021};      // a scene is only looked through
+constexpr EngineVar kVarScriptWidth{30001};    // the size the scripts count in
+constexpr EngineVar kVarScriptHeight{30002};
 constexpr int kWhite = 65000, kBlack = 65001;  // pictures without a file
 constexpr size_t kCommandStack = 0x80000;
 constexpr int kChoiceGroupNumbers = 6000;     // the size of 0x140b9def0
@@ -648,6 +648,8 @@ void Script::onEnd() {
 // Kanon.exe 0x14015e280 and 0x1401055e0, 0x140105a70: a variable of the main context, for the other tasks.
 int32_t Script::variable(int32_t number) { return mainContext.read(number); }
 void Script::setVariable(int32_t number, int32_t value) { mainContext.write(number, value); }
+int32_t Script::variable(EngineVar variable) { return mainContext.read(variable); }
+void Script::setVariable(EngineVar variable, int32_t value) { mainContext.write(variable, value); }
 // The auto mode that begins by itself counts from here (0x140f396a0).
 void Script::noteInput() { sinceInput.restart(engine_.clock->time().milliseconds()); }
 
