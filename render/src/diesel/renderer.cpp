@@ -1915,16 +1915,16 @@ bool Renderer::madeAlready(TargetTexture& tt, const diesel::RenderTarget& t, con
     return false;
 }
 
-// A frame's targets that nothing visible shows, and that need nothing but files and each other, are put
-// off: a later frame mostly draws them anew. What the frame would have drawn in them is kept, for when
-// something comes to want the picture (settleTargets, readTarget, a picture between two frames).
-// (An item that is not drawn: its pictures are loaded, and stay in use, as if it were.)
+// An item that is not drawn: its pictures are loaded, and stay in use, as if it were.
 void Renderer::usePictures(const diesel::DrawItem& d) {
     if (d.kind == diesel::DrawItem::Kind::Texture) itemTexture(d);
     if (!d.transitionRule.empty()) texture(d.transitionRule);
     if (d.dither && !d.ditherTexture.empty()) texture(d.ditherTexture);
 }
 
+// A frame's targets that nothing visible shows, and that need nothing but files and each other, are put
+// off: a later frame mostly draws them anew. What the frame would have drawn in them is kept, for when
+// something comes to want the picture (settleTargets, readTarget, a picture between two frames).
 std::set<uint32_t> Renderer::putOff(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
     using Kind = diesel::DrawItem::Kind;
     std::set<uint32_t> off;
