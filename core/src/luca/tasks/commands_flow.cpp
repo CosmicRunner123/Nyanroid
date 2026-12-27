@@ -1498,7 +1498,9 @@ void ScriptCommands::sound(Context& c) {
             // CARTAGRA.exe has one more: the frames before it starts (0x1402e9db0).
             const int32_t delay = c.machine().dialect().vibrationMore ? in.i16() : 0;
             if (strength != 0.0f && !sounds.moment.skipB) {
-                padRumble(strength, frames, loops, pause, delay);
+                // Four frames at least there (0x1401f6eca), also when the script gives no length.
+                const int32_t least = c.machine().dialect().vibrationMore ? 4 : frames;
+                padRumble(strength, std::max(frames, least), loops, pause, delay);
                 break;
             }
             padRumbleStop();
