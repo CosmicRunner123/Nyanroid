@@ -65,6 +65,7 @@ ScriptRules cartagraScript() {
     r.voiceWaitsForFastRewind = true;
     r.lineEndUsesRewindInput = true;
     r.tasksFirstAfterJump = true;
+    r.colour0RaisesNoCover = true;
     r.showsWithoutDrawInJump = true;
     r.looksRememberEachTask = true;
     r.restoreLooksAtFlip = true;

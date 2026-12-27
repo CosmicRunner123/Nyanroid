@@ -718,11 +718,12 @@ void channelTests() {
     }
     {
         // The end of a voice: at 6144 samples before the end it is over for the channel, and it fades out over the time
-        // of 3072 samples, from the volume the same player's last fade to a stop had begun with.
+        // of 3072 samples, from the volume the same player's last fade to a stop had begun with. The clock it goes by is
+        // 125 ms ahead of the sound.
         Table t;
         SoundChannel& voice = t.player.voice(0);
         t.run(voice, 1);
-        t.go(872);
+        t.go(747);
         CHECK_EQ(t.fake.volume(1), 28800 + 1920);
         CHECK(voice.busy());
         t.go(1);
@@ -745,7 +746,7 @@ void channelTests() {
         t.player.settings.master = 0x4000;
         t.run(voice, 3);
         CHECK_EQ(t.fake.volume(3), 16384);
-        t.go(873);
+        t.go(748);
         CHECK_EQ(t.fake.volume(3), 30720);
         t.go(16);
         CHECK_EQ(t.fake.volume(3), 23040);
@@ -755,6 +756,21 @@ void channelTests() {
         t.run(t.player.effect(0), 200001);
         t.go(3999);
         CHECK_EQ(t.fake.volume(200001), 6144);
+    }
+    for (const bool vibrates : {false, true}) {
+        // A sound with a gain above 0 makes the pad vibrate as it starts, in CARTAGRA.exe only.
+        Table t(vibrates ? SoundRules::cartagra() : SoundRules::air());
+        int times = 0;
+        t.player.vibrates = [&] { ++times; };
+        t.run(t.player.effect(0), 200001);
+        CHECK_EQ(times, 0);
+        CHECK(t.player.effect(1).play({.id = 200002, .gain = 0.5f}));
+        t.go();
+        t.go();
+        CHECK_EQ(times, vibrates ? 1 : 0);
+        CHECK(t.player.effect(2).play({.id = 200003, .gain = -1.0f}));
+        t.go();
+        CHECK_EQ(times, vibrates ? 1 : 0);
     }
 }
 
@@ -1354,6 +1370,16 @@ void movieTests() {
     CHECK(close(movieGain(m), 5155.0 / 32767 * 0.9375));
     m.fadeAlpha = 51;
     CHECK(close(movieGain(m), 4124.0 / 32767 * 0.9375));
+    {   // The fade out comes first, then the task's own: each cuts off what is behind the point.
+        MovieLevel small = m;
+        small.operand = 5.0f / 32768.0f;
+        small.quarterDb.reset();
+        small.variable = 0;
+        small.music = small.musicDefault;
+        small.fade = 0x4000;
+        small.fadeAlpha = 128;
+        CHECK(close(movieGain(small), 1.0 / 32767 * 0.9375));
+    }
     m.fadeAlpha = 255;
     CHECK_EQ(movieGain(m), 0.0f);
     m = {};

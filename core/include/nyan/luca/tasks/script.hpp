@@ -41,6 +41,9 @@ struct ScriptRules {
     // The first step of a rebuild waits until every picture of the records is in memory, and it ends the screen's change
     // whenever one runs, not only one that opens. All but Kanon.exe: 0x14025e6d0, LUNARiA.exe 0x1401f68a0, AIR.exe 0x1401ff430.
     bool rebuildWaitsForPictures = false;
+    // A start colour of 0 (what the title's entries give) raises no cover, and a skip does not finish the one there is.
+    // CARTAGRA.exe alone, 0x14025ccc6 and 0x14025cf3e; it is not seen, for its title has gone black by then.
+    bool colour0RaisesNoCover = false;
 
     // ---- commands
     // The state to save is prepared again at every message with the mark "wait", even if one is ready. CARTAGRA.exe alone,

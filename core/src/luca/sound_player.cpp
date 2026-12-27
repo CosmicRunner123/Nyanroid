@@ -13,6 +13,9 @@ namespace {
 
 constexpr float kPerFull = 1.0f / 32768.0f;
 constexpr int64_t kTail = 0x1800;  // samples; see SoundPlayer
+// The clock of the exe's sound device is this far ahead of the sound (ms): Kanon.exe 0x140298f97 and 0x1402991a3,
+// CARTAGRA.exe 0x1402fd3df, LUNARiA.exe 0x1402884ec, AIR.exe 0x14029930f.
+constexpr double kDeviceAhead = 125.0;
 
 // Frames of 1/60 s in milliseconds, as the exe computes them everywhere.
 int frameMs(int frames) { return frames * 1000 / 60; }
@@ -535,6 +538,7 @@ void SoundChannel::step() {
                 now_.delayMs = 0;
             }
             if (!startCodec()) return;
+            if (player_.rules_.gainVibrates && 0.0f < now_.gain && player_.vibrates) player_.vibrates();
             step_ = 3;
         }
     }
@@ -739,7 +743,7 @@ void SoundChannel::tick() {
         }
         bool over = c.state < 0;
         if (c.state == 11 && c.file.fadeTail && !c.loop && c.stop != 2 && kTail <= c.tags.samples) {
-            const double ms = std::max(0.0, c.play.elapsed(f.now));
+            const double ms = std::max(0.0, c.play.elapsed(f.now) + kDeviceAhead);
             const int64_t played = static_cast<int64_t>(static_cast<double>(c.tags.sampleRate) * ms / 1000.0);
             if (c.tags.samples - kTail < played && 0 < c.tags.channels && 0 < c.tags.sampleRate) {
                 c.stop = 2;  // stopFrom stays what it was
@@ -1534,10 +1538,10 @@ float movieGain(const MovieLevel& m) {
     if (m.quarterDb) v = static_cast<int>(quarterDbGain(*m.quarterDb) * static_cast<float>(v));
     const int32_t shifted = static_cast<int32_t>(static_cast<uint32_t>(v) << 15);
     v = static_cast<int>(static_cast<float>(shifted / m.musicDefault) * m.operand);
-    if (0 <= m.fade) v = v * m.fade / 32768;
     if (0 <= m.fadeAlpha) {
         v = static_cast<int>((static_cast<float>(255 - m.fadeAlpha) / 255.0f) * static_cast<float>(v));
     }
+    if (0 <= m.fade) v = v * m.fade / 32768;
     v = std::min(v, 0x7fff);
     return (static_cast<float>(v) / 32767.0f) * static_cast<float>(m.master) * kPerFull;
 }
