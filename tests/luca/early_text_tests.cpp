@@ -1,10 +1,16 @@
 // Text of LITBUS_WIN32.exe: the early layout (0x475630), its kerning (0x44b2b0) and the pass that puts names and values into a
 // text (0x474d30), on made-up fonts and strings. What is expected here is what the exe's own functions gave.
 
+#include <cstring>
 #include <string>
+#include <vector>
 
 #include "check.hpp"
 #include "early_text_cases.hpp"
+#include "nyan/luca/config_file.hpp"
+#include "nyan/luca/draw.hpp"
+#include "nyan/luca/font_store.hpp"
+#include "nyan/luca/text_object.hpp"
 
 namespace luca_tests {
 
@@ -102,6 +108,77 @@ void fontFiles() {
     CHECK_EQ(static_cast<int>(f.advance[f.glyphs[u'W']]), 21);               // never more than one wider than the size
 }
 
+// What the exe draws for one character of 30 pixels at 100, 50 and for a keyword, offsets from there (0x47f360).
+void lineDrawing() {
+    Canvas canvas(1280, 720, DrawRules::kanon());
+    Services services;
+    services.game = LucaGame::LittleBusters;
+    services.width = 1280, services.height = 720;
+    services.canvas = &canvas;
+    Options options;
+    options.windowTransparency = 0;
+    services.options = &options;
+    Texture sheet;
+    sheet.id = 7, sheet.width = sheet.height = 1024, sheet.format = kFormatAlpha;
+    TextFonts fonts = early_cases::fonts();
+    for (const TextFont& f : fonts.list(TextFonts::kMain)) const_cast<TextFont&>(f).sheet = &sheet, const_cast<TextFont&>(f).columns = 1024 / f.cell;
+    FontStore store(services);
+    store.defaults = early_cases::defaults();
+    store.use(fonts);
+    services.fonts = &store;
+
+    struct Mark {
+        float x, y;
+        uint32_t color;
+        bool operator==(const Mark&) const = default;
+    };
+    const auto drawn = [&](std::u16string_view text, int8_t style, int alpha) {
+        canvas.beginPass(nullptr);
+        Text t(services);
+        t.create(900, 5, 100);
+        t.baseSize = 30;
+        t.clear();
+        t.setRawText(text);
+        t.setStyle(style, 0xff102030);
+        TextLine& l = t.line(0);
+        l.x = 100, l.top = 50.0f;
+        t.drawLine(l, alpha, false);
+        canvas.flushGlyphs();
+        canvas.endPass();
+        std::vector<Mark> out;
+        for (const DrawPass& pass : canvas.takePasses())
+            for (const DrawCommand& c : pass.commands) {
+                if (c.kind != DrawCommand::Kind::Draw) continue;
+                for (uint32_t i = 0; i < c.count; ++i) {
+                    if (c.pair == kPairFill) {
+                        FillVertex v;
+                        std::memcpy(&v, pass.vertices.data() + c.offset, sizeof v);
+                        out.push_back({v.x - 100, v.y - 50, v.color});
+                    } else {
+                        TextureVertex v;
+                        std::memcpy(&v, pass.vertices.data() + c.offset + i * 4 * sizeof v, sizeof v);
+                        out.push_back({v.x - 100, v.y - 50, v.color});
+                    }
+                }
+            }
+        return out;
+    };
+    const uint32_t weak = 0x17102030, dark = 0x45102030;
+    CHECK(drawn(u"\u4e02", Text::kShadow, 200) ==
+          (std::vector<Mark>{{3, 3, weak}, {2, 3, dark}, {1, 2, dark}, {4, 2, weak}, {2, 4, weak}, {4, 4, weak}, {2, 0, dark}, {-1, 2, dark}, {-2, 2, dark}, {0, -1, dark}, {2, 2, 0x41102030}, {0, 0, 0xc8ffffff}}));
+    CHECK_EQ(drawn(u"\u4e02", Text::kOutline, 200).size(), 25u);
+    CHECK_EQ(drawn(u"\u4e02", Text::kGlow, 200).size(), 9u);
+    CHECK(drawn(u"\u4e02", 0, 200) == (std::vector<Mark>{{0, 0, 0xc8ffffff}}));
+    // A keyword is underlined when the player wants that, and glows while it is selected.
+    CHECK_EQ(drawn(u"$K7\u4e02$K0", 0, 200).size(), 1u);
+    store.keywords.marked = true;
+    CHECK(drawn(u"$K7\u4e02$K0", 0, 200) == (std::vector<Mark>{{0, 0, 0xc8ffffff}, {0.5f, 30.5f, 0xc8ffffff}}));
+    store.keywords.chosen = 7, store.keywords.glow = 200, store.keywords.colour = 0xff50ffff;
+    const std::vector<Mark> glowing = drawn(u"$K7\u4e02$K0", 0, 200);
+    CHECK_EQ(glowing.size(), 19u);
+    CHECK(glowing.size() > 16 && glowing[0] == (Mark{-1, 0, 0xc850ffff}) && glowing[16] == (Mark{-1, 30, 0x9c50ffff}));
+}
+
 }  // namespace
 
 void earlyTextTests() {
@@ -111,6 +188,7 @@ void earlyTextTests() {
     layoutPlain();
     layoutSums();
     filling();
+    lineDrawing();
 }
 
 }  // namespace luca_tests

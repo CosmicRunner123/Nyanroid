@@ -77,6 +77,15 @@ struct StringLook {
     static StringLook four(float size, const std::array<uint32_t, 4>& colors) { return {size, size, colors, true}; }
 };
 
+// How the keywords in a text ($K) look in LITBUS_WIN32.exe; every text box shares it.
+struct KeywordLook {
+    bool marked = false;        // 0x88e5a8, a setting: they are underlined
+    int chosen = 0;             // 0x9be2c4: the one the player has selected, which glows; 0 = none
+    int glow = 0;               // 0x9be2c0: how strongly, to 255
+    uint32_t colour = 0xffffffff;      // of the glow: that of texts already read (slot 0 of cDefine)
+    uint32_t textColour = 0xffffffff;  // of the selected keyword itself (0xf5e934)
+};
+
 class FontStore {
 public:
     explicit FontStore(Services& services);
@@ -126,6 +135,7 @@ public:
     // 0x1401758f0, CARTAGRA.exe 0x140023980); the message log does (`choiceMoves`, MessageLog::atRest(), in 0x140175b90,
     // CARTAGRA.exe 0x1400239e0).
     std::function<bool()> skips, logMoves, choiceMoves;
+    KeywordLook keywords;
     // How much lower lines of text are drawn while the scene is moved as a whole: Kanon.exe 0x140b9d67c, CARTAGRA.exe
     // 0x140be08a0, LUNARiA.exe 0x140ba2cc8, AIR.exe 0x140ba8088, which is ImageWorld::shiftY (image_layer.hpp).
     const float* sceneShift = nullptr;

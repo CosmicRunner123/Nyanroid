@@ -450,6 +450,7 @@ std::unique_ptr<LogVoiceStage> makeStage(Engine& engine) {
     // What every text is filled with unless it says otherwise (cText +0x2e8, which 0x140161e30 points to 0x1414d1db8).
     engine.fonts->fill.variable = [&engine](int number, int language) { return engine.script().context().strings.get(number, language); };
     engine.fonts->fill.value = [&engine](std::u16string_view expression) { return engine.script().context().evaluate(expression); };
+    engine.fonts->fill.variableValue = [&engine](int number) { return engine.script().context().read(number); };
     // (The two menus are made after this; no text is drawn before them.)
     engine.fonts->skips = [&engine] { return engine.script().rewindGoesOn(); };
     engine.fonts->logMoves = [&engine] { return engine.systemMenu().atRest(); };
