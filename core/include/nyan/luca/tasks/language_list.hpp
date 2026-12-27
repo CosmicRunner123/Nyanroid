@@ -1,7 +1,9 @@
 #pragma once
 
 // The small window over the options in which the player ticks the languages the language key goes through (class
-// task::cLanguageList, Kanon.exe vtable 0x1404998b8, object 0x141651510; a child of the options). CARTAGRA.exe has none.
+// task::cLanguageList, Kanon.exe vtable 0x1404998b8, object 0x141651510; a child of the options). CARTAGRA.exe has the class,
+// too (vtable 0x1405093d0, object 0x1417c5680, MAIN 0x140360850), but nothing except the object's making and unmaking names it:
+// the window can't be opened there.
 
 #include <array>
 #include <string>
