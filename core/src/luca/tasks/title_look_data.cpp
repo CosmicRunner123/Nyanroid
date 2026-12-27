@@ -12,7 +12,7 @@
 //        fragments and the three lines of the extras; the page's own sounds.
 //   TODO SummerPocketsRB.exe: the motion behind the entries (the game's task TitleShowAnime and two moving pictures; the script
 //        behind a new game keeps how far the player is in variable 6003: 0, 1, 2, probably for that), the last row of the
-//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported), the band of light.
+//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported).
 
 #include <algorithm>
 #include <string>
@@ -57,7 +57,7 @@ struct DataTitleRules {
 
     std::vector<Placed> back;      // from the lowest up; the first one is the picture MAIN waits for
     int underEntries = 0;          // a band as wide as the screen, at the entries' height; 0 = none
-    int underHeight = 0;           // it is a strip that is drawn as wide as the screen, so high; 0 = as it is
+    uint32_t underLight = 0;       // instead of the band: a rectangle of this colour that fades out at both sides
     int overEntries = 0;           // the same, drawn over them
     int sheet = 0;                 // the entries
     int overSheet = 0;             // the look under the cursor, if it has a sheet of its own
@@ -88,14 +88,14 @@ DataTitleRules loopersTitleRules() {
     DataTitleRules r;
     r.back = {
         {60049, 0, 0},      // Data: as large as the screen
-        {60050, 360, 135},  // guess: Kanon.exe's place (240, 90) on a screen 1.5 times as large
+        {60050, 368, 644},  // fitted, to within 4: a small picture of the title in the game's own manual; in the middle of the screen
     };
     r.underEntries = 60052;
     r.overEntries = 60053;
     r.sheet = 60051;
     r.overRows = 1;      // Data: the sheet has two rows
     r.entryHeight = 114;  // Data: half the sheet, and the height of band and mask
-    r.entriesY = 801;     // guess: Kanon.exe's 534 of 720
+    r.entriesY = 940;     // fitted, to within 4: the same picture
     // Data: 58, 292, 500, 814 stand together as one constant in the exe (0x14044af40). They are where the first four entries
     // begin if the sheet is cut in the middle between its words and the first page's part of it, 0 to 1804, stands in the
     // middle of the screen.
@@ -122,19 +122,18 @@ DataTitleRules summerPocketsTitleRules() {
     DataTitleRules r;
     // The exe has a task of its own for what is behind the entries (TitleShowAnime, which moves the pieces of a cut up sky, and two
     // moving pictures). Data: the pictures that are named for the title's ground (1920 square, the figures at the bottom) and for its
-    // name. guess: that they rest here with their lower edge at the screen's, and the name's place.
+    // name. guess: that they rest here with their lower edge at the screen's (so the figures stand in the manual's picture, too).
     r.back = {
         {25179, 0, -840},
-        {25160, 432, 60},
+        {25160, 0, 0},  // fitted: the title in the game's own manual. Its place is in the picture's header
         {60090, 0, 0},  // Data: as large as the screen. guess: that it is the first of the two that is shown
     };
-    r.underEntries = 60089;
-    r.underHeight = 108;  // Data: the picture is a strip of 24 x 108, white fading up and down. guess: that it is drawn as wide as the screen
+    r.underLight = 0x66ffffff;  // fitted: the title in the manual. (The picture that is named for a bar, 60089, looks otherwise.)
     r.sheet = 60092;
     r.overSheet = 60094;  // guess: the dark sheet is the look under the cursor
     r.glowSheet = 60095;  // guess: and the white one glows under it, as Kanon.exe's third row does
     r.entryHeight = 76;   // Data: the rows of the sheets
-    r.entriesY = 801;     // guess: Kanon.exe's 534 of 720
+    r.entriesY = 327;     // fitted, to within 4: a small picture of the title in the game's own manual
     // fitted: the sheets are as wide as the screen and every row is centred, so an entry stands where it is on the sheet;
     // a cell is the word and half the gap to its neighbours.
     using Cells = std::vector<DataTitleRules::Cell>;
@@ -181,8 +180,8 @@ DataTitleRules summerPocketsTitleRules() {
     r.firstScript = 0x1406fd928;
     r.arrows = 60088;
     // fitted: as Kanon.exe's arrows stand to its rows: one at the right end of the first page, one left of the second.
-    r.back1 = {352, 805, {0, 0, 68, 68}, {0, 68, 68, 68}};
-    r.forth = {1745, 805, {68, 0, 68, 68}, {68, 68, 68, 68}};
+    r.back1 = {352, 331, {0, 0, 68, 68}, {0, 68, 68, 68}};
+    r.forth = {1745, 331, {68, 0, 68, 68}, {68, 68, 68, 68}};
     r.music = 100076;  // fitted: the track the archive names as this release's title piece
     r.whiteIntoScenario = true;  // guess: Kanon.exe's, one month older
     return r;
@@ -206,6 +205,7 @@ public:
         title_.back.draw();
         if (title_.itemsShown) {
             if (underEntries_) underEntries_->draw(255);
+            if (rules_.underLight != 0) drawLight();
             if (!title_.list.pages.empty()) title_.list.draw(255);
         }
         title_.front.draw();
@@ -240,6 +240,7 @@ private:
     const DataTitleRules::Further* furtherNow() const;
     std::u16string newGameScript() const;
     void turn(int by);
+    void drawLight();
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
 
     DataTitleRules rules_;
@@ -312,10 +313,6 @@ void DataTitleLook::layOut() {
         return pointer;
     };
     underEntries_ = band(rules_.underEntries);
-    if (underEntries_ && rules_.underHeight != 0) {
-        underEntries_->setPlace(0, rules_.entriesY + (rules_.entryHeight - rules_.underHeight) / 2);
-        underEntries_->setSize(title_.width, rules_.underHeight);
-    }
     const Image* sheet = title_.menuPictures.open(rules_.sheet);
     const Image* overSheet = rules_.overSheet != 0 ? title_.menuPictures.open(rules_.overSheet) : nullptr;
     const Image* glowSheet = rules_.glowSheet != 0 ? title_.menuPictures.open(rules_.glowSheet) : nullptr;
@@ -401,6 +398,15 @@ void DataTitleLook::layOut() {
 void DataTitleLook::turn(int by) {
     title_.list.turnByNumber(by, false);
     title_.list.start();
+}
+
+// fitted, to within 6: as strong as said between 175 and 1745, nothing beside 25 and 1895, as high as the entries.
+void DataTitleLook::drawLight() {
+    const uint32_t full = rules_.underLight, none = full & 0xffffff;
+    const float y = static_cast<float>(rules_.entriesY), h = static_cast<float>(rules_.entryHeight), right = static_cast<float>(title_.width);
+    engine_.canvas->fillRectAtTask(25.0f, y, 150.0f, h, {none, full, none, full}, kModeNormal);
+    engine_.canvas->fillRectAtTask(175.0f, y, right - 350.0f, h, full, kModeNormal);
+    engine_.canvas->fillRectAtTask(right - 175.0f, y, 150.0f, h, {full, none, full, none}, kModeNormal);
 }
 
 void DataTitleLook::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {

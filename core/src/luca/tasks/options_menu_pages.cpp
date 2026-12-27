@@ -104,6 +104,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
                 r.mouseNotes = {{{0x441720, 0x4416c0, 0x441890}, {0x4417d0, 0x441970, 0x441900}}};
                 r.windowSizeNote = {0x4425a0, 0x442820, 0x442700};
                 r.versionWords = 0x440060;
+                r.versionColour = 0xffffffff;  // guess: its page is dark, and black can't be read there
                 break;
             }
             // 0x140307c60
