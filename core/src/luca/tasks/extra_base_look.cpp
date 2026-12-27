@@ -99,15 +99,17 @@ void ExtraBase::drawSeen(int x, int y, int group) {
         if (percent > 99) drawCell(digits_.get(), last - 2 * step, y, 42, percent / 100 % 10);
         return;
     }
-    if (rules_.seenLook == Look::LanguageRows) {  // guess: at the right edge, on the line of the page's title (extra_look.cpp)
+    if (rules_.seenLook == Look::LanguageRows) {
+        // guess: as far from the right edge as the page's title is from the left one, on its line (extra_look.cpp)
+        constexpr int kMargin = 32;
         const int percent = percentSeen(group < 0 ? -1 : group);
         if (ofLanguage) {
             const int row = ofLanguage->canvasHeight() / 2, w = ofLanguage->canvasWidth();
             ofLanguage->setSource(0.0f, static_cast<float>(group == -1 ? 0 : row), static_cast<float>(w), static_cast<float>(row));
-            ofLanguage->setPlace(services_.width - w, y + 36);
+            ofLanguage->setPlace(services_.width - w - kMargin, y + 36);
             ofLanguage->drawRect();
         }
-        const int last = services_.width - 77;
+        const int last = services_.width - 77 - kMargin;
         drawCell(digits_.get(), last, y + 35, 34, percent % 10);
         if (percent > 9) drawCell(digits_.get(), last - 34, y + 35, 34, percent / 10 % 10);
         if (percent > 99) drawCell(digits_.get(), last - 68, y + 35, 34, percent / 100 % 10);
