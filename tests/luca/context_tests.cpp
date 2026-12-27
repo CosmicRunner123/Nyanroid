@@ -256,6 +256,13 @@ void rulesByGame() {
     CHECK(lunaria.skipModeRunsAtOnce && !kanon.skipModeRunsAtOnce && !air.skipModeRunsAtOnce && !cartagra.skipModeRunsAtOnce);
     CHECK(kanon.layersCalmed == 9 && cartagra.layersCalmed == 9 && lunaria.layersCalmed == 10 && air.layersCalmed == 10);
     CHECK(air.restoreStopsShakeLists && !kanon.restoreStopsShakeLists && !lunaria.restoreStopsShakeLists && !cartagra.restoreStopsShakeLists);
+    // COLORLEVEL: the amount stops at 255 everywhere, the colours only in CARTAGRA.exe.
+    for (const ScriptRules& rules : {kanon, air, lunaria, cartagra}) {
+        CHECK(rules.levelColour(0x80, 0x11, 0x22, 0x33) == 0x80332211u);
+        CHECK(rules.levelColour(300, 0x11, 0x22, 0x33) == 0xff332211u);
+    }
+    CHECK(cartagra.levelColour(0x80, 0x180, 0x100, 0xff) == 0x80ffffffu);
+    CHECK(kanon.levelColour(0x80, 0x180, 0x100, 0x20) == 0x80210180u);
 }
 
 }  // namespace
