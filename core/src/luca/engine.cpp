@@ -355,6 +355,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     parts->load();
     parts->sceneShiftX = &s.world->shiftX;
     parts->sceneShiftY = &s.world->shiftY;
+    fonts->sceneShift = &s.world->shiftY;
     textures->addSolids(*canvas);  // 0x1402f42b0
     textures->loadToneCurves();
     // The window's title: a string of cDefine for each language (0x1416401f8 + 0x28 * language), which 0x1402f5110 (CARTAGRA.exe

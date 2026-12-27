@@ -125,7 +125,7 @@ public:
     // CARTAGRA.exe 0x1400239e0).
     std::function<bool()> skips, logMoves, choiceMoves;
     // How much lower lines of text are drawn while the scene is moved as a whole: Kanon.exe 0x140b9d67c, CARTAGRA.exe
-    // 0x140be08a0, which is ImageWorld::shiftY (image_layer.hpp).
+    // 0x140be08a0, LUNARiA.exe 0x140ba2cc8, AIR.exe 0x140ba8088, which is ImageWorld::shiftY (image_layer.hpp).
     const float* sceneShift = nullptr;
 
     // ---- one character
