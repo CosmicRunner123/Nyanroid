@@ -245,6 +245,11 @@ struct RunMarks {
 
     // 0x140507e0c / 0x140585a3c: a save may be made at this place.
     int32_t mayBeSaved = 1;
+
+    // What Script::stopSkipping() clears. The auto mode stays, and so do swipeStep, scopeSkipped and windowBusy.
+    void stop();
+    // The choices begin (SelectWin's slot 14): only the modes end. (Kanon.exe has no fastest ones.)
+    void choicesBegin(bool keepsFastestSkip);
 };
 
 // A ring of states: the history (one per message) and the undo steps (one before each choice). In the exe one block of slots of

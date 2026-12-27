@@ -208,21 +208,32 @@ bool Script::runsQuietly() { return jumpState > 0 || engine_.messageWin().quiet;
 // Kanon.exe 0x1401ced46, 0x1401cedbc, LUNARiA.exe 0x1401cc356, 0x1401cc3cf, and where else the key is asked for.
 void Script::askSkipMode() { (rules().skipModeRunsAtOnce ? marks.skipping : marks.skipAsked) = true; }
 
-// Kanon.exe 0x140095c80, CARTAGRA.exe 0x1400edda0, LUNARiA.exe 0x140095a00, AIR.exe 0x1400962f0. The auto mode stays, and so do
-// swipeStep, scopeSkipped and windowBusy. Kanon.exe has no fastest modes; their marks are never set there.
+void RunMarks::stop() {
+    skipKeyHeld = false;
+    runMode = kNone;
+    skipping = skipAsked = skipsAll = false;
+    rewindMode = 0;
+    finishText = 0;
+    emptyTexts = 0;
+    alwaysSkips = false;
+    goOnAnswer = 0;
+    swipe = 0;
+    fastestSkip = false;
+    fastestRewind = 0;
+}
+
+void RunMarks::choicesBegin(bool keepsFastestSkip) {
+    runMode = kNone;
+    skipping = false;
+    if (!keepsFastestSkip) fastestSkip = false;
+    rewindMode = fastestRewind = 0;
+}
+
+// Kanon.exe 0x140095c80, CARTAGRA.exe 0x1400edda0, LUNARiA.exe 0x140095a00, AIR.exe 0x1400962f0. Kanon.exe has no
+// fastest modes; their marks are never set there.
 void Script::stopSkipping() {
-    marks.skipKeyHeld = false;
     if (marks.runMode != RunMarks::kNone) noteRunModeOver();
-    marks.runMode = RunMarks::kNone;
-    marks.skipping = marks.skipAsked = marks.skipsAll = false;
-    marks.rewindMode = 0;
-    marks.finishText = 0;
-    marks.emptyTexts = 0;
-    marks.alwaysSkips = false;
-    marks.goOnAnswer = 0;
-    marks.swipe = 0;
-    marks.fastestSkip = false;
-    marks.fastestRewind = 0;
+    marks.stop();
     updateRunMarks();
     tellOthers();
 }

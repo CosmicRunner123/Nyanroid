@@ -49,25 +49,6 @@ size_t findWord(std::string_view text, std::string_view word) {
     return std::string_view::npos;
 }
 
-// The id lies in the first archive whose file's name begins with `prefix`, in any case (the exe's groups of archives: 1 "BGCG.*",
-// 5 "EVENTCG.*", 6 "GENCG.*", made in Kanon.exe 0x1402d5510), and there is such a file. Kanon.exe 0x1400cea60.
-bool idInFirstArchive(const GameFiles& files, std::string_view prefix, int id) {
-    for (const GameFiles::Archive& archive : files.archives()) {
-        if (archive.kind != FileKind::Images) continue;
-        const size_t slash = archive.path.find_last_of('/');
-        const std::string_view name = std::string_view(archive.path).substr(slash == std::string::npos ? 0 : slash + 1);
-        if (name.size() < prefix.size()) continue;
-        bool same = true;
-        for (size_t i = 0; i < prefix.size() && same; ++i) same = lower(name[i]) == lower(prefix[i]);
-        if (!same) continue;
-        // CARTAGRA.exe 0x1401275a0 (Kanon.exe 0x1400cea60): 0 <= id - first id (pak +8) < count (pak +4), and the archive has
-        // such a file (0x140126e80, Kanon.exe 0x1400ce1a0: its length isn't 0).
-        const int64_t n = static_cast<int64_t>(id) - static_cast<int64_t>(archive.firstId);
-        return n >= 0 && archive.pak && n < static_cast<int64_t>(archive.pak->count()) && files.length(FileKind::Images, id) != 0;
-    }
-    return false;
-}
-
 // What the transition's drawing reads of the fader.
 void tellTransition(TransitionState& state, const Fader<float>& fader) {
     state.passed = fader.edgeElapsed;
@@ -77,7 +58,7 @@ void tellTransition(TransitionState& state, const Fader<float>& fader) {
 
 }  // namespace
 
-bool Screen::inFirstArchive(std::string_view prefix, int id) const { return idInFirstArchive(*engine_.files, prefix, id); }
+bool Screen::inFirstArchive(std::string_view prefix, int id) const { return engine_.files->inFirstArchive(prefix, id); }
 
 ScreenRules screenRulesFor(LucaGame game) {
     ScreenRules rules;
@@ -628,10 +609,10 @@ bool Screen::load(Image& image) {
     for (int group : rules_.orderedByNumber) {
         if (image.inScene.layer == group) image.order = image.inScene.number;
     }
-    if (rules_.eventPicturesMiddle && idInFirstArchive(files, "EVENTCG", asked)) image.place[1].x.put(static_cast<float>(width / 2));
+    if (rules_.eventPicturesMiddle && files.inFirstArchive("EVENTCG", asked)) image.place[1].x.put(static_cast<float>(width / 2));
     // A picture of the GENCG archives counts as the one its first value names (all four exes).
     int id = image.picture;
-    if (idInFirstArchive(files, "GENCG", id))
+    if (files.inFirstArchive("GENCG", id))
         id = static_cast<int>(files.value(FileKind::Images, image_value::kSeenAs, image.picture));
     // The plain colours from black on, as large as the screen, are not moved by a quake.
     image.shakesOff = id >= kBlack && id < kBlack + 99 && static_cast<int>(image.width) == width &&
@@ -656,7 +637,7 @@ bool Screen::load(Image& image) {
         image.distance = halfToFloat(SaveWriter::toHalf(static_cast<float>(static_cast<double>(number) / 100.0)));
     }
 
-    if (rules_.eventPicturesScroll && idInFirstArchive(files, "EVENTCG", id)) {
+    if (rules_.eventPicturesScroll && files.inFirstArchive("EVENTCG", id)) {
         const int start = static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
         if (image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
         else if (image.canvasHeight() > height) evScroll_->setTall(&image, start);

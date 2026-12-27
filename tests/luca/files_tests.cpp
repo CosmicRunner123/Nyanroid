@@ -543,6 +543,16 @@ void openingTests() {
     CHECK_EQ(g.value(FileKind::Voices, sound_value::kFadeTail, 2), 1);
     CHECK_EQ(g.value(FileKind::Effects, sound_value::kFadeTail, 200001), 0);
 
+    // A picture asked for in an archive by the beginning of its name; an empty one counts as missing.
+    MemoryFolder pictures = folder;
+    Pak events = numbered(2000, "event", 3);
+    events.files[1].second = "";
+    pictures.files["files/image/EVENTCG.PAK"] = make(events);
+    const GameFiles e = openGame(pictures, kanon);
+    CHECK(e.inFirstArchive("eventcg", 2000) && e.inFirstArchive("EVENT", 2002));
+    CHECK(!e.has(FileKind::Images, 2001) && !e.inFirstArchive("EVENTCG", 2001));
+    CHECK(!e.inFirstArchive("EVENTCG", 1) && !e.inFirstArchive("EVENTCG", 2003) && !e.inFirstArchive("GENCG", 2000));
+
     // On a Steam Deck the other manual.
     FileRules deck = kanon;
     deck.steamDeck = true;
