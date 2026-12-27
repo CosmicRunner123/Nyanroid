@@ -17,6 +17,7 @@
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/tasks/music.hpp"
 #include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -47,6 +48,18 @@ void unreadGamesTests() {
     // A script that waits for a task's answer gets one.
     CHECK(UnreadTask::answerOf("task::DagashiSelect") && UnreadTask::answerOf("task::DagashiSelect")->value >= 300);
     CHECK(!UnreadTask::answerOf("task::Mayohiga"));
+
+    // The system menu of both: the lit look of an icon is the row above (LOOPERS) or below (Summer Pockets), never outside the picture.
+    for (const auto game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        const SystemMenuRules menu = systemMenuRulesFor(game);
+        const int over = menu.overBelow != 0 ? menu.overBelow : menu.cellHeight;
+        CHECK_EQ(over, menu.pressedBelow);
+        for (size_t row = 0; row < 2; ++row) {
+            CHECK(menu.cellY[row] + over >= 0 && menu.cellY[row] + over < 4 * menu.cellHeight);
+            CHECK_EQ(menu.rowWidth[row], menu.cellWidth + (row == 0 ? 4 : 3) * menu.stepX);
+        }
+        CHECK_EQ(menu.toPageOver.y - menu.toPage.y, over);
+    }
 
     // The credits begin below the screen and go up evenly.
     CHECK_EQ(RollingCredits::top(0, 80, 1080), 1080.0f);

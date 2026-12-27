@@ -98,20 +98,21 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             return rules;
         // The menus of these two stand in code that can't be read: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe.
         // Data: the pictures, cells of 315 and of 264 with the plain and the lit look below each other, and the hint's texts. guess:
-        // the order (each icon says what it is), the places (each row in the middle), the ways of LUNARiA.exe.
+        // the order (each icon says what it is), the ways of LUNARiA.exe. fitted, to within 3: the places, the steps and the
+        // shade, from the small pictures of the menu in each game's own manual.
         case LucaGame::SummerPocketsRB:
             rules.background = 65000;
             rules.icons = 64403;
             rules.iconsOther = 64404;
             rules.backgroundFills = true;
-            rules.backgroundColour = {180, 0, 0, 0};
+            rules.backgroundColour = {192, 0, 54, 99};
             rules.backgroundAlpha = 0xff;
             rules.third = "task::RecordList";
             rules.cellWidth = rules.cellHeight = 315;
             rules.firstRow = 5;
-            rules.rowWidth = {1575, 1260};
-            rules.stepX = 315, rules.stepY = 330;
-            rules.top = 220;
+            rules.rowWidth = {1603, 1281};
+            rules.stepX = 322, rules.stepY = 326;
+            rules.top = 226;
             rules.cellY = {0, 630};
             rules.rowsHaveCells = true;
             rules.exitColumn = 3;
@@ -119,6 +120,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.toPage = {1260, 0, 315, 315};
             rules.toPageOver = rules.toPagePressed = {1260, 315, 315, 315};
             rules.greyAlpha = 0x50;
+            rules.greyHints = true;
             rules.closeText = {0x1406e2dc8, 0x1406e2dd4, 0x1406e2ddc};
             return rules;
         case LucaGame::Loopers:
@@ -128,16 +130,18 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.third = "task::ChapterSelect";
             rules.cellWidth = rules.cellHeight = 264;
             rules.firstRow = 5;
-            rules.rowWidth = {1416, 1128};
-            rules.stepX = rules.stepY = 288;
-            rules.top = 264;
-            rules.cellY = {0, 528};
+            rules.rowWidth = {1524, 1209};
+            rules.stepX = rules.stepY = 315;
+            rules.top = 256;
+            rules.cellY = {264, 792};  // the green frame; the pink one above it is the look under the cursor
             rules.rowsHaveCells = true;
             rules.exitColumn = 3;
-            rules.pressedBelow = 264;
-            rules.toPage = {1320, 0, 264, 264};
-            rules.toPageOver = rules.toPagePressed = {1320, 264, 264, 264};
+            rules.overBelow = rules.pressedBelow = -264;
+            rules.toPage = {1320, 264, 264, 264};
+            rules.toPageOver = rules.toPagePressed = {1320, 0, 264, 264};
             rules.greyAlpha = 0x50;
+            rules.greyHints = true;
+            rules.hintGround = 0xffe5008e;
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
             return rules;
         default: break;
@@ -216,7 +220,7 @@ void SystemMenu::addHints() {
         hints_.style.greyText = {0x50ffffff, 0x50ffffff, 0};
     }
     hints_.setUp(GuideButtons::kRight, true);
-    if (rules_.greyHints) hints_.setColours(0xff3c3c3c, 0xff3c3c3c);
+    if (rules_.greyHints) hints_.setColours(rules_.hintGround, rules_.hintGround);
     hints_.add(kCloseHint, bit(Key::Cancel), texts, 0, -1);
 }
 
@@ -265,7 +269,7 @@ void SystemMenu::addEntries() {
         const int column = source.entry == Entry::Exit ? rules_.exitColumn : rules_.rowsHaveCells ? inRow : i;
         const int cellX = column * w, cellY = rules_.cellY[static_cast<size_t>(row)];
         ItemSelect::Item& item = page.add(x, y, icons, cell(cellX, cellY), rules_.hasOver ? icons : nullptr,
-                                          rules_.hasOver ? cell(cellX, cellY + h) : ItemCut{}, icons, cell(cellX, cellY + rules_.pressedBelow));
+                                          rules_.hasOver ? cell(cellX, cellY + (rules_.overBelow != 0 ? rules_.overBelow : h)) : ItemCut{}, icons, cell(cellX, cellY + rules_.pressedBelow));
         item.choice.task = source.task;
         item.choice.value = source.mode;
         item.choice.value2 = kUnset;
