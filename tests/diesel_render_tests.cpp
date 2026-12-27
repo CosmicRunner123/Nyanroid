@@ -605,10 +605,11 @@ void testWaitingCaptures() {
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
-// The frame with something in each target that keeps it from being put off and its mask from being
-// known to be clear anywhere, but draws nothing: every target drawn, every filter run whole.
+// The frame with something in each target, and first on the screen, that draws nothing but keeps the
+// renderer from leaving anything out: every target and every item drawn, every filter run whole.
 Items allDrawn(const Items& items, const Targets& targets) {
-    Items out;
+    Items out(1);
+    out[0].kind = DrawItem::Kind::Shadow;
     for (const auto& t : targets) {
         DrawItem d;
         d.kind = DrawItem::Kind::Shadow;
@@ -625,6 +626,15 @@ void testUnseen() {
     auto all = makeRenderer(), some = makeRenderer(), smooth = makeRenderer();
     Script s;
     int hidden[5] = {};
+    Items lasting[5];
+    // (Not always wholly: a corner short of it, an alpha or a mode that lets something through.)
+    auto cover = [&](DrawItem& d, int w, int h) {
+        const float over = s.pick(3) ? 0.0f : 4.0f, by = s.pick(6) ? 0.0f : 1.0f;
+        place(d, by - over, -over, static_cast<float>(w) + 2 * over - by, static_cast<float>(h) + 2 * over);
+        colour(d, s.real(0, 1), 0.7f, 0.3f, s.pick(6) ? 1.0f : 0.99f);
+        d.blendMode = s.pick(6) ? s.pick(2) : 2;
+        if (s.pick(5)) d.filter = {}, d.dither = false;
+    };
     for (int f = 0; f < 1200; ++f) {
         s.items.clear(), s.targets.clear();
         for (uint32_t id = 1; id <= 4; ++id) {
@@ -640,17 +650,27 @@ void testUnseen() {
             t.delayed = way == 5;
             if (way == 6) t.clearColor = {0.2f, 0.4f, 0.1f, 0.5f};
             s.targets.push_back(t);
-            for (int i = s.pick(3); i > 0; --i) {
-                s.items.push_back(s.item(id));
-                if (s.pick(3) == 0) colour(s.items.back(), 1, 1, 1, 0);
+            // (Many a target holds the same for many frames, here in one that may be shown or not, or cut off.)
+            if (f % 20 == 0) {
+                lasting[id].clear();
+                for (int i = s.pick(4); i > 0; --i) {
+                    lasting[id].push_back(s.item(id));
+                    if (s.pick(3) == 0) colour(lasting[id].back(), 1, 1, 1, 0);
+                    if (s.pick(5) == 0) cover(lasting[id].back(), t.width, t.height);
+                }
             }
+            if (!lasting[id].empty() && s.pick(10) == 0) {
+                place(lasting[id].back(), s.real(-9, 30), s.real(-9, 30), 20, 20);
+            }
+            s.items.insert(s.items.end(), lasting[id].begin(), lasting[id].end());
             if (s.pick(20) == 0) s.text(id);
             if (s.pick(5) == 0) {
                 s.items.push_back(s.shows(id == 1 ? 2 : 1, id));
-                if (s.pick(2)) s.items.back().mask = 4;
+                if (id != 4 && s.pick(2)) s.items.back().mask = 4;  // (one that reads itself is undefined)
             }
         }
         for (int i = 1 + s.pick(3); i > 0; --i) s.items.push_back(s.item(0));
+        if (s.pick(2)) cover(s.items.back(), kW, kH);
         for (uint32_t id = 1; id <= 3; ++id) {
             s.items.push_back(s.shows(id, 0));
             DrawItem& d = s.items.back();
@@ -707,6 +727,85 @@ void testUnseen() {
     }
     std::printf("of %d made-up targets %d drawn\n", static_cast<int>(all->counts().targets), static_cast<int>(some->counts().targets));
     CHECK(some->counts().targets * 10 < all->counts().targets * 9);
+
+    // The same again is not drawn again; whatever is changed about it is seen.
+    {
+        auto keep = makeRenderer();
+        Targets two(2);
+        two[0].id = 1, two[1].id = 2;
+        for (auto& t : two) t.width = 50, t.height = 40;
+        DrawItem d = s.item(1), under = s.item(2);
+        d.blendMode = 1, d.kind = DrawItem::Kind::Texture, d.picture = s.pictures[1];
+        d.filter = {}, d.dither = false, d.uvOffsetX = 0, d.filtering = true;
+        d.srcW = 40, d.srcH = 40;
+        place(d, 2, 3, 41, 33);
+        colour(d, 1, 0.9f, 0.8f, 0.7f);
+        under.filter = {};
+        place(under, 0, 0, 50, 40);
+        colour(under, 0.9f, 0.6f, 0.8f, 0.6f);
+        DrawItem below = under;
+        below.target = 1;
+        DrawItem show = s.shows(1, 0);
+        show.filter = {}, show.blendMode = 1, show.dither = false;
+        place(show, 0, 0, 50, 40);
+        colour(show, 1, 1, 1, 1);
+        using Change = void (*)(DrawItem&, Script&);
+        const Change changes[] = {
+            [](DrawItem& i, Script&) { i.srcX = 9; },
+            [](DrawItem& i, Script&) { i.srcY = 9; },
+            [](DrawItem& i, Script&) { i.srcW = 20; },
+            [](DrawItem& i, Script&) { i.srcH = 20; },
+            [](DrawItem& i, Script&) { i.quad.corner[3][0] += 5; },
+            [](DrawItem& i, Script&) { i.partUv = true, i.uv = {{{0, 0}, {0.5f, 0}, {0, 0.5f}, {1, 1}}}; },
+            [](DrawItem& i, Script&) { i.uv[1] = {1, 0}; },
+            [](DrawItem& i, Script&) { i.color[2] = {0, 1, 0, 1}; },
+            [](DrawItem& i, Script&) { i.blendMode = 2; },
+            [](DrawItem& i, Script&) { i.filtering = false; },
+            [](DrawItem& i, Script&) { i.uvOffsetX = 0.3f; },
+            [](DrawItem& i, Script&) { i.uvOffsetY = 0.3f; },
+            [](DrawItem& i, Script&) { i.filter.negaposi = 1; },
+            [](DrawItem& i, Script&) { i.dither = true; },
+            [](DrawItem& i, Script&) { i.ditherX = 1; },
+            [](DrawItem& i, Script&) { i.ditherY = 2; },
+            [](DrawItem& i, Script&) { i.dither = false, i.mask = 2; },
+            [](DrawItem& i, Script&) { i.maskInverse = true; },
+            [](DrawItem& i, Script&) { i.mask = 0, i.displacementMap = 2, i.displacementScaleX = 0.2f; },
+            [](DrawItem& i, Script&) { i.displacementScaleY = 0.2f; },
+            [](DrawItem& i, Script&) { i.displacementScaleX = 0.4f; },
+            [](DrawItem& i, Script& x) { i.picture = x.pictures[0]; },
+            [](DrawItem& i, Script&) { i.kind = DrawItem::Kind::Color; },
+            [](DrawItem& i, Script&) { i.kind = DrawItem::Kind::Target, i.renderTarget = 2, i.displacementMap = 0; },
+        };
+        Pixels last;
+        for (const Change change : changes) {
+            change(d, s);
+            const Items now{under, below, d, show};
+            keep->draw(now, two);
+            auto fresh = makeRenderer();
+            fresh->draw(now, two);
+            const Pixels px = shown(*keep);
+            CHECK(px == shown(*fresh));
+            CHECK(px != last);
+            last = px;
+            const auto drawn = keep->counts().targets;
+            for (int i = 0; i < 3; ++i) keep->draw(now, two);
+            CHECK(keep->counts().targets == drawn);
+            CHECK(shown(*keep) == px);
+        }
+        // What it reads, and the colour it is cleared to.
+        Items now{under, d, show};
+        colour(now[0], 0.1f, 0.3f, 1, 1);
+        keep->draw(now, two);
+        CHECK(shown(*keep) != last);
+        last = shown(*keep);
+        two[0].clearColor = {0, 1, 0, 0.5f};
+        place(now[1], 0, 0, 20, 20);
+        keep->draw(now, two);
+        two[0].clearColor = {1, 0, 0, 0.5f};
+        const Pixels green = shown(*keep);
+        keep->draw(now, two);
+        CHECK(shown(*keep) != green);
+    }
 
     // A target that nothing shows is never drawn, one it masks neither; shown by a frame that does not
     // draw it again, it is what the last frame that drew it would have made.

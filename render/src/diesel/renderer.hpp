@@ -126,6 +126,7 @@ private:
         int w = 0, h = 0;
         uint64_t lastUsed = 0;
         bool failed = false;
+        bool opaque = false;  // every pixel of it (told for files)
     };
     // A picture file's texture (`rect`: only that part of it, createSubresource's), loaded once.
     Texture* texture(const std::string& path, const std::array<int, 4>* rect = nullptr);
@@ -291,7 +292,17 @@ private:
         int w = 0, h = 0;
         uint64_t lastUsed = 0;
         Part ink{};  // outside this part its alpha is 0
+        // What was drawn in it, where that can be told: the same again need not be.
+        struct Made {
+            std::array<float, 4> clearColor{};
+            std::vector<diesel::DrawItem> items;
+            std::vector<uint64_t> reads;  // the serials of the targets they read
+        };
+        std::optional<Made> made;
+        uint64_t serial = 0;  // new each time it is drawn
     };
+    uint64_t serials_ = 0;
+    bool madeAlready(TargetTexture& tt, const diesel::RenderTarget& t, const std::vector<const diesel::DrawItem*>& list);
     std::map<uint32_t, TargetTexture> targets_;
     // An item is drawn into the target: its part grows by the item's.
     static void addInk(TargetTexture& t, const diesel::DrawItem& d);
@@ -314,6 +325,8 @@ private:
     TargetTexture* targetTexture(const diesel::RenderTarget& t);
     void bindTarget(GLuint fbo, int w, int h);
     void drawList(const std::vector<const diesel::DrawItem*>& list);
+    size_t covered(const std::vector<const diesel::DrawItem*>& list);
+    void usePictures(const diesel::DrawItem& d);
     void drawParticles(const diesel::DrawItem& d);
     // Tokyo Necro's 3D (DrawItem::Kind::Model): the meshes with a depth buffer on the current
     // target (cleared at its first model of the frame), lit and fogged as the batch says.

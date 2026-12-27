@@ -612,6 +612,48 @@ bool anyAlpha(const diesel::DrawItem& d) {
     return false;
 }
 
+bool opaquePicture(const diesel::Image& img) {
+    for (size_t i = 3; i < img.rgba.size(); i += 4) {
+        if (img.rgba[i] != 255) return false;
+    }
+    return !img.rgba.empty();
+}
+
+// Whether nothing but a picture that stays (a file's, one in memory) or a target's goes into the item.
+bool plainItem(const diesel::DrawItem& d) {
+    using Kind = diesel::DrawItem::Kind;
+    return (d.kind == Kind::Texture || d.kind == Kind::Color || d.kind == Kind::Target) && !d.mesh;
+}
+
+// Whether two plain items draw the same, with the same pictures behind their names: every field of
+// DrawItem that the renderer reads for them.
+bool sameDrawing(const diesel::DrawItem& a, const diesel::DrawItem& b) {
+    return a.kind == b.kind && a.target == b.target && a.texture == b.texture && a.picture == b.picture &&
+           a.subresource == b.subresource && a.subRect == b.subRect && a.srcX == b.srcX && a.srcY == b.srcY &&
+           a.srcW == b.srcW && a.srcH == b.srcH && a.quad.corner == b.quad.corner && a.partUv == b.partUv && a.uv == b.uv &&
+           a.color == b.color && a.blendMode == b.blendMode && a.filtering == b.filtering && a.uvOffsetX == b.uvOffsetX &&
+           a.uvOffsetY == b.uvOffsetY && sameFilters(a.filter, b.filter) && a.transitionRule == b.transitionRule &&
+           a.transitionNow == b.transitionNow && a.transitionRate == b.transitionRate && a.dither == b.dither &&
+           a.ditherTexture == b.ditherTexture && a.ditherX == b.ditherX && a.ditherY == b.ditherY &&
+           a.displacementMap == b.displacementMap && a.displacementScaleX == b.displacementScaleX &&
+           a.displacementScaleY == b.displacementScaleY && a.mask == b.mask && a.maskInverse == b.maskInverse &&
+           a.renderTarget == b.renderTarget;
+}
+
+// Whether the item leaves nothing of what was under it on a target of w x h (`opaque`: its texture has
+// no pixel that is not).
+bool coversAll(const diesel::DrawItem& d, int w, int h, bool opaque) {
+    if (!opaque || (d.blendMode != 0 && d.blendMode != 1) || d.mask || d.dither || !d.transitionRule.empty() || d.filter.any() || d.mesh)
+        return false;
+    for (const auto& c : d.color) {
+        if (c[3] != 1.0f) return false;
+    }
+    const auto& c = d.quad.corner;
+    return c[0][2] == 1.0f && c[1][2] == 1.0f && c[2][2] == 1.0f && c[3][2] == 1.0f && c[0][0] == c[2][0] && c[1][0] == c[3][0] &&
+           c[0][1] == c[1][1] && c[2][1] == c[3][1] && c[0][0] <= 0.0f && c[0][1] <= 0.0f && c[3][0] >= static_cast<float>(w) &&
+           c[3][1] >= static_cast<float>(h);
+}
+
 // Whether the frame takes that capture.
 bool takes(const std::vector<diesel::DrawItem>& items, uint32_t screen) {
     return std::any_of(items.begin(), items.end(), [&](const auto& d) {
@@ -934,6 +976,7 @@ Renderer::Texture* Renderer::texture(const std::string& path, const std::array<i
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bound));
         t.w = img.width;
         t.h = img.height;
+        t.opaque = opaquePicture(img);
     } catch (const std::exception& e) {
         t.failed = true;
         if (log_) log_("texture " + path + ": " + e.what());
@@ -1525,6 +1568,8 @@ Renderer::TargetTexture* Renderer::targetTexture(const diesel::RenderTarget& t) 
         tt.w = t.width;
         tt.h = t.height;
         tt.ink = {};
+        tt.made.reset();
+        tt.serial = ++serials_;
     }
     return &tt;
 }
@@ -1704,8 +1749,13 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
         if (display_ && !redraw_.count(id)) return;  // read as the frame left it
         if (unseen.count(id)) return;
         const diesel::RenderTarget& t = *byId[id];
-        ++counts_.targets;
+        if (!t.draw && !t.clear && !t.copyFrom) return;  // it stays as it is
         TargetTexture& tt = targets_[id];
+        {
+            auto it = lists.find(id);
+            if (madeAlready(tt, t, it != lists.end() ? it->second : kNone)) return;
+        }
+        ++counts_.targets;
         if (auto it = lists.find(id); t.draw && it != lists.end() && !anyDelayed) shadowsAhead(it->second, tt.w, tt.h);
         bindTarget(tt.fbo, tt.w, tt.h);
         if (t.clear || (t.draw && t.reset)) {
@@ -1825,9 +1875,56 @@ Renderer::ShadeParts Renderer::shadeParts(int w, int h, const diesel::TextureFil
     return r;
 }
 
+// Whether the target holds just what would be drawn in it now: the same plain items as when it was last
+// drawn, from the same pictures of other targets, from the same clear colour. If not, what it is about
+// to hold is noted.
+bool Renderer::madeAlready(TargetTexture& tt, const diesel::RenderTarget& t, const std::vector<const diesel::DrawItem*>& list) {
+    auto& m = tt.made;
+    if (!drawnAfresh(t) || !std::all_of(list.begin(), list.end(), [](const auto* d) { return plainItem(*d); })) {
+        m.reset();
+        tt.serial = ++serials_;
+        return false;
+    }
+    std::vector<uint64_t> reads;
+    auto read = [&](uint32_t id) {
+        auto it = targets_.find(id);
+        reads.push_back(it != targets_.end() ? it->second.serial : 0);
+        return id != t.id;
+    };
+    bool can = true;
+    for (const auto* d : list) {
+        if (d->kind == diesel::DrawItem::Kind::Target) can = read(d->renderTarget) && can;
+        if (d->mask) can = read(d->mask) && can;
+        if (d->displacementMap) can = read(d->displacementMap) && can;
+    }
+    if (m && can && m->clearColor == t.clearColor && m->reads == reads && m->items.size() == list.size() &&
+        std::equal(list.begin(), list.end(), m->items.begin(), [](const auto* a, const auto& b) { return sameDrawing(*a, b); })) {
+        for (const auto* d : list) usePictures(*d);
+        return true;
+    }
+    tt.serial = ++serials_;
+    if (!can) {
+        m.reset();
+        return false;
+    }
+    if (!m) m.emplace();
+    m->clearColor = t.clearColor;
+    m->reads = std::move(reads);
+    m->items.resize(list.size());
+    for (size_t i = 0; i < list.size(); ++i) m->items[i] = *list[i];
+    return false;
+}
+
 // A frame's targets that nothing visible shows, and that need nothing but files and each other, are put
 // off: a later frame mostly draws them anew. What the frame would have drawn in them is kept, for when
 // something comes to want the picture (settleTargets, readTarget, a picture between two frames).
+// (An item that is not drawn: its pictures are loaded, and stay in use, as if it were.)
+void Renderer::usePictures(const diesel::DrawItem& d) {
+    if (d.kind == diesel::DrawItem::Kind::Texture) itemTexture(d);
+    if (!d.transitionRule.empty()) texture(d.transitionRule);
+    if (d.dither && !d.ditherTexture.empty()) texture(d.ditherTexture);
+}
+
 std::set<uint32_t> Renderer::putOff(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
     using Kind = diesel::DrawItem::Kind;
     std::set<uint32_t> off;
@@ -1839,7 +1936,7 @@ std::set<uint32_t> Renderer::putOff(const std::vector<diesel::DrawItem>& items, 
     if (off.empty() || !targetsInOrder(items, targets)) return {};
     for (const auto& d : items) {
         // (Text and shadows would come to other places in the atlas later, a capture or a movie would be another.)
-        if (d.target && d.kind != Kind::Texture && d.kind != Kind::Color && d.kind != Kind::Target) off.erase(d.target);
+        if (d.target && !plainItem(d)) off.erase(d.target);
     }
     // One that a target still drawn reads is drawn too, and one that reads such a target.
     std::vector<std::pair<uint32_t, uint32_t>> reads;
@@ -1864,10 +1961,7 @@ std::set<uint32_t> Renderer::putOff(const std::vector<diesel::DrawItem>& items, 
     for (const auto& d : items) {
         if (!off.count(d.target)) continue;
         putOff_.items.push_back(d);
-        // (Its pictures are loaded, and stay in use, as if it were drawn.)
-        if (d.kind == Kind::Texture) itemTexture(d);
-        if (!d.transitionRule.empty()) texture(d.transitionRule);
-        if (d.dither && !d.ditherTexture.empty()) texture(d.ditherTexture);
+        usePictures(d);
     }
     return off;
 }
@@ -2494,9 +2588,29 @@ void Renderer::glyphUv(const GlyphSlot& slot, float uv[4]) {
     uv[2] = static_cast<float>(slot.x + slot.glyph->pitch) / n, uv[3] = static_cast<float>(slot.y + slot.glyph->rows) / n;
 }
 
+// How many of the list's first items something opaque after them hides whole. (Only among those that
+// leave nothing behind but their pixels: a glyph takes a place in the atlas, a model a depth.)
+size_t Renderer::covered(const std::vector<const diesel::DrawItem*>& list) {
+    using Kind = diesel::DrawItem::Kind;
+    size_t n = 0;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const diesel::DrawItem& d = *list[i];
+        if (!plainItem(d) && d.kind != Kind::Screen) break;
+        bool opaque = d.kind == Kind::Color;
+        if (d.kind == Kind::Texture && coversAll(d, currentW_, currentH_, true)) {
+            const Texture* t = itemTexture(d);
+            opaque = t && t->opaque;
+        }
+        if (coversAll(d, currentW_, currentH_, opaque)) n = i;
+    }
+    return n;
+}
+
 void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
-    for (const diesel::DrawItem* item : list) {
-        const diesel::DrawItem& d = *item;
+    const size_t hidden = covered(list);
+    for (size_t i = 0; i < hidden; ++i) usePictures(*list[i]);
+    for (size_t i = hidden; i < list.size(); ++i) {
+        const diesel::DrawItem& d = *list[i];
         bool textured = false, glyph = false;
         float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
         SpriteState s;
