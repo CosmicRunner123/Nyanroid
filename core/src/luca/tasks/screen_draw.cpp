@@ -88,6 +88,7 @@ private:
 // The exe counts from the first picture of a side: group * perGroup() + index, which reaches the faces as the group behind the last
 // one and the extras as the one behind that.
 Image& Screen::picture(int group, int index) {
+    if (rules_.early && group == extrasGroup()) group = facesGroup();  // LITBUS_WIN32.exe has the face under the number 6
     const int at = group * perGroup() + index;
     if (group < 0 || index < 0 || at >= static_cast<int>(pictures_.size())) fail("Luca System: the scenario has no picture " + std::to_string(group) + ", " + std::to_string(index));
     return *pictures_[static_cast<size_t>(at)];
@@ -600,6 +601,7 @@ bool Screen::stillMoves(int group, int index, int flag) {
             if (waited(picture(facesGroup(), i))) return true;
         }
     }
+    if (rules_.early) return false;  // LITBUS_WIN32.exe 0x4b6690 asks no task
     return engine_.tasks->anyTask(TaskRule::StillMoves);
 }
 

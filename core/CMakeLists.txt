@@ -301,6 +301,8 @@ add_library(nyan_core STATIC
   src/luca/tasks/commands_flow.cpp
   src/luca/tasks/commands_flow2.cpp
   src/luca/tasks/commands_scene.cpp
+  src/luca/tasks/commands_scene_litbus.cpp
+  src/luca/tasks/script_show_litbus.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
   src/luca/tasks/dialog_texts.cpp

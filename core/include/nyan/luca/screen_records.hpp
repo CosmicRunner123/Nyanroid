@@ -103,7 +103,7 @@ struct PictureRecord {
     bool negative = false, shown = true, scrolls = true, maskKind = false, updated = false;
     uint8_t otherFlags = 0;                              // the bits of that byte that have no name here
     uint8_t curve = 0;                                   // +0x85: TONECURVE
-    // RecordForm::early: TONE as bytes (LITBUS_WIN32.exe +0x13), the picture it hangs on (group * 10 + number, 0 = none, +0x30), a byte
+    // RecordForm::early: TONE as bytes (LITBUS_WIN32.exe +0x13), the group whose picture of the same number it hangs on (0 = none, +0x30), a byte
     // nobody was seen to use (+0x2e).
     std::array<uint8_t, 3> tint{0xff, 0xff, 0xff};
     uint8_t parent = 0, unknownByte = 0;
