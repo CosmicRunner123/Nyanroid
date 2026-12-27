@@ -104,12 +104,18 @@ struct TextRules {
     // A speed given to TextReveal::start() also holds for the lines of nextLine().
     bool speedIsKept = false;
 
+    // --- LITBUS_WIN32.exe ---
+    // The oldest layout (text_layout_early.cpp), with character tables, kerning and tags of its own: none of the fields above
+    // but the reader's belongs to it.
+    bool early = false;
+
     static TextRules kanon();
     static TextRules cartagra();
     static TextRules lunaria();
     static TextRules air();
     static TextRules summerPockets();
     static TextRules loopers();
+    static TextRules littleBusters();
 };
 TextRules textRulesFor(LucaGame game);
 
@@ -138,6 +144,10 @@ int charClass(char32_t c, const TextRules& rules = {});
 // True for characters drawn half as wide as a Japanese one: everything Shift-JIS writes with one byte, Latin letters
 // with accents, the ligatures and U+FE63 (Kanon.exe table 0x140583b20).
 bool isHalfWidth(char32_t c);
+
+// LITBUS_WIN32.exe asks its Shift-JIS table (0x89bf34, made by 0x42e710) itself: true for what has a code of two bytes. A
+// character without any code counts as half as wide.
+bool isFullWidthEarly(char32_t c);
 
 // Full-width digits and letters (Kanon.exe 0x140175310).
 bool isFullAlnum(char32_t c);
@@ -170,6 +180,7 @@ public:
     char16_t take();                      // 0x140161670: the same, remembering the place
     void takeKnown();                     // 0x140161720: remembers the place and steps on, whatever is there
     char16_t takeAny();                   // 0x140161610: the same, returning what was there
+    void remember() { undo_.push_back(static_cast<uint16_t>(pos_)); }  // the place alone
     void skip();                          // 0x1401615a0
     void back();                          // 0x1401615d0: returns to the last remembered place
     void forgetAll() { undo_.clear(); }
@@ -214,6 +225,11 @@ struct TextFill {
     int language = 0;             // cText +0x3a4
     uint32_t nameColour = 0;      // cText +0x5c, 0xRRGGBB: put around a name; 0 = none
     bool nameInBrackets = false;  // cText +0x29f: put a name into lenticular brackets
+    // LITBUS_WIN32.exe only: word `number` of its table of names (0x9c254c, filled by scripts), the variable `number` as it is
+    // (0x44b740), and whether names stand beside the text (cText +0x1de).
+    std::function<std::u16string(int number)> name;
+    std::function<int32_t(int number)> variableValue;
+    bool nameBeside = true;
     TextRules rules;
 };
 
@@ -224,6 +240,14 @@ struct TextFill {
 //   @name@                   gets its colour or its brackets
 // Everything else stays as it is. The exe's buffer holds 4096 characters; the rest of a longer text is lost.
 std::u16string fillText(std::u16string_view text, const TextFill& fill);
+// The same of LITBUS_WIN32.exe (0x474d30, text_fill_early.cpp), with marks of its own; fillText() calls it.
+//   `name@, ``name@   "$t" and the name, with its colour or its brackets; the "@" stays
+//   `5word@           name 5 of the table and the word (with brackets the word is left out)
+//   ~c                name number (c - space) of the table
+//   $t5               "$t" and name 5
+//   $5, $(5), $(5,l)  string variable 5, in language l
+//   $v7, $v(...)      the value of variable 7 or of an expression; $V in full-width digits
+std::u16string fillTextEarly(std::u16string_view text, const TextFill& fill);
 
 // --- taking a string apart ---
 

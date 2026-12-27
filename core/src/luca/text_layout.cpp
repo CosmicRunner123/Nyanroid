@@ -25,9 +25,10 @@ constexpr char16_t kSpace = 0x20, kWideSpace = 0x3000;
 
 // --- fonts ---
 
-TextFont TextFont::read(ByteSpan info, int id) {
-    const FontInfo file(info);
+TextFont TextFont::read(ByteSpan info, int id, bool early) {
+    const FontInfo file(info, early);
     TextFont font;
+    font.early = early;
     font.id = id;
     font.size = file.size();
     font.cell = file.cell();
@@ -51,6 +52,7 @@ TextFont TextFont::read(ByteSpan info, int id) {
 int TextFont::advanceOf(char32_t ch, int language, int space) const {
     if (ch == U' ') {
         if (space != 0) return space;
+        if (early) return size / 2;  // LITBUS_WIN32.exe 0x4477f0
         return (language & ~2) != 0 ? size * 9 / 0x21 : size * 0xf / 0x23;
     }
     const size_t glyph = ch < glyphs.size() ? glyphs[ch] : 0;
@@ -172,6 +174,7 @@ int kanaPair(int left, int right, int size, bool wide, const TextRules& rules) {
 }  // namespace
 
 int Kerning::operator()(char32_t left, char32_t right, int size, int language, bool vertical) const {
+    if (rules.early) return earlyKerning(left, right, size);
     const auto kana = [&](char32_t c) {
         if (c - 0x3041u < 0xb4) return static_cast<int>(c) - kKana;
         return rules.commaPairs && c == 0x3001 ? kKanaCount : rules.commaPairs && c == 0x3002 ? kKanaCount + 1 : -1;
@@ -240,6 +243,12 @@ void TextFonts::add(List list, TextFont font) {
 
 const TextFont* TextFonts::find(int family, int size, int ch, int lang) const {
     if (lang == kTextDefaultLanguage) lang = language;
+    if (kern.rules.early) {  // LITBUS_WIN32.exe 0x4454b0: that size or the first one
+        const std::vector<TextFont>& list = lists_[kMain];
+        for (const TextFont& f : list)
+            if (f.size == size) return &f;
+        return list.empty() ? nullptr : &list.front();
+    }
     const auto has = [&](const TextFont& f) {
         const uint16_t c = static_cast<uint16_t>(ch);
         return c == u' ' || f.glyphs[c] != 0;
@@ -3092,6 +3101,7 @@ void TextLayout::resetLine(TextLine& line) {
     line.nameBeside = false;
     line.spacing = 0;
     line.rubyHeight = 0;
+    line.smallAt = 0;
     line.user = {};
     line.corners.fill(0xffffffff);
     line.tint = 0;
@@ -3108,7 +3118,7 @@ void TextLayout::create(int boxWidth, int lines, int capacity, int visibleLines)
     boxLines = visibleLines;
     width = boxWidth;
     lineSpacing = 4;
-    baseSize = 0x23;
+    baseSize = defaults_.rules.early ? 0x20 : 0x23;  // LITBUS_WIN32.exe 0x473c30
     closeKeep = defaults_.closeKeep;
     commaKeep = defaults_.commaKeep;
     lines_.assign(static_cast<size_t>(lines), TextLine{});
@@ -3120,12 +3130,16 @@ void TextLayout::create(int boxWidth, int lines, int capacity, int visibleLines)
     rubyTemp_.assign(0x100, TextGlyph{});
     clear();
     justify = 1;
+    if (defaults_.rules.early) openDepth = tagK = tagKLast = 0;
     markSpaces = defaults_.markSpaces;
 }
 
 // 0x140162d40 and 0x140162dc0, which it calls.
 void TextLayout::clear() {
-    openDepth = 0;
+    if (defaults_.rules.early)
+        tagK = tagKLast = 0;  // LITBUS_WIN32.exe 0x474270 leaves the depth
+    else
+        openDepth = 0;
     heightFrom = 0;
     verticalLines = 0;
     verticalAlign = -1;
@@ -3205,6 +3219,7 @@ int TextLayout::layout(std::u16string_view text, int more) {
         const size_t wanted = next_ + text.size() * 2 + 0x400;
         if (pool_.size() < wanted) pool_.resize(wanted);
     }
+    if (defaults_.rules.early) return layoutEarly(text, more);
     return TextLayoutRun(*this, text, more).run();
 }
 

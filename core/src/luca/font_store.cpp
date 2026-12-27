@@ -63,8 +63,9 @@ TextDrawRules textDrawRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB: r.noBreakSpace = r.patchInStrings = r.barBehindText = true; break;
         // Not checked in LOOPERS.exe: its drawing is taken from LUNARiA.exe (guess); where the pictures lie is data.
         case LucaGame::Loopers: r.noBreakSpace = r.barBehindText = r.facesInArchive = true; break;
+        // LITBUS_WIN32.exe 0x444da0: 11 tables, 4 times 11 pictures, and one size of the first face once more.
+        case LucaGame::LittleBusters: r.facesInArchive = r.early = true; break;
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return r;
@@ -86,9 +87,11 @@ TextDefaults textDefaultsFor(LucaGame game) {
             d.rubySize = d.rubyHeight = 20;
             d.rubyPitch = 22;
             break;
+        case LucaGame::LittleBusters:  // fixed numbers in 0x475630 and 0x484160
+            d.rubySize = d.rubyPitch = d.rubyHeight = 14;
+            break;
         case LucaGame::Kanon:
         case LucaGame::Air:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return d;
@@ -121,13 +124,15 @@ int FontStore::pictureOf(TextFonts::List list, const TextFont& font, int face) c
 }
 
 void FontStore::load() {
-    const auto read = [&](TextFonts::List list, const std::vector<GameFiles::FontFile>& files) {
+    const auto read = [&](TextFonts::List list, std::vector<GameFiles::FontFile> files) {
+        // LITBUS_WIN32.exe keeps the archive's order: a size that is missing is drawn with the first table.
+        if (rules_.early) std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
         std::vector<TextFont>& fonts = fonts_.list(list);
         fonts.clear();
         for (const GameFiles::FontFile& f : files) {
             const auto file = services_.loader->read(FileKind::Fonts, f.id);
             if (file == nullptr) fail("A font table can't be read: " + std::to_string(f.id));
-            TextFont font = TextFont::read(file->data, f.id);
+            TextFont font = TextFont::read(file->data, f.id, rules_.early);
             font.vertical = list == TextFonts::kVertical;
             // LOOPERS' archive ends with one of its tables and pictures once more.
             if (rules_.facesInArchive && std::any_of(fonts.begin(), fonts.end(), [&](const TextFont& o) { return o.size == font.size; })) continue;
@@ -198,6 +203,7 @@ void FontStore::setFace(int face, bool chinese) {
             // A picture that can't be read leaves the font without one: its characters take their room and are not seen.
             if (now >= 0) sheets_->held.erase(pictureOf(list, f, now));
             f.sheet = openSheet(pictureOf(list, f, face));
+            if (f.early && f.sheet != nullptr && f.cell != 0) f.columns = f.sheet->width / f.cell;  // LITBUS_WIN32.exe 0x4456a0
         }
     }
     now = face;

@@ -190,6 +190,8 @@ add_library(nyan_core STATIC
   src/luca/script_vm.cpp
   src/luca/text_tags.cpp
   src/luca/text_layout.cpp
+  src/luca/text_fill_early.cpp
+  src/luca/text_layout_early.cpp
   src/luca/image_motion.cpp
   src/luca/draw.cpp
   src/luca/ogg_tags.cpp

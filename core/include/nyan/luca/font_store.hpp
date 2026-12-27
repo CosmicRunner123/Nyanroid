@@ -50,6 +50,8 @@ struct TextDrawRules {
     bool systemFonts = false;
     // The pictures of all faces lie behind the tables in the same archive, not in archives with ids 100 apart: LOOPERS.
     bool facesInArchive = false;
+    // LITBUS_WIN32.exe: the tables have no columns, and lines of text are drawn by early_text_draw.cpp.
+    bool early = false;
 };
 TextDrawRules textDrawRulesFor(LucaGame game);
 // What a text box begins with, and which rules (text_tags.hpp) its layout follows.
