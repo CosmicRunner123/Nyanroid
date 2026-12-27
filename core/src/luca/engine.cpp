@@ -210,6 +210,7 @@ struct Engine::State final : TaskHost, FrameHost {
     void present() override;
 
     void readParams();
+    void tellSounds(SoundFrame& frame);
     void fillSettings();
 };
 
@@ -375,6 +376,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile));
     makeScript(*this, s.set, *s.commands);
     s.scriptSounds = std::make_unique<ScriptSounds>(*s.sound, s.set.script->context().sounds);
+    s.sound->scriptMarks = [&s](SoundFrame& frame) { s.tellSounds(frame); };
     // Kanon.exe 0x14009aad0, 0x14009ac60: music that starts counts as heard; ids count from the first music file (0x140f5b3c4) on.
     s.scriptSounds->heard = [&s](int id) { s.systemData->hearMusic(id - 100000); };
     s.stage = makeStage(*this);
@@ -437,6 +439,19 @@ bool Engine::State::beginFrame() {
     e.motion.now = clock->now();
     madeCapture = false;
     return false;
+}
+
+// What the sounds read of the script. The wait for a picture: Kanon.exe 0x140157490 to 0x140157519 (in 0x140156d20), the same in
+// CARTAGRA.exe 0x1401b3920, LUNARiA.exe 0x140152110, AIR.exe 0x140157720.
+void Engine::State::tellSounds(SoundFrame& frame) {
+    Script& script = *set.script;
+    frame.fastRun = script.jumpState;
+    frame.goingBack = script.restoring;
+    frame.jumping = script.fromSave;
+    frame.skipping = script.maySkipScene();
+    frame.gap = script.variable(kVarVoiceLeast);
+    frame.pictureOpening = set.screen && set.screen->opening() && (!script.restoring || script.fromSave) && !script.jumpedBack &&
+                           !frame.skipping && script.variable(kVarPicturesAtOnce) == 0 && set.screen->list().waitsForFiles();
 }
 
 // Kanon.exe 0x140157d20, twice a frame.

@@ -590,6 +590,34 @@ void channelTests() {
         CHECK_EQ(effect.sinceEnd(), 600.0);
     }
     {
+        // The script's marks are asked for where they are needed, not once a frame: a picture change that waits for its files
+        // holds every start back, also one asked for after the frame began.
+        Table t;
+        bool waits = true;
+        int gap = 0;
+        t.player.scriptMarks = [&](SoundFrame& frame) {
+            frame.pictureOpening = waits;
+            frame.gap = gap;
+        };
+        SoundChannel& effect = t.player.effect(0);
+        t.run(effect, 200001);
+        t.go(500);
+        CHECK(effect.busy());
+        CHECK_EQ(t.fake.count(200001), 0);
+        waits = false;
+        t.go();
+        t.go();
+        CHECK_EQ(t.fake.count(200001), 1);
+        waits = true;  // what sounds goes on
+        t.go(100);
+        CHECK_EQ(t.fake.count(200001), 1);
+        gap = 250;
+        effect.stop();
+        t.go();
+        t.go();
+        CHECK_EQ(effect.sinceEnd(), 250.0);
+    }
+    {
         // Delay, fade in, end, position.
         Table t;
         SoundChannel& effect = t.player.effect(0);
