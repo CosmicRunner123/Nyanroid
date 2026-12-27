@@ -7,6 +7,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/frame_clock.hpp"
+#include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vm.hpp"
@@ -179,6 +180,7 @@ void TitleMenu::onLanguageChange() {
 
 // Kanon.exe 0x140322ab0, CARTAGRA.exe 0x14038df30, LUNARiA.exe 0x140321be0, AIR.exe 0x140322f00.
 void TitleMenu::writeSave(Bytes& out) {
+    if (!slotFormatFor(engine_.game).titlePage) return;
     SaveWriter to;
     if (!pageBehind) {
         to.string("");
@@ -193,6 +195,7 @@ void TitleMenu::writeSave(Bytes& out) {
 
 // Kanon.exe 0x140322b60, CARTAGRA.exe 0x14038dfe0, LUNARiA.exe 0x140321c90, AIR.exe 0x140322fb0.
 void TitleMenu::readSave(ByteReader& in) {
+    if (!slotFormatFor(engine_.game).titlePage) return;
     pageBehind = nullptr;
     const size_t start = in.pos();
     SaveReader from(in.span(in.remaining()));

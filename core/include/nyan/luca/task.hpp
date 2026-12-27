@@ -371,6 +371,10 @@ public:
     virtual void onWipeDone() {}         // 48: the old one is gone
     virtual void writeState(Bytes& /*out*/) {}      // 49: the scenario's state for a save
     virtual void readState(ByteReader& /*in*/) {}   // 50
+    // LITBUS_WIN32.exe has those two for every task (its slots 38 and 39), without a length, so each takes exactly what it wrote;
+    // and once more, when all of them are through, slots 40 and 41.
+    virtual void writeStateLate(Bytes& /*out*/) {}
+    virtual void readStateLate(ByteReader& /*in*/) {}
     virtual void writeSave(Bytes& /*out*/) {}       // 51: the rest of a save file
     virtual void readSave(ByteReader& /*in*/) {}    // 52
     // 53: after a load, once the fields are back; true = not done, call again in the next frame.

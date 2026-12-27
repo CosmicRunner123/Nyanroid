@@ -72,6 +72,13 @@ struct SlotFormat {
     // CARTAGRA.exe writes it (0x1401e61f0 at 0x1401e6a52); every reader asks for it.
     bool lineFileValue = false;
 
+    // The oldest form of a state: context_save_early.cpp (LITBUS_WIN32.exe 0x4861a0, 0x487620).
+    bool earlyForm = false;
+    // The title menu keeps its open page behind the states (slot 51). In LITBUS_WIN32.exe only the tasks of the battles have
+    // something there (slot 42).
+    bool titlePage = true;
+
+    static SlotFormat littleBusters() { return {false, 2, 0x48, 0x34, 5, 0, 20, 500, false, 14, false, true, false}; }
     static SlotFormat kanon() { return {false, 3, 0x60, 0x88, 9, 4, 30, 500, true}; }
     static SlotFormat cartagra() { return {true, 2, 0x60, 0x98, 9, 5, 100, 500, false, 14, true}; }
     static SlotFormat lunaria() { return {true, 2, 0x68, 0xa8, 10, 4, 30, 500, false, 30}; }

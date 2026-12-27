@@ -233,7 +233,23 @@ void VariableStore::writeState(Bytes& out) const {
     putBlock(out, engineShorts.data(), engineShorts.size());
 }
 
-size_t VariableStore::readState(ByteSpan in) {
+void VariableStore::writeWholeState(Bytes& out) const {
+    const auto block = [&](int32_t count, Bytes data, size_t room) {
+        data.resize(count != 0 ? room : 0);
+        putBlock(out, data.data(), data.size());
+    };
+    block(counts_.ints, littleEndian(ints_), 0x100);
+    block(counts_.shorts, littleEndian(shorts_), 2000);
+    block(counts_.bytes, bytes_, 2000);
+    block(counts_.nibbles, nibbles_, 1000);
+    block(counts_.pairs, pairs_, 500);
+    block(counts_.bits, bits_, 250);
+    block(counts_.parameters, littleEndian(parameters_), 0x400);
+    block(counts_.engineBits, engineBits_, 4);
+    block(counts_.engineShorts, littleEndian(engineShorts_), 0x40);
+}
+
+size_t VariableStore::readState(ByteSpan in, bool whole) {
     clear();
     size_t pos = 0;
     const auto block = [&]() -> ByteSpan {
@@ -262,7 +278,7 @@ size_t VariableStore::readState(ByteSpan in) {
     bytes(bits_);
     numbers(parameters_);
     bytes(engineBits_);
-    bytes(engineBytes_);
+    if (!whole) bytes(engineBytes_);
     numbers(engineShorts_);
     return pos;
 }

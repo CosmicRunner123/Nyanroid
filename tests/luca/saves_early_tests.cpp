@@ -8,11 +8,15 @@
 
 #include "check.hpp"
 #include "nyan/luca/config_file.hpp"
+#include "nyan/luca/context.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/md5.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_info.hpp"
+#include "nyan/luca/save_stream.hpp"
+#include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vars.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
 
 namespace luca_tests {
@@ -194,9 +198,61 @@ void systemTests() {
     CHECK(to.names[0][0] == u"abcde" && to.names[1][0] == u"x" && to.names[1][2] == u"x");
 }
 
+// A state of the script: written, looked at, read.
+void stateTests() {
+    // One command with a line and a text number, then two texts, each with a 0 behind it.
+    const Bytes script = {18, 0, 31, 3, 9, 0, 5, 0, 'a', 0, 'b', 0, 0, 0, 'c', 0, 0, 0};
+    struct Host : ScriptHost {
+    } host;
+    VariableCounts counts;
+    counts.shorts = 4;
+    counts.engineShorts = 2;
+    auto library = std::make_shared<ScriptLibrary>(std::vector<std::string>{"one"}, 1, [script](size_t) { return script; });
+    library->setBuildTimes({3, {77}});
+    ScriptMachine machine(library, ScriptDialect::older(), counts, host, 1280, 720);
+    const ContextRules rules = contextRulesFor(LucaGame::LittleBusters, Style{});
+    StateWorld world;
+    world.format = slotFormatFor(LucaGame::LittleBusters);
+    CHECK(world.format.earlyForm && !world.format.version && world.format.undoStates == 20);
+
+    Context from(machine, rules);
+    from.load("one");
+    from.variables.write(8003, -7);
+    from.lastTextNumber = 5;
+    from.sounds.music.id = 100012;
+    from.sounds.music.volume.set(0.5f);
+    from.sounds.effects[2].id = 0x20304;
+    from.shown.what = ShownBlock::kMessage;
+    from.shown.texts[1].offset = 8;  // the text before it is gone: it has a place, too
+    from.shown.numbers[1] = 5;
+    from.shown.index = 1;
+    from.choice.id = 6;
+    SaveWriter out;
+    out.u8(1);  // a state's length counts from its own start
+    SavedState::write(world, from, out, SavedState::Tasks::Without);
+    const Bytes file = out.take();
+    const size_t variables = 9 * 2 + 2000 + 0x40, screen = 4;
+    CHECK_EQ(file.size(), 1 + 2 + variables + 34 + 11 + 1 + 8 * 12 + 2 + screen + 4 + 1 + 3 * 6 + 2 + 2 * 6 + 2 + 2 + 1 + 2 + 2 + 2 + 1 + 1);
+    CHECK_EQ(static_cast<size_t>(file[1] | file[2] << 8), file.size() - 1);
+
+    for (const SavedState::Read mode : {SavedState::Read::Alone, SavedState::Read::Skip}) {
+        Context to(machine, rules);
+        SaveReader in{ByteSpan(file).subspan(1)};
+        SavedState::read(world, to, in, mode, true);
+        CHECK(in.atEnd());
+        CHECK(to.scriptNumber() == 1 && to.lastTextNumber == 5 && to.line == 9 && to.variables.read(8003) == -7 && to.buildTime == 77);
+        CHECK(to.shown.index == 1 && to.shown.texts[1].text[0] == u"ab" && to.shown.texts[1].text[1] == u"c" && to.shown.numbers[1] == 5);
+        CHECK(to.placeUnsure && !to.shown.texts[0].given() && to.choice.id == 6);  // the missing one makes the place unsure
+        const bool sounds = mode == SavedState::Read::Alone;
+        CHECK((to.sounds.music.id == 100012) == sounds && (to.sounds.effects[2].id == 0x20304) == sounds);
+        if (sounds) CHECK(to.sounds.music.volume.value == 128 / 255.0f);
+    }
+}
+
 }  // namespace
 
 void savesEarlyTests() {
+    stateTests();
     md5Tests();
     fileTests();
     configTests();

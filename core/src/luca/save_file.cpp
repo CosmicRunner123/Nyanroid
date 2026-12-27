@@ -44,8 +44,8 @@ SlotFormat slotFormatFor(LucaGame game) {
         case LucaGame::Air: return SlotFormat::air();
         case LucaGame::Lunaria: return SlotFormat::lunaria();
         case LucaGame::Loopers: return SlotFormat::loopers();
+        case LucaGame::LittleBusters: return SlotFormat::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SlotFormat::kanon();

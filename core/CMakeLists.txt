@@ -274,6 +274,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/extra_look_lunaria.cpp
   src/luca/context.cpp
   src/luca/context_save.cpp
+  src/luca/context_save_early.cpp
   src/luca/custom_moves_lunaria.cpp
   src/luca/custom_moves_lunaria2.cpp
   src/luca/engine.cpp
