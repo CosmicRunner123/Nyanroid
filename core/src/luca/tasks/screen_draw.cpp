@@ -218,9 +218,9 @@ void Screen::drawForCapture(DrawStep step) {
 void Screen::afterScene() {
     if (countdown <= 0 || --countdown != 0) return;
     Context& context = engine_.script().context();
-    if (pictureToMark > 0) {
+    if (context.olderText > 0) {  // the text before the picture (DRAW put it there)
         // The exe sets the flag in the record of the main context's script (0x1414d1e08) and leaves the number as it is.
-        context.machine().readFlags.mark(context.scriptNumber(), pictureToMark);
+        context.machine().readFlags.mark(context.scriptNumber(), context.olderText);
         return;
     }
     if (context.textNumber >= 0 && ((context.textNumber >> 14) & 3) == 2) context.host().textLeft(context);
