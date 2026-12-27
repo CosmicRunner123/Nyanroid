@@ -16,6 +16,7 @@
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
+#include "nyan/luca/tasks/scenario_select.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/task.hpp"
@@ -492,6 +493,7 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     }
     // Where the exe names the script a new game begins with; the others take the first one.
     if (which == LucaGame::Cartagra) text(0x14050e850, "opening");
+    if (which == LucaGame::Air) text(0x140495978, "opening");  // the first entry of the page of scenarios
     if (which == LucaGame::Loopers) text(0x14043fb88, "opening");
     if (which == LucaGame::SummerPocketsRB) text(0x1406fd928, "opening");
     // Two pictures of tone curves, by pointers to their names (texture_store.cpp): names that no picture has.
@@ -741,6 +743,23 @@ bool MadePlay::toTitle() {
     }, 6000);
     frames(5);
     return there;
+}
+
+bool MadePlay::newGame() {
+    int turn = 0;
+    const bool begun = until([&] {
+        const luca::ItemSelect& list = engine->titleMenu().list;
+        const luca::ItemSelect::Page* page = list.pages.empty() ? nullptr : list.pages[static_cast<size_t>(std::max(list.page, 0))].get();
+        const bool scenarios = engine->game == LucaGame::Air && open(engine->scenarioSelect());  // the first entry's page
+        const bool nothing = scenarios ? turn % 240 < 60 : page && page->cursor.item < 0;
+        hold(Key::Down, nothing && turn % 60 < 3);
+        hold(Key::Decide, (page || scenarios) && !nothing && turn % 60 >= 30 && turn % 60 < 33);
+        ++turn;
+        return open(engine->script());
+    });
+    hold(Key::Down, false);
+    hold(Key::Decide, false);
+    return begun && messageShown();
 }
 
 // The credits take their time.

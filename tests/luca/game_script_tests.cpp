@@ -1,0 +1,224 @@
+// What single commands do in the whole engine, on a made-up game: what the records keep and the screen gets, what is asked for
+// ahead, what counts as read, how a scenario begins.
+
+#include "check.hpp"
+#include "made_game.hpp"
+
+#include "nyan/luca/font_store.hpp"
+#include "nyan/luca/image_layer.hpp"
+#include "nyan/luca/loader.hpp"
+#include "nyan/luca/parts.hpp"
+#include "nyan/luca/script_vm.hpp"
+#include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
+#include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/script.hpp"
+
+namespace luca_tests {
+
+using luca::Key;
+using luca::LucaGame;
+using luca::Op;
+
+namespace {
+
+// A game whose first script is this one, played up to its first message.
+struct Scene {
+    MadeGame game;
+    Assembler code;
+    std::unique_ptr<MadePlay> play;
+
+    explicit Scene(LucaGame which) : game(which), code(game.dialect) {}
+    void begin() {
+        code.end();
+        game.script("opening", code);
+        play = std::make_unique<MadePlay>(game);
+        CHECK(play->toTitle());
+        CHECK(play->play(1));
+    }
+    luca::Engine& engine() { return *play->engine; }
+    luca::Context& context() { return engine().script().context(); }
+};
+
+// NEGA: the records keep the lowest bit of its number, what is on the screen gets all of it.
+void negativeTests(LucaGame which) {
+    if (luca::ScriptDialect::forGame(which).command(Op::NEGA) < 0) return;
+    Scene s(which);
+    s.code.picture(0, 0, 700);
+    s.code.draw(0);
+    s.code.message("A picture.");
+    s.code.add(Op::NEGA, Out().u8(0).u8(0).u8(2));
+    s.code.add(Op::NEGA, Out().u8(-1).u8(0).u8(2));
+    s.code.message("As it was, the records say.");
+    s.code.add(Op::NEGA, Out().u8(0).u8(0).u8(3));
+    s.code.message("Turned round.");
+    s.begin();
+    CHECK(s.play->goOn());
+    CHECK(s.play->messageShown());
+    CHECK(!s.context().records.picture(0, 0).negative);
+    CHECK(s.context().records.picture(0, 0).newNegative == 2);
+    CHECK(s.engine().screen().picture(0, 0).asked.negative == 2 || s.engine().screen().picture(0, 0).negative);
+    CHECK(s.play->goOn());
+    CHECK(s.play->messageShown());
+    CHECK(s.context().records.picture(0, 0).negative);
+}
+
+// VOICE looks for the next voices and asks for them: numbers from 32768 on are none below 0.
+void voiceAheadTests(LucaGame which) {
+    Scene s(which);
+    if (s.game.dialect.command(Op::VOICE) < 0) return;
+    s.game.files["files/voice/VOICE.PAK"] = madeRow(1, 40010, madeSound(1000));
+    s.code.message("Before.");
+    s.code.add(Op::VOICE, Out().i16(3));
+    s.code.wait(600);
+    s.code.message("The next one speaks.", 40000);
+    s.begin();
+    CHECK(s.play->messageShown());
+    // Reading ahead for the story asks for it, too: not here.
+    s.play->eachFrame = [&] { s.engine().script().readAhead.started = false; };
+    s.engine().loader->dropUnused();
+    CHECK(!s.engine().loader->loaded(luca::FileKind::Voices, 40000));
+    s.play->press(Key::Decide);
+    s.play->frames(60);
+    s.play->eachFrame = nullptr;
+    CHECK(s.engine().loader->loaded(luca::FileKind::Voices, 40000));
+}
+
+// VIB_PLAY for one frame: CARTAGRA.exe makes four of it.
+void vibrationTests(LucaGame which) {
+    Scene s(which);
+    if (s.game.dialect.command(Op::VIB_PLAY) < 0) return;
+    s.code.message("Before.");
+    s.code.add(Op::VIB_PLAY, Out().f32(1.0f).i16(1).i16(0).i16(0).i16(0).i16(0));
+    s.code.message("After.");
+    s.begin();
+    int frames = 0;
+    s.play->eachFrame = [&] { frames += s.play->host.vibration > 0.0f; };
+    CHECK(s.play->goOn());
+    s.play->frames(30);
+    s.play->eachFrame = nullptr;
+    if (s.game.dialect.vibrationMore) CHECK(frames >= 3 && frames <= 5);
+    else CHECK(frames <= 2);
+}
+
+// STOP ends the quaking of a layer's scale, with what the pad had of it.
+void stopTests(LucaGame which) {
+    Scene s(which);
+    s.code.message("Before.");
+    s.begin();
+    CHECK(s.play->messageShown());
+    luca::Layer& layer = s.engine().screen().layer(0);
+    layer.scale.quake = 1.0f;
+    layer.scale.vibration = 0.5f;
+    layer.asked.stop = 2;
+    layer.apply();
+    CHECK(layer.scale.quake == 0.0f);
+    CHECK(layer.scale.vibration == 0.0f);
+}
+
+// A picture is pushed in from above or below: the text over the scene moves with it as the parts do.
+void pushTests(LucaGame which) {
+    MadeGame game(which);
+    MadePlay play(game);
+    CHECK(play->fonts->sceneShift != nullptr && play->fonts->sceneShift == play->parts->sceneShiftY);
+}
+
+// A DRAW with a text's number: it counts as read two frames after the picture has come, not before.
+void readByPictureTests(LucaGame which) {
+    Scene s(which);
+    s.code.picture(0, 0, 700);
+    s.code.draw(0);
+    s.code.message("The one before.");
+    s.code.picture(0, 0, 701);
+    s.code.add(Op::DRAW, Out().i16(30).i16(-1), 1);
+    s.code.wait(600);
+    s.begin();
+    CHECK(s.play->messageShown());
+    const luca::ReadFlags& flags = s.engine().scriptMachine().readFlags;
+    s.play->press(Key::Decide);
+    CHECK(s.play->until([&] { return s.engine().screen().transition.running; }));
+    CHECK(!flags.isRead(1, 1));
+    CHECK(s.play->until([&] { return !s.engine().screen().transition.running; }));
+    CHECK(!flags.isRead(1, 1));
+    s.play->frames(4);
+    CHECK(flags.isRead(1, 1));
+}
+
+// INIT while a task lets the scene go for the records alone.
+void recordsOnlyTests(LucaGame which) {
+    Scene s(which);
+    s.code.picture(0, 0, 700);
+    s.code.draw(0);
+    s.code.message("A picture.");
+    s.begin();
+    CHECK(s.play->messageShown());
+    luca::Context& c = s.context();
+    luca::Script& script = s.engine().script();
+    c.recordsOnly = true;
+    script.commands().initPictures(c, 0, -1);
+    c.recordsOnly = false;
+    CHECK(c.records.picture(0, 0).picture == 0);
+    CHECK(!s.engine().screen().picture(0, 0).asked.init);
+    script.commands().initPictures(c, 0, -1);
+    CHECK(s.engine().screen().picture(0, 0).asked.init);
+}
+
+// A scenario of the title's puts its colour over everything first; not in CARTAGRA.exe, for colour 0 (and
+// SummerPocketsRB.exe, which goes by the same rules).
+void coverTests(LucaGame which) {
+    MadeGame game(which);
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    CHECK(play->playScript(1, 0));
+    play->script().openingAsked = 1;
+    play->script().startColour = 0;
+    bool covered = false;
+    play.eachFrame = [&] { covered = covered || play->app().blackOver().state == luca::Fader<int>::Rising; };
+    CHECK(play.messageShown());
+    play.eachFrame = nullptr;
+    CHECK(covered == (which != LucaGame::Cartagra && which != LucaGame::SummerPocketsRB));
+}
+
+// The title's first entry.
+void newGameTests(LucaGame which) {
+    MadeGame game(which);
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    CHECK(play.newGame());
+    CHECK(play->script().context().scriptNumber() == 1);
+    CHECK(play.playToEnd());
+    // And once more, with the title's own files let go in between.
+    CHECK(play.newGame());
+    CHECK(play.noFaults(nameOf(which) + ", a new game"));
+}
+
+// The jobs that read the saves' headers, held by a menu, go on when a scenario begins.
+void saveJobsTests(LucaGame which) {
+    MadeGame game(which);
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    play->saveDataMan().holdJobs();
+    CHECK(play.play(1));
+    CHECK(play.messageShown());
+    CHECK(play->saveDataMan().jobsRun());
+}
+
+}  // namespace
+
+void gameScriptTests() {
+    for (const LucaGame which : kMadeGames) {
+        negativeTests(which);
+        voiceAheadTests(which);
+        vibrationTests(which);
+        stopTests(which);
+        pushTests(which);
+        readByPictureTests(which);
+        recordsOnlyTests(which);
+        coverTests(which);
+        newGameTests(which);
+        saveJobsTests(which);
+    }
+}
+
+}  // namespace luca_tests

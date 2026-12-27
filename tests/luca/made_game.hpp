@@ -226,6 +226,7 @@ public:
     void tap(float x, float y, int id = 1);     // with a finger
     bool open(const luca::Task& task);          // it is started, and what it hangs on, too
     bool toTitle();                             // from the start, or out of the story
+    bool newGame();                             // the title's first entry, until its script stands at a message
     // From the title: this script from its start.
     bool play(int script, int place = 0);
     bool inScript(int32_t place);               // waits until the script stands there

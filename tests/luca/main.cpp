@@ -40,6 +40,7 @@ void siglusTests();
 void selectWinTests();
 void gameStoryTests();
 void gameTaskTests();
+void gameScriptTests();
 void messageLookTests();
 }  // namespace luca_tests
 
@@ -75,6 +76,7 @@ int main() {
     luca_tests::messageLookTests();
     luca_tests::gameStoryTests();
     luca_tests::gameTaskTests();
+    luca_tests::gameScriptTests();
     luca_tests::unreadGamesTests();
     luca_tests::shortcutMenuTests();
     luca_tests::titleSpecksTests();
