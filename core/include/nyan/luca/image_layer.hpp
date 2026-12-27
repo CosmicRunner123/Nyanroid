@@ -77,10 +77,15 @@ struct ImageRules {
     // whose picture it shows (Kanon.exe 0x1401264c0).
     bool refLetsGo = false;
 
+    // Pictures and layers of an engine that counts in whole frames, before the ones above got faders in their positions: they
+    // move, are placed, cut and scaled in a way of their own (LITBUS_WIN32.exe; layer_early.cpp, image_early.cpp).
+    bool early = false;
+
     static ImageRules kanon() { return {}; }
     static ImageRules cartagra();
     static ImageRules air();
     static ImageRules lunaria();
+    static ImageRules littleBusters();
 };
 // See image_layer.cpp for what was compared and what is taken from a sister game.
 ImageRules imageRulesFor(LucaGame game);
@@ -481,6 +486,13 @@ public:
     void askContrast(float level);    // 0 = as it is; Kanon.exe 0x140144f50
 
 private:
+    // With ImageRules::early (layer_early.cpp).
+    void applyEarly();
+    void updateEarly();
+    void prepareEarly();
+    int giveToEarly(Image& image);
+    bool movingEarly() const;
+
     double lastUpdate_ = 0.0;  // +0xd80: FrameClock::now()
 };
 

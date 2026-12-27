@@ -50,6 +50,7 @@ int inset(const Image& image, Axis axis) {
         if (part == 0) return 0;
         // CARTAGRA.exe 0x14016ab50, 0x14016ac30: a mirrored movie.
         if (image.world().rules.mirroredMovieBySize && image.texture->moving()) return -part;
+        if (image.world().rules.early) return -part;  // LITBUS_WIN32.exe 0x451dd0, 0x452180: every one
         // Before the size is read: this may change to the picture of the language.
         const int canvas = axis == kX ? image.canvasWidth() : image.canvasHeight();
         const float size = axis == kX ? image.width : image.height;
@@ -73,7 +74,8 @@ void addArcs(const Image& image, Axis axis, float& sum) {
 float linkAt(const Image& image, Axis axis) {
     if (const Image* parent = image.parent) {
         float sum = axis == kX ? parent->left() : parent->top();
-        sum -= static_cast<float>(texturePart(*parent, axis));
+        // LITBUS_WIN32.exe 0x451dd0, 0x452640 keep the parent's part in.
+        if (!image.world().rules.early) sum -= static_cast<float>(texturePart(*parent, axis));
         // Both lie in the same layer: it moves them only once.
         const Layer* layer = parent->layer();
         if (layer && parent->layerIndex == image.layerIndex && parent->layers == image.layers) sum -= layerAt(*layer, axis, true);
@@ -147,6 +149,7 @@ float centreAt(const Image& image, Axis axis) {
     if (full != 0.0f) return full - centre;
     // CARTAGRA.exe takes a movie as large as it is drawn.
     if (image.world().rules.mirroredMovieBySize && image.texture && image.texture->moving()) return (axis == kX ? image.width : image.height) - centre;
+    if (image.world().rules.early) return (axis == kX ? image.width : image.height) - centre;
     return static_cast<float>(axis == kX ? image.canvasWidth() : image.canvasHeight()) - centre;
 }
 
@@ -338,7 +341,8 @@ void Image::stepPictures() {
     TextureStore* const store = services().textures;
     TextureRef* const refs = const_cast<TextureRef*>(extras);
     // The exe would go round for ever with a time below 0.
-    if (frames.count != 0 && !world_.framesStandStill && frames.frames > 0 && look(*this, alpha).value() != 0) {
+    const bool early = world_.rules.early;
+    if (frames.count != 0 && !world_.framesStandStill && frames.frames > 0 && (early || look(*this, alpha).value() != 0)) {
         frames.elapsed = static_cast<float>(static_cast<double>(frames.elapsed) + frame.step);
         const float each = static_cast<float>(frames.frames);
         if (each <= frames.elapsed && texture) {
@@ -347,7 +351,7 @@ void Image::stepPictures() {
                 if (++frames.now == frames.count) frames.now = frames.loop != 0 ? 0 : static_cast<int16_t>(frames.count - 1);
             } while (each <= frames.elapsed);
             const bool quiet = frame.restoring || frame.rushing;
-            if (hasPicture() && refs && store && (!quiet || frames.loop != 0) && store->show(refs[0], frames.now)) {
+            if (hasPicture() && refs && store && (!quiet || (frames.loop != 0 && !early)) && store->show(refs[0], frames.now)) {
                 const PicturePlace& place = refs[0].place();
                 if (ownWidth != place.shownWidth || ownHeight != place.shownHeight) takeShownSize(place);
                 takeAnchor(place.anchorX, place.anchorY);
@@ -429,7 +433,7 @@ bool Image::stepCells() {
 bool Image::stepList() {
     const MotionFrame& frame = services().motion;
     const bool hurries = followsSkipping &&
-                         (frame.skipping || frame.heldByRestoring() || (world_.skipsOneText && world_.skipsOneText()));
+                         (frame.skipping || frame.heldByRestoring() || (world_.rules.early ? frame.swiped : world_.skipsOneText && world_.skipsOneText()));
     if (!(0.0 <= frame.now - list.until) && !hurries) return true;
     const ListKey& key = *list.next;
     const ListPart* const part = key.part >= 0 && list.parts ? &list.parts[list.firstPart + key.part] : nullptr;
@@ -441,7 +445,7 @@ bool Image::stepList() {
         takeAnchor(part->anchorX, part->anchorY);
     }
     // With sizes, a key without a part does not move the picture either.
-    if (part || !list.sized) {
+    if (part || (!list.sized && !world_.rules.early)) {
         offsetX = key.x;
         offsetY = key.y;
     }
@@ -459,9 +463,9 @@ bool Image::stepList() {
             return false;
         }
         // The exe has forgotten the table by now, and asks for it.
-        if (!list.sized) return true;
+        if (!list.sized && !world_.rules.early) return true;
     }
-    return part != nullptr || (!list.sized && !list.parts);
+    return part != nullptr || (!list.sized && !list.parts && !world_.rules.early);
 }
 
 // What moves while the picture waits for nothing. False: the frame ends here.
@@ -499,6 +503,7 @@ bool Image::stepMotions(double dt) {
 }
 
 int Image::update(int /*base*/) {
+    if (world_.rules.early) return updateEarly();
     const MotionFrame& frame = services().motion;
     const MotionRules& rules = services().motionRules;
     merged = nullptr;

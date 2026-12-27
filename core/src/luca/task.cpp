@@ -1054,9 +1054,8 @@ namespace {
 
 DrawStep next(DrawStep step) { return static_cast<DrawStep>(static_cast<int>(step) + 1); }
 
-}  // namespace
-
-void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimised) {
+// What moves the game on by a frame, up to the drawing.
+void moveOn(TaskList& tasks, FrameHost& host, bool& minimised) {
     const bool wasMinimised = std::exchange(minimised, host.beginFrame());
     tasks.windowMinimised = minimised;
     if (minimised != wasMinimised) tasks.minimisedChanged();
@@ -1081,6 +1080,12 @@ void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimis
     host.afterTasks();
     tasks.host().setDrawOffset({0.0f, 0.0f});
     tasks.prepareDraw();
+}
+
+}  // namespace
+
+void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimised) {
+    if (clock.due()) moveOn(tasks, host, minimised);
     const bool backdrop = tasks.rules().drawsBackdrop;
     DrawStep step = DrawStep::Scene;  // the ones before it are in the capture already
     if (const auto capture = host.captureAsked(); capture != FrameHost::Capture::None) {

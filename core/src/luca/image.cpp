@@ -1103,6 +1103,7 @@ void Image::takeSource() {
 // Kanon.exe 0x14010d430, CARTAGRA.exe 0x1401671f0, LUNARiA.exe 0x1401080e0, AIR.exe 0x14010c120.
 void Image::apply() {
     if (locked) return;
+    if (world_.rules.early) return applyEarly();
     Asked& a = asked;
     const MotionFrame& frame = services().motion;
     if (a.stop != 0) {
@@ -1642,6 +1643,7 @@ void Image::slideToY(int y) {
 
 // Kanon.exe 0x1401236e0, CARTAGRA.exe 0x14017f2a0, LUNARiA.exe 0x14011eed0, AIR.exe 0x140123070.
 void Image::moveAgain(int inFrames, float x, float y, int pauseFrames) {
+    if (world_.rules.early) return moveAgainEarly(inFrames, x, y, pauseFrames);
     const bool bits = services().motionRules.moveKinds == MotionRules::MoveKinds::Bits;
     Move& m = move[0];
     if (inFrames == 0) {
@@ -1689,6 +1691,7 @@ void Image::endAt(int slot, bool slip) {
 
 // Kanon.exe 0x140122e40, CARTAGRA.exe 0x14017e6b0, LUNARiA.exe 0x14011e5f0, AIR.exe 0x140122710.
 void Image::finishMove() {
+    if (world_.rules.early) return finishMoveEarly();
     const MotionFrame& now = services().motion;
     if (move[0].frames != 0 && !now.restoring && !now.rushing) endAt(0, false);
     move[0].clear();
@@ -1697,6 +1700,7 @@ void Image::finishMove() {
 
 // Kanon.exe 0x140122fb0, CARTAGRA.exe 0x14017e870, LUNARiA.exe 0x14011e760, AIR.exe 0x140122880.
 void Image::finishMove(int slot) {
+    if (world_.rules.early) return finishMoveEarly();
     if (slot < 0 || slot > 3) return;
     const MotionFrame& now = services().motion;
     if (move[slot].frames != 0 && !now.restoring && !now.rushing) endAt(slot, false);
@@ -1848,7 +1852,7 @@ void Image::stopEndless() {
     }
     // The exe also ends a wave of state 5 here, which only layers have.
     wave.state = 0;
-    if (path.state == SplinePath::Again) place[0].nudge(path.x, path.y);
+    if (path.state == SplinePath::Again && !world_.rules.early) place[0].nudge(path.x, path.y);
     path.reset();
 }
 

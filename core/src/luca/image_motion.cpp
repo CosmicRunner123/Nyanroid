@@ -284,6 +284,7 @@ void Fader<T>::finish() {
 
 template <typename T>
 int Fader<T>::step(const MotionFrame& frame, const MotionRules& rules, int skip, float dt) {
+    if (rules.steps == MotionRules::Steps::Whole) return stepWhole(frame, skip, dt);
     if (dt == kNoStep) {
         dt = 0.0f;
     } else {
@@ -569,7 +570,7 @@ void stepLayerArcs(Arcs& arcs, const MotionFrame& frame, Place& place) {
     }
 }
 
-void stepPictureArcs(Arcs& arcs, const MotionFrame& frame, double dt, Move& move, Place& place) {
+void stepPictureArcs(Arcs& arcs, const MotionFrame& frame, double dt, Move& move, Place& place, bool skipped) {
     for (Arc& arc : arcs) {
         if (arc.pauseLeft != 0.0f) arc.pauseLeft = std::max(0.0f, static_cast<float>(static_cast<double>(arc.pauseLeft) - dt));
     }
@@ -578,7 +579,7 @@ void stepPictureArcs(Arcs& arcs, const MotionFrame& frame, double dt, Move& move
         if (arc.frames == 0 || arc.pauseLeft != 0.0f) continue;
         arc.elapsed = later(arc.elapsed, dt);
         int t = static_cast<int>(arc.elapsed);
-        if (t > arc.frames || (!arc.keep && !arc.forEver && frame.skipping)) t = arc.frames;
+        if (t > arc.frames || (skipped && !arc.keep && !arc.forEver && frame.skipping)) t = arc.frames;
         arc.place(((arc.to - arc.from) * static_cast<float>(t)) / static_cast<float>(arc.frames) + arc.from);
         if (arc.stopAtStart != 0 && std::fabs(arc.x) < 0.1f && std::fabs(arc.y) < 0.1f) {
             // Of both (exe).
@@ -664,7 +665,7 @@ void Turn::step(const MotionFrame& frame, const MotionRules& rules) {
     if (frames == 0.0f && (swings != 0 || swing != 0)) {
         frames = static_cast<float>(swing);
         to = (swingsDone & 1) != 0 ? rest - swingAngle : rest + swingAngle;
-        if (swingsDone == 0) frames *= 0.5f;
+        if (swingsDone == 0) frames = rules.steps == MotionRules::Steps::Whole ? whole(frames * 0.5f) : frames * 0.5f;
         ++swingsDone;
         if (swings > 0 && swings <= swingsDone) {
             to = rest;
@@ -690,7 +691,7 @@ void Turn::step(const MotionFrame& frame, const MotionRules& rules) {
     if ((angle != 0.0f || to != 0.0f) && frames != 0.0f) {
         const float t = elapsed - static_cast<float>(delay);
         elapsed = later(elapsed, frame.step);
-        if (frames <= t || (frame.skipping && (swings == 0 || !keep))) {
+        if (frames <= t || (frame.skipping && (!keep || (swings == 0 && rules.steps == MotionRules::Steps::Parts)))) {
             frames = 0.0f;
             angle = nowAngle = static_cast<float>(static_cast<int>(to) % 360);
             centreX = nowCentreX = toCentreX;
@@ -704,7 +705,9 @@ void Turn::step(const MotionFrame& frame, const MotionRules& rules) {
     }
     if (swings > 0 && frame.skipping && !keep) {
         angle = to = rest;
-        swings = swing = 0;
+        swings = 0;
+        // LITBUS_WIN32.exe 0x4699b0 leaves the swing's length: the picture then swings without end.
+        if (rules.steps == MotionRules::Steps::Parts) swing = 0;
     }
 }
 
@@ -771,6 +774,7 @@ void Zoom::setQuake(int inFrames, float size, int times, int fade, float cx, flo
 }
 
 void Zoom::step(const MotionFrame& frame, const MotionRules& rules) {
+    if (rules.steps == MotionRules::Steps::Whole) return stepWhole(frame);
     const auto between = [this](float done, float length) {
         now = {mix(from.x, to.x, done, length), mix(from.y, to.y, done, length), mix(from.centreX, to.centreX, done, length),
                mix(from.centreY, to.centreY, done, length)};
@@ -908,6 +912,7 @@ void Shake::setEndless(int frames, int count, float sx, float sy, int pauseFrame
 }
 
 void Shake::setQuake(const MotionRules& rules, int type, int frames, float size, int dir, int times, int fade, float motor) {
+    if (rules.steps == MotionRules::Steps::Whole) return setQuakeWhole(type, frames, size, dir, times, fade);
     const float half = static_cast<float>(frames) * 0.5f;
     skipTest = static_cast<int8_t>(type / 100);
     type %= 100;
@@ -969,6 +974,11 @@ bool Shake::skipNow(const MotionFrame& frame, const MotionRules& rules) const {
 }
 
 void Shake::letDie(const MotionFrame& frame, const MotionRules& rules) {
+    if (rules.steps == MotionRules::Steps::Whole) {  // LITBUS_WIN32.exe in 0x450030: only one without an end waits
+        if (state == Endless) dying = true;
+        else reset();
+        return;
+    }
     if (state == Off || skipNow(frame, rules)) {
         reset();
         return;
@@ -1051,6 +1061,7 @@ void Shake::dieOut(const MotionFrame& frame, const MotionRules& rules, bool endl
 }
 
 void Shake::step(const MotionFrame& frame, const MotionRules& rules) {
+    if (rules.steps == MotionRules::Steps::Whole) return stepWhole(frame);
     if (last == frame.time) return;
     last = frame.time;
     if (rules.sceneHoldsAll && frame.sceneHeld) return;

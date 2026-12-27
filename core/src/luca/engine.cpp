@@ -115,6 +115,7 @@ MotionRules motionRulesOf(LucaGame game) {
         case LucaGame::Lunaria: return MotionRules::lunaria();
         case LucaGame::Air: return MotionRules::air();
         case LucaGame::Loopers: return MotionRules::loopers();
+        case LucaGame::LittleBusters: return MotionRules::littleBusters();
         default: return MotionRules::kanon();
     }
 }
@@ -295,7 +296,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         if (!task) return {};
         return {true, task->x(), task->y(), task->ownWidth, task->ownHeight};
     };
-    s.clock = std::make_unique<FrameClock>(*s.time);
+    s.clock = std::make_unique<FrameClock>(*s.time, FrameClock::stepsFor(game));
     clock = s.clock.get();
     s.input = std::make_unique<Input>(inputRulesFor(game), width, height);
     input = s.input.get();

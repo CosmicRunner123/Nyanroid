@@ -346,6 +346,45 @@ void displayTime() {
     }
 }
 
+// LITBUS_WIN32.exe 0x507970: whole steps, 60 a second at the most.
+void wholeSteps() {
+    CHECK(FrameClock::stepsFor(LucaGame::LittleBusters) == FrameClock::Steps::Whole);
+    CHECK(FrameClock::stepsFor(LucaGame::Kanon) == FrameClock::Steps::Parts);
+    HandTime time;
+    FrameClock clock(time, FrameClock::Steps::Whole);
+    clock.step();
+    const auto after = [&](double milliseconds) {
+        time.now += milliseconds;
+        clock.step();
+        return clock.units();
+    };
+    CHECK_EQ(after(17), 1.0);
+    CHECK_EQ(after(3), 1.0);   // never less than one
+    CHECK_EQ(after(20), 1.0);
+    CHECK_EQ(after(21), 2.0);  // more than a quarter over counts as one more
+    CHECK_EQ(after(1000), 60.0);  // a long frame counts in full
+    clock.countNextAsOne();
+    CHECK_EQ(after(1000), 1.0);
+    CHECK_EQ(clock.counter(), std::floor(clock.counter()));
+
+    // A display of 120 Hz: every other frame moves things on.
+    HandTime fast;
+    FrameClock often(fast, FrameClock::Steps::Whole);
+    often.setRefreshRate(120);
+    int moved = 0;
+    for (int i = 0; i < 240; ++i) {
+        fast.now += 1000.0 / 120.0;
+        often.step();
+        moved += often.due() ? 1 : 0;
+    }
+    CHECK(moved >= 119 && moved <= 121);
+    while (often.due()) fast.now += 8, often.step();
+    often.nextIsDue();
+    fast.now += 8;
+    often.step();
+    CHECK(often.due());
+}
+
 void madeUpTime() {
     HandTime real;
     DisplayTime time(real);
@@ -424,6 +463,7 @@ void platformTests() {
     throughTheProjectsMixer();
     displayTime();
     madeUpTime();
+    wholeSteps();
     movieNumbers();
 }
 

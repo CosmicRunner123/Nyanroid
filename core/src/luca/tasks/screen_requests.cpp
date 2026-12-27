@@ -441,7 +441,7 @@ void Screen::scale(int group, int index, int inFrames, float x, float y, int the
     if (thereAndBack != 0) {
         Zoom& zoom = group < 0 ? layer(index).scale : picture(group, index).scale;
         if (centreMode != kUnset) zoom.centreMode = centreMode;
-        zoom.set(motion, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
+        zoom.set(motion, engine_.motionRules, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
                  thereAndBack != 0, mode);
         return;
     }
@@ -450,13 +450,13 @@ void Screen::scale(int group, int index, int inFrames, float x, float y, int the
         if (group < 0) {
             for (Layer* l : {&layer(index), &oldLayer(index)}) {
                 if (centreMode != kUnset) l->scale.centreMode = centreMode;
-                l->scale.set(motion, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
+                l->scale.set(motion, engine_.motionRules, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
                              false, mode);
             }
         } else {
             // The centre of a picture's is what the caller gave as easing and centre mode (exe).
             for (Image* image : {&picture(group, index), &oldPicture(group, index)}) {
-                image->scale.set(motion, x, y, static_cast<float>(easing), static_cast<float>(centreMode), inFrames, 0, 0, false,
+                image->scale.set(motion, engine_.motionRules, x, y, static_cast<float>(easing), static_cast<float>(centreMode), inFrames, 0, 0, false,
                                  mode);
             }
         }
