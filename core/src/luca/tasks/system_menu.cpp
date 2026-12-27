@@ -141,7 +141,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.toPageOver = rules.toPagePressed = {1320, 0, 264, 264};
             rules.greyAlpha = 0x50;
             rules.greyHints = true;
-            rules.hintGround = 0xffe5008e;
+            rules.hintGround = 0xff8e00e5;  // alpha, blue, green, red
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
             return rules;
         default: break;
