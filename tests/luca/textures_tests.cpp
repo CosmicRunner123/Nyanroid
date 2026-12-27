@@ -496,6 +496,7 @@ void loaderTests() {
     keeper.dropUnused();
     for (int frame = 0; frame < 5; ++frame) keeper.frame();
     for (const int slot : {1, 2}) CHECK(keeper.loaded(FileKind::Images, GameFiles::kFirstSavePicture + slot));
+    CHECK(keeper.bytes() <= 4 * one);  // and take none of it from the others
     keeper.forget(FileKind::Images, GameFiles::kFirstSavePicture + 1);
     CHECK(!keeper.loaded(FileKind::Images, GameFiles::kFirstSavePicture + 1));
     b.files.setSavePicture(1, nullptr);

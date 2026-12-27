@@ -134,7 +134,9 @@ void Loader::touch(Entry& entry) {
 }
 
 void Loader::setFile(Key key, Entry& entry, std::shared_ptr<const LoadedFile> file) {
-    size_t& bytes = room(key.kind);
+    // The saves' pictures take nothing from the room of the others, as their cache is another one in the exes.
+    size_t ownCache = 0;
+    size_t& bytes = staysForGood(*services_.files, key.kind, key.id) ? ownCache : room(key.kind);
     if (entry.file) bytes -= entry.file->bytes();
     entry.file = std::move(file);
     if (entry.file) bytes += entry.file->bytes();
