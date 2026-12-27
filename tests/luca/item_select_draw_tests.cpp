@@ -371,7 +371,9 @@ void orderOfCalls() {
     CHECK_EQ(b.taken(), "");  // not before the list has been entered
     list.entered = true;
     first.cursor.fresh = true;
+    list.mouseCounts = true;  // for one frame: drawing ends it
     list.draw(200);
+    CHECK(!list.mouseCounts);
     CHECK_EQ(b.taken(), "begin 0< list1 list3 list0 0> end turn1 button0 button1 marks");
     CHECK(first.drawnAlpha == 200 && !first.cursor.fresh);
     // While the pages slide both are seen, and the callbacks of both come before any item.

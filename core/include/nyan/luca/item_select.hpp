@@ -688,9 +688,8 @@ public:
     bool strictUpDown = false, strictLeftRight = false;   // +0x2034, +0x2035: the cursor stays in its column, in its row
     bool mouseMoved = false;                              // +0x2036: putMouseOnCursor() has been at work
     // AIR.exe +0x2147, CARTAGRA.exe +0x231f: a mouse that rests counts as one that has just come. Only a dialog sets it, once its
-    // shade is there (CARTAGRA.exe 0x140214b55, AIR.exe 0x1401b808b), and since its list has hoverOnly nothing comes of it; so the
-    // port leaves it. Drawing clears it (CARTAGRA.exe 0x14029f4f0, AIR.exe 0x14023c74a). Kanon.exe sets it too (0x1401b418f) and
-    // never reads it.
+    // shade is there (CARTAGRA.exe 0x140214b55, AIR.exe 0x1401b808b); its list has hoverOnly, which does the same. Drawing clears
+    // it (CARTAGRA.exe 0x14029fc7e, AIR.exe 0x14023c74a). Kanon.exe sets it too (0x1401b418f) and never reads it.
     bool mouseCounts = false;
     int dragging = 0;                                     // +0x2038: a scroll bar: 1 its groove, 2 its thumb was hit
     int edgeX = 0, edgeY = 0;                             // +0x203c, +0x2040

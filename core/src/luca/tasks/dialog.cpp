@@ -626,6 +626,7 @@ void Dialog::main() {
         } else {
             if (arriving && slidesWithMouse()) list.pageAt(list.page)->putMouseOnCursor(false);
             arriving = false;
+            if (input.device == Device::Mouse) list.mouseCounts = true;
             list.flags = 0;
             if (!placed_) {
                 if (input.device == Device::Mouse) list.setCursor(std::max(firstItem, 0));

@@ -334,6 +334,7 @@ void ItemSelect::draw(int alpha) {
     }
     if (isCut) canvas.clipShape(0, 0, 0, 0, 0);
     runsThisFrame = 0;
+    mouseCounts = false;
 }
 
 // One page: its items in their order, and its scroll bars. Kanon.exe 0x140239380, CARTAGRA.exe 0x14029fd30, LUNARiA.exe
