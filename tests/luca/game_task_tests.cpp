@@ -32,10 +32,10 @@ void gameTaskTests() {
             s.draw(4);
             s.message("Before it.");
             const bool map = names[i] == "task::MapSelectRB";  // a choice: its first number is the variable for the answer
-            s.add(Op::TASK, Out().i16(number).i16(map ? 40 : 1).i16(3));
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 40 : 0).i16(0));
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : 0).i16(0));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);

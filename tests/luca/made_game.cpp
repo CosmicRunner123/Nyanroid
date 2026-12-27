@@ -133,7 +133,7 @@ Out& Out::to(std::string place) {
 int32_t Assembler::raw(int command, const Out& operands, int text) {
     const int32_t start = here();
     Out head;
-    head.i16(0).u8(command).u8(text >= 0 ? 2 : 0);
+    head.i16(0).u8(command).u8(1 | (text >= 0 ? 2 : 0)).i16(++line_);
     if (text >= 0) head.i16(text);
     const size_t length = head.data.size() + operands.data.size();
     put(head.data, 0, length, 2);
@@ -149,11 +149,11 @@ int32_t Assembler::add(Op op, const Out& operands, int text) {
     return command < 0 ? here() : raw(command, operands, text);
 }
 
-int32_t Assembler::message(std::string_view text, int voice) {
+int32_t Assembler::message(std::string_view text, int voice, int marks) {
     Out o;
     o.i16(voice);
     for (int i = 0; i < dialect_.languages; ++i) o.text(text);
-    return add(Op::MESSAGE, o.u8(1 | 2 | 8).i32(0), texts_++);
+    return add(Op::MESSAGE, o.u8(marks).i32(0), texts_++);
 }
 int32_t Assembler::set(int variable, int value) { return add(Op::EQUN, Out().i16(variable).i16(value)); }
 int32_t Assembler::picture(int group, int index, int id) { return add(Op::IMAGELOAD, Out().u8(group).u8(index).i16(id)); }

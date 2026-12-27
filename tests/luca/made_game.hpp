@@ -70,7 +70,8 @@ public:
     int32_t raw(int command, const Out& operands = {}, int text = -1);
 
     // The commands most tests use.
-    int32_t message(std::string_view text, int voice = 0);  // counts the text numbers itself
+    enum Marks { kUndo = 1, kWait = 2, kCont = 4, kFinish = 8 };  // a message's: an undo step, wait, one with the next, the block's end
+    int32_t message(std::string_view text, int voice = 0, int marks = kUndo | kWait | kFinish);  // counts the text numbers itself
     int32_t set(int variable, int value);
     int32_t picture(int group, int index, int id);
     int32_t draw(int frames, int kind = -1);
@@ -85,6 +86,7 @@ private:
     luca::ScriptDialect dialect_;
     Bytes data_;
     int texts_ = 0;
+    int line_ = 0;  // of the source; every command has its own
     std::map<std::string, int32_t> places_;
     std::vector<std::pair<size_t, std::string>> labels_;
 };
