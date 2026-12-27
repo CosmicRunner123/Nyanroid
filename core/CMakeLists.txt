@@ -349,6 +349,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/screen.cpp
   src/luca/tasks/screen_draw.cpp
   src/luca/tasks/screen_requests.cpp
+    src/luca/tasks/screen_requests_litbus.cpp
   src/luca/tasks/script_ahead.cpp
   src/luca/tasks/script_frame.cpp
   src/luca/tasks/script_loop.cpp

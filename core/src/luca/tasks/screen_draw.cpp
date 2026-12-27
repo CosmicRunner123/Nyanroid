@@ -122,7 +122,7 @@ TransitionScene Screen::scene() {
     s.everything = [this] { engine_.tasks->drawOldPicture(nullptr); };
     // Kanon.exe 0x1401d99f0(window, 1) in slot 16, only with variable 26032.
     s.windowFaces = [this] {
-        if (engine_.script().variable(kVarOldPictureMoves) != 0) engine_.messageWin().drawFaces();
+        if (!rules_.early && engine_.script().variable(kVarOldPictureMoves) != 0) engine_.messageWin().drawFaces();
     };
     return s;
 }
@@ -246,11 +246,12 @@ void Screen::onJump() {
     const ScreenRecords& records = engine_.script().context().records;
     for (int i = 0; i < ImageList::kLayers; ++i) {
         const uint16_t kind = records.layers[static_cast<size_t>(i)].motion[0].kind;
-        if (kind == 9 || kind == 10) continue;
+        if (rules_.early ? kind == 6 || kind == 7 : kind == 9 || kind == 10) continue;
         for (Turn& turn : layer(i).turn) turn.stopSwing();
     }
     // Ninety pictures in all four exes: with the faces in Kanon.exe and CARTAGRA.exe, without them in the other two.
-    for (int group = 0; group < 9; ++group) {
+    // LITBUS_WIN32.exe 0x4b6a00: fifty; its kinds are 6 and 7.
+    for (int group = 0; group < (rules_.early ? rules_.groups : 9); ++group) {
         for (int index = 0; index < perGroup(); ++index) picture(group, index).clearAsked();
     }
 }
@@ -363,6 +364,7 @@ bool Screen::tasksMoveOldSide() {
 // Kanon.exe 0x1401ee790, CARTAGRA.exe 0x140253580 (which asks a second variable), LUNARiA.exe 0x1401ebcd0, AIR.exe 0x1401f45e0.
 bool Screen::oldSideMoves() {
     if (!transition.oldMoves && !oldList_.restless()) {
+        if (!tasksMoveOldSide() && rules_.early) return false;  // LITBUS_WIN32.exe 0x4b5c10
         if (!tasksMoveOldSide() && engine_.script().variable(kVarOldPictureMoves) == 0 &&
             (!rules_.oldMovesBySecondVariable || engine_.script().variable(kVarOldPictureMoves2) == 0))
             return false;
@@ -490,7 +492,7 @@ bool Screen::covers(Image& image, int group) {
     if (!image.hasPicture()) return false;
     if (image.picture >= kWhite || !isBackground(image.picture)) {
         // Of the other groups only the two plain colours count.
-        if (group != 0 && static_cast<uint32_t>(image.picture - kWhite) > 1) return false;
+        if ((group != 0 || rules_.early) && static_cast<uint32_t>(image.picture - kWhite) > 1) return false;
     }
     if (image.left() > 0.0f) return false;
     if (image.top() > 0.0f) return false;
@@ -509,6 +511,7 @@ int Screen::coveringPicture() {
             if (covers(image, group)) found = image.picture;
         }
     }
+    if (rules_.early) return found;  // LITBUS_WIN32.exe 0x4b60d0
     for (int i = 0; i < ImageList::kLayers; ++i) {
         const Canvas::Solid* solid = engine_.canvas->solid(layer(i).fill);
         if (!solid) continue;

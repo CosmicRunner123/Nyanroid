@@ -148,8 +148,93 @@ void fields(Walk& walk, LayerRecord& r, const RecordForm& form) {
     walk(r.sepia), walk(r.shaken);
 }
 
+// ---- LITBUS_WIN32.exe
+
+constexpr int kEarlyPicture = 0x3c, kEarlyLayer = 0x5c;
+
+template <typename Walk, typename T>
+void asShort(Walk& walk, T& value, float times = 1.0f) {
+    auto whole = static_cast<int16_t>(std::lround(static_cast<float>(value) * times));
+    walk(whole);
+    value = static_cast<T>(static_cast<float>(whole) / times);
+}
+
+template <typename Walk, typename Motion>
+void earlyMotion(Walk& walk, Motion& m) {
+    walk(m.kind), walk(m.frames);
+    asShort(walk, m.x), asShort(walk, m.y);
+    asShort(walk, m.a), asShort(walk, m.b);
+}
+
+// 0x4924f0 (what each field starts with), 0x4bc830 (what each is for).
+template <typename Walk>
+void earlyFields(Walk& walk, PictureRecord& r) {
+    walk(r.picture), walk(r.layer);
+    auto flip = static_cast<int8_t>(r.flip);
+    walk(flip);
+    r.flip = static_cast<uint8_t>(flip);
+    for (size_t slot = 0; slot < 2; ++slot) asShort(walk, r.x[slot]), asShort(walk, r.y[slot]);
+    asShort(walk, r.scaleX, 100.0f), asShort(walk, r.scaleY, 100.0f);
+    walk(r.turn), walk(r.alpha);
+    each(walk, r.tint);
+    for (PictureMotion& m : r.motion) earlyMotion(walk, m);
+    walk(r.unknownByte), walk(r.blend), walk(r.parent);
+    uint8_t mask = r.maskGroup == 15 ? uint8_t{0xff} : r.maskGroup;
+    walk(mask);
+    r.maskGroup = mask == 0xff ? uint8_t{15} : mask;
+    walk(r.delay);
+    walk(r.scaleAskedX), walk(r.scaleAskedY);
+}
+
+// 0x492490, 0x4bc830.
+template <typename Walk>
+void earlyFields(Walk& walk, LayerRecord& r) {
+    walk(r.x), walk(r.y), walk(r.baseX), walk(r.baseY);
+    asShort(walk, r.scaleX, 100.0f);
+    int16_t gap = 0;
+    walk(gap);
+    walk(r.alpha), walk(r.spinFrames);
+    each(walk, r.turn);
+    for (LayerMotion& m : r.motion) earlyMotion(walk, m);
+    each(walk, r.scissor);
+    walk(r.picture), walk(r.width), walk(r.height);
+    asShort(walk, r.scaleY, 100.0f);
+    uint8_t shown = r.shown ? 1 : 0, used = r.used ? 1 : 0;
+    walk(shown);
+    r.shown = shown != 0;
+    walk(r.scaleCentreX), walk(r.scaleCentreY);
+    walk(used);
+    r.used = used != 0;
+    int32_t homeX = r.homeX, homeY = r.homeY;
+    walk(homeX), walk(homeY);
+    r.homeX = static_cast<int16_t>(homeX), r.homeY = static_cast<int16_t>(homeY);
+    int32_t end[2] = {};
+    walk(end[0]), walk(end[1]);
+}
+
+template <typename Record>
+Bytes earlyMemory(Record record, int size) {
+    Packer packer;
+    earlyFields(packer, record);
+    if (packer.at() != static_cast<size_t>(size)) fail("Luca System: a screen record is not as long as its game's");
+    return std::move(packer.bytes);
+}
+
+template <typename Record>
+void setEarlyMemory(Record& record, ByteSpan bytes, int size) {
+    Bytes whole = earlyMemory(record, size);
+    std::copy_n(bytes.begin(), std::min(bytes.size(), whole.size()), whole.begin());
+    Unpacker unpacker(whole);
+    earlyFields(unpacker, record);
+}
+
 template <typename Record>
 Bytes pack(Record record, const RecordForm& form, int size) {
+    if (form.early) {
+        Bytes bytes = earlyMemory(record, std::is_same_v<Record, PictureRecord> ? kEarlyPicture : kEarlyLayer);
+        bytes.resize(static_cast<size_t>(size));
+        return bytes;
+    }
     Packer packer;
     fields(packer, record, form);
     if (packer.at() > static_cast<size_t>(size)) fail("Luca System: a screen record is longer than its game's");
@@ -159,6 +244,10 @@ Bytes pack(Record record, const RecordForm& form, int size) {
 
 template <typename Record>
 void unpack(Record& record, ByteSpan bytes, const RecordForm& form, int size) {
+    if (form.early) {
+        setEarlyMemory(record, bytes.first(std::min(bytes.size(), static_cast<size_t>(size))), std::is_same_v<Record, PictureRecord> ? kEarlyPicture : kEarlyLayer);
+        return;
+    }
     Bytes whole = pack(record, form, size);
     std::copy_n(bytes.begin(), std::min(bytes.size(), whole.size()), whole.begin());
     Unpacker unpacker(whole);
@@ -228,6 +317,17 @@ RecordForm RecordForm::loopers() {
     return form;
 }
 
+RecordForm RecordForm::littleBusters() {
+    RecordForm form;
+    form.early = true;
+    form.savedLayers = 32;
+    form.groups = 5;
+    form.layerSize = 0x48;
+    form.pictureSize = 0x34;
+    form.keepsScaleCentre = true;
+    return form;
+}
+
 RecordForm recordFormFor(LucaGame game) {
     switch (game) {
         case LucaGame::Cartagra: return RecordForm::cartagra();
@@ -235,8 +335,8 @@ RecordForm recordFormFor(LucaGame game) {
         case LucaGame::Air: return RecordForm::air();
         case LucaGame::SummerPocketsRB: return RecordForm::summerPockets();
         case LucaGame::Loopers: return RecordForm::loopers();
+        case LucaGame::LittleBusters: return RecordForm::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return RecordForm::kanon();
@@ -267,6 +367,11 @@ void PictureRecord::commit(const RecordForm& form) {
 
 void PictureRecord::setCustomMove(int slot, uint16_t id, const RecordForm& form) { putCustomMove(*this, slot, id, form, form.pictureSize, 0x54, 0x58); }
 
+Bytes PictureRecord::memory() const { return earlyMemory(*this, kEarlyPicture); }
+void PictureRecord::setMemory(ByteSpan bytes) { setEarlyMemory(*this, bytes, kEarlyPicture); }
+Bytes LayerRecord::memory() const { return earlyMemory(*this, kEarlyLayer); }
+void LayerRecord::setMemory(ByteSpan bytes) { setEarlyMemory(*this, bytes, kEarlyLayer); }
+
 Bytes PictureRecord::save(const RecordForm& form) const { return pack(*this, form, form.pictureSize); }
 
 void PictureRecord::load(ByteSpan bytes, const RecordForm& form) { unpack(*this, bytes, form, form.pictureSize); }
@@ -278,6 +383,16 @@ void LayerRecord::reset(bool forLoading) {
     fresh.unknown = unknown;
     fresh.otherFlags = otherFlags;
     fresh.used = !forLoading && sepia != 0;
+    *this = fresh;
+}
+
+void LayerRecord::resetLook() {
+    LayerRecord fresh;
+    fresh.x = x, fresh.y = y, fresh.baseX = baseX, fresh.baseY = baseY;
+    fresh.homeX = homeX, fresh.homeY = homeY;
+    fresh.unknown = unknown;
+    fresh.otherFlags = otherFlags;
+    fresh.used = used;
     *this = fresh;
 }
 

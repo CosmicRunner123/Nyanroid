@@ -41,7 +41,7 @@ void fade(DrawParams& p, int alpha) {
 EffectRules effectRulesFor(LucaGame game) {
     EffectRules r;
     switch (game) {
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+    case LucaGame::LittleBusters: r.early = r.framesAreSine = true; break;
     case LucaGame::Unknown:
     case LucaGame::Kanon: r.wavesWithoutLengthTurnPage = true; break;
     case LucaGame::Lunaria:
@@ -450,7 +450,7 @@ void PictureEffects::ruleWipe(const EffectPicture& p, const EffectPicture& rule,
     Canvas& canvas = *services_.canvas;
     const int columns = truncated(whole(rule.canvasWidth) / p.width), rowCount = truncated(whole(rule.canvasHeight) / p.height);
     const float mw = whole(mask->width), mh = whole(mask->height), z = canvas.baseZ();
-    if (columns < 2 && rowCount < 2) {
+    if (rules_.early || (columns < 2 && rowCount < 2)) {  // LITBUS_WIN32.exe 0x457e50
         DrawParams params = p.params;
         fade(params, 0xff - truncated(amount));
         if (canvas.select(params.texture, params.linear, mode, false, mask)) {
@@ -559,10 +559,11 @@ void PictureEffects::drawThrough(const EffectPicture& p, const EffectPicture& ma
 
 void PictureEffects::columnsFromLeft(const EffectPicture& p, float time, int length, bool otherSide) {
     if (!ready(p, length)) return;
-    const int s = p.steps > 0 ? p.steps : services_.width / 32;
+    const int s = p.steps > 0 ? p.steps : rules_.early ? 30 : services_.width / 32;
     if (s <= 0) return;
     const int n = truncated(p.width / whole(s));
     float v = (whole(n + s) * time / whole(length) + 2.0f) * 10.0f;
+    if (rules_.early) v = whole(((n + s) * truncated(time) / length + 2) * 10);  // LITBUS_WIN32.exe 0x455510
     for (int i = 0; i <= n; ++i) {
         const int cw = std::min(truncated(v / 10.0f), s);
         v += -8.0f;
@@ -579,11 +580,12 @@ void PictureEffects::columnsFromRight(const EffectPicture& p, float time, int le
     if (!ready(p, length)) return;
     // AIR.exe 0x140114c00 has narrower strips, each starts 1.6 instead of 0.8 after its neighbour, and the time counts for 1.8 times
     // as many of them.
-    const int s = p.steps > 0 ? p.steps : services_.width / (rules_.narrowRightStrips ? 40 : 32);
+    const int s = p.steps > 0 ? p.steps : rules_.early ? 30 : services_.width / (rules_.narrowRightStrips ? 40 : 32);
     if (s <= 0) return;
     const int n = truncated(p.width / whole(s));
     const int running = rules_.narrowRightStrips ? n * 18 / 10 : n;
     float v = (whole(running + s) * time / whole(length) + 2.0f) * 10.0f;
+    if (rules_.early) v = whole(((n + s) * truncated(time) / length + 2) * 10);  // LITBUS_WIN32.exe 0x4556a0
     for (int i = n; i >= 0; --i) {
         const int cw = std::min(truncated(v / 10.0f), s);
         v += rules_.narrowRightStrips ? -16.0f : -8.0f;
@@ -623,10 +625,12 @@ void PictureEffects::columnsFromMiddle(const EffectPicture& p, float time, int l
 
 void PictureEffects::rowsFromTop(const EffectPicture& p, float time, int length, bool otherSide) {
     if (!ready(p, length)) return;
-    const int s = p.steps > 0 ? p.steps : services_.height / 24;
+    const int s = p.steps > 0 ? p.steps : rules_.early ? 34 : services_.height / 24;
     if (s <= 0) return;
-    const int n = truncated((whole(s) + p.height - 1.0f) / whole(s));
+    // LITBUS_WIN32.exe 0x455830, 0x4559c0: only the rows that fit in whole.
+    const int n = rules_.early ? truncated(p.height / whole(s)) : truncated((whole(s) + p.height - 1.0f) / whole(s));
     int rest = truncated((whole(n + s) * time / whole(length) + 2.0f) * 10.0f);
+    if (rules_.early) rest = ((n + s) * truncated(time) / length + 2) * 10;
     for (int i = 0; i < n; ++i) {
         int ch = std::min(rest / 10, s);
         rest -= 8;
@@ -634,25 +638,27 @@ void PictureEffects::rowsFromTop(const EffectPicture& p, float time, int length,
         const float at = whole(i * s);
         const int v = otherSide ? truncated(at + p.sourceY + whole(s) - whole(ch)) : truncated(at + p.sourceY);
         const float y = otherSide ? p.y + at + whole(s) - whole(ch) : p.y + at;
-        if (p.height < whole(v + ch)) ch = truncated(p.height - whole(v));
+        if (!rules_.early && p.height < whole(v + ch)) ch = truncated(p.height - whole(v));
         strip(p, 0xff, p.x, y, p.sourceX, whole(v), truncated(p.width), ch);
     }
 }
 
 void PictureEffects::rowsFromBottom(const EffectPicture& p, float time, int length, bool otherSide) {
     if (!ready(p, length)) return;
-    const int s = p.steps > 0 ? p.steps : services_.height / 24;
+    const int s = p.steps > 0 ? p.steps : rules_.early ? 34 : services_.height / 24;
     if (s <= 0) return;
-    const int n = truncated((whole(s) + p.height - 1.0f) / whole(s));
+    // LITBUS_WIN32.exe 0x455830, 0x4559c0: only the rows that fit in whole.
+    const int n = rules_.early ? truncated(p.height / whole(s)) : truncated((whole(s) + p.height - 1.0f) / whole(s));
     int rest = truncated((whole(n + s) * time / whole(length) + 2.0f) * 10.0f);
-    for (int i = n; i >= 0; --i) {
+    if (rules_.early) rest = ((n + s) * truncated(time) / length + 2) * 10;
+    for (int i = rules_.early ? n - 1 : n; i >= 0; --i) {
         int ch = std::min(rest / 10, s);
         rest -= 8;
         if (ch <= 0) continue;
         const float at = whole(i * s);
         const int v = otherSide ? truncated(at + p.sourceY) : truncated(at + p.sourceY + whole(s) - whole(ch));
         const float y = otherSide ? p.y + at : p.y + at + whole(s) - whole(ch);
-        if (p.height < whole(v + ch)) ch = truncated(p.height - whole(v));
+        if (!rules_.early && p.height < whole(v + ch)) ch = truncated(p.height - whole(v));
         strip(p, 0xff, p.x, y, p.sourceX, whole(v), truncated(p.width), ch);
     }
 }
@@ -663,9 +669,11 @@ void PictureEffects::rowsFromBottom(const EffectPicture& p, float time, int leng
 // (`half`, 0x140114f90). What the exe counts from the far end it draws in the same way from there.
 void PictureEffects::softEdge(const EffectPicture& p, float time, int length, bool rows, bool fromEnd, float size, bool half) {
     int s = p.steps > 0 ? p.steps : services_.height * 200 / 720;
+    if (rules_.early) s = p.steps == 0 ? 128 : p.steps;
     if (!(whole(s) <= size)) s = truncated(size);
     if (s == 0) return;  // the exe would divide by it
     int end = truncated(whole(truncated(size) + s) * time / whole(length) - whole(s));
+    if (rules_.early) end = (truncated(size) + s) * truncated(time) / length - s;
     const int solid = std::max(end, 0);
     end += s;
     const int across = truncated(rows ? p.sourceWidth : p.sourceHeight);
@@ -699,7 +707,8 @@ void PictureEffects::softEdge(const EffectPicture& p, float time, int length, bo
     const int top = lines * 0xff / s;
     const int base = cut ? 0xff - top : 0;
     for (int i = 0; i < lines; ++i) {
-        const int alpha = base - i * 0xff / s + top;
+        int alpha = base - i * 0xff / s + top;
+        if (rules_.early) alpha = (rows ? top : 0xff) - i * 0xff / s;  // LITBUS_WIN32.exe 0x454c70, 0x454e00 | 0x454fe0, 0x455180
         if (!fromEnd)
             line(alpha, place + whole(solid) + whole(i), shifted ? whole(solid) + source + whole(i) : whole(solid + i), 1);
         else
@@ -729,9 +738,11 @@ void PictureEffects::softFromBothEnds(const EffectPicture& p, float time, int le
 void PictureEffects::softAppear(const EffectPicture& p, float time, int length) {
     if (!ready(p, length)) return;
     int s = p.steps > 0 ? p.steps : services_.height * 200 / 720;
+    if (rules_.early) s = p.steps == 0 ? 128 : p.steps;  // LITBUS_WIN32.exe 0x455370
     if (!(whole(s) <= p.height)) s = truncated(p.height);
     if (s == 0) return;
     int end = truncated(whole(truncated(p.height) + s) * time / whole(length) - whole(s));
+    if (rules_.early) end = (truncated(p.height) + s) * truncated(time) / length - s;
     const int solid = std::max(end, 0);
     end += s;
     if (p.sourceHeight < whole(end)) end = truncated(p.sourceHeight);
@@ -746,7 +757,7 @@ void PictureEffects::allColumns(const EffectPicture& p, float time, int length, 
     if (!ready(p, length)) return;
     const int s = p.steps > 0 ? p.steps : 30;
     const int n = truncated(p.width / whole(s));
-    const float cw = whole(s) * time / whole(length);
+    const float cw = rules_.early ? whole(s * truncated(time) / length) : whole(s) * time / whole(length);
     if (!(0.0f < cw)) return;
     for (int i = 0; i <= n; ++i) {
         const float at = whole(i * s);
@@ -761,7 +772,7 @@ void PictureEffects::allRows(const EffectPicture& p, float time, int length, boo
     if (!ready(p, length)) return;
     const int s = p.steps > 0 ? p.steps : 34;
     const int n = truncated(p.height / whole(s));
-    const float ch = std::min(time * whole(s) / whole(length), whole(s));
+    const float ch = rules_.early ? whole(std::min(s * truncated(time) / length, s)) : std::min(time * whole(s) / whole(length), whole(s));
     if (!(0.0f < ch)) return;
     for (int i = 0; i < n; ++i) {
         const float at = whole((fromBottom ? n - 1 - i : i) * s);
@@ -786,7 +797,7 @@ void PictureEffects::randomRows(const EffectPicture& p, float time, int length) 
     const int count = truncated(p.height);
     // (Not more than there are: the exe would look for a free one for ever. It happens when more time is left than the
     // length in whole frames, which a length with a fraction gives in the first frame.)
-    const int lines = std::min(truncated(whole(count) * time / whole(length)), count);
+    const int lines = std::min(rules_.early ? count * truncated(time) / length : truncated(whole(count) * time / whole(length)), count);
     std::vector<bool> done(static_cast<size_t>(std::max(count, 0)));
     DrawParams params = p.params;
     services_.canvas->beginBatch(params, params.texture, count);
@@ -833,7 +844,7 @@ void PictureEffects::frames(const EffectPicture& p, float time, int length, bool
     int s = p.steps != 0 ? p.steps : 80;
     if (!(whole(s) <= p.height)) s = half;
     if (s == 0) return;
-    const int reach = truncated(whole(half + s) * time / whole(length));
+    const int reach = rules_.early ? (half + s) * truncated(time) / length : truncated(whole(half + s) * time / whole(length));
     // The place without shakes, to which the lines add the whole place once more: a slip that shows nothing for a picture at
     // 0, 0.
     const float bx = p.stillX, by = p.stillY, w = p.width, h = p.height;
@@ -898,8 +909,12 @@ void PictureEffects::diagonal(const EffectPicture& p, float passed, int length) 
     if (!t) return;
     canvas.select(t, p.params.linear, p.params.mode, false);
     const float w = p.width, h = p.height, sw = p.sourceWidth, sh = p.sourceHeight;
-    const float way = whole(truncated(w + h)) * passed / whole(length);
-    const float sourceWay = whole(truncated(sw + sh)) * passed / whole(length);
+    float way = whole(truncated(w + h)) * passed / whole(length);
+    float sourceWay = whole(truncated(sw + sh)) * passed / whole(length);
+    if (rules_.early && length != 0) {  // LITBUS_WIN32.exe 0x4576c0
+        way = whole(truncated(w + h) * truncated(passed) / length);
+        sourceWay = whole(truncated(sw + sh) * truncated(passed) / length);
+    }
     struct Point {
         float x, y, u, v;
     };
@@ -978,7 +993,7 @@ void Transition::captureNew(const TransitionScene& scene) {
 
 void Transition::begin(const TransitionState& state) {
     ruleSet_ = false;
-    if (state.kind != 27 && state.kind != 42 && state.kind != 43) return;
+    if (effects_.rules().early || (state.kind != 27 && state.kind != 42 && state.kind != 43)) return;
     first_.begin();
     capture_.drawPlain();
     first_.end();
@@ -987,9 +1002,10 @@ void Transition::begin(const TransitionState& state) {
 // Kanon.exe 0x1401e8410, CARTAGRA.exe 0x14024d440.
 void Transition::update(TransitionState& state, const TransitionScene& scene, double step) {
     if (state.kind == 19 || state.kind == 20) {
-        const int speed = state.param1 >= 0 ? state.param1 : 100;
+        const int speed = state.param1 >= 0 && !effects_.rules().early ? state.param1 : 100;
         state.wavePhase = static_cast<int>(std::fmod(static_cast<double>(state.wavePhase) + static_cast<double>(speed) * step / 10.0, 360.0));
-        if (state.waveState == 0 && state.length * 0.5f <= state.passed) {
+        const float middle = effects_.rules().early ? whole(truncated(state.length) / 2) : state.length * 0.5f;
+        if (state.waveState == 0 && middle <= state.passed) {
             captureNew(scene);
             state.waveState = 1;
             state.oldSide = -1;
@@ -1073,7 +1089,14 @@ void Transition::mosaics(const TransitionState& state, const TransitionScene& sc
             into(capture_, scene.oldList, scene.tasks);
         }
         e = std::min(truncated(whole(e) * 0.5f + whole(e) * 0.4f), half);
-        const float small = mosaicWidth(state, {.passed = whole(e), .length = whole(half), .power = 3, .start = w / 2, .step = 5, .largest = w / 2});
+        const bool early = effects_.rules().early;  // LITBUS_WIN32.exe in 0x4b34d0
+        if (early) {
+            e = truncated(passed);
+            if (half < e) e = truncated(length - passed);
+            e = std::min(truncated(whole(e) * 0.6f + whole(e) * 0.2f), half);
+        }
+        const float small = early ? mosaicWidth(state, {.passed = whole(e), .length = whole(half), .power = 3, .start = w, .step = 5, .smallest = 92})
+                                  : mosaicWidth(state, {.passed = whole(e), .length = whole(half), .power = 3, .start = w / 2, .step = 5, .largest = w / 2});
         near_ = effects_.nextRender();
         shrink(capture_, near_, small, rowsFor(small), smooth);
         into(capture_, stretched);
@@ -1212,7 +1235,9 @@ void Transition::prepare(TransitionState& state, const TransitionScene& scene, b
     if (mosaic) mosaics(state, scene);
 
     const float passed = state.passed, length = state.length;
-    if (kind == 27) {
+    if (kind == 27 && effects_.rules().early) {
+        // Nothing: the echoes are drawn of the old picture itself.
+    } else if (kind == 27) {
         first_.begin();
         call(scene.newList);
         call(scene.tasks);
@@ -1249,7 +1274,7 @@ void Transition::prepare(TransitionState& state, const TransitionScene& scene, b
     } else if (kind == 18 && state.hasRule) {
         capture_.setPosition(0.0f, 0.0f);
         const EffectPicture rule = placedRule(state);
-        sheet_ = effects_.sheetMask(capture_.view(), rule, 255.0f - state.value * 255.0f);
+        if (!effects_.rules().early) sheet_ = effects_.sheetMask(capture_.view(), rule, 255.0f - state.value * 255.0f);
     }
 }
 
@@ -1294,8 +1319,9 @@ Transition::Under Transition::under(const TransitionState& state) const {
 void Transition::waves(const TransitionState& state) {
     if (!capture_.filled()) return;
     Canvas& canvas = *services_.canvas;
-    const float e = state.passed, length = state.length, half = length * 0.5f;
-    const float m = std::fmod(e, half);
+    const bool early = effects_.rules().early;
+    const float e = state.passed, length = state.length, half = early ? whole(truncated(length) / 2) : length * 0.5f;
+    const float m = std::fmod(early ? whole(truncated(e)) : e, half);
     const bool isNew = state.waveState == 1 || state.waveState == 3;
     const bool onlyHalf = state.waveState >= 2;  // one of the two sides is black anyway: it takes the whole time
     const int dark = truncated(onlyHalf ? e * 255.0f / length : m * 255.0f / half);
@@ -1303,10 +1329,11 @@ void Transition::waves(const TransitionState& state) {
     DrawParams params = picture.params;
     canvas.beginBatch(params, params.texture, height() * 2);
     if (state.kind == 19) {
-        const float reach = state.param2 > 0 ? whole(state.param2) : 120.0f;
+        const float reach = state.param2 > 0 && !early ? whole(state.param2) : 120.0f;
         float a;
         if (!isNew) {
             a = (1.0f - sine((1.0f - m / half) * kPi * 0.5f)) * reach;
+            if (early) a = a * whole(height()) / 544.0f;  // LITBUS_WIN32.exe 0x4b4e53: for the old picture alone
             if (onlyHalf) a = (1.0f - sine((length - e) * kPi / (length + length))) * reach;
         } else {
             a = reach - sine(m / half * kPi * 0.5f) * reach;
@@ -1376,6 +1403,27 @@ void Transition::slats(const TransitionState& state) {
     }
 }
 
+// Kind 27 of LITBUS_WIN32.exe, 0x4b3a70 case 0x274b: the picture that is kept, then three echoes of it that start a sixth of the
+// length after each other and last two thirds of it, in the second half the last one first. The screen captures the new picture
+// in the place of the old one at the middle (Screen::prepareDraw).
+void Transition::earlyEchoes(const TransitionState& state, float left) {
+    capture_.draw(truncated(sine(left * kPi / 510.0f) * 255.0f));
+    const int length = truncated(state.length), lasts = length * 4 / 6;
+    const bool lastFirst = whole(length / 2) <= state.passed;
+    for (int n = 0; n < 3; ++n) {
+        const int i = lastFirst ? 2 - n : n;
+        int t = truncated(state.passed - whole(length * i / 6));
+        if (t < 0) continue;
+        t = std::min(t, lasts);
+        if (lasts / 2 < t) t = lasts - t;
+        const int half = lasts / 2;
+        if (lasts == 0 || half == 0) continue;  // the exe would divide by it
+        capture_.setScale(whole(t) * 0.75f / whole(lasts) + 1.0f, whole(width() / 2), whole(height() / 2));
+        capture_.draw(truncated(sine(whole(t) * kPi / whole(half * 2)) * 180.0f));
+    }
+    capture_.setScale(1.0f, 0.0f, 0.0f);
+}
+
 // Kanon.exe 0x1401eb260, CARTAGRA.exe 0x14024ff80, LUNARiA.exe 0x1401e8770, AIR.exe 0x1401f0eb0.
 void Transition::drawOver(const TransitionState& state, const TransitionScene& scene) {
     const int kind = state.kind;
@@ -1384,7 +1432,10 @@ void Transition::drawOver(const TransitionState& state, const TransitionScene& s
     canvas.clipShape(0, 0, 0, 0, 0);
 
     const float w = whole(width()), h = whole(height());
-    const float left = 255.0f - state.value * 255.0f;       // how much of the old screen is there
+    const bool early = effects_.rules().early;
+    float left = 255.0f - state.value * 255.0f;       // how much of the old screen is there
+    if (early) left = whole(0xff - truncated(state.value * 255.0f));
+    if (early && state.oldSide >= 0) return;  // LITBUS_WIN32.exe 0x4b3a70: also the mosaic, while the old pictures move (exe)
     const float time = state.length - state.passed;
     const int length = truncated(state.length);
     const bool lasts = state.length != 0.0f, otherSide = state.param2 == 1;
@@ -1465,6 +1516,10 @@ void Transition::drawOver(const TransitionState& state, const TransitionScene& s
     case 26: effects_.framesFromMiddle(capture_.view(), time, length); break;
     case 27: {
         if (!lasts) break;
+        if (early) {
+            earlyEchoes(state, left);
+            break;
+        }
         first_.setPosition(0.0f, 0.0f);
         first_.draw(truncated(sine(left * kPi / 510.0f) * 255.0f));
         const float middle = state.length * 0.5f;

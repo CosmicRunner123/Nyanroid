@@ -227,6 +227,28 @@ bool ImageList::place(DrawNode& node, int number, bool& sorted) const {
         if (k != 0) sorted = true;
         return static_cast<int64_t>(k | static_cast<uint64_t>(number));
     };
+    if (world.rules.early) {
+        // LITBUS_WIN32.exe 0x460540: 256 buckets, a layer's number or a byte of the picture's or node's own; in a bucket the order of
+        // the list, and after its pictures the layers' colours.
+        sorted = true;
+        uint64_t bucket = 0;
+        bool colour = false;
+        if (const Image* image = node.image_) {
+            bucket = image->above;
+            if (image->layers && image->layerIndex >= 0) {
+                if (hidden(image->layers[image->layerIndex])) return false;
+                if (layers_ && layers_[image->layerIndex].order >= 0) bucket = static_cast<uint64_t>(layers_[image->layerIndex].order);
+            }
+        } else if (const Layer* layer = node.layer_) {
+            if (hidden(*layer)) return false;
+            bucket = static_cast<uint64_t>(std::max(static_cast<int>(layer->order), 0));
+            colour = true;
+        } else if (const Task* task = node.task) {
+            bucket = task->pictureGroup;
+        }
+        node.key = static_cast<int64_t>(bucket << 36 | (colour ? uint64_t{1} << 32 : 0) | static_cast<uint64_t>(number));
+        return true;
+    }
     if (Image* image = node.image_) {
         // What shows nothing yet goes along with the key it had.
         if (image->stateNow() == -1 || !image->visible) return true;

@@ -68,10 +68,17 @@ void initLayer(Layer& layer, bool keepStop) {
 
 }  // namespace
 
+void Screen::letGoOfAsked(const Image& image) {
+    if (image.asked.picture != 0) takeAndLetGoBoth(engine_, image.asked.picture);
+}
+
+void Screen::countAsSeen(int picture) { markSeen(engine_, picture); }
+
 // ---- pictures -------------------------------------------------------------------------------------------------------------
 
 // IMAGELOAD. Kanon.exe 0x1401f02c0, CARTAGRA.exe 0x140254dd0.
 bool Screen::loadPicture(int group, int index, int number, int layerIndex, int flip, int x, int y, int order) {
+    if (rules_.early) return loadPictureEarly(group, index, number, layerIndex, flip, x, y, false);
     if (group < 0) {
         layer(index).askFill(number);
         return true;
@@ -101,6 +108,7 @@ bool Screen::loadPicture(int group, int index, int number, int layerIndex, int f
 
 // IMAGEUPDATE. Kanon.exe 0x1401f04e0, CARTAGRA.exe 0x140254ff0.
 bool Screen::updatePicture(int group, int index, int number, int layerIndex, int flip, int x, int y, int order) {
+    if (rules_.early) return loadPictureEarly(group, index, number, layerIndex, flip, x, y, true);
     if (group < 0) {
         layer(index).askFill(number);
         return true;
@@ -133,6 +141,7 @@ bool Screen::updatePicture(int group, int index, int number, int layerIndex, int
 // index below 0: all layers (group below 0) or the whole group. Faces are only touched when they show a picture; all layers
 // at once lose STOP's number, a single one keeps it (exe).
 void Screen::initPicture(int group, int index) {
+    if (rules_.early) return initPictureEarly(group, index);
     if (group == kUnset) {
         for (int i = 0; i < ImageList::kLayers; ++i) initLayer(layer(i), false);
         for (int g = 0; g <= facesGroup(); ++g) {
@@ -173,6 +182,7 @@ void Screen::initPicture(int group, int index) {
 // FADE. Kanon.exe 0x1401f0bc0, CARTAGRA.exe 0x1402556d0, LUNARiA.exe 0x1401edf90, AIR.exe 0x1401f67d0.
 // The exe's order is frames, alpha. A fade while the script hurries is there at once, unless it is kept or goes there and back.
 void Screen::fade(int group, int index, int alpha, int inFrames, int keep, int turns, int startDelay, int drop, int easing) {
+    if (rules_.early) return fadeEarly(group, index, alpha, inFrames, keep, turns);
     const auto length = [&] {
         return engine_.script().maySkipScene() && keep == 0 && turns == 0 ? int16_t{0} : static_cast<int16_t>(inFrames);
     };
@@ -353,6 +363,7 @@ void Screen::applyFaces() {
 // Kanon.exe 0x1401f1100, LUNARiA.exe 0x1401ee350, AIR.exe 0x1401f6b90; CARTAGRA.exe 0x140255ab0 (the same). `param` is not
 // looked at (exe).
 void Screen::startDraw(int inFrames, int /*param*/, int kind, int a, int b, bool goOnAfter) {
+    if (rules_.early) return startDrawEarly(inFrames, kind, a, b);
     goOn = goOnAfter;
     engine_.messageWin().value2110 = 0;
     waitingDraw.there = false;
@@ -408,6 +419,8 @@ void Screen::startDraw(int inFrames, int /*param*/, int kind, int a, int b, bool
 void Screen::startWipe(int mask, int /*param*/, int inFrames, int kind, int edge) {
     engine_.messageWin().value2110 = 0;
     transition.ruleMode = kind >= 10 && kind <= 15 ? kind : 10;  // kModeMask1 on
+    if (rules_.early) transition.ruleMode = kind >= 8 && kind <= 13 ? kind + 2 : 10;  // LITBUS_WIN32.exe 0x4b7510 has them two lower
+    echoesTurned = false;
 
     bool go = transition.oldSide < 0;
     for (int i = 0; i < ImageList::kLayers && !go; ++i) go = layer(i).anythingAsked();
@@ -473,6 +486,7 @@ void Screen::scale(int group, int index, int inFrames, float x, float y, int the
 // MOVE. Kanon.exe 0x1401f1de0, CARTAGRA.exe 0x1402567a0, LUNARiA.exe 0x1401ef050, AIR.exe 0x1401f7860. The exe's order is slot,
 // kind, frames, x, y, delay. 0 frames: the place for the next DRAW. A layer has one move, whatever the slot.
 void Screen::move(int group, int index, int slot, int kind, int inFrames, int x, int y, int startDelay) {
+    if (rules_.early) return moveEarly(group, index, kind, inFrames, x, y);
     const auto ask = [&](MoveRequest& request) {
         request.kind = static_cast<int16_t>(kind);
         request.frames = static_cast<float>(inFrames);
@@ -531,6 +545,7 @@ void Screen::move(int group, int index, int slot, int kind, int inFrames, int x,
 // ARC. Kanon.exe 0x1401f2180, CARTAGRA.exe 0x140256b70, LUNARiA.exe 0x1401ef3e0, AIR.exe 0x1401f7c50. While the script hurries an
 // arc that is not kept is left out: the place its record has is asked for instead.
 void Screen::arc(int group, int index, int inFrames, int from, int to, float radiusX, float radiusY, int mode) {
+    if (rules_.early) return arcEarly(group, index, inFrames, from, to, radiusX, radiusY, mode);
     const bool shown = !engine_.script().mayShorten() || mode != 0;
     ScreenRecords& records = engine_.script().context().records;
     const ImageWorld& world = *engine_.images;
@@ -571,6 +586,7 @@ void Screen::arc(int group, int index, int inFrames, int from, int to, float rad
 // same there or only shows another one, and the scenario is not being put back.
 void Screen::shake(int group, int index, int length, int swings, float x, float y, int now, float vibration, int wave, int startDelay,
                    bool last, int slot) {
+    if (rules_.early) return shakeEarly(group, index, length, swings, x, y, now);
     const auto freeSlot = [](const std::array<ShakeRequest, 2>& requests) {
         int free = 0;
         while (free < 2 && requests[static_cast<size_t>(free)].frames >= 0) ++free;
@@ -649,6 +665,7 @@ void Screen::quake(int group, int index, int type, int inFrames, float amount, i
 // drawChangesPictures() written out in it). A layer's starts at once on both sides when a transition runs or the next DRAW
 // would change pictures, unless the scenario is being put back.
 void Screen::shakeList(int group, int index, bool forEver, int list, int vibration) {
+    if (rules_.early) return shakeListEarly(group, index, forEver, list);
     if (group >= 0) {
         Image& image = picture(group, index);
         if (forEver) {
@@ -776,6 +793,7 @@ void Screen::stopMoves(int group, int index, int kind) {
 // axes, a picture in its plane only (z). A picture that only shows another one turns at once on both sides while a transition
 // runs. index below 0: all layers, or the ten pictures of the group.
 void Screen::rotate(int group, int index, int inFrames, int x, int y, int z) {
+    if (rules_.early) return rotateEarly(group, index, inFrames, x, y, z);
     if (group < 0) {
         // Turned in time, the y axis goes the other way round.
         const std::array<int, 3> degrees{x, inFrames == 0 ? y : -y, z};
@@ -812,6 +830,7 @@ void Screen::rotate(int group, int index, int inFrames, int x, int y, int z) {
 // PEND: layers only. Kanon.exe 0x1401f4140, CARTAGRA.exe 0x140258d80, LUNARiA.exe 0x1401f15c0, AIR.exe 0x1401f9eb0 (Layer::askPend
 // written out). An axis with 0 degrees is left as it is. With a count the frames are those of one way: half of both.
 void Screen::pend(int group, int index, int inFrames, int count, int x, int y, int z, int keep) {
+    if (rules_.early) return group < 0 ? pendEarly(index, inFrames, count, x, y, z, keep != 0) : void();
     if (group >= 0) return;
     const std::array<int, 3> degrees{x, y, z};
     const int oneWay = count == 0 ? inFrames : inFrames / 2;
@@ -830,6 +849,7 @@ void Screen::pend(int group, int index, int inFrames, int count, int x, int y, i
 // MCROT. Kanon.exe 0x1401f4780, CARTAGRA.exe 0x1402593a0, LUNARiA.exe 0x1401f1bf0, AIR.exe 0x1401fa2a0. index below 0: all layers,
 // or the ten pictures of the group.
 void Screen::rotateForEver(int group, int index, int inFrames) {
+    if (rules_.early) return rotateForEverEarly(group, index, inFrames);
     if (group < 0) {
         if (index >= 0) {
             layer(index).asked.spinFrames = inFrames;
@@ -850,6 +870,7 @@ void Screen::rotateForEver(int group, int index, int inFrames) {
 // DRAW, as 16-bit floats. While a transition runs the three levels, cut to whole numbers, become the picture's colour
 // instead (exe).
 void Screen::tone(int group, int index, float r, float g, float b) {
+    if (rules_.early) return toneEarly(group, index, static_cast<int>(r), static_cast<int>(g), static_cast<int>(b));
     if (group < 0) return;
     Image& image = picture(group, index);
     if (transition.running) {
@@ -883,6 +904,7 @@ static void askScissor(Layer& l, int16_t x, int16_t y, int16_t width, int16_t he
 // 16 bits each in the exe. Pictures of the groups only (not faces, not extras), and at once with the DRAW; index below 0: all
 // layers, or the ten pictures of the group.
 void Screen::scissor(int group, int index, int x, int y, int width, int height, int inFrames) {
+    if (rules_.early) return group < 0 ? scissorEarly(index, x, y, width, height) : void();
     const auto x16 = static_cast<int16_t>(x), y16 = static_cast<int16_t>(y);
     const auto w16 = static_cast<int16_t>(width), h16 = static_cast<int16_t>(height);
     if (group >= 0) {
