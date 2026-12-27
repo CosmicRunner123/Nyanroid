@@ -399,7 +399,8 @@ void Script::main() {
         findNextText(look, nextNumber, nextScript);
         sound.music().stop(58);
         Fader<int>& cover = startColour == kWhite ? app.whiteOver() : app.blackOver();
-        if (coverIdle(app.blackOver()) && coverIdle(app.whiteOver())) coverRise(cover, 60);
+        const bool covers = startColour != 0 || !rules().colour0RaisesNoCover;
+        if (covers && coverIdle(app.blackOver()) && coverIdle(app.whiteOver())) coverRise(cover, 60);
         for (bool first = true; busy(app.blackOver()) || busy(app.whiteOver()); first = false) {
             if (!first) Fiber::yield();
             win.runsDuring[1] = true;  // 0x14113cdd9
@@ -408,7 +409,7 @@ void Script::main() {
             // 0x1402a5cd0 looks at the swipe (0x140593b34) itself.
             if (pointers.skipAmount(marks.swipe != 0) > 0.0f) marks.finishText = 1;
             if (mayShorten()) {
-                coverThere(cover);
+                if (covers) coverThere(cover);
                 if (sound.systemVoice(0).busy()) sound.systemVoice(0).stop(0);
                 if (sound.music().busy()) sound.music().stop(0);
             }
