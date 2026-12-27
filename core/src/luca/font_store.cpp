@@ -8,6 +8,7 @@
 #include "nyan/common/error.hpp"
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/game_files.hpp"
+#include "nyan/luca/input.hpp"
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/texture_store.hpp"
 
@@ -177,6 +178,13 @@ void FontStore::letGo() {
 }
 
 void FontStore::setFace(int face, bool chinese) {
+    // At its end the exe takes what is held as used, whether the face is a new one or not: a finger put down while the box asked
+    // to wait does nothing to the page. (Kanon.exe 0x1400f0e70, CARTAGRA.exe 0x140148870, LUNARiA.exe 0x1400ebe70, AIR.exe
+    // 0x1400ef350.)
+    if (Input* input = services_.input) {
+        input->keys.use(input->keys.held);
+        input->pointers.use(0);
+    }
     // The exe limits the face by the number of sizes. (The Chinese one here, the other one when the game starts.)
     face = GameFiles::usedFace(face, fonts_.list(mainList(chinese)).size());
     int& now = faces_[chinese ? 1 : 0];

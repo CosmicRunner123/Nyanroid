@@ -544,10 +544,40 @@ void hints() {
     CHECK(right.empty());
 }
 
+// Taking a face uses up what is held, even when it is the face there was.
+void faceTakesInput() {
+    Stage s(LucaGame::Kanon);
+    Input input(InputRules::kanon(), 1280, 720);
+    TouchAreas areas;
+    InputFrame frame;
+    frame.messageAreas = &areas;
+    const auto run = [&] {
+        frame.now += 1000.0 / 60.0;
+        input.readMouse(frame);
+        input.readKeysAndTouch(frame);
+    };
+    s.services.input = &input;
+    FontStore none(s.services);  // no fonts, so the face never changes
+    for (int i = 0; i < 2; ++i) {
+        input.keys.setKey(1, bit(Key::Decide), true);
+        input.pointers.touchDown(1, 300, 300);
+        run();
+        CHECK(input.keys.isHeld(bit(Key::Decide)) && !input.pointers[0].used);
+        none.setFace(0);
+        CHECK(!input.keys.isHeld(bit(Key::Decide)) && input.pointers[0].used);
+        CHECK(input.keys.used == bit(Key::Decide));
+        input.keys.setKey(1, bit(Key::Decide), false);
+        input.pointers.touchUp(1);
+        run(), run(), run();
+        CHECK(input.keys.used == 0);
+    }
+}
+
 }  // namespace
 
 void textObjectTests() {
     strings();
+    faceTakesInput();
     exeDifferences();
     boxes();
     styles();
