@@ -56,6 +56,11 @@ struct SaveLoadRules {
     int textWidth = 0x40c;
     // The pages stand so much lower than the middle between head and foot (Kanon.exe and AIR.exe: 1).
     int pagesDown = 1;
+    // Fixed instead: where the pages' upper edge is, and the middle of the buttons that turn them. LITBUS_WIN32.exe 0x4a3150. 0 = not.
+    int pagesTop = 0, turnMiddle = 0;
+    // The pictures of a broken save and of the marks' numbers go by number. 0 = as in the others.
+    int brokenPicture = 0, numbersPicture = 0;
+    int lightBoxPicture = 0;  // white cells for the head and the marks
     // The picture of an empty place is so much larger than the place at each side: LUNARiA.exe 0x1401c7230 2, CARTAGRA.exe
     // 0x14022c7a0 4, Kanon.exe 0x1401ca060 and AIR.exe 0x1401cf050 1.
     int emptyMargin = 1;
@@ -77,7 +82,7 @@ struct SaveLoadRules {
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;
     int saveArrows = 0, loadArrows = 0;  // LOOPERS.exe: the arrows' numbers, as its plain data has no names for them
     // How the page is drawn, see save_load_draw.cpp.
-    enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers } look = Look::Kanon;
+    enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters } look = Look::Kanon;
 
     int quick() const { return places + 1; }
     int perPage() const { return columns * rows; }
@@ -226,6 +231,12 @@ private:
     void prepareMemo(int number, bool shown);     // in CARTAGRA.exe 0x140375dc0: the pen, and what the box writes to
     void drawMemo();                              // CARTAGRA.exe 0x140377510
     bool writing() const { return memo_ && memo_->inFront(); }
+    // save_load_glass.cpp: the same of LITBUS_WIN32.exe
+    void drawInfoEarly(int number, bool known);
+    void drawStripsEarly(int x);
+    void drawFrameEarly(int x, int y, int alpha);
+    void drawTurnButtonEarly(ItemSelect::Item& item);
+    void drawMarksEarly(int count, int x, int w, float at);
     void drawFrame(int x, int y, int alpha);      // 0x140311e60, 0x140376e90, 0x140310f00, 0x1403114f0
 
     Engine& engine_;
@@ -256,6 +267,8 @@ private:
     PicturePointer<Image> savedFrame_;            // CARTAGRA.exe +0x19720: over each valid save
     PicturePointer<Image> cellFrame_;             // +0x7f48: or a picture for every place that is known
     PicturePointer<Image> broken_;                // +0x7f80
+    double arrowsSince_ = -1.0;                   // LITBUS_WIN32.exe +0x13c0: since when the arrows pulse, FrameClock::counter()
+    PicturePointer<Image> lightBox_;              // SaveLoadRules::lightBoxPicture
     PicturePointer<Image> numbers_;               // +0x7fb8: on the marks
     PicturePointer<Image> growing_;               // +0x7ff0: the picture of a new save, shrinking into its place
     PicturePointer<ImageRef> loaded_;             // +0x8028: that of a loaded one, growing over the screen

@@ -119,6 +119,8 @@ public:
     // lie outside. `corners`: top left, top right, bottom left, bottom right; a side runs from one to the next, a corner has one
     // colour. 0x431be0; 0x4316f0 and 0x4318c0 are the same with one colour and with two.
     static Pieces glassPieces(int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners, float atX, float atY);
+    // The small one, of one colour: columns of 16 pixels, corners of 6 of which 4 lie outside. 0x431030.
+    void smallGlass(const TextureRef& picture, int x, int y, int w, int h, int style, uint32_t colour);
     void glass(const TextureRef& picture, int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners);
 
     // The same with a single row of three cells, left, middle and right: `w` wide and as high as they are. LUNARiA.exe

@@ -447,6 +447,28 @@ Parts::Pieces Parts::glassPieces(int x, int y, int w, int h, int style, const st
     return out;
 }
 
+// LITBUS_WIN32.exe 0x431030; the cells 0x7e15b0 are kFrameCells.
+void Parts::smallGlass(const TextureRef& picture, int x, int y, int w, int h, int style, uint32_t colour) {
+    if (colour >> 24 == 0) return;
+    Pieces out;
+    const int middleW = w - 3, middleH = h - 3 < 0 ? 1 : h - 3;
+    int top = cut(atY(picture) + static_cast<float>(y - 4));
+    for (size_t row = 0; row < 3; ++row) {
+        int left = cut(atX(picture) + static_cast<float>(x - 4));
+        const int high = row == 1 ? middleH : 6;
+        for (size_t column = 0; column < 3; ++column) {
+            const int* const c = kFrameCells[row * 3 + column];
+            const int wide = column == 1 ? middleW : 6;
+            out[row * 3 + column] = {{colour, colour, colour, colour}, static_cast<float>(left), static_cast<float>(top), static_cast<float>(wide),
+                                     static_cast<float>(high), static_cast<float>(c[0] + style * 16), static_cast<float>(c[1]),
+                                     static_cast<float>(c[2]), static_cast<float>(c[3])};
+            left += wide;
+        }
+        top += high;
+    }
+    drawPieces(picture, out, kModeNormal);
+}
+
 void Parts::glass(const TextureRef& picture, int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners) {
     drawPieces(picture, glassPieces(x, y, w, h, style, corners, atX(picture), atY(picture)), kModeNormal);
 }

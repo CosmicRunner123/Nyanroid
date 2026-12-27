@@ -9,6 +9,8 @@
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
+#include "nyan/luca/thumbnail.hpp"
 
 // The small pages as LITBUS_WIN32.exe has them: their values and the cells of its boxes.
 
@@ -53,6 +55,12 @@ void testValues() {
     CHECK(!backToTitleRulesFor(LucaGame::LittleBusters).savesSystemData && backToTitleRulesFor(LucaGame::Air).savesSystemData);
     CHECK(!clearSaveRulesFor(LucaGame::LittleBusters).endsScenario && clearSaveRulesFor(LucaGame::Kanon).endsScenario);
     CHECK(!exitRulesFor(LucaGame::LittleBusters).fades && exitRulesFor(LucaGame::Lunaria).fades && exitRulesFor(LucaGame::Kanon).sound == 0);
+    // 200 places, five by four, and the pictures' size.
+    const SaveLoadRules page = saveLoadRulesFor(LucaGame::LittleBusters);
+    CHECK(page.perPage() == 20 && page.pages() == 10 && page.quick() == 201 && !page.staysAfterSaving);
+    CHECK(page.pagesTop == 146 && saveLoadRulesFor(LucaGame::Kanon).pagesTop == 0);
+    CHECK(thumbnailRulesFor(LucaGame::LittleBusters).width == 228 && thumbnailRulesFor(LucaGame::LittleBusters).height == 128);
+
     CHECK(saveDataManRulesFor(LucaGame::LittleBusters).tellsSystemData && !saveDataManRulesFor(LucaGame::Kanon).tellsSystemData);
 }
 
