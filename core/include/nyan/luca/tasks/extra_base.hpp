@@ -36,8 +36,11 @@ struct ExtraRules {
         TwoCaptions,      // Kanon.exe, AIR.exe: the caption's place says whether all or one group is meant
         LanguageCaption,  // LUNARiA.exe: a caption for everything, one per language for a group
         TopRight,         // CARTAGRA.exe: everything alone, caption and digits in the corner
+        LanguageRows,     // SummerPocketsRB.exe, Data: a picture per language with two rows, everything and one group
     } seenLook = SeenLook::Unknown;
     int captionPicture = 0, digitPicture = 0;
+    // LanguageCaption: how far the caption and its digits stand below the page's edge, and the last digit's x; -1: LUNARiA.exe's.
+    int seenY = 0, lastDigitX = -1;
     // The captions have a second cut for English, 60 wider, that stands 56 further left (Kanon.exe 0x14007d290).
     bool englishCaption = false;
     bool digitsMove = false;  // drawSeen()'s x counts (Kanon.exe; AIR.exe 0x14007db60 leaves it out)

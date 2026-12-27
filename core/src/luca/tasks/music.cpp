@@ -186,7 +186,7 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.trophy = 13;
             if (game == LucaGame::SummerPocketsRB) {
                 rules.rows = MusicRules::Rows::Panel;
-                rules.page = 0;
+                rules.page = 1;
                 rules.titlesPainted = rules.drawsPageNumber = false;
                 rules.files = {60085, 60078, 60081};
                 rules.backgrounds = {};

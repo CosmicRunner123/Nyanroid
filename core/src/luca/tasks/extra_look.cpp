@@ -8,7 +8,7 @@ ExtraLookRules extraLookRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::Kanon: return {true, 60008, 60009, 60004, {0, 88, 0, 0, 1280, 50}, {64120, 64120}};
         case LucaGame::Air: return {true, 60011, 60012, 0, {445, 76, 0, 720, 390, 60}, {64001, 64007}};
-        // guess: LOOPERS.exe as LUNARiA.exe, SummerPocketsRB.exe with its background alone. Data: the pictures. Not checked in either.
+        // guess: LOOPERS.exe as LUNARiA.exe, SummerPocketsRB.exe with a title on its background. Data: the pictures. Not checked in either.
         case LucaGame::Loopers: {
             ExtraLookRules rules;
             rules.simple = {60029, 60033, 60036};
@@ -17,7 +17,9 @@ ExtraLookRules extraLookRulesFor(LucaGame game) {
         }
         case LucaGame::SummerPocketsRB: {
             ExtraLookRules rules;
-            rules.simple = {60051, 0, 0};
+            rules.simple = {60051, 0, 64060};
+            rules.titleWidth = 632, rules.titleHeight = 114;
+            rules.titleY = -12;  // guess: above the background's line
             return rules;
         }
         default: return {};
@@ -36,6 +38,7 @@ void ExtraLook::placeTitle(PicturePointer<ImageRef>& which, int number, int y) {
 void ExtraLook::showTitleBelow(int number) {
     placeTitle(titleBelow, number, services_.height);
     if (titleBelow) titleBelow->show();
+    if (services_.game == LucaGame::SummerPocketsRB && bigTitleBelow) bigTitleBelow->show();
 }
 
 void ExtraLook::open(ImageList& front, int number) {
@@ -73,6 +76,16 @@ void ExtraLook::open(ImageList& front, int number) {
     } else if (services_.game == LucaGame::SummerPocketsRB) {
         background = opened(rules_.simple[0]);
         if (background) background->show();
+        if (number >= 0) {
+            const auto titleAt = [&](int y) {
+                PicturePointer<Image> made = opened(rules_.simple[2]);
+                if (made) made->setPart(0.0f, static_cast<float>(y + rules_.titleY), 0.0f, static_cast<float>(number * rules_.titleHeight), rules_.titleWidth, rules_.titleHeight);
+                return made;
+            };
+            bigTitle = titleAt(0);
+            bigTitleBelow = titleAt(services_.height);
+            if (bigTitle) bigTitle->show();
+        }
         sign = opened(64012);
     } else if (services_.game == LucaGame::Lunaria || services_.game == LucaGame::Loopers) {
         openLunaria(front, number);

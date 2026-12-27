@@ -44,6 +44,13 @@ void ExtraBase::openSeenPictures(ImageList& pictures, ImageList& front) {
             if (withDigits) digits_ = open(front, rules_.digitPicture);
             cut(digits_, 868.0f, 0.0f, 42.0f, 100.0f);
             break;
+        case Look::LanguageRows:
+            for (int i = 0; i < 3; ++i) languageCaptions_[static_cast<size_t>(i)] = open(pictures, rules_.captionPicture + i);
+            pageDigits_ = open(front, rules_.digitPicture);
+            cut(pageDigits_, 0.0f, 572.0f, 40.0f, 56.0f);
+            if (withDigits) digits_ = open(front, rules_.digitPicture);
+            cut(digits_, 0.0f, 466.0f, 34.0f, 56.0f);
+            break;
         case Look::TopRight:  // CARTAGRA.exe 0x1400d2560: seven rows; 0, 2, 4 are the captions here, 6 the digits
             for (int i = 0; i < 3; ++i) {
                 PicturePointer<Image>& one = languageCaptions_[static_cast<size_t>(i)];
@@ -81,14 +88,29 @@ void ExtraBase::drawSeen(int x, int y, int group) {
     if (rules_.seenLook == Look::LanguageCaption) {  // LUNARiA.exe 0x14007cb70
         const int percent = percentSeen(group < 0 ? -1 : group);
         if (Image* const caption = group == -1 && rules_.captionPicture != rules_.digitPicture ? captionOfAll_.get() : ofLanguage) {
-            caption->setPlace(1090, y);
+            caption->setPlace(1090, y + rules_.seenY);
             caption->drawRect();
         }
         const int step = services_.width == 1280 ? 30 : 42;
-        const int last = services_.width * 1223 / 1280 - step - 52;
+        const int last = rules_.lastDigitX >= 0 ? rules_.lastDigitX : services_.width * 1223 / 1280 - step - 52;
+        y += rules_.seenY;
         drawCell(digits_.get(), last, y, 42, percent % 10);
         if (percent > 9) drawCell(digits_.get(), last - step, y, 42, percent / 10 % 10);
         if (percent > 99) drawCell(digits_.get(), last - 2 * step, y, 42, percent / 100 % 10);
+        return;
+    }
+    if (rules_.seenLook == Look::LanguageRows) {  // guess: at the right edge, on the line of the page's title (extra_look.cpp)
+        const int percent = percentSeen(group < 0 ? -1 : group);
+        if (ofLanguage) {
+            const int row = ofLanguage->canvasHeight() / 2, w = ofLanguage->canvasWidth();
+            ofLanguage->setSource(0.0f, static_cast<float>(group == -1 ? 0 : row), static_cast<float>(w), static_cast<float>(row));
+            ofLanguage->setPlace(services_.width - w, y + 36);
+            ofLanguage->drawRect();
+        }
+        const int last = services_.width - 77;
+        drawCell(digits_.get(), last, y + 35, 34, percent % 10);
+        if (percent > 9) drawCell(digits_.get(), last - 34, y + 35, 34, percent / 10 % 10);
+        if (percent > 99) drawCell(digits_.get(), last - 68, y + 35, 34, percent / 100 % 10);
         return;
     }
     if (rules_.seenLook == Look::TopRight) {  // CARTAGRA.exe 0x1400d3b00
@@ -124,6 +146,12 @@ void ExtraBase::drawSeen(int x, int y, int group) {
 
 void ExtraBase::drawPageNumber(int y, int page, int pages) {
     if (pages <= 1) return;
+    if (rules_.seenLook == ExtraRules::SeenLook::LanguageRows) {  // guess: the same place on a screen half as large again
+        drawCell(pageDigits_.get(), 898, y + 1012, 40, page + 1);
+        drawCell(pageDigits_.get(), 940, y + 1012, 40, 10);
+        drawCell(pageDigits_.get(), 982, y + 1012, 40, pages);
+        return;
+    }
     y += 675;
     drawCell(pageDigits_.get(), 596, y, 32, page + 1);
     drawCell(pageDigits_.get(), 624, y, 32, 10);

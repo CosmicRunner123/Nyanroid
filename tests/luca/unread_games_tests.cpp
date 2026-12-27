@@ -8,6 +8,7 @@
 #include "nyan/luca/options_page.hpp"
 #include "nyan/luca/screen_records.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/extra_look.hpp"
 #include "nyan/luca/tasks/select_win.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
@@ -84,6 +85,12 @@ void unreadGamesTests() {
     // Summer Pockets has a picture for its choices, LOOPERS none.
     CHECK(selectWinRulesFor(LucaGame::SummerPocketsRB).look == SelectWinRules::Look::Plate && selectWinRulesFor(LucaGame::SummerPocketsRB).barPicture != 0);
     CHECK(selectWinRulesFor(LucaGame::Loopers).look == SelectWinRules::Look::Frames && selectWinRulesFor(LucaGame::Loopers).barPicture == 0);
+
+    // How much has been seen: LOOPERS' caption stands lower than LUNARiA's, Summer Pockets has a picture of two rows for each language.
+    const ExtraRules lunariaPages = extraRulesFor(LucaGame::Lunaria), loopersPages = extraRulesFor(LucaGame::Loopers);
+    CHECK(lunariaPages.seenY == 0 && lunariaPages.lastDigitX == -1 && loopersPages.seenY > 0 && loopersPages.lastDigitX > 1740);
+    CHECK(extraRulesFor(LucaGame::SummerPocketsRB).seenLook == ExtraRules::SeenLook::LanguageRows);
+    CHECK(extraLookRulesFor(LucaGame::SummerPocketsRB).simple[2] != 0);
 
     const Style window = styleFor(LucaGame::Loopers);
     for (size_t l = 0; l < 3; ++l) {

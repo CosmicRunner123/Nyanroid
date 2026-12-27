@@ -74,11 +74,19 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.music = 100001;
             rules.seenLook = ExtraRules::SeenLook::LanguageCaption;
             rules.captionPicture = rules.digitPicture = 60033;
+            rules.seenY = 28;         // Data: the English caption has a piece of the page's edge around it, which lies there
+            rules.lastDigitX = 1820;  // Data: the gap between the caption and its % stands 80 further right than in LUNARiA's
             rules.sceneGroups = 9;
             break;
         case LucaGame::SummerPocketsRB:
+            // Data: the captions. guess: Kanon.exe's way, without music of its own. Not checked in SummerPocketsRB.exe
+            rules.pictures = {};
+            rules.music = 0;
+            rules.seenLook = ExtraRules::SeenLook::LanguageRows;
+            rules.captionPicture = 64057;
+            rules.digitPicture = 64060;
+            break;
         case LucaGame::Unknown:
-            // guess: Kanon.exe's way, without pictures and music of its own. Not checked in SummerPocketsRB.exe, whose code can't be read.
             rules.pictures = {};
             rules.music = 0;
             break;
