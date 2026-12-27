@@ -6,12 +6,14 @@
 #include "check.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/cg_gallery.hpp"
 #include "nyan/luca/tasks/chapter_select.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/tasks/music.hpp"
+#include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -67,6 +69,14 @@ void unreadGamesTests() {
     CHECK(messageWinRulesFor(LucaGame::Cartagra).nameStandsBeside && !messageWinRulesFor(LucaGame::SummerPocketsRB).nameStandsBeside);
     // What is chosen in the options stands on a plate.
     CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).drawnChoiceBox && optionsPageRulesFor(LucaGame::Loopers).drawnChoiceBox);
+    // Event pictures: CARTAGRA.exe's x counts from the middle of the screen, Summer Pockets' from its left edge.
+    CHECK(screenRulesFor(LucaGame::Cartagra).eventPicturesMiddle && !screenRulesFor(LucaGame::SummerPocketsRB).eventPicturesMiddle);
+    // Three lines of LOOPERS' text stand in the large box of its window's pictures, 815 to 1053.
+    const Style window = styleFor(LucaGame::Loopers);
+    for (size_t l = 0; l < 3; ++l) {
+        CHECK(window.windowY[l] >= 815);
+        CHECK(window.windowY[l] + 3 * window.textSize[l] + 2 * window.lineSpacing[l] <= 1053);
+    }
 }
 
 }  // namespace luca_tests

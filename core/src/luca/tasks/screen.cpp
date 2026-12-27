@@ -125,7 +125,9 @@ ScreenRules screenRulesFor(LucaGame game) {
             // not checked in SummerPocketsRB.exe: CARTAGRA.exe's. A list of names like CARTAGRA.exe's would lie in its
             // code, which is encrypted: it has none here.
             rules.orderedByNumber = {4, 5};
-            rules.eventPicturesMiddle = true;
+            // Data: its scripts place an event picture as large as the screen at 0, 0 and one of 2880x1620 at -480, -270, so
+            // their x counts from the left edge (CARTAGRA.exe's from the middle).
+            rules.eventPicturesMiddle = false;
             break;
         case LucaGame::Loopers:
             // guess: LUNARiA.exe's. Not checked in LOOPERS.exe.
