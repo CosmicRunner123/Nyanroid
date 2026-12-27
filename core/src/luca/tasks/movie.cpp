@@ -82,6 +82,7 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             break;
         case LucaGame::Loopers:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as LUNARiA.exe, the oldest that can be read. Not checked in LOOPERS.exe.
             rules.holdsMessages = rules.screenOpensAtOnce = true;

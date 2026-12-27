@@ -708,6 +708,7 @@ const VoiceRules& voiceRulesFor(LucaGame game) {
             static const VoiceRules loopers{{44, 44}, {}};
             return loopers;
         }
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     fail("Luca System: the voices on this game's options screen are not known");
@@ -754,6 +755,7 @@ const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game) {
             static const std::vector<OptionsTabRows> tabs = loopersTabs();
             return tabs;
         }
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     fail("Luca System: the rows of this game's options screen are not known");

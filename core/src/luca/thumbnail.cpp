@@ -26,6 +26,7 @@ ThumbnailRules thumbnailRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return ThumbnailRules::lunaria();
         case LucaGame::Loopers: return ThumbnailRules::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return ThumbnailRules::kanon();

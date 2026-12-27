@@ -65,6 +65,7 @@ SaveDataManRules saveDataManRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB: return {0x1406f3cd0};
         // TODO LOOPERS.exe: the title's place is not known (no save of it at hand to tell it by).
         case LucaGame::Loopers:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return {};

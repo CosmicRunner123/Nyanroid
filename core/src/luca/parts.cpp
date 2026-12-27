@@ -31,6 +31,7 @@ PartsRules partsRulesFor(LucaGame game) {
             break;
         // LOOPERS.exe has no names of such pictures.
         case LucaGame::Loopers:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return r;

@@ -174,6 +174,7 @@ MusicRules musicRulesFor(LucaGame game) {
             break;
         case LucaGame::Kanon:  // 0x1400822d0, 0x1400821f0
         case LucaGame::SummerPocketsRB:  // guess, as Kanon.exe but for the look: not checked in SummerPocketsRB.exe
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             painted();
             rules.titlesPainted = true;

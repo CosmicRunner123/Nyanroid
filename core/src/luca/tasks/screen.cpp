@@ -64,6 +64,7 @@ ScreenRules screenRulesFor(LucaGame game) {
     ScreenRules rules;
     switch (game) {
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:  // as the scripts' rules and the records have it
             break;
         case LucaGame::Cartagra:

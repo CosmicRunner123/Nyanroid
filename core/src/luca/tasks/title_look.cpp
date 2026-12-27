@@ -100,6 +100,7 @@ std::unique_ptr<TitleLook> titleLookFor(TitleMenu& title) {
         case LucaGame::Loopers: return loopersTitleLook(title);
         case LucaGame::SummerPocketsRB: return summerPocketsTitleLook(title);
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return kanonTitleLook(title);

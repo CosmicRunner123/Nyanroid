@@ -431,6 +431,7 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfLoopers(layout, list, foot); };
             optionsMenuRulesOfLoopers(r);
             break;
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return r;

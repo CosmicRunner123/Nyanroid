@@ -97,6 +97,7 @@ const char* gameName(LucaGame game) {
     case LucaGame::Air: return "AIR";
     case LucaGame::Lunaria: return "LUNARiA";
     case LucaGame::Loopers: return "LOOPERS";
+    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
     case LucaGame::Unknown: break;
     }
     return "unknown";

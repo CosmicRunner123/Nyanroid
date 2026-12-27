@@ -41,6 +41,7 @@ void fade(DrawParams& p, int alpha) {
 EffectRules effectRulesFor(LucaGame game) {
     EffectRules r;
     switch (game) {
+    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
     case LucaGame::Unknown:
     case LucaGame::Kanon: r.wavesWithoutLengthTurnPage = true; break;
     case LucaGame::Lunaria:

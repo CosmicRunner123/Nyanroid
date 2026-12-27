@@ -43,6 +43,7 @@ SlotFormat slotFormatFor(LucaGame game) {
         case LucaGame::Lunaria: return SlotFormat::lunaria();
         case LucaGame::Loopers: return SlotFormat::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SlotFormat::kanon();
@@ -56,6 +57,7 @@ SaveRules saveRulesFor(LucaGame game, std::string title) {
         case LucaGame::Lunaria: return SaveRules::lunaria(std::move(title));
         case LucaGame::Loopers: return SaveRules::loopers(std::move(title));
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SaveRules::kanon(std::move(title));

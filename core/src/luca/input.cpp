@@ -1121,6 +1121,7 @@ InputRules inputRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return InputRules::lunaria();
         case LucaGame::Loopers: return InputRules::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return InputRules::kanon();

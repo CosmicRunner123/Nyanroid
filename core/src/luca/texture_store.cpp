@@ -16,6 +16,7 @@ namespace nyan::luca {
 TextureRules textureRulesFor(LucaGame game) {
     TextureRules r;
     switch (game) {
+    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
     case LucaGame::Unknown: break;
     case LucaGame::Kanon: r.toneTableName = 0x14048a1c0, r.toneFileNames = 0x140497e10; break;
     case LucaGame::Cartagra: r.solidRed = 0xff0000aa, r.toneFileNames = 0x140507f30; break;

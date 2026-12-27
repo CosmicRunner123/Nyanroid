@@ -109,6 +109,7 @@ SaveTextRules saveTextRulesFor(LucaGame game) {
         case LucaGame::Lunaria:
         case LucaGame::Air:
         case LucaGame::Loopers:  // guess: as LUNARiA.exe (not checked in LOOPERS.exe)
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return {};

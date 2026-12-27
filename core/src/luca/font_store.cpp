@@ -64,6 +64,7 @@ TextDrawRules textDrawRulesFor(LucaGame game) {
         // Not checked in LOOPERS.exe: its drawing is taken from LUNARiA.exe (guess); where the pictures lie is data.
         case LucaGame::Loopers: r.noBreakSpace = r.barBehindText = r.facesInArchive = true; break;
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return r;
@@ -87,6 +88,7 @@ TextDefaults textDefaultsFor(LucaGame game) {
             break;
         case LucaGame::Kanon:
         case LucaGame::Air:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return d;

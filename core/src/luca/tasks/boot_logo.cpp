@@ -40,6 +40,7 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
     BootLogoRules rules;
     switch (game) {
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // Kanon.exe 0x1402f8d50, 0x1402f9440; the texts: 0x14001bd80.
             rules.logos = {{kWhite, 0, 600, 60}, {60026, 0, 120, 60}, {60027, 0, 120, 60}, {60025, 0, 120, 60}};

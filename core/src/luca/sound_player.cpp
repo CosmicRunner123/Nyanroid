@@ -75,6 +75,7 @@ SoundRules soundRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB: return SoundRules::summerPockets();
         case LucaGame::Loopers: return SoundRules::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SoundRules::kanon();

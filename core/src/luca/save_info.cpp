@@ -40,6 +40,7 @@ SaveInfoFormat saveInfoFormatFor(LucaGame game) {
         case LucaGame::Lunaria: return SaveInfoFormat::lunaria();
         case LucaGame::Loopers: return SaveInfoFormat::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SaveInfoFormat::kanon();

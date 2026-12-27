@@ -133,6 +133,7 @@ MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
             rules.returnLooksAtMouse = true;
             break;
         case LucaGame::SummerPocketsRB:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as Kanon.exe, the nearest in time. Not checked in SummerPocketsRB.exe, whose code can't be read.
             break;

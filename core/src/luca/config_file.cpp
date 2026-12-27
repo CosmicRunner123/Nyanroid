@@ -198,6 +198,7 @@ OptionsRules optionsRulesFor(LucaGame game, int characters, int language) {
         case LucaGame::SummerPocketsRB: return OptionsRules::summerPockets(characters, language);
         case LucaGame::Loopers: return OptionsRules::loopers(characters, language);
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return OptionsRules::kanon(characters, language);

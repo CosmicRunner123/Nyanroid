@@ -179,6 +179,7 @@ std::span<const Record> recordsOf(LucaGame game) {
         case LucaGame::Air: return kAir;
         case LucaGame::Loopers: return kLoopers;
         case LucaGame::SummerPocketsRB: return kSummerPockets;
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return {};

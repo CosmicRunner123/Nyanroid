@@ -16,6 +16,7 @@ DrawRules drawRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return DrawRules::lunaria();
         case LucaGame::Loopers: return DrawRules::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return DrawRules::kanon();

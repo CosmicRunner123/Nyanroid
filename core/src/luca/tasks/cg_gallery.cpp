@@ -145,6 +145,7 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             r.headingX = 108, r.headingY = 134;
             r.numbersInPattern = true;
             break;
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return r;

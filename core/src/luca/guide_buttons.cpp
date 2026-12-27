@@ -212,6 +212,7 @@ GuideStyle guideStyleFor(LucaGame game) {
             s.greyBox = {0x50c8785f, 0x50c8785f};
             break;
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return s;
@@ -230,6 +231,7 @@ GuideRules guideRulesFor(LucaGame game) {
         case LucaGame::Loopers:
         case LucaGame::Air:
         case LucaGame::Lunaria:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return r;
@@ -495,6 +497,7 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
         // TODO: SummerPocketsRB.exe and LOOPERS.exe surely have it, too; where the texts lie is only in the encrypted code.
         case LucaGame::SummerPocketsRB:
         case LucaGame::Loopers:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: return {};
     }
     return [english = utf16Of(exe.string(english)), chinese = utf16Of(exe.string(chinese))](

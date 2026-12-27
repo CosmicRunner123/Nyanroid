@@ -88,6 +88,7 @@ ImageRules imageRulesFor(LucaGame game) {
     // guess: from the game closest to it in age, not checked in LOOPERS.exe. The sizes of its functions that give a layer's
     // position (725, 715) are LUNARiA.exe's.
     case LucaGame::Loopers: return ImageRules::lunaria();
+    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
     case LucaGame::Unknown: break;
     }
     fail("Luca: no picture rules for this game");

@@ -54,6 +54,7 @@ LogVoiceRules logVoiceRulesFor(LucaGame game) {
             break;
         case LucaGame::SummerPocketsRB:
         case LucaGame::Loopers:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as the three newer readable ones. Not checked in LOOPERS.exe and SummerPocketsRB.exe, whose code can't
             // be read.

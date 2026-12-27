@@ -431,6 +431,7 @@ TaskRules taskRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return TaskRules::lunaria();
         case LucaGame::Loopers: return TaskRules::loopers();
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return TaskRules::kanon();

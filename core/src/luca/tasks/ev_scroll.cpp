@@ -97,6 +97,7 @@ EvScrollRules evScrollRulesFor(LucaGame game) {
             rules.hideWindowNumber = 19;
             break;
         case LucaGame::SummerPocketsRB:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as Kanon.exe, one month older, with the key numbers of its own list (KeyList::fastestActions).
             // Not checked in SummerPocketsRB.exe, whose code can't be read.

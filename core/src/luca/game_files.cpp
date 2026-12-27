@@ -152,6 +152,7 @@ FileRules fileRulesFor(LucaGame game) {
             break;
         case LucaGame::Air:  // AIR.exe 0x140086280, 0x1402d4830, 0x1402a86a0: as Kanon.exe
         case LucaGame::Kanon:
+        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             break;
     }
