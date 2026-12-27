@@ -239,21 +239,20 @@ void App::buildSettings(bool now) {
     config_ = writeConfigFile(*engine_.options, optionRules, records);
     config2_ = writeConfig2File(*engine_.options);
     settingsBuilt_ = true;
-    if (now) writeBuiltSettings();
-}
-
-// Kanon.exe 0x1402d0710, CARTAGRA.exe 0x1403336a0, AIR.exe 0x1402cf5f0: each file only if it is another than the last one written.
-void App::writeBuiltSettings() {
+    if (!now) return;
+    // Kanon.exe 0x1402d0710, CARTAGRA.exe 0x1403336a0: each file only if it is another than the last one written.
     settingsBuilt_ = false;
     if (config_ != configWritten_ && engine_.saves().write(kConfig, config_)) configWritten_ = config_;
     if (config2_ != config2Written_ && engine_.saves().write(kConfig2, config2_)) config2Written_ = config2_;
 }
 
-// Kanon.exe 0x1402b7310 near 0x1402bb5a0: the counter 0x14170c788 and the mark 0x141633f58.
+// In the main loop: the counter (Kanon.exe 0x14170c788), the mark (0x141633f58), then the settings are built again as they are now and
+// written. Kanon.exe 0x1402bb212 to 0x1402bb306 (the call with 1 at 0x1402bb2b7), CARTAGRA.exe 0x14031f40a, LUNARiA.exe 0x1402a4e78,
+// AIR.exe 0x1402ba6bb.
 void App::settingsFrame() {
     if (settingsFrames_ < 60) ++settingsFrames_;
     if (settingsFrames_ < 60 || !settingsBuilt_) return;
-    writeBuiltSettings();
+    buildSettings(true);
     settingsFrames_ = 0;
 }
 
