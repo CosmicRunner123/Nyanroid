@@ -1246,7 +1246,7 @@ void ScriptCommands::followsScroll(Context& c, int group, int index, bool on) {
     engine_.screen().picture(group, index).asked.flag1288 = on ? 1 : 0;
 }
 
-// 101 COLORLEVEL. Kanon.exe 0x14019e8c0, CARTAGRA.exe 0x1401fed60, AIR.exe 0x14019fe60.
+// 101 COLORLEVEL. Kanon.exe 0x14019e8c0, CARTAGRA.exe 0x1401fed60, LUNARiA.exe 0x14019a230, AIR.exe 0x14019fe60.
 void ScriptCommands::colourLevel(Context& c, int group, int index, int amount, int r, int g, int b) {
     if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* record = pictureRecord(c, group, index)) {  // no test for the group
@@ -1254,9 +1254,8 @@ void ScriptCommands::colourLevel(Context& c, int group, int index, int amount, i
     }
     if (script().jumping() || c.recordsOnly || group >= engine_.screen().facesGroup() + 1) return;
     auto& asked = engine_.screen().picture(group, index).asked;
-    const uint32_t a = amount < 0x100 ? static_cast<uint32_t>(amount) : 0xff;
     asked.level = true;
-    asked.levelColor = ((a << 8 | static_cast<uint32_t>(b)) << 8 | static_cast<uint32_t>(g)) << 8 | static_cast<uint32_t>(r);
+    asked.levelColor = rules_.levelColour(amount, r, g, b);
 }
 
 // 102 NEGA. Kanon.exe 0x14019e9a0, CARTAGRA.exe 0x1401fee50, AIR.exe 0x14019ff40.

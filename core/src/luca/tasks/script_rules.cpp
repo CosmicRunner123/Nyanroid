@@ -1,6 +1,8 @@
 // What the games' scripts do differently. (The screen's rules are in screen.cpp.)
 #include "nyan/luca/tasks/script.hpp"
 
+#include <algorithm>
+
 namespace nyan::luca {
 
 namespace {
@@ -78,6 +80,7 @@ ScriptRules cartagraScript() {
     r.alwaysSetsSepia = true;
     r.loadKeepsSecondPlace = true;
     r.moveSkipEnds = true;
+    r.levelStopsAtFull = true;
     r.asksKeptMovesOfAllSlots = true;
     r.pictureThatStays = 65005;
     r.swingStartsAtRecordsCentre = true;
@@ -94,6 +97,11 @@ ScriptRules cartagraScript() {
 }
 
 }  // namespace
+
+uint32_t ScriptRules::levelColour(int amount, int r, int g, int b) const {
+    const auto part = [](int value, bool stops) { return static_cast<uint32_t>(stops ? std::min(value, 0xff) : value); };
+    return ((part(amount, true) << 8 | part(b, levelStopsAtFull)) << 8 | part(g, levelStopsAtFull)) << 8 | part(r, levelStopsAtFull);
+}
 
 ScriptRules scriptRulesFor(LucaGame game) {
     switch (game) {

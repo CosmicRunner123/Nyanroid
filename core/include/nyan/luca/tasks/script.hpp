@@ -159,6 +159,11 @@ struct ScriptRules {
     // IMAGELOAD, IMAGEUPDATE: the record of a picture with this id says "no picture". LUNARiA.exe 0x1402e0aa0 has the id of a picture
     // there, which so is gone when a save is loaded; the others 0 (Kanon.exe's std::function 0x140572878).
     int recordsNoPicture = 0;
+    // COLORLEVEL: red, green and blue above 255 count as 255 for the picture, as the amount does in all of them. CARTAGRA.exe
+    // alone (0x1401fed60); in the others what is too much of one goes into the next.
+    bool levelStopsAtFull = false;
+    // The colour COLORLEVEL gives a picture: amount, blue, green, red from the top byte down. Kanon.exe 0x14019e8c0.
+    uint32_t levelColour(int amount, int r, int g, int b) const;
     // MOVE_SKIP ends behind its two operands. CARTAGRA.exe; the others run on into ARC's case (Kanon.exe 0x14018f96c).
     bool moveSkipEnds = false;
     // QUAKE: amount and vibration are f32 in the script's pixels and a slot is its last operand. CARTAGRA.exe (0x1401fe410).
