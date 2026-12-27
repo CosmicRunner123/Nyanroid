@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "check.hpp"
@@ -138,6 +139,7 @@ struct Stage final : LogVoiceStage {
         dialogTask.start();
     }
     int answer() override { return answered; }
+    bool menuWish = false;
     bool dialogLeaves() override { return leaves; }
     bool dialogListRuns() override { return runs; }
     void keepDialog(bool on) override { note(on ? "keep dialog" : "let dialog go"); }
@@ -181,7 +183,7 @@ struct Stage final : LogVoiceStage {
     int windowQuestion() override { return 0; }
     void endWindowQuestion() override {}
     bool jumpBack() override { return false; }
-    bool takeMenuWish() override { return false; }
+    bool takeMenuWish() override { return std::exchange(menuWish, false); }
     void openManual() override { note("manual"); }
     void openLog(bool withKey) override { note(withKey ? "log by key" : "log"); }
     void quickSave() override { note("quick save"); }
@@ -589,6 +591,29 @@ void lines() {
         l.b.frame();
         CHECK_EQ(l.b.stage.count("log"), 1);
         CHECK(open(l.line));
+    }
+    // The system menu, by its key or because it was asked for: in CARTAGRA.exe it fulfils the wish either way, the others know none.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra}) {
+        const bool cartagra = game == LucaGame::Cartagra;
+        Line l(game);
+        l.begin(5000);
+        l.b.frame();
+        l.line.finish(1, 0, 0, 0);
+        l.b.stage.menuWish = true;
+        l.b.frame();
+        CHECK(open(l.b.stage.menu) == cartagra);
+        CHECK(l.b.stage.menuWish == !cartagra);
+    }
+    {
+        Line l(LucaGame::Cartagra);
+        l.begin(5000);
+        l.b.frame();
+        l.line.finish(1, 0, 0, 0);
+        l.b.stage.menuWish = true;
+        l.press(Action::SystemMenu);
+        l.b.frame();
+        CHECK(open(l.b.stage.menu));
+        CHECK(!l.b.stage.menuWish);
     }
 }
 
