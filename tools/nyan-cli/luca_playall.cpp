@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -243,6 +244,7 @@ private:
     void follow(int number) {
         quietSince_ = frames_;
         bool told = false, sceneBefore = false;
+        std::optional<std::chrono::steady_clock::time_point> filmSince;
         while (!host_->over) {
             Script& script = engine_->script();
             if (!script.startedWithParents()) return;
@@ -266,6 +268,17 @@ private:
             const auto& own = engine_->tasks->gameTasks();
             const bool scene = std::any_of(own.begin(), own.end(), [](const Task* task) { return task->startedWithParents() && (task->holdsScript || task->hasFocus()); });
             if (std::exchange(sceneBefore, scene) && !scene) quietSince_ = frames_;  // the wait is counted from its end
+            // A film nobody may skip yet goes as fast as it is decoded, and the frames here run far ahead of that: it has five
+            // minutes by the real clock.
+            const Task* film = engine_->findTask("task::Movie");
+            if (film && film->startedWithParents()) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!filmSince) filmSince = now;
+                if (now - *filmSince < std::chrono::minutes(5)) quietSince_ = std::max(quietSince_, frames_ - std::min<uint64_t>(frames_, 1000));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } else {
+                filmSince.reset();
+            }
             const uint64_t quiet = frames_ - quietSince_;
             if (quiet < 10) told = false;
             if (quiet > (scene ? set_.quiet * 10 : set_.quiet) && !told) {
