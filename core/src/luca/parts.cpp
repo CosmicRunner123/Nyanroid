@@ -418,6 +418,39 @@ void Parts::windowFrame(const TextureRef& picture, const std::array<Cell, 9>& ce
     drawPieces(picture, windowPieces(cells, edge, x, y, w, h, alpha, atX(picture), atY(picture)), kModeNormal, over);
 }
 
+// LITBUS_WIN32.exe 0x431be0 (cells: 0x7e1424), 0x4316f0 (0x7e14c4), 0x4318c0 (0x7e1474).
+Parts::Pieces Parts::glassPieces(int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners, float atX, float atY) {
+    constexpr int kCorner = 24, kMiddle = 16, kOutside = 16, kColumn = 64;
+    const int from[3] = {0, kCorner, kCorner + kMiddle}, size[3] = {kCorner, kMiddle, kCorner};
+    const int middleW = w - 12, middleH = h - 12 < 0 ? 1 : h - 12;
+    Pieces out;
+    int top = cut(atY + static_cast<float>(y - kOutside));
+    for (size_t row = 0; row < 3; ++row) {
+        int left = cut(atX + static_cast<float>(x - kOutside));
+        const int height = row == 1 ? middleH : kCorner;
+        for (size_t column = 0; column < 3; ++column) {
+            const int width = column == 1 ? middleW : kCorner;
+            const auto colour = [&](size_t down, size_t across) {
+                const size_t r = row == 1 ? down : row / 2, c = column == 1 ? across : column / 2;
+                return corners[r * 2 + c];
+            };
+            Piece& p = out[row * 3 + column];
+            p.color = {colour(0, 0), colour(0, 1), colour(1, 0), colour(1, 1)};
+            p.x = static_cast<float>(left), p.y = static_cast<float>(top);
+            p.w = static_cast<float>(width), p.h = static_cast<float>(height);
+            p.u = static_cast<float>(from[column] + style * kColumn), p.v = static_cast<float>(from[row]);
+            p.sw = static_cast<float>(size[column]), p.sh = static_cast<float>(size[row]);
+            left += width;
+        }
+        top += height;
+    }
+    return out;
+}
+
+void Parts::glass(const TextureRef& picture, int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners) {
+    drawPieces(picture, glassPieces(x, y, w, h, style, corners, atX(picture), atY(picture)), kModeNormal);
+}
+
 void Parts::bar(const TextureRef& picture, const std::array<Cell, 3>& cells, int x, int y, int w, int alpha) {
     const uint32_t color = static_cast<uint32_t>(std::min(alpha, 0xff)) << 24 | 0xffffff;
     const int middle = std::max(w - cells[0].width * 2, 0);

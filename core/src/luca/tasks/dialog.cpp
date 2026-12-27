@@ -170,6 +170,28 @@ DialogRules dialogRulesFor(LucaGame game) {
                 rules.button = {0xffffffff, 0, 0xff000000};
             }
             return rules;
+        case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x49bc60, 0x49c2d0, 0x49bfd0, 0x49b3e0
+            rules.look = DialogRules::Look::Glass;
+            rules.framePicture = rules.buttonPicture = 64040;
+            rules.listPicture = rules.listMask = 64084;
+            rules.textWidth = 0x480;
+            rules.choiceHeight = 32;  // the text; its strip is higher
+            rules.choiceStep = 0x70;
+            rules.margin = rules.marginWithButtons = rules.gap = 0x10;
+            rules.buttonWidth = 220;
+            rules.buttonHeight = 80;
+            rules.buttonStep = 240;
+            rules.text = {0xffffffff, 2, 0xffff8921};  // 0x524460
+            rules.button = {0xffffffff, 0, 0xff000000};
+            rules.choiceBottom = 0x29c;
+            rules.choicesMerged = false;
+            rules.slideMovesMouse = false;
+            rules.gapAlways = true;
+            rules.fadesAsPicture = false;
+            rules.hasButtonKind = false;
+            rules.firstBySnap = true;
+            rules.noticeShade = 0x8c808080;
+            return rules;
         default: break;
     }
     fail("Luca System: the dialogs of this game are not known");
@@ -234,6 +256,7 @@ void Dialog::shadeAtOnce(uint32_t colour) {
 
 bool Dialog::ask(int newKind, const LanguageStrings& text, int frames, int variable) {
     Ask how = Ask::Opened;
+    if (newKind == kButton && !rules_.hasButtonKind) newKind = kMessage;
     if (open()) {
         if ((!list.running && !list.inCallback) || leaving || kind != newKind) {
             // It closes and opens again within this call. Its shade stays as it is, unless it was on the move.
@@ -281,7 +304,7 @@ bool Dialog::setUp(Ask how, int frames) {
         case kQuestion:
         case kQuestion1:
         case kButton:
-            firstItem = engine_.options->firstCursor;
+            firstItem = rules_.firstBySnap ? (engine_.options->snapPointer == 0 ? 1 : 0) : engine_.options->firstCursor;
             languageKey = true;
             margin_ = rules_.marginWithButtons;
             break;
@@ -562,6 +585,10 @@ namespace {
 // Where the box begins: text and buttons in the middle of the screen, or choices at its bottom. In Kanon.exe 0x1401b3c00 and
 // 0x1401b5910.
 float topOfBox(const DialogRules& rules, bool atBottom, bool hasList, int middleY, int textHeight, const ItemSelect::Box& buttons) {
+    if (rules.gapAlways) {
+        if (atBottom) return static_cast<float>(rules.choiceBottom - buttons.h);
+        return static_cast<float>(middleY - (textHeight + buttons.h + rules.gap) / 2);
+    }
     float y = static_cast<float>(middleY) - static_cast<float>(textHeight) * 0.5f;
     if (!hasList) return y;
     y -= static_cast<float>(buttons.h + (textHeight != 0 ? rules.gap : 0)) * 0.5f;
@@ -827,6 +854,11 @@ void Dialog::prepareDraw() {
         if (still && !boxFade.busy() && same && !alwaysMerged()) return;
         if (kind != kList && same) return;
     }
+    if (!rules_.fadesAsPicture) {
+        changed = false;
+        drawn_ = now;
+        return;
+    }
     // The box is drawn into a picture, and its shape into another one, which lets the first fade as a whole.
     Canvas& canvas = *engine_.canvas;
     const auto black = [&] { canvas.fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), kBlack, kModeNormal); };
@@ -868,7 +900,7 @@ void Dialog::draw(DrawStep step) {
     } else if (shade == kMenuShade) {
         // Not over the shade the menus have by now.
         const Fader<int>& menus = engine_.app().menuShade();
-        const uint32_t colour = engine_.style->pageShade;
+        const uint32_t colour = rules_.noticeShade != 0 && kind == kNoticeDark ? rules_.noticeShade : engine_.style->pageShade;
         if (menus.state == Fader<int>::Off || (menus.state == Fader<int>::Rising && menus.delay != 0.0f))
             cover(withAlpha(colour, std::min(static_cast<int>(colour >> 24) * alpha / 0xff, 0xff)));
     }
@@ -918,6 +950,7 @@ Dialog::Box Dialog::framed(Box box) const {
 // `mask`: its shape alone, in white. Kanon.exe 0x1402fa320, LUNARiA.exe 0x1402f3c40 (which makes it white with a table of tone
 // curves), AIR.exe 0x1402f9200, CARTAGRA.exe 0x14035dcc0 and 0x14035e230.
 void Dialog::drawFrame(const Box& inside, int alpha, bool mask) {
+    if (rules_.look == DialogRules::Look::Glass) return drawGlassFrame(inside, alpha);
     const Box box = framed(inside);
     if (rules_.look == DialogRules::Look::Plain) {
         const float x = static_cast<float>(box.x), y = static_cast<float>(box.y), w = static_cast<float>(box.w), h = static_cast<float>(box.h);
@@ -992,7 +1025,9 @@ void Dialog::drawButton(Item& item, Cursor& cursor) {
     const int alpha = alphaOf(engine_, item);
     const int x = static_cast<int>(item.x), y = static_cast<int>(item.y);
     const bool on = under(item, cursor);
-    if (rules_.look == DialogRules::Look::Plain) {
+    if (rules_.look == DialogRules::Look::Glass) {
+        drawGlassButton(item, on, alpha, on ? list.glow(cursor) : 0);
+    } else if (rules_.look == DialogRules::Look::Plain) {
         const float fx = static_cast<float>(x), fy = static_cast<float>(y + 4), w = item.width, h = item.height - 8.0f;
         Parts& parts = *engine_.parts;
         parts.frame(8, fx, fy, w, h, 1, withAlpha(rules_.plain.button, alpha));
@@ -1067,7 +1102,9 @@ void Dialog::drawChoice(Item& item, Cursor& cursor) {
     const int x = static_cast<int>(item.x), y = static_cast<int>(item.y);
     const bool on = under(item, cursor), there = choices_ && choices_->hasPicture();
     const auto glow = [&] { return list.glow(cursor) * alpha / 0xff; };
-    if (rules_.look == DialogRules::Look::Cells && there) {
+    if (rules_.look == DialogRules::Look::Glass) {
+        drawGlassChoice(item, on, alpha, on ? list.glow(cursor) : 0);
+    } else if (rules_.look == DialogRules::Look::Cells && there) {
         const int wide = choiceWidth(*lastPage()), left = (width - wide) / 2;
         item.touchX = static_cast<float>(left - 8);
         item.touchY = 0.0f;

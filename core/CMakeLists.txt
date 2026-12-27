@@ -303,6 +303,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/commands_scene.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
+  src/luca/tasks/dialog_glass.cpp
   src/luca/tasks/dialog_texts.cpp
   src/luca/tasks/ending_list.cpp
   src/luca/tasks/ev_scroll.cpp

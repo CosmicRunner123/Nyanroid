@@ -21,7 +21,6 @@ namespace {
 
 constexpr int kWhite = 65000;  // pictures of one colour, made by the engine
 constexpr int kBlack = 65001;
-constexpr uint32_t kBlackText = 0xff000000;
 
 // What the exe's own formatting makes of "%s" and "%d".
 std::string filledIn(std::string text, const std::string& word, int number) {
@@ -40,12 +39,23 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
     BootLogoRules rules;
     switch (game) {
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // Kanon.exe 0x1402f8d50, 0x1402f9440; the texts: 0x14001bd80.
             rules.logos = {{kWhite, 0, 600, 60}, {60026, 0, 120, 60}, {60027, 0, 120, 60}, {60025, 0, 120, 60}};
             rules.files = {60025, 60026, 60027};
             rules.texts = {0x140498350, 0x1404988b0, 0x140498670};
+            rules.languageKey = BootLogoRules::LanguageKey::WithText;
+            rules.overStep = DrawStep::SceneOver;
+            break;
+        case LucaGame::LittleBusters:
+            // LITBUS_WIN32.exe 0x523ba0, 0x523f30; the files: 0x523ac0 (without the third). The words are last, on black.
+            rules.logos = {{60010, 0, 120, 60}, {60011, 0, 120, 60}, {60012, 0, 120, 60}, {kBlack, 0, 600, 60, true, true}};
+            rules.files = {60010, 60011, 60012};
+            rules.texts = {0x79b368, 0x79b500, 0};
+            rules.wideTexts = true;
+            rules.textColour = 0xffffffff;  // the letters' own, 0x473c30
+            rules.textWidth = 0x39c;
+            rules.lineSpacing = 0xe;
             rules.languageKey = BootLogoRules::LanguageKey::WithText;
             rules.overStep = DrawStep::SceneOver;
             break;
@@ -143,18 +153,21 @@ void BootLogo::prepareTexts() {
     const size_t languages = texts_.size();
     for (size_t i = 0; i < languages; ++i) {
         Text& text = texts_[i];
-        text.create(width * 1155 / 1280, 20, 4000);
+        text.create(rules_.textWidth != 0 ? rules_.textWidth : width * 1155 / 1280, 20, 4000);
         text.baseSize = 28;
         text.baseSpacing = style.letterSpacing[i];
-        text.lineSpacing = style.lineSpacing[i];
-        text.baseColour = kBlackText;
+        text.lineSpacing = rules_.lineSpacing >= 0 ? rules_.lineSpacing : style.lineSpacing[i];
+        text.baseColour = rules_.textColour;
         text.language = static_cast<int>(i);
     }
 }
 
 void BootLogo::fillTexts() {
     std::array<std::u16string, 3> words;
-    for (size_t i = 0; i < words.size(); ++i) words[i] = utf8ToUtf16(engine_.exe->string(rules_.texts[i]));
+    for (size_t i = 0; i < words.size(); ++i) {
+        const uint64_t at = rules_.texts[i];
+        if (at != 0) words[i] = utf8ToUtf16(rules_.wideTexts ? engine_.exe->wideString(at) : engine_.exe->string(at));
+    }
     for (size_t i = 0; i < words.size(); ++i) {
         texts_[i].setRawText(words[static_cast<size_t>(languageWithText(words, static_cast<int>(i)))]);
     }
@@ -179,6 +192,8 @@ void BootLogo::waitUnits(int units) {
 void BootLogo::show(const BootLogoRules::Logo& logo) {
     Screen& screen = engine_.screen();
     shows_ = true;
+    blackCover_ = logo.toBlack;
+    if (logo.says && rules_.texts[0] != 0) fillTexts();
     int picture = logo.picture;
     if (logo.name != 0) picture = engine_.files->find(FileKind::Images, nameOf(logo.name)).value_or(-1);
     if (picture > 0) {
@@ -194,13 +209,13 @@ void BootLogo::show(const BootLogoRules::Logo& logo) {
 
     screen.forgetOldPicture();
     screen.keepOldPicture(true, false);
-    screen.showPicture(kWhite, logo.fadeOut);
+    screen.showPicture(logo.toBlack ? kBlack : kWhite, logo.fadeOut);
     for (Text& text : texts_) text.clear();
     waitForScreen();
     if (rules_.pauseUnits != 0) waitUnits(rules_.pauseUnits);
     skip_ = Skip::No;
-    const bool waits = white_.state == Fader<int>::Rising && white_.delay != 0.0f;
-    if (!waits && white_.state != Fader<int>::Off) white_.switchOff();
+    const bool waits = cover_.state == Fader<int>::Rising && cover_.delay != 0.0f;
+    if (!waits && cover_.state != Fader<int>::Off) cover_.switchOff();
 }
 
 void BootLogo::main() {
@@ -225,7 +240,7 @@ void BootLogo::main() {
     if (words) {
         screen.forgetOldPicture();
         screen.keepOldPicture(true, false);
-        fillTexts();
+        if (std::none_of(rules_.logos.begin(), rules_.logos.end(), [](const BootLogoRules::Logo& logo) { return logo.says; })) fillTexts();
     }
     for (const BootLogoRules::Logo& logo : rules_.logos) show(logo);
     // (CARTAGRA.exe before its last logo and LUNARiA.exe here fade out the system voices, and CARTAGRA.exe plays sound 0 with
@@ -246,17 +261,17 @@ void BootLogo::afterFibers() {
     const bool asked = input.keys.isPressed(bits(Key::Decide, Key::Cancel, Key::X)) || input.pointers.tapped() || held;
     if (asked && shows_) {
         skip_ = Skip::Asked;
-        if (white_.state == Fader<int>::Off || (white_.state == Fader<int>::Rising && white_.delay != 0.0f)) {
-            white_.put(255);
-            white_.rise(8, engine_.motionRules);
+        if (cover_.state == Fader<int>::Off || (cover_.state == Fader<int>::Rising && cover_.delay != 0.0f)) {
+            cover_.put(255);
+            cover_.rise(8, engine_.motionRules);
         }
     }
     if (held) {
-        white_.look(engine_.motion, engine_.motionRules);
-        white_.finish();
+        cover_.look(engine_.motion, engine_.motionRules);
+        cover_.finish();
     }
-    white_.stepOwn(engine_.motion, engine_.motionRules);
-    if (skip_ == Skip::Asked && !white_.busy()) {
+    cover_.stepOwn(engine_.motion, engine_.motionRules);
+    if (skip_ == Skip::Asked && !cover_.busy()) {
         skip_ = Skip::Now;
         engine_.screen().endOpening();
     }
@@ -272,9 +287,9 @@ void BootLogo::draw(DrawStep step) {
         text.draw(255);
     } else if (step == rules_.overStep) {
         list_.draw();
-        if (white_.stepOwn(engine_.motion, engine_.motionRules) != 0) {
-            const uint32_t alpha = static_cast<uint32_t>(std::min(white_.value(), 255));
-            engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), alpha << 24 | 0xffffff,
+        if (cover_.stepOwn(engine_.motion, engine_.motionRules) != 0) {
+            const uint32_t alpha = static_cast<uint32_t>(std::min(cover_.value(), 255));
+            engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), alpha << 24 | (blackCover_ ? 0u : 0xffffffu),
                                            kModeNormal);
         }
     }

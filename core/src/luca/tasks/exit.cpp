@@ -48,6 +48,11 @@ ExitRules exitRulesFor(LucaGame game) {
             rules.question = {0x14048ec10, 0x14048ebe8, 0x14048ec38};
             rules.unsavedQuestion = {0x14048eb00, 0x14048eba0, 0x14048eb60};
             break;
+        case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x50d5f0
+            rules.question = rules.unsavedQuestion = {0x799e44, 0x799e1c, 0};
+            rules.sound = 2;
+            rules.fades = false;
+            break;
         // Data: Kanon.exe's texts, each once in both exes. guess: asked as there; not checked in LOOPERS.exe, not checked in
         // SummerPocketsRB.exe.
         case LucaGame::Loopers:
@@ -148,7 +153,13 @@ void Exit::useInput() {
 // Not here: the run counter that ends the threads (0x140572b68), leaving the full screen, and the start of autorun.exe if it lies
 // beside the game. The exe makes the whole window transparent; here black comes over the picture as fast.
 void Exit::main() {
+    if (rules_.sound > 0) engine_.sound->playSystem(rules_.sound);
     if (mode() != kWithoutQuestion && !mayQuit()) return;
+    if (!rules_.fades) {
+        useInput();
+        engine_.host->quit();
+        return;
+    }
 
     Fader<int>& black = engine_.app().blackOver();
     useInput();

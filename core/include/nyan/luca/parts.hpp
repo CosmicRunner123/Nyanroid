@@ -115,6 +115,12 @@ public:
                      uint32_t over = 0);
     static Pieces windowPieces(const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha, float atX, float atY);
 
+    // The boxes of LITBUS_WIN32.exe: a white picture with a column of 64 pixels for every style, corners of 24 pixels of which 16
+    // lie outside. `corners`: top left, top right, bottom left, bottom right; a side runs from one to the next, a corner has one
+    // colour. 0x431be0; 0x4316f0 and 0x4318c0 are the same with one colour and with two.
+    static Pieces glassPieces(int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners, float atX, float atY);
+    void glass(const TextureRef& picture, int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners);
+
     // The same with a single row of three cells, left, middle and right: `w` wide and as high as they are. LUNARiA.exe
     // 0x140099da0, for its music page.
     void bar(const TextureRef& picture, const std::array<Cell, 3>& cells, int x, int y, int w, int alpha);
