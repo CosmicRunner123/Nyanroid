@@ -39,7 +39,7 @@ void layoutPlain() {
     t.create(120, 5, 100, 0);
     t.baseSize = 30;
     t.clear();
-    CHECK_EQ(t.layout(u"\u3042\u3044$K(7)\u3046$K0\u3001\u3048\u304a", 0), 2);
+    CHECK_EQ(t.layout(u"\u3042\u3044$K7\u3046$K0\u3001\u3048\u304a", 0), 2);
     // The comma hangs in the line with half its width; the keyword's number stays with its glyph.
     CHECK_EQ(static_cast<int>(t.line(0).glyphs), 4);
     CHECK_EQ(t.glyphs(t.line(0))[2].keyword(), 7);
