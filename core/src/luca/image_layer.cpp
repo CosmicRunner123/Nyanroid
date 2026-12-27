@@ -241,7 +241,7 @@ void ImageLayer::resetScale(Zoom& scale) {
     scale.keep = 0;
     scale.breath = scale.swingX = scale.swingY = 0.0f;
     scale.time = scale.limit = 0.0f;
-    scale.quake = 0.0f;
+    scale.quake = scale.vibration = 0.0f;
 }
 
 // Kanon.exe 0x140152530, 0x140138c90, 0x140138d20.
@@ -474,7 +474,7 @@ void Layer::apply() {
         scale.breath = scale.swingX = scale.swingY = 0.0f;
         scale.withSine = false;
         if (scale.quake != 0.0f) {
-            scale.quake = 0.0f;
+            scale.quake = scale.vibration = 0.0f;  // the pad is not told: it vibrates for as long as it was to (exe)
             scale.now.x = scale.now.y = 1.0f;
         }
         shakeList.stop();

@@ -43,7 +43,7 @@ TaskList& tasksOf(Engine& engine) {
 float larger(float movement, float mean) { return std::abs(movement) < std::abs(mean) ? mean : movement; }
 
 // The second scale as slot 3 leaves it while nothing is zoomed. Kanon.exe 0x14021c7f3. (The exe also writes the
-// screen's size to +0x30 and +0x34 of the scale and 0 to +0x88; the port's Zoom has none of the three.)
+// screen's size to +0x30 and +0x34 of the scale; the port's Zoom has neither.)
 void plainScale(Zoom& s) {
     s.from = s.to = s.now = {};
     s.elapsed = s.frames = 0.0f;
@@ -53,7 +53,7 @@ void plainScale(Zoom& s) {
     s.keep = 0;
     s.breath = s.swingX = s.swingY = 0.0f;
     s.time = s.limit = 0.0f;
-    s.quake = 0.0f;
+    s.quake = s.vibration = 0.0f;
 }
 
 // The second scale when the picture is given back. Kanon.exe 0x14021c0a1, 0x14021cb96.
