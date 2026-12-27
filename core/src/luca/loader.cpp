@@ -365,7 +365,7 @@ void Loader::accept(Done done) {
     setFile(done.key, e, std::move(done.file));
 }
 
-// Kanon.exe 0x1400cf7e0 and its cache's limits: files nobody keeps go, the one used longest ago first. One that was
+// The limits of the exe's caches (Kanon.exe 0x1402b69e0): files nobody keeps go, the one used longest ago first. One that was
 // asked for in this frame or the last stays: its task is still waiting for others.
 // Of what was read ahead for the story, which is still to come, the last goes first: the first is what is needed next.
 void Loader::makeRoom() {

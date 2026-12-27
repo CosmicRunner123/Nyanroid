@@ -587,9 +587,11 @@ void Script::main() {
         // Slot 39 of all tasks: only these two have one besides the App, whose slot is GameFiles' and TextureStore's work.
         engine_.systemMenu().forgetPlace();
         title.forgetPlace();
+        // Kanon.exe 0x1400cf7e0, after the requests, only closes the gaps between the files in memory (0x1400e4690): none is let
+        // go. Here the unused ones go, so before the title asks: a file that lies there already would be asked for and dropped.
+        engine_.loader->dropUnused();
         title.requestFiles();
         for (FiberTask* child : title.children()) child->requestFiles();
-        engine_.loader->dropUnused();
         app.buildSettings(false);  // 0x1402cead0(0)
         stopSkipping();  // 0x140095c80, written out in Kanon.exe
     }
