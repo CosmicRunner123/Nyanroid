@@ -138,7 +138,7 @@ void RollingCredits::main() {
         if (!page) continue;
         page->setPlace((width - page->canvasWidth()) / 2, height + all_);
         page->show();
-        all_ += page->canvasHeight();
+        all_ += page->canvasHeight() + rules_.gap;
         pages_.push_back(list_->track(*page));
     }
     shown_ = true;
@@ -170,7 +170,7 @@ void RollingCredits::main() {
         for (const auto& page : pages_) {
             if (!page) continue;
             page->place[0].y.put(at);
-            at += static_cast<float>(page->canvasHeight());
+            at += static_cast<float>(page->canvasHeight() + rules_.gap);
         }
         if (at < 0.0f || endAsked()) break;
         Fiber::yield();

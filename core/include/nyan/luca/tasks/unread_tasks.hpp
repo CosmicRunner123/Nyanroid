@@ -47,6 +47,7 @@ public:
         std::array<std::vector<int>, 3> pictures;  // from the top, by language
         int music = 0;                             // 0: what plays goes on
         double pixelsPerSecond = 80;
+        int gap = 0;  // between one picture and the next
     };
     RollingCredits(Engine& engine, Rules rules);
 

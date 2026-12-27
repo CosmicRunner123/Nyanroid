@@ -216,9 +216,14 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::EfButterfly3", "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
         own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
-        // Data: the pictures. guess: which belongs to which task, and that the song is the title's.
-        credits("task::StaffRoll2", {{{{25688}, {25710}, {}}}, 100076, 50});
-        credits("task::StaffRoll3", {{{{25659}, {}, {}}}, 100076, 40});
+        // Data: the pictures. guess: which belongs to which task, and that the song is the title's. The story's two rolls have
+        // their names on two kinds of pictures: single blocks in white, which can be read as they are, and a sheet of dark pieces
+        // in no order, whose places are in the code. guess: the blocks, one below the other.
+        const RollingCredits::Rules blocks{{{{25689, 25691, 25693, 25695, 25697, 25699, 25701, 25703, 25705, 25707, 25709},
+                                             {25690, 25692, 25694, 25696, 25698, 25700, 25702, 25704, 25706, 25708, 25709}, {}}},
+                                           100076, 80, 240};
+        credits("task::StaffRoll2", blocks);
+        credits("task::StaffRoll3", blocks);
         credits("task::StaffRoll4", {{{{26916}, {}, {}}}, 100076, 40});
         credits("task::StaffRollRBTennis", {{{{26017}, {26018}, {}}}, 0, 60});
     }
