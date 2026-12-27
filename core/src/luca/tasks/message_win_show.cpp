@@ -506,6 +506,7 @@ void MessageWin::drawSigns() {
         }
         if (m.autoMode == 0 || script.variable(kVarAutoStays) != 0 || !scriptRuns(script) || script.context().line < 1 || behindDialogs)
             return;
+        if (look().drawAutoMark()) return;
         // Always the language's own, four pixels (at 1280) further to the left.
         engine_.parts->indicator(kAutoSign, engine_.language, shift(-4), 0xff);
     };

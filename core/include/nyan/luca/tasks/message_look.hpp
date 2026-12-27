@@ -53,6 +53,8 @@ public:
     virtual bool textHasOwnPlace() const { return false; }
     // The sign in the message window's usual place, for LogVoice (its slot 18, Kanon.exe 0x1401bb170).
     virtual void drawSignAlone() = 0;
+    // The game's own mark while messages go on by themselves; false: it has the one all of them have.
+    virtual bool drawAutoMark() { return false; }
 
     // The mask of the faces, a fifth of the screen wide: Kanon.exe +0x3e090, CARTAGRA.exe +0x62130, LUNARiA.exe +0x38588.
     RenderPicture faceMask;

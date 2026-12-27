@@ -29,6 +29,7 @@ constexpr int kPlates = 63542;  // three pairs: the plate and its outline
 constexpr int kFaceMask = 63538;     // black where the text's box is
 constexpr int kOutlineOnFace = 63541;  // the part of the outline that the third plate leaves out
 constexpr int kSign = 63506, kSignAtText = 63509, kSkipArrows = 63515, kRewindArrows = 63517;
+constexpr std::array<int, 4> kAutoMark{63510, 63507, 63511, 63508};  // the arrows and the word, green; the same in pink
 constexpr int kPlateHeight = 350;
 // Data: the two colours of the game's option pictures. guess: that the outline has just these.
 constexpr std::array<uint32_t, 2> kOutlines{0xd20082, 0xc8fa5a};
@@ -50,6 +51,11 @@ public:
         atText_.open(kSignAtText, true);
         atText_.show();
         openArrows(kSkipArrows, kRewindArrows);
+        for (size_t i = 0; i < autoMark_.size(); ++i) {
+            autoMark_[i] = std::make_unique<Image>(engine_);
+            autoMark_[i]->open(kAutoMark[i]);
+            autoMark_[i]->show();
+        }
         // guess: which picture is the mask (the pictures' names say so), and that the face is not cut off elsewhere.
         Image mask(engine_);
         mask.open(kFaceMask);
@@ -149,6 +155,18 @@ public:
 
     void drawSignAlone() override { drawTurning(0xff); }
 
+    // Data: the mark in the game's own manual, two arrows that go round and the word beside them, green; the pictures of both, also in
+    // pink. guess: it stands where the sign "go on" does, which isn't shown then, and has its colour.
+    bool drawAutoMark() override {
+        const size_t colour = outline() == 0 ? 0 : 1;
+        for (size_t i = 0; i < 2; ++i) {
+            Image& part = *autoMark_[colour * 2 + i];
+            part.setPlace(1616 + static_cast<int>(i) * 58, 980);
+            part.drawPlain(0xff);
+        }
+        return true;
+    }
+
 private:
     // 0 without a name, 1 with one, 2 with a face beside the text.
     size_t plate() const {
@@ -173,6 +191,7 @@ private:
 
     std::array<std::unique_ptr<Image>, 6> pictures_;
     std::unique_ptr<Image> onFace_;
+    std::array<std::unique_ptr<Image>, 4> autoMark_;
 };
 
 }  // namespace
