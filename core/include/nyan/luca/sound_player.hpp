@@ -408,7 +408,8 @@ private:
 // Every channel of a game (made in cMainThread's slot 1, Kanon.exe 0x1402b7310).
 //
 // The channels share 64 players for files, each with a memory of its own, and that is heard: a voice is faded out over
-// its last samples (6144 before its end, for half that time if it is mono), but this fade doesn't set the volume it
+// its last samples (6144 before its end by a clock that is 125 ms ahead of the sound, over the time of 1536 samples, 3072
+// if it is mono), but this fade doesn't set the volume it
 // starts from. It uses the one that the last fade to a stop on the same player started from, whatever sounded then. A
 // player that never had one makes the voice silent at that point. So the players are kept here as the exe picks them:
 // the first one that is free.

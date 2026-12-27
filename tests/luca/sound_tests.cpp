@@ -690,11 +690,12 @@ void channelTests() {
     }
     {
         // The end of a voice: at 6144 samples before the end it is over for the channel, and it fades out over the time
-        // of 3072 samples, from the volume the same player's last fade to a stop had begun with.
+        // of 3072 samples, from the volume the same player's last fade to a stop had begun with. The clock it goes by is
+        // 125 ms ahead of the sound.
         Table t;
         SoundChannel& voice = t.player.voice(0);
         t.run(voice, 1);
-        t.go(872);
+        t.go(747);
         CHECK_EQ(t.fake.volume(1), 28800 + 1920);
         CHECK(voice.busy());
         t.go(1);
@@ -717,7 +718,7 @@ void channelTests() {
         t.player.settings.master = 0x4000;
         t.run(voice, 3);
         CHECK_EQ(t.fake.volume(3), 16384);
-        t.go(873);
+        t.go(748);
         CHECK_EQ(t.fake.volume(3), 30720);
         t.go(16);
         CHECK_EQ(t.fake.volume(3), 23040);
