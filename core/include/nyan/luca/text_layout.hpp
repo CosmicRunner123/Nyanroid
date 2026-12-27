@@ -439,6 +439,10 @@ private:
         int bases = 0;   // characters it stands above
     };
 
+    void startEarly(int firstLine, int speed);  // text_reveal_early.cpp, for LITBUS_WIN32.exe
+    void stepEarly(double frames);
+    bool finishEarly();
+
     TextLine& line(int n) const;
     int visible(const TextLine& line) const;
     void setAlpha(TextLine& line, uint8_t alpha) const;

@@ -3272,6 +3272,7 @@ void TextReveal::start(TextLayout& text, int firstLine, int lines, int pauseAt, 
     waiting_ = false;
     ruby_.at = -1;
     nextRuby_.at = -1;
+    if (rules.early) return startEarly(firstLine, speed);
     if (skipLines != 0) {
         for (int i = firstLine; i < skipLines; ++i) {
             const TextLine& l = line(first_ + i);
@@ -3320,6 +3321,7 @@ void TextReveal::start(TextLayout& text, int firstLine, int lines, int pauseAt, 
 
 void TextReveal::step(double frames) {
     if (!running() || waiting_) return;
+    if (rules.early) return stepEarly(frames);
     TextLine& l = line(first_ + line_);
     const TextGlyph* glyphs = l.placed ? &text_->pool_[l.first] : nullptr;
     if (l.glyphs != 0 && glyphs) {
@@ -3405,6 +3407,7 @@ void TextReveal::step(double frames) {
 }
 
 bool TextReveal::finish(bool show) {
+    if (rules.early && show) return finishEarly();
     if (show && text_) {
         int end = lineCount_;
         if (pauseAt_ >= 0 && pauseAt_ < end) {

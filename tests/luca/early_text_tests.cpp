@@ -108,6 +108,41 @@ void fontFiles() {
     CHECK_EQ(static_cast<int>(f.advance[f.glyphs[u'W']]), 21);               // never more than one wider than the size
 }
 
+// 0x4d3680, 0x4d3a80: half a frame for each step of the setting and each character, a quarter in English; spaces take no time.
+void typing() {
+    const TextFonts fonts = early_cases::fonts();
+    TextLayout t(fonts, early_cases::defaults());
+    t.create(900, 5, 100, 0);
+    t.clear();
+    t.layout(u"\u4e01\u3000\u4e02$n\u4e03\u4e04", 0);
+    const auto alpha = [&](int line, int glyph) { return static_cast<int>(t.glyphs(t.line(line))[glyph].colour >> 24); };
+    TextReveal r;
+    r.rules = TextRules::littleBusters();
+    r.setting = 4;
+    r.start(t, 0, 2, -1, -1);
+    CHECK_EQ(r.speed(), 32);
+    CHECK_EQ(r.lineTime(), 4);
+    CHECK_EQ(alpha(0, 0), 0);
+    r.step(1);
+    CHECK_EQ(alpha(0, 0), 255 / 32);
+    r.step(1);
+    CHECK_EQ(alpha(0, 0), 17 * 255 / 32);
+    r.step(1), r.step(1);
+    CHECK_EQ(alpha(0, 0), 255);
+    CHECK_EQ(alpha(0, 2), 255);  // the line's time is over
+    CHECK_EQ(alpha(1, 0), 0);
+    CHECK(r.finish(true));
+    CHECK_EQ(alpha(1, 1), 255);
+    CHECK(!r.finish(true));
+    r.language = kTextEnglish;
+    r.start(t, 0, 2, -1, -1);
+    CHECK_EQ(r.speed(), 16);
+    r.start(t, 0, 2, -1, 32);  // one that a script gives is not halved
+    CHECK_EQ(r.speed(), 32);
+    r.start(t, 0, 2, -1, 0);
+    CHECK_EQ(alpha(1, 1), 255);
+}
+
 // What the exe draws for one character of 30 pixels at 100, 50 and for a keyword, offsets from there (0x47f360).
 void lineDrawing() {
     Canvas canvas(1280, 720, DrawRules::kanon());
@@ -188,6 +223,7 @@ void earlyTextTests() {
     layoutPlain();
     layoutSums();
     filling();
+    typing();
     lineDrawing();
 }
 
