@@ -456,6 +456,20 @@ bool GameFiles::has(FileKind kind, int id) const {
     return record(kind, id) || (kind == FileKind::Images && savePicture(id));
 }
 
+bool GameFiles::inFirstArchive(std::string_view prefix, int id) const {
+    for (const Archive& archive : archives_) {
+        if (archive.kind != FileKind::Images) continue;
+        const size_t slash = archive.path.find_last_of('/');
+        const std::string name = archive.path.substr(slash == std::string::npos ? 0 : slash + 1);
+        if (toLowerAscii(name.substr(0, prefix.size())) != toLowerAscii(std::string(prefix))) continue;
+        // CARTAGRA.exe 0x1401275a0 (Kanon.exe 0x1400cea60): 0 <= id - first id (pak +8) < count (pak +4), and the archive has
+        // such a file (0x140126e80, Kanon.exe 0x1400ce1a0: its length isn't 0).
+        const int64_t n = static_cast<int64_t>(id) - static_cast<int64_t>(archive.firstId);
+        return n >= 0 && archive.pak && n < static_cast<int64_t>(archive.pak->count()) && length(FileKind::Images, id) != 0;
+    }
+    return false;
+}
+
 std::optional<int> GameFiles::find(FileKind kind, std::string_view name) const {
     const Manager& m = manager(kind);
     auto it = m.ids.find(toLowerAscii(std::string(name)));

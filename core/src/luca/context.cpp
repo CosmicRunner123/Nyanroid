@@ -137,6 +137,22 @@ MessageMarks Context::marksBehind(const ShownText& text) const {
     return OperandReader(ByteSpan(&byte, 1), machine().dialect()).messageMarks();
 }
 
+int Context::firstOfRun() const {
+    int from = shown.windowFrom;
+    for (int k = std::min(shown.index, ShownBlock::kTexts) - 1; k >= 0; --k) {
+        const ShownText& text = shown.texts[static_cast<size_t>(k)];
+        if (!text.given()) continue;
+        // The exe looks for the marks behind the text of the script's last language. An empty one's place is its length,
+        // and the word in front of that (the zero at another text's end) taken for the length gives a zero as the marks.
+        const int languages = std::clamp<int>(machine().dialect().languages, 1, static_cast<int>(text.text.size()));
+        if (text.text[static_cast<size_t>(languages - 1)].empty()) break;
+        const MessageMarks marks = marksBehind(text);
+        if (marks.wait || !marks.cont) break;
+        from = k;
+    }
+    return from;
+}
+
 uint8_t Context::markByteBehind(const ShownText& text) const {
     if (!text.given() || !script()) return 0;
     const Bytes& data = script()->data();

@@ -2,6 +2,8 @@
 
 #include "check.hpp"
 #include "luca/tasks/message_look_common.hpp"
+#include "nyan/luca/tasks/bgm_select.hpp"
+#include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 
@@ -62,9 +64,22 @@ void testLogRules() {
         CHECK(!messageLogLinesRulesFor(game).taskChoiceAsksUndo);
 }
 
+void testListRules() {
+    CHECK_EQ(languageListRulesFor(LucaGame::Kanon).titleEdge, 0xff782800u);
+    CHECK_EQ(languageListRulesFor(LucaGame::Lunaria).titleEdge, 0xc8696969u);
+    CHECK_EQ(languageListRulesFor(LucaGame::Air).titleEdge, 0xffa5462du);
+    // The music chooser has its numbers in every language.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air})
+        for (const int size : bgmSelectRulesFor(game).numberSize) CHECK(size > 0);
+    CHECK_EQ(bgmSelectRulesFor(LucaGame::Kanon).numberDown[2], -2);
+    // Only AIR.exe asks for a wait before both jumps.
+    CHECK(messageWinRulesFor(LucaGame::Air).backNeedsWait && !messageWinRulesFor(LucaGame::Kanon).backNeedsWait);
+}
+
 }  // namespace
 
 void messageLookTests() {
+    testListRules();
     testTextAhead();
     testLogRules();
     testSameWord();

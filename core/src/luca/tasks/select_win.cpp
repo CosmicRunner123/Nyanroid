@@ -189,6 +189,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.look = SelectWinRules::Look::Strip;
         rules.systemMenuVariable = 26043;
         rules.autoLooksOn = true;
+        rules.startKeepsFastestSkip = true;
         rules.countsFastRewind = true;
         rules.mouseFollows = 1;
         rules.mouseBelowText = true;
@@ -665,9 +666,7 @@ void SelectWin::onStart() {
     if (script.marks.runMode == RunMarks::kNextWhole) script.noteRunModeOver();
     // 0x141074f30; CARTAGRA.exe 0x141179ce8 and 0x141179ce0, LUNARiA.exe and AIR.exe the same two. (Kanon.exe has no second key.)
     input.keys.used |= (input.keys.of(Action::RewindSwitch) | input.keys.of(Action::FastestRewindWhileHeld)) & input.keys.held;
-    script.marks.runMode = RunMarks::kNone;
-    script.marks.skipping = false;
-    script.marks.rewindMode = 0;
+    script.marks.choicesBegin(rules_.startKeepsFastestSkip);
     Pointer& first = input.pointers[0];
     if (first.down || first.tap || first.flick.x != 0.0f || first.flick.y != 0.0f) first.used = true;
     asked_ = 0;

@@ -344,19 +344,7 @@ int MessageLog::layOutMessage(Context& entry, int number, bool newest, int& glyp
     // to the next (mark "cont" without "wait").
     int from = 0;
     if (entry.read(kVarNoHistory) != 0) {
-        from = shown.windowFrom;
-        for (int k = shown.index - 1; k >= 0; --k) {
-            if (k >= ShownBlock::kTexts) continue;
-            const ShownText& text = shown.texts[static_cast<size_t>(k)];
-            if (!text.given()) continue;
-            // The exe looks for the marks behind the text of the script's last language. An empty one's place is its length,
-            // and the word in front of that (the zero at another text's end) taken for the length gives a zero as the marks.
-            const int languages = std::clamp<int>(entry.machine().dialect().languages, 1, static_cast<int>(text.text.size()));
-            if (text.text[static_cast<size_t>(languages - 1)].empty()) break;
-            const MessageMarks marks = entry.marksBehind(text);
-            if (marks.wait || !marks.cont) break;
-            from = k;
-        }
+        from = entry.firstOfRun();
         if (from < 0) return -1;
     }
     if (textOf(from).empty()) return -1;

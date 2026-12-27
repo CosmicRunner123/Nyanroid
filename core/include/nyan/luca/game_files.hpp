@@ -153,6 +153,9 @@ public:
     // ---- Files ----
 
     bool has(FileKind kind, int id) const;
+    // The picture lies in the first archive whose file's name begins with `prefix`, in any case (the exe's groups of archives:
+    // 1 "BGCG.*", 5 "EVENTCG.*", 6 "GENCG.*", made in Kanon.exe 0x1402d5510), and isn't empty. Kanon.exe 0x1400cea60.
+    bool inFirstArchive(std::string_view prefix, int id) const;
     // The id of the file with this name, compared without regard to ASCII case. Voices and sound effects can't be found
     // by name. Small parts are found as "PARTS/name".
     std::optional<int> find(FileKind kind, std::string_view name) const;

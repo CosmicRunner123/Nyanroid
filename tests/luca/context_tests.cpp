@@ -258,9 +258,64 @@ void rulesByGame() {
     CHECK(air.restoreStopsShakeLists && !kanon.restoreStopsShakeLists && !lunaria.restoreStopsShakeLists && !cartagra.restoreStopsShakeLists);
 }
 
+// Where the log begins a block whose texts went on from one to the next without a wait.
+void runs() {
+    // Texts 0 and 1 go on, 2 waits, 3 goes on; `last`: the third's text in the last language.
+    const auto script = [](std::string_view last) {
+        Bytes out;
+        for (int i = 0; i < 4; ++i) {
+            Bytes b;
+            word(b, 0);
+            text(b, "abc");
+            wide(b, u"de");
+            text(b, i == 1 ? last : std::string_view("f"));
+            b.push_back(i == 2 ? 0b10011 : 0b10101);
+            command(out, Op::MESSAGE, i, b);
+        }
+        return out;
+    };
+    const auto first = [&](std::string_view last, int index) {
+        Bench b(script(last));
+        Context c(b.machine, contextRulesFor(LucaGame::Kanon, Style{}), true);
+        c.load("one");
+        for (size_t i = 0; i < 4; ++i) {
+            c.fetch();
+            c.operands().u16();
+            c.shown.texts[i] = c.readTexts();
+        }
+        c.shown.index = c.shown.windowFrom = index;
+        return c.firstOfRun();
+    };
+    CHECK_EQ(first("f", 2), 0);
+    CHECK_EQ(first("f", 3), 3);  // the one before waits
+    CHECK_EQ(first("", 2), 2);   // an empty text in the last language ends the search
+    CHECK_EQ(first("", 1), 0);
+}
+
+void marks() {
+    RunMarks all;
+    all.runMode = RunMarks::kFinish;
+    all.skipping = all.skipAsked = all.skipsAll = all.alwaysSkips = all.fastestSkip = all.skipKeyHeld = true;
+    all.rewindMode = all.fastestRewind = all.finishText = all.emptyTexts = all.goOnAnswer = all.swipe = 1;
+    all.autoMode = all.swipeStep = all.scopeSkipped = all.windowBusy = 1;
+    RunMarks m = all;
+    m.stop();
+    CHECK(m.runMode == RunMarks::kNone && !m.skipping && !m.skipAsked && !m.skipsAll && !m.alwaysSkips && !m.fastestSkip && !m.skipKeyHeld);
+    CHECK_EQ(m.rewindMode | m.fastestRewind | m.finishText | m.emptyTexts | m.goOnAnswer | m.swipe, 0);
+    CHECK_EQ(m.autoMode & m.swipeStep & m.scopeSkipped & m.windowBusy, 1);
+    for (const bool keeps : {false, true}) {
+        m = all;
+        m.choicesBegin(keeps);
+        CHECK(m.runMode == RunMarks::kNone && !m.skipping && m.fastestSkip == keeps && m.rewindMode == 0 && m.fastestRewind == 0);
+        CHECK(m.skipAsked && m.skipKeyHeld && m.finishText == 1 && m.swipe == 1);
+    }
+}
+
 }  // namespace
 
 void contextTests() {
+    runs();
+    marks();
     textsRead();
     rulesByGame();
     texts();

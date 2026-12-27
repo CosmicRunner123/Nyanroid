@@ -229,6 +229,9 @@ public:
     ShownText readTexts();
     // The marks behind the last language of a text in the script. Kanon.exe 0x140189520, CARTAGRA.exe 0x1401e9cb0.
     MessageMarks marksBehind(const ShownText& text) const;
+    // The first text of the run on show whose texts all went on to the next without a wait: where the log begins a block that
+    // stays in the window. In Kanon.exe 0x14003a740.
+    int firstOfRun() const;
     // The byte that holds them, 0 = none: a caller without defaults (Kanon.exe in 0x1402f6b50).
     uint8_t markByteBehind(const ShownText& text) const;
     // A message block is over. Kanon.exe 0x1401a1270, CARTAGRA.exe 0x1402025b0, LUNARiA.exe 0x14019ded0, AIR.exe 0x1401a38d0.

@@ -62,6 +62,9 @@ struct SelectWinRules {
     bool goOnNeedsUsable = false;      // "go on" does nothing on an item that can't be chosen. CARTAGRA.exe 0x140277660 (+0xef4)
     // The auto mode's choice also begins skipping at a set speed if the key for that is pressed. CARTAGRA.exe 0x140278d85.
     bool autoBeginsFastestSkip = false;
+    // Skipping at a set speed goes on when the choices begin. CARTAGRA.exe 0x1402773e0; LUNARiA.exe 0x14020e950 and AIR.exe
+    // 0x140217040 end it.
+    bool startKeepsFastestSkip = false;
     uint32_t readBackColour = 0xff000000;  // the edge's colour of what was chosen before
     // The mouse goes along with what the keys choose already with Options::snapPointer 1. LUNARiA.exe 0x14020ebb0, CARTAGRA.exe
     // 0x140277660; in Kanon.exe 0x1402122f0 and AIR.exe 0x1402172b0 only with 2.
