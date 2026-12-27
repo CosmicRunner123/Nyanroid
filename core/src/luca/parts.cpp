@@ -507,7 +507,7 @@ int Parts::padPicture(uint64_t keys) const {
     const auto at = static_cast<uint64_t>(button);
     if (rules_.padPictureIds != 0) {
         id = services_.exe->i32(rules_.padPictureIds + at * 4);
-    } else if (const uint64_t name = services_.exe->u64(rules_.padPictureNames + at * 8); name != 0) {
+    } else if (const uint64_t name = services_.exe->pointer(rules_.padPictureNames + at * services_.exe->pointerSize()); name != 0) {
         id = services_.files->find(FileKind::Images, services_.exe->string(name)).value_or(0);
     }
     return padIds_[button] = id;

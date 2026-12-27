@@ -686,7 +686,7 @@ void SaveLoad::drawInfo(int number, bool known) {
     if (english) {
         const unsigned month = static_cast<unsigned>(date.month) - 1u;
         const std::string format = exeText(look.englishDate);  // (fails for an unknown build, before the table is read)
-        const std::string name = exeText(engine_.exe->u64(look.months + 8 * static_cast<uint64_t>(month > 11u ? 0u : month)));
+        const std::string name = exeText(engine_.exe->pointer(look.months + engine_.exe->pointerSize() * static_cast<uint64_t>(month > 11u ? 0u : month)));
         day = utf8ToUtf16(formatted(format, {name, date.day, date.year}));
     } else {
         day = utf8ToUtf16(formatted(exeText(look.dateFormat), {date.year, date.month, date.day}));

@@ -60,16 +60,16 @@ ByteSpan TableReader::bytes(int32_t length) {
 
 // ---- _cggallery ----
 
-CgGallery readCgGallery(TableReader& table) {
+CgGallery readCgGallery(TableReader& table, bool plain) {
     CgGallery g;
     for (int i = 0; i < 3; ++i) table.i16();
     const int pages = table.i16();
-    g.countedPages = table.i16();
+    g.countedPages = plain ? pages : table.i16();
     for (int p = 0; p < pages; ++p) {
         CgGallery::Page page;
         const int slots = table.i16();
         page.slots = readShorts(table, slots);
-        for (int i = 0; i < slots; ++i) page.names.push_back(table.wideString());
+        for (int i = 0; i < slots && !plain; ++i) page.names.push_back(table.wideString());
         g.pages.push_back(std::move(page));
     }
     const int sets = table.i16();
@@ -153,14 +153,32 @@ VoiceTable readVoiceTable(TableReader& table, bool languageCount) {
     return v;
 }
 
+VoiceTable readVoiceRuns(TableReader& table, int characters) {
+    VoiceTable v;
+    v.roomMade = true;
+    v.characters.resize(static_cast<size_t>(characters));
+    v.parents.assign(static_cast<size_t>(characters), -1);
+    for (;;) {
+        VoiceTable::Run run;
+        run.firstId = table.i32(-1);
+        const int32_t count = table.i32(-1);
+        if (run.firstId < 0 || count < 0) return v;
+        run.quarterDb = table.bytes(count);
+        run.characters = table.bytes(table.i32());
+        v.runs.push_back(run);
+    }
+}
+
 void applyVoiceTable(const VoiceTable& table, GameFiles& files) {
     for (FileKind kind : {FileKind::Voices, FileKind::Effects}) {
+        if (table.roomMade) break;
         if (!table.characters.empty())
             files.defineValues(kind, sound_value::kCharacters, static_cast<int>(table.characters.size()));
         files.defineValues(kind, sound_value::kExtraWait, -16);
     }
     for (const VoiceTable::Run& run : table.runs) {
-        const FileKind kind = run.firstId < kFirstEffect ? FileKind::Voices : FileKind::Effects;
+        // LITBUS_WIN32.exe stores every run with the voices.
+        const FileKind kind = table.roomMade || run.firstId < kFirstEffect ? FileKind::Voices : FileKind::Effects;
         files.setValues(kind, sound_value::kQuarterDb, run.firstId, run.quarterDb);
         files.setValues(kind, sound_value::kCharacters, run.firstId, run.characters);
         files.setValues(kind, sound_value::kExtraWait, run.firstId, run.extraWaits);

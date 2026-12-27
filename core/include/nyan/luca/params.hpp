@@ -59,11 +59,13 @@ struct CgGallery {
         std::vector<int16_t> numbers;
     };
     std::vector<Page> pages;
-    int countedPages = 0;  // how many of them count for the total
+    int countedPages = 0;  // how many of them count for the total: all where the table doesn't say
     std::vector<std::vector<int16_t>> sets;
     std::vector<Numbers> numbers;
 };
-CgGallery readCgGallery(TableReader& table);
+// `plain`: FileRules::plainGalleryTable, the table _cgmode of LITBUS_WIN32.exe (0x436d60), which has neither the number of
+// counted pages nor names.
+CgGallery readCgGallery(TableReader& table, bool plain = false);
 
 // Stores the CG numbers with the pictures (image_value::kCgNumber).
 void applyCgGallery(const CgGallery& gallery, GameFiles& files);
@@ -94,9 +96,15 @@ struct VoiceTable {
     // By the first name, in lower case; a version by its name alone too.
     std::unordered_map<std::string, int> numbers;
     std::vector<Run> runs;  // point into the table's data
+    // The files have room for the values already (FileRules::voiceCharacters).
+    bool roomMade = false;
 };
 // `languageCount`: FileRules::voiceLanguageCount.
 VoiceTable readVoiceTable(TableReader& table, bool languageCount = true);
+
+// _voice_param of LITBUS_WIN32.exe (0x5075ba to 0x5076b3): only the runs, without extra waits. The number of characters is a
+// constant (FileRules::voiceCharacters); they have no names and none is a version of another.
+VoiceTable readVoiceRuns(TableReader& table, int characters);
 
 // Stores the values with the voices and sound effects.
 void applyVoiceTable(const VoiceTable& table, GameFiles& files);

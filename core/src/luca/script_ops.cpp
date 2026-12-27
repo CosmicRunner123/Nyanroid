@@ -52,6 +52,7 @@ CommandNames CommandNames::read(const ExeImage& exe) {
         Bytes bytes;
     };
     std::vector<Data> data;
+    const size_t step = exe.pointerSize();
     for (const ExeSection& s : exe.sections()) {
         if (s.name != ".rdata" && s.name != ".data") continue;
         const uint32_t size = std::min(s.size, s.fileSize);  // the rest is empty when the exe starts
@@ -59,8 +60,9 @@ CommandNames CommandNames::read(const ExeImage& exe) {
     }
     // The name (capitals, digits, '_') the pointer at an offset points to, or nothing.
     const auto nameAt = [&](const Data& d, size_t at) -> std::string_view {
-        if (at + 8 > d.bytes.size()) return {};
-        const uint64_t to = readLE32(&d.bytes[at]) | static_cast<uint64_t>(readLE32(&d.bytes[at + 4])) << 32;
+        if (at + step > d.bytes.size()) return {};
+        uint64_t to = readLE32(&d.bytes[at]);
+        if (step == 8) to |= static_cast<uint64_t>(readLE32(&d.bytes[at + 4])) << 32;
         for (const Data& t : data) {
             if (to < t.address || to - t.address >= t.bytes.size()) continue;
             const size_t from = static_cast<size_t>(to - t.address);
@@ -75,14 +77,14 @@ CommandNames CommandNames::read(const ExeImage& exe) {
     // Both tables are lists of pointers that a zero ends. The common one starts with "EQU", "EQUN"; the game's own one
     // ends with "UNKNOWN", which the exe shows for every number above it.
     for (const Data& d : data) {
-        for (size_t at = 0; at + 8 <= d.bytes.size(); at += 8) {
+        for (size_t at = 0; at + step <= d.bytes.size(); at += step) {
             const std::string_view name = nameAt(d, at);
-            if (out.common.empty() && name == "EQU" && nameAt(d, at + 8) == "EQUN") {
-                for (std::string_view n = name; !n.empty(); n = nameAt(d, at += 8)) out.common.emplace_back(n);
-            } else if (out.game.empty() && name == "UNKNOWN" && nameAt(d, at + 8).empty()) {
+            if (out.common.empty() && name == "EQU" && nameAt(d, at + step) == "EQUN") {
+                for (std::string_view n = name; !n.empty(); n = nameAt(d, at += step)) out.common.emplace_back(n);
+            } else if (out.game.empty() && name == "UNKNOWN" && nameAt(d, at + step).empty()) {
                 size_t first = at;
-                while (first >= 8 && !nameAt(d, first - 8).empty()) first -= 8;
-                for (; first < at; first += 8) out.game.emplace_back(nameAt(d, first));
+                while (first >= step && !nameAt(d, first - step).empty()) first -= step;
+                for (; first < at; first += step) out.game.emplace_back(nameAt(d, first));
             }
         }
     }

@@ -568,7 +568,7 @@ void TextureStore::loadToneCurves() {
     }
     if (known && rules_.toneFileNames) {
         for (int i = 0; i < 2; ++i) {
-            const Bytes data = file(services_.exe->u64(rules_.toneFileNames + static_cast<uint64_t>(i) * 8));
+            const Bytes data = file(services_.exe->pointer(rules_.toneFileNames + static_cast<uint64_t>(i) * services_.exe->pointerSize()));
             if (data.size() >= kCurves) setTone(1 + i, Bytes(data.begin(), data.begin() + kCurves));
         }
     }

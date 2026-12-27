@@ -228,7 +228,8 @@ void Engine::State::readParams() {
     app.voiceTableBytes_ = table("_voice_param");
     if (!app.voiceTableBytes_.empty()) {
         TableReader reader(app.voiceTableBytes_);
-        app.setVoices(readVoiceTable(reader, gameFiles->rules().voiceLanguageCount));
+        const FileRules& rules = gameFiles->rules();
+        app.setVoices(rules.voiceCharacters > 0 ? readVoiceRuns(reader, rules.voiceCharacters) : readVoiceTable(reader, rules.voiceLanguageCount));
         applyVoiceTable(app.voices(), *gameFiles);
     }
     SoundSettings& settings = sound->settings;
@@ -242,7 +243,7 @@ void Engine::State::readParams() {
         }
     };
     volumes("_music_adjust", 100000, 1000, settings.musicQuarterDb);
-    volumes("_se_adjust", 200000, 10000, settings.effectQuarterDb);
+    volumes("_se_adjust", 200000, gameFiles->rules().effectIds, settings.effectQuarterDb);
     const Bytes movies = table("_movie_adjust");
     TableReader reader(movies);
     for (const MovieVolume& volume : readMovieVolumes(reader, gameFiles->rules().movieAliases)) {
