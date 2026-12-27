@@ -136,6 +136,8 @@ struct ScriptDialect {
     // The scripts always count in the size of VariableRules::engineVariables' 30001 and 30002, whichever context runs them.
     bool fixedSize = false;
 
+    // `_scr_label` has no line in front of the first script's (ScriptLabels).
+    bool labelsFromFirst = false;
     // The scripts with the engine's tables, in the order they run at the start; empty: the newer exes' (ScriptMachine::boot).
     std::span<const std::string_view> tableScripts{};
 

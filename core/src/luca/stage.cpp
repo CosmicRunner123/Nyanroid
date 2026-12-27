@@ -78,7 +78,7 @@ public:
             // when it is first asked for (the exe: at its start, 0x140021f20's object).
             if (!labels_) {
                 const std::optional<int> id = e.files->find(FileKind::Scripts, "_scr_label");
-                labels_ = id ? std::make_unique<ScriptLabels>(e.files->read(FileKind::Scripts, *id)) : std::make_unique<ScriptLabels>();
+                labels_ = id ? std::make_unique<ScriptLabels>(e.files->read(FileKind::Scripts, *id), e.scriptMachine().dialect().labelsFromFirst ? 1 : 0) : std::make_unique<ScriptLabels>();
             }
             s.startAt(number, labels_->find(number, label), false);
         }

@@ -57,6 +57,7 @@ ScriptDialect ScriptDialect::littleBusters() {
     d.flagSetsAsList = true;
     d.jumpEndsRun = true;
     d.fixedSize = true;
+    d.labelsFromFirst = true;
     d.tableScripts = kTableScripts;
     return d;
 }
