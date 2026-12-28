@@ -472,6 +472,34 @@ void loaderTests() {
     CHECK(!loader.loaded(FileKind::Images, kFirstPicture));
     CHECK(loader.loaded(FileKind::Images, kFirstPicture + 22));
 
+    // The story further ahead than there is room for decoded waits packed, and is decoded as those before it are used.
+    {
+        Loader story(b.services, {.threads = 2, .pictureBytes = 8 * one});
+        for (int i = 0; i < 24; i += 2) story.queue(FileKind::Images, kFirstPicture + i);
+        const auto settle = [&] {
+            for (int i = 0; i < 30; ++i) {
+                story.frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            story.finish();
+        };
+        settle();
+        CHECK(story.bytes() <= 8 * one);
+        CHECK(story.loaded(FileKind::Images, kFirstPicture + 22));  // read, though there was no room for it
+        CHECK(story.resting() && !story.emptying());
+        for (int i = 0; i < 24; i += 2) {
+            CzImage into;
+            const auto file = story.read(FileKind::Images, kFirstPicture + i);
+            CHECK(file && file->image(into) && file->image(into)->pixels.size() == 16 * 8 * 4);
+            story.opened(FileKind::Images, kFirstPicture + i);
+            settle();
+            CHECK(story.bytes() <= 8 * one);
+        }
+        story.cancel();
+        settle();
+        CHECK(!story.emptying());
+    }
+
     // Pictures that were asked for and not opened are only kept decoded while they are few; the others stay packed and are
     // decoded again when a page may open.
     {
