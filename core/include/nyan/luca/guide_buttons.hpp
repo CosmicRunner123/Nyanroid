@@ -63,8 +63,7 @@ struct GuideRules {
     bool padWidthCounts = false;  // a controller's own picture takes the room it needs, not the keyboard picture's
     int padDropsAt1920 = 4;       // how far down it stands on a screen 1920 wide; on others always 1
     bool heavyRight = false;
-    // Smaller boxes of three layers, which stand on the edge of the screen; no box for the mouse, every key without a pad button's
-    // picture shows its letter, and nothing moves but the row as a whole: LITBUS_WIN32.exe (guide_buttons_early.cpp).
+    // LITBUS_WIN32.exe has an older row: other boxes and distances, no rings, and a press always waits (0x4d0730, 0x4d17a0).
     bool early = false;
 };
 GuideRules guideRulesFor(LucaGame game);
@@ -200,14 +199,13 @@ private:
     const TextFont* font(int language) const;
     // The width of a text with this row's size and scale.
     int measured(const TextFont* font, std::u16string_view text, int language) const;
+    int earlyExtent(int language) const;
+    void drawEarly(int alpha);
     int pictureWidth(uint64_t keys, bool drawn, const TextFont* font, int language) const;
     // Whether the pointer is in an area of the task that runs. Kanon.exe 0x1402a6a00, 0x140285c60.
     bool inside(const TouchAreas::Box& area, Point point) const;
     bool busy() const { return anyBusy(services_); }
     bool anyPressed() const;
-    int extentEarly() const;
-    int widthEarly(const Entry& entry) const;
-    void drawEarly();
     void drawText(const TextFont* font, float x, float y, int language, uint32_t color, std::u16string_view text, int ring, uint32_t ringColor);
 
     Services& services_;

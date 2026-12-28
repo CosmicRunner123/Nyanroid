@@ -471,7 +471,26 @@ void languages() {
 
 // ---- rows of key hints. (Their drawing needs the shared pictures, parts.hpp; here only what can be asked.) ----
 
+// LITBUS_WIN32.exe: half a character between the hints, 8 behind the picture and 4 behind the text; the end is told 6 short.
+void earlyHints() {
+    Stage s(LucaGame::LittleBusters);
+    GuideButtons left(s.services);
+    left.setUp(GuideButtons::kLeft);
+    CHECK(left.place.y.value() == 720.0f - 28.0f);
+    CHECK_EQ(left.extent(0), 6 + 5 - 6);
+    left.add(1, bit(Key::Delete), u"");
+    CHECK_EQ(left.extent(0), 5 + 12 + 31 + 12);
+    left.add(2, bit(Key::Up), u"");
+    CHECK_EQ(left.extent(0), 5 + 12 + 31 + 12 + 12 + 24 + 12);
+    CHECK_EQ(left.extent(1), 5 + 10 + 31 + 12 + 10 + 24 + 12);
+    GuideButtons right(s.services);
+    right.setUp(GuideButtons::kRight);
+    right.add(1, bit(Key::Cancel), u"");
+    CHECK_EQ(right.extent(0), 1274 + 7 - 12 - (22 + 12) - 6);
+}
+
 void hints() {
+    earlyHints();
     Stage s(LucaGame::Kanon);
     // Right: ends at 1280 - 6; each hint is its picture, 8, its text and 12 on both sides, 4 between them. F1 is 22 wide, and
     // Up counts 24 here, though its picture is 22 wide, too.

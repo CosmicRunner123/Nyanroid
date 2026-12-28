@@ -363,7 +363,8 @@ bool readConfigFile(ByteSpan file, const OptionsRules& rules, Options& options, 
     return read;
 }
 
-Bytes writeConfig2File(const Options& o) {
+Bytes writeConfig2File(const Options& o, const OptionsRules& rules) {
+    if (rules.earlyForm) return writeEarlyConfig2File(o);
     SaveWriter out;
     out.u8(static_cast<uint32_t>(o.lowResolutionMovies));
     out.u8(static_cast<uint32_t>(o.fullScreen));
@@ -374,6 +375,7 @@ Bytes writeConfig2File(const Options& o) {
 }
 
 void readConfig2File(ByteSpan file, const OptionsRules& rules, Options& o) {
+    if (rules.earlyForm) return readEarlyConfig2File(file, o);
     const std::vector<ConfigRecord> records = readConfigRecords(file);
     if (records.empty() || !sameWithoutCase(records.front().name, "config2")) return;
     const Options& defaults = rules.defaults;

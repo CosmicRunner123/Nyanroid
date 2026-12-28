@@ -198,6 +198,7 @@ void keysTest(const MadeGame& game) {
 
 void gameCustomTests() {
     for (const LucaGame which : madeGames) {
+        if (which == LucaGame::LittleBusters) continue;  // it has no tasks of this kind
         answerTest(gameOf(which, false));
         marksTest(gameOf(which, false));
         keysTest(gameOf(which, true));

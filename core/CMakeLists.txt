@@ -231,7 +231,7 @@ add_library(nyan_core STATIC
   src/luca/parts.cpp
   src/luca/text_object.cpp
   src/luca/guide_buttons.cpp
-  src/luca/guide_buttons_early.cpp
+
   src/luca/slide_screen.cpp
   src/luca/png_cache.cpp
   src/luca/options_page.cpp

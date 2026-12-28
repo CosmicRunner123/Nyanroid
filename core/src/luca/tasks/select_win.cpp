@@ -1065,7 +1065,9 @@ bool SelectWin::menus() {
         return false;
     }
     if (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.codePressed(Keys::kCodeL))) {
-        if (!engine_.saveLoad().startedWithParents() && !noMenus() && script.variable(kVarNoQuickSaveQuietly) == 0) {
+        if (engine_.game == LucaGame::LittleBusters) {  // 0x4c24d0: no variable forbids it
+            if (!engine_.saveLoad().startedWithParents() && !tasks.anyTask(TaskRule::NoMenus)) engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
+        } else if (!engine_.saveLoad().startedWithParents() && !noMenus() && script.variable(kVarNoQuickSaveQuietly) == 0) {
             if (engine_.saveLoad().startedWithParents() || tasks.anyTask(TaskRule::NoMenus) || script.variable(kVarNoQuickSave) != 0) {
                 Dialog& dialog = engine_.dialog();
                 dialog.ask(Dialog::kButton, dialog.fixedText(FixedText::QuickLoadForbidden), -1, 0);

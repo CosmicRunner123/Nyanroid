@@ -74,13 +74,16 @@ struct SaveLoadRules {
     // After a load the script counts as standing at its place, too, when a TASK command that waits comes again and a text has gone
     // before it (its number is 0 or more). In the others only a command that doesn't come again ends that run. CARTAGRA.exe 0x14022d9c8.
     bool loadEndsAtWaitingTask = false;
+    // LITBUS_WIN32.exe: a quick load without a quick save is refused by a sound alone (0x4a30f0), and the new scene fades in as soon
+    // as everything of the save is back, without the script running on (0x4a6ef0).
+    bool refusesBySound = false;
+    bool loadWaitsForScript = true;
     bool placesBeforeMouse = false;  // 0x1402292f0: the newest save's page is placed at once, then the mouse goes to it
     // The cursor's sound is another one on a place with a save (13), and the decision has its own (11). CARTAGRA.exe 0x1403785f0.
     bool ownSounds = false;
     // Where the exe has the names of its pictures: the numbers on the marks ("%d" is the screen's width) and the arrows that turn
     // the pages, for saving and for loading. They are read from the player's exe.
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;
-    bool onlySoundWithoutQuickSave = false;  // LITBUS_WIN32.exe 0x4a30f0: no box says that there is none or that it is broken
     int saveArrows = 0, loadArrows = 0;  // LOOPERS.exe: the arrows' numbers, as its plain data has no names for them
     // How the page is drawn, see save_load_draw.cpp.
     enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters } look = Look::Kanon;

@@ -120,7 +120,8 @@ void App::afterAllInits() {
     takeSystemData(systemContent_);
     systemContent_.clear();
     // config.dat once more for the tasks' own records (0x1402cfce0): readSettings() gives them out when it is called with
-    // the tasks there. LITBUS_WIN32.exe 0x50f2d0: it comes after the system data, whose settings only stay without this file.
+    // the tasks there. (LITBUS_WIN32.exe reads it here only where it is not on a PC, 0x50f2d0; else its main thread has, 0x507970.
+    // It is the same, as nothing else sets what the file holds.)
     readSettings();
     if (systemDataRulesFor(engine_.game).earlyForm) {
         engine_.language = static_cast<Language>(engine_.options->language);
@@ -244,7 +245,7 @@ void App::buildSettings(bool now) {
     // LITBUS_WIN32.exe asks no task for a record (0x50c660), but writes over what it has read: records in a file stay in it.
     if (optionRules.earlyForm) records = recordsRead_;
     config_ = writeConfigFile(*engine_.options, optionRules, records);
-    if (!optionRules.earlyForm) config2_ = writeConfig2File(*engine_.options);
+    config2_ = writeConfig2File(*engine_.options, optionRules);
     settingsBuilt_ = true;
     if (!now) return;
     // Kanon.exe 0x1402d0710, CARTAGRA.exe 0x1403336a0: each file only if it is another than the last one written.
@@ -282,7 +283,7 @@ void App::readSettings() {
             }
         }
     }
-    const Bytes file2 = optionRules.earlyForm ? Bytes() : engine_.saves().read(kConfig2);
+    const Bytes file2 = engine_.saves().read(kConfig2);
     if (!file2.empty()) {
         config2Written_ = file2;
         readConfig2File(file2, optionRules, *engine_.options);
@@ -312,11 +313,7 @@ struct NameLists {
 void App::takeSystemData(const Bytes& content) {
     ScriptMachine& machine = engine_.scriptMachine();
     NameLists names(machine.strings);
-    // LITBUS_WIN32.exe 0x46f9c0: the settings of the data's own block, the first time.
-    const OptionsRules optionRules = optionsRulesFor(engine_.game, static_cast<int>(voices_.characters.size()), static_cast<int>(engine_.language));
-    if (optionRules.earlyForm && !engine_.systemData().known()) {
-        if (const ByteSpan front = SystemData::front(content); !front.empty()) readOptions(front, optionRules, *engine_.options);
-    }
+    // LITBUS_WIN32.exe 0x46f9c0 would take the settings of the data's own block, the first time; on a PC (0x801c54 == 3) it has none.
     engine_.systemData().read(content, {engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists});
     names.giveBack(machine.strings);
 }
@@ -325,9 +322,8 @@ void App::takeSystemData(const Bytes& content) {
 Bytes App::systemDataBytes() {
     ScriptMachine& machine = engine_.scriptMachine();
     NameLists names(machine.strings);
-    const OptionsRules optionRules = optionsRulesFor(engine_.game, static_cast<int>(voices_.characters.size()), static_cast<int>(engine_.language));
-    const Bytes front = optionRules.earlyForm ? writeOptions(*engine_.options, optionRules) : Bytes();
-    return engine_.systemData().write({engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists}, front);
+    // The block in front stays empty: LITBUS_WIN32.exe 0x46f390 writes its settings there only where it is not on a PC.
+    return engine_.systemData().write({engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists}, {});
 }
 
 }  // namespace nyan::luca

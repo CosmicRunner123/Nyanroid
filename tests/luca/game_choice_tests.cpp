@@ -131,6 +131,7 @@ void closingTests(LucaGame which) {
     window.choiceNext = window.staysOpen = window.variable26036 = true;
     window.close(0, false);
     CHECK(window.choiceNext);
+    if (which == LucaGame::LittleBusters) return;  // it has no such marks
     CHECK(!window.staysOpen);
     CHECK(!window.variable26036);
 }

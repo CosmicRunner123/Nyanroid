@@ -75,7 +75,7 @@ if(BUILD_TESTING)
   add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests parts gameStory gameScript gameChoice gameCustom)
   foreach(area gameTask gamePages gamePlay)
     add_test(NAME nyan_luca_${area}_tests_1 COMMAND nyan_luca_tests ${area} Kanon Cartagra Lunaria)
-    add_test(NAME nyan_luca_${area}_tests_2 COMMAND nyan_luca_tests ${area} Air Loopers SummerPocketsRB)
+    add_test(NAME nyan_luca_${area}_tests_2 COMMAND nyan_luca_tests ${area} Air Loopers SummerPocketsRB LittleBusters)
   endforeach()
   # The display clock every engine's session paces by (header only: no GPU).
   add_executable(nyan_pacing_tests tests/pacing_tests.cpp)

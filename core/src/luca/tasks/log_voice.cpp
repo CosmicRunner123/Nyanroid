@@ -23,6 +23,7 @@ constexpr EngineVar kLooksOnly{26021};    // a scene is only looked through: lin
 constexpr EngineVar kNoSystemMenu{26043};
 constexpr EngineVar kKeepsTexts{30009};   // the block of messages goes on after a line
 constexpr EngineVar kVoiceGap{30014};     // ms
+constexpr EngineVar kEarlyVoiceGap{28007};  // LITBUS_WIN32.exe 0x49cb2a
 
 constexpr int kQuickLoad = 3;            // SaveLoad's mode
 constexpr int kMenuSound = 2;            // of SYSSE.PAK
@@ -52,9 +53,9 @@ LogVoiceRules logVoiceRulesFor(LucaGame game) {
         case LucaGame::Air:
             rules.rewindSwipeHolds = rules.fastestRewind = true;
             break;
+        case LucaGame::LittleBusters: rules.early = true; break;
         case LucaGame::SummerPocketsRB:
         case LucaGame::Loopers:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as the three newer readable ones. Not checked in LOOPERS.exe and SummerPocketsRB.exe, whose code can't
             // be read.
@@ -81,6 +82,7 @@ bool LogVoice::scriptHasFocus() const { return stage->script().hasFocus(); }
 bool LogVoice::somethingGoesOn() const {
     // (The exe also has a developers' switch that lets the voice be ignored, 0x140583b0c and 0x141642750.)
     if (services_.sound->voice(channel_).busy()) return true;
+    if (rules_.early) return false;
     const Task& screen = stage->screen();
     return screen.startedWithParents() && screen.usesPhases && screen.phase() == Phase::Open;
 }
@@ -308,6 +310,7 @@ LogVoice::Next LogVoice::followVoice() {
         return Next::Wait;
     }
     if (rest_ > 0 && now() - voiceHeard_ < static_cast<double>(rest_)) return Next::Wait;
+    if (rules_.early) return static_cast<double>(frames(stage->context().read(kEarlyVoiceGap))) <= now() - lastActive_ ? Next::Over : Next::Menus;
     int gap = stage->context().read(kVoiceGap);
     if (const auto kind = services_.files ? services_.files->soundKind(voice_) : std::nullopt) {
         gap += static_cast<int>(services_.files->value(*kind, kVoiceExtraWait, voice_) * 60 / 1000);
@@ -340,7 +343,8 @@ void LogVoice::menus() {
     };
     const auto noMenus = [&] { return tasks().anyTask(TaskRule::NoMenus) || context.read(kNoMenus) != 0; };
 
-    const bool systemMenu = input.keys.isPressedAlone(Action::SystemMenu) || (input.pointers.flicksUp() && noKeyHeld) || menuButton();
+    const int wheel = rules_.early && services_.options->wheelTurnsPages != 0 ? input.mouse.wheel : 0;
+    const bool systemMenu = input.keys.isPressedAlone(Action::SystemMenu) || ((input.pointers.flicksUp() || 0 < wheel) && noKeyHeld) || menuButton();
     if (rules_.menusAsk ? !noMenus() && context.read(kNoSystemMenu) == 0 && (systemMenu || stage->takeMenuWish()) : systemMenu) {
         if (rules_.menusAsk) stage->takeMenuWish();  // however it was asked for, the wish is fulfilled
         stage->systemMenu().start();
@@ -349,12 +353,12 @@ void LogVoice::menus() {
     SoundChannel::Request sound;
     sound.id = kMenuSound;
     sound.mode = -1;
-    if (input.keys.isPressedAlone(Action::ButtonHelp)) {
+    if (!rules_.early && input.keys.isPressedAlone(Action::ButtonHelp)) {
         services_.sound->system().play(sound);
         stage->openManual();
         return;
     }
-    const bool log = input.keys.isPressedAlone(Action::Log) || (input.pointers.flicksDown() && noKeyHeld);
+    const bool log = input.keys.isPressedAlone(Action::Log) || ((input.pointers.flicksDown() || wheel < 0) && noKeyHeld);
     const bool mayLog = !tasks().anyTask(TaskRule::NoLog) && (!rules_.menusAsk || (!noMenus() && context.read(kNoLog) == 0));
     if (log && mayLog) {
         services_.sound->system().play(sound);
@@ -377,7 +381,7 @@ void LogVoice::otherKeys() {
     }
     // CARTAGRA.exe asks variable 26005 already before it looks at the key, so its notice (refuseQuickLoad) never comes from
     // here.
-    if (input.keys.isPressed(Action::QuickLoad) && (!ask || context.read(kNoQuickSaves) == 0)) {
+    if (!rules_.early && input.keys.isPressed(Action::QuickLoad) && (!ask || context.read(kNoQuickSaves) == 0)) {
         if (stage->saveLoad().startedWithParents() || tasks().anyTask(TaskRule::NoMenus) || context.read(kNoMenus) != 0) return;
         if (context.read(kNoQuickSavesQuietly) != 0) return;
         if (context.read(kNoQuickSaves) == 0) stage->saveLoad().startWithMode(kQuickLoad);

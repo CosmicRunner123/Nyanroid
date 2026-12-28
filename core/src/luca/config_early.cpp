@@ -10,6 +10,7 @@ namespace nyan::luca {
 namespace {
 
 constexpr size_t kFileSize = 0x10000;  // LITBUS_WIN32.exe 0x50c660
+constexpr size_t kFile2Size = 0x800;
 constexpr int kCharacters = 15;        // 0xf5e8f8, set in 0x513c40
 
 void put(SaveWriter& out, const Options& o, std::initializer_list<int Options::*> fields) {
@@ -42,6 +43,7 @@ OptionsRules OptionsRules::littleBusters(int language) {
     o.twoFingers = 0;
     o.pageUpKey = 0;
     o.own = {1};  // +0x24c: the date display
+    o.soundOutput = 0;  // +0x248
     return rules;
 }
 
@@ -108,18 +110,47 @@ void readEarlyOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
     o.masterVolume = in.i32(defaults.masterVolume);
 }
 
-// 0x50c660: the size of the record counts from the start of the file.
-Bytes writeEarlyConfigFile(const Options& options, const std::vector<ConfigRecord>& tasks) {
-    const Bytes settings = writeEarlyOptions(options);
+namespace {
+// Both files begin with the size of the settings, counted from the start, and a name.
+Bytes headed(const char* name, const Bytes& settings, const Bytes& behind, size_t fileSize) {
     SaveWriter out;
     out.u32(0);
-    out.string("config");
+    out.string(name);
     out.bytes(settings);
     out.patch32(0, static_cast<uint32_t>(out.size()));
-    out.bytes(writeConfigRecords(tasks));
+    out.bytes(behind);
     Bytes file = out.take();
-    file.resize(kFileSize);
+    file.resize(fileSize);
     return file;
+}
+}  // namespace
+
+// The second part of 0x50c660.
+Bytes writeEarlyConfig2File(const Options& o) {
+    SaveWriter out;
+    put(out, o, {&Options::lowResolutionMovies, &Options::fullScreen, &Options::fullScreenBefore});
+    out.u16(static_cast<uint32_t>(o.windowSize));
+    put(out, o, {&Options::processPriority, &Options::soundOutput});
+    return headed("config2", out.take(), {}, kFile2Size);
+}
+
+// The second part of 0x50c9e0. (If the program has not come to its end the last time, or runs twice, the exe passes over the window's
+// three values: a file "running" says so.)
+void readEarlyConfig2File(ByteSpan file, Options& o) {
+    Bytes whole(file.begin(), file.end());
+    whole.resize(kFile2Size);
+    SaveReader in(whole);
+    if (in.u32() == 0 || in.string() != "config2") return;
+    take(in, o, {&Options::lowResolutionMovies, &Options::fullScreen, &Options::fullScreenBefore});
+    if (o.fullScreen > 1) o.fullScreen = o.fullScreenBefore = 0;
+    o.windowSize = in.i16();
+    take(in, o, {&Options::processPriority});
+    o.soundOutput = in.i8() == 1 ? 1 : 0;
+}
+
+// 0x50c660: the size of the record counts from the start of the file.
+Bytes writeEarlyConfigFile(const Options& options, const std::vector<ConfigRecord>& tasks) {
+    return headed("config", writeEarlyOptions(options), writeConfigRecords(tasks), kFileSize);
 }
 
 // 0x50c9e0. Another name stands for a file without anything in it; a size that is too long ends with the file.

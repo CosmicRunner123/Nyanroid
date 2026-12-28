@@ -31,7 +31,8 @@ using luca::LucaGame;
 using luca::Op;
 using luca::ScriptDialect;
 
-std::vector<LucaGame> madeGames = {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB};
+std::vector<LucaGame> madeGames = {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB,
+                                   LucaGame::LittleBusters};
 
 namespace {
 
