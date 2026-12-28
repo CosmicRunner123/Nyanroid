@@ -480,6 +480,8 @@ void Screen::endOpening() {
 // A file of the archive of backgrounds and CGs (the first one named BGCG.*, Kanon.exe 0x140f57ea8, filled by 0x1402d5510).
 // The exe asks a second list (0x140f57f08) that nothing fills.
 bool Screen::isBackground(int number) const {
+    // LITBUS_WIN32.exe 0x4b60d0: the lists 0x89bf2c and 0x89bf28.
+    if (rules_.early && engine_.files->inFirstArchive("EVENTCG", number)) return true;
     for (const GameFiles::Archive& archive : engine_.files->archives()) {
         if (archive.kind != FileKind::Images || fileNameOf(archive.path).rfind("BGCG.", 0) != 0) continue;
         const int64_t place = static_cast<int64_t>(number) - static_cast<int64_t>(archive.firstId);

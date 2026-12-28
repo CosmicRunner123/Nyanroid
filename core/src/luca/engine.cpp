@@ -630,7 +630,15 @@ void Engine::State::housekeeping() {
     set.app->settingsFrame();
 }
 
-void Engine::State::present() { e.host->present(); }
+void Engine::State::present() {
+    // LITBUS_WIN32.exe in 0x507970: while a scenario is skipped every frame moves on, however fast the display is, unless variable
+    // 26002 lets messages end alone or a scene has put skipping out of use (0x8bbf78, 0x8bbf74: none of the ported ones does).
+    Script& script = *set.script;
+    if (FrameClock::stepsFor(e.game) == FrameClock::Steps::Whole && script.mainContext.notAtEnd && script.mayShorten() &&
+        script.context().read(kVarMessageEndsAlone) == 0)
+        clock->nextIsDue();
+    e.host->present();
+}
 
 // ---- for the program around the engine ----------------------------------------------------------------------------------
 

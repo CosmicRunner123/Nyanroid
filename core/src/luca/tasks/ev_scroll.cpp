@@ -96,8 +96,11 @@ EvScrollRules evScrollRulesFor(LucaGame game) {
             rules.leaveKeys = 0x0ffffa0f0f007c0f;
             rules.hideWindowNumber = 19;
             break;
+        case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x4cf9b9, 0x4cfa4d
+            rules.early = true;
+            rules.leaveKeys = 0x0fffffcffff0fca7;
+            break;
         case LucaGame::SummerPocketsRB:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as Kanon.exe, one month older, with the key numbers of its own list (KeyList::fastestActions).
             // Not checked in SummerPocketsRB.exe, whose code can't be read.
@@ -172,6 +175,7 @@ void EvScroll::reset() {
 
 // Kanon.exe 0x140218bc0, CARTAGRA.exe 0x14027df50, LUNARiA.exe 0x140214e40, AIR.exe 0x14021da90.
 void EvScroll::setTall(Image* picture, int y0) {
+    if (rules_.early) return setTallEarly(picture, y0);
     startX_ = 0.0f;
     if (!picture) {
         scrolls_ = 0;
@@ -343,6 +347,7 @@ void EvScroll::takePlacesOld() {
 
 // Kanon.exe 0x140219010, CARTAGRA.exe 0x14027e450, LUNARiA.exe 0x140215250, AIR.exe 0x14021def0.
 void EvScroll::open(int mode) {
+    if (rules_.early) return openEarly(mode);
     if (state() == State::Started && (!parent() || ignoresParent || startedWithParents())) return;
     if (tasks().anyTask(TaskRule::NoPictureLook)) return;
     look_ = mode;
@@ -377,6 +382,7 @@ void EvScroll::open(int mode) {
 // while it is held.
 // (The exe also sets a mark for a second stick, 0x141074448. Only the keys' own step 0x14014ac70 looks at it, to clear it.)
 void EvScroll::onStart() {
+    if (rules_.early) return;
     Keys& keys = engine_.input->keys;
     keys.used |= keys.held & bit(Key::Down);
     runOutX_ = runOutY_ = 0.0f;
@@ -449,6 +455,7 @@ EvScroll::ZoomedOut EvScroll::zoomedOut(int width, int height, int w, int h, flo
 // Slot 3, Kanon.exe 0x14021c2a0, LUNARiA.exe 0x1402184a0 (the same code), AIR.exe 0x1402211e0, CARTAGRA.exe 0x140281a20
 // (the same but for the names of what it calls).
 void EvScroll::prepareDraw() {
+    if (rules_.early) return prepareDrawEarly();
     for (Fader<float>* fader : {&x_, &y_, &zoom_, &zoomedX_, &zoomedY_}) fader->stepOwn(engine_.motion, engine_.motionRules);
     if (!picture_) return;
     if (!moved_ && !changed_ && !glidesBack_) return;
@@ -773,6 +780,7 @@ void EvScroll::givePictureBack(bool endMoves, float cameraY) {
 // differently; compared by its differences), CARTAGRA.exe 0x14027eab0 (compared but for the pinch and the zoom keys,
 // which were not read there).
 void EvScroll::main() {
+    if (rules_.early) return mainEarly();
     Input& input = *engine_.input;
     Keys& keys = input.keys;
     Pointers& fingers = input.pointers;
@@ -894,6 +902,7 @@ void EvScroll::main() {
 // Slot 25, Kanon.exe 0x14021ca00, CARTAGRA.exe 0x140282230, LUNARiA.exe 0x140218c00, AIR.exe 0x1402219b0: ended from
 // outside. It lets go of the picture.
 void EvScroll::onEnd() {
+    if (rules_.early) return onEndEarly();
     if (picture_) {
         if (!noScroll_) givePictureBack(false, 0.0f);
         put(zoom_, 0.0f);

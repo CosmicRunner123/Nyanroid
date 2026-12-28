@@ -333,6 +333,7 @@ public:
     void setPadButton(int id, uint64_t keys, bool down) { set(id, true, keys, down); }
     // The analogue stick of the pad, -1 to 1, right and down positive.
     void setStick(float x, float y) { stick_ = {x, y}; }
+    Point stick() const { return stick_; }
     // Wanted by EvScroll: the stick as a way per frame of up to `range`, with nothing in the middle quarter; what the exe
     // asks the pad for wherever a task scrolls by the stick. Kanon.exe 0x1402869c0 (x), 0x140286b30 (y). (The exe's
     // functions also take a stick that is moved for "the player uses the pad" and hide the cursor, 0x1402856c0.)

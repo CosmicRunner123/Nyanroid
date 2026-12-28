@@ -646,6 +646,12 @@ bool Screen::load(Image& image) {
                       static_cast<int>(image.height) == height;
     image.noLayerClip = 0;
 
+    // LITBUS_WIN32.exe 0x548280: the pictures of the figures are drawn with the tone curve this variable has: the light of the day.
+    constexpr int32_t kVarFigureCurve = 6531;
+    if (rules_.early && image.picture > 9999 && image.picture < 20000) {
+        if (const int curve = engine_.script().context().read(kVarFigureCurve); curve != 0) image.setCurve(static_cast<uint8_t>(curve));
+    }
+
     // "scale" and a number in the picture's name: hundredths, kept as a 16-bit float is.
     image.distance = 0.0f;
     const std::string name = files.name(FileKind::Images, id);
@@ -658,7 +664,7 @@ bool Screen::load(Image& image) {
             if (entry.first == key) image.place[1].x.put(static_cast<float>(entry.second));
         }
     }
-    if (const size_t at = findWord(name, "scale"); at != std::string::npos) {
+    if (const size_t at = rules_.early ? std::string::npos : findWord(name, "scale"); at != std::string::npos) {
         std::string_view text = std::string_view(name).substr(at + 5);
         const int number = readDecimal(text, 0);
         image.distance = halfToFloat(SaveWriter::toHalf(static_cast<float>(static_cast<double>(number) / 100.0)));
@@ -666,7 +672,7 @@ bool Screen::load(Image& image) {
 
     if (rules_.eventPicturesScroll && files.inFirstArchive("EVENTCG", id)) {
         const int start = static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
-        if (image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
+        if (!rules_.early && image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
         else if (image.canvasHeight() > height) evScroll_->setTall(&image, start);
     }
     // Unless it is on show already (0x140032170).

@@ -39,6 +39,7 @@ void snowKanonTests();
 void siglusTests();
 void selectWinTests();
 void messageLookTests();
+void earlyScreenTests();
 }  // namespace luca_tests
 
 int main() {
@@ -78,6 +79,7 @@ int main() {
     luca_tests::voiceAdjustTests();
     luca_tests::snowKanonTests();
     luca_tests::siglusTests();
+    luca_tests::earlyScreenTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;

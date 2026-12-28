@@ -309,6 +309,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/dialog_texts.cpp
   src/luca/tasks/ending_list.cpp
   src/luca/tasks/ev_scroll.cpp
+  src/luca/tasks/ev_scroll_early.cpp
   src/luca/tasks/exit.cpp
   src/luca/tasks/extra_base_look.cpp
   src/luca/tasks/extra_look.cpp
