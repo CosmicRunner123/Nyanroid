@@ -1,0 +1,74 @@
+// The games' own tasks, as a script starts and ends them, in a made-up game: every one a script can name begins, lies under two
+// messages and goes, also when the game is saved and loaded, the language changes and the device loses its pictures meanwhile.
+
+#include <string>
+#include <vector>
+
+#include "check.hpp"
+#include "made_game.hpp"
+
+#include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/texture_store.hpp"
+
+namespace luca_tests {
+
+using luca::LucaGame;
+using luca::Op;
+
+void gameTaskTests() {
+    for (const LucaGame which : kMadeGames) {
+        MadeGame game(which);
+        std::vector<std::string> names = MadePlay(game)->gameTaskNames();
+        Out table;
+        for (const std::string& name : names) table.nul(name);
+        game.tables["_task"] = table.data;
+        // SummerPocketsRB.exe: most of its tasks have no code here (UnreadTask), so a few of them say as much as all.
+        const auto left = [&](size_t i) { return which == LucaGame::SummerPocketsRB && i > 3 && i + 6 < names.size(); };
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (left(i)) continue;
+            const int number = static_cast<int>(i) + 1;
+            Assembler s(game.dialect);
+            s.picture(0, 0, 700);
+            s.draw(4);
+            s.message("Before it.");
+            const bool map = names[i] == "task::MapSelectRB";  // a choice: its first number is the variable for the answer
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : 1).i16(3));
+            s.message("Over it.");
+            s.message("Still over it.");
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : 0).i16(0));
+            s.message("After it.");
+            s.end();
+            game.script("task" + std::to_string(number), s);
+        }
+
+        MadePlay first(game);
+        CHECK(first.toTitle());
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (left(i)) continue;
+            const std::string name = nameOf(which) + " " + names[i];
+            const auto bad = [&](const char* what, MadePlay& play) {
+                std::printf("  %s, %s: %s\n", name.c_str(), what, play.state().c_str());
+                CHECK(false);
+            };
+            const int script = game.number("task" + std::to_string(i + 1));
+            if (!first.play(script) || !first.goOn()) return bad("can't start", first);
+            first.frames(20);
+            const bool kept = first.quickSave();
+            if (!kept) bad("can't be saved", first);
+            for (const auto language : first->languages()) {
+                first->setLanguage(language);
+                first.frames(6);
+            }
+            first.host.lose();
+            first->textures->restore();
+            if (!first.playToEnd()) return bad("doesn't end", first);
+            CHECK(first.noFaults(name + ", played"));
+
+            MadePlay second(game, first.saves);
+            if (kept && !(second.toTitle() && second.quickLoad() && second.playToEnd())) return bad("doesn't end after loading", second);
+            CHECK(second.noFaults(name + ", loaded"));
+        }
+    }
+}
+
+}  // namespace luca_tests

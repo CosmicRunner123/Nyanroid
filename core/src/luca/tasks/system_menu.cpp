@@ -1,5 +1,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 
+#include <utility>
+
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/frame_clock.hpp"
@@ -360,6 +362,11 @@ void SystemMenu::retakeScreen() {
     retakeScreen_ = false;
 }
 
+void SystemMenu::startWith(Task& page) {
+    startsWith_ = &page;
+    start();
+}
+
 bool SystemMenu::frame() {
     retakeScreen();
     engine_.script().marks.finishText = 0;  // 0x140583b10
@@ -367,6 +374,14 @@ bool SystemMenu::frame() {
     if (!slide_.step(true)) {
         list_.flags = ItemSelect::kNoPageButtons;
         hints_.update(true);
+        if (Task* const page = std::exchange(startsWith_, nullptr)) {
+            list_.stop();
+            page->start();
+            while (page->startedWithParents()) Fiber::yield();
+            engine_.saveDataMan().releaseJobs();
+            slide_.slideOut();
+            return false;
+        }
         if (GuideButtons::anyBusy(engine_)) return true;
         if (list_.decided != ItemSelect::kNothing) {
             openChosen();

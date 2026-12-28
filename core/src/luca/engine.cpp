@@ -728,7 +728,14 @@ bool Engine::openOptions() {
     FiberTask* active = tasks->active();
     const bool fromStory = inStory() && (active == s.set.script || active == s.set.messageWin);
     if (!fromStory && active != s.set.titleMenu) return false;
-    s.set.optionsMenu->start();
+    // LUNARiA.exe's and LOOPERS.exe's message window has no button for it: there only the system menu opens it, and one that
+    // hangs on nothing open would get no input.
+    const auto& below = s.set.messageWin->children();
+    if (fromStory && std::find(below.begin(), below.end(), s.set.optionsMenu) == below.end()) {
+        s.set.systemMenu->startWith(*s.set.optionsMenu);
+    } else {
+        s.set.optionsMenu->start();
+    }
     return true;
 }
 

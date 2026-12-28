@@ -43,6 +43,11 @@ void voiceAdjustTests();
 void snowKanonTests();
 void siglusTests();
 void selectWinTests();
+void gameStoryTests();
+void gameTaskTests();
+void gameScriptTests();
+void gameChoiceTests();
+void gamePagesTests();
 void messageLookTests();
 void earlyScreenTests();
 }  // namespace luca_tests
@@ -82,6 +87,11 @@ int main() {
     luca_tests::optionsRowsTests();
     luca_tests::selectWinTests();
     luca_tests::messageLookTests();
+    luca_tests::gameStoryTests();
+    luca_tests::gameTaskTests();
+    luca_tests::gameScriptTests();
+    luca_tests::gameChoiceTests();
+    luca_tests::gamePagesTests();
     luca_tests::unreadGamesTests();
     luca_tests::shortcutMenuTests();
     luca_tests::titleSpecksTests();

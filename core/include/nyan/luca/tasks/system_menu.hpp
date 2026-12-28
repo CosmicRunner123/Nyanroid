@@ -110,6 +110,10 @@ public:
     // kept for a save's picture. CARTAGRA.exe +0x4d89 (written by 0x140233fb0); the others have no such field.
     bool withoutSaving = false;
 
+    // Not in the exes, for the program around the engine: opens with this page of its own already open, and goes when that has
+    // closed.
+    void startWith(Task& page);
+
     // Slots 39 and 40: the cursor is on the first icon when the menu opens again. Kanon.exe 0x14031acb0, CARTAGRA.exe
     // 0x140383100, LUNARiA.exe 0x1403194e0, AIR.exe 0x14031b520.
     void forgetPlace();
@@ -170,6 +174,7 @@ private:
     bool shown_ = false;             // +0x3520
     GuideButtons hints_;             // +0x4090, at the right; the one at the left (+0x3528) is the developers'
     Task* opened_ = nullptr;         // +0x4bf8
+    Task* startsWith_ = nullptr;     // startWith()
     bool takeScreen_ = false;        // +0x4c00: the frame on show is kept for a save's picture
     AskedFader<int> strength_;       // +0x4d58
     bool retakeScreen_ = false;      // +0x4e00: the same, drawn anew without the menu

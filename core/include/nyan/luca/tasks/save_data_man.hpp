@@ -78,6 +78,7 @@ public:
     // The info thread takes no new work while a menu is open, and goes on. Kanon.exe 0x1401e3f10, 0x1401e3fd0.
     void holdJobs();
     void releaseJobs();
+    bool jobsRun() const { return jobsRun_; }
     // The last place of the save page, the quick save's behind it and the emergency save's: 200, 201 and 202, in LUNARiA.exe
     // 120, 121 and 122 (0x1401df110, 0x1401df490, 0x1401e0900).
     int lastSlot() const { return lastSlot_; }

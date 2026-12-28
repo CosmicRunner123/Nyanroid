@@ -105,6 +105,7 @@ public:
 
     void start(int number, int picture);  // Kanon.exe 0x14024d400; nothing if it runs already
     bool running(int number) const;       // 0x14014a3f0
+    bool anyRuns() const;                 // for runs that don't go by real time
     // Waits for all of them; those that haven't begun don't begin any more. 0x14024d5a0 for each.
     void finish();
 
@@ -147,6 +148,8 @@ public:
     bool loading() const { return loading_; }
     // The mode is a page or the question before a quick load; +0x4fcc.
     bool shown() const { return shown_; }
+    // For runs that don't go by real time: a thread is still at a picture.
+    bool decoding() const { return threads_.anyRuns(); }
 
     void beforeFibers() override;                 // 1, Kanon.exe 0x1401c65d0, CARTAGRA.exe 0x140228a00
     void prepareDraw() override;                  // 3, 0x1401cb830, 0x14022e170
