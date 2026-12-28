@@ -245,6 +245,8 @@ void LitbusInfoSelect::listFiles(FileList& list) {
 
 void LitbusInfoSelect::onStart() {
     pressedOn_ = false;
+    ground_ = nullptr;
+    count_ = 0;
     rule(TaskRule::NoSkipMode) = true;
 }
 
