@@ -67,9 +67,8 @@ void infoSelectTest() {
     CHECK(answer() == 0);
     CHECK(play.open(*task));
     // (As in a message the left key also goes back one, 0x4a9614, unless the options give it to nothing.)
-    luca::InputOptions free;
-    free.left = 1;
-    play->input->setOptions(free);
+    play->options->leftKey = 1;
+    play.frames(2);
     play.press(Key::Left);
     CHECK(answer() == 2);
     // The system menu, the log and the quick save open over it, and it stays.
@@ -150,12 +149,43 @@ void popupTest() {
     CHECK(play.noFaults("Popup"));
 }
 
+// The key that goes back by itself ends that, too, and is used up by it: LITBUS_WIN32.exe 0x507970, 0x5089c0 on.
+void rewindSwitchTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    for (int i = 0; i < 40; ++i) s.message("Number " + std::to_string(i) + ".");
+    s.end();
+    game.script("many", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("many")));
+    for (int i = 0; i < 30; ++i) play.goOn();
+    play->options->skipKeyToggles = play->options->rewindKeyToggles = 1;
+    play.frames(2);
+    const luca::RunMarks& marks = play->script().marks;
+    const int stood = play->script().history.count;
+    play.press(Key::Z);
+    CHECK(marks.rewindMode != 0);
+    play.frames(8);
+    CHECK(marks.rewindMode != 0 && play->script().history.count < stood);
+    play.press(Key::Z);
+    CHECK(marks.rewindMode == 0);
+    play->options->skipAll = 1;
+    play.press(Key::C);
+    CHECK(marks.skipping);
+    play.press(Key::C);
+    CHECK(!marks.skipping);
+    CHECK(play.noFaults("the switches"));
+}
+
 }  // namespace
 
 void gameTaskTests() {
     if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) {
         infoSelectTest();
         popupTest();
+        rewindSwitchTest();
     }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);

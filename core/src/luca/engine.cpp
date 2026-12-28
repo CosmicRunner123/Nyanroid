@@ -74,6 +74,9 @@ struct SkipEndRules {
     bool clickEndsLater = false;
 
     static SkipEndRules kanon() { return {}; }
+    // LITBUS_WIN32.exe 0x507970, 0x5089c0 to 0x508ab9: the actions 5 and 7, and it has no second block: its key switches skipping on
+    // at once.
+    static SkipEndRules littleBusters() { return {false, false, {Action::SkipSwitch, Action::RewindSwitch}, false, {}, false}; }
     static SkipEndRules lunaria() {
         return {true, true, {Action::SkipSwitch, Action::FastestSkipSwitch, Action::RewindSwitch, Action::FastestRewindSwitch}, true,
                 {Action::SkipSwitch, Action::RewindSwitch}, false};
@@ -92,6 +95,7 @@ SkipEndRules skipEndRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return SkipEndRules::lunaria();
         case LucaGame::Loopers: return SkipEndRules::lunaria();  // not checked in LOOPERS.exe. guess: the nearest in age
         case LucaGame::Air: return SkipEndRules::air();
+        case LucaGame::LittleBusters: return SkipEndRules::littleBusters();
         default: return SkipEndRules::kanon();
     }
 }
@@ -667,9 +671,10 @@ void Engine::State::housekeeping() {
 
 void Engine::State::present() {
     // LITBUS_WIN32.exe in 0x507970: while a scenario is skipped every frame moves on, however fast the display is, unless variable
-    // 26002 lets messages end alone or a scene has put skipping out of use (0x8bbf78, 0x8bbf74: none of the ported ones does).
+    // 26002 lets messages end alone or a scene has put skipping out of use: a film, an end roll (0x8bbf78, 0x8bbf74).
     Script& script = *set.script;
     if (FrameClock::stepsFor(e.game) == FrameClock::Steps::Whole && script.mainContext.notAtEnd && script.mayShorten() &&
+        script.marks.windowBusy == 0 && !script.marks.filmRuns &&
         script.context().read(kVarMessageEndsAlone) == 0)
         clock->nextIsDue();
     e.host->present();

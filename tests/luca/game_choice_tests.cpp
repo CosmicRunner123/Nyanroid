@@ -123,8 +123,8 @@ void skipTests(LucaGame which) {
     play.press(Key::Decide);
     CHECK(play.until([&] { return !play.open(play->selectWin()); }, 300));
     play.frames(60);
-    // (LUNARiA.exe's skip mode runs at once and is what the choice ends; LOOPERS.exe goes by its rules.)
-    const bool ends = which == LucaGame::Lunaria || which == LucaGame::Loopers;
+    // (LUNARiA.exe's and LITBUS_WIN32.exe's skip mode, 0x4c240b, runs at once and is what the choice ends; LOOPERS.exe goes by its rules.)
+    const bool ends = which == LucaGame::Lunaria || which == LucaGame::Loopers || which == LucaGame::LittleBusters;
     CHECK(play.open(play->clearSave()) == !ends);
 }
 
