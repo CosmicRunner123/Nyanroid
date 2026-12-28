@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,12 @@ struct ShownText {
     // In the script, of the first language: the text itself, behind its length; an empty text's length. -1: no text.
     int32_t offset = -1;
     std::array<std::u16string, 3> text;
+    // The exes keep a pointer: what is on show may be from the script that called the one that runs now.
+    std::shared_ptr<const ScriptFile> script;
+
+    // What a state has of it: the place less the start of the script that runs now. For a text of another script the exes write what
+    // the two happen to be apart in memory, a place that is no good; here it is 0, no text.
+    int32_t placeIn(const std::shared_ptr<const ScriptFile>& now) const { return !script || script == now ? offset : 0; }
 
     bool given() const { return offset >= 0; }
 };

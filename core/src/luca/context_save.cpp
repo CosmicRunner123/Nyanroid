@@ -294,7 +294,7 @@ void SavedState::write(const StateWorld& world, Context& context, SaveWriter& ou
     while (texts < ShownBlock::kTexts && context.shown.texts[static_cast<size_t>(texts)].given()) ++texts;
     out.u8(static_cast<uint32_t>(texts));
     for (int i = 0; i < texts; ++i) {
-        out.u24(static_cast<uint32_t>(context.shown.texts[static_cast<size_t>(i)].offset));   // +0x1cb8, less the script's start
+        out.u24(static_cast<uint32_t>(context.shown.texts[static_cast<size_t>(i)].placeIn(context.script())));   // +0x1cb8, less the script's start
         out.u16(static_cast<uint32_t>(context.shown.numbers[static_cast<size_t>(i)]));        // +0x2438
     }
     if (measure) {
@@ -359,7 +359,7 @@ void SavedState::writeLine(const SlotFormat& format, Context& context, SaveWrite
     const int64_t size = script ? static_cast<int64_t>(script->data().size()) : 0;
     for (int i = 0; i < texts; ++i) {
         // A text that does not lie in the script (an emptied one among the others) has the place 0.
-        const int32_t offset = context.shown.texts[static_cast<size_t>(i)].offset;
+        const int32_t offset = context.shown.texts[static_cast<size_t>(i)].placeIn(context.script());
         out.u24(offset >= 0 && offset < size ? static_cast<uint32_t>(offset) : 0);
         out.u16(static_cast<uint32_t>(context.shown.numbers[static_cast<size_t>(i)]));  // +0x2438
     }
@@ -397,7 +397,11 @@ void SavedState::readLine(Context& into, SaveReader& in) {
         if (in.remaining() >= 4) {
             const uint32_t offset = in.u24();
             // A place outside of the script leaves the text that was there.
-            if (offset != 0 && offset < size) lineTextsAt(*script, offset, kLineLanguages, into.shown.texts[static_cast<size_t>(i)]);
+            if (offset != 0 && offset < size) {
+                ShownText& text = into.shown.texts[static_cast<size_t>(i)];
+                lineTextsAt(*script, offset, kLineLanguages, text);
+                text.script = into.script();
+            }
         }
         into.shown.numbers[static_cast<size_t>(i)] = in.u16();  // +0x2438
     }
@@ -624,6 +628,7 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
             into.placeUnsure = true;
             text = {};
         }
+        text.script = into.script();
         into.shown.numbers[static_cast<size_t>(i)] = in.u16();
         // A state that is only looked at has the marks of its last text from the script itself.
         if (i == texts - 1 && skip && (into.shown.what == ShownBlock::kMessage || into.shown.what == ShownBlock::kLogLine) && text.given()) {
