@@ -1,6 +1,7 @@
 // The games' own tasks, as a script starts and ends them, in a made-up game: every one a script can name begins, lies under two
 // messages and goes, also when the game is saved and loaded, the language changes and the device loses its pictures meanwhile.
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -26,9 +27,61 @@ int endOf(const std::string& name) {
     return 1;
 }
 
+// The batting practice: left for the title, begun again, its device lost, its language changed, its menu opened and closed. (The made-up
+// exe has none of the films the figures show later on, so it isn't played to its end here.)
+void practice() {
+    MadeGame game(LucaGame::LittleBusters);
+    game.tables["_task"] = Out().nul("task::PtParameterUp").data;  // with it the game's own tasks are numbered, and end with the story
+    Assembler s(game.dialect);
+    s.message("Before it.");
+    s.add(Op::PT, Out().nul("18").nul("0").nul("0"));
+    s.message("After it.");
+    s.message("Still after it.");
+    s.end();
+    game.script("practice", s);
+    const int script = game.number("practice");
+
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    // The made-up game has none of its sounds and pictures.
+    const auto noOtherFaults = [](MadePlay& of, const char* where) {
+        std::erase_if(of.host.faults, [](const std::string& fault) { return fault.starts_with("no file "); });
+        return of.noFaults(where);
+    };
+    const auto begins = [&] {
+        CHECK(play.play(script) && play.goOn());
+        luca::Task* const task = play->findTask("task::Pt");
+        CHECK(task != nullptr && play.until([&] { return play.open(*task); }, 600));
+        return task;
+    };
+    begins();
+    play.frames(200);
+    CHECK(play.toTitle());
+    CHECK(noOtherFaults(play, "the practice, left"));
+
+    luca::Task* const task = begins();
+    play.frames(100);
+    play.host.lose();
+    play->textures->restore();
+    for (const auto language : play->languages()) {
+        play->setLanguage(language);
+        play.frames(20);
+    }
+    for (int i = 0; i < 20; ++i) play.press(Key::Decide), play.frames(20);
+    CHECK(play.open(*task));
+    play.press(Key::Escape);  // its menu, and away again
+    play.frames(60);
+    play.press(Key::Escape);
+    play.frames(60);
+    CHECK(play.open(*task));
+    CHECK(play.toTitle());
+    CHECK(noOtherFaults(play, "the practice, left again"));
+}
+
 }  // namespace
 
 void gameTaskTests() {
+    if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) practice();
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
         std::vector<std::string> names = MadePlay(game)->gameTaskNames();
@@ -36,7 +89,11 @@ void gameTaskTests() {
         for (const std::string& name : names) table.nul(name);
         game.tables["_task"] = table.data;
         // SummerPocketsRB.exe: most of its tasks have no code here (UnreadTask), so a few of them say as much as all.
-        const auto left = [&](size_t i) { return which == LucaGame::SummerPocketsRB && i > 3 && i + 6 < names.size(); };
+        // LITBUS_WIN32.exe: the batting practice begins with a command of its own, and its explanations with it; TASK can't name them.
+        const auto left = [&](size_t i) {
+            if (names[i] == "task::Pt" || names[i] == "task::PtEvent") return true;
+            return which == LucaGame::SummerPocketsRB && i > 3 && i + 6 < names.size();
+        };
         for (size_t i = 0; i < names.size(); ++i) {
             if (left(i)) continue;
             const int number = static_cast<int>(i) + 1;
