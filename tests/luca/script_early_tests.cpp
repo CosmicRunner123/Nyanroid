@@ -9,11 +9,13 @@
 #include <vector>
 
 #include "check.hpp"
+#include "nyan/luca/context.hpp"
 #include "nyan/luca/script_expression.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/script_vm.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/little_busters_games.hpp"
 #include "nyan/luca/tasks/script.hpp"
 
@@ -356,6 +358,24 @@ void returnsBy() {
     CHECK(!b.vm.started && !b.vm.running);
 }
 
+// The marks behind a message's texts, which have no lengths here: the last one in its script, too.
+void marksBehindTexts() {
+    Maker one;
+    one.op(Op::MESSAGE).i16(7).wide(u"abc").wide(u"de").u8(0b11).i16(0);
+    one.op(Op::MESSAGE).i16(0).wide(u"").wide(u"f").u8(0b1).i16(0);
+    Bench b({{"ONE", one.done()}});
+    Context c(b.machine, contextRulesFor(LucaGame::LittleBusters, Style{}), true);
+    CHECK(c.load("one"));
+    for (const bool first : {true, false}) {
+        c.fetch();
+        CHECK_EQ(c.operands().u16(), first ? 7 : 0);
+        const ShownText shown = c.readTexts();
+        CHECK(shown.text[0] == (first ? u"abc" : u"") && shown.text[1] == (first ? u"de" : u"f"));
+        const MessageMarks behind = c.marksBehind(shown), read = c.operands().messageMarks();
+        CHECK(behind.wait == read.wait && behind.cont == read.cont && behind.finish == read.finish);
+    }
+}
+
 // What stands for the games as long as nobody plays them.
 void noGames() {
     const LittleBustersGames games;
@@ -412,6 +432,7 @@ void scriptEarlyTests() {
     variables();
     flow();
     returnsBy();
+    marksBehindTexts();
     noGames();
     strings();
     onlyLooking();
