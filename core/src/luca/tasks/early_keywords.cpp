@@ -143,6 +143,7 @@ int EarlyKeywords::sceneWord(int index) const {
 }
 
 void EarlyKeywords::open(int number) {
+    if (const uint32_t blocks = engine_.script().context().endedBlocks; blocks != blocks_) chosen_ = 0, blocks_ = blocks;  // 0x490df0
     ofScene_ = 0;
     while (sceneWord(ofScene_) != 0) ++ofScene_;
     kind = number != 0 ? kWord : kList;

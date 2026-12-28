@@ -374,6 +374,13 @@ void marksBehindTexts() {
         const MessageMarks behind = c.marksBehind(shown), read = c.operands().messageMarks();
         CHECK(behind.wait == read.wait && behind.cont == read.cont && behind.finish == read.finish);
     }
+
+    // The words of what is being said go with it.
+    for (int i = 0; i < 5; ++i) c.variables.write(28013 + i, 5 + i);
+    const uint32_t blocks = c.endedBlocks;
+    c.endBlock();
+    CHECK_EQ(c.endedBlocks, blocks + 1);
+    for (int i = 0; i < 5; ++i) CHECK_EQ(c.variables.read(28013 + i), i == 0 ? 5 : 0);
 }
 
 // What stands for the games as long as nobody plays them.

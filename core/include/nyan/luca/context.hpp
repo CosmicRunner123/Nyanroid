@@ -192,6 +192,9 @@ struct ContextRules {
     bool typingSpeedUnset = false;
     // Resetting the main context resets the tasks' values, too. CARTAGRA.exe 0x1401de760.
     bool resetsTaskValues = false;
+    // The words the dictionary knows of what is being said stand in so many variables from this one on, and go with the message
+    // block. LITBUS_WIN32.exe 0x490df0, [0xf5e92c].
+    int sceneWords = 0, sceneWordCount = 0;
 };
 ContextRules contextRulesFor(LucaGame game, const Style& style);
 
@@ -236,6 +239,7 @@ public:
     uint8_t markByteBehind(const ShownText& text) const;
     // A message block is over. Kanon.exe 0x1401a1270, CARTAGRA.exe 0x1402025b0, LUNARiA.exe 0x14019ded0, AIR.exe 0x1401a38d0.
     void endBlock();
+    uint32_t endedBlocks = 0;  // how many there were: the dictionary forgets which word was chosen (the exe writes that itself)
     void emptyTexts();  // its first part: the 16 texts alone
     // The text number of the instruction that comes next, -1 if it has none. Kanon.exe 0x140181a10, CARTAGRA.exe 0x1401e2170.
     int32_t nextTextNumber() const;
