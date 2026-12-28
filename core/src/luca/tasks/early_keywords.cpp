@@ -555,7 +555,7 @@ void EarlyKeywords::drawPage(int x, int page) {
     if (width + x <= 0 || x >= width) return;
     Input& input = *engine_.input;
     hovered_ = [&] {
-        if (engine_.options->snapPointer == 0 || input.keys.isHeld(bit(Key::Tab)) || !hasFocus() || !input.mouse.moved) return -1;
+        if (engine_.options->unused == 0 || input.keys.isHeld(bit(Key::Tab)) || !hasFocus() || !input.mouse.moved) return -1;
         const int under = cells_.underMouse(input, {}, offset());
         if (under < 0 || under >= KeywordTable::kPerPage || !hasItem(page_, under / KeywordTable::kRows, under % KeywordTable::kRows)) return -1;
         if (hovered_ != under) lightCursor();
