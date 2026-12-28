@@ -247,6 +247,7 @@ public:
     AskedFader<int> shadeFade;   // +0x4258
     AskedFader<int> boxFade;     // +0x42f0
     ItemSelect list;             // +0x1e60: the buttons, or the choices
+    int lower = 0;               // set after ask(): so much lower than the middle. LITBUS_WIN32.exe adds it to +0x1168 and +0x1184
 
     // ---- wanted by others
     // Of the buttons that addButton() adds: the width of one, and from one to the next (+0xe1c, +0xe24, set by the first part of

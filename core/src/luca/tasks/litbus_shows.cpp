@@ -1038,6 +1038,12 @@ void LitbusSaya::onStart() {
     dark_ = 0;
 }
 
+// The jump comes from a black scene.
+void LitbusSaya::onScriptInit() {
+    recordOnly(65001);
+    end();
+}
+
 void LitbusSaya::main() {
     at_ = 0;
     since_ = milliseconds();

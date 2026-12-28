@@ -37,6 +37,7 @@ private:
 class LitbusEpisodeIn final : public LitbusEffect {
 public:
     explicit LitbusEpisodeIn(Engine& engine);
+    void onScriptInit() override { end(); }  // 49, 0x49d240
     void startFromScript(ScriptVm& script) override;  // 0x5497d0
     void listFiles(FileList& list) override;          // 0x5497a0
     void main() override;                             // 0x5499c0

@@ -222,7 +222,7 @@ void EarlySelectWin::moveTo(int cursor) {
     cursor_ = cursor;
     glow_ = kGlowRest;
     noteAnswer();
-    readAheadAnew();
+    engine_.script().readAheadAnew();
     engine_.input->hideCursor();
 }
 
@@ -430,7 +430,7 @@ void EarlySelectWin::begin() {
     if (number_ < 0) cursor_ = 0;
     while (!usable(cursor_) && cursor_ + 1 < rows_) ++cursor_;
     noteAnswer();
-    readAheadAnew();
+    engine_.script().readAheadAnew();
     mouseWaits_ = 1;
 }
 
@@ -505,7 +505,7 @@ void EarlySelectWin::tap(bool& tapped) {
     tapped = true;
     cursor_ = row;
     noteAnswer();
-    readAheadAnew();
+    engine_.script().readAheadAnew();
 }
 
 void EarlySelectWin::dragOverRows() {
@@ -523,7 +523,7 @@ void EarlySelectWin::dragOverRows() {
         glow_ = kGlowRest;
     }
     noteAnswer();
-    readAheadAnew();
+    engine_.script().readAheadAnew();
 }
 
 // 0x4c3140 to 0x4c32a0.

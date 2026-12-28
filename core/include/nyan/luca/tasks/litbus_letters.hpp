@@ -162,6 +162,7 @@ private:
 class LitbusMojiYk final : public LitbusEffect {
 public:
     explicit LitbusMojiYk(Engine& engine);
+    void onScriptInit() override { end(); }  // 49, 0x49d240
     void startFromScript(ScriptVm& script) override;  // 0x555c70
     void listFiles(FileList& files) override;         // 0x556920
     void main() override;                             // 0x5569d0

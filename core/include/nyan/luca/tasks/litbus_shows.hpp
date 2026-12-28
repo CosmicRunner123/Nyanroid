@@ -218,6 +218,7 @@ private:
 class LitbusSaya final : public LitbusEffect {
 public:
     explicit LitbusSaya(Engine& engine);
+    void onScriptInit() override;  // 49, 0x602770
     void main() override;                             // 0x602040
     void onStart() override;                          // 0x601fc0
     void draw(DrawStep step) override;                // 0x602630, 0x602ea0
