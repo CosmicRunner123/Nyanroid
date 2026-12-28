@@ -28,6 +28,12 @@
 #include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/picture_question.hpp"
 #include "nyan/luca/tasks/summer_date.hpp"
+#include "nyan/luca/rumble.hpp"
+#include "nyan/luca/tasks/ev_scroll.hpp"
+#include "nyan/luca/tasks/log_voice.hpp"
+#include "nyan/luca/tasks/manual.hpp"
+#include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/text_tags.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -127,6 +133,18 @@ void unreadGamesTests() {
     }
     // The speaker's name stands beside the text in CARTAGRA.exe alone.
     CHECK(messageWinRulesFor(LucaGame::Cartagra).nameStandsBeside && !messageWinRulesFor(LucaGame::SummerPocketsRB).nameStandsBeside);
+    // Rules that stand on the lengths of the unreadable functions (the comment at each names them).
+    {
+        const EvScrollRules summer = evScrollRulesFor(LucaGame::SummerPocketsRB), loopers = evScrollRulesFor(LucaGame::Loopers);
+        CHECK(!summer.startFromFile && !summer.hidingKeepsCamera && summer.pictureMayRefuse && !loopers.startFromFile);
+        CHECK(evScrollRulesFor(LucaGame::Kanon).startFromFile);
+        CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).opensWithoutRows && !optionsPageRulesFor(LucaGame::Kanon).opensWithoutRows);
+        CHECK(logVoiceRulesFor(LucaGame::SummerPocketsRB).menusAsk && !logVoiceRulesFor(LucaGame::Loopers).menusAsk);
+        CHECK(!scriptRulesFor(LucaGame::SummerPocketsRB).setSpeedSkipsBehindTasks && scriptRulesFor(LucaGame::Cartagra).setSpeedSkipsBehindTasks);
+        CHECK(manualRulesFor(LucaGame::SummerPocketsRB).downFromNoneIsFirst && !manualRulesFor(LucaGame::Loopers).downFromNoneIsFirst);
+        CHECK(!textRulesFor(LucaGame::SummerPocketsRB).speedIsKept && textRulesFor(LucaGame::SummerPocketsRB).commaPairs);
+        CHECK(!rumbleRulesFor(LucaGame::SummerPocketsRB).endless && !rumbleRulesFor(LucaGame::SummerPocketsRB).countsFrames);
+    }
     // What is chosen in the options stands on a plate.
     CHECK(optionsPageRulesFor(LucaGame::SummerPocketsRB).drawnChoiceBox && optionsPageRulesFor(LucaGame::Loopers).drawnChoiceBox);
     // Event pictures: CARTAGRA.exe's x counts from the middle of the screen, Summer Pockets' from its left edge.

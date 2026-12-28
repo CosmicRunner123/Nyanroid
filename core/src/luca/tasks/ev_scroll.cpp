@@ -91,7 +91,8 @@ EvScrollRules evScrollRulesFor(LucaGame game) {
             rules.hideWindowNumber = 19;
             break;
         case LucaGame::Loopers:
-            // guess: as LUNARiA.exe, the oldest readable one. Not checked in LOOPERS.exe, whose code can't be read.
+            // guess: as LUNARiA.exe, not checked in LOOPERS.exe. Data: the functions the first three rules stand in are as long as
+            // LUNARiA.exe's (0x1401d8250, 0x1401d8370, 0x1401d8660: 286, 744, 1477 bytes), and not as Kanon.exe's or AIR.exe's.
             older();
             rules.leaveKeys = 0x0ffffa0f0f007c0f;
             rules.hideWindowNumber = 19;
@@ -101,9 +102,14 @@ EvScrollRules evScrollRulesFor(LucaGame game) {
             rules.leaveKeys = 0x0fffffcffff0fca7;
             break;
         case LucaGame::SummerPocketsRB:
+            // guess: as CARTAGRA.exe, not checked in SummerPocketsRB.exe. Data: the functions around the start are as long as its (0x140263c40
+            // and 0x140263dc0: 371 and 303 bytes; Kanon.exe and AIR.exe have 291 and 321 or 323); the key numbers are of its own list
+            // (KeyList::fastestActions).
+            older();
+            rules.leaveKeys = 0x0ffffa0f0f007c0f;
+            rules.hideWindowNumber = 19;
+            break;
         case LucaGame::Unknown:
-            // guess: as Kanon.exe, one month older, with the key numbers of its own list (KeyList::fastestActions).
-            // Not checked in SummerPocketsRB.exe, whose code can't be read.
             rules.leaveKeys = 0x0ffffa0f0f007c0f;
             rules.hideWindowNumber = 19;
             break;

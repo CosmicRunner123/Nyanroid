@@ -55,10 +55,12 @@ LogVoiceRules logVoiceRulesFor(LucaGame game) {
             break;
         case LucaGame::LittleBusters: rules.early = true; break;
         case LucaGame::SummerPocketsRB:
-        case LucaGame::Loopers:
+            // guess: as CARTAGRA.exe, not checked in SummerPocketsRB.exe. Data: MAIN has 3675 bytes, CARTAGRA.exe's 3712, the others 3231
+            // to 3403: what CARTAGRA.exe has more is that the menus ask.
+            rules.rewindSwipeHolds = rules.fastestRewind = rules.menusAsk = true;
+            break;
+        case LucaGame::Loopers:  // guess: as LUNARiA.exe, not checked in LOOPERS.exe. Data: MAIN has 3373 bytes, LUNARiA.exe's 3385
         case LucaGame::Unknown:
-            // guess: as the three newer readable ones. Not checked in LOOPERS.exe and SummerPocketsRB.exe, whose code can't
-            // be read.
             rules.rewindSwipeHolds = rules.fastestRewind = true;
             break;
     }

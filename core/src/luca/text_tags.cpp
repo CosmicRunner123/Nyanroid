@@ -150,16 +150,18 @@ TextRules TextRules::air() {
 // Data: U+00A0 and U+266A stand in its character strings (0x1406e5340 on), and its size list for wide screens has no 47
 // (0x1407fe680). Sizes of its functions: the one for kana pairs has CARTAGRA.exe's exact length, that for Latin pairs lies
 // between AIR.exe's and CARTAGRA.exe's, the layout has CARTAGRA.exe's stack frame, and the kerning is too short for
-// vertical text. guess: everything else is as in CARTAGRA.exe (not checked in SummerPocketsRB.exe).
+// vertical text; the one that lets a text appear (0x140294da0) has Kanon.exe's 1621 bytes, without CARTAGRA.exe's further fields.
+// guess: everything else is as in CARTAGRA.exe (not checked in SummerPocketsRB.exe).
 TextRules TextRules::summerPockets() {
     TextRules r = cartagra();
     r.noteIsMark = true;
-    r.size47 = r.vertical = false;
+    r.size47 = r.vertical = r.speedIsKept = false;
     return r;
 }
 
 // Data: its character strings (0x140412c78 on) are Kanon.exe's, without U+00A0. Its functions for kerning and Latin pairs
-// have Kanon.exe's lengths; those for kana pairs and for the layout are shorter, so it may lack something Kanon.exe has.
+// have Kanon.exe's lengths; those for kana pairs (5902 bytes) and for the layout (46301) are shorter than in any readable exe, so it
+// may lack something all of them have.
 // guess: everything else is as in Kanon.exe (not checked in LOOPERS.exe).
 TextRules TextRules::loopers() { return kanon(); }
 
