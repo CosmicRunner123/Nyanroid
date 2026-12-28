@@ -471,6 +471,25 @@ struct Asks : LitbusEffect {
     using LitbusEffect::changesInAnyWay, LitbusEffect::isThere, LitbusEffect::slides, LitbusEffect::stillMoves;
 };
 
+// LITBUS_WIN32.exe 0x45cc13: a picture that is shown while nothing draws it doesn't move on until something does; in
+// the later exes the frame moves it on.
+void shownBehindAPage() {
+    for (const bool early : {true, false}) {
+        Stage s(imageRulesFor(early ? LucaGame::LittleBusters : LucaGame::Kanon));
+        Image& i = *s.image;
+        i.visible = false;
+        i.prepareDraw();
+        CHECK_EQ(i.updated, early);
+        i.visible = true;
+        i.alpha.put(0xff), i.alpha.rise(10);
+        i.prepareDraw();
+        CHECK_EQ(i.alpha.edgeElapsed > 0.0f, !early);
+        i.updated = false;  // what draw() does first
+        i.update(0xff);
+        CHECK(i.alpha.edgeElapsed > 0.0f);
+    }
+}
+
 void busyPictures() {
     Stage s(imageRulesFor(LucaGame::LittleBusters));
     Image& i = *s.image;
@@ -513,6 +532,7 @@ void imageUpdateTests() {
     rows();
     early();
     busyPictures();
+    shownBehindAPage();
 }
 
 }  // namespace luca_tests

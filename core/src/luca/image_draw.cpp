@@ -621,7 +621,12 @@ void Image::mergeWithParts() {
 // Kanon.exe 0x14011fd80, CARTAGRA.exe 0x14017ace0, LUNARiA.exe 0x14011b210, AIR.exe 0x14011f050.
 // The drawers for single picture ids are left out, of which there are none (drawTurned()).
 void Image::prepareDraw() {
-    if (stateNow() == -1 || !visible) return;
+    if (stateNow() == -1) return;
+    if (!visible) {
+        // LITBUS_WIN32.exe 0x45cc13 sets the mark (+0x57a) of hidden ones, too: one that is shown while nothing draws it waits.
+        if (world_.rules.early) updated = true;
+        return;
+    }
     // Movies: one that is hidden is told so, one that is shown goes on (below). The parts stand behind the picture and its versions.
     const auto movie = [this](int number) {
         TextureRef* t = texture ? const_cast<TextureRef*>(texture + number) : nullptr;  // of its own or of another picture (ImageRef)
