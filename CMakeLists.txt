@@ -67,6 +67,7 @@ if(BUILD_TESTING)
     tests/luca/title_text_tests.cpp
     tests/luca/voice_adjust_tests.cpp
     tests/luca/snow_kanon_tests.cpp
+    tests/luca/litbus_effects_tests.cpp
     tests/luca/siglus_tests.cpp
     tests/luca/made_game.cpp tests/luca/game_story_tests.cpp tests/luca/game_task_tests.cpp tests/luca/game_script_tests.cpp tests/luca/game_choice_tests.cpp tests/luca/game_pages_tests.cpp)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)

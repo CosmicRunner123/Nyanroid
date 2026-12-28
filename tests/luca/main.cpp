@@ -41,6 +41,7 @@ void titleSpecksTests();
 void titleTextTests();
 void voiceAdjustTests();
 void snowKanonTests();
+void litbusEffectsTests();
 void siglusTests();
 void selectWinTests();
 void gameStoryTests();
@@ -98,6 +99,7 @@ int main() {
     luca_tests::titleTextTests();
     luca_tests::voiceAdjustTests();
     luca_tests::snowKanonTests();
+    luca_tests::litbusEffectsTests();
     luca_tests::siglusTests();
     luca_tests::earlyScreenTests();
     if (luca_tests::failures) {
