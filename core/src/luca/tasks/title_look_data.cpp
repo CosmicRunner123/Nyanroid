@@ -10,9 +10,8 @@
 // Known to be missing (the pictures are there, what the exes do with them is not known):
 //   TODO LOOPERS.exe: the title's opening (its StartEffect, vtable 0x140444c38), the pictures of the arrows, the bar, the
 //        fragments and the three lines of the extras; the page's own sounds.
-//   TODO SummerPocketsRB.exe: the motion behind the entries (the game's task TitleShowAnime and two moving pictures; the script
-//        behind a new game keeps how far the player is in variable 6003: 0, 1, 2, probably for that), the last row of the
-//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported).
+//   TODO SummerPocketsRB.exe: whether anything moves behind the entries (a PC screenshot shows the picture at rest), the last row of
+//        the sheet (when it is shown is not known).
 
 #include <algorithm>
 #include <string>
@@ -123,8 +122,7 @@ DataTitleRules loopersTitleRules() {
 // (light, dark, a white glow), two screen-sized pictures with one line at the bottom, arrows of 68x68 (two by two).
 DataTitleRules summerPocketsTitleRules() {
     DataTitleRules r;
-    // The exe has a task of its own for what is behind the entries (TitleShowAnime, which moves the pieces of a cut up sky, and two
-    // moving pictures). Data: the pictures that are named for the title's ground (1920 square, the figures at the bottom) and for its
+    // Data: the pictures that are named for the title's ground (1920 square, the figures at the bottom) and for its
     // name. guess: that they rest here with their lower edge at the screen's (so the figures stand in the manual's picture, too).
     r.back = {
         {25179, 0, -840},
