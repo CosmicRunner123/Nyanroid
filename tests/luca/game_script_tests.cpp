@@ -11,9 +11,11 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
 
 namespace luca_tests {
 
@@ -204,6 +206,43 @@ void saveJobsTests(LucaGame which) {
     CHECK(play->saveDataMan().jobsRun());
 }
 
+// With variable 30025 the scene fades away over the film that has begun; else the film covers it at once.
+void sceneOverFilmTests(LucaGame which) {
+    const bool knows = which == LucaGame::Cartagra || which == LucaGame::SummerPocketsRB;
+    CHECK(static_cast<bool>(luca::systemMenuRulesFor(which).noTitleVariable) == knows);
+    if (!knows) return;
+    for (const int milliseconds : {0, 3000}) {
+        Scene s(which);
+        s.code.picture(0, 0, 700);
+        s.code.draw(0);
+        s.code.message("A picture.");
+        s.code.add(Op::CLOSE_WINDOW);
+        s.code.wait(40);  // the key that closes the message shortens nothing any more
+        s.code.add(Op::INIT, Out().u8(0).u8(-1));
+        s.code.set(30025, milliseconds);
+        s.code.add(Op::MOVIE, Out().text("film"));
+        s.code.message("Behind the film.");
+        s.begin();
+        CHECK(s.play->goOn());
+        int with = 0, without = 0;  // frames of the film in which the render with the scene is drawn
+        CHECK(s.play->until([&] {
+            if (!s.engine().movie().shown()) return with + without != 0;
+            bool there = false;
+            for (const luca::DrawPass& pass : s.play->host.passes) {
+                if (pass.target != 0) continue;
+                for (const luca::DrawCommand& one : pass.commands) {
+                    for (const auto& target : s.play->host.targets) there |= one.texture[0] == target.second.texture.id;
+                }
+            }
+            ++(there ? with : without);
+            return false;
+        }));
+        CHECK((with > 2) == (milliseconds != 0));
+        CHECK(s.play->messageShown());
+        CHECK(s.engine().script().variable(luca::EngineVar{30025}) == 0);
+    }
+}
+
 }  // namespace
 
 void gameScriptTests() {
@@ -218,6 +257,7 @@ void gameScriptTests() {
         coverTests(which);
         newGameTests(which);
         saveJobsTests(which);
+        sceneOverFilmTests(which);
     }
 }
 
