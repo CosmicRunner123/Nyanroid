@@ -744,7 +744,8 @@ void Screen::shakeForEver(int group, int index, int length, int swings, float x,
     ask(image.asked.endless.at(at));
     Image& old = oldPicture(group, index);
     const Script& script = engine_.script();
-    if (transition.running && !script.restoring && !script.fromSave &&
+    // LITBUS_WIN32.exe 0x4b8690 does it while a state is put back, too.
+    if (transition.running && (rules_.early || (!script.restoring && !script.fromSave)) &&
         (image.asked.update || old.asked.updating || image.picture == old.picture)) {
         ask(old.asked.endless.at(at));
         image.apply();

@@ -599,7 +599,7 @@ bool Screen::stillMoves(int group, int index, int flag) {
     }
     // The faces, while the message window is to be seen (its picture 0x141119810).
     if (shows(engine_.messageWin().window)) {
-        for (int i = 0; i < perGroup(); ++i) {
+        for (int i = 0; i < (rules_.early ? 1 : perGroup()); ++i) {
             if (waited(picture(facesGroup(), i))) return true;
         }
     }

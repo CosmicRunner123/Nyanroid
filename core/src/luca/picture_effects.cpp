@@ -1360,6 +1360,7 @@ void Transition::waves(const TransitionState& state) {
     const int dark = truncated(onlyHalf ? e * 255.0f / length : m * 255.0f / half);
     const EffectPicture picture = capture_.view();
     DrawParams params = picture.params;
+    if (early) params.linear = false;  // LITBUS_WIN32.exe: the capture as 0x4f1a40 left it, nothing readied it for drawing
     canvas.beginBatch(params, params.texture, height() * 2);
     if (state.kind == 19) {
         const float reach = state.param2 > 0 && !early ? whole(state.param2) : 120.0f;
@@ -1378,7 +1379,10 @@ void Transition::waves(const TransitionState& state) {
                              whole(y), whole(width()), 1.0f);
         }
     } else {
-        float a = (1.0f - sine((1.0f - m / half) * kPi * 0.5f)) * 60.0f * whole(height()) / 544.0f;
+        float way = m;
+        // LITBUS_WIN32.exe takes the time off 120 for the second half, before it looks how far that is in its half (slip).
+        if (early && isNew && !onlyHalf && half != 0.0f) way = whole(truncated(120.0f - e) % truncated(half));
+        float a = (1.0f - sine((1.0f - way / half) * kPi * 0.5f)) * 60.0f * whole(height()) / 544.0f;
         if (onlyHalf && !isNew) a = (1.0f - sine((length - e) * kPi / (length + length))) * 60.0f;
         if (onlyHalf && isNew) a = sine((120.0f - e) * kPi / (length + length)) * 60.0f;  // 120 for the length: a slip of the exes
         for (int x = 0; x < width(); ++x) {
@@ -1451,10 +1455,10 @@ void Transition::earlyEchoes(const TransitionState& state, float left) {
         if (lasts / 2 < t) t = lasts - t;
         const int half = lasts / 2;
         if (lasts == 0 || half == 0) continue;  // the exe would divide by it
-        capture_.setScale(whole(t) * 0.75f / whole(lasts) + 1.0f, whole(width() / 2), whole(height() / 2));
+        // It gives the echo a scale here, 1 + 0.75 t / lasts about the middle, and takes it back behind the loop: into the picture's
+        // movement (+0x1404), which only a picture's update carries over to what is drawn. So no echo is ever scaled (exe slip).
         capture_.draw(truncated(sine(whole(t) * kPi / whole(half * 2)) * 180.0f));
     }
-    capture_.setScale(1.0f, 0.0f, 0.0f);
 }
 
 // Kanon.exe 0x1401eb260, CARTAGRA.exe 0x14024ff80, LUNARiA.exe 0x1401e8770, AIR.exe 0x1401f0eb0.
