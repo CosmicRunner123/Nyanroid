@@ -89,6 +89,8 @@ constexpr ExeTable kMazeBadges{0x80beb0, "hhhh", 8};         // the four sheets 
 constexpr ExeTable kMazeHearts{0x80bea0, "hhhh", 2};         // empty, full. By 0x5da5e0
 constexpr ExeTable kMazeSheet{0x80bee8, "hhhh", 39};         // stairs by kind from 1 on, 3 the arrow by direction, 7 the cells by their open sides. By 0x5da870
 constexpr ExeTable kMazeSomething{0x80bba8, "hhhh", 1};
+// The way past the two marks of floor 8, a cell for each step: y and x of the first way, then of the second. By LBFUNC, 0x515190
+constexpr ExeTable kMazePaths[4] = {{0x79b1bc, "b", 37}, {0x79b1e4, "b", 37}, {0x79b20c, "b", 37}, {0x79b234, "b", 37}};
 constexpr uint64_t kMazeAskRewind[2] = {0x7b8d30, 0x7b8d18};
 constexpr ExeTable kMazeOrder{0x7b9640, "ii", 64};           // four directions of sixteen dx, dy. By 0x5e2940
 constexpr ExeTable kMazeCells{0x8976d0, "i", 260};           // x + 20 y of cell n. By 0x5d6a00

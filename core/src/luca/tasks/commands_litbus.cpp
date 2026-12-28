@@ -24,6 +24,7 @@
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
+#include "nyan/luca/tasks/litbus_maze.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/little_busters_games.hpp"
@@ -197,7 +198,9 @@ bool ScriptCommands::earlyGameCommand(Context& c) {
             return true;
         }
         case Op::GMFUNC: games->smallGame(c); return true;
-        case Op::LBFUNC: games->baseball(c); return true;
+        case Op::LBFUNC:
+            if (LitbusLb* maze = LitbusLb::of(engine_)) maze->runFunction(c);
+            return true;
         case Op::DEL_CALLSTACK:  // I so many calls are forgotten
             c.variables.callDepth = std::max(0, c.variables.callDepth - std::max(0, c.operands().i16()));
             return true;

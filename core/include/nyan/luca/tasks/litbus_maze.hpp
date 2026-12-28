@@ -41,6 +41,10 @@ struct Tables {
     std::vector<Cut> sheet;          // kMazeSheet: 0 unused, 1 on the kinds of stairs, 3 to 6 the arrow, from 7 on the cells
     Cut something{};                 // kMazeSomething
     std::vector<int32_t> bumps, bumpsDeep;
+    struct Path {
+        std::vector<int8_t> x, y;    // by the number of the step, from 1 on
+    };
+    std::array<Path, 2> paths;       // kMazePaths
     static constexpr int kArrow = 3, kCells = 7;
 };
 Tables readTables(const ExeImage& exe);
@@ -63,6 +67,10 @@ std::vector<MapPiece> mapPieces(const std::function<int(int x, int y)>& number, 
 // none. In 0x5da5e0.
 Cut heartOver(int i, int quarters, const Cut& full);
 
+// LBFUNC: what the scripts ask about the floor and the way the player takes. `number` as in mapPieces(). In 0x515190.
+void runFunction(int function, const std::function<int(int x, int y)>& number, const std::function<int32_t(int)>& read,
+                 const std::function<void(int, int32_t)>& write, const std::array<Tables::Path, 2>& paths);
+
 // What the player says after so many bumps against walls in a row: the place in the table, -1 = nothing. In 0x5d74e0.
 int bumpVoice(int bumps, bool deep);
 
@@ -82,6 +90,9 @@ public:
     void renderTextures() override;                     // 2, 0x5da460
     void draw(DrawStep step) override;                  // 14, 0x5da5e0
     void onEnd() override;                              // 20, 0x5dac70
+
+    static LitbusLb* of(Engine& engine);  // the game's one, 0x103a560
+    void runFunction(ScriptVm& script);   // LBFUNC: H function
 
     // The map alone, from a sheet of cells. 0x5da870.
     void drawMap(Image& sheet);

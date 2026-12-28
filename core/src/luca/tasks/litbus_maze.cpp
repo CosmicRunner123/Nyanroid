@@ -58,6 +58,9 @@ Tables readTables(const ExeImage& exe) {
     t.something = cutsOf(exe, lb::kMazeSomething)[0];
     t.bumps = readExeNumbers(exe, lb::kMazeBumpVoices);
     t.bumpsDeep = readExeNumbers(exe, lb::kMazeBumpVoicesDeep);
+    for (size_t i = 0; i < 4; ++i)
+        for (const ExeRow& row : readExeTable(exe, lb::kMazePaths[i]))
+            (i % 2 == 0 ? t.paths[i / 2].y : t.paths[i / 2].x).push_back(static_cast<int8_t>(row[0].number));
     return t;
 }
 
@@ -130,6 +133,68 @@ Cut heartOver(int i, int quarters, const Cut& full) {
     return cut;
 }
 
+void runFunction(int function, const std::function<int(int, int)>& number, const std::function<int32_t(int)>& read,
+                 const std::function<void(int, int32_t)>& write, const std::array<Tables::Path, 2>& paths) {
+    constexpr int kCells = 260, kAnswer = 0x4e21;
+    constexpr int kMark1 = 0x409, kMark2 = 0x40a;  // which of the two marks the player has found
+    const int x = read(kStartX), y = read(kStartY);
+    const auto on = [&](size_t path, int step) {
+        const Tables::Path& way = paths[path];
+        const size_t i = static_cast<size_t>(step);
+        return i < way.x.size() && i < way.y.size() && x == way.x[i] && y == way.y[i];
+    };
+    // Whether the step so many still is on the way that belongs to the marks. Without a mark every way is right.
+    const auto onTheWay = [&](int step) {
+        if (step >= 0x25) return false;
+        bool first = read(kMark1) != 0, second = read(kMark2) != 0;
+        if (!first && !second) {
+            if (const int n = number(15, 3); n >= 0 && read(kSomething + n) != 0) first = true, write(kMark1, 1);
+            if (const int n = number(16, 4); n >= 0 && read(kSomething + n) != 0) second = true, write(kMark2, 1);
+        }
+        return !(first && !on(1, step)) && !(second && !on(0, step));
+    };
+    const auto anyWithout = [&](int from) {  // a cell of the floor whose variable is 0
+        bool any = false;
+        for (int n = 0; n < kCells; ++n) any = any || ((read(kState + n) & 1) != 0 && read(from + n) == 0);
+        return any ? 1 : 0;
+    };
+    switch (function) {
+        case 0: write(kAnswer, anyWithout(kSeen)); break;
+        case 1: {
+            bool any = false;
+            for (int i = 0; i < 18; ++i) any = any || read(kStairs + i) == 1;
+            write(kAnswer, any ? 1 : 0);
+            break;
+        }
+        case 2: {
+            const int step = std::min(read(0x18ca) + 1, 255);
+            write(0x18ca, step);
+            if (!onTheWay(step)) write(0x18cb, 0);
+            write(0x18cc, step < 0x25 && read(0x18cb) == 1 ? 1 : 0);
+            break;
+        }
+        case 3: {
+            const int step = read(0x18d2) + 1;
+            write(0x18d2, step);
+            if (!onTheWay(step)) write(0x167, 0);
+            write(0x168, step == 0x24 && read(0x167) == 1 ? 1 : 0);
+            break;
+        }
+        case 4: write(kAnswer, anyWithout(kSomething)); break;
+        case 5: {
+            const int step = read(0x18d2) + 1;
+            write(0x18d2, step);
+            if (step > 0x16 || !on(1, step)) write(0x167, 0);
+            write(0x168, step == 0x16 && read(0x167) == 1 ? 1 : 0);
+            break;
+        }
+        case 6:
+            for (int n = kState; n < 0x18ca; ++n) write(n, 0);
+            break;
+        default: break;
+    }
+}
+
 int bumpVoice(int bumps, bool deep) { return bumps % 4 != 0 ? -1 : std::min(bumps / 4 - 1, deep ? 8 : 6); }
 
 int arrowAlpha(int frames) {
@@ -159,6 +224,18 @@ constexpr int kOwnView = 0xe1, kBlack = 65001;
 LitbusLb::LitbusLb(Engine& engine) : LitbusEffect(engine), list_(engine), render_(engine) {
     commandsInOrder = stopsLooks = true;  // +0x9ea, +0x9eb: 0x5d6a00
     atX_.skips = atY_.skips = turned_.skips = true;
+}
+
+LitbusLb* LitbusLb::of(Engine& engine) {
+    for (Task* task : engine.tasks->gameTasks())
+        if (auto* maze = dynamic_cast<LitbusLb*>(task)) return maze;
+    return nullptr;
+}
+
+void LitbusLb::runFunction(ScriptVm& vm) {
+    OperandReader words = vm.operands();
+    maze::runFunction(words.i16(), [this](int x, int y) { return numberAt(x, y); }, [&](int number) { return vm.read(number); },
+                      [&](int number, int32_t value) { vm.write(number, value); }, tables().paths);
 }
 
 const maze::Tables& LitbusLb::tables() {
@@ -219,16 +296,16 @@ LitbusLb::Answer LitbusLb::whatIsAt(int x, int y, int direction) {
     walker.write(maze::kStartY, y);
     Answer answer = kNothing;
     for (;;) {
-        const int command = walker.fetch();
-        switch (command) {
-            case static_cast<int>(Op::TASK): return script().askedTask(walker) == this ? answer : kScene;  // 0x5a
-            case 0x12: case 0x0e: case 0x66: break;
-            case 0: case 1: case 3: {  // a variable is set; those from 22000 on don't count
+        switch (static_cast<Op>(walker.fetch())) {
+            case Op::TASK: return script().askedTask(walker) == this ? answer : kScene;
+            case Op::IFN: case Op::GOTO: break;
+            case Op::LBFUNC: runFunction(walker); continue;
+            case Op::EQU: case Op::EQUN: case Op::ADD: {  // a variable is set; those from 22000 on don't count
                 OperandReader words = walker.operands();
                 if (words.i16() / 1000 != 22) answer = kQuiet;
                 break;
             }
-            case 0x29: case 0x22: case 0x67: continue;
+            case Op::FFSTOP: case Op::CLOSE_WINDOW: case Op::LBBG: continue;
             default: return kScene;
         }
         walker.runOwn();
