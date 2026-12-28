@@ -83,6 +83,16 @@ std::shared_ptr<Image*> ImageList::token(Image& image) const {
 }
 
 // What a list does with every picture of its own.
+void ImageList::shareLayersOf(const ImageList& other) {
+    layers_ = other.layers_;
+    layerCount_ = other.layerCount_;
+    for (const std::unique_ptr<DrawNode>& node : nodes_) {
+        if (!node->image()) continue;
+        node->image()->layers = layers_;
+        node->image()->layerCount = static_cast<int16_t>(layerCount_);
+    }
+}
+
 void ImageList::belong(Image& image) {
     image.fromList = true;
     image.layers = layers_;

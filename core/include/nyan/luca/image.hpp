@@ -146,6 +146,9 @@ public:
     float scaleX = 1.0f, scaleY = 1.0f;          // +0x128c
     int scaleMode = 0;                           // +0x1294
     float scaleCentreX = 0.0f, scaleCentreY = 0.0f;  // +0x1298
+    // What setScale() has said stays until hide(), whatever SCALE does. LITBUS_WIN32.exe alone, where nothing in a frame's step
+    // writes its +0x740 (0x458a30); 1 in the others.
+    float heldScale = 1.0f;
 
     // The cells of a sheet, one after another (+0x11a0).
     struct Cells {
@@ -381,6 +384,13 @@ public:
     // Kanon.exe 0x140119a30; kind: how it appears. Only Kanon.exe's has one, and only its title gives another than 0
     // (11, 0x14031f200): the others' (CARTAGRA.exe 0x140174520, AIR.exe 0x140118c40, LUNARiA.exe 0x140114cf0) make it 0.
     void show(int inFrames = 0, int kind = 0);
+    // The same in LITBUS_WIN32.exe, 0x4588c0: from 0 whatever ran before, and `strips` says how wide the strips are (`steps`).
+    void showEarly(int inFrames, int kind = 0, int strips = 0);
+    // setScale() of LITBUS_WIN32.exe, 0x45e8e0: it stays (heldScale).
+    void holdScale(float s) {
+        heldScale = s;
+        setScale(s);
+    }
     // 0 = hide() or drop() at once. Kanon.exe 0x140119af0, always of kind 0; with one AIR.exe 0x140118cf0.
     void fadeOut(int inFrames, int kind = 0);
     void hide();                 // Kanon.exe 0x140119870

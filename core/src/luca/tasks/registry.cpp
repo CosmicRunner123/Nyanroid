@@ -33,6 +33,11 @@
 #include "nyan/luca/tasks/flash.hpp"
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
+#include "nyan/luca/tasks/litbus_letters.hpp"
+#include "nyan/luca/tasks/litbus_notices.hpp"
+#include "nyan/luca/tasks/litbus_layers.hpp"
+#include "nyan/luca/tasks/litbus_scenes.hpp"
+#include "nyan/luca/tasks/litbus_states.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/line_noise.hpp"
@@ -172,6 +177,39 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Moji512>{}, "task::Moji512");
         own(std::type_identity<Moji513>{}, "task::Moji513");
         own(std::type_identity<Moji514>{}, "task::Moji514");
+    }
+    if (game == LucaGame::LittleBusters) {  // the effects of its scenes, LITBUS_WIN32.exe 0x513d40
+        own(std::type_identity<LitbusMoji>{}, "task::Moji");
+        own(std::type_identity<LitbusMojiKm>{}, "task::MojiKm");
+        own(std::type_identity<LitbusMojiKm9510>{}, "task::MojiKm9510");
+        own(std::type_identity<LitbusMojiKm951003>{}, "task::MojiKm9510_03");
+        own(std::type_identity<LitbusMojiYk>{}, "task::MojiYk");
+        own(std::type_identity<LitbusVcName>{}, "task::VcName");
+        own(std::type_identity<LitbusTuAn>{}, "task::TuAn");
+        own(std::type_identity<LitbusTnr>{}, "task::Tnr");
+        own(std::type_identity<LitbusMojiSsKuro>{}, "task::MojiSsKuro");
+        own(std::type_identity<LitbusMojiSsFilm>{}, "task::MojiSsFilm");
+        own(std::type_identity<LitbusMojiSs>{}, "task::MojiSs");
+        own(std::type_identity<LitbusMojiSsKuro2>{}, "task::MojiSsKuro2");
+        own(std::type_identity<LitbusMission>{}, "task::Mission");
+        own(std::type_identity<LitbusEpisodeIn>{}, "task::EpisodeIn");
+        own(std::type_identity<LitbusExInfo>{}, "task::ExInfo");
+        own(std::type_identity<LitbusHeart>{}, "task::Heart");
+        own(std::type_identity<LitbusSea>{}, "task::Sea");
+        own(std::type_identity<LitbusHato>{}, "task::Hato");
+        own(std::type_identity<LitbusNoise2513>{}, "task::Noise2513");
+        own(std::type_identity<LitbusNoise0518>{}, "task::Noise0518");
+        own(std::type_identity<LitbusBakuha>{}, "task::Bakuha");
+        own(std::type_identity<LitbusKama>{}, "task::Kama");
+        own(std::type_identity<LitbusGas>{}, "task::Gas");
+        own(std::type_identity<LitbusAnime>{}, "task::Anime");
+        own(std::type_identity<LitbusTokikazeSentou>{}, "task::TokikazeSentou");
+        own(std::type_identity<LitbusLaser>{}, "task::Laser");
+        own(std::type_identity<LitbusRotationRoom>{}, "task::RotationRoom");
+        own(std::type_identity<LitbusM134>{}, "task::M134");
+        own(std::type_identity<LitbusElevatorLoop>{}, "task::ElevatorLoop");
+        own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
+        own(std::type_identity<LitbusSword>{}, "task::Sword");
     }
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
