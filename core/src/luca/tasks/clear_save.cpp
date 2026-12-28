@@ -155,7 +155,7 @@ void ClearSave::main() {
     if (!demo) {
         // Kanon.exe has the writer's code in place here (0x1401b18a5 to 0x1401b197d, the same as 0x1401e2450 with true: a
         // frame's wait, then the job of the system data until it has taken the work); CARTAGRA.exe calls 0x1402474d0.
-        engine_.saveDataMan().writeSystemData(true, true);
+        engine_.saveDataMan().writeSystemData(true);
         if (!rules_.writerEndsNotice) engine_.dialog().end();
         while (engine_.saveDataMan().startedWithParents()) Fiber::yield();
         // (CARTAGRA.exe sets Dialog2's +0xd48 = 0 before it, see onStart().)

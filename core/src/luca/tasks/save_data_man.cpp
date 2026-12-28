@@ -35,7 +35,6 @@ namespace {
 constexpr int kShade = 210;              // in Kanon.exe 0x1401e28c0: 0x1405221d4 = 0xd2
 constexpr double kQuickNoticeMs = 300.0;  // Kanon.exe 0x1404a5628
 constexpr double kSavingNoticeMs = 500.0;  // Kanon.exe 0x1404a5638
-constexpr double kSystemNoticeMs = 500.0;  // LITBUS_WIN32.exe 0x4afc20, 0x4afda0
 constexpr int kBlack = 65001;            // in Kanon.exe 0x1401e1fb0: 0xfde9
 
 // A save's picture as the loader reads it: the bytes of its file.
@@ -67,7 +66,8 @@ SaveDataManRules saveDataManRulesFor(LucaGame game) {
         // TODO LOOPERS.exe: the title's place is not known (no save of it at hand to tell it by).
         case LucaGame::Loopers: break;
         // LITBUS_WIN32.exe 0x4b06c0; the pictures: 0x4b0e60, 0x4b0dd0. The title is not in the exe but in system.cnf (GAMENAME, 0xf5e6c4).
-        case LucaGame::LittleBusters: return {0, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true, true};
+        // (On other machines than a PC it tells of the system data, too, and takes half a second for it: 0x4afc20, 0x4afda0.)
+        case LucaGame::LittleBusters: return {0, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true};
         case LucaGame::Unknown: break;
     }
     return {};
@@ -79,7 +79,6 @@ SaveDataMan::SaveDataMan(Engine& engine) : Task(*engine.tasks), engine_(engine) 
     const bool known = engine.exe && identifyExe(*engine.exe).knownBuild;
     noQuickSaveInEndings_ = places.noQuickSaveInEndings;
     keepsOpeningFade_ = places.keepsOpeningFade;
-    tellsSystemData_ = places.tellsSystemData;
     if (known && places.title != 0) title = engine.exe->string(places.title);
     rules_ = saveRulesFor(engine.game, std::move(title));
     // Kanon.exe 0x1402b46c0: the exe's own file version, 0x1416401a8.
@@ -422,18 +421,9 @@ void SaveDataMan::saveVoiceCollection() {
 }
 
 // Kanon.exe 0x1401e2450.
-void SaveDataMan::writeSystemData(bool waitFirst, bool clearInfo) {
-    Dialog& dialog = engine_.dialog();
-    if (tellsSystemData_ && waitFirst) {
-        const FixedText text = clearInfo ? FixedText::ClearDataSaving : FixedText::SystemDataSavingBox;
-        dialog.ask(clearInfo ? Dialog::kNoticeAtOnce : Dialog::kNoticeDark, dialog.fixedText(text));
-    }
+void SaveDataMan::writeSystemData(bool waitFirst) {
     if (waitFirst) Fiber::yield();
-    const double began = engine_.clock->time().milliseconds();
     while (saveStep(-1, true)) Fiber::yield();
-    if (!tellsSystemData_) return;
-    while (engine_.clock->time().milliseconds() - began < kSystemNoticeMs) Fiber::yield();
-    dialog.end();
 }
 
 // Kanon.exe 0x1401e4fa0.

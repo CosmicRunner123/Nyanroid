@@ -249,9 +249,26 @@ void stateTests() {
     }
 }
 
+void testSecondConfigFile() {
+    const OptionsRules rules = OptionsRules::littleBusters(1);
+    Options o = rules.defaults, back = rules.defaults;
+    o.fullScreen = 1;
+    o.windowSize = 0x1234;
+    o.processPriority = 2;
+    o.soundOutput = 1;
+    const Bytes file = writeConfig2File(o, rules);
+    CHECK_EQ(file.size(), size_t{0x800});
+    CHECK(file[0] == 4 + 8 + 7 && file[1] == 0 && file[4] == 'c' && file[10] == '2' && file[11] == 0);
+    readConfig2File(file, rules, back);
+    CHECK(back.fullScreen == 1 && back.fullScreenBefore == 1 && back.windowSize == 0x1234 && back.processPriority == 2 && back.soundOutput == 1);
+    readConfig2File(writeConfigFile(rules.defaults, rules), rules, back);  // another name: nothing is taken
+    CHECK(back.windowSize == 0x1234);
+}
+
 }  // namespace
 
 void savesEarlyTests() {
+    testSecondConfigFile();
     stateTests();
     md5Tests();
     fileTests();

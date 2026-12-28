@@ -175,7 +175,7 @@ bool readConfigFile(ByteSpan file, const OptionsRules& rules, Options& options, 
 
 // config2.dat: Kanon.exe 0x1400938b0 and 0x140093910, CARTAGRA.exe 0x1400ebc60 and 0x1400ebcc0, LUNARiA.exe 0x140093660
 // and 0x1400936c0, AIR.exe 0x140093d20 and 0x140093d80.
-Bytes writeConfig2File(const Options& options);
+Bytes writeConfig2File(const Options& options, const OptionsRules& rules = {});
 void readConfig2File(ByteSpan file, const OptionsRules& rules, Options& options);
 
 }  // namespace nyan::luca

@@ -41,8 +41,6 @@ struct SaveDataManRules {
     bool noQuickSaveInEndings = false;
     // Whether nothing of the picture fades behind a save's end: Script::openingFade stays. LITBUS_WIN32.exe 0x4aff80 never sets it.
     bool keepsOpeningFade = false;
-    // Writing the system data alone says so, and takes half a second at least. LITBUS_WIN32.exe 0x4afc20, 0x4afda0.
-    bool tellsSystemData = false;
 };
 SaveDataManRules saveDataManRulesFor(LucaGame game);
 
@@ -108,8 +106,7 @@ public:
     void saveVoiceCollection();
     // For the caller's fiber: the system data is written, without a save. waitFirst: a frame passes before. Kanon.exe
     // 0x1401e2450, CARTAGRA.exe 0x1402473d0.
-    // clearInfo: at the end of a scenario; only the words differ, in the game that says it (SaveDataManRules::tellsSystemData).
-    void writeSystemData(bool waitFirst, bool clearInfo = false);
+    void writeSystemData(bool waitFirst);
     // One step of a save; true = call again in the next frame. number -1: the system data alone. Kanon.exe 0x1401e32f0,
     // CARTAGRA.exe 0x140248200, LUNARiA.exe 0x1401e0900, AIR.exe 0x1401e8d00.
     bool saveStep(int number, bool newPicture);
@@ -164,7 +161,7 @@ private:
 
     Engine& engine_;
     SaveRules rules_;
-    bool keepsOpeningFade_ = false, tellsSystemData_ = false;
+    bool keepsOpeningFade_ = false;
     bool noQuickSaveInEndings_ = false;
     std::string version_;
     std::vector<SaveFile> saves_;       // +0xdf8, 0xfa8 each
