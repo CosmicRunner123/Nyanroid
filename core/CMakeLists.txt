@@ -193,6 +193,10 @@ add_library(nyan_core STATIC
   src/luca/script_vm.cpp
   src/luca/text_tags.cpp
   src/luca/text_layout.cpp
+  src/luca/text_fill_early.cpp
+  src/luca/text_reveal_early.cpp
+  src/luca/early_text_draw.cpp
+  src/luca/text_layout_early.cpp
   src/luca/image_motion.cpp
   src/luca/motion_whole.cpp
   src/luca/layer_early.cpp
@@ -335,10 +339,13 @@ add_library(nyan_core STATIC
   src/luca/tasks/message_log_wide.cpp
   src/luca/tasks/message_look.cpp
   src/luca/tasks/message_look_cartagra.cpp
+  src/luca/tasks/message_look_early.cpp
   src/luca/tasks/message_look_common.cpp
   src/luca/tasks/message_look_kanon.cpp
   src/luca/tasks/message_look_lunaria.cpp
   src/luca/tasks/message_look_loopers.cpp
+  src/luca/tasks/early_message_win.cpp
+  src/luca/tasks/early_message_win_main.cpp
   src/luca/tasks/message_win.cpp
   src/luca/tasks/message_win_draw.cpp
   src/luca/tasks/message_win_input.cpp

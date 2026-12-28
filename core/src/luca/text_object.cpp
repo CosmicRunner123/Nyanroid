@@ -11,34 +11,14 @@
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/task.hpp"
+#include "text_drawing.hpp"
 
 namespace nyan::luca {
 
+using namespace text_drawing;
+
 namespace {
 
-constexpr float kUpright = std::numeric_limits<float>::quiet_NaN();
-
-// How alpha is bent for outlines and shadows (Kanon.exe 0x140b9dac0 and 0x140b9d6c0, both filled by 0x140161b80; the exe
-// leaves entry 255 alone).
-struct Curves {
-    std::array<float, 256> soft{}, hard{};
-
-    Curves() {
-        const float pi = 3.1415927410125732f;
-        for (int i = 0; i < 255; ++i) {
-            soft[static_cast<size_t>(i)] = 1.0f - std::fabs(std::cos(static_cast<float>(0xff - i - 0xc0) * pi / 126.0f));
-            hard[static_cast<size_t>(i)] = 1.0f - std::fabs(std::cos(static_cast<float>(0xff - i) * pi / 510.0f));
-        }
-    }
-};
-const Curves& curves() {
-    static const Curves c;
-    return c;
-}
-
-uint32_t withAlpha(uint32_t color, uint32_t alpha) { return alpha << 24 | (color & 0xffffff); }
-uint32_t dimmed(uint32_t color, uint32_t by) { return withAlpha(color, (color >> 24) * by / 0xff); }
-uint32_t dimmedAtMost(uint32_t color, uint32_t by) { return withAlpha(color, std::min((color >> 24) * by / 0xff, 0xffu)); }
 // A box with round corners, 0x1400969a0 (CARTAGRA.exe 0x1400eebd0, LUNARiA.exe 0x140096730, AIR.exe 0x140097040).
 void roundBox(Services& services, int radius, float x, float y, float w, float h, int style, uint32_t color) {
     services.parts->frame(radius, x, y, w, h, style, color);
@@ -53,17 +33,6 @@ uint32_t tinted(uint32_t color, uint32_t over) {
     return r;
 }
 
-uint32_t colourOf(const TextLine& line, const TextGlyph& glyph) {
-    const int entry = glyph.marks & TextGlyph::kPalette;
-    if (entry == 0 || line.palette == nullptr) return glyph.colour;
-    const uint32_t p = line.palette[entry];
-    return withAlpha(p, (p >> 24) * (glyph.colour >> 24) / 0xff);
-}
-
-bool hasRuby(const TextGlyph* glyphs, int count) {
-    return std::any_of(glyphs, glyphs + std::max(count, 0), [](const TextGlyph& g) { return g.ruby != 0; });
-}
-
 // Quotation marks that stand at the top of a larger character beside them.
 bool isHangingQuote(char16_t c) { return c == 0x300c || c == 0x8177 || c == 0x275d || c == 0x275e; }
 
@@ -76,8 +45,6 @@ bool fillsCell(char16_t c) {
     return std::any_of(ranges.begin(), ranges.end(), [c](const auto& r) { return c >= r[0] && c <= r[1]; });
 }
 
-size_t glyphOf(const TextFont& font, char16_t c) { return c < font.glyphs.size() ? font.glyphs[c] : 0; }
-int numberOf(const std::vector<int8_t>& numbers, size_t glyph) { return glyph < numbers.size() ? numbers[glyph] : 0; }
 int advanceOf(const TextFont& font, char16_t c) {
     const int a = numberOf(font.advance, glyphOf(font, c));
     return a != 0 ? a : font.size;
@@ -100,6 +67,7 @@ bool ask(const std::function<bool()>& question) { return question && question();
 
 Text::Text(Services& services) : TextLayout(services.fonts->fonts(), services.fonts->defaults), services_(services) {
     clip = {0, 0, static_cast<int16_t>(services.width), static_cast<int16_t>(services.height)};
+    if (services.fonts->rules().early) bar.shine = 0xb4, bar.touchY = 0.0f;  // LITBUS_WIN32.exe 0x47d580
 }
 
 Text::~Text() = default;
@@ -139,9 +107,11 @@ std::u16string Text::filled(std::u16string_view text) const {
     fill.language = language == kTextDefaultLanguage ? static_cast<int>(services_.language) : language;
     fill.nameColour = nameColour;
     fill.nameInBrackets = nameInBrackets;
+    fill.nameBeside = nameBeside;
     if (values) {
         fill.variable = [vm = values](int number, int of) { return vm->strings.get(number, of); };
         fill.value = [vm = values](std::u16string_view expression) { return vm->evaluate(expression); };
+        fill.variableValue = [vm = values](int number) { return vm->read(number); };
     }
     return fillText(text, fill);
 }
@@ -369,7 +339,7 @@ void Text::drawHorizontal(int alpha, bool lively) {
             l.top = static_cast<float>(shiftY) + ((static_cast<float>(top) + down) - firstY);
             const float onScreen = static_cast<float>(static_cast<int>(l.top) + l.y) + (origin.task ? origin.y : 0.0f);
             if (static_cast<float>(lineHeight(l)) + onScreen >= static_cast<float>(clip[1]) && onScreen < static_cast<float>(services_.height))
-                drawLineOf(l, alpha, lively, false);
+                drawLineOf(l, alpha, lively || services_.fonts->rules().early, false);
             used += static_cast<float>(lineHeight(l) + l.spacing);
         }
         box_ = {static_cast<float>(x), static_cast<float>(top), static_cast<float>(widest), static_cast<float>(boxHeight)};
@@ -381,14 +351,15 @@ void Text::drawHorizontal(int alpha, bool lively) {
     canvas.setDepth(depth);
 }
 
-// The second half of Kanon.exe 0x140170a30.
+// The second half of Kanon.exe 0x140170a30 and of LITBUS_WIN32.exe 0x47d580.
 void Text::drawScrollBar(int alpha, int boxHeight, int boxTop) {
     Canvas& canvas = *services_.canvas;
+    const bool early = services_.fonts->rules().early;
     const int from = bar.firstLine == -1 ? firstLineToFit() : bar.firstLine;
     const float fromY = static_cast<float>(placeOf(*this, from).y);
     int tall = bottom();
     // (Here the exe takes the line at that place of the ring, not counted from the oldest.)
-    if (from != 0 && !ring().empty()) tall += ring()[static_cast<size_t>(from) % ring().size()].y;
+    if (from != 0 && !ring().empty() && !early) tall += ring()[static_cast<size_t>(from) % ring().size()].y;
     if (bar.shown == 3) tall = (baseSize + lineSpacing) * maxLines;
     if (boxHeight >= tall) return;
     if (!bar.keepDepth) canvas.setDepth(1);
@@ -398,13 +369,14 @@ void Text::drawScrollBar(int alpha, int boxHeight, int boxTop) {
     const int16_t track = static_cast<int16_t>(bar.height != 0 ? bar.height : boxHeight);
     int16_t thumb = static_cast<int16_t>(static_cast<int>(static_cast<float>(track) / static_cast<float>(tall) * static_cast<float>(track)));
     thumb = std::min(thumb, track);
-    if (thumb < screen * 22 / 1280) thumb = static_cast<int16_t>(screen * 22 / 1280);
+    const int least = (early ? 20 : 22) * screen / 1280;
+    if (thumb < least) thumb = static_cast<int16_t>(least);
     if (from == 0) return;
 
     const float at = scrollPixels();
     const float free = static_cast<float>(track - thumb);
-    const float offset = fromY == 0.0f || fromY < at ? free : free * at / fromY;
-    const int16_t left = static_cast<int16_t>((bar.atScreenEdge ? screen - wide : x + width) + bar.x);
+    const float offset = fromY == 0.0f || (fromY < at && !early) ? free : free * at / fromY;
+    const int16_t left = static_cast<int16_t>((bar.atScreenEdge ? screen - wide : x + width) + (bar.atScreenEdge && early ? 0 : bar.x));
     const int16_t top = static_cast<int16_t>(boxTop + bar.y);
     if (bar.shown == 1) {
         canvas.fillRectAtTask(static_cast<float>(left + (wide - 4) / 2), static_cast<float>(top + 4), 4.0f, static_cast<float>(track - 8),
@@ -413,6 +385,10 @@ void Text::drawScrollBar(int alpha, int boxHeight, int boxTop) {
         int a = alpha;
         float w = static_cast<float>(wide);
         drawBar(*this, a, w);
+    } else if (bar.shown > 0 && early) {
+        const uint32_t dark = dimmedAtMost(0x50000000, static_cast<uint32_t>(alpha)), light = dimmedAtMost(0x40ffffff, static_cast<uint32_t>(alpha));
+        canvas.fillRectAtTask(left, top, 10.0f, track, {dark, 0, dark, 0}, kModeNormal);
+        canvas.fillRectAtTask(static_cast<float>(left + 10), top, 10.0f, track, {0xffffff, light, 0, light}, kModeNormal);
     } else if (bar.shown > 0) {
         const uint32_t none = bar.groove & 0xffffff, some = withAlpha(none, static_cast<uint32_t>(alpha * 0x40 / 0xff));
         const float half = static_cast<float>(wide / 2);
@@ -473,23 +449,6 @@ void Text::drawVertical(int alpha, bool lively) {
 
 // ---- Drawing a line ----
 
-struct Text::Pen {
-    TextLine& line;
-    const TextGlyph* first;
-    int count;      // glyphs of the line
-    int index = 0;  // of the one drawn
-    int alpha = 0, strength = 0;
-    bool lively = true, vertical = false;
-    int top = 0;
-    const TextFont* font = nullptr;
-    // Two digits side by side in vertical text: where the second begins, and the width of both.
-    int pairX = 0, pairWidth = 0;
-    // Where the character goes and what of the font's picture it is.
-    float x = 0, y = 0, width = 0, height = 0, u = 0, v = 0, sourceWidth = 0, sourceHeight = 0, slant = kUpright;
-
-    const TextGlyph& glyph() const { return first[index]; }
-};
-
 void Text::drawLine(TextLine& l, int alpha, bool lively) {
     drawLineOf(l, alpha, lively, services_.fonts->rules().vertical && l.family == 1);
 }
@@ -498,6 +457,7 @@ void Text::drawLineOf(TextLine& l, int alpha, bool lively, bool vertical) {
     const TextGlyph* g = glyphs(l);
     const int n = l.glyphs;
     if (g == nullptr || l.width == 0 || n == 0 || alpha == 0) return;
+    if (services_.fonts->rules().early) return drawLineEarly(l, alpha, lively);
     const FontStore& store = *services_.fonts;
     const TextDrawRules& rules = store.rules();
 

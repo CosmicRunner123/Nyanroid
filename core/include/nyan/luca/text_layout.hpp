@@ -39,7 +39,9 @@ struct TextFont {
     const Texture* sheet = nullptr;  // +0x50020: their picture; FontStore sets it, none while it is not loaded
 
     // A whole info file, as Kanon.exe 0x1400f1710 / CARTAGRA.exe 0x140149740 read it. Throws nyan::Error on bad data.
-    static TextFont read(ByteSpan info, int id);
+    // `early`: the form of LITBUS_WIN32.exe 0x4456a0, see FontInfo; `columns` is 0 until the picture is there.
+    static TextFont read(ByteSpan info, int id, bool early = false);
+    bool early = false;           // spaces are half as wide as the size
 
     // Kanon.exe 0x1400fac80. `language` (not -1 here) decides how wide a space is, unless `space` says it.
     int advanceOf(char32_t ch, int language, int space = 0) const;
@@ -82,6 +84,13 @@ private:
     std::array<std::vector<TextFont>, kLists> lists_;
 };
 
+// The same of LITBUS_WIN32.exe (0x44b2b0; text_layout_early.cpp): Latin letters by a table, everything else by simple rules.
+int earlyKerning(char32_t left, char32_t right, int size);
+// Its tables of characters: what one is, and how strongly it refuses to begin or end a line (0x42dbc0, 0x4735f0).
+int earlyCharClass(char32_t c);
+int earlyLineStart(char32_t c);
+int earlyLineEnd(char32_t c);
+
 // A placed character. Field order and types are those of the exes (0x1c bytes), which makes comparing them easy.
 struct TextGlyph {
     uint32_t colour = 0;   // 0xAABBGGRR
@@ -107,6 +116,9 @@ struct TextGlyph {
     static constexpr int8_t kRaiseTop = 0x7e, kRaiseMiddle = 0x7f;
     static constexpr uint8_t kPalette = 0x3f, kKeep = 0x40, kBreak = 0x80;
     static constexpr uint8_t kItalic = 1, kNoSpaceAfter = 2;
+    // The number of the keyword the glyph belongs to ($K of LITBUS_WIN32.exe, its glyph +0xe); 0 = none. The bytes are free there.
+    int keyword() const { return static_cast<int16_t>(underline | unused << 8); }
+    void setKeyword(int number) { underline = static_cast<uint8_t>(number), unused = static_cast<uint8_t>(number >> 8); }
     static constexpr uint8_t kSideways = 4;  // vertical text: one of a group of digits that stands upright in one cell
 };
 static_assert(sizeof(TextGlyph) == 0x1c);
@@ -146,6 +158,7 @@ struct TextLine {
     int8_t spacing = 0;         // +0x23
     int8_t rubyHeight = 0;      // +0x24
     int8_t language = 0;        // +0x25
+    int8_t smallAt = 0;         // LITBUS_WIN32.exe +0x41: where the smaller characters of the line stand: 0 bottom, 1 top, 2 middle
     int8_t underlineOffset = 0; // +0x26: moves the lines of $L up or down
     uint8_t lowLineBlank = 1;   // +0x27: cText +0x39d
     std::array<int32_t, 4> user{};  // +0x28: its owner's numbers (the log: voice, entry, read before)
@@ -251,7 +264,12 @@ public:
     bool partPending = false;        // +0x3a9: a $w that ended the text before belongs to the next line
     int8_t underlineOffset = 0;      // +0x558: for the lines of $L
 
+    // LITBUS_WIN32.exe only:
+    bool iconsTakeNoSpace = false;   // its +0x270 (0xf5e904): no space behind ! and ? in front of a character that is an icon
+    int face = 0;                    // the setting 0x88e538: 1 (round Gothic) does not move the dashes of a name together
+
     // --- what the layout keeps between calls ---
+    int8_t smallAt = 0;              // LITBUS_WIN32.exe +0x208: $SU, $SD, $SM
     uint32_t colour = 0xffffffff;    // +0x58
     int widest = 0;                  // +0x6c
     int size = 0;                    // +0x80: of the text now, 0 = baseSize
@@ -318,9 +336,12 @@ public:
 
 private:
     friend class TextLayoutRun;
+    friend class EarlyLayoutRun;  // text_layout_early.cpp
+    int layoutEarly(std::u16string_view text, int more);
     friend class MessageLog;  // wanted by others: it lays out its entries in one text and moves the lines into another (Kanon.exe 0x14003a740)
     friend class TextReveal;
     friend class MessageWin;  // wanted by others: 0x1401dc400 sets its name lines back with resetLine (Kanon.exe 0x140175b10)
+    friend class EarlyMessageWin;
 
     struct Squeeze {  // Kanon.exe 0x14109e170: a glyph that may give way when the line is too long
         int16_t glyph, amount, width;
@@ -418,6 +439,10 @@ private:
         int count = 0;   // of its characters
         int bases = 0;   // characters it stands above
     };
+
+    void startEarly(int firstLine, int speed);  // text_reveal_early.cpp, for LITBUS_WIN32.exe
+    void stepEarly(double frames);
+    bool finishEarly();
 
     TextLine& line(int n) const;
     int visible(const TextLine& line) const;

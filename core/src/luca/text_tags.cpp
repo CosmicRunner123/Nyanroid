@@ -77,6 +77,7 @@ constexpr std::u16string_view kMovedSigns = u"\u221a\u2220\u2229\u222a\u222b\u22
 
 struct KanaKanji {
     std::array<bool, 0x10000> has{};
+    std::array<bool, 0x10000> full{};  // any code of two bytes
 
     KanaKanji() {
         std::string utf8, back;
@@ -94,10 +95,19 @@ struct KanaKanji {
             if (back.size() != 2) continue;
             const int code = (static_cast<uint8_t>(back[0]) << 8) | static_cast<uint8_t>(back[1]);
             has[static_cast<size_t>(c)] = code > 0x829a && code < 0xeb00;
+            full[static_cast<size_t>(c)] = code < 0xeb00;
         }
-        for (char16_t c : kMovedSigns) has[c] = true;
+        for (char16_t c : kMovedSigns) has[c] = full[c] = true;
+        // The table of LITBUS_WIN32.exe has the signs of the old standard where Windows has others.
+        for (char16_t c : {0x00a2, 0x00a3, 0x00ac, 0x2016, 0x2212}) full[c] = true;
+        for (char16_t c : {0x2225, 0xff0d, 0xffe0, 0xffe1, 0xffe2}) full[c] = false;
     }
 };
+
+const KanaKanji& twoBytes() {
+    static const auto set = std::make_unique<const KanaKanji>();
+    return *set;
+}
 
 bool isDigit(char16_t c) { return c >= u'0' && c <= u'9'; }
 
@@ -153,15 +163,22 @@ TextRules TextRules::summerPockets() {
 // guess: everything else is as in Kanon.exe (not checked in LOOPERS.exe).
 TextRules TextRules::loopers() { return kanon(); }
 
+// LITBUS_WIN32.exe 0x475630 (layout), 0x44b2b0 (kerning), 0x474d30 (names and values), 0x4d3680 (reveal).
+TextRules TextRules::littleBusters() {
+    TextRules r;
+    r.early = true;
+    return r;
+}
+
 TextRules textRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::LittleBusters: return TextRules::littleBusters();
         case LucaGame::Cartagra: return TextRules::cartagra();
         case LucaGame::Lunaria: return TextRules::lunaria();
         case LucaGame::Air: return TextRules::air();
         case LucaGame::SummerPocketsRB: return TextRules::summerPockets();
         case LucaGame::Loopers: return TextRules::loopers();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return TextRules::kanon();
@@ -190,9 +207,10 @@ bool isFullAlnum(char32_t c) {
 }
 
 bool isKanaOrKanji(char32_t c) {
-    static const auto set = std::make_unique<const KanaKanji>();
-    return c < 0x10000 && set->has[c];
+    return c < 0x10000 && twoBytes().has[c];
 }
+
+bool isFullWidthEarly(char32_t c) { return c < 0x10000 && twoBytes().full[c]; }
 
 // --- the reader ---
 
@@ -383,6 +401,7 @@ std::u16string numberText(int32_t value, NumberForm form) {
 // --- filling in ---
 
 std::u16string fillText(std::u16string_view text, const TextFill& fill) {
+    if (fill.rules.early) return fillTextEarly(text, fill);
     constexpr size_t kRoom = 4096;
     std::u16string out;
     size_t pos = 0, kept = 0;  // kept: from here on nothing has been copied yet

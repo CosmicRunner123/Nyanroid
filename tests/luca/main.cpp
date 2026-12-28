@@ -13,6 +13,8 @@ void scriptTests();
 void scriptEarlyTests();
 void soundTests();
 void textTests();
+void earlyTextTests();
+void earlyWindowTests();
 void texturesTests();
 void platformTests();
 void thumbnailTests();
@@ -56,6 +58,8 @@ int main() {
     luca_tests::scriptEarlyTests();
     luca_tests::soundTests();
     luca_tests::textTests();
+    luca_tests::earlyTextTests();
+    luca_tests::earlyWindowTests();
     luca_tests::texturesTests();
     luca_tests::platformTests();
     luca_tests::thumbnailTests();

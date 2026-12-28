@@ -47,7 +47,7 @@ public:
         int firstLine = -1;               // +0x2cc: the line that stands at the top at the end; -1 = as many as fit
         int width = 0;                    // +0x2d0: 0 = a 64th of the screen
         int radius = 0;                   // +0x2d4: of the thumb's corners, 0 = 4 (8 on larger screens)
-        int shine = 0x80;                 // +0x2d8
+        int shine = 0x80;                 // +0x2d8; LITBUS_WIN32.exe always 0xb4
         bool keepDepth = false;           // +0x2dc
         bool atScreenEdge = false;        // +0x2de
         float touchX = 16.0f, touchY = 32.0f;  // +0x3cc, +0x3d0: how much larger the place to touch is, at 1280 pixels
@@ -117,6 +117,9 @@ public:
     // The first line from which on all the rest fits into the box less `extra`; 0 = everything fits. 0x1401719a0.
     int firstLineToFit(int extra = 0) const;
 
+    // The number of the keyword ($K) at a place on the screen, 0 = none. Only LITBUS_WIN32.exe, 0x47d050.
+    int keywordAt(float x, float y) const;
+
     // Scrolls at once until height y of the text stands at the top. Kanon.exe 0x140170480.
     void scrollTo(float y);
 
@@ -158,6 +161,10 @@ private:
     void placeUpright(Pen& pen);
     void placeBelow(Pen& pen);
     void paint(const Pen& pen);
+    // early_text_draw.cpp, for LITBUS_WIN32.exe
+    void drawLineEarly(TextLine& line, int alpha, bool lively);
+    void placeEarly(Pen& pen);
+    void paintEarly(const Pen& pen);
     void paintIcon(const Pen& pen);
     void underline(TextLine& line, int alpha, int top, bool vertical);
 
