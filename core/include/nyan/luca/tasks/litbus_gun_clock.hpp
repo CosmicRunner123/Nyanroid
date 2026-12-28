@@ -82,7 +82,7 @@ private:
     void showSight();        // its second half
     void showHour(int n);    // 0x5eb610
     void appear();           // 0x5ea8c0
-    void comeOut(int n);
+    void comeOut(int n, int drawn);
     void shoot();
     void hitLands();
     bool anythingLeft() const;
