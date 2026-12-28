@@ -209,7 +209,7 @@ namespace {
 
 constexpr float kQuarter = 1.5707963705062866f;  // 0x3fc90fdb
 constexpr int kTurnFrames = 15, kStepFrames = 16;
-constexpr float kHurriedTurn = 1.5f, kHurriedStep = 2.6666944f;  // 0x3fc00000, 0x402ab021
+constexpr float kHurriedTurn = 1.5f, kHurriedStep = 2.667f;  // 0x3fc00000, 0x402ab021
 constexpr int kRestsMs = 200;                                    // 0x7bf9c0: so long a finger lies there before the player goes
 constexpr float kStill = 0.6f;                                   // 0x7bf540
 constexpr int kMapSheet = 0x63b2, kBadges = 0x63b3, kFrame = 0x6396, kHearts = 0x6398, kBar = 0x6399;
@@ -223,6 +223,7 @@ constexpr int kOwnView = 0xe1, kBlack = 65001;
 
 LitbusLb::LitbusLb(Engine& engine) : LitbusEffect(engine), list_(engine), render_(engine) {
     commandsInOrder = stopsLooks = true;  // +0x9ea, +0x9eb: 0x5d6a00
+    stepsItself(atX_), stepsItself(atY_), stepsItself(turned_);
     atX_.skips = atY_.skips = turned_.skips = true;
 }
 
@@ -339,7 +340,8 @@ bool LitbusLb::stopsFor(Answer answer) {
 // ---- the picture
 
 void LitbusLb::onStart() {
-    visible = true;
+    takesInput = true;  // 0x5d72ca: the keys are the maze's, not the story's
+    engine_.tasks->findActive();
     map_ = arrow_ = frame_ = hearts_ = nullptr;
     MessageWin& window = engine_.messageWin();
     if (window.startedWithParents() && isThere(window.window)) window.close(-1, false);
@@ -466,9 +468,9 @@ void LitbusLb::draw(DrawStep step) {
         const int quarters = variable(kStrength);
         std::vector<maze::MapPiece> pieces;
         for (int i = 0; i < 5; ++i) {
-            const int y = 0x104 + i * 0x2e;
-            pieces.push_back({48, y, tables().hearts[0], colour});
-            if (const maze::Cut over = maze::heartOver(i, quarters, tables().hearts[1]); over[2] != 0) pieces.push_back({48, y, over, colour});
+            const int x = 0x104 + i * 0x2e;  // a row: x in xmm2, y in xmm3 (0x5da6a6, 0x468430)
+            pieces.push_back({x, 48, tables().hearts[0], colour});
+            if (const maze::Cut over = maze::heartOver(i, quarters, tables().hearts[1]); over[2] != 0) pieces.push_back({x, 48, over, colour});
         }
         drawCells(*hearts_, pieces);
     }
@@ -477,7 +479,7 @@ void LitbusLb::draw(DrawStep step) {
     const maze::Cut& cut = tables().sheet[static_cast<size_t>(maze::Tables::kArrow + (variable(maze::kDirection) & 3))];
     arrow_->setSource(static_cast<float>(cut[0]), static_cast<float>(cut[1]), static_cast<float>(cut[2]), static_cast<float>(cut[3]));
     arrow_->setPlace(0x3a5 + x_ * 16, (y_ + 4) * 16);
-    arrow_->drawPlain(focused() ? maze::arrowAlpha(static_cast<int>(clock() - arrowFrom_)) : 255);
+    arrow_->drawPlain(hasFocus() ? maze::arrowAlpha(static_cast<int>(clock() - arrowFrom_)) : 255);
 }
 
 // ---- the player's wishes
@@ -504,10 +506,13 @@ LitbusLb::After LitbusLb::askBack(bool wholeWay) {
     dialog.shadeAtOnce(engine_.style->pageShade);
     if (wholeWay) {
         dialog.reserved4234 = true;
-        FixedText text = FixedText::AskBackToChoice;
-        if ((engine_.style->jumpsTo & 2) != 0 && s.undoIsScenarioStart())
-            text = s.context().undoPending == 0 || s.undo.count < 1 ? FixedText::AskToChapterStart : FixedText::AskBackToChapter;
-        dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
+        if ((engine_.style->jumpsTo & 2) != 0 && s.undoIsScenarioStart()) {
+            const bool toStart = s.context().undoPending == 0 || s.undo.count < 1;
+            dialog.ask(Dialog::kQuestion, dialog.fixedText(toStart ? FixedText::AskToChapterStart : FixedText::AskBackToChapter), -1, 0);
+        } else {
+            const auto& at = little_busters::kMazeAskJumpBack;
+            dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, {at[0], at[1], 0}), -1, 0);
+        }
     } else {
         const auto& at = little_busters::kMazeAskRewind;
         dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, {at[0], at[1], 0}), -1, 0);
@@ -723,7 +728,7 @@ LitbusLb::After LitbusLb::stand() {
         if (!pointers.down()) touched_ = -1;
         return After::Loop;
     };
-    if (!focused() || s.context().notAtEnd) {
+    if (!hasFocus() || s.context().notAtEnd) {  // 0x5d8022
         restartArrow(kTurnFrames);
         return rest();
     }

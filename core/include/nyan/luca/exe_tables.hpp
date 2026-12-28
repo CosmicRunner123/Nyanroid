@@ -115,7 +115,8 @@ constexpr ExeTable kMazeStartLetters{0x80c0a0, "hhhh", 9};   // by 0x5e0550
 constexpr ExeTable kMazeFloorWays{0x897b00, "iiii", 4};      // the way of a floor's picture, by the floor & 3: 0x5dd4b0
 constexpr ExeTable kMazeFloorZooms{0x897ae0, "ff", 4};
 constexpr uint64_t kMazeAgainOrEnd = 0x7b9308;               // the two rows of the question at the end, 0x5de410
-constexpr uint64_t kMazeAskRewind[2] = {0x7b8d30, 0x7b8d18};
+constexpr uint64_t kMazeAskRewind[2] = {0x7b8d30, 0x7b8d18};   // Japanese, English: 0x5d85c3
+constexpr uint64_t kMazeAskJumpBack[2] = {0x795d24, 0x7b8d58};  // the English one is not the message window's: 0x5d84b8
 constexpr ExeTable kMazeOrder{0x7b9640, "ii", 64};           // four directions of sixteen dx, dy. By 0x5e2940
 constexpr ExeTable kMazeCells{0x8976d0, "i", 260};           // x + 20 y of cell n. By 0x5d6a00
 constexpr ExeTable kMazeWalls{0x76a2e0, "i", 16};            // where the rectangles for the open sides 0..15 are, 0 = none. By 0x5e1da0
