@@ -282,7 +282,7 @@ void LitbusWorldAnihilation::onStateRestored() {
 namespace {
 
 constexpr int kGround = 0x658b, kBurst = 0xd4, kWall = 0x658e, kWallBelow = 0x658d;
-constexpr int kRoom = 0x6591, kBlackScene = 65001, kEmptyScene = 0xf0;
+constexpr int kRoom = 0x6591, kBlackScene = 65001, kStatue = 0xf0;
 
 }  // namespace
 
@@ -331,11 +331,11 @@ void LitbusSekizou::startFromScript(ScriptVm& script) {
     if (state == 30) {
         kept_ = false;
         if (startedWithParents()) {
-            scene(kEmptyScene, 1);
+            scene(kStatue, 1);
             goOn();
             end();
         } else {
-            recordOnly(kEmptyScene);
+            recordOnly(kStatue);
             clearRecords(1, 0);
         }
         return;
@@ -478,7 +478,7 @@ void LitbusSekizou::main() {
                     sway(*below_, 6.0f, true);
                 }
                 if (stateOf(white_) == Fader<int>::Falling) break;
-                scene(kEmptyScene, 1);
+                scene(kStatue, 1);
                 goOn();
                 kept_ = false;
                 return;
@@ -544,28 +544,33 @@ void LitbusFlight::begin(int width, int height, int64_t now) {
     }
 }
 
+int LitbusFlight::show(Engine& engine, Image& picture, const std::array<Point, 4>& way, float t, int brightness) {
+    const float t2 = t * t, t3 = t2 * t;
+    const std::array<float, 4> share{(t2 * 3.0f - t3 - t * 3.0f + 1.0f) / 6.0f, (t3 * 3.0f - t2 * 6.0f + 4.0f) / 6.0f,
+                                     (t2 * 3.0f - t3 * 3.0f + t * 3.0f + 1.0f) / 6.0f, t3 / 6.0f};
+    Point sum;
+    for (size_t k = 0; k < share.size(); ++k) {
+        sum.x += way[k].x * share[k];
+        sum.y += way[k].y * share[k];
+        sum.z += way[k].z * share[k];
+    }
+    const int near = std::clamp(static_cast<int>(sum.z) + 300, 0, 600);
+    const float away = 400.0f - sum.z;
+    const int x = engine.width / 2 - static_cast<int>(sum.x * -800.0f / away) * engine.width / 800;
+    const int y = engine.height / 2 - static_cast<int>(sum.y * -700.0f / away) * engine.height / 600;
+    const auto sized = [near](int whole) { return whole * near * 3 / 4 / 600 + whole / 4; };
+    picture.setSize(sized(picture.canvasWidth()), sized(picture.canvasHeight()));
+    picture.setPlace(real(x) - real(static_cast<int>(picture.width) / 2), real(y) - real(static_cast<int>(picture.height) / 2));
+    picture.drawPlain((near * 55 / 600 + 200) * brightness / 255);
+    return near;
+}
+
 void LitbusFlight::draw(Engine& engine, Image& picture, int64_t now) {
     for (size_t i = 0; i < points_.size(); ++i) {
         const auto& points = points_[i];
-        const float t = real(static_cast<int>((now - since_[i]) * 1000 / period_[i])) / 1000.0f;
-        const float t2 = t * t, t3 = t2 * t;
-        const std::array<float, 4> share{(t2 * 3.0f - t3 - t * 3.0f + 1.0f) / 6.0f, (t3 * 3.0f - t2 * 6.0f + 4.0f) / 6.0f,
-                                         (t2 * 3.0f - t3 * 3.0f + t * 3.0f + 1.0f) / 6.0f, t3 / 6.0f};
-        Point sum;
-        for (size_t k = 0; k < share.size(); ++k) {
-            const Point& point = points[(static_cast<size_t>(std::max(at_[i], 0)) + k) % points.size()];
-            sum.x += point.x * share[k];
-            sum.y += point.y * share[k];
-            sum.z += point.z * share[k];
-        }
-        const int near = std::clamp(static_cast<int>(sum.z) + 300, 0, 600);
-        const float away = 400.0f - sum.z;
-        const int x = engine.width / 2 - static_cast<int>(sum.x * -800.0f / away) * engine.width / 800;
-        const int y = engine.height / 2 - static_cast<int>(sum.y * -700.0f / away) * engine.height / 600;
-        const auto sized = [near](int whole) { return whole * near * 3 / 4 / 600 + whole / 4; };
-        picture.setSize(sized(picture.canvasWidth()), sized(picture.canvasHeight()));
-        picture.setPlace(real(x) - real(static_cast<int>(picture.width) / 2), real(y) - real(static_cast<int>(picture.height) / 2));
-        picture.drawPlain(near * 55 / 600 + 200);
+        std::array<Point, 4> way;
+        for (size_t k = 0; k < way.size(); ++k) way[k] = points[(static_cast<size_t>(std::max(at_[i], 0)) + k) % points.size()];
+        show(engine, picture, way, real(static_cast<int>((now - since_[i]) * 1000 / period_[i])) / 1000.0f, 255);
         if (now - since_[i] >= period_[i]) {
             if (++at_[i] >= kPoints) at_[i] = 0;
             since_[i] = now;
@@ -689,7 +694,7 @@ void LitbusHamon::main() {
     goOn();
 }
 
-void LitbusHamon::circle(float x, float y, float radius, uint32_t colour) const {
+void LitbusEffect::circle(float x, float y, float radius, uint32_t colour) const {
     const int lines = std::max(static_cast<int>(radius * kPi * 0.25f), 16);
     float lastX = x + radius, lastY = y;
     for (int i = 1; i <= lines; ++i) {
@@ -1005,6 +1010,86 @@ void LitbusDensen::draw(DrawStep drawStep) {
     if (drawStep != DrawStep::Scene) return;
     list_.draw();
     plate(kWhite, std::min(valueOf(white_), 255));
+}
+
+// ---- cSayaLtB
+
+namespace {
+
+constexpr int kSpeck = 26011, kSpeckGround = 60029, kSpeckSound = 202000;
+// 0x602ad0: the way of the one speck. The exe has 32 points and draws new ones later; the scene is over before the eighth.
+constexpr std::array<LitbusFlight::Point, 11> kSpeckWay{{{139, -251, -309}, {43, 270, 227}, {172, 359, 147}, {-372, -300, 200},
+                                                         {11, 9, -142}, {372, 300, -400}, {-356, 78, -147}, {41, 278, -296},
+                                                         {-349, 8, 206}, {221, 219, -177}, {230, -85, -203}}};
+constexpr int kRingFrames = 39;
+
+}  // namespace
+
+LitbusSaya::LitbusSaya(Engine& engine) : LitbusEffect(engine), list_(engine) { speckAlpha_.skips = true; }
+
+void LitbusSaya::startFromScript(ScriptVm&) {
+    if (!startedWithParents()) start();
+    hold();
+}
+
+void LitbusSaya::listFiles(FileList& list) {
+    for (const int id : {kSpeck, kSpeckGround}) list.add(FileKind::Images, id);
+}
+
+void LitbusSaya::onStart() {
+    if (!engine_.messageWin().startedWithParents()) engine_.messageWin().start();
+    drawn_ = false;
+    ring_ = {};
+    dark_ = 0;
+}
+
+void LitbusSaya::main() {
+    at_ = 0;
+    since_ = milliseconds();
+    period_ = 1250;
+    speckAlpha_.put(255);
+    speck_ = &open(list_, kSpeck);
+    speck_->params.mode = kModeAdd;
+    engine_.screen().showPicture(kSpeckGround, 60);
+    drawn_ = true;
+    while (screenChanges()) Fiber::yield();
+    for (int left = 331; left > 0; --left) Fiber::yield();
+    speckAlpha_.fall(60);
+    for (int left = 80; left > 0; --left) Fiber::yield();
+    while (++dark_ < kDarkens) Fiber::yield();
+    engine_.screen().showPicture(65001, 1);
+    do Fiber::yield();
+    while (screenChanges());
+    dark_ = 0;
+    Fiber::yield();
+    goOn();
+}
+
+void LitbusSaya::draw(DrawStep drawStep) {
+    if (drawStep != DrawStep::Scene || !drawn_) return;
+    list_.draw();
+    if (speck_ && speck_->stateNow() != -1) {
+        if (ring_.shown) {
+            const int alpha = ring_.frame <= 30 ? 255 : (kRingFrames - ring_.frame) * 255 / (kRingFrames - 30);
+            circle(real(ring_.x), real(ring_.y), real(ring_.frame) * 1.875f * 2.0f, static_cast<uint32_t>(std::min(alpha, 255)) << 24 | 0xa88f70);
+            if (++ring_.frame >= kRingFrames) ring_.shown = false;
+        }
+        const int64_t passed = milliseconds() - since_;
+        std::array<LitbusFlight::Point, 4> way;
+        for (size_t k = 0; k < way.size(); ++k) way[k] = kSpeckWay[(at_ + k) % kSpeckWay.size()];
+        const int near = LitbusFlight::show(engine_, *speck_, way, real(static_cast<int>(passed * 1000 / period_)) / 1000.0f, valueOf(speckAlpha_));
+        // A ring and a sound where it comes by, at each frame that it does.
+        if (near >= 200 && near <= 220) {
+            ring_ = {true, 0, static_cast<int>(speck_->place[0].x.value()), static_cast<int>(speck_->place[0].y.value())};
+            playSound(kSpeckSound);
+        }
+        if (passed >= period_) {
+            ++at_;
+            since_ = milliseconds();
+            period_ = 2500;
+        }
+    }
+    if (dark_ != 0) plate(kBlack, std::min(dark_ * 255 / kDarkens, 255));
 }
 
 }  // namespace nyan::luca

@@ -110,6 +110,7 @@ protected:
     bool changes(Fader<int>& fader) const;  // it rises or falls
     // One colour over the whole screen, 0x433b60.
     void plate(uint32_t rgb, int alpha) const;
+    void circle(float x, float y, float radius, uint32_t colour) const;  // its line, 0x430130
 
     // ---- sound and scene
     void playSound(int id);                 // one of the free channels, once, as loud as it is: in 0x5cf0a0

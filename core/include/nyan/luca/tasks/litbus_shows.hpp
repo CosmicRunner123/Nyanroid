@@ -103,10 +103,13 @@ public:
     void begin(int width, int height, int64_t now);
     void draw(Engine& engine, Image& picture, int64_t now);
 
-private:
     struct Point {
         float x = 0, y = 0, z = 0;
     };
+    // One light on its way between four points, 0 to 1. How near it is: 0 to 600.
+    static int show(Engine& engine, Image& picture, const std::array<Point, 4>& way, float t, int brightness);
+
+private:
     static constexpr int kGroups = 8, kPoints = 10;
     std::array<std::array<Point, kPoints>, kGroups> points_{};
     std::array<int, kGroups> at_{}, period_{};
@@ -138,7 +141,6 @@ private:
         Fader<int> alpha;
     };
     void addRing(const Ring& ring);              // 0x54ac40
-    void circle(float x, float y, float radius, uint32_t colour) const;  // 0x430130
 
     ImageList list_;
     Image* light_ = nullptr;  // +0x10fc
@@ -210,6 +212,35 @@ private:
     int64_t since_ = 0;                 // +0xd38
     int flash_ = 0;                     // +0xd40
     Fader<int> white_;                  // +0x2660
+};
+
+// One light that flies over a picture as over the game's title. class cSayaLtB.
+class LitbusSaya final : public LitbusEffect {
+public:
+    explicit LitbusSaya(Engine& engine);
+    void main() override;                             // 0x602040
+    void onStart() override;                          // 0x601fc0
+    void draw(DrawStep step) override;                // 0x602630, 0x602ea0
+    void listFiles(FileList& list) override;          // 0x601ef0
+    void startFromScript(ScriptVm& script) override;  // 0x567a40
+
+private:
+    static constexpr int kDarkens = 60;  // +0xd48
+    struct Ring {
+        bool shown = false;
+        int frame = 0;     // +0x1950
+        int x = 0, y = 0;  // +0x1a50, +0x1ad0
+    };
+
+    ImageList list_;             // +0xa58
+    Image* speck_ = nullptr;     // +0x194c
+    Fader<int> speckAlpha_;      // +0xb74
+    bool drawn_ = false;         // +0xb08
+    size_t at_ = 0;              // +0xbf0
+    int64_t since_ = 0;          // +0xc98
+    int period_ = 1250;          // +0xc78: ms
+    Ring ring_;
+    int dark_ = 0;               // +0xd44
 };
 
 }  // namespace nyan::luca

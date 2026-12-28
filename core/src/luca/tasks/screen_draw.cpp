@@ -376,6 +376,12 @@ bool Screen::oldSideMoves() {
 // Kanon.exe 0x1401ee160, CARTAGRA.exe 0x140252f20.
 void Screen::keepOldPicture(bool keepOld, bool toCapture) {
     if (transition.oldSide != kNone) return;
+    // LITBUS_WIN32.exe 0x4b59c0 tells the tasks here, before the old side is made (0x4724b0); the others do when the new pictures come.
+    if (rules_.early && static_cast<double>(toldAt) != engine_.clock->counter() && !engine_.script().jumping()) {
+        for (Task* task : engine_.tasks->all())
+            if (task->startedWithParents()) task->onPictureShown();
+        toldAt = static_cast<int32_t>(engine_.clock->counter());
+    }
     // Once a frame: tasks that leave with the old picture are not part of the new one any more.
     const double now = engine_.clock->counter();
     if (static_cast<double>(tasksHiddenAt) != now && engine_.script().jumpState != 1) {
