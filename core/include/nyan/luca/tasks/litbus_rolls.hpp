@@ -24,6 +24,7 @@ public:
     void onStart() override;                          // the first part of 0x55f720
     void afterFibers() override;                      // 0x560220, 0x5619b0, 0x563c20
     void onSleep() override { slept_ = true; }        // slot 47
+    bool rebuild() override { return Task::rebuild(); }  // a load leaves it alone
     void startFromScript(ScriptVm& script) override;  // 0x55f570
 
 protected:
@@ -172,6 +173,27 @@ private:
     Fader<int> white_;           // +0xcb4
     int32_t rest_ = 0;           // +0xc7c
     int32_t scene_ = 0;          // +0xd84
+};
+
+// The end of a chapter: lines that come and go over a sky that sinks, with a voice. class cSeen4003.
+class LitbusChapterEnd final : public LitbusEffect {
+public:
+    explicit LitbusChapterEnd(Engine& engine);
+    void prepareDraw() override;                      // 0x55b500
+    void onStart() override;                          // 0x55aad0
+    void main() override;                             // 0x55ab00
+    void afterFibers() override;                      // 0x5517c0
+    void draw(DrawStep step) override;                // 0x54d860
+    void listFiles(FileList& list) override;          // 0x55a9f0
+    void startFromScript(ScriptVm& script) override;  // 0x555c70
+
+private:
+    void hurryOn(Image& image);
+    void pass(int frames);
+
+    ImageList list_;     // +0xa58
+    int32_t line_ = 0;   // +0xb34
+    int32_t wait_ = 0;   // +0xb44: frames
 };
 
 }  // namespace nyan::luca

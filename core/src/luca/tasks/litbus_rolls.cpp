@@ -50,6 +50,7 @@ void LitbusRoll::startFromScript(ScriptVm& vm) {
     const int32_t number = vm.operands().i16(0);
     if (jumping()) return;
     number_ = number;
+    vm.running = false;
     hold();
     if (!startedWithParents()) start();
 }
@@ -739,6 +740,133 @@ void LitbusSceneRoll::onEnd() {
     goOn();
     stopMusic(0);
     giveBack();
+}
+
+// ---- Seen4003 -------------------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr int kSky = 149, kFirstLine = 25882, kSentences = 9;
+}  // namespace
+
+LitbusChapterEnd::LitbusChapterEnd(Engine& engine) : LitbusEffect(engine), list_(engine) {}
+
+void LitbusChapterEnd::listFiles(FileList& list) {
+    list.add(FileKind::Images, kSky);
+    for (int i = 0; i < kSentences; ++i) list.add(FileKind::Images, kFirstLine + 2 * i);
+}
+
+void LitbusChapterEnd::startFromScript(ScriptVm& vm) {
+    if (jumping()) return;
+    // The exe's script asks for the files long before (slot 60, 0x548d50): the sky's height has to be known at once.
+    if (!askForFiles(vm)) return;
+    vm.running = false;
+    hold();
+    if (!startedWithParents()) start();
+}
+
+void LitbusChapterEnd::onStart() { wait_ = line_ = 0; }
+
+// It can't be cut: while the player hurries, everything runs five times as fast.
+void LitbusChapterEnd::hurryOn(Image& image) {
+    image.alpha.delay = 0.0f;
+    image.wait = 0.0f;
+    if (image.alpha.edgeLength > 0.0f) image.alpha.edgeElapsed = std::min(image.alpha.edgeElapsed + real(frameStep() * 4), image.alpha.edgeLength);
+}
+
+void LitbusChapterEnd::pass(int frames) {
+    for (int gone = 0; gone < frames;) {
+        Fiber::yield();
+        gone += frameStep();
+        if (cut()) gone += frameStep() * 4;
+    }
+}
+
+void LitbusChapterEnd::main() {
+    constexpr int kLast = kSentences - 1;
+    constexpr int kVoice = 32379;
+    // How long a line stays, and what comes after it: ms, 0x7a1e70 and 0x7a1e50.
+    constexpr std::array<int, kLast> kStays = {4000, 3000, 3000, 3000, 3000, 3000, 3000, 0};
+    constexpr std::array<int, kLast> kPauses = {2000, 800, 800, 1600, 800, 800, 800, 0};
+    std::array<Image*, kSentences> lines{};
+    for (int i = 0; i < kSentences; ++i) lines[static_cast<size_t>(i)] = &open(list_, kFirstLine + 2 * i);
+    script().setRunMode(RunMarks::kNone);
+    Image& scene = engine_.screen().picture(0, 0);
+    recordPicture(0, 0, kSky, kUnset, kUnset);
+    drawRecords(0);
+    scene.setPlace(0.0f, real(height) - scene.height);
+    scene.move[0].kind = 10;
+    slideY(scene, 0, 3108);
+    pass(120);
+    engine_.messageWin().close(60, false);
+    pass(180);
+
+    for (bool goes = false;;) {  // +0x9fc: the line that stands goes, or the next one comes
+        Fiber::yield();
+        const bool hurries = cut();
+        if (hurries)
+            for (Image* line : lines) hurryOn(*line);
+        if (stillMoves(list_)) continue;
+        if (wait_ != 0) {
+            --wait_;
+            if (hurries) wait_ = std::max(wait_ - 4, 0);
+            continue;
+        }
+        if (!goes) {
+            for (int i = 0; i < line_; ++i) {
+                Image& line = *lines[static_cast<size_t>(i)];
+                if (!isThere(line) || line.alpha.state != Fader<int>::Falling) continue;
+                line.alpha.delay = 0.0f;
+                line.hide();
+            }
+            Image& line = *lines[static_cast<size_t>(line_)];
+            showAs(line, 60, 0, 0);
+            line.setPlace(Image::kMiddle, Image::kMiddle);
+            // The last two stand together.
+            const float y = line.place[0].y.value();
+            if (line_ == kLast - 1) {
+                line.place[0].y.put(y - 28.0f);
+                ++line_;
+                wait_ = 48;
+                continue;
+            }
+            if (line_ == kLast) line.place[0].y.put(y + 28.0f);
+            goes = true;
+            continue;
+        }
+        if (line_ >= kLast) break;
+        if (line_ == 0) {
+            SoundChannel::Request request;
+            request.id = kVoice;
+            engine_.sound->voice(0).play(request);
+        }
+        const size_t at = static_cast<size_t>(line_);
+        if (kStays[at] != 0) {
+            lines[at]->fadeOut(60);
+            lines[at]->alpha.delay = real(framesOf(kStays[at]));
+        }
+        wait_ = framesOf(kPauses[at]);
+        ++line_;
+        goes = false;
+    }
+    wait_ = 300;
+    while (wait_ > 0) {
+        Fiber::yield();
+        wait_ -= cut() ? 5 : 1;
+    }
+    fadeOutAll(list_, 60);
+    while (stillMoves(list_)) Fiber::yield();
+    goOn();
+}
+
+void LitbusChapterEnd::prepareDraw() {
+    Image& scene = engine_.screen().picture(0, 0);
+    if (slides(scene) && cut()) scene.move[0].elapsed += real(frameStep() * 4);
+}
+
+void LitbusChapterEnd::afterFibers() { languageKeyFocused(); }
+
+void LitbusChapterEnd::draw(DrawStep drawStep) {
+    if (drawStep == DrawStep::Scene) list_.draw();
 }
 
 }  // namespace nyan::luca

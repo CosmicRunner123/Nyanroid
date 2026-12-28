@@ -205,6 +205,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusMuscleCarnival>{}, "task::MuscleCarnival");
         own(std::type_identity<LitbusFinalKinniku>{}, "task::FinalKinniku");
         own(std::type_identity<LitbusDensen>{}, "task::Densen");
+        own(std::type_identity<LitbusChapterEnd>{}, "task::Seen4003");
         own(std::type_identity<LitbusNameRoll>{}, "task::ED00");
         own(std::type_identity<LitbusLineRoll>{}, "task::ED01");
         own(std::type_identity<LitbusSceneRoll>{}, "task::ED02", false);
