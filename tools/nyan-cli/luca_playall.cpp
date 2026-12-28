@@ -293,7 +293,7 @@ private:
             if (!set_.story && endless_.count(last_.script) && frames_ - newSince_ > 1500) return fresh();
             if (!set_.story && frames_ - newSince_ > kLongestRound) {
                 endless_.insert(last_.script);
-                fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
+                fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at) + ": " + engine_->whatRuns().substr(0, 300));
             }
             if (quiet > kGivesUpAfter) fail("gave up at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
         }
