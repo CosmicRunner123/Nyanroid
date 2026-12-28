@@ -121,6 +121,7 @@ constexpr Area kAreas[] = {
 };
 constexpr std::pair<std::string_view, nyan::luca::LucaGame> kGames[] = {
     {"Kanon", nyan::luca::LucaGame::Kanon}, {"Cartagra", nyan::luca::LucaGame::Cartagra}, {"Lunaria", nyan::luca::LucaGame::Lunaria},
+    {"LittleBusters", nyan::luca::LucaGame::LittleBusters},
     {"Air", nyan::luca::LucaGame::Air}, {"Loopers", nyan::luca::LucaGame::Loopers}, {"SummerPocketsRB", nyan::luca::LucaGame::SummerPocketsRB}};
 }  // namespace
 

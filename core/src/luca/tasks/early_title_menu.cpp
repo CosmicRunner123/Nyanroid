@@ -161,14 +161,12 @@ void EarlyTitleMenu::frameStartSecond() {
     if (startedWithParents() && lightsFly_) engine_.messageWin().runsDuring[1] = true;
 }
 
-// 0x541600, 0x5464b0.
+// 0x541600, 0x5464b0. Of its pages it ends only its own, not the save page and the options: a save is loaded from here, too.
 void EarlyTitleMenu::onEnd() {
     dropParts();
     for (auto& buttons : buttons_) buttons.clear();
     marks_ = bars_ = {};
     light_ = night_ = corner_ = newStart_ = nullptr;
-    engine_.saveLoad().end();
-    if (Task* options = engine_.findTask("task::ConfigWin")) options->end();
     cover_->end();
     capturedStep.reset();
 }

@@ -570,10 +570,10 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     if (which == LucaGame::Air) text(0x140495978, "opening");  // the first entry of the page of scenarios
     if (which == LucaGame::Loopers) text(0x14043fb88, "opening");
     if (which == LucaGame::SummerPocketsRB) text(0x1406fd928, "opening");
-    if (early) return;
+    if (early) text(0x79fb50, "opening"), text(0x79fb5c, "opening");
     // Two pictures of tone curves, by pointers to their names (texture_store.cpp): names that no picture has.
     constexpr uint64_t kNoName = 0x140001000;
-    for (const uint64_t at : {0x140497e10, 0x140507f30, 0x140490220, 0x140493720, 0x14043a0d0}) exe[at] = Out().i64(kNoName).i64(kNoName).data;
+    if (!early) for (const uint64_t at : {0x140497e10, 0x140507f30, 0x140490220, 0x140493720, 0x14043a0d0}) exe[at] = Out().i64(kNoName).i64(kNoName).data;
     // The dialogs' own texts (dialog_texts.cpp) lie close together, each at a multiple of four: any of them reads "Say".
     const auto texts = [&](uint64_t from, uint64_t to) {
         Bytes& all = exe[from];
@@ -586,8 +586,10 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         case LucaGame::Air: texts(0x140480000, 0x140482340); break;
         case LucaGame::SummerPocketsRB: texts(0x1406e0f00, 0x1406e5400); break;
         case LucaGame::Loopers: texts(0x140410800, 0x140412e00); break;
+        case LucaGame::LittleBusters: texts(0x794d00, 0x797000), texts(0x79a700, 0x79a800), texts(0x79b300, 0x79b380); break;
         default: break;
     }
+    if (early) return;
     // The options' texts (options_rows.cpp): a choice without one can't be chosen.
     const auto words = [&](const luca::OptionWords& of) {
         for (const uint32_t at : of.at) {
