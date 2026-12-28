@@ -48,10 +48,12 @@ void gameTaskTests() {
             // LITBUS_WIN32.exe's begin with 0 and go through states of their own.
             const bool early = which == LucaGame::LittleBusters;
             const bool wires = names[i] == "task::Densen";  // its number is the first of three pictures: two of them move in their own ways
+            // 0x554460: without a line it holds the story, and nobody lets it go.
+            const int shown = early && names[i] == "task::MojiKm9510" ? 3 : 0;
             s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? 0 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : endOf(names[i])).i16(0));
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : endOf(names[i])).i16(shown));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);
@@ -118,6 +120,8 @@ void gameTaskTests() {
                 for (int i = 0; i < 30; ++i) second.press(Key::Decide, 5);
                 return second.toTitle();
             };
+            // 0x55b750: its next line holds the story for good when it doesn't run. (Its scripts have no message between, so no save.)
+            if (name.ends_with("::Tnr")) continue;
             if (kept && !(second.toTitle() && second.quickLoad() && ends())) bad("doesn't end after loading", second);
             CHECK(second.noFaults(name + ", loaded"));
         }
