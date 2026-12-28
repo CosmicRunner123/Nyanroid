@@ -34,12 +34,26 @@ public:
     virtual bool battleAhead(Context& walker) { return walker.operands().i16() == 10; }
     // BT_ACCESSORY_SELECT (0x5164a0): a choice among the things a fighter owns.
     virtual void chooseAccessory(Context& /*context*/) {}
+    // The batting practice (tasks/litbus_practice.hpp); it sets itself here. Without it the three below answer nothing.
+    struct Practice {
+        virtual ~Practice() = default;
+        virtual void partyFunction(Context& context, int32_t day, int32_t light, int32_t part) = 0;
+        virtual void party(Context& context, int32_t day, int32_t light, int32_t part) = 0;
+        virtual bool partyAhead(Context& walker, int32_t day, int32_t light, int32_t part) = 0;
+    };
+    Practice* practice = nullptr;
     // PTFUNC with the function 0, in the main context alone (0x5c5210).
-    virtual void partyFunction(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
+    virtual void partyFunction(Context& context, int32_t day, int32_t light, int32_t part) {
+        if (practice) practice->partyFunction(context, day, light, part);
+    }
     // PT (0x595090). The frame's run has ended already.
-    virtual void party(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
-    // A look ahead comes to a PT (0x59b010). True: the walk ends here, but for the first value 20.
-    virtual bool partyAhead(Context& /*walker*/, int32_t first, int32_t /*second*/, int32_t /*third*/) { return first != 20; }
+    virtual void party(Context& context, int32_t day, int32_t light, int32_t part) {
+        if (practice) practice->party(context, day, light, part);
+    }
+    // A look ahead comes to a PT (0x59b010). True: the walk ends here, but for the day 20.
+    virtual bool partyAhead(Context& walker, int32_t day, int32_t light, int32_t part) {
+        return practice ? practice->partyAhead(walker, day, light, part) : day != 20;
+    }
     // GMFUNC: H function (0x515190).
     virtual void smallGame(Context& /*context*/) {}
     // LBFUNC: H function (0x515190).

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <span>
@@ -470,5 +471,11 @@ public:
 
     std::array<int, 24> spare{};
 };
+
+// 0x5c8620: what was won in an ability (0 to 6, -1 all) goes to it, and there is nothing to win any more. `who`: -1 everybody. On
+// the day 20 (variable 6003) only those who are there. A number below 0 is not booked, but it goes, too.
+using ReadVariable = std::function<int32_t(int)>;
+using WriteVariable = std::function<void(int, int32_t)>;
+void bookGains(const ReadVariable& read, const WriteVariable& write, const std::function<bool(int)>& present, int ability, int who);
 
 }  // namespace nyan::luca::practice

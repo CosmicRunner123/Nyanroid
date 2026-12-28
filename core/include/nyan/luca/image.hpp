@@ -124,6 +124,7 @@ public:
     // ---- showing and hiding
 
     Fader<int> alpha;                            // +0x10f8
+    bool standsStill = false;                    // LITBUS_WIN32.exe +0x46a and its task's +0x9e8: its moves and films wait
     bool visible = false;                        // +0x118c: between show() and hide()
     bool leaving = false;                        // +0x118d: fadeOut() was called
     bool neverDrawn = false;                     // +0x118f: a mask picture

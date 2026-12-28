@@ -96,4 +96,17 @@ void Field::stepCurtain(int frames) {
     }
 }
 
+void bookGains(const ReadVariable& read, const WriteVariable& write, const std::function<bool(int)>& present, int ability, int who) {
+    constexpr int kDay = 0x1773, kWon = 0x17bc, kHas = 0x1f6f, kPerAbility = 15;
+    const int first = who < 0 ? 0 : who, last = who < 0 ? kTeam - 1 : who;
+    for (int i = first; i <= last; ++i) {
+        if (read(kDay) == 20 && !present(i)) continue;
+        for (int a = ability < 0 ? 0 : ability; a <= (ability < 0 ? 6 : ability); ++a) {
+            const int won = kWon + i + kPerAbility * a, has = kHas + i + kPerAbility * a;
+            if (const int32_t points = read(won); points >= 0) write(has, read(has) + points);
+            write(won, 0);
+        }
+    }
+}
+
 }  // namespace nyan::luca::practice

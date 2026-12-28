@@ -5,6 +5,7 @@
 
 #include "check.hpp"
 #include "nyan/luca/litbus_practice_field.hpp"
+#include "nyan/luca/litbus_practice_menu.hpp"
 #include "nyan/luca/litbus_practice_scene.hpp"
 
 namespace luca_tests {
@@ -185,9 +186,97 @@ uint32_t play(int day, int part, uint32_t seed, int& throws, int& hits) {
     return sum;
 }
 
+// What was won goes to the abilities.
+void gains() {
+    Quiet host;
+    constexpr int kWon = 0x17bc, kHas = 0x1f6f, kDay = 0x1773;
+    const auto book = [&](int ability, int who) {
+        bookGains([&](int n) { return host.variable(n); }, [&](int n, int32_t v) { host.setVariable(n, v); }, [](int i) { return i == 3; }, ability, who);
+    };
+    host.values[kHas + 2 + 15] = 7;
+    host.values[kWon + 2 + 15] = 4;
+    host.values[kWon + 3 + 15] = -1;
+    book(1, 2);
+    CHECK_EQ(host.values[kHas + 2 + 15], 11);
+    CHECK_EQ(host.values[kWon + 2 + 15], 0);
+    CHECK_EQ(host.values[kWon + 3 + 15], -1);
+    host.values[kWon + 2 + 90] = 2;
+    host.values[kWon + 3 + 90] = 5;
+    host.values[kDay] = 20;  // only who is there
+    book(-1, -1);
+    CHECK_EQ(host.values[kHas + 2 + 90], 0);
+    CHECK_EQ(host.values[kWon + 2 + 90], 2);
+    CHECK_EQ(host.values[kHas + 3 + 90], 5);
+    CHECK_EQ(host.values[kHas + 3 + 15], 0);  // -1 is not booked, but goes
+    CHECK_EQ(host.values[kWon + 3 + 15], 0);
+}
+
+void menu() {
+    Menu menu;
+    menu.open();
+    CHECK_EQ(menu.current, 15);
+    const Menu::There all = [](int) { return true; };
+    menu.right(all);
+    CHECK_EQ(menu.current, 0);
+    menu.left(all);
+    CHECK_EQ(menu.current, 15);
+    menu.left(all);
+    CHECK_EQ(menu.current, 14);
+    CHECK(!menu.upOrDown(all));
+    menu.left(all);
+    CHECK_EQ(menu.current, 6);  // the row it was in last
+    CHECK(menu.upOrDown(all));
+    CHECK_EQ(menu.current, 13);
+    menu.right(all);
+    CHECK_EQ(menu.current, 14);
+    menu.left(all);
+    CHECK_EQ(menu.current, 13);
+    // One that is not there: the next, or else the one above or below it.
+    const Menu::There some = [](int i) { return i != 12 && i != 11; };
+    menu.left(some);
+    CHECK_EQ(menu.current, 5);
+    menu.left([](int i) { return i != 4; });
+    CHECK_EQ(menu.current, 3);
+
+    Quiet host;
+    RandomGenerator random(1);
+    uint32_t crt = 1;
+    Field field(host, random, crt);
+    field.cameraLength = 30;
+    menu.current = 6;
+    CHECK(menu.choose(field));
+    CHECK_EQ(field.target, 22);
+    CHECK_EQ(field.cameraCount, 30);
+    CHECK(field.ownCamera);
+    menu.current = Menu::kFree;
+    CHECK(!menu.choose(field));
+    CHECK(!field.ownCamera);
+    CHECK_EQ(menu.marks[6], 0);
+    CHECK_EQ(menu.marks[13], 1);
+
+    field.held = true;
+    Menu::Look look = menu.look(Menu::kHold, field);
+    CHECK(look.shown && look.active);
+    CHECK_EQ(look.plain.v, 0x80);
+    CHECK_EQ(look.lit.u, 0x80);
+    field.flag91 = true;
+    look = menu.look(Menu::kEnd, field);
+    CHECK(!look.active);
+    CHECK_EQ(look.plain.u, 0x100);
+    CHECK_EQ(look.plain.v, 0x40);
+
+    CHECK_EQ(Menu::glow(-3, 0), 255);
+    CHECK_EQ(Menu::glow(0, 0), 255);
+    CHECK_EQ(Menu::glow(30, 0), 1);
+    CHECK_EQ(Menu::glow(0, 4), 255);
+    CHECK_EQ(Menu::glow(0, 3), 128);
+}
+
 }  // namespace
 
 void litbusPracticeTests() {
+    gains();
+    menu();
     Quiet host;
     RandomGenerator random(1);
     uint32_t crt = 1;

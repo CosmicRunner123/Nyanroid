@@ -246,6 +246,7 @@ add_library(nyan_core STATIC
   src/luca/litbus_practice_ball.cpp
   src/luca/litbus_practice_field.cpp
   src/luca/litbus_practice_lines.cpp
+  src/luca/litbus_practice_menu.cpp
   src/luca/litbus_practice_notices.cpp
   src/luca/litbus_practice_page.cpp
   src/luca/litbus_practice_scene.cpp
@@ -295,6 +296,8 @@ add_library(nyan_core STATIC
   src/luca/tasks/litbus_notices.cpp
   src/luca/tasks/litbus_layers.cpp
   src/luca/tasks/litbus_scenes.cpp
+  src/luca/tasks/litbus_practice.cpp
+  src/luca/tasks/litbus_practice_growth.cpp
   src/luca/tasks/litbus_rolls.cpp
   src/luca/tasks/litbus_shows.cpp
   src/luca/tasks/litbus_states.cpp
