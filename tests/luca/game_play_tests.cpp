@@ -95,14 +95,22 @@ void effectSaveTest(LucaGame which) {
     move.u8(0).u8(0).u8(0);
     if (game.dialect.wideMoveWay) move.i16(1);  // its ways are bits, and none of them is no move
     else move.u8(0);
-    code.add(Op::MOVE, move.i16(60).f32(300.0f).f32(80.0f).i16(0));
-    code.add(Op::SHAKE, shake.u8(0).u8(0).i16(50).i16(3).i16(20).i16(10).u8(0).i16(0).u8(1).i16(0).u8(-1).u8(0));
-    code.add(Op::SCALE, scale.u8(0).u8(0).i16(70).f32(1.5f).f32(1.5f).u8(0).u8(0).i16(0).i16(0).i16(0).u8(0).u8(0).u8(0));
-    code.add(Op::FADE, fade.u8(0).u8(0).u8(128).i16(80).u8(0).u8(0).i16(0).u8(0).u8(0));
-    quake.u8(0).u8(0).u8(1).i16(60);
-    if (game.dialect.quakeFloats) quake.f32(8.0f).u8(0).u8(1).u8(1).f32(0.0f).u8(-1);
-    else quake.i16(0x4800).u8(0).u8(1).u8(1).i16(0);  // half floats
-    code.add(Op::QUAKE, quake);
+    if (which == LucaGame::LittleBusters) {  // whole numbers, sizes in hundredths
+        code.add(Op::MOVE, Out().u8(0).u8(0).u8(0).i16(60).i16(300).i16(80));
+        code.add(Op::SHAKE, shake.u8(0).u8(0).i16(50).i16(3).i16(20).i16(10).u8(0));
+        code.add(Op::SCALE, scale.u8(0).u8(0).i16(70).i16(150).i16(150).u8(0).u8(0).i16(0).i16(0).i16(0).u8(0));
+        code.add(Op::FADE, fade.u8(0).u8(0).u8(128).i16(80).u8(0).u8(0));
+        code.add(Op::QUAKE, quake.u8(0).u8(0).u8(1).i16(60).i16(8).u8(0).u8(1).u8(1));
+    } else {
+        code.add(Op::MOVE, move.i16(60).f32(300.0f).f32(80.0f).i16(0));
+        code.add(Op::SHAKE, shake.u8(0).u8(0).i16(50).i16(3).i16(20).i16(10).u8(0).i16(0).u8(1).i16(0).u8(-1).u8(0));
+        code.add(Op::SCALE, scale.u8(0).u8(0).i16(70).f32(1.5f).f32(1.5f).u8(0).u8(0).i16(0).i16(0).i16(0).u8(0).u8(0).u8(0));
+        code.add(Op::FADE, fade.u8(0).u8(0).u8(128).i16(80).u8(0).u8(0).i16(0).u8(0).u8(0));
+        quake.u8(0).u8(0).u8(1).i16(60);
+        if (game.dialect.quakeFloats) quake.f32(8.0f).u8(0).u8(1).u8(1).f32(0.0f).u8(-1);
+        else quake.i16(0x4800).u8(0).u8(1).u8(1).i16(0);  // half floats
+        code.add(Op::QUAKE, quake);
+    }
     code.picture(1, 0, 701);
     code.draw(40);
     code.wait(30);
@@ -117,7 +125,7 @@ void effectSaveTest(LucaGame which) {
         CHECK(play.toTitle() && play.play(1) && play.goOn() && play.messageShown());
         play.frames(60);
         end = scene(play);
-        CHECK(play->screen().picture(0, 0).place[0].x.value() == 300.0f * static_cast<float>(play->width) / 1280.0f);
+        CHECK(play->screen().picture(0, 0).place[0].x.value() == (which == LucaGame::LittleBusters ? 300.0f : 300.0f * static_cast<float>(play->width) / 1280.0f));
     }
     for (const int moment : {1, 10, 25, 45, 70, 90}) {
         MadePlay play(game);

@@ -33,10 +33,12 @@ void gameTaskTests() {
             s.draw(4);
             s.message("Before it.");
             const bool map = names[i] == "task::MapSelectRB";  // a choice: its first number is the variable for the answer
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : 1).i16(3));
+            // LITBUS_WIN32.exe's begin with 0 and go through states of their own.
+            const bool early = which == LucaGame::LittleBusters;
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : early ? 0 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : 0).i16(0));
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : names[i] == "task::M134" ? -1 : 1).i16(0));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);
@@ -52,7 +54,17 @@ void gameTaskTests() {
                 CHECK(false);
             };
             const int script = game.number("task" + std::to_string(i + 1));
-            if (!first.play(script) || !first.goOn()) return bad("can't start", first);
+            if (!first.play(script) || !first.goOn()) { bad("can't start", first); first.toTitle(); continue; }
+            // (LITBUS_WIN32.exe's hold the story until they stand; the player can't save before.)
+            if (which == LucaGame::LittleBusters) {
+                int turn = 0;  // two of them wait for a key
+                const bool stands = first.until([&] {
+                    first.hold(Key::Decide, turn % 60 > 56);
+                    return ++turn % 60 == 30 && first.messageStands();
+                }, 1200);
+                first.hold(Key::Decide, false);
+                if (!stands) bad("holds the story", first);
+            }
             first.frames(20);
             const bool kept = first.quickSave();
             if (!kept) bad("can't be saved", first);
@@ -64,7 +76,7 @@ void gameTaskTests() {
             first->textures->restore();
             int took = 0;
             first.eachFrame = [&] { ++took; };
-            if (!first.playToEnd()) return bad("doesn't end", first);
+            if (!first.playToEnd()) { bad("doesn't end", first); first.toTitle(); continue; }
             CHECK(first.noFaults(name + ", played"));
 
             MadePlay second(game, first.saves);
@@ -74,7 +86,7 @@ void gameTaskTests() {
                 for (int i = 0; i < 30; ++i) second.press(Key::Decide, 5);
                 return second.toTitle();
             };
-            if (kept && !(second.toTitle() && second.quickLoad() && ends())) return bad("doesn't end after loading", second);
+            if (kept && !(second.toTitle() && second.quickLoad() && ends())) bad("doesn't end after loading", second);
             CHECK(second.noFaults(name + ", loaded"));
         }
     }

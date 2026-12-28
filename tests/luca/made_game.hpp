@@ -237,7 +237,8 @@ public:
     // From the title: this script from its start.
     bool play(int script, int place = 0);
     bool inScript(int32_t place);               // waits until the script stands there
-    bool messageShown();                        // waits until the next message is typed to its end and wants to be read
+    bool messageShown();
+    bool messageStands();  // now                        // waits until the next message is typed to its end and wants to be read
     bool goOn();                                // that, then Enter, and the script goes on
     bool playToEnd();                           // Enter now and then until the scenario is over, then to the title
     // The quick save from where the story stands, and the load of it from there or from the title.

@@ -955,11 +955,13 @@ bool MadePlay::inScript(int32_t place) {
     return until([&] { return open(engine->script()) && engine->script().context().position == place; });
 }
 
+bool MadePlay::messageStands() {
+    const luca::MessageWin& window = engine->messageWin();
+    return open(window) && window.state >= luca::MessageWin::kVoice && window.held != 0 && window.typed();
+}
+
 bool MadePlay::messageShown() {
-    return until([&] {
-        const luca::MessageWin& window = engine->messageWin();
-        return open(window) && window.state >= luca::MessageWin::kVoice && window.held != 0 && window.typed();
-    });
+    return until([&] { return messageStands(); });
 }
 
 bool MadePlay::goOn() {

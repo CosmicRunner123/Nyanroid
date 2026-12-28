@@ -58,7 +58,7 @@ void LitbusLaser::startWithMode(int state) {
     if (jumping()) return;
     if (!startedWithParents()) restart();
     else if (state == 2 && core_ && shine_) put(0);
-    if (!script().restoring) hold();
+    if (!script().restoringOrLoaded()) hold();  // a loaded story runs or stands as it did
 }
 
 void LitbusLaser::listFiles(FileList& list) {

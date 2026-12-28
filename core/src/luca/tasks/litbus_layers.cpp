@@ -36,7 +36,7 @@ LitbusGas::LitbusGas(Engine& engine) : LitbusEffect(engine), list_(engine) {
     overAlpha_.skips = behindAlpha_.skips = true;
 }
 
-bool LitbusGas::hurriedOn() const { return hurried() || script().restoring; }
+bool LitbusGas::hurriedOn() const { return hurried() || script().restoringOrLoaded() || script().jumpedBack; }
 
 void LitbusGas::startFromScript(ScriptVm& script) {
     OperandReader& operands = script.asContext()->operands();
@@ -96,7 +96,7 @@ void LitbusGas::burst() {
     // (The exe sets up a white cloud and two more strips here that it never draws.)
     if (burst_ == 1) behindY_ = static_cast<float>(engine_.height / 2);
     playSound(0x314f9);
-    const bool restoring = script().restoring;
+    const bool restoring = script().restoringOrLoaded();
     if (!restoring) {
         if (burst_ == 2 && !jumping()) goOn();
         overAlpha_.fall(60);
@@ -104,10 +104,10 @@ void LitbusGas::burst() {
     burstSince_ = clock() - 30;
     overY_ = 0.0f;
     const auto until = [this](int frames) {
-        while (clock() - burstSince_ < frames && !script().restoring && !hurried() && !jumping()) Fiber::yield();
+        while (clock() - burstSince_ < frames && !script().restoringOrLoaded() && !hurried() && !jumping()) Fiber::yield();
     };
     until(75);
-    if (!script().restoring) {
+    if (!script().restoringOrLoaded()) {
         overAlpha_.fall(75);
         behindAlpha_.fall(75);
     }
