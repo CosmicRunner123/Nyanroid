@@ -20,7 +20,7 @@ namespace {
 
 // LITBUS_WIN32.exe: the state that ends a task of a scene, where it has one.
 int endOf(const std::string& name) {
-    if (name == "task::M134") return -1;
+    if (name == "task::M134" || name == "task::MgGsT") return -1;
     if (name == "task::Sekizou") return 30;
     if (name == "task::Sword" || name == "task::Laser") return 20;
     return 1;
