@@ -127,6 +127,9 @@ struct OptionsMenuRules {
     // their parts of `sheet` at rest and under the pointer (0x140483b10 to 0x140483b2f).
     std::array<int, 2> turnBack{}, turnOn{};
     std::array<ItemCut, 2> turnCut{}, turnCutOver{};
+    // Turn::InMargin: where they stand if not in the middle of the margin, both from the left (0 = there); how strong they are at rest.
+    int turnBackX = 0, turnOnX = 0, turnY = 0;
+    int turnRestAlpha = 0xff;
 
     // ---- what of this game's screen is written. false: onStart() fails with the list of what is missing.
     bool complete = false;

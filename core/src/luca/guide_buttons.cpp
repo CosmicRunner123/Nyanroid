@@ -205,6 +205,8 @@ GuideStyle guideStyleFor(LucaGame game) {
             large();
             s.lineHeight = 62;
             s.size = {40, 40, 40};
+            s.box = {0xffffffff, 0xffa0bebe};  // guess: that it is so on every page but the system menu, which sets its own
+            s.text = 0xff000000;
             break;
         case LucaGame::Loopers:  // (guess: as LUNARiA.exe, the exe next in age made for 1920 x 1080; not checked in LOOPERS.exe)
         case LucaGame::Lunaria:
