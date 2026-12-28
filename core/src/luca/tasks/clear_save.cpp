@@ -26,12 +26,12 @@ namespace nyan::luca {
 namespace {
 
 // The script's variables this task sets and asks (script.md, "variables from 26000").
-constexpr int32_t kVar26003 = 26003;             // set to 0 here; the message window and the main loop read it
-constexpr int32_t kNoQuickSaves = 26005;         // neither saving nor loading; the player is told so
-constexpr int32_t kNoQuickSavesQuietly = 26006;  // the same without the notice
-constexpr int32_t kVar26007 = 26007;             // set to 0 here; the message window reads it
-constexpr int32_t kNoWayBack = 26008;            // nothing to go back to
-constexpr int32_t kRunsOnBehindDialogs = 26019;  // the script runs on while dialogs are open
+constexpr EngineVar kVar26003{26003};             // set to 0 here; the message window and the main loop read it
+constexpr EngineVar kNoQuickSaves{26005};         // neither saving nor loading; the player is told so
+constexpr EngineVar kNoQuickSavesQuietly{26006};  // the same without the notice
+constexpr EngineVar kVar26007{26007};             // set to 0 here; the message window reads it
+constexpr EngineVar kNoWayBack{26008};            // nothing to go back to
+constexpr EngineVar kRunsOnBehindDialogs{26019};  // the script runs on while dialogs are open
 
 constexpr int kMenuSound = 2;          // of SYSSE.PAK
 constexpr double kDemoWaits = 3600.0;  // units of the frame clock, a minute: Kanon.exe 0x1404a5688

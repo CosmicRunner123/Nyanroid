@@ -421,13 +421,13 @@ void MessageWin::endMessage() {
     held = 0;
     if (!marks.cont) {
         script.marks.emptyTexts = 0;
-        if (engine_.options->keepVoice == 0 && script.variable(26027) == 0) engine_.scriptSounds().stopVoices();
+        if (engine_.options->keepVoice == 0 && script.variable(EngineVar{26027}) == 0) engine_.scriptSounds().stopVoices();
     }
     voice = 0;
 
     bool indexStays = false;
     if (marks.finish) {
-        if (script.variable(26021) != 0) script.setRunMode(RunMarks::kNextWhole);
+        if (script.variable(EngineVar{26021}) != 0) script.setRunMode(RunMarks::kNextWhole);
         // Ten times the same two: the first shake of the first face and the second shake of the second (0x1413c0ec8, 0x1413c2d30;
         // the loop at 0x1401d7ec0 counts and never moves on).
         Image& first = screen.picture(screen.rules().groups, 0);
@@ -474,13 +474,13 @@ void MessageWin::endMessage() {
 
     if (!marks.cont || marks.wait) {
         textOnShow = false;
-        showAll(script.variable(26020) == 0);
+        showAll(script.variable(EngineVar{26020}) == 0);
         context.notAtEnd = true;
     }
 
     script.look.copyLight(context);  // 0x140180a50
     bool picture = false;
-    if (script.variable(26021) == 0 && marks.finish) {
+    if (script.variable(EngineVar{26021}) == 0 && marks.finish) {
         picture = lookForPicture();
     } else if (marks.cont && !marks.wait && !toShow[static_cast<size_t>(engine_.language)].empty() &&
                script.marks.runMode == RunMarks::kNextWhole) {

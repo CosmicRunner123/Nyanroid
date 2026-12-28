@@ -41,9 +41,9 @@ constexpr int op(Op o) { return static_cast<int>(o); }
 
 // The first id of the music files: the kind's own (Kanon.exe 0x140f5b3c4, set up in 0x140085a50).
 constexpr int kFirstMusic = 100000;
-constexpr int32_t kVarAsksChoice = 26041;       // CARTAGRA.exe: the next choice is asked even while an ending is replayed
-constexpr int32_t kVarWindowStaysOpen = 26036;
-constexpr int32_t kVarOpenFrames = 30013;  // the window opens in so many frames less one; 0 = as usual
+constexpr EngineVar kVarAsksChoice{26041};       // CARTAGRA.exe: the next choice is asked even while an ending is replayed
+constexpr EngineVar kVarWindowStaysOpen{26036};
+constexpr EngineVar kVarOpenFrames{30013};  // the window opens in so many frames less one; 0 = as usual
 
 // The commands behind the one that runs, on a light copy of the context (0x14003de70(copy, context, 1)): the machine's own
 // commands are run on the copy and passed over. The exe writes this loop out wherever it looks ahead.
@@ -72,7 +72,8 @@ bool isAnyOf(int command, std::initializer_list<Op> list) {
 
 }  // namespace
 
-ScriptCommands::ScriptCommands(Engine& engine) : engine_(engine), rules_(scriptRulesFor(engine.game)) {}
+ScriptCommands::ScriptCommands(Engine& engine)
+    : games(std::make_unique<LittleBustersGames>()), engine_(engine), rules_(scriptRulesFor(engine.game)) {}
 ScriptCommands::~ScriptCommands() = default;
 
 Script& ScriptCommands::script() const { return engine_.script(); }
@@ -83,6 +84,7 @@ void ScriptCommands::command(ScriptVm& vm) {
     Context* context = vm.asContext();
     if (context == nullptr) return;  // the context for the engine's tables runs only the machine's own commands
     Context& c = *context;
+    if (rules_.early) return earlyCommand(c);
     if (ownCommand(c)) return;
     const int command = c.command();
     // Every command but SE forgets the channels that SEs in a row have picked (+0x24e0).

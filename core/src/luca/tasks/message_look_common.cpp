@@ -21,9 +21,9 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarLineSpacing = 30015;  // and the two behind it: by language; 0 = the style's
-constexpr int32_t kVarPageIndents = 30004;  // the same: how many letters text over the screen is moved in; without one, the first's
-constexpr int32_t kVarCentred = 26023;
+constexpr EngineVar kVarLineSpacing{30015};  // and the two behind it: by language; 0 = the style's
+constexpr EngineVar kVarPageIndents{30004};  // the same: how many letters text over the screen is moved in; without one, the first's
+constexpr EngineVar kVarCentred{26023};
 
 }  // namespace
 

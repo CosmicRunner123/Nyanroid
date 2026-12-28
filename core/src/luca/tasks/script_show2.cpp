@@ -405,6 +405,9 @@ bool Script::findPlace(Context& c, const Context* before, bool onlyIfChanged) {
     const bool timeKnown = c.scriptNumber() > 0 && static_cast<size_t>(c.scriptNumber()) <= times.times.size();
     // The exe answers -1 here and 1 at the end; nobody tells the two apart.
     if (onlyIfChanged && timeKnown && c.buildTime == buildTime && !c.placeUnsure && c.fileValue == fileValue) return true;
+    // LITBUS_WIN32.exe 0x4887b0 asks every time, and knows nothing of the file.
+    const bool early = rules().early;
+    if (early && timeKnown && c.buildTime == buildTime && !c.placeUnsure) return true;
 
     ShownBlock& shown = c.shown;
     int n = 0;  // the text of the block that comes next
@@ -470,7 +473,7 @@ bool Script::findPlace(Context& c, const Context* before, bool onlyIfChanged) {
                 break;
             }
         } else if (is(command, Op::LOG_BEGIN)) {
-            in.s8();  // read and dropped
+            if (!early) in.s8();  // read and dropped; not in LITBUS_WIN32.exe's
             const int32_t voice = in.u16();
             shown.texts[static_cast<size_t>(n)] = look.readTexts();
             // The number that is looked for, not the line's own (exe, 0x14018af49).
@@ -494,7 +497,7 @@ bool Script::findPlace(Context& c, const Context* before, bool onlyIfChanged) {
             shown.texts[0] = look.readTexts();
             placeHere();
             break;
-        } else if (is(command, Op::TASK)) {
+        } else if (is(command, Op::TASK) && !early) {
             if (look.textNumber != c.textNumber) continue;
             if (look.textPending) placeHere();
             if (Task* task = askedTask(look)) task->scriptCommandAhead(c, look);  // 0x1401ae4e0, slot 80

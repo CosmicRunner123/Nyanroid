@@ -111,6 +111,15 @@ void air(Style& s) {
     s.saveFadeFrames = 60;
 }
 
+// LITBUS_WIN32.exe 0x42b730, 0x513180, 0x513c40: what the script goes by. A jump always shows its dialog there (0x4c1a30).
+// (Still to come: the sizes of its texts.)
+void littleBusters(Style& s) {
+    s.closeKeepsFaces = true;  // its records have five groups of pictures and no faces (0x4bc830)
+    s.jumpsTo = 1;
+    s.pageShade = 0xb41e0f00;
+    s.jumpWithoutDialog = false;
+}
+
 }  // namespace
 
 uint32_t Style::readColor(int choice, int set) const {
@@ -127,8 +136,8 @@ Style styleFor(LucaGame game) {
         case LucaGame::Loopers: loopers(s); break;
         case LucaGame::Lunaria: lunaria(s); break;
         case LucaGame::Air: air(s); break;
+        case LucaGame::LittleBusters: littleBusters(s); break;
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     s.guide = guideStyleFor(game);

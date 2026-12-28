@@ -126,6 +126,7 @@ ScriptDialect dialectFor(LucaGame game) {
         case LucaGame::Lunaria: return ScriptDialect::lunaria();
         case LucaGame::Air: return ScriptDialect::air();
         case LucaGame::Loopers: return ScriptDialect::loopers();
+        case LucaGame::LittleBusters: return ScriptDialect::littleBusters();
         default: return ScriptDialect::kanon();
     }
 }
@@ -370,7 +371,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.commands = std::make_unique<ScriptCommands>(*this);
     std::shared_ptr<ScriptLibrary> scripts = openScripts(*files);
     VariableCounts counts;
-    if (const std::optional<int> id = files->find(FileKind::Scripts, "_varnum")) counts = VariableCounts::parse(files->read(FileKind::Scripts, *id));
+    if (const std::optional<int> id = files->find(FileKind::Scripts, "_varnum")) counts = VariableCounts::parseFor(game, files->read(FileKind::Scripts, *id));
     s.machine = std::make_unique<ScriptMachine>(std::move(scripts), dialectFor(game), counts, *s.commands, width, height);
     s.machine->boot();
     std::vector<std::u16string> namesWithoutFile;

@@ -54,7 +54,7 @@ constexpr uint64_t kTakingKeys = 0x100000009458;  // held, they keep the auto mo
 
 // The script's variables that are asked for here.
 constexpr int32_t kVarAutoChooses = 24002;
-constexpr int32_t kVarNothingBack = 26008;
+constexpr EngineVar kVarNothingBack{26008};
 
 constexpr float kSkipSpeed = 5.0f;     // the fade's steps while the texts are skipped
 constexpr int kTopOrder = 1000;        // the item under the cursor is drawn last
@@ -187,7 +187,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.barName = 0x140508a40;
         rules.textSize = {44, 44, 44};
         rules.look = SelectWinRules::Look::Strip;
-        rules.systemMenuVariable = 26043;
+        rules.systemMenuVariable = EngineVar{26043};
         rules.autoLooksOn = true;
         rules.startKeepsFastestSkip = true;
         rules.countsFastRewind = true;
@@ -1038,7 +1038,7 @@ bool SelectWin::menus() {
         engine_.screen().evScroll().open(1);
         return false;
     }
-    if ((rules_.systemMenuVariable == 0 || script.variable(rules_.systemMenuVariable) == 0) &&
+    if ((!rules_.systemMenuVariable || script.variable(rules_.systemMenuVariable) == 0) &&
         (keys.isPressed(Action::SystemMenu) || input.pointers.flicksUp() || (options.rightClick == 0 && input.mouse.right.clicked()) ||
          (options.wheelButton == 2 && input.mouse.middle.clicked()))) {
         if (!engine_.systemMenu().startedWithParents() && !noMenus() && menusOff_ == 0) {

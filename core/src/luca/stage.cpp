@@ -67,6 +67,8 @@ public:
     void resetScript() override { ctx().reset(); }
     int32_t variable(int32_t number) override { return e.script().variable(number); }
     void setVariable(int32_t number, int32_t value) override { e.script().setVariable(number, value); }
+    int32_t variable(EngineVar variable) override { return e.script().variable(variable); }
+    void setVariable(EngineVar variable, int32_t value) override { e.script().setVariable(variable, value); }
     void startScript(std::string_view name, std::string_view label) override {
         Script& s = e.script();
         s.openingAsked = 0;
@@ -76,7 +78,7 @@ public:
             // when it is first asked for (the exe: at its start, 0x140021f20's object).
             if (!labels_) {
                 const std::optional<int> id = e.files->find(FileKind::Scripts, "_scr_label");
-                labels_ = id ? std::make_unique<ScriptLabels>(e.files->read(FileKind::Scripts, *id)) : std::make_unique<ScriptLabels>();
+                labels_ = id ? std::make_unique<ScriptLabels>(e.files->read(FileKind::Scripts, *id), e.scriptMachine().dialect().labelsFromFirst ? 1 : 0) : std::make_unique<ScriptLabels>();
             }
             s.startAt(number, labels_->find(number, label), false);
         }

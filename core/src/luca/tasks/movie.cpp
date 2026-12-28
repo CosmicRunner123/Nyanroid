@@ -30,10 +30,10 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarMovieLevel = 30023;   // sixteenths added to the film's level
-constexpr int32_t kVarSceneGoes = 30025;    // CARTAGRA.exe: the scenario's picture goes in so many ms when the film begins
-constexpr int32_t kVarAfterFilmA = 26003;   // both are 0 again when the task closes (Kanon.exe 0x1402d4580)
-constexpr int32_t kVarAfterFilmB = 26038;
+constexpr EngineVar kVarMovieLevel{30023};   // sixteenths added to the film's level
+constexpr EngineVar kVarSceneGoes{30025};    // CARTAGRA.exe: the scenario's picture goes in so many ms when the film begins
+constexpr EngineVar kVarAfterFilmA{26003};   // both are 0 again when the task closes (Kanon.exe 0x1402d4580)
+constexpr EngineVar kVarAfterFilmB{26038};
 
 constexpr int kBlackPicture = 0xfde9;       // the picture "nothing" (Kanon.exe 0x1402d3fd7)
 constexpr int kCoverPicture = 0xfdee;       // the solid the cover is drawn with when there is no such solid as the picture

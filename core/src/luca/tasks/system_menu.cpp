@@ -27,8 +27,8 @@ constexpr int kOpenSound = 2;
 constexpr int kCloseHint = 0;
 
 // Script variables.
-constexpr int32_t kNoSaving = 26005, kNoSavingQuietly = 26006, kNoSavingEither = 26019;
-constexpr int32_t kPlayedFromPage = 26015;  // set by ExtraBase::playScene()
+constexpr EngineVar kNoSaving{26005}, kNoSavingQuietly{26006}, kNoSavingEither{26019};
+constexpr EngineVar kPlayedFromPage{26015};  // set by ExtraBase::playScene()
 
 Services& checked(Engine& engine) {
     if (!engine.tasks) fail("Luca System: the system menu without a task list");
@@ -68,7 +68,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.closeText = {0x1404f7600, 0x1404f760c, 0x1404f91f0};
             rules.keepsAfterScene = true;
             rules.stopsRunningAtStart = true;
-            rules.noTitleVariable = 26045;
+            rules.noTitleVariable = EngineVar{26045};
             rules.moveSound = 11;
             return rules;
         case LucaGame::Lunaria:  // 0x140313220
@@ -310,7 +310,7 @@ void SystemMenu::switchEntriesOff(ItemSelect::Page& page) {
     if (engine_.saveDataMan().quickLoad() == 0) off({Entry::QuickLoad});
     // "Save now?" at the end of a scenario has opened the menu.
     if (engine_.clearSave().startedWithParents()) off({Entry::Save, Entry::Title, Entry::QuickSave});
-    if (rules_.noTitleVariable != 0 && script.variable(rules_.noTitleVariable) != 0) off({Entry::Title});
+    if (rules_.noTitleVariable && script.variable(rules_.noTitleVariable) != 0) off({Entry::Title});
 }
 
 // Kanon.exe 0x14031b810, AIR.exe 0x14031c060, CARTAGRA.exe 0x140383ca0, LUNARiA.exe 0x140316020.

@@ -96,6 +96,22 @@ ScriptRules cartagraScript() {
     return r;
 }
 
+// LITBUS_WIN32.exe. What only commands_flow.cpp, commands_scene.cpp and script_frame.cpp ask is left as it is: those parts have
+// their own form for it.
+ScriptRules littleBustersScript() {
+    ScriptRules r;
+    r.early = true;
+    r.startFadesMusic = 60;
+    r.skippedStartEndsSounds = r.endAsksByScript = r.endCoversOnlyPictures = false;
+    r.drawCommits = false;
+    r.layersCalmed = 5;  // 0x4c02c0
+    r.datePicture = ScriptRules::DatePicture::LittleBusters;
+    r.menusStopSkipping = false;
+    r.runModesSkipScene = false;
+    r.menuStopsGoingBack = false;
+    return r;
+}
+
 }  // namespace
 
 uint32_t ScriptRules::levelColour(int amount, int r, int g, int b) const {
@@ -118,8 +134,8 @@ ScriptRules scriptRulesFor(LucaGame game) {
             r.recordsNoPicture = 0;  // its pictures have other ids
             return r;
         }
+        case LucaGame::LittleBusters: return littleBustersScript();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return kanonScript();

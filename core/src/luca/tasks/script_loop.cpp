@@ -41,9 +41,9 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarLinesOnly = 26021;      // a scene is only looked through
-constexpr int32_t kVarScriptWidth = 30001;    // the size the scripts count in
-constexpr int32_t kVarScriptHeight = 30002;
+constexpr EngineVar kVarLinesOnly{26021};      // a scene is only looked through
+constexpr EngineVar kVarScriptWidth{30001};    // the size the scripts count in
+constexpr EngineVar kVarScriptHeight{30002};
 constexpr int kWhite = 65000, kBlack = 65001;  // pictures without a file
 constexpr size_t kCommandStack = 0x80000;
 constexpr int kChoiceGroupNumbers = 6000;     // the size of 0x140b9def0
@@ -397,7 +397,7 @@ void Script::main() {
     if (openingAsked != 0) {
         look.copyLight(c);
         findNextText(look, nextNumber, nextScript);
-        sound.music().stop(58);
+        sound.music().stop(rules().startFadesMusic);
         Fader<int>& cover = startColour == kWhite ? app.whiteOver() : app.blackOver();
         const bool covers = startColour != 0 || !rules().colour0RaisesNoCover;
         if (covers && coverIdle(app.blackOver()) && coverIdle(app.whiteOver())) coverRise(cover, 60);
@@ -410,11 +410,13 @@ void Script::main() {
             if (pointers.skipAmount(marks.swipe != 0) > 0.0f) marks.finishText = 1;
             if (mayShorten()) {
                 if (covers) coverThere(cover);
-                if (sound.systemVoice(0).busy()) sound.systemVoice(0).stop(0);
-                if (sound.music().busy()) sound.music().stop(0);
+                if (rules().skippedStartEndsSounds) {
+                    if (sound.systemVoice(0).busy()) sound.systemVoice(0).stop(0);
+                    if (sound.music().busy()) sound.music().stop(0);
+                }
             }
         }
-        while (sound.systemVoice(0).busy() || sound.music().busy()) Fiber::yield();
+        while (sound.systemVoice(0).busy() || (rules().skippedStartEndsSounds && sound.music().busy())) Fiber::yield();
 
         // The title is over; a load that was chosen there becomes the script.
         TitleMenu& title = engine_.titleMenu();
@@ -523,8 +525,8 @@ void Script::main() {
         // debug switch 0x140583b04 every scenario counts as played: left out.)
         SystemData& data = engine_.systemData();
         const int number = c.scriptNumber();
-        if (!data.scriptPlayed(number) || c.read(kVarAskSaveOnce) == 0) {
-            data.playScript(number);
+        if (!rules().endAsksByScript || !data.scriptPlayed(number) || c.read(kVarAskSaveOnce) == 0) {
+            if (rules().endAsksByScript) data.playScript(number);
             engine_.clearSave().start();
             while (live(engine_.clearSave())) Fiber::yield();
         }
@@ -567,13 +569,17 @@ void Script::main() {
         TitleMenu& title = engine_.titleMenu();
         const int covering = screen.coveringPicture();
         if (covering == kWhite) {
+            if (!rules().endCoversOnlyPictures) {
+                coverRise(app.whiteUnderMenus(), 30);
+                while (busy(app.whiteUnderMenus())) Fiber::yield();
+            }
             coverThere(app.whiteUnderMenus());
             emptyScene(screen, c);
             screen.showPicture(kWhite, 0);
             coverOff(app.whiteUnderMenus());
             if (title.pageBehind) coverThere(app.whiteOver());
         } else {
-            if (covering != kBlack && covering != 0) {
+            if (!rules().endCoversOnlyPictures || (covering != kBlack && covering != 0)) {
                 coverRise(app.blackUnderMenus(), 30);
                 while (busy(app.blackUnderMenus())) Fiber::yield();
             }
@@ -593,6 +599,7 @@ void Script::main() {
         title.requestFiles();
         for (FiberTask* child : title.children()) child->requestFiles();
         app.buildSettings(false);  // 0x1402cead0(0)
+        if (!rules().endAsksByScript) engine_.systemData().playScript(c.scriptNumber());
         stopSkipping();  // 0x140095c80, written out in Kanon.exe
     }
     sound.music().endFade(8);
@@ -648,6 +655,8 @@ void Script::onEnd() {
 // Kanon.exe 0x14015e280 and 0x1401055e0, 0x140105a70: a variable of the main context, for the other tasks.
 int32_t Script::variable(int32_t number) { return mainContext.read(number); }
 void Script::setVariable(int32_t number, int32_t value) { mainContext.write(number, value); }
+int32_t Script::variable(EngineVar variable) { return mainContext.read(variable); }
+void Script::setVariable(EngineVar variable, int32_t value) { mainContext.write(variable, value); }
 // The auto mode that begins by itself counts from here (0x140f396a0).
 void Script::noteInput() { sinceInput.restart(engine_.clock->time().milliseconds()); }
 

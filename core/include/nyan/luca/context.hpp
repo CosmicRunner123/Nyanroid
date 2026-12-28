@@ -37,38 +37,38 @@ enum class LucaGame;
 
 // Variables that belong to the engine and are looked at in more than one place (script.md 13.14 has all of them). Those of
 // the machine are in script_vm.hpp. "c" after a number: CARTAGRA.exe only.
-inline constexpr int32_t kVarJumpPointDue = 26001;      // 1: a script begins, its jump point is still to come
-inline constexpr int32_t kVarMessageEndsAlone = 26002;  // a message ends by itself 120 frames after it is typed
-inline constexpr int32_t kVarTextAtOnce = 26004;        // no typing
-inline constexpr int32_t kVarNoQuickSave = 26005;       // quick save and quick load are refused, with a notice
-inline constexpr int32_t kVarNoQuickSaveQuietly = 26006;
-inline constexpr int32_t kVarNoWayBack = 26008;         // nothing to go back to
-inline constexpr int32_t kVarNoLookAhead = 26009;
-inline constexpr int32_t kVarNoLog = 26010;             // c: the message log is refused
-inline constexpr int32_t kVarNoSkipping = 26013;        // waits are not shortened, no run mode begins
-inline constexpr int32_t kVarNoEndActions = 26015;      // the script's end asks for no save and clears no pictures
-inline constexpr int32_t kVarAskSaveOnce = 26016;       // the end asks for a save only if this script had never ended before
-inline constexpr int32_t kVarMovieNext = 26017;         // a film comes next: set at a message's end
-inline constexpr int32_t kVarRunsBehindDialogs = 26019;
-inline constexpr int32_t kVarWholeBlockAtOnce = 26023;  // a message block is laid out as a whole at its first message
-inline constexpr int32_t kVarPagesAlone = 26025;        // the pages of this message follow each other without a click
-inline constexpr int32_t kVarNotOnlyVoiced = 26028;     // with kVarReadingAhead: lines without a voice are wanted, too
-inline constexpr int32_t kVarOldPictureMoves = 26032;   // the old picture is drawn anew in every frame of a wipe
-inline constexpr int32_t kVarMusicNotHeard = 26033;     // BGM doesn't mark the music as heard
-inline constexpr int32_t kVarFullLayersCut = 26034;     // a layer as large as the screen cuts pictures like any other
-inline constexpr int32_t kVarHidesMouse = 26035;        // the mouse cursor hides by itself while the script has the input
-inline constexpr int32_t kVarPicturesAtOnce = 26039;    // DRAW takes all pictures in one frame, however long it takes
-inline constexpr int32_t kVarRunsWhileHidden = 26040;   // the script runs on while the window is hidden
-inline constexpr int32_t kVarSystemDataAtEnd = 26044;   // c: the end writes the system data and doesn't ask for a save
-inline constexpr int32_t kVarJumpGoal = 30003;          // what a jump goes to: 1 choices, 2 jump points
-inline constexpr int32_t kVarNoHistory = 30009;         // a message block without a log
-inline constexpr int32_t kVarWindowStaysClosed = 30010; // 1; CLOSE_WINDOW makes it 2, the next MESSAGE 1 again
-inline constexpr int32_t kVarVoiceBase = 30011;         // not 0: every voice is replaced by 30011 + 30012
-inline constexpr int32_t kVarVoiceOffset = 30012;
+inline constexpr EngineVar kVarJumpPointDue{26001};      // 1: a script begins, its jump point is still to come
+inline constexpr EngineVar kVarMessageEndsAlone{26002};  // a message ends by itself 120 frames after it is typed
+inline constexpr EngineVar kVarTextAtOnce{26004};        // no typing
+inline constexpr EngineVar kVarNoQuickSave{26005};       // quick save and quick load are refused, with a notice
+inline constexpr EngineVar kVarNoQuickSaveQuietly{26006};
+inline constexpr EngineVar kVarNoWayBack{26008};         // nothing to go back to
+inline constexpr EngineVar kVarNoLookAhead{26009};
+inline constexpr EngineVar kVarNoLog{26010};             // c: the message log is refused
+inline constexpr EngineVar kVarNoSkipping{26013};        // waits are not shortened, no run mode begins
+inline constexpr EngineVar kVarNoEndActions{26015};      // the script's end asks for no save and clears no pictures
+inline constexpr EngineVar kVarAskSaveOnce{26016};       // the end asks for a save only if this script had never ended before
+inline constexpr EngineVar kVarMovieNext{26017};         // a film comes next: set at a message's end
+inline constexpr EngineVar kVarRunsBehindDialogs{26019};
+inline constexpr EngineVar kVarWholeBlockAtOnce{26023};  // a message block is laid out as a whole at its first message
+inline constexpr EngineVar kVarPagesAlone{26025};        // the pages of this message follow each other without a click
+inline constexpr EngineVar kVarNotOnlyVoiced{26028};     // with kVarReadingAhead: lines without a voice are wanted, too
+inline constexpr EngineVar kVarOldPictureMoves{26032};   // the old picture is drawn anew in every frame of a wipe
+inline constexpr EngineVar kVarMusicNotHeard{26033};     // BGM doesn't mark the music as heard
+inline constexpr EngineVar kVarFullLayersCut{26034};     // a layer as large as the screen cuts pictures like any other
+inline constexpr EngineVar kVarHidesMouse{26035};        // the mouse cursor hides by itself while the script has the input
+inline constexpr EngineVar kVarPicturesAtOnce{26039};    // DRAW takes all pictures in one frame, however long it takes
+inline constexpr EngineVar kVarRunsWhileHidden{26040};   // the script runs on while the window is hidden
+inline constexpr EngineVar kVarSystemDataAtEnd{26044};   // c: the end writes the system data and doesn't ask for a save
+inline constexpr EngineVar kVarJumpGoal{30003};          // what a jump goes to: 1 choices, 2 jump points
+inline constexpr EngineVar kVarNoHistory{30009};         // a message block without a log
+inline constexpr EngineVar kVarWindowStaysClosed{30010}; // 1; CLOSE_WINDOW makes it 2, the next MESSAGE 1 again
+inline constexpr EngineVar kVarVoiceBase{30011};         // not 0: every voice is replaced by 30011 + 30012
+inline constexpr EngineVar kVarVoiceOffset{30012};
 // Those from 30001 on are read without a sign, so the exes cast one that can be below 0 to 16 bits: a -1 reads as 65535.
-inline constexpr int32_t kVarTypingSpeed = 30020;       // of this message, 16ths of a frame per letter; c: below 0 = not set
-inline constexpr int32_t kVarPictureNotSeen = 30022;    // the next CG is not marked as seen
-inline constexpr int32_t kVarVoiceLeast = 30024;        // ms a voice has to have played before the next may start; -1 = usual
+inline constexpr EngineVar kVarTypingSpeed{30020};       // of this message, 16ths of a frame per letter; c: below 0 = not set
+inline constexpr EngineVar kVarPictureNotSeen{30022};    // the next CG is not marked as seen
+inline constexpr EngineVar kVarVoiceLeast{30024};        // ms a voice has to have played before the next may start; -1 = usual
 
 // A text the script has put on the screen, in all languages. The exe keeps pointers into the script; here it is a copy, with
 // the place it came from.

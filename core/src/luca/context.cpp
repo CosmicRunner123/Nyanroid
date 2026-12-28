@@ -126,6 +126,10 @@ ShownText Context::readTexts() {
         if (i > 0) continue;
         const ByteSpan all = instruction().operands;
         const size_t length = operands().lastOffset();
+        if (machine().dialect().plainTexts) {
+            out.offset = static_cast<int32_t>(all.data() - script()->data().data()) + static_cast<int32_t>(length);
+            continue;
+        }
         const bool empty = all[length] == 0 && all[length + 1] == 0;
         out.offset = static_cast<int32_t>(all.data() - script()->data().data()) + static_cast<int32_t>(length) + (empty ? 0 : 2);
     }
@@ -166,8 +170,15 @@ uint8_t Context::markByteBehind(const ShownText& text) const {
         if (count == 0) return at + 2;
         return at + 2 + (count > 0 ? static_cast<size_t>(count) * 2 + 2 : static_cast<size_t>(-count) + 1);
     };
-    // The place is the text itself or, when it begins with a zero, its length.
     size_t at = static_cast<size_t>(text.offset);
+    if (machine().dialect().plainTexts) {  // no lengths: up to the zero behind each
+        for (int i = 0; i < std::max(1, machine().dialect().languages); ++i) {
+            while (word(at) != 0) at += 2;
+            at += 2;
+        }
+        return at < data.size() ? data[at] : uint8_t{0};
+    }
+    // The place is the text itself or, when it begins with a zero, its length.
     if (word(at) != 0) {
         if (at < 2) fail("a text's place lies outside of its script");
         at -= 2;

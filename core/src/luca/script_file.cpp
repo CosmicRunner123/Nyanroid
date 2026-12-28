@@ -57,7 +57,8 @@ ScriptInstruction ScriptFile::at(int32_t offset) const {
     return in;
 }
 
-ScriptLabels::ScriptLabels(ByteSpan file) {
+ScriptLabels::ScriptLabels(ByteSpan file, int firstLine) {
+    lines_.resize(static_cast<size_t>(std::max(0, firstLine)));
     Bytes unpacked;
     if (isLzw(file)) {
         unpacked = lzwUnpack(file);

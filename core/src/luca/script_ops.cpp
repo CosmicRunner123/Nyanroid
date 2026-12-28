@@ -1,5 +1,7 @@
 #include "nyan/luca/script_ops.hpp"
 
+#include "script_lister.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -39,6 +41,12 @@ std::string_view commandName(int op) {
     if (op == static_cast<int>(Op::COUNTER_SET)) return "COUNTER_SET";
     if (op == static_cast<int>(Op::OWN_COUNTER_WAIT)) return "COUNTER_WAIT";
     if (op == static_cast<int>(Op::HAIKEI_SET)) return "HAIKEI_SET";
+    static constexpr std::array<std::string_view, 16> kEarly = {
+        "TALKNAME_SET", "BTFUNC", "BATTLE", "KOEP", "BT_ACCESSORY_SELECT", "UNDO_CLEAR", "PTFUNC", "PT", "GMFUNC", "GM",
+        "DEL_CALLSTACK", "FULLQUAKE_ZOOM", "LBFUNC", "LBBG", "SAYAVOICETEXT", "UNKNOWN",
+    };
+    const int early = op - static_cast<int>(Op::TALKNAME_SET);
+    if (early >= 0 && static_cast<size_t>(early) < kEarly.size()) return kEarly[static_cast<size_t>(early)];
     return {};
 }
 
@@ -100,6 +108,10 @@ std::string CommandNames::of(int command) const {
 
 Op ScriptDialect::op(int command) const {
     if (command < 0) return static_cast<Op>(command);
+    if (!table.empty()) {
+        if (static_cast<size_t>(command) < table.size()) return table[static_cast<size_t>(command)];
+        return static_cast<Op>(static_cast<int>(Op::OWN_COMMAND) + command - static_cast<int>(table.size()));
+    }
     if (command >= commands) {
         const size_t place = static_cast<size_t>(command - commands);
         if (place < own.size() && own[place] != Op::EQU) return own[place];
@@ -115,6 +127,10 @@ int ScriptDialect::command(Op op) const {
     // The first number is also what a gap in the table would give, so it is asked back.
     const int guess = static_cast<int>(op);
     if (guess < 0) return guess;
+    if (!table.empty()) {
+        const auto at = std::find(table.begin(), table.end(), op);
+        return at != table.end() ? static_cast<int>(at - table.begin()) : -1;
+    }
     for (int command = std::max(0, std::min(guess, commands) - 2); command <= guess && command < commands; ++command) {
         if (this->op(command) == op) return command;
     }
@@ -199,6 +215,7 @@ ScriptDialect ScriptDialect::forGame(LucaGame game) {
         case LucaGame::Air: return air();
         case LucaGame::Lunaria: return lunaria();
         case LucaGame::Loopers: return loopers();
+        case LucaGame::LittleBusters: return littleBusters();
         default: return cartagra();
     }
 }
@@ -323,6 +340,7 @@ ScriptText OperandReader::countedText(int32_t count) {
 }
 
 ScriptText OperandReader::text() {
+    if (dialect_->plainTexts) return utf16Text();
     begin();
     // 0x1401af550: `cursor + 2 < end`, so the two bytes of an empty text at the very end stay unread.
     present_ = pos_ + 2 < data_.size();
@@ -333,6 +351,7 @@ ScriptText OperandReader::text() {
 }
 
 ScriptText OperandReader::textToExpand() {
+    if (dialect_->plainTexts) return utf8Text();
     // The exe takes the length without a test for the end and then reads up to the NUL.
     const uint8_t* p = take(2);
     if (!p) return {};
@@ -378,6 +397,11 @@ ScriptText OperandReader::utf8Text() {
 
 ScriptExpression OperandReader::expression() {
     ScriptExpression e;
+    if (dialect_->plainTexts) {  // LITBUS_WIN32.exe 0x491bf0: one without a letter is there, too
+        e.text = utf8Text();
+        if (present_) e.kind = ScriptExpression::Kind::Text;
+        return e;
+    }
     const uint8_t* p = take(2);
     if (!p) return e;
     const int32_t count = static_cast<int16_t>(readLE16(p));
@@ -408,6 +432,12 @@ MessageMarks OperandReader::messageMarks() {
     MessageMarks m;
     present_ = pos_ < data_.size() && data_[pos_] != 0;  // a zero byte is not consumed
     if (!present_) return m;
+    if (dialect_->plainTexts) {  // LITBUS_WIN32.exe 0x491db0: three marks, by its own line for the log
+        m.wait = bit();
+        m.cont = bit();
+        m.finish = bit();
+        return m;
+    }
     m.undo = bit();
     m.wait = bit();
     m.cont = bit();
@@ -449,89 +479,6 @@ uint16_t floatToHalf(float value) {
 
 // ---- the layouts
 
-namespace {
-
-class Lister {
-public:
-    Lister(ByteSpan operands, const ScriptDialect& dialect, DecodedOperands& out) : r(operands, dialect), out_(out) {}
-
-    int32_t i16(const char* name, int32_t missing = 0) { return add(OperandType::Int16, name, r.i16(missing)); }
-    int32_t u16(const char* name) { return add(OperandType::UInt16, name, r.u16()); }
-    int32_t s8(const char* name, int32_t missing = 0) { return add(OperandType::Int8, name, r.s8(missing)); }
-    int32_t u8(const char* name) { return add(OperandType::UInt8, name, r.u8()); }
-    int32_t i32(const char* name, int32_t missing = 0) { return add(OperandType::Int32, name, r.i32(missing)); }
-    void i64(const char* name) {
-        const int64_t v = r.i64();
-        add(OperandType::Int64, name, static_cast<int32_t>(v));
-        out_.list.back().wide = v;
-    }
-    int32_t label(const char* name, int32_t missing = 0) { return add(OperandType::Label, name, r.label(missing)); }
-    int32_t task(const char* name) { return add(OperandType::Task, name, r.i16()); }
-    void f32(const char* name, float missing = 0.0f) { addFloat(OperandType::Float, name, r.f32(missing)); }
-    void f32OrMissing(const char* name, float missing = 0.0f) { addFloat(OperandType::FloatOrMissing, name, r.f32OrMissing(missing)); }
-    void half(const char* name, float missing = 0.0f) { addFloat(OperandType::Half, name, r.half(missing)); }
-    void text(const char* name) { addText(OperandType::Text, name, r.text()); }
-    void textToExpand(const char* name) { addText(OperandType::TextToExpand, name, r.textToExpand()); }
-    void utf16Text(const char* name) { addText(OperandType::Utf16Text, name, r.utf16Text()); }
-    void utf8Text(const char* name) { addText(OperandType::Utf8Text, name, r.utf8Text()); }
-    void expression(const char* name, int32_t missing = 0) {
-        const ScriptExpression e = r.expression();
-        add(OperandType::Expression, name, e.kind == ScriptExpression::Kind::Number ? e.number : missing);
-        out_.list.back().text = e.text;
-    }
-    void marks(const char* name) {
-        const MessageMarks m = r.messageMarks();
-        add(OperandType::Marks, name, (m.undo ? 1 : 0) | (m.wait ? 2 : 0) | (m.cont ? 4 : 0) | (m.finish ? 8 : 0) | (m.log ? 16 : 0));
-    }
-    void rest(const char* name) {
-        const ByteSpan bytes = r.rest();
-        add(OperandType::Rest, name, 0);
-        out_.list.back().rest = bytes;
-    }
-
-    // The last operand's default is something the engine has at the moment the command runs.
-    void orNow() {
-        if (!out_.list.back().present) out_.list.back().dependsOnState = true;
-    }
-    bool atEnd() const { return r.atEnd(); }
-
-    // The variable a command works on: its number, or minus a base that an expression's value is added to.
-    void variable() {
-        if (i16("variable") < 0) expression("variable index");
-    }
-    // The picture a command works on: group and index (a negative group: one of 32 layers).
-    void picture() {
-        s8("group");
-        s8("index");
-    }
-
-    OperandReader r;
-
-private:
-    int32_t add(OperandType type, const char* name, int32_t value) {
-        Operand o;
-        o.type = type;
-        o.name = name;
-        o.present = r.present();
-        o.offset = static_cast<uint32_t>(r.lastOffset());
-        o.value = value;
-        out_.list.push_back(o);
-        return value;
-    }
-    void addFloat(OperandType type, const char* name, float value) {
-        add(type, name, 0);
-        out_.list.back().number = value;
-    }
-    void addText(OperandType type, const char* name, ScriptText value) {
-        add(type, name, 0);
-        out_.list.back().text = value;
-    }
-
-    DecodedOperands& out_;
-};
-
-}  // namespace
-
 // Kanon.exe 0x14018b810 (0-35, 125, 126) and 0x14018de40 (the rest) with the functions they call, CARTAGRA.exe
 // 0x1401ec030 and 0x1401ee3f0. Commands that read nothing are listed at the end.
 DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect& d) {
@@ -542,6 +489,11 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
         for (int32_t i = 0; i < count; ++i) one();
     };
 
+    if (!d.table.empty()) {
+        listEarlyOperands(l, d.op(in.command), in);
+        out.consumed = l.r.position();
+        return out;
+    }
     const Op op = d.op(in.command);
     switch (op) {
         // ---- variables and the way through the script

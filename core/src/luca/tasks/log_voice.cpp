@@ -15,14 +15,14 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kNoQuickSaves = 26005;        // neither saving nor loading; the player is told so
-constexpr int32_t kNoQuickSavesQuietly = 26006;
-constexpr int32_t kNoLog = 26010;
-constexpr int32_t kNoMenus = 26019;
-constexpr int32_t kLooksOnly = 26021;    // a scene is only looked through: lines are over with the player's next key
-constexpr int32_t kNoSystemMenu = 26043;
-constexpr int32_t kKeepsTexts = 30009;   // the block of messages goes on after a line
-constexpr int32_t kVoiceGap = 30014;     // ms
+constexpr EngineVar kNoQuickSaves{26005};        // neither saving nor loading; the player is told so
+constexpr EngineVar kNoQuickSavesQuietly{26006};
+constexpr EngineVar kNoLog{26010};
+constexpr EngineVar kNoMenus{26019};
+constexpr EngineVar kLooksOnly{26021};    // a scene is only looked through: lines are over with the player's next key
+constexpr EngineVar kNoSystemMenu{26043};
+constexpr EngineVar kKeepsTexts{30009};   // the block of messages goes on after a line
+constexpr EngineVar kVoiceGap{30014};     // ms
 
 constexpr int kQuickLoad = 3;            // SaveLoad's mode
 constexpr int kMenuSound = 2;            // of SYSSE.PAK

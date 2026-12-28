@@ -1,7 +1,9 @@
 #include "nyan/luca/script_vars.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
+#include <utility>
 
 namespace nyan::luca {
 
@@ -93,6 +95,67 @@ VariableCounts VariableCounts::parse(ByteSpan file) {
     return c;
 }
 
+VariableCounts VariableCounts::parseLittleBusters(ByteSpan file) {
+    VariableCounts c;
+    int32_t* const fields[19] = {
+        &c.bits, &c.pairs, &c.nibbles, &c.bytes, &c.shorts, &c.ints, &c.systemBits, &c.systemBytes, &c.systemShorts,
+        &c.systemInts, &c.parameters, &c.temporary, &c.engineBits, &c.engineBytes /* the 16-bit ones, see below */,
+        &c.constantStrings, &c.pictureFlags, &c.musicFlags, &c.choiceFlags, &c.scriptFlags,
+    };
+    for (size_t i = 0; i < 19 && 2 * i + 2 <= file.size(); ++i) *fields[i] = static_cast<int16_t>(readLE16(&file[2 * i]));
+    c.engineShorts = std::exchange(c.engineBytes, 0);
+    c.stringVariables = 8;  // 0 to 7, in the code (0x4894a0, case 11)
+    c.rules = VariableRules::littleBusters();
+    return c;
+}
+
+VariableCounts VariableCounts::parseFor(LucaGame game, ByteSpan file) {
+    return game == LucaGame::LittleBusters ? parseLittleBusters(file) : parse(file);
+}
+
+VariableRules::Renamed VariableRules::engine(EngineVar variable) const {
+    if (engineVariables == nullptr) return {variable.number, variable.number};
+    for (size_t i = 0; i < engineVariableCount; ++i)
+        if (engineVariables[i].variable == variable.number) return engineVariables[i];
+    return {variable.number, 0, 0};
+}
+
+VariableRules VariableRules::littleBusters() {
+    // By what the code does with each of them (LITBUS_WIN32.exe; where it is read stands behind). It also has 26009 (the sign at a
+    // text's end stands at the left, 0x4ad4d0), 28013 (only ever set to 0, 0x4ba4f0) and 28014 on (a list of keywords,
+    // 0x52fe60), which the newer exes don't have.
+    static constexpr Renamed kNumbers[] = {
+        {26002, 26001},  // a message ends by itself (0x4aa350)
+        {26003, 26002},  // the main loop and the window look at it (0x507970, 0x4ad4d0)
+        {26004, 26003},  // no typing (0x4aa350)
+        {26005, 26004},  // quick saves are refused with a notice (0x4af890, 0x538670)
+        {26007, 26005},  // no saving (0x4a9050, 0x546d70)
+        {26008, 26006},  // nothing to go back to (0x42f070 ...)
+        {26009, 26007},  // the looks ahead stop (0x4c11a0, 0x4c1310)
+        {26011, 26011},  // the picture is not scrolled (0x4ce9e0)
+        {26013, 26013},  // no skipping (0x42e960, 0x42eac0)
+        {26021, 26008},  // a scene is only looked through (0x488fe0 ...)
+        {30001, 0, 1280}, {30002, 0, 720},  // the size the scripts count in: 0x7bfde0, 0x7bfd90 and plain numbers
+        {30004, 28001},  // how far a page's text is moved in (0x546dd0)
+        {30009, 28002},  // a message block without a log
+        {30010, 28003},  // the window stays closed (0x48a270)
+        {30011, 28004}, {30012, 28005},  // every voice is replaced (0x48a270, 0x4887b0)
+        {30013, 28006},  // the window opens in so many frames (0x4ae270)
+        {30014, 28007},  // the gap between two voices (0x49c790)
+        {30015, 28008}, {30016, 28009},  // line spacing by language (0x546dd0)
+        {30020, 28010},  // typing speed of this message (0x4aa350)
+        {30022, 28012},  // the next CG is not marked as seen (0x48dfa0, 0x4b6bf0)
+    };
+    VariableRules r;
+    r.clamps = false;
+    r.unsignedFrom = 6405, r.unsignedTo = 6450;
+    r.olderEngineKinds = true;
+    r.keepsTemporary = true;
+    r.engineVariables = kNumbers;
+    r.engineVariableCount = std::size(kNumbers);
+    return r;
+}
+
 VariableStore::VariableStore(const VariableCounts& c) : counts_(c) {
     // The first three kinds have no test against the count when they are read or written, but room for all 2000 numbers.
     bits_.assign(2000 / 8, 0);
@@ -112,6 +175,15 @@ VariableStore::VariableStore(const VariableCounts& c) : counts_(c) {
     engineShorts_.assign(sized(c.engineShorts), 0);
 }
 
+int32_t VariableStore::read(EngineVar variable) const {
+    const VariableRules::Renamed v = counts_.rules.engine(variable);
+    return v.number != 0 ? read(v.number) : v.value;
+}
+
+void VariableStore::write(EngineVar variable, int32_t value) {
+    if (const int32_t number = counts_.rules.engine(variable).number; number != 0) write(number, value);
+}
+
 int32_t VariableStore::read(int32_t number) const {
     const auto [kind, i] = placeOf(number);
     const auto at = [&](const auto& values) { return static_cast<int32_t>(values[static_cast<size_t>(i)]); };
@@ -120,7 +192,11 @@ int32_t VariableStore::read(int32_t number) const {
         case 2001: return getBits(pairs_, i, counts_.pairs != 0 ? 2 : 1);
         case 4001: return getBits(nibbles_, i, counts_.nibbles != 0 ? 4 : 1);
         // Signed, unless a mark is set that no exe sets (Kanon.exe 0x1416406a9, 0x1416406aa).
-        case 6001: return inside(i, counts_.bytes) ? static_cast<int8_t>(bytes_[static_cast<size_t>(i)]) : 0;
+        case 6001: {
+            const int32_t v = inside(i, counts_.bytes) ? static_cast<int8_t>(bytes_[static_cast<size_t>(i)]) : 0;
+            const bool plain = number >= counts_.rules.unsignedFrom && number <= counts_.rules.unsignedTo;
+            return plain && v != -1 ? v & 0xFF : v;
+        }
         case 8001: {
             const int32_t place = shortIndex(number);
             return static_cast<size_t>(place) < shorts_.size() ? static_cast<int16_t>(shorts_[static_cast<size_t>(place)]) : 0;
@@ -137,8 +213,11 @@ int32_t VariableStore::read(int32_t number) const {
         case 22001: return inside(i, counts_.temporary) ? at(temporary_) : 0;
         case 24001: return 0;
         case 26001: return inside(i, counts_.engineBits) ? getBits(engineBits_, i, 1) : 0;
-        case 28001: return inside(i, counts_.engineBytes) ? at(engineBytes_) : 0;
+        case 28001:
+            if (counts_.rules.olderEngineKinds) return inside(i, counts_.engineShorts) ? at(engineShorts_) : 0;
+            return inside(i, counts_.engineBytes) ? at(engineBytes_) : 0;
         case 30001:
+            if (counts_.rules.olderEngineKinds) return -1;
             if (i == kCallDepthPlace && counts_.engineShorts > i) return callDepth & 0xFFFF;
             return inside(i, counts_.engineShorts) ? at(engineShorts_) : 0;
         default: return static_cast<int32_t>(0xFFFFFFFFu);
@@ -147,7 +226,7 @@ int32_t VariableStore::read(int32_t number) const {
 
 void VariableStore::write(int32_t number, int32_t value) {
     const auto [kind, i] = placeOf(number);
-    const int32_t v = std::min(std::max(value, minimum(number)), maximum(number));
+    const int32_t v = counts_.rules.clamps ? std::min(std::max(value, minimum(number)), maximum(number)) : value;
     switch (kind) {
         case 1: setBits(bits_, i, 1, v != 0); break;
         case 2001: setBits(pairs_, i, counts_.pairs != 0 ? 2 : 1, v); break;
@@ -172,8 +251,15 @@ void VariableStore::write(int32_t number, int32_t value) {
             break;
         case 22001: if (inside(i, counts_.temporary)) temporary_[static_cast<size_t>(i)] = v; break;
         case 26001: if (inside(i, counts_.engineBits)) setBits(engineBits_, i, 1, v); break;
-        case 28001: if (inside(i, counts_.engineBytes)) engineBytes_[static_cast<size_t>(i)] = static_cast<uint8_t>(v); break;
+        case 28001:
+            if (counts_.rules.olderEngineKinds) {
+                if (inside(i, counts_.engineShorts)) engineShorts_[static_cast<size_t>(i)] = static_cast<uint16_t>(v);
+            } else if (inside(i, counts_.engineBytes)) {
+                engineBytes_[static_cast<size_t>(i)] = static_cast<uint8_t>(v);
+            }
+            break;
         case 30001:
+            if (counts_.rules.olderEngineKinds) break;
             if (!inside(i, counts_.engineShorts)) break;
             engineShorts_[static_cast<size_t>(i)] = static_cast<uint16_t>(v);
             if (i == kCallDepthPlace) callDepth = static_cast<int32_t>((static_cast<uint32_t>(callDepth) & 0xFFFF0000u) | (static_cast<uint32_t>(v) & 0xFFFFu));
@@ -209,7 +295,7 @@ void VariableStore::clear() {
     std::fill(shorts_.begin(), shorts_.end(), 0);
     std::fill(engineShorts_.begin(), engineShorts_.end(), 0);
     std::fill(ints_.begin(), ints_.end(), 0);
-    std::fill(temporary_.begin(), temporary_.end(), 0);
+    if (!counts_.rules.keepsTemporary) std::fill(temporary_.begin(), temporary_.end(), 0);
     callDepth = 0;
 }
 
@@ -270,14 +356,15 @@ size_t VariableStore::readState(ByteSpan in) {
 // ---- strings
 
 void ScriptStrings::setConstant(int script, int32_t number, std::vector<std::u16string> texts) {
-    if (number <= 200 || number - 201 >= 10000) return;
+    const int32_t first = dialect_.stringsFromZero ? 0 : 201;
+    if (number < first || number - first >= 10000) return;
     const size_t list = dialect_.stringsByScript ? static_cast<size_t>(std::max(script, 0)) : 0;
     if (constants_.size() <= list) constants_.resize(list + 1);
     if (dialect_.stringsByScript) {
         if (script > 0) constants_[list].push_back(std::move(texts));
         return;
     }
-    const auto place = static_cast<size_t>(number - 201);
+    const auto place = static_cast<size_t>(number - first);
     if (constants_[0].size() <= place) constants_[0].resize(place + 1);
     constants_[0][place] = std::move(texts);
 }
@@ -285,9 +372,10 @@ void ScriptStrings::setConstant(int script, int32_t number, std::vector<std::u16
 const std::u16string& ScriptStrings::constant(int script, int32_t number, int language) const {
     static const std::u16string empty;
     const size_t list = dialect_.stringsByScript ? static_cast<size_t>(std::max(script, 0)) : 0;
-    if (number <= 200 || list >= constants_.size()) return empty;
-    if (!dialect_.stringsByScript && number - 201 >= counts_.constantStrings) return empty;
-    const auto place = static_cast<size_t>(number - 201);
+    const int32_t first = dialect_.stringsFromZero ? 0 : 201;
+    if (number < first || list >= constants_.size()) return empty;
+    if (!dialect_.stringsByScript && number - first >= counts_.constantStrings) return empty;
+    const auto place = static_cast<size_t>(number - first);
     if (place >= constants_[list].size()) return empty;
     const std::vector<std::u16string>& texts = constants_[list][place];
     if (texts.empty()) return empty;
@@ -319,6 +407,12 @@ StringVariables::StringVariables(const ScriptStrings& strings) : strings_(&strin
 
 std::u16string StringVariables::get(int32_t variable, int language) const {
     if (!strings_ || language < 0 || language > 2) return {};
+    if (strings_->dialect().stringsFromZero) {
+        // LITBUS_WIN32.exe 0x490cb0, for names. In the texts on show (0x490c70) 1 and 2 are no exception; those get 1 and 2 through
+        // held().
+        if (variable == 1 || variable == 2) return strings_->names[static_cast<size_t>(variable - 1)].at(static_cast<size_t>(language));
+        return held(variable, language);
+    }
     if (variable > 0 && variable <= strings_->counts().stringVariables) {
         if (variable == 2 || variable == 3) return strings_->names[static_cast<size_t>(variable - 2)].at(static_cast<size_t>(language));
         if (variable < kChoices) {
@@ -332,6 +426,12 @@ std::u16string StringVariables::get(int32_t variable, int language) const {
     if (!room || static_cast<size_t>(room->offset) >= units_.size()) return {};
     const auto from = static_cast<size_t>(room->offset);
     return units_.substr(from, units_.find(u'\0', from) - from);
+}
+
+const std::u16string& StringVariables::held(int32_t variable, int language) const {
+    static const std::u16string empty;
+    if (!strings_ || variable < 0 || variable >= strings_->counts().stringVariables || language < 0 || language > 2) return empty;
+    return strings_->constant(0, choice(variable).numbers[static_cast<size_t>(language)], language);
 }
 
 void StringVariables::set(int32_t variable, int language, std::u16string_view text) { put(variable, language, 0, text); }

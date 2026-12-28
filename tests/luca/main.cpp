@@ -8,6 +8,7 @@ void frameworkTests();
 void imagesTests();
 void savesTests();
 void scriptTests();
+void scriptEarlyTests();
 void soundTests();
 void textTests();
 void texturesTests();
@@ -47,6 +48,7 @@ int main() {
     luca_tests::imagesTests();
     luca_tests::savesTests();
     luca_tests::scriptTests();
+    luca_tests::scriptEarlyTests();
     luca_tests::soundTests();
     luca_tests::textTests();
     luca_tests::texturesTests();

@@ -22,8 +22,8 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarOldPictureMoves2 = 26046;  // CARTAGRA.exe: as kVarOldPictureMoves
-constexpr int32_t kVarFilmsGoOn = 30025;         // CARTAGRA.exe: the scenario's picture is drawn under a film
+constexpr EngineVar kVarOldPictureMoves2{26046};  // CARTAGRA.exe: as kVarOldPictureMoves
+constexpr EngineVar kVarFilmsGoOn{30025};         // CARTAGRA.exe: the scenario's picture is drawn under a film
 constexpr uint32_t kOpaqueBlack = 0xff000000, kOpaqueWhite = 0xffffffff;
 
 // A picture that is there and to be seen: not hidden, and not still waiting to fade in. Kanon.exe 0x140032170.

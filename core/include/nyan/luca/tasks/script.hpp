@@ -25,6 +25,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/task.hpp"
+#include "nyan/luca/tasks/little_busters_games.hpp"
 #include "nyan/luca/texture_store.hpp"
 
 namespace nyan::luca {
@@ -35,6 +36,23 @@ class Script;
 // Where the exes' scripts differ beyond the context (ContextRules), the save's format (SlotFormat), the records (RecordForm: the
 // centres of a scale) and the commands' operands (ScriptDialect). Whoever ports a function adds its differences here.
 struct ScriptRules {
+    // ---- LITBUS_WIN32.exe
+    // Its commands (commands_litbus.cpp) and its frame (script_frame_litbus.cpp) take the place of the newer engines'.
+    bool early = false;
+    // DRAW and WIPE take what was asked for into the records. Not in LITBUS_WIN32.exe 0x5170b0: there MESSAGE, WAIT and
+    // CLOSE_WINDOW do it (0x48e4f0).
+    bool drawCommits = true;
+
+    // ---- main() (script_loop.cpp). LITBUS_WIN32.exe 0x4ba740 has the older form of three things:
+    // Skipping the way from the title into the story ends its sounds, too, and the story waits for the music's end.
+    bool skippedStartEndsSounds = true;
+    int startFadesMusic = 58;  // frames; 60 there
+    // The end asks for a save once for each script (a variable and what the system data knows), and the script counts as
+    // played from then on; else every time, and it counts once the pictures are gone.
+    bool endAsksByScript = true;
+    // Pictures that are plain black already go at once; else a black or white cover comes first, 30 frames long, whatever is there.
+    bool endCoversOnlyPictures = true;
+
     // ---- the frame
     // The end of a jump tells the tasks (slot 59) before the DRAW, not after it. CARTAGRA.exe in 0x14025e6d0; the others don't.
     bool tasksFirstAfterJump = false;
@@ -147,7 +165,8 @@ struct ScriptRules {
     int32_t slowExceptFrames = -1;
     // It puts the date on the scene, a picture of its own whose name is in the exe: Kanon.exe on picture 5, 0 by variables 1 and
     // 6001, AIR.exe on picture 6, 0 by variables 70 and 6003.
-    enum class DatePicture { None, Kanon, Air };
+    // LITBUS_WIN32.exe on picture 4, 0 by variables 1, 6002 and 6003.
+    enum class DatePicture { None, Kanon, Air, LittleBusters };
     DatePicture datePicture = DatePicture::None;
 
     // ---- the commands of pictures and layers (commands_scene.cpp)
@@ -183,6 +202,13 @@ struct ScriptRules {
     bool customMoveList = false;
 
     // ---- run_marks.cpp
+    // What LITBUS_WIN32.exe does otherwise (0x42eac0, 0x42ec10, 0x42ee90, 0x42ef60, 0x42f070). Skipping goes on over the options
+    // menu, the log and while Ctrl means something else; the run modes are for texts alone, so that they
+    // neither skip a scene nor count as hurrying; the menu doesn't keep the player from going back; what begins an unread line
+    // or a swipe doesn't end skip mode, which is not there yet.
+    bool menusStopSkipping = true;
+    bool runModesSkipScene = true;
+    bool menuStopsGoingBack = true;
     // Ctrl held doesn't let an unread line be skipped while a task (TaskRule::NoSkipping) or variable 26013 forbids skipping:
     // Script::lineRead(). Nor does a held skip key count then: frameStartSecond(). CARTAGRA.exe 0x140267170, 0x14025bff0, AIR.exe
     // 0x1402079c0, 0x1401fce90; Kanon.exe and LUNARiA.exe don't ask.
@@ -328,6 +354,7 @@ public:
     void scriptBegins(ScriptVm& vm) override;  // in 0x14019ee50 / 0x1401ff290
     void readFlagsReset() override;
     bool runningThrough() override;            // 0x140095c60 / 0x1400edd80
+    bool jumping() override;
     // 0x1402f4090 / 0x140357a70 (U 0x1402df970, A 0x1402f3dd0), by GameValueRules.
     int32_t gameValue(ScriptVm& vm, int32_t number) override;
     void setGameValue(ScriptVm& vm, int32_t number, int32_t value) override;
@@ -460,8 +487,39 @@ public:
 
     const ScriptRules& rules() const { return rules_; }
 
+    // ==== commands_litbus.cpp: what LITBUS_WIN32.exe alone has ===========================================================
+
+    // Its games. Whoever has a real one puts it here before the first frame.
+    std::unique_ptr<LittleBustersGames> games;
+    // FW: this picture becomes the face of the message window (0x4aed30; alpha below 0: as it is).
+    std::function<void(int picture, int alpha, int order)> showFace;
+    // FULLQUAKE_ZOOM: 0x4859b0 of the whole screen.
+    std::function<void(int percent, int frames, int runs, int centreX, int centreY)> fullQuake;
+
 private:
+    // The whole of its switch, for command() (ScriptRules::earlyCommands), and its parts.
+    void earlyCommand(Context& c);
+    bool earlySceneCommand(Context& c);
+    bool earlyGameCommand(Context& c);
+    void earlySecondPlace(Context& c, int group, int index, int x, int y);
+    void earlyBackground(Context& c);
+    void earlyDraw(Context& c);
+    void earlyWait(Context& c);
+    void earlyMessage(Context& c);
+    void earlySelect(Context& c);
+    void endJumpAtChoice(Context& c);
+    void earlyCloseWindow(Context& c);
+    void earlyLog(Context& c);
+    void earlyLogEnd(Context& c);
+    void earlyVoice(Context& c);
+    void earlySkipStop(Context& c);
+    void earlySound(Context& c);
+    void earlyEffect(Context& c);
+    void earlyStopEffect(int channel, int32_t frames);
+    void earlyMovie(Context& c);
+
     Script& script() const;
+    std::optional<int32_t> matchValue(ScriptVm& vm);
     // MESSAGE's parts, see commands_flow.cpp.
     bool messageMayBegin(Context& c, const ShownText& text, int32_t& voice, int32_t& sounding);
     void messageBegins(Context& c, ShownText& text, const MessageMarks& before, int32_t voice, int32_t sounding);
@@ -521,6 +579,20 @@ public:
     // The end of a jump, state by state (the first part of frame()). True: the frame goes on.
     bool endJump();
 
+    // ==== script_frame_litbus.cpp: the same for LITBUS_WIN32.exe (ScriptRules::early) =====================================
+
+    void earlyFrame();             // 0x4bb800
+    void earlyRunCommands();       // 0x4bc4d0
+    bool earlyEndJump();           // in 0x4bb800
+    void earlyFrameStartSecond();  // slot 17, 0x4ba180
+
+    // script_ahead_litbus.cpp
+    bool earlyPassGame(Context& walker, bool forFiles);  // 0x517340
+    bool earlyAskForCommand(Context& walker);            // 0x5172c0 and in 0x490e80
+    void earlyAskForVoices(const Context& from);         // 0x490570
+    void earlyFindNextText(Context& walker, int32_t& number, int32_t& script);  // 0x4c11a0
+    void earlyFindBlockEnd();                            // 0x4c1310
+
     // ==== script_loop.cpp ================================================================================================
 
     void init() override;            // slot 11, 0x1401f60c0 / 0x14025ac70: ScriptMachine::boot(), the variables' first values
@@ -548,7 +620,8 @@ public:
     // What one command will need is asked for. False: the walk stops here. 0x1401a1380 / 0x1402026d0.
     bool askForCommand(Context& walker);
     // A choice is taken as the player did the last time. 0x1401a2560 / 0x140202fa0.
-    bool passChoice(Context& walker);
+    // forFiles: the walk asks for files (LITBUS_WIN32.exe alone makes a difference).
+    bool passChoice(Context& walker, bool forFiles = true);
     // The voices of the next messages. 0x14019eb00 / 0x1401fefc0.
     void askForVoices(const Context& from);
 
@@ -612,6 +685,7 @@ public:
     // CARTAGRA.exe 0x1402672e0: walks the whole history. In Kanon.exe a part of 0x140095770.
     bool somethingToGoBackTo();
     // Jumps forward over so many choices (or what variable 30003 says). 0x1402089d0 / 0x14026e2e0.
+    void earlyCompare(const Context& old, bool musicDiffers);  // the second half of restore() in LITBUS_WIN32.exe, 0x4c02c0
     void startJump(int count);
     bool jumpBack();                     // to the last choice. 0x140208cb0 / 0x14026e5c0
     // Makes the screen from the main context's records: everything, or the faces alone. False: a file is not there yet.
@@ -693,6 +767,8 @@ public:
     Context& context() { return mainContext; }                              // 0x1414d1db8
     int32_t variable(int32_t number);                                // of the main context: 0x14015e280, 0x1401055e0
     void setVariable(int32_t number, int32_t value);                 // 0x140105a70
+    int32_t variable(EngineVar variable);
+    void setVariable(EngineVar variable, int32_t value);
     // Back over so many jump points; 0: the state that is kept ready counts as one more, and it goes back to that (nothing
     // happens if there is none). False: there is nothing to go back to. LUNARiA.exe 0x140205ce0 | ChapterSelect.
     bool jumpBack(int steps);
