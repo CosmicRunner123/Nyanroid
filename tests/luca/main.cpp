@@ -9,6 +9,7 @@ void imagesTests();
 void savesTests();
 void savesEarlyTests();
 void pagesEarlyTests();
+void extraEarlyTests();
 void scriptTests();
 void scriptEarlyTests();
 void soundTests();
@@ -59,6 +60,7 @@ int main() {
     luca_tests::savesTests();
     luca_tests::savesEarlyTests();
     luca_tests::pagesEarlyTests();
+    luca_tests::extraEarlyTests();
     luca_tests::scriptTests();
     luca_tests::scriptEarlyTests();
     luca_tests::soundTests();

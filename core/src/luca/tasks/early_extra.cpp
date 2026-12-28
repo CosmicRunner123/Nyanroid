@@ -135,8 +135,8 @@ bool EarlyExtra::previousPage(int number, bool edge) { return turn(-1, number, e
 int EarlyExtra::turnAsked() {
     const Input& input = *engine_.input;
     const auto at = [&](int id) { return input.pointers.down() && arrows_.under(input.pointers, offset()) == id; };
-    if (input.keys.isHeld(kForward) || input.pointers.flicksLeft() || at(kNextArrow) || input.mouse.wheel < 0) return 1;
-    if (input.keys.isHeld(kBackward) || input.pointers.flicksRight() || at(kPreviousArrow) || input.mouse.wheel > 0) return -1;
+    if (input.keys.isHeld(kForward) || input.pointers.flicksLeft() || at(kNextArrow) || input.mouse.sideWheel < 0) return 1;
+    if (input.keys.isHeld(kBackward) || input.pointers.flicksRight() || at(kPreviousArrow) || input.mouse.sideWheel > 0) return -1;
     return 0;
 }
 
@@ -367,6 +367,19 @@ void EarlyExtra::drawArrows(int y, int page, int pages, bool round) {
     if (Image* right = rightArrow_.get(); right && (round || page < pages - 1)) {
         right->setPlace(real(width - 0x2a) - sway, real(y));
         right->drawPlain(0xff);
+    }
+}
+
+void EarlyExtra::drawGlowingArrows(int y) {
+    if (!startedWithParents()) return;
+    const int alpha = static_cast<int>(static_cast<float>(std::cos((engine_.clock->counter() - arrowsSince_) * kPi / 30.0)) * 127.0f + 128.0f);
+    if (Image* left = leftArrow_.get()) {
+        left->setPlace(0, y);
+        left->drawPlain(alpha);
+    }
+    if (Image* right = rightArrow_.get()) {
+        right->setPlace(width - 0x28, y);
+        right->drawPlain(alpha);
     }
 }
 

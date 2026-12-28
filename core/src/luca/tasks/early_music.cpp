@@ -113,7 +113,7 @@ void EarlyMusic::openPictures() {
 
 bool EarlyMusic::closeAsked() {
     const Input& input = *engine_.input;
-    return input.keys.isPressed(kClose) || (engine_.options->early78 != 0 && input.mouse.sideWheel < 0) || input.pointers.earlyFlickX() > 0.0f ||
+    return input.keys.isPressed(kClose) || input.pointers.flicksDown() ||
            hints_[0].pressed(0) || hints_[1].pressed(0) || input.mouse.right.clicked();
 }
 

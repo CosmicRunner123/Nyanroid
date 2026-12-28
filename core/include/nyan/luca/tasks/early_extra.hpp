@@ -80,6 +80,7 @@ protected:
     void drawPercent(Image* digits);                                  // 0x52eb90
     static void drawDigit(Image* digits, int x, int y, int height, int digit);  // 0x52ec70
     void drawArrows(int y, int page, int pages, bool round);          // 0x52ef40
+    void drawGlowingArrows(int y);                                    // 0x52ed50: at the edges, coming and going
     // 0x52f270. `bottom`: the page's lower edge; `colour`: of the mark and the numbers.
     void drawStrip(int bottom, uint32_t colour);
     void drawHints();                                                 // the two rows of the page itself
