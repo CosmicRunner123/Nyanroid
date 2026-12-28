@@ -102,8 +102,9 @@ protected:
     bool cut() const { return focused() && hurried(); }
     bool cutOrJumping() const { return cut() || jumping(); }
     static bool isThere(const Image& image);  // shown, and not one that still waits to appear
-    static bool slides(const Image& image);   // a movement from one place to another runs, 0x45e1f0
+    static bool slides(const Image& image);   // a movement from one place to another runs, 0x462840
     static bool zooms(const Image& image);
+    static bool changesInAnyWay(const Image& image);  // 0x4b9a40: it is seen, and anything about it runs, a wait before it, too
     bool screenChanges() const;               // the scene's picture is changing to another one
     void waitFrames(int frames);  // of 1/60 s, or until the player hurries: 0x555220
     void waitUntilChanged();      // until the scene's picture has changed

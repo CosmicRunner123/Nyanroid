@@ -54,7 +54,9 @@ LitbusMatch::LitbusMatch(Engine& engine) : LitbusEffect(engine), field_(engine),
     rule(TaskRule::NoLog) = true;
     rule(TaskRule::OneTextColour) = true;
     rule(TaskRule::NoMenus) = true;
-    black_.skips = leaves_.skips = true;
+    black_.skips = leaves_.skips = true;  // [+0xf28], [+0xf90]
+    stepsItself(black_);
+    stepsItself(leaves_);
     if (engine.exe) {
         cuts_ = readExeNumbers(*engine.exe, little_busters::kMatchCuts);
         places_ = readExeNumbers(*engine.exe, little_busters::kMatchRunners);
@@ -116,8 +118,8 @@ int LitbusMatch::pictureOf(int player, int pose, int opponents) {
 }
 
 float LitbusMatch::heightOf(const Arc& arc, int32_t passed, int32_t began, int32_t until) {
-    const float angle = static_cast<float>(passed - began) * 3.141593f / static_cast<float>(until - began) * static_cast<float>(arc.halfTurns);
-    return std::sin(angle) * static_cast<float>(arc.height);
+    const float angle = static_cast<float>(passed - began) * 3.1415927f / static_cast<float>(until - began) * static_cast<float>(arc.halfTurns);
+    return static_cast<float>(std::sin(static_cast<double>(angle))) * static_cast<float>(arc.height);  // 0x581599
 }
 
 LitbusMatch::Flight LitbusMatch::flightOf(int number, int w, int h, int d) {
@@ -254,7 +256,7 @@ void LitbusMatch::startFromScript(ScriptVm& vm) {
             files.complete(*engine_.loader);
             start();
         }
-        holdFrom(vm);
+        hold();
         return;
     }
     if (state_ == kKeeps) return keepScript(context);
@@ -290,14 +292,14 @@ bool LitbusMatch::runState(ScriptVm& vm) {
     }
     const auto runs = [&] {
         running_ = state_;
-        holdFrom(vm);
+        hold();
     };
     if (state_ >= 300 && state_ < 300 + kFlights) {
         const int number = state_ - 300;
         const Flight cuts = flightOf(number, 0, 0, 0);
         windowOpens(cuts.field, cuts.ball);
         showBall(flightOf(number, windowW_, windowH_, ballW_), number);
-        holdFrom(vm);
+        hold();
         return true;
     }
     switch (state_) {
@@ -492,9 +494,9 @@ void LitbusMatch::lineUp() {
     }
     const int turn = variable(kVarTurn + team);
     cursor_->visible = list_->visible;
-    if (turn >= 0 && turn < 9) cursor_->setPlace(x + 3.0f, rowNames_[static_cast<size_t>(turn)]->place[0].y.value());
+    if (turn >= 0 && turn < 9) cursor_->setPlace(x, rowNames_[static_cast<size_t>(turn)]->place[0].y.value() + 3.0f);  // 0x582668
 
-    static constexpr std::array<std::array<int, 2>, 5> kBases{{{330, 68}, {301, 105}, {273, 68}, {301, 31}, {330, 68}}};  // 0x582b70 on
+    static constexpr std::array<std::array<int, 2>, 5> kBases{{{68, 330}, {105, 301}, {68, 273}, {31, 301}, {68, 330}}};  // 0x582796 on: x, y
     for (int i = 0; i < 5; ++i) {
         const auto n = static_cast<size_t>(i);
         int step = variable(kVarRunnerStep + i);
@@ -506,7 +508,7 @@ void LitbusMatch::lineUp() {
         if (i == 4) --step;
         Image& runner = *runners_[n];
         runner.visible = step >= 0 && list_->visible;
-        runner.setPlace(left + kBases[n][0], top + kBases[n][1]);
+        runner.setPlace(x + static_cast<float>(kBases[n][0]), y + static_cast<float>(kBases[n][1]));  // 0x4533f0
         runner.setColor(static_cast<int>(list_->params.color[0] >> 24), 0xff, 0xff, 0xff);
         if (step < 0) continue;
         const int64_t at = (0x804930 - int64_t{kCutsAt}) / 2 + int64_t{player} * 6;
@@ -636,7 +638,7 @@ bool LitbusMatch::callOut(ScriptVm& vm, int kind, int32_t ms, int text) {
     callText_->move[0].kind = 2;
     callText_->smooth = 1;
     running_ = 400;
-    holdFrom(vm);
+    hold();
     return true;
 }
 
@@ -732,7 +734,7 @@ bool LitbusMatch::onOpen() {
         goOn();
         ++openStep_;
     }
-    return Task::onOpen();
+    return false;  // (without +0xa50: the next phase begins in the next frame)
 }
 
 bool LitbusMatch::wantsToGiveUp() const {
@@ -763,8 +765,9 @@ bool LitbusMatch::onContinue() {
             if (changes(black_)) break;
             word_->fadeOut(1);
             if (isThere(*results_)) {
-                for (Image* image : {results_, resultMiddle_, cutIn_}) image->fadeOut(1);
+                for (Image* image : {results_, resultMiddle_}) image->fadeOut(1);
             }
+            cutIn_->fadeOut(1);  // 0x5809fc: with or without results
             goOn();
             running_ = 0;
             for (Image* image : {scorePlate_, scoreLine_, scoreSide_, list_, inning_, half_, plate_, name_, order_, position_, kana_}) image->fadeOut(0);
@@ -773,7 +776,7 @@ bool LitbusMatch::onContinue() {
         case 10:
         case 15:
             if (hurried()) board_->speed = 5;
-            if (stillMoves(*board_)) break;
+            if (changesInAnyWay(*board_)) break;
             if (running_ == 15) goOn();
             running_ = 0;
             break;
@@ -788,7 +791,7 @@ bool LitbusMatch::onContinue() {
             if (changes(black_)) break;
             drawn_ = false;
             engine_.screen().showPicture(kBlackPicture, 1);
-            return Task::onContinue();
+            return false;
         case 200:
         case 201:
         case 202:
@@ -825,7 +828,7 @@ bool LitbusMatch::onContinue() {
             keptBytes_.clear();
             if (engine_.messageWin().startedWithParents()) engine_.messageWin().end();
             if (engine_.selectWin().startedWithParents()) engine_.selectWin().end();
-            return Task::onContinue();
+            return false;
         default: break;
     }
     return true;
@@ -835,7 +838,7 @@ bool LitbusMatch::onClose() {
     script().startReadingAhead();
     goOn();
     engine_.screen().showPicture(script().context().records.picture(0, 0).picture, 30);
-    return Task::onClose();
+    return false;
 }
 
 // ---- the scenario as it was
