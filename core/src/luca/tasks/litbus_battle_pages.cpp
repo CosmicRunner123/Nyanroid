@@ -80,6 +80,14 @@ void LitbusRankWindow::filesOf(int mode, Context& c, FileList& files) const {
 
 void LitbusRankWindow::listFiles(FileList& files) { filesOf(mode_, script().context(), files); }
 
+// What the fighters are is asked of the walk's own variables, not of the script's: a battle ahead has others.
+void LitbusRankWindow::scriptCommand(ScriptVm& walker) {
+    Context& c = *walker.asContext();
+    FileList list;
+    filesOf(c.operands().i16(), c, list);
+    askAhead(list);
+}
+
 void LitbusRankWindow::startFromScript(ScriptVm& vm) { startWithMode(vm.asContext()->operands().i16()); }
 
 int LitbusRankWindow::frames() const { return jumping() || engine_.motion.restoring ? 0 : 18; }
@@ -246,7 +254,7 @@ void LitbusRankWindow::refresh() {
             shows(side, true);
         } else if (!windows_[s]->leaving) {
             windows_[s]->drop();
-            if (plates_[s]->visible) plates_[s]->leavesAtEnd ? plates_[s]->drop() : plates_[s]->init();
+            if (plates_[s]->visible) plates_[s]->leavesAtEnd ? plates_[s]->drop() : plates_[s]->hide();
         }
     }
 }
@@ -319,6 +327,14 @@ void LitbusBattleVs::filesOf(Context& c, FileList& files) const {
 }
 
 void LitbusBattleVs::listFiles(FileList& files) { filesOf(script().context(), files); }
+
+void LitbusBattleVs::scriptCommand(ScriptVm& walker) {
+    Context& c = *walker.asContext();
+    c.operands().i16();  // (0x57981b reads it and does nothing with it)
+    FileList list;
+    filesOf(c, list);
+    askAhead(list);
+}
 
 // Two numbers; the first one is not used.
 void LitbusBattleVs::startFromScript(ScriptVm& vm) {
@@ -545,7 +561,10 @@ constexpr int kFirstOfRanks = 0x75d5, kSheetOfRanks = 0x75de;
 }  // namespace
 
 LitbusBattleRanking::LitbusBattleRanking(Engine& engine)
-    : LitbusEffect(engine), list_(engine), badges_(engine), titles_{Text(engine), Text(engine)} {}
+    : LitbusEffect(engine), list_(engine), badges_(engine), titles_{Text(engine), Text(engine)} {
+    stepsItself(black_);
+    black_.skips = true;  // 0x577050
+}
 
 int LitbusBattleRanking::personAt(int place) const {
     for (int person = 0; person < kPersons; ++person)

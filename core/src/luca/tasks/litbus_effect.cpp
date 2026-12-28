@@ -95,6 +95,10 @@ bool LitbusEffect::goesBack() {
 void LitbusEffect::scriptCommand(ScriptVm& walker) {
     FileList list;
     filesAhead(walker.asContext()->operands(), list);
+    askAhead(list);
+}
+
+void LitbusEffect::askAhead(FileList& list) {
     list.complete(*engine_.loader);
     for (const FileList::Entry& each : list.entries()) engine_.loader->queue(each.kind, each.id);
 }

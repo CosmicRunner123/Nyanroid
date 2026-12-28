@@ -67,7 +67,7 @@ bool LitbusBattle::nextPressed() const { return engine_.input->keys.isPressed(bi
 bool LitbusBattle::nextPressedWithWhole() const { return goOnPressed() || engine_.input->keys.isPressed(Action::NextWholeMessage); }
 
 void LitbusBattle::hideMark() {
-    if (mark_->visible) mark_->leavesAtEnd ? mark_->drop() : mark_->init();
+    if (mark_->visible) mark_->leavesAtEnd ? mark_->drop() : mark_->hide();  // 0x458710: its picture stays
 }
 
 void LitbusBattle::hideDescriptions() {
@@ -287,6 +287,7 @@ void LitbusBattle::drumsStop() {
         }
     }
     ++state_;
+    script().startReadingAheadIn(script().context(), false);  // 0x4c1510(0): the main script's again
     drumsTurn_ = false;
     drumsLeft_ = -3000;
     showAs(*mark_, 0, 0, 0);
@@ -327,6 +328,9 @@ void LitbusBattle::thingChosen(int side, int step) {
     own.variables.callDepth = 0;
     own.write(0x4e2b, side);
     own.write(0x4e2c, person);
+    // Its files are asked for before those of the main script (0x4c1640, 0x4c16d0).
+    script().startReadingAheadIn(own, false);
+    script().readAheadSome();
     if (thing >= 0 && thing <= 0x7f) {
         for (int l = 0; l < 2; ++l) {
             Text& text = descriptionText(side, l);
@@ -487,7 +491,7 @@ void LitbusBattle::givenUp() {
 
 void LitbusBattle::countOne() {
     if (countLeft_ <= 0) {
-        if (countArrow_->visible) countArrow_->leavesAtEnd ? countArrow_->drop() : countArrow_->init();
+        if (countArrow_->visible) countArrow_->leavesAtEnd ? countArrow_->drop() : countArrow_->hide();
         idle();
         return;
     }
