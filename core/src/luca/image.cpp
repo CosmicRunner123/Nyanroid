@@ -246,7 +246,7 @@ void Image::hide() {
     cells.changed = 0.0;
     cells.atEnd = 0;
     leavesAtEnd = false;
-    scaleX = scaleY = 1.0f;
+    scaleX = scaleY = heldScale = 1.0f;
     scaleMode = 0;
     scaleCentreX = scaleCentreY = 0.0f;
     offsetX = offsetY = 0;
@@ -271,6 +271,17 @@ void Image::show(int inFrames, int kind) {
     if (inFrames != 0 || !alpha.busy()) alpha.rise(inFrames, services().motionRules);
     appearing = static_cast<uint16_t>(kind);
     steps = 0;
+    visible = true;
+    leaving = false;
+    if (inFrames == 0) layerAlpha = -1;
+}
+
+void Image::showEarly(int inFrames, int kind, int strips) {
+    drawnAt = 0.0;
+    alpha.glide(255, 0, 0);
+    alpha.rise(inFrames);
+    appearing = static_cast<uint16_t>(kind);
+    steps = static_cast<int16_t>(strips);
     visible = true;
     leaving = false;
     if (inFrames == 0) layerAlpha = -1;
@@ -1921,10 +1932,10 @@ void Image::setScale(float s, int x, int y) {
 
 void Image::takeScaleNow() {
     if (scale.plain() && !scale.endless() && scale.quake == 0.0f) {
-        setScale(1.0f);
+        setScale(heldScale);
     } else {
-        scaleX = scale.now.x;
-        scaleY = scale.now.y;
+        scaleX = scale.now.x * heldScale;
+        scaleY = scale.now.y * heldScale;
         scaleCentreX = whole(scale.now.centreX);
         scaleCentreY = whole(scale.now.centreY);
     }
