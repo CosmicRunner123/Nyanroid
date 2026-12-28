@@ -829,6 +829,8 @@ void Dialog::prepareDraw() {
                 if (kind == kList) item.draw = [this](Item& one, Cursor& cursor) { drawChoice(one, cursor); };
                 else item.draw = [this](Item& one, Cursor& cursor) { drawButton(one, cursor); };
             }
+        // The list doesn't run there, and only draws (0x49b3e0).
+        if (rules_.early) list.enter();
     }
     shadeFade.stepsWhenAsked = false;
     shadeFade.step(engine_.motion, engine_.motionRules);
