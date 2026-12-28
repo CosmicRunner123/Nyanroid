@@ -160,7 +160,8 @@ void LitbusLbFloorIO::main() {
 
 void LitbusLbFloorIO::showSign(int floor) {
     if (!isThere(*sign_)) showAs(*sign_, 0, 0, 0);
-    cutTo(*sign_, tables_->floors.at(static_cast<size_t>(floor)));
+    // A way up never ends in the exe either; behind the table it reads on. No script asks for one.
+    if (static_cast<size_t>(floor) < tables_->floors.size()) cutTo(*sign_, tables_->floors[static_cast<size_t>(floor)]);
     sign_->setPlace(kMiddle, engine_.height);
     slideY(*sign_, 0xfc, 0xf0);
     sign_->move[0].kind = 2;
@@ -324,7 +325,7 @@ void LitbusLbGameStart::listFiles(FileList& list) { list.add(FileKind::Images, k
 
 void LitbusLbGameStart::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    vm.notAtEnd = false;
     if (!startedWithParents()) startAgain();
 }
 
@@ -452,7 +453,7 @@ void LitbusLbGameOver::startFromScript(ScriptVm& vm) {
     text.text[0] = text.text[1] = words.str();
     text.offset = static_cast<int32_t>(all.data() - c.script()->data().data()) + static_cast<int32_t>(c.operands().lastOffset());
     c.shown.texts[0] = text;
-    vm.running = false;
+    vm.notAtEnd = false;
     if (!startedWithParents()) startAgain();
 }
 
