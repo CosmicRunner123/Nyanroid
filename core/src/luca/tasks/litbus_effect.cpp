@@ -50,6 +50,7 @@ void LitbusEffect::waits() { script().waiting = 1; }
 void LitbusEffect::clearHurry() {
     script().setRunMode(RunMarks::kNone);
     script().marks.emptyTexts = 0;
+    script().tellOthers();  // the exe's fades ask themselves, at every step: 0x437d52
 }
 
 void LitbusEffect::clearMarks() { script().stopSkipping(); }

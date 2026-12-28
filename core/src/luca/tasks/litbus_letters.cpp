@@ -554,13 +554,14 @@ void LitbusMojiSsFilm::main() {
             state = 1;
             clearHurry();
             stood = 0;
-        } else if (state == 1) {
+            continue;
+        }
+        if (state == 1) {
             if (++stood < 60 && !hurried()) continue;
             film.setCells(kWide, kHigh, kStops[at], kEnds[at], kMs, false);
-            state = 2;
-        } else if (!cellsRun(film) || hurried()) {
-            break;
+            state = 2;  // and on with it in the same frame, 0x555a48
         }
+        if (!cellsRun(film) || hurried()) break;
     }
     goOn();
 }

@@ -88,6 +88,12 @@ void Script::afterFibers() {
     tellOthers();
 }
 
+// The pictures of LITBUS_WIN32.exe ask whether the player hurries when they move, after all the tasks have run (0x4604e4, 0x437d52):
+// a task may just have taken the marks back.
+void Script::afterFibersAll() {
+    if (rules().early) tellOthers();
+}
+
 // Kanon.exe 0x1401f5d00 (of the dialog 0x1410b69f0).
 bool Script::dialogStops() {
     Dialog& dialog = engine_.dialog();

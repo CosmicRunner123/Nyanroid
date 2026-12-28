@@ -83,7 +83,7 @@ void LitbusGas::onStart() {
 }
 
 void LitbusGas::beforeFibers() {
-    // (Unless [0xc1bad0] says otherwise: not followed.)
+    // 0x5d2be0. (It asks 0xc1bad0, too, which is only ever set to 0: 0x4a8fa0, 0x4ae884.)
     if (!script().context().notAtEnd) waits();
 }
 
@@ -265,7 +265,8 @@ void LitbusGas::onEnd() {
 }
 
 void LitbusGas::writeState(Bytes& out) {
-    const Layers& kept = isAsked_ || jumping() ? asked_ : now_;
+    // 0x5d30cd: while it flies up there is nothing any more.
+    const Layers kept = isAsked_ || jumping() ? asked_ : burst_ != 0 ? Layers{} : now_;
     for (const int value : {kept.over, kept.behind, kept.behindFrom, kept.alpha}) out.push_back(static_cast<uint8_t>(value));
 }
 

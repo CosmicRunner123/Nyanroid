@@ -179,6 +179,57 @@ void earlyCommandTests() {
     }
 }
 
+// LITBUS_WIN32.exe: what a save keeps of a scene effect that is just going.
+void earlyEffectTests() {
+    const auto first = [](luca::Engine& engine, const char* name) {
+        nyan::Bytes state;
+        engine.findTask(name)->writeState(state);
+        return state.empty() ? -1 : int{state[0]};
+    };
+    const auto table = [](Scene& s) { s.game.tables["_task"] = Out().nul("task::Heart").nul("task::Gas").data; };
+    {
+        // The last beat, 0x54e6a3: a heart asked to stop still stands in the save while it is there.
+        Scene s(LucaGame::LittleBusters);
+        table(s);
+        s.code.message("Before.");
+        s.code.add(Op::TASK, Out().i16(1).i16(2).i16(2000));
+        s.code.message("It beats.");
+        s.code.add(Op::TASK, Out().i16(1).i16(0).i16(0));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        CHECK_EQ(first(s.engine(), "task::Heart"), 1);
+        const luca::Task& heart = *s.engine().findTask("task::Heart");
+        s.play->press(Key::Decide);
+        CHECK(s.play->until([&] { return !s.context().notAtEnd; }, 60));
+        CHECK(heart.startedWithParents());
+        CHECK_EQ(first(s.engine(), "task::Heart"), 1);
+        CHECK(s.play->until([&] { return !heart.startedWithParents(); }, 300));
+        CHECK_EQ(first(s.engine(), "task::Heart"), 0);
+    }
+    {
+        // 0x5d30cd: gas that bursts is gone for the save from its first frame on.
+        Scene s(LucaGame::LittleBusters);
+        table(s);
+        s.code.message("Before.");
+        s.code.add(Op::TASK, Out().i16(2).i16(0).u8(1).u8(0).u8(0).u8(200).i16(0));
+        s.code.picture(0, 0, 700);
+        s.code.draw(4);
+        s.code.message("Gas.");
+        s.code.add(Op::TASK, Out().i16(2).i16(2));
+        s.code.message("It flies up.");
+        s.begin();
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        CHECK_EQ(first(s.engine(), "task::Gas"), 1);
+        s.play->press(Key::Decide);
+        s.play->frames(3);
+        CHECK(s.engine().findTask("task::Gas")->startedWithParents());
+        CHECK_EQ(first(s.engine(), "task::Gas"), 0);
+    }
+}
+
 // A picture is pushed in from above or below: the text over the scene moves with it as the parts do.
 void pushTests(LucaGame which) {
     MadeGame game(which);
@@ -311,7 +362,7 @@ void gameScriptTests() {
         voiceAheadTests(which);
         vibrationTests(which);
         stopTests(which);
-        if (which == LucaGame::LittleBusters) earlyCommandTests();
+        if (which == LucaGame::LittleBusters) earlyCommandTests(), earlyEffectTests();
         pushTests(which);
         readByPictureTests(which);
         recordsOnlyTests(which);

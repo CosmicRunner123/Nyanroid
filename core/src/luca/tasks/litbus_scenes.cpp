@@ -153,7 +153,7 @@ void LitbusHeart::onEnd() {
 }
 
 void LitbusHeart::writeState(Bytes& out) {
-    out.push_back(beats_ ? 1 : 0);
+    out.push_back((jumping() ? beats_ : startedWithParents()) ? 1 : 0);  // 0x54e6a3
     out.push_back(static_cast<uint8_t>(kind_));
     out.push_back(static_cast<uint8_t>(framesOf(ms_)));
 }

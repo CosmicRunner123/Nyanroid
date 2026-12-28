@@ -22,6 +22,7 @@ public:
     void draw(DrawStep step) override;                // 0x5534c0
     void onEnd() override {}
     void resetFields() override;                      // 0x553350
+    void onPictureShown() override { end(); }  // 0x49d240: a new scene takes the text away
 
     static constexpr int kRows = 16;
 

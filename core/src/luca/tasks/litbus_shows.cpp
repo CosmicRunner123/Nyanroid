@@ -900,28 +900,30 @@ void LitbusFinalKinniku::main() {
     black_.put(255);
     black_.fall(60);
     drawn_ = true;
-    bool hurriedOnce = hurried();  // the player still holds the key: it counts when he has let it go
+    const bool hurriedOnce = hurried();  // 0x54a71a: then it is over at once
     const int64_t since = milliseconds();
-    const auto asked = [&] { return focused() && (tapped() || goOnPressed() || hurried()); };
-    for (; milliseconds() - since < 9000 && !hurriedOnce && !asked(); Fiber::yield()) {}
-    white_.put(255);
-    white_.rise(180);
-    const auto cutShort = [&] { return asked() || (focused() && hurriedOnce); };
-    for (Fiber::yield(); changes(white_); Fiber::yield()) {
-        if (!cutShort()) continue;
-        black_.put(0);
-        white_.put(0);
-        leavePicture();
-        goOn();
-        return;
-    }
-    leavePicture();
-    white_.fall(12);
-    for (Fiber::yield(); changes(white_); Fiber::yield()) {
-        if (!cutShort()) continue;
-        black_.put(0);
-        white_.put(0);
-        break;
+    enum { Shows, Whitens, Clears } state = Shows;
+    for (;; Fiber::yield()) {
+        // 0x54a769: looked at first in every frame, whatever is being shown.
+        if (focused() && (tapped() || goOnPressed() || hurried() || hurriedOnce)) {
+            black_.put(0);
+            white_.put(0);
+            leavePicture();
+            break;
+        }
+        if (state == Shows) {
+            if (milliseconds() - since < 9000 && !hurriedOnce) continue;
+            white_.put(255);
+            white_.rise(180);
+            state = Whitens;
+        } else if (state == Whitens) {
+            if (changes(white_)) continue;
+            leavePicture();
+            white_.fall(12);
+            state = Clears;
+        } else if (!changes(white_)) {
+            break;
+        }
     }
     goOn();
 }
