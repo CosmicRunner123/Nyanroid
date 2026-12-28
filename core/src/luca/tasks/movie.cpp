@@ -31,7 +31,7 @@ namespace nyan::luca {
 namespace {
 
 constexpr EngineVar kVarMovieLevel{30023};   // sixteenths added to the film's level
-constexpr EngineVar kVarSceneGoes{30025};    // CARTAGRA.exe: the scenario's picture goes in so many ms when the film begins
+constexpr EngineVar kVarSceneGoes{30025};    // CARTAGRA.exe, SummerPocketsRB.exe: the scenario's picture goes in so many ms when the film begins
 constexpr EngineVar kVarAfterFilmA{26003};   // both are 0 again when the task closes (Kanon.exe 0x1402d4580)
 constexpr EngineVar kVarAfterFilmB{26038};
 
@@ -40,6 +40,7 @@ constexpr int kCoverPicture = 0xfdee;       // the solid the cover is drawn with
 constexpr int kWhiteCover = 0xfde8;         // AIR.exe: the solid for its white film
 constexpr uint64_t kCancelKeys = 0x4000800004000;  // B, Esc, X
 constexpr uint64_t kDecideKey = 0x2000;            // Enter, pad A
+constexpr uint64_t kEarlyDecideKeys = 0x200002000;  // and Space: LITBUS_WIN32.exe 0x50e56a
 constexpr int kEnd = 0x19;                  // the script's END
 constexpr int kPassedOver = 0x7a;           // a command the look-ahead at the film's end passes over
 
@@ -80,6 +81,8 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
         case LucaGame::SummerPocketsRB:
             // guess: as Kanon.exe, a month older, with the three newer exes' marks. Not checked in SummerPocketsRB.exe.
             rules.holdsMessages = rules.screenOpensAtOnce = true;
+            // Data: a scenario of the game sets variable 30025 to 3000 in front of a film, so its exe has what CARTAGRA.exe has.
+            rules.underScene = true;
             break;
         case LucaGame::LittleBusters:
             rules.early = true;
@@ -484,7 +487,7 @@ void Movie::followInput() {
         if (goOnSkips_) script.setRunMode(RunMarks::kNextWhole);  // 0x14008bdc0; nothing sets +0x56a8
         return;
     }
-    const bool decide = goOnSkips_ ? input.keys.isPressed(Action::GoOn) : input.keys.isPressed(kDecideKey);
+    const bool decide = goOnSkips_ ? input.keys.isPressed(Action::GoOn) : input.keys.isPressed(rules_.early ? kEarlyDecideKeys : kDecideKey);
     if (decide || input.pointers.tapped(0)) {
         bool may = true;
         const bool everybody = rules_.early ? kind == 2 : kind == 4 || kind == 5;

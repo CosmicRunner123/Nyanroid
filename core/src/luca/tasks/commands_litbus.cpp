@@ -25,13 +25,14 @@
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/little_busters_games.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
-#include "nyan/luca/tasks/select_win.hpp"
+#include "nyan/luca/tasks/early_select_win.hpp"
 
 namespace nyan::luca {
 
@@ -163,7 +164,13 @@ void ScriptCommands::earlyCommand(Context& c) {
 bool ScriptCommands::earlyGameCommand(Context& c) {
     Script& s = script();
     switch (static_cast<Op>(c.command())) {
-        case Op::BTFUNC: games->battleFunction(c); return true;
+        case Op::BTFUNC: {
+            OperandReader words = c.operands();
+            words.i16();
+            const int function = words.i16();
+            if (!battleWords.read(function, words)) games->battleFunction(c);
+            return true;
+        }
         case Op::BATTLE:
             c.running = false;
             games->battle(c);
@@ -199,13 +206,12 @@ bool ScriptCommands::earlyGameCommand(Context& c) {
             s.history.place = 0;
             s.marks.canGoBack = false;
             return true;
-        case Op::FULLQUAKE_ZOOM: {  // I unused, I frames, B unused, B percent and runs, I and I the centre
+        case Op::FULLQUAKE_ZOOM: {  // I percent, I frames, B unused, B runs, I and I the centre
             OperandReader& in = c.operands();
-            in.i16();
-            const int32_t frames = in.i16();
+            const int32_t percent = in.i16(), frames = in.i16();
             in.s8();
             const int32_t runs = in.s8(), x = in.i16(), y = in.i16();
-            if (!s.jumping() && !s.maySkipScene() && fullQuake) fullQuake(runs, frames, runs, x, y);  // 0x4859b0
+            if (!s.jumping() && !s.maySkipScene()) engine_.screen().fullQuake(percent, frames, runs, x, y);  // 0x4859b0
             return true;
         }
         // The background of the maze: its record alone; the next DRAW shows it (showBackground()).
@@ -321,7 +327,7 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
             if (static_cast<Op>(c.command()) == Op::MOVE) {
                 move(c, group, index, 0, kind, frames, fx, fy, 0);
             } else {
-                earlySecondPlace(c, group, index, x, y);  // 0x48e8a0
+                secondPlace(c, group, index, x, y);
             }
             return true;
         }
@@ -408,7 +414,7 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
                     engine_.loader->requestPicture(picture);
                     return again();
                 }
-                if (showFace) showFace(picture, alpha, order);
+                if (auto* window = dynamic_cast<EarlyMessageWin*>(&engine_.messageWin())) window->showFace(picture, alpha, order);
             }
             return true;
         }
@@ -476,20 +482,6 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
         }
         default: return false;
     }
-}
-
-// 0x48e8a0: a place that is added to a picture's own.
-void ScriptCommands::earlySecondPlace(Context& c, int group, int index, int x, int y) {
-    if (group < 0 || group >= c.records.form().groups || index < 0 || index >= perGroup()) return;
-    if (group < 5) {
-        PictureRecord& record = c.records.picture(group, index);
-        record.x[1] = static_cast<float>(x);
-        record.y[1] = static_cast<float>(y);
-    }
-    if (script().jumping()) return;
-    Image& image = engine_.screen().picture(group, index);
-    image.asked.x[2] = static_cast<int>(engine_.images->partX(static_cast<float>(x)));
-    image.asked.y[2] = static_cast<int>(engine_.images->partY(static_cast<float>(y)));
 }
 
 // 0x5170b0 before the change begins: the date on the scene, and the background that LBBG or HAIKEI_SET put into the record.
@@ -767,7 +759,7 @@ void ScriptCommands::endJumpAtChoice(Context& c) {
 }
 
 // Case 33, in 0x5164a0 (the switch behind it has an older one that is never reached): I the variable for the answer, I the choice's
-// number, I its id, U the text number of its first item, S per language, I kind (1: with pictures of its own and a time limit of
+// number, I its id, U the text number of its first item, S per language, I kind (1: with sounds of its own and a time limit of
 // 180 frames), I the number of items.
 void ScriptCommands::earlySelect(Context& c) {
     Script& s = script();
@@ -787,11 +779,10 @@ void ScriptCommands::earlySelect(Context& c) {
     const int32_t kind = in.i16();
     const int32_t items = in.i16();
     if (kind == 1) {
-        constexpr std::array<int, 2> kPictures = {0x314fb, 0x314fd};
         bool there = true;
-        for (const int picture : kPictures) there = engine_.loader->pictureLoaded(picture) && there;
+        for (const int sound : EarlySelectWin::kTimeSounds) there = engine_.loader->loaded(FileKind::Effects, sound) && there;
         if (!there) {
-            for (const int picture : kPictures) engine_.loader->requestPicture(picture);
+            for (const int sound : EarlySelectWin::kTimeSounds) engine_.loader->request(FileKind::Effects, sound);
             c.repeat();
             return;
         }
@@ -836,6 +827,7 @@ void ScriptCommands::earlySelect(Context& c) {
     window.operand = kind;
     window.setup(variable, number, firstText, text.text);
     window.select(selected);
+    if (kind == 1) window.limitTime(180);
     if (c.shown.index == 0) win.textsOff();
     win.pageMode = 0;
     c.running = c.notAtEnd = false;

@@ -382,7 +382,7 @@ public:
 
     void key(int vk, bool down) override {
         if (isSystemKey(vk)) engine_->input->keys.setSystemKey(down);
-        else if (const uint64_t bits = keyBits(vk)) engine_->input->keys.setKey(vk, bits, down);
+        else if (const uint64_t bits = engine_->game == luca::LucaGame::LittleBusters ? luca::earlyKeyBits(vk) : keyBits(vk)) engine_->input->keys.setKey(vk, bits, down);
         // The exe reads the whole keyboard besides (Kanon.exe 0x140286000), for the few keys that are asked for by themselves.
         engine_->input->keys.setCode(vk, down);
     }

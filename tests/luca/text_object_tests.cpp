@@ -387,11 +387,11 @@ void styles() {
     CHECK_EQ(count(Text::kSoftShadow, 21), 6u);
     CHECK_EQ(count(Text::kGlow, 21), 9u);
 
-    // The outline: 170 = 255 / 1.5; the copies further out have 255 (1 - |cos((255 - 34) pi / 510)|) = 201, where 34 is
-    // 255 (1 - cos(21 pi / 126)) and 21 comes from 170.
+    // The outline: 170 = 255 / 1.5; the copies further out have 255 (1 - sin((255 - 127) pi / 510)) = 74, where 127 is
+    // 255 (1 - sin(21 pi / 126)) and 21 comes from 170.
     t->setStyle(Text::kOutline, 0xff203040);
     t->draw(255);
-    const uint32_t far = 0xc9203040, close = 0xaa203040;
+    const uint32_t far = 0x4a203040, close = 0xaa203040;
     std::vector<Quad> expected;
     const auto copy = [&](float dx, float dy, uint32_t color) { expected.push_back(whole(u'n', 21, 100 + dx, 200 + dy, 1, color)); };
     copy(-2, -1, far), copy(2, -1, far), copy(-2, 1, far), copy(2, 1, far), copy(-1, -2, far), copy(1, -2, far), copy(-1, 2, far), copy(1, 2, far);
@@ -471,7 +471,26 @@ void languages() {
 
 // ---- rows of key hints. (Their drawing needs the shared pictures, parts.hpp; here only what can be asked.) ----
 
+// LITBUS_WIN32.exe: half a character between the hints, 8 behind the picture and 4 behind the text; the end is told 6 short.
+void earlyHints() {
+    Stage s(LucaGame::LittleBusters);
+    GuideButtons left(s.services);
+    left.setUp(GuideButtons::kLeft);
+    CHECK(left.place.y.value() == 720.0f - 28.0f);
+    CHECK_EQ(left.extent(0), 6 + 5 - 6);
+    left.add(1, bit(Key::Delete), u"");
+    CHECK_EQ(left.extent(0), 5 + 12 + 31 + 12);
+    left.add(2, bit(Key::Up), u"");
+    CHECK_EQ(left.extent(0), 5 + 12 + 31 + 12 + 12 + 24 + 12);
+    CHECK_EQ(left.extent(1), 5 + 10 + 31 + 12 + 10 + 24 + 12);
+    GuideButtons right(s.services);
+    right.setUp(GuideButtons::kRight);
+    right.add(1, bit(Key::Cancel), u"");
+    CHECK_EQ(right.extent(0), 1274 + 7 - 12 - (22 + 12) - 6);
+}
+
 void hints() {
+    earlyHints();
     Stage s(LucaGame::Kanon);
     // Right: ends at 1280 - 6; each hint is its picture, 8, its text and 12 on both sides, 4 between them. F1 is 22 wide, and
     // Up counts 24 here, though its picture is 22 wide, too.

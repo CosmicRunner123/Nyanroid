@@ -9,6 +9,7 @@
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/texture_store.hpp"
@@ -83,6 +84,16 @@ std::shared_ptr<Image*> ImageList::token(Image& image) const {
 }
 
 // What a list does with every picture of its own.
+void ImageList::shareLayersOf(const ImageList& other) {
+    layers_ = other.layers_;
+    layerCount_ = other.layerCount_;
+    for (const std::unique_ptr<DrawNode>& node : nodes_) {
+        if (!node->image()) continue;
+        node->image()->layers = layers_;
+        node->image()->layerCount = static_cast<int16_t>(layerCount_);
+    }
+}
+
 void ImageList::belong(Image& image) {
     image.fromList = true;
     image.layers = layers_;
@@ -330,8 +341,12 @@ bool ImageList::filesReady() {
     if (!waits_) {
         waiting_.clear();
         for (const auto& node : nodes_)
-            if (node->image_ && !dynamic_cast<ImageRef*>(node->image_) && node->image_->asked.picture != 0)
-                waiting_.push_back(node->image_->asked.picture);
+            if (node->image_ && !dynamic_cast<ImageRef*>(node->image_) && node->image_->asked.picture != 0) {
+                const int id = node->image_->asked.picture;
+                const OwnPictures* own = services_.images ? services_.images->ownPictures : nullptr;
+                if (!own || !own->has(id)) waiting_.push_back(id);
+                else for (const int file : own->files(id)) waiting_.push_back(file);  // LITBUS_WIN32.exe 0x461f80
+            }
         waits_ = true;
     }
     const double now = services_.motion.now;

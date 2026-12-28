@@ -69,7 +69,7 @@ struct SystemMenuRules {
     bool keepsAfterScene = false;
     // Skipping, going back and the swipes end when the menu opens, not when it closes (CARTAGRA.exe 0x1400edda0).
     bool stopsRunningAtStart = false;
-    EngineVar noTitleVariable;    // a script variable that switches the way to the title off (CARTAGRA.exe 26045)
+    EngineVar noTitleVariable;    // a script variable that switches the way to the title off (26045: CARTAGRA.exe, and by its scripts SummerPocketsRB.exe)
     int moveSound = 4;           // of the cursor (CARTAGRA.exe 0x140383c30: 11)
 };
 SystemMenuRules systemMenuRulesFor(LucaGame game);
@@ -116,12 +116,12 @@ public:
 
     // Slots 39 and 40: the cursor is on the first icon when the menu opens again. Kanon.exe 0x14031acb0, CARTAGRA.exe
     // 0x140383100, LUNARiA.exe 0x1403194e0, AIR.exe 0x14031b520.
-    void forgetPlace();
+    virtual void forgetPlace();
     // ---- wanted by others (OptionsMenu::main, Kanon.exe 0x14030351e and 0x140303814; CARTAGRA.exe 0x140365b7a): the options
     // close or are pulled away, and the menu's list gets its cursor back. With a mouse (0x141034ba8 == 2) it is on no icon
     // (0x140235a80). Else it is on the one that was chosen: the list's `chosen`, or an empty Choice while the list runs
     // (0x1400795b0); if that item is one of the shown page's, the page's cursor.item is it and the list's last.item is -1.
-    void cursorAfterOptions();
+    virtual void cursorAfterOptions();
     // ---- wanted by others (SaveLoad, Kanon.exe 0x1401c6d10 and 0x1401ca390): the save page does the same when it closes, and
     // after a quick save it slides the menu away and ends it (0x1416920c0); it keeps the frame anew after a change of
     // language (0x141693a10).
@@ -135,7 +135,7 @@ public:
     void hideAtOnce() { shown_ = false; }
     // The quick save was deleted while the menu is open: the sixth item of the list's page can't be used any more (its +0x2a1
     // = 0; Kanon.exe 0x1401c8d2b on). Nothing if the page has no more than five.
-    void quickSaveGone();
+    virtual void quickSaveGone();
 
     void init() override;           // 11, Kanon.exe 0x140314f00
     void main() override;           // 12, Kanon.exe 0x140315270
@@ -162,19 +162,22 @@ private:
     void retakeScreen();
     void leave();
 
+protected:  // LITBUS_WIN32.exe's own menu uses these: early_system_menu.hpp
     Engine& engine_;
+    ImageList pictures_;             // +0xdf8
+    SlideScreen slide_;              // +0x34b0
+    bool shown_ = false;             // +0x3520
+    GuideButtons hints_;             // +0x4090, at the right; the one at the left (+0x3528) is the developers'
+    Task* startsWith_ = nullptr;     // startWith()
+
+private:
     SystemMenuRules rules_;
     std::vector<Entry> entries_;     // in the order of the icons
-    ImageList pictures_;             // +0xdf8
     PicturePointer<Image> background_;  // +0x1050
     PicturePointer<Image> icons_;    // +0x1088
     ItemSelect list_;                // +0x10f8
     std::vector<ItemSelect::Where> places_;  // +0x3498: where the list was when the menu was closed
-    SlideScreen slide_;              // +0x34b0
-    bool shown_ = false;             // +0x3520
-    GuideButtons hints_;             // +0x4090, at the right; the one at the left (+0x3528) is the developers'
     Task* opened_ = nullptr;         // +0x4bf8
-    Task* startsWith_ = nullptr;     // startWith()
     bool takeScreen_ = false;        // +0x4c00: the frame on show is kept for a save's picture
     AskedFader<int> strength_;       // +0x4d58
     bool retakeScreen_ = false;      // +0x4e00: the same, drawn anew without the menu

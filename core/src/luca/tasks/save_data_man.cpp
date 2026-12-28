@@ -35,7 +35,6 @@ namespace {
 constexpr int kShade = 210;              // in Kanon.exe 0x1401e28c0: 0x1405221d4 = 0xd2
 constexpr double kQuickNoticeMs = 300.0;  // Kanon.exe 0x1404a5628
 constexpr double kSavingNoticeMs = 500.0;  // Kanon.exe 0x1404a5638
-constexpr double kSystemNoticeMs = 500.0;  // LITBUS_WIN32.exe 0x4afc20, 0x4afda0
 constexpr int kBlack = 65001;            // in Kanon.exe 0x1401e1fb0: 0xfde9
 
 // A save's picture as the loader reads it: the bytes of its file.
@@ -66,8 +65,10 @@ SaveDataManRules saveDataManRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB: return {0x1406f3cd0};
         // TODO LOOPERS.exe: the title's place is not known (no save of it at hand to tell it by).
         case LucaGame::Loopers: break;
-        // LITBUS_WIN32.exe 0x4b06c0; the pictures: 0x4b0e60, 0x4b0dd0. The title is not in the exe but in system.cnf (GAMENAME, 0xf5e6c4).
-        case LucaGame::LittleBusters: return {0, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true, true};
+        // LITBUS_WIN32.exe 0x4b06c0; the pictures: 0x4b0e60, 0x4b0dd0. The title of the saves (0xf5e4c4):
+        // GAMENAME of system.cnf, else the exe's own; one with another title is broken (0x4f1ef0).
+        // (On other machines than a PC it tells of the system data, too, and takes half a second for it: 0x4afc20, 0x4afda0.)
+        case LucaGame::LittleBusters: return {0x79ac20, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true};
         case LucaGame::Unknown: break;
     }
     return {};
@@ -79,8 +80,8 @@ SaveDataMan::SaveDataMan(Engine& engine) : Task(*engine.tasks), engine_(engine) 
     const bool known = engine.exe && identifyExe(*engine.exe).knownBuild;
     noQuickSaveInEndings_ = places.noQuickSaveInEndings;
     keepsOpeningFade_ = places.keepsOpeningFade;
-    tellsSystemData_ = places.tellsSystemData;
     if (known && places.title != 0) title = engine.exe->string(places.title);
+    if (!engine.cnf.gameName.empty()) title = engine.cnf.gameName;
     rules_ = saveRulesFor(engine.game, std::move(title));
     // Kanon.exe 0x1402b46c0: the exe's own file version, 0x1416401a8.
     if (engine.exe) version_ = engine.exe->version().fileText();
@@ -281,6 +282,15 @@ std::string SaveDataMan::sceneText(Context& context, int language) {
         box.unlink();
         return lines;
     };
+    sources.laidOut = [&](const std::vector<SaveTextPiece>& pieces, int l) {
+        Text box(engine_);
+        box.create(0x3e0, 10, engine_.style->keptLines * 10);
+        box.language = l;
+        for (const SaveTextPiece& piece : pieces) box.setText(piece.text, piece.mode);
+        std::vector<SaveTextLine> lines = saveTextLines(box);
+        box.unlink();
+        return lines;
+    };
     return utf16ToUtf8(savedSceneText(saveTextRulesFor(engine_.game), context, language, static_cast<int>(engine_.language), sources));
 }
 
@@ -390,7 +400,9 @@ void SaveDataMan::startSave(int number, int mode) {
 // window's +0xd70 stays 0.)
 void SaveDataMan::quickSave(bool tells) {
     const Task* const endings = noQuickSaveInEndings_ ? engine_.findTask("task::EndingList") : nullptr;  // 0x140fa8770
-    if (!(endings && endings->startedWithParents()) && engine_.script().variable(kVarNoQuickSave) == 0) {
+    // LITBUS_WIN32.exe 0x4af890 asks the variable that stands for "no saving at all" there.
+    const EngineVar refusing = engine_.game == LucaGame::LittleBusters ? EngineVar{26004} : kVarNoQuickSave;
+    if (!(endings && endings->startedWithParents()) && engine_.script().variable(refusing) == 0) {
         setMode(kQuickSave);
         chosen = quick();
         keptForSave_ = keepScreen(false);
@@ -422,18 +434,9 @@ void SaveDataMan::saveVoiceCollection() {
 }
 
 // Kanon.exe 0x1401e2450.
-void SaveDataMan::writeSystemData(bool waitFirst, bool clearInfo) {
-    Dialog& dialog = engine_.dialog();
-    if (tellsSystemData_ && waitFirst) {
-        const FixedText text = clearInfo ? FixedText::ClearDataSaving : FixedText::SystemDataSavingBox;
-        dialog.ask(clearInfo ? Dialog::kNoticeAtOnce : Dialog::kNoticeDark, dialog.fixedText(text));
-    }
+void SaveDataMan::writeSystemData(bool waitFirst) {
     if (waitFirst) Fiber::yield();
-    const double began = engine_.clock->time().milliseconds();
     while (saveStep(-1, true)) Fiber::yield();
-    if (!tellsSystemData_) return;
-    while (engine_.clock->time().milliseconds() - began < kSystemNoticeMs) Fiber::yield();
-    dialog.end();
 }
 
 // Kanon.exe 0x1401e4fa0.
@@ -564,14 +567,15 @@ bool SaveDataMan::load(int number) {
     engine_.messageWin().end();
     script.rewindRequest = 0;           // 0x1414dffd0
     script.readsHistoryAhead = false;  // 0x1414dffd4
-    if (script.startedWithParents()) engine_.tasks->backToTitle();  // 0x14015eea0
+    const bool early = engine_.game == LucaGame::LittleBusters;  // LITBUS_WIN32.exe 0x4af940
+    if (early || script.startedWithParents()) engine_.tasks->backToTitle();  // 0x14015eea0
     engine_.tasks->endAll();                                         // 0x14015e670
     TitleMenu& title = engine_.titleMenu();
     title.step = 0;
     title.end();
     title.chosen = &script;
-    for (int i = 0; i < SoundPlayer::kEffects; ++i) sound.effect(i).stop(0);  // 0x1401558a0
-    engine_.clock->time().sleep(16);
+    for (int i = 0; i < (early ? 16 : SoundPlayer::kEffects); ++i) sound.effect(i).stop(0);  // 0x1401558a0
+    if (!early) engine_.clock->time().sleep(16);
     script.forgetWaysBack();
 
     SaveReader in(content);
@@ -591,7 +595,7 @@ bool SaveDataMan::load(int number) {
     engine_.loader->cancel();
     engine_.loader->finish();
     Screen& screen = engine_.screen();
-    for (int group = 0; group < 8; ++group) screen.initPicture(group, -1);  // 0x1401f0770
+    for (int group = 0; group < (early ? 5 : 8); ++group) screen.initPicture(group, -1);  // 0x1401f0770
     for (int i = 0; i < 32; ++i) {
         Layer& layer = screen.layer(i);
         const uint8_t stop = layer.asked.stop;

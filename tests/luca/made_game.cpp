@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/options_rows.hpp"
 #include "nyan/luca/loader.hpp"
@@ -30,7 +31,8 @@ using luca::LucaGame;
 using luca::Op;
 using luca::ScriptDialect;
 
-const std::vector<LucaGame> kMadeGames = {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB};
+std::vector<LucaGame> madeGames = {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB,
+                                   LucaGame::LittleBusters};
 
 namespace {
 
@@ -47,6 +49,7 @@ constexpr Known kKnown[] = {
     {LucaGame::Air, "AIR", 0x6AA91F68},
     {LucaGame::Lunaria, "LUNARiA", 0x66CDAF19},
     {LucaGame::Loopers, "LOOPERS", 0x667BC590},
+    {LucaGame::LittleBusters, "Little Busters! English Edition", 0x5AB8E714},
 };
 
 const Known& known(LucaGame game) {
@@ -121,9 +124,11 @@ Out& Out::wideNul(std::u16string_view text) {
     return i16(0);
 }
 Out& Out::text(std::string_view text) {
+    if (plain) return wideNul(luca::utf8ToUtf16(text));
     i16(-static_cast<int>(text.size()));
     return text.empty() ? *this : nul(text);
 }
+Out& Out::name(std::string_view text) { return plain ? nul(text) : this->text(text); }
 Out& Out::to(std::string place) {
     labels.emplace_back(data.size(), std::move(place));
     return i32(0);
@@ -151,22 +156,33 @@ int32_t Assembler::add(Op op, const Out& operands, int text) {
 }
 
 int32_t Assembler::message(std::string_view text, int voice, int marks) {
-    Out o;
+    Out o = out();
     o.i16(voice);
     for (int i = 0; i < dialect_.languages; ++i) o.text(text);
+    if (dialect_.plainTexts) return add(Op::MESSAGE, o.u8(marks >> 1).i16(0), texts_++);  // no mark for the undo step
     return add(Op::MESSAGE, o.u8(marks).i32(0), texts_++);
 }
 int32_t Assembler::set(int variable, int value) { return add(Op::EQUN, Out().i16(variable).i16(value)); }
-int32_t Assembler::picture(int group, int index, int id) { return add(Op::IMAGELOAD, Out().u8(group).u8(index).i16(id)); }
+int32_t Assembler::picture(int group, int index, int id) {
+    Out o;
+    o.u8(group).u8(index).i16(id).u8(0).u8(0);
+    return add(Op::IMAGELOAD, dialect_.plainTexts ? o.i16(0).i16(0).u8(0) : o.f32(0.0f).f32(0.0f).i16(0).u8(0));
+}
 int32_t Assembler::draw(int frames, int kind) { return add(Op::DRAW, Out().i16(frames).i16(kind)); }
 int32_t Assembler::wait(int count) { return add(Op::WAIT_COUNT, Out().i16(count)); }
 int32_t Assembler::choose(int variable, std::string_view items) {
-    Out o;
+    Out o = out();
     o.i16(variable).i16(0).i16(0).i16(texts_);
     for (int i = 0; i < dialect_.languages; ++i) o.text(items);
+    if (dialect_.plainTexts) o.i16(0).i16(0);
     return add(Op::SELECT, o, texts_++);
 }
-int32_t Assembler::jump(std::string_view script) { return add(Op::JUMP, Out().text(script).i32(0)); }
+int32_t Assembler::jump(std::string_view script) { return add(Op::JUMP, out().name(script).i32(0)); }
+Out Assembler::out() const {
+    Out o;
+    o.plain = dialect_.plainTexts;
+    return o;
+}
 
 Bytes Assembler::bytes() const {
     Bytes out = data_;
@@ -234,7 +250,7 @@ Bytes madePicture(int width, int height) {
 }
 
 // As in text_tests.cpp: letters are half as wide as the font is high, everything Japanese is square.
-Bytes madeFont(int size) {
+Bytes madeFont(int size, bool early) {
     std::vector<uint16_t> map(0x10000);
     Bytes glyphs{0, 0, 0};
     const auto row = [&](int first, int last, int width) {
@@ -249,8 +265,11 @@ Bytes madeFont(int size) {
     row(0x3041, 0x30fe, size);
     row(0xff01, 0xff5e, size);
     Out o;
-    o.i16(size).i16(size + 2).i16(32).i16(static_cast<int64_t>(glyphs.size() / 3)).bytes(glyphs);
+    o.i16(size).i16(size + 2);
+    if (!early) o.i16(32);
+    o.i16(static_cast<int64_t>(glyphs.size() / 3)).bytes(glyphs);
     for (const uint16_t g : map) o.i16(g);
+    if (early) o.data.resize(o.data.size() + 0x20000);  // another map, which nobody reads
     return o.data;
 }
 
@@ -336,14 +355,19 @@ namespace {
 const std::vector<std::string> kPartNames = {"PARTS/arrow",       "PARTS/frame%03d",   "PARTS/tab",          "PARTS/wait%d%s",
                                              "PARTS/pad",         "PARTS/keys_1280",   "PARTS/keys_1920",    "PARTS/more_1280",
                                              "PARTS/more_1920",   "PARTS/digits%03d"};
+// LITBUS_WIN32.exe's seventeen, in the order of its own.
+const std::vector<std::string> kEarlyPartNames = {"PARTS/window1", "PARTS/window2", "PARTS/window3", "PARTS/window4", "PARTS/cursor", "PARTS/button1",
+                                                  "PARTS/button2", "PARTS/frame1",  "PARTS/frame2",  "PARTS/frame3",  "PARTS/frame4", "PARTS/frame5",
+                                                  "PARTS/tab",     "PARTS/wait",    "PARTS/pad",     "PARTS/keys",    "PARTS/tone"};
 
 }  // namespace
 
 Bytes madeExe(LucaGame game, const std::map<uint64_t, Bytes>& at) {
-    constexpr uint64_t kBase = 0x140000000;
+    const bool narrow = game == LucaGame::LittleBusters;  // a 32-bit one
+    const uint64_t kBase = narrow ? 0x400000 : 0x140000000;
     constexpr uint32_t kResources = 0x10000000, kNames = 0x11000000, kZeros = 0x1000;
     Out names;
-    for (const std::string& name : kPartNames) names.nul(name);
+    for (const std::string& name : narrow ? kEarlyPartNames : kPartNames) names.nul(name);
     // The resources: "PAK" 134, whose content nobody looks at here, and the version. The types are at 0, each with one id and
     // one language at 32 and 80, their places at 128, the one name at 160, what they hold from 168 on.
     Out r;
@@ -379,16 +403,18 @@ Bytes madeExe(LucaGame game, const std::map<uint64_t, Bytes>& at) {
     Out o;
     o.bytes(Bytes{'M', 'Z'});
     o.data.resize(0x3c);
-    o.i32(0x40).bytes(Bytes{'P', 'E', 0, 0}).i16(0x8664).i16(static_cast<int64_t>(sections.size())).i32(known(game).time).i32(0).i32(0).i16(240).i16(0x22);
+    o.i32(0x40).bytes(Bytes{'P', 'E', 0, 0}).i16(narrow ? 0x14c : 0x8664).i16(static_cast<int64_t>(sections.size())).i32(known(game).time).i32(0).i32(0).i16(narrow ? 224 : 240).i16(0x22);
     const size_t optional = o.data.size();
-    o.i16(0x20b);
-    o.data.resize(optional + 24);
-    o.i64(static_cast<int64_t>(kBase));
-    o.data.resize(optional + 108);
+    const size_t list = optional + (narrow ? 96 : 112);  // of the directories
+    o.i16(narrow ? 0x10b : 0x20b);
+    o.data.resize(optional + (narrow ? 28 : 24));
+    if (narrow) o.i32(static_cast<int64_t>(kBase));
+    else o.i64(static_cast<int64_t>(kBase));
+    o.data.resize(list - 4);
     o.i32(16);
-    o.data.resize(optional + 112 + 16);
+    o.data.resize(list + 16);
     o.i32(kResources).i32(static_cast<int64_t>(r.data.size()));
-    o.data.resize(optional + 240);
+    o.data.resize(list + 128);
     size_t place = o.data.size() + 40 * sections.size();
     for (const Section& s : sections) {
         const size_t name = o.data.size();
@@ -407,7 +433,8 @@ Bytes madeExe(LucaGame game, const std::map<uint64_t, Bytes>& at) {
 // ---- MadeGame ----------------------------------------------------------------------------------------------------------
 
 MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame(which)), width(luca::fileRulesFor(which).baseWidth) {
-    dialect.languages = 3;
+    const bool early = which == LucaGame::LittleBusters;
+    if (!early) dialect.languages = 3;
     // Two scripts: a line, and the setting up of the read flags.
     Assembler first(dialect);
     first.message("The first line.");
@@ -415,7 +442,14 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     first.end();
     script("opening", first);
     Assembler flags(dialect);
-    for (int i = 1; i <= 8; ++i) flags.add(Op::ARFLAGSET, Out().i16(i).i16(64).i16(64).i16(64).i16(64));
+    if (dialect.flagSetsAsList) {
+        Out all;
+        all.i16(0).i16(8);
+        for (int i = 0; i < 4 * 8; ++i) all.i16(64);
+        flags.add(Op::ARFLAGSET, all);
+    } else {
+        for (int i = 1; i <= 8; ++i) flags.add(Op::ARFLAGSET, Out().i16(i).i16(64).i16(64).i16(64).i16(64));
+    }
     flags.end();
     script("_ARFLAG", flags);
 
@@ -427,12 +461,18 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     // As many variables of each kind as script_vars.hpp names them, in the table's order.
     Out counts;
     for (const int n : {1000, 1000, 1000, 1000, 100, 100, 1000, 1000, 1000, 1000, 8, 100, 100, 1000, 1000, 1000, 100, 100, 50, 64, 2000, 1000, 1000, 1000}) counts.i16(n);
+    if (early) {
+        counts.data.clear();
+        for (const int n : {1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 10, 100, 1000, 100, 100, 2000, 1000, 1000, 1000}) counts.i16(n);
+    }
     tables["_varnum"] = counts.data;
     // Four characters with voices.
     Out voices;
-    voices.i32(4);
+    if (early) voices.i32(-1);  // none: only runs of voices, which end here
+    else voices.i32(4);
     if (luca::fileRulesFor(which).voiceLanguageCount) voices.i32(3);
     for (const char* who : {"Ada", "Bob", "Cleo", "Dan"})
+        if (!early)
         for (int l = 0; l < 3; ++l) voices.nul(who);
     tables["_voice_param"] = voices.data;
 
@@ -449,19 +489,29 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     gallery.i32(700).i16(9);
     for (int i = 0; i < 9; ++i) gallery.i16(i);
     gallery.i32(0).i16(0);
+    if (early) {  // no names, no number of counted pages
+        gallery.data.clear();
+        gallery.i16(0).i16(0).i16(0).i16(1).i16(6);
+        for (int i = 0; i < 6; ++i) gallery.i16(i < 4 ? i : 3 - i);
+        gallery.i16(2).i16(3).i16(4).i16(5).i16(6).i16(2).i16(7).i16(8);
+        gallery.i32(700).i16(9);
+        for (int i = 0; i < 9; ++i) gallery.i16(i);
+        gallery.i32(0).i16(0);
+    }
     for (const char* table : {"_cggallery", "_cgmode"}) tables[table] = gallery.data;
 
     const Bytes picture = madePicture(64, 64);
     // The menus' pictures are kept in memory (an archive of parts) and there at once, the others have to be read.
     constexpr uint32_t kParts = 62000;
-    files["files/image/BGCG.PAK"] = madeRow(1, kParts - 1, picture);
+    const std::string images = early ? "files/" : "files/image/";
+    files[images + "BGCG.PAK"] = madeRow(1, kParts - 1, picture);
     std::vector<std::string> parts;
     const auto part = [&](std::string name, const std::string& in = "", const std::string& more = "") {
         name.erase(0, std::string_view("PARTS/").size());
         if (const size_t at = name.find('%'); at != std::string::npos) name = name.substr(0, at) + in;
         parts.push_back(name + more);
     };
-    for (const std::string& name : kPartNames) {
+    for (const std::string& name : early ? kEarlyPartNames : kPartNames) {
         if (name.ends_with("%s")) {
             for (const char* language : {"", "_en", "_zc"}) part(name, std::to_string(width), language);
         } else if (name.ends_with("%03d")) {
@@ -470,11 +520,12 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
             part(name);
         }
     }
-    files["files/image/PARTS.PAK"] = madeRow(kParts, 65535 - kParts, picture, parts, "PARTS/");
-    files["files/SYSSE.PAK"] = madeRow(0, 100, madeSound(200));
-    files["files/music/MUSIC.PAK"] = madeRow(100001, 99, madeSound(20000));
-    files["files/se/SE.PAK"] = madeRow(200001, 99, madeSound(500));
-    files["files/voice/VOICE.PAK"] = madeRow(1, 999, madeSound(1000));
+    files[images + "PARTS.PAK"] = madeRow(kParts, 65535 - kParts, picture, parts, early ? "" : "PARTS/");
+    files["files/SYSSE.PAK"] = early ? madeRow(1, 15, madeSound(200)) : madeRow(0, 100, madeSound(200));
+    files[early ? "files/MUSIC.PAK" : "files/music/MUSIC.PAK"] = madeRow(100001, 99, madeSound(20000));
+    files[early ? "files/SE.PAK" : "files/se/SE.PAK"] = madeRow(200001, early ? 1999 : 99, madeSound(500));
+    files[early ? "files/VOICE0.PAK" : "files/voice/VOICE.PAK"] = madeRow(1, 999, madeSound(1000));
+    if (early) files["system.cnf"] = {'/', '/', '\n'};  // everything as the exe has it
     files["files/movie/film.webm"] = madeFilm(20);
 
     // Every size of font that somebody could ask for, with one face each.
@@ -491,7 +542,16 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
             sheets.emplace_back("sheetsys" + std::to_string(size), picture);
         }
     }
-    if (luca::fileRulesFor(which).fontsInOneArchive) {
+    if (early) {
+        // The tables in an order of their own, then as many sheets for each of four faces, then a font by itself.
+        std::vector<MadeFile> all;
+        const std::vector<int> sizes{32, 36, 30, 28, 24, 20, 18, 16, 14, 12, 72};
+        for (const int size : sizes) all.emplace_back("info" + std::to_string(size), madeFont(size, true));
+        for (int face = 0; face < 4; ++face)
+            for (const int size : sizes) all.emplace_back("face" + std::to_string(face) + "_" + std::to_string(size), picture);
+        all.emplace_back("info16", madeFont(16, true)), all.emplace_back("face16", picture);
+        files["files/FONT.PAK"] = madeArchive(0, all);
+    } else if (luca::fileRulesFor(which).fontsInOneArchive) {
         const auto both = [&](std::vector<MadeFile> of) {
             for (int face = 0; face < 5; ++face) of.insert(of.end(), sheets.begin(), sheets.end());
             return of;
@@ -512,9 +572,10 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     if (which == LucaGame::Air) text(0x140495978, "opening");  // the first entry of the page of scenarios
     if (which == LucaGame::Loopers) text(0x14043fb88, "opening");
     if (which == LucaGame::SummerPocketsRB) text(0x1406fd928, "opening");
+    if (early) text(0x79fb50, "opening"), text(0x79fb5c, "opening");
     // Two pictures of tone curves, by pointers to their names (texture_store.cpp): names that no picture has.
     constexpr uint64_t kNoName = 0x140001000;
-    for (const uint64_t at : {0x140497e10, 0x140507f30, 0x140490220, 0x140493720, 0x14043a0d0}) exe[at] = Out().i64(kNoName).i64(kNoName).data;
+    if (!early) for (const uint64_t at : {0x140497e10, 0x140507f30, 0x140490220, 0x140493720, 0x14043a0d0}) exe[at] = Out().i64(kNoName).i64(kNoName).data;
     // The dialogs' own texts (dialog_texts.cpp) lie close together, each at a multiple of four: any of them reads "Say".
     const auto texts = [&](uint64_t from, uint64_t to) {
         Bytes& all = exe[from];
@@ -527,7 +588,19 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         case LucaGame::Air: texts(0x140480000, 0x140482340); break;
         case LucaGame::SummerPocketsRB: texts(0x1406e0f00, 0x1406e5400); break;
         case LucaGame::Loopers: texts(0x140410800, 0x140412e00); break;
+        case LucaGame::LittleBusters: texts(0x794d00, 0x797000), texts(0x79a700, 0x79a800), texts(0x79b300, 0x79b380); break;
         default: break;
+    }
+    if (early) {
+        // The rooms of its maze have no walls of their own: each list ends at once.
+        for (const auto& lists : {luca::little_busters::kMazeRoomOpenings, luca::little_busters::kMazeRoomWalls})
+            for (int i = 0; i < 4; ++i) exe[lists[i]] = Out().f32(-999.0f).data;
+        // The names and colours that Popup puts into its texts: pointers.
+        constexpr int64_t kWord = 0x500000;
+        exe[kWord] = Out().wideNul(u"Say").data;
+        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7a5a98, 8}})
+            for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(kWord).data;
+        return;
     }
     // The options' texts (options_rows.cpp): a choice without one can't be chosen.
     const auto words = [&](const luca::OptionWords& of) {
@@ -579,8 +652,14 @@ std::shared_ptr<const GameFolder> MadeGame::folder() const {
     auto out = std::make_shared<SharedFolder>();
     const auto add = [&](const std::string& path, Bytes data) { out->files[path] = std::make_shared<const Bytes>(std::move(data)); };
     for (const auto& [path, data] : files) add(path, data);
-    add("files/SCRIPT.PAK", madeArchive(1, scripts));
-    add("files/PARAM.PAK", madeArchive(900, {tables.begin(), tables.end()}));
+    if (game == LucaGame::LittleBusters) {  // no archive of tables: they lie behind the scripts
+        std::vector<MadeFile> all = scripts;
+        all.insert(all.end(), tables.begin(), tables.end());
+        add("files/SCRIPT.PAK", madeArchive(1, all));
+    } else {
+        add("files/SCRIPT.PAK", madeArchive(1, scripts));
+        add("files/PARAM.PAK", madeArchive(900, {tables.begin(), tables.end()}));
+    }
     add("Game.exe", madeExe(game, exe));
     return out;
 }
@@ -695,12 +774,13 @@ int codeOf(Key key) {
 
 }  // namespace
 
-MadePlay::MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> kept) : saves(kept ? std::move(kept) : std::make_shared<MadeSaves>()) {
+MadePlay::MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> kept, size_t room) : saves(kept ? std::move(kept) : std::make_shared<MadeSaves>()) {
     luca::EngineSetup setup;
     setup.folder = game.folder();
     setup.saves = saves;
     setup.host = &host;
     setup.time = &host.time;
+    setup.room = room;
     engine = std::make_unique<luca::Engine>(std::move(setup));
     host.width = engine->width;
     host.height = engine->height;
@@ -772,18 +852,40 @@ void MadePlay::swipe(float x, float y, float toX, float toY, int count) {
 
 bool MadePlay::open(const luca::Task& task) { return task.startedWithParents(); }
 
-bool MadePlay::toTitle() {
+// "Yes" to the question that stands since `turn` frames (-1: to none): Y where the game has that key, else the button on the left.
+void MadePlay::sayYes(int turn) {
+    turn = turn < 0 ? -1 : turn % 100;
+    engine->input->keys.setCode(luca::Keys::kCodeY, turn >= 30 && turn < 33);
+    engine->input->keys.setKey(0x25, luca::bit(Key::Left), turn >= 50 && turn < 53);
+    engine->input->keys.setKey(0x20, luca::bit(Key::Decide), turn >= 70 && turn < 73);
+}
+
+bool MadePlay::answer(bool yes) {
+    if (!until([&] { return open(engine->dialog()) && engine->dialog().answer == -1; }, 60)) return false;
     int turn = 0;
+    const bool gone = until([&] {
+        if (yes) sayYes(turn);
+        else hold(Key::Cancel, turn % 40 >= 30 && turn % 40 < 33);
+        ++turn;
+        return !open(engine->dialog());
+    }, 400);
+    sayYes(-1);
+    hold(Key::Cancel, false);
+    return gone;
+}
+
+bool MadePlay::toTitle() {
+    int turn = 0, asks = -1;
     const bool there = until([&] {
         const bool ready = engine->hasScript();
         const bool done = ready && open(engine->titleMenu()) && !open(engine->script()) && !open(engine->backToTitle()) && engine->tasks->active() == &engine->titleMenu();
         const bool saving = ready && open(engine->clearSave());  // the note at a scenario's end: one button
-        const bool asked = ready && (open(engine->dialog()) || saving);
+        const bool asked = ready && open(engine->dialog()) && !saving;
+        const bool logos = !ready || (!engine->inStory() && !open(engine->titleMenu()));
         if (!done && !saving && engine->inStory() && engine->script().context().started && turn % 50 == 0) engine->returnToTitle();
-        engine->input->keys.setCode(luca::Keys::kCodeY, !done && asked && !saving && turn % 20 < 3);
+        sayYes(asks = !done && asked ? asks + 1 : -1);
         hold(Key::Cancel, !done && ready && open(engine->saveLoad()) && turn % 20 < 3);
-        engine->input->keys.setKey(0x25, luca::bit(Key::Left), !done && asked && !saving && turn % 120 >= 60 && turn % 120 < 63);
-        hold(Key::Decide, !done && (!ready || asked) && turn % 60 >= 40 && turn % 60 < 43);
+        hold(Key::Decide, !done && ((saving && turn % 20 < 3) || (logos && turn % 6 < 3)));
         ++turn;
         return done;
     }, 6000);
@@ -794,6 +896,12 @@ bool MadePlay::toTitle() {
 bool MadePlay::newGame() {
     int turn = 0;
     const bool begun = until([&] {
+        if (engine->game == LucaGame::LittleBusters) {  // no list: the leftmost of its buttons
+            hold(Key::Left, turn % 60 < 3);
+            hold(Key::Decide, turn % 60 >= 30 && turn % 60 < 33);
+            ++turn;
+            return open(engine->script());
+        }
         const luca::ItemSelect& list = engine->titleMenu().list;
         const luca::ItemSelect::Page* page = list.pages.empty() ? nullptr : list.pages[static_cast<size_t>(std::max(list.page, 0))].get();
         const bool scenarios = engine->game == LucaGame::Air && open(engine->scenarioSelect());  // the first entry's page
@@ -803,8 +911,7 @@ bool MadePlay::newGame() {
         ++turn;
         return open(engine->script());
     });
-    hold(Key::Down, false);
-    hold(Key::Decide, false);
+    for (const Key key : {Key::Down, Key::Left, Key::Decide}) hold(key, false);
     return begun && messageShown();
 }
 
@@ -836,18 +943,12 @@ bool MadePlay::quickSave() {
 bool MadePlay::quickLoad() {
     if (engine->saveDataMan().quickLoad() != 1) return false;
     engine->saveLoad().startWithMode(luca::SaveLoad::kQuickLoad);
-    int turn = 0;
+    int turn = 0, asks = -1;
     const bool gone = until([&] {
-        const bool asked = open(engine->dialog()) && engine->dialog().answer == -1;
-        engine->input->keys.setCode(luca::Keys::kCodeY, asked && turn % 20 < 3);
-        engine->input->keys.setKey(0x25, luca::bit(Key::Left), asked && turn % 120 >= 60 && turn % 120 < 63);
-        hold(Key::Decide, asked && turn % 60 >= 40 && turn % 60 < 43);
-        return ++turn > 10 && !open(engine->saveLoad()) && !open(engine->dialog()) && open(engine->script()) &&
-               engine->script().rebuildStep == 0;
+        sayYes(asks = open(engine->dialog()) && engine->dialog().answer == -1 ? asks + 1 : -1);
+        return ++turn > 10 && !open(engine->saveLoad()) && !open(engine->dialog()) && open(engine->script()) && engine->script().rebuildStep == 0;
     });
-    engine->input->keys.setCode(luca::Keys::kCodeY, false);
-    engine->input->keys.setKey(0x25, luca::bit(Key::Left), false);
-    hold(Key::Decide, false);
+    sayYes(-1);
     return gone;
 }
 
@@ -860,11 +961,13 @@ bool MadePlay::inScript(int32_t place) {
     return until([&] { return open(engine->script()) && engine->script().context().position == place; });
 }
 
+bool MadePlay::messageStands() {
+    const luca::MessageWin& window = engine->messageWin();
+    return open(window) && window.state >= luca::MessageWin::kVoice && window.held != 0 && window.typed();
+}
+
 bool MadePlay::messageShown() {
-    return until([&] {
-        const luca::MessageWin& window = engine->messageWin();
-        return open(window) && window.state >= luca::MessageWin::kVoice && window.held != 0 && window.typed();
-    });
+    return until([&] { return messageStands(); });
 }
 
 bool MadePlay::goOn() {

@@ -1,3 +1,4 @@
+#include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/engine.hpp"
 
 // One running game: what the exe's cMainThread slot 1 does (Kanon.exe 0x1402b7310, CARTAGRA.exe 0x14031b270, LUNARiA.exe
@@ -23,6 +24,7 @@
 #include "nyan/luca/movie_player.hpp"
 #include "nyan/luca/params.hpp"
 #include "nyan/luca/parts.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/rumble.hpp"
 #include "nyan/luca/save_file.hpp"
@@ -159,6 +161,7 @@ struct Engine::State final : TaskHost, FrameHost {
     std::unique_ptr<PadRumble> rumble;
     std::unique_ptr<ImageWorld> world;
     std::unique_ptr<PictureEffects> effects;
+    std::unique_ptr<OwnPictures> ownPictures;
     std::unique_ptr<FontStore> fonts;
     std::unique_ptr<Parts> parts;
     std::unique_ptr<ScriptCommands> commands;
@@ -194,7 +197,16 @@ struct Engine::State final : TaskHost, FrameHost {
     InputFrame inputFrame(uint64_t ownKeys);
     bool beginFrame() override;
     void soundTick() override;
-    void readMouse() override { input->readMouse(inputFrame(0)); }
+    void readMouse() override {
+        input->readMouse(inputFrame(0));
+        const Mouse& mouse = input->mouse;
+        if (mouse.moved || mouse.left.held || mouse.right.held || mouse.middle.held || mouse.forward.held || mouse.back.held) playerActed();
+    }
+    // LITBUS_WIN32.exe: the ends of 0x4ee2c0 (mouse), 0x4ef7c0 (keys) and 0x4fbed0 (touch) write 0xa66dc0. The newer exes do the
+    // same (Kanon.exe 0x1402840c0, 0x1402a3350), which is not done here for them yet.
+    void playerActed() {
+        if (e.game == LucaGame::LittleBusters) e.script().noteInput();
+    }
     void readKeysAndTouch(uint64_t ownKeys) override;
     void endSkipByInput() override;
     void afterTasks() override;
@@ -313,11 +325,13 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     // Decoded pictures count: as many of a bigger screen's.
     room.pictureBytes = room.pictureBytes / (1280 * 720) * static_cast<size_t>(std::max(width * height, 1280 * 720));
     if (TextureStore::littleMemory()) room.pictureBytes /= 2, room.packedBytes /= 4;  // its own, as the textures' is the exe's
+    if (s.setup.room != 0) room.pictureBytes = room.soundBytes = room.packedBytes = s.setup.room;
     s.loader = std::make_unique<Loader>(*this, room);
     loader = s.loader.get();
     s.textures = std::make_unique<TextureStore>(*this, textureRulesFor(game),
                                                 [](VideoCodec codec, int w, int h) { return makeVideoDecoder(codec, w, h); });
     textures = s.textures.get();
+    if (s.setup.room != 0) textures->setLimit(s.setup.room);
     s.style = std::make_unique<Style>(styleFor(game));
     style = s.style.get();
 
@@ -337,6 +351,8 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     sound->vibrates = [&rumble = *s.rumble] {
         if (!rumble.running()) rumble.start(10, 0, 0, 0, true, false);
     };
+    // Kanon.exe's cDefine puts it into 0x1414ee778.
+    GuideButtons::widthHook() = exe && identifyExe(*exe).knownBuild ? GuideButtons::widthHookOf(game, *exe) : GuideButtons::WidthHook{};
     s.world = std::make_unique<ImageWorld>(*this, imageRulesFor(game));
     s.world->rumble = s.rumble.get();
     // LUNARiA.exe 0x1402e4bd0. guess: the numbers up to 206 and 1200 mean the same in LOOPERS.exe and SummerPocketsRB.exe, whose
@@ -347,6 +363,10 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.world->scriptSepia = [this](const SepiaTone& tone) { script().context().sepia = tone; };
     s.effects = std::make_unique<PictureEffects>(*this, effectRulesFor(game));
     s.world->effects = s.effects.get();
+    if (game == LucaGame::LittleBusters && identifyExe(*exe).knownBuild) {
+        s.ownPictures = std::make_unique<LittleBustersPictures>(*this, [this](int number) { return static_cast<int>(script().context().read(number)); });
+        s.world->ownPictures = s.ownPictures.get();
+    }
 
     makeApp(*this, s.set);
     s.readParams();
@@ -480,6 +500,7 @@ void Engine::State::soundTick() {
 // Kanon.exe 0x14014ac70, 0x1402a3350 (both in Input), then 0x140095770.
 void Engine::State::readKeysAndTouch(uint64_t ownKeys) {
     input->readKeysAndTouch(inputFrame(ownKeys));
+    if (input->keys.held != 0 || input->pointers.down()) playerActed();
     rumble->readFrame(clock->units());  // in 0x140286000
     set.script->updateRunMarks();
     set.script->tellOthers();
@@ -722,7 +743,7 @@ bool Engine::playScript(int number, int place) {
 
 bool Engine::openOptions() {
     State& s = *state_;
-    if (!s.set.optionsMenu || s.set.optionsMenu->startedWithParents() || s.set.dialog->startedWithParents()) return false;
+    if (!s.set.optionsPage || s.set.optionsPage->startedWithParents() || s.set.dialog->startedWithParents()) return false;
     // Only where the game itself opens it: from the title, or from the scenario while the script or the message window has
     // the input.
     FiberTask* active = tasks->active();
@@ -731,10 +752,10 @@ bool Engine::openOptions() {
     // LUNARiA.exe's and LOOPERS.exe's message window has no button for it: there only the system menu opens it, and one that
     // hangs on nothing open would get no input.
     const auto& below = s.set.messageWin->children();
-    if (fromStory && std::find(below.begin(), below.end(), s.set.optionsMenu) == below.end()) {
-        s.set.systemMenu->startWith(*s.set.optionsMenu);
+    if (fromStory && std::find(below.begin(), below.end(), s.set.optionsPage) == below.end()) {
+        s.set.systemMenu->startWith(*s.set.optionsPage);
     } else {
-        s.set.optionsMenu->start();
+        s.set.optionsPage->start();
     }
     return true;
 }
@@ -779,8 +800,8 @@ ScriptMachine& Engine::scriptMachine() { return *state_->machine; }
 ScriptSounds& Engine::scriptSounds() { return *state_->scriptSounds; }
 Task* Engine::findTask(std::string_view name) {
     if (Task* task = state_->set.find(name)) return task;
-    if (game != LucaGame::Loopers) return nullptr;
-    // LOOPERS.exe has older names for the same pages (Data: its strings).
+    if (game != LucaGame::Loopers && game != LucaGame::LittleBusters) return nullptr;
+    // LOOPERS.exe has older names for the same pages (Data: its strings), and LITBUS_WIN32.exe, 0x50f2d0.
     static constexpr std::pair<std::string_view, std::string_view> kOlder[] = {
         {"task::Options", "task::ConfigWin"}, {"task::MessageLog", "task::BackLog"}, {"task::CGGallery", "task::CGMode"},
         {"task::Music", "task::MusicMode"},   {"task::OptionsSampleVoiceAdjust", "task::ConfigSampleVoiceAdjust"}};
@@ -822,6 +843,7 @@ MessageLog& Engine::messageLog() { return there(state_->set.messageLog, "Message
 MessageWin& Engine::messageWin() { return there(state_->set.messageWin, "MessageWin"); }
 Movie& Engine::movie() { return there(state_->set.movie, "Movie"); }
 OptionsMenu& Engine::optionsMenu() { return there(state_->set.optionsMenu, "Options"); }
+Task& Engine::optionsPage() { return there(state_->set.optionsPage, "Options"); }
 SaveDataMan& Engine::saveDataMan() { return there(state_->set.saveDataMan, "SaveDataMan"); }
 SaveLoad& Engine::saveLoad() { return there(state_->set.saveLoad, "SaveLoad"); }
 Screen& Engine::screen() { return there(state_->set.screen, "Screen"); }

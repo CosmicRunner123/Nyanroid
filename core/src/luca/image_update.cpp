@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/image.hpp"
@@ -16,7 +17,9 @@
 namespace nyan::luca {
 namespace {
 
-float whole(float v) { return static_cast<float>(static_cast<int>(v)); }
+// cvttss2si: toward 0, and of NaN and what doesn't fit the smallest int, on every processor.
+int wholeInt(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
+float whole(float v) { return static_cast<float>(wholeInt(v)); }
 
 // The two axes: what the exe has twice, once for x and once for y.
 enum Axis { kX = 0, kY = 1 };
@@ -286,7 +289,10 @@ bool Image::moving() const {
     for (const Arc& each : arc) {
         if (each.frames != 0 && !each.forEver && !each.keep) return true;
     }
-    if (shakesWaited() || (scale.frames != 0.0f && scale.keep == 0) || scale.quake != 0.0f) return true;
+    // LITBUS_WIN32.exe 0x462710 waits for a picture's timed shakes, never for its quakes.
+    const auto timed = [](const Shake& each) { return each.state == Shake::Timed; };
+    if (world_.rules.early ? timed(shake[0]) || timed(shake[1]) : shakesWaited()) return true;
+    if ((scale.frames != 0.0f && scale.keep == 0) || scale.quake != 0.0f) return true;
     if (path.state == SplinePath::Once || shake[0].dying || shake[1].dying) return true;
     // A movie that plays once, or one that lies behind the picture as its second part.
     if (!texture) return false;

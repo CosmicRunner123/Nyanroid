@@ -48,13 +48,14 @@ if(BUILD_TESTING)
 
   # Luca System, on made-up data: one file per area (tests/luca).
   add_executable(nyan_luca_tests tests/luca/main.cpp tests/luca/files_tests.cpp tests/luca/framework_tests.cpp
-  tests/luca/images_tests.cpp tests/luca/saves_tests.cpp tests/luca/script_tests.cpp tests/luca/script_early_tests.cpp tests/luca/sound_tests.cpp tests/luca/saves_early_tests.cpp tests/luca/pages_early_tests.cpp tests/luca/text_tests.cpp tests/luca/textures_tests.cpp tests/luca/platform_tests.cpp tests/luca/early_text_tests.cpp tests/luca/early_window_tests.cpp
+  tests/luca/images_tests.cpp tests/luca/saves_tests.cpp tests/luca/script_tests.cpp tests/luca/script_early_tests.cpp tests/luca/sound_tests.cpp tests/luca/saves_early_tests.cpp tests/luca/pages_early_tests.cpp tests/luca/text_tests.cpp tests/luca/textures_tests.cpp tests/luca/platform_tests.cpp tests/luca/early_text_tests.cpp tests/luca/early_window_tests.cpp tests/luca/extra_early_tests.cpp
     tests/luca/thumbnail_tests.cpp tests/luca/parts_tests.cpp tests/luca/text_object_tests.cpp
     tests/luca/slide_screen_tests.cpp tests/luca/options_page_tests.cpp tests/luca/scene_tasks_tests.cpp
     tests/luca/motion_tests.cpp tests/luca/image_tests.cpp tests/luca/image_update_tests.cpp
     tests/luca/image_draw_tests.cpp tests/luca/layer_tests.cpp tests/luca/item_select_tests.cpp
     tests/luca/items_layout_tests.cpp tests/luca/item_select_draw_tests.cpp
     tests/luca/context_tests.cpp
+    tests/luca/own_pictures_tests.cpp
     tests/luca/ev_scroll_tests.cpp
     tests/luca/early_screen_tests.cpp
     tests/luca/manual_tests.cpp
@@ -68,10 +69,18 @@ if(BUILD_TESTING)
     tests/luca/voice_adjust_tests.cpp
     tests/luca/snow_kanon_tests.cpp
     tests/luca/siglus_tests.cpp
-    tests/luca/made_game.cpp tests/luca/game_story_tests.cpp tests/luca/game_task_tests.cpp tests/luca/game_script_tests.cpp tests/luca/game_choice_tests.cpp tests/luca/game_pages_tests.cpp)
+    tests/luca/made_game.cpp tests/luca/game_story_tests.cpp tests/luca/game_task_tests.cpp tests/luca/game_script_tests.cpp tests/luca/game_choice_tests.cpp tests/luca/game_pages_tests.cpp tests/luca/game_play_tests.cpp tests/luca/game_custom_tests.cpp)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
   target_include_directories(nyan_luca_tests PRIVATE core/src)
-  add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)
+  # In parts for ctest -j: what needs no whole engine, and the made-up game (made_game.hpp) played as some of the games.
+  add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests parts)
+  add_test(NAME nyan_luca_gameStory_tests COMMAND nyan_luca_tests gameStory gameScript gameCustom)
+  add_test(NAME nyan_luca_gameChoice_tests COMMAND nyan_luca_tests gameChoice)
+  foreach(area gameTask gamePages gamePlay)
+    add_test(NAME nyan_luca_${area}_tests_1 COMMAND nyan_luca_tests ${area} Kanon Cartagra Lunaria)
+    add_test(NAME nyan_luca_${area}_tests_2 COMMAND nyan_luca_tests ${area} Air Loopers SummerPocketsRB)
+    add_test(NAME nyan_luca_${area}_tests_3 COMMAND nyan_luca_tests ${area} LittleBusters)
+  endforeach()
   # The display clock every engine's session paces by (header only: no GPU).
   add_executable(nyan_pacing_tests tests/pacing_tests.cpp)
   target_include_directories(nyan_pacing_tests PRIVATE render/include)

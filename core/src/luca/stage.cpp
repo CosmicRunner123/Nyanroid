@@ -160,7 +160,8 @@ public:
     // In Kanon.exe 0x1401bb570 at its end: the box without a fade, then SaveDataMan's function for the caller's fiber.
     void saveSystemData() override {
         Dialog& d = e.dialog();
-        d.ask(Dialog::kNoticeAtOnce, d.fixedText(FixedText::SystemDataSavingBox));
+        // LITBUS_WIN32.exe 0x49d280 has other words for it, on a PC.
+        d.ask(Dialog::kNoticeAtOnce, d.fixedText(e.game == LucaGame::LittleBusters ? FixedText::SystemDataSaving : FixedText::SystemDataSavingBox));
         e.saveDataMan().writeSystemData(false);
     }
     void wakeLists(FiberTask& page) override { wakePageLists(page); }

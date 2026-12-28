@@ -5,6 +5,7 @@
 #include <span>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -179,10 +180,30 @@ std::span<const Record> recordsOf(LucaGame game) {
         case LucaGame::Air: return kAir;
         case LucaGame::Loopers: return kLoopers;
         case LucaGame::SummerPocketsRB: return kSummerPockets;
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // its table is in the exe as it stands: readEarlyTracks()
         case LucaGame::Unknown: break;
     }
     return {};
+}
+
+// LITBUS_WIN32.exe: 57 records of a number and a title in Japanese and in English, one for no music first (0x801cb0), and for all but
+// that one two lines about the piece in both languages (0x769440). No loudness.
+std::vector<MusicTrack> readEarlyTracks(const ExeImage& exe) {
+    constexpr uint64_t kTable = 0x801cb0, kNotes = 0x769440;
+    constexpr size_t kCount = 57;
+    std::vector<MusicTrack> tracks(kCount);
+    const auto text = [&](uint64_t pointer) {
+        const uint32_t at = exe.u32(pointer);
+        return at ? utf8ToUtf16(exe.wideString(at)) : std::u16string();
+    };
+    for (size_t i = 0; i < kCount; ++i) {
+        tracks[i].number = static_cast<int>(exe.u32(kTable + 12 * i));
+        for (size_t language = 0; language < 2; ++language) {
+            tracks[i].title[language] = text(kTable + 12 * i + 4 + 4 * language);
+            if (i > 0) tracks[i].credits[0][language] = text(kNotes + 8 * (i - 1) + 4 * language);
+        }
+    }
+    return tracks;
 }
 
 }  // namespace
@@ -190,6 +211,7 @@ std::span<const Record> recordsOf(LucaGame game) {
 std::vector<MusicTrack> readMusicTracks(const Services& services) {
     const LucaExe exe = services.exe ? identifyExe(*services.exe) : LucaExe{};
     const std::span<const Record> records = exe.knownBuild ? recordsOf(exe.game) : std::span<const Record>();
+    if (exe.knownBuild && exe.game == LucaGame::LittleBusters) return readEarlyTracks(*services.exe);
     if (records.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
     const auto text = [&](uint32_t at) {
         return at ? utf8ToUtf16(services.exe->string(services.exe->base() + uint64_t{at})) : std::u16string();

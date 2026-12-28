@@ -35,6 +35,7 @@ namespace nyan::cli {
 namespace {
 
 constexpr int kSelect = static_cast<int>(Op::SELECT);
+constexpr uint64_t kLongestRun = 100000;   // frames of one run: a loop that a task which isn't there would end
 constexpr uint64_t kGivesUpAfter = 40000;  // frames without another command: longer than any end roll
 
 struct Settings {
@@ -220,7 +221,7 @@ private:
         }
         ++taken[static_cast<size_t>(item)];
         for (int i = 0; i < 20 && choice.itemCount() == items; ++i) {
-            if (choice.itemUnderCursor().index == item) break;
+            if (choice.cursorPlace() == item) break;
             press(0x28, Key::Down);
         }
         press(0x0d, Key::Decide);
@@ -243,6 +244,8 @@ private:
     // Goes on until the script is over, another one begins, or nothing happens any more.
     void follow(int number) {
         quietSince_ = frames_;
+        const uint64_t began = frames_;
+        int around = 0;
         bool told = false, sceneBefore = false;
         std::optional<std::chrono::steady_clock::time_point> filmSince;
         while (!host_->over) {
@@ -285,6 +288,12 @@ private:
                 told = true;
                 report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
             }
+            // One that is known to go round isn't waited for so long again.
+            if (!set_.story && endless_.count(last_.script) && ++around > (last_.script == number ? 10000 : 1500)) return fresh();
+            if (!set_.story && frames_ - began > kLongestRun) {
+                endless_.insert(last_.script);
+                fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
+            }
             if (quiet > kGivesUpAfter) fail("gave up at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
         }
         if (host_->over) {
@@ -293,6 +302,7 @@ private:
         }
     }
 
+    std::set<int> endless_;  // scripts a run didn't come out of
     Settings set_;
     SystemTime real_;
     DisplayTime time_;

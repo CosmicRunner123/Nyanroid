@@ -184,7 +184,10 @@ void Screen::draw(DrawStep step) {
     }
 
     if (step == DrawStep::SceneOver) {
-        if (movie.startedWithParents() && movie.shown()) return;
+        // CARTAGRA.exe 0x14024ff80, step 5: not when variable 30025 lets the picture go over the film.
+        if (movie.startedWithParents() && movie.shown() &&
+            (!rules_.filmsGoOnByVariable || engine_.script().variable(kVarFilmsGoOn) == 0))
+            return;
         const int kind = transition.kind;
         const bool mosaic = kind == 31 || (kind >= 35 && kind <= 37);
         if ((transition.oldSide >= 0 || transition.oldSide == kStillInPhase) && !mosaic) return;
@@ -376,6 +379,12 @@ bool Screen::oldSideMoves() {
 // Kanon.exe 0x1401ee160, CARTAGRA.exe 0x140252f20.
 void Screen::keepOldPicture(bool keepOld, bool toCapture) {
     if (transition.oldSide != kNone) return;
+    // LITBUS_WIN32.exe 0x4b59c0 tells the tasks here, before the old side is made (0x4724b0); the others do when the new pictures come.
+    if (rules_.early && static_cast<double>(toldAt) != engine_.clock->counter() && !engine_.script().jumping()) {
+        for (Task* task : engine_.tasks->all())
+            if (task->startedWithParents()) task->onPictureShown();
+        toldAt = static_cast<int32_t>(engine_.clock->counter());
+    }
     // Once a frame: tasks that leave with the old picture are not part of the new one any more.
     const double now = engine_.clock->counter();
     if (static_cast<double>(tasksHiddenAt) != now && engine_.script().jumpState != 1) {

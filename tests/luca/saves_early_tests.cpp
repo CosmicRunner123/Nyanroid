@@ -14,6 +14,7 @@
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_info.hpp"
 #include "nyan/luca/save_stream.hpp"
+#include "nyan/luca/save_text.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/style.hpp"
@@ -249,9 +250,46 @@ void stateTests() {
     }
 }
 
+void testSecondConfigFile() {
+    const OptionsRules rules = OptionsRules::littleBusters(1);
+    Options o = rules.defaults, back = rules.defaults;
+    o.fullScreen = 1;
+    o.windowSize = 0x1234;
+    o.processPriority = 2;
+    o.soundOutput = 1;
+    const Bytes file = writeConfig2File(o, rules);
+    CHECK_EQ(file.size(), size_t{0x800});
+    CHECK(file[0] == 4 + 8 + 7 && file[1] == 0 && file[4] == 'c' && file[10] == '2' && file[11] == 0);
+    readConfig2File(file, rules, back);
+    CHECK(back.fullScreen == 1 && back.fullScreenBefore == 1 && back.windowSize == 0x1234 && back.processPriority == 2 && back.soundOutput == 1);
+    readConfig2File(writeConfigFile(rules.defaults, rules), rules, back);  // another name: nothing is taken
+    CHECK(back.windowSize == 0x1234);
+}
+
+// A choice as the box of a save's text gets it.
+void choicePieceTests() {
+    std::string asked;
+    const auto evaluate = [&](std::u16string_view e) {
+        asked += static_cast<char>(e[0]);
+        return e == u"0" ? 0 : 1;
+    };
+    auto pieces = earlyChoicePieces(u"[1,x]$S5one$d[0,x]two\r\n$[a$/b$]three\n\rfour", evaluate);
+    CHECK_EQ(pieces.size(), size_t{3});
+    CHECK(asked == "10");
+    if (pieces.size() == 3) {
+        CHECK(pieces[0].text == u"$S5one" && pieces[0].mode == 0);
+        CHECK(pieces[1].text == u"$[a$/b$]three");
+        CHECK(pieces[2].text == u"four");
+    }
+    CHECK_EQ(earlyChoicePieces(u"one$d", evaluate).size(), size_t{1});
+    CHECK(earlyChoicePieces(u"", evaluate).empty());
+}
+
 }  // namespace
 
 void savesEarlyTests() {
+    choicePieceTests();
+    testSecondConfigFile();
     stateTests();
     md5Tests();
     fileTests();

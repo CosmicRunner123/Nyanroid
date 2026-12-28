@@ -45,8 +45,10 @@ public:
     Out& bytes(ByteSpan more);
     Out& nul(std::string_view text);        // and a 0
     Out& wideNul(std::u16string_view text);
-    // A script's counted text (UTF-8).
+    // A script's text: UTF-8 with its length in front; `plain` (LITBUS_WIN32.exe): UTF-16 to a 0. And the name of a script.
     Out& text(std::string_view text);
+    Out& name(std::string_view text);
+    bool plain = false;
     // The place in the script that Assembler::mark() names, before or later.
     Out& to(std::string place);
 
@@ -59,7 +61,8 @@ private:
 // Writes a script of one game. The commands are given by their names; their numbers are the game's.
 class Assembler {
 public:
-    explicit Assembler(const luca::ScriptDialect& dialect) : dialect_(dialect) {}
+    // Begins with what the games' first script does: the size of the screen its places are for, 1280 x 720.
+    explicit Assembler(const luca::ScriptDialect& dialect) : dialect_(dialect) { set(30001, 1280), set(30002, 720); }
 
     const luca::ScriptDialect& dialect() const { return dialect_; }
     int32_t here() const { return static_cast<int32_t>(data_.size()); }
@@ -79,6 +82,7 @@ public:
     int32_t choose(int variable, std::string_view items);
     int32_t jump(std::string_view script);
     int32_t end() { return add(luca::Op::END); }
+    Out out() const;  // for operands with texts
 
     Bytes bytes() const;
 
@@ -97,7 +101,7 @@ Bytes madeArchive(uint32_t firstId, const std::vector<MadeFile>& files, const st
 // `count` files that are all the same one; the first ones may have names.
 Bytes madeRow(uint32_t firstId, uint32_t count, const Bytes& file, const std::vector<std::string>& names = {}, const std::string& prefix = {});
 Bytes madePicture(int width, int height);            // grey, 8 bits
-Bytes madeFont(int size);                            // the table of a font
+Bytes madeFont(int size, bool early = false);                            // the table of a font
 Bytes madeSound(int milliseconds);                   // headers only: MadeSounds goes by them
 Bytes madeFilm(int pictures);                        // WebM, 32 x 18
 // An exe: the resources every one has, the strings where they are asked for and zeros everywhere else.
@@ -210,7 +214,7 @@ public:
 // Plays a made-up game: the engine and its frames, keys, mouse and fingers.
 class MadePlay {
 public:
-    explicit MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> saves = nullptr);
+    explicit MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> saves = nullptr, size_t room = 0);  // EngineSetup::room
     ~MadePlay();
 
     std::shared_ptr<MadeSaves> saves;
@@ -233,22 +237,26 @@ public:
     // From the title: this script from its start.
     bool play(int script, int place = 0);
     bool inScript(int32_t place);               // waits until the script stands there
-    bool messageShown();                        // waits until the next message is typed to its end and wants to be read
+    bool messageShown();
+    bool messageStands();  // now                        // waits until the next message is typed to its end and wants to be read
     bool goOn();                                // that, then Enter, and the script goes on
     bool playToEnd();                           // Enter now and then until the scenario is over, then to the title
     // The quick save from where the story stands, and the load of it from there or from the title.
     bool quickSave();
     bool quickLoad();
+    // The question that is asked, or comes within a second, is answered and gone.
+    bool answer(bool yes);
     std::string state() { return engine->whatRuns(); }
     // True if the host has noted no fault since the last time; else they are printed.
     bool noFaults(const std::string& where);
 
 private:
     void frame();
+    void sayYes(int turn);
 };
 
-// All games there are rules for.
-extern const std::vector<luca::LucaGame> kMadeGames;
+// The games the tests play: all there are rules for, or those main.cpp was asked for.
+extern std::vector<luca::LucaGame> madeGames;
 std::string nameOf(luca::LucaGame game);
 
 }  // namespace luca_tests

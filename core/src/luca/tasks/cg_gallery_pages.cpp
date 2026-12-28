@@ -142,7 +142,7 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
             rules.thumb.digit = {0, 524, 34, 44};
             rules.thumb.step = 27, rules.thumb.stepAfterStroke = 24;
             break;
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // not used: it has its own page, early_gallery.hpp
         case LucaGame::Unknown:
             break;
     }

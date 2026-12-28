@@ -23,6 +23,8 @@
 #include "nyan/luca/tasks/date_eye_catch.hpp"
 #include "nyan/luca/tasks/date_win.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/early_system_menu.hpp"
+#include "nyan/luca/tasks/early_title_menu.hpp"
 #include "nyan/luca/tasks/eff_noise.hpp"
 #include "nyan/luca/tasks/end_roll900.hpp"
 #include "nyan/luca/tasks/end_roll995.hpp"
@@ -31,6 +33,14 @@
 #include "nyan/luca/tasks/flash.hpp"
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
+#include "nyan/luca/tasks/litbus_letters.hpp"
+#include "nyan/luca/tasks/litbus_notices.hpp"
+#include "nyan/luca/tasks/litbus_dialogs.hpp"
+#include "nyan/luca/tasks/litbus_layers.hpp"
+#include "nyan/luca/tasks/litbus_scenes.hpp"
+#include "nyan/luca/tasks/litbus_rolls.hpp"
+#include "nyan/luca/tasks/litbus_shows.hpp"
+#include "nyan/luca/tasks/litbus_states.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/line_noise.hpp"
@@ -39,7 +49,15 @@
 #include "nyan/luca/tasks/manual.hpp"
 #include "nyan/luca/tasks/manual_help.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/early_message_log.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
+#include "nyan/luca/tasks/early_bgm_select.hpp"
+#include "nyan/luca/tasks/early_config_win.hpp"
+#include "nyan/luca/tasks/early_gallery.hpp"
+#include "nyan/luca/tasks/early_keywords.hpp"
+#include "nyan/luca/tasks/early_music.hpp"
+#include "nyan/luca/tasks/early_select_win.hpp"
+#include "nyan/luca/tasks/early_status.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/moji000.hpp"
 #include "nyan/luca/tasks/moji0206.hpp"
@@ -121,6 +139,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     const LucaGame game = engine.game;
     const bool cartagra = game == LucaGame::Cartagra, lunaria = game == LucaGame::Lunaria,
                air = game == LucaGame::Air, summer = game == LucaGame::SummerPocketsRB, loopers = game == LucaGame::Loopers;
+    const bool litbus = game == LucaGame::LittleBusters;
     LogVoiceStage* stage = &engine.stage();
 
     // ---- App's children, in its INIT's order (tasks/app.cpp)
@@ -129,11 +148,14 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.backToTitle = make<BackToTitle>(engine, set, "task::BackToTitle");
     set.backToTitle->stage = stage;
     set.bootLogo = make<BootLogo>(engine, set, "task::BootLogo");
-    if (game == LucaGame::LittleBusters)
+    if (litbus)
         set.messageWin = make<EarlyMessageWin>(engine, set, "task::MessageWin");
     else
         set.messageWin = make<MessageWin>(engine, set, "task::MessageWin");
-    set.selectWin = make<SelectWin>(engine, set, "task::SelectWin");
+    if (game == LucaGame::LittleBusters)
+        set.selectWin = make<EarlySelectWin>(engine, set, "task::SelectWin");
+    else
+        set.selectWin = make<SelectWin>(engine, set, "task::SelectWin");
     set.movie = make<Movie>(engine, set, "task::Movie");
     set.logVoice = make<LogVoice>(engine, set, "task::LogVoice");
     set.logVoice->stage = stage;
@@ -162,6 +184,57 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Moji513>{}, "task::Moji513");
         own(std::type_identity<Moji514>{}, "task::Moji514");
     }
+    if (game == LucaGame::LittleBusters) {  // the effects of its scenes, LITBUS_WIN32.exe 0x513d40
+        own(std::type_identity<LitbusMoji>{}, "task::Moji");
+        own(std::type_identity<LitbusMojiKm>{}, "task::MojiKm");
+        own(std::type_identity<LitbusMojiKm9510>{}, "task::MojiKm9510");
+        own(std::type_identity<LitbusMojiKm951003>{}, "task::MojiKm9510_03");
+        own(std::type_identity<LitbusMojiYk>{}, "task::MojiYk");
+        own(std::type_identity<LitbusVcName>{}, "task::VcName");
+        own(std::type_identity<LitbusTuAn>{}, "task::TuAn");
+        own(std::type_identity<LitbusTnr>{}, "task::Tnr");
+        own(std::type_identity<LitbusMojiSsKuro>{}, "task::MojiSsKuro");
+        own(std::type_identity<LitbusMojiSsFilm>{}, "task::MojiSsFilm");
+        own(std::type_identity<LitbusMojiSs>{}, "task::MojiSs");
+        own(std::type_identity<LitbusMojiSsKuro2>{}, "task::MojiSsKuro2");
+        own(std::type_identity<LitbusMission>{}, "task::Mission");
+        own(std::type_identity<LitbusEpisodeIn>{}, "task::EpisodeIn");
+        own(std::type_identity<LitbusExInfo>{}, "task::ExInfo");
+        own(std::type_identity<LitbusHeart>{}, "task::Heart");
+        own(std::type_identity<LitbusSea>{}, "task::Sea");
+        own(std::type_identity<LitbusHato>{}, "task::Hato");
+        own(std::type_identity<LitbusNoise2513>{}, "task::Noise2513");
+        own(std::type_identity<LitbusNoise0518>{}, "task::Noise0518");
+        own(std::type_identity<LitbusBakuha>{}, "task::Bakuha");
+        own(std::type_identity<LitbusKama>{}, "task::Kama");
+        own(std::type_identity<LitbusCalender>{}, "task::Calender");
+        own(std::type_identity<LitbusMeigen>{}, "task::Meigen");
+        own(std::type_identity<LitbusPopup>{}, "task::Popup");
+        own(std::type_identity<LitbusInfoSelect>{}, "task::InfoSelect");
+        own(std::type_identity<LitbusWorldAnihilation>{}, "task::WorldAnihilation");
+        own(std::type_identity<LitbusSekizou>{}, "task::Sekizou");
+        own(std::type_identity<LitbusHamon>{}, "task::Hamon");
+        own(std::type_identity<LitbusMuscleCarnival>{}, "task::MuscleCarnival");
+        own(std::type_identity<LitbusFinalKinniku>{}, "task::FinalKinniku");
+        own(std::type_identity<LitbusDensen>{}, "task::Densen");
+        own(std::type_identity<LitbusSaya>{}, "task::SayaLtB");
+        own(std::type_identity<LitbusChapterEnd>{}, "task::Seen4003");
+        own(std::type_identity<LitbusNameRoll>{}, "task::ED00");
+        own(std::type_identity<LitbusLineRoll>{}, "task::ED01");
+        own(std::type_identity<LitbusSceneRoll>{}, "task::ED02", false);
+        own(std::type_identity<LitbusSceneRoll>{}, "task::ED04", true);
+        own(std::type_identity<LitbusGas>{}, "task::Gas");
+        own(std::type_identity<LitbusAnime>{}, "task::Anime");
+        own(std::type_identity<LitbusTokikazeSentou>{}, "task::TokikazeSentou");
+        own(std::type_identity<LitbusLaser>{}, "task::Laser");
+        own(std::type_identity<LitbusRotationRoom>{}, "task::RotationRoom");
+        own(std::type_identity<LitbusM134>{}, "task::M134");
+        own(std::type_identity<LitbusElevatorLoop>{}, "task::ElevatorLoop");
+        own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
+        own(std::type_identity<LitbusSword>{}, "task::Sword");
+    }
+    if (litbus) own(std::type_identity<EarlyStatus>{}, "task::Status");
+    if (litbus) own(std::type_identity<EarlyKeywords>{}, "task::Keyword");  // the last of LITBUS_WIN32.exe's own
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
         own(std::type_identity<DateEyeCatch>{}, "task::DateEyeCatch");
@@ -235,11 +308,23 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
     // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
     // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
-    set.messageLog = make<MessageLog>(engine, set, loopers ? "task::BackLog" : "task::MessageLog");
-    set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
-    set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
+    if (litbus)
+        set.messageLog = make<EarlyMessageLog>(engine, set, "task::BackLog");
+    else
+        set.messageLog = make<MessageLog>(engine, set, loopers ? "task::BackLog" : "task::MessageLog");
+    if (litbus)
+        set.systemMenu = make<EarlySystemMenu>(engine, set, "task::SystemMenu");
+    else
+        set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
+    if (litbus)
+        set.titleMenu = make<EarlyTitleMenu>(engine, set, "task::TitleMenu");
+    else
+        set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
     set.saveLoad = make<SaveLoad>(engine, set, "task::SaveLoad");
-    set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
+    if (litbus)
+        set.optionsPage = make<EarlyConfigWin>(engine, set, "task::ConfigWin");
+    else
+        set.optionsPage = set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
     set.trophy = make<Trophy>(engine, set, "task::Trophy");
     set.saveDataMan = make<SaveDataMan>(engine, set, "task::SaveDataMan");
     set.dialog = make<Dialog>(engine, set, "task::Dialog", Dialog::Which::Dialog);
@@ -253,7 +338,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // Options: LanguageList in every game but CARTAGRA.exe, which has ShortcutMenuMinimum instead.
     if (!cartagra) set.languageList = make<LanguageList>(engine, set, "task::LanguageList");
     else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
-    set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
+    set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers || litbus ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
     if (lunaria || loopers) {
         set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
@@ -263,16 +348,25 @@ void makeTasks(Engine& engine, TaskSet& set) {
         set.scenarioSelect = make<ScenarioSelect>(engine, set, "task::ScenarioSelect");
         set.scenarioSelect->stage = stage;
     }
-    set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
-    set.cgGallery->stage = stage;
-    set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
-    set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
-    set.music->stage = stage;
+    if (litbus) {
+        make<EarlyGallery>(engine, set, "task::CGMode");
+        make<EarlyBgmSelect>(engine, set, "task::BGMSelect");
+    } else {
+        set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
+        set.cgGallery->stage = stage;
+        set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
+    }
+    if (litbus) {
+        make<EarlyMusic>(engine, set, "task::MusicMode");
+    } else {
+        set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
+        set.music->stage = stage;
+    }
     if (cartagra) {
         set.endingList = make<EndingList>(engine, set, "task::EndingList");
         set.endingList->stage = stage;
     }
-    if (!loopers) {
+    if (!loopers && !litbus) {
         set.movies = make<Movies>(engine, set, "task::Movies");
         set.movies->stage = stage;
     }

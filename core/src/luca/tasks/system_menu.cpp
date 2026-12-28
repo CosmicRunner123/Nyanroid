@@ -100,21 +100,21 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             return rules;
         // The menus of these two stand in code that can't be read: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe.
         // Data: the pictures, cells of 315 and of 264 with the plain and the lit look below each other, and the hint's texts. guess:
-        // the order (each icon says what it is), the ways of LUNARiA.exe. fitted, to within 3: the places, the steps and the
-        // shade, from the small pictures of the menu in each game's own manual.
+        // the order (each icon says what it is), the ways of LUNARiA.exe. fitted: the places, the steps and the shade; for Summer
+        // Pockets to the pixel, a PC screenshot, for LOOPERS to within 3, the small picture of the menu in the game's own manual.
         case LucaGame::SummerPocketsRB:
             rules.background = 65000;
             rules.icons = 64403;
             rules.iconsOther = 64404;
             rules.backgroundFills = true;
-            rules.backgroundColour = {192, 0, 54, 99};
+            rules.backgroundColour = {186, 0, 50, 95};
             rules.backgroundAlpha = 0xff;
             rules.third = "task::RecordList";
             rules.cellWidth = rules.cellHeight = 315;
             rules.firstRow = 5;
-            rules.rowWidth = {1603, 1281};
-            rules.stepX = 322, rules.stepY = 326;
-            rules.top = 226;
+            rules.rowWidth = {1595, 1275};
+            rules.stepX = rules.stepY = 320;
+            rules.top = 229;
             rules.cellY = {0, 630};
             rules.rowsHaveCells = true;
             rules.exitColumn = 3;
@@ -124,6 +124,8 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.greyAlpha = 0x50;
             rules.greyHints = true;
             rules.closeText = {0x1406e2dc8, 0x1406e2dd4, 0x1406e2ddc};
+            // Data: a scenario of the game sets this variable together with the one against saving.
+            rules.noTitleVariable = EngineVar{26045};
             return rules;
         case LucaGame::Loopers:
             rules.background = 63821;
@@ -146,6 +148,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.hintGround = 0xff9600e6;  // alpha, blue, green, red
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
             return rules;
+        case LucaGame::LittleBusters: return rules;  // its menu is a class of its own: tasks/early_system_menu.hpp
         default: break;
     }
     fail("Luca System: the system menu of this game is not known");
@@ -154,11 +157,11 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
 SystemMenu::SystemMenu(Engine& engine)
     : Task(*checked(engine).tasks),
       engine_(engine),
-      rules_(systemMenuRulesFor(engine.game)),
       pictures_(engine),
-      list_(engine),
       slide_(engine),
-      hints_(engine) {
+      hints_(engine),
+      rules_(systemMenuRulesFor(engine.game)),
+      list_(engine) {
     if (!engine.exe || !identifyExe(*engine.exe).knownBuild) fail("Luca System: the system menu can't be read from this build of the exe");
     // Kanon.exe 0x140314bb0, CARTAGRA.exe 0x14037cbc0, LUNARiA.exe 0x140312ac0, AIR.exe 0x1403154c0.
     // (They also set +0xdba, CARTAGRA.exe +0xd2a, which nothing reads.)
@@ -168,7 +171,7 @@ SystemMenu::SystemMenu(Engine& engine)
 // Kanon.exe 0x140314f00. The exe's fourth child is DebugScriptValEdit, for developers.
 void SystemMenu::init() {
     tasks().add(engine_.saveLoad(), "task::SaveLoad");
-    tasks().add(engine_.optionsMenu(), "task::Options");
+    tasks().add(engine_.optionsPage(), "task::Options");
     tasks().add(engine_.manual(), "task::Manual");
     if (rules_.chapterSelect) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // LUNARiA.exe 0x140312e10
     if (rules_.third) {  // Data: LOOPERS.exe names the page among this menu's texts
@@ -240,7 +243,7 @@ void SystemMenu::addEntries() {
     sources = {{Entry::Save, &saves, 0, 10}, {Entry::Load, &saves, 1, 11}};
     if (rules_.chapterSelect) sources.push_back({Entry::ChapterSelect, &engine_.chapterSelect(), -1, 0});
     if (rules_.third) sources.push_back({Entry::ChapterSelect, engine_.findTask(rules_.third), -1, 0});
-    sources.insert(sources.end(), {{Entry::Options, &engine_.optionsMenu(), -1, 7},
+    sources.insert(sources.end(), {{Entry::Options, &engine_.optionsPage(), -1, 7},
                                    {Entry::Title, &engine_.backToTitle(), -1, 8},
                                    {Entry::QuickSave, &saves, 2, 0},
                                    {Entry::QuickLoad, &saves, 3, 0},

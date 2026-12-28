@@ -21,8 +21,8 @@ struct Curves {
     Curves() {
         const float pi = 3.1415927410125732f;
         for (int i = 0; i < 255; ++i) {
-            soft[static_cast<size_t>(i)] = 1.0f - std::fabs(std::cos(static_cast<float>(0xff - i - 0xc0) * pi / 126.0f));
-            hard[static_cast<size_t>(i)] = 1.0f - std::fabs(std::cos(static_cast<float>(0xff - i) * pi / 510.0f));
+            soft[static_cast<size_t>(i)] = 1.0f - std::fabs(std::sin(static_cast<float>(0xff - i - 0xc0) * pi / 126.0f));
+            hard[static_cast<size_t>(i)] = 1.0f - std::fabs(std::sin(static_cast<float>(0xff - i) * pi / 510.0f));
         }
     }
 };

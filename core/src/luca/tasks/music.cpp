@@ -174,14 +174,14 @@ MusicRules musicRulesFor(LucaGame game) {
             break;
         case LucaGame::Kanon:  // 0x1400822d0, 0x1400821f0
         case LucaGame::SummerPocketsRB:  // guess, as Kanon.exe but for the look: not checked in SummerPocketsRB.exe
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // not used: it has its own page, early_music.hpp
         case LucaGame::Unknown:
             painted();
             rules.titlesPainted = true;
             rules.files = {60029, 60030, 60028};
             rules.backgrounds = {60007, 0, 0};
             rules.cells = 60028;
-            rules.unheardText = 0x140486c10;
+            rules.unheardText = game == LucaGame::LittleBusters ? 0 : 0x140486c10;
             rules.textColour = 0xff4a4a4a;
             rules.unheardColour = 0x50000000;
             rules.trophy = 13;

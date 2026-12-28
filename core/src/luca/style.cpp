@@ -82,21 +82,21 @@ void lunaria(Style& s) {
     s.value2612 = false;
 }
 
-// SummerPocketsRB.exe, whose constructors can't be read: CARTAGRA.exe's switches (guess), and the window's sizes fitted to the picture
-// of an English message that the exe has put into a save, a sixth of the screen's size.
+// SummerPocketsRB.exe, whose constructors can't be read: CARTAGRA.exe's switches (guess). The message window is LUNARiA.exe's. fitted:
+// the English numbers, PC screenshots, to the pixel; they are LUNARiA.exe's. guess: that the Japanese and Chinese ones are too.
 void summerPockets(Style& s) {
     cartagra(s);
     s.letterSpacing = {1, 0, 1};
     s.lettersPerLine = {27, 30, 30};
-    s.textWidth = {1260, 1260, 1260};  // fitted: more than 1194, less than 1289, where that message's first line breaks
-    s.lineSpacing = {20, 13, 20};      // fitted: 55 from line to line in English
-    s.textLines = {3, 3, 3};           // guess: Kanon.exe's
-    s.nameFromBottom = {345, 345, 345};  // Data: as high as the window's pictures
-    s.windowTop = {735, 735, 735};
-    s.windowX = {396, 396, 396};       // fitted
-    s.windowY = {850, 850, 850};       // fitted
+    s.textWidth = {1260, 1260, 1260};  // fitted: more than 1224, where a first line ends, less than 1289
+    s.lineSpacing = {26, 14, 26};
+    s.textLines = {3, 4, 3};
+    s.nameFromBottom = {325, 335, 325};
+    s.windowTop = {755, 745, 755};
+    s.windowX = {397, 397, 397};
+    s.windowY = {869, 850, 869};
     s.jumpsTo = 1;                     // guess: Kanon.exe's, whose dialogs' texts it has
-    s.box = {0xffae8f00, 0xffae8f00, 0xffae8f00, 0xffae8f00};  // the window's first tint (message_look_kanon.cpp), for the options' sample
+    s.box = {0xffaa9100, 0xffaa9100, 0xffaa9100, 0xffaa9100};  // the window's first tint (message_look_kanon.cpp), for the options' sample
 }
 
 // LOOPERS.exe, whose constructors can't be read: LUNARiA.exe's (guess), and the window's place fitted to the inside of its pictures.
@@ -121,8 +121,20 @@ void air(Style& s) {
 }
 
 // LITBUS_WIN32.exe 0x42b730, 0x513180, 0x513c40: what the script goes by. A jump always shows its dialog there (0x4c1a30).
-// (Still to come: the sizes of its texts.)
+// The two values of a kind are for Japanese and English; the third language isn't there.
 void littleBusters(Style& s) {
+    s.textSize = {30, 28, 28};          // 0xf5e8c8
+    s.letterSpacing = {0, 0, 0};
+    s.textWidth = {900, 900, 900};      // 0xf5e8d0; 0xf5e8d4 is 33
+    s.lineSpacing = {13, 15, 15};       // 0xf5e8d8
+    s.textLines = {3, 3, 3};            // 0xf5e8e0
+    s.windowTop = {520, 520, 520};      // 0xf5e8e4: 518, until the message window takes its height less 200 for it (0x546930)
+    s.pageTextSize = s.textSize;
+    s.pageLetterSpacing = {0, 0, 0};
+    s.pageTextWidth = {1050, 1050, 1050};   // 0xf5e8e8
+    s.pageTextHeight = {654, 654, 654};     // 0xf5e8ec
+    s.pageLineSpacing = {9, 11, 11};        // 0xf5e8f0
+    s.voiceVolumes = 15;                    // 0xf5e8f8
     s.closeKeepsFaces = true;  // its records have five groups of pictures and no faces (0x4bc830)
     s.jumpsTo = 1;
     s.pageShade = 0xb41e0f00;

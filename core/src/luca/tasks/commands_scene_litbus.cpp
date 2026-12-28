@@ -181,7 +181,10 @@ void ScriptCommands::EarlyScene::scale(int group, int index, int frames, float s
             r.scaleAskedX = static_cast<int32_t>(std::lround(sx * 100.0f)), r.scaleAskedY = static_cast<int32_t>(std::lround(sy * 100.0f));
         }
     }
-    if (shown) screen.scale(group, index, frames, sx, sy, thereAndBack, mode, cx, cy, startDelay, easing, false, kUnset);
+    if (!shown) return;
+    // There and back it has no centre, no delay and no curve, whatever the script gives (0x48e67f).
+    if (thereAndBack != 0) screen.scale(group, index, frames, sx, sy, thereAndBack, 0, 0, 0, 0, 0, false, kUnset);
+    else screen.scale(group, index, frames, sx, sy, 0, mode, cx, cy, startDelay, easing, false, kUnset);
 }
 
 // 0x48e940
@@ -399,7 +402,9 @@ void ScriptCommands::EarlyScene::raster(int group, int index, int on, int amplit
     }
     if (!shown) return;
     auto& asked = screen.picture(group, index).asked.raster;
-    asked.on = s16(on), asked.period = s16(period), asked.waveLength = s16(x(length));
+    // 0 means that nothing was asked for, so rows are put straight again by STOP alone; of the rest the low byte counts (exe slips).
+    asked.on = s16(on) == 0 ? int16_t{-1} : static_cast<int16_t>((on & 0xff) != 0);
+    asked.period = s16(period), asked.waveLength = s16(x(length));
     asked.amplitude = static_cast<float>(amplitude);
 }
 

@@ -4,6 +4,7 @@
 #include "check.hpp"
 #include "made_game.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <random>
 
@@ -14,6 +15,7 @@
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
+#include "nyan/luca/tasks/early_config_win.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
@@ -49,7 +51,7 @@ OptionsPage& pageOf(MadePlay& play) {
 }
 
 bool toOptions(MadePlay& play) {
-    const bool opened = play->openOptions() && play.until([&] { return play.open(play->optionsMenu()); }, 300);
+    const bool opened = play->openOptions() && play.until([&] { return play.open(play->optionsPage()); }, 300);
     play.frames(60);
     return opened;
 }
@@ -117,7 +119,7 @@ void rowsTest(const MadeGame& game, bool inStory) {
         play.frames(40);
     }
     CHECK(changed > 25);
-    CHECK(closed(play, play->optionsMenu()));
+    CHECK(closed(play, play->optionsPage()));
     CHECK(play.noFaults("settings"));
 }
 
@@ -181,6 +183,83 @@ void writtenTest(const MadeGame& game) {
     CHECK(next->options->characterWait == 11);
 }
 
+// LITBUS_WIN32.exe's page of settings, which is another class: every row there with the keys, one step and back.
+void earlyRowsTest(const MadeGame& game, bool inStory) {
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    if (inStory) CHECK(play.play(1) && play.messageShown());
+    CHECK(toOptions(play));
+    const auto pages = luca::early_config::pageRows();
+    size_t changed = 0, rows = 0;
+    for (size_t page = 0; page < pages.size(); ++page) {
+        const auto values = [&] {
+            std::vector<int> all;
+            luca::Options& options = *play->options;
+            for (const auto& row : pages[page]) all.push_back(row.character >= 0 ? options.characterVolume.at(static_cast<size_t>(row.character)) : row.value(options));
+            return all;
+        };
+        const auto differences = [&](const std::vector<int>& a, const std::vector<int>& b) {
+            int n = 0;
+            for (size_t i = 0; i < a.size(); ++i) n += a[i] != b[i] && !(i > 0 && pages[page][i].value && &pages[page][i].value(*play->options) == &pages[page][i - 1].value(*play->options));  // two rows can show one setting
+            return n;
+        };
+        std::vector<bool> seen(pages[page].size());
+        for (size_t i = 0; i < pages[page].size(); ++i) {
+            const std::vector<int> before = values();
+            Key back = Key::Left;
+            play.press(Key::Right), play.frames(20);
+            if (values() == before) back = Key::Right, play.press(Key::Left), play.frames(20);
+            const std::vector<int> after = values();
+            CHECK(differences(before, after) <= 1);
+            for (size_t k = 0; k < after.size(); ++k)
+                if (after[k] != before[k]) seen[k] = true;
+            if (after != before) play.press(back), play.frames(20);
+            CHECK(values() == before);
+            play.press(Key::Down), play.frames(20);
+        }
+        rows += seen.size(), changed += static_cast<size_t>(std::count(seen.begin(), seen.end(), true));
+        play.press(Key::PageDown), play.frames(50);
+    }
+    CHECK(changed + 4 >= rows);  // a few aren't there or have one value
+    CHECK(closed(play, play->optionsPage()));
+    play.frames(60);
+    if (inStory) CHECK(play.goOn());
+    CHECK(play.noFaults("the settings"));
+}
+
+// Its question for the settings of the start, and what it writes.
+void earlyDefaultsTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle() && toOptions(play));
+    const auto pages = luca::early_config::pageRows();
+    const auto speeds = std::find_if(pages.begin(), pages.end(), [&](const auto& page) { return page.front().value && &page.front().value(*play->options) == &play->options->textSpeed; });
+    CHECK(speeds != pages.end());
+    for (auto i = pages.begin(); i < speeds; ++i) play.press(Key::PageDown), play.frames(50);
+    const int start = play->options->textSpeed;
+    play.saves->written.clear();
+    play.press(Key::Right), play.frames(10);
+    if (play->options->textSpeed == start) play.press(Key::Left);
+    const int changed = play->options->textSpeed;
+    CHECK(changed != start);
+    CHECK(play.until([&] { return !play.saves->written.empty(); }, 70));
+    for (const bool yes : {false, true}) {
+        play.press(Key::PadX, 2);
+        CHECK(play.until([&] { return play.open(play->dialog()); }, 60));
+        CHECK(play->dialog().kind == Dialog::kQuestion);
+        play.frames(60);
+        if (yes) play.press(Key::Left);
+        play.press(yes ? Key::Decide : Key::Cancel);
+        CHECK(play.until([&] { return !play.open(play->dialog()); }, 200));
+        play.frames(30);
+        CHECK(play->options->textSpeed == (yes ? start : changed));
+        if (yes) continue;
+        MadePlay next(game, play.saves);
+        CHECK(next.toTitle() && next->options->textSpeed == changed);
+    }
+    CHECK(closed(play, play->optionsPage()));
+    CHECK(play.noFaults("the settings of the start"));
+}
+
 // The language is changed wherever the player is, and the next start has it.
 void languageTest(const MadeGame& game) {
     MadePlay play(game);
@@ -196,7 +275,7 @@ void languageTest(const MadeGame& game) {
     through();
     CHECK(toOptions(play));
     through();
-    CHECK(closed(play, play->optionsMenu()));
+    CHECK(closed(play, play->optionsPage()));
     CHECK(play.play(1) && play.messageShown());
     through();
     CHECK(play.goOn());
@@ -209,9 +288,9 @@ void languageTest(const MadeGame& game) {
 
 // ---- pages
 
-// Every page of the title and of the system menu, opened for itself, turned a little and closed again.
-void menusTest(const MadeGame& game) {
-    MadePlay play(game);
+// Every page of the title and of the system menu, opened for itself, turned a little and closed again. `room`: for what is loaded.
+void menusTest(const MadeGame& game, size_t room) {
+    MadePlay play(game, nullptr, room);
     CHECK(play.toTitle());
     play.frames(200);
     int opened = 0;
@@ -238,6 +317,69 @@ void menusTest(const MadeGame& game) {
     CHECK(play.noFaults("the pages over the story"));
 }
 
+// A place of the save page: saved, saved over, loaded from the title, let go.
+void savePageTest(const MadeGame& game) {
+    std::string kept;
+    auto saves = std::make_shared<MadeSaves>();
+    const auto pageOpens = [](MadePlay& play, int mode) {
+        play->saveLoad().startWithMode(mode);
+        const bool there = play.until([&] { return play.open(play->saveLoad()) && play->saveLoad().shown(); }, 120);
+        play.frames(60);
+        return there;
+    };
+    const auto files = [&] {
+        int n = 0;
+        for (const auto& [name, data] : saves->files) n += name.size() > 5 && name.ends_with(".dat") && name.starts_with("data") && name != "data000.dat";
+        return n;
+    };
+    {
+        MadePlay play(game, saves);
+        CHECK(play.toTitle() && play.play(1) && play.goOn() && play.messageShown());
+        play.frames(60);
+        const int before = files();
+        CHECK(pageOpens(play, luca::SaveLoad::kSave));
+        play.press(Key::Decide);
+        CHECK(play.answer(false));
+        CHECK(files() == before);
+        play.frames(60);
+        play.press(Key::Decide);
+        CHECK(play.answer(true));
+        play.frames(100);
+        CHECK(files() == before + 1);
+        CHECK(closed(play, play->saveLoad()));
+        play.frames(60);
+        CHECK(play.goOn() && play.messageShown());
+        play.frames(60);
+        // Over the same one, two lines on: asked, and the file changes.
+        const auto old = saves->files;
+        CHECK(pageOpens(play, luca::SaveLoad::kSave));
+        play.press(Key::Decide);
+        CHECK(play.answer(true));
+        play.frames(100);
+        CHECK(files() == before + 1 && saves->files != old);
+        CHECK(closed(play, play->saveLoad()));
+        kept = play.state();
+        CHECK(play.noFaults("saving on the page"));
+    }
+    MadePlay next(game, saves);
+    CHECK(next.toTitle());
+    CHECK(pageOpens(next, luca::SaveLoad::kLoad));
+    next.press(Key::Decide);
+    CHECK(next.answer(true));
+    CHECK(next.until([&] { return next.open(next->script()) && next->script().rebuildStep == 0 && !next.open(next->saveLoad()); }, 400) && next.messageShown());
+    next.frames(60);
+    CHECK(next.state() == kept);
+    const int before = files();
+    CHECK(pageOpens(next, luca::SaveLoad::kSave));
+    next.press(Key::PadX);
+    CHECK(next.answer(true));
+    next.frames(60);
+    CHECK(files() == before - 1);
+    CHECK(closed(next, next->saveLoad()));
+    CHECK(next.goOn());
+    CHECK(next.noFaults("loading from the page"));
+}
+
 // ---- anything
 
 // Keys, clicks, fingers, what the program around the engine may ask for, and the device's pictures lost now and then. It ends
@@ -262,7 +404,9 @@ void anythingTest(const MadeGame& game, unsigned seed) {
             const auto all = play->languages();
             switch (below(5)) {
                 case 0: play->suspend(); break;
-                case 1: play->openOptions(); break;
+                case 1:
+                    play->openOptions();
+                    break;
                 case 2: play->setSkip(true); break;
                 case 3: play->setLanguage(all[static_cast<size_t>(below(static_cast<int>(all.size())))]); break;
                 default: play->returnToTitle(); break;
@@ -277,17 +421,40 @@ void anythingTest(const MadeGame& game, unsigned seed) {
     CHECK(play.noFaults("anything, seed " + std::to_string(seed)));
 }
 
+// Quick load without a quick save: a box says so, in LITBUS_WIN32.exe a sound alone. The story stands as before.
+void noQuickSaveTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(1) && play.messageShown());
+    play.frames(60);
+    play->saveLoad().startWithMode(luca::SaveLoad::kQuickLoad);
+    play.frames(60);
+    CHECK(play.open(play->dialog()) == (game.game != LucaGame::LittleBusters));
+    CHECK(!play.open(play->saveLoad()));
+    for (int i = 0; i < 3 && play.open(play->dialog()); ++i) play.press(Key::Decide), play.frames(60);
+    CHECK(play.goOn() && play.messageShown());
+    CHECK(play.noFaults("no quick save"));
+}
+
 }  // namespace
 
 void gamePagesTests() {
-    for (const LucaGame which : kMadeGames) {
+    for (const LucaGame which : madeGames) {
         const MadeGame game = storyOf(which, 6);
-        rowsTest(game, false);
-        rowsTest(game, true);
-        defaultsTest(game);
-        writtenTest(game);
+        if (which == LucaGame::LittleBusters) {
+            earlyRowsTest(game, false);
+            earlyRowsTest(game, true);
+            earlyDefaultsTest(game);
+        } else {
+            rowsTest(game, false);
+            rowsTest(game, true);
+            defaultsTest(game);
+            writtenTest(game);
+        }
         languageTest(game);
-        menusTest(game);
+        savePageTest(game);
+        noQuickSaveTest(game);
+        menusTest(game, 0);
+        menusTest(game, 0x8000);  // two small pictures
         for (unsigned seed = 1; seed < 5; ++seed) anythingTest(game, seed);
     }
 }

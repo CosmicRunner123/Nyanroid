@@ -1126,7 +1126,7 @@ void MessageLog::playChosen(float top) {
 
 // Kanon.exe 0x140035fc2 to 0x1400362b4 and 0x140036cb1: the up key chooses the entry above the chosen one, or the last
 // one on the screen if the chosen one is not there, and scrolls to it in 8 frames.
-void MessageLog::chooseAbove(float top) {
+bool MessageLog::chooseAbove(float top) {
     const float before = chosenLine_;
     const int topLine = static_cast<int>(scrollTo_);
     glide_ = 0.0f;
@@ -1164,22 +1164,21 @@ void MessageLog::chooseAbove(float top) {
             }
         }
         if (!(top <= chosen)) {
-            text_.scroll.glide(chosenLine_, 8);
+            text_.scroll.glide(chosenLine_, keyFrames());
             scrollTo_ = chosenLine_;
         }
     }
     chosenAt_ = engine_.clock->counter() - kPulseChosen;
-    if (!(before == chosenLine_)) {
-        engine_.sound->system().play({.id = kSoundMove, .mode = -1});
-        engine_.input->hideCursor();
-    }
+    if (before == chosenLine_) return false;
+    engine_.sound->system().play({.id = kSoundMove, .mode = -1});
+    engine_.input->hideCursor();
+    return true;
 }
 
 // Kanon.exe 0x1400363ea to 0x140036cb1: the down key chooses the entry below, or the first one on the screen, and scrolls
 // in 8 frames until its last line is on the screen.
-void MessageLog::chooseBelow() {
-    const int lang = language();
-    const int gap = gap_[static_cast<size_t>(lang)], above = above_[static_cast<size_t>(lang)];
+bool MessageLog::chooseBelow() {
+    const auto [above, half] = roomBelow();
     const int spacing = text_.lineSpacing;
     const int topLine = static_cast<int>(scrollTo_);
     glide_ = 0.0f;
@@ -1188,11 +1187,10 @@ void MessageLog::chooseBelow() {
     const int count = text_.lineCount;
     int lastSeen = topLine;
     if (topLine + 1 < count) {
-        const float room = static_cast<float>(above);
         const float bottom = static_cast<float>(text_.height + text_.y);
         for (int i = topLine;;) {
             lastSeen = i;
-            if (bottom <= static_cast<float>(text_.lineHeight(rawLine(i))) + lineY + room + static_cast<float>(gap / 2)) break;
+            if (bottom <= static_cast<float>(text_.lineHeight(rawLine(i))) + lineY + above + half) break;
             lineY = lineY + static_cast<float>(text_.lineHeight(rawLine(i)) + spacing);
             lastSeen = ++i;
             if (!(i + 1 < count)) break;
@@ -1237,13 +1235,12 @@ void MessageLog::chooseBelow() {
             const float part = std::modf(scrollTo_, &whole);
             float y = -part * static_cast<float>(text_.lineHeight(rawLine(line)) + spacing);
             const float boxHeight = static_cast<float>(text_.height);
-            const float half = static_cast<float>(gap / 2);
             // (The exe goes on until a line reaches the bottom, whatever stands behind the last one.)
-            while (line < lines && !(boxHeight <= static_cast<float>(text_.lineHeight(rawLine(line))) + y + static_cast<float>(above) + half)) {
+            while (line < lines && !(boxHeight <= static_cast<float>(text_.lineHeight(rawLine(line))) + y + above + half)) {
                 y = y + static_cast<float>(text_.lineHeight(rawLine(line)) + spacing);
                 ++line;
             }
-            if (boxHeight <= static_cast<float>(text_.lineHeight(rawLine(line))) + y + static_cast<float>(above) + static_cast<float>(gap / 2)) --line;
+            if (boxHeight <= static_cast<float>(text_.lineHeight(rawLine(line))) + y + above + half) --line;
             if (chosenEnd <= line) {
                 fits = true;
                 break;
@@ -1255,13 +1252,13 @@ void MessageLog::chooseBelow() {
         float whole = 0.0f;
         if (std::modf(scrollTo_, &whole) != 0.0f) scrollTo_ = static_cast<float>(static_cast<int>(scrollTo_) + 1);
         text_.scroll.look(engine_.motion, engine_.motionRules);
-        if (!text_.scroll.busy() || text_.scroll.to != static_cast<float>(bottomLine_)) scrollThere(8);
+        if (!text_.scroll.busy() || text_.scroll.to != static_cast<float>(bottomLine_)) scrollThere(keyFrames());
     }
     chosenAt_ = engine_.clock->counter() - kPulseChosen;
-    if (!(before == chosenLine_)) {
-        engine_.sound->system().play({.id = kSoundMove, .mode = -1});
-        engine_.input->hideCursor();
-    }
+    if (before == chosenLine_) return false;
+    engine_.sound->system().play({.id = kSoundMove, .mode = -1});
+    engine_.input->hideCursor();
+    return true;
 }
 
 // Kanon.exe 0x140036d14 to 0x140036f8a: the mouse chooses the entry it is over, and `mouseOn_` says what of it.

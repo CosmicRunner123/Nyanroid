@@ -36,7 +36,7 @@ void storyTests(LucaGame which) {
 }  // namespace
 
 void gameStoryTests() {
-    for (const LucaGame which : kMadeGames) storyTests(which);
+    for (const LucaGame which : madeGames) storyTests(which);
 }
 
 }  // namespace luca_tests

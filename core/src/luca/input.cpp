@@ -262,7 +262,7 @@ void Keys::set(int id, bool pad, uint64_t keys, bool down) {
 
 void Keys::releaseAll() {
     physical_.clear();
-    stick_ = {};
+    stick_ = padStick_ = {};
     systemKey_ = false;
     codeDown_.fill(0);
 }
@@ -322,6 +322,7 @@ void Keys::update(const InputFrame& frame, int wheel) {
     const uint64_t previous = held;
     const uint64_t previousDevices = devices_;
     devices_ = 0;
+    stick_ = padStick_;
     for (Physical& key : physical_) {
         // Those that are up by now have been pressed and let go since the last frame.
         if (frame.alive && (key.pad || !systemKey_) && (key.down || key.wentDown)) devices_ |= key.keys;
@@ -369,6 +370,7 @@ void Keys::update(const InputFrame& frame, int wheel) {
 
     updateCodes(frame);
     updateRepeat(frame.units);
+    if (early_) moveEarlyStick();
     if (stickXUsed && std::abs(stickX) < 0.5f) stickXUsed = false;
     if (stickYUsed && std::abs(stickY) < 0.5f) stickYUsed = false;
     updateActions(frame);
@@ -376,6 +378,19 @@ void Keys::update(const InputFrame& frame, int wheel) {
 }
 
 void Keys::updateRepeat(double units) {
+    if (!early_) startRepeat();
+    else startEarlyRepeat();
+
+    repeated = repeatedDirections = pressed;
+    if ((held & (repeatKey_ | repeatDirection_)) == 0) return;
+    repeatTime_ += units;
+    if (repeatTime_ < kRepeatDelay) return;
+    if ((held & repeatKey_) != 0) repeated = repeatKey_;
+    if ((held & repeatDirection_) != 0) repeatedDirections = repeatDirection_;
+    repeatTime_ = kRepeatDelay - kRepeatEvery;
+}
+
+void Keys::startRepeat() {
     const auto firstPressed = [this](std::initializer_list<Key> keys) {
         for (const Key key : keys) {
             if ((pressed & bit(key)) != 0) return bit(key);
@@ -398,14 +413,6 @@ void Keys::updateRepeat(double units) {
     for (uint64_t keys = pressed; keys != 0; keys &= keys - 1) {
         since_[static_cast<size_t>(std::countr_zero(keys))] = now_;
     }
-
-    repeated = repeatedDirections = pressed;
-    if ((held & (repeatKey_ | repeatDirection_)) == 0) return;
-    repeatTime_ += units;
-    if (repeatTime_ < kRepeatDelay) return;
-    if ((held & repeatKey_) != 0) repeated = repeatKey_;
-    if ((held & repeatDirection_) != 0) repeatedDirections = repeatDirection_;
-    repeatTime_ = kRepeatDelay - kRepeatEvery;
 }
 
 void Keys::updateActions(const InputFrame& frame) {
@@ -479,6 +486,7 @@ void Keys::withhold(Key key) {
 
 void Keys::applyOptions(const InputOptions& options) {
     stickIsDirection_ = options.stickIsDirection;
+    if (early_) return applyEarlyOptions(options);
 
     const auto assign = [this](Key key, Action action) {
         for (size_t i = 0; i < assigned.size(); ++i) {
@@ -768,7 +776,8 @@ void Pointers::letGoOf(int i, double now, double press) {
         pointer.quickFlick = press < 600.0 ? pointer.earlyFlick : Point{};
     }
 
-    const bool byMouse = input_->device == Device::Mouse;
+    // (LITBUS_WIN32.exe 0x4fbed0 makes no difference for the mouse, here and in watch().)
+    const bool byMouse = input_->device == Device::Mouse && !input_->rules_.early;
     const auto near = [](Point a, Point b) { return std::abs(a.x - b.x) < 50.0f && std::abs(a.y - b.y) < 50.0f; };
     if ((press < 300.0 || byMouse) && near(pointer.position, pointer.start) && !(i == 0 && pointers_[1].down)) {
         if ((pointer.sinceTap.stopped() || pointer.sinceTap.elapsed(now) < 750.0 || byMouse) &&
@@ -837,7 +846,7 @@ void Pointers::watch(int i, double press, Point speed, Point quickSpeed) {
 
     const bool moving = std::abs(speed.x) >= 1.0f || std::abs(speed.y) >= 1.0f;
     const bool longEnough = (press > 150.0 || (press > 80.0 && moving)) &&
-                            (input_->device != Device::Mouse || speed.x != 0.0f || speed.y != 0.0f);
+                            (input_->device != Device::Mouse || input_->rules_.early || speed.x != 0.0f || speed.y != 0.0f);
     if (std::abs(speedOf(pointer.position.x - pointer.start.x, press)) < 40.0f &&
         std::abs(speedOf(pointer.position.y - pointer.start.y, press)) < 40.0f && longEnough) {
         pointer.steady = true;
@@ -1113,6 +1122,7 @@ InputRules InputRules::lunaria() { return {&kSummerPocketsKeys, kF5ToF8, kKanonC
 // as long as those of LUNARiA.exe, so they should leave the cursor alone, too.
 InputRules InputRules::loopers() { return {&kKanonKeys, 0, kKanonCompanions, false, false, false}; }
 
+
 InputRules inputRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::Cartagra: return InputRules::cartagra();
@@ -1120,8 +1130,8 @@ InputRules inputRulesFor(LucaGame game) {
         case LucaGame::Air: return InputRules::air();
         case LucaGame::Lunaria: return InputRules::lunaria();
         case LucaGame::Loopers: return InputRules::loopers();
+        case LucaGame::LittleBusters: return InputRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return InputRules::kanon();
@@ -1130,6 +1140,7 @@ InputRules inputRulesFor(LucaGame game) {
 Input::Input(const InputRules& rules, int width, int height) : rules_(rules), width_(width), height_(height) {
     keys.list_ = rules_.keys;
     keys.unread_ = rules_.unreadKeys;
+    keys.early_ = rules_.early;
     std::copy(rules_.keys->defaults.begin(), rules_.keys->defaults.end(), keys.assigned.begin());
     pointers.input_ = this;
     setOptions(options_);

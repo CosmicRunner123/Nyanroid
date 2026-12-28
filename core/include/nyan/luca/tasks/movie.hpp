@@ -30,7 +30,7 @@ struct MovieTaskRules {
     // After it the screen opens without waiting for files that others have asked for (Screen::filmIsOn). All but Kanon.exe.
     bool screenOpensAtOnce = false;
     // It lies under the scenario's picture, not over it, and variable 30025 lets that picture go in so many ms when the film
-    // begins. CARTAGRA.exe alone.
+    // begins. CARTAGRA.exe, and by its scripts SummerPocketsRB.exe.
     bool underScene = false;
     // Until the first picture is there the frames go on. CARTAGRA.exe alone; the others wait without giving one away.
     bool framesWhileOpening = false;

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/battle_words.hpp"
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/frame_clock.hpp"
@@ -495,17 +496,13 @@ public:
 
     // Its games. Whoever has a real one puts it here before the first frame.
     std::unique_ptr<LittleBustersGames> games;
-    // FW: this picture becomes the face of the message window (0x4aed30; alpha below 0: as it is).
-    std::function<void(int picture, int alpha, int order)> showFace;
-    // FULLQUAKE_ZOOM: 0x4859b0 of the whole screen.
-    std::function<void(int percent, int frames, int runs, int centreX, int centreY)> fullQuake;
+    BattleWords battleWords;  // BTFUNC 0 and 1; the page Status has them read when the engine starts
 
 private:
     // The whole of its switch, for command() (ScriptRules::earlyCommands), and its parts.
     void earlyCommand(Context& c);
     bool earlySceneCommand(Context& c);
     bool earlyGameCommand(Context& c);
-    void earlySecondPlace(Context& c, int group, int index, int x, int y);
     void earlyBackground(Context& c);
     void earlyDraw(Context& c);
     void earlyWait(Context& c);

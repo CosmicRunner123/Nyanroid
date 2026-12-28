@@ -24,6 +24,8 @@ namespace nyan::luca {
 // A frame: update() steps everything that moves, prepareDraw() draws what has to be merged first, draw() draws.
 //
 // The code lies in three files; each section below names its own.
+class OwnPicture;  // own_pictures.hpp
+
 class Image : public ImageLayer {
 public:
     static constexpr int kMiddle = -0x10000;        // setPlace: in the middle of the screen
@@ -40,6 +42,8 @@ public:
     std::array<TextureRef, 6> textures;
     // +0xd38: the one that is shown; of an ImageRef the other image's. nullptr = none.
     const TextureRef* texture = nullptr;
+    // What the game draws itself in place of a file (LITBUS_WIN32.exe +0x1784); it has no texture then.
+    std::shared_ptr<OwnPicture> own;
     TextureRef* extras = nullptr;        // +0xd40: textures.data() of whoever holds them; draw asks it for the parts
     int picture = 0;                     // +0xd48: its id; may be a plain colour (Canvas::addSolid)
     int8_t state = -1;                   // +0xeb0: -1 no picture, else 5: loaded (slot 10)
@@ -146,6 +150,9 @@ public:
     float scaleX = 1.0f, scaleY = 1.0f;          // +0x128c
     int scaleMode = 0;                           // +0x1294
     float scaleCentreX = 0.0f, scaleCentreY = 0.0f;  // +0x1298
+    // What setScale() has said stays until hide(), whatever SCALE does. LITBUS_WIN32.exe alone, where nothing in a frame's step
+    // writes its +0x740 (0x458a30); 1 in the others.
+    float heldScale = 1.0f;
 
     // The cells of a sheet, one after another (+0x11a0).
     struct Cells {
@@ -381,6 +388,13 @@ public:
     // Kanon.exe 0x140119a30; kind: how it appears. Only Kanon.exe's has one, and only its title gives another than 0
     // (11, 0x14031f200): the others' (CARTAGRA.exe 0x140174520, AIR.exe 0x140118c40, LUNARiA.exe 0x140114cf0) make it 0.
     void show(int inFrames = 0, int kind = 0);
+    // The same in LITBUS_WIN32.exe, 0x4588c0: from 0 whatever ran before, and `strips` says how wide the strips are (`steps`).
+    void showEarly(int inFrames, int kind = 0, int strips = 0);
+    // setScale() of LITBUS_WIN32.exe, 0x45e8e0: it stays (heldScale).
+    void holdScale(float s) {
+        heldScale = s;
+        setScale(s);
+    }
     // 0 = hide() or drop() at once. Kanon.exe 0x140119af0, always of kind 0; with one AIR.exe 0x140118cf0.
     void fadeOut(int inFrames, int kind = 0);
     void hide();                 // Kanon.exe 0x140119870
@@ -555,6 +569,7 @@ private:
     std::array<Parked, 6> parked_;
 
     bool isSolid(int id) const;
+    bool isOwn(int id) const;  // of ImageWorld::ownPictures
     int8_t noFlip() const { return world_.rules.flipsAtOnce ? -1 : 0; }
     // The texture that is the picture itself, behind the parts drawn with it; its anchor is the image's.
     size_t mainTexture() const { return extra == 0 ? 0 : extra2 == 0 ? 1 : 2; }

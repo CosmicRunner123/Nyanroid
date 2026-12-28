@@ -239,13 +239,20 @@ struct Pair {
     uint32_t japanese, english;
 };
 constexpr Pair kEarlyPlaces[] = {
+    {FixedText::LanguageName, 0x79b8e4, 0x79b8f0},         // 0x525560
     {FixedText::Yes, 0x7951cc, 0x7951e0},                  // 0x49a090
     {FixedText::No, 0x7951d4, 0x7951e4},                   // 0x49a090
     {FixedText::Close, 0x795570, 0x79557c},
+    {FixedText::HintDelete, 0x795828, 0x795820},           // 0x4a3150, as the two after it
+    {FixedText::HintLatest, 0x79583c, 0x795834},
+    {FixedText::HintClose, 0x795570, 0x79557c},
     {FixedText::ClearDataSaved, 0x795088, 0x79505c},       // 0x4995c0
     {FixedText::QuickSaveForbidden, 0x796038, 0x79601c},   // 0x4af890
     {FixedText::AskJumpToMessage, 0x794dc0, 0x794d80},     // 0x4934e0
-    {FixedText::QuickSaving, 0x796218, 0x796218},          // 0x4aff80
+    {FixedText::HintPlayVoice, 0x79b338, 0x79b32c},        // 0x5231e0
+    {FixedText::HintJump, 0x79b354, 0x79b348},
+    {FixedText::QuickSaving, 0x7961ec, 0x7961d0},          // 0x4aff80, on a PC
+    {FixedText::SystemDataSaving, 0x795444, 0x795428},     // 0x49d280
     {FixedText::SystemDataBroken, 0x79a780, 0x79a728},     // 0x50fcd0
     {FixedText::AskLoad, 0x795864, 0x795848},              // 0x4a3f50, as all up to DeleteForbidden
     {FixedText::SaveBroken, 0x7958b8, 0x795880},
@@ -265,6 +272,9 @@ constexpr Pair kEarlyPlaces[] = {
     {FixedText::AskJumpToChapter, 0x795e08, 0x795ddc},
     {FixedText::AskJumpToEither, 0x795d90, 0x795d58},
     {FixedText::JumpingToChoice, 0x79681c, 0x7967fc},      // 0x4bb800
+    {FixedText::JumpingToChapter, 0x7967d4, 0x7967d4},     // 0x4c1a30, where it has no English
+    {FixedText::JumpingToEither, 0x7967b4, 0x7967b4},      // 0x4c1a30
+    {FixedText::HintDefaults, 0x795584, 0x79559c},
     {FixedText::JumpStopped, 0x796750, 0x79670c},          // 0x4bb800
     {FixedText::AskBackToChoice, 0x795d24, 0x795cf8},
     {FixedText::AskToChapterStart, 0x795c50, 0x795c18},

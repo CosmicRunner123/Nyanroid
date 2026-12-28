@@ -245,7 +245,7 @@ void Script::writeUndo(SaveWriter& out) {
     mainContext.historySinceUndo = since;
 }
 
-// Kanon.exe 0x1402043d0, CARTAGRA.exe 0x140269bb0, LUNARiA.exe 0x140201740, AIR.exe 0x14020a1a0. Copied as they are, the
+// Kanon.exe 0x1402043d0, CARTAGRA.exe 0x140269bb0, LUNARiA.exe 0x140201740, AIR.exe 0x14020a1a0, LITBUS_WIN32.exe 0x4bf440. Copied as they are, the
 // oldest first; no steps: the writer's four bytes.
 void Script::readUndo(SaveReader& in) {
     const int16_t said = in.i16();
@@ -268,7 +268,7 @@ void Script::readUndo(SaveReader& in) {
     }
 }
 
-// Kanon.exe 0x140204610, CARTAGRA.exe 0x140269de0. Back to the last message that has the mark "undo" and allows it
+// Kanon.exe 0x140204610, CARTAGRA.exe 0x140269de0, LITBUS_WIN32.exe 0x4bf660. Back to the last message that has the mark "undo" and allows it
 // (variable 26008).
 bool Script::goBack(bool stateOnly) {
     if (rules().goesBackOncePerFrame && !stateOnly) {
@@ -349,6 +349,12 @@ void Script::goBackFromLog(int entries) {
     do {
         entry = takeHistory(entries);
         entries = 1;
+        // LITBUS_WIN32.exe 0x4bfaa0: just so many, wherever that ends, and nothing at all when there are not so many.
+        if (rules().early) {
+            if (!entry) return;
+            wasPending = mainContext.undoPending;
+            break;
+        }
         if (!entry) {
             if (undo.count != 0) {
                 look.copyLight(mainContext);
@@ -698,7 +704,7 @@ bool Script::undoWaitsForJumpPoint() {
     return look.read(kVarJumpPointDue) != 0 && look.jumpPointKind == 2;
 }
 
-// Kanon.exe 0x1402066d0, CARTAGRA.exe 0x14026bde0: the newest undo step is taken off and kept ready instead.
+// Kanon.exe 0x1402066d0, CARTAGRA.exe 0x14026bde0, LITBUS_WIN32.exe 0x4c0070: the newest undo step is taken off and kept ready instead.
 void Script::undoBecomesPending() {
     if (undo.count == 0) return;
     const SavedState& step = undo.newest();
@@ -799,7 +805,10 @@ void Script::goOn() {
     if (mainContext.textNumber >= 0) mainContext.machine().readFlags.mark(mainContext.scriptNumber(), mainContext.textNumber);
     lastNumber = lastScript = -1;
     mainContext.notAtEnd = true;
-    if (!jumping()) findNextText();
+    // On the way to the title a task may still say this when the script has ended and has no place any more. Exe slip: it reads
+    // what lies before the script (LITBUS_WIN32.exe 0x4891f0 with 0x4be5c0); there is nothing to find.
+    const bool hasPlace = mainContext.position >= 0 || mainContext.next >= 0;
+    if (!jumping() && hasPlace) findNextText();
     mainContext.drawnSinceText = false;
 }
 

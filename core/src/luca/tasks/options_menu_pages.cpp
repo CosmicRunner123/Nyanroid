@@ -130,7 +130,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             break;
         case LucaGame::Kanon:
         case LucaGame::SummerPocketsRB:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // not used: it has its own page, early_config_win.hpp
         case LucaGame::Unknown:
             r.noteColour = 0xfff5f0eb;
             r.systemNoteNarrower = 0x12;
@@ -485,7 +485,8 @@ void OptionsMenu::frameStartSecond() {
     input.mouseGestures = o.gestures != 0;
     input.swipeSkips = o.skipAll;
     input.swipeDirection = o.dragReversed;
-    input.wheelTurnsPages = o.wheelTurnsPages != 0;
+    // LITBUS_WIN32.exe 0x4feeb0 and the like: a setting of its own, which is off.
+    input.wheelTurnsPages = (optionsRulesFor(engine_.game, 0, 1).earlyForm ? o.early78 : o.wheelTurnsPages) != 0;
     engine_.input->setOptions(input);
 }
 

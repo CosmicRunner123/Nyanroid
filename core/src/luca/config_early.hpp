@@ -10,4 +10,8 @@ void readEarlyOptions(ByteSpan bytes, const OptionsRules& rules, Options& option
 Bytes writeEarlyConfigFile(const Options& options, const std::vector<ConfigRecord>& tasks);
 bool readEarlyConfigFile(ByteSpan file, const OptionsRules& rules, Options& options, std::vector<ConfigRecord>* tasks);
 
+// config2.dat: 0x42d790 and 0x42d940, which only a PC's build of the engine goes to.
+Bytes writeEarlyConfig2File(const Options& options);
+void readEarlyConfig2File(ByteSpan file, Options& options);
+
 }  // namespace nyan::luca

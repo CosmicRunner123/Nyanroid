@@ -179,16 +179,38 @@ static void lookOfLunaria(OptionsLayout& layout, ItemSelect::OptionsLook& list, 
 // fitted: the colours of the two, from their sheets of parts, as LUNARiA.exe's are those of its sheet. Not checked in
 // SummerPocketsRB.exe, not checked in LOOPERS.exe.
 static void lookOfSummerPockets(OptionsLayout& layout, ItemSelect::OptionsLook& list, int foot) {
+    // fitted: a PC screenshot of the first page, to the pixel. What is not on it is LUNARiA.exe's (guess).
     lookOfLunaria(layout, list, foot);
+    layout.nameWidth = 512;
+    layout.columnGap = 32;
+    layout.choicesWidth = 1188;
+    layout.marginX = 20;
+    layout.marginY = 14;
+    layout.rowHeight = 94;
+
+    list.radius = 0;
+    list.ring = 0;
+    list.frameCells = {};
+    list.colours = all(0xffffffff);
+
     OptionsDrawing& look = layout.look;
-    constexpr uint32_t own = 0xffbfac00;  // its blue green
-    look.boxColours = all(own);
-    look.boxRadius = 12;  // Data: the sheet's plate
-    look.light = {all(0xfffaf5dc), all(0xfff5f0b4)};
-    look.edge[0] = all(0xffd2c896);
-    look.line = 0xffd2c896;
-    look.groove = {0xffd2c896, 0x00d2c896, 0x50d2c896};
-    look.filled = {own, own, own};
+    look.insetY = 10;
+    look.edgeWidth = 2;
+    look.boxHeight = 52;
+    look.boxRadius = 24;
+    look.boxColours = all(0xebbeaf00);
+    look.steadyLight = false;
+    look.back[0] = all(0xffffffeb);
+    look.light = {all(0xfff5f5aa), all(0xfff5f0b4)};  // Data: the sheet's lit plate
+    look.edge[0] = all(0xffdcdca0);
+    look.line = 0xffdcdca0;
+    look.name[0] = 0xff1e1e1e;
+    look.choice = look.label = all(0xff8c8c8c);
+    look.knobOfSteps = look.knobOfSlider = {848, 2, 64, 68};
+    look.tick = 0xff968250;
+    look.tickMark = look.tickOver = 0xffaa9128;
+    look.groove = {0xffcbc1a8, 0x00cbc1a8, 0xa0ffffff};
+    look.filled = {0xffbfac00, 0xffbfac00, 0xffbfac00};
 }
 
 static void lookOfLoopers(OptionsLayout& layout, ItemSelect::OptionsLook& list, int foot) {
@@ -431,7 +453,7 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfLoopers(layout, list, foot); };
             optionsMenuRulesOfLoopers(r);
             break;
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // not used: it has its own page, early_config_win.hpp
         case LucaGame::Unknown: break;
     }
     return r;
@@ -770,8 +792,14 @@ void OptionsMenu::drawTurnButton(ItemSelect::Item& item) {
     }
     Image* picture = over ? item.over : item.normal;
     if (picture == nullptr) return;
-    if (rules.turn == OptionsMenuRules::Turn::InMargin) picture->drawRect();  // LUNARiA.exe 0x14010ef80
-    else picture->draw(0xff);
+    if (rules.turn != OptionsMenuRules::Turn::InMargin) {
+        picture->draw(0xff);
+        return;
+    }
+    const auto colour = picture->color;  // the sheet serves the pages, too
+    if (!over && rules.turnRestAlpha != 0xff) picture->color = OptionsDrawing::all(static_cast<uint32_t>(rules.turnRestAlpha) << 24 | 0xffffff);
+    picture->drawRect();  // LUNARiA.exe 0x14010ef80
+    picture->color = colour;
 }
 
 // ---- MAIN -------------------------------------------------------------------------------------------------------------

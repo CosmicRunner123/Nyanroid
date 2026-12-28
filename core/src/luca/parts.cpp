@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <utility>
 
@@ -314,7 +315,8 @@ namespace {
 constexpr int kFrameCells[9][4] = {{0, 0, 6, 6}, {6, 0, 4, 6},  {10, 0, 6, 6}, {0, 6, 6, 4},  {6, 6, 4, 4},
                                    {10, 6, 6, 4}, {0, 10, 6, 6}, {6, 10, 4, 6}, {10, 10, 6, 6}};
 
-int cut(float v) { return static_cast<int>(v); }  // toward 0, as cvttss2si
+// cvttss2si: toward 0, and of NaN and what doesn't fit the smallest int.
+int cut(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
 
 struct Frame {
     int column = 0;            // width of a style's part of the picture

@@ -414,7 +414,7 @@ void MessageWin::afterCapture() {
 bool MessageWin::maySkipFastest() {
     Script& script = engine_.script();
     if (script.variable(kVarNoSkipping) != 0 && !script.marks.skipsAll) return false;
-    if (engine_.optionsMenu().startedWithParents() || engine_.messageLog().startedWithParents()) return false;
+    if (engine_.optionsPage().startedWithParents() || engine_.messageLog().startedWithParents()) return false;
     const bool runs = script.startedWithParents() && (script.context().line != 0 || engine_.clearSave().startedWithParents());
     if (!runs && !runsDuring[1]) return false;
     // 0x141075710 and 0x141075711: Ctrl means something else at the moment.
@@ -623,13 +623,14 @@ void MessageWin::drawOpenWindow(bool faces) {
     }
     if (alpha == 0) return;
 
-    // While the window fades out its text is ahead of it: 1 - |cos| of 1 - |cos|.
+    // While the window fades out its text is ahead of it: 1 - |sin| of |sin| (Kanon.exe 0x1401d99f0 with
+    // sinf 0x140445c70, CARTAGRA.exe 0x14023daa0, LUNARiA.exe 0x1401d7080, AIR.exe 0x1401df020 with 0x140176550 and 0x1401e6640).
     int textAlpha = alpha;
     window.alpha.look(engine_.motion, engine_.motionRules);
     if (window.alpha.state == Fader<int>::Falling && window.alpha.edgeLength <= rules_.textAheadUpTo) {
         constexpr float kPi = 3.1415927f;
-        const float first = std::fabs(std::cos(static_cast<float>(0xff - alpha) * kPi / 510.0f));
-        const float second = std::fabs(std::cos((1.0f - (1.0f - first)) * kPi * 0.5f));
+        const float first = std::fabs(std::sin(static_cast<float>(0xff - alpha) * kPi / 510.0f));
+        const float second = std::fabs(std::sin((1.0f - (1.0f - first)) * kPi * 0.5f));
         textAlpha = static_cast<int>((1.0f - second) * 255.0f);
     }
     if (reveals[0].hasText() && reveals[0].speed() == 0 && script.variable(kVarTextAtOnce) != 0) textAlpha = 0xff;

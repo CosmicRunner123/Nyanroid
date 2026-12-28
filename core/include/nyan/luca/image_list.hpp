@@ -118,6 +118,8 @@ public:
     // Makes the 32 layers; each has a node of its own, for its colour. Pictures are put into the first one. nullptr if it has
     // some already (exe). Kanon.exe 0x14013c5d0.
     Layer* makeLayers();
+    // The layers of another list instead, for the pictures there are and those to come: they move with it. LITBUS_WIN32.exe 0x4618e0.
+    void shareLayersOf(const ImageList& other);
     Layer* layers() const { return layers_; }
     int layerCount() const { return layerCount_; }
 

@@ -60,7 +60,8 @@ TextDrawRules textDrawRulesFor(LucaGame game) {
         // tables with the no-break space, so it is taken to draw as LUNARiA.exe does (guess).
         // Its strings may use the patch font: it is the one game that has one for Japanese, and without it two characters
         // would stay blank (guess).
-        case LucaGame::SummerPocketsRB: r.noBreakSpace = r.patchInStrings = r.barBehindText = true; break;
+        // fitted: PC screenshots: the characters lie one pixel within their cells, as CARTAGRA.exe and AIR.exe read them.
+        case LucaGame::SummerPocketsRB: r.innerCell = r.noBreakSpace = r.patchInStrings = r.barBehindText = true; break;
         // Not checked in LOOPERS.exe: its drawing is taken from LUNARiA.exe (guess); where the pictures lie is data.
         case LucaGame::Loopers: r.noBreakSpace = r.barBehindText = r.facesInArchive = true; break;
         // LITBUS_WIN32.exe 0x444da0: 11 tables, 4 times 11 pictures, and one size of the first face once more.
@@ -361,9 +362,11 @@ void FontStore::drawOutline(const TextFont& font, float x, float y, const String
             };
             if (reach >= 4) ring(farthest, 4);
             if (reach >= 3) ring(far, 3);
-            ring(far, 2);
-            copy(far, -2, -1), copy(far, 2, -1), copy(far, -2, 1), copy(far, 2, 1);
-            copy(far, -1, -2), copy(far, 1, -2), copy(far, -1, 2), copy(far, 1, 2);
+            if (reach >= 2) {
+                ring(far, 2);
+                copy(far, -2, -1), copy(far, 2, -1), copy(far, -2, 1), copy(far, 2, 1);
+                copy(far, -1, -2), copy(far, 1, -2), copy(far, -1, 2), copy(far, 1, 2);
+            }
             copy(near, -1, -1), copy(near, 0, -1), copy(near, 1, -1), copy(near, -1, 0);
             for (int k = look.heavyRight ? 3 : 1; k > 0; --k) copy(near, 1, 0);
             copy(near, -1, 1), copy(near, 0, 1), copy(near, 1, 1);

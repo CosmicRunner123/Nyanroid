@@ -85,6 +85,13 @@ constexpr ExeTable kResultHeights{0x7a92d4, "i", 24};         // five for each r
 // ---- the maze
 constexpr ExeTable kMazeGrounds{0x7b8da8, "i", 64};          // picture for a cell and what is open around it. By 0x5dad10
 constexpr ExeTable kMazeOrder{0x7b9640, "ii", 64};           // four directions of sixteen dx, dy. By 0x5e2940
+constexpr ExeTable kMazeCells{0x8976d0, "i", 260};           // x + 20 y of cell n. By 0x5d6a00
+constexpr ExeTable kMazeWalls{0x76a2e0, "i", 16};            // where the rectangles for the open sides 0..15 are, 0 = none. By 0x5e1da0
+// Rectangles of four corners x, y, z, colour, u, v and a normal; lists of them end with a -999. By 0x5e1da0 and 0x5e19f0.
+constexpr uint64_t kMazeFloor = 0x88f0b8, kMazeCeiling = 0x88f148;
+constexpr uint64_t kMazeDoors[4] = {0x88f1d8, 0x88f388, 0x88f268, 0x88f2f8};  // west, south, east, north
+constexpr uint64_t kMazeRoomOpenings[4] = {0x88f8f0, 0x8901f0, 0x88fbf0, 0x88fef0};
+constexpr uint64_t kMazeRoomWalls[4] = {0x88f5f0, 0x88f830, 0x88f6b0, 0x88f770};
 constexpr ExeTable kMazeBumpVoices{0x76a2a0, "i", 7};        // above floor 9
 constexpr ExeTable kMazeBumpVoicesDeep{0x76a270, "i", 9};
 constexpr ExeTable kMazePictures{0x76a220, "i", 17};         // ids that cLBG draws itself, 0 = a gap

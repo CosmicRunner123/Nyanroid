@@ -215,6 +215,7 @@ add_library(nyan_core STATIC
   src/luca/fiber.cpp
   src/luca/frame_clock.cpp
   src/luca/input.cpp
+  src/luca/input_early.cpp
   src/luca/task.cpp
   src/luca/loader.cpp
   src/luca/texture_store.cpp
@@ -231,6 +232,7 @@ add_library(nyan_core STATIC
   src/luca/parts.cpp
   src/luca/text_object.cpp
   src/luca/guide_buttons.cpp
+
   src/luca/slide_screen.cpp
   src/luca/png_cache.cpp
   src/luca/options_page.cpp
@@ -239,6 +241,8 @@ add_library(nyan_core STATIC
   src/luca/image_update.cpp
   src/luca/image_draw.cpp
   src/luca/image_draw_early.cpp
+  src/luca/maze_view.cpp
+  src/luca/own_pictures_litbus.cpp
   src/luca/image_layer.cpp
   src/luca/image_list.cpp
   src/luca/screen_records.cpp
@@ -246,6 +250,12 @@ add_library(nyan_core STATIC
   src/luca/item_select_main.cpp
   src/luca/item_select_layout.cpp
   src/luca/item_select_draw.cpp
+  src/luca/tasks/early_extra.cpp
+  src/luca/tasks/early_bgm_select.cpp
+  src/luca/tasks/early_config_win.cpp src/luca/tasks/early_config_win_page.cpp
+  src/luca/tasks/early_config_win_rows.cpp src/luca/tasks/early_gallery.cpp src/luca/tasks/early_keywords.cpp
+  src/luca/tasks/early_music.cpp src/luca/tasks/early_status.cpp
+  src/luca/battle_words.cpp
   src/luca/tasks/extra_base.cpp
   src/luca/tasks/back_to_title.cpp
   src/luca/tasks/log_voice.cpp
@@ -267,6 +277,15 @@ add_library(nyan_core STATIC
   src/luca/tasks/lunaria_end_roll.cpp
   src/luca/tasks/moji.cpp
   src/luca/tasks/moji000.cpp
+  src/luca/tasks/litbus_dialogs.cpp
+  src/luca/tasks/litbus_effect.cpp
+  src/luca/tasks/litbus_notices.cpp
+  src/luca/tasks/litbus_layers.cpp
+  src/luca/tasks/litbus_scenes.cpp
+  src/luca/tasks/litbus_rolls.cpp
+  src/luca/tasks/litbus_shows.cpp
+  src/luca/tasks/litbus_states.cpp
+  src/luca/tasks/litbus_letters.cpp
   src/luca/tasks/moji269.cpp
   src/luca/tasks/moji414.cpp
   src/luca/tasks/moji415.cpp
@@ -344,8 +363,11 @@ add_library(nyan_core STATIC
   src/luca/tasks/message_look_kanon.cpp
   src/luca/tasks/message_look_lunaria.cpp
   src/luca/tasks/message_look_loopers.cpp
+  src/luca/tasks/early_message_log.cpp
   src/luca/tasks/early_message_win.cpp
   src/luca/tasks/early_message_win_main.cpp
+  src/luca/tasks/early_select.cpp
+  src/luca/tasks/early_select_win.cpp
   src/luca/tasks/message_win.cpp
   src/luca/tasks/message_win_draw.cpp
   src/luca/tasks/message_win_input.cpp
@@ -391,6 +413,9 @@ add_library(nyan_core STATIC
   src/luca/tasks/title_look_data.cpp
   src/luca/tasks/title_look_kanon.cpp
   src/luca/tasks/title_look_lunaria.cpp
+  src/luca/tasks/early_system_menu.cpp
+  src/luca/tasks/early_title_lights.cpp
+  src/luca/tasks/early_title_menu.cpp
   src/luca/tasks/title_menu.cpp
   src/luca/tasks/title_movie.cpp
   src/luca/tasks/title_specks.cpp
