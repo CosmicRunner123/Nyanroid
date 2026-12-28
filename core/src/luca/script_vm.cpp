@@ -1170,7 +1170,7 @@ bool ScriptVm::runOwn() {
             running = notAtEnd = false;
             return true;
         }
-        default: return false;
+        default: return host().commandAnywhere(*this);
     }
 }
 

@@ -298,8 +298,7 @@ LitbusLb::Answer LitbusLb::whatIsAt(int x, int y, int direction) {
     for (;;) {
         switch (static_cast<Op>(walker.fetch())) {
             case Op::TASK: return script().askedTask(walker) == this ? answer : kScene;
-            case Op::IFN: case Op::GOTO: break;
-            case Op::LBFUNC: runFunction(walker); continue;
+            case Op::IFN: case Op::GOTO: case Op::LBFUNC: break;
             case Op::EQU: case Op::EQUN: case Op::ADD: {  // a variable is set; those from 22000 on don't count
                 OperandReader words = walker.operands();
                 if (words.i16() / 1000 != 22) answer = kQuiet;

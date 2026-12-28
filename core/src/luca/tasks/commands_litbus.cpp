@@ -166,9 +166,12 @@ void ScriptCommands::earlyCommand(Context& c) {
     }
 }
 
-// 0x515190 and 0x5164a0 but for SELECT and FFSTOP: the commands of this game alone.
-bool ScriptCommands::earlyGameCommand(Context& c) {
-    Script& s = script();
+// 0x4894a0, the commands every context runs by itself, asks 0x515190 first: a look ahead reckons fights, matches and the maze, too, in
+// its own variables. What a match's dice decide (GMFUNC) is all that leads out of some of the scripts' circles.
+bool ScriptCommands::commandAnywhere(ScriptVm& vm) {
+    Context* const context = rules_.early ? vm.asContext() : nullptr;
+    if (context == nullptr) return false;
+    Context& c = *context;
     switch (static_cast<Op>(c.command())) {
         case Op::BTFUNC: {
             OperandReader words = c.operands();
@@ -177,6 +180,21 @@ bool ScriptCommands::earlyGameCommand(Context& c) {
             if (!battleWords.read(function, words)) games->battleFunction(c);
             return true;
         }
+        case Op::GMFUNC: games->smallGame(engine_, c); return true;
+        case Op::LBFUNC:
+            if (LitbusLb* maze = LitbusLb::of(engine_)) maze->runFunction(c);
+            return true;
+        case Op::DEL_CALLSTACK:  // I so many calls are forgotten
+            c.variables.callDepth = std::max(0, c.variables.callDepth - std::max(0, c.operands().i16()));
+            return true;
+        default: return false;
+    }
+}
+
+// 0x515190 and 0x5164a0 but for SELECT, FFSTOP and those above: the commands of this game alone.
+bool ScriptCommands::earlyGameCommand(Context& c) {
+    Script& s = script();
+    switch (static_cast<Op>(c.command())) {
         case Op::BATTLE:
             c.running = false;
             games->battle(c);
@@ -202,13 +220,6 @@ bool ScriptCommands::earlyGameCommand(Context& c) {
             games->party(c, values[0], values[1], values[2]);
             return true;
         }
-        case Op::GMFUNC: games->smallGame(engine_, c); return true;
-        case Op::LBFUNC:
-            if (LitbusLb* maze = LitbusLb::of(engine_)) maze->runFunction(c);
-            return true;
-        case Op::DEL_CALLSTACK:  // I so many calls are forgotten
-            c.variables.callDepth = std::max(0, c.variables.callDepth - std::max(0, c.operands().i16()));
-            return true;
         case Op::UNDO_CLEAR:
             s.history.clear();
             s.history.place = 0;
