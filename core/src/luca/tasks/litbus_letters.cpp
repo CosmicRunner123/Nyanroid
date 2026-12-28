@@ -66,6 +66,11 @@ void LitbusMoji::resetFields() {
 }
 
 // i16 ms, i8 number, i8 kind, i8 next, i16 plate. A number of 0 lets the text on show go.
+void LitbusMoji::listAhead(OperandReader& operands, FileList& list) {
+    operands.i16();
+    if (const int number = operands.s8(); number != 0) list.add(FileKind::Images, number * 2 + kTextPictures);
+}
+
 void LitbusMoji::startFromScript(ScriptVm& vm) {
     OperandReader& operands = operandsOf(vm);
     const int ms = operands.i16(), number = operands.s8(), run = operands.s8(), more = operands.s8(), behind = operands.i16();
@@ -238,6 +243,11 @@ void LitbusMojiKm::resetFields() {
 }
 
 // i16 ms, i8 number, i8 place (not used), i8 how many lines come below it.
+void LitbusMojiKm::listAhead(OperandReader& operands, FileList& list) {
+    operands.i16();
+    if (const int number = operands.s8(); number != 0) list.add(FileKind::Images, number * 2 + kTextPictures);
+}
+
 void LitbusMojiKm::startFromScript(ScriptVm& vm) {
     OperandReader& operands = operandsOf(vm);
     const int ms = operands.i16(), number = operands.s8();
@@ -374,6 +384,13 @@ void LitbusMojiKm::draw(DrawStep drawStep) {
 LitbusMojiKm9510::LitbusMojiKm9510(Engine& engine) : LitbusEffect(engine), list_(engine) { asksOnce = true; }
 
 // i16 kind: 0 or 2, i8 number.
+void LitbusMojiKm9510::listAhead(OperandReader& operands, FileList& list) {
+    const int text = operands.i16(), number = operands.s8();
+    if (number == 0) return;
+    if (text == 2) list.add(FileKind::Images, number * 2 + 0x6299);
+    else if (text == 0) list.add(FileKind::Images, number * 2 + 0x6287);
+}
+
 void LitbusMojiKm9510::startFromScript(ScriptVm& vm) {
     OperandReader& operands = operandsOf(vm);
     const int text = operands.i16(), number = operands.s8();
@@ -786,6 +803,12 @@ void LitbusTnr::onStart() {
 }
 
 // i16: 0 begins the page, below 0 ends it, else the line that comes; i16 is not used; u16 its voice.
+void LitbusTnr::listAhead(OperandReader& operands, FileList& list) {
+    list.add(FileKind::Images, operands.i16() * 2 + 0x63e4);
+    operands.i16();
+    if (const int voice = operands.u16(); voice != 0) list.add(FileKind::Voices, voice);
+}
+
 void LitbusTnr::startFromScript(ScriptVm& vm) {
     holdFrom(vm);
     OperandReader& operands = operandsOf(vm);

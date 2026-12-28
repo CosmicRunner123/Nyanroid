@@ -97,10 +97,66 @@ void infoSelectTest() {
     CHECK(play.noFaults("InfoSelect"));
 }
 
+// Its notices, 0x558e50: what they do with the variables, when they go and what they do to the script behind them.
+void popupTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Out table;
+    table.nul("task::Popup");
+    game.tables["_task"] = table.data;
+    constexpr int kPerson = 4100;  // the variable that says of whom
+    const auto script = [&](int kind) {
+        Assembler s(game.dialect);
+        s.picture(0, 0, 700);
+        s.draw(4);
+        s.message("Before it.");
+        s.set(kPerson, 2);
+        Out words = Out().i16(1).i16(static_cast<int16_t>(kind)).i16(1);
+        if (kind == 2 || kind == 3) words.i16(kPerson);
+        s.add(Op::TASK, words);
+        s.message("Behind it.");
+        s.end();
+        return s;
+    };
+    for (const int kind : {2, 3}) game.script("kind" + std::to_string(kind), script(kind));
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    luca::Task* const task = play->findTask("task::Popup");
+    CHECK(task != nullptr);
+    if (!task) return;
+    const auto shows = [&](int kind) {
+        CHECK(play.play(game.number("kind" + std::to_string(kind))) && play.goOn());
+        CHECK(play.until([&] { return play.open(*task); }, 300));
+    };
+    // The next message comes under the notice of a title; the notice goes with it.
+    shows(2);
+    CHECK(play.messageShown() && play.open(*task));
+    play.press(Key::Decide);
+    CHECK(play.until([&] { return !play.open(*task); }, 60));
+    play.toTitle();
+    // The title is taken away: 721 and nothing. The script waits until the notice has been read.
+    shows(3);
+    CHECK_EQ(play->script().variable(0x1f51 + 2), 721);
+    CHECK_EQ(play->script().variable(0x1f60 + 2), -1);
+    play.frames(120);
+    CHECK(play.open(*task));
+    CHECK(play.until([&] { return !play.open(*task); }, 400));
+    CHECK(play.messageShown());
+    play.toTitle();
+    // Going back leaves it at once.
+    shows(3);
+    play.frames(60);
+    play.press(Key::Left);
+    CHECK(play.until([&] { return !play.open(*task); }, 5) && play.messageShown());
+    CHECK(play.noFaults("Popup"));
+}
+
 }  // namespace
 
 void gameTaskTests() {
-    if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) infoSelectTest();
+    if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) {
+        infoSelectTest();
+        popupTest();
+    }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
         std::vector<std::string> names = MadePlay(game)->gameTaskNames();
@@ -137,7 +193,6 @@ void gameTaskTests() {
             if (left(i)) continue;
             const std::string name = nameOf(which) + " " + names[i];
             const auto bad = [&](const char* what, MadePlay& play) {
-                std::printf("  %s, %s: %s\n", name.c_str(), what, play.state().c_str());
                 CHECK(false);
             };
             const int script = game.number("task" + std::to_string(i + 1));

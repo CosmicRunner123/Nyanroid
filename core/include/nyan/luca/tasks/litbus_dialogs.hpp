@@ -41,6 +41,7 @@ class LitbusMeigen final : public LitbusEffect {
 public:
     explicit LitbusMeigen(Engine& engine);
     void startFromScript(ScriptVm& script) override;        // 0x550e40
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(which_, int{operands.i16()}, list); }  // 0x550eb0
     void listFiles(FileList& list) override;
     void onStart() override;                                // 0x550fe0
     void main() override;                                   // 0x551060
@@ -68,6 +69,7 @@ class LitbusInfoSelect final : public LitbusEffect {
 public:
     explicit LitbusInfoSelect(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x54ec00
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(kind_, int{operands.i16()}, list); }  // 0x54ece0
     void listFiles(FileList& list) override;          // 0x54eb60
     void onStart() override;                          // 0x54ee10
     void main() override;                             // 0x54ee20
@@ -96,20 +98,12 @@ private:
     bool fingerMoves_ = false;            // +0xcd0
 };
 
-// The names the notices speak of; the battles' tables have them. A task that knows them has this as a base.
-class LitbusNames {
-public:
-    virtual ~LitbusNames() = default;
-    virtual std::u16string itemName(int item, int language) const = 0;  // 0xf9deec + 12 item
-    virtual int itemColour(int item) const = 0;                         // 0xf9deea
-    virtual std::u16string titleOf(int person, int language) const = 0;  // 0x57b5e0
-};
-
 // A notice: a line or two in a frame over the scene. class cPopup.
 class LitbusPopup final : public LitbusEffect {
 public:
     explicit LitbusPopup(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x558e50
+    void listAhead(OperandReader& operands, FileList& list) override;  // 0x559480
     void listFiles(FileList& list) override;          // 0x558de0
     void onStart() override;                          // 0x559a10
     bool onOpen() override;                           // 0x559a40
@@ -122,14 +116,14 @@ public:
 private:
     enum class Stay { UntilRead = 0, ForTime = 1, Open = 2 };
     using Words = std::array<std::u16string, 2>;  // Japanese, English
+    std::u16string titleOf(int person, int language) const;         // 0x57b5e0
     void tell(int sound, const Words& words, bool goesOn, int ms);  // 0x5596d0, 0x5597b0
     void write(const Words& words);
     std::u16string filled(std::u16string_view form, std::initializer_list<std::u16string> values) const;
     std::u16string wide(uint32_t address) const;
     std::u16string textAt(uint32_t table, int index) const;
-    const LitbusNames* names() const;
     void musicTo(float volume, int frames);
-    void stopSound();
+    void cutEffects();
 
     Image letters_;
     std::array<Text, 2> texts_;  // +0xb78, +0xef0
@@ -141,7 +135,6 @@ private:
     int time_ = 0;               // +0x1350
     Stay stay_ = Stay::UntilRead;  // +0x1354
     bool goesOn_ = false;        // +0x1358: the script does not wait
-    int channel_ = -1;
 };
 
 }  // namespace nyan::luca

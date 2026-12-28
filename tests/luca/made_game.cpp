@@ -598,6 +598,11 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         // The names and colours that Popup puts into its texts, and what InfoSelect asks for a save: pointers.
         constexpr int64_t kWord = 0x500000;
         exe[kWord] = Out().wideNul(u"Say").data;
+        // Popup's forms, a provisional title and what stands between a title's two parts.
+        for (const uint32_t form : {0x7a19f4, 0x7a1a10, 0x7a1a2c, 0x7a1a4c, 0x7a1aa0, 0x7a1ae8, 0x7a1b94, 0x7a1bc8})
+            exe[form] = Out().wideNul(u"%s-%s").data;
+        exe[0x7a1a84] = Out().wideNul(u"none").data;
+        exe[0x7685f8] = Out().wideNul(u" ").data;
         for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7a5a98, 8}, std::pair{0x769600, 10}})
             for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(kWord).data;
         return;

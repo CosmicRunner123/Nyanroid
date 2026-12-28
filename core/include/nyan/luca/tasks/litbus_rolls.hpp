@@ -70,6 +70,8 @@ public:
     explicit LitbusNameRoll(Engine& engine);
     void prepareDraw() override;  // 0x560330
     void onStart() override;      // 0x55f720
+    void listFiles(FileList& list) override;  // 0x55f330
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, operands.i16(), list); }  // 0x55f5f0
     void main() override;         // 0x55f820
     void draw(DrawStep step) override;  // 0x560480
 
@@ -86,6 +88,8 @@ public:
     explicit LitbusLineRoll(Engine& engine);
     void prepareDraw() override;  // 0x561ac0
     void onStart() override;      // 0x560b20
+    void listFiles(FileList& list) override;  // 0x560720
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, operands.i16(), list); }  // 0x5609f0
     void main() override;         // 0x560d00
     void draw(DrawStep step) override;  // 0x561df0
     void onEnd() override;              // 0x561e60
@@ -144,6 +148,7 @@ public:
     LitbusSceneRoll(Engine& engine, bool second);
     void prepareDraw() override;  // 0x563d30, 0x5666a0
     void onStart() override;      // 0x562640, 0x565100
+    void listFiles(FileList& list) override;  // 0x562160, 0x564dd0
     void main() override;         // 0x562700, 0x5651c0
     void draw(DrawStep step) override;  // 0x563e40
     void onEnd() override;              // 0x563f10

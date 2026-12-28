@@ -471,7 +471,8 @@ constexpr uint32_t kFormGotTitle = 0x7a1a2c, kFormGotTitleEnglish = 0x7a1a4c;
 constexpr uint32_t kProvisional = 0x7a1a84;
 constexpr uint32_t kFormGaveBack = 0x7a1aa0, kFormGaveBackEnglish = 0x7a1ae8;
 constexpr uint32_t kFormProvisional = 0x7a1b94, kFormProvisionalEnglish = 0x7a1bc8;
-constexpr uint32_t kPeople = 0x769770, kColours = 0x7a5a98;  // names by person and language; "write in this colour"
+constexpr uint32_t kPeople = 0x769770, kIcons = 0x7a5a98;  // names by person and language; letters
+constexpr uint32_t kBetween = 0x7685f8;
 
 constexpr int kVarTitle = 0x1f51, kVarSecondTitle = 0x1f60;
 constexpr int kProvisionalTitle = 0x2d1;
@@ -482,10 +483,8 @@ constexpr int kReadTime = 4000;
 
 LitbusPopup::LitbusPopup(Engine& engine) : LitbusEffect(engine), letters_(engine), texts_{Text(engine), Text(engine)} { usesPhases = true; }
 
-const LitbusNames* LitbusPopup::names() const {
-    for (const Task* task : engine_.tasks->all())
-        if (const auto* names = dynamic_cast<const LitbusNames*>(task)) return names;
-    return nullptr;
+std::u16string LitbusPopup::titleOf(int person, int language) const {
+    return script().commands().battleWords.title(variable(person + kVarTitle), variable(person + kVarSecondTitle), language, wide(kBetween));
 }
 
 std::u16string LitbusPopup::wide(uint32_t address) const { return utf8ToUtf16(engine_.exe->wideString(address)); }
@@ -555,13 +554,10 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
         return two;
     };
     const auto person = [&](int who, size_t language) { return textAt(kPeople, who * 2 + static_cast<int>(language)); };
+    // What a fighter can own: the letter that is its picture, and the name. A script that reads the battles' words in comes first.
     const auto item = [&](int which, int language) {
-        const LitbusNames* const all = names();
-        return all ? std::pair(textAt(kColours, all->itemColour(which)), all->itemName(which, language)) : std::pair<std::u16string, std::u16string>{};
-    };
-    const auto title = [&](int who, int language) {
-        const LitbusNames* const all = names();
-        return all ? all->titleOf(who, language) : std::u16string();
+        const BattleWords::Thing* const thing = this->script().commands().battleWords.thing(which);
+        return thing ? std::pair(textAt(kIcons, thing->icon), thing->name[static_cast<size_t>(language)]) : std::pair<std::u16string, std::u16string>{};
     };
     Words told;
     switch (kind) {
@@ -579,17 +575,17 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
         case 2: {
             const int who = variable(operands.i16());
             for (size_t l = 0; l < 2; ++l)
-                told[l] = filled(wide(l == 0 ? kFormGotTitle : kFormGotTitleEnglish), {person(who, l), title(who, static_cast<int>(l))});
+                told[l] = filled(wide(l == 0 ? kFormGotTitle : kFormGotTitleEnglish), {person(who, l), titleOf(who, static_cast<int>(l))});
             tell(sound, told, true, 0);
             break;
         }
         case 3: {
             const int who = variable(operands.i16());
-            const std::u16string old = title(who, 0);
+            const std::u16string old = titleOf(who, 0);
             if (old != wide(kProvisional)) {
                 for (size_t l = 0; l < 2; ++l) {
                     if (old.empty()) told[l] = filled(wide(l == 0 ? kFormProvisional : kFormProvisionalEnglish), {person(who, l)});
-                    else told[l] = filled(wide(l == 0 ? kFormGaveBack : kFormGaveBackEnglish), {person(who, l), title(who, static_cast<int>(l))});
+                    else told[l] = filled(wide(l == 0 ? kFormGaveBack : kFormGaveBackEnglish), {person(who, l), titleOf(who, static_cast<int>(l))});
                 }
                 tell(sound, told, false, 0);
             }
@@ -603,8 +599,10 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
             break;
         }
         case 5: {
-            if (startedWithParents() && step == 0) return script.repeat();
-            if (startedWithParents()) write(words());
+            const Words two = words();
+            if (two[0].empty()) end();
+            else if (startedWithParents() && step == 0) script.repeat();
+            else write(two);
             break;
         }
         case 6: {
@@ -624,6 +622,11 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
     }
 }
 
+void LitbusPopup::listAhead(OperandReader& operands, FileList& list) {
+    operands.i16();
+    listWith(sound_, int{operands.i16()}, list);
+}
+
 void LitbusPopup::listFiles(FileList& list) {
     if (sound_ >= 1 && sound_ <= 4) list.add(FileKind::Effects, 0x312e0 + sound_);
 }
@@ -637,9 +640,12 @@ void LitbusPopup::onStart() {
 
 void LitbusPopup::musicTo(float volume, int frames) { script().context().sounds.music.volume.fadeTo(volume, frames); }
 
-void LitbusPopup::stopSound() {
-    if (channel_ >= 0) engine_.scriptSounds().stopEffect(channel_, 0, 0);
-    channel_ = -1;
+// The effects of the script and of the tasks, but for those that go round.
+void LitbusPopup::cutEffects() {
+    for (int i = 0; i < SoundPlayer::kEffects; ++i) {
+        SoundChannel& effect = engine_.sound->effect(i);
+        if (effect.busy() && !effect.looping()) effect.stop(0);
+    }
 }
 
 bool LitbusPopup::onOpen() {
@@ -651,7 +657,7 @@ bool LitbusPopup::onOpen() {
     if (sound_ >= 1 && sound_ <= 4 && !jumping()) {
         ScriptSounds::Effect effect;
         effect.id = 0x312e0 + sound_;
-        channel_ = engine_.scriptSounds().playEffect(effect);
+        engine_.scriptSounds().playEffect(effect);
     }
     if (goesOn_) goOn();
     return Task::onOpen();
@@ -665,13 +671,27 @@ bool LitbusPopup::onContinue() {
     }
     if (step == 2) {
         if (stateOf(there_) == Fader<int>::Falling && !hurried()) return true;
-        if (hurried()) stopSound();
+        if (hurried()) cutEffects();
         if (sound_ != 0) musicTo(music_, 0);
-        return Task::onContinue();
+        return false;
     }
     if (!hasFocus() || step > 2) return true;
+
+    const auto marks = [&] {
+        if (keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
+        if (keys.isPressed(Action::SkipSwitch)) script().marks.skipping = true;
+    };
     if (step == 0) {
-        wholeKey();
+        engine_.messageWin().runsDuring[1] = true;
+        marks();
+    }
+    if (script().rewindBegins()) {
+        script().goBack(false);
+        end();
+        if (step == 1 && sound_ != 0) musicTo(music_, 0);
+        return false;
+    }
+    if (step == 0) {
         if (left_ > 0 && !hurried()) {
             left_ -= frameStep();
             return true;
@@ -687,17 +707,18 @@ bool LitbusPopup::onContinue() {
         }
         return true;
     }
-    languageKey();
     if (stay_ == Stay::UntilRead) {
-        wholeKey();
+        marks();
+        languageKey();
         if (milliseconds() - since_ < kReadTime && !goOnPressed() && !hurried()) return true;
         there_.fall(30);
         if (sound_ != 0) musicTo(music_, 30);
         ++step;
         return true;
     }
+    languageKey();
     if (milliseconds() - since_ < time_ && !hurried()) return true;
-    if (hurried()) stopSound();
+    if (hurried()) cutEffects();
     step = 3;
     goOn();
     return true;

@@ -202,6 +202,15 @@ constexpr int kEdges = 25031;                       // lies over the pages
 
 LitbusNameRoll::LitbusNameRoll(Engine& engine) : LitbusRoll(engine), list_(engine) {}
 
+// The pages of both languages.
+void LitbusNameRoll::listFiles(FileList& list) {
+    const bool mainSong = number_ == kMainSong;
+    const int first = mainSong ? 25020 : 25066, last = mainSong ? 25030 : 25075;
+    for (int id = first; id <= last; ++id) list.add(FileKind::Images, id);
+    list.add(FileKind::Images, kEdges);
+    list.add(FileKind::Music, mainSong ? 100037 : 100031);
+}
+
 void LitbusNameRoll::onStart() {
     LitbusRoll::onStart();
     // Any other number keeps what the last roll had.
@@ -310,6 +319,13 @@ std::vector<LitbusLineRoll::Line> LitbusLineRoll::lines(bool english) {
     }
     lines.insert(lines.end(), kNoLine, {5, english ? 1000 : 800, 38});
     return lines;
+}
+
+void LitbusLineRoll::listFiles(FileList& list) {
+    for (int id = 25032; id <= 25044; ++id) list.add(FileKind::Images, id);  // the pages of both languages, and 25038 behind them
+    if (number_ == 3) list.add(FileKind::Images, 25045);
+    if (number_ == 5) list.add(FileKind::Images, 25046);
+    list.add(FileKind::Music, 100036);
 }
 
 void LitbusLineRoll::onStart() {
@@ -485,6 +501,16 @@ const LitbusSceneRoll::Rules& LitbusSceneRoll::second() {
 LitbusSceneRoll::LitbusSceneRoll(Engine& engine, bool second)
     : LitbusRoll(engine), rules_(second ? LitbusSceneRoll::second() : first()), under_(engine), over_(engine) {
     white_.skips = true;
+}
+
+void LitbusSceneRoll::listFiles(FileList& list) {
+    for (const int id : {rules_.back, kStrips, kBars, rules_.sign, kColours}) list.add(FileKind::Images, id);
+    for (int i = 0; i < kPages; ++i) {
+        list.add(FileKind::Images, rules_.pages + i);
+        list.add(FileKind::Images, rules_.pagesEnglish + i);
+    }
+    for (const int scene : rules_.scenes) list.add(FileKind::Images, scene);
+    list.add(FileKind::Music, rules_.song);
 }
 
 void LitbusSceneRoll::onStart() {
