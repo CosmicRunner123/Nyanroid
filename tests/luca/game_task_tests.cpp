@@ -87,6 +87,27 @@ void gameTaskTests() {
                 CHECK(first.noFaults(name + ", closed"));
                 continue;
             }
+            // The line-up before a match lasts until the player leaves it, and says yes to that; the second TASK opens it again.
+            if (name.ends_with("::GmMeeting")) {
+                luca::Task* const task = first->findTask(names[i]);
+                for (int round = 0; round < 2; ++round) {
+                    int turn = 0;
+                    const bool opened = first.until([&] {
+                        const bool open = first.open(*task);
+                        first.hold(Key::Decide, !open && turn++ % 20 < 3);
+                        return open;
+                    }, 2000);
+                    first.hold(Key::Decide, false);
+                    if (!opened) bad("isn't there", first);
+                    first.frames(200);
+                    first.press(Key::Escape);
+                    if (!first.answer(true)) bad("doesn't ask", first);
+                    if (!first.until([&] { return !first.open(*task); }, 600)) bad("doesn't close", first);
+                }
+                if (!first.playToEnd()) { bad("doesn't end", first); first.toTitle(); }
+                CHECK(first.noFaults(name + ", played"));
+                continue;
+            }
             // (LITBUS_WIN32.exe's hold the story until they stand; the player can't save before.)
             if (which == LucaGame::LittleBusters) {
                 int turn = 0;  // two of them wait for a key

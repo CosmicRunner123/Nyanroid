@@ -588,7 +588,10 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         case LucaGame::Air: texts(0x140480000, 0x140482340); break;
         case LucaGame::SummerPocketsRB: texts(0x1406e0f00, 0x1406e5400); break;
         case LucaGame::Loopers: texts(0x140410800, 0x140412e00); break;
-        case LucaGame::LittleBusters: texts(0x794d00, 0x797000), texts(0x79a700, 0x79a800), texts(0x79b300, 0x79b380); break;
+        case LucaGame::LittleBusters: texts(0x794d00, 0x797000), texts(0x79a700, 0x79a800), texts(0x79b300, 0x79b380);
+            // the questions of the match and the line-up
+            texts(0x7a2ae0, 0x7a2b20), texts(0x7a67d8, 0x7a6818);
+            break;
         default: break;
     }
     if (early) {

@@ -252,8 +252,10 @@ void LitbusSculptures::letGo() {
     cursor_ = digitTens_ = digitOnes_ = scoreBoard_ = nullptr;
     cutOuts_ = {};
     for (PlaceOf& place : places_) {
-        for (ImageRef* part : place.parts)
+        for (ImageRef*& part : place.parts) {
             if (part) part->drop();
+            part = nullptr;  // they are pieces_', which is empty after the end
+        }
         place.kind = place.voice = place.channel = 0;
         place.waits = place.taken = false;
         place.body = place.answer = nullptr;
@@ -299,7 +301,7 @@ void LitbusSculptures::openPictures() {
         area.box = [body = place.body] { return TouchAreas::Box{body->left(), body->top(), body->width, body->height}; };
         bodies_.add(std::move(area));
         for (ImageRef*& part : place.parts)
-            if (!part) part = &pieces_.addRef();
+            part = &pieces_.addRef();
     }
     cursor_ = &open(things_, kCursor);
     Image& sheet = open(things_, kSheet);
