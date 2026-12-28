@@ -399,6 +399,45 @@ bool arcRuns(const Arc& arc) { return arc.frames != 0 || arc.forEver; }
 
 }  // namespace
 
+// LITBUS_WIN32.exe 0x4c02c0 from 0x4c05b6 on: what of the screen has to be made again after a state was put back. It knows neither faces nor the
+// moves, shakes and faders that run in the pictures: only the layers' timed shakes end.
+void Script::earlyCompare(const Context& old, bool musicDiffers) {
+    Screen& screen = engine_.screen();
+    const ScreenRecords& records = mainContext.records;
+    const RecordForm& form = records.form();
+    bool differs = false;
+    for (int group = 0; group < screen.rules().groups; ++group) {
+        for (int index = 0; index < screen.perGroup(); ++index) {
+            const PictureRecord& now = records.picture(group, index);
+            const PictureRecord& was = old.records.picture(group, index);
+            if (now.picture != was.picture || static_cast<int>(now.picture) != screen.picture(group, index).picture || now.alpha != was.alpha ||
+                (now.picture != 0 && !sameRecord(now, was, form))) {
+                differs = true;
+            }
+        }
+    }
+    for (size_t i = 0; i < records.layers.size(); ++i) {
+        if (!sameRecord(records.layers[i], old.records.layers[i], form)) differs = true;
+    }
+    for (int i = 0; i < rules().layersCalmed; ++i) {
+        Shake& shake = screen.layer(i).shake[0];
+        if (shake.state == Shake::Timed) shake.reset();
+    }
+    const Fader<int>& cover = engine_.app().blackUnderMenus();
+    const bool coverOn = (cover.state != Fader<int>::Rising || cover.delay == 0.0f) && cover.state != Fader<int>::Off;
+    if (differs || fromSave || coverOn || musicDiffers) rebuildStep = 1;
+    if (engine_.tasks->rebuildAfterLoad()) rebuildStep = 1;
+    if (!engine_.tasks->scriptMayGoOn()) rebuildStep = 1;
+    if (rewindBegins() || marks.rewindMode == 1) {
+        engine_.loader->cancel();
+        rewindRequest = 1;
+    }
+    if (rebuildStep == 0) fadeWaitingSign(engine_.app().waitingSign(), engine_.motionRules);
+    if (marks.rewindMode == 1) marks.rewindMode = 2;
+    restoredAt = engine_.clock->counter();
+    openingFade = 0;
+}
+
 // Kanon.exe 0x140204e60, CARTAGRA.exe 0x14026a720, LUNARiA.exe 0x1402021b0, AIR.exe 0x14020ac80. The loops over
 // the groups go by Screen::facesGroup().
 void Script::restore(const SavedState& state, bool findItsPlace) {
@@ -457,6 +496,8 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
         task->afterWipe = 0;
         task->onJump();
     }
+
+    if (rules().early) return earlyCompare(old, musicDiffers);
 
     // ---- what of the screen has to be made again
     const RecordForm& form = mainContext.records.form();

@@ -685,6 +685,7 @@ public:
     // CARTAGRA.exe 0x1402672e0: walks the whole history. In Kanon.exe a part of 0x140095770.
     bool somethingToGoBackTo();
     // Jumps forward over so many choices (or what variable 30003 says). 0x1402089d0 / 0x14026e2e0.
+    void earlyCompare(const Context& old, bool musicDiffers);  // the second half of restore() in LITBUS_WIN32.exe, 0x4c02c0
     void startJump(int count);
     bool jumpBack();                     // to the last choice. 0x140208cb0 / 0x14026e5c0
     // Makes the screen from the main context's records: everything, or the faces alone. False: a file is not there yet.

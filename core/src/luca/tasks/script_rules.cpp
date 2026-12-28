@@ -104,6 +104,7 @@ ScriptRules littleBustersScript() {
     r.startFadesMusic = 60;
     r.skippedStartEndsSounds = r.endAsksByScript = r.endCoversOnlyPictures = false;
     r.drawCommits = false;
+    r.layersCalmed = 5;  // 0x4c02c0
     r.datePicture = ScriptRules::DatePicture::LittleBusters;
     r.menusStopSkipping = false;
     r.runModesSkipScene = false;
