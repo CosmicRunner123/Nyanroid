@@ -7,6 +7,7 @@
 #include <cstring>
 #include <utility>
 
+#include "image_shape.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/picture_effects.hpp"
@@ -18,60 +19,9 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr float kPi = 3.14159274f;  // Kanon.exe 0x1404a55a0
-
-// The exe's sinf and cosf (0x140445c70, 0x140441900) work in f64 and round once.
-float sine(float radians) { return static_cast<float>(std::sin(static_cast<double>(radians))); }
-float cosine(float radians) { return static_cast<float>(std::cos(static_cast<double>(radians))); }
-float radians(float degrees) { return (degrees * kPi) / 180.0f; }
-
-// The angle of an endless turn, in degrees. `start` and `now` in 1/60 s.
-float spun(double now, double start, int frames) { return static_cast<float>(((now - start) / static_cast<double>(frames)) * 360.0); }
-
 uint32_t opaqueness(uint32_t color, uint32_t alpha) { return (color & 0xffffff) | (alpha << 24); }
 
 }  // namespace
-
-// The four points of a picture on the screen: top left, top right, bottom left, bottom right. Every step that moves them
-// sets `moved`; without one the picture is a plain rectangle.
-struct Image::Shape {
-    std::array<float, 12> p{};
-    bool moved = false;
-    bool is3D = false;
-
-    void scale(float cx, float cy, float sx, float sy) {
-        for (size_t i = 0; i < 12; i += 3) {
-            p[i] = (p[i] - cx) * sx + cx;
-            p[i + 1] = (p[i + 1] - cy) * sy + cy;
-        }
-    }
-    void turn(float cx, float cy, float rad) {
-        const float c = cosine(rad), s = sine(rad);
-        for (size_t i = 0; i < 12; i += 3) {
-            const float dx = p[i] - cx, dy = p[i + 1] - cy;
-            p[i] = (dx * c - dy * s) + cx;
-            p[i + 1] = (dx * s + dy * c) + cy;
-        }
-    }
-    // About the x axis (0) or the y axis (1). `back`: the depth in front of the axis each point is turned from.
-    void tilt(size_t axis, float cx, float cy, float cz, float rad, bool keepDepth) {
-        const float c = cosine(rad), s = sine(rad);
-        for (size_t i = 0; i < 12; i += 3) {
-            const float dx = p[i] - cx, dy = p[i + 1] - cy;
-            // Kanon.exe turns every point from depth 0, whatever the turn before has given it.
-            const float dz = keepDepth ? p[i + 2] - cz : -cz;
-            if (axis == 0) {
-                p[i] = dx + cx;
-                p[i + 1] = (c * dy - s * dz) + cy;
-                p[i + 2] = (c * dz + s * dy) + cz;
-            } else {
-                p[i] = (c * dx - s * dz) + cx;
-                p[i + 1] = dy + cy;
-                p[i + 2] = (c * dz + s * dx) + cz;
-            }
-        }
-    }
-};
 
 // Kanon.exe, everywhere in 0x14011c7e0: the plain rectangle, if no step has moved it yet.
 void Image::take(Shape& shape) const {
@@ -415,7 +365,7 @@ void Image::drawRows(int withAlpha) {
     if (ofRender_) params.texture = ofRender_->texture();
     canvas.beginBatch(params, params.texture, static_cast<int>(height) * 2);
     const float quarter = static_cast<float>(raster.period) * 0.25f;
-    const double t = std::fmod(now - raster.start, static_cast<double>(raster.period)) * static_cast<double>(kPi);
+    const double t = std::fmod(now - raster.start, static_cast<double>(raster.period)) * static_cast<double>(kShapePi);
     const uint32_t alpha0 = (color[0] >> 24) * static_cast<uint32_t>(withAlpha) / 0xff;
     const uint32_t c = opaqueness(color[0], alpha0);
     // The wave grows in the first quarter of the first period.
@@ -425,7 +375,7 @@ void Image::drawRows(int withAlpha) {
         amplitude = static_cast<float>((static_cast<double>(amplitude) * passed) / static_cast<double>(quarter));
     float row = 0.0f;
     for (int i = 0; row < height; row = static_cast<float>(++i)) {
-        const double wave = t / static_cast<double>(quarter) + static_cast<double>((row * kPi) / static_cast<float>(raster.waveLength));
+        const double wave = t / static_cast<double>(quarter) + static_cast<double>((row * kShapePi) / static_cast<float>(raster.waveLength));
         const float off = sine(static_cast<float>(wave)) * amplitude;
         const float y = drawY() + row, x = drawX() + off;
         canvas.batchRect(params, c, c, c, c, x, y, width, 1.0f, sourceX, row + sourceY, width, 1.0f);
@@ -477,6 +427,7 @@ void Image::drawAppearing(int withAlpha, Shape& shape) {
 
 // Kanon.exe 0x14011c7e0, CARTAGRA.exe 0x1401776a0, LUNARiA.exe 0x140117ab0, AIR.exe 0x14011bac0.
 int Image::drawTurned(int base) {
+    if (world_.rules.early) return drawTurnedEarly(base);
     if (stateNow() == -1 || !visible || neverDrawn || !shown) return 0;
     int a = alphaNow(base);
     if (merging || (extra != 0 && a != 0)) a = 0xff;
@@ -506,12 +457,12 @@ int Image::drawTurned(int base) {
 // Kanon.exe 0x14011a4e0, CARTAGRA.exe 0x1401751b0, LUNARiA.exe 0x140115780, AIR.exe 0x140119780.
 int Image::drawUnmasked(int base) {
     if (stateNow() == -1 || !visible) return 0;
-    if (const Layer* in = layer(); in && ((in->hiddenWithCg && world_.lookingAtCg) || !in->visible)) return 0;
+    if (const Layer* in = layer(); !world_.rules.early && in && ((in->hiddenWithCg && world_.lookingAtCg) || !in->visible)) return 0;
     Canvas& canvas = *services().canvas;
     update(0xff);
     fullWidth = fullHeight = 0.0f;
     chooseLanguage();
-    if (scale2.now.x != 1.0f || scale2.now.y != 1.0f)  // black behind a quake that shrinks the picture
+    if (!world_.rules.early && (scale2.now.x != 1.0f || scale2.now.y != 1.0f))  // black behind a quake that shrinks the picture
         canvas.fillRectAtTask(0.0f, 0.0f, static_cast<float>(services().width), static_cast<float>(services().height), 0xff000000, kModeNormal);
     const int a = drawTurned(base);
     if (extra != 0 && texture) {
@@ -648,7 +599,7 @@ void Image::mergeWithParts() {
             merging = true;
             update(0xff);
             if (at.scaleLater) scaleOff = 1;
-            else if (!world_.effects->rules().partsMustFit) scaleOff = 0;  // CARTAGRA.exe leaves it
+            else if (!world_.effects->rules().partsMustFit && !world_.rules.early) scaleOff = 0;  // CARTAGRA.exe and LITBUS_WIN32.exe leave it
             mergedScaled = at.scaleLater;
             drawUnmasked(0xff);
             scaleOff = ownScale;
@@ -715,6 +666,7 @@ void Image::prepareDraw() {
 // The render the picture was merged into, with what is the picture's own: its clip, sepia and amounts; its layer turns it (its place
 // was drawn with the layer's already) and gives it its alpha once more (exe).
 void Image::showMerged(int base) {
+    if (world_.rules.early) return showMergedEarly();
     Image shownRender(services());
     Image& r = shownRender;
     r.ofRender_ = merged;

@@ -157,7 +157,29 @@ void PictureEffects::strip(const EffectPicture& picture, int alpha, float x, flo
     EffectPicture at = picture;
     at.x = picture.movesX, at.y = picture.movesY;
     at.width = whole(width), at.height = whole(height);
-    if (!onScreen(*services_.canvas, at)) return;
+    if (rules_.early) {
+        // LITBUS_WIN32.exe 0x44da70: of the first movement alone. Without a clip its y is held against the screen's width, with one
+        // the right edge is the picture's (exe).
+        at.x = picture.firstX, at.y = picture.firstY;
+        const auto& clip = picture.params.clip;
+        if (clip[2] != 0 && clip[3] != 0) {
+            const Canvas::Origin& origin = services_.canvas->origin();
+            const int left = origin.task ? truncated(origin.x + whole(clip[0])) : clip[0];
+            if (!(at.x < whole(clip[2] + left))) return;
+            at.x = picture.x;
+            if (!(whole(left) <= at.x + at.width)) return;
+            at.x = whole(left), at.width = std::max(at.width, 1.0f);
+        } else if (at.y >= whole(services_.canvas->width()) || !(0.0f <= at.x + at.width)) {
+            return;
+        } else {
+            at.x = 0.0f;
+        }
+        const bool out = at.width == 0.0f || width == 0 || !onScreen(*services_.canvas, at);
+        if (out) return;
+        at.width = whole(width);
+    } else if (!onScreen(*services_.canvas, at)) {
+        return;
+    }
     fade(at.params, alpha);
     services_.canvas->drawRect(at.params, x, y, whole(width), whole(height), u, v, whole(width), whole(height));
 }
@@ -397,6 +419,7 @@ PictureEffects::PartsPlace PictureEffects::partsPlace(const EffectPicture& p, fl
     r.mode = p.params.mode;
     const float w = whole(services_.width), h = whole(services_.height);
     r.scaleLater = p.width <= w && p.height <= h && shownScaleX < 1.0f && shownScaleY < 1.0f;
+    if (rules_.early) r.scaleLater = false;  // LITBUS_WIN32.exe 0x45cbc0
     // The height is tested with x: a slip of the exe.
     if (rules_.partsMustFit && r.scaleLater) r.scaleLater = 0.0f <= p.x && 0.0f <= p.y && p.x + p.width < w && p.x + p.height < h;
     return r;
@@ -799,6 +822,16 @@ void PictureEffects::randomRows(const EffectPicture& p, float time, int length) 
     // length in whole frames, which a length with a fraction gives in the first frame.)
     const int lines = std::min(rules_.early ? count * truncated(time) / length : truncated(whole(count) * time / whole(length)), count);
     std::vector<bool> done(static_cast<size_t>(std::max(count, 0)));
+    if (rules_.early) {  // LITBUS_WIN32.exe 0x4574b0: every row by itself
+        for (int i = 0; i < lines; ++i) {
+            int k;
+            do k = random.next() % count;
+            while (done[static_cast<size_t>(k)]);
+            done[static_cast<size_t>(k)] = true;
+            strip(p, 0xff, p.x, p.y + whole(k), p.sourceX, p.sourceY + whole(k), truncated(p.sourceWidth), 1);
+        }
+        return;
+    }
     DrawParams params = p.params;
     services_.canvas->beginBatch(params, params.texture, count);
     for (int i = 0; i < lines; ++i) {
