@@ -105,6 +105,7 @@ void EarlyMessageLog::setUpPage() {
     speaker_[0].setPlace2(-46, -4);
     openNamed(speaker_[1], kSpeakerName);
     speaker_[1].setCells(32, 32, 0, 5, 120);
+    speaker_[1].show(0);
     speaker_[1].setPlace2(-46, -4);
 
     const bool japanese = language() == 0;
@@ -556,7 +557,7 @@ void EarlyMessageLog::goBack() {
     while (dialog.open()) Fiber::yield();
     if (dialog.answer != 1) return;
 
-    Fader<int>& cover = engine_.app().blackOver();  // 0x80cce8
+    Fader<int>& cover = engine_.app().waitingSign();  // 0x80cce8, the one that the script takes off when all is loaded (0x42f120)
     cover.put(0xff);
     cover.rise(20);
     engine_.sound->music().fadeOut(20);
@@ -567,7 +568,7 @@ void EarlyMessageLog::goBack() {
     }
     Screen& screen = engine_.screen();
     for (int group = 0; group < kGroups; ++group) screen.initPicture(group, -1);  // 0x4b6d80
-    for (int i = 0; i < kLayers; ++i) {
+    for (int i = 0; i < kLayers; ++i) {  // 0x4b6d80, too
         Layer& layer = screen.layer(i);
         if (layer.anythingAsked()) layer.clearAsked();
         layer.asked.init = true;
