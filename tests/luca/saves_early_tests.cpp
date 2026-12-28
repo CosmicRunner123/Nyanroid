@@ -14,6 +14,7 @@
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/save_info.hpp"
 #include "nyan/luca/save_stream.hpp"
+#include "nyan/luca/save_text.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/style.hpp"
@@ -265,9 +266,29 @@ void testSecondConfigFile() {
     CHECK(back.windowSize == 0x1234);
 }
 
+// A choice as the box of a save's text gets it.
+void choicePieceTests() {
+    std::string asked;
+    const auto evaluate = [&](std::u16string_view e) {
+        asked += static_cast<char>(e[0]);
+        return e == u"0" ? 0 : 1;
+    };
+    auto pieces = earlyChoicePieces(u"[1,x]$S5one$d[0,x]two\r\n$[a$/b$]three\n\rfour", evaluate);
+    CHECK_EQ(pieces.size(), size_t{3});
+    CHECK(asked == "10");
+    if (pieces.size() == 3) {
+        CHECK(pieces[0].text == u"$S5one" && pieces[0].mode == 0);
+        CHECK(pieces[1].text == u"$[a$/b$]three");
+        CHECK(pieces[2].text == u"four");
+    }
+    CHECK_EQ(earlyChoicePieces(u"one$d", evaluate).size(), size_t{1});
+    CHECK(earlyChoicePieces(u"", evaluate).empty());
+}
+
 }  // namespace
 
 void savesEarlyTests() {
+    choicePieceTests();
     testSecondConfigFile();
     stateTests();
     md5Tests();
