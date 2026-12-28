@@ -520,6 +520,9 @@ struct TaskRules {
     // After a load only a task that the script has started takes its saved numbers back. CARTAGRA.exe 0x1401bba50; the others
     // (Kanon.exe 0x14015e930) give them to every task that has numbers.
     bool numbersOnlyIfStarted = false;
+    // The old side of a transition has what the tasks draw at DrawStep::Message, too, in front of all their scenes.
+    // LITBUS_WIN32.exe 0x472550.
+    bool oldPictureHasMessage = false;
 
     static TaskRules kanon() { return {}; }
     static TaskRules cartagra() { return {true, true, true, true}; }
@@ -527,6 +530,9 @@ struct TaskRules {
     static TaskRules air() { return {true, false, true}; }
     static TaskRules lunaria() { return {true, false, false}; }
     static TaskRules loopers() { return {false, false, false}; }
+    // LITBUS_WIN32.exe 0x4386e0, 0x439640, 0x439c50. Its phases 1 to 8 (0x4398f0) are our Scene, Covered, SceneOver, Message,
+    // Menu, Popup, Overlay and Window.
+    static TaskRules littleBusters() { return {false, false, false, false, true}; }
 };
 TaskRules taskRulesFor(LucaGame game);  // Kanon's for an unknown one
 

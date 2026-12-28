@@ -1304,6 +1304,7 @@ void Script::showPictureRecord(int group, int index) {
 // Kanon.exe 0x1401fbe30, CARTAGRA.exe 0x140260ce0, LUNARiA.exe 0x1401f8f90, AIR.exe 0x140201bb0.
 bool Script::showRecords(bool everything) {
     Screen& screen = engine_.screen();
+    if (screen.rules().early) return showEarlyRecords();
     const int faces = screen.facesGroup();
     if (everything) screen.evScroll().reset();  // 0x140218a90 of 0x1414cbde0
     bool there = true;

@@ -56,6 +56,11 @@ struct EffectRules {
     bool wavesWithoutLengthTurnPage = false;
     // Kind 44: the old screen goes in nine slats, all at once, each towards its lower edge (AIR.exe 0x1401f0eb0).
     bool slats = false;
+    // The oldest engine, LITBUS_WIN32.exe 0x4b34d0, 0x4b3a70 and 0x454c70 to 0x457e50. It counts in whole numbers: frames, widths of
+    // strips, what is left of the old picture. Strips are 30 pixels wide and 34 high and soft edges 128 unless the script says so, and
+    // a parameter below 0 makes an edge hard. A rule picture is never a sheet. The waves run at one speed. Kind 27 has three
+    // echoes of whatever is captured, kind 31 its own numbers. The kinds are given by our numbers (Screen::startDraw).
+    bool early = false;
 };
 EffectRules effectRulesFor(LucaGame game);
 
@@ -328,6 +333,7 @@ private:
     void mosaics(const TransitionState& state, const TransitionScene& scene);
     void waves(const TransitionState& state);
     void echo(RenderPicture& picture, int step, int half);
+    void earlyEchoes(const TransitionState& state, float left);
     void zoomBlur(RenderPicture& picture, float amount);
     void pageTurn(const TransitionState& state);
     EffectPicture placedRule(const TransitionState& state);

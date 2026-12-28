@@ -227,6 +227,28 @@ bool ImageList::place(DrawNode& node, int number, bool& sorted) const {
         if (k != 0) sorted = true;
         return static_cast<int64_t>(k | static_cast<uint64_t>(number));
     };
+    if (world.rules.early) {
+        // LITBUS_WIN32.exe 0x460540: 256 buckets, a layer's number or a byte of the picture's or node's own; in a bucket the order of
+        // the list, and after its pictures the layers' colours.
+        sorted = true;
+        uint64_t bucket = 0;
+        bool colour = false;
+        if (const Image* image = node.image_) {
+            bucket = image->above;
+            if (image->layers && image->layerIndex >= 0) {
+                if (hidden(image->layers[image->layerIndex])) return false;
+                if (layers_ && layers_[image->layerIndex].order >= 0) bucket = static_cast<uint64_t>(layers_[image->layerIndex].order);
+            }
+        } else if (const Layer* layer = node.layer_) {
+            if (hidden(*layer)) return false;
+            bucket = static_cast<uint64_t>(std::max(static_cast<int>(layer->order), 0));
+            colour = true;
+        } else if (const Task* task = node.task) {
+            bucket = task->pictureGroup;
+        }
+        node.key = static_cast<int64_t>(bucket << 36 | (colour ? uint64_t{1} << 32 : 0) | static_cast<uint64_t>(number));
+        return true;
+    }
     if (Image* image = node.image_) {
         // What shows nothing yet goes along with the key it had.
         if (image->stateNow() == -1 || !image->visible) return true;
@@ -386,10 +408,29 @@ bool restlessPicture(const Image& image, const MotionRules& rules) {
            image.texture[1].moving();
 }
 
+// LITBUS_WIN32.exe 0x460c60: neither turns nor the places of slots count, and of a picture its first move alone.
+bool restlessEarly(const Image& image, const MotionRules& rules) {
+    const bool has = image.stateNow() != -1;
+    if (moves(image.move[0]) || image.askedMove[0].frames > 0.0f || startsAgain(rules, image.askedMove[0].kind)) return true;
+    if (has && circling(image.arc)) return true;
+    if (image.pages.count != 0 || image.alpha.busy() || image.frames.count != 0) return true;
+    if (image.raster.on || image.wave.state != 0 || scaling(image.scale)) return true;
+    return (has && image.shaking()) || image.shakeList.active || image.path.state != SplinePath::Off;
+}
+
+bool restlessEarly(const Layer& layer, const MotionRules& rules) {
+    return moves(layer.move[0]) || layer.askedMove[0].frames > 0.0f || startsAgain(rules, layer.askedMove[0].kind) ||
+           circling(layer.arc) || layer.wave.state != 0 || scaling(layer.scale) || layer.shaking() || layer.shakeList.active;
+}
+
 }  // namespace
 
 bool ImageList::restless() const {
     const MotionRules& rules = services_.motionRules;
+    if (ImageWorld::of(services_).rules.early)
+        return std::any_of(layers_, layers_ + layerCount_, [&](const Layer& layer) { return quakes || restlessEarly(layer, rules); }) ||
+               std::any_of(nodes_.begin(), nodes_.end(),
+                           [&](const auto& node) { return node->image_ && restlessEarly(*node->image_, rules); });
     for (int i = 0; i < layerCount_; ++i)
         if (restlessLayer(layers_[i], rules)) return true;
     if (layerCount_ > 0 && quakes) return true;

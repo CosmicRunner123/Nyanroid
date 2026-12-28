@@ -57,6 +57,7 @@ if(BUILD_TESTING)
     tests/luca/items_layout_tests.cpp tests/luca/item_select_draw_tests.cpp
     tests/luca/context_tests.cpp
     tests/luca/ev_scroll_tests.cpp
+    tests/luca/early_screen_tests.cpp
     tests/luca/manual_tests.cpp
     tests/luca/options_rows_tests.cpp
     tests/luca/shortcut_menu_tests.cpp

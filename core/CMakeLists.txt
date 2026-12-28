@@ -194,6 +194,9 @@ add_library(nyan_core STATIC
   src/luca/text_tags.cpp
   src/luca/text_layout.cpp
   src/luca/image_motion.cpp
+  src/luca/motion_whole.cpp
+  src/luca/layer_early.cpp
+  src/luca/image_early.cpp
   src/luca/draw.cpp
   src/luca/ogg_tags.cpp
   src/luca/sound_player.cpp
@@ -231,6 +234,7 @@ add_library(nyan_core STATIC
   src/luca/image.cpp
   src/luca/image_update.cpp
   src/luca/image_draw.cpp
+  src/luca/image_draw_early.cpp
   src/luca/image_layer.cpp
   src/luca/image_list.cpp
   src/luca/screen_records.cpp
@@ -306,12 +310,15 @@ add_library(nyan_core STATIC
   src/luca/tasks/commands_flow2.cpp
   src/luca/tasks/commands_litbus.cpp
   src/luca/tasks/commands_scene.cpp
+  src/luca/tasks/commands_scene_litbus.cpp
+  src/luca/tasks/script_show_litbus.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
   src/luca/tasks/dialog_glass.cpp
   src/luca/tasks/dialog_texts.cpp
   src/luca/tasks/ending_list.cpp
   src/luca/tasks/ev_scroll.cpp
+  src/luca/tasks/ev_scroll_early.cpp
   src/luca/tasks/exit.cpp
   src/luca/tasks/extra_base_look.cpp
   src/luca/tasks/extra_look.cpp
@@ -356,6 +363,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/screen.cpp
   src/luca/tasks/screen_draw.cpp
   src/luca/tasks/screen_requests.cpp
+    src/luca/tasks/screen_requests_litbus.cpp
   src/luca/tasks/script_ahead.cpp
   src/luca/tasks/script_ahead_litbus.cpp
   src/luca/tasks/script_frame.cpp

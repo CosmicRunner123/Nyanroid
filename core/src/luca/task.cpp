@@ -430,8 +430,8 @@ TaskRules taskRulesFor(LucaGame game) {
         case LucaGame::Air: return TaskRules::air();
         case LucaGame::Lunaria: return TaskRules::lunaria();
         case LucaGame::Loopers: return TaskRules::loopers();
+        case LucaGame::LittleBusters: return TaskRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return TaskRules::kanon();
@@ -912,11 +912,15 @@ void TaskList::pictureFrame() {
 void TaskList::drawOldPicture(const Task* except) {
     const auto offset = host_.drawOffset();
     host_.setDrawOffset({0.0f, 0.0f});
-    for (Task* task : tasks_) {
-        if (!task->startedWithParents() || task->paused() || !task->wasVisible || task == except) continue;
-        const Current now(*this, task);
-        host_.resetDrawState();
-        task->drawForCapture(DrawStep::Scene);
+    for (const DrawStep step : {DrawStep::Scene, DrawStep::Message}) {
+        for (Task* task : tasks_) {
+            // LITBUS_WIN32.exe doesn't ask whether they are paused.
+            if (!task->startedWithParents() || (task->paused() && !rules_.oldPictureHasMessage) || !task->wasVisible || task == except) continue;
+            const Current now(*this, task);
+            host_.resetDrawState();
+            task->drawForCapture(step);
+        }
+        if (!rules_.oldPictureHasMessage) break;
     }
     host_.setDrawOffset(offset);
 }
@@ -1054,9 +1058,8 @@ namespace {
 
 DrawStep next(DrawStep step) { return static_cast<DrawStep>(static_cast<int>(step) + 1); }
 
-}  // namespace
-
-void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimised) {
+// What moves the game on by a frame, up to the drawing.
+void moveOn(TaskList& tasks, FrameHost& host, bool& minimised) {
     const bool wasMinimised = std::exchange(minimised, host.beginFrame());
     tasks.windowMinimised = minimised;
     if (minimised != wasMinimised) tasks.minimisedChanged();
@@ -1081,6 +1084,12 @@ void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimis
     host.afterTasks();
     tasks.host().setDrawOffset({0.0f, 0.0f});
     tasks.prepareDraw();
+}
+
+}  // namespace
+
+void runFrame(TaskList& tasks, FrameHost& host, FrameClock& clock, bool& minimised) {
+    if (clock.due()) moveOn(tasks, host, minimised);
     const bool backdrop = tasks.rules().drawsBackdrop;
     DrawStep step = DrawStep::Scene;  // the ones before it are in the capture already
     if (const auto capture = host.captureAsked(); capture != FrameHost::Capture::None) {

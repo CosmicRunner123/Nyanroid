@@ -259,6 +259,45 @@ void keeping() {
     CHECK_EQ(move.kind, 0);
 }
 
+// LITBUS_WIN32.exe: whole numbers of frames, sines for the curves.
+void wholeMotions() {
+    const MotionRules rules = MotionRules::littleBusters();
+    MotionFrame frame;
+    frame.step = 1.0;
+    Turn turn;
+    turn.set(90.0f, 0.0f, 0.0f, 2);
+    turn.step(frame, rules);
+    CHECK_EQ(turn.nowAngle, 0.0f);
+    turn.step(frame, rules);
+    CHECK_EQ(turn.nowAngle, 45.0f);
+    turn.step(frame, rules);
+    CHECK_EQ(turn.nowAngle, 90.0f);
+    // Half of 5 frames is 2.
+    turn = {};
+    turn.pend(5, 0, 10.0f, false);
+    turn.step(frame, rules);
+    CHECK_EQ(turn.frames, 2.0f);
+    // Skipping stops one with a number of swings; its length stays, and it swings on (exe).
+    turn = {};
+    turn.pend(20, 2, 10.0f, false);
+    turn.step(frame, rules);
+    frame.skipping = true;
+    turn.step(frame, rules);
+    CHECK_EQ(turn.swings, 0);
+    CHECK_EQ(turn.swing, 10);
+    frame.skipping = false;
+    turn.step(frame, rules);
+    turn.step(frame, rules);
+    CHECK(turn.frames > 0.0f);
+    // SCALE's curve is three sines, one inside the other.
+    Zoom zoom;
+    zoom.set(frame, rules, 2.0f, 2.0f, 0.0f, 0.0f, 10, 0, 2, false, 0);
+    for (int i = 0; i < 6; ++i) zoom.step(frame, rules);
+    float t = 5.0f;
+    for (int i = 0; i < 3; ++i) t = std::fabs(std::sin(t * 3.1415927f / 20.0f)) * 10.0f;
+    CHECK(std::fabs(zoom.now.x - (1.0f + t / 10.0f)) < 1e-5f);
+}
+
 }  // namespace
 
 namespace luca_tests {
@@ -268,6 +307,7 @@ void motionTests() {
     courses("CARTAGRA.exe", MotionRules::cartagra(), kCartagra);
     rulesOfTheOthers();
     keeping();
+    wholeMotions();
 }
 
 }  // namespace luca_tests

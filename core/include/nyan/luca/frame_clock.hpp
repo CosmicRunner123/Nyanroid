@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+
+#include "nyan/luca/exe_image.hpp"  // LucaGame
+
 namespace nyan::luca {
 
 // Where the engine's time comes from: a clock that only goes forward, in milliseconds with fractions (the exe divides
@@ -40,10 +44,16 @@ private:
 // It counts units of 1/60 s, whatever the display's rate: one frame is 1 unit at 60 Hz and half a unit at 120 Hz.
 // A frame that comes late counts for the time that has passed, so movements keep their speed; one that took longer than
 // 15 units counts as a single frame, and the time is dropped (loading doesn't skip over a movement).
+//
+// LITBUS_WIN32.exe (0x507970) counts whole units instead: a frame is the time since the last one, where a quarter
+// over counts as one more, and never less than 1; a long one counts in full. On a display that isn't one of 60 Hz it draws
+// every frame and moves things on only as often as 60 times a second.
 class FrameClock {
 public:
+    enum class Steps { Parts, Whole };
     // Kanon.exe 0x14001b100, 0x140264b60: starts at 0 with a display of 60 Hz.
-    explicit FrameClock(TimeSource& time);
+    explicit FrameClock(TimeSource& time, Steps steps = Steps::Parts);
+    static Steps stepsFor(LucaGame game) { return game == LucaGame::LittleBusters ? Steps::Whole : Steps::Parts; }
 
     // The display's rate, frames per second; 59 counts as 60, and so does anything below 1 (which the exe would divide
     // by). Kanon.exe 0x1402a75a0, CARTAGRA.exe 0x14030bff0.
@@ -58,6 +68,10 @@ public:
     // The frame being done now is long on purpose (a load, a menu that opens): the next step() counts one frame.
     // Kanon.exe 0x14170b100.
     void countNextAsOne() { nextIsOne_ = true; }
+    // Whole steps: this frame moves things on. If not, it only draws what is there again.
+    bool due() const { return due_; }
+    // Whole steps: the next frame is due whatever the display's rate (the player skips text).
+    void nextIsDue() { nextIsDue_ = true; }
 
     // Units since the start; what movements and WAIT compare with (Kanon.exe 0x14170b1d8).
     double counter() const { return counter_; }
@@ -77,6 +91,7 @@ public:
     TimeSource& time() const { return time_; }
 
 private:
+    void stepWhole(bool minimised);
     double read() const { return time_.milliseconds() - start_ - dropped_; }
 
     TimeSource& time_;
@@ -93,6 +108,14 @@ private:
     double rawUnits_ = 0.0;
     double frameMilliseconds_ = 0.0;
     bool nextIsOne_ = false;
+
+    Steps steps_ = Steps::Parts;
+    bool due_ = true;
+    bool nextIsDue_ = false;
+    int64_t whole_ = 0;       // [0x8bbfc8]: now, whole milliseconds
+    int64_t lastFrame_ = 0;   // [0x8bbfa8]: at the last frame, 0 = there was none
+    int64_t frames_ = 0;      // [0x8bbf98]: of the display that have passed
+    double nextUpdate_ = 0.0; // [0x8bbf90]: the frame that is due next
 };
 
 }  // namespace nyan::luca

@@ -115,6 +115,7 @@ MotionRules motionRulesOf(LucaGame game) {
         case LucaGame::Lunaria: return MotionRules::lunaria();
         case LucaGame::Air: return MotionRules::air();
         case LucaGame::Loopers: return MotionRules::loopers();
+        case LucaGame::LittleBusters: return MotionRules::littleBusters();
         default: return MotionRules::kanon();
     }
 }
@@ -302,7 +303,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         if (!task) return {};
         return {true, task->x(), task->y(), task->ownWidth, task->ownHeight};
     };
-    s.clock = std::make_unique<FrameClock>(*s.time);
+    s.clock = std::make_unique<FrameClock>(*s.time, FrameClock::stepsFor(game));
     clock = s.clock.get();
     s.input = std::make_unique<Input>(inputRulesFor(game), width, height);
     input = s.input.get();
@@ -636,7 +637,15 @@ void Engine::State::housekeeping() {
     set.app->settingsFrame();
 }
 
-void Engine::State::present() { e.host->present(); }
+void Engine::State::present() {
+    // LITBUS_WIN32.exe in 0x507970: while a scenario is skipped every frame moves on, however fast the display is, unless variable
+    // 26002 lets messages end alone or a scene has put skipping out of use (0x8bbf78, 0x8bbf74: none of the ported ones does).
+    Script& script = *set.script;
+    if (FrameClock::stepsFor(e.game) == FrameClock::Steps::Whole && script.mainContext.notAtEnd && script.mayShorten() &&
+        script.context().read(kVarMessageEndsAlone) == 0)
+        clock->nextIsDue();
+    e.host->present();
+}
 
 // ---- for the program around the engine ----------------------------------------------------------------------------------
 
