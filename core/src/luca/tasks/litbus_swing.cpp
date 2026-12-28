@@ -44,6 +44,8 @@ void writeHeight(Bytes& out, const LitbusSwing::Gauge& gauge) {
     out.push_back(static_cast<uint8_t>(shown >> 8));
 }
 
+int readHeight(ByteReader& in) { return in.remaining() >= 2 ? static_cast<int16_t>(in.u16()) : 0; }
+
 bool fades(const Image& image) { return image.stateNow() != -1 && image.alpha.edgeLength != 0.0f && image.visible; }
 
 }  // namespace
@@ -360,13 +362,13 @@ void LitbusSwing::writeState(Bytes& out) {
 }
 
 void LitbusSwing::readState(ByteReader& in) {
-    saved_ = in.u8();
-    first_ = {static_cast<int16_t>(in.u16()), kTop + 1, 0, first_.period};
+    saved_ = in.remaining() >= 1 ? in.u8() : 0;  // nothing left: 0
+    first_ = {readHeight(in), kTop + 1, 0, first_.period};
 }
 
 void LitbusSwing::writeStateLate(Bytes& out) { writeHeight(out, second_); }
 
-void LitbusSwing::readStateLate(ByteReader& in) { second_ = {static_cast<int16_t>(in.u16()), kTop + 1, 0, second_.period}; }
+void LitbusSwing::readStateLate(ByteReader& in) { second_ = {readHeight(in), kTop + 1, 0, second_.period}; }
 
 bool LitbusSwing::rebuild() {
     if (saved_ != 0) {

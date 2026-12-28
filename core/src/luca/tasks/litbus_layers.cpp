@@ -272,10 +272,8 @@ void LitbusGas::writeState(Bytes& out) {
 
 void LitbusGas::readState(ByteReader& in) {
     isAsked_ = true;
-    asked_.over = in.u8();
-    asked_.behind = in.u8();
-    asked_.behindFrom = in.u8();
-    asked_.alpha = in.u8();
+    // A state that was kept without the tasks' part has nothing here: 0.
+    for (int* const value : {&asked_.over, &asked_.behind, &asked_.behindFrom, &asked_.alpha}) *value = in.remaining() > 0 ? in.u8() : 0;
     askedFrames_ = 0;
 }
 

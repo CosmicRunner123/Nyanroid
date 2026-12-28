@@ -16,7 +16,6 @@
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/sound_player.hpp"
-#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/screen.hpp"
@@ -746,7 +745,7 @@ bool LitbusMatch::wantsToGiveUp() const {
 void LitbusMatch::giveUp() {
     Dialog& dialog = engine_.dialog();
     Input& input = *engine_.input;
-    dialog.shadeAtOnce(engine_.style->pageShade);
+    dialog.shadeFade.put(0xb4);  // 0x58075c: in the colour that the last question left, none at first (exe)
     dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, {0x7a2afc, 0x7a2aec, 0}));
     input.keys.used |= input.keys.held;
     input.mouse.useAll();

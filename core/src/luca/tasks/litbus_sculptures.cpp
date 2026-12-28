@@ -12,7 +12,6 @@
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
-#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/screen.hpp"
@@ -570,7 +569,7 @@ bool LitbusSculptures::input() {
 bool LitbusSculptures::asked() {
     Dialog& dialog = engine_.dialog();
     Input& input = *engine_.input;
-    dialog.shadeAtOnce(engine_.style->pageShade);  // 0xa0
+    dialog.shadeFade.put(0xa0);  // 0x58ddce: in the colour that the last question left, none at first (exe)
     dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, {0x7a67f8, 0x7a67e0, 0}));
     dialog.slideY = static_cast<float>(engine_.height);
     if (input.pointers.down(0)) input.pointers.use(0);
