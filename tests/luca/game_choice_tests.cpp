@@ -183,7 +183,7 @@ void jumpTests(LucaGame which) {
 }  // namespace
 
 void gameChoiceTests() {
-    for (const LucaGame which : kMadeGames) {
+    for (const LucaGame which : madeGames) {
         chooseTests(which);
         marksTests(which);
         skipTests(which);

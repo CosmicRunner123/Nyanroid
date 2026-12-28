@@ -5,6 +5,7 @@
 #include "made_game.hpp"
 
 #include "nyan/luca/config_file.hpp"
+#include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/custom_select.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
@@ -33,11 +34,11 @@ public:
     bool stands() const { return startedWithParents() && !list_.pages.empty(); }
     int cursor() { return list_.pages.empty() ? -1 : list_.currentPage().cursor.item; }
 
-    int turns = 0;
-    void eachFrame() override { ++turns; }
-    void say() { std::printf("turns %d focus %d running %d callback %d decided %d cursor %d current %d items %zu begins %d loadopen %d save %d input %d\n", turns, hasFocus(), list_.running, list_.inCallback, list_.decided, cursor(), list_.page, items_.size(), list_.begins, engine_.saveLoad().startedWithParents(), 0, takesInput); }
+    void draw(luca::DrawStep) override { list_.draw(255); }  // a list steps once for each time it is drawn
+
 private:
     void showItems(const std::vector<luca::TaskChoiceItem>& items, int selected, bool) override {
+        list_.reset();
         luca::ItemSelect::Page& page = list_.addPage();
         for (size_t i = 0; i < items.size(); ++i) {
             const luca::ItemCut cut{0, 0, 400, 40};
@@ -51,6 +52,7 @@ private:
     bool decided() override {
         engine_.script().setVariable(command_.variable, list_.item().choice.value);
         engine_.script().context().choice.item = list_.item().choice.value;
+        if (flagNumber_ >= 0) engine_.systemData().choose(flagNumber_, list_.item().choice.value);
         return true;
     }
 };
@@ -74,16 +76,16 @@ struct Choosing {
     bool start() { return play.toTitle() && play.play(1) && play.goOn() && there(); }
 };
 
-// A key that does this.
+// A key that does this, no stick.
 Key keyFor(MadePlay& play, Action action) {
-    for (int key = 0; key < 64; ++key) {
+    for (int key = 63; key >= 0; --key) {
         if ((play->input->keys.of(action) & luca::bit(static_cast<Key>(key))) != 0) return static_cast<Key>(key);
     }
     CHECK(!"no key does it");
     return Key::Decide;
 }
 
-MadeGame gameOf(LucaGame which) {
+MadeGame gameOf(LucaGame which, bool twice) {
     MadeGame game(which);
     game.tables["_task"] = Out().nul("task::Made").data;
     Assembler code(game.dialect);
@@ -93,6 +95,7 @@ MadeGame gameOf(LucaGame which) {
     for (int i = 0; i < game.dialect.languages; ++i) task.text("The first$dThe second$dThe third");
     code.add(Op::TASK, task, 1);
     code.message("What comes after.");
+    if (twice) code.add(Op::TASK, task, 1);
     code.message("And that.");
     code.end();
     game.script("opening", code);
@@ -103,10 +106,8 @@ MadeGame gameOf(LucaGame which) {
 void answerTest(const MadeGame& game) {
     Choosing at(game);
     CHECK(at.start());
-std::printf("%s %s\n", at.play.state().c_str(), at.play->tasks->byScriptNumber(1) ? "task" : "none");
     at.play.press(Key::Down);
     at.play.frames(10);
-at.select->say();
     CHECK(at.select->cursor() == 1);
     at.play.press(Key::Decide);
     CHECK(at.play.until([&] { return !at.play.open(*at.select); }, 300) && at.play.messageShown());
@@ -122,24 +123,49 @@ at.select->say();
     CHECK(at.play.noFaults("a task's choice"));
 }
 
+// Rewinding that goes on by itself ends at the choice; what the loader reads ahead goes the way the player took the last time.
+void marksTest(const MadeGame& game) {
+    Choosing at(game);
+    CHECK(at.start());
+    at.play.press(Key::Down);
+    at.play.frames(10);
+    at.play.press(Key::Decide);
+    CHECK(at.play.until([&] { return !at.play.open(*at.select); }, 300) && at.play.goOn() && at.play.messageShown());
+    at.play.press(keyFor(at.play, Action::RewindSwitch));
+    CHECK(at.there());
+    at.play.frames(120);
+    CHECK(at.play.open(*at.select) && at.play->script().marks.rewindMode == 0);
+    CHECK(at.play.toTitle() && at.play.play(1) && at.play.messageShown());
+    luca::Script& script = at.play->script();
+    CHECK(script.variable(kAnswer) == 0);
+    at.play.frames(60);
+    CHECK(script.readAhead.read(kAnswer) == 1);
+    CHECK(at.play.noFaults("marks at a task's choice"));
+}
+
+// Where the games' waiting loops differ (CustomSelectRules).
 void keysTest(const MadeGame& game) {
     const bool lunaria = game.game == LucaGame::Lunaria, cartagra = game.game == LucaGame::Cartagra;
-    {   // Without a quick save the page itself says so in two games, the choice in the others.
+    {   // The page looks for the quick save itself in two games; in the others the choice does it first, with a sound of its own.
         Choosing at(game);
-        CHECK(at.start());
-        at.play->script().setVariable(26005, 0);
-        bool page = false;
-        at.play.eachFrame = [&] { page = page || at.play.open(at.play->saveLoad()); };
-        at.play->options->loadKey = 1;
-        at.play.frames(2);
-        at.play.press(keyFor(at.play, Action::QuickLoad));
+        CHECK(at.start() && at.play.quickSave());
         at.play.frames(60);
-        CHECK(page == (lunaria || cartagra));
+        at.play.host.sounds.started.clear();
+        at.play.press(keyFor(at.play, Action::QuickLoad), 1);
+        CHECK(at.play.until([&] { return at.play.open(at.play->saveLoad()); }, 60));
+        const auto& sounds = at.play.host.sounds.started;
+        CHECK(static_cast<int>(sounds.size()) == (lunaria || cartagra ? 1 : 2));
         CHECK(at.play.noFaults("quick load at a task's choice"));
     }
-    {   // The question about the way back leaves skip mode alone in one.
+    {   // The question about the way back leaves skip mode alone in one. There is a way back from the second choice on.
         Choosing at(game);
         CHECK(at.start());
+        at.play.press(Key::Decide);
+        CHECK(at.play.until([&] { return !at.play.open(*at.select); }, 300) && at.play.goOn() && at.there());
+        at.play.press(Key::StickLeft);  // CARTAGRA's stick doesn't jump
+        CHECK(at.play.until([&] { return at.play.open(at.play->dialog()); }, 60) != cartagra);
+        at.play.press(Key::Cancel);
+        at.play.frames(60);
         at.play->script().marks.skipAsked = true;
         at.play.press(keyFor(at.play, Action::JumpBackward));
         CHECK(at.play.until([&] { return at.play.open(at.play->dialog()); }, 60));
@@ -148,25 +174,22 @@ void keysTest(const MadeGame& game) {
         at.play.frames(60);
         CHECK(at.play.noFaults("a jump at a task's choice"));
     }
-    {   // A finger's flick down where no log may open: only CARTAGRA looks at the keys behind it.
+    {   // A finger's flick that would open the log where none may open: only CARTAGRA looks at the keys behind it.
         Choosing at(game);
         CHECK(at.start());
         at.select->rule(luca::TaskRule::NoLog) = true;
-        at.play->options->saveKey = 1;
-        at.play.frames(2);
-        const Key save = keyFor(at.play, Action::QuickSave);
-        const size_t before = at.play.saves->written.size();
+        at.play.frames(130);
+        at.play.saves->written.clear();
         luca::Pointers& fingers = at.play->input->pointers;
         at.play->input->device = luca::Device::Touch;
         fingers.touchDown(1, 300.0f, 100.0f);
-        for (int i = 1; i < 6; ++i) at.play.frames(1), fingers.touchMove(1, 300.0f, 100.0f + 60.0f * static_cast<float>(i));
-        fingers.touchUp(1);
-        at.play.hold(save, true);
+        for (int i = 1; i < 5; ++i) at.play.frames(1), fingers.touchMove(1, 300.0f, 100.0f + 20.0f * static_cast<float>(i));
+        fingers.touchUp(1);  // a slow finger: the flick is told when it lets go, a frame from now
         at.play.frames(1);
-        at.play.hold(save, false);
+        at.play.press(keyFor(at.play, Action::QuickSave), 1);
         at.play.frames(60);
         CHECK(!at.play.open(at.play->messageLog()));
-        CHECK((at.play.saves->written.size() > before) == cartagra);
+        CHECK(at.play.saves->written.empty() != cartagra);
         CHECK(at.play.noFaults("a flick at a task's choice"));
     }
 }
@@ -174,10 +197,10 @@ void keysTest(const MadeGame& game) {
 }  // namespace
 
 void gameCustomTests() {
-    for (const LucaGame which : kMadeGames) {
-        const MadeGame game = gameOf(which);
-        answerTest(game);
-        keysTest(game);
+    for (const LucaGame which : madeGames) {
+        answerTest(gameOf(which, false));
+        marksTest(gameOf(which, false));
+        keysTest(gameOf(which, true));
     }
 }
 

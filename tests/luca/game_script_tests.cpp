@@ -207,7 +207,7 @@ void saveJobsTests(LucaGame which) {
 }  // namespace
 
 void gameScriptTests() {
-    for (const LucaGame which : kMadeGames) {
+    for (const LucaGame which : madeGames) {
         negativeTests(which);
         voiceAheadTests(which);
         vibrationTests(which);

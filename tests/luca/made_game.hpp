@@ -246,10 +246,11 @@ public:
 
 private:
     void frame();
+    void sayYes(int turn);
 };
 
-// All games there are rules for.
-extern const std::vector<luca::LucaGame> kMadeGames;
+// The games the tests play: all there are rules for, or those main.cpp was asked for.
+extern std::vector<luca::LucaGame> madeGames;
 std::string nameOf(luca::LucaGame game);
 
 }  // namespace luca_tests

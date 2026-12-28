@@ -237,7 +237,7 @@ void roomTest(const MadeGame& game) {
 }  // namespace
 
 void gamePlayTests() {
-    for (const LucaGame which : kMadeGames) {
+    for (const LucaGame which : madeGames) {
         const MadeGame game = longStory(which, 12);
         backTest(game);
         effectSaveTest(which);

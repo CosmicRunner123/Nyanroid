@@ -30,7 +30,7 @@ using luca::LucaGame;
 using luca::Op;
 using luca::ScriptDialect;
 
-const std::vector<LucaGame> kMadeGames = {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB};
+std::vector<LucaGame> madeGames = {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB};
 
 namespace {
 
@@ -773,18 +773,26 @@ void MadePlay::swipe(float x, float y, float toX, float toY, int count) {
 
 bool MadePlay::open(const luca::Task& task) { return task.startedWithParents(); }
 
+// "Yes" to the question that stands since `turn` frames (-1: to none): Y where the game has that key, else the button on the left.
+void MadePlay::sayYes(int turn) {
+    turn = turn < 0 ? -1 : turn % 100;
+    engine->input->keys.setCode(luca::Keys::kCodeY, turn >= 30 && turn < 33);
+    engine->input->keys.setKey(0x25, luca::bit(Key::Left), turn >= 50 && turn < 53);
+    engine->input->keys.setKey(0x20, luca::bit(Key::Decide), turn >= 70 && turn < 73);
+}
+
 bool MadePlay::toTitle() {
-    int turn = 0;
+    int turn = 0, asks = -1;
     const bool there = until([&] {
         const bool ready = engine->hasScript();
         const bool done = ready && open(engine->titleMenu()) && !open(engine->script()) && !open(engine->backToTitle()) && engine->tasks->active() == &engine->titleMenu();
         const bool saving = ready && open(engine->clearSave());  // the note at a scenario's end: one button
-        const bool asked = ready && (open(engine->dialog()) || saving);
+        const bool asked = ready && open(engine->dialog()) && !saving;
+        const bool logos = !ready || (!engine->inStory() && !open(engine->titleMenu()));
         if (!done && !saving && engine->inStory() && engine->script().context().started && turn % 50 == 0) engine->returnToTitle();
-        engine->input->keys.setCode(luca::Keys::kCodeY, !done && asked && !saving && turn % 20 < 3);
+        sayYes(asks = !done && asked ? asks + 1 : -1);
         hold(Key::Cancel, !done && ready && open(engine->saveLoad()) && turn % 20 < 3);
-        engine->input->keys.setKey(0x25, luca::bit(Key::Left), !done && asked && !saving && turn % 120 >= 60 && turn % 120 < 63);
-        hold(Key::Decide, !done && (!ready || asked) && turn % 60 >= 40 && turn % 60 < 43);
+        hold(Key::Decide, !done && ((saving && turn % 20 < 3) || (logos && turn % 6 < 3)));
         ++turn;
         return done;
     }, 6000);
@@ -837,18 +845,12 @@ bool MadePlay::quickSave() {
 bool MadePlay::quickLoad() {
     if (engine->saveDataMan().quickLoad() != 1) return false;
     engine->saveLoad().startWithMode(luca::SaveLoad::kQuickLoad);
-    int turn = 0;
+    int turn = 0, asks = -1;
     const bool gone = until([&] {
-        const bool asked = open(engine->dialog()) && engine->dialog().answer == -1;
-        engine->input->keys.setCode(luca::Keys::kCodeY, asked && turn % 20 < 3);
-        engine->input->keys.setKey(0x25, luca::bit(Key::Left), asked && turn % 120 >= 60 && turn % 120 < 63);
-        hold(Key::Decide, asked && turn % 60 >= 40 && turn % 60 < 43);
-        return ++turn > 10 && !open(engine->saveLoad()) && !open(engine->dialog()) && open(engine->script()) &&
-               engine->script().rebuildStep == 0;
+        sayYes(asks = open(engine->dialog()) && engine->dialog().answer == -1 ? asks + 1 : -1);
+        return ++turn > 10 && !open(engine->saveLoad()) && !open(engine->dialog()) && open(engine->script()) && engine->script().rebuildStep == 0;
     });
-    engine->input->keys.setCode(luca::Keys::kCodeY, false);
-    engine->input->keys.setKey(0x25, luca::bit(Key::Left), false);
-    hold(Key::Decide, false);
+    sayYes(-1);
     return gone;
 }
 

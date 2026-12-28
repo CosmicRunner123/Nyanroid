@@ -12,11 +12,12 @@
 
 namespace luca_tests {
 
+using luca::Key;
 using luca::LucaGame;
 using luca::Op;
 
 void gameTaskTests() {
-    for (const LucaGame which : kMadeGames) {
+    for (const LucaGame which : madeGames) {
         MadeGame game(which);
         std::vector<std::string> names = MadePlay(game)->gameTaskNames();
         Out table;
@@ -61,11 +62,19 @@ void gameTaskTests() {
             }
             first.host.lose();
             first->textures->restore();
+            int took = 0;
+            first.eachFrame = [&] { ++took; };
             if (!first.playToEnd()) return bad("doesn't end", first);
             CHECK(first.noFaults(name + ", played"));
 
             MadePlay second(game, first.saves);
-            if (kept && !(second.toTitle() && second.quickLoad() && second.playToEnd())) return bad("doesn't end after loading", second);
+            // One's credits last ten minutes: back to the title from their middle.
+            const auto ends = [&] {
+                if (took < 1000) return second.playToEnd();
+                for (int i = 0; i < 30; ++i) second.press(Key::Decide, 5);
+                return second.toTitle();
+            };
+            if (kept && !(second.toTitle() && second.quickLoad() && ends())) return bad("doesn't end after loading", second);
             CHECK(second.noFaults(name + ", loaded"));
         }
     }

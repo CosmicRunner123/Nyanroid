@@ -71,7 +71,12 @@ if(BUILD_TESTING)
     tests/luca/made_game.cpp tests/luca/game_story_tests.cpp tests/luca/game_task_tests.cpp tests/luca/game_script_tests.cpp tests/luca/game_choice_tests.cpp tests/luca/game_pages_tests.cpp tests/luca/game_play_tests.cpp tests/luca/game_custom_tests.cpp)
   target_link_libraries(nyan_luca_tests PRIVATE nyan_core)
   target_include_directories(nyan_luca_tests PRIVATE core/src)
-  add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests)
+  # In parts for ctest -j: what needs no whole engine, and the made-up game (made_game.hpp) played as some of the games.
+  add_test(NAME nyan_luca_tests COMMAND nyan_luca_tests parts gameStory gameScript gameChoice gameCustom)
+  foreach(area gameTask gamePages gamePlay)
+    add_test(NAME nyan_luca_${area}_tests_1 COMMAND nyan_luca_tests ${area} Kanon Cartagra Lunaria)
+    add_test(NAME nyan_luca_${area}_tests_2 COMMAND nyan_luca_tests ${area} Air Loopers SummerPocketsRB)
+  endforeach()
   # The display clock every engine's session paces by (header only: no GPU).
   add_executable(nyan_pacing_tests tests/pacing_tests.cpp)
   target_include_directories(nyan_pacing_tests PRIVATE render/include)

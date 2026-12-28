@@ -280,7 +280,7 @@ void anythingTest(const MadeGame& game, unsigned seed) {
 }  // namespace
 
 void gamePagesTests() {
-    for (const LucaGame which : kMadeGames) {
+    for (const LucaGame which : madeGames) {
         const MadeGame game = storyOf(which, 6);
         rowsTest(game, false);
         rowsTest(game, true);
