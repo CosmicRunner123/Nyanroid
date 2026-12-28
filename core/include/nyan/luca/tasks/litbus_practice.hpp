@@ -101,7 +101,7 @@ public:
     bool onOpen() override;                             // 0x595f20
     bool onContinue() override;                         // 0x596980
     bool onClose() override;                            // 0x597ea0
-    void prepareDraw() override;
+    void pause(bool stands);
     void draw(DrawStep step) override;                  // 0x598be0
     void onEnd() override;                              // 0x59afc0
     bool rebuild() override { return false; }           // the plain one

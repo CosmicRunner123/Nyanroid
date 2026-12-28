@@ -202,7 +202,7 @@ void LitbusPractice::onStart() {
     step_ = 0;
     state_ = kPlay;
     closing_ = 0;
-    paused_ = false;
+    pause(false);
     loops_ = {};
     shown_ = {};
     shade_.put(0);
@@ -253,6 +253,8 @@ void LitbusPractice::begin() {
     menu_.dim(*field_);
     scene_->hideGuide(0);
     scene_->hideGuide(1);
+    // The exe's own pictures are open from here on: 0x45cbc0 has seen them hidden before the first draw shows them.
+    for (int offset = practice::Scene::kFirst; offset < practice::Scene::kEnd; offset += 4) follow(offset);
     setVariable(kVarPaused, 0);
 }
 
@@ -404,12 +406,12 @@ bool LitbusPractice::onContinue() {
         state_ = kFilesOfGrowth;
     };
     if (pageAbove()) {
-        paused_ = true;
+        pause(true);
         return true;
     }
     switch (state_) {
         case kPlay: {
-            paused_ = false;
+            pause(false);
             script().marks.filmRuns = !field_->skippable;
             if (field_->skippable && hurried()) {
                 black_.put(255);
@@ -526,7 +528,7 @@ void LitbusPractice::menuFrame() {
             return;
         case kAsks:
             if (!runsOut()) return;
-            paused_ = true;
+            pause(true);
             engine_.dialog().ask(Dialog::kQuestion, {utf8ToUtf16(engine_.exe->string(kAskToEnd)), utf8ToUtf16(engine_.exe->string(kAskToEndEnglish)), {}});
             state_ = kAsked;
             return;
@@ -556,7 +558,7 @@ void LitbusPractice::menuFrame() {
         }
         snaps_ = false;
     }
-    paused_ = true;
+    pause(true);
     if (changes(shade_) || fades(*ground_)) return;  // 0x4625f0, 0x462670
     zone_ = -1;
     const auto usable = [this](int button) {
@@ -620,11 +622,7 @@ void LitbusPractice::menuFrame() {
 }
 
 void LitbusPractice::menuPictures() {
-    if (state_ <= kMenuComes || state_ > kAsks) {
-        for (Image* image : lit_)
-            if (state_ > kAsks) image->visible = false;
-        return;
-    }
+    if (state_ <= kMenuComes || state_ > kAsks) return;  // 0x59a27a; while it asks they stay as they are
     const int glow = practice::Menu::glow(static_cast<int>(clock() - blinkFrom_), chosenLeft_);
     for (int i = 0; i < practice::Menu::kButtons; ++i) {
         const auto n = static_cast<size_t>(i);
@@ -637,7 +635,7 @@ void LitbusPractice::menuPictures() {
         };
         cut(image, look.plain);
         cut(lit, look.lit);
-        image.visible = image.visible && look.shown;
+        image.visible = look.shown;  // 0x59a2a7
         areas_[n] = look.active && isThere(image) ? practice::Menu::Area{image.left() - 12.0f, image.top() - 12.0f, image.width + 24.0f, image.height + 24.0f}
                                                   : practice::Menu::Area{};
         lit.visible = i == menu_.current;
@@ -659,7 +657,7 @@ bool LitbusPractice::onClose() {
     for (int i = 0; i < SoundPlayer::kEffects; ++i) engine_.sound->effect(i).stop(0);
     drawn_ = false;
     if (!hurried()) clearMarks();
-    paused_ = false;
+    pause(false);
     goOn();
     script().marks.windowBusy = 0;
     script().marks.filmRuns = false;
@@ -793,6 +791,7 @@ void LitbusPractice::follow(int offset) {
         const bool plain = offset == kBox || offset == kFace || (offset >= 0xe44 && offset <= 0xe50) || (offset >= 0xff0 && offset <= 0xff8);
         if (shown.image) list_->remove(*shown.image);
         shown.image = sprite.picture ? list_->open(sprite.picture) : nullptr;
+        if (shown.image) shown.image->standsStill = paused_;
         shown.last = practice::Sprite{};
         shown.last.serial = sprite.serial;
         if (shown.image) {
@@ -825,11 +824,12 @@ void LitbusPractice::follow(int offset) {
     }
 }
 
-void LitbusPractice::prepareDraw() {
-    if (!drawn_ || !scene_) return LitbusEffect::prepareDraw();
+// +0x9e8. Its pictures stand still with it (0x472cd0), but not the menu's (+0x46a = 0 at 0x596fe5, 0x597049, 0x59708a). They are
+// stepped before this task's own drawing begins, so they have to know it here.
+void LitbusPractice::pause(bool stands) {
+    paused_ = stands;
     for (const Shown& each : shown_)
-        if (each.image) each.image->standsStill = paused_;
-    LitbusEffect::prepareDraw();
+        if (each.image) each.image->standsStill = stands;
 }
 
 void LitbusPractice::drawSpeech() {

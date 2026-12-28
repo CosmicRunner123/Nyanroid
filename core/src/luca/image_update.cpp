@@ -351,13 +351,13 @@ void Image::startWaitingAlpha() {
 // A row of pictures and two pages in turn. In Kanon.exe 0x14011a930, CARTAGRA.exe 0x140175600.
 //
 // The exe asks a function for each picture id what skipping does to its row ([0x140521aa8]); its answer is always 0, nothing.
-void Image::stepPictures() {
+void Image::stepPictures(bool still) {
     const MotionFrame& frame = services().motion;
     TextureStore* const store = services().textures;
     TextureRef* const refs = const_cast<TextureRef*>(extras);
     // The exe would go round for ever with a time below 0.
     const bool early = world_.rules.early;
-    if (frames.count != 0 && !world_.framesStandStill && frames.frames > 0 && (early || look(*this, alpha).value() != 0)) {
+    if (frames.count != 0 && !still && !world_.framesStandStill && frames.frames > 0 && (early || look(*this, alpha).value() != 0)) {
         frames.elapsed = static_cast<float>(static_cast<double>(frames.elapsed) + frame.step);
         const float each = static_cast<float>(frames.frames);
         if (each <= frames.elapsed && texture) {
@@ -374,7 +374,7 @@ void Image::stepPictures() {
             }
         }
     }
-    if (pages.count != 0) {
+    if (pages.count != 0 && !still) {
         pages.elapsed = static_cast<float>(static_cast<double>(pages.elapsed) + frame.step);
         if (static_cast<float>(static_cast<int>(pages.frames)) <= pages.elapsed) {
             pages.elapsed = 0.0f;
@@ -393,7 +393,7 @@ void Image::stepPictures() {
 
 // The cells of a sheet. False: the picture is gone or hidden, the frame ends here.
 // In Kanon.exe 0x14011a930, CARTAGRA.exe 0x140175600.
-bool Image::stepCells() {
+bool Image::stepCells(bool still) {
     if (cells.width == 0 && cells.height == 0) return true;
     const int all = canvasWidth(), each = cells.width != 0 ? cells.width : all;
     // The exe divides by the canvas of a picture that has none.
@@ -407,6 +407,7 @@ bool Image::stepCells() {
         setSource(static_cast<float>(column * cells.width), static_cast<float>(row * cells.height), static_cast<float>(cells.width),
                   static_cast<float>(cells.height));
     }
+    if (still) return true;  // LITBUS_WIN32.exe 0x458d23
     const double now = services().motion.now;
     if (cells.changed != 0.0 && std::fabs(now - cells.changed) < static_cast<double>(cells.ms) && cells.ms != 0) return true;
     const auto stayAtLast = [this] {

@@ -158,7 +158,7 @@ void Image::finishMoveEarly() {
 }
 
 // MOVE and its stops, in LITBUS_WIN32.exe 0x458a30.
-void Image::stepMoveEarly(int step) {
+void Image::stepMoveEarly(int step, bool still) {
     const MotionFrame& frame = services().motion;
     Move& m = move[0];
     if (m.frames == 0 && !m.keys.empty()) {
@@ -177,6 +177,7 @@ void Image::stepMoveEarly(int step) {
         finishMoveEarly();
         return;
     }
+    if (still) return;  // 0x4590fd
     if (m.delay != 0.0f) {
         const int left = static_cast<int>(m.delay);
         m.delay = static_cast<float>(std::max(0, left - step));
@@ -198,21 +199,23 @@ void Image::stepMoveEarly(int step) {
     }
 }
 
-// What moves while it waits for nothing. False: the frame ends here. In LITBUS_WIN32.exe 0x458a30.
-bool Image::stepMotionsEarly(int step) {
+// What moves while it waits for nothing. False: the frame ends here. In LITBUS_WIN32.exe 0x458a30. With its paused task
+// (0x458d23) only its waits, its move, its cells and its film stand still; the film's next part is due as the pause ends (0x459469).
+bool Image::stepMotionsEarly(int step, bool still) {
     const MotionFrame& frame = services().motion;
     const MotionRules& rules = services().motionRules;
     if (wait != 0.0f) {
-        wait = std::max(0.0f, wait - static_cast<float>(step));
+        if (!still) wait = std::max(0.0f, wait - static_cast<float>(step));
         return true;
     }
     if (delay != 0.0f) {
         if (wave.state == 1) wave.alpha = wave.from;
-        delay = std::max(0.0f, delay - static_cast<float>(step));
+        if (!still) delay = std::max(0.0f, delay - static_cast<float>(step));
         return true;
     }
-    stepMoveEarly(step);
-    if (!(list.next ? stepList() : stepCells())) return false;
+    stepMoveEarly(step, still);
+    if (list.next && still) list.until = frame.now;
+    else if (!(list.next ? stepList() : stepCells(still))) return false;
     stepPictureArcs(arc, frame, step, move[0], place[0], false);
     wave.runsWhileHeld = true;
     wave.step(frame, rules, step);
@@ -258,8 +261,8 @@ int Image::updateEarly() {
         cells.changed = 0.0;
         for (Arc& each : arc) each.cut();
     }
-    stepPictures();
-    if (!standsStill && !(world_.allStandStill && world_.allStandStill()) && !stepMotionsEarly(step)) return 0;
+    stepPictures(standsStill);
+    if (!stepMotionsEarly(step, standsStill)) return 0;
 
     if (scaleOff == 0) takeScaleNow();
     scale2.step(frame, rules);
