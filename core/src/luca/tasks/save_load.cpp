@@ -135,6 +135,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.pagesTop = 146, rules.turnMiddle = 401 + 20;
             rules.brokenPicture = 0xfa06, rules.numbersPicture = 0xfa53, rules.lightBoxPicture = 64038;
             rules.saveArrows = 0xfa52, rules.loadArrows = 0xfa31;
+            rules.onlySoundWithoutQuickSave = true;
             return rules;
         default:
             fail("Luca System: the save page of this game is not known");
@@ -423,6 +424,10 @@ void SaveLoad::startWithMode(int mode) {
     if (rules_.endsRunModes && parent() != &engine_.systemMenu()) engine_.script().stopSkippingForPage();
     if (mode == kQuickLoad) {
         const int quick = engine_.saveDataMan().quickLoad();
+        if (quick != 1 && rules_.onlySoundWithoutQuickSave) {
+            engine_.sound->system().play({.id = 5, .mode = -1});
+            return;
+        }
         if (quick != 1) {
             Dialog& dialog = engine_.dialog();
             dialog.ask(Dialog::kButton, text(quick == 2 ? FixedText::QuickSaveBroken : FixedText::NoQuickSave), -1, 0);

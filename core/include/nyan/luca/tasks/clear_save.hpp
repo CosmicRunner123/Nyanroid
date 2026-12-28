@@ -26,6 +26,9 @@ struct ClearSaveRules {
     // LITBUS_WIN32.exe 0x4995c0: false. No message is added to the way back, the voice is not stopped, the ways of running go
     // on, and no variable is changed.
     bool endsScenario = true;
+    // Its keys (0x4998d2 to 0x499aa5): the system menu, the log and one message back. It has no manual, the keys for the quick
+    // save do nothing, and the log always opens the same way.
+    bool fewKeys = false;
 };
 ClearSaveRules clearSaveRulesFor(LucaGame game);
 

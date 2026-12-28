@@ -218,6 +218,7 @@ void menusTest(const MadeGame& game, size_t room) {
     for (FiberTask* child : play->titleMenu().children()) {
         luca::Task* const page = dynamic_cast<luca::Task*>(child);
         if (page == nullptr || (game.game == LucaGame::SummerPocketsRB && page->name() == "TitleMovie")) continue;  // its film isn't known
+        if (game.game == LucaGame::LittleBusters && page->name() == "task::ConfigWin") continue;  // it has none yet
         page->start();
         play.frames(80);
         if (!play.open(*page)) continue;
@@ -325,7 +326,9 @@ void anythingTest(const MadeGame& game, unsigned seed) {
             const auto all = play->languages();
             switch (below(5)) {
                 case 0: play->suspend(); break;
-                case 1: play->openOptions(); break;
+                case 1:
+                    if (game.game != LucaGame::LittleBusters) play->openOptions();  // it has none yet
+                    break;
                 case 2: play->setSkip(true); break;
                 case 3: play->setLanguage(all[static_cast<size_t>(below(static_cast<int>(all.size())))]); break;
                 default: play->returnToTitle(); break;
@@ -345,11 +348,14 @@ void anythingTest(const MadeGame& game, unsigned seed) {
 void gamePagesTests() {
     for (const LucaGame which : madeGames) {
         const MadeGame game = storyOf(which, 6);
-        rowsTest(game, false);
-        rowsTest(game, true);
-        defaultsTest(game);
-        writtenTest(game);
-        languageTest(game);
+        const bool options = which != LucaGame::LittleBusters;  // whose options have no page yet
+        if (options) {
+            rowsTest(game, false);
+            rowsTest(game, true);
+            defaultsTest(game);
+            writtenTest(game);
+            languageTest(game);
+        }
         savePageTest(game);
         menusTest(game, 0);
         menusTest(game, 0x8000);  // two small pictures

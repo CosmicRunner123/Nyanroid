@@ -70,6 +70,7 @@ ClearSaveRules clearSaveRulesFor(LucaGame game) {
         case LucaGame::LittleBusters:
             rules.writerEndsNotice = true;  // 0x4afda0
             rules.endsScenario = false;
+            rules.fewKeys = true;
             break;
         default: break;  // Kanon.exe, LUNARiA.exe, AIR.exe; guess for LOOPERS.exe: as LUNARiA.exe, not checked in LOOPERS.exe
     }
@@ -209,11 +210,11 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
 
     // The system menu: its key, the mouse's button for it (0x140514e1c, 0x140514e20), a flick upwards.
     if (keys.isPressedAlone(Action::SystemMenu) || (options.rightClick == 0 && input.mouse.right.clicked()) ||
-        (options.wheelButton == 2 && input.mouse.middle.clicked()) || (input.pointers.flicksUp() && noKeyHeld)) {
+        (!rules_.fewKeys && options.wheelButton == 2 && input.mouse.middle.clicked()) || (input.pointers.flicksUp() && noKeyHeld)) {
         engine_.systemMenu().start();
         return Turn::GoOn;
     }
-    if (keys.isPressedAlone(Action::ButtonHelp)) {
+    if (!rules_.fewKeys && keys.isPressedAlone(Action::ButtonHelp)) {
         playMenuSound();
         engine_.manual().start();
         return Turn::GoOn;
@@ -221,13 +222,13 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
     if ((keys.isPressedAlone(Action::Log) || (input.pointers.flicksDown() && noKeyHeld)) && !tasks().anyTask(TaskRule::NoLog)) {
         playMenuSound();
         // False after the pad's Y and after a flick: the log comes down from above.
-        const bool withKey = !keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
+        const bool withKey = !rules_.fewKeys && !keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
         engine_.messageLog().open(withKey);
         return Turn::GoOn;
     }
     // Quick load: its key, or L if the options give it that: L of the keyboard's own table (Kanon.exe 0x141074044, unless
     // LanguageIndicator::nextLanguage() has used it up, 0x141074244).
-    if (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.codePressed(Keys::kCodeL))) {
+    if (!rules_.fewKeys && (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.codePressed(Keys::kCodeL)))) {
         if (engine_.saveLoad().startedWithParents() || tasks().anyTask(TaskRule::NoMenus) || script.variable(kNoQuickSaves) != 0 ||
             script.variable(kNoQuickSavesQuietly) != 0) {
             if (script.variable(kNoQuickSavesQuietly) == 0) refuse(FixedText::QuickLoadForbidden);
@@ -242,7 +243,7 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
         refuse(found == 2 ? FixedText::QuickSaveBroken : FixedText::NoQuickSave);
         return Turn::GoOn;
     }
-    if (keys.isPressedAlone(Action::QuickSave)) {
+    if (!rules_.fewKeys && keys.isPressedAlone(Action::QuickSave)) {
         refuse(FixedText::QuickSaveForbidden);
         return Turn::GoOn;
     }
@@ -250,7 +251,7 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
     // fastest rewinding (Keys::numberOf), so the second question is never true there; CARTAGRA.exe 0x14021316f, LUNARiA.exe
     // 0x1401aebb0 and AIR.exe 0x1401b5ca0 ask both.
     if (keys.isPressed(Action::RewindSwitch) && !keys.isHeld(Action::SkipWhileHeld)) askRewind(false);
-    if (keys.isPressed(Action::FastestRewindSwitch) && !keys.isHeld(Action::SkipWhileHeld)) askRewind(true);
+    if (!rules_.fewKeys && keys.isPressed(Action::FastestRewindSwitch) && !keys.isHeld(Action::SkipWhileHeld)) askRewind(true);
     if (!script.marks.canGoBack || script.variable(kNoWayBack) != 0 || !script.rewindBegins()) return Turn::GoOn;
     if (rules_.fastestRewindClock && keys.isPressed(Action::FastestRewindWhileHeld)) engine_.messageWin().restartRewindClock();
     if (keys.isPressed(Action::RewindSwitch)) keys.use(keys.of(Action::RewindSwitch) & keys.held);

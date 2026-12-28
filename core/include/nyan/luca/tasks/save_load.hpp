@@ -80,6 +80,7 @@ struct SaveLoadRules {
     // Where the exe has the names of its pictures: the numbers on the marks ("%d" is the screen's width) and the arrows that turn
     // the pages, for saving and for loading. They are read from the player's exe.
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;
+    bool onlySoundWithoutQuickSave = false;  // LITBUS_WIN32.exe 0x4a30f0: no box says that there is none or that it is broken
     int saveArrows = 0, loadArrows = 0;  // LOOPERS.exe: the arrows' numbers, as its plain data has no names for them
     // How the page is drawn, see save_load_draw.cpp.
     enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters } look = Look::Kanon;
