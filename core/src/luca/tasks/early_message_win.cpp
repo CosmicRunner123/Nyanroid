@@ -176,6 +176,16 @@ void EarlyMessageWin::show(const std::array<std::u16string, 3>& given) {
     textOnShow = true;
 }
 
+void EarlyMessageWin::showRemark(const std::array<std::u16string, 3>& given) {
+    toShow = given;
+    prepareText();
+    held = 0;
+    value20bc = value20c0 = 0;
+    state = kWhole;
+    textOnShow = true;
+    voice = 0;
+}
+
 // 0x4ae270.
 void EarlyMessageWin::prepareText() {
     Script& script = engine_.script();

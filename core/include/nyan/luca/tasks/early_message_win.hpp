@@ -38,6 +38,8 @@ public:
     void onSkipAsked() override {}
 
     void show(const std::array<std::u16string, 3>& texts) override;  // 0x4ae810
+    // A task's own words, there whole at once, in LITBUS_WIN32.exe: 0x4ae870.
+    void showRemark(const std::array<std::u16string, 3>& texts);
     void prepareText() override;                  // 0x4ae270
     bool close(int frames, bool withText) override;  // 0x4ae460
     void textsOff() override;                     // 0x4ae8d0(-1)

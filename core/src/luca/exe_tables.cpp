@@ -121,6 +121,8 @@ const std::vector<NamedExeTable>& allTables() {
         {"FieldPlacesAway", kFieldPlacesAway},
         {"FieldCells", kFieldCells},
         {"SculptureParts", kSculptureParts},
+        {"SculptureRoom", kSculptureRoom},
+        {"SculptureCuts", kSculptureCuts},
         {"SculptureChances", kSculptureChances},
         {"ResultHeights", kResultHeights},
         {"MazeGrounds", kMazeGrounds},

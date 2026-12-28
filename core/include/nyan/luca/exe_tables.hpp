@@ -88,6 +88,8 @@ constexpr ExeTable kFieldPlacesHome{0x88edc0, "ii", 9};
 constexpr ExeTable kFieldPlacesAway{0x88f070, "ii", 9};
 constexpr ExeTable kFieldCells{0x805268, "ii", 9};           // column and row of a position, -1 = none
 constexpr ExeTable kSculptureParts{0x8052b0, "iiiiiiiiii", 60};  // three kinds of twenty; class, needs, wanted, cut, x, y
+constexpr ExeTable kSculptureRoom{0x896774, "i", 77};         // rows of piece, right, down, ended by -1: what moves for a new piece. 0x5913f0
+constexpr ExeTable kSculptureCuts{0x8968a8, "h", 60};         // the pieces on their sheet
 constexpr ExeTable kSculptureChances{0x7a91c0, "i", 4};
 constexpr ExeTable kResultHeights{0x7a92d4, "i", 24};         // five for each result, four for the last
 

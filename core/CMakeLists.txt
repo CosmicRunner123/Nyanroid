@@ -289,6 +289,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/litbus_letters.cpp
   src/luca/tasks/litbus_match.cpp
   src/luca/tasks/litbus_meeting.cpp
+  src/luca/tasks/litbus_sculptures.cpp
   src/luca/tasks/little_busters_games.cpp
   src/luca/tasks/moji269.cpp
   src/luca/tasks/moji414.cpp
