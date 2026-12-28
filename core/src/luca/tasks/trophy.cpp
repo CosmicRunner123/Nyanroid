@@ -15,6 +15,7 @@ TrophyRules trophyRulesFor(LucaGame game) {
         case LucaGame::Cartagra: return {21};
         case LucaGame::Lunaria: return {14};
         case LucaGame::Air: return {15};
+        case LucaGame::LittleBusters: return {28, false};
         default: return {};  // LOOPERS.exe, SummerPocketsRB.exe: the number stands in code that can't be read
     }
 }
@@ -33,8 +34,9 @@ bool Trophy::mark(int trophy) {
 }
 
 void Trophy::give(int trophy) {
+    if (!rules_.lastGivesFirst && trophy == 0) return;
     if (mark(trophy)) tell(trophy);
-    if (rules_.count == 0) return;
+    if (rules_.count == 0 || !rules_.lastGivesFirst) return;
     for (int other = 1; other < rules_.count; ++other) {
         if (!given(other)) return;
     }

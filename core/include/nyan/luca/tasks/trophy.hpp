@@ -19,6 +19,7 @@ struct TrophyRules {
     // How many there are; 0 comes by itself with the last of the others. INIT: Kanon.exe 0x1402d4940, CARTAGRA.exe 0x140337d90,
     // LUNARiA.exe 0x1402b6190, AIR.exe 0x1402d3c70. 0 = not known: any number is taken, and none comes by itself.
     int count = 0;
+    bool lastGivesFirst = true;  // not so in LITBUS_WIN32.exe (0x60b610, 0x60b870), whose numbers begin with 1
 };
 TrophyRules trophyRulesFor(LucaGame game);
 
