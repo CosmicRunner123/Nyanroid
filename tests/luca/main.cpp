@@ -50,6 +50,7 @@ void titleSpecksTests();
 void titleTextTests();
 void voiceAdjustTests();
 void snowKanonTests();
+void litbusEffectsTests();
 void siglusTests();
 void selectWinTests();
 void gameStoryTests();
@@ -116,6 +117,7 @@ constexpr Area kAreas[] = {
     {"titleText", luca_tests::titleTextTests},
     {"voiceAdjust", luca_tests::voiceAdjustTests},
     {"snowKanon", luca_tests::snowKanonTests},
+    {"litbusEffects", luca_tests::litbusEffectsTests},
     {"siglus", luca_tests::siglusTests},
     {"extraEarly", luca_tests::extraEarlyTests},
     {"ownPictures", luca_tests::ownPicturesTests},

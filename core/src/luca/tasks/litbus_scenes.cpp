@@ -42,7 +42,7 @@ void LitbusHeart::startFromScript(ScriptVm& script) {
         if (!startedWithParents()) return;
         if (jumping()) return end();
         // The beat that goes on ends with the one there is.
-        script.running = false;
+        holdFrom(script);
         kind_ -= 2;
         return;
     }
@@ -318,8 +318,9 @@ void LitbusNoise2513::listFiles(FileList& list) {
     list.add(FileKind::Effects, 0x30d59);
 }
 
+void LitbusNoise2513::resetFields() { noise_ = nullptr; }
+
 void LitbusNoise2513::main() {
-    noise_ = nullptr;
     Image& last = open(list_, 0x650b);
     for (size_t i = 0; i < noises_.size(); ++i) noises_[i] = &open(list_, kNoises + static_cast<int>(i));
     noise_ = &list_.add(*noises_[0]);

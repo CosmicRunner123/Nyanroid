@@ -67,6 +67,7 @@ void LitbusRoll::onStart() {
     Keys& keys = engine_.input->keys;
     keys.use(keys.held & (keys.of(Action::SkipWhileHeld) | bit(Key::Ctrl)));
     slept_ = false;
+    cover_.switchOff();  // the exe keeps it, so a roll that was cut short once stays covered until the game is started again
 }
 
 void LitbusRoll::silence() {
@@ -411,6 +412,12 @@ void LitbusLineRoll::onEnd() {
     goOn();
     stopMusic(0);
     giveBack();
+}
+
+void LitbusLineRoll::resetFields() {
+    pages_.clear();
+    mark_ = nullptr;
+    slots_ = {};
 }
 
 void LitbusLineRoll::prepareDraw() {
@@ -870,6 +877,422 @@ void LitbusChapterEnd::afterFibers() { languageKeyFocused(); }
 
 void LitbusChapterEnd::draw(DrawStep drawStep) {
     if (drawStep == DrawStep::Scene) list_.draw();
+}
+
+// ---- ED05 -----------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr int kLastSong = 100068, kLastSound = 200018;
+constexpr int kLastFirst = 25091;  // its pictures, one behind the other
+constexpr int kPicMeadow = kLastFirst, kPicSky = kLastFirst + 1, kPicEnd = kLastFirst + 2, kPicEndOver = kLastFirst + 3, kPicFrame = kLastFirst + 4,
+              kPicShows = kLastFirst + 5, kPicStill = kLastFirst + 12, kPicBehind = kLastFirst + 13, kPicSheet = kLastFirst + 14,
+              kPicSwing = kLastFirst + 16, kPicLeaf = kLastFirst + 19, kPicCredits = kLastFirst + 20, kPicWords = 25135, kPicOtherWords = 25153;
+constexpr int kLastPictures = 80;
+constexpr int kLeafSize = 24;
+constexpr double kDegree = std::numbers::pi / 180.0;
+
+struct Span {
+    int from, to;
+};
+// The song's words and the credits in ms: 0x567510 computes them from the bars.
+constexpr std::array<Span, 18> kWordTimes{{{21787, 32015}, {32015, 42243}, {42243, 52471}, {52471, 61421}, {61421, 66535}, {66535, 71649},
+                                           {71649, 81877}, {81877, 92105}, {92105, 102333}, {103611, 108725}, {108725, 116396}, {116396, 121510},
+                                           {121510, 131738}, {150916, 156030}, {156030, 161144}, {161144, 171372}, {171372, 181600}, {181600, 191828}}};
+constexpr std::array<Span, 12> kCreditTimes{{{21787, 32015}, {32015, 42243}, {42243, 52471}, {52471, 62699}, {103611, 115756}, {115756, 126902},
+                                             {126902, 138048}, {138048, 149194}, {196106, 202777}, {202777, 209448}, {209448, 216119}, {216119, 999999999}}};
+// Which way each picture slides: across 0x7a27b0, down 0x7a2790.
+constexpr std::array<int, 7> kAcross{-1, 0, 1, -1, 1, 0, 0}, kDown{0, -1, 0, 0, 0, 1, -1};
+constexpr std::array<int, 4> kCutTimes{0, 4000, 9000, 14000};  // 0x7a2770
+
+struct Swing {
+    int picture, x, y;
+    float part;      // when it comes, of the way to the next state
+    float aside;     // and how far it goes to the side meanwhile
+    bool other;      // turns the other way
+};
+constexpr std::array<Swing, 3> kSwings{{{kPicSwing + 1, 360, 362, 0.0f, 0.0f, false}, {kPicSwing, 120, 265, 0.25f, 60.0f, true}, {kPicSwing + 2, 400, 208, 0.5f, -60.0f, false}}};
+
+}  // namespace
+
+LitbusLastRoll::LitbusLastRoll(Engine& engine) : LitbusRoll(engine), list_(engine), over_(engine), random_(seedNow()) { leafAlpha_.skips = white_.skips = true; }
+
+int LitbusLastRoll::beat(int number) { return kFirstBeat + number * kBeat - (number > 18 ? kBeat / 2 : 0); }
+
+void LitbusLastRoll::listFiles(FileList& list) {
+    for (int i = 0; i < kLastPictures; ++i) list.add(FileKind::Images, kLastFirst + i);
+    list.add(FileKind::Music, kLastSong);
+    list.add(FileKind::Effects, kLastSound);
+}
+
+void LitbusLastRoll::startFromScript(ScriptVm&) {
+    if (!startedWithParents()) start();
+    hold();
+}
+
+void LitbusLastRoll::onStart() {
+    LitbusRoll::onStart();
+    plays_ = false;
+}
+
+void LitbusLastRoll::begin(Leaf& leaf) {
+    leaf.speed = real(height) * 1000.0f / 600.0f * 60.0f / 3000.0f / 3.0f;
+    leaf.size = real(random_.next() % 501 + 500) / 1000.0f;
+    goFrom(leaf, static_cast<int>(random_.next() % 70) + 190);
+    leaf.x = real(random_.next() % static_cast<uint32_t>(width + 1));
+    leaf.y = real(random_.next() % static_cast<uint32_t>(height + 1));
+    leaf.falls = true;
+    leaf.since = milliseconds();
+    leaf.alpha.put(255);
+    leaf.alpha.rise(60);
+}
+
+void LitbusLastRoll::goFrom(Leaf& leaf, int degrees) {
+    const float speed = leaf.speed * leaf.size;
+    leaf.angle = static_cast<float>(degrees * kDegree);
+    leaf.byX = std::cos(leaf.angle) * speed;
+    leaf.byY = -(std::sin(leaf.angle) * speed);
+}
+
+void LitbusLastRoll::draw(Leaf& leaf, int alpha) {
+    if (!leaf.falls) return;
+    const int64_t now = milliseconds();
+    if (now < leaf.since) return;
+    const float size = leaf.size * real(kLeafSize) * 0.8f;
+    const float sway = static_cast<float>(std::sin(static_cast<double>(real(static_cast<int>(now - leaf.since) * 2) * kPi / 10000.0f))) * 24.0f * leaf.size;
+    const float across = leaf.angle + kPi / 2;
+    leafSheet_->setSource(0.0f, 0.0f, kLeafSize, kLeafSize);  // the exe never shows another of its cells
+    leafSheet_->width = leafSheet_->height = size;
+    leafSheet_->setPlace(std::cos(across) * sway + leaf.x - size * 0.5f, std::sin(across) * sway + leaf.y - size * 0.5f);
+    leafSheet_->drawPlain(std::min(valueOf(leaf.alpha) * alpha / 255, 255));
+    leaf.x += leaf.byX;
+    leaf.y += leaf.byY;
+    if (leaf.byY <= 0.0f ? 0.0f <= leaf.y - size * 0.5f : leaf.y + size * 0.5f < real(height)) return;
+    // A new one, from above or from the right.
+    const int from = static_cast<int>(random_.next() % static_cast<uint32_t>(width + height + 1));
+    if (from < width) {
+        leaf.x = real(from), leaf.y = 0.0f;
+        goFrom(leaf, 260 - static_cast<int>(random_.next() % 35));
+    } else {
+        leaf.x = real(width), leaf.y = real(from - width);
+        goFrom(leaf, 200 + static_cast<int>(random_.next() % 25));
+    }
+    leaf.since = now;
+    leaf.size = real(random_.next() % 501 + 500) / 1000.0f;
+}
+
+void LitbusLastRoll::changePicture() {
+    Image*& shows = shows_[0];
+    if (shows->stateNow() == -1) return;
+    before_->refer(*shows);
+    before_->copyMotion(*shows);
+    before_->visible = true;
+    before_->fadeOut(kFade);
+    before_->smooth = 1;
+    std::swap(shows_[0], shows_[1]);
+    if (shows_[0]->visible) shows_[0]->hide();
+}
+
+void LitbusLastRoll::slideUp(Image& image, int fromMs, int toMs) {
+    image.setPlace(0, height - image.canvasHeight());
+    slideY(image, 0, framesOf(toMs - fromMs));
+    image.smooth = 1;
+}
+
+void LitbusLastRoll::swingIn(size_t number, double since) {
+    const Swing& swing = kSwings[number];
+    Image& image = *swings_[number];
+    if (!image.visible) {
+        take(image, swing.picture);
+        showAs(image, 0, 0, 0);
+        image.setCentre(149.0f, 198.0f);
+        image.setPlace(swing.x, 966);
+        slideY(image, swing.y, 180);
+        image.move[0].kind = 2;
+        image.smooth = 1;  // (The exe draws it here, too, while it is still below the screen: it must have meant a fade.)
+    }
+    if (since >= 3000.0) return;
+    const float part = std::fabs(static_cast<float>(std::sin(since * std::numbers::pi / 6000.0)));
+    if (swing.aside != 0.0f) image.place[2].x.put(part * swing.aside);
+    image.turn[2].set(swing.other ? 45.0f - part * 45.0f : part * 45.0f - 45.0f, 0.0f, 0.0f, 0);
+}
+
+void LitbusLastRoll::drift() {
+    for (Image* image : swings_)
+        if (isThere(*image) && !slides(*image)) image->place[0].y.put(image->place[0].y.value() + 0.35f);
+}
+
+void LitbusLastRoll::cutOut(int number) {
+    struct Cut {
+        size_t sheet;
+        std::array<int, 4> source;
+        int right, bottom;    // where it begins: at the left and top edge, or as far right and down as it reaches (1)
+        int toRight, toBottom, frames;
+    };
+    constexpr std::array<Cut, 4> kCuts{{{0, {1482, 0, 1333, 925}, 0, 1, 1, 0, 300},
+                                        {0, {533, 0, 1552, 1090}, 0, 0, 0, 1, 450},
+                                        {1, {1240, 66, 1546, 906}, 1, 1, 0, 0, 400},
+                                        {1, {466, 317, 1546, 906}, 1, 1, 0, 0, 500}}};
+    if (number > 0) cuts_[static_cast<size_t>(number - 1)]->fadeOut(30);
+    const Cut& cut = kCuts[static_cast<size_t>(number)];
+    ImageRef& image = *cuts_[static_cast<size_t>(number)];
+    image.refer(*sheets_[cut.sheet]);
+    image.setSource(real(cut.source[0]), real(cut.source[1]), real(cut.source[2]), real(cut.source[3]));
+    showAs(image, 0, 0, 0);
+    const int right = width - static_cast<int>(image.width), bottom = height - static_cast<int>(image.height);
+    image.setPlace(cut.right * right, cut.bottom * bottom);
+    image.moveSlotTo(0, real(cut.toRight * right), real(cut.toBottom * bottom), cut.frames, 0);
+}
+
+void LitbusLastRoll::step() {
+    constexpr int kShrinksAt = 17722;
+    const int meadow = beat(0), pictures = beat(8), sky = beat(16), swings = beat(22), cuts = beat(26), ending = beat(34), over = beat(38);
+    Image*& shows = shows_[0];
+    switch (state_) {
+        case 0:
+            if (at_ < meadow - 1000) return;
+            engine_.messageWin().end();
+            white_.fall(kFade);
+            take(*shows, kPicMeadow);
+            showAs(*shows, 0, 0, 0);
+            slideUp(*shows, meadow - 1000, pictures);
+            for (Leaf& leaf : leaves_) begin(leaf);
+            leafAlpha_.put(255);
+            break;
+        case 1:
+            if (at_ < pictures) return;
+            leafAlpha_.fall(kFade);
+            break;
+        case 2:
+            count_ = 0;
+            take(*front_, kPicFrame);
+            front_->setPlace(0, 0);
+            showAs(*front_, kFade, 0, 0);
+            break;
+        case 3: {
+            if (at_ < pictures + count_ * kBeat) return;
+            const auto number = static_cast<size_t>(count_);
+            if (number >= kAcross.size()) break;
+            changePicture();
+            Image& image = *shows;
+            take(image, kPicShows + count_);
+            image.smooth = 1;
+            image.setPlace(0, 0);
+            showAs(image, 0, 0, 0);
+            const int right = width - image.canvasWidth(), bottom = height - image.canvasHeight();
+            if (kAcross[number] < 0) image.setPlace(right, 0), slideX(image, 0, 366);
+            if (kAcross[number] > 0) slideX(image, right, 366);
+            if (kDown[number] < 0) image.setPlace(0, bottom), slideY(image, 0, 486);
+            if (kDown[number] > 0) slideY(image, bottom, 486);
+            ++count_;
+            return;
+        }
+        case 4:
+            if (at_ < sky - 3000) return;
+            if (front_->visible && !front_->fadesOut()) front_->fadeOut(kFade);
+            changePicture();
+            leafAlpha_.rise(kFade);
+            take(*shows, kPicSky);
+            showAs(*shows, 0, 0, 0);
+            slideUp(*shows, sky - 1000, swings);
+            break;
+        case 5:
+            if (at_ < swings - 1000) return;
+            before_->refer(*shows);
+            before_->copyMotion(*shows);
+            showAs(*before_, 0, 0, 0);
+            before_->fadeOut(kFade);
+            if (shows->visible) shows->hide();
+            showAs(*still_, 0, 0, 0);
+            still_->setPlace(0, 0);
+            leafAlpha_.fall(kFade);
+            count_ = 0;
+            break;
+        case 6:
+            for (size_t i = 0; i < kSwings.size(); ++i) {
+                const double since = at_ - (swings + static_cast<int>(real(cuts - swings) * kSwings[i].part));
+                if (since >= 0.0) swingIn(i, since);
+            }
+            drift();
+            if (at_ < cuts - 1000) return;
+            white_.rise(kFade);
+            break;
+        case 7:
+            drift();
+            if (at_ < cuts) return;
+            white_.fall(kFade);
+            shows->hide();
+            still_->hide();
+            for (Image* image : swings_) image->hide();
+            count_ = 0;
+            take(*front_, kPicBehind);
+            front_->setPlace(0, 0);
+            showAs(*front_, 0, 0, 0);
+            break;
+        case 8:
+            if (at_ < cuts - 1278 + kCutTimes[static_cast<size_t>(count_)]) return;
+            cutOut(count_);
+            if (++count_ < static_cast<int>(kCutTimes.size())) return;
+            break;
+        case 9:
+            if (at_ < cuts + kShrinksAt) return;
+            if (cuts_[3]->visible && !cuts_[3]->fadesOut()) cuts_[3]->fadeOut(kFade);
+            shrinks_->refer(*sheets_[1]);
+            shrinks_->setPlace(-576, -326);
+            shrunk_ = 1.0f;
+            break;
+        case 10: {
+            const int since = cuts + kShrinksAt, length = ending - since - 4278;
+            shrunk_ = real(static_cast<int>(length - (at_ - since))) / real(length);
+            if (at_ < since + length) return;
+            if (!changes(white_)) white_.put(255), white_.rise(360);
+            break;
+        }
+        case 11:
+            if (changes(white_)) return;
+            shrinks_->drop();
+            front_->hide();
+            white_.put(0);
+            break;
+        case 12: {
+            if (at_ < ending) return;
+            Image& last = *shows_[1];
+            const int frames = framesOf(over - ending);
+            take(*shows, kPicEnd);
+            showAs(*shows, 180, 0, 0);
+            shows->setPlace(0, height - last.canvasHeight());  // (the exe takes the other one's height, of the picture before)
+            slideY(*shows, 0, frames);
+            take(last, kPicEndOver);
+            showAs(last, 600, 0, 0);
+            last.alpha.delay = real(frames - 300);
+            last.setPlace(0, height - shows->canvasHeight());
+            slideY(last, 0, frames);
+            leafAlpha_.rise(180);
+            break;
+        }
+        case 13:
+            if (changes(leafAlpha_)) return;
+            leafAlpha_.fall(180);
+            leafAlpha_.delay = 420.0f;
+            break;
+        case 14:
+            if (at_ < 223004.0) return;
+            stopMusic(0);
+            playSystemSound(kLastSound);
+            break;
+        case 15:
+            if (at_ < 228004.0) return;
+            white_.put(255);
+            white_.rise(kFadeAtEnd);
+            if (title_->visible && !title_->fadesOut()) title_->fadeOut(kFadeAtEnd);
+            break;
+        default: return;
+    }
+    ++state_;
+}
+
+void LitbusLastRoll::main() {
+    silence();
+    for (Image*& image : shows_) image = &list_.add();
+    still_ = &open(list_, kPicStill);
+    for (Image*& image : swings_) image = &list_.add();
+    before_ = &list_.addRef();
+    for (size_t i = 0; i < sheets_.size(); ++i) sheets_[i] = &open(list_, kPicSheet + static_cast<int>(i));
+    for (ImageRef*& image : cuts_) image = &list_.addRef();
+    shrinks_ = &list_.addRef();
+    front_ = &list_.add();
+    for (Image*& image : lines_) image = &over_.add();
+    title_ = &over_.add();
+    leafSheet_ = &open(list_, kPicLeaf);
+    state_ = count_ = line_ = credit_ = 0;
+    lineShown_ = creditShown_ = false;
+    at_ = 0.0;
+    white_.put(0);
+    shown_ = true;
+    LitbusRoll::begin(kLastSong);
+    white_.put(255);
+    white_.rise(kBeginning);
+    const double startedAt = engine_.clock->now();
+    plays_ = true;
+    for (bool first = true; goesOn(first);) {
+        const SoundChannel& music = engine_.sound->music();
+        at_ = music.busy() && withSong_ ? std::max(music.position(), 0.0) : engine_.clock->now() - startedAt;
+        step();
+        if (state_ > 15 && !changes(white_)) break;
+    }
+    engine_.sound->system().stop(kFade);
+    while (engine_.sound->music().busy()) Fiber::yield();
+    while (!hurried() && changes(cover_)) Fiber::yield();
+    closing(over_, nullptr);
+    engine_.messageWin().end();
+    engine_.messageWin().start();
+    plays_ = false;
+    goOn();
+    giveBack();
+}
+
+void LitbusLastRoll::words() {
+    const auto line = static_cast<size_t>(line_);
+    if (line < kWordTimes.size()) {
+        // Both are there, or neither: not in the task's own fiber, so there is no waiting.
+        if (!lineShown_ && at_ >= kWordTimes[line].from - 1000 && lines_[0]->open(kPicWords + line_) &&
+            (!english() || lines_[1]->open(kPicOtherWords + line_))) {
+            for (size_t i = 0; i < (english() ? 2u : 1u); ++i) {
+                lines_[i]->setPlace((width - 768) / 2, height - (english() && i == 0 ? 70 : 40));
+                showAs(*lines_[i], 30, 0, 0);
+            }
+            lineShown_ = true;
+        }
+        if (lineShown_ && at_ >= kWordTimes[line].to - 1500) {
+            if (lines_[0]->visible && !lines_[0]->fadesOut()) lines_[0]->fadeOut(30);
+            if (english()) lines_[1]->fadeOut(30);
+            ++line_;
+            lineShown_ = false;
+        }
+    }
+    const auto credit = static_cast<size_t>(credit_);
+    if (credit < kCreditTimes.size()) {
+        if (!creditShown_ && at_ >= kCreditTimes[credit].from - 1000 && title_->open(kPicCredits + 2 * credit_)) {
+            showAs(*title_, 30, 0, 0);
+            creditShown_ = true;
+        }
+        if (creditShown_ && at_ >= kCreditTimes[credit].to - 1500) {
+            if (title_->visible && !title_->fadesOut()) title_->fadeOut(30);
+            ++credit_;
+            creditShown_ = false;
+        }
+    }
+}
+
+void LitbusLastRoll::afterFibers() {
+    LitbusRoll::afterFibers();
+    if (plays_) words();
+}
+
+void LitbusLastRoll::draw(DrawStep drawStep) {
+    switch (drawStep) {
+        case DrawStep::Scene: plate(kWhite, 255); break;
+        case DrawStep::SceneOver: {
+            if (!shown_) return;
+            if (shrinks_->stateNow() != -1) {
+                // From twice the screen and more down to the screen itself.
+                const float w = real(width), h = real(height);
+                const auto between = [this](float from, float to) { return (from - to) * shrunk_ + to; };
+                const float left = between(-576.0f, 0.0f), top = between(-326.0f, 0.0f), right = between(1536.0f, w), bottom = between(871.0f, h);
+                shrinks_->drawCorners(255, {left, top, 0.0f, right, top, 0.0f, left, bottom, 0.0f, right, bottom, 0.0f}, false);
+            }
+            list_.draw();
+            if (const int alpha = valueOf(leafAlpha_); stateOf(leafAlpha_) != Fader<int>::Off)
+                for (Leaf& leaf : leaves_) draw(leaf, alpha);
+            break;
+        }
+        case DrawStep::Popup:
+            if (const int alpha = valueOf(white_); alpha != 0) plate(kWhite, std::min(alpha, 255));
+            if (shown_) over_.draw();
+            if (const int alpha = valueOf(cover_); alpha != 0) plate(kWhite, std::min(alpha, 255));
+            break;
+        default: break;
+    }
 }
 
 }  // namespace nyan::luca

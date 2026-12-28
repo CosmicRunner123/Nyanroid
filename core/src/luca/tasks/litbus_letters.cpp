@@ -53,8 +53,8 @@ LitbusMoji::LitbusMoji(Engine& engine) : LitbusEffect(engine), list_(engine) {
 
 void LitbusMoji::onStart() {
     openStep_ = 0;
-    first_ = &list_.addRef();
-    second_ = &list_.addRef();
+    first_ = &list_.add();
+    second_ = &list_.add();
 }
 
 void LitbusMoji::resetFields() {
@@ -73,7 +73,7 @@ void LitbusMoji::startFromScript(ScriptVm& vm) {
         if (number == 0) end();
         return;
     }
-    vm.running = false;
+    holdFrom(vm);
     if (number == 0) {
         if (!startedWithParents()) goOn();
         else ms_ = run == 2 ? -ms : ms;
@@ -108,10 +108,13 @@ void LitbusMoji::showRows(Image& image, int frames, int rowMs) {
     image.setCells(image.canvasWidth(), rowHeight(image), 0, kRows - 1, rowMs, false);
 }
 
+// The exe opens a picture whose file has been read at once.
+bool LitbusMoji::opened(Image& image) const { return image.stateNow() != -1 || image.open(number_ * 2 + kTextPictures); }
+
 bool LitbusMoji::onOpen() {
     const auto off = [&] { return plate_.state == Fader<int>::Off || (plate_.state == Fader<int>::Rising && plate_.delay != 0.0f); };
     if (openStep_ == 0) {
-        if (files.wait(*engine_.loader)) return true;
+        if (files.wait(*engine_.loader) || !opened(*first_)) return true;
         followSkipping(list_);
         const int frames = framesOf(ms_);
         if (hurried()) {
@@ -176,6 +179,7 @@ bool LitbusMoji::onContinue() {
         if (plateAlpha_ != 0) plate_.fall(cut ? 0 : frames);
         return Task::goOn();
     }
+    if (!opened(*second_)) return true;
     if (hurried()) {
         showAs(*second_, 0, 0, 0);
         showLastRow(*second_);
@@ -223,7 +227,7 @@ LitbusMojiKm::LitbusMojiKm(Engine& engine) : LitbusEffect(engine), list_(engine)
 
 void LitbusMojiKm::onStart() {
     last_ = openStep_ = 0;
-    for (Image*& line : lines_) line = &list_.addRef();
+    for (Image*& line : lines_) line = &list_.add();
 }
 
 void LitbusMojiKm::resetFields() {
@@ -243,7 +247,7 @@ void LitbusMojiKm::startFromScript(ScriptVm& vm) {
         if (startedWithParents()) end();
         return;
     }
-    vm.running = false;
+    holdFrom(vm);
     if (number == 0) {
         if (startedWithParents()) ms_ = ms;
         else goOn();
@@ -275,7 +279,7 @@ bool LitbusMojiKm::onOpen() {
     Image& line = *lines_[0];
     if (openStep_ == 0) {
         if (files.wait(*engine_.loader)) return true;
-        line.open(number_ * 2 + kTextPictures);
+        if (!line.open(number_ * 2 + kTextPictures)) return true;
         followSkipping(list_);
         const int y = (engine_.height - 64) / 2 - below_ * kLineHeight / 2;
         if (hurried()) {
@@ -319,7 +323,7 @@ bool LitbusMojiKm::onContinue() {
         if (files.wait(*engine_.loader)) return true;
         const auto at = static_cast<size_t>(last_);
         Image& line = *lines_[at];
-        line.open(number_ * 2 + kTextPictures);
+        if (!line.open(number_ * 2 + kTextPictures)) return true;
         const auto below = [&](size_t i) { return static_cast<int>(lines_[i - 1]->place[0].y.value()) + kLineHeight; };
         if (hurried()) {
             for (size_t i = 0; i < at; ++i) {
@@ -374,7 +378,7 @@ void LitbusMojiKm9510::startFromScript(ScriptVm& vm) {
     OperandReader& operands = operandsOf(vm);
     const int text = operands.i16(), number = operands.s8();
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (number == 0) return;
     kind_ = text;
     number_ = number;
@@ -385,7 +389,7 @@ void LitbusMojiKm9510::startFromScript(ScriptVm& vm) {
 
 void LitbusMojiKm9510::main() {
     followSkipping(list_);
-    Image& text = list_.addRef();
+    Image& text = list_.add();
     if (kind_ == 2) text.open(number_ * 2 + 0x6299);
     if (kind_ == 0) text.open(number_ * 2 + 0x6287);
     const bool cut = hurried();
@@ -427,7 +431,7 @@ void LitbusMojiKm951003::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
     text_ = operandsOf(vm).i16();
     if (!startedWithParents()) start();
-    vm.running = false;  // 0x554d20, its slot 12
+    holdFrom(vm);  // 0x554d20, its slot 12
 }
 
 void LitbusMojiKm951003::listFiles(FileList& list) {
@@ -494,7 +498,7 @@ void LitbusMojiSs::startFromScript(ScriptVm& vm) {
     in_ = framesOf(operands.i16());
     hold_ = framesOf(operands.i16());
     out_ = framesOf(operands.i16());
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) start();
 }
 
@@ -570,7 +574,7 @@ LitbusMojiSsKuro::LitbusMojiSsKuro(Engine& engine) : LitbusEffect(engine), list_
 
 void LitbusMojiSsKuro::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) start();
 }
 
@@ -621,7 +625,7 @@ LitbusMojiSsKuro2::LitbusMojiSsKuro2(Engine& engine) : LitbusEffect(engine), lis
 
 void LitbusMojiSsKuro2::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) {
         cut_ = false;
         part_ = 0;
@@ -688,7 +692,7 @@ LitbusMojiYk::LitbusMojiYk(Engine& engine) : LitbusEffect(engine), list_(engine)
 
 void LitbusMojiYk::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) start();
 }
 
@@ -783,7 +787,7 @@ void LitbusTnr::onStart() {
 
 // i16: 0 begins the page, below 0 ends it, else the line that comes; i16 is not used; u16 its voice.
 void LitbusTnr::startFromScript(ScriptVm& vm) {
-    vm.running = false;
+    holdFrom(vm);
     OperandReader& operands = operandsOf(vm);
     const int number = operands.i16();
     operands.i16();
@@ -817,6 +821,7 @@ void LitbusTnr::startFromScript(ScriptVm& vm) {
     files.add(FileKind::Images, number * 2 + 0x63e4);
     if (voice_ != 0) files.add(FileKind::Voices, voice_);
     step = 1;
+    files.complete(*engine_.loader);
     files.request(*engine_.loader);
 }
 
@@ -837,8 +842,9 @@ bool LitbusTnr::onContinue() {
     SoundChannel& voice = engine_.sound->voice(0);
     if (step == 1) {
         if (files.wait(*engine_.loader)) return true;
-        Image& line = open(list_, number_ * 2 + 0x63e4);
-        lines_[at] = &line;
+        if (!lines_[at]) lines_[at] = &list_.add();
+        Image& line = *lines_[at];
+        if (!line.open(number_ * 2 + 0x63e4)) return true;
         if (cutShort()) showAs(line, 0, 0, 0);
         else if (line_ == 5) showAs(line, 15, 0, 0);
         else showAs(line, line.canvasHeight() / 32 * 10, 5, 64);

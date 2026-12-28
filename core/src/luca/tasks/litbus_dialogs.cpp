@@ -41,7 +41,7 @@ LitbusCalender::LitbusCalender(Engine& engine) : LitbusEffect(engine), list_(eng
 void LitbusCalender::startFromScript(ScriptVm& script) {
     if (jumping()) return;
     hurry_ = this->script().marks.runMode != 0;
-    script.running = false;
+    holdFrom(script);
     if (!startedWithParents()) start();
 }
 

@@ -26,17 +26,12 @@ constexpr float kPi = std::numbers::pi_v<float>;
 
 float real(int value) { return static_cast<float>(value); }
 
-// The exe's come from the machine's performance counter; 0 would give nothing but zeros.
-uint32_t seedNow(const Engine& engine) {
-    return static_cast<uint32_t>(static_cast<int64_t>(engine.clock->time().milliseconds() * 10000.0)) | 1;
-}
-
 }  // namespace
 
 // ---- cWorldAnihilation
 
 LitbusWorldAnihilation::LitbusWorldAnihilation(Engine& engine)
-    : LitbusStateEffect(engine), list_(engine), random_(seedNow(engine)) {
+    : LitbusStateEffect(engine), list_(engine), random_(seedNow()) {
     rule(TaskRule::OldPictureMoves) = true;
     white_.skips = there_.skips = true;
     kinds_[0].cells = 3;
@@ -615,7 +610,7 @@ constexpr std::array<WaterScene, 5> kWaterScenes{{{2000, kRings0}, {3600, kRings
 
 }  // namespace
 
-LitbusHamon::LitbusHamon(Engine& engine) : LitbusEffect(engine), list_(engine), rings_(10), flight_(seedNow(engine)) {
+LitbusHamon::LitbusHamon(Engine& engine) : LitbusEffect(engine), list_(engine), rings_(10), flight_(seedNow()) {
     black_.skips = white_.skips = true;
 }
 

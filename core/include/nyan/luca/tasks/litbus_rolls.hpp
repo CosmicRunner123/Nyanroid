@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "nyan/luca/image_list.hpp"
+#include "nyan/luca/random.hpp"
 #include "nyan/luca/tasks/litbus_effect.hpp"
 
 namespace nyan::luca {
@@ -88,6 +89,7 @@ public:
     void main() override;         // 0x560d00
     void draw(DrawStep step) override;  // 0x561df0
     void onEnd() override;              // 0x561e60
+    void resetFields() override;        // the pictures are gone: prepareDraw() of the next time comes before they are there again
 
     // Where a line stands on its page, and how high it is.
     struct Line {
@@ -194,6 +196,66 @@ private:
     ImageList list_;     // +0xa58
     int32_t line_ = 0;   // +0xb34
     int32_t wait_ = 0;   // +0xb44: frames
+};
+
+// The last one: a film made of pictures that move, with the words of the song below them. Its clock is the song's position in ms.
+// class cED05.
+class LitbusLastRoll final : public LitbusRoll {
+public:
+    explicit LitbusLastRoll(Engine& engine);
+    void listFiles(FileList& list) override;  // 0x567a90
+    void startFromScript(ScriptVm& script) override;  // 0x567a40
+    void onStart() override;                  // 0x567b30
+    void main() override;                     // 0x567cb0
+    void afterFibers() override;              // 0x567b90, 0x569d20
+    void draw(DrawStep step) override;        // 0x56a0f0
+
+    static constexpr int kBeat = 5114, kFirstBeat = 21787;  // ms
+    static int beat(int number);              // where each of the 41 bars begins: filled in 0x567510
+
+private:
+    // One leaf that falls from the right to the left: a part of 0xe0 bytes, 0x56a4b0.
+    struct Leaf {
+        bool falls = false;
+        float x = 0.0f, y = 0.0f, byX = 0.0f, byY = 0.0f;
+        float angle = 0.0f;  // +0x9c
+        float speed = 0.0f;  // +0x98
+        float size = 0.0f;   // +0xc8
+        int64_t since = 0;   // +0x90: ms
+        Fader<int> alpha;    // +0x0c
+    };
+    void begin(Leaf& leaf);                   // 0x56a630
+    void draw(Leaf& leaf, int alpha);         // 0x56a890
+    void goFrom(Leaf& leaf, int degrees);
+    void step();                              // the states of main
+    void changePicture();                     // the one that shows goes on under the next one and fades
+    void slideUp(Image& image, int fromMs, int toMs);
+    void swingIn(size_t number, double since);
+    void drift();                             // those that have come go on sinking
+    void cutOut(int number);
+    void words();                             // 0x569d20
+
+    ImageList list_, over_;                   // +0xa58, +0xb08
+    std::array<Image*, 2> shows_{};           // +0xbb8, +0xbbc
+    ImageRef* before_ = nullptr;              // +0xbc0
+    Image* front_ = nullptr;                  // +0xbc4
+    std::array<Image*, 3> swings_{};          // +0xbc8
+    Image* still_ = nullptr;                  // +0xbd4
+    std::array<Image*, 2> sheets_{};          // +0xbd8, +0xbdc
+    std::array<ImageRef*, 4> cuts_{};         // +0xbe0
+    ImageRef* shrinks_ = nullptr;             // +0xbf0
+    std::array<Image*, 2> lines_{};           // +0xbf4, +0xbf8
+    Image* title_ = nullptr;                  // +0xbfc
+    Image* leafSheet_ = nullptr;              // +0x1af4
+    std::array<Leaf, 64> leaves_;             // +0x1af0
+    Fader<int> leafAlpha_, white_;            // +0x1af8, +0xc84
+    double at_ = 0.0;                         // +0x10c8
+    RandomGenerator random_;                  // +0x1128
+    int state_ = 0, count_ = 0;               // +0x9fc, +0x10e8
+    int line_ = 0, credit_ = 0;               // +0x1114, +0x111c
+    bool lineShown_ = false, creditShown_ = false;
+    float shrunk_ = 1.0f;                     // +0x110c / +0x1110
+    bool plays_ = false;                      // +0x1b61
 };
 
 }  // namespace nyan::luca

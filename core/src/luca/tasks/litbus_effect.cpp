@@ -40,6 +40,10 @@ int64_t LitbusEffect::milliseconds() const { return static_cast<int64_t>(engine_
 
 void LitbusEffect::goOn() { script().goOn(); }
 void LitbusEffect::hold() { script().context().notAtEnd = false; }
+void LitbusEffect::holdFrom(ScriptVm& vm) {
+    vm.running = false;
+    hold();
+}
 void LitbusEffect::letRun() { script().context().notAtEnd = true; }
 void LitbusEffect::waits() { script().waiting = 1; }
 
@@ -84,8 +88,10 @@ bool LitbusEffect::askForFiles(ScriptVm& vm) {
     if (!files.requestOnly(*engine_.loader)) {
         files.clear(*engine_.loader);
         vm.repeat();
+        letRun();  // both bytes at once: 0x100
         return false;
     }
+    files.complete(*engine_.loader);
     files.request(*engine_.loader);
     files.wait(*engine_.loader);
     return true;
@@ -222,6 +228,9 @@ void LitbusEffect::zoomOver(Zoom& zoom, float sx, float sy, float x, float y, in
 void LitbusEffect::take(Image& image, int id) {
     while (!image.open(id)) Fiber::yield();
 }
+
+// 0 would give nothing but zeros.
+uint32_t LitbusEffect::seedNow() const { return static_cast<uint32_t>(static_cast<int64_t>(engine_.clock->time().milliseconds() * 10000.0)) | 1; }
 
 int LitbusEffect::valueOf(Fader<int>& fader) const {
     fader.look(engine_.motion, engine_.motionRules);
