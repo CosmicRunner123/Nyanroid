@@ -456,6 +456,10 @@ int32_t ScriptCommands::gameValue(ScriptVm& vm, int32_t number) {
             const std::optional<int32_t> value = matchValue(vm);
             return value ? vm.read(6076 + *value) : 0;
         }
+        case GameValue::ClearedRoutes: {
+            const std::vector<int32_t> routes = gameValueRulesFor(engine_.game).routes;
+            return static_cast<int32_t>(std::count_if(routes.begin(), routes.end(), [&](int32_t route) { return vm.read(route) != 0; }));
+        }
         case GameValue::PageRestored: return engine_.messageWin().pageRestored ? 1 : 0;
     }
     return 0;

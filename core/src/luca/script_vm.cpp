@@ -459,8 +459,15 @@ GameValueRules GameValueRules::littleBusters() {  // LITBUS_WIN32.exe 0x5137e0
 // text before it, which is what LUNARiA's scripts do with theirs.
 GameValueRules GameValueRules::loopers() { return lunaria(); }
 
-// Guess, not checked in SummerPocketsRB.exe: its scripts also read 24006 to 24011 and 24013, which nothing here knows.
-GameValueRules GameValueRules::summerPockets() { return cartagra(); }
+// Data: a test menu among its scripts calls 24006 the number of what has been cleared; the days are told in three ways by it.
+// guess: that these eight are counted, the routes that lie open before the last ones.
+// Not checked in SummerPocketsRB.exe: its scripts also read 24007 to 24011 and 24013, which nothing here knows.
+GameValueRules GameValueRules::summerPockets() {
+    GameValueRules rules = cartagra();
+    rules.sixth = GameValue::ClearedRoutes;
+    rules.routes = {12003, 12004, 12005, 12006, 12573, 12574, 12575, 12576};
+    return rules;
+}
 
 GameValueRules gameValueRulesFor(LucaGame game) {
     switch (game) {
