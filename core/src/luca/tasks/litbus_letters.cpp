@@ -53,8 +53,8 @@ LitbusMoji::LitbusMoji(Engine& engine) : LitbusEffect(engine), list_(engine) {
 
 void LitbusMoji::onStart() {
     openStep_ = 0;
-    first_ = &list_.addRef();
-    second_ = &list_.addRef();
+    first_ = &list_.add();
+    second_ = &list_.add();
 }
 
 void LitbusMoji::resetFields() {
@@ -223,7 +223,7 @@ LitbusMojiKm::LitbusMojiKm(Engine& engine) : LitbusEffect(engine), list_(engine)
 
 void LitbusMojiKm::onStart() {
     last_ = openStep_ = 0;
-    for (Image*& line : lines_) line = &list_.addRef();
+    for (Image*& line : lines_) line = &list_.add();
 }
 
 void LitbusMojiKm::resetFields() {
@@ -385,7 +385,7 @@ void LitbusMojiKm9510::startFromScript(ScriptVm& vm) {
 
 void LitbusMojiKm9510::main() {
     followSkipping(list_);
-    Image& text = list_.addRef();
+    Image& text = list_.add();
     if (kind_ == 2) text.open(number_ * 2 + 0x6299);
     if (kind_ == 0) text.open(number_ * 2 + 0x6287);
     const bool cut = hurried();
