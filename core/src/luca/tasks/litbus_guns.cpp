@@ -528,7 +528,7 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
             if (gone < length) size = std::fabs(sine((real(gone) * kPi) / real(length)) * (real(i) * 0.4f + 2.0f)) * 0.5f + 1.0f;
             if (ofRange) whiten(heart, 32 - static_cast<int>(sine((real(gone) * kPi) / 1000.0f) * -32.0f));
         }
-        heart.holdScale(size);
+        heart.setScale(size);  // 0x45e8e0: for this tick, its step is done already (0x458a30, +0x588)
         if (i < full) {
             heart.draw(alpha);
             heart.setSource(0, 48, 44, 34);
@@ -600,7 +600,7 @@ bool LitbusGuns::shotsFly() {
         Image& one = *shooters_[at(i)];
         if (startY_[at(i)] != 0.0f) {
             const float from = startY_[at(i)];
-            one.holdScale((one.place[0].y.value() - from) / (100.0f - from) + 1.0f);
+            one.setScale((one.place[0].y.value() - from) / (100.0f - from) + 1.0f);
             if (!slides(one)) {
                 startY_[at(i)] = 0.0f;
                 quake(20.0f);

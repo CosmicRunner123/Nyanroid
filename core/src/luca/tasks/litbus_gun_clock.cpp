@@ -493,7 +493,7 @@ void LitbusGunClock::shoot() {
         showAs(*flash_, 0, 0, 0);
         playShot(*flash_);
         flash_->setPlace(x, y);
-        flash_->holdScale(1.29999995f);
+        flash_->setScale(1.29999995f);
         flash_->alpha.delay = 10.0f;
         flash_->fadeOut(2);
         white_ = 12;
