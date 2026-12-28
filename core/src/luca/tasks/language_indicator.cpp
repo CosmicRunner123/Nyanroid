@@ -19,13 +19,12 @@ namespace nyan::luca {
 
 namespace {
 constexpr int kSlideFrames = 12;
-constexpr double kStays = 90.0;  // units, Kanon.exe 0x1404a55d0, CARTAGRA.exe 0x1405182a0, LUNARiA.exe 0x1404a2900
 
 uint32_t withAlpha(int alpha, uint32_t colour) { return static_cast<uint32_t>(std::min(alpha, 0xff)) << 24 | colour; }
 }  // namespace
 
 LanguageIndicatorRules languageIndicatorRulesFor(LucaGame game) {
-    LanguageIndicatorRules rules;  // Kanon.exe 0x1402fdb20, AIR.exe 0x1402fcc50
+    LanguageIndicatorRules rules;  // Kanon.exe 0x1402fdb20, AIR.exe 0x1402fcc50; `stays`: Kanon.exe 0x1404a55d0, CARTAGRA.exe 0x1405182a0, LUNARiA.exe 0x1404a2900
     switch (game) {
         case LucaGame::Cartagra:  // 0x14035f250, 0x14035f6f0
         case LucaGame::SummerPocketsRB:  // guess: made for 1920 pixels, too; not checked in SummerPocketsRB.exe
@@ -46,9 +45,23 @@ LanguageIndicatorRules languageIndicatorRulesFor(LucaGame game) {
             rules.textSize = 37;
             rules.textDown = 5.0f;
             break;
+        case LucaGame::LittleBusters:  // 0x525340, 0x525560
+            rules.boxWidth = 136;
+            rules.boxHeight = 9.0f;
+            rules.colours = {0xac6628, 0xac6628};
+            rules.paint = LanguageIndicatorRules::Paint::Early;
+            rules.outline = 0xff8935;
+            rules.textSize = 18;
+            rules.textDown = 1.0f;
+            rules.slideRoom = 120;
+            rules.outlineReach = 1;
+            rules.stays = 60.0;
+            rules.early = true;
+            break;
         default:  // LOOPERS.exe: guess, made for 1280 pixels as Kanon.exe; not checked in LOOPERS.exe
             break;
     }
+    if (!rules.early) rules.slideRoom = rules.boxWidth;
     return rules;
 }
 
@@ -93,7 +106,7 @@ void LanguageIndicator::main() {
 
     x_.put(static_cast<float>(width));
     y_.put(static_cast<float>(width * 8 / 1280));
-    x_.glide(static_cast<float>(width - rules_.boxWidth), kSlideFrames);
+    x_.glide(static_cast<float>(width - rules_.slideRoom), kSlideFrames);
     alpha_.put(255);
     alpha_.rise(kSlideFrames, engine_.motionRules);
     if (phase_ != Phase::New) {
@@ -106,7 +119,7 @@ void LanguageIndicator::main() {
     wait(alpha_);
 
     since_ = engine_.clock->counter();
-    while (engine_.clock->counter() - since_ < kStays) Fiber::yield();
+    while (engine_.clock->counter() - since_ < rules_.stays) Fiber::yield();
 
     phase_ = Phase::Leaving;
     x_.glide(static_cast<float>(width), kSlideFrames);
@@ -116,6 +129,7 @@ void LanguageIndicator::main() {
 
 void LanguageIndicator::draw(DrawStep step) {
     if (step != DrawStep::Overlay) return;
+    if (rules_.early) return drawEarly();
     const auto look = [&](auto& fader) { fader.look(engine_.motion, engine_.motionRules); };
 
     const int radius = width * 16 / 1280;
@@ -130,6 +144,7 @@ void LanguageIndicator::draw(DrawStep step) {
         using Paint = LanguageIndicatorRules::Paint;
         case Paint::One: parts.frame(radius, x_.value(), y_.value(), boxWidth, rules_.boxHeight, 1, top); break;
         case Paint::Rows: parts.frame(radius, x_.value(), y_.value(), boxWidth, rules_.boxHeight, 1, top, bottom); break;
+        case Paint::Early: break;
         case Paint::Corners: parts.frame(radius, x_.value(), y_.value(), boxWidth, rules_.boxHeight, 1, {top, top, bottom, bottom}); break;
     }
 
@@ -148,6 +163,58 @@ void LanguageIndicator::draw(DrawStep step) {
     fonts.draw(*font, x, static_cast<float>(y), size, withAlpha(alpha, 0xffffff), text);
 }
 
+// LITBUS_WIN32.exe 0x525560: everything on whole pixels.
+void LanguageIndicator::drawEarly() {
+    alpha_.look(engine_.motion, engine_.motionRules);
+    x_.look(engine_.motion, engine_.motionRules);
+    y_.look(engine_.motion, engine_.motionRules);
+    const int alpha = alpha_.value();
+    const float x = x_.value(), y = y_.value();
+    Parts& parts = *engine_.parts;
+    const auto box = [&](int style, uint32_t colour) {
+        parts.earlyFrame(Parts::EarlyFrame::Round16, style, static_cast<float>(static_cast<int>(x)), static_cast<float>(static_cast<int>(y + 3.0f)),
+                         rules_.boxWidth, static_cast<int>(rules_.boxHeight), {colour, colour, colour, colour});
+    };
+    box(4, withAlpha(alpha * 80 / 255, 0));
+    box(1, withAlpha(alpha, rules_.colours[0]));
+
+    FontStore& fonts = *engine_.fonts;
+    const TextFont* font = fonts.find(rules_.textSize);
+    if (!font) return;
+    const std::u16string& text = name();
+    const float size = static_cast<float>(rules_.textSize);
+    const float textX = static_cast<float>(static_cast<int>(x + static_cast<float>((rules_.slideRoom - fonts.width(*font, size, text)) / 2)));
+    const float textY = static_cast<float>(static_cast<int>(y + (engine_.language == Language::Japanese ? 1.0f : 0.0f) + rules_.textDown));
+    fonts.drawOutline(*font, textX, textY, StringLook::plain(size, withAlpha(alpha, rules_.outline)), text, rules_.outlineReach);
+    fonts.draw(*font, textX, textY, size, withAlpha(alpha, 0xffffff), text);
+}
+
+// LITBUS_WIN32.exe 0x432da0: the key L, both mouse buttons whatever the options say, or a second finger; to the other of its
+// two languages, whatever is open.
+bool LanguageIndicator::earlyNext() {
+    Input& input = *engine_.input;
+    if (!input.keys.codePressed(Keys::kCodeL) && !input.mouse.both.clicked() &&
+        !(engine_.options->twoFingers == 1 && input.pointers.pressed(1)))
+        return false;
+    Options& options = *engine_.options;
+    previous_ = options.language;
+    options.language ^= 1;
+    usePointers();
+    engine_.fonts->setLanguage(options.language);
+    start();
+    engine_.tasks->languageChanged();
+    return true;
+}
+
+void LanguageIndicator::usePointers() {
+    Input& input = *engine_.input;
+    Pointer& first = input.pointers[0];
+    if (first.down || first.tap || first.flick.x != 0.0f || first.flick.y != 0.0f)
+        first.usedFlick = first.usedTap = first.usedLongPress = true;  // not `used`: it can still be dragged
+    input.pointers.use(1);
+    input.mouse.left.used = input.mouse.both.used = true;
+}
+
 bool LanguageIndicator::asked() {
     const Input& input = *engine_.input;
     if (input.keys.isPressed(Action::Language)) return true;
@@ -161,6 +228,7 @@ bool LanguageIndicator::asked() {
 bool LanguageIndicator::nextLanguage(bool /*byTask*/) {
     if (asked_ == engine_.clock->counter()) return false;
     asked_ = engine_.clock->counter();
+    if (rules_.early) return earlyNext();
 
     Script& script = engine_.script();
     if (script.startedWithParents() && script.hasFocus() && script.variable(kVarMovieNext) != 0) return false;
@@ -188,12 +256,7 @@ bool LanguageIndicator::nextLanguage(bool /*byTask*/) {
     if (options.language == before) return false;
 
     Input& input = *engine_.input;
-    Pointer& first = input.pointers[0];
-    if (first.down || first.tap || first.flick.x != 0.0f || first.flick.y != 0.0f) {
-        first.usedFlick = first.usedTap = first.usedLongPress = true;  // not `used`: it can still be dragged
-    }
-    input.pointers.use(1);
-    input.mouse.left.used = input.mouse.both.used = true;
+    usePointers();
     input.keys.use(input.keys.held & bit(Key::L));
     input.keys.useCode(Keys::kCodeL);  // 0x141074144 held: 0x141074244 = 1, so that L doesn't load the quick save besides
 

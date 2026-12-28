@@ -239,6 +239,7 @@ struct Pair {
     uint32_t japanese, english;
 };
 constexpr Pair kEarlyPlaces[] = {
+    {FixedText::LanguageName, 0x79b8e4, 0x79b8f0},         // 0x525560
     {FixedText::Yes, 0x7951cc, 0x7951e0},                  // 0x49a090
     {FixedText::No, 0x7951d4, 0x7951e4},                   // 0x49a090
     {FixedText::Close, 0x795570, 0x79557c},

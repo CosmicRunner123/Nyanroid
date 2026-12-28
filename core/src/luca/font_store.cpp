@@ -361,9 +361,11 @@ void FontStore::drawOutline(const TextFont& font, float x, float y, const String
             };
             if (reach >= 4) ring(farthest, 4);
             if (reach >= 3) ring(far, 3);
-            ring(far, 2);
-            copy(far, -2, -1), copy(far, 2, -1), copy(far, -2, 1), copy(far, 2, 1);
-            copy(far, -1, -2), copy(far, 1, -2), copy(far, -1, 2), copy(far, 1, 2);
+            if (reach >= 2) {
+                ring(far, 2);
+                copy(far, -2, -1), copy(far, 2, -1), copy(far, -2, 1), copy(far, 2, 1);
+                copy(far, -1, -2), copy(far, 1, -2), copy(far, -1, 2), copy(far, 1, 2);
+            }
             copy(near, -1, -1), copy(near, 0, -1), copy(near, 1, -1), copy(near, -1, 0);
             for (int k = look.heavyRight ? 3 : 1; k > 0; --k) copy(near, 1, 0);
             copy(near, -1, 1), copy(near, 0, 1), copy(near, 1, 1);
