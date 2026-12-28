@@ -95,6 +95,37 @@ void announcements() {
     CHECK(field.over);
 }
 
+// The page's black goes away by itself; a sound is taken once.
+void curtain() {
+    Quiet host;
+    RandomGenerator random(1);
+    uint32_t crt = 1;
+    Field field(host, random, crt);
+    field.request = 1;
+    field.stepCurtain(1);
+    CHECK(field.curtain.shown);
+    CHECK_EQ(field.curtain.alpha, 255);
+    int last = 255, pictures = 0;
+    for (; pictures < 200 && field.request == 2; ++pictures) {
+        field.stepCurtain(1);
+        CHECK(field.curtain.alpha <= last || !field.curtain.shown);
+        last = field.curtain.alpha;
+    }
+    CHECK_EQ(pictures, 101);
+    CHECK(!field.curtain.shown);
+    field.stepCurtain(1);
+    CHECK_EQ(field.request, 0);
+    field.request = 7;
+    for (pictures = 0; pictures < 200 && field.request != 0; ++pictures) field.stepCurtain(1);
+    CHECK_EQ(pictures, 65);
+    field.sound(1, 77);
+    CHECK_EQ(field.takeSound().volume, 77);
+    CHECK(!field.takeSound());
+    field.sound(30, 90);
+    CHECK_EQ(field.takeSound().slot, 1);
+    CHECK_EQ(field.loopA, 90);
+}
+
 // Ten thousand steps with keys from a small generator; the sum of what came of it.
 uint32_t play(int day, int part, uint32_t seed, int& throws, int& hits) {
     Quiet host;
@@ -150,6 +181,7 @@ void litbusPracticeTests() {
     flight(field);
 
     announcements();
+    curtain();
     int throws = 0, hits = 0;
     const uint32_t first = play(1, 0, 5, throws, hits), again = play(1, 0, 5, throws, hits);
     CHECK_EQ(first, again);

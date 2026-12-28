@@ -133,6 +133,16 @@ struct Said {
     int voice, face;  // the face from kFaces on
 };
 constexpr int kFaces = 0x7900;
+struct Sound {
+    int id = 0, volume = 0;
+    int slot = -1;  // of +5ad0, or none
+    explicit operator bool() const { return id != 0; }
+};
+// A black picture over the field.
+struct Curtain {
+    bool shown = false;
+    int alpha = 255;
+};
 // A page of what cPtEvent shows: a picture and a text. `words`: where the Japanese and the English stand, when no voice tells.
 struct EventPage {
     int voice = 0, picture = 0;
@@ -231,6 +241,7 @@ public:
     virtual void tell(const Speech& /*speech*/) {}       // 0x5a74f0: a voice, a face and two texts
     virtual void showEvent(std::vector<EventPage> /*pages*/) {}  // 0x5a79e0, 0x5c5660, 0x594cb0: cPtEvent opens
     virtual void showGuide(int /*slot*/, int /*cell*/) {}  // 0x5a8af0
+    virtual void hideWords() {}                          // 0x5a79e0, and nothing holds them any more (+12f0 = 0)
     virtual void hideGuide(int /*slot*/) {}              // 0x5a8c30
     virtual int32_t variable(int /*number*/) { return 0; }
     virtual void setVariable(int /*number*/, int32_t /*value*/) {}
@@ -313,6 +324,10 @@ public:
     void lookAt(int figure);
     void interrupt();                   // 0x59c2f0
 
+    // --- for the page (litbus_practice_page.cpp)
+    Sound takeSound();                  // 0x5a8ec0
+    void stepCurtain(int frames);       // 0x5a6af0
+
     // One step but for what the page does itself (0x59c390).
     void step(const Input& in);
 
@@ -331,7 +346,8 @@ public:
 
     // the phases
     int phase = 0, phaseCount = 0, phaseSub = 0;     // +4920, +4924, +4928: 1, 2 the next throw, 3, 4 after it, 5 throws
-    int request = 0;                                 // +492c: 4 or 7
+    int request = 0, requestCount = 0;               // +492c, +4930: see stepCurtain()
+    Curtain curtain, blink;                          // +fe4, +fe8
     int notice = 0, noticeCount = 0;                 // +4934, +4938
     int noticeSub = 0, noticeEnd = 0, noticeStep = 0;  // +493c, +4940, +4944
     int noticePage = 0;                              // +5a9c: while it is not 0 the field stands still
