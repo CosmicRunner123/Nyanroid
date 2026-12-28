@@ -6,8 +6,6 @@
 namespace nyan::luca {
 
 namespace {
-constexpr int kSheet = 0x634e;
-
 // All pieces of all moments; those without any are left out here. The exe puts them on its stack (0x140356ca0).
 constexpr std::array<EFFNoise::Piece, 191> kPieces = {{
     // 0
@@ -128,19 +126,19 @@ constexpr std::array<int16_t, EFFNoise::kMoments + 1> kFirst = {
 };
 }  // namespace
 
-EFFNoise::EFFNoise(Engine& engine) : ImageLinkedTask(engine), list_(engine) {}
+EFFNoise::EFFNoise(Engine& engine, int sheet) : ImageLinkedTask(engine), sheet_(sheet), list_(engine) {}
 
 std::span<const EFFNoise::Piece> EFFNoise::moment(float time) {
     const auto number = static_cast<size_t>(static_cast<int>(time * 0.5f) % kMoments);
     return std::span<const Piece>(kPieces).subspan(static_cast<size_t>(kFirst[number]), static_cast<size_t>(kFirst[number + 1] - kFirst[number]));
 }
 
-void EFFNoise::listFiles(FileList& files) { files.add(FileKind::Images, kSheet); }
+void EFFNoise::listFiles(FileList& files) { files.add(FileKind::Images, sheet_); }
 
 void EFFNoise::main() {
     for (Image*& picture : pictures_) {
         picture = &addPicture(list_);
-        while (!picture->open(kSheet)) Fiber::yield();
+        while (!picture->open(sheet_)) Fiber::yield();
     }
     float time = 0.0f;
     for (;;) {

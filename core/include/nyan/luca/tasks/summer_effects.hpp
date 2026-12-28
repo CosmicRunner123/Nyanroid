@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "nyan/luca/image_list.hpp"
@@ -116,6 +117,86 @@ private:
     double until_ = -1.0;     // below 0: until the script says so
     double leavingAt_ = -1.0, leavingFor_ = 0.0;
     double strength_ = 1.0;
+};
+
+// task::BGPanLoop, BGPanLoop2 and BGPanLoopEX: a view that is larger than the screen goes past behind everything else, and while it
+// reaches its end the next round has already begun to appear.
+//   Data: the picture, from which place to which, how long, and for how many frames two rounds are seen together.
+//   fitted: half as large again, as the scripts show the same pictures when they move them themselves; the widest of these ways is then
+//           exactly from one edge to the other.
+//   guess: that it moves evenly; that 99 stops it where it is.
+class PanLoop : public Task {
+public:
+    explicit PanLoop(Engine& engine);
+    void startFromScript(ScriptVm& script) override;
+    void main() override;
+    void draw(DrawStep step) override;
+    void onJump() override { end(); }
+
+    struct Round {
+        double way = 0.0;     // 0 to 1
+        double alpha = 0.0;   // 0 to 1
+        bool seen = false;
+    };
+    // The round that ends and the one over it, `ms` after the beginning.
+    static std::array<Round, 2> roundsAt(double ms, double length, double together);
+
+private:
+    Engine& engine_;
+    ImageList list_;
+    int picture_ = 0;
+    std::array<float, 2> from_{}, to_{};
+    double length_ = 1.0, together_ = 0.0, since_ = 0.0;
+    double heldAt_ = -1.0;
+};
+
+// task::FontEffect, AOFontEffect and AOEndFontEffect: what somebody thinks or says appears somewhere on the screen and goes again. All
+// lines of a scene are in one picture, one below the other; there is one for each language.
+//   Data: the pictures, which line, how far from the middle, how long; for the last scene when it comes and when it goes.
+//   guess: how long it takes to appear and to go. The other numbers the scripts give (a kind of look?) are not used.
+class SheetLines : public Task {
+public:
+    enum class Kind { Thoughts, Love, Voice };
+    SheetLines(Engine& engine, Kind kind);
+    void startFromScript(ScriptVm& script) override;
+    void main() override;
+    void draw(DrawStep step) override;
+    void onJump() override { end(); }
+
+    static constexpr int kLineHeight = 72;
+
+private:
+    void add(int sheet, int line, float x, float y, double ms);  // ms below 0: until the script says so
+
+    struct Line {
+        PicturePointer<Image> picture;
+        double since = 0.0, until = -1.0;
+    };
+    Engine& engine_;
+    Kind kind_;
+    ImageList list_;
+    std::vector<Line> lines_;
+};
+
+// task::EFJimaku: what is written on a page that is shown, in the reader's language; the page itself is in Japanese.
+//   Data: that the script writes the page's words into the log right after it; when they go.
+//   guess: that these are the words it shows, that a Japanese reader gets none, and where and how they stand.
+class PageCaption : public Task {
+public:
+    explicit PageCaption(Engine& engine);
+    void startFromScript(ScriptVm& script) override;
+    void main() override;
+    void draw(DrawStep step) override;
+    void onJump() override { end(); }
+
+    // The lines of a text, split where the scripts say so.
+    static std::vector<std::u16string> linesOf(std::u16string_view text);
+
+private:
+    Engine& engine_;
+    std::array<std::vector<std::u16string>, 3> texts_;
+    double since_ = 0.0, until_ = -1.0;
+    int alpha_ = 0;
 };
 
 }  // namespace nyan::luca

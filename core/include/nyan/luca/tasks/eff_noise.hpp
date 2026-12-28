@@ -15,7 +15,10 @@ namespace nyan::luca {
 
 class EFFNoise : public ImageLinkedTask {
 public:
-    explicit EFFNoise(Engine& engine);  // 0x1400200e0
+    static constexpr int kSheet = 0x634e;
+    // Data: SummerPocketsRB.exe has a task of this name whose TASK command names a place, too, and the game the very same sheet.
+    static constexpr int kSheetOfSummerPockets = 0x6429;
+    explicit EFFNoise(Engine& engine, int sheet = kSheet);  // 0x1400200e0
 
     void main() override;                      // 12: 0x140356ca0
     void draw(DrawStep step) override;         // 18: 0x140355b00
@@ -32,6 +35,7 @@ public:
     static std::span<const Piece> moment(float time);
 
 private:
+    int sheet_;
     ImageList list_;                            // +0xe20
     std::array<Image*, kPictures> pictures_{};  // +0x1078
 };

@@ -185,7 +185,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Particle>{}, "task::Particle");
         own(std::type_identity<Fragment>{}, "task::Fragment");
         own(std::type_identity<ArchiveDate>{}, "task::ArchiveDate");
-        own(std::type_identity<EFFNoise>{}, "task::EFFNoise");
+        own(std::type_identity<EFFNoise>{}, "task::EFFNoise", +EFFNoise::kSheet);
     }
     if (air) {
         own(std::type_identity<AirEndRoll>{}, "task::EndRoll");
@@ -214,22 +214,28 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::ShimakingSelect", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
             "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
             
-            "task::BGPanLoop", "task::BGPanLoop2", 
+            
             "task::EfThrob", 
             "task::EfLightBall",
             "task::EfLightBall2", "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
-            "task::FontEffect", "task::AOFontEffect", "task::AOEndFontEffect", "task::PocketFontEffect",
+            "task::PocketFontEffect",
             "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", 
             "task::RenderShake", "task::ShimaponSelect",
             "task::RBTennisPartnerSelect", "task::RBTennisTournament", "task::RB_mng_table_tennis_flow",
-            "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB", "task::BGPanLoopEX",
-            "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
+            "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB",
+            "task::BGMove"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
         own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
         own(std::type_identity<Mayohiga>{}, "task::Mayohiga");
         const RecordWon* const records = own(std::type_identity<RecordWon>{}, "task::GetRecord");
         own(std::type_identity<TitleWon>{}, "task::TitleShowAnime", &records->names());
         own(std::type_identity<SceneFlash>{}, "task::SCFlash");
+        own(std::type_identity<EFFNoise>{}, "task::EFFNoise", +EFFNoise::kSheetOfSummerPockets);
+        for (const char* const name : {"task::BGPanLoop", "task::BGPanLoop2", "task::BGPanLoopEX"}) own(std::type_identity<PanLoop>{}, name);
+        own(std::type_identity<SheetLines>{}, "task::FontEffect", SheetLines::Kind::Thoughts);
+        own(std::type_identity<SheetLines>{}, "task::AOFontEffect", SheetLines::Kind::Love);
+        own(std::type_identity<SheetLines>{}, "task::AOEndFontEffect", SheetLines::Kind::Voice);
+        own(std::type_identity<PageCaption>{}, "task::EFJimaku");
         const std::pair<const char*, Butterflies::Rules> butterflies[] = {
             {"task::EfButterfly", Butterflies::single()}, {"task::EfButterfly2", Butterflies::sideways()}, {"task::EfButterfly3", Butterflies::single()},
             {"task::EfButterflyCmb3", Butterflies::threes()}, {"task::EfButterflyCmb4", Butterflies::fours()}, {"task::EfButterflyCmb10", Butterflies::tens()},

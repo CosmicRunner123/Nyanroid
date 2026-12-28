@@ -6,7 +6,9 @@
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/frame_clock.hpp"
+#include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/text_object.hpp"
 
 namespace nyan::luca {
 
@@ -236,6 +238,227 @@ void Butterflies::step() {
 
 void Butterflies::draw(DrawStep step) {
     if (step == DrawStep::MessageUnder) list_.draw();
+}
+
+// ---- a view that goes past again and again ----------------------------------------------------------------------------------------
+
+namespace {
+constexpr float kPanScale = 1.5f;
+constexpr int kPanHeld = 99;
+constexpr double kFrame = 1000.0 / 60.0;
+}  // namespace
+
+PanLoop::PanLoop(Engine& engine) : Task(*engine.tasks), engine_(engine), list_(engine) {
+    rule(TaskRule::OldPictureMoves) = true;
+}
+
+std::array<PanLoop::Round, 2> PanLoop::roundsAt(double ms, double length, double together) {
+    length = std::max(length, 1.0);
+    together = std::clamp(together, 0.0, length / 2);
+    const double each = length - together;  // from one beginning to the next
+    const double number = std::floor(ms / each), own = ms - number * each;
+    std::array<Round, 2> rounds;
+    if (number > 0 && own < together) rounds[0] = {(own + each) / length, 1.0, true};
+    rounds[1] = {own / length, rounds[0].seen ? own / together : 1.0, true};
+    return rounds;
+}
+
+void PanLoop::startFromScript(ScriptVm& script) {
+    Context* const context = script.asContext();
+    if (!context) return;
+    OperandReader operands = context->operands();
+    const int how = operands.i16();
+    if (how == kPanHeld) {
+        heldAt_ = engine_.clock->now() - since_;
+        return;
+    }
+    if (engine_.script().runsQuietly()) return end();
+    if (how <= 0) {  // it goes with the next picture
+        if (startedWithParents()) wasVisible = false, afterWipe = 2;
+        return;
+    }
+    end();
+    picture_ = operands.i16();
+    from_[0] = operands.i16(), to_[0] = operands.i16();
+    from_[1] = operands.i16(), to_[1] = operands.i16();
+    together_ = operands.i16() * kFrame;
+    length_ = operands.i32(1);
+    since_ = engine_.clock->now();
+    heldAt_ = -1.0;
+    pictureLayer = 0;
+    pictureGroup = static_cast<uint8_t>(engine_.screen().picture(0, 0).above);
+    pictureOrder = 0x7fff;
+    visible = wasVisible = false;
+    leaveWithPicture = 1;
+    start();
+}
+
+void PanLoop::main() {
+    std::array<PicturePointer<Image>, 2> views;
+    for (auto& view : views)
+        if (Image* const image = list_.open(picture_)) image->show(), view = list_.track(*image);
+    for (;;) {
+        const auto rounds = roundsAt(heldAt_ >= 0.0 ? heldAt_ : engine_.clock->now() - since_, length_, together_);
+        for (size_t i = 0; i < views.size(); ++i) {
+            Image* const image = views[i].get();
+            if (!image) continue;
+            const float way = static_cast<float>(rounds[i].way);
+            image->setPlace(static_cast<float>(width - image->ownWidth) / 2 + from_[0] + (to_[0] - from_[0]) * way,
+                            static_cast<float>(height - image->ownHeight) / 2 + from_[1] + (to_[1] - from_[1]) * way);
+            image->setScale(kPanScale, image->ownWidth / 2, image->ownHeight / 2);
+            image->setAlpha(rounds[i].seen ? static_cast<int>(255.0 * rounds[i].alpha) : 0);
+        }
+        Fiber::yield();
+    }
+}
+
+void PanLoop::draw(DrawStep step) {
+    if (step == DrawStep::InPicture) list_.draw();
+}
+
+// ---- lines from a picture ----------------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr int kVoiceSheet = 25642, kThoughtSheets = 25642, kLoveSheet = 25648, kSheetStep = 3;
+constexpr double kSheetFade = 500.0, kVoiceFade = 1000.0;
+}  // namespace
+
+SheetLines::SheetLines(Engine& engine, Kind kind) : Task(*engine.tasks), engine_(engine), kind_(kind), list_(engine) {}
+
+void SheetLines::startFromScript(ScriptVm& script) {
+    Context* const context = script.asContext();
+    if (!context) return;
+    if (engine_.script().runsQuietly()) return end();
+    OperandReader operands = context->operands();
+    const double now = engine_.clock->now();
+    const int line = operands.i16(-1);
+    const auto leave = [&](double ms) {
+        for (Line& shown : lines_)
+            if (shown.until < 0.0 || shown.until > now) shown.until = now + ms;
+    };
+    if (line < 0) return leave(kSheetFade);
+    if (kind_ == Kind::Voice) {
+        operands.i16();
+        operands.i16();
+        // Three times for each line: it comes, it goes after the voice, and it is gone.
+        if (operands.i16() == 0) return add(kVoiceSheet, line, 0.0f, 0.0f, -1.0);
+        return leave(kVoiceFade);
+    }
+    const auto x = static_cast<float>(operands.i16()), y = static_cast<float>(operands.i16());
+    if (kind_ == Kind::Love) return add(kLoveSheet, line, x, y, operands.i16());
+    operands.text();
+    const int time = operands.i16();
+    operands.i16();
+    add(kThoughtSheets + (std::clamp<int>(operands.i16(), 1, 4) - 1) * kSheetStep, line, x, y, time);
+}
+
+void SheetLines::add(int sheet, int line, float x, float y, double ms) {
+    Image* const image = list_.open(sheet);
+    if (!image) return;
+    image->show();
+    image->setAlpha(0);
+    const double now = engine_.clock->now();
+    lines_.push_back({list_.track(*image), now, ms < 0.0 ? -1.0 : now + ms});
+    const int w = image->ownWidth;
+    image->setPart((static_cast<float>(width) - w) / 2 + x, static_cast<float>(height - kLineHeight) / 2 + y, 0.0f, static_cast<float>(line * kLineHeight), w, kLineHeight);
+    if (state() != State::Started) start();
+}
+
+void SheetLines::main() {
+    const double fade = kind_ == Kind::Voice ? kVoiceFade : kSheetFade;
+    while (!lines_.empty()) {
+        const double now = engine_.clock->now();
+        std::erase_if(lines_, [&](Line& line) {
+            Image* const image = line.picture.get();
+            if (!image) return true;
+            // Its time is over when it has gone.
+            const double left = line.until < 0.0 ? 1.0 : (line.until - now) / fade;
+            if (left <= 0.0) {
+                list_.remove(*image);
+                return true;
+            }
+            image->setAlpha(static_cast<int>(255.0 * std::min({(now - line.since) / fade, left, 1.0})));
+            return false;
+        });
+        Fiber::yield();
+    }
+}
+
+void SheetLines::draw(DrawStep step) {
+    if (step == DrawStep::MessageUnder) list_.draw();
+}
+
+// ---- the words of a page -----------------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr int kCaptionText = 40, kCaptionLine = 56, kCaptionBottom = 60, kCaptionAhead = 60;
+constexpr double kCaptionFade = 500.0;
+}  // namespace
+
+PageCaption::PageCaption(Engine& engine) : Task(*engine.tasks), engine_(engine) {}
+
+std::vector<std::u16string> PageCaption::linesOf(std::u16string_view text) {
+    std::vector<std::u16string> lines;
+    while (!text.empty()) {
+        const size_t end = text.find(u"$d");
+        lines.emplace_back(text.substr(0, end));
+        if (end == std::u16string_view::npos) break;
+        text.remove_prefix(end + 2);
+    }
+    return lines;
+}
+
+void PageCaption::startFromScript(ScriptVm& script) {
+    Context* const context = script.asContext();
+    if (!context) return;
+    if (engine_.script().runsQuietly()) return end();
+    OperandReader operands = context->operands();
+    operands.i16();  // group and place, -1: nothing of it stays in a save
+    operands.i16();
+    operands.i32();  // the number of the page
+    const int how = operands.i32();
+    if (how == 1 || how == 2 || how < 0) {
+        if (until_ < 0.0) until_ = engine_.clock->now() + kCaptionFade;
+        return;
+    }
+    end();
+    for (auto& text : texts_) text.clear();
+    Context walker = Context::light(*context);
+    walker.notAtEnd = true;
+    for (int i = 0; i < kCaptionAhead && walker.started && walker.notAtEnd; ++i) {
+        const int command = walker.fetch();
+        if (walker.runOwn()) continue;
+        if (command == static_cast<int>(Op::MESSAGE) || command == static_cast<int>(Op::SELECT)) break;
+        if (command != static_cast<int>(Op::LOG_BEGIN)) continue;
+        OperandReader& words = walker.operands();
+        words.s8();
+        words.i16();
+        for (auto& text : texts_) text = linesOf(words.text().str());
+        break;
+    }
+    if (texts_[1].empty() && texts_[2].empty()) return;
+    since_ = engine_.clock->now();
+    until_ = -1.0;
+    alpha_ = 0;
+    start();
+}
+
+void PageCaption::main() {
+    for (;;) {
+        const double now = engine_.clock->now();
+        if (until_ >= 0.0 && now >= until_) return;
+        alpha_ = static_cast<int>(255.0 * std::min({(now - since_) / kCaptionFade - 1.0, until_ < 0.0 ? 1.0 : (until_ - now) / kCaptionFade, 1.0}));
+        Fiber::yield();
+    }
+}
+
+void PageCaption::draw(DrawStep step) {
+    if (step != DrawStep::SceneOver || alpha_ <= 0 || engine_.language == Language{}) return;
+    const auto& lines = texts_[static_cast<size_t>(engine_.language)];
+    const int all = static_cast<int>(lines.size()) * kCaptionLine, top = height - kCaptionBottom - all;
+    engine_.canvas->fillRectAtTask(0.0f, static_cast<float>(top - 20), static_cast<float>(width), static_cast<float>(all + 40), static_cast<uint32_t>(alpha_ / 2) << 24, kModeNormal);
+    for (size_t i = 0; i < lines.size(); ++i)
+        drawTextsCentred(*engine_.fonts, static_cast<float>(width) / 2, static_cast<float>(top + static_cast<int>(i) * kCaptionLine), kCaptionText, static_cast<uint32_t>(alpha_) << 24 | 0xffffff, {lines[i], lines[i], lines[i]});
 }
 
 }  // namespace nyan::luca

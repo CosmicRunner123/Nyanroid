@@ -121,6 +121,16 @@ void unreadGamesTests() {
         for (int j = 0; j < i; ++j) CHECK(std::hypot(a.x - Butterflies::spread(j, 10).x, a.y - Butterflies::spread(j, 10).y) > 100.0f);
     }
 
+    // A view goes past: the next round begins before the last one is at its end.
+    {
+        const auto first = PanLoop::roundsAt(1000.0, 10000.0, 2000.0);
+        CHECK(!first[0].seen && first[1].alpha == 1.0 && std::abs(first[1].way - 0.1) < 1e-9);
+        const auto both = PanLoop::roundsAt(9000.0, 10000.0, 2000.0);
+        CHECK(both[0].seen && std::abs(both[0].way - 0.9) < 1e-9 && std::abs(both[1].way - 0.1) < 1e-9 && std::abs(both[1].alpha - 0.5) < 1e-9);
+        CHECK(!PanLoop::roundsAt(10001.0, 10000.0, 2000.0)[0].seen);
+    }
+    CHECK(PageCaption::linesOf(u"one$dtwo") == (std::vector<std::u16string>{u"one", u"two"}) && PageCaption::linesOf(u"").empty());
+
     // The questions' answers stand side by side on the screen, and each has a value of its own.
     for (const PictureQuestion::Rules& rules : {PictureQuestion::prologue(), PictureQuestion::umi()}) {
         CHECK(!rules.answers[0].empty());
