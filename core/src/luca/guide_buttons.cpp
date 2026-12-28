@@ -788,14 +788,15 @@ uint32_t mixed(uint32_t color, uint32_t over) {
 }  // namespace
 
 // LITBUS_WIN32.exe 0x4d1200. A key among those of 0x4d17a0 alone (the arrows) counts as cell 0, 24 wide, and so does
-// the key for deciding.
+// the key for deciding; M, which has no picture there, counts with its own here.
 int GuideButtons::earlyExtent(int language) const {
     const int half = size_[at(language)] / 2;
     int x = static_cast<int>(shift.x.value() + place.x.value()) + (side_ == kRight ? 7 : side_ == kLeft ? 5 : 0);
     for (const Entry& e : entries_) {
         const Picture* const picture = pictureOf(e.keys, rules);
         const uint64_t arrows = bits(Key::Up, Key::Down, Key::Left, Key::Right);
-        const int icon = picture == nullptr || (e.keys & arrows) != 0 || e.keys == bit(Key::Decide) ? kNothing.width : picture->cell.width;
+        const bool unknown = picture == nullptr || (e.keys & arrows) != 0 || e.keys == bit(Key::Decide) || e.keys == bit(Key::Unnamed);
+        const int icon = unknown ? kNothing.width : e.keys == bit(Key::M) ? 22 : picture->cell.width;  // M: 0x7e1998
         const int width = icon + kEarlyTextGap + kEarlyBehind + measured(font(language), e.texts[at(languageWithText(e.texts, language))], language);
         x += side_ == kRight ? -(half + width) : side_ == kLeft ? half + width : 0;
     }
