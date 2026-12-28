@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <vector>
@@ -121,6 +122,17 @@ struct Figure {
 
 constexpr int kFigures = 22, kTeam = 10, kPath = 100;
 constexpr int kMarked = 11, kCats = 13;  // figures 10 to 12 are visitors, 13 to 21 the cats
+
+// What somebody says: the number of the voice, the picture of the face. `which`: the exe has other words for the same voice, too.
+struct Speech {
+    int voice = 0, face = 0, which = 0;
+    int words = 0;  // the voice beside which the words stand, when it is another
+    explicit operator bool() const { return voice != 0; }
+};
+struct Said {
+    int voice, face;  // the face from kFaces on
+};
+constexpr int kFaces = 0x7900;
 
 class Field;
 
@@ -268,6 +280,17 @@ public:
     void spendPoints();                 // 0x59d090
     int drawAbility(const std::array<int, 6>& weights);  // 0x59cff0
 
+    // --- the lines (litbus_practice_lines.cpp)
+    Speech choose();                    // 0x5c99c0 for the line that waits; it is taken
+    Speech chat();                      // its line 200
+    Speech tale();                      // 0x5c88f0
+    Speech countOfPitcher();            // 0x5c9270
+    Speech countOfOther();              // 0x5c97d0
+    bool greatThrow(Speech& speech);
+    Speech one(std::initializer_list<Said> of);
+    int anybody();                      // 0x5a7bd0
+    void newBall();                     // 0x5a7af0
+
     // One step but for what the page does itself (0x59c390).
     void step(const Input& in);
 
@@ -359,7 +382,7 @@ public:
     int counter0c = 0, counter10 = 0, counter14 = 0; // +4c0c to +4c14
     int thrownBalls = 0, hardBalls = 0, hits = 0, caught = 0, special28 = 0;  // +4c18, +4c1c, +4c20, +4c24, +4c28
     std::array<int, 9> order{};                      // +4c2c
-    int counter54 = 0, counter5c = 0, meowWait = 0;  // +4c54, +4c5c, +4c60
+    int counter54 = 0, counter58 = 0, counter5c = 0, meowWait = 0;  // +4c54, +4c58, +4c5c, +4c60
     std::array<std::array<int, 7>, 10> ability{};    // +4c64
     std::array<int, 10> points{};                    // +4d7c
 

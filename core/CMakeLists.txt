@@ -245,6 +245,8 @@ add_library(nyan_core STATIC
   src/luca/own_pictures_litbus.cpp
   src/luca/litbus_practice_ball.cpp
   src/luca/litbus_practice_field.cpp
+  src/luca/litbus_practice_lines.cpp
+  src/luca/litbus_practice_words.cpp
   src/luca/litbus_practice_batter.cpp
   src/luca/litbus_practice_players.cpp
   src/luca/litbus_practice_players1.cpp
