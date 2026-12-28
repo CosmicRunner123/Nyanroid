@@ -342,7 +342,10 @@ void LitbusGuns::drawSpoken() {
 }
 
 void LitbusGuns::forgetSpoken() {
-    for (Text& text : texts_) text.clear();
+    for (Text& text : texts_) {
+        text.clear();
+        text.nameLine.width = text.nameLine.glyphs = 0;  // the name goes, too
+    }
     spoken_ = 0;
 }
 
