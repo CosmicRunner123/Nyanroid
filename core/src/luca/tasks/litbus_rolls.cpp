@@ -315,7 +315,10 @@ void LitbusLineRoll::onStart() {
     LitbusRoll::onStart();
     lines_ = lines(english());
     turn_ = 0.0f;
-    for (Slot& slot : slots_) slot.leftAt = -1.0f;
+    // The pictures of the last time are gone, and prepareDraw() may come before main() has the new ones.
+    pages_.clear();
+    mark_ = nullptr;
+    slots_.fill({});
     whole_ = 0;
     for (const Line& line : lines_) whole_ += line.height;
     bottom_ = real(height - kLineHeight - 40);

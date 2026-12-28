@@ -805,7 +805,10 @@ void Script::goOn() {
     if (mainContext.textNumber >= 0) mainContext.machine().readFlags.mark(mainContext.scriptNumber(), mainContext.textNumber);
     lastNumber = lastScript = -1;
     mainContext.notAtEnd = true;
-    if (!jumping()) findNextText();
+    // On the way to the title a task may still say this when the script has ended and has no place any more. Exe slip: it reads
+    // what lies before the script (LITBUS_WIN32.exe 0x4891f0 with 0x4be5c0); there is nothing to find.
+    const bool hasPlace = mainContext.position >= 0 || mainContext.next >= 0;
+    if (!jumping() && hasPlace) findNextText();
     mainContext.drawnSinceText = false;
 }
 
