@@ -63,7 +63,10 @@ Movies::Movies(Engine& engine)
       list_(engine),
       front_(engine),
       captions_(engine),
-      films_(engine.exe ? galleryFilms(*engine.exe) : std::vector<GalleryFilm>{}) {}
+      films_(engine.exe ? galleryFilms(*engine.exe) : std::vector<GalleryFilm>{}) {
+    // +0xdbc: Kanon.exe 0x14007e1f0 (at 0x14007e3e5), LUNARiA.exe and AIR.exe the same; not CARTAGRA.exe 0x1400d48f0.
+    rule(TaskRule::NoLanguageChange) = engine.game != LucaGame::Cartagra;
+}
 
 // 0x1400d4c90. The others have the base's own.
 void Movies::listFiles(FileList& files) {

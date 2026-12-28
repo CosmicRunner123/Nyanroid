@@ -437,7 +437,7 @@ public:
     bool stopsLooks = false;
     // +0xdcc: its TASK command counts as a choice for "next choice" (Kanon.exe 0x1402081c0). cCustomSelectBase sets it, too.
     bool countsAsChoice = false;
-    // Only CARTAGRA.exe, +0xd3e, its own choice screens: skipping is not ended by a click or a question over it.
+    // Only CARTAGRA.exe, +0xd3e, its choices, the plain ones and its own screens: skipping is not ended by a click or a question over it.
     bool skippingGoesOn = false;
     bool drawsInPicture = false;      // +0xdc0: draws inside the scenario's picture; the tasks of the game itself do
     bool hasPictureDrawer = false;    // +0xc51: cScreen has been given its two drawing objects
