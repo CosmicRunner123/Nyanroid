@@ -417,11 +417,11 @@ std::string firstLine(const std::string& text) {
 
 int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
     const FolderSaveStorage storage{fs::path(saveDir)};
-    SaveInfoFormat format;
+    SaveRules rules;
     std::string title;
     if (!gameDir.empty()) {
         const OpenGame game = openGame(gameDir);
-        format.comment = game.which.game == LucaGame::Cartagra;
+        rules = saveRulesFor(game.which.game, {});
         title = game.exe->version().text("ProductName");
     }
     std::vector<int> numbers;
@@ -435,23 +435,23 @@ int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
     std::printf("%-8s %-17s %9s %9s  %s\n", "Save", "Made", "Content", "Picture", "");
     int broken = 0;
     for (const int n : numbers) {
-        const std::optional<SaveInfo> info = readSaveInfo(storage.read(saveInfoName(n)), format);
+        const std::optional<SaveInfo> info = readSaveInfo(storage.read(saveInfoName(n)), rules.info);
         if (!info) {
-            std::printf("%-8d broken: its check value is wrong%s\n", n, format.comment || gameDir.empty() ? "" : " (or another game's)");
+            std::printf("%-8d broken: its check value is wrong%s\n", n, rules.info.comment || gameDir.empty() ? "" : " (or another game's)");
             ++broken;
             continue;
         }
         const Bytes content = storage.read(saveContentName(n));
-        const std::optional<Bytes> unpacked = unpackSaveFile(content);
+        const std::optional<Bytes> unpacked = unpackSaveFile(content, rules.check);
         std::printf("%-8d %04d-%02d-%02d %02d:%02d %9zu %9zu  %s | %s | %s\n", n, info->date.year, info->date.month, info->date.day,
-                    info->date.hour, info->date.minute, unpacked ? unpacked->size() : size_t{0}, storage.read(savePictureName(n)).size(),
+                    info->date.hour, info->date.minute, unpacked ? unpacked->size() : size_t{0}, storage.read(savePictureName(n, rules.check)).size(),
                     info->title.c_str(), firstLine(info->pages[0].chapter).c_str(), firstLine(info->pages[0].text).c_str());
         if (!unpacked) {
             std::printf("         its content is damaged or missing\n");
             ++broken;
         }
     }
-    const std::optional<Bytes> system = unpackSaveFile(storage.read(saveContentName(save_number::kSystem)));
+    const std::optional<Bytes> system = unpackSaveFile(storage.read(saveContentName(save_number::kSystem)), rules.check);
     std::printf("system data: %s\n", system ? (std::to_string(system->size()) + " bytes").c_str() : "none or damaged");
     std::printf("%zu saves, %d broken\n", numbers.size(), broken);
     return broken ? 1 : 0;

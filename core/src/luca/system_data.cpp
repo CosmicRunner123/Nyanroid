@@ -48,8 +48,8 @@ SystemDataRules systemDataRulesFor(LucaGame game) {
         case LucaGame::Air: return SystemDataRules::air();
         case LucaGame::Lunaria: return SystemDataRules::lunaria();
         case LucaGame::Loopers: return SystemDataRules::loopers();
+        case LucaGame::LittleBusters: return SystemDataRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SystemDataRules::kanon();
@@ -63,12 +63,14 @@ std::array<std::array<std::u16string, 3>, 2> systemDataNames(const ExeImage& exe
         for (size_t language = 0; language < names[which].size(); ++language) {
             if (const uint64_t at = rules.names[which][language]) names[which][language] = utf8ToUtf16(exe.wideString(at));
         }
+        if (rules.earlyForm) names[which][1] = names[which][2] = names[which][0];  // one language
     }
     return names;
 }
 
-SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile)
+SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile, bool earlyForm)
     : counts_(counts),
+      earlyForm_(earlyForm),
       namesWithoutFile_(std::move(namesWithoutFile)),
       pictures_(kPictureBytes),
       music_(kMusicBytes),
@@ -99,13 +101,19 @@ int SystemData::item(const Bytes& choices, int choice) const {
 
 void SystemData::setItem(Bytes& choices, int choice, int item) {
     if (choice >= 0 && choice < counts_.choiceFlags && item >= -1) {
-        choices[static_cast<size_t>(choice)] = static_cast<uint8_t>(static_cast<uint32_t>(item) + 1);
+        const uint32_t value = static_cast<uint32_t>(item) + 1;
+        choices[static_cast<size_t>(choice)] = static_cast<uint8_t>(earlyForm_ ? value & 0xf : value);  // LITBUS_WIN32.exe 0x4713e0
     }
 }
 
-Bytes SystemData::write(const Parts& parts) {
+ByteSpan SystemData::front(ByteSpan data) {
+    SaveReader in(data);
+    return in.bytes(in.u32());
+}
+
+Bytes SystemData::write(const Parts& parts, ByteSpan front) {
     SaveWriter out;
-    out.u32(0);  // room for a head: the reader skips as many bytes
+    writeSized(out, front);  // the later exes: 0
 
     const VariableStore& v = parts.variables;
     writeSized(out, v.systemBits);
@@ -132,12 +140,22 @@ Bytes SystemData::write(const Parts& parts) {
     }
 
     const size_t choices = static_cast<size_t>(counts_.choiceFlags);
-    out.u32(static_cast<uint32_t>(choices));
-    out.bytes(ByteSpan(choices_).first(choices));
-    out.bytes(ByteSpan(endingChoices_).first(choices));
-
-    out.u8(kLanguages);
-    for (size_t language = 0; language < kLanguages; ++language) {
+    if (earlyForm_) {
+        Bytes packed(earlyChoiceBytes());  // the lower half of a byte is the first of two
+        for (size_t i = 0; i < choices; ++i) packed[i / 2] |= static_cast<uint8_t>((choices_[i] & 0xf) << (i % 2 * 4));
+        writeSized(out, packed);
+        for (size_t which : {1, 0}) {  // 0xb28378, then 0xb28364
+            const std::u16string name = parts.names[which].empty() ? std::u16string() : parts.names[which][0];
+            out.u8(kEarlyNameUnits * 2);
+            for (size_t i = 0; i < kEarlyNameUnits; ++i) out.u16(i < name.size() ? name[i] : u'\0');
+        }
+    } else {
+        out.u32(static_cast<uint32_t>(choices));
+        out.bytes(ByteSpan(choices_).first(choices));
+        out.bytes(ByteSpan(endingChoices_).first(choices));
+        out.u8(kLanguages);
+    }
+    for (size_t language = 0; !earlyForm_ && language < kLanguages; ++language) {
         for (size_t which : {1, 0}) {  // string variable 3 comes first
             const std::vector<std::u16string>& names = parts.names[which];
             std::u16string_view name = language < names.size() ? std::u16string_view(names[language]) : std::u16string_view{};
@@ -191,6 +209,25 @@ void SystemData::read(ByteSpan data, const Parts& parts) {
         }
     }
 
+    if (earlyForm_) {
+        const ByteSpan chosen = readSized(in);
+        for (size_t i = 0; first && i < choices_.size() && i / 2 < chosen.size(); ++i) choices_[i] = chosen[i / 2] >> (i % 2 * 4) & 0xf;
+        if (!first) return;
+        for (size_t which : {1, 0}) {
+            // The bytes go over the start of the name that is there, whose room is 10 letters.
+            const int size = in.i8();
+            const ByteSpan bytes = in.bytes(size > 0 ? static_cast<size_t>(size) : 0);
+            std::vector<std::u16string>& names = parts.names[which];
+            if (names.empty()) names.resize(1);
+            std::u16string name = names[0];
+            name.resize(kEarlyNameRoom);
+            for (size_t i = 0; i + 1 < bytes.size() && i / 2 < name.size(); i += 2) name[i / 2] = static_cast<char16_t>(readLE16(&bytes[i]));
+            // One language: whoever asks for another gets the same (0x490cb0).
+            names.assign(names.size(), name.substr(0, name.find(u'\0')));
+        }
+        copy(scripts_, in.bytes(in.u32()));
+        return;
+    }
     if (const uint32_t choices = in.u32()) {
         const ByteSpan chosen = in.bytesOrRest(choices);
         const ByteSpan beforeEnd = in.bytesOrRest(choices);

@@ -385,7 +385,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         const auto names = systemDataNames(*exe, game);
         namesWithoutFile.assign(names[1].begin(), names[1].end());
     }
-    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile));
+    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile), systemDataRulesFor(game).earlyForm);
     makeScript(*this, s.set, *s.commands);
     s.scriptSounds = std::make_unique<ScriptSounds>(*s.sound, s.set.script->context().sounds);
     s.sound->scriptMarks = [&s](SoundFrame& frame) { s.tellSounds(frame); };

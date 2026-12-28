@@ -126,6 +126,7 @@ struct DialogRules {
         Rows,   // a large picture cut to the box; buttons are rows of a picture. CARTAGRA.exe
         Plain,  // guess: plain frames in the game's colours (`plain`), for LOOPERS.exe and SummerPocketsRB.exe, whose archives have no
                 // picture with the parts of a dialog
+        Glass,  // box and buttons are cells of a white picture, coloured by the exe; a choice is a strip. LITBUS_WIN32.exe
     };
     struct Ink {
         uint32_t colour = 0xff000000;
@@ -167,6 +168,11 @@ struct DialogRules {
         uint32_t over = 0, overLine = 0;       // the button under the cursor
         int choiceRow = 0;                     // listPicture has two rows of this height, the choice and its glow; 0: frames, too
     } plain;
+    bool gapAlways = false;        // a box without buttons stands as high as if the gap were there. LITBUS_WIN32.exe 0x49bfd0
+    bool fadesAsPicture = true;    // while it comes and goes it is drawn as one picture; else each part by itself
+    bool hasButtonKind = true;     // false: there is no kButton, it is a kMessage
+    bool firstBySnap = false;      // a question's cursor begins on "no" if the pointer doesn't jump to buttons (0x49bc60)
+    uint32_t noticeShade = 0;      // what kNoticeDark has behind it instead of the menus' shade
 };
 DialogRules dialogRulesFor(LucaGame game);
 
@@ -291,6 +297,9 @@ private:
     ItemSelect::Page* lastPage() { return list.pages.empty() ? nullptr : list.pages.back().get(); }
     ItemSelect::Box choicesBox();
     // The box is drawn as one picture even when it stands still.
+    void drawGlassFrame(const Box& inside, int alpha);
+    void drawGlassButton(const ItemSelect::Item& item, bool on, int alpha, int glow);
+    void drawGlassChoice(ItemSelect::Item& item, bool on, int alpha, int glow);
     bool alwaysMerged() const { return kind == kList && rules_.choicesMerged; }
     Box boxNow();
     Box framed(Box box) const;  // where its frame stands

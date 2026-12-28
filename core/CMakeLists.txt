@@ -198,10 +198,12 @@ add_library(nyan_core STATIC
   src/luca/ogg_tags.cpp
   src/luca/sound_player.cpp
   src/luca/save_stream.cpp
+  src/luca/md5.cpp
   src/luca/save_info.cpp
   src/luca/save_file.cpp
   src/luca/config_file.cpp
   src/luca/system_cnf.cpp
+  src/luca/config_early.cpp
   src/luca/system_data.cpp
   src/luca/fiber.cpp
   src/luca/frame_clock.cpp
@@ -276,6 +278,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/extra_look_lunaria.cpp
   src/luca/context.cpp
   src/luca/context_save.cpp
+  src/luca/context_save_early.cpp
   src/luca/custom_moves_lunaria.cpp
   src/luca/custom_moves_lunaria2.cpp
   src/luca/engine.cpp
@@ -305,6 +308,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/commands_scene.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
+  src/luca/tasks/dialog_glass.cpp
   src/luca/tasks/dialog_texts.cpp
   src/luca/tasks/ending_list.cpp
   src/luca/tasks/ev_scroll.cpp
@@ -347,6 +351,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/save_data_man.cpp
   src/luca/tasks/save_load.cpp
   src/luca/tasks/save_load_draw.cpp
+  src/luca/tasks/save_load_glass.cpp
   src/luca/tasks/scenario_select.cpp
   src/luca/tasks/screen.cpp
   src/luca/tasks/screen_draw.cpp

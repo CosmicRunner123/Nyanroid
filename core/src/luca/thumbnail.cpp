@@ -17,6 +17,7 @@ ThumbnailRules ThumbnailRules::summerPockets() { return {320, 180}; }
 ThumbnailRules ThumbnailRules::air() { return {222, 125}; }
 ThumbnailRules ThumbnailRules::lunaria() { return {408, 230}; }
 ThumbnailRules ThumbnailRules::loopers() { return {368, 208}; }
+ThumbnailRules ThumbnailRules::littleBusters() { return {228, 128}; }
 
 ThumbnailRules thumbnailRulesFor(LucaGame game) {
     switch (game) {
@@ -25,8 +26,8 @@ ThumbnailRules thumbnailRulesFor(LucaGame game) {
         case LucaGame::Air: return ThumbnailRules::air();
         case LucaGame::Lunaria: return ThumbnailRules::lunaria();
         case LucaGame::Loopers: return ThumbnailRules::loopers();
+        case LucaGame::LittleBusters: return ThumbnailRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return ThumbnailRules::kanon();

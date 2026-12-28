@@ -24,16 +24,23 @@ constexpr int kEmergency = 202;  // made just before the exe gives up because th
 constexpr int kVoiceCollection = 255;
 }  // namespace save_number
 
+// What the check value of a content file is.
+enum class SaveCheck {
+    Xxh64,  // saveHash()
+    Md5,    // LITBUS_WIN32.exe, the engine's oldest version; its saves' pictures are called .png as well
+};
+
 std::string saveContentName(int number);  // "data001.dat"
 std::string saveInfoName(int number);     // "data001.info"
-std::string savePictureName(int number);  // "data001.thm"
+// "data001.thm", with SaveCheck::Md5 "data001.png"
+std::string savePictureName(int number, SaveCheck check = SaveCheck::Xxh64);
 
-// The content's container: "SAVEDATA", 0, u64 check value of the rest, the rest. Slots are packed (an LZW container,
-// lzw.hpp), the system data is written as it is.
-Bytes packSaveFile(ByteSpan content, bool compress);
+// The content's container: "SAVEDATA", 0, check value of the rest (u64, or 16 bytes), the rest. Slots are packed (an LZW container,
+// lzw.hpp), the system data is written as it is. LITBUS_WIN32.exe: 0x4f29c0 and 0x4f31f0.
+Bytes packSaveFile(ByteSpan content, bool compress, SaveCheck check = SaveCheck::Xxh64);
 // Nothing if this is not such a file or the check value does not fit (Kanon.exe 0x14028b430, CARTAGRA.exe 0x1402ee7a0,
 // LUNARiA.exe 0x14027adb0, AIR.exe 0x14028b710).
-std::optional<Bytes> unpackSaveFile(ByteSpan file);
+std::optional<Bytes> unpackSaveFile(ByteSpan file, SaveCheck check = SaveCheck::Xxh64);
 
 // What the exes differ in inside a slot. The lengths are those of the script machine's states (writer Kanon.exe
 // 0x140181a90, CARTAGRA.exe 0x1401e21f0, LUNARiA.exe 0x14017db40, AIR.exe 0x140183290; reader 0x140186480, 0x1401e6aa0,
@@ -65,6 +72,13 @@ struct SlotFormat {
     // CARTAGRA.exe writes it (0x1401e61f0 at 0x1401e6a52); every reader asks for it.
     bool lineFileValue = false;
 
+    // The oldest form of a state: context_save_early.cpp (LITBUS_WIN32.exe 0x4861a0, 0x487620).
+    bool earlyForm = false;
+    // The title menu keeps its open page behind the states (slot 51). In LITBUS_WIN32.exe only the tasks of the battles have
+    // something there (slot 42).
+    bool titlePage = true;
+
+    static SlotFormat littleBusters() { return {false, 2, 0x48, 0x34, 5, 0, 20, 500, false, 14, false, true, false}; }
     static SlotFormat kanon() { return {false, 3, 0x60, 0x88, 9, 4, 30, 500, true}; }
     static SlotFormat cartagra() { return {true, 2, 0x60, 0x98, 9, 5, 100, 500, false, 14, true}; }
     static SlotFormat lunaria() { return {true, 2, 0x68, 0xa8, 10, 4, 30, 500, false, 30}; }
@@ -139,7 +153,13 @@ struct SaveRules {
     SaveInfoFormat info;
     // Whether number 255 needs no picture, as the system data doesn't. Only CARTAGRA.exe has dropped it.
     bool voiceCollection = false;
+    SaveCheck check = SaveCheck::Xxh64;
+    // The system data has a picture's file, too, and counts as broken without it (LITBUS_WIN32.exe 0x4f1ef0: every number).
+    bool systemHasPicture = false;
 
+    static SaveRules littleBusters(std::string title) {
+        return {std::move(title), SaveInfoFormat::littleBusters(), false, SaveCheck::Md5, true};
+    }
     static SaveRules kanon(std::string title) { return {std::move(title), SaveInfoFormat::kanon(), true}; }
     static SaveRules cartagra(std::string title) { return {std::move(title), SaveInfoFormat::cartagra(), false}; }
     static SaveRules lunaria(std::string title) { return {std::move(title), SaveInfoFormat::lunaria(), true}; }
@@ -159,6 +179,11 @@ public:
     int number() const { return number_; }
     SaveState state() const { return state_; }
     const SaveInfo& info() const { return info_; }
+    // As if it had never been read. What the exe's record held stays (SaveInfoFormat::plainRecord).
+    void forget() {
+        state_ = SaveState::Unread;
+        info_ = {};
+    }
 
     // Reads the .info and looks whether the other files are there (Kanon.exe 0x1402884e0, CARTAGRA.exe 0x1402eb610,
     // LUNARiA.exe 0x140278080, AIR.exe 0x140288d00). The oldest form of a content file, "data001" without an ending,
@@ -174,13 +199,13 @@ public:
 
     // The content of a valid save. A content file that is damaged makes it a broken one (Kanon.exe 0x14028b430,
     // CARTAGRA.exe 0x1402ee7a0, LUNARiA.exe 0x14027adb0, AIR.exe 0x14028b710).
-    std::optional<Bytes> load(const SaveStorage& storage);
+    std::optional<Bytes> load(const SaveStorage& storage, const SaveRules& rules);
 
     // CARTAGRA.exe 0x1402ef6a0: the player's note on the save. Only the .info is written again, with the date it had.
     bool setComment(SaveStorage& storage, const SaveRules& rules, std::u16string_view comment);
 
     // Kanon.exe 0x14028baa0, CARTAGRA.exe 0x1402eedd0, LUNARiA.exe 0x14027b3e0, AIR.exe 0x14028bd40.
-    void remove(SaveStorage& storage);
+    void remove(SaveStorage& storage, const SaveRules& rules);
     // The save page couldn't open the picture of a valid save (in Kanon.exe 0x1401cc290: the record's +0x30 = 2).
     void markBroken() { state_ = SaveState::Broken; }
 
@@ -188,6 +213,7 @@ private:
     int number_;
     SaveState state_ = SaveState::Unread;
     SaveInfo info_;
+    Bytes record_;  // SaveInfoFormat::plainRecord: the bytes of the .info as the exe has them in memory
 };
 
 // The number of the latest valid save of those up to `last`, or -1 (Kanon.exe 0x1401e4e20, CARTAGRA.exe

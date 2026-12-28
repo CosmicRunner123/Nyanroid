@@ -9,6 +9,7 @@
 
 #include <algorithm>
 
+#include "context_save_early.hpp"
 #include "nyan/common/error.hpp"
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
@@ -102,6 +103,17 @@ void lineTextsAt(const ScriptFile& script, uint32_t offset, int languages, Shown
     }
 }
 
+// The script is the one the state was made with: the command's source line is taken from it.
+void lineFromScript(Context& into) {
+    const ScriptFile* file = into.script().get();
+    if (file && into.scriptNumber() > 0 && into.machine().scripts().buildTimes().of(into.scriptNumber()) == into.buildTime &&
+        file->fileValue() == into.fileValue) {
+        const Bytes& data = file->data();
+        const size_t at = static_cast<size_t>(into.position);
+        if (at + 6 <= data.size() && (data[at + 3] & 1) != 0) into.line = wordAt(data, at + 4);  // +0x2c
+    }
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------------------------------------- the parts' values
@@ -164,6 +176,7 @@ void SavedState::write(Engine& engine, Context& context, SaveWriter& out, Tasks 
 void SavedState::writeTasks(Engine& engine, Context& context, SaveWriter& out) { writeTasks(stateWorldOf(engine), context, out); }
 
 void SavedState::write(const StateWorld& world, Context& context, SaveWriter& out, Tasks tasks) {
+    if (world.format.earlyForm) return writeEarlyState(world, context, out, tasks);
     const SlotFormat& format = world.format;
     const bool measure = tasks == Tasks::Measure;
     const VariableCounts& counts = context.variables.counts();
@@ -405,6 +418,7 @@ void SavedState::readLine(Context& into, SaveReader& in) {
 }
 
 void SavedState::writeTasks(const StateWorld& world, Context& context, SaveWriter& out, bool measure) {
+    if (world.format.earlyForm) return writeEarlyTasks(world, out);
     static const std::vector<Task*> none;
     const std::vector<Task*>& list = world.tasks ? world.tasks->gameTasks() : none;      // 0x1410b5970, count 0x1410b5980
     const std::vector<Task*>& byNumber = world.tasks ? world.tasks->scriptTasks() : none;  // 0x1410b5a30
@@ -466,6 +480,11 @@ void SavedState::readInto(Engine& engine, Context& context, Read mode, bool tell
 }
 
 void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer, Read mode, bool tellParts) {
+    if (world.format.earlyForm) {
+        readEarlyState(world, into, outer, mode);
+        lineFromScript(into);
+        return;
+    }
     const SlotFormat& format = world.format;
     const VariableCounts& counts = into.variables.counts();
     const bool skip = mode == Read::Skip;
@@ -699,14 +718,7 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
         }
     }
 
-    // The script is the one the state was made with: the command's source line is taken from it.
-    const ScriptFile* file = into.script().get();
-    if (file && into.scriptNumber() > 0 && into.machine().scripts().buildTimes().of(into.scriptNumber()) == into.buildTime &&
-        file->fileValue() == into.fileValue) {
-        const Bytes& data = file->data();
-        const size_t at = static_cast<size_t>(into.position);
-        if (at + 6 <= data.size() && (data[at + 3] & 1) != 0) into.line = wordAt(data, at + 4);  // +0x2c
-    }
+    lineFromScript(into);
 }
 
 }  // namespace nyan::luca

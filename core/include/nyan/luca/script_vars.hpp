@@ -101,9 +101,13 @@ public:
 
     // The variables' part of a script state: ten blocks of {u16 length, bytes} (Kanon.exe 0x140105eb0).
     void writeState(Bytes& out) const;
+    // LITBUS_WIN32.exe 0x44bfe0: nine blocks (no engine bytes), each with all the room its kind has in the exe, whatever the
+    // game's count is; a kind the game has nothing of is empty.
+    void writeWholeState(Bytes& out) const;
     // Returns how many bytes it took. Lengths that don't fit the game's counts are cut or filled up with zeros
     // (Kanon.exe 0x140106100). The exe clears the store first; so does this.
-    size_t readState(ByteSpan in);
+    // whole: the blocks of writeWholeState() (LITBUS_WIN32.exe 0x44c340).
+    size_t readState(ByteSpan in, bool whole = false);
 
     // How many calls are open; chooses the parameters. The exe keeps it right behind variable 30032, so in a game with
     // 33 engine shorts it is variable 30033 too, and gets into a state's last block.

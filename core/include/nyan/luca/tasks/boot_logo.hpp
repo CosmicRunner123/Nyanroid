@@ -25,6 +25,8 @@ struct BootLogoRules {
         uint64_t name = 0;    // where the exe has its name instead, with "%s" for a word and "%d" for the task's width
         int holdUnits = 120;  // how long it stays when it is there
         int fadeOut = 60;     // frames
+        bool toBlack = false;  // goes to black instead of white, and what covers it when it is skipped is black, too
+        bool says = false;     // the text comes with this one, and not with the first
     };
     std::vector<Logo> logos;
     int fadeIn = 60;       // frames
@@ -33,6 +35,10 @@ struct BootLogoRules {
 
     // Where the exe has the text that is shown with the first one: Japanese, English, Chinese. 0 = none.
     std::array<uint64_t, 3> texts{};
+    bool wideTexts = false;           // they are UTF-16
+    uint32_t textColour = 0xff000000;
+    int textWidth = 0;                // 0: 1155 pixels of a task 1280 wide
+    int lineSpacing = -1;             // -1: the style's
     // A picture that lies over everything from the beginning to the end; 0 = none.
     int overlay = 0;
     // The key for the language: not at all, while a text is shown, or as long as the task has the input.
@@ -74,7 +80,8 @@ private:
     ImageList list_;            // +0xdf8
     PicturePointer<Image> overlay_;  // CARTAGRA.exe +0x28a8
     double until_ = 0.0;        // +0x1058, FrameClock::counter()
-    Fader<int> white_;          // +0x10f0: what covers a logo that is skipped
+    Fader<int> cover_;          // +0x10f0: what covers a logo that is skipped
+    bool blackCover_ = false;   // LITBUS_WIN32.exe: +0xbec is 65001, and the cover its other fade +0xb18
     Skip skip_ = Skip::No;      // +0x1180
     bool shows_ = false;        // +0x1184, the colour of that cover: 65000 as soon as there is a logo
     std::array<Text, 3> texts_;  // +0x11a0, by language

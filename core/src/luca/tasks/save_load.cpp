@@ -124,6 +124,18 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.saveArrowsName = rules.loadArrowsName = 0;
             rules.saveArrows = 63667, rules.loadArrows = 63536;
             return rules;
+        case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x4a3150, 0x4a7bd0
+            rules.look = SaveLoadRules::Look::LittleBusters;
+            rules.cellWidth = 0xec, rules.cellHeight = 0x88;
+            rules.textSize = {0x18, 0x18, 0x18};
+            rules.lineSpacing = {4, 4, 4};
+            rules.headMargin = 0x1c;
+            rules.textWidth = 0x3d8;
+            rules.emptyMargin = 0;
+            rules.pagesTop = 146, rules.turnMiddle = 401 + 20;
+            rules.brokenPicture = 0xfa06, rules.numbersPicture = 0xfa53, rules.lightBoxPicture = 64038;
+            rules.saveArrows = 0xfa52, rules.loadArrows = 0xfa31;
+            return rules;
         default:
             fail("Luca System: the save page of this game is not known");
     }
@@ -438,8 +450,12 @@ void SaveLoad::onStart() {
     lookA_ = lookB_ = nullptr;
     if (Image* empty = empty_.get()) empty->color = {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
 
-    broken_ = track(images_.open(width != 0x500 ? 0xfa20 : 0xfa1f));
-    numbers_ = track(images_.open(exeName(rules_.numbersName, width)));
+    broken_ = track(images_.open(rules_.brokenPicture != 0 ? rules_.brokenPicture : width != 0x500 ? 0xfa20 : 0xfa1f));
+    numbers_ = track(rules_.numbersPicture != 0 ? images_.open(rules_.numbersPicture) : images_.open(exeName(rules_.numbersName, width)));
+    if (rules_.lightBoxPicture != 0) {
+        lightBox_ = track(images_.open(rules_.lightBoxPicture));
+        if (Image* cells = lightBox_.get()) cells->hide();  // only its cells are drawn
+    }
     pictures_.clear();
     for (int i = 0; i < rules_.quick() + 1; ++i) {
         pictures_.push_back(images_.track(images_.add()));
@@ -500,12 +516,13 @@ void SaveLoad::beforeFibers() {
     pagesX_ = (width - rules_.columns * rules_.cellWidth) / 2 + (rules_.cellWidth - style.thumbnailWidth) / 2;
     pagesY_ = (rules_.cellHeight - style.thumbnailHeight) / 2 + rules_.pagesDown + headHeight_ +
               (height - headHeight_ - footHeight_ - style.taskD2c - rules_.rows * rules_.cellHeight) / 2 + style.taskD2c;
+    if (rules_.pagesTop != 0) pagesY_ = rules_.pagesTop;
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->layout.x = pagesX_;
         page->layout.y = pagesY_;
         page->place(false);
     }
-    turnY_ = (height - headHeight_ - footHeight_) / 2 + headHeight_;
+    turnY_ = rules_.turnMiddle != 0 ? rules_.turnMiddle : (height - headHeight_ - footHeight_) / 2 + headHeight_;
     if (cuts_) {
         list_.cut = {pagesX_ - rules_.cutMargin, headHeight_,
                      style.thumbnailWidth + (rules_.columns - 1) * rules_.cellWidth + 2 * rules_.cutMargin, height - headHeight_ - footHeight_};

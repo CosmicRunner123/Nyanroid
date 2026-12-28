@@ -67,6 +67,10 @@ ClearSaveRules clearSaveRulesFor(LucaGame game) {
             rules.writerEndsNotice = true;
             rules.fastestRewindClock = true;
             break;
+        case LucaGame::LittleBusters:
+            rules.writerEndsNotice = true;  // 0x4afda0
+            rules.endsScenario = false;
+            break;
         default: break;  // Kanon.exe, LUNARiA.exe, AIR.exe; guess for LOOPERS.exe: as LUNARiA.exe, not checked in LOOPERS.exe
     }
     return rules;
@@ -132,26 +136,26 @@ void ClearSave::main() {
     MessageWin& window = engine_.messageWin();
     const bool demo = engine_.titleMenu().demo;  // 0x140593b42
 
-    script.marks.autoMode = 0;
-    dropsUndo = context.undoPending != 0;
+    if (rules_.endsScenario) script.marks.autoMode = 0;
+    dropsUndo = rules_.endsScenario && context.undoPending != 0;
     int32_t historySinceUndo = 0;
     if (dropsUndo) {
         // What pushUndo() makes 0 comes back when the player goes back.
         historySinceUndo = context.historySinceUndo;
         script.pushUndo();
     }
-    script.endRunModes();
+    if (rules_.endsScenario) script.endRunModes();
     // The title comes next: its files and its pages' are read when the loader has nothing else to do.
     TitleMenu& title = engine_.titleMenu();
     title.queueFiles();
     for (FiberTask* page : title.children()) page->queueFiles();
-    engine_.sound->voice(0).stop(0);
+    if (rules_.endsScenario) engine_.sound->voice(0).stop(0);
     const double openedAt = engine_.clock->counter();
 
     if (!demo) {
         // Kanon.exe has the writer's code in place here (0x1401b18a5 to 0x1401b197d, the same as 0x1401e2450 with true: a
         // frame's wait, then the job of the system data until it has taken the work); CARTAGRA.exe calls 0x1402474d0.
-        engine_.saveDataMan().writeSystemData(true);
+        engine_.saveDataMan().writeSystemData(true, true);
         if (!rules_.writerEndsNotice) engine_.dialog().end();
         while (engine_.saveDataMan().startedWithParents()) Fiber::yield();
         // (CARTAGRA.exe sets Dialog2's +0xd48 = 0 before it, see onStart().)
@@ -160,10 +164,12 @@ void ClearSave::main() {
     rule(TaskRule::NoSaving) = false;
     window.end();
     window.start();
-    script.setVariable(kRunsOnBehindDialogs, 0);
-    script.setVariable(kVar26007, 0);
-    script.setVariable(kVar26003, 0);
-    script.setVariable(kNoWayBack, 0);
+    if (rules_.endsScenario) {
+        script.setVariable(kRunsOnBehindDialogs, 0);
+        script.setVariable(kVar26007, 0);
+        script.setVariable(kVar26003, 0);
+        script.setVariable(kNoWayBack, 0);
+    }
 
     for (bool first = true;; first = false) {
         // In a demonstration there is no box: it waits for a key, a tap or a minute.

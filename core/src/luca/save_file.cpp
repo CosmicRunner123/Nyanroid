@@ -1,5 +1,6 @@
 #include "nyan/luca/save_file.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -8,6 +9,7 @@
 #include <utility>
 
 #include "nyan/luca/lzw.hpp"
+#include "nyan/luca/md5.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "exe_sort.hpp"
 
@@ -42,8 +44,8 @@ SlotFormat slotFormatFor(LucaGame game) {
         case LucaGame::Air: return SlotFormat::air();
         case LucaGame::Lunaria: return SlotFormat::lunaria();
         case LucaGame::Loopers: return SlotFormat::loopers();
+        case LucaGame::LittleBusters: return SlotFormat::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SlotFormat::kanon();
@@ -56,8 +58,8 @@ SaveRules saveRulesFor(LucaGame game, std::string title) {
         case LucaGame::Air: return SaveRules::air(std::move(title));
         case LucaGame::Lunaria: return SaveRules::lunaria(std::move(title));
         case LucaGame::Loopers: return SaveRules::loopers(std::move(title));
+        case LucaGame::LittleBusters: return SaveRules::littleBusters(std::move(title));
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SaveRules::kanon(std::move(title));
@@ -65,24 +67,36 @@ SaveRules saveRulesFor(LucaGame game, std::string title) {
 
 std::string saveContentName(int number) { return baseName(number) + ".dat"; }
 std::string saveInfoName(int number) { return baseName(number) + ".info"; }
-std::string savePictureName(int number) { return baseName(number) + ".thm"; }
+std::string savePictureName(int number, SaveCheck check) { return baseName(number) + (check == SaveCheck::Md5 ? ".png" : ".thm"); }
 
-Bytes packSaveFile(ByteSpan content, bool compress) {
+Bytes packSaveFile(ByteSpan content, bool compress, SaveCheck check) {
     const Bytes packed = compress ? lzwPack(content) : Bytes(content.begin(), content.end());
     SaveWriter out;
     out.string(kMagic);
-    out.u64(saveHash(packed));
+    if (check == SaveCheck::Md5) {
+        out.bytes(md5(packed));
+    } else {
+        out.u64(saveHash(packed));
+    }
     out.bytes(packed);
     return out.take();
 }
 
-std::optional<Bytes> unpackSaveFile(ByteSpan file) {
+std::optional<Bytes> unpackSaveFile(ByteSpan file, SaveCheck check) {
     if (file.size() < 8) return std::nullopt;
     SaveReader in(file);
     if (!sameWithoutCase(in.string(), kMagic)) return std::nullopt;
-    const uint64_t check = in.u64();
-    const ByteSpan packed = file.subspan(in.pos());
-    if (check == 0 || check != saveHash(packed)) return std::nullopt;
+    ByteSpan packed;
+    if (check == SaveCheck::Md5) {
+        const ByteSpan sum = in.bytes(16);
+        packed = file.subspan(in.pos());
+        const auto is = md5(packed);
+        if (!std::equal(sum.begin(), sum.end(), is.begin(), is.end())) return std::nullopt;
+    } else {
+        const uint64_t value = in.u64();
+        packed = file.subspan(in.pos());
+        if (value == 0 || value != saveHash(packed)) return std::nullopt;
+    }
     if (!isLzw(packed)) return Bytes(packed.begin(), packed.end());
     try {
         return lzwUnpack(packed);
@@ -188,7 +202,13 @@ SaveState SaveFile::readInfo(SaveStorage& storage, const SaveRules& rules, int t
     info_ = {};
     const Bytes file = storage.read(saveInfoName(number_));
     if (file.empty()) return state_ = SaveState::Missing;
-    std::optional<SaveInfo> info = readSaveInfo(file, rules.info);
+    std::optional<SaveInfo> info;
+    Bytes record;
+    if (rules.info.plainRecord) {
+        info = readSaveInfoRecord(file, record);
+    } else {
+        info = readSaveInfo(file, rules.info);
+    }
     if (!info) return state_ = SaveState::Broken;
 
     const std::string content = saveContentName(number_);
@@ -198,12 +218,13 @@ SaveState SaveFile::readInfo(SaveStorage& storage, const SaveRules& rules, int t
         if (data.empty() || storage.write(content, data)) storage.remove(oldest);
     }
     const bool withoutPicture =
-        number_ == save_number::kSystem || (number_ == save_number::kVoiceCollection && rules.voiceCollection);
-    const bool complete = storage.exists(content) && (withoutPicture || storage.exists(savePictureName(number_)));
+        (number_ == save_number::kSystem && !rules.systemHasPicture) || (number_ == save_number::kVoiceCollection && rules.voiceCollection);
+    const bool complete = storage.exists(content) && (withoutPicture || storage.exists(savePictureName(number_, rules.check)));
     if (!complete) return state_ = SaveState::Broken;
 
     info_ = std::move(*info);
-    return state_ = saveInfoFits(info_, rules.title, thisYear) ? SaveState::Valid : SaveState::Broken;
+    if (rules.info.plainRecord) record_ = std::move(record);
+    return state_ = saveInfoFits(info_, rules.title, thisYear, rules.info) ? SaveState::Valid : SaveState::Broken;
 }
 
 bool SaveFile::write(SaveStorage& storage, const SaveRules& rules,
@@ -214,9 +235,14 @@ bool SaveFile::write(SaveStorage& storage, const SaveRules& rules,
     info_.pages = pages;
     info_.date = now;
     // The .info comes last: it is what makes the save count.
-    bool written = storage.write(saveContentName(number_), packSaveFile(content, compress));
-    if (!picture.empty()) written = storage.write(savePictureName(number_), picture) && written;
-    written = storage.write(saveInfoName(number_), writeSaveInfo(info_, rules.info)) && written;
+    bool written = storage.write(saveContentName(number_), packSaveFile(content, compress, rules.check));
+    if (!picture.empty()) written = storage.write(savePictureName(number_, rules.check), picture) && written;
+    if (rules.info.plainRecord) {
+        putSaveInfoRecord(info_, record_, number_ != save_number::kSystem && number_ != save_number::kVoiceCollection);
+        written = storage.write(saveInfoName(number_), record_) && written;
+    } else {
+        written = storage.write(saveInfoName(number_), writeSaveInfo(info_, rules.info)) && written;
+    }
     state_ = SaveState::Valid;
     return written;
 }
@@ -226,19 +252,19 @@ bool SaveFile::setComment(SaveStorage& storage, const SaveRules& rules, std::u16
     return storage.write(saveInfoName(number_), writeSaveInfo(info_, rules.info));
 }
 
-std::optional<Bytes> SaveFile::load(const SaveStorage& storage) {
+std::optional<Bytes> SaveFile::load(const SaveStorage& storage, const SaveRules& rules) {
     if (state_ != SaveState::Valid) return std::nullopt;
     const Bytes file = storage.read(saveContentName(number_));
     if (file.empty()) return std::nullopt;
-    std::optional<Bytes> content = unpackSaveFile(file);
+    std::optional<Bytes> content = unpackSaveFile(file, rules.check);
     if (!content) state_ = SaveState::Broken;
     return content;
 }
 
-void SaveFile::remove(SaveStorage& storage) {
+void SaveFile::remove(SaveStorage& storage, const SaveRules& rules) {
     storage.remove(saveInfoName(number_));
     storage.remove(saveContentName(number_));
-    storage.remove(savePictureName(number_));
+    storage.remove(savePictureName(number_, rules.check));
     state_ = SaveState::Missing;
 }
 
