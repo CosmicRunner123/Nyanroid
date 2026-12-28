@@ -5,6 +5,7 @@
 #include "nyan/luca/tasks/early_config_win.hpp"
 #include "nyan/luca/tasks/early_gallery.hpp"
 #include "nyan/luca/tasks/early_keywords.hpp"
+#include "nyan/luca/tasks/trophy.hpp"
 
 // The extra pages as LITBUS_WIN32.exe has them: what they count and how their lists move. The data are made up.
 
@@ -243,6 +244,8 @@ void testBattleWords() {
 }  // namespace
 
 void extraEarlyTests() {
+    CHECK(trophyRulesFor(LucaGame::LittleBusters).count == 28 && !trophyRulesFor(LucaGame::LittleBusters).lastGivesFirst);
+    CHECK(trophyRulesFor(LucaGame::Kanon).count == 14 && trophyRulesFor(LucaGame::Kanon).lastGivesFirst);
     testBattleWords();
     testSettingsRows();
     testEarlyKeys();
