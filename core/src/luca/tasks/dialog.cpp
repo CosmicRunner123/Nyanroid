@@ -190,6 +190,7 @@ DialogRules dialogRulesFor(LucaGame game) {
             rules.fadesAsPicture = false;
             rules.hasButtonKind = false;
             rules.firstBySnap = true;
+            rules.ownCursor = true;
             rules.noticeShade = 0x8c808080;
             return rules;
         default: break;
@@ -258,7 +259,8 @@ bool Dialog::ask(int newKind, const LanguageStrings& text, int frames, int varia
     Ask how = Ask::Opened;
     if (newKind == kButton && !rules_.hasButtonKind) newKind = kMessage;
     if (open()) {
-        if ((!list.running && !list.inCallback) || leaving || kind != newKind) {
+        const bool chosen = rules_.ownCursor ? list.running : !list.running && !list.inCallback;
+        if (chosen || leaving || kind != newKind) {
             // It closes and opens again within this call. Its shade stays as it is, unless it was on the move.
             how = Ask::Reopened;
             const int shadeNow = shadeFade.moving(engine_) ? 0 : shadeFade.now(engine_);
@@ -326,6 +328,7 @@ bool Dialog::setUp(Ask how, int frames) {
         default: break;
     }
     addButtons();
+    if (rules_.ownCursor) setUpEarly();
     boxFade.put(0xff);
     if (how == Ask::Opened) {
         boxFade.rise(frames_, engine_.motionRules);
@@ -557,6 +560,10 @@ void Dialog::onStart() {
 // Kanon.exe 0x1401b3ae0, CARTAGRA.exe 0x1402145b0, LUNARiA.exe 0x1401b0e60, AIR.exe 0x1401b79e0.
 void Dialog::beforeFibers() {
     if (hasFocus() && languageKey) engine_.languageIndicator().nextLanguage();
+    if (rules_.ownCursor) {
+        if (which_ == Which::Dialog3) engine_.input->useEverything();  // LITBUS_WIN32.exe 0x49a2c0
+        return;
+    }
     if (which_ == Which::Dialog3) {
         // Nobody else gets any input while it is open, so it takes its own before the others run.
         engine_.input->freeEverything();
@@ -615,6 +622,7 @@ enum class Dialog::Turn { GoOn, Again, Close };
 
 // Kanon.exe 0x1401b3c00, CARTAGRA.exe 0x1402146d0, LUNARiA.exe 0x1401b0f80, AIR.exe 0x1401b7b00.
 void Dialog::main() {
+    if (rules_.ownCursor) return mainEarly();
     Input& input = *engine_.input;
     leaving = fadingOut = false;
     const int cursorMode = input.mouse.cursorMode;
@@ -777,6 +785,8 @@ void Dialog::resetOptions() {
 
 // Kanon.exe 0x1401b6690, CARTAGRA.exe 0x140216e50, LUNARiA.exe 0x1401b35e0, AIR.exe 0x1401ba630.
 void Dialog::onEnd() {
+    list.running = list.running && !rules_.ownCursor;
+    chosenFor_ = 0.0;
     if (replacing_) return;
     firstItem = -1;
     takesInput = false;
@@ -812,6 +822,7 @@ void Dialog::resetFields() {
 
 // Kanon.exe 0x1401b5910, CARTAGRA.exe 0x140216200, LUNARiA.exe 0x1401b2950, AIR.exe 0x1401b9830.
 void Dialog::prepareDraw() {
+    stands_ = false;
     if (itemsNew_) {
         itemsNew_ = false;
         if (Page* page = lastPage())
@@ -933,6 +944,7 @@ void Dialog::drawBox(int alpha) {
         words.y = box.y;
         words.draw(-alpha);
     }
+    stands_ = true;
     list.draw(alpha);
 }
 
@@ -1026,7 +1038,7 @@ void Dialog::drawButton(Item& item, Cursor& cursor) {
     const int x = static_cast<int>(item.x), y = static_cast<int>(item.y);
     const bool on = under(item, cursor);
     if (rules_.look == DialogRules::Look::Glass) {
-        drawGlassButton(item, on, alpha, on ? list.glow(cursor) : 0);
+        drawGlassButton(item, item.index == cursor_, alpha, item.index == cursor_ ? earlyLight() : 0);
     } else if (rules_.look == DialogRules::Look::Plain) {
         const float fx = static_cast<float>(x), fy = static_cast<float>(y + 4), w = item.width, h = item.height - 8.0f;
         Parts& parts = *engine_.parts;
@@ -1103,7 +1115,7 @@ void Dialog::drawChoice(Item& item, Cursor& cursor) {
     const bool on = under(item, cursor), there = choices_ && choices_->hasPicture();
     const auto glow = [&] { return list.glow(cursor) * alpha / 0xff; };
     if (rules_.look == DialogRules::Look::Glass) {
-        drawGlassChoice(item, on, alpha, on ? list.glow(cursor) : 0);
+        drawGlassChoice(item, item.index == cursor_, alpha, item.index == cursor_ && hasFocus() ? earlyLight() : 0);
     } else if (rules_.look == DialogRules::Look::Cells && there) {
         const int wide = choiceWidth(*lastPage()), left = (width - wide) / 2;
         item.touchX = static_cast<float>(left - 8);

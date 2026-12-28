@@ -564,7 +564,7 @@ int EarlyTitleMenu::input() {
     const int count = static_cast<int>(row().size());
     const int before = cursor;
     if (in.pointers.down()) script.noteInput();
-    // fitted: the finger that has come to rest (0xf44af0) is taken for Pointers::steady().
+    // The finger that has come to rest, 0xf44af0 (written at 0x4fd1df), is Pointers::steady().
     if (in.pointers.steady() && std::abs(in.pointers.dragX()) < 10.0f) {
         if (const int under = areas().under(in.pointers); under >= 0 && under < count) {
             cursor = under;

@@ -340,8 +340,7 @@ void SaveLoad::blinkEarly() {
 // 0x49d250.
 void SaveLoad::waitForAnswerEarly() {
     Dialog& dialog = engine_.dialog();
-    const auto waits = [&] { return !dialog.list.pages.empty() && dialog.list.currentPage().cursor.waits != 0.0f; };
-    while (dialog.answer < 0 || (!dialog.leaving && dialog.startedWithParents()) || waits()) Fiber::yield();
+    while (dialog.answer < 0 || (!dialog.leaving && dialog.startedWithParents()) || dialog.list.running) Fiber::yield();
 }
 
 // True: it has saved, and the page is gone.

@@ -211,7 +211,7 @@ bool EarlySystemMenu::choose() {
         if (engine_.options->unused != 0 && in.mouse.moved && hasFocus() && in.pointers.isMouse) {  // 0x88e5b0
             if (const int under = areas_.underMouse(in, {}); under != cursor_ && usable(under)) moveTo(under);
         }
-        // fitted: Pointers::steady() for 0xf44af0
+        // Pointers::steady() is 0xf44af0, written at 0x4fd1df
         if (in.pointers.steady() && in.pointers.dragX() == 0.0f && in.pointers.flickY() == 0.0f) {
             if (const int under = areas_.under(in.pointers); under >= 0 && under < kRows) {
                 if (under != cursor_ && usable(under)) moveTo(under);

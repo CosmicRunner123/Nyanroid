@@ -383,6 +383,84 @@ void savePageTest(const MadeGame& game) {
 
 // The page of LITBUS_WIN32.exe, which moves its cursor and its pages itself: the keys, the mouse, the arrows, the page numbers, and
 // the quick save's own page.
+// LITBUS_WIN32.exe 0x49a360: a question begins on "no", or with the mouse on "yes"; what is chosen blinks for 25 frames, the box fades
+// for 12.
+void earlyDialogTest(const MadeGame& game) {
+    using luca::Dialog;
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    Dialog& dialog = play->dialog();
+    const luca::LanguageStrings words{u"Really?", u"Really?", u"Really?"};
+    const auto asks = [&](int kind, int snap) {
+        play->options->snapPointer = snap;
+        dialog.ask(kind, words);
+        play.frames(20);
+        return play.open(dialog) && dialog.answer == -1;
+    };
+    // How many frames go by until it is gone.
+    const auto gone = [&] {
+        int count = 0;
+        while (play.open(dialog) && count < 200) play.frames(1), ++count;
+        return count;
+    };
+    CHECK(asks(Dialog::kQuestion, 0));
+    play.press(Key::Decide, 1);
+    CHECK(dialog.answer == 2 && dialog.list.running && !dialog.leaving);
+    const int whole = gone();
+    CHECK(whole >= 35 && whole <= 39);
+    CHECK(asks(Dialog::kQuestion, 0));
+    play.press(Key::Left);
+    play.press(Key::Decide);
+    CHECK(dialog.answer == 1);
+    gone();
+    CHECK(asks(Dialog::kQuestion, 0));
+    play.press(Key::Right);  // round
+    play.press(Key::Decide);
+    CHECK(dialog.answer == 1);
+    gone();
+    // The cancel key doesn't blink.
+    CHECK(asks(Dialog::kQuestion, 1));
+    play.press(Key::Escape, 1);
+    CHECK(dialog.answer == 0 && dialog.leaving);
+    CHECK(gone() <= 14);
+    // A finger on a button; one beside them does nothing.
+    CHECK(asks(Dialog::kQuestion, 1));
+    play.tap(640.0f, 100.0f);
+    CHECK(dialog.answer == -1);
+    play.tap(760.0f, 390.0f);
+    play.frames(3);
+    CHECK(dialog.answer == 2);
+    gone();
+    // The box goes on to the other side after a yes; from below it goes back there.
+    CHECK(asks(Dialog::kQuestion, 0));
+    dialog.slideX = 1280.0f;
+    play.press(Key::Left);
+    play.press(Key::Decide);
+    CHECK(dialog.slideX == -1280.0f);
+    gone();
+    // A message goes with any touch, a notice stays, a list goes round and can't be left.
+    CHECK(asks(Dialog::kMessage, 0));
+    play.tap(10.0f, 10.0f);
+    play.frames(2);
+    CHECK(dialog.answer == 1);
+    CHECK(gone() < 20);
+    CHECK(asks(Dialog::kNotice, 0));
+    play.press(Key::Decide);
+    play.press(Key::Escape);
+    CHECK(play.open(dialog) && dialog.answer == -1);
+    dialog.end();
+    const luca::LanguageStrings rows{u"One\nTwo\nThree", u"One\nTwo\nThree", u"One\nTwo\nThree"};
+    dialog.ask(Dialog::kList, rows);
+    play.frames(40);
+    play.press(Key::Escape);
+    CHECK(play.open(dialog) && dialog.answer == -1);
+    play.press(Key::Up);
+    play.press(Key::Decide);
+    CHECK(dialog.answer == 3);
+    gone();
+    CHECK(!play.open(dialog) && play.noFaults("early dialog"));
+}
+
 void earlySavePageTest(const MadeGame& game) {
     MadePlay play(game);
     CHECK(play.toTitle() && play.play(1) && play.messageShown());
@@ -508,6 +586,7 @@ void gamePagesTests() {
             earlyRowsTest(game, false);
             earlyRowsTest(game, true);
             earlyDefaultsTest(game);
+            earlyDialogTest(game);
             earlySavePageTest(game);
         } else {
             rowsTest(game, false);

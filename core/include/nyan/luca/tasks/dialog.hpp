@@ -24,6 +24,7 @@
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/image.hpp"
+#include "nyan/luca/input.hpp"
 #include "nyan/luca/item_select.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/render_picture.hpp"
@@ -172,6 +173,7 @@ struct DialogRules {
     bool fadesAsPicture = true;    // while it comes and goes it is drawn as one picture; else each part by itself
     bool hasButtonKind = true;     // false: there is no kButton, it is a kMessage
     bool firstBySnap = false;      // a question's cursor begins on "no" if the pointer doesn't jump to buttons (0x49bc60)
+    bool ownCursor = false;        // the dialog chooses by itself, not by a list: dialog_early.cpp
     uint32_t noticeShade = 0;      // what kNoticeDark has behind it instead of the menus' shade
 };
 DialogRules dialogRulesFor(LucaGame game);
@@ -233,7 +235,8 @@ public:
     bool leaving = false;        // +0x423f: it has been answered
     bool fadingOut = false;      // +0x4240
     bool staysAnswered = false;  // +0x4236: it stays on the screen when it has been answered, until its end()
-    bool reserved4234 = false;   // +0x4234: other tasks set it, nobody reads it (exe)
+    bool reserved4234 = false;   // +0x4234: other tasks set it, nobody reads it (exe). LITBUS_WIN32.exe +0x11d5: the keys for
+                                 // jumping steer the cursor
     bool rightClickCancels = true;  // +0x4235: goes back to true when it closes
     bool fromBelow = false;      // +0x423c: a question from a menu that is pulled up: it goes away downwards, also after a yes
     bool cancelAsked = false;    // +0x423d: closes it in the next frame as the cancel key does
@@ -292,6 +295,25 @@ private:
     void resetOptions();
     bool slidesWithMouse();
     void placeList();
+
+    // ---- LITBUS_WIN32.exe's own ways, dialog_early.cpp
+    void setUpEarly();
+    void mainEarly();
+    bool useInputEarly();
+    bool pointEarly(int count);
+    bool decideEarly(int count);
+    bool cancelEarly();
+    void cursorKeysEarly(int count);
+    void chooseEarly(int number, int count);
+    void moveEarly(int to);
+    void earlySound(int number);
+    int earlyLight();
+    TouchAreas places_;            // +0x11e4
+    int cursor_ = 0;               // +0x11a0: -1 = on none
+    double lit_ = 0.0;             // +0x11a8: when the light under the cursor began, or is to begin
+    double chosenFor_ = 0.0;       // +0x1158: units until the box goes, 0 = nothing is chosen. list.running tells others so
+    bool stands_ = false;          // the box has been drawn in this frame: only then there is something to touch (0x49b3e0)
+    bool fingerMoves_ = false;     // +0x11d4: the finger has been on a button; the cursor goes with it
 
     Text& text() { return texts_[static_cast<int>(engine_.language)]; }
     ItemSelect::Page* lastPage() { return list.pages.empty() ? nullptr : list.pages.back().get(); }

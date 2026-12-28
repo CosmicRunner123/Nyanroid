@@ -38,7 +38,10 @@ constexpr std::array<uint8_t, kAssignableKeys> kActionsAtStart = {
 
 const KeyList kEarlyKeys = {kPlaces, kActionsAtStart, false};
 
-// 0x4ef7c0, 0x4f0cd0; 0x4fbed0. The cursor stays when a button of the pad is used, and a second finger leaves the flick alone.
+// The keys (0x4ef7c0) and the assigned ones (0x4f0cd0) never touch the cursor's mode, which only the lists hide (the callers of
+// 0x4eefe0); the wheel is a button of its own (0x4ee2c0). 0x4fbed0: a second finger takes away its own flick and the first one's tap,
+// not the first one's flick. The exe keeps no last device; its lists ask whether the cursor is shown. The companion keys are for the
+// code that asks here all the same: those used along with the mouse, as in the later exes.
 InputRules InputRules::littleBusters() {
     InputRules rules{&kEarlyKeys, 0, bits(Key::L, Key::Z, Key::X, Key::C), false, false, false};
     rules.early = true;

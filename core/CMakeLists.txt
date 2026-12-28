@@ -337,6 +337,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/script_show_litbus.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
+  src/luca/tasks/dialog_early.cpp
   src/luca/tasks/dialog_glass.cpp
   src/luca/tasks/dialog_texts.cpp
   src/luca/tasks/ending_list.cpp
