@@ -71,5 +71,6 @@ std::unique_ptr<MessageLook> cartagraMessageLook(MessageWin& window, Engine& eng
 std::unique_ptr<MessageLook> lunariaMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> loopersMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> airMessageLook(MessageWin& window, Engine& engine);
+std::unique_ptr<MessageLook> earlyMessageLook(MessageWin& window, Engine& engine);  // LITBUS_WIN32.exe
 
 }  // namespace nyan::luca

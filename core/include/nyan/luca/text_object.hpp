@@ -117,6 +117,9 @@ public:
     // The first line from which on all the rest fits into the box less `extra`; 0 = everything fits. 0x1401719a0.
     int firstLineToFit(int extra = 0) const;
 
+    // The number of the keyword ($K) at a place on the screen, 0 = none. Only LITBUS_WIN32.exe, 0x47d050.
+    int keywordAt(float x, float y) const;
+
     // Scrolls at once until height y of the text stands at the top. Kanon.exe 0x140170480.
     void scrollTo(float y);
 

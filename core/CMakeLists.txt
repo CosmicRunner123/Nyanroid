@@ -323,10 +323,13 @@ add_library(nyan_core STATIC
   src/luca/tasks/message_log_wide.cpp
   src/luca/tasks/message_look.cpp
   src/luca/tasks/message_look_cartagra.cpp
+  src/luca/tasks/message_look_early.cpp
   src/luca/tasks/message_look_common.cpp
   src/luca/tasks/message_look_kanon.cpp
   src/luca/tasks/message_look_lunaria.cpp
   src/luca/tasks/message_look_loopers.cpp
+  src/luca/tasks/early_message_win.cpp
+  src/luca/tasks/early_message_win_main.cpp
   src/luca/tasks/message_win.cpp
   src/luca/tasks/message_win_draw.cpp
   src/luca/tasks/message_win_input.cpp

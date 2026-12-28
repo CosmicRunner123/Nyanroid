@@ -341,6 +341,7 @@ private:
     friend class MessageLog;  // wanted by others: it lays out its entries in one text and moves the lines into another (Kanon.exe 0x14003a740)
     friend class TextReveal;
     friend class MessageWin;  // wanted by others: 0x1401dc400 sets its name lines back with resetLine (Kanon.exe 0x140175b10)
+    friend class EarlyMessageWin;
 
     struct Squeeze {  // Kanon.exe 0x14109e170: a glyph that may give way when the line is too long
         int16_t glyph, amount, width;

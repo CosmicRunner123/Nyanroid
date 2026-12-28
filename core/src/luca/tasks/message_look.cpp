@@ -20,7 +20,7 @@ std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine)
     // Neither is checked in its exe, whose code can't be read: message_look_kanon.cpp and message_look_loopers.cpp say what they rest on.
     case LucaGame::SummerPocketsRB: return kanonMessageLook(window, engine);
     case LucaGame::Loopers: return loopersMessageLook(window, engine);
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+    case LucaGame::LittleBusters: return earlyMessageLook(window, engine);
     case LucaGame::Unknown: break;
     }
     fail("Luca System: no message window for an unknown game");

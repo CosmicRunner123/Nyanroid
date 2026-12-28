@@ -39,6 +39,7 @@
 #include "nyan/luca/tasks/manual.hpp"
 #include "nyan/luca/tasks/manual_help.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/moji000.hpp"
 #include "nyan/luca/tasks/moji0206.hpp"
@@ -128,7 +129,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.backToTitle = make<BackToTitle>(engine, set, "task::BackToTitle");
     set.backToTitle->stage = stage;
     set.bootLogo = make<BootLogo>(engine, set, "task::BootLogo");
-    set.messageWin = make<MessageWin>(engine, set, "task::MessageWin");
+    if (game == LucaGame::LittleBusters)
+        set.messageWin = make<EarlyMessageWin>(engine, set, "task::MessageWin");
+    else
+        set.messageWin = make<MessageWin>(engine, set, "task::MessageWin");
     set.selectWin = make<SelectWin>(engine, set, "task::SelectWin");
     set.movie = make<Movie>(engine, set, "task::Movie");
     set.logVoice = make<LogVoice>(engine, set, "task::LogVoice");

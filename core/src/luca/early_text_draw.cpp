@@ -249,4 +249,32 @@ void Text::paintEarly(const Pen& p) {
     canvas.lineAtTask(underlineX, at, w + underlineX + 1.0f, at, withAlpha(c, product(product(own, own), alpha)));
 }
 
+// 0x47d050. Every glyph counts 16 pixels further to each side and up and down, so that the first one that is hit wins.
+int Text::keywordAt(float atX, float atY) const {
+    const int px = static_cast<int>(atX), py = static_cast<int>(atY);
+    const int boxed = boxLines < 1 ? lineCount : boxLines;
+    const int box = height != 0 ? height : (lineSpacing + baseSize) * boxed - lineSpacing;
+    const int slots = static_cast<int>(ring().size());
+    if (slots == 0 || maxLines == 0) return 0;
+    const float scrolled = scroll.value();
+    int i = static_cast<int>(scrolled), at = ringStart + i;
+    while (at >= maxLines) at -= maxLines;
+    // (Only here the exe forgets that the ring may have turned, 0x47d28c, and reads the height behind its end.)
+    const TextLine& first = ring()[static_cast<size_t>(at)];
+    const float part = scrolled - std::trunc(scrolled);
+    float down = -(static_cast<float>(lineHeight(first) + first.spacing) * part) - static_cast<float>(first.y);
+    for (; down < static_cast<float>(box) && i < lineCount; ++i) {
+        const TextLine& line = ring()[static_cast<size_t>(at)];
+        const TextGlyph* const g = glyphs(line);
+        const int top = static_cast<int>(static_cast<float>(line.y) + line.top) - 16;
+        for (int n = 0; g != nullptr && n < line.glyphs; ++n) {
+            const int left = g[n].x + line.x - 16;
+            if (left <= px && px < g[n].width + left + 32 && top <= py && py < line.height + top + 32 && g[n].keyword() != 0) return g[n].keyword();
+        }
+        down += static_cast<float>(lineHeight(line) + line.spacing);
+        if (++at >= maxLines) at -= maxLines;
+    }
+    return 0;
+}
+
 }  // namespace nyan::luca
