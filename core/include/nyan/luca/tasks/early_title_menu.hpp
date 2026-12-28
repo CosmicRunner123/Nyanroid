@@ -36,7 +36,7 @@ public:
     void init() override;               // 9, 0x53b750
     void main() override;               // 10, 0x53bdc0
     void onStart() override;            // 12, 0x53bce0
-    void beforeFibers() override {}
+    void beforeFibers() override;  // 1, 0x49dba0: the key for the language
     void frameStartSecond() override;   // 17, 0x53bcb0
     void prepareDraw() override;        // 3, 0x540dd0
     void draw(DrawStep step) override;  // 14, 0x540f00

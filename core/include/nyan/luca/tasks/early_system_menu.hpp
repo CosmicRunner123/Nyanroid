@@ -28,6 +28,7 @@ public:
     void cursorAfterOptions() override {}
     void quickSaveGone() override { buttons_[QuickLoad].usable = false; }  // in 0x4a3f50
 
+    void beforeFibers() override;  // 1, 0x49dba0: the key for the language
     void init() override;               // 9, 0x538570
     void onStart() override;            // 12, 0x538670
     void main() override;               // 10, 0x539290
