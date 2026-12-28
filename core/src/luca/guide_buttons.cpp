@@ -6,6 +6,7 @@
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/font_store.hpp"
 #include "nyan/luca/parts.hpp"
+#include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -211,8 +212,18 @@ GuideStyle guideStyleFor(LucaGame game) {
             s.box = {0xffc8785f, 0xffc8785f};
             s.greyBox = {0x50c8785f, 0x50c8785f};
             break;
+        case LucaGame::LittleBusters:  // 0x4d0730, 0x42b730; the texts are 24 high in Japanese and 20 in English
+            s.box = {0xffb9b9b9, 0xffa0a0a0};
+            s.greyBox = {0x50b9b9b9, 0x50a0a0a0};
+            s.text = 0xff000000;
+            s.greyText = {0x3c000000, 0x3c000000, 0};
+            s.highlight = 0xffffffff;
+            s.size = {24, 20, 20};
+            s.lineHeight = 28;
+            s.down = 0;
+            s.touchAbove = 10;
+            break;
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return s;
@@ -231,8 +242,8 @@ GuideRules guideRulesFor(LucaGame game) {
         case LucaGame::Loopers:
         case LucaGame::Air:
         case LucaGame::Lunaria:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
+        case LucaGame::LittleBusters: r.early = r.zeroDelayIsLong = true; break;
     }
     return r;
 }
@@ -287,7 +298,12 @@ void GuideButtons::add(int id, uint64_t keys, const Texts& texts, int sound, int
 }
 
 void GuideButtons::add(int id, uint64_t keys, std::u16string_view text, int sound, int delay, const std::array<int, 3>& widths) {
-    append(id, keys, sound, delay == 0 && !rules.zeroDelayIsLong ? 1 : delay, widths).texts = {std::u16string(text)};
+    Texts texts{std::u16string(text)};
+    if (rules.early && services_.exe && identifyExe(*services_.exe).knownBuild) {  // LITBUS_WIN32.exe 0x4d08d0: it knows one text in English
+        constexpr uint64_t kClose = 0x795570, kCloseEnglish = 0x79557c;
+        texts[1] = utf8ToUtf16(services_.exe->string(kClose)) == text ? utf8ToUtf16(services_.exe->string(kCloseEnglish)) : texts[0];
+    }
+    append(id, keys, sound, delay == 0 && !rules.zeroDelayIsLong ? 1 : delay, widths).texts = std::move(texts);
 }
 
 void GuideButtons::setSkipText(std::u16string_view text) {
@@ -302,7 +318,7 @@ void GuideButtons::setColours(uint32_t top, uint32_t bottom) {
     box_ = {top, bottom};
     over_ = {};
     shine_.fill(std::min((top >> 24) * static_cast<uint32_t>(style.shine) / 0xff, 0xffu) << 24 | 0xffffff);
-    greyBox_ = {dimmed(top, 0x50), dimmed(bottom, 0x50)};
+    greyBox_ = {dimmed(top, 0x50), dimmed(bottom, 0x50)};  // LITBUS_WIN32.exe 0x4d0ba0 too
 }
 
 void GuideButtons::setLook(const Look& look) {
@@ -497,7 +513,7 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
         // TODO: SummerPocketsRB.exe and LOOPERS.exe surely have it, too; where the texts lie is only in the encrypted code.
         case LucaGame::SummerPocketsRB:
         case LucaGame::Loopers:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // it has no such hook
         case LucaGame::Unknown: return {};
     }
     return [english = utf16Of(exe.string(english)), chinese = utf16Of(exe.string(chinese))](
@@ -511,6 +527,7 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
 }
 
 int GuideButtons::extent(int language) const {
+    if (rules.early) return extentEarly();
     if (language < 0) language = static_cast<int>(services_.language);
     if (entries_.empty()) return static_cast<int>(place.x.value());
     const TextFont* f = font(language);
@@ -559,6 +576,7 @@ void GuideButtons::drawText(const TextFont* font, float x, float y, int language
 }
 
 void GuideButtons::draw(int alpha) {
+    if (rules.early) return drawEarly();
     Canvas& canvas = *services_.canvas;
     const int current = static_cast<int>(services_.language), screenWidth = services_.width, screenHeight = services_.height;
     const int pads = style.leftPad[at(current)] + style.rightPad[at(current)];

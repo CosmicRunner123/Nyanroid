@@ -41,6 +41,9 @@
 #include "nyan/luca/tasks/manual_help.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
+#include "nyan/luca/tasks/early_bgm_select.hpp"
+#include "nyan/luca/tasks/early_gallery.hpp"
+#include "nyan/luca/tasks/early_music.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/moji000.hpp"
 #include "nyan/luca/tasks/moji0206.hpp"
@@ -268,11 +271,20 @@ void makeTasks(Engine& engine, TaskSet& set) {
         set.scenarioSelect = make<ScenarioSelect>(engine, set, "task::ScenarioSelect");
         set.scenarioSelect->stage = stage;
     }
-    set.cgGallery = make<CGGallery>(engine, set, loopers || litbus ? "task::CGMode" : "task::CGGallery");
-    set.cgGallery->stage = stage;
-    set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
-    set.music = make<Music>(engine, set, loopers || litbus ? "task::MusicMode" : "task::Music");
-    set.music->stage = stage;
+    if (litbus) {
+        make<EarlyGallery>(engine, set, "task::CGMode");
+        make<EarlyBgmSelect>(engine, set, "task::BGMSelect");
+    } else {
+        set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
+        set.cgGallery->stage = stage;
+        set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
+    }
+    if (litbus) {
+        make<EarlyMusic>(engine, set, "task::MusicMode");
+    } else {
+        set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
+        set.music->stage = stage;
+    }
     if (cartagra) {
         set.endingList = make<EndingList>(engine, set, "task::EndingList");
         set.endingList->stage = stage;

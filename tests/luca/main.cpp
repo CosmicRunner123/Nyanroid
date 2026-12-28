@@ -16,6 +16,7 @@ void imagesTests();
 void savesTests();
 void savesEarlyTests();
 void pagesEarlyTests();
+void extraEarlyTests();
 void scriptTests();
 void scriptEarlyTests();
 void soundTests();
@@ -115,6 +116,7 @@ constexpr Area kAreas[] = {
     {"voiceAdjust", luca_tests::voiceAdjustTests},
     {"snowKanon", luca_tests::snowKanonTests},
     {"siglus", luca_tests::siglusTests},
+    {"extraEarly", luca_tests::extraEarlyTests},
     {"earlyScreen", luca_tests::earlyScreenTests},
 };
 constexpr std::pair<std::string_view, nyan::luca::LucaGame> kGames[] = {

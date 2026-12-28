@@ -63,6 +63,9 @@ struct GuideRules {
     bool padWidthCounts = false;  // a controller's own picture takes the room it needs, not the keyboard picture's
     int padDropsAt1920 = 4;       // how far down it stands on a screen 1920 wide; on others always 1
     bool heavyRight = false;
+    // Smaller boxes of three layers, which stand on the edge of the screen; no box for the mouse, every key without a pad button's
+    // picture shows its letter, and nothing moves but the row as a whole: LITBUS_WIN32.exe (guide_buttons_early.cpp).
+    bool early = false;
 };
 GuideRules guideRulesFor(LucaGame game);
 
@@ -202,6 +205,9 @@ private:
     bool inside(const TouchAreas::Box& area, Point point) const;
     bool busy() const { return anyBusy(services_); }
     bool anyPressed() const;
+    int extentEarly() const;
+    int widthEarly(const Entry& entry) const;
+    void drawEarly();
     void drawText(const TextFont* font, float x, float y, int language, uint32_t color, std::u16string_view text, int ring, uint32_t ringColor);
 
     Services& services_;
