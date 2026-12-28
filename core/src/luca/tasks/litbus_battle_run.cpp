@@ -62,7 +62,8 @@ std::u16string filled(std::u16string form, const std::u16string& first, const st
 
 }  // namespace
 
-bool LitbusBattle::nextPressed() const { return engine_.input->keys.isPressed(bits(Key::Right, Key::WheelDown)) || goOnPressed(); }
+// 0x573c91: the keys 0x4000 and, above, 0x40000 are asked for themselves, whatever the settings gave them.
+bool LitbusBattle::nextPressed() const { return engine_.input->keys.isPressed(bits(Key::Cancel, Key::X)) || goOnPressed(); }
 
 bool LitbusBattle::nextPressedWithWhole() const { return goOnPressed() || engine_.input->keys.isPressed(Action::NextWholeMessage); }
 
@@ -223,8 +224,9 @@ bool LitbusBattle::onContinue() {
 
 // ---- 10 to 12: the drums
 
+// 0x572d23, 0x572ff6: what the mark says already stays.
 void LitbusBattle::nextWholeMode() {
-    script().setRunMode(engine_.input->keys.isPressed(Action::NextWholeMessage) ? RunMarks::kNextWhole : RunMarks::kNone);
+    if (engine_.input->keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
 }
 
 void LitbusBattle::drumsRun() {
@@ -251,16 +253,15 @@ void LitbusBattle::drumsRun() {
 void LitbusBattle::drumsStop() {
     engine_.messageWin().runsDuring[1] = true;
     nextWholeMode();
-    const int frames = frameStep();
-    const int step = hurried() ? frames * 4 : frames;
+    const int step = hurried() ? frameStep() * 4 : frameStep();  // 0x57301e: of the waits and the braking as well
     reveal_.step(engine_.clock->units());
     for (size_t s = 0; s < 2; ++s) {
         if (drumSpeed_[s] == 0.0f || variable(kVarDrumCount + static_cast<int>(s)) == 0) {
             drumSpeed_[s] = 0.0f;
             continue;
         }
-        drumWaits_[s] -= frames;
-        if (drumWaits_[s] < 0) drumSpeed_[s] = battle_drum::slower(drumSpeed_[s], frames);
+        drumWaits_[s] -= step;
+        if (drumWaits_[s] < 0) drumSpeed_[s] = battle_drum::slower(drumSpeed_[s], step);
     }
     for (int side = 0; side < 2; ++side) {
         const size_t s = static_cast<size_t>(side);
@@ -373,7 +374,7 @@ bool LitbusBattle::playerGoesOn() {
         marks.autoMode = 0;
         return false;
     }
-    if (engine_.input->keys.isPressed(bits(Key::Right, Key::WheelDown))) script().setRunMode(RunMarks::kNextWhole);
+    if (engine_.input->keys.isPressed(bits(Key::Cancel, Key::X))) script().setRunMode(RunMarks::kNextWhole);
     return true;
 }
 

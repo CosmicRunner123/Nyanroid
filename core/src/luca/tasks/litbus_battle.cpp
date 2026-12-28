@@ -55,7 +55,7 @@ LitbusBattle::LitbusBattle(Engine& engine)
     rule(TaskRule::NoRewinding) = true;
     scene_.smooth = front_.smooth = 0;  // 0x56fdea, 0x56fdf4
     stepsItself(black_), stepsItself(white_);  // parts of the task: what it asks in its turn is what was drawn last
-    black_.skips = white_.skips = true;        // 0x56aff2, 0x56b010
+    black_.skips = white_.skips = true;        // 0x56b1e2, 0x56b1fd
 }
 
 std::u16string LitbusBattle::wide(uint32_t address) const { return utf8ToUtf16(engine_.exe->wideString(address)); }
@@ -961,7 +961,7 @@ void LitbusBattle::lettersRun() {
     };
     if (letterStep_ == 1) {
         const Keys& keys = engine_.input->keys;
-        if (keys.isPressed(bits(Key::Right, Key::WheelDown)) || goOnPressed() || hurried()) {
+        if (keys.isPressed(bits(Key::Cancel, Key::X)) || goOnPressed() || hurried()) {
             each([](Image& letter, int) {
                 letter.finishMove();
                 showAs(letter, 0, 0, 0);

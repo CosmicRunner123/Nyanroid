@@ -516,7 +516,7 @@ bool LitbusBattleVs::onOpen() {
 
 bool LitbusBattleVs::onContinue() {
     if (state_ == 0) {
-        if (goOnPressed() || engine_.input->keys.isPressed(bits(Key::Right, Key::WheelDown)) || hurried()) holds_ = 0;
+        if (goOnPressed() || engine_.input->keys.isPressed(bits(Key::Cancel, Key::X)) || hurried()) holds_ = 0;
         if (holds_ != 0) {
             --holds_;
             return true;
