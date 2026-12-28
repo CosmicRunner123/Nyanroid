@@ -344,7 +344,10 @@ private:
             if (film && film->startedWithParents()) {
                 const auto now = std::chrono::steady_clock::now();
                 if (!filmSince) filmSince = now;
-                if (now - *filmSince < std::chrono::minutes(5)) quietSince_ = std::max(quietSince_, frames_ - std::min<uint64_t>(frames_, 1000));
+                if (now - *filmSince < std::chrono::minutes(5)) {
+                    quietSince_ = std::max(quietSince_, frames_ - std::min<uint64_t>(frames_, 1000));
+                    newSince_ = std::max(newSince_, quietSince_);  // nor is it a round
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             } else {
                 filmSince.reset();
