@@ -202,6 +202,23 @@ bool Loader::ask(Key key, Rank rank) {
             if (std::none_of(further_.begin(), further_.end(), [&](const Further& o) { return o.key == key; })) further_.push_back({key, turn_});
             return true;
         }
+        if (rank == Rank::Urgent && !threads_.empty() && hasPacked(key)) {
+            if (awaited(key)) return true;
+            const auto next = std::find_if(further_.begin(), further_.end(), [&](const Further& o) { return o.key == key; });
+            std::lock_guard hold(lock_);
+            const bool begun = std::any_of(unpack_.begin(), unpack_.end(), [&](const Unpack& job) { return job.key == key; }) ||
+                               std::find(unpacking_.begin(), unpacking_.end(), key) != unpacking_.end();
+            if (begun || (next != further_.end() && heldBytes_ + finishedBytes_ < setup_.pictureBytes)) {
+                // The frame that opens it is not held up by the decoding: it comes when a thread has done it.
+                if (!begun) {
+                    unpack_.push_front({key, packed_.find(key)->second.bytes, next->turn});
+                    further_.erase(next);
+                }
+                awaited_.insert(key);
+                work_.notify_one();
+                return true;
+            }
+        }
         it = entries_.emplace(key, Entry{}).first;
         it->second.rank = rank;
         it->second.turn = turn_;
@@ -246,10 +263,25 @@ void Loader::queueHistory(FileKind kind, int id) {
     if (!services_.files->inMemory(kind, id)) ask({kind, id}, Rank::History);
 }
 
+bool Loader::awaited(Key key) {
+    const auto it = awaited_.find(key);
+    if (it == awaited_.end()) return false;
+    {
+        std::lock_guard hold(lock_);
+        const auto same = [&](const auto& job) { return job.key == key; };
+        if (std::any_of(unpack_.begin(), unpack_.end(), same) || std::any_of(unpacked_.begin(), unpacked_.end(), same) ||
+            std::find(unpacking_.begin(), unpacking_.end(), key) != unpacking_.end())
+            return true;
+    }
+    awaited_.erase(it);  // it is there, or there was no room for it: who opens it decodes it
+    return false;
+}
+
 bool Loader::loaded(FileKind kind, int id) {
     const Key key{kind, id};
     const auto it = entries_.find(key);
     if (it != entries_.end() && it->second.state == State::Loaded) return true;
+    if (awaited(key)) return false;
     return hasTexture(key) || hasPacked(key) || services_.files->inMemory(kind, id) || !services_.files->has(kind, id);
 }
 
@@ -616,6 +648,7 @@ void Loader::cancel() {
     }
     coming_.clear();
     further_.clear();
+    awaited_.clear();
     reached_ = turn_;
     std::lock_guard hold(lock_);
     cancelled_ = reading_;
@@ -630,6 +663,8 @@ bool Loader::urgentWaiting() {
 }
 
 bool Loader::urgentOpen() {
+    const std::set<Key> wanted = awaited_;
+    if (std::any_of(wanted.begin(), wanted.end(), [this](const Key& key) { return awaited(key); })) return true;
     std::lock_guard hold(lock_);
     const auto asked = [this](const Key& key) {
         const auto it = entries_.find(key);
@@ -662,6 +697,7 @@ bool Loader::roomToQueue() {
 void Loader::dropUnused() {
     idleGone_.clear();
     further_.clear();
+    awaited_.clear();
     {
         std::lock_guard hold(lock_);
         unpack_.clear();

@@ -487,6 +487,14 @@ void loaderTests() {
         CHECK(story.bytes() <= 8 * one);
         CHECK(story.loaded(FileKind::Images, kFirstPicture + 22));  // read, though there was no room for it
         CHECK(story.resting() && !story.emptying());
+        // Asked for, it is loaded once a thread has decoded it, not on the thread that opens it.
+        CHECK(story.request(FileKind::Images, kFirstPicture + 22));
+        if (!story.loaded(FileKind::Images, kFirstPicture + 22)) CHECK(story.urgentOpen());
+        for (int i = 0; i < 5000 && !story.loaded(FileKind::Images, kFirstPicture + 22); ++i) {
+            story.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(story.loaded(FileKind::Images, kFirstPicture + 22) && !story.urgentOpen());
         for (int i = 0; i < 24; i += 2) {
             CzImage into;
             const auto file = story.read(FileKind::Images, kFirstPicture + i);

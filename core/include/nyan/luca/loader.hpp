@@ -206,6 +206,7 @@ private:
     void drop(std::map<Key, Entry>::iterator it);
     void makeRoom();
     void letIdleGo();
+    bool awaited(Key key);
     void decodeFurther();
     void readAgain(Key key, uint64_t turn);
     bool canUnpack() const;  // with lock_ held
@@ -249,6 +250,7 @@ private:
     // The engine's thread's own: pictures of the story ahead that are there packed, the next one first. They are decoded as
     // those before them are used.
     std::deque<Further> further_;
+    std::set<Key> awaited_;  // those of them that were asked for: loaded() waits for a thread to decode them
     std::set<Key> idleGone_;  // the engine's thread's own: what letIdleGo() has let go
     // With lock_ held: expectPage(). Apart from what is read, which the engine asks about (resting(), emptying()).
     std::deque<Unpack> unpack_;
