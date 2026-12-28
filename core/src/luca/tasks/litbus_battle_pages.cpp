@@ -656,7 +656,7 @@ void LitbusBattleRanking::main() {
     makeTitles();
     shows_ = true;
     int y = 77;
-    for (int place = 0; place < count_; ++place) {
+    for (int place = 0; place < std::max(count_, 3); ++place) {  // the three large ones always come (0x5780b9)
         ImageRef& row = *rows_[static_cast<size_t>(place)];
         ImageRef& from = *plates_[place < 3 ? 0 : 1];
         row.refer(from);
