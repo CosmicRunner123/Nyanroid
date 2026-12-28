@@ -67,8 +67,8 @@ void LitbusRoll::onStart() {
     clearMarks();
     Keys& keys = engine_.input->keys;
     keys.use(keys.held & (keys.of(Action::SkipWhileHeld) | bit(Key::Ctrl)));
-    slept_ = false;
-    cover_.switchOff();  // the exe keeps it, so a roll that was cut short once stays covered until the game is started again
+    slept_ = looped_ = false;
+    cover_.switchOff();  // 0x438540: the end of the task takes back its fades
 }
 
 void LitbusRoll::silence() {
@@ -96,8 +96,8 @@ void LitbusRoll::begin(int song) {
     withSong_ = false;
     if (music.busy()) {
         withSong_ = true;
-        for (bool first = true;; first = false) {
-            if (!first) Fiber::yield();
+        for (;;) {
+            nextTurn();
             if (!music.busy()) {
                 withSong_ = false;
                 break;
@@ -121,10 +121,16 @@ void LitbusRoll::changeScene(int picture, bool silentGoesOn) {
     now_ = unset_;
 }
 
-bool LitbusRoll::goesOn(bool& first) {
-    if (covered()) return false;
-    if (!first) Fiber::yield();
-    first = false;
+// +0x9c0: a loop's first turn comes at once, but not where the loop before it was left from its middle, which leaves the mark.
+void LitbusRoll::nextTurn() {
+    if (looped_) Fiber::yield();
+    looped_ = true;
+}
+
+// 0x498ca0
+bool LitbusRoll::goesOn() {
+    if (covered()) return looped_ = false;
+    nextTurn();
     return true;
 }
 
@@ -155,17 +161,15 @@ void LitbusRoll::fadeAfter(Image& image, int wait, int frames) {
     image.fadeOut(frames);
 }
 
-void LitbusRoll::closing(ImageList& list, const Fader<int>* also) {
-    Input& input = *engine_.input;
-    if (!cursorGoes_) input.setCursor(0);
-    const SoundChannel& music = engine_.sound->music();
-    const auto runs = [&](const Fader<int>& fader) {
-        return fader.state == Fader<int>::Rising || fader.state == Fader<int>::Falling || (fader.state == Fader<int>::Holding && fader.length != 0);
-    };
-    while (music.busy() || runs(cover_) || (also && runs(*also)) || stillMoves(list)) {
-        Fiber::yield();
-        valueOf(cover_);  // its time goes on although nothing draws it
-    }
+void LitbusRoll::pointerBack() {
+    if (!cursorGoes_) engine_.input->setCursor(0);
+}
+
+// 0x5600fa, 0x56183d
+void LitbusRoll::closing(ImageList& list) {
+    pointerBack();
+    do nextTurn();
+    while (engine_.sound->music().busy() || changes(cover_) || stillMoves(list));
 }
 
 void LitbusRoll::stopMusic(int frames) {
@@ -183,7 +187,9 @@ void LitbusRoll::giveBack() {
     script().marks.filmRuns = false;
 }
 
-void LitbusRoll::afterFibers() {
+void LitbusRoll::afterFibers() { takeKeys(); }
+
+void LitbusRoll::takeKeys() {
     if (!running_) return;
     Input& input = *engine_.input;
     if (!covered() && (input.keys.isPressed(bits(Key::Cancel, Key::X)) || goOnPressed() || slept_)) {
@@ -240,7 +246,7 @@ void LitbusNameRoll::main() {
     }
     way_ = static_cast<int32_t>(real(length_) - offset_);
     now_ = unset_;
-    for (bool first = true; goesOn(first);) {
+    while (goesOn()) {
         endWithSong();
         if (offset_ + now_ >= real(length_)) {
             for (Image* page : pages_) fadeAfter(*page, kWaitAtEnd, kFadeAtEnd);
@@ -249,7 +255,7 @@ void LitbusNameRoll::main() {
         }
         tick(0.0);
     }
-    closing(list_, nullptr);
+    closing(list_);
     engine_.screen().endOpening();
     engine_.screen().showPicture(kDark, 0);
     goOn();
@@ -353,7 +359,7 @@ void LitbusLineRoll::main() {
     int32_t x = 0;        // +0xc3c
     bool flies = false;   // +0x9fc
     bool ended = false;
-    for (bool first = true; goesOn(first);) {
+    while (goesOn()) {
         endWithSong();
         if (now_ >= length_) {
             ended = true;
@@ -372,7 +378,8 @@ void LitbusLineRoll::main() {
             const int pageWidth = page.canvasWidth();
             x = (width - pageWidth) / 2;
             slot.image->refer(page);
-            slot.image->setSource(0, real(std::max(now.y - 1, 0)), pageWidth, now.height - 1);
+            // 0x561444: from the row above it; at the page's top one row less.
+            slot.image->setSource(0, real(std::max(now.y - 1, 0)), pageWidth, now.y > 0 ? now.height : now.height - 1);
             showAs(*slot.image, frames, 0, 0);
             flies = true;
         }
@@ -400,7 +407,7 @@ void LitbusLineRoll::main() {
         cover_.rise(kFade);
         cover_.delay = 360.0f;
     }
-    closing(list_, nullptr);
+    closing(list_);
     engine_.screen().endOpening();
     engine_.screen().showPicture(kDark, 0);
     goOn();
@@ -532,7 +539,7 @@ void LitbusSceneRoll::main() {
     double since = 0.0;  // +0xc80: when the pages began
     int state = 0;
     bool ended = false;
-    for (bool first = true; goesOn(first);) {
+    while (goesOn()) {
         endWithSong();
         tick(kBeginning);
         if (state == 0 && now_ >= 300.0) {
@@ -600,7 +607,10 @@ void LitbusSceneRoll::main() {
         for (Image* page : pages_) fadeAfter(*page, kWaitAtEnd, kFadeAtEnd);
         engine_.screen().showPicture(kBright, 1);
     }
-    closing(under_, &white_);
+    // 0x563b14, 0x566594: the song first, then the pictures and what still rises.
+    pointerBack();
+    while (engine_.sound->music().busy()) Fiber::yield();
+    while (stillMoves(under_) || stateOf(white_) == Fader<int>::Rising || stateOf(cover_) == Fader<int>::Rising) Fiber::yield();
     engine_.screen().endOpening();
     engine_.screen().showPicture(kBright, 1);
     goOn();
@@ -682,8 +692,9 @@ void LitbusSceneRoll::move(Strip& strip) {
         int in, out;
     };
     constexpr std::array<Way, 4> kWays = {{{500, 400}, {280, 140}, {320, 320}, {128, 128}}};
-    const int side = scene_ < static_cast<int>(kSides.size()) ? kSides[static_cast<size_t>(scene_)] : -1;
-    Way way = side >= 0 ? kWays[static_cast<size_t>(side)] : Way{0, 0};
+    // Behind the last scene the table goes on with a 0: 0x76965c, 0x76969c.
+    const int side = scene_ < static_cast<int>(kSides.size()) ? kSides[static_cast<size_t>(scene_)] : 0;
+    Way way = kWays[static_cast<size_t>(side)];
     const int from = strip.entry.from;
     if (from == 1 && side == 2) way.in = 480;
     const bool across = from < 2;
@@ -893,7 +904,6 @@ constexpr int kPicMeadow = kLastFirst, kPicSky = kLastFirst + 1, kPicEnd = kLast
               kPicSwing = kLastFirst + 16, kPicLeaf = kLastFirst + 19, kPicCredits = kLastFirst + 20, kPicWords = 25135, kPicOtherWords = 25153;
 constexpr int kLastPictures = 80;
 constexpr int kLeafSize = 24;
-constexpr double kDegree = std::numbers::pi / 180.0;
 
 struct Span {
     int from, to;
@@ -956,7 +966,7 @@ void LitbusLastRoll::begin(Leaf& leaf) {
 
 void LitbusLastRoll::goFrom(Leaf& leaf, int degrees) {
     const float speed = leaf.speed * leaf.size;
-    leaf.angle = static_cast<float>(degrees * kDegree);
+    leaf.angle = real(degrees) * kPi / 180.0f;  // 0x56a741
     leaf.byX = cosineOf(leaf.angle) * speed;
     leaf.byY = -(sineOf(leaf.angle) * speed);
 }
@@ -996,7 +1006,7 @@ void LitbusLastRoll::changePicture() {
     before_->visible = true;
     before_->fadeOut(kFade);
     std::swap(shows_[0], shows_[1]);
-    if (shows_[0]->visible) shows_[0]->hide();
+    if (shows_[1]->visible) shows_[1]->hide();  // 0x568550: the one that has just been shown
 }
 
 void LitbusLastRoll::slideUp(Image& image, int fromMs, int toMs) {
@@ -1034,7 +1044,7 @@ void LitbusLastRoll::cutOut(int number) {
         int toRight, toBottom, frames;
     };
     constexpr std::array<Cut, 4> kCuts{{{0, {1482, 0, 1333, 925}, 0, 1, 1, 0, 300},
-                                        {0, {533, 0, 1552, 1090}, 0, 0, 0, 1, 450},
+                                        {0, {533, 0, 1552, 1090}, 0, 0, 1, 1, 450},  // 0x569242: across, too
                                         {1, {1240, 66, 1546, 906}, 1, 1, 0, 0, 400},
                                         {1, {466, 317, 1546, 906}, 1, 1, 0, 0, 500}}};
     if (number > 0) cuts_[static_cast<size_t>(number - 1)]->fadeOut(30);
@@ -1048,13 +1058,14 @@ void LitbusLastRoll::cutOut(int number) {
     image.moveSlotTo(0, real(cut.toRight * right), real(cut.toBottom * bottom), cut.frames, 0);
 }
 
-void LitbusLastRoll::step() {
+// 0x5681da: the next stage is looked at at once, in the same frame.
+bool LitbusLastRoll::stage() {
     constexpr int kShrinksAt = 17722;
     const int meadow = beat(0), pictures = beat(8), sky = beat(16), swings = beat(22), cuts = beat(26), ending = beat(34), over = beat(38);
     Image*& shows = shows_[0];
     switch (state_) {
         case 0:
-            if (at_ < meadow - 1000) return;
+            if (at_ < meadow - 1000) return false;
             engine_.messageWin().end();
             white_.fall(kFade);
             take(*shows, kPicMeadow);
@@ -1064,7 +1075,7 @@ void LitbusLastRoll::step() {
             leafAlpha_.put(255);
             break;
         case 1:
-            if (at_ < pictures) return;
+            if (at_ < pictures) return false;
             leafAlpha_.fall(kFade);
             break;
         case 2:
@@ -1074,7 +1085,7 @@ void LitbusLastRoll::step() {
             showAs(*front_, kFade, 0, 0);
             break;
         case 3: {
-            if (at_ < pictures + count_ * kBeat) return;
+            if (at_ < pictures + count_ * kBeat) return false;
             const auto number = static_cast<size_t>(count_);
             if (number >= kAcross.size()) break;
             changePicture();
@@ -1088,10 +1099,10 @@ void LitbusLastRoll::step() {
             if (kDown[number] < 0) image.setPlace(0, bottom), slideY(image, 0, 486);
             if (kDown[number] > 0) slideY(image, bottom, 486);
             ++count_;
-            return;
+            return false;
         }
         case 4:
-            if (at_ < sky - 3000) return;
+            if (at_ < sky - 3000) return false;
             if (front_->visible && !front_->fadesOut()) front_->fadeOut(kFade);
             changePicture();
             leafAlpha_.rise(kFade);
@@ -1100,7 +1111,7 @@ void LitbusLastRoll::step() {
             slideUp(*shows, sky - 1000, swings);
             break;
         case 5:
-            if (at_ < swings - 1000) return;
+            if (at_ < swings - 1000) return false;
             before_->refer(*shows);
             before_->copyMotion(*shows);
             showAs(*before_, 0, 0, 0);
@@ -1117,12 +1128,12 @@ void LitbusLastRoll::step() {
                 if (since >= 0.0) swingIn(i, since);
             }
             drift();
-            if (at_ < cuts - 1000) return;
+            if (at_ < cuts - 1000) return false;
             white_.rise(kFade);
             break;
         case 7:
             drift();
-            if (at_ < cuts) return;
+            if (at_ < cuts) return false;
             white_.fall(kFade);
             shows->hide();
             still_->hide();
@@ -1133,12 +1144,12 @@ void LitbusLastRoll::step() {
             showAs(*front_, 0, 0, 0);
             break;
         case 8:
-            if (at_ < cuts - 1278 + kCutTimes[static_cast<size_t>(count_)]) return;
+            if (at_ < cuts - 1278 + kCutTimes[static_cast<size_t>(count_)]) return false;
             cutOut(count_);
-            if (++count_ < static_cast<int>(kCutTimes.size())) return;
+            if (++count_ < static_cast<int>(kCutTimes.size())) return false;
             break;
         case 9:
-            if (at_ < cuts + kShrinksAt) return;
+            if (at_ < cuts + kShrinksAt) return false;
             if (cuts_[3]->visible && !cuts_[3]->fadesOut()) cuts_[3]->fadeOut(kFade);
             shrinks_->refer(*sheets_[1]);
             shrinks_->setPlace(-576, -326);
@@ -1147,18 +1158,18 @@ void LitbusLastRoll::step() {
         case 10: {
             const int since = cuts + kShrinksAt, length = ending - since - 4278;
             shrunk_ = real(static_cast<int>(length - (at_ - since))) / real(length);
-            if (at_ < since + length) return;
-            if (!changes(white_)) white_.put(255), white_.rise(360);
+            if (at_ < since + length) return false;
+            if (!changes(white_)) white_.rise(360);
             break;
         }
         case 11:
-            if (changes(white_)) return;
+            if (changes(white_)) return false;
             shrinks_->drop();
             front_->hide();
-            white_.put(0);
+            white_.fall(0);
             break;
         case 12: {
-            if (at_ < ending) return;
+            if (at_ < ending) return false;
             Image& last = *shows_[1];
             const int frames = framesOf(over - ending);
             take(*shows, kPicEnd);
@@ -1166,32 +1177,35 @@ void LitbusLastRoll::step() {
             shows->setPlace(0, height - last.canvasHeight());  // (the exe takes the other one's height, of the picture before)
             slideY(*shows, 0, frames);
             take(last, kPicEndOver);
-            showAs(last, 600, 0, 0);
+            // 0x569864: there at once with nothing of it to be seen, and then its value rises.
+            showAs(last, 0, 0, 0);
+            last.alpha.put(0);
             last.alpha.delay = real(frames - 300);
+            last.alpha.glide(255, 600);
             last.setPlace(0, height - shows->canvasHeight());
             slideY(last, 0, frames);
             leafAlpha_.rise(180);
             break;
         }
         case 13:
-            if (changes(leafAlpha_)) return;
+            if (changes(leafAlpha_)) return false;
             leafAlpha_.fall(180);
             leafAlpha_.delay = 420.0f;
             break;
         case 14:
-            if (at_ < 223004.0) return;
+            if (at_ < 223004.0) return false;
             stopMusic(0);
-            playSystemSound(kLastSound);
+            engine_.sound->effect(0).play({.id = kLastSound, .mode = 2});  // 0x5699f4: 0xa66dd0
             break;
         case 15:
-            if (at_ < 228004.0) return;
-            white_.put(255);
+            if (at_ < 228004.0) return false;
             white_.rise(kFadeAtEnd);
             if (title_->visible && !title_->fadesOut()) title_->fadeOut(kFadeAtEnd);
             break;
-        default: return;
+        default: return false;
     }
     ++state_;
+    return true;
 }
 
 void LitbusLastRoll::main() {
@@ -1201,8 +1215,8 @@ void LitbusLastRoll::main() {
     for (Image*& image : swings_) image = &list_.add();
     before_ = &list_.addRef();
     for (size_t i = 0; i < sheets_.size(); ++i) sheets_[i] = &open(list_, kPicSheet + static_cast<int>(i));
-    for (ImageRef*& image : cuts_) image = &list_.addRef();
     shrinks_ = &list_.addRef();
+    for (auto image = cuts_.rbegin(); image != cuts_.rend(); ++image) *image = &list_.addRef();  // 0x567d9c: the first of them on top
     front_ = &list_.add();
     for (Image*& image : lines_) image = &over_.add();
     title_ = &over_.add();
@@ -1217,16 +1231,16 @@ void LitbusLastRoll::main() {
     white_.rise(kBeginning);
     const double startedAt = engine_.clock->now();
     plays_ = true;
-    for (bool first = true; goesOn(first);) {
+    while (goesOn()) {
         const SoundChannel& music = engine_.sound->music();
         at_ = music.busy() && withSong_ ? std::max(music.position(), 0.0) : engine_.clock->now() - startedAt;
-        step();
+        while (stage()) {}
         if (state_ > 15 && !changes(white_)) break;
     }
-    engine_.sound->system().stop(kFade);
+    pointerBack();
+    engine_.sound->effect(0).stop(kFade);  // 0x569b1e: 0xa66dd0
     while (engine_.sound->music().busy()) Fiber::yield();
     while (!hurried() && changes(cover_)) Fiber::yield();
-    closing(over_, nullptr);
     engine_.messageWin().end();
     engine_.messageWin().start();
     plays_ = false;
@@ -1267,8 +1281,9 @@ void LitbusLastRoll::words() {
     }
 }
 
+void LitbusLastRoll::beforeFibers() { takeKeys(); }
+
 void LitbusLastRoll::afterFibers() {
-    LitbusRoll::afterFibers();
     if (plays_) words();
 }
 

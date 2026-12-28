@@ -40,10 +40,13 @@ protected:
     void tick(double silentFrom);
     bool covered() const { return cover_.state != Fader<int>::Off && !(cover_.state == Fader<int>::Rising && cover_.delay != 0.0f); }  // 0x432fb0
     // Frame by frame while nothing ends it. For a while loop: false at once if something has.
-    bool goesOn(bool& first);
+    bool goesOn();
+    void nextTurn();
     // The song has broken off: black, or white, over everything.
     void endWithSong();
-    void closing(ImageList& list, const Fader<int>* also);  // the pointer comes back, and the pictures go
+    void takeKeys();
+    void pointerBack();
+    void closing(ImageList& list);                          // the pointer comes back, and the pictures go
     void stopMusic(int frames);                             // 0x432940
     void giveBack();                                        // the marks and the options' level
     static void fadeAfter(Image& image, int wait, int frames);
@@ -59,6 +62,7 @@ protected:
 private:
     double startedAt_ = 0.0;   // ms
     int32_t savedVolume_ = 0;  // the options' level of the music
+    bool looped_ = false;      // +0x9c0
     bool running_ = false;     // the player may end it
     bool cursorGoes_ = false;
     bool slept_ = false;
@@ -207,7 +211,8 @@ public:
     void startFromScript(ScriptVm& script) override;  // 0x567a40
     void onStart() override;                  // 0x567b30
     void main() override;                     // 0x567cb0
-    void afterFibers() override;              // 0x567b90, 0x569d20
+    void beforeFibers() override;             // 0x567b90
+    void afterFibers() override;              // 0x569d20
     void draw(DrawStep step) override;        // 0x56a0f0
 
     static constexpr int kBeat = 5114, kFirstBeat = 21787;  // ms
@@ -227,7 +232,7 @@ private:
     void begin(Leaf& leaf);                   // 0x56a630
     void draw(Leaf& leaf, int alpha);         // 0x56a890
     void goFrom(Leaf& leaf, int degrees);
-    void step();                              // the states of main
+    bool stage();                              // the states of main
     void changePicture();                     // the one that shows goes on under the next one and fades
     void slideUp(Image& image, int fromMs, int toMs);
     void swingIn(size_t number, double since);
