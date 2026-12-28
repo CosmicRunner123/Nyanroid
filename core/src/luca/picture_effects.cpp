@@ -868,7 +868,7 @@ uint32_t PictureEffects::frameColor(uint32_t color, int amount) const {
     return withAlpha(color, static_cast<uint8_t>(truncated(eased * 255.0f)));
 }
 
-// Kanon.exe 0x140116730 and 0x140116f30: rows from the top and the bottom and columns from both sides make nested frames, each
+// Kanon.exe 0x140116730 and 0x140116f30, LITBUS_WIN32.exe 0x456210 and 0x456b60: rows from the top and the bottom and columns from both sides make nested frames, each
 // as strong as its distance from the edge (or the middle) says.
 void PictureEffects::frames(const EffectPicture& p, float time, int length, bool fromMiddle) {
     if (fromMiddle ? !shown(p, length) : !ready(p, length)) return;

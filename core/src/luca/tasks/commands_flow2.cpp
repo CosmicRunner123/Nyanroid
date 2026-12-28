@@ -375,7 +375,8 @@ void ScriptCommands::log(const std::string& line) { engine_.log(line); }
 
 // The end of 0x140189ec0 (CARTAGRA.exe 0x1401ea620): the text last seen is forgotten, unless a line of the log is being shown.
 void ScriptCommands::textLeft(ScriptVm& /*vm*/) {
-    if (engine_.logVoice().startedWithParents()) return;
+    // LITBUS_WIN32.exe 0x488750 doesn't ask for the line.
+    if (engine_.game != LucaGame::LittleBusters && engine_.logVoice().startedWithParents()) return;
     script().lastNumber = script().lastScript = -1;
 }
 
