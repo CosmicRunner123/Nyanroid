@@ -266,6 +266,8 @@ bool Script::choiceComesFirst() {
     return false;
 }
 
+constexpr int kMostStepsAhead = 20000;  // far more than 1.5 ms have room for
+
 // Kanon.exe 0x1402084e0 (the loader's lock) and 0x140208570, CARTAGRA.exe 0x14026ddf0, 0x14026de80: reads ahead for the loader
 // for 1.5 ms of the frame, or with waitForReadAhead until the walk stops. It stops for good at the script's end or where
 // askForCommand() clears notAtEnd (then `started` goes off), and until the next frame at a full queue.
@@ -301,7 +303,10 @@ void Script::readAheadSome() {
     readAhead.running = true;
     TimeSource& time = engine_.clock->time();
     const double began = time.milliseconds();
+    // Not in the exe: with a clock that stands still within a frame (captures) a loop of the script would never end here.
+    int steps = 0;
     while (readAhead.started && readAhead.notAtEnd && !readAheadHeld) {
+        if (++steps > kMostStepsAhead) return;
         if (!waitForReadAhead && 1.5 <= time.milliseconds() - began) return;  // 0x1404a5460
         if (loader.emptying() || loader.urgentWaiting()) return;
         if (!loader.roomToQueue()) break;

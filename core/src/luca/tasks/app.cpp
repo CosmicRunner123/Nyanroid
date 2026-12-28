@@ -28,6 +28,7 @@ AppRules appRulesFor(LucaGame game) {
         case LucaGame::Air: return AppRules::air();
         case LucaGame::SummerPocketsRB: return AppRules::summerPockets();
         case LucaGame::Loopers: return AppRules::loopers();
+        case LucaGame::LittleBusters: return AppRules::littleBusters();
         default: return AppRules::kanon();
     }
 }
