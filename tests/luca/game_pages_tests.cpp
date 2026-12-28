@@ -16,6 +16,7 @@
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
 #include "nyan/luca/tasks/early_config_win.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
@@ -380,6 +381,69 @@ void savePageTest(const MadeGame& game) {
     CHECK(next.noFaults("loading from the page"));
 }
 
+// The page of LITBUS_WIN32.exe, which moves its cursor and its pages itself: the keys, the mouse, the arrows, the page numbers, and
+// the quick save's own page.
+void earlySavePageTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(1) && play.messageShown());
+    play.frames(60);
+    CHECK(play.quickSave());
+    play.frames(60);
+    luca::SaveLoad& page = play->saveLoad();
+    const auto opens = [&](int mode) {
+        page.startWithMode(mode);
+        const bool there = play.until([&] { return play.open(page) && page.shown(); }, 120);
+        play.frames(60);
+        return there;
+    };
+    const auto after = [&](Key key) {
+        play.press(key);
+        play.frames(40);
+        return page.chosenPlace();
+    };
+    // Saving: ten pages, and it begins at the first place without a save anywhere.
+    CHECK(opens(luca::SaveLoad::kSave));
+    CHECK(page.chosenPlace() == 1);
+    CHECK(after(Key::Left) == 5 && after(Key::Right) == 1);  // round on its page
+    CHECK(after(Key::Up) == 16 && after(Key::Down) == 1 && after(Key::Down) == 6);
+    CHECK(after(Key::PageDown) == 26 && after(Key::PageUp) == 6 && after(Key::PageUp) == 186 && after(Key::PageDown) == 6);
+    CHECK(after(Key::Digit2) == 26 && after(Key::Digit0) == 186);
+    CHECK(after(Key::Q) == 186);  // no page of the quick save here
+    CHECK(after(Key::Digit1) == 6);
+    // A finger on another cell, the arrows, the page numbers.
+    const auto tapped = [&](float x, float y) {
+        play.tap(x, y);
+        play.frames(60);
+        return page.chosenPlace();
+    };
+    CHECK(tapped(1270.0f, 400.0f) == 26);
+    CHECK(tapped(10.0f, 400.0f) == 6);
+    play.tap(54.0f + 2.0f * 236.0f + 30.0f, 146.0f + 136.0f + 30.0f);
+    play.frames(60);
+    CHECK(page.chosenPlace() == 8 && play.open(play->dialog()));  // the cell is taken at once
+    CHECK(play.answer(false));
+    play.frames(60);
+    CHECK(play.open(page) && !page.asking());
+    CHECK(closed(play, page));
+    play.frames(60);
+
+    // Loading: the quick save has the page behind the ten.
+    CHECK(opens(luca::SaveLoad::kLoad));
+    CHECK(page.chosenPlace() == 201);
+    CHECK(after(Key::Left) == 201 && after(Key::Up) == 201);
+    CHECK(after(Key::PageDown) == 1 && after(Key::PageUp) == 201 && after(Key::Digit3) == 41 && after(Key::Q) == 201);
+    CHECK(after(Key::Digit3) == 41 && after(Key::Tab) == 201);  // the newest
+    play.press(Key::Delete);
+    CHECK(play.answer(true));
+    play.frames(60);
+    CHECK(play.open(page) && page.chosenPlace() == 1 && play->saveDataMan().quickLoad() == 0);
+    CHECK(after(Key::PageUp) == 181);  // it is gone
+    CHECK(closed(play, page));
+    play.frames(60);
+    CHECK(play.goOn());
+    CHECK(play.noFaults("the old save page"));
+}
+
 // ---- anything
 
 // Keys, clicks, fingers, what the program around the engine may ask for, and the device's pictures lost now and then. It ends
@@ -444,6 +508,7 @@ void gamePagesTests() {
             earlyRowsTest(game, false);
             earlyRowsTest(game, true);
             earlyDefaultsTest(game);
+            earlySavePageTest(game);
         } else {
             rowsTest(game, false);
             rowsTest(game, true);

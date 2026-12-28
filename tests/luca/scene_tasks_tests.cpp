@@ -172,6 +172,7 @@ struct Stage final : LogVoiceStage {
     void nextTextPlace() override { note("next place"); }
     void markLogTexts() override { note("texts read"); }
     void forgetVoiceToRepeat() override {}
+    void noteInput() override { note("input"); }
     void clearLineTimes() override {}
     int lettersOfLine() override { return letters; }
     void clearWindowTexts() override {}
@@ -513,6 +514,7 @@ void lines() {
         l.b.frame();
         CHECK(!open(l.line));
         CHECK_EQ(l.b.stage.count("go on"), 1);
+        CHECK_EQ(l.b.stage.count("input"), 2);  // the line opens, the line is over
         CHECK_EQ(l.b.stage.count("end block"), 1);
         CHECK(l.b.stage.at("history") < l.b.stage.at("go on"));
     }

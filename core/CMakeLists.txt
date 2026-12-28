@@ -387,6 +387,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/save_data_man.cpp
   src/luca/tasks/save_load.cpp
   src/luca/tasks/save_load_draw.cpp
+  src/luca/tasks/save_load_early.cpp
   src/luca/tasks/save_load_glass.cpp
   src/luca/tasks/scenario_select.cpp
   src/luca/tasks/screen.cpp

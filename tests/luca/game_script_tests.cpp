@@ -244,6 +244,30 @@ void sceneOverFilmTests(LucaGame which) {
     }
 }
 
+// The time since the last input is the frame clock's, and mouse, keys and fingers all begin it anew.
+void lastInputTests(LucaGame which) {
+    Scene s(which);
+    s.code.message("Nobody touches anything.");
+    s.begin();
+    CHECK(s.play->messageShown());
+    luca::Script& script = s.engine().script();
+    const auto quiet = [&] { return script.sinceInput.elapsed(s.engine().clock->now()); };
+    const double before = quiet();
+    s.play->frames(120);
+    CHECK(quiet() - before > 1900.0 && quiet() - before < 2100.0);
+    s.play->host.time.now += 60000.0;  // time that the clock drops doesn't count
+    s.play->frames(1);
+    const double after = quiet();
+    s.play->frames(60);
+    CHECK(quiet() - after > 900.0 && quiet() - after < 1100.0);
+    s.play->hold(Key::Up, true);
+    s.play->frames(1);
+    CHECK(quiet() < 40.0);
+    s.play->hold(Key::Up, false);
+    s.play->frames(60);
+    CHECK(quiet() > 900.0);
+}
+
 }  // namespace
 
 void gameScriptTests() {
@@ -259,6 +283,7 @@ void gameScriptTests() {
         newGameTests(which);
         saveJobsTests(which);
         sceneOverFilmTests(which);
+        lastInputTests(which);
     }
 }
 

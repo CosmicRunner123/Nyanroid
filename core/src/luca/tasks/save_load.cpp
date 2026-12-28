@@ -30,6 +30,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/texture_store.hpp"
+#include "save_load_early.hpp"
 
 namespace nyan::luca {
 
@@ -134,7 +135,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.headMargin = 0x1c;
             rules.textWidth = 0x3d8;
             rules.emptyMargin = 0;
-            rules.pagesTop = 146, rules.turnMiddle = 401 + 20;
+            rules.shade = 200;
             rules.brokenPicture = 0xfa06, rules.numbersPicture = 0xfa53, rules.lightBoxPicture = 64038;
             rules.saveArrows = 0xfa52, rules.loadArrows = 0xfa31;
             return rules;
@@ -264,6 +265,7 @@ SaveLoad::SaveLoad(Engine& engine)
     rule(TaskRule::NoSkipping) = true;     // +0xda8
     rule(TaskRule::HoldsScene) = true;     // +0xdaf
     if (rules_.comments) memo_ = std::make_unique<EditBox>(engine);
+    if (early()) early_ = std::make_unique<Early>();
 }
 
 SaveLoad::~SaveLoad() { threads_.finish(); }
@@ -360,6 +362,7 @@ void SaveLoad::askForPage(int page, bool now) {
 
 // Slot 34, Kanon.exe 0x1401cc880. (A place that was loaded counts without the 1 taken off: exe.)
 void SaveLoad::requestFiles() {
+    if (early()) return askInitialEarly(true);
     int number = lastLoaded;
     int page = 0;
     if (number < 0) {
@@ -517,6 +520,7 @@ PicturePointer<Image> SaveLoad::track(Image* image) { return image ? images_.tra
 // Slot 1, Kanon.exe 0x1401c65d0. (The exe then goes through the two turn buttons and gives a copy of each its place at
 // turnY_; the copies are dropped, so nothing comes of it. 0x1401c6a50 is that copy.)
 void SaveLoad::beforeFibers() {
+    if (early()) return;
     const Style& style = *engine_.style;
     footHeight_ = style.guide.bottomMargin + style.guide.lineHeight;
     headHeight_ = 0;
@@ -527,13 +531,12 @@ void SaveLoad::beforeFibers() {
     pagesX_ = (width - rules_.columns * rules_.cellWidth) / 2 + (rules_.cellWidth - style.thumbnailWidth) / 2;
     pagesY_ = (rules_.cellHeight - style.thumbnailHeight) / 2 + rules_.pagesDown + headHeight_ +
               (height - headHeight_ - footHeight_ - style.taskD2c - rules_.rows * rules_.cellHeight) / 2 + style.taskD2c;
-    if (rules_.pagesTop != 0) pagesY_ = rules_.pagesTop;
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->layout.x = pagesX_;
         page->layout.y = pagesY_;
         page->place(false);
     }
-    turnY_ = rules_.turnMiddle != 0 ? rules_.turnMiddle : (height - headHeight_ - footHeight_) / 2 + headHeight_;
+    turnY_ = (height - headHeight_ - footHeight_) / 2 + headHeight_;
     if (cuts_) {
         list_.cut = {pagesX_ - rules_.cutMargin, headHeight_,
                      style.thumbnailWidth + (rules_.columns - 1) * rules_.cellWidth + 2 * rules_.cutMargin, height - headHeight_ - footHeight_};
@@ -567,7 +570,7 @@ void SaveLoad::afterFibers() {
     }
 
     if (asksToSave_ || !shown_ || closing_ || asksToLoad_) return;
-    const int page = list_.page;
+    const int page = early() ? early_->page : list_.page;
     const int before = page - 1 < 0 ? pages_ - 1 : page - 1;
     const int after = page + 1 < pages_ ? page + 1 : 0;
     const bool rests = slide_.state == SlideScreen::Resting;
@@ -624,7 +627,16 @@ bool SaveLoad::canBeDeleted(int number) {
 }
 
 // 0x140235c30: what the item under the cursor stands for.
-int SaveLoad::chosenPlace() { return mode() == kQuickLoad ? rules_.quick() : list_.choice().value2; }
+int SaveLoad::chosenPlace() {
+    if (early()) return chosenPlaceEarly();
+    return mode() == kQuickLoad ? rules_.quick() : list_.choice().value2;
+}
+
+std::array<int, 2> SaveLoad::chosenCorner() {
+    if (early()) return cornerEarly();
+    const ItemSelect::Item& item = list_.item();
+    return {static_cast<int>(item.x), static_cast<int>(item.y)};
+}
 
 void SaveLoad::hint(int id, GuideButtons::State state) {
     leftHints_.setState(id, state);
@@ -642,6 +654,7 @@ void SaveLoad::prepareDraw() {
 }
 
 void SaveLoad::prepareHints() {
+    if (early()) return prepareHintsEarly();
     if (mode() == kQuickSave) return;
     const int number = chosenPlace();
     bool onItem = true;
@@ -720,6 +733,7 @@ void SaveLoad::draw(DrawStep step) {
             render_.draw(255);
             return;
         }
+        if (early()) return drawEarly();
         if (Image* picture = background_.get()) picture->draw(255);
         if (Image* picture = background2_.get()) picture->draw(255);
         drawHead(pagesX_);
@@ -743,10 +757,10 @@ void SaveLoad::draw(DrawStep step) {
     const int extra = rules_.usesExtraShade ? engine_.app().extraShade().value() : 0;
     if (writing()) drawMemo();
     if (!asking() && extra == 0) return;
-    const ItemSelect::Item& item = list_.item();
-    const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
+    const auto [left, top] = chosenCorner();
     const int number = chosenPlace();
     int shade = engine_.app().menuShade().value();
+    if (rules_.shade != 255) shade = shade * 0xff / rules_.shade;
     if (shade == 0 && extra != 0) shade = extra * 0xff / 0x8c;
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!picture || picture->stateNow() == -1) {
@@ -878,8 +892,7 @@ void SaveLoad::saveTo(int number) {
     findNewest();
     engine_.app().buildSettings(false);
 
-    const ItemSelect::Item& item = list_.item();
-    saveTo_ = {static_cast<int>(item.x), static_cast<int>(item.y)};
+    saveTo_ = chosenCorner();
     growing->setPlace(saveTo_[0], saveTo_[1]);
     growing->show(20);  // written out in the exe: the fader rises in 20 frames, the picture is visible
     growing->smooth = 1;
@@ -985,8 +998,7 @@ void SaveLoad::loadFrom(int number) {
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!loaded || !picture) fail("Luca System: the save page has lost its pictures");
     loaded->refer(*picture);
-    const ItemSelect::Item& item = list_.item();
-    loadFrom_ = {static_cast<int>(item.x), static_cast<int>(item.y)};
+    loadFrom_ = chosenCorner();
     loaded->setPlace(loadFrom_[0], loadFrom_[1]);
     loaded->show(0);  // written out in the exe
     loaded->layerAlpha = -1;
@@ -1075,7 +1087,7 @@ int numberKey(const Keys& keys) {
 void SaveLoad::shadeOn(int frames) {
     // Written out in the exe: it holds 255 and rises to it from 0.
     Fader<int>& shade = engine_.app().menuShade();
-    shade.held = 255;
+    shade.held = rules_.shade;
     shade.rise(frames);
 }
 
@@ -1390,6 +1402,7 @@ void SaveLoad::main() {
         menu.end();
         return;
     }
+    if (early()) return mainEarly();
     beforeFibers();
     makePages();
     const Spot spot = spotOf(mode() != kQuickLoad ? lastLoaded : rules_.quick());

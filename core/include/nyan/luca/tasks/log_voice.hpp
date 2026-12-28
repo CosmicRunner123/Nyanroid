@@ -48,6 +48,7 @@ public:
     virtual void nextTextPlace() = 0;    // ctx+0x1ca8 + 1, at most 15, unless ctx+0xb47
     virtual void markLogTexts() = 0;     // the texts ctx+0x24fc and +0x24f8 count as read (0x14015a9d0), and both = -1
     virtual void forgetVoiceToRepeat() = 0;  // ctx+0x2478 = 0
+    virtual void noteInput() = 0;            // 0x140f396a0 = now: Script::noteInput()
     virtual void clearLineTimes() = 0;       // 0x1414dffec, f0 = -1
     virtual int lettersOfLine() = 0;  // of the text as it is laid out in the task's width: 0x140162440, 0x1401634b0
     virtual void clearWindowTexts() = 0;     // the three of MessageWin, 0x140162c90 for 0x1411186d0 on
