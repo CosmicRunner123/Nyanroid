@@ -130,7 +130,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             break;
         case LucaGame::Kanon:
         case LucaGame::SummerPocketsRB:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // not used: it has its own page, early_config_win.hpp
         case LucaGame::Unknown:
             r.noteColour = 0xfff5f0eb;
             r.systemNoteNarrower = 0x12;

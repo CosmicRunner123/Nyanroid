@@ -414,7 +414,7 @@ void MessageWin::afterCapture() {
 bool MessageWin::maySkipFastest() {
     Script& script = engine_.script();
     if (script.variable(kVarNoSkipping) != 0 && !script.marks.skipsAll) return false;
-    if (engine_.optionsMenu().startedWithParents() || engine_.messageLog().startedWithParents()) return false;
+    if (engine_.optionsPage().startedWithParents() || engine_.messageLog().startedWithParents()) return false;
     const bool runs = script.startedWithParents() && (script.context().line != 0 || engine_.clearSave().startedWithParents());
     if (!runs && !runsDuring[1]) return false;
     // 0x141075710 and 0x141075711: Ctrl means something else at the moment.
