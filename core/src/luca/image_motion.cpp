@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <type_traits>
 #include <utility>
@@ -16,8 +17,10 @@ float sine(float x) { return static_cast<float>(std::sin(static_cast<double>(x))
 float cosine(float x) { return static_cast<float>(std::cos(static_cast<double>(x))); }
 
 // (float)(int): the exe cuts most end positions to whole pixels.
-float whole(float v) { return static_cast<float>(static_cast<int>(v)); }
-int16_t toShort(float v) { return static_cast<int16_t>(static_cast<int>(v)); }
+// cvttss2si: toward 0, and of NaN and what doesn't fit the smallest int, on every processor.
+int wholeInt(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
+float whole(float v) { return static_cast<float>(wholeInt(v)); }
+int16_t toShort(float v) { return static_cast<int16_t>(wholeInt(v)); }
 
 // Time is added in f64 and kept in f32.
 float later(float time, double by) { return static_cast<float>(static_cast<double>(time) + by); }
