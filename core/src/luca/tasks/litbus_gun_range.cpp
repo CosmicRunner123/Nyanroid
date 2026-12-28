@@ -512,7 +512,8 @@ int LitbusGunRange::targetHit() const {
 }
 
 void LitbusGunRange::fallOver(Target& target) {
-    target.fall = &targetList_.addRef();
+    // The burst puts them among the ground's pictures, where they are drawn once more, below everybody (0x5eeccd; the shot 0x5ee551).
+    target.fall = &(mode_ == Burst ? list_ : targetList_).addRef();
     target.state = Down;
     Image& fall = *target.fall;
     const Image& image = *target.image;
@@ -574,8 +575,8 @@ void LitbusGunRange::burst() {
         if (target.state != Up || !isThere(*target.image)) continue;
         fallOver(target);
         const float x = target.falling[0].x - (aimX_ * 640.0f) / real(engine_.width);
+        target.image->drop();  // 0x5eef3b: first; so nothing is left of its height
         const float y = (target.image->place[0].y.value() + real(whole(target.image->height) / 2)) - (aimY_ * 256.0f) / real(engine_.height);
-        target.image->drop();
         showAs(*flash_, 0, 0, 0);
         playList(*flash_, kBurstKeys.data(), kBurstParts.data());
         flash_->setPlace(x, y);
@@ -621,11 +622,11 @@ bool LitbusGunRange::onContinue() {
             hits_ = static_cast<int>(std::count_if(targets_.begin(), targets_.end(), [](const Target& target) { return target.state == Down; }));
             missed_ = mode_ == Burst ? 0 : static_cast<int>(targets_.size()) - hits_;
             black_.put(255);
-            black_.rise(30);
+            black_.rise(30);  // what follows looks at its state as the last drawing left it: 0x5ef1fc, 0x5ef77f, 0x5effef, 0x5f0565
             run_ = 3;
             [[fallthrough]];
         case 3:
-            if (stateOf(black_) == Fader<int>::Rising) return true;
+            if (black_.state == Fader<int>::Rising) return true;
             forgetSpoken();
             tint_.leave(-1);  // 0x5ef246
             lifeFrame_->visible = lifeBar_->visible = false;
@@ -651,7 +652,7 @@ bool LitbusGunRange::onContinue() {
             black_.fall(30);
             return true;
         case 5:
-            if (stateOf(black_) == Fader<int>::Falling) return true;
+            if (black_.state == Fader<int>::Falling) return true;
             letShoot();
             run_ = 6;
             [[fallthrough]];
@@ -659,7 +660,7 @@ bool LitbusGunRange::onContinue() {
             if (!shotsFly()) run_ = strong_ ? 200 : 100;
             return true;
         case 100:
-            if (stateOf(black_) == Fader<int>::Falling) return true;
+            if (black_.state == Fader<int>::Falling) return true;
             result();
             run_ = 101;
             [[fallthrough]];
@@ -669,9 +670,10 @@ bool LitbusGunRange::onContinue() {
             run_ = 102;
             [[fallthrough]];
         case 102:
-            if (stateOf(black_) == Fader<int>::Rising) return true;
+            if (black_.state == Fader<int>::Rising) return true;
             forgetSpoken();
-            for (ImageList* list : {&list_, &targetList_, &front_, &words_, &life_}) list->unlink();  // 0x438e90
+            for (ImageList* list : {&list_, &targetList_, &front_, &words_, &life_}) list->unlink();
+            for (Fader<int>* fader : {&black_, &tint_, &red_}) fader->reset();  // 0x438e90: every part of the task, the black, too
             ground_ = news_ = strip_ = nullptr;
             shown_ = false;
             screen.showPicture(kDark, 1);
@@ -739,7 +741,7 @@ bool LitbusGunRange::onContinue() {
             run_ = 206;
             [[fallthrough]];
         case 206:
-            if (stateOf(black_) == Fader<int>::Rising) return true;
+            if (black_.state == Fader<int>::Rising) return true;
             strong_ = false;
             setVariable(kLost, 0);
             if (resultTo_ != 0) setVariable(resultTo_, 2);
