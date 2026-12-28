@@ -386,7 +386,6 @@ void marksBehindTexts() {
 // What stands for the games as long as nobody plays them.
 void noGames() {
     const LittleBustersGames games;
-    CHECK_EQ(games.matchTable(3, 4), 0);
     CHECK(!games.hidesDate());
     const ScriptRules rules = scriptRulesFor(LucaGame::LittleBusters);
     CHECK(rules.early && !rules.drawCommits && !rules.menusStopSkipping && !rules.runModesSkipScene && !rules.menuStopsGoingBack);

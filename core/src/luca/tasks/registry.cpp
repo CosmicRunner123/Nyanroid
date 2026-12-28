@@ -34,6 +34,7 @@
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
 #include "nyan/luca/tasks/litbus_letters.hpp"
+#include "nyan/luca/tasks/litbus_maze.hpp"
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
@@ -213,6 +214,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusNoise2513>{}, "task::Noise2513");
         own(std::type_identity<LitbusNoise0518>{}, "task::Noise0518");
         own(std::type_identity<LitbusBakuha>{}, "task::Bakuha");
+        own(std::type_identity<LitbusLb>{}, "task::Lb");
         own(std::type_identity<LitbusKama>{}, "task::Kama");
         own(std::type_identity<LitbusCalender>{}, "task::Calender");
         own(std::type_identity<LitbusMeigen>{}, "task::Meigen");

@@ -520,7 +520,7 @@ private:
     void earlyMovie(Context& c);
 
     Script& script() const;
-    std::optional<int32_t> matchValue(ScriptVm& vm);
+    std::optional<int32_t> mazeCell(ScriptVm& vm);
     // MESSAGE's parts, see commands_flow.cpp.
     bool messageMayBegin(Context& c, const ShownText& text, int32_t& voice, int32_t& sounding);
     void messageBegins(Context& c, ShownText& text, const MessageMarks& before, int32_t voice, int32_t sounding);

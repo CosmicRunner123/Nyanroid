@@ -88,8 +88,8 @@ enum class GameValue : uint8_t {
     MusicIs100001,  // 1 while this music is the current one (0x140f44128)
     RunMode,        // 0x140bf6818
     Three,          // always 3 (LITBUS_WIN32.exe)
-    MatchTable,     // LITBUS_WIN32.exe 0xa65ab0: what the battles know of two fighters, variables 6073 and 6074
-    MatchVariable,  // the variable 6076 on that this value says
+    MazeCell,       // LITBUS_WIN32.exe 0xa65ab0: which cell of the maze lies at the place in the variables 6073 and 6074
+    MazeState,      // the variable 6076 on of that cell
     PageRestored,   // 1 if the first page of the message window was laid out while the engine was going back to an
                     // earlier state or a saved one (LUNARiA.exe 0x1411a27e8, set in 0x14034f1e0)
     ClearedRoutes,  // how many of the variables GameValueRules::routes are set (SummerPocketsRB.exe)

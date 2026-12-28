@@ -117,9 +117,12 @@ MazeView::Scene MazeView::seen(const Matrix& view) const {
     return scene;
 }
 
+int MazeView::cellAt(int x, int y) const {
+    return x < 0 || y < 0 || x >= kSide || y >= kSide ? -1 : map_[static_cast<size_t>(x + y * kSide)];
+}
+
 int MazeView::stateAt(int x, int y) const {
-    if (x < 0 || y < 0 || x >= kSide || y >= kSide) return 0;
-    const int n = map_[static_cast<size_t>(x + y * kSide)];
+    const int n = cellAt(x, y);
     return n < 0 ? 0 : cell_(n) & 0xff;
 }
 
