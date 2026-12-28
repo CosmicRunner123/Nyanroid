@@ -28,7 +28,7 @@ int beginOf(const std::string& name) { return name == "task::Battle" || name == 
 
 // LITBUS_WIN32.exe: the state that ends a task of a scene, where it has one.
 int endOf(const std::string& name) {
-    if (name == "task::M134") return -1;
+    if (name == "task::M134" || name == "task::MgGsT") return -1;
     if (name == "task::Sekizou") return 30;
     if (name == "task::Battle") return -1;
     if (name == "task::BtRankWin") return 3;

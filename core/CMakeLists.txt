@@ -282,6 +282,11 @@ add_library(nyan_core STATIC
   src/luca/tasks/moji000.cpp
   src/luca/tasks/litbus_dialogs.cpp
   src/luca/tasks/litbus_effect.cpp
+  src/luca/tasks/litbus_guns.cpp
+  src/luca/tasks/litbus_gun_clock.cpp
+  src/luca/tasks/litbus_gun_duel.cpp
+  src/luca/tasks/litbus_gun_range.cpp
+  src/luca/tasks/litbus_gun_small.cpp
   src/luca/tasks/litbus_notices.cpp
   src/luca/tasks/litbus_layers.cpp
   src/luca/tasks/litbus_scenes.cpp

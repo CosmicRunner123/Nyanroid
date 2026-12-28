@@ -338,7 +338,8 @@ void ImageList::resume() {
 // ---- Questions ------------------------------------------------------------------------------------------------------
 
 bool ImageList::filesReady() {
-    // LITBUS_WIN32.exe 0x461e40 (0x461f80) looks at all that is asked for each time, and as often in a frame as it is asked.
+    // LITBUS_WIN32.exe 0x461e40, 0x461f80 begin anew each time and answer each time, also twice in a frame: a task that shows its picture
+    // again and again while the player skips would else never see it stand.
     const bool early = ImageWorld::of(services_).rules.early;
     if (!waits_ || early) {
         waiting_.clear();

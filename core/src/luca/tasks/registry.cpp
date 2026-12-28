@@ -47,6 +47,10 @@
 #include "nyan/luca/tasks/litbus_sculptures.hpp"
 #include "nyan/luca/tasks/litbus_swing.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
+#include "nyan/luca/tasks/litbus_gun_clock.hpp"
+#include "nyan/luca/tasks/litbus_gun_duel.hpp"
+#include "nyan/luca/tasks/litbus_gun_range.hpp"
+#include "nyan/luca/tasks/litbus_gun_small.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
 #include "nyan/luca/tasks/litbus_scenes.hpp"
 #include "nyan/luca/tasks/litbus_rolls.hpp"
@@ -282,6 +286,12 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusSwing>{}, "task::MgNA");
         own(std::type_identity<LitbusSculptures>{}, "task::MgHZ");
         own(std::type_identity<LitbusMeeting>{}, "task::GmMeeting");
+        own(std::type_identity<LitbusGunClock>{}, "task::MgGs1");
+        own(std::type_identity<LitbusGunRange>{}, "task::MgGs2");
+        own(std::type_identity<LitbusGunDuel>{}, "task::MgGsTK");
+        own(std::type_identity<LitbusGunLesson>{}, "task::MgGsT");
+        own(std::type_identity<LitbusGunNoise>{}, "task::MgGsE");
+        own(std::type_identity<LitbusGunBehindScene>{}, "task::MgGsN");
     }
     if (litbus) {
         own(std::type_identity<EarlyKeywords>{}, "task::Keyword");

@@ -54,6 +54,7 @@ void litbusEffectsTests();
 void litbusBattleTests();
 void litbusMatchTests();
 void litbusMazeTests();
+void litbusGunsTests();
 void siglusTests();
 void selectWinTests();
 void gameStoryTests();
@@ -124,6 +125,7 @@ constexpr Area kAreas[] = {
     {"litbusBattle", luca_tests::litbusBattleTests},
     {"litbusMatch", luca_tests::litbusMatchTests},
     {"litbusMaze", luca_tests::litbusMazeTests},
+    {"litbusGuns", luca_tests::litbusGunsTests},
     {"siglus", luca_tests::siglusTests},
     {"extraEarly", luca_tests::extraEarlyTests},
     {"ownPictures", luca_tests::ownPicturesTests},
