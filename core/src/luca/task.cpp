@@ -430,8 +430,8 @@ TaskRules taskRulesFor(LucaGame game) {
         case LucaGame::Air: return TaskRules::air();
         case LucaGame::Lunaria: return TaskRules::lunaria();
         case LucaGame::Loopers: return TaskRules::loopers();
+        case LucaGame::LittleBusters: return TaskRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return TaskRules::kanon();
@@ -912,11 +912,15 @@ void TaskList::pictureFrame() {
 void TaskList::drawOldPicture(const Task* except) {
     const auto offset = host_.drawOffset();
     host_.setDrawOffset({0.0f, 0.0f});
-    for (Task* task : tasks_) {
-        if (!task->startedWithParents() || task->paused() || !task->wasVisible || task == except) continue;
-        const Current now(*this, task);
-        host_.resetDrawState();
-        task->drawForCapture(DrawStep::Scene);
+    for (const DrawStep step : {DrawStep::Scene, DrawStep::Message}) {
+        for (Task* task : tasks_) {
+            // LITBUS_WIN32.exe doesn't ask whether they are paused.
+            if (!task->startedWithParents() || (task->paused() && !rules_.oldPictureHasMessage) || !task->wasVisible || task == except) continue;
+            const Current now(*this, task);
+            host_.resetDrawState();
+            task->drawForCapture(step);
+        }
+        if (!rules_.oldPictureHasMessage) break;
     }
     host_.setDrawOffset(offset);
 }

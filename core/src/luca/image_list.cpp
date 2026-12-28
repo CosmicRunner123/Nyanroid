@@ -408,10 +408,29 @@ bool restlessPicture(const Image& image, const MotionRules& rules) {
            image.texture[1].moving();
 }
 
+// LITBUS_WIN32.exe 0x460c60: neither turns nor the places of slots count, and of a picture its first move alone.
+bool restlessEarly(const Image& image, const MotionRules& rules) {
+    const bool has = image.stateNow() != -1;
+    if (moves(image.move[0]) || image.askedMove[0].frames > 0.0f || startsAgain(rules, image.askedMove[0].kind)) return true;
+    if (has && circling(image.arc)) return true;
+    if (image.pages.count != 0 || image.alpha.busy() || image.frames.count != 0) return true;
+    if (image.raster.on || image.wave.state != 0 || scaling(image.scale)) return true;
+    return (has && image.shaking()) || image.shakeList.active || image.path.state != SplinePath::Off;
+}
+
+bool restlessEarly(const Layer& layer, const MotionRules& rules) {
+    return moves(layer.move[0]) || layer.askedMove[0].frames > 0.0f || startsAgain(rules, layer.askedMove[0].kind) ||
+           circling(layer.arc) || layer.wave.state != 0 || scaling(layer.scale) || layer.shaking() || layer.shakeList.active;
+}
+
 }  // namespace
 
 bool ImageList::restless() const {
     const MotionRules& rules = services_.motionRules;
+    if (ImageWorld::of(services_).rules.early)
+        return std::any_of(layers_, layers_ + layerCount_, [&](const Layer& layer) { return quakes || restlessEarly(layer, rules); }) ||
+               std::any_of(nodes_.begin(), nodes_.end(),
+                           [&](const auto& node) { return node->image_ && restlessEarly(*node->image_, rules); });
     for (int i = 0; i < layerCount_; ++i)
         if (restlessLayer(layers_[i], rules)) return true;
     if (layerCount_ > 0 && quakes) return true;
