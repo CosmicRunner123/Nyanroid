@@ -133,8 +133,13 @@ void VolumeFade::update(float step) {
 
 // ------------------------------------------------------------------------------------------------------ SoundChannel
 
-bool SoundChannel::play(const Request& request) {
-    if (!player_.files_.find(archives_, request.id)) return true;
+bool SoundChannel::play(const Request& asked) {
+    Request request = asked;
+    if (follows_ == Volume::System) request.id = player_.systemNumber(asked.id);
+    if (!player_.files_.find(archives_, request.id)) {
+        if (request.id != 0 && player_.missing) player_.missing(request.id);
+        return true;
+    }
     step();
     return this->request(request, 0);
 }
@@ -897,9 +902,15 @@ SoundPlayer::SoundPlayer(SoundFiles& files, SoundOutput& output, const SoundRule
     add({Archive::System}, Volume::System, 2);  // CARTAGRA.exe 0x140fe32f0, see system2()
 }
 
+int SoundPlayer::systemNumber(int id) const {
+    const auto& numbers = rules_.systemNumbers;
+    const int own = 0 < id && id < static_cast<int>(numbers.size()) ? numbers[static_cast<size_t>(id)] : 0;
+    return own != 0 ? own : id;
+}
+
 // CARTAGRA.exe 0x1400f4ec0.
 bool SoundPlayer::playSystem(int id, float volume) {
-    const std::optional<SoundFile> file = files_.find({SoundArchive::System}, id);
+    const std::optional<SoundFile> file = files_.find({SoundArchive::System}, systemNumber(id));
     SoundChannel& channel = file && file->secondChannel ? system2() : system();
     return channel.play({.id = id, .mode = -1, .volume = volume});
 }

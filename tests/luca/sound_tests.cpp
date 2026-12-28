@@ -723,6 +723,30 @@ void channelTests() {
         CHECK(!system.busy());
     }
     {
+        // An archive with other numbers: the callers go on saying the usual ones. What isn't there is told.
+        SoundRules rules;
+        rules.systemNumbers = {0, 0, 25, 26};
+        Fake fake;
+        fake.add(25, SoundArchive::System, 500);
+        fake.add(26, SoundArchive::System, 500);
+        fake.add(40, SoundArchive::System, 500);
+        fake.add(3, SoundArchive::Effect, 500);
+        SoundPlayer player(fake, fake, rules);
+        std::vector<int> missing;
+        player.missing = [&](int id) { missing.push_back(id); };
+        player.playSystem(3);
+        player.system().play({.id = 2, .mode = -1});
+        player.playSystem(40);
+        player.playSystem(4);
+        player.playSystem(0);
+        for (int i = 0; i < 4; ++i) player.update({});
+        CHECK_EQ(fake.count(25) + fake.count(26) * 10 + fake.count(40) * 100, 111);
+        CHECK(missing == std::vector<int>{4});
+        player.effect(0).play({.id = 3});  // only the system's sounds have them
+        for (int i = 0; i < 4; ++i) player.update({});
+        CHECK_EQ(fake.count(3), 1);
+    }
+    {
         // The end of a voice: at 6144 samples before the end it is over for the channel, and it fades out over the time
         // of 3072 samples, from the volume the same player's last fade to a stop had begun with. The clock it goes by is
         // 125 ms ahead of the sound.
@@ -1317,6 +1341,11 @@ void ruleTests() {
     CHECK(soundRulesFor(LucaGame::SummerPocketsRB).stopSinksWithFade);
     CHECK(!soundRulesFor(LucaGame::Loopers).hardSkipDropsLogVoice);
     CHECK(!soundRulesFor(LucaGame::Kanon).fadesWait && !soundRulesFor(LucaGame::Unknown).fadesWait);
+
+    // The archives of these two aren't in Kanon.exe's order; the others' are.
+    CHECK_EQ(soundRulesFor(LucaGame::SummerPocketsRB).systemNumbers[3], 26);
+    CHECK_EQ(soundRulesFor(LucaGame::Loopers).systemNumbers[8], 7);
+    CHECK_EQ(soundRulesFor(LucaGame::Cartagra).systemNumbers[3], 0);
 
     for (const SoundRules& rules : allRules()) {
         {

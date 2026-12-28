@@ -26,14 +26,31 @@ using namespace nyan::luca;
 class MixerBehind final : public SoundOutput {
 public:
     explicit MixerBehind(SoundMixer& mixer) : mixer_(mixer) {}
-    int start(const SoundFile& file, int id, bool loop) override { return mixer_.start(file, id, loop); }
+    int start(const SoundFile& file, int id, bool loop) override {
+        const int handle = mixer_.start(file, id, loop);
+        if (onSound) {
+            static constexpr const char* kArchives[] = {"music", "effect", "voice", "system"};
+            onSound(std::string(kArchives[static_cast<int>(file.archive)]) + " " + std::to_string(id) + (loop ? " loops" : "") +
+                    (handle == 0 ? ": can't be played" : ""));
+            loudest_[handle] = {id, 0.0f};
+        }
+        return handle;
+    }
     bool running(int handle) override { return mixer_.running(handle); }
     bool ended(int handle) override { return mixer_.ended(handle); }
     OggTags tags(int handle) override { return mixer_.tags(handle); }
-    void setLevel(int handle, float gain, float pan) override { mixer_.setLevel(handle, gain, pan); }
-    void stop(int handle) override { mixer_.stop(handle); }
+    void setLevel(int handle, float gain, float pan) override {
+        if (onSound) loudest_[handle].second = std::max(loudest_[handle].second, gain);
+        mixer_.setLevel(handle, gain, pan);
+    }
+    void stop(int handle) override {
+        if (onSound) onSound("  end of " + std::to_string(loudest_[handle].first) + ", at most " + std::to_string(loudest_[handle].second));
+        mixer_.stop(handle);
+    }
+    std::function<void(const std::string&)> onSound;
 
 private:
+    std::map<int, std::pair<int, float>> loudest_;
     SoundMixer& mixer_;
 };
 
@@ -77,7 +94,7 @@ public:
         }
     }
     std::vector<uint8_t> readTarget(uint32_t target) override { return std::vector<uint8_t>(targets_[target]); }
-    SoundOutput& soundOutput() override { return silentFilms ? static_cast<SoundOutput&>(behind_) : sound; }
+    SoundOutput& soundOutput() override { return silentFilms ? static_cast<SoundOutput&>(behind) : sound; }
     void log(const std::string& line) override {
         if (onLog) onLog(line);
         else std::printf("%s\n", line.c_str());
@@ -96,13 +113,13 @@ public:
 
     std::function<void(const std::string&)> onLog;  // instead of printing
     SoundMixer sound{48000};
+    MixerBehind behind{sound};
     bool over = false;
     bool showPasses = false;
     bool silentFilms = false;
     size_t passes() const { return passes_; }
 
 private:
-    MixerBehind behind_{sound};
     DisplayTime& time_;
     std::map<uint32_t, size_t> targets_;
     size_t passes_ = 0;

@@ -92,6 +92,7 @@ enum class GameValue : uint8_t {
     MatchVariable,  // the variable 6076 on that this value says
     PageRestored,   // 1 if the first page of the message window was laid out while the engine was going back to an
                     // earlier state or a saved one (LUNARiA.exe 0x1411a27e8, set in 0x14034f1e0)
+    ClearedRoutes,  // how many of the variables GameValueRules::routes are set (SummerPocketsRB.exe)
 };
 
 struct GameValueRules {
@@ -101,6 +102,7 @@ struct GameValueRules {
     // LITBUS_WIN32.exe 0x5137e0 has others for these two, too.
     GameValue fourth = GameValue::SkipB;
     GameValue fifth = GameValue::Six;
+    std::vector<int32_t> routes{};
 
     // `number` as in the script, 24001 being the first.
     GameValue of(int32_t number) const;

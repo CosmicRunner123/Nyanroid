@@ -10,9 +10,8 @@
 // Known to be missing (the pictures are there, what the exes do with them is not known):
 //   TODO LOOPERS.exe: the title's opening (its StartEffect, vtable 0x140444c38), the pictures of the arrows, the bar, the
 //        fragments and the three lines of the extras; the page's own sounds.
-//   TODO SummerPocketsRB.exe: the motion behind the entries (the game's task TitleShowAnime and two moving pictures; the script
-//        behind a new game keeps how far the player is in variable 6003: 0, 1, 2, probably for that), the last row of the
-//        sheet (when it is shown is not known), the entry of the records (the game's own task, not ported).
+//   TODO SummerPocketsRB.exe: whether anything moves behind the entries (a PC screenshot shows the picture at rest), the last row of
+//        the sheet (when it is shown is not known).
 
 #include <algorithm>
 #include <string>
@@ -36,7 +35,7 @@ namespace nyan::luca {
 
 namespace {
 
-enum class Opens { Scenario, SaveLoad, Chapters, Options, Manual, Exit, Gallery, Music, NextPage, FirstPage, Nothing };
+enum class Opens { Scenario, SaveLoad, Chapters, Options, Manual, Exit, Gallery, Music, NextPage, FirstPage, Records };
 
 struct DataTitleRules {
     struct Placed {
@@ -54,6 +53,9 @@ struct DataTitleRules {
         int x, y;
         ItemCut normal, over;
     };
+
+    // The title's own sounds of the archive; 0 = the system's.
+    int cancelSound = 0, enterSound = 0, startSound = 0, cursorSound = 0;
 
     std::vector<Placed> back;      // from the lowest up; the first one is the picture MAIN waits for
     int underEntries = 0;          // a band as wide as the screen, at the entries' height; 0 = none
@@ -121,8 +123,7 @@ DataTitleRules loopersTitleRules() {
 // (light, dark, a white glow), two screen-sized pictures with one line at the bottom, arrows of 68x68 (two by two).
 DataTitleRules summerPocketsTitleRules() {
     DataTitleRules r;
-    // The exe has a task of its own for what is behind the entries (TitleShowAnime, which moves the pieces of a cut up sky, and two
-    // moving pictures). Data: the pictures that are named for the title's ground (1920 square, the figures at the bottom) and for its
+    // Data: the pictures that are named for the title's ground (1920 square, the figures at the bottom) and for its
     // name. guess: that they rest here with their lower edge at the screen's (so the figures stand in the manual's picture, too).
     r.back = {
         {25179, 0, -840},
@@ -140,7 +141,7 @@ DataTitleRules summerPocketsTitleRules() {
     // a cell is the word and half the gap to its neighbours.
     using Cells = std::vector<DataTitleRules::Cell>;
     const Cells extras = {
-        {1, Opens::Gallery, 420, 420, 4, 380}, {1, Opens::Music, 800, 800, 4, 330}, {1, Opens::Nothing, 1130, 1130, 4, 370},
+        {1, Opens::Gallery, 420, 420, 4, 380}, {1, Opens::Music, 800, 800, 4, 330}, {1, Opens::Records, 1130, 1130, 4, 370},
     };
     const auto withExtras = [&extras](Cells cells) {
         cells.insert(cells.end(), extras.begin(), extras.end());
@@ -156,6 +157,13 @@ DataTitleRules summerPocketsTitleRules() {
     // at the end of each of the seven parts of the first story (12003 to 12006, 12573 to 12575), of the second (12007) and of
     // the third (12008).
     // guess: that a row follows as soon as the story before it is done.
+    // Data: the archive has four sounds that are named for the title, and by its method tables the title gives its list a function
+    // for sounds (Kanon.exe's, LUNARiA.exe's and AIR.exe's title has none, CARTAGRA.exe's has). guess: that of the two for a
+    // choice the long one, of six seconds, begins a story.
+    r.cancelSound = 37;
+    r.enterSound = 38;
+    r.startSound = 39;
+    r.cursorSound = 40;
     r.storyVariable = 6004;
     r.further = {
         {{12008},
@@ -267,8 +275,8 @@ Task* DataTitleLook::taskOf(Opens opens) const {
         case Opens::Gallery: return page("task::CGGallery", "task::CGMode");
         case Opens::Music: return page("task::Music", "task::MusicMode");
         case Opens::NextPage:
-        case Opens::FirstPage:
-        case Opens::Nothing: break;
+        case Opens::FirstPage: break;
+        case Opens::Records: return page("task::RecordList");
     }
     return nullptr;
 }
@@ -352,10 +360,6 @@ void DataTitleLook::layOut() {
                 item.choice.value = kUnset;
                 item.onDecided = [this](ItemSelect::Item&) { turn(-1); };
                 break;
-            case Opens::Nothing:
-                // TODO SummerPocketsRB.exe: the records (the game's task RecordList). The entry is seen and can't be chosen.
-                item.choice.value = kUnset;
-                break;
             default: item.choice.value = 0; break;
         }
         if (!item.choice.task && cell.opens != Opens::NextPage && cell.opens != Opens::FirstPage) item.usable = false;
@@ -363,6 +367,15 @@ void DataTitleLook::layOut() {
     }
 
     for (const auto& page : list.pages) page->layout.wrapX = 0;
+    if (rules_.cursorSound != 0) {
+        list.playSound = [this](ItemSelect::Item& item, int sound) {
+            constexpr int kCancel = 2, kCursor = 3, kEnter = 4;
+            if (sound == kCancel) sound = rules_.cancelSound;
+            else if (sound == kCursor) sound = rules_.cursorSound;
+            else if (sound == kEnter) sound = item.choice.task == &engine_.script() ? rules_.startSound : rules_.enterSound;
+            engine_.sound->playSystem(sound);
+        };
+    }
     if (rules_.arrows == 0 && list.pages.size() > 1) {
         // guess: Cancel goes back to the first page, as in LUNARiA.exe 0x14031e000.
         list.pages[1]->takesOver = [this](ItemSelect::Page&) {

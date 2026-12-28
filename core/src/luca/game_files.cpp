@@ -151,7 +151,9 @@ FileRules fileRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB:
             rules.baseWidth = 1920;
             rules.residentImages = true;
-            rules.systemSoundLevels.clear();
+            // guess: Kanon.exe's levels, one month older, for the cursor, the toggle and the page. Data: the three are Kanon.exe's
+            // recordings, made as loud as they go; with these levels the cursor is as loud as the title's own one.
+            rules.systemSoundLevels = {{26, 13106}, {41, 18021}, {32, 18021}};
             break;
         case LucaGame::Lunaria:
             // LUNARiA.exe 0x140085bf0, 0x1402b6d50, 0x140297670

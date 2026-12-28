@@ -91,6 +91,12 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
+#include "nyan/luca/tasks/mayohiga.hpp"
+#include "nyan/luca/tasks/picture_question.hpp"
+#include "nyan/luca/tasks/summer_awards.hpp"
+#include "nyan/luca/tasks/record_list.hpp"
+#include "nyan/luca/tasks/summer_date.hpp"
+#include "nyan/luca/tasks/summer_effects.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
@@ -167,8 +173,9 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.allOut = make<AllOut>(engine, set, "task::AllOut");
     set.gameTasks.emplace_back("task::AllOut");
     const auto own = [&]<typename T>(std::type_identity<T>, std::string_view name, auto... args) {
-        make<T>(engine, set, name, args...);
+        T* const made = make<T>(engine, set, name, args...);
         set.gameTasks.emplace_back(name);
+        return made;
     };
     if (game == LucaGame::Kanon) {
         own(std::type_identity<KanonEndRoll>{}, "task::Kanon_EndRoll");
@@ -253,7 +260,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Particle>{}, "task::Particle");
         own(std::type_identity<Fragment>{}, "task::Fragment");
         own(std::type_identity<ArchiveDate>{}, "task::ArchiveDate");
-        own(std::type_identity<EFFNoise>{}, "task::EFFNoise");
+        own(std::type_identity<EFFNoise>{}, "task::EFFNoise", +EFFNoise::kSheet);
     }
     if (air) {
         own(std::type_identity<AirEndRoll>{}, "task::EndRoll");
@@ -278,22 +285,42 @@ void makeTasks(Engine& engine, TaskSet& set) {
     }
     if (summer) {
         for (const char* name : {
-            "task::DateEyeCatch", "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
-            "task::ShimakingSelect", "task::TitleShowAnime", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
+            "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
+            "task::ShimakingSelect", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
             "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
-            "task::Mayohiga", "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821",
-            "task::EfButterflyLine01", "task::EfButterflyUM0803", "task::BGPanLoop", "task::BGPanLoop2", "task::GetRecord",
-            "task::PrologueDialog", "task::EfButterflySR0821_10", "task::EfThrob", "task::EfButterfly", "task::EfButterfly2",
-            "task::EfButterflyCmb3", "task::EfButterflyCmb4", "task::EfButterflyCmb10", "task::EfLightBall",
-            "task::EfLightBall2", "task::EfButterflyRel", "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
-            "task::FontEffect", "task::AOFontEffect", "task::AOEndFontEffect", "task::PocketFontEffect",
-            "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", "task::SCFlash",
-            "task::UmiDialog", "task::RenderShake", "task::DateEyeCatchMK", "task::ShimaponSelect",
+            "task::EfThrob",
+            "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
+            "task::PocketFontEffect",
+            "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", 
+            "task::RenderShake", "task::ShimaponSelect",
             "task::RBTennisPartnerSelect", "task::RBTennisTournament", "task::RB_mng_table_tennis_flow",
-            "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB", "task::BGPanLoopEX",
-            "task::EfButterfly3", "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
+            "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB",
+            "task::BGMove"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
         own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
+        own(std::type_identity<Mayohiga>{}, "task::Mayohiga");
+        const RecordWon* const records = own(std::type_identity<RecordWon>{}, "task::GetRecord");
+        own(std::type_identity<TitleWon>{}, "task::TitleShowAnime", &records->names());
+        own(std::type_identity<SceneFlash>{}, "task::SCFlash");
+        own(std::type_identity<EFFNoise>{}, "task::EFFNoise", +EFFNoise::kSheetOfSummerPockets);
+        for (const char* const name : {"task::BGPanLoop", "task::BGPanLoop2", "task::BGPanLoopEX"}) own(std::type_identity<PanLoop>{}, name);
+        own(std::type_identity<SheetLines>{}, "task::FontEffect", SheetLines::Kind::Thoughts);
+        own(std::type_identity<SheetLines>{}, "task::AOFontEffect", SheetLines::Kind::Love);
+        own(std::type_identity<SheetLines>{}, "task::AOEndFontEffect", SheetLines::Kind::Voice);
+        own(std::type_identity<PageCaption>{}, "task::EFJimaku");
+        for (const char* const name : {"task::EfLightBall", "task::EfLightBall2"}) own(std::type_identity<LightBall>{}, name);
+        const std::pair<const char*, Butterflies::Rules> butterflies[] = {
+            {"task::EfButterfly", Butterflies::single()}, {"task::EfButterfly2", Butterflies::sideways()}, {"task::EfButterfly3", Butterflies::single()},
+            {"task::EfButterflyCmb3", Butterflies::threes()}, {"task::EfButterflyCmb4", Butterflies::fours()}, {"task::EfButterflyCmb10", Butterflies::tens()},
+            {"task::EfButterflyRel", Butterflies::setFree()}, {"task::EfButterflyLine01", Butterflies::line()}, {"task::EfButterflySR0821_10", Butterflies::rising()},
+            {"task::EfButterflyKM0817", Butterflies::onDay(817)}, {"task::EfButterflyKM0819", Butterflies::onDay(819)},
+            {"task::EfButterflySR0821", Butterflies::onDay(821)}, {"task::EfButterflyUM0803", Butterflies::onDay(803)},
+        };
+        for (const auto& [name, rules] : butterflies) own(std::type_identity<Butterflies>{}, name, rules);
+        own(std::type_identity<PictureQuestion>{}, "task::PrologueDialog", PictureQuestion::prologue());
+        own(std::type_identity<PictureQuestion>{}, "task::UmiDialog", PictureQuestion::umi());
+        own(std::type_identity<SummerDate>{}, "task::DateEyeCatch", SummerDate::Kind::White);
+        own(std::type_identity<SummerDate>{}, "task::DateEyeCatchMK", SummerDate::Kind::Black);
         // Data: the pictures. guess: which belongs to which task, and that the song is the title's. The story's two rolls have
         // their names on two kinds of pictures: single blocks in white, which can be read as they are, and a sheet of dark pieces
         // in no order, whose places are in the code. guess: the blocks, one below the other.
@@ -371,7 +398,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
         set.movies = make<Movies>(engine, set, "task::Movies");
         set.movies->stage = stage;
     }
-    if (summer) lacks(engine, set, "task::RecordList");
+    if (summer) {
+        auto* const records = make<RecordList>(engine, set, "task::RecordList");
+        records->stage = stage;
+    }
     // The class is in all four exes, but none of them registers an object of it: no TASK command can reach it. It is made for
     // whoever calls it directly, and stays out of the list of tasks.
     set.wallPaperPopup = make<WallPaperPopup>(engine, set, "WallPaperPopup");

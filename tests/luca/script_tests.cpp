@@ -427,6 +427,8 @@ void games() {
         CHECK(r.of(24006) == (game == LucaGame::Kanon ? GameValue::MusicIs100001 : game == LucaGame::Lunaria ? GameValue::PageRestored : GameValue::None));
         CHECK(r.of(24007) == (game == LucaGame::Kanon ? GameValue::RunMode : GameValue::None));
     }
+    CHECK(gameValueRulesFor(LucaGame::SummerPocketsRB).of(24006) == GameValue::ClearedRoutes);
+    CHECK_EQ(gameValueRulesFor(LucaGame::SummerPocketsRB).routes.size(), size_t{8});
 }
 
 // LOOPERS has `_build_count` instead of `_build_time`: a 16-bit number for each script, and no number of languages.
