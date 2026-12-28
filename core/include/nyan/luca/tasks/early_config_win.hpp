@@ -88,7 +88,7 @@ public:
     void frameStartSecond() override;          // 17, 0x52a3a0
     void resetFields() override;
     void listFiles(FileList& files) override;
-    void onLanguageChange() override;          // 1, 0x52a650
+    void beforeFibers() override;              // 1, 0x52a650
 
 private:
     struct Row {
@@ -134,7 +134,7 @@ private:
     void makePages();
     void addHints();
     bool turnByTab();
-    void snapToChoice();
+    bool snapToChoice();
     void turn(int by);
     void drawTabs();
     void drawPageFrame(int x);

@@ -108,6 +108,8 @@ public:
     bool reacting() const { return busy(); }  // a list or page behind it waits until its tap has done its work; 0x140220110
     // Some row of the running task has a hint that glows or counts down, and none that was pressed. 0x140220110.
     static bool anyBusy(const Services& services);
+    // One of the task's rows has just been pressed.
+    bool anyPressed() const;
     // ---- wanted by others (OptionsMenu::main): update(enabled) of every row of the running task that was set up with
     // `argument` (+0x9ad). Kanon.exe 0x140224fa0, CARTAGRA.exe 0x14028a810.
     static void updateAll(const Services& services, bool enabled);
@@ -205,7 +207,6 @@ private:
     // Whether the pointer is in an area of the task that runs. Kanon.exe 0x1402a6a00, 0x140285c60.
     bool inside(const TouchAreas::Box& area, Point point) const;
     bool busy() const { return anyBusy(services_); }
-    bool anyPressed() const;
     void drawText(const TextFont* font, float x, float y, int language, uint32_t color, std::u16string_view text, int ring, uint32_t ringColor);
 
     Services& services_;
