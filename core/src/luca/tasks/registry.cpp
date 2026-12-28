@@ -50,6 +50,7 @@
 #include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/early_bgm_select.hpp"
 #include "nyan/luca/tasks/early_gallery.hpp"
+#include "nyan/luca/tasks/early_keywords.hpp"
 #include "nyan/luca/tasks/early_music.hpp"
 #include "nyan/luca/tasks/early_select_win.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
@@ -211,6 +212,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
         own(std::type_identity<LitbusSword>{}, "task::Sword");
     }
+    if (litbus) own(std::type_identity<EarlyKeywords>{}, "task::Keyword");  // the last of LITBUS_WIN32.exe's own
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
         own(std::type_identity<DateEyeCatch>{}, "task::DateEyeCatch");

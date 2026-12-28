@@ -383,7 +383,7 @@ void EarlyExtra::drawGlowingArrows(int y) {
     }
 }
 
-void EarlyExtra::drawStrip(int bottom, uint32_t colour) {
+void EarlyExtra::drawStrip(int bottom, uint32_t colour, const Label& label) {
     int least = hints_[0].extent() + 8, right = hints_[1].extent() - 8;
     if (width - right > least) least = width - right;
     else right = width - least;
@@ -405,7 +405,8 @@ void EarlyExtra::drawStrip(int bottom, uint32_t colour) {
     }
     canvas.clipRect(0, 0, 0, 0);
     const int now = static_cast<int>(real(at - x) / real(step) + 0.5f);
-    Image* const numbers = numbers_.get();
+    for (int i = 0; label && i < pages_; ++i) label(i * along / pages_ + x, top + 2, step, i, now);
+    Image* const numbers = label ? nullptr : numbers_.get();
     for (int i = 0; numbers && i < pages_; ++i) {
         numbers->setPart(real(i * along / pages_ + x - 16) + real(step) * 0.5f, real(top + 2), 0.0f, real((i + 1) * 0x18), 0x20, 0x18);
         const uint32_t ink = i == now ? 0xffffffff : colour;

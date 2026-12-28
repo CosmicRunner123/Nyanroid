@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
@@ -81,8 +82,10 @@ protected:
     static void drawDigit(Image* digits, int x, int y, int height, int digit);  // 0x52ec70
     void drawArrows(int y, int page, int pages, bool round);          // 0x52ef40
     void drawGlowingArrows(int y);                                    // 0x52ed50: at the edges, coming and going
-    // 0x52f270. `bottom`: the page's lower edge; `colour`: of the mark and the numbers.
-    void drawStrip(int bottom, uint32_t colour);
+    // 0x52f270. `bottom`: the page's lower edge; `colour`: of the mark and the numbers. `label`: draws what stands in a mark instead
+    // of the number: x, y, the width, the page and the one on show.
+    using Label = std::function<void(int x, int y, int step, int page, int now)>;
+    void drawStrip(int bottom, uint32_t colour, const Label& label = {});
     void drawHints();                                                 // the two rows of the page itself
 
     Engine& engine_;
