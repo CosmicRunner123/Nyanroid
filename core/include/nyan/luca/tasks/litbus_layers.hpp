@@ -105,6 +105,7 @@ public:
     void listFiles(FileList& list) override;          // 0x607780 and what 0x607b50 opens
     void onStart() override;                          // 0x608ac0
     void main() override;                             // 0x608c70
+    bool rebuild() override { return Task::rebuild(); }  // 0x438fb0: a load does not end it
     void beforeFibers() override;                     // 0x608ad0
     void draw(DrawStep step) override;                // 0x6091a0
 

@@ -57,6 +57,7 @@ public:
     void listFiles(FileList& list) override;          // 0x5d1ca0
     void onStart() override;                          // 0x5d1e10
     void main() override;                             // 0x5d1e30
+    bool rebuild() override { return Task::rebuild(); }  // 0x438fb0: a load does not end it
     void beforeFibers() override { languageKey(); }   // 0x5509c0
     void draw(DrawStep step) override;                // 0x5d2490
 

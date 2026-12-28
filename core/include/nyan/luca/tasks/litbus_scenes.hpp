@@ -82,6 +82,7 @@ public:
     void startFromScript(ScriptVm& script) override;  // 0x5583d0
     void listFiles(FileList& list) override;          // 0x558260
     void main() override;                             // 0x558410
+    bool rebuild() override { return Task::rebuild(); }  // 0x438fb0: a load does not end it
     void beforeFibers() override { wholeKey(); }      // 0x54a140
     void draw(DrawStep step) override;                // 0x558ad0
     void resetFields() override;                      // the noise is gone until main() has it again
@@ -136,6 +137,7 @@ public:
     void listFiles(FileList& list) override;  // 0x5d44a0
     void onStart() override { hold(); }       // 0x5cf090
     void main() override;                     // 0x5d4560
+    bool rebuild() override { return Task::rebuild(); }  // 0x438fb0: a load does not end it
     void prepareDraw() override;              // 0x5d4c70
     void draw(DrawStep step) override;        // 0x54d860
 

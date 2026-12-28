@@ -572,8 +572,7 @@ void LitbusTokikazeSentou::main() {
     for (;; Fiber::yield()) {
         switch (mode_) {
             case 20:
-                stage[1].look(engine_.motion, engine_.motionRules);
-                if ((stage[1].state == Fader<float>::Rising || stage[1].state == Fader<float>::Falling) && !cut()) continue;
+                if (changes(stage[1]) && !cut()) continue;  // 0x608d05
                 stage[2].glide(90.0f, 16, 0);
                 stage[0].glide(4.0f, 60, 0);
                 since_ = clock();

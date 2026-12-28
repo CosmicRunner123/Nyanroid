@@ -228,6 +228,24 @@ void earlyEffectTests() {
         CHECK(s.engine().findTask("task::Gas")->startedWithParents());
         CHECK_EQ(first(s.engine(), "task::Gas"), 0);
     }
+    {
+        // Slot 44: most end with a load (0x499c60), these stay (0x438fb0). Slot 37: a new scene takes cMoji's text away, 0x49d240.
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.begin();
+        for (const char* name : {"task::Kama", "task::Noise2513", "task::TokikazeSentou", "task::ExInfo", "task::Sea", "task::Moji"}) {
+            luca::Task& task = *s.engine().findTask(name);
+            const std::string_view which = name;
+            task.start();
+            task.rebuild();
+            CHECK_EQ(task.startedWithParents(), which != "task::Sea" && which != "task::Moji");
+            if (task.startedWithParents()) task.end();
+        }
+        luca::Task& text = *s.engine().findTask("task::Moji");
+        text.start();
+        text.onPictureShown();
+        CHECK(!text.startedWithParents());
+    }
 }
 
 // A picture is pushed in from above or below: the text over the scene moves with it as the parts do.

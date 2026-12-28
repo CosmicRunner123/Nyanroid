@@ -264,10 +264,14 @@ int LitbusEffect::stateOf(Fader<int>& fader) const {
     return fader.state;
 }
 
-bool LitbusEffect::changes(Fader<int>& fader) const {
-    const int state = stateOf(fader);
-    return state == Fader<int>::Rising || state == Fader<int>::Falling;
+// 0x4625f0: a value on its way to another counts, too.
+template <typename T>
+bool LitbusEffect::changes(Fader<T>& fader) const {
+    fader.look(engine_.motion, engine_.motionRules);
+    return fader.state == Fader<T>::Rising || fader.state == Fader<T>::Falling || (fader.state == Fader<T>::Holding && fader.length != 0);
 }
+template bool LitbusEffect::changes(Fader<int>&) const;
+template bool LitbusEffect::changes(Fader<float>&) const;
 
 void LitbusEffect::plate(uint32_t rgb, int alpha) const {
     if (alpha <= 0) return;
