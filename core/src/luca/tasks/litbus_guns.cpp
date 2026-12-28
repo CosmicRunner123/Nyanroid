@@ -539,6 +539,9 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
         beat_ = beat_ + 1 < static_cast<int>(kBeats.size()) ? beat_ + 1 : -1;
     }
     heart.visible = true;
+    // Once where nobody sees it, 0x5f1677: this drawing takes the picture's step, which would put the first one's size back.
+    heart.setPlace(0, -100);
+    heart.draw(255);
     const int alpha = static_cast<int>(frame.params.color[0] >> 24);
     const int gathered = variable(kGathered), full = gathered / 4, part = gathered % 4;
     for (int i = 0; i < 5; ++i) {
@@ -551,7 +554,7 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
             if (gone < length) size = std::fabs(sine((real(gone) * kPi) / real(length)) * (real(i) * 0.4f + 2.0f)) * 0.5f + 1.0f;
             if (ofRange) whiten(heart, 32 - static_cast<int>(sine((real(gone) * kPi) / 1000.0f) * -32.0f));
         }
-        heart.setScale(size);  // 0x45e8e0: for this tick, its step is done already (0x458a30, +0x588)
+        heart.setScale(size);  // 0x45e8e0: for this tick, whose step is done (0x458a30, +0x588)
         if (i < full) {
             heart.draw(alpha);
             heart.setSource(0, 48, 44, 34);

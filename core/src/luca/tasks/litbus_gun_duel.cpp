@@ -642,7 +642,9 @@ void LitbusGunDuel::draw(DrawStep step) {
     words_.draw();
     if (isThere(*lifeFrame_)) drawHearts(*heart_, *lifeFrame_, run_ >= 200, false);
     drawSpoken();
-    plate(0, std::min(valueOf(black_), 255));
+    // Only its drawing steps it (0x5fc6f1 clears its mark, +0x2095): whoever asks it before sees what the last one left.
+    black_.stepOwn(engine_.motion, engine_.motionRules);
+    plate(0, std::min(black_.value(), 255));
 }
 
 }  // namespace nyan::luca
