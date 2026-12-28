@@ -391,6 +391,7 @@ void Scene::setUpBoard() {
     }
     make(0xe78, 0x79c2);
     place(0xe78, 0, 0x278);
+    at(0xe78).shown = true;  // 0x5a2836; drawn only while the ball is held
     // Hits in a row.
     const int x = f_.window[4] + 0x381;
     make(0xefc, 0x792a);

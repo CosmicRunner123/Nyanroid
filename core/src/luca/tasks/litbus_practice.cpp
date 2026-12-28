@@ -577,7 +577,7 @@ void LitbusPractice::menuFrame() {
         return buttonAt(at.x, at.y);
     };
     if (pointers.down()) over(underFinger());
-    if (keys.isPressed(bits(Key::Decide, Key::Space)) || tapped()) {
+    if (keys.isRepeated(bits(Key::Decide, Key::Space)) || tapped()) {  // 0x498c70: held down, it chooses again and again
         byKeys_ = !tapped();
         if (tapped()) menu_.current = underFinger();
         if (usable(menu_.current)) {

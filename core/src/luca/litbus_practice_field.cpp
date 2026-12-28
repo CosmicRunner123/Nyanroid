@@ -289,7 +289,9 @@ void Field::choosePosts() {
             figures[static_cast<size_t>(i)].role = -1;
         }
     } else if (day >= 10 && day <= 14) {
-        everybody(false);
+        // 0x5a64b4: nobody but the two
+    } else if (day < 0) {
+        everybody(false);  // 0x5a66a4
     } else if (day >= 15 && day <= 21 && day != 20) {
         for (const Story& story : kStory) {
             if (story.day != day || story.part != part) continue;
