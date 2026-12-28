@@ -413,6 +413,22 @@ void sceneForGood() {
     CHECK_EQ(b.stage.variables[26007], 0);
 }
 
+// The music fades with the picture in every exe.
+void backToTitleEarly() {
+    Bench b(LucaGame::LittleBusters);
+    BackToTitle way(b.services);
+    way.stage = &b.stage;
+    b.stage.way = &way;
+    b.add(way, "Way");
+    b.boot();
+    way.start();
+    b.frame();
+    b.frame();
+    b.stage.answered = 1, b.stage.leaves = true;
+    b.until([&] { return b.stage.count("pictures") == 1; });
+    CHECK_EQ(b.stage.count("music off 20"), 1);
+}
+
 void backToTitle() {
     Bench b;
     BackToTitle way(b.services);
@@ -636,6 +652,7 @@ void sceneTasksTests() {
     pages();
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) sceneAndBack(game);
     sceneForGood();
+    backToTitleEarly();
     backToTitle();
     lines();
     galleryTotal();
