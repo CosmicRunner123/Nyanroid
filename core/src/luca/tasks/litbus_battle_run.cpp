@@ -444,7 +444,9 @@ void LitbusBattle::waitDone() {
         if (channel.busy() && channel.id() >= kFirstShout && channel.id() <= kLastShout) autoLeft_ = 0;
     }
     countDownAuto();
-    const bool leaves = (engine_.input->keys.held & ~bits(Key::Cancel)) == 0 && engine_.input->keys.isPressed(bits(Key::Cancel));
+    // The pad's X alone (0x434290), or a finger that flicks upwards (0x4feeb0).
+    const Keys& keys = engine_.input->keys;
+    const bool leaves = ((keys.held & ~bits(Key::PadX)) == 0 && keys.isPressed(bits(Key::PadX))) || engine_.input->pointers.flicksUp();
     if (hurried() || nextPressed()) {
         if (!hurried() && !playerGoesOn()) return;
         state_ = kIdle;
