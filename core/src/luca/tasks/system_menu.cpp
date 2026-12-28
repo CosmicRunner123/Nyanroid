@@ -100,21 +100,21 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             return rules;
         // The menus of these two stand in code that can't be read: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe.
         // Data: the pictures, cells of 315 and of 264 with the plain and the lit look below each other, and the hint's texts. guess:
-        // the order (each icon says what it is), the ways of LUNARiA.exe. fitted, to within 3: the places, the steps and the
-        // shade, from the small pictures of the menu in each game's own manual.
+        // the order (each icon says what it is), the ways of LUNARiA.exe. fitted: the places, the steps and the shade; for Summer
+        // Pockets to the pixel, a PC screenshot, for LOOPERS to within 3, the small picture of the menu in the game's own manual.
         case LucaGame::SummerPocketsRB:
             rules.background = 65000;
             rules.icons = 64403;
             rules.iconsOther = 64404;
             rules.backgroundFills = true;
-            rules.backgroundColour = {192, 0, 54, 99};
+            rules.backgroundColour = {186, 0, 50, 95};
             rules.backgroundAlpha = 0xff;
             rules.third = "task::RecordList";
             rules.cellWidth = rules.cellHeight = 315;
             rules.firstRow = 5;
-            rules.rowWidth = {1603, 1281};
-            rules.stepX = 322, rules.stepY = 326;
-            rules.top = 226;
+            rules.rowWidth = {1595, 1275};
+            rules.stepX = rules.stepY = 320;
+            rules.top = 229;
             rules.cellY = {0, 630};
             rules.rowsHaveCells = true;
             rules.exitColumn = 3;
