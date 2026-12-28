@@ -324,6 +324,9 @@ void padTests() {
     const std::pair<Key, int> buttons[] = {{Key::Decide, 114}, {Key::Cancel, 115}, {Key::X, 115},   {Key::PadX, 116}, {Key::W, 116},
                                            {Key::Delete, 116}, {Key::PadY, 117},   {Key::F1, 117},  {Key::Tab, 117},  {Key::D, 117},
                                            {Key::S, 120},      {Key::A, 121},      {Key::Left, 140}, {Key::Right, 141}, {Key::Space, 0}};
+    // A key's cell on the sheet for a screen 1920 wide; whole numbers, cut off.
+    CHECK((Parts::keyCell({289, 1, 31, 22}, 1280) == Parts::Cell{289, 1, 31, 22}));
+    CHECK((Parts::keyCell({289, 1, 31, 22}, 1920) == Parts::Cell{433, 1, 46, 33}));
     for (const auto& [key, number] : buttons) {
         CHECK_EQ(kanon.padButton(bit(key)), number);
         CHECK_EQ(cartagra.padButton(bit(key)), number);

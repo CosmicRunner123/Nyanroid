@@ -64,11 +64,12 @@ void usage() {
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
         "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
         "                   [--click FRAME:X,Y]... [--passes FROM TO] [--all-seen] [--set VARIABLE=VALUE]...\n"
-        "                   [--slow MS]\n"
+        "                   [--slow MS] [--start SCRIPT:PLACE]\n"
         "                                                Run the engine without pictures, sound or real time;\n"
         "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames;\n"
         "                                                --all-seen, --set: put into the title's saves at the end;\n"
-        "                                                --slow: name the frames that take longer)\n"
+        "                                                --slow: name the frames that take longer;\n"
+        "                                                --start: this script from the title on, once it is there)\n"
         "  nyan-cli playall <game-dir> [script,script-script,...] [--click] [--story SEED] [--language 0-2] [--runs N]\n"
         "                   [--quiet N] [--from PLACE] [--list]\n"
         "                                                Run every script to its end in the headless engine, answering the choices\n"
@@ -474,6 +475,7 @@ struct RunOptions {
     // What a player who is further has: put in once the frames have run, which have to end at the title, and saved there.
     std::vector<std::pair<int32_t, int32_t>> variables;
     bool allSeen = false;
+    std::string start;  // script:place, played as soon as the title is there
     double slow = 0.0;  // frames that take the engine's thread longer than this (ms) are named, and all are summed up
 };
 
@@ -499,7 +501,7 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     host.sound.setData(LoaderSounds::data(*engine.loader));
     if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));
     uint64_t done = 0;
-    std::string shown;
+    std::string shown, start = options.start;
     std::vector<double> spent;
     const bool saves = options.allSeen || !options.variables.empty();
     for (; done < frames + (saves ? 300 : 0) && !host.over; ++done) {
@@ -519,6 +521,12 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
             if (done == c.frame || done == c.frame + 6) engine.input->mouse.setButton(Mouse::Left, done == c.frame);
         }
         if (options.ctrl) engine.input->keys.setKey(0x11, bit(Key::Ctrl), engine.inStory());
+        if (!start.empty() && engine.hasScript() && engine.titleMenu().startedWithParents() && engine.tasks->active() == &engine.titleMenu()) {
+            const size_t colon = start.rfind(':');
+            const int number = engine.scriptMachine().scripts().numberOf(start.substr(0, colon));
+            if (number < 0 || !engine.playScript(number, colon == std::string::npos ? 0 : std::stoi(start.substr(colon + 1)))) fail("the script can't be started");
+            start.clear();
+        }
         for (int i = 0; i < 5000 && !engine.loader->settled(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));  // real time stands still
         host.showPasses = done >= options.passesFrom && done < options.passesTo;
         if (host.showPasses) std::printf("%llu:\n", static_cast<unsigned long long>(done));
@@ -586,6 +594,8 @@ std::optional<int> run(const std::vector<std::string>& args) {
                 if (std::sscanf(args[++i].c_str(), "%llu:%f,%f", &frame, &c.x, &c.y) != 3) return std::nullopt;
                 c.frame = frame;
                 options.clicks.push_back(c);
+            } else if (args[i] == "--start" && i + 1 < args.size()) {
+                options.start = args[++i];
             } else if (args[i] == "--slow" && i + 1 < args.size()) {
                 options.slow = std::stod(args[++i]);
             } else if (args[i] == "--passes" && i + 2 < args.size()) {

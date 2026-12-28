@@ -161,6 +161,12 @@ public:
 
     // Sheet 0 has the pad's cells, 1 the keyboard's; style 0 white, 1 black. Kanon.exe 0x140113150, 0x140113640, 0x140114220.
     void key(int sheet, int style, const Cell& cell, float x, float y, int alpha);
+    // Where a cell lies on the sheets for a screen this wide. The exes keep the cells for 1280 and make them larger once, when they
+    // start, so every cell from their table has to go through this: LUNARiA.exe 0x1400939d0 (0x140523500 to 0x140523768, 0x140523c50).
+    static constexpr Cell keyCell(const Cell& cell, int screenWidth) {
+        const auto to = [screenWidth](int v) { return static_cast<int16_t>(v * screenWidth / 1280); };
+        return {to(cell.x), to(cell.y), to(cell.width), to(cell.height)};
+    }
 
     // A pad is used: its own pictures are shown instead of the sheets' (Kanon.exe [0x140bfb528], a controller Steam knows).
     void setPad(PadKind kind);
