@@ -282,7 +282,7 @@ void LitbusWorldAnihilation::onStateRestored() {
 namespace {
 
 constexpr int kGround = 0x658b, kBurst = 0xd4, kWall = 0x658e, kWallBelow = 0x658d;
-constexpr int kRoom = 0x6591, kBlackScene = 65001, kEmptyScene = 0xf0;
+constexpr int kRoom = 0x6591, kBlackScene = 65001, kStatue = 0xf0;
 
 }  // namespace
 
@@ -331,11 +331,11 @@ void LitbusSekizou::startFromScript(ScriptVm& script) {
     if (state == 30) {
         kept_ = false;
         if (startedWithParents()) {
-            scene(kEmptyScene, 1);
+            scene(kStatue, 1);
             goOn();
             end();
         } else {
-            recordOnly(kEmptyScene);
+            recordOnly(kStatue);
             clearRecords(1, 0);
         }
         return;
@@ -478,7 +478,7 @@ void LitbusSekizou::main() {
                     sway(*below_, 6.0f, true);
                 }
                 if (stateOf(white_) == Fader<int>::Falling) break;
-                scene(kEmptyScene, 1);
+                scene(kStatue, 1);
                 goOn();
                 kept_ = false;
                 return;
