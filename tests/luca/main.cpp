@@ -43,6 +43,8 @@ void gameTaskTests();
 void gameScriptTests();
 void gameChoiceTests();
 void gamePagesTests();
+void gamePlayTests();
+void gameCustomTests();
 void messageLookTests();
 }  // namespace luca_tests
 
@@ -81,6 +83,8 @@ int main() {
     luca_tests::gameScriptTests();
     luca_tests::gameChoiceTests();
     luca_tests::gamePagesTests();
+    luca_tests::gamePlayTests();
+    luca_tests::gameCustomTests();
     luca_tests::unreadGamesTests();
     luca_tests::shortcutMenuTests();
     luca_tests::titleSpecksTests();

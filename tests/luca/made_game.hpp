@@ -59,7 +59,8 @@ private:
 // Writes a script of one game. The commands are given by their names; their numbers are the game's.
 class Assembler {
 public:
-    explicit Assembler(const luca::ScriptDialect& dialect) : dialect_(dialect) {}
+    // Begins with what the games' first script does: the size of the screen its places are for, 1280 x 720.
+    explicit Assembler(const luca::ScriptDialect& dialect) : dialect_(dialect) { set(30001, 1280), set(30002, 720); }
 
     const luca::ScriptDialect& dialect() const { return dialect_; }
     int32_t here() const { return static_cast<int32_t>(data_.size()); }
@@ -210,7 +211,7 @@ public:
 // Plays a made-up game: the engine and its frames, keys, mouse and fingers.
 class MadePlay {
 public:
-    explicit MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> saves = nullptr);
+    explicit MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> saves = nullptr, size_t room = 0);  // EngineSetup::room
     ~MadePlay();
 
     std::shared_ptr<MadeSaves> saves;

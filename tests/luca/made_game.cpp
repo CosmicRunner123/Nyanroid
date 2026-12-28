@@ -157,7 +157,7 @@ int32_t Assembler::message(std::string_view text, int voice, int marks) {
     return add(Op::MESSAGE, o.u8(marks).i32(0), texts_++);
 }
 int32_t Assembler::set(int variable, int value) { return add(Op::EQUN, Out().i16(variable).i16(value)); }
-int32_t Assembler::picture(int group, int index, int id) { return add(Op::IMAGELOAD, Out().u8(group).u8(index).i16(id)); }
+int32_t Assembler::picture(int group, int index, int id) { return add(Op::IMAGELOAD, Out().u8(group).u8(index).i16(id).u8(0).u8(0).f32(0.0f).f32(0.0f).i16(0).u8(0)); }
 int32_t Assembler::draw(int frames, int kind) { return add(Op::DRAW, Out().i16(frames).i16(kind)); }
 int32_t Assembler::wait(int count) { return add(Op::WAIT_COUNT, Out().i16(count)); }
 int32_t Assembler::choose(int variable, std::string_view items) {
@@ -695,12 +695,13 @@ int codeOf(Key key) {
 
 }  // namespace
 
-MadePlay::MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> kept) : saves(kept ? std::move(kept) : std::make_shared<MadeSaves>()) {
+MadePlay::MadePlay(const MadeGame& game, std::shared_ptr<MadeSaves> kept, size_t room) : saves(kept ? std::move(kept) : std::make_shared<MadeSaves>()) {
     luca::EngineSetup setup;
     setup.folder = game.folder();
     setup.saves = saves;
     setup.host = &host;
     setup.time = &host.time;
+    setup.room = room;
     engine = std::make_unique<luca::Engine>(std::move(setup));
     host.width = engine->width;
     host.height = engine->height;

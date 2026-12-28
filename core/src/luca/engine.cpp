@@ -305,11 +305,13 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     // Decoded pictures count: as many of a bigger screen's.
     room.pictureBytes = room.pictureBytes / (1280 * 720) * static_cast<size_t>(std::max(width * height, 1280 * 720));
     if (TextureStore::littleMemory()) room.pictureBytes /= 2, room.packedBytes /= 4;  // its own, as the textures' is the exe's
+    if (s.setup.room != 0) room.pictureBytes = room.soundBytes = room.packedBytes = s.setup.room;
     s.loader = std::make_unique<Loader>(*this, room);
     loader = s.loader.get();
     s.textures = std::make_unique<TextureStore>(*this, textureRulesFor(game),
                                                 [](VideoCodec codec, int w, int h) { return makeVideoDecoder(codec, w, h); });
     textures = s.textures.get();
+    if (s.setup.room != 0) textures->setLimit(s.setup.room);
     s.style = std::make_unique<Style>(styleFor(game));
     style = s.style.get();
 

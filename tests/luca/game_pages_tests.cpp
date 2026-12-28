@@ -209,9 +209,9 @@ void languageTest(const MadeGame& game) {
 
 // ---- pages
 
-// Every page of the title and of the system menu, opened for itself, turned a little and closed again.
-void menusTest(const MadeGame& game) {
-    MadePlay play(game);
+// Every page of the title and of the system menu, opened for itself, turned a little and closed again. `room`: for what is loaded.
+void menusTest(const MadeGame& game, size_t room) {
+    MadePlay play(game, nullptr, room);
     CHECK(play.toTitle());
     play.frames(200);
     int opened = 0;
@@ -287,7 +287,8 @@ void gamePagesTests() {
         defaultsTest(game);
         writtenTest(game);
         languageTest(game);
-        menusTest(game);
+        menusTest(game, 0);
+        menusTest(game, 0x8000);  // two small pictures
         for (unsigned seed = 1; seed < 5; ++seed) anythingTest(game, seed);
     }
 }

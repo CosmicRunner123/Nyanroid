@@ -65,6 +65,8 @@ struct EngineSetup {
     // What the frame clock and every wait of the main loop go by (FrameClock::time()); nullptr = the system's clock. The
     // app's own stands still while the app is in the background, and its sleep() keeps the display going.
     TimeSource* time = nullptr;
+    // For tests: so many bytes for each kind of file the loader keeps and for the textures. 0 = as many as the device allows.
+    size_t room = 0;
 };
 
 // One running game: the exe's global objects and its main loop. Tasks and screens find each other through it.
