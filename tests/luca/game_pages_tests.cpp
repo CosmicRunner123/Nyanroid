@@ -1,0 +1,295 @@
+// The menus in the whole engine, on a made-up game: every row of every page of settings, the questions they ask, what is
+// written of them, all pages of the title and of the system menu, and a player who presses whatever there is.
+
+#include "check.hpp"
+#include "made_game.hpp"
+
+#include <cstring>
+#include <random>
+
+#include "nyan/luca/config_file.hpp"
+#include "nyan/luca/font_store.hpp"
+#include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/options_menu.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
+#include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
+#include "nyan/luca/tasks/title_menu.hpp"
+#include "nyan/luca/texture_store.hpp"
+
+namespace luca_tests {
+
+using luca::Dialog;
+using luca::FiberTask;
+using luca::Key;
+using luca::LucaGame;
+using luca::Op;
+using luca::Options;
+using luca::OptionsPage;
+
+namespace {
+
+MadeGame storyOf(LucaGame which, int lines) {
+    MadeGame game(which);
+    Assembler code(game.dialect);
+    code.picture(0, 0, 700);
+    code.draw(10);
+    for (int i = 0; i < lines; ++i) code.message("Line " + std::to_string(i) + ", which goes on for a while.", i + 1);
+    code.end();
+    game.script("opening", code);
+    return game;
+}
+
+OptionsPage& pageOf(MadePlay& play) {
+    luca::ItemSelect::Page* page = const_cast<luca::ItemSelect&>(play->optionsMenu().list()).pageAt(play->optionsMenu().list().page);
+    return *page->options;
+}
+
+bool toOptions(MadePlay& play) {
+    const bool opened = play->openOptions() && play.until([&] { return play.open(play->optionsMenu()); }, 300);
+    play.frames(60);
+    return opened;
+}
+
+bool closed(MadePlay& play, const luca::Task& page) {
+    for (int i = 0; i < 5 && play.open(page); ++i) {
+        play.press(Key::Cancel);
+        play.until([&] { return !play.open(page); }, 120);
+    }
+    return !play.open(page);
+}
+
+// ---- settings
+
+// Changes the row under the cursor with a key. The boxes that some settings open go by themselves or with Enter; what they do
+// to the screen meanwhile is looked at.
+void turn(MadePlay& play, Key key, bool font) {
+    const int before = play->fonts->face(), wanted = play->options->font;
+    play.press(key, 2);
+    if (font && play->options->font != wanted) {
+        // The box over the shade; the other face comes when both stand, not before.
+        bool box = false, early = false;
+        CHECK(play.until([&] {
+            const bool shaded = play->app().menuShade().value() == 255;
+            box = box || (play.open(play->dialog()) && play->dialog().kind == Dialog::kNotice && shaded);
+            early = early || (play->fonts->face() != before && !box);
+            return play->fonts->face() == play->options->font;
+        }, 200));
+        CHECK(box && !early);
+        CHECK(play.until([&] { return !play.open(play->dialog()) && play->app().menuShade().value() == 0; }, 200));
+    }
+    for (int i = 0; i < 20 && play.open(play->dialog()); ++i) play.press(Key::Decide), play.frames(20);
+    CHECK(!play.open(play->dialog()));
+}
+
+// Every row that can be changed changes with a key and goes back with the other one.
+void rowsTest(const MadeGame& game, bool inStory) {
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    if (inStory) CHECK(play.play(1) && play.messageShown());
+    CHECK(toOptions(play));
+    const int pages = play->optionsMenu().list().pageCount();
+    CHECK(pages >= 8);
+    int changed = 0;
+    for (int page = 0; page < pages; ++page) {
+        CHECK(play->optionsMenu().list().page == page);
+        for (size_t i = 0; i < pageOf(play).rows().size(); ++i) {
+            OptionsPage& shown = pageOf(play);
+            OptionsPage::Row& row = shown.row(static_cast<int>(i));
+            if (row.hidden() || row.grey || row.fixed || row.places < 2) continue;
+            const bool font = row.value == &play->options->font || row.value == &play->options->secondFont;
+            const auto pressed = [&](Key key) {
+                shown.selected = static_cast<int>(i);
+                play.frames(2);
+                turn(play, key, font);
+            };
+            const int was = *row.value;
+            if (was == row.lowest + row.span) pressed(Key::Left), pressed(Key::Right);
+            else pressed(Key::Right), pressed(Key::Left);
+            CHECK(*row.value == was);
+            pressed(was == row.lowest + row.span ? Key::Left : Key::Right);
+            if (*row.value != was) ++changed;
+        }
+        play.press(Key::PageDown);
+        play.frames(40);
+    }
+    CHECK(changed > 25);
+    CHECK(closed(play, play->optionsMenu()));
+    CHECK(play.noFaults("settings"));
+}
+
+// Everything goes back to the start values if the player says so. The box comes from below.
+void defaultsTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle() && toOptions(play));
+    play->optionsMenu();
+    const int page = 2;  // the speeds of the texts
+    for (int i = 0; i < page; ++i) play.press(Key::PageDown), play.frames(40);
+    CHECK(play->optionsMenu().list().page == page);
+    const int start = play->options->textSpeed;
+    for (const bool yes : {false, true}) {
+        pageOf(play).selected = 0;
+        play.press(Key::Right);
+        const int changed = play->options->textSpeed;
+        CHECK(changed != start);
+        play.press(Key::PadX, 2);
+        CHECK(play.until([&] { return play.open(play->dialog()); }, 60));
+        CHECK(play->dialog().kind == Dialog::kQuestion);
+        CHECK(play->dialog().slideY == static_cast<float>(play->app().height));
+        play.frames(60);
+        if (yes) play.press(Key::Left);  // the cursor stands on "No"
+        play.press(yes ? Key::Decide : Key::Cancel);
+        CHECK(play.until([&] { return !play.open(play->dialog()); }, 200));
+        CHECK(play->dialog().fromBelow || !play.open(play->dialog()));
+        play.frames(10);
+        if (yes) CHECK(play->options->textSpeed == start);
+        if (!yes) {
+            CHECK(play->options->textSpeed == changed);
+            play.press(Key::Left);
+            CHECK(play->options->textSpeed == start);
+        }
+    }
+    CHECK(play.noFaults("defaults"));
+}
+
+// The settings are written within a second, as they are then, and the next start has them.
+void writtenTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle() && toOptions(play));
+    play.press(Key::PageDown), play.frames(40), play.press(Key::PageDown), play.frames(40);
+    play.frames(70);
+    play.saves->written.clear();
+    pageOf(play).selected = 0;
+    play.press(Key::Right, 1);
+    CHECK(play.until([&] { return !play.saves->written.empty(); }, 70));
+    play.saves->written.clear();
+    play.press(Key::Right, 1);
+    CHECK(play.saves->written.empty());  // once a second
+    const int speed = play->options->textSpeed;
+    play->options->characterWait = 11;  // changed after the settings were built
+    CHECK(play.until([&] { return !play.saves->written.empty(); }, 70));
+    CHECK(play.saves->files.count("config.dat") != 0);
+    play.saves->written.clear();
+    play.frames(130);
+    CHECK(play.saves->written.empty());  // nothing new, nothing written
+    MadePlay next(game, play.saves);
+    CHECK(next.toTitle());
+    CHECK(next->options->textSpeed == speed);
+    CHECK(next->options->characterWait == 11);
+}
+
+// The language is changed wherever the player is, and the next start has it.
+void languageTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    const auto all = play->languages();
+    const auto through = [&] {
+        for (const luca::Language one : all) {
+            play->setLanguage(one);
+            play.frames(20);
+            CHECK(play->language == one && play->options->language == static_cast<int>(one));
+        }
+    };
+    through();
+    CHECK(toOptions(play));
+    through();
+    CHECK(closed(play, play->optionsMenu()));
+    CHECK(play.play(1) && play.messageShown());
+    through();
+    CHECK(play.goOn());
+    play->setLanguage(all.front());
+    play.frames(130);
+    MadePlay next(game, play.saves);
+    CHECK(next.toTitle() && next->language == all.front());
+    CHECK(play.noFaults("languages"));
+}
+
+// ---- pages
+
+// Every page of the title and of the system menu, opened for itself, turned a little and closed again.
+void menusTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    play.frames(200);
+    int opened = 0;
+    for (FiberTask* child : play->titleMenu().children()) {
+        luca::Task* const page = dynamic_cast<luca::Task*>(child);
+        if (page == nullptr || (game.game == LucaGame::SummerPocketsRB && page->name() == "TitleMovie")) continue;  // its film isn't known
+        page->start();
+        play.frames(80);
+        if (!play.open(*page)) continue;
+        ++opened;
+        for (const Key key : {Key::Down, Key::Right, Key::PageDown, Key::Up, Key::Left, Key::PageUp}) play.press(key), play.frames(20);
+        CHECK(closed(play, *page));
+        play.frames(60);
+        if (!play.noFaults(std::string("a page of the title"))) break;
+    }
+    CHECK(opened >= 2);
+    CHECK(play.play(1) && play.messageShown() && play.goOn() && play.messageShown());
+    for (const Key key : {Key::Cancel, Key::Up, Key::F1, Key::Escape}) {
+        play.press(key);
+        play.frames(60);
+        for (int i = 0; i < 6 && play->tasks->active() != &play->script() && play->tasks->active() != &play->messageWin(); ++i) play.press(Key::Cancel), play.frames(60);
+    }
+    CHECK(play.goOn());
+    CHECK(play.noFaults("the pages over the story"));
+}
+
+// ---- anything
+
+// Keys, clicks, fingers, what the program around the engine may ask for, and the device's pictures lost now and then. It ends
+// nowhere, and there is always a way back to the title.
+void anythingTest(const MadeGame& game, unsigned seed) {
+    std::mt19937 random(seed);
+    const auto below = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    if (seed % 2 != 0) CHECK(play.play(1));
+    const std::vector<Key> often{Key::Decide, Key::Decide, Key::Decide, Key::Down, Key::Down, Key::Up, Key::Left, Key::Right, Key::Cancel};
+    for (int turn = 0; turn < 90 && !play.host.over; ++turn) {
+        const float x = static_cast<float>(below(play->width)), y = static_cast<float>(below(play->height));
+        const float x2 = static_cast<float>(below(play->width)), y2 = static_cast<float>(below(play->height));
+        const int what = below(20);
+        if (what < 8) play.press(often[static_cast<size_t>(below(static_cast<int>(often.size())))], 1 + below(4));
+        else if (what < 13) play.press(static_cast<Key>(below(61)), 1 + below(6));
+        else if (what < 15) play.click(x, y, below(5) != 0 ? luca::Mouse::Left : luca::Mouse::Right);
+        else if (what < 17) play.tap(x, y);
+        else if (what == 17) play.swipe(x, y, x2, y2, 3 + below(20));
+        else if (what == 18) {
+            const auto all = play->languages();
+            switch (below(5)) {
+                case 0: play->suspend(); break;
+                case 1: play->openOptions(); break;
+                case 2: play->setSkip(true); break;
+                case 3: play->setLanguage(all[static_cast<size_t>(below(static_cast<int>(all.size())))]); break;
+                default: play->returnToTitle(); break;
+            }
+        } else {
+            play.frames(1);
+            play.host.lose();
+            play->textures->restore();
+        }
+        play.frames(1 + below(12) + (below(8) == 0 ? below(80) : 0));
+    }
+    CHECK(play.noFaults("anything, seed " + std::to_string(seed)));
+}
+
+}  // namespace
+
+void gamePagesTests() {
+    for (const LucaGame which : kMadeGames) {
+        const MadeGame game = storyOf(which, 6);
+        rowsTest(game, false);
+        rowsTest(game, true);
+        defaultsTest(game);
+        writtenTest(game);
+        languageTest(game);
+        menusTest(game);
+        for (unsigned seed = 1; seed < 5; ++seed) anythingTest(game, seed);
+    }
+}
+
+}  // namespace luca_tests

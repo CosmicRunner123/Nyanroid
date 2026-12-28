@@ -202,6 +202,11 @@ bool PngThreads::running(int number) const {
     return false;
 }
 
+bool PngThreads::anyRuns() const {
+    const std::lock_guard<std::mutex> hold(state_->lock);
+    return !state_->busy.empty();
+}
+
 // Kanon.exe 0x14024d5a0 for each of them, after +0x15ad8 = 1.
 void PngThreads::finish() {
     State& state = *state_;

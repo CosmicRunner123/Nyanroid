@@ -226,6 +226,7 @@ public:
     void press(luca::Key key, int frames = 3);  // and as many frames after it
     void click(float x, float y, luca::Mouse::Button button = luca::Mouse::Left);
     void tap(float x, float y, int id = 1);     // with a finger
+    void swipe(float x, float y, float toX, float toY, int frames = 6);  // and lets go
     bool open(const luca::Task& task);          // it is started, and what it hangs on, too
     bool toTitle();                             // from the start, or out of the story
     bool newGame();                             // the title's first entry, until its script stands at a message

@@ -9,6 +9,7 @@
 
 #include "nyan/common/error.hpp"
 #include "nyan/luca/game_files.hpp"
+#include "nyan/luca/options_rows.hpp"
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/clear_save.hpp"
@@ -435,6 +436,21 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         for (int l = 0; l < 3; ++l) voices.nul(who);
     tables["_voice_param"] = voices.data;
 
+    // The gallery: a page of single pictures and more of two sets (the pages of some games want so many), and which file is which number.
+    Out gallery;
+    gallery.i16(0).i16(0).i16(0).i16(6).i16(6);
+    gallery.i16(4).i16(0).i16(1).i16(2).i16(3);
+    for (const auto* name : {u"one", u"two", u"three", u"four"}) gallery.wideNul(name);
+    for (int page = 1; page < 6; ++page) {
+        gallery.i16(2).i16(-1).i16(-2);
+        for (const auto* name : {u"five", u"six"}) gallery.wideNul(name);
+    }
+    gallery.i16(2).i16(3).i16(4).i16(5).i16(6).i16(2).i16(7).i16(8);
+    gallery.i32(700).i16(9);
+    for (int i = 0; i < 9; ++i) gallery.i16(i);
+    gallery.i32(0).i16(0);
+    for (const char* table : {"_cggallery", "_cgmode"}) tables[table] = gallery.data;
+
     const Bytes picture = madePicture(64, 64);
     // The menus' pictures are kept in memory (an archive of parts) and there at once, the others have to be read.
     constexpr uint32_t kParts = 62000;
@@ -477,7 +493,7 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     }
     if (luca::fileRulesFor(which).fontsInOneArchive) {
         const auto both = [&](std::vector<MadeFile> of) {
-            for (int face = 0; face < 3; ++face) of.insert(of.end(), sheets.begin(), sheets.end());
+            for (int face = 0; face < 5; ++face) of.insert(of.end(), sheets.begin(), sheets.end());
             return of;
         };
         files["files/FONT.PAK"] = madeArchive(0, both(infos));
@@ -486,7 +502,7 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         const std::string folder = "files/font_win32_" + std::to_string(width) + "/", zc = "files/fontzc_win32_" + std::to_string(width) + "/";
         files[folder + "FONT__INFO.PAK"] = madeArchive(0, infos);
         files[zc + "FONTZC__INFO.PAK"] = madeArchive(1000, chinese);
-        for (int face = 1; face < 4; ++face) {
+        for (int face = 1; face < 6; ++face) {
             files[folder + "FONT_FACE" + std::to_string(face) + ".PAK"] = madeArchive(static_cast<uint32_t>(100 * face), sheets);
             files[zc + "FONTZC_FACE" + std::to_string(face) + ".PAK"] = madeArchive(static_cast<uint32_t>(1000 + 100 * face), sheets);
         }
@@ -512,6 +528,23 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         case LucaGame::SummerPocketsRB: texts(0x1406e0f00, 0x1406e5400); break;
         case LucaGame::Loopers: texts(0x140410800, 0x140412e00); break;
         default: break;
+    }
+    // The options' texts (options_rows.cpp): a choice without one can't be chosen.
+    const auto words = [&](const luca::OptionWords& of) {
+        for (const uint32_t at : of.at) {
+            if (at == 0) continue;
+            const uint64_t here = 0x140000000u + uint64_t{at};
+            const auto next = exe.upper_bound(here);
+            if (next != exe.begin() && here < std::prev(next)->first + std::prev(next)->second.size()) continue;
+            text(here, "Say");
+        }
+    };
+    for (const luca::OptionsTabRows& tab : luca::optionsTabsFor(which)) {
+        words(tab.name);
+        for (const luca::OptionRow& row : tab.rows) {
+            words(row.name), words(row.help);
+            for (const luca::OptionWords& choice : row.choices) words(choice);
+        }
     }
     if (which == LucaGame::Cartagra) {
         for (const uint64_t at : {0x14050fdd0, 0x14050fde8, 0x14050fe10, 0x14050fdf8}) text(at, "PARTS/tab");  // the message window's pictures
@@ -681,7 +714,8 @@ MadePlay::~MadePlay() = default;
 void MadePlay::frame() {
     if (eachFrame) eachFrame();
     // The engine's time stands still until its threads have read what it waits for.
-    for (int i = 0; i < 20000 && !engine->loader->settled(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(50));
+    const auto reads = [&] { return !engine->loader->settled() || (engine->hasScript() && engine->saveLoad().decoding()); };
+    for (int i = 0; i < 200000 && reads(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(50));
     host.passes.clear();
     engine->frame();
 }
@@ -722,6 +756,18 @@ void MadePlay::tap(float x, float y, int id) {
     frames(3);
     engine->input->pointers.touchUp(id);
     frames(3);
+}
+
+void MadePlay::swipe(float x, float y, float toX, float toY, int count) {
+    engine->input->device = luca::Device::Touch;
+    engine->input->pointers.touchDown(1, x, y);
+    for (int i = 1; i <= count; ++i) {
+        frames(1);
+        const float part = static_cast<float>(i) / static_cast<float>(count);
+        engine->input->pointers.touchMove(1, x + (toX - x) * part, y + (toY - y) * part);
+    }
+    engine->input->pointers.touchUp(1);
+    frames(2);
 }
 
 bool MadePlay::open(const luca::Task& task) { return task.startedWithParents(); }
