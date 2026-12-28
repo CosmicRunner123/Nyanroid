@@ -193,7 +193,7 @@ std::vector<MusicTrack> readEarlyTracks(const ExeImage& exe) {
     std::vector<MusicTrack> tracks(kCount);
     const auto text = [&](uint64_t pointer) {
         const uint32_t at = exe.u32(pointer);
-        return at ? utf8ToUtf16(exe.string(at)) : std::u16string();
+        return at ? utf8ToUtf16(exe.wideString(at)) : std::u16string();
     };
     for (size_t i = 0; i < kCount; ++i) {
         tracks[i].number = static_cast<int>(exe.u32(kTable + 12 * i));

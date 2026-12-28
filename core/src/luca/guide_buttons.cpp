@@ -6,6 +6,7 @@
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/font_store.hpp"
 #include "nyan/luca/parts.hpp"
+#include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -297,7 +298,12 @@ void GuideButtons::add(int id, uint64_t keys, const Texts& texts, int sound, int
 }
 
 void GuideButtons::add(int id, uint64_t keys, std::u16string_view text, int sound, int delay, const std::array<int, 3>& widths) {
-    append(id, keys, sound, delay == 0 && !rules.zeroDelayIsLong ? 1 : delay, widths).texts = {std::u16string(text)};
+    Texts texts{std::u16string(text)};
+    if (rules.early && services_.exe && identifyExe(*services_.exe).knownBuild) {  // LITBUS_WIN32.exe 0x4d08d0: it knows one text in English
+        constexpr uint64_t kClose = 0x795570, kCloseEnglish = 0x79557c;
+        texts[1] = utf8ToUtf16(services_.exe->string(kClose)) == text ? utf8ToUtf16(services_.exe->string(kCloseEnglish)) : texts[0];
+    }
+    append(id, keys, sound, delay == 0 && !rules.zeroDelayIsLong ? 1 : delay, widths).texts = std::move(texts);
 }
 
 void GuideButtons::setSkipText(std::u16string_view text) {
