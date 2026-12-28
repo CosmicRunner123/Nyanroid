@@ -199,6 +199,18 @@ struct StageRendererTest {
             return true;
         };
     }
+    // While two screens are mixed: whether the mix goes into a target without the scene's stencil (some
+    // drivers draw with one attached a little differently), the scene's own having it.
+    static bool stencilPlaces(StageRenderer& r, const cs2::Transition& tr, uint64_t frame) {
+        if (!r.mixes(tr, frame)) return true;
+        const auto attached = [](GLuint fbo) {
+            GLint type = GL_NONE;
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+            return type != GL_NONE;
+        };
+        return !attached(r.composed_->fbo) && attached(r.scene_.fbo);
+    }
     static void textureBudget(StageRenderer& r, size_t bytes) { r.opt_.textureBudgetBytes = bytes; }
     // No picture loads.
     static void noPictures(StageRenderer& r) {
@@ -1426,9 +1438,93 @@ void testStorySmooth(const nyan::Bytes& font) {
         CHECK(most < 0.1);
         CHECK_EQ(s->missedStarts(), uint64_t{0});
     }
+    // Skip begun in the middle of a motion: the picture between that is up is not followed by the frame
+    // before it.
+    for (const bool held : {false, true}) {
+        auto s = open(true);
+        Session::Time now = std::chrono::steady_clock::now();
+        s->setClock([&] { return now; });
+        const auto refresh = [&] {
+            now += std::chrono::nanoseconds(1000000000 / 240);
+            s->frame(kW, kH, fbo);
+        };
+        const auto past = [&] { return s->shownFrame() - static_cast<double>(s->frameNumber()); };
+        while (s->frameNumber() < 30) refresh();
+        while (past() < 0.2 || past() > 0.6) refresh();
+        const double last = s->shownFrame();
+        const uint64_t n = s->frameNumber();
+        if (held) s->key(0x11, true);  // Ctrl
+        else s->setSkip(true);
+        refresh();
+        CHECK_EQ(s->frameNumber(), n);
+        CHECK(s->shownFrame() > last);
+        // From the next frame on the story goes by in whole ones.
+        while (s->frameNumber() == n) refresh();
+        CHECK_EQ(past(), 0.0);
+        refresh();
+        CHECK_EQ(past(), 0.0);
+    }
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &tex);
     fs::remove_all(dir);
+}
+
+// Afterimages turned the way their plane goes (modes 1 to 5), of one that jolts to and fro: between two
+// frames, nothing lights up that is dark in both but the edges.
+void testAfterBends(const nyan::Bytes& font) {
+    using namespace nyan::cs2;
+    using nyan::render::StageRenderer;
+    constexpr int kW = 320, kH = 240;
+    AssetIndex assets;
+    StageRenderer::Options o;
+    o.virtualWidth = kW, o.virtualHeight = kH;
+    o.planeVram[1] = {0, 0, 160, 16};
+    StageRenderer r(assets, font, o);
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    Stage stage;
+    Plane& p = stage.planes[1];
+    p.fill = true, p.fillColor = 0xFFFFFFFFu, p.fillWidth = 160, p.fillHeight = 16;
+    p.baseX = 80, p.baseY = 8;
+    p.x = Tween::constant(160), p.y = {90, 150, 0, 60, 0};
+    Motion jolt;  // a wave of 3 frames: 0, 20, -20, 0, ...
+    jolt.kind = Motion::Kind::Shake, jolt.loop = true, jolt.period = 30, jolt.a[0] = 30, jolt.a[2] = 20;
+    p.motions = {jolt};
+    p.after.count = 3, p.after.alpha = 255;
+    const auto lit = [&](Moment at) {
+        std::vector<uint8_t> px(static_cast<size_t>(kW) * kH * 4), out;
+        r.render(stage, at, kW, kH, fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        for (size_t i = 0; i < px.size(); i += 4) out.push_back(px[i] > 127);
+        return out;
+    };
+    for (const int mode : {1, 2, 3, 4, 5}) {
+        p.after.mode = mode;
+        int most = 0, moved = 0;
+        for (uint64_t n = 20; n < 32; ++n) {
+            const auto a = lit({n}), b = lit({n + 1});
+            for (const float part : {0.2f, 0.33f, 0.5f, 0.7f, 0.9f}) {
+                const auto c = lit({n, part});
+                int fresh = 0;
+                for (size_t i = 0; i < c.size(); ++i) fresh += c[i] && !a[i] && !b[i];
+                most = std::max(most, fresh);
+                moved += c != a;
+            }
+        }
+        // (Of a plane's 2560. In modes 4 and 5 it goes as a bar of half of them, upright, on its way.)
+        const int fine = mode >= 4 ? 1500 : 300;
+        if (most >= fine) std::printf("afterimage mode %d: %d pixels\n", mode, most);
+        CHECK(most < fine);
+        CHECK(moved > 40);
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
 }
 
 // What the renderer saves (a scene like the last not drawn again, one nothing is mixed with not copied, the
@@ -1454,7 +1550,7 @@ void testSceneSavings(const nyan::Bytes& font) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     std::vector<FesQuad> overlay, under;
-    int wrong = 0;
+    int wrong = 0, misplaced = 0;
     // Both draw it; whether the pictures agree.
     auto shows = [&](const Stage& stage, Moment at) {
         nyan::Bytes shown[2], kept[2];
@@ -1466,6 +1562,7 @@ void testSceneSavings(const nyan::Bytes& font) {
             glBindFramebuffer(GL_FRAMEBUFFER, fbo);
             glReadPixels(0, 0, 300, 200, GL_RGBA, GL_UNSIGNED_BYTE, shown[i].data());
             kept[i++] = r->captureThumbnail(kW, kH);
+            misplaced += !StageRendererTest::stencilPlaces(*r, stage.transition, at.frame);
         }
         CHECK_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
         const bool same = shown[0] == shown[1] && kept[0] == kept[1];
@@ -1635,6 +1732,7 @@ void testSceneSavings(const nyan::Bytes& font) {
         if (roll(3)) ++frame;
     }
     CHECK_EQ(wrong, 0);
+    CHECK_EQ(misplaced, 0);
     CHECK(saving.scenesKept() - n > 150);
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &tex);
@@ -1824,6 +1922,7 @@ int main() {
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();
     }

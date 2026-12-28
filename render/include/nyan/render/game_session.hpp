@@ -173,6 +173,7 @@ private:
     bool smooth_ = false, owed_ = false;
     std::optional<uint64_t> drawn_;
     float between_ = 0;
+    bool passed_ = false;  // a picture past the frame is up: none before it comes until the next step
     int viewW_ = 0, viewH_ = 0;  // the last picture's size
     uint64_t missedStarts_ = 0;
     bool movesNow() const;

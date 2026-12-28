@@ -358,9 +358,8 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
         glGenFramebuffers(1, &t->fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
-        if (t == &scene_ || t == &prev_ || t == &display_) {
-            // These three change places (commit, composite): each has to serve as the scene's.
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sceneStencil_);
+        if (t == &scene_) {
+            bindScene();
         } else if (t == &fadeOld_ || t == &fadeNew_ || t == &faces_) {
             glGenRenderbuffers(1, &t->stencil);
             glBindRenderbuffer(GL_RENDERBUFFER, t->stencil);
@@ -1999,7 +1998,7 @@ StageRenderer::PlaneVideo* StageRenderer::planeVideo(int32_t n, const cs2::Plane
 }
 
 void StageRenderer::startScene() {
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    bindScene();
     glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
     glClearColor(0, 0, 0, 1);
     glClearStencil(0);
@@ -2195,7 +2194,7 @@ void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std:
         weighted(fadeOld_, 1.0f - t);
         weighted(fadeNew_, t);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    bindScene();
     glViewport(0, 0, W, H);
     begin(W, H);
     premul_ = true;
@@ -2320,27 +2319,39 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
         const float h = win ? static_cast<float>((*win)[3]) : static_cast<float>(opt_.virtualHeight);
         afterSnaps(stage, n, at, afterSnaps_);
         const auto& sn = afterSnaps_;
+        auto snap = [](const std::vector<cs2::AfterSnap>& s, int32_t i) -> const cs2::AfterSnap& { return s[static_cast<size_t>(i)]; };
         const int32_t last = a.steps();
         // Modes 1 to 5 turn a copy the way the plane went between two frames. Where it stood still at the
-        // frame, a copy keeps standing until the next one turns it.
+        // frame, or that way bends sharply on to the next, a copy keeps standing until the next one turns it.
         const bool turns = at.part > 0 && a.mode >= 1 && a.mode <= 5;
-        if (turns) afterSnaps(stage, n, at.whole(), afterWhole_);
-        auto still = [&](int32_t i, int32_t j) {
-            if (!turns) return false;
-            const cs2::AfterSnap &x = afterWhole_[static_cast<size_t>(i)], &y = afterWhole_[static_cast<size_t>(j)];
-            const cs2::AfterSnap &u = sn[static_cast<size_t>(i)], &v = sn[static_cast<size_t>(j)];
-            return x.x == y.x && x.y == y.y && (u.x != v.x || u.y != v.y);
+        if (turns) {
+            afterSnaps(stage, n, at.whole(), afterWhole_);
+            afterSnaps(stage, n, cs2::Moment{at.frame + 1}, afterNext_);
+        }
+        // The way from snapshot j to i, if it is not the engine's own; false: held.
+        auto turned = [&](int32_t i, int32_t j, std::optional<float>& way) {
+            const cs2::AfterSnap &x = snap(afterWhole_, i), &y = snap(afterWhole_, j), &u = snap(sn, i), &v = snap(sn, j);
+            if (x.x == y.x && x.y == y.y && (u.x != v.x || u.y != v.y)) return false;
+            way = cs2::afterWay(x, y, snap(afterNext_, i), snap(afterNext_, j), at.part);
+            return way.has_value();
         };
         for (int32_t k = last; k >= 1; --k) {
+            if (!snap(sn, k).shown) continue;
             cs2::AfterDraw d;
-            const auto& from = still(a.splits() ? k : std::min(k + 1, last), k - 1) ? afterWhole_ : sn;
-            const cs2::AfterSnap& next = from[static_cast<size_t>(std::min(k + 1, last))];
-            if (sn[static_cast<size_t>(k)].shown &&
-                cs2::afterCopy(a, k, from[static_cast<size_t>(k - 1)], from[static_cast<size_t>(k)], next, w, h, d)) {
+            const int32_t next = std::min(k + 1, last);
+            std::optional<float> way;
+            // (Mode 1 leaves every other copy unturned.)
+            const bool held = turns && !(a.mode == 1 && k % 2 == 0) && !turned(a.splits() ? k : next, k - 1, way);
+            const auto& from = held ? afterWhole_ : sn;
+            if (cs2::afterCopy(a, k, snap(from, k - 1), snap(from, k), snap(from, next), w, h, d, way))
                 drawPlaneContent(stage, n, items, afterXform(xf, d), at);
-            }
         }
-        if (a.splits() && last >= 1) xf = afterXform(xf, cs2::afterHead(a, sn[0], sn[still(0, 1) ? 0 : 1], w, h));
+        if (a.splits() && last >= 1) {
+            // (The plane itself goes on all the same, with the frame's turn.)
+            std::optional<float> way;
+            if (turns && !turned(1, 0, way)) way = std::atan2(afterWhole_[1].y - afterWhole_[0].y, afterWhole_[1].x - afterWhole_[0].x);
+            xf = afterXform(xf, cs2::afterHead(a, sn[0], sn[1], w, h, way));
+        }
     }
     const cs2::Kx2Mesh* wave = p && p->raster && p->wave.dir >= 0 && !p->shape.empty() ? mesh(p->shape) : nullptr;
     if (wave) drawRaster(stage, n, items, xf, *wave, p->wave, at);
@@ -2714,6 +2725,18 @@ void StageRenderer::sizeTarget(Target& t, int w, int h) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tex, 0);
 }
 
+void StageRenderer::bindScene() {
+    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    if (!std::exchange(scene_.scenes, true))
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sceneStencil_);
+}
+
+void StageRenderer::bindPlain(Target& t) {
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    if (std::exchange(t.scenes, false))
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+}
+
 void StageRenderer::commit(const cs2::Transition& tr) {
     if (tr.id == lastTransitionId_) return;
     // A new commit: what was on screen (the last frame: settle) becomes the transition's starting image.
@@ -2743,7 +2766,8 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
         return;
     }
     if (at.part > 0 && !between_.fbo) sizeTarget(between_, opt_.virtualWidth, opt_.virtualHeight);
-    composed_ = at.part > 0 ? &between_ : &display_;
+    Target& mix = at.part > 0 ? between_ : display_;
+    composed_ = &mix;
     float t = 1.0f;
     int kind = 0;
     if (mixing) {
@@ -2760,11 +2784,11 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     if (pageFlip || breaking || cellFlip) kind = 0;
     const Texture* mask = kind == 2 && !tr.mask.empty() ? texture(tr.mask) : nullptr;
 
-    glBindFramebuffer(GL_FRAMEBUFFER, composed_->fbo);
+    bindPlain(mix);
     glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
     if (savings_) {  // all of it is drawn over
-        const GLenum old[2] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_STENCIL_ATTACHMENT};
-        glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, old);
+        const GLenum old = GL_COLOR_ATTACHMENT0;
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &old);
     }
     glDisable(GL_BLEND);
     glUseProgram(transitionProgram_);
@@ -4679,7 +4703,7 @@ std::vector<uint32_t> StageRenderer::captureImage(const cs2::StageImage& img, ui
     // Drawn into the scene target, which the next frame then draws afresh.
     if (kept_.tex == scene_.tex) kept_.tex = 0;
     const int w = opt_.virtualWidth, h = opt_.virtualHeight;
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    bindScene();
     glViewport(0, 0, w, h);
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0, 0, 0, 1);
@@ -4894,7 +4918,7 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     // story's first transition starts from. Its first frame drawn may be past that transition's
     // start (a late frame runs several updates), which would fade from the last story's picture.
     if (!underQuads_.empty() && !hadUnder_) {
-        glBindFramebuffer(GL_FRAMEBUFFER, display_.fbo);
+        bindPlain(display_);
         glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);

@@ -222,7 +222,7 @@ void afterCrop(AfterDraw& d, bool columns, float from, float to) {
 }  // namespace
 
 bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const AfterSnap& cur, const AfterSnap& next,
-               float w, float h, AfterDraw& out) {
+               float w, float h, AfterDraw& out, std::optional<float> way) {
     const int32_t n = a.steps();
     if (k < 1 || k > n) return false;
     out = AfterDraw{};
@@ -243,7 +243,7 @@ bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const Afte
         s.scaleX = afterLerp(cur.scaleX, a.scaleX, k, n);
         s.scaleY = afterLerp(cur.scaleY, a.scaleY, k, n);
         if (a.mode == 1 && k % 2 == 0) break;  // mode 1's snapshots on the interval
-        afterTurn(s, afterAngle(next, prev));
+        afterTurn(s, way.value_or(afterAngle(next, prev)));
         float d = afterDistance(next, prev);
         if (a.mode == 2) d *= 0.5f;  // 0x4e9008: times 0.5 (0x967afc)
         s.scaleX = (w + d) / w;
@@ -254,7 +254,7 @@ bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const Afte
         const bool columns = a.mode == 5;
         const AfterSplit sp = afterSplit(columns ? w : h);
         const float head = static_cast<float>(sp.head), strip = static_cast<float>(sp.strip);
-        afterTurn(s, afterAngle(cur, prev) - kAfterHalfPi);
+        afterTurn(s, way.value_or(afterAngle(cur, prev)) - kAfterHalfPi);
         s.scaleX = afterLerp(cur.scaleX, a.scaleX, k, n);
         s.scaleY = afterLerp(cur.scaleY, a.scaleY, k, n);
         if (k < n) {
@@ -277,13 +277,22 @@ bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const Afte
     return true;
 }
 
-AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h) {
+std::optional<float> afterWay(const AfterSnap& to, const AfterSnap& from, const AfterSnap& nextTo, const AfterSnap& nextFrom, float part) {
+    const float way = afterAngle(to, from);
+    auto stands = [](const AfterSnap& p, const AfterSnap& q) { return p.x == q.x && p.y == q.y; };
+    if (stands(to, from) || stands(nextTo, nextFrom)) return way;
+    const float bend = std::remainder(afterAngle(nextTo, nextFrom) - way, 2 * kPi);
+    if (std::fabs(bend) > kPi / 6) return std::nullopt;
+    return way + bend * part;
+}
+
+AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h, std::optional<float> way) {
     AfterDraw out;
     out.xf = s0;
     if (!a.splits()) return out;
     const bool columns = a.mode == 5;
     const AfterSplit sp = afterSplit(columns ? w : h);
-    afterTurn(out.xf, afterAngle(s1, s0) - kAfterHalfPi);
+    afterTurn(out.xf, way.value_or(afterAngle(s1, s0)) - kAfterHalfPi);
     afterCrop(out, columns, 0, static_cast<float>(sp.head));
     return out;
 }
@@ -324,7 +333,7 @@ float Motion::phase(Moment m) const {
 }
 
 namespace {
-// A triangle wave between two frames is on the way from the one's value to the other's: a jolt whose
+// A wave between two frames is on the way from the one's value to the other's: a jolt whose
 // swings take about a frame would otherwise show its peaks, which the game never does.
 template <class Wave>
 float swing(float part, const Wave& wave) {
@@ -369,7 +378,8 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
         case Motion::Kind::ScaleCos: {
             // One full cosine cycle per period: from -> to -> from. Paired planes started half a
             // path apart (Fruit's highway lamp posts) then match in size at the same screen spot.
-            float k = (1.0f - std::cos(2.0f * kPi * p)) / 2.0f;
+            // (Between frames from the one's size to the other's: a cycle of a few frames has no peak there.)
+            const float k = swing(part, [&](uint64_t on) { return (1.0f - std::cos(2.0f * kPi * m.phase(now + on))) / 2.0f; });
             s.scaleX *= (m.a[0] + (m.a[2] - m.a[0]) * k) / 100.0f;
             s.scaleY *= (m.a[1] + (m.a[3] - m.a[1]) * k) / 100.0f;
             break;
@@ -639,7 +649,7 @@ bool moves(const Stage& stage, uint64_t frame) {
         for (const auto& [i, img] : stage.layers[l]) {
             if (!img.visible && img.motions.empty()) continue;
             if (any(img, frame, bank)) return true;
-            if (bank && (img.scaleX.moves(frame) || img.emoteFading(frame))) return true;
+            if (bank && (img.scaleX.moves(frame) || img.scaleY.moves(frame) || img.emoteFading(frame))) return true;
         }
     }
     return std::any_of(stage.particles.begin(), stage.particles.end(),

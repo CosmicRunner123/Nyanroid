@@ -7780,12 +7780,30 @@ void testMoments() {
     CHECK_EQ((Tween{0, 10, 100, 0, 0}.at({99, 0.9f})), 0.0f + static_cast<float>(Tween{0, 10, 100, 0, 0}.value(99)));
     const Tween peak{0, 100, 0, 5, 4};  // there and back: no peak the frames do not have
     for (uint64_t n = 0; n < 5; ++n) CHECK_EQ(peak.at({n, 0.5f}) <= 81.0f, true);
+    // Nor has a scale's wave: between the frames of a cycle of a few it stays between their sizes.
+    for (const uint32_t cycle : {2u, 3u, 5u, 15u}) {
+        const Motion m = motion(K::ScaleCos, true, cycle, {100, 100, 150, 50});
+        int beyond = 0;
+        for (uint64_t n = 10; n < 60; ++n) {
+            const auto a = evaluate({m}, n), b = evaluate({m}, n + 1);
+            for (const float part : {0.25f, 0.5f, 0.9f}) {
+                const auto c = evaluate({m}, Moment{n, part});
+                beyond += c.scaleX > std::max(a.scaleX, b.scaleX) + 1e-5f || c.scaleX < std::min(a.scaleX, b.scaleX) - 1e-5f;
+                beyond += c.scaleY > std::max(a.scaleY, b.scaleY) + 1e-5f || c.scaleY < std::min(a.scaleY, b.scaleY) - 1e-5f;
+            }
+        }
+        CHECK_EQ(beyond, 0);
+    }
     // A `raster fade` that changes the wave's length keeps the wave still between frames.
     Raster wave;
     wave.dir = 0, wave.amplitude = 20, wave.fromAmplitude = 0, wave.cycle = wave.fromCycle = 100, wave.fadeStart = 0, wave.fadeFrames = 10;
     CHECK_EQ(wave.at(Moment{4, 0.5f}).amplitude, 9.0f);
     wave.cycle = 50;
     CHECK_EQ(wave.at(Moment{4, 0.5f}).amplitude, wave.at(4).amplitude);
+    // One of a single frame is a jump.
+    wave.cycle = 100, wave.fadeStart = 10, wave.fadeFrames = 1;
+    CHECK_EQ(wave.at(Moment{10, 0.5f}).amplitude, 0.0f);
+    CHECK_EQ(wave.at(Moment{11, 0.5f}).amplitude, 20.0f);
     // What makes a picture between worth drawing.
     Stage stage;
     CHECK_EQ(moves(stage, 50), false);
@@ -7804,6 +7822,14 @@ void testMoments() {
     p.motions = {motion(K::Shake, true, 40, {30, 0, 8, 0})};
     CHECK_EQ(moves(stage, 50), true);
     p.motions.clear();
+    // An E-mote bank is drawn at its scale, either way of it.
+    StageImage& bank = stage.layer(Layer::Mpl)[0];
+    bank.scaleY = {100, 150, 10, 30, 0};
+    CHECK_EQ(moves(stage, 20), true);
+    CHECK_EQ(moves(stage, 40), false);
+    std::swap(bank.scaleX, bank.scaleY);
+    CHECK_EQ(moves(stage, 20), true);
+    stage.layer(Layer::Mpl).clear();
     stage.transition.kind = Transition::Kind::Fade;
     stage.transition.start = 100, stage.transition.frames = 10;
     CHECK_EQ(moves(stage, 109), true);

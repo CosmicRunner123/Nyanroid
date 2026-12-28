@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -413,7 +414,8 @@ struct Raster {
     bool held(uint64_t frame) const { return frame < fadeStart + fadeFrames && fromCycle != cycle; }
     Raster at(Moment m) const {
         Raster r = at(m.frame);
-        if (m.part <= 0 || held(m.frame) || m.frame < fadeStart) return r;
+        // (A fade of one frame is a jump.)
+        if (m.part <= 0 || fadeFrames <= 1 || held(m.frame) || m.frame < fadeStart) return r;
         const float next = at(m.frame + 1).amplitude;
         r.amplitude += (next - r.amplitude) * m.part;
         return r;
@@ -491,12 +493,17 @@ struct AfterDraw {
 //    the rest, based at (snapshot base x, 0), turned the same, both scales going to S. Mode 5
 //    splits the columns but the update is mode 4's (the strip base and stretch stay in y).
 // Every copy's opacity goes from the snapshot's to <alpha> and is cut to a whole number (0x6ac450).
+// `way`: the angle to use for atan2's (afterWay).
 bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const AfterSnap& cur, const AfterSnap& next,
-               float w, float h, AfterDraw& out);
+               float w, float h, AfterDraw& out, std::optional<float> way = {});
 // Modes 4 / 5, the plane itself: from the start (0x4e6c90) it shows only its first rows (mode 4)
 // or columns (mode 5), h / 2 of them (one less for an even size), and each update turns it by
 // atan2(snapshot 1 - snapshot 0) - 90 degrees on top of its matrix (0x4e94b0).
-AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h);
+AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h, std::optional<float> way = {});
+// Smooth motion: the way from one snapshot to another between two frames, turning from the frame's own to
+// the next one's (`nextTo`, `nextFrom`). Nothing where it bends by more than 30 degrees (as mcrot's turns): it
+// would point where no frame's does. Not the engine's: fitted.
+std::optional<float> afterWay(const AfterSnap& to, const AfterSnap& from, const AfterSnap& nextTo, const AfterSnap& nextFrom, float part);
 
 // A plane: a group of images transformed together (`pl N ...`). Images are placed in
 // plane-local coordinates; the plane maps its base point to `pos` with rotation/scale/alpha.

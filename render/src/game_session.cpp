@@ -340,6 +340,7 @@ void GameSession::step() {
     markInputTargets();
     const bool missing = std::exchange(owed_, false);  // (from here on the stage is another frame's)
     drawn_.reset();
+    passed_ = false;
     game_->tick();
     if (missing && p.stage().transition.id != renderer_->shownTransition()) {
         ++missedStarts_;
@@ -490,7 +491,9 @@ void GameSession::renderBetween(int width, int height, float f, GLuint target) {
 
 bool GameSession::movesNow() const {
     // While skipping, the story goes by in jumps; a movie and a menu that hides the story have nothing of it.
-    if (!smooth_ || game_->movie() || !game_->sceneRunning() || game_->menuHidesStory() || skipping()) return false;
+    if (!smooth_ || game_->movie() || !game_->sceneRunning() || game_->menuHidesStory()) return false;
+    // (Skip begun since the last step: the picture that is up goes on to the next frame, not back to its own.)
+    if (skipping() && !passed_) return false;
     const auto& p = game_->player();
     return cs2::moves(p.screenHidesStory() ? p.stage().withoutPictures() : p.stage(), p.frame());
 }
@@ -531,6 +534,7 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
     PhaseTimes::Scope timed(PhaseTimes::Draw);
     if (!settling) {
         between_ = part;
+        passed_ = part > 0;
         const uint64_t id = game_->player().stage().transition.id;
         if (part <= 0) drawn_ = id;
         owed_ = drawn_ != id;

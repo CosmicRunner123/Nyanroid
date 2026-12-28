@@ -441,7 +441,7 @@ private:
     // The plane's afterimage snapshots 0..steps() at a frame (cs2::AfterSnap), and a copy's transform.
     void afterSnaps(const cs2::Stage& stage, int32_t plane, cs2::Moment at, std::vector<cs2::AfterSnap>& out) const;
     static PlaneXform afterXform(const PlaneXform& like, const cs2::AfterDraw& d);
-    std::vector<cs2::AfterSnap> afterSnaps_, afterWhole_;  // reused each frame
+    std::vector<cs2::AfterSnap> afterSnaps_, afterWhole_, afterNext_;  // reused each frame
     void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;
@@ -624,10 +624,16 @@ private:
     // Offscreen targets at virtual resolution: scene being drawn, previous frame snapshot, composited output.
     struct Target {
         GLuint fbo = 0, tex = 0;
-        GLuint stencil = 0;  // its own, for plane shapes and E-mote masks (scene_, prev_, display_: sceneStencil_)
+        GLuint stencil = 0;  // its own, for plane shapes and E-mote masks (the scene's: sceneStencil_)
+        bool scenes = false;  // sceneStencil_ is attached
     };
     Target scene_, prev_, display_;
+    // scene_, prev_ and display_ change places (commit, composite), so the stencil goes to the one the scene
+    // is drawn into, and is off the one two screens are mixed into: a driver may draw with one attached a
+    // little differently (llvmpipe does), and the mix never had it.
     GLuint sceneStencil_ = 0;
+    void bindScene();
+    void bindPlain(Target& t);
     Target between_;  // display_'s part for a mix between two frames, which display_ never holds
     const Target* composed_ = &display_;  // where composite left the picture to show
     bool settling_ = false;  // settle(): the frame is drawn to be kept, not shown
