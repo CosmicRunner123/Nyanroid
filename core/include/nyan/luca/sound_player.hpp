@@ -152,6 +152,9 @@ struct SoundRules {
     // another one like it is asked for; one to a stop goes on multiplying with the other (slots 9, 10, 11: 0x46de40, 0x46df00,
     // 0x46dfc0). Asked for again, a loop goes on only if no part of it fades out (0x46b4a0, 0x46b790).
     bool early = false;
+    // The numbers that the sounds of the menus have in this game's archive. The callers say Kanon.exe's: 1 none, 2 cancel, 3
+    // cursor, 4 enter, 5 invalid, 6 toggle, 7 page, 8 keyword; every other number, and a 0 here, stands as it is.
+    std::array<int, 9> systemNumbers{};
 
     static SoundRules kanon() { return {}; }
     static SoundRules cartagra() { return {true, true, true, true, false, false, false, true}; }
@@ -162,11 +165,23 @@ struct SoundRules {
     // far the first fade was (slot 13: 195 bytes, 188 without that), and it has the test for the fastest skip that
     // Kanon.exe lacks. guess: SE_WAIT and AIR.exe's own rules, as the other three; the game's only SE_WAIT behaves the
     // same either way.
-    static SoundRules summerPockets() { return {true, true, false, true, false, false, false}; }
+    // Data: its archive of system sounds is in the order of the alphabet, with the sounds of one of its games in front, so the
+    // eight have other numbers there: they are found by their names, which are the same in every game.
+    static SoundRules summerPockets() {
+        SoundRules rules{true, true, false, true, false, false, false};
+        rules.systemNumbers = {0, 31, 25, 26, 28, 29, 41, 32, 30};
+        return rules;
+    }
     // Not checked in LOOPERS.exe. fitted: Kanon.exe's, by the lengths of its functions: those for the volume and the
     // fades of a file have Kanon.exe's lengths, not the longer ones with a delay, and like Kanon.exe it lacks the test
     // for the fastest skip that the logged voices need. No stop in its scripts has a delay.
-    static SoundRules loopers() { return {}; }
+    // Data: its archive has no sound for a page, and the one for a keyword in its place. fitted: a page turns with the sound of
+    // the toggle, which is the same recording as the page's in Kanon.exe's and SummerPocketsRB.exe's archives.
+    static SoundRules loopers() {
+        SoundRules rules;
+        rules.systemNumbers = {0, 1, 2, 3, 4, 5, 6, 6, 7};
+        return rules;
+    }
     static SoundRules littleBusters() {
         SoundRules rules;
         rules.early = true;
@@ -443,6 +458,7 @@ public:
 
     SoundSettings settings;
     std::function<void()> vibrates;  // SoundRules::gainVibrates
+    std::function<void(int id)> missing;  // a sound that no archive of its channel holds; the exe goes on without a word
 
     // Once per frame: every channel starts what is due and ends what is over (Kanon.exe 0x140157d20, CARTAGRA.exe
     // 0x1401b4990, LUNARiA.exe 0x140152f80, AIR.exe 0x1401586e0). The exe does it twice per frame, before and after the
@@ -475,6 +491,7 @@ public:
     // has 1 for it (0x1401284f0; no archive of the game sets it), else on the first; mode -1. With the other exes' files
     // table 7 is empty, and this is system().play().
     bool playSystem(int id, float volume = 1.0f);
+    int systemNumber(int id) const;  // SoundRules::systemNumbers
 
 private:
     friend class SoundChannel;

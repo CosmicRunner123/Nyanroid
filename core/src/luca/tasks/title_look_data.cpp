@@ -55,6 +55,9 @@ struct DataTitleRules {
         ItemCut normal, over;
     };
 
+    // The title's own sounds of the archive; 0 = the system's.
+    int cancelSound = 0, enterSound = 0, startSound = 0, cursorSound = 0;
+
     std::vector<Placed> back;      // from the lowest up; the first one is the picture MAIN waits for
     int underEntries = 0;          // a band as wide as the screen, at the entries' height; 0 = none
     uint32_t underLight = 0;       // instead of the band: a rectangle of this colour that fades out at both sides
@@ -154,6 +157,13 @@ DataTitleRules summerPocketsTitleRules() {
     // at the end of each of the seven parts of the first story (12003 to 12006, 12573 to 12575), of the second (12007) and of
     // the third (12008).
     // guess: that a row follows as soon as the story before it is done.
+    // Data: the archive has four sounds that are named for the title, and by its method tables the title gives its list a function
+    // for sounds (Kanon.exe's, LUNARiA.exe's and AIR.exe's title has none, CARTAGRA.exe's has). guess: that of the two for a
+    // choice the long one, of six seconds, begins a story.
+    r.cancelSound = 37;
+    r.enterSound = 38;
+    r.startSound = 39;
+    r.cursorSound = 40;
     r.storyVariable = 6004;
     r.further = {
         {{12008},
@@ -360,6 +370,15 @@ void DataTitleLook::layOut() {
     }
 
     for (const auto& page : list.pages) page->layout.wrapX = 0;
+    if (rules_.cursorSound != 0) {
+        list.playSound = [this](ItemSelect::Item& item, int sound) {
+            constexpr int kCancel = 2, kCursor = 3, kEnter = 4;
+            if (sound == kCancel) sound = rules_.cancelSound;
+            else if (sound == kCursor) sound = rules_.cursorSound;
+            else if (sound == kEnter) sound = item.choice.task == &engine_.script() ? rules_.startSound : rules_.enterSound;
+            engine_.sound->playSystem(sound);
+        };
+    }
     if (rules_.arrows == 0 && list.pages.size() > 1) {
         // guess: Cancel goes back to the first page, as in LUNARiA.exe 0x14031e000.
         list.pages[1]->takesOver = [this](ItemSelect::Page&) {

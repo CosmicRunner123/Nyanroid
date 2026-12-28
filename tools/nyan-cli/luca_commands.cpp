@@ -64,11 +64,12 @@ void usage() {
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
         "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
         "                   [--click FRAME:X,Y]... [--passes FROM TO] [--all-seen] [--set VARIABLE=VALUE]...\n"
-        "                   [--slow MS] [--start SCRIPT:PLACE]\n"
+        "                   [--slow MS] [--start SCRIPT:PLACE] [--sounds]\n"
         "                                                Run the engine without pictures, sound or real time;\n"
         "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames;\n"
         "                                                --all-seen, --set: put into the title's saves at the end;\n"
         "                                                --slow: name the frames that take longer;\n"
+        "                                                --sounds: every sound that starts and ends;\n"
         "                                                --start: this script from the title on, once it is there)\n"
         "  nyan-cli playall <game-dir> [script,script-script,...] [--click] [--story SEED] [--language 0-2] [--runs N]\n"
         "                   [--quiet N] [--from PLACE] [--list]\n"
@@ -464,6 +465,7 @@ struct RunOptions {
     int language = -1;
     std::string saveDir;
     bool trace = false;  // a line whenever another task opens or closes, or the script goes on
+    bool sounds = false;  // a line for every sound that starts and ends
     int mash = 0;        // presses Enter for a moment every so many frames
     bool ctrl = false;   // holds Ctrl once the story runs
     uint64_t passesFrom = 0, passesTo = 0;  // these frames' drawing is written out
@@ -495,12 +497,14 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     setup.folder = std::make_shared<DirectoryGameFolder>(dir);
     if (options.saveDir.empty()) setup.saves = std::make_shared<MemorySaves>();
     else setup.saves = std::make_shared<FolderSaveStorage>(fs::path(options.saveDir));
+    uint64_t done = 0;
+    host.silentFilms = options.sounds;
+    if (options.sounds) host.behind.onSound = [&done](const std::string& line) { std::printf("%llu: %s\n", static_cast<unsigned long long>(done), line.c_str()); };
     setup.host = &host;
     setup.time = &host.engineTime;
     luca::Engine engine(std::move(setup));
     host.sound.setData(LoaderSounds::data(*engine.loader));
     if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));
-    uint64_t done = 0;
     std::string shown, start = options.start;
     std::vector<double> spent;
     const bool saves = options.allSeen || !options.variables.empty();
@@ -581,6 +585,7 @@ std::optional<int> run(const std::vector<std::string>& args) {
             if (args[i] == "--language" && i + 1 < args.size()) options.language = std::clamp(std::stoi(args[++i]), 0, 2);
             else if (args[i] == "--saves" && i + 1 < args.size()) options.saveDir = args[++i];
             else if (args[i] == "--trace") options.trace = true;
+            else if (args[i] == "--sounds") options.sounds = true;
             else if (args[i] == "--ctrl") options.ctrl = true;
             else if (args[i] == "--all-seen") options.allSeen = true;
             else if (args[i] == "--set" && i + 1 < args.size()) {

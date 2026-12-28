@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <set>
 #include <utility>
 
 #include "nyan/common/error.hpp"
@@ -328,6 +329,9 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.soundFiles = std::make_unique<LoaderSounds>(*files, *loader);
     s.sound = std::make_unique<SoundPlayer>(*s.soundFiles, host->soundOutput(), soundRulesFor(game));
     sound = s.sound.get();
+    sound->missing = [this, told = std::set<int>{}](int id) mutable {
+        if (told.insert(id).second) log("Luca System: there is no sound " + std::to_string(id));
+    };
     s.rumble = std::make_unique<PadRumble>(rumbleRulesFor(game), [this](float strength) { host->vibrate(strength); });
     s.rumble->systemMenuOpen = [&s] { return s.set.systemMenu && s.set.systemMenu->startedWithParents(); };
     s.rumble->pageOpen = [&s] {
