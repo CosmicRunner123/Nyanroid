@@ -246,6 +246,20 @@ add_library(nyan_core STATIC
   src/luca/image_draw_early.cpp
   src/luca/maze_view.cpp
   src/luca/own_pictures_litbus.cpp
+  src/luca/litbus_practice_ball.cpp
+  src/luca/litbus_practice_field.cpp
+  src/luca/litbus_practice_lines.cpp
+  src/luca/litbus_practice_menu.cpp
+  src/luca/litbus_practice_notices.cpp
+  src/luca/litbus_practice_page.cpp
+  src/luca/litbus_practice_scene.cpp
+  src/luca/litbus_practice_words.cpp
+  src/luca/litbus_practice_batter.cpp
+  src/luca/litbus_practice_players.cpp
+  src/luca/litbus_practice_players1.cpp
+  src/luca/litbus_practice_players2.cpp
+  src/luca/litbus_practice_players3.cpp
+  src/luca/litbus_practice_players4.cpp
   src/luca/image_layer.cpp
   src/luca/image_list.cpp
   src/luca/screen_records.cpp
@@ -290,6 +304,8 @@ add_library(nyan_core STATIC
   src/luca/tasks/litbus_notices.cpp
   src/luca/tasks/litbus_layers.cpp
   src/luca/tasks/litbus_scenes.cpp
+  src/luca/tasks/litbus_practice.cpp
+  src/luca/tasks/litbus_practice_growth.cpp
   src/luca/tasks/litbus_rolls.cpp
   src/luca/tasks/litbus_shows.cpp
   src/luca/tasks/litbus_states.cpp

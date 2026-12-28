@@ -225,8 +225,7 @@ bool Image::stepMotionsEarly(int step) {
     return true;
 }
 
-// LITBUS_WIN32.exe 0x458a30. The exe can make a picture stand still with its paused task (+0x46a, task +0x9e8); nothing sets
-// the task's flag.
+// LITBUS_WIN32.exe 0x458a30. A picture stands still with its paused task (+0x46a, task +0x9e8); only the batting practice pauses.
 int Image::updateEarly() {
     const MotionFrame& frame = services().motion;
     const MotionRules& rules = services().motionRules;
@@ -260,7 +259,7 @@ int Image::updateEarly() {
         for (Arc& each : arc) each.cut();
     }
     stepPictures();
-    if (!(world_.allStandStill && world_.allStandStill()) && !stepMotionsEarly(step)) return 0;
+    if (!standsStill && !(world_.allStandStill && world_.allStandStill()) && !stepMotionsEarly(step)) return 0;
 
     if (scaleOff == 0) takeScaleNow();
     scale2.step(frame, rules);

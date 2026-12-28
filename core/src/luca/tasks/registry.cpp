@@ -53,6 +53,7 @@
 #include "nyan/luca/tasks/litbus_gun_small.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
 #include "nyan/luca/tasks/litbus_scenes.hpp"
+#include "nyan/luca/tasks/litbus_practice.hpp"
 #include "nyan/luca/tasks/litbus_rolls.hpp"
 #include "nyan/luca/tasks/litbus_shows.hpp"
 #include "nyan/luca/tasks/litbus_states.hpp"
@@ -292,6 +293,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusGunLesson>{}, "task::MgGsT");
         own(std::type_identity<LitbusGunNoise>{}, "task::MgGsE");
         own(std::type_identity<LitbusGunBehindScene>{}, "task::MgGsN");
+        // The batting practice; the script asks for it with commands of its own.
+        set.script->commands().games->practice = own(std::type_identity<LitbusPractice>{}, "task::Pt");
+        own(std::type_identity<LitbusPracticeEvent>{}, "task::PtEvent");
+        own(std::type_identity<LitbusPracticeGrowth>{}, "task::PtParameterUp");
     }
     if (litbus) {
         own(std::type_identity<EarlyKeywords>{}, "task::Keyword");

@@ -1,0 +1,408 @@
+// What the players of the batting practice say: LITBUS_WIN32.exe 0x5c99c0 and the functions it calls. A line is the number of its
+// voice and the picture of the face; the words stand beside the same numbers in the exe and are read from there (litbus_practice.cpp).
+
+#include <initializer_list>
+
+#include "nyan/luca/litbus_practice_field.hpp"
+
+namespace nyan::luca::practice {
+
+namespace {
+
+constexpr int kVoiceSlot = 14;  // of +5ad0: the one the 0x52 and the catcher's count wait for
+
+}  // namespace
+
+// One of several with the same chance, 0x594a70(0, n - 1).
+Speech Field::one(std::initializer_list<Said> of) {
+    const Said& it = of.begin()[random.between(0, static_cast<int>(of.size()) - 1)];
+    return {it.voice, kFaces + it.face};
+}
+
+// 0x5a7bd0: one of those who are there, but for the second and the third visitor; -1 when nobody is.
+int Field::anybody() {
+    int found = 0;
+    for (int i = 0; i < kCats; ++i) {
+        if (i == 10 || i == 11 || !figures[static_cast<size_t>(i)].present) continue;
+        used[static_cast<size_t>(found++)] = i;
+    }
+    if (found == 0) return -1;
+    return used[static_cast<size_t>(random.between(0, found - 1))];
+}
+
+// 0x5a7af0: a ball that was not thrown yet, 2 to 6 or, once five are known, 8. The search starts anywhere and goes around once.
+void Field::newBall() {
+    int known = 0;
+    for (const bool ball : knownBalls) known += ball;
+    const int first = random.next() % 7;
+    for (int ball = first + 3; ball <= 9999; ++ball) {
+        if (ball == 9) ball = 2;
+        if (ball > 1 && ball != 7 && ball < 9 && !knownBalls[static_cast<size_t>(ball)] && (ball != 8 || 4 < known)) {
+            special = true;
+            specialBall = ball;
+            held = false;
+            return;
+        }
+        if (ball == first + 2) return;
+    }
+}
+
+// 0x5c88f0: a tale in four parts, told from throw to throw. Between two tales the counter has a number nobody answers to.
+Speech Field::tale() {
+    static constexpr struct {
+        int first, voice, face, last;  // the fourth part has a face of its own
+    } kTales[] = {{300, 0x9582, 0x58, 0x56}, {305, 0x9586, 0x58, 0x56}, {310, 0x958a, 0x58, 0x56}, {315, 0x958e, 0x58, 0x56},
+                  {320, 0x9657, 0x55, 0x55}, {325, 0x965b, 0x55, 0x55}, {330, 0x965f, 0x55, 0x55}, {335, 0x9663, 0x55, 0x55},
+                  {340, 0x9667, 0x55, 0x55}, {350, 0x95a0, 0x58, 0x56}, {355, 0x95a4, 0x58, 0x56}, {360, 0x95a8, 0x58, 0x56},
+                  {365, 0x95ac, 0x58, 0x56}, {370, 0x966b, 0x55, 0x55}, {375, 0x966f, 0x55, 0x55}, {380, 0x9673, 0x55, 0x55}};
+    for (const auto& tale : kTales) {
+        const int part = counter0c - tale.first;
+        if (part < 0 || part > 3) continue;
+        counter0c = part == 3 ? 0 : counter0c + 1;
+        return {tale.voice + part, kFaces + (part == 3 ? tale.last : tale.face)};
+    }
+    return {};
+}
+
+// 0x5c9270: the pitcher counts the hits in a row. Up to three the exe takes next() % 4, from there on between(): the same draw.
+Speech Field::countOfPitcher() {
+    switch (combo) {
+        case 2: return one({{0x95e7, 0x55}, {0x95e8, 0x55}, {0x9678, 0x55}, {0x9679, 0x55}});
+        case 3: return one({{0x95e9, 0x55}, {0x95ea, 0x55}, {0x967a, 0x58}, {0x967b, 0x58}});
+        case 4: return one({{0x95eb, 0x5e}, {0x967c, 0x5a}});
+        case 5: return one({{0x95ec, 0x5d}, {0x967d, 0x57}});
+        case 6: return one({{0x95ed, 0x5e}, {0x967e, 0x5e}});
+        case 7: return one({{0x95ee, 0x5e}, {0x967f, 0x5a}});
+        case 8: return one({{0x95ef, 0x5e}, {0x9680, 0x5c}});
+        case 9: return one({{0x95f0, 0x5e}, {0x9681, 0x5c}});
+        case 10: return one({{0x95f1, 0x5e}, {0x9682, 0x5e}});
+        case 11: return one({{0x95f2, 0x57}, {0x9683, 0x5a}});
+        case 12: return one({{0x95f3, 0x56}, {0x9684, 0x58}});
+        default: return one({{0x95f4, 0x56}, {0x95f5, 0x56}, {0x95f6, 0x56}, {0x9685, 0x5c}, {0x9686, 0x56}, {0x9687, 0x5c}});
+    }
+}
+
+// 0x5c97d0: and somebody else does. Up to five not while the same slot is still heard.
+Speech Field::countOfOther() {
+    if (combo <= 5 && host.looping(kVoiceSlot)) return {};
+    if (combo < 2 || combo > 14) return {0x9616, kFaces + 0x69};
+    return {0x9609 + combo - 2, kFaces + (combo < 9 ? 0x69 : combo == 9 ? 0x6f : 0x6e)};
+}
+
+// The one whose name for her own throw grows (figure 4).
+bool Field::greatThrow(Speech& speech) {
+    if (counter5c == 2) {
+        counter5c = 0;
+        counter58 = 410;
+    }
+    if (counter58 == 0) return false;
+    if (counter58 >= 400 && counter58 <= 402) {  // 0x5c8810
+        speech = {0x9643 + counter58 - 400, kFaces + 0x3a};
+        counter58 = counter58 == 402 ? 0 : counter58 + 1;
+    } else if (counter58 == 410) {
+        speech = {0x9648, kFaces + 0x3c};
+        counter58 = 0;
+    }
+    return true;
+}
+
+// 0x5c99c0. Nothing chosen: nobody speaks. The page's line is taken either way.
+Speech Field::choose() {
+    const int number = line;
+    line = -1;
+    const auto alone = [](int voice, int face) { return Speech{voice, kFaces + face}; };
+    Speech speech;
+    switch (number) {
+        case 0:  // the ball hit the batter
+            ++batterHit;
+            if (catsHit >= 4) return one({{0x945d, 0x79}, {0x945e, 0x79}});
+            if (batterHit >= 3) return alone(0x945c, 0x79);
+            return one({{0x9456, 0x7d}, {0x9457, 0x77}, {0x9458, 0x77}, {0x9459, 0x7c}, {0x945a, 0x7d}, {0x945b, 0x7d}});
+        case 1:
+            score(0, 2);
+            return one({{0x945f, 0x72}, {0x9460, 0x72}});
+        case 2:
+            score(0, 2);
+            return one({{0x9461, 0x76}, {0x9462, 0x76}});
+        case 3:
+            score(0, 2);
+            counter54 = 1;
+            return one({{0x9463, 0x78}, {0x9461, 0x76}, {0x9460, 0x76}, {0x9464, 0x78}});
+        case 4:  // it hit a cat
+            ++catsHit;
+            ++learned;
+            if (17 < day && 9 < learned) newBall();
+            if (counter54 == 1) return one({{0x9688, 0x78}, {0x9689, 0x77}, {0x968a, 0x77}, {0x968b, 0x78}, {0x968c, 0x77}});
+            if (catsHit < 2) return one({{0x9444, 0x75}, {0x9445, 0x7b}, {0x9446, 0x75}, {0x9447, 0x7b}, {0x9448, 0x77}, {0x9449,
+                0x7b}, {0x944a, 0x7b}, {0x944b, 0x75}});
+            if (catsHit == 2) return one({{0x944c, 0x7b}, {0x944d, 0x75}, {0x944e, 0x7b}});
+            if (catsHit == 3) return one({{0x944f, 0x7b}, {0x9450, 0x7b}, {0x9451, 0x7b}});
+            if (catsHit == 4) return one({{0x9452, 0x75}, {0x9453, 0x75}, {0x9454, 0x75}});
+            if (catsHit == 5) return alone(0x9455, 0x7a);
+            speech = one({{0x9452, 0x75}, {0x9453, 0x75}, {0x9454, 0x75}, {0x9455, 0x7a}});
+            speech.which = speech.voice == 0x9452;  // the same voice, written another way
+            return speech;
+        case 5: return one({{0x9440, 0x7a}, {0x9441, 0x79}, {0x9442, 0x7b}, {0x9443, 0x75}});
+        case 10:
+            score(1, 5);
+            return one({{0x946f, 0x53}, {0x9470, 0x53}, {0x9471, 0x53}, {0x9472, 0x53}});
+        case 11:
+            score(1, 2);
+            return one({{0x946a, 0x53}, {0x946b, 0x51}, {0x946c, 0x51}, {0x946d, 0x53}});
+        case 12:
+            score(1, 2);
+            return one({{0x9474, 0x4e}, {0x9475, 0x4e}, {0x9476, 0x4e}, {0x9477, 0x4e}, {0x9478, 0x4f}, {0x9479, 0x4e}, {0x947a,
+                0x4e}, {0x947b, 0x4e}, {0x947c, 0x4e}, {0x947d, 0x4e}, {0x947e, 0x4f}, {0x963a, 0x4f}});
+        case 13:
+            score(1, 2);
+            return one({{0x947f, 0x52}, {0x9480, 0x4f}, {0x9481, 0x4f}, {0x9482, 0x4f}, {0x9483, 0x4e}, {0x9484, 0x50}, {0x9485,
+                0x4f}, {0x9486, 0x4f}, {0x9487, 0x4e}, {0x9488, 0x4f}, {0x9489, 0x4f}, {0x963c, 0x4e}, {0x963d, 0x4e}});
+        case 20:
+        case 21:
+            score(2, 2);
+            if (counter14 != 0) {  // 0x5c87b0
+                if (counter14 == 200) {
+                    ++counter14;
+                    return alone(0x94b2, 0x85);
+                }
+                if (counter14 != 201) return {};
+                counter14 = 0;
+                return alone(0x94b3, 0x85);
+            }
+            if (number == 20) return one({{0x949f, 0x85}, {0x94a0, 0x87}, {0x94a1, 0x88}, {0x94a2, 0x85}, {0x94a3, 0x85}, {0x94a4,
+                0x88}, {0x94a5, 0x87}});
+            switch (const int which = random.between(0, figures[2].post == 5 ? 17 : 16)) {
+                case 10:
+                    counter14 = 200;
+                    return alone(0x94b1, 0x85);
+                case 17: return alone(0x94ae, 0x85);
+                default: {
+                    static constexpr Said kLines[] = {{0x94a6, 0x85}, {0x94a7, 0x85}, {0x94a8, 0x85}, {0x94a9, 0x85}, {0x94aa,
+                        0x85}, {0x94ab, 0x85}, {0x94ac, 0x85}, {0x94ad, 0x85}, {0x94af, 0x87}, {0x94b0, 0x87}, {0x964a, 0x87},
+                        {0x964b, 0x87}, {0x964c, 0x87}, {0x964d, 0x87}, {0x964e, 0x88}, {0x964f, 0x88}};
+                    const Said& it = kLines[which < 10 ? which : which - 1];
+                    return alone(it.voice, it.face);
+                }
+            }
+        case 22:
+            score(2, 5);
+            return one({{0x9499, 0x85}, {0x949a, 0x85}, {0x949b, 0x85}, {0x949c, 0x86}, {0x949d, 0x87}, {0x949e, 0x85}});
+        case 30:
+            score(3, 5);
+            return one({{0x94c1, 0x41}, {0x94c2, 0x41}, {0x94c3, 0x42}});
+        case 31:
+            score(3, 2);
+            return one({{0x94b9, 0x40}, {0x94ba, 0x42}, {0x94bb, 0x42}, {0x94bc, 0x40}, {0x94bd, 0x41}, {0x94be, 0x41}});
+        case 32:
+            score(3, 2);
+            return one({{0x94c5, 0x3e}, {0x94c6, 0x3e}, {0x94c7, 0x3e}, {0x94c8, 0x3e}, {0x94c9, 0x3e}, {0x94ca, 0x3e}, {0x94cb,
+                0x3e}, {0x94cc, 0x3e}, {0x94cd, 0x42}, {0x94ce, 0x42}, {0x94cf, 0x42}, {0x94d0, 0x42}, {0x9651, 0x3e}, {0x9652,
+                0x43}});
+        case 33:
+            score(3, 2);
+            return one({{0x94d1, 0x3e}, {0x94d2, 0x3e}, {0x94d3, 0x3e}, {0x94d4, 0x3e}, {0x94d5, 0x3e}, {0x94d6, 0x3e}, {0x94d7,
+                0x3e}, {0x94d8, 0x3f}, {0x94d9, 0x3f}, {0x9653, 0x43}, {0x9654, 0x42}});
+        case 40:
+        case 41: {
+            score(4, 1);
+            if (greatThrow(speech)) return speech;
+            const bool first = number == 40;
+            static constexpr Said kFirst[] = {{0x94dd, 0x3b}, {0x94de, 0x3b}, {0x94df, 0x38}, {0x94e0, 0x38}, {0x94e1, 0x38},
+                {0x94e2, 0x3b}, {0x94e3, 0x38}, {0x94e4, 0x3b}, {0x94e5, 0x3b}, {0x94e6, 0x3d}, {0x94e7, 0x3b}, {0x94e8, 0x38},
+                {0x94e9, 0x38}, {0x94ea, 0x3b}, {0x94eb, 0x3a}, {0x94ec, 0x3b}, {0x94ed, 0x38}, {0x94ee, 0x3b}, {0x94ef, 0x3b},
+                {0x94f0, 0x3b}, {0x94f1, 0x3a}, {0x94f2, 0x3b}, {0x94f3, 0x3a}};
+            static constexpr Said kSecond[] = {{0x94f4, 0x3a}, {0x94f5, 0x38}, {0x94f6, 0x3b}, {0x94f7, 0x3b}, {0x94f8, 0x3d},
+                {0x94f9, 0x38}, {0x94fa, 0x3d}, {0x94fb, 0x38}, {0x94fc, 0x3b}, {0x94fd, 0x3d}, {0x94fe, 0x3b}, {0x94ff, 0x3b},
+                {0x9500, 0x3b}, {0x9501, 0x3b}, {0x9502, 0x38}, {0x9503, 0x3b}, {0x9504, 0x3b}, {0x9505, 0x3b}, {0x9506, 0x3b},
+                {0x9507, 0x3b}, {0x9508, 0x3d}};
+            const int plain = first ? 23 : 21, which = random.between(0, first ? 25 : 23);
+            if (which < plain) {
+                const Said& it = first ? kFirst[which] : kSecond[which];
+                return alone(it.voice, it.face);
+            }
+            if (which == plain) {
+                counter58 = 400;
+                return alone(0x9642, 0x3a);
+            }
+            counter5c = 1;
+            speech = {which == plain + 1 ? 0x9646 : 0x9647, kFaces + 0x3a, first ? 0 : 1};
+            speech.words = 0x9646;  // said in two ways
+            return speech;
+        }
+        case 42:
+            score(4, 1);
+            if (greatThrow(speech)) return speech;
+            return one({{0x9509, 0x3a}, {0x950a, 0x3b}, {0x950b, 0x3b}, {0x950c, 0x3b}, {0x950d, 0x3b}, {0x950e, 0x3b}, {0x950f,
+                0x38}, {0x9510, 0x3a}});
+        case 43:
+            score(4, 1);
+            if (greatThrow(speech)) return speech;
+            return one({{0x9511, 0x3b}, {0x9512, 0x3a}, {0x9513, 0x3b}, {0x9514, 0x3b}});
+        case 44: return one({{0x9515, 0x39}, {0x9516, 0x39}, {0x9517, 0x39}, {0x9518, 0x39}, {0x9519, 0x39}, {0x951a, 0x3b}});
+        case 50:
+            score(5, 10);
+            if (figures[5].role == 9 || figures[5].role == 7) return one({{0x9521, 0x60}, {0x9522, 0x60}, {0x9523, 0x5f}, {0x9524,
+                0x5f}, {0x9525, 0x60}, {0x9526, 0x60}});
+            return one({{0x9528, 0x61}, {0x9529, 0x60}, {0x952a, 0x60}, {0x952b, 0x61}, {0x952c, 0x61}});
+        case 60: return 1 < combo ? countOfOther() : one({{0x95fa, 0x68}, {0x95fb, 0x68}, {0x95fc, 0x68}, {0x95fd, 0x68}, {0x95fe,
+            0x68}, {0x95ff, 0x68}, {0x9600, 0x68}});
+        case 61: return 1 < combo ? countOfOther() : one({{0x9601, 0x68}, {0x9602, 0x68}, {0x9603, 0x68}, {0x9604, 0x68}});
+        case 62: return 1 < combo ? countOfOther() : one({{0x9605, 0x68}, {0x9606, 0x68}, {0x9607, 0x68}, {0x9608, 0x68}});
+        case 63: {
+            static constexpr Said kLines[] = {{0x9617, 0x6a}, {0x9618, 0x6a}, {0x9619, 0x6d}, {0x961a, 0x6d}, {0x961c, 0x6a},
+                {0x961b, 0x6a}};
+            const Said& it = kLines[random.between(0, catsHit == 0 ? 4 : 5)];
+            return alone(it.voice, it.face);
+        }
+        case 64: return one({{0x961d, 0x6a}, {0x961e, 0x6a}, {0x961f, 0x6a}});
+        case 65: return lesson == 2 ? alone(0x9622, 0x6d) : one({{0x9622, 0x6d}, {0x9623, 0x6d}, {0x9624, 0x6d}, {0x9625, 0x6d}});
+        case 66: return one({{0x9620, 0x6b}, {0x9621, 0x6b}});
+        case 67: return alone(0x9635, 0x6a);
+        case 68: return alone(0x9636, 0x70);
+        case 70:
+            score(7, 1);
+            if (lesson == 3) return alone(0x9538, 0x62);
+            return one({{0x9532, 0x62}, {0x9533, 0x62}, {0x9534, 0x62}, {0x9535, 0x62}, {0x9536, 0x62}, {0x9537, 0x62}, {0x9543,
+                0x65}, {0x9544, 0x65}, {0x9545, 0x65}, {0x9546, 0x65}, {0x9547, 0x65}, {0x9548, 0x65}, {0x325a, 0x65}, {0x9549,
+                0x65}, {0x954a, 0x67}, {0x954b, 0x65}, {0x954c, 0x65}});
+        case 71:
+            score(7, 2);
+            return alone(0x9539, 0x66);
+        case 72:
+            score(7, 5);
+            return one({{0x953a, 0x64}, {0x9539, 0x66}, {0x953b, 0x66}, {0x953c, 0x64}});
+        case 73:
+            score(7, 2);
+            return one({{0x953d, 0x62}, {0x953e, 0x62}, {0x953f, 0x62}, {0x9540, 0x62}, {0x9541, 0x65}, {0x9542, 0x62}});
+        case 80: {
+            score(8, 1);
+            const int which = random.between(0, 4);
+            return alone(0x955d + which, flag92 ? 0x4c : 0x4d);
+        }
+        case 81: {
+            score(8, 5);
+            const int which = random.between(0, 1);
+            return alone(0x9562 + which, flag92 ? 0x4a : 0x4b);
+        }
+        case 82: {
+            if (random.between(0, 1) == 0) score(8, 1);
+            if (host.looping(kVoiceSlot)) return {};
+            const int which = random.between(0, 3);
+            return alone(0x9564 + which, flag92 ? 0x44 : 0x45);
+        }
+        case 90: {
+            if (random.between(0, 1) == 0) score(9, 1);
+            ++counter10;
+            const bool swap = 2 < counter10 && freePlace != -1 && 1 < throwsLeft && !special;
+            if (counter0c != 0) return tale();
+            if (1 < combo) return countOfPitcher();
+            if (swap) {  // the one who waits takes a place on the field
+                notice = 124;
+                noticeCount = 0;
+                return {};
+            }
+            const int which = random.between(0, !figures[8].present || figures[8].role != 0 || flag92 ? 33 : 40);
+            if (which == 32) {
+                counter0c = (random.between(0, 8) + 60) * 5;
+                return alone(0x9581, 0x58);
+            }
+            if (which == 33) {
+                counter0c = (random.between(10, 16) + 60) * 5;
+                return alone(0x959f, 0x58);
+            }
+            if (which > 33) return alone(0x95c5 + which - 34, which < 36 ? 0x57 : 0x58);
+            static constexpr Said kLines[] = {{0x956e, 0x55}, {0x956f, 0x55}, {0x9570, 0x55}, {0x9571, 0x55}, {0x9572, 0x55},
+                {0x9573, 0x55}, {0x9574, 0x55}, {0x9575, 0x55}, {0x9576, 0x55}, {0x9577, 0x55}, {0x9578, 0x59}, {0x9579, 0x58},
+                {0x957a, 0x5b}, {0x957b, 0x58}, {0x957c, 0x55}, {0x957d, 0x55}, {0x957e, 0x58}, {0x957f, 0x56}, {0x9580, 0x58},
+                {0x9592, 0x55}, {0x9593, 0x58}, {0x9594, 0x58}, {0x9595, 0x58}, {0x9596, 0x55}, {0x9597, 0x55}, {0x9598, 0x55},
+                {0x9599, 0x55}, {0x959a, 0x55}, {0x959b, 0x56}, {0x959c, 0x58}, {0x959d, 0x58}, {0x959e, 0x58}};
+            return alone(kLines[which].voice, kLines[which].face);
+        }
+        case 91:
+        case 92:
+            score(9, 1);
+            ++counter10;
+            if (counter0c != 0) return tale();
+            if (1 < combo) return countOfPitcher();
+            if (number == 92) return one({{0x95bf, 0x55}, {0x95c0, 0x55}, {0x95c1, 0x58}, {0x95c2, 0x58}, {0x95c3, 0x58}, {0x95c4,
+                0x58}});
+            return one({{0x95b0, 0x58}, {0x95b1, 0x58}, {0x95b2, 0x5c}, {0x95b3, 0x5c}, {0x95b4, 0x58}, {0x95b5, 0x57}, {0x95b6,
+                0x58}, {0x95b7, 0x58}, {0x95b8, 0x58}, {0x95b9, 0x58}, {0x95ba, 0x58}, {0x95bb, 0x58}, {0x95bc, 0x58}, {0x95bd,
+                0x58}, {0x95be, 0x58}});
+        case 121: return one({{0x9469, 0x51}, {0x946e, 0x53}});
+        case 122: return one({{0x94bf, 0x40}, {0x94c0, 0x40}});
+        case 123:
+            speech = one({{0x9523, 0x5f}, {0x9527, 0x60}});
+            speech.which = speech.voice == 0x9523;
+            return speech;
+        case 130: return alone(0x95f7, 0x7e);
+        case 140: return alone(0x96a5, 0x82);
+        case 141: return one({{0x96a6, 0x80}, {0x96a7, 0x7f}, {0x96a8, 0x80}, {0x96a9, 0x7f}, {0x96aa, 0x80}, {0x96ab, 0x80},
+            {0x96ac, 0x7f}});
+        case 200: return chat();
+        default: return {};
+    }
+}
+
+// The line 200: anybody says something while nothing happens.
+Speech Field::chat() {
+    int who = anybody();
+    if (special28 == 1) {
+        who = 1;
+        special28 = 0;
+    }
+    const auto alone = [](int voice, int face) { return Speech{voice, kFaces + face}; };
+    switch (who) {
+        case 0: {
+            static constexpr Said kLines[] = {{0x9435, 0x79}, {0x9436, 0x72}, {0x9437, 0x73}, {0x9438, 0x74}, {0x9439, 0x74},
+                {0x943a, 0x75}, {0x943b, 0x75}, {0x943c, 0x75}, {0x943d, 0x74}, {0x9465, 0x71}, {0x9466, 0x72}, {0x9467, 0x71},
+                {0x9468, 0x79}, {0x968d, 0x71}, {0x968e, 0x71}, {0x968f, 0x71}, {0x9690, 0x71}, {0x9691, 0x71}, {0x9692, 0x71},
+                {0x9693, 0x71}, {0x9694, 0x7b}, {0x9695, 0x7b}, {0x943e, 0x7b}, {0x943f, 0x7b}};
+            const Said& it = kLines[random.between(0, host.variable(0x2ef8) == 0 ? 23 : 21)];
+            return alone(it.voice, it.face);
+        }
+        case 1: {
+            const int role = figures[1].role;
+            if (role == 7 || role == 6) return one({{0x948a, 0x4f}, {0x948b, 0x4e}, {0x948c, 0x4e}});
+            if (role == 2) return one({{0x9495, 0x53}, {0x9496, 0x53}, {0x9497, 0x53}, {0x9498, 0x4e}});
+            static constexpr Said kLines[] = {{0x948d, 0x4e}, {0x948e, 0x52}, {0x948f, 0x4e}, {0x9490, 0x4e}, {0x9491, 0x4e},
+                {0x9492, 0x4f}, {0x9493, 0x4e}, {0x9494, 0x4e}, {0x9637, 0x52}, {0x9638, 0x4e}, {0x9639, 0x52}, {0x963b, 0x52}};
+            const Said& it = kLines[random.between(day < 17 ? 1 : 0, 11)];
+            return alone(it.voice, it.face);
+        }
+        case 2: return one({{0x94b4, 0x88}, {0x94b5, 0x85}, {0x94b6, 0x85}, {0x94b7, 0x88}, {0x94b8, 0x89}, {0x9649, 0x88}});
+        case 3: return one({{0x94da, 0x3e}, {0x94db, 0x3e}, {0x94dc, 0x3e}, {0x9650, 0x42}});
+        case 4: return one({{0x951b, 0x3b}, {0x951c, 0x3b}, {0x951d, 0x3b}, {0x951e, 0x3b}, {0x951f, 0x3d}, {0x9520, 0x3d}, {0x963e,
+            0x3b}, {0x963f, 0x38}, {0x9640, 0x38}, {0x9641, 0x38}});
+        case 5: return one({{0x952d, 0x5f}, {0x952e, 0x5f}, {0x952f, 0x5f}, {0x9530, 0x5f}, {0x9531, 0x5f}, {0x9655, 0x5f}, {0x9656,
+            0x5f}});
+        case 6: return one({{0x9626, 0x68}, {0x9627, 0x68}, {0x9628, 0x68}, {0x9629, 0x68}, {0x962a, 0x68}, {0x962b, 0x6a}, {0x962c,
+            0x6d}, {0x962d, 0x6c}, {0x962e, 0x68}, {0x962f, 0x68}, {0x9630, 0x6a}, {0x9631, 0x6a}, {0x9632, 0x6a}, {0x9633, 0x6a},
+            {0x9634, 0x6a}});
+        case 7:
+            if (figures[7].role == 4) return one({{0x954d, 0x62}, {0x954e, 0x62}, {0x954f, 0x62}, {0x9550, 0x62}, {0x9551, 0x62},
+                {0x9552, 0x62}, {0x9553, 0x62}, {0x9554, 0x62}, {0x9555, 0x62}});
+            if (figures[7].role == 0) return one({{0x9556, 0x62}, {0x9557, 0x62}, {0x9558, 0x62}, {0x9559, 0x62}, {0x955a, 0x63},
+                {0x955b, 0x63}, {0x955c, 0x64}});
+            return {};
+        case 8: {
+            const int more = flag92 ? 0 : 1;
+            const int state = figures[8].role;
+            if (state == 0) {
+                const int which = random.between(0, 1);
+                return alone(0x956c + which, 0x46 + more);
+            }
+            if (state != 4 && state != 3) return {};
+            const int which = random.between(0, state == 4 ? 2 : 3);
+            return alone(0x9568 + which, (which == 1 || which == 2 ? 0x44 : 0x48) + more);
+        }
+        case 9: return day < 22 ? one({{0x95dd, 0x55}, {0x95de, 0x56}, {0x95df, 0x56}, {0x95e0, 0x58}, {0x95e1, 0x58}, {0x95e2,
+            0x58}}) : one({{0x95e3, 0x58}, {0x95e4, 0x58}, {0x95e5, 0x55}, {0x95e6, 0x57}});
+        case 12: return one({{0x9696, 0x7f}, {0x9697, 0x7f}, {0x9698, 0x80}, {0x9699, 0x82}, {0x969a, 0x82}, {0x969b, 0x7f},
+            {0x969c, 0x83}, {0x969d, 0x83}, {0x969e, 0x83}, {0x969f, 0x83}, {0x96a0, 0x83}, {0x96a1, 0x81}, {0x96a2, 0x81}, {0x96a3,
+            0x81}, {0x96a4, 0x84}});
+        default: return {};
+    }
+}
+
+}  // namespace nyan::luca::practice
