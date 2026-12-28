@@ -267,7 +267,7 @@ void Screen::showPicture(int number, int inFrames) {
     for (int group = 0; group < rules_.groups; ++group) initPicture(group, -1);
     for (int i = 0; i < ImageList::kLayers; ++i) {
         Layer& l = layer(i);
-        const uint8_t stop = l.asked.stop;
+        const uint8_t stop = rules_.early ? 0 : l.asked.stop;  // LITBUS_WIN32.exe forgets it (0x4b5670), here and below
         if (l.anythingAsked()) l.clearAsked();
         l.asked.stop = stop;
         l.asked.init = true;
@@ -286,7 +286,7 @@ void Screen::showPicture(int number, int inFrames) {
     for (int index = 1; index < perGroup(); ++index) {
         Image& image = picture(0, index);
         image.asked.toneAsked = false;
-        const uint8_t stop = image.asked.stop;
+        const uint8_t stop = rules_.early ? 0 : image.asked.stop;
         if (image.asked.picture != 0 || image.asked.init || image.anythingAsked()) image.clearAsked();
         image.asked.stop = stop;
         image.asked.init = true;

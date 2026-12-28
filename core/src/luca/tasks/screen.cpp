@@ -440,6 +440,7 @@ bool Screen::onOpen() {
         // Every picture takes what is asked of it. One whose file is not there asks for it, and the step begins again.
         bool missing = false;
         const auto take = [&](Image& p) {
+            if (missing && rules_.early) return;  // LITBUS_WIN32.exe asks for one after the other
             if (load(p)) return;
             const int id = p.asked.picture;
             if (!fileThere(id)) askForPicture(id);

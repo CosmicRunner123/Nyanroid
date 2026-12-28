@@ -9,6 +9,7 @@
 #include "made_game.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 
@@ -227,6 +228,43 @@ void goBackFromLogTest() {
     CHECK(play.noFaults("back from the log"));
 }
 
+// What a picture leaves to the next one in its place: LITBUS_WIN32.exe 0x44ec10; all of it goes with 0x4514f0.
+void pictureLeavesTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    s.message("Here.");
+    s.end();
+    game.script("one", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("one")) && play.messageShown());
+    luca::Image& image = play->screen().picture(0, 0);
+    CHECK(image.stateNow() != -1);
+    const auto setUp = [&] {
+        for (luca::Place& p : image.place) p.put(7.0f, 8.0f);
+        image.turn[2].set(30.0f, 0.0f, 0.0f, 0);
+        image.raster.on = true;
+        image.shake[0].state = luca::Shake::Endless;
+        image.shake[0].halfPeriod = 5.0f;
+        image.scale2.now.x = 2.0f;
+    };
+    setUp();
+    image.letGo(false);
+    CHECK(image.stateNow() == -1);
+    CHECK(image.place[0].x.value() == 0.0f && image.place[0].y.value() == 0.0f);
+    for (size_t i = 1; i < 4; ++i) CHECK(image.place[i].x.value() == 7.0f && image.place[i].y.value() == 8.0f);
+    CHECK(image.raster.on);
+    CHECK(image.shake[0].state != luca::Shake::Endless);
+    CHECK_EQ(image.scale2.now.x, 1.0f);
+    CHECK(image.turn[2].angle == 30.0f);
+    setUp();
+    image.reset();
+    for (const luca::Place& p : image.place) CHECK(p.x.value() == 0.0f && p.y.value() == 0.0f);
+    CHECK(!image.raster.on);
+    CHECK(image.turn[2].angle == 0.0f);
+}
+
 }  // namespace
 
 void gameTaskTests() {
@@ -235,6 +273,7 @@ void gameTaskTests() {
         popupTest();
         rewindSwitchTest();
         goBackFromLogTest();
+        pictureLeavesTest();
     }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
