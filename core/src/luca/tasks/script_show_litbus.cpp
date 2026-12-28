@@ -206,6 +206,7 @@ void showMotionsOf(Engine& engine, Layer& layer, const LayerRecord& r, const Pla
         // A tenth of what SG_QUAKE makes of the same number (exe slip).
         layer.shake[0].setQuake(engine.motionRules, whole(first.x), static_cast<int16_t>(first.frames), first.y / 100.0f, first.a, 0,
                                 0, 0.0f);
+        layer.shake[1].reset();
     } else {
         layer.shake[0].reset();
     }
