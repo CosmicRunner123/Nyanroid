@@ -124,6 +124,7 @@ enum class Action : uint8_t {
     HideWindow = 0x13,
     HideWindowStick = 0x14,  // both hide the window; the options give the stick one or the other
     HideWindowStick2 = 0x15,
+    Dictionary = 0x18,       // LITBUS_WIN32.exe: opens the list of the words that can be looked up
     Language = 0x19,
     ButtonHelp = 0x1a,
 };
@@ -136,6 +137,7 @@ struct KeyList {
     std::array<Key, kAssignableKeys> keys;          // None = a place without a key
     std::array<uint8_t, kAssignableKeys> defaults;  // action numbers of a new config file
     bool fastestActions;                            // counts the actions as CARTAGRA.exe does
+    bool early = false;                             // the options are LITBUS_WIN32.exe's (Keys::applyEarlyOptions())
 };
 // Kanon.exe 0x140468c30 and 0x14008fb90. LOOPERS.exe 0x140413590 has the same list; not checked in LOOPERS.exe: the
 // defaults.
@@ -202,6 +204,7 @@ struct InputRules {
     static InputRules air();            // AIR.exe
     static InputRules lunaria();        // LUNARiA.exe
     static InputRules loopers();        // LOOPERS.exe
+    static InputRules littleBusters();  // LITBUS_WIN32.exe
 };
 InputRules inputRulesFor(LucaGame game);
 
@@ -409,6 +412,7 @@ public:
     // Some keys follow the options, whatever is assigned to them. Kanon.exe 0x14030e140, CARTAGRA.exe 0x1403717f0 (in
     // every frame).
     void applyOptions(const InputOptions& options);
+    void applyEarlyOptions(const InputOptions& options);
     // The key gets no action at the next update: a list under the mouse uses the wheel itself. CARTAGRA.exe
     // 0x1401a88a0; no task of the other exes does this.
     void withhold(Key key);
