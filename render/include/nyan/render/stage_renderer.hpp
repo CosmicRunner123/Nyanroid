@@ -216,6 +216,13 @@ public:
     // mode's hit surfaces: sscript hides everything but the bank and captures the screen).
     std::vector<uint32_t> captureImage(const cs2::StageImage& img, uint64_t frame);
 
+    // Off: every scene is drawn and copied and every draw takes the long shader, as without the savings
+    // (DrawList, commit, run). The pictures are the same: for comparing (NYAN_CS2_PLAIN=1 starts so).
+    void setSavings(bool on);
+    // Scenes drawn, and those found drawn already.
+    uint64_t scenesDrawn() const { return scenesDrawn_; }
+    uint64_t scenesKept() const { return scenesKept_; }
+
     // Drops all cached textures (e.g. when the app goes to the background).
     void trimCache();
 
@@ -380,6 +387,45 @@ private:
     void flush();
     void bindGridIndices(size_t grids);
 
+    // A scene is first recorded, as all the GL is told to draw it: each batch with its textures, uniforms and
+    // vertices, and the state set between them. One like the picture scene_ or display_ still holds is not
+    // drawn again. It is the commands that are compared, not the stage, so a new field of the stage or of a
+    // plane needs nothing here; these do:
+    // - a uniform or texture flush() gives a batch goes in DrawOp (4-byte fields, no padding);
+    // - GL state the scene's drawing sets goes through state(), never straight to GL;
+    // - whatever writes a texture a scene can show (an upload, drawing into it) raises textureWrites_;
+    // - whatever draws into scene_ or display_ besides drawScene and composite clears kept_.tex;
+    // - drawing with targets of its own, reading GL state back or changing a texture's parameters calls
+    //   direct() first. The scene is then drawn as it goes from there on, and never kept: videos,
+    //   particles, raster waves, mask pictures, a plane's own fade, the screens under the story.
+    struct DrawOp {
+        enum Kind : int32_t { Draw, Enable, Disable, ClearStencil, StencilFunc, StencilOp, ColorMask, Scissor, Blend };
+        Kind kind = Draw;
+        std::array<int32_t, 4> v{};  // what a state is set to
+        int32_t mode = 0, premul = 0, multiply = 0, alphaTest = 0, maskChannel = 0;
+        GLuint tex = 0, tex2 = 0, mask = 0;
+        float mix = 0, maskBeside = 0;
+        std::array<float, 4> maskRect{};
+        std::array<float, 3> rhw{};
+        uint32_t grids = 0, first = 0, count = 0;  // vertices: from where in the list's, how many
+    };
+    struct DrawList {
+        std::vector<DrawOp> ops;
+        std::vector<Vertex> vertices;
+        GLuint tex = 0;       // the target's texture that holds its picture; 0: none does
+        uint64_t writes = 0;  // textureWrites_ then
+        bool same(const DrawList& o) const;
+    };
+    DrawList list_, kept_;  // being recorded; the last one drawn
+    bool recording_ = false;
+    bool savings_ = true;
+    uint64_t textureWrites_ = 0, scenesDrawn_ = 0, scenesKept_ = 0;
+    void run(const DrawOp& op, const Vertex* vertices);
+    void state(DrawOp::Kind kind, int32_t a = 0, int32_t b = 0, int32_t c = 0, int32_t d = 0);
+    void real();    // draws what is recorded and goes on without a record
+    void direct();  // the same, the batch being made included
+    void startScene();
+
     void drawScene(const cs2::Stage& stage, cs2::Moment at);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
     struct PlaneItem {
@@ -432,6 +478,8 @@ private:
     void emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
     void drawEmoteFade(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale, float ox,
                        float oy, float ax, float ay, float sx, float sy, float alpha);
+    void commit(const cs2::Transition& tr);
+    bool mixes(const cs2::Transition& tr, uint64_t frame) const;  // whether a screen transition is on
     void composite(const cs2::Stage& stage, cs2::Moment at);
     void drawCellFlip(const cs2::Transition& tr, float t);
     void drawPageFlip(const cs2::Transition& tr, float t);
@@ -539,7 +587,9 @@ private:
     bool textProportional_ = false, nameProportional_ = false;
     FontAtlas* atlasFor(const std::string& key, int32_t weight = 0);  // weight 0: the config's
 
-    GLuint quadProgram_ = 0, transitionProgram_ = 0;
+    GLuint quadProgram_ = 0, plainProgram_ = 0, transitionProgram_ = 0;
+    GLuint program_ = 0;  // which of the first two is on
+    GLint uPlainTarget_ = -1, uPlainRhw_ = -1;
     GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
     GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1, uMaskBeside_ = -1;
     GLuint screenMask_ = 0;  // while set, drawing is limited by this texture over screenMaskRect_
@@ -574,11 +624,12 @@ private:
     // Offscreen targets at virtual resolution: scene being drawn, previous frame snapshot, composited output.
     struct Target {
         GLuint fbo = 0, tex = 0;
-        GLuint stencil = 0;  // scene target only: plane shapes are stencilled
+        GLuint stencil = 0;  // its own, for plane shapes and E-mote masks (scene_, prev_, display_: sceneStencil_)
     };
     Target scene_, prev_, display_;
-    Target between_;  // display_'s part for a picture between two frames, which display_ never holds
-    const Target& composed(cs2::Moment at) const { return at.part > 0 ? between_ : display_; }
+    GLuint sceneStencil_ = 0;
+    Target between_;  // display_'s part for a mix between two frames, which display_ never holds
+    const Target* composed_ = &display_;  // where composite left the picture to show
     bool settling_ = false;  // settle(): the frame is drawn to be kept, not shown
     Target settled_;         // where that goes, with an FE screen over the stage
     int settledW_ = 0, settledH_ = 0;

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -185,6 +186,20 @@ struct StageRendererTest {
         };
         r.missingTextures_.erase("@mask");
     }
+    // Pictures "@p<n>" of 40 x 30 pixels, each of its own pattern in opaque and half-clear pixels, `turn`
+    // giving all of them another one.
+    static void patterns(StageRenderer& r, const int& turn) {
+        r.opt_.externalTexture = [&turn](const std::string& name, int& w, int& h, Bytes& out) {
+            w = 40, h = 30;
+            const int seed = std::atoi(name.c_str() + 2) * 37 + turn * 91;
+            for (int i = 0; i < w * h; ++i) {
+                const int x = i % w, y = i / w;
+                for (int v : {x * 6 + seed, y * 8 + seed * 3, (x ^ y) * 5, (x / 8 + y / 8 + seed) % 3 ? 255 : 120}) out.push_back(static_cast<uint8_t>(v));
+            }
+            return true;
+        };
+    }
+    static void textureBudget(StageRenderer& r, size_t bytes) { r.opt_.textureBudgetBytes = bytes; }
     // No picture loads.
     static void noPictures(StageRenderer& r) {
         r.opt_.externalTexture = [](const std::string&, int&, int&, Bytes&) { return false; };
@@ -1416,6 +1431,215 @@ void testStorySmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// What the renderer saves (a scene like the last not drawn again, one nothing is mixed with not copied, the
+// short shader) changes no pixel: made-up stages go to one renderer with it and one without, and every
+// picture, and what is kept of it for thumbnails and transitions, has to be the same.
+void testSceneSavings(const nyan::Bytes& font) {
+    using namespace nyan::cs2;
+    using nyan::render::StageRenderer;
+    constexpr int kW = 200, kH = 120;
+    AssetIndex assets;
+    StageRenderer::Options o;
+    o.virtualWidth = kW, o.virtualHeight = kH;
+    StageRenderer saving(assets, font, o), whole(assets, font, o);
+    whole.setSavings(false);
+    saving.setSavings(true);
+    int turn = 0;
+    for (StageRenderer* r : {&saving, &whole}) StageRendererTest::patterns(*r, turn);
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 300, 200, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    std::vector<FesQuad> overlay, under;
+    int wrong = 0;
+    // Both draw it; whether the pictures agree.
+    auto shows = [&](const Stage& stage, Moment at) {
+        nyan::Bytes shown[2], kept[2];
+        int i = 0;
+        for (StageRenderer* r : {&saving, &whole}) {
+            r->setUnderQuads(under);
+            r->render(stage, at, 300, 200, fbo, overlay);
+            shown[i].resize(300 * 200 * 4);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glReadPixels(0, 0, 300, 200, GL_RGBA, GL_UNSIGNED_BYTE, shown[i].data());
+            kept[i++] = r->captureThumbnail(kW, kH);
+        }
+        CHECK_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+        const bool same = shown[0] == shown[1] && kept[0] == kept[1];
+        wrong += !same;
+        return same;
+    };
+    auto picture = [](int n, int32_t plane, int32_t x, int32_t y) {
+        StageImage img;
+        img.parts = {"@p" + std::to_string(n)};
+        img.plane = plane;
+        img.x = Tween::constant(x), img.y = Tween::constant(y);
+        return img;
+    };
+    auto quadAt = [](float x, float y, float w, float h, uint32_t color, int32_t layer) {
+        FesQuad q;
+        q.color = color;
+        q.layer = layer;
+        const float xs[4] = {x, x + w, x + w, x}, ys[4] = {y, y, y + h, y + h};
+        std::copy(xs, xs + 4, q.x), std::copy(ys, ys + 4, q.y);
+        return q;
+    };
+    uint64_t frame = 10;
+    Stage stage;
+    stage.layer(Layer::Bg)[0] = picture(1, 1, 20, 20);
+    stage.layer(Layer::Cg)[0] = picture(2, 1, 60, 30);
+    CHECK(shows(stage, Moment{frame}));
+    // Still: drawn once.
+    const uint64_t drawn = saving.scenesDrawn();
+    for (int i = 0; i < 5; ++i) CHECK(shows(stage, Moment{++frame}));
+    CHECK_EQ(saving.scenesDrawn(), drawn);
+    CHECK_EQ(saving.scenesKept(), uint64_t{5});
+    CHECK_EQ(whole.scenesKept(), uint64_t{0});
+    // Another commit of the same: drawn, as what was shown is kept to go from.
+    stage.transition.id = 1;
+    CHECK(shows(stage, Moment{++frame}));
+    // Changes of every kind are seen, each back again too.
+    auto changes = [&](const std::function<void(Stage&)>& change) {
+        const Stage before = stage;
+        const uint64_t n = saving.scenesDrawn();
+        change(stage);
+        CHECK(shows(stage, Moment{++frame}));
+        CHECK(shows(stage, Moment{++frame}));
+        CHECK_EQ(saving.scenesDrawn() - n, uint64_t{1});
+        stage = before;
+        CHECK(shows(stage, Moment{++frame}));
+        CHECK_EQ(saving.scenesDrawn() - n, uint64_t{2});
+    };
+    auto cg = [](Stage& s) -> StageImage& { return s.layer(Layer::Cg)[0]; };
+    changes([&](Stage& s) { cg(s).x = Tween::constant(61); });
+    changes([&](Stage& s) { cg(s).alpha = Tween::constant(254); });
+    changes([&](Stage& s) { cg(s).parts = {"@p3"}; });
+    changes([&](Stage& s) { cg(s).turn = 1; });
+    changes([&](Stage& s) { cg(s).toneLoaded[1] = 99; });
+    changes([&](Stage& s) { cg(s).depth = -1e6f; });
+    changes([&](Stage& s) { cg(s).visible = false; });
+    changes([&](Stage& s) { s.planes[1].color = 0xFFFEFFFFu; });
+    changes([&](Stage& s) { s.planes[1].blendMode = 1; });
+    changes([&](Stage& s) { s.planes[1].rotY = 20; });
+    changes([&](Stage& s) { s.planes[1].width = 70, s.planes[1].height = 50; });
+    changes([&](Stage& s) { s.planes[kCameraPlane].x = Tween::constant(3); });
+    changes([&](Stage& s) { s.planes[2].fill = true, s.planes[2].fillColor = s.planes[2].color = 0xFF102030u, s.planes[2].fillWidth = s.planes[2].fillHeight = 25; });
+    // The same stage, other pixels: the pictures loaded again, and the plane kept as the base image.
+    turn = 1;
+    for (StageRenderer* r : {&saving, &whole}) r->trimCache();
+    uint64_t n = saving.scenesDrawn();
+    CHECK(shows(stage, Moment{++frame}));
+    CHECK_EQ(saving.scenesDrawn(), n + 1);
+    stage.layer(Layer::Eg)[0] = picture(0, 3, 100, 60);
+    stage.layer(Layer::Eg)[0].parts = {StageRenderer::kBaseTexture};
+    stage.planes[1].width = 120, stage.planes[1].height = 80;
+    CHECK(shows(stage, Moment{++frame}));
+    Stage other = stage;
+    other.layer(Layer::Bg)[0].parts = {"@p7"};
+    for (StageRenderer* r : {&saving, &whole}) CHECK(r->captureBase(other, 1, frame));
+    CHECK(shows(stage, Moment{++frame}));
+    for (StageRenderer* r : {&saving, &whole}) CHECK(r->captureBase(stage, 1, frame));
+    n = saving.scenesDrawn();
+    CHECK(shows(stage, Moment{++frame}));
+    CHECK_EQ(saving.scenesDrawn(), n + 1);
+    // Under a fade the scene stays where it was drawn and only the mix is made again, unless a picture taken
+    // on its own went into the scene's target. The fade over and gone back into, it has to be drawn for it.
+    stage.layer(Layer::Cg)[0].x = Tween::constant(90);
+    stage.transition.id = 2, stage.transition.kind = Transition::Kind::Fade;
+    stage.transition.start = ++frame, stage.transition.frames = 10;
+    n = saving.scenesDrawn();
+    for (int i = 0; i < 4; ++i) CHECK(shows(stage, Moment{++frame}));
+    CHECK_EQ(saving.scenesDrawn(), n + 1);
+    for (StageRenderer* r : {&saving, &whole}) r->captureImage(picture(1, 1, 0, 0), frame);
+    CHECK(shows(stage, Moment{++frame}));
+    CHECK_EQ(saving.scenesDrawn(), n + 2);
+    for (int i = 0; i < 10; ++i) CHECK(shows(stage, Moment{++frame}));
+    CHECK_EQ(saving.scenesDrawn(), n + 2);
+    CHECK(shows(stage, Moment{frame - 10}));
+    CHECK_EQ(saving.scenesDrawn(), n + 3);
+    // Any mixture of all of it, over transitions of every kind, moments between frames, screens over and
+    // under the story, a cache too small for the pictures and commits counted from 0 again.
+    MersenneTwister dice(7);
+    auto roll = [&](uint32_t n) { return static_cast<int>(dice.next() % n); };
+    n = saving.scenesKept();
+    for (int i = 0; i < 1500; ++i) {
+        if (i % 500 == 250) {
+            for (StageRenderer* r : {&saving, &whole}) StageRendererTest::textureBudget(*r, 3 * 40 * 30 * 4);
+        } else if (i % 500 == 0) {
+            for (StageRenderer* r : {&saving, &whole}) StageRendererTest::textureBudget(*r, size_t{1} << 26);
+        }
+        const int32_t plane = 1 + roll(3);
+        switch (roll(24)) {
+            case 0: stage.layer(Layer::Bg)[roll(2)] = picture(roll(9), plane, roll(150), roll(90)); break;
+            case 1: stage.layer(Layer::Cg)[roll(3)] = picture(roll(9), plane, roll(150), roll(90)); break;
+            case 2: stage.layer(Layer::Cg).erase(roll(3)); break;
+            case 3: stage.layer(Layer::Cg)[0].x = {roll(150), roll(150), frame, static_cast<uint32_t>(1 + roll(12)), 0}; break;
+            case 4: stage.planes[plane].alpha = {roll(256), roll(256), frame, static_cast<uint32_t>(1 + roll(12)), 0}; break;
+            case 5: stage.planes[plane].blendMode = static_cast<uint8_t>(roll(6)); break;
+            case 6: stage.planes[plane].rotX = static_cast<float>(roll(3) * 20); break;
+            case 7: {
+                AfterImage& a = stage.planes[plane].after;
+                a.count = roll(3), a.mode = roll(6), a.dx = 3, a.start = frame;
+                break;
+            }
+            case 8: stage.planes[plane].width = roll(2) * 150, stage.planes[plane].height = 100; break;
+            case 9: {
+                StageImage& m = stage.layer(Layer::Fg)[0] = picture(roll(9), plane, 30, 30);
+                m.maskChannel = static_cast<uint8_t>(roll(3) ? 0 : 1 + roll(4));
+                break;
+            }
+            case 10: {
+                StageImage& two = stage.layer(Layer::Fg)[1] = picture(roll(9), plane, 50, 30);
+                two.parts.push_back("@p" + std::to_string(roll(9)));
+                two.alpha = Tween::constant(120);
+                break;
+            }
+            case 11: stage.planes.erase(plane); break;
+            case 12: overlay = roll(2) ? std::vector<FesQuad>{quadAt(10, 10, 60, 40, 0x80FF8000u, 50000)} : std::vector<FesQuad>{}; break;
+            case 13: under = roll(3) == 0 ? std::vector<FesQuad>{quadAt(0, 0, 90, 90, 0xFF0080FFu, 6500)} : std::vector<FesQuad>{}; break;
+            case 14: {
+                Transition& t = stage.transition;
+                auto from = std::make_shared<Stage>(stage);
+                from->transition.from.reset();
+                const uint64_t id = roll(12) ? t.id + 1 : 0;
+                t = {};
+                t.id = id;
+                t.kind = static_cast<Transition::Kind>(roll(8));
+                t.frames = static_cast<uint32_t>(roll(14));
+                t.start = frame;
+                t.mosaic = 12;
+                t.flipAngle = 0.4f, t.flipRadius = 20;
+                t.hard = roll(2);
+                if (t.kind == Transition::Kind::Wipe && roll(2)) t.mask = "@p" + std::to_string(roll(9));
+                if (t.kind <= Transition::Kind::Wipe && roll(3) == 0) t.plane = plane, t.from = from;
+                break;
+            }
+            case 15:
+                overlay.push_back(quadAt(0, 0, kW, kH, 0, 50000));
+                overlay.back().texture = "@wipe:" + std::to_string(frame) + ":6:";
+                break;
+            case 16: for (StageRenderer* r : {&saving, &whole}) r->captureImage(picture(roll(9), 1, 0, 0), frame); break;
+            case 17: for (StageRenderer* r : {&saving, &whole}) r->captureBase(stage, plane, frame); break;
+            default: break;  // nothing new
+        }
+        // (A frame passed with pictures between alone is settled, as GameSession does.)
+        const int pictures = roll(4);
+        if (pictures != 1) shows(stage, Moment{frame});
+        if (pictures == 1 || pictures == 2) shows(stage, Moment{frame, 0.5f});
+        if (pictures == 1) {
+            for (StageRenderer* r : {&saving, &whole}) r->settle(stage, frame, 300, 200, overlay, nullptr, nullptr);
+        }
+        if (roll(3)) ++frame;
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK(saving.scenesKept() - n > 150);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+}
+
 // Smooth motion on the Diesel renderer (drawBetween), on made-up lists: a white bar slides under a
 // live capture of it, a capture of that capture, a mask and a copied target. Each shows the bar where
 // the picture between has it, and what draw() keeps (its picture, captures, targets) is untouched.
@@ -1600,6 +1824,7 @@ int main() {
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();
     }
     SDL_GL_DestroyContext(ctx);
