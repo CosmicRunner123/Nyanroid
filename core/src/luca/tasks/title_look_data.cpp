@@ -71,7 +71,6 @@ struct DataTitleRules {
     struct Further {
         std::vector<int> variables;
         std::vector<Cell> cells;
-        std::vector<Placed> ground{};  // in place of the first picture of `back`
     };
     std::vector<Further> further;
     int storyVariable = 0;         // says to the script which entry it was started by; 0: there is only one
@@ -114,7 +113,7 @@ DataTitleRules loopersTitleRules() {
     // after the other. (The first script of the archive, which LUNARiA.exe and Kanon.exe take, is the first chapter itself
     // here: the game would end behind it.)
     r.firstScript = 0x14043fb88;
-    r.music = 100001;  // guess: the first track. Which one the title plays is in the code.
+    r.music = 100001;  // guess: as LUNARiA.exe (title_look_lunaria.cpp); not checked in LOOPERS.exe
     r.whiteIntoScenario = false;  // guess: LUNARiA.exe's, the nearest exe in time
     return r;
 }
@@ -156,13 +155,14 @@ DataTitleRules summerPocketsTitleRules() {
     // is 1 and to the third if it is 2, and no script ever sets it: so it comes from the title. The same script sets a variable
     // at the end of each of the seven parts of the first story (12003 to 12006, 12573 to 12575), of the second (12007) and of
     // the third (12008).
-    // guess: that a row follows as soon as the story before it is done.
+    // guess: that a row follows as soon as the story before it is done. Without a rule of this kind nobody gets to the later stories.
+    // Data: two more pictures (25178, 25180) are named for the title's ground. When the exe shows them is not known: never here.
     // Data: the archive has four sounds that are named for the title, and by its method tables the title gives its list a function
-    // for sounds (Kanon.exe's, LUNARiA.exe's and AIR.exe's title has none, CARTAGRA.exe's has). guess: that of the two for a
-    // choice the long one, of six seconds, begins a story.
+    // for sounds (Kanon.exe's, LUNARiA.exe's and AIR.exe's title has none, CARTAGRA.exe's has). Two of the four are for a choice, and
+    // which entry has the second one is not known: all have the first.
     r.cancelSound = 37;
     r.enterSound = 38;
-    r.startSound = 39;
+    r.startSound = 38;
     r.cursorSound = 40;
     r.storyVariable = 6004;
     r.further = {
@@ -171,14 +171,12 @@ DataTitleRules summerPocketsTitleRules() {
              {0, Opens::Scenario, 175, 175, 3, 218, 0}, {0, Opens::Scenario, 393, 393, 3, 198, 1}, {0, Opens::Scenario, 591, 591, 3, 208, 2},
              {0, Opens::SaveLoad, 799, 799, 3, 199},    {0, Opens::Options, 998, 998, 3, 282},     {0, Opens::Manual, 1280, 1280, 3, 279},
              {0, Opens::Exit, 1559, 1559, 3, 187},
-         }),
-         {{25180, 0, -840}}},  // guess: the picture with the butterflies, once all is done
+         })},
         {{12007},
          withExtras({
              {0, Opens::Scenario, 182, 182, 2, 289, 2}, {0, Opens::SaveLoad, 471, 471, 2, 280}, {0, Opens::Options, 751, 751, 2, 362},
              {0, Opens::Manual, 1113, 1113, 2, 359},    {0, Opens::Exit, 1472, 1472, 2, 268},
-         }),
-         {{25178, 0, 0}}},  // guess: the sky above the mirrored sky belongs to the third story
+         })},
         {{12003, 12004, 12005, 12006, 12573, 12574, 12575},
          withExtras({
              {0, Opens::Scenario, 185, 185, 1, 280, 1}, {0, Opens::SaveLoad, 465, 465, 1, 280}, {0, Opens::Options, 745, 745, 1, 362},
@@ -194,7 +192,7 @@ DataTitleRules summerPocketsTitleRules() {
     r.back1 = {356, 328, {0, 0, 68, 68}, {0, 68, 68, 68}};
     r.forth = {1740, 328, {68, 0, 68, 68}, {68, 68, 68, 68}};
     r.arrowAlpha = 229;
-    r.music = 100076;  // fitted: the track the archive names as this release's title piece
+    r.music = 100076;  // Data: the archive names it as this release's title piece
     r.whiteIntoScenario = true;  // guess: Kanon.exe's, one month older
     return r;
 }
@@ -206,8 +204,6 @@ public:
     void listFiles(FileList& files) override {
         files.add(FileKind::Music, rules_.music);
         for (const auto& picture : rules_.back) files.add(FileKind::Images, picture.id);
-        for (const auto& further : rules_.further)
-            for (const auto& picture : further.ground) files.add(FileKind::Images, picture.id);
         for (const int id : {rules_.underEntries, rules_.overEntries, rules_.sheet, rules_.overSheet, rules_.glowSheet, rules_.arrows})
             if (id != 0) files.add(FileKind::Images, id);
     }
@@ -303,9 +299,7 @@ std::u16string DataTitleLook::newGameScript() const {
 void DataTitleLook::layOut() {
     ItemSelect& list = title_.list;
     bool first = true;
-    std::vector<DataTitleRules::Placed> back = rules_.back;
-    if (const DataTitleRules::Further* further = furtherNow(); further && !further->ground.empty()) back[0] = further->ground[0];
-    for (const auto& placed : back) {
+    for (const auto& placed : rules_.back) {
         Image* picture = title_.back.open(placed.id);
         if (!picture) continue;
         picture->setPlace(placed.x, placed.y);
