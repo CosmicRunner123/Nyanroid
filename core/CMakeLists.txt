@@ -231,6 +231,7 @@ add_library(nyan_core STATIC
   src/luca/parts.cpp
   src/luca/text_object.cpp
   src/luca/guide_buttons.cpp
+  src/luca/guide_buttons_early.cpp
   src/luca/slide_screen.cpp
   src/luca/png_cache.cpp
   src/luca/options_page.cpp
@@ -246,6 +247,8 @@ add_library(nyan_core STATIC
   src/luca/item_select_main.cpp
   src/luca/item_select_layout.cpp
   src/luca/item_select_draw.cpp
+  src/luca/tasks/early_extra.cpp
+  src/luca/tasks/early_music.cpp
   src/luca/tasks/extra_base.cpp
   src/luca/tasks/back_to_title.cpp
   src/luca/tasks/log_voice.cpp
