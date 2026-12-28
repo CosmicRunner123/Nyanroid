@@ -460,10 +460,10 @@ void LitbusBattle::showThing(int side, bool atOnce) {
     thing.setPlace(ground.place[0].x.value() + 66.0f, ground.place[0].y.value() + 66.0f);
 }
 
-// In 0x571ef0 and 0x573b30: in the middle of the plate's upper part.
+// In 0x571ef0 and 0x573b30: in the middle of the name plate above the drum.
 void LitbusBattle::placeName(int side, int language) {
     Text& text = nameText(side, language);
-    const Image& plate = *plates_[static_cast<size_t>(side)];
+    const Image& plate = *drumPlates_[static_cast<size_t>(side)];
     text.y = static_cast<int>(plate.place[0].y.value()) - text.textHeight() / 2 + 30;
     text.x = static_cast<int>(plate.place[0].x.value()) + 4;
 }
