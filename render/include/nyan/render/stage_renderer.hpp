@@ -85,9 +85,20 @@ public:
     // Renders a frame into framebuffer `target` (0 = the window) of size (width, height).
     // `overlay`: quads from a running FE script, drawn over the stage and under the message window.
     // `window`: the message window's own script output (art, buttons); replaces the reconstructed window art.
-    void render(const cs2::Stage& stage, uint64_t frame, int width, int height, GLuint target = 0,
+    // `at`: the frame, or with smooth motion a moment on the way to the next: then the story's pictures are
+    // where they are at that moment, and all else (quads, window, text, poses, particles) is the frame's.
+    // Such a picture is only shown: what the renderer keeps of the frames for later (a transition's start,
+    // thumbnails, a screen's wipe) is the frames' own, and settle() has to draw a frame shown by nothing
+    // else before the game goes on to where that may be wanted.
+    void render(const cs2::Stage& stage, cs2::Moment at, int width, int height, GLuint target = 0,
                 const std::vector<cs2::FesQuad>& overlay = {}, const std::vector<cs2::FesQuad>* window = nullptr,
                 const std::vector<cs2::FesQuad>* top = nullptr);
+    void settle(const cs2::Stage& stage, uint64_t frame, int width, int height, const std::vector<cs2::FesQuad>& overlay,
+                const std::vector<cs2::FesQuad>* window, const std::vector<cs2::FesQuad>* top);
+    // Whether an FE screen was over the stage in the last picture (each frame is kept then: lastFrame_).
+    bool hadOverlay() const { return !lastOverlay_.empty(); }
+    // The commit (Transition::id) the last picture was of.
+    uint64_t shownTransition() const { return lastTransitionId_; }
     // NVL pages: where the page's text ends (last line's top), relative to the text box; set by render().
     std::optional<std::pair<int32_t, int32_t>> novelTextEnd() const { return novelEnd_; }
     // `top`: engine screens over everything (the in-game options screen).
@@ -251,7 +262,7 @@ private:
     std::unique_ptr<LoadAhead<Picture>> picturesAhead_;  // the story's coming pictures (prepare)
     // The pictures a frame is about to draw that nobody has made yet, decoded side by side (after a
     // load, a jump or a skip a whole scene's come at once); texture() takes them from fetched_.
-    void fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
+    void fetch(const cs2::Stage& stage, cs2::Moment at, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
     std::map<std::string, Picture> fetched_;
     std::set<std::string> undrawn_;  // fetched once and not asked for, or not to be decoded: not fetched again
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
@@ -364,12 +375,12 @@ private:
     void planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1, float v1,
                    uint32_t argb, float alpha, float scale = 1, float ox = 0, float oy = 0);
     // The camera's part of a plane's transform (PlaneXform::camera).
-    void cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const;
-    PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, uint64_t frame) const;
+    void cameraXform(const cs2::Stage& stage, cs2::Moment at, PlaneXform& xf) const;
+    PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, cs2::Moment at) const;
     void flush();
     void bindGridIndices(size_t grids);
 
-    void drawScene(const cs2::Stage& stage, uint64_t frame);
+    void drawScene(const cs2::Stage& stage, cs2::Moment at);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
     struct PlaneItem {
         cs2::Layer layer;
@@ -382,10 +393,10 @@ private:
     void setBlendMode(uint8_t mode);
     uint8_t blendMode_ = 0;  // the mode setBlendMode last set
     // The plane's afterimage snapshots 0..steps() at a frame (cs2::AfterSnap), and a copy's transform.
-    void afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t frame, std::vector<cs2::AfterSnap>& out) const;
+    void afterSnaps(const cs2::Stage& stage, int32_t plane, cs2::Moment at, std::vector<cs2::AfterSnap>& out) const;
     static PlaneXform afterXform(const PlaneXform& like, const cs2::AfterDraw& d);
-    std::vector<cs2::AfterSnap> afterSnaps_;  // reused each frame
-    void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
+    std::vector<cs2::AfterSnap> afterSnaps_, afterWhole_;  // reused each frame
+    void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;
     // Each plane's own images; what of them lies in plane n's window w; a plane's in depth order.
@@ -393,38 +404,38 @@ private:
     std::vector<PlaneItem> windowItems(const cs2::Stage& stage, const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
                                        int32_t n, const std::array<int32_t, 4>& w) const;
     void sortByDepth(std::vector<PlaneItem>& items) const;
-    void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
+    void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
-    void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, uint64_t frame);
+    void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at);
     // The plane's images composed flat with its mask images applied (premultiplied, its first row at
     // v 1), and its size.
-    GLuint maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame,
+    GLuint maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at,
                          float& width, float& height);
     void drawPlaneContent(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, const PlaneXform& xf,
-                          uint64_t frame, bool clip = true);
+                          cs2::Moment at, bool clip = true);
     void drawRaster(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, const PlaneXform& xf,
-                    const cs2::Kx2Mesh& grid, const cs2::Raster& wave, uint64_t frame);
+                    const cs2::Kx2Mesh& grid, const cs2::Raster& wave, cs2::Moment at);
     // A mask image's texture and its screen rectangle (drawImage with `mask` set computes this
     // instead of drawing).
     struct ImageMask {
         GLuint tex = 0;
         Rect rect{};
     };
-    void drawImage(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale, float ox,
+    void drawImage(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale, float ox,
                    float oy, float shiftX = 0, float shiftY = 0, ImageMask* mask = nullptr);
-    void drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_t frame, const PlaneXform& plane, float scale,
+    void drawEmote(const cs2::StageImage& img, EmoteEntry& e, cs2::Moment at, const PlaneXform& plane, float scale,
                    float ox, float oy, float ax, float ay, float sx, float sy, float alpha);
     // A pose's images through `toScreen` (model space -> target), with blend modes and stencils.
     // toScreen takes a coordinate pair as floats or as fours of them and gives a pair of the same.
     template <class ToScreen>
     void emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
-    void drawEmoteFade(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale, float ox,
+    void drawEmoteFade(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale, float ox,
                        float oy, float ax, float ay, float sx, float sy, float alpha);
-    void composite(const cs2::Stage& stage, uint64_t frame);
+    void composite(const cs2::Stage& stage, cs2::Moment at);
     void drawCellFlip(const cs2::Transition& tr, float t);
     void drawPageFlip(const cs2::Transition& tr, float t);
-    void drawBreak(const cs2::Transition& tr, uint64_t elapsed);
+    void drawBreak(const cs2::Transition& tr, uint64_t elapsed, float part);
     void drawNovelPage(const cs2::MessageWindow& w, const cs2::WindowLayout& L, const Rect& area, const float sizes[5],
                        float lineHeight, float alpha);
     void drawUi(const cs2::Stage& stage, uint64_t frame);
@@ -566,6 +577,12 @@ private:
         GLuint stencil = 0;  // scene target only: plane shapes are stencilled
     };
     Target scene_, prev_, display_;
+    Target between_;  // display_'s part for a picture between two frames, which display_ never holds
+    const Target& composed(cs2::Moment at) const { return at.part > 0 ? between_ : display_; }
+    bool settling_ = false;  // settle(): the frame is drawn to be kept, not shown
+    Target settled_;         // where that goes, with an FE screen over the stage
+    int settledW_ = 0, settledH_ = 0;
+    static void sizeTarget(Target& t, int w, int h);  // made (again) at this size
     // The window's E-mote faces (banks from mplFaceFrom_), drawn among the window script's planes.
     Target faces_;
     bool facesOver_ = false;  // this frame has them there, not in the scene
@@ -600,7 +617,7 @@ private:
     bool haveLastFrame_ = false;
     uint64_t wipeStart_ = UINT64_MAX;
     bool wipeFromSnapshot_ = false;
-    void drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uint64_t frame, float vw, float vh);
+    void drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, cs2::Moment at, float vw, float vh);
     int surfaceW_ = 0, surfaceH_ = 0;
     uint64_t lastTransitionId_ = 0;
     // `wbreak`'s pieces (see drawBreak): each triangle's centre, its offset so far, velocity, spin

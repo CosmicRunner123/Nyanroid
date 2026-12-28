@@ -100,6 +100,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
 }
 
 void GameSession::systemRequest(int32_t n) {
+    settle();
     auto log = [&](const std::string& m) {
         if (game_->player().log) game_->player().log(m);
     };
@@ -212,6 +213,7 @@ void GameSession::step() {
     PhaseTimes::Scope timed(PhaseTimes::Step);
     using State = cs2::ScenePlayer::State;
     auto& p = game_->player();
+    if (owed_ && wholeNeeded()) settle();
     for (const auto& s : game_->windowScript().takeSends()) {
         if (s.code == 0xffff0003) systemRequest(s.b);
     }
@@ -324,16 +326,25 @@ void GameSession::step() {
     // is drawn. Running a click at once and auto after the tick (as before) drew a frame or two of
     // the new message under the last speaker.
     if (choicePending_ >= 0) {
+        settle();
         const auto index = static_cast<size_t>(std::exchange(choicePending_, -1));
         if (p.state() == State::Choice) p.choose(index);
     } else if (std::exchange(advancePending_, false)) {
+        settle();
         if (p.state() != State::Choice) p.advance();
     } else if (auto_ && !menuOpen && !game_->touchMode() && (p.state() == State::Input || p.state() == State::WaitKey) &&
                game_->autoDue()) {
+        settle();
         p.advance();
     }
     markInputTargets();
+    const bool missing = std::exchange(owed_, false);  // (from here on the stage is another frame's)
+    drawn_.reset();
     game_->tick();
+    if (missing && p.stage().transition.id != renderer_->shownTransition()) {
+        ++missedStarts_;
+        if (p.log) p.log("smooth motion: a transition starts from an earlier frame, at frame " + std::to_string(p.frame()));
+    }
     screenModes();
     // A pick on the game's own choice screen goes the same way as a click on our choice buttons.
     if (int32_t c = game_->takeChoice(); c >= 0 && p.state() == State::Choice) choose(static_cast<size_t>(c));
@@ -451,23 +462,80 @@ void GameSession::syncRenderer() {
 void GameSession::frame(int width, int height, GLuint target) {
     const double dt = refreshed(display_, clockNow());
     accumulator_ += dt;
-    int steps = framesDue(accumulator_, dt, 1 / 60.0, display_.period(), sinceStep_);
+    // Only a display faster than the game has refreshes between its frames. While pictures between them are
+    // shown the frames need not keep to the refreshes: the time itself is shown. Else they do, as without
+    // smooth motion (E-mote poses, the text and the menus go by the frames).
+    const double period = display_.period();
+    const bool faster = smooth_ && period > 0 && period < 0.97 / 60;
+    int steps = framesDue(accumulator_, dt, 1 / 60.0, faster && between_ > 0 && !game_->movie() ? 0 : period, sinceStep_);
     accumulator_ -= steps / 60.0;
     // After a stall (app in background, slow load) don't try to catch up.
     if (steps > 4) {
         steps = 4;
         accumulator_ = 0;
     }
+    if (steps > 1) settle();  // (what comes after the next frame is not foreseen)
     for (int i = 0; i < steps; ++i) step();
-    renderFrame(width, height, target);
+    // A refresh right on a frame is taken for one just after it (the margin is fitted): a motion's unrounded
+    // place there can be a pixel from the frame's own, and showing now one and now the other would shake.
+    if (faster) renderBetween(width, height, std::max(static_cast<float>(accumulator_ * 60), 1.0f / 64), target);
+    else renderFrame(width, height, target);
 }
 
-void GameSession::renderFrame(int width, int height, GLuint target) {
+void GameSession::renderFrame(int width, int height, GLuint target) { draw(width, height, target, 0); }
+
+void GameSession::renderBetween(int width, int height, float f, GLuint target) {
+    draw(width, height, target, f >= 1.0f / 64 && movesNow() ? std::min(f, 1.0f) : 0.0f);
+}
+
+bool GameSession::movesNow() const {
+    // While skipping, the story goes by in jumps; a movie and a menu that hides the story have nothing of it.
+    if (!smooth_ || game_->movie() || !game_->sceneRunning() || game_->menuHidesStory() || skipping()) return false;
+    const auto& p = game_->player();
+    return cs2::moves(p.screenHidesStory() ? p.stage().withoutPictures() : p.stage(), p.frame());
+}
+
+void GameSession::setSmoothMotion(bool on) {
+    if (!on) settle();
+    smooth_ = on;
+    between_ = 0;
+}
+
+// What the renderer keeps of a frame (a transition's start, a thumbnail, what a screen's wipe starts from) is the
+// frame's own picture: one that only pictures between it and the next showed is drawn now, unseen. It has to be
+// before the next tick: poses, particles and animations are no copies and move on with it.
+void GameSession::settle() {
+    if (!owed_ || game_->movie()) return;
+    draw(viewW_, viewH_, 0, 0, true);
+    owed_ = false;
+    drawn_ = game_->player().stage().transition.id;
+}
+
+// Whether the coming step may use the frame's picture, but for a click, a pick or auto, which step() sees to
+// itself. In doubt yes: it costs one more picture.
+bool GameSession::wholeNeeded() const {
+    const auto& p = game_->player();
+    return p.mayCommitNext() || skipping() || forceSkip_ || jumpPhase_ != JumpPhase::None || !game_->sceneRunning() ||
+           game_->movie() || game_->systemScreen() || game_->menuFading() || game_->loading() || game_->selectScreen() ||
+           game_->choiceScreenOpen() || game_->touchMode() || renderer_->hadOverlay();
+}
+
+void GameSession::draw(int width, int height, GLuint target, float part, bool settling) {
     struct Done {
         uint64_t frame;
-        ~Done() { PhaseTimes::frameDone(frame); }
-    } done{game_->player().frame()};  // after the scope below
+        bool shown;
+        ~Done() {
+            if (shown) PhaseTimes::frameDone(frame);
+        }
+    } done{game_->player().frame(), !settling};  // after the scope below
     PhaseTimes::Scope timed(PhaseTimes::Draw);
+    if (!settling) {
+        between_ = part;
+        const uint64_t id = game_->player().stage().transition.id;
+        if (part <= 0) drawn_ = id;
+        owed_ = drawn_ != id;
+        viewW_ = width, viewH_ = height;
+    }
     if (auto* mv = game_->movie()) {
         renderer_->renderMovie(mv->rgba().data(), mv->width(), mv->height(), mv->changed, width, height, target);
         mv->changed = false;
@@ -535,13 +603,15 @@ void GameSession::renderFrame(int width, int height, GLuint target) {
             choice = StageRenderer::windowBand(ws.drawSide(p.frame()), choice, INT32_MIN, INT32_MAX);
         renderer_->setDepthQuads(std::move(choice));
         renderer_->setWindowOrder(ws.order());
-        renderer_->render(stage, p.frame(), width, height, target, overlay, &window, &top);
+        if (settling) renderer_->settle(stage, p.frame(), width, height, overlay, &window, &top);
+        else renderer_->render(stage, {p.frame(), part}, width, height, target, overlay, &window, &top);
         if (auto end = renderer_->novelTextEnd()) ws.setTextEnd(end->first, end->second);
     } else {
         renderer_->setDepthQuads(std::move(choice));
-        renderer_->render(stage, p.frame(), width, height, target, overlay, nullptr, &top);
+        if (settling) renderer_->settle(stage, p.frame(), width, height, overlay, nullptr, &top);
+        else renderer_->render(stage, {p.frame(), part}, width, height, target, overlay, nullptr, &top);
     }
-    if (!jumping_) loadAhead();
+    if (!jumping_ && !settling) loadAhead();
 }
 
 void GameSession::loadAhead() {
@@ -563,6 +633,7 @@ std::optional<Session::Dialog> GameSession::dialog() {
 }
 
 void GameSession::answerDialog(bool ok, const std::string& valueUtf8) {
+    settle();
     if (auto* screen = activeScreen()) screen->answerDialog(ok, valueUtf8);
 }
 
@@ -624,6 +695,7 @@ void GameSession::applyPointer(float x, float y) {
 }
 
 void GameSession::mouseButton(int button, bool down, float x, float y) {
+    settle();
     if (!heldButtons_.empty()) {  // behind a held press: in order
         heldButtons_.push_back({button, down, x, y});
         return;
@@ -759,6 +831,7 @@ void scrollScreen(cs2::FesInstance& screen, const KeyMap& km, int code, bool mou
 }  // namespace
 
 void GameSession::wheel(int steps) {
+    settle();
     int code = steps > 0 ? KeyMap::WheelUp : KeyMap::WheelDown;
     if (auto* screen = activeScreen(); screen && screen != game_->selectScreen()) {
         for (int i = 0; i < std::abs(steps); ++i) scrollScreen(*screen, game_->keyMap(), code, true);
@@ -772,6 +845,7 @@ void GameSession::wheel(int steps) {
 }
 
 void GameSession::key(int vk, bool down) {
+    settle();
     const auto& km = game_->keyMap();
     const bool confirm = km.keySlot(KeyMap::Confirm, vk) != 0;
     const bool confirmPress = confirm && down && confirmKey_ != vk;
@@ -1044,6 +1118,7 @@ float GameSession::jumpFade() const {
 }
 
 void GameSession::captureThumbnail() {
+    settle();
     // A screen took the picture already (`_SYS_FEXSEL_CAPTURE`, before it fades itself out): the
     // save uses that one (sscript keeps it in m[0x84530], native 113).
     if (std::exchange(thumbnailHeld_, false)) return;
@@ -1090,6 +1165,7 @@ void GameSession::windowActive(bool active) {
 }
 
 void GameSession::suspend() {
+    settle();
     // Going to the background (Android) is the window losing the focus; a key held then may be let
     // go of unheard.
     windowActive(false);
@@ -1105,6 +1181,7 @@ void GameSession::suspend() {
 
 bool GameSession::returnToTitle() {
     if (!game_->sceneRunning()) return false;
+    settle();
     skipping_ = jumping_ = auto_ = false;
     jumpPhase_ = JumpPhase::None;
     captureThumbnail();
@@ -1133,6 +1210,7 @@ std::vector<std::string> GameSession::languages() const {
 }
 
 void GameSession::setLanguage(int index) {
+    settle();
     game_->setLanguage(index);
     game_->saveGlobal();
 }

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <map>
 #include <regex>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -662,6 +663,185 @@ int cmdPlay(const std::string& dir, const std::string& scene, uint64_t maxFrames
     return 0;
 }
 
+// NYAN_CS2_MOTION=1 (playall): how smooth motion's pictures between frames (Moment, moves()) sit between the story's
+// real frames. Each object's place, opacity, size and turn half way to the next frame, and just before it, against
+// where the next frame has it. Every change of a frame is counted once under "<object>.<what>-<why>": smooth (on its
+// way there), off (between, but not towards the real next frame), or why the frame is held: cut (new lines of the
+// scene ran: another stage), wrap (a loop starts again), quake, disp, flicker (turned by over 30 degrees a frame),
+// step (a change of a single frame), rounding (one unit: the frames' whole numbers) or held; "ahead" is a picture
+// between that moves where the next frame does not. Transitions are counted as "transition.<kind>". The evenness is
+// the two halves of a smooth step, their difference over their sum. NYAN_CS2_MOTION_LOG=<part of a kind> prints each.
+struct MotionCount {
+    using Values = std::array<float, 8>;  // x, y, opacity, scale x, y, turn, tilt x, y
+    struct Seen {
+        Values now{}, half{}, end{};
+        const char* why = "held";
+    };
+    std::map<std::string, Seen> was;  // by "plane 3", "cg 1", ...
+    uint64_t wasFrame = 0, wasId = 0;
+    std::string wasScene;
+    bool wasMoves = false;
+    uint64_t frames = 0, changing = 0, covered = 0, drawn = 0, idle = 0, steps = 0;
+    double uneven = 0, unevenMost = 0;
+    std::map<std::string, uint64_t> why, sceneMoves;
+
+    template <class Object>
+    static Values values(const Object& o, const Tween& sx, const Tween& sy, bool turns, Moment at) {
+        const MotionState m = evaluate(o.motions, at);
+        Values v{(m.hasPos ? m.x : o.x.at(at)) + m.dx, (m.hasPos ? m.y : o.y.at(at)) + m.dy, m.alpha(o.alpha, at), 1, 1, 0, 0, 0};
+        if (turns) {
+            v[3] = (m.setScaleX >= 0 ? m.setScaleX : sx.at(at) / 100.0f + m.addScaleX) * m.scaleX;
+            v[4] = (m.setScaleY >= 0 ? m.setScaleY : sy.at(at) / 100.0f + m.addScaleY) * m.scaleY;
+            v[5] = m.rotation, v[6] = m.rotX, v[7] = m.rotY;
+        }
+        return v;
+    }
+    template <class Object>
+    static const char* reason(const Object& o, uint64_t frame) {
+        const char* out = "held";
+        auto step = [&](const Tween& t) { return t.from != t.to && t.frames <= 1 && (t.start == frame || t.start == frame + 1); };
+        if (step(o.x) || step(o.y) || step(o.alpha)) out = "step";
+        for (const Motion& m : o.motions) {
+            if (!m.active(frame) && !m.active(frame + 1)) continue;
+            if (m.kind == Motion::Kind::Disp) out = "disp";
+            else if (m.kind == Motion::Kind::Path && m.a[0] == 0) out = "quake";
+            else if (m.kind == Motion::Kind::Rotate) out = "flicker";
+            else if (m.period <= 1 && m.kind != Motion::Kind::ScaleSaw) out = "step";
+        }
+        return out;
+    }
+    template <class Object>
+    static bool wraps(const Object& o, uint64_t frame) {
+        return std::any_of(o.motions.begin(), o.motions.end(), [&](const Motion& m) {
+            if (!m.loop || frame + 1 <= m.start) return false;
+            const uint64_t t = frame + 1 - m.start;
+            if (m.kind == Motion::Kind::ScaleSaw) {
+                return t % static_cast<uint64_t>(std::max(1.0f, m.a[4])) == 0 || t % static_cast<uint64_t>(std::max(1.0f, m.a[5])) == 0;
+            }
+            if (m.kind == Motion::Kind::Rotate) {
+                return std::any_of(m.a, m.a + 3, [&](float p) { return p != 0 && std::fmod(static_cast<float>(t), std::fabs(p)) < 1; });
+            }
+            if (m.kind == Motion::Kind::Path) return !m.keys.empty() && t % static_cast<uint64_t>(std::max(1.0f, m.keys.back()[0])) == 0;
+            return t % m.period == 0;
+        });
+    }
+
+    static std::map<std::string, Seen> look(const Stage& stage, uint64_t frame) {
+        std::map<std::string, Seen> out;
+        static const char* kLayers[] = {"bg", "cg", "eg", "fg", "fw", "bank"};
+        auto add = [&](const std::string& name, const auto& o, const Tween& sx, const Tween& sy, bool turns) {
+            Seen s;
+            s.now = values(o, sx, sy, turns, {frame});
+            s.half = values(o, sx, sy, turns, {frame, 0.5f});
+            s.end = values(o, sx, sy, turns, {frame, 0.999f});
+            s.why = reason(o, frame);
+            if (std::string_view(s.why) != "quake" && std::string_view(s.why) != "disp" && wraps(o, frame)) s.why = "wrap";
+            out[name] = s;
+        };
+        const Tween whole = Tween::constant(100);
+        for (const auto& [n, p] : stage.planes) {
+            if (n == kCameraPlane) add("camera", p, whole, whole, true);
+            else if (p.visible) add("plane " + std::to_string(n), p, whole, whole, true);
+        }
+        for (size_t l = 0; l < stage.layers.size(); ++l) {
+            for (const auto& [i, img] : stage.layers[l]) {
+                if (img.visible) add(kLayers[l] + (" " + std::to_string(i)), img, img.scaleX, img.scaleY, l == static_cast<size_t>(Layer::Mpl));
+            }
+        }
+        for (const auto& [i, p] : stage.particles) {
+            if (!p.effect) continue;
+            Seen s;
+            s.now[2] = p.alpha.at({frame}), s.half[2] = p.alpha.at({frame, 0.5f}), s.end[2] = p.alpha.at({frame, 0.999f});
+            out["particles " + std::to_string(i)] = s;
+        }
+        return out;
+    }
+
+    // After each tick (and each click's lines).
+    void frame(const ScenePlayer& player) {
+        const Stage& stage = player.stage();
+        const uint64_t now = player.frame();
+        auto seen = look(stage, now);
+        if (wasScene == player.sceneName() && now == wasFrame + 1) compare(seen, stage, player);
+        wasScene = player.sceneName();
+        was = std::move(seen);
+        wasFrame = now, wasId = stage.transition.id;
+        wasMoves = moves(stage, now);
+        const Transition& tr = stage.transition;
+        transition.clear();
+        if (tr.active(now)) {
+            static const char* kKinds[] = {"cut", "fade", "wipe", "mosaic", "pageflip", "break", "fademosaic", "cellflip"};
+            transition = std::string(kKinds[static_cast<size_t>(tr.kind)]) + (tr.plane >= 0 ? ".plane" : "") +
+                         (tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic ? "-smooth" : "-held");
+        }
+    }
+    std::string transition;
+
+    void compare(const std::map<std::string, Seen>& next, const Stage& stage, const ScenePlayer& player) {
+        ++frames;
+        std::set<std::string> kinds;
+        const bool cut = stage.transition.id != wasId;
+        if (!transition.empty()) kinds.insert("transition." + transition);
+        static const char* const kWhat[] = {"move", "move", "fade", "scale", "scale", "turn", "turn", "turn"};
+        static constexpr float kUnit[] = {1.01f, 1.01f, 1.01f, 0.0101f, 0.0101f, 0.01f, 0.01f, 0.01f};
+        bool anyBetween = !transition.empty() && transition.ends_with("smooth");
+        for (const auto& [name, a] : was) {
+            const auto it = next.find(name);
+            const std::string kind = name.substr(0, name.find(' '));
+            for (size_t i = 0; i < a.now.size(); ++i) {
+                anyBetween = anyBetween || a.half[i] != a.now[i];
+                if (it == next.end()) continue;  // gone or hidden: a cut
+                const float real = it->second.now[i] - a.now[i], half = a.half[i] - a.now[i], end = a.end[i] - a.now[i];
+                if (real == 0 && half == 0) continue;
+                const float off = std::fabs(end - real);
+                std::string w;
+                if (half != 0 && off <= std::max(kUnit[i], 0.1f * std::fabs(real))) {
+                    // (A step the whole numbers of the frames show unevenly is no measure of one.)
+                    w = "smooth";
+                    if (std::fabs(real) > 4 * kUnit[i]) {
+                        const double u = std::fabs(real - 2 * half) / std::fabs(real);
+                        ++steps, uneven += u, unevenMost = std::max(unevenMost, u);
+                    }
+                } else if (cut) w = "cut";
+                else if (std::string_view(a.why) == "wrap") w = "wrap";
+                else if (half != 0) w = real == 0 ? "ahead" : "off";
+                else if (std::fabs(real) <= kUnit[i]) w = "rounding";
+                else w = a.why;
+                const std::string key = kind + "." + kWhat[i] + "-" + w;
+                kinds.insert(key);
+                static const char* log = std::getenv("NYAN_CS2_MOTION_LOG");
+                if (log && key.find(log) != std::string::npos)
+                    std::printf("motion %s %s at %llu: %g by %g, half %g, end %g\n", player.sceneName().c_str(), (name + " " + key).c_str(),
+                                static_cast<unsigned long long>(wasFrame), static_cast<double>(a.now[i]), static_cast<double>(real),
+                                static_cast<double>(half), static_cast<double>(end));
+            }
+        }
+        bool any = false, all = true;
+        for (const std::string& k : kinds) {
+            ++why[k];
+            if (k.ends_with("-cut") || k.ends_with("-rounding") || k.ends_with("-ahead")) continue;
+            any = true, all = all && k.ends_with("-smooth");
+        }
+        if (any) ++changing, covered += all;
+        if (wasMoves) ++drawn, ++sceneMoves[player.sceneName()];
+        // Something the count sees between the frames that moves() does not: such frames would be shown whole.
+        if (anyBetween && !wasMoves) ++idle;
+    }
+
+    void print() const {
+        const auto n = [](uint64_t v) { return static_cast<unsigned long long>(v); };
+        std::printf("== motion: %llu frames, %llu with motion: %llu all of it smooth, %llu not; pictures between drawn for %llu, missed for %llu\n",
+                    n(frames), n(changing), n(covered), n(changing - covered), n(drawn), n(idle));
+        std::printf("==   %llu steps: their halves %.2f %% apart on average, %.0f %% at most\n", n(steps),
+                    steps ? 100 * uneven / static_cast<double>(steps) : 0, 100 * unevenMost);
+        for (const auto& [k, v] : why) std::printf("==   %-32s %llu\n", k.c_str(), n(v));
+        std::vector<std::pair<uint64_t, std::string>> most;
+        for (const auto& [k, v] : sceneMoves) most.push_back({v, k});
+        std::sort(most.rbegin(), most.rend());
+        for (size_t i = 0; i < most.size() && i < 8; ++i) std::printf("==   most motion: %s %llu\n", most[i].second.c_str(), n(most[i].first));
+    }
+};
+
 int cmdPlayAll(const std::string& dir) {
     // Through the game, so scenes see its configuration (vram.xml layout, language).
     Game game(std::make_unique<DirectoryGameFolder>(dir), nullptr);
@@ -673,6 +853,8 @@ int cmdPlayAll(const std::string& dir) {
     const bool atTrace = std::getenv("NYAN_AT_TRACE") != nullptr;  // the `@` trace (ScenePlayer::traceAt)
     const bool playTrace = std::getenv("NYAN_PLAYALL_TRACE") != nullptr;
     const bool unhandledTrace = std::getenv("NYAN_PLAYALL_UNHANDLED") != nullptr;
+    const bool countMotion = std::getenv("NYAN_CS2_MOTION") != nullptr;
+    MotionCount motion;
     player.log = [&](const std::string& m) {
         if (playTrace) std::printf("[%7llu] %s\n", static_cast<unsigned long long>(player.frame()), m.c_str());
         if (atTrace && m.starts_with("at ")) std::printf("%s\n", m.c_str());
@@ -695,6 +877,7 @@ int cmdPlayAll(const std::string& dir) {
             while (player.state() != ScenePlayer::State::Ended && player.sceneName() == scene &&
                    player.frame() < limit) {
                 player.tick();
+                if (countMotion) motion.frame(player);
                 player.takeMedia();
                 if (player.state() == ScenePlayer::State::Input || player.state() == ScenePlayer::State::WaitKey) player.advance();
                 if (player.state() == ScenePlayer::State::Movie) player.movieFinished();
@@ -773,6 +956,7 @@ int cmdPlayAll(const std::string& dir) {
     std::printf("Ran %zu scenes, %zu stuck, %zu errors\n", scenes, stuck, errors.size());
     for (size_t i = 0; i < errors.size() && (i < 60 || std::getenv("NYAN_PLAYALL_MISSING")); ++i) std::printf("  %s\n", errors[i].c_str());
     printDiagnostics(player);
+    if (countMotion) motion.print();
     return 0;
 }
 

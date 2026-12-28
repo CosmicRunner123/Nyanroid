@@ -219,6 +219,10 @@ public:
     State state() const { return state_; }
     const Stage& stage() const { return shown_; }
     uint64_t frame() const { return frame_; }
+    // Whether the next tick may run lines of the scene, and so put up another stage (Transition::id), an
+    // input's advance() apart. In doubt yes. For smooth motion: the frame up now is what a transition
+    // starts from, so it has to be drawn then even where only pictures between frames were shown.
+    bool mayCommitNext() const;
     const std::string& sceneName() const { return sceneName_; }
     // `sysbtn` switches by window button slot (see WindowScript::Availability::buttons).
     const std::array<bool, 17>& systemButtons() const { return sysButtons_; }
@@ -705,7 +709,8 @@ private:
     Motion pathKeys(const std::vector<std::string>& args, size_t from, bool spline, bool loop, float curX, float curY);
     void unhandled(const std::string& what);
     void missing(const std::string& asset);
-    bool animationsDone() const;
+    bool animationsDone() const { return animationsDone(frame_); }
+    bool animationsDone(uint64_t at) const;
     bool windowDrawing() const;     // MES_ISDRAW: the window's fade or text still coming
     void setSkipFlag(bool on, const char* why);  // NYAN_SKIP_TRACE logs it
     void finishWindowDrawing();     // MES_DRAW / MES_SKIP

@@ -122,7 +122,7 @@ struct StageRendererTest {
     static std::pair<float, float> planePoint(StageRenderer& r, const cs2::Plane& p, float x, float y, uint64_t frame) {
         cs2::Stage stage;
         stage.planes[1] = p;
-        const auto v = r.planeXform(stage, 1, frame).apply(x, y);
+        const auto v = r.planeXform(stage, 1, cs2::Moment{frame}).apply(x, y);
         return {v.x, v.y};
     }
     // The 1 / w the plane's shader works out where a point shows, and the engine's: 1000 / (1000 - z).
@@ -130,7 +130,7 @@ struct StageRendererTest {
         cs2::Stage stage;
         stage.planes[1] = p;
         stage.planes[cs2::kCameraPlane] = camera;
-        const auto xf = r.planeXform(stage, 1, 0);
+        const auto xf = r.planeXform(stage, 1, cs2::Moment{});
         const auto v = xf.apply(x, y);
         const auto [a, b, c] = xf.rhw();
         const float z = (x - xf.baseX) * xf.scaleX * xf.m02 + (y - xf.baseY) * xf.scaleY * xf.m12 + xf.posZ * xf.m22;
@@ -158,7 +158,7 @@ struct StageRendererTest {
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         r.begin(width, height);
-        r.drawPlane(stage, 1, {{cs2::Layer::Cg, 0, &img, 0, 0}}, 0);
+        r.drawPlane(stage, 1, {{cs2::Layer::Cg, 0, &img, 0, 0}}, cs2::Moment{});
         r.flush();
         const auto [first, second, unused] = basePixels(r, a, b, a);
         return {first, second};
@@ -1293,6 +1293,129 @@ void testIgSmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion of a CatSystem2 story, on a made-up scene of colour planes: moves, a loop, transitions
+// begun in the middle of motion, a plane's fade, afterimages. Off, whole frames with pictures between
+// them, and pictures between alone must agree on every frame, and the live path moves evenly.
+void testStorySmooth(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-story-smooth-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {
+             "pl 2 $ff40c080 200 100", "pl 2 base 0 0", "pl 2 pos 100 100", "wait 5",
+             // A slide, and a new picture faded in while it goes on; one more over that fade.
+             "pl 2 move 60 600 60", "wait 15",
+             "pl 3 $ffc04010 300 300", "pl 3 base 0 0", "pl 3 pos 500 150", "rdraw 20", "wait 12",
+             "pl 4 $ff2040f0 150 400", "pl 4 base 0 0", "pl 4 pos 60 40", "rdraw 9", "wait 40",
+             // Loops, a plane's own fade, a cut while they run.
+             "pl 3 mcmove 50 300 200", "pl 4 fade 30 255 40", "wait 24", "pl 5 $ff909090 90 90", "pl 5 base 0 0", "pl 5 pos 700 60", "wait 17",
+             "pl 3 stop", "pl 2 mcshake 40 60 0 6", "rwmos 16 40", "wait 25", "pl 2 stop", "wbreak 30 64 64", "wait 11", "pl 5 $ffffffff 400 90", "pl 5 base 0 0", "draw 20 5", "wait 30",
+             // Afterimages of a plane that stops.
+             "pl 5 after 4 2", "pl 5 move 20 500 100", "wait 60", "rpflip 30", "pl 2 $ff801080 500 500", "pl 2 base 0 0", "wait 40"})
+        lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({{"start.cst", cstFile(lines)}});
+    constexpr int kW = 320, kH = 180;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto open = [&](bool smooth) {
+        Session::Options o;
+        o.fallbackFont = font;
+        auto s = std::make_unique<GameSession>(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        s->setSmoothMotion(smooth);
+        return s;
+    };
+    const auto pixels = [&] {
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    const auto shown = [&](GameSession& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        return pixels();
+    };
+    {
+        std::vector<std::unique_ptr<GameSession>> alone;
+        for (int k = 0; k < 7; ++k) alone.push_back(open(true));
+        auto both = open(true), off = open(false);
+        int moved = 0, wrong = 0, mixes = 0;
+        for (int f = 0; f < 350; ++f) {
+            // The dice of the pieces (`wbreak`) are the same for each.
+            auto step = [&](GameSession& s) {
+                nyan::cs2::fixRandomSeed(static_cast<uint32_t>(f));
+                s.step();
+            };
+            step(*off), step(*both);
+            const nyan::Bytes frame = shown(*off, 0.5f);  // (off: always the frame itself)
+            wrong += shown(*both, 0) != frame;
+            const nyan::Bytes mix = shown(*both, 0.5f);
+            moved += mix != frame;
+            wrong += shown(*both, 0) != frame;
+            // Sessions that draw between frames alone, but for every seventh frame, each another.
+            for (size_t k = 0; k < alone.size(); ++k) {
+                step(*alone[k]);
+                if (static_cast<size_t>(f) % 7 == k) wrong += shown(*alone[k], 0) != frame;
+                else mixes += shown(*alone[k], 0.5f) != mix;
+            }
+            if (f % 50 == 20) {
+                both->setSmoothMotion(false);
+                wrong += shown(*both, 0.5f) != frame;
+                both->setSmoothMotion(true);
+                wrong += shown(*both, 0.5f) != mix;
+            }
+        }
+        CHECK_EQ(wrong, 0);
+        CHECK_EQ(mixes, 0);
+        CHECK(moved > 200);
+        for (const auto& s : alone) CHECK_EQ(s->missedStarts(), uint64_t{0});
+        CHECK_EQ(off->game().player().frame(), alone[0]->game().player().frame());
+    }
+    // The live path: on faster displays the slide goes evenly, one that is not faster shows the frames.
+    for (const double rate : {60.0, 90.0, 120.0, 144.0, 165.0}) {
+        auto s = open(true);
+        Session::Time now = std::chrono::steady_clock::now();
+        s->setClock([&] { return now; });
+        std::vector<double> at;
+        double last = 0;
+        int back = 0, whole = 0, inSlide = 0;
+        for (int i = 0; i < static_cast<int>(rate * 6); ++i) {
+            now += std::chrono::nanoseconds(static_cast<int64_t>(1e9 / rate));
+            s->frame(kW, kH, fbo);
+            back += s->shownFrame() < last;
+            last = s->shownFrame();
+            const auto& planes = s->game().player().stage().planes;
+            const auto it = planes.find(2);
+            const auto n = s->game().player().frame();
+            if (it == planes.end() || !it->second.x.moves(n) || n < it->second.x.start + 2) continue;
+            ++inSlide;
+            whole += s->shownFrame() == static_cast<double>(n);
+            at.push_back(s->shownFrame());
+        }
+        CHECK_EQ(back, 0);
+        CHECK(inSlide > static_cast<int>(rate * 0.8));
+        CHECK_EQ(whole, rate > 61 ? 0 : inSlide);
+        double most = 0;
+        for (size_t i = 1; i < at.size(); ++i) most = std::max(most, std::fabs((at[i] - at[i - 1]) * rate / 60 - 1));
+        CHECK(most < 0.1);
+        CHECK_EQ(s->missedStarts(), uint64_t{0});
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // Smooth motion on the Diesel renderer (drawBetween), on made-up lists: a white bar slides under a
 // live capture of it, a capture of that capture, a mask and a copied target. Each shows the bar where
 // the picture between has it, and what draw() keeps (its picture, captures, targets) is untouched.
@@ -1476,6 +1599,7 @@ int main() {
         testStoryModes(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();
     }
     SDL_GL_DestroyContext(ctx);

@@ -7704,6 +7704,112 @@ void testLoadAhead() {
     CHECK_EQ(slow.value_or(""), std::string("9"));
 }
 
+// Smooth motion: a motion between two frames (Moment). At part 0 it is the frame's own; past it, it is on the
+// way to the next frame, evenly, and what jumps from one frame to the next stays.
+void testMoments() {
+    using namespace nyan::cs2;
+    using K = Motion::Kind;
+    auto motion = [](K kind, bool loop, uint32_t period, std::initializer_list<float> a, std::vector<std::array<float, 3>> keys = {}) {
+        Motion m;
+        m.kind = kind, m.loop = loop, m.start = 10, m.period = period, m.keys = std::move(keys);
+        std::copy(a.begin(), a.end(), m.a);
+        return m;
+    };
+    auto values = [](const Motion& m, Moment at) {
+        const MotionState s = evaluate({m}, at);
+        return std::array<float, 10>{s.hasPos ? s.x : s.dx, s.hasPos ? s.y : s.dy, s.scaleX, s.scaleY, s.addScaleX, s.rotation,
+                                     s.rotX,                s.setScaleX,           s.setScaleY, s.alpha(Tween::constant(255), at)};
+    };
+    struct Case {
+        const char* name;
+        Motion m;
+        float most;                     // the largest step from one frame to the next that is motion
+        std::vector<uint64_t> jumps{};  // frames after which it jumps
+        bool still = false;             // nothing between frames
+    };
+    const std::vector<Case> cases = {
+        {"move", motion(K::Move, true, 40, {0, 0, 200, 100}), 6, {49, 89}},
+        {"arc", motion(K::Arc, true, 60, {0, 360, 50, 80}), 9},
+        {"scalecos", motion(K::ScaleCos, true, 60, {100, 100, 150, 130}), 0.1f},
+        {"turn", motion(K::Rotate, true, 1, {60, 0, 0}), 7, {69}},
+        {"flicker", motion(K::Rotate, true, 1, {6, 0, 0}), 0, {}, true},
+        {"shake", motion(K::Shake, true, 40, {30, 0, 8, 0}), 13},
+        {"jolt", motion(K::Shake, false, 7, {30, 10, 5, 0}), 60},
+        {"settle", motion(K::Settle, false, 30, {1.5f, 1.5f, 30, 0, 0, 3}), 3},
+        {"spline", motion(K::Path, false, 60, {1, 0, 0, 0, 0, 0}, {{20, 100, 0}, {40, 50, 90}, {60, 0, 0}}), 12},
+        {"quake", motion(K::Path, true, 12, {0, 0, 0, 0}, {{4, 10, 0}, {4, -10, 0}, {4, 0, 0}}), 0, {}, true},
+        {"pendulum", motion(K::Pendulum, true, 40, {40, 20}), 5},
+        {"saw", motion(K::ScaleSaw, true, 40, {100, 100, 200, 200, 40, 40}), 0.03f, {49, 89}},
+        {"fade", motion(K::Fade, true, 30, {0, 255, 10}), 18},
+        {"addpos", motion(K::AddPos, false, 30, {90, -30, 0, 0, 0, 1}), 6},
+        {"cfade", motion(K::CFade, true, 30, {}, {{0, 255, 0}, {0, 255, 0}, {0, 255, 0}, {40, 200, 0}}), 12},
+        {"disp", motion(K::Disp, true, 20, {}, {{10, 0, 0}, {10, 0, 0}}), 0, {}, true},
+    };
+    for (const Case& c : cases) {
+        int wrong = 0, moved = 0;
+        for (uint64_t n = 10; n < 95; ++n) {
+            const auto a = values(c.m, {n}), b = values(c.m, {n + 1}), mid = values(c.m, {n, 0.5f}), end = values(c.m, {n, 0.999f});
+            const bool jump = std::find(c.jumps.begin(), c.jumps.end(), n) != c.jumps.end();
+            for (size_t i = 0; i < a.size(); ++i) {
+                moved += mid[i] != a[i];
+                if (c.still) {
+                    wrong += mid[i] != a[i] || end[i] != a[i];
+                } else if (jump) {
+                    // On the way it was going, not back to where the next lap starts.
+                    const float before = values(c.m, {n - 1})[i];
+                    wrong += std::fabs(end[i] - a[i]) > c.most || (end[i] - a[i]) * (a[i] - before) < 0;
+                } else {
+                    const float step = std::fabs(b[i] - a[i]);
+                    wrong += step > c.most || std::fabs(end[i] - b[i]) > 0.02f * c.most + 0.6f * (i == 9);
+                    wrong += std::fabs(mid[i] - 0.5f * (a[i] + b[i])) > 0.13f * c.most + 0.6f * (i == 9);
+                }
+            }
+        }
+        if (wrong) std::printf("moments: %s\n", c.name);
+        CHECK_EQ(wrong, 0);
+        CHECK_EQ(moved == 0, c.still);
+    }
+    // Tweens: the engine's whole numbers at the frames, the way itself between them; a change made at once
+    // or in one frame jumps.
+    const Tween slow{0, 10, 100, 40, 0};
+    CHECK_EQ(slow.at({103}), 0.0f);
+    CHECK_EQ(slow.at({103, 0.5f}), 0.875f);
+    CHECK_EQ(slow.at({99, 0.5f}), 0.0f);
+    CHECK_EQ(slow.at({140, 0.5f}), 10.0f);
+    CHECK_EQ((Tween{0, 10, 100, 1, 0}.at({100, 0.5f})), static_cast<float>(Tween{0, 10, 100, 1, 0}.value(100)));
+    CHECK_EQ((Tween{0, 10, 100, 0, 0}.at({99, 0.9f})), 0.0f + static_cast<float>(Tween{0, 10, 100, 0, 0}.value(99)));
+    const Tween peak{0, 100, 0, 5, 4};  // there and back: no peak the frames do not have
+    for (uint64_t n = 0; n < 5; ++n) CHECK_EQ(peak.at({n, 0.5f}) <= 81.0f, true);
+    // A `raster fade` that changes the wave's length keeps the wave still between frames.
+    Raster wave;
+    wave.dir = 0, wave.amplitude = 20, wave.fromAmplitude = 0, wave.cycle = wave.fromCycle = 100, wave.fadeStart = 0, wave.fadeFrames = 10;
+    CHECK_EQ(wave.at(Moment{4, 0.5f}).amplitude, 9.0f);
+    wave.cycle = 50;
+    CHECK_EQ(wave.at(Moment{4, 0.5f}).amplitude, wave.at(4).amplitude);
+    // What makes a picture between worth drawing.
+    Stage stage;
+    CHECK_EQ(moves(stage, 50), false);
+    Plane& p = stage.planes[1];
+    p.x = {0, 100, 40, 20, 0};
+    CHECK_EQ(moves(stage, 39), false);
+    CHECK_EQ(moves(stage, 40), true);
+    CHECK_EQ(moves(stage, 59), true);
+    CHECK_EQ(moves(stage, 60), false);
+    p.after.count = 3;
+    CHECK_EQ(moves(stage, 60), true);
+    CHECK_EQ(moves(stage, 60 + static_cast<uint64_t>(p.after.steps())), false);
+    p = Plane{};
+    p.motions = {motion(K::Disp, true, 20, {}, {{10, 0, 0}, {10, 0, 0}})};
+    CHECK_EQ(moves(stage, 50), false);
+    p.motions = {motion(K::Shake, true, 40, {30, 0, 8, 0})};
+    CHECK_EQ(moves(stage, 50), true);
+    p.motions.clear();
+    stage.transition.kind = Transition::Kind::Fade;
+    stage.transition.start = 100, stage.transition.frames = 10;
+    CHECK_EQ(moves(stage, 109), true);
+    CHECK_EQ(moves(stage, 110), false);
+}
+
 int main() {
     testAnm();
     testFontStyle();
@@ -7774,6 +7880,7 @@ int main() {
     testSArrow();
     testCFadeMotion();
     testDispMotion();
+    testMoments();
     testImageMode();
     testKcsNativeCalls();
     testParticleOrder();

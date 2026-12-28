@@ -32,6 +32,17 @@ public:
     void renderFrame(int width, int height, GLuint target = 0) override;
     uint64_t frameNumber() const override { return game_->player().frame(); }
 
+    // Smooth motion: the story's pictures, planes and transitions at the moment itself (cs2::Moment), all
+    // else as at the frame. Presentation only: the steps, and all that is kept of the frames, are the same
+    // with it on or off.
+    bool supportsSmoothMotion() const override { return true; }
+    bool smoothMotion() const override { return smooth_; }
+    void setSmoothMotion(bool on) override;
+    void renderBetween(int width, int height, float f, GLuint target = 0) override;
+    double shownFrame() const override { return static_cast<double>(frameNumber()) + between_; }
+    // Commits whose start picture was not there when they came, for tests: none are known.
+    uint64_t missedStarts() const { return missedStarts_; }
+
     // Input goes through the game's own key bindings (startup.xml KEYCUSTOMIZE).
     void pointerMove(float x, float y) override;
     const Cursor* cursor() override;
@@ -156,6 +167,18 @@ private:
     DisplayClock display_;
     int sinceStep_ = 0;  // framesDue's
     double accumulator_ = 0;
+    // Smooth motion: on; how far past the frame the last picture was (0: the frame itself); `owed_`: the
+    // frame up now has only been shown by pictures between it and the next (settle); `drawn_`: the commit
+    // it was drawn whole of since the last step.
+    bool smooth_ = false, owed_ = false;
+    std::optional<uint64_t> drawn_;
+    float between_ = 0;
+    int viewW_ = 0, viewH_ = 0;  // the last picture's size
+    uint64_t missedStarts_ = 0;
+    bool movesNow() const;
+    void draw(int width, int height, GLuint target, float part, bool settling = false);
+    void settle();
+    bool wholeNeeded() const;
     uint64_t preparedSerial_ = 0;  // the list loadAhead last gave the renderer
     void loadAhead();
 };

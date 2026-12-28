@@ -1450,34 +1450,46 @@ void ScenePlayer::skipEmotes() {
     }
 }
 
-bool ScenePlayer::animationsDone() const {
+bool ScenePlayer::animationsDone(uint64_t at) const {
     // A bare `wait` (sscript's code -1, checked each frame at 0x08963e): a transition still up
     // (0x0bce46), or a slot with a group-0 motion running (0x08de04: native 310 with group 0). The
     // mc* (looping) and m2* motions are group 1 and do not hold it: Cyanotype pans its background
     // with `m2move 1800` and goes on at once.
-    if (shown_.transition.active(frame_)) return false;
-    if (!shown_.window.alpha.done(frame_)) return false;
+    if (shown_.transition.active(at)) return false;
+    if (!shown_.window.alpha.done(at)) return false;
     auto oneShotRunning = [&](const std::vector<Motion>& ms) {
         for (const auto& m : ms) {
-            if (!m.loop && m.group == 0 && m.active(frame_)) return true;
+            if (!m.loop && m.group == 0 && m.active(at)) return true;
         }
         return false;
     };
     for (const auto& layer : shown_.layers) {
         for (const auto& [i, img] : layer) {
-            if (img.posGroup == 0 && (!img.x.done(frame_) || !img.y.done(frame_))) return false;
-            if (img.alphaGroup == 0 && !img.alpha.done(frame_)) return false;
-            if (img.scaleGroup == 0 && !img.scaleX.done(frame_)) return false;
+            if (img.posGroup == 0 && (!img.x.done(at) || !img.y.done(at))) return false;
+            if (img.alphaGroup == 0 && !img.alpha.done(at)) return false;
+            if (img.scaleGroup == 0 && !img.scaleX.done(at)) return false;
             if (oneShotRunning(img.motions)) return false;
         }
     }
     for (const auto& [i, p] : shown_.planes) {
         auto group = [&](size_t v) { return p.valueMotions[v].set ? p.valueMotions[v].group : 0; };
-        if (group(0) == 0 && (!p.x.done(frame_) || !p.y.done(frame_))) return false;
-        if (group(1) == 0 && !p.alpha.done(frame_)) return false;
+        if (group(0) == 0 && (!p.x.done(at) || !p.y.done(at))) return false;
+        if (group(1) == 0 && !p.alpha.done(at)) return false;
         if (oneShotRunning(p.motions)) return false;
     }
     return true;
+}
+
+bool ScenePlayer::mayCommitNext() const {
+    if (skipFlag_ || rerunAt_ || overlay_ || sceneAuto()) return true;
+    switch (state_) {
+    case State::Input:
+    case State::WaitKey:
+    case State::Choice: return false;  // until a click or a pick
+    case State::WaitFrames: return frame_ + 1 >= waitUntil_;
+    case State::WaitAnimation: return animationsDone(frame_ + 1);
+    default: return true;
+    }
 }
 
 void ScenePlayer::commit() {

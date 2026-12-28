@@ -35,6 +35,18 @@ enum class Layer : uint8_t { Bg, Cg, Eg, Fg, Fw, Mpl };
 constexpr size_t kLayerCount = 6;
 const char* toString(Layer layer);
 
+// A moment to draw the stage at: a frame of the game, or with smooth motion a part of the way from it to
+// the next. What the engine works out from its frame count is worked out for the time between as well.
+// At part 0 everything is the engine's own, bit for bit; past it values are left unrounded, and what
+// jumps from one frame to the next (a new picture, a loop's wrap, a hold's end) stays as at the frame.
+// Not the engine's: the rules for part > 0 are fitted.
+struct Moment {
+    uint64_t frame = 0;
+    float part = 0;  // 0 .. 1 towards the next frame
+    Moment before(uint64_t frames) const { return {frame - frames, part}; }
+    Moment whole() const { return {frame, 0}; }
+};
+
 // Linear interpolation of a value over a number of frames.
 struct Tween {
     int32_t from = 0;
@@ -48,6 +60,11 @@ struct Tween {
     uint8_t ease = 0;
 
     int32_t value(uint64_t now) const;
+    // The same at a moment: between frames not cut to a whole number. A change made at once, or in a
+    // single frame, jumps as it does from frame to frame.
+    float at(Moment m) const;
+    // Whether it changes on the way from this frame to the next, jumps left out.
+    bool moves(uint64_t now) const { return frames > 1 && from != to && now >= start && now < start + frames; }
     bool done(uint64_t now) const { return now >= start + frames; }
     static Tween constant(int32_t v) { return {v, v, 0, 0}; }
 };
@@ -100,7 +117,8 @@ struct Motion {
     uint8_t group = 0;
     bool marked = false;
     // 0..1 progress through the current cycle.
-    float phase(uint64_t now) const;
+    float phase(uint64_t now) const { return phase(Moment{now}); }
+    float phase(Moment m) const;
 };
 
 // The engine's default draw depth (base z) of an image slot or a plane (sscript.kcs); lower is
@@ -143,12 +161,19 @@ struct MotionState {
     // mcscale sets the scale outright (percent / 100); negative: not set.
     float setScaleX = -1, setScaleY = -1;
     int32_t setAlpha = -1;  // mcfade sets the opacity outright (0..255); negative: not set
+    float fineAlpha = -1;   // the same between two frames, not rounded
+    // The opacity it leaves an object of its own opacity `own` with, 0 .. 255.
+    float alpha(const Tween& own, Moment m) const {
+        if (setAlpha >= 0) return m.part > 0 ? fineAlpha : static_cast<float>(setAlpha);
+        return std::clamp(own.at(m), 0.0f, 255.0f);
+    }
     int32_t setVisible = -1;  // mcdisp sets the display flag (0 / 1); negative: not set
     // mccfade sets the colour outright (0xAARRGGBB; its alpha also goes to setAlpha).
     bool hasColor = false;
     uint32_t color = 0xFFFFFFFF;
 };
-MotionState evaluate(const std::vector<Motion>& motions, uint64_t now);
+MotionState evaluate(const std::vector<Motion>& motions, Moment m);
+inline MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) { return evaluate(motions, Moment{now}); }
 // Tween::ease's curves over progress p (0..1): 0 linear (motMove, motScale), 1 eases out (motAMove1,
 // motAScale1), 2 eases in (motAMove2), 3 in and out (motAMove3).
 float easeCurve(float p, int ease);
@@ -381,6 +406,16 @@ struct Raster {
         r.amplitude = fromAmplitude + (amplitude - fromAmplitude) * t;
         r.cycle = fromCycle + (cycle - fromCycle) * t;
         r.speed = fromSpeed + (speed - fromSpeed) * t;
+        return r;
+    }
+    // Between frames. (While a `raster fade` changes the wave's length its place jumps about from frame
+    // to frame, the whole cycles taken off being another number each time: held.)
+    bool held(uint64_t frame) const { return frame < fadeStart + fadeFrames && fromCycle != cycle; }
+    Raster at(Moment m) const {
+        Raster r = at(m.frame);
+        if (m.part <= 0 || held(m.frame) || m.frame < fadeStart) return r;
+        const float next = at(m.frame + 1).amplitude;
+        r.amplitude += (next - r.amplitude) * m.part;
         return r;
     }
 };
@@ -680,5 +715,11 @@ struct Stage {
         return s;
     }
 };
+
+// Whether anything smooth motion shows between frames changes on the way from this frame to the next:
+// a picture, plane, camera or E-mote bank on a motion, a fade, a transition, afterimages catching up, a
+// raster wave. (E-mote poses, particles, animations, videos, the window and the FE screens keep the
+// game's frames.) In doubt it says yes: the picture between is then the frame's own.
+bool moves(const Stage& stage, uint64_t frame);
 
 }  // namespace nyan::cs2
