@@ -73,7 +73,7 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsByLanguage = true;
         r.arrowsDown = {99, 0x68, 99};
         break;
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+    case LucaGame::LittleBusters:  // not asked: its window has EarlyMessageLook
     case LucaGame::Unknown: break;
     }
     return r;

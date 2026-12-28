@@ -24,6 +24,7 @@
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/ev_scroll.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -509,6 +510,7 @@ bool EarlyMessageWin::menusOfStanding(bool back, bool restoring, int keyword) {
             engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
         return true;
     }
+    engine_.languageIndicator().nextLanguage();
     // (With Alt and a key that the game doesn't name, the exe changes to another font here, 0x4aba91; its settings do the same.)
     return false;
 }

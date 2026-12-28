@@ -485,7 +485,8 @@ void OptionsMenu::frameStartSecond() {
     input.mouseGestures = o.gestures != 0;
     input.swipeSkips = o.skipAll;
     input.swipeDirection = o.dragReversed;
-    input.wheelTurnsPages = (engine_.game == LucaGame::LittleBusters ? o.early78 : o.wheelTurnsPages) != 0;
+    // LITBUS_WIN32.exe 0x4feeb0 and the like: a setting of its own, which is off.
+    input.wheelTurnsPages = (optionsRulesFor(engine_.game, 0, 1).earlyForm ? o.early78 : o.wheelTurnsPages) != 0;
     engine_.input->setOptions(input);
 }
 

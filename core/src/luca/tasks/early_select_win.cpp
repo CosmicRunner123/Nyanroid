@@ -326,7 +326,7 @@ void EarlySelectWin::drawRow(int index, int alpha) {
     const double now = engine_.clock->counter();
     if (asked_ < 1) {
         const Options& options = *engine_.options;
-        const bool looks = (options.own.empty() || options.own[0] != 0) && !page && !question && !engine_.dialog3().startedWithParents() &&
+        const bool looks = !page && !question && !engine_.dialog3().startedWithParents() &&
                            isMouse && !(options.snapPointer != 0 && mouseWaits_ != 0);
         const int under = looks ? rowUnder(boxes_, {input.mouse.x, input.mouse.y}, -1) : -1;
         if (under < 0) {

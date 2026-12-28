@@ -2591,6 +2591,30 @@ void exesDifferInTheirInput() {
     for (const LucaGame game : {LucaGame::SummerPocketsRB, LucaGame::Air, LucaGame::Lunaria}) {
         CHECK(inputRulesFor(game).keys == &kSummerPocketsKeys);
     }
+
+    // LITBUS_WIN32.exe 0x52a3a0: another meaning for several values, and a key that opens its dictionary.
+    Hands early(inputRulesFor(LucaGame::LittleBusters));
+    InputOptions options;
+    options.up = 0;
+    options.down = 0;
+    options.wheelUp = 2;
+    options.wheelDown = 1;
+    options.start = 0;
+    options.pageUp = 1;
+    early.input.setOptions(options);
+    early.run();
+    const Keys& keys = early.input.keys;
+    CHECK(keys.of(Action::Log) == bits(Key::Up, Key::PadY, Key::M, Key::WheelUp));
+    CHECK((keys.of(Action::HideWindow) & bits(Key::Down, Key::PageUp)) == bit(Key::PageUp));
+    CHECK((keys.of(Action::GoOn) & bit(Key::WheelDown)) != 0);
+    CHECK((keys.of(Action::QuickSave) & bits(Key::S, Key::PadStart)) == bits(Key::S, Key::PadStart));
+    CHECK(keys.of(Action::Keywords) == 0);
+    options.up = 1;
+    options.start = 1;
+    early.input.setOptions(options);
+    early.run();
+    CHECK(keys.of(Action::Keywords) == bit(Key::Up));
+    CHECK((keys.of(Action::QuickSave) & bits(Key::S, Key::PadStart)) == 0);
 }
 
 void inputTests() {

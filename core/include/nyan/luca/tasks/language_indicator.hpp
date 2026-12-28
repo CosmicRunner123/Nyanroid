@@ -21,10 +21,16 @@ struct LanguageIndicatorRules {
     float boxHeight = 32.0f;
     std::array<uint32_t, 2> colours{0x824137, 0x641e1e};  // without alpha: top, bottom
     // Which of the box functions paints them; they round differently. One: of colours[0].
-    enum class Paint { One, Rows, Corners } paint = Paint::Corners;
+    // Early: the frame of LITBUS_WIN32.exe.
+    enum class Paint { One, Rows, Corners, Early } paint = Paint::Corners;
     uint32_t outline = 0x730f0f;
     int textSize = 25;       // font and size
     float textDown = 3.0f;   // from the box's top
+    int slideRoom = 142;     // it comes so far onto the screen; the text's room, too
+    int outlineReach = 2;
+    double stays = 90.0;     // units
+    // LITBUS_WIN32.exe has two languages and no choice of them; it asks for less, and the text lies as its font has it.
+    bool early = false;
 };
 LanguageIndicatorRules languageIndicatorRulesFor(LucaGame game);
 
@@ -57,6 +63,9 @@ public:
 private:
     friend struct LanguageIndicatorProbe;  // tests
 
+    bool earlyNext();
+    void usePointers();
+    void drawEarly();
     bool asked();  // the key, the mouse or the second finger, not used by anything else
     const std::u16string& name();
 
