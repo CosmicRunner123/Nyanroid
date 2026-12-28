@@ -1,0 +1,114 @@
+#pragma once
+
+// The gun fights of LITBUS_WIN32.exe, whose addresses these are where no name stands: a clock with somebody behind its hours
+// (litbus_gun_clock.hpp), a shooting range (litbus_gun_range.hpp), a duel (litbus_gun_duel.hpp) and three small ones
+// (litbus_gun_small.hpp). They share their big words, which fly in letter by letter, and the voices whose words stand over the scene:
+// class cMgGs, 0x5e57c0.
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "nyan/common/bytes.hpp"
+#include "nyan/luca/random.hpp"
+#include "nyan/luca/tasks/litbus_effect.hpp"
+#include "nyan/luca/text_object.hpp"
+
+namespace nyan::luca {
+
+// Where the letters of the big words stand and how they jump, for the tests.
+namespace gun_words {
+
+struct Cut {
+    int16_t u, v, width, height;
+};
+struct Word {
+    int picture;
+    Cut bar;                // the bar below them
+    std::vector<Cut> letters;
+    int gapA, gapB;         // a gap comes before these letters; -1 = none
+    int gap;
+    int frames;             // how long a letter flies in
+};
+// 0x5e3ea0: 0 the fight begins, 1 it is over, 2 all are hit, 3 a long one, 4 the player has lost.
+const Word& word(int kind);
+constexpr int kWords = 5;
+int widthOf(const Word& word);  // with the gaps
+
+// 0x5e4370, phase 5: how high a letter jumps so many frames after its turn has come.
+float jump(int frames);
+
+// The number of a voice's words, or -1. 0x5e4ff0.
+int textOf(int voice);
+constexpr int kTexts = 400;
+
+struct SpokenText {
+    std::u16string japanese, english;
+};
+// The words of the voices, as a script file of nothing but them has them. 0x5e4cd0.
+std::vector<SpokenText> readTexts(ByteSpan script);
+
+}  // namespace gun_words
+
+class LitbusGuns : public LitbusEffect {
+public:
+    void init() override;  // slot 9, 0x5e5890
+
+protected:
+    explicit LitbusGuns(Engine& engine);
+
+    // ---- the words
+    void takeLetters(ImageList& list);  // in 0x5e6830: the sheet, sixteen letters and the bar
+    void showWord(int kind);            // 0x5e3ea0
+    void stepWord();                    // 0x5e4370
+    bool wordRuns() const { return wordPhase_ != 0; }
+    int wordPhase_ = 0;                 // +0xaa8
+
+    // ---- the voices
+    void makeTexts();             // 0x5e4e90
+    void speak(int voice);        // 0x5e4ff0: as the script's voices
+    void speakBeside(int voice);  // 0x5e5080: on one of the free channels; 0 = nothing
+    void drawSpoken();            // 0x5e5110
+    void forgetSpoken();          // 0x5e53a0
+    int spoken_ = 0;              // +0x1260
+
+    // ---- what they do alike
+    void begin();  // slot 12: the input, no skipping
+    void over();   // slot 35 and the end
+    // The place on the map where the player stands has been cleared. 0x5e5470.
+    void clearCell();
+    void countWin();                                   // 0x5e5430
+    // The script reads on from here: what it had read ahead is forgotten. 0x4c1510.
+    void readAheadAgain();
+    void playMusic(int id);                            // in 0x5e6d9a: over and over, and it counts as heard
+    void stopMusic(int frames);                        // 0x432940
+    bool pressed(uint64_t keys) const;
+    bool shotAsked() const;                            // decide or one of the two shoulder buttons, or a click or touch
+    // Where the player points. 0x5ea430.
+    std::array<float, 2> pointer() const;
+    static void middleAt(Image& image, float x, float y);  // 0x453b60
+    void whiten(Image& image, int amount) const;           // 0x576e90
+    void playList(Image& image, const Image::ListKey* keys, const Image::ListPart* parts) const;  // 0x45ec00
+    static void slideToX(Image& image, float x, int frames);  // 0x45dec0
+    void quake(float size);                                   // 0x46adc0(1, 6, size, 0, 1, 1) on the scene
+    void lifeBar(Image& bar) const;                           // variable 8003 of 1000
+
+    RandomGenerator random_;
+
+private:
+    void showTexts(int voice);
+    float letterAt(size_t letter) const;
+
+    std::array<ImageRef*, 16> letters_{};  // +0xa5c
+    Image* sheet_ = nullptr;               // +0xa58
+    ImageRef* bar_ = nullptr;              // +0xa9c
+    int wordLeft_ = 0;                     // +0xaa0
+    int wordKind_ = 0;                     // +0xaa4
+    int64_t wordSince_ = 0;                // +0xac8
+
+    std::array<Text, 2> texts_;                      // +0xb70, their names +0xad0
+    std::vector<gun_words::SpokenText> spokenTexts_;  // 0xa660f0
+};
+
+}  // namespace nyan::luca

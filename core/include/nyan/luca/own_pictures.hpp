@@ -82,6 +82,8 @@ public:
 
     // 0 outside of the map. 0x5d6260.
     int stateAt(int x, int y) const;
+    // Which cell lies there, -1 = none.
+    int cellAt(int x, int y) const { return x < 0 || y < 0 || x >= 20 || y >= 20 ? -1 : map_[static_cast<size_t>(x + y * 20)]; }
 
 private:
     using Matrix = std::array<std::array<float, 4>, 4>;
