@@ -199,4 +199,22 @@ private:
     int alpha_ = 0;
 };
 
+// task::EfLightBall, EfLightBall2: the ball of light of the first scene, over another one.
+//   Data: how far from the middle, how long (-1: until the script says so).
+//   guess: that it breathes and changes its colours by the first scene's tables; the two tasks look alike here.
+class LightBall : public Task {
+public:
+    explicit LightBall(Engine& engine);
+    void startFromScript(ScriptVm& script) override;
+    void main() override;
+    void draw(DrawStep step) override;
+    void onJump() override { end(); }
+
+private:
+    Engine& engine_;
+    ImageList list_;
+    float x_ = 0.0f, y_ = 0.0f;
+    double since_ = 0.0, until_ = -1.0;
+};
+
 }  // namespace nyan::luca

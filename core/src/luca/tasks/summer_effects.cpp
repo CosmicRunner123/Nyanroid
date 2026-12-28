@@ -6,6 +6,7 @@
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/frame_clock.hpp"
+#include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -459,6 +460,64 @@ void PageCaption::draw(DrawStep step) {
     engine_.canvas->fillRectAtTask(0.0f, static_cast<float>(top - 20), static_cast<float>(width), static_cast<float>(all + 40), static_cast<uint32_t>(alpha_ / 2) << 24, kModeNormal);
     for (size_t i = 0; i < lines.size(); ++i)
         drawTextsCentred(*engine_.fonts, static_cast<float>(width) / 2, static_cast<float>(top + static_cast<int>(i) * kCaptionLine), kCaptionText, static_cast<uint32_t>(alpha_) << 24 | 0xffffff, {lines[i], lines[i], lines[i]});
+}
+
+// ---- the ball of light -------------------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr int kBalls = 25656, kBallSize = 300;
+constexpr double kBallFade = 1000.0, kBallBegun = 25000.0;  // all colours have been there once
+}  // namespace
+
+LightBall::LightBall(Engine& engine) : Task(*engine.tasks), engine_(engine), list_(engine) {}
+
+void LightBall::startFromScript(ScriptVm& script) {
+    Context* const context = script.asContext();
+    if (!context) return;
+    if (engine_.script().runsQuietly()) return end();
+    OperandReader operands = context->operands();
+    const double now = engine_.clock->now();
+    if (operands.i16() <= 0) {
+        if (until_ < 0.0 || until_ > now + kBallFade) until_ = now + kBallFade;
+        return;
+    }
+    end();
+    x_ = static_cast<float>(operands.i16());
+    y_ = static_cast<float>(operands.i16());
+    const int time = operands.i32(-1);
+    since_ = now;
+    until_ = time > 0 ? now + time + kBallFade : -1.0;
+    start();
+}
+
+void LightBall::main() {
+    std::array<PicturePointer<Image>, std::tuple_size_v<decltype(Mayohiga::Ball::colours)>> balls;
+    for (size_t i = 0; i < balls.size(); ++i) {
+        Image* const image = list_.open(kBalls);
+        if (!image) return;
+        image->setPart(0, 0, static_cast<float>(i % 2 * kBallSize), static_cast<float>(i / 2 * kBallSize), kBallSize, kBallSize);
+        image->show();
+        balls[i] = list_.track(*image);
+    }
+    const float middle = Mayohiga::ballAt(0.0).y;
+    for (;;) {
+        const double now = engine_.clock->now();
+        if (until_ >= 0.0 && now >= until_) return;
+        const double strength = std::min({(now - since_) / kBallFade, until_ < 0.0 ? 1.0 : (until_ - now) / kBallFade, 1.0});
+        const Mayohiga::Ball ball = Mayohiga::ballAt(kBallBegun + now - since_);
+        for (size_t i = 0; i < balls.size(); ++i) {
+            Image* const image = balls[i].get();
+            if (!image) continue;
+            image->setPlace(static_cast<float>(width - kBallSize) / 2 + x_, static_cast<float>(height - kBallSize) / 2 + y_ + (ball.y - middle) / 4);
+            image->setScale(ball.scale, kBallSize / 2, kBallSize / 2);
+            image->setAlpha(static_cast<int>(ball.colours[i] * strength));
+        }
+        Fiber::yield();
+    }
+}
+
+void LightBall::draw(DrawStep step) {
+    if (step == DrawStep::MessageUnder) list_.draw();
 }
 
 }  // namespace nyan::luca

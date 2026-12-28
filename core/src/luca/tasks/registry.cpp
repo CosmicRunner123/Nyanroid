@@ -213,11 +213,8 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
             "task::ShimakingSelect", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
             "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
-            
-            
-            "task::EfThrob", 
-            "task::EfLightBall",
-            "task::EfLightBall2", "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
+            "task::EfThrob",
+            "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
             "task::PocketFontEffect",
             "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", 
             "task::RenderShake", "task::ShimaponSelect",
@@ -236,6 +233,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<SheetLines>{}, "task::AOFontEffect", SheetLines::Kind::Love);
         own(std::type_identity<SheetLines>{}, "task::AOEndFontEffect", SheetLines::Kind::Voice);
         own(std::type_identity<PageCaption>{}, "task::EFJimaku");
+        for (const char* const name : {"task::EfLightBall", "task::EfLightBall2"}) own(std::type_identity<LightBall>{}, name);
         const std::pair<const char*, Butterflies::Rules> butterflies[] = {
             {"task::EfButterfly", Butterflies::single()}, {"task::EfButterfly2", Butterflies::sideways()}, {"task::EfButterfly3", Butterflies::single()},
             {"task::EfButterflyCmb3", Butterflies::threes()}, {"task::EfButterflyCmb4", Butterflies::fours()}, {"task::EfButterflyCmb10", Butterflies::tens()},
