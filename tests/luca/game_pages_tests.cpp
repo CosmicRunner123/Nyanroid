@@ -465,8 +465,13 @@ void earlySavePageTest(const MadeGame& game) {
     MadePlay play(game);
     CHECK(play.toTitle() && play.play(1) && play.messageShown());
     play.frames(60);
+    // 0x515050: the chapter is the first string variable's, number 0. (Behind the first line there is room for nothing.)
+    play->scriptMachine().strings.setConstant(0, 90, {u"First\ntwo", u"English"});
+    play->script().context().strings.choice(0).numbers = {90, 90, 90};
     CHECK(play.quickSave());
     play.frames(60);
+    const luca::SaveInfo& kept = play->saveDataMan().save(play->saveDataMan().quick()).info();
+    CHECK(kept.pages[0].chapter == "First" && kept.pages[1].chapter == "English");
     luca::SaveLoad& page = play->saveLoad();
     const auto opens = [&](int mode) {
         page.startWithMode(mode);

@@ -65,8 +65,9 @@ std::u16string savedSceneText(const SaveTextRules& rules, Context& context, int 
 
 // The chapter: string variable 1 laid out in `box`, as much of it as fits into one line. The box is the caller's: made with
 // the width of the save page's texts, one line. Kanon.exe 0x1402f8010, CARTAGRA.exe 0x14035b530, LUNARiA.exe 0x1402e4340,
-// AIR.exe 0x1402f6a50 (CARTAGRA.exe and AIR.exe have the look-up of the string written out).
+// AIR.exe 0x1402f6a50 (CARTAGRA.exe and AIR.exe have the look-up of the string written out). LITBUS_WIN32.exe 0x515050 counts the
+// variables from 0 on: it is the first one there, too.
 std::u16string chapterLine(const std::vector<SaveTextLine>& lines);  // its end: the first line as plain characters
-std::u16string savedChapter(Context& context, int language, Text& box);
+std::u16string savedChapter(const SaveTextRules& rules, Context& context, int language, Text& box);
 
 }  // namespace nyan::luca
