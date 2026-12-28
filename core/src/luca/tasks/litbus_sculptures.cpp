@@ -664,7 +664,7 @@ void LitbusSculptures::finish() {  // 0x58e18c
     script().startReadingAhead();
     letGo();
     Input& input = *engine_.input;
-    if (input.pointers.down(0) || input.pointers.tapped(0)) input.pointers.use(0);
+    input.pointers.use(0);
     input.mouse.useAll();
     input.mouse.ignorePosition = true;
     goOn();
