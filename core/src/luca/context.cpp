@@ -125,6 +125,7 @@ ShownText Context::readTexts() {
         if (!operands().present()) continue;
         out.text[static_cast<size_t>(i)] = text.str();
         if (i > 0) continue;
+        out.script = script();
         const ByteSpan all = instruction().operands;
         const size_t length = operands().lastOffset();
         if (machine().dialect().plainTexts) {
@@ -160,8 +161,9 @@ int Context::firstOfRun() const {
 }
 
 uint8_t Context::markByteBehind(const ShownText& text) const {
-    if (!text.given() || !script()) return 0;
-    const Bytes& data = script()->data();
+    const ScriptFile* const from = text.script ? text.script.get() : script().get();
+    if (!text.given() || !from) return 0;
+    const Bytes& data = from->data();
     const auto word = [&](size_t at) -> int32_t {
         if (at + 2 > data.size()) fail("a text's place lies outside of its script");
         return static_cast<int16_t>(data[at] | data[at + 1] << 8);

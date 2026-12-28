@@ -398,7 +398,7 @@ void ScriptCommands::messageBegins(Context& c, ShownText& text, const MessageMar
             for (int i = 0; i < languages; ++i) {
                 ShownText& into = shown.texts[static_cast<size_t>(shown.index + 1 + i)];
                 into.text[static_cast<size_t>(i)] = other.text[static_cast<size_t>(i)];
-                if (i == 0) into.offset = other.offset;
+                if (i == 0) into.offset = other.offset, into.script = other.script;
             }
             if (walk.copy.operands().messageMarks().finish) break;
         }

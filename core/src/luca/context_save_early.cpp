@@ -138,7 +138,7 @@ void writeEarlyState(const StateWorld& world, Context& context, SaveWriter& out,
     out.u8(static_cast<uint32_t>(texts));
     for (int i = 0; i < texts; ++i) {
         const ShownText& text = context.shown.texts[static_cast<size_t>(i)];
-        out.u32(text.given() ? static_cast<uint32_t>(text.offset) : 0);                 // +0x16cc, less the script's start
+        out.u32(text.given() ? static_cast<uint32_t>(text.placeIn(context.script())) : 0);                 // +0x16cc, less the script's start
         out.u16(static_cast<uint32_t>(context.shown.numbers[static_cast<size_t>(i)]));  // +0x174c
     }
     if (measure) out.bytes(Bytes(static_cast<size_t>(ShownBlock::kTexts - texts) * 6, 0));
@@ -235,7 +235,9 @@ void readEarlyState(const StateWorld& world, Context& into, SaveReader& outer, S
         const uint32_t offset = in.u32();
         const int32_t number = in.u16();
         if (i >= ShownBlock::kTexts) continue;
-        if (!textsAt(into.script().get(), offset, into.shown.texts[static_cast<size_t>(i)])) into.placeUnsure = true;
+        ShownText& text = into.shown.texts[static_cast<size_t>(i)];
+        if (!textsAt(into.script().get(), offset, text)) into.placeUnsure = true;
+        text.script = into.script();
         into.shown.numbers[static_cast<size_t>(i)] = number;
     }
     into.shown.index = std::min<int32_t>(in.i8(), ShownBlock::kTexts - 1);  // +0x16c4

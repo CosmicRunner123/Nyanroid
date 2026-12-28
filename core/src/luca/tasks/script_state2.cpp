@@ -357,8 +357,14 @@ void Script::readHistoryAhead() {
             }
         }
         // The exe fetches the next command here and, if it is a MESSAGE, reads its operands up to the byte behind the texts,
-        // which nothing looks at.
-        temp.fetch();
+        // which nothing looks at. LITBUS_WIN32.exe 0x4c0a90 has the face behind it, and asks for that.
+        if (const int command = temp.fetch(); rules().early && is(command, Op::MESSAGE)) {
+            OperandReader& in = temp.operands();
+            in.i16();
+            for (int i = 0; i < temp.machine().dialect().languages; ++i) in.text();
+            in.s8();
+            if (const int32_t face = in.i16(); face > 0) ask(FileKind::Images, face);
+        }
         if (2.0 <= time.milliseconds() - began) return;
         --historyPlace;
     }

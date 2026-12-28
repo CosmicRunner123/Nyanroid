@@ -109,6 +109,7 @@ ScriptRules littleBustersScript() {
     r.menusStopSkipping = false;
     r.runModesSkipScene = false;
     r.menuStopsGoingBack = false;
+    r.skipModeRunsAtOnce = true;  // 0x4a98cf, 0x4a9918, 0x4c4336
     return r;
 }
 

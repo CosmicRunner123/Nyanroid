@@ -335,6 +335,9 @@ void Image::drop() {
 // The exes also have a table of drawers of their own for single picture ids (Kanon.exe 0x1405b3c30), which nothing fills.
 // Kanon.exe 0x140109500, CARTAGRA.exe 0x140162d70, LUNARiA.exe 0x140103d90, AIR.exe 0x1401080d0.
 void Image::letGo(bool keepLook) {
+    // LITBUS_WIN32.exe 0x44ec10 leaves the raster, the mask, the list that moves it and the turns to the next picture, and of its places
+    // only the first goes back to 0 (it means all of them, but writes the first again and again); the path ends.
+    const bool early = world_.rules.early;
     if (state >= 0) {
         for (TextureRef& t : textures) t.close();
         if (own) ofRender_ = nullptr, own.reset();
@@ -348,7 +351,7 @@ void Image::letGo(bool keepLook) {
         extra = extra2 = 0;
         if (!keepLook) {
             // Five switches of the exe ([0x141642768] and on) say what of this a new picture keeps; all are on in every exe.
-            flip = 0;
+            if (!early) flip = 0;
             sepia = 0;
             saturation = saturation2 = contrast = 0x80;
             negative = layerNegative = false;
@@ -364,33 +367,40 @@ void Image::letGo(bool keepLook) {
                 wave.state = 0;
                 putAlphaOf(alpha, 0);  // where the wave's fader was going to, which is always 0 (exe)
             }
-            maskIndex = -1;
-            maskKind = 0;
-            maskIsTask = false;
-            smooth = 1;
             params.color2 = 0;
-            list.parts = nullptr;
-            list.sized = false;
-            list.next = list.again = nullptr;
-            raster.on = false;
-            raster.amplitude.put(0.0f);
-            raster.period = raster.waveLength = 0;
+            if (!early) {
+                maskIndex = -1;
+                maskKind = 0;
+                maskIsTask = false;
+                smooth = 1;
+                list.parts = nullptr;
+                list.sized = false;
+                list.next = list.again = nullptr;
+                raster.on = false;
+                raster.amplitude.put(0.0f);
+                raster.period = raster.waveLength = 0;
+            }
         }
         cameraX = cameraY = 0.0f;
         leadsQuake = false;
-        if (!asked.update) resetScale(scale2);
+        if (early) path.reset();
+        if (early || !asked.update) resetScale(scale2);
         pages.count = 0;
         pages.frames = 0.0f;
         parked_.fill({});
-        wave = PictureWave{.time = wave.time};
+        if (!early || !asked.update) wave = PictureWave{.time = wave.time};
         parent = linked = quakeOwner = nullptr;
         setCurve(0);
         merged = nullptr;
         maskMerge = MergedPicture{};
     }
     if (!asked.update) {
-        for (Place& p : place) p.put(0.0f, 0.0f);
-        for (Turn& t : turn) resetTurn(t);
+        for (Place& p : place) {
+            p.put(0.0f, 0.0f);
+            if (early) break;
+        }
+        if (!early)
+            for (Turn& t : turn) resetTurn(t);
     }
     updatedAt = -1.0;
     texture = nullptr;

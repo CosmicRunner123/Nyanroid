@@ -7,6 +7,9 @@
 
 #include "check.hpp"
 #include "made_game.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
+#include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 
@@ -67,9 +70,8 @@ void infoSelectTest() {
     CHECK(answer() == 0);
     CHECK(play.open(*task));
     // (As in a message the left key also goes back one, 0x4a9614, unless the options give it to nothing.)
-    luca::InputOptions free;
-    free.left = 1;
-    play->input->setOptions(free);
+    play->options->leftKey = 1;
+    play.frames(2);
     play.press(Key::Left);
     CHECK(answer() == 2);
     // The system menu, the log and the quick save open over it, and it stays.
@@ -150,12 +152,154 @@ void popupTest() {
     CHECK(play.noFaults("Popup"));
 }
 
+// The key that goes back by itself ends that, too, and is used up by it: LITBUS_WIN32.exe 0x507970, 0x5089c0 on.
+void rewindSwitchTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    for (int i = 0; i < 40; ++i) s.message("Number " + std::to_string(i) + ".");
+    s.end();
+    game.script("many", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("many")));
+    for (int i = 0; i < 30; ++i) play.goOn();
+    play->options->skipKeyToggles = play->options->rewindKeyToggles = 1;
+    play.frames(2);
+    const luca::RunMarks& marks = play->script().marks;
+    const int stood = play->script().history.count;
+    play.press(Key::Z);
+    CHECK(marks.rewindMode != 0);
+    play.frames(8);
+    CHECK(marks.rewindMode != 0 && play->script().history.count < stood);
+    play.press(Key::Z);
+    CHECK(marks.rewindMode == 0);
+    play->options->skipAll = 1;
+    play.press(Key::C);
+    CHECK(marks.skipping);
+    play.press(Key::C);
+    CHECK(!marks.skipping);
+    CHECK(play.noFaults("the switches"));
+}
+
+// Back to a message of the log: LITBUS_WIN32.exe 0x4bfaa0 takes just so many steps, and what is before them stays.
+void goBackFromLogTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    for (int i = 0; i < 40; ++i) s.message("Number " + std::to_string(i) + ".");
+    s.end();
+    game.script("many", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("many")));
+    luca::Script& script = play->script();
+    std::vector<int32_t> places;  // of the message with this number
+    for (int i = 0; i <= 27; ++i) {
+        if (i != 0) play.goOn();
+        CHECK(play.messageShown());
+        places.push_back(script.mainContext.position);
+    }
+    const auto shows = [&](size_t number) { return play.messageShown() && script.mainContext.position == places[number]; };
+    CHECK(shows(27));
+    CHECK_EQ(script.history.count, 27);
+    const auto jump = [&](int up) {  // from the newest line
+        play.press(Key::PageUp);
+        play.frames(40);
+        CHECK(play.open(play->messageLog()));
+        for (int i = 0; i < up; ++i) play.press(Key::Up, 6);
+        play.frames(30);
+        play->input->keys.setCode(luca::Keys::kCodeEnter, true);  // the log asks the keyboard's own table
+        play.frames(3);
+        play->input->keys.setCode(luca::Keys::kCodeEnter, false);
+        CHECK(play.answer(true));
+        CHECK(play.until([&] { return !play.open(play->messageLog()); }, 120));
+    };
+    jump(4);
+    CHECK(shows(23));
+    CHECK_EQ(script.history.count, 23);
+    // On from there, and again, past steps of which only the texts are kept.
+    CHECK(play.goOn() && shows(24));
+    jump(21);
+    CHECK(shows(3));
+    CHECK_EQ(script.history.count, 3);
+    play.press(Key::Left);
+    CHECK(shows(2));  // back by one, as ever
+    CHECK(play.noFaults("back from the log"));
+}
+
+// What a picture leaves to the next one in its place: LITBUS_WIN32.exe 0x44ec10; all of it goes with 0x4514f0.
+void pictureLeavesTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    s.message("Here.");
+    s.end();
+    game.script("one", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("one")) && play.messageShown());
+    luca::Image& image = play->screen().picture(0, 0);
+    CHECK(image.stateNow() != -1);
+    const auto setUp = [&] {
+        for (luca::Place& p : image.place) p.put(7.0f, 8.0f);
+        image.turn[2].set(30.0f, 0.0f, 0.0f, 0);
+        image.raster.on = true;
+        image.shake[0].state = luca::Shake::Endless;
+        image.shake[0].halfPeriod = 5.0f;
+        image.scale2.now.x = 2.0f;
+    };
+    setUp();
+    image.letGo(false);
+    CHECK(image.stateNow() == -1);
+    CHECK(image.place[0].x.value() == 0.0f && image.place[0].y.value() == 0.0f);
+    for (size_t i = 1; i < 4; ++i) CHECK(image.place[i].x.value() == 7.0f && image.place[i].y.value() == 8.0f);
+    CHECK(image.raster.on);
+    CHECK(image.shake[0].state != luca::Shake::Endless);
+    CHECK_EQ(image.scale2.now.x, 1.0f);
+    CHECK(image.turn[2].angle == 30.0f);
+    setUp();
+    image.reset();
+    for (const luca::Place& p : image.place) CHECK(p.x.value() == 0.0f && p.y.value() == 0.0f);
+    CHECK(!image.raster.on);
+    CHECK(image.turn[2].angle == 0.0f);
+}
+
+// FULLQUAKE_ZOOM's operands, LITBUS_WIN32.exe 0x516efe: the size in percent, frames, one that nothing uses, how often, the centre.
+void fullQuakeTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    s.message("Still.");
+    s.add(Op::FULLQUAKE_ZOOM, Out().i16(150).i16(40).u8(9).u8(3).i16(100).i16(-50));
+    s.message("Quaking.");
+    s.end();
+    game.script("one", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("one")) && play.goOn());
+    const luca::Zoom& zoom = play->screen().layer(0).scale;
+    CHECK_EQ(zoom.quake, 10.0f);
+    CHECK_EQ(zoom.quakeScale, 1.5f);
+    CHECK_EQ(int{zoom.runs}, 3);
+    CHECK_EQ(int{zoom.fadeRuns}, 3);
+    CHECK_EQ(int{zoom.framesAll}, 120);
+    CHECK_EQ(zoom.from.centreX, 100.0f);
+    CHECK_EQ(zoom.from.centreY, -50.0f);
+    play.frames(260);
+    CHECK_EQ(zoom.quake, 0.0f);  // (as often again while it dies away: 0x4856b3)
+}
+
 }  // namespace
 
 void gameTaskTests() {
     if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) {
         infoSelectTest();
         popupTest();
+        rewindSwitchTest();
+        goBackFromLogTest();
+        pictureLeavesTest();
+        fullQuakeTest();
     }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);

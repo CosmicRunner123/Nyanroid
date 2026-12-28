@@ -268,6 +268,40 @@ void lastInputTests(LucaGame which) {
     CHECK(quiet() > 900.0);
 }
 
+// What is on show may be from the script that called the one that runs: the exes keep pointers to it.
+void textOfCallerTests(LucaGame which) {
+    MadeGame game(which);
+    Assembler outer(game.dialect);
+    for (int i = 0; i < 60; ++i) outer.set(4100, i);  // the message lies behind the other script's end
+    outer.picture(0, 0, 700);
+    outer.draw(4);
+    // Its block goes on. In LITBUS_WIN32.exe only a message that doesn't wait can do that (0x4aa350).
+    const int waitsToo = which == LucaGame::LittleBusters ? 0 : Assembler::kWait;
+    outer.message("Still on show.", 0, Assembler::kUndo | waitsToo | Assembler::kCont);
+    outer.add(Op::FARCALL, outer.out().i16(1).name("inner").i32(0));
+    outer.end();
+    Assembler inner(game.dialect);
+    const int32_t waits = inner.wait(200);
+    inner.add(Op::FARRETURN);
+    game.script("outer", outer);
+    game.script("inner", inner);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("outer")) && play.messageShown());
+    const luca::Context& c = play->script().mainContext;
+    const uint8_t marks = c.markByteBehind(c.shown.texts[0]);
+    CHECK(marks != 0);
+    // The first press may only end the typing.
+    for (int i = 0; i < 3 && c.scriptNumber() != game.number("inner"); ++i) {
+        play.press(Key::Decide);
+        play.until([&] { return c.scriptNumber() == game.number("inner"); }, 60);
+    }
+    CHECK(play.until([&] { return c.scriptNumber() == game.number("inner") && c.position >= waits; }, 200));
+    CHECK(c.shown.texts[0].given());
+    CHECK_EQ(int{c.markByteBehind(c.shown.texts[0])}, int{marks});
+    CHECK_EQ(c.shown.texts[0].placeIn(c.script()), 0);
+    CHECK(play.noFaults("a text of the calling script"));
+}
+
 }  // namespace
 
 void gameScriptTests() {
@@ -284,6 +318,7 @@ void gameScriptTests() {
         saveJobsTests(which);
         sceneOverFilmTests(which);
         lastInputTests(which);
+        textOfCallerTests(which);
     }
 }
 
