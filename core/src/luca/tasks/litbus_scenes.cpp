@@ -79,13 +79,7 @@ void LitbusHeart::onStart() {
 }
 
 void LitbusHeart::zoomTo(float by) {
-    Zoom& zoom = engine_.screen().layer(0).scale;
-    Zoom fresh;
-    fresh.rumble = zoom.rumble;
-    fresh.from = {by, by, static_cast<float>(engine_.width / 2), static_cast<float>(engine_.height / 2)};
-    fresh.to = fresh.now = fresh.from;
-    fresh.used = true;
-    zoom = fresh;
+    zoomAt(engine_.screen().layer(0).scale, by, by, static_cast<float>(engine_.width / 2), static_cast<float>(engine_.height / 2));
 }
 
 // The scene as it is `depth` nearer to an eye that is 224 away.
@@ -99,7 +93,7 @@ void LitbusHeart::main() {
         const Task* task = engine_.findTask(name);
         return task && task->startedWithParents();
     };
-    const auto cut = [this] { return !goesOn() && focused() && hurried(); };
+    const auto cutBeat = [this] { return !goesOn() && cut(); };
     for (;; Fiber::yield()) {
         if (open("task::SystemMenu") || open("task::BackLog")) continue;
         if (step == 0) {
@@ -110,7 +104,7 @@ void LitbusHeart::main() {
             step = 1;
         }
         if (step == 1) {
-            if (cut()) {
+            if (cutBeat()) {
                 zoomTo((depth_ + 224.0f) / 224.0f);
                 step = 2;
                 continue;
@@ -128,7 +122,7 @@ void LitbusHeart::main() {
         }
         if (step == 3) {
             zoomTo(zoomNow());
-            if (!cut()) {
+            if (!cutBeat()) {
                 beat_ -= frameStep();
                 if (beat_ > 0) continue;
             }

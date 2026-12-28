@@ -42,6 +42,7 @@ protected:
     // The script goes on, 0x4be5c0; it stands still until then [0xee0c75].
     void goOn();
     void hold();
+    void letRun();  // it need not stand still
     // Script::waiting for this frame [0xee893d].
     void waits();
     // What the player asked for has been done: [0x8bbf68] and [0x8bbf64]; everything he asked for: 0x42f0c0.
@@ -71,6 +72,13 @@ protected:
     // Frame by frame until the pictures stand; with orHurried until the player hurries.
     void waitWhileMoving(const ImageList& list, bool orHurried);
     void waitWhileFading(const Image& image, bool orHurried);
+    // The player hurries and the script has the input; or a jump runs.
+    bool cut() const { return focused() && hurried(); }
+    bool cutOrJumping() const { return cut() || jumping(); }
+    static bool isThere(const Image& image);  // shown, and not one that still waits to appear
+    static bool slides(const Image& image);   // a movement from one place to another runs, 0x45e1f0
+    static bool zooms(const Image& image);
+    bool screenChanges() const;               // the scene's picture is changing to another one
     void waitFrames(int frames);  // of 1/60 s, or until the player hurries: 0x555220
     void waitUntilChanged();      // until the scene's picture has changed
 
@@ -90,6 +98,13 @@ protected:
     // A turn about a point of the picture, at once. 0x45e7d0.
     static void turnTo(Image& image, float degrees, int x, int y);
 
+    void turnOver(Image& image, float degrees, int x, int y, int frames, int easing, int startDelay);  // from where it is
+    // Its size about a point of the picture: at once, and from what it is now. 0x484990.
+    static void zoomAt(Zoom& zoom, float sx, float sy, float x, float y);
+    void zoomOver(Zoom& zoom, float sx, float sy, float x, float y, int frames, int easing, int startDelay);
+    // An empty one takes a picture: waits for its file.
+    void take(Image& image, int id);
+
     int valueOf(Fader<int>& fader) const;  // with this frame's step, 0x433a50
     int stateOf(Fader<int>& fader) const;
     bool changes(Fader<int>& fader) const;  // it rises or falls
@@ -102,6 +117,7 @@ protected:
     // The scenario's records get this picture alone, and nothing on the screen changes yet. 0x48dfa0.
     void recordPicture(int layer, int number, int picture, int x, int y);
     void clearRecords(int layer, int number);  // 0x48e320
+    void recordOnly(int picture);           // [0xee1660]: the first record alone, for what is restored after a jump
     void drawRecords(int frames);           // 0x4b7200(frames, 0, -1, 0, 0) and the like
     int32_t variable(int number) const;     // 0x44b740
     void setVariable(int number, int32_t value);  // 0x44b960
@@ -122,6 +138,7 @@ public:
     bool rebuild() override;                          // 53: 0x5d6230
 
 protected:
+    int state_ = 0;  // what runs; startWithMode() sets it
     int saved_ = 0;  // what a state being read has said
 };
 

@@ -35,6 +35,7 @@
 #include "nyan/luca/tasks/litbus_letters.hpp"
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_scenes.hpp"
+#include "nyan/luca/tasks/litbus_states.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/line_noise.hpp"
@@ -190,6 +191,12 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusNoise0518>{}, "task::Noise0518");
         own(std::type_identity<LitbusBakuha>{}, "task::Bakuha");
         own(std::type_identity<LitbusKama>{}, "task::Kama");
+        own(std::type_identity<LitbusLaser>{}, "task::Laser");
+        own(std::type_identity<LitbusRotationRoom>{}, "task::RotationRoom");
+        own(std::type_identity<LitbusM134>{}, "task::M134");
+        own(std::type_identity<LitbusElevatorLoop>{}, "task::ElevatorLoop");
+        own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
+        own(std::type_identity<LitbusSword>{}, "task::Sword");
     }
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");

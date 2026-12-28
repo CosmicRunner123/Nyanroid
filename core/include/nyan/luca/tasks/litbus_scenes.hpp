@@ -57,8 +57,6 @@ public:
     void draw(DrawStep step) override;                // 0x55a970
 
 private:
-    bool cut() const { return focused() && hurried(); }
-
     ImageList list_;
     Fader<int> white_;  // +0xb10
 };

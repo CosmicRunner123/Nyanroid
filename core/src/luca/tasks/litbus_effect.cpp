@@ -40,6 +40,7 @@ int64_t LitbusEffect::milliseconds() const { return static_cast<int64_t>(engine_
 
 void LitbusEffect::goOn() { script().goOn(); }
 void LitbusEffect::hold() { script().context().notAtEnd = false; }
+void LitbusEffect::letRun() { script().context().notAtEnd = true; }
 void LitbusEffect::waits() { script().waiting = 1; }
 
 void LitbusEffect::clearHurry() {
@@ -123,6 +124,18 @@ void LitbusEffect::waitWhileFading(const Image& image, bool orHurried) {
     while (image.fades() && !(orHurried && hurried())) Fiber::yield();
 }
 
+bool LitbusEffect::isThere(const Image& image) {
+    return image.stateNow() != -1 && image.visible && !(image.alpha.state == Fader<int>::Rising && image.alpha.delay != 0.0f);
+}
+
+bool LitbusEffect::slides(const Image& image) {
+    return image.stateNow() != -1 && image.visible && image.move[0].kind < 20 && (image.move[0].frames > 0 || !image.move[0].keys.empty());
+}
+
+bool LitbusEffect::zooms(const Image& image) { return image.scale.frames != 0.0f || image.scale.quake != 0.0f; }
+
+bool LitbusEffect::screenChanges() const { return engine_.screen().opening(); }
+
 void LitbusEffect::waitFrames(int frames) {
     const int64_t until = clock() + frames;
     while (clock() < until && !hurried()) Fiber::yield();
@@ -177,6 +190,39 @@ void LitbusEffect::turnTo(Image& image, float degrees, int x, int y) {
     image.turn[2].set(degrees, static_cast<float>(x), static_cast<float>(y), 0);
 }
 
+void LitbusEffect::turnOver(Image& image, float degrees, int x, int y, int frames, int easing, int startDelay) {
+    Turn& turn = image.turn[2];
+    turn.stopSwing();
+    turn.nowAngle = turn.angle;
+    turn.to = degrees;
+    turn.toCentreX = static_cast<float>(x);
+    turn.toCentreY = static_cast<float>(y);
+    turn.elapsed = 0.0f;
+    turn.frames = static_cast<float>(frames);
+    turn.easing = easing;
+    turn.delay = startDelay;
+    turn.keep = false;
+}
+
+void LitbusEffect::zoomAt(Zoom& zoom, float sx, float sy, float x, float y) {
+    Zoom fresh;
+    fresh.rumble = zoom.rumble;
+    fresh.centreMode = zoom.centreMode;
+    fresh.easing = zoom.easing;
+    fresh.delay = zoom.delay;
+    fresh.from = fresh.to = fresh.now = {sx, sy, x, y};
+    fresh.used = true;
+    zoom = fresh;
+}
+
+void LitbusEffect::zoomOver(Zoom& zoom, float sx, float sy, float x, float y, int frames, int easing, int startDelay) {
+    zoom.set(engine_.motion, engine_.motionRules, sx, sy, x, y, frames, startDelay, easing, false, 0);
+}
+
+void LitbusEffect::take(Image& image, int id) {
+    while (!image.open(id)) Fiber::yield();
+}
+
 int LitbusEffect::valueOf(Fader<int>& fader) const {
     fader.look(engine_.motion, engine_.motionRules);
     return fader.value();
@@ -212,6 +258,8 @@ void LitbusEffect::recordPicture(int layer, int number, int picture, int x, int 
     ScriptCommands::EarlyScene(script().commands(), script().context()).load(layer, number, picture, 0, 0, x, y);
 }
 
+void LitbusEffect::recordOnly(int picture) { script().context().records.picture(0, 0).picture = static_cast<uint16_t>(picture); }
+
 void LitbusEffect::clearRecords(int layer, int number) {
     ScriptCommands::EarlyScene(script().commands(), script().context()).init(layer, number);
 }
@@ -232,7 +280,7 @@ int LitbusEffect::messageY() const {
 
 void LitbusStateEffect::startFromScript(ScriptVm& script) { startWithMode(script.asContext()->operands().i16()); }
 
-void LitbusStateEffect::writeState(Bytes& out) { out.push_back(startedWithParents() ? static_cast<uint8_t>(mode() + 1) : 0); }
+void LitbusStateEffect::writeState(Bytes& out) { out.push_back(startedWithParents() ? static_cast<uint8_t>(state_ + 1) : 0); }
 
 void LitbusStateEffect::readState(ByteReader& in) { saved_ = in.remaining() > 0 ? in.u8() : 0; }
 
