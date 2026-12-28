@@ -267,7 +267,9 @@ public:
     std::vector<std::string> lines;
     std::vector<DrawPass> passes;
     int made = 0, wrong = 0;
+    TextureStore* prepares = nullptr;  // it is told of passes first
 
+    bool preparesPictures() const override { return prepares != nullptr; }
     void createPicture(uint32_t id, int width, int height, int8_t format, const uint8_t* pixels) override {
         if (id == 0 || pictures.count(id) || targets.count(id)) ++wrong;
         Made& m = pictures[id];
@@ -300,6 +302,7 @@ public:
         wrong += pictures.erase(target.texture.id) != 1;
     }
     void run(const std::vector<DrawPass>& more) override {
+        if (prepares) prepares->prepare(more);
         for (const DrawPass& p : more) {
             if (p.target && !targets.count(p.target)) ++wrong;
             for (const DrawCommand& c : p.commands) {
@@ -468,6 +471,37 @@ void loaderTests() {
     CHECK(loader.bytes() <= 4 * one);
     CHECK(!loader.loaded(FileKind::Images, kFirstPicture));
     CHECK(loader.loaded(FileKind::Images, kFirstPicture + 22));
+
+    // Pictures that were asked for and not opened are only kept decoded while they are few; the others stay packed and are
+    // decoded again when a page may open.
+    {
+        Loader pages(b.services, {.threads = 2, .pictureBytes = 16 * one});
+        for (int i = 0; i < 24; i += 2) pages.request(FileKind::Images, kFirstPicture + i);
+        pages.finish();
+        const size_t all = pages.bytes();
+        CHECK(all > 11 * one);
+        for (int i = 0; i < 200; ++i) pages.frame();
+        CHECK(pages.bytes() <= 4 * one);
+        for (int i = 0; i < 24; i += 2) CHECK(pages.loaded(FileKind::Images, kFirstPicture + i));
+        pages.expectPage();
+        CHECK(!pages.idle());
+        CHECK(pages.resting() && !pages.urgentWaiting());  // nothing the engine would notice
+        pages.finish();
+        CHECK_EQ(pages.bytes(), all);
+        for (int i = 0; i < 200; ++i) pages.frame();
+        CHECK(pages.bytes() <= 4 * one);
+        pages.expectPage();
+        for (int i = 0; i < 24; i += 2) {
+            CzImage into;
+            const auto file = pages.read(FileKind::Images, kFirstPicture + i);  // while a thread has it, or not
+            CHECK(file && file->image(into) && file->image(into)->pixels.size() == 16 * 8 * 4);
+        }
+        pages.finish();
+        CHECK(pages.bytes() <= all);  // those that were read before a thread had them are there as they are packed
+        pages.expectPage();
+        pages.dropUnused();
+        CHECK(pages.idle());
+    }
 
     // With room for the files as they are packed, what was read once is there at once.
     Loader keeper(b.services, {.threads = 0, .pictureBytes = 4 * one});
@@ -745,6 +779,61 @@ void storeTests() {
     last.close();
     CHECK_EQ(b.host.wrong, 0);
     CHECK_EQ(b.host.pictures.size(), size_t(0));
+
+    // A promised glyph sheet: its number and size are there at once, its pixels when a pass uses it or when it was expected.
+    for (const bool threads : {false, true}) {
+        for (const bool expected : {false, true}) {
+            Bench p;
+            TextureStore store(p.services, {}, {}, threads);
+            TextureRef glyphs, more;
+            CHECK(!store.promiseGlyphs(glyphs, kSheet) && !glyphs);  // a host that doesn't prepare
+            p.host.prepares = &store;
+            CHECK(!store.promiseGlyphs(glyphs, 9999));
+            CHECK(store.promiseGlyphs(glyphs, kSheet));
+            CHECK_EQ(glyphs.width(), 16);
+            CHECK_EQ(glyphs.height(), 16);
+            CHECK_EQ(glyphs.texture()->format, kFormatAlpha);
+            CHECK(glyphs.texture()->palette != 0);
+            CHECK(store.openGlyphs(more, kSheet) && more.texture()->id == glyphs.texture()->id);
+            CHECK_EQ(store.bytes(), uint64_t(0x10000));
+            CHECK_EQ(p.host.made, 0);
+            const uint32_t id = glyphs.texture()->id;
+            const auto right = [&] { return p.host.pictures.count(id) == 1 && p.host.pictures.at(id).pixels == decodeCz(cz0(16, 16, 8, 1, false)).pixels; };
+            const auto draw = [&] {
+                p.canvas.beginPass(nullptr);
+                p.canvas.glyph(glyphs.texture(), kModeNormal, {~0u, ~0u, ~0u, ~0u}, 0, 0, 16, 16, 0, 0, 16, 16);
+                p.canvas.endPass();
+                p.host.run(p.canvas.takePasses());
+            };
+            if (expected) store.expectGlyphs(kSheet), store.expectGlyphs(kSheet);
+            for (int i = 0; expected && threads && i < 5000 && p.host.made == 0; ++i) {
+                store.endFrame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            CHECK_EQ(p.host.made, expected && threads ? 2 : 0);  // with its palette
+            draw();
+            CHECK(right());
+            CHECK_EQ(p.host.made, 2);
+            draw();
+            CHECK_EQ(p.host.made, 2);
+            // The device's pictures are lost, and those that had been made come back.
+            p.host.lose();
+            store.restore();
+            draw();
+            CHECK(right());
+            glyphs.close(), more.close();
+            store.endFrame();
+            CHECK(p.host.pictures.empty());
+            // One that nobody has drawn goes without a trace.
+            CHECK(store.promiseGlyphs(glyphs, kSheet));
+            store.expectGlyphs(kSheet);
+            glyphs.close();
+            store.endFrame();
+            CHECK_EQ(store.bytes(), uint64_t(0));
+            CHECK_EQ(p.host.wrong, 0);
+            p.host.prepares = nullptr;
+        }
+    }
 
     CHECK_EQ(textureRulesFor(LucaGame::Cartagra).solidRed, 0xff0000aau);
     CHECK_EQ(textureRulesFor(LucaGame::Kanon).solidRed, 0xff0000ffu);

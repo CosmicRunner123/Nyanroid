@@ -301,6 +301,7 @@ private:
     };
     class SheetReader;
     void makeLate(Late& late, int rows);
+    bool made(const Record& record) const;
     void makeExpected();
     bool threads_ = true;
     std::unordered_map<uint32_t, Late> late_;  // by the renderer's number

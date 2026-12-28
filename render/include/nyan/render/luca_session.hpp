@@ -40,9 +40,9 @@ std::optional<std::pair<int, int>> lucaTakePointerWarp(Session& session);
 bool lucaCursorHidden(Session& session);
 
 // For logs: what the engine holds in memory (textures and files, by size), and how long the last frame's work took in
-// milliseconds, without the wait for the display.
+// milliseconds, without the wait for the display: by the clock, and of the processor's time for its thread.
 std::string lucaMemory(Session& session);
-double lucaFrameTime(Session& session);
+std::pair<double, double> lucaFrameTime(Session& session);
 
 // For tests and captures: once the title is open this script runs from the command at `place` on (Engine::playScript()). False if
 // the game has no script of that name.

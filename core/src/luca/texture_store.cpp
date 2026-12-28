@@ -171,7 +171,8 @@ TextureStore::~TextureStore() {
     for (TextureRef& t : tones_) t.close();
     alive_.reset();
     for (const auto& r : order_) destroyLater(r->id), destroyLater(r->palette);
-    for (const auto& [id, r] : sheets_) destroyLater(r->id), destroyLater(r->palette);
+    for (const auto& [id, r] : sheets_)
+        if (made(*r)) destroyLater(r->id), destroyLater(r->palette);
     for (const auto& weak : others_) {
         if (const auto r = weak.lock()) destroyLater(r->id), destroyLater(r->palette);
     }
@@ -225,11 +226,16 @@ void TextureStore::sweep() {
     doomedTargets_.clear();
 }
 
+// A promised sheet is in the renderer from its first rows on.
+bool TextureStore::made(const Record& r) const {
+    const auto it = late_.find(r.id);
+    return it == late_.end() || it->second.rows > 0;
+}
+
 void TextureStore::drop(const std::shared_ptr<Record>& r) {
     const std::shared_ptr<Record> hold = r;
     bytes_ -= hold->bytes;
-    destroyLater(hold->id);
-    destroyLater(hold->palette);
+    if (made(*hold)) destroyLater(hold->id), destroyLater(hold->palette);
     if (hold->sheet) {
         if (late_.erase(hold->id) != 0 && sheetReader_) sheetReader_->forget(hold->picture);
         if (const auto it = sheets_.find(hold->picture); it != sheets_.end() && it->second == hold) sheets_.erase(it);
@@ -582,7 +588,7 @@ void TextureStore::makeLate(Late& late, int rows) {
     }
     rows = std::min(rows, r.height - late.rows);
     if (good && rows > 0)
-        services_.host->updatePicture(r.id, 0, late.rows, r.width, rows, late.image->pixels.data() + static_cast<size_t>(late.rows) * static_cast<size_t>(r.width), 0);
+        services_.host->updatePicture(r.id, 0, late.rows, r.width, rows, late.image->pixels.data() + static_cast<size_t>(late.rows) * static_cast<size_t>(r.width), r.width);
     late.rows = good ? late.rows + rows : r.height;
 }
 

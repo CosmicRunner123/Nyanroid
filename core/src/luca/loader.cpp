@@ -90,17 +90,41 @@ std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
 void Loader::work() {
     std::unique_lock hold(lock_);
     for (;;) {
-        work_.wait(hold, [&] { return stop_ || !urgent_.empty() || laterGoesOn(); });
+        work_.wait(hold, [&] { return stop_ || !urgent_.empty() || canUnpack() || laterGoesOn(); });
         if (stop_) return;
-        const bool now = !urgent_.empty();
+        if (urgent_.empty() && canUnpack()) {
+            const Unpack job = std::move(unpack_.front());
+            unpack_.pop_front();
+            unpacking_.push_back(job.key);
+            hold.unlock();
+            auto file = std::make_shared<LoadedFile>();
+            file->kind = job.key.kind;
+            file->id = job.key.id;
+            file->rules.early = services_.files->rules().earlyPictures;
+            file->packed = job.bytes;
+            try {
+                file->picture.emplace();
+                decodeCz(*job.bytes, *file->picture, 1, file->rules);
+            } catch (const std::exception&) {
+                file.reset();  // whoever opens it says so
+            }
+            hold.lock();
+            if (file) {
+                finishedBytes_ += file->bytes();
+                unpacked_.push_back({job.key, std::move(file)});
+            }
+            unpacking_.erase(std::find(unpacking_.begin(), unpacking_.end(), job.key));
+            done_.notify_all();
+            continue;
+        }
         std::deque<Key>& from = !urgent_.empty() ? urgent_ : !history_.empty() ? history_ : later_;
         const Key key = from.front();
         from.pop_front();
         reading_.push_back(key);
         // What is asked for or comes next is on the screen soon: decoded here, it costs the frame that opens it nothing (a
         // picture of 3840 x 2160 would hold a tablet up for a quarter of a second).
-        // With the room full, only what is asked for: makeRoom() lets others go for it.
-        const bool decode = heldBytes_ + finishedBytes_ < (now ? setup_.pictureBytes / 2 * 3 : setup_.pictureBytes);
+        // With the room full it stays packed: makeRoom() lets others go for it.
+        const bool decode = heldBytes_ + finishedBytes_ < setup_.pictureBytes;
         hold.unlock();
         std::shared_ptr<const LoadedFile> file = make(key, decode);
         hold.lock();
@@ -283,12 +307,14 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
         // A thread may have it in hand.
         std::unique_lock hold(lock_);
         eraseWaiting(key);
-        done_.wait(hold, [&] { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
-        const auto at = std::find_if(finished_.begin(), finished_.end(), [&](const Done& d) { return d.key == key; });
-        if (at != finished_.end()) {
+        const auto free = [&](const std::vector<Key>& keys) { return std::find(keys.begin(), keys.end(), key) == keys.end(); };
+        done_.wait(hold, [&] { return free(reading_) && free(unpacking_); });
+        for (std::vector<Done>* from : {&finished_, &unpacked_}) {
+            const auto at = std::find_if(from->begin(), from->end(), [&](const Done& d) { return d.key == key; });
+            if (file || at == from->end()) continue;
             file = std::move(at->file);
             finishedBytes_ -= file->bytes();
-            finished_.erase(at);
+            from->erase(at);
         }
     }
     if (const auto packed = packed_.find(key); !file && packed != packed_.end()) {
@@ -335,12 +361,15 @@ void Loader::forget(FileKind kind, int id) {
     {
         std::unique_lock hold(lock_);
         eraseWaiting(key);
-        done_.wait(hold, [&] { return std::find(reading_.begin(), reading_.end(), key) == reading_.end(); });
-        std::erase_if(finished_, [&](const Done& d) {
-            if (d.key != key) return false;
-            finishedBytes_ -= d.file->bytes();
-            return true;
-        });
+        const auto free = [&](const std::vector<Key>& keys) { return std::find(keys.begin(), keys.end(), key) == keys.end(); };
+        done_.wait(hold, [&] { return free(reading_) && free(unpacking_); });
+        for (std::vector<Done>* from : {&finished_, &unpacked_}) {
+            std::erase_if(*from, [&](const Done& d) {
+                if (d.key != key) return false;
+                finishedBytes_ -= d.file->bytes();
+                return true;
+            });
+        }
     }
     const auto it = entries_.find(key);
     if (it == entries_.end()) return;
@@ -413,9 +442,43 @@ void Loader::letLeftGo() {
     }
 }
 
+// The title asks for the pictures of every page it leads to (180 MB of Summer Pockets' at once), and most are not opened for
+// long: a quarter of the room holds the last ones decoded, the others are there as the exe has them, packed.
+void Loader::letIdleGo() {
+    const auto idle = [&](Key key, const Entry& e) {
+        return e.file && e.file->picture && e.uses == 0 && !isAhead(e) && e.askedAt + kStillWanted < frame_ && !staysForGood(*services_.files, key.kind, key.id);
+    };
+    const size_t enough = setup_.pictureBytes / 4;
+    if (pictureBytes_ <= enough) return;
+    size_t bytes = 0;
+    for (const Key& key : order_) {
+        const Entry& e = entries_.find(key)->second;
+        if (idle(key, e)) bytes += e.file->bytes();
+    }
+    for (auto at = order_.begin(); at != order_.end() && bytes > enough;) {
+        const auto it = entries_.find(*at++);
+        if (!idle(it->first, it->second) || !hasPacked(it->first)) continue;
+        bytes -= it->second.file->bytes();
+        idleGone_.insert(it->first);
+        drop(it);
+    }
+}
+
+void Loader::expectPage() {
+    if (idleGone_.empty() || threads_.empty()) return;
+    std::lock_guard hold(lock_);
+    for (const Key& key : std::exchange(idleGone_, {})) {
+        if (const auto it = packed_.find(key); it != packed_.end() && !entries_.contains(key) && !hasTexture(key))
+            unpack_.push_back({key, it->second.bytes});
+    }
+    work_.notify_all();
+}
+
+bool Loader::canUnpack() const { return !unpack_.empty() && heldBytes_ + finishedBytes_ < setup_.pictureBytes; }
+
 void Loader::frame() {
     ++frame_;
-    std::vector<Done> done;
+    std::vector<Done> done, unpacked;
     if (threads_.empty()) {
         // Nothing else reads: all that is wanted, and of the rest as much as there is room for.
         std::deque<Key> urgent;
@@ -434,24 +497,34 @@ void Loader::frame() {
     {
         std::lock_guard hold(lock_);
         done.swap(finished_);
+        unpacked.swap(unpacked_);
         finishedBytes_ = 0;
     }
     for (Done& d : done) accept(std::move(d));
+    for (Done& d : unpacked) {
+        if (entries_.contains(d.key) || !hasPacked(d.key) || hasTexture(d.key)) continue;
+        accept(d);
+        entries_.find(d.key)->second.rank = Rank::Urgent;
+    }
     makeRoom();
+    letIdleGo();
     bool wake = false;
     {
         std::lock_guard hold(lock_);
         letLeftGo();
         heldBytes_ = pictureBytes_;
+        if (heldBytes_ >= setup_.pictureBytes) unpack_.clear();  // no room for more
         // No further ahead than there is room for them decoded; the others follow as the first ones are used.
         roomForLater_ = pictureBytes_ < setup_.pictureBytes / 2;
         wake = !(history_.empty() && later_.empty()) && roomForLater_;
+        wake = wake || canUnpack();
     }
     if (wake) work_.notify_all();
 }
 
 void Loader::eraseWaiting(const Key& key) {
     for (std::deque<Key>* queue : {&urgent_, &history_, &later_}) std::erase(*queue, key);
+    std::erase_if(unpack_, [&](const Unpack& job) { return job.key == key; });
 }
 
 void Loader::forgetWaiting(std::deque<Key>& queue) {
@@ -513,6 +586,11 @@ bool Loader::roomToQueue() {
 }
 
 void Loader::dropUnused() {
+    idleGone_.clear();
+    {
+        std::lock_guard hold(lock_);
+        unpack_.clear();
+    }
     packed_.clear();
     packedOrder_.clear();
     packedBytes_ = 0;
@@ -528,7 +606,7 @@ bool Loader::laterGoesOn() const {
     return !(history_.empty() && later_.empty()) && roomForLater_ && finishedBytes_ < setup_.pictureBytes / 4;
 }
 
-bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && !laterGoesOn(); }
+bool Loader::quiet() const { return urgent_.empty() && reading_.empty() && unpacking_.empty() && !canUnpack() && !laterGoesOn(); }
 
 bool Loader::settled() {
     std::lock_guard hold(lock_);
@@ -537,7 +615,7 @@ bool Loader::settled() {
 
 bool Loader::idle() {
     std::lock_guard hold(lock_);
-    return quiet() && finished_.empty();
+    return quiet() && finished_.empty() && unpacked_.empty();
 }
 
 void Loader::finish() {
@@ -546,7 +624,7 @@ void Loader::finish() {
         {
             std::unique_lock hold(lock_);
             // Results taken over make room for the next ones, so not everything has to be over at once.
-            done_.wait(hold, [this] { return quiet() || !finished_.empty(); });
+            done_.wait(hold, [this] { return quiet() || !finished_.empty() || !unpacked_.empty(); });
         }
         frame();
     } while (!idle());

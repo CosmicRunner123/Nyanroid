@@ -685,8 +685,10 @@ int main(int argc, char** argv) {
                 if (player.state() == cs2::ScenePlayer::State::Choice) player.choose(0);
             }
             uint64_t f = session->frameNumber();
-            if (session->engine() == Engine::Luca && opt.slow > 0 && render::lucaFrameTime(*session) >= opt.slow)
-                std::printf("frame %llu took %.1f ms\n", static_cast<unsigned long long>(f), render::lucaFrameTime(*session));
+            if (session->engine() == Engine::Luca && opt.slow > 0) {
+                const auto [passed, worked] = render::lucaFrameTime(*session);
+                if (passed >= opt.slow) std::printf("frame %llu took %.1f ms, %.1f of work\n", static_cast<unsigned long long>(f), passed, worked);
+            }
             if (session->engine() == Engine::Luca && opt.memory && f % opt.memory == 0)
                 std::printf("memory at frame %llu\n%s", static_cast<unsigned long long>(f), render::lucaMemory(*session).c_str());
             session->renderFrame(capW, capH, capFbo);
