@@ -674,7 +674,8 @@ void CartagraTitleLook::appear(StartEffect& effect) {
 
 // Slot 3.
 void CartagraTitleLook::prepareEffect(StartEffect& effect) {
-    if (engine_.language != noticeLanguage_) drawNotice(effect);
+    // (Again also when the device has lost its pictures.)
+    if (engine_.language != noticeLanguage_ || (noticePicture_ && !noticeRender_.filled())) drawNotice(effect);
     introFade_.look(engine_.motion, engine_.motionRules);
     if (introFade_.value() != 0) {
         introRender_.begin();
