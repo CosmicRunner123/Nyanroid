@@ -658,7 +658,7 @@ bool EarlyMessageWin::hides() {
     const Keys& keys = input.keys;
     const Options& options = *engine_.options;
     if (keys.isPressed(Action::HideWindow) || keys.isPressed(Action::HideWindowStick) || keys.isPressed(Action::HideWindowStick2)) return true;
-    if (options.twoFingers == 0 && input.pointers.pinch(200.0f, 200.0f, 10.0f) != 0.0f) return true;
+    if (options.twoFingers == 0 && input.pointers.pinch(300.0f, 200.0f, 10.0f) != 0.0f) return true;
     if (input.mouse.middle.clicked() || (options.rightClick == 1 && input.mouse.right.clicked())) return true;
     return options.twoFingers == 0 && (input.pointers.pressed(1) || (input.pointers.down(1) && input.pointers.pressed(0)));
 }

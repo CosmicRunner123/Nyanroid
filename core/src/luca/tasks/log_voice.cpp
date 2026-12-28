@@ -340,9 +340,10 @@ void LogVoice::menus() {
     ScriptVm& context = stage->context();
     constexpr uint64_t kStick = bits(Key::StickUp, Key::StickDown, Key::StickLeft, Key::StickRight);
     const bool noKeyHeld = !input.keys.isHeld(~kStick);
+    // LITBUS_WIN32.exe 0x49c790: only the right button, and the log always comes from above (0x492d90(0)).
     const auto menuButton = [&] {
         const int option = services_.options->rightClick;
-        return (option == 0 && input.mouse.right.clicked()) || (option == 1 && input.mouse.middle.clicked());
+        return (option == 0 && input.mouse.right.clicked()) || (!rules_.early && option == 1 && input.mouse.middle.clicked());
     };
     const auto noMenus = [&] { return tasks().anyTask(TaskRule::NoMenus) || context.read(kNoMenus) != 0; };
 
@@ -365,7 +366,7 @@ void LogVoice::menus() {
     const bool mayLog = !tasks().anyTask(TaskRule::NoLog) && (!rules_.menusAsk || (!noMenus() && context.read(kNoLog) == 0));
     if (log && mayLog) {
         services_.sound->system().play(sound);
-        const bool withKey = !input.keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
+        const bool withKey = !rules_.early && !input.keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
         stage->openLog(withKey);
         return;
     }
