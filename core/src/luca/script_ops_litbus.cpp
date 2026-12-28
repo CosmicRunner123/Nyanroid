@@ -152,7 +152,7 @@ void listEarlyOperands(Lister& l, Op op, const ScriptInstruction& in) {
             l.u16("voice");
             texts("text");
             l.marks("marks");
-            l.i16("sound");  // below 0: the variable of that number holds it
+            l.i16("face");  // below 0: the variable of that number holds it
             break;
         case Op::SELECT:
             numbers({"answer variable", "choice number", "id"});
