@@ -245,6 +245,7 @@ private:
     void follow(int number) {
         quietSince_ = frames_;
         const uint64_t began = frames_;
+        int around = 0;
         bool told = false, sceneBefore = false;
         std::optional<std::chrono::steady_clock::time_point> filmSince;
         while (!host_->over) {
@@ -287,7 +288,12 @@ private:
                 told = true;
                 report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
             }
-            if (!set_.story && frames_ - began > kLongestRun) fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
+            // One that is known to go round isn't waited for so long again.
+            if (!set_.story && endless_.count(last_.script) && ++around > (last_.script == number ? 10000 : 1500)) return fresh();
+            if (!set_.story && frames_ - began > kLongestRun) {
+                endless_.insert(last_.script);
+                fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
+            }
             if (quiet > kGivesUpAfter) fail("gave up at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
         }
         if (host_->over) {
@@ -296,6 +302,7 @@ private:
         }
     }
 
+    std::set<int> endless_;  // scripts a run didn't come out of
     Settings set_;
     SystemTime real_;
     DisplayTime time_;
