@@ -130,7 +130,7 @@ void LitbusPracticeEvent::main() {
         if (yields) Fiber::yield();
         yields = true;
         if (ended()) break;
-        if (!isThere(window.window) || window.window.fadesOut() || !focused()) continue;
+        if (!isThere(window.window) || window.window.fadesOut() || !hasFocus()) continue;  // its own, 0x5c5f02
         languageKey();
         if (!goesOn()) continue;
         if (++page_ == pages_.size()) {
