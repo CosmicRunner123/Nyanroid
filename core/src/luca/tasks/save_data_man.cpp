@@ -65,7 +65,7 @@ SaveDataManRules saveDataManRulesFor(LucaGame game) {
         // Data: the only string at this place of SummerPocketsRB.exe's plain data, and what its save's .info carries.
         case LucaGame::SummerPocketsRB: return {0x1406f3cd0};
         // TODO LOOPERS.exe: the title's place is not known (no save of it at hand to tell it by).
-        case LucaGame::Loopers:
+        case LucaGame::Loopers: break;
         // LITBUS_WIN32.exe 0x4b06c0; the pictures: 0x4b0e60, 0x4b0dd0. The title is not in the exe but in system.cnf (GAMENAME, 0xf5e6c4).
         case LucaGame::LittleBusters: return {0, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true, true};
         case LucaGame::Unknown: break;

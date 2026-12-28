@@ -307,8 +307,8 @@ bool Screen::onOpen() {
 
     if (step == 0) {
         // The files of what is asked for. Not waited for where time must not pass, unless the wait has begun.
-        const bool waits = rules_.early || (!script.restoring || script.fromSave) && !script.jumpedBack && !script.maySkipScene() &&
-                           script.variable(kVarPicturesAtOnce) == 0 && !filmIsOn;
+        const bool waits = rules_.early || ((!script.restoring || script.fromSave) && !script.jumpedBack && !script.maySkipScene() &&
+                                             script.variable(kVarPicturesAtOnce) == 0 && !filmIsOn);
         if (waits || list_.waitsForFiles()) {
             if (!list_.filesReady()) return true;
         }
