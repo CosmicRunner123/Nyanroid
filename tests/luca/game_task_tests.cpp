@@ -23,10 +23,15 @@ using luca::Op;
 
 namespace {
 
+// LITBUS_WIN32.exe: what a task of a scene begins with. A battle's and a rank window's first command is 1.
+int beginOf(const std::string& name) { return name == "task::Battle" || name == "task::BtRankWin" ? 1 : 0; }
+
 // LITBUS_WIN32.exe: the state that ends a task of a scene, where it has one.
 int endOf(const std::string& name) {
     if (name == "task::M134") return -1;
     if (name == "task::Sekizou") return 30;
+    if (name == "task::Battle") return -1;
+    if (name == "task::BtRankWin") return 3;
     if (name == "task::Sword" || name == "task::Laser") return 20;
     return 1;
 }
@@ -320,7 +325,7 @@ void gameTaskTests() {
             // LITBUS_WIN32.exe's begin with 0 and go through states of their own.
             const bool early = which == LucaGame::LittleBusters;
             const bool wires = names[i] == "task::Densen";  // its number is the first of three pictures: two of them move in their own ways
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? 0 : 1).i16(3));
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? beginOf(names[i]) : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
             // LITBUS_WIN32.exe 0x554460: with nothing for its second number it would hold the story for good.

@@ -36,6 +36,8 @@
 #include "nyan/luca/tasks/flash.hpp"
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
+#include "nyan/luca/tasks/litbus_battle.hpp"
+#include "nyan/luca/tasks/litbus_battle_pages.hpp"
 #include "nyan/luca/tasks/litbus_letters.hpp"
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
@@ -243,6 +245,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusHamon>{}, "task::Hamon");
         own(std::type_identity<LitbusMuscleCarnival>{}, "task::MuscleCarnival");
         own(std::type_identity<LitbusFinalKinniku>{}, "task::FinalKinniku");
+        own(std::type_identity<LitbusBattle>{}, "task::Battle");
+        own(std::type_identity<LitbusBattleVs>{}, "task::BattleVS");
+        own(std::type_identity<LitbusRankWindow>{}, "task::BtRankWin");
+        own(std::type_identity<LitbusBattleRanking>{}, "task::BattleRanking");
         own(std::type_identity<LitbusDensen>{}, "task::Densen");
         own(std::type_identity<LitbusSaya>{}, "task::SayaLtB");
         own(std::type_identity<LitbusLastRoll>{}, "task::ED05");

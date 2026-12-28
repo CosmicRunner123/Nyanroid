@@ -603,8 +603,11 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
             exe[form] = Out().wideNul(u"%s-%s").data;
         exe[0x7a1a84] = Out().wideNul(u"none").data;
         exe[0x7685f8] = Out().wideNul(u" ").data;
-        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7a5a98, 8}, std::pair{0x769600, 10}})
+        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7697f0, 274}, std::pair{0x769c38, 274}, std::pair{0x7a5a98, 8}, std::pair{0x769600, 10}})
             for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(kWord).data;
+        // The portraits of the battles' pages, by person: a picture that there is.
+        for (const auto& [table, count] : {std::pair{0x769404, 15}, std::pair{0x7a5ac8, 14}, std::pair{0x7a5ed8, 14}, std::pair{0x7a5f10, 14}})
+            for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(700).data;
         return;
     }
     // The options' texts (options_rows.cpp): a choice without one can't be chosen.

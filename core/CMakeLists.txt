@@ -188,6 +188,8 @@ add_library(nyan_core STATIC
   src/luca/script_file.cpp
   src/luca/script_ops.cpp
   src/luca/script_ops_litbus.cpp
+  src/luca/battle_rules.cpp
+  src/luca/battle_show.cpp
   src/luca/script_expression_early.cpp
   src/luca/script_vars.cpp
   src/luca/script_vm.cpp
@@ -286,6 +288,11 @@ add_library(nyan_core STATIC
   src/luca/tasks/litbus_shows.cpp
   src/luca/tasks/litbus_states.cpp
   src/luca/tasks/litbus_letters.cpp
+  src/luca/tasks/litbus_battle_games.cpp
+  src/luca/tasks/litbus_battle.cpp
+  src/luca/tasks/litbus_battle_run.cpp
+  src/luca/tasks/litbus_battle_draw.cpp
+  src/luca/tasks/litbus_battle_pages.cpp
   src/luca/tasks/moji269.cpp
   src/luca/tasks/moji414.cpp
   src/luca/tasks/moji415.cpp
