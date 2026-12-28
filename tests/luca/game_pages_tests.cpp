@@ -421,6 +421,20 @@ void anythingTest(const MadeGame& game, unsigned seed) {
     CHECK(play.noFaults("anything, seed " + std::to_string(seed)));
 }
 
+// Quick load without a quick save: a box says so, in LITBUS_WIN32.exe a sound alone. The story stands as before.
+void noQuickSaveTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(1) && play.messageShown());
+    play.frames(60);
+    play->saveLoad().startWithMode(luca::SaveLoad::kQuickLoad);
+    play.frames(60);
+    CHECK(play.open(play->dialog()) == (game.game != LucaGame::LittleBusters));
+    CHECK(!play.open(play->saveLoad()));
+    for (int i = 0; i < 3 && play.open(play->dialog()); ++i) play.press(Key::Decide), play.frames(60);
+    CHECK(play.goOn() && play.messageShown());
+    CHECK(play.noFaults("no quick save"));
+}
+
 }  // namespace
 
 void gamePagesTests() {
@@ -438,6 +452,7 @@ void gamePagesTests() {
         }
         languageTest(game);
         savePageTest(game);
+        noQuickSaveTest(game);
         menusTest(game, 0);
         menusTest(game, 0x8000);  // two small pictures
         for (unsigned seed = 1; seed < 5; ++seed) anythingTest(game, seed);

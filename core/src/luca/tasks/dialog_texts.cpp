@@ -274,10 +274,7 @@ constexpr Pair kEarlyPlaces[] = {
     {FixedText::JumpingToChoice, 0x79681c, 0x7967fc},      // 0x4bb800
     {FixedText::JumpingToChapter, 0x7967d4, 0x7967d4},     // 0x4c1a30, where it has no English
     {FixedText::JumpingToEither, 0x7967b4, 0x7967b4},      // 0x4c1a30
-    {FixedText::HintClose, 0x795570, 0x79557c},            // of the pages, as "Close" above
     {FixedText::HintDefaults, 0x795584, 0x79559c},
-    {FixedText::HintDelete, 0x795828, 0x795820},           // 0x4a3150
-    {FixedText::HintLatest, 0x79583c, 0x795834},           // 0x4a3150
     {FixedText::JumpStopped, 0x796750, 0x79670c},          // 0x4bb800
     {FixedText::AskBackToChoice, 0x795d24, 0x795cf8},
     {FixedText::AskToChapterStart, 0x795c50, 0x795c18},
