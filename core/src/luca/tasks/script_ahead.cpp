@@ -313,4 +313,18 @@ void Script::lookAtSave(ByteSpan content) {
     askForPictures(look);
 }
 
+// Reading ahead begins anew from the script's place, with the answer the cursor stands on. Kanon.exe twice in SelectWin's slot 12.
+void Script::readAheadAnew() {
+    readAheadRestarted = true;  // 0x140bd23aa
+    engine_.loader->cancel();
+    readAhead = mainContext;
+    readAhead.notAtEnd = readAhead.started = true;
+    readAhead.voicesToPass = mayShorten() ? 0 : 3;
+    readAhead.choice.passed = 0;
+    readAhead.choice.lastPassed = {-1, -1, -1};
+    readAheadIsNew = true;      // 0x1414e000d
+    rewindRequest = 0;          // 0x1414dffd0
+    // (0x140593b54 = 0: nothing else in the exe writes or reads it.)
+}
+
 }  // namespace nyan::luca

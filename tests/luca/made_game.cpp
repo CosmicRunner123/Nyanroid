@@ -595,10 +595,10 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         // The rooms of its maze have no walls of their own: each list ends at once.
         for (const auto& lists : {luca::little_busters::kMazeRoomOpenings, luca::little_busters::kMazeRoomWalls})
             for (int i = 0; i < 4; ++i) exe[lists[i]] = Out().f32(-999.0f).data;
-        // The names and colours that Popup puts into its texts: pointers.
+        // The names and colours that Popup puts into its texts, and what InfoSelect asks for a save: pointers.
         constexpr int64_t kWord = 0x500000;
         exe[kWord] = Out().wideNul(u"Say").data;
-        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7a5a98, 8}})
+        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7a5a98, 8}, std::pair{0x769600, 10}})
             for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(kWord).data;
         return;
     }

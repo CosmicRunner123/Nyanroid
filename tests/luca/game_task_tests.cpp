@@ -1,13 +1,15 @@
 // The games' own tasks, as a script starts and ends them, in a made-up game: every one a script can name begins, lies under two
 // messages and goes, also when the game is saved and loaded, the language changes and the device loses its pictures meanwhile.
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
 #include "check.hpp"
 #include "made_game.hpp"
-
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
+
 #include "nyan/luca/texture_store.hpp"
 
 namespace luca_tests {
@@ -26,9 +28,79 @@ int endOf(const std::string& name) {
     return 1;
 }
 
+// LITBUS_WIN32.exe's question inside the story, 0x54ee20: three buttons, of which the second is lit; the answer is variable 6001.
+void infoSelectTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Out table;
+    table.nul("task::InfoSelect");
+    game.tables["_task"] = table.data;
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    s.message("Before it.");
+    s.add(Op::TASK, Out().i16(1).i16(3).i16(0));
+    s.message("Behind it.");
+    s.end();
+    game.script("asks", s);
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    const auto answer = [&] { return play->script().variable(6001); };
+    luca::Task* const task = play->findTask("task::InfoSelect");
+    CHECK(task != nullptr);
+    if (!task) return;
+    const auto asks = [&](int snap) {
+        play->options->snapPointer = snap;
+        const bool there = play.play(game.number("asks")) && play.goOn() && play.until([&] { return play.open(*task); }, 300);
+        play.frames(30);
+        CHECK(there && answer() == 1 && play->script().context().shown.what == 102);
+        return there;
+    };
+    const auto goesOn = [&] {
+        const bool gone = play.messageShown();
+        CHECK(gone && !play.open(*task));
+        play.toTitle();
+    };
+    if (!asks(0)) return;
+    play.press(Key::Right);
+    CHECK(answer() == 2);
+    play.press(Key::Right);
+    CHECK(answer() == 0);
+    CHECK(play.open(*task));
+    // (As in a message the left key also goes back one, 0x4a9614, unless the options give it to nothing.)
+    luca::InputOptions free;
+    free.left = 1;
+    play->input->setOptions(free);
+    play.press(Key::Left);
+    CHECK(answer() == 2);
+    // The system menu, the log and the quick save open over it, and it stays.
+    CHECK(play.quickSave());
+    CHECK(play.open(*task) && answer() == 2);
+    play.press(Key::Escape);
+    play.frames(40);
+    CHECK(play.open(play->systemMenu()));
+    play.press(Key::Escape);
+    play.frames(60);
+    CHECK(!play.open(play->systemMenu()) && play.open(*task));
+    play.press(Key::Decide);
+    CHECK(answer() == 2);
+    goesOn();
+    // It is asked again after a load.
+    CHECK(play.quickLoad());
+    CHECK(play.until([&] { return play.open(*task); }, 600) && answer() == 1);
+    play.frames(30);
+    play->input->keys.setCode(luca::Keys::kCodeY, true);
+    play.frames(3);
+    play->input->keys.setCode(luca::Keys::kCodeY, false);
+    play.frames(3);
+    CHECK(answer() == 0);
+    goesOn();
+    CHECK(play.noFaults("InfoSelect"));
+}
+
 }  // namespace
 
 void gameTaskTests() {
+    if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) infoSelectTest();
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
         std::vector<std::string> names = MadePlay(game)->gameTaskNames();
