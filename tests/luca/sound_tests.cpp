@@ -124,6 +124,10 @@ void oggTests() {
     int32_t start = 1, end = 2;
     readLoopComment("loopstart=12LOOPEND=34", start, end);  // one comment can hold both
     CHECK(start == 12 && end == 34);
+    readLoopComment("loopstart=99", start, end, {true});
+    CHECK_EQ(start, 12);
+    readLoopComment("LOOPSTART=12LOOPEND=34", start, end, {true});
+    CHECK_EQ(end, 34);
     readLoopComment("LOOPSTART=abc", start, end);
     CHECK(start == 0 && end == 34);
     readLoopComment("LOOPEND=5LOOPSTART=6", start, end);
@@ -159,6 +163,8 @@ void oggTests() {
     CHECK_EQ(pick(set, 48000), "bb");
     CHECK_EQ(pick(set, 96000), "bb");
     CHECK_EQ(pick(set, 22050), "ccc");
+    CHECK_EQ(pickOggFile(set, 48000, {true}).size(), size_t{2});  // LITBUS_WIN32.exe: the very rate or the last
+    CHECK_EQ(pickOggFile(set, 88200, {true}).size(), size_t{3});
     CHECK_EQ(pickOggFile(ByteSpan(set).subspan(1), 1).size(), set.size() - 1);
 }
 
@@ -1241,6 +1247,69 @@ void effectCommandTests() {
 }
 
 // Where the exes differ; what is expected is worked out from their code.
+// LITBUS_WIN32.exe: SoundRules::early.
+void earlyTests() {
+    Table t(SoundRules::littleBusters());
+    CHECK(soundRulesFor(LucaGame::LittleBusters).early);
+    SoundSettings& s = t.player.settings;
+    s.effects = 0x3001;
+    s.master = 0x7801;
+    s.voices = 0x4000;
+    s.characters = 3;
+    s.characterVolume = {0x1000, 0x2003, 0x2001};
+    // Whole numbers all along: 12289 * (128 * 32768 / 255) / 32768 = 6168; * 30721 / 32768 = 5782.
+    SoundChannel::Request r;
+    r.id = 200001;
+    r.mode = 2;
+    r.volume = 128 / 255.0f;
+    CHECK(t.player.effect(3).play(r));
+    t.go();
+    t.go();
+    CHECK_EQ(t.player.effect(3).level(), 5782.0f);
+    // The loudest of an effect's characters goes before the effects' own volume, but not before the channel's.
+    t.fake.files[200002].speakers[0] = 6;
+    t.run(t.player.effect(4), 200002);
+    CHECK_EQ(t.player.effect(4).speaker(), 1);
+    CHECK_EQ(t.player.effect(4).level(), 3841.0f);  // 8195 / 2 = 4097; * 30721 / 32768
+    t.player.effect(4).ownVolume = 0x8000;
+    t.go(1);
+    CHECK_EQ(t.player.effect(4).level(), 30721.0f);
+
+    // Two fades multiply, each in whole numbers, and a second one of a kind changes nothing.
+    t.go(100);
+    t.player.effect(3).fadeOut(60);
+    t.go(500);
+    CHECK_EQ(t.fake.volume(200001), 2891);
+    t.player.effect(3).fadeOut(6);
+    t.go(0);
+    CHECK_EQ(t.fake.volume(200001), 2891);
+    t.player.effect(3).fadeOutStop(60);
+    t.go(250);
+    CHECK_EQ(t.fake.volume(200001), 1445 * 750 / 1000);
+
+    // A loop that fades out starts again; while the script goes back its fade is taken back.
+    Table u(SoundRules::littleBusters());
+    u.run(u.player.effect(1), 200001, 2);
+    r.volume = 1;
+    CHECK(u.player.effect(1).play(r));
+    u.go(10);
+    CHECK_EQ(u.fake.next, 2);
+    u.player.effect(1).fadeOut(60);
+    u.go(10);
+    u.frame.goingBack = true;
+    u.go(10);
+    CHECK(u.player.effect(1).play(r));
+    u.go(10);
+    CHECK_EQ(u.fake.next, 2);
+    CHECK(!u.player.effect(1).allFadingOut());
+    u.frame.goingBack = false;
+    u.player.effect(1).fadeOut(60);
+    u.go(10);
+    CHECK(u.player.effect(1).play(r));
+    for (int i = 0; i < 4; ++i) u.go(10);
+    CHECK_EQ(u.fake.next, 3);
+}
+
 void ruleTests() {
     CHECK(soundRulesFor(LucaGame::Air).oneAutomaticEffect);
     CHECK(soundRulesFor(LucaGame::Cartagra).waitForStart);
@@ -1408,6 +1477,7 @@ void soundTests() {
     musicCommandTests();
     effectCommandTests();
     ruleTests();
+    earlyTests();
     movieTests();
 }
 

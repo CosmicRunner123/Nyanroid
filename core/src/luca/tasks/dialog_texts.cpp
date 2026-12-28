@@ -231,6 +231,46 @@ constexpr std::array<Row, kTexts> kPlaces{{
       {}, {}, {}}},  // NoteHint
 }};
 
+// LITBUS_WIN32.exe has no such numbers: every caller names its two texts itself, Japanese and English. The function each pair
+// was read in stands behind it. Those of the saving boxes are the Japanese text twice, in the English game, too. Texts that
+// aren't here are asked for by no function of this exe.
+struct Pair {
+    FixedText which;
+    uint32_t japanese, english;
+};
+constexpr Pair kEarlyPlaces[] = {
+    {FixedText::Yes, 0x7951cc, 0x7951e0},                  // 0x49a090
+    {FixedText::No, 0x7951d4, 0x7951e4},                   // 0x49a090
+    {FixedText::Close, 0x795570, 0x79557c},
+    {FixedText::ClearDataSaved, 0x795088, 0x79505c},       // 0x4995c0
+    {FixedText::QuickSaveForbidden, 0x796038, 0x79601c},   // 0x4af890
+    {FixedText::AskJumpToMessage, 0x794dc0, 0x794d80},     // 0x4934e0
+    {FixedText::QuickSaving, 0x796218, 0x796218},          // 0x4aff80
+    {FixedText::SystemDataBroken, 0x79a780, 0x79a728},     // 0x50fcd0
+    {FixedText::AskLoad, 0x795864, 0x795848},              // 0x4a3f50, as all up to DeleteForbidden
+    {FixedText::SaveBroken, 0x7958b8, 0x795880},
+    {FixedText::ReadError, 0x795940, 0x795904},
+    {FixedText::AskSave, 0x7959c0, 0x7959a8},
+    {FixedText::AskOverwrite, 0x795a00, 0x7959dc},
+    {FixedText::Saving, 0x795f90, 0x795f90},               // 0x4af810
+    {FixedText::SystemDataSavingBox, 0x796070, 0x796070},  // 0x4afc20
+    {FixedText::ClearDataSaving, 0x796118, 0x796118},      // 0x4afda0
+    {FixedText::Saved, 0x795aa4, 0x795a90},
+    {FixedText::AskDelete, 0x795a44, 0x795a1c},
+    {FixedText::DeleteForbidden, 0x795a74, 0x795a5c},
+    {FixedText::AskToTitle, 0x795400, 0x7953e4},           // 0x49d280
+    {FixedText::AskDefaults, 0x796ad4, 0x796a98},          // 0x4c67d0
+    {FixedText::ChangingFonts, 0x795bf8, 0x795be4},        // 0x4aa350
+    {FixedText::AskJumpToChoice, 0x795e64, 0x795e3c},
+    {FixedText::AskJumpToChapter, 0x795e08, 0x795ddc},
+    {FixedText::AskJumpToEither, 0x795d90, 0x795d58},
+    {FixedText::JumpingToChoice, 0x79681c, 0x7967fc},      // 0x4bb800
+    {FixedText::JumpStopped, 0x796750, 0x79670c},          // 0x4bb800
+    {FixedText::AskBackToChoice, 0x795d24, 0x795cf8},
+    {FixedText::AskToChapterStart, 0x795c50, 0x795c18},
+    {FixedText::AskBackToChapter, 0x795cc0, 0x795c90},
+};
+
 // FixedText::SystemDataOverwrite is put together in five of them: a half, a mark for the size of the letters ("$S" and three
 // digits; one for screens 1280 wide, another for larger ones: the test of the width 0x140507e00 in Kanon.exe 0x14008cf40), the
 // other half.
@@ -258,6 +298,11 @@ LanguageStrings exeTexts(const ExeImage& exe, const std::array<uint64_t, 3>& add
 
 LanguageStrings fixedText(const ExeImage& exe, FixedText which) {
     const LucaExe known = identifyExe(exe);
+    if (known.game == LucaGame::LittleBusters && known.knownBuild) {
+        for (const Pair& pair : kEarlyPlaces)
+            if (pair.which == which) return exeTexts(exe, {pair.japanese, pair.english, 0});
+        fail("Luca System: this exe hasn't got the text " + std::to_string(static_cast<int>(which)));
+    }
     const int column = columnOf(known.game);
     if (!known.knownBuild || column < 0) fail("Luca System: the exe's own texts can't be read from this build");
     const auto read = [&](const Strings& strings) {

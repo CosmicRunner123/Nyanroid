@@ -1530,8 +1530,9 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
     const TextFont* font = engine_.fonts->find(0x19);
     const LanguageStrings& words = engine_.dialog().fixedText(FixedText::HintJump);  // 0x1410365b0
     const std::u16string& word = words[static_cast<size_t>(language())];
-    constexpr Parts::Cell kKey{289, 1, 31, 22}, kKeyBase{25, 1, 31, 22};  // 0x140521930, 0x140521f98
-    const int keyWidth = kKey.width + 8;
+    const Parts::Cell key = Parts::keyCell({289, 1, 31, 22}, engine_.width), keyBase = Parts::keyCell({25, 1, 31, 22}, engine_.width);
+    // 0x140521930, 0x140521f98
+    const int keyWidth = key.width + 8;
     const int wordWidth = font ? engine_.fonts->width(*font, 25.0f, word) : 0;
     const int inner = wordWidth + keyWidth;
     const int textLeft = (x - 4) + 0x14 + (boxWidth + 10);
@@ -1560,8 +1561,8 @@ void MessageLog::drawChosenBox(int x, int y, int boxWidth, int boxHeight, int, i
     if (!parts.padPresent()) {
         // The keyboard's sheet: the key's blank, then its letter. (The exe draws another blank first if the cell is as wide
         // as that one, 22, which it never is.)
-        parts.key(1, guide_.icons, kKeyBase, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
-        parts.key(1, guide_.icons, kKey, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
+        parts.key(1, guide_.icons, keyBase, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
+        parts.key(1, guide_.icons, key, static_cast<float>(textLeft), static_cast<float>(textTop + 2), wordAlpha);
     } else {
         // 0x1403503aa: the picture whose number stands at 0x140bfb734, the pad's X (AIR.exe 0x140c07fac, the same).
         parts.padKey(bit(Key::PadX), static_cast<float>(textLeft), static_cast<float>(textTop - 2), wordAlpha);

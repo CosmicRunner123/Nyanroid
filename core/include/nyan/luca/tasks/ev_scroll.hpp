@@ -37,6 +37,8 @@ struct EvScrollRules {
     uint64_t leaveKeys = 0x0ffffa0fff007c0f;
     // The number "hide the window" has in the key settings (Keys::assigned). Kanon.exe 15, the others 19.
     int hideWindowNumber = 15;
+    // LITBUS_WIN32.exe's own way: ev_scroll_early.cpp.
+    bool early = false;
 };
 EvScrollRules evScrollRulesFor(LucaGame game);
 
@@ -124,6 +126,24 @@ private:
     void pinch(bool scrollsNow);
     void zoomByKeys();
     void givePictureBack(bool endMoves, float cameraY);
+
+    // ---- ev_scroll_early.cpp
+public:
+    static float stickEarly(float stick);
+    static ZoomedOut zoomedOutEarly(int width, int height, int w, int h, float x, float zoom, float y, float startX, float startY,
+                                    float shiftX, float shiftY);
+
+private:
+    static void plain(Zoom& s);
+    void setTallEarly(Image* picture, int y0);
+    void openEarly(int mode);
+    void prepareDrawEarly();
+    bool readMovementEarly(float& dx, float& dy);
+    bool scrollEarly(float dx, float dy);
+    void zoomEarly(bool scrollsNow);
+    void givePictureBackEarly();
+    void mainEarly();
+    void onEndEarly();
 
     Engine& engine_;
     EvScrollRules rules_;

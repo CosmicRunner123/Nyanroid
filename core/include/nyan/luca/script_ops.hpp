@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +42,10 @@ enum class Op : int {
     // Its COUNTER_WAIT is another command than the common one, with other operands.
     LOG_PAUSE = 256, SCRIPTLINE = 257, COUNTER_SET = 258, OWN_COUNTER_WAIT = 259,
     HAIKEI_SET = 260,  // AIR.exe's own, 0x1402f7520: takes the picture on show as the background
+    // Only in LITBUS_WIN32.exe, with numbers of our own.
+    TALKNAME_SET = 261, BTFUNC = 262, BATTLE = 263, KOEP = 264, BT_ACCESSORY_SELECT = 265, UNDO_CLEAR = 266, PTFUNC = 267,
+    PT = 268, GMFUNC = 269, GM = 270, DEL_CALLSTACK = 271, FULLQUAKE_ZOOM = 272, LBFUNC = 273, LBBG = 274,
+    SAYAVOICETEXT = 275, UNKNOWN = 276,
     // The game's own commands (CommandNames::game): OWN_COMMAND + the place in that list, but for those that have a
     // number above.
     OWN_COMMAND = 512,
@@ -73,6 +78,9 @@ enum class OwnStrings : uint8_t {
 // AIR.exe, LUNARiA.exe and CARTAGRA.exe; the others are given as what they have of the two. SummerPocketsRB.exe's and LOOPERS.exe's code cannot
 // be read: what their scripts settle is noted at their functions, the rest is not checked in those exes.
 struct ScriptDialect {
+    // LITBUS_WIN32.exe is older than the others and has another list, not theirs with a few left out: what each of its numbers
+    // means. Empty in the others.
+    std::span<const Op> table{};
     int commands = 135;               // names in the exe's table; the game's own commands follow
     bool counterWaitCommon = true;    // COUNTER_WAIT and BGM_ASYNC_FADE_STOP are in the table; without them the numbers
     bool asyncFadeStop = true;        // after them are one less each
@@ -102,6 +110,37 @@ struct ScriptDialect {
     bool digitsInNames = false;
     OwnStrings ownStrings = OwnStrings::AllToFirst;
 
+    // ---- LITBUS_WIN32.exe alone; its operands are in script_ops_litbus.cpp
+    // Expressions and names are UTF-8 and the texts on show UTF-16, up to a NUL and without a length in front.
+    bool plainTexts = false;
+    // Expressions have two ranks of operators (script_expression_early.cpp); an empty one is 0.
+    bool twoRanks = false;
+    // The place of the next command counts only above 0 (0x488fe0); a script that is loaded keeps the text's number and the
+    // number of its build, and none begins with a STARTUP part (0x490880, 0x4907a0).
+    bool simpleLoads = false;
+    // What is fetched while a scene is only looked through: another list (0x488fe0).
+    bool looksAtOlderList = false;
+    // The scripts' constant strings count from 0 instead of 201, and so do the variables that hold one (0 to 7, 0x4894a0); names
+    // can hold "$1" (0x490cb0): 1 and 2 are the player's two names.
+    bool stringsFromZero = false;
+    // FARCALL's values go into 20011 on (table 0x79b260) and are worked out before the first is stored.
+    int32_t farCallFirst = 20001;
+    // RETURN and FARRETURN have an operand: below 0 they only forget all open calls (0x515190).
+    bool returnForgets = false;
+    // ONGOTO has labels only (0x4894a0).
+    bool plainOnGoto = false;
+    // ARFLAGSET lists many scripts, from a first number on (0x4894a0).
+    bool flagSetsAsList = false;
+    // JUMP ends the frame's run unless a jump through the script runs (0x4894a0).
+    bool jumpEndsRun = false;
+    // The scripts always count in the size of VariableRules::engineVariables' 30001 and 30002, whichever context runs them.
+    bool fixedSize = false;
+
+    // `_scr_label` has no line in front of the first script's (ScriptLabels).
+    bool labelsFromFirst = false;
+    // The scripts with the engine's tables, in the order they run at the start; empty: the newer exes' (ScriptMachine::boot).
+    std::span<const std::string_view> tableScripts{};
+
     int languages = 3;                // the first number of `_build_time`
     int farCallParameters = 0;        // `_varnum`[10]: how many values FARCALL takes at most
 
@@ -118,6 +157,7 @@ struct ScriptDialect {
     static ScriptDialect lunaria();
     static ScriptDialect air();
     static ScriptDialect loopers();
+    static ScriptDialect littleBusters();
     static ScriptDialect forCommandCount(int count);   // by the length of the exe's command table
     static ScriptDialect forGame(LucaGame game);
 };

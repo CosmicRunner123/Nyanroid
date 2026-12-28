@@ -36,12 +36,19 @@ struct RecordForm {
     // Summer Pockets: bytes nobody has read the use of, behind the scissor (guess: the place), and the flags' order.
     int unknownBytes = 0;
     int shownBit = 1, scrollBit = 2;  // in the byte of flags
+    // LITBUS_WIN32.exe: whole numbers in another order (its 0x3c and 0x5c bytes, 0x4924f0 and 0x492490), scales in hundredths. A save
+    // holds the first 0x34 and 0x48 of them, which are the sizes above. Its motions have kinds of their own: 1 MOVE going round and
+    // MCMOVE, 2 MCARC, 4 MCSHAKE, 5 MCFADE, 6 and 7 PEND (7 stays when skipped), 8 RASTER, 9 SPLINE, 10 and 11 SCALECOSSIN (11 with
+    // a sine), 12 SG_QUAKE, 13 SHAKELIST, 14 a list of pictures. `x` and `y` are the two numbers behind the frames, `a` and `b`
+    // the two behind those.
+    bool early = false;
 
     static RecordForm kanon() { return {}; }
     static RecordForm cartagra();
     static RecordForm lunaria();
     static RecordForm air();
     static RecordForm summerPockets();
+    static RecordForm littleBusters();
     static RecordForm loopers();
 };
 RecordForm recordFormFor(LucaGame game);  // Kanon's for an unknown one
@@ -96,10 +103,15 @@ struct PictureRecord {
     bool negative = false, shown = true, scrolls = true, maskKind = false, updated = false;
     uint8_t otherFlags = 0;                              // the bits of that byte that have no name here
     uint8_t curve = 0;                                   // +0x85: TONECURVE
+    // RecordForm::early: TONE as bytes (LITBUS_WIN32.exe +0x13), the group whose picture of the same number it hangs on (0 = none, +0x30), a byte
+    // nobody was seen to use (+0x2e).
+    std::array<uint8_t, 3> tint{0xff, 0xff, 0xff};
+    uint8_t parent = 0, unknownByte = 0;
     uint8_t shaken = 0;                                  // +0x86: a shake or arc with an end was started and no STOP came since
 
     // ---- not saved
     int group = -1, index = -1;                          // +0x88
+    int32_t scaleAskedX = 0, scaleAskedY = 0;            // RecordForm::early: +0x34, +0x38, SCALE's numbers once more
     float newScaleX = kNotGiven, newScaleY = kNotGiven;  // +0x90: SCALE since the last DRAW
     float newCentreX = 0.0f, newCentreY = 0.0f;          // +0x98
     int newBlend = kUnset;                               // +0xa0: for the next picture
@@ -119,6 +131,9 @@ struct PictureRecord {
     Bytes save(const RecordForm& form) const;
     // Fewer bytes than the form has leave the rest as it is, more are dropped.
     void load(ByteSpan bytes, const RecordForm& form);
+    // RecordForm::early: all 0x3c bytes as they lie in the exe's memory.
+    Bytes memory() const;
+    void setMemory(ByteSpan bytes);
 };
 
 struct LayerRecord {
@@ -149,10 +164,15 @@ struct LayerRecord {
     // forLoading: as the reader of a state does it. Else a layer that had a sepia stays in use, so that its end is saved.
     // Kanon.exe 0x1401b11d0; the readers 0x140186480, LUNARiA.exe 0x140182610.
     void reset(bool forLoading = false);
+    // The same, but the place stays: LITBUS_WIN32.exe 0x491530.
+    void resetLook();
     void setCustomMove(int slot, uint16_t id, const RecordForm& form);
 
     Bytes save(const RecordForm& form) const;
     void load(ByteSpan bytes, const RecordForm& form);
+    // RecordForm::early: all 0x5c bytes as they lie in the exe's memory.
+    Bytes memory() const;
+    void setMemory(ByteSpan bytes);
 };
 
 class ScreenRecords {

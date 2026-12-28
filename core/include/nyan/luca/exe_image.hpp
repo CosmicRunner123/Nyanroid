@@ -40,14 +40,14 @@ struct ExeVersion {
     std::string fileText() const;                  // "1.5.0.6", as the engine's log prints it
 };
 
-// A 64-bit Windows exe as a file to look things up in: what the engine keeps in the exe (tables, names, pictures,
+// A Windows exe, of 64 or 32 bits, as a file to look things up in: what the engine keeps in the exe (tables, names, pictures,
 // shaders) is read from the player's own copy, so none of it is part of Nyanroid. Addresses are the ones the exe is
 // linked for. Only the headers are read at the start.
 //
 // SummerPocketsRB.exe stores its code encrypted; its data sections and resources are plain.
 class ExeImage {
 public:
-    // Throws nyan::Error if the file is not a 64-bit exe or its headers are damaged.
+    // Throws nyan::Error if the file is not an exe for x64 or x86 or its headers are damaged.
     ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name);
 
     const std::string& name() const { return name_; }
@@ -55,6 +55,8 @@ public:
     uint32_t timestamp() const {
         return timestamp_;
     }  // seconds since 1970, from the linker: tells one build from another
+    // 8 or 4 bytes: how far apart the entries of a table of pointers are.
+    unsigned pointerSize() const { return pointerSize_; }
     const std::vector<ExeSection>& sections() const { return sections_; }
 
     // Whether the bytes lie in one section.
@@ -66,6 +68,8 @@ public:
     uint32_t u32(uint64_t address) const { return readLE32(read(address, 4).data()); }
     int32_t i32(uint64_t address) const { return static_cast<int32_t>(u32(address)); }
     uint64_t u64(uint64_t address) const;
+    // An address as the exe stores it, of pointerSize() bytes.
+    uint64_t pointer(uint64_t address) const;
     float f32(uint64_t address) const;
     double f64(uint64_t address) const;
     // The string at the address, up to its 0; throws if it doesn't end in its section.
@@ -91,6 +95,7 @@ private:
     std::string name_;
     uint64_t base_ = 0;
     uint32_t timestamp_ = 0;
+    unsigned pointerSize_ = 8;
     std::vector<ExeSection> sections_;
     std::vector<ExeResource> resources_;
     ExeVersion version_;
@@ -116,7 +121,8 @@ struct LucaExe {
 // Goes by the product name in the version resource, and by the timestamp for the build.
 LucaExe identifyExe(const ExeImage& exe);
 
-// Whether the exe holds the engine's shader archive (resource type "PAK", id 134), as every Luca System exe does.
+// Whether the exe holds the engine's shader archive (resource type "PAK", id 134), as every 64-bit Luca System exe does.
+// LITBUS_WIN32.exe, which reads loose files, goes by its product name.
 bool isLucaExe(const ExeImage& exe);
 
 // The Luca System exe in the game's folder; "" if there is none. A game folder can hold other exes too.

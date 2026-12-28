@@ -51,7 +51,7 @@ bool Loader::hasTexture(Key key) const {
 const CzImage* LoadedFile::image(CzImage& into) const {
     if (picture) return &*picture;
     if (!isCz(data)) return nullptr;
-    decodeCz(data, into, std::max(2u, std::thread::hardware_concurrency() / 2));
+    decodeCz(data, into, std::max(2u, std::thread::hardware_concurrency() / 2), rules);
     return &into;
 }
 
@@ -61,6 +61,7 @@ std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
     out->id = key.id;
     try {
         const GameFiles& files = *services_.files;
+        out->rules.early = files.rules().earlyPictures;
         const bool pictures = key.kind == FileKind::Images || key.kind == FileKind::Fonts;
         if (key.kind == FileKind::Images) {
             std::shared_ptr<const RandomAccessFile> file = files.open(key.kind, key.id);
@@ -75,7 +76,7 @@ std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
         }
         if (decode && pictures && isCz(out->data)) {
             out->picture.emplace();
-            decodeCz(out->data, *out->picture);
+            decodeCz(out->data, *out->picture, 1, out->rules);
             out->packed = std::make_shared<const Bytes>(std::move(out->data));
             Bytes().swap(out->data);
         }

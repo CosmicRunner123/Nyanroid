@@ -11,8 +11,8 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr uint16_t kMachineX64 = 0x8664;
-constexpr uint16_t kPe32Plus = 0x20B;
+constexpr uint16_t kMachineX64 = 0x8664, kMachineX86 = 0x14C;
+constexpr uint16_t kPe32Plus = 0x20B, kPe32 = 0x10B;
 constexpr size_t kDirectoryResources = 2;
 constexpr int kMaxDirectories = 10000;  // far more than any of the exes has; stops at damaged ones that go in circles
 constexpr std::string_view kVersionType = "#16";
@@ -74,6 +74,7 @@ struct KnownExe {
     LucaGame game;
     std::string_view product;
     uint32_t timestamp;
+    bool shadersInside = true;  // the resource isLucaExe() looks for
 };
 
 constexpr KnownExe kKnownExes[] = {
@@ -83,6 +84,8 @@ constexpr KnownExe kKnownExes[] = {
     {LucaGame::Air, "AIR", 0x6AA91F68},                                       // AIR.exe 1.2.1.4
     {LucaGame::Lunaria, "LUNARiA", 0x66CDAF19},                               // LUNARiA.exe 1.0.0.0
     {LucaGame::Loopers, "LOOPERS", 0x667BC590},                               // LOOPERS.exe 1.1.0.1
+    // LITBUS_WIN32.exe 1.2.4.0; its shaders are loose files.
+    {LucaGame::LittleBusters, "Little Busters! English Edition", 0x5AB8E714, false},
 };
 
 }  // namespace
@@ -162,15 +165,19 @@ ExeImage::ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name)
     const uint64_t pe = readLE32(&dos[0x3C]);
     const Bytes head = part(pe, 24);
     if (std::memcmp(head.data(), "PE\0\0", 4) != 0) fail(name_ + " is not a Windows exe");
-    if (readLE16(&head[4]) != kMachineX64) fail(name_ + " is not a 64-bit exe");
+    const uint16_t machine = readLE16(&head[4]);
+    if (machine != kMachineX64 && machine != kMachineX86) fail(name_ + " is not an exe for x86 or x64");
     const size_t sectionCount = readLE16(&head[6]);
     timestamp_ = readLE32(&head[8]);
     const size_t optionalSize = readLE16(&head[20]);
-    if (optionalSize < 112) fail(name_ + ": damaged headers");
+    // The 64-bit header has no address of the data and wider sizes, so its list of directories starts 16 bytes later.
+    pointerSize_ = machine == kMachineX64 ? 8 : 4;
+    const size_t list = pointerSize_ == 8 ? 112 : 96;
+    if (optionalSize < list) fail(name_ + ": damaged headers");
     const Bytes optional = part(pe + 24, optionalSize);
-    if (readLE16(optional.data()) != kPe32Plus) fail(name_ + " is not a 64-bit exe");
-    base_ = readLE64(&optional[24]);
-    const size_t directories = std::min<size_t>(readLE32(&optional[108]), (optionalSize - 112) / 8);
+    if (readLE16(optional.data()) != (pointerSize_ == 8 ? kPe32Plus : kPe32)) fail(name_ + ": its headers don't fit its processor");
+    base_ = pointerSize_ == 8 ? readLE64(&optional[24]) : readLE32(&optional[28]);
+    const size_t directories = std::min<size_t>(readLE32(&optional[list - 4]), (optionalSize - list) / 8);
 
     const Bytes table = part(pe + 24 + optionalSize, 40 * sectionCount);
     for (size_t i = 0; i < sectionCount; ++i) {
@@ -190,7 +197,7 @@ ExeImage::ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name)
     }
 
     if (directories > kDirectoryResources) {
-        const uint8_t* p = &optional[112 + 8 * kDirectoryResources];
+        const uint8_t* p = &optional[list + 8 * kDirectoryResources];
         const uint32_t size = readLE32(p + 4);
         if (readLE32(p) != 0 && size != 0) readResources(base_ + readLE32(p), size);
     }
@@ -226,6 +233,10 @@ Bytes ExeImage::read(uint64_t address, size_t length) const {
 
 uint64_t ExeImage::u64(uint64_t address) const {
     return readLE64(read(address, 8).data());
+}
+
+uint64_t ExeImage::pointer(uint64_t address) const {
+    return pointerSize_ == 8 ? u64(address) : u32(address);
 }
 
 float ExeImage::f32(uint64_t address) const {
@@ -327,7 +338,10 @@ LucaExe identifyExe(const ExeImage& exe) {
 }
 
 bool isLucaExe(const ExeImage& exe) {
-    return exe.resource(kPakType, kShaderPak) != nullptr;
+    if (exe.resource(kPakType, kShaderPak)) return true;
+    const std::string product = exe.version().text("ProductName");
+    return std::any_of(std::begin(kKnownExes), std::end(kKnownExes),
+                       [&](const KnownExe& known) { return !known.shadersInside && product == known.product; });
 }
 
 std::string findLucaExe(const GameFolder& folder) {
@@ -337,7 +351,7 @@ std::string findLucaExe(const GameFolder& folder) {
             std::shared_ptr<RandomAccessFile> file = folder.open(name);
             if (file && isLucaExe(ExeImage(file, name))) return name;
         } catch (const Error&) {
-            // A 32-bit or damaged exe is not the game's.
+            // A damaged exe, or one for another processor, is not the game's.
         }
     }
     return {};

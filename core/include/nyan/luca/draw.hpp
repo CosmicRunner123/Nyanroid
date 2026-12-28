@@ -27,7 +27,7 @@ enum class LucaGame;  // exe_image.hpp
 struct DrawRules {
     // Of the programs in the exe's resources these differ: the six for movies, the wipe masks, and in LOOPERS.exe the
     // screen effects with a colour level. AIR.exe and LUNARiA.exe have the same set: Kanon's movies, Cartagra's masks.
-    enum class Shaders : uint8_t { Kanon, Cartagra, SummerPockets, Air, Loopers };
+    enum class Shaders : uint8_t { Kanon, Cartagra, SummerPockets, Air, Loopers, LittleBusters };
     Shaders shaders = Shaders::Kanon;
     // An alpha-only mask picture turns "alphamask0r" into "alphamask0a". Kanon.exe does it for pair 20 alone (point
     // sampling, no wrap, 2D: 0x1402733b0), CARTAGRA.exe for effect 20 in every variant (0x1402d7140).
@@ -41,6 +41,12 @@ struct DrawRules {
     // the screen's wipe sets (0x14024ff80).
     float maskWidth = 2.0f;
 
+    // A second colour has two modes only, "level" and "level, add", whatever the picture's own is: LITBUS_WIN32.exe 0x466d70,
+    // 0x467280, 0x467650, 0x468d30.
+    bool twoLevelModes = false;
+    // A tone curve changes the plain effect alone (0x4eb7a0); in the others masks, screen and sepia as well.
+    bool tonePlainOnly = false;
+
     static DrawRules kanon() { return {}; }
     static DrawRules cartagra() { return {Shaders::Cartagra, true, true, true, 2.0f}; }
     // SummerPocketsRB.exe: its shaders are read from its resources; the three code rules are taken from CARTAGRA.exe, whose
@@ -53,6 +59,8 @@ struct DrawRules {
     // LOOPERS.exe: its own shaders; the code rules as in LUNARiA.exe, the nearest in age (guess: not checked in LOOPERS.exe,
     // whose code is encrypted).
     static DrawRules loopers() { return {Shaders::Loopers, false, false, false, 2.0f}; }
+    // LITBUS_WIN32.exe 0x4eb7a0 (its cache compares no 3D flag). Its programs are loose files beside it.
+    static DrawRules littleBusters() { return {Shaders::LittleBusters, false, false, false, 2.0f, true, true}; }
 };
 DrawRules drawRulesFor(LucaGame game);  // Kanon's for an unknown one
 
@@ -86,6 +94,11 @@ enum DrawMode : int {
     kModeMultiply = 0x1a,
 };
 
+// LITBUS_WIN32.exe has 16 modes and other numbers from 6 on (0x4eb7a0; blend states 0x769138): 6 copy, 7 keep alpha, 8..10 and
+// 11..13 the wipes, 14 the mask picture, 15 a movie. Here every number of its scripts and tables becomes one of the above
+// where it comes in. -1 for one it doesn't have.
+int modeFromEarly(int mode);
+
 // Blend states, Kanon.exe 0x140b9f8a0[0..7] (table in 0x140264b60). Colour = source * Fs op target * Fd. The target's
 // alpha becomes the SOURCE alpha in every state but KeepAlpha: it is no coverage sum.
 enum class Blend : uint8_t {
@@ -104,14 +117,15 @@ enum class Depth : uint8_t { Always0 = 0, Always = 1, GreaterEqual = 2, LessEqua
 
 // ---- The shader pairs -----------------------------------------------------------------------------------------------
 
-enum class VertexProgram : uint8_t { Fill, Texture, ColorLevel, Sepia, AlphaMask, Mask };
+enum class VertexProgram : uint8_t { Fill, Texture, ColorLevel, Sepia, AlphaMask, Mask, Map };
+constexpr int kVertexPrograms = 7;
 
 enum class PixelProgram : uint8_t {
     NoAlpha, Plain, ColorLevel, Mask1, Mask2, Mask3, MaskRev1, MaskRev2, MaskRev3, AlphaMask, AlphaMask2,  // effect 0..10
     AlphaMaskTone, Yuv, Tone, Screen, Sepia, SepiaScreen, ToneSepia, ToneSepiaScreen, ColorLevelScreen,    // 11..19
     AlphaMask0r, AlphaMask0a, AlphaMask0rSlot2, AlphaMask0aSlot2,                                         // 20, 21
     PaletteNoAlpha, Palette, PaletteColorLevel, PaletteScreen, PaletteSepia, PaletteColorLevelScreen,     // the palette half
-    Fill, FillAlphaMask, YuvToAlpha, YuvToAlphaV,                                                         // outside the table
+    Fill, FillAlphaMask, YuvToAlpha, YuvToAlphaV, Map,                                                    // outside the table
 };
 
 struct ShaderPair {
@@ -122,9 +136,9 @@ struct ShaderPair {
 };
 
 // Index = (wrap * 2 + linear) * 88 + 3D * 44 + palette * 22 + effect: the order of the startup log ("CreatePixelShader ...")
-// of all three exes. Four numbers after the table name the programs outside it.
+// of all three exes. Five numbers after the table name the programs outside it, of which LITBUS_WIN32.exe alone has the last.
 constexpr int kPairCount = 352;
-enum ExtraPair : int { kPairFill = 352, kPairFillAlphaMask, kPairYuvToAlpha, kPairYuvToAlphaV, kProgramCount };
+enum ExtraPair : int { kPairFill = 352, kPairFillAlphaMask, kPairYuvToAlpha, kPairYuvToAlphaV, kPairMap, kProgramCount };
 ShaderPair shaderPair(int index);
 // The names of its two programs as the exe asks its resources for them: vertex, pixel.
 std::array<std::string, 2> shaderNames(int index);
@@ -136,6 +150,8 @@ struct LevelVertex { float u, v; uint32_t color, color1; float x, y, z; };      
 struct SepiaVertex { float x, y, z, u, v; uint32_t color, color1, color2; };                      // 32
 struct AlphaMaskVertex { float x, y, z, u, v, maskU, maskV; uint32_t color, color1, color2; };    // 40
 struct MaskVertex { float u, v, maskU, maskV; uint32_t color; float x, y, z; };                   // 32
+struct MapVertex { float u, v; uint32_t color; float x, y, z, normalX, normalY, normalZ; };       // 36, LITBUS_WIN32.exe only
+static_assert(sizeof(MapVertex) == 36);
 static_assert(sizeof(FillVertex) == 16 && sizeof(TextureVertex) == 24 && sizeof(LevelVertex) == 28);
 static_assert(sizeof(SepiaVertex) == 32 && sizeof(AlphaMaskVertex) == 40 && sizeof(MaskVertex) == 32);
 
@@ -174,6 +190,8 @@ struct RenderTarget {
     uint32_t id = 0;  // the renderer's number of the target, never 0
     int width = 0, height = 0;
     Texture texture;  // what a draw of it samples
+    // The depth state a pass into it starts with: LITBUS_WIN32.exe's +0x4d48, which its maze sets to Less.
+    int depth = 1;
     // +0x1f84.. (CARTAGRA.exe +0x22ac..): with color != 0 the pass uses these instead of the canvas' own.
     SepiaTone sepia;
 };
@@ -181,6 +199,14 @@ struct RenderTarget {
 // ---- What a renderer gets -------------------------------------------------------------------------------------------
 
 enum class Topology : uint8_t { Quads, Triangles, Strip4, Lines };  // Quads: vertices 4i, 4i+1, 4i+2 and 4i+1, 4i+2, 4i+3
+
+// What LITBUS_WIN32.exe's own 3D program "lb_map3d" reads (its constant buffer cLight, 144 bytes), row by row.
+struct MapLight {
+    std::array<float, 16> clip{};   // c0..c3 wvp: the place on the screen; its x, y, z also measure the distance for the fog
+    std::array<float, 16> world{};  // c4..c7: turns the normals (3 x 3 of it)
+    std::array<float, 4> light{};   // c8: the direction the light comes from
+};
+static_assert(sizeof(MapLight) == 144);
 
 struct DrawCommand {
     enum class Kind : uint8_t {
@@ -196,6 +222,7 @@ struct DrawCommand {
     std::array<uint32_t, 3> texture{};       // slots t0..t2, 0 = nothing bound (samples as 0, 0, 0, 0)
     uint32_t offset = 0;                     // first byte in DrawPass::vertices
     uint32_t count = 0;                      // quads, triangles or lines
+    uint32_t light = 0;                      // kPairMap: which of DrawPass::lights
     std::array<int, 4> scissor{};
 };
 
@@ -207,6 +234,7 @@ struct DrawPass {
     float maskWidth = 2.0f;                                          // c8.x
     std::vector<DrawCommand> commands;
     std::vector<uint8_t> vertices;
+    std::vector<MapLight> lights;
 };
 
 // g_wvp2d and g_wvp3d for a target of this size, row by row: clip.i = dot(row i, (x, y, z, 1)), with Direct3D's
@@ -214,7 +242,10 @@ struct DrawPass {
 struct Matrices {
     std::array<float, 16> screen{}, perspective{};
 };
-Matrices drawMatrices(int width, int height);
+// `nearest`: the distance of the near plane. LITBUS_WIN32.exe 0x4e9f50 has 0 there, so that everything it draws in 3D is as
+// far away as possible.
+Matrices drawMatrices(int width, int height, float nearest = 0.0010000000474974513f);
+float nearestDepth(DrawRules::Shaders shaders);
 
 // The finished frame in a window of another size: fitted, the rest black (Kanon.exe 0x1402b7310, the end of a frame). It is
 // drawn with mode 0 at x, y (half pixels are possible); linear filter when the width changes. menuHeight: the PC's menu bar, else 0.
@@ -267,7 +298,7 @@ struct DrawParams {
     // Which of the three ways a draw takes (the same test in every entry point): neutral amounts and no second colour;
     // neutral amounts with a second colour; anything else.
     enum class Way : uint8_t { Plain, Level, Sepia };
-    Way way() const;
+    Way way(bool twoLevelModes = false) const;
     // The vertex colour that carries the amounts: saturation, contrast, 0, mono. (No program reads the contrast.)
     uint32_t amounts() const;
     const Texture* toneTexture() const { return toneOverride ? toneOverride : tone; }
@@ -317,6 +348,8 @@ public:
     bool select(const Texture* texture, bool linear, int mode, bool is3D, const Texture* mask = nullptr, const Texture* tone = nullptr);
     // Kanon.exe 0x140272fc0, CARTAGRA.exe 0x1402d6d40: plain colours, or with a texture its alpha in the vertex colour.
     bool selectFill(int mode, const Texture* texture = nullptr);
+    // LITBUS_WIN32.exe 0x4eba00: its program for the maze, with MapVertex and drawTriangles or drawQuads. Blends as kModeNormal.
+    void selectMap(const Texture* texture, const MapLight& light);
     void setDepth(int state);  // Kanon.exe 0x140272d20: 1..4, anything else is 1
     int depth() const { return depth_; }
     // After a select: other programs and blend state for the same textures (the movies' alpha, Kanon.exe 0x14005e100).

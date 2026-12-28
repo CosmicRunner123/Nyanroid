@@ -91,6 +91,13 @@ struct Options {
     // save at hand has 0 there and shows the first colour). LOOPERS.exe: [0] the colour of the window's frame (guess, by its words).
     std::vector<int> own;
 
+    // ---- LITBUS_WIN32.exe only (class cConfig, OptionsRules::earlyForm) ----
+    int keywordMarks = 1;      // +0x98: words the player can look up are marked
+    int processPriority = 0;   // +0x9c: of the program, 0 to 2
+    int readColourSet = 0;     // +0x64: which list of 20 colours readColour counts in (0x513a70); on no page
+    int early24 = 0, early30 = 0, early68 = 0xf;  // kept in the file, nothing reads them
+    int early78 = 0;           // +0x78: swipes with the mouse's wheels (0x4fed80 on); written, but not read back
+
     // ---- config2.dat ----
     int lowResolutionMovies = 0;   // +0x144 / +0x150
     int fullScreen = 0;            // +0x130 / +0x13c
@@ -111,12 +118,16 @@ struct OptionsRules {
     // LOOPERS.exe: how its settings lie in the file is not known. Only a file with blocks as long as the ones written
     // here is read, so that nothing is taken from a wrong place.
     bool sameLayoutOnly = false;
+    // LITBUS_WIN32.exe: the settings lie in another order, without lengths, and config.dat has no check value and always 0x10000
+    // bytes (config_early.cpp). It has no config2.dat: what later goes there is in config.dat and is not read back.
+    bool earlyForm = false;
     // CARTAGRA.exe: the two languages the game offers. Another one in the file becomes the first of them.
     // Empty: 0, 1 and 2 are all there.
     std::vector<int> languages;
 
     // `characters`: how many have a volume of their own (readVoiceTable). `language`: the one the game starts with; the
     // exes take Steam's: "ja" 0, "en" 1, "schinese" 2, every other 1.
+    static OptionsRules littleBusters(int language);                  // LITBUS_WIN32.exe 0x5116b0; always 15 characters
     static OptionsRules kanon(int characters, int language);          // Kanon.exe 0x140060a10
     static OptionsRules cartagra(int characters, int language);       // CARTAGRA.exe 0x1400b31c0
     static OptionsRules lunaria(int characters, int language);        // LUNARiA.exe 0x14005eaf0

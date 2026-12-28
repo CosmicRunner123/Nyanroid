@@ -7,9 +7,14 @@ void filesTests();
 void frameworkTests();
 void imagesTests();
 void savesTests();
+void savesEarlyTests();
+void pagesEarlyTests();
 void scriptTests();
+void scriptEarlyTests();
 void soundTests();
 void textTests();
+void earlyTextTests();
+void earlyWindowTests();
 void texturesTests();
 void platformTests();
 void thumbnailTests();
@@ -46,6 +51,7 @@ void gamePagesTests();
 void gamePlayTests();
 void gameCustomTests();
 void messageLookTests();
+void earlyScreenTests();
 }  // namespace luca_tests
 
 int main() {
@@ -53,9 +59,14 @@ int main() {
     luca_tests::frameworkTests();
     luca_tests::imagesTests();
     luca_tests::savesTests();
+    luca_tests::savesEarlyTests();
+    luca_tests::pagesEarlyTests();
     luca_tests::scriptTests();
+    luca_tests::scriptEarlyTests();
     luca_tests::soundTests();
     luca_tests::textTests();
+    luca_tests::earlyTextTests();
+    luca_tests::earlyWindowTests();
     luca_tests::texturesTests();
     luca_tests::platformTests();
     luca_tests::thumbnailTests();
@@ -92,6 +103,7 @@ int main() {
     luca_tests::voiceAdjustTests();
     luca_tests::snowKanonTests();
     luca_tests::siglusTests();
+    luca_tests::earlyScreenTests();
     if (luca_tests::failures) {
         std::printf("%d check(s) failed\n", luca_tests::failures);
         return 1;

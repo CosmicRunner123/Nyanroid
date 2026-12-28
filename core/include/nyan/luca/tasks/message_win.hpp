@@ -250,7 +250,7 @@ public:
     // A question is open, or the script runs quietly. 0x1401cd080 / 0x14022fce0.
     bool questionOrQuiet() const { return question != kNoQuestion || quiet; }
     // The text is higher than its box and waits at the end of a page. 0x1401cd0a0 / 0x14022fd00.
-    bool pageWaits();
+    virtual bool pageWaits();
 
     // ==== message_win_draw.cpp ===========================================================================================
 
@@ -263,34 +263,34 @@ public:
     void onBackToTitle() override;                // slot 67, 0x1401daf30
     void onSkipAsked() override;                  // slot 75, 0x1401dafa0
 
-    void askToJump();            // the keys and flicks for "next choice", "last choice": 0x1401d6c00 / 0x14023a870
+    virtual void askToJump();    // the keys and flicks for "next choice", "last choice": 0x1401d6c00 / 0x14023a870
     // The keys for the menus while a message waits; notMenu: all but the system menu. True: quick load was asked for, and what
     // follows is no longer the message's business. 0x1401d70b0 / 0x14023ad60.
     bool menus(bool notMenu = false);
     void askJumpForward();       // 0x1401d79d0 / 0x14023b760
     void askJumpBack();          // 0x1401d7bd0 / 0x14023bc80
-    void endMessage();           // the message on show is over, the script goes on: 0x1401d7de0 / 0x14023be90
+    virtual void endMessage();   // the message on show is over, the script goes on: 0x1401d7de0 / 0x14023be90
 
     // The script hands over a text in all languages. 0x1401dbd50 / 0x140240110.
-    void show(const std::array<std::u16string, 3>& texts);
-    void prepareText();          // 0x1401dafb0 / 0x14023f3c0
+    virtual void show(const std::array<std::u16string, 3>& texts);
+    virtual void prepareText();  // 0x1401dafb0 / 0x14023f3c0
     // The window closes in so many frames; below 1 at once. withText: +0xddc is left alone. False: it wasn't open.
     // 0x1401db360 / 0x14023f760.
-    bool close(int frames, bool withText);
+    virtual bool close(int frames, bool withText);
     bool clear(int how, bool withText) { return close(how, withText); }  // the same, as AllOut calls it
-    void textsOff();             // 0x1401dc400 / 0x140240920
-    void takeTextsAway();        // its first part: 0x1401dc520
-    void resetLines(int language);  // the typing and the text of a language start anew: 0x1401dc870
+    virtual void textsOff();     // 0x1401dc400 / 0x140240920
+    virtual void takeTextsAway();  // its first part: 0x1401dc520
+    virtual void resetLines(int language);  // the typing and the text of a language start anew: 0x1401dc870
 
     bool textReady();            // its task runs and is open, the window is shown and doesn't fade out: 0x1401dcbc0 / 0x140241160
     // Ends the typing. With `shown` the rest is there at once (up to the end of a page), without it stays invisible. True:
     // something was still to come. 0x1401dcc50 / 0x1402411f0.
-    bool showAll(bool shown);
-    bool endPageWait();          // 0x1401dcda0 / 0x140241340
+    virtual bool showAll(bool shown);
+    virtual bool endPageWait();  // 0x1401dcda0 / 0x140241340
     bool typed() const;          // nothing left to type, and no page waits: 0x1401dcf30 / 0x1402414c0
     bool typing() const { return textOnShow && !typed(); }  // 0x1401dcfb0 / 0x140241540
     void takeFaces();            // the faces take the pictures of the records: 0x1401dcfe0
-    void markRead();             // MESSAGE_AR_SET, 0x1401dd400
+    virtual void markRead();     // MESSAGE_AR_SET, 0x1401dd400
     void forgetRead();           // 0x1401dd3e0
     // `start`: the marks to begin with, nullptr = the window's own. 0x1401dd4e0 / 0x140241ad0.
     Following following(const MessageMarks* start = nullptr);
@@ -311,7 +311,7 @@ public:
     Image& shortcutIcons();
     // 0x1401d99f0 / 0x14023daa0 with its second argument 0: the window WITHOUT its faces, into the picture of the scenario's old
     // side (Screen::scene(), for Kanon.exe 0x1401e8930 with variable 26032). The name is from before the function was read. | Screen
-    void drawFaces();
+    virtual void drawFaces();
     // Not in Kanon.exe; CARTAGRA.exe +0x290c0 (0x14125b5b0), set by slot 22 (framework.md 6.7.3): ms since rewinding at a set
     // speed began, 0 = it doesn't run. LOG_END (case 45 of the big switch) waits while it isn't 0. | ScriptCommands
     double fastRewindFor = 0.0;
@@ -409,6 +409,7 @@ public:
     bool signOnShow = false;           // +0x24f2e / +0x29116
     int32_t finishNextPage = 0;        // +0x24f32 / +0x2911a: becomes RunMarks::finishText when a page starts to scroll
     MessageMarks marks;                // +0x24f33 / +0x2911b: of the message on show
+    int32_t messageFace = 0;           // LITBUS_WIN32.exe 0xc3a500: the picture of a face that comes with the message, 0 = none
     int32_t facePicture = 0;           // +0x24f38 / +0x29120: the last picture that was asked for a face; nothing reads it
     // +0x24f48 to +0x24f4a / +0x29130: what a look ahead has found: a later message of this block has a voice; a choice comes
     // next; it is a task's.
@@ -475,7 +476,7 @@ public:
 
     const MessageWinRules& rules() const { return rules_; }
 
-private:
+protected:  // for EarlyMessageWin (tasks/early_message_win.hpp)
     RunMarks& runMarks();
 
     // ==== message_win_main2.cpp: the parts of frameRest()

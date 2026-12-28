@@ -66,7 +66,7 @@ void App::resetSystemData() {
     if (const std::optional<int> table = files.find(FileKind::Scripts, files.rules().galleryTable)) {
         const Bytes bytes = files.read(FileKind::Scripts, *table);
         TableReader reader(bytes);
-        gallery = readCgGallery(reader);
+        gallery = readCgGallery(reader, files.rules().plainGalleryTable);
         applyCgGallery(gallery, files);
     }
 }
@@ -119,8 +119,12 @@ void App::afterAllInits() {
     takeSystemData(systemContent_);
     systemContent_.clear();
     // config.dat once more for the tasks' own records (0x1402cfce0): readSettings() gives them out when it is called with
-    // the tasks there.
+    // the tasks there. LITBUS_WIN32.exe 0x50f2d0: it comes after the system data, whose settings only stay without this file.
     readSettings();
+    if (systemDataRulesFor(engine_.game).earlyForm) {
+        engine_.language = static_cast<Language>(engine_.options->language);
+        engine_.fillSettings();
+    }
 }
 
 // Kanon.exe 0x1402d6dc0. The word SETUP on the command line (only the dialogs that delete saves, settings and trophies, then
@@ -236,8 +240,10 @@ void App::buildSettings(bool now) {
         task->writeConfig(record.data);
         if (!record.data.empty()) records.push_back(std::move(record));
     }
+    // LITBUS_WIN32.exe asks no task for a record (0x50c660), but writes over what it has read: records in a file stay in it.
+    if (optionRules.earlyForm) records = recordsRead_;
     config_ = writeConfigFile(*engine_.options, optionRules, records);
-    config2_ = writeConfig2File(*engine_.options);
+    if (!optionRules.earlyForm) config2_ = writeConfig2File(*engine_.options);
     settingsBuilt_ = true;
     if (!now) return;
     // Kanon.exe 0x1402d0710, CARTAGRA.exe 0x1403336a0: each file only if it is another than the last one written.
@@ -265,6 +271,7 @@ void App::readSettings() {
         configWritten_ = file;
         std::vector<ConfigRecord> records;
         readConfigFile(file, optionRules, *engine_.options, &records);
+        recordsRead_ = records;
         for (const ConfigRecord& record : records) {
             for (Task* task : tasks().all()) {
                 if (toLowerAscii(task->name()) != toLowerAscii(record.name)) continue;
@@ -274,7 +281,7 @@ void App::readSettings() {
             }
         }
     }
-    const Bytes file2 = engine_.saves().read(kConfig2);
+    const Bytes file2 = optionRules.earlyForm ? Bytes() : engine_.saves().read(kConfig2);
     if (!file2.empty()) {
         config2Written_ = file2;
         readConfig2File(file2, optionRules, *engine_.options);
@@ -304,6 +311,11 @@ struct NameLists {
 void App::takeSystemData(const Bytes& content) {
     ScriptMachine& machine = engine_.scriptMachine();
     NameLists names(machine.strings);
+    // LITBUS_WIN32.exe 0x46f9c0: the settings of the data's own block, the first time.
+    const OptionsRules optionRules = optionsRulesFor(engine_.game, static_cast<int>(voices_.characters.size()), static_cast<int>(engine_.language));
+    if (optionRules.earlyForm && !engine_.systemData().known()) {
+        if (const ByteSpan front = SystemData::front(content); !front.empty()) readOptions(front, optionRules, *engine_.options);
+    }
     engine_.systemData().read(content, {engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists});
     names.giveBack(machine.strings);
 }
@@ -312,7 +324,9 @@ void App::takeSystemData(const Bytes& content) {
 Bytes App::systemDataBytes() {
     ScriptMachine& machine = engine_.scriptMachine();
     NameLists names(machine.strings);
-    return engine_.systemData().write({engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists});
+    const OptionsRules optionRules = optionsRulesFor(engine_.game, static_cast<int>(voices_.characters.size()), static_cast<int>(engine_.language));
+    const Bytes front = optionRules.earlyForm ? writeOptions(*engine_.options, optionRules) : Bytes();
+    return engine_.systemData().write({engine_.script().context().variables, machine.readFlags, machine.scripts(), names.lists}, front);
 }
 
 }  // namespace nyan::luca

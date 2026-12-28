@@ -21,6 +21,8 @@ struct ExitRules {
     bool offersSave = false;
     std::array<uint64_t, 3> saveQuestion{};
     std::array<uint64_t, 3> save{}, dontSave{}, cancel{};
+    int sound = 0;      // of SYSSE.PAK, when it is asked for; 0 = none
+    bool fades = true;  // false: gone at once (the exe waits 100 ms, then closes the window)
     int narrowButton = 0, narrowStep = 0;  // Dialog::buttonWidth and ::buttonStep for the three
 };
 ExitRules exitRulesFor(LucaGame game);

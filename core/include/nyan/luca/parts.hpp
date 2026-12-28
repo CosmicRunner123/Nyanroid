@@ -29,6 +29,9 @@ struct PartsRules {
     uint64_t padPictureIds = 0, padPictureNames = 0;
     // The key without a name (Key::Unnamed) is shown as the pad's A, not as its X. CARTAGRA.exe 0x1400a9fd0.
     bool unnamedKeyIsA = false;
+    // The older set of pictures: windows, buttons and five frames with one name each, none of the frames by radius and no
+    // numbers, and one sign for both languages. LITBUS_WIN32.exe 0x42e090.
+    bool early = false;
 };
 PartsRules partsRulesFor(LucaGame game);
 
@@ -41,9 +44,15 @@ struct PartsNames {
     std::string padSheet;                            // cells with pad buttons
     std::array<std::string, 2> keySheet;             // cells with keys, white and black, for the width of the screen;
                                                      // LOOPERS.exe has no black one ("")
+    // Of the older set alone (PartsRules::early), which has none of `frame` and `number`.
+    std::array<std::string, 4> windows;
+    std::array<std::string, 2> buttons;
+    std::array<std::string, 5> frames;
 };
 // Reads them from any build. Throws nyan::Error if the exe has no such strings.
 PartsNames readPartsNames(const ExeImage& exe, int width);
+// The same for the older set.
+PartsNames readEarlyPartsNames(const ExeImage& exe);
 
 // The controllers whose buttons the exes have pictures for. The exe asks Steam which one it is.
 enum class PadKind : uint8_t { None, XboxOne, Xbox360, Ps4, Ps5, Switch, SteamDeck };
@@ -100,6 +109,27 @@ public:
     // The picture for a radius, in kFrameSizes: its own, or the next smaller one, which keeps its corners.
     static int frameIndex(int radius);
 
+    // ---- the frames of the older set (PartsRules::early)
+
+    // Which picture, and how its nine cells lie around the rectangle.
+    enum class EarlyFrame : uint8_t {
+        Round4,    // LITBUS_WIN32.exe 0x431030, 0x431210: styles 16 pixels apart
+        Round8,    // 0x431520: 32 apart
+        Round16,   // 0x4316f0, 0x4318c0, 0x431be0: 64 apart
+        Window,    // 0x430f00: a notice's
+        Cursor,    // 0x430d40: around a chosen line
+        LongRow,   // 0x430b70: a row of the options; its middle is always 1110 wide
+    };
+    // One colour per corner, as frame(); the exe has functions for one colour and for two, too. Those for several colours
+    // (0x4318c0, 0x431be0) put Round16 in style 4 two pixels to the right and down: that is left to who calls this.
+    void earlyFrame(EarlyFrame which, int style, float x, float y, int w, int h, const std::array<uint32_t, 4>& corners,
+                    int mode = kModeNormal);
+    static Pieces earlyFramePieces(EarlyFrame which, int style, float x, float y, int w, int h, const std::array<uint32_t, 4>& corners,
+                                   float atX, float atY);
+    const TextureRef& windowPicture(int index) const { return windows_[size_t(index)]; }
+    const TextureRef& buttonPicture(int index) const { return buttons_[size_t(index)]; }
+    const TextureRef& earlyFramePicture(int index) const { return earlyFrames_[size_t(index)]; }
+
     // ---- cells
 
     // A cell in pixels of its sheet.
@@ -115,6 +145,14 @@ public:
                      uint32_t over = 0);
     static Pieces windowPieces(const std::array<Cell, 9>& cells, int edge, int x, int y, int w, int h, int alpha, float atX, float atY);
 
+    // The boxes of LITBUS_WIN32.exe: a white picture with a column of 64 pixels for every style, corners of 24 pixels of which 16
+    // lie outside. `corners`: top left, top right, bottom left, bottom right; a side runs from one to the next, a corner has one
+    // colour. 0x431be0; 0x4316f0 and 0x4318c0 are the same with one colour and with two.
+    static Pieces glassPieces(int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners, float atX, float atY);
+    // The small one, of one colour: columns of 16 pixels, corners of 6 of which 4 lie outside. 0x431030.
+    void smallGlass(const TextureRef& picture, int x, int y, int w, int h, int style, uint32_t colour);
+    void glass(const TextureRef& picture, int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners);
+
     // The same with a single row of three cells, left, middle and right: `w` wide and as high as they are. LUNARiA.exe
     // 0x140099da0, for its music page.
     void bar(const TextureRef& picture, const std::array<Cell, 3>& cells, int x, int y, int w, int alpha);
@@ -123,6 +161,12 @@ public:
 
     // Sheet 0 has the pad's cells, 1 the keyboard's; style 0 white, 1 black. Kanon.exe 0x140113150, 0x140113640, 0x140114220.
     void key(int sheet, int style, const Cell& cell, float x, float y, int alpha);
+    // Where a cell lies on the sheets for a screen this wide. The exes keep the cells for 1280 and make them larger once, when they
+    // start, so every cell from their table has to go through this: LUNARiA.exe 0x1400939d0 (0x140523500 to 0x140523768, 0x140523c50).
+    static constexpr Cell keyCell(const Cell& cell, int screenWidth) {
+        const auto to = [screenWidth](int v) { return static_cast<int16_t>(v * screenWidth / 1280); };
+        return {to(cell.x), to(cell.y), to(cell.width), to(cell.height)};
+    }
 
     // A pad is used: its own pictures are shown instead of the sheets' (Kanon.exe [0x140bfb528], a controller Steam knows).
     void setPad(PadKind kind);
@@ -224,6 +268,9 @@ private:
     std::array<TextureRef, 26> frames_;
     std::array<TextureRef, 7> numbers_;
     std::array<TextureRef, 2> padSheet_, keySheet_;
+    std::array<TextureRef, 4> windows_;
+    std::array<TextureRef, 2> buttons_;
+    std::array<TextureRef, 5> earlyFrames_;
     std::array<std::array<Indicator, kIndicators>, 3> indicators_;
     PadKind pad_ = PadKind::None;
     mutable std::unordered_map<int, int> padIds_;  // picture ids by Steam's number

@@ -259,6 +259,9 @@ public:
         ZoomRequest zoom;                        // +0xfa0, +0xfa8, +0xfaf..+0xfd4
         std::array<int, 3> turn{kUnset, kUnset, kUnset};  // +0xffc
         std::array<int, 3> turnFrames{};         // +0x1008
+        // The colour it is multiplied with, r, g, b: ImageRules::early (LITBUS_WIN32.exe +0x528, +0x57b).
+        std::array<uint8_t, 3> tint{};
+        bool tintAsked = false;
         std::array<uint16_t, 3> tone{};          // +0x1014: 16-bit floats
         bool toneAsked = false;                  // +0x108c
         std::array<ShakeRequest, 2> shake;       // +0x101c, +0x1034
@@ -594,10 +597,22 @@ private:
     bool stepCells();
     bool stepList();
     bool stepMotions(double dt);
+    struct Shape;
+    // With ImageRules::early (image_early.cpp).
+    void applyEarly();
+    int updateEarly();
+    bool stepMotionsEarly(int step);
+    void turnShapeEarly(Shape& shape);  // image_draw_early.cpp
+    int drawTurnedEarly(int base);
+    void drawAppearingEarly(int withAlpha, Shape& shape);
+    void drawRowsEarly(int withAlpha);
+    void showMergedEarly();
+    void stepMoveEarly(int step);
+    void finishMoveEarly();
+    void moveAgainEarly(int inFrames, float x, float y, int pauseFrames);
 
 private:
     // ---- image_draw.cpp
-    struct Shape;
     void take(Shape& shape) const;                // the plain rectangle, if no step has moved it yet
     float centreFromLeft(float size) const, centreFromTop(float size) const;  // the anchor, mirrored if the picture is
     void turnShape(Shape& shape);                 // every scale and turn: the first half of Kanon.exe 0x14011c7e0

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <iterator>
+#include <span>
 #include <string>
 
 #include "nyan/common/error.hpp"
@@ -16,8 +18,8 @@ namespace nyan::luca {
 TextureRules textureRulesFor(LucaGame game) {
     TextureRules r;
     switch (game) {
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
     case LucaGame::Unknown: break;
+    case LucaGame::LittleBusters: r.toneTableName = 0x76885c, r.toneFormula = false, r.threeSolids = true; break;
     case LucaGame::Kanon: r.toneTableName = 0x14048a1c0, r.toneFileNames = 0x140497e10; break;
     case LucaGame::Cartagra: r.solidRed = 0xff0000aa, r.toneFileNames = 0x140507f30; break;
     case LucaGame::Air: r.toneTableName = 0x140482360, r.toneFileNames = 0x140490220; break;
@@ -568,11 +570,11 @@ void TextureStore::loadToneCurves() {
     }
     if (known && rules_.toneFileNames) {
         for (int i = 0; i < 2; ++i) {
-            const Bytes data = file(services_.exe->u64(rules_.toneFileNames + static_cast<uint64_t>(i) * 8));
+            const Bytes data = file(services_.exe->pointer(rules_.toneFileNames + static_cast<uint64_t>(i) * services_.exe->pointerSize()));
             if (data.size() >= kCurves) setTone(1 + i, Bytes(data.begin(), data.begin() + kCurves));
         }
     }
-    if (rules_.toneTableFirst && tones_[3]) return;
+    if (!rules_.toneFormula || (rules_.toneTableFirst && tones_[3])) return;
     Bytes brighter(kCurves);
     for (int i = 0; i < kSize; ++i) {
         const int v = static_cast<int>(std::pow(static_cast<double>(i), 0.5) * 255.0 / std::pow(255.0, 0.5));
@@ -597,7 +599,8 @@ void TextureStore::addSolids(Canvas& canvas) const {
         int32_t id;
         uint32_t color;
     } kSolids[] = {{65000, 0xffffffff}, {65001, 0xff000000}, {65004, 0xff4b4b4b}, {65002, rules_.solidRed}, {65005, 0x00000000}, {65006, 0xfffcfffd}};
-    for (const auto& s : kSolids) canvas.addSolid({s.id, s.color, services_.width, services_.height});
+    // The three that every exe has stand first.
+    for (const auto& s : std::span(kSolids).first(rules_.threeSolids ? 3 : std::size(kSolids))) canvas.addSolid({s.id, s.color, services_.width, services_.height});
 }
 
 // ---- upkeep

@@ -486,10 +486,10 @@ void KanonEndRoll::leave() {
     // The exe gives the music the options' volume back (0x140f440f8), which nothing has taken away since the title.
     engine_.sound->music().ownVolume.reset();
     onEnd();
-    script.setVariable(26019, 1);
-    script.setVariable(26007, 1);
-    script.setVariable(26003, 1);
-    script.setVariable(26008, 1);
+    script.setVariable(EngineVar{26019}, 1);
+    script.setVariable(EngineVar{26007}, 1);
+    script.setVariable(EngineVar{26003}, 1);
+    script.setVariable(EngineVar{26008}, 1);
     engine_.input->setCursor(0);
 }
 

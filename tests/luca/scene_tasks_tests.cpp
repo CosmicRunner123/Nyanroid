@@ -115,6 +115,8 @@ struct Stage final : LogVoiceStage {
     void resetScript() override { note("reset script"); }
     int32_t variable(int32_t number) override { return variables[number]; }
     void setVariable(int32_t number, int32_t value) override { variables[number] = value; }
+    int32_t variable(EngineVar variable) override { return variables[variable.number]; }
+    void setVariable(EngineVar variable, int32_t value) override { variables[variable.number] = value; }
     void startScript(std::string_view name, std::string_view label) override {
         note("start " + std::string(name) + "/" + std::string(label));
         scriptTask.start();

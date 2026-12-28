@@ -7,9 +7,38 @@
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/engine_var.hpp"
 #include "nyan/luca/script_ops.hpp"
 
 namespace nyan::luca {
+
+// What the exes do differently with their variables.
+struct VariableRules {
+    // Values outside a kind's range become its smallest or largest one; else the upper bits are cut off (LITBUS_WIN32.exe
+    // 0x44b960).
+    bool clamps = true;
+    // Bytes of the kind 6001 with these numbers are read without a sign, but for 255, which stays -1 (LITBUS_WIN32.exe 0x44bc20).
+    int32_t unsignedFrom = 0, unsignedTo = -1;
+    // The older numbers of the engine's own variables: 26001.. bits, 28001.. 16-bit numbers and no kind 30001.
+    bool olderEngineKinds = false;
+
+    // clear() leaves the kind 22001 as it is (LITBUS_WIN32.exe 0x44b640).
+    bool keepsTemporary = false;
+
+    // An engine variable that has another number, or a fixed value instead of one (number 0).
+    struct Renamed {
+        int32_t variable;
+        int32_t number;
+        int32_t value = 0;
+    };
+    // nullptr: all have the numbers they are named by. Else those that are not in the list are always 0.
+    const Renamed* engineVariables = nullptr;
+    size_t engineVariableCount = 0;
+
+    Renamed engine(EngineVar variable) const;
+
+    static VariableRules littleBusters();
+};
 
 // How many of each kind of variable a game has: `_varnum` of SCRIPT.PAK, 24 numbers of 16 bits, a missing one is 0
 // (Kanon.exe in 0x140085a50, CARTAGRA.exe in 0x1400dd350). In the file's order; the 13th is read and dropped there.
@@ -40,6 +69,11 @@ struct VariableCounts {
     int32_t scriptFlags = 0;       // which scripts were played to their end
 
     static VariableCounts parse(ByteSpan file);
+    // LITBUS_WIN32.exe (in 0x506de0): 19 numbers in another order, and its rules.
+    static VariableCounts parseLittleBusters(ByteSpan file);
+    static VariableCounts parseFor(LucaGame game, ByteSpan file);
+
+    VariableRules rules;  // not in the file
 };
 
 // The variables of one script context. A number says the kind: 2000 numbers for each, from 1, 2001, 4001 ... on.
@@ -51,8 +85,9 @@ public:
     explicit VariableStore(const VariableCounts& counts);
 
     int32_t read(int32_t number) const;
-    // Values outside the kind's range become its smallest or largest one.
-    void write(int32_t number, int32_t value);
+    void write(int32_t number, int32_t value);  // see VariableRules::clamps
+    int32_t read(EngineVar variable) const;
+    void write(EngineVar variable, int32_t value);
 
     // 24001..26000: values the game's own code gives. The store knows nothing of them (reading gives 0).
     static bool isGameValue(int32_t number) { return number >= 24000 && number < 26000; }
@@ -66,9 +101,13 @@ public:
 
     // The variables' part of a script state: ten blocks of {u16 length, bytes} (Kanon.exe 0x140105eb0).
     void writeState(Bytes& out) const;
+    // LITBUS_WIN32.exe 0x44bfe0: nine blocks (no engine bytes), each with all the room its kind has in the exe, whatever the
+    // game's count is; a kind the game has nothing of is empty.
+    void writeWholeState(Bytes& out) const;
     // Returns how many bytes it took. Lengths that don't fit the game's counts are cut or filled up with zeros
     // (Kanon.exe 0x140106100). The exe clears the store first; so does this.
-    size_t readState(ByteSpan in);
+    // whole: the blocks of writeWholeState() (LITBUS_WIN32.exe 0x44c340).
+    size_t readState(ByteSpan in, bool whole = false);
 
     // How many calls are open; chooses the parameters. The exe keeps it right behind variable 30032, so in a game with
     // 33 engine shorts it is variable 30033 too, and gets into a state's last block.
@@ -137,6 +176,8 @@ public:
 
     // Empty if there is no such string. Kanon.exe 0x14019f2a0, CARTAGRA.exe 0x140200100.
     std::u16string get(int32_t variable, int language) const;
+    // LITBUS_WIN32.exe 0x490c70: the constant string that a variable from 0 on holds.
+    const std::u16string& held(int32_t variable, int language) const;
     // Into an own string, cut at its size; other numbers are ignored. Kanon.exe 0x14019f7c0, CARTAGRA.exe 0x1402003c0.
     void set(int32_t variable, int language, std::u16string_view text);
     // Behind what is there. Kanon.exe 0x14019f9c0, CARTAGRA.exe 0x140200c50.

@@ -52,6 +52,21 @@ void evScrollTests() {
     CHECK_EQ(Keys::stickIn(-1.0f, 6), -6.0f);
     CHECK_EQ(Keys::stickIn(0.625f, 6), 3.0f);
     CHECK_EQ(Keys::stickIn(-0.625f, 9), -4.5f);
+
+    // The oldest exe's: 48 of 128 are nothing, then up to 6 (LITBUS_WIN32.exe 0x4ce9e0).
+    CHECK_EQ(EvScroll::stickEarly(0.25f), 0.0f);
+    CHECK_EQ(EvScroll::stickEarly(-0.25f), 0.0f);
+    CHECK_EQ(EvScroll::stickEarly(1.0f), 6.0f);
+    CHECK_EQ(EvScroll::stickEarly(-1.0f), -6.0f);
+    CHECK_EQ(EvScroll::stickEarly(0.6875f), 3.0f);
+    // Its shrinking (0x4cff60): about the middle of the picture, its left, its top, or where the look began.
+    const auto small = [](int w, int h, float zoom) { return EvScroll::zoomedOutEarly(1280, 720, w, h, 0.0f, zoom, 200.0f, 5.0f, 40.0f, 0.0f, 0.0f); };
+    EvScroll::ZoomedOut out = small(1280, 1440, -1.0f);
+    CHECK(out.placeX == 0.0f && out.placeY == 0.0f && out.centreX == 640.0f && out.centreY == 0.0f && out.scale == 0.5f);
+    out = small(1280, 1440, -0.5f);
+    CHECK(out.placeY == -100.0f && out.scale == 0.75f);
+    out = small(2560, 1440, -1.0f);
+    CHECK(out.centreX == 5.0f && out.centreY == 40.0f && out.scale == 0.5f);
 }
 
 }  // namespace luca_tests

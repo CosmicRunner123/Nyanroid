@@ -61,6 +61,12 @@ ImageRules ImageRules::air() {
     return rules;
 }
 
+ImageRules ImageRules::littleBusters() {
+    ImageRules rules;
+    rules.early = true;
+    rules.breathesByCustomMove = false;  // it has no CUSTOMMOVE
+    return rules;
+}
 ImageRules ImageRules::lunaria() {
     ImageRules rules;
     rules.layerShakesLast = true;     // 0x14013b190
@@ -88,7 +94,7 @@ ImageRules imageRulesFor(LucaGame game) {
     // guess: from the game closest to it in age, not checked in LOOPERS.exe. The sizes of its functions that give a layer's
     // position (725, 715) are LUNARiA.exe's.
     case LucaGame::Loopers: return ImageRules::lunaria();
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+    case LucaGame::LittleBusters: return ImageRules::littleBusters();
     case LucaGame::Unknown: break;
     }
     fail("Luca: no picture rules for this game");
@@ -213,7 +219,7 @@ void ImageLayer::takeScale(ZoomRequest& asked) {
         scale.time = scale.limit = 0.0f;
     }
     if (asked.centreMode >= 0) scale.centreMode = asked.centreMode;
-    scale.set(services().motion, asked.x, asked.y, asked.centreX, asked.centreY, asked.frames, asked.delay, asked.easing, false,
+    scale.set(services().motion, services().motionRules, asked.x, asked.y, asked.centreX, asked.centreY, asked.frames, asked.delay, asked.easing, false,
               asked.keep);
     asked = {};
 }
@@ -356,6 +362,7 @@ bool Layer::anythingAsked() const {
 
 // Kanon.exe 0x1401413b0, CARTAGRA.exe 0x14019d860, LUNARiA.exe 0x14013c2f0, AIR.exe 0x1401414f0. In the exe's order.
 void Layer::apply() {
+    if (world_.rules.early) return applyEarly();
     const MotionFrame& frame = services().motion;
     const MotionRules& motionRules = services().motionRules;
     Asked& a = asked;
@@ -600,6 +607,10 @@ void Layer::copyFrom(const Layer& other) {
     scaleCentreX = other.scaleCentreX, scaleCentreY = other.scaleCentreY;
     shakeList.x = other.shakeList.x, shakeList.y = other.shakeList.y;
     shakeList.active = other.shakeList.active;
+    if (world_.rules.early) {  // LITBUS_WIN32.exe 0x465e20
+        shakeList = other.shakeList;
+        asked.arc[0] = other.asked.arc[0];
+    }
     spinFrames = other.spinFrames;
     visible = other.visible;
     sepia = other.sepia;
@@ -620,6 +631,7 @@ void Layer::copyFrom(const Layer& other) {
 
 // Kanon.exe 0x14013e300, CARTAGRA.exe 0x14019a350, LUNARiA.exe 0x140138fd0, AIR.exe 0x14013e310.
 void Layer::update() {
+    if (world_.rules.early) return updateEarly();
     const MotionFrame& frame = services().motion;
     const MotionRules& motionRules = services().motionRules;
     if (world_.rules.layersGiveAllShapes && world_.clippedAt != frame.time) {
@@ -706,6 +718,7 @@ float Layer::y(bool withShakes) const {
 // The region its pictures are cut to: its own rectangle, or its scissor, which moves with it. Scaled or turned it has four
 // corners. Kanon.exe 0x14013eef0, CARTAGRA.exe 0x14019af70, LUNARiA.exe 0x140139bb0, AIR.exe 0x14013eea0.
 void Layer::prepare() {
+    if (world_.rules.early) return prepareEarly();
     update();
     const float screenW = static_cast<float>(world_.width()), screenH = static_cast<float>(world_.height());
     const bool cutsFull = world_.cutsFullLayers != 0;
@@ -825,6 +838,7 @@ void Layer::drawFill() {
 // Kanon.exe 0x14013fb00, CARTAGRA.exe 0x14019be10, LUNARiA.exe 0x14013aa00, AIR.exe 0x14013fc20. With layers that only have a
 // circle or a rhombus the clip of the others stays what it is, but counts as the layer's from now on (exe).
 int Layer::giveTo(Image& image) {
+    if (world_.rules.early) return giveToEarly(image);
     DrawParams& p = image.params;
     const auto give = [&](int kind, int cx, int cy, int cw, int ch) {
         // A picture that its layer does not cut gets the empty region.
@@ -892,6 +906,7 @@ int Layer::giveTo(Image& image) {
 // Kanon.exe 0x140142a40, CARTAGRA.exe 0x14019ef20, LUNARiA.exe 0x14013d900, AIR.exe 0x140142ba0. A kept PEND about the x axis
 // is waited for all the same (exe).
 bool Layer::moving() const {
+    if (world_.rules.early) return movingEarly();
     const MotionRules& motionRules = services().motionRules;
     if (turn[0].frames != 0.0f || turn[0].swings >= 1) return true;
     if (turn[1].frames != 0.0f || (turn[1].swings >= 1 && !turn[1].keep)) return true;
@@ -914,6 +929,8 @@ bool Layer::moving() const {
 
 // Kanon.exe 0x140147f70, CARTAGRA.exe 0x1401a47e0, LUNARiA.exe 0x1401431a0, AIR.exe 0x1401485e0.
 bool Layer::gliding() const {
+    if (world_.rules.early)  // LITBUS_WIN32.exe 0x466a20
+        return !(hiddenWithCg && world_.lookingAtCg) && visible && move[0].kind < 10 && move[0].running();
     if (world_.rules.layerWaitsForAllMoves) {
         for (const Move& m : move)
             if (!moveMode(services().motionRules, m.kind).again && m.running()) return true;

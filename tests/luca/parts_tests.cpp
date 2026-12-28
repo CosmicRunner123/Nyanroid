@@ -98,6 +98,38 @@ void namesTests() {
     CHECK(throws([] { readPartsNames(*exeWith({}), 1280); }));
 }
 
+// The older set: LITBUS_WIN32.exe.
+void earlyPartsTests() {
+    std::vector<std::string> names;
+    for (int i = 0; i < 17; ++i) names.push_back("PARTS/p" + std::to_string(i));
+    const PartsNames n = readEarlyPartsNames(*exeWith(names));
+    CHECK_EQ(n.windows[3], "PARTS/p3");
+    CHECK_EQ(n.cursor, "PARTS/p4");
+    CHECK_EQ(n.buttons[1], "PARTS/p6");
+    CHECK_EQ(n.frames[4], "PARTS/p11");
+    CHECK_EQ(n.tabFrame, "PARTS/p12");
+    CHECK_EQ(n.keySheet[0], "PARTS/p15");
+    CHECK(n.frame.empty() && n.number.empty() && n.keySheet[1].empty());
+    names.pop_back();
+    CHECK(throws([&] { readEarlyPartsNames(*exeWith(names)); }));
+
+    // A box of 100 x 50 at 10, 20 in style 2, moved by 0.75: the first cell at (int)(0.75 + 10 - 4), cells of 6, 97 and 6.
+    const std::array<uint32_t, 4> c{1, 2, 3, 4};
+    Parts::Pieces p = Parts::earlyFramePieces(Parts::EarlyFrame::Round4, 2, 10.0f, 20.0f, 100, 50, c, 0.75f, 0.0f);
+    CHECK((p[0] == Parts::Piece{{1, 1, 1, 1}, 6, 16, 6, 6, 32, 0, 6, 6}));
+    CHECK((p[1] == Parts::Piece{{1, 2, 1, 2}, 12, 16, 97, 6, 38, 0, 4, 6}));
+    CHECK((p[4] == Parts::Piece{{1, 2, 3, 4}, 12, 22, 97, 47, 38, 6, 4, 4}));
+    CHECK((p[5] == Parts::Piece{{2, 2, 4, 4}, 109, 22, 6, 47, 42, 6, 6, 4}));
+    CHECK((p[8] == Parts::Piece{{4, 4, 4, 4}, 109, 69, 6, 6, 42, 10, 6, 6}));
+    // Too low a box has one row in its middle, but one narrower than its corners goes back to the left.
+    p = Parts::earlyFramePieces(Parts::EarlyFrame::Round16, 0, 0, 0, 4, 4, c, 0, 0);
+    CHECK(p[4].h == 1.0f && p[4].w == -8.0f && p[5].x == 0.0f);
+    p = Parts::earlyFramePieces(Parts::EarlyFrame::LongRow, 0, 100, 0, 4, 61, c, 0, 0);
+    CHECK(p[0].x == 90.0f && p[0].y == -5.0f && p[4].w == 1110.0f && p[4].h == 50.0f);
+    p = Parts::earlyFramePieces(Parts::EarlyFrame::Window, 0, 100, 0, 200, 122, c, 0, 0);
+    CHECK(p[0].x == 80.0f && p[0].y == -8.0f && p[4].w == 204.0f && p[4].h == 100.0f);
+}
+
 // The faces beside the rows of voices: the exe's name and the table's are the same whatever the case of their ASCII letters.
 void voiceFacesTests() {
     OptionsPagesRules rules;
@@ -292,6 +324,9 @@ void padTests() {
     const std::pair<Key, int> buttons[] = {{Key::Decide, 114}, {Key::Cancel, 115}, {Key::X, 115},   {Key::PadX, 116}, {Key::W, 116},
                                            {Key::Delete, 116}, {Key::PadY, 117},   {Key::F1, 117},  {Key::Tab, 117},  {Key::D, 117},
                                            {Key::S, 120},      {Key::A, 121},      {Key::Left, 140}, {Key::Right, 141}, {Key::Space, 0}};
+    // A key's cell on the sheet for a screen 1920 wide; whole numbers, cut off.
+    CHECK((Parts::keyCell({289, 1, 31, 22}, 1280) == Parts::Cell{289, 1, 31, 22}));
+    CHECK((Parts::keyCell({289, 1, 31, 22}, 1920) == Parts::Cell{433, 1, 46, 33}));
     for (const auto& [key, number] : buttons) {
         CHECK_EQ(kanon.padButton(bit(key)), number);
         CHECK_EQ(cartagra.padButton(bit(key)), number);
@@ -342,6 +377,7 @@ void indicatorTests() {
 }  // namespace
 
 void partsTests() {
+    earlyPartsTests();
     namesTests();
     voiceFacesTests();
     frameTests();

@@ -26,7 +26,7 @@ struct CzHeader {
     uint32_t length = 0;  // L
     int width = 0, height = 0;
     int depth = 0;  // as stored, with its sign
-    int kind = 0;   // 2: the palette is B G R A; 3, 4, 6: as above. Other palette pictures the exe can't use.
+    int kind = 0;   // 2: the palette is B G R A; 3, 4, 6: as above. Other palette pictures the exe can't use. (CzRules)
     int left = 0, top = 0;
     int shownWidth = 0, shownHeight = 0;
     int canvasWidth = 0, canvasHeight = 0;
@@ -57,6 +57,16 @@ struct CzImage {
     size_t bytesPerPixel() const { return format == CzFormat::Color ? 4 : 1; }
 };
 
+// LITBUS_WIN32.exe, whose class cCz is older (0x4e4aa0, 0x4e4c90, 0x4e4e40, 0x4e5780, textures 0x4f8860), reads the kinds
+// differently:
+//   CZ0 to CZ3 only. CZ2 has the blocks of CZ1 and a row filter that adds whole numbers of 32 bits (no file of the game).
+//   8 bits: kind 0 has a palette B G R A, whose alpha is 255 everywhere if it is 0 everywhere; kind 3 one as above, and
+//   the picture counts as Alpha if the palette is all black, all white or a ramp of greys with alpha.
+//   4 bits: kinds 0 and 3 (no file either).
+struct CzRules {
+    bool early = false;
+};
+
 // True if the data starts with "CZ0" to "CZ5" (in any case, as the exe compares it).
 bool isCz(ByteSpan data);
 
@@ -65,7 +75,7 @@ CzHeader readCzHeader(ByteSpan data);
 
 // Decodes a picture on up to `threads` threads (this one included; small ones take one). `into` may hold an older
 // picture, whose memory is used again. Throws nyan::Error on damaged data and on kinds the exe can't use.
-void decodeCz(ByteSpan data, CzImage& into, unsigned threads = 1);
-CzImage decodeCz(ByteSpan data, unsigned threads = 1);
+void decodeCz(ByteSpan data, CzImage& into, unsigned threads = 1, CzRules rules = {});
+CzImage decodeCz(ByteSpan data, unsigned threads = 1, CzRules rules = {});
 
 }  // namespace nyan::luca

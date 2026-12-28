@@ -41,6 +41,7 @@
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
+#include "early_scene.hpp"
 
 namespace nyan::luca {
 
@@ -155,6 +156,9 @@ Image* screenPicture(Screen& screen, int group, int index) {
 
 }  // namespace
 
+// MOVE2 of LITBUS_WIN32.exe, 0x48e8a0: a second place, which is added to the first.
+void ScriptCommands::secondPlace(Context& c, int group, int index, int x, int y) { EarlyScene(*this, c).move2(group, index, x, y); }
+
 // ---- the conditions every command asks ------------------------------------------------------------------------------
 
 namespace {
@@ -231,6 +235,7 @@ bool ScriptCommands::ownCommand(Context& c) {
 // 53 INIT. Kanon.exe 0x140197f60, CARTAGRA.exe 0x1401f8ba0, LUNARiA.exe 0x140193f40, AIR.exe 0x1401996e0: the same but for the
 // number of groups (RecordForm::groups).
 void ScriptCommands::initPictures(Context& c, int group, int index) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).init(group, index);
     Script& s = script();
     const int groups = c.records.form().groups;  // the extra pictures are group `groups`: they have no record
     const bool replay = c.isMain() && s.jumping();
@@ -280,6 +285,7 @@ void ScriptCommands::initPictures(Context& c, int group, int index) {
 // second (0x140355d30): ScriptRules::loadKeepsSecondPlace.
 bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, int layer, int flip, float x, float y, int order,
                                  bool /*keepPlace*/) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).load(group, index, picture, layer, flip, static_cast<int>(x), static_cast<int>(y));
     Script& s = script();
     Screen& screen = engine_.screen();
     ImageWorld& world = *engine_.images;
@@ -385,6 +391,7 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
 // 56 IMAGEUPDATE. Kanon.exe 0x140197a20, CARTAGRA.exe 0x1401f8600.
 bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture, int layer, int flip, float x, float y, int order,
                                    bool /*onlyIfShown*/) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).update(group, index, picture, layer, flip);
     if (group < 0 || index < 0 || index >= perGroup()) return false;
     const int extras = c.records.form().groups;
     if (picture != rules_.recordsNoPicture && group == extras) return false;
@@ -415,6 +422,7 @@ bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture
 // their kind; everything else is only where it ends, so a save made during a move has the end. In CARTAGRA.exe, whose kinds are bits
 // (MotionRules::MoveKinds), 0x80 goes round and 0x40 without it is kept; the rest of the function is the same.
 void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, int frames, float x, float y, int delay) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).move(group, index, kind, frames, static_cast<int>(x), static_cast<int>(y));
     const uint16_t length = static_cast<uint16_t>(frames);
     const bool bits = engine_.motionRules.moveKinds == MotionRules::MoveKinds::Bits;
     const bool round = bits ? (kind & 0x80) != 0 : static_cast<unsigned>(kind - 20) < 10;
@@ -466,6 +474,7 @@ void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, 
 
 // 54 STOP. Kanon.exe 0x14019a930, CARTAGRA.exe 0x1401fb010, AIR.exe 0x14019c220.
 void ScriptCommands::stopMoves(Context& c, int group, int index, int kind) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).stop(group, index);
     auto stopLayer = [](LayerRecord& r) { r.spinFrames = 0, r.motion[0].kind = 0, r.motion[1].kind = 0; };
     auto stopPicture = [](PictureRecord& r) { r.motion[0].kind = 0, r.motion[1].kind = 0, r.shaken = 0; };
     if (index < 0) {
@@ -496,6 +505,7 @@ void ScriptCommands::stopMoves(Context& c, int group, int index, int kind) {
 // (kind 3 or 4). No script of the six games has the command (Data), but MOVE_SKIP (59) runs into it in Kanon.exe, LUNARiA.exe
 // and AIR.exe.
 void ScriptCommands::arc(Context& c, int group, int index, int frames, int from, int to, float radiusX, float radiusY, int mode) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).arc(group, index, frames, from, to, radiusX, radiusY, mode);
     // The exe's sinf and cosf (0x140445c70, 0x140441900) work in f64 and round once.
     const auto cosine = [](float v) { return static_cast<float>(std::cos(static_cast<double>(v))); };
     const auto sine = [](float v) { return static_cast<float>(std::sin(static_cast<double>(v))); };
@@ -603,6 +613,7 @@ int16_t turned(int degrees) { return static_cast<int16_t>(degrees % 360); }
 
 // 60 ROT. Kanon.exe 0x14019aae0, CARTAGRA.exe 0x1401fb190, AIR.exe 0x14019c3a0.
 void ScriptCommands::rotate(Context& c, int group, int index, int frames, int x, int y, int z) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).rotate(group, index, frames, x, y, z);
     const bool live = !script().jumping() && !c.recordsOnly;
     Screen& screen = engine_.screen();
     if (group < 0) {
@@ -633,6 +644,7 @@ void ScriptCommands::rotate(Context& c, int group, int index, int frames, int x,
 // 61 PEND. Kanon.exe 0x14019ae40, CARTAGRA.exe 0x1401fb4f0, AIR.exe 0x14019c700. One without an end is kept in the LAYER's record of that index, for a
 // picture too (the exe has no test for the group).
 void ScriptCommands::pend(Context& c, int group, int index, int frames, int count, int x, int y, int z, int keep) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).pend(group, index, frames, count, x, y, z, keep);
     if (count < 1) {
         LayerRecord* r = layerRecord(c, index);
         if (!r) return;
@@ -646,6 +658,7 @@ void ScriptCommands::pend(Context& c, int group, int index, int frames, int coun
 
 // 62 FADE. Kanon.exe 0x1401984e0, CARTAGRA.exe 0x1401f9030, AIR.exe 0x140199b80. The screen first, then the record.
 void ScriptCommands::fade(Context& c, int group, int index, int alpha, int frames, int keep, int turns, int delay, int drop, int easing) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).fade(group, index, alpha, frames, keep, turns);
     if (!script().jumping() && !c.recordsOnly) engine_.screen().fade(group, index, alpha, frames, keep, turns, delay, drop, easing);
     if (turns == 0 || (turns & 1) != 0) {
         if (group < 0) {
@@ -666,6 +679,7 @@ void ScriptCommands::fade(Context& c, int group, int index, int alpha, int frame
 // 63 SCALE. Kanon.exe 0x140198f10, CARTAGRA.exe 0x1401f9690, AIR.exe 0x14019a810. centreX, centreY in the script's pixels.
 void ScriptCommands::scale(Context& c, int group, int index, int frames, float x, float y, int thereAndBack, int mode, int centreX,
                            int centreY, int delay, int easing, int live, int centreMode) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).scale(group, index, frames, x, y, thereAndBack, mode, centreX, centreY, delay, easing);
     Screen& screen = engine_.screen();
     if (thereAndBack != 0) {
         // Only on the screen, at once; Context::recordsOnly is not asked.
@@ -721,6 +735,7 @@ void ScriptCommands::scale(Context& c, int group, int index, int frames, float x
 // 64 SHAKE. Kanon.exe 0x14019a3a0, CARTAGRA.exe 0x1401faaf0, AIR.exe 0x14019bc80. The record keeps only that something was shaken.
 void ScriptCommands::shake(Context& c, int group, int index, int length, int swings, int x, int y, int now, float vibration, int wave,
                            int delay, bool last, int slot) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).shake(group, index, length, swings, x, y, now);
     Screen& screen = engine_.screen();
     if (group >= 0 && group < screen.facesGroup()) {
         if (index < 0 || index >= perGroup()) return;
@@ -741,6 +756,7 @@ void ScriptCommands::shake(Context& c, int group, int index, int length, int swi
 
 // 65 SHAKELIST. Kanon.exe 0x14019a840, CARTAGRA.exe 0x1401faf20, AIR.exe 0x14019c130.
 void ScriptCommands::shakeList(Context& c, int group, int index, bool forEver, int list, int vibration) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).shakeList(group, index, forEver, list);
     if (forEver) {
         if (group < 0) {
             if (LayerRecord* r = layerRecord(c, index)) {  // the exe has no test for the index
@@ -759,6 +775,7 @@ void ScriptCommands::shakeList(Context& c, int group, int index, bool forEver, i
 
 // 66 BASE: the point a layer turns and grows about. Kanon.exe 0x14019cd10, CARTAGRA.exe 0x1401fd140, AIR.exe 0x14019e340.
 void ScriptCommands::base(Context& c, int group, int index, int x, int y) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).base(group, index, x, y);
     if (group >= 0) return;
     LayerRecord* r = layerRecord(c, index);
     if (!r) return;
@@ -774,6 +791,7 @@ void ScriptCommands::base(Context& c, int group, int index, int x, int y) {
 
 // 67 MCMOVE: there and back for ever, from now on. Kanon.exe 0x14019af10, CARTAGRA.exe 0x1401fb5c0, AIR.exe 0x14019c7d0.
 void ScriptCommands::moveForEver(Context& c, int group, int index, int frames, float x, float y, int delay) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).moveForEver(group, index, frames, static_cast<int>(x), static_cast<int>(y), delay);
     const uint16_t length = static_cast<uint16_t>(frames);
     auto keepLayer = [&](LayerRecord& r) {
         r.used = true;
@@ -825,6 +843,7 @@ void ScriptCommands::moveForEver(Context& c, int group, int index, int frames, f
 
 // 68 MCARC: round and round for ever. Kanon.exe 0x14019b2f0, CARTAGRA.exe 0x1401fb990, AIR.exe 0x14019cba0.
 void ScriptCommands::arcForEver(Context& c, int group, int index, int frames, int from, int to, float radiusX, float radiusY, int pause) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).arcForEver(group, index, frames, from, to, radiusX, radiusY);
     int which = 0;
     if (index >= 0) {
         if (group < 0) {
@@ -857,6 +876,7 @@ void ScriptCommands::arcForEver(Context& c, int group, int index, int frames, in
 // 69 MCROT: a layer spins, one turn in so many frames. Kanon.exe 0x14019b500 (not in the decompiler's output: read in the machine
 // code), CARTAGRA.exe 0x1401fbba0.
 void ScriptCommands::rotateForEver(Context& c, int group, int index, int frames) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).rotateForEver(group, index, frames);
     if (group < 0) {
         if (index >= 0) {
             // No test for the index above 31 (exe slip).
@@ -872,6 +892,7 @@ void ScriptCommands::rotateForEver(Context& c, int group, int index, int frames)
 // the script gives it.
 void ScriptCommands::shakeForEver(Context& c, int group, int index, int length, int swings, int x, int y, int pause, float vibration,
                                   int wave) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).shakeForEver(group, index, length, swings, x, y, pause);
     Screen& screen = engine_.screen();
     const bool picture = group >= 0 && group < screen.facesGroup();
     if (picture) {
@@ -904,6 +925,7 @@ void ScriptCommands::shakeForEver(Context& c, int group, int index, int length, 
 
 // 71 MCFADE: the alpha goes up and down for ever. Kanon.exe 0x14019bb40, CARTAGRA.exe 0x1401fc1f0, AIR.exe 0x14019d400.
 void ScriptCommands::fadeForEver(Context& c, int group, int index, int frames, int from, int to, int pause, int flag) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).fadeForEver(group, index, frames, from, to, pause);
     const uint8_t held = static_cast<uint8_t>(flag);
     if (group < 0) {
         if (index < 0 || index > 31) return;
@@ -936,6 +958,7 @@ void ScriptCommands::fadeForEver(Context& c, int group, int index, int frames, i
 
 // 79 SCISSOR. Kanon.exe 0x14019c050, CARTAGRA.exe 0x1401fc720, AIR.exe 0x14019d930.
 void ScriptCommands::scissor(Context& c, int group, int index, int x, int y, int width, int height, int frames) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).scissor(group, index, x, y, width, height);
     const std::array<int16_t, 4> rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(width), static_cast<int16_t>(height)};
     if (group < 0) {
         if (index < 0) {
@@ -957,6 +980,7 @@ void ScriptCommands::scissor(Context& c, int group, int index, int x, int y, int
 
 // 80 DELAY. Kanon.exe 0x14019b900 (read in the machine code), CARTAGRA.exe 0x1401fbfa0, AIR.exe 0x14019d1b0. A layer's is in no record.
 void ScriptCommands::delay(Context& c, int group, int index, int frames) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).delay(group, index, frames);
     if (group >= 0) {
         if (PictureRecord* r = pictureRecord(c, group, index)) r->delay = static_cast<int16_t>(frames);  // no test in the exe
     }
@@ -973,6 +997,7 @@ void ScriptCommands::delay(Context& c, int group, int index, int frames) {
 
 // 81 RASTER: a picture's lines sway. Kanon.exe 0x14019b9a0, CARTAGRA.exe 0x1401fc050, AIR.exe 0x14019d260.
 void ScriptCommands::raster(Context& c, int group, int index, int on, int amplitude, int length, int period) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).raster(group, index, on, amplitude, length, period);
     if (group >= 0) {
         if (on == 0 && amplitude == 0 && length == 0 && period == 0) {
             // All four 0: it ends, in the first of the two motions whatever that holds, and with no test for the index.
@@ -1002,6 +1027,7 @@ void ScriptCommands::raster(Context& c, int group, int index, int on, int amplit
 
 // 82 TONE. Kanon.exe 0x14019bf70, CARTAGRA.exe 0x1401fc630, AIR.exe 0x14019d840.
 void ScriptCommands::tone(Context& c, int group, int index, float r, float g, float b) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).tone(group, index, r, g, b);
     if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* record = pictureRecord(c, group, index)) {  // the exe has no test for the group
         record->tone = {floatToHalf(r), floatToHalf(g), floatToHalf(b)};  // 0x1401396c0
@@ -1011,6 +1037,7 @@ void ScriptCommands::tone(Context& c, int group, int index, float r, float g, fl
 
 // 83 SCALECOSSIN without a limit: the scale swings for ever. Kanon.exe 0x14019cf60, CARTAGRA.exe 0x1401fd330, AIR.exe 0x14019e530. Layers only.
 void ScriptCommands::swing(Context& c, int group, int index, int periods, int a, int b, int d, int e, int sine) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).swing(group, index, periods, a, b, d, e, sine);
     if (group >= 0) return;
     LayerRecord* r = layerRecord(c, index);
     if (!r) return;
@@ -1045,6 +1072,7 @@ void ScriptCommands::swingLimited(Context& c, int group, int index, int limit, i
 
 // 84 BMODE. Kanon.exe 0x14019d140 (read in the machine code), CARTAGRA.exe 0x1401fd540. The screen is asked in a jump, too.
 void ScriptCommands::blendMode(Context& c, int group, int index, int mode) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).blendMode(group, index, mode);
     if (group < 0 || index < 0 || index >= perGroup()) return;
     if (PictureRecord* r = pictureRecord(c, group, index)) r->blend = static_cast<uint8_t>(mode & 7);  // no test for the group
     if (c.recordsOnly) return;
@@ -1053,6 +1081,7 @@ void ScriptCommands::blendMode(Context& c, int group, int index, int mode) {
 
 // 85 SIZE: a layer starts anew with another size. Kanon.exe 0x14019cdc0, CARTAGRA.exe 0x1401fd1f0, AIR.exe 0x14019e3f0.
 void ScriptCommands::layerSize(Context& c, int group, int index, int width, int height) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).size(group, index, width, height);
     if (group >= 0) return;
     LayerRecord* r = layerRecord(c, index);
     if (!r) return;
@@ -1071,6 +1100,7 @@ void ScriptCommands::layerSize(Context& c, int group, int index, int width, int 
 
 // 86 SPLINE: along a list of SPLINE_SET. Kanon.exe 0x14019bd80, CARTAGRA.exe 0x1401fc440, AIR.exe 0x14019d650. Pictures only.
 void ScriptCommands::spline(Context& c, int group, int index, int forEver, int path) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).spline(group, index, forEver, path);
     if (group < 0 || index < 0 || index >= perGroup()) return;
     PictureRecord* r = pictureRecord(c, group, index);  // the exe has no test for the group
     if (forEver == 0) {
@@ -1104,6 +1134,7 @@ void ScriptCommands::spline(Context& c, int group, int index, int forEver, int p
 
 // 87 DISP. Kanon.exe 0x14019d1a0, CARTAGRA.exe 0x1401fd5a0, AIR.exe 0x14019e7a0. The screen is asked in a jump, too.
 void ScriptCommands::display(Context& c, int group, int index, bool on) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).display(group, index, on);
     if (group < 0) {
         if (index >= 0 && index < 32) {
             LayerRecord& r = c.records.layers[static_cast<size_t>(index)];
@@ -1124,6 +1155,7 @@ void ScriptCommands::display(Context& c, int group, int index, bool on) {
 
 // 88 MASK: another picture cuts this one. Kanon.exe 0x14019d980 (read in the machine code), CARTAGRA.exe 0x1401fddc0.
 void ScriptCommands::mask(Context& c, int group, int index, int maskGroup, int kind) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).mask(group, index, maskGroup);
     Screen& screen = engine_.screen();
     if (group < 0 || group > screen.facesGroup() || index < 0 || index >= perGroup()) return;
     PictureRecord& r = c.records.picture(group, index);
@@ -1291,6 +1323,7 @@ void ScriptCommands::toneCurve(Context& c, int group, int index, int number) {
 // One without an end (runs and fadeRuns 0) is kept as a motion; an amount of 0 ends those; one with an end only marks the record.
 void ScriptCommands::quake(Context& c, int group, int index, int type, int frames, float amount, int direction, int runs, int fadeRuns,
                            float vibration, int slot) {
+    if (engine_.screen().rules().early) return EarlyScene(*this, c).quake(group, index, type, frames, static_cast<int>(amount), direction, runs, fadeRuns);
     const uint16_t length = static_cast<uint16_t>(frames);
     int which = std::max(slot, 0);
     if (which > 1) return;  // the exe would write behind the two motions (exe slip); no script does
@@ -1456,7 +1489,9 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
         }
     }
 
-    c.records.takeScales();
+    if (rules_.datePicture == ScriptRules::DatePicture::LittleBusters) earlyBackground(c);
+
+    if (rules_.drawCommits) c.records.takeScales();
 
     if (s.jumpState == 1 || c.recordsOnly) {
         c.write(kVarPictureNotSeen, 0);
@@ -1476,7 +1511,7 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
     }
     // The exe's last loop takes the places and the alpha of all 90 records once more: a part of commit(), which every caller ran
     // just before (0x140198d70), so that only what the date's picture changed is left for it.
-    c.records.commit();
+    if (rules_.drawCommits) c.records.commit();
 }
 
 // 74 DRAW. In the switch: Kanon.exe 0x14018e884.

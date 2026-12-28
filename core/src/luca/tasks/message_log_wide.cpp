@@ -112,8 +112,9 @@ void MessageLog::drawWideChosenBox(const MessageLogWidePage& page, int x, int y,
     const TextFont* font = engine_.fonts->find(kJumpFont);
     const LanguageStrings& words = engine_.dialog().fixedText(FixedText::HintJump);
     const std::u16string& word = words[static_cast<size_t>(languageWithText(words, static_cast<int>(engine_.language)))];
-    constexpr Parts::Cell kKey{289, 1, 31, 22}, kKeyBase{25, 1, 31, 22};  // 0x14059f690, 0x14059fd18; 0x1405235d0, 0x140523c58
-    const int keyWidth = kKey.width + 8;
+    const Parts::Cell key = Parts::keyCell({289, 1, 31, 22}, engine_.width), keyBase = Parts::keyCell({25, 1, 31, 22}, engine_.width);
+    // 0x14059f690, 0x14059fd18; 0x1405235d0, 0x140523c58
+    const int keyWidth = key.width + 8;
     const int inner = (font ? engine_.fonts->width(*font, kJumpSize, word) : 0) + keyWidth;
     const int boxX = x + boxWidth, boxY = y + (boxHeight - kJumpHeight) / 2;
     chosenBoxes_[0] = {boxX, boxY, inner + 0x28, kJumpHeight};
@@ -128,8 +129,8 @@ void MessageLog::drawWideChosenBox(const MessageLogWidePage& page, int x, int y,
             engine_.fonts->draw(*font, static_cast<float>(keyWidth + textX), static_cast<float>(textY + page.wordDown), kJumpSize, 0xffffffff, word);
         if (!parts.padPresent()) {
             // The key's blank, then its letter. (Another blank, 22 wide, is only for a cell as wide as that.)
-            parts.key(1, guide_.icons, kKeyBase, static_cast<float>(textX), static_cast<float>(textY + page.keyDown), 0xff);
-            parts.key(1, guide_.icons, kKey, static_cast<float>(textX), static_cast<float>(textY + page.keyDown), 0xff);
+            parts.key(1, guide_.icons, keyBase, static_cast<float>(textX), static_cast<float>(textY + page.keyDown), 0xff);
+            parts.key(1, guide_.icons, key, static_cast<float>(textX), static_cast<float>(textY + page.keyDown), 0xff);
         } else {
             // The pad's X (its number at CARTAGRA.exe 0x140c45b6c, LUNARiA.exe 0x140c029bc). (The exe asks how far a picture of one key stands off, CARTAGRA.exe 0x1400aa180,
             // LUNARiA.exe 0x140057bd0, but that key's never does. On a screen 1280 wide both exes draw it 2 higher.)

@@ -88,6 +88,8 @@ std::vector<Attribute> attributes(VertexProgram program) {
                     {kAttributeColor1, 4, B, 0x20}, {kAttributeColor2, 4, B, 0x24}};
         case VertexProgram::Mask:
             return {{kAttributeUv0, 2, F, 0}, {kAttributeUv1, 2, F, 8}, {kAttributeColor0, 4, B, 0x10}, {kAttributePosition, 3, F, 0x14}};
+        case VertexProgram::Map:
+            return {{kAttributeUv0, 2, F, 0}, {kAttributeColor0, 4, B, 8}, {kAttributePosition, 3, F, 0xc}, {kAttributeNormal, 3, F, 0x18}};
     }
     return {};
 }
@@ -108,6 +110,7 @@ Renderer::Renderer(DrawRules::Shaders shaders) : shaders_(shaders) {
         for (int k : {0, 1, 2, 1, 2, 3}) indices.push_back(uint16_t(4 * i + k));
 
     glGenBuffers(1, &constants_);
+    glGenBuffers(1, &light_);
     glGenBuffers(1, &vertices_);
     glGenBuffers(1, &wideVertices_);
     glGenBuffers(1, &quadIndices_);
@@ -149,8 +152,8 @@ Renderer::~Renderer() {
     }
     for (auto& [id, picture] : pictures_) glDeleteTextures(1, &picture.texture);
     for (auto& [key, program] : programs_) glDeleteProgram(program);
-    const GLuint buffers[] = {constants_, vertices_, wideVertices_, quadIndices_};
-    glDeleteBuffers(4, buffers);
+    const GLuint buffers[] = {constants_, light_, vertices_, wideVertices_, quadIndices_};
+    glDeleteBuffers(5, buffers);
     glDeleteVertexArrays(GLsizei(layouts_.size()), layouts_.data());
     glDeleteVertexArrays(1, &wideLayout_);
     glDeleteSamplers(GLsizei(samplers_.size()), samplers_.data());
@@ -172,6 +175,8 @@ GLuint Renderer::makeProgram(VertexProgram vertex, bool is3D, PixelProgram pixel
     GLuint program = link(vertexShaderSource(vertex, is3D), pixelShaderSource(pixel, shaders_));
     GLuint block = glGetUniformBlockIndex(program, "Constants");
     if (block != GL_INVALID_INDEX) glUniformBlockBinding(program, block, 0);
+    const GLuint light = glGetUniformBlockIndex(program, "Light");
+    if (light != GL_INVALID_INDEX) glUniformBlockBinding(program, light, 1);
     glUseProgram(program);
     constexpr const char* kSlots[] = {"t0", "t1", "t2"};
     for (GLint i = 0; i < 3; ++i) glUniform1i(glGetUniformLocation(program, kSlots[i]), i);
@@ -185,7 +190,8 @@ GLuint Renderer::program(int pair) {
 }
 
 void Renderer::compileAll() {
-    for (int pair = 0; pair < kProgramCount; ++pair) program(pair);
+    for (int pair = 0; pair < kProgramCount; ++pair)
+        if (pair != kPairMap || shaders_ == DrawRules::Shaders::LittleBusters) program(pair);
 }
 
 // ---- Pictures -------------------------------------------------------------------------------------------------------
@@ -437,7 +443,7 @@ void Renderer::run(const DrawPass& pass) {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     };
     clear(pass.target == 0 ? 1.0f : 0.0f);
-    setConstants(drawMatrices(pass.width, pass.height), pass);
+    setConstants(drawMatrices(pass.width, pass.height, nearestDepth(shaders_)), pass);
     if (!pass.vertices.empty()) {
         glBindBuffer(GL_ARRAY_BUFFER, vertices_);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(pass.vertices.size()), pass.vertices.data(), GL_STREAM_DRAW);
@@ -447,6 +453,7 @@ void Renderer::run(const DrawPass& pass) {
     bool texturesKnown = false;
     std::array<uint32_t, 3> currentTextures{};
     int currentSampler = -1;
+    int64_t currentLight = -1;
     for (const DrawCommand& c : pass.commands) {
         if (c.kind == DrawCommand::Kind::Clear) {
             glDisable(GL_SCISSOR_TEST);  // Direct3D's clear looks at no scissor
@@ -467,6 +474,11 @@ void Renderer::run(const DrawPass& pass) {
         if (int(c.pair) != currentPair) {
             glUseProgram(program(c.pair));
             currentPair = c.pair;
+        }
+        if (c.pair == kPairMap && c.light < pass.lights.size() && int64_t(c.light) != currentLight) {
+            glBindBufferBase(GL_UNIFORM_BUFFER, 1, light_);
+            glBufferData(GL_UNIFORM_BUFFER, sizeof(MapLight), &pass.lights[c.light], GL_STREAM_DRAW);
+            currentLight = c.light;
         }
         if (!texturesKnown || c.texture != currentTextures || pair.sampler != currentSampler) {
             bindTextures(c.texture, target.picture, pair.sampler);

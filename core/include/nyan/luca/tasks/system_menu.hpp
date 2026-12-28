@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/engine_var.hpp"
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
@@ -68,7 +69,7 @@ struct SystemMenuRules {
     bool keepsAfterScene = false;
     // Skipping, going back and the swipes end when the menu opens, not when it closes (CARTAGRA.exe 0x1400edda0).
     bool stopsRunningAtStart = false;
-    int noTitleVariable = 0;     // a script variable that switches the way to the title off (CARTAGRA.exe 26045)
+    EngineVar noTitleVariable;    // a script variable that switches the way to the title off (CARTAGRA.exe 26045)
     int moveSound = 4;           // of the cursor (CARTAGRA.exe 0x140383c30: 11)
 };
 SystemMenuRules systemMenuRulesFor(LucaGame game);

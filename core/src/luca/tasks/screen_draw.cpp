@@ -22,8 +22,8 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int32_t kVarOldPictureMoves2 = 26046;  // CARTAGRA.exe: as kVarOldPictureMoves
-constexpr int32_t kVarFilmsGoOn = 30025;         // CARTAGRA.exe: the scenario's picture is drawn under a film
+constexpr EngineVar kVarOldPictureMoves2{26046};  // CARTAGRA.exe: as kVarOldPictureMoves
+constexpr EngineVar kVarFilmsGoOn{30025};         // CARTAGRA.exe: the scenario's picture is drawn under a film
 constexpr uint32_t kOpaqueBlack = 0xff000000, kOpaqueWhite = 0xffffffff;
 
 // A picture that is there and to be seen: not hidden, and not still waiting to fade in. Kanon.exe 0x140032170.
@@ -88,6 +88,7 @@ private:
 // The exe counts from the first picture of a side: group * perGroup() + index, which reaches the faces as the group behind the last
 // one and the extras as the one behind that.
 Image& Screen::picture(int group, int index) {
+    if (rules_.early && group == extrasGroup()) group = facesGroup();  // LITBUS_WIN32.exe has the face under the number 6
     const int at = group * perGroup() + index;
     if (group < 0 || index < 0 || at >= static_cast<int>(pictures_.size())) fail("Luca System: the scenario has no picture " + std::to_string(group) + ", " + std::to_string(index));
     return *pictures_[static_cast<size_t>(at)];
@@ -122,7 +123,7 @@ TransitionScene Screen::scene() {
     s.everything = [this] { engine_.tasks->drawOldPicture(nullptr); };
     // Kanon.exe 0x1401d99f0(window, 1) in slot 16, only with variable 26032.
     s.windowFaces = [this] {
-        if (engine_.script().variable(kVarOldPictureMoves) != 0) engine_.messageWin().drawFaces();
+        if (!rules_.early && engine_.script().variable(kVarOldPictureMoves) != 0) engine_.messageWin().drawFaces();
     };
     return s;
 }
@@ -246,11 +247,12 @@ void Screen::onJump() {
     const ScreenRecords& records = engine_.script().context().records;
     for (int i = 0; i < ImageList::kLayers; ++i) {
         const uint16_t kind = records.layers[static_cast<size_t>(i)].motion[0].kind;
-        if (kind == 9 || kind == 10) continue;
+        if (rules_.early ? kind == 6 || kind == 7 : kind == 9 || kind == 10) continue;
         for (Turn& turn : layer(i).turn) turn.stopSwing();
     }
     // Ninety pictures in all four exes: with the faces in Kanon.exe and CARTAGRA.exe, without them in the other two.
-    for (int group = 0; group < 9; ++group) {
+    // LITBUS_WIN32.exe 0x4b6a00: fifty; its kinds are 6 and 7.
+    for (int group = 0; group < (rules_.early ? rules_.groups : 9); ++group) {
         for (int index = 0; index < perGroup(); ++index) picture(group, index).clearAsked();
     }
 }
@@ -363,6 +365,7 @@ bool Screen::tasksMoveOldSide() {
 // Kanon.exe 0x1401ee790, CARTAGRA.exe 0x140253580 (which asks a second variable), LUNARiA.exe 0x1401ebcd0, AIR.exe 0x1401f45e0.
 bool Screen::oldSideMoves() {
     if (!transition.oldMoves && !oldList_.restless()) {
+        if (!tasksMoveOldSide() && rules_.early) return false;  // LITBUS_WIN32.exe 0x4b5c10
         if (!tasksMoveOldSide() && engine_.script().variable(kVarOldPictureMoves) == 0 &&
             (!rules_.oldMovesBySecondVariable || engine_.script().variable(kVarOldPictureMoves2) == 0))
             return false;
@@ -477,6 +480,8 @@ void Screen::endOpening() {
 // A file of the archive of backgrounds and CGs (the first one named BGCG.*, Kanon.exe 0x140f57ea8, filled by 0x1402d5510).
 // The exe asks a second list (0x140f57f08) that nothing fills.
 bool Screen::isBackground(int number) const {
+    // LITBUS_WIN32.exe 0x4b60d0: the lists 0x89bf2c and 0x89bf28.
+    if (rules_.early && engine_.files->inFirstArchive("EVENTCG", number)) return true;
     for (const GameFiles::Archive& archive : engine_.files->archives()) {
         if (archive.kind != FileKind::Images || fileNameOf(archive.path).rfind("BGCG.", 0) != 0) continue;
         const int64_t place = static_cast<int64_t>(number) - static_cast<int64_t>(archive.firstId);
@@ -490,7 +495,7 @@ bool Screen::covers(Image& image, int group) {
     if (!image.hasPicture()) return false;
     if (image.picture >= kWhite || !isBackground(image.picture)) {
         // Of the other groups only the two plain colours count.
-        if (group != 0 && static_cast<uint32_t>(image.picture - kWhite) > 1) return false;
+        if ((group != 0 || rules_.early) && static_cast<uint32_t>(image.picture - kWhite) > 1) return false;
     }
     if (image.left() > 0.0f) return false;
     if (image.top() > 0.0f) return false;
@@ -509,6 +514,7 @@ int Screen::coveringPicture() {
             if (covers(image, group)) found = image.picture;
         }
     }
+    if (rules_.early) return found;  // LITBUS_WIN32.exe 0x4b60d0
     for (int i = 0; i < ImageList::kLayers; ++i) {
         const Canvas::Solid* solid = engine_.canvas->solid(layer(i).fill);
         if (!solid) continue;
@@ -593,10 +599,11 @@ bool Screen::stillMoves(int group, int index, int flag) {
     }
     // The faces, while the message window is to be seen (its picture 0x141119810).
     if (shows(engine_.messageWin().window)) {
-        for (int i = 0; i < perGroup(); ++i) {
+        for (int i = 0; i < (rules_.early ? 1 : perGroup()); ++i) {
             if (waited(picture(facesGroup(), i))) return true;
         }
     }
+    if (rules_.early) return false;  // LITBUS_WIN32.exe 0x4b6690 asks no task
     return engine_.tasks->anyTask(TaskRule::StillMoves);
 }
 

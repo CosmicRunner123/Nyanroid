@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "nyan/luca/engine_var.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/task.hpp"
 
@@ -39,6 +40,8 @@ public:
     virtual void resetScript() = 0;                               // the main context, Kanon.exe 0x14017ea70
     virtual int32_t variable(int32_t number) = 0;                 // 0x1401055e0
     virtual void setVariable(int32_t number, int32_t value) = 0;  // 0x140105a70
+    virtual int32_t variable(EngineVar variable) = 0;
+    virtual void setVariable(EngineVar variable, int32_t value) = 0;
     // Starts script `name` at `label` (its beginning if there is none), if there is such a script: ScriptLabels::find(),
     // then 0x1401f7410(script task, number, place, 0). In both cases it stands still at first (0x1414d1ed9 = 0), the context
     // for looking ahead is set up from the main one (0x140180a50) and the first text looked for (0x1402072a0).

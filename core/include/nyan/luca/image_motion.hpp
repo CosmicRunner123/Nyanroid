@@ -26,6 +26,11 @@ struct MotionRules {
     // Bits (CARTAGRA.exe): low 4 bits easing, 0x20 not cut short, 0x40 without an end, 0x80 starts again and again.
     enum class MoveKinds : uint8_t { Decimal, Bits };
 
+    // Whole: time goes by in whole frames of 1/60 s, halves of a time are cut to whole frames, and faders, shakes and zooms
+    // step in a way of their own (LITBUS_WIN32.exe, motion_whole.cpp).
+    enum class Steps : uint8_t { Parts, Whole };
+
+    Steps steps = Steps::Parts;
     Curves curves = Curves::Parabola;
     MoveKinds moveKinds = MoveKinds::Decimal;
     // The scissor's move has curves of its own that halve the length as an integer (Kanon.exe 0x140144300). CARTAGRA.exe
@@ -51,6 +56,7 @@ struct MotionRules {
     static MotionRules cartagra();
     static MotionRules air();
     static MotionRules lunaria();
+    static MotionRules littleBusters();
     // LOOPERS.exe: taken from LUNARiA.exe, its nearest neighbour (guess: its code is encrypted, not checked in LOOPERS.exe).
     static MotionRules loopers() { return lunaria(); }
     // SummerPocketsRB.exe: its scripts' MOVE kinds only make sense as bits, and its type information names the same easing
@@ -87,6 +93,10 @@ struct MotionFrame {
     // What cuts a fader short, and its second delay. Kanon.exe 0x1400c4640, 0x1400c4600.
     bool mayCut() const { return !taskForbids && !skipKeyOff && (skipping || replay > 0 || quiet); }
     bool mayHurry() const { return !taskForbids && !skipKeyOff && (hurrying || swiped); }
+    // The same with whole steps, where a state that is being put back cuts what the others hold.
+    // LITBUS_WIN32.exe 0x437d40, 0x437cf0 (there also [0x8bbf64]: the run to the next choice, which `hurrying` has in it).
+    bool cutsWhole() const { return !taskForbids && !skipKeyOff && (skipping || heldByRestoring() || swiped); }
+    bool hurriesWhole() const { return !taskForbids && !skipKeyOff && (hurrying || heldByRestoring() || swiped); }
 };
 
 // ---- Easing ---------------------------------------------------------------------------------------------------------
@@ -102,6 +112,9 @@ float scaleEase(const MotionRules& rules, int kind, float t, float length);
 float scaleOneWayEase(const MotionRules& rules, int kind, float t, float length);
 // ROT. Kanon.exe 0x140153160, CARTAGRA.exe 0x1401afeb0.
 float turnEase(const MotionRules& rules, int kind, float t, float length);
+// MOVE with whole steps, of a picture and of a layer: LITBUS_WIN32.exe in 0x458a30, 0x462ef0.
+float pictureMoveEaseWhole(int kind, float t, int frames);
+float layerMoveEaseWhole(int kind, float t, float length);
 // The scissor's move, Kanon.exe 0x140144300.
 float rectEase(const MotionRules& rules, int kind, float t, int frames);
 
@@ -163,6 +176,12 @@ public:
     }
     // Everything that runs is over. Kanon.exe 0x14003d890.
     void finish();
+    // The same with whole steps: a fall is over with its next step only. LITBUS_WIN32.exe 0x45fb20.
+    void finishWhole() {
+        const bool falling = state == Falling;
+        finish();
+        if (falling) state = Falling;
+    }
     // Slot 11, one frame. `skip`: may skipping cut it (1), not (0), or as skips says (-1). Kanon.exe 0x140024fa0,
     // 0x140025ef0, CARTAGRA.exe 0x14002ff60, 0x1400308c0.
     int step(const MotionFrame& frame, const MotionRules& rules, int skip = -1, float dt = kNextStep);
@@ -200,6 +219,8 @@ public:
     bool holdsWhileRestoring = true;  // +0x88: set by the constructors of all that pictures and layers have
 
 private:
+    int stepWhole(const MotionFrame& frame, int skip, float dt);
+
     int nextStep_ = 0;          // +0x38
     double last_ = -1.0;        // +0x48
     int askedFall_ = -1;        // +0x54
@@ -312,7 +333,8 @@ using Arcs = std::array<Arc, 2>;
 // One frame of a layer's arcs; one that ends is added to the position. In Kanon.exe 0x14013e300.
 void stepLayerArcs(Arcs& arcs, const MotionFrame& frame, Place& place);
 // Of a picture's: in whole frames, and a move that runs beside it is shifted, too. In Kanon.exe 0x14011a930.
-void stepPictureArcs(Arcs& arcs, const MotionFrame& frame, double dt, Move& move, Place& place);
+// `skipped`: skipping shows the end of one that may be cut in this frame.
+void stepPictureArcs(Arcs& arcs, const MotionFrame& frame, double dt, Move& move, Place& place, bool skipped = true);
 
 // ---- ROT, PEND, MCROT -----------------------------------------------------------------------------------------------
 
@@ -373,6 +395,12 @@ struct Zoom {
 
     // `mode` 2 = breathe between the present size and the given one, for ever. Kanon.exe 0x14017beb0, CARTAGRA.exe 0x1401dba60.
     void set(const MotionFrame& frame, float sx, float sy, float cx, float cy, int inFrames, int startDelay, int ease, bool back, int mode);
+    // As the exe's rules have it: with whole steps a new way does not begin where the zoom is now (LITBUS_WIN32.exe 0x484990).
+    void set(const MotionFrame& frame, const MotionRules& rules, float sx, float sy, float cx, float cy, int inFrames, int startDelay,
+             int ease, bool back, int mode) {
+        if (rules.steps == MotionRules::Steps::Whole) setWhole(frame, sx, sy, cx, cy, inFrames, startDelay, ease, back, mode);
+        else set(frame, sx, sy, cx, cy, inFrames, startDelay, ease, back, mode);
+    }
     float vibration = 0.0f;                 // +0x88: the pad's while it quakes
     PadRumble* rumble = nullptr;            // as Shake's
 
@@ -383,6 +411,10 @@ struct Zoom {
     // Its values are all 1.
     bool plain() const { return from.x == 1.0f && to.x == 1.0f && from.y == 1.0f && to.y == 1.0f; }
     bool endless() const { return breath != 0.0f || swingX != 0.0f || swingY != 0.0f; }
+
+private:
+    void setWhole(const MotionFrame& frame, float sx, float sy, float cx, float cy, int inFrames, int startDelay, int ease, bool back, int mode);
+    void stepWhole(const MotionFrame& frame);
 };
 
 // ---- SHAKE, MCSHAKE, QUAKE ------------------------------------------------------------------------------------------
@@ -438,6 +470,9 @@ struct Shake {
     bool waited() const { return skipTest != 2 && (state == Timed || (state == Quake && allRuns != 0)); }
 
 private:
+    float atWhole(int t, float phase, float half) const;
+    void setQuakeWhole(int type, int frames, float size, int dir, int times, int fade);
+    void stepWhole(const MotionFrame& frame);
     void dieOut(const MotionFrame& frame, const MotionRules& rules, bool endless);
 };
 

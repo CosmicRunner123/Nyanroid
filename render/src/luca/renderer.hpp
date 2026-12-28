@@ -105,8 +105,8 @@ private:
     bool forgotten_ = false;
     GLint maxTexture_ = 0;
 
-    GLuint constants_ = 0, vertices_ = 0, wideVertices_ = 0, quadIndices_ = 0;
-    std::array<GLuint, 6> layouts_{};  // vertex arrays, one for each VertexProgram
+    GLuint constants_ = 0, light_ = 0, vertices_ = 0, wideVertices_ = 0, quadIndices_ = 0;
+    std::array<GLuint, kVertexPrograms> layouts_{};  // vertex arrays, one for each VertexProgram
     GLuint wideLayout_ = 0;
     std::array<GLuint, 4> samplers_{};  // bit 0 linear, bit 1 wrap
     GLuint nothing_ = 0;                // 1 x 1, all 0: what an unbound slot gives

@@ -57,8 +57,8 @@ constexpr int kSwitchSound = 6, kOpenSound = 4, kAutoSound = 4, kPictureSound = 
 
 constexpr double kRewindEvery = 12.0;  // 0x1405181f0: frames a held key waits between two steps back
 
-constexpr int32_t kVarNoSaving = 26005, kVarNoSavingQuietly = 26006;  // 0x6595, 0x6596
-constexpr int32_t kVarBehindDialogs = 26019;                          // 0x65a3
+constexpr EngineVar kVarNoSaving{26005}, kVarNoSavingQuietly{26006};  // 0x6595, 0x6596
+constexpr EngineVar kVarBehindDialogs{26019};                          // 0x65a3
 
 constexpr uint64_t kCtrl = uint64_t{1} << 32;
 

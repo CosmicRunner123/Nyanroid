@@ -23,16 +23,16 @@ struct LenientReader {
 }  // namespace
 
 // Kanon.exe 0x1400f1710, CARTAGRA.exe 0x140149740 (the same).
-FontInfo::FontInfo(ByteSpan data) {
-    if (data.size() < 8) fail("Font info: the header is missing");
+FontInfo::FontInfo(ByteSpan data, bool early) {
+    if (data.size() < (early ? 6u : 8u)) fail("Font info: the header is missing");
     LenientReader in{data};
     size_ = in.u16();
     cell_ = in.u16();
-    columns_ = in.u16();
+    if (!early) columns_ = in.u16();
     glyphs_.resize(in.u16());
-    if (columns_ == 0) fail("Font info: the sheet has no columns");
+    if (columns_ == 0 && !early) fail("Font info: the sheet has no columns");
     // The exe cuts wider advances down to this.
-    const int widest = size_ + (size_ * 4 + 0x11) / 0x23;
+    const int widest = early ? size_ + 1 : size_ + (size_ * 4 + 0x11) / 0x23;
     for (FontGlyph& g : glyphs_) {
         g.bearing = static_cast<int8_t>(in.u8());
         g.advance = static_cast<int8_t>(in.u8());
@@ -42,7 +42,7 @@ FontInfo::FontInfo(ByteSpan data) {
     map_.resize(0x10000);
     for (uint16_t& index : map_) index = in.u16();
     // A font without the full-width minus uses the mathematical one.
-    if (map_[0xff0d] == 0 && map_[0x2212] != 0) map_[0xff0d] = map_[0x2212];
+    if (!early && map_[0xff0d] == 0 && map_[0x2212] != 0) map_[0xff0d] = map_[0x2212];
     consumed_ = in.pos;
 }
 

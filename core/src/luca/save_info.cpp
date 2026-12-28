@@ -39,8 +39,8 @@ SaveInfoFormat saveInfoFormatFor(LucaGame game) {
         case LucaGame::Air: return SaveInfoFormat::air();
         case LucaGame::Lunaria: return SaveInfoFormat::lunaria();
         case LucaGame::Loopers: return SaveInfoFormat::loopers();
+        case LucaGame::LittleBusters: return SaveInfoFormat::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return SaveInfoFormat::kanon();
@@ -79,6 +79,11 @@ std::string_view cutSaveText(std::string_view utf8, size_t room) {
 }
 
 Bytes writeSaveInfo(const SaveInfo& info, const SaveInfoFormat& format) {
+    if (format.plainRecord) {
+        Bytes record;
+        putSaveInfoRecord(info, record);
+        return record;
+    }
     SaveWriter out;
     out.u64(0);
     out.u32(0xe10);  // the size of the menu's record in the exe's memory; nothing reads it
@@ -102,6 +107,10 @@ Bytes writeSaveInfo(const SaveInfo& info, const SaveInfoFormat& format) {
 }
 
 std::optional<SaveInfo> readSaveInfo(ByteSpan file, const SaveInfoFormat& format) {
+    if (format.plainRecord) {
+        Bytes record;
+        return readSaveInfoRecord(file, record);
+    }
     SaveReader in(file);
     const uint64_t check = in.u64();
     in.skip(4);
@@ -131,9 +140,87 @@ std::optional<SaveInfo> readSaveInfo(ByteSpan file, const SaveInfoFormat& format
     return info;
 }
 
-bool saveInfoFits(const SaveInfo& info, std::string_view gameTitle, int thisYear) {
+// ---- The plain record ----
+
+namespace {
+
+constexpr size_t kPlainTitle = 0x40, kPlainChapter = 0x80, kPlainText = 0x200;
+constexpr size_t kPlainLanguages = 2, kPlainFirst = 0x44, kPlainStride = kPlainChapter + kPlainText;
+constexpr size_t kPlainDate = 0x58c;
+
+// LITBUS_WIN32.exe 0x4f3860 and 0x4f38c0: up to the 0, or as many bytes as there is room for. Then one more 0 is written:
+// over the last byte of a text that fills the room, behind the 0 of any other. So a text one byte shorter than the room
+// takes the first letter of what comes next.
+void putPlain(Bytes& record, size_t at, size_t room, std::string_view text) {
+    text = text.substr(0, text.find('\0'));
+    size_t n = 0;
+    while (n < room && n < text.size()) {
+        record[at + n] = static_cast<uint8_t>(text[n]);
+        ++n;
+    }
+    if (n == room) {
+        record[at + n - 1] = 0;
+    } else {
+        record[at + n] = 0;
+        record[at + n + 1] = 0;
+    }
+}
+
+std::string plainText(const Bytes& record, size_t at, size_t room) {
+    const auto begin = record.begin() + static_cast<ptrdiff_t>(at);
+    return {begin, std::find(begin, begin + static_cast<ptrdiff_t>(room), uint8_t{0})};
+}
+
+}  // namespace
+
+void putSaveInfoRecord(const SaveInfo& info, Bytes& record, bool texts) {
+    record.resize(SaveInfo::kRecordSize);
+    // The chapters of both languages come first, then the texts (0x4b06c0); the title and the date when the files are written.
+    for (size_t i = 0; i < kPlainLanguages; ++i) putPlain(record, kPlainFirst + i * kPlainStride, kPlainChapter, info.pages[i].chapter);
+    for (size_t i = 0; texts && i < kPlainLanguages; ++i) {
+        putPlain(record, kPlainFirst + i * kPlainStride + kPlainChapter, kPlainText, info.pages[i].text);
+    }
+    writeLE32(record.data(), 0);
+    // The exe doesn't look at the room of the title; its own has 31 letters.
+    const std::string_view title = std::string_view(info.title).substr(0, kPlainTitle - 1);
+    std::copy(title.begin(), title.end(), record.begin() + 4);
+    record[4 + title.size()] = 0;
+    uint8_t* date = &record[kPlainDate];
+    const SaveDate& d = info.date;
+    for (uint16_t v : {d.year, d.month, d.day, d.hour, d.minute, d.second}) {
+        *date++ = static_cast<uint8_t>(v);
+        *date++ = static_cast<uint8_t>(v >> 8);
+    }
+    writeLE32(date, d.millisecond);
+}
+
+std::optional<SaveInfo> readSaveInfoRecord(ByteSpan file, Bytes& record) {
+    if (file.size() < SaveInfo::kRecordSize) return std::nullopt;
+    record.assign(file.begin(), file.begin() + static_cast<ptrdiff_t>(SaveInfo::kRecordSize));
+    // Every text ends in its room: the exe puts a 0 at the last byte of each.
+    record[4 + kPlainTitle - 1] = 0;
+    SaveInfo info;
+    info.title = plainText(record, 4, kPlainTitle);
+    for (size_t i = 0; i < kPlainLanguages; ++i) {
+        const size_t at = kPlainFirst + i * kPlainStride;
+        record[at + kPlainChapter - 1] = 0;
+        record[at + kPlainStride - 1] = 0;
+        info.pages[i] = {plainText(record, at, kPlainChapter), plainText(record, at + kPlainChapter, kPlainText)};
+    }
+    const uint8_t* date = &record[kPlainDate];
+    SaveDate& d = info.date;
+    for (uint16_t* v : {&d.year, &d.month, &d.day, &d.hour, &d.minute, &d.second}) {
+        *v = readLE16(date);
+        date += 2;
+    }
+    d.millisecond = readLE32(date);
+    return info;
+}
+
+bool saveInfoFits(const SaveInfo& info, std::string_view gameTitle, int thisYear, const SaveInfoFormat& format) {
     const SaveDate& d = info.date;
     if (d.year < 1970 || d.year > thisYear || d.month > 12 || d.hour > 23 || d.minute > 59 || d.second > 59) return false;
+    if (format.plainRecord) return info.title == gameTitle;
     return std::equal(info.title.begin(), info.title.end(), gameTitle.begin(), gameTitle.end(),
                       [](char a, char b) { return lower(a) == lower(b); });
 }

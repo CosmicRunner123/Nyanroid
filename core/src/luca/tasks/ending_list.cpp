@@ -34,7 +34,7 @@ constexpr int kCloseSound = 2;                    // of SYSSE.PAK
 constexpr int kSlideStrip = 60;
 constexpr int kSceneFade = 60;
 // A script finds the number of the ending, from 1, in it.
-constexpr int kEndingPlayed = 30021;  // 0x7545
+constexpr EngineVar kEndingPlayed{30021};  // 0x7545
 
 constexpr int kFirstVariable = 12032;  // 0x2f00
 constexpr uint64_t kNone = 0x1404ef51c, kEndLabel = 0x1404f5d3c, kSharedTitle = 0x1404f6050;
@@ -256,7 +256,7 @@ void EndingList::playChosen() {
     while (list_.running || list_.inCallback) Fiber::yield();
     const ItemSelect::Choice& choice = list_.choice();
     SceneCall call;
-    call.variable = kEndingPlayed;
+    call.variable = kEndingPlayed.number;
     call.value = choice.value2 + 1;
     call.script = utf16ToUtf8(choice.text[0]);
     call.label = utf16ToUtf8(choice.text[1]);

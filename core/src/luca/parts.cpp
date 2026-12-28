@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "nyan/common/error.hpp"
 #include "nyan/luca/frame_clock.hpp"
@@ -31,8 +32,8 @@ PartsRules partsRulesFor(LucaGame game) {
             break;
         // LOOPERS.exe has no names of such pictures.
         case LucaGame::Loopers:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
+        case LucaGame::LittleBusters: r.early = true; break;  // and no pictures of pad buttons but the sheet
     }
     return r;
 }
@@ -100,11 +101,28 @@ PartsNames readPartsNames(const ExeImage& exe, int width) {
     return n;
 }
 
+PartsNames readEarlyPartsNames(const ExeImage& exe) {
+    // Seventeen strings of LITBUS_WIN32.exe 0x42e090, in the order it opens them: a window, the cursor's frame, two more
+    // windows, the cursor, two buttons, five frames, the tab's, the sign, the pad's cells, the keys', and the table of tone curves.
+    const std::vector<std::string> all = folderStrings(exe);
+    if (all.size() < 17) fail("luca: the exe has no names of shared pictures");
+    PartsNames n;
+    std::copy_n(all.begin(), 4, n.windows.begin());
+    n.cursor = all[4];
+    std::copy_n(all.begin() + 5, 2, n.buttons.begin());
+    std::copy_n(all.begin() + 7, 5, n.frames.begin());
+    n.tabFrame = all[12];
+    n.indicator = all[13];
+    n.padSheet = all[14];
+    n.keySheet[0] = all[15];
+    return n;
+}
+
 // ---- Opening --------------------------------------------------------------------------------------------------------
 
 Parts::Parts(Services& services, const PartsRules& rules) : services_(services), rules_(rules) {
     if (!services.exe) fail("luca: the shared pictures need the exe");
-    names_ = readPartsNames(*services.exe, services.width);
+    names_ = rules.early ? readEarlyPartsNames(*services.exe) : readPartsNames(*services.exe, services.width);
 }
 
 bool Parts::open(TextureRef& ref, std::string_view name) {
@@ -116,7 +134,10 @@ bool Parts::open(TextureRef& ref, std::string_view name) {
 // Kanon.exe 0x140093c20. (The tone curves it also reads are TextureStore::loadToneCurves.)
 void Parts::load() {
     open(cursor_, names_.cursor);
-    for (size_t i = 0; i < kFrameSizes.size(); ++i) open(frames_[i], withSize(names_.frame, kFrameSizes[i]));
+    for (size_t i = 0; i < windows_.size(); ++i) open(windows_[i], names_.windows[i]);
+    for (size_t i = 0; i < buttons_.size(); ++i) open(buttons_[i], names_.buttons[i]);
+    for (size_t i = 0; i < earlyFrames_.size(); ++i) open(earlyFrames_[i], names_.frames[i]);
+    for (size_t i = 0; i < kFrameSizes.size() && !rules_.early; ++i) open(frames_[i], withSize(names_.frame, kFrameSizes[i]));
     open(tabFrame_, names_.tabFrame);
 
     // Cells of the four; from..to, each shown for 120 ms.
@@ -134,14 +155,21 @@ void Parts::load() {
             i.x = services_.width - i.cellWidth - 4;
             if (services_.width == 1920 && language == 2 && k == 3) i.x = 0x79c - i.cellWidth;  // 32 further, only this one
             i.y = 3;
+            if (rules_.early) {  // LITBUS_WIN32.exe: cells of a fixed size; 0x42e24b
+                i.cellWidth = 0x68;
+                i.cellHeight = 0x20;
+                i.x = services_.width - 0x6c;
+                i.y = 0;
+            }
             i.first = i.now = kCells[k][0];
             i.last = kCells[k][1];
+            if (rules_.early && k == 0) std::swap(i.first, i.last);
         }
     }
 
     for (TextureRef& sheet : padSheet_) open(sheet, names_.padSheet);  // both are the same picture
     for (size_t i = 0; i < keySheet_.size(); ++i) open(keySheet_[i], names_.keySheet[i]);
-    for (size_t i = 0; i < kNumberSizes.size(); ++i) open(numbers_[i], withSize(names_.number, kNumberSizes[i]));
+    for (size_t i = 0; i < kNumberSizes.size() && !rules_.early; ++i) open(numbers_[i], withSize(names_.number, kNumberSizes[i]));
 }
 
 // ---- Drawing a picture ----------------------------------------------------------------------------------------------
@@ -206,6 +234,75 @@ void Parts::drawPieces(const TextureRef& ref, std::span<const Piece> pieces, int
     for (const Piece& c : pieces)
         canvas.batchRect(p, c.color[0], c.color[1], c.color[2], c.color[3], c.x, c.y, c.w, c.h, c.u, c.v, c.sw, c.sh);
     canvas.endBatch(p);
+}
+
+// ---- The frames of the older set -------------------------------------------------------------------------------------
+
+namespace {
+
+struct EarlyShape {
+    int corner, middle;   // sizes of the cells; LITBUS_WIN32.exe has them written out from 0x7e1420 on, for every function
+    int left, top;        // how far the first cell stands beside the rectangle
+    int lessW, lessH;     // what the middle is smaller than the rectangle
+    int apart;            // from style to style
+};
+
+constexpr EarlyShape earlyShape(Parts::EarlyFrame which) {
+    switch (which) {
+        case Parts::EarlyFrame::Round4: return {6, 4, 4, 4, 3, 3, 16};
+        case Parts::EarlyFrame::Round8: return {12, 8, 8, 8, 6, 6, 32};
+        case Parts::EarlyFrame::Round16: return {24, 16, 16, 16, 12, 12, 64};
+        case Parts::EarlyFrame::Window: return {20, 20, 20, 8, -4, 22, 0};
+        case Parts::EarlyFrame::Cursor: return {10, 10, 10, 5, -2, 11, 0};
+        case Parts::EarlyFrame::LongRow: return {10, 10, 10, 5, 0, 11, 0};
+    }
+    return {};
+}
+
+}  // namespace
+
+Parts::Pieces Parts::earlyFramePieces(EarlyFrame which, int style, float x, float y, int w, int h, const std::array<uint32_t, 4>& c,
+                                      float atX, float atY) {
+    const EarlyShape s = earlyShape(which);
+    int middleH = h - s.lessH;
+    if (middleH < 0) middleH = 1;  // the width has no such care
+    const int middleW = which == EarlyFrame::LongRow ? 0x456 : w - s.lessW;
+    const int left = static_cast<int>(atX + (x - static_cast<float>(s.left)));
+    Pieces out;
+    int top = static_cast<int>(atY + (y - static_cast<float>(s.top)));
+    for (int row = 0; row < 3; ++row) {
+        const int height = row == 1 ? middleH : s.corner;
+        int at = left;
+        for (int column = 0; column < 3; ++column) {
+            const int width = column == 1 ? middleW : s.corner;
+            const auto from = [&s](int cell) { return cell == 0 ? 0 : cell == 1 ? s.corner : s.corner + s.middle; };
+            Piece& p = out[static_cast<size_t>(row * 3 + column)];
+            // A corner's cell has its corner's colour, one of an edge those of the edge, the middle all four.
+            const size_t t = row == 2 ? 2 : 0, b = row == 0 ? 0 : 2, l = column == 2 ? 1 : 0, r = column == 0 ? 0 : 1;
+            p.color = {c[t + l], c[t + r], c[b + l], c[b + r]};
+            p.x = static_cast<float>(at);
+            p.y = static_cast<float>(top);
+            p.w = static_cast<float>(width);
+            p.h = static_cast<float>(height);
+            p.u = static_cast<float>(from(column) + style * s.apart);
+            p.v = static_cast<float>(from(row));
+            p.sw = static_cast<float>(column == 1 ? s.middle : s.corner);
+            p.sh = static_cast<float>(row == 1 ? s.middle : s.corner);
+            at += width;
+        }
+        top += height;
+    }
+    return out;
+}
+
+void Parts::earlyFrame(EarlyFrame which, int style, float x, float y, int w, int h, const std::array<uint32_t, 4>& corners, int mode) {
+    const TextureRef& ref = which == EarlyFrame::Round4    ? earlyFrames_[0]
+                            : which == EarlyFrame::Round8  ? earlyFrames_[1]
+                            : which == EarlyFrame::Round16 ? earlyFrames_[2]
+                            : which == EarlyFrame::Cursor  ? windows_[1]
+                            : which == EarlyFrame::Window  ? windows_[2]
+                                                           : windows_[3];
+    drawPieces(ref, earlyFramePieces(which, style, x, y, w, h, corners, atX(ref), atY(ref)), mode);
 }
 
 // ---- Boxes with round corners ---------------------------------------------------------------------------------------
@@ -418,6 +515,61 @@ void Parts::windowFrame(const TextureRef& picture, const std::array<Cell, 9>& ce
     drawPieces(picture, windowPieces(cells, edge, x, y, w, h, alpha, atX(picture), atY(picture)), kModeNormal, over);
 }
 
+// LITBUS_WIN32.exe 0x431be0 (cells: 0x7e1424), 0x4316f0 (0x7e14c4), 0x4318c0 (0x7e1474).
+Parts::Pieces Parts::glassPieces(int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners, float atX, float atY) {
+    constexpr int kCorner = 24, kMiddle = 16, kOutside = 16, kColumn = 64;
+    const int from[3] = {0, kCorner, kCorner + kMiddle}, size[3] = {kCorner, kMiddle, kCorner};
+    const int middleW = w - 12, middleH = h - 12 < 0 ? 1 : h - 12;
+    Pieces out;
+    int top = cut(atY + static_cast<float>(y - kOutside));
+    for (size_t row = 0; row < 3; ++row) {
+        int left = cut(atX + static_cast<float>(x - kOutside));
+        const int height = row == 1 ? middleH : kCorner;
+        for (size_t column = 0; column < 3; ++column) {
+            const int width = column == 1 ? middleW : kCorner;
+            const auto colour = [&](size_t down, size_t across) {
+                const size_t r = row == 1 ? down : row / 2, c = column == 1 ? across : column / 2;
+                return corners[r * 2 + c];
+            };
+            Piece& p = out[row * 3 + column];
+            p.color = {colour(0, 0), colour(0, 1), colour(1, 0), colour(1, 1)};
+            p.x = static_cast<float>(left), p.y = static_cast<float>(top);
+            p.w = static_cast<float>(width), p.h = static_cast<float>(height);
+            p.u = static_cast<float>(from[column] + style * kColumn), p.v = static_cast<float>(from[row]);
+            p.sw = static_cast<float>(size[column]), p.sh = static_cast<float>(size[row]);
+            left += width;
+        }
+        top += height;
+    }
+    return out;
+}
+
+// LITBUS_WIN32.exe 0x431030; the cells 0x7e15b0 are kFrameCells.
+void Parts::smallGlass(const TextureRef& picture, int x, int y, int w, int h, int style, uint32_t colour) {
+    if (colour >> 24 == 0) return;
+    Pieces out;
+    const int middleW = w - 3, middleH = h - 3 < 0 ? 1 : h - 3;
+    int top = cut(atY(picture) + static_cast<float>(y - 4));
+    for (size_t row = 0; row < 3; ++row) {
+        int left = cut(atX(picture) + static_cast<float>(x - 4));
+        const int high = row == 1 ? middleH : 6;
+        for (size_t column = 0; column < 3; ++column) {
+            const int* const c = kFrameCells[row * 3 + column];
+            const int wide = column == 1 ? middleW : 6;
+            out[row * 3 + column] = {{colour, colour, colour, colour}, static_cast<float>(left), static_cast<float>(top), static_cast<float>(wide),
+                                     static_cast<float>(high), static_cast<float>(c[0] + style * 16), static_cast<float>(c[1]),
+                                     static_cast<float>(c[2]), static_cast<float>(c[3])};
+            left += wide;
+        }
+        top += high;
+    }
+    drawPieces(picture, out, kModeNormal);
+}
+
+void Parts::glass(const TextureRef& picture, int x, int y, int w, int h, int style, const std::array<uint32_t, 4>& corners) {
+    drawPieces(picture, glassPieces(x, y, w, h, style, corners, atX(picture), atY(picture)), kModeNormal);
+}
+
 void Parts::bar(const TextureRef& picture, const std::array<Cell, 3>& cells, int x, int y, int w, int alpha) {
     const uint32_t color = static_cast<uint32_t>(std::min(alpha, 0xff)) << 24 | 0xffffff;
     const int middle = std::max(w - cells[0].width * 2, 0);
@@ -507,7 +659,7 @@ int Parts::padPicture(uint64_t keys) const {
     const auto at = static_cast<uint64_t>(button);
     if (rules_.padPictureIds != 0) {
         id = services_.exe->i32(rules_.padPictureIds + at * 4);
-    } else if (const uint64_t name = services_.exe->u64(rules_.padPictureNames + at * 8); name != 0) {
+    } else if (const uint64_t name = services_.exe->pointer(rules_.padPictureNames + at * services_.exe->pointerSize()); name != 0) {
         id = services_.files->find(FileKind::Images, services_.exe->string(name)).value_or(0);
     }
     return padIds_[button] = id;

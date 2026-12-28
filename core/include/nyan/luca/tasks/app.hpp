@@ -119,6 +119,7 @@ private:
     // The files as they were last built and last written: Kanon.exe 0x140572e48, 0x140572d90 (config.dat), 0x140572dc0,
     // 0x140572df0 (config2.dat); the mark 0x141633f58 and the frame counter 0x14170c788.
     Bytes config_, configWritten_, config2_, config2Written_;
+    std::vector<ConfigRecord> recordsRead_;  // OptionsRules::earlyForm: the tasks' records of the file that was read
     bool settingsBuilt_ = false;
     int settingsFrames_ = 0;
     Bytes systemContent_;  // of the file (0x141220f88), between INIT and the end of all INITs

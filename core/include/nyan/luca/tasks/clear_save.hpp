@@ -23,6 +23,9 @@ struct ClearSaveRules {
     // The key for the fastest rewinding, pressed when the way back begins, starts the window's clock for it anew
     // (CARTAGRA.exe 0x140213210 to 0x14021324e).
     bool fastestRewindClock = false;
+    // LITBUS_WIN32.exe 0x4995c0: false. No message is added to the way back, the voice is not stopped, the ways of running go
+    // on, and no variable is changed.
+    bool endsScenario = true;
 };
 ClearSaveRules clearSaveRulesFor(LucaGame game);
 

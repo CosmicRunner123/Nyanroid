@@ -10,7 +10,7 @@ namespace nyan::luca {
 namespace {
 
 constexpr int kBlack = 65001;               // a picture of one colour, made by the engine
-constexpr int32_t kPlayedFromPage = 26015;  // set by ExtraBase::playScene()
+constexpr EngineVar kPlayedFromPage{26015};  // set by ExtraBase::playScene()
 constexpr int kEffects = 24;
 constexpr int kVoices = 4;
 
@@ -24,7 +24,9 @@ Services& checked(Services& services) {
 BackToTitleRules backToTitleRulesFor(LucaGame game) {
     BackToTitleRules rules;
     // LOOPERS.exe and SummerPocketsRB.exe: guess, as in Kanon.exe (their code can't be read).
-    if (game == LucaGame::Cartagra) rules.pageVariable = 30021;
+    if (game == LucaGame::Cartagra) rules.pageVariable = EngineVar{30021};
+    // LITBUS_WIN32.exe 0x49d280; it only writes the system data on another platform (0x801c54 is 3, and 0 with this game's system.cnf).
+    if (game == LucaGame::LittleBusters) rules.soundsFadeToo = rules.savesSystemData = false;
     return rules;
 }
 
@@ -41,7 +43,7 @@ void BackToTitle::waitForLoader() {
 void BackToTitle::ask() {
     using Question = SceneStage::Question;
     Question question = Question::ToPage;
-    if (rules_.pageVariable != 0 && stage->variable(rules_.pageVariable) != 0) {
+    if (rules_.pageVariable && stage->variable(rules_.pageVariable) != 0) {
         question = Question::ToPageOfVariable;
     } else if (!stage->pageBehind() && stage->variable(kPlayedFromPage) == 0) {
         question = Question::ToTitle;
@@ -64,10 +66,12 @@ void BackToTitle::leaveScenario() {
     }
     black.rise(30);
     SoundPlayer& sound = *services_.sound;
-    stage->stopMusic(20);
-    // What fades out for good and would take longer than that ends now.
-    sound.music().endFade(20);
-    for (int i = 0; i < kEffects; ++i) sound.effect(i).endFade(20);
+    if (rules_.soundsFadeToo) {
+        stage->stopMusic(20);
+        // What fades out for good and would take longer than that ends now.
+        sound.music().endFade(20);
+        for (int i = 0; i < kEffects; ++i) sound.effect(i).endFade(20);
+    }
     const auto fading = [&] {
         black.step(services_.motion, services_.motionRules);
         return black.busy();
@@ -103,7 +107,7 @@ void BackToTitle::showTitle() {
     for (FiberTask* page : title.children()) page->requestFiles();
     stage->clearPicture(kBlack);
     // (Here the exe sets a mark, +0xdf8, that nobody reads.)
-    if (stage->systemDataChanged()) stage->saveSystemData();
+    if (rules_.savesSystemData && stage->systemDataChanged()) stage->saveSystemData();
 }
 
 // The page has waited for this, see ExtraBase::playScene().

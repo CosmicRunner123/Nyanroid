@@ -115,6 +115,7 @@ MotionRules motionRulesOf(LucaGame game) {
         case LucaGame::Lunaria: return MotionRules::lunaria();
         case LucaGame::Air: return MotionRules::air();
         case LucaGame::Loopers: return MotionRules::loopers();
+        case LucaGame::LittleBusters: return MotionRules::littleBusters();
         default: return MotionRules::kanon();
     }
 }
@@ -126,6 +127,7 @@ ScriptDialect dialectFor(LucaGame game) {
         case LucaGame::Lunaria: return ScriptDialect::lunaria();
         case LucaGame::Air: return ScriptDialect::air();
         case LucaGame::Loopers: return ScriptDialect::loopers();
+        case LucaGame::LittleBusters: return ScriptDialect::littleBusters();
         default: return ScriptDialect::kanon();
     }
 }
@@ -228,7 +230,8 @@ void Engine::State::readParams() {
     app.voiceTableBytes_ = table("_voice_param");
     if (!app.voiceTableBytes_.empty()) {
         TableReader reader(app.voiceTableBytes_);
-        app.setVoices(readVoiceTable(reader, gameFiles->rules().voiceLanguageCount));
+        const FileRules& rules = gameFiles->rules();
+        app.setVoices(rules.voiceCharacters > 0 ? readVoiceRuns(reader, rules.voiceCharacters) : readVoiceTable(reader, rules.voiceLanguageCount));
         applyVoiceTable(app.voices(), *gameFiles);
     }
     SoundSettings& settings = sound->settings;
@@ -242,7 +245,7 @@ void Engine::State::readParams() {
         }
     };
     volumes("_music_adjust", 100000, 1000, settings.musicQuarterDb);
-    volumes("_se_adjust", 200000, 10000, settings.effectQuarterDb);
+    volumes("_se_adjust", 200000, gameFiles->rules().effectIds, settings.effectQuarterDb);
     const Bytes movies = table("_movie_adjust");
     TableReader reader(movies);
     for (const MovieVolume& volume : readMovieVolumes(reader, gameFiles->rules().movieAliases)) {
@@ -287,6 +290,11 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     files = s.gameFiles.get();
     width = files->rules().baseWidth;
     height = width * 9 / 16;
+    if (files->rules().systemCnf) {
+        cnf = readSystemCnf(*s.setup.folder);
+        width = cnf.screenWidth;
+        height = cnf.screenHeight;
+    }
     motionRules = motionRulesOf(game);
     s.canvas = std::make_unique<Canvas>(width, height, drawRulesFor(game));
     canvas = s.canvas.get();
@@ -295,7 +303,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         if (!task) return {};
         return {true, task->x(), task->y(), task->ownWidth, task->ownHeight};
     };
-    s.clock = std::make_unique<FrameClock>(*s.time);
+    s.clock = std::make_unique<FrameClock>(*s.time, FrameClock::stepsFor(game));
     clock = s.clock.get();
     s.input = std::make_unique<Input>(inputRulesFor(game), width, height);
     input = s.input.get();
@@ -372,7 +380,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.commands = std::make_unique<ScriptCommands>(*this);
     std::shared_ptr<ScriptLibrary> scripts = openScripts(*files);
     VariableCounts counts;
-    if (const std::optional<int> id = files->find(FileKind::Scripts, "_varnum")) counts = VariableCounts::parse(files->read(FileKind::Scripts, *id));
+    if (const std::optional<int> id = files->find(FileKind::Scripts, "_varnum")) counts = VariableCounts::parseFor(game, files->read(FileKind::Scripts, *id));
     s.machine = std::make_unique<ScriptMachine>(std::move(scripts), dialectFor(game), counts, *s.commands, width, height);
     s.machine->boot();
     std::vector<std::u16string> namesWithoutFile;
@@ -380,7 +388,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         const auto names = systemDataNames(*exe, game);
         namesWithoutFile.assign(names[1].begin(), names[1].end());
     }
-    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile));
+    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile), systemDataRulesFor(game).earlyForm);
     makeScript(*this, s.set, *s.commands);
     s.scriptSounds = std::make_unique<ScriptSounds>(*s.sound, s.set.script->context().sounds);
     s.sound->scriptMarks = [&s](SoundFrame& frame) { s.tellSounds(frame); };
@@ -631,7 +639,15 @@ void Engine::State::housekeeping() {
     set.app->settingsFrame();
 }
 
-void Engine::State::present() { e.host->present(); }
+void Engine::State::present() {
+    // LITBUS_WIN32.exe in 0x507970: while a scenario is skipped every frame moves on, however fast the display is, unless variable
+    // 26002 lets messages end alone or a scene has put skipping out of use (0x8bbf78, 0x8bbf74: none of the ported ones does).
+    Script& script = *set.script;
+    if (FrameClock::stepsFor(e.game) == FrameClock::Steps::Whole && script.mainContext.notAtEnd && script.mayShorten() &&
+        script.context().read(kVarMessageEndsAlone) == 0)
+        clock->nextIsDue();
+    e.host->present();
+}
 
 // ---- for the program around the engine ----------------------------------------------------------------------------------
 

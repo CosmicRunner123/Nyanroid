@@ -50,7 +50,8 @@ namespace {
 
 void usage() {
     std::puts(
-        "  Luca System folders (Kanon, AIR, LUNARiA, LOOPERS, Cartagra, Summer Pockets REFLECTION BLUE):\n"
+        "  Luca System folders (Kanon, AIR, LUNARiA, LOOPERS, Cartagra, Summer Pockets REFLECTION BLUE,\n"
+        "  Little Busters! English Edition):\n"
         "  nyan-cli info    <game-dir>                   The exe, its version, the archives and what is in them\n"
         "  nyan-cli list    <game-dir> [filter]          List files (kind/id, name, size; pictures with theirs)\n"
         "  nyan-cli extract <game-dir> <out-dir> [filter] [--raw]\n"
@@ -63,11 +64,12 @@ void usage() {
         "  nyan-cli luca-saves <save-dir> [game-dir]     What the saves in a folder say about themselves\n"
         "  nyan-cli run     <game-dir> <frames> [--language 0-2] [--saves DIR] [--trace] [--mash N] [--ctrl]\n"
         "                   [--click FRAME:X,Y]... [--passes FROM TO] [--all-seen] [--set VARIABLE=VALUE]...\n"
-        "                   [--slow MS]\n"
+        "                   [--slow MS] [--start SCRIPT:PLACE]\n"
         "                                                Run the engine without pictures, sound or real time;\n"
         "                                                print its log (saves go to memory without --saves; --trace: what is open, --mash: Enter every N frames;\n"
         "                                                --all-seen, --set: put into the title's saves at the end;\n"
-        "                                                --slow: name the frames that take longer)\n"
+        "                                                --slow: name the frames that take longer;\n"
+        "                                                --start: this script from the title on, once it is there)\n"
         "  nyan-cli playall <game-dir> [script,script-script,...] [--click] [--story SEED] [--language 0-2] [--runs N]\n"
         "                   [--quiet N] [--from PLACE] [--list]\n"
         "                                                Run every script to its end in the headless engine, answering the choices\n"
@@ -97,7 +99,7 @@ const char* gameName(LucaGame game) {
     case LucaGame::Air: return "AIR";
     case LucaGame::Lunaria: return "LUNARiA";
     case LucaGame::Loopers: return "LOOPERS";
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+    case LucaGame::LittleBusters: return "Little Busters! English Edition";
     case LucaGame::Unknown: break;
     }
     return "unknown";
@@ -275,7 +277,7 @@ int cmdExtract(const std::string& dir, const std::string& outDir, const std::str
         const std::string extension = extensionOf(data);
         try {
             if (!raw && extension == "cz") {
-                const CzImage image = decodeCz(data);
+                const CzImage image = decodeCz(data, 1, {game.files->rules().earlyPictures});
                 const std::vector<uint8_t> rgba = toRgba(image);
                 const std::string to = (folder / (base + ".png")).string();
                 if (!stbi_write_png(to.c_str(), image.header.width, image.header.height, 4, rgba.data(), image.header.width * 4)) fail("cannot write " + to);
@@ -326,7 +328,7 @@ int cmdVerify(const std::string& dir, unsigned threads) {
             const std::string extension = extensionOf(data);
             ++kinds[extension];
             if (extension == "cz") {
-                const CzImage image = decodeCz(data, threads);
+                const CzImage image = decodeCz(data, threads, {game.files->rules().earlyPictures});
                 if (image.consumed != data.size()) ++short_;
             } else if (extension == "ogg" || extension == "oggpak") {
                 readOggTags(pickOggFile(data, 48000));
@@ -416,11 +418,11 @@ std::string firstLine(const std::string& text) {
 
 int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
     const FolderSaveStorage storage{fs::path(saveDir)};
-    SaveInfoFormat format;
+    SaveRules rules;
     std::string title;
     if (!gameDir.empty()) {
         const OpenGame game = openGame(gameDir);
-        format.comment = game.which.game == LucaGame::Cartagra;
+        rules = saveRulesFor(game.which.game, {});
         title = game.exe->version().text("ProductName");
     }
     std::vector<int> numbers;
@@ -434,23 +436,23 @@ int cmdSaves(const std::string& saveDir, const std::string& gameDir) {
     std::printf("%-8s %-17s %9s %9s  %s\n", "Save", "Made", "Content", "Picture", "");
     int broken = 0;
     for (const int n : numbers) {
-        const std::optional<SaveInfo> info = readSaveInfo(storage.read(saveInfoName(n)), format);
+        const std::optional<SaveInfo> info = readSaveInfo(storage.read(saveInfoName(n)), rules.info);
         if (!info) {
-            std::printf("%-8d broken: its check value is wrong%s\n", n, format.comment || gameDir.empty() ? "" : " (or another game's)");
+            std::printf("%-8d broken: its check value is wrong%s\n", n, rules.info.comment || gameDir.empty() ? "" : " (or another game's)");
             ++broken;
             continue;
         }
         const Bytes content = storage.read(saveContentName(n));
-        const std::optional<Bytes> unpacked = unpackSaveFile(content);
+        const std::optional<Bytes> unpacked = unpackSaveFile(content, rules.check);
         std::printf("%-8d %04d-%02d-%02d %02d:%02d %9zu %9zu  %s | %s | %s\n", n, info->date.year, info->date.month, info->date.day,
-                    info->date.hour, info->date.minute, unpacked ? unpacked->size() : size_t{0}, storage.read(savePictureName(n)).size(),
+                    info->date.hour, info->date.minute, unpacked ? unpacked->size() : size_t{0}, storage.read(savePictureName(n, rules.check)).size(),
                     info->title.c_str(), firstLine(info->pages[0].chapter).c_str(), firstLine(info->pages[0].text).c_str());
         if (!unpacked) {
             std::printf("         its content is damaged or missing\n");
             ++broken;
         }
     }
-    const std::optional<Bytes> system = unpackSaveFile(storage.read(saveContentName(save_number::kSystem)));
+    const std::optional<Bytes> system = unpackSaveFile(storage.read(saveContentName(save_number::kSystem)), rules.check);
     std::printf("system data: %s\n", system ? (std::to_string(system->size()) + " bytes").c_str() : "none or damaged");
     std::printf("%zu saves, %d broken\n", numbers.size(), broken);
     return broken ? 1 : 0;
@@ -473,6 +475,7 @@ struct RunOptions {
     // What a player who is further has: put in once the frames have run, which have to end at the title, and saved there.
     std::vector<std::pair<int32_t, int32_t>> variables;
     bool allSeen = false;
+    std::string start;  // script:place, played as soon as the title is there
     double slow = 0.0;  // frames that take the engine's thread longer than this (ms) are named, and all are summed up
 };
 
@@ -498,7 +501,7 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
     host.sound.setData(LoaderSounds::data(*engine.loader));
     if (options.language >= 0) engine.setLanguage(static_cast<Language>(options.language));
     uint64_t done = 0;
-    std::string shown;
+    std::string shown, start = options.start;
     std::vector<double> spent;
     const bool saves = options.allSeen || !options.variables.empty();
     for (; done < frames + (saves ? 300 : 0) && !host.over; ++done) {
@@ -518,6 +521,12 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
             if (done == c.frame || done == c.frame + 6) engine.input->mouse.setButton(Mouse::Left, done == c.frame);
         }
         if (options.ctrl) engine.input->keys.setKey(0x11, bit(Key::Ctrl), engine.inStory());
+        if (!start.empty() && engine.hasScript() && engine.titleMenu().startedWithParents() && engine.tasks->active() == &engine.titleMenu()) {
+            const size_t colon = start.rfind(':');
+            const int number = engine.scriptMachine().scripts().numberOf(start.substr(0, colon));
+            if (number < 0 || !engine.playScript(number, colon == std::string::npos ? 0 : std::stoi(start.substr(colon + 1)))) fail("the script can't be started");
+            start.clear();
+        }
         for (int i = 0; i < 5000 && !engine.loader->settled(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));  // real time stands still
         host.showPasses = done >= options.passesFrom && done < options.passesTo;
         if (host.showPasses) std::printf("%llu:\n", static_cast<unsigned long long>(done));
@@ -585,6 +594,8 @@ std::optional<int> run(const std::vector<std::string>& args) {
                 if (std::sscanf(args[++i].c_str(), "%llu:%f,%f", &frame, &c.x, &c.y) != 3) return std::nullopt;
                 c.frame = frame;
                 options.clicks.push_back(c);
+            } else if (args[i] == "--start" && i + 1 < args.size()) {
+                options.start = args[++i];
             } else if (args[i] == "--slow" && i + 1 < args.size()) {
                 options.slow = std::stod(args[++i]);
             } else if (args[i] == "--passes" && i + 2 < args.size()) {

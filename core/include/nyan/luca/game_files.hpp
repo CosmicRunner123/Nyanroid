@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -64,6 +65,17 @@ struct PictureRow {
     bool loop = true;        // else it stops at the last one
 };
 
+// One archive an exe opens by name instead of listing folders.
+struct FixedArchive {
+    FileKind kind = FileKind::Scripts;
+    std::string_view name;    // in files/
+    bool whole = false;       // GameFiles::Archive::whole
+    bool findable = false;    // its files are found by name
+    int firstId = -1;         // instead of the archive's own
+    std::string_view prefix;  // in front of the names its files are found by
+    std::string_view missing;  // the error without it; "" = the game starts all the same
+};
+
 // What the exes do differently with their files. The defaults are Kanon.exe's.
 struct FileRules {
     int baseWidth = 1280;  // the width the game is made for, which the font folders have in their names
@@ -105,6 +117,40 @@ struct FileRules {
     // The voice table says how many languages its characters' names are in. LOOPERS' doesn't: they are three (Data).
     bool voiceLanguageCount = true;
 
+    // LITBUS_WIN32.exe has no folders for its archives: it opens these, in this order, and nothing else (no patches either).
+    // Empty: the folders.
+    std::span<const FixedArchive> fixedArchives;
+    // How many ids the kinds have whose number differs.
+    int effectIds = 10000, systemSoundIds = 100, fontIds = 4096;
+    // LITBUS_WIN32.exe 0x506de0 has fewer values per file: a picture's words of PakPictureInfo and a voice's length are not
+    // kept, only voices have quarters of a decibel, and those are 0 to 255.
+    bool pictureInfoValues = true;
+    bool voiceLengths = true;
+    bool quarterDbForVoicesOnly = false;
+    // LITBUS_WIN32.exe 0x4441a0: only the first four of an archive's tables count, of one or two bytes per file, and they are
+    // copied for empty files too; which widths fit which value is in GameFiles::copyNarrowTable(). It also reads single bits
+    // from their right place (0x43df30; see GameFiles::value()).
+    bool narrowTables = false;
+    // LITBUS_WIN32.exe has a fixed number of voiced characters and room for them from the start, for voices and for effects,
+    // whose archive says whose each one is; its voice table has only the runs (readVoiceRuns() in params.hpp). 0: the voice table says.
+    int voiceCharacters = 0;
+    // LITBUS_WIN32.exe 0x443590, 0x44e600: the picture under a picture has none under it, a picture comes in four languages at
+    // most, and the forms of one that has both languages and a row are counted one after the other.
+    int pictureBases = 2;
+    int mostLanguages = 6;
+    bool languagesTimesRow = true;
+    // The gallery's table has no number of counted pages and no names (LITBUS_WIN32.exe 0x436d60; readCgMode() in params.hpp).
+    bool plainGalleryTable = false;
+    // There is a system.cnf (system_cnf.hpp), which also says how large the game's picture is: LITBUS_WIN32.exe.
+    bool systemCnf = false;
+    // Sets of sound files are chosen from as LITBUS_WIN32.exe does (OggRules).
+    bool earlySounds = false;
+    // The pictures are read as LITBUS_WIN32.exe does (CzRules).
+    bool earlyPictures = false;
+    // LITBUS_WIN32.exe 0x444da0: the font tables are the files from the archive's first on, as long as their names begin with
+    // "info", in the archive's order; there is no archive for Chinese.
+    bool fontsInOrder = false;
+
     // Not a difference between the exes but between machines: the archive with the Steam Deck's manual pictures is
     // opened instead of the one for a keyboard and mouse.
     bool steamDeck = false;
@@ -120,7 +166,7 @@ struct FileRules {
 FileRules fileRulesFor(LucaGame game);
 
 // True if the folder holds a Luca System game: files/SCRIPT.PAK, an archive as PakArchive reads it, beside
-// files/PARAM.PAK.
+// files/PARAM.PAK, or, for the oldest version of the engine, beside files/PARTS.PAK and system.cnf.
 bool isGameFolder(const GameFolder& folder);
 
 // The files of a Luca System game, opened and looked up as the exe does at its start (Kanon.exe 0x140085a50 and
@@ -265,8 +311,10 @@ private:
 
     bool openArchive(FileKind kind, const std::string& path, bool whole, int firstId);
     void addArchive(FileKind kind, std::string path, std::shared_ptr<RandomAccessFile> file, bool whole, int firstId);
-    void addNames(size_t archive);
+    void addNames(size_t archive, std::string_view prefix);
     std::vector<std::string> listArchives(const std::string& folder) const;
+    void openFixedArchives();
+    void copyNarrowTable(Manager& m, const PakExtension& table, size_t base);
     void openFolder(FileKind kind, const std::string& folder, bool resident);
     void openFonts();
     void listMovies();

@@ -43,8 +43,8 @@ constexpr std::array<uint64_t, 2> kWindowNames{0x14050fdd0, 0x14050fde8};
 constexpr std::array<uint64_t, 2> kPageNames{0x14050fe10, 0x14050fdf8};
 
 constexpr int32_t kVarVerticalPage = 4;       // not 0: Japanese text over the whole screen is written from top to bottom
-constexpr int32_t kVarLineSpacing = 30015;    // and the two behind it: by language; 0 = the style's
-constexpr int32_t kVarCentred = 26023;
+constexpr EngineVar kVarLineSpacing{30015};    // and the two behind it: by language; 0 = the style's
+constexpr EngineVar kVarCentred{26023};
 constexpr int32_t kVarTextX = 8001;           // by language, as the three behind it: the script puts the text there instead
 constexpr int32_t kVarTextY = 8004;
 constexpr int32_t kVarPageX = 8007;           // by language: how much text over the screen is moved

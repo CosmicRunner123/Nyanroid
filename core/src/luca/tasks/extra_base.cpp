@@ -14,10 +14,10 @@ constexpr int kWhite = 65000;  // pictures of one colour, made by the engine
 constexpr int kBlack = 65001;
 
 // What scripts ask to know why they run.
-constexpr int32_t kNoQuickSaves = 26005;
-constexpr int32_t kNotToBeSaved = 26007;
-constexpr int32_t kPlayedFromPage = 26015;
-constexpr int32_t kPlayedThrough = 26016;
+constexpr EngineVar kNoQuickSaves{26005};
+constexpr EngineVar kNotToBeSaved{26007};
+constexpr EngineVar kPlayedFromPage{26015};
+constexpr EngineVar kPlayedThrough{26016};
 
 constexpr double kPause = 20.0;  // frames before the script begins, Kanon.exe 0x1404a59c8
 

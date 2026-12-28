@@ -224,26 +224,26 @@ void saveTests() {
 
     SaveFile save(7);
     CHECK_EQ(save.readInfo(storage, rules, 2020), SaveState::Missing);
-    CHECK(!save.load(storage));
+    CHECK(!save.load(storage, rules));
     CHECK(save.write(storage, rules, info.pages, content, picture, true, info.date));
     CHECK_EQ(storage.order, "data007.dat data007.thm data007.info ");
     CHECK_EQ(save.state(), SaveState::Valid);
 
     SaveFile other(7);
-    CHECK(!other.load(storage));  // not before the .info was read
+    CHECK(!other.load(storage, rules));  // not before the .info was read
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Valid);
     CHECK(other.info().pages[1].chapter == "Chapter" && other.info().date == info.date);
-    CHECK(other.load(storage) == content);
+    CHECK(other.load(storage, rules) == content);
     CHECK_EQ(other.readInfo(storage, {"Another Game", {}}, 2020), SaveState::Broken);
     CHECK_EQ(other.readInfo(storage, rules, 2019), SaveState::Broken);
 
     storage.files["data007.dat"][12] ^= 1;
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Valid);  // it doesn't look into the content
-    CHECK(!other.load(storage));
+    CHECK(!other.load(storage, rules));
     CHECK_EQ(other.state(), SaveState::Broken);
     storage.files.erase("data007.thm");
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Broken);
-    other.remove(storage);
+    other.remove(storage, rules);
     CHECK(storage.files.empty() && other.state() == SaveState::Missing);
 
     // The system data has no picture and isn't packed.
@@ -251,12 +251,12 @@ void saveTests() {
     CHECK(system.write(storage, rules, {}, content, {}, false, info.date));
     CHECK_EQ(system.readInfo(storage, rules, 2020), SaveState::Valid);
     CHECK_EQ(storage.files.at("data000.dat").size(), 17 + content.size());
-    CHECK(system.load(storage) == content);
+    CHECK(system.load(storage, rules) == content);
 
     // The oldest form of a content file gets its new name.
     storage.files["data000"] = packSaveFile(picture, false);
     CHECK_EQ(system.readInfo(storage, rules, 2020), SaveState::Valid);
-    CHECK(!storage.exists("data000") && system.load(storage) == picture);
+    CHECK(!storage.exists("data000") && system.load(storage, rules) == picture);
 
     // CARTAGRA.exe: the player's note goes into the .info alone; the next save onto the place is without it.
     {
@@ -272,7 +272,7 @@ void saveTests() {
         CHECK_EQ(noted.info().comment.size(), SaveInfo::kCommentLength);
         noted.write(storage, own, info.pages, content, picture, true, info.date);
         CHECK(noted.info().comment.empty());
-        noted.remove(storage);
+        noted.remove(storage, own);
     }
 
     // Number 255: Kanon.exe, LUNARiA.exe and AIR.exe don't ask for its picture, CARTAGRA.exe does.
@@ -286,8 +286,8 @@ void saveTests() {
         CHECK_EQ(slot.readInfo(storage, own, 2020), SaveState::Broken);
         voices.write(storage, own, {}, content, picture, false, info.date);
         CHECK_EQ(voices.readInfo(storage, own, 2020), SaveState::Valid);
-        voices.remove(storage);
-        slot.remove(storage);
+        voices.remove(storage, own);
+        slot.remove(storage, own);
     }
 }
 

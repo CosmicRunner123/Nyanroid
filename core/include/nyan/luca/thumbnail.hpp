@@ -35,6 +35,7 @@ struct ThumbnailRules {
     // fitted: 368 x 208, the frame its save page has for a slot without a save. That frame is just as large as the
     // thumbnails in Kanon, AIR, LUNARiA and Summer Pockets (not checked in LOOPERS.exe, no save of it at hand).
     static ThumbnailRules loopers();
+    static ThumbnailRules littleBusters();  // 228 x 128, LITBUS_WIN32.exe 0x513180
 };
 ThumbnailRules thumbnailRulesFor(LucaGame game);  // Kanon's for an unknown one
 

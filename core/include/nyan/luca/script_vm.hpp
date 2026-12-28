@@ -21,9 +21,9 @@ class ScriptMachine;
 class ScriptVm;
 
 // Variables the machine itself looks at.
-inline constexpr int32_t kVarReadingAhead = 26021;  // not 0: the fetch gives only commands that show something
-inline constexpr int32_t kVarScreenWidth = 30001;   // the size the scripts' coordinates are for
-inline constexpr int32_t kVarScreenHeight = 30002;
+inline constexpr EngineVar kVarReadingAhead{26021};  // not 0: the fetch gives only commands that show something
+inline constexpr EngineVar kVarScreenWidth{30001};   // the size the scripts' coordinates are for
+inline constexpr EngineVar kVarScreenHeight{30002};
 
 // What the rest of the engine does for the script machine. The plain versions do nothing, for tests and for contexts that
 // only look at a script.
@@ -58,6 +58,8 @@ public:
     // A jump runs through the script, or the scenario is hidden: every command counts then, whatever variable 26021
     // says (Kanon.exe 0x140095c60, CARTAGRA.exe 0x1400edd80).
     virtual bool runningThrough() { return false; }
+    // A jump through the script runs (LITBUS_WIN32.exe 0xee8964).
+    virtual bool jumping() { return false; }
 
     // Variables 24001 to 26000 belong to the game's own code; GameValueRules says what they are. Writing one does nothing
     // in the four exes that can be read.
@@ -85,6 +87,9 @@ enum class GameValue : uint8_t {
     Six,            // always 6
     MusicIs100001,  // 1 while this music is the current one (0x140f44128)
     RunMode,        // 0x140bf6818
+    Three,          // always 3 (LITBUS_WIN32.exe)
+    MatchTable,     // LITBUS_WIN32.exe 0xa65ab0: what the battles know of two fighters, variables 6073 and 6074
+    MatchVariable,  // the variable 6076 on that this value says
     PageRestored,   // 1 if the first page of the message window was laid out while the engine was going back to an
                     // earlier state or a saved one (LUNARiA.exe 0x1411a27e8, set in 0x14034f1e0)
 };
@@ -93,6 +98,9 @@ struct GameValueRules {
     // 24001 to 24005 are the same in all four; what 24006 and 24007 are.
     GameValue sixth = GameValue::None;
     GameValue seventh = GameValue::None;
+    // LITBUS_WIN32.exe 0x5137e0 has others for these two, too.
+    GameValue fourth = GameValue::SkipB;
+    GameValue fifth = GameValue::Six;
 
     // `number` as in the script, 24001 being the first.
     GameValue of(int32_t number) const;
@@ -103,6 +111,7 @@ struct GameValueRules {
     static GameValueRules air();
     static GameValueRules loopers();
     static GameValueRules summerPockets();
+    static GameValueRules littleBusters();
 };
 GameValueRules gameValueRulesFor(LucaGame game);
 
@@ -119,6 +128,8 @@ struct ScriptTables {
     // SPLINE_SET, SHAKELIST_SET: the operands' bytes by number, 0 to 999. (The exe also copies the byte behind them.)
     std::map<int32_t, Bytes> splines;
     std::map<int32_t, Bytes> shakes;
+    // TALKNAME_SET (LITBUS_WIN32.exe 0x9c2550): the names of who talks, by number.
+    std::map<int32_t, std::u16string> talkNames;
     // SCISSOR_TRIANGLELIST_SET: x, y, three times per triangle, in the screen's pixels.
     std::vector<std::vector<float>> triangles;
 };
@@ -242,6 +253,8 @@ public:
     void run();
     // The machine's own commands; false if this is none of them. 0x14018b810 / 0x1401ec030.
     bool runOwn();
+    // RETURN with its number, where that ends every call (ScriptDialect::returnForgets). LITBUS_WIN32.exe in 0x515190.
+    void returnBy(int32_t number);
     // For commands that wait: the script stops for this frame and this command runs again in the next one.
     void repeat() {
         running = false;
@@ -266,6 +279,8 @@ public:
 
     int32_t read(int32_t number);
     void write(int32_t number, int32_t value);
+    int32_t read(EngineVar variable) const { return variables.read(variable); }
+    void write(EngineVar variable, int32_t value) { variables.write(variable, value); }
     // Evaluates a text. 0xcccccccc if it is empty or wrong. 0x1401a27c0, 0x1401a48f0 / 0x1402031f0.
     int32_t evaluate(std::u16string_view text);
     std::u16string expand(std::u16string_view text);
@@ -283,6 +298,9 @@ private:
     };
 
     int32_t variableOperand();
+    bool loadPlainly(int number);
+    int32_t evaluatePlain(std::string_view text);
+    std::u16string expandNumbers(std::u16string_view text);
     void setString();
     void appendToString();
     void setConstantString();

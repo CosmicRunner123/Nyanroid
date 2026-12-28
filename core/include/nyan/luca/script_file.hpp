@@ -66,7 +66,8 @@ class ScriptLabels {
 public:
     ScriptLabels() = default;
     // Takes the file as it is in the archive (packed or not).
-    explicit ScriptLabels(ByteSpan file);
+    // `firstLine`: the script its first line belongs to; 1 in the file of LITBUS_WIN32.exe, which has no empty line.
+    explicit ScriptLabels(ByteSpan file, int firstLine = 0);
 
     // Where `label` starts in script `number`; 0 (the start) if it is empty or not there. Compared without regard to
     // ASCII case, the first one wins (Kanon.exe 0x140021f20, CARTAGRA.exe 0x14002cad0).

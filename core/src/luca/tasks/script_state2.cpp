@@ -122,6 +122,7 @@ bool Script::blockRead() {
 // next from where `walker` stands; it runs the script's own commands (jumps, calls, variables) and passes all others. Both
 // values stay as they are when nothing is found. The exe ends with 0x14015a860(script, number), whose answer nobody takes.
 void Script::findNextText(Context& walker, int32_t& number, int32_t& script) {
+    if (rules().early) return earlyFindNextText(walker, number, script);
     // GOTOs that were passed, as script and line: one that comes again is an endless loop. In the exe a static vector
     // (0x141715ea8) that is emptied here.
     std::vector<std::pair<int32_t, int32_t>> passed;
@@ -187,6 +188,7 @@ void Script::findNextText(Context& walker, int32_t& number, int32_t& script) {
 // on show ends, into blockEndNumber and blockEndScript. Every command with a text number is noted; a MESSAGE or LOG_BEGIN
 // that doesn't go on (no mark "cont") or waits ends the walk, and so does a task that stops the looks.
 void Script::findBlockEnd() {
+    if (rules().early) return earlyFindBlockEnd();
     look.copyLight(mainContext);
     TasksSeen seen(engine_);
     if (look.fetch() == ScriptInstruction::kEnd) return;

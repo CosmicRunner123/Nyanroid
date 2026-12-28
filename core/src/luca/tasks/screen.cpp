@@ -34,7 +34,7 @@ constexpr int kRuleWipe = 18;       // WIPE: the old picture goes by a mask pict
 constexpr int kWaves = 19;          // 19 and 20
 constexpr int kMosaicPlain = 35;    // what 36 turns into between two pictures that both cover the screen
 constexpr int kMosaicByPicture = 36;
-constexpr int kFilmsGoOn = 30025;   // CARTAGRA.exe's variable 0x7549
+constexpr EngineVar kFilmsGoOn{30025};   // CARTAGRA.exe's variable 0x7549
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) : c; }
 
@@ -64,8 +64,14 @@ ScreenRules screenRulesFor(LucaGame game) {
     ScreenRules rules;
     switch (game) {
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:  // as the scripts' rules and the records have it
+            break;
+        case LucaGame::LittleBusters:
+            rules.early = true;
+            rules.groups = 5;
+            rules.listed = {1, 2, 3, 4};  // 0x79ffc0
+            rules.layerScaleWaits = true;
+            rules.optionalPicture = 40;  // +0x1ed814, set in 0x547d90; the option 0x88e75c
             break;
         case LucaGame::Cartagra:
             rules.listed = {1, 2, 3, 4, 5, 6, 7};  // 0x140510180
@@ -125,7 +131,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.customMoveDrops = false;  // screen_requests.cpp
             break;
     }
-    rules.wipeTakesEdge = game != LucaGame::Kanon && game != LucaGame::Unknown;  // screen_requests.cpp
+    rules.wipeTakesEdge = game != LucaGame::Kanon && game != LucaGame::Unknown && !rules.early;  // screen_requests.cpp
     return rules;
 }
 
@@ -222,6 +228,13 @@ void Screen::setUpPictures() {
         }
     }
 
+    if (rules_.early) {
+        // LITBUS_WIN32.exe 0x547d90: no group of masks, no extras in the lists; the third layer goes while a CG is looked at.
+        layers[2].hiddenWithCg = oldLayers[2].hiddenWithCg = true;
+        optional_ = pictures_.at(static_cast<size_t>(rules_.optionalPicture)).get();
+        return;
+    }
+
     // The last group are the mask pictures: never drawn by themselves. Every picture of the other groups can have one of
     // them for its mask (MASK says which).
     const int masks = rules_.groups - 1;
@@ -294,8 +307,8 @@ bool Screen::onOpen() {
 
     if (step == 0) {
         // The files of what is asked for. Not waited for where time must not pass, unless the wait has begun.
-        const bool waits = (!script.restoring || script.fromSave) && !script.jumpedBack && !script.maySkipScene() &&
-                           script.variable(kVarPicturesAtOnce) == 0 && !filmIsOn;
+        const bool waits = rules_.early || ((!script.restoring || script.fromSave) && !script.jumpedBack && !script.maySkipScene() &&
+                                             script.variable(kVarPicturesAtOnce) == 0 && !filmIsOn);
         if (waits || list_.waitsForFiles()) {
             if (!list_.filesReady()) return true;
         }
@@ -325,9 +338,10 @@ bool Screen::onOpen() {
         for (size_t i = 0; i < grouped; ++i) {
             const Image& p = *pictures_[i];
             if (p.asked.picture != 0) newNumbers[i] = static_cast<int16_t>(p.asked.picture);
+            if (rules_.early && i < static_cast<size_t>(perGroup()) && p.asked.picture != 0) firstChanges = true;
             if ((p.asked.picture != 0 && p.asked.picture != p.picture) || p.asked.init) {
                 if (p.stateNow() != -1) oldNumbers[i] = static_cast<int16_t>(p.picture);
-                if (i < static_cast<size_t>(perGroup()) && (!p.asked.init || p.stateNow() != -1)) firstChanges = true;
+                if (!rules_.early && i < static_cast<size_t>(perGroup()) && (!p.asked.init || p.stateNow() != -1)) firstChanges = true;
             }
             if (p.stateNow() != -1 || p.asked.picture != 0) anything = true;
         }
@@ -362,13 +376,13 @@ bool Screen::onOpen() {
             if (p.stateNow() == -1 || p.asked.picture == 0) continue;
             if (p.picture == p.asked.picture) {
                 // Shown already: while a state is put back it is not loaded again.
-                if (script.restoringOrLoaded()) p.asked.picture = 0;
+                if (script.restoringOrLoaded() && !rules_.early) p.asked.picture = 0;
                 continue;
             }
             const bool replaced = !p.asked.update;
             const uint8_t sepia = p.sepia;
             if (replaced) {
-                if (busy() && p.inScene.kind == 1 && p.inScene.layer >= 0 && p.inScene.number >= 0)
+                if (!rules_.early && busy() && p.inScene.kind == 1 && p.inScene.layer >= 0 && p.inScene.number >= 0)
                     engine_.tasks->layersSwapped(p.inScene.layer, p.inScene.number, engine_.motion.replaying());
                 p.letGo(false);
             } else {
@@ -381,6 +395,7 @@ bool Screen::onOpen() {
                     Image& other = *pictures_[j];
                     if (other.linked != &p) continue;
                     other.drop();
+                    if (rules_.early) continue;
                     script.context().records.picture(static_cast<int>(j / perGroup()), static_cast<int>(j % perGroup())).reset();
                 }
             }
@@ -389,7 +404,7 @@ bool Screen::onOpen() {
 
         // Once in a time step, and not in the first kind of quiet run: the tasks that come or go with the picture are there.
         const double counter = engine_.clock->counter();
-        if (static_cast<double>(toldAt) != counter && engine_.motion.replay != 1) {
+        if (!rules_.early && static_cast<double>(toldAt) != counter && engine_.motion.replay != 1) {
             for (Task* task : engine_.tasks->all()) {
                 if (task->startedWithParents()) {
                     if (task->leaveWithPicture != 0 || task->showWithPicture != 0) {
@@ -412,7 +427,7 @@ bool Screen::onOpen() {
         }
         for (int i = 0; i < ImageList::kLayers; ++i) oldLayer(i).clearAsked();
 
-        if (!script.restoring && !script.fromSave && !goOn) {
+        if (rules_.early || (!script.restoring && !script.fromSave && !goOn)) {  // LITBUS_WIN32.exe 0x472500: always
             for (const auto& call : opened) call();
             opened.clear();
             for (Task* task : engine_.tasks->all())
@@ -452,7 +467,7 @@ bool Screen::onOpen() {
 
         if (frames < 2 || script.mayShorten()) {
             endTransition();
-            if (frames != 0 || goOn) engine_.tasks->pictureFrame();
+            if (!rules_.early && (frames != 0 || goOn)) engine_.tasks->pictureFrame();
             transition.kind = 0;
         } else {
             fader.reset();
@@ -464,6 +479,7 @@ bool Screen::onOpen() {
         tellTransition(transition, fader);
 
         for (Task* task : engine_.tasks->all()) {
+            if (rules_.early) break;  // no task of LITBUS_WIN32.exe comes or goes with the picture
             if (task->startedWithParents()) {
                 if (task->leaveWithPicture != 0 || task->showWithPicture != 0) {
                     task->visible = true;
@@ -531,7 +547,7 @@ void Screen::prepareDraw() {
             for (int i = 0; i < oldList_.layerCount(); ++i) oldLayer(i).clearAsked();
             for (const auto& node : oldList_.nodes())
                 if (Image* image = node->image()) image->clearAsked();
-            engine_.tasks->pictureFrame();
+            if (!rules_.early) engine_.tasks->pictureFrame();
             if (waitingDraw.there) {
                 const WaitingDraw w = waitingDraw;
                 startDraw(w.frames, w.param, w.kind, w.a, w.b, w.goOn);
@@ -539,6 +555,12 @@ void Screen::prepareDraw() {
             }
         }
         tellTransition(transition, fader);
+        // LITBUS_WIN32.exe 0x4b34d0: in the second half of kind 27 the new picture takes the place of the old one, once.
+        if (rules_.early && transition.kind == 27 && !echoesTurned && static_cast<float>(static_cast<int>(transition.length) / 2) < transition.passed) {
+            transition.oldSide = kNone;
+            keepOldPicture(true, false);
+            echoesTurned = true;
+        }
         // The waves' phase, and the new screen for kinds 19, 20 and 29.
         wipe().update(transition, scene(), engine_.clock->units());
     }
@@ -624,6 +646,12 @@ bool Screen::load(Image& image) {
                       static_cast<int>(image.height) == height;
     image.noLayerClip = 0;
 
+    // LITBUS_WIN32.exe 0x548280: the pictures of the figures are drawn with the tone curve this variable has: the light of the day.
+    constexpr int32_t kVarFigureCurve = 6531;
+    if (rules_.early && image.picture > 9999 && image.picture < 20000) {
+        if (const int curve = engine_.script().context().read(kVarFigureCurve); curve != 0) image.setCurve(static_cast<uint8_t>(curve));
+    }
+
     // "scale" and a number in the picture's name: hundredths, kept as a 16-bit float is.
     image.distance = 0.0f;
     const std::string name = files.name(FileKind::Images, id);
@@ -636,7 +664,7 @@ bool Screen::load(Image& image) {
             if (entry.first == key) image.place[1].x.put(static_cast<float>(entry.second));
         }
     }
-    if (const size_t at = findWord(name, "scale"); at != std::string::npos) {
+    if (const size_t at = rules_.early ? std::string::npos : findWord(name, "scale"); at != std::string::npos) {
         std::string_view text = std::string_view(name).substr(at + 5);
         const int number = readDecimal(text, 0);
         image.distance = halfToFloat(SaveWriter::toHalf(static_cast<float>(static_cast<double>(number) / 100.0)));
@@ -644,7 +672,7 @@ bool Screen::load(Image& image) {
 
     if (rules_.eventPicturesScroll && files.inFirstArchive("EVENTCG", id)) {
         const int start = static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
-        if (image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
+        if (!rules_.early && image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
         else if (image.canvasHeight() > height) evScroll_->setTall(&image, start);
     }
     // Unless it is on show already (0x140032170).

@@ -86,7 +86,13 @@ struct ScreenRules {
     // WIPE's edge goes into the transition's second number, from which the effect takes the edge's width; Kanon.exe 0x1401f16d0 has
     // 0x40 there, which nothing reads. CARTAGRA.exe 0x140256080, LUNARiA.exe 0x1401ee940, AIR.exe 0x1401f7150 (their last operand).
     bool wipeTakesEdge = false;
+    // The commands act as in LITBUS_WIN32.exe (screen_requests_litbus.cpp), the transitions have its numbers and lengths
+    // (screen_litbus.cpp).
+    bool early = false;
 };
+// Our number of a kind of LITBUS_WIN32.exe's DRAW (10000 and on).
+int transitionOfEarlyKind(int kind);
+
 // What rests on LOOPERS.exe and SummerPocketsRB.exe is a guess: they get LUNARiA.exe's and CARTAGRA.exe's.
 ScreenRules screenRulesFor(LucaGame game);
 
@@ -212,6 +218,13 @@ public:
     void mask(int group, int index, int maskGroup, int kind);       // 0x1401f5670 / 0x14025a130
     void sepia(int group, int index, int level);                    // 0x1401f56d0 / 0x14025a190
     void customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, bool waited = false);  // 0x1401f5720 / 0x14025a1e0
+    // Commands that act on the pictures themselves in the other exes, and MOVE2: LITBUS_WIN32.exe alone (ScreenRules::early).
+    void secondPlace(int group, int index, int x, int y);                                    // 0x4b7b70
+    void moveForEver(int group, int index, int frames, int x, int y, int pause);             // 0x4b82d0
+    void fadeForEver(int group, int index, int frames, int from, int to, int pause);         // 0x4b94e0
+    void swingForEver(int index, int periods, int from, int to, int sine);                   // 0x4b9700
+    void pendEarly(int index, int frames, int count, int x, int y, int z, bool keep);        // 0x4b90c0
+    void fullQuake(int percent, int frames, int runs, int centreX, int centreY);             // in 0x5164a0
     // For the next change of the picture. Nothing of it is seen before that.
     void askSepiaTone(const SepiaTone& tone) { sepiaAsked = true, nextSepia = tone; }  // LUNARiA.exe 0x1401ed5d0, CARTAGRA.exe 0x140254d20
 
@@ -270,6 +283,7 @@ public:
     bool goOn = false;                // +0xe10 / +0xd88: DRAW's last operand
     int32_t countdown = 0;            // +0xe14: 2 to 0 after a transition; at 0 the CG is marked as seen
     bool updates = false;             // +0x21fe39: an IMAGEUPDATE is part of it
+    bool echoesTurned = false;        // LITBUS_WIN32.exe +0xa6c: kind 27 has captured the new picture
     bool endNow = false;              // +0x21fe50 / +0x24ac90 (0x1414c9ff0): the transition ends at the next step
     bool wipeKeepsLength = false;     // +0x21fe51 / +0x24ac91: skipping doesn't shorten it
     // CARTAGRA.exe +0x24ac93, LUNARiA.exe +0x268b2b, AIR.exe +0x26747b: a film is on, onOpen() doesn't wait for files that other
@@ -317,6 +331,21 @@ private:
     // screen_requests.cpp
     int askedChange(int least, bool byGroup);
     void askForAskedPictures();
+    void letGoOfAsked(const Image& image);
+    void countAsSeen(int picture);
+    // screen_requests_litbus.cpp
+    void startDrawEarly(int inFrames, int kind, int a, int b);
+    void initPictureEarly(int group, int index);
+    bool loadPictureEarly(int group, int index, int number, int layerIndex, int flip, int x, int y, bool update);
+    void fadeEarly(int group, int index, int alpha, int inFrames, int keep, int ways);
+    void moveEarly(int group, int index, int kind, int inFrames, int x, int y);
+    void arcEarly(int group, int index, int inFrames, int from, int to, float radiusX, float radiusY, int mode);
+    void shakeEarly(int group, int index, int length, int swings, float x, float y, int now);
+    void shakeListEarly(int group, int index, bool forEver, int list);
+    void rotateEarly(int group, int index, int inFrames, int x, int y, int z);
+    void rotateForEverEarly(int group, int index, int inFrames);
+    void toneEarly(int group, int index, int r, int g, int b);
+    void scissorEarly(int index, int x, int y, int width, int height);
     void beginOpening();
     void callOpened();
     void applyFaces();

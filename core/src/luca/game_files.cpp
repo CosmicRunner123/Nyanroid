@@ -79,6 +79,29 @@ bool isFontArchive(std::string_view file, std::string_view lowerGroup) {
     return at < file.size() && file[at] == '_';
 }
 
+// LITBUS_WIN32.exe 0x506de0, 0x444da0 and 0x50f2d0. The fonts are opened between SCRIPT.PAK and the pictures.
+constexpr FixedArchive kLittleBustersArchives[] = {
+    {FileKind::Images, "PARTS.PAK", true, true, -1, "PARTS/", "PARTS.PAK not found"},  // the names' prefix: 0x444570
+    {FileKind::SystemSounds, "SYSSE.PAK", true, true, -1, "", ""},
+    {FileKind::Scripts, "SCRIPT.PAK", true, true, 1, "", "SCRIPT.PAK not found"},
+    {FileKind::Fonts, "FONT.PAK", false, false, 0, "", "FONT.PAK not found."},
+    {FileKind::Images, "BGCG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "EVENTCG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "CHARCG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "FACECG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "GENCG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "OTHCG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "SYSCG.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "SYSCG2.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "PT.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "GM.PAK", false, false, -1, "", ""},
+    {FileKind::Effects, "SE.PAK", false, false, -1, "", ""},
+    {FileKind::Music, "MUSIC.PAK", false, false, -1, "", ""},
+    {FileKind::Voices, "VOICE0.PAK", false, false, -1, "", ""},
+    {FileKind::Voices, "VOICE2.PAK", false, false, -1, "", ""},
+    {FileKind::Images, "BATTLE.PAK", false, false, -1, "", ""},
+};
+
 uint64_t loadLE(const uint8_t* p, size_t bytes) {
     uint64_t v = 0;
     for (size_t i = std::min<size_t>(bytes, 8); i-- > 0;) v = v << 8 | p[i];
@@ -88,13 +111,19 @@ uint64_t loadLE(const uint8_t* p, size_t bytes) {
 }  // namespace
 
 bool isGameFolder(const GameFolder& folder) {
-    bool script = false, param = false;
+    bool script = false, param = false, parts = false;
     for (const std::string& name : folder.listDir("files")) {
         const std::string lower = toLowerAscii(name);
         if (lower == "script.pak") script = true;
         if (lower == "param.pak") param = true;
+        if (lower == "parts.pak") parts = true;
     }
-    if (!script || !param) return false;
+    if (!script) return false;
+    if (!param) {
+        const std::vector<std::string> names = folder.list();
+        const auto settings = [](const std::string& name) { return toLowerAscii(name) == "system.cnf"; };
+        if (!parts || std::none_of(names.begin(), names.end(), settings)) return false;
+    }
     try {
         std::shared_ptr<RandomAccessFile> file = folder.open("files/SCRIPT.PAK");
         return file && PakArchive(file, "SCRIPT.PAK").count() > 0;
@@ -152,8 +181,31 @@ FileRules fileRulesFor(LucaGame game) {
             break;
         case LucaGame::Air:  // AIR.exe 0x140086280, 0x1402d4830, 0x1402a86a0: as Kanon.exe
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
+            break;
+        case LucaGame::LittleBusters:
+            rules.fixedArchives = kLittleBustersArchives;
+            rules.effectIds = 20000;
+            rules.systemSoundIds = 16;
+            rules.fontIds = 100;
+            rules.pictureInfoValues = false;
+            rules.voiceLengths = false;
+            rules.quarterDbForVoicesOnly = true;
+            rules.narrowTables = true;
+            rules.voiceCharacters = 15;  // 0xf5e8f8, set by 0x513c40
+            rules.pictureBases = 1;
+            rules.mostLanguages = 4;
+            rules.languagesTimesRow = false;
+            rules.earlyPictures = true;
+            rules.earlySounds = true;
+            rules.systemCnf = true;
+            rules.chineseMovies = false;  // 0x503270
+            rules.galleryTable = "_cgmode";
+            rules.plainGalleryTable = true;
+            rules.fontsInOneArchive = true;
+            rules.fontsInOrder = true;
+            rules.systemSoundLevels = {{3, 17038}, {6, 18021}, {4, 29490}};  // 0x50f2d0
+            rules.pictureRows = {{25915, {30, 2.5f, true}}};                 // 0x513b20, 0x513b90
             break;
     }
     return rules;
@@ -168,8 +220,12 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
         Manager& m = managers_[static_cast<size_t>(k)];
         m.first = kKinds[k].first;
         m.byName = kKinds[k].byName;
-        m.records.resize(static_cast<size_t>(kKinds[k].count));
-        m.names.resize(static_cast<size_t>(kKinds[k].count));
+        int count = kKinds[k].count;
+        if (k == static_cast<int>(FileKind::Effects)) count = rules_.effectIds;
+        if (k == static_cast<int>(FileKind::SystemSounds)) count = rules_.systemSoundIds;
+        if (k == static_cast<int>(FileKind::Fonts)) count = rules_.fontIds;
+        m.records.resize(static_cast<size_t>(count));
+        m.names.resize(static_cast<size_t>(count));
     }
     // An archive's table counts only if its number is defined here, and then with the width it is given here.
     defineValues(FileKind::Images, image_value::kSeenAs, 16);
@@ -177,16 +233,26 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
     defineValues(FileKind::Images, image_value::kCgNumber, 16);
     defineValues(FileKind::Images, image_value::kLanguages, rules_.signedLanguages ? -8 : 8);
     if (rules_.pictureStartY) defineValues(FileKind::Images, image_value::kStartY, 16);
-    for (int n : {image_value::kExtraX, image_value::kExtraY, image_value::kWidth, image_value::kHeight})
-        defineValues(FileKind::Images, n, 16);
+    if (rules_.pictureInfoValues)
+        for (int n : {image_value::kExtraX, image_value::kExtraY, image_value::kWidth, image_value::kHeight})
+            defineValues(FileKind::Images, n, 16);
     for (FileKind kind : {FileKind::Voices, FileKind::Music, FileKind::Effects, FileKind::SystemSounds}) {
         defineValues(kind, sound_value::kLevel, 16);
-        defineValues(kind, sound_value::kQuarterDb, -8);
+        if (!rules_.quarterDbForVoicesOnly) defineValues(kind, sound_value::kQuarterDb, -8);
     }
+    if (rules_.quarterDbForVoicesOnly) defineValues(FileKind::Voices, sound_value::kQuarterDb, 8);
+    if (rules_.voiceCharacters > 0)
+        for (FileKind kind : {FileKind::Voices, FileKind::Effects})
+            defineValues(kind, sound_value::kCharacters, rules_.voiceCharacters);
     if (rules_.systemSoundChannels) defineValues(FileKind::SystemSounds, sound_value::kChannel, 8);
     defineValues(FileKind::Voices, sound_value::kFadeTail, 1, 0xFF);
-    defineValues(FileKind::Voices, sound_value::kLengthMs, 16);
+    if (rules_.voiceLengths) defineValues(FileKind::Voices, sound_value::kLengthMs, 16);
 
+    if (!rules_.fixedArchives.empty()) {
+        openFixedArchives();
+        listMovies();
+        return;
+    }
     // The exe opens SCRIPT.PAK twice, which changes nothing, and doesn't check that PARAM.PAK is there.
     if (!openArchive(FileKind::Scripts, "files/SCRIPT.PAK", true, 1)) fail("SCRIPT.PAK not found");
     openArchive(FileKind::Scripts, "files/PARAM.PAK", true, -1);
@@ -213,6 +279,25 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
     for (const auto& [id, level] : rules_.systemSoundLevels)
         setValue(FileKind::SystemSounds, sound_value::kLevel, id, level);
     openFonts();
+}
+
+void GameFiles::openFixedArchives() {
+    for (const FixedArchive& fixed : rules_.fixedArchives) {
+        const size_t number = archives_.size();
+        if (!openArchive(fixed.kind, "files/" + std::string(fixed.name), fixed.whole, fixed.firstId)) {
+            if (!fixed.missing.empty()) fail(std::string(fixed.missing));
+            continue;
+        }
+        if (fixed.findable) addNames(number, fixed.prefix);
+        if (fixed.kind == FileKind::Fonts) {
+            for (int id = static_cast<int>(archives_[number].firstId); id < rules_.fontIds; ++id) {
+                const std::string file = name(FileKind::Fonts, id);
+                if (!file.starts_with("info")) break;
+                fonts_.japanese.push_back({id, leadingNumber(std::string_view(file).substr(4))});
+            }
+        }
+    }
+    for (const auto& [id, level] : rules_.systemSoundLevels) setValue(FileKind::SystemSounds, sound_value::kLevel, id, level);
 }
 
 bool GameFiles::openArchive(FileKind kind, const std::string& path, bool whole, int firstId) {
@@ -249,6 +334,10 @@ void GameFiles::addArchive(FileKind kind, std::string path, std::shared_ptr<Rand
         if (pak.hasNames()) m.names[base + i] = r;
         if (entries[i].length) m.records[base + i] = r;
     }
+    if (rules_.narrowTables) {
+        for (size_t t = 0; t < std::min<size_t>(pak.extensions().size(), 4); ++t) copyNarrowTable(m, pak.extensions()[t], base);
+        return;
+    }
     // Kanon.exe 0x1400d06a0: the archive's table is read as a list of values as wide as the kind's own.
     for (const PakExtension& e : pak.extensions()) {
         if (e.id < 0 || e.id >= static_cast<int>(m.values.size())) continue;
@@ -276,10 +365,43 @@ void GameFiles::addArchive(FileKind kind, std::string path, std::shared_ptr<Rand
         const size_t dot = a.path.find_last_of('.');
         openArchive(kind, a.path.substr(0, dot) + "_patch" + a.path.substr(dot), whole, firstId);
     }
-    addNames(number);
+    addNames(number, {});
 }
 
-void GameFiles::addNames(size_t archive) {
+void GameFiles::copyNarrowTable(Manager& m, const PakExtension& table, size_t base) {
+    // LITBUS_WIN32.exe 0x4441a0, 0x43e250 (one byte per file) and 0x43e430 (two).
+    if (table.id < 0 || table.id >= 8 || (table.bytes != 1 && table.bytes != 2)) return;
+    Values& v = m.values[static_cast<size_t>(table.id)];
+    const bool wide = table.bytes == 2;
+    const Bytes& from = table.data;
+    const size_t room = m.records.size() - base;
+    // The first counts bytes and the second twice the files, which each kind of value then divides by its own width.
+    const size_t length = from.size();
+    if (v.bits == 1) {
+        for (size_t i = 0; i < std::min({length, room, length * 8}); ++i) {
+            const uint8_t mask = static_cast<uint8_t>(1 << ((base + i) & 7));
+            uint8_t& byte = v.data[(base + i) / 8];
+            byte = static_cast<uint8_t>(from[i / 8] >> (i & 7) & 1 ? byte | mask : byte & ~mask);
+        }
+    } else if (v.bits == -8 || (v.bits == 8 && !wide)) {
+        // Of two bytes the lower one; past the table's end the exe takes what follows it, which counts for no file.
+        const size_t each = wide ? 2 : 1;
+        for (size_t i = 0; i < std::min(length / each, room); ++i) v.data[base + i] = from[i * each];
+    } else if (std::abs(v.bits) == 16) {
+        std::memcpy(v.data.data() + base * 2, from.data(), std::min(length / 2, room) * 2);
+    } else if (std::abs(v.bits) == 32) {
+        for (size_t i = 0; i < std::min(length / 4, room); ++i) {
+            uint8_t* to = &v.data[(base + i) * 4];
+            if (wide) {
+                to[0] = from[i * 2], to[1] = from[i * 2 + 1], to[2] = to[3] = 0;
+            } else {
+                std::memcpy(to, &from[i * 4], 4);
+            }
+        }
+    }
+}
+
+void GameFiles::addNames(size_t archive, std::string_view prefix) {
     // Kanon.exe 0x1400ea710, 0x1400ea840: a name that is there already gets the new id.
     const Archive a = archives_[archive];
     Manager& m = manager(a.kind);
@@ -289,7 +411,7 @@ void GameFiles::addNames(size_t archive) {
         const Record& r = m.names[static_cast<size_t>(id - m.first)];
         if (r.archive < 0) continue;
         const std::string& name = archives_[static_cast<size_t>(r.archive)].pak->entries()[r.index].name;
-        const std::string key = toLowerAscii(a.whole ? a.pak->namePrefix() + name : name);
+        const std::string key = toLowerAscii(std::string(prefix) + (a.whole ? a.pak->namePrefix() + name : name));
         if (!key.empty()) m.ids[key] = id;  // the exe never finds an empty name
     }
 }
@@ -545,7 +667,7 @@ int64_t GameFiles::value(FileKind kind, int number, int id) const {
     if (v.bits == 0) return 0;
     if (v.bits == 1) {
         // Kanon.exe 0x1400cfa3b tests bit i & 1 of the byte, not i & 7. The one value of this kind is 1 for every file.
-        return i / 8 < v.data.size() ? v.data[i / 8] >> (i & 1) & 1 : 0;
+        return i / 8 < v.data.size() ? v.data[i / 8] >> (i & (rules_.narrowTables ? 7 : 1)) & 1 : 0;
     }
     const size_t bytes = static_cast<size_t>(std::abs(v.bits)) / 8;
     const uint64_t raw = loadLE(&v.data[i * bytes], bytes);
@@ -614,7 +736,7 @@ void GameFiles::setValues(FileKind kind, int number, int firstId, ByteSpan data)
 int GameFiles::pictureInLanguage(int id, Language language) const {
     const int versions = static_cast<int>(value(FileKind::Images, image_value::kLanguages, id));
     if (versions <= 1 || value(FileKind::Images, image_value::kBase, id) != 0) return id;
-    return id + std::min(static_cast<int>(language), std::min(versions, 6) - 1);
+    return id + std::min(static_cast<int>(language), std::min(versions, rules_.mostLanguages) - 1);
 }
 
 bool GameFiles::pictureShown(int id, Language language) const {
@@ -628,13 +750,18 @@ std::vector<int> GameFiles::pictureFiles(int id) const {
     files.push_back(id);
     if (const int base = static_cast<int>(value(FileKind::Images, image_value::kBase, id))) {
         files.push_back(base);
-        if (const int second = static_cast<int>(value(FileKind::Images, image_value::kBase, base)))
-            files.push_back(second);
+        const int second = rules_.pictureBases > 1 ? static_cast<int>(value(FileKind::Images, image_value::kBase, base)) : 0;
+        if (second) files.push_back(second);
     }
     // The forms in the other languages, and the others of a row (LUNARiA.exe 0x140107560, 0x1401076e0, 0x1400e3790).
     const int row = std::max(pictureRow(id).count, 1);
     const int versions = std::max(static_cast<int>(value(FileKind::Images, image_value::kLanguages, id)), 1);
-    for (int n = 1; n < versions * row; ++n) files.push_back(id + n);
+    if (rules_.languagesTimesRow) {
+        for (int n = 1; n < versions * row; ++n) files.push_back(id + n);
+    } else {
+        for (int n = 1; n < versions; ++n) files.push_back(id + n);
+        for (int n = 1; n < row; ++n) files.push_back(id + n);
+    }
     return files;
 }
 

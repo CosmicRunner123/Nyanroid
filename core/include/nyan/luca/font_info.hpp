@@ -26,7 +26,9 @@ struct FontGlyph {
 class FontInfo {
 public:
     // Bytes missing at the end count as 0, as in the exe. Throws nyan::Error without a header or with 0 columns.
-    explicit FontInfo(ByteSpan data);
+    // `early`: the files of LITBUS_WIN32.exe (0x4456a0) have no `columns`; it takes the width of the sheet for that, and
+    // columns() is 0. Its glyphs may be one pixel wider than their size, and it does not care for a missing minus.
+    explicit FontInfo(ByteSpan data, bool early = false);
 
     int size() const { return size_; }
     int cell() const { return cell_; }

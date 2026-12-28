@@ -371,6 +371,10 @@ public:
     virtual void onWipeDone() {}         // 48: the old one is gone
     virtual void writeState(Bytes& /*out*/) {}      // 49: the scenario's state for a save
     virtual void readState(ByteReader& /*in*/) {}   // 50
+    // LITBUS_WIN32.exe has those two for every task (its slots 38 and 39), without a length, so each takes exactly what it wrote;
+    // and once more, when all of them are through, slots 40 and 41.
+    virtual void writeStateLate(Bytes& /*out*/) {}
+    virtual void readStateLate(ByteReader& /*in*/) {}
     virtual void writeSave(Bytes& /*out*/) {}       // 51: the rest of a save file
     virtual void readSave(ByteReader& /*in*/) {}    // 52
     // 53: after a load, once the fields are back; true = not done, call again in the next frame.
@@ -433,7 +437,7 @@ public:
     bool stopsLooks = false;
     // +0xdcc: its TASK command counts as a choice for "next choice" (Kanon.exe 0x1402081c0). cCustomSelectBase sets it, too.
     bool countsAsChoice = false;
-    // Only CARTAGRA.exe, +0xd3e, its own choice screens: skipping is not ended by a click or a question over it.
+    // Only CARTAGRA.exe, +0xd3e, its choices, the plain ones and its own screens: skipping is not ended by a click or a question over it.
     bool skippingGoesOn = false;
     bool drawsInPicture = false;      // +0xdc0: draws inside the scenario's picture; the tasks of the game itself do
     bool hasPictureDrawer = false;    // +0xc51: cScreen has been given its two drawing objects
@@ -516,6 +520,9 @@ struct TaskRules {
     // After a load only a task that the script has started takes its saved numbers back. CARTAGRA.exe 0x1401bba50; the others
     // (Kanon.exe 0x14015e930) give them to every task that has numbers.
     bool numbersOnlyIfStarted = false;
+    // The old side of a transition has what the tasks draw at DrawStep::Message, too, in front of all their scenes.
+    // LITBUS_WIN32.exe 0x472550.
+    bool oldPictureHasMessage = false;
 
     static TaskRules kanon() { return {}; }
     static TaskRules cartagra() { return {true, true, true, true}; }
@@ -523,6 +530,9 @@ struct TaskRules {
     static TaskRules air() { return {true, false, true}; }
     static TaskRules lunaria() { return {true, false, false}; }
     static TaskRules loopers() { return {false, false, false}; }
+    // LITBUS_WIN32.exe 0x4386e0, 0x439640, 0x439c50. Its phases 1 to 8 (0x4398f0) are our Scene, Covered, SceneOver, Message,
+    // Menu, Popup, Overlay and Window.
+    static TaskRules littleBusters() { return {false, false, false, false, true}; }
 };
 TaskRules taskRulesFor(LucaGame game);  // Kanon's for an unknown one
 
