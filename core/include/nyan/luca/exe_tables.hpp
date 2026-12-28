@@ -69,8 +69,15 @@ constexpr ExeTable kStatusBadges{0x802014, "hhhh", 10};      // w, h, u, v
 constexpr ExeTable kStatusTitles{0x8020ac, "hhhh", 10};
 constexpr ExeTable kStatusTabs{0x8020fc, "hhhh", 20};        // for each tab chosen and not
 constexpr ExeTable kThrownThings{0x8926c0, "iiiiiiiiiiii", 128};  // chance class, ten periods, flag. By 0x51ab40
-constexpr ExeTable kThrownChances{0x894068, "iiiiiii", 13};       // person, class
-constexpr ExeTable kThrownChancesByGirls{0x893ec0, "iiiiiii", 13};
+constexpr ExeTable kThrownChances{0x894068, "iiiiiii", 15};       // person, class
+constexpr ExeTable kThrownChancesByGirls{0x893ec0, "iiiiiii", 15};  // of kind 0 against kind 1
+// What a person can find: thing, ten periods, whether there is one alone, weight. Address and length by person in 0x5174c0.
+constexpr const char* kFoundRow = "iiiiiiiiiiiii";
+constexpr ExeTable kFoundThings[13] = {
+    {0x895850, kFoundRow, 7},  {0x8956e0, kFoundRow, 7},  {0x895508, kFoundRow, 9},  {0x895368, kFoundRow, 8},
+    {0x895190, kFoundRow, 9},  {0x895058, kFoundRow, 6},  {0, kFoundRow, 0},         {0x894db0, kFoundRow, 13},
+    {0x894b08, kFoundRow, 13}, {0x894728, kFoundRow, 19}, {0x894620, kFoundRow, 5},  {0x894348, kFoundRow, 14},
+    {0x894210, kFoundRow, 6}};
 
 // ---- baseball and the small games
 constexpr ExeTable kPracticePlates{0x7ab000, "i", 10};

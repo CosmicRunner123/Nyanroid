@@ -23,6 +23,7 @@
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/litbus_battle_games.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
@@ -73,7 +74,8 @@ bool isAnyOf(int command, std::initializer_list<Op> list) {
 }  // namespace
 
 ScriptCommands::ScriptCommands(Engine& engine)
-    : games(std::make_unique<LittleBustersGames>()), engine_(engine), rules_(scriptRulesFor(engine.game)) {}
+    : games(engine.game == LucaGame::LittleBusters ? std::make_unique<LitbusBattleGames>(engine) : std::make_unique<LittleBustersGames>()),
+      engine_(engine), rules_(scriptRulesFor(engine.game)) {}
 ScriptCommands::~ScriptCommands() = default;
 
 Script& ScriptCommands::script() const { return engine_.script(); }

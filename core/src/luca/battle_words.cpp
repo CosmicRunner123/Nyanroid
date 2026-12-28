@@ -27,8 +27,9 @@ bool BattleWords::read(int function, OperandReader& in) {
 
 std::u16string BattleWords::title(int first, int second, int language, const std::u16string& between) const {
     const auto part = [&](int number) -> const std::u16string* {
-        const bool there = number >= 1 && number < kParts && static_cast<size_t>(number) < parts.size();
-        return there ? &parts[static_cast<size_t>(number)][static_cast<size_t>(language)] : nullptr;
+        // 0x57aa90: the first one of the list is number 1.
+        const bool there = number >= 1 && static_cast<size_t>(number) <= parts.size();
+        return there ? &parts[static_cast<size_t>(number) - 1][static_cast<size_t>(language)] : nullptr;
     };
     std::u16string all;
     if (const std::u16string* one = part(first)) all = *one;

@@ -226,7 +226,7 @@ void testBattleWords() {
     CHECK(words.thing(141)->name[0] == std::u16string(u"j\u018d") && words.thing(141)->name[1] == std::u16string(u"e\u028d"));
 
     data.clear();
-    for (int i = 0; i < BattleWords::kParts; ++i) text(i == 0 ? u"never" : i == 745 ? u"last" : u"a"), text(i == 2 ? u"" : u"b");
+    for (int i = 0; i < BattleWords::kParts; ++i) text(i == 745 ? u"last" : u"a"), text(i == 2 ? u"" : u"b");
     {
         const ScriptDialect dialect = ScriptDialect::littleBusters();
         OperandReader in(data, dialect);
@@ -235,10 +235,10 @@ void testBattleWords() {
     }
     // Part 0 is none; the English parts stand in two lines.
     CHECK(words.title(0, 0, 1, u"\n").empty());
-    CHECK(words.title(1, 745, 0, u"\n") == u"alast");
-    CHECK(words.title(1, 3, 1, u"\n") == u"b\nb");
-    CHECK(words.title(0, 3, 1, u"\n") == u"\nb");
-    CHECK(words.title(746, 1, 0, u"\n") == u"a");
+    CHECK(words.title(1, 746, 0, u"\n") == u"alast");
+    CHECK(words.title(1, 3, 1, u"\n") == u"b\n");
+    CHECK(words.title(0, 4, 1, u"\n") == u"\nb");
+    CHECK(words.title(747, 1, 0, u"\n") == u"a");
 }
 
 }  // namespace
