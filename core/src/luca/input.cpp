@@ -53,6 +53,26 @@ constexpr std::array<Key, kAssignableKeys> kCartagraPlaces = {
     Key::F7,           Key::F8,                                                                     // 75
 };
 
+// Its right stick has four places, too, which nothing is ever assigned to.
+constexpr std::array<Key, kAssignableKeys> kLittleBustersPlaces = {
+    Key::PadL1,        Key::PadR1,        Key::SkipHeld,     Key::RewindHeld,   Key::Up,            // 0
+    Key::Down,         Key::Left,         Key::Right,        Key::StickUp,      Key::StickDown,     // 5
+    Key::StickLeft,    Key::StickRight,   Key::PadX,         Key::Cancel,       Key::PadY,          // 10
+    Key::Decide,       Key::None,         Key::None,         Key::None,         Key::None,          // 15
+    Key::PadSelect,    Key::PadStart,     Key::F1,           Key::F2,           Key::F3,            // 20
+    Key::F4,           Key::F5,           Key::F6,           Key::F7,           Key::F8,            // 25
+    Key::Unnamed,      Key::Ctrl,         Key::Space,        Key::Tab,          Key::Escape,        // 30
+    Key::PageUp,       Key::PageDown,     Key::SkipSwitch,   Key::RewindSwitch, Key::RewindOnce,    // 35
+    Key::Delete,       Key::Language,     Key::Q,            Key::W,            Key::E,             // 40
+    Key::A,            Key::S,            Key::D,            Key::Z,            Key::X,             // 45
+    Key::C,            Key::M,            Key::Digit0,       Key::Digit1,       Key::Digit2,        // 50
+    Key::Digit3,       Key::Digit4,       Key::Digit5,       Key::Digit6,       Key::Digit7,        // 55
+    Key::Digit8,       Key::Digit9,       Key::WheelUp,      Key::WheelDown,    Key::None,          // 60
+    Key::None,         Key::None,         Key::None,         Key::None,         Key::None,          // 65
+    Key::None,         Key::None,         Key::None,         Key::None,         Key::None,          // 70
+    Key::None,         Key::None,                                                                   // 75
+};
+
 constexpr std::array<Key, kAssignableKeys> withKey(std::array<Key, kAssignableKeys> places, size_t place, Key key) {
     places[place] = key;
     return places;
@@ -69,6 +89,13 @@ constexpr std::array<uint8_t, kAssignableKeys> kCartagraActions = {
     13, 17, 17, 18, 0,  0,  0,  0,  19, 0,  14, 12, 19, 0,  0,  0,  0,  0,  16, 14,   // 20
     15, 13, 17, 0,  8,  2,  4,  0,  12, 26, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,    // 40
     0,  12, 0,  0,  0,  0,  0,  4,  8,  5,  9,  3,  25, 4,  8,  5,  9,                // 60
+};
+
+constexpr std::array<uint8_t, kAssignableKeys> kLittleBustersActions = {
+    6, 4, 12, 11, 0, 0, 0, 0, 16, 16, 12, 11, 10, 2, 8, 1,  0, 0, 0,  0,   // 0
+    9, 13, 13, 14, 0, 0, 0, 0, 0, 0,  0,  0,  15, 0, 10, 8, 0, 0, 0,  0,   // 20
+    0, 0, 12, 10, 11, 9, 13, 0, 6, 2, 4,  8,  0,  0, 0, 0,  0, 0, 0,  0,   // 40
+    0, 0, 8,  0,                                                           // 60
 };
 
 // The normal choice of InputOptions::skipSpeed; any other one makes the assigned keys skip as fast as possible.
@@ -108,6 +135,7 @@ float larger(float a, float b) { return std::abs(a) <= std::abs(b) ? b : a; }
 }  // namespace
 
 const KeyList kKanonKeys = {kKanonPlaces, kKanonActions, false};
+const KeyList kLittleBustersKeys = {kLittleBustersPlaces, kLittleBustersActions, false, true};
 const KeyList kCartagraKeys = {kCartagraPlaces, kCartagraActions, true};
 const KeyList kSummerPocketsKeys = {withKey(kCartagraPlaces, 25, Key::F4), kCartagraActions, true};
 
@@ -490,6 +518,19 @@ void Keys::applyOptions(const InputOptions& options) {
         if (value < 0 || value >= static_cast<int>(actions.size())) return;
         for (const Key key : keys) assign(key, actions.begin()[value]);
     };
+    if (list_->early) {  // LITBUS_WIN32.exe 0x52a3a0
+        choose({Key::PadR1, Key::C}, options.r1, {Action::SkipWhileHeld, Action::SkipSwitch, Action::None});
+        choose({Key::PadL1, Key::Z}, options.l1, {Action::RewindWhileHeld, Action::RewindSwitch, Action::None});
+        choose({Key::PadStart, Key::S}, options.start, {Action::QuickSave, Action::None});
+        choose({Key::StickUp, Key::StickDown}, options.stick, {Action::HideWindowStick, Action::HideWindowStick2});
+        choose({Key::WheelUp}, options.wheelUp, {Action::None, Action::RewindOnce, Action::Log, Action::HideWindow});
+        choose({Key::WheelDown}, options.wheelDown, {Action::None, Action::GoOn});
+        choose({Key::Right}, options.right, {Action::GoOn, Action::None});
+        choose({Key::Left}, options.left, {Action::RewindOnce, Action::None});
+        choose({Key::Up}, options.up, {Action::Log, Action::Keywords, Action::None});
+        choose({Key::PageUp}, options.pageUp, {Action::Log, Action::HideWindow});
+        return;
+    }
     const bool fastest = list_->fastestActions && options.skipSpeed != kChosenSpeed;
     const Action skipHeld = fastest ? Action::FastestSkipWhileHeld : Action::SkipWhileHeld;
     const Action skipSwitch = fastest ? Action::FastestSkipSwitch : Action::SkipSwitch;
@@ -1113,6 +1154,11 @@ InputRules InputRules::lunaria() { return {&kSummerPocketsKeys, kF5ToF8, kKanonC
 // as long as those of LUNARiA.exe, so they should leave the cursor alone, too.
 InputRules InputRules::loopers() { return {&kKanonKeys, 0, kKanonCompanions, false, false, false}; }
 
+// 0x4ef7c0. (guess: the companions are those of the others, without L, a key the game doesn't know; its pad doesn't hide the cursor.)
+InputRules InputRules::littleBusters() {
+    return {&kLittleBustersKeys, bits(Key::V, Key::H, Key::L), bits(Key::Z, Key::X, Key::C), false, false, false};
+}
+
 InputRules inputRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::Cartagra: return InputRules::cartagra();
@@ -1121,8 +1167,8 @@ InputRules inputRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return InputRules::lunaria();
         case LucaGame::Loopers: return InputRules::loopers();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
+        case LucaGame::LittleBusters: return InputRules::littleBusters();
     }
     return InputRules::kanon();
 }

@@ -124,6 +124,7 @@ enum class Action : uint8_t {
     HideWindow = 0x13,
     HideWindowStick = 0x14,  // both hide the window; the options give the stick one or the other
     HideWindowStick2 = 0x15,
+    Keywords = 0x18,         // LITBUS_WIN32.exe: opens the list of keywords
     Language = 0x19,
     ButtonHelp = 0x1a,
 };
@@ -136,10 +137,13 @@ struct KeyList {
     std::array<Key, kAssignableKeys> keys;          // None = a place without a key
     std::array<uint8_t, kAssignableKeys> defaults;  // action numbers of a new config file
     bool fastestActions;                            // counts the actions as CARTAGRA.exe does
+    bool early = false;                             // other meanings of the settings, see Keys::applyOptions()
 };
 // Kanon.exe 0x140468c30 and 0x14008fb90. LOOPERS.exe 0x140413590 has the same list; not checked in LOOPERS.exe: the
 // defaults.
 extern const KeyList kKanonKeys;
+// LITBUS_WIN32.exe 0x769180 and 0x42c570: 64 places. The last letter is B there, not M (0x4ef7c0); both have the same bit.
+extern const KeyList kLittleBustersKeys;
 // CARTAGRA.exe 0x1404d3dd0 and 0x1400e8260.
 extern const KeyList kCartagraKeys;
 // CARTAGRA.exe's with F4 at place 25: SummerPocketsRB.exe 0x1406bbed0, AIR.exe 0x14045fab0 and 0x140090370,
@@ -202,6 +206,7 @@ struct InputRules {
     static InputRules air();            // AIR.exe
     static InputRules lunaria();        // LUNARiA.exe
     static InputRules loopers();        // LOOPERS.exe
+    static InputRules littleBusters();  // LITBUS_WIN32.exe
 };
 InputRules inputRulesFor(LucaGame game);
 
