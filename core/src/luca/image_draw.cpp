@@ -650,7 +650,7 @@ void Image::prepareDraw() {
     }
     if (extra != 0 && extra2 == 0 && a != 0xff && a != 0) return mergeWithParts();
     const Layer* in = layer();
-    if (!in || !raster.on || raster.period == 0 || in->spinFrames == 0) return;
+    if (world_.rules.early || !in || !raster.on || raster.period == 0 || in->spinFrames == 0) return;
     // Rows cannot be turned: they are drawn upright into a render, which is then turned with the layer.
     RenderPicture* render = fx->nextRender(false);
     if (!render) return;  // Kanon.exe writes behind its last render here
