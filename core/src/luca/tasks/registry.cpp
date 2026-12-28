@@ -76,6 +76,7 @@
 #include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/picture_question.hpp"
 #include "nyan/luca/tasks/summer_awards.hpp"
+#include "nyan/luca/tasks/record_list.hpp"
 #include "nyan/luca/tasks/summer_date.hpp"
 #include "nyan/luca/tasks/summer_effects.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
@@ -302,7 +303,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
         set.movies = make<Movies>(engine, set, "task::Movies");
         set.movies->stage = stage;
     }
-    if (summer) lacks(engine, set, "task::RecordList");
+    if (summer) {
+        auto* const records = make<RecordList>(engine, set, "task::RecordList");
+        records->stage = stage;
+    }
     // The class is in all four exes, but none of them registers an object of it: no TASK command can reach it. It is made for
     // whoever calls it directly, and stays out of the list of tasks.
     set.wallPaperPopup = make<WallPaperPopup>(engine, set, "WallPaperPopup");

@@ -91,6 +91,8 @@ void TitleMenu::addPages() {
         }
         return;
     }
+    if (game == LucaGame::SummerPocketsRB)
+        if (Task* const records = engine_.findTask("task::RecordList")) tasks().add(*records, "task::RecordList");
     if (game == LucaGame::Air) tasks().add(engine_.scenarioSelect(), "task::ScenarioSelect");
     tasks().add(engine_.saveLoad(), "task::SaveLoad");
     tasks().add(engine_.optionsMenu(), "task::Options");

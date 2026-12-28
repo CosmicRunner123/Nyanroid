@@ -36,7 +36,7 @@ namespace nyan::luca {
 
 namespace {
 
-enum class Opens { Scenario, SaveLoad, Chapters, Options, Manual, Exit, Gallery, Music, NextPage, FirstPage, Nothing };
+enum class Opens { Scenario, SaveLoad, Chapters, Options, Manual, Exit, Gallery, Music, NextPage, FirstPage, Records };
 
 struct DataTitleRules {
     struct Placed {
@@ -141,7 +141,7 @@ DataTitleRules summerPocketsTitleRules() {
     // a cell is the word and half the gap to its neighbours.
     using Cells = std::vector<DataTitleRules::Cell>;
     const Cells extras = {
-        {1, Opens::Gallery, 420, 420, 4, 380}, {1, Opens::Music, 800, 800, 4, 330}, {1, Opens::Nothing, 1130, 1130, 4, 370},
+        {1, Opens::Gallery, 420, 420, 4, 380}, {1, Opens::Music, 800, 800, 4, 330}, {1, Opens::Records, 1130, 1130, 4, 370},
     };
     const auto withExtras = [&extras](Cells cells) {
         cells.insert(cells.end(), extras.begin(), extras.end());
@@ -274,8 +274,8 @@ Task* DataTitleLook::taskOf(Opens opens) const {
         case Opens::Gallery: return page("task::CGGallery", "task::CGMode");
         case Opens::Music: return page("task::Music", "task::MusicMode");
         case Opens::NextPage:
-        case Opens::FirstPage:
-        case Opens::Nothing: break;
+        case Opens::FirstPage: break;
+        case Opens::Records: return page("task::RecordList");
     }
     return nullptr;
 }
@@ -358,10 +358,6 @@ void DataTitleLook::layOut() {
             case Opens::FirstPage:
                 item.choice.value = kUnset;
                 item.onDecided = [this](ItemSelect::Item&) { turn(-1); };
-                break;
-            case Opens::Nothing:
-                // TODO SummerPocketsRB.exe: the records (the game's task RecordList). The entry is seen and can't be chosen.
-                item.choice.value = kUnset;
                 break;
             default: item.choice.value = 0; break;
         }

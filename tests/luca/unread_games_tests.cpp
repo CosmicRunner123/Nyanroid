@@ -22,6 +22,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/picture_question.hpp"
+#include "nyan/luca/tasks/record_list.hpp"
 #include "nyan/luca/tasks/summer_awards.hpp"
 #include "nyan/luca/tasks/summer_date.hpp"
 #include "nyan/luca/tasks/summer_effects.hpp"
@@ -130,6 +131,8 @@ void unreadGamesTests() {
         CHECK(!PanLoop::roundsAt(10001.0, 10000.0, 2000.0)[0].seen);
     }
     CHECK(PageCaption::linesOf(u"one$dtwo") == (std::vector<std::u16string>{u"one", u"two"}) && PageCaption::linesOf(u"").empty());
+
+    CHECK(RecordList::percent(250, 251) == 99 && RecordList::percent(251, 251) == 100 && RecordList::percent(0, 0) == 0);
 
     // The questions' answers stand side by side on the screen, and each has a value of its own.
     for (const PictureQuestion::Rules& rules : {PictureQuestion::prologue(), PictureQuestion::umi()}) {

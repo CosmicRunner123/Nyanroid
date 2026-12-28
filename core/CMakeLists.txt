@@ -400,6 +400,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/picture_question.cpp
   src/luca/summer_names.cpp
   src/luca/tasks/summer_awards.cpp
+  src/luca/tasks/record_list.cpp
   src/luca/tasks/summer_date.cpp
   src/luca/tasks/summer_effects.cpp
   src/luca/tasks/unread_tasks.cpp
