@@ -389,7 +389,9 @@ void SaveDataMan::startSave(int number, int mode) {
 // window's +0xd70 stays 0.)
 void SaveDataMan::quickSave(bool tells) {
     const Task* const endings = noQuickSaveInEndings_ ? engine_.findTask("task::EndingList") : nullptr;  // 0x140fa8770
-    if (!(endings && endings->startedWithParents()) && engine_.script().variable(kVarNoQuickSave) == 0) {
+    // LITBUS_WIN32.exe 0x4af890 asks the variable that stands for "no saving at all" there.
+    const EngineVar refusing = engine_.game == LucaGame::LittleBusters ? EngineVar{26004} : kVarNoQuickSave;
+    if (!(endings && endings->startedWithParents()) && engine_.script().variable(refusing) == 0) {
         setMode(kQuickSave);
         chosen = quick();
         keptForSave_ = keepScreen(false);
@@ -554,14 +556,15 @@ bool SaveDataMan::load(int number) {
     engine_.messageWin().end();
     script.rewindRequest = 0;           // 0x1414dffd0
     script.readsHistoryAhead = false;  // 0x1414dffd4
-    if (script.startedWithParents()) engine_.tasks->backToTitle();  // 0x14015eea0
+    const bool early = engine_.game == LucaGame::LittleBusters;  // LITBUS_WIN32.exe 0x4af940
+    if (early || script.startedWithParents()) engine_.tasks->backToTitle();  // 0x14015eea0
     engine_.tasks->endAll();                                         // 0x14015e670
     TitleMenu& title = engine_.titleMenu();
     title.step = 0;
     title.end();
     title.chosen = &script;
-    for (int i = 0; i < SoundPlayer::kEffects; ++i) sound.effect(i).stop(0);  // 0x1401558a0
-    engine_.clock->time().sleep(16);
+    for (int i = 0; i < (early ? 16 : SoundPlayer::kEffects); ++i) sound.effect(i).stop(0);  // 0x1401558a0
+    if (!early) engine_.clock->time().sleep(16);
     script.forgetWaysBack();
 
     SaveReader in(content);
@@ -581,7 +584,7 @@ bool SaveDataMan::load(int number) {
     engine_.loader->cancel();
     engine_.loader->finish();
     Screen& screen = engine_.screen();
-    for (int group = 0; group < 8; ++group) screen.initPicture(group, -1);  // 0x1401f0770
+    for (int group = 0; group < (early ? 5 : 8); ++group) screen.initPicture(group, -1);  // 0x1401f0770
     for (int i = 0; i < 32; ++i) {
         Layer& layer = screen.layer(i);
         const uint8_t stop = layer.asked.stop;

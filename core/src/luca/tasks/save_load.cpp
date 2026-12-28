@@ -126,6 +126,8 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             return rules;
         case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x4a3150, 0x4a7bd0
             rules.look = SaveLoadRules::Look::LittleBusters;
+            rules.refusesBySound = true;
+            rules.loadWaitsForScript = false;
             rules.cellWidth = 0xec, rules.cellHeight = 0x88;
             rules.textSize = {0x18, 0x18, 0x18};
             rules.lineSpacing = {4, 4, 4};
@@ -423,6 +425,10 @@ void SaveLoad::startWithMode(int mode) {
     if (rules_.endsRunModes && parent() != &engine_.systemMenu()) engine_.script().stopSkippingForPage();
     if (mode == kQuickLoad) {
         const int quick = engine_.saveDataMan().quickLoad();
+        if (quick != 1 && rules_.refusesBySound) {
+            engine_.sound->playSystem(5);
+            return;
+        }
         if (quick != 1) {
             Dialog& dialog = engine_.dialog();
             dialog.ask(Dialog::kButton, text(quick == 2 ? FixedText::QuickSaveBroken : FixedText::NoQuickSave), -1, 0);
@@ -964,7 +970,7 @@ void SaveLoad::loadFrom(int number) {
            script.rebuildStep == 2 || !engine_.screen().startedWithParents() || !tasks().scriptMayGoOn() || engine_.loader->urgentWaiting()) {
         Fiber::yield();
     }
-    while (script.mainContext.notAtEnd) {
+    while (rules_.loadWaitsForScript && script.mainContext.notAtEnd) {
         script.runCommands();
         if (loadedScriptStands(rules_, script.mainContext)) break;
         Fiber::yield();

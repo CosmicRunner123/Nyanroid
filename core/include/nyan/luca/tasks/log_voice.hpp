@@ -93,6 +93,9 @@ struct LogVoiceRules {
     bool fastestRewind = false;
     // The menus' keys follow the tasks' rules and the script's variables (CARTAGRA.exe 0x14021baf0).
     bool menusAsk = false;
+    // LITBUS_WIN32.exe 0x49c790: the line waits for the voice alone, no time of the voice's own is added to the script's gap, which
+    // is another variable; neither help nor quick load, and the wheel opens log and menu if it turns pages.
+    bool early = false;
 };
 LogVoiceRules logVoiceRulesFor(LucaGame game);
 

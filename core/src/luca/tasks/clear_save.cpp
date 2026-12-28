@@ -69,7 +69,7 @@ ClearSaveRules clearSaveRulesFor(LucaGame game) {
             break;
         case LucaGame::LittleBusters:
             rules.writerEndsNotice = true;  // 0x4afda0
-            rules.endsScenario = false;
+            rules.endsScenario = rules.quickKeys = false;
             break;
         default: break;  // Kanon.exe, LUNARiA.exe, AIR.exe; guess for LOOPERS.exe: as LUNARiA.exe, not checked in LOOPERS.exe
     }
@@ -209,11 +209,11 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
 
     // The system menu: its key, the mouse's button for it (0x140514e1c, 0x140514e20), a flick upwards.
     if (keys.isPressedAlone(Action::SystemMenu) || (options.rightClick == 0 && input.mouse.right.clicked()) ||
-        (options.wheelButton == 2 && input.mouse.middle.clicked()) || (input.pointers.flicksUp() && noKeyHeld)) {
+        (rules_.quickKeys && options.wheelButton == 2 && input.mouse.middle.clicked()) || (input.pointers.flicksUp() && noKeyHeld)) {
         engine_.systemMenu().start();
         return Turn::GoOn;
     }
-    if (keys.isPressedAlone(Action::ButtonHelp)) {
+    if (rules_.quickKeys && keys.isPressedAlone(Action::ButtonHelp)) {
         playMenuSound();
         engine_.manual().start();
         return Turn::GoOn;
@@ -227,7 +227,7 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
     }
     // Quick load: its key, or L if the options give it that: L of the keyboard's own table (Kanon.exe 0x141074044, unless
     // LanguageIndicator::nextLanguage() has used it up, 0x141074244).
-    if (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.codePressed(Keys::kCodeL))) {
+    if (rules_.quickKeys && (keys.isPressedAlone(Action::QuickLoad) || (options.loadKey == 1 && keys.codePressed(Keys::kCodeL)))) {
         if (engine_.saveLoad().startedWithParents() || tasks().anyTask(TaskRule::NoMenus) || script.variable(kNoQuickSaves) != 0 ||
             script.variable(kNoQuickSavesQuietly) != 0) {
             if (script.variable(kNoQuickSavesQuietly) == 0) refuse(FixedText::QuickLoadForbidden);
@@ -242,7 +242,7 @@ ClearSave::Turn ClearSave::keys(int32_t historySinceUndo) {
         refuse(found == 2 ? FixedText::QuickSaveBroken : FixedText::NoQuickSave);
         return Turn::GoOn;
     }
-    if (keys.isPressedAlone(Action::QuickSave)) {
+    if (rules_.quickKeys && keys.isPressedAlone(Action::QuickSave)) {
         refuse(FixedText::QuickSaveForbidden);
         return Turn::GoOn;
     }
