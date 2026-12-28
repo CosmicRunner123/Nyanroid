@@ -6,6 +6,8 @@
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/tasks/litbus_battle.hpp"
+#include "nyan/luca/tasks/litbus_battle_pages.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/tasks/script.hpp"
@@ -62,6 +64,21 @@ void LitbusBattleGames::battleFunction(Context& c) {
         case 300: c.write(answer, rules.kindOf(in.i16())); break;
         default: break;
     }
+}
+
+void LitbusBattleGames::battle(Context& c) {
+    if (LitbusBattle* const page = battlePage<LitbusBattle>(engine_)) page->startFromScript(c);
+}
+
+bool LitbusBattleGames::battleAhead(Context& walker) {
+    LitbusBattle* const page = battlePage<LitbusBattle>(engine_);
+    return page ? page->ahead(walker) : LittleBustersGames::battleAhead(walker);
+}
+
+bool LitbusBattleGames::hidesDate() const {
+    const auto open = [](const Task* page) { return page && page->startedWithParents(); };
+    return open(battlePage<LitbusBattle>(engine_)) || open(battlePage<LitbusBattleVs>(engine_)) || open(battlePage<LitbusRankWindow>(engine_)) ||
+           open(battlePage<LitbusBattleRanking>(engine_));
 }
 
 std::u16string LitbusBattleGames::nameOf(int thing, size_t language) const {

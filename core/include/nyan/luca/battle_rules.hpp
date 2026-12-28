@@ -74,13 +74,15 @@ public:
         return person >= 0 && person < BattleTables::kPersons ? tables_.kinds[static_cast<size_t>(person)] : 0;
     }
 
+    // How often either strikes in this turn, side `side` first; it goes into their variables. 104's, and the page's 410. 0x51b8b0.
+    std::array<int32_t, 2> blows(int side);
+
 private:
     int32_t below(int32_t count);  // 0x4f1840: 0 without a draw if there is nothing to choose from
     bool happens(int32_t chance);
     bool contest(int32_t mine, int32_t other, int32_t base, int32_t least, int32_t most);
     void offer(std::vector<int32_t>& to, int person, const std::array<int32_t, BattleTables::kClasses>* chances, int thing);
     void shuffleThings(int first, int count);
-    std::array<int32_t, 2> blows(int side);
     void damages(int first, int side, int other, bool plain, int32_t more);
 
     const BattleTables& tables_;

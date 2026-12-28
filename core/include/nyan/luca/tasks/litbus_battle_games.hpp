@@ -19,6 +19,9 @@ public:
 
     void battleFunction(Context& context) override;   // 0x515190, case 91
     void chooseAccessory(Context& context) override;  // 0x5164a0, case 94
+    void battle(Context& context) override;           // 0x5164a0, case 92: cBattle's
+    bool battleAhead(Context& walker) override;       // 0x56f950
+    bool hidesDate() const override;
 
 private:
     const BattleTables& tables();
