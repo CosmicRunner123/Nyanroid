@@ -178,6 +178,7 @@ public:
     bool loading() override { return e.messageWin().quiet; }
     bool finishing() override { return e.script().marks.runMode != 0 || e.script().marks.finishText != 0; }
     void stopFinishing() override { e.script().marks.runMode = 0, e.script().marks.finishText = 0; }
+    void stopNextWhole() override { e.script().marks.runMode = RunMarks::kNone; }
     void askNextWhole() override { e.script().setRunMode(RunMarks::kNextWhole); }
     void decide(bool on) override { e.script().marks.emptyTexts = on ? 1 : 0; }
     void endSkipping() override {
