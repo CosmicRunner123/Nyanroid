@@ -164,7 +164,7 @@ void EarlyBgmSelect::main() {
     tasks().findActive();
     shade_.fader.put(0x80);
     shade_.fader.rise(kShadeFrames);
-    slide_.slideInAlone(60);
+    slide_.slideInAlone(52);  // 0x4d2790
 
     Input& input = *engine_.input;
     Pointers& pointers = input.pointers;

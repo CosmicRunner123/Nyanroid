@@ -88,6 +88,7 @@ SlideRules slideRulesFor(LucaGame game) {
         case LucaGame::Loopers:
             rules.strip = 42;
             break;
+        case LucaGame::LittleBusters: rules.usesFinger = false; break;
         default: break;
     }
     return rules;
@@ -278,7 +279,7 @@ bool SlideScreen::letGo() {
     if (side > 0) sideways(x.value(), 1.0f);
     if (strip == 0) return false;
 
-    if (y.value() != 0.0f) pointers.use();
+    if (rules_.usesFinger && y.value() != 0.0f) pointers.use();
     const float way = y.value();
     const float speed = larger(finger.movement.y, finger.mean.y);
     const bool far = static_cast<float>(height / 3) < way;
@@ -349,7 +350,7 @@ bool SlideScreen::step(bool mayPull) {
     switch (state) {
         case Opening:
             if (mover->x[0].busy() || mover->y[0].busy()) break;
-            services_.input->pointers.use();
+            if (rules_.usesFinger) services_.input->pointers.use();
             over = true;
             break;
         case Resting: rest(mayPull); break;
