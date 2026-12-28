@@ -150,7 +150,8 @@ int Context::firstOfRun() const {
         // The exe looks for the marks behind the text of the script's last language. An empty one's place is its length,
         // and the word in front of that (the zero at another text's end) taken for the length gives a zero as the marks.
         const int languages = std::clamp<int>(machine().dialect().languages, 1, static_cast<int>(text.text.size()));
-        if (text.text[static_cast<size_t>(languages - 1)].empty()) break;
+        // (Without lengths, LITBUS_WIN32.exe 0x4977c0, an empty text has its marks like any other.)
+        if (!machine().dialect().plainTexts && text.text[static_cast<size_t>(languages - 1)].empty()) break;
         const MessageMarks marks = marksBehind(text);
         if (marks.wait || !marks.cont) break;
         from = k;

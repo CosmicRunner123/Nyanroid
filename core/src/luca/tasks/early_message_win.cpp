@@ -418,7 +418,7 @@ void EarlyMessageWin::drawText() {
         }
     };
     if (!engine_.images->lookingAtCg) {
-        const bool stood = onShow(window) && !script.jumping() && !quiet;
+        const bool stood = !script.jumping() && !quiet;
         window_();
         if (stood && value2120 < value211c) ++value2120;
     }
