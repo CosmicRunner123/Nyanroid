@@ -608,6 +608,8 @@ public:
     bool flicksUp() const;       // 0x1402a66a0
     bool flicksDown() const;     // 0x1402a67c0
     bool pullsDown() const;      // 0x1402a68e0: quick, from the press on
+    bool pullsLeft() const;      // LITBUS_WIN32.exe 0x4fefe0
+    bool pullsRight() const;     // LITBUS_WIN32.exe 0x4ff070
 
     // Skipping and rewinding by swiping over the message. A flick starts skip mode; a drag gives how far it went (1.0 =
     // 0.8 of half the screen), from 20 pixels on, or from the first pixel once `swiping` (a swipe already skips).

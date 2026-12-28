@@ -986,6 +986,14 @@ bool Pointers::flicksDown() const {
     if (input_->options_.wheelTurnsPages && input_->mouse.wheel < 0) return true;
     return earlyFlickY() > 0.0f && goes(earlyFlickY(), earlyFlickX());
 }
+bool Pointers::pullsLeft() const {
+    if (input_->options_.wheelTurnsPages && input_->mouse.sideWheel < 0) return true;
+    return quickFlickX() < 0.0f && goes(quickFlickX(), quickFlickY());
+}
+bool Pointers::pullsRight() const {
+    if (input_->options_.wheelTurnsPages && input_->mouse.sideWheel > 0) return true;
+    return quickFlickX() > 0.0f && goes(quickFlickX(), quickFlickY());
+}
 bool Pointers::pullsDown() const {
     if (input_->options_.wheelTurnsPages && input_->mouse.wheel < 0) return true;
     return quickFlickY() > 0.0f && goes(quickFlickY(), quickFlickX());

@@ -19,6 +19,7 @@
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
 
 namespace luca_tests {
 
@@ -285,9 +286,43 @@ void choicePieceTests() {
     CHECK(earlyChoicePieces(u"", evaluate).empty());
 }
 
+// The page of saves: twenty places a page, and the quick save alone on the eleventh. LITBUS_WIN32.exe 0x4a3f50.
+void savePagesTests() {
+    SaveLoad::EarlyPages pages;
+    CHECK_EQ(pages.number(), 1);
+    pages.put(48);  // third page, second row, third place
+    CHECK(pages.page == 2 && pages.cells[2] == (SaveLoad::EarlyPages::Cell{2, 1}));
+    CHECK_EQ(pages.number(), 48);
+    // The keys go round within the page.
+    pages.left(), pages.left(), pages.left();
+    CHECK_EQ(pages.number(), 50);
+    pages.right();
+    CHECK_EQ(pages.number(), 46);
+    pages.up(), pages.up();
+    CHECK_EQ(pages.number(), 56);
+    pages.down();
+    CHECK_EQ(pages.number(), 41);
+    // Nothing is saved: the first place.
+    pages.put(-1);
+    CHECK_EQ(pages.number(), 1);
+    CHECK(pages.pageAfter(9) == 0 && pages.pageBefore(0) == 9);
+    pages.count = 11;
+    CHECK(pages.pageAfter(9) == 10 && pages.pageAfter(10) == 0 && pages.pageBefore(0) == 10);
+    pages.put(201);
+    CHECK(pages.page == 10 && pages.number() == 201);
+    pages.page = 11;  // while it goes on from the last page to the first one
+    CHECK_EQ(pages.shownPage(), 0);
+    // A finger on the marks: one mark is one page.
+    pages.count = 10;
+    pages.dragPage = 3;
+    CHECK(pages.drawn(0.0f, 800, 1280) == 3840.0f && pages.drawn(80.0f, 800, 1280) == 5120.0f);
+    CHECK(pages.drawn(-1000.0f, 800, 1280) == 0.0f && pages.drawn(1000.0f, 800, 1280) == 11520.0f);
+}
+
 }  // namespace
 
 void savesEarlyTests() {
+    savePagesTests();
     choicePieceTests();
     testSecondConfigFile();
     stateTests();

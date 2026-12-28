@@ -52,6 +52,7 @@ struct SaveLoadRules {
     // The frame kept for a save is taken anew when the language is another one, too; only in the page to save, and not
     // before the script goes on from a save. CARTAGRA.exe 0x14022caf0.
     bool retakesByLanguage = false;
+    bool early = false;       // it takes its input itself: save_load_early.cpp. LITBUS_WIN32.exe 0x4a3f50
     bool languageKey = true;  // LITBUS_WIN32.exe: the page doesn't ask for it (no call of 0x432da0 in the class at 0x795ad8)
     // The text of a save is so wide at most.
     int textWidth = 0x40c;
@@ -218,6 +219,69 @@ private:
     void hint(int id, GuideButtons::State state);
     void prepareHints();
     const LanguageStrings& text(FixedText which);
+
+    // ---- save_load_early.cpp: LITBUS_WIN32.exe
+public:
+    // Which page is shown, and where the cursor stands on each of them (+0x1354 to +0x13b0).
+    struct EarlyPages {
+        struct Cell {
+            int column = 0, row = 0;
+            bool operator==(const Cell&) const = default;
+        };
+        int count = 10;               // +0x1354
+        int page = 0;                 // +0x1358: one more or less than there are while the last and the first one change
+        std::array<Cell, 11> cells{};  // +0x135c, +0x1388
+        int hover = -1;               // +0x1200: the area under the mouse or the finger
+        int pressed = -1;             // +0x1204: where the finger came to rest
+        int dragMark = -1;            // +0x1208: the pages are drawn along with their marks
+        bool dragBegins = false;      // +0x120c
+        int dragPage = 0;             // +0x13f4
+        double light = 0.0;           // +0x13b8: since when the light pulses, FrameClock::counter()
+        int flashes = 0;              // +0x13b4
+        bool saved = false;
+        int marksX = 0, marksWidth = 0;  // +0x13ec, +0x13f0
+
+        int shownPage() const { return page < 0 ? count - 1 : page >= count ? 0 : page; }
+        int pageAfter(int page) const;
+        int pageBefore(int page) const;
+        int number() const;           // of the place under the cursor
+        void put(int number);         // the cursor goes to it, or to the first one
+        void up();
+        void down();
+        void left();
+        void right();
+        float drawn(float drag, int marksWidth, int width) const;
+    };
+    static int earlyNumberKey(const Keys& keys);  // the page a number key stands for, 10 = the quick save's
+
+private:
+    static constexpr int kShadeEarly = 200;
+    void mainEarly();
+    int earlyArea(Point p) const;     // 0 to 19 the places, 20 and 21 what turns the page
+    int earlyMark(Point p) const;
+    Point earlyPoint() const;
+    int earlyTouched() const;
+    bool earlyCursorTo(int area);
+    void earlyShow();
+    int earlyGlow();
+    void earlyLight(double from);
+    void earlyArrows();
+    void earlyFlash();
+    void earlySlide(int to, int frames, int ease);
+    void earlyTurn(int by);           // 0x4a62f0, 0x4a65e0
+    void earlyToPage(int to);
+    bool earlyDrawsMarks();
+    void earlyFollow();
+    void earlyMove();
+    bool earlyDecides() const;
+    void earlyShade(int frames);
+    void earlyAskToSave();
+    bool earlyAskToLoad();
+    void earlyAskToDelete(bool byHint);
+    void earlyShowNewest(bool byHint);
+    void earlyMouseToCursor();
+    void prepareHintsEarly();         // 0x4a75a0
+    EarlyPages early_;
 
     // ---- save_load_draw.cpp
     struct Look;                                  // the colours and pictures of one game

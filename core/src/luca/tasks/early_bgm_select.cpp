@@ -127,6 +127,7 @@ void EarlyBgmSelect::choose(int row) {
     *chosen_ = numberOf(row);
     if (*chosen_ == 0) engine_.scriptSounds().stopMusic(0, false);
     else engine_.scriptSounds().playMusic(*chosen_, 2, 1.0f);
+    engine_.app().buildSettings(false);  // 0x49ecb8, 0x49f08b, 0x49f8d9: 0x50c660(0)
 }
 
 void EarlyBgmSelect::scrollTo(float top) { top_.fader.put(std::max(std::min(top, real(last())), 0.0f)); }
@@ -220,6 +221,7 @@ void EarlyBgmSelect::main() {
                 cursor_ = rowPlaying();
                 // 0x49ea3a: the piece comes to the middle, as when the page opens.
                 if (real(cursor_) < top_.value() || top_.value() + 11.0f <= real(cursor_)) scrollTo(real(cursor_ - 5));
+                engine_.app().buildSettings(false);  // 0x49ea75
                 engine_.scriptSounds().playMusic(kTitleMusic, 2, 1.0f);
                 takesOwn_ = false;
             }
@@ -263,6 +265,7 @@ void EarlyBgmSelect::main() {
     while (slide_.step(true)) Fiber::yield();
     while (shade_.busy()) Fiber::yield();
     shown_ = false;
+    engine_.app().buildSettings(false);  // 0x49fafe
 }
 
 void EarlyBgmSelect::scrollByFinger() {

@@ -173,6 +173,7 @@ struct DialogRules {
     bool hasButtonKind = true;     // false: there is no kButton, it is a kMessage
     bool firstBySnap = false;      // a question's cursor begins on "no" if the pointer doesn't jump to buttons (0x49bc60)
     uint32_t noticeShade = 0;      // what kNoticeDark has behind it instead of the menus' shade
+    bool early = false;            // it moves its cursor itself, without ItemSelect's ways. LITBUS_WIN32.exe 0x49a360 (dialog_early.cpp)
 };
 DialogRules dialogRulesFor(LucaGame game);
 
@@ -233,7 +234,7 @@ public:
     bool leaving = false;        // +0x423f: it has been answered
     bool fadingOut = false;      // +0x4240
     bool staysAnswered = false;  // +0x4236: it stays on the screen when it has been answered, until its end()
-    bool reserved4234 = false;   // +0x4234: other tasks set it, nobody reads it (exe)
+    bool reserved4234 = false;   // +0x4234: other tasks set it, nobody reads it (exe); LITBUS_WIN32.exe +0x11d5: the keys of the jumps move the cursor
     bool rightClickCancels = true;  // +0x4235: goes back to true when it closes
     bool fromBelow = false;      // +0x423c: a question from a menu that is pulled up: it goes away downwards, also after a yes
     bool cancelAsked = false;    // +0x423d: closes it in the next frame as the cancel key does
@@ -288,6 +289,18 @@ private:
     bool wantsToCancel();
     void cancel();
     void close(int cursorMode);
+    // LITBUS_WIN32.exe, 0x49a360.
+    void mainEarly();
+    bool frameEarly();                 // true: it closes now
+    void pointerEarly(bool& tapped);
+    bool wantsToCancelEarly() const;
+    bool decidesEarly();               // the keys to decide, Y and N; true: they were pressed
+    void moveByKeysEarly();
+    void decideEarly(int number, int frames);
+    void pointAt(int item);            // the cursor goes there, with its sound
+    int pointed(bool mouse) const;     // the button or choice under the finger or the mouse, -1 = none; the text is the one behind the last
+    int itemCount() const { return list.pages.empty() ? 0 : list.pages.back()->count; }
+    int glowEarly() const;
     void answered(int number);
     void resetOptions();
     bool slidesWithMouse();
@@ -298,8 +311,8 @@ private:
     ItemSelect::Box choicesBox();
     // The box is drawn as one picture even when it stands still.
     void drawGlassFrame(const Box& inside, int alpha);
-    void drawGlassButton(const ItemSelect::Item& item, bool on, int alpha, int glow);
-    void drawGlassChoice(ItemSelect::Item& item, bool on, int alpha, int glow);
+    void drawGlassButton(ItemSelect::Item& item, int alpha);
+    void drawGlassChoice(ItemSelect::Item& item, int alpha);
     bool alwaysMerged() const { return kind == kList && rules_.choicesMerged; }
     Box boxNow();
     Box framed(Box box) const;  // where its frame stands
@@ -331,6 +344,15 @@ private:
     bool itemsNew_ = false;        // +0xa301: they don't know how to draw themselves yet
     bool placed_ = false;          // main()'s: the cursor has been put where it begins
     bool replacing_ = false;       // ask() closes it only to open it anew: no onEnd()
+    struct Early {
+        struct Area { float x = 0, y = 0, w = 0, h = 0; };
+        std::array<Area, 16> areas;  // +0x1250: as they were drawn last
+        int cursor = 0;              // +0x11a0
+        int decided = -1;            // the answer, which counts when the button has flashed
+        int left = 0;                // +0x1158: frames it still flashes
+        bool fingerOn = false;       // +0x11d4
+        double pulse = 0.0;          // +0x11a8: when the light began to pulse
+    } early_;
     RenderPicture merged_;         // +0x43b8: the box as it was drawn last, for fading as one picture
     RenderPicture contents_;       // +0x6350: the same before
     RenderPicture mask_;           // +0x82e8: its shape in white

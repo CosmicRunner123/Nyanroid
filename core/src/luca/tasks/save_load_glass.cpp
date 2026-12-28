@@ -149,7 +149,11 @@ void SaveLoad::drawTurnButtonEarly(ItemSelect::Item& item) {
 
 // 0x5355e0. `at`: where the mark of the page is, also while it is drawn along.
 void SaveLoad::drawMarksEarly(int count, int x, int w, float at) {
+    early_.marksX = x;
+    early_.marksWidth = w;
     if (count <= 0) return;
+    if (early_.dragMark >= 0)  // 0x53568b
+        at = static_cast<float>(list_.slideX.now(engine_)) * real(w) / real(width * count) + real(x);
     const int top = height - 0x18, step = w / count;
     const uint32_t colour = mode() == kSave ? kSaveColours.box : kLoadColours.box;
     engine_.canvas->fillRectAtTask(real(x), real(top), real(w), 20.0f, std::array<uint32_t, 4>{0xc8ffffff, 0xc8ffffff, 0xffffff, 0xffffff}, kModeNormal);

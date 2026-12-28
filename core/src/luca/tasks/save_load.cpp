@@ -126,7 +126,8 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             return rules;
         case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x4a3150, 0x4a7bd0
             rules.look = SaveLoadRules::Look::LittleBusters;
-            rules.refusesBySound = true;
+            rules.refusesBySound = rules.early = true;
+            rules.markMargin = 2, rules.markWidest = 0x500;  // 0x4a7929, 0x4a7931: all the room between the hints
             rules.loadWaitsForScript = rules.languageKey = false;
             rules.cellWidth = 0xec, rules.cellHeight = 0x88;
             rules.textSize = {0x18, 0x18, 0x18};
@@ -406,7 +407,8 @@ bool SaveLoad::openPicture(int page, int column, int row) {
     const unsigned index = static_cast<unsigned>(column + (row + page * rules_.rows) * rules_.columns);
     if (index >= static_cast<unsigned>(rules_.quick())) return false;
     const int number = static_cast<int>(index) + 1;
-    if (stateOf(number) != SaveState::Valid) return false;
+    // LITBUS_WIN32.exe 0x4a8370: also that of a broken save.
+    if (stateOf(number) != SaveState::Valid && !(rules_.early && stateOf(number) == SaveState::Broken)) return false;
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!picture) return false;  // (the exe asks an empty picture, which has none)
     const int id = firstPicture() + number;
@@ -619,12 +621,12 @@ void SaveLoad::onLanguageChange() {
 bool SaveLoad::canBeDeleted(int number) {
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     const SaveState state = stateOf(number);
-    if (!picture || picture->stateNow() == -1) return state == SaveState::Broken;
+    if (!picture || picture->stateNow() == -1) return state == SaveState::Broken && !rules_.early;  // 0x4a52b4
     return state == SaveState::Valid || state == SaveState::Broken;
 }
 
 // 0x140235c30: what the item under the cursor stands for.
-int SaveLoad::chosenPlace() { return mode() == kQuickLoad ? rules_.quick() : list_.choice().value2; }
+int SaveLoad::chosenPlace() { return mode() == kQuickLoad ? rules_.quick() : rules_.early ? early_.number() : list_.choice().value2; }
 
 void SaveLoad::hint(int id, GuideButtons::State state) {
     leftHints_.setState(id, state);
@@ -642,6 +644,7 @@ void SaveLoad::prepareDraw() {
 }
 
 void SaveLoad::prepareHints() {
+    if (rules_.early) return prepareHintsEarly();
     if (mode() == kQuickSave) return;
     const int number = chosenPlace();
     bool onItem = true;
@@ -748,6 +751,7 @@ void SaveLoad::draw(DrawStep step) {
     const int number = chosenPlace();
     int shade = engine_.app().menuShade().value();
     if (shade == 0 && extra != 0) shade = extra * 0xff / 0x8c;
+    if (rules_.early) shade = shade * 0xff / kShadeEarly;  // 0x4a7a4e
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!picture || picture->stateNow() == -1) {
         if (mode() == kSave) {
@@ -796,6 +800,11 @@ void SaveLoad::drawCell(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
         saved->drawRect();
     }
     if (stateOf(number) == SaveState::Broken) drawBroken(left, top);
+    if (rules_.early) {  // 0x4a7bd0
+        const bool here = item.index == cursor.item && item.pageIndex == early_.shownPage() && stateOf(number) != SaveState::Unread;
+        if (const int glow = here ? earlyGlow() : 0; glow != 0) drawFrame(left, top, glow);
+        return;
+    }
     if (item.index == cursor.item) drawFrame(left, top, list_.glow(cursor));  // 0x14023bef0 with a period of NaN (0x1404a5934): the list's own
 }
 
@@ -874,7 +883,7 @@ void SaveLoad::saveTo(int number) {
         Image::askForFiles(engine_, id);
         Fiber::yield();
     }
-    lastLoaded = -1;
+    lastLoaded = rules_.early ? number : -1;  // 0x4a69c7
     findNewest();
     engine_.app().buildSettings(false);
 
@@ -1272,9 +1281,10 @@ bool SaveLoad::askQuickLoad() {
     Dialog& dialog = engine_.dialog();
     SaveDataMan& saves = engine_.saveDataMan();
     dialog.fromBelow = true;
-    shadeOn(16);
-    // Until its picture is there, unless it is broken.
-    while (stateOf(number) != SaveState::Broken) {
+    if (rules_.early) earlyShade(16);
+    else shadeOn(16);
+    // Until its picture is there, unless it is broken. (LITBUS_WIN32.exe 0x4a5caf asks at once.)
+    while (!rules_.early && stateOf(number) != SaveState::Broken) {
         Image* const picture = pictures_[static_cast<size_t>(number)].get();
         if (picture && picture->stateNow() != -1) break;
         Fiber::yield();
@@ -1390,6 +1400,7 @@ void SaveLoad::main() {
         menu.end();
         return;
     }
+    if (rules_.early) return mainEarly();
     beforeFibers();
     makePages();
     const Spot spot = spotOf(mode() != kQuickLoad ? lastLoaded : rules_.quick());
