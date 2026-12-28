@@ -264,7 +264,7 @@ void LitbusPracticeGrowth::main() {
         stripes[1]->setPlace(0, 0x1ac);
         stripes[1]->show(0);
     }
-    // (The variable 0x4e makes the colour of the fourth plate white, which it is.)
+    // (The variable 0x4e makes the colour of the fifth plate white, which it is, 0x5c70f2; with fewer plates the exe writes to 0x460 and stops.)
     drawn_ = true;
     black_.put(255);
     black_.fall(30);

@@ -688,10 +688,13 @@ void LitbusPractice::play(const practice::Sound& sound) {
     if (!sound) return;
     ScriptSounds::Effect effect;
     effect.id = sound.id;
-    effect.mode = sound.slot >= 0 ? 2 : 0;
+    effect.mode = 0;
     effect.volume = real(sound.volume) / 255.0f;
-    const int channel = engine_.scriptSounds().playEffect(effect);
-    if (sound.slot >= 0) loops_[static_cast<size_t>(sound.slot)] = channel + 1;
+    if (sound.slot >= 0) {  // 0x594bd0: a place has the effects' channel before it for its own, and the sound is begun anew when it ends
+        effect.channel = sound.slot - 1;
+        loops_[static_cast<size_t>(sound.slot)] = sound.slot;
+    }
+    engine_.scriptSounds().playEffect(effect);
 }
 
 bool LitbusPractice::looping(int slot) {
@@ -769,7 +772,13 @@ void LitbusPractice::wear(Image& image, const practice::Sprite& s, practice::Spr
         if (s.y[i] != last.y[i]) image.place[i].y.put(s.y[i]);
     }
     if (s.anchorX != last.anchorX || s.anchorY != last.anchorY) image.setCentre(s.anchorX, s.anchorY);
-    if (s.u != last.u || s.v != last.v || s.w != last.w || s.h != last.h) image.setSource(s.u, s.v, s.w, s.h);
+    if (s.u != last.u || s.v != last.v || s.w != last.w || s.h != last.h) {
+        // Written as they are: the field's begins up to four dots before its picture (0x59917f, 0x59923c).
+        image.sourceX = s.u;
+        image.sourceY = s.v;
+        image.sourceWidth = s.w;
+        image.sourceHeight = s.h;
+    }
     if (s.width != last.width || s.height != last.height || s.w != last.w || s.h != last.h) {
         image.width = s.width;
         image.height = s.height;
