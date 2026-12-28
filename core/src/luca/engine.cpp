@@ -640,6 +640,7 @@ void Engine::State::endScene() {
     effects->endFrame();
     MovingPictures::Upkeep upkeep;
     if (set.screen) upkeep.screenOpening = set.screen->startedWithParents() && set.screen->opening();
+    fonts->frame();
     textures->endFrame(upkeep);
 }
 

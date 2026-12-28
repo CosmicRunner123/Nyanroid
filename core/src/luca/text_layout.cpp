@@ -242,6 +242,12 @@ void TextFonts::add(List list, TextFont font) {
 }
 
 const TextFont* TextFonts::find(int family, int size, int ch, int lang) const {
+    const TextFont* const font = look(family, size, ch, lang);
+    if (font) font->wanted = true;
+    return font;
+}
+
+const TextFont* TextFonts::look(int family, int size, int ch, int lang) const {
     if (lang == kTextDefaultLanguage) lang = language;
     if (kern.rules.early) {  // LITBUS_WIN32.exe 0x4454b0: that size or the first one
         const std::vector<TextFont>& list = lists_[kMain];

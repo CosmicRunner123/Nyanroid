@@ -15,6 +15,7 @@
 
 namespace nyan::luca {
 
+struct CzHeader;
 struct CzImage;
 struct LoadedFile;
 class PngCache;
@@ -157,6 +158,14 @@ public:
     // The same for a glyph sheet (FileKind::Fonts); it is gone as soon as nobody holds it. Kanon.exe 0x14029cca0 and
     // 0x1400f1710, which makes its format kFormatAlpha.
     bool openGlyphs(TextureRef& ref, int sheet);
+    // The same for a sheet that is only made when something is drawn with it (prepare()) or expected to be: it has its number,
+    // its size and its place among bytes() at once. False if the host can't do that or the file is no plain sheet:
+    // openGlyphs() then. The exes hold every size of every language from the start, up to 290 MB; a tablet shouldn't.
+    bool promiseGlyphs(TextureRef& ref, int sheet);
+    // A promised sheet will be drawn soon: it is read by a thread and made bit by bit in the next frames.
+    void expectGlyphs(int sheet);
+    // For the host, before it runs passes: makes the promised sheets they use.
+    void prepare(const std::vector<DrawPass>& passes);
     // Shows number `number` (from 0) of a row of pictures. Kanon.exe 0x14029f9c0, CARTAGRA.exe 0x140304220.
     bool show(TextureRef& ref, int number);
     // One more holder of the picture, of a row the first one. A picture that was made here can't be shared: `to` is empty then.
@@ -236,6 +245,8 @@ public:
     uint64_t bytes() const { return bytes_; }
     size_t pictures() const { return order_.size(); }  // with an id
     size_t unused() const;
+    // For logs: every picture in the renderer, one a line, the largest first.
+    std::string list() const;
 
 private:
     friend class TextureRef;
@@ -243,8 +254,10 @@ private:
 
     using Held = TextureRef::Held;
 
-    std::shared_ptr<Record> make(int picture, int width, int height, int8_t format, const uint8_t* pixels, const uint8_t* palette);
+    std::shared_ptr<Record> make(int picture, int width, int height, int8_t format, const uint8_t* pixels, const uint8_t* palette,
+                                 bool later = false);
     std::shared_ptr<Record> make(int picture, const CzImage& image, int8_t format);
+    static PicturePlace placeOf(const CzHeader& header);
     void upload(const Record& record, const uint8_t* pixels, const uint8_t* palette);
     void makeRoom(uint64_t bytes);
     void drop(const std::shared_ptr<Record>& record);
@@ -280,6 +293,18 @@ private:
     std::array<Bytes, 256> toneBytes_;
     MovingPictures movies_;
     PngCache* pngCache_ = nullptr;
+    struct Late {  // a promised sheet that isn't made yet
+        Record* record = nullptr;
+        bool expected = false;
+        std::shared_ptr<const CzImage> image;  // read; its first `rows` rows are in the renderer
+        int rows = 0;
+    };
+    class SheetReader;
+    void makeLate(Late& late, int rows);
+    void makeExpected();
+    bool threads_ = true;
+    std::unordered_map<uint32_t, Late> late_;  // by the renderer's number
+    std::unique_ptr<SheetReader> sheetReader_;
 };
 
 }  // namespace nyan::luca

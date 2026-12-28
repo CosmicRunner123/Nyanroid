@@ -143,6 +143,8 @@ public:
 
     size_t bytes() const { return pictureBytes_ + soundBytes_; }
     size_t files() const { return entries_.size(); }
+    // For logs: every file it holds, one a line, the largest first, with who wants it and how much it takes.
+    std::string list();
 
 private:
     enum class State : uint8_t { Asked, Loaded };

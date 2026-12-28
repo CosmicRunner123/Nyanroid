@@ -146,10 +146,9 @@ Renderer::Renderer(DrawRules::Shaders shaders) : shaders_(shaders) {
 
 Renderer::~Renderer() {
     if (forgotten_) return;
-    for (auto& [number, target] : targets_) {
-        glDeleteFramebuffers(1, &target.framebuffer);
-        glDeleteRenderbuffers(1, &target.depth);
-    }
+    for (auto& [number, target] : targets_) glDeleteFramebuffers(1, &target.framebuffer);
+    for (auto& [size, depth] : depths_) glDeleteRenderbuffers(1, &depth.buffer);
+    glDeleteFramebuffers(1, &clearFramebuffer_);
     for (auto& [id, picture] : pictures_) glDeleteTextures(1, &picture.texture);
     for (auto& [key, program] : programs_) glDeleteProgram(program);
     const GLuint buffers[] = {constants_, light_, vertices_, wideVertices_, quadIndices_};
@@ -222,9 +221,22 @@ void Renderer::createPicture(uint32_t id, int width, int height, int8_t format, 
     if (pixels) {
         updatePicture(id, 0, 0, width, height, pixels);
     } else {
-        std::vector<uint8_t> zero(size_t(width) * size_t(height) * size_t(bytesPerPixel(format)));
-        updatePicture(id, 0, 0, width, height, zero.data());
+        clearPicture(picture.texture);
     }
+}
+
+// All 0, without sending that many zeros.
+void Renderer::clearPicture(GLuint texture) {
+    if (!clearFramebuffer_) glGenFramebuffers(1, &clearFramebuffer_);
+    glBindFramebuffer(GL_FRAMEBUFFER, clearFramebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fail("Luca System renderer: the device cannot clear a picture");
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void Renderer::updatePicture(uint32_t id, int x, int y, int width, int height, const uint8_t* pixels, int pitch) {
@@ -310,14 +322,17 @@ void Renderer::makeTarget(uint32_t number, uint32_t picture, int width, int heig
     target.picture = picture;
     target.width = width;
     target.height = height;
-    glGenRenderbuffers(1, &target.depth);
-    glBindRenderbuffer(GL_RENDERBUFFER, target.depth);
-    // 16 bits as in the exe: the clip regions compare depths for "greater or equal", so the rounding has to be the same.
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
+    DepthBuffer& depth = depths_[{width, height}];
+    if (depth.users++ == 0) {
+        glGenRenderbuffers(1, &depth.buffer);
+        glBindRenderbuffer(GL_RENDERBUFFER, depth.buffer);
+        // 16 bits as in the exe: the clip regions compare depths for "greater or equal", so the rounding has to be the same.
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
+    }
     glGenFramebuffers(1, &target.framebuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pictures_[picture].texture, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, target.depth);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth.buffer);
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     targets_[number] = target;
@@ -328,7 +343,11 @@ void Renderer::dropTarget(uint32_t number) {
     auto found = targets_.find(number);
     if (found == targets_.end()) return;
     glDeleteFramebuffers(1, &found->second.framebuffer);
-    glDeleteRenderbuffers(1, &found->second.depth);
+    const auto depth = depths_.find({found->second.width, found->second.height});
+    if (--depth->second.users == 0) {
+        glDeleteRenderbuffers(1, &depth->second.buffer);
+        depths_.erase(depth);
+    }
     destroyPicture(found->second.picture);
     targets_.erase(found);
 }

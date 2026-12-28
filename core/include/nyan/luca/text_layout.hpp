@@ -42,6 +42,7 @@ struct TextFont {
     // `early`: the form of LITBUS_WIN32.exe 0x4456a0, see FontInfo; `columns` is 0 until the picture is there.
     static TextFont read(ByteSpan info, int id, bool early = false);
     bool early = false;           // spaces are half as wide as the size
+    mutable bool wanted = false;  // a text has asked for it: FontStore::frame() sees to its picture
 
     // Kanon.exe 0x1400fac80. `language` (not -1 here) decides how wide a space is, unless `space` says it.
     int advanceOf(char32_t ch, int language, int space = 0) const;
@@ -81,6 +82,8 @@ public:
     const TextFont* find(int family, int size, int ch, int language) const;
 
 private:
+    const TextFont* look(int family, int size, int ch, int language) const;
+
     std::array<std::vector<TextFont>, kLists> lists_;
 };
 

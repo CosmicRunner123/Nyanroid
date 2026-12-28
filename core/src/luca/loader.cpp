@@ -552,4 +552,30 @@ void Loader::finish() {
     } while (!idle());
 }
 
+std::string Loader::list() {
+    std::vector<std::pair<size_t, std::string>> lines;
+    size_t decoded = 0, stored = 0;
+    for (const auto& [key, e] : entries_) {
+        if (!e.file) continue;
+        const size_t pixels = e.file->picture ? e.file->bytes() : 0, bytes = e.file->bytes() - pixels;
+        decoded += pixels, stored += bytes;
+        std::string line = "file " + std::to_string(static_cast<int>(key.kind)) + ":" + std::to_string(key.id) + " " + std::to_string(pixels + bytes);
+        line += pixels != 0 ? " decoded" : " as stored";
+        if (e.uses > 0) line += " kept " + std::to_string(e.uses);
+        line += e.rank == Rank::Urgent ? " asked" : isAhead(e) ? " ahead" : " behind";
+        if (e.left) line += " left";
+        lines.push_back({pixels + bytes, line + " " + std::to_string(frame_ - e.askedAt) + " frames ago"});
+    }
+    std::sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    size_t waiting = 0;
+    {
+        std::lock_guard hold(lock_);
+        waiting = urgent_.size() + history_.size() + later_.size();
+    }
+    std::string out = "loader: decoded " + std::to_string(decoded) + ", files " + std::to_string(stored) + ", packed pictures " +
+                      std::to_string(packedBytes_) + " (" + std::to_string(packed_.size()) + "), " + std::to_string(waiting) + " wait\n";
+    for (const auto& line : lines) out += "  " + line.second + "\n";
+    return out;
+}
+
 }  // namespace nyan::luca

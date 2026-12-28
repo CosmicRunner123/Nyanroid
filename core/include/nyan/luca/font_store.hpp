@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -108,6 +109,10 @@ public:
     void setFace(int face, bool chinese = false);
     int face(bool chinese = false) const { return faces_[chinese ? 1 : 0]; }
 
+    // Once a frame: the glyph pictures of the sizes that texts have asked for since are read ahead of their drawing. (The exes
+    // have all of them from the start.)
+    void frame();
+
     // The language of the texts, which "-1" stands for: also sets Services::language. Kanon.exe 0x140514d64.
     void setLanguage(int language);
 
@@ -176,7 +181,7 @@ private:
 
     int languageOr(int language) const { return language == kTextDefaultLanguage ? fonts_.language : language; }
     int pictureOf(TextFonts::List list, const TextFont& font, int face) const;
-    const Texture* openSheet(int id);
+    const Texture* openSheet(int id, bool now = false);  // now: it is on the screen
     void loadSystemFonts();
     float startOf(float x, const StringLook& look, std::u16string_view text) const;
     float kerned(const TextFont& font, float x, const StringLook& look, char32_t left, char32_t right, int language, bool byFont) const;
@@ -196,6 +201,7 @@ private:
     std::vector<Wanted> wanted_;
     std::vector<TextFont> system_, systemChinese_;
     TextFont emptyFont_;
+    std::set<const Texture*> expected_;  // the pictures frame() has seen to
     std::unique_ptr<Sheets> sheets_;  // the glyph pictures, held as long as they are used
 };
 

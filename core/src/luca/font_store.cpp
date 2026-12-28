@@ -142,6 +142,7 @@ void FontStore::load() {
     };
     const GameFiles::FontLists& files = services_.files->fonts();
     sheets_->held.clear();
+    expected_.clear();
     faces_ = {-1, -1};
     read(TextFonts::kMain, files.japanese);
     read(TextFonts::kPatch, files.japanesePatch);
@@ -161,7 +162,8 @@ void FontStore::requestFace(int face, bool chinese) {
     letGo();
     face = GameFiles::usedFace(face, fonts_.list(mainList(chinese)).size());
     for (TextFonts::List list : {mainList(chinese), patchList(chinese)})
-        for (const TextFont& f : fonts_.list(list)) wanted_.push_back({pictureOf(list, f, face)});
+        for (const TextFont& f : fonts_.list(list))
+            if (!services_.host || !services_.host->preparesPictures() || f.wanted) wanted_.push_back({pictureOf(list, f, face)});
     for (const Wanted& w : wanted_) services_.loader->request(FileKind::Fonts, w.id);
 }
 
@@ -202,8 +204,8 @@ void FontStore::setFace(int face, bool chinese) {
     for (TextFonts::List list : lists) {
         for (TextFont& f : fonts_.list(list)) {
             // A picture that can't be read leaves the font without one: its characters take their room and are not seen.
-            if (now >= 0) sheets_->held.erase(pictureOf(list, f, now));
-            f.sheet = openSheet(pictureOf(list, f, face));
+            if (now >= 0) sheets_->held.erase(pictureOf(list, f, now)), expected_.erase(f.sheet);
+            f.sheet = openSheet(pictureOf(list, f, face), f.wanted);
             if (f.early && f.sheet != nullptr && f.cell != 0) f.columns = f.sheet->width / f.cell;  // LITBUS_WIN32.exe 0x4456a0
         }
     }
@@ -211,10 +213,12 @@ void FontStore::setFace(int face, bool chinese) {
     letGo();
 }
 
-const Texture* FontStore::openSheet(int id) {
-    if (services_.loader->read(FileKind::Fonts, id) == nullptr) return nullptr;
+const Texture* FontStore::openSheet(int id, bool now) {
     TextureRef ref;
-    if (!services_.textures->openGlyphs(ref, id) || !ref) return nullptr;
+    if (now || !services_.textures->promiseGlyphs(ref, id)) {
+        if (services_.loader->read(FileKind::Fonts, id) == nullptr) return nullptr;
+        if (!services_.textures->openGlyphs(ref, id) || !ref) return nullptr;
+    }
     const Texture* texture = ref.texture();
     sheets_->held[id] = std::move(ref);
     return texture;
@@ -243,9 +247,25 @@ void FontStore::loadSystemFonts() {
     read(systemChinese_, "zc_");
 }
 
+void FontStore::frame() {
+    const auto expect = [&](std::vector<TextFont>& fonts) {
+        for (const TextFont& f : fonts) {
+            if (!f.wanted || !f.sheet || expected_.contains(f.sheet)) continue;
+            expected_.insert(f.sheet);
+            for (const auto& [id, ref] : sheets_->held)
+                if (ref.texture() == f.sheet) services_.textures->expectGlyphs(id);
+        }
+    };
+    for (int i = 0; i < TextFonts::kLists; ++i) expect(fonts_.list(static_cast<TextFonts::List>(i)));
+    expect(system_), expect(systemChinese_);
+}
+
 const TextFont* FontStore::systemFont(int size, bool chinese) const {
-    for (const TextFont& f : chinese ? systemChinese_ : system_)
-        if (f.size == size) return &f;
+    for (const TextFont& f : chinese ? systemChinese_ : system_) {
+        if (f.size != size) continue;
+        f.wanted = true;
+        return &f;
+    }
     return nullptr;
 }
 
@@ -295,7 +315,10 @@ const TextFont& FontStore::fontWith(const TextFont& font, char32_t ch) const {
         const std::vector<TextFont>& main = fonts_.list(mainList(chinese));
         if (&font < main.data() || &font >= main.data() + main.size()) continue;
         for (const TextFont& p : fonts_.list(patchList(chinese)))
-            if (p.size == font.size && p.glyphs[ch] != 0) return p;
+            if (p.size == font.size && p.glyphs[ch] != 0) {
+                p.wanted = true;
+                return p;
+            }
     }
     return font;
 }

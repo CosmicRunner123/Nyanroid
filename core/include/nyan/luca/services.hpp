@@ -54,6 +54,9 @@ public:
     virtual void destroyTarget(const RenderTarget& target) = 0;
     // Runs finished passes now: Canvas::takePasses() after each endPass(), before a picture they use changes.
     virtual void run(const std::vector<DrawPass>& passes) = 0;
+    // True: run() calls TextureStore::prepare() with the passes first. Then the glyph sheets of a font are only made when a
+    // text needs them; the exes make all of them when they start.
+    virtual bool preparesPictures() const { return false; }
     // R, G, B, A, top row first.
     virtual std::vector<uint8_t> readTarget(uint32_t target) = 0;
 
