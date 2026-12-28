@@ -14,6 +14,7 @@
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/stage.hpp"
 
 namespace nyan::luca {
@@ -114,12 +115,12 @@ void EarlyConfigWin::frameStartSecond() {
     input.mouseGestures = o.gestures != 0;
     input.swipeSkips = o.skipAll;
     input.swipeDirection = o.dragReversed;
-    input.wheelTurnsPages = o.early78 != 0;
+    input.wheelTurnsPages = o.wheelTurnsPages != 0;
     engine_.input->setOptions(input);
 }
 
-void EarlyConfigWin::onLanguageChange() {
-    if (hasFocus()) restartSample();
+void EarlyConfigWin::beforeFibers() {
+    if (hasFocus() && engine_.languageIndicator().nextLanguage()) restartSample();  // (the row of the languages doesn't: 0x4c67d0)
 }
 
 void EarlyConfigWin::resetFields() { shown_ = false; }
@@ -193,7 +194,7 @@ void EarlyConfigWin::addHints() {
     const GuideButtons::Texts close{text(kClosed), text(kClosedEnglish), {}};
     const GuideButtons::Texts initialize{text(kInitialize), text(kInitializeEnglish), {}};
     hints_.setUp(GuideButtons::kRight);
-    hints_.add(0, bit(Key::Cancel), close);
+    hints_.add(0, bit(Key::Cancel), close, 0, -1);
     const auto colour = [](GuideButtons& row) {
         row.setColours(kHintGround, kHintGround);
         row.setTextColours({0xffffffff, 0xffffffff, 0}, {0x50ff5a28, 0x50ff5a28}, {0x50ffffff, 0x50ffffff, 0});
@@ -265,11 +266,12 @@ bool EarlyConfigWin::turnByTab() {
     const Pointer& first = pointers[0];
     const int area = first.used ? -1 : areas_.at(first.position);
     const bool tapped = first.tap && !first.used && !first.usedTap;
-    const bool sideways = pointers.down() && std::fabs(pointers.speedY()) < std::fabs(pointers.speedX());
-    if (tapped || pointers.steady() || sideways) {
+    // 0x52cef0 to 0x52cfcf: a tap, a finger that has just come to rest, or one that rests and is drawn along the tabs.
+    const bool along = pointers.steady() && std::fabs(pointers.dragY()) < std::fabs(pointers.dragX());
+    if (tapped || pointers.firstPress() || along) {
         const bool drawnDown = first.start.x >= 0.0f && first.start.x < real(width) && first.start.y >= 0.0f && first.start.y < 4.0f &&
                                std::fabs(pointers.dragX()) <= std::fabs(pointers.dragY());
-        if (!GuideButtons::anyBusy(engine_) && now.barHeld == 0 && area >= kFirstTab && !drawnDown) {
+        if (!GuideButtons::anyBusy(engine_) && !hints_.anyPressed() && now.barHeld == 0 && area >= kFirstTab && !drawnDown) {
             if (page_ != area - kFirstTab) {
                 page_ = area - kFirstTab;
                 mover_.fader.finish();
@@ -282,15 +284,16 @@ bool EarlyConfigWin::turnByTab() {
     return tabHeld_ && pointers.down();
 }
 
-void EarlyConfigWin::snapToChoice() {
+bool EarlyConfigWin::snapToChoice() {
     Page& page = *pages_[static_cast<size_t>(page_)];
     const Row& row = page.rows[static_cast<size_t>(page.chosen)];
     const auto& places = row.cells[static_cast<size_t>(language())].touch;
     const int place = placeOf(row.spec, valueOf(row));
-    if (place < 0 || place >= static_cast<int>(places.size())) return;
+    if (place < 0 || place >= static_cast<int>(places.size())) return false;
     const Cells::Span& span = places[static_cast<size_t>(place)];
     engine_.input->moveCursor({static_cast<float>(static_cast<int>(real(span.width) * 0.5f + real(span.x + kPageX))),
                                static_cast<float>(static_cast<int>(real(page.rowHeight) * 0.5f + real(row.y)))});
+    return true;
 }
 
 void EarlyConfigWin::turn(int by) {
@@ -313,7 +316,7 @@ void EarlyConfigWin::turn(int by) {
 void EarlyConfigWin::main() {
     tabHeld_ = false;
     slide_.slideIn(16);
-    for (bool first = true, yields = false;; yields = true) {
+    for (bool snaps = true, yields = false;; yields = true) {
         if (yields) Fiber::yield();
         Input& input = *engine_.input;
         if (turnByTab()) continue;
@@ -322,8 +325,7 @@ void EarlyConfigWin::main() {
             if (slide_.state == SlideScreen::SlidingOut) break;
             continue;
         }
-        if (first && options().snapPointer == 2) snapToChoice();
-        first = false;
+        if (snaps && options().snapPointer == 2) snaps = !snapToChoice();  // 0x52d1a1: also when it is chosen on the page
         Page& page = *pages_[static_cast<size_t>(page_)];
         if (page.scrolling != 0 || page.barHeld != 0) {
             stepPage(page);
@@ -377,7 +379,7 @@ void EarlyConfigWin::drawPageFrame(int x) {
 
 void EarlyConfigWin::drawArrows() {
     const double now = engine_.clock->counter();
-    if (!hasFocus() || mover_.busy()) arrowsSince_ = now;
+    if (!hasFocus()) arrowsSince_ = now;  // (and turn() does it; a tab doesn't: 0x52dd32, 0x52d3c5)
     if (!hasFocus()) return;
     const double since = now - arrowsSince_;
     const int alpha = since < 0.0 ? 0 : static_cast<int>(static_cast<float>(std::cos((since + 30.0) * kPi / 30.0)) * 127.0f + 128.0f);

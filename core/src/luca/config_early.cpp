@@ -42,6 +42,7 @@ OptionsRules OptionsRules::littleBusters(int language) {
     o.gestures = 1;
     o.twoFingers = 0;
     o.pageUpKey = 0;
+    o.wheelTurnsPages = 0;  // +0x78: written, but never read back, and no page sets it
     o.own = {1};  // +0x24c: the date display
     o.soundOutput = 0;  // +0x248
     return rules;
@@ -64,7 +65,7 @@ Bytes writeEarlyOptions(const Options& o) {
     put(out, o, {&Options::characterWait, &Options::baseWait, &Options::keepVoice, &Options::skipKeyToggles, &Options::rewindKeyToggles, &Options::saveKey});
     out.u16(static_cast<uint32_t>(o.windowTransparency));
     put(out, o, {&Options::rightKey, &Options::leftKey, &Options::readColourSet, &Options::early68, &Options::systemVoice, &Options::language,
-                 &Options::twoFingers, &Options::fullScreen, &Options::fullScreenBefore, &Options::early78, &Options::wheelUp, &Options::wheelDown,
+                 &Options::twoFingers, &Options::fullScreen, &Options::fullScreenBefore, &Options::wheelTurnsPages, &Options::wheelUp, &Options::wheelDown,
                  &Options::lowResolutionMovies, &Options::pageUpKey});
     out.u16(static_cast<uint32_t>(o.windowSize));
     put(out, o, {&Options::gestures});

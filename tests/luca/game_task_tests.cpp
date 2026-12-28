@@ -1,13 +1,15 @@
 // The games' own tasks, as a script starts and ends them, in a made-up game: every one a script can name begins, lies under two
 // messages and goes, also when the game is saved and loaded, the language changes and the device loses its pictures meanwhile.
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
 #include "check.hpp"
 #include "made_game.hpp"
-
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
+
 #include "nyan/luca/texture_store.hpp"
 
 namespace luca_tests {
@@ -26,9 +28,135 @@ int endOf(const std::string& name) {
     return 1;
 }
 
+// LITBUS_WIN32.exe's question inside the story, 0x54ee20: three buttons, of which the second is lit; the answer is variable 6001.
+void infoSelectTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Out table;
+    table.nul("task::InfoSelect");
+    game.tables["_task"] = table.data;
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    s.message("Before it.");
+    s.add(Op::TASK, Out().i16(1).i16(3).i16(0));
+    s.message("Behind it.");
+    s.end();
+    game.script("asks", s);
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    const auto answer = [&] { return play->script().variable(6001); };
+    luca::Task* const task = play->findTask("task::InfoSelect");
+    CHECK(task != nullptr);
+    if (!task) return;
+    const auto asks = [&](int snap) {
+        play->options->snapPointer = snap;
+        const bool there = play.play(game.number("asks")) && play.goOn() && play.until([&] { return play.open(*task); }, 300);
+        play.frames(30);
+        CHECK(there && answer() == 1 && play->script().context().shown.what == 102);
+        return there;
+    };
+    const auto goesOn = [&] {
+        const bool gone = play.messageShown();
+        CHECK(gone && !play.open(*task));
+        play.toTitle();
+    };
+    if (!asks(0)) return;
+    play.press(Key::Right);
+    CHECK(answer() == 2);
+    play.press(Key::Right);
+    CHECK(answer() == 0);
+    CHECK(play.open(*task));
+    // (As in a message the left key also goes back one, 0x4a9614, unless the options give it to nothing.)
+    luca::InputOptions free;
+    free.left = 1;
+    play->input->setOptions(free);
+    play.press(Key::Left);
+    CHECK(answer() == 2);
+    // The system menu, the log and the quick save open over it, and it stays.
+    CHECK(play.quickSave());
+    CHECK(play.open(*task) && answer() == 2);
+    play.press(Key::Escape);
+    play.frames(40);
+    CHECK(play.open(play->systemMenu()));
+    play.press(Key::Escape);
+    play.frames(60);
+    CHECK(!play.open(play->systemMenu()) && play.open(*task));
+    play.press(Key::Decide);
+    CHECK(answer() == 2);
+    goesOn();
+    // It is asked again after a load.
+    CHECK(play.quickLoad());
+    CHECK(play.until([&] { return play.open(*task); }, 600) && answer() == 1);
+    play.frames(30);
+    play->input->keys.setCode(luca::Keys::kCodeY, true);
+    play.frames(3);
+    play->input->keys.setCode(luca::Keys::kCodeY, false);
+    play.frames(3);
+    CHECK(answer() == 0);
+    goesOn();
+    CHECK(play.noFaults("InfoSelect"));
+}
+
+// Its notices, 0x558e50: what they do with the variables, when they go and what they do to the script behind them.
+void popupTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Out table;
+    table.nul("task::Popup");
+    game.tables["_task"] = table.data;
+    constexpr int kPerson = 4100;  // the variable that says of whom
+    const auto script = [&](int kind) {
+        Assembler s(game.dialect);
+        s.picture(0, 0, 700);
+        s.draw(4);
+        s.message("Before it.");
+        s.set(kPerson, 2);
+        Out words = Out().i16(1).i16(static_cast<int16_t>(kind)).i16(1);
+        if (kind == 2 || kind == 3) words.i16(kPerson);
+        s.add(Op::TASK, words);
+        s.message("Behind it.");
+        s.end();
+        return s;
+    };
+    for (const int kind : {2, 3}) game.script("kind" + std::to_string(kind), script(kind));
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    luca::Task* const task = play->findTask("task::Popup");
+    CHECK(task != nullptr);
+    if (!task) return;
+    const auto shows = [&](int kind) {
+        CHECK(play.play(game.number("kind" + std::to_string(kind))) && play.goOn());
+        CHECK(play.until([&] { return play.open(*task); }, 300));
+    };
+    // The next message comes under the notice of a title; the notice goes with it.
+    shows(2);
+    CHECK(play.messageShown() && play.open(*task));
+    play.press(Key::Decide);
+    CHECK(play.until([&] { return !play.open(*task); }, 60));
+    play.toTitle();
+    // The title is taken away: 721 and nothing. The script waits until the notice has been read.
+    shows(3);
+    CHECK_EQ(play->script().variable(0x1f51 + 2), 721);
+    CHECK_EQ(play->script().variable(0x1f60 + 2), -1);
+    play.frames(120);
+    CHECK(play.open(*task));
+    CHECK(play.until([&] { return !play.open(*task); }, 400));
+    CHECK(play.messageShown());
+    play.toTitle();
+    // Going back leaves it at once.
+    shows(3);
+    play.frames(60);
+    play.press(Key::Left);
+    CHECK(play.until([&] { return !play.open(*task); }, 5) && play.messageShown());
+    CHECK(play.noFaults("Popup"));
+}
+
 }  // namespace
 
 void gameTaskTests() {
+    if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) {
+        infoSelectTest();
+        popupTest();
+    }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
         std::vector<std::string> names = MadePlay(game)->gameTaskNames();
@@ -51,7 +179,9 @@ void gameTaskTests() {
             s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? 0 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : endOf(names[i])).i16(0));
+            // LITBUS_WIN32.exe 0x554460: with nothing for its second number it would hold the story for good.
+            const bool words = names[i] == "task::MojiKm9510";
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : words ? 2 : endOf(names[i])).i16(words ? 1 : 0));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);
@@ -63,7 +193,6 @@ void gameTaskTests() {
             if (left(i)) continue;
             const std::string name = nameOf(which) + " " + names[i];
             const auto bad = [&](const char* what, MadePlay& play) {
-                std::printf("  %s, %s: %s\n", name.c_str(), what, play.state().c_str());
                 CHECK(false);
             };
             const int script = game.number("task" + std::to_string(i + 1));
@@ -118,6 +247,8 @@ void gameTaskTests() {
                 for (int i = 0; i < 30; ++i) second.press(Key::Decide, 5);
                 return second.toTitle();
             };
+            // LITBUS_WIN32.exe 0x55b750 holds the story for a line though its page isn't there: no message can lie within it.
+            if (name.ends_with("::Tnr")) continue;
             if (kept && !(second.toTitle() && second.quickLoad() && ends())) bad("doesn't end after loading", second);
             CHECK(second.noFaults(name + ", loaded"));
         }

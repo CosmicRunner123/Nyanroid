@@ -32,7 +32,7 @@ struct MovieTaskRules {
     // It lies under the scenario's picture, not over it, and variable 30025 lets that picture go in so many ms when the film
     // begins. CARTAGRA.exe, and by its scripts SummerPocketsRB.exe.
     bool underScene = false;
-    // Until the first picture is there the frames go on. CARTAGRA.exe alone; the others wait without giving one away.
+    // Until the first picture is there the frames go on. CARTAGRA.exe and LITBUS_WIN32.exe (0x50e3d7); the others wait without giving one away.
     bool framesWhileOpening = false;
     // Its volume is the options' seventh, "videos"; while it fades out, the music's as in the others. CARTAGRA.exe alone.
     bool videoVolume = false;

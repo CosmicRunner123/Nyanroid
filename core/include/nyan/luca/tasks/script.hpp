@@ -615,6 +615,7 @@ public:
     void startReadingAhead();
     // The same; forgetRequests: what was asked for is no longer wanted. 0x140208460 / 0x14026dd60.
     void startReadingAhead(bool forgetRequests);
+    void readAheadAnew();       // from the script's place, after a choice
     void readAheadSome();       // 1.5 ms of it. 0x1402084e0, 0x140208570 / 0x14026ddf0, 0x14026de80
     void readHistoryAhead();    // the pictures and music of the messages before this one. 0x140206ac0 / 0x14026c1b0
     void mayReadHistoryAhead(bool always);  // 0x140206a90 / 0x14026c180

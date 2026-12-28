@@ -50,6 +50,7 @@ constexpr uint64_t kPlayKeys = bits(Key::Decide, Key::Space);
 constexpr uint64_t kStartKey = uint64_t{1} << 62;     // the picture of the hint that goes back; 0x1000 where 0x801c54 isn't 3
 
 constexpr int kCloseSound = 2, kMoveSound = 3, kDecideSound = 4, kKeywordSound = 7;  // of the system's sounds
+constexpr float kKeywordVolume = 512.0f / 255.0f;  // 0x494275: twice as loud as the others
 constexpr int kPlayHint = 0, kStartHint = 1, kCloseHint = 3;
 constexpr int kBlackPicture = 0xfde9;
 
@@ -176,9 +177,14 @@ int EarlyMessageLog::layOutMessage(Context& entry, int number, bool, int& glyphs
     };
     const bool noHistory = entry.read(kVarNoHistory) != 0;
     const int from = noHistory ? entry.firstOfRun() : 0;
-    if (from < 0 || textOf(from).empty()) return -1;
+    // An empty text has its lines, too; only one that was never given has none (0x497810).
+    const auto given = [&](int k) { return k >= 0 && k < ShownBlock::kTexts && shown.texts[static_cast<size_t>(k)].given(); };
+    if (!given(from)) return -1;
+    const auto add = [&](int k, int more) {
+        if (given(k)) entry_.setText(textOf(k), more);
+    };
 
-    // One end of a line at the beginning goes. (Of an empty text the exe takes the scenario "_message"'s, 0x490d40.)
+    // One end of a line at the beginning goes. (For an empty text the exe looks in a scenario the game doesn't have, 0x490d40.)
     std::u16string_view first = textOf(from);
     if (first.starts_with(u"\r\n") || first.starts_with(u"\n\r") || first.starts_with(u"$d"))
         first.remove_prefix(2);
@@ -201,7 +207,7 @@ int EarlyMessageLog::layOutMessage(Context& entry, int number, bool, int& glyphs
         entry_.noCentreTag = 0 < voiceOf;
         entry_.lineIndent = 0;
         entry_.setText(first, 0);
-        for (int k = from + 1; k < ShownBlock::kTexts; ++k) entry_.setText(textOf(k), -1);
+        for (int k = from + 1; k < ShownBlock::kTexts; ++k) add(k, -1);
         entry_.newLine = 0;
         // Three lines at least, or two.
         const int missing = (firstNew - entry_.lineCount) + (shown.what == ShownBlock::kLogLine ? 2 : 3);
@@ -211,13 +217,13 @@ int EarlyMessageLog::layOutMessage(Context& entry, int number, bool, int& glyphs
     } else {
         // What stood in the window before is laid out, too, so that the lines break as they did there.
         if (noHistory && from != 0) {
-            for (int k = 0; k < from; ++k) entry_.setText(textOf(k), -1);
+            for (int k = 0; k < from; ++k) add(k, -1);
             firstLine = entry_.lineCount;
             glyphsBefore = entry_.glyphTotal;
             entry_.newLine = 1;
         }
         entry_.setText(first, -1);
-        for (int k = from + 1; k < ShownBlock::kTexts; ++k) entry_.setText(textOf(k), -1);
+        for (int k = from + 1; k < ShownBlock::kTexts; ++k) add(k, -1);
         if (entry_.wrapped && entry_.lineCount > 0 && entry_.lines_[static_cast<size_t>(entry_.lineCount - 1)].width == 0)
             --entry_.lineCount;
         entry_.wrapped = false;
@@ -233,7 +239,7 @@ int EarlyMessageLog::layOutMessage(Context& entry, int number, bool, int& glyphs
 
 // The word in front of a Japanese text in the script, 0 = none.
 int EarlyMessageLog::ownVoice(const Context& entry, const ShownText& text) {
-    if (text.text[0].empty() || text.offset < 2 || !entry.script()) return 0;
+    if (text.offset < 2 || !entry.script()) return 0;
     const Bytes& data = entry.script()->data();
     const size_t at = static_cast<size_t>(text.offset) - 2;
     return at + 2 <= data.size() ? data[at] | data[at + 1] << 8 : 0;
@@ -399,7 +405,7 @@ bool EarlyMessageLog::dragBar() {
 bool EarlyMessageLog::dragText() {
     Pointers& pointers = engine_.input->pointers;
     Pointer& p0 = pointers[0];
-    if (!engine_.input->options().mouseGestures && engine_.input->device == Device::Mouse) return false;
+    if (!engine_.input->options().mouseGestures) return false;  // 0x88e5a4: a finger can't drag either then
     if (dragFrom_ == -2.0f && !pointers.down()) dragFrom_ = -1.0f;
     const auto speedY = [&] { return p0.used ? 0.0f : larger(p0.mean.y, p0.movement.y); };
     const auto speedX = [&] { return p0.used ? 0.0f : larger(p0.mean.x, p0.movement.x); };
@@ -441,7 +447,7 @@ int EarlyMessageLog::keywordUnderPointer() {
 }
 
 void EarlyMessageLog::openKeyword(int keyword) {
-    engine_.sound->playSystem(kKeywordSound);
+    engine_.sound->playSystem(kKeywordSound, kKeywordVolume);
     Pointer& p0 = engine_.input->pointers[0];
     if (touching(p0)) p0.used = true;
     const auto* window = dynamic_cast<const EarlyMessageWin*>(&engine_.messageWin());

@@ -17,6 +17,7 @@ class LitbusMission final : public LitbusEffect {
 public:
     explicit LitbusMission(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x551b40
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, int{operands.i16()}, list); }  // 0x551bb0
     void listFiles(FileList& list) override;          // 0x551af0
     void onStart() override;                          // 0x551d10
     void main() override;                             // 0x551d50
@@ -38,6 +39,7 @@ class LitbusEpisodeIn final : public LitbusEffect {
 public:
     explicit LitbusEpisodeIn(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5497d0
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, int{operands.i16()}, list); }  // 0x549860
     void listFiles(FileList& list) override;          // 0x5497a0
     void main() override;                             // 0x5499c0
     void beforeFibers() override { wholeAndLanguageKeys(); }  // 0x548f80

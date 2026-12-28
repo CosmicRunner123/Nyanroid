@@ -11,6 +11,7 @@
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_player.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/script.hpp"
 
 namespace nyan::luca {
@@ -38,7 +39,7 @@ constexpr int kFirstThing = 0x1905, kRow = 15;
 
 constexpr uint64_t kClose = bits(Key::Cancel, Key::Escape, Key::X);
 constexpr uint64_t kPrevious = bits(Key::PadL1, Key::Left, Key::Z, Key::PageUp), kNext = bits(Key::PadR1, Key::Right, Key::C, Key::PageDown);
-constexpr uint64_t kTurning = kPrevious | kNext;
+constexpr uint64_t kTurning = bits(Key::PadL1, Key::Left, Key::Z, Key::PadR1, Key::Right, Key::C);  // 0xca0, 0xa0000: without the page keys
 
 float real(int value) { return static_cast<float>(value); }
 
@@ -86,7 +87,7 @@ void EarlyStatus::onStart() {
     tasks().findActive();
     shown_ = false;
     hints_.setUp(GuideButtons::kRight);
-    hints_.add(0, bit(Key::Cancel), {utf8ToUtf16(engine_.exe->string(kClosed)), utf8ToUtf16(engine_.exe->string(kClosedEnglish)), {}});
+    hints_.add(0, bit(Key::Cancel), {utf8ToUtf16(engine_.exe->string(kClosed)), utf8ToUtf16(engine_.exe->string(kClosedEnglish)), {}}, 0, -1);
     hints_.setColours(0xffbe8214, 0xffa0640a);
     hints_.setTextColours({0xffffffff, 0xffffffff, 0}, {0x50be8214, 0x50a0640a}, {0x50ffffff, 0x50ffffff, 0});
 }
@@ -277,6 +278,7 @@ void EarlyStatus::main() {
             slide_.slideOut();
             break;
         }
+        if (hasFocus()) engine_.languageIndicator().nextLanguage();
         if (pointers.tapped() || pointers.pressed() || pointers.anyPress() || pointers.down()) {
             const int tab = tabAreas_.under(pointers, {x(), y()});
             if (tab >= 0 && tab < count_ && tab != page_) {
@@ -291,13 +293,13 @@ void EarlyStatus::main() {
         const Keys& keys = input.keys;
         const bool held = keys.isHeld(kTurning), moves = portraitMoves();
         const int side = input.mouse.sideWheel;
-        if (keys.isRepeated(kPrevious) || (pointers.flickedRight() && !held) || (side > 0 && !moves)) {
-            const bool byFlick = pointers.flickedRight();
+        if (keys.isRepeated(kPrevious) || (pointers.flicksRight() && !held) || (side > 0 && !moves)) {
+            const bool byFlick = pointers.flicksRight();
             if (keys.isHeld(bit(Key::PageUp))) input.hideCursor();
             turn(-1);
             if (byFlick) usePointer();
-        } else if (keys.isRepeated(kNext) || (pointers.flickedLeft() && !held) || (side < 0 && !moves)) {
-            const bool byFlick = pointers.flickedLeft();
+        } else if (keys.isRepeated(kNext) || (pointers.flicksLeft() && !held) || (side < 0 && !moves)) {
+            const bool byFlick = pointers.flicksLeft();
             if (keys.isHeld(bit(Key::PageDown))) input.hideCursor();
             turn(1);
             if (byFlick) usePointer();

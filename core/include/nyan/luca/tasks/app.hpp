@@ -34,6 +34,8 @@ struct AppRules {
     // CARTAGRA.exe: a second black under the menus and a second shade behind them (0x14059fd20, 0x14059ffb0), drawn before
     // and after the others' (main loop 0x14031b270).
     bool extraFades = false;
+    // LITBUS_WIN32.exe 0x50f2d0: Dialog3 comes right behind Dialog, and LanguageIndicator is the last.
+    bool dialogsTogether = false;
 
     static AppRules kanon() { return {0x140497a38, false, false}; }
     static AppRules cartagra() { return {0x1405077a8, true, true}; }
@@ -44,7 +46,7 @@ struct AppRules {
     // Not checked in LOOPERS.exe. guess: LUNARiA.exe's.
     static AppRules loopers() { return {}; }
     // LITBUS_WIN32.exe 0x50fcd0: looks for no such picture. Its options are no child of the App either (0x50f2d0).
-    static AppRules littleBusters() { return {}; }
+    static AppRules littleBusters() { return {.dialogsTogether = true}; }
 };
 AppRules appRulesFor(LucaGame game);
 

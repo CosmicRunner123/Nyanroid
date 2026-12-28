@@ -16,6 +16,7 @@
 #include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/exit.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
@@ -50,6 +51,10 @@ int EarlySystemMenu::along(int row, int by) {
 int EarlySystemMenu::across(int row) {
     static constexpr std::array<int, kFirstRow> kDown{0, 0, 1, 2, 2, 2};  // 0x79f9a0
     return row < kFirstRow ? kFirstRow + kDown[static_cast<size_t>(row)] : kFirstRow / 3 + (row - kFirstRow) - 1;
+}
+
+void EarlySystemMenu::beforeFibers() {
+    if (hasFocus()) engine_.languageIndicator().nextLanguage();
 }
 
 void EarlySystemMenu::init() {
@@ -138,7 +143,7 @@ void EarlySystemMenu::moveTo(int row) {
 }
 
 void EarlySystemMenu::mouseToCursor() {
-    if (!engine_.input->pointers.isMouse || cursor_ < 0) return;
+    if (!startedWithParents() || cursor_ < 0) return;
     const Button& button = buttons_[static_cast<size_t>(cursor_)];
     engine_.input->moveCursor({static_cast<float>(button.x + kCellW / 2), static_cast<float>(button.y + kCellH / 2)});
 }
@@ -208,11 +213,11 @@ bool EarlySystemMenu::choose() {
         if (GuideButtons::anyBusy(engine_)) continue;
 
         const auto usable = [&](int row) { return row >= 0 && row < kRows && buttons_[static_cast<size_t>(row)].usable; };
-        if (engine_.options->unused != 0 && in.mouse.moved && hasFocus() && in.pointers.isMouse) {  // 0x88e5b0
+        if (engine_.options->unused != 0 && in.mouse.moved && hasFocus()) {  // 0x88e5b0
             if (const int under = areas_.underMouse(in, {}); under != cursor_ && usable(under)) moveTo(under);
         }
-        // fitted: Pointers::steady() for 0xf44af0
-        if (in.pointers.steady() && in.pointers.dragX() == 0.0f && in.pointers.flickY() == 0.0f) {
+        // 0x539aee on: a finger at rest (+0x330 of the pointers, 0x4fbed0) that doesn't flick, wherever it was put down.
+        if (in.pointers.steady() && in.pointers.earlyFlickX() == 0.0f && in.pointers.earlyFlickY() == 0.0f) {
             if (const int under = areas_.under(in.pointers); under >= 0 && under < kRows) {
                 if (under != cursor_ && usable(under)) moveTo(under);
                 else if (under == cursor_) glowLater();

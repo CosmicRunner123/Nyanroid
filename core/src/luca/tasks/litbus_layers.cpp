@@ -301,6 +301,19 @@ bool LitbusGas::rebuild() {
 
 LitbusAnime::LitbusAnime(Engine& engine) : LitbusEffect(engine), list_(engine) { white_.skips = true; }
 
+void LitbusAnime::listAhead(OperandReader& operands, FileList& list) {
+    if (operands.i16() != 1) return;
+    operands.i16();
+    operands.i16();
+    while (!operands.atEnd()) {
+        const int picture = operands.i16();
+        if (picture == 0) break;
+        operands.i16();
+        operands.i16();
+        list.add(FileKind::Images, picture);
+    }
+}
+
 void LitbusAnime::startFromScript(ScriptVm& script) {
     clearMarks();
     OperandReader& operands = script.asContext()->operands();

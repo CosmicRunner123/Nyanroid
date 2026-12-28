@@ -23,6 +23,8 @@ class EarlyExtra : public Task {
 public:
     explicit EarlyExtra(Engine& engine);
 
+    void beforeFibers() override;  // 1, 0x49dba0 in the gallery and the music page: the key for the language
+
     // Slot 62: is there something to choose at this place? 0x4d4e20 (always).
     virtual bool hasItem(int page, int column, int row);
     // Slot 64: a page comes into sight, 65: it is the one on show. Both do nothing in the base.

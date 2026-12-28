@@ -26,7 +26,7 @@ BackToTitleRules backToTitleRulesFor(LucaGame game) {
     // LOOPERS.exe and SummerPocketsRB.exe: guess, as in Kanon.exe (their code can't be read).
     if (game == LucaGame::Cartagra) rules.pageVariable = EngineVar{30021};
     // LITBUS_WIN32.exe 0x49d280; it writes the system data on a PC only (0x801c54 == 3).
-    if (game == LucaGame::LittleBusters) rules.soundsFadeToo = false;
+    if (game == LucaGame::LittleBusters) rules.endsFades = false;
     return rules;
 }
 
@@ -66,8 +66,8 @@ void BackToTitle::leaveScenario() {
     }
     black.rise(30);
     SoundPlayer& sound = *services_.sound;
-    if (rules_.soundsFadeToo) {
-        stage->stopMusic(20);
+    stage->stopMusic(20);  // LITBUS_WIN32.exe 0x49d44d: 0x432940
+    if (rules_.endsFades) {
         // What fades out for good and would take longer than that ends now.
         sound.music().endFade(20);
         for (int i = 0; i < kEffects; ++i) sound.effect(i).endFade(20);

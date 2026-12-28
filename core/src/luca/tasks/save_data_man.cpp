@@ -285,6 +285,9 @@ std::string SaveDataMan::sceneText(Context& context, int language) {
     sources.laidOut = [&](const std::vector<SaveTextPiece>& pieces, int l) {
         Text box(engine_);
         box.create(0x3e0, 10, engine_.style->keptLines * 10);
+        box.justify = 0;         // LITBUS_WIN32.exe 0x514e30: +0x1d8, +0x1de, +0x1b3
+        box.nameBeside = false;
+        box.trimTail = false;
         box.language = l;
         for (const SaveTextPiece& piece : pieces) box.setText(piece.text, piece.mode);
         std::vector<SaveTextLine> lines = saveTextLines(box);
@@ -297,9 +300,14 @@ std::string SaveDataMan::sceneText(Context& context, int language) {
 // Kanon.exe 0x1402f8010: as wide as the texts of the save page, and in their size.
 std::string SaveDataMan::chapter(Context& context, int language) {
     Text box(engine_);
-    box.create(saveLoadRulesFor(engine_.game).textWidth, 1, engine_.style->keptLines, 1);
-    box.size = box.baseSize = engine_.saveLoad().textSizeForSave();
-    std::string text = utf16ToUtf8(savedChapter(context, language, box));
+    const SaveTextRules rules = saveTextRulesFor(engine_.game);
+    if (rules.early) {
+        box.create(0x340, 1, engine_.style->keptLines, 1);  // LITBUS_WIN32.exe 0x515050: in the messages' size
+    } else {
+        box.create(saveLoadRulesFor(engine_.game).textWidth, 1, engine_.style->keptLines, 1);
+        box.size = box.baseSize = engine_.saveLoad().textSizeForSave();
+    }
+    std::string text = utf16ToUtf8(savedChapter(rules, context, language, box));
     box.unlink();
     return text;
 }

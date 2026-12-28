@@ -57,13 +57,16 @@ void testValues() {
     CHECK(logos.logos.size() == 4 && logos.logos.back().says && logos.logos.back().toBlack && logos.logos.back().holdUnits == 600);
     for (const BootLogoRules::Logo& logo : bootLogoRulesFor(LucaGame::Kanon).logos) CHECK(!logo.says && !logo.toBlack);
 
-    CHECK(!backToTitleRulesFor(LucaGame::LittleBusters).soundsFadeToo && backToTitleRulesFor(LucaGame::Air).savesSystemData);
+    CHECK(!backToTitleRulesFor(LucaGame::LittleBusters).endsFades && backToTitleRulesFor(LucaGame::Air).savesSystemData);
     CHECK(!clearSaveRulesFor(LucaGame::LittleBusters).endsScenario && clearSaveRulesFor(LucaGame::Kanon).endsScenario);
     CHECK(!exitRulesFor(LucaGame::LittleBusters).fades && exitRulesFor(LucaGame::Lunaria).fades && exitRulesFor(LucaGame::Kanon).sound == 0);
+    // A tap while a page still comes in counts for it.
+    CHECK(!slideRulesFor(LucaGame::LittleBusters).usesFinger && slideRulesFor(LucaGame::Kanon).usesFinger);
+    CHECK(slideRulesFor(LucaGame::LittleBusters).strip == 28);
     // 200 places, five by four, and the pictures' size.
     const SaveLoadRules page = saveLoadRulesFor(LucaGame::LittleBusters);
     CHECK(page.perPage() == 20 && page.pages() == 10 && page.quick() == 201 && !page.staysAfterSaving);
-    CHECK(page.pagesTop == 146 && saveLoadRulesFor(LucaGame::Kanon).pagesTop == 0);
+    CHECK(page.shade == 200 && saveLoadRulesFor(LucaGame::Kanon).shade == 255);
     CHECK(thumbnailRulesFor(LucaGame::LittleBusters).width == 228 && thumbnailRulesFor(LucaGame::LittleBusters).height == 128);
 
     CHECK(saveDataManRulesFor(LucaGame::LittleBusters).keepsOpeningFade && !saveDataManRulesFor(LucaGame::Kanon).keepsOpeningFade);

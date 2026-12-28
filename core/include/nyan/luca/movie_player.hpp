@@ -25,6 +25,9 @@ std::unique_ptr<VideoDecoder> makeVideoDecoder(VideoCodec codec, int width, int 
 struct MovieRules {
     // What a movie without a frame rate plays at.
     MovieRateRule rate = MovieRateRule::Thirty;
+    // LITBUS_WIN32.exe 0x503d20, 0x50e660: pictures go by the time since the sound began alone, none is left out, and the movie ends with
+    // its sound.
+    bool early = false;
 };
 MovieRules movieRulesFor(LucaGame game);
 

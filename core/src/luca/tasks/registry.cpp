@@ -8,6 +8,9 @@
 // 0x14007e4b0): only the developers' switch starts it, and no script can ask for it, because a TASK command counts the game's own
 // tasks alone and CARTAGRA.exe looks for `task::name.isRunning` among those, too (0x1401e10a0).
 
+#include <algorithm>
+#include <iterator>
+
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/tasks/air_end_roll.hpp"
 #include "nyan/luca/tasks/air_event.hpp"
@@ -133,6 +136,23 @@ void lacks(Engine& engine, TaskSet& set, std::string_view name) {
     engine.log("Luca System: no class yet for the task " + std::string(name) + ", left out");
 }
 
+// LITBUS_WIN32.exe 0x513d40: its own tasks in the order it registers them. The scenes and a save count them, and they run and draw one
+// after the other. The games within the game stand here before they are made.
+void sortLitbusTasks(std::vector<std::string>& names) {
+    static constexpr std::string_view kOrder[] = {
+        "Calender", "Meigen", "Mission", "Popup", "InfoSelect", "Moji", "MojiKm", "MojiKm9510", "MojiKm9510_03", "MojiYk", "VcName",
+        "Seen4003", "TuAn", "Tnr", "Sea", "Heart", "Noise2513", "EpisodeIn", "Hamon", "FinalKinniku", "Battle", "BattleVS", "BtRankWin",
+        "BattleRanking", "MgNA", "MgHZ", "Pt", "PtEvent", "PtParameterUp", "GmMeeting", "Gm", "MojiSsKuro", "WorldAnihilation",
+        "MojiSsFilm", "MojiSs", "MojiSsKuro2", "MuscleCarnival", "Hato", "Anime", "Densen", "Noise0518", "MgGsT", "MgGs1", "MgGs2",
+        "MgGsTK", "MgGsN", "Lb", "LbFloorIO", "Gas", "RotationRoom", "Kama", "Bakuha", "LbEventMap", "LbKaifuku", "LbGameStart",
+        "LbGameOver", "Sekizou", "Sword", "Laser", "TokikazeKinsetu", "TokikazeSentou", "M134", "ElevatorLoop", "SayaLtB", "ExInfo",
+        "ED00", "ED01", "ED02", "ED04", "ED05", "Keyword"};
+    const auto place = [](const std::string& name) {
+        return std::find(std::begin(kOrder), std::end(kOrder), std::string_view(name).substr(6));  // behind "task::"
+    };
+    std::stable_sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b) { return place(a) < place(b); });
+}
+
 }  // namespace
 
 void makeApp(Engine& engine, TaskSet& set) { set.app = make<App>(engine, set, "App"); }
@@ -171,7 +191,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0. TODO: those of LOOPERS.exe and
     // SummerPocketsRB.exe, whose code can't be read.
     set.allOut = make<AllOut>(engine, set, "task::AllOut");
-    set.gameTasks.emplace_back("task::AllOut");
+    if (!litbus) set.gameTasks.emplace_back("task::AllOut");  // LITBUS_WIN32.exe has no such class
     const auto own = [&]<typename T>(std::type_identity<T>, std::string_view name, auto... args) {
         T* const made = make<T>(engine, set, name, args...);
         set.gameTasks.emplace_back(name);
@@ -241,8 +261,11 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
         own(std::type_identity<LitbusSword>{}, "task::Sword");
     }
-    if (litbus) own(std::type_identity<EarlyStatus>{}, "task::Status");
-    if (litbus) own(std::type_identity<EarlyKeywords>{}, "task::Keyword");  // the last of LITBUS_WIN32.exe's own
+    if (litbus) {
+        own(std::type_identity<EarlyKeywords>{}, "task::Keyword");
+        make<EarlyStatus>(engine, set, "task::Status");  // the system menu's alone, 0x538570
+        sortLitbusTasks(set.gameTasks);
+    }
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
         own(std::type_identity<DateEyeCatch>{}, "task::DateEyeCatch");

@@ -801,20 +801,7 @@ void SelectWin::begin() {
     list_.start();
 }
 
-// Reading ahead begins anew from the script's place, with the answer the cursor stands on. Twice in slot 12.
-void SelectWin::readAheadAnew() {
-    Script& script = engine_.script();
-    script.readAheadRestarted = true;  // 0x140bd23aa
-    engine_.loader->cancel();
-    script.readAhead = script.context();
-    script.readAhead.notAtEnd = script.readAhead.started = true;
-    script.readAhead.voicesToPass = script.mayShorten() ? 0 : 3;
-    script.readAhead.choice.passed = 0;
-    script.readAhead.choice.lastPassed = {-1, -1, -1};
-    script.readAheadIsNew = true;      // 0x1414e000d
-    script.rewindRequest = 0;          // 0x1414dffd0
-    // (0x140593b54 = 0: nothing else in the exe writes or reads it.)
-}
+void SelectWin::readAheadAnew() { engine_.script().readAheadAnew(); }
 
 // Kanon.exe 0x140214d90 to 0x140214e35 and on to 0x14021517d: the list has decided, the item under the cursor is the answer.
 void SelectWin::takeItem() {

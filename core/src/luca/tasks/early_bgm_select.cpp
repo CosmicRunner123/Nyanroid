@@ -12,6 +12,7 @@
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 
 namespace nyan::luca {
 
@@ -126,10 +127,15 @@ void EarlyBgmSelect::choose(int row) {
     *chosen_ = numberOf(row);
     if (*chosen_ == 0) engine_.scriptSounds().stopMusic(0, false);
     else engine_.scriptSounds().playMusic(*chosen_, 2, 1.0f);
+    engine_.app().buildSettings(false);  // 0x49ecb8, 0x49f08b, 0x49f8d9: 0x50c660(0)
 }
 
 void EarlyBgmSelect::scrollTo(float top) { top_.fader.put(std::max(std::min(top, real(last())), 0.0f)); }
 void EarlyBgmSelect::light() { lightSince_ = engine_.clock->counter() + 15.0; }
+
+void EarlyBgmSelect::beforeFibers() {
+    if (hasFocus()) engine_.languageIndicator().nextLanguage();
+}
 
 void EarlyBgmSelect::useAll() {
     engine_.input->pointers.use(0);
@@ -158,7 +164,7 @@ void EarlyBgmSelect::main() {
     tasks().findActive();
     shade_.fader.put(0x80);
     shade_.fader.rise(kShadeFrames);
-    slide_.slideInAlone(60);
+    slide_.slideInAlone(52);  // 0x4d2790
 
     Input& input = *engine_.input;
     Pointers& pointers = input.pointers;
@@ -213,7 +219,9 @@ void EarlyBgmSelect::main() {
                 if (input.keys.isPressed(kOwnKeys)) engine_.sound->system().play({.id = 6, .mode = -1});
                 *chosen_ = -1;
                 cursor_ = rowPlaying();
-                if (real(cursor_) < top_.value() || top_.value() + 11.0f <= real(cursor_)) scrollTo(real(cursor_));
+                // 0x49ea3a: the piece comes to the middle, as when the page opens.
+                if (real(cursor_) < top_.value() || top_.value() + 11.0f <= real(cursor_)) scrollTo(real(cursor_ - 5));
+                engine_.app().buildSettings(false);  // 0x49ea75
                 engine_.scriptSounds().playMusic(kTitleMusic, 2, 1.0f);
                 takesOwn_ = false;
             }
@@ -257,6 +265,7 @@ void EarlyBgmSelect::main() {
     while (slide_.step(true)) Fiber::yield();
     while (shade_.busy()) Fiber::yield();
     shown_ = false;
+    engine_.app().buildSettings(false);  // 0x49fafe
 }
 
 void EarlyBgmSelect::scrollByFinger() {

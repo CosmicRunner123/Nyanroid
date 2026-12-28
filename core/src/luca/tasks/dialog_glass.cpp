@@ -53,7 +53,9 @@ void Dialog::drawGlassFrame(const Box& box, int alpha) {
 }
 
 // 0x524ee0. (A button that can't be chosen has a third of the alpha there, 0x49b3e0; no dialog of the exe has one.)
-void Dialog::drawGlassButton(const ItemSelect::Item& item, bool on, int alpha, int glow) {
+void Dialog::drawGlassButton(ItemSelect::Item& item, int alpha) {
+    if (static_cast<size_t>(item.index) < early_.areas.size())
+        early_.areas[static_cast<size_t>(item.index)] = {item.x, item.y, item.width, item.height};
     if (!buttons_ || !buttons_->texture) return;
     constexpr double kPi = 3.1415927410125732;  // 0x7bf930
     Parts& parts = *engine_.parts;
@@ -65,14 +67,20 @@ void Dialog::drawGlassButton(const ItemSelect::Item& item, bool on, int alpha, i
     parts.glass(cells, x + 0x10, y + 0x10, w - 0x26, 0x2c, 1, {top, top, bottom, bottom});
     const uint32_t edge = part(seen, 0x64, 0xeb6b17), under = part(seen, 0x64, 0xdc5f12);
     parts.glass(cells, x + 0x10, y + 0x10, w - 0x26, 0x2c, 5, {edge, edge, under, under});
-    if (!on) return;
-    const uint32_t light = part(seen, glow * alpha / 0xff, 0xffc825);
-    parts.glass(cells, x + 0xf, y + 0xf, w - 0x24, 0x2e, 1, {light, light, light, light});
+    if (item.index == early_.cursor) {
+        const uint32_t light = part(seen, alpha * glowEarly() / 0xff, 0xffc825);
+        parts.glass(cells, x + 0xf, y + 0xf, w - 0x24, 0x2e, 1, {light, light, light, light});
+    }
+    // The word comes and goes with the button.
+    const int before = item.page ? item.page->drawnAlpha : 0;
+    if (item.page) item.page->drawnAlpha = seen;
+    list.drawCaption(item, item.caption);
+    if (item.page) item.page->drawnAlpha = before;
 }
 
 // 0x524510: a strip as wide as the longest choice, whose ends and middle are cut from the picture of the script's choices (0x60ab10), and
 // a second one over it for the cursor (0x60adb0).
-void Dialog::drawGlassChoice(ItemSelect::Item& item, bool on, int alpha, int glow) {
+void Dialog::drawGlassChoice(ItemSelect::Item& item, int alpha) {
     int wide = 0;
     const TextFont* font = engine_.fonts->find(rules_.choiceTextSize);
     if (const ItemSelect::Page* page = lastPage(); page && font) {
@@ -83,11 +91,8 @@ void Dialog::drawGlassChoice(ItemSelect::Item& item, bool on, int alpha, int glo
         }
     }
     const int left = (width - wide) / 2, y = static_cast<int>(item.y);
-    item.touchX = static_cast<float>(left - 0x20) - item.x;
-    item.touchY = -30.0f;
-    item.touchW = static_cast<float>(wide + 0x40);
-    item.touchH = 107.0f;
-    item.circle = {};
+    if (static_cast<size_t>(item.index) < early_.areas.size())
+        early_.areas[static_cast<size_t>(item.index)] = {static_cast<float>(left - 0x20), static_cast<float>(y - 30), static_cast<float>(wide + 0x40), 107.0f};
     if (!choices_ || !choices_->hasPicture()) return;
     Image& picture = *choices_;
     const auto strip = [&](int from, int strength) {
@@ -102,7 +107,7 @@ void Dialog::drawGlassChoice(ItemSelect::Item& item, bool on, int alpha, int glo
         piece(0x60, 0x20, left + wide, 0x20);
     };
     strip(2, alpha);
-    if (on) strip(0x86, glow * alpha / 0xff * 200 / 0xff);
+    if (item.index == early_.cursor && hasFocus()) strip(0x86, glowEarly() * alpha / 0xff * 200 / 0xff);
 }
 
 }  // namespace nyan::luca

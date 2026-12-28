@@ -122,8 +122,8 @@ void EarlyConfigWin::stepPage(Page& page) {
     if (dragRows(page, most)) touchRows(page);
     // The mouse chooses what it is moved over.
     if (input.mouse.moved && !input.mouse.ignorePosition) {
-        const Pointer& finger = input.pointers[0];
-        if ((!finger.touching || finger.used) && input.mouse.y >= real(kRowsTop) && input.mouse.y < real(kRowsTop + kViewHeight)) {
+        // (0x4c72f1: also while its button is down, until it has rested there.)
+        if (!input.pointers.steady() && input.mouse.y >= real(kRowsTop) && input.mouse.y < real(kRowsTop + kViewHeight)) {
             const float scroll = page.scroll.value();
             if (input.mouse.cursorMode == 0 && input.pointers.isMouse) {
                 const int row = rowUnder(page, input.mouse.x, input.mouse.y, scroll);
@@ -414,7 +414,8 @@ void EarlyConfigWin::keys(Page& page) {
     if ((!pointers.down() && input.keys.isPressed(kDecide)) || name >= 0 || sample) {
         page.speed = 0.0f;
         const Row& row = page.rows[static_cast<size_t>(name >= 0 ? name : page.chosen)];
-        if (inView(page, row) && row.spec.character >= 0 && pointers.earlyFlickX() == 0.0f && pointers.earlyFlickY() == 0.0f) {
+        // (0x4c89e2: it is the chosen row that must be a character's.)
+        if (inView(page, row) && page.rows[static_cast<size_t>(page.chosen)].spec.character >= 0 && row.spec.character >= 0 && pointers.earlyFlickX() == 0.0f && pointers.earlyFlickY() == 0.0f) {
             playSample(row.spec.character);
             if (name >= 0) page.chosen = name;
         }

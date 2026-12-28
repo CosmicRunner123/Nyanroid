@@ -8,6 +8,7 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/sound_player.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 
 namespace nyan::luca {
 
@@ -27,6 +28,10 @@ float real(int value) { return static_cast<float>(value); }
 EarlyExtra::EarlyExtra(Engine& engine)
     : Task(*engine.tasks), engine_(engine), slide_(engine), hints_{GuideButtons(engine), GuideButtons(engine), GuideButtons(engine), GuideButtons(engine)} {
     mover_.services = &engine;
+}
+
+void EarlyExtra::beforeFibers() {
+    if (hasFocus()) engine_.languageIndicator().nextLanguage();
 }
 
 bool EarlyExtra::hasItem(int, int, int) { return true; }

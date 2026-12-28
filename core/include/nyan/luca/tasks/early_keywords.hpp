@@ -53,6 +53,7 @@ public:
     // says there is none.
     void open(int number);
 
+    void beforeFibers() override {}            // 1: main() asks for the language's key itself
     void init() override;                      // 11, 0x52fa10
     void onStart() override;                   // 12, 0x530050
     void main() override;                      // 10, 0x530090

@@ -19,6 +19,7 @@
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
 
 namespace luca_tests {
 
@@ -252,6 +253,7 @@ void stateTests() {
 
 void testSecondConfigFile() {
     const OptionsRules rules = OptionsRules::littleBusters(1);
+    CHECK(rules.defaults.wheelTurnsPages == 0 && rules.defaults.unused == 1 && rules.defaults.snapPointer == 0);
     Options o = rules.defaults, back = rules.defaults;
     o.fullScreen = 1;
     o.windowSize = 0x1234;

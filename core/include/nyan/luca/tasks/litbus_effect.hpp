@@ -5,10 +5,12 @@
 // address names one place where it can be read. Addresses without a name are LITBUS_WIN32.exe's.
 
 #include <cstdint>
+#include <utility>
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
@@ -20,6 +22,8 @@ class LitbusEffect : public Task {
 public:
     // 53 (slot 44): a load doesn't bring it back: it ends. 0x499c60. Those that stay as they are say so themselves.
     bool rebuild() override;
+    // 78 (slot 60): the script's walk ahead has come to a TASK command for this task: the files that one will need.
+    void scriptCommand(ScriptVm& walker) final;
 
     // ---- arithmetic
     // Milliseconds of a script in frames of 1/60 s, cut towards 0. In 0x555380.
@@ -27,6 +31,16 @@ public:
 
 protected:
     explicit LitbusEffect(Engine& engine);
+
+    // The files of the command at the walker's operands; the plain one, 0x438fc0, 0x548d50 and 0x562510, asks listFiles().
+    virtual void listAhead(OperandReader& operands, FileList& list);
+    // listFiles() with another value in one of the task's own fields: the command ahead is not the one that runs.
+    template <class T>
+    void listWith(T& field, T value, FileList& list) {
+        std::swap(field, value);
+        listFiles(list);
+        std::swap(field, value);
+    }
 
     Script& script() const;
     // The player hurries, 0x42eac0; a jump runs, 0x42f0a0; the script has the input, 0x439460.

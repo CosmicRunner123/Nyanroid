@@ -172,6 +172,7 @@ struct Stage final : LogVoiceStage {
     void nextTextPlace() override { note("next place"); }
     void markLogTexts() override { note("texts read"); }
     void forgetVoiceToRepeat() override {}
+    void noteInput() override { note("input"); }
     void clearLineTimes() override {}
     int lettersOfLine() override { return letters; }
     void clearWindowTexts() override {}
@@ -412,6 +413,22 @@ void sceneForGood() {
     CHECK_EQ(b.stage.variables[26007], 0);
 }
 
+// The music fades with the picture in every exe.
+void backToTitleEarly() {
+    Bench b(LucaGame::LittleBusters);
+    BackToTitle way(b.services);
+    way.stage = &b.stage;
+    b.stage.way = &way;
+    b.add(way, "Way");
+    b.boot();
+    way.start();
+    b.frame();
+    b.frame();
+    b.stage.answered = 1, b.stage.leaves = true;
+    b.until([&] { return b.stage.count("pictures") == 1; });
+    CHECK_EQ(b.stage.count("music off 20"), 1);
+}
+
 void backToTitle() {
     Bench b;
     BackToTitle way(b.services);
@@ -513,6 +530,7 @@ void lines() {
         l.b.frame();
         CHECK(!open(l.line));
         CHECK_EQ(l.b.stage.count("go on"), 1);
+        CHECK_EQ(l.b.stage.count("input"), 2);  // the line opens, the line is over
         CHECK_EQ(l.b.stage.count("end block"), 1);
         CHECK(l.b.stage.at("history") < l.b.stage.at("go on"));
     }
@@ -634,6 +652,7 @@ void sceneTasksTests() {
     pages();
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) sceneAndBack(game);
     sceneForGood();
+    backToTitleEarly();
     backToTitle();
     lines();
     galleryTotal();

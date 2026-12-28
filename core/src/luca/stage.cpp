@@ -210,6 +210,7 @@ public:
         c.logTextNumber = c.olderText = -1;
     }
     void forgetVoiceToRepeat() override { ctx().voice = 0; }
+    void noteInput() override { e.script().noteInput(); }
     // 0x1414dffec, 0x1414dfff0 (the script's +0xf09c, +0xf0a0) = -1: no text was seen last.
     void clearLineTimes() override { e.script().lastNumber = e.script().lastScript = -1; }
     // In Kanon.exe 0x1401b9d60: the task's own text (+0xe40) gets a box of the task's width (+0xc70) for 16 lines, the

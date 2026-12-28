@@ -337,6 +337,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/script_show_litbus.cpp
   src/luca/tasks/custom_select.cpp
   src/luca/tasks/dialog.cpp
+  src/luca/tasks/dialog_early.cpp
   src/luca/tasks/dialog_glass.cpp
   src/luca/tasks/dialog_texts.cpp
   src/luca/tasks/ending_list.cpp
@@ -387,6 +388,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/save_data_man.cpp
   src/luca/tasks/save_load.cpp
   src/luca/tasks/save_load_draw.cpp
+  src/luca/tasks/save_load_early.cpp
   src/luca/tasks/save_load_glass.cpp
   src/luca/tasks/scenario_select.cpp
   src/luca/tasks/screen.cpp

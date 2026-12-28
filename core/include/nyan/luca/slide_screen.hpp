@@ -64,6 +64,9 @@ struct SlideRules {
     // The strip a page can be pulled down by when it names none: Kanon.exe and AIR.exe have the number in the code,
     // LUNARiA.exe and CARTAGRA.exe among cDefine's (0x140509a6c, 0x1405859f8), one and a half times as much.
     int strip = 28;
+    // A finger that is down when the page stands, or that let it go before it moved, is used up. LITBUS_WIN32.exe leaves it alone
+    // (0x4d2870, states -1 and 1): such a tap counts for the page.
+    bool usesFinger = true;
 };
 SlideRules slideRulesFor(LucaGame game);
 

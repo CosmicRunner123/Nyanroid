@@ -54,6 +54,15 @@ void LitbusEffect::clearHurry() {
 
 void LitbusEffect::clearMarks() { script().stopSkipping(); }
 
+void LitbusEffect::scriptCommand(ScriptVm& walker) {
+    FileList list;
+    listAhead(walker.asContext()->operands(), list);
+    list.complete(*engine_.loader);
+    for (const FileList::Entry& e : list.entries()) engine_.loader->queue(e.kind, e.id);
+}
+
+void LitbusEffect::listAhead(OperandReader&, FileList& list) { listFiles(list); }
+
 void LitbusEffect::wholeKey() {
     if (engine_.input->keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
 }

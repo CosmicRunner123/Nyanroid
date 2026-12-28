@@ -41,6 +41,7 @@ namespace {
 
 constexpr int kLanguages = 2;
 constexpr int kKeywordSound = 7, kMenuSound = 2;
+constexpr float kKeywordVolume = 512.0f / 255.0f;  // 0x200 where the other sounds have 0xff
 
 constexpr int32_t kVarGoesOnAlone = 26001;  // a message ends by itself, two seconds after its text
 constexpr int32_t kVarWholeText = 26003;
@@ -419,7 +420,7 @@ int EarlyMessageWin::keywordUnderPointer() {
     int keyword = 0;
     if (input.pointers.down() || input.pointers.tapped()) {
         keyword = text.keywordAt(input.pointers[0].position.x, input.pointers[0].position.y);
-    } else if (!input.mouse.cursorHidden()) {
+    } else if (input.device == Device::Mouse && !input.mouse.cursorHidden()) {  // 0x4ef090
         keyword = text.keywordAt(input.mouse.x, input.mouse.y);
     }
     look.chosen = keyword;
@@ -487,7 +488,7 @@ bool EarlyMessageWin::menusOfStanding(bool back, bool restoring, int keyword) {
         return true;
     }
     if (keyword != 0 && openKeyword && textReady() && !back) {
-        engine_.sound->playSystem(kKeywordSound);
+        engine_.sound->playSystem(kKeywordSound, kKeywordVolume);
         openKeyword(keyword);
         return true;
     }
@@ -495,7 +496,7 @@ bool EarlyMessageWin::menusOfStanding(bool back, bool restoring, int keyword) {
         input.hideCursor();
         openKeyword(-1);
         if (keywordOpen && keywordOpen()) {
-            engine_.sound->playSystem(kKeywordSound);
+            engine_.sound->playSystem(kKeywordSound, kKeywordVolume);
             return true;
         }
     }
@@ -511,7 +512,7 @@ bool EarlyMessageWin::menusOfStanding(bool back, bool restoring, int keyword) {
         return true;
     }
     engine_.languageIndicator().nextLanguage();
-    // (With Alt and a key that the game doesn't name, the exe changes to another font here, 0x4aba91; its settings do the same.)
+    // (In the developers' mode, 0xa64dc0, F changes to another font here, 0x4abc69.)
     return false;
 }
 
@@ -633,9 +634,11 @@ void EarlyMessageWin::skipOrGoBackEarly(bool back, bool lineRead) {
     Script& script = engine_.script();
     const Options& options = *engine_.options;
     if (textReady() && script.mayShorten() && (options.skipAll == 1 || (options.skipAll == 0 && lineRead))) {
-        if (showAll(true)) return;
-        endsIn = 1;
-        if (!marks.cont && options.keepVoice == 0) engine_.scriptSounds().stopVoices();
+        // 0x4ac33d: the rest of the frame follows, so a key or a tap counts all the same (it also ends the auto mode).
+        if (!showAll(true)) {
+            endsIn = 1;
+            if (!marks.cont && options.keepVoice == 0) engine_.scriptSounds().stopVoices();
+        }
         return;
     }
     if (back && textReady() && state > kLaidOut) {
@@ -655,7 +658,7 @@ bool EarlyMessageWin::hides() {
     const Keys& keys = input.keys;
     const Options& options = *engine_.options;
     if (keys.isPressed(Action::HideWindow) || keys.isPressed(Action::HideWindowStick) || keys.isPressed(Action::HideWindowStick2)) return true;
-    if (options.twoFingers == 0 && input.pointers.pinch(200.0f, 200.0f, 10.0f) != 0.0f) return true;
+    if (options.twoFingers == 0 && input.pointers.pinch(300.0f, 200.0f, 10.0f) != 0.0f) return true;
     if (input.mouse.middle.clicked() || (options.rightClick == 1 && input.mouse.right.clicked())) return true;
     return options.twoFingers == 0 && (input.pointers.pressed(1) || (input.pointers.down(1) && input.pointers.pressed(0)));
 }
@@ -1015,7 +1018,7 @@ void EarlyMessageWin::autoModeKeys() {
         m.autoMode = 0;
         pointers.use(0);
     }
-    // (A demo, 0x8bbf5b, turns it on by itself after a while without input.)
+    // (A demo, 0x8bbf5b, would turn it on by itself after a while without input; nothing in the exe sets it.)
 }
 
 // A swipe ends, or changes its mind: the modes it has started end when the finger goes the other way, or stops.

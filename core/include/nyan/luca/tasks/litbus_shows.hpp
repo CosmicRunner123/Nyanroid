@@ -122,6 +122,7 @@ class LitbusHamon final : public LitbusEffect {
 public:
     explicit LitbusHamon(Engine& engine);
     void startFromScript(ScriptVm& script) override;     // 0x54b170
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(which_, int{operands.i16()}, list); }  // 0x54b200
     void listFiles(FileList& list) override;             // 0x54b080
     void beforeFibers() override { wholeKeyFocused(); }  // 0x54b500
     void main() override;                                // 0x54b560
@@ -199,6 +200,7 @@ class LitbusDensen final : public LitbusEffect {
 public:
     explicit LitbusDensen(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5cfac0
+    void listAhead(OperandReader& operands, FileList& list) override { listWith(first_, int{operands.i16()}, list); }  // 0x5cfb30
     void listFiles(FileList& list) override;
     void onStart() override;                          // 0x5cfc60
     void prepareDraw() override;                      // 0x5d0830

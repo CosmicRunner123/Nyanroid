@@ -191,6 +191,7 @@ DialogRules dialogRulesFor(LucaGame game) {
             rules.hasButtonKind = false;
             rules.firstBySnap = true;
             rules.noticeShade = 0x8c808080;
+            rules.early = true;
             return rules;
         default: break;
     }
@@ -258,7 +259,8 @@ bool Dialog::ask(int newKind, const LanguageStrings& text, int frames, int varia
     Ask how = Ask::Opened;
     if (newKind == kButton && !rules_.hasButtonKind) newKind = kMessage;
     if (open()) {
-        if ((!list.running && !list.inCallback) || leaving || kind != newKind) {
+        const bool busy = rules_.early ? early_.left == 0 : list.running || list.inCallback;  // 0x49bcc1
+        if (!busy || leaving || kind != newKind) {
             // It closes and opens again within this call. Its shade stays as it is, unless it was on the move.
             how = Ask::Reopened;
             const int shadeNow = shadeFade.moving(engine_) ? 0 : shadeFade.now(engine_);
@@ -326,6 +328,7 @@ bool Dialog::setUp(Ask how, int frames) {
         default: break;
     }
     addButtons();
+    early_.cursor = std::max(firstItem, 0);  // 0x49bf8e
     boxFade.put(0xff);
     if (how == Ask::Opened) {
         boxFade.rise(frames_, engine_.motionRules);
@@ -552,11 +555,17 @@ void Dialog::onStart() {
     shadeFade.skips = boxFade.skips = false;
     shadeFade.holdsWhileRestoring = boxFade.holdsWhileRestoring = false;
     rule(TaskRule::HoldsScene) = false;
+    early_ = {};
+    early_.pulse = engine_.clock->counter() - 30.0;  // 0x49a190
 }
 
 // Kanon.exe 0x1401b3ae0, CARTAGRA.exe 0x1402145b0, LUNARiA.exe 0x1401b0e60, AIR.exe 0x1401b79e0.
 void Dialog::beforeFibers() {
     if (hasFocus() && languageKey) engine_.languageIndicator().nextLanguage();
+    if (rules_.early) {  // 0x49a2c0
+        if (which_ == Which::Dialog3) engine_.input->useEverything();
+        return;
+    }
     if (which_ == Which::Dialog3) {
         // Nobody else gets any input while it is open, so it takes its own before the others run.
         engine_.input->freeEverything();
@@ -615,6 +624,7 @@ enum class Dialog::Turn { GoOn, Again, Close };
 
 // Kanon.exe 0x1401b3c00, CARTAGRA.exe 0x1402146d0, LUNARiA.exe 0x1401b0f80, AIR.exe 0x1401b7b00.
 void Dialog::main() {
+    if (rules_.early) return mainEarly();
     Input& input = *engine_.input;
     leaving = fadingOut = false;
     const int cursorMode = input.mouse.cursorMode;
@@ -819,6 +829,8 @@ void Dialog::prepareDraw() {
                 if (kind == kList) item.draw = [this](Item& one, Cursor& cursor) { drawChoice(one, cursor); };
                 else item.draw = [this](Item& one, Cursor& cursor) { drawButton(one, cursor); };
             }
+        // The list doesn't run there, and only draws (0x49b3e0).
+        if (rules_.early) list.enter();
     }
     shadeFade.stepsWhenAsked = false;
     shadeFade.step(engine_.motion, engine_.motionRules);
@@ -1026,7 +1038,8 @@ void Dialog::drawButton(Item& item, Cursor& cursor) {
     const int x = static_cast<int>(item.x), y = static_cast<int>(item.y);
     const bool on = under(item, cursor);
     if (rules_.look == DialogRules::Look::Glass) {
-        drawGlassButton(item, on, alpha, on ? list.glow(cursor) : 0);
+        drawGlassButton(item, alpha);
+        return;
     } else if (rules_.look == DialogRules::Look::Plain) {
         const float fx = static_cast<float>(x), fy = static_cast<float>(y + 4), w = item.width, h = item.height - 8.0f;
         Parts& parts = *engine_.parts;
@@ -1103,7 +1116,7 @@ void Dialog::drawChoice(Item& item, Cursor& cursor) {
     const bool on = under(item, cursor), there = choices_ && choices_->hasPicture();
     const auto glow = [&] { return list.glow(cursor) * alpha / 0xff; };
     if (rules_.look == DialogRules::Look::Glass) {
-        drawGlassChoice(item, on, alpha, on ? list.glow(cursor) : 0);
+        drawGlassChoice(item, alpha);
     } else if (rules_.look == DialogRules::Look::Cells && there) {
         const int wide = choiceWidth(*lastPage()), left = (width - wide) / 2;
         item.touchX = static_cast<float>(left - 8);

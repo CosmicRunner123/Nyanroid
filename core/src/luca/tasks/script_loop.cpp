@@ -133,7 +133,7 @@ Script::Script(Engine& engine, ScriptCommands& commands)
       undo(slotFormatFor(engine.game).undoStates),
       engine_(engine),
       commands_(commands) {
-    sinceInput.restart(engine.clock->time().milliseconds());
+    sinceInput.restart(engine.clock->now());
     asksOnce = true;  // +0xda
     openingAsked = 0;
     startColour = kBlack;
@@ -659,11 +659,8 @@ int32_t Script::variable(EngineVar variable) { return mainContext.read(variable)
 void Script::setVariable(EngineVar variable, int32_t value) { mainContext.write(variable, value); }
 // The auto mode that begins by itself counts from here (0x140f396a0).
 // The exes take the frame's time, FrameClock::now() (Kanon.exe 0x140081690 with 0x14170b1b0, LITBUS_WIN32.exe 0x4260a0), and
-// everybody who asks compares with it. For the other games than LITBUS_WIN32.exe's this still takes the clock behind it.
-void Script::noteInput() {
-    const bool frameTime = engine_.game == LucaGame::LittleBusters;
-    sinceInput.restart(frameTime ? engine_.clock->now() : engine_.clock->time().milliseconds());
-}
+// everybody who asks compares with it. CARTAGRA.exe 0x140fd5838, LUNARiA.exe 0x140f7b9a8, AIR.exe 0x140f80728.
+void Script::noteInput() { sinceInput.restart(engine_.clock->now()); }
 
 // Kanon.exe 0x1401fbbe0, CARTAGRA.exe 0x140260a90, LUNARiA.exe 0x1401f8d40, AIR.exe 0x140201960 (the same but for the
 // records' size): the exe asks its file list (0x1414cced0) for each picture that has a file; Screen's two questions are those

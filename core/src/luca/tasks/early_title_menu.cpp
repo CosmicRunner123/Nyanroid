@@ -17,6 +17,7 @@
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/exit.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -99,7 +100,7 @@ public:
         stage = 1;
         do Fiber::yield();
         while (stage == 1);
-        title_.mouseToCursor();
+        if (engine.options->snapPointer == 2) title_.mouseToCursor();
         if (over && over->visible && !goes(*over)) over->fadeOut(60);
         const Input& input = *engine.input;
         while (over && over->stateNow() != -1 && over->alpha.edgeLength != 0.0f && over->visible) {
@@ -134,6 +135,10 @@ void EarlyTitleMenu::init() {
         if (Task* page = engine_.findTask(name)) tasks().add(*page, name);
     }
     cursors_[0] = cursor_;
+}
+
+void EarlyTitleMenu::beforeFibers() {
+    if (hasFocus()) engine_.languageIndicator().nextLanguage();
 }
 
 // 0x53b8f0. (Two voices, +0x9488 and +0x948c, may follow; nothing sets them.)
@@ -402,9 +407,9 @@ void EarlyTitleMenu::retakePicture(bool) {
     keepPicture();
 }
 
-// 0x541470: the mouse goes to the button the cursor is on.
+// 0x541470: the mouse goes to the button the cursor is on. Who asks looks at the setting first, but for comeBack() after a save.
 void EarlyTitleMenu::mouseToCursor() {
-    if (engine_.options->snapPointer != 2 || !startedWithParents() || !engine_.input->pointers.isMouse) return;
+    if (!startedWithParents()) return;
     const std::vector<Button>& buttons = row();
     const int at = cursors_[static_cast<size_t>(column_)];
     if (at < 0 || at >= static_cast<int>(buttons.size()) || !buttons[static_cast<size_t>(at)].plain) return;
@@ -564,8 +569,10 @@ int EarlyTitleMenu::input() {
     const int count = static_cast<int>(row().size());
     const int before = cursor;
     if (in.pointers.down()) script.noteInput();
-    // fitted: the finger that has come to rest (0xf44af0) is taken for Pointers::steady().
-    if (in.pointers.steady() && std::abs(in.pointers.dragX()) < 10.0f) {
+    // 0x53cf28 on: the finger rests (+0x330 of the pointers, 0x4fbed0), hasn't gone up or down more than sideways and doesn't flick.
+    const float along = std::abs(in.pointers.dragX()), across = std::abs(in.pointers.dragY());
+    if ((across < 10.0f || across < along) && in.pointers.steady() && in.pointers.earlyFlickX() == 0.0f &&
+        in.pointers.earlyFlickY() == 0.0f) {
         if (const int under = areas().under(in.pointers); under >= 0 && under < count) {
             cursor = under;
             if (!moved(before)) glowSince_ = counter() + 15;
@@ -579,7 +586,7 @@ int EarlyTitleMenu::input() {
             moved(now);
         }
     }
-    if (in.pointers.tapped() && in.pointers.flickY() == 0.0f) {
+    if (in.pointers.tapped() && in.pointers.earlyFlickY() == 0.0f) {  // 0x4fe0e0
         script.noteInput();
         const int under = areas().under(in.pointers);
         if (under < 0 || under >= count) return kStays;
@@ -625,7 +632,7 @@ int EarlyTitleMenu::decide() {
             glowSince_ = counter() - 30;
             Fiber::yield();
         }
-        mouseToCursor();
+        if (engine_.options->snapPointer == 2) mouseToCursor();
         return kStays;
     }
     playStart(false);
@@ -651,7 +658,7 @@ void EarlyTitleMenu::closeSecondRow() {
         if (!rowsUp_.busy()) break;
         Fiber::yield();
     }
-    mouseToCursor();
+    if (engine_.options->snapPointer == 2) mouseToCursor();
 }
 
 // 0x31510 on a free channel of the script's. As a button's sound it follows the menus' volume (0x88e640), raised by what the two
