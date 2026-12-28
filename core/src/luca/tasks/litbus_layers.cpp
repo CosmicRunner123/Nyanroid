@@ -184,7 +184,7 @@ void LitbusGas::drawOver(bool second) {
         const float height = static_cast<float>(engine_.height);
         y = (1.0f - std::fabs(sineOf((height - y) * kPi / (height * 2.0f)))) * height;
     }
-    if (now_.over == 2) second ? over_->setColor(255, 0x7a, 0xbf, 0x78) : over_->setColor(255, 0x29, 0x98, 0x26);
+    if (now_.over == 2) second ? over_->setColor(255, 0x78, 0xbf, 0x7a) : over_->setColor(255, 0x26, 0x98, 0x29);  // 0x5d3c8c, 0x5d3d3e: red is the lowest byte
     else over_->setColor(255, 255, 255, 255);
     over_->setSource(0.0f, second ? half + 1.0f : 1.0f, static_cast<float>(over_->canvasWidth()), half - 1.0f);
     over_->setSize(over_->canvasWidth() * 2, engine_.height - 1);
@@ -199,7 +199,6 @@ void LitbusGas::drawLayers(DrawStep step, const Layers& layers) {
         if (burst_ > 0) {
             const int passed = static_cast<int>(clock() - burstSince_);
             const int strength = passed <= 75 ? 255 : (150 - passed) * 255 / 75;
-            behind_->smooth = 1;
             behind_->setPlace(0.0f, behindY_);
             behind_->setSize(engine_.width, static_cast<int>(burstHeight_));
             behind_->drawPlain(alpha * strength / 255);
@@ -322,7 +321,7 @@ void LitbusAnime::startFromScript(ScriptVm& script) {
                 if (picture == 0) break;
                 shown_.push_back({picture, alpha, ms});
             }
-            if (askForFiles(script)) restart();
+            if (askForFiles(script)) start();
             break;
         }
         case 2:
@@ -584,7 +583,7 @@ void LitbusTokikazeSentou::main() {
                 if (clock() - since_ < 30 && !cut()) continue;
                 clearRecords(1, -1);
                 recordPicture(0, 0, kNoPicture, 0, 0);
-                drawRecords(30);
+                drawRecords(30, 0);  // 0x60925a
                 ++mode_;
                 [[fallthrough]];
             case 22: {

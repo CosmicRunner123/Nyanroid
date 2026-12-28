@@ -65,7 +65,7 @@ void LitbusHeart::startFromScript(ScriptVm& script) {
     }
     hold();
     if (startedWithParents()) goOn();
-    else restart();
+    else start();
 }
 
 void LitbusHeart::listFiles(FileList& list) {
@@ -178,7 +178,7 @@ bool LitbusHeart::rebuild() {
         depth_ = 10.0f;
         half_ = framesOf(ms_) / 4;
     }
-    if (!open) restart();
+    if (!open) start();
     return false;
 }
 
@@ -191,7 +191,7 @@ LitbusSea::LitbusSea(Engine& engine) : LitbusEffect(engine), list_(engine) {
 
 void LitbusSea::startFromScript(ScriptVm&) {
     if (jumping() || cut()) return;
-    restart();
+    start();
     hold();
 }
 
@@ -241,7 +241,7 @@ void LitbusHato::startFromScript(ScriptVm& script) {
     if (jumping()) return;
     const int what = operandsOf(script).i16();
     if (what == 0) {
-        restart();
+        start();
     } else {
         if (what != 1 || !startedWithParents()) return;
         step = 1;
@@ -278,7 +278,6 @@ void LitbusHato::main() {
         dove.setPlace(way.x, way.y);
         slideX(dove, way.to, 1440);
         if (way.cell != 0) dove.cells.now = static_cast<int16_t>(way.cell);
-        dove.smooth = 1;
     }
     // They were to bob up and down on a sine of 1.5 s; the exe works it out once, at its beginning, where it is 0.
     while (screen.opening()) {
@@ -311,7 +310,7 @@ LitbusNoise2513::LitbusNoise2513(Engine& engine) : LitbusEffect(engine), list_(e
 
 void LitbusNoise2513::startFromScript(ScriptVm&) {
     if (jumping() || hurried()) return;
-    restart();
+    start();
     hold();
 }
 
@@ -377,7 +376,7 @@ void LitbusNoise0518::startFromScript(ScriptVm& script) {
         hold();
         if (!startedWithParents()) start();
     } else if (kind_ == 2) {
-        restart();
+        start();
     } else if (kind_ == 1) {
         if (!jumping()) {
             if (noise_ && noise_->visible && !noise_->fadesOut()) noise_->fadeOut(180);
@@ -422,7 +421,7 @@ bool LitbusNoise0518::rebuild() {
     if (variable(kVarNoise) != 0) {
         if (!startedWithParents()) {
             kind_ = 2;
-            restart();
+            start();
         }
     } else if (startedWithParents()) {
         end();
@@ -452,7 +451,6 @@ void LitbusBakuha::main() {
     Image& flash = open(list_, 0x6571);
     showAs(smoke, 30, 0, 0);
     smoke.setSize(1920, engine_.height);
-    smoke.smooth = 1;
     smoke.setPlace(0, 0);
     slideX(smoke, -engine_.width, 2560);
     showAs(flash, 0, 0, 0);

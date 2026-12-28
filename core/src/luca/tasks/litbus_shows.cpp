@@ -62,6 +62,8 @@ void LitbusWorldAnihilation::set(Speck& speck, const Kind& kind, int slowness, i
     speck.x = real(random_.between(0, engine_.width));
     speck.y = real(random_.between(0, engine_.height));
     speck.used = true;
+    speck.shows.put(255);  // 0x55ecaa
+    speck.shows.rise(60);
     speck.since = milliseconds() + delay;
 }
 
@@ -116,7 +118,7 @@ void LitbusWorldAnihilation::startWithMode(int level) {
             hadLarge = l.large;
         }
     } else if (level == 8) {
-        white_.fall(30);
+        white_.leave(30);  // 0x55dc80
         fill(small, 48, 255, 4000, 150, 300, 5);
         fill(large, 80, 255, 5000, 150, 150, 5);
     }
@@ -174,6 +176,7 @@ void LitbusWorldAnihilation::main() {
 void LitbusWorldAnihilation::move(Speck& speck, const Kind& kind) {
     const int64_t now = milliseconds();
     if (now - speck.since < 0) return;
+    speck.shows.stepOwn(engine_.motion, engine_.motionRules);  // 0x55ed20
     const float width = real(kind.picture->canvasWidth() / (speck.cells + 1));
     const float high = width * speck.size * 0.6f * real(engine_.width) / 640.0f * 0.5f;
     if (now - speck.cellSince >= speck.cellTime) {
@@ -216,7 +219,7 @@ void LitbusWorldAnihilation::drawKind(Kind& kind) {
     const int there = valueOf(there_);
     const int64_t now = milliseconds();
     for (int i = 0; i < kind.count; ++i) {
-        const Speck& speck = kind.specks[static_cast<size_t>(i)];
+        Speck& speck = kind.specks[static_cast<size_t>(i)];
         if (!speck.used || now - speck.since < 0) continue;
         const int width = picture.canvasWidth() / (speck.cells + 1);
         const float size = speck.size * real(width) * 0.6f * real(engine_.width) / 640.0f;
@@ -224,7 +227,7 @@ void LitbusWorldAnihilation::drawKind(Kind& kind) {
         const float swing = sineOf(static_cast<float>((now - speck.since) * 2) * kPi / 5000.0f) * real(engine_.width * 800 / 8000 / 2) * speck.size;
         const float across = speck.angle + kPi * 0.5f;
         const float x = speck.x - size * 0.5f + cosineOf(across) * swing, y = speck.y - size * 0.5f + sineOf(across) * swing;
-        const uint32_t colour = static_cast<uint32_t>(std::min(255 * there / 255, 255)) << 24 | kWhite;
+        const uint32_t colour = static_cast<uint32_t>(std::min(valueOf(speck.shows) * there / 255, 255)) << 24 | kWhite;
         engine_.canvas->batchRect(picture.params, colour, colour, colour, colour, picture.drawX() + x, picture.drawY() + y, size, size,
                                   real(speck.cell * width), 0.0f, real(width), real(picture.canvasHeight()));
     }
@@ -386,11 +389,9 @@ void LitbusSekizou::sway(Image& image, float period, bool centred) {
 void LitbusSekizou::openWall() {
     take(*ground_, kWall);
     showAs(*ground_, 0, 0, 0);
-    ground_->smooth = false;
     take(*below_, kWallBelow);
     showAs(*below_, 0, 0, 0);
     below_->setPlace2(0, engine_.height);
-    below_->smooth = false;
 }
 
 void LitbusSekizou::main() {
@@ -457,7 +458,7 @@ void LitbusSekizou::main() {
                 if (engine_.screen().opening() && engine_.screen().step < 2) break;
                 goOn();
                 ++state_;
-                break;
+                [[fallthrough]];  // 0x604693 -> 0x6046a6 in the same frame
             case 22:
             case 23:
                 if (ground_->stateNow() == -1) {
@@ -693,7 +694,7 @@ void LitbusHamon::main() {
         }
         if (state > 0 && state % 100 == 1) {
             if (milliseconds() - since < length_ && !cut()) continue;
-            since = milliseconds() + 500;
+            if (state != 301) since = milliseconds() + 500;  // 0x54baa7, 0x54c233; the fourth water goes at once (0x54bfbc -> 0x54bac7)
             state = -1;
         } else if (state == -1) {
             if (milliseconds() - since < 0 && !cut()) continue;
@@ -885,18 +886,15 @@ void LitbusFinalKinniku::main() {
     showAs(*ground, 0, 0, 0);
     showAs(*second, 600, 0, 0);
     slideY(*second, top, 600);
-    second->smooth = true;
     showAs(*tinted, 0, 0, 0);
     dark_.put(255);
     dark_.fall(240);
     showAs(*third, 0, 0, 0);
     third->wait = 240;
     slideY(*third, top, 480);
-    third->smooth = true;
     showAs(*fifth, 0, 0, 0);
     fifth->wait = 240;
     slideY(*fifth, fifth->canvasHeight() * 40 / 448 + top, 480);
-    fifth->smooth = true;
     showAs(*last, 120, 0, 0);
     last->alpha.delay = 660.0f;
     black_.put(255);
@@ -1074,9 +1072,10 @@ void LitbusSaya::main() {
     engine_.screen().showPicture(kSpeckGround, 60);
     drawn_ = true;
     while (screenChanges()) Fiber::yield();
+    // +0xbdc counts 330 frames and then 80 down to nothing, and what comes then has a frame of its own (0x6024d8, 0x602502, 0x602565).
     for (int left = 331; left > 0; --left) Fiber::yield();
     speckAlpha_.fall(60);
-    for (int left = 80; left > 0; --left) Fiber::yield();
+    for (int left = 81; left > 0; --left) Fiber::yield();
     while (++dark_ < kDarkens) Fiber::yield();
     engine_.screen().showPicture(65001, 1);
     do Fiber::yield();

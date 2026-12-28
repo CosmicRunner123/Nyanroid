@@ -1489,7 +1489,13 @@ void ScriptCommands::draw(Context& c, int frames, int param, int kind, int a, in
         }
     }
 
-    if (rules_.datePicture == ScriptRules::DatePicture::LittleBusters) earlyBackground(c);
+    if (rules_.datePicture == ScriptRules::DatePicture::LittleBusters) {  // LITBUS_WIN32.exe 0x5170b0 does no more than this
+        earlyBackground(c);
+        if (s.jumpState == 1) return;
+        if (mask < 0) screen.startDraw(frames, param, kind, a, b, goOn);
+        else screen.startWipe(mask, param, frames, kind, b);
+        return;
+    }
 
     if (rules_.drawCommits) c.records.takeScales();
 

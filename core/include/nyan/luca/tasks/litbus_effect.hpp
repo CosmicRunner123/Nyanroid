@@ -134,7 +134,7 @@ protected:
     void recordPicture(int layer, int number, int picture, int x, int y);
     void clearRecords(int layer, int number);  // 0x48e320
     void recordOnly(int picture);           // [0xee1660]: the first record alone, for what is restored after a jump
-    void drawRecords(int frames);           // 0x4b7200(frames, 0, -1, 0, 0) and the like
+    void drawRecords(int frames, int kind = -1);  // 0x5170b0(frames, kind, -1, -1, -1): DRAW, with the date and the background
     int32_t variable(int number) const;     // 0x44b740
     void setVariable(int number, int32_t value);  // 0x44b960
     int windowTop() const;                  // [0xf5e8e4]: above it no message window

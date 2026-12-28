@@ -636,7 +636,6 @@ void LitbusSceneRoll::beginScene() {
             image.refer(*sheet_);
             image.setSource(right ? 256.0f : 0.0f, real(strip.entry.strip / 2 * 92), right ? 258 : 256, 92);
             showAs(image, 0, 0, 0);
-            image.smooth = true;
         };
         show(*strip.image);
         const int w = static_cast<int>(strip.image->width), h = static_cast<int>(strip.image->height);
@@ -996,7 +995,6 @@ void LitbusLastRoll::changePicture() {
     before_->copyMotion(*shows);
     before_->visible = true;
     before_->fadeOut(kFade);
-    before_->smooth = 1;
     std::swap(shows_[0], shows_[1]);
     if (shows_[0]->visible) shows_[0]->hide();
 }
@@ -1004,7 +1002,6 @@ void LitbusLastRoll::changePicture() {
 void LitbusLastRoll::slideUp(Image& image, int fromMs, int toMs) {
     image.setPlace(0, height - image.canvasHeight());
     slideY(image, 0, framesOf(toMs - fromMs));
-    image.smooth = 1;
 }
 
 void LitbusLastRoll::swingIn(size_t number, double since) {
@@ -1017,7 +1014,6 @@ void LitbusLastRoll::swingIn(size_t number, double since) {
         image.setPlace(swing.x, 966);
         slideY(image, swing.y, 180);
         image.move[0].kind = 2;
-        image.smooth = 1;  // (The exe draws it here, too, while it is still below the screen: it must have meant a fade.)
     }
     if (since >= 3000.0) return;
     const float part = std::fabs(static_cast<float>(std::sin(since * std::numbers::pi / 6000.0)));
@@ -1084,7 +1080,6 @@ void LitbusLastRoll::step() {
             changePicture();
             Image& image = *shows;
             take(image, kPicShows + count_);
-            image.smooth = 1;
             image.setPlace(0, 0);
             showAs(image, 0, 0, 0);
             const int right = width - image.canvasWidth(), bottom = height - image.canvasHeight();

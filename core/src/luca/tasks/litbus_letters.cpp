@@ -462,7 +462,7 @@ void LitbusMojiKm951003::main() {
     for (int state = 0; !jumping(); Fiber::yield()) {
         if (state == 0) {
             if (milliseconds() < since && !hurried()) continue;
-            showAs(*lines[static_cast<size_t>(shown)], 60, 0, 7);
+            showAs(*lines[static_cast<size_t>(shown)], 60, 7, 0);  // 0x555069: +0x666 is 7
             state = 1;
         }
         if (state == 1) {

@@ -35,6 +35,7 @@ public:
 
 private:
     struct Speck {
+        Fader<int> shows;              // the speck itself: 60 frames to come up, 0x55ecaa
         bool used = false;             // +0x78
         int64_t since = 0;             // +0x68
         int64_t cellSince = 0;         // +0x70

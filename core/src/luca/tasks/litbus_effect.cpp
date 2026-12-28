@@ -294,7 +294,9 @@ void LitbusEffect::clearRecords(int layer, int number) {
     ScriptCommands::EarlyScene(script().commands(), script().context()).init(layer, number);
 }
 
-void LitbusEffect::drawRecords(int frames) { engine_.screen().startDraw(frames, 0, -1, 0, 0, false); }
+void LitbusEffect::drawRecords(int frames, int kind) {
+    script().commands().draw(script().context(), frames, 0, kind, -1, -1, -1, false);
+}
 
 int32_t LitbusEffect::variable(int number) const { return script().variable(number); }
 void LitbusEffect::setVariable(int number, int32_t value) { script().setVariable(number, value); }
