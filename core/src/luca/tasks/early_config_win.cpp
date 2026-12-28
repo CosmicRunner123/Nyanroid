@@ -115,7 +115,7 @@ void EarlyConfigWin::frameStartSecond() {
     input.mouseGestures = o.gestures != 0;
     input.swipeSkips = o.skipAll;
     input.swipeDirection = o.dragReversed;
-    input.wheelTurnsPages = o.early78 != 0;
+    input.wheelTurnsPages = o.wheelTurnsPages != 0;
     engine_.input->setOptions(input);
 }
 

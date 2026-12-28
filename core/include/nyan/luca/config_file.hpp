@@ -69,7 +69,7 @@ struct Options {
     int pageUpKey = 1;         // +0x6c / +0x7c
     int wheelUp = 1;           // +0x13c / +0x148: 0 off, 1 message log, 2 rewinds
     int wheelDown = 0;         // +0x140 / +0x14c: 0 off, 1 hides the window, 2 goes on
-    int wheelTurnsPages = 1;   // +0x70 / +0x80: on no page either
+    int wheelTurnsPages = 1;   // +0x70 / +0x80 (LITBUS_WIN32.exe +0x78): on no page either
     int wheelButton = 0;       // +0x160 / +0x16c: 0 off, 1 hides the window, 2 system menu
     int rightClick = 0;        // +0x15c / +0x168: 0 system menu, 1 hides the window
     int bothButtons = 0;       // +0x164 / +0x170: 0 off, 1 switches the language
@@ -96,7 +96,6 @@ struct Options {
     int processPriority = 0;   // +0x9c: of the program, 0 to 2
     int readColourSet = 0;     // +0x64: which list of 20 colours readColour counts in (0x513a70); on no page
     int early24 = 0, early30 = 0, early68 = 0xf;  // kept in the file, nothing reads them
-    int early78 = 0;           // +0x78: swipes with the mouse's wheels (0x4fed80 on); written, but not read back
 
     // ---- config2.dat ----
     int lowResolutionMovies = 0;   // +0x144 / +0x150

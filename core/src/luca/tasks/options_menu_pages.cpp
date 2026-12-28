@@ -486,7 +486,7 @@ void OptionsMenu::frameStartSecond() {
     input.swipeSkips = o.skipAll;
     input.swipeDirection = o.dragReversed;
     // LITBUS_WIN32.exe 0x4feeb0 and the like: a setting of its own, which is off.
-    input.wheelTurnsPages = (optionsRulesFor(engine_.game, 0, 1).earlyForm ? o.early78 : o.wheelTurnsPages) != 0;
+    input.wheelTurnsPages = o.wheelTurnsPages != 0;
     engine_.input->setOptions(input);
 }
 
