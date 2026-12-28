@@ -351,9 +351,9 @@ void gameTaskTests() {
             if (!first.toTitle()) bad("keeps the title from coming", first);
             CHECK(first.noFaults(name + ", left"));
             if (!first.play(script) || !first.goOn()) { bad("can't start again", first); first.toTitle(); continue; }
-            // Two end rolls go with their song, and the made-up one is short and begins again: back to the title from their middle. A page
-            // is closed with a key.
-            if (name.ends_with("::ED02") || name.ends_with("::ED04") || (which == LucaGame::LittleBusters && name.ends_with("::Status"))) {
+            // Two end rolls go with their song, and the made-up one is short and begins again: back to the title from their middle. A maze
+            // without a floor has no way out. A page is closed with a key.
+            if (name.ends_with("::ED02") || name.ends_with("::ED04") || (which == LucaGame::LittleBusters && (name.ends_with("::Status") || name.ends_with("::Lb")))) {
                 luca::Task* const task = first->findTask(names[i]);
                 first.frames(400);
                 if (task == nullptr || !first.open(*task)) bad("isn't there", first);

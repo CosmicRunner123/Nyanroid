@@ -155,7 +155,6 @@ protected:
     void switchOff();
     void quickSave();
     static void waitWhileOpen(const FiberTask& other);
-    void readAheadAnew();
     void lookAhead();
     void playSound(int id);                      // Kanon.exe 0x140154f20 on the system's sounds
     bool restoring();                            // Kanon.exe 0x1414dffcd or 0x1414db449

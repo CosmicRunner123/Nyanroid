@@ -283,6 +283,7 @@ bool Dialog::ask(int newKind, const LanguageStrings& text, int frames, int varia
         start();
     }
     kind = newKind;
+    lower = 0;
     variable_ = variable;
     list.clearPages();
     engine_.input->mouse.forward.used = engine_.input->mouse.back.used = true;
@@ -612,7 +613,7 @@ void Dialog::placeList() {
     Page& page = *list.pageAt(list.page);
     const int height = text().textHeight();
     const ItemSelect::Box buttons = page.bounds();
-    const float y = topOfBox(rules_, kind == kList && engine_.options->choicePlace == 1, !list.pages.empty(), middleY_, height, buttons);
+    const float y = topOfBox(rules_, kind == kList && engine_.options->choicePlace == 1, !list.pages.empty(), middleY_ + lower, height, buttons);
     list.x = middleX_ - buttons.w / 2;
     list.y = static_cast<int>(static_cast<float>(height != 0 ? height + rules_.gap : 0) + y);
     page.place();
@@ -838,7 +839,7 @@ void Dialog::prepareDraw() {
     const bool hasList = !list.pages.empty();
     const int textHeight = text().textHeight();
     boxX_ = middleX_;
-    float y = topOfBox(rules_, kind == kList && engine_.options->choicePlace == 1, hasList, middleY_, textHeight, buttons);
+    float y = topOfBox(rules_, kind == kList && engine_.options->choicePlace == 1, hasList, middleY_ + lower, textHeight, buttons);
     const float length = shadeFade.edgeLength;
     if (length != 0.0f) {
         const float way = fadingOut ? shadeFade.edgeElapsed : length - shadeFade.edgeElapsed;

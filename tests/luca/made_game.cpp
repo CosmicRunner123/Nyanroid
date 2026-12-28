@@ -598,6 +598,8 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         // The rooms of its maze have no walls of their own: each list ends at once.
         for (const auto& lists : {luca::little_busters::kMazeRoomOpenings, luca::little_busters::kMazeRoomWalls})
             for (int i = 0; i < 4; ++i) exe[lists[i]] = Out().f32(-999.0f).data;
+        exe[luca::little_busters::kMazeAgainOrEnd] = Out().wideNul(u"Again\nEnd").data;
+        for (const uint64_t at : luca::little_busters::kMazeAskRewind) exe[at] = Out().wideNul(u"Say").data;
         // The names and colours that Popup puts into its texts, and what InfoSelect asks for a save: pointers.
         constexpr int64_t kWord = 0x500000;
         exe[kWord] = Out().wideNul(u"Say").data;

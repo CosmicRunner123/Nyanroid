@@ -17,10 +17,6 @@ class LittleBustersGames {
 public:
     virtual ~LittleBustersGames() = default;
 
-    // Variable 24005: the table at 0xa65ab0, 20 fighters by 20, `row` from variable 6074 and `column` from 6073. The caller has
-    // looked that both are 0 to 19.
-    virtual int32_t matchTable(int32_t /*row*/, int32_t /*column*/) const { return 0; }
-
     // One of the four pages of the fights is open (0x4388f0 of 0xf99910, 0xfa4b88, 0xf98d68 and 0xfa36d8): no date on the scene.
     virtual bool hidesDate() const { return false; }
 
@@ -42,8 +38,6 @@ public:
     virtual bool partyAhead(Context& /*walker*/, int32_t first, int32_t /*second*/, int32_t /*third*/) { return first != 20; }
     // GMFUNC: H function (0x515190): the rules of the match (litbus_match_rules.hpp).
     virtual void smallGame(Engine& engine, Context& context);
-    // LBFUNC: H function (0x515190).
-    virtual void baseball(Context& /*context*/) {}
 };
 
 }  // namespace nyan::luca

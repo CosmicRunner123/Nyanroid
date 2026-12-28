@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
@@ -451,9 +452,9 @@ int32_t ScriptCommands::gameValue(ScriptVm& vm, int32_t number) {
         case GameValue::RunMode: return s.marks.runMode;
         // LITBUS_WIN32.exe 0x5137e0.
         case GameValue::Three: return 3;
-        case GameValue::MatchTable: return matchValue(vm).value_or(0);
-        case GameValue::MatchVariable: {
-            const std::optional<int32_t> value = matchValue(vm);
+        case GameValue::MazeCell: return mazeCell(vm).value_or(0);
+        case GameValue::MazeState: {
+            const std::optional<int32_t> value = mazeCell(vm);
             return value ? vm.read(6076 + *value) : 0;
         }
         case GameValue::ClearedRoutes: {
@@ -465,11 +466,12 @@ int32_t ScriptCommands::gameValue(ScriptVm& vm, int32_t number) {
     return 0;
 }
 
-// What the battles' table says of the fighters in the variables 6073 and 6074; nothing if one of the two is none of the 20.
-std::optional<int32_t> ScriptCommands::matchValue(ScriptVm& vm) {
-    const int32_t column = vm.read(6073), row = vm.read(6074);
-    if (column < 0 || column >= 20 || row < 0 || row >= 20) return {};
-    return games->matchTable(row, column);
+// Which cell of the maze lies where the player is, by the variables 6073 (x) and 6074 (y); -1 = none, nothing outside of the map.
+std::optional<int32_t> ScriptCommands::mazeCell(ScriptVm& vm) {
+    const int32_t x = vm.read(6073), y = vm.read(6074);
+    if (x < 0 || x >= 20 || y < 0 || y >= 20) return {};
+    const auto* pictures = engine_.images ? dynamic_cast<const LittleBustersPictures*>(engine_.images->ownPictures) : nullptr;
+    return pictures ? pictures->view().cellAt(x, y) : -1;
 }
 
 // Empty in the exes that can be read.

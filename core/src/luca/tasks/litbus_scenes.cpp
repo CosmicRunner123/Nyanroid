@@ -475,6 +475,10 @@ void LitbusBakuha::main() {
     wait();
 }
 
+void LitbusBakuha::fadeAway(int frames) {
+    if (startedWithParents()) there_.fall(frames);
+}
+
 void LitbusBakuha::draw(DrawStep drawStep) {
     if (drawStep != DrawStep::SceneOver || !smoke_) return;
     smoke_->setColor(valueOf(there_), 255, 255, 255);

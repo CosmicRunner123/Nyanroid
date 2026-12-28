@@ -118,6 +118,20 @@ bool Script::blockRead() {
     return flags.isRead(blockEndScript, blockEndNumber);
 }
 
+// Reading ahead begins anew from the script's place, with the answer the cursor stands on. Twice in slot 12.
+void Script::readAheadAnew() {
+    readAheadRestarted = true;  // 0x140bd23aa
+    engine_.loader->cancel();
+    readAhead = context();
+    readAhead.notAtEnd = readAhead.started = true;
+    readAhead.voicesToPass = mayShorten() ? 0 : 3;
+    readAhead.choice.passed = 0;
+    readAhead.choice.lastPassed = {-1, -1, -1};
+    readAheadIsNew = true;      // 0x1414e000d
+    rewindRequest = 0;          // 0x1414dffd0
+    // (0x140593b54 = 0: nothing else in the exe writes or reads it.)
+}
+
 // Kanon.exe 0x1402072a0, CARTAGRA.exe 0x14026c9b0, LUNARiA.exe 0x140204220, AIR.exe (same as Kanon.exe's): which text comes
 // next from where `walker` stands; it runs the script's own commands (jumps, calls, variables) and passes all others. Both
 // values stay as they are when nothing is found. The exe ends with 0x14015a860(script, number), whose answer nobody takes.

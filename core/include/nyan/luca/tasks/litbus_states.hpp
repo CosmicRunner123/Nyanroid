@@ -18,6 +18,7 @@ class ImageRef;
 class LitbusLaser final : public LitbusStateEffect {
 public:
     explicit LitbusLaser(Engine& engine);
+    void onScriptInit() override { end(); }  // 49, 0x49d240
     void startWithMode(int state) override;   // 0x5d4fd0
     void listFiles(FileList& list) override;  // 0x5d4e10
     void filesAhead(OperandReader& in, FileList& list) override;  // 0x5d4f20

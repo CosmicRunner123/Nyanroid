@@ -796,12 +796,10 @@ void SelectWin::begin() {
     script.jumpedBack = false;
     fadeWaitingSign(engine_.app().waitingSign(), engine_.motionRules);
     noteSelected();
-    readAheadAnew();
+    engine_.script().readAheadAnew();
     mode_ = 1;
     list_.start();
 }
-
-void SelectWin::readAheadAnew() { engine_.script().readAheadAnew(); }
 
 // Kanon.exe 0x140214d90 to 0x140214e35 and on to 0x14021517d: the list has decided, the item under the cursor is the answer.
 void SelectWin::takeItem() {
@@ -814,7 +812,7 @@ void SelectWin::takeItem() {
     if (engine_.style->choiceClosesWindow && window.state != MessageWin::kNone) window.close(kFadeFrames, false);
     noteSelected();
     if (whenAnswered) whenAnswered();
-    readAheadAnew();
+    engine_.script().readAheadAnew();
     script.pushUndo();
     script.pushHistory();
     if (whenKept) whenKept();

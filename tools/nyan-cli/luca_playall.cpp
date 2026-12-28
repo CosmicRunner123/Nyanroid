@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/loader_sounds.hpp"
 #include "nyan/luca/script_file.hpp"
+#include "nyan/luca/tasks/litbus_maze.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/script.hpp"
@@ -35,6 +37,7 @@ namespace nyan::cli {
 namespace {
 
 constexpr int kSelect = static_cast<int>(Op::SELECT);
+    static constexpr uint64_t kLongestWalk = 100000;  // frames in the maze without a new cell
 constexpr uint64_t kLongestRound = 30000;  // frames with no command that is new to the run: a loop that a task which isn't there would end
 constexpr uint64_t kGivesUpAfter = 40000;  // frames without another command: longer than any end roll
 
@@ -229,6 +232,61 @@ private:
         for (int i = 0; i < 600 && !choice.notChoosing(); ++i) frame();
     }
 
+    bool mazeLaid() {
+        for (int n = 0; n < 260; ++n)
+            if (engine_->script().variable(maze::kState + n) & 1) return true;
+        return false;
+    }
+
+    // One step through the maze of Little Busters! English Edition: to the cell next to this one that was entered least often, turning
+    // first. A side that let nobody through is a wall.
+    void walkOn() {
+        const auto value = [&](int number) { return engine_->script().variable(number); };
+        const auto walking = [&] {
+            const LitbusLb* maze = LitbusLb::of(*engine_);
+            return maze && maze->startedWithParents() && !engine_->script().context().notAtEnd;
+        };
+        const int floor = value(maze::kFloor), x = value(maze::kX), y = value(maze::kY);
+        if (floor != mazeFloor_) mazeEntered_.clear(), mazeWalls_.clear();
+        mazeFloor_ = floor;
+        int best = -1, least = 0;
+        for (int way = 0; way < 4; ++way) {
+            const auto side = static_cast<size_t>(way);
+            if (mazeWalls_.count({x, y, way})) continue;
+            const int entered = mazeEntered_[{x + maze::kStepX[side], y + maze::kStepY[side]}];
+            if (best < 0 || entered < least) best = way, least = entered;
+        }
+        // The round of the seventh floor: along all its corridors, twice.
+        if (floor == 6 && value(6340) == 1 && value(358) == 0) {
+            static const maze::Tables tables = maze::readTables(*engine_->exe);
+            const maze::Tables::Path& round = tables.paths[0];
+            if (x == round.x[0] && y == round.y[0]) mazeRound_ = 0;
+            const size_t next = mazeRound_ + 1;
+            if (next < round.x.size() && x == round.x[mazeRound_] && y == round.y[mazeRound_]) {
+                for (int way = 0; way < 4; ++way)
+                    if (x + maze::kStepX[static_cast<size_t>(way)] == round.x[next] && y + maze::kStepY[static_cast<size_t>(way)] == round.y[next]) best = way;
+                mazeRound_ = next;
+            }
+        }
+        if (best < 0) {  // what stopped him may have gone
+            mazeWalls_.clear();
+            return;
+        }
+        for (int i = 0; i < 8 && walking() && value(maze::kDirection) != best; ++i) {
+            press(0x27, Key::Right);
+            for (int n = 0; n < 40; ++n) frame();
+        }
+        press(0x26, Key::Up);
+        for (int n = 0; n < 60 && walking() && value(maze::kX) == x && value(maze::kY) == y; ++n) frame();
+        if (value(maze::kX) == x && value(maze::kY) == y) {
+            if (walking()) mazeWalls_.insert({x, y, best});
+            else ++mazeEntered_[{x + maze::kStepX[static_cast<size_t>(best)], y + maze::kStepY[static_cast<size_t>(best)]}];
+        } else {
+            if (++mazeEntered_[{value(maze::kX), value(maze::kY)}] == 1) quietSince_ = newSince_ = frames_;
+        }
+        for (int n = 0; n < 30 && walking(); ++n) frame();
+    }
+
     void run(int number, int place) {
         try {
             toTitle();
@@ -261,6 +319,14 @@ private:
                 for (int i = 0; i < 40; ++i) frame();
                 choose();
                 quietSince_ = frames_;
+                continue;
+            }
+            if (const LitbusLb* maze = LitbusLb::of(*engine_); maze && maze->startedWithParents() && !c.notAtEnd && !engine_->dialog().open()) {
+                engine_->input->keys.setKey(0x11, bit(Key::Ctrl), false);
+                engine_->input->keys.setKey(0x0d, bit(Key::Decide), false);
+                if (!mazeLaid()) return fresh();  // begun behind the commands that lay its cells
+                walkOn();
+                if (frames_ - quietSince_ > kLongestWalk) fail("doesn't find the way through floor " + std::to_string(mazeFloor_));
                 continue;
             }
             // A question ("save now?") is answered, whatever else is open is clicked away.
@@ -318,6 +384,10 @@ private:
     std::set<std::string> told_;
     Place last_, choosing_;
     uint64_t frames_ = 0, quietSince_ = 0;
+    int mazeFloor_ = -1;
+    size_t mazeRound_ = 0;  // so far on the way of kMazePaths
+    std::map<std::pair<int, int>, int> mazeEntered_;
+    std::set<std::tuple<int, int, int>> mazeWalls_;
     int faults_ = 0;
 };
 

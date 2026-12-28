@@ -80,6 +80,8 @@ public:
     // The room of the stairs with all sides closed, 0x5e2700.
     Scene room() const;
 
+    // Which cell lies there, -1 = none.
+    int cellAt(int x, int y) const;
     // 0 outside of the map. 0x5d6260.
     int stateAt(int x, int y) const;
 

@@ -41,6 +41,8 @@
 #include "nyan/luca/tasks/litbus_letters.hpp"
 #include "nyan/luca/tasks/litbus_match.hpp"
 #include "nyan/luca/tasks/litbus_meeting.hpp"
+#include "nyan/luca/tasks/litbus_maze.hpp"
+#include "nyan/luca/tasks/litbus_maze_shows.hpp"
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_sculptures.hpp"
 #include "nyan/luca/tasks/litbus_swing.hpp"
@@ -239,6 +241,12 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusNoise2513>{}, "task::Noise2513");
         own(std::type_identity<LitbusNoise0518>{}, "task::Noise0518");
         own(std::type_identity<LitbusBakuha>{}, "task::Bakuha");
+        own(std::type_identity<LitbusLb>{}, "task::Lb");
+        own(std::type_identity<LitbusLbFloorIO>{}, "task::LbFloorIO");
+        own(std::type_identity<LitbusLbEventMap>{}, "task::LbEventMap");
+        own(std::type_identity<LitbusLbKaifuku>{}, "task::LbKaifuku");
+        own(std::type_identity<LitbusLbGameStart>{}, "task::LbGameStart");
+        own(std::type_identity<LitbusLbGameOver>{}, "task::LbGameOver");
         own(std::type_identity<LitbusKama>{}, "task::Kama");
         own(std::type_identity<LitbusCalender>{}, "task::Calender");
         own(std::type_identity<LitbusMeigen>{}, "task::Meigen");

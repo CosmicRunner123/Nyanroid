@@ -124,6 +124,7 @@ public:
     void main() override;                       // 0x5cf0a0
     void draw(DrawStep step) override;          // 0x5cf6c0
     void onPictureShown() override;             // 0x5cf710
+    void fadeAway(int frames);                  // 0x5cf730: the player walks on in the maze
 
 private:
     ImageList list_;

@@ -189,6 +189,7 @@ private:
 class LitbusChapterEnd final : public LitbusEffect {
 public:
     explicit LitbusChapterEnd(Engine& engine);
+    void onScriptInit() override { end(); }           // 49, 0x49d240
     void prepareDraw() override;                      // 0x55b500
     void onStart() override;                          // 0x55aad0
     void main() override;                             // 0x55ab00

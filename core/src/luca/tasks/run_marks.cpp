@@ -129,9 +129,9 @@ bool Script::maySkipCommands() {
 }
 
 // Kanon.exe 0x1400955d0, CARTAGRA.exe 0x1400ed640, LUNARiA.exe 0x140095270, AIR.exe 0x140095ba0.
-bool Script::rewindBegins() {
+bool Script::rewindBegins(bool mindTasks) {
     if (!startedWithParents() || !scriptShows(engine_)) return false;
-    if (mayShorten() || engine_.tasks->anyTask(TaskRule::NoRewinding)) return false;
+    if (mayShorten() || (mindTasks && engine_.tasks->anyTask(TaskRule::NoRewinding))) return false;
     const Keys& keys = engine_.input->keys;
     const bool asked = keys.isPressed(Action::RewindWhileHeld) || keys.isPressedAlone(Action::RewindOnce) || marks.rewindMode == 1 ||
                        (rules().fastestKeyBeginsRewind && keys.isPressed(Action::FastestRewindWhileHeld));

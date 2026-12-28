@@ -101,7 +101,21 @@ constexpr ExeTable kSculptureChances{0x7a91c0, "i", 4};
 constexpr ExeTable kResultHeights{0x7a92d4, "i", 24};         // five for each result, four for the last
 
 // ---- the maze
-constexpr ExeTable kMazeGrounds{0x7b8da8, "i", 64};          // picture for a cell and what is open around it. By 0x5dad10
+constexpr ExeTable kMazeGrounds{0x7b8da8, "i", 96};          // picture for a cell and what is open around it, the last 16 are kMazeBadgeOfFloor. By 0x5dad10
+constexpr ExeTable kMazeBadgeOfFloor{0x7b8ee8, "i", 16};     // a floor's row of the next. By 0x5d74e0
+constexpr ExeTable kMazeBadges{0x80beb0, "hhhh", 8};         // the four sheets of cells: x, y, w, h
+constexpr ExeTable kMazeHearts{0x80bea0, "hhhh", 2};         // empty, full. By 0x5da5e0
+constexpr ExeTable kMazeSheet{0x80bee8, "hhhh", 39};         // stairs by kind from 1 on, 3 the arrow by direction, 7 the cells by their open sides. By 0x5da870
+constexpr ExeTable kMazeSomething{0x80bba8, "hhhh", 1};
+// The way past the two marks of floor 8, a cell for each step: y and x of the first way, then of the second. By LBFUNC, 0x515190
+constexpr ExeTable kMazePaths[4] = {{0x79b1bc, "b", 37}, {0x79b1e4, "b", 37}, {0x79b20c, "b", 37}, {0x79b234, "b", 37}};
+constexpr ExeTable kMazeFloorSigns{0x80c020, "hhhh", 8};     // the sign of a floor in its picture. By 0x5dd4b0
+constexpr ExeTable kMazeOverLetters{0x80c060, "hhhh", 8};    // by 0x5de410
+constexpr ExeTable kMazeStartLetters{0x80c0a0, "hhhh", 9};   // by 0x5e0550
+constexpr ExeTable kMazeFloorWays{0x897b00, "iiii", 4};      // the way of a floor's picture, by the floor & 3: 0x5dd4b0
+constexpr ExeTable kMazeFloorZooms{0x897ae0, "ff", 4};
+constexpr uint64_t kMazeAgainOrEnd = 0x7b9308;               // the two rows of the question at the end, 0x5de410
+constexpr uint64_t kMazeAskRewind[2] = {0x7b8d30, 0x7b8d18};
 constexpr ExeTable kMazeOrder{0x7b9640, "ii", 64};           // four directions of sixteen dx, dy. By 0x5e2940
 constexpr ExeTable kMazeCells{0x8976d0, "i", 260};           // x + 20 y of cell n. By 0x5d6a00
 constexpr ExeTable kMazeWalls{0x76a2e0, "i", 16};            // where the rectangles for the open sides 0..15 are, 0 = none. By 0x5e1da0

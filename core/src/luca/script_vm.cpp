@@ -452,7 +452,7 @@ GameValueRules GameValueRules::cartagra() { return {}; }
 GameValueRules GameValueRules::lunaria() { return {GameValue::PageRestored, GameValue::None}; }
 GameValueRules GameValueRules::air() { return {}; }
 GameValueRules GameValueRules::littleBusters() {  // LITBUS_WIN32.exe 0x5137e0
-    return {GameValue::MatchVariable, GameValue::None, GameValue::Three, GameValue::MatchTable};
+    return {GameValue::MazeState, GameValue::None, GameValue::Three, GameValue::MazeCell};
 }
 
 // Fitted, not checked in LOOPERS.exe: its one script that reads 24006 leaves a sound out when it is set, right after the

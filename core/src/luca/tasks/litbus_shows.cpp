@@ -330,7 +330,6 @@ void LitbusSekizou::startWithMode(int state) {
         if (state == 23) state_ = state;
         return;
     }
-    if (state == 30) clearHurry();
     state_ = keptState_ = state;
     start();
     if (state == 10 || state == 20 || state == 30) hold();
@@ -1078,6 +1077,12 @@ void LitbusSaya::onStart() {
     drawn_ = false;
     ring_ = {};
     dark_ = 0;
+}
+
+// The jump comes from a black scene.
+void LitbusSaya::onScriptInit() {
+    recordOnly(65001);
+    end();
 }
 
 void LitbusSaya::main() {

@@ -521,7 +521,7 @@ private:
     void earlyMovie(Context& c);
 
     Script& script() const;
-    std::optional<int32_t> matchValue(ScriptVm& vm);
+    std::optional<int32_t> mazeCell(ScriptVm& vm);
     // MESSAGE's parts, see commands_flow.cpp.
     bool messageMayBegin(Context& c, const ShownText& text, int32_t& voice, int32_t& sounding);
     void messageBegins(Context& c, ShownText& text, const MessageMarks& before, int32_t voice, int32_t sounding);
@@ -738,7 +738,9 @@ public:
     bool mayShorten();        // skipA: 0x140094f70 / 0x1400ece30
     bool maySkipScene();      // skipB: 0x140095210 / 0x1400ed1c0
     bool maySkipCommands();   // skipC: 0x1400953d0 / 0x1400ed390
-    bool rewindBegins();      // 0x1400955d0 / 0x1400ed640
+    void readAheadAnew();     // at a choice: what comes behind the answer under the cursor is read ahead
+    // `mindTasks`: not while a task forbids it (TaskRule::NoRewinding); only LITBUS_WIN32.exe 0x42ed00 can be asked without.
+    bool rewindBegins(bool mindTasks = true);  // 0x1400955d0 / 0x1400ed640
     bool rewindGoesOn();      // 0x140095700 / 0x1400ed780
     void updateRunMarks();    // once a frame: 0x140095770 / 0x1400ed880
     bool hurries();           // skips or rewinds right now, for RunMarks::hurrying: 0x140095b00 / 0x1400edbd0
