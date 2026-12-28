@@ -19,6 +19,22 @@ void litbusEffectsTests() {
     CHECK_EQ(LitbusEffect::framesOf(1000), 60);
     CHECK_EQ(LitbusEffect::framesOf(16), 0);
     CHECK_EQ(LitbusEffect::framesOf(-1010), -60);
+
+    // 0x432f40: a plain colour goes from all it holds, also from the middle of its fall; not while it waits to rise.
+    Fader<int> colour;
+    colour.leave(10);
+    CHECK(colour.state == Fader<int>::Off);
+    colour.state = Fader<int>::Rising, colour.delay = 5.0f;
+    colour.leave(10);
+    CHECK(colour.state == Fader<int>::Rising);
+    colour.delay = 0.0f;
+    colour.leave(10);
+    CHECK(colour.state == Fader<int>::Falling && colour.edgeLength == 10.0f && colour.edgeElapsed == 0.0f);
+    colour.edgeElapsed = 4.0f;
+    colour.leave(-1);  // the length it has
+    CHECK(colour.state == Fader<int>::Falling && colour.edgeLength == 10.0f && colour.edgeElapsed == 0.0f);
+    colour.leave(0);
+    CHECK(colour.state == Fader<int>::Off);
 }
 
 }  // namespace luca_tests

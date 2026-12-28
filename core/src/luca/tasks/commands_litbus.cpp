@@ -64,6 +64,11 @@ struct Walk {
     Context copy;
 };
 
+// 0x48a6d0, 0x48aab0: whether the script pauses before what comes next while the text runs on. At its end nothing pauses it.
+bool pausesBefore(int command, std::initializer_list<Op> goesOn) {
+    return command != Walk::kStopped && std::none_of(goesOn.begin(), goesOn.end(), [&](Op o) { return command == op(o); });
+}
+
 bool isAnyOf(int command, std::initializer_list<Op> list) {
     return std::any_of(list.begin(), list.end(), [&](Op o) { return command == op(o); });
 }
@@ -356,7 +361,7 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
             return true;
         }
         case Op::SHAKE: {
-            if (busy) return waitOn();
+            if (busy) return again();  // 0x48afb7, to 0x48a44f
             const int group = in.s8(), index = in.s8(), length = in.i16(), swings = in.i16(), x = in.i16(), y = in.i16(), now = in.s8();
             const PictureRecord* record = recordOf(group, index);
             if (group >= 0 && group < 5 && record != nullptr && record->picture == 0) return true;
@@ -444,7 +449,7 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
             if (now == 0) {
                 swing(c, group, index, periodX << 8 | periodY, a, b, d, e, sine);
             } else if (group < 0 && layerOf(index) != nullptr) {
-                screen.layer(index).scale.setQuake(periodX, 1.0f, now, runs, 0.0f, 0.0f);  // 0x4859b0
+                screen.layer(index).scale.setQuake(periodX, static_cast<float>(d) / 100.0f, now, runs, 0.0f, 0.0f);  // 0x48b7f1
             }
             return true;
         }
@@ -544,14 +549,14 @@ void ScriptCommands::earlyDraw(Context& c) {
         c.repeat();
         return;
     }
-    if (c.olderText >= 0) {
+    if (!wipes && c.olderText >= 0) {  // 0x48a653, which WIPE (0x48a78b) has not
         c.machine().readFlags.mark(c.scriptNumber(), c.olderText);
         c.olderText = -1;
     }
     draw(c, frames, 0, kind, a, b, wipes ? std::max(mask, 0) : -1, false);
     if (!s.mayShorten()) {
         c.running = false;
-    } else if (!isAnyOf(Walk(c).next(), {Op::MESSAGE, Op::LOG_BEGIN, Op::WAIT})) {
+    } else if (pausesBefore(Walk(c).next(), {Op::MESSAGE, Op::LOG_BEGIN, Op::WAIT})) {
         c.running = false;
     }
     if (c.textPending) {
@@ -582,12 +587,10 @@ void ScriptCommands::earlyWait(Context& c) {
     if ((screen.busy() && !screen.takenOver()) || engine_.messageWin().window.fadesOut()) return waitOn();
     if ((flags & 2) != 0 && s.mayShorten()) return;
     const bool pending = screen.anythingPending();
-    for (int i = 0; i < perGroup(); ++i) {
-        Image& face = screen.picture(screen.facesGroup(), i);
-        if (face.asked.picture == 0 && face.drawWaits()) {
-            face.apply();
-            c.running = false;
-        }
+    // 0x48a9ce: 0x44fe50 also counts the picture and the INIT that wait.
+    if (Image& face = screen.picture(screen.facesGroup(), 0); face.drawWaits()) {
+        face.apply();
+        c.running = false;
     }
     const auto drawPending = [&] {
         if (!pending) return;
@@ -605,7 +608,7 @@ void ScriptCommands::earlyWait(Context& c) {
             c.running = false;
         }
     }
-    if (s.marks.skipping && !s.restoringOrLoaded() && !isAnyOf(Walk(c).next(), {Op::MESSAGE, Op::LOG_BEGIN})) c.running = false;
+    if (s.mayShorten() && !s.restoringOrLoaded() && pausesBefore(Walk(c).next(), {Op::MESSAGE, Op::LOG_BEGIN})) c.running = false;  // 0x48aa78
     s.context().leaveText();
     if ((flags & 2) == 0) s.marks.goOnAnswer = 0;
 }
@@ -1071,9 +1074,9 @@ void ScriptCommands::earlySound(Context& c) {
             const int32_t mode = in.s8(2) == 2 ? 2 : 0;
             int32_t volume = in.u8(255);
             const bool cross = in.s8() != 0;
-            Walk walk(c);
-            for (int next = walk.next(); next == op(Op::VOLUME); next = walk.next()) {
-                OperandReader& then = walk.copy.operands();
+            Context ahead = Context::light(c);  // 0x48cbe6: right behind it, not past the machine's own commands
+            while (ahead.fetch() == op(Op::VOLUME)) {
+                OperandReader& then = ahead.operands();
                 const int32_t target = then.s8(), channel = then.s8(), level = then.u8(), length = then.i16();
                 if (target == 0 && channel == 0 && length == 0) volume = level;
             }
@@ -1165,7 +1168,10 @@ void ScriptCommands::earlySound(Context& c) {
                     sounds.effects[static_cast<size_t>(i)].volume.fadeTo(volume, frames);
                 }
             }
-            if (!jumps) c.running = Walk(c).next() == op(Op::VOLUME);
+            if (!jumps) {  // 0x48d74d
+                Context ahead = Context::light(c);
+                c.running = ahead.fetch() == op(Op::VOLUME);
+            }
             return;
         }
         case Op::KOEP: {  // I channel (0: a free one, below 0: the variable of that number), D id (0: stops, below 0: waits)
@@ -1271,11 +1277,11 @@ void ScriptCommands::earlyEffect(Context& c) {
             bool once = mode == 1;
             c.running = false;
             uint32_t taken = picked;
-            Walk walk(c);
+            Context ahead = Context::light(c);
             for (;;) {
-                const int next = walk.next();
+                const int next = ahead.fetch();  // 0x48d1a8: the machine's own commands end it, too
                 if (next == op(Op::SE)) {
-                    OperandReader& then = walk.copy.operands();
+                    OperandReader& then = ahead.operands();
                     int32_t other = then.s8();
                     const int32_t otherId = then.i32(), otherMode = then.s8();
                     if (other < 0 && id > 0) other = pick(taken);

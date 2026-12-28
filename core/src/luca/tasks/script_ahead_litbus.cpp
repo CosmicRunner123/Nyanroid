@@ -39,7 +39,7 @@ bool Script::earlyPassGame(Context& walker, bool forFiles) {
         walker.operands() = operands;
         return false;
     }
-    if (is(command, Op::BATTLE)) return forFiles && commands_.games->battleAhead(walker);
+    if (is(command, Op::BATTLE)) return !forFiles || commands_.games->battleAhead(walker);  // 0x5173f6
     if (is(command, Op::PT)) {
         std::array<int32_t, 3> values{};
         for (int32_t& value : values) value = walker.value();
@@ -74,7 +74,7 @@ bool Script::earlyAskForCommand(Context& walker) {
             if (face > 0) loader.queue(FileKind::Images, face);
             return true;
         }
-        case Op::SCALE: return true;  // it tells nothing about files
+        case Op::SCALE: case Op::IMAGEUPDATE: return true;  // 0x4911c0: they tell nothing about files
         default: return false;
     }
 }

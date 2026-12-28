@@ -120,6 +120,65 @@ void stopTests(LucaGame which) {
     CHECK(layer.scale.vibration == 0.0f);
 }
 
+// LITBUS_WIN32.exe's own: what comes right behind a sound decides whether the script goes on in the same frame, and the machine's own
+// commands count (0x48d1a8, 0x48d74d, but not behind the music, 0x48cdff); the sixth number of SCALECOSSIN is the size of a quake in
+// hundredths (0x48b7f1); a look for voices ends at a BATTLE (0x5173f6).
+void earlyCommandTests() {
+    {
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.code.add(Op::SE, Out().u8(3).i32(200001).u8(2).u8(255).u8(0).i16(0));
+        s.code.set(6001, 1);
+        s.code.add(Op::VOLUME, Out().u8(1).u8(3).u8(100).i16(0));
+        s.code.set(6001, 2);
+        s.code.add(Op::VOLUME, Out().u8(1).u8(3).u8(90).i16(0));
+        s.code.add(Op::VOLUME, Out().u8(1).u8(3).u8(80).i16(0));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->messageShown());
+        bool afterSound = false, afterVolume = false, between = false;
+        s.play->eachFrame = [&] {
+            const luca::SoundRecord& record = s.engine().scriptSounds().effects[3];
+            const int step = s.engine().script().variable(6001);
+            const float volume = record.volume.value * 255.0f;
+            afterSound = afterSound || (record.id == 200001 && step == 0);
+            afterVolume = afterVolume || (step == 1 && volume < 101.0f);
+            between = between || (step == 2 && volume > 89.0f && volume < 91.0f);
+        };
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        s.play->eachFrame = nullptr;
+        CHECK(afterSound);
+        CHECK(afterVolume);
+        CHECK(!between);  // one VOLUME behind the other
+    }
+    {
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.code.add(Op::SCALECOSSIN, Out().u8(-1).u8(0).u8(3).u8(0).i16(60).i16(0).i16(0).i16(0).i16(7).i16(0).i16(0));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        CHECK(s.engine().screen().layer(0).scale.quakeScale == 0.07f);
+    }
+    {
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.code.message("In front of the fight.");
+        s.code.add(Op::BATTLE, Out().i16(0));
+        s.code.message("Behind it.", 7);
+        s.begin();
+        CHECK(s.play->messageShown());
+        s.play->eachFrame = [&] { s.engine().script().readAhead.started = false; };
+        s.engine().loader->dropUnused();
+        s.engine().script().askForVoices(s.context());
+        s.play->frames(30);
+        s.play->eachFrame = nullptr;
+        CHECK(!s.engine().loader->loaded(luca::FileKind::Voices, 7));
+    }
+}
+
 // A picture is pushed in from above or below: the text over the scene moves with it as the parts do.
 void pushTests(LucaGame which) {
     MadeGame game(which);
@@ -252,6 +311,7 @@ void gameScriptTests() {
         voiceAheadTests(which);
         vibrationTests(which);
         stopTests(which);
+        if (which == LucaGame::LittleBusters) earlyCommandTests();
         pushTests(which);
         readByPictureTests(which);
         recordsOnlyTests(which);
