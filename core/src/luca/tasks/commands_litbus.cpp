@@ -164,7 +164,13 @@ void ScriptCommands::earlyCommand(Context& c) {
 bool ScriptCommands::earlyGameCommand(Context& c) {
     Script& s = script();
     switch (static_cast<Op>(c.command())) {
-        case Op::BTFUNC: games->battleFunction(c); return true;
+        case Op::BTFUNC: {
+            OperandReader words = c.operands();
+            words.i16();
+            const int function = words.i16();
+            if (!battleWords.read(function, words)) games->battleFunction(c);
+            return true;
+        }
         case Op::BATTLE:
             c.running = false;
             games->battle(c);

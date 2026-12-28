@@ -40,6 +40,7 @@ constexpr int kCoverPicture = 0xfdee;       // the solid the cover is drawn with
 constexpr int kWhiteCover = 0xfde8;         // AIR.exe: the solid for its white film
 constexpr uint64_t kCancelKeys = 0x4000800004000;  // B, Esc, X
 constexpr uint64_t kDecideKey = 0x2000;            // Enter, pad A
+constexpr uint64_t kEarlyDecideKeys = 0x200002000;  // and Space: LITBUS_WIN32.exe 0x50e56a
 constexpr int kEnd = 0x19;                  // the script's END
 constexpr int kPassedOver = 0x7a;           // a command the look-ahead at the film's end passes over
 
@@ -484,7 +485,7 @@ void Movie::followInput() {
         if (goOnSkips_) script.setRunMode(RunMarks::kNextWhole);  // 0x14008bdc0; nothing sets +0x56a8
         return;
     }
-    const bool decide = goOnSkips_ ? input.keys.isPressed(Action::GoOn) : input.keys.isPressed(kDecideKey);
+    const bool decide = goOnSkips_ ? input.keys.isPressed(Action::GoOn) : input.keys.isPressed(rules_.early ? kEarlyDecideKeys : kDecideKey);
     if (decide || input.pointers.tapped(0)) {
         bool may = true;
         const bool everybody = rules_.early ? kind == 2 : kind == 4 || kind == 5;

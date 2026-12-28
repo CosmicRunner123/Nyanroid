@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/battle_words.hpp"
 #include "nyan/luca/context.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/frame_clock.hpp"
@@ -495,6 +496,7 @@ public:
 
     // Its games. Whoever has a real one puts it here before the first frame.
     std::unique_ptr<LittleBustersGames> games;
+    BattleWords battleWords;  // BTFUNC 0 and 1; the page Status has them read when the engine starts
 
 private:
     // The whole of its switch, for command() (ScriptRules::earlyCommands), and its parts.

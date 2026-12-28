@@ -254,7 +254,8 @@ add_library(nyan_core STATIC
   src/luca/tasks/early_bgm_select.cpp
   src/luca/tasks/early_config_win.cpp src/luca/tasks/early_config_win_page.cpp
   src/luca/tasks/early_config_win_rows.cpp src/luca/tasks/early_gallery.cpp src/luca/tasks/early_keywords.cpp
-  src/luca/tasks/early_music.cpp
+  src/luca/tasks/early_music.cpp src/luca/tasks/early_status.cpp
+  src/luca/battle_words.cpp
   src/luca/tasks/extra_base.cpp
   src/luca/tasks/back_to_title.cpp
   src/luca/tasks/log_voice.cpp
