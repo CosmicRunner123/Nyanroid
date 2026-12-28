@@ -595,11 +595,14 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         // The rooms of its maze have no walls of their own: each list ends at once.
         for (const auto& lists : {luca::little_busters::kMazeRoomOpenings, luca::little_busters::kMazeRoomWalls})
             for (int i = 0; i < 4; ++i) exe[lists[i]] = Out().f32(-999.0f).data;
-        // The names and colours that Popup puts into its texts: pointers.
+        // The names and colours that Popup puts into its texts, and the battle's things and what is said of them: pointers.
         constexpr int64_t kWord = 0x500000;
         exe[kWord] = Out().wideNul(u"Say").data;
-        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7a5a98, 8}})
+        for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7697f0, 274}, std::pair{0x769c38, 274}, std::pair{0x7a5a98, 8}})
             for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(kWord).data;
+        // The portraits of the battles' pages, by person: a picture that there is.
+        for (const auto& [table, count] : {std::pair{0x769404, 15}, std::pair{0x7a5ac8, 14}, std::pair{0x7a5ed8, 14}, std::pair{0x7a5f10, 14}})
+            for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(700).data;
         return;
     }
     // The options' texts (options_rows.cpp): a choice without one can't be chosen.
