@@ -294,6 +294,7 @@ void LitbusSculptures::openPictures() {
     scoreBoard_ = &board_.add(timeBoard);
     digitTens_ = &open(board_, kDigits);
     digitOnes_ = &open(board_, kDigits);
+    pieces_.updates = false;  // the task's own array of pictures, in no list (0x58b4e0): only what draws them moves them on
     for (int i = 0; i < kPlaces; ++i) {
         PlaceOf& place = places_[static_cast<size_t>(i)];
         place.body = &open(things_, kBody);
