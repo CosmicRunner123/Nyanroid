@@ -35,7 +35,7 @@ namespace nyan::cli {
 namespace {
 
 constexpr int kSelect = static_cast<int>(Op::SELECT);
-constexpr uint64_t kLongestRun = 100000;   // frames of one run: a loop that a task which isn't there would end
+constexpr uint64_t kLongestRound = 30000;  // frames with no command that is new to the run: a loop that a task which isn't there would end
 constexpr uint64_t kGivesUpAfter = 40000;  // frames without another command: longer than any end roll
 
 struct Settings {
@@ -164,6 +164,7 @@ private:
         last_ = {c.scriptNumber(), c.position};
         quietSince_ = frames_;
         reached_[last_.script].insert(last_.at);
+        if (thisRun_.insert({last_.script, last_.at}).second) newSince_ = frames_;
         if (c.command() == static_cast<int>(Op::SELECT)) choosing_ = last_;
     }
 
@@ -244,8 +245,8 @@ private:
     // Goes on until the script is over, another one begins, or nothing happens any more.
     void follow(int number) {
         quietSince_ = frames_;
-        const uint64_t began = frames_;
-        int around = 0;
+        thisRun_.clear();
+        newSince_ = frames_;
         bool told = false, sceneBefore = false;
         std::optional<std::chrono::steady_clock::time_point> filmSince;
         while (!host_->over) {
@@ -289,8 +290,8 @@ private:
                 report("no progress for " + std::to_string(quiet) + " frames: " + engine_->whatRuns().substr(0, 400));
             }
             // One that is known to go round isn't waited for so long again.
-            if (!set_.story && endless_.count(last_.script) && ++around > (last_.script == number ? 10000 : 1500)) return fresh();
-            if (!set_.story && frames_ - began > kLongestRun) {
+            if (!set_.story && endless_.count(last_.script) && frames_ - newSince_ > 1500) return fresh();
+            if (!set_.story && frames_ - newSince_ > kLongestRound) {
                 endless_.insert(last_.script);
                 fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at));
             }
@@ -311,6 +312,8 @@ private:
     std::unique_ptr<luca::Engine> engine_;
     std::map<int, std::vector<int>> commands_;
     std::map<int, std::set<int>> reached_;
+    std::set<std::pair<int, int>> thisRun_;
+    uint64_t newSince_ = 0;
     std::map<Place, std::vector<int>> taken_;
     std::set<std::string> told_;
     Place last_, choosing_;
