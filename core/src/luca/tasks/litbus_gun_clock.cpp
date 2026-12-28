@@ -597,7 +597,7 @@ bool LitbusGunClock::onContinue() {
             run_ = 3;
             [[fallthrough]];
         case 3:
-            if (screen.opening() && !screen.transition.running) return true;
+            if (screen.opening()) return true;  // 0x5e883a: until the dark stands, not only until it begins
             playSound(0x31343);
             until_ = milliseconds() + 300;
             run_ = 4;
