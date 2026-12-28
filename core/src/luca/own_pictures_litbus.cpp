@@ -177,7 +177,7 @@ MazeView::Scene LittleBustersPictures::pictureScene(const MazeView& view, int pi
 void LittleBustersPictures::draw(const MazeView::Scene& scene, RenderPicture& into) {
     Services& services = impl_->services;
     if (!impl_->walls) services.textures->openNow(impl_->walls, kMazePicture);
-    into.setDepth(2);
+    into.setDepth(static_cast<int>(Depth::Less));
     into.begin();
     if (!scene.quads.empty() && impl_->walls) {
         Canvas& canvas = *services.canvas;
