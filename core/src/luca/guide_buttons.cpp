@@ -211,8 +211,18 @@ GuideStyle guideStyleFor(LucaGame game) {
             s.box = {0xffc8785f, 0xffc8785f};
             s.greyBox = {0x50c8785f, 0x50c8785f};
             break;
+        case LucaGame::LittleBusters:  // 0x4d0730; the height is 0xf5e91c, that of the touched place above it +0xfc
+            s.box = {0xffb9b9b9, 0xffa0a0a0};
+            s.text = 0xff000000;
+            s.greyBox = {0x50b9b9b9, 0x50a0a0a0};
+            s.greyText = {0x3c000000, 0x3c000000, 0};
+            s.highlight = 0xffffffff;
+            s.lineHeight = 28;
+            s.down = 0;
+            s.touchAbove = 10;
+            s.size = {24, 20, 24};
+            break;
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return s;
@@ -231,8 +241,8 @@ GuideRules guideRulesFor(LucaGame game) {
         case LucaGame::Loopers:
         case LucaGame::Air:
         case LucaGame::Lunaria:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
+        case LucaGame::LittleBusters: r.laterFunctionKeys = r.early = r.zeroDelayIsLong = true; break;
     }
     return r;
 }
@@ -497,7 +507,7 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
         // TODO: SummerPocketsRB.exe and LOOPERS.exe surely have it, too; where the texts lie is only in the encrypted code.
         case LucaGame::SummerPocketsRB:
         case LucaGame::Loopers:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // it has no such hook
         case LucaGame::Unknown: return {};
     }
     return [english = utf16Of(exe.string(english)), chinese = utf16Of(exe.string(chinese))](
@@ -512,6 +522,7 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
 
 int GuideButtons::extent(int language) const {
     if (language < 0) language = static_cast<int>(services_.language);
+    if (rules.early) return earlyExtent(language);
     if (entries_.empty()) return static_cast<int>(place.x.value());
     const TextFont* f = font(language);
     const int pads = style.rightPad[at(language)] + style.leftPad[at(language)];
@@ -559,6 +570,7 @@ void GuideButtons::drawText(const TextFont* font, float x, float y, int language
 }
 
 void GuideButtons::draw(int alpha) {
+    if (rules.early) return drawEarly(alpha);
     Canvas& canvas = *services_.canvas;
     const int current = static_cast<int>(services_.language), screenWidth = services_.width, screenHeight = services_.height;
     const int pads = style.leftPad[at(current)] + style.rightPad[at(current)];
@@ -732,6 +744,123 @@ void GuideButtons::draw(int alpha) {
         else if (side_ == kRight)
             x = noPicture ? start + iconWidth : start;
         if (!mayLeaveScreen) canvas.clipShape(0, 0, 0, 0, 0);
+        e.updated = false;
+    }
+}
+
+// ---- The older row -----------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr int kEarlyTextGap = 8, kEarlyBehind = 4;  // between picture and text, and behind the text
+constexpr int kEarlyOverhang = 6;                   // what the end of a row is told short
+
+// Cells of the key sheet: LITBUS_WIN32.exe 0x7e1800 with what 0x42e090 changes on a PC. They are those of the others, but F1 to F8
+// stand a pixel lower.
+Cell earlyCell(const Picture& picture) {
+    Cell c = picture.cell;
+    if (picture.keys >= bit(Key::F1) && picture.keys <= bit(Key::F8)) ++c.y;
+    return c;
+}
+
+// 0x4a0e50: the colour changes, its alpha stays.
+uint32_t mixed(uint32_t color, uint32_t over) {
+    const uint32_t a = over >> 24;
+    uint32_t out = color & 0xff000000;
+    for (int s = 0; s < 24; s += 8) out |= ((over >> s & 0xff) * a + (color >> s & 0xff) * (0xff - a)) / 0xff << s;
+    return out;
+}
+
+}  // namespace
+
+// LITBUS_WIN32.exe 0x4d1200. A key among those of 0x4d17a0 alone (the arrows) counts as cell 0, 24 wide, and so does
+// the key for deciding.
+int GuideButtons::earlyExtent(int language) const {
+    const int half = size_[at(language)] / 2;
+    int x = static_cast<int>(shift.x.value() + place.x.value()) + (side_ == kRight ? 7 : side_ == kLeft ? 5 : 0);
+    for (const Entry& e : entries_) {
+        const Picture* const picture = pictureOf(e.keys, rules);
+        const uint64_t arrows = bits(Key::Up, Key::Down, Key::Left, Key::Right);
+        const int icon = picture == nullptr || (e.keys & arrows) != 0 || e.keys == bit(Key::Decide) ? kNothing.width : picture->cell.width;
+        const int width = icon + kEarlyTextGap + kEarlyBehind + measured(font(language), e.texts[at(languageWithText(e.texts, language))], language);
+        x += side_ == kRight ? -(half + width) : side_ == kLeft ? half + width : 0;
+    }
+    return x - kEarlyOverhang;
+}
+
+// LITBUS_WIN32.exe 0x4d17a0. (Its first pictures are those of a pad's buttons; on a PC the keyboard's take their place, which is what
+// remains here.)
+void GuideButtons::drawEarly(int alpha) {
+    Canvas& canvas = *services_.canvas;
+    const int language = static_cast<int>(services_.language);
+    const int half = size_[at(language)] / 2;
+    const TextFont* const f = font(language);
+    int x = static_cast<int>(shift.x.value() + place.x.value()) + (side_ == kRight ? 7 : side_ == kLeft ? 5 : 0);
+    const int y = static_cast<int>(shift.y.value() + place.y.value());
+    for (Entry& e : entries_) {
+        if (e.state == kHidden) continue;
+        const bool grey = e.state == kGrey;
+        std::array<uint32_t, 2> box = grey ? greyBox_ : box_;
+        const uint32_t ink = dimmed(grey ? greyText_[0] : text_[0], alpha);
+        if (0.0f < e.glow) {
+            const float blink = static_cast<float>(static_cast<int>(e.glow) & 4) * 0.25f;
+            const uint32_t over = withAlpha(highlight, static_cast<uint32_t>(static_cast<int>(blink * 127.0f + 128.0f)));
+            for (uint32_t& c : box) c = mixed(c, over);
+            e.glow = std::max(e.glow - 1.0f, 0.0f);  // by frames, however long they take
+        }
+        if (e.glow < 0.0f) box = {highlight, highlight};
+
+        canvas.clipRect(0, y - 4, services_.width, lineHeight_ + 4);
+        const Picture* const picture = pictureOf(e.keys, rules);
+        const Cell cell = picture != nullptr ? earlyCell(*picture) : kNothing;
+        const std::u16string& text = e.texts[at(languageWithText(e.texts, language))];
+        const int icon = cell.width + kEarlyTextGap;
+        int width = icon + kEarlyBehind + measured(f, text, language);
+        if (e.keys == kLeftAndRight) width += cell.width;
+        const bool atEdge = x == services_.width;
+        if (side_ == kRight) x -= half + width;
+
+        // -- the box, 0x431030 and 0x431210
+        const uint32_t strength = box[0] >> 24;
+        const auto drawPart = [&](int part, uint32_t top, uint32_t bottom) {
+            services_.parts->earlyFrame(Parts::EarlyFrame::Round4, part, static_cast<float>(x - 2), static_cast<float>(y + 1), width + 4,
+                                        lineHeight_ - 4, {top, top, bottom, bottom});
+        };
+        const uint32_t shadow = dimmed(std::min(strength * 0x3c / 0xff, 0xffu) << 24, alpha);
+        const uint32_t shine = dimmed(std::min(strength * 200 / 0xff, 0xffu) << 24 | 0xffffff, alpha);
+        drawPart(3, shadow, shadow);
+        drawPart(1, dimmed(box[0], alpha), dimmed(box[1], alpha));
+        drawPart(2, shine, shine);
+
+        // -- the picture
+        const uint32_t weak = (ink >> 24) * 0x46 / 100;
+        const auto drawCap = [&](const Cell& c) {
+            const float px = static_cast<float>(x), py = static_cast<float>(y + 3);
+            for (const Cell& s : {kShadow, kWideShadow})
+                if (s.width == c.width) drawKey(services_, true, icons_, s, px, py, weak);
+            drawKey(services_, true, icons_, c, px, py, ink >> 24);
+        };
+        if (picture != nullptr && e.keys != bit(Key::M)) {
+            drawCap(cell);
+            if (e.keys == kLeftAndRight) {
+                x += cell.width;
+                drawCap(kRightKey);
+            }
+        } else if (e.letter != 0) {
+            Cell cap = kShadow;
+            drawKey(services_, true, icons_, cap, static_cast<float>(x), static_cast<float>(y + 3), weak);
+            if (e.letter >= 'A' && e.letter <= 'P') cap = kLetterA, cap.x = static_cast<int16_t>(cap.x + 24 * (e.letter - 'A'));
+            if (e.letter >= 'Q' && e.letter <= 'Z') cap = kLetterQ, cap.x = static_cast<int16_t>(cap.x + 24 * (e.letter - 'Q'));
+            drawKey(services_, true, icons_, cap, static_cast<float>(x), static_cast<float>(y + 3), ink >> 24);
+        }
+
+        drawText(f, static_cast<float>(x + icon), static_cast<float>(y + (language == 0 ? 2 : 3)), language, ink, text, 0, 0);
+
+        e.iconWidth = cell.width;
+        e.area = {static_cast<float>(x), static_cast<float>(y - touchAbove_), static_cast<float>(width + (atEdge ? half : 0)),
+                  static_cast<float>(touchAbove_ + lineHeight_)};
+        if (side_ == kLeft) x += half + width;
+        canvas.clipShape(0, 0, 0, 0, 0);
         e.updated = false;
     }
 }
