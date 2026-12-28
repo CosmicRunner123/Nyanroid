@@ -136,7 +136,8 @@ private:
     void play(const practice::Sound& sound);
     practice::Input read();
     void takeHold();                                    // where a finger or the mouse has come down
-    int areaAt(float x, float y) const;                 // 0x4ff6f0
+    int buttonAt(float x, float y) const;               // 0x4ff6f0
+    int zoneAt(float x, float y) const;                 // the same with another list
     bool menuAsked();
     void menuOpens();
     void menuCloses(bool slides);
@@ -173,7 +174,7 @@ private:
     bool paused_ = false;                               // +0x9e8: its pictures stand still
     Fader<int> black_, shade_;                          // +0x1a10, +0x1a78
 
-    int zone_ = -1, touched_ = -1, letGo_ = -1;         // +0x1288, +0x128c, +0x12d4
+    int zone_ = -1, touched_ = -1, letGo_ = 0;          // +0x1288, +0x128c, +0x12d4
     int64_t steeredAt_ = 0;                             // +0x1280
     float holdX_ = 0, holdZ_ = 0, flingX_ = 0, flingZ_ = 0;  // +0x126c to +0x1278
 

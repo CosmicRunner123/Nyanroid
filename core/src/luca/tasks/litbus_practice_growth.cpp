@@ -47,7 +47,7 @@ void LitbusPracticeEvent::show(LitbusPractice& practice, std::vector<practice::E
     practice_ = &practice;
     pages_ = std::move(pages);
     if (pages_.empty()) return;
-    for (int i = 0; i < 16; ++i) engine_.sound->effect(i).stop(0);  // 0x46ba90 from 0xa66dd0 on
+    for (int i = 0; i < SoundPlayer::kEffects; ++i) engine_.sound->effect(i).stop(0);  // 0x5c56d0: all from 0xa66dd0 to 0xa6acd0
     engine_.sound->voice(0).stop(0);
     page_ = 0;
     start();
@@ -94,10 +94,10 @@ void LitbusPracticeEvent::write(const practice::EventPage& page, bool always) {
 
 // What begins the next page: 0x5c5f00 on.
 bool LitbusPracticeEvent::goesOn() {
-    Keys& keys = engine_.input->keys;
+    const Keys& keys = engine_.input->keys;
     const bool goOn = keys.isPressed(Action::GoOn);
     if (!goOn && !keys.isPressed(bits(Key::Cancel, Key::PadR1)) && !tapped() && !hurried()) return false;
-    if (goOn) keys.use(keys.held);  // 0x4eefe0
+    if (goOn) engine_.input->hideCursor();  // 0x4eefe0
     return true;
 }
 
@@ -126,9 +126,8 @@ void LitbusPracticeEvent::main() {
         write(pages_[page_], true);
         if (!ended()) windowOpen_ = true;
     }
-    for (bool yields = true; !ended();) {
-        if (yields) Fiber::yield();
-        yields = true;
+    while (!ended()) {
+        pass();  // 0x5c5df0: the first look comes in the same frame
         if (ended()) break;
         if (!isThere(window.window) || window.window.fadesOut() || !hasFocus()) continue;  // its own, 0x5c5f02
         languageKey();
@@ -137,7 +136,8 @@ void LitbusPracticeEvent::main() {
             engine_.sound->voice(0).stop(0);
             break;
         }
-        script().setRunMode(RunMarks::kNone);
+        script().setRunMode(RunMarks::kNone);  // [0x8bbf68] alone
+        script().tellOthers();
         write(pages_[page_], false);
     }
     while (engine_.sound->voice(0).busy()) Fiber::yield();
@@ -164,7 +164,10 @@ void LitbusPracticeEvent::draw(DrawStep step) {
 
 // ---- cPtParameterUp
 
-LitbusPracticeGrowth::LitbusPracticeGrowth(Engine& engine) : LitbusEffect(engine), list_(engine), growing_(engine) {}
+LitbusPracticeGrowth::LitbusPracticeGrowth(Engine& engine) : LitbusEffect(engine), list_(engine), growing_(engine) {
+    stepsItself(black_);
+    black_.skips = true;  // +0x40: 0x5c665a
+}
 
 void LitbusPracticeGrowth::listFiles(FileList& list) { listFiles(list, light_); }
 
@@ -195,7 +198,7 @@ void LitbusPracticeGrowth::scriptCommand(ScriptVm& vm) {
 void LitbusPracticeGrowth::beforeFibers() {
     if (!startedWithParents()) return;
     wholeKey();
-    focused();
+    languageKey();  // 0x5c6ae6
     if (jumping()) {
         book(-1, -1);
         end();

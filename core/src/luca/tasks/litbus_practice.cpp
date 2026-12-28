@@ -34,9 +34,13 @@ constexpr int kDark = 0xfde9;                               // the solid black p
 constexpr int kVarPaused = 0x400, kVarDay = 0x1773, kVarText = 0x17b7, kVarWon = 0x17bc, kVarHas = 0x1f6f;
 constexpr int kWonVariables = 0x78;
 constexpr int kBox = 0xf78, kFace = 0xf7c;                  // what is said
-constexpr int kView = 0xc9, kGround = 0xcb;                 // the numbers of two areas: the camera's picture, the batter's
+constexpr int kView = 0xc9, kGround = 0xcb, kEverywhere = 0;  // the numbers of the areas: the camera's picture, the batter's, the screen
 constexpr int kPicGround = 0x79b5, kPicButtons = 0x79b6, kPicWide = 0x79b7;
 constexpr uint32_t kEnglishForm = 0x7a948c, kAskToEnd = 0x7a9458, kAskToEndEnglish = 0x7a9430;
+
+bool fades(const Image& image) {  // 0x462670
+    return image.stateNow() != -1 && image.alpha.edgeLength != 0.0f && image.visible;
+}
 
 }  // namespace
 
@@ -75,6 +79,9 @@ LitbusPractice::LitbusPractice(Engine& engine)
       texts_{Text(engine), Text(engine)} {
     usesPhases = true;  // +0x9d0
     random_.seed(seedNow());
+    if (engine.exe) menu_ = practice::Menu(*engine.exe);
+    stepsItself(black_), stepsItself(shade_);
+    black_.skips = shade_.skips = true;  // +0x40: 0x594e97, 0x594eb1
 }
 
 LitbusPractice::~LitbusPractice() = default;
@@ -181,7 +188,7 @@ void LitbusPractice::onStart() {
     random_.seed(seedNow());
     if (!words_) words_ = std::make_unique<practice::Words>(*engine_.exe);
     if (!films_) films_ = std::make_unique<practice::Films>(*engine_.exe);
-    menu_ = practice::Menu(*engine_.exe);
+    menu_.reset();
     areas_ = {};
     speechLeft_ = 0;
     voiceWaits_ = false;
@@ -191,7 +198,7 @@ void LitbusPractice::onStart() {
     setVariable(kVarText, 0);
     steeredAt_ = milliseconds() - 1000;
     flingX_ = flingZ_ = 0;
-    zone_ = touched_ = letGo_ = -1;
+    zone_ = touched_ = -1;  // (+0x12d4 and +0x1290 are as the last practice has left them: 0x5956c0 does not set them)
     step_ = 0;
     state_ = kPlay;
     closing_ = 0;
@@ -243,6 +250,7 @@ void LitbusPractice::begin() {
     field_->setUp();
     field_->request = 1;
     scene_->setUp();
+    menu_.dim(*field_);
     scene_->hideGuide(0);
     scene_->hideGuide(1);
     setVariable(kVarPaused, 0);
@@ -269,20 +277,28 @@ bool LitbusPractice::onOpen() {
         clearHurry();
         clearMarks();
     }
-    return LitbusEffect::onOpen();
+    return false;  // (+0xa50 stays 0)
 }
 
 // ---- the frame
 
-int LitbusPractice::areaAt(float x, float y) const {
+// The menu's buttons: the list +0x11f8.
+int LitbusPractice::buttonAt(float x, float y) const {
     x = std::clamp(x, 0.0f, real(engine_.width - 1));
     y = std::clamp(y, 0.0f, real(engine_.height - 1));
     for (size_t i = 0; i < areas_.size(); ++i)
         if (areas_[i].holds(x, y)) return static_cast<int>(i);
+    return -1;
+}
+
+// What is played with: the list +0x118c, 0x5966a5 to 0x596761. The last of its areas is the whole screen.
+int LitbusPractice::zoneAt(float x, float y) const {
+    x = std::clamp(x, 0.0f, real(engine_.width - 1));
+    y = std::clamp(y, 0.0f, real(engine_.height - 1));
     const std::array<int, 12>& w = field_->window;
     if (practice::Menu::Area{real(w[6]), real(w[7]), real(w[8]), real(w[9])}.holds(x, y)) return kView;
     if (practice::Menu::Area{real(w[0]), real(w[1]), real(w[2]), real(w[3])}.holds(x, y)) return kGround;
-    return -1;
+    return kEverywhere;
 }
 
 practice::Input LitbusPractice::read() {
@@ -293,7 +309,7 @@ practice::Input LitbusPractice::read() {
     in.held = static_cast<uint32_t>(keys.held & ~keys.used);
     in.run = keys.isHeld(bits(Key::PadL1, Key::Ctrl, Key::C));
     const bool decides = keys.isPressed(bits(Key::Decide, Key::Space));
-    in.swing = decides || tapped() || letGo_ == 0 || letGo_ == kGround;
+    in.swing = decides || tapped() || letGo_ == kEverywhere || letGo_ == kGround;
     in.pressed = keys.isPressed(~uint64_t{0});
     in.stickX = !keys.stickXUsed;
     in.stickY = !keys.stickYUsed;
@@ -349,15 +365,15 @@ void LitbusPractice::step(const practice::Input& in) {
 void LitbusPractice::takeHold() {
     const Pointers& pointers = engine_.input->pointers;
     const Pointer& finger = pointers[0];
-    if (zone_ == -1 && pointers.pressed()) {
-        const bool flicks = finger.earlyFlick.x != 0.0f || finger.earlyFlick.y != 0.0f;
+    if (zone_ == -1 && pointers.steady()) {  // 0x4fe3e0
+        const bool flicks = finger.earlyFlick.x != 0.0f || finger.earlyFlick.y != 0.0f;  // 0x4ff580
         const Point at = flicks ? finger.quickPlace : finger.position;
-        if (const int area = areaAt(at.x, at.y); area >= 0) {
+        if (const int area = zoneAt(at.x, at.y); area >= 0) {
             zone_ = touched_ = area;
             if (area == kView) {
                 field_->steerX = holdX_ = field_->camera.x;
                 field_->steerZ = holdZ_ = field_->camera.z;
-            } else if (area == 0 || area == kGround) {  // 0: the menu's first face, when it is away again
+            } else if (area == kEverywhere || area == kGround) {
                 field_->dragX = field_->dragFromX = field_->batter.x;
                 field_->dragY = field_->dragFromY = field_->batter.z;
             }
@@ -408,10 +424,15 @@ bool LitbusPractice::onContinue() {
                 state_ = kMenuComes;
                 break;
             }
-            if (hasFocus()) languageKey();
+            languageKey();
             const practice::Input in = read();
-            for (int i = 0; i < frameStep() && !field_->over; ++i) step(in);
-            if (field_->over) {
+            // It goes on when any of the frame's steps leaves it unfinished: 0x596dc0.
+            bool goesOn = frameStep() == 0;
+            for (int i = 0; i < frameStep(); ++i) {
+                step(in);
+                goesOn = goesOn || !field_->over;
+            }
+            if (!goesOn) {
                 engine_.input->pointers.use();
                 finishes();
             }
@@ -427,19 +448,9 @@ bool LitbusPractice::onContinue() {
         }
         case kDarkens: {
             if (changes(black_)) break;
-            // 0x4b5670: nothing of the scene is left but black.
-            Screen& screen = engine_.screen();
-            for (int group = 0; group < 5; ++group) screen.initPicture(group, -1);
-            for (int i = 0; i < ImageList::kLayers; ++i) {
-                Layer& layer = screen.layer(i);
-                if (layer.anythingAsked()) layer.clearAsked();
-                layer.asked.init = true;
-                layer.asked.x = kUnset;
-                layer.asked.y = kUnset;
-            }
-            screen.showPicture(kDark, 1);
+            engine_.screen().showPicture(kDark, 1);  // 0x4b5670
             drawn_ = false;
-            return LitbusEffect::onContinue();
+            return false;  // (+0xa50 stays 0: what closes it begins a frame later, 0x471870)
         }
         default: menuFrame(); break;
     }
@@ -536,8 +547,8 @@ void LitbusPractice::menuFrame() {
         default: return;
     }
 
-    if (hasFocus()) languageKey();
-    if (snaps_ && !stillMoves(*buttons_[static_cast<size_t>(std::max(menu_.current, 0))])) {
+    languageKey();
+    if (snaps_ && !slides(*ground_)) {  // 0x462840
         if (engine_.options->snapPointer == 2 && menu_.current >= 0) {  // 0x4ef4d0
             const Image& at = *buttons_[static_cast<size_t>(menu_.current)];
             input.moveCursor({real(static_cast<int>(at.placeX(true) + real(static_cast<int>(at.width) / 2))),
@@ -546,7 +557,7 @@ void LitbusPractice::menuFrame() {
         snaps_ = false;
     }
     paused_ = true;
-    if (changes(shade_) || stillMoves(*ground_)) return;
+    if (changes(shade_) || fades(*ground_)) return;  // 0x4625f0, 0x462670
     zone_ = -1;
     const auto usable = [this](int button) {
         return button >= 0 && button < practice::Menu::kButtons && areas_[static_cast<size_t>(button)].there();
@@ -557,16 +568,16 @@ void LitbusPractice::menuFrame() {
         if (menu_.current != button) blinks();
         menu_.current = button;
     };
-    if (engine_.options->unused != 0 && input.mouse.moved && pointers.isMouse) over(areaAt(input.mouse.x, input.mouse.y));  // 0x88e5b0
+    if (engine_.options->unused != 0 && input.mouse.moved && !input.mouse.ignorePosition) over(buttonAt(input.mouse.x, input.mouse.y));  // 0x88e5b0
     const auto underFinger = [&] {
         const Pointer& finger = pointers[0];
         const Point at = finger.earlyFlick.x != 0.0f || finger.earlyFlick.y != 0.0f ? finger.quickPlace : finger.position;
-        return areaAt(at.x, at.y);
+        return buttonAt(at.x, at.y);
     };
     if (pointers.down()) over(underFinger());
     if (keys.isPressed(bits(Key::Decide, Key::Space)) || tapped()) {
         byKeys_ = !tapped();
-        if (tapped()) menu_.current = areaAt(pointers[0].tapPlace.x, pointers[0].tapPlace.y);
+        if (tapped()) menu_.current = underFinger();
         if (usable(menu_.current)) {
             playSystemSound(4);
             chosenLeft_ = 25;
@@ -584,19 +595,19 @@ void LitbusPractice::menuFrame() {
         return button >= 0 && button < practice::Menu::kButtons && isThere(*buttons_[static_cast<size_t>(button)]);
     };
     if (keys.isRepeated(bit(Key::Left))) {
-        keys.use(keys.held);
+        input.hideCursor();  // 0x4eefe0
         playSystemSound(3);
         menu_.left(there);
         blinks();
     }
     if (keys.isRepeated(bit(Key::Right))) {
-        keys.use(keys.held);
+        input.hideCursor();  // 0x4eefe0
         playSystemSound(3);
         menu_.right(there);
         blinks();
     }
     if (keys.isRepeated(bits(Key::Up, Key::Down))) {
-        keys.use(keys.held);
+        input.hideCursor();
         if (menu_.upOrDown(there)) {
             playSystemSound(3);
             blinks();
@@ -642,8 +653,7 @@ bool LitbusPractice::onClose() {
         field_->spendPoints();
         field_->writeAbilities();
         voice.stop(0);
-        ++closing_;
-        return true;
+        ++closing_;  // and on at once, unless a voice was heard: 0x597f8a
     }
     if (voice.busy()) return true;
     for (int i = 0; i < SoundPlayer::kEffects; ++i) engine_.sound->effect(i).stop(0);
@@ -654,7 +664,7 @@ bool LitbusPractice::onClose() {
     script().marks.windowBusy = 0;
     script().marks.filmRuns = false;
     script().startReadingAhead(true);  // 0x43dcb0, 0x485e10 to 0x5980ff
-    return LitbusEffect::onClose();
+    return false;
 }
 
 void LitbusPractice::onEnd() {
@@ -766,7 +776,7 @@ void LitbusPractice::wear(Image& image, const practice::Sprite& s, practice::Spr
         image.width = s.width;
         image.height = s.height;
     }
-    if (s.rgb != last.rgb || s.alpha != last.alpha) image.setColor(s.alpha, s.rgb >> 16 & 0xff, s.rgb >> 8 & 0xff, s.rgb & 0xff);
+    if (s.rgb != last.rgb || s.alpha != last.alpha) image.setColor(s.alpha, s.rgb & 0xff, s.rgb >> 8 & 0xff, s.rgb >> 16 & 0xff);  // as it lies at +0x460: red first
     if (s.mirrored != last.mirrored) image.flip = s.mirrored ? 1 : 0;
     if (s.squeezed && !last.squeezed) zoomAt(image.scale, 0.8f, 0.8f, 0.0f, 0.0f);  // 0x59bd50
     if (s.shown != last.shown) {
@@ -786,7 +796,7 @@ void LitbusPractice::follow(int offset) {
         shown.last = practice::Sprite{};
         shown.last.serial = sprite.serial;
         if (shown.image) {
-            if (!plain) shown.image->smooth = sprite.smooth ? 1 : 0;  // +0x4cf, +0x489
+            if (!plain) shown.image->smooth = sprite.smooth ? 1 : 0, shown.image->params.linear = sprite.smooth;  // +0x4cf, +0x489
             if (sprite.light != 0) shown.image->params.toneOverride = engine_.textures->toneCurve(99 + sprite.light);
         }
     }
