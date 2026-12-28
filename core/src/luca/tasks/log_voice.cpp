@@ -52,9 +52,11 @@ LogVoiceRules logVoiceRulesFor(LucaGame game) {
         case LucaGame::Air:
             rules.rewindSwipeHolds = rules.fastestRewind = true;
             break;
+        case LucaGame::LittleBusters:
+            rules.early = true;
+            break;
         case LucaGame::SummerPocketsRB:
         case LucaGame::Loopers:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as the three newer readable ones. Not checked in LOOPERS.exe and SummerPocketsRB.exe, whose code can't
             // be read.
@@ -81,6 +83,7 @@ bool LogVoice::scriptHasFocus() const { return stage->script().hasFocus(); }
 bool LogVoice::somethingGoesOn() const {
     // (The exe also has a developers' switch that lets the voice be ignored, 0x140583b0c and 0x141642750.)
     if (services_.sound->voice(channel_).busy()) return true;
+    if (rules_.early) return false;
     const Task& screen = stage->screen();
     return screen.startedWithParents() && screen.usesPhases && screen.phase() == Phase::Open;
 }
@@ -224,8 +227,8 @@ void LogVoice::main() {
     if (!endsAtOnce_ && stage->finishing()) {
         ScriptVm& ahead = stage->lookAhead();
         ahead = context;
-        const int next = ahead.fetch();
-        if (!is(next, Op::END) && !is(ahead.command(), Op::LOG_END)) {
+        const int next = rules_.early ? 0 : ahead.fetch();
+        if (rules_.early || (!is(next, Op::END) && !is(ahead.command(), Op::LOG_END))) {
             while (stage->picturesPending() || stage->picturesMove()) Fiber::yield();
         }
         stage->stopFinishing();
@@ -295,7 +298,7 @@ LogVoice::Next LogVoice::followVoice() {
     if (goOnPressed() || nextWholePressed() || services_.input->pointers.tapped() ||
         (stage->lineMayBeSkipped() && services_.motion.skipping) || quiet()) {
         // (The exe also sets the voice's "since its end" back by two seconds, which nothing reads.)
-        if (services_.options->keepVoice == 0) voice.fadeOutStop(8);
+        if (services_.options->keepVoice == 0) rules_.early ? voice.stop(0) : voice.fadeOutStop(8);
         if (nextWholePressed()) stage->askNextWhole();
         return Next::Over;
     }
@@ -309,6 +312,7 @@ LogVoice::Next LogVoice::followVoice() {
     }
     if (rest_ > 0 && now() - voiceHeard_ < static_cast<double>(rest_)) return Next::Wait;
     int gap = stage->context().read(kVoiceGap);
+    if (rules_.early) return static_cast<double>(frames(gap)) <= now() - lastActive_ ? Next::Over : Next::Menus;
     if (const auto kind = services_.files ? services_.files->soundKind(voice_) : std::nullopt) {
         gap += static_cast<int>(services_.files->value(*kind, kVoiceExtraWait, voice_) * 60 / 1000);
     }
@@ -330,6 +334,7 @@ bool LogVoice::playerGoesOn() {
 
 // The keys of the message window that also work here.
 void LogVoice::menus() {
+    if (rules_.early) return earlyMenus();
     Input& input = *services_.input;
     ScriptVm& context = stage->context();
     constexpr uint64_t kStick = bits(Key::StickUp, Key::StickDown, Key::StickLeft, Key::StickRight);
@@ -363,6 +368,30 @@ void LogVoice::menus() {
         return;
     }
     otherKeys();
+}
+
+// LITBUS_WIN32.exe 0x49cd37 on.
+void LogVoice::earlyMenus() {
+    Input& input = *services_.input;
+    const Keys& keys = input.keys;
+    const bool noKeyHeld = !keys.isHeld(~uint64_t{0});
+    if (keys.isPressedAlone(Action::SystemMenu) || (input.pointers.flicksUp() && noKeyHeld) ||
+        (services_.options->rightClick == 0 && input.mouse.right.clicked())) {
+        if (!stage->systemMenu().startedWithParents()) stage->systemMenu().start();
+        return;
+    }
+    if ((keys.isPressedAlone(Action::Log) || (input.pointers.flicksDown() && noKeyHeld)) && !tasks().anyTask(TaskRule::NoLog)) {
+        SoundChannel::Request sound;
+        sound.id = kMenuSound;
+        sound.mode = -1;
+        services_.sound->system().play(sound);
+        stage->openLog(false);
+    } else if (keys.isPressed(Action::QuickSave)) {
+        stage->quickSave();
+        input.keys.use(keys.of(Action::QuickSave) & keys.held);
+    } else if ((keys.isHeld(Action::RewindWhileHeld) && stage->sinceRewind() >= kRewindEvery) || stage->rewindMode()) {
+        stage->rewind();
+    }
 }
 
 void LogVoice::otherKeys() {

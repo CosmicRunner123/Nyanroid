@@ -712,7 +712,8 @@ void EarlyMessageLog::main() {
                 sound.playSystem(kCloseSound);
                 break;
             }
-            if (engine_.options->own[0] != 0 && ((input.mouse.moved && !input.mouse.ignorePosition) || wheelMoved_))
+            // (Only with the setting +0xa0, which is on and which nothing changes.)
+            if ((input.mouse.moved && !input.mouse.ignorePosition) || wheelMoved_)
                 followPointer(input.mouse.x, input.mouse.y, false);
             if (wayBackAsked()) {
                 goBack();

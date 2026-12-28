@@ -93,6 +93,9 @@ struct LogVoiceRules {
     bool fastestRewind = false;
     // The menus' keys follow the tasks' rules and the script's variables (CARTAGRA.exe 0x14021baf0).
     bool menusAsk = false;
+    // LITBUS_WIN32.exe 0x49c790: a line waits for the pictures whatever comes behind it, only the voice counts as something that goes on
+    // and it stops at once, no wait of the voice's file is added, and only four things can be opened or done from here.
+    bool early = false;
 };
 LogVoiceRules logVoiceRulesFor(LucaGame game);
 
@@ -170,6 +173,7 @@ private:
     bool playerGoesOn();
     void menus();
     void otherKeys();
+    void earlyMenus();
     void leaveLine();
 
     Services& services_;
