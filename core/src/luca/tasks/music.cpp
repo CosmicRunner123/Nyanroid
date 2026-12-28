@@ -181,7 +181,7 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.files = {60029, 60030, 60028};
             rules.backgrounds = {60007, 0, 0};
             rules.cells = 60028;
-            rules.unheardText = 0x140486c10;
+            rules.unheardText = game == LucaGame::LittleBusters ? 0 : 0x140486c10;
             rules.textColour = 0xff4a4a4a;
             rules.unheardColour = 0x50000000;
             rules.trophy = 13;

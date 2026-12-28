@@ -391,6 +391,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/title_look_data.cpp
   src/luca/tasks/title_look_kanon.cpp
   src/luca/tasks/title_look_lunaria.cpp
+  src/luca/tasks/early_title_menu.cpp
   src/luca/tasks/title_menu.cpp
   src/luca/tasks/title_movie.cpp
   src/luca/tasks/title_specks.cpp

@@ -23,6 +23,7 @@
 #include "nyan/luca/tasks/date_eye_catch.hpp"
 #include "nyan/luca/tasks/date_win.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/early_title_menu.hpp"
 #include "nyan/luca/tasks/eff_noise.hpp"
 #include "nyan/luca/tasks/end_roll900.hpp"
 #include "nyan/luca/tasks/end_roll995.hpp"
@@ -121,6 +122,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     const LucaGame game = engine.game;
     const bool cartagra = game == LucaGame::Cartagra, lunaria = game == LucaGame::Lunaria,
                air = game == LucaGame::Air, summer = game == LucaGame::SummerPocketsRB, loopers = game == LucaGame::Loopers;
+    const bool litbus = game == LucaGame::LittleBusters;
     LogVoiceStage* stage = &engine.stage();
 
     // ---- App's children, in its INIT's order (tasks/app.cpp)
@@ -129,7 +131,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.backToTitle = make<BackToTitle>(engine, set, "task::BackToTitle");
     set.backToTitle->stage = stage;
     set.bootLogo = make<BootLogo>(engine, set, "task::BootLogo");
-    if (game == LucaGame::LittleBusters)
+    if (litbus)
         set.messageWin = make<EarlyMessageWin>(engine, set, "task::MessageWin");
     else
         set.messageWin = make<MessageWin>(engine, set, "task::MessageWin");
@@ -235,11 +237,14 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
     // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
     // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
-    set.messageLog = make<MessageLog>(engine, set, loopers ? "task::BackLog" : "task::MessageLog");
+    set.messageLog = make<MessageLog>(engine, set, loopers || litbus ? "task::BackLog" : "task::MessageLog");
     set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
-    set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
+    if (litbus)
+        set.titleMenu = make<EarlyTitleMenu>(engine, set, "task::TitleMenu");
+    else
+        set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
     set.saveLoad = make<SaveLoad>(engine, set, "task::SaveLoad");
-    set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
+    set.optionsMenu = make<OptionsMenu>(engine, set, loopers || litbus ? "task::ConfigWin" : "task::Options");
     set.trophy = make<Trophy>(engine, set, "task::Trophy");
     set.saveDataMan = make<SaveDataMan>(engine, set, "task::SaveDataMan");
     set.dialog = make<Dialog>(engine, set, "task::Dialog", Dialog::Which::Dialog);
@@ -253,7 +258,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // Options: LanguageList in every game but CARTAGRA.exe, which has ShortcutMenuMinimum instead.
     if (!cartagra) set.languageList = make<LanguageList>(engine, set, "task::LanguageList");
     else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
-    set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
+    set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers || litbus ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
     if (lunaria || loopers) {
         set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
@@ -263,16 +268,16 @@ void makeTasks(Engine& engine, TaskSet& set) {
         set.scenarioSelect = make<ScenarioSelect>(engine, set, "task::ScenarioSelect");
         set.scenarioSelect->stage = stage;
     }
-    set.cgGallery = make<CGGallery>(engine, set, loopers ? "task::CGMode" : "task::CGGallery");
+    set.cgGallery = make<CGGallery>(engine, set, loopers || litbus ? "task::CGMode" : "task::CGGallery");
     set.cgGallery->stage = stage;
     set.bgmSelect = make<BGMSelect>(engine, set, "task::BGMSelect");
-    set.music = make<Music>(engine, set, loopers ? "task::MusicMode" : "task::Music");
+    set.music = make<Music>(engine, set, loopers || litbus ? "task::MusicMode" : "task::Music");
     set.music->stage = stage;
     if (cartagra) {
         set.endingList = make<EndingList>(engine, set, "task::EndingList");
         set.endingList->stage = stage;
     }
-    if (!loopers) {
+    if (!loopers && !litbus) {
         set.movies = make<Movies>(engine, set, "task::Movies");
         set.movies->stage = stage;
     }

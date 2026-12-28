@@ -50,20 +50,20 @@ public:
     bool demo = false;
 
     // Slot 39: the next opening is like the first one, with the cursor at its beginning. Kanon.exe 0x140322a70.
-    void forgetPlace();
+    virtual void forgetPlace();
     // The title's music, whatever the player has heard: pages that have played others call it when they close. Kanon.exe
     // 0x1403231b0, LUNARiA.exe 0x1403222c0, AIR.exe 0x1403237e0, CARTAGRA.exe 0x14038e6e0.
-    void playMusic();
+    virtual void playMusic();
     // One of the tracks the title can have, or none (0): what sounds goes in 8 frames, unless it is this one. The choice of the
     // title's music (BGMSelect) uses it, too. Kanon.exe 0x140323280, LUNARiA.exe 0x140322390, AIR.exe 0x1403238a0, CARTAGRA.exe
     // 0x14038e7f0. `delayMs` before it starts: only CARTAGRA.exe has it. AIR.exe's title has a sound in its place, see there.
-    void playTrack(int id, int delayMs = 0);
+    virtual void playTrack(int id, int delayMs = 0);
     // Draws itself and keeps that as the picture under what is opened from it. Kanon.exe 0x140322670, CARTAGRA.exe
     // 0x14038da40, LUNARiA.exe 0x140321720, AIR.exe 0x140322ac0.
-    void keepPicture();
+    virtual void keepPicture();
     // The same after something has changed what is to be seen (a load, the language), without its shaking and its steps.
     // Kanon.exe 0x1403227b0, CARTAGRA.exe 0x14038db90, LUNARiA.exe 0x140321860, AIR.exe 0x140322c00.
-    void retakePicture(bool onlyIfPointerChanged);
+    virtual void retakePicture(bool onlyIfPointerChanged);
 
     // ---- the task's slots
     void init() override;            // 11, Kanon.exe 0x14031d020
@@ -106,6 +106,7 @@ public:
     void capture();
 
 private:
+    friend class EarlyTitleMenu;  // early_title_menu.hpp: LITBUS_WIN32.exe's
     void open();          // MAIN's first part, step 0
     void useList();       // until something has been chosen
     void leave();
