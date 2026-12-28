@@ -15,8 +15,8 @@ DrawRules drawRulesFor(LucaGame game) {
         case LucaGame::Air: return DrawRules::air();
         case LucaGame::Lunaria: return DrawRules::lunaria();
         case LucaGame::Loopers: return DrawRules::loopers();
+        case LucaGame::LittleBusters: return DrawRules::littleBusters();
         case LucaGame::Kanon:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return DrawRules::kanon();
@@ -35,7 +35,8 @@ constexpr std::array<uint8_t, 27> kBlend = {1, 1, 2, 3, 1, 2, 3, 6, 4, 5, 1, 1, 
 constexpr int kModeCopyBlend = 0x80000;  // the blend state of mode 8 whatever the effect
 
 // The mode a picture with a second colour draws with (mode 8 and 9 are looked at by the callers that care).
-int levelMode(int mode) {
+int levelMode(int mode, const DrawRules& rules) {
+    if (rules.twoLevelModes) return mode == kModeAdd ? kModeLevelAdd : kModeLevel;
     if (mode == kModeSubtract) return kModeLevelSubtract;
     if (mode == kModeScreen) return kModeLevelScreen;
     return mode == kModeAdd ? kModeLevelAdd : kModeLevel;
@@ -80,15 +81,24 @@ void sinCos(float value, float& sine, float& cosine) {
 
 }  // namespace
 
+int modeFromEarly(int mode) {
+    constexpr std::array<int8_t, 16> kModes = {kModeOpaque, kModeNormal,   kModeAdd, kModeSubtract, kModeLevel,    kModeLevelAdd, kModeCopy, kModeKeepAlpha,
+                                               kModeMask1,  0xb,           0xc,      kModeMaskRev1, 0xe,           0xf,           kModeAlphaMask, kModeYuv};
+    return 0 <= mode && mode < 16 ? kModes[size_t(mode)] : -1;
+}
+
+float nearestDepth(DrawRules::Shaders shaders) { return shaders == DrawRules::Shaders::LittleBusters ? 0.0f : 0.0010000000474974513f; }
+
 // ---- The shader pairs -----------------------------------------------------------------------------------------------
 
 ShaderPair shaderPair(int index) {
     ShaderPair out;
     if (index < 0 || index >= kProgramCount) return out;
     if (index >= kPairCount) {
-        constexpr PixelProgram kExtra[] = {PixelProgram::Fill, PixelProgram::FillAlphaMask, PixelProgram::YuvToAlpha, PixelProgram::YuvToAlphaV};
+        constexpr PixelProgram kExtra[] = {PixelProgram::Fill, PixelProgram::FillAlphaMask, PixelProgram::YuvToAlpha, PixelProgram::YuvToAlphaV,
+                                            PixelProgram::Map};
         out.pixel = kExtra[index - kPairCount];
-        out.vertex = index == kPairFill ? VertexProgram::Fill : VertexProgram::Texture;
+        out.vertex = index == kPairFill ? VertexProgram::Fill : index == kPairMap ? VertexProgram::Map : VertexProgram::Texture;
         out.sampler = index == kPairFill ? 0 : 1;
         return out;
     }
@@ -142,8 +152,8 @@ ShaderPair shaderPair(int index) {
 std::array<std::string, 2> shaderNames(int index) {
     if (index < 0 || index >= kProgramCount) return {};
     if (index >= kPairCount) {
-        constexpr const char* kExtra[] = {"fill", "fill_alphamask", "yuvtoalpha", "yuvtoalpha_v"};
-        return {index == kPairFill ? "fill_vs" : "texture2D_vs", std::string(kExtra[index - kPairCount]) + "_ps"};
+        constexpr const char* kExtra[] = {"fill", "fill_alphamask", "yuvtoalpha", "yuvtoalpha_v", "lb_map3d"};
+        return {index == kPairFill ? "fill_vs" : index == kPairMap ? "lb_map3d_vs" : "texture2D_vs", std::string(kExtra[index - kPairCount]) + "_ps"};
     }
     constexpr const char* kNames[] = {"noalpha", "", "colorlevel", "mask1", "mask2", "mask3", "maskRev1", "maskRev2", "maskRev3", "alphamask",
                                       "alphamask2", "alphamask_tone", "yuv", "tone", "screen", "sepia", "sepia_screen", "tone_sepia",
@@ -174,6 +184,7 @@ int vertexStride(VertexProgram program) {
         case VertexProgram::Sepia: return sizeof(SepiaVertex);
         case VertexProgram::AlphaMask: return sizeof(AlphaMaskVertex);
         case VertexProgram::Mask: return sizeof(MaskVertex);
+        case VertexProgram::Map: return sizeof(MapVertex);
     }
     return sizeof(FillVertex);
 }
@@ -183,24 +194,24 @@ int vertexStride(VertexProgram program) {
 // Kanon.exe 0x14026d3f0, CARTAGRA.exe 0x1402d0ef0, called with a field of view of 30 degrees. The 3D matrix is
 // scale(1, -1, 1) * translate(-W/2, H/2, H / (2 tan(fov/2))) * perspective(fov, W/H, 0.001, 60000): a point with z = 0
 // lands where the 2D matrix puts it.
-Matrices drawMatrices(int width, int height) {
+Matrices drawMatrices(int width, int height, float nearest) {
     Matrices out;
     float w = float(width), h = float(height);
     out.screen = {2.0f / w, 0, 0, -1.0f,  //
                   0, -2.0f / h, 0, 1.0f,  //
                   0, 0, 1.6666666851961054e-05f, 0,  //
                   0, 0, 0, 1.0f};
-    constexpr float kNear = 0.0010000000474974513f, kFar = 60000.0f;
+    constexpr float kFar = 60000.0f;
     float fov = 30.0f * kPi / 180.0f;
     float sine, cosine;
     sinCos(fov * 0.5f, sine, cosine);
     float yScale = cosine / sine, xScale = yScale / (w / h);
-    float range = kFar / (kFar - kNear);
+    float range = kFar / (kFar - nearest);
     float tangent = std::tan(fov * 0.5f);
     float moveX = float(-width) * 0.5f, moveY = h * 0.5f, moveZ = h / (tangent + tangent);
     out.perspective = {xScale, 0, 0, moveX * xScale,  //
                        0, -yScale, 0, moveY * yScale,  //
-                       0, 0, range, moveZ * range + -range * kNear,  //
+                       0, 0, range, moveZ * range + -range * nearest,  //
                        0, 0, 1.0f, moveZ};
     return out;
 }
@@ -246,10 +257,10 @@ PicturePoint windowToPicture(float x, float y, int windowWidth, int windowHeight
 
 // ---- Draw parameters ------------------------------------------------------------------------------------------------
 
-DrawParams::Way DrawParams::way() const {
+DrawParams::Way DrawParams::way(bool twoLevelModes) const {
     if (mono != 0 || saturation != 0x80 || contrast != 0x80) return Way::Sepia;
     if (color2 == 0) return Way::Plain;
-    return mode == kModeKeepAlpha ? Way::Sepia : Way::Level;  // there is no "colour level, keep alpha" blend
+    return mode == kModeKeepAlpha && !twoLevelModes ? Way::Sepia : Way::Level;  // there is no "colour level, keep alpha" blend
 }
 
 uint32_t DrawParams::amounts() const { return uint32_t(mono) << 24 | uint32_t(contrast) << 8 | saturation; }
@@ -276,7 +287,7 @@ void Canvas::beginPass(const RenderTarget* target) {
     linear_ = textureId_ = effect_ = pairIndex_ = -1;
     textured_ = false;
     is3D_ = false;
-    depth_ = 1;
+    setDepth(target ? target->depth : 1);
     baseZ_ = 60000.0f;
     boundPair_ = kPairFill;
     blend_ = Blend::Off;
@@ -335,7 +346,9 @@ bool Canvas::select(const Texture* texture, bool linear, int mode, bool is3D, co
     int index = kEffect[size_t(effect)];
     if (t.format == kFormatAlpha) index += 22;
     if (t.format == kFormatIndexed) index += 22;
-    if (tone) {
+    if (tone && rules_.tonePlainOnly) {
+        if (index == 1) index = 13;
+    } else if (tone) {
         if (index == 1) index = 13;
         else if (index == 9) index = 11;
         else if (index == 14) index = 18;
@@ -406,6 +419,22 @@ bool Canvas::selectFill(int mode, const Texture* texture) {
     return true;
 }
 
+void Canvas::selectMap(const Texture* texture, const MapLight& light) {
+    if (!inPass_ || !texture) return;
+    flushGlyphs();
+    const Texture& t = texture->render ? texture->render->texture : *texture;
+    blend_ = Blend::Normal;
+    boundPair_ = kPairMap;
+    slots_[0] = t.id;
+    textureId_ = t.use ? t.use : t.id;
+    pairIndex_ = -1;
+    effect_ = -3;  // the exe's 0x11, which no picture has there
+    textured_ = true;
+    uScale_ = 1.0f / float(t.width);
+    vScale_ = 1.0f / float(t.height);
+    pass_.lights.push_back(light);
+}
+
 void Canvas::setDepth(int state) { depth_ = state >= 1 && state <= 4 ? state : 1; }
 
 void Canvas::overridePair(int pair, Blend blend) {
@@ -437,6 +466,7 @@ void Canvas::draw(Topology topology, uint32_t offset, int count) {
     command.texture = slots_;
     command.offset = offset;
     command.count = uint32_t(count == 0 ? 1 : count);
+    if (boundPair_ == kPairMap) command.light = uint32_t(pass_.lights.size()) - 1;
     static constexpr int kVertices[] = {4, 3, 4, 2};
     size_t end = offset + size_t(command.count) * size_t(kVertices[int(topology)]) * size_t(vertexStride(shaderPair(boundPair_).vertex));
     if (end > pass_.vertices.size()) pass_.vertices.resize(end);
@@ -685,9 +715,9 @@ void Canvas::drawRect(const DrawParams& p, float x, float y, float w, float h, f
         if (y + h > clipH) h = sh = clipH - y;
     }
     applyClip(p);
-    DrawParams::Way way = p.way();
+    DrawParams::Way way = p.way(rules_.twoLevelModes);
     int mode = p.mode;
-    if (way != DrawParams::Way::Plain) mode = (way == DrawParams::Way::Level ? levelMode(p.mode) : sepiaMode(p.mode)) | (p.mode == kModeCopy ? kModeCopyBlend : 0);
+    if (way != DrawParams::Way::Plain) mode = (way == DrawParams::Way::Level ? levelMode(p.mode, rules_) : sepiaMode(p.mode)) | (p.mode == kModeCopy && !rules_.twoLevelModes ? kModeCopyBlend : 0);
     if (!select(p.texture, p.linear, mode, false, nullptr, p.toneTexture())) return;
     Corners c;
     setPlace(c.x, c.y, c.z, x, y, w, h, float(p.zOffset) + baseZ_);
@@ -708,9 +738,9 @@ void Canvas::drawRect(const DrawParams& p, float x, float y, float w, float h, f
         fillSolid(p.pictureId, colors, x, y, w, h, p.mode);
         return;
     }
-    DrawParams::Way way = p.way();
+    DrawParams::Way way = p.way(rules_.twoLevelModes);
     if (way == DrawParams::Way::Sepia && p.mono == 0 && p.saturation == 0x80 && p.contrast == 0x80) way = DrawParams::Way::Level;
-    int mode = way == DrawParams::Way::Plain ? p.mode : way == DrawParams::Way::Level ? levelMode(p.mode) : int(kModeSepia);
+    int mode = way == DrawParams::Way::Plain ? p.mode : way == DrawParams::Way::Level ? levelMode(p.mode, rules_) : int(kModeSepia);
     if (!select(p.texture, p.linear, mode, false, nullptr, p.toneTexture())) return;
     Corners c;
     setPlace(c.x, c.y, c.z, x, y, w, h, float(p.zOffset) + baseZ_);
@@ -757,9 +787,9 @@ void Canvas::drawCorners(const DrawParams& p, const std::array<float, 12>& point
         drawQuads(at);
         return;
     }
-    DrawParams::Way way = p.way();
+    DrawParams::Way way = p.way(rules_.twoLevelModes);
     int mode = p.mode;
-    if (way != DrawParams::Way::Plain) mode = (way == DrawParams::Way::Level ? levelMode(p.mode) : sepiaMode(p.mode)) | (p.mode == kModeCopy ? kModeCopyBlend : 0);
+    if (way != DrawParams::Way::Plain) mode = (way == DrawParams::Way::Level ? levelMode(p.mode, rules_) : sepiaMode(p.mode)) | (p.mode == kModeCopy && !rules_.twoLevelModes ? kModeCopyBlend : 0);
     if (!select(p.texture, p.linear, mode, is3D, nullptr, p.toneTexture())) return;
     setSource(c, p, u, v, sw, sh);
     if (way == DrawParams::Way::Sepia && is3D) {  // a slip both exes share: the lower corners take the wrong colours
@@ -778,7 +808,7 @@ bool Canvas::selectFor(const DrawParams& p) {
     if (uint32_t(p.pictureId) >= 65000) {
         ok = selectFill(p.mode);
     } else {
-        int mode = p.color2 != 0 ? levelMode(p.mode) : p.mode == kModeNormal && p.mono != 0 ? int(kModeSepia) : p.mode;
+        int mode = p.color2 != 0 ? levelMode(p.mode, rules_) : p.mode == kModeNormal && p.mono != 0 ? int(kModeSepia) : p.mode;
         ok = select(p.texture, p.linear, mode, false, nullptr, p.toneTexture());
     }
     if (ok) applyDepth(p);
@@ -792,9 +822,9 @@ bool Canvas::beginBatch(DrawParams& p, const Texture* texture, int count) {
     p.batch = {DrawParams::kNoVertices, DrawParams::kNoVertices, DrawParams::kNoVertices};
     p.used = 0;
     p.batchKind = -1;
-    DrawParams::Way way = p.way();
+    DrawParams::Way way = p.way(rules_.twoLevelModes);
     int mode = way == DrawParams::Way::Plain   ? p.mode
-               : way == DrawParams::Way::Level ? levelMode(p.mode)
+               : way == DrawParams::Way::Level ? levelMode(p.mode, rules_)
                                                : sepiaMode(p.mode) | (p.mode == kModeCopy ? kModeCopyBlend : 0);
     if (!texture || !select(texture, p.linear, mode, false, nullptr, p.toneTexture())) return false;
     int vertices = count * 4;
@@ -846,7 +876,7 @@ void Canvas::putBatch(DrawParams& p, const std::array<uint32_t, 4>& color, float
     applyDepth(p);
     using Way = DrawParams::Way;
     // The exe forgets mode 9 here and would write the wrong layout for it; way() keeps to the layout beginBatch chose.
-    const Way way = p.way();
+    const Way way = p.way(rules_.twoLevelModes);
     const float z = float(p.zOffset) + baseZ_;
     const size_t stride = strideOf(way);
     bool horizontal = h == 1.0f && sh == 1.0f, vertical = column ? w == 1.0f : w == 1.0f && sw == 1.0f;

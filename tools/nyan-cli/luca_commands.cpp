@@ -50,7 +50,8 @@ namespace {
 
 void usage() {
     std::puts(
-        "  Luca System folders (Kanon, AIR, LUNARiA, LOOPERS, Cartagra, Summer Pockets REFLECTION BLUE):\n"
+        "  Luca System folders (Kanon, AIR, LUNARiA, LOOPERS, Cartagra, Summer Pockets REFLECTION BLUE,\n"
+        "  Little Busters! English Edition):\n"
         "  nyan-cli info    <game-dir>                   The exe, its version, the archives and what is in them\n"
         "  nyan-cli list    <game-dir> [filter]          List files (kind/id, name, size; pictures with theirs)\n"
         "  nyan-cli extract <game-dir> <out-dir> [filter] [--raw]\n"
@@ -97,7 +98,7 @@ const char* gameName(LucaGame game) {
     case LucaGame::Air: return "AIR";
     case LucaGame::Lunaria: return "LUNARiA";
     case LucaGame::Loopers: return "LOOPERS";
-    case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+    case LucaGame::LittleBusters: return "Little Busters! English Edition";
     case LucaGame::Unknown: break;
     }
     return "unknown";
@@ -275,7 +276,7 @@ int cmdExtract(const std::string& dir, const std::string& outDir, const std::str
         const std::string extension = extensionOf(data);
         try {
             if (!raw && extension == "cz") {
-                const CzImage image = decodeCz(data);
+                const CzImage image = decodeCz(data, 1, {game.files->rules().earlyPictures});
                 const std::vector<uint8_t> rgba = toRgba(image);
                 const std::string to = (folder / (base + ".png")).string();
                 if (!stbi_write_png(to.c_str(), image.header.width, image.header.height, 4, rgba.data(), image.header.width * 4)) fail("cannot write " + to);
@@ -326,7 +327,7 @@ int cmdVerify(const std::string& dir, unsigned threads) {
             const std::string extension = extensionOf(data);
             ++kinds[extension];
             if (extension == "cz") {
-                const CzImage image = decodeCz(data, threads);
+                const CzImage image = decodeCz(data, threads, {game.files->rules().earlyPictures});
                 if (image.consumed != data.size()) ++short_;
             } else if (extension == "ogg" || extension == "oggpak") {
                 readOggTags(pickOggFile(data, 48000));

@@ -229,7 +229,8 @@ void Engine::State::readParams() {
     app.voiceTableBytes_ = table("_voice_param");
     if (!app.voiceTableBytes_.empty()) {
         TableReader reader(app.voiceTableBytes_);
-        app.setVoices(readVoiceTable(reader, gameFiles->rules().voiceLanguageCount));
+        const FileRules& rules = gameFiles->rules();
+        app.setVoices(rules.voiceCharacters > 0 ? readVoiceRuns(reader, rules.voiceCharacters) : readVoiceTable(reader, rules.voiceLanguageCount));
         applyVoiceTable(app.voices(), *gameFiles);
     }
     SoundSettings& settings = sound->settings;
@@ -243,7 +244,7 @@ void Engine::State::readParams() {
         }
     };
     volumes("_music_adjust", 100000, 1000, settings.musicQuarterDb);
-    volumes("_se_adjust", 200000, 10000, settings.effectQuarterDb);
+    volumes("_se_adjust", 200000, gameFiles->rules().effectIds, settings.effectQuarterDb);
     const Bytes movies = table("_movie_adjust");
     TableReader reader(movies);
     for (const MovieVolume& volume : readMovieVolumes(reader, gameFiles->rules().movieAliases)) {
@@ -288,6 +289,11 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     files = s.gameFiles.get();
     width = files->rules().baseWidth;
     height = width * 9 / 16;
+    if (files->rules().systemCnf) {
+        cnf = readSystemCnf(*s.setup.folder);
+        width = cnf.screenWidth;
+        height = cnf.screenHeight;
+    }
     motionRules = motionRulesOf(game);
     s.canvas = std::make_unique<Canvas>(width, height, drawRulesFor(game));
     canvas = s.canvas.get();

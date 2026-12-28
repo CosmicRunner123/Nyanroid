@@ -12,6 +12,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/system_cnf.hpp"
 #include "nyan/luca/text_field.hpp"
 
 namespace nyan::luca {
@@ -85,6 +86,7 @@ struct Services {
     LucaGame game = LucaGame::Unknown;
     EngineHost* host = nullptr;
     std::shared_ptr<const ExeImage> exe;  // the player's own, for what only the exe holds
+    SystemCnf cnf;  // LITBUS_WIN32.exe's system.cnf; the defaults for every other
     GameFiles* files = nullptr;
     Loader* loader = nullptr;
     TextureStore* textures = nullptr;

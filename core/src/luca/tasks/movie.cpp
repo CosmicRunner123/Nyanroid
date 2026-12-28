@@ -81,8 +81,13 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
             // guess: as Kanon.exe, a month older, with the three newer exes' marks. Not checked in SummerPocketsRB.exe.
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             break;
+        case LucaGame::LittleBusters:
+            rules.early = true;
+            rules.fixedLevel = 0x7000;
+            rules.stopsEffects = false;
+            rules.sceneGroups = 5;
+            break;
         case LucaGame::Loopers:
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown:
             // guess: as LUNARiA.exe, the oldest that can be read. Not checked in LOOPERS.exe.
             rules.holdsMessages = rules.screenOpensAtOnce = true;
@@ -233,8 +238,10 @@ void Movie::resetFields() {
     frames_ = -1;  // +0x57d8
     holdsLoader = false;
     Script& script = engine_.script();
-    script.setVariable(kVarAfterFilmA, 0);
-    script.setVariable(kVarAfterFilmB, 0);
+    if (!rules_.early) {  // LITBUS_WIN32.exe 0x50f070 touches no variable
+        script.setVariable(kVarAfterFilmA, 0);
+        script.setVariable(kVarAfterFilmB, 0);
+    }
     if (rules_.underScene) script.setVariable(kVarSceneGoes, 0);
     if (rules_.holdsMessages) script.marks.filmRuns = filmRan_;
 }
@@ -471,8 +478,8 @@ void Movie::followInput() {
     if (menu_ != 0) return;
     const bool live = scriptLive();
     const int kind = command_.kind;
-    const bool cancel = input.keys.isPressed(kCancelKeys) || (!live && input.mouse.right.pressed && !input.mouse.right.used);
-    if (cancel && kind != 0 && !((kind == 1 || kind == 2) && !read())) {
+    const bool cancel = input.keys.isPressed(kCancelKeys) || (!live && !rules_.early && input.mouse.right.pressed && !input.mouse.right.used);
+    if (cancel && kind != 0 && !(!rules_.early && (kind == 1 || kind == 2) && !read())) {
         skip();
         if (goOnSkips_) script.setRunMode(RunMarks::kNextWhole);  // 0x14008bdc0; nothing sets +0x56a8
         return;
@@ -480,8 +487,9 @@ void Movie::followInput() {
     const bool decide = goOnSkips_ ? input.keys.isPressed(Action::GoOn) : input.keys.isPressed(kDecideKey);
     if (decide || input.pointers.tapped(0)) {
         bool may = true;
-        if (live && kind != 4 && kind != 5) {
-            if (kind == 1) {
+        const bool everybody = rules_.early ? kind == 2 : kind == 4 || kind == 5;
+        if (live && !everybody) {
+            if (kind == 1 && !rules_.early) {
                 may = read();
             } else if (kind == 2) {
                 may = false;
@@ -510,7 +518,7 @@ void Movie::followInput() {
 
 // The player skips it: it fades to the cover in skipFrames, or ends at once.
 void Movie::skip() {
-    if (command_.skipFrames == 0) {
+    if (command_.skipFrames == 0 || rules_.early) {
         stop();
         return;
     }
@@ -522,6 +530,14 @@ void Movie::skip() {
 
 // Kanon.exe 0x1402d30b0 and 0x1402d37ad (sound.md 9.6): movieGain() is the arithmetic.
 void Movie::setLevel(bool fading) {
+    if (rules_.fixedLevel != 0) {  // LITBUS_WIN32.exe 0x50e37f, 0x504c70
+        MovieLevel level;
+        level.music = std::min(rules_.fixedLevel * engine_.sound->settings.music / optionsRulesFor(engine_.game, 0, 1).defaults.musicVolume, 0x7fff);
+        level.musicDefault = 0x8000;  // it is worked out already
+        level.master = engine_.sound->settings.master;
+        player_->setGain(movieGain(level));
+        return;
+    }
     const OptionsRules options = optionsRulesFor(engine_.game, 0, 1);
     MovieLevel level;
     // CARTAGRA.exe: the videos' volume at the start, the music's while it fades out.
@@ -561,7 +577,7 @@ void Movie::leave() {
     App& app = engine_.app();
     if (player_) closePlayer();
     // (The thread's priority is as before.)
-    for (size_t i = 0; i < command_.effects.size(); ++i) {
+    for (size_t i = 0; i < command_.effects.size() && rules_.stopsEffects; ++i) {
         if (command_.effects[i] != 0) engine_.sound->effect(static_cast<int>(i)).stop(0);
     }
     if (rules_.screenOpensAtOnce) screen.filmIsOn = true;

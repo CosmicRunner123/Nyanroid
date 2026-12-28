@@ -40,6 +40,7 @@ struct SoundFile {
     int number = 0;         // the adjustments go by it: the id - 100000 for music, - 200000 for effects
     uint16_t level = 0;     // 32767 = as recorded; 0 = not used
     int8_t quarterDb = 0;   // added to the level, in quarters of a dB
+    OggRules ogg;           // how its file is read
     bool fadeTail = false;  // true for every voice, see SoundPlayer
     bool secondChannel = false;  // a system sound whose table 7 says 1 (CARTAGRA.exe 0x1401284f0 with 7), see playSystem()
     std::array<uint32_t, 8> speakers{};  // bit n: character n speaks
@@ -146,6 +147,11 @@ struct SoundRules {
     // CARTAGRA.exe (0x1401b43c7): a sound with a gain above 0 makes the first pad at rest vibrate when it starts. For ten
     // frames always: the length it asks for (slot 6, 0x1402f4220) isn't known before the file has been opened.
     bool gainVibrates = false;
+    // LITBUS_WIN32.exe, much older. Volumes are whole numbers at every step (0x46bf00, 0x46e010). A volume of the channel's own
+    // goes before the one of a character, and without the factor of all voices. A fade that has begun stays as it is when
+    // another one like it is asked for; one to a stop goes on multiplying with the other (slots 9, 10, 11: 0x46de40, 0x46df00,
+    // 0x46dfc0). Asked for again, a loop goes on only if no part of it fades out (0x46b4a0, 0x46b790).
+    bool early = false;
 
     static SoundRules kanon() { return {}; }
     static SoundRules cartagra() { return {true, true, true, true, false, false, false, true}; }
@@ -161,6 +167,11 @@ struct SoundRules {
     // fades of a file have Kanon.exe's lengths, not the longer ones with a delay, and like Kanon.exe it lacks the test
     // for the fastest skip that the logged voices need. No stop in its scripts has a delay.
     static SoundRules loopers() { return {}; }
+    static SoundRules littleBusters() {
+        SoundRules rules;
+        rules.early = true;
+        return rules;
+    }
 };
 SoundRules soundRulesFor(LucaGame game);  // Kanon's for an unknown one
 
@@ -368,6 +379,9 @@ private:
 
     bool request(const Request& request, int fadeFrames);
     bool replayed(bool crossFade);
+    bool replayedEarly(bool crossFade);
+    void updateLevelEarly();
+    int codecVolumeEarly(const Codec& codec) const;
     void step();
     void tick();
     void halt();

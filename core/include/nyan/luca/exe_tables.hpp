@@ -1,0 +1,110 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "nyan/luca/exe_image.hpp"
+
+namespace nyan::luca {
+
+// Tables of numbers and texts that only the exe holds. What stands in them belongs to the game and is read from the player's
+// own exe; here is only where they are and what a row looks like.
+struct ExeTable {
+    uint64_t address = 0;
+    // One letter for each field of a row, without gaps: i = i32, h = i16, b = u8, f = f32, s = pointer to a text of bytes,
+    // w = pointer to a text of UTF-16.
+    const char* row = "";
+    int rows = 0;
+};
+
+struct ExeField {
+    int32_t number = 0;  // i, h, b; of an f its bits
+    float real = 0;      // f
+    std::string text;    // s, w: UTF-8, "" if the pointer is 0
+};
+using ExeRow = std::vector<ExeField>;
+
+size_t rowBytes(const ExeTable& table, int pointerSize);
+// Throws nyan::Error if the exe doesn't have that place. Addresses are good for the build they were found in only: ask
+// LucaExe::knownBuild first.
+std::vector<ExeRow> readExeTable(const ExeImage& exe, const ExeTable& table);
+// A table of i or h alone, one row behind the other.
+std::vector<int32_t> readExeNumbers(const ExeImage& exe, const ExeTable& table);
+
+// LITBUS_WIN32.exe 1.2.4.0. Texts stand in pairs, Japanese and English. "By" names the function that reads it.
+namespace little_busters {
+
+// ---- menus and texts
+constexpr ExeTable kSongs{0x801cb0, "iww", 57};             // number of the file and both titles; the first is "none". By cBGMSelect, cMusicMode
+constexpr ExeTable kSongComments{0x769440, "ww", 56};       // of the music room, by song. By cMusicMode
+constexpr ExeTable kBootNotice{0x7693ec, "w", 2};           // what the logos end with. By cBootLogo
+constexpr ExeTable kGalleryThumbs{0x7693fc, "i", 1};        // the tab's number + place = the small picture. By cCGMode
+constexpr ExeTable kQuestions{0x769600, "ww", 5};           // cInfoSelect's, by kind
+constexpr ExeTable kSystemMenu{0x802f30, "ii", 9};          // the object a button opens (its address in the exe) and the mode
+constexpr ExeTable kTitleButtonsLit{0x79fc00, "hhhh", 7};   // cut x, y, w, h of a lit button of the title, for its first look
+constexpr ExeTable kTitleButtonsLit2{0x79fbc0, "hhhh", 7};  // the second look
+constexpr ExeTable kTitleButtonsLit3{0x79fb80, "hhhh", 7};  // the third
+constexpr ExeTable kTitleSubButtonsLit{0x79fb70, "hhhh", 2};
+constexpr ExeTable kTitleButtons{0x895a88, "hhhhhh", 7};    // x, y, then the cut; the same looks
+constexpr ExeTable kTitleButtons2{0x895a30, "hhhhhh", 7};
+constexpr ExeTable kTitleButtons3{0x8959d8, "hhhhhh", 7};
+constexpr ExeTable kTitleSubButtons{0x8959bc, "hhhhhh", 2};
+
+// ---- battle and status. Persons are 0..14 in this order everywhere.
+constexpr ExeTable kPersonNames{0x769770, "ww", 15};
+constexpr ExeTable kItemNames{0x7697f0, "ww", 137};
+constexpr ExeTable kPersonIsGirl{0x7693b0, "i", 15};         // for the crowd's things
+constexpr ExeTable kCatPictures{0x769760, "i", 4};           // added to a picture by variable
+constexpr ExeTable kAttackerPictures{0x7a5b78, "iiiiii", 13};   // person, pose; 0 = by the next table
+constexpr ExeTable kAttackerPictures2{0x7a5b10, "ii", 13};      // person, weapon class above 4
+constexpr ExeTable kPoses{0x7a5cb0, "i", 7};                    // of a weapon class
+constexpr ExeTable kVictimPictures{0x7a5da0, "iiiiii", 13};
+constexpr ExeTable kVictimPictures2{0x7a5d38, "ii", 13};
+constexpr ExeTable kBattlePortraits{0x7a5f10, "i", 14};
+constexpr ExeTable kStatusPortraits{0x79f75c, "i", 10};
+constexpr ExeTable kStatusOrder{0x79f790, "i", 10};
+constexpr ExeTable kStatusBadges{0x802014, "hhhh", 10};      // w, h, u, v
+constexpr ExeTable kStatusTitles{0x8020ac, "hhhh", 10};
+constexpr ExeTable kStatusTabs{0x8020fc, "hhhh", 20};        // for each tab chosen and not
+constexpr ExeTable kThrownThings{0x8926c0, "iiiiiiiiiiii", 128};  // chance class, ten periods, flag. By 0x51ab40
+constexpr ExeTable kThrownChances{0x894068, "iiiiiii", 13};       // person, class
+constexpr ExeTable kThrownChancesByGirls{0x893ec0, "iiiiiii", 13};
+
+// ---- baseball and the small games
+constexpr ExeTable kPracticePlates{0x7ab000, "i", 10};
+constexpr ExeTable kPracticeOrder{0x76a150, "i", 10};
+constexpr ExeTable kMatchNames{0x7a6048, "i", 10};           // pictures
+constexpr ExeTable kFieldNeighbours{0x76a080, "iiii", 4};    // two forms of two rows
+constexpr ExeTable kFieldCells{0x805268, "ii", 9};           // column and row of a position, -1 = none
+constexpr ExeTable kSculptureParts{0x8052b0, "iiiiiiiiii", 60};  // three kinds of twenty; class, needs, wanted, cut, x, y
+constexpr ExeTable kSculptureChances{0x7a91c0, "i", 4};
+constexpr ExeTable kResultHeights{0x7a92d4, "i", 24};         // five for each result, four for the last
+
+// ---- the maze
+constexpr ExeTable kMazeGrounds{0x7b8da8, "i", 64};          // picture for a cell and what is open around it. By 0x5dad10
+constexpr ExeTable kMazeOrder{0x7b9640, "ii", 64};           // four directions of sixteen dx, dy. By 0x5e2940
+constexpr ExeTable kMazeBumpVoices{0x76a2a0, "i", 7};        // above floor 9
+constexpr ExeTable kMazeBumpVoicesDeep{0x76a270, "i", 9};
+constexpr ExeTable kMazePictures{0x76a220, "i", 17};         // ids that cLBG draws itself, 0 = a gap
+constexpr ExeTable kMazeParts{0x80bcc0, "ihhhhiiii", 17};    // picture, cut u, v, w, h, then x, y, w, h. By 0x5db9c0
+
+// ---- events
+constexpr ExeTable kCreditWaits{0x7a1e50, "i", 8};           // ms. By cSeen4003
+constexpr ExeTable kCreditStays{0x7a1e70, "i", 7};
+constexpr ExeTable kShadowAlphas{0x7ba920, "i", 5};          // cTokikazeSentou's
+constexpr ExeTable kShadowDelays{0x7ba940, "i", 5};
+constexpr ExeTable kShadowAlphas2{0x7ba960, "i", 6};
+constexpr ExeTable kShadowDelays2{0x7ba980, "i", 5};
+constexpr ExeTable kShadowCells{0x80c9a0, "hhhh", 6};        // x, y, w, h
+
+struct NamedExeTable {
+    std::string_view name;
+    ExeTable table;
+};
+const std::vector<NamedExeTable>& allTables();
+
+}  // namespace little_busters
+
+}  // namespace nyan::luca

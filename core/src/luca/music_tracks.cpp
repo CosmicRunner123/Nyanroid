@@ -192,7 +192,7 @@ std::vector<MusicTrack> readMusicTracks(const Services& services) {
     const std::span<const Record> records = exe.knownBuild ? recordsOf(exe.game) : std::span<const Record>();
     if (records.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
     const auto text = [&](uint32_t at) {
-        return at ? utf8ToUtf16(services.exe->string(0x140000000u + uint64_t{at})) : std::u16string();
+        return at ? utf8ToUtf16(services.exe->string(services.exe->base() + uint64_t{at})) : std::u16string();
     };
     std::vector<MusicTrack> tracks;
     tracks.reserve(records.size());

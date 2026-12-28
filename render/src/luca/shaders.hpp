@@ -18,7 +18,7 @@ namespace nyan::luca {
 // bound gives 0, the logarithm of a negative number ends as 0 in the target.
 
 // Attribute places the vertex programs use.
-enum ShaderAttribute { kAttributePosition = 0, kAttributeUv0, kAttributeUv1, kAttributeColor0, kAttributeColor1, kAttributeColor2 };
+enum ShaderAttribute { kAttributePosition = 0, kAttributeUv0, kAttributeUv1, kAttributeColor0, kAttributeColor1, kAttributeColor2, kAttributeNormal };
 
 // The constant buffer (0xc0 bytes): the block "Constants" of every program.
 struct ShaderConstants {
@@ -32,7 +32,9 @@ struct ShaderConstants {
 static_assert(sizeof(ShaderConstants) == 0xc0);
 
 std::string vertexShaderSource(VertexProgram program, bool is3D);
-// `shaders`: ten of the programs are not the same in all exes (the wipe masks 1 and 2, the movie programs).
+// LITBUS_WIN32.exe's programs (loose files) are Kanon.exe's but for those with a palette, the mask picture's, two of the wipe
+// masks and the one for its maze, which reads the second block "Light" (MapLight).
+// `shaders`: some of the programs are not the same in all exes (the wipe masks 1 and 2, the movie programs).
 std::string pixelShaderSource(PixelProgram program, DrawRules::Shaders shaders);
 
 }  // namespace nyan::luca

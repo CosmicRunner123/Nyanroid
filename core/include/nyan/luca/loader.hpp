@@ -32,6 +32,7 @@ struct LoadedFile {
     // use image().
     std::optional<CzImage> picture;
     std::optional<BgMovie> movie;
+    CzRules rules;  // how a CZ picture is read
     std::shared_ptr<const RandomAccessFile> file;  // for a movie
     std::string error;  // why it could not be decoded
 

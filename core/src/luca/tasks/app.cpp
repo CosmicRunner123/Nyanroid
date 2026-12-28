@@ -66,7 +66,7 @@ void App::resetSystemData() {
     if (const std::optional<int> table = files.find(FileKind::Scripts, files.rules().galleryTable)) {
         const Bytes bytes = files.read(FileKind::Scripts, *table);
         TableReader reader(bytes);
-        gallery = readCgGallery(reader);
+        gallery = readCgGallery(reader, files.rules().plainGalleryTable);
         applyCgGallery(gallery, files);
     }
 }

@@ -99,12 +99,12 @@ double bessel(double x) {
 
 }  // namespace
 
-std::unique_ptr<SampleSource> openOgg(std::shared_ptr<const Bytes> data, bool loop, int outputRate) {
+std::unique_ptr<SampleSource> openOgg(std::shared_ptr<const Bytes> data, bool loop, int outputRate, OggRules rules) {
     if (!data) return nullptr;
-    const ByteSpan ogg = pickOggFile(ByteSpan(*data), outputRate);
+    const ByteSpan ogg = pickOggFile(ByteSpan(*data), outputRate, rules);
     OggTags tags;
     try {
-        tags = readOggTags(ogg);
+        tags = readOggTags(ogg, rules);
     } catch (const Error&) {
         return nullptr;
     }
@@ -249,6 +249,7 @@ struct SoundMixer::Voice {
     size_t readyAt = 0;     // floats already taken
     bool sourceEnded = false;
     bool levelSet = false;  // nothing is taken before
+    bool noPan = false;     // OggRules::early
     bool leaving = false;   // stopped: glides to silence
     float left = 0, right = 0;          // now
     float toLeft = 0, toRight = 0;      // where the level goes
@@ -413,14 +414,15 @@ int SoundMixer::start(const SoundFile& file, int id, bool loop) {
     if (!data) return 0;
     OggTags tags;
     try {
-        tags = readOggTags(pickOggFile(ByteSpan(*data), shared_->rate));
+        tags = readOggTags(pickOggFile(ByteSpan(*data), shared_->rate, file.ogg), file.ogg);
     } catch (const Error&) {
         return 0;
     }
-    auto source = openOgg(std::move(data), loop, shared_->rate);
+    auto source = openOgg(std::move(data), loop, shared_->rate, file.ogg);
     if (!source) return 0;
     auto v = std::make_shared<Voice>(std::move(source), shared_->rate);
     v->tags = tags;
+    v->noPan = file.ogg.early;
     return add(std::move(v));
 }
 
@@ -447,7 +449,8 @@ OggTags SoundMixer::tags(int handle) {
 void SoundMixer::setLevel(int handle, float gain, float pan) {
     Voice* v = voice(handle);
     if (!v) return;
-    const DirectSoundLevel level = directSoundLevel(gain, pan);
+    DirectSoundLevel level = directSoundLevel(gain, pan);
+    if (v->noPan) level.left = level.right = std::clamp(gain, 0.0f, 1.0f);
     std::lock_guard guard(v->lock);
     v->aim(level.left, level.right, v->begun ? static_cast<int>(shared_->rate * kGlideSeconds) : 0);
     v->levelSet = true;
