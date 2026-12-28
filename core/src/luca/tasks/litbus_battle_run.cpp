@@ -98,9 +98,7 @@ void LitbusBattle::autoModeKeys() {
     RunMarks& marks = script().marks;
     Keys& keys = engine_.input->keys;
     Pointers& pointers = engine_.input->pointers;
-    const Pointer& finger = pointers[0];
-    const bool rests = marks.swipe == 0 && !finger.used && areas_.under(pointers) == 1 && !(finger.stillFor < kRestsFor) && !finger.usedLongPress &&
-                       !(engine_.input->device == Device::Mouse && engine_.options->gestures == 0);
+    const bool rests = marks.swipe == 0 && areas_.under(pointers) == 1 && pointers.longPress(kRestsFor);  // 0x572530
     if (!rests && !keys.isPressedAlone(Action::AutoMode)) return;
     if (marks.autoMode == 0) engine_.messageWin().autoSince = engine_.clock->counter();
     marks.autoMode = marks.autoMode == 0 ? 1 : 0;

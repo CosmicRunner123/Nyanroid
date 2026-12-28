@@ -40,10 +40,10 @@ const KeyList kEarlyKeys = {kPlaces, kActionsAtStart, false};
 
 // The keys (0x4ef7c0) and the assigned ones (0x4f0cd0) never touch the cursor's mode, which only the lists hide (the callers of
 // 0x4eefe0); the wheel is a button of its own (0x4ee2c0). 0x4fbed0: a second finger takes away its own flick and the first one's tap,
-// not the first one's flick. The exe keeps no last device; its lists ask whether the cursor is shown. The companion keys are for the
-// code that asks here all the same: those used along with the mouse, as in the later exes.
+// not the first one's flick. The exe keeps no last device: whoever wants to know asks for the mouse's own mark (0xf480f8, here
+// Pointers::isMouse; 0x4ef090), which no key changes. So every key counts as one that is used along with the mouse.
 InputRules InputRules::littleBusters() {
-    InputRules rules{&kEarlyKeys, 0, bits(Key::L, Key::Z, Key::X, Key::C), false, false, false};
+    InputRules rules{&kEarlyKeys, 0, ~uint64_t{0}, false, false, false};
     rules.early = true;
     return rules;
 }

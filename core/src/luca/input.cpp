@@ -175,6 +175,10 @@ bool Mouse::update(const InputFrame& frame, Pointers& pointers, int width, int h
     // Windows makes mouse events out of touches; those don't count.
     const bool touching = pointers[0].touching && !pointers[0].used;
     moved = changedPlace = !touching && (x != before.x || y != before.y);
+    if (staysInside_) {  // after the movement was seen: outside every frame with a button down is one
+        x = std::clamp(x, 0.0f, static_cast<float>(width - 1));
+        y = std::clamp(y, 0.0f, static_cast<float>(height - 1));
+    }
     if (!touching && reported_ != seen_) pointers.isMouse = true;
     seen_ = reported_;
     inside = x >= 0.0f && x < static_cast<float>(width) && y >= 0.0f && y < static_cast<float>(height);
@@ -944,7 +948,8 @@ float Pointers::speedY(int i) const {
 
 bool Pointers::longPress(float units) const {
     const Pointer& pointer = pointers_[0];
-    const bool allowed = input_->device != Device::Mouse || input_->options_.mouseGestures;
+    // LITBUS_WIN32.exe 0x4fdd90 asks the option (0x88e5a4) for a finger, too.
+    const bool allowed = (!input_->rules_.early && input_->device != Device::Mouse) || input_->options_.mouseGestures;
     return pointer.stillFor >= units && !pointer.used && !pointer.usedLongPress && allowed;
 }
 
@@ -1148,7 +1153,7 @@ InputRules inputRulesFor(LucaGame game) {
 Input::Input(const InputRules& rules, int width, int height) : rules_(rules), width_(width), height_(height) {
     keys.list_ = rules_.keys;
     keys.unread_ = rules_.unreadKeys;
-    keys.early_ = rules_.early;
+    keys.early_ = mouse.staysInside_ = rules_.early;
     std::copy(rules_.keys->defaults.begin(), rules_.keys->defaults.end(), keys.assigned.begin());
     pointers.input_ = this;
     setOptions(options_);
