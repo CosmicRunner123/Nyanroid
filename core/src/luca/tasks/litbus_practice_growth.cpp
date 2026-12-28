@@ -180,8 +180,7 @@ void LitbusPracticeGrowth::listFiles(FileList& list, int light) {
 }
 
 void LitbusPracticeGrowth::startFromScript(ScriptVm& vm) {
-    const int light = vm.asContext()->operands().i16();
-    vm.running = false;
+    const int light = vm.asContext()->operands().i16();  // 0x5c6820 leaves the context's +0xe4 as it is
     if (jumping()) return;  // it asks for its files alone
     light_ = light;
     if (!startedWithParents()) start();
@@ -319,8 +318,11 @@ void LitbusPracticeGrowth::main() {
     script().marks.windowBusy = 0;
 }
 
+// 0x5c8560: "%3d", 12 to a place, a blank one too.
 void LitbusPracticeGrowth::drawNumber(int value, int x, int y, int alpha) {
-    for (const char digit : std::to_string(value)) {
+    std::string digits = std::to_string(value);
+    if (digits.size() < 3) digits.insert(0, 3 - digits.size(), ' ');
+    for (const char digit : digits) {
         if (digit >= '0' && digit <= '9') letters_->drawStrip(alpha, real(x), real(y), 14.0f, real(18 * (digit - '0')), 14, 18);  // 0x805cc0
         x += 12;
     }
