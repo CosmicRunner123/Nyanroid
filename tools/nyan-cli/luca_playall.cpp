@@ -26,6 +26,8 @@
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/loader_sounds.hpp"
 #include "nyan/luca/script_file.hpp"
+#include "nyan/luca/own_pictures.hpp"
+#include "nyan/luca/tasks/litbus_guns.hpp"
 #include "nyan/luca/tasks/litbus_maze.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
@@ -52,6 +54,7 @@ struct Settings {
     int runs = 24;  // from a script's start, at most
     int from = 0;
     uint64_t quiet = 3000;
+    int lost = 0;  // the variable that says 1 after a lost gun fight of Little Busters! English Edition: they count as won
 };
 
 struct Place {
@@ -178,7 +181,13 @@ private:
         luca::Loader& loader = *engine_->loader;
         for (int i = 0; i < 100000 && (loader.urgentOpen() || loader.emptying() || (i < 20 && !loader.resting())); ++i)
             std::this_thread::sleep_for(std::chrono::microseconds(100));
+        const auto fights = [&] {
+            const auto& own = engine_->tasks->gameTasks();
+            return set_.lost != 0 && std::any_of(own.begin(), own.end(), [](const Task* task) { return task->startedWithParents() && dynamic_cast<const LitbusGuns*>(task); });
+        };
+        const bool fought = fights();
         engine_->frame();
+        if (fought || fights()) engine_->script().setVariable(set_.lost, 0);
     }
 
     // Presses a key for `held` frames and waits as long.
@@ -238,8 +247,8 @@ private:
         return false;
     }
 
-    // One step through the maze of Little Busters! English Edition: to the cell next to this one that was entered least often, turning
-    // first. A side that let nobody through is a wall.
+    // One step through the maze of Little Busters! English Edition, turning first: on the shortest way to the cell that was entered
+    // least often. Which sides are open now is in the cells' variables, as for the maze itself (LITBUS_WIN32.exe 0x5d9298).
     void walkOn() {
         const auto value = [&](int number) { return engine_->script().variable(number); };
         const auto walking = [&] {
@@ -249,12 +258,25 @@ private:
         const int floor = value(maze::kFloor), x = value(maze::kX), y = value(maze::kY);
         if (floor != mazeFloor_) mazeEntered_.clear(), mazeWalls_.clear();
         mazeFloor_ = floor;
-        int best = -1, least = 0;
-        for (int way = 0; way < 4; ++way) {
+        const MazeView& view = dynamic_cast<LittleBustersPictures&>(*engine_->images->ownPictures).view();
+        const auto open = [&](int cellX, int cellY, int way) {
             const auto side = static_cast<size_t>(way);
-            if (mazeWalls_.count({x, y, way})) continue;
-            const int entered = mazeEntered_[{x + maze::kStepX[side], y + maze::kStepY[side]}];
-            if (best < 0 || entered < least) best = way, least = entered;
+            return (view.stateAt(cellX, cellY) & 0x80 >> way) == 0 && (view.stateAt(cellX + maze::kStepX[side], cellY + maze::kStepY[side]) & 1) != 0 &&
+                   !mazeWalls_.count({cellX, cellY, way});
+        };
+        struct Reached { int x, y, firstWay; };
+        std::vector<Reached> reached{{x, y, -1}};
+        std::set<std::pair<int, int>> seen{{x, y}};
+        int best = -1, least = 0;
+        for (size_t i = 0; i < reached.size(); ++i) {
+            const Reached at = reached[i];
+            if (at.firstWay >= 0)
+                if (const int entered = mazeEntered_[{at.x, at.y}]; best < 0 || entered < least) best = at.firstWay, least = entered;
+            for (int way = 0; way < 4; ++way) {
+                const auto side = static_cast<size_t>(way);
+                const std::pair<int, int> to{at.x + maze::kStepX[side], at.y + maze::kStepY[side]};
+                if (open(at.x, at.y, way) && seen.insert(to).second) reached.push_back({to.first, to.second, at.firstWay < 0 ? way : at.firstWay});
+            }
         }
         // The round of the seventh floor: along all its corridors, twice.
         if (floor == 6 && value(6340) == 1 && value(358) == 0) {
@@ -408,6 +430,7 @@ std::optional<int> playAll(const std::vector<std::string>& args) {
         else if (args[i] == "--runs" && more) set.runs = std::stoi(args[++i]);
         else if (args[i] == "--from" && more) set.from = std::stoi(args[++i]);
         else if (args[i] == "--quiet" && more) set.quiet = std::stoull(args[++i]);
+        else if (args[i] == "--fights-won" && more) set.lost = std::stoi(args[++i]);
         else if (which.empty() && args[i][0] != '-') which = args[i];
         else return std::nullopt;
     }

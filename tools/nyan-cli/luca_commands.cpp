@@ -72,7 +72,7 @@ void usage() {
         "                                                --sounds: every sound that starts and ends;\n"
         "                                                --start: this script from the title on, once it is there)\n"
         "  nyan-cli playall <game-dir> [script,script-script,...] [--click] [--story SEED] [--language 0-2] [--runs N]\n"
-        "                   [--quiet N] [--from PLACE] [--list]\n"
+        "                   [--quiet N] [--from PLACE] [--fights-won VARIABLE] [--list]\n"
         "                                                Run every script to its end in the headless engine, answering the choices\n"
         "                                                in all ways, then from every command that wasn't reached; report what goes\n"
         "                                                wrong. Skips; --click: Enter instead. --story: the game from this script on\n"
