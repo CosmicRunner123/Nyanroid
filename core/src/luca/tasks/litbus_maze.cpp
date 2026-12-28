@@ -512,7 +512,8 @@ LitbusLb::After LitbusLb::askBack(bool wholeWay) {
         const auto& at = little_busters::kMazeAskRewind;
         dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, {at[0], at[1], 0}), -1, 0);
     }
-    if (input.keys.isPressedAlone(Action::JumpBackward)) input.pointers.use(0);
+    if (input.keys.isPressedAlone(Action::JumpBackward))
+        for (int i = 0; i < Pointers::kCount; ++i) input.pointers.use(i);  // 0x4ff1b0(-1)
     const float side = static_cast<float>(engine_.width);
     dialog.slideX = engine_.options->swipeReversed != 0 ? -side : side;
     playSystemSound(2);
@@ -775,7 +776,8 @@ void LitbusLb::main() {
     begin();
     for (bool first = true;; first = false) {
         if (!first) Fiber::yield();
-        script().marks.emptyTexts = 0;
+        script().marks.emptyTexts = 0;  // 0x5d7b11
+        script().tellOthers();          // the fades ask at every step, 0x437d52
         if (step_ == 0) {
             beginMusic();
             step_ = 1;
