@@ -133,6 +133,11 @@ struct Said {
     int voice, face;  // the face from kFaces on
 };
 constexpr int kFaces = 0x7900;
+// A page of what cPtEvent shows: a picture and a text. `words`: where the Japanese and the English stand, when no voice tells.
+struct EventPage {
+    int voice = 0, picture = 0;
+    std::array<uint32_t, 2> words{};
+};
 
 class Field;
 
@@ -223,6 +228,10 @@ public:
     virtual bool speaking() { return false; }            // 0xa6bed0, 0xa64e28, 0xa64e2c: a voice is heard or waits
     virtual void playAtOnce(int /*sound*/) {}            // 0x46b4a0 in 0x5b2780, past the requests
     virtual void cutVoice() {}                           // +fe4: the notice's voice need not end
+    virtual void tell(const Speech& /*speech*/) {}       // 0x5a74f0: a voice, a face and two texts
+    virtual void showEvent(std::vector<EventPage> /*pages*/) {}  // 0x5a79e0, 0x5c5660, 0x594cb0: cPtEvent opens
+    virtual void showGuide(int /*slot*/, int /*cell*/) {}  // 0x5a8af0
+    virtual void hideGuide(int /*slot*/) {}              // 0x5a8c30
     virtual int32_t variable(int /*number*/) { return 0; }
     virtual void setVariable(int /*number*/, int32_t /*value*/) {}
 };
@@ -291,6 +300,19 @@ public:
     int anybody();                      // 0x5a7bd0
     void newBall();                     // 0x5a7af0
 
+    // --- the announcements (litbus_practice_notices.cpp)
+    void stepWords(bool go);            // 0x5a73b0; `go`: the player goes on
+    void stepNotice(bool go);           // 0x5a8ca0
+    void beginning(bool go);            // 0x5a7c40
+    void ending122();                   // 0x5a8210
+    void asksForChange();               // 0x5a8410
+    void changesPlaces();               // 0x5a85d0
+    void remarks();                     // 0x5a8810
+    void explain(std::initializer_list<int> pictures, bool go);  // 0x5a8900, 0x5a89b0
+    void endNotice();                   // 0x5a88e0
+    void lookAt(int figure);
+    void interrupt();                   // 0x59c2f0
+
     // One step but for what the page does itself (0x59c390).
     void step(const Input& in);
 
@@ -312,6 +334,9 @@ public:
     int request = 0;                                 // +492c: 4 or 7
     int notice = 0, noticeCount = 0;                 // +4934, +4938
     int noticeSub = 0, noticeEnd = 0, noticeStep = 0;  // +493c, +4940, +4944
+    int noticePage = 0;                              // +5a9c: while it is not 0 the field stands still
+    int noticeTime = 0;                              // 0x1065320
+    int breakCount = 0;                              // +494c
     int line = 0, lineWait = 0;                      // +4950, +4954
     int soundRequest = 0, soundVolume = 0;           // +4958, +495c
     int throwsLeft = 20, throwsEnd = 0;              // +4964, +4968

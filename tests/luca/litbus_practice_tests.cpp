@@ -45,6 +45,56 @@ void flight(Field& field) {
     CHECK(field.thrown.at.x == field.hit.at.x * 0.5f);
 }
 
+struct Page : Quiet {
+    bool open = false;
+    int events = 0, guides = 0, told = 0;
+    bool pageAbove() override { return open; }
+    void showEvent(std::vector<EventPage> pages) override {
+        open = true;
+        events += int(pages.size());
+    }
+    void showGuide(int, int) override { ++guides; }
+    void tell(const Speech& speech) override { told += speech.voice != 0 && speech.face >= kFaces; }
+};
+
+// The beginning of a day on which two pictures explain something: a welcome, both pictures, the first throw. And its end.
+void announcements() {
+    Page page;
+    RandomGenerator random(3);
+    uint32_t crt = 3;
+    Field field(page, random, crt);
+    field.day = 16;
+    field.setUp();
+    field.notice = 120;
+    field.line = -1;
+    int step = 0;
+    for (; step < 5000 && field.notice == 120; ++step) {
+        if (step % 100 == 99) page.open = false;
+        const uint32_t before = crt;
+        if (field.noticePage == 0) field.step({});
+        else CHECK_EQ(before, crt);
+        field.stepWords(step % 50 == 0);
+    }
+    CHECK_EQ(field.notice, -1);
+    CHECK_EQ(field.phase, 1);
+    CHECK_EQ(page.events, 1);
+    CHECK_EQ(page.guides, 2);
+    for (; step < 20000 && page.told == 0; ++step) {
+        field.step({});
+        field.stepWords(false);
+    }
+    CHECK(page.told > 0);
+    field.endNotice();
+    field.notice = 122;
+    page.open = false;
+    field.stepWords(false);
+    CHECK_EQ(page.events, 2);
+    CHECK(!field.over);
+    page.open = false;
+    field.stepWords(false);
+    CHECK(field.over);
+}
+
 // Ten thousand steps with keys from a small generator; the sum of what came of it.
 uint32_t play(int day, int part, uint32_t seed, int& throws, int& hits) {
     Quiet host;
@@ -99,6 +149,7 @@ void litbusPracticeTests() {
     ground(field);
     flight(field);
 
+    announcements();
     int throws = 0, hits = 0;
     const uint32_t first = play(1, 0, 5, throws, hits), again = play(1, 0, 5, throws, hits);
     CHECK_EQ(first, again);
