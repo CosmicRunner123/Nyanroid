@@ -521,7 +521,8 @@ int cmdRun(const std::string& dir, uint64_t frames, const RunOptions& options) {
             if (done == c.frame || done == c.frame + 6) engine.input->mouse.setButton(Mouse::Left, done == c.frame);
         }
         if (options.ctrl) engine.input->keys.setKey(0x11, bit(Key::Ctrl), engine.inStory());
-        if (!start.empty() && engine.hasScript() && engine.titleMenu().startedWithParents() && engine.tasks->active() == &engine.titleMenu()) {
+        const Task* title = engine.findTask("task::TitleMenu");  // LITBUS_WIN32.exe has a class of its own
+        if (!start.empty() && engine.hasScript() && title && title->startedWithParents() && engine.tasks->active() == title) {
             const size_t colon = start.rfind(':');
             const int number = engine.scriptMachine().scripts().numberOf(start.substr(0, colon));
             if (number < 0 || !engine.playScript(number, colon == std::string::npos ? 0 : std::stoi(start.substr(colon + 1)))) fail("the script can't be started");
