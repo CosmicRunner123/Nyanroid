@@ -137,6 +137,12 @@ void meeting() {
     CHECK((LitbusMeeting::upDown({-1, -1}, 1, position, 9) == Cell{1, 0}));
     CHECK((LitbusMeeting::upDown({-1, -1}, 1, position, 8) == Cell{-1, -1}));
     CHECK_EQ(position, 0);
+    // From the two who stay, with somebody else chosen still: that one counts as the second (0x5875b0).
+    position = 4;
+    CHECK((LitbusMeeting::upDown({-1, -1}, 1, position, 9) == Cell{1, 0}));
+    CHECK_EQ(position, 4);
+    CHECK((LitbusMeeting::upDown({-1, -1}, -1, position, 9) == Cell{-1, -1}));
+    CHECK_EQ(position, 0);
 
     CHECK_EQ(LitbusMeeting::rowFor(120.0f, 100.0f, 4, 9), 0);
     CHECK_EQ(LitbusMeeting::rowFor(121.0f, 100.0f, 4, 9), 4);
