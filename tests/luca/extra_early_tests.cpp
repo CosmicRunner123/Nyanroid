@@ -1,4 +1,5 @@
 #include "check.hpp"
+#include "nyan/luca/battle_words.hpp"
 #include "nyan/luca/tasks/early_bgm_select.hpp"
 #include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/tasks/early_config_win.hpp"
@@ -201,9 +202,48 @@ void testEarlyKeys() {
     CHECK_EQ(keys.stick().x, 0.0f);
 }
 
+void testBattleWords() {
+    std::vector<uint8_t> data;
+    const auto text = [&](const std::u16string& t) {
+        for (const char16_t c : t + u'\0') data.push_back(static_cast<uint8_t>(c)), data.push_back(static_cast<uint8_t>(c >> 8));
+    };
+    for (int i = 0; i < BattleWords::kThings; ++i) {
+        for (const int value : {i % 5, -i, 3}) data.push_back(static_cast<uint8_t>(value));
+        text(u"j" + std::u16string(1, static_cast<char16_t>(0x100 + i))), text(u"e" + std::u16string(1, static_cast<char16_t>(0x200 + i)));
+    }
+    BattleWords words;
+    {
+        const ScriptDialect dialect = ScriptDialect::littleBusters();
+        OperandReader in(data, dialect);
+        CHECK(words.read(0, in));
+    }
+    CHECK_EQ(words.things.size(), 142u);
+    CHECK(!words.thing(-1) && !words.thing(142));
+    CHECK_EQ(words.thing(7)->kind, 2);
+    CHECK_EQ(words.thing(7)->value, -7);
+    CHECK_EQ(words.thing(141)->icon, 3);
+    CHECK(words.thing(141)->name[0] == std::u16string(u"j\u018d") && words.thing(141)->name[1] == std::u16string(u"e\u028d"));
+
+    data.clear();
+    for (int i = 0; i < BattleWords::kParts; ++i) text(i == 0 ? u"never" : i == 745 ? u"last" : u"a"), text(i == 2 ? u"" : u"b");
+    {
+        const ScriptDialect dialect = ScriptDialect::littleBusters();
+        OperandReader in(data, dialect);
+        CHECK(words.read(1, in));
+        CHECK(!words.read(100, in));
+    }
+    // Part 0 is none; the English parts stand in two lines.
+    CHECK(words.title(0, 0, 1, u"\n").empty());
+    CHECK(words.title(1, 745, 0, u"\n") == u"alast");
+    CHECK(words.title(1, 3, 1, u"\n") == u"b\nb");
+    CHECK(words.title(0, 3, 1, u"\n") == u"\nb");
+    CHECK(words.title(746, 1, 0, u"\n") == u"a");
+}
+
 }  // namespace
 
 void extraEarlyTests() {
+    testBattleWords();
     testSettingsRows();
     testEarlyKeys();
     testKeywordTable();

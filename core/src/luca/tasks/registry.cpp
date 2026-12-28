@@ -46,6 +46,7 @@
 #include "nyan/luca/tasks/early_gallery.hpp"
 #include "nyan/luca/tasks/early_keywords.hpp"
 #include "nyan/luca/tasks/early_music.hpp"
+#include "nyan/luca/tasks/early_status.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/moji000.hpp"
 #include "nyan/luca/tasks/moji0206.hpp"
@@ -169,6 +170,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Moji513>{}, "task::Moji513");
         own(std::type_identity<Moji514>{}, "task::Moji514");
     }
+    if (litbus) own(std::type_identity<EarlyStatus>{}, "task::Status");
     if (litbus) own(std::type_identity<EarlyKeywords>{}, "task::Keyword");  // the last of LITBUS_WIN32.exe's own
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
