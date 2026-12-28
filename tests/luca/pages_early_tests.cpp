@@ -9,6 +9,7 @@
 #include "nyan/luca/tasks/boot_logo.hpp"
 #include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/early_system_menu.hpp"
 #include "nyan/luca/tasks/early_title_lights.hpp"
 #include "nyan/luca/tasks/early_title_menu.hpp"
 #include "nyan/luca/tasks/exit.hpp"
@@ -77,6 +78,13 @@ void testTitleButtons() {
     CHECK(EarlyTitleMenu::lookFor(true, true) == EarlyTitleMenu::Third);
 }
 
+void testSystemMenuCursor() {
+    CHECK(EarlySystemMenu::along(0, -1) == 5 && EarlySystemMenu::along(5, 1) == 0 && EarlySystemMenu::along(2, 1) == 3);
+    CHECK(EarlySystemMenu::along(6, -1) == 8 && EarlySystemMenu::along(8, 1) == 6 && EarlySystemMenu::along(7, -1) == 6);
+    CHECK(EarlySystemMenu::across(0) == 6 && EarlySystemMenu::across(2) == 7 && EarlySystemMenu::across(5) == 8);
+    CHECK(EarlySystemMenu::across(6) == 1 && EarlySystemMenu::across(7) == 2 && EarlySystemMenu::across(8) == 3);
+}
+
 void testTitleLights() {
     RandomGenerator random(1);
     EarlyTitleLights lights;
@@ -134,6 +142,7 @@ void testTitleLights() {
 
 void pagesEarlyTests() {
     testTitleButtons();
+    testSystemMenuCursor();
     testTitleLights();
     testGlassCells();
     testValues();

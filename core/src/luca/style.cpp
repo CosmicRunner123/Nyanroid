@@ -121,8 +121,20 @@ void air(Style& s) {
 }
 
 // LITBUS_WIN32.exe 0x42b730, 0x513180, 0x513c40: what the script goes by. A jump always shows its dialog there (0x4c1a30).
-// (Still to come: the sizes of its texts.)
+// The two values of a kind are for Japanese and English; the third language isn't there.
 void littleBusters(Style& s) {
+    s.textSize = {30, 28, 28};          // 0xf5e8c8
+    s.letterSpacing = {0, 0, 0};
+    s.textWidth = {900, 900, 900};      // 0xf5e8d0; 0xf5e8d4 is 33
+    s.lineSpacing = {13, 15, 15};       // 0xf5e8d8
+    s.textLines = {3, 3, 3};            // 0xf5e8e0
+    s.windowTop = {520, 520, 520};      // 0xf5e8e4: 518, until the message window takes its height less 200 for it (0x546930)
+    s.pageTextSize = s.textSize;
+    s.pageLetterSpacing = {0, 0, 0};
+    s.pageTextWidth = {1050, 1050, 1050};   // 0xf5e8e8
+    s.pageTextHeight = {654, 654, 654};     // 0xf5e8ec
+    s.pageLineSpacing = {9, 11, 11};        // 0xf5e8f0
+    s.voiceVolumes = 15;                    // 0xf5e8f8
     s.closeKeepsFaces = true;  // its records have five groups of pictures and no faces (0x4bc830)
     s.jumpsTo = 1;
     s.pageShade = 0xb41e0f00;

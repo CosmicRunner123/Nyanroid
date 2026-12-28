@@ -23,6 +23,7 @@
 #include "nyan/luca/tasks/date_eye_catch.hpp"
 #include "nyan/luca/tasks/date_win.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/early_system_menu.hpp"
 #include "nyan/luca/tasks/early_title_menu.hpp"
 #include "nyan/luca/tasks/eff_noise.hpp"
 #include "nyan/luca/tasks/end_roll900.hpp"
@@ -238,7 +239,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
     // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
     set.messageLog = make<MessageLog>(engine, set, loopers || litbus ? "task::BackLog" : "task::MessageLog");
-    set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
+    if (litbus)
+        set.systemMenu = make<EarlySystemMenu>(engine, set, "task::SystemMenu");
+    else
+        set.systemMenu = make<SystemMenu>(engine, set, "task::SystemMenu");
     if (litbus)
         set.titleMenu = make<EarlyTitleMenu>(engine, set, "task::TitleMenu");
     else
