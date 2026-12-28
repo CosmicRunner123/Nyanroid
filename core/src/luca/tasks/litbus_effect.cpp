@@ -187,6 +187,11 @@ int LitbusEffect::stateOf(Fader<int>& fader) const {
     return fader.state;
 }
 
+bool LitbusEffect::changes(Fader<int>& fader) const {
+    const int state = stateOf(fader);
+    return state == Fader<int>::Rising || state == Fader<int>::Falling;
+}
+
 void LitbusEffect::plate(uint32_t rgb, int alpha) const {
     if (alpha <= 0) return;
     engine_.canvas->fillRectAtTask(0, 0, static_cast<float>(engine_.width), static_cast<float>(engine_.height),

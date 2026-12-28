@@ -92,6 +92,7 @@ protected:
 
     int valueOf(Fader<int>& fader) const;  // with this frame's step, 0x433a50
     int stateOf(Fader<int>& fader) const;
+    bool changes(Fader<int>& fader) const;  // it rises or falls
     // One colour over the whole screen, 0x433b60.
     void plate(uint32_t rgb, int alpha) const;
 

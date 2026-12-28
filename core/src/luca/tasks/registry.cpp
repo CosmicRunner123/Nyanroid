@@ -33,6 +33,8 @@
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
 #include "nyan/luca/tasks/litbus_letters.hpp"
+#include "nyan/luca/tasks/litbus_notices.hpp"
+#include "nyan/luca/tasks/litbus_scenes.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/line_noise.hpp"
@@ -178,6 +180,16 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusMojiSsFilm>{}, "task::MojiSsFilm");
         own(std::type_identity<LitbusMojiSs>{}, "task::MojiSs");
         own(std::type_identity<LitbusMojiSsKuro2>{}, "task::MojiSsKuro2");
+        own(std::type_identity<LitbusMission>{}, "task::Mission");
+        own(std::type_identity<LitbusEpisodeIn>{}, "task::EpisodeIn");
+        own(std::type_identity<LitbusExInfo>{}, "task::ExInfo");
+        own(std::type_identity<LitbusHeart>{}, "task::Heart");
+        own(std::type_identity<LitbusSea>{}, "task::Sea");
+        own(std::type_identity<LitbusHato>{}, "task::Hato");
+        own(std::type_identity<LitbusNoise2513>{}, "task::Noise2513");
+        own(std::type_identity<LitbusNoise0518>{}, "task::Noise0518");
+        own(std::type_identity<LitbusBakuha>{}, "task::Bakuha");
+        own(std::type_identity<LitbusKama>{}, "task::Kama");
     }
     if (cartagra) {
         own(std::type_identity<DateWin>{}, "task::DateWin");
