@@ -45,6 +45,10 @@ constexpr float kFallY = 589.0f;    // where the fall leads
 
 LitbusLaser::LitbusLaser(Engine& engine) : LitbusStateEffect(engine), list_(engine) {}
 
+void LitbusLaser::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() == 0) listFiles(list);
+}
+
 void LitbusLaser::put(int frames) {
     for (Image* image : {core_, shine_}) {
         showAs(*image, frames, 0, 0);
@@ -614,6 +618,10 @@ LitbusElevatorLoop::LitbusElevatorLoop(Engine& engine) : LitbusStateEffect(engin
     black_.skips = white_.skips = true;
 }
 
+void LitbusElevatorLoop::filesAhead(OperandReader& in, FileList& list) {
+    if (const int state = in.i16(); state == 0 || state == 2) listFiles(list);
+}
+
 void LitbusElevatorLoop::startWithMode(int state) {
     state_ = state;
     if (state == 0) {
@@ -759,6 +767,10 @@ constexpr int kNextPicture = 0xf6;
 }  // namespace
 
 LitbusTokikazeKinsetu::LitbusTokikazeKinsetu(Engine& engine) : LitbusStateEffect(engine), list_(engine) {}
+
+void LitbusTokikazeKinsetu::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() == 0) listFiles(list);
+}
 
 void LitbusTokikazeKinsetu::startFromScript(ScriptVm& script) {
     script.running = false;

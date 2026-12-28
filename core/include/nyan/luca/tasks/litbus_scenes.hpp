@@ -99,6 +99,7 @@ class LitbusNoise0518 final : public LitbusEffect {
 public:
     explicit LitbusNoise0518(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5fe7c0
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5d4f20
     void listFiles(FileList& list) override;          // 0x5fe6b0
     void onStart() override;                          // 0x5fe930
     void main() override;                             // 0x5fe970

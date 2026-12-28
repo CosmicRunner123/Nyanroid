@@ -65,6 +65,7 @@ class LitbusAnime final : public LitbusEffect {
 public:
     explicit LitbusAnime(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5ce450
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5ce620, 0x5ce2c0
     void listFiles(FileList& list) override;          // 0x5ce2c0
     void onStart() override;                          // 0x5ce6e0
     void main() override;                             // 0x5ce740
@@ -102,6 +103,7 @@ class LitbusTokikazeSentou final : public LitbusEffect {
 public:
     explicit LitbusTokikazeSentou(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x6078e0, 0x607b50
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(asked_, int{in.i16()}, list); }  // 0x607a20
     void listFiles(FileList& list) override;          // 0x607780 and what 0x607b50 opens
     void onStart() override;                          // 0x608ac0
     void main() override;                             // 0x608c70

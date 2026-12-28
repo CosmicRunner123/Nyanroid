@@ -10,6 +10,7 @@
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/litbus_effect.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -241,6 +242,23 @@ void earlyEffectTests() {
             CHECK_EQ(task.startedWithParents(), which != "task::Sea" && which != "task::Moji");
             if (task.startedWithParents()) task.end();
         }
+        // The walk ahead takes the pictures' numbers from the command, 0x551bb0, 0x5529f0, 0x603b70: the task does not know them yet.
+        const auto ahead = [&](const char* name, const Out& operands) {
+            nyan::Bytes bytes(operands.data.begin(), operands.data.end());
+            luca::OperandReader reader(nyan::ByteSpan(bytes.data(), bytes.size()), s.context().operands().dialect());
+            luca::FileList list;
+            dynamic_cast<luca::LitbusEffect&>(*s.engine().findTask(name)).filesAhead(reader, list);
+            std::vector<int> ids;
+            for (const luca::FileList::Entry& each : list.entries()) ids.push_back(static_cast<int>(each.id));
+            return ids;
+        };
+        CHECK(ahead("task::Mission", Out().i16(3)) == std::vector<int>({0x6268, 0x626c, 0x312e0}));
+        CHECK(ahead("task::Mission", Out().i16(0)) == std::vector<int>({0x6267, 0x6269}));
+        CHECK(ahead("task::Moji", Out().i16(200).u8(7).u8(2)) == std::vector<int>({0x6453}));
+        CHECK(ahead("task::Moji", Out().i16(200).u8(0).u8(2)).empty());
+        CHECK(ahead("task::Sekizou", Out().i16(10)) == std::vector<int>({0xd4}));
+        CHECK(ahead("task::Laser", Out().i16(1)).empty());
+        CHECK_EQ(ahead("task::Laser", Out().i16(0)).size(), size_t{3});
         luca::Task& text = *s.engine().findTask("task::Moji");
         text.start();
         text.onPictureShown();

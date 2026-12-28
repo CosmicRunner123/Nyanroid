@@ -474,6 +474,11 @@ std::u16string LitbusPopup::filled(std::u16string_view form, std::initializer_li
     return out;
 }
 
+void LitbusPopup::filesAhead(OperandReader& in, FileList& list) {
+    in.i16();
+    listWith(sound_, int{in.i16()}, list);
+}
+
 void LitbusPopup::write(const Words& words) {
     if (letters_.stateNow() == -1)
         if (const std::optional<int> id = engine_.files->find(FileKind::Images, "PARTS/EXTFONT01")) letters_.open(*id);

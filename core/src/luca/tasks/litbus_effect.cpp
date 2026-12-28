@@ -92,6 +92,13 @@ bool LitbusEffect::goesBack() {
     return true;
 }
 
+void LitbusEffect::scriptCommand(ScriptVm& walker) {
+    FileList list;
+    filesAhead(walker.asContext()->operands(), list);
+    list.complete(*engine_.loader);
+    for (const FileList::Entry& each : list.entries()) engine_.loader->queue(each.kind, each.id);
+}
+
 bool LitbusEffect::askForFiles(ScriptVm& vm) {
     if (!files.requestOnly(*engine_.loader)) {
         files.clear(*engine_.loader);

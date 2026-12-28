@@ -6,10 +6,12 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/script_ops.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
@@ -25,6 +27,10 @@ class LitbusEffect : public Task {
 public:
     // 53 (slot 44): a load doesn't bring it back: it ends. 0x499c60. Those that stay as they are say so themselves.
     bool rebuild() override;
+    // 78 (slot 60, 0x548d50): the script's walk ahead has found this task's command: its files are read before it comes.
+    void scriptCommand(ScriptVm& walker) override;
+    // Which files a command that lies ahead will need; what it says is in its operands, not in the task yet.
+    virtual void filesAhead(OperandReader& /*operands*/, FileList& list) { listFiles(list); }
 
     // ---- arithmetic
     // Milliseconds of a script in frames of 1/60 s, cut towards 0. In 0x555380.
@@ -69,6 +75,13 @@ protected:
 
     // The files the task needs: asked for; false: not all can be had yet, so the script says its command again. In 0x5527c0.
     bool askForFiles(ScriptVm& script);
+    // The files listFiles() names when `member` has this value.
+    template <typename T>
+    void listWith(T& member, T value, FileList& list) {
+        std::swap(member, value);
+        listFiles(list);
+        std::swap(member, value);
+    }
     // Once more from the top, or for the first time. In 0x5dadc0.
     void startAgain();
 

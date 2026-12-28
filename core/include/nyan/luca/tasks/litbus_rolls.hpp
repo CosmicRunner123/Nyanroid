@@ -27,6 +27,7 @@ public:
     void onSleep() override { slept_ = true; }        // slot 47
     bool rebuild() override { return Task::rebuild(); }  // a load leaves it alone
     void startFromScript(ScriptVm& script) override;  // 0x55f570
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(number_, int32_t{in.i16()}, list); }  // 0x55f5f0, 0x5609f0
 
 protected:
     static constexpr double kStepsPerSecond = 59.94;  // 0x7bf938

@@ -304,6 +304,17 @@ LitbusAnime::LitbusAnime(Engine& engine) : LitbusEffect(engine), list_(engine) {
     stepsItself(white_);
 }
 
+void LitbusAnime::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() != 1) return;
+    in.i16(), in.i16();
+    while (!in.atEnd()) {
+        const int picture = in.i16();
+        if (picture == 0) break;
+        list.add(FileKind::Images, picture);
+        in.i16(), in.i16();
+    }
+}
+
 void LitbusAnime::startFromScript(ScriptVm& script) {
     clearMarks();
     OperandReader& operands = script.asContext()->operands();

@@ -370,6 +370,10 @@ void LitbusNoise2513::draw(DrawStep drawStep) {
 
 LitbusNoise0518::LitbusNoise0518(Engine& engine) : LitbusEffect(engine), list_(engine) {}
 
+void LitbusNoise0518::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() == 0) listFiles(list);
+}
+
 void LitbusNoise0518::startFromScript(ScriptVm& script) {
     kind_ = operandsOf(script).i16();
     if (kind_ == 0) {

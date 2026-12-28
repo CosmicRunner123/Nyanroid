@@ -52,6 +52,11 @@ LitbusMoji::LitbusMoji(Engine& engine) : LitbusEffect(engine), list_(engine) {
     plate_.skips = true;
 }
 
+void LitbusMoji::filesAhead(OperandReader& in, FileList& list) {
+    in.i16();
+    if (const int number = in.s8(); number != 0) list.add(FileKind::Images, number * 2 + kTextPictures);
+}
+
 void LitbusMoji::onStart() {
     openStep_ = 0;
     first_ = &list_.add();
@@ -226,6 +231,11 @@ LitbusMojiKm::LitbusMojiKm(Engine& engine) : LitbusEffect(engine), list_(engine)
     asksOnce = true;
 }
 
+void LitbusMojiKm::filesAhead(OperandReader& in, FileList& list) {
+    in.i16();
+    if (const int number = in.s8(); number != 0) list.add(FileKind::Images, number * 2 + kTextPictures);
+}
+
 void LitbusMojiKm::onStart() {
     last_ = openStep_ = 0;
     for (Image*& line : lines_) line = &list_.add();
@@ -373,6 +383,13 @@ void LitbusMojiKm::draw(DrawStep drawStep) {
 // ---- cMojiKm9510
 
 LitbusMojiKm9510::LitbusMojiKm9510(Engine& engine) : LitbusEffect(engine), list_(engine) { asksOnce = true; }
+
+void LitbusMojiKm9510::filesAhead(OperandReader& in, FileList& list) {
+    const int text = in.i16(), number = in.s8();
+    if (number == 0) return;
+    if (text == 2) list.add(FileKind::Images, number * 2 + 0x6299);
+    if (text == 0) list.add(FileKind::Images, number * 2 + 0x6287);
+}
 
 // i16 kind: 0 or 2, i8 number.
 void LitbusMojiKm9510::startFromScript(ScriptVm& vm) {
@@ -781,6 +798,12 @@ LitbusTnr::LitbusTnr(Engine& engine) : LitbusEffect(engine), list_(engine) {
     stepsItself(plate_);
     usesPhases = true;
     plate_.skips = true;
+}
+
+void LitbusTnr::filesAhead(OperandReader& in, FileList& list) {
+    list.add(FileKind::Images, in.i16() * 2 + 0x63e4);
+    in.i16();
+    if (const int voice = in.u16(); voice != 0) list.add(FileKind::Voices, voice);
 }
 
 void LitbusTnr::onStart() {

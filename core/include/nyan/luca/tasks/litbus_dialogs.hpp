@@ -40,6 +40,7 @@ class LitbusMeigen final : public LitbusEffect {
 public:
     explicit LitbusMeigen(Engine& engine);
     void startFromScript(ScriptVm& script) override;        // 0x550e40
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(which_, int{in.i16()}, list); }  // 0x550eb0
     void listFiles(FileList& list) override;
     void onStart() override;                                // 0x550fe0
     void main() override;                                   // 0x551060
@@ -67,6 +68,7 @@ class LitbusInfoSelect final : public LitbusEffect {
 public:
     explicit LitbusInfoSelect(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x54ec00
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(kind_, int{in.i16()}, list); }  // 0x54ece0
     void listFiles(FileList& list) override;          // 0x54eb60
     void onStart() override;                          // 0x54ee10
     void main() override;                             // 0x54ee20
@@ -109,6 +111,7 @@ class LitbusPopup final : public LitbusEffect {
 public:
     explicit LitbusPopup(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x558e50
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x559480
     void listFiles(FileList& list) override;          // 0x558de0
     void onStart() override;                          // 0x559a10
     bool onOpen() override;                           // 0x559a40

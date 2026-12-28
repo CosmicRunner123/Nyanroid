@@ -77,6 +77,7 @@ public:
     void draw(DrawStep step) override;                // 0x604ca0
     void onEnd() override { kept_ = false; }          // 0x604e80
     void startFromScript(ScriptVm& script) override;  // 0x603a20
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x603b70
     void onPictureShown() override;                   // 0x604d70
     void writeState(Bytes& out) override;             // 0x604da0
     void onStateRestored() override;                  // 0x604e90
@@ -124,6 +125,7 @@ class LitbusHamon final : public LitbusEffect {
 public:
     explicit LitbusHamon(Engine& engine);
     void startFromScript(ScriptVm& script) override;     // 0x54b170
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(which_, int{in.i16()}, list); }  // 0x54b200
     void listFiles(FileList& list) override;             // 0x54b080
     void beforeFibers() override { wholeKeyFocused(); }  // 0x54b500
     void main() override;                                // 0x54b560
@@ -201,6 +203,7 @@ class LitbusDensen final : public LitbusEffect {
 public:
     explicit LitbusDensen(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5cfac0
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(first_, int{in.i16()}, list); }  // 0x5cfb30
     void listFiles(FileList& list) override;
     void onStart() override;                          // 0x5cfc60
     void prepareDraw() override;                      // 0x5d0830

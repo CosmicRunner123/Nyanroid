@@ -293,6 +293,19 @@ LitbusSekizou::LitbusSekizou(Engine& engine) : LitbusStateEffect(engine), list_(
     black_.skips = white_.skips = true;
 }
 
+void LitbusSekizou::filesAhead(OperandReader& in, FileList& list) {
+    switch (in.i16()) {  // 0x6038a0
+        case 0: case 1: case 2:
+            for (const int id : {kRoom, kGround, 0x658a}) list.add(FileKind::Images, id);
+            break;
+        case 10: list.add(FileKind::Images, kBurst); break;
+        case 20: case 22: case 23: case 30:
+            for (const int id : {kRoom, kWall, kWallBelow}) list.add(FileKind::Images, id);
+            break;
+        default: break;
+    }
+}
+
 void LitbusSekizou::listFiles(FileList& list) {
     switch (state_) {
         case 0:
