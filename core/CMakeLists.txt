@@ -243,6 +243,14 @@ add_library(nyan_core STATIC
   src/luca/image_draw_early.cpp
   src/luca/maze_view.cpp
   src/luca/own_pictures_litbus.cpp
+  src/luca/litbus_practice_ball.cpp
+  src/luca/litbus_practice_field.cpp
+  src/luca/litbus_practice_batter.cpp
+  src/luca/litbus_practice_players.cpp
+  src/luca/litbus_practice_players1.cpp
+  src/luca/litbus_practice_players2.cpp
+  src/luca/litbus_practice_players3.cpp
+  src/luca/litbus_practice_players4.cpp
   src/luca/image_layer.cpp
   src/luca/image_list.cpp
   src/luca/screen_records.cpp
