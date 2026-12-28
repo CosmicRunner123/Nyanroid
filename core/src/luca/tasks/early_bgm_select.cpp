@@ -12,6 +12,7 @@
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 
 namespace nyan::luca {
 
@@ -131,6 +132,10 @@ void EarlyBgmSelect::choose(int row) {
 void EarlyBgmSelect::scrollTo(float top) { top_.fader.put(std::max(std::min(top, real(last())), 0.0f)); }
 void EarlyBgmSelect::light() { lightSince_ = engine_.clock->counter() + 15.0; }
 
+void EarlyBgmSelect::beforeFibers() {
+    if (hasFocus()) engine_.languageIndicator().nextLanguage();
+}
+
 void EarlyBgmSelect::useAll() {
     engine_.input->pointers.use(0);
     engine_.input->keys.use(engine_.input->keys.held);
@@ -213,7 +218,8 @@ void EarlyBgmSelect::main() {
                 if (input.keys.isPressed(kOwnKeys)) engine_.sound->system().play({.id = 6, .mode = -1});
                 *chosen_ = -1;
                 cursor_ = rowPlaying();
-                if (real(cursor_) < top_.value() || top_.value() + 11.0f <= real(cursor_)) scrollTo(real(cursor_));
+                // 0x49ea3a: the piece comes to the middle, as when the page opens.
+                if (real(cursor_) < top_.value() || top_.value() + 11.0f <= real(cursor_)) scrollTo(real(cursor_ - 5));
                 engine_.scriptSounds().playMusic(kTitleMusic, 2, 1.0f);
                 takesOwn_ = false;
             }

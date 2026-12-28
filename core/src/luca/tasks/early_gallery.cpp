@@ -163,7 +163,7 @@ void EarlyGallery::openPictures() {
         GuideButtons& hints = hints_[row];
         hints.setColours(kInk, kInk);
         hints.setTextColours({0xffffffff, 0xffffffff, 0}, {0x50ff5a28, 0x50ff5a28}, {0x50ffffff, 0x50ffffff, 0});
-        hints.add(0, bit(Key::PadX), {music[0], music[1], {}});
+        hints.add(0, bit(Key::PadX), {music[0], music[1], {}}, kDecideSound, -1);
         hints.add(1, bit(Key::Cancel), utf8ToUtf16(engine_.exe->string(row == 1 ? kClosed : kBack)));
     }
 }
@@ -208,7 +208,7 @@ bool EarlyGallery::closeAsked() {
 
 void EarlyGallery::chooseMusic() {
     const Input& input = *engine_.input;
-    if (input.keys.isPressed(kMusicKeys)) sound(kCloseSound);
+    if (input.keys.isPressed(bit(Key::PadX))) sound(kCloseSound);  // 0x526c33: not for the keyboard's key
     if (input.pointers.flicksUp()) sound(kCloseSound);
     auto* const select = dynamic_cast<EarlyBgmSelect*>(engine_.findTask("task::BGMSelect"));
     if (!select) return;

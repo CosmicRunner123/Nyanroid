@@ -12,6 +12,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
+#include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/script.hpp"
 
 namespace nyan::luca {
@@ -314,7 +315,7 @@ void EarlyKeywords::openList() {
         cells_.add(i, {real(left_ - 6 + i / KeywordTable::kRows * kStepX), real(i % KeywordTable::kRows * kStepY + 0x13a), 392.0f, 50.0f});
     }
     hints_[1].setUp(GuideButtons::kRight);
-    hints_[1].add(0, bit(Key::Cancel), {utf8ToUtf16(engine_.exe->string(kClosed)), utf8ToUtf16(engine_.exe->string(kClosedEnglish)), {}});
+    hints_[1].add(0, bit(Key::Cancel), {utf8ToUtf16(engine_.exe->string(kClosed)), utf8ToUtf16(engine_.exe->string(kClosedEnglish)), {}}, 0, -1);
     for (const size_t row : {0u, 1u}) {
         hints_[row].setColours(kInk, kInk);
         hints_[row].setTextColours({0xffffffff, 0xffffffff, 0}, {kGreyInk, kGreyInk}, {0x50ffffff, 0x50ffffff, 0});
@@ -357,9 +358,9 @@ bool EarlyKeywords::windowFrame(bool& closes) {
         return true;
     }
     const Text& text = texts_[engine_.language == Language::English ? 1 : 0];
-    if (pointers.anyPress() || pointers.tapped()) {
+    if (pointers.steady() || pointers.tapped()) {  // 0x53106c
         underPointer_ = text.keywordAt(pointers[0].position.x, pointers[0].position.y);
-    } else if (input.mouse.moved && !input.mouse.ignorePosition) {
+    } else if ((input.mouse.moved && !input.mouse.ignorePosition) || (input.mouse.cursorMode == 0 && pointers.isMouse)) {
         underPointer_ = text.keywordAt(input.mouse.x, input.mouse.y);
     }
     if (underPointer_ == 0) {
@@ -448,7 +449,7 @@ void EarlyKeywords::main() {
             hints.setColours(kInk, kInk);
             hints.setTextColours({0xffffffff, 0xffffffff, 0}, {kGreyInk, kGreyInk}, {0x50ffffff, 0x50ffffff, 0});
             if (ofScene_ > 1) {
-                hints.add(1, bits(Key::Left, Key::Right), {utf8ToUtf16(engine_.exe->string(kNext)), utf8ToUtf16(engine_.exe->string(kNextEnglish)), {}});
+                hints.add(1, bits(Key::Left, Key::Right), {utf8ToUtf16(engine_.exe->string(kNext)), utf8ToUtf16(engine_.exe->string(kNextEnglish)), {}}, 0, -1);
             }
         }
     }
@@ -475,7 +476,7 @@ void EarlyKeywords::main() {
             hints_[1].update(true);
             if (dragStrip(false)) continue;
         }
-        if (hasFocus() && GuideButtons::anyBusy(engine_)) continue;
+        if (hasFocus() && engine_.languageIndicator().nextLanguage()) continue;  // 0x530f14
         bool closes = false;
         if ((kind == kWord || kind == kNewest) && windowFrame(closes) && !closes) continue;
         if (kind == kList && listFrame()) continue;

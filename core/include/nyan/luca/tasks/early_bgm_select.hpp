@@ -25,6 +25,7 @@ public:
     // `chosen`: the number of the piece, 0 for none, below 0 for the title's own. 0x49db20.
     void open(int& chosen);
 
+    void beforeFibers() override;  // 1, 0x49dba0: the key for the language
     void main() override;                // 10, 0x49dbb0
     void prepareDraw() override;         // 2, 0x49fb10
     void draw(DrawStep step) override;   // 14, 0x49fb80
