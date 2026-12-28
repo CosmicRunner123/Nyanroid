@@ -945,7 +945,7 @@ void LitbusBattle::lettersCome(int kind) {
         letter.move[0].delay = static_cast<float>(i * 4);
         letter.move[0].kind = 12;
         letter.followsSkipping = true;
-        letter.smooth = 1;
+        // (0x57ade3 sets +0x489, which 0x4547f0 works out anew before every draw.)
         x += static_cast<int>(letter.width);
     }
     lettersSince_ = clock();
@@ -1123,7 +1123,7 @@ void LitbusBattle::victoryBegins() {
     showAs(*victoryWord_, 0, 0, 0);
     victoryWord_->setPlaceMixed(-36, banner_->place[0].y.value() + 1.0f);
     slideX(*victoryWord_, 72, 240);
-    victoryWord_->smooth = 1;
+    // (0x56f4a0 sets its +0x489: 0x4547f0 works that out anew before every draw, so the word goes in whole pixels.)
     victoryWord_->place[2].x.put(-800.0f);
     const auto centred = [&](Image& image, int id) {
         take(image, id);

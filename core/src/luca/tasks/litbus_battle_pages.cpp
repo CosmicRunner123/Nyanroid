@@ -661,7 +661,6 @@ void LitbusBattleRanking::main() {
         ImageRef& from = *plates_[place < 3 ? 0 : 1];
         row.refer(from);
         row.setSource(0, from.sourceY, from.sourceWidth, from.sourceHeight);
-        row.smooth = 1;
         showAs(row, 30, 0, 0);
         row.setPlace(0, engine_.height + y);
         slideY(row, y, 45);
