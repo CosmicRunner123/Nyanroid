@@ -310,7 +310,6 @@ void LitbusSekizou::startWithMode(int state) {
         if (state == 23) state_ = state;
         return;
     }
-    if (state == 30) clearHurry();
     state_ = keptState_ = state;
     start();
     if (state == 10 || state == 20 || state == 30) hold();

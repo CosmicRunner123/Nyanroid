@@ -975,7 +975,8 @@ bool Image::anythingAsked() const {
            a.shakeListAgain != kUnset || a.maskIndex != kUnset || a.shown != 0xff || a.sepia != -1 || a.quake.type >= 0 ||
            a.linked != nullptr || a.spinFrames != 0x7fff || askedCustom.id >= 0 || a.addKind != 0 || a.source[2] >= 0.0f ||
            a.saturation != kUnset || a.contrast != kUnset || a.flag1288 >= 0 || a.level || a.negative >= 0 ||
-           (a.clip[2] >= 0 && a.clip[3] >= 0) || a.curve != 0xff || a.layer >= 0;
+           (a.clip[2] >= 0 && a.clip[3] >= 0) || a.curve != 0xff ||
+           (a.layer >= 0 && !world_.rules.early);  // LITBUS_WIN32.exe 0x44fe70 doesn't look at it
 }
 
 void Image::takePlaces() {

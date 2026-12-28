@@ -351,7 +351,9 @@ bool Layer::anythingAsked() const {
         if (e.kind >= 0) return true;
     for (const ShakeRequest& s : a.shake)
         if (s.frames >= 0) return true;
-    if (moveAsked(askedMove[0].kind) || moveAsked(a.rectMove.kind) || moveAsked(a.rectMove.sizeKind)) return true;
+    if (moveAsked(askedMove[0].kind)) return true;
+    // (LITBUS_WIN32.exe 0x464d00 knows no moving scissor; the zero of clearAsked() would open its scene again with every text.)
+    if (!world_.rules.early && (moveAsked(a.rectMove.kind) || moveAsked(a.rectMove.sizeKind))) return true;
     if (a.wave.state >= 0 || a.arc[0].frames >= 0 || a.arc[1].frames >= 0) return true;
     for (int t : a.turn)
         if (t != kUnset) return true;

@@ -256,6 +256,18 @@ private:
             const int entered = mazeEntered_[{x + maze::kStepX[side], y + maze::kStepY[side]}];
             if (best < 0 || entered < least) best = way, least = entered;
         }
+        // The round of the seventh floor: along all its corridors, twice.
+        if (floor == 6 && value(6340) == 1 && value(358) == 0) {
+            static const maze::Tables tables = maze::readTables(*engine_->exe);
+            const maze::Tables::Path& round = tables.paths[0];
+            if (x == round.x[0] && y == round.y[0]) mazeRound_ = 0;
+            const size_t next = mazeRound_ + 1;
+            if (next < round.x.size() && x == round.x[mazeRound_] && y == round.y[mazeRound_]) {
+                for (int way = 0; way < 4; ++way)
+                    if (x + maze::kStepX[static_cast<size_t>(way)] == round.x[next] && y + maze::kStepY[static_cast<size_t>(way)] == round.y[next]) best = way;
+                mazeRound_ = next;
+            }
+        }
         if (best < 0) {  // what stopped him may have gone
             mazeWalls_.clear();
             return;
@@ -373,6 +385,7 @@ private:
     Place last_, choosing_;
     uint64_t frames_ = 0, quietSince_ = 0;
     int mazeFloor_ = -1;
+    size_t mazeRound_ = 0;  // so far on the way of kMazePaths
     std::map<std::pair<int, int>, int> mazeEntered_;
     std::set<std::tuple<int, int, int>> mazeWalls_;
     int faults_ = 0;
