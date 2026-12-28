@@ -1,13 +1,15 @@
 #pragma once
 
 // SummerPocketsRB.exe's first scene and the ones between its stories (task::Mayohiga): a tale told line by line over a meadow in
-// the light, which a glowing ball crosses, with specks that rise. The code can't be read. What is known:
-//   Data: the meadow, the ball's five colours, the speck, and every line as a picture of the whole screen in three languages.
-//   EXE:  the ball's courses, plain tables behind the names of its class (0x14070a7b0 to 0x14070a950).
-//   fitted: PC screenshot, of the first line. It shows the meadow at 2.5 times its size (its point 450, 500 in the middle; the rest
-//         differs by less than half a step of 255) and the ball where those tables have it 12.62 s after the start, to a tenth
-//         of a pixel, in place, size and both colours. So the way an easing bends is known too.
-//   guess: the specks' courses, when each line comes and goes, and which lines belong to parts 5 and 6.
+// the light, which a glowing ball crosses. The code can't be read. What is known:
+//   Data: the meadow, the ball's five colours, and every line as a picture of the whole screen in three languages; the ball's courses,
+//         plain lists behind the names of its class in the exe (0x14070a7b0 to 0x14070a950), and how such lists are read, from
+//         LUNARiA.exe (0x140368460).
+//   PC screenshot, of the first line: the meadow at 2.5 times its size, its point 450, 500 in the middle (less than half a step of 255
+//         off), and the ball where the lists have it 12.62 s after the start, to a tenth of a pixel, in place, size and both colours.
+//   guess: which lines belong to parts 5 and 6.
+//   Not known, and left out: the specks that rise on that screenshot, how long a line stands and how it comes and goes, and what
+//         parts 10 and 11 show behind the script's own texts.
 
 #include <array>
 #include <span>
@@ -17,6 +19,10 @@
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
+
+namespace lunaria_moves {
+struct Key;  // custom_moves_lunaria_parts.hpp
+}
 
 class Engine;
 
@@ -41,10 +47,8 @@ public:
     };
     static Lines linesOf(int part);
 
-    // A course: from a value to the next ones, each reached at `until` (ms). 1 begins slowly, 2 ends slowly.
-    struct Key {
-        int until = 0, value = 0, easing = 0;
-    };
+    // A course: from a value to the next ones.
+    using Key = lunaria_moves::Key;
     static float along(int from, std::span<const Key> keys, double ms);
 
     struct Ball {
@@ -54,15 +58,7 @@ public:
     };
     static Ball ballAt(double ms);
 
-    struct Speck {
-        float x = 0, y = 0;  // the middle
-        float scale = 0;
-    };
-    static constexpr int kSpecks = 78;
-    static Speck speckAt(int number, double ms);
-
 private:
-    bool scenery() const { return part_ >= 10; }  // the script goes on over it, with texts of its own
     bool tapped();
     void place();
 
@@ -70,7 +66,6 @@ private:
     ImageList list_;
     PicturePointer<Image> field_, line_;
     std::array<PicturePointer<Image>, 5> balls_;
-    std::vector<PicturePointer<Image>> specks_;
     int part_ = 0;
     double begun_ = 0.0;
     bool over_ = false;

@@ -1,11 +1,11 @@
 #pragma once
 
-// SummerPocketsRB.exe's new day (task::DateEyeCatch, and task::DateEyeCatchMK, the same in black): the scene is veiled in
-// one colour, a strip of it opens again from the right, lights glimmer in the strip, and the date is written on it letter by letter. The
-// code can't be read.
-//   Data: the pictures. Each letter lies where it belongs on the screen; "July" and "August" leave room for one digit or two.
+// SummerPocketsRB.exe's new day (task::DateEyeCatch, and task::DateEyeCatchMK, the same in black). The code can't be read.
+//   Data: the pictures: a ground of one colour with a strip that is open, and the letters. Each letter lies where it belongs on the
+//         screen; "July" and "August" leave room for one digit or two, and the digits are in a sheet.
 //   fitted: the digits' places: in the middle of that room, on the letters' line.
-//   guess: the times, and the frame's way: its picture is as much wider than the screen as its closed end is long.
+//   guess: what happens is CARTAGRA.exe's, which has the first of the two classes, too (date_eye_catch.hpp).
+//   Not known, and left out: the film of lights that belongs to each ground, and whether the ground moves (it is wider than the screen).
 
 #include <array>
 #include <string_view>
@@ -25,10 +25,8 @@ public:
 
     void startFromScript(ScriptVm& script) override;
     void listFiles(FileList& files) override;
-    void onStart() override;
     void main() override;
     void draw(DrawStep step) override;
-    void onSleep() override { over_ = true; }
     bool rebuild() override {
         end();
         return false;
@@ -44,14 +42,12 @@ public:
     static std::vector<Letter> lettersOf(std::string_view date, Kind kind);
 
 private:
-    bool tapped();
+    bool goesOn();
 
     Engine& engine_;
     Kind kind_;
     ImageList list_;
     std::vector<Letter> letters_;
-    bool over_ = false;
-    int veil_ = 0, veilWidth_ = 0;  // what is closed before the frame comes: its alpha, up to where
 };
 
 }  // namespace nyan::luca
