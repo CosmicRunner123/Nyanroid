@@ -5,6 +5,7 @@
 
 #include "check.hpp"
 #include "nyan/luca/litbus_practice_field.hpp"
+#include "nyan/luca/litbus_practice_scene.hpp"
 
 namespace luca_tests {
 
@@ -126,6 +127,22 @@ void curtain() {
     CHECK_EQ(field.loopA, 90);
 }
 
+// Where things are seen: from above ten to one; from behind the plate what is farther away is higher up and smaller.
+void views() {
+    const Scene::Spot above = Scene::fromAbove(1000, 500, 2000, 100);
+    CHECK_EQ(above.x, 1400.0f);
+    CHECK_EQ(above.y, 900.0f);
+    CHECK_EQ(above.height, -50.0f);
+    CHECK_EQ(above.shade, -10.0f);
+    const Scene::Spot plate = Scene::fromBehind(0, 0, 1000, 0), mound = Scene::fromBehind(0, 0, 5000, 0);
+    CHECK_EQ(plate.x, 1014.0f);
+    CHECK(mound.y < plate.y);
+    CHECK(mound.depth > plate.depth);
+    CHECK_EQ(plate.height, 0.0f);
+    const float nearSide = Scene::fromBehind(500, 0, 1000, 0).x - 1014.0f, farSide = Scene::fromBehind(500, 0, 5000, 0).x - 1014.0f;
+    CHECK((nearSide > 0.0f ? nearSide : -nearSide) > (farSide > 0.0f ? farSide : -farSide));
+}
+
 // Ten thousand steps with keys from a small generator; the sum of what came of it.
 uint32_t play(int day, int part, uint32_t seed, int& throws, int& hits) {
     Quiet host;
@@ -182,6 +199,7 @@ void litbusPracticeTests() {
 
     announcements();
     curtain();
+    views();
     int throws = 0, hits = 0;
     const uint32_t first = play(1, 0, 5, throws, hits), again = play(1, 0, 5, throws, hits);
     CHECK_EQ(first, again);

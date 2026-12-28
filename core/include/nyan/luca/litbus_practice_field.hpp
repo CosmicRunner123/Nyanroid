@@ -52,6 +52,7 @@ struct ThrownBall {
     int climb = 0;        // +5c
     int time = 0;         // +60
     int spare = 0;        // +64
+    int film = 0;         // +68: which film of the ball's runs, see Scene
 
     void rest(Vec place);  // lies there, unseen
 };
@@ -73,7 +74,7 @@ struct HitBall {
     Vec landing;             // +5c: where it will come down
     int landingTime = 0;     // +68
     int slope = 0;           // +6c: degrees
-    int spare = 0;           // +70
+    int film = 0;            // +70
     bool rolled = false;     // +74
     bool stopped = false;    // +75
     bool resting = false;    // +76: it does not fall
@@ -448,6 +449,7 @@ public:
     Vec discAt, discFrom, discWay;                   // +59d4, +59e0, +59ec
     int discSpeed = 0, discClimb = 0, discTime = 0;  // +59f8, +59fc, +5a00
     bool discBounced = false;                        // +5a04
+    int discFilm = 0;                                // +5a08
     bool stageOn = false;                            // +5954
     Vec stageAt;                                     // +5958
     int stagePicture = 0;                            // +5964

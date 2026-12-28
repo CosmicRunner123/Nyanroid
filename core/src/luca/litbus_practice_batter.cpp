@@ -258,7 +258,7 @@ void ThrownBall::rest(Vec place) {
     speed = 0;
     whole = {place.x * 100.0f, place.y * 100.0f, place.z * 100.0f};
     base = place.y;
-    climb = time = spare = 0;
+    climb = time = spare = film = 0;
 }
 
 void Field::stepCount(const Input& in) {
@@ -355,6 +355,7 @@ void Field::stepCount(const Input& in) {
         noticeCount = noticeEnd;
         noticeStep = 2;
         host.cutVoice();
+        curtain.alpha = 0;
         request = 0;
     }
 }

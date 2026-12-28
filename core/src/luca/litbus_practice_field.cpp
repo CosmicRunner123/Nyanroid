@@ -810,6 +810,7 @@ void Field::clearDisc() {
     discWay = {2000.0f, 0, 0};
     discSpeed = discClimb = discTime = 0;
     discBounced = false;
+    discFilm = 0;
     for (size_t i = kCats; i < kFigures; ++i) {
         if (figures[i].post != 18) continue;
         discOn = discShown = true;

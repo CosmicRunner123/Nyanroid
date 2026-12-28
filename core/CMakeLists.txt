@@ -248,6 +248,7 @@ add_library(nyan_core STATIC
   src/luca/litbus_practice_lines.cpp
   src/luca/litbus_practice_notices.cpp
   src/luca/litbus_practice_page.cpp
+  src/luca/litbus_practice_scene.cpp
   src/luca/litbus_practice_words.cpp
   src/luca/litbus_practice_batter.cpp
   src/luca/litbus_practice_players.cpp
