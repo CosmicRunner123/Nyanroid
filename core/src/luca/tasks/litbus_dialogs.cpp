@@ -17,6 +17,7 @@
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/config_file.hpp"
 #include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -32,6 +33,7 @@ constexpr int kMiddle = Image::kMiddle;
 constexpr uint32_t kBlack = 0;
 constexpr float kPi = std::numbers::pi_v<float>;
 
+constexpr uint32_t kQuestionTexts = 0x769600;  // Japanese and English, by kind
 constexpr int kVarAnswer = 0x1771, kVarMonth = 0x1772, kVarDay = 0x1773, kVarWeekday = 0x1774;
 
 }  // namespace
@@ -39,6 +41,7 @@ constexpr int kVarAnswer = 0x1771, kVarMonth = 0x1772, kVarDay = 0x1773, kVarWee
 // ---- cCalender
 
 LitbusCalender::LitbusCalender(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(black_);
     rule(TaskRule::Selection) = true;
     black_.skips = true;
 }
@@ -109,7 +112,10 @@ bool LitbusCalender::rebuild() {
 
 // ---- cMeigen
 
-LitbusMeigen::LitbusMeigen(Engine& engine) : LitbusEffect(engine), list_(engine) { black_.skips = true; }
+LitbusMeigen::LitbusMeigen(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    black_.skips = true;
+    stepsItself(black_);
+}
 
 void LitbusMeigen::startFromScript(ScriptVm& script) {
     const int which = script.asContext()->operands().i16();
@@ -163,7 +169,7 @@ void LitbusMeigen::main() {
         quick = true;
         break;
     }
-    showAs(*words_, 225, 0, 0);
+    showAs(*words_, 225, 3, 0);  // 0x5513aa
     words_->alpha.delay = 95.0f;
     words_->setPlace(0, kMiddle);
     showAs(*light_, 0, 0, 0);
@@ -177,15 +183,18 @@ void LitbusMeigen::main() {
         clearHurry();
     }
     bool toBlack = true;
-    for (;; Fiber::yield()) {
+    for (;;) {
+        pass();
         if (time_ >= 300 && time_ < 360) ground_->setAlpha((300 - time_) * 128 / 60 + 255);
         if (focused()) {
             if (asked()) {
                 finishAll();
                 break;
             }
-            if (hurried()) {
-                finishAll();
+            if (hurried()) {  // 0x5516ef: the words' delay stays as it is
+                ground_->alpha.finishWhole();
+                words_->alpha.finishWhole();
+                light_->finishMove();
                 engine_.scriptSounds().stopEffect(0, 0, 0);
                 engine_.scriptSounds().stopEffect(1, 0, 0);
                 toBlack = false;
@@ -210,7 +219,7 @@ void LitbusMeigen::draw(DrawStep step) {
     if (step != DrawStep::Scene || !drawn_) return;
     if (isThere(*ground_)) {
         // It drifts to the left all the time, by the frame.
-        const float x = ground_->place[0].x.value() - static_cast<float>(engine_.width) * 0.2f / 961.0f;
+        const float x = ground_->place[0].x.value() - static_cast<float>(engine_.width) * 0.2f / 960.0f;  // [0x7bfdb0]
         ground_->place[0].x.put(x);
     }
     list_.draw();
@@ -451,7 +460,7 @@ void LitbusInfoSelect::main() {
 int LitbusInfoSelect::glow(float angle) const {
     const int alpha = std::clamp(static_cast<int>(ground_->alpha.value()), 0, 255);
     if (clock() < since_) return alpha;
-    return static_cast<int>(std::cos(static_cast<float>(clock() - since_) * angle) * 127.0f + 128.0f) * alpha / 255;
+    return static_cast<int>(cosineOf(static_cast<float>(clock() - since_) * angle) * 127.0f + 128.0f) * alpha / 255;
 }
 
 void LitbusInfoSelect::draw(DrawStep drawStep) {
@@ -481,7 +490,11 @@ constexpr int kReadTime = 4000;
 
 }  // namespace
 
-LitbusPopup::LitbusPopup(Engine& engine) : LitbusEffect(engine), letters_(engine), texts_{Text(engine), Text(engine)} { usesPhases = true; }
+LitbusPopup::LitbusPopup(Engine& engine) : LitbusEffect(engine), letters_(engine), texts_{Text(engine), Text(engine)} {
+    usesPhases = true;
+    stepsItself(there_);
+    there_.skips = true;  // 0x558d34
+}
 
 std::u16string LitbusPopup::titleOf(int person, int language) const {
     return script().commands().battleWords.title(variable(person + kVarTitle), variable(person + kVarSecondTitle), language, wide(kBetween));
@@ -504,6 +517,11 @@ std::u16string LitbusPopup::filled(std::u16string_view form, std::initializer_li
         at += value.size();
     }
     return out;
+}
+
+void LitbusPopup::filesAhead(OperandReader& in, FileList& list) {
+    in.i16();
+    listWith(sound_, int{in.i16()}, list);
 }
 
 void LitbusPopup::write(const Words& words) {
@@ -599,6 +617,7 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
             break;
         }
         case 5: {
+            // 0x559300. With no words it ends; it waits only after it has read them.
             const Words two = words();
             if (two[0].empty()) end();
             else if (startedWithParents() && step == 0) script.repeat();
@@ -622,11 +641,6 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
     }
 }
 
-void LitbusPopup::listAhead(OperandReader& operands, FileList& list) {
-    operands.i16();
-    listWith(sound_, int{operands.i16()}, list);
-}
-
 void LitbusPopup::listFiles(FileList& list) {
     if (sound_ >= 1 && sound_ <= 4) list.add(FileKind::Effects, 0x312e0 + sound_);
 }
@@ -640,18 +654,22 @@ void LitbusPopup::onStart() {
 
 void LitbusPopup::musicTo(float volume, int frames) { script().context().sounds.music.volume.fadeTo(volume, frames); }
 
-// The effects of the script and of the tasks, but for those that go round.
-void LitbusPopup::cutEffects() {
-    for (int i = 0; i < SoundPlayer::kEffects; ++i) {
-        SoundChannel& effect = engine_.sound->effect(i);
-        if (effect.busy() && !effect.looping()) effect.stop(0);
-    }
+// 0x559e15, 0x55a040: every effect that does not go on by itself.
+void LitbusPopup::stopSounds() {
+    for (int i = 0; i < SoundPlayer::kEffects; ++i)
+        if (SoundChannel& effect = engine_.sound->effect(i); effect.busy() && !effect.looping()) effect.stop(0);
+}
+
+// [0xa6b9a0] = 0: until the script's next step the music does not listen to the script's volume.
+void LitbusPopup::letGoOfMusic() {
+    if (sound_ != 0) engine_.sound->music().follow(nullptr);
 }
 
 bool LitbusPopup::onOpen() {
     if (sound_ != 0) {
         music_ = script().context().sounds.music.volume.value;
         musicTo(72.0f / 255.0f, 36);
+        letGoOfMusic();
     }
     there_.rise(left_);
     if (sound_ >= 1 && sound_ <= 4 && !jumping()) {
@@ -660,38 +678,35 @@ bool LitbusPopup::onOpen() {
         engine_.scriptSounds().playEffect(effect);
     }
     if (goesOn_) goOn();
-    return Task::onOpen();
+    return false;  // 0x559d54: +0xa50 stays 0, so the next phase begins a frame later, 0x471870; so do the others
 }
 
 bool LitbusPopup::onContinue() {
     const Keys& keys = engine_.input->keys;
     if (stay_ == Stay::UntilRead && hasFocus() && goesOn_ && (keys.isPressed(Action::GoOn) || hurried())) {
-        end();
-        return true;
+        end();  // (and goes on below)
     }
     if (step == 2) {
         if (stateOf(there_) == Fader<int>::Falling && !hurried()) return true;
-        if (hurried()) cutEffects();
+        if (hurried()) stopSounds();
         if (sound_ != 0) musicTo(music_, 0);
         return false;
     }
     if (!hasFocus() || step > 2) return true;
-
-    const auto marks = [&] {
-        if (keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
+    const auto wayBack = [this] {  // 0x55a0dc, 0x559eab
+        if (!script().rewindBegins()) return false;
+        script().goBack(false);
+        end();
+        return true;
+    };
+    const auto skipSwitch = [&] {  // [0x8bbf58]: 0x55a0c9, 0x559f23
         if (keys.isPressed(Action::SkipSwitch)) script().marks.skipping = true;
     };
     if (step == 0) {
-        engine_.messageWin().runsDuring[1] = true;
-        marks();
-    }
-    if (script().rewindBegins()) {
-        script().goBack(false);
-        end();
-        if (step == 1 && sound_ != 0) musicTo(music_, 0);
-        return false;
-    }
-    if (step == 0) {
+        engine_.messageWin().runsDuring[1] = true;  // [0xc3e879], 0x55a0a0: skipping reaches it
+        wholeKey();
+        skipSwitch();
+        if (wayBack()) return false;
         if (left_ > 0 && !hurried()) {
             left_ -= frameStep();
             return true;
@@ -707,8 +722,13 @@ bool LitbusPopup::onContinue() {
         }
         return true;
     }
+    if (wayBack()) {
+        if (sound_ != 0) musicTo(music_, 0);  // 0x559edf
+        return false;
+    }
     if (stay_ == Stay::UntilRead) {
-        marks();
+        wholeKey();
+        skipSwitch();
         languageKey();
         if (milliseconds() - since_ < kReadTime && !goOnPressed() && !hurried()) return true;
         there_.fall(30);
@@ -718,7 +738,7 @@ bool LitbusPopup::onContinue() {
     }
     languageKey();
     if (milliseconds() - since_ < time_ && !hurried()) return true;
-    if (hurried()) cutEffects();
+    if (hurried()) stopSounds();
     step = 3;
     goOn();
     return true;
@@ -727,21 +747,22 @@ bool LitbusPopup::onContinue() {
 bool LitbusPopup::onClose() {
     if (!goesOn_) goOn();
     goesOn_ = false;
-    if (sound_ != 0) musicTo(1.0f, 0);
-    return Task::onClose();
+    // (The exe puts a volume of its own, +0x12d4, back to 255 here and in onEnd(): it is not the music's.)
+    letGoOfMusic();
+    return false;
 }
 
 void LitbusPopup::onEnd() {
     goesOn_ = false;
     left_ = 0;
-    if (sound_ != 0) musicTo(1.0f, 0);
+    letGoOfMusic();
 }
 
 void LitbusPopup::draw(DrawStep drawStep) {
     if (drawStep != DrawStep::Scene) return;
     Text& text = texts_[english() ? 1 : 0];
     // It comes up from 40 pixels below.
-    const float away = 1.0f - std::fabs(std::sin(static_cast<float>(kComes - left_) * kPi / 80.0f));
+    const float away = 1.0f - std::fabs(sineOf(static_cast<float>(kComes - left_) * kPi / 80.0f));
     const int high = text.textHeight();
     text.y = (windowTop() - high) / 2 + static_cast<int>(away * 40.0f);
     text.x = (engine_.width - text.widest) / 2;

@@ -236,7 +236,8 @@ void readEarlyState(const StateWorld& world, Context& into, SaveReader& outer, S
         const int32_t number = in.u16();
         if (i >= ShownBlock::kTexts) continue;
         ShownText& text = into.shown.texts[static_cast<size_t>(i)];
-        if (!textsAt(into.script().get(), offset, text)) into.placeUnsure = true;
+        // A question's text lies in the exe, and what was written is no place in the script: the command says it once more.
+        if (!textsAt(into.script().get(), offset, text) && into.shown.what != ShownBlock::kQuestion) into.placeUnsure = true;
         text.script = into.script();
         into.shown.numbers[static_cast<size_t>(i)] = number;
     }

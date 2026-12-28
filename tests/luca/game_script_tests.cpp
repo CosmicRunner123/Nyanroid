@@ -10,6 +10,7 @@
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/tasks/app.hpp"
+#include "nyan/luca/tasks/litbus_effect.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -118,6 +119,169 @@ void stopTests(LucaGame which) {
     layer.apply();
     CHECK(layer.scale.quake == 0.0f);
     CHECK(layer.scale.vibration == 0.0f);
+}
+
+// LITBUS_WIN32.exe's own: what comes right behind a sound decides whether the script goes on in the same frame, and the machine's own
+// commands count (0x48d1a8, 0x48d74d, but not behind the music, 0x48cdff); the sixth number of SCALECOSSIN is the size of a quake in
+// hundredths (0x48b7f1); a look for voices ends at a BATTLE (0x5173f6).
+void earlyCommandTests() {
+    {
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.code.add(Op::SE, Out().u8(3).i32(200001).u8(2).u8(255).u8(0).i16(0));
+        s.code.set(6001, 1);
+        s.code.add(Op::VOLUME, Out().u8(1).u8(3).u8(100).i16(0));
+        s.code.set(6001, 2);
+        s.code.add(Op::VOLUME, Out().u8(1).u8(3).u8(90).i16(0));
+        s.code.add(Op::VOLUME, Out().u8(1).u8(3).u8(80).i16(0));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->messageShown());
+        bool afterSound = false, afterVolume = false, between = false;
+        s.play->eachFrame = [&] {
+            const luca::SoundRecord& record = s.engine().scriptSounds().effects[3];
+            const int step = s.engine().script().variable(6001);
+            const float volume = record.volume.value * 255.0f;
+            afterSound = afterSound || (record.id == 200001 && step == 0);
+            afterVolume = afterVolume || (step == 1 && volume < 101.0f);
+            between = between || (step == 2 && volume > 89.0f && volume < 91.0f);
+        };
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        s.play->eachFrame = nullptr;
+        CHECK(afterSound);
+        CHECK(afterVolume);
+        CHECK(!between);  // one VOLUME behind the other
+    }
+    {
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.code.add(Op::SCALECOSSIN, Out().u8(-1).u8(0).u8(3).u8(0).i16(60).i16(0).i16(0).i16(0).i16(7).i16(0).i16(0));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        CHECK(s.engine().screen().layer(0).scale.quakeScale == 0.07f);
+    }
+    {
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.code.message("In front of the fight.");
+        s.code.add(Op::BATTLE, Out().i16(0));
+        s.code.message("Behind it.", 7);
+        s.begin();
+        CHECK(s.play->messageShown());
+        s.play->eachFrame = [&] { s.engine().script().readAhead.started = false; };
+        s.engine().loader->dropUnused();
+        s.engine().script().askForVoices(s.context());
+        s.play->frames(30);
+        s.play->eachFrame = nullptr;
+        CHECK(!s.engine().loader->loaded(luca::FileKind::Voices, 7));
+    }
+}
+
+// LITBUS_WIN32.exe: what a save keeps of a scene effect that is just going.
+void earlyEffectTests() {
+    const auto first = [](luca::Engine& engine, const char* name) {
+        nyan::Bytes state;
+        engine.findTask(name)->writeState(state);
+        return state.empty() ? -1 : int{state[0]};
+    };
+    const auto table = [](Scene& s) { s.game.tables["_task"] = Out().nul("task::Heart").nul("task::Gas").data; };
+    {
+        // The last beat, 0x54e6a3: a heart asked to stop still stands in the save while it is there.
+        Scene s(LucaGame::LittleBusters);
+        table(s);
+        s.code.message("Before.");
+        s.code.add(Op::TASK, Out().i16(1).i16(2).i16(2000));
+        s.code.message("It beats.");
+        s.code.add(Op::TASK, Out().i16(1).i16(0).i16(0));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        CHECK_EQ(first(s.engine(), "task::Heart"), 1);
+        const luca::Task& heart = *s.engine().findTask("task::Heart");
+        s.play->press(Key::Decide);
+        CHECK(s.play->until([&] { return !s.context().notAtEnd; }, 60));
+        CHECK(heart.startedWithParents());
+        CHECK_EQ(first(s.engine(), "task::Heart"), 1);
+        CHECK(s.play->until([&] { return !heart.startedWithParents(); }, 300));
+        CHECK_EQ(first(s.engine(), "task::Heart"), 0);
+    }
+    {
+        // 0x5d30cd: gas that bursts is gone for the save from its first frame on.
+        Scene s(LucaGame::LittleBusters);
+        table(s);
+        s.code.message("Before.");
+        s.code.add(Op::TASK, Out().i16(2).i16(0).u8(1).u8(0).u8(0).u8(200).i16(0));
+        s.code.picture(0, 0, 700);
+        s.code.draw(4);
+        s.code.message("Gas.");
+        s.code.add(Op::TASK, Out().i16(2).i16(2));
+        s.code.message("It flies up.");
+        s.begin();
+        CHECK(s.play->goOn());
+        CHECK(s.play->messageShown());
+        CHECK_EQ(first(s.engine(), "task::Gas"), 1);
+        s.play->press(Key::Decide);
+        s.play->frames(3);
+        CHECK(s.engine().findTask("task::Gas")->startedWithParents());
+        CHECK_EQ(first(s.engine(), "task::Gas"), 0);
+    }
+    {
+        // Slot 44: most end with a load (0x499c60), these stay (0x438fb0). Slot 37: a new scene takes cMoji's text away, 0x49d240.
+        Scene s(LucaGame::LittleBusters);
+        s.code.message("Before.");
+        s.begin();
+        for (const char* name : {"task::Kama", "task::Noise2513", "task::TokikazeSentou", "task::ExInfo", "task::Sea", "task::Moji"}) {
+            luca::Task& task = *s.engine().findTask(name);
+            const std::string_view which = name;
+            task.start();
+            task.rebuild();
+            CHECK_EQ(task.startedWithParents(), which != "task::Sea" && which != "task::Moji");
+            if (task.startedWithParents()) task.end();
+        }
+        // The walk ahead takes the pictures' numbers from the command, 0x551bb0, 0x5529f0, 0x603b70: the task does not know them yet.
+        const auto ahead = [&](const char* name, const Out& operands) {
+            nyan::Bytes bytes(operands.data.begin(), operands.data.end());
+            luca::OperandReader reader(nyan::ByteSpan(bytes.data(), bytes.size()), s.context().operands().dialect());
+            luca::FileList list;
+            dynamic_cast<luca::LitbusEffect&>(*s.engine().findTask(name)).filesAhead(reader, list);
+            std::vector<int> ids;
+            for (const luca::FileList::Entry& each : list.entries()) ids.push_back(static_cast<int>(each.id));
+            return ids;
+        };
+        CHECK(ahead("task::Mission", Out().i16(3)) == std::vector<int>({0x6268, 0x626c, 0x312e0}));
+        CHECK(ahead("task::Mission", Out().i16(0)) == std::vector<int>({0x6267, 0x6269}));
+        CHECK(ahead("task::Moji", Out().i16(200).u8(7).u8(2)) == std::vector<int>({0x6453}));
+        CHECK(ahead("task::Moji", Out().i16(200).u8(0).u8(2)).empty());
+        CHECK(ahead("task::Sekizou", Out().i16(10)) == std::vector<int>({0xd4}));
+        CHECK(ahead("task::Laser", Out().i16(1)).empty());
+        CHECK_EQ(ahead("task::Laser", Out().i16(0)).size(), size_t{3});
+        luca::Task& text = *s.engine().findTask("task::Moji");
+        text.start();
+        text.onPictureShown();
+        CHECK(!text.startedWithParents());
+    }
+    {
+        // cPopup, 0x559a40, 0x559d70, 0x55a1b0: none of its phases says that the next one begins at once (+0xa50, 0x471870), so each takes a
+        // frame: 1 it opens, 40 it comes up, 1 it stands, 240 to read it, 30 it goes, and closing is a frame of its own.
+        Scene s(LucaGame::LittleBusters);
+        s.game.tables["_task"] = Out().nul("task::Popup").data;
+        s.code.message("Before.");
+        s.code.add(Op::TASK, Out().i16(1).i16(0).i16(0).i16('A').i16(0).i16('B').i16(0));
+        s.code.message("After.");
+        s.begin();
+        const luca::Task& popup = *s.engine().findTask("task::Popup");
+        int frames = 0;
+        s.play->eachFrame = [&] { frames += popup.startedWithParents(); };
+        CHECK(s.play->goOn());
+        CHECK(s.play->until([&] { return popup.startedWithParents(); }, 60));
+        CHECK(s.play->until([&] { return !popup.startedWithParents(); }, 600));
+        s.play->eachFrame = nullptr;
+        CHECK_EQ(frames, 312);
+    }
 }
 
 // A picture is pushed in from above or below: the text over the scene moves with it as the parts do.
@@ -310,6 +474,7 @@ void gameScriptTests() {
         voiceAheadTests(which);
         vibrationTests(which);
         stopTests(which);
+        if (which == LucaGame::LittleBusters) earlyCommandTests(), earlyEffectTests();
         pushTests(which);
         readByPictureTests(which);
         recordsOnlyTests(which);

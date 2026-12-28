@@ -15,7 +15,7 @@ public:
     explicit LitbusMoji(Engine& engine);
     void onStart() override;                          // 0x552ac0
     void startFromScript(ScriptVm& script) override;  // 0x5527c0
-    void listAhead(OperandReader& operands, FileList& list) override;  // 0x5529f0
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5529f0
     bool onOpen() override;                           // 0x552b20
     bool onContinue() override;                       // 0x552df0
     bool onClose() override;                          // 0x5532c0
@@ -23,6 +23,7 @@ public:
     void draw(DrawStep step) override;                // 0x5534c0
     void onEnd() override {}
     void resetFields() override;                      // 0x553350
+    void onPictureShown() override { end(); }  // 0x49d240: a new scene takes the text away
 
     static constexpr int kRows = 16;
 
@@ -47,7 +48,7 @@ public:
     explicit LitbusMojiKm(Engine& engine);
     void onStart() override;                          // 0x553900
     void startFromScript(ScriptVm& script) override;  // 0x553740
-    void listAhead(OperandReader& operands, FileList& list) override;  // 0x5529f0
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5529f0
     bool onOpen() override;                           // 0x553ae0
     bool onContinue() override;                       // 0x553cd0
     bool onClose() override;                          // 0x554120
@@ -67,7 +68,7 @@ class LitbusMojiKm9510 final : public LitbusEffect {
 public:
     explicit LitbusMojiKm9510(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x554460
-    void listAhead(OperandReader& operands, FileList& list) override;  // 0x554530
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x554530
     void main() override;                             // 0x554630
     void beforeFibers() override { lettersKeys(); }   // 0x554160
     void draw(DrawStep step) override;                // 0x554230
@@ -97,7 +98,7 @@ class LitbusMojiSs final : public LitbusEffect {
 public:
     explicit LitbusMojiSs(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x555380
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, int{operands.i16()}, list); }  // 0x555490
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(number_, int{in.i16()}, list); }  // 0x555490
     void listFiles(FileList& files) override;
     void main() override;                             // 0x5555d0
     void beforeFibers() override { lettersKeys(); }   // 0x554160
@@ -196,7 +197,7 @@ public:
     explicit LitbusTnr(Engine& engine);
     void onStart() override;                          // 0x55b9f0
     void startFromScript(ScriptVm& script) override;  // 0x55b750
-    void listAhead(OperandReader& operands, FileList& list) override;  // 0x55b890
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x55b890
     bool onOpen() override;                           // 0x55ba10
     bool onContinue() override;                       // 0x55bb00
     bool onClose() override;                          // 0x55bf10
@@ -219,7 +220,7 @@ class LitbusVcName final : public LitbusEffect {
 public:
     explicit LitbusVcName(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x55c840
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, int{operands.i16()}, list); }  // 0x55c890
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(number_, int{in.i16()}, list); }  // 0x55c890
     void listFiles(FileList& files) override;         // 0x55c820
     void main() override;                             // 0x55c9f0
     void draw(DrawStep step) override;                // 0x554230

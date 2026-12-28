@@ -26,7 +26,7 @@ constexpr int kSmoke = 0x6570;
 
 constexpr int kVarLift = 0x406, kVarRoomPicture = 0x1f41;
 
-float absSine(float angle) { return std::fabs(std::sin(angle)); }
+float absSine(float angle) { return std::fabs(sineOf(angle)); }
 
 // Smoke as wide as one and a half screens, which drifts to the left for 43 seconds.
 void placeSmoke(Image& smoke, int height) {
@@ -45,6 +45,10 @@ constexpr float kFallY = 589.0f;    // where the fall leads
 
 LitbusLaser::LitbusLaser(Engine& engine) : LitbusStateEffect(engine), list_(engine) {}
 
+void LitbusLaser::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() == 0) listFiles(list);
+}
+
 void LitbusLaser::put(int frames) {
     for (Image* image : {core_, shine_}) {
         showAs(*image, frames, 0, 0);
@@ -56,7 +60,7 @@ void LitbusLaser::put(int frames) {
 void LitbusLaser::startWithMode(int state) {
     state_ = state;
     if (jumping()) return;
-    if (!startedWithParents()) restart();
+    if (!startedWithParents()) start();
     else if (state == 2 && core_ && shine_) put(0);
     if (!script().restoringOrLoaded()) hold();  // a loaded story runs or stands as it did
 }
@@ -172,7 +176,10 @@ void LitbusLaser::draw(DrawStep drawStep) {
 
 // ---- cRotationRoom
 
-LitbusRotationRoom::LitbusRotationRoom(Engine& engine) : LitbusStateEffect(engine), list_(engine) { black_.skips = true; }
+LitbusRotationRoom::LitbusRotationRoom(Engine& engine) : LitbusStateEffect(engine), list_(engine) {
+    black_.skips = true;
+    stepsItself(black_);
+}
 
 void LitbusRotationRoom::shiftScene(int y) {
     // [0xd33410] +0x20: a part of the first layer's place of its own.
@@ -266,7 +273,7 @@ void LitbusRotationRoom::onStart() {
 void LitbusRotationRoom::finish() {
     goOn();
     black_.finishWhole();
-    black_.fall(0);
+    black_.leave(0);
     room_.reset();
     scene_.reset();
     shiftScene(0);
@@ -292,8 +299,7 @@ void LitbusRotationRoom::main() {
     since_ = clock();
     roomAt(1.0f, 1.0f, static_cast<float>(engine_.height / 2));
     if (state_ < 4 || state_ >= 20) letRun();
-    do Fiber::yield();
-    while (step1());
+    while (step1()) Fiber::yield();  // the first time at once: +0x9c0 is still 0, 0x5ff4c3
 }
 
 bool LitbusRotationRoom::step1() {
@@ -396,11 +402,11 @@ bool LitbusRotationRoom::step1() {
             return true;
         case 13:
             if (rises()) return true;
-            black_.fall(0);
+            black_.leave(0);
             list_.unlink();
             engine_.screen().showPicture(65001, 0);
             recordPicture(0, 0, variable(kVarRoomPicture), 0, 0);
-            drawRecords(0);
+            drawRecords(60);  // 0x60045b
             state_ = 14;
             [[fallthrough]];
         case 14:
@@ -467,7 +473,7 @@ void LitbusRotationRoom::prepareDraw() {
     if (jumping() || !startedWithParents()) return;
     const bool shakes = state_ < 5 || (state_ >= 10 && state_ < 13) || (state_ >= 21 && state_ < 25);
     const float t = static_cast<float>(clock() - since_);
-    shiftScene(shakes ? static_cast<int>(std::sin(t * kPi / 3.25f) * 8.0f - 4.0f) : 0);
+    shiftScene(shakes ? static_cast<int>(sineOf(t * kPi / 3.25f) * 8.0f - 4.0f) : 0);
     if (room_) turnTo(*room_, angle_, engine_.width / 2, engine_.height / 2);
 }
 
@@ -491,7 +497,10 @@ bool LitbusRotationRoom::rebuild() {
 
 // ---- cM134
 
-LitbusM134::LitbusM134(Engine& engine) : LitbusEffect(engine), list_(engine) { flash_.skips = true; }
+LitbusM134::LitbusM134(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    flash_.skips = true;
+    stepsItself(flash_);
+}
 
 void LitbusM134::startFromScript(ScriptVm& script) {
     OperandReader& operands = script.asContext()->operands();
@@ -506,7 +515,7 @@ void LitbusM134::startFromScript(ScriptVm& script) {
     if (what < 0) return;
     phaseNow_ = what;
     flashes_ = flashes;
-    restart();
+    start();
     hold();
 }
 
@@ -546,7 +555,6 @@ void LitbusM134::main() {
         if (phaseNow_ == 0) {
             showAs(smoke, 60, 0, 0);
             placeSmoke(smoke, engine_.height);
-            smoke.smooth = 1;
             slideX(smoke, -engine_.width, 2560);
             flash_.put(128);
             flashed_ = 0;
@@ -558,9 +566,9 @@ void LitbusM134::main() {
             if (++flashed_ > flashes_) {
                 if (isThere(smoke)) {
                     if (!smoke.fadesOut()) smoke.fadeOut(300);
-                    flash_.fall(300);
+                    flash_.leave(300);  // 0x5e3ccb: from the beginning, though the last flash still falls
                 } else {
-                    flash_.fall(0);
+                    flash_.leave(0);
                 }
                 phaseNow_ = 2;
                 continue;
@@ -568,7 +576,7 @@ void LitbusM134::main() {
             if (stateOf(flash_) == Fader<int>::Falling) continue;
             flash_.finishWhole();
             flash_.rise(0);
-            flash_.fall(12);
+            flash_.leave(12);
             playSound(0x31335);
             continue;
         }
@@ -606,7 +614,12 @@ bool LitbusM134::rebuild() {
 // ---- cElevatorLoop
 
 LitbusElevatorLoop::LitbusElevatorLoop(Engine& engine) : LitbusStateEffect(engine), list_(engine) {
+    stepsItself(black_), stepsItself(white_);
     black_.skips = white_.skips = true;
+}
+
+void LitbusElevatorLoop::filesAhead(OperandReader& in, FileList& list) {
+    if (const int state = in.i16(); state == 0 || state == 2) listFiles(list);
 }
 
 void LitbusElevatorLoop::startWithMode(int state) {
@@ -615,7 +628,7 @@ void LitbusElevatorLoop::startWithMode(int state) {
         if (!startedWithParents()) start();
         hold();
     } else if (state == 2) {
-        restart();
+        start();
     } else if (state == 1 && startedWithParents()) {
         step = -1;
         hold();
@@ -651,7 +664,6 @@ void LitbusElevatorLoop::main() {
     showAs(*shaft_, 0, 0, 0);
     cabin_ = &open(list_, 0x6589);
     cabin_->setPlace(432, 0);
-    cabin_->smooth = 0;
     showAs(*cabin_, 0, 0, 0);
     since_ = milliseconds();
     floor_ = moving_ = 0;
@@ -713,8 +725,8 @@ void LitbusElevatorLoop::prepareDraw() {
         light = std::min(floor_ == 0 ? static_cast<int>(static_cast<float>(light) * 1.5f) : light / 2, 215);
     }
     if (moving_ < 2) {
-        cabin_->setColor(-1, light * 195 / 215 + 60, light + 40, light + 40);
-        const float swing = std::sin(static_cast<float>(milliseconds() - since_) * kPi / 250.0f);
+        cabin_->setColor(-1, light + 40, light + 40, light * 195 / 215 + 60);  // 0x5d19aa: blue is +0x462
+        const float swing = sineOf(static_cast<float>(milliseconds() - since_) * kPi / 250.0f);
         cabin_->place[2].y.put(swing * 6.0f);
         shaft_->place[2].y.put(swing * 4.0f);
     } else {
@@ -756,11 +768,15 @@ constexpr int kNextPicture = 0xf6;
 
 LitbusTokikazeKinsetu::LitbusTokikazeKinsetu(Engine& engine) : LitbusStateEffect(engine), list_(engine) {}
 
+void LitbusTokikazeKinsetu::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() == 0) listFiles(list);
+}
+
 void LitbusTokikazeKinsetu::startFromScript(ScriptVm& script) {
     script.running = false;
     state_ = script.asContext()->operands().i16();
     if (state_ == 30) return end();
-    if (!jumping()) restart();
+    if (!jumping()) start();
 }
 
 void LitbusTokikazeKinsetu::listFiles(FileList& list) {
@@ -916,7 +932,7 @@ void LitbusSword::startWithMode(int state) {
     if (state_ >= 20 && state <= 20) end();
     state_ = state;
     if (startedWithParents()) return;
-    restart();
+    start();
     hold();
 }
 
@@ -942,7 +958,6 @@ void LitbusSword::showSheathed(int picture) {
     take(*sword_, picture);
     showAs(*sword_, 0, 0, 0);
     sword_->setPlace(x_ + 16, y_ + 12);
-    sword_->params.depthMode = 1;  // it obeys the region of draw()
 }
 
 // It turns about its hilt and becomes half as large.
@@ -962,6 +977,7 @@ void LitbusSword::main() {
     if (state_ == 3 || state_ == 13 || state_ == 20) {
         showFrame(0);
         showSheathed(state_ == 3 ? kSwordIn : kSwordIn2);
+        sword_->params.depthMode = 1;  // it obeys the region of draw(): 0x6053c9, 0x605517
         goOn();
     }
     if (state_ == 20) hold();
@@ -977,6 +993,7 @@ void LitbusSword::main() {
             if (jumping()) {
                 showFrame(0);
                 showSheathed(second ? kSwordIn2 : kSwordIn);
+                if (!second) sword_->params.depthMode = 1;  // 0x605613; not in 0x605ad5
                 goOn();
                 state_ += 3;
                 continue;
@@ -991,7 +1008,6 @@ void LitbusSword::main() {
                 slideX(*sword_, x_ + 96, 60);
                 sword_->move[0].kind = 2;
             }
-            sword_->smooth = 1;
             sword_->params.depthMode = 1;
             if (second) turnTo(*sword_, 90.0f, 80, 340);
             else turnTo(*sword_, 90.0f, 40, 170);
@@ -1025,7 +1041,6 @@ void LitbusSword::main() {
             sword_->setPlace(engine_.width / 2 - 80, -144);
             slideYTo(*sword_, sword_->place[0].y.value() - 122.0f, 60);
             sword_->move[0].kind = 2;
-            sword_->smooth = 1;
             sword_->params.depthMode = 1;
             turnTo(*sword_, -950.0f, 80, 340);
             turnOver(*sword_, -720.0f, 80, 340, 60, 2, 0);

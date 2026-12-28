@@ -27,7 +27,10 @@ constexpr int16_t kSlowing = 2;
 
 // ---- cMission
 
-LitbusMission::LitbusMission(Engine& engine) : LitbusEffect(engine), list_(engine) { fader_.skips = true; }
+LitbusMission::LitbusMission(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    fader_.skips = true;
+    stepsItself(fader_);
+}
 
 void LitbusMission::startFromScript(ScriptVm& script) {
     const int number = operandsOf(script).i16();
@@ -60,25 +63,28 @@ void LitbusMission::main() {
     bar.setSize(engine_.width, bar.canvasHeight());
     drawn_ = true;
     if (number_ > 0) playSound(0x312dd + number_);
-    while (stillMoves(list_)) {
-        Fiber::yield();
-        if (!focused() || !hurried()) continue;
+    bool broken = false;
+    while (!broken && stillMoves(list_)) {
+        pass();
+        if (!cut()) continue;
         showAs(bar, 0, 0, 0);
         text.alpha.finishWhole();
         text.finishMove();
         text.setPlace(kMiddle, middleOf(text));
-        break;
+        broken = true;
     }
+    if (!broken) passed();
     clearHurry();
     const auto& keys = engine_.input->keys;
-    for (int passed = 0; passed < 120;) {
-        Fiber::yield();
-        if (focused() && hurried()) break;
-        passed += frameStep();
-        if (focused() && (goOnPressed() || tapped() || keys.isPressed(Action::NextWholeMessage))) break;
+    bool whole = true;
+    for (int time = 0; time < 120;) {
+        pass();
+        whole = !cut();
+        if (!whole) break;
+        time += frameStep();
+        if (focused() && (goOnPressed() || keys.isPressed(Action::NextWholeMessage))) break;
     }
-    const bool cut = focused() && hurried();
-    if (!cut) {
+    if (whole) {
         wholeKey();
         showAs(text, 0, 0, 0);
         text.setPlace(kMiddle, middleOf(text));
@@ -86,8 +92,8 @@ void LitbusMission::main() {
         text.fadeOut(30);
         bar.fadeOut(30);
         while (stillMoves(list_)) {
-            Fiber::yield();
-            if (focused() && hurried()) break;
+            pass();
+            if (cut()) break;
         }
     }
     drawn_ = false;
@@ -102,7 +108,10 @@ void LitbusMission::onEnd() { fader_.put(0); }
 
 // ---- cEpisodeIn
 
-LitbusEpisodeIn::LitbusEpisodeIn(Engine& engine) : LitbusEffect(engine), list_(engine) { white_.skips = true; }
+LitbusEpisodeIn::LitbusEpisodeIn(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    white_.skips = true;
+    stepsItself(white_);
+}
 
 void LitbusEpisodeIn::startFromScript(ScriptVm& script) {
     if (jumping()) return;
@@ -145,13 +154,14 @@ void LitbusEpisodeIn::main() {
     while (stillMoves(list_)) Fiber::yield();
     clearMarks();
     clearHurry();
-    for (int passed = 0; passed < 120; ++passed) {
-        Fiber::yield();
+    for (int time = 0; time < 120; ++time) {
+        pass();
         if (focused() && (goOnPressed() || hurried())) break;
     }
     white_.put(255);
     white_.rise(frames);
-    while (!hurried() && changes(white_)) Fiber::yield();
+    do pass();
+    while (!hurried() && changes(white_));
     goOn();
 }
 
@@ -242,10 +252,11 @@ void LitbusExInfo::draw(DrawStep drawStep) {
         if (t > 0) {
             float s = 1.0f;
             if (t < length) {
-                const float wave = std::sin(static_cast<float>(t) * std::numbers::pi_v<float> / static_cast<float>(length));
+                const float wave = sineOf(static_cast<float>(t) * std::numbers::pi_v<float> / static_cast<float>(length));
                 s = std::fabs(wave * (static_cast<float>(i) * 0.4f + 2.0f)) * 0.5f + 1.0f;
             }
-            mark.holdScale(s);
+            // 0x45e8e0: for this tick, as the picture has made its step already in the draw above (0x458a30, +0x588).
+            mark.setScale(s);
             mark.draw(255);
         }
         if (whole < i || (whole == i && half == 0)) continue;

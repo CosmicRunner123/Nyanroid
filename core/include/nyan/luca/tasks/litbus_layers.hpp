@@ -44,7 +44,7 @@ private:
     void drawLayers(DrawStep step, const Layers& layers);  // 0x5d3960
     void drawBehind(float x, bool lower, int alpha);
     void drawOver(bool second);
-    void burst();      // the first half of 0x5d2c10
+    bool burst();      // the first half of 0x5d2c10
     bool hurriedOn() const;
 
     ImageList list_;
@@ -65,7 +65,7 @@ class LitbusAnime final : public LitbusEffect {
 public:
     explicit LitbusAnime(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5ce450
-    void listAhead(OperandReader& operands, FileList& list) override;  // 0x5ce620
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5ce620, 0x5ce2c0
     void listFiles(FileList& list) override;          // 0x5ce2c0
     void onStart() override;                          // 0x5ce6e0
     void main() override;                             // 0x5ce740
@@ -103,10 +103,11 @@ class LitbusTokikazeSentou final : public LitbusEffect {
 public:
     explicit LitbusTokikazeSentou(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x6078e0, 0x607b50
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(asked_, int{operands.i16()}, list); }  // 0x607a20
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(asked_, int{in.i16()}, list); }  // 0x607a20
     void listFiles(FileList& list) override;          // 0x607780 and what 0x607b50 opens
     void onStart() override;                          // 0x608ac0
     void main() override;                             // 0x608c70
+    bool rebuild() override { return Task::rebuild(); }  // 0x438fb0: a load does not end it
     void beforeFibers() override;                     // 0x608ad0
     void draw(DrawStep step) override;                // 0x6091a0
 

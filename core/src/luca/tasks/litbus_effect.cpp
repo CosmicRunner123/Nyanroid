@@ -50,18 +50,10 @@ void LitbusEffect::waits() { script().waiting = 1; }
 void LitbusEffect::clearHurry() {
     script().setRunMode(RunMarks::kNone);
     script().marks.emptyTexts = 0;
+    script().tellOthers();  // the exe's fades ask themselves, at every step: 0x437d52
 }
 
 void LitbusEffect::clearMarks() { script().stopSkipping(); }
-
-void LitbusEffect::scriptCommand(ScriptVm& walker) {
-    FileList list;
-    listAhead(walker.asContext()->operands(), list);
-    list.complete(*engine_.loader);
-    for (const FileList::Entry& e : list.entries()) engine_.loader->queue(e.kind, e.id);
-}
-
-void LitbusEffect::listAhead(OperandReader&, FileList& list) { listFiles(list); }
 
 void LitbusEffect::wholeKey() {
     if (engine_.input->keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
@@ -93,6 +85,20 @@ bool LitbusEffect::tapped() const { return engine_.input->pointers.tapped(0); }
 
 bool LitbusEffect::goOnPressed() const { return engine_.input->keys.isPressed(Action::GoOn) || tapped(); }
 
+bool LitbusEffect::goesBack() {
+    if (!script().rewindBegins()) return false;
+    script().goBack(false);
+    end();
+    return true;
+}
+
+void LitbusEffect::scriptCommand(ScriptVm& walker) {
+    FileList list;
+    filesAhead(walker.asContext()->operands(), list);
+    list.complete(*engine_.loader);
+    for (const FileList::Entry& each : list.entries()) engine_.loader->queue(each.kind, each.id);
+}
+
 bool LitbusEffect::askForFiles(ScriptVm& vm) {
     if (!files.requestOnly(*engine_.loader)) {
         files.clear(*engine_.loader);
@@ -112,6 +118,11 @@ void LitbusEffect::startAgain() {
 }
 
 // ---- in the task's own fiber
+
+void LitbusEffect::pass() {
+    if (waitedOnce) Fiber::yield();
+    waitedOnce = true;
+}
 
 bool LitbusEffect::stillMoves(const Image& image) {
     if (image.stateNow() == -1 || !image.visible) return false;
@@ -182,12 +193,12 @@ void LitbusEffect::fadeOutAll(ImageList& list, int frames) {
 }
 
 void LitbusEffect::slideX(Image& image, int x, int frames) {
-    if (x == Image::kMiddle) x = (engine_.width - image.canvasWidth()) / 2;
+    if (x == Image::kMiddle) x = (engine_.width - image.placedWidth()) / 2;
     image.moveSlotTo(0, static_cast<float>(x), image.place[0].y.value(), frames, 0);
 }
 
 void LitbusEffect::slideY(Image& image, int y, int frames) {
-    if (y == Image::kMiddle) y = (engine_.height - image.canvasHeight()) / 2;
+    if (y == Image::kMiddle) y = (engine_.height - image.placedHeight()) / 2;
     image.moveSlotTo(0, image.place[0].x.value(), static_cast<float>(y), frames, 0);
 }
 
@@ -241,6 +252,15 @@ void LitbusEffect::take(Image& image, int id) {
 // 0 would give nothing but zeros.
 uint32_t LitbusEffect::seedNow() const { return static_cast<uint32_t>(static_cast<int64_t>(engine_.clock->time().milliseconds() * 10000.0)) | 1; }
 
+void LitbusEffect::stepsItself(Fader<int>& fader) {
+    prepareDrawCalls.push_back([this, &fader] { fader.stepOwn(engine_.motion, engine_.motionRules); });
+    closeCalls.push_back([&fader] { fader.reset(); });  // 0x438540, 0x499500, 0x436130
+}
+void LitbusEffect::stepsItself(Fader<float>& fader) {
+    prepareDrawCalls.push_back([this, &fader] { fader.stepOwn(engine_.motion, engine_.motionRules); });
+    closeCalls.push_back([&fader] { fader.reset(); });  // 0x438540, 0x499500, 0x436130
+}
+
 int LitbusEffect::valueOf(Fader<int>& fader) const {
     fader.look(engine_.motion, engine_.motionRules);
     return fader.value();
@@ -251,10 +271,14 @@ int LitbusEffect::stateOf(Fader<int>& fader) const {
     return fader.state;
 }
 
-bool LitbusEffect::changes(Fader<int>& fader) const {
-    const int state = stateOf(fader);
-    return state == Fader<int>::Rising || state == Fader<int>::Falling;
+// 0x4625f0: a value on its way to another counts, too.
+template <typename T>
+bool LitbusEffect::changes(Fader<T>& fader) const {
+    fader.look(engine_.motion, engine_.motionRules);
+    return fader.state == Fader<T>::Rising || fader.state == Fader<T>::Falling || (fader.state == Fader<T>::Holding && fader.length != 0);
 }
+template bool LitbusEffect::changes(Fader<int>&) const;
+template bool LitbusEffect::changes(Fader<float>&) const;
 
 void LitbusEffect::plate(uint32_t rgb, int alpha) const {
     if (alpha <= 0) return;
@@ -282,7 +306,9 @@ void LitbusEffect::clearRecords(int layer, int number) {
     ScriptCommands::EarlyScene(script().commands(), script().context()).init(layer, number);
 }
 
-void LitbusEffect::drawRecords(int frames) { engine_.screen().startDraw(frames, 0, -1, 0, 0, false); }
+void LitbusEffect::drawRecords(int frames, int kind) {
+    script().commands().draw(script().context(), frames, 0, kind, -1, -1, -1, false);
+}
 
 int32_t LitbusEffect::variable(int number) const { return script().variable(number); }
 void LitbusEffect::setVariable(int number, int32_t value) { script().setVariable(number, value); }

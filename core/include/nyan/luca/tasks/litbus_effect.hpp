@@ -4,6 +4,7 @@
 // scene, let them move and tell the script when it may go on. The compiler has written most of it out in every one of them; the
 // address names one place where it can be read. Addresses without a name are LITBUS_WIN32.exe's.
 
+#include <cmath>
 #include <cstdint>
 #include <utility>
 
@@ -18,12 +19,18 @@ namespace nyan::luca {
 class Engine;
 class Script;
 
+// The exe takes both of a double and rounds what comes out: 0x752d50, 0x754290.
+inline float cosineOf(float angle) { return static_cast<float>(std::cos(static_cast<double>(angle))); }
+inline float sineOf(float angle) { return static_cast<float>(std::sin(static_cast<double>(angle))); }
+
 class LitbusEffect : public Task {
 public:
     // 53 (slot 44): a load doesn't bring it back: it ends. 0x499c60. Those that stay as they are say so themselves.
     bool rebuild() override;
-    // 78 (slot 60): the script's walk ahead has come to a TASK command for this task: the files that one will need.
-    void scriptCommand(ScriptVm& walker) final;
+    // 78 (slot 60, 0x548d50): the script's walk ahead has found this task's command: its files are read before it comes.
+    void scriptCommand(ScriptVm& walker) override;
+    // Which files a command that lies ahead will need; what it says is in its operands, not in the task yet.
+    virtual void filesAhead(OperandReader& /*operands*/, FileList& list) { listFiles(list); }
 
     // ---- arithmetic
     // Milliseconds of a script in frames of 1/60 s, cut towards 0. In 0x555380.
@@ -32,8 +39,6 @@ public:
 protected:
     explicit LitbusEffect(Engine& engine);
 
-    // The files of the command at the walker's operands; the plain one, 0x438fc0, 0x548d50 and 0x562510, asks listFiles().
-    virtual void listAhead(OperandReader& operands, FileList& list);
     // listFiles() with another value in one of the task's own fields: the command ahead is not the one that runs.
     template <class T>
     void listWith(T& field, T value, FileList& list) {
@@ -81,7 +86,12 @@ protected:
     // Once more from the top, or for the first time. In 0x5dadc0.
     void startAgain();
 
+    // The player goes back a message, and the task ends with it: true, and then nothing more is to be done. 0x42ed00, 0x4bf660.
+    bool goesBack();
+
     // ---- in the task's own fiber
+    void pass();  // one pass of a waiting loop begins: FiberTask::waitedOnce
+    void passed() { waitedOnce = false; }
     static bool stillMoves(const ImageList& list);  // 0x460940
     static bool stillMoves(const Image& image);     // the same of one picture
     static bool cellsRun(const Image& image);
@@ -121,12 +131,16 @@ protected:
     // An empty one takes a picture: waits for its file.
     void take(Image& image, int id);
 
-    int valueOf(Fader<int>& fader) const;  // with this frame's step, 0x433a50
+    // A fader is a part of its task (cFade, a cObjectLink): once all tasks have run it takes its step (its slot 2, 0x499440, out
+    // of 0x439840), and from the first time on no more when somebody reads it (+0x41). So main() sees what the last frame left.
+    void stepsItself(Fader<int>& fader);
+    void stepsItself(Fader<float>& fader);
+    int valueOf(Fader<int>& fader) const;  // 0x433a50
     int stateOf(Fader<int>& fader) const;
-    bool changes(Fader<int>& fader) const;  // it rises or falls
+    template <typename T>
+    bool changes(Fader<T>& fader) const;  // it rises, falls or goes to another value
     // One colour over the whole screen, 0x433b60.
     void plate(uint32_t rgb, int alpha) const;
-    void circle(float x, float y, float radius, uint32_t colour) const;  // its line, 0x430130
 
     // ---- sound and scene
     void playSound(int id);                 // one of the free channels, once, as loud as it is: in 0x5cf0a0
@@ -135,7 +149,7 @@ protected:
     void recordPicture(int layer, int number, int picture, int x, int y);
     void clearRecords(int layer, int number);  // 0x48e320
     void recordOnly(int picture);           // [0xee1660]: the first record alone, for what is restored after a jump
-    void drawRecords(int frames);           // 0x4b7200(frames, 0, -1, 0, 0) and the like
+    void drawRecords(int frames, int kind = -1);  // 0x5170b0(frames, kind, -1, -1, -1): DRAW, with the date and the background
     int32_t variable(int number) const;     // 0x44b740
     void setVariable(int number, int32_t value);  // 0x44b960
     int windowTop() const;                  // [0xf5e8e4]: above it no message window

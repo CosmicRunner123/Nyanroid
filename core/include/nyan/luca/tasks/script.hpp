@@ -568,6 +568,7 @@ public:
 
     void beforeFibers() override;      // slot 1, 0x1401f9560 / 0x14025e590: frame(), unless a jump runs
     void afterFibers() override;       // slot 15, 0x1401f9600 / 0x14025e630: frame(), if one does
+    void afterFibersAll() override;
     void frameStartSecond() override;  // slot 22, 0x1401f70a0 / 0x14025bff0: the skip key
     // One frame of the script: jumps, rebuilds, waits, then its commands. 0x1401f96a0 / 0x14025e6d0 (U 0x1401f68a0, A 0x1401ff430).
     void frame();

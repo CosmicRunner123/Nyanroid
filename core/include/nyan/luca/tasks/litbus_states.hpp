@@ -20,6 +20,7 @@ public:
     explicit LitbusLaser(Engine& engine);
     void startWithMode(int state) override;   // 0x5d4fd0
     void listFiles(FileList& list) override;  // 0x5d4e10
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5d4f20
     void main() override;                     // 0x5d5100
     void draw(DrawStep step) override;        // 0x5d6170
 
@@ -99,6 +100,7 @@ public:
     explicit LitbusElevatorLoop(Engine& engine);
     void startWithMode(int state) override;   // 0x5d0e90
     void listFiles(FileList& list) override;  // 0x5d0db0
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5d0d60
     void onStart() override;                  // 0x5d0f30
     void main() override;                     // 0x5d0fa0
     void prepareDraw() override;              // 0x5d1430, 0x5d1600
@@ -124,6 +126,7 @@ class LitbusTokikazeKinsetu final : public LitbusStateEffect {
 public:
     explicit LitbusTokikazeKinsetu(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x606990
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x5d4f20
     void listFiles(FileList& list) override;          // 0x606900
     void onStart() override;                          // 0x6069e0
     void main() override;                             // 0x606a20

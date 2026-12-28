@@ -35,6 +35,7 @@ public:
 
 private:
     struct Speck {
+        Fader<int> shows;              // the speck itself: 60 frames to come up, 0x55ecaa
         bool used = false;             // +0x78
         int64_t since = 0;             // +0x68
         int64_t cellSince = 0;         // +0x70
@@ -76,6 +77,7 @@ public:
     void draw(DrawStep step) override;                // 0x604ca0
     void onEnd() override { kept_ = false; }          // 0x604e80
     void startFromScript(ScriptVm& script) override;  // 0x603a20
+    void filesAhead(OperandReader& in, FileList& list) override;  // 0x603b70
     void onPictureShown() override;                   // 0x604d70
     void writeState(Bytes& out) override;             // 0x604da0
     void onStateRestored() override;                  // 0x604e90
@@ -83,6 +85,7 @@ public:
 private:
     void sway(Image& image, float period, bool centred);
     void openWall();
+    void keepOld();
     void scene(int picture, int frames);
 
     ImageList list_;
@@ -100,7 +103,7 @@ private:
 class LitbusFlight {
 public:
     explicit LitbusFlight(uint32_t seed) : random_(seed) {}
-    void begin(int width, int height, int64_t now);
+    void begin(Services& services, int width, int height, int64_t now);
     void draw(Engine& engine, Image& picture, int64_t now);
 
     struct Point {
@@ -122,7 +125,7 @@ class LitbusHamon final : public LitbusEffect {
 public:
     explicit LitbusHamon(Engine& engine);
     void startFromScript(ScriptVm& script) override;     // 0x54b170
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(which_, int{operands.i16()}, list); }  // 0x54b200
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(which_, int{in.i16()}, list); }  // 0x54b200
     void listFiles(FileList& list) override;             // 0x54b080
     void beforeFibers() override { wholeKeyFocused(); }  // 0x54b500
     void main() override;                                // 0x54b560
@@ -200,7 +203,7 @@ class LitbusDensen final : public LitbusEffect {
 public:
     explicit LitbusDensen(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 0x5cfac0
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(first_, int{operands.i16()}, list); }  // 0x5cfb30
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(first_, int{in.i16()}, list); }  // 0x5cfb30
     void listFiles(FileList& list) override;
     void onStart() override;                          // 0x5cfc60
     void prepareDraw() override;                      // 0x5d0830
@@ -210,6 +213,7 @@ public:
 private:
     ImageList list_;
     std::array<Image*, 3> pictures_{};  // +0xb78
+    std::array<Zoom, 3> zooms_;         // +0xba8: stepped here and not with the pictures, which stand still until they rise
     int first_ = 0;                     // +0xb88
     int64_t since_ = 0;                 // +0xd38
     int flash_ = 0;                     // +0xd40

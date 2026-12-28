@@ -33,7 +33,7 @@ size_t noiseAt(int64_t frames) { return static_cast<size_t>(std::max<int64_t>(fr
 
 // ---- cHeart
 
-LitbusHeart::LitbusHeart(Engine& engine) : LitbusEffect(engine) {}  // its fader is not cut short by skipping
+LitbusHeart::LitbusHeart(Engine& engine) : LitbusEffect(engine) { stepsItself(dark_); }  // not cut short by skipping: 0x54d96a
 
 void LitbusHeart::startFromScript(ScriptVm& script) {
     const int kind = operandsOf(script).i16(), ms = operandsOf(script).i16();
@@ -65,7 +65,7 @@ void LitbusHeart::startFromScript(ScriptVm& script) {
     }
     hold();
     if (startedWithParents()) goOn();
-    else restart();
+    else start();
 }
 
 void LitbusHeart::listFiles(FileList& list) {
@@ -153,7 +153,7 @@ void LitbusHeart::onEnd() {
 }
 
 void LitbusHeart::writeState(Bytes& out) {
-    out.push_back(beats_ ? 1 : 0);
+    out.push_back((jumping() ? beats_ : startedWithParents()) ? 1 : 0);  // 0x54e6a3
     out.push_back(static_cast<uint8_t>(kind_));
     out.push_back(static_cast<uint8_t>(framesOf(ms_)));
 }
@@ -178,17 +178,20 @@ bool LitbusHeart::rebuild() {
         depth_ = 10.0f;
         half_ = framesOf(ms_) / 4;
     }
-    if (!open) restart();
+    if (!open) start();
     return false;
 }
 
 // ---- cSea
 
-LitbusSea::LitbusSea(Engine& engine) : LitbusEffect(engine), list_(engine) { white_.skips = true; }
+LitbusSea::LitbusSea(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    white_.skips = true;
+    stepsItself(white_);
+}
 
 void LitbusSea::startFromScript(ScriptVm&) {
     if (jumping() || cut()) return;
-    restart();
+    start();
     hold();
 }
 
@@ -208,7 +211,7 @@ void LitbusSea::main() {
     showAs(light, 480, 0, 0);
     light.setPlace(0, 0);
     light.params.mode = kModeAdd;
-    const int64_t since = milliseconds();
+    const int64_t since = milliseconds() + 7200;  // 0x55a700: eight seconds of light on the water
     while (milliseconds() - since < 1000 && !cut()) Fiber::yield();
     const auto wait = [this] {
         while (changes(white_) && !cut()) Fiber::yield();
@@ -238,7 +241,7 @@ void LitbusHato::startFromScript(ScriptVm& script) {
     if (jumping()) return;
     const int what = operandsOf(script).i16();
     if (what == 0) {
-        restart();
+        start();
     } else {
         if (what != 1 || !startedWithParents()) return;
         step = 1;
@@ -261,21 +264,20 @@ void LitbusHato::main() {
     for (Image*& dove : doves) dove = &open(list_, 0x6532);
     Image& after = open(list_, 0x47b);
     struct Way {
-        float scale;
         int x, y, to, cell;
     };
-    constexpr std::array<Way, 3> kWays{{{0.83f, 1086, 74, -240, 0}, {0.75f, 900, 108, -192, 3}, {1.0f, 976, 63, -264, 5}}};
+    constexpr std::array<Way, 3> kWays{{{1086, 74, -240, 0}, {900, 108, -192, 3}, {976, 63, -264, 5}}};
     const int width = doves[0]->canvasWidth() / 10, height = doves[0]->canvasHeight() - 1;
     for (const size_t i : {size_t{1}, size_t{0}, size_t{2}}) {
         Image& dove = *doves[i];
         const Way& way = kWays[i];
         showAs(dove, 0, 0, 0);
         dove.setCells(width, height, 0, 9, 80);
-        dove.holdScale(way.scale);
+        // 0x54d2e4 gives each a size too (0.83, 0.75, 1): the picture's next step puts its own zoom, 1, in its place
+        // (0x459ece -> 0x485770 -> 0x45e8e0), so that it never shows.
         dove.setPlace(way.x, way.y);
         slideX(dove, way.to, 1440);
         if (way.cell != 0) dove.cells.now = static_cast<int16_t>(way.cell);
-        dove.smooth = 1;
     }
     // They were to bob up and down on a sine of 1.5 s; the exe works it out once, at its beginning, where it is 0.
     while (screen.opening()) {
@@ -308,7 +310,7 @@ LitbusNoise2513::LitbusNoise2513(Engine& engine) : LitbusEffect(engine), list_(e
 
 void LitbusNoise2513::startFromScript(ScriptVm&) {
     if (jumping() || hurried()) return;
-    restart();
+    start();
     hold();
 }
 
@@ -368,13 +370,17 @@ void LitbusNoise2513::draw(DrawStep drawStep) {
 
 LitbusNoise0518::LitbusNoise0518(Engine& engine) : LitbusEffect(engine), list_(engine) {}
 
+void LitbusNoise0518::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() == 0) listFiles(list);
+}
+
 void LitbusNoise0518::startFromScript(ScriptVm& script) {
     kind_ = operandsOf(script).i16();
     if (kind_ == 0) {
         hold();
         if (!startedWithParents()) start();
     } else if (kind_ == 2) {
-        restart();
+        start();
     } else if (kind_ == 1) {
         if (!jumping()) {
             if (noise_ && noise_->visible && !noise_->fadesOut()) noise_->fadeOut(180);
@@ -419,7 +425,7 @@ bool LitbusNoise0518::rebuild() {
     if (variable(kVarNoise) != 0) {
         if (!startedWithParents()) {
             kind_ = 2;
-            restart();
+            start();
         }
     } else if (startedWithParents()) {
         end();
@@ -430,7 +436,10 @@ bool LitbusNoise0518::rebuild() {
 
 // ---- cBakuha
 
-LitbusBakuha::LitbusBakuha(Engine& engine) : LitbusEffect(engine), list_(engine) { there_.skips = true; }
+LitbusBakuha::LitbusBakuha(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    there_.skips = true;
+    stepsItself(there_);
+}
 
 void LitbusBakuha::listFiles(FileList& list) {
     list.add(FileKind::Images, 0x6570);
@@ -446,7 +455,6 @@ void LitbusBakuha::main() {
     Image& flash = open(list_, 0x6571);
     showAs(smoke, 30, 0, 0);
     smoke.setSize(1920, engine_.height);
-    smoke.smooth = 1;
     smoke.setPlace(0, 0);
     slideX(smoke, -engine_.width, 2560);
     showAs(flash, 0, 0, 0);
@@ -539,8 +547,8 @@ void LitbusKama::main() {
 void LitbusKama::prepareDraw() {
     if (!right_ || !left_ || milliseconds() - since_ >= 700) return;
     constexpr float kPi = std::numbers::pi_v<float>;
-    const float half = std::fabs(std::sin(static_cast<float>(milliseconds() - since_) * kPi / 1400.0f));
-    const float away = std::sin(half * kPi);
+    const float half = std::fabs(sineOf(static_cast<float>(milliseconds() - since_) * kPi / 1400.0f));
+    const float away = sineOf(half * kPi);
     right_->place[2].x.put(away * -600.0f);
     right_->place[2].y.put(away * 180.0f);
     left_->place[2].x.put(away * 600.0f);

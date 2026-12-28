@@ -27,6 +27,7 @@ public:
     void onSleep() override { slept_ = true; }        // slot 47
     bool rebuild() override { return Task::rebuild(); }  // a load leaves it alone
     void startFromScript(ScriptVm& script) override;  // 0x55f570
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(number_, int32_t{in.i16()}, list); }  // 0x55f5f0, 0x5609f0
 
 protected:
     static constexpr double kStepsPerSecond = 59.94;  // 0x7bf938
@@ -40,10 +41,13 @@ protected:
     void tick(double silentFrom);
     bool covered() const { return cover_.state != Fader<int>::Off && !(cover_.state == Fader<int>::Rising && cover_.delay != 0.0f); }  // 0x432fb0
     // Frame by frame while nothing ends it. For a while loop: false at once if something has.
-    bool goesOn(bool& first);
+    bool goesOn();
+    void nextTurn();
     // The song has broken off: black, or white, over everything.
     void endWithSong();
-    void closing(ImageList& list, const Fader<int>* also);  // the pointer comes back, and the pictures go
+    void takeKeys();
+    void pointerBack();
+    void closing(ImageList& list);                          // the pointer comes back, and the pictures go
     void stopMusic(int frames);                             // 0x432940
     void giveBack();                                        // the marks and the options' level
     static void fadeAfter(Image& image, int wait, int frames);
@@ -59,6 +63,7 @@ protected:
 private:
     double startedAt_ = 0.0;   // ms
     int32_t savedVolume_ = 0;  // the options' level of the music
+    bool looped_ = false;      // +0x9c0
     bool running_ = false;     // the player may end it
     bool cursorGoes_ = false;
     bool slept_ = false;
@@ -68,10 +73,9 @@ private:
 class LitbusNameRoll final : public LitbusRoll {
 public:
     explicit LitbusNameRoll(Engine& engine);
+    void listFiles(FileList& list) override;  // 0x55f330
     void prepareDraw() override;  // 0x560330
     void onStart() override;      // 0x55f720
-    void listFiles(FileList& list) override;  // 0x55f330
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, operands.i16(), list); }  // 0x55f5f0
     void main() override;         // 0x55f820
     void draw(DrawStep step) override;  // 0x560480
 
@@ -86,10 +90,9 @@ private:
 class LitbusLineRoll final : public LitbusRoll {
 public:
     explicit LitbusLineRoll(Engine& engine);
+    void listFiles(FileList& list) override;  // 0x560720
     void prepareDraw() override;  // 0x561ac0
     void onStart() override;      // 0x560b20
-    void listFiles(FileList& list) override;  // 0x560720
-    void listAhead(OperandReader& operands, FileList& list) override { listWith(number_, operands.i16(), list); }  // 0x5609f0
     void main() override;         // 0x560d00
     void draw(DrawStep step) override;  // 0x561df0
     void onEnd() override;              // 0x561e60
@@ -146,9 +149,9 @@ public:
     static const Rules& second();  // cED04
 
     LitbusSceneRoll(Engine& engine, bool second);
+    void listFiles(FileList& list) override;  // 0x562160, 0x564dd0
     void prepareDraw() override;  // 0x563d30, 0x5666a0
     void onStart() override;      // 0x562640, 0x565100
-    void listFiles(FileList& list) override;  // 0x562160, 0x564dd0
     void main() override;         // 0x562700, 0x5651c0
     void draw(DrawStep step) override;  // 0x563e40
     void onEnd() override;              // 0x563f10
@@ -196,7 +199,7 @@ public:
 
 private:
     void hurryOn(Image& image);
-    void pass(int frames);
+    void passFrames(int frames);
 
     ImageList list_;     // +0xa58
     int32_t line_ = 0;   // +0xb34
@@ -212,7 +215,8 @@ public:
     void startFromScript(ScriptVm& script) override;  // 0x567a40
     void onStart() override;                  // 0x567b30
     void main() override;                     // 0x567cb0
-    void afterFibers() override;              // 0x567b90, 0x569d20
+    void beforeFibers() override;             // 0x567b90
+    void afterFibers() override;              // 0x569d20
     void draw(DrawStep step) override;        // 0x56a0f0
 
     static constexpr int kBeat = 5114, kFirstBeat = 21787;  // ms
@@ -232,7 +236,7 @@ private:
     void begin(Leaf& leaf);                   // 0x56a630
     void draw(Leaf& leaf, int alpha);         // 0x56a890
     void goFrom(Leaf& leaf, int degrees);
-    void step();                              // the states of main
+    bool stage();                              // the states of main
     void changePicture();                     // the one that shows goes on under the next one and fades
     void slideUp(Image& image, int fromMs, int toMs);
     void swingIn(size_t number, double since);

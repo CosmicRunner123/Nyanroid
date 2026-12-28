@@ -32,6 +32,7 @@ constexpr float kBehindTop = 218.0f, kBehindTopLow = 339.0f;
 }  // namespace
 
 LitbusGas::LitbusGas(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(overAlpha_), stepsItself(behindAlpha_);
     rule(TaskRule::OldPictureMoves) = true;
     overAlpha_.skips = behindAlpha_.skips = true;
 }
@@ -82,12 +83,12 @@ void LitbusGas::onStart() {
 }
 
 void LitbusGas::beforeFibers() {
-    // (Unless [0xc1bad0] says otherwise: not followed.)
+    // 0x5d2be0. (It asks 0xc1bad0, too, which is only ever set to 0: 0x4a8fa0, 0x4ae884.)
     if (!script().context().notAtEnd) waits();
 }
 
 // The gas flies up from the middle, and the layers that were there go.
-void LitbusGas::burst() {
+bool LitbusGas::burst() {
     const Fader<int>::State state = static_cast<Fader<int>::State>(stateOf(behindAlpha_));
     if (state == Fader<int>::Off || (state == Fader<int>::Rising && behindAlpha_.delay != 0)) {
         behindAlpha_.put(255);
@@ -112,9 +113,11 @@ void LitbusGas::burst() {
         behindAlpha_.fall(75);
     }
     until(150);
+    if (script().rewindBegins()) return false;  // 0x5d3360: on the way back the story stays held, and what was asked stands
     if (burst_ == 1) goOn();
     now_ = asked_ = {};
     isAsked_ = false;
+    return true;
 }
 
 void LitbusGas::main() {
@@ -122,10 +125,7 @@ void LitbusGas::main() {
     over_ = list_.track(open(list_, kGasOver));
     behind_->sourceHeight = static_cast<float>(behind_->canvasHeight() / 2 - 2);
     for (;; Fiber::yield()) {
-        if (burst_ != 0) {
-            burst();
-            break;
-        }
+        if (burst_ != 0 && burst()) break;
         if (now_.over != 0 || now_.behind != 0) continue;
         if (before_.over != 0 || before_.behind != 0) {
             if (!screenChanges()) break;
@@ -146,7 +146,7 @@ void LitbusGas::prepareDraw() {
         const int passed = static_cast<int>(clock() - burstSince_);
         int h = (180 - passed) * 6 - engine_.height;
         if (passed < 90) {
-            const float away = 1.0f - std::fabs(std::sin(static_cast<float>(90 - passed) * kPi / 180.0f));
+            const float away = 1.0f - std::fabs(sineOf(static_cast<float>(90 - passed) * kPi / 180.0f));
             h = kBehindHeight - static_cast<int>(away * static_cast<float>(engine_.height));
         }
         burstHeight_ = static_cast<float>(h);
@@ -182,9 +182,9 @@ void LitbusGas::drawOver(bool second) {
     float y = overY_;
     if (y > 0.0f) {
         const float height = static_cast<float>(engine_.height);
-        y = (1.0f - std::fabs(std::sin((height - y) * kPi / (height * 2.0f)))) * height;
+        y = (1.0f - std::fabs(sineOf((height - y) * kPi / (height * 2.0f)))) * height;
     }
-    if (now_.over == 2) second ? over_->setColor(255, 0x7a, 0xbf, 0x78) : over_->setColor(255, 0x29, 0x98, 0x26);
+    if (now_.over == 2) second ? over_->setColor(255, 0x78, 0xbf, 0x7a) : over_->setColor(255, 0x26, 0x98, 0x29);  // 0x5d3c8c, 0x5d3d3e: red is the lowest byte
     else over_->setColor(255, 255, 255, 255);
     over_->setSource(0.0f, second ? half + 1.0f : 1.0f, static_cast<float>(over_->canvasWidth()), half - 1.0f);
     over_->setSize(over_->canvasWidth() * 2, engine_.height - 1);
@@ -199,7 +199,6 @@ void LitbusGas::drawLayers(DrawStep step, const Layers& layers) {
         if (burst_ > 0) {
             const int passed = static_cast<int>(clock() - burstSince_);
             const int strength = passed <= 75 ? 255 : (150 - passed) * 255 / 75;
-            behind_->smooth = 1;
             behind_->setPlace(0.0f, behindY_);
             behind_->setSize(engine_.width, static_cast<int>(burstHeight_));
             behind_->drawPlain(alpha * strength / 255);
@@ -266,7 +265,8 @@ void LitbusGas::onEnd() {
 }
 
 void LitbusGas::writeState(Bytes& out) {
-    const Layers& kept = isAsked_ || jumping() ? asked_ : now_;
+    // 0x5d30cd: while it flies up there is nothing any more.
+    const Layers kept = isAsked_ || jumping() ? asked_ : burst_ != 0 ? Layers{} : now_;
     for (const int value : {kept.over, kept.behind, kept.behindFrom, kept.alpha}) out.push_back(static_cast<uint8_t>(value));
 }
 
@@ -299,18 +299,19 @@ bool LitbusGas::rebuild() {
 
 // ---- cAnime
 
-LitbusAnime::LitbusAnime(Engine& engine) : LitbusEffect(engine), list_(engine) { white_.skips = true; }
+LitbusAnime::LitbusAnime(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    white_.skips = true;
+    stepsItself(white_);
+}
 
-void LitbusAnime::listAhead(OperandReader& operands, FileList& list) {
-    if (operands.i16() != 1) return;
-    operands.i16();
-    operands.i16();
-    while (!operands.atEnd()) {
-        const int picture = operands.i16();
+void LitbusAnime::filesAhead(OperandReader& in, FileList& list) {
+    if (in.i16() != 1) return;
+    in.i16(), in.i16();
+    while (!in.atEnd()) {
+        const int picture = in.i16();
         if (picture == 0) break;
-        operands.i16();
-        operands.i16();
         list.add(FileKind::Images, picture);
+        in.i16(), in.i16();
     }
 }
 
@@ -332,7 +333,7 @@ void LitbusAnime::startFromScript(ScriptVm& script) {
                 if (picture == 0) break;
                 shown_.push_back({picture, alpha, ms});
             }
-            if (askForFiles(script)) restart();
+            if (askForFiles(script)) start();
             break;
         }
         case 2:
@@ -446,6 +447,8 @@ constexpr std::array<FarCell, 6> kFarCells{{{0, 0, 48, 150}, {0, 150, 66, 208}, 
 }  // namespace
 
 LitbusTokikazeSentou::LitbusTokikazeSentou(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(flash_);
+    for (Fader<float>& each : stage) stepsItself(each);
     flash_.skips = true;
     for (Fader<float>& each : stage) each.skips = true;
 }
@@ -580,8 +583,7 @@ void LitbusTokikazeSentou::main() {
     for (;; Fiber::yield()) {
         switch (mode_) {
             case 20:
-                stage[1].look(engine_.motion, engine_.motionRules);
-                if ((stage[1].state == Fader<float>::Rising || stage[1].state == Fader<float>::Falling) && !cut()) continue;
+                if (changes(stage[1]) && !cut()) continue;  // 0x608d05
                 stage[2].glide(90.0f, 16, 0);
                 stage[0].glide(4.0f, 60, 0);
                 since_ = clock();
@@ -592,7 +594,7 @@ void LitbusTokikazeSentou::main() {
                 if (clock() - since_ < 30 && !cut()) continue;
                 clearRecords(1, -1);
                 recordPicture(0, 0, kNoPicture, 0, 0);
-                drawRecords(30);
+                drawRecords(30, 0);  // 0x60925a
                 ++mode_;
                 [[fallthrough]];
             case 22: {

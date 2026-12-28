@@ -160,6 +160,7 @@ void FiberTask::body() {
                 continue;
             }
             mainEntered_ = true;
+            waitedOnce = false;
             main();
             afterMain();
             break;
@@ -179,6 +180,7 @@ void FiberTask::close() {
         part->unlink();
         if (parts.first == part) fail("A part of the task " + name_ + " doesn't leave it");
     }
+    for (const auto& call : closeCalls) call();
     files.clear(tasks_.host_.files());
     tasks_.settleParents();
     for (size_t i = 0; i < offsetsX.size(); ++i) {

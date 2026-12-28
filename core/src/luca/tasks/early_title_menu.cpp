@@ -364,16 +364,7 @@ void EarlyTitleMenu::drawLights() {
     for (int i = 0; i < EarlyTitleLights::kPoints; ++i) {
         EarlyTitleLights::RingSpot ring;
         if (!lights_.grow(i, ring)) continue;
-        // 0x430130: a circle of single lines.
-        const int parts = std::max(static_cast<int>(ring.radius * kPi * 0.25f), 0x10);
-        const uint32_t colour = static_cast<uint32_t>(ring.alpha) << 24 | 0xa88f70;
-        float x = ring.x + ring.radius, y = ring.y;
-        for (int part = 1; part <= parts; ++part) {
-            const float angle = static_cast<float>(part) * kPi / static_cast<float>(parts / 2);
-            const float nextX = std::cos(angle) * ring.radius + ring.x, nextY = ring.y - std::sin(angle) * ring.radius;
-            engine_.canvas->lineAtTask(x, y, nextX, nextY, colour);
-            x = nextX, y = nextY;
-        }
+        engine_.canvas->circleAtTask(ring.x, ring.y, ring.radius, static_cast<uint32_t>(ring.alpha) << 24 | 0xa88f70);
     }
     if (!light_) return;
     EarlyTitleLights::Frame frame;

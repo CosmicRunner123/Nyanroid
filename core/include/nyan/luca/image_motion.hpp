@@ -170,6 +170,16 @@ public:
     }
     // A fall that waits for the end of a rise does not come any more (CARTAGRA.exe does this with every put()).
     void forgetFall() { askedFall_ = -1, askedEasing_ = 0; }
+    // To 0 from all that it holds, from the beginning even where it falls already; not while it still waits to rise. The plain colours
+    // of LITBUS_WIN32.exe's scenes, 0x432f40.
+    void leave(int frames) {
+        if (state == Off || (state == Rising && delay != 0.0f)) return;
+        state = Falling;
+        edgeElapsed = 0.0f;
+        if (frames >= 0) edgeLength = static_cast<float>(frames);
+        nextStep_ = 1;
+        if (edgeLength == 0.0f) state = Off, delay = secondDelay = 0.0f;
+    }
     void fall(int frames, const MotionRules& rules, int easing = 0) {
         if (rules.newFadesDropKeep && (state != Falling || frames == 0)) keep = 0;
         fall(frames, easing);
