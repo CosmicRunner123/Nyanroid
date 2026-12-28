@@ -347,7 +347,7 @@ void LitbusSwing::fly() {
 }
 
 void LitbusSwing::draw(DrawStep step) {
-    if (step != DrawStep::Scene) return;
+    if (step != DrawStep::Scene || engine_.images->framesStandStill) return;  // (a page covers it: [0xee00e2], 0x594540)
     if (drawn_) {
         back_.draw();
         sheets_.draw();

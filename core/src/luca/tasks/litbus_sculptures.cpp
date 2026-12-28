@@ -687,7 +687,7 @@ void LitbusSculptures::onEnd() {
 // ---- drawing
 
 void LitbusSculptures::draw(DrawStep step) {
-    if (step != DrawStep::Scene || !drawn_) return;
+    if (step != DrawStep::Scene || !drawn_ || engine_.images->framesStandStill) return;  // [0xee00e2], 0x58e8d8
     if (const int shade = valueOf(shade_); shade != 0) plate(0, std::min(shade, 0xff));
     if (scoreBoard_) {
         const float x = scoreBoard_->place[0].x.value() + 142.0f, y = scoreBoard_->place[0].y.value() + 35.0f;
