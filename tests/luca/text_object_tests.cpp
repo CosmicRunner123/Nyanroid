@@ -387,11 +387,11 @@ void styles() {
     CHECK_EQ(count(Text::kSoftShadow, 21), 6u);
     CHECK_EQ(count(Text::kGlow, 21), 9u);
 
-    // The outline: 170 = 255 / 1.5; the copies further out have 255 (1 - |cos((255 - 34) pi / 510)|) = 201, where 34 is
-    // 255 (1 - cos(21 pi / 126)) and 21 comes from 170.
+    // The outline: 170 = 255 / 1.5; the copies further out have 255 (1 - sin((255 - 127) pi / 510)) = 74, where 127 is
+    // 255 (1 - sin(21 pi / 126)) and 21 comes from 170.
     t->setStyle(Text::kOutline, 0xff203040);
     t->draw(255);
-    const uint32_t far = 0xc9203040, close = 0xaa203040;
+    const uint32_t far = 0x4a203040, close = 0xaa203040;
     std::vector<Quad> expected;
     const auto copy = [&](float dx, float dy, uint32_t color) { expected.push_back(whole(u'n', 21, 100 + dx, 200 + dy, 1, color)); };
     copy(-2, -1, far), copy(2, -1, far), copy(-2, 1, far), copy(2, 1, far), copy(-1, -2, far), copy(1, -2, far), copy(-1, 2, far), copy(1, 2, far);

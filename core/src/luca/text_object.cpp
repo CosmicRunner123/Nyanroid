@@ -469,7 +469,7 @@ void Text::drawLineOf(TextLine& l, int alpha, bool lively, bool vertical) {
     if (outline && alpha >= 0)
         pen.strength = static_cast<int>(static_cast<float>(alpha * alpha * alpha / 0xfe01 * alpha / 0xff) / 1.5f);
     else if (outline)
-        pen.strength = static_cast<int>((1.0f - std::fabs(std::cos(static_cast<float>(alpha + 0xff) * 3.1415927410125732f / 510.0f))) * 255.0f / 1.5f);
+        pen.strength = static_cast<int>((1.0f - std::fabs(std::sin(static_cast<float>(alpha + 0xff) * 3.1415927410125732f / 510.0f))) * 255.0f / 1.5f);
     else if (l.style == kShadow || l.style == kSoftShadow || l.style == 4)
         pen.strength = pen.alpha / 4;
     pen.top = static_cast<int>(l.top);
