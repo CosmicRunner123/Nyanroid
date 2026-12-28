@@ -51,7 +51,9 @@ void gameTaskTests() {
             s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? 0 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : endOf(names[i])).i16(0));
+            // LITBUS_WIN32.exe 0x554460: with nothing for its second number it would hold the story for good.
+            const bool words = names[i] == "task::MojiKm9510";
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : words ? 2 : endOf(names[i])).i16(words ? 1 : 0));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);
@@ -118,6 +120,8 @@ void gameTaskTests() {
                 for (int i = 0; i < 30; ++i) second.press(Key::Decide, 5);
                 return second.toTitle();
             };
+            // LITBUS_WIN32.exe 0x55b750 holds the story for a line though its page isn't there: no message can lie within it.
+            if (name.ends_with("::Tnr")) continue;
             if (kept && !(second.toTitle() && second.quickLoad() && ends())) bad("doesn't end after loading", second);
             CHECK(second.noFaults(name + ", loaded"));
         }
