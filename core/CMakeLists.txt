@@ -219,6 +219,7 @@ add_library(nyan_core STATIC
   src/luca/input.cpp
   src/luca/input_early.cpp
   src/luca/task.cpp
+  src/luca/litbus_match_rules.cpp
   src/luca/loader.cpp
   src/luca/texture_store.cpp
   src/luca/webm_packets.cpp
@@ -293,6 +294,11 @@ add_library(nyan_core STATIC
   src/luca/tasks/litbus_battle_run.cpp
   src/luca/tasks/litbus_battle_draw.cpp
   src/luca/tasks/litbus_battle_pages.cpp
+  src/luca/tasks/litbus_match.cpp
+  src/luca/tasks/litbus_meeting.cpp
+  src/luca/tasks/litbus_sculptures.cpp
+  src/luca/tasks/litbus_swing.cpp
+  src/luca/tasks/little_busters_games.cpp
   src/luca/tasks/moji269.cpp
   src/luca/tasks/moji414.cpp
   src/luca/tasks/moji415.cpp

@@ -201,7 +201,7 @@ bool ScriptCommands::earlyGameCommand(Context& c) {
             games->party(c, values[0], values[1], values[2]);
             return true;
         }
-        case Op::GMFUNC: games->smallGame(c); return true;
+        case Op::GMFUNC: games->smallGame(engine_, c); return true;
         case Op::LBFUNC: games->baseball(c); return true;
         case Op::DEL_CALLSTACK:  // I so many calls are forgotten
             c.variables.callDepth = std::max(0, c.variables.callDepth - std::max(0, c.operands().i16()));

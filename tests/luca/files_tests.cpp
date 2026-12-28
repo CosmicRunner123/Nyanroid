@@ -485,7 +485,7 @@ void exeTests() {
     CHECK(readExeNumbers(tables, {kNarrowBase + 0x1000, "i", 2}) == (std::vector<int32_t>{-5, 0x0201FFFE}));
     CHECK(throws([&] { readExeTable(tables, {kNarrowBase + 0x900000, "i", 1}); }));
     CHECK(throws([&] { readExeTable(tables, {kNarrowBase + 0x1000, "x", 1}); }));
-    CHECK_EQ(little_busters::allTables().size(), size_t{55});
+    CHECK_EQ(little_busters::allTables().size(), size_t{64});
 
     // The names of the script's commands lie behind pointers too.
     Writer names;

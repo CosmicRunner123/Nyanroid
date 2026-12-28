@@ -272,6 +272,7 @@ struct RunMarks {
     // 0x140593b43 / 0x1405c1dd4 (U 0x140599183, A 0x14058d5cc): a film or an end roll has the screen: the message window behind
     // it takes no input and draws nothing.
     bool filmRuns = false;
+    bool holdsReadingAhead = false;  // LITBUS_WIN32.exe 0x8bbf75 (Kanon.exe 0x140593b4c, which nothing writes there): no files for later
 
     // Worked out once a frame by Script::updateRunMarks().
     bool lineMayBeSkipped = false;  // 0x140583aaf / 0x1405b1d84: it was read before, or the options allow it

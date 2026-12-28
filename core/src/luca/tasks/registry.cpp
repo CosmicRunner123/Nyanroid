@@ -39,7 +39,11 @@
 #include "nyan/luca/tasks/litbus_battle.hpp"
 #include "nyan/luca/tasks/litbus_battle_pages.hpp"
 #include "nyan/luca/tasks/litbus_letters.hpp"
+#include "nyan/luca/tasks/litbus_match.hpp"
+#include "nyan/luca/tasks/litbus_meeting.hpp"
 #include "nyan/luca/tasks/litbus_notices.hpp"
+#include "nyan/luca/tasks/litbus_sculptures.hpp"
+#include "nyan/luca/tasks/litbus_swing.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
 #include "nyan/luca/tasks/litbus_scenes.hpp"
@@ -266,6 +270,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusElevatorLoop>{}, "task::ElevatorLoop");
         own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
         own(std::type_identity<LitbusSword>{}, "task::Sword");
+        own(std::type_identity<LitbusMatch>{}, "task::Gm");
+        own(std::type_identity<LitbusSwing>{}, "task::MgNA");
+        own(std::type_identity<LitbusSculptures>{}, "task::MgHZ");
+        own(std::type_identity<LitbusMeeting>{}, "task::GmMeeting");
     }
     if (litbus) {
         own(std::type_identity<EarlyKeywords>{}, "task::Keyword");

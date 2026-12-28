@@ -52,6 +52,7 @@ void voiceAdjustTests();
 void snowKanonTests();
 void litbusEffectsTests();
 void litbusBattleTests();
+void litbusMatchTests();
 void siglusTests();
 void selectWinTests();
 void gameStoryTests();
@@ -120,6 +121,7 @@ constexpr Area kAreas[] = {
     {"snowKanon", luca_tests::snowKanonTests},
     {"litbusEffects", luca_tests::litbusEffectsTests},
     {"litbusBattle", luca_tests::litbusBattleTests},
+    {"litbusMatch", luca_tests::litbusMatchTests},
     {"siglus", luca_tests::siglusTests},
     {"extraEarly", luca_tests::extraEarlyTests},
     {"ownPictures", luca_tests::ownPicturesTests},
