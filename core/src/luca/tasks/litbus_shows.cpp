@@ -62,7 +62,8 @@ void LitbusWorldAnihilation::set(Speck& speck, const Kind& kind, int slowness, i
     speck.x = real(random_.between(0, engine_.width));
     speck.y = real(random_.between(0, engine_.height));
     speck.used = true;
-    speck.shows.put(255);  // 0x55ecaa
+    speck.shows.skips = true;  // 0x55cb99
+    speck.shows.put(255);      // 0x55ecaa
     speck.shows.rise(60);
     speck.since = milliseconds() + delay;
 }
@@ -624,7 +625,7 @@ constexpr std::array<WaterScene, 5> kWaterScenes{{{2000, kRings0}, {3600, kRings
 
 LitbusHamon::LitbusHamon(Engine& engine) : LitbusEffect(engine), list_(engine), rings_(10), flight_(seedNow()) {
     stepsItself(black_), stepsItself(white_);
-    for (Shown& ring : rings_) stepsItself(ring.alpha);
+    for (Shown& ring : rings_) stepsItself(ring.alpha), ring.alpha.skips = true;  // 0x498190
     black_.skips = white_.skips = true;
 }
 
@@ -867,6 +868,7 @@ void LitbusFinalKinniku::startFromScript(ScriptVm& script) {
 }
 
 void LitbusFinalKinniku::listFiles(FileList& list) {
+    list.add(FileKind::Images, 0x529);  // 0x54a070
     for (int id = 0x652c; id <= 0x6531; ++id) list.add(FileKind::Images, id);
 }
 
@@ -1055,6 +1057,7 @@ void LitbusSaya::startFromScript(ScriptVm&) {
 
 void LitbusSaya::listFiles(FileList& list) {
     for (const int id : {kSpeck, kSpeckGround}) list.add(FileKind::Images, id);
+    list.add(FileKind::Effects, kSpeckSound);  // 0x601ef0
 }
 
 void LitbusSaya::onStart() {

@@ -446,6 +446,7 @@ constexpr int kReadTime = 4000;
 LitbusPopup::LitbusPopup(Engine& engine) : LitbusEffect(engine), letters_(engine), texts_{Text(engine), Text(engine)} {
     usesPhases = true;
     stepsItself(there_);
+    there_.skips = true;  // 0x558d34
 }
 
 const LitbusNames* LitbusPopup::names() const {

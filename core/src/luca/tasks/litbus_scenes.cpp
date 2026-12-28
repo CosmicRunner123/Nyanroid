@@ -33,7 +33,7 @@ size_t noiseAt(int64_t frames) { return static_cast<size_t>(std::max<int64_t>(fr
 
 // ---- cHeart
 
-LitbusHeart::LitbusHeart(Engine& engine) : LitbusEffect(engine) { stepsItself(dark_); }  // not cut short by skipping
+LitbusHeart::LitbusHeart(Engine& engine) : LitbusEffect(engine) { stepsItself(dark_); }  // not cut short by skipping: 0x54d96a
 
 void LitbusHeart::startFromScript(ScriptVm& script) {
     const int kind = operandsOf(script).i16(), ms = operandsOf(script).i16();

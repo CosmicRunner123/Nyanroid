@@ -72,6 +72,7 @@ private:
 class LitbusNameRoll final : public LitbusRoll {
 public:
     explicit LitbusNameRoll(Engine& engine);
+    void listFiles(FileList& list) override;  // 0x55f330
     void prepareDraw() override;  // 0x560330
     void onStart() override;      // 0x55f720
     void main() override;         // 0x55f820
@@ -88,6 +89,7 @@ private:
 class LitbusLineRoll final : public LitbusRoll {
 public:
     explicit LitbusLineRoll(Engine& engine);
+    void listFiles(FileList& list) override;  // 0x560720
     void prepareDraw() override;  // 0x561ac0
     void onStart() override;      // 0x560b20
     void main() override;         // 0x560d00
@@ -146,6 +148,7 @@ public:
     static const Rules& second();  // cED04
 
     LitbusSceneRoll(Engine& engine, bool second);
+    void listFiles(FileList& list) override;  // 0x562160, 0x564dd0
     void prepareDraw() override;  // 0x563d30, 0x5666a0
     void onStart() override;      // 0x562640, 0x565100
     void main() override;         // 0x562700, 0x5651c0

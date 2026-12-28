@@ -221,6 +221,14 @@ void LitbusNameRoll::onStart() {
     }
 }
 
+void LitbusNameRoll::listFiles(FileList& list) {  // 0x55f350
+    const bool mainSong = number_ == kMainSong;
+    const int from = mainSong ? 25020 : 25066, to = mainSong ? 25030 : 25075;
+    for (int id = from; id <= to; ++id) list.add(FileKind::Images, id);
+    list.add(FileKind::Images, kEdges);
+    list.add(FileKind::Music, mainSong ? 100037 : 100031);
+}
+
 void LitbusNameRoll::main() {
     silence();
     const bool mainSong = number_ == kMainSong;
@@ -333,6 +341,15 @@ void LitbusLineRoll::onStart() {
 }
 
 float LitbusLineRoll::wayNow() const { return static_cast<float>((now_ - kBeginning) * whole_) / real(length_ - kBeginning); }
+
+void LitbusLineRoll::listFiles(FileList& list) {  // 0x560740
+    for (int i = 0; i < 6; ++i) list.add(FileKind::Images, 25032 + i);
+    for (int i = 0; i < 6; ++i) list.add(FileKind::Images, 25039 + i);
+    list.add(FileKind::Images, 25038);
+    if (number_ == 3) list.add(FileKind::Images, 25045);
+    if (number_ == 5) list.add(FileKind::Images, 25046);
+    list.add(FileKind::Music, 100036);
+}
 
 void LitbusLineRoll::main() {
     silence();
@@ -499,6 +516,14 @@ LitbusSceneRoll::LitbusSceneRoll(Engine& engine, bool second)
 void LitbusSceneRoll::onStart() {
     LitbusRoll::onStart();
     scene_ = 0;
+}
+
+void LitbusSceneRoll::listFiles(FileList& list) {  // 0x562160, 0x564dd0
+    for (const int id : {rules_.back, kStrips, kBars, rules_.sign, kColours}) list.add(FileKind::Images, id);
+    for (int i = 0; i < kPages; ++i) list.add(FileKind::Images, rules_.pages + i);
+    for (int i = 0; i < kPages; ++i) list.add(FileKind::Images, rules_.pagesEnglish + i);
+    for (const int id : rules_.scenes) list.add(FileKind::Images, id);
+    list.add(FileKind::Music, rules_.song);
 }
 
 void LitbusSceneRoll::main() {
@@ -767,7 +792,7 @@ void LitbusSceneRoll::onEnd() {
 // ---- Seen4003 -------------------------------------------------------------------------------------------------------------
 
 namespace {
-constexpr int kSky = 149, kFirstLine = 25882, kSentences = 9;
+constexpr int kSky = 149, kFirstLine = 25882, kSentences = 9, kVoice = 32379;
 }  // namespace
 
 LitbusChapterEnd::LitbusChapterEnd(Engine& engine) : LitbusEffect(engine), list_(engine) {}
@@ -775,6 +800,7 @@ LitbusChapterEnd::LitbusChapterEnd(Engine& engine) : LitbusEffect(engine), list_
 void LitbusChapterEnd::listFiles(FileList& list) {
     list.add(FileKind::Images, kSky);
     for (int i = 0; i < kSentences; ++i) list.add(FileKind::Images, kFirstLine + 2 * i);
+    list.add(FileKind::Voices, kVoice);  // 0x55aab3
 }
 
 void LitbusChapterEnd::startFromScript(ScriptVm& vm) {
@@ -805,7 +831,6 @@ void LitbusChapterEnd::passFrames(int frames) {
 
 void LitbusChapterEnd::main() {
     constexpr int kLast = kSentences - 1;
-    constexpr int kVoice = 32379;
     // How long a line stays, and what comes after it: ms, 0x7a1e70 and 0x7a1e50.
     constexpr std::array<int, kLast> kStays = {4000, 3000, 3000, 3000, 3000, 3000, 3000, 0};
     constexpr std::array<int, kLast> kPauses = {2000, 800, 800, 1600, 800, 800, 800, 0};
@@ -931,7 +956,7 @@ constexpr std::array<Swing, 3> kSwings{{{kPicSwing + 1, 360, 362, 0.0f, 0.0f, fa
 LitbusLastRoll::LitbusLastRoll(Engine& engine) : LitbusRoll(engine), list_(engine), over_(engine), random_(seedNow()) {
     leafAlpha_.skips = white_.skips = true;
     stepsItself(leafAlpha_), stepsItself(white_);
-    for (Leaf& leaf : leaves_) stepsItself(leaf.alpha);
+    for (Leaf& leaf : leaves_) stepsItself(leaf.alpha), leaf.alpha.skips = true;  // 0x56a4dd
 }
 
 int LitbusLastRoll::beat(int number) { return kFirstBeat + number * kBeat - (number > 18 ? kBeat / 2 : 0); }
