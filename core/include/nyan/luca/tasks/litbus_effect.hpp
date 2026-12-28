@@ -38,6 +38,7 @@ protected:
     int64_t clock() const;
     int frameStep() const;
     int64_t milliseconds() const;
+    uint32_t seedNow() const;  // for a RandomGenerator; the exe's come from the performance counter
 
     // The script goes on, 0x4be5c0; it stands still until then [0xee0c75].
     void goOn();

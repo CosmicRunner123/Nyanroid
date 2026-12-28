@@ -223,6 +223,9 @@ void LitbusEffect::take(Image& image, int id) {
     while (!image.open(id)) Fiber::yield();
 }
 
+// 0 would give nothing but zeros.
+uint32_t LitbusEffect::seedNow() const { return static_cast<uint32_t>(static_cast<int64_t>(engine_.clock->time().milliseconds() * 10000.0)) | 1; }
+
 int LitbusEffect::valueOf(Fader<int>& fader) const {
     fader.look(engine_.motion, engine_.motionRules);
     return fader.value();
