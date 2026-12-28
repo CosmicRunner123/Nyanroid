@@ -412,6 +412,18 @@ void records() {
     CHECK(over.atEnd());
 }
 
+// A script's place with no size set for its numbers (30001 and 30002 at 0): the exes' cvttss2si of 0/0 and of x/0, the same on
+// every processor. A whole number stays as it is.
+void placesWithoutASize() {
+    Stage stage;
+    ImageWorld& world = *stage.world;
+    CHECK(world.toScreenX(640.0f) == 640);
+    world.scriptWidth = world.scriptHeight = 0;
+    CHECK(world.toScreenX(0.0f) == INT32_MIN);
+    CHECK(world.toScreenY(5.0f) == INT32_MIN);
+    CHECK(world.toScreenX(5) == 5);
+}
+
 }  // namespace
 
 namespace luca_tests {
@@ -424,6 +436,7 @@ void layerTests() {
     customMoves();
     lists();
     records();
+    placesWithoutASize();
 }
 
 }  // namespace luca_tests

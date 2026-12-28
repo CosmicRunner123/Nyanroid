@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "nyan/luca/image.hpp"
@@ -18,7 +19,8 @@ constexpr float kPi = 3.14159274f;
 
 float sine(float x) { return static_cast<float>(std::sin(static_cast<double>(x))); }
 float cosine(float x) { return static_cast<float>(std::cos(static_cast<double>(x))); }
-int cut(float v) { return static_cast<int>(v); }
+// cvttss2si: toward 0, and of NaN and what doesn't fit the smallest int.
+int cut(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
 float whole(float v) { return static_cast<float>(static_cast<int>(v)); }
 
 }  // namespace

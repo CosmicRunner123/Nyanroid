@@ -124,6 +124,8 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.greyAlpha = 0x50;
             rules.greyHints = true;
             rules.closeText = {0x1406e2dc8, 0x1406e2dd4, 0x1406e2ddc};
+            // Data: a scenario of the game sets this variable together with the one against saving.
+            rules.noTitleVariable = EngineVar{26045};
             return rules;
         case LucaGame::Loopers:
             rules.background = 63821;

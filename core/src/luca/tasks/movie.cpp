@@ -31,7 +31,7 @@ namespace nyan::luca {
 namespace {
 
 constexpr EngineVar kVarMovieLevel{30023};   // sixteenths added to the film's level
-constexpr EngineVar kVarSceneGoes{30025};    // CARTAGRA.exe: the scenario's picture goes in so many ms when the film begins
+constexpr EngineVar kVarSceneGoes{30025};    // CARTAGRA.exe, SummerPocketsRB.exe: the scenario's picture goes in so many ms when the film begins
 constexpr EngineVar kVarAfterFilmA{26003};   // both are 0 again when the task closes (Kanon.exe 0x1402d4580)
 constexpr EngineVar kVarAfterFilmB{26038};
 
@@ -81,6 +81,8 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
         case LucaGame::SummerPocketsRB:
             // guess: as Kanon.exe, a month older, with the three newer exes' marks. Not checked in SummerPocketsRB.exe.
             rules.holdsMessages = rules.screenOpensAtOnce = true;
+            // Data: a scenario of the game sets variable 30025 to 3000 in front of a film, so its exe has what CARTAGRA.exe has.
+            rules.underScene = true;
             break;
         case LucaGame::LittleBusters:
             rules.early = true;

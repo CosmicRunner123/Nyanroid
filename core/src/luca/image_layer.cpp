@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "nyan/common/error.hpp"
@@ -22,8 +23,9 @@ constexpr double kPi64 = 3.1415927410125732;  // the exe's f64 is the float's va
 float cosine(float v) { return static_cast<float>(std::cos(static_cast<double>(v))); }
 float sine(float v) { return static_cast<float>(std::sin(static_cast<double>(v))); }
 
-int cut(float v) { return static_cast<int>(v); }
-int16_t cut16(float v) { return static_cast<int16_t>(static_cast<int>(v)); }
+// cvttss2si: toward 0, and of NaN and what doesn't fit the smallest int.
+int cut(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
+int16_t cut16(float v) { return static_cast<int16_t>(cut(v)); }
 
 }  // namespace
 

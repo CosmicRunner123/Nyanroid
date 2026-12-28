@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -19,7 +20,9 @@
 namespace nyan::luca {
 namespace {
 
-float whole(float v) { return static_cast<float>(static_cast<int>(v)); }
+// cvttss2si: toward 0, and of NaN and what doesn't fit the smallest int, on every processor.
+int cut(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
+float whole(float v) { return static_cast<float>(cut(v)); }
 
 // 16-bit floats (Kanon.exe in 0x140124bd0, 0x1401394a0), as in the saves.
 uint16_t toHalf(float value) { return SaveWriter::toHalf(value); }
@@ -1615,8 +1618,8 @@ void Image::moveTo(float x, float y, int inFrames) {
     }
     if (inFrames < 1) {
         if (asked.picture != 0) {
-            asked.x[0] = static_cast<int>(x);
-            asked.y[0] = static_cast<int>(y);
+            asked.x[0] = cut(x);
+            asked.y[0] = cut(y);
         } else {
             place[0].put(x, y);
         }
@@ -1642,8 +1645,8 @@ void Image::moveSlotTo(int slot, float x, float y, int inFrames, int startDelay)
         if (asked.picture == 0) {
             place[slot].put(x, y);
         } else {
-            asked.x[slot] = static_cast<int>(x);
-            asked.y[slot] = static_cast<int>(y);
+            asked.x[slot] = cut(x);
+            asked.y[slot] = cut(y);
         }
         return;
     }

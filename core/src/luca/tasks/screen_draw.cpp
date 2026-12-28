@@ -184,7 +184,10 @@ void Screen::draw(DrawStep step) {
     }
 
     if (step == DrawStep::SceneOver) {
-        if (movie.startedWithParents() && movie.shown()) return;
+        // CARTAGRA.exe 0x14024ff80, step 5: not when variable 30025 lets the picture go over the film.
+        if (movie.startedWithParents() && movie.shown() &&
+            (!rules_.filmsGoOnByVariable || engine_.script().variable(kVarFilmsGoOn) == 0))
+            return;
         const int kind = transition.kind;
         const bool mosaic = kind == 31 || (kind >= 35 && kind <= 37);
         if ((transition.oldSide >= 0 || transition.oldSide == kStillInPhase) && !mosaic) return;
