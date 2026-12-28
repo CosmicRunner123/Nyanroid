@@ -5,7 +5,8 @@
 // one under the cursor. With mode 2 it is no page at all: it makes the quick save. With mode 3 it is only the question
 // whether the quick save is to be loaded.
 //
-// save_load.cpp: what it does; save_load_draw.cpp: how it looks, which is another thing in each game.
+// save_load.cpp: what it does; save_load_draw.cpp: how it looks, which is another thing in each game; save_load_early.cpp: what it
+// does in LITBUS_WIN32.exe, which has no list class yet and moves the cursor and the pages itself.
 
 #include <array>
 #include <cstdint>
@@ -52,20 +53,18 @@ struct SaveLoadRules {
     // The frame kept for a save is taken anew when the language is another one, too; only in the page to save, and not
     // before the script goes on from a save. CARTAGRA.exe 0x14022caf0.
     bool retakesByLanguage = false;
-    bool early = false;       // it takes its input itself: save_load_early.cpp. LITBUS_WIN32.exe 0x4a3f50
-    bool languageKey = true;  // LITBUS_WIN32.exe: the page doesn't ask for it (no call of 0x432da0 in the class at 0x795ad8)
     // The text of a save is so wide at most.
     int textWidth = 0x40c;
     // The pages stand so much lower than the middle between head and foot (Kanon.exe and AIR.exe: 1).
     int pagesDown = 1;
-    // Fixed instead: where the pages' upper edge is, and the middle of the buttons that turn them. LITBUS_WIN32.exe 0x4a3150. 0 = not.
-    int pagesTop = 0, turnMiddle = 0;
     // The pictures of a broken save and of the marks' numbers go by number. 0 = as in the others.
     int brokenPicture = 0, numbersPicture = 0;
     int lightBoxPicture = 0;  // white cells for the head and the marks
     // The picture of an empty place is so much larger than the place at each side: LUNARiA.exe 0x1401c7230 2, CARTAGRA.exe
     // 0x14022c7a0 4, Kanon.exe 0x1401ca060 and AIR.exe 0x1401cf050 1.
     int emptyMargin = 1;
+    // What the menus' shade holds behind a question. LITBUS_WIN32.exe 0x4a4e45 and on, 0x4a79d5.
+    int shade = 255;
     // The mark of a broken save stands in the middle of its place, not at its corner. CARTAGRA.exe 0x14022c600.
     bool brokenInMiddle = false;
     // The place under the menus' extra shade is drawn over it, too. CARTAGRA.exe 0x14022e460.
@@ -154,6 +153,8 @@ public:
     bool loading() const { return loading_; }
     // The mode is a page or the question before a quick load; +0x4fcc.
     bool shown() const { return shown_; }
+    // The place under the cursor; the quick save with mode 3. Kanon.exe 0x140235c30.
+    int chosenPlace();
     // For runs that don't go by real time: a thread is still at a picture.
     bool decoding() const { return threads_.anyRuns(); }
 
@@ -167,6 +168,9 @@ public:
     void draw(DrawStep step) override;            // 18, 0x1401cbb40, 0x14022e460
     void resetFields() override;                  // 26, 0x1401ca670, 0x14022ceb0
     void requestFiles() override;                 // 34, 0x1401cc880, 0x14022f2b0
+    // LITBUS_WIN32.exe alone, slots 53 and 54 there: config.dat keeps the place that was loaded last.
+    void writeConfig(Bytes& out) override;        // 0x4a8510
+    void readConfig(ByteReader& in) override;     // 0x4a85b0
     void onLanguageChange() override;             // 68, 0x1401c6cf0
 
 private:
@@ -181,7 +185,6 @@ private:
     std::string exeName(uint64_t address, int number) const;
     PicturePointer<Image> track(Image* image);
     bool canBeDeleted(int number);                // its picture is there, or it is broken
-    int chosenPlace();                            // under the cursor; the quick save with mode 3
     int pageOf(int number) const;                 // where the page begins
     void askForPage(int page, bool now);          // 0x1401cc060
     void askAround(int page, bool now);
@@ -220,68 +223,40 @@ private:
     void prepareHints();
     const LanguageStrings& text(FixedText which);
 
+    // The corner of the place under the cursor.
+    std::array<int, 2> chosenCorner();
+
     // ---- save_load_early.cpp: LITBUS_WIN32.exe
-public:
-    // Which page is shown, and where the cursor stands on each of them (+0x1354 to +0x13b0).
-    struct EarlyPages {
-        struct Cell {
-            int column = 0, row = 0;
-            bool operator==(const Cell&) const = default;
-        };
-        int count = 10;               // +0x1354
-        int page = 0;                 // +0x1358: one more or less than there are while the last and the first one change
-        std::array<Cell, 11> cells{};  // +0x135c, +0x1388
-        int hover = -1;               // +0x1200: the area under the mouse or the finger
-        int pressed = -1;             // +0x1204: where the finger came to rest
-        int dragMark = -1;            // +0x1208: the pages are drawn along with their marks
-        bool dragBegins = false;      // +0x120c
-        int dragPage = 0;             // +0x13f4
-        double light = 0.0;           // +0x13b8: since when the light pulses, FrameClock::counter()
-        int flashes = 0;              // +0x13b4
-        bool saved = false;
-        int marksX = 0, marksWidth = 0;  // +0x13ec, +0x13f0
-
-        int shownPage() const { return page < 0 ? count - 1 : page >= count ? 0 : page; }
-        int pageAfter(int page) const;
-        int pageBefore(int page) const;
-        int number() const;           // of the place under the cursor
-        void put(int number);         // the cursor goes to it, or to the first one
-        void up();
-        void down();
-        void left();
-        void right();
-        float drawn(float drag, int marksWidth, int width) const;
-    };
-    static int earlyNumberKey(const Keys& keys);  // the page a number key stands for, 10 = the quick save's
-
-private:
-    static constexpr int kShadeEarly = 200;
-    void mainEarly();
-    int earlyArea(Point p) const;     // 0 to 19 the places, 20 and 21 what turns the page
-    int earlyMark(Point p) const;
-    Point earlyPoint() const;
-    int earlyTouched() const;
-    bool earlyCursorTo(int area);
-    void earlyShow();
-    int earlyGlow();
-    void earlyLight(double from);
-    void earlyArrows();
-    void earlyFlash();
-    void earlySlide(int to, int frames, int ease);
-    void earlyTurn(int by);           // 0x4a62f0, 0x4a65e0
-    void earlyToPage(int to);
-    bool earlyDrawsMarks();
-    void earlyFollow();
-    void earlyMove();
-    bool earlyDecides() const;
-    void earlyShade(int frames);
-    void earlyAskToSave();
-    bool earlyAskToLoad();
-    void earlyAskToDelete(bool byHint);
-    void earlyShowNewest(bool byHint);
-    void earlyMouseToCursor();
-    void prepareHintsEarly();         // 0x4a75a0
-    EarlyPages early_;
+    struct Early;
+    bool early() const { return rules_.look == SaveLoadRules::Look::LittleBusters; }
+    void placeEarly();                            // the numbers of slot 11, 0x4a2ee0
+    void openEarly();                             // slot 12, 0x4a3150: the areas and the cursor
+    void placeMarksEarly();
+    void askInitialEarly(bool now);               // slot 27, 0x4a84b0
+    void mainEarly();                             // slot 10, 0x4a3f50
+    int placeEarly(int page) const;               // 0x4a86d0
+    int chosenPlaceEarly() const;
+    std::array<int, 2> cornerEarly() const;
+    void soundEarly(int number);
+    bool putCursorEarly(int cell);
+    bool keysEarly();
+    void blinkEarly();
+    void waitForAnswerEarly();
+    void shadeAwayEarly();
+    bool askQuickLoadEarly();
+    void waitForPageEarly(int page);
+    void turnEarly(int by);                       // 0x4a62f0, 0x4a65e0
+    bool dragMarksEarly();
+    void pointEarly();
+    bool askToSaveEarly();
+    bool askToLoadEarly();
+    void askToDeleteEarly(bool byHint);
+    void showNewestEarly(bool byHint);
+    void mouseToCursorEarly();
+    void glowEarly(int frames);                   // the frame pulses from so many frames later on
+    void prepareHintsEarly();                     // slot 2, 0x4a75a0
+    void drawEarly();                             // slot 14, 0x4a76e0
+    void drawPageEarly(int left, int page);       // 0x4a7bd0
 
     // ---- save_load_draw.cpp
     struct Look;                                  // the colours and pictures of one game
@@ -307,8 +282,7 @@ private:
     void drawInfoEarly(int number, bool known);
     void drawStripsEarly(int x);
     void drawFrameEarly(int x, int y, int alpha);
-    void drawTurnButtonEarly(ItemSelect::Item& item);
-    void drawMarksEarly(int count, int x, int w, float at);
+    void drawMarksEarly(int x, int w);
     void drawFrame(int x, int y, int alpha);      // 0x140311e60, 0x140376e90, 0x140310f00, 0x1403114f0
 
     Engine& engine_;
@@ -339,7 +313,7 @@ private:
     PicturePointer<Image> savedFrame_;            // CARTAGRA.exe +0x19720: over each valid save
     PicturePointer<Image> cellFrame_;             // +0x7f48: or a picture for every place that is known
     PicturePointer<Image> broken_;                // +0x7f80
-    double arrowsSince_ = -1.0;                   // LITBUS_WIN32.exe +0x13c0: since when the arrows pulse, FrameClock::counter()
+    std::unique_ptr<Early> early_;                // what only LITBUS_WIN32.exe has
     PicturePointer<Image> lightBox_;              // SaveLoadRules::lightBoxPicture
     PicturePointer<Image> numbers_;               // +0x7fb8: on the marks
     PicturePointer<Image> growing_;               // +0x7ff0: the picture of a new save, shrinking into its place

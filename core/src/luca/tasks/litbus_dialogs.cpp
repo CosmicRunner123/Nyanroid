@@ -16,9 +16,14 @@
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/sound_player.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
+#include "nyan/luca/tasks/save_data_man.hpp"
+#include "nyan/luca/tasks/save_load.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/system_menu.hpp"
 
 namespace nyan::luca {
 namespace {
@@ -223,12 +228,20 @@ bool LitbusMeigen::rebuild() {
 
 // ---- cInfoSelect
 
-LitbusInfoSelect::LitbusInfoSelect(Engine& engine) : LitbusEffect(engine), list_(engine), litList_(engine) {}
+LitbusInfoSelect::LitbusInfoSelect(Engine& engine) : LitbusEffect(engine), list_(engine), litList_(engine) {
+    rule(TaskRule::KeepsAutoMode) = true;  // +0x9f0, 0x54ea20
+}
 
 void LitbusInfoSelect::startFromScript(ScriptVm& script) {
     kind_ = script.asContext()->operands().i16();
     current_ = kind_ == 3 ? 1 : 0;
-    // (0x490df0 and the title of the scene for a save, 0x769600, belong to the scenario's history.)
+    // What stood in the window is over, and the question is the text of a save made now: 0x769600, by kind and language.
+    Context& context = *script.asContext();
+    context.endBlock();
+    context.shown.what = 102;
+    for (size_t language = 0; language < 2; ++language)
+        context.shown.texts[0].text[language] =
+            utf8ToUtf16(engine_.exe->wideString(engine_.exe->u32(0x769600 + 8 * static_cast<uint32_t>(kind_) + 4 * static_cast<uint32_t>(language))));
     if (!startedWithParents()) start();
     hold();
 }
@@ -244,7 +257,7 @@ void LitbusInfoSelect::listFiles(FileList& list) {
 }
 
 void LitbusInfoSelect::onStart() {
-    pressedOn_ = false;
+    fingerMoves_ = false;
     ground_ = nullptr;
     count_ = 0;
     rule(TaskRule::NoSkipMode) = true;
@@ -258,21 +271,24 @@ void LitbusInfoSelect::makeButtons() {
         return {0x625f, 0x6260, 0};
     }();
     count_ = kind_ == 3 ? 3 : 2;
+    places_.unlink();
     const int left = static_cast<int>(ground_->place[0].x.value()), top = static_cast<int>(ground_->place[0].y.value());
     for (int i = 0; i < count_; ++i) {
         const size_t n = static_cast<size_t>(i);
         Image& sheet = open(list_, pictures[n]);
         const int w = sheet.canvasWidth(), h = sheet.canvasHeight() / 2;
         int x, y;
+        TouchAreas::Box box;
         if (count_ == 3) {
             x = left + 320 - 194 + i * 132;
             y = top + 144;
-            areas_[n] = {x, y - 20, 128, 88};
+            box = {static_cast<float>(x), static_cast<float>(y - 20), 128.0f, 88.0f};
         } else {
             x = i == 0 ? left + 316 - 16 - 128 : left + 316 + 8;
             y = top + 136;
-            areas_[n] = {i == 0 ? left + 316 - 16 - 150 : left + 316 + 8, y - 20, 150, 80};
+            box = {static_cast<float>(i == 0 ? left + 316 - 16 - 150 : left + 316 + 8), static_cast<float>(y - 20), 150.0f, 80.0f};
         }
+        places_.add({.id = i, .box = [box] { return box; }});
         const auto part = [&](ImageList& list, int row) {
             Image& image = list.add(sheet);
             image.setSource(0.0f, static_cast<float>(row * h), static_cast<float>(w), static_cast<float>(h));
@@ -286,68 +302,135 @@ void LitbusInfoSelect::makeButtons() {
     }
 }
 
-int LitbusInfoSelect::areaAt(float x, float y) const {
-    for (int i = 0; i < count_; ++i) {
-        const Area& a = areas_[static_cast<size_t>(i)];
-        if (x >= static_cast<float>(a.x) && x < static_cast<float>(a.x + a.w) && y >= static_cast<float>(a.y) && y < static_cast<float>(a.y + a.h))
-            return i;
-    }
-    return -1;
-}
-
-void LitbusInfoSelect::choose(int which, bool sounds) {
-    if (which == current_) return;
+void LitbusInfoSelect::choose(int which) {
     current_ = which;
-    since_ = clock() + 15;
-    if (sounds) playSystemSound(3);
     setVariable(kVarAnswer, current_);
 }
 
-bool LitbusInfoSelect::chosen() {
-    if (jumping()) return true;
-    if (!focused()) return false;
-    const Keys& keys = engine_.input->keys;
-    const Pointer& pointer = engine_.input->pointers[0];
-    if (pointer.pressed) pressedOn_ = areaAt(pointer.position.x, pointer.position.y) >= 0;
-    if (tapped()) {
-        const int under = areaAt(pointer.tapPlace.x, pointer.tapPlace.y);
-        if (under >= 0) {
-            choose(under, false);
-            return true;
+void LitbusInfoSelect::shine() { since_ = clock() + 15; }
+
+// The mouse goes to the lit button.
+void LitbusInfoSelect::putMouse() {
+    const Image& lit = *lit_[static_cast<size_t>(current_)];
+    engine_.input->moveCursor({lit.place[0].x.value() + static_cast<float>(lit.canvasWidth() / 2),
+                               lit.place[0].y.value() + static_cast<float>(lit.canvasHeight() / 2 / 2)});
+}
+
+// The mouse, then the finger. True: a button was tapped, or at least touched where one is.
+bool LitbusInfoSelect::point() {
+    const Input& input = *engine_.input;
+    const Pointers& pointers = input.pointers;
+    const int under = places_.under(pointers);
+    if (pointers.steady() && under >= 0) fingerMoves_ = true;
+    bool tapped = false;
+    if (pointers.tapped() && under >= 0) {
+        tapped = true;
+        choose(under);
+        script().readAheadAnew();
+    }
+    if (engine_.options->unused != 0 && input.mouse.moved && !input.mouse.ignorePosition && pointers.isMouse) {
+        if (const int at = places_.at({input.mouse.x, input.mouse.y}); at >= 0 && at != current_) {
+            playSystemSound(3);
+            choose(at);
+            shine();
         }
     }
-    if (engine_.input->mouse.moved) {
-        if (const int under = areaAt(engine_.input->mouse.x, engine_.input->mouse.y); under >= 0) choose(under, true);
+    if (!fingerMoves_ || !pointers.down()) {
+        fingerMoves_ = false;
+    } else if (under >= 0) {
+        choose(under);
+        shine();
+        script().readAheadAnew();
     }
-    if (pressedOn_ && pointer.down) {
-        if (const int under = areaAt(pointer.position.x, pointer.position.y); under >= 0) choose(under, false);
-    } else if (!pointer.down) {
-        pressedOn_ = false;
+    return tapped;
+}
+
+// The system menu, the log, the quick load and the quick save: 0x5502a7 to 0x5503b5.
+void LitbusInfoSelect::menus() {
+    Input& input = *engine_.input;
+    const Keys& keys = input.keys;
+    TaskList& tasks = *engine_.tasks;
+    if (keys.isPressed(Action::SystemMenu) || input.pointers.flicksUp() || (engine_.options->rightClick == 0 && input.mouse.right.clicked())) {
+        if (!engine_.systemMenu().startedWithParents() && !tasks.anyTask(TaskRule::NoMenus)) engine_.systemMenu().start();
+    } else if ((keys.isPressedAlone(Action::Log) || input.pointers.flicksDown()) && !tasks.anyTask(TaskRule::NoLog)) {
+        input.pointers.use(0);
+        if (engine_.messageLog().open(true)) playSystemSound(2);
+    } else if (keys.isPressedAlone(Action::QuickLoad)) {
+        if (!engine_.saveLoad().startedWithParents()) engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
+    } else if (keys.isPressedAlone(Action::QuickSave) && !input.pointers.down() && !tasks.anyTask(TaskRule::NoMenus)) {
+        engine_.saveDataMan().quickSave();
+        input.keys.use(keys.held & keys.of(Action::QuickSave));  // 0x499c70
     }
-    if (keys.leftRepeated()) choose((current_ + count_ - 1) % count_, true);
-    else if (keys.rightRepeated()) choose((current_ + 1) % count_, true);
-    if (keys.isPressed(Action::NextWholeMessage)) {
-        script().setRunMode(RunMarks::kNextWhole);
-        return true;
+}
+
+// One frame of choosing.
+LitbusInfoSelect::Turn LitbusInfoSelect::turn() {
+    if (!focused()) return Turn::Goes;
+    Input& input = *engine_.input;
+    const Keys& keys = input.keys;
+    const bool tapped = point();
+    const bool left = keys.isRepeated(bit(Key::Left));
+    if (left || keys.isRepeated(bit(Key::Right))) {
+        current_ = left ? (current_ == 0 ? count_ - 1 : current_ - 1) : (current_ + 1 >= count_ ? 0 : current_ + 1);
+        shine();
+        playSystemSound(3);
+        choose(current_);
+        script().readAheadAnew();
+        input.hideCursor();
+        return Turn::Goes;
     }
-    return keys.isPressed(bit(Key::Decide));
+    if (script().rewindBegins()) return Turn::Back;
+    const bool y = keys.codePressed(Keys::kCodeY);
+    if (y || keys.codePressed(Keys::kCodeN)) {
+        choose(y ? 0 : 1);
+        playSystemSound(4);
+        return Turn::Decided;
+    }
+    const bool decide = keys.isPressed(bit(Key::Decide)), whole = keys.isPressed(Action::NextWholeMessage), skip = keys.isPressed(Action::SkipSwitch);
+    if (decide || whole || skip || tapped || jumping()) {
+        if (decide) input.hideCursor();
+        if (whole) script().setRunMode(RunMarks::kNextWhole);
+        if (skip) script().marks.skipping = true;
+        if (!jumping()) playSystemSound(4);
+        script().pushUndo();
+        script().pushHistory();
+        return Turn::Decided;
+    }
+    menus();
+    return Turn::Goes;
 }
 
 void LitbusInfoSelect::main() {
+    MessageWin& window = engine_.messageWin();
+    if (!window.startedWithParents()) window.start();
+    script().endRestore();
+    if (script().jumpedBack) engine_.dialog().end();
+    script().jumpedBack = false;
     followSkipping(list_);
     ground_ = &open(list_, kind_ * 2 + 0x6253);
     showAs(*ground_, 12, 0, 0);
     ground_->setPlace(kMiddle, (windowTop() - ground_->canvasHeight()) / 2);
     ground_->place[0].x.put(ground_->place[0].x.value() + 2.0f);
     makeButtons();
-    since_ = clock() + 15;
-    setVariable(kVarAnswer, current_);
+    shine();
+    choose(current_);
+    Input& input = *engine_.input;
+    input.pointers.use(0);
+    input.keys.used |= input.keys.held & bits(Key::PadL1, Key::PadR1);
     clearMarks();
-    engine_.messageWin().close(-1, false);
-    while (!chosen()) Fiber::yield();
+    if (window.startedWithParents()) window.close(-1, false);
+    if (engine_.options->snapPointer != 0) putMouse();
+    for (Turn now = turn(); now != Turn::Decided; now = turn()) {
+        if (now == Turn::Back) {
+            script().goBack(false);
+            end();
+            Fiber::yield();
+            return;
+        }
+        Fiber::yield();
+    }
     step = 1;
     since_ = clock();
-    if (!jumping()) playSystemSound(4);
     do {
         Fiber::yield();
         rule(TaskRule::NoSkipMode) = false;
@@ -356,8 +439,10 @@ void LitbusInfoSelect::main() {
     for (int i = 0; i < count_; ++i) lit_[static_cast<size_t>(i)]->fadeOut(0);
     fadeOutAll(list_, 30);
     step = 2;
-    while (stillMoves(list_) && !hurried() && !jumping()) {
-        if (focused()) wholeKey();
+    for (;;) {
+        wholeKey();
+        window.runsDuring[1] = true;  // [0xc3e879]
+        if (!stillMoves(list_) || hurried() || jumping()) break;
         Fiber::yield();
     }
     goOn();
@@ -386,7 +471,8 @@ constexpr uint32_t kFormGotTitle = 0x7a1a2c, kFormGotTitleEnglish = 0x7a1a4c;
 constexpr uint32_t kProvisional = 0x7a1a84;
 constexpr uint32_t kFormGaveBack = 0x7a1aa0, kFormGaveBackEnglish = 0x7a1ae8;
 constexpr uint32_t kFormProvisional = 0x7a1b94, kFormProvisionalEnglish = 0x7a1bc8;
-constexpr uint32_t kPeople = 0x769770, kColours = 0x7a5a98;  // names by person and language; "write in this colour"
+constexpr uint32_t kPeople = 0x769770, kIcons = 0x7a5a98;  // names by person and language; letters
+constexpr uint32_t kBetween = 0x7685f8;
 
 constexpr int kVarTitle = 0x1f51, kVarSecondTitle = 0x1f60;
 constexpr int kProvisionalTitle = 0x2d1;
@@ -397,10 +483,8 @@ constexpr int kReadTime = 4000;
 
 LitbusPopup::LitbusPopup(Engine& engine) : LitbusEffect(engine), letters_(engine), texts_{Text(engine), Text(engine)} { usesPhases = true; }
 
-const LitbusNames* LitbusPopup::names() const {
-    for (const Task* task : engine_.tasks->all())
-        if (const auto* names = dynamic_cast<const LitbusNames*>(task)) return names;
-    return nullptr;
+std::u16string LitbusPopup::titleOf(int person, int language) const {
+    return script().commands().battleWords.title(variable(person + kVarTitle), variable(person + kVarSecondTitle), language, wide(kBetween));
 }
 
 std::u16string LitbusPopup::wide(uint32_t address) const { return utf8ToUtf16(engine_.exe->wideString(address)); }
@@ -470,13 +554,10 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
         return two;
     };
     const auto person = [&](int who, size_t language) { return textAt(kPeople, who * 2 + static_cast<int>(language)); };
+    // What a fighter can own: the letter that is its picture, and the name. A script that reads the battles' words in comes first.
     const auto item = [&](int which, int language) {
-        const LitbusNames* const all = names();
-        return all ? std::pair(textAt(kColours, all->itemColour(which)), all->itemName(which, language)) : std::pair<std::u16string, std::u16string>{};
-    };
-    const auto title = [&](int who, int language) {
-        const LitbusNames* const all = names();
-        return all ? all->titleOf(who, language) : std::u16string();
+        const BattleWords::Thing* const thing = this->script().commands().battleWords.thing(which);
+        return thing ? std::pair(textAt(kIcons, thing->icon), thing->name[static_cast<size_t>(language)]) : std::pair<std::u16string, std::u16string>{};
     };
     Words told;
     switch (kind) {
@@ -494,17 +575,17 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
         case 2: {
             const int who = variable(operands.i16());
             for (size_t l = 0; l < 2; ++l)
-                told[l] = filled(wide(l == 0 ? kFormGotTitle : kFormGotTitleEnglish), {person(who, l), title(who, static_cast<int>(l))});
+                told[l] = filled(wide(l == 0 ? kFormGotTitle : kFormGotTitleEnglish), {person(who, l), titleOf(who, static_cast<int>(l))});
             tell(sound, told, true, 0);
             break;
         }
         case 3: {
             const int who = variable(operands.i16());
-            const std::u16string old = title(who, 0);
+            const std::u16string old = titleOf(who, 0);
             if (old != wide(kProvisional)) {
                 for (size_t l = 0; l < 2; ++l) {
                     if (old.empty()) told[l] = filled(wide(l == 0 ? kFormProvisional : kFormProvisionalEnglish), {person(who, l)});
-                    else told[l] = filled(wide(l == 0 ? kFormGaveBack : kFormGaveBackEnglish), {person(who, l), title(who, static_cast<int>(l))});
+                    else told[l] = filled(wide(l == 0 ? kFormGaveBack : kFormGaveBackEnglish), {person(who, l), titleOf(who, static_cast<int>(l))});
                 }
                 tell(sound, told, false, 0);
             }
@@ -518,8 +599,10 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
             break;
         }
         case 5: {
-            if (startedWithParents() && step == 0) return script.repeat();
-            if (startedWithParents()) write(words());
+            const Words two = words();
+            if (two[0].empty()) end();
+            else if (startedWithParents() && step == 0) script.repeat();
+            else write(two);
             break;
         }
         case 6: {
@@ -539,6 +622,11 @@ void LitbusPopup::startFromScript(ScriptVm& script) {
     }
 }
 
+void LitbusPopup::listAhead(OperandReader& operands, FileList& list) {
+    operands.i16();
+    listWith(sound_, int{operands.i16()}, list);
+}
+
 void LitbusPopup::listFiles(FileList& list) {
     if (sound_ >= 1 && sound_ <= 4) list.add(FileKind::Effects, 0x312e0 + sound_);
 }
@@ -552,9 +640,12 @@ void LitbusPopup::onStart() {
 
 void LitbusPopup::musicTo(float volume, int frames) { script().context().sounds.music.volume.fadeTo(volume, frames); }
 
-void LitbusPopup::stopSound() {
-    if (channel_ >= 0) engine_.scriptSounds().stopEffect(channel_, 0, 0);
-    channel_ = -1;
+// The effects of the script and of the tasks, but for those that go round.
+void LitbusPopup::cutEffects() {
+    for (int i = 0; i < SoundPlayer::kEffects; ++i) {
+        SoundChannel& effect = engine_.sound->effect(i);
+        if (effect.busy() && !effect.looping()) effect.stop(0);
+    }
 }
 
 bool LitbusPopup::onOpen() {
@@ -566,7 +657,7 @@ bool LitbusPopup::onOpen() {
     if (sound_ >= 1 && sound_ <= 4 && !jumping()) {
         ScriptSounds::Effect effect;
         effect.id = 0x312e0 + sound_;
-        channel_ = engine_.scriptSounds().playEffect(effect);
+        engine_.scriptSounds().playEffect(effect);
     }
     if (goesOn_) goOn();
     return Task::onOpen();
@@ -580,13 +671,27 @@ bool LitbusPopup::onContinue() {
     }
     if (step == 2) {
         if (stateOf(there_) == Fader<int>::Falling && !hurried()) return true;
-        if (hurried()) stopSound();
+        if (hurried()) cutEffects();
         if (sound_ != 0) musicTo(music_, 0);
-        return Task::onContinue();
+        return false;
     }
     if (!hasFocus() || step > 2) return true;
+
+    const auto marks = [&] {
+        if (keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
+        if (keys.isPressed(Action::SkipSwitch)) script().marks.skipping = true;
+    };
     if (step == 0) {
-        wholeKey();
+        engine_.messageWin().runsDuring[1] = true;
+        marks();
+    }
+    if (script().rewindBegins()) {
+        script().goBack(false);
+        end();
+        if (step == 1 && sound_ != 0) musicTo(music_, 0);
+        return false;
+    }
+    if (step == 0) {
         if (left_ > 0 && !hurried()) {
             left_ -= frameStep();
             return true;
@@ -602,17 +707,18 @@ bool LitbusPopup::onContinue() {
         }
         return true;
     }
-    languageKey();
     if (stay_ == Stay::UntilRead) {
-        wholeKey();
+        marks();
+        languageKey();
         if (milliseconds() - since_ < kReadTime && !goOnPressed() && !hurried()) return true;
         there_.fall(30);
         if (sound_ != 0) musicTo(music_, 30);
         ++step;
         return true;
     }
+    languageKey();
     if (milliseconds() - since_ < time_ && !hurried()) return true;
-    if (hurried()) stopSound();
+    if (hurried()) cutEffects();
     step = 3;
     goOn();
     return true;

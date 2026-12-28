@@ -63,7 +63,7 @@ void testValues() {
     // 200 places, five by four, and the pictures' size.
     const SaveLoadRules page = saveLoadRulesFor(LucaGame::LittleBusters);
     CHECK(page.perPage() == 20 && page.pages() == 10 && page.quick() == 201 && !page.staysAfterSaving);
-    CHECK(page.pagesTop == 146 && saveLoadRulesFor(LucaGame::Kanon).pagesTop == 0);
+    CHECK(page.shade == 200 && saveLoadRulesFor(LucaGame::Kanon).shade == 255);
     CHECK(thumbnailRulesFor(LucaGame::LittleBusters).width == 228 && thumbnailRulesFor(LucaGame::LittleBusters).height == 128);
 
     CHECK(saveDataManRulesFor(LucaGame::LittleBusters).keepsOpeningFade && !saveDataManRulesFor(LucaGame::Kanon).keepsOpeningFade);

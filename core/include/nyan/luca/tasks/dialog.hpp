@@ -300,7 +300,7 @@ private:
     void pointAt(int item);            // the cursor goes there, with its sound
     int pointed(bool mouse) const;     // the button or choice under the finger or the mouse, -1 = none; the text is the one behind the last
     int itemCount() const { return list.pages.empty() ? 0 : list.pages.back()->count; }
-    int glowEarly() const;
+    int glowEarly();
     void answered(int number);
     void resetOptions();
     bool slidesWithMouse();
@@ -348,7 +348,6 @@ private:
         struct Area { float x = 0, y = 0, w = 0, h = 0; };
         std::array<Area, 16> areas;  // +0x1250: as they were drawn last
         int cursor = 0;              // +0x11a0
-        int decided = -1;            // the answer, which counts when the button has flashed
         int left = 0;                // +0x1158: frames it still flashes
         bool fingerOn = false;       // +0x11d4
         double pulse = 0.0;          // +0x11a8: when the light began to pulse

@@ -13,6 +13,7 @@
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
+#include "save_load_early.hpp"
 
 namespace nyan::luca {
 
@@ -114,8 +115,7 @@ void SaveLoad::drawInfoEarly(int number, bool known) {
     wordsOf_ = number;
 }
 
-// 0x535260: white at both sides of a page, which fades to the outside. (The exe draws them for every page that is in the picture
-// and moves them with it; here they stay.)
+// 0x535260: white at both sides of a page, which fades to the outside.
 void SaveLoad::drawStripsEarly(int x) {
     constexpr uint32_t kFrom = 0xffffff, kTo = 0xc8ffffff;
     engine_.canvas->fillRectAtTask(real(x - 0x1e), real(kHead), 20.0f, real(height - 0xa0), std::array<uint32_t, 4>{kFrom, kTo, kFrom, kTo}, kModeNormal);
@@ -138,26 +138,17 @@ void SaveLoad::drawFrameEarly(int x, int y, int alpha) {
     engine_.canvas->fillRectAtTask(real(x - 3), real(y - 3), real(wide + 6), real(high + 6), part(alpha, 0x78, 0xa0c8c8), kModeAdd);
 }
 
-// In 0x4a76e0: the arrows pulse together, a second for each time, and are away while something else has the input.
-void SaveLoad::drawTurnButtonEarly(ItemSelect::Item& item) {
-    const double now = engine_.clock->counter();
-    if (!hasFocus() || asking() || arrowsSince_ < 0.0) arrowsSince_ = now;
-    if (!hasFocus() || asking() || !item.normal) return;
-    constexpr double kPi = 3.1415927410125732;
-    item.normal->drawPlain(static_cast<int>(std::cos((now - arrowsSince_ + 30.0) * kPi / 30.0) * 127.0 + 128.0));
-}
-
-// 0x5355e0. `at`: where the mark of the page is, also while it is drawn along.
-void SaveLoad::drawMarksEarly(int count, int x, int w, float at) {
-    early_.marksX = x;
-    early_.marksWidth = w;
+// 0x5355e0.
+void SaveLoad::drawMarksEarly(int x, int w) {
+    Early& e = *early_;
+    const int count = pages_;
     if (count <= 0) return;
-    if (early_.dragMark >= 0)  // 0x53568b
-        at = static_cast<float>(list_.slideX.now(engine_)) * real(w) / real(width * count) + real(x);
     const int top = height - 0x18, step = w / count;
     const uint32_t colour = mode() == kSave ? kSaveColours.box : kLoadColours.box;
     engine_.canvas->fillRectAtTask(real(x), real(top), real(w), 20.0f, std::array<uint32_t, 4>{0xc8ffffff, 0xc8ffffff, 0xffffff, 0xffffff}, kModeNormal);
-    const int place = static_cast<int>(at);
+    const int page = e.page < 0 ? e.page + count : e.page > count - 1 ? 0 : e.page;
+    // Where the mark of the page is, also while it is dragged.
+    const int place = e.dragged > -1 ? static_cast<int>(e.mover.value() * real(w) / real(width * count) + real(x)) : page * w / count + x;
     if (mode() != kQuickLoad) {
         if (Image* cells = lightBox_.get(); cells && cells->texture) {
             engine_.parts->smallGlass(*cells->texture, place + 3, top + 4, step - 6, 0x11, 1, colour);

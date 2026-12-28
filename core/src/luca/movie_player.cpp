@@ -27,7 +27,7 @@ namespace nyan::luca {
 MovieRules movieRulesFor(LucaGame game) {
     // Kanon.exe 0x1402a8400 takes 30; LUNARiA.exe, AIR.exe and CARTAGRA.exe (0x14030ce60) go by the frame duration, as with
     // the movies of BGMOVIE.PAK.
-    return MovieRules{movieRateRuleFor(game)};
+    return MovieRules{movieRateRuleFor(game), game == LucaGame::LittleBusters};
 }
 
 void readKeyFrames(std::string_view text, std::set<int>& numbers) {
@@ -521,7 +521,7 @@ void MoviePlayer::setGain(float gain) { gain_ = gain; }
 bool MoviePlayer::advance(bool minimised) {
     if (!stream_) return false;
     if (newest_ != shown_) return true;
-    if (!started_) play_.restart(clock_.time().milliseconds());
+    if (!started_ && !(rules_.early && voiceStarted_)) play_.restart(clock_.time().milliseconds());
     if (voice_ != 0) {
         const float gain = minimised ? 0.0f : gain_;
         if (gain != sentGain_) sound_->setPlainLevel(voice_, gain);
@@ -541,7 +541,12 @@ bool MoviePlayer::advance(bool minimised) {
         }
         voiceStarted_ = voice_ != 0 && (sound_->running(voice_) || sound_->ended(voice_));
         if (hasSound_ && !voiceStarted_) return true;
+        // 0x505bf3. (There the time also waits for half of what the sound device keeps back beyond 100 ms; a voice here runs when it
+        // is heard.)
+        if (rules_.early) play_.restart(clock_.time().milliseconds());
     }
+    // 0x503da2: the movie is over with its sound, even if there are pictures left.
+    if (rules_.early && voiceStarted_ && sound_->ended(voice_)) return false;
     switch (stream_->takePicture(planes_)) {
     case WebmStream::Next::Picture: break;
     case WebmStream::Next::NotYet: return true;
@@ -565,6 +570,17 @@ bool MoviePlayer::due() {
         noteFrameStart_ = false;
     }
     if (taken_ == 0) return false;
+    if (rules_.early) {
+        // LITBUS_WIN32.exe 0x50e660: 16 ms before its time, however late it is by then, and every picture is shown. The first one's time
+        // is a picture's length after the start. Without a sound nothing waits there: a picture for every frame of the display, which is
+        // taken for one of 60 Hz here, so that a faster one doesn't hurry the movie.
+        const double waits = hasSound_ ? static_cast<double>(taken_) * 1000.0 / rate_ - 16.0 : static_cast<double>(taken_ - 1) * 1000.0 / 60.0 - 8.0;
+        if (play_.elapsed(time.milliseconds()) < waits) return false;
+        shown_ = newest_;
+        if (!started_ && !hasSound_) play_.restart(time.milliseconds());
+        started_ = true;
+        return true;
+    }
     const double tolerance = clock_.millisecondsPerFrame() * kNearlyAFrame;
     const double due = bgMovieDueTime(taken_, rate_);
     const double length = 1000.0 / rate_;

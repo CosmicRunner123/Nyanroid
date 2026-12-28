@@ -85,7 +85,7 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
             rules.underScene = true;
             break;
         case LucaGame::LittleBusters:
-            rules.early = true;
+            rules.early = rules.framesWhileOpening = true;
             rules.fixedLevel = 0x7000;
             rules.stopsEffects = false;
             rules.sceneGroups = 5;

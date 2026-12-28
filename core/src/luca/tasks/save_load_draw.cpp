@@ -303,13 +303,12 @@ SaveLoad::Look SaveLoad::Look::loopers() {
     return look;
 }
 
-// LITBUS_WIN32.exe 0x4a3150, 0x534ca0; the rest is in save_load_glass.cpp.
+// LITBUS_WIN32.exe 0x4a3150, 0x534ca0; the rest is in save_load_glass.cpp and save_load_early.cpp.
 SaveLoad::Look SaveLoad::Look::littleBusters() {
     Look look;
     look.load = {.background = {0xfa2f}, .empty = {0xfa30}, .hint = 0xffff5a28, .greyBox = 0xffff5a28, .greyText = 0x50ffffff};
     look.save = {.background = {0xfa50}, .empty = {0xfa51}, .hint = 0xff1e82ff, .greyBox = 0xff1e82ff, .greyText = 0x50ffffff};
     look.emptyAlpha = 0x73;
-    look.turnMargin1280 = 0, look.turnOver = 0;  // one look only: they pulse together
     return look;
 }
 
@@ -546,13 +545,6 @@ void SaveLoad::addTurnButtons(int y) {
             button.touchW = static_cast<float>(static_cast<int>(button.width) + 10);
             button.touchH = static_cast<float>(static_cast<int>(button.height) + 0x10);
         }
-        if (rules_.look == SaveLoadRules::Look::LittleBusters) {  // LITBUS_WIN32.exe 0x4a386e, 0x4a3913
-            button.circle = {0, 0, 0};
-            button.touchX = turnButtons_.empty() ? 0.0f : static_cast<float>(width - 60);
-            button.touchY = static_cast<float>(top - 30);
-            button.touchW = 60.0f;
-            button.touchH = 80.0f;
-        }
         turnButtons_.push_back(&button);
     }
 }
@@ -560,7 +552,6 @@ void SaveLoad::addTurnButtons(int y) {
 // Kanon.exe 0x140312400, CARTAGRA.exe 0x140377830, LUNARiA.exe 0x140311620, AIR.exe 0x140311b90: the row of marks for the pages,
 // with their numbers. (CARTAGRA.exe takes the 18th number for the 16th mark; there are never so many.)
 void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth) {
-    if (rules_.look == SaveLoadRules::Look::LittleBusters) return drawMarksEarly(count, x, w, at);
     if (mode() == kQuickLoad) return;
     const Look& look = this->look();
     const int radius = 8 * width / 0x500;
@@ -584,7 +575,6 @@ void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, flo
 // Kanon.exe 0x14007dc70, CARTAGRA.exe 0x1403784a0, LUNARiA.exe 0x14007d6e0, AIR.exe 0x14007e5c0: light while the pointer is on
 // it, or a finger is held on it.
 void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& /*cursor*/) {
-    if (rules_.look == SaveLoadRules::Look::LittleBusters) return drawTurnButtonEarly(item);
     const Look& look = this->look();
     bool light = item.touched;
     const ItemSelect* const list = item.page ? &item.page->list : item.list;
@@ -614,7 +604,6 @@ void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& /*curs
 // Kanon.exe 0x140311d10, LUNARiA.exe 0x140310da0, AIR.exe 0x140311380: a strip at both sides of the pages that takes
 // a little light away and fades to the outside.
 void SaveLoad::drawHead(int x) {
-    if (rules_.look == SaveLoadRules::Look::LittleBusters) return drawStripsEarly(x);
     const Look& look = this->look();
     if (!look.strips) return;
     const GuideStyle& guide = engine_.style->guide;

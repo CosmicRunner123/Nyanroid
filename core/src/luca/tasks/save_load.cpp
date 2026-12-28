@@ -30,6 +30,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/texture_store.hpp"
+#include "save_load_early.hpp"
 
 namespace nyan::luca {
 
@@ -126,16 +127,15 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             return rules;
         case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x4a3150, 0x4a7bd0
             rules.look = SaveLoadRules::Look::LittleBusters;
-            rules.refusesBySound = rules.early = true;
-            rules.markMargin = 2, rules.markWidest = 0x500;  // 0x4a7929, 0x4a7931: all the room between the hints
-            rules.loadWaitsForScript = rules.languageKey = false;
+            rules.refusesBySound = true;
+            rules.loadWaitsForScript = false;
             rules.cellWidth = 0xec, rules.cellHeight = 0x88;
             rules.textSize = {0x18, 0x18, 0x18};
             rules.lineSpacing = {4, 4, 4};
             rules.headMargin = 0x1c;
             rules.textWidth = 0x3d8;
             rules.emptyMargin = 0;
-            rules.pagesTop = 146, rules.turnMiddle = 401 + 20;
+            rules.shade = 200;
             rules.brokenPicture = 0xfa06, rules.numbersPicture = 0xfa53, rules.lightBoxPicture = 64038;
             rules.saveArrows = 0xfa52, rules.loadArrows = 0xfa31;
             return rules;
@@ -265,6 +265,7 @@ SaveLoad::SaveLoad(Engine& engine)
     rule(TaskRule::NoSkipping) = true;     // +0xda8
     rule(TaskRule::HoldsScene) = true;     // +0xdaf
     if (rules_.comments) memo_ = std::make_unique<EditBox>(engine);
+    if (early()) early_ = std::make_unique<Early>();
 }
 
 SaveLoad::~SaveLoad() { threads_.finish(); }
@@ -361,6 +362,7 @@ void SaveLoad::askForPage(int page, bool now) {
 
 // Slot 34, Kanon.exe 0x1401cc880. (A place that was loaded counts without the 1 taken off: exe.)
 void SaveLoad::requestFiles() {
+    if (early()) return askInitialEarly(true);
     int number = lastLoaded;
     int page = 0;
     if (number < 0) {
@@ -408,7 +410,7 @@ bool SaveLoad::openPicture(int page, int column, int row) {
     if (index >= static_cast<unsigned>(rules_.quick())) return false;
     const int number = static_cast<int>(index) + 1;
     // LITBUS_WIN32.exe 0x4a8370: also that of a broken save.
-    if (stateOf(number) != SaveState::Valid && !(rules_.early && stateOf(number) == SaveState::Broken)) return false;
+    if (stateOf(number) != SaveState::Valid && !(early() && stateOf(number) == SaveState::Broken)) return false;
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!picture) return false;  // (the exe asks an empty picture, which has none)
     const int id = firstPicture() + number;
@@ -485,9 +487,9 @@ void SaveLoad::onStart() {
     words_.baseSize = textSize_[language];
     words_.lineSpacing = lineSpacing_[language];
     words_.trimTail = false;
-    words_.noRuby = true;
+    words_.noRuby = !early();  // LITBUS_WIN32.exe 0x4a3683 sets trimTail alone
     words_.nameBeside = false;
-    words_.newLineTagIsSpace = true;
+    words_.newLineTagIsSpace = !early();
     wordsOf_ = -1;
     openLook();
     asksToSave_ = asksToLoad_ = asksToDelete_ = false;
@@ -519,6 +521,7 @@ PicturePointer<Image> SaveLoad::track(Image* image) { return image ? images_.tra
 // Slot 1, Kanon.exe 0x1401c65d0. (The exe then goes through the two turn buttons and gives a copy of each its place at
 // turnY_; the copies are dropped, so nothing comes of it. 0x1401c6a50 is that copy.)
 void SaveLoad::beforeFibers() {
+    if (early()) return;
     const Style& style = *engine_.style;
     footHeight_ = style.guide.bottomMargin + style.guide.lineHeight;
     headHeight_ = 0;
@@ -529,13 +532,12 @@ void SaveLoad::beforeFibers() {
     pagesX_ = (width - rules_.columns * rules_.cellWidth) / 2 + (rules_.cellWidth - style.thumbnailWidth) / 2;
     pagesY_ = (rules_.cellHeight - style.thumbnailHeight) / 2 + rules_.pagesDown + headHeight_ +
               (height - headHeight_ - footHeight_ - style.taskD2c - rules_.rows * rules_.cellHeight) / 2 + style.taskD2c;
-    if (rules_.pagesTop != 0) pagesY_ = rules_.pagesTop;
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->layout.x = pagesX_;
         page->layout.y = pagesY_;
         page->place(false);
     }
-    turnY_ = rules_.turnMiddle != 0 ? rules_.turnMiddle : (height - headHeight_ - footHeight_) / 2 + headHeight_;
+    turnY_ = (height - headHeight_ - footHeight_) / 2 + headHeight_;
     if (cuts_) {
         list_.cut = {pagesX_ - rules_.cutMargin, headHeight_,
                      style.thumbnailWidth + (rules_.columns - 1) * rules_.cellWidth + 2 * rules_.cutMargin, height - headHeight_ - footHeight_};
@@ -558,7 +560,8 @@ void SaveLoad::afterFibers() {
         if (y.stepsWhenAsked) y.step();
         if (y.fader.value() == 0.0f) moving = false;
     }
-    if (rules_.languageKey && hasFocus() && !moving && !listBusy()) engine_.languageIndicator().nextLanguage();
+    // (LITBUS_WIN32.exe: the page doesn't ask for it, no call of 0x432da0 in the class at 0x795ad8.)
+    if (!early() && hasFocus() && !moving && !listBusy()) engine_.languageIndicator().nextLanguage();
 
     SystemMenu& menu = engine_.systemMenu();
     const bool otherLanguage = rules_.retakesByLanguage && engine_.saveDataMan().screenLanguage() != engine_.language;
@@ -569,7 +572,7 @@ void SaveLoad::afterFibers() {
     }
 
     if (asksToSave_ || !shown_ || closing_ || asksToLoad_) return;
-    const int page = list_.page;
+    const int page = early() ? early_->page : list_.page;
     const int before = page - 1 < 0 ? pages_ - 1 : page - 1;
     const int after = page + 1 < pages_ ? page + 1 : 0;
     const bool rests = slide_.state == SlideScreen::Resting;
@@ -621,12 +624,21 @@ void SaveLoad::onLanguageChange() {
 bool SaveLoad::canBeDeleted(int number) {
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     const SaveState state = stateOf(number);
-    if (!picture || picture->stateNow() == -1) return state == SaveState::Broken && !rules_.early;  // 0x4a52b4
+    if (!picture || picture->stateNow() == -1) return state == SaveState::Broken;
     return state == SaveState::Valid || state == SaveState::Broken;
 }
 
 // 0x140235c30: what the item under the cursor stands for.
-int SaveLoad::chosenPlace() { return mode() == kQuickLoad ? rules_.quick() : rules_.early ? early_.number() : list_.choice().value2; }
+int SaveLoad::chosenPlace() {
+    if (early()) return chosenPlaceEarly();
+    return mode() == kQuickLoad ? rules_.quick() : list_.choice().value2;
+}
+
+std::array<int, 2> SaveLoad::chosenCorner() {
+    if (early()) return cornerEarly();
+    const ItemSelect::Item& item = list_.item();
+    return {static_cast<int>(item.x), static_cast<int>(item.y)};
+}
 
 void SaveLoad::hint(int id, GuideButtons::State state) {
     leftHints_.setState(id, state);
@@ -644,7 +656,7 @@ void SaveLoad::prepareDraw() {
 }
 
 void SaveLoad::prepareHints() {
-    if (rules_.early) return prepareHintsEarly();
+    if (early()) return prepareHintsEarly();
     if (mode() == kQuickSave) return;
     const int number = chosenPlace();
     bool onItem = true;
@@ -723,6 +735,7 @@ void SaveLoad::draw(DrawStep step) {
             render_.draw(255);
             return;
         }
+        if (early()) return drawEarly();
         if (Image* picture = background_.get()) picture->draw(255);
         if (Image* picture = background2_.get()) picture->draw(255);
         drawHead(pagesX_);
@@ -746,12 +759,11 @@ void SaveLoad::draw(DrawStep step) {
     const int extra = rules_.usesExtraShade ? engine_.app().extraShade().value() : 0;
     if (writing()) drawMemo();
     if (!asking() && extra == 0) return;
-    const ItemSelect::Item& item = list_.item();
-    const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
+    const auto [left, top] = chosenCorner();
     const int number = chosenPlace();
     int shade = engine_.app().menuShade().value();
+    if (rules_.shade != 255) shade = shade * 0xff / rules_.shade;
     if (shade == 0 && extra != 0) shade = extra * 0xff / 0x8c;
-    if (rules_.early) shade = shade * 0xff / kShadeEarly;  // 0x4a7a4e
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!picture || picture->stateNow() == -1) {
         if (mode() == kSave) {
@@ -800,11 +812,6 @@ void SaveLoad::drawCell(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
         saved->drawRect();
     }
     if (stateOf(number) == SaveState::Broken) drawBroken(left, top);
-    if (rules_.early) {  // 0x4a7bd0
-        const bool here = item.index == cursor.item && item.pageIndex == early_.shownPage() && stateOf(number) != SaveState::Unread;
-        if (const int glow = here ? earlyGlow() : 0; glow != 0) drawFrame(left, top, glow);
-        return;
-    }
     if (item.index == cursor.item) drawFrame(left, top, list_.glow(cursor));  // 0x14023bef0 with a period of NaN (0x1404a5934): the list's own
 }
 
@@ -883,12 +890,11 @@ void SaveLoad::saveTo(int number) {
         Image::askForFiles(engine_, id);
         Fiber::yield();
     }
-    lastLoaded = rules_.early ? number : -1;  // 0x4a69c7
+    lastLoaded = early() ? number : -1;  // LITBUS_WIN32.exe 0x4a69c7
     findNewest();
     engine_.app().buildSettings(false);
 
-    const ItemSelect::Item& item = list_.item();
-    saveTo_ = {static_cast<int>(item.x), static_cast<int>(item.y)};
+    saveTo_ = chosenCorner();
     growing->setPlace(saveTo_[0], saveTo_[1]);
     growing->show(20);  // written out in the exe: the fader rises in 20 frames, the picture is visible
     growing->smooth = 1;
@@ -994,8 +1000,7 @@ void SaveLoad::loadFrom(int number) {
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     if (!loaded || !picture) fail("Luca System: the save page has lost its pictures");
     loaded->refer(*picture);
-    const ItemSelect::Item& item = list_.item();
-    loadFrom_ = {static_cast<int>(item.x), static_cast<int>(item.y)};
+    loadFrom_ = chosenCorner();
     loaded->setPlace(loadFrom_[0], loadFrom_[1]);
     loaded->show(0);  // written out in the exe
     loaded->layerAlpha = -1;
@@ -1084,7 +1089,7 @@ int numberKey(const Keys& keys) {
 void SaveLoad::shadeOn(int frames) {
     // Written out in the exe: it holds 255 and rises to it from 0.
     Fader<int>& shade = engine_.app().menuShade();
-    shade.held = 255;
+    shade.held = rules_.shade;
     shade.rise(frames);
 }
 
@@ -1281,10 +1286,9 @@ bool SaveLoad::askQuickLoad() {
     Dialog& dialog = engine_.dialog();
     SaveDataMan& saves = engine_.saveDataMan();
     dialog.fromBelow = true;
-    if (rules_.early) earlyShade(16);
-    else shadeOn(16);
-    // Until its picture is there, unless it is broken. (LITBUS_WIN32.exe 0x4a5caf asks at once.)
-    while (!rules_.early && stateOf(number) != SaveState::Broken) {
+    shadeOn(16);
+    // Until its picture is there, unless it is broken.
+    while (stateOf(number) != SaveState::Broken) {
         Image* const picture = pictures_[static_cast<size_t>(number)].get();
         if (picture && picture->stateNow() != -1) break;
         Fiber::yield();
@@ -1400,7 +1404,7 @@ void SaveLoad::main() {
         menu.end();
         return;
     }
-    if (rules_.early) return mainEarly();
+    if (early()) return mainEarly();
     beforeFibers();
     makePages();
     const Spot spot = spotOf(mode() != kQuickLoad ? lastLoaded : rules_.quick());

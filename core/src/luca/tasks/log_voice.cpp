@@ -232,6 +232,9 @@ void LogVoice::main() {
         }
         stage->stopFinishing();
     }
+    // The time of the last input: Kanon.exe 0x1401ba550, CARTAGRA.exe 0x14021bbef, LUNARiA.exe 0x1401b74d0, AIR.exe 0x1401bf170,
+    // LITBUS_WIN32.exe 0x49c813; and when the line is over: 0x1401bafbf, 0x14021c83b, 0x1401b7fd9, 0x1401bfc8b, 0x49d0e5.
+    stage->noteInput();
     services_.input->active = true;
     lastActive_ = now();
     if (services_.options->skipAll == 0 && !mainTextRead(context)) {
@@ -399,6 +402,7 @@ void LogVoice::otherKeys() {
 // The line is over, the script goes on.
 void LogVoice::leaveLine() {
     ScriptVm& context = stage->context();
+    stage->noteInput();
     services_.input->active = true;
     stage->pushHistory();
     stage->nextTextPlace();

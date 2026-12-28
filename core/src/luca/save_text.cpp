@@ -257,9 +257,9 @@ std::u16string chapterLine(const std::vector<SaveTextLine>& lines) {
     return out;
 }
 
-std::u16string savedChapter(Context& context, int language, Text& box) {
+std::u16string savedChapter(const SaveTextRules& rules, Context& context, int language, Text& box) {
     box.justify = 0;  // +0x28c
-    const std::u16string name = context.strings.get(1, language);
+    const std::u16string name = rules.early ? context.strings.held(0, language) : context.strings.get(1, language);
     if (!name.empty()) box.setText(name, -1);  // 0x1401634b0
     return chapterLine(saveTextLines(box));
 }

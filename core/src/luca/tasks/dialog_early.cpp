@@ -21,6 +21,7 @@ namespace {
 
 constexpr int kGone = 2, kMoves = 3, kChosen = 4, kRefused = 5;  // of the system's sounds
 constexpr int kFlashes = 25;                                      // frames
+constexpr double kHalfWave = 30.0;                                 // frames: there the light is darkest
 constexpr double kRests = 15.0;                                   // frames before the light pulses again
 constexpr uint64_t kCancelBoth = bits(Key::Cancel, Key::Escape, Key::X);
 
@@ -50,7 +51,8 @@ void Dialog::pointAt(int item) {
 }
 
 // 0x49b5f0: the light on the button under the cursor.
-int Dialog::glowEarly() const {
+int Dialog::glowEarly() {
+    if (!hasFocus()) early_.pulse = engine_.clock->counter() - kHalfWave;  // 0x49b5c6
     if (fadingOut && staysAnswered) return 0;
     if (early_.left != 0) return static_cast<int>(static_cast<float>(early_.left & 4) * 0.25f * 127.0f + 128.0f);
     const int since = static_cast<int>(engine_.clock->counter() - early_.pulse);
@@ -80,12 +82,13 @@ void Dialog::mainEarly() {
             if (which_ == Which::Dialog3) input.useEverything();
         }
         if (0 <= closesAfter && static_cast<double>(closesAfter) <= engine_.clock->counter() - openedAt) break;
+        list.running = early_.left != 0;  // while the button flashes nobody takes the answer (0x49d250)
         if (early_.left == 0) continue;
         early_.left -= static_cast<int>(engine_.clock->units()) * (which_ == Which::Dialog2 && engine_.script().mayShorten() ? 2 : 1);
         if (early_.left <= 0) break;
     }
     early_.left = 0;
-    if (early_.decided >= 0) answered(early_.decided);  // (The exe has it at once, but nobody takes it before the button has flashed: 0x49d250.)
+    list.running = false;
     close(cursorMode);
 }
 
@@ -104,7 +107,7 @@ bool Dialog::frameEarly() {
         if (fromBelow) slideY = static_cast<float>(height);
         keys.use(kCancelBoth & keys.held);
         if (!silent) engine_.sound->playSystem(kGone);
-        early_.decided = 0;
+        answered(0);
         return true;
     }
     if (tapped) {
@@ -165,7 +168,7 @@ bool Dialog::decidesEarly() {
 
 // After a yes it goes on to the other side, after a no it goes back.
 void Dialog::decideEarly(int number, int frames) {
-    early_.decided = number;
+    answered(number);
     const bool last = number == itemCount();
     if (((kind == kQuestion || kind == kQuestion1) && !last) || kind == kList) {
         slideX = -slideX;

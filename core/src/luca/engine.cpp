@@ -203,11 +203,14 @@ struct Engine::State final : TaskHost, FrameHost {
         const Mouse& mouse = input->mouse;
         if (mouse.moved || mouse.left.held || mouse.right.held || mouse.middle.held || mouse.forward.held || mouse.back.held) playerActed();
     }
-    // LITBUS_WIN32.exe: the ends of 0x4ee2c0 (mouse), 0x4ef7c0 (keys) and 0x4fbed0 (touch) write 0xa66dc0. The newer exes do the
-    // same (Kanon.exe 0x1402840c0, 0x1402a3350), which is not done here for them yet.
-    void playerActed() {
-        if (e.game == LucaGame::LittleBusters) e.script().noteInput();
-    }
+    // A mouse that moved or has a button down, a key held and a finger on the screen count as input, in every frame:
+    //   mouse   Kanon.exe 0x1402849c1 to 0x140284a6c, CARTAGRA.exe 0x1402e79da on, LUNARiA.exe 0x140274469 on, AIR.exe
+    //           0x14028525c on, LITBUS_WIN32.exe 0x4ee8bf on
+    //   keys    Kanon.exe 0x14014adfc, CARTAGRA.exe 0x1401a7af2, LUNARiA.exe 0x140146113, AIR.exe 0x14014b8f2, LITBUS_WIN32.exe
+    //           0x4f0202: the held ones before those of this frame's wheel and taps are added
+    //   touch   Kanon.exe 0x1402a3acb, CARTAGRA.exe 0x1403083eb, LUNARiA.exe 0x140292efb, AIR.exe 0x1402a3e2b, LITBUS_WIN32.exe
+    //           0x4fc19c
+    void playerActed() { e.script().noteInput(); }
     void readKeysAndTouch(uint64_t ownKeys) override;
     void endSkipByInput() override;
     void afterTasks() override;
