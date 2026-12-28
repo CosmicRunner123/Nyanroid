@@ -194,7 +194,16 @@ struct Engine::State final : TaskHost, FrameHost {
     InputFrame inputFrame(uint64_t ownKeys);
     bool beginFrame() override;
     void soundTick() override;
-    void readMouse() override { input->readMouse(inputFrame(0)); }
+    void readMouse() override {
+        input->readMouse(inputFrame(0));
+        const Mouse& mouse = input->mouse;
+        if (mouse.moved || mouse.left.held || mouse.right.held || mouse.middle.held || mouse.forward.held || mouse.back.held) playerActed();
+    }
+    // LITBUS_WIN32.exe: the ends of 0x4ee2c0 (mouse), 0x4ef7c0 (keys) and 0x4fbed0 (touch) write 0xa66dc0. The newer exes do the
+    // same (Kanon.exe 0x1402840c0, 0x1402a3350), which is not done here for them yet.
+    void playerActed() {
+        if (e.game == LucaGame::LittleBusters) e.script().noteInput();
+    }
     void readKeysAndTouch(uint64_t ownKeys) override;
     void endSkipByInput() override;
     void afterTasks() override;
@@ -482,6 +491,7 @@ void Engine::State::soundTick() {
 // Kanon.exe 0x14014ac70, 0x1402a3350 (both in Input), then 0x140095770.
 void Engine::State::readKeysAndTouch(uint64_t ownKeys) {
     input->readKeysAndTouch(inputFrame(ownKeys));
+    if (input->keys.held != 0 || input->pointers.down()) playerActed();
     rumble->readFrame(clock->units());  // in 0x140286000
     set.script->updateRunMarks();
     set.script->tellOthers();
