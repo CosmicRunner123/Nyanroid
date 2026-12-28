@@ -70,7 +70,7 @@ void LitbusMatch::onStart() {
     lamps_ = true;
     curve_ = -1;
     player_ = pose_ = -1;
-    openStep_ = 0;
+    openStep_ = running_ = 0;  // +0x9f8, +0x9fc, by 0x57cf40
     random_.seed(seedNow());
 }
 
@@ -598,10 +598,12 @@ bool LitbusMatch::ballEnds() {
 // ---- 400: somebody calls out: his picture with lines that rush by, and a text over it for so many ms.
 
 bool LitbusMatch::callOut(ScriptVm& vm, int kind, int32_t ms, int text) {
-    if (!callGround_->open(0x7d7c + kind) || !callSheet_->open(0x7d87 + kind) || !callRegion_->open(kBlackPicture)) return false;
+    callGround_->open(0x7d7c + kind);
+    callSheet_->open(0x7d87 + kind);
+    callRegion_->open(kBlackPicture);
     const std::vector<int32_t> texts = engine_.exe ? readExeNumbers(*engine_.exe, little_busters::kMatchNames) : std::vector<int32_t>();
     const int picture = text >= 0 && text < static_cast<int>(texts.size()) ? texts[static_cast<size_t>(text)] : 0;
-    if (picture != 0 && !callText_->open(picture)) return false;
+    callText_->open(picture);
     callUntil_ = milliseconds() + ms;
     callSheet_->params.depthMode = 1;
     callGround_->width = static_cast<float>(engine_.width);
