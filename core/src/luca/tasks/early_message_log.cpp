@@ -105,6 +105,7 @@ void EarlyMessageLog::setUpPage() {
     speaker_[0].setPlace2(-46, -4);
     openNamed(speaker_[1], kSpeakerName);
     speaker_[1].setCells(32, 32, 0, 5, 120);
+    speaker_[1].show(0);
     speaker_[1].setPlace2(-46, -4);
 
     const bool japanese = language() == 0;
