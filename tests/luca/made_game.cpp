@@ -781,6 +781,20 @@ void MadePlay::sayYes(int turn) {
     engine->input->keys.setKey(0x20, luca::bit(Key::Decide), turn >= 70 && turn < 73);
 }
 
+bool MadePlay::answer(bool yes) {
+    if (!until([&] { return open(engine->dialog()) && engine->dialog().answer == -1; }, 60)) return false;
+    int turn = 0;
+    const bool gone = until([&] {
+        if (yes) sayYes(turn);
+        else hold(Key::Cancel, turn % 40 >= 30 && turn % 40 < 33);
+        ++turn;
+        return !open(engine->dialog());
+    }, 400);
+    sayYes(-1);
+    hold(Key::Cancel, false);
+    return gone;
+}
+
 bool MadePlay::toTitle() {
     int turn = 0, asks = -1;
     const bool there = until([&] {

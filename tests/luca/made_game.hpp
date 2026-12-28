@@ -240,6 +240,8 @@ public:
     // The quick save from where the story stands, and the load of it from there or from the title.
     bool quickSave();
     bool quickLoad();
+    // The question that is asked, or comes within a second, is answered and gone.
+    bool answer(bool yes);
     std::string state() { return engine->whatRuns(); }
     // True if the host has noted no fault since the last time; else they are printed.
     bool noFaults(const std::string& where);

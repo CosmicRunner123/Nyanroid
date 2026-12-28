@@ -238,6 +238,69 @@ void menusTest(const MadeGame& game, size_t room) {
     CHECK(play.noFaults("the pages over the story"));
 }
 
+// A place of the save page: saved, saved over, loaded from the title, let go.
+void savePageTest(const MadeGame& game) {
+    std::string kept;
+    auto saves = std::make_shared<MadeSaves>();
+    const auto pageOpens = [](MadePlay& play, int mode) {
+        play->saveLoad().startWithMode(mode);
+        const bool there = play.until([&] { return play.open(play->saveLoad()) && play->saveLoad().shown(); }, 120);
+        play.frames(60);
+        return there;
+    };
+    const auto files = [&] {
+        int n = 0;
+        for (const auto& [name, data] : saves->files) n += name.size() > 5 && name.ends_with(".dat") && name.starts_with("data") && name != "data000.dat";
+        return n;
+    };
+    {
+        MadePlay play(game, saves);
+        CHECK(play.toTitle() && play.play(1) && play.goOn() && play.messageShown());
+        play.frames(60);
+        const int before = files();
+        CHECK(pageOpens(play, luca::SaveLoad::kSave));
+        play.press(Key::Decide);
+        CHECK(play.answer(false));
+        CHECK(files() == before);
+        play.frames(60);
+        play.press(Key::Decide);
+        CHECK(play.answer(true));
+        play.frames(100);
+        CHECK(files() == before + 1);
+        CHECK(closed(play, play->saveLoad()));
+        play.frames(60);
+        CHECK(play.goOn() && play.messageShown());
+        play.frames(60);
+        // Over the same one, two lines on: asked, and the file changes.
+        const auto old = saves->files;
+        CHECK(pageOpens(play, luca::SaveLoad::kSave));
+        play.press(Key::Decide);
+        CHECK(play.answer(true));
+        play.frames(100);
+        CHECK(files() == before + 1 && saves->files != old);
+        CHECK(closed(play, play->saveLoad()));
+        kept = play.state();
+        CHECK(play.noFaults("saving on the page"));
+    }
+    MadePlay next(game, saves);
+    CHECK(next.toTitle());
+    CHECK(pageOpens(next, luca::SaveLoad::kLoad));
+    next.press(Key::Decide);
+    CHECK(next.answer(true));
+    CHECK(next.until([&] { return next.open(next->script()) && next->script().rebuildStep == 0 && !next.open(next->saveLoad()); }, 400) && next.messageShown());
+    next.frames(60);
+    CHECK(next.state() == kept);
+    const int before = files();
+    CHECK(pageOpens(next, luca::SaveLoad::kSave));
+    next.press(Key::PadX);
+    CHECK(next.answer(true));
+    next.frames(60);
+    CHECK(files() == before - 1);
+    CHECK(closed(next, next->saveLoad()));
+    CHECK(next.goOn());
+    CHECK(next.noFaults("loading from the page"));
+}
+
 // ---- anything
 
 // Keys, clicks, fingers, what the program around the engine may ask for, and the device's pictures lost now and then. It ends
@@ -287,6 +350,7 @@ void gamePagesTests() {
         defaultsTest(game);
         writtenTest(game);
         languageTest(game);
+        savePageTest(game);
         menusTest(game, 0);
         menusTest(game, 0x8000);  // two small pictures
         for (unsigned seed = 1; seed < 5; ++seed) anythingTest(game, seed);

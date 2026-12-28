@@ -22,11 +22,17 @@ using luca::Op;
 
 namespace {
 
-// Where the story stands: script, place, text and all pictures of the scene.
+// Where the story stands: script, place, text and all pictures of the scene; of the first two also where and how large they are.
 std::string scene(MadePlay& play) {
-    const std::string all = play.state();
-    const size_t from = all.find(" | script");
-    return from == std::string::npos ? all : all.substr(from);
+    std::string all = play.state();
+    if (const size_t from = all.find(" | script"); from != std::string::npos) all = all.substr(from);
+    for (const int group : {0, 1}) {
+        const luca::Image& one = play->screen().picture(group, 0);
+        char text[80];
+        std::snprintf(text, sizeof text, " | %.3f %.3f, %.3f", static_cast<double>(one.place[0].x.value()), static_cast<double>(one.place[0].y.value()), static_cast<double>(one.scale.now.x));
+        all += text;
+    }
+    return all;
 }
 
 // Lines with pictures, music and variables between them.
@@ -84,6 +90,19 @@ void effectSaveTest(LucaGame which) {
     code.message("Before.");
     code.picture(0, 0, 700);
     code.draw(40);
+    // All at once: the first picture goes, shakes, grows and pales while the second one comes.
+    Out move, shake, scale, fade, quake;
+    move.u8(0).u8(0).u8(0);
+    if (game.dialect.wideMoveWay) move.i16(1);  // its ways are bits, and none of them is no move
+    else move.u8(0);
+    code.add(Op::MOVE, move.i16(60).f32(300.0f).f32(80.0f).i16(0));
+    code.add(Op::SHAKE, shake.u8(0).u8(0).i16(50).i16(3).i16(20).i16(10).u8(0).i16(0).u8(1).i16(0).u8(-1).u8(0));
+    code.add(Op::SCALE, scale.u8(0).u8(0).i16(70).f32(1.5f).f32(1.5f).u8(0).u8(0).i16(0).i16(0).i16(0).u8(0).u8(0).u8(0));
+    code.add(Op::FADE, fade.u8(0).u8(0).u8(128).i16(80).u8(0).u8(0).i16(0).u8(0).u8(0));
+    quake.u8(0).u8(0).u8(1).i16(60);
+    if (game.dialect.quakeFloats) quake.f32(8.0f).u8(0).u8(1).u8(1).f32(0.0f).u8(-1);
+    else quake.i16(0x4800).u8(0).u8(1).u8(1).i16(0);  // half floats
+    code.add(Op::QUAKE, quake);
     code.picture(1, 0, 701);
     code.draw(40);
     code.wait(30);
@@ -98,6 +117,7 @@ void effectSaveTest(LucaGame which) {
         CHECK(play.toTitle() && play.play(1) && play.goOn() && play.messageShown());
         play.frames(60);
         end = scene(play);
+        CHECK(play->screen().picture(0, 0).place[0].x.value() == 300.0f * static_cast<float>(play->width) / 1280.0f);
     }
     for (const int moment : {1, 10, 25, 45, 70, 90}) {
         MadePlay play(game);
