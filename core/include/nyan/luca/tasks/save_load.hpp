@@ -52,6 +52,7 @@ struct SaveLoadRules {
     // The frame kept for a save is taken anew when the language is another one, too; only in the page to save, and not
     // before the script goes on from a save. CARTAGRA.exe 0x14022caf0.
     bool retakesByLanguage = false;
+    bool languageKey = true;  // LITBUS_WIN32.exe: the page doesn't ask for it (no call of 0x432da0 in the class at 0x795ad8)
     // The text of a save is so wide at most.
     int textWidth = 0x40c;
     // The pages stand so much lower than the middle between head and foot (Kanon.exe and AIR.exe: 1).

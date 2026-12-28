@@ -127,7 +127,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
         case LucaGame::LittleBusters:  // LITBUS_WIN32.exe 0x4a3150, 0x4a7bd0
             rules.look = SaveLoadRules::Look::LittleBusters;
             rules.refusesBySound = true;
-            rules.loadWaitsForScript = false;
+            rules.loadWaitsForScript = rules.languageKey = false;
             rules.cellWidth = 0xec, rules.cellHeight = 0x88;
             rules.textSize = {0x18, 0x18, 0x18};
             rules.lineSpacing = {4, 4, 4};
@@ -556,7 +556,7 @@ void SaveLoad::afterFibers() {
         if (y.stepsWhenAsked) y.step();
         if (y.fader.value() == 0.0f) moving = false;
     }
-    if (hasFocus() && !moving && !listBusy()) engine_.languageIndicator().nextLanguage();
+    if (rules_.languageKey && hasFocus() && !moving && !listBusy()) engine_.languageIndicator().nextLanguage();
 
     SystemMenu& menu = engine_.systemMenu();
     const bool otherLanguage = rules_.retakesByLanguage && engine_.saveDataMan().screenLanguage() != engine_.language;
