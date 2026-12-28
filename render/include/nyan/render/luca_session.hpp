@@ -42,5 +42,7 @@ bool lucaCursorHidden(Session& session);
 // For tests and captures: once the title is open this script runs from the command at `place` on (Engine::playScript()). False if
 // the game has no script of that name.
 bool lucaStartScript(Session& session, const std::string& name, int place);
+// And a variable of the scripts that it is to find when it begins.
+void lucaSetVariable(Session& session, int variable, int value);
 
 }  // namespace nyan::render

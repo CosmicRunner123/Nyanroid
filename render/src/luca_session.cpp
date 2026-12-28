@@ -29,6 +29,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/sound_output.hpp"
 #include "nyan/luca/texture_store.hpp"
+#include "nyan/luca/tasks/script.hpp"
 
 namespace nyan::render {
 
@@ -488,6 +489,7 @@ public:
         if (number >= 0) wanted_ = {number, place};
         return number >= 0;
     }
+    void setAtStart(int variable, int value) { variables_.emplace_back(variable, value); }
 
 private:
     static constexpr int64_t kFinger = 1;
@@ -532,7 +534,10 @@ private:
     void startLoop() {
         loop_.create(0x100000, [this] {
             while (!quit_) {
-                if (wanted_ && engine_->playScript(wanted_->first, wanted_->second)) wanted_.reset();
+                if (wanted_ && engine_->playScript(wanted_->first, wanted_->second)) {
+                    for (const auto& [number, value] : variables_) engine_->script().setVariable(number, value);
+                    wanted_.reset();
+                }
                 engine_->frame();
             }
         });
@@ -604,6 +609,7 @@ private:
     std::mutex logLock_;
     std::function<void(const std::string&)> log_;
     bool presented_ = false;
+    std::vector<std::pair<int, int>> variables_;  // set when that script begins
     std::optional<std::pair<int, int>> wanted_;  // a script to play and the place in it, once the title is open
     bool quit_ = false;
     uint64_t frames_ = 0;
@@ -636,6 +642,7 @@ void lucaSetPointer(Session& session, LucaPointer pointer) { sessionOf(session).
 float lucaVibration(Session& session) { return sessionOf(session).vibration(); }
 std::optional<std::pair<int, int>> lucaTakePointerWarp(Session& session) { return sessionOf(session).takePointerWarp(); }
 bool lucaStartScript(Session& session, const std::string& name, int place) { return sessionOf(session).startScript(name, place); }
+void lucaSetVariable(Session& session, int variable, int value) { sessionOf(session).setAtStart(variable, value); }
 bool lucaCursorHidden(Session& session) { return sessionOf(session).cursorHidden(); }
 
 }  // namespace nyan::render

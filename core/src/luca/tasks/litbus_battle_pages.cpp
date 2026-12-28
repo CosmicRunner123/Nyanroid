@@ -626,6 +626,7 @@ void LitbusBattleRanking::makeTitles() {
             text.setText(title, 0);
         }
         text.setStyle(Text::kOutline, 0xff000000);
+        for (int i = 0; i < text.lineCount; ++i) text.line(i).y = 0;  // each is drawn at its row
     }
 }
 

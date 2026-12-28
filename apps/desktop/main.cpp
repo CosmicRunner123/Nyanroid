@@ -330,6 +330,8 @@ int main(int argc, char** argv) {
         const size_t colon = opt.scene.find(':');
         const int place = colon == std::string::npos ? 0 : std::atoi(opt.scene.c_str() + colon + 1);
         if (!render::lucaStartScript(*session, opt.scene.substr(0, colon), place)) std::fprintf(stderr, "no script %s\n", opt.scene.c_str());
+        for (const auto& [variable, value] : opt.vars) render::lucaSetVariable(*session, variable, value);
+        opt.vars.clear();
         opt.scene.clear();
     }
     // Its --lang is the language's place in the game's list, from 0.
