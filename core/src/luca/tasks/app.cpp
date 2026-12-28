@@ -102,10 +102,14 @@ void App::registerChildren() {
         const Bytes bytes = engine_.files->read(FileKind::Scripts, *names);
         tasks().numberGameTasks(bytes);
     }
-    for (const char* name : {"task::Dialog2", "task::MessageLog", "task::SystemMenu", "task::TitleMenu", "task::SaveLoad"}) child(name);
+    for (const char* name : {"task::Dialog2", rules.dialogsTogether ? "task::BackLog" : "task::MessageLog", "task::SystemMenu", "task::TitleMenu", "task::SaveLoad"}) child(name);
     if (rules.optionsChild) child("task::Options");
     child("task::Trophy");
     // task::DebugConnect, behind the developers' switch 0x140583b0c.
+    if (rules.dialogsTogether) {
+        for (const char* name : {"task::SaveDataMan", "task::Dialog", "task::Dialog3", "task::LanguageIndicator"}) child(name);
+        return;
+    }
     for (const char* name : {"task::SaveDataMan", "task::Dialog", "task::LanguageIndicator", "task::Manual", "task::ManualHelp"}) child(name);
     child("task::HelpViewer");  // SummerPocketsRB.exe (its startup log)
     child("task::Dialog3");

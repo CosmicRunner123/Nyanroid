@@ -285,6 +285,9 @@ std::string SaveDataMan::sceneText(Context& context, int language) {
     sources.laidOut = [&](const std::vector<SaveTextPiece>& pieces, int l) {
         Text box(engine_);
         box.create(0x3e0, 10, engine_.style->keptLines * 10);
+        box.justify = 0;         // LITBUS_WIN32.exe 0x514e30: +0x1d8, +0x1de, +0x1b3
+        box.nameBeside = false;
+        box.trimTail = false;
         box.language = l;
         for (const SaveTextPiece& piece : pieces) box.setText(piece.text, piece.mode);
         std::vector<SaveTextLine> lines = saveTextLines(box);

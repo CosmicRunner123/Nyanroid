@@ -486,9 +486,9 @@ void SaveLoad::onStart() {
     words_.baseSize = textSize_[language];
     words_.lineSpacing = lineSpacing_[language];
     words_.trimTail = false;
-    words_.noRuby = true;
+    words_.noRuby = !early();  // LITBUS_WIN32.exe 0x4a3683 sets trimTail alone
     words_.nameBeside = false;
-    words_.newLineTagIsSpace = true;
+    words_.newLineTagIsSpace = !early();
     wordsOf_ = -1;
     openLook();
     asksToSave_ = asksToLoad_ = asksToDelete_ = false;
