@@ -21,6 +21,7 @@
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/mayohiga.hpp"
+#include "nyan/luca/tasks/summer_date.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -71,6 +72,18 @@ void unreadGamesTests() {
     CHECK(ball.colours[0] == 0 && std::abs(ball.colours[1] - 121) < 3 && std::abs(ball.colours[2] - 134) < 3 && ball.colours[3] == 0);
     for (int i = 0; i < Mayohiga::kSpecks; ++i)
         for (double ms = 0; ms < 40000; ms += 777) CHECK(Mayohiga::speckAt(i, ms).scale >= 0.0f && Mayohiga::speckAt(i, ms).scale <= 0.5f);
+
+    // A date's letters: the month, the digits one behind the other, the ending of that day.
+    const auto date = [](const char* text) { return SummerDate::lettersOf(text, SummerDate::Kind::White); };
+    CHECK_EQ(date("0726").size(), size_t{8});
+    CHECK_EQ(date("0801").size(), size_t{9});
+    CHECK_EQ(date("0811").size(), size_t{10});
+    CHECK(date("0811").back().picture != date("0821").back().picture && date("0811").back().picture == date("0820").back().picture);
+    CHECK(date("0823")[6].digit == 2 && date("0823")[7].digit == 3 && date("0823")[6].x < date("0823")[7].x);
+    for (const char* wrong : {"", "08", "0900", "0800", "0832", "ab01"}) CHECK(date(wrong).empty());
+    for (int day = 25; day <= 31; ++day) CHECK(!date(("07" + std::to_string(day)).c_str()).empty());
+    for (int day = 10; day <= 31; ++day) CHECK(!date(("08" + std::to_string(day)).c_str()).empty());
+    CHECK_EQ(SummerDate::lettersOf("0808", SummerDate::Kind::Black).size(), size_t{2});
 
     // The system menu of both: the lit look of an icon is the row above (LOOPERS) or below (Summer Pockets), never outside the picture.
     for (const auto game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {

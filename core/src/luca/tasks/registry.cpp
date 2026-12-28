@@ -74,6 +74,7 @@
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/tasks/mayohiga.hpp"
+#include "nyan/luca/tasks/summer_date.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
@@ -205,7 +206,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     }
     if (summer) {
         for (const char* name : {
-            "task::DateEyeCatch", "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
+            "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
             "task::ShimakingSelect", "task::TitleShowAnime", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
             "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
             "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821",
@@ -215,13 +216,15 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::EfLightBall2", "task::EfButterflyRel", "task::EfButterflyAI", "task::EfDizzy", "task::EfClimbTrees",
             "task::FontEffect", "task::AOFontEffect", "task::AOEndFontEffect", "task::PocketFontEffect",
             "task::TableTennisCutin", "task::MayoigaLight", "task::ShimamonCard", "task::CGBure", "task::SCFlash",
-            "task::UmiDialog", "task::RenderShake", "task::DateEyeCatchMK", "task::ShimaponSelect",
+            "task::UmiDialog", "task::RenderShake", "task::ShimaponSelect",
             "task::RBTennisPartnerSelect", "task::RBTennisTournament", "task::RB_mng_table_tennis_flow",
             "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB", "task::BGPanLoopEX",
             "task::EfButterfly3", "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
         own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
         own(std::type_identity<Mayohiga>{}, "task::Mayohiga");
+        own(std::type_identity<SummerDate>{}, "task::DateEyeCatch", SummerDate::Kind::White);
+        own(std::type_identity<SummerDate>{}, "task::DateEyeCatchMK", SummerDate::Kind::Black);
         // Data: the pictures. guess: which belongs to which task, and that the song is the title's. The story's two rolls have
         // their names on two kinds of pictures: single blocks in white, which can be read as they are, and a sheet of dark pieces
         // in no order, whose places are in the code. guess: the blocks, one below the other.
