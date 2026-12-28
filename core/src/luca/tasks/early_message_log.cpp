@@ -37,7 +37,7 @@ namespace {
 
 constexpr int kTextWidth = 900;                       // 0xf5e8d0
 constexpr std::array<int, 3> kTextSize{30, 28, 30};   // 0xf5e8c8
-constexpr int kMargin = 16, kRowHeight = 20;          // 0xf5e918, 0xf5e91c
+constexpr int kMargin = 0, kRowHeight = 28;           // 0xf5e918: cDefine 0x513180; 0xf5e91c: 0x42b730, no other writer
 constexpr int kSideRoom = 30;                         // the column in which the pointer chooses is so much wider
 constexpr int kSlideFrames = 12;
 constexpr int kGroups = 5, kLayers = 32;
