@@ -5,6 +5,7 @@
 #include <span>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/text_object.hpp"

@@ -146,6 +146,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.hintGround = 0xff9600e6;  // alpha, blue, green, red
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
             return rules;
+        case LucaGame::LittleBusters: return rules;  // its menu is a class of its own: tasks/early_system_menu.hpp
         default: break;
     }
     fail("Luca System: the system menu of this game is not known");

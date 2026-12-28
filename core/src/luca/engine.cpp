@@ -779,8 +779,8 @@ ScriptMachine& Engine::scriptMachine() { return *state_->machine; }
 ScriptSounds& Engine::scriptSounds() { return *state_->scriptSounds; }
 Task* Engine::findTask(std::string_view name) {
     if (Task* task = state_->set.find(name)) return task;
-    if (game != LucaGame::Loopers) return nullptr;
-    // LOOPERS.exe has older names for the same pages (Data: its strings).
+    if (game != LucaGame::Loopers && game != LucaGame::LittleBusters) return nullptr;
+    // LOOPERS.exe has older names for the same pages (Data: its strings), and LITBUS_WIN32.exe, 0x50f2d0.
     static constexpr std::pair<std::string_view, std::string_view> kOlder[] = {
         {"task::Options", "task::ConfigWin"}, {"task::MessageLog", "task::BackLog"}, {"task::CGGallery", "task::CGMode"},
         {"task::Music", "task::MusicMode"},   {"task::OptionsSampleVoiceAdjust", "task::ConfigSampleVoiceAdjust"}};

@@ -43,6 +43,8 @@ struct AppRules {
     static AppRules summerPockets() { return {}; }
     // Not checked in LOOPERS.exe. guess: LUNARiA.exe's.
     static AppRules loopers() { return {}; }
+    // LITBUS_WIN32.exe 0x50fcd0: looks for no such picture. Its options are no child of the App either (0x50f2d0).
+    static AppRules littleBusters() { return {}; }
 };
 AppRules appRulesFor(LucaGame game);
 
