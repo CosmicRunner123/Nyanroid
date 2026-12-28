@@ -208,6 +208,19 @@ void lateSource() {
     CHECK(!m.ended(a));
 }
 
+void shorterThanTheDevicesBlock() {
+    // 2 ms of sound and a device that takes 85 ms at once: all of it is in that block, and it is over.
+    SoundMixer m(48000);
+    const int a = m.start(std::make_unique<Ramp>(96));
+    std::vector<float> out(4096 * 2);
+    m.mix(out.data(), 4096);  // no level yet: it waits
+    CHECK(out[2] == 0.0f && !m.ended(a));
+    m.setPlainLevel(a, 1.0f);
+    m.mix(out.data(), 4096);
+    CHECK(near(out[95 * 2], Ramp::value(95), 1e-6) && out[96 * 2] == 0.0f);
+    CHECK(m.running(a) && m.ended(a));
+}
+
 void withoutDevice() {
     // Runs without a device pass the time themselves, as long as nobody else does.
     SoundMixer m(48000);
@@ -459,6 +472,7 @@ void platformTests() {
     resampling();
     mixing();
     lateSource();
+    shorterThanTheDevicesBlock();
     withoutDevice();
     throughTheProjectsMixer();
     displayTime();
