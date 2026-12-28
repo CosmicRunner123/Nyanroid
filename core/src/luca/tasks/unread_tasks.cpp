@@ -86,6 +86,10 @@ void UnreadTask::startFromScript(ScriptVm&) {
     engine_.log("Luca System: the task " + name_ + " is not known (its code can't be read); the story goes on without it");
 }
 
+void UnreadTask::scriptCommand(ScriptVm& walker) {
+    if (const auto answer = answerOf(name_)) walker.write(answer->variable, answer->value);
+}
+
 // ---- the credits ------------------------------------------------------------------------------------------------------------
 
 RollingCredits::RollingCredits(Engine& engine, Rules rules)

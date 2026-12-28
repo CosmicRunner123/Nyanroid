@@ -32,6 +32,8 @@ public:
     };
     static std::optional<Answer> answerOf(std::string_view name);
     void startFromScript(ScriptVm& script) override;
+    // Reading ahead comes past: it gets the answer too, or it goes round for ever in a script that asks until it has one.
+    void scriptCommand(ScriptVm& walker) override;
 
 private:
     Engine& engine_;
