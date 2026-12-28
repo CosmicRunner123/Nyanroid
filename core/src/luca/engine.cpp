@@ -126,6 +126,7 @@ ScriptDialect dialectFor(LucaGame game) {
         case LucaGame::Lunaria: return ScriptDialect::lunaria();
         case LucaGame::Air: return ScriptDialect::air();
         case LucaGame::Loopers: return ScriptDialect::loopers();
+        case LucaGame::LittleBusters: return ScriptDialect::littleBusters();
         default: return ScriptDialect::kanon();
     }
 }

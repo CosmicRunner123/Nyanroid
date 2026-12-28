@@ -337,6 +337,8 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
         }
         case Op::FADE: {
             const int group = in.s8(), index = in.s8(), alpha = in.u8(), frames = in.i16(), keep = in.s8(), turns = in.s8();
+            // Data: a few fade a group far behind the last one. The exe writes behind its pictures then (slip), which shows nothing.
+            if (group > engine_.screen().extrasGroup()) return true;
             fade(c, group, index, alpha, frames, keep, turns, 0, 0, 0);
             return true;
         }
