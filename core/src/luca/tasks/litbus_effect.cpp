@@ -40,6 +40,10 @@ int64_t LitbusEffect::milliseconds() const { return static_cast<int64_t>(engine_
 
 void LitbusEffect::goOn() { script().goOn(); }
 void LitbusEffect::hold() { script().context().notAtEnd = false; }
+void LitbusEffect::holdFrom(ScriptVm& vm) {
+    vm.running = false;
+    hold();
+}
 void LitbusEffect::letRun() { script().context().notAtEnd = true; }
 void LitbusEffect::waits() { script().waiting = 1; }
 
@@ -84,6 +88,7 @@ bool LitbusEffect::askForFiles(ScriptVm& vm) {
     if (!files.requestOnly(*engine_.loader)) {
         files.clear(*engine_.loader);
         vm.repeat();
+        letRun();  // both bytes at once: 0x100
         return false;
     }
     files.complete(*engine_.loader);

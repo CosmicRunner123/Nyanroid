@@ -43,6 +43,7 @@ protected:
     // The script goes on, 0x4be5c0; it stands still until then [0xee0c75].
     void goOn();
     void hold();
+    void holdFrom(ScriptVm& vm);     // and this frame's loop ends: one write to both bytes, +0xe4 and +0xe5
     void letRun();  // it need not stand still
     // Script::waiting for this frame [0xee893d].
     void waits();

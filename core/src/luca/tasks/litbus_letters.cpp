@@ -73,7 +73,7 @@ void LitbusMoji::startFromScript(ScriptVm& vm) {
         if (number == 0) end();
         return;
     }
-    vm.running = false;
+    holdFrom(vm);
     if (number == 0) {
         if (!startedWithParents()) goOn();
         else ms_ = run == 2 ? -ms : ms;
@@ -247,7 +247,7 @@ void LitbusMojiKm::startFromScript(ScriptVm& vm) {
         if (startedWithParents()) end();
         return;
     }
-    vm.running = false;
+    holdFrom(vm);
     if (number == 0) {
         if (startedWithParents()) ms_ = ms;
         else goOn();
@@ -378,7 +378,7 @@ void LitbusMojiKm9510::startFromScript(ScriptVm& vm) {
     OperandReader& operands = operandsOf(vm);
     const int text = operands.i16(), number = operands.s8();
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (number == 0) return;
     kind_ = text;
     number_ = number;
@@ -431,7 +431,7 @@ void LitbusMojiKm951003::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
     text_ = operandsOf(vm).i16();
     if (!startedWithParents()) start();
-    vm.running = false;  // 0x554d20, its slot 12
+    holdFrom(vm);  // 0x554d20, its slot 12
 }
 
 void LitbusMojiKm951003::listFiles(FileList& list) {
@@ -498,7 +498,7 @@ void LitbusMojiSs::startFromScript(ScriptVm& vm) {
     in_ = framesOf(operands.i16());
     hold_ = framesOf(operands.i16());
     out_ = framesOf(operands.i16());
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) start();
 }
 
@@ -574,7 +574,7 @@ LitbusMojiSsKuro::LitbusMojiSsKuro(Engine& engine) : LitbusEffect(engine), list_
 
 void LitbusMojiSsKuro::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) start();
 }
 
@@ -625,7 +625,7 @@ LitbusMojiSsKuro2::LitbusMojiSsKuro2(Engine& engine) : LitbusEffect(engine), lis
 
 void LitbusMojiSsKuro2::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) {
         cut_ = false;
         part_ = 0;
@@ -692,7 +692,7 @@ LitbusMojiYk::LitbusMojiYk(Engine& engine) : LitbusEffect(engine), list_(engine)
 
 void LitbusMojiYk::startFromScript(ScriptVm& vm) {
     if (jumping()) return;
-    vm.running = false;
+    holdFrom(vm);
     if (!startedWithParents()) start();
 }
 
@@ -787,7 +787,7 @@ void LitbusTnr::onStart() {
 
 // i16: 0 begins the page, below 0 ends it, else the line that comes; i16 is not used; u16 its voice.
 void LitbusTnr::startFromScript(ScriptVm& vm) {
-    vm.running = false;
+    holdFrom(vm);
     OperandReader& operands = operandsOf(vm);
     const int number = operands.i16();
     operands.i16();

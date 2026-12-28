@@ -108,7 +108,7 @@ void LitbusEpisodeIn::startFromScript(ScriptVm& script) {
     if (jumping()) return;
     number_ = operandsOf(script).i16();
     ms_ = operandsOf(script).i16();
-    script.running = false;
+    holdFrom(script);
     if (!startedWithParents()) start();
 }
 

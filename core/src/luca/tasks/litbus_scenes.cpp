@@ -42,7 +42,7 @@ void LitbusHeart::startFromScript(ScriptVm& script) {
         if (!startedWithParents()) return;
         if (jumping()) return end();
         // The beat that goes on ends with the one there is.
-        script.running = false;
+        holdFrom(script);
         kind_ -= 2;
         return;
     }
