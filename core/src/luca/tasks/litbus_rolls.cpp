@@ -1225,14 +1225,13 @@ void LitbusLastRoll::main() {
 void LitbusLastRoll::words() {
     const auto line = static_cast<size_t>(line_);
     if (line < kWordTimes.size()) {
-        if (!lineShown_ && at_ >= kWordTimes[line].from - 1000) {
-            const auto show = [&](Image& image, int picture, int y) {
-                take(image, picture);
-                image.setPlace((width - 768) / 2, y);
-                showAs(image, 30, 0, 0);
-            };
-            show(*lines_[0], kPicWords + line_, height - (english() ? 70 : 40));
-            if (english()) show(*lines_[1], kPicOtherWords + line_, height - 40);
+        // Both are there, or neither: not in the task's own fiber, so there is no waiting.
+        if (!lineShown_ && at_ >= kWordTimes[line].from - 1000 && lines_[0]->open(kPicWords + line_) &&
+            (!english() || lines_[1]->open(kPicOtherWords + line_))) {
+            for (size_t i = 0; i < (english() ? 2u : 1u); ++i) {
+                lines_[i]->setPlace((width - 768) / 2, height - (english() && i == 0 ? 70 : 40));
+                showAs(*lines_[i], 30, 0, 0);
+            }
             lineShown_ = true;
         }
         if (lineShown_ && at_ >= kWordTimes[line].to - 1500) {
@@ -1244,8 +1243,7 @@ void LitbusLastRoll::words() {
     }
     const auto credit = static_cast<size_t>(credit_);
     if (credit < kCreditTimes.size()) {
-        if (!creditShown_ && at_ >= kCreditTimes[credit].from - 1000) {
-            take(*title_, kPicCredits + 2 * credit_);
+        if (!creditShown_ && at_ >= kCreditTimes[credit].from - 1000 && title_->open(kPicCredits + 2 * credit_)) {
             showAs(*title_, 30, 0, 0);
             creditShown_ = true;
         }

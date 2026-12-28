@@ -27,6 +27,7 @@ public:
 
 private:
     void hurryLineOver();
+    bool opened(Image& image) const;
     void showRows(Image& image, int frames, int rowMs);
     void lastRow(Image& image);
 

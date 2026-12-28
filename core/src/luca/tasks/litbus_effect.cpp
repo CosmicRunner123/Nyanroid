@@ -86,6 +86,7 @@ bool LitbusEffect::askForFiles(ScriptVm& vm) {
         vm.repeat();
         return false;
     }
+    files.complete(*engine_.loader);
     files.request(*engine_.loader);
     files.wait(*engine_.loader);
     return true;

@@ -108,10 +108,13 @@ void LitbusMoji::showRows(Image& image, int frames, int rowMs) {
     image.setCells(image.canvasWidth(), rowHeight(image), 0, kRows - 1, rowMs, false);
 }
 
+// The exe opens a picture whose file has been read at once.
+bool LitbusMoji::opened(Image& image) const { return image.stateNow() != -1 || image.open(number_ * 2 + kTextPictures); }
+
 bool LitbusMoji::onOpen() {
     const auto off = [&] { return plate_.state == Fader<int>::Off || (plate_.state == Fader<int>::Rising && plate_.delay != 0.0f); };
     if (openStep_ == 0) {
-        if (files.wait(*engine_.loader)) return true;
+        if (files.wait(*engine_.loader) || !opened(*first_)) return true;
         followSkipping(list_);
         const int frames = framesOf(ms_);
         if (hurried()) {
@@ -176,6 +179,7 @@ bool LitbusMoji::onContinue() {
         if (plateAlpha_ != 0) plate_.fall(cut ? 0 : frames);
         return Task::goOn();
     }
+    if (!opened(*second_)) return true;
     if (hurried()) {
         showAs(*second_, 0, 0, 0);
         showLastRow(*second_);
@@ -275,7 +279,7 @@ bool LitbusMojiKm::onOpen() {
     Image& line = *lines_[0];
     if (openStep_ == 0) {
         if (files.wait(*engine_.loader)) return true;
-        line.open(number_ * 2 + kTextPictures);
+        if (!line.open(number_ * 2 + kTextPictures)) return true;
         followSkipping(list_);
         const int y = (engine_.height - 64) / 2 - below_ * kLineHeight / 2;
         if (hurried()) {
@@ -319,7 +323,7 @@ bool LitbusMojiKm::onContinue() {
         if (files.wait(*engine_.loader)) return true;
         const auto at = static_cast<size_t>(last_);
         Image& line = *lines_[at];
-        line.open(number_ * 2 + kTextPictures);
+        if (!line.open(number_ * 2 + kTextPictures)) return true;
         const auto below = [&](size_t i) { return static_cast<int>(lines_[i - 1]->place[0].y.value()) + kLineHeight; };
         if (hurried()) {
             for (size_t i = 0; i < at; ++i) {
@@ -817,6 +821,7 @@ void LitbusTnr::startFromScript(ScriptVm& vm) {
     files.add(FileKind::Images, number * 2 + 0x63e4);
     if (voice_ != 0) files.add(FileKind::Voices, voice_);
     step = 1;
+    files.complete(*engine_.loader);
     files.request(*engine_.loader);
 }
 
@@ -837,8 +842,9 @@ bool LitbusTnr::onContinue() {
     SoundChannel& voice = engine_.sound->voice(0);
     if (step == 1) {
         if (files.wait(*engine_.loader)) return true;
-        Image& line = open(list_, number_ * 2 + 0x63e4);
-        lines_[at] = &line;
+        if (!lines_[at]) lines_[at] = &list_.add();
+        Image& line = *lines_[at];
+        if (!line.open(number_ * 2 + 0x63e4)) return true;
         if (cutShort()) showAs(line, 0, 0, 0);
         else if (line_ == 5) showAs(line, 15, 0, 0);
         else showAs(line, line.canvasHeight() / 32 * 10, 5, 64);
