@@ -249,7 +249,7 @@ add_library(nyan_core STATIC
   src/luca/item_select_draw.cpp
   src/luca/tasks/early_extra.cpp
   src/luca/tasks/early_bgm_select.cpp
-  src/luca/tasks/early_gallery.cpp
+  src/luca/tasks/early_gallery.cpp src/luca/tasks/early_keywords.cpp
   src/luca/tasks/early_music.cpp
   src/luca/tasks/extra_base.cpp
   src/luca/tasks/back_to_title.cpp

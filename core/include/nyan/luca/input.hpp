@@ -124,6 +124,7 @@ enum class Action : uint8_t {
     HideWindow = 0x13,
     HideWindowStick = 0x14,  // both hide the window; the options give the stick one or the other
     HideWindowStick2 = 0x15,
+    Keywords = 0x18,         // LITBUS_WIN32.exe: the list of words that are explained; its number there is 20
     Language = 0x19,
     ButtonHelp = 0x1a,
 };
