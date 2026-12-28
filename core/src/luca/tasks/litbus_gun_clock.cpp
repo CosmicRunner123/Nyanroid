@@ -388,7 +388,7 @@ void LitbusGunClock::aim() {
         const float length = aim_.length;
         aim_ = {};
         aim_.length = length;
-        engine_.input->setCursor(0);
+        showCursor();
     }
     showSight();
 }
@@ -583,7 +583,7 @@ bool LitbusGunClock::onContinue() {
                 --rest_;
                 return true;
             }
-            engine_.input->setCursor(0);
+            showCursor();
             screen.keepOldPicture(true, false);
             lifeFrame_->visible = life_->visible = false;
             list_.unlink();

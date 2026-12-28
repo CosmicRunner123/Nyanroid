@@ -498,7 +498,7 @@ bool LitbusGunDuel::onContinue() {
             run_ = 100;
             [[fallthrough]];
         case 100:
-            engine_.input->setCursor(0);
+            showCursor();
             if (variable(kLife) == 0) {
                 setVariable(kLost, 1);
                 setVariable(kHowWell, 1);

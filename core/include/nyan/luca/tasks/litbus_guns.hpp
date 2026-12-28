@@ -117,6 +117,7 @@ protected:
     bool shotAsked() const;                            // decide or one of the two shoulder buttons, or a click or touch
     // Where the player points. 0x5ea430.
     std::array<float, 2> pointer() const;
+    void showCursor();  // 0x4ef0b0(0)
     static void middleAt(Image& image, float x, float y);  // 0x453b60
     void whiten(Image& image, int amount) const;           // 0x576e90
     void playList(Image& image, const Image::ListKey* keys, const Image::ListPart* parts) const;  // 0x45ec00

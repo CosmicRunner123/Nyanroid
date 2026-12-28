@@ -636,7 +636,7 @@ bool LitbusGunRange::onContinue() {
             [[fallthrough]];
         case 4:
             if (milliseconds() < until_) return true;
-            engine_.input->setCursor(0);
+            showCursor();
             useSceneLayers(front_);
             takeShooters(front_, missed_);
             if (lifeFrame_->stateNow() != -1) lifeFrame_->visible = lifeBar_->visible = true;

@@ -410,11 +410,20 @@ bool LitbusGuns::pressed(uint64_t keys) const { return engine_.input->keys.isPre
 
 bool LitbusGuns::shotAsked() const { return pressed(kShoot) || engine_.input->pointers.pressed(0); }
 
+// The exe looks at the finger while it is down and at the mouse otherwise (0x5ea46f, 0x5f764e). Windows moves the mouse along with a
+// finger, so there it still stands where the finger was let go.
 std::array<float, 2> LitbusGuns::pointer() const {
     const Input& input = *engine_.input;
     const Pointer& finger = input.pointers[0];
     if (finger.down && !finger.used) return {finger.position.x, finger.position.y};
+    if (const auto& last = input.pointers.lastTouch) return {last->x, last->y};
     return {input.mouse.x, input.mouse.y};
+}
+
+// While the mouse counts as what points, a finger that is let go is looked for at the mouse's place, and is no tap if that is elsewhere.
+void LitbusGuns::showCursor() {
+    engine_.input->setCursor(0);
+    if (engine_.input->pointers.lastTouch) engine_.input->pointers.isMouse = false;
 }
 
 void LitbusGuns::middleAt(Image& image, float x, float y) {
