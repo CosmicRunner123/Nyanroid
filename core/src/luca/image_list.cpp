@@ -338,7 +338,10 @@ void ImageList::resume() {
 // ---- Questions ------------------------------------------------------------------------------------------------------
 
 bool ImageList::filesReady() {
-    if (!waits_) {
+    // LITBUS_WIN32.exe 0x461e40, 0x461f80 begin anew each time and answer each time, also twice in a frame: a task that shows its picture
+    // again and again while the player skips would else never see it stand.
+    const bool early = ImageWorld::of(services_).rules.early;
+    if (!waits_ || early) {
         waiting_.clear();
         for (const auto& node : nodes_)
             if (node->image_ && !dynamic_cast<ImageRef*>(node->image_) && node->image_->asked.picture != 0) {
@@ -350,7 +353,7 @@ bool ImageList::filesReady() {
         waits_ = true;
     }
     const double now = services_.motion.now;
-    if (askedAt_ == now) return false;
+    if (askedAt_ == now && !early) return false;
     askedAt_ = now;
     if (services_.loader) {
         bool all = true;
