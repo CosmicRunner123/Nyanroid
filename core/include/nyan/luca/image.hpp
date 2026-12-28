@@ -410,6 +410,7 @@ public:
     // Its middle there. Only CARTAGRA.exe 0x14016de90, AIR.exe 0x1401126b0.
     void setMiddle(int x, int y);
     void setPlace2(int x, int y);      // slot 2: 0x140112e10
+    void finishMoveEarly();            // MOVE is over, and it stands where it was going: LITBUS_WIN32.exe 0x45e160
     void setPlace3(float x, float y);  // slot 3: 0x140112fa0
     // Kanon.exe 0x1401134a0.
     void setCentre(float x, float y);
@@ -623,7 +624,6 @@ private:
     void drawRowsEarly(int withAlpha);
     void showMergedEarly();
     void stepMoveEarly(int step);
-    void finishMoveEarly();
     void moveAgainEarly(int inFrames, float x, float y, int pauseFrames);
 
 private:

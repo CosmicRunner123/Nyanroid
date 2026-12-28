@@ -82,6 +82,10 @@ constexpr ExeTable kThrowKinds{0x79b2c0, "i", 9};            // how hard each ki
 constexpr ExeTable kMatchRunners{0x896310, "ii", 20};        // where the runners stand: four steps for each of five. By 0x5821f0
 constexpr ExeTable kMatchCurves{0x8963c0, "iii", 80};        // how high the ball flies: twenty of up to three rows {part of the time, height, half turns}
 constexpr ExeTable kFieldNeighbours{0x76a080, "iiii", 4};    // two forms of two rows
+constexpr ExeTable kLineUpCuts{0x804ee0, "h", 456};         // the cuts of the line-up. By cGmMeeting
+constexpr ExeTable kFieldPlaces{0x88eba0, "ii", 9};          // where the positions are; x is 0 there, 0x429cc0 to 0x429da0 put it in
+constexpr ExeTable kFieldPlacesHome{0x88edc0, "ii", 9};
+constexpr ExeTable kFieldPlacesAway{0x88f070, "ii", 9};
 constexpr ExeTable kFieldCells{0x805268, "ii", 9};           // column and row of a position, -1 = none
 constexpr ExeTable kSculptureParts{0x8052b0, "iiiiiiiiii", 60};  // three kinds of twenty; class, needs, wanted, cut, x, y
 constexpr ExeTable kSculptureChances{0x7a91c0, "i", 4};
