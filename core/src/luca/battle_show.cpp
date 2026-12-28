@@ -43,10 +43,11 @@ float edge(float place) { return static_cast<float>((static_cast<int>(place) + k
 
 namespace {
 
-// Half the width of the round picture at this line. The exe rounds to a float after each step.
+// Half the width of the round picture at this line. The exe takes the tangent where an arc sine would have made it a circle, and
+// rounds to a float after each step.
 int half(int line) {
     const float height = static_cast<float>(std::abs(63 - line)) / 63.0f;
-    const float angle = static_cast<float>(std::asin(static_cast<double>(height)));                 // 0x754560
+    const float angle = static_cast<float>(std::tan(static_cast<double>(height)));                  // 0x754560
     const float width = static_cast<float>(std::cos(static_cast<double>(angle))) * 63.0f;             // 0x752d50
     return static_cast<int>(std::fabs(width));
 }

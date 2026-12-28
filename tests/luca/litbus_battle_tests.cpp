@@ -1,11 +1,14 @@
-// The battles of Little Busters! on made-up numbers: what BTFUNC works out (battle_rules.cpp).
+// The battles of Little Busters! on made-up numbers: what BTFUNC works out (battle_rules.cpp), and the drum of things
+// (battle_show.cpp).
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <vector>
 
 #include "check.hpp"
 #include "nyan/luca/battle_rules.hpp"
+#include "nyan/luca/battle_show.hpp"
 
 namespace luca_tests {
 
@@ -167,6 +170,40 @@ void titles() {
     CHECK_EQ(b.rules.choosePerson(), 12);
 }
 
+// A drum of five things runs from the fastest speed until it stands, at whole things only, for every step of the clock.
+void drum() {
+    using namespace battle_drum;
+    for (int step = 1; step <= 4; ++step)
+        for (int start = 0; start < 5 * kThing; start += 7) {
+            float place = static_cast<float>(start), speed = kFastest;
+            int waits = sixteenths(place, wayToStop(static_cast<float>(step))) * 3 / 2, frames = 0;
+            while (!stops(speed, place, step) && frames < 2000) {
+                if ((waits -= step) < 0) speed = slower(speed, step);
+                place = moved(place, speed, step, 5);
+                CHECK(place >= 0.0f && place < 5.0f * kThing + 0.5f);
+                ++frames;
+            }
+            CHECK(frames < 2000 && speed == kSlowest);
+            const int stands = static_cast<int>(edge(place));
+            CHECK(stands % kThing == 0 && std::abs(static_cast<float>(stands) - place) <= static_cast<float>(2 * step + 1));
+        }
+    // The first thing's lines and the next one's fill the drum together, and none is wider than it.
+    for (const float gone : {0.0f, 1.0f, 33.5f, 119.0f}) {
+        const std::vector<Line> first = lines(gone, false), second = lines(gone, true);
+        CHECK(first.size() + second.size() >= 120 && first.size() + second.size() <= 121);
+        CHECK(first.front().y == -6 && second.empty() == (gone == 0.0f));
+        for (const std::vector<Line>& part : {first, second})
+            for (const Line& line : part) CHECK(line.width >= 0 && line.width <= 126 && line.v > -1.0f && line.x * 2 + line.width == 6);
+    }
+    CHECK_EQ(battleBarGone(50, 100), 225);
+    CHECK_EQ(battleBarGone(0, 7), 450);
+    BattleLetters word;
+    word.cuts = {{0, 0, 40, 10}, {0, 0, 60, 10}};
+    CHECK_EQ(word.left(1280), 590);
+    word.gapBefore = 1;
+    CHECK_EQ(word.left(1280), 575);
+}
+
 }  // namespace
 
 void litbusBattleTests() {
@@ -175,6 +212,7 @@ void litbusBattleTests() {
     turn();
     judge();
     titles();
+    drum();
 }
 
 }  // namespace luca_tests
