@@ -4,6 +4,8 @@
 #include <string>
 
 #include "check.hpp"
+#include <cmath>
+
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/options_page.hpp"
 #include "nyan/luca/screen_records.hpp"
@@ -18,6 +20,7 @@
 #include "nyan/luca/tasks/music.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
+#include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -47,7 +50,27 @@ void unreadGamesTests() {
 
     // A script that waits for a task's answer gets one.
     CHECK(UnreadTask::answerOf("task::DagashiSelect") && UnreadTask::answerOf("task::DagashiSelect")->value >= 300);
-    CHECK(!UnreadTask::answerOf("task::Mayohiga"));
+    CHECK(!UnreadTask::answerOf("task::MayoigaLight"));
+
+    // The tale over the meadow: courses bend at the begin or the end; every group of lines follows the one before.
+    const Mayohiga::Key keys[] = {{1000, 100, 0}, {3000, 200, 1}, {5000, 0, 2}};
+    CHECK_EQ(Mayohiga::along(0, keys, 500), 50.0f);
+    CHECK_EQ(Mayohiga::along(0, keys, 2000), 125.0f);
+    CHECK_EQ(Mayohiga::along(0, keys, 4000), 50.0f);
+    CHECK_EQ(Mayohiga::along(0, keys, 9000), 0.0f);
+    int next = Mayohiga::linesOf(0).first;
+    for (int part = 0; part < 7; ++part) {
+        CHECK_EQ(Mayohiga::linesOf(part).first, next);
+        next += Mayohiga::linesOf(part).count * 3;
+    }
+    CHECK_EQ(Mayohiga::linesOf(-1).count, 0);
+    CHECK_EQ(Mayohiga::linesOf(7).count, 0);
+    // fitted: PC screenshot: the ball 12.62 s after the start, two of its colours about half each.
+    const Mayohiga::Ball ball = Mayohiga::ballAt(12620);
+    CHECK(std::abs(ball.x + 150 - 1854.25f) < 0.5f && std::abs(ball.y + 150 - 504.1f) < 0.5f && std::abs(ball.scale - 0.8075f) < 0.002f);
+    CHECK(ball.colours[0] == 0 && std::abs(ball.colours[1] - 121) < 3 && std::abs(ball.colours[2] - 134) < 3 && ball.colours[3] == 0);
+    for (int i = 0; i < Mayohiga::kSpecks; ++i)
+        for (double ms = 0; ms < 40000; ms += 777) CHECK(Mayohiga::speckAt(i, ms).scale >= 0.0f && Mayohiga::speckAt(i, ms).scale <= 0.5f);
 
     // The system menu of both: the lit look of an icon is the row above (LOOPERS) or below (Summer Pockets), never outside the picture.
     for (const auto game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {

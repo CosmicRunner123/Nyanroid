@@ -73,6 +73,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 #include "nyan/luca/tasks/trophy.hpp"
+#include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 #include "nyan/luca/tasks/voice_adjust.hpp"
 #include "nyan/luca/tasks/wall_paper_popup.hpp"
@@ -207,7 +208,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::DateEyeCatch", "task::MapSelect", "task::ShimakingSetFeed", "task::ShimakingCapture",
             "task::ShimakingSelect", "task::TitleShowAnime", "task::GraphicDialog", "task::TableTennis", "task::DagashiSelect",
             "task::ShimakingVSScreen", "task::ShimakingFight", "task::ShimakingSelectDeck", "task::ShimakingRanking",
-            "task::Mayohiga", "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821",
+            "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821",
             "task::EfButterflyLine01", "task::EfButterflyUM0803", "task::BGPanLoop", "task::BGPanLoop2", "task::GetRecord",
             "task::PrologueDialog", "task::EfButterflySR0821_10", "task::EfThrob", "task::EfButterfly", "task::EfButterfly2",
             "task::EfButterflyCmb3", "task::EfButterflyCmb4", "task::EfButterflyCmb10", "task::EfLightBall",
@@ -220,6 +221,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::EfButterfly3", "task::BGMove", "task::EFFNoise", "task::EFJimaku"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
         own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
+        own(std::type_identity<Mayohiga>{}, "task::Mayohiga");
         // Data: the pictures. guess: which belongs to which task, and that the song is the title's. The story's two rolls have
         // their names on two kinds of pictures: single blocks in white, which can be read as they are, and a sheet of dark pieces
         // in no order, whose places are in the code. guess: the blocks, one below the other.
