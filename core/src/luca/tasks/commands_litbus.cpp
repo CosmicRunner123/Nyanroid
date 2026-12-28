@@ -773,11 +773,11 @@ void ScriptCommands::earlySelect(Context& c) {
     const int32_t kind = in.i16();
     const int32_t items = in.i16();
     if (kind == 1) {
-        constexpr std::array<int, 2> kPictures = {0x314fb, 0x314fd};
+        constexpr std::array<int, 2> kSounds = {0x314fb, 0x314fd};  // of the clock; sound effects, by their numbers
         bool there = true;
-        for (const int picture : kPictures) there = engine_.loader->pictureLoaded(picture) && there;
+        for (const int sound : kSounds) there = engine_.loader->loaded(FileKind::Effects, sound) && there;
         if (!there) {
-            for (const int picture : kPictures) engine_.loader->requestPicture(picture);
+            for (const int sound : kSounds) engine_.loader->request(FileKind::Effects, sound);
             c.repeat();
             return;
         }
