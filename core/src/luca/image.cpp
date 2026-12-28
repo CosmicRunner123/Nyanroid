@@ -1771,7 +1771,7 @@ void Image::askEndlessArc(int inFrames, int from, int to, float radiusX, float r
     if (slot >= 2) return;
     Arc& a = asked.arc[slot];
     if (inFrames == 0) {
-        a.frames = -1;
+        a.frames = world_.rules.early ? 0 : -1;  // LITBUS_WIN32.exe 0x45efa0: the next DRAW ends the one there is
         a.forEver = false;
         return;
     }

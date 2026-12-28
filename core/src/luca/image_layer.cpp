@@ -1019,6 +1019,8 @@ void Layer::askArc(int frames, int from, int to, float radiusX, float radiusY, i
 // Kanon.exe 0x140144aa0, CARTAGRA.exe 0x1401a16a0, LUNARiA.exe 0x14013ff60, AIR.exe 0x140145210.
 void Layer::askEndlessArc(int frames, int from, int to, float radiusX, float radiusY, int slot) {
     askArc(frames, from, to, radiusX, radiusY, slot, 2);
+    // LITBUS_WIN32.exe 0x4667a0 keeps "for ever" as the low byte of the frames (exe slip).
+    if (world_.rules.early && (frames & 0xff) == 0) asked.arc.at(static_cast<size_t>(slot)).forEver = false;
 }
 
 // Kanon.exe 0x140144b40, CARTAGRA.exe 0x1401a1740, LUNARiA.exe 0x14013fff0, AIR.exe 0x1401452b0.

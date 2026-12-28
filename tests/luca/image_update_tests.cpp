@@ -415,6 +415,35 @@ void rows() {
     CHECK_EQ(int(i.frames.now), 0);  // nor does it go on where nobody can see it
 }
 
+// LITBUS_WIN32.exe: whole steps, and what its requests do that the later ones do not.
+void early() {
+    Stage s(ImageRules::littleBusters(), MotionRules::littleBusters());
+    Image& i = *s.image;
+    // 0x462710: WAIT waits for a timed shake, never for a quake, not even for one that ends.
+    i.shake[0].setQuake(s.services.motionRules, 1, 8, 20.0f, 0, 2, 0, 0.0f);
+    CHECK(!i.moving());
+    i.shake[0] = {};
+    i.shake[1].state = Shake::Timed;
+    CHECK(i.moving());
+    i.shake[1] = {};
+
+    // 0x45efa0: no frames end the arc there is with the next DRAW, and it leaves its place.
+    i.askEndlessArc(16, 0, 90, 50.0f, 50.0f, 0, 0);
+    i.apply();
+    for (int n = 0; n < 5; ++n) s.step();
+    CHECK(i.arc[0].frames == 16 && i.arc[0].x != 0.0f);
+    i.askEndlessArc(0, 0, 0, 0.0f, 0.0f, 0, 0);
+    i.apply();
+    CHECK_EQ(i.arc[0].frames, 0);
+    CHECK_EQ(i.drawX(), 0.0f);
+
+    // 0x4667a0: a layer's goes round for ever by the low byte of its frames.
+    s.layer->askEndlessArc(256, 0, 90, 5.0f, 5.0f, 0);
+    CHECK(!s.layer->asked.arc[0].forEver);
+    s.layer->askEndlessArc(257, 0, 90, 5.0f, 5.0f, 0);
+    CHECK(s.layer->asked.arc[0].forEver);
+}
+
 }  // namespace
 
 namespace luca_tests {
@@ -430,6 +459,7 @@ void imageUpdateTests() {
     cells();
     lists();
     rows();
+    early();
 }
 
 }  // namespace luca_tests
