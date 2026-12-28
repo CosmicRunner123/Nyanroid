@@ -7,6 +7,7 @@
 //
 //   message_log.cpp        opening, the keys and fingers, scrolling, closing, the page's picture
 //   message_log_lines.cpp  the text: laying out the history's entries, what stands behind and beside them
+//   early_message_log.cpp  the page of LITBUS_WIN32.exe (tasks/early_message_log.hpp)
 //   message_log_wide.cpp   the page of CARTAGRA.exe (0x1403baac0 to 0x1403bc19e) and LUNARiA.exe (0x14034d270 to 0x14034eaa7)
 //
 // LOOPERS.exe has another class, cBackLog: not checked in LOOPERS.exe, whose code can't be read; it gets this one.
@@ -157,7 +158,7 @@ public:
     // ---- wanted by others (CustomSelect::writeLog): the colour of a line in a box, 0x140bf2b28.
     uint32_t boxColour() const { return boxColour_; }
 
-private:
+protected:
     // What buildLines() writes into a line's TextLine::user: [0] kFirstVoice - n for an entry whose voices begin at n of
     // `voices_` (kFirstVoice itself: no voice), -2 for the choice the player made, -1 for a line in a box (a text of kind
     // 102, a task's lines without a voice); [1] how many entries of the history lie behind it, 0 = the newest; [2] 1 = the
@@ -172,9 +173,9 @@ private:
     // ---- message_log.cpp
 
     // Sizes, pictures, texts and hints of one opening. Kanon.exe 0x14034ee30 (from onStart()).
-    void setUpPage();
+    virtual void setUpPage();
     // The page into the picture that is on show. Kanon.exe 0x14034f810.
-    void drawPage();
+    virtual void drawPage();
     // The same four of MessageLogRules::wide (message_log_wide.cpp).
     void setUpWidePage(const MessageLogWidePage& page);
     void drawWidePage(const MessageLogWidePage& page);
@@ -205,7 +206,7 @@ private:
     // `builder_` and calls builderPause() where the exe leaves its critical section, behind each entry.
     void buildLines();
     // What stands behind the lines on show: Text::onScroll. Kanon.exe 0x140039750.
-    void drawBehindLines(Text& text, int scroll, int height);
+    virtual void drawBehindLines(Text& text, int scroll, int height);
     // The hints for the chosen entry, usable or not, and both rows. Kanon.exe 0x140039470.
     void drawHints();
     // The chosen entry is on the screen. Kanon.exe 0x140039150.
@@ -225,10 +226,10 @@ private:
     void addMark(const Image& mark);
     // Parts of buildLines(): one entry of the history is laid out in `entry_`, then its lines go in front of `text_`'s.
     void lookForEntries();                      // the sizes and colours an entry's text has
-    int layOutMessage(Context& entry, int number, bool newest, int& glyphsBefore);  // -1: it leaves no lines
-    int layOutTitle(Context& entry, int number);
-    int layOutTaskLines(Context& entry, int number);
-    int layOutChoice(Context& entry, int number, int item);
+    virtual int layOutMessage(Context& entry, int number, bool newest, int& glyphsBefore);  // -1: it leaves no lines
+    virtual int layOutTitle(Context& entry, int number);
+    virtual int layOutTaskLines(Context& entry, int number);
+    virtual int layOutChoice(Context& entry, int number, int item);
     void markHead(TextLine& line);              // an entry's first line: room above it
     void frameLine(TextLine& line);             // a line in a box of its own colour
     void addVoice(int16_t gap, int32_t voice);
@@ -341,8 +342,12 @@ private:
     void closeNow();
     void goBackToChosen();              // after the question was answered with yes
     void playChosen(float top);
-    void chooseAbove(float top);
-    void chooseBelow();
+    // True: another entry was chosen.
+    bool chooseAbove(float top);
+    bool chooseBelow();
+    virtual int keyFrames() const { return 8; }  // the text scrolls to the entry a key chose
+    // chooseBelow(): so much under a line has to be on the page, too.
+    virtual std::array<float, 2> roomBelow() const { return {static_cast<float>(here(above_)), static_cast<float>(here(gap_) / 2)}; }
     void followMouse(int left, int width);
 
     bool withKey_ = false;          // +0x18b8: opened with a key, so it fades; else it comes down

@@ -338,7 +338,8 @@ private:
     friend class TextLayoutRun;
     friend class EarlyLayoutRun;  // text_layout_early.cpp
     int layoutEarly(std::u16string_view text, int more);
-    friend class MessageLog;  // wanted by others: it lays out its entries in one text and moves the lines into another (Kanon.exe 0x14003a740)
+    friend class MessageLog;
+    friend class EarlyMessageLog;  // wanted by others: it lays out its entries in one text and moves the lines into another (Kanon.exe 0x14003a740)
     friend class TextReveal;
     friend class MessageWin;  // wanted by others: 0x1401dc400 sets its name lines back with resetLine (Kanon.exe 0x140175b10)
     friend class EarlyMessageWin;

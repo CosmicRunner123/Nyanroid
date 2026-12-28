@@ -248,6 +248,8 @@ constexpr Pair kEarlyPlaces[] = {
     {FixedText::ClearDataSaved, 0x795088, 0x79505c},       // 0x4995c0
     {FixedText::QuickSaveForbidden, 0x796038, 0x79601c},   // 0x4af890
     {FixedText::AskJumpToMessage, 0x794dc0, 0x794d80},     // 0x4934e0
+    {FixedText::HintPlayVoice, 0x79b338, 0x79b32c},        // 0x5231e0
+    {FixedText::HintJump, 0x79b354, 0x79b348},
     {FixedText::QuickSaving, 0x796218, 0x796218},          // 0x4aff80
     {FixedText::SystemDataBroken, 0x79a780, 0x79a728},     // 0x50fcd0
     {FixedText::AskLoad, 0x795864, 0x795848},              // 0x4a3f50, as all up to DeleteForbidden

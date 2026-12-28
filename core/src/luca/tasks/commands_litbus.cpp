@@ -31,7 +31,7 @@
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
-#include "nyan/luca/tasks/select_win.hpp"
+#include "nyan/luca/tasks/early_select_win.hpp"
 
 namespace nyan::luca {
 
@@ -767,7 +767,7 @@ void ScriptCommands::endJumpAtChoice(Context& c) {
 }
 
 // Case 33, in 0x5164a0 (the switch behind it has an older one that is never reached): I the variable for the answer, I the choice's
-// number, I its id, U the text number of its first item, S per language, I kind (1: with pictures of its own and a time limit of
+// number, I its id, U the text number of its first item, S per language, I kind (1: with sounds of its own and a time limit of
 // 180 frames), I the number of items.
 void ScriptCommands::earlySelect(Context& c) {
     Script& s = script();
@@ -787,11 +787,10 @@ void ScriptCommands::earlySelect(Context& c) {
     const int32_t kind = in.i16();
     const int32_t items = in.i16();
     if (kind == 1) {
-        constexpr std::array<int, 2> kPictures = {0x314fb, 0x314fd};
         bool there = true;
-        for (const int picture : kPictures) there = engine_.loader->pictureLoaded(picture) && there;
+        for (const int sound : EarlySelectWin::kTimeSounds) there = engine_.loader->loaded(FileKind::Effects, sound) && there;
         if (!there) {
-            for (const int picture : kPictures) engine_.loader->requestPicture(picture);
+            for (const int sound : EarlySelectWin::kTimeSounds) engine_.loader->request(FileKind::Effects, sound);
             c.repeat();
             return;
         }
@@ -836,6 +835,7 @@ void ScriptCommands::earlySelect(Context& c) {
     window.operand = kind;
     window.setup(variable, number, firstText, text.text);
     window.select(selected);
+    if (kind == 1) window.limitTime(180);
     if (c.shown.index == 0) win.textsOff();
     win.pageMode = 0;
     c.running = c.notAtEnd = false;

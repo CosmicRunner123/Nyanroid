@@ -220,7 +220,7 @@ private:
         }
         ++taken[static_cast<size_t>(item)];
         for (int i = 0; i < 20 && choice.itemCount() == items; ++i) {
-            if (choice.itemUnderCursor().index == item) break;
+            if (choice.cursorPlace() == item) break;
             press(0x28, Key::Down);
         }
         press(0x0d, Key::Decide);
