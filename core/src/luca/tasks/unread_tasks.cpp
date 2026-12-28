@@ -76,6 +76,8 @@ UnreadTask::UnreadTask(Engine& engine, std::string name) : Task(*engine.tasks), 
 std::optional<UnreadTask::Answer> UnreadTask::answerOf(std::string_view name) {
     if (name == "task::DagashiSelect") return Answer{10013, 300};
     if (name == "task::TableTennis" || name == "task::ShimakingFight" || name == "task::ShimakingSelectDeck") return Answer{10010, 0};
+    // Whether to play the table tennis: no, as long as there is none.
+    if (name == "task::GraphicDialog") return Answer{6001, 1};
     return std::nullopt;
 }
 

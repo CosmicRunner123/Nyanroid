@@ -21,6 +21,7 @@
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 #include "nyan/luca/tasks/mayohiga.hpp"
+#include "nyan/luca/tasks/picture_question.hpp"
 #include "nyan/luca/tasks/summer_date.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
@@ -84,6 +85,16 @@ void unreadGamesTests() {
     for (int day = 25; day <= 31; ++day) CHECK(!date(("07" + std::to_string(day)).c_str()).empty());
     for (int day = 10; day <= 31; ++day) CHECK(!date(("08" + std::to_string(day)).c_str()).empty());
     CHECK_EQ(SummerDate::lettersOf("0808", SummerDate::Kind::Black).size(), size_t{2});
+
+    // The questions' answers stand side by side on the screen, and each has a value of its own.
+    for (const PictureQuestion::Rules& rules : {PictureQuestion::prologue(), PictureQuestion::umi()}) {
+        CHECK(!rules.answers[0].empty());
+        for (const auto& row : rules.answers)
+            for (size_t i = 0; i < row.size(); ++i) {
+                CHECK(row[i].x >= 0 && row[i].x + row[i].width <= 1920);
+                if (i > 0) CHECK(row[i].x >= row[i - 1].x + row[i - 1].width && row[i].value != row[i - 1].value);
+            }
+    }
 
     // The system menu of both: the lit look of an icon is the row above (LOOPERS) or below (Summer Pockets), never outside the picture.
     for (const auto game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
