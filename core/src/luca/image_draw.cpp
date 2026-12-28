@@ -10,6 +10,7 @@
 #include "image_shape.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_layer.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/task.hpp"
@@ -637,6 +638,7 @@ void Image::prepareDraw() {
     if (TextureRef* t = movie(0); t && !services().textures->update(*t)) return drop();  // it has ended
     if (TextureRef* t = extra != 0 ? movie(firstPart) : nullptr) services().textures->update(*t);
     if (TextureRef* t = extra2 != 0 ? movie(firstPart + 1) : nullptr) services().textures->update(*t);
+    if (own) return own->prepare();  // neither mask nor parts: LITBUS_WIN32.exe 0x45cbc0
     PictureEffects* fx = world_.effects;
     if (!fx) return;
     EffectPicture m;

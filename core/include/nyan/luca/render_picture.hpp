@@ -36,6 +36,8 @@ public:
     void resize(int width, int height);
     int width() const { return target_.width; }
     int height() const { return target_.height; }
+    // The depth state a pass into it starts with (RenderTarget::depth).
+    void setDepth(int state) { target_.depth = state; }
 
     // Drawing goes into it from here on; it starts transparent black. `reset`: its picture side goes back to what it was made
     // with: at 0, 0, whole, white, opaque, not scaled or turned. Kanon.exe 0x140287f10, CARTAGRA.exe 0x1402eafb0.

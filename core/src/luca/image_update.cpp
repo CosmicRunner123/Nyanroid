@@ -286,7 +286,10 @@ bool Image::moving() const {
     for (const Arc& each : arc) {
         if (each.frames != 0 && !each.forEver && !each.keep) return true;
     }
-    if (shakesWaited() || (scale.frames != 0.0f && scale.keep == 0) || scale.quake != 0.0f) return true;
+    // LITBUS_WIN32.exe 0x462710 waits for a picture's timed shakes, never for its quakes.
+    const auto timed = [](const Shake& each) { return each.state == Shake::Timed; };
+    if (world_.rules.early ? timed(shake[0]) || timed(shake[1]) : shakesWaited()) return true;
+    if ((scale.frames != 0.0f && scale.keep == 0) || scale.quake != 0.0f) return true;
     if (path.state == SplinePath::Once || shake[0].dying || shake[1].dying) return true;
     // A movie that plays once, or one that lies behind the picture as its second part.
     if (!texture) return false;
