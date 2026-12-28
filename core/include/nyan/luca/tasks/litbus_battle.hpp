@@ -18,7 +18,7 @@
 
 namespace nyan::luca {
 
-class LitbusBattle final : public LitbusEffect, public LitbusNames {
+class LitbusBattle final : public LitbusEffect {
 public:
     explicit LitbusBattle(Engine& engine);
 
@@ -39,10 +39,8 @@ public:
     void resetFields() override;
     bool rebuild() override;
 
-    // LitbusNames
-    std::u16string itemName(int item, int language) const override;
-    int itemColour(int item) const override;
-    std::u16string titleOf(int person, int language) const override;
+    // A person's title, both parts. 0x57b5e0.
+    std::u16string titleOf(int person, int language) const;
 
 private:
     enum Side : int { kLeft = 0, kRight = 1 };

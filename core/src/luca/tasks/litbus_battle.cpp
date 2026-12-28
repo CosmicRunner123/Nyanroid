@@ -62,17 +62,6 @@ std::u16string LitbusBattle::wideAt(uint32_t table, int index) const {
     return wide(engine_.exe->u32(table + 4 * static_cast<uint32_t>(index)));
 }
 
-// ---- LitbusNames: the popups ask for them, whether the page is open or not
-
-std::u16string LitbusBattle::itemName(int item, int language) const {
-    const BattleWords::Thing* const thing = script().commands().battleWords.thing(item);
-    return thing ? thing->name[static_cast<size_t>(language)] : std::u16string();
-}
-
-int LitbusBattle::itemColour(int item) const {
-    const BattleWords::Thing* const thing = script().commands().battleWords.thing(item);
-    return thing ? thing->icon : 0;
-}
 
 // 0x57b5e0, with " " or whatever stands at 0x7685f8 between the two words in English.
 std::u16string LitbusBattle::titleOf(int person, int language) const {
