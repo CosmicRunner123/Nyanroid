@@ -40,8 +40,8 @@ public:
     virtual void party(Context& /*context*/, int32_t /*first*/, int32_t /*second*/, int32_t /*third*/) {}
     // A look ahead comes to a PT (0x59b010). True: the walk ends here, but for the first value 20.
     virtual bool partyAhead(Context& /*walker*/, int32_t first, int32_t /*second*/, int32_t /*third*/) { return first != 20; }
-    // GMFUNC: H function (0x515190).
-    virtual void smallGame(Context& /*context*/) {}
+    // GMFUNC: H function (0x515190): the rules of the match (litbus_match_rules.hpp).
+    virtual void smallGame(Engine& engine, Context& context);
     // LBFUNC: H function (0x515190).
     virtual void baseball(Context& /*context*/) {}
 };
