@@ -89,6 +89,7 @@ public:
     void main() override;         // 0x560d00
     void draw(DrawStep step) override;  // 0x561df0
     void onEnd() override;              // 0x561e60
+    void resetFields() override;        // the pictures are gone: prepareDraw() of the next time comes before they are there again
 
     // Where a line stands on its page, and how high it is.
     struct Line {

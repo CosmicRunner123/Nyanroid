@@ -84,6 +84,7 @@ public:
     void main() override;                             // 0x558410
     void beforeFibers() override { wholeKey(); }      // 0x54a140
     void draw(DrawStep step) override;                // 0x558ad0
+    void resetFields() override;                      // the noise is gone until main() has it again
 
 private:
     ImageList list_;

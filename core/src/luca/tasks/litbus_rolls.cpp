@@ -411,6 +411,12 @@ void LitbusLineRoll::onEnd() {
     giveBack();
 }
 
+void LitbusLineRoll::resetFields() {
+    pages_.clear();
+    mark_ = nullptr;
+    slots_ = {};
+}
+
 void LitbusLineRoll::prepareDraw() {
     if (mark_ && mark_->stateNow() != -1) {
         turnTo(*mark_, turn_, mark_->canvasWidth() / 2, mark_->canvasHeight() / 2);
