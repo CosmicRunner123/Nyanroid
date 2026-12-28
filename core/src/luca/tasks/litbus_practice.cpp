@@ -516,7 +516,7 @@ void LitbusPractice::menuFrame() {
         case kAsks:
             if (!runsOut()) return;
             paused_ = true;
-            engine_.dialog().ask(Dialog::kQuestion, {utf8ToUtf16(engine_.exe->wideString(kAskToEnd)), utf8ToUtf16(engine_.exe->wideString(kAskToEndEnglish)), {}});
+            engine_.dialog().ask(Dialog::kQuestion, {utf8ToUtf16(engine_.exe->string(kAskToEnd)), utf8ToUtf16(engine_.exe->string(kAskToEndEnglish)), {}});
             state_ = kAsked;
             return;
         case kAsked: {
