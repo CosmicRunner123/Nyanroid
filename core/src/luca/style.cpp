@@ -14,6 +14,15 @@ constexpr std::array<uint32_t, 20> kBright{
     0xff46ffff, 0xff58ffd4, 0xff6affa9, 0xff7cff7d, 0xff8eff52, 0xffbafc5e, 0xffdceb62, 0xfffad867, 0xffffbc62, 0xffffb181,
     0xffffa89d, 0xffff9fb9, 0xffff96d5, 0xfff690ff, 0xffd18fff, 0xffad8dff, 0xff8e8eff, 0xff7caaff, 0xff6ac7ff, 0xff58e3ff};
 
+// LITBUS_WIN32.exe 0x513180 mixes its colours itself, each the brightest of its hue; these came out of that function. Lists 0 and 1, and
+// list 2.
+constexpr std::array<uint32_t, 20> kLitbusLight{
+    0xff50ffff, 0xff62ffe3, 0xff74ffc7, 0xff86ffaa, 0xff98ff8e, 0xffc0ff96, 0xffdff495, 0xfffbe492, 0xffffc382, 0xffffb89e,
+    0xffffafb6, 0xffffa6cf, 0xffffa4e7, 0xffee94ff, 0xffce92ff, 0xffae91ff, 0xff9898ff, 0xff86b2ff, 0xff74ccff, 0xff62e5ff};
+constexpr std::array<uint32_t, 20> kLitbusStrong{
+    0xff46ffff, 0xff58ffd4, 0xff6affa9, 0xff7cff7d, 0xff8eff52, 0xffb8ff59, 0xffd9f45b, 0xfff8e45c, 0xffffc355, 0xffffb577,
+    0xffffaa97, 0xffff9eb6, 0xffff92d5, 0xfff28cff, 0xffca89ff, 0xffa585ff, 0xff8c8cff, 0xff7ba9ff, 0xff69c6ff, 0xff58e2ff};
+
 // Kanon.exe 0x1402f3070: (byte * 80) / 100 for each of the three, the alpha stays.
 constexpr uint32_t atEighty(uint32_t color) {
     uint32_t out = color & 0xff000000u;
@@ -139,6 +148,7 @@ Style styleFor(LucaGame game) {
         s.readColors[set] = kBright;
         std::transform(kBright.begin(), kBright.end(), s.readColors[set + 3].begin(), atEighty);
     }
+    if (game == LucaGame::LittleBusters) s.readColors = {kLitbusLight, kLitbusLight, kLitbusStrong};  // it has three
     return s;
 }
 

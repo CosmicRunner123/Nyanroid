@@ -8,6 +8,7 @@
 #include "nyan/luca/config_file.hpp"
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/font_store.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/early_message_look.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -44,6 +45,14 @@ void parts() {
         CHECK(text <= before && text <= alpha);
         before = text;
     }
+
+    // The colours of a text read before are its own; another game keeps its list.
+    const Style style = styleFor(LucaGame::LittleBusters);
+    CHECK_EQ(style.readColor(0), 0xff50ffffu);
+    CHECK_EQ(style.readColor(7), 0xfffbe492u);
+    CHECK_EQ(style.readColor(7, 2), 0xfff8e45cu);
+    CHECK_EQ(style.readColor(20), 0xff50ffffu);
+    CHECK_EQ(styleFor(LucaGame::Kanon).readColor(7), 0xfffad867u);
 
     CHECK_EQ(early_window::swipeStepMs(0.0f), 700.0f);
     CHECK(std::fabs(early_window::swipeStepMs(1.0f)) < 0.001f);
