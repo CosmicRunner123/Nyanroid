@@ -449,6 +449,7 @@ void movieNumbers() {
     CHECK(movieRulesFor(LucaGame::Cartagra).rate == MovieRateRule::FrameDuration);
     CHECK(movieRulesFor(LucaGame::Lunaria).rate == MovieRateRule::FrameDuration);
     CHECK(movieRulesFor(LucaGame::Air).rate == MovieRateRule::FrameDuration);
+    CHECK(movieRulesFor(LucaGame::LittleBusters).early && !movieRulesFor(LucaGame::Kanon).early);
     // No movie: nothing opens, and a player without one is over at once.
     class Text final : public RandomAccessFile {
     public:
