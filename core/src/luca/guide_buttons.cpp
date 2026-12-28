@@ -207,6 +207,8 @@ GuideStyle guideStyleFor(LucaGame game) {
             s.size = {40, 40, 40};
             s.box = {0xffffffff, 0xffa0bebe};  // guess: that it is so on every page but the system menu, which sets its own
             s.text = 0xff000000;
+            s.greyBox = {0x50ffffff, 0x50a0bebe};  // guess: as faint as in all exes that can be read
+            s.greyText = {0x50000000, 0x50000000, 0};
             break;
         case LucaGame::Loopers:  // (guess: as LUNARiA.exe, the exe next in age made for 1920 x 1080; not checked in LOOPERS.exe)
         case LucaGame::Lunaria:

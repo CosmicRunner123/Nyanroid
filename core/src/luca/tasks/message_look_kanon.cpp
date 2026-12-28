@@ -446,7 +446,8 @@ void PlateMessageLook::drawSign(int alpha, bool ends) {
 void PlateMessageLook::drawTurning(int alpha) {
     turning_.setPlace(at_.signX, at_.signY);
     turning_.setPlace2(at_.signHalf, at_.signHalf);
-    turning_.centreX[0] = turning_.centreY[0] = static_cast<float>(at_.signHalf);
+    // (Kanon.exe has one centre; where there is one for each language it is the current one's.)
+    turning_.centreX[turning_.centreIndex()] = turning_.centreY[turning_.centreIndex()] = static_cast<float>(at_.signHalf);
     if (rules_.signTurns) {
         const int since = static_cast<int>(engine_.clock->counter() - win_.signSince) % 0x168;
         turning_.turn[2].angle = static_cast<float>(static_cast<int>(((static_cast<float>(since) / 360.0f) * 360.0f) / 15.0f)) * 15.0f + 1.5f;

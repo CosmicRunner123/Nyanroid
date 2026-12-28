@@ -60,7 +60,7 @@ std::vector<OptionsTabRows> summerPocketsTabs() {
                {{0x6fa1f8, 0x6fa230, 0x6fa220}}, {},
               {{{0x6fa1c8, 0x6fa1f0, 0x6fa1c8}}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {{0x6fa1e8,
                0x6fa214, 0x6fa1e8}}}},
-             {M::Choices, &Options::readTexts, -1, {44, 42, 1.0f, -3}, {40, 40}, 3, 1, true, false, false, {{0x6fa2b0,
+             {M::Choices, &Options::readTexts, -1, {44, 36, 1.0f, -2}, {40, 40}, 3, 1, true, false, false, {{0x6fa2b0,
                0x6fa300, 0x6fa2e0}}, {{0, 0x6fa2c8, 0}},
               {{{0x6fa248, 0x6f7728, 0x6fa244}}, {{0x6fa268, 0x6fa258, 0x6fa290}}, {{0x6fa280, 0x6fa2a8, 0x6fa2a4}}}},
              {M::Steps, &Options::readColour, -1, {44, 44}, {35, 35}, 20, 1, false, true, false, {{0x6fa340, 0x6fa360,
