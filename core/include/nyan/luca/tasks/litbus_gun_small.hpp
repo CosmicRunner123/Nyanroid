@@ -1,21 +1,20 @@
 #pragma once
 
-// The three small ones among the gun fights of LITBUS_WIN32.exe (tasks/litbus_guns.hpp), whose addresses these are where no name
-// stands: the clock is explained, and two fights that are only heard.
+// The two small ones among the gun fights of LITBUS_WIN32.exe (tasks/litbus_guns.hpp), whose addresses these are where no name
+// stands: the clock is explained, and a fight that is only heard.
 
 #include "nyan/luca/random.hpp"
 #include "nyan/luca/tasks/litbus_guns.hpp"
 
 namespace nyan::luca {
 
-// When the shots of a fight that is only heard fall, and what else is heard then; for both of them and for the tests.
+// When the shots of a fight that is only heard fall, and what else is heard then; for the tests.
 namespace gun_noise {
 
 constexpr int kModes = 4;  // three guns and what sounds like a slower one; 2 = no shots
 int shots(int mode);       // 0x7b9e60
 int hitChance(int mode);   // 0x7b9f80: how often of 100 something is hit, too
-int waitOfAny(RandomGenerator& random);             // the one, 0x5f5077: how it shoots changes from shot to shot
-int waitOf(int mode, int before, RandomGenerator& random);  // the other, 0x5f5dba: each mode has its own; else as it was
+int waitOf(int mode, int before, RandomGenerator& random);  // 0x5f5dba; no such mode: as it was
 
 }  // namespace gun_noise
 
@@ -51,27 +50,10 @@ private:
     int64_t since_ = 0;       // +0xb28
 };
 
-// class cMgGsE, 0x1055510: TASK n, i16 mode. Shots are heard for a while, and the script waits until all is still.
-class LitbusGunNoise final : public LitbusEffect {
-public:
-    explicit LitbusGunNoise(Engine& engine);
+// (`_TASK` names a sixth fight, cMgGsE at 0x1055510, too. The exe has the class but makes it known to nobody: 0x513d40 leaves it out,
+// 0x485ff0 finds no task of that name, and TASK goes on without a sound, 0x48de6e.)
 
-    void listFiles(FileList& list) override;       // slot 24, 0x5f4ab0
-    void startFromScript(ScriptVm& vm) override;   // slot 31, 0x5f4ce0
-    void scriptCommand(ScriptVm& walker) override; // slot 60, 0x5f4d60
-
-protected:
-    void main() override;     // slot 10, 0x5f4ec0
-    void onStart() override;  // slot 12, 0x5f4e90
-
-private:
-    static void chooseFiles(FileList& list, int mode);  // 0x5f4ac0
-    RandomGenerator random_;  // +0xb10
-    int mode_ = 0;            // +0x14d8
-    int shots_ = 0;           // +0x14e4
-};
-
-// class cMgGsN, 0x1057600: TASK n, i16 mode, i16, i16 result. The same with the end of a fight behind it: the big words, the place on
+// class cMgGsN, 0x1057600: TASK n, i16 mode, i16, i16 result. Shots are heard, then the big words come, the place on
 // the map is cleared, and the variable `result` says that the player has won.
 class LitbusGunBehindScene final : public LitbusGuns {
 public:

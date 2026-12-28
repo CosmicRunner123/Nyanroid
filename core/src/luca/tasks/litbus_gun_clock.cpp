@@ -20,7 +20,8 @@ namespace nyan::luca {
 namespace {
 
 constexpr float kPi = 3.14159274f;
-constexpr float kMiddleX = 640.0f, kMiddleY = 320.0f;  // the clock's
+constexpr float kMiddleX = 640.0f;  // the clock's
+using gun_clock::kMiddleY;
 
 float real(int value) { return static_cast<float>(value); }
 size_t at(int index) { return static_cast<size_t>(index); }
@@ -66,10 +67,10 @@ constexpr std::array<Image::ListPart, 15> kBreakParts = [] {
 
 namespace gun_clock {
 
-Aim aimAt(float x, float y) {
+Aim aimAt(float x, float y, float middleY) {
     Aim aim;
     aim.dx = x - kMiddleX;
-    aim.dy = y - kMiddleY;
+    aim.dy = y - middleY;
     float down = aim.dy;
     if (0.0f > down) down *= 2.0f;
     if (down > 0.0f) down *= 1.5f;

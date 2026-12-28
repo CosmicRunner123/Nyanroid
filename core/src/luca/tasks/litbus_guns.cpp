@@ -128,6 +128,29 @@ constexpr std::array<Image::ListPart, 5> kHurtParts{{{43, 43, 0, 0, 85, 85}, {70
 const std::array<std::array<int, 6>, 6> kFallenCuts{{{26, -70, 272, 720, 54, 24}, {38, -98, 326, 720, 78, 32}, {52, -140, 404, 720, 108, 46},
                                                      {74, -196, 244, 762, 152, 64}, {100, -266, 244, 826, 204, 86}, {130, -352, 244, 912, 268, 112}}};
 
+bool shotMeets(const ShotTarget& target, std::span<const uint8_t> pixels, float aimX, float aimY, bool edgesOnly) {
+    const int first = target.sourceY * target.sheetWidth + target.sourceX;
+    const auto shows = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= target.width || y >= target.height) return false;
+        if (edgesOnly) return true;
+        const size_t strength = static_cast<size_t>(first + y * target.sheetWidth + x) * 4 + 3;
+        return strength < pixels.size() && pixels[strength] != 0;
+    };
+    const float back = (target.angle * -kPi) / 180.0f, c = static_cast<float>(std::cos(static_cast<double>(back))), s = sine(back);
+    const int lastX = static_cast<int>(aimX + 2.0f), lastY = static_cast<int>(aimY + 2.0f);
+    for (int y = static_cast<int>(aimY - 2.0f); y <= lastY; ++y) {
+        for (int x = static_cast<int>(aimX - 2.0f); x <= lastX; ++x) {
+            if (target.angle == 0.0f) {
+                if (shows(x - target.left, y - target.top)) return true;
+                continue;
+            }
+            const float dx = real(x - target.left) - target.centreX, dy = real(y - target.top) - target.centreY;
+            if (shows(static_cast<int>((c * dx - s * dy) + target.centreX), static_cast<int>((s * dx + c * dy) + target.centreY))) return true;
+        }
+    }
+    return false;
+}
+
 int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& random) {
     int column = 0;
     const auto pair = [&](int first) { return random.next() % 2 + first; };
@@ -542,6 +565,12 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
 }
 
 void LitbusGuns::playShot(Image& image) const { playList(image, kFlashKeys.data(), kFlashParts.data()); }
+
+ShotTarget LitbusGuns::shotAt(const Image& image, float angle) {
+    return {static_cast<int>(image.place[2].x.value() + image.place[0].x.value()), static_cast<int>(image.place[2].y.value() + image.place[0].y.value()),
+            static_cast<int>(image.width), static_cast<int>(image.height), static_cast<int>(image.sourceX), static_cast<int>(image.sourceY),
+            image.canvasWidth(), angle, image.turn[2].centreX, image.turn[2].centreY};
+}
 
 void LitbusGuns::cutOut(Image& image, const std::array<int, 6>& cut) {
     image.setCentre(real(cut[0]), real(cut[1]));

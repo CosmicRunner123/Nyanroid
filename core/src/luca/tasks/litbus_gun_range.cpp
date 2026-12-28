@@ -260,6 +260,7 @@ void LitbusGunRange::chooseFiles(FileList& list, int mode, Context& context) {
 
 void LitbusGunRange::onStart() {
     begin();
+    clearMarks();  // 0x5ecc3e: all of them, not only the mode as at the clock
     chance_.seed(seedNow());
     coming_ = 2;
     sinceRest_ = 0;
@@ -500,34 +501,12 @@ void LitbusGunRange::moveTargets() {
 }
 
 int LitbusGunRange::targetHit() const {
+    if (!pixels_) return -1;
     const bool easier = variable(kEasier) != 0;
-    const auto hits = [&](const Image& image) {
-        const int width = whole(image.width), height = whole(image.height);
-        const int left = whole(image.place[2].x.value() + image.place[0].x.value()), top = whole(image.place[2].y.value() + image.place[0].y.value());
-        const int row = pixels_->header.width, first = whole(image.sourceY) * row + whole(image.sourceX);
-        const auto shows = [&](int x, int y) {
-            if (x < 0 || y < 0 || x >= width || y >= height) return false;
-            if (easier) return true;
-            const size_t pixel = static_cast<size_t>(first + y * row + x) * 4 + 3;
-            return pixel < pixels_->pixels.size() && pixels_->pixels[pixel] != 0;
-        };
-        const float angle = image.turn[2].nowAngle;
-        const float back = (angle * -kPi) / 180.0f, c = cosine(back), s = sine(back);
-        for (int y = whole(aimY_ - 2.0f); y <= whole(aimY_ + 2.0f); ++y) {
-            for (int x = whole(aimX_ - 2.0f); x <= whole(aimX_ + 2.0f); ++x) {
-                if (angle == 0.0f) {
-                    if (shows(x - left, y - top)) return true;
-                    continue;
-                }
-                const float dx = real(x - left) - image.turn[2].nowCentreX, dy = real(y - top) - image.turn[2].nowCentreY;
-                if (shows(whole((c * dx - s * dy) + image.turn[2].nowCentreX), whole(s * dx + c * dy + image.turn[2].nowCentreY))) return true;
-            }
-        }
-        return false;
-    };
     for (int i = 0; i < shownTargets_; ++i) {
         const Target& target = targets_[at(i)];
-        if (target.state == Up && target.image->stateNow() != -1 && target.image->visible && target.image->texture && hits(*target.image)) return i;
+        if (!isThere(*target.image) || target.state != Up || !target.image->texture) continue;
+        if (shotMeets(shotAt(*target.image, target.image->turn[2].nowAngle), pixels_->pixels, aimX_, aimY_, easier)) return i;
     }
     return -1;
 }
@@ -648,7 +627,7 @@ bool LitbusGunRange::onContinue() {
         case 3:
             if (stateOf(black_) == Fader<int>::Rising) return true;
             forgetSpoken();
-            tint_.fall(-1);
+            tint_.leave(-1);  // 0x5ef246
             lifeFrame_->visible = lifeBar_->visible = false;
             playSound(0x31343);
             until_ = milliseconds() + 300;
@@ -699,7 +678,7 @@ bool LitbusGunRange::onContinue() {
             run_ = 103;
             return true;
         case 103:
-            black_.fall(0);
+            black_.leave(0);  // 0x5f05e8
             if (mode_ != 0) {
                 if (variable(kLife) != 0) {
                     clearCell();

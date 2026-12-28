@@ -289,7 +289,6 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusGunRange>{}, "task::MgGs2");
         own(std::type_identity<LitbusGunDuel>{}, "task::MgGsTK");
         own(std::type_identity<LitbusGunLesson>{}, "task::MgGsT");
-        own(std::type_identity<LitbusGunNoise>{}, "task::MgGsE");
         own(std::type_identity<LitbusGunBehindScene>{}, "task::MgGsN");
         // The batting practice; the script asks for it with commands of its own.
         set.script->commands().games->practice = own(std::type_identity<LitbusPractice>{}, "task::Pt");
