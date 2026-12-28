@@ -22,6 +22,7 @@ public:
     void onStart() override;             // 0x592510
     bool onOpen() override;              // 0x592560
     bool onContinue() override;          // 0x593250
+    bool onClose() override { goOn(); return false; }  // 0x554120
     void draw(DrawStep step) override;   // 0x594530
     void writeState(Bytes& out) override;       // 0x5946c0
     void readState(ByteReader& in) override;    // 0x5947b0
