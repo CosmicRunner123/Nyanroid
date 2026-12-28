@@ -295,6 +295,42 @@ void fullQuakeTest() {
     CHECK_EQ(zoom.quake, 0.0f);  // (as often again while it dies away: 0x4856b3)
 }
 
+// Who hears the keys in the maze of LITBUS_WIN32.exe: not the story under it (0x5d72ca); and Up belongs to the cursor of the question
+// at its end, though it opens the log elsewhere (0x5deba6).
+void mazeKeysTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    std::vector<std::string> names = MadePlay(game)->gameTaskNames();
+    Out table;
+    for (const std::string& name : names) table.nul(name);
+    game.tables["_task"] = table.data;
+    for (const char* name : {"task::Lb", "task::LbGameOver"}) {
+        const auto at = std::find(names.begin(), names.end(), name);
+        CHECK(at != names.end());
+        Assembler s(game.dialect);
+        s.picture(0, 0, 700);
+        s.draw(4);
+        s.message("Before it.");
+        s.add(Op::TASK, Out().i16(static_cast<int>(at - names.begin()) + 1).i16(0));
+        s.message("After it.");
+        s.end();
+        game.script(name + 6, s);
+    }
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("Lb")) && play.goOn());
+    auto* const maze = dynamic_cast<luca::FiberTask*>(play->findTask("task::Lb"));
+    CHECK(maze && play.until([&] { return maze->startedWithParents(); }));
+    play.frames(5);
+    CHECK(maze->takesInput && maze->hasFocus() && !play->script().hasFocus());
+
+    CHECK(play.toTitle() && play.play(game.number("LbGameOver")) && play.goOn());
+    const luca::Dialog& question = play->dialog2();
+    CHECK(play.until([&] { return question.startedWithParents() && question.hasFocus(); }));
+    play.press(Key::Up, 30);
+    CHECK(!play->messageLog().startedWithParents());
+    CHECK(question.startedWithParents() && question.answer < 0);
+    CHECK(play.toTitle());
+}
+
 // The batting practice: left for the title, begun again, its device lost, its language changed, its menu opened and closed. (The made-up
 // exe has none of the films the figures show later on, so it isn't played to its end here.)
 void practice() {
@@ -356,6 +392,7 @@ void gameTaskTests() {
         goBackFromLogTest();
         pictureLeavesTest();
         fullQuakeTest();
+        mazeKeysTest();
         practice();
     }
     for (const LucaGame which : madeGames) {
