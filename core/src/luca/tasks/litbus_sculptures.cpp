@@ -345,6 +345,7 @@ void LitbusSculptures::title() {
 // ---- the game
 
 void LitbusSculptures::main() {
+    script().marks.swipe = 0;  // 0x58be5b
     openPictures();
     title();
     Fiber::yield();  // 0x58c7d0: the loop for the press was left in its middle ([+0x9c0] stays), so the next one waits a frame
