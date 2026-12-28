@@ -443,6 +443,26 @@ void early() {
     CHECK(!s.layer->asked.arc[0].forEver);
     s.layer->askEndlessArc(257, 0, 90, 5.0f, 5.0f, 0);
     CHECK(s.layer->asked.arc[0].forEver);
+
+    // 0x464d00, 0x44fe70: after its DRAW nothing is asked any more, so a text opens no scene; neither a moving scissor nor
+    // the layer a picture is asked into counts.
+    s.layer->apply();
+    CHECK(!s.layer->anythingAsked());
+    CHECK_EQ(s.layer->scissor[2], 0);
+    s.layer->asked.alphaNow = 100;
+    CHECK(s.layer->anythingAsked());
+    i.apply();
+    i.clearAsked();
+    CHECK(!i.anythingAsked());
+    i.asked.layer = 2;
+    CHECK(!i.anythingAsked());
+    i.asked.alphaNow = 100;
+    CHECK(i.anythingAsked());
+    // In Kanon.exe (0x14010d0e0) the layer does count.
+    Stage k;
+    k.image->clearAsked();
+    k.image->asked.layer = 2;
+    CHECK(k.image->anythingAsked());
 }
 
 }  // namespace
