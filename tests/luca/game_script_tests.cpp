@@ -68,7 +68,7 @@ void negativeTests(LucaGame which) {
 void voiceAheadTests(LucaGame which) {
     Scene s(which);
     if (s.game.dialect.command(Op::VOICE) < 0) return;
-    s.game.files["files/voice/VOICE.PAK"] = madeRow(1, 40010, madeSound(1000));
+    s.game.files[which == LucaGame::LittleBusters ? "files/VOICE0.PAK" : "files/voice/VOICE.PAK"] = madeRow(1, 40010, madeSound(1000));
     s.code.message("Before.");
     s.code.add(Op::VOICE, Out().i16(3));
     s.code.wait(600);
@@ -104,6 +104,7 @@ void vibrationTests(LucaGame which) {
 
 // STOP ends the quaking of a layer's scale, with what the pad had of it.
 void stopTests(LucaGame which) {
+    if (which == LucaGame::LittleBusters) return;  // its layers have no quaking scale
     Scene s(which);
     s.code.message("Before.");
     s.begin();

@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/options_rows.hpp"
 #include "nyan/luca/loader.hpp"
@@ -521,7 +522,7 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     files[images + "PARTS.PAK"] = madeRow(kParts, 65535 - kParts, picture, parts, early ? "" : "PARTS/");
     files["files/SYSSE.PAK"] = early ? madeRow(1, 15, madeSound(200)) : madeRow(0, 100, madeSound(200));
     files[early ? "files/MUSIC.PAK" : "files/music/MUSIC.PAK"] = madeRow(100001, 99, madeSound(20000));
-    files[early ? "files/SE.PAK" : "files/se/SE.PAK"] = madeRow(200001, 99, madeSound(500));
+    files[early ? "files/SE.PAK" : "files/se/SE.PAK"] = madeRow(200001, early ? 1999 : 99, madeSound(500));
     files[early ? "files/VOICE0.PAK" : "files/voice/VOICE.PAK"] = madeRow(1, 999, madeSound(1000));
     if (early) files["system.cnf"] = {'/', '/', '\n'};  // everything as the exe has it
     files["files/movie/film.webm"] = madeFilm(20);
@@ -589,7 +590,12 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         case LucaGame::LittleBusters: texts(0x794d00, 0x797000), texts(0x79a700, 0x79a800), texts(0x79b300, 0x79b380); break;
         default: break;
     }
-    if (early) return;
+    if (early) {
+        // The rooms of its maze have no walls of their own: each list ends at once.
+        for (const auto& lists : {luca::little_busters::kMazeRoomOpenings, luca::little_busters::kMazeRoomWalls})
+            for (int i = 0; i < 4; ++i) exe[lists[i]] = Out().f32(-999.0f).data;
+        return;
+    }
     // The options' texts (options_rows.cpp): a choice without one can't be chosen.
     const auto words = [&](const luca::OptionWords& of) {
         for (const uint32_t at : of.at) {
@@ -884,6 +890,12 @@ bool MadePlay::toTitle() {
 bool MadePlay::newGame() {
     int turn = 0;
     const bool begun = until([&] {
+        if (engine->game == LucaGame::LittleBusters) {  // no list: the leftmost of its buttons
+            hold(Key::Left, turn % 60 < 3);
+            hold(Key::Decide, turn % 60 >= 30 && turn % 60 < 33);
+            ++turn;
+            return open(engine->script());
+        }
         const luca::ItemSelect& list = engine->titleMenu().list;
         const luca::ItemSelect::Page* page = list.pages.empty() ? nullptr : list.pages[static_cast<size_t>(std::max(list.page, 0))].get();
         const bool scenarios = engine->game == LucaGame::Air && open(engine->scenarioSelect());  // the first entry's page
@@ -893,8 +905,7 @@ bool MadePlay::newGame() {
         ++turn;
         return open(engine->script());
     });
-    hold(Key::Down, false);
-    hold(Key::Decide, false);
+    for (const Key key : {Key::Down, Key::Left, Key::Decide}) hold(key, false);
     return begun && messageShown();
 }
 

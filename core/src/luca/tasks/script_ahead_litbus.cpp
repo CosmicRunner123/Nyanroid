@@ -21,7 +21,7 @@ bool is(int command, Op op) { return command == static_cast<int>(op); }
 bool endsLooks(int command) { return is(command, Op::BATTLE) || is(command, Op::PT) || is(command, Op::GM); }
 
 constexpr int kDemoEnd = 998;
-constexpr std::array<int, 2> kChoicePictures = {0x314fb, 0x314fd};
+constexpr std::array<int, 2> kChoiceSounds = {0x314fb, 0x314fd};  // SelectWin's: it ticks; the time is over
 
 }  // namespace
 
@@ -54,7 +54,7 @@ bool Script::earlyAskForCommand(Context& walker) {
     OperandReader& in = walker.operands();
     switch (static_cast<Op>(walker.command())) {
         case Op::SELECT:
-            for (const int picture : kChoicePictures) loader.queue(FileKind::Images, picture);
+            for (const int sound : kChoiceSounds) loader.queue(FileKind::Effects, sound);
             return true;
         case Op::KOEP: {
             in.i16();
