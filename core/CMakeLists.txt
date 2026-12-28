@@ -267,6 +267,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/lunaria_end_roll.cpp
   src/luca/tasks/moji.cpp
   src/luca/tasks/moji000.cpp
+  src/luca/tasks/litbus_dialogs.cpp
   src/luca/tasks/litbus_effect.cpp
   src/luca/tasks/litbus_notices.cpp
   src/luca/tasks/litbus_layers.cpp
