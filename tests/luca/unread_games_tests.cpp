@@ -1,11 +1,15 @@
 // The parts made for LOOPERS and Summer Pockets REFLECTION BLUE, whose code can't be read: what holds the guesses together.
 
+#include <algorithm>
 #include <set>
 #include <string>
 
 #include "check.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/font_store.hpp"
+#include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/options_rows.hpp"
 #include "nyan/luca/screen_records.hpp"
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/extra_look.hpp"
@@ -109,6 +113,29 @@ void unreadGamesTests() {
     for (size_t l = 0; l < 3; ++l) {
         CHECK(window.windowY[l] >= 815);
         CHECK(window.windowY[l] + 3 * window.textSize[l] + 2 * window.lineSpacing[l] <= 1053);
+    }
+
+    // Summer Pockets' message window is LUNARiA's, number by number, and so are its characters' places, for which the fonts are read
+    // one pixel within their cells.
+    const Style summerWindow = styleFor(LucaGame::SummerPocketsRB), lunariaWindow = styleFor(LucaGame::Lunaria);
+    CHECK(summerWindow.windowX == lunariaWindow.windowX && summerWindow.windowY == lunariaWindow.windowY);
+    CHECK(summerWindow.lineSpacing == lunariaWindow.lineSpacing && summerWindow.nameFromBottom == lunariaWindow.nameFromBottom);
+    CHECK(summerWindow.windowTop == lunariaWindow.windowTop);
+    CHECK(textDrawRulesFor(LucaGame::SummerPocketsRB).innerCell && !textDrawRulesFor(LucaGame::Lunaria).innerCell);
+
+    // The rows of hints: black on light plates in Summer Pockets, and what can't be used keeps its colours and is fainter.
+    const GuideStyle hints = guideStyleFor(LucaGame::SummerPocketsRB);
+    CHECK_EQ(hints.text, 0xff000000u);
+    for (size_t i = 0; i < 2; ++i) {
+        CHECK_EQ(hints.greyBox[i] & 0xffffff, hints.box[i] & 0xffffff);
+        CHECK_EQ(hints.greyBox[i] >> 24, 0x50u);
+    }
+    CHECK_EQ(hints.greyText[0], 0x50000000u);
+
+    // Its options have a row for the speed of skipping, on the first page and nowhere else.
+    for (const OptionsTabRows& tab : optionsTabsFor(LucaGame::SummerPocketsRB)) {
+        const auto speed = [](const OptionRow& row) { return row.setting == &Options::skipSpeed; };
+        CHECK_EQ(std::count_if(tab.rows.begin(), tab.rows.end(), speed), tab.tab == OptionsTab::Basic ? 1 : 0);
     }
 }
 

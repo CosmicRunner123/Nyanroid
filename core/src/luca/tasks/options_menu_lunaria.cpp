@@ -109,10 +109,11 @@ void optionsMenuRulesOfSummerPockets(OptionsMenuRules& r) {
                     {229, 172, 173, 150, 150, 150, 149, 151, 145}}};
     r.turnCut = {ItemCut{425, 8, 46, 118}, ItemCut{493, 8, 46, 118}};
     r.turnCutOver = {ItemCut{425, 136, 46, 118}, ItemCut{493, 136, 46, 118}};
+    r.turnBackX = 11, r.turnOnX = 1867, r.turnY = 505, r.turnRestAlpha = 97;  // fitted: a PC screenshot
     r.basic[0].text = at(0x6f8f60, 0x6f8eb0, 0x6f90d0);
     r.basic[2].text = at(0x6f9030, 0x6f91d0, 0x6f9170);
     r.basic[3].text = at(0x6f92a0, 0x6f9240, 0x6f93d0);
-    r.basic[4].text = {};
+    r.basic[4] = {at(0x6f9330, 0x6f94b0, 0x6f9430), r.basic[3].box};
     r.drag = {at(0x6f9670, 0x6f9620, 0x6f9790), at(0x6f9700, 0x6f9850, 0x6f97f0)};
     r.flickBoth = {at(0x6f9910, 0x6f98a0, 0x6f9a30), at(0x6f99b0, 0x6f9b00, 0x6f9a90)};
     r.flickPoint = {at(0x6f9bc0, 0x6f9b50, 0x6f9cd0), at(0x6f9c60, 0x6f9d70, 0x6f9d28)};
@@ -163,6 +164,7 @@ void OptionsMenu::placeTurnButtonsInMargin() {
     const int y = (height - kSize) / 2;
     turnBackAt_ = {x, y};
     turnOnAt_ = {rows + x + left, y};
+    if (rules.turnOnX != 0) turnBackAt_ = {rules.turnBackX, rules.turnY}, turnOnAt_ = {rules.turnOnX, rules.turnY};
 }
 
 // LUNARiA.exe 0x1402ff2b0: "%s" is the platform's word, "%d" the screen's width. A name without them is taken as it is.

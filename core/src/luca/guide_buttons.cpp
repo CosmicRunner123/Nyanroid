@@ -201,8 +201,16 @@ GuideStyle guideStyleFor(LucaGame game) {
         s.highlightKind = 5;
     };
     switch (game) {
-        case LucaGame::Cartagra:
-        case LucaGame::SummerPocketsRB: large(); break;  // (S: guess, as CARTAGRA.exe; not checked in SummerPocketsRB.exe)
+        case LucaGame::Cartagra: large(); break;
+        case LucaGame::SummerPocketsRB:  // fitted: PC screenshots, English, to the pixel; the rest is CARTAGRA.exe's (guess)
+            large();
+            s.lineHeight = 62;
+            s.size = {40, 40, 40};
+            s.box = {0xffffffff, 0xffa0bebe};  // guess: that it is so on every page but the system menu, which sets its own
+            s.text = 0xff000000;
+            s.greyBox = {0x50ffffff, 0x50a0bebe};  // guess: as faint as in all exes that can be read
+            s.greyText = {0x50000000, 0x50000000, 0};
+            break;
         case LucaGame::Loopers:  // (guess: as LUNARiA.exe, the exe next in age made for 1920 x 1080; not checked in LOOPERS.exe)
         case LucaGame::Lunaria:
             large();
@@ -510,16 +518,16 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
         case LucaGame::Cartagra: english = 0x1404f7600, chinese = 0x1404f9250; break;
         case LucaGame::Lunaria: english = 0x1404850b8, chinese = 0x140486740; break;
         case LucaGame::Air: english = 0x140480228, chinese = 0x1404818b0; break;
-        // TODO: SummerPocketsRB.exe and LOOPERS.exe surely have it, too; where the texts lie is only in the encrypted code.
-        case LucaGame::SummerPocketsRB:
-        case LucaGame::Loopers:
+        // fitted: a PC screenshot shows it for the English one; the same two texts are among its data.
+        case LucaGame::SummerPocketsRB: english = 0x1406e2dc8, chinese = 0x1406e49a0; break;
+        case LucaGame::Loopers: english = 0x140410830; break;  // guess: as in all others; the second text is not in LOOPERS.exe
         case LucaGame::LittleBusters:  // it has no such hook
         case LucaGame::Unknown: return {};
     }
-    return [english = utf16Of(exe.string(english)), chinese = utf16Of(exe.string(chinese))](
+    return [english = utf16Of(exe.string(english)), chinese = chinese != 0 ? utf16Of(exe.string(chinese)) : std::u16string()](
                const GuideButtons& row, const TextFont& font, int language, const Texts& texts, bool& centred) {
         const std::u16string& japanese = texts[at(languageWithText(texts, 0))];
-        const bool isEnglish = language == 1 && japanese == english, isChinese = language == 2 && japanese == chinese;
+        const bool isEnglish = language == 1 && japanese == english, isChinese = language == 2 && !chinese.empty() && japanese == chinese;
         if (!isEnglish && !isChinese) return 0;
         centred = isChinese;
         return row.services_.fonts->width(font, static_cast<float>(row.size_[0]) * row.scale[0], japanese, 0);

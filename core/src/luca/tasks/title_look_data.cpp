@@ -57,7 +57,7 @@ struct DataTitleRules {
 
     std::vector<Placed> back;      // from the lowest up; the first one is the picture MAIN waits for
     int underEntries = 0;          // a band as wide as the screen, at the entries' height; 0 = none
-    uint32_t underLight = 0;       // instead of the band: a rectangle of this colour that fades out at both sides
+    int underAlpha = 255;          // of the band
     int overEntries = 0;           // the same, drawn over them
     int sheet = 0;                 // the entries
     int overSheet = 0;             // the look under the cursor, if it has a sheet of its own
@@ -76,6 +76,7 @@ struct DataTitleRules {
     uint64_t firstScript = 0;      // where the exe has the name of the script a new game begins with
     int arrows = 0;                // 0: entries turn the pages
     Arrow back1, forth;            // to the first page, to the second one
+    int arrowAlpha = 255;
     int music = 0;
     bool whiteIntoScenario = false;
     int coverGoes = 90;            // frames
@@ -126,14 +127,15 @@ DataTitleRules summerPocketsTitleRules() {
     r.back = {
         {25179, 0, -840},
         {25160, 0, 0},  // fitted: the title in the game's own manual. Its place is in the picture's header
-        {60090, 0, 0},  // Data: as large as the screen. guess: that it is the first of the two that is shown
+        // (60090 and 60091, one line at the bottom of the screen: a PC screenshot of the title at rest has neither.)
     };
-    r.underLight = 0x66ffffff;  // fitted: the title in the manual. (The picture that is named for a bar, 60089, looks otherwise.)
+    r.underEntries = 60001;  // Data: as wide as the screen and as high as the entries
+    r.underAlpha = 100;      // fitted: PC screenshot, to the pixel
     r.sheet = 60092;
     r.overSheet = 60094;  // guess: the dark sheet is the look under the cursor
     r.glowSheet = 60095;  // guess: and the white one glows under it, as Kanon.exe's third row does
     r.entryHeight = 76;   // Data: the rows of the sheets
-    r.entriesY = 327;     // fitted, to within 4: a small picture of the title in the game's own manual
+    r.entriesY = 328;     // fitted: PC screenshot, to the pixel
     // fitted: the sheets are as wide as the screen and every row is centred, so an entry stands where it is on the sheet;
     // a cell is the word and half the gap to its neighbours.
     using Cells = std::vector<DataTitleRules::Cell>;
@@ -145,8 +147,8 @@ DataTitleRules summerPocketsTitleRules() {
         return cells;
     };
     r.cells = withExtras({
-        {0, Opens::Scenario, 176, 176, 0, 300}, {0, Opens::SaveLoad, 476, 476, 0, 279}, {0, Opens::Options, 755, 755, 0, 362},
-        {0, Opens::Manual, 1117, 1117, 0, 360}, {0, Opens::Exit, 1477, 1477, 0, 268},
+        {0, Opens::Scenario, 180, 180, 0, 296}, {0, Opens::SaveLoad, 476, 476, 0, 279}, {0, Opens::Options, 755, 755, 0, 362},
+        {0, Opens::Manual, 1117, 1117, 0, 360}, {0, Opens::Exit, 1477, 1477, 0, 263},
     });
     // Data: the sheet has a row where a second story stands in the place of the first, one where a third does, and one with all
     // three. The script behind a new game (its name stands among the title's strings) goes to the second story if variable 6004
@@ -179,9 +181,11 @@ DataTitleRules summerPocketsTitleRules() {
     // the archive is the developers' own menu here.)
     r.firstScript = 0x1406fd928;
     r.arrows = 60088;
-    // fitted: as Kanon.exe's arrows stand to its rows: one at the right end of the first page, one left of the second.
-    r.back1 = {352, 331, {0, 0, 68, 68}, {0, 68, 68, 68}};
-    r.forth = {1745, 331, {68, 0, 68, 68}, {68, 68, 68, 68}};
+    // fitted: PC screenshot, to the pixel, the right one (behind the last entry, as in Kanon.exe) and how strong it is. guess: the
+    // other one, as far from the second page's first entry.
+    r.back1 = {356, 328, {0, 0, 68, 68}, {0, 68, 68, 68}};
+    r.forth = {1740, 328, {68, 0, 68, 68}, {68, 68, 68, 68}};
+    r.arrowAlpha = 229;
     r.music = 100076;  // fitted: the track the archive names as this release's title piece
     r.whiteIntoScenario = true;  // guess: Kanon.exe's, one month older
     return r;
@@ -204,8 +208,7 @@ public:
     void draw() override {
         title_.back.draw();
         if (title_.itemsShown) {
-            if (underEntries_) underEntries_->draw(255);
-            if (rules_.underLight != 0) drawLight();
+            if (underEntries_) underEntries_->draw(rules_.underAlpha);
             if (!title_.list.pages.empty()) title_.list.draw(255);
         }
         title_.front.draw();
@@ -240,7 +243,7 @@ private:
     const DataTitleRules::Further* furtherNow() const;
     std::u16string newGameScript() const;
     void turn(int by);
-    void drawLight();
+    void drawArrow(ItemSelect::Item& button);
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
 
     DataTitleRules rules_;
@@ -385,7 +388,9 @@ void DataTitleLook::layOut() {
             source.value = source.value2 = kUnset;
         }
         list.setTurnButtons(sources);
+        for (ItemSelect::Item& button : list.turnButtons) button.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor&) { drawArrow(one); };
     }
+    list.hoverOnly = 1;  // as in all four exes that can be read; fitted: a PC screenshot of S has no entry lit with the mouse beside them
     list.afterDraw = [this](ItemSelect&) {
         if (overEntries_) overEntries_->draw(255);
     };
@@ -400,13 +405,11 @@ void DataTitleLook::turn(int by) {
     title_.list.start();
 }
 
-// fitted, to within 6: as strong as said between 175 and 1745, nothing beside 25 and 1895, as high as the entries.
-void DataTitleLook::drawLight() {
-    const uint32_t full = rules_.underLight, none = full & 0xffffff;
-    const float y = static_cast<float>(rules_.entriesY), h = static_cast<float>(rules_.entryHeight), right = static_cast<float>(title_.width);
-    engine_.canvas->fillRectAtTask(25.0f, y, 150.0f, h, {none, full, none, full}, kModeNormal);
-    engine_.canvas->fillRectAtTask(175.0f, y, right - 350.0f, h, full, kModeNormal);
-    engine_.canvas->fillRectAtTask(right - 175.0f, y, 150.0f, h, {full, none, full, none}, kModeNormal);
+// guess: Kanon.exe 0x140324320.
+void DataTitleLook::drawArrow(ItemSelect::Item& button) {
+    if (title_.list.pagesSlide()) return;
+    Image* look = button.touched || underFinger(button) ? button.over : button.normal;
+    if (look) look->draw(rules_.arrowAlpha);
 }
 
 void DataTitleLook::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {

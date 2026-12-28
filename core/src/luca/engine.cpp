@@ -1,3 +1,4 @@
+#include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/engine.hpp"
 
 // One running game: what the exe's cMainThread slot 1 does (Kanon.exe 0x1402b7310, CARTAGRA.exe 0x14031b270, LUNARiA.exe
@@ -350,6 +351,8 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     sound->vibrates = [&rumble = *s.rumble] {
         if (!rumble.running()) rumble.start(10, 0, 0, 0, true, false);
     };
+    // Kanon.exe's cDefine puts it into 0x1414ee778.
+    GuideButtons::widthHook() = exe && identifyExe(*exe).knownBuild ? GuideButtons::widthHookOf(game, *exe) : GuideButtons::WidthHook{};
     s.world = std::make_unique<ImageWorld>(*this, imageRulesFor(game));
     s.world->rumble = s.rumble.get();
     // LUNARiA.exe 0x1402e4bd0. guess: the numbers up to 206 and 1200 mean the same in LOOPERS.exe and SummerPocketsRB.exe, whose

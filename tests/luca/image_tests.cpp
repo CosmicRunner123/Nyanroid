@@ -478,6 +478,25 @@ void setters() {
 
 // ---- tone and colour
 
+// The centre a task writes itself is the current language's where there is one for each (Summer Pockets' waiting sign, which
+// stood off its place in Japanese and Chinese).
+void centres() {
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::SummerPocketsRB}) {
+        Stage s(game);
+        Image i(s.services);
+        s.show(i, kPlain);
+        const size_t before = i.centreIndex();
+        s.services.language = Language::Chinese;
+        const bool each = s.world->rules.anchorPerLanguage;
+        CHECK_EQ(each, game == LucaGame::SummerPocketsRB);
+        CHECK_EQ(i.centreIndex(), each ? 2u : before);
+        i.setCentre(12.0f, 34.0f);
+        CHECK_EQ(i.centreX[each ? 2 : 0], 12.0f);
+        CHECK_EQ(i.centreY[each ? 2 : 0], 34.0f);
+        if (each) CHECK_EQ(i.centreX[0], 320.0f);
+    }
+}
+
 void tones() {
     // Kanon.exe 0x140124bd0, 0x1401255d0, 0x1401258d0, 0x140125bf0. The entries are R, G, B, A in memory.
     Stage s;
@@ -603,6 +622,7 @@ void imageTests() {
     asked();
     sourceInParts();
     setters();
+    centres();
     tones();
     copies();
     refs();

@@ -60,7 +60,8 @@ TextDrawRules textDrawRulesFor(LucaGame game) {
         // tables with the no-break space, so it is taken to draw as LUNARiA.exe does (guess).
         // Its strings may use the patch font: it is the one game that has one for Japanese, and without it two characters
         // would stay blank (guess).
-        case LucaGame::SummerPocketsRB: r.noBreakSpace = r.patchInStrings = r.barBehindText = true; break;
+        // fitted: PC screenshots: the characters lie one pixel within their cells, as CARTAGRA.exe and AIR.exe read them.
+        case LucaGame::SummerPocketsRB: r.innerCell = r.noBreakSpace = r.patchInStrings = r.barBehindText = true; break;
         // Not checked in LOOPERS.exe: its drawing is taken from LUNARiA.exe (guess); where the pictures lie is data.
         case LucaGame::Loopers: r.noBreakSpace = r.barBehindText = r.facesInArchive = true; break;
         // LITBUS_WIN32.exe 0x444da0: 11 tables, 4 times 11 pictures, and one size of the first face once more.
