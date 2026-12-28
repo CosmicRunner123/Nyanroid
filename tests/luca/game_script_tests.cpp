@@ -264,6 +264,24 @@ void earlyEffectTests() {
         text.onPictureShown();
         CHECK(!text.startedWithParents());
     }
+    {
+        // cPopup, 0x559a40, 0x559d70, 0x55a1b0: none of its phases says that the next one begins at once (+0xa50, 0x471870), so each takes a
+        // frame: 1 it opens, 40 it comes up, 1 it stands, 240 to read it, 30 it goes, and closing is a frame of its own.
+        Scene s(LucaGame::LittleBusters);
+        s.game.tables["_task"] = Out().nul("task::Popup").data;
+        s.code.message("Before.");
+        s.code.add(Op::TASK, Out().i16(1).i16(0).i16(0).i16('A').i16(0).i16('B').i16(0));
+        s.code.message("After.");
+        s.begin();
+        const luca::Task& popup = *s.engine().findTask("task::Popup");
+        int frames = 0;
+        s.play->eachFrame = [&] { frames += popup.startedWithParents(); };
+        CHECK(s.play->goOn());
+        CHECK(s.play->until([&] { return popup.startedWithParents(); }, 60));
+        CHECK(s.play->until([&] { return !popup.startedWithParents(); }, 600));
+        s.play->eachFrame = nullptr;
+        CHECK_EQ(frames, 312);
+    }
 }
 
 // A picture is pushed in from above or below: the text over the scene moves with it as the parts do.

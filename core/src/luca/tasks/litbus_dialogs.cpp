@@ -636,7 +636,7 @@ bool LitbusPopup::onOpen() {
         engine_.scriptSounds().playEffect(effect);
     }
     if (goesOn_) goOn();
-    return Task::onOpen();
+    return false;  // 0x559d54: +0xa50 stays 0, so the next phase begins a frame later, 0x471870; so do the others
 }
 
 bool LitbusPopup::onContinue() {
@@ -648,7 +648,7 @@ bool LitbusPopup::onContinue() {
         if (stateOf(there_) == Fader<int>::Falling && !hurried()) return true;
         if (hurried()) stopSounds();
         if (sound_ != 0) musicTo(music_, 0);
-        return Task::onContinue();
+        return false;
     }
     if (!hasFocus() || step > 2) return true;
     const auto wayBack = [this] {  // 0x55a0dc, 0x559eab
@@ -664,7 +664,7 @@ bool LitbusPopup::onContinue() {
         engine_.messageWin().runsDuring[1] = true;  // [0xc3e879], 0x55a0a0: skipping reaches it
         wholeKey();
         skipSwitch();
-        if (wayBack()) return Task::onContinue();
+        if (wayBack()) return false;
         if (left_ > 0 && !hurried()) {
             left_ -= frameStep();
             return true;
@@ -682,7 +682,7 @@ bool LitbusPopup::onContinue() {
     }
     if (wayBack()) {
         if (sound_ != 0) musicTo(music_, 0);  // 0x559edf
-        return Task::onContinue();
+        return false;
     }
     if (stay_ == Stay::UntilRead) {
         wholeKey();
@@ -707,7 +707,7 @@ bool LitbusPopup::onClose() {
     goesOn_ = false;
     // (The exe puts a volume of its own, +0x12d4, back to 255 here and in onEnd(): it is not the music's.)
     letGoOfMusic();
-    return Task::onClose();
+    return false;
 }
 
 void LitbusPopup::onEnd() {
