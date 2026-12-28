@@ -69,7 +69,8 @@ struct PlateLayout {
     int textDown = 0x44 - 3 + 20;
     int signX = 0x420, signY = 0x290, signHalf = 0x14;
     int signCells = 0;        // the sign is an animation of so many cells of its height
-    bool plateByWidth = false;  // the narrowest plate with a tab that holds the name
+    // The window is not a plate but put together, as LUNARiA.exe's: from this picture without a name, from the next one with one.
+    int box = 0;
 };
 
 PlateLayout plateLayoutFor(LucaGame game) {
@@ -80,24 +81,21 @@ PlateLayout plateLayoutFor(LucaGame game) {
     r.plates = 64107, r.sign = 64000, r.signAtText = 64049, r.sheet = 64093;
     r.buttonW = 180, r.buttonH = 60, r.sheetX = 240;
     r.buttonsW = 210.0f, r.lastH = 90.0f;           // guess: Kanon.exe's, half as large again
-    r.buttonX = 1738, r.buttonY = 838;              // fitted to that picture, which is a sixth of the screen's size: 3 pixels more or less
-    r.buttonsTop = 838.0f;
+    r.buttonX = 1740, r.buttonY = 837;              // fitted: PC screenshots, to the pixel
+    r.buttonsTop = 837.0f;
     r.textX = 0.0f, r.textDown = 0;                 // Style::windowX and windowY are the whole of it
-    r.signX = 1651, r.signY = 989, r.signHalf = 36;  // fitted, to within 4: a message in the game's own manual
+    r.signX = 1642, r.signY = 995, r.signHalf = 36;  // fitted: PC screenshots, to the pixel
     r.signCells = 24;                               // Data: the picture
-    r.plateByWidth = true;                          // guess: the tabs differ in nothing but their width
+    r.box = 64114;                                  // fitted: PC screenshots; the plates are never seen
     return r;
 }
 
-// guess: the window's tint in SummerPocketsRB.exe, whose plates are white; Options::own[0] chooses it. The first is fitted to the
-// picture in the save (the water beside and under the window); the other two go by their names alone.
-constexpr std::array<uint32_t, 3> kWindowTints{0x008fae, 0x0a2350, 0x000000};
-// Data: where the tabs of the four plates end, and their order from the narrowest.
-struct TabEnd {
-    size_t plate;
-    int end;
-};
-constexpr TabEnd kTabs[] = {{1, 672}, {4, 766}, {2, 954}, {3, 1229}};
+// The window's tint in SummerPocketsRB.exe; Options::own[0] chooses it. fitted: PC screenshots, the first, to the last digit. guess:
+// the other two, which go by their names alone.
+constexpr std::array<uint32_t, 3> kWindowTints{0xaa9100, 0x50230a, 0x000000};  // blue, green, red
+
+// The box: how far it begins left of the text, where it ends and over what width it fades there. fitted: PC screenshots, to the pixel.
+constexpr int kBoxLeft = 0xd5, kBoxRight = 1784, kBoxFade = 84;
 
 class PlateMessageLook final : public CommonMessageLook {
 public:
@@ -116,10 +114,12 @@ private:
     void buttonFrame(ItemSelect::Item& item);
     void drawButton(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
     Image& plate(const TextLine& name, const std::u16string& text);
+    void drawBox(int x, int y, int tab, uint32_t colour);
     void drawTurning(int alpha);
     // Kanon.exe +0x38e8, +0x56c8, +0x74a8, +0x9288 (pictures 0xfa63 to 0xfa66), AIR.exe +0x3b28 on, one more: the window without a
     // name, with one, and with other plates.
     std::vector<std::unique_ptr<Image>> plates_;
+    std::array<Image, 2> boxes_;  // PlateLayout::box
     ImageList buttonPictures_;    // +0x3dde8
     PlateLayout at_;
     // "Menu" and "voice again" were chosen: they stay lit while the menu is open and the voice speaks. Kanon.exe +0x3e040, +0x3e044 (its
@@ -127,7 +127,7 @@ private:
     bool menuAsked_ = false, voiceAsked_ = false;
 };
 
-PlateMessageLook::PlateMessageLook(MessageWin& window, Engine& engine) : CommonMessageLook(window, engine), buttonPictures_(engine), at_(plateLayoutFor(engine.game)) {
+PlateMessageLook::PlateMessageLook(MessageWin& window, Engine& engine) : CommonMessageLook(window, engine), boxes_{Image(engine), Image(engine)}, buttonPictures_(engine), at_(plateLayoutFor(engine.game)) {
     for (int i = 0; i < rules_.plates; ++i) plates_.push_back(std::make_unique<Image>(engine));
 }
 
@@ -142,7 +142,9 @@ void PlateMessageLook::make() {
         win_.areaBoxes[1].width = static_cast<float>(win_.width - rules_.beside * 2);
     }
     for (size_t i = 0; i < plates_.size(); ++i) plates_[i]->open(at_.plates + static_cast<int>(i));
-    win_.window.refer(*plates_[0]);
+    if (at_.box != 0)
+        for (int i = 0; i < 2; ++i) boxes_[static_cast<size_t>(i)].open(at_.box + i);
+    win_.window.refer(at_.box != 0 ? boxes_[0] : *plates_[0]);
     lieInLayer(win_.window);
     turning_.open(at_.sign);
     turnAboutMiddle(turning_);
@@ -296,12 +298,6 @@ int PlateMessageLook::textY() {
 // At the start of 0x140352700 and of AIR.exe 0x140350940: the window's picture goes by the speaker's name.
 Image& PlateMessageLook::plate(const TextLine& name, const std::u16string& text) {
     if ((name.forcedWidth != 0 ? name.forcedWidth : name.width) == 0) return *plates_[0];
-    if (at_.plateByWidth) {
-        const int end = engine_.style->windowX[language()] + (name.forcedWidth != 0 ? name.forcedWidth : name.width);
-        for (const TabEnd& tab : kTabs)
-            if (end <= tab.end) return *plates_[tab.plate];
-        return *plates_[kTabs[std::size(kTabs) - 1].plate];
-    }
     if (engine_.exe && identifyExe(*engine_.exe).knownBuild) {
         const PlateNames names = plateNamesFor(engine_.game);
         const auto isOne = [&](const std::vector<uint64_t>& list) {
@@ -321,7 +317,7 @@ int PlateMessageLook::drawWindow(int x, int y) {
     const size_t l = language();
     Text& text = win_.texts[static_cast<int>(l)];
     const TextLine& name = win_.names[l];
-    window.follow(plate(name, text.lineText(name)));
+    if (at_.box == 0) window.follow(plate(name, text.lineText(name)));
 
     int alpha = 0, buttons = 0;
     const int opaque = engine_.options->windowTransparency;
@@ -335,14 +331,15 @@ int PlateMessageLook::drawWindow(int x, int y) {
     } else {
         window.setPlace(x, (win_.height - style.nameFromBottom[tableLanguage()]) + y);
         alpha = windowAlpha();
-        uint32_t tint = 0xffffff;
-        if (at_.plateByWidth) {
+        if (at_.box != 0) {
             const std::vector<int>& own = engine_.options->own;
-            tint = kWindowTints[own.empty() ? 0 : static_cast<size_t>(std::clamp(own[0], 0, static_cast<int>(kWindowTints.size()) - 1))];
+            const uint32_t tint = kWindowTints[own.empty() ? 0 : static_cast<size_t>(std::clamp(own[0], 0, static_cast<int>(kWindowTints.size()) - 1))];
+            const int strength = std::clamp(alpha * opaque / 0xff, 0, 0xff);
+            drawBox(x, y, name.forcedWidth != 0 ? name.forcedWidth : name.width, static_cast<uint32_t>(strength) << 24 | tint);
+        } else {
+            window.setColor(opaque, 0xff, 0xff, 0xff);  // written out: below 0 the alpha stays
+            window.draw(0xff);
         }
-        // written out: below 0 the alpha stays
-        window.setColor(opaque, static_cast<int>(tint >> 16), static_cast<int>(tint >> 8 & 0xff), static_cast<int>(tint & 0xff));
-        window.draw(0xff);
         buttons = window.alpha.value();
     }
     if (win_.choiceNext || win_.staysOpen) buttons = 0xff;
@@ -351,6 +348,48 @@ int PlateMessageLook::drawWindow(int x, int y) {
     if (win_.startedWithParents() && win_.textOnShow && win_.pageMode == 0)
         text.setShadow(engine_.options->readTexts == 2 ? 0x1e : 0, 0, 0);
     return alpha;
+}
+
+// SummerPocketsRB.exe, whose code can't be read. LUNARiA.exe 0x14034ffd0 with the pieces of this picture, which has no right end: it
+// fades by its colours there. `tab`: how wide the name is, 0 = there is none.
+void PlateMessageLook::drawBox(int x, int y, int tab, uint32_t colour) {
+    const Style& style = *engine_.style;
+    Image& box = boxes_[tab != 0 ? 1 : 0];
+    const int strip = style.nameFromBottom[tableLanguage()], left = x + style.windowX[language()] - kBoxLeft;
+    const uint32_t none = colour & 0xffffff;
+    y += win_.height - strip;
+    const auto put = [&](int at, int u, int v, int w, int h, float width, float height, bool ends = false) {
+        box.setPlace(at, y);
+        box.setSource(static_cast<float>(u), static_cast<float>(v), static_cast<float>(w), static_cast<float>(h));
+        box.width = width, box.height = height;
+        const uint32_t right = ends ? none : colour;
+        box.drawRect({colour, right, colour, right});
+    };
+    // Its first row holds the tab alone, the second one the lower part of the tab and the upper edge of the box, the third one the rest.
+    if (tab != 0) tab = std::max(tab, win_.width * 0xb4 / 0x500) + 0x16 + win_.texts[0].baseSize - 0x24;
+    const float middle = std::max(static_cast<float>(tab), 195.0f);
+    const int end = left + 0xbd + static_cast<int>(middle);
+    // English letters are smaller, and the tab begins as much lower.
+    const int lower = 8 + (language() == 1 ? style.textSize[0] - style.textSize[1] : 0), rise = 0x28 - lower;
+    if (tab != 0) {
+        y += lower;
+        put(left, 0, 0, 0xbd, rise, 189.0f, static_cast<float>(rise));
+        put(left + 0xbd, 0xbd, 0, 0xc3, rise, middle, static_cast<float>(rise));
+        put(end, 0x180, 0, 100, rise, 100.0f, static_cast<float>(rise));
+        y -= lower;
+    }
+    y += 0x28;
+    const int right = kBoxRight - kBoxFade;
+    put(left, 0, 0x28, 0xbd, 0x31, 189.0f, 49.0f);
+    put(left + 0xbd, 0xbd, 0x28, 0xc3, 0x31, middle, 49.0f);
+    put(end, 0x180, 0x28, 100, 0x31, 100.0f, 49.0f);
+    put(end + 100, 0x1e4, 0x28, 7, 0x31, static_cast<float>(right - end - 100), 49.0f);
+    put(right, 0x1e4, 0x28, 7, 0x31, static_cast<float>(kBoxFade), 49.0f, true);
+    y += 0x31;
+    const float rest = static_cast<float>(win_.height - y);
+    put(left, 0, 0x59, 0xbd, 0x14, 189.0f, rest);
+    put(left + 0xbd, 0xbd, 0x59, 0x12e, 0x14, static_cast<float>(right - left - 0xbd), rest);
+    put(right, 0x1e4, 0x59, 7, 0x14, static_cast<float>(kBoxFade), rest, true);
 }
 
 // Kanon.exe 0x140353570, AIR.exe 0x140352c40.

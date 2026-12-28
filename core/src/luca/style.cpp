@@ -82,21 +82,21 @@ void lunaria(Style& s) {
     s.value2612 = false;
 }
 
-// SummerPocketsRB.exe, whose constructors can't be read: CARTAGRA.exe's switches (guess), and the window's sizes fitted to the picture
-// of an English message that the exe has put into a save, a sixth of the screen's size.
+// SummerPocketsRB.exe, whose constructors can't be read: CARTAGRA.exe's switches (guess). The message window is LUNARiA.exe's. fitted:
+// the English numbers, PC screenshots, to the pixel; they are LUNARiA.exe's. guess: that the Japanese and Chinese ones are too.
 void summerPockets(Style& s) {
     cartagra(s);
     s.letterSpacing = {1, 0, 1};
     s.lettersPerLine = {27, 30, 30};
-    s.textWidth = {1260, 1260, 1260};  // fitted: more than 1194, less than 1289, where that message's first line breaks
-    s.lineSpacing = {20, 13, 20};      // fitted: 55 from line to line in English
-    s.textLines = {3, 3, 3};           // guess: Kanon.exe's
-    s.nameFromBottom = {345, 345, 345};  // Data: as high as the window's pictures
-    s.windowTop = {735, 735, 735};
-    s.windowX = {396, 396, 396};       // fitted
-    s.windowY = {850, 850, 850};       // fitted
+    s.textWidth = {1260, 1260, 1260};  // fitted: more than 1224, where a first line ends, less than 1289
+    s.lineSpacing = {26, 14, 26};
+    s.textLines = {3, 4, 3};
+    s.nameFromBottom = {325, 335, 325};
+    s.windowTop = {755, 745, 755};
+    s.windowX = {397, 397, 397};
+    s.windowY = {869, 850, 869};
     s.jumpsTo = 1;                     // guess: Kanon.exe's, whose dialogs' texts it has
-    s.box = {0xffae8f00, 0xffae8f00, 0xffae8f00, 0xffae8f00};  // the window's first tint (message_look_kanon.cpp), for the options' sample
+    s.box = {0xffaa9100, 0xffaa9100, 0xffaa9100, 0xffaa9100};  // the window's first tint (message_look_kanon.cpp), for the options' sample
 }
 
 // LOOPERS.exe, whose constructors can't be read: LUNARiA.exe's (guess), and the window's place fitted to the inside of its pictures.

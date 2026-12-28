@@ -92,6 +92,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.fastestModes = true;
         // Fitted: the picture of a message that SummerPocketsRB.exe has put into a save has the name on a line above the text.
         rules.nameStandsBeside = game == LucaGame::Cartagra;
+        if (game == LucaGame::SummerPocketsRB) rules.nameGapEnglish = -7;  // fitted: a PC screenshot; LUNARiA.exe's
         rules.messageEndsRunModes = true;
         rules.hurryNeedsTyping = true;
         rules.voiceDropsWhenHurrying = true;
