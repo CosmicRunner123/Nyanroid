@@ -24,6 +24,8 @@ namespace nyan::luca {
 // A frame: update() steps everything that moves, prepareDraw() draws what has to be merged first, draw() draws.
 //
 // The code lies in three files; each section below names its own.
+class OwnPicture;  // own_pictures.hpp
+
 class Image : public ImageLayer {
 public:
     static constexpr int kMiddle = -0x10000;        // setPlace: in the middle of the screen
@@ -40,6 +42,8 @@ public:
     std::array<TextureRef, 6> textures;
     // +0xd38: the one that is shown; of an ImageRef the other image's. nullptr = none.
     const TextureRef* texture = nullptr;
+    // What the game draws itself in place of a file (LITBUS_WIN32.exe +0x1784); it has no texture then.
+    std::shared_ptr<OwnPicture> own;
     TextureRef* extras = nullptr;        // +0xd40: textures.data() of whoever holds them; draw asks it for the parts
     int picture = 0;                     // +0xd48: its id; may be a plain colour (Canvas::addSolid)
     int8_t state = -1;                   // +0xeb0: -1 no picture, else 5: loaded (slot 10)
@@ -555,6 +559,7 @@ private:
     std::array<Parked, 6> parked_;
 
     bool isSolid(int id) const;
+    bool isOwn(int id) const;  // of ImageWorld::ownPictures
     int8_t noFlip() const { return world_.rules.flipsAtOnce ? -1 : 0; }
     // The texture that is the picture itself, behind the parts drawn with it; its anchor is the image's.
     size_t mainTexture() const { return extra == 0 ? 0 : extra2 == 0 ? 1 : 2; }

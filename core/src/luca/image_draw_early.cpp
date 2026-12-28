@@ -5,11 +5,13 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 #include "image_shape.hpp"
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_layer.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/task.hpp"
@@ -177,6 +179,18 @@ int Image::drawTurnedEarly(int base) {
     cornersMoved = shape.moved;
     int a = alphaNow(base);
     if (extra != 0 && a != 0) a = 0xff;
+    if (own) {
+        // Without RASTER and without wipes, of which not even the first frame of its leaving is seen: those would draw the texture it
+        // has not (exe). Only its place, its look and its alpha go over to the render, which is drawn as it is.
+        if (raster.on && raster.period != 0) return a;
+        if (alpha.edgeLength != 0.0f && alpha.edgeElapsed == 0.0f) return alpha.state == Fader<int>::Falling ? alpha2.value() : a;
+        const int mode = std::exchange(params.mode, kModeOpaque);
+        sourceX = sourceY = 0.0f;
+        sourceWidth = static_cast<float>(own->render.width()), sourceHeight = static_cast<float>(own->render.height());
+        drawShape(a, shape, true);
+        params.mode = mode;
+        return a;
+    }
     if (raster.on && raster.period != 0) {
         drawRowsEarly(a);
     } else if (alpha.edgeLength != 0.0f && alpha.edgeElapsed == 0.0f) {

@@ -10,6 +10,7 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/loader.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/task.hpp"
 
@@ -322,6 +323,7 @@ void Image::drop() {
 void Image::letGo(bool keepLook) {
     if (state >= 0) {
         for (TextureRef& t : textures) t.close();
+        if (own) ofRender_ = nullptr, own.reset();
         cells.x = cells.y = 0.0f;
         cells.ms = cells.first = cells.last = cells.width = cells.height = 0;
         cells.changed = 0.0;
@@ -390,11 +392,16 @@ void Image::letGo(bool keepLook) {
 
 // ---- taking a picture -----------------------------------------------------------------------------------------------
 
+bool Image::isOwn(int id) const { return world_.ownPictures && world_.ownPictures->has(id); }
+
 bool Image::isSolid(int id) const { return services().canvas && services().canvas->solid(id); }
 
 // A file that is not there is never ready (exe).
 // Kanon.exe 0x14010c8b0, CARTAGRA.exe 0x140166630, LUNARiA.exe 0x140107560, AIR.exe 0x14010b5a0.
 bool Image::filesReady(Services& services, int id) {
+    if (const OwnPictures* made = services.images ? services.images->ownPictures : nullptr; made && made->has(id)) {  // LITBUS_WIN32.exe 0x44fc70
+        return std::ranges::all_of(made->files(id), [&services](int file) { return !services.loader || services.loader->loaded(FileKind::Images, file); });
+    }
     if (!services.files || !services.files->has(FileKind::Images, id)) return false;
     for (const int file : services.files->pictureFiles(id)) {
         if (!services.files->has(FileKind::Images, file)) return false;
@@ -406,6 +413,10 @@ bool Image::filesReady(Services& services, int id) {
 // Kanon.exe 0x14010ca30, CARTAGRA.exe 0x1401667b0, LUNARiA.exe 0x1401076e0, AIR.exe 0x14010b720.
 void Image::askForFiles(Services& services, int id) {
     if (!services.files || !services.loader) return;
+    if (const OwnPictures* made = services.images ? services.images->ownPictures : nullptr; made && made->has(id)) {
+        for (const int file : made->files(id)) services.loader->request(FileKind::Images, file);
+        return;
+    }
     for (const int file : services.files->pictureFiles(id)) services.loader->request(FileKind::Images, file);
 }
 
@@ -427,7 +438,7 @@ void Image::takeWholeSource() {
 // The same picture again: its files are only counted as used, or opened after pause().
 void Image::reopen() {
     TextureStore* store = services().textures;
-    if (!store) return;
+    if (!store || own) return;
     if (extra == 0) {
         store->open(textures[0], picture);
     } else if (extra2 == 0) {
@@ -443,7 +454,8 @@ void Image::reopen() {
     }
 }
 
-// The exes could also draw a picture by a function of its own (0x1405b3c30, LUNARiA.exe 0x1405b9270): the table is never filled.
+// The exes could also draw a picture by a function of its own (0x1405b3c30, LUNARiA.exe 0x1405b9270): only LITBUS_WIN32.exe ever
+// fills the table (own_pictures.hpp).
 // Kanon.exe 0x140107b40, CARTAGRA.exe 0x140161060, LUNARiA.exe 0x140102420, AIR.exe 0x140106740.
 bool Image::load(bool now) {
     if (asked.picture == 0) return takePicture(now);
@@ -463,7 +475,7 @@ bool Image::load(bool now) {
     } else {
         letGo(asked.update);
         if (!isSolid(id)) {
-            if (!services().files || !services().files->has(FileKind::Images, id)) return false;
+            if (!isOwn(id) && (!services().files || !services().files->has(FileKind::Images, id))) return false;
             flip = static_cast<uint8_t>(std::max<int>(asked.flip, 0));
         }
         picture = id;
@@ -601,6 +613,24 @@ bool Image::takePicture(bool now) {
         resetScale(scale2);
         loadedNow = false;
         if (drawWaits()) show();
+        apply();
+        return link();
+    }
+
+    if (isOwn(picture)) {  // LITBUS_WIN32.exe 0x44e600: as large as the screen
+        own = world_.ownPictures->make(picture);
+        if (!own) return false;
+        ofRender_ = &own->render;
+        state = 5;
+        ownWidth = static_cast<int16_t>(services().width);
+        ownHeight = static_cast<int16_t>(services().height);
+        takeWholeSource();
+        color.fill(0xffffffff);
+        params.color2 = 0;
+        if (!asked.update) resetScale(scale);
+        loadedNow = false;
+        if (drawWaits() && !asked.update) show();
+        asked.updating = asked.update;
         apply();
         return link();
     }
@@ -784,6 +814,8 @@ void Image::copyFrom(const Image& other, bool movesOnly) {
         if (other.extras == other.textures.data() && at >= 1 && at < static_cast<ptrdiff_t>(textures.size())) texture += at;
     }
     picture = other.picture;
+    own = other.own;
+    ofRender_ = own ? &own->render : nullptr;
     extra = other.extra;
     extra2 = other.extra2;
     alpha = other.alpha;
@@ -2017,7 +2049,8 @@ void ImageRef::refer(Image& other) {
 // Kanon.exe 0x140126400, CARTAGRA.exe 0x140182180, LUNARiA.exe 0x140121bc0, AIR.exe 0x140125cf0.
 void ImageRef::follow(Image& other) {
     source = &other;
-    ofRender_ = nullptr;
+    own = other.own;
+    ofRender_ = own ? &own->render : nullptr;
     picture = other.picture;
     extra = other.extra;
     extra2 = other.extra2;
@@ -2036,6 +2069,7 @@ void ImageRef::follow(Image& other) {
 
 void ImageRef::follow(const RenderPicture& other) {
     source = nullptr;
+    own.reset();
     ofRender_ = &other;
     extra = extra2 = 0;
     languages = 0;
@@ -2058,6 +2092,7 @@ void ImageRef::drop() {
     languages = 0;
     onlyLanguage = -1;
     source = nullptr;
+    own.reset();
     ofRender_ = nullptr;
     texture = extras = nullptr;
     width = height = 0.0f;

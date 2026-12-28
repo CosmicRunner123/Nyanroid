@@ -17,6 +17,7 @@
 namespace nyan::luca {
 
 class Image;
+class OwnPictures;     // own_pictures.hpp
 class PictureEffects;
 class RenderPicture;
 struct SepiaTone;
@@ -167,6 +168,8 @@ public:
 
     // Wipes, masks and the renders pictures are merged into (picture_effects.hpp): image_draw.cpp needs it. Set by who makes it.
     PictureEffects* effects = nullptr;
+    // Pictures the game draws itself (own_pictures.hpp), nullptr = none. The table of drawers, LITBUS_WIN32.exe 0x9c4d70.
+    OwnPictures* ownPictures = nullptr;
     // The render of the script's task that stands in for the mask picture of this number, nullptr = none: of the last shown one
     // of its kind (EffectRules::maskTaskKind; empty where that is 0). CARTAGRA.exe 0x14017ace0, LUNARiA.exe 0x14011b210, AIR.exe 0x14011f050.
     std::function<RenderPicture*(int number)> maskTask;

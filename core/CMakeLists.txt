@@ -239,6 +239,8 @@ add_library(nyan_core STATIC
   src/luca/image_update.cpp
   src/luca/image_draw.cpp
   src/luca/image_draw_early.cpp
+  src/luca/maze_view.cpp
+  src/luca/own_pictures_litbus.cpp
   src/luca/image_layer.cpp
   src/luca/image_list.cpp
   src/luca/screen_records.cpp

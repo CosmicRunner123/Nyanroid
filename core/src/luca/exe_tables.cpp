@@ -118,6 +118,8 @@ const std::vector<NamedExeTable>& allTables() {
         {"ResultHeights", kResultHeights},
         {"MazeGrounds", kMazeGrounds},
         {"MazeOrder", kMazeOrder},
+        {"MazeCells", kMazeCells},
+        {"MazeWalls", kMazeWalls},
         {"MazeBumpVoices", kMazeBumpVoices},
         {"MazeBumpVoicesDeep", kMazeBumpVoicesDeep},
         {"MazePictures", kMazePictures},

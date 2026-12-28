@@ -23,6 +23,7 @@
 #include "nyan/luca/movie_player.hpp"
 #include "nyan/luca/params.hpp"
 #include "nyan/luca/parts.hpp"
+#include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/rumble.hpp"
 #include "nyan/luca/save_file.hpp"
@@ -159,6 +160,7 @@ struct Engine::State final : TaskHost, FrameHost {
     std::unique_ptr<PadRumble> rumble;
     std::unique_ptr<ImageWorld> world;
     std::unique_ptr<PictureEffects> effects;
+    std::unique_ptr<OwnPictures> ownPictures;
     std::unique_ptr<FontStore> fonts;
     std::unique_ptr<Parts> parts;
     std::unique_ptr<ScriptCommands> commands;
@@ -347,6 +349,10 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.world->scriptSepia = [this](const SepiaTone& tone) { script().context().sepia = tone; };
     s.effects = std::make_unique<PictureEffects>(*this, effectRulesFor(game));
     s.world->effects = s.effects.get();
+    if (game == LucaGame::LittleBusters && identifyExe(*exe).knownBuild) {
+        s.ownPictures = std::make_unique<LittleBustersPictures>(*this, [this](int number) { return static_cast<int>(script().context().read(number)); });
+        s.world->ownPictures = s.ownPictures.get();
+    }
 
     makeApp(*this, s.set);
     s.readParams();
