@@ -53,9 +53,6 @@ struct Fallen {
 };
 Fallen fallenAt(int place, int width, RandomGenerator& random);
 
-// Which of twelve columns the n-th of those who shoot back stands in. 0x5e8ce0.
-int columnOf(int number, int before, std::array<bool, 12>& used, RandomGenerator& random);
-
 }  // namespace gun_clock
 
 class LitbusGunClock final : public LitbusGuns {
@@ -89,9 +86,8 @@ private:
     void hitLands();
     bool anythingLeft() const;
     void showBeaten();
-    void showShooters();
-    void letShoot();
-    bool shotsFly();
+    int painVoice() override { return random_.next() % 6 + 0x9fc2; }
+    void showLife(int life) override;
     void result();
     void zoomHours(float s);
 
@@ -115,7 +111,6 @@ private:
     std::array<ImageRef*, 13> inner_{}, outer_{};  // +0x1480, +0x14b4
     Image* figure_ = nullptr;       // +0x13c8
     std::array<ImageRef*, 12> figures_{};  // +0x13cc
-    std::array<Image*, 12> shooters_{};    // +0x13fc: the same places, from the 13th on
     std::array<Image*, 12> beaten_{};      // +0x14e4
     Image* broken_ = nullptr;       // +0x151c
     Image* sight_ = nullptr;        // +0x1474
@@ -126,7 +121,6 @@ private:
     Image* stripText_ = nullptr;    // +0x1468
     Image* lifeFrame_ = nullptr;    // +0x1524
     Image* life_ = nullptr;         // +0x1528
-    Image* hurt_ = nullptr;         // +0x1520
 
     std::array<int, 13> state_{};      // +0x153c
     std::array<int64_t, 13> since_{};  // +0x1570
@@ -144,9 +138,7 @@ private:
     int rest_ = 0;                     // +0x2058
     int64_t until_ = 0;                // +0x1530
     int hits_ = 0, missed_ = 0;        // +0x207c, +0x2080
-    std::array<float, 12> startY_{};   // +0x2084
     int white_ = 0;                    // +0x20b4
-    Fader<int> red_;                   // +0x20fc
 };
 
 }  // namespace nyan::luca

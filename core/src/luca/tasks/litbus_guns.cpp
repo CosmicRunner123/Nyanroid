@@ -113,7 +113,36 @@ constexpr int kMapX = 6073, kMapY = 6074, kCellStates = 6076;
 float real(int value) { return static_cast<float>(value); }
 size_t at(int index) { return static_cast<size_t>(index); }
 
+// The shot.
+constexpr std::array<Image::ListKey, 5> kFlashKeys{{{0, 0, 0, 30, 255, 0}, {1, 0, 0, 30, 255, 0}, {2, 0, 0, 30, 255, 0}, {3, 0, 0, 30, 255, 0}, {4, 0, 0, 30, 255, 1}}};
+constexpr std::array<Image::ListPart, 5> kFlashParts{{{31, 31, 0, 0, 61, 61}, {36, 36, 0, 61, 72, 72}, {80, 80, 0, 133, 160, 160}, {145, 145, 162, 0, 290, 290}, {227, 227, 0, 293, 454, 454}}};
+// 0x80c130, 0x80c160: the player is hit. No end is marked: behind the fourth the exe reads on into its parts, and into the letters'.
+constexpr std::array<Image::ListKey, 5> kHurtKeys{{{0, 0, 0, 48, 255, 0}, {1, 0, 0, 48, 255, 0}, {2, 0, 0, 48, 255, 0}, {3, 0, 0, 48, 255, 0}, {4, 43, 0, 0, 85, 85}}};
+constexpr std::array<Image::ListPart, 5> kHurtParts{{{43, 43, 0, 0, 85, 85}, {70, 70, 0, 85, 141, 139}, {125, 125, 0, 224, 250, 249}, {175, 178, 0, 473, 350, 347}, {82, 118, 0, 0, 1280, 108}}};
+
 }  // namespace
+
+const std::array<std::array<int, 6>, 6> kFallenCuts{{{26, -70, 272, 720, 54, 24}, {38, -98, 326, 720, 78, 32}, {52, -140, 404, 720, 108, 46},
+                                                     {74, -196, 244, 762, 152, 64}, {100, -266, 244, 826, 204, 86}, {130, -352, 244, 912, 268, 112}}};
+
+int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& random) {
+    int column = 0;
+    const auto pair = [&](int first) { return random.next() % 2 + first; };
+    if (number == 0) {
+        column = pair(4);
+    } else if (number == 1) {
+        column = random.next() % 2 == 0 ? pair(1) : pair(7);
+    } else if (number == 2) {
+        column = before == 1 || before == 2 ? pair(7) : pair(1);
+    } else {
+        std::vector<int> free;
+        for (size_t i = 0; i < used.size(); ++i)
+            if (!used[i]) free.push_back(static_cast<int>(i));
+        column = free.empty() ? 0 : free[at(random.next() % static_cast<int>(free.size()))];
+    }
+    used[at(column)] = true;
+    return column;
+}
 
 LitbusGuns::LitbusGuns(Engine& engine) : LitbusEffect(engine), texts_{Text(engine), Text(engine)} {
     rule(TaskRule::NoSkipping) = true;  // [0xf2b716], from slot 12 to slot 35
@@ -384,6 +413,91 @@ void LitbusGuns::quake(float size) { engine_.screen().layer(0).shake[0].setQuake
 
 void LitbusGuns::lifeBar(Image& bar) const {
     bar.setSource(0, 0, real(bar.canvasWidth() * variable(kLife) / kLifeWhole), real(bar.canvasHeight()));
+}
+
+void LitbusGuns::playShot(Image& image) const { playList(image, kFlashKeys.data(), kFlashParts.data()); }
+
+void LitbusGuns::cutOut(Image& image, const std::array<int, 6>& cut) {
+    image.setCentre(real(cut[0]), real(cut[1]));
+    image.setSource(real(cut[2]), real(cut[3]), real(cut[4]), real(cut[5]));
+}
+
+void LitbusGuns::moveAlong(Image& image, std::span<const MoveKey> keys) const {
+    const MoveKey& first = keys.front();
+    if (first.frames < 0.0f) {
+        image.place[0].put(first.x, first.y);
+        return;
+    }
+    image.moveSlotTo(0, first.x, first.y, static_cast<int>(first.frames), -1);
+    image.move[0].kind = static_cast<int16_t>(static_cast<int>(first.kind));
+    image.move[0].keys = keys.subspan(1);
+}
+
+// ---- those who are left
+
+void LitbusGuns::takeShooters(ImageList& list, int count) {
+    Image& figure = open(list, 0x638d);
+    shooters_.assign(at(count), nullptr);
+    startY_.assign(at(count), 0.0f);
+    for (size_t i = shooters_.size(); i-- > 0;) shooters_[i] = &list.add(figure);
+    hurt_ = &open(list, 0x638f);
+}
+
+void LitbusGuns::showShooters(std::span<bool> columns) {
+    int column = 0;
+    for (int i = 0; i < shooterCount(); ++i) {
+        column = gunColumnOf(i, column, columns, random_);
+        Image& one = *shooters_[at(i)];
+        showAs(one, 0, 0, 0);
+        const int down = random_.next() % 32, across = random_.next() % 30;
+        one.setMiddle((across + column * 60 + 15) * engine_.width / 800, engine_.height / 2 - 32 + down);
+        startY_[at(i)] = one.place[0].y.value();
+    }
+}
+
+void LitbusGuns::letShoot() {
+    for (int i = 0; i < shooterCount(); ++i) {
+        Image& one = *shooters_[at(i)];
+        one.wait = real(i * 30);
+        const int x = (random_.next() % 240 - 120) * 1280 / 960 - static_cast<int>(one.width) / 2 + engine_.width / 2;
+        one.moveTo(x, engine_.height * -60 / 448, 12, 0);
+        one.alpha.delay = real(i * 30 + 12);
+        zoomAt(one.scale, 1.0f, 1.0f, 0.0f, 0.0f);
+        zoomOver(one.scale, 1.75f, 1.75f, one.width * 0.5f, 0.0f, hurried() ? 0 : 12, 0, 0);
+        one.fadeOut(10);
+    }
+}
+
+bool LitbusGuns::shotsFly() {
+    bool any = false;
+    for (int i = 0; i < shooterCount(); ++i) {
+        Image& one = *shooters_[at(i)];
+        if (startY_[at(i)] != 0.0f) {
+            const float from = startY_[at(i)];
+            one.holdScale((one.place[0].y.value() - from) / (100.0f - from) + 1.0f);
+            if (!slides(one)) {
+                startY_[at(i)] = 0.0f;
+                quake(20.0f);
+                playSound(0x31346);
+                speak(painVoice());
+                showAs(*hurt_, 0, 0, 0);
+                playList(*hurt_, kHurtKeys.data(), kHurtParts.data());
+                const int y = random_.next() % 182 + 440;
+                hurt_->setPlaceMixed(real(static_cast<int>(one.width) >> 1) + one.place[0].x.value(), y);
+                zoomAt(hurt_->scale, 3.0f, 3.0f, 0.0f, 0.0f);
+                hurt_->alpha.delay = 12.0f;
+                hurt_->fadeOut(3);
+                red_.put(0x80);
+                red_.fall(6);
+                const int life = std::max(variable(kLife) - 80, 0);
+                tired();
+                setVariable(kLife, life);
+                showLife(life);
+            }
+        }
+        any = any || isThere(one);
+    }
+    return any;
 }
 
 }  // namespace nyan::luca

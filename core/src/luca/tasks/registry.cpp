@@ -37,6 +37,7 @@
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
 #include "nyan/luca/tasks/litbus_gun_clock.hpp"
+#include "nyan/luca/tasks/litbus_gun_range.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
 #include "nyan/luca/tasks/litbus_scenes.hpp"
 #include "nyan/luca/tasks/litbus_rolls.hpp"
@@ -242,6 +243,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
         own(std::type_identity<LitbusSword>{}, "task::Sword");
         own(std::type_identity<LitbusGunClock>{}, "task::MgGs1");
+        own(std::type_identity<LitbusGunRange>{}, "task::MgGs2");
     }
     if (litbus) own(std::type_identity<EarlyStatus>{}, "task::Status");
     if (litbus) own(std::type_identity<EarlyKeywords>{}, "task::Keyword");  // the last of LITBUS_WIN32.exe's own

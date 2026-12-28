@@ -7,10 +7,13 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/image.hpp"
+#include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/random.hpp"
 #include "nyan/luca/tasks/litbus_effect.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -50,6 +53,12 @@ struct SpokenText {
 std::vector<SpokenText> readTexts(ByteSpan script);
 
 }  // namespace gun_words
+
+// Which column the n-th of those who shoot back stands in, of as many as `used` has. 0x5e8ce0, 0x5ef461.
+int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& random);
+
+// 0x80c0e8: the beaten ones, from the farthest row to the nearest: centre, place in the picture, size.
+extern const std::array<std::array<int, 6>, 6> kFallenCuts;
 
 class LitbusGuns : public LitbusEffect {
 public:
@@ -93,6 +102,20 @@ protected:
     static void slideToX(Image& image, float x, int frames);  // 0x45dec0
     void quake(float size);                                   // 0x46adc0(1, 6, size, 0, 1, 1) on the scene
     void lifeBar(Image& bar) const;                           // variable 8003 of 1000
+    void playShot(Image& image) const;                        // 0x8066f4, 0x80679c
+    static void cutOut(Image& image, const std::array<int, 6>& cut);  // 0x454600
+    void moveAlong(Image& image, std::span<const MoveKey> keys) const;  // 0x45e290; they stay where they are
+
+    // ---- those who are left shoot back, alike at the clock (0x5e8ce0) and on the range (0x5ef351)
+    void takeShooters(ImageList& list, int count);  // with what the player sees when he is hit
+    void showShooters(std::span<bool> columns);
+    void letShoot();
+    bool shotsFly();  // false: it is over
+    virtual int painVoice() { return 0; }
+    virtual void tired() {}               // before the player's life changes
+    virtual void showLife(int life) = 0;
+    int shooterCount() const { return static_cast<int>(shooters_.size()); }
+    Fader<int> red_;                      // one colour over the scene when he is hit
 
     RandomGenerator random_;
 
@@ -103,6 +126,9 @@ private:
     std::array<ImageRef*, 16> letters_{};  // +0xa5c
     Image* sheet_ = nullptr;               // +0xa58
     ImageRef* bar_ = nullptr;              // +0xa9c
+    std::vector<Image*> shooters_;
+    std::vector<float> startY_;
+    Image* hurt_ = nullptr;
     int wordLeft_ = 0;                     // +0xaa0
     int wordKind_ = 0;                     // +0xaa4
     int64_t wordSince_ = 0;                // +0xac8
