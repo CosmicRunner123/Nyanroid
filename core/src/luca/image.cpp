@@ -250,7 +250,7 @@ void Image::hide() {
     cells.changed = 0.0;
     cells.atEnd = 0;
     leavesAtEnd = false;
-    scaleX = scaleY = heldScale = 1.0f;
+    scaleX = scaleY = 1.0f;
     scaleMode = 0;
     scaleCentreX = scaleCentreY = 0.0f;
     offsetX = offsetY = 0;
@@ -1396,25 +1396,25 @@ size_t Image::centreIndex() const { return world_.rules.anchorPerLanguage ? stat
 
 int Image::middleX() const {
     const int w = services().width;
-    if (static_cast<float>(ownWidth) == width) return (w - canvasWidth()) / 2;
+    if (static_cast<float>(ownWidth) == width) return (w - placedWidth()) / 2;
     return static_cast<int>((static_cast<float>(w) - width) * 0.5f);
 }
 
 int Image::middleY() const {
     const int h = services().height;
-    if (static_cast<float>(ownHeight) == height) return (h - canvasHeight()) / 2;
+    if (static_cast<float>(ownHeight) == height) return (h - placedHeight()) / 2;
     return static_cast<int>((static_cast<float>(h) - height) * 0.5f);
 }
 
 float Image::middleXF() const {
     const int w = services().width;
-    if (static_cast<float>(ownWidth) == width) return static_cast<float>((w - canvasWidth()) / 2);
+    if (static_cast<float>(ownWidth) == width) return static_cast<float>((w - placedWidth()) / 2);
     return (static_cast<float>(w) - width) * 0.5f;
 }
 
 float Image::middleYF() const {
     const int h = services().height;
-    if (static_cast<float>(ownHeight) == height) return static_cast<float>((h - canvasHeight()) / 2);
+    if (static_cast<float>(ownHeight) == height) return static_cast<float>((h - placedHeight()) / 2);
     return (static_cast<float>(h) - height) * 0.5f;
 }
 
@@ -1480,7 +1480,7 @@ void Image::setMiddle(int x, int y) {
         x = (x * services().width) / w;
         y = (y * services().height) / h;
     }
-    place[0].put(static_cast<float>(x) - static_cast<float>(canvasWidth() / 2), static_cast<float>(y) - static_cast<float>(canvasHeight() / 2));
+    place[0].put(static_cast<float>(x) - static_cast<float>(placedWidth() / 2), static_cast<float>(y) - static_cast<float>(placedHeight() / 2));
 }
 
 // Kanon.exe 0x140112e10, CARTAGRA.exe 0x14016d5c0, LUNARiA.exe 0x14010e0a0, AIR.exe 0x140112020.
@@ -1665,7 +1665,7 @@ void Image::slideTo(int x) {
     int w, h;
     if (ownPixels(w, h)) x = (x * services().width) / w;
     moveStarts(0);
-    if (x == kMiddle) x = (services().width - canvasWidth()) / 2;
+    if (x == kMiddle) x = (services().width - placedWidth()) / 2;
     Move& m = move[0];
     m.toX = static_cast<float>(x);
     m.toY = m.fromY;
@@ -1965,12 +1965,14 @@ void Image::setScale(float s, int x, int y) {
     takeScaleNow();
 }
 
-void Image::takeScaleNow() {
+void Image::takeScaleNow() { wear(scale); }
+
+void Image::wear(const Zoom& scale) {
     if (scale.plain() && !scale.endless() && scale.quake == 0.0f) {
-        setScale(heldScale);
+        setScale(1.0f);
     } else {
-        scaleX = scale.now.x * heldScale;
-        scaleY = scale.now.y * heldScale;
+        scaleX = scale.now.x;
+        scaleY = scale.now.y;
         scaleCentreX = whole(scale.now.centreX);
         scaleCentreY = whole(scale.now.centreY);
     }
@@ -1991,6 +1993,15 @@ void Image::setScale(float s) {
 
 // Kanon.exe 0x1401235e0, CARTAGRA.exe 0x14017ef90, LUNARiA.exe 0x14011ed90, AIR.exe 0x140122eb0.
 void Image::setCells(int w, int h, int first, int last, int ms, bool again) {
+    if (world_.rules.early && (first == last || last == -1)) {
+        // LITBUS_WIN32.exe 0x45e970: one cell, which nothing steps on.
+        const int each = w != 0 ? w : canvasWidth(), perRow = each != 0 ? canvasWidth() / each : 0;
+        const int row = perRow < 2 ? first : first / perRow, column = perRow < 2 ? 0 : first % perRow;
+        if (first >= 0) setSource(static_cast<float>(column * w), static_cast<float>(row * h), static_cast<float>(w), static_cast<float>(h));
+        cells.now = 0;
+        cells.first = cells.last = cells.width = cells.height = 0;
+        return;
+    }
     cells.width = static_cast<int16_t>(w);
     cells.height = static_cast<int16_t>(h);
     cells.x = place[0].x.value();

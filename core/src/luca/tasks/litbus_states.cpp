@@ -26,7 +26,7 @@ constexpr int kSmoke = 0x6570;
 
 constexpr int kVarLift = 0x406, kVarRoomPicture = 0x1f41;
 
-float absSine(float angle) { return std::fabs(std::sin(angle)); }
+float absSine(float angle) { return std::fabs(sineOf(angle)); }
 
 // Smoke as wide as one and a half screens, which drifts to the left for 43 seconds.
 void placeSmoke(Image& smoke, int height) {
@@ -172,7 +172,10 @@ void LitbusLaser::draw(DrawStep drawStep) {
 
 // ---- cRotationRoom
 
-LitbusRotationRoom::LitbusRotationRoom(Engine& engine) : LitbusStateEffect(engine), list_(engine) { black_.skips = true; }
+LitbusRotationRoom::LitbusRotationRoom(Engine& engine) : LitbusStateEffect(engine), list_(engine) {
+    black_.skips = true;
+    stepsItself(black_);
+}
 
 void LitbusRotationRoom::shiftScene(int y) {
     // [0xd33410] +0x20: a part of the first layer's place of its own.
@@ -292,8 +295,7 @@ void LitbusRotationRoom::main() {
     since_ = clock();
     roomAt(1.0f, 1.0f, static_cast<float>(engine_.height / 2));
     if (state_ < 4 || state_ >= 20) letRun();
-    do Fiber::yield();
-    while (step1());
+    while (step1()) Fiber::yield();  // the first time at once: +0x9c0 is still 0, 0x5ff4c3
 }
 
 bool LitbusRotationRoom::step1() {
@@ -467,7 +469,7 @@ void LitbusRotationRoom::prepareDraw() {
     if (jumping() || !startedWithParents()) return;
     const bool shakes = state_ < 5 || (state_ >= 10 && state_ < 13) || (state_ >= 21 && state_ < 25);
     const float t = static_cast<float>(clock() - since_);
-    shiftScene(shakes ? static_cast<int>(std::sin(t * kPi / 3.25f) * 8.0f - 4.0f) : 0);
+    shiftScene(shakes ? static_cast<int>(sineOf(t * kPi / 3.25f) * 8.0f - 4.0f) : 0);
     if (room_) turnTo(*room_, angle_, engine_.width / 2, engine_.height / 2);
 }
 
@@ -491,7 +493,10 @@ bool LitbusRotationRoom::rebuild() {
 
 // ---- cM134
 
-LitbusM134::LitbusM134(Engine& engine) : LitbusEffect(engine), list_(engine) { flash_.skips = true; }
+LitbusM134::LitbusM134(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    flash_.skips = true;
+    stepsItself(flash_);
+}
 
 void LitbusM134::startFromScript(ScriptVm& script) {
     OperandReader& operands = script.asContext()->operands();
@@ -606,6 +611,7 @@ bool LitbusM134::rebuild() {
 // ---- cElevatorLoop
 
 LitbusElevatorLoop::LitbusElevatorLoop(Engine& engine) : LitbusStateEffect(engine), list_(engine) {
+    stepsItself(black_), stepsItself(white_);
     black_.skips = white_.skips = true;
 }
 
@@ -714,7 +720,7 @@ void LitbusElevatorLoop::prepareDraw() {
     }
     if (moving_ < 2) {
         cabin_->setColor(-1, light * 195 / 215 + 60, light + 40, light + 40);
-        const float swing = std::sin(static_cast<float>(milliseconds() - since_) * kPi / 250.0f);
+        const float swing = sineOf(static_cast<float>(milliseconds() - since_) * kPi / 250.0f);
         cabin_->place[2].y.put(swing * 6.0f);
         shaft_->place[2].y.put(swing * 4.0f);
     } else {
@@ -942,7 +948,6 @@ void LitbusSword::showSheathed(int picture) {
     take(*sword_, picture);
     showAs(*sword_, 0, 0, 0);
     sword_->setPlace(x_ + 16, y_ + 12);
-    sword_->params.depthMode = 1;  // it obeys the region of draw()
 }
 
 // It turns about its hilt and becomes half as large.
@@ -962,6 +967,7 @@ void LitbusSword::main() {
     if (state_ == 3 || state_ == 13 || state_ == 20) {
         showFrame(0);
         showSheathed(state_ == 3 ? kSwordIn : kSwordIn2);
+        sword_->params.depthMode = 1;  // it obeys the region of draw(): 0x6053c9, 0x605517
         goOn();
     }
     if (state_ == 20) hold();
@@ -977,6 +983,7 @@ void LitbusSword::main() {
             if (jumping()) {
                 showFrame(0);
                 showSheathed(second ? kSwordIn2 : kSwordIn);
+                if (!second) sword_->params.depthMode = 1;  // 0x605613; not in 0x605ad5
                 goOn();
                 state_ += 3;
                 continue;

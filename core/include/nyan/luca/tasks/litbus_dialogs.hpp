@@ -79,7 +79,8 @@ private:
     };
     void makeButtons();
     int areaAt(float x, float y) const;  // 0x4ff6f0
-    bool chosen();                       // one frame of choosing; true: the player has decided
+    enum class Turn { GoOn, Taken, Leave };
+    Turn choosing();                     // one frame of it
     void choose(int which, bool sounds);
     int glow(float angle) const;
 
@@ -127,7 +128,8 @@ private:
     std::u16string textAt(uint32_t table, int index) const;
     const LitbusNames* names() const;
     void musicTo(float volume, int frames);
-    void stopSound();
+    void stopSounds();
+    void letGoOfMusic();
 
     Image letters_;
     std::array<Text, 2> texts_;  // +0xb78, +0xef0
@@ -139,7 +141,6 @@ private:
     int time_ = 0;               // +0x1350
     Stay stay_ = Stay::UntilRead;  // +0x1354
     bool goesOn_ = false;        // +0x1358: the script does not wait
-    int channel_ = -1;
 };
 
 }  // namespace nyan::luca

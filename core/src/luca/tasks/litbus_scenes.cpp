@@ -33,7 +33,7 @@ size_t noiseAt(int64_t frames) { return static_cast<size_t>(std::max<int64_t>(fr
 
 // ---- cHeart
 
-LitbusHeart::LitbusHeart(Engine& engine) : LitbusEffect(engine) {}  // its fader is not cut short by skipping
+LitbusHeart::LitbusHeart(Engine& engine) : LitbusEffect(engine) { stepsItself(dark_); }  // not cut short by skipping
 
 void LitbusHeart::startFromScript(ScriptVm& script) {
     const int kind = operandsOf(script).i16(), ms = operandsOf(script).i16();
@@ -184,7 +184,10 @@ bool LitbusHeart::rebuild() {
 
 // ---- cSea
 
-LitbusSea::LitbusSea(Engine& engine) : LitbusEffect(engine), list_(engine) { white_.skips = true; }
+LitbusSea::LitbusSea(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    white_.skips = true;
+    stepsItself(white_);
+}
 
 void LitbusSea::startFromScript(ScriptVm&) {
     if (jumping() || cut()) return;
@@ -208,7 +211,7 @@ void LitbusSea::main() {
     showAs(light, 480, 0, 0);
     light.setPlace(0, 0);
     light.params.mode = kModeAdd;
-    const int64_t since = milliseconds();
+    const int64_t since = milliseconds() + 7200;  // 0x55a700: eight seconds of light on the water
     while (milliseconds() - since < 1000 && !cut()) Fiber::yield();
     const auto wait = [this] {
         while (changes(white_) && !cut()) Fiber::yield();
@@ -261,17 +264,17 @@ void LitbusHato::main() {
     for (Image*& dove : doves) dove = &open(list_, 0x6532);
     Image& after = open(list_, 0x47b);
     struct Way {
-        float scale;
         int x, y, to, cell;
     };
-    constexpr std::array<Way, 3> kWays{{{0.83f, 1086, 74, -240, 0}, {0.75f, 900, 108, -192, 3}, {1.0f, 976, 63, -264, 5}}};
+    constexpr std::array<Way, 3> kWays{{{1086, 74, -240, 0}, {900, 108, -192, 3}, {976, 63, -264, 5}}};
     const int width = doves[0]->canvasWidth() / 10, height = doves[0]->canvasHeight() - 1;
     for (const size_t i : {size_t{1}, size_t{0}, size_t{2}}) {
         Image& dove = *doves[i];
         const Way& way = kWays[i];
         showAs(dove, 0, 0, 0);
         dove.setCells(width, height, 0, 9, 80);
-        dove.holdScale(way.scale);
+        // 0x54d2e4 gives each a size too (0.83, 0.75, 1): the picture's next step puts its own zoom, 1, in its place
+        // (0x459ece -> 0x485770 -> 0x45e8e0), so that it never shows.
         dove.setPlace(way.x, way.y);
         slideX(dove, way.to, 1440);
         if (way.cell != 0) dove.cells.now = static_cast<int16_t>(way.cell);
@@ -430,7 +433,10 @@ bool LitbusNoise0518::rebuild() {
 
 // ---- cBakuha
 
-LitbusBakuha::LitbusBakuha(Engine& engine) : LitbusEffect(engine), list_(engine) { there_.skips = true; }
+LitbusBakuha::LitbusBakuha(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    there_.skips = true;
+    stepsItself(there_);
+}
 
 void LitbusBakuha::listFiles(FileList& list) {
     list.add(FileKind::Images, 0x6570);
@@ -539,8 +545,8 @@ void LitbusKama::main() {
 void LitbusKama::prepareDraw() {
     if (!right_ || !left_ || milliseconds() - since_ >= 700) return;
     constexpr float kPi = std::numbers::pi_v<float>;
-    const float half = std::fabs(std::sin(static_cast<float>(milliseconds() - since_) * kPi / 1400.0f));
-    const float away = std::sin(half * kPi);
+    const float half = std::fabs(sineOf(static_cast<float>(milliseconds() - since_) * kPi / 1400.0f));
+    const float away = sineOf(half * kPi);
     right_->place[2].x.put(away * -600.0f);
     right_->place[2].y.put(away * 180.0f);
     left_->place[2].x.put(away * 600.0f);

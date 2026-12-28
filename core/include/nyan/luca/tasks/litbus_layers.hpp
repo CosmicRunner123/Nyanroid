@@ -44,7 +44,7 @@ private:
     void drawLayers(DrawStep step, const Layers& layers);  // 0x5d3960
     void drawBehind(float x, bool lower, int alpha);
     void drawOver(bool second);
-    void burst();      // the first half of 0x5d2c10
+    bool burst();      // the first half of 0x5d2c10
     bool hurriedOn() const;
 
     ImageList list_;

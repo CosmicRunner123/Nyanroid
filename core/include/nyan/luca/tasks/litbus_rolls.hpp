@@ -191,7 +191,7 @@ public:
 
 private:
     void hurryOn(Image& image);
-    void pass(int frames);
+    void passFrames(int frames);
 
     ImageList list_;     // +0xa58
     int32_t line_ = 0;   // +0xb34

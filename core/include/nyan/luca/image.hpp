@@ -150,9 +150,6 @@ public:
     float scaleX = 1.0f, scaleY = 1.0f;          // +0x128c
     int scaleMode = 0;                           // +0x1294
     float scaleCentreX = 0.0f, scaleCentreY = 0.0f;  // +0x1298
-    // What setScale() has said stays until hide(), whatever SCALE does. LITBUS_WIN32.exe alone, where nothing in a frame's step
-    // writes its +0x740 (0x458a30); 1 in the others.
-    float heldScale = 1.0f;
 
     // The cells of a sheet, one after another (+0x11a0).
     struct Cells {
@@ -390,11 +387,6 @@ public:
     void show(int inFrames = 0, int kind = 0);
     // The same in LITBUS_WIN32.exe, 0x4588c0: from 0 whatever ran before, and `strips` says how wide the strips are (`steps`).
     void showEarly(int inFrames, int kind = 0, int strips = 0);
-    // setScale() of LITBUS_WIN32.exe, 0x45e8e0: it stays (heldScale).
-    void holdScale(float s) {
-        heldScale = s;
-        setScale(s);
-    }
     // 0 = hide() or drop() at once. Kanon.exe 0x140119af0, always of kind 0; with one AIR.exe 0x140118cf0.
     void fadeOut(int inFrames, int kind = 0);
     void hide();                 // Kanon.exe 0x140119870
@@ -459,6 +451,8 @@ public:
     // At once, both ways alike: about a point of the picture 0x1401234d0, about its middle 0x140123550.
     void setScale(float s, int x, int y);
     void setScale(float s);
+    // What a zoom that a task steps itself makes of the picture, until the picture's own is stepped again. LITBUS_WIN32.exe 0x485770.
+    void wear(const Zoom& zoom);
     // Shows the cells first to last of a sheet, so many milliseconds each. Kanon.exe 0x1401235e0. CARTAGRA.exe's (0x14017ef90)
     // is always called with 120 here; its 0x14017eef0 shows 15 to 0 in 49 ms each, once.
     void setCells(int w, int h, int first, int last, int ms, bool again = true);
@@ -494,6 +488,9 @@ public:
     // The picture's canvas, or what it is drawn as. Kanon.exe 0x1401107f0, 0x1401108c0; CARTAGRA.exe 0x14016aa10, 0x14016aab0.
     int canvasWidth() const;
     int canvasHeight() const;
+    // What the places (setPlace, slideTo) take for the middle: the same, but in LITBUS_WIN32.exe, 0x451d50, 0x451d90.
+    int placedWidth() const;
+    int placedHeight() const;
     // Where the stored part sits in it, mirrored if the picture is. Kanon.exe 0x140110990, 0x140110a40.
     float insetX() const;
     float insetY() const;

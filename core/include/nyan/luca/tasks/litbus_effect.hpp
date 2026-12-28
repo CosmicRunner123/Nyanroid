@@ -4,6 +4,7 @@
 // scene, let them move and tell the script when it may go on. The compiler has written most of it out in every one of them; the
 // address names one place where it can be read. Addresses without a name are LITBUS_WIN32.exe's.
 
+#include <cmath>
 #include <cstdint>
 
 #include "nyan/common/bytes.hpp"
@@ -15,6 +16,10 @@ namespace nyan::luca {
 
 class Engine;
 class Script;
+
+// The exe takes both of a double and rounds what comes out: 0x752d50, 0x754290.
+inline float cosineOf(float angle) { return static_cast<float>(std::cos(static_cast<double>(angle))); }
+inline float sineOf(float angle) { return static_cast<float>(std::sin(static_cast<double>(angle))); }
 
 class LitbusEffect : public Task {
 public:
@@ -67,7 +72,12 @@ protected:
     // Once more from the top, or for the first time. In 0x5dadc0.
     void startAgain();
 
+    // The player goes back a message, and the task ends with it: true, and then nothing more is to be done. 0x42ed00, 0x4bf660.
+    bool goesBack();
+
     // ---- in the task's own fiber
+    void pass();  // one pass of a waiting loop begins: FiberTask::waitedOnce
+    void passed() { waitedOnce = false; }
     static bool stillMoves(const ImageList& list);  // 0x460940
     static bool stillMoves(const Image& image);     // the same of one picture
     static bool cellsRun(const Image& image);
@@ -107,12 +117,15 @@ protected:
     // An empty one takes a picture: waits for its file.
     void take(Image& image, int id);
 
-    int valueOf(Fader<int>& fader) const;  // with this frame's step, 0x433a50
+    // A fader is a part of its task (cFade, a cObjectLink): once all tasks have run it takes its step (its slot 2, 0x499440, out
+    // of 0x439840), and from the first time on no more when somebody reads it (+0x41). So main() sees what the last frame left.
+    void stepsItself(Fader<int>& fader);
+    void stepsItself(Fader<float>& fader);
+    int valueOf(Fader<int>& fader) const;  // 0x433a50
     int stateOf(Fader<int>& fader) const;
     bool changes(Fader<int>& fader) const;  // it rises or falls
     // One colour over the whole screen, 0x433b60.
     void plate(uint32_t rgb, int alpha) const;
-    void circle(float x, float y, float radius, uint32_t colour) const;  // its line, 0x430130
 
     // ---- sound and scene
     void playSound(int id);                 // one of the free channels, once, as loud as it is: in 0x5cf0a0

@@ -84,6 +84,13 @@ bool LitbusEffect::tapped() const { return engine_.input->pointers.tapped(0); }
 
 bool LitbusEffect::goOnPressed() const { return engine_.input->keys.isPressed(Action::GoOn) || tapped(); }
 
+bool LitbusEffect::goesBack() {
+    if (!script().rewindBegins()) return false;
+    script().goBack(false);
+    end();
+    return true;
+}
+
 bool LitbusEffect::askForFiles(ScriptVm& vm) {
     if (!files.requestOnly(*engine_.loader)) {
         files.clear(*engine_.loader);
@@ -103,6 +110,11 @@ void LitbusEffect::startAgain() {
 }
 
 // ---- in the task's own fiber
+
+void LitbusEffect::pass() {
+    if (waitedOnce) Fiber::yield();
+    waitedOnce = true;
+}
 
 bool LitbusEffect::stillMoves(const Image& image) {
     if (image.stateNow() == -1 || !image.visible) return false;
@@ -173,12 +185,12 @@ void LitbusEffect::fadeOutAll(ImageList& list, int frames) {
 }
 
 void LitbusEffect::slideX(Image& image, int x, int frames) {
-    if (x == Image::kMiddle) x = (engine_.width - image.canvasWidth()) / 2;
+    if (x == Image::kMiddle) x = (engine_.width - image.placedWidth()) / 2;
     image.moveSlotTo(0, static_cast<float>(x), image.place[0].y.value(), frames, 0);
 }
 
 void LitbusEffect::slideY(Image& image, int y, int frames) {
-    if (y == Image::kMiddle) y = (engine_.height - image.canvasHeight()) / 2;
+    if (y == Image::kMiddle) y = (engine_.height - image.placedHeight()) / 2;
     image.moveSlotTo(0, image.place[0].x.value(), static_cast<float>(y), frames, 0);
 }
 
@@ -231,6 +243,15 @@ void LitbusEffect::take(Image& image, int id) {
 
 // 0 would give nothing but zeros.
 uint32_t LitbusEffect::seedNow() const { return static_cast<uint32_t>(static_cast<int64_t>(engine_.clock->time().milliseconds() * 10000.0)) | 1; }
+
+void LitbusEffect::stepsItself(Fader<int>& fader) {
+    prepareDrawCalls.push_back([this, &fader] { fader.stepOwn(engine_.motion, engine_.motionRules); });
+    closeCalls.push_back([&fader] { fader.reset(); });  // 0x438540, 0x499500, 0x436130
+}
+void LitbusEffect::stepsItself(Fader<float>& fader) {
+    prepareDrawCalls.push_back([this, &fader] { fader.stepOwn(engine_.motion, engine_.motionRules); });
+    closeCalls.push_back([&fader] { fader.reset(); });  // 0x438540, 0x499500, 0x436130
+}
 
 int LitbusEffect::valueOf(Fader<int>& fader) const {
     fader.look(engine_.motion, engine_.motionRules);

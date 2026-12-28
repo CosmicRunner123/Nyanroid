@@ -186,7 +186,8 @@ float leftOrTop(const Image& image, Axis axis) {
     return image.params.linear ? place : whole(place);
 }
 
-int canvasSize(const Image& image, Axis axis) {
+// `placed`: for where it is put, which LITBUS_WIN32.exe asks elsewhere (0x451d50, 0x451d90).
+int canvasSize(const Image& image, Axis axis, bool placed) {
     if (image.stateNow() < 5) return 0;
     if (const Canvas* canvas = image.services().canvas) {
         // The exe looks for the number behind the last picture of a row, not for the one that is shown.
@@ -194,9 +195,15 @@ int canvasSize(const Image& image, Axis axis) {
         if (solid && (axis == kX ? solid->width : solid->height) != 0) return static_cast<int>(axis == kX ? image.width : image.height);
     }
     if (image.texture) {
-        const_cast<Image&>(image).chooseLanguage();
+        if (!image.world().rules.early) const_cast<Image&>(image).chooseLanguage();
+        // LITBUS_WIN32.exe 0x451cb0, 0x451d10: its cTexture +0x40, +0x42 have the picture's own size (0x4f8860 takes the header's
+        // first two numbers). It is the Japanese picture's until the picture is
+        // drawn, for only that chooses the language (0x45a590). What places it takes the canvas (+0x58,
+        // +0x5a) before them, if there is one.
         const PicturePlace& place = image.texture->place();
-        return axis == kX ? place.canvasWidth : place.canvasHeight;
+        const int canvas = axis == kX ? place.canvasWidth : place.canvasHeight;
+        if (image.world().rules.early && !image.texture->moving() && (!placed || canvas == 0)) return axis == kX ? image.texture->width() : image.texture->height();
+        return canvas;
     }
     return 0;  // the exe goes on to the size of the picture's own text lines, which nothing ever gives one
 }
@@ -205,8 +212,10 @@ int canvasSize(const Image& image, Axis axis) {
 
 // ---- where it is ----------------------------------------------------------------------------------------------------
 
-int Image::canvasWidth() const { return canvasSize(*this, kX); }
-int Image::canvasHeight() const { return canvasSize(*this, kY); }
+int Image::canvasWidth() const { return canvasSize(*this, kX, false); }
+int Image::canvasHeight() const { return canvasSize(*this, kY, false); }
+int Image::placedWidth() const { return canvasSize(*this, kX, true); }
+int Image::placedHeight() const { return canvasSize(*this, kY, true); }
 float Image::insetX() const { return static_cast<float>(inset(*this, kX)); }
 float Image::insetY() const { return static_cast<float>(inset(*this, kY)); }
 float Image::drawX() const { return drawAt(*this, kX); }

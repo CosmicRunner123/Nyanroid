@@ -90,6 +90,7 @@ struct ShownBlock {
         kLogLine = 2,          // LOG_BEGIN
         kChoice = 100,         // SELECT
         kChoiceOfTask = 101,   // a choice made by a task: Context::taskNumber (Kanon.exe 0x14020bb70, CARTAGRA.exe 0x140271090)
+        kQuestion = 102,       // cInfoSelect of LITBUS_WIN32.exe (0x54ec00), and its cLb (0x5d70c0): their texts lie in the exe
     };
 
     int32_t what = kNothing;   // +0x1ca4 / +0x1c08; -1 between a script's START and its first text (Kanon.exe 0x1401f79d0)

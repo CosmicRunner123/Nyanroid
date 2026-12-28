@@ -983,6 +983,31 @@ void Canvas::lineAtTask(float x1, float y1, float x2, float y2, uint32_t color) 
     drawLines(at);
 }
 
+// All its lines are one draw, and their ends lie on the pixels' corners (lineAtTask adds half a pixel).
+void Canvas::circleAtTask(float x, float y, float radius, uint32_t color) {
+    if (const Origin at = origin(); at.task) {
+        x += at.x;
+        y += at.y;
+    }
+    constexpr float kPi = 3.1415927f;                                  // 0x7bf930
+    const int lines = std::max(static_cast<int>(radius * kPi * 0.25f), 0x10);  // 0x7bf4d0
+    if (!selectFill(kModeNormal)) return;
+    const uint32_t from = allocate(static_cast<uint32_t>(lines) * 2 * sizeof(FillVertex));
+    float before = 0.0f;
+    const auto place = [&](float angle) {
+        return FillVertex{color, static_cast<float>(std::cos(static_cast<double>(angle))) * radius + x,
+                          y - static_cast<float>(std::sin(static_cast<double>(angle))) * radius, baseZ_};
+    };
+    for (int i = 1; i <= lines; ++i) {
+        const float angle = static_cast<float>(i) * kPi / static_cast<float>(lines / 2);
+        const uint32_t at = from + static_cast<uint32_t>(i - 1) * 32;
+        put(at, place(before));
+        put(at + 16, place(angle));
+        before = angle;
+    }
+    drawLines(from, lines);
+}
+
 const Canvas::Solid* Canvas::solid(int id) const {
     for (const Solid& s : solids_)
         if (s.id == id) return &s;

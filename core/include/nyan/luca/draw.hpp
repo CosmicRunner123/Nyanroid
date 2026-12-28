@@ -402,6 +402,7 @@ public:
     void fillRectAtTask(float x, float y, float w, float h, uint32_t color, int mode);   // 0x140095d50: with the origin
     void fillRectAtTask(float x, float y, float w, float h, const std::array<uint32_t, 4>& colors, int mode);  // 0x140095f20
     void lineAtTask(float x1, float y1, float x2, float y2, uint32_t color);             // 0x1400960b0
+    void circleAtTask(float x, float y, float radius, uint32_t color);                   // LITBUS_WIN32.exe 0x430130
 
     // Pictures that are one colour (ids the exe's tables name): Kanon.exe [0x141044160].
     struct Solid {

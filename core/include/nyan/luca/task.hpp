@@ -181,6 +181,10 @@ public:
     // frame back. Kanon.exe 0x1400c54a0, CARTAGRA.exe 0x14011ee70.
     virtual void end();
     virtual void init() {}             // 11: INIT, once, in a fiber; may take several frames
+    // The waiting loops of main() in LITBUS_WIN32.exe (+0x9c0): the first pass of one runs in the frame that is there, and only
+    // the ones after it wait for the next. A loop that is over by itself lets the next one begin anew (passed()), one that is left
+    // from its middle doesn't. 0x4385b0 makes it 0 before main().
+    bool waitedOnce = false;
     virtual void main() {}             // 12: MAIN; when it returns the task closes without onEnd()
     virtual void afterAllInits() {}    // 13: once
     virtual void onStart() {}          // 14: first thing in START
@@ -255,6 +259,8 @@ public:
     std::vector<std::function<void()>> beforeFibersCalls;   // +0xd50
     std::vector<std::function<void()>> afterFibersCalls;    // +0xd68
     std::vector<std::function<void()>> prepareDrawCalls;    // +0xd80
+    // When the task closes, after its parts have left it: for parts that are plain fields here.
+    std::vector<std::function<void()>> closeCalls;
 
     // What moves the task (+0x178, +0x208 and so on), nullptr where nothing does. They stand still again when it
     // closes. Those that move only what the task draws itself (+0xa78, +0xb08) are its own business, but end with it,

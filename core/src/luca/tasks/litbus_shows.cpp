@@ -1,5 +1,6 @@
 // The larger scenes of Little Busters! English Edition: tasks/litbus_shows.hpp. Addresses are LITBUS_WIN32.exe's.
 
+#include "nyan/luca/siglus_particle.hpp"
 #include "nyan/luca/tasks/litbus_shows.hpp"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ float real(int value) { return static_cast<float>(value); }
 
 LitbusWorldAnihilation::LitbusWorldAnihilation(Engine& engine)
     : LitbusStateEffect(engine), list_(engine), random_(seedNow()) {
+    stepsItself(white_), stepsItself(there_);
     rule(TaskRule::OldPictureMoves) = true;
     white_.skips = there_.skips = true;
     kinds_[0].cells = 3;
@@ -55,8 +57,8 @@ void LitbusWorldAnihilation::set(Speck& speck, const Kind& kind, int slowness, i
     const float speed = real(engine_.height) * 1000.0f / 600.0f * 60.0f / real(slowness) * 0.25f;
     speck.size = sizeBetween(speck.least, speck.most);
     speck.angle = real(random_.next() % 70 + 10) * kPi / 180.0f;
-    speck.dx = std::cos(speck.angle) * (speck.size * speed);
-    speck.dy = -(std::sin(speck.angle) * (speck.size * speed));
+    speck.dx = cosineOf(speck.angle) * (speck.size * speed);
+    speck.dy = -(sineOf(speck.angle) * (speck.size * speed));
     speck.x = real(random_.between(0, engine_.width));
     speck.y = real(random_.between(0, engine_.height));
     speck.used = true;
@@ -219,9 +221,9 @@ void LitbusWorldAnihilation::drawKind(Kind& kind) {
         const int width = picture.canvasWidth() / (speck.cells + 1);
         const float size = speck.size * real(width) * 0.6f * real(engine_.width) / 640.0f;
         // Across its way it swings once in five seconds.
-        const float swing = std::sin(static_cast<float>((now - speck.since) * 2) * kPi / 5000.0f) * real(engine_.width * 800 / 8000 / 2) * speck.size;
+        const float swing = sineOf(static_cast<float>((now - speck.since) * 2) * kPi / 5000.0f) * real(engine_.width * 800 / 8000 / 2) * speck.size;
         const float across = speck.angle + kPi * 0.5f;
-        const float x = speck.x - size * 0.5f + std::cos(across) * swing, y = speck.y - size * 0.5f + std::sin(across) * swing;
+        const float x = speck.x - size * 0.5f + cosineOf(across) * swing, y = speck.y - size * 0.5f + sineOf(across) * swing;
         const uint32_t colour = static_cast<uint32_t>(std::min(255 * there / 255, 255)) << 24 | kWhite;
         engine_.canvas->batchRect(picture.params, colour, colour, colour, colour, picture.drawX() + x, picture.drawY() + y, size, size,
                                   real(speck.cell * width), 0.0f, real(width), real(picture.canvasHeight()));
@@ -282,6 +284,7 @@ constexpr int kRoom = 0x6591, kBlackScene = 65001, kStatue = 0xf0;
 }  // namespace
 
 LitbusSekizou::LitbusSekizou(Engine& engine) : LitbusStateEffect(engine), list_(engine) {
+    stepsItself(black_), stepsItself(white_);
     rule(TaskRule::OldPictureMoves) = true;
     black_.skips = white_.skips = true;
 }
@@ -367,9 +370,15 @@ void LitbusSekizou::scene(int picture, int frames) {
     recordOnly(picture);
 }
 
+// 0x603ebd, 0x604940: whatever is kept already, what is on the screen now is the old picture.
+void LitbusSekizou::keepOld() {
+    engine_.screen().forgetOldPicture();           // [0x9be2bc]
+    engine_.screen().keepOldPicture(true, false);         // 0x4b59c0
+}
+
 // To and fro by eight pixels.
 void LitbusSekizou::sway(Image& image, float period, bool centred) {
-    const float away = std::sin(static_cast<float>(clock() - since_) * kPi / period) * 8.0f;
+    const float away = sineOf(static_cast<float>(clock() - since_) * kPi / period) * 8.0f;
     if (centred) image.setPlace((real(engine_.width) - image.width) * 0.5f + away, real(engine_.height / 2) - fallen_);
     else image.setPlace(away, 0.0f);
 }
@@ -397,6 +406,7 @@ void LitbusSekizou::main() {
             case 0:
                 goOn();
                 clearRecords(1, 0);
+                keepOld();
                 scene(kRoom, 120);
                 engine_.messageWin().close(-1, false);
                 state_ = 2;
@@ -460,13 +470,14 @@ void LitbusSekizou::main() {
                 if (fallen_ > 0.0f) fallen_ -= 4.0f;
                 break;
             case 30:
+                keepOld();
                 scene(kRoom, 12);
                 openWall();
                 fallen_ = 0.0f;
                 white_.put(255);
                 white_.fall(60);
                 ++state_;
-                break;
+                [[fallthrough]];  // 0x604b17 follows in the same frame
             case 31:
                 if (clock() - since_ <= 30) {
                     sway(*ground_, 6.0f, true);
@@ -508,7 +519,7 @@ void LitbusSekizou::onStateRestored() {
 
 // ---- the lights of cHamon and cSayaLtB
 
-void LitbusFlight::begin(int width, int height, int64_t now) {
+void LitbusFlight::begin(Services& services, int width, int height, int64_t now) {
     at_.fill(0);
     period_.fill(1000);
     since_.fill(now - 500);
@@ -524,8 +535,8 @@ void LitbusFlight::begin(int width, int height, int64_t now) {
         {0, 2, 1, 3, 0, 2, 1, 3}, {1, 3, 2, 0, 1, 3, 2, 0}, {2, 0, 3, 1, 2, 0, 3, 1}, {3, 1, 0, 2, 3, 1, 0, 2}}};  // 0x7ba4b0
     const auto& quarters = kQuarters[static_cast<size_t>(random_.next() % 4)];
     for (size_t i = 0; i < points_.size(); ++i) {
-        const auto away = [this](int range) {  // (the exe takes the C library's rand())
-            const float value = real(random_.next() % range - range / 2);
+        const auto away = [&services](int range) {  // by the C library's rand(), 0x72a50e
+            const float value = real(siglusRand(services) % range - range / 2);
             return std::fabs(value) + 80.0f;
         };
         const float x = away(600), y = away(480);
@@ -611,6 +622,8 @@ constexpr std::array<WaterScene, 5> kWaterScenes{{{2000, kRings0}, {3600, kRings
 }  // namespace
 
 LitbusHamon::LitbusHamon(Engine& engine) : LitbusEffect(engine), list_(engine), rings_(10), flight_(seedNow()) {
+    stepsItself(black_), stepsItself(white_);
+    for (Shown& ring : rings_) stepsItself(ring.alpha);
     black_.skips = white_.skips = true;
 }
 
@@ -659,46 +672,44 @@ void LitbusHamon::main() {
     Image& water = open(list_, 0x626e);
     water.setPlace(0, 0);
     showAs(water, 0, 0, 0);
-    if (which_ == 3) flight_.begin(engine_.width, engine_.height, milliseconds());
+    if (which_ == 3) flight_.begin(water.services(), engine_.width, engine_.height, milliseconds());
     light_ = &open(list_, 0x659b);
     light_->params.mode = kModeAdd;
     black_.fall(which_ == 3 ? 90 : 60);
     drawn_ = true;
     while (changes(black_)) Fiber::yield();
 
-    int64_t since = milliseconds();
-    const auto passed = [&](int length) {
-        while (milliseconds() - since < length && !cut()) Fiber::yield();
-    };
-    if (which_ >= 0 && which_ < static_cast<int>(kWaterScenes.size())) {
-        const WaterScene& scene = kWaterScenes[static_cast<size_t>(which_)];
-        if (which_ == 4) playSound(0x314f1);
-        length_ = scene.length;
-        for (const Ring& ring : scene.rings) addRing(ring);
+    int64_t since = milliseconds();               // +0xbe0
+    // +0x9fc, 0x54b9e5: 100 * n puts the rings of the n-th water in, 100 * n + 1 waits for its length, -1 a last moment, -2 and -3
+    // the black that comes and goes. A number that has no water waits for good.
+    for (int state = which_ * 100;;) {
+        pass();
+        if (state >= 0 && state % 100 == 0 && state / 100 < static_cast<int>(kWaterScenes.size())) {
+            const WaterScene& scene = kWaterScenes[static_cast<size_t>(state / 100)];
+            if (state == 400) playSound(0x314f1);
+            length_ = scene.length;
+            for (const Ring& ring : scene.rings) addRing(ring);
+            ++state;
+        }
+        if (state > 0 && state % 100 == 1) {
+            if (milliseconds() - since < length_ && !cut()) continue;
+            since = milliseconds() + 500;
+            state = -1;
+        } else if (state == -1) {
+            if (milliseconds() - since < 0 && !cut()) continue;
+            black_.put(255);  // (its white one, +0xb74, never shows)
+            black_.rise(48);
+            state = -2;
+        } else if (state == -2) {
+            if (changes(black_)) continue;
+            drawn_ = false;
+            black_.fall(60);
+            state = -3;
+        } else if (state == -3 && !changes(black_)) {
+            break;
+        }
     }
-    Fiber::yield();
-    passed(length_);
-    since = milliseconds() + 500;
-    passed(0);
-    white_.put(255);
-    white_.rise(48);
-    while (changes(white_)) Fiber::yield();
-    drawn_ = false;
-    white_.fall(60);
-    while (changes(white_)) Fiber::yield();
     goOn();
-}
-
-void LitbusEffect::circle(float x, float y, float radius, uint32_t colour) const {
-    const int lines = std::max(static_cast<int>(radius * kPi * 0.25f), 16);
-    float lastX = x + radius, lastY = y;
-    for (int i = 1; i <= lines; ++i) {
-        const float angle = real(i) * kPi / real(lines / 2);
-        const float nextX = std::cos(angle) * radius + x, nextY = y - std::sin(angle) * radius;
-        engine_.canvas->lineAtTask(lastX, lastY, nextX, nextY, colour);
-        lastX = nextX;
-        lastY = nextY;
-    }
 }
 
 void LitbusHamon::draw(DrawStep drawStep) {
@@ -716,7 +727,7 @@ void LitbusHamon::draw(DrawStep drawStep) {
             }
             const float radius = ring.growsFor == 0 ? 0.0f : real(ring.radius * passed) / real(ring.growsFor);
             if (radius <= 88.0f)
-                circle(real(ring.x), real(ring.y), radius * 3.75f * 2.0f, static_cast<uint32_t>(std::min(valueOf(ring.alpha), 255)) << 24 | 0xa88f70);
+                engine_.canvas->circleAtTask(real(ring.x), real(ring.y), radius * 3.75f * 2.0f, static_cast<uint32_t>(std::min(valueOf(ring.alpha), 255)) << 24 | 0xa88f70);
             if (passed >= ring.growsFor) ring.used = false;
         }
         if (which_ == 3 && light_) flight_.draw(engine_, *light_, now);
@@ -734,6 +745,7 @@ constexpr int kVarCarnival = 0x404;
 }  // namespace
 
 LitbusMuscleCarnival::LitbusMuscleCarnival(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(black_);
     rule(TaskRule::OldPictureMoves) = true;
     black_.skips = true;
 }
@@ -801,7 +813,7 @@ void LitbusMuscleCarnival::prepareDraw() {
     Image& ground = *sheets_[passed / 400 % 2 != 0 ? 1 : 0];
     shown_[0]->follow(ground);
     shown_[2]->follow(ground);
-    float jump = std::cos(static_cast<float>(passed) * kPi / 540.0f) * 72.0f;
+    float jump = cosineOf(static_cast<float>(passed) * kPi / 540.0f) * 72.0f;
     if (jump < 0.0f) jump *= 0.5f;
     for (size_t i = 0; i < shown_.size(); ++i) {
         ImageRef& image = *shown_[i];
@@ -837,6 +849,7 @@ bool LitbusMuscleCarnival::rebuild() {
 // ---- cFinalKinniku
 
 LitbusFinalKinniku::LitbusFinalKinniku(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(black_), stepsItself(white_), stepsItself(dark_);
     black_.skips = white_.skips = dark_.skips = true;
 }
 
@@ -928,7 +941,10 @@ void LitbusFinalKinniku::draw(DrawStep drawStep) {
 
 // ---- cDensen
 
-LitbusDensen::LitbusDensen(Engine& engine) : LitbusEffect(engine), list_(engine) { white_.skips = true; }
+LitbusDensen::LitbusDensen(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    white_.skips = true;
+    stepsItself(white_);
+}
 
 void LitbusDensen::startFromScript(ScriptVm& script) {
     if (jumping()) return;
@@ -955,20 +971,21 @@ void LitbusDensen::main() {
     since_ = clock();
     for (int i = 0; i < 3; ++i) {
         Image& image = list_.add();
+        Zoom& zoom = zooms_[static_cast<size_t>(i)];
         take(image, first_ + i);
         if (wires) {
             showAs(image, 20, 0, 0);
             image.setPlace(0, 64);
             image.setSize(width, height * 448 / 544);
             image.alpha.delay = real(i * 10);
-            zoomAt(image.scale, 1.0f, 1.0f, real(width), 112.0f);
-            zoomOver(image.scale, 1.5f, 1.5f, real(width), 112.0f, 8, 1, i * 10);
+            zoomAt(zoom, 1.0f, 1.0f, real(width), 112.0f);
+            zoomOver(zoom, 1.5f, 1.5f, real(width), 112.0f, 8, 1, i * 10);
         } else if (turned) {
             showAs(image, 8, 0, 0);
             image.setPlace(width * 56 / 960, 0);
             const float middle = real(width * 736 / 960 / 2);
-            zoomAt(image.scale, 1.0f, 1.0f, middle, real(height / 2));
-            zoomOver(image.scale, 2.0f, 2.0f, middle, real(height / 2), 18, 1, 0);
+            zoomAt(zoom, 1.0f, 1.0f, middle, real(height / 2));
+            zoomOver(zoom, 2.0f, 2.0f, middle, real(height / 2), 18, 1, 0);
         }
         pictures_[static_cast<size_t>(i)] = &image;
     }
@@ -994,11 +1011,17 @@ void LitbusDensen::main() {
 }
 
 void LitbusDensen::prepareDraw() {
-    if (first_ != 0x6584) return;
-    const float left = real(static_cast<int>(since_ - clock()) + 12);
-    const float away = left > 0.0f ? std::fabs(std::sin(left * kPi / 24.0f)) : 0.0f;
-    for (Image* image : pictures_)
-        if (image && image->stateNow() != -1) turnTo(*image, (1.0f - away) * 180.0f, image->canvasWidth() / 2, image->canvasHeight() / 2);
+    if (first_ != 0x6581 && first_ != 0x6584) return;
+    const int64_t passed = clock() - since_;
+    // 0x5d08a5: twelve frames until the pictures stand upright.
+    const float away = passed < 12 ? std::fabs(sineOf(real(static_cast<int>(12 - passed)) * kPi / 24.0f)) : 0.0f;
+    for (size_t i = 0; i < pictures_.size(); ++i) {
+        Image* const image = pictures_[i];
+        if (!image) continue;
+        if (first_ == 0x6584) turnTo(*image, (1.0f - away) * 180.0f, image->canvasWidth() / 2, image->canvasHeight() / 2);
+        zooms_[i].step(engine_.motion, engine_.motionRules);  // 0x484b90
+        image->wear(zooms_[i]);                               // 0x485770
+    }
 }
 
 void LitbusDensen::draw(DrawStep drawStep) {
@@ -1020,7 +1043,10 @@ constexpr int kRingFrames = 39;
 
 }  // namespace
 
-LitbusSaya::LitbusSaya(Engine& engine) : LitbusEffect(engine), list_(engine) { speckAlpha_.skips = true; }
+LitbusSaya::LitbusSaya(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    speckAlpha_.skips = true;
+    stepsItself(speckAlpha_);
+}
 
 void LitbusSaya::startFromScript(ScriptVm&) {
     if (!startedWithParents()) start();
@@ -1066,7 +1092,7 @@ void LitbusSaya::draw(DrawStep drawStep) {
     if (speck_ && speck_->stateNow() != -1) {
         if (ring_.shown) {
             const int alpha = ring_.frame <= 30 ? 255 : (kRingFrames - ring_.frame) * 255 / (kRingFrames - 30);
-            circle(real(ring_.x), real(ring_.y), real(ring_.frame) * 1.875f * 2.0f, static_cast<uint32_t>(std::min(alpha, 255)) << 24 | 0xa88f70);
+            engine_.canvas->circleAtTask(real(ring_.x), real(ring_.y), real(ring_.frame) * 1.875f * 2.0f, static_cast<uint32_t>(std::min(alpha, 255)) << 24 | 0xa88f70);
             if (++ring_.frame >= kRingFrames) ring_.shown = false;
         }
         const int64_t passed = milliseconds() - since_;

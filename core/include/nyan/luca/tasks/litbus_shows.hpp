@@ -83,6 +83,7 @@ public:
 private:
     void sway(Image& image, float period, bool centred);
     void openWall();
+    void keepOld();
     void scene(int picture, int frames);
 
     ImageList list_;
@@ -100,7 +101,7 @@ private:
 class LitbusFlight {
 public:
     explicit LitbusFlight(uint32_t seed) : random_(seed) {}
-    void begin(int width, int height, int64_t now);
+    void begin(Services& services, int width, int height, int64_t now);
     void draw(Engine& engine, Image& picture, int64_t now);
 
     struct Point {
@@ -208,6 +209,7 @@ public:
 private:
     ImageList list_;
     std::array<Image*, 3> pictures_{};  // +0xb78
+    std::array<Zoom, 3> zooms_;         // +0xba8: stepped here and not with the pictures, which stand still until they rise
     int first_ = 0;                     // +0xb88
     int64_t since_ = 0;                 // +0xd38
     int flash_ = 0;                     // +0xd40

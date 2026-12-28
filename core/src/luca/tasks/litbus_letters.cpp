@@ -46,6 +46,7 @@ void rise(Fader<int>& fader, int frames) { fader.rise(frames); }
 // ---- cMoji
 
 LitbusMoji::LitbusMoji(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(plate_);
     usesPhases = true;
     asksOnce = true;
     plate_.skips = true;
@@ -776,6 +777,7 @@ void LitbusMojiYk::draw(DrawStep drawStep) {
 // ---- cTnr
 
 LitbusTnr::LitbusTnr(Engine& engine) : LitbusEffect(engine), list_(engine) {
+    stepsItself(plate_);
     usesPhases = true;
     plate_.skips = true;
 }

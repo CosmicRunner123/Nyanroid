@@ -42,6 +42,7 @@ float cosine(int at, float length) { return static_cast<float>(std::cos(static_c
 // ---- what they have in common ---------------------------------------------------------------------------------------------
 
 LitbusRoll::LitbusRoll(Engine& engine) : LitbusEffect(engine) {
+    stepsItself(cover_);
     cover_.skips = true;
     rule(TaskRule::NoSkipping) = true;  // +0x9e0
 }
@@ -484,6 +485,7 @@ const LitbusSceneRoll::Rules& LitbusSceneRoll::second() {
 
 LitbusSceneRoll::LitbusSceneRoll(Engine& engine, bool second)
     : LitbusRoll(engine), rules_(second ? LitbusSceneRoll::second() : first()), under_(engine), over_(engine) {
+    stepsItself(white_);
     white_.skips = true;
 }
 
@@ -783,9 +785,9 @@ void LitbusChapterEnd::hurryOn(Image& image) {
     if (image.alpha.edgeLength > 0.0f) image.alpha.edgeElapsed = std::min(image.alpha.edgeElapsed + real(frameStep() * 4), image.alpha.edgeLength);
 }
 
-void LitbusChapterEnd::pass(int frames) {
+void LitbusChapterEnd::passFrames(int frames) {
     for (int gone = 0; gone < frames;) {
-        Fiber::yield();
+        pass();
         gone += frameStep();
         if (cut()) gone += frameStep() * 4;
     }
@@ -806,12 +808,12 @@ void LitbusChapterEnd::main() {
     scene.setPlace(0.0f, real(height) - scene.height);
     scene.move[0].kind = 10;
     slideY(scene, 0, 3108);
-    pass(120);
+    passFrames(120);
     engine_.messageWin().close(60, false);
-    pass(180);
+    passFrames(180);
 
-    for (bool goes = false;;) {  // +0x9fc: the line that stands goes, or the next one comes
-        Fiber::yield();
+    for (int state = 0; state < 3;) {  // +0x9fc: 0 the next line comes, 1 the one that stands goes, 2 all go
+        pass();
         const bool hurries = cut();
         if (hurries)
             for (Image* line : lines) hurryOn(*line);
@@ -821,7 +823,11 @@ void LitbusChapterEnd::main() {
             if (hurries) wait_ = std::max(wait_ - 4, 0);
             continue;
         }
-        if (!goes) {
+        if (state == 2) {
+            fadeOutAll(list_, 60);
+            break;
+        }
+        if (state == 0) {
             for (int i = 0; i < line_; ++i) {
                 Image& line = *lines[static_cast<size_t>(i)];
                 if (!isThere(line) || line.alpha.state != Fader<int>::Falling) continue;
@@ -840,10 +846,14 @@ void LitbusChapterEnd::main() {
                 continue;
             }
             if (line_ == kLast) line.place[0].y.put(y + 28.0f);
-            goes = true;
+            state = 1;
             continue;
         }
-        if (line_ >= kLast) break;
+        if (line_ >= kLast) {
+            state = 2;
+            wait_ = 300;
+            continue;
+        }
         if (line_ == 0) {
             SoundChannel::Request request;
             request.id = kVoice;
@@ -856,14 +866,8 @@ void LitbusChapterEnd::main() {
         }
         wait_ = framesOf(kPauses[at]);
         ++line_;
-        goes = false;
+        state = 0;
     }
-    wait_ = 300;
-    while (wait_ > 0) {
-        Fiber::yield();
-        wait_ -= cut() ? 5 : 1;
-    }
-    fadeOutAll(list_, 60);
     while (stillMoves(list_)) Fiber::yield();
     goOn();
 }
@@ -915,7 +919,11 @@ constexpr std::array<Swing, 3> kSwings{{{kPicSwing + 1, 360, 362, 0.0f, 0.0f, fa
 
 }  // namespace
 
-LitbusLastRoll::LitbusLastRoll(Engine& engine) : LitbusRoll(engine), list_(engine), over_(engine), random_(seedNow()) { leafAlpha_.skips = white_.skips = true; }
+LitbusLastRoll::LitbusLastRoll(Engine& engine) : LitbusRoll(engine), list_(engine), over_(engine), random_(seedNow()) {
+    leafAlpha_.skips = white_.skips = true;
+    stepsItself(leafAlpha_), stepsItself(white_);
+    for (Leaf& leaf : leaves_) stepsItself(leaf.alpha);
+}
 
 int LitbusLastRoll::beat(int number) { return kFirstBeat + number * kBeat - (number > 18 ? kBeat / 2 : 0); }
 
@@ -950,8 +958,8 @@ void LitbusLastRoll::begin(Leaf& leaf) {
 void LitbusLastRoll::goFrom(Leaf& leaf, int degrees) {
     const float speed = leaf.speed * leaf.size;
     leaf.angle = static_cast<float>(degrees * kDegree);
-    leaf.byX = std::cos(leaf.angle) * speed;
-    leaf.byY = -(std::sin(leaf.angle) * speed);
+    leaf.byX = cosineOf(leaf.angle) * speed;
+    leaf.byY = -(sineOf(leaf.angle) * speed);
 }
 
 void LitbusLastRoll::draw(Leaf& leaf, int alpha) {
@@ -963,7 +971,7 @@ void LitbusLastRoll::draw(Leaf& leaf, int alpha) {
     const float across = leaf.angle + kPi / 2;
     leafSheet_->setSource(0.0f, 0.0f, kLeafSize, kLeafSize);  // the exe never shows another of its cells
     leafSheet_->width = leafSheet_->height = size;
-    leafSheet_->setPlace(std::cos(across) * sway + leaf.x - size * 0.5f, std::sin(across) * sway + leaf.y - size * 0.5f);
+    leafSheet_->setPlace(cosineOf(across) * sway + leaf.x - size * 0.5f, sineOf(across) * sway + leaf.y - size * 0.5f);
     leafSheet_->drawPlain(std::min(valueOf(leaf.alpha) * alpha / 255, 255));
     leaf.x += leaf.byX;
     leaf.y += leaf.byY;

@@ -51,7 +51,10 @@ void gameTaskTests() {
             s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? 0 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : endOf(names[i])).i16(0));
+            // These two hold the story and wait for one that is there (LITBUS_WIN32.exe 0x55449d, 0x55b750): once it is over, nothing
+            // lets the story go on, in the exe either.
+            const bool holdsForGood = names[i] == "task::MojiKm9510" || names[i] == "task::Tnr";
+            if (!holdsForGood) s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : endOf(names[i])).i16(0));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);
