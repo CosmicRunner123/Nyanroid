@@ -7,6 +7,8 @@
 
 #include "check.hpp"
 #include "made_game.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
+#include "nyan/luca/tasks/message_log.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 
@@ -179,6 +181,52 @@ void rewindSwitchTest() {
     CHECK(play.noFaults("the switches"));
 }
 
+// Back to a message of the log: LITBUS_WIN32.exe 0x4bfaa0 takes just so many steps, and what is before them stays.
+void goBackFromLogTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    for (int i = 0; i < 40; ++i) s.message("Number " + std::to_string(i) + ".");
+    s.end();
+    game.script("many", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("many")));
+    luca::Script& script = play->script();
+    std::vector<int32_t> places;  // of the message with this number
+    for (int i = 0; i <= 27; ++i) {
+        if (i != 0) play.goOn();
+        CHECK(play.messageShown());
+        places.push_back(script.mainContext.position);
+    }
+    const auto shows = [&](size_t number) { return play.messageShown() && script.mainContext.position == places[number]; };
+    CHECK(shows(27));
+    CHECK_EQ(script.history.count, 27);
+    const auto jump = [&](int up) {  // from the newest line
+        play.press(Key::PageUp);
+        play.frames(40);
+        CHECK(play.open(play->messageLog()));
+        for (int i = 0; i < up; ++i) play.press(Key::Up, 6);
+        play.frames(30);
+        play->input->keys.setCode(luca::Keys::kCodeEnter, true);  // the log asks the keyboard's own table
+        play.frames(3);
+        play->input->keys.setCode(luca::Keys::kCodeEnter, false);
+        CHECK(play.answer(true));
+        CHECK(play.until([&] { return !play.open(play->messageLog()); }, 120));
+    };
+    jump(4);
+    CHECK(shows(23));
+    CHECK_EQ(script.history.count, 23);
+    // On from there, and again, past steps of which only the texts are kept.
+    CHECK(play.goOn() && shows(24));
+    jump(21);
+    CHECK(shows(3));
+    CHECK_EQ(script.history.count, 3);
+    play.press(Key::Left);
+    CHECK(shows(2));  // back by one, as ever
+    CHECK(play.noFaults("back from the log"));
+}
+
 }  // namespace
 
 void gameTaskTests() {
@@ -186,6 +234,7 @@ void gameTaskTests() {
         infoSelectTest();
         popupTest();
         rewindSwitchTest();
+        goBackFromLogTest();
     }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
