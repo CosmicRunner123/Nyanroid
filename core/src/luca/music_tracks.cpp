@@ -5,6 +5,7 @@
 #include <span>
 
 #include "nyan/common/error.hpp"
+#include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -179,16 +180,28 @@ std::span<const Record> recordsOf(LucaGame game) {
         case LucaGame::Air: return kAir;
         case LucaGame::Loopers: return kLoopers;
         case LucaGame::SummerPocketsRB: return kSummerPockets;
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // littleBustersTracks()
         case LucaGame::Unknown: break;
     }
     return {};
+}
+
+// LITBUS_WIN32.exe 0x801cb0: number and the titles in two languages, no loudness of its own.
+std::vector<MusicTrack> littleBustersTracks(const ExeImage& exe) {
+    std::vector<MusicTrack> tracks;
+    for (const ExeRow& row : readExeTable(exe, little_busters::kSongs)) {
+        MusicTrack& track = tracks.emplace_back();
+        track.number = row[0].number;
+        for (size_t i = 0; i < 2; ++i) track.title[i] = utf8ToUtf16(row[i + 1].text);
+    }
+    return tracks;
 }
 
 }  // namespace
 
 std::vector<MusicTrack> readMusicTracks(const Services& services) {
     const LucaExe exe = services.exe ? identifyExe(*services.exe) : LucaExe{};
+    if (exe.knownBuild && exe.game == LucaGame::LittleBusters) return littleBustersTracks(*services.exe);
     const std::span<const Record> records = exe.knownBuild ? recordsOf(exe.game) : std::span<const Record>();
     if (records.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
     const auto text = [&](uint32_t at) {
