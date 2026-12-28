@@ -65,9 +65,10 @@ SaveDataManRules saveDataManRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB: return {0x1406f3cd0};
         // TODO LOOPERS.exe: the title's place is not known (no save of it at hand to tell it by).
         case LucaGame::Loopers: break;
-        // LITBUS_WIN32.exe 0x4b06c0; the pictures: 0x4b0e60, 0x4b0dd0. The title is not in the exe but in system.cnf (GAMENAME, 0xf5e6c4).
+        // LITBUS_WIN32.exe 0x4b06c0; the pictures: 0x4b0e60, 0x4b0dd0. The title of the saves (0xf5e4c4):
+        // GAMENAME of system.cnf, else the exe's own; one with another title is broken (0x4f1ef0).
         // (On other machines than a PC it tells of the system data, too, and takes half a second for it: 0x4afc20, 0x4afda0.)
-        case LucaGame::LittleBusters: return {0, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true};
+        case LucaGame::LittleBusters: return {0x79ac20, 0x7963a4, 0x796370, 0x7963cc, 0x7963bc, false, true};
         case LucaGame::Unknown: break;
     }
     return {};
@@ -80,6 +81,7 @@ SaveDataMan::SaveDataMan(Engine& engine) : Task(*engine.tasks), engine_(engine) 
     noQuickSaveInEndings_ = places.noQuickSaveInEndings;
     keepsOpeningFade_ = places.keepsOpeningFade;
     if (known && places.title != 0) title = engine.exe->string(places.title);
+    if (!engine.cnf.gameName.empty()) title = engine.cnf.gameName;
     rules_ = saveRulesFor(engine.game, std::move(title));
     // Kanon.exe 0x1402b46c0: the exe's own file version, 0x1416401a8.
     if (engine.exe) version_ = engine.exe->version().fileText();
@@ -276,6 +278,15 @@ std::string SaveDataMan::sceneText(Context& context, int language) {
         box.nameBeside = false;  // +0x293
         box.trimTail = false;    // +0x25f
         task->writeLog(box, context, l);
+        std::vector<SaveTextLine> lines = saveTextLines(box);
+        box.unlink();
+        return lines;
+    };
+    sources.laidOut = [&](const std::vector<SaveTextPiece>& pieces, int l) {
+        Text box(engine_);
+        box.create(0x3e0, 10, engine_.style->keptLines * 10);
+        box.language = l;
+        for (const SaveTextPiece& piece : pieces) box.setText(piece.text, piece.mode);
         std::vector<SaveTextLine> lines = saveTextLines(box);
         box.unlink();
         return lines;

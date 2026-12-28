@@ -86,7 +86,9 @@ int firstText(Context& context, int last) {
     int first = -1;
     for (int i = 0; i <= last; ++i) {
         // Without the marks' defaults: no byte means none of them.
-        const uint8_t marks = context.markByteBehind(context.shown.texts[static_cast<size_t>(i)]);
+        // LITBUS_WIN32.exe has no bit for the log in front of the others.
+        const uint8_t byte = context.markByteBehind(context.shown.texts[static_cast<size_t>(i)]);
+        const int marks = context.machine().dialect().plainTexts ? byte << 1 : byte;
         if ((marks & 4) != 0) {         // cont
             if (first == -1) first = i;
         } else if ((marks & 2) != 0) {  // wait
@@ -98,18 +100,92 @@ int firstText(Context& context, int last) {
     return std::min(std::max(first, 0), last);
 }
 
+// Room for 169 characters; those that are left out count, too. `keepsBreaks`: false counts the lines' ends, but writes none.
+std::u16string plainLines(const std::vector<SaveTextLine>& lines, bool keepsBreaks) {
+    constexpr int kRoom = 0xa9;
+    std::u16string out;
+    int count = 0;
+    for (const SaveTextLine& line : lines) {
+        for (const TextGlyph& glyph : line.glyphs) {
+            if (++count > kRoom) break;
+            if (!line.placed) continue;
+            if (glyph.source == 1) out += u'\u3000';
+            else if (glyph.ch != 0xff3f) out += glyph.ch;
+        }
+        if (line.align != 3) {  // 3: the line went on in the next one
+            if (++count > kRoom) break;
+            if (keepsBreaks) out += u'\n';
+        }
+    }
+    while (!out.empty() && out.back() == u'\n') out.pop_back();
+    out.resize(std::min(out.find(u'\0'), out.size()));
+    return out;
+}
+
+// LITBUS_WIN32.exe 0x490ab0 and 0x514e30.
+std::u16string earlySceneText(Context& context, int language, const SaveTextSources& sources) {
+    const ShownBlock& shown = context.shown;
+    const auto l = static_cast<size_t>(language);
+    const int last = std::min(shown.index, ShownBlock::kTexts - 1);  // the exe reads on behind the 16
+    std::vector<SaveTextPiece> pieces;
+    if (shown.what == ShownBlock::kMessage || shown.what == ShownBlock::kLogLine || shown.what == 102) {
+        // An empty text is there all the same; one that wasn't given ends it.
+        for (int i = shown.what == 102 || last < 0 ? 0 : firstText(context, last); i <= last; ++i) {
+            const ShownText& text = shown.texts[static_cast<size_t>(i)];
+            if (!text.given()) break;
+            pieces.push_back({text.text[l], -1});
+        }
+    } else if (shown.what == ShownBlock::kChoice || shown.what == ShownBlock::kChoiceOfTask) {
+        pieces = earlyChoicePieces(shown.texts[0].text[l], [&](std::u16string_view e) { return context.evaluate(e); });
+    }
+    if (pieces.empty() || !sources.laidOut) return {};
+    return plainLines(sources.laidOut(pieces, language), context.variables.read(kVarNoHistory) == 0);
+}
+
 }  // namespace
+
+std::vector<SaveTextPiece> earlyChoicePieces(std::u16string_view text, const std::function<int32_t(std::u16string_view)>& evaluate) {
+    std::vector<SaveTextPiece> out;
+    const size_t end = text.size();
+    size_t at = 0;
+    while (at < end) {
+        bool left = false;
+        if (text[at] == u'[') {
+            const size_t comma = std::min(text.find(u',', at + 1), end);
+            if (comma > at + 1) left = evaluate(text.substr(at + 1, comma - at - 1)) == 0;
+            const size_t close = std::min(text.find(u']', std::min(comma + 1, end)), end);
+            at = std::min(close + 1, end);
+        }
+        const size_t from = at;
+        size_t next = end;
+        for (; at < end; ++at) {
+            const char16_t c = text[at];
+            if (c == u'$' && at + 1 < end && text[at + 1] == u'd') {
+                next = at + 2;
+                break;
+            }
+            if (c == u'\r' || c == u'\n') {  // CR LF and LF CR are one
+                next = at + 1 + (at + 1 < end && text[at + 1] == (c == u'\r' ? u'\n' : u'\r') ? 1 : 0);
+                break;
+            }
+        }
+        // Behind a line's end an empty item counts, behind the last one there is none.
+        if (!left && (at < end || from < end)) out.push_back({std::u16string(text.substr(from, at - from)), 0});
+        at = next;
+    }
+    return out;
+}
 
 SaveTextRules saveTextRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::Cartagra: return {true, true};
         // guess: S as CARTAGRA.exe, whose form of a state it has (not checked in SummerPocketsRB.exe).
         case LucaGame::SummerPocketsRB: return {true, true};
+        case LucaGame::LittleBusters: return {false, false, true};
         case LucaGame::Kanon:
         case LucaGame::Lunaria:
         case LucaGame::Air:
         case LucaGame::Loopers:  // guess: as LUNARiA.exe (not checked in LOOPERS.exe)
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
         case LucaGame::Unknown: break;
     }
     return {};
@@ -135,6 +211,7 @@ std::vector<SaveTextLine> saveTextLines(const TextLayout& box) {
 std::u16string savedSceneText(const SaveTextRules& rules, Context& context, int language, int current, const SaveTextSources& sources) {
     if (language < 0) language = current;
     if (language < 0 || language > 2) language = 0;
+    if (rules.early) return earlySceneText(context, language < 2 ? language : 0, sources);
     const auto l = static_cast<size_t>(language);
     const ShownBlock& shown = context.shown;
     int last = rules.endsAtJump && shown.jumpedTo >= 0 ? shown.jumpedTo : shown.index;
@@ -154,24 +231,7 @@ std::u16string savedSceneText(const SaveTextRules& rules, Context& context, int 
     }
     if (shown.what == ShownBlock::kChoiceOfTask) {
         if (!sources.taskLines) return out;
-        // Room for 169 characters; those that are left out count, too.
-        constexpr int kRoom = 0xa9;
-        int count = 0;
-        for (const SaveTextLine& line : sources.taskLines(context.taskNumber, language)) {
-            for (const TextGlyph& glyph : line.glyphs) {
-                if (++count > kRoom) break;
-                if (!line.placed) continue;
-                if (glyph.source == 1) out += u'\u3000';
-                else if (glyph.ch != 0xff3f) out += glyph.ch;
-            }
-            if (line.align != 3) {  // 3: the line went on in the next one
-                if (++count > kRoom) break;
-                out += u'\n';
-            }
-        }
-        while (!out.empty() && out.back() == u'\n') out.pop_back();
-        out.resize(std::min(out.find(u'\0'), out.size()));
-        return out;
+        return plainLines(sources.taskLines(context.taskNumber, language), true);
     }
     if (shown.what == ShownBlock::kChoice || shown.what == 102) {
         const std::u16string& text = shown.texts[0].text[l];

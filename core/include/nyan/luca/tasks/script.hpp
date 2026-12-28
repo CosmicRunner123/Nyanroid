@@ -501,7 +501,6 @@ private:
     void earlyCommand(Context& c);
     bool earlySceneCommand(Context& c);
     bool earlyGameCommand(Context& c);
-    void earlySecondPlace(Context& c, int group, int index, int x, int y);
     void earlyBackground(Context& c);
     void earlyDraw(Context& c);
     void earlyWait(Context& c);

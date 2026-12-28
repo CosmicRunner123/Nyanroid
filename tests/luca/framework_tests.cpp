@@ -2323,6 +2323,29 @@ void fingersSwipe() {
     CHECK(pointers.rewindSwipe == 1.0f && pointers.skipSwipe == 0.0f);
 }
 
+void earlyKeys() {
+    Hands hands(InputRules::littleBusters());
+    Keys& keys = hands.input.keys;
+    InputOptions options;
+    options.start = 0;
+    options.up = 1;
+    options.wheelUp = 1;
+    options.pageUp = 1;
+    hands.input.setOptions(options);
+    hands.run();
+    CHECK(keys.of(Action::QuickSave) == bits(Key::PadStart, Key::F1, Key::S));
+    CHECK(keys.of(Action::QuickLoad) == bit(Key::F2));
+    CHECK(keys.of(Action::Keywords) == bit(Key::Up));
+    CHECK(keys.of(Action::RewindOnce) == bits(Key::Left, Key::WheelUp));
+    CHECK(keys.of(Action::HideWindow) == bits(Key::Space, Key::PageUp));
+    CHECK(keys.of(Action::Log) == bits(Key::PadY, Key::M));
+    CHECK(keys.of(Action::SystemMenu) == bits(Key::PadX, Key::Escape, Key::W));
+    options.start = 1;
+    hands.input.setOptions(options);
+    hands.run();
+    CHECK(keys.of(Action::QuickSave) == bit(Key::F1));
+}
+
 void twoFingers() {
     for (const bool cartagra : {false, true}) {
         Hands hands(cartagra ? InputRules::cartagra() : InputRules::kanon());
@@ -2630,6 +2653,7 @@ void inputTests() {
     fingersRest();
     fingersFlick();
     fingersSwipe();
+    earlyKeys();
     twoFingers();
     mouseIsAFinger();
     areasAreFound();

@@ -23,6 +23,8 @@ struct SaveTextRules {
     // In a block without a log of its own (variable 30009 isn't 0) the spaces and line ends in front of the first text that
     // has more than those are left out. CARTAGRA.exe 0x1403599d8 to 0x14035a672 only.
     bool trimsFront = false;
+    // The texts are laid out in a box and kept as the characters that stand in it, without tags. LITBUS_WIN32.exe 0x514e30.
+    bool early = false;
 };
 SaveTextRules saveTextRulesFor(LucaGame game);
 
@@ -36,6 +38,16 @@ struct SaveTextLine {
 // In the order they lie in the box's ring, which the exe takes them in: another than from top to bottom once it has turned.
 std::vector<SaveTextLine> saveTextLines(const TextLayout& box);
 
+// A text for a box and how the box takes it (Text::setText(): 0 begins a line, -1 goes on).
+struct SaveTextPiece {
+    std::u16string text;
+    int mode = -1;
+};
+
+// The items of a SELECT's text as LITBUS_WIN32.exe 0x4c5890 gives them to a box: each a line, with all its tags, without its
+// "[condition,...]"; one whose condition is 0 is left out.
+std::vector<SaveTextPiece> earlyChoicePieces(std::u16string_view text, const std::function<int32_t(std::u16string_view)>& evaluate);
+
 // What the text needs of other tasks; an empty one gives nothing.
 struct SaveTextSources {
     // The items of a SELECT's text: Kanon.exe 0x140216f80, CARTAGRA.exe 0x14027c390. Returns how many there are.
@@ -43,6 +55,8 @@ struct SaveTextSources {
     // What the task of ShownBlock::kChoiceOfTask writes into an empty box (Task::writeLog, slot 81; LUNARiA.exe and AIR.exe
     // slot 82, CARTAGRA.exe 83); nothing if there is no such task.
     std::function<std::vector<SaveTextLine>(int32_t task, int language)> taskLines;
+    // SaveTextRules::early: lays the pieces out in a box of 992 by 10 lines.
+    std::function<std::vector<SaveTextLine>(const std::vector<SaveTextPiece>& pieces, int language)> laidOut;
 };
 
 // The text on show. language below 0: `current`. Tags stay in it, string variables and numbers are filled in.
