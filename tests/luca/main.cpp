@@ -33,6 +33,7 @@ void itemsLayoutTests();
 void itemSelectDrawTests();
 void contextTests();
 void evScrollTests();
+void ownPicturesTests();
 void manualTests();
 void optionsRowsTests();
 void unreadGamesTests();
@@ -83,6 +84,7 @@ int main() {
     luca_tests::itemSelectDrawTests();
     luca_tests::contextTests();
     luca_tests::evScrollTests();
+    luca_tests::ownPicturesTests();
     luca_tests::manualTests();
     luca_tests::optionsRowsTests();
     luca_tests::selectWinTests();
