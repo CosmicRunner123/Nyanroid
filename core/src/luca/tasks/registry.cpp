@@ -51,6 +51,7 @@
 #include "nyan/luca/tasks/early_message_log.hpp"
 #include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/early_bgm_select.hpp"
+#include "nyan/luca/tasks/early_config_win.hpp"
 #include "nyan/luca/tasks/early_gallery.hpp"
 #include "nyan/luca/tasks/early_keywords.hpp"
 #include "nyan/luca/tasks/early_music.hpp"
@@ -311,7 +312,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
     else
         set.titleMenu = make<TitleMenu>(engine, set, "task::TitleMenu");
     set.saveLoad = make<SaveLoad>(engine, set, "task::SaveLoad");
-    set.optionsMenu = make<OptionsMenu>(engine, set, loopers || litbus ? "task::ConfigWin" : "task::Options");
+    if (litbus)
+        set.optionsPage = make<EarlyConfigWin>(engine, set, "task::ConfigWin");
+    else
+        set.optionsPage = set.optionsMenu = make<OptionsMenu>(engine, set, loopers ? "task::ConfigWin" : "task::Options");
     set.trophy = make<Trophy>(engine, set, "task::Trophy");
     set.saveDataMan = make<SaveDataMan>(engine, set, "task::SaveDataMan");
     set.dialog = make<Dialog>(engine, set, "task::Dialog", Dialog::Which::Dialog);

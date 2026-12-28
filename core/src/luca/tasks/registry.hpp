@@ -45,6 +45,7 @@ struct TaskSet {
     Movies* movies = nullptr;
     Music* music = nullptr;
     OptionsMenu* optionsMenu = nullptr;
+    Task* optionsPage = nullptr;  // the same, or LITBUS_WIN32.exe's EarlyConfigWin
     SampleVoiceAdjust* sampleVoiceAdjust = nullptr;
     SaveDataMan* saveDataMan = nullptr;
     SaveLoad* saveLoad = nullptr;

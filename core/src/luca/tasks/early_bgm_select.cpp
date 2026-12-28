@@ -245,7 +245,7 @@ void EarlyBgmSelect::main() {
             if (keys.isHeld(bit(up ? Key::PageUp : Key::PageDown))) input.hideCursor();
             for (int i = 0; i < kRows; ++i) scrollTo(up ? rowAbove(top_.value()) : rowBelow(top_.value(), count));
         } else if (input.mouse.wheel != 0) {
-            scrollTo(input.mouse.wheel > 0 ? rowAbove(top_.value()) : rowBelow(top_.value(), count));
+            scrollTo(input.mouse.wheel < 0 ? rowAbove(top_.value()) : rowBelow(top_.value(), count));
         } else if (canScroll && !keys.stickYUsed && !top_.busy() && dragFrom_ == -1.0f) {
             const float way = stickSpeed(keys.stick().y) * static_cast<float>(engine_.motion.step);
             if (way != 0.0f) scrollTo(top_.value() + std::clamp(way, -kFastest, kFastest) / real(kRowHeight));

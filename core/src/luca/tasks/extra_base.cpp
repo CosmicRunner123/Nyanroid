@@ -86,7 +86,7 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.captionPicture = 64057;
             rules.digitPicture = 64060;
             break;
-        case LucaGame::LittleBusters:  // still to come: the values of LITBUS_WIN32.exe
+        case LucaGame::LittleBusters:  // not used: it has its own page, early_extra.hpp
         case LucaGame::Unknown:
             rules.pictures = {};
             rules.music = 0;

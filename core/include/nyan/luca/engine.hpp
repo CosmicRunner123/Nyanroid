@@ -144,6 +144,7 @@ public:
     MessageWin& messageWin();
     Movie& movie();
     OptionsMenu& optionsMenu();
+    Task& optionsPage();  // the same, or the page of LITBUS_WIN32.exe, which is another class
     SaveDataMan& saveDataMan();
     SaveLoad& saveLoad();
     SampleVoiceAdjust& sampleVoiceAdjust();  // child of the options

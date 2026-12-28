@@ -137,7 +137,6 @@ struct KeyList {
     std::array<Key, kAssignableKeys> keys;          // None = a place without a key
     std::array<uint8_t, kAssignableKeys> defaults;  // action numbers of a new config file
     bool fastestActions;                            // counts the actions as CARTAGRA.exe does
-    bool early = false;                             // the options are LITBUS_WIN32.exe's (Keys::applyEarlyOptions())
 };
 // Kanon.exe 0x140468c30 and 0x14008fb90. LOOPERS.exe 0x140413590 has the same list; not checked in LOOPERS.exe: the
 // defaults.
@@ -148,11 +147,17 @@ extern const KeyList kCartagraKeys;
 // LUNARiA.exe 0x1404654d0 and 0x14008fc90. Not checked in SummerPocketsRB.exe: the defaults (the function that sets
 // them, 0x1400ce860, is as long as those of AIR.exe and LUNARiA.exe).
 extern const KeyList kSummerPocketsKeys;
+// LITBUS_WIN32.exe 0x769180 and 0x42c570: 64 places.
+extern const KeyList kEarlyKeys;
+// What a key of Windows stands for in LITBUS_WIN32.exe (0x4ef7c0): the number pad is a stick, B has the last bit, and V, H, L and M
+// do nothing.
+uint64_t earlyKeyBits(int virtualKey);
 
 // ---- settings
 
 // The settings that say what keys, fingers and the mouse do. Values as in the config file; the comments give their
 // places in Kanon.exe and CARTAGRA.exe.
+// LITBUS_WIN32.exe's numbers mean something else where it says so in input_early.cpp.
 struct InputOptions {
     int r1 = 0;         // 0x140514d0c, 0x14059299c; also C: 0 skips while held, 1 switches skipping, 2 nothing
     int l1 = 0;         // 0x140514d10, 0x1405929a0; also Z: the same for rewinding
@@ -197,6 +202,9 @@ struct InputRules {
     // For whoever fills in InputFrame::ctrlSkips: false while a task (TaskRule::NoSkipping) or the script (variable
     // 0x659d) forbids skipping. Without this it stays true.
     bool forbiddenSkipStopsSwipe = false;
+
+    // LITBUS_WIN32.exe, see input_early.cpp: what the options choose, which keys repeat, a stick that is a key.
+    bool early = false;
 
     static InputRules kanon();          // Kanon.exe
     static InputRules cartagra();       // CARTAGRA.exe
@@ -335,7 +343,7 @@ public:
     void setKey(int id, uint64_t keys, bool down) { set(id, false, keys, down); }
     void setPadButton(int id, uint64_t keys, bool down) { set(id, true, keys, down); }
     // The analogue stick of the pad, -1 to 1, right and down positive.
-    void setStick(float x, float y) { stick_ = {x, y}; }
+    void setStick(float x, float y) { stick_ = padStick_ = {x, y}; }
     Point stick() const { return stick_; }
     // Wanted by EvScroll: the stick as a way per frame of up to `range`, with nothing in the middle quarter; what the exe
     // asks the pad for wherever a task scrolls by the stick. Kanon.exe 0x1402869c0 (x), 0x140286b30 (y). (The exe's
@@ -451,6 +459,9 @@ private:
     // Kanon.exe 0x14014ac70, CARTAGRA.exe 0x1401a7960.
     void update(const InputFrame& frame, int wheel);
     void updateRepeat(double units);
+    void startRepeat();
+    void startEarlyRepeat();
+    void moveEarlyStick();
     void updateActions(const InputFrame& frame);
     void set(int id, bool pad, uint64_t keys, bool down);
     bool padInUse() const;
@@ -461,7 +472,9 @@ private:
     std::vector<Physical> physical_;
     const KeyList* list_ = &kKanonKeys;
     uint64_t unread_ = 0;  // InputRules::unreadKeys
+    bool early_ = false;   // InputRules::early
     Point stick_;
+    Point padStick_;       // what the pad says; in LITBUS_WIN32.exe keys move stick_, too
     bool systemKey_ = false;
     uint64_t devices_ = 0;          // held without stick, wheel and automatic input
     uint64_t repeatKey_ = 0;        // the key that repeats (0x1410743a0)

@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "nyan/luca/tasks/early_bgm_select.hpp"
 #include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/tasks/early_config_win.hpp"
 #include "nyan/luca/tasks/early_gallery.hpp"
 #include "nyan/luca/tasks/early_keywords.hpp"
 
@@ -93,9 +94,118 @@ void testKeywordTable() {
     CHECK_EQ(table.pages, 2);
 }
 
+void testSettingsRows() {
+    using namespace early_config;
+    // Two choices share the whole width; texts get theirs by what they need.
+    CHECK_EQ(choiceCells(2).touch[1].x, 280 + 4 + 440);
+    CHECK_EQ(choiceCells(3).touch[2].width, 293);
+    const Cells byText = choiceCells(std::vector<int>{100, 300});
+    CHECK_EQ(byText.touch[0].width, 220);
+    CHECK_EQ(byText.touch[1].x, 284 + 220);
+    CHECK_EQ(choiceCells(std::vector<int>{0, 0}).touch[1].width, 440);
+    CHECK(choiceCells(0).touch.empty() && stepCells(0, true).touch.empty() && sliderCells(0, true).touch.empty());
+    // A place is around its tick.
+    const Cells steps = stepCells(21, true);
+    CHECK_EQ(steps.touch[5].x, 280 + steps.indent + 5 * steps.step - steps.step / 2);
+    CHECK_EQ(stepCells(21, false).touch[5].x, steps.touch[5].x);
+    CHECK_EQ(stepCells(21, false).touch[0].x, 280 - steps.step / 2);
+
+    RowSpec row;
+    row.most = 2;
+    CHECK(moved(row, 2, 1) == 0 && moved(row, 0, -1) == 2 && moved(row, 1, 1) == 2);
+    row.reversed = true;
+    CHECK(moved(row, 2, 1) == 1 && moved(row, 0, 1) == 2 && placeOf(row, 2) == 0 && valueAt(row, 2) == 0);
+    row = {};
+    row.kind = RowKind::Slider;
+    row.most = 0x100, row.step = 0x10;
+    CHECK(moved(row, 0x100, 1) == 0x100 && moved(row, 8, -1) == 0 && moved(row, 0x20, 1) == 0x30);
+    CHECK(row.count() == 17 && placeOf(row, 0x20) == 2 && valueAt(row, 16) == 0x100);
+    row.kind = RowKind::Steps;
+    CHECK_EQ(moved(row, 0x100, 1), 0x100);
+    row.wraps = true;
+    CHECK_EQ(moved(row, 0x100, 1), 0);
+    // The nine pages.
+    const auto pages = pageRows();
+    CHECK_EQ(pages.size(), size_t{9});
+    for (const auto& page : pages) {
+        for (const RowSpec& r : page) CHECK(r.character >= 0 || r.value != nullptr);
+    }
+}
+
+// The keys of LITBUS_WIN32.exe (input_early.cpp).
+void testEarlyKeys() {
+    Input input(InputRules::littleBusters(), 1280, 720);
+    Keys& keys = input.keys;
+    InputFrame frame;
+    const auto run = [&](int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            frame.now += 1000.0 / 60.0;
+            input.readMouse(frame);
+            input.readKeysAndTouch(frame);
+        }
+    };
+    const auto does = [&](int virtualKey, Action action) {
+        run(2);
+        keys.setKey(virtualKey, earlyKeyBits(virtualKey), true);
+        run();
+        const bool pressed = keys.isPressed(action);
+        keys.setKey(virtualKey, earlyKeyBits(virtualKey), false);
+        run(2);
+        return pressed;
+    };
+    InputOptions options;
+    options.start = options.wheelDown = 0;
+    options.wheelUp = 2;
+    options.up = 1;
+    options.pageUp = 1;
+    options.r1 = 1;
+    input.setOptions(options);
+    CHECK(does('S', Action::QuickSave) && does('B', Action::Log) && does('C', Action::SkipSwitch) && does(0x26, Action::Keywords));
+    CHECK(does(0x21, Action::HideWindow) && does(0x25, Action::RewindOnce) && does(0x27, Action::GoOn));
+    CHECK(does(0x71, Action::QuickLoad) && does(0x79, Action::AutoMode) && does(0x79, Action::QuickSave));
+    CHECK(earlyKeyBits('V') == 0 && earlyKeyBits('H') == 0 && earlyKeyBits('L') == 0 && earlyKeyBits('M') == 0);
+    input.mouse.turnWheel(-1);
+    run();
+    CHECK(keys.isPressed(Action::Log));
+    options.start = options.right = options.left = 1;
+    options.up = 2;
+    options.wheelUp = 1;
+    options.r1 = 7;  // nothing is known for it: as before
+    input.setOptions(options);
+    CHECK(!does('S', Action::QuickSave) && does('C', Action::SkipSwitch) && !does(0x27, Action::GoOn) && !does(0x26, Action::Keywords));
+    run(2);
+    input.mouse.turnWheel(-1);
+    run();
+    CHECK(keys.isPressed(Action::RewindOnce));
+
+    // Any key of the keyboard repeats, the stick doesn't.
+    run(2);
+    keys.setKey(1, bit(Key::A), true);
+    run(18);
+    CHECK(!keys.isRepeated(bit(Key::A)));
+    run(3);
+    bool repeats = false;
+    for (int i = 0; i < 6; ++i) run(), repeats = repeats || keys.isRepeated(bit(Key::A));
+    CHECK(repeats);
+    keys.setKey(1, bit(Key::A), false);
+    run(2);
+    // The number pad moves the stick further out the longer it is held.
+    keys.setKey(2, earlyKeyBits(0x66), true);
+    run();
+    CHECK_EQ(keys.stick().x, 31.0f / 128.0f);
+    run(120);
+    CHECK_EQ(keys.stick().x, 127.0f / 128.0f);
+    CHECK(!keys.isRepeated(bit(Key::StickRight)));
+    keys.setKey(2, earlyKeyBits(0x66), false);
+    run();
+    CHECK_EQ(keys.stick().x, 0.0f);
+}
+
 }  // namespace
 
 void extraEarlyTests() {
+    testSettingsRows();
+    testEarlyKeys();
     testKeywordTable();
     testGalleryCounts();
     testMusicList();

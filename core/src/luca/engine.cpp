@@ -740,7 +740,7 @@ bool Engine::playScript(int number, int place) {
 
 bool Engine::openOptions() {
     State& s = *state_;
-    if (!s.set.optionsMenu || s.set.optionsMenu->startedWithParents() || s.set.dialog->startedWithParents()) return false;
+    if (!s.set.optionsPage || s.set.optionsPage->startedWithParents() || s.set.dialog->startedWithParents()) return false;
     // Only where the game itself opens it: from the title, or from the scenario while the script or the message window has
     // the input.
     FiberTask* active = tasks->active();
@@ -749,10 +749,10 @@ bool Engine::openOptions() {
     // LUNARiA.exe's and LOOPERS.exe's message window has no button for it: there only the system menu opens it, and one that
     // hangs on nothing open would get no input.
     const auto& below = s.set.messageWin->children();
-    if (fromStory && std::find(below.begin(), below.end(), s.set.optionsMenu) == below.end()) {
-        s.set.systemMenu->startWith(*s.set.optionsMenu);
+    if (fromStory && std::find(below.begin(), below.end(), s.set.optionsPage) == below.end()) {
+        s.set.systemMenu->startWith(*s.set.optionsPage);
     } else {
-        s.set.optionsMenu->start();
+        s.set.optionsPage->start();
     }
     return true;
 }
@@ -840,6 +840,7 @@ MessageLog& Engine::messageLog() { return there(state_->set.messageLog, "Message
 MessageWin& Engine::messageWin() { return there(state_->set.messageWin, "MessageWin"); }
 Movie& Engine::movie() { return there(state_->set.movie, "Movie"); }
 OptionsMenu& Engine::optionsMenu() { return there(state_->set.optionsMenu, "Options"); }
+Task& Engine::optionsPage() { return there(state_->set.optionsPage, "Options"); }
 SaveDataMan& Engine::saveDataMan() { return there(state_->set.saveDataMan, "SaveDataMan"); }
 SaveLoad& Engine::saveLoad() { return there(state_->set.saveLoad, "SaveLoad"); }
 Screen& Engine::screen() { return there(state_->set.screen, "Screen"); }

@@ -169,7 +169,7 @@ SystemMenu::SystemMenu(Engine& engine)
 // Kanon.exe 0x140314f00. The exe's fourth child is DebugScriptValEdit, for developers.
 void SystemMenu::init() {
     tasks().add(engine_.saveLoad(), "task::SaveLoad");
-    tasks().add(engine_.optionsMenu(), "task::Options");
+    tasks().add(engine_.optionsPage(), "task::Options");
     tasks().add(engine_.manual(), "task::Manual");
     if (rules_.chapterSelect) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // LUNARiA.exe 0x140312e10
     if (rules_.third) {  // Data: LOOPERS.exe names the page among this menu's texts
@@ -241,7 +241,7 @@ void SystemMenu::addEntries() {
     sources = {{Entry::Save, &saves, 0, 10}, {Entry::Load, &saves, 1, 11}};
     if (rules_.chapterSelect) sources.push_back({Entry::ChapterSelect, &engine_.chapterSelect(), -1, 0});
     if (rules_.third) sources.push_back({Entry::ChapterSelect, engine_.findTask(rules_.third), -1, 0});
-    sources.insert(sources.end(), {{Entry::Options, &engine_.optionsMenu(), -1, 7},
+    sources.insert(sources.end(), {{Entry::Options, &engine_.optionsPage(), -1, 7},
                                    {Entry::Title, &engine_.backToTitle(), -1, 8},
                                    {Entry::QuickSave, &saves, 2, 0},
                                    {Entry::QuickLoad, &saves, 3, 0},

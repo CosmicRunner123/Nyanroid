@@ -92,7 +92,7 @@ bool Script::mayShorten() {
     const bool asks = window.question != MessageWin::kNoQuestion;
     if (!asks && ctrlSkips(engine_)) return true;
     const bool menusStop = rules().menusStopSkipping;
-    if (menusStop && (engine_.optionsMenu().startedWithParents() || engine_.messageLog().startedWithParents())) return false;
+    if (menusStop && (engine_.optionsPage().startedWithParents() || engine_.messageLog().startedWithParents())) return false;
     const bool behindTask = window.runsDuring[1];
     if (!(startedWithParents() && scriptShows(engine_)) && !behindTask) return false;
     if (menusStop && ctrlIsOff(engine_)) return false;
