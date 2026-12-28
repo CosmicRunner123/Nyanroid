@@ -706,7 +706,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             l.i16("on");
             l.i16("frames");
             break;
-        // LOOPERS.exe's two. Fitted: the times are milliseconds since COUNTER_SET, whose four bytes are 0 in its scripts,
+        // LOOPERS.exe's two. Data: the times are milliseconds (commands_flow2.cpp) since COUNTER_SET, whose four bytes are 0 in its scripts,
         // as is the second number here.
         case Op::OWN_COUNTER_WAIT:
             l.i16("time");

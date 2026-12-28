@@ -63,7 +63,7 @@ ClearSaveRules clearSaveRulesFor(LucaGame game) {
     ClearSaveRules rules;
     switch (game) {
         case LucaGame::Cartagra:         // 0x140212890
-        case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, not checked in SummerPocketsRB.exe
+        case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, whose MAIN is as long (2953 bytes); not checked in SummerPocketsRB.exe
             rules.writerEndsNotice = true;
             rules.fastestRewindClock = true;
             break;

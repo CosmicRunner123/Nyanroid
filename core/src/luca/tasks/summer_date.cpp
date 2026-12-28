@@ -15,6 +15,9 @@
 
 namespace nyan::luca {
 
+// Data: the class overrides more than CARTAGRA.exe's cDateEyeCatch and its MAIN has 6879 bytes (2867 there): what it does beyond that
+// is not known, so only what the pictures and CARTAGRA.exe's logic give is done here.
+
 namespace {
 constexpr int kGrounds[] = {25108, 25109};  // white, black
 constexpr int kDigits = 25111, kDigitWidth = 88, kDigitHeight = 106, kDigitTop = 484, kDigitMiddle = 42, kDigitStep = 48;

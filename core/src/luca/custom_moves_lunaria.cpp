@@ -10,7 +10,9 @@
 // missing there. Each was run whole against the exe's function object in the interpreter on random clocks, steps and
 // skipping (private/tests/luca/custom_moves_game_tests.cpp).
 //
-// LOOPERS' table lies in encrypted code (not checked in LOOPERS.exe); nothing here is used for it.
+// The tables of LOOPERS.exe and SummerPocketsRB.exe lie in encrypted code (not checked in either). Data: the lists of keys that these
+// moves walk stand in their plain data as well, number for number (LOOPERS.exe 0x14043c0e8 to 0x14043caf8, SummerPocketsRB.exe
+// 0x1406f5638 to 0x1406f6218), so the numbers up to 206 are used for both games.
 
 #include <bit>
 #include <cmath>

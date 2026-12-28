@@ -309,7 +309,9 @@ void makeTasks(Engine& engine, TaskSet& set) {
 
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
     // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
-    // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
+    // they can't be read, so LUNARiA.exe's pages do their work under their names. guess, not checked in LOOPERS.exe. Data: cBackLog overrides
+    // the same slots as LUNARiA.exe's cMessageLog, nearly all as long as there, and cCGMode and cMusicMode have most of its cCGGallery's
+    // and cMusic's lengths; cConfigWin's MAIN is another (2953 bytes, 33607 there).
     if (litbus)
         set.messageLog = make<EarlyMessageLog>(engine, set, "task::BackLog");
     else
