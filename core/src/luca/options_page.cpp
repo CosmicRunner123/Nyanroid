@@ -51,9 +51,12 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
     OptionsPageRules rules;
     switch (game) {
         case LucaGame::Kanon:
-        case LucaGame::SummerPocketsRB:  // a month younger than Kanon.exe; not checked in SummerPocketsRB.exe
             rules.knobTakesTap = false;
-            rules.drawnChoiceBox = game == LucaGame::SummerPocketsRB;  // guess: its sheet's plate is one flat colour with round corners
+            break;
+        case LucaGame::SummerPocketsRB:
+            // guess: the knob as in the three exes that aren't Kanon.exe; not checked in SummerPocketsRB.exe
+            rules.opensWithoutRows = true;  // Data: slot 3 (0x140081a90) is as long as CARTAGRA.exe's, 695 bytes; Kanon.exe's has 996
+            rules.drawnChoiceBox = true;   // guess: its sheet's plate is one flat colour with round corners
             break;
         case LucaGame::Cartagra:
             rules.opensWithoutRows = true;

@@ -41,43 +41,6 @@ private:
     bool logged_ = false;
 };
 
-// The end credits: pictures one below the other go up over a black screen while a song plays. Cancel ends them, and so does
-// Decide or a tap when everything may be skipped.
-class RollingCredits : public Task {
-public:
-    struct Rules {
-        std::array<std::vector<int>, 3> pictures;  // from the top, by language
-        int music = 0;                             // 0: what plays goes on
-        double pixelsPerSecond = 80;
-        int gap = 0;  // between one picture and the next
-    };
-    RollingCredits(Engine& engine, Rules rules);
-
-    void startFromScript(ScriptVm& script) override;
-    void onStart() override;
-    void main() override;
-    void draw(DrawStep step) override;
-    void listFiles(FileList& files) override;
-    void onSleep() override { slept_ = true; }
-
-    // Where the first picture's upper edge is, so long after the start; below -`all` everything is gone.
-    static float top(double ms, double pixelsPerSecond, int screenHeight) {
-        return static_cast<float>(screenHeight - ms * pixelsPerSecond / 1000.0);
-    }
-
-private:
-    bool endAsked();
-    const std::vector<int>& files() const;
-
-    Engine& engine_;
-    Rules rules_;
-    std::unique_ptr<ImageList> list_;
-    std::vector<PicturePointer<Image>> pages_;
-    int all_ = 0;  // the pictures' height together
-    int alpha_ = 0;
-    bool shown_ = false, slept_ = false;
-};
-
 // SummerPocketsRB.exe's map (task::MapSelectRB): where to go today. The script counts and calls by the number of the place; here
 // the places are a plain choice, by the name of who is met there.
 class PlaceChoice : public Task {

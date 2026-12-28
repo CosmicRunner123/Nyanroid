@@ -65,8 +65,12 @@ ManualRules manualRulesFor(LucaGame game) {
         case LucaGame::Air:
             rules.arrows = 0xfa79;
             break;
+        case LucaGame::SummerPocketsRB:
+            // guess: as Kanon.exe but for this. Data: 0x14020d7c0 is as long as CARTAGRA.exe's 0x140227130, 111 bytes (Kanon.exe, AIR.exe: 107).
+            rules.downFromNoneIsFirst = true;
+            break;
         default:
-            break;  // Kanon.exe. Also LOOPERS.exe and SummerPocketsRB.exe: a guess, not checked in either
+            break;  // Kanon.exe. Also LOOPERS.exe: a guess, not checked
     }
     // guess: LOOPERS.exe as LUNARiA.exe, the nearest in time, in the pink of its other pages. Not checked in LOOPERS.exe.
     if (game == LucaGame::Cartagra || game == LucaGame::Lunaria || game == LucaGame::Loopers) {

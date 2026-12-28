@@ -127,6 +127,8 @@ ScriptRules scriptRulesFor(LucaGame game) {
         case LucaGame::Cartagra: return cartagraScript();
         case LucaGame::SummerPocketsRB: {  // guess: not checked in SummerPocketsRB.exe
             ScriptRules rules = cartagraScript();
+            // Data: 0x1400d3ee0 has 519 bytes as in LUNARiA.exe (0x140095060) and AIR.exe (0x140095990), CARTAGRA.exe's 688.
+            rules.setSpeedSkipsBehindTasks = false;
             rules.customMoveList = true;  // Data: its scripts use the numbers 1 to 28 and 200 to 206 of LUNARiA.exe's list
             return rules;
         }

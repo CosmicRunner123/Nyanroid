@@ -11,6 +11,7 @@
 
 #include "check.hpp"
 #include "nyan/common/error.hpp"
+#include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/exe_tables.hpp"
 #include "nyan/luca/game_files.hpp"
@@ -427,6 +428,10 @@ void exeTests() {
 
     // Another build of a known game keeps the game's rules but not its addresses.
     const Resource pak{"PAK", 134, Bytes{0}};
+    // What only the lengths of the unreadable functions say of films (tasks/movie.cpp).
+    const MovieTaskRules film = movieTaskRulesFor(exe, LucaGame::SummerPocketsRB), second = movieTaskRulesFor(exe, LucaGame::Loopers);
+    CHECK(film.holdsMessages && film.framesWhileOpening && film.underScene && !film.videoVolume);
+    CHECK(!second.holdsMessages && !second.framesWhileOpening && second.sceneGroups == 9);
     const ExeImage other(memoryFile(makeExe(d.data, {pak, {"#16", 1, versionResource("CARTAGRA")}})), "other.exe");
     CHECK(identifyExe(other).game == LucaGame::Cartagra);
     CHECK(!identifyExe(other).knownBuild);

@@ -79,10 +79,11 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
             rules.underScene = rules.framesWhileOpening = rules.videoVolume = true;
             break;
         case LucaGame::SummerPocketsRB:
-            // guess: as Kanon.exe, a month older, with the three newer exes' marks. Not checked in SummerPocketsRB.exe.
+            // guess: as CARTAGRA.exe, not checked in SummerPocketsRB.exe. Data: slots 11, 14, 26 and 28 (0x14031b5e0, 0x14031b770, 0x14031dc20,
+            // 0x14031d9a0) are as long as CARTAGRA.exe's and as no other exe's, among them the one that doesn't wait before the first
+            // picture is there; a scenario sets variable 30025 in front of a film; and its options have no volume for videos.
             rules.holdsMessages = rules.screenOpensAtOnce = true;
-            // Data: a scenario of the game sets variable 30025 to 3000 in front of a film, so its exe has what CARTAGRA.exe has.
-            rules.underScene = true;
+            rules.underScene = rules.framesWhileOpening = true;
             break;
         case LucaGame::LittleBusters:
             rules.early = rules.framesWhileOpening = true;
@@ -91,8 +92,11 @@ MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
             rules.sceneGroups = 5;
             break;
         case LucaGame::Loopers:
+            // guess: as Kanon.exe, not checked in LOOPERS.exe. Data: slot 14 (0x1402779b0) is as long as Kanon.exe's, 657 bytes; the three
+            // that keep the mark for `holdsMessages` there have 13 more. The groups are LUNARiA.exe's, as in all of this game.
+            rules.sceneGroups = 9;
+            break;
         case LucaGame::Unknown:
-            // guess: as LUNARiA.exe, the oldest that can be read. Not checked in LOOPERS.exe.
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             rules.sceneGroups = 9;
             break;

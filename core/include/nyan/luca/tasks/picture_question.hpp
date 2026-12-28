@@ -4,7 +4,7 @@
 // two before its first day (task::PrologueDialog, task::UmiDialog); their code can't be read.
 //   Data: the pictures; the variable and what its values do, from the script behind each question.
 //   fitted: the answers' places, in the room their picture leaves free.
-//   guess: the times.
+//   Not known, and left out: how it appears and goes. It has to be here, for the script goes on with the answer.
 
 #include <array>
 #include <vector>
@@ -55,7 +55,6 @@ private:
     Rules rules_;
     ImageList list_, cells_;
     ItemSelect items_;
-    AskedFader<int> alpha_;
 };
 
 }  // namespace nyan::luca

@@ -10,7 +10,9 @@ RumbleRules rumbleRulesFor(LucaGame game) {
         case LucaGame::Lunaria: return RumbleRules::lunaria();
         case LucaGame::Air: return RumbleRules::air();
         case LucaGame::Loopers: return RumbleRules::lunaria();        // not checked in LOOPERS.exe
-        case LucaGame::SummerPocketsRB: return RumbleRules::kanon();  // not checked in SummerPocketsRB.exe
+        case LucaGame::SummerPocketsRB: return RumbleRules::air();
+            // guess: as AIR.exe and LUNARiA.exe, not checked in SummerPocketsRB.exe. Data: what begins a shake (0x1401960f0, 0x1401966b0) is as long as theirs,
+            // not as CARTAGRA.exe's; Kanon.exe alone counts frames.
         default: return RumbleRules::kanon();
     }
 }

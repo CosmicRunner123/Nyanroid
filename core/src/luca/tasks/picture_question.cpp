@@ -9,10 +9,6 @@
 
 namespace nyan::luca {
 
-namespace {
-constexpr int kFrames = 20;
-}
-
 // 1: the script leaves the first days out.
 PictureQuestion::Rules PictureQuestion::prologue() {
     return {.question = 25214, .answers = {{{{25226, 0, 192, 96, 720, 477, 1}, {25227, 0, 192, 96, 1008, 477, 0}}, {}, {}}}, .variable = 15, .unasked = 0};
@@ -80,25 +76,17 @@ void PictureQuestion::main() {
         page.add(answer.x, answer.y, image, cell(0), image, cell(1)).choice.value = answer.value;
     }
     items_.hoverOnly = 1;
-    alpha_.put(255);
-    alpha_.rise(kFrames);
     items_.enter();
     items_.start();
     while (items_.decided == ItemSelect::kNothing || items_.running || items_.inCallback) Fiber::yield();
 
     engine_.script().setVariable(rules_.variable, items_.chosen.value);
-    if (question) question->fadeOut(kFrames);
-    alpha_.fall(kFrames);
-    while (alpha_.moving(engine_)) Fiber::yield();
     if (engine_.script().startedWithParents()) engine_.script().goOn();
 }
 
 void PictureQuestion::draw(DrawStep step) {
     if (step != DrawStep::SceneTop) return;
     list_.draw();
-    const int alpha = alpha_.now(engine_);
-    for (const auto& page : items_.pages)
-        for (ItemSelect::Item& item : page->items) item.alpha.put(alpha);  // (draw() with less than 255 changes them for good)
     items_.draw(255);
 }
 

@@ -25,7 +25,7 @@ AllOutRules allOutRulesFor(LucaGame game) {
     AllOutRules rules;
     switch (game) {
         case LucaGame::Cartagra:  // 0x1403c4550
-        case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, not checked in SummerPocketsRB.exe
+        case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, whose slots are as long; not checked in SummerPocketsRB.exe
             rules.endsSoundsAfter = true;
             break;
         case LucaGame::Lunaria:  // 0x1403545e0

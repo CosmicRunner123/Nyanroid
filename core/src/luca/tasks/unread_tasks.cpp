@@ -63,8 +63,6 @@ constexpr Who kWho[] = {
     {12, {0x1406faae8, 0x1406fab18, 0x1406fab08}}, {32, {0x1406faa68, 0x1406faa98, 0x1406faa88}},
 };
 
-constexpr int kFade = 60;
-
 }  // namespace
 
 // ---- a task that isn't known ----------------------------------------------------------------------------------------------
@@ -90,114 +88,6 @@ void UnreadTask::startFromScript(ScriptVm&) {
 
 void UnreadTask::scriptCommand(ScriptVm& walker) {
     if (const auto answer = answerOf(name_)) walker.write(answer->variable, answer->value);
-}
-
-// ---- the credits ------------------------------------------------------------------------------------------------------------
-
-RollingCredits::RollingCredits(Engine& engine, Rules rules)
-    : Task(*engine.tasks), engine_(engine), rules_(std::move(rules)) {
-    rule(TaskRule::Selection) = true;  // as LUNARiA.exe's credits
-    rule(TaskRule::NoSkipping) = true;
-    rule(TaskRule::NoLanguageChange) = true;
-}
-
-const std::vector<int>& RollingCredits::files() const {
-    const std::vector<int>& own = rules_.pictures[static_cast<size_t>(engine_.language)];
-    return own.empty() ? rules_.pictures[0] : own;
-}
-
-void RollingCredits::startFromScript(ScriptVm&) {
-    if (!engine_.script().runsQuietly()) start();
-}
-
-void RollingCredits::listFiles(FileList& wanted) {
-    for (const int id : files()) wanted.add(FileKind::Images, id);
-}
-
-void RollingCredits::onStart() {
-    Script& script = engine_.script();
-    engine_.sound->voice(0).stop(0);
-    takesInput = true;
-    engine_.tasks->findActive();
-    script.marks.windowBusy = 1;
-    script.marks.filmRuns = true;
-    script.stopSkipping();
-    script.marks.skipAsked = false;
-    shown_ = slept_ = false;
-    alpha_ = 0;
-    script.context().notAtEnd = false;
-}
-
-bool RollingCredits::endAsked() {
-    if (!hasFocus()) return false;
-    const Input& input = *engine_.input;
-    if (input.keys.isPressed(bits(Key::Cancel, Key::X))) return true;
-    return slept_ || (engine_.options->skipAll == 1 && (input.keys.isPressed(bit(Key::Decide)) || input.pointers.tapped(0)));
-}
-
-void RollingCredits::main() {
-    pages_.clear();
-    list_ = std::make_unique<ImageList>(engine_);
-    all_ = 0;
-    for (const int id : files()) {
-        Image* const page = list_->open(id);
-        if (!page) continue;
-        page->setPlace((width - page->canvasWidth()) / 2, height + all_);
-        page->show();
-        all_ += page->canvasHeight() + rules_.gap;
-        pages_.push_back(list_->track(*page));
-    }
-    shown_ = true;
-    SoundChannel& music = engine_.sound->music();
-    if (rules_.music != 0) {
-        while (music.busy()) {
-            music.stop(0);
-            Fiber::yield();
-        }
-        SoundChannel::Request request;
-        request.id = rules_.music;
-        request.volume = 1.0f;
-        music.play(request);
-    }
-    const double startedAt = engine_.clock->now();
-    const auto fade = [&](int from, int to) {
-        const double at = engine_.clock->now();
-        for (;;) {
-            const double part = std::clamp((engine_.clock->now() - at) * 60.0 / 1000.0 / kFade, 0.0, 1.0);
-            alpha_ = from + static_cast<int>((to - from) * part);
-            if (part >= 1.0) return;
-            Fiber::yield();
-        }
-    };
-    fade(0, 255);
-    for (;;) {
-        const float y = top(engine_.clock->now() - startedAt, rules_.pixelsPerSecond, height);
-        float at = y;
-        for (const auto& page : pages_) {
-            if (!page) continue;
-            page->place[0].y.put(at);
-            at += static_cast<float>(page->canvasHeight() + rules_.gap);
-        }
-        if (at < 0.0f || endAsked()) break;
-        Fiber::yield();
-    }
-    if (rules_.music != 0) music.stop(kFade);
-    // The black stays until the script's next picture lies under it: here it goes when the script goes on.
-    pages_.clear();
-    list_.reset();
-    Script& script = engine_.script();
-    script.marks.windowBusy = 0;
-    script.marks.filmRuns = false;
-    if (script.startedWithParents()) script.goOn();
-    fade(255, 0);
-    shown_ = false;
-}
-
-void RollingCredits::draw(DrawStep step) {
-    if (step != DrawStep::SceneTop || !shown_ || alpha_ == 0) return;
-    engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), static_cast<uint32_t>(alpha_) << 24,
-                                   kModeNormal);
-    if (list_) list_->draw();
 }
 
 // ---- the map ----------------------------------------------------------------------------------------------------------------

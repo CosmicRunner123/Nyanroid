@@ -511,8 +511,9 @@ std::optional<int32_t> ScriptCommands::taskValue(ScriptVm& vm, std::u16string_vi
 // COUNTER_SET: two numbers, 0 in every script. fitted: a clock starts here.
 void ScriptCommands::ownCounterSet(Context& c) { c.waits.counterBegan = engine_.clock->counter(); }
 
-// COUNTER_WAIT as LOOPERS.exe has it: I ms, I 0. fitted: until so many ms have passed since COUNTER_SET or the last of these; what ends
-// it early is as in Kanon.exe's COUNTER_WAIT (51).
+// COUNTER_WAIT as LOOPERS.exe has it: I time, I 0. Data: fifteen in a row in one script ask for 1500 to 6325, now more, now less than the
+// one before, and each for a few hundred more than its line's voice has milliseconds: so ms, and counted anew from the end of the last
+// one. guess: what ends it early is as in Kanon.exe's COUNTER_WAIT (51); not checked in LOOPERS.exe.
 void ScriptCommands::ownCounterWait(Context& c) {
     Script& s = script();
     const double now = engine_.clock->counter();

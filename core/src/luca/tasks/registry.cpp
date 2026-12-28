@@ -109,8 +109,6 @@
 #include "nyan/luca/tasks/trophy.hpp"
 #include "nyan/luca/tasks/mayohiga.hpp"
 #include "nyan/luca/tasks/picture_question.hpp"
-#include "nyan/luca/tasks/summer_awards.hpp"
-#include "nyan/luca/tasks/record_list.hpp"
 #include "nyan/luca/tasks/summer_date.hpp"
 #include "nyan/luca/tasks/summer_effects.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
@@ -331,17 +329,11 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Flash>{}, "task::Flash_CHAR", Flash::Which::Character);
         own(std::type_identity<EventScroll>{}, "task::EventScroll");
     }
-    // The next two exes can't be read: what their tasks do here is a guess, and most do nothing (unread_tasks.hpp). The names are
-    // those their archives count (Data). TODO: write them if their code can ever be read.
-    const auto credits = [&](std::string_view name, RollingCredits::Rules rules) {
-        make<RollingCredits>(engine, set, name, std::move(rules));
-        set.gameTasks.emplace_back(name);
-    };
+    // The next two exes can't be read: their own tasks do here what their operands and pictures say, and most do nothing (unread_tasks.hpp).
+    // The names are those their archives count (Data). TODO: write them if their code can ever be read.
     if (loopers) {
-        for (const char* name : {"task::Light_disp", "task::Side_Change", "task::EfDizzy", "task::AutoEventControl", "task::GlassParticle"})
+        for (const char* name : {"task::Light_disp", "task::Side_Change", "task::EfDizzy", "task::AutoEventControl", "task::GlassParticle", "task::EndRoll"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
-        // Data: the pictures, in four pieces. fitted: the song, the long version of the one the credits call the theme.
-        credits("task::EndRoll", {{{{60105, 60106, 60107, 60108}, {60101, 60102, 60103, 60104}, {}}}, 100026, 80});
     }
     if (summer) {
         for (const char* name : {
@@ -355,47 +347,31 @@ void makeTasks(Engine& engine, TaskSet& set) {
             "task::RenderShake", "task::ShimaponSelect",
             "task::RBTennisPartnerSelect", "task::RBTennisTournament", "task::RB_mng_table_tennis_flow",
             "task::RBTennisFreeMatch", "task::TableTennisCutinRB", "task::PataPataRB",
-            "task::BGMove"})
+            "task::BGMove",
+            "task::GetRecord", "task::TitleShowAnime", "task::SCFlash", "task::EFJimaku", "task::EfLightBall", "task::EfLightBall2",
+            "task::EfButterfly", "task::EfButterfly2", "task::EfButterfly3", "task::EfButterflyCmb3", "task::EfButterflyCmb4",
+            "task::EfButterflyCmb10", "task::EfButterflyRel", "task::EfButterflyLine01", "task::EfButterflySR0821_10",
+            "task::EfButterflyKM0817", "task::EfButterflyKM0819", "task::EfButterflySR0821", "task::EfButterflyUM0803",
+            "task::StaffRoll2", "task::StaffRoll3", "task::StaffRoll4", "task::StaffRollRBTennis"})
             own(std::type_identity<UnreadTask>{}, name, std::string(name));
         own(std::type_identity<PlaceChoice>{}, "task::MapSelectRB");
         own(std::type_identity<Mayohiga>{}, "task::Mayohiga");
-        const RecordWon* const records = own(std::type_identity<RecordWon>{}, "task::GetRecord");
-        own(std::type_identity<TitleWon>{}, "task::TitleShowAnime", &records->names());
-        own(std::type_identity<SceneFlash>{}, "task::SCFlash");
         own(std::type_identity<EFFNoise>{}, "task::EFFNoise", +EFFNoise::kSheetOfSummerPockets);
         for (const char* const name : {"task::BGPanLoop", "task::BGPanLoop2", "task::BGPanLoopEX"}) own(std::type_identity<PanLoop>{}, name);
         own(std::type_identity<SheetLines>{}, "task::FontEffect", SheetLines::Kind::Thoughts);
         own(std::type_identity<SheetLines>{}, "task::AOFontEffect", SheetLines::Kind::Love);
         own(std::type_identity<SheetLines>{}, "task::AOEndFontEffect", SheetLines::Kind::Voice);
-        own(std::type_identity<PageCaption>{}, "task::EFJimaku");
-        for (const char* const name : {"task::EfLightBall", "task::EfLightBall2"}) own(std::type_identity<LightBall>{}, name);
-        const std::pair<const char*, Butterflies::Rules> butterflies[] = {
-            {"task::EfButterfly", Butterflies::single()}, {"task::EfButterfly2", Butterflies::sideways()}, {"task::EfButterfly3", Butterflies::single()},
-            {"task::EfButterflyCmb3", Butterflies::threes()}, {"task::EfButterflyCmb4", Butterflies::fours()}, {"task::EfButterflyCmb10", Butterflies::tens()},
-            {"task::EfButterflyRel", Butterflies::setFree()}, {"task::EfButterflyLine01", Butterflies::line()}, {"task::EfButterflySR0821_10", Butterflies::rising()},
-            {"task::EfButterflyKM0817", Butterflies::onDay(817)}, {"task::EfButterflyKM0819", Butterflies::onDay(819)},
-            {"task::EfButterflySR0821", Butterflies::onDay(821)}, {"task::EfButterflyUM0803", Butterflies::onDay(803)},
-        };
-        for (const auto& [name, rules] : butterflies) own(std::type_identity<Butterflies>{}, name, rules);
         own(std::type_identity<PictureQuestion>{}, "task::PrologueDialog", PictureQuestion::prologue());
         own(std::type_identity<PictureQuestion>{}, "task::UmiDialog", PictureQuestion::umi());
         own(std::type_identity<SummerDate>{}, "task::DateEyeCatch", SummerDate::Kind::White);
         own(std::type_identity<SummerDate>{}, "task::DateEyeCatchMK", SummerDate::Kind::Black);
-        // Data: the pictures. guess: which belongs to which task, and that the song is the title's. The story's two rolls have
-        // their names on two kinds of pictures: single blocks in white, which can be read as they are, and a sheet of dark pieces
-        // in no order, whose places are in the code. guess: the blocks, one below the other.
-        const RollingCredits::Rules blocks{{{{25689, 25691, 25693, 25695, 25697, 25699, 25701, 25703, 25705, 25707, 25709},
-                                             {25690, 25692, 25694, 25696, 25698, 25700, 25702, 25704, 25706, 25708, 25709}, {}}},
-                                           100076, 80, 240};
-        credits("task::StaffRoll2", blocks);
-        credits("task::StaffRoll3", blocks);
-        credits("task::StaffRoll4", {{{{26916}, {}, {}}}, 100076, 40});
-        credits("task::StaffRollRBTennis", {{{{26017}, {26018}, {}}}, 0, 60});
     }
 
     set.dialog2 = make<Dialog>(engine, set, "task::Dialog2", Dialog::Which::Dialog2);
     // LOOPERS.exe has older classes for the log, the options, the gallery and the music (cBackLog, cConfigWin, cCGMode, cMusicMode);
-    // they can't be read, so the later games' pages do their work under their names. guess, not checked in LOOPERS.exe.
+    // they can't be read, so LUNARiA.exe's pages do their work under their names. guess, not checked in LOOPERS.exe. Data: cBackLog overrides
+    // the same slots as LUNARiA.exe's cMessageLog, nearly all as long as there, and cCGMode and cMusicMode have most of its cCGGallery's
+    // and cMusic's lengths; cConfigWin's MAIN is another (2953 bytes, 33607 there).
     if (litbus)
         set.messageLog = make<EarlyMessageLog>(engine, set, "task::BackLog");
     else
@@ -457,10 +433,6 @@ void makeTasks(Engine& engine, TaskSet& set) {
     if (!loopers && !litbus) {
         set.movies = make<Movies>(engine, set, "task::Movies");
         set.movies->stage = stage;
-    }
-    if (summer) {
-        auto* const records = make<RecordList>(engine, set, "task::RecordList");
-        records->stage = stage;
     }
     // The class is in all four exes, but none of them registers an object of it: no TASK command can reach it. It is made for
     // whoever calls it directly, and stays out of the list of tasks.

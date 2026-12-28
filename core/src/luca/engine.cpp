@@ -366,8 +366,8 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     GuideButtons::widthHook() = exe && identifyExe(*exe).knownBuild ? GuideButtons::widthHookOf(game, *exe) : GuideButtons::WidthHook{};
     s.world = std::make_unique<ImageWorld>(*this, imageRulesFor(game));
     s.world->rumble = s.rumble.get();
-    // LUNARiA.exe 0x1402e4bd0. guess: the numbers up to 206 and 1200 mean the same in LOOPERS.exe and SummerPocketsRB.exe, whose
-    // scripts use them, too (customMove() in commands_scene.cpp keeps the others away); not checked in either.
+    // LUNARiA.exe 0x1402e4bd0. The numbers up to 206 are LOOPERS.exe's and SummerPocketsRB.exe's as well (Data: custom_moves_lunaria.cpp);
+    // guess: 1200, too. customMove() in commands_scene.cpp keeps the others away.
     if (game == LucaGame::Lunaria || game == LucaGame::Loopers || game == LucaGame::SummerPocketsRB) s.world->customMoves = lunariaCustomMoves();
     // What those reach besides their picture: numbers 267 and 1004 (LUNARiA.exe 0x1402ef6f0, 0x1402eb5a0).
     s.world->firstPicture = [this]() -> const Image* { return &screen().picture(0, 0); };
