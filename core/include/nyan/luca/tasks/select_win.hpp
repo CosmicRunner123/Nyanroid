@@ -101,9 +101,11 @@ public:
     // ---- for the script's SELECT (script.md)
     // Makes the items from the command's text, one per piece between "$d", and opens. `number`: the place of the choice's
     // flags, below 0 = none; `firstText`: the text number of the first item. Kanon.exe 0x140215b20, CARTAGRA.exe 0x14027b070.
-    bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts);
+    virtual bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts);
     // Puts the cursor on the item that gives this answer, if there is one. Kanon.exe 0x14017e990.
-    void select(int32_t answer);
+    virtual void select(int32_t answer);
+    // The player has so many frames to choose. Only LITBUS_WIN32.exe, see EarlySelectWin.
+    virtual void limitTime(int /*frames*/) {}
 
     // ---- slots
     void prepareDraw() override;        // 3: Kanon.exe 0x140215670, CARTAGRA.exe 0x14027abd0
@@ -124,7 +126,7 @@ public:
     // ---- wanted by others
     // True: no choice is being made: it is not started (with its parents), it is closing, or holdsJumpEnd. Kanon.exe
     // 0x1401cd100 | MessageWin.
-    bool notChoosing();
+    virtual bool notChoosing();
     // +0x6e0f (0x1414ee27f): the end of a jump waits for it (script.md, the frame function's step 5) | Script.
     bool holdsJumpEnd = false;
 
@@ -142,9 +144,31 @@ public:
     // wanted by others (MessageWin::drawWindow, 0x1414ee27c): the open choice is the script's SELECT.
     bool bySelect() const { return bySelect_; }
     // For the tools: how many items there are to choose from.
-    int itemCount() { return list_.pageCount() == 0 ? 0 : static_cast<int>(list_.currentPage().items.size()); }
+    virtual int itemCount() { return list_.pageCount() == 0 ? 0 : static_cast<int>(list_.currentPage().items.size()); }
+    virtual int cursorPlace() { return list_.item().index; }
     // wanted by others (MessageButtons, CARTAGRA.exe 0x1400b4fc0): the item under the cursor, an empty one if there is none.
     ItemSelect::Item& itemUnderCursor() { return list_.item(); }
+
+protected:
+    bool swipesBack(bool sideways);
+    void goBackBySwipe();
+    void switchOff();
+    void quickSave();
+    static void waitWhileOpen(const FiberTask& other);
+    void readAheadAnew();
+    void lookAhead();
+    void playSound(int id);                      // Kanon.exe 0x140154f20 on the system's sounds
+    bool restoring();                            // Kanon.exe 0x1414dffcd or 0x1414db449
+
+    Engine& engine_;
+    int32_t asked_ = 0;          // +0x6de8
+    int32_t menusOff_ = 0;       // +0x6df0: not 0: no system menu and no log; setup() makes it 0, nothing found sets it
+    int32_t number_ = 0;         // +0x6dfc
+    int32_t firstText_ = 0;      // +0x6e00
+    int32_t variable_ = 0;       // +0x6e04
+    bool bySelect_ = false;      // +0x6e0c: setup() has filled it
+    bool drawn_ = false;         // +0x6e0e: MAIN has begun
+    AskedFader<int> alpha_;      // +0x6e88
 
 private:
     void noteSelected();                         // Kanon.exe 0x140218470
@@ -176,39 +200,21 @@ private:
     bool wantsToHide();
     bool pointerOnItem();
     bool pointIn(int px, int py, float left, float top, float w, float h);
-    bool swipesBack(bool sideways);
-    void goBackBySwipe();
     void askHistoryAhead();
-    void switchOff();
-    void quickSave();
-    static void waitWhileOpen(const FiberTask& other);
-    void readAheadAnew();
-    void lookAhead();
     void writeAnswer(bool jumping);
     void decide();                               // main() from 0x140214e3a: the auto mode takes the item under the cursor
     void leave();                                // main() from 0x14021518a: it fades out and the script goes on
-    void playSound(int id);                      // Kanon.exe 0x140154f20 on the system's sounds
-    bool restoring();                            // Kanon.exe 0x1414dffcd or 0x1414db449
 
-    Engine& engine_;
     SelectWinRules rules_;
     ItemSelect list_;            // +0xdf8
     Image bar_;                  // +0x31a0: the bars of the items, in three rows
     int32_t width_ = 0;          // +0x3198: of all items together
     int32_t height_ = 0;         // +0x319c
-    int32_t asked_ = 0;          // +0x6de8
-    int32_t menusOff_ = 0;       // +0x6df0: not 0: no system menu and no log; setup() makes it 0, nothing found sets it
     int firstCursor_ = 0;  // where the cursor was when MAIN began
     int32_t selected_ = -1;      // +0x6dec: the number of the item the cursor is on
-    int32_t number_ = 0;         // +0x6dfc
-    int32_t firstText_ = 0;      // +0x6e00
-    int32_t variable_ = 0;       // +0x6e04
     int32_t mode_ = 0;           // +0x6e08: 1 while the player chooses (main() sets it); 2: see prepareDraw()
-    bool bySelect_ = false;      // +0x6e0c: setup() has filled it
     bool flag6e0d_ = false;      // +0x6e0d
-    bool drawn_ = false;         // +0x6e0e: MAIN has begun
     std::array<std::u16string, 3> texts_;  // +0x6e10: the command's
-    AskedFader<int> alpha_;      // +0x6e88
     ImageList pictures_;         // +0x6f18: nothing found puts a picture in
 };
 
