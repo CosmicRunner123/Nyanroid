@@ -34,6 +34,7 @@
 #include "nyan/luca/tasks/fragment.hpp"
 #include "nyan/luca/tasks/kanon_end_roll.hpp"
 #include "nyan/luca/tasks/litbus_letters.hpp"
+#include "nyan/luca/tasks/litbus_match.hpp"
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
@@ -240,6 +241,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusElevatorLoop>{}, "task::ElevatorLoop");
         own(std::type_identity<LitbusTokikazeKinsetu>{}, "task::TokikazeKinsetu");
         own(std::type_identity<LitbusSword>{}, "task::Sword");
+        own(std::type_identity<LitbusMatch>{}, "task::Gm");
     }
     if (litbus) own(std::type_identity<EarlyStatus>{}, "task::Status");
     if (litbus) own(std::type_identity<EarlyKeywords>{}, "task::Keyword");  // the last of LITBUS_WIN32.exe's own

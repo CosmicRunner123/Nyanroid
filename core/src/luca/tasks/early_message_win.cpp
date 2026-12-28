@@ -383,8 +383,8 @@ void EarlyMessageWin::drawText() {
         const int textX = look.textX() + shakeX, textY = look.textY() + shakeY;
 
         palette[1] = palette[2] = look.rules().textColour;
-        // (The exe also asks whether a started task wants one colour for all, which none does.)
-        if (options.readTexts == 0 && script.variable(kVarOneTextColour) == 0) palette[2] = engine_.style->readColor(options.readColour);
+        if (options.readTexts == 0 && script.variable(kVarOneTextColour) == 0 && !engine_.tasks->anyTask(TaskRule::OneTextColour))
+            palette[2] = engine_.style->readColor(options.readColour);
 
         const int language = static_cast<int>(engine_.language);
         if (alpha != 0) {

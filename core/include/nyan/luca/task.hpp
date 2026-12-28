@@ -330,8 +330,9 @@ enum class TaskRule {
     // +0xdbb: the player can't hide the window to look at the picture (EvScroll::open, Kanon.exe 0x140219010; the answer
     // is 0x14107e166). Only AllOut sets it.
     NoPictureLook,
+    OneTextColour,    // LITBUS_WIN32.exe +0x9ed alone: texts and choices that were read look like new ones (0x472970)
 };
-inline constexpr int kTaskRules = 16;
+inline constexpr int kTaskRules = 17;
 
 // A task with the engine's opening phases and what the scenario needs to know about it (class cTask). All tasks a
 // player can see are of this kind; the script's TASK command starts those the game's _task file names.

@@ -76,6 +76,9 @@ constexpr ExeTable kThrownChancesByGirls{0x893ec0, "iiiiiii", 13};
 constexpr ExeTable kPracticePlates{0x7ab000, "i", 10};
 constexpr ExeTable kPracticeOrder{0x76a150, "i", 10};
 constexpr ExeTable kMatchNames{0x7a6048, "i", 10};           // pictures
+constexpr ExeTable kMatchCuts{0x804648, "h", 1100};          // all cuts of the match, one table behind the other: u, v, w, h. By cGm
+constexpr ExeTable kMatchRunners{0x896310, "ii", 20};        // where the runners stand: four steps for each of five. By 0x5821f0
+constexpr ExeTable kMatchCurves{0x8963c0, "iii", 80};        // how high the ball flies: twenty of up to three rows {part of the time, height, half turns}
 constexpr ExeTable kFieldNeighbours{0x76a080, "iiii", 4};    // two forms of two rows
 constexpr ExeTable kFieldCells{0x805268, "ii", 9};           // column and row of a position, -1 = none
 constexpr ExeTable kSculptureParts{0x8052b0, "iiiiiiiiii", 60};  // three kinds of twenty; class, needs, wanted, cut, x, y

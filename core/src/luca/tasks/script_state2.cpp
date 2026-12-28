@@ -291,8 +291,7 @@ void Script::readAheadSome() {
         (input.keys.isHeld(Action::RewindWhileHeld) || marks.rewindMode != 0 || (swipes && rewinds())))
         return;
     if (rewindRequest > 1 && (!rewinds() || !mayGoBack())) startReadingAhead();
-    // (0x140593b4c has to be 0, too: nothing in the exe writes it.)
-    if (placeToFind || rebuildStep != 0 || !ranCommands || engine_.systemMenu().startedWithParents() ||
+    if (marks.holdsReadingAhead || placeToFind || rebuildStep != 0 || !ranCommands || engine_.systemMenu().startedWithParents() ||
         engine_.messageLog().startedWithParents())
         return;
     Loader& loader = *engine_.loader;

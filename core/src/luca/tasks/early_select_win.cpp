@@ -365,8 +365,9 @@ void EarlySelectWin::drawRow(int index, int alpha) {
     TextLine& line = text.line(index);
     palette_[0] = 0xffa0a0a0;
     palette_[1] = 0xffffffff;
-    // (The exe also asks whether a started task wants one colour for all, which none does.)
-    palette_[2] = engine_.options->readTexts == 1 ? 0xffffffff : engine_.style->readColor(engine_.options->readColour);
+    // (LITBUS_WIN32.exe 0x60a9d2: 0x472970 asks whether a started task wants one colour for all.)
+    const bool oneColour = engine_.options->readTexts == 1 || engine_.tasks->anyTask(TaskRule::OneTextColour);
+    palette_[2] = oneColour ? 0xffffffff : engine_.style->readColor(engine_.options->readColour);
     line.style = Text::kOutline;
     line.styleColour = 0xff000000;
     line.ownShadow = -1;
