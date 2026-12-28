@@ -19,7 +19,7 @@ class LitbusMatch final : public LitbusEffect {
 public:
     explicit LitbusMatch(Engine& engine);
     void startFromScript(ScriptVm& script) override;                     // 38: 0x57cf40
-    void scriptCommandAhead(ScriptVm& into, ScriptVm& look) override;    // slot 60: 0x581e40
+    void filesOfWalk(Context& walker, FileList& list) override;  // slot 60: 0x581e40
     void onStart() override;                                             // 0x57fd80
     bool onOpen() override;                                              // 0x57fdf0
     bool onContinue() override;                                          // 0x580680
@@ -66,7 +66,7 @@ private:
     void drawCut(Image& sheet, uint32_t table, int row, float x, float y, uint32_t colour) const;  // 0x468430
     static uint32_t whiteAs(const Image& image);  // white with the alpha that it was drawn with
 
-    void listState(FileList& list, int state, int player, int pose) const;  // 0x57f9d0
+    void listState(FileList& list, int state, int player, int pose, int opponents) const;  // 0x57f9d0
     void letGo(int state);                                                  // 0x581f70
     bool runState(ScriptVm& script);
     void keepScript(Context& context);

@@ -80,6 +80,11 @@ void LitbusRankWindow::filesOf(int mode, Context& c, FileList& files) const {
 
 void LitbusRankWindow::listFiles(FileList& files) { filesOf(mode_, script().context(), files); }
 
+void LitbusRankWindow::filesOfWalk(Context& walker, FileList& files) {
+    const int mode = walker.operands().i16();
+    filesOf(mode, walker, files);
+}
+
 void LitbusRankWindow::startFromScript(ScriptVm& vm) { startWithMode(vm.asContext()->operands().i16()); }
 
 int LitbusRankWindow::frames() const { return jumping() || engine_.motion.restoring ? 0 : 18; }
@@ -319,6 +324,11 @@ void LitbusBattleVs::filesOf(Context& c, FileList& files) const {
 }
 
 void LitbusBattleVs::listFiles(FileList& files) { filesOf(script().context(), files); }
+
+void LitbusBattleVs::filesOfWalk(Context& walker, FileList& files) {
+    walker.operands().i16();
+    filesOf(walker, files);
+}
 
 // Two numbers; the first one is not used.
 void LitbusBattleVs::startFromScript(ScriptVm& vm) {

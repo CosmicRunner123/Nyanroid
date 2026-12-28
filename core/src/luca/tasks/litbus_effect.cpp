@@ -92,9 +92,11 @@ bool LitbusEffect::goesBack() {
     return true;
 }
 
+void LitbusEffect::filesOfWalk(Context& walker, FileList& list) { filesAhead(walker.operands(), list); }
+
 void LitbusEffect::scriptCommand(ScriptVm& walker) {
     FileList list;
-    filesAhead(walker.asContext()->operands(), list);
+    filesOfWalk(*walker.asContext(), list);
     list.complete(*engine_.loader);
     for (const FileList::Entry& each : list.entries()) engine_.loader->queue(each.kind, each.id);
 }

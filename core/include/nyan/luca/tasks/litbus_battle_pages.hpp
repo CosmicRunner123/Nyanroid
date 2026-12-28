@@ -28,6 +28,7 @@ public:
     // 0 only opens it, 1 and 2 the left and the right one come, 3 and 4 they go, 10 both that the variables name. 0x57b980.
     void startWithMode(int mode) override;
     void listFiles(FileList& files) override;         // 0x57b890
+    void filesOfWalk(Context& walker, FileList& files) override;  // 0x57bf80
     void onStart() override;                          // 0x57c0b0
     bool onOpen() override;                           // 0x57c0f0
     bool onContinue() override;                       // 0x57c1c0
@@ -69,6 +70,7 @@ public:
 
     void startFromScript(ScriptVm& script) override;  // 0x5796c0
     void listFiles(FileList& files) override;         // 0x579420
+    void filesOfWalk(Context& walker, FileList& files) override;  // 0x5797e0
     void onStart() override;                          // 0x579910
     void beforeFibers() override { languageKey(); }   // 0x5517c0
     bool onOpen() override;                           // 0x579970

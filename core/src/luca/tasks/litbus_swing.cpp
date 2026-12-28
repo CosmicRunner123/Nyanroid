@@ -77,13 +77,13 @@ int LitbusSwing::resultOf(int first, int second) {
 
 int32_t LitbusSwing::result() const { return variable(kVarResult); }
 
-void LitbusSwing::listFor(FileList& files, int mode) const {
+void LitbusSwing::listFor(FileList& files, int mode, int32_t result) const {
     if (mode == 0 || mode == 2) {
         for (const int id : {kSides, 0x63e0, 0x63e1, 0x63e2, 0x63e3, kFirstPicture, 0x63e4, 0x63e5, kTitle, kHelp}) files.add(FileKind::Images, id);
         for (int id = kFirstSound; id <= kLastSound; ++id) files.add(FileKind::Effects, id);
     }
     if (mode != 1) return;
-    const Pictures pictures = picturesOf(result());
+    const Pictures pictures = picturesOf(result);
     for (int i = 1; i < pictures.count; ++i) files.add(FileKind::Images, pictures.first + i - 1);
 }
 
@@ -108,17 +108,16 @@ void LitbusSwing::startFromScript(ScriptVm& vm) {
     holdFrom(vm);
     phase_ = 100;
     filesOfResult_.clear(*engine_.loader);
-    listFor(filesOfResult_, mode_);
+    listFor(filesOfResult_, mode_, result());
     filesOfResult_.complete(*engine_.loader);
     filesOfResult_.request(*engine_.loader);
     takesInput = true;
     tasks().findActive();
 }
 
-void LitbusSwing::scriptCommandAhead(ScriptVm&, ScriptVm& look) {
-    FileList list;
-    listFor(list, look.operands().i16());
-    list.requestOnly(*engine_.loader);
+void LitbusSwing::filesOfWalk(Context& walker, FileList& list) {
+    const int mode = walker.operands().i16();
+    listFor(list, mode, walker.read(kVarResult));
 }
 
 void LitbusSwing::onStart() {

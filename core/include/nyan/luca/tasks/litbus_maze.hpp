@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "nyan/luca/exe_image.hpp"
@@ -21,6 +22,8 @@
 #include "nyan/luca/tasks/litbus_effect.hpp"
 
 namespace nyan::luca {
+
+class Context;
 
 namespace maze {
 
@@ -74,6 +77,10 @@ void runFunction(int function, const std::function<int(int x, int y)>& number, c
 // What the player says after so many bumps against walls in a row: the place in the table, -1 = nothing. In 0x5d74e0.
 int bumpVoice(int bumps, bool deep);
 
+// The only way on from a cell for who came to it in `direction`, -1 = there is none or a choice. From where the player stands
+// (`first`) the way ahead counts before all others. `state` as MazeView::stateAt(). In 0x5daef0.
+int onlyWay(const std::function<int(int x, int y)>& state, int x, int y, int direction, bool first);
+
 // How strong the arrow on the map is, so many frames of 1/60 s after it was last restarted. In 0x5da5e0.
 int arrowAlpha(int frames);
 
@@ -83,7 +90,9 @@ int arrowAlpha(int frames);
 class LitbusLb final : public LitbusEffect {
 public:
     explicit LitbusLb(Engine& engine);
-    void listFiles(FileList& list) override;            // 24, 0x5d6e00
+    ~LitbusLb() override;
+    void listFiles(FileList& list) override;            // 24, 0x5d6de0
+    void filesOfWalk(Context& walker, FileList& list) override;  // 60, 0x5d71a0
     void startFromScript(ScriptVm& script) override;    // 31, 0x5d70c0
     void onStart() override;                            // 12, 0x5d72c0
     void main() override;                               // 10, 0x5d74e0
@@ -102,6 +111,7 @@ private:
     enum Answer { kNothing = 0, kQuiet = 1, kScene = 2 };
     enum class After { Loop, Leave };
 
+    void filesOf(int floor, FileList& list);  // 0x5d6e00
     const maze::Tables& tables();
     const MazeView& view();
     LittleBustersPictures& pictures();
@@ -128,6 +138,9 @@ private:
     void enter();                  // the cell counts as seen, and the player's place is it
     void enterForScene();          // the same with what the script reads
     void restartArrow(int frames);
+    void lookOn();      // 0x5daed0: the player stands somewhere new
+    void readWayOn();   // 0x5daef0
+    void askForMaze();  // its end, 0x5db364
 
     bool isGliding(Fader<float>& fader) const;
     float now(Fader<float>& fader) const;
@@ -155,6 +168,15 @@ private:
     Answer answer_ = kNothing;  // +0x59e8
     int64_t arrowFrom_ = 0;     // +0x59f0
     bool lookAgain_ = false;    // +0x59f8
+    enum class Look { Done = -1, Rests = 0, Begins = 1, Walks = 2, Reads = 3 };
+    Look look_ = Look::Rests;   // +0x59fc
+    struct WayOn {              // 0x1077fe0 on
+        std::unique_ptr<Context> walker;
+        int x = 0, y = 0, direction = 0;  // 0x10798f8, fc, 900
+        int steps = 0;                    // 0x1079904
+        bool forgets = false;             // 0x107990c: what was asked for before is no longer wanted
+    };
+    WayOn wayOn_;
     bool forScene_ = false;     // +0x5a00
     TouchAreas areas_;          // +0x5a04
     int touched_ = -1;          // +0x5a70
