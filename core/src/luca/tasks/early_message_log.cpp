@@ -50,6 +50,7 @@ constexpr uint64_t kPlayKeys = bits(Key::Decide, Key::Space);
 constexpr uint64_t kStartKey = uint64_t{1} << 62;     // the picture of the hint that goes back; 0x1000 where 0x801c54 isn't 3
 
 constexpr int kCloseSound = 2, kMoveSound = 3, kDecideSound = 4, kKeywordSound = 7;  // of the system's sounds
+constexpr float kKeywordVolume = 512.0f / 255.0f;  // 0x494275: twice as loud as the others
 constexpr int kPlayHint = 0, kStartHint = 1, kCloseHint = 3;
 constexpr int kBlackPicture = 0xfde9;
 
@@ -399,7 +400,7 @@ bool EarlyMessageLog::dragBar() {
 bool EarlyMessageLog::dragText() {
     Pointers& pointers = engine_.input->pointers;
     Pointer& p0 = pointers[0];
-    if (!engine_.input->options().mouseGestures && engine_.input->device == Device::Mouse) return false;
+    if (!engine_.input->options().mouseGestures) return false;  // 0x88e5a4: a finger can't drag either then
     if (dragFrom_ == -2.0f && !pointers.down()) dragFrom_ = -1.0f;
     const auto speedY = [&] { return p0.used ? 0.0f : larger(p0.mean.y, p0.movement.y); };
     const auto speedX = [&] { return p0.used ? 0.0f : larger(p0.mean.x, p0.movement.x); };
@@ -441,7 +442,7 @@ int EarlyMessageLog::keywordUnderPointer() {
 }
 
 void EarlyMessageLog::openKeyword(int keyword) {
-    engine_.sound->playSystem(kKeywordSound);
+    engine_.sound->playSystem(kKeywordSound, kKeywordVolume);
     Pointer& p0 = engine_.input->pointers[0];
     if (touching(p0)) p0.used = true;
     const auto* window = dynamic_cast<const EarlyMessageWin*>(&engine_.messageWin());
