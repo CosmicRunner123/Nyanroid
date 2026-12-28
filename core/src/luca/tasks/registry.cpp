@@ -37,6 +37,7 @@
 #include "nyan/luca/tasks/litbus_notices.hpp"
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
 #include "nyan/luca/tasks/litbus_gun_clock.hpp"
+#include "nyan/luca/tasks/litbus_gun_duel.hpp"
 #include "nyan/luca/tasks/litbus_gun_range.hpp"
 #include "nyan/luca/tasks/litbus_gun_small.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
@@ -245,6 +246,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusSword>{}, "task::Sword");
         own(std::type_identity<LitbusGunClock>{}, "task::MgGs1");
         own(std::type_identity<LitbusGunRange>{}, "task::MgGs2");
+        own(std::type_identity<LitbusGunDuel>{}, "task::MgGsTK");
         own(std::type_identity<LitbusGunLesson>{}, "task::MgGsT");
         own(std::type_identity<LitbusGunNoise>{}, "task::MgGsE");
         own(std::type_identity<LitbusGunBehindScene>{}, "task::MgGsN");

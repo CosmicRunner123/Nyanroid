@@ -54,6 +54,17 @@ std::vector<SpokenText> readTexts(ByteSpan script);
 
 }  // namespace gun_words
 
+// The good news of the range and the duel: how large its picture stands there, so many milliseconds after it has come. In 0x5f0fd8,
+// 0x5fbea0.
+struct GunNewsSize {
+    int next = 0;  // key
+    int from = 0, to = 0;
+    float before = 5.0f, after = 5.0f;
+    int easing = 0;
+    bool runs = false;
+    float at(int now);  // only while it runs
+};
+
 // Which column the n-th of those who shoot back stands in, of as many as `used` has. 0x5e8ce0, 0x5ef461.
 int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& random);
 
@@ -117,9 +128,28 @@ protected:
     int shooterCount() const { return static_cast<int>(shooters_.size()); }
     Fader<int> red_;                      // one colour over the scene when he is hit
 
+    // ---- the player's strength comes back, alike on the range and in the duel
+    // The gun follows the player's aim. In 0x5edec0, 0x5fa0a0.
+    void holdGun(Image& cross, Image& gun, float x, float y) const;
+    std::array<float, 2> insideOf(float x, float y) const;  // where he can aim
+    // Each hit he takes gives him something, too. In 0x5efd4a (which only sees when it is just enough) and 0x5fd6b0.
+    void gather(int amount, bool onlyJust);
+    void bringNews(int x);                                  // the words and the picture
+    bool newsStands() const;                                // and has got its size
+    void growNews();                                        // in slot 2
+    void drawHearts(Image& heart, const Image& frame, bool beating, bool ofRange);
+    Image* news_ = nullptr;
+    int newsVoice_ = 0;
+    int64_t newsSince_ = 0, strongSince_ = 0;
+    int beat_ = -1;
+    virtual void goodNews();                                // 0x5f49e0
+    RandomGenerator chance_;                                // 0xf2b740
+
     RandomGenerator random_;
 
 private:
+    GunNewsSize newsSize_;
+    std::array<MoveKey, 5> newsWay_{};  // 0x897c38, 0x897d08
     void showTexts(int voice);
     float letterAt(size_t letter) const;
 

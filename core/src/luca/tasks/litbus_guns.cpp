@@ -6,6 +6,7 @@
 
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/loader.hpp"
 #include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
@@ -103,10 +104,12 @@ std::vector<SpokenText> readTexts(ByteSpan data) {
 
 namespace {
 
+float sine(float a) { return static_cast<float>(std::sin(static_cast<double>(a))); }
 constexpr float kPi = 3.14159274f;
 constexpr int kLetterTop = 264, kBarTop = 384;
 constexpr int kShoot = 0x2c00;  // Decide, PadL1, PadR1
 constexpr int kLife = 8003, kLifeWhole = 1000;
+constexpr int kMayGrowStrong = 307, kGathered = 6364, kEnough = 20;
 constexpr int kWinsInARow = 10002;
 constexpr int kMapX = 6073, kMapY = 6074, kCellStates = 6076;
 
@@ -413,6 +416,126 @@ void LitbusGuns::quake(float size) { engine_.screen().layer(0).shake[0].setQuake
 
 void LitbusGuns::lifeBar(Image& bar) const {
     bar.setSource(0, 0, real(bar.canvasWidth() * variable(kLife) / kLifeWhole), real(bar.canvasHeight()));
+}
+
+void LitbusGuns::holdGun(Image& cross, Image& gun, float x, float y) const {
+    middleAt(cross, x, y);
+    const float low = y * 0.125f;
+    const float across = (x - real(engine_.width / 2)) / 1.5f;
+    gun.setSize(gun.canvasWidth(), gun.canvasHeight() - static_cast<int>(low / 5.0f));
+    const float top = real(engine_.height - static_cast<int>(gun.height)) + low + 26.0f;
+    gun.setPlace(real(engine_.width / 2 - gun.canvasWidth() / 2) + across, top);
+    turnTo(gun, across * 0.0625f, gun.canvasWidth() / 2, gun.canvasHeight());
+}
+
+std::array<float, 2> LitbusGuns::insideOf(float x, float y) const {
+    x = std::max(x, 0.0f);
+    y = std::max(y, 80.0f);
+    if (real(engine_.width) < x) x = real(engine_.width - 1);
+    return {x, std::min(y, real(engine_.height - 60))};
+}
+
+// ---- the player's strength comes back
+
+float GunNewsSize::at(int now) {
+    struct SizeKey {
+        float until, size, easing;
+    };
+    constexpr std::array<SizeKey, 3> kKeys{{{3150.0f, 1.0f, 2.0f}, {5000.0f, 5.0f, 1.0f}, {-1.0f, -1.0f, -1.0f}}};  // 0x897c10, 0x897ce0
+    if (runs && to <= now) {
+        const SizeKey& key = kKeys[static_cast<size_t>(next)];
+        if (key.until >= 0.0f) {
+            from = std::exchange(to, static_cast<int>(key.until));
+            before = std::exchange(after, key.size);
+            easing = static_cast<int>(key.easing);
+            ++next;
+        } else {
+            runs = false;
+        }
+    }
+    if (!runs) return after;
+    const int gone = now - from, length = to - from;
+    const float by = after - before;
+    float size = (real(gone) * by) / real(length) + before;
+    if (easing == 1) {
+        const float first = 1.0f - std::fabs(sine((real(length - gone) * kPi) / real(length * 2)));
+        size = (1.0f - std::fabs(sine((1.0f - first) * kPi * 0.5f))) * by + before;
+    } else if (easing == 2) {
+        size = std::fabs(sine((real(gone) * kPi) / real(length * 2))) * by + before;
+    }
+    return size;
+}
+
+void LitbusGuns::gather(int amount, bool onlyJust) {
+    if (variable(kMayGrowStrong) == 0) return;
+    const int gathered = variable(kGathered) + amount;
+    if (onlyJust ? gathered == kEnough : gathered >= kEnough) goodNews();
+    setVariable(kGathered, std::min(gathered, kEnough));
+}
+
+void LitbusGuns::goodNews() {
+    strongSince_ = milliseconds();
+    beat_ = 0;
+    newsVoice_ = chance_.next() % 6 + 0xa0fb;
+    engine_.loader->queue(FileKind::Voices, newsVoice_);
+    engine_.loader->queue(FileKind::Effects, 0x31348);
+}
+
+void LitbusGuns::bringNews(int x) {
+    showWord(3);
+    showAs(*news_, 60, 0, 0);
+    news_->setPlace(x, 0);
+    const auto y = [&](int height) { return real(engine_.height * height / 448); };
+    // The exe has the frames and the easing the wrong way round: it is there after a few.
+    newsWay_ = {MoveKey{2.0f, 212.0f, y(186), 84.0f}, MoveKey{1.0f, 212.0f, y(74), 51.0f}, MoveKey{2.0f, 212.0f, y(-34), 54.0f}, MoveKey{1.0f, 212.0f, y(10), 103.0f},
+                MoveKey{-1.0f, 212.0f, y(10), -1.0f}};
+    moveAlong(*news_, newsWay_);
+    newsSince_ = milliseconds();
+    newsSize_ = {};
+    newsSize_.runs = true;
+}
+
+bool LitbusGuns::newsStands() const { return !newsSize_.runs && !slides(*news_); }
+
+void LitbusGuns::growNews() {
+    if (!newsSize_.runs || !news_) return;
+    const float size = newsSize_.at(static_cast<int>(milliseconds() - newsSince_));
+    if (newsSize_.runs) zoomAt(news_->scale, size, size, real(news_->canvasWidth() / 2), real(news_->canvasHeight() / 2));
+}
+
+// 0x5f1500, 0x5fc290: how much he has gathered, and how they beat then.
+void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool ofRange) {
+    constexpr std::array<int, 6> kBeats{0, 140, 310, 460, 620, 790};
+    if (variable(kMayGrowStrong) == 0) return;
+    const int now = static_cast<int>(milliseconds() - strongSince_);
+    if (beat_ >= 0 && kBeats[at(beat_)] <= now) {
+        playSound(0x31347);
+        beat_ = beat_ + 1 < static_cast<int>(kBeats.size()) ? beat_ + 1 : -1;
+    }
+    heart.visible = true;
+    const int alpha = static_cast<int>(frame.params.color[0] >> 24);
+    const int gathered = variable(kGathered), full = gathered / 4, part = gathered % 4;
+    for (int i = 0; i < 5; ++i) {
+        heart.setSource(0, 0, 44, 34);  // 0x80c870, 0x80c878; 0x80c930, 0x80c938
+        heart.setPlace(260 + i * 46, 48);
+        float size = 1.0f;
+        if (beating) {
+            // They beat one after the other.
+            const int gone = std::max(now - i * 128, 0), length = 640 + i * 128;
+            if (gone < length) size = std::fabs(sine((real(gone) * kPi) / real(length)) * (real(i) * 0.4f + 2.0f)) * 0.5f + 1.0f;
+            if (ofRange) whiten(heart, 32 - static_cast<int>(sine((real(gone) * kPi) / 1000.0f) * -32.0f));
+        }
+        heart.holdScale(size);
+        if (i < full) {
+            heart.draw(alpha);
+            heart.setSource(0, 48, 44, 34);
+        } else if (i == full && part != 0) {
+            if (!ofRange) heart.draw(alpha);
+            heart.setSource(0, 48, real(part * 40 / 4 + 2), 34);
+        }
+        heart.draw(alpha);
+    }
+    heart.visible = false;
 }
 
 void LitbusGuns::playShot(Image& image) const { playList(image, kFlashKeys.data(), kFlashParts.data()); }

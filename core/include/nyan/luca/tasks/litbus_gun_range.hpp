@@ -59,19 +59,6 @@ struct Step {
 // `appears`: it fades in.
 Step step(Way& way, int now, const Picture& picture, bool appears, int screenWidth);
 
-// How large the picture of the good news stands there, so many milliseconds after it has come. In 0x5f0fd8.
-struct SizeKey {
-    float until, size, easing;
-};
-struct Growth {
-    int next = 0;  // key
-    int from = 0, to = 0;
-    float before = 5.0f, after = 5.0f;
-    int easing = 0;
-    bool runs = false;
-    float at(int now);  // only while it runs
-};
-
 }  // namespace gun_range
 
 class LitbusGunRange final : public LitbusGuns {
@@ -120,11 +107,10 @@ private:
     void burst();
     bool allGone() const;
     void result();
-    void drawHearts();
     int painVoice() override { return random_.next() % 10 + 0xa0b5; }
     void tired() override;
     void showLife(int life) override;
-    void goodNews();
+    void goodNews() override;
 
     // From the script.
     int mode_ = 0;            // +0x2164
@@ -151,7 +137,6 @@ private:
     Image* gun_ = nullptr;         // +0x1700
     Image* strip_ = nullptr;       // +0x16f4
     Image* stripText_ = nullptr;   // +0x16f8
-    Image* news_ = nullptr;        // +0x16fc
     Image* lifeFrame_ = nullptr;   // +0x1768
     Image* heart_ = nullptr;       // +0x176c
     Image* lifeBar_ = nullptr;     // +0x1770
@@ -174,14 +159,7 @@ private:
     Fader<int> tint_;              // +0x3554
 
     // The good news: his strength comes back.
-    RandomGenerator chance_;       // 0xf2b740
     bool strong_ = false;          // +0x3634
-    int newsVoice_ = 0;            // +0x3638
-    int64_t strongSince_ = 0;      // +0x3628
-    int beat_ = -1;                // +0x3630
-    int64_t newsSince_ = 0;        // +0x3640
-    gun_range::Growth growth_;     // +0x3648
-    std::array<MoveKey, 5> newsWay_{};  // 0x897c38
     int lifeBefore_ = 0;           // +0x363c
 };
 
