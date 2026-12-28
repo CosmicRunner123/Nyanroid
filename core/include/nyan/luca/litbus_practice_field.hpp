@@ -466,7 +466,7 @@ public:
     std::array<int, 2000> used{};                    // +29dc: the posts that are taken
 
     int judgement = 0;                               // +5a28: what the last lesson came to: 1 three strikes, 2 four balls
-    int loopA = 0, loopB = 0;                        // 0x805c14, 0x805c18: how loud the two loops are
+    int loopA = 255, loopB = 255;                      // 0x805c14, 0x805c18: how loud the two loops are; 255 in the exe and again at 0x597ee6
     std::vector<int> queue;                          // +5ee4: lines to come
 
     std::array<int, 24> spare{};

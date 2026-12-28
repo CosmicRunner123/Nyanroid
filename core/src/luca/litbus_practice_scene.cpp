@@ -740,7 +740,8 @@ void Scene::stepBoard() {
     }
     for (int i = 0; i < 4; ++i) {
         const Vec& mark = f_.marks[static_cast<size_t>(i)];
-        f_.groundHeight = slope(whole(mark.x), whole(mark.z));
+        // 0x5a33c0 takes the mark's height for its z. The ball's next step has this ground.
+        f_.groundHeight = slope(whole(mark.x), whole(mark.y));
         const Spot spot = fromAbove(whole(mark.x), whole(mark.y), whole(mark.z), whole(f_.groundHeight));
         place(0xe44 + 4 * i, spot.x + f_.screenX, spot.y + f_.screenY);
     }
