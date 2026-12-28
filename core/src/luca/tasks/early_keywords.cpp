@@ -529,7 +529,7 @@ void EarlyKeywords::drawRing(Image& image, float percent, float centre, float ra
     image.prepare(0xff);
     if (!image.params.texture) return;
     canvas.select(image.params.texture, image.params.linear, image.params.mode, false);
-    constexpr float kPi = 3.14159f;
+    constexpr float kPi = 3.14159274f;  // 0x7bf930
     const float u = canvas.uScale(), v = canvas.vScale(), z = canvas.baseZ();
     const uint32_t colour = image.color[0];
     const uint32_t at = canvas.allocate(static_cast<size_t>(parts) * 3 * sizeof(TextureVertex));

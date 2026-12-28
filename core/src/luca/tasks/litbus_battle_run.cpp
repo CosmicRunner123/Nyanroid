@@ -211,7 +211,7 @@ bool LitbusBattle::onContinue() {
         case kGauge: gaugeOne(); break;
         case kVictory: {
             const int64_t since = clock() - victorySince_;
-            const float x = since < 40 ? std::fabs(std::sin(static_cast<float>(since) * 3.141593f / 80.0f)) * 800.0f - 800.0f : 0.0f;
+            const float x = since < 40 ? std::fabs(std::sin(static_cast<float>(since) * 3.14159274f / 80.0f)) * 800.0f - 800.0f : 0.0f;
             victoryWord_->place[2].x.put(x);
             if (!victoryRuns()) idle();
             break;
@@ -505,7 +505,7 @@ void LitbusBattle::countOne() {
         value += countSign_;
     }
     setVariable(number, std::max(value, 0));
-    countArrow_->place[2].y.put(std::sin(static_cast<float>(milliseconds() - countSince_) * 3.141593f / 250.0f) * -8.0f);
+    countArrow_->place[2].y.put(std::sin(static_cast<float>(milliseconds() - countSince_) * 3.14159274f / 250.0f) * -8.0f);
     --countLeft_;
 }
 

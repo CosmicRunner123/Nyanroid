@@ -742,7 +742,7 @@ void LitbusMeeting::draw(DrawStep drawStep) {
     }
     if (drawStep != DrawStep::Scene || !drawn_) return;
 
-    const auto passed = static_cast<float>(clock() - since_) * 3.141593f / 30.0f;
+    const auto passed = static_cast<float>(clock() - since_) * 3.14159274f / 30.0f;
     const auto white = [](int alpha) { return alpha == 0 ? 0u : static_cast<uint32_t>(std::min(alpha, 0xff)) << 24 | 0xffffffu; };
     for (size_t i = 0; i < kPositions; ++i) {
         cuts_.set(*onField_[i], kCutName, players_[i]);

@@ -727,7 +727,7 @@ void LitbusBattleRanking::drawRow(int place) {
             const int a = variable(kVarPlace + first_), b = variable(kVarPlace + second_);
             if (a != b) mark = (a < b) == (person == second_) ? 1 : 0;
         }
-        const float turn = static_cast<float>(milliseconds() + 1000) * 3.141593f / 1000.0f;
+        const float turn = static_cast<float>(milliseconds() + 1000) * 3.14159274f / 1000.0f;
         const int white = 128 - static_cast<int>(static_cast<float>(std::cos(static_cast<double>(turn))) * -127.0f);
         row.params.color2 = white == 0 ? 0 : static_cast<uint32_t>(std::min(white, 255)) << 24 | 0xffffff;
     }
@@ -765,8 +765,8 @@ void LitbusBattleRanking::drawRow(int place) {
     }
     Image& badge = *badge_[kind];
     cutTo(badge, cutAt(exe, large ? 0x8042b8 : 0x804188, person));
-    // The whole width of its sheet, whatever the table says.
-    badge.sourceWidth = badge.width = static_cast<float>(badge.canvasWidth());
+    // The whole width of what its sheet shows (+0x46c), whatever the table says: 0x578bfe, 0x578e5e.
+    badge.sourceWidth = badge.width = static_cast<float>(badge.ownWidth);
     badge.setPlace(badgeX, y + (large ? 36 : 2));
     badge.draw(alpha);
 }

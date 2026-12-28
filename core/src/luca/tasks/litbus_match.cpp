@@ -116,7 +116,7 @@ int LitbusMatch::pictureOf(int player, int pose, int opponents) {
 }
 
 float LitbusMatch::heightOf(const Arc& arc, int32_t passed, int32_t began, int32_t until) {
-    const float angle = static_cast<float>(passed - began) * 3.141593f / static_cast<float>(until - began) * static_cast<float>(arc.halfTurns);
+    const float angle = static_cast<float>(passed - began) * 3.14159274f / static_cast<float>(until - began) * static_cast<float>(arc.halfTurns);
     return std::sin(angle) * static_cast<float>(arc.height);
 }
 
