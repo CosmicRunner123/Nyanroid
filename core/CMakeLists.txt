@@ -344,6 +344,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/message_look_kanon.cpp
   src/luca/tasks/message_look_lunaria.cpp
   src/luca/tasks/message_look_loopers.cpp
+  src/luca/tasks/early_message_log.cpp
   src/luca/tasks/early_message_win.cpp
   src/luca/tasks/early_message_win_main.cpp
   src/luca/tasks/early_select.cpp
