@@ -265,6 +265,31 @@ void pictureLeavesTest() {
     CHECK(image.turn[2].angle == 0.0f);
 }
 
+// FULLQUAKE_ZOOM's operands, LITBUS_WIN32.exe 0x516efe: the size in percent, frames, one that nothing uses, how often, the centre.
+void fullQuakeTest() {
+    MadeGame game(LucaGame::LittleBusters);
+    Assembler s(game.dialect);
+    s.picture(0, 0, 700);
+    s.draw(4);
+    s.message("Still.");
+    s.add(Op::FULLQUAKE_ZOOM, Out().i16(150).i16(40).u8(9).u8(3).i16(100).i16(-50));
+    s.message("Quaking.");
+    s.end();
+    game.script("one", s);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("one")) && play.goOn());
+    const luca::Zoom& zoom = play->screen().layer(0).scale;
+    CHECK_EQ(zoom.quake, 10.0f);
+    CHECK_EQ(zoom.quakeScale, 1.5f);
+    CHECK_EQ(int{zoom.runs}, 3);
+    CHECK_EQ(int{zoom.fadeRuns}, 3);
+    CHECK_EQ(int{zoom.framesAll}, 120);
+    CHECK_EQ(zoom.from.centreX, 100.0f);
+    CHECK_EQ(zoom.from.centreY, -50.0f);
+    play.frames(260);
+    CHECK_EQ(zoom.quake, 0.0f);  // (as often again while it dies away: 0x4856b3)
+}
+
 }  // namespace
 
 void gameTaskTests() {
@@ -274,6 +299,7 @@ void gameTaskTests() {
         rewindSwitchTest();
         goBackFromLogTest();
         pictureLeavesTest();
+        fullQuakeTest();
     }
     for (const LucaGame which : madeGames) {
         MadeGame game(which);
