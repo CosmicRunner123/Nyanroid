@@ -67,7 +67,7 @@ void backTest(const MadeGame& game) {
         if (i < 4) CHECK(play.goOn());
     }
     for (int i = 3; i >= 0; --i) {
-        play.press(Key::RewindOnce);
+        play.press(game.game == LucaGame::LittleBusters ? Key::Left : Key::RewindOnce);  // which has no action there
         CHECK(play.until([&] { return play->script().variable(6001) == values[static_cast<size_t>(i)]; }, 200));
         CHECK(play.messageShown());
         play.frames(60);

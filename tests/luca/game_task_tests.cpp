@@ -35,10 +35,11 @@ void gameTaskTests() {
             const bool map = names[i] == "task::MapSelectRB";  // a choice: its first number is the variable for the answer
             // LITBUS_WIN32.exe's begin with 0 and go through states of their own.
             const bool early = which == LucaGame::LittleBusters;
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : early ? 0 : 1).i16(3));
+            const bool wires = names[i] == "task::Densen";  // its number is the first of three pictures: two of them move in their own ways
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : wires ? 0x6581 : early ? 0 : 1).i16(3));
             s.message("Over it.");
             s.message("Still over it.");
-            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : names[i] == "task::M134" ? -1 : 1).i16(0));
+            s.add(Op::TASK, Out().i16(number).i16(map ? 6001 : !early ? 0 : wires ? 0x6584 : names[i] == "task::M134" ? -1 : 1).i16(0));
             s.message("After it.");
             s.end();
             game.script("task" + std::to_string(number), s);

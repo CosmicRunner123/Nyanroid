@@ -27,6 +27,11 @@ public:
     bool notChoosing() override;            // 0x4a89a0
     int itemCount() override { return rows_; }
     int cursorPlace() override { return cursor_; }
+    // The middle of a row as it was last drawn, where a finger finds it.
+    Point middleOf(int row) const {
+        const Box& box = boxes_[static_cast<size_t>(row)];
+        return {box.x + box.w * 0.5f, box.y + box.h * 0.5f};
+    }
 
     void prepareDraw() override {}
     void init() override;                         // slot 9, 0x609270

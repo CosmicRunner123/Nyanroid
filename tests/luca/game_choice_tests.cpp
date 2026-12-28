@@ -10,6 +10,7 @@
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/early_select_win.hpp"
 #include "nyan/luca/tasks/select_win.hpp"
 
 namespace luca_tests {
@@ -63,8 +64,13 @@ void chooseTests(LucaGame which) {
         CHECK(play->selectWin().itemCount() == 3);
         play.press(Key::Down);
         play.frames(20);
-        const auto& item = play->selectWin().itemUnderCursor();
-        const float x = static_cast<float>(play->width) / 2.0f, y = static_cast<float>(item.y) + static_cast<float>(item.height) / 2.0f;
+        float x = static_cast<float>(play->width) / 2.0f, y = 0.0f;
+        if (const auto* early = dynamic_cast<const luca::EarlySelectWin*>(&play->selectWin())) {
+            x = early->middleOf(1).x, y = early->middleOf(1).y;
+        } else {
+            const auto& item = play->selectWin().itemUnderCursor();
+            y = static_cast<float>(item.y) + static_cast<float>(item.height) / 2.0f;
+        }
         if (way == 1) play.press(Key::Down);
         if (way < 2) play.press(Key::Decide);
         if (way == 2) play.click(x, y);
