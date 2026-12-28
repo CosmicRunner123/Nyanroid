@@ -41,6 +41,7 @@ void itemsLayoutTests();
 void itemSelectDrawTests();
 void contextTests();
 void evScrollTests();
+void ownPicturesTests();
 void manualTests();
 void optionsRowsTests();
 void unreadGamesTests();
@@ -117,6 +118,7 @@ constexpr Area kAreas[] = {
     {"snowKanon", luca_tests::snowKanonTests},
     {"siglus", luca_tests::siglusTests},
     {"extraEarly", luca_tests::extraEarlyTests},
+    {"ownPictures", luca_tests::ownPicturesTests},
     {"earlyScreen", luca_tests::earlyScreenTests},
 };
 constexpr std::pair<std::string_view, nyan::luca::LucaGame> kGames[] = {

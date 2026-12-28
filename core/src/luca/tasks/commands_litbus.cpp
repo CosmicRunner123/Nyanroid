@@ -27,6 +27,7 @@
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/little_busters_games.hpp"
 #include "nyan/luca/tasks/log_voice.hpp"
+#include "nyan/luca/tasks/early_message_win.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/screen.hpp"
@@ -199,13 +200,12 @@ bool ScriptCommands::earlyGameCommand(Context& c) {
             s.history.place = 0;
             s.marks.canGoBack = false;
             return true;
-        case Op::FULLQUAKE_ZOOM: {  // I unused, I frames, B unused, B percent and runs, I and I the centre
+        case Op::FULLQUAKE_ZOOM: {  // I percent, I frames, B unused, B runs, I and I the centre
             OperandReader& in = c.operands();
-            in.i16();
-            const int32_t frames = in.i16();
+            const int32_t percent = in.i16(), frames = in.i16();
             in.s8();
             const int32_t runs = in.s8(), x = in.i16(), y = in.i16();
-            if (!s.jumping() && !s.maySkipScene() && fullQuake) fullQuake(runs, frames, runs, x, y);  // 0x4859b0
+            if (!s.jumping()) engine_.screen().fullQuake(percent, frames, runs, x, y);
             return true;
         }
         // The background of the maze: its record alone; the next DRAW shows it (showBackground()).
@@ -408,7 +408,7 @@ bool ScriptCommands::earlySceneCommand(Context& c) {
                     engine_.loader->requestPicture(picture);
                     return again();
                 }
-                if (showFace) showFace(picture, alpha, order);
+                if (auto* window = dynamic_cast<EarlyMessageWin*>(&engine_.messageWin())) window->showFace(picture, alpha, order);
             }
             return true;
         }

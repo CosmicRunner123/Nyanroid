@@ -336,8 +336,8 @@ void listEarlyOperands(Lister& l, Op op, const ScriptInstruction& in) {
             numbers({"frames", "amount"});
             for (const char* name : {"direction", "runs", "fading runs"}) l.s8(name);
             break;
-        case Op::FULLQUAKE_ZOOM:  // 0x4859b0 gets the second, the fourth twice and the last two
-            numbers({"unused", "frames"});
+        case Op::FULLQUAKE_ZOOM:
+            numbers({"percent", "frames"});
             l.s8("unused");
             l.s8("runs");
             numbers({"centre x", "centre y"});
