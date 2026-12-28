@@ -428,6 +428,7 @@ void early() {
     i.shake[1] = {};
 
     // 0x45efa0: no frames end the arc there is with the next DRAW, and it leaves its place.
+    const float home = i.drawX();
     i.askEndlessArc(16, 0, 90, 50.0f, 50.0f, 0, 0);
     i.apply();
     for (int n = 0; n < 5; ++n) s.step();
@@ -435,7 +436,7 @@ void early() {
     i.askEndlessArc(0, 0, 0, 0.0f, 0.0f, 0, 0);
     i.apply();
     CHECK_EQ(i.arc[0].frames, 0);
-    CHECK_EQ(i.drawX(), 0.0f);
+    CHECK_EQ(i.drawX(), home);
 
     // 0x4667a0: a layer's goes round for ever by the low byte of its frames.
     s.layer->askEndlessArc(256, 0, 90, 5.0f, 5.0f, 0);
