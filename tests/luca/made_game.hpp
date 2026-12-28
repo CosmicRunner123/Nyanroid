@@ -45,8 +45,10 @@ public:
     Out& bytes(ByteSpan more);
     Out& nul(std::string_view text);        // and a 0
     Out& wideNul(std::u16string_view text);
-    // A script's counted text (UTF-8).
+    // A script's text: UTF-8 with its length in front; `plain` (LITBUS_WIN32.exe): UTF-16 to a 0. And the name of a script.
     Out& text(std::string_view text);
+    Out& name(std::string_view text);
+    bool plain = false;
     // The place in the script that Assembler::mark() names, before or later.
     Out& to(std::string place);
 
@@ -80,6 +82,7 @@ public:
     int32_t choose(int variable, std::string_view items);
     int32_t jump(std::string_view script);
     int32_t end() { return add(luca::Op::END); }
+    Out out() const;  // for operands with texts
 
     Bytes bytes() const;
 
@@ -98,7 +101,7 @@ Bytes madeArchive(uint32_t firstId, const std::vector<MadeFile>& files, const st
 // `count` files that are all the same one; the first ones may have names.
 Bytes madeRow(uint32_t firstId, uint32_t count, const Bytes& file, const std::vector<std::string>& names = {}, const std::string& prefix = {});
 Bytes madePicture(int width, int height);            // grey, 8 bits
-Bytes madeFont(int size);                            // the table of a font
+Bytes madeFont(int size, bool early = false);                            // the table of a font
 Bytes madeSound(int milliseconds);                   // headers only: MadeSounds goes by them
 Bytes madeFilm(int pictures);                        // WebM, 32 x 18
 // An exe: the resources every one has, the strings where they are asked for and zeros everywhere else.
