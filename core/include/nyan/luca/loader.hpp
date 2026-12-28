@@ -64,7 +64,7 @@ public:
         size_t pictureBytes = size_t(48) << 20, soundBytes = size_t(24) << 20;
         // Of the pictures' files as they are in the archives: what was read once is there at once when a page opens it again,
         // as in the exe.
-        size_t packedBytes = size_t(48) << 20;
+        size_t packedBytes = size_t(64) << 20;
     };
 
     Loader(Services& services, Setup setup);
@@ -172,10 +172,17 @@ private:
     struct Done {
         Key key;
         std::shared_ptr<const LoadedFile> file;
+        bool further = false;  // read ahead, with no room to decode it yet
+        uint64_t turn = 0;     // of one that is decoded later
     };
     struct Unpack {
         Key key;
         std::shared_ptr<const Bytes> bytes;
+        uint64_t turn = 0;  // 0: expectPage()'s
+    };
+    struct Further {
+        Key key;
+        uint64_t turn = 0;
     };
 
     bool hasTexture(Key key) const;
@@ -199,6 +206,8 @@ private:
     void drop(std::map<Key, Entry>::iterator it);
     void makeRoom();
     void letIdleGo();
+    void decodeFurther();
+    void readAgain(Key key, uint64_t turn);
     bool canUnpack() const;  // with lock_ held
     bool laterGoesOn() const;  // with lock_ held
     bool quiet() const;  // with lock_ held: nothing is waiting or being read
@@ -228,13 +237,18 @@ private:
     std::condition_variable work_, done_;
     std::deque<Key> urgent_, history_, later_;
     std::vector<Key> reading_;
+    std::vector<Key> readingFurther_;  // those of them that go beyond what there is room to decode
     std::vector<Key> cancelled_;  // in reading_ when cancel() was called
     std::vector<Done> finished_;
     size_t finishedBytes_ = 0;
     size_t heldBytes_ = 0;      // pictureBytes_ as of the last frame
-    bool roomForLater_ = true;  // files of queue() are only read while they don't push others out
+    bool roomForLater_ = true;  // files of queue() are only decoded while they don't push others out,
+    bool roomFurther_ = true;   // and read while there is room for them packed
     bool stop_ = false;
     std::vector<std::thread> threads_;
+    // The engine's thread's own: pictures of the story ahead that are there packed, the next one first. They are decoded as
+    // those before them are used.
+    std::deque<Further> further_;
     std::set<Key> idleGone_;  // the engine's thread's own: what letIdleGo() has let go
     // With lock_ held: expectPage(). Apart from what is read, which the engine asks about (resting(), emptying()).
     std::deque<Unpack> unpack_;
