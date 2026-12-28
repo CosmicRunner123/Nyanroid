@@ -37,6 +37,7 @@
 #include "nyan/luca/tasks/litbus_dialogs.hpp"
 #include "nyan/luca/tasks/litbus_layers.hpp"
 #include "nyan/luca/tasks/litbus_scenes.hpp"
+#include "nyan/luca/tasks/litbus_rolls.hpp"
 #include "nyan/luca/tasks/litbus_shows.hpp"
 #include "nyan/luca/tasks/litbus_states.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
@@ -204,6 +205,10 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<LitbusMuscleCarnival>{}, "task::MuscleCarnival");
         own(std::type_identity<LitbusFinalKinniku>{}, "task::FinalKinniku");
         own(std::type_identity<LitbusDensen>{}, "task::Densen");
+        own(std::type_identity<LitbusNameRoll>{}, "task::ED00");
+        own(std::type_identity<LitbusLineRoll>{}, "task::ED01");
+        own(std::type_identity<LitbusSceneRoll>{}, "task::ED02", false);
+        own(std::type_identity<LitbusSceneRoll>{}, "task::ED04", true);
         own(std::type_identity<LitbusGas>{}, "task::Gas");
         own(std::type_identity<LitbusAnime>{}, "task::Anime");
         own(std::type_identity<LitbusTokikazeSentou>{}, "task::TokikazeSentou");
