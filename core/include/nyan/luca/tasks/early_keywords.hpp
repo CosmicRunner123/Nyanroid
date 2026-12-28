@@ -93,6 +93,7 @@ private:
     KeywordTable table_;
     int left_ = 0;                             // 0xa64e10
     int chosen_ = 0;                           // 0xa64e1c: among the scene's
+    uint32_t blocks_ = 0;                      // Context::endedBlocks when that was
     int word_ = 0;                             // 0xa64e20
     int ofScene_ = 0;                          // +0x1fec
     int shownWord_ = 0;                        // +0x1ff0

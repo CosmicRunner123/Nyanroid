@@ -23,6 +23,7 @@ ContextRules contextRulesFor(LucaGame game, const Style& style) {
         r.typingSpeedUnset = true;
         r.resetsTaskValues = true;
     }
+    if (game == LucaGame::LittleBusters) r.sceneWords = 28014, r.sceneWordCount = 4;
     return r;
 }
 
@@ -200,6 +201,8 @@ void Context::endBlock() {
     voice = 0;
     blockWaited = false;
     variables.write(kVarVoiceLeast, -1);
+    for (int i = 0; i < rules_.sceneWordCount; ++i) variables.write(rules_.sceneWords + i, 0);
+    ++endedBlocks;
 }
 
 int32_t Context::nextTextNumber() const {
