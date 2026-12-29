@@ -152,8 +152,9 @@ void ChapterSelect::readChapters() {
 void ChapterSelect::listFiles(FileList& files) {
     ExtraBase::listFiles(files);
     for (int i = 0; i < look_.chapters; ++i) files.add(FileKind::Images, look_.firstPicture + i);
+    files.add(FileKind::Images, look_.background);
     for (const int picture : look_.files) files.add(FileKind::Images, picture);
-    for (const int picture : {look_.background, look_.arrows, look_.digits, look_.frames, look_.plate}) files.add(FileKind::Images, picture);
+    for (const int picture : {look_.arrows, look_.digits, look_.frames, look_.plate}) files.add(FileKind::Images, picture);
 }
 
 bool ChapterSelect::seen(int chapter) { return (chapter == 0 && look_.firstAlwaysOpen) || engine_.script().variable(look_.seenFrom + chapter) != 0; }
