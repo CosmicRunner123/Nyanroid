@@ -172,6 +172,8 @@ int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& r
 
 LitbusGuns::LitbusGuns(Engine& engine) : LitbusEffect(engine), texts_{Text(engine), Text(engine)} {
     rule(TaskRule::NoSkipping) = true;  // [0xf2b716], from slot 12 to slot 35
+    stepsItself(red_);
+    red_.skips = true;  // 0x5e5768, 0x5ebedf
 }
 
 void LitbusGuns::init() {

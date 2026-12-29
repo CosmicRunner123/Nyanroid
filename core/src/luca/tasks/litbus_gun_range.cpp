@@ -213,6 +213,8 @@ Step step(Way& way, int now, const Picture& picture, bool appears, int screenWid
 LitbusGunRange::LitbusGunRange(Engine& engine)
     : LitbusGuns(engine), list_(engine), targetList_(engine), front_(engine), words_(engine), life_(engine) {
     usesPhases = commandsInOrder = true;
+    stepsItself(black_), stepsItself(tint_);
+    black_.skips = tint_.skips = true;  // 0x5ebe83, 0x5ebe9e
 }
 
 LitbusGunRange::~LitbusGunRange() = default;
@@ -333,7 +335,6 @@ bool LitbusGunRange::onOpen() {
             makeTexts();
             shown_ = true;
             showAs(*ground_, 0, 0, 0);
-            ground_->smooth = 1;
             screen.showPicture(kDark, 1);
             tint_.put(mode_ == Shots ? 0x70 : 0);
             showAs(*gun_, 0, 0, 0);
@@ -381,7 +382,6 @@ bool LitbusGunRange::onOpen() {
             if (mode_ == Shots) {
                 showAs(*cross_, 15, 0, 0);
                 middleAt(*cross_, aimX_, aimY_);
-                cross_->smooth = 1;
             }
             showWord(0);
             if (startVoice_ != 0) speak(startVoice_);
@@ -622,7 +622,7 @@ bool LitbusGunRange::onContinue() {
             hits_ = static_cast<int>(std::count_if(targets_.begin(), targets_.end(), [](const Target& target) { return target.state == Down; }));
             missed_ = mode_ == Burst ? 0 : static_cast<int>(targets_.size()) - hits_;
             black_.put(255);
-            black_.rise(30);  // what follows looks at its state as the last drawing left it: 0x5ef1fc, 0x5ef77f, 0x5effef, 0x5f0565
+            black_.rise(30);  // what follows looks at its state as the last frame left it: 0x5ef1fc, 0x5ef77f, 0x5effef, 0x5f0565
             run_ = 3;
             [[fallthrough]];
         case 3:

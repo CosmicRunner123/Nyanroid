@@ -633,7 +633,6 @@ bool LitbusMatch::callOut(ScriptVm& vm, int kind, int32_t ms, int text) {
     callText_->moveSlotTo(0, x, y, framesOf(static_cast<int>(callUntil_ - milliseconds())), 0);  // 0x45dec0
     script().marks.holdsReadingAhead = true;  // 0x8bbf75
     callText_->move[0].kind = 2;
-    callText_->smooth = 1;
     running_ = 400;
     hold();
     return true;

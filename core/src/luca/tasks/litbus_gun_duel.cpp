@@ -102,6 +102,8 @@ Tremble tremble(int gone) {
 LitbusGunDuel::LitbusGunDuel(Engine& engine) : LitbusGuns(engine), list_(engine), front_(engine), words_(engine) {
     usesPhases = commandsInOrder = true;
     rule(TaskRule::NoSkipping) = false;  // the one that leaves [0xf2b716] alone
+    stepsItself(black_), stepsItself(tint_);
+    black_.skips = tint_.skips = true;  // 0x5f83e0
 }
 
 LitbusGunDuel::~LitbusGunDuel() = default;
@@ -194,7 +196,6 @@ bool LitbusGunDuel::onOpen() {
         makeTexts();
         shown_ = true;
         showAs(*ground_, 0, 0, 0);
-        ground_->smooth = 1;
         screen.showPicture(kDark, 1);
         tint_.put(0x70);
         showAs(*gun_, 0, 0, 0);
@@ -212,7 +213,6 @@ bool LitbusGunDuel::onOpen() {
     if (screen.busy() || stillMoves(list_)) return true;
     showAs(*cross_, 15, 0, 0);
     middleAt(*cross_, aimX_, aimY_);
-    cross_->smooth = 1;
     showWord(0);
     speak(0xa101);
     return false;
@@ -283,7 +283,6 @@ void LitbusGunDuel::comeUp() {
         image.move[0].kind = 2;
         image.wait = real(static_cast<int>(i) * 4);
         image.setColor(255 - static_cast<int>(i) * 40, brightness, brightness, brightness);
-        image.smooth = 1;
     }
     since_ = milliseconds();
     dx_ = dy_ = 0.0f;
@@ -642,7 +641,7 @@ void LitbusGunDuel::draw(DrawStep step) {
     words_.draw();
     if (isThere(*lifeFrame_)) drawHearts(*heart_, *lifeFrame_, run_ >= 200, false);
     drawSpoken();
-    // Only its drawing steps it (0x5fc6f1 clears its mark, +0x2095): whoever asks it before sees what the last one left.
+    // Its drawing steps it once more (0x5fc6f1), which does nothing in a frame that has had its step.
     black_.stepOwn(engine_.motion, engine_.motionRules);
     plate(0, std::min(black_.value(), 255));
 }
