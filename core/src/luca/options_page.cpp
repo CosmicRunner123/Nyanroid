@@ -47,6 +47,9 @@ void OptionsLayout::place(int screenWidth, int screenHeight) {
     top = viewTop;
 }
 
+// Each of these was looked for in all four readable exes: the step in Kanon.exe 0x14003f4f0, AIR.exe 0x14003f990, LUNARiA.exe
+// 0x140040890 and CARTAGRA.exe 0x1400494e0, the drawing in 0x140046800, 0x140046c70, 0x140047230 and 0x1400509a0, the row of a
+// slider in 0x140051020, 0x140050f10, 0x1400512e0 and 0x14005b480.
 OptionsPageRules optionsPageRulesFor(LucaGame game) {
     OptionsPageRules rules;
     switch (game) {
