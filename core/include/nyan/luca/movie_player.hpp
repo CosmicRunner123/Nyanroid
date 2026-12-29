@@ -123,6 +123,8 @@ public:
     bool advance(bool minimised = false);
     // The planes of the picture the last advance() has taken; nullptr if it took none. Once.
     const MoviePlanes* takeNew();
+    // Those of the last picture that was taken, as long as the stream keeps them; nullptr without one.
+    const MoviePlanes* planes() const { return planes_.y ? &planes_ : nullptr; }
     int newest() const { return newest_; }  // 0 or 1 (+0x980)
     int shown() const { return shown_; }    // 0 or 1 (+0x984)
     bool started() const { return started_; }  // a picture has been shown (+0x409)
