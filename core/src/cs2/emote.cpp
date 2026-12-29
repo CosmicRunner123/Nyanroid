@@ -670,6 +670,56 @@ int EmoteModel::swapsPassed(const std::vector<std::vector<float>>& layers, float
     return most;
 }
 
+bool EmoteModel::straysAtSwaps(const std::vector<float>& from, size_t k, float to, const std::vector<std::vector<float>>& layers,
+                               float distance, std::array<Pose, 3>& poses) const {
+    constexpr float kBeside = 1e-3f;
+    const float low = std::min(from[k], to), high = std::max(from[k], to);
+    std::vector<float> beside;
+    for (const auto& at : layers) {
+        for (float v : at) {
+            for (float b : {v - kBeside, v + kBeside}) {
+                if (b > low && b < high) beside.push_back(b);
+            }
+        }
+    }
+    std::sort(beside.begin(), beside.end());
+    beside.erase(std::unique(beside.begin(), beside.end()), beside.end());
+    if (beside.empty()) return false;
+    auto& [a, b, c] = poses;
+    std::vector<float> values = from;
+    evaluate(values, 0, a);
+    values[k] = to;
+    evaluate(values, 0, b);
+    // The same image in another pose (the poses' orders are alike: from the place the last one was at on).
+    auto same = [](const Pose& pose, const Draw& d, size_t& hint) -> const Draw* {
+        for (size_t n = 0; n < pose.draws.size(); ++n, ++hint) {
+            if (hint >= pose.draws.size()) hint = 0;
+            const Draw& o = pose.draws[hint];
+            if (o.label == d.label && o.icon == d.icon) return &pose.draws[hint++];
+        }
+        return nullptr;
+    };
+    const float most = distance * distance;
+    for (float v : beside) {
+        values[k] = v;
+        evaluate(values, 0, c);
+        size_t inA = 0, inB = 0;
+        for (const Draw& d : c.draws) {
+            if (d.opacity < 0.03f) continue;
+            const Draw *p = same(a, d, inA), *q = same(b, d, inB);
+            if (!p || !q) continue;
+            const float *ax = a.x(*p), *ay = a.y(*p), *bx = b.x(*q), *by = b.y(*q), *cx = c.x(d), *cy = c.y(d);
+            for (int i = 0; i < kPoints; ++i) {
+                const float dx = bx[i] - ax[i], dy = by[i] - ay[i], mx = cx[i] - ax[i], my = cy[i] - ay[i];
+                const float len = dx * dx + dy * dy, t = len > 0 ? std::clamp((mx * dx + my * dy) / len, 0.0f, 1.0f) : 0.0f;
+                const float ox = mx - t * dx, oy = my - t * dy;
+                if (ox * ox + oy * oy > most) return true;
+            }
+        }
+    }
+    return false;
+}
+
 void EmoteModel::anchorPositions(const std::map<std::string, float>& vars,
                                  std::vector<std::optional<std::array<float, 2>>>& out) const {
     out.assign(anchors_.size(), std::nullopt);

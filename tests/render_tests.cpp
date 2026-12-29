@@ -1471,6 +1471,71 @@ void testStorySmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion under a script that is up over the story all the time, while something moves: a frame shown by
+// pictures between alone is drawn whole only where that script may wipe, and then its wipes start from it.
+void testCardSmooth(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-card-smooth-" + std::to_string(::getpid()));
+    constexpr int kW = 320, kH = 180;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto shown = [&](GameSession& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    for (const bool wipes : {false, true}) {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const std::string head = "#DEFINE\nCPLANE card\n#OBJECT POS SIZE COLOR PRI DISP\ncard 40,40 200,120 0xffffe040 45000 1\n#START\nnext A\n#A\n";
+        const std::string code = wipes ? "wait 31\ncard pos 700,300\nrwipe 12\nwait 31\ncard pos 40,40\nrwipe 12\n" : "wait 31\ncard pos 700,300\nwait 31\ncard pos 40,40\n";
+        std::vector<std::pair<T, std::string>> lines;
+        for (const char* line : {"pl 2 $ff40c080 300 300", "pl 2 base 0 0", "pl 2 pos 100 100", "pl 2 mcmove 50 900 300", "fesds 0 1 1 card"})
+            lines.push_back({T::Command, line});
+        lines.push_back({T::Message, "One"});
+        lines.push_back({T::Input, ""});
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({{"start.cst", cstFile(lines)}, {"card.fes", fesFile(head + code + "#END\n")}});
+        const auto open = [&](bool smooth) {
+            Session::Options o;
+            o.fallbackFont = font;
+            auto s = std::make_unique<GameSession>(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+            s->setSmoothMotion(smooth);
+            return s;
+        };
+        auto off = open(false), alone = open(true);
+        int wrong = 0, moved = 0, over = 0;
+        for (int f = 0; f < 240; ++f) {
+            off->step(), alone->step();
+            const nyan::Bytes frame = shown(*off, 0.5f);
+            over += off->renderer().hadOverlay();
+            // (Of a wipe under way the picture itself is looked at, else those between alone.)
+            const bool look = f % 31 > 3 && f % 31 < 12;
+            const nyan::Bytes other = shown(*alone, look ? 0 : 0.5f);
+            if (look) wrong += other != frame;
+            else moved += other != frame;
+        }
+        CHECK_EQ(wrong, 0);
+        CHECK(moved > 150);
+        CHECK(over > 230);
+        if (wipes) CHECK(alone->settledFrames() > 100);
+        else CHECK(alone->settledFrames() < 8);
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // Smooth motion of an E-mote character's pose, on a made-up one: a loop, blinks, springs, changes at once and
 // eased, a crossfade. Whole frames are those without smooth motion, whatever was shown between them; the
 // pictures between are the same however they came about; and the character turns evenly.
@@ -2079,6 +2144,7 @@ int main() {
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testCardSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));

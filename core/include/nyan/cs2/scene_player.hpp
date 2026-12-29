@@ -229,7 +229,8 @@ public:
     // numbers and all else of the game stay as they are. Lines the next tick runs are not foreseen: what
     // they change is a cut. Called for the first picture between two frames; again it costs nothing.
     void foreseeEmotes();
-    void dropForeseen() { aheads_.clear(); }  // (smooth motion turned off)
+    void dropForeseen() { aheads_.clear(); }  // (smooth motion turned off, the story over)
+    size_t foreseenPlayers() const { return aheads_.size(); }  // (for tests)
     const std::string& sceneName() const { return sceneName_; }
     // `sysbtn` switches by window button slot (see WindowScript::Availability::buttons).
     const std::array<bool, 17>& systemButtons() const { return sysButtons_; }

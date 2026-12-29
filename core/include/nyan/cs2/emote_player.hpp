@@ -21,7 +21,8 @@ struct EmoteAhead {
     enum class Hold : uint8_t {
         None,
         Set,     // the next frame sets it at once (a key without frames, a selector, a blink's jump to its start)
-        Swaps,   // it passes more than one change of picture in a layer: those between are never shown
+        Swaps,   // it passes more than one change of picture in a layer: those between are never shown; or one
+                 // that shows an image where it is in neither frame (EmoteModel::straysAtSwaps)
         Place,   // a spring's, and what it hangs from jumps
     };
     uint64_t frame = 0, changes = 0;

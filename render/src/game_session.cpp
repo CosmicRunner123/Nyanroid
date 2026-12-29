@@ -515,17 +515,19 @@ void GameSession::setSmoothMotion(bool on) {
 void GameSession::settle() {
     if (!owed_ || game_->movie()) return;
     draw(viewW_, viewH_, 0, 0, true);
+    ++settled_;
     owed_ = false;
     drawn_ = game_->player().stage().transition.id;
 }
 
 // Whether the coming step may use the frame's picture, but for a click, a pick or auto, which step() sees to
-// itself. In doubt yes: it costs one more picture.
+// itself. In doubt yes: it costs one more picture (every frame, where poses move all the time: a resident script's
+// date up over the story is no reason by itself, only one that may wipe).
 bool GameSession::wholeNeeded() const {
     const auto& p = game_->player();
     return p.mayCommitNext() || skipping() || forceSkip_ || jumpPhase_ != JumpPhase::None || !game_->sceneRunning() ||
            game_->movie() || game_->systemScreen() || game_->menuFading() || game_->loading() || game_->selectScreen() ||
-           game_->choiceScreenOpen() || game_->touchMode() || renderer_->hadOverlay();
+           game_->choiceScreenOpen() || game_->touchMode() || (renderer_->hadOverlay() && game_->mayWipeNext());
 }
 
 void GameSession::draw(int width, int height, GLuint target, float part, bool settling) {

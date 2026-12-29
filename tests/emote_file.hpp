@@ -142,7 +142,9 @@ inline std::string psbFile(const Psb& root, const std::string& resource) {
 //   sway -40..40   a square goes left and right (a host's spring sets it)
 //   hair -40..40   the same, set by the model's own pendulum, which hangs from the body
 //   lean -10..10   the body up and down
-// Timelines: `idle` turns to and fro (a loop of 80 frames, `lean` set at once in the middle of it), `nod` leans once.
+//   brow 0..10     a square of another colour from 6 on, and one that goes right until 6, then back: past where it ends
+// Timelines: `idle` turns to and fro (a loop of 80 frames, `lean` set at once in the middle of it), `nod` leans once and
+// raises the brow in two frames.
 inline std::string emoteModel(int red) {
     // A texture of six 16 x 16 squares side by side.
     const int kColours[6][3] = {{red, 0, 0}, {0, 255, 0}, {0, 160, 80}, {0, 80, 160}, {0, 0, 255}, {200, 200, 0}};
@@ -174,11 +176,13 @@ inline std::string emoteModel(int red) {
     const Psb arm = layer("arm", 0, 2, {key(0, 2, "c1", 30, 10), key(1, 2, "c2", 30, 10), key(2, 2, "c3", 30, 10), key(3, 2, "c4", 30, 10)});
     const Psb sway = layer("sway", 0, 3, {key(0, 3, "c4", -40, 50), key(80, 2, "c4", 40, 50)});
     const Psb hair = layer("hair", 0, 4, {key(0, 3, "c5", -40, -60), key(80, 2, "c5", 40, -60)});
+    const Psb brow = layer("brow", 0, 6, {key(0, 2, "c1", 0, -50), key(6, 2, "c2", 0, -50)});
+    const Psb bent = layer("bent", 0, 6, {key(0, 3, "c4", 0, -70), key(6, 3, "c4", 30, -70), key(10, 2, "c4", 0, -70)});
     const Psb root = layer("root", 1, -1, {key(0, 2, nullptr, 0, -20)});
-    const Psb lean = layer("lean", 1, 5, {key(0, 3, nullptr, 0, -10), key(20, 2, nullptr, 0, 10)}, {root, eye, arm, sway, hair});
+    const Psb lean = layer("lean", 1, 5, {key(0, 3, nullptr, 0, -10), key(20, 2, nullptr, 0, 10)}, {root, eye, arm, sway, hair, brow, bent});
     const Psb body = layer("body", 0, 0, {key(0, 3, "c0", -60, 0), key(60, 2, "c0", 60, 0)}, {lean});
     const Object motion{{"parameter", List{parameter("turn", -30, 30), parameter("eye", 0, 30), parameter("arm", 0, 3),
-                                           parameter("sway", -40, 40), parameter("hair", -40, 40), parameter("lean", -10, 10)}},
+                                           parameter("sway", -40, 40), parameter("hair", -40, 40), parameter("lean", -10, 10), parameter("brow", 0, 10)}},
                         {"layer", List{body}}};
     auto at = [](double time, double value, double easing = 0) {
         return Psb(Object{{"time", time}, {"type", 2}, {"content", Object{{"value", value}, {"easing", easing}}}});
@@ -189,7 +193,8 @@ inline std::string emoteModel(int red) {
                       {"variableList", List{track("turn", {at(0, 24), at(40, -24, 1), end(80)}),
                                             track("lean", {at(0, 0), at(49, 8), at(50, 0), end(80)})}}};
     const Object nod{{"label", "nod"}, {"loopBegin", -1}, {"loopEnd", -1}, {"lastTime", 30},
-                     {"variableList", List{track("lean", {at(0, 9), at(15, 0), end(30)})}}};
+                     {"variableList", List{track("lean", {at(0, 9), at(15, 0), end(30)}),
+                                           track("brow", {at(0, 0), at(4, 10), at(7, 0), at(28, 0), end(30)})}}};
     const Object pend{{"baseLayer", "root"}, {"var_lr", "hair"}, {"var_lrm", "hairM"}, {"var_ud", "hairU"},
                       {"gravity", 1.2}, {"friction_x", 0.06}, {"friction_y", 0.06}, {"b_rate", 0.3}, {"v_bound", 0.5}, {"ud_eft", 1},
                       {"length", List{40, 40}}, {"scale_x", List{1, 1}}, {"scale_y", List{1, 1}}, {"bend_spd", 0}, {"bend_vol", 0},
@@ -197,7 +202,7 @@ inline std::string emoteModel(int red) {
                                        {"p", List{Object{{"x", 0}, {"y", 40}}, Object{{"x", 0}, {"y", 80}}}},
                                        {"pv", List{Object{{"x", 0}}, Object{{"x", 0}}}}}}};
     List variables;
-    for (const char* v : {"turn", "eye", "arm", "sway", "hair", "lean"}) variables.push_back(Object{{"label", v}});
+    for (const char* v : {"turn", "eye", "arm", "sway", "hair", "lean", "brow"}) variables.push_back(Object{{"label", v}});
     return psbFile(Object{{"source", Object{{"tex", Object{{"icon", icons},
                                                           {"texture", Object{{"width", 96}, {"height", 16}, {"type", "RGBA8"},
                                                                              {"pixel", Psb::resource(0)}}}}}}},

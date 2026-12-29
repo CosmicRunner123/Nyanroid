@@ -295,6 +295,7 @@ void ScenePlayer::closeScreen() {
 }
 
 void ScenePlayer::stop() {
+    dropForeseen();
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
@@ -1009,6 +1010,15 @@ void ScenePlayer::tick() {
     // The last frame's update loaded the pictures its lines asked for, with the records as the lines
     // left them.
     takePendingLoads();
+    // What was foreseen of a player that has left the stage since (a load, another model) goes with it. (The
+    // backlog's points may still hold the player.)
+    std::erase_if(aheads_, [&](const auto& a) {
+        auto has = [&](Stage& stage) {
+            const auto& banks = stage.layer(Layer::Mpl);
+            return std::any_of(banks.begin(), banks.end(), [&](const auto& b) { return b.second.emotePlayer.get() == a.first; });
+        };
+        return a.second.player.expired() || (!has(shown_) && !has(pending_));
+    });
     ++frame_;
     endSoundMotions(frame_);  // the last frame's sound update
     dropFinishedArcs(pending_, frame_);
@@ -5598,7 +5608,6 @@ bool ScenePlayer::stepBank(const StageImage& img, int32_t bank, uint64_t frame, 
 }
 
 void ScenePlayer::foreseeEmotes() {
-    bool swept = false;
     std::vector<const EmotePlayer*> done;
     for (auto* stage : {&pending_, &shown_}) {
         for (auto& [i, img] : stage->layer(Layer::Mpl)) {
@@ -5615,7 +5624,6 @@ void ScenePlayer::foreseeEmotes() {
                 })) {
                 continue;
             }
-            if (!std::exchange(swept, true)) std::erase_if(aheads_, [](const auto& a) { return a.second.player.expired(); });
             foresee(img, i, aheads_[p]);
         }
     }
@@ -5695,11 +5703,17 @@ void ScenePlayer::foresee(const StageImage& now, int32_t bank, Ahead& a) {
         if (a.inertia) a.inertia->variables(hung);
         hold(hung, EmoteAhead::Hold::Place);
     }
+    std::array<EmoteModel::Pose, 3> room;
     way.moves = false;
     for (size_t k = 0; k < way.from.size(); ++k) {
         if (way.from[k] == way.next[k]) continue;
-        if (way.hold[k] == EmoteAhead::Hold::None && EmoteModel::swapsPassed(a.swaps[k], way.from[k], way.next[k]) > 1) {
-            way.hold[k] = EmoteAhead::Hold::Swaps;
+        if (way.hold[k] == EmoteAhead::Hold::None) {
+            // More than one change of picture on the way; or one that shows an image where it is in neither frame
+            // (an eyebrow running on past it), by as much as a place's jump. (Fitted.)
+            const int swaps = EmoteModel::swapsPassed(a.swaps[k], way.from[k], way.next[k]);
+            if (swaps > 1 || (swaps == 1 && model.straysAtSwaps(way.from, k, way.next[k], a.swaps[k], kJump / unit, room))) {
+                way.hold[k] = EmoteAhead::Hold::Swaps;
+            }
         }
         way.moves = way.moves || way.hold[k] == EmoteAhead::Hold::None;
     }

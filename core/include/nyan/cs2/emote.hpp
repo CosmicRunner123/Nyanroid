@@ -104,6 +104,11 @@ public:
     Swaps swaps() const;
     // The most of them in one layer that a change of the input from `a` to `b` passes.
     static int swapsPassed(const std::vector<std::vector<float>>& layers, float a, float b);
+    // Whether the input `k` going on from its value in `from` to `to` takes a point of an image off the
+    // straight way between its places at the two, by more than `distance` (model units), just before or after
+    // one of these changes of picture. The other inputs stay; `poses` is room to work in.
+    bool straysAtSwaps(const std::vector<float>& from, size_t k, float to, const std::vector<std::vector<float>>& layers,
+                       float distance, std::array<Pose, 3>& poses) const;
     const std::string& label(int id) const { return labels_[static_cast<size_t>(id)]; }
 
     int textureWidth() const { return texW_; }

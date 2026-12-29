@@ -1858,6 +1858,41 @@ void testFesPlaneDraw() {
     }
 }
 
+// Whether a script may begin a wipe in the next update (FesInstance::mayWipeNext): never without a statement that
+// does, and a flow script not while it only waits for the story it started to end.
+void testFesMayWipe() {
+    using namespace nyan::cs2;
+    struct TestHost final : FesInstance::Host {
+        int32_t code = -1;
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return code; }
+    } host;
+    const AssetIndex assets;
+    VarStore vars;
+    const auto may = [&](const std::string& code, int32_t exit = -1) {
+        host.code = exit;
+        auto fes = FesInstance::create(assets, vars, "t", FesScript::parse("#DEFINE\nPLANE pl\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 1 0,0\n" + code + "#END\n"),
+                                       0, nullptr, &host);
+        for (uint64_t f = 1; f <= 5; ++f) fes->tick(f);
+        return fes->mayWipeNext();
+    };
+    CHECK_EQ(may("#START\nnext A\n#A\npl move 10 5 5\nwait 3\n"), false);
+    for (const char* line : {"rwipe 10", "rdraw 5", "pl draw 5", "pl wipe 5", "execfes other"}) {
+        const std::string l = std::string(line) + "\n";
+        CHECK_EQ(may("#START\nnext A\n#A\nwait 3\n#B\n" + l), true);
+        // The story runs: what follows its end does not come next, unless the script asks for something else too.
+        const std::string start = "#START\nexeckcs sscript\nnext A\n", ended = "if (_EXITCODE_!=-1)\nif ($1==2)\n" + l + "else\nnext B\nendif\n";
+        CHECK_EQ(may(start + "#A\n" + ended + "endif\n#B\n" + l), false);
+        CHECK_EQ(may(start + "#A\nif (_EXITCODE_==0)\n" + l + "endif\nif (_EXITCODE_==-5)\n" + l + "endif\n$3 = 1\n#B\n" + l), false);
+        CHECK_EQ(may(start + "#A\n" + ended + "else\nif ($2==1)\n" + l + "endif\nendif\n#B\n" + l), true);
+        CHECK_EQ(may(start + "#A\nif (_EXITCODE_==-1)\nif ($2==1)\n" + l + "endif\nendif\n"), true);
+        CHECK_EQ(may(start + "#A\n" + ended + "endif\nif ($2==1)\nnext B\nendif\n#B\n" + l), true);
+        CHECK_EQ(may(start + "#A\nif (_EXITCODE_!=-1)\nwait 60\n" + l + "endif\n", 0), true);
+        CHECK_EQ(may("#START\nnext A\n#A\n" + ended + "endif\n#B\n" + l), true);  // it started none
+    }
+}
+
 // The message window's name, faces and text among the window script's planes: by the face plane's,
 // the name string's and the text string's PRI (one depth list, Nekopara cs2.exe 0x65cca0 /
 // 0x67b800 / 0x678ee0), equal ones in the script's order.
@@ -7884,6 +7919,9 @@ void testEmoteAhead() {
         std::optional<ScenePlayer::Resume> point, other;
         for (int f = 0; f < 900; ++f) {
             on.tick(), off.tick();
+            // Nothing of what was foreseen outlasts its players, which the load at 700 replaces.
+            if (f == 700) CHECK_EQ(on.foreseenPlayers(), size_t{2});
+            if (f == 701) CHECK_EQ(on.foreseenPlayers(), size_t{0});
             // A load brings new players, which are foreseen as soon as they have been stepped.
             if (f == 100) point = on.capture(), other = off.capture();
             const auto& banks = on.stage().layer(Layer::Mpl);
@@ -7959,6 +7997,9 @@ void testEmoteAhead() {
                 on.load(*point, 0, 0), off.load(*other, 0, 0);
             }
         }
+        CHECK_EQ((on.foreseenPlayers() > 0), true);
+        on.stop();
+        CHECK_EQ(on.foreseenPlayers(), size_t{0});
         CHECK_EQ(different, 0);
         CHECK_EQ(missed, 0);
         CHECK_EQ((exact > 700), true);
@@ -7976,6 +8017,9 @@ void testEmoteAhead() {
         CHECK_EQ((held["eye"][Hold::Swaps] > 0), true);
         CHECK_EQ((held["eye"][Hold::Set] > 0), true);
         CHECK_EQ((held["lean"][Hold::Set] > 0), true);
+        // The brow runs past where it ends in a frame that changes its picture once; back it goes slowly.
+        CHECK_EQ((held["brow"][Hold::Swaps] > 0), true);
+        CHECK_EQ((moving["brow"] > 20), true);
         CHECK_EQ((moving["lean"] > 200), true);
         CHECK_EQ((moving["hair"] > 200), true);
         CHECK_EQ((moving["sway"] > 50), true);
@@ -8003,6 +8047,22 @@ void testEmoteJumps() {
     CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 10, 19), 0);
     CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 25, 5), 2);
     CHECK_EQ(EmoteModel::swapsPassed(swaps[input("arm")], 0, 3), 3);
+    {
+        std::array<EmoteModel::Pose, 3> room;
+        const auto strays = [&](const char* name, float a, float b, float distance) {
+            std::vector<float> from(model->inputNames().size(), 0);
+            from[input(name)] = a;
+            return model->straysAtSwaps(from, input(name), b, swaps[input(name)], distance, room);
+        };
+        CHECK_EQ(EmoteModel::swapsPassed(swaps[input("brow")], 5, 10), 1);
+        CHECK_EQ(strays("brow", 5, 10, 1.5f), true);   // from 25 over 30 to 0
+        CHECK_EQ(strays("brow", 10, 5, 1.5f), true);
+        CHECK_EQ(strays("brow", 5, 10, 6), false);
+        CHECK_EQ(strays("brow", 5.75f, 6, 1.5f), false);  // (it gets there with the next frame)
+        CHECK_EQ(strays("brow", 5.9f, 6.1f, 1.5f), false);
+        CHECK_EQ(strays("brow", 0, 5, 0), false);
+        CHECK_EQ(strays("eye", 9, 11, 0), false);  // another picture in the same place
+    }
     const auto jumps = [&](auto&& before, auto&& then) {
         EmotePlayer p(model);
         before(p);
@@ -8122,6 +8182,7 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testFesMayWipe();
     testUndrawnObjects();
     testPeFileVersion();
     testHiddenPlaneThroughParent();

@@ -42,6 +42,8 @@ public:
     double shownFrame() const override { return static_cast<double>(frameNumber()) + between_; }
     // Commits whose start picture was not there when they came, for tests: none are known.
     uint64_t missedStarts() const { return missedStarts_; }
+    // Frames drawn unseen, for what is kept of them (settle), for tests and measuring.
+    uint64_t settledFrames() const { return settled_; }
 
     // Input goes through the game's own key bindings (startup.xml KEYCUSTOMIZE).
     void pointerMove(float x, float y) override;
@@ -175,7 +177,7 @@ private:
     float between_ = 0;
     bool passed_ = false;  // a picture past the frame is up: none before it comes until the next step
     int viewW_ = 0, viewH_ = 0;  // the last picture's size
-    uint64_t missedStarts_ = 0;
+    uint64_t missedStarts_ = 0, settled_ = 0;
     bool movesNow() const;
     void draw(int width, int height, GLuint target, float part, bool settling = false);
     void settle();

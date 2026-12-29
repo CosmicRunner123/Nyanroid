@@ -75,6 +75,9 @@ public:
     FesInstance* flow() { return flow_.get(); }
     // The resident scripts (adv.xml regident) while the story runs; null slots are unused.
     const std::vector<std::unique_ptr<FesInstance>>& residents() const { return residents_; }
+    // Whether a script drawn over the story may begin a wipe at the next tick, while the story waits
+    // (FesInstance::mayWipeNext; what the story's own lines start is ScenePlayer::mayCommitNext's).
+    bool mayWipeNext() const;
     // True while the scene engine runs (the story, as opposed to title/menu screens).
     bool sceneRunning() const { return sceneRunning_; }
     // True once the game asked to quit (its flow script ended, or an in-game menu's Game End).

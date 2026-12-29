@@ -1401,6 +1401,12 @@ void Game::startResidents() {
     }
 }
 
+bool Game::mayWipeNext() const {
+    auto may = [](const std::unique_ptr<FesInstance>& f) { return f && f->mayWipeNext(); };
+    return restartFlow_ || may(flow_) || std::any_of(residents_.begin(), residents_.end(), may) ||
+           std::any_of(player_.displayScripts().begin(), player_.displayScripts().end(), may);
+}
+
 void Game::residentLabel(const std::string& label, const std::vector<int32_t>& args) {
     for (auto& r : residents_) {
         if (r && r->hasLabel(label)) r->invoke(label, args);
