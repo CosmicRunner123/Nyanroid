@@ -175,7 +175,8 @@ struct OptionsPageRules {
     // The row of the language sets Options::languageIndex, and the page makes Options::language of it (CARTAGRA.exe
     // 0x140050239); else it sets the language itself.
     bool languageByIndex = false;
-    // A row that comes under a mouse that stays where it is makes no sound.
+    // A row that comes under a mouse that stays where it is makes no sound (CARTAGRA.exe 0x1400494e0 with 0x140060340, AIR.exe
+    // 0x14003f990 with 0x140055c00; not in Kanon.exe 0x14003f4f0 and LUNARiA.exe 0x140040890).
     bool stillMouseIsQuiet = false;
     // The boxes behind the names, and what is behind the choices, are drawn before the values (CARTAGRA.exe 0x1400509a0), and
     // for the rows outside of the window, too; else after them.
@@ -586,7 +587,7 @@ private:
     TouchAreas rowAreasExact_;      // +0x5898
     TouchAreas barAreaDragged_;     // +0x5960
     int heldRow_ = -1;              // +0x5a28
-    int offMouseRow_ = -1;  // CARTAGRA.exe +0x35dc: the selected row when the mouse was last beside all of them
+    int offMouseRow_ = -1;  // CARTAGRA.exe +0x35dc, AIR.exe +0x342c: the selected row when the mouse was last beside all of them
     int startRow_ = -1;             // +0x5a2c
     bool opened_ = false;           // +0x659a
     double lastValueSound_ = 0.0;   // +0x65a0

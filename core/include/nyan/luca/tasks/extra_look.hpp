@@ -25,7 +25,7 @@ struct ExtraLookRules {
     // The strip under the title of page 0: its picture (0 = a cell of `parts`), place, corner in the picture, size.
     int strip = 0;
     std::array<int, 6> stripPart{};
-    // The last one: as the screen is 1280 wide, or not.
+    // The last one: as the screen is 1280 wide, or not (AIR.exe 0x14007d048; Kanon.exe has one alone).
     std::array<int, 2> sign{};
     // openLunaria(): background, parts, titles; a title's size.
     std::array<int, 3> simple{60014, 60011, 60049};

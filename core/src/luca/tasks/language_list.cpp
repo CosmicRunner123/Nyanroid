@@ -34,6 +34,9 @@ constexpr int kCloseSound = 2, kRefused = 5;  // of SYSSE.PAK
 
 }  // namespace
 
+// Read in Kanon.exe, AIR.exe and LUNARiA.exe: the hint in INIT 0x1402fed70, 0x1402fdd00, 0x1402fb760; the rows, the question's
+// sizes and the shade in MAIN 0x1402feee0, 0x1402fde60, 0x1402fb8e0 (edges 0x1404a5bb0, 0x14049d5e0, 0x1404a30f0); a row's
+// colours, box and tick in 0x1402fffa0, 0x1402feeb0, 0x1402fca40; the boxes and the window in slot 18.
 LanguageListRules languageListRulesFor(LucaGame game) {
     LanguageListRules rules;
     switch (game) {

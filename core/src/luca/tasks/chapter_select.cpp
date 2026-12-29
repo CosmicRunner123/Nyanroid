@@ -85,6 +85,8 @@ Engine& checked(Engine& engine) {
 
 }  // namespace
 
+// The page is LUNARiA.exe's alone: the pictures 0x1402f8130 and 0x1402f8600 (which has their pieces and the places, too), the
+// variables 0x1402f84c0, the plate and the title 0x1402fa0a0, a chapter's picture 0x1402fa320.
 ChapterSelectRules chapterSelectRulesFor(LucaGame game) {
     ChapterSelectRules r;
     if (game != LucaGame::Loopers) {
@@ -152,8 +154,9 @@ void ChapterSelect::readChapters() {
 void ChapterSelect::listFiles(FileList& files) {
     ExtraBase::listFiles(files);
     for (int i = 0; i < look_.chapters; ++i) files.add(FileKind::Images, look_.firstPicture + i);
+    files.add(FileKind::Images, look_.background);
     for (const int picture : look_.files) files.add(FileKind::Images, picture);
-    for (const int picture : {look_.background, look_.arrows, look_.digits, look_.frames, look_.plate}) files.add(FileKind::Images, picture);
+    for (const int picture : {look_.arrows, look_.digits, look_.frames, look_.plate}) files.add(FileKind::Images, picture);
 }
 
 bool ChapterSelect::seen(int chapter) { return (chapter == 0 && look_.firstAlwaysOpen) || engine_.script().variable(look_.seenFrom + chapter) != 0; }

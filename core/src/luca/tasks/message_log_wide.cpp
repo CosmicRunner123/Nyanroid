@@ -48,7 +48,7 @@ void MessageLog::setUpWidePage(const MessageLogWidePage& page) {
         moving.color.fill(0xffffffff);
     }
 
-    setUpLines(pageRules_.showsSixteenLines ? at386c_ : 0);
+    setUpLines(at386c_);  // CARTAGRA.exe 0x1403bb1bc: see setUpLines()'s other call
     text_.height = text_.bar.height = (topMargin_ * -2 - topHeight_) + height;
     text_.bar.radius = width == 0x500 ? 4 : 6;
     text_.bar.shine = 0x50;
