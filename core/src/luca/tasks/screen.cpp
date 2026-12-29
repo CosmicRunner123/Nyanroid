@@ -389,8 +389,9 @@ bool Screen::onOpen() {
                 updates = true;
             }
             if (rules_.keepsSepia) p.sepia = sepia;
-            if (replaced) {
-                // What hangs on it goes with it, and the script forgets it.
+            if (replaced || rules_.early) {
+                // What hangs on it goes with it, and the script forgets it. In LITBUS_WIN32.exe it goes with every new picture, and is
+                // not forgotten (0x4b3020).
                 for (size_t j = 0; j < grouped; ++j) {
                     Image& other = *pictures_[j];
                     if (other.linked != &p) continue;

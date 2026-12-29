@@ -457,7 +457,7 @@ void LitbusSekizou::main() {
                 kept_ = false;
                 return;
             case 20:
-                engine_.screen().picture(1, 0).init();  // [0xd5ccc8]
+                engine_.screen().picture(1, 0).drop();  // [0xd5ccc8], its slot 7 (0x44eb10)
                 clearRecords(1, 0);
                 scene(kRoom, 12);
                 openWall();
@@ -822,7 +822,7 @@ void LitbusMuscleCarnival::main() {
 }
 
 void LitbusMuscleCarnival::prepareDraw() {
-    if (!drawn_) return;
+    if (!drawn_ || engine_.images->framesStandStill) return;  // [0xee00e2], 0x557dc9
     const int64_t passed = milliseconds() - since_;
     Image& ground = *sheets_[passed / 400 % 2 != 0 ? 1 : 0];
     shown_[0]->follow(ground);
@@ -841,7 +841,7 @@ void LitbusMuscleCarnival::prepareDraw() {
 }
 
 void LitbusMuscleCarnival::draw(DrawStep drawStep) {
-    if (drawStep != DrawStep::Scene || !drawn_) return;
+    if (drawStep != DrawStep::Scene || !drawn_ || engine_.images->framesStandStill) return;  // 0x558119
     plate(kBlack, 255);
     list_.draw();
     plate(kBlack, std::min(valueOf(black_), 255));
