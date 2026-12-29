@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 
 #include "nyan/common/error.hpp"
 #include "nyan/luca/cz_image.hpp"
@@ -36,6 +40,7 @@ TextureRules textureRulesFor(LucaGame game) {
 struct TextureRef::Record {
     int picture = 0;  // 0: made here
     bool sheet = false;
+    bool promised = false;  // promiseGlyphs()
     uint32_t id = 0, palette = 0;  // of the renderer
     int width = 0, height = 0;
     int8_t format = kFormatColor;
@@ -65,15 +70,109 @@ void TextureRef::close() {
 
 // ---- TextureStore
 
+// Reads the promised glyph sheets, one after another, on a thread of its own. The loader has no part in it: what waits there
+// is seen by the engine (Loader::resting() and others).
+class TextureStore::SheetReader {
+public:
+    SheetReader(const GameFiles& files, bool threads) : files_(files), threads_(threads) {}
+    ~SheetReader() {
+        {
+            std::lock_guard hold(lock_);
+            stop_ = true;
+        }
+        wake_.notify_all();
+        if (thread_.joinable()) thread_.join();
+    }
+
+    void ask(int sheet) {
+        if (!threads_) return;
+        {
+            std::lock_guard hold(lock_);
+            asked_.push_back(sheet);
+        }
+        if (!thread_.joinable()) thread_ = std::thread([this] { work(); });
+        wake_.notify_one();
+    }
+    // What has been asked for, if it is there.
+    std::shared_ptr<const CzImage> take(int sheet) {
+        std::lock_guard hold(lock_);
+        return taken(sheet);
+    }
+    // The sheet, whatever it takes. One that can't be read has no pixels.
+    std::shared_ptr<const CzImage> now(int sheet) {
+        {
+            std::unique_lock hold(lock_);
+            std::erase(asked_, sheet);
+            done_.wait(hold, [&] { return reading_ != sheet; });
+            if (auto image = taken(sheet)) return image;
+        }
+        return read(sheet, std::max(2u, std::thread::hardware_concurrency() / 2));
+    }
+    // Nobody wants it any more.
+    void forget(int sheet) {
+        std::unique_lock hold(lock_);
+        std::erase(asked_, sheet);
+        done_.wait(hold, [&] { return reading_ != sheet; });
+        read_.erase(sheet);
+    }
+
+private:
+    std::shared_ptr<const CzImage> taken(int sheet) {
+        const auto it = read_.find(sheet);
+        if (it == read_.end()) return nullptr;
+        auto image = std::move(it->second);
+        read_.erase(it);
+        return image;
+    }
+    std::shared_ptr<const CzImage> read(int sheet, unsigned threads) const {
+        auto image = std::make_shared<CzImage>();
+        try {
+            CzRules rules;
+            rules.early = files_.rules().earlyPictures;
+            decodeCz(files_.read(FileKind::Fonts, sheet), *image, threads, rules);
+        } catch (const std::exception&) {
+            image->pixels.clear();
+        }
+        return image;
+    }
+    void work() {
+        std::unique_lock hold(lock_);
+        for (;;) {
+            wake_.wait(hold, [&] { return stop_ || !asked_.empty(); });
+            if (stop_) return;
+            const int sheet = reading_ = asked_.front();
+            asked_.pop_front();
+            hold.unlock();
+            auto image = read(sheet, 1);
+            hold.lock();
+            read_[sheet] = std::move(image);
+            reading_ = 0;
+            done_.notify_all();
+        }
+    }
+
+    const GameFiles& files_;
+    const bool threads_;
+    std::mutex lock_;
+    std::condition_variable wake_, done_;
+    std::deque<int> asked_;
+    std::unordered_map<int, std::shared_ptr<const CzImage>> read_;
+    int reading_ = 0;
+    bool stop_ = false;
+    std::thread thread_;
+};
+
 TextureStore::TextureStore(Services& services, TextureRules rules, VideoDecoderMaker decoders, bool threads)
     : services_(services), rules_(rules), limit_(limitFor(services.width, services.height, littleMemory())),
-      movies_(services, [this] { return newNumber(); }, std::move(decoders), threads) {}
+      movies_(services, [this] { return newNumber(); }, std::move(decoders), threads), threads_(threads) {}
 
 TextureStore::~TextureStore() {
+    sheetReader_.reset();
     for (TextureRef& t : tones_) t.close();
     alive_.reset();
     for (const auto& r : order_) destroyLater(r->id), destroyLater(r->palette);
-    for (const auto& [id, r] : sheets_) destroyLater(r->id), destroyLater(r->palette);
+    for (const auto& [id, r] : sheets_)
+        if (made(*r)) destroyLater(r->id), destroyLater(r->palette);
     for (const auto& weak : others_) {
         if (const auto r = weak.lock()) destroyLater(r->id), destroyLater(r->palette);
     }
@@ -127,12 +226,18 @@ void TextureStore::sweep() {
     doomedTargets_.clear();
 }
 
+// A promised sheet is in the renderer from its first rows on.
+bool TextureStore::made(const Record& r) const {
+    const auto it = late_.find(r.id);
+    return it == late_.end() || it->second.rows > 0;
+}
+
 void TextureStore::drop(const std::shared_ptr<Record>& r) {
     const std::shared_ptr<Record> hold = r;
     bytes_ -= hold->bytes;
-    destroyLater(hold->id);
-    destroyLater(hold->palette);
+    if (made(*hold)) destroyLater(hold->id), destroyLater(hold->palette);
     if (hold->sheet) {
+        if (late_.erase(hold->id) != 0 && sheetReader_) sheetReader_->forget(hold->picture);
         if (const auto it = sheets_.find(hold->picture); it != sheets_.end() && it->second == hold) sheets_.erase(it);
     } else if (hold->picture) {
         order_.erase(hold->at);
@@ -164,7 +269,7 @@ void TextureStore::upload(const Record& r, const uint8_t* pixels, const uint8_t*
 }
 
 std::shared_ptr<TextureStore::Record> TextureStore::make(int picture, int width, int height, int8_t format, const uint8_t* pixels,
-                                                         const uint8_t* palette) {
+                                                         const uint8_t* palette, bool later) {
     if (width <= 0 || height <= 0 || width > 0x7fff || height > 0x7fff) fail("Luca System: a texture of a wrong size");
     const int bits = format < 0 ? -format : format;
     uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(bits) * static_cast<uint64_t>(height) / 8;
@@ -180,7 +285,8 @@ std::shared_ptr<TextureStore::Record> TextureStore::make(int picture, int width,
     r->place.shownWidth = r->place.canvasWidth = static_cast<int16_t>(width);
     r->place.shownHeight = r->place.canvasHeight = static_cast<int16_t>(height);
     r->bytes = bytes;
-    upload(*r, pixels, palette);
+    r->promised = later;
+    if (!later) upload(*r, pixels, palette);
     bytes_ += bytes;
     if (!picture) {
         const size_t size = static_cast<size_t>(width) * static_cast<size_t>(height) * (format == kFormatColor ? 4 : 1);
@@ -198,13 +304,18 @@ std::shared_ptr<TextureStore::Record> TextureStore::make(int picture, const CzIm
     const CzHeader& h = image.header;
     auto r = make(picture, h.width, h.height, format, image.pixels.data(),
                   image.format == CzFormat::Color ? nullptr : image.palette.data());
-    PicturePlace& p = r->place;
+    r->place = placeOf(h);
+    return r;
+}
+
+PicturePlace TextureStore::placeOf(const CzHeader& h) {
+    PicturePlace p;
     p.left = static_cast<int16_t>(h.left), p.top = static_cast<int16_t>(h.top);
     p.shownWidth = static_cast<int16_t>(h.shownWidth), p.shownHeight = static_cast<int16_t>(h.shownHeight);
     p.canvasWidth = static_cast<int16_t>(h.canvasWidth), p.canvasHeight = static_cast<int16_t>(h.canvasHeight);
     p.hasAnchor = h.canvasWidth != 0 && h.canvasHeight != 0;
     p.anchorX = static_cast<int16_t>(h.anchorX), p.anchorY = static_cast<int16_t>(h.anchorY);
-    return r;
+    return p;
 }
 
 // ---- holders
@@ -433,6 +544,86 @@ bool TextureStore::openGlyphs(TextureRef& ref, int sheet) {
     return true;
 }
 
+bool TextureStore::promiseGlyphs(TextureRef& ref, int sheet) {
+    if (!services_.files || !services_.host->preparesPictures() || sheets_.contains(sheet) || !services_.files->has(FileKind::Fonts, sheet)) return false;
+    CzHeader h;
+    try {
+        const std::shared_ptr<const RandomAccessFile> file = services_.files->open(FileKind::Fonts, sheet);
+        h = readCzHeader(file->readAt(0, static_cast<size_t>(std::min<uint64_t>(file->size(), 0x40))));
+    } catch (const std::exception&) {
+        return false;
+    }
+    if ((h.bitsPerPixel() != 8 && h.bitsPerPixel() != 4) || h.width <= 0 || h.height <= 0) return false;
+    static constexpr uint8_t kNoPalette[0x400] = {};
+    const std::shared_ptr<Record> r = make(sheet, h.width, h.height, kFormatAlpha, nullptr, kNoPalette, true);
+    r->place = placeOf(h);
+    r->sheet = true;
+    sheets_[sheet] = r;
+    late_[r->id] = {r.get(), false, nullptr, 0};
+    Held& held = fresh(ref);
+    held.picture = sheet;
+    held.count = 1;
+    assign(held, r);
+    return true;
+}
+
+void TextureStore::expectGlyphs(int sheet) {
+    const auto it = sheets_.find(sheet);
+    if (it == sheets_.end()) return;
+    const auto late = late_.find(it->second->id);
+    if (late == late_.end() || late->second.expected) return;
+    late->second.expected = true;
+    if (!sheetReader_) sheetReader_ = std::make_unique<SheetReader>(*services_.files, threads_);
+    sheetReader_->ask(sheet);
+}
+
+// Up to `rows` more rows of it. One that can't be read stays empty, as its characters then are.
+void TextureStore::makeLate(Late& late, int rows) {
+    const Record& r = *late.record;
+    const bool good = late.image->pixels.size() == static_cast<size_t>(r.width) * static_cast<size_t>(r.height);
+    if (late.rows == 0) {
+        if (!good) log("glyph sheet " + std::to_string(r.picture) + " can't be read");
+        services_.host->createPicture(r.palette, 256, 1, kFormatColor, late.image->palette.data());
+        services_.host->createPicture(r.id, r.width, r.height, r.format, nullptr);
+    }
+    rows = std::min(rows, r.height - late.rows);
+    if (good && rows > 0)
+        services_.host->updatePicture(r.id, 0, late.rows, r.width, rows, late.image->pixels.data() + static_cast<size_t>(late.rows) * static_cast<size_t>(r.width), r.width);
+    late.rows = good ? late.rows + rows : r.height;
+}
+
+void TextureStore::prepare(const std::vector<DrawPass>& passes) {
+    if (late_.empty()) return;
+    for (const DrawPass& pass : passes) {
+        for (const DrawCommand& c : pass.commands) {
+            const auto it = late_.find(c.texture[0]);
+            if (it == late_.end()) continue;
+            if (!sheetReader_) sheetReader_ = std::make_unique<SheetReader>(*services_.files, threads_);
+            Late& late = it->second;
+            if (!late.image) late.image = sheetReader_->now(late.record->picture);
+            makeLate(late, late.record->height);
+            late_.erase(it);
+        }
+    }
+}
+
+// Of what a thread has read, as much in each frame as the frame doesn't feel.
+void TextureStore::makeExpected() {
+    constexpr int64_t kBytes = 3 << 20;
+    int64_t left = kBytes;
+    for (auto at = late_.begin(); at != late_.end() && left > 0;) {
+        const auto it = at++;
+        Late& late = it->second;
+        if (!late.expected) continue;
+        if (!late.image) late.image = sheetReader_->take(late.record->picture);
+        if (!late.image) continue;
+        const int rows = std::max<int>(1, static_cast<int>(left / late.record->width)), before = late.rows;
+        makeLate(late, rows);
+        left -= static_cast<int64_t>(late.rows - before) * late.record->width;
+        if (late.rows >= late.record->height) late_.erase(it);
+    }
+}
+
 bool TextureStore::show(TextureRef& ref, int number) {
     if (!ref || number < 0 || number >= ref.held_->count) return false;
     Held& held = *ref.held_;
@@ -608,6 +799,7 @@ void TextureStore::addSolids(Canvas& canvas) const {
 void TextureStore::endFrame(const MovingPictures::Upkeep& upkeep) {
     ++frame_;
     sweep();
+    if (!late_.empty()) makeExpected();
     movies_.endFrame(upkeep);
 }
 
@@ -631,6 +823,24 @@ void TextureStore::forget(int picture) {
 
 size_t TextureStore::unused() const {
     return static_cast<size_t>(std::count_if(order_.begin(), order_.end(), [](const auto& r) { return r->refs == 0; }));
+}
+
+std::string TextureStore::list() const {
+    std::vector<std::pair<uint64_t, std::string>> lines;
+    const auto add = [&](const Record& r, const char* what) {
+        lines.push_back({r.bytes, std::string(what) + " " + std::to_string(r.picture) + " " + std::to_string(r.width) + "x" + std::to_string(r.height) +
+                                      " " + std::to_string(r.bytes) + " held " + std::to_string(r.refs)});
+    };
+    for (const auto& r : order_) add(*r, "picture");
+    for (const auto& [id, r] : sheets_) add(*r, late_.contains(r->id) ? "glyphs (not made)" : "glyphs");
+    for (const auto& weak : others_) {
+        if (const auto r = weak.lock()) add(*r, "made");
+    }
+    std::sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::string out = "textures: " + std::to_string(bytes_) + " of " + std::to_string(limit_) + ", " + std::to_string(unused()) + " unused, " +
+                      std::to_string(late_.size()) + " sheets not made\n";
+    for (const auto& line : lines) out += "  " + line.second + "\n";
+    return out;
 }
 
 void TextureStore::restore() {
@@ -660,7 +870,19 @@ void TextureStore::restore() {
         if (services_.loader) services_.loader->opened(kind, r.picture);
     };
     for (const auto& r : order_) again(*r, FileKind::Images);
-    for (const auto& [id, r] : sheets_) again(*r, FileKind::Fonts);
+    for (const auto& [id, r] : sheets_) {
+        if (!r->promised) {
+            again(*r, FileKind::Fonts);
+            continue;
+        }
+        // Those that had been made are made again as they were the first time.
+        if (const auto it = late_.find(r->id); it != late_.end()) {
+            it->second.rows = 0;
+            continue;
+        }
+        late_[r->id] = {r.get(), false, nullptr, 0};
+        expectGlyphs(id);
+    }
     for (const auto& weak : others_) {
         const auto r = weak.lock();
         if (r && r->refs > 0) upload(*r, r->pixels.data(), r->colors.empty() ? nullptr : r->colors.data());

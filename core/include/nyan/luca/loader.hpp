@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -60,7 +61,7 @@ public:
         unsigned threads = 2;
         // Room for files nobody has asked to keep. The exe's caches hold 256 MiB of pictures, 100 MB of sounds and 10 MB
         // of voices, packed; here pictures count decoded.
-        size_t pictureBytes = size_t(96) << 20, soundBytes = size_t(24) << 20;
+        size_t pictureBytes = size_t(48) << 20, soundBytes = size_t(24) << 20;
         // Of the pictures' files as they are in the archives: what was read once is there at once when a page opens it again,
         // as in the exe.
         size_t packedBytes = size_t(64) << 20;
@@ -131,6 +132,9 @@ public:
     // Lets go of everything nobody keeps but the saves' pictures: at a new scenario and at Android's wish for memory. The exe has
     // room for more and lets nothing go there (0x1400cf7e0 only moves its files together), so who asks once must ask after it.
     void dropUnused();
+    // The player has pressed something, and a page may open: the pictures that letIdleGo() has let go are decoded again, so
+    // that opening them costs that frame nothing. From a press on the title to its page there are some thirty frames.
+    void expectPage();
     // True when nothing is waiting or being read.
     bool idle();
     // Nothing is being read or waits to be; what has been read may still have to be taken over by the next frame().
@@ -143,6 +147,8 @@ public:
 
     size_t bytes() const { return pictureBytes_ + soundBytes_; }
     size_t files() const { return entries_.size(); }
+    // For logs: every file it holds, one a line, the largest first, with who wants it and how much it takes.
+    std::string list();
 
 private:
     enum class State : uint8_t { Asked, Loaded };
@@ -166,6 +172,17 @@ private:
     struct Done {
         Key key;
         std::shared_ptr<const LoadedFile> file;
+        bool further = false;  // read ahead, with no room to decode it yet
+        uint64_t turn = 0;     // of one that is decoded later
+    };
+    struct Unpack {
+        Key key;
+        std::shared_ptr<const Bytes> bytes;
+        uint64_t turn = 0;  // 0: expectPage()'s
+    };
+    struct Further {
+        Key key;
+        uint64_t turn = 0;
     };
 
     bool hasTexture(Key key) const;
@@ -188,6 +205,11 @@ private:
     void setFile(Key key, Entry& entry, std::shared_ptr<const LoadedFile> file);
     void drop(std::map<Key, Entry>::iterator it);
     void makeRoom();
+    void letIdleGo();
+    bool awaited(Key key);
+    void decodeFurther();
+    void readAgain(Key key, uint64_t turn);
+    bool canUnpack() const;  // with lock_ held
     bool laterGoesOn() const;  // with lock_ held
     bool quiet() const;  // with lock_ held: nothing is waiting or being read
     static bool isSound(FileKind kind);
@@ -216,13 +238,24 @@ private:
     std::condition_variable work_, done_;
     std::deque<Key> urgent_, history_, later_;
     std::vector<Key> reading_;
+    std::vector<Key> readingFurther_;  // those of them that go beyond what there is room to decode
     std::vector<Key> cancelled_;  // in reading_ when cancel() was called
     std::vector<Done> finished_;
     size_t finishedBytes_ = 0;
     size_t heldBytes_ = 0;      // pictureBytes_ as of the last frame
-    bool roomForLater_ = true;  // files of queue() are only read while they don't push others out
+    bool roomForLater_ = true;  // files of queue() are only decoded while they don't push others out,
+    bool roomFurther_ = true;   // and read while there is room for them packed
     bool stop_ = false;
     std::vector<std::thread> threads_;
+    // The engine's thread's own: pictures of the story ahead that are there packed, the next one first. They are decoded as
+    // those before them are used.
+    std::deque<Further> further_;
+    std::set<Key> awaited_;  // those of them that were asked for: loaded() waits for a thread to decode them
+    std::set<Key> idleGone_;  // the engine's thread's own: what letIdleGo() has let go
+    // With lock_ held: expectPage(). Apart from what is read, which the engine asks about (resting(), emptying()).
+    std::deque<Unpack> unpack_;
+    std::vector<Key> unpacking_;
+    std::vector<Done> unpacked_;
 };
 
 }  // namespace nyan::luca

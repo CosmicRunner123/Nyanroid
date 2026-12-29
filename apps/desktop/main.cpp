@@ -91,6 +91,8 @@ struct Options {
     std::string gameDir;
     std::string scene;
     bool autoAdvance = false;
+    uint64_t memory = 0;  // --memory <frames>: Luca System: lists every so often what it holds in memory
+    double slow = 0;      // --slow <ms>: Luca System: names the frames whose work took longer
     bool mix = false;  // --mix: captures keep the mixer, rendered silently in step with the frames
     bool touch = false;   // --touch: the left button is a finger (Luca System, which tells them apart)
     bool smooth = false;  // --smooth: smooth motion on (pictures between the game's frames)
@@ -147,6 +149,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--mix") o.mix = true;
         else if (a == "--smooth") o.smooth = true;
         else if (a == "--touch") o.touch = true;
+        else if (a == "--memory") o.memory = std::stoull(next());
+        else if (a == "--slow") o.slow = std::stod(next());
         else if (a == "--lose-context") o.loseContext = std::stoull(next());
         else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
@@ -681,6 +685,12 @@ int main(int argc, char** argv) {
                 if (player.state() == cs2::ScenePlayer::State::Choice) player.choose(0);
             }
             uint64_t f = session->frameNumber();
+            if (session->engine() == Engine::Luca && opt.slow > 0) {
+                const auto [passed, worked] = render::lucaFrameTime(*session);
+                if (passed >= opt.slow) std::printf("frame %llu took %.1f ms, %.1f of work\n", static_cast<unsigned long long>(f), passed, worked);
+            }
+            if (session->engine() == Engine::Luca && opt.memory && f % opt.memory == 0)
+                std::printf("memory at frame %llu\n%s", static_cast<unsigned long long>(f), render::lucaMemory(*session).c_str());
             session->renderFrame(capW, capH, capFbo);
             // NYAN_CAPTURE_FROM=<frame>: frames before it are not saved (a transition frame by frame).
             static const uint64_t captureFrom = std::getenv("NYAN_CAPTURE_FROM") ? std::strtoull(std::getenv("NYAN_CAPTURE_FROM"), nullptr, 10) : 0;

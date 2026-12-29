@@ -279,6 +279,7 @@ public:
     }
 
     luca::Engine& game() { return *engine_; }
+    std::pair<double, double> frameTime() const { return frameTime_; }
 
     // ---- Session
 
@@ -344,6 +345,7 @@ public:
     }
 
     void mouseButton(int button, bool down, float x, float y) override {
+        if (down) engine_->loader->expectPage();
         const luca::Point at = place(x, y);
         auto& input = *engine_->input;
         if (button == 1 && pointer_ == LucaPointer::Finger) {
@@ -382,6 +384,7 @@ public:
     }
 
     void key(int vk, bool down) override {
+        if (down) engine_->loader->expectPage();
         if (isSystemKey(vk)) engine_->input->keys.setSystemKey(down);
         else if (const uint64_t bits = engine_->game == luca::LucaGame::LittleBusters ? luca::earlyKeyBits(vk) : keyBits(vk)) engine_->input->keys.setKey(vk, bits, down);
         // The exe reads the whole keyboard besides (Kanon.exe 0x140286000), for the few keys that are asked for by themselves.
@@ -494,6 +497,12 @@ public:
 private:
     static constexpr int64_t kFinger = 1;
 
+    static double threadTime() {
+        std::timespec t{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) / 1e6;
+    }
+
     // Android can take the GL context away while nothing is drawn, and the app gets a new, empty one: the engine makes all
     // of its pictures again, as the exe does for a lost device.
     void checkContext() {
@@ -522,7 +531,9 @@ private:
         ++frames_;
         // Something in the engine that gives its frame away outside of the tasks does nothing in the exe.
         try {
+            const double began = systemTime_.milliseconds(), worked = threadTime();
             while (!presented_ && loop_.canRun()) loop_.run();
+            frameTime_ = {systemTime_.milliseconds() - began, threadTime() - worked};
         } catch (...) {
             // The caller is told. Should it go on all the same (the app does), the next frame begins the loop anew instead of
             // showing the same picture for ever.
@@ -563,7 +574,11 @@ private:
     void destroyPicture(uint32_t id) override { renderer_->destroyPicture(id); }
     void createTarget(const luca::RenderTarget& target) override { renderer_->createTarget(target); }
     void destroyTarget(const luca::RenderTarget& target) override { renderer_->destroyTarget(target); }
-    void run(const std::vector<luca::DrawPass>& passes) override { renderer_->run(passes); }
+    void run(const std::vector<luca::DrawPass>& passes) override {
+        if (engine_) engine_->textures->prepare(passes);
+        renderer_->run(passes);
+    }
+    bool preparesPictures() const override { return true; }
     std::vector<uint8_t> readTarget(uint32_t id) override { return renderer_->read(id); }
 
     luca::SoundOutput& soundOutput() override { return sound_; }
@@ -613,6 +628,7 @@ private:
     std::optional<std::pair<int, int>> wanted_;  // a script to play and the place in it, once the title is open
     bool quit_ = false;
     uint64_t frames_ = 0;
+    std::pair<double, double> frameTime_;  // of the last turn's work
     int width_ = 0, height_ = 0;  // of the last picture
     float vibration_ = 0.0f;
 
@@ -643,6 +659,11 @@ float lucaVibration(Session& session) { return sessionOf(session).vibration(); }
 std::optional<std::pair<int, int>> lucaTakePointerWarp(Session& session) { return sessionOf(session).takePointerWarp(); }
 bool lucaStartScript(Session& session, const std::string& name, int place) { return sessionOf(session).startScript(name, place); }
 void lucaSetVariable(Session& session, int variable, int value) { sessionOf(session).setAtStart(variable, value); }
+std::string lucaMemory(Session& session) {
+    luca::Engine& engine = sessionOf(session).game();
+    return engine.textures->list() + engine.loader->list();
+}
+std::pair<double, double> lucaFrameTime(Session& session) { return sessionOf(session).frameTime(); }
 bool lucaCursorHidden(Session& session) { return sessionOf(session).cursorHidden(); }
 
 }  // namespace nyan::render

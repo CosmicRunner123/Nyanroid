@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "nyan/luca/draw.hpp"
@@ -75,7 +77,7 @@ private:
         int8_t format = 0;
     };
     struct Target {
-        GLuint framebuffer = 0, depth = 0;
+        GLuint framebuffer = 0;
         uint32_t picture = 0;  // its colours: a key of pictures_
         int width = 0, height = 0;
     };
@@ -94,6 +96,7 @@ private:
     void drawLines(const DrawCommand& command, const DrawPass& pass);
     static WideVertex wideVertex(VertexProgram program, const uint8_t* bytes);
     static void appendLine(const WideVertex& a, const WideVertex& b, std::vector<WideVertex>& out);
+    void clearPicture(GLuint texture);
     void makeTarget(uint32_t number, uint32_t picture, int width, int height);
     void dropTarget(uint32_t number);
 
@@ -115,6 +118,14 @@ private:
     GLuint yuvProgram_ = 0, yuvFramebuffer_ = 0, yuvLayout_ = 0;
     std::array<GLuint, 3> yuvPlanes_{};
     int yuvWidth_ = 0, yuvHeight_ = 0;
+
+    // A pass clears the depths it uses and nobody reads them after it, so targets of one size share them.
+    struct DepthBuffer {
+        GLuint buffer = 0;
+        int users = 0;
+    };
+    std::map<std::pair<int, int>, DepthBuffer> depths_;  // by width and height
+    GLuint clearFramebuffer_ = 0;
 
     static constexpr uint32_t kBackBufferPicture = 0xffffffff;
 };
