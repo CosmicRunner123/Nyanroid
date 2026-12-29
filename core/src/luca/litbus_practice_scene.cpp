@@ -720,10 +720,10 @@ void Scene::stepBoard() {
     }
     Sprite& result = at(0xf0c);
     if (f_.resultFlag) cell(0xf0c, f_.resultPicture);
-    // 0x59c020, in every picture, so it never gets far.
+    // 0x59c020, in every picture, so that its place wanders off to the left. -65536 means the middle (0x4533f0): it comes back there.
     {
-        const int x = whole(result.x[0]), y = whole(result.y[0]);
-        place(0xf0c, static_cast<float>(x + (f_.resultSet ? 20 : -20)), static_cast<float>(y));
+        const int x = whole(result.x[0]), y = whole(result.y[0]), next = x + (f_.resultSet ? 20 : -20);
+        place(0xf0c, next == -0x10000 ? (static_cast<float>(screenWidth) - result.width) * 0.5f : static_cast<float>(next), static_cast<float>(y));
         result.slideX = x;
         result.slideY = y;
         ++result.slides;
