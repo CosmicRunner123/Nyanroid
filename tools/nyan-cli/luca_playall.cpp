@@ -3,6 +3,7 @@
 // has reached.
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <functional>
@@ -26,6 +27,8 @@
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/loader_sounds.hpp"
 #include "nyan/luca/script_file.hpp"
+#include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/script_reach.hpp"
 #include "nyan/luca/own_pictures.hpp"
 #include "nyan/luca/tasks/litbus_guns.hpp"
 #include "nyan/luca/tasks/litbus_maze.hpp"
@@ -39,7 +42,7 @@ namespace nyan::cli {
 namespace {
 
 constexpr int kSelect = static_cast<int>(Op::SELECT);
-    static constexpr uint64_t kLongestWalk = 100000;  // frames in the maze without a new cell
+constexpr uint64_t kLongestWalk = 100000;  // frames in the maze without a new cell
 constexpr uint64_t kLongestRound = 30000;  // frames with no command that is new to the run: a loop that a task which isn't there would end
 constexpr uint64_t kGivesUpAfter = 40000;  // frames without another command: longer than any end roll
 
@@ -86,6 +89,18 @@ public:
         return all;
     }
 
+    // The commands of a script that a condition of numbers alone keeps the story away from.
+    std::set<int32_t> behindConstantsOf(int number) {
+        const ScriptDialect& dialect = engine_->scriptMachine().dialect();
+        if (called_.empty())
+            for (size_t i = 0; i < scripts().count(); ++i)
+                if (const auto one = scripts().script(scripts().firstNumber() + static_cast<int>(i)); one && !one->name().empty() && one->name()[0] != '_')
+                    addCalledPlaces(*one, dialect, called_);
+        std::string name = scripts().nameOf(number);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return behindConstants(*scripts().script(number), dialect, called_[name]);
+    }
+
     // One script, from its start in all ways and then from what is left.
     void playScript(int number) {
         const std::string name = scripts().nameOf(number);
@@ -98,9 +113,15 @@ public:
             if (reached_[number].size() == all.size()) break;
         }
         const size_t fromStart = reached_[number].size();
+        const std::set<int32_t> away = behindConstantsOf(number);
         int more = 0;
+        std::vector<int> kept;
         for (size_t i = 0; i < all.size(); ++i) {
             if (all[i] < set_.from || reached_[number].count(all[i])) continue;
+            if (away.count(all[i])) {
+                kept.push_back(all[i]);
+                continue;
+            }
             if (set_.list) std::printf("  %s: not reached from the start: %d\n", name.c_str(), all[i]);
             run(number, all[i]);
             ++more;
@@ -111,6 +132,11 @@ public:
         }
         std::printf("== %d %s: %zu of %zu commands reached from the start in %d runs, the rest in %d more; %llu frames\n", number, name.c_str(),
                     fromStart, all.size(), runs, more, static_cast<unsigned long long>(frames_));
+        if (!kept.empty()) {
+            std::printf("   %zu left out: behind conditions made of numbers alone, which never let the story there:", kept.size());
+            for (const int at : kept) std::printf(" %d", at);
+            std::printf("\n");
+        }
         std::fflush(stdout);
     }
 
@@ -247,6 +273,25 @@ private:
         return false;
     }
 
+    // The cells for which a script has something: it compares the two variables with the player's place with numbers.
+    const std::set<std::pair<int, int>>& placesNamed(int number) {
+        const auto [known, added] = named_.try_emplace(number);
+        if (!added) return known->second;
+        const ScriptDialect& dialect = engine_->scriptMachine().dialect();
+        const std::string x = "#" + std::to_string(maze::kStartX) + "==", y = "#" + std::to_string(maze::kStartY) + "==";
+        const std::shared_ptr<const ScriptFile> script = scripts().script(number);
+        for (const int at : commandsOf(number)) {
+            const ScriptInstruction one = script->at(at);
+            if (const Op op = dialect.op(one.command); op != Op::IFN && op != Op::IFY) continue;
+            const DecodedOperands operands = decodeOperands(one, dialect);
+            const std::string text = operands.list.empty() ? "" : operands.list[0].text.utf8();
+            for (size_t i = text.find(x); i != std::string::npos; i = text.find(x, i + 1))
+                if (const size_t other = text.find(y, i); other != std::string::npos)
+                    known->second.insert({std::atoi(text.c_str() + i + x.size()), std::atoi(text.c_str() + other + y.size())});
+        }
+        return known->second;
+    }
+
     // One step through the maze of Little Busters! English Edition, turning first: on the shortest way to the cell that was entered
     // least often. Which sides are open now is in the cells' variables, as for the maze itself (LITBUS_WIN32.exe 0x5d9298).
     void walkOn() {
@@ -268,10 +313,14 @@ private:
         std::vector<Reached> reached{{x, y, -1}};
         std::set<std::pair<int, int>> seen{{x, y}};
         int best = -1, least = 0;
+        const std::set<std::pair<int, int>>& named = placesNamed(engine_->script().context().scriptNumber());
         for (size_t i = 0; i < reached.size(); ++i) {
             const Reached at = reached[i];
-            if (at.firstWay >= 0)
-                if (const int entered = mazeEntered_[{at.x, at.y}]; best < 0 || entered < least) best = at.firstWay, least = entered;
+            if (at.firstWay >= 0) {  // once everywhere, then only where the script asks for the place
+                int entered = mazeEntered_[{at.x, at.y}];
+                if (entered > 0 && !named.count({at.x, at.y})) entered += 1000;
+                if (best < 0 || entered < least) best = at.firstWay, least = entered;
+            }
             for (int way = 0; way < 4; ++way) {
                 const auto side = static_cast<size_t>(way);
                 const std::pair<int, int> to{at.x + maze::kStepX[side], at.y + maze::kStepY[side]};
@@ -402,6 +451,8 @@ private:
     std::unique_ptr<HeadlessHost> host_;
     std::unique_ptr<luca::Engine> engine_;
     std::map<int, std::vector<int>> commands_;
+    std::map<std::string, std::set<int32_t>> called_;  // where other scripts begin one, by its name in lower case
+    std::map<int, std::set<std::pair<int, int>>> named_;
     std::map<int, std::set<int>> reached_;
     std::set<std::pair<int, int>> thisRun_;
     uint64_t newSince_ = 0;
