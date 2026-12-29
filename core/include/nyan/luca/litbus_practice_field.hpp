@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <span>
 #include <vector>
@@ -215,6 +216,9 @@ protected:
 
 // 0x5a9980: the eighth of the circle a way points to; -1 when it is none.
 int viewDirection(float x, float z);
+// cvttss2si, cvttsd2si: toward 0; of what is no number or does not fit, the smallest int, on every processor. A leap that has come to
+// its goal and has no speed left ends at no number (0x5b1ee7, 0x5b62d0: 0 / 0).
+inline int toInt(double v) { return v > -2147483649.0 && v < 2147483648.0 ? static_cast<int>(v) : std::numeric_limits<int>::min(); }
 // 0x5a9b10: how near (px, pz) comes to the line from (x1, z1) to (x2, z2).
 struct Nearest {
     float x = 0, z = 0, dx = 0, dz = 0, distance = 0;

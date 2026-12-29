@@ -1,6 +1,7 @@
 // The batting practice of Little Busters!: the field without its page. What stands here as numbers came out of LITBUS_WIN32.exe's own
 // functions, run beside these.
 
+#include <limits>
 #include <bit>
 
 #include "check.hpp"
@@ -221,6 +222,20 @@ void gains() {
 }
 
 // 0x5a64b4, 0x5a66a4: from the 10th to the 14th day only pitcher and catcher have a place on the field; a day before the first places everybody.
+// Who leaps out of the ball's way is seen from where he set out, also when he has come to where he leaps to.
+void leaps(Field& field) {
+    for (const auto& [who, state] : {std::pair<size_t, int>{1, 2}, {3, 8}}) {
+        Figure& a = field.figures[who];
+        a.start = {0, 0, 1000};
+        a.goal = a.at = {100, 0, 1000};
+        field.players[who]->setState(state, 0);
+        a.count = 20;
+        field.players[who]->act();
+        CHECK(a.direction == 2 && a.stillSet && a.at.x == 100.0f);
+    }
+    CHECK(toInt(-7.9) == -7 && toInt(std::numeric_limits<float>::quiet_NaN()) == std::numeric_limits<int>::min() && toInt(3e9f) == std::numeric_limits<int>::min());
+}
+
 void places() {
     const auto there = [](int day) {
         Quiet host;
@@ -314,6 +329,7 @@ void litbusPracticeTests() {
     field.setUp();
     ground(field);
     flight(field);
+    leaps(field);
 
     announcements();
     curtain();

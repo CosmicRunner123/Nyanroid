@@ -35,7 +35,7 @@ int viewDirection(float x, float z) {
         angle = static_cast<float>(std::atan(static_cast<double>(z / x)));
         angle = (0.0f <= x ? kQuarter : 4.71238899f) - angle;
     }
-    const int tenths = static_cast<int>((angle * 3600.0f) / kTurn);
+    const int tenths = toInt((angle * 3600.0f) / kTurn);
     if (tenths <= 225) return 0;
     for (int part = 1; part < 8; ++part) {
         if (tenths < 226 + 450 * part) return part;
@@ -671,14 +671,16 @@ void Field::stepCamera() {
                         : target == 3 ? pairAt
                         : target == 4 ? discAt
                                       : figures[static_cast<size_t>(target - 10)].at;
-        camera.x = at.x + left(static_cast<int>(cameraFrom.x - cameraTo.x));
-        camera.z = at.z + left(static_cast<int>(cameraFrom.z - cameraTo.z));
+        camera.x = at.x + left(toInt(cameraFrom.x - cameraTo.x));
+        camera.z = at.z + left(toInt(cameraFrom.z - cameraTo.z));
         camera.y = 0;
     }
     const float x = static_cast<float>(window[10]) - (camera.x / 10.0f + 1300.0f);
     const float y = (static_cast<float>(window[11]) - (1100.0f - camera.z / 10.0f)) - 40.0f;
-    screenX = x <= 0.0f ? std::max(x, static_cast<float>(window[8] - 2601)) : 0.0f;
-    screenY = y <= 0.0f ? std::max(y, static_cast<float>(window[9] - 1101)) : 0.0f;
+    // 0x59eca6 to 0x59ed0e, in this order: what is no number stays
+    const auto within = [](float v, float least) { return v > 0.0f ? 0.0f : least > v ? least : v; };
+    screenX = within(x, static_cast<float>(window[8] - 2601));
+    screenY = within(y, static_cast<float>(window[9] - 1101));
     screenX = static_cast<float>(window[6]) + screenX;
     screenY = static_cast<float>(window[7]) + screenY;
 }
@@ -799,7 +801,7 @@ void Field::stepPair() {
         const float fall = time * 0.600000024f;
         ++pairTime;
         pairAt.x = pairWay.x * time + pairFrom.x;
-        pairAt.y = (pairWay.y * time + pairFrom.y) - static_cast<float>(static_cast<int>(fall * time));
+        pairAt.y = (pairWay.y * time + pairFrom.y) - static_cast<float>(toInt(fall * time));
         pairAt.z = pairWay.z * time + pairFrom.z;
     }
     if (pairAt.y < 0.0f) pairFlying = false;
@@ -840,13 +842,13 @@ void Field::stepDisc() {
     discAt.x = ((discWay.x * speed * time) / 10.0f) / 1000.0f + discFrom.x;
     discAt.z = ((discWay.z * speed * time) / 10.0f) / 1000.0f + discFrom.z;
     discAt.y = (static_cast<float>((discClimb * discTime) / 10) + discFrom.y) - fall;
-    if (0 < static_cast<int>(groundAt(static_cast<int>(discAt.x), static_cast<int>(discAt.z)))) {
+    if (0 < toInt(groundAt(toInt(discAt.x), toInt(discAt.z)))) {
         discOn = discShown = false;
         return;
     }
     if (discAt.y < 0.0f) {
         discSpeed = std::max(0, discSpeed - 4 - discClimb / 20);
-        discClimb = static_cast<int>((static_cast<float>(discClimb) / 10.0f - time * 1.20000005f) * -0.699999988f * 10.0f);
+        discClimb = toInt((static_cast<float>(discClimb) / 10.0f - time * 1.20000005f) * -0.699999988f * 10.0f);
         discTime = 0;
         discAt.y = 0;
         discFrom = discAt;
@@ -858,11 +860,11 @@ void Field::stepDisc() {
 void Field::stepLoops() {
     stepDisc();
     const auto volume = [&](const Vec& at) {
-        const int x = static_cast<int>(std::abs(static_cast<double>(at.x - camera.x)));
-        const int far = std::max(x, static_cast<int>(std::abs(static_cast<double>(at.z - camera.z))));
+        const int x = toInt(std::abs(static_cast<double>(at.x - camera.x)));
+        const int far = std::max(x, toInt(std::abs(static_cast<double>(at.z - camera.z))));
         if (far <= 1500) return 255;
         if (far >= 2000) return 0;
-        return static_cast<int>(static_cast<float>((1500 - far) * 255) / 500.0f + 255.0f);
+        return toInt(static_cast<float>((1500 - far) * 255) / 500.0f + 255.0f);
     };
     if (discShown) {
         loopA = volume(discAt);

@@ -10,7 +10,7 @@ namespace nyan::luca::practice {
 
 namespace {
 
-float whole(float value) { return static_cast<float>(static_cast<int>(value)); }
+float whole(float value) { return static_cast<float>(toInt(value)); }
 float root(float value) { return static_cast<float>(std::sqrt(static_cast<double>(value))); }
 float cosine(float angle) { return static_cast<float>(std::cos(static_cast<double>(angle))); }
 float sine(float angle) { return static_cast<float>(std::sin(static_cast<double>(angle))); }
@@ -352,7 +352,7 @@ void Cat::think() {
             for (int step = 10; step < 52; step += 3) {
                 const Vec &before = f.path[static_cast<size_t>(step - 3)], &to = f.path[static_cast<size_t>(step)];
                 if (!(nearest(before.x, before.z, to.x, to.z, a.at.x, a.at.z).distance < 120.0f)) continue;
-                const auto flat = [&] { return static_cast<int>(f.groundAt(static_cast<int>(to.x), static_cast<int>(to.z))) == 0; };
+                const auto flat = [&] { return toInt(f.groundAt(toInt(to.x), toInt(to.z))) == 0; };
                 if (to.y < 300.0f && flat()) {
                     setState(8, 0);
                     a.until = step;
@@ -408,7 +408,7 @@ void Cat::act() {
             face(0, 0);
             const Vec before = a.at;
             walk(15.0f);
-            if (0 < static_cast<int>(f.groundAt(static_cast<int>(a.at.x), static_cast<int>(a.at.z)))) a.at = before;
+            if (0 < toInt(f.groundAt(toInt(a.at.x), toInt(a.at.z)))) a.at = before;
             ++a.count;
             a.busy = 0;
             break;
@@ -459,7 +459,7 @@ void Cat::washes() {
 void Cat::discFrom() {
     const HitBall& ball = f.hit;
     f.launchDisc(ball.at, {whole(ball.way.x * -1.0f), whole(ball.way.y * -1.0f), whole(ball.way.z * -1.0f)},
-                 static_cast<int>(static_cast<float>(ball.speed) * 0.100000001f));
+                 toInt(static_cast<float>(ball.speed) * 0.100000001f));
 }
 
 void Cat::leaps() {
@@ -477,7 +477,7 @@ void Cat::leaps() {
         if (a.at.y <= 0.0f) a.at.y = 0;
         picture(now < (down - off) * 0.5f + off ? 13 : now < (down - off) * 3.0f * 0.25f + off ? 14 : 15);
     }
-    if (a.count == static_cast<int>(off)) f.sound(25, 255);
+    if (a.count == toInt(off)) f.sound(25, 255);
     if (a.count == 49 && 400 < f.hit.speed) {
         setState(10, 0);
         a.start = a.at;
@@ -603,7 +603,7 @@ void Cat::thrown(bool high) {
             if (a.at.y <= 0.0f) a.at.y = 0;
             first += 8.0f <= now ? 37 : 36;
         }
-        landed = static_cast<int>(time);
+        landed = toInt(time);
     } else {
         const float off = now - 15.0f;
         if (35.0f <= now) {

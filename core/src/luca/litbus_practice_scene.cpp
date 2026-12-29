@@ -11,7 +11,7 @@ namespace nyan::luca::practice {
 
 namespace {
 
-int whole(float value) { return static_cast<int>(value); }
+int whole(float value) { return toInt(value); }
 
 // The slope of the ground below something in the air: 0x5ad1a0's formula; Field has it as groundAt().
 float slope(int x, int z) {

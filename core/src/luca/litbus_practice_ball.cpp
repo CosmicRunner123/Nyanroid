@@ -13,7 +13,7 @@ namespace {
 
 constexpr float kPi = 3.14159274f, kTurn = 6.28318548f, kQuarter = 1.57079637f, kThreeQuarters = 4.71238899f;
 
-float whole(float value) { return static_cast<float>(static_cast<int>(value)); }
+float whole(float value) { return static_cast<float>(toInt(value)); }
 float cosine(float angle) { return static_cast<float>(std::cos(static_cast<double>(angle))); }
 float sine(float angle) { return static_cast<float>(std::sin(static_cast<double>(angle))); }
 float arc(float slope) { return static_cast<float>(std::atan(static_cast<double>(slope))); }
@@ -108,7 +108,7 @@ void Field::flyThrown(ThrownBall& ball, bool* bounced) {
     ball.time = 0;
     ball.at.y = 0;
     const float down = static_cast<float>(ball.climb) - static_cast<float>(before) * 0.600000024f;
-    ball.climb = std::max(0, static_cast<int>(whole(-down) * 0.699999988f));
+    ball.climb = std::max(0, toInt(whole(-down) * 0.699999988f));
     if (bounced) *bounced = true;
 }
 
@@ -144,7 +144,7 @@ bool mirror(HitBall& ball, const Vec& middle, float& x, float& z) {
 void turnBack(HitBall& ball, float x, float z) {
     ball.from = ball.at;
     ball.way = {x * 1000.0f, 0, z * 1000.0f};
-    ball.speed = static_cast<int>(static_cast<float>(ball.speed) * 0.75f);
+    ball.speed = toInt(static_cast<float>(ball.speed) * 0.75f);
 }
 
 constexpr int kLock = 60;  // steps after a hit in which the thing is not there
@@ -168,7 +168,7 @@ void Field::bounceOffRound(HitBall& ball, Obstacle& thing, Contact& contact, int
             if (mirror(ball, place, wayX, wayZ)) turnBack(ball, wayX, wayZ);
             thing.locked = true;
             thing.lock = 0;
-            ground = static_cast<int>(ball.at.y);
+            ground = toInt(ball.at.y);
             return;
         }
     }
@@ -205,8 +205,8 @@ void Field::flyHit(HitBall& ball, Obstacle& thing, Contact& contact) {
     ball.sum.x = ball.way.x * speed + ball.sum.x;
     ball.at.x = ball.sum.x / 10000.0f;
     ball.at.z = ball.sum.z / 10000.0f;
-    ball.ground = groundAt(static_cast<int>(ball.at.x), static_cast<int>(ball.at.z), &contact.sloped, &contact.behind);
-    int ground = static_cast<int>(groundHeight);
+    ball.ground = groundAt(toInt(ball.at.x), toInt(ball.at.z), &contact.sloped, &contact.behind);
+    int ground = toInt(groundHeight);
     bounceOffRound(ball, thing, contact, ground);
     bounceOffPost(ball, thing, contact);
     if (ball.resting) return;
@@ -219,7 +219,7 @@ void Field::flyHit(HitBall& ball, Obstacle& thing, Contact& contact) {
         if (!contact.round) y = floor;
         ball.speed = std::max(0, ball.speed + loss(ball.climb) * (contact.sloped ? 2 : 1));
         const float down = static_cast<float>(ball.climb) - static_cast<float>(ball.time - 1) * 12.0f;
-        ball.climb = std::max(0, static_cast<int>(whole(-down) * 0.699999988f));
+        ball.climb = std::max(0, toInt(whole(-down) * 0.699999988f));
         if (contact.behind) {
             ball.climb = 0;
             ball.speed = 0;
@@ -252,13 +252,13 @@ void Field::predict(HitBall& ball, const Obstacle& thing) {
         if (time < late) time = late;
     }
     const float speed = static_cast<float>(ball.speed);
-    ball.landingTime = static_cast<int>(time) - ball.time;
+    ball.landingTime = toInt(time) - ball.time;
     const float left = static_cast<float>(ball.landingTime);
     ball.landing.x = (ball.way.x * speed * left + ball.sum.x) / 10000.0f;
     ball.landing.y = ball.ground;
     ball.landing.z = (ball.way.z * speed * left + ball.sum.z) / 10000.0f;
     const float slope = static_cast<float>(std::atan2(static_cast<double>(time * 12.0f - climb), static_cast<double>(speed)));
-    ball.slope = static_cast<int>((slope * 180.0f) / kPi);
+    ball.slope = toInt((slope * 180.0f) / kPi);
 }
 
 // 0x5ac270

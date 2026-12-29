@@ -10,7 +10,7 @@ namespace nyan::luca::practice {
 
 namespace {
 
-float whole(float value) { return static_cast<float>(static_cast<int>(value)); }
+float whole(float value) { return static_cast<float>(toInt(value)); }
 float root(float value) { return static_cast<float>(std::sqrt(static_cast<double>(value))); }
 
 // The two around the field: role 4 leads, role 3 is fifty steps behind her.
@@ -54,7 +54,7 @@ void Couple::circle() {
     } else {
         angle = static_cast<float>(a.clock - 50) * 0.00333333341f + 3.14159274f + 6.28318548f;
     }
-    const int eighth = static_cast<int>(angle / 0.785398185f + 0.392699093f) % 8;
+    const int eighth = toInt(angle / 0.785398185f + 0.392699093f) % 8;
     a.direction = eighth >= 0 ? kViews[static_cast<size_t>(eighth)] : eighth;
     int scale = 0, from = 0;
     if (a.direction >= 0) {
@@ -103,7 +103,7 @@ void Couple::isHit(int line) {
             x = kLooks[static_cast<size_t>(a.direction)][0];
             z = kLooks[static_cast<size_t>(a.direction)][1];
         }
-        if (static_cast<int>(static_cast<float>(z) * f.hit.way.z + static_cast<float>(x) * f.hit.way.x) < 1) {
+        if (toInt(static_cast<float>(z) * f.hit.way.z + static_cast<float>(x) * f.hit.way.x) < 1) {
             lumpFront = true;
             f.sound(18, 255);
         } else {
@@ -169,11 +169,11 @@ void Couple::toPartner(int state) {
     Figure& to = other();
     const float z = to.at.z - ball.at.z, x = to.at.x - ball.at.x;
     const float far = root(z * z + x * x), time = far / 100.0f;
-    f.launch(ball.at, {(x / far) * 1000.0f, 0, (z / far) * 1000.0f}, 1000, static_cast<int>(time * 1.20000005f * 0.5f * 10.0f));
+    f.launch(ball.at, {(x / far) * 1000.0f, 0, (z / far) * 1000.0f}, 1000, toInt(time * 1.20000005f * 0.5f * 10.0f));
     partner().setState(state, 0);
     f.hit.flying = false;
     to.sees = 2;
-    to.until = static_cast<int>(time);
+    to.until = toInt(time);
     f.watch(1, 50, false);
 }
 
@@ -265,7 +265,7 @@ bool Eighth::reachesStanding() {
         const Vec& to = f.path[static_cast<size_t>(step)];
         const float far = distance(step);
         if (!(far < static_cast<float>(reach)) || !(to.y - a.at.y < 300.0f)) continue;
-        if (static_cast<int>(f.groundAt(static_cast<int>(to.x), static_cast<int>(to.z))) != 0 || !(far < best)) continue;
+        if (toInt(f.groundAt(toInt(to.x), toInt(to.z))) != 0 || !(far < best)) continue;
         setState(f.lesson == 3 ? 11 : 5, 0);
         a.goal = {whole(to.x), 0, whole(to.z)};
         a.until = step;
@@ -286,7 +286,7 @@ bool Eighth::reachesAlone() {
         const Vec& to = f.path[static_cast<size_t>(step)];
         const float far = distance(step), height = to.y - a.at.y;
         const auto take = [&](int state) {
-            if (static_cast<int>(f.groundAt(static_cast<int>(to.x), static_cast<int>(to.z))) != 0 || !(far < best)) return;
+            if (toInt(f.groundAt(toInt(to.x), toInt(to.z))) != 0 || !(far < best)) return;
             setState(state, 0);
             a.goal = {whole(to.x), 0, whole(to.z)};
             a.until = step;
@@ -471,7 +471,7 @@ bool Ninth::reachesStanding() {
         const Vec &from = f.path[static_cast<size_t>(step - 3)], &to = f.path[static_cast<size_t>(step)];
         const float far = nearest(from.x - 300.0f, from.z + 200.0f, to.x - 300.0f, to.z + 200.0f, a.at.x, a.at.z).distance;
         if (!(far < static_cast<float>(reach)) || !(to.y - a.at.y < 300.0f)) continue;
-        if (static_cast<int>(f.groundAt(static_cast<int>(to.x), static_cast<int>(to.z))) != 0 || !(far < best)) continue;
+        if (toInt(f.groundAt(toInt(to.x), toInt(to.z))) != 0 || !(far < best)) continue;
         take(6, {whole(whole(to.x) - 300.0f), 0, whole(whole(to.z) + 200.0f)}, step, far);
     }
     return found;
@@ -658,7 +658,7 @@ bool Tenth::dives() {
         }
         const Nearest near = nearest(from.x - handX, from.z - handZ, to.x - handX, to.z - handZ, a.at.x, a.at.z);
         if (!(near.distance < static_cast<float>(reach)) || !(to.y - a.at.y < 100.0f) || f.hit.speed <= 100) continue;
-        if (static_cast<int>(f.groundAt(static_cast<int>(to.x), static_cast<int>(to.z))) != 0 || !(near.distance < best)) continue;
+        if (toInt(f.groundAt(toInt(to.x), toInt(to.z))) != 0 || !(near.distance < best)) continue;
         if (!(0.0f <= (near.z - a.at.z) * f.hit.way.z + (near.x - a.at.x) * f.hit.way.x)) continue;
         setState(9, 0);
         a.start = a.at;
@@ -766,12 +766,12 @@ void Tenth::throws() {
     const float x = whole(offX), z = whole(offZ), length = root(x * x + 0.0f + z * z);  // 0x594960
     Vec way;
     if (length != 0.0f) way = {whole((x * 1000.0f) / length), 0, whole((z * 1000.0f) / length)};
-    f.launch(from, way, 1600, static_cast<int>(time * 1.20000005f * 0.5f * 10.0f));
+    f.launch(from, way, 1600, toInt(time * 1.20000005f * 0.5f * 10.0f));
     f.watch(1, 50, false);
     last().setState(9, 0);
     f.hit.flying = false;
     to.sees = 2;
-    to.until = static_cast<int>(time);
+    to.until = toInt(time);
 }
 
 }  // namespace
