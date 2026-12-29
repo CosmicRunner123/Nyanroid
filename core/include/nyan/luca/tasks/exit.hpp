@@ -18,7 +18,7 @@ struct ExitRules {
     std::array<uint64_t, 3> question{};         // "do you want to quit"
     std::array<uint64_t, 3> unsavedQuestion{};  // the same, with the hint that something isn't saved
     // CARTAGRA.exe: no hint, but with Options::askToSaveOnExit it offers the quick save: the question and its three answers.
-    bool offersSave = false;
+    bool offersSave = false;  // 0x1403344a0
     std::array<uint64_t, 3> saveQuestion{};
     std::array<uint64_t, 3> save{}, dontSave{}, cancel{};
     int sound = 0;      // of SYSSE.PAK, when it is asked for; 0 = none

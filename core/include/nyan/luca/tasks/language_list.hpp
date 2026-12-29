@@ -23,7 +23,7 @@ class Engine;
 // Where the exes differ: Kanon.exe 0x1402fed70, 0x1402feee0, 0x1402fffa0, 0x1403004e0; LUNARiA.exe 0x1402fb760, 0x1402fb8e0,
 // 0x1402fca40, 0x1402fd060; AIR.exe 0x1402fdd00, 0x1402fde60, 0x1402feeb0, 0x1402ff410. Kanon.exe's stand here.
 struct LanguageListRules {
-    bool present = true;
+    bool present = true;  // not in CARTAGRA.exe, where the class is there without a user (0x1417c5680)
     // The rows.
     int nameSize = 35, nameRoom = 100;      // the widest name and so much more is their width
     int rowHeight = 70, rowStep = 74;
@@ -56,7 +56,7 @@ struct LanguageListRules {
     std::array<uint32_t, 2> hintBox{0xfff0f0f0, 0xffe6e6e6}, hintGreyBox{0, 0};
     uint32_t hintText = 0xff000000;
     std::array<uint32_t, 3> hintGreyText{};  // only with ownGreyText
-    bool ownGreyText = false;
+    bool ownGreyText = false;                // LUNARiA.exe 0x1402fb760, where the hint has no shine and no box on top, too
     uint32_t hintHighlight = 0xffe6d296;    // 0 = the game's
     int hintLineHeight = 36;
     bool hintMayLeaveScreen = true;

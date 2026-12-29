@@ -195,12 +195,14 @@ struct InputRules {
     uint64_t unreadKeys = 0;
     // Keys that don't make the keyboard the last device: those used along with the mouse.
     uint64_t companionKeys = bits(Key::L, Key::Z, Key::X, Key::C);
-    // The mouse cursor goes away as soon as a button or the stick of the pad is used.
+    // The mouse cursor goes away as soon as a button or the stick of the pad is used: Kanon.exe 0x1402869c0, CARTAGRA.exe
+    // 0x1402e99c0, AIR.exe 0x140287260; not in LUNARiA.exe 0x140276560.
     bool padHidesCursor = true;
-    // A second finger takes away the first one's flick.
+    // A second finger takes away the first one's flick. CARTAGRA.exe 0x140307c70.
     bool secondFingerStopsFlick = false;
     // For whoever fills in InputFrame::ctrlSkips: false while a task (TaskRule::NoSkipping) or the script (variable
-    // 0x659d) forbids skipping. Without this it stays true.
+    // 0x659d) forbids skipping: CARTAGRA.exe 0x140307c70, AIR.exe 0x1402a3630. Without this it stays true: Kanon.exe 0x1402a3350,
+    // LUNARiA.exe 0x140292780.
     bool forbiddenSkipStopsSwipe = false;
 
     // LITBUS_WIN32.exe, see input_early.cpp: what the options choose, which keys repeat, a stick that is a key.

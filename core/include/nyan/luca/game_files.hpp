@@ -83,13 +83,16 @@ struct FileRules {
     // CARTAGRA.exe, SummerPocketsRB.exe: files/image/resident, whose archives stay in memory as the PARTS archive does.
     bool residentImages = false;
     // CARTAGRA.exe: a number of languages below 0 means "only shown in language ~n". Others read it as 128 to 255.
+    // How each exe declares the pictures' tables: Kanon.exe 0x140085a50, CARTAGRA.exe 0x1400dd350, LUNARiA.exe 0x140085bf0, AIR.exe
+    // 0x140086280.
     bool signedLanguages = false;
-    // Kanon.exe, AIR.exe: pictures have kStartY. CARTAGRA.exe and LUNARiA.exe ignore that table.
+    // Kanon.exe, AIR.exe: pictures have kStartY. CARTAGRA.exe and LUNARiA.exe don't declare that table (same functions).
     bool pictureStartY = true;
-    // CARTAGRA.exe: a second folder of fonts for vertical text, and the archives SYSFONT.PAK and SYSFONT_ZC.PAK.
+    // CARTAGRA.exe: a second folder of fonts for vertical text, and the archives SYSFONT.PAK and SYSFONT_ZC.PAK (0x1403388b0).
     bool verticalFonts = false;
     bool systemFonts = false;
-    // CARTAGRA.exe: the English movie also plays where there is no plain one, and the movies are numbered with it.
+    // CARTAGRA.exe: the English movie also plays where there is no plain one, and the movies are numbered with it
+    // (0x14030ce60; Kanon.exe 0x1402a8400).
     bool englishMovieFallback = false;
     // Kanon.exe, AIR.exe, CARTAGRA.exe: a movie may have a Chinese version ("_zc"). LUNARiA.exe 0x140297670 never asks
     // for one, and its text and LOOPERS.exe's have no name for it; the list leaves such files out in every exe.

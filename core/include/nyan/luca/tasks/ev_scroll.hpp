@@ -33,7 +33,8 @@ struct EvScrollRules {
     // Hiding the window decides whether the picture scrolls at all: not when the picture says no (Image::flag1288 == 0)
     // or the script's variable 26011 is set. CARTAGRA.exe, LUNARiA.exe. Kanon.exe and AIR.exe never switch it off.
     bool pictureMayRefuse = false;
-    // Keys that end the look at the picture, besides those main() names. Kanon.exe 0x14021ba3a: also V, H, L and bit 23.
+    // Keys that end the look at the picture, besides those main() names. Kanon.exe 0x14021b9ce and
+    // 0x14021b9da: also V, H, L and bit 23; not in CARTAGRA.exe 0x140281098, LUNARiA.exe 0x140217bde, AIR.exe 0x1402208e2.
     uint64_t leaveKeys = 0x0ffffa0fff007c0f;
     // The number "hide the window" has in the key settings (Keys::assigned). Kanon.exe 15, the others 19.
     int hideWindowNumber = 15;

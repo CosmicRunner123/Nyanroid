@@ -38,7 +38,7 @@ LanguageListRules languageListRulesFor(LucaGame game) {
     LanguageListRules rules;
     switch (game) {
         case LucaGame::Cartagra:
-            rules.present = false;
+            rules.present = false;  // its object 0x1417c5680 is built (0x14001eca0) and let go (0x1404be6f0), never used
             break;
         case LucaGame::Lunaria:
             rules.nameSize = 52;

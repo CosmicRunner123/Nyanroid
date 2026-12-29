@@ -54,6 +54,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.backgroundName = 0x14050dec0;
             rules.iconsName = 0x14050dea8;
             rules.backgroundFills = true;
+            rules.backgroundAlpha = 0xff;  // 0x140382f10
             rules.cellWidth = rules.cellHeight = 260;
             rules.rowWidth = {1118, 1118};
             rules.stepX = 286;
@@ -78,7 +79,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.icons = 64394;
             rules.backgroundFills = true;
             rules.backgroundColour = {180, 0, 0, 0};
-            rules.backgroundAlpha = 0xff;
+            rules.backgroundAlpha = 0xff;  // 0x140319350
             rules.chapterSelect = true;
             rules.cellWidth = rules.cellHeight = 270;
             rules.firstRow = 5;
@@ -467,7 +468,7 @@ void SystemMenu::keepFrame() {
     takeScreen_ = false;
 }
 
-// Kanon.exe 0x14031ab30.
+// Kanon.exe 0x14031ab30, CARTAGRA.exe 0x140382f10, LUNARiA.exe 0x140319350.
 void SystemMenu::draw(DrawStep step) {
     if (step != DrawStep::Menu || !(static_cast<float>(-height) < y()) || !shown_) return;
     if (background_) background_->draw(rules_.backgroundAlpha);

@@ -34,7 +34,8 @@ struct BGMSelectRules {
     int scrollRoom = 16;                    // for the scroll bar
     // ---- a row's look. A pair: for any row and for the chosen one
     int radius = 8, inset = 4;              // of the box in the row
-    std::array<uint32_t, 2> row{0x00ffffff, 0x00ffffff};    // 0x140522078; alpha 0 = no box
+    // Kanon.exe 0x140522078, CARTAGRA.exe 0x14059fe38, LUNARiA.exe 0x140523d38, AIR.exe 0x14051c288; alpha 0 = no box
+    std::array<uint32_t, 2> row{0x00ffffff, 0x00ffffff};
     std::array<uint32_t, 2> glow{0x4cffc850, 0x4cffc850};   // 0x1405225a8: under the cursor
     std::array<uint32_t, 2> shine{};        // and over that once more in style 9; hasShine
     bool hasShine = false;
@@ -68,14 +69,15 @@ struct BGMSelectRules {
     // ---- the hints' look (slot 11)
     int hintLineHeight = 0;                 // 0 = the game's
     int hintLift = 0;                       // of 1280, half of it: pictures and texts of the hints higher ...
-    bool hintLowerAt35 = true;              // ... or lower, if the game's rows are 35 high
+    bool hintLowerAt35 = true;              // ... or lower, if the game's rows are 35 high (Kanon.exe 0x1401bc020, AIR.exe 0x1401c0d60)
     std::array<uint32_t, 2> hintBox{0xfff0f0f0, 0xffe6e6e6}, hintOver{}, hintGreyBox{0x50f0f0f0, 0x50e6e6e6};
     bool hintNoShine = false;
     uint32_t hintText = 0xff000000;
     std::array<uint32_t, 3> hintGreyText{0x50000000, 0x50000000, 0};
     bool ownHintText = true, ownHintOver = false;
     uint32_t hintHighlight = 0xffe6d296;
-    bool hintMayLeaveScreen = true;         // byte 0x14048399f: `line` is none
+    bool hintMayLeaveScreen = true;         // byte 0x14048399f, asked at 0x1401bc594: `line` is none; CARTAGRA.exe 0x14021dd80, LUNARiA.exe
+                                            // 0x1401b94dd and AIR.exe 0x1401c1257 ask the same of theirs
 };
 BGMSelectRules bgmSelectRulesFor(LucaGame game);
 
