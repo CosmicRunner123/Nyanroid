@@ -105,6 +105,8 @@ bool fades(const Image& image) {  // 0x462670
 
 LitbusSculptures::LitbusSculptures(Engine& engine)
     : LitbusEffect(engine), things_(engine), board_(engine), titles_(engine), pieces_(engine) {
+    shade_.skips = true;  // 0x10270e8
+    stepsItself(shade_);
     if (!engine.exe) return;
     const ExeImage& exe = *engine.exe;
     parts_ = partsFrom(readExeNumbers(exe, little_busters::kSculptureParts));
@@ -292,6 +294,7 @@ void LitbusSculptures::openPictures() {
     scoreBoard_ = &board_.add(timeBoard);
     digitTens_ = &open(board_, kDigits);
     digitOnes_ = &open(board_, kDigits);
+    pieces_.updates = false;  // the task's own array of pictures, in no list (0x58b4e0): only what draws them moves them on
     for (int i = 0; i < kPlaces; ++i) {
         PlaceOf& place = places_[static_cast<size_t>(i)];
         place.body = &open(things_, kBody);
@@ -343,8 +346,10 @@ void LitbusSculptures::title() {
 // ---- the game
 
 void LitbusSculptures::main() {
+    script().marks.swipe = 0;  // 0x58be5b
     openPictures();
     title();
+    Fiber::yield();  // 0x58c7d0: the loop for the press was left in its middle ([+0x9c0] stays), so the next one waits a frame
     appear();
     for (;;) {
         // One place without anything that could still come waits; when all do, the game is over.
@@ -393,7 +398,7 @@ void LitbusSculptures::appear() {  // 0x58c833: one after the other, in any orde
     showAs(*cursor_, 20, 0, 0);
     putCursor();
     shines_ = clock() + 15;
-    for (PlaceOf& place : places_) place.since = milliseconds();
+    // (The exe sets no time for the pieces here, only [+0x779f8], which nobody reads: the first piece comes without a pause.)
 }
 
 void LitbusSculptures::putCursor() {
@@ -419,12 +424,12 @@ void LitbusSculptures::quietVoices() {
 void LitbusSculptures::newBodies() {
     for (int i = 0; i < kPlaces; ++i) {
         PlaceOf& place = places_[static_cast<size_t>(i)];
+        if (isThere(*place.body)) continue;  // 0x58cbd7: the frames count only when the last one is gone
         if (place.left > 0) {
             place.left -= frameStep();
             continue;
         }
         place.left = 0;
-        if (isThere(*place.body)) continue;
         if (isThere(*place.answer)) {
             place.answer->delay = 12;
             place.answer->fadeOut(12);
@@ -461,9 +466,9 @@ void LitbusSculptures::nextPart() {
         const Parts parts = partsOf(place.kind);
         if (parts.empty()) continue;
         const There lies = there(place);
-        const bool moving = std::ranges::any_of(place.parts, [](const ImageRef* part) { return stillMoves(*part); });
+        const bool moving = std::ranges::any_of(place.parts, [](const ImageRef* part) { return slides(*part); });
         const int pause = complete(parts, lies) && place.kind != 2 ? 600 : 400;
-        if (!isThere(*place.body) || stillMoves(*place.body) || moving || milliseconds() - place.since < pause || place.taken) continue;
+        if (!isThere(*place.body) || slides(*place.body) || moving || milliseconds() - place.since < pause || place.taken) continue;  // 0x58d0ec, 0x58d1af: the movement alone
         place.since = milliseconds();
         place.waits = true;
         freeHere[static_cast<size_t>(i)] = 0;
@@ -523,7 +528,7 @@ void LitbusSculptures::partSound(int place, int part) {
 }
 
 bool LitbusSculptures::mayTake(const PlaceOf& place) const {
-    return isThere(*place.body) && !stillMoves(*place.body) && !fades(*place.body) && !place.taken;
+    return isThere(*place.body) && !slides(*place.body) && !fades(*place.body) && !place.taken;
 }
 
 bool LitbusSculptures::input() {
@@ -594,7 +599,7 @@ void LitbusSculptures::take(int number) {
                                 static_cast<float>(place.body->canvasHeight() / 2 + 0xc0));
         ++score_;
     }
-    if (fades(*place.body) || stillMoves(*place.body)) return;
+    if (fades(*place.body) || slides(*place.body)) return;
     place.body->fadeOut(20);
     slideY(*place.body, 0x48, 20);
     for (ImageRef* part : place.parts) {
@@ -683,7 +688,7 @@ void LitbusSculptures::onEnd() {
 // ---- drawing
 
 void LitbusSculptures::draw(DrawStep step) {
-    if (step != DrawStep::Scene || !drawn_) return;
+    if (step != DrawStep::Scene || !drawn_ || engine_.images->framesStandStill) return;  // [0xee00e2], 0x58e8d8
     if (const int shade = valueOf(shade_); shade != 0) plate(0, std::min(shade, 0xff));
     if (scoreBoard_) {
         const float x = scoreBoard_->place[0].x.value() + 142.0f, y = scoreBoard_->place[0].y.value() + 35.0f;
@@ -708,7 +713,7 @@ void LitbusSculptures::draw(DrawStep step) {
             if (const auto passed = static_cast<int32_t>(clock() - shines_); passed >= 0)
                 light = static_cast<int>(static_cast<float>(std::cos(static_cast<double>(static_cast<float>(passed) * kPi / 15.0f))) * 127.0f + 128.0f);
             shine(*cursor_, light);
-            if (Image* body = places_[static_cast<size_t>(chosen_)].body; body && isThere(*body) && !stillMoves(*body))
+            if (Image* body = places_[static_cast<size_t>(chosen_)].body; body && isThere(*body) && !slides(*body))
                 shine(*body, static_cast<int>(static_cast<float>(light) / 1.5f));
         }
     }

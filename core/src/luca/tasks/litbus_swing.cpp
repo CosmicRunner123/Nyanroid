@@ -46,12 +46,12 @@ void writeHeight(Bytes& out, const LitbusSwing::Gauge& gauge) {
 
 int readHeight(ByteReader& in) { return in.remaining() >= 2 ? static_cast<int16_t>(in.u16()) : 0; }
 
-bool fades(const Image& image) { return image.stateNow() != -1 && image.alpha.edgeLength != 0.0f && image.visible; }
-
 }  // namespace
 
 LitbusSwing::LitbusSwing(Engine& engine) : LitbusEffect(engine), sheets_(engine), back_(engine), front_(engine) {
     usesPhases = true;
+    flash_.skips = true;  // 0x1027f88
+    stepsItself(flash_);
     if (engine.exe) heights_ = readExeNumbers(*engine.exe, little_busters::kResultHeights);
 }
 
@@ -94,6 +94,7 @@ void LitbusSwing::startFromScript(ScriptVm& vm) {
         if (!startedWithParents()) start();
         first_ = second_ = {0, kTop + 1, 0, 0};
         script().marks.skipping = false;
+        script().tellOthers();
         return;
     }
     if (mode_ != 1) return;
@@ -147,6 +148,7 @@ bool LitbusSwing::onOpen() {
     scene_[0]->place[2].put(-10.0f, -48.0f);
     showAs(*scene_[0], 0, 0, 0);
     clearRecords(1, -1);
+    drawRecords(0);  // 0x592909
     drawn_ = true;
     if (mode_ == 0) titles();
     if (mode_ == 2) standing();
@@ -217,7 +219,7 @@ bool LitbusSwing::onContinue() {
     switch (phase_) {
         case 0:
             if (mode_ == 0) {
-                if (fades(*frame_[0]) || stillMoves(*frame_[0])) return true;  // 0x4b9a40
+                if (changesInAnyWay(*frame_[0])) return true;
                 playSound(0x314a2);
                 Screen& screen = engine_.screen();
                 for (int i = 0; i < 3; ++i) screen.shakeList(-1, i, false, kShakeList, 0);
@@ -297,7 +299,7 @@ bool LitbusSwing::onContinue() {
             }
             Image& image = *scene_[static_cast<size_t>(count_)];
             if (result() == 3) turnBy(image, -15.0f);
-            if (result() == 4) turnTo(image, 15.0f, image.canvasWidth() / 2, image.canvasHeight());
+            if (result() == 4) turnTo(image, 15.0f, image.placedWidth() / 2, image.placedHeight());  // 0x5942c8, 0x5942dc
             image.setPlace(Image::kMiddle, 0);
             showAs(image, 0, 0, 0);
             pause_ = 2;
@@ -328,7 +330,7 @@ void LitbusSwing::openResult() {
 }
 
 void LitbusSwing::turnBy(Image& image, float degrees) {
-    turnTo(image, degrees, image.canvasWidth() / 2, engine_.height - static_cast<int>(scene_[0]->place[2].y.value()));
+    turnTo(image, degrees, image.placedWidth() / 2, engine_.height - static_cast<int>(scene_[0]->place[2].y.value()));  // 0x593fad
 }
 
 void LitbusSwing::fly() {
@@ -345,7 +347,7 @@ void LitbusSwing::fly() {
 }
 
 void LitbusSwing::draw(DrawStep step) {
-    if (step != DrawStep::Scene) return;
+    if (step != DrawStep::Scene || engine_.images->framesStandStill) return;  // (a page covers it: [0xee00e2], 0x594540)
     if (drawn_) {
         back_.draw();
         sheets_.draw();
@@ -375,6 +377,7 @@ bool LitbusSwing::rebuild() {
         mode_ = 2;
         if (!startedWithParents()) {
             script().marks.skipping = false;
+            script().tellOthers();
             start();
         }
     } else if (startedWithParents()) {

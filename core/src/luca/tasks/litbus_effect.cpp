@@ -164,6 +164,14 @@ bool LitbusEffect::slides(const Image& image) {
 
 bool LitbusEffect::zooms(const Image& image) { return image.scale.frames != 0.0f || image.scale.quake != 0.0f; }
 
+bool LitbusEffect::changesInAnyWay(const Image& image) {
+    const auto shakes = [](const Shake& each) { return each.state == Shake::Timed || each.dying; };  // 0x462710
+    const auto arches = [](const Arc& each) { return each.frames != 0 || each.forEver; };            // 0x45ff40
+    return image.fades() || slides(image) ||
+           (image.stateNow() != -1 && image.visible &&
+            (arches(image.arc[0]) || arches(image.arc[1]) || shakes(image.shake[0]) || shakes(image.shake[1]) || zooms(image)));
+}
+
 bool LitbusEffect::screenChanges() const { return engine_.screen().opening(); }
 
 void LitbusEffect::waitFrames(int frames) {

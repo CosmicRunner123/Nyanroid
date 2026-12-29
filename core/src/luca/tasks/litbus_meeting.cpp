@@ -73,7 +73,8 @@ bool alone(const Keys& keys, Key key) { return (keys.held & ~bit(key)) == 0 && k
 LitbusMeeting::LitbusMeeting(Engine& engine) : LitbusEffect(engine), list_(engine), texts_{Text(engine), Text(engine)}, hints_(engine) {
     usesPhases = true;  // 0x585670: +0x9d0
     // (Its random numbers, +0x1488, are seeded there and never drawn.)
-    black_.skips = true;
+    black_.skips = true;  // 0xfa9398
+    stepsItself(black_);
     if (!engine.exe) return;
     const ExeImage& exe = *engine.exe;
     cuts_ = LitbusCuts(exe, little_busters::kLineUpCuts);
@@ -135,13 +136,9 @@ LitbusMeeting::Cell LitbusMeeting::upDown(Cell from, int step, int& position, in
         return cell;
     }
     // Between the two who stay; without the ninth player nothing lies beyond them.
-    const int first = step < 0 ? 0 : 1;
-    if (position != first) {
-        position = first;
-        return cell;
-    }
-    if (count == 8) {
-        position = 1 - first;
+    const bool first = position == 0;
+    if (first == (step > 0) || count == 8) {
+        position = first ? 1 : 0;
         return cell;
     }
     return {1, 0};
@@ -215,7 +212,7 @@ void LitbusMeeting::openPictures() {
     card_ = &open(list_, 0x7d6f);
     name_ = &open(list_, 0x7d71);
     absent_ = &open(list_, 0x7d92);
-    for (Image*& image : onField_) image = &open(list_, 0x7d71);
+    for (size_t i = onField_.size(); i-- != 0;) onField_[i] = &open(list_, 0x7d71);  // 0x585f7f on: from the last down, so the first lies on top
     for (Image*& image : fixed_) image = &open(list_, 0x7d97);
     kana_ = &open(list_, 0x7d72);
     line_ = &open(list_, 0x7d74);
@@ -291,8 +288,7 @@ bool LitbusMeeting::onOpen() {
             hints_.setColours(0xffbe8214, 0xffa0640a);
             hints_.setTextColours({0xffffffff, 0xffffffff, 0}, {0x50be8214, 0x50a0640a}, {0x50ffffff, 0x50ffffff, 0});
         }
-        ++openStep_;
-        return true;
+        ++openStep_;  // 0x58721c: straight on, in the same frame
     }
     if (openStep_ != 1) return true;
     touched();
@@ -302,8 +298,8 @@ bool LitbusMeeting::onOpen() {
     window_->setPlace(0, windowTop());
     window_->color.fill(static_cast<uint32_t>(std::min(engine_.options->windowTransparency, 0xff)) << 24 | 0xffffff);
     write();
-    clearMarks();
-    return Task::onOpen();
+    clearHurry();  // 0x587568: [0x8bbf64] and [0x8bbf68] alone
+    return false;  // (without +0xa50: the next phase begins in the next frame)
 }
 
 void LitbusMeeting::write() {
@@ -359,7 +355,7 @@ bool LitbusMeeting::onContinue() {
         case kRowDown: rowMoved(1); break;
         case kShows: {
             const bool whole = keys.isPressed(Action::NextWholeMessage);
-            if (!keys.isPressed(Action::GoOn) && !whole && !script().marks.skipping && !tapped()) break;
+            if (!keys.isPressed(Action::GoOn) && !whole && script().marks.emptyTexts == 0 && !tapped()) break;
             phase_ = kAsks;
             if (whole) wholeKey();
             break;
@@ -378,7 +374,7 @@ bool LitbusMeeting::onContinue() {
         case kLeaves:
             if (changes(black_)) break;
             leave();
-            return Task::onContinue();
+            return false;
         default: break;
     }
     return true;
@@ -508,7 +504,7 @@ void LitbusMeeting::choosePartner() {
             playSystemSound(kMoveSound);
             return;
         }
-        if (partner_ >= 0 && stillMoves(image(partner_))) return;
+        if (partner_ >= 0 && slides(image(partner_))) return;
         image(position_).setPlace2(0, 0);
         if (partner_ >= 0) image(partner_).setPlace2(0, 0);  // (with none it is the second hand's: exe)
         exchange(partner_);
@@ -517,7 +513,7 @@ void LitbusMeeting::choosePartner() {
         return;
     }
 
-    if (!stillMoves(image(position_))) {
+    if (!slides(image(position_))) {
         const bool ninth = variable(kVarNinth) != 0;
         for (const auto& [key, step] : {std::pair{Key::Left, -1}, std::pair{Key::Right, 1}}) {
             if (!keys.isRepeated(bit(key))) continue;
@@ -609,7 +605,7 @@ void LitbusMeeting::moveRow() {
             }
             return rowKeys();
         }
-        if (partner_ >= 0 && stillMoves(*rowNames_[static_cast<size_t>(partner_)])) return rowKeys();
+        if (partner_ >= 0 && slides(*rowNames_[static_cast<size_t>(partner_)])) return rowKeys();
         for (Image* image : rowsOf(row_)) image->setPlace2(0, 0);
         if (partner_ >= 0) {
             swapRows(partner_, row_);
@@ -678,7 +674,7 @@ void LitbusMeeting::rowKeys() {
 
 void LitbusMeeting::rowMoved(int step) {
     touched();
-    if (stillMoves(*rowNames_[static_cast<size_t>(row_)])) return;
+    if (slides(*rowNames_[static_cast<size_t>(row_)])) return;
     // (The names' places are exchanged, too; then all rows get their places anew.)
     std::swap(order_[static_cast<size_t>(row_ + step)], order_[static_cast<size_t>(row_)]);
     row_ += step;
@@ -690,12 +686,12 @@ void LitbusMeeting::rowMoved(int step) {
 
 bool LitbusMeeting::onClose() {
     drawn_ = false;
-    black_.switchOff();
+    black_.leave(0);  // 0x432f40, written out
     script().startReadingAhead();
     goOn();
     script().marks.windowBusy = 0;
     script().marks.filmRuns = false;
-    return Task::onClose();
+    return false;
 }
 
 // ---- drawing
@@ -751,7 +747,7 @@ void LitbusMeeting::draw(DrawStep drawStep) {
     }
     if (playerChooses()) {
         if (cell_.column < kList) {
-            const float s = std::sin(passed);
+            const auto s = static_cast<float>(std::sin(static_cast<double>(passed)));  // 0x589c8c
             const uint32_t shine = white(static_cast<int>(s * 96.0f + 96.0f));
             if (partner_ >= 0)
                 onField_[static_cast<size_t>(partner_)]->color.fill(static_cast<uint32_t>(0x80 - static_cast<int>(s * -127.0f)) << 24 | 0xffffff);
@@ -773,8 +769,8 @@ void LitbusMeeting::draw(DrawStep drawStep) {
     if (cell_.column == kList && row_ >= 0) {
         Image& row = *rowNames_[static_cast<size_t>(row_)];
         const float x = orderList_->place[0].x.value();
-        engine_.canvas->fillRectAtTask(static_cast<float>(static_cast<int>(x) + 5), row.placeY(false), 235.0f, 42.0f,
-                                       white(static_cast<int>(std::cos(passed) * 100.0f + 100.0f)), kModeNormal);
+        engine_.canvas->fillRectAtTask(static_cast<float>(static_cast<int>(x) + 5), static_cast<float>(static_cast<int>(row.placeY(false))), 235.0f, 42.0f,  // whole numbers: 0x58a728
+                                       white(static_cast<int>(static_cast<float>(std::cos(static_cast<double>(passed))) * 100.0f + 100.0f)), kModeNormal);
         if (finger_ < 0 && phase_ >= 2) {
             cursor_->setPlace(x, row.place[0].y.value() + 13.0f);
             cursor_->prepare();

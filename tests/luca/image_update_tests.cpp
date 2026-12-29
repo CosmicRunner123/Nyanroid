@@ -14,6 +14,7 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_layer.hpp"
+#include "nyan/luca/tasks/litbus_effect.hpp"
 #include "nyan/luca/texture_store.hpp"
 
 namespace {
@@ -492,6 +493,55 @@ void early() {
     CHECK(k.image->anythingAsked());
 }
 
+// What the small games of LITBUS_WIN32.exe ask about a picture.
+struct Asks : LitbusEffect {
+    using LitbusEffect::changesInAnyWay, LitbusEffect::isThere, LitbusEffect::slides, LitbusEffect::stillMoves;
+};
+
+// LITBUS_WIN32.exe 0x45cc13: a picture that is shown while nothing draws it doesn't move on until something does; in
+// the later exes the frame moves it on.
+void shownBehindAPage() {
+    for (const bool early : {true, false}) {
+        Stage s(imageRulesFor(early ? LucaGame::LittleBusters : LucaGame::Kanon));
+        Image& i = *s.image;
+        i.visible = false;
+        i.prepareDraw();
+        CHECK_EQ(i.updated, early);
+        i.visible = true;
+        i.alpha.put(0xff), i.alpha.rise(10);
+        i.prepareDraw();
+        CHECK_EQ(i.alpha.edgeElapsed > 0.0f, !early);
+        i.updated = false;  // what draw() does first
+        i.update(0xff);
+        CHECK(i.alpha.edgeElapsed > 0.0f);
+    }
+}
+
+void busyPictures() {
+    Stage s(imageRulesFor(LucaGame::LittleBusters));
+    Image& i = *s.image;
+    const auto are = [&](bool slides, bool moves, bool changes) {
+        return Asks::slides(i) == slides && Asks::stillMoves(i) == moves && Asks::changesInAnyWay(i) == changes;
+    };
+    CHECK(are(false, false, false));
+    i.alpha.put(0), i.alpha.rise(12);  // 0x462840 asks for the movement alone: a fade is none
+    CHECK(are(false, true, true));
+    i.alpha.put(0xff);
+    i.moveSlotTo(0, 300.0f, 100.0f, 9, 0);  // 0x45d8d0
+    CHECK(are(true, true, true));
+    i.move[0].kind = 20;  // from here on the kinds are others
+    CHECK(!Asks::slides(i));
+    i.move[0].kind = 0, i.visible = false;
+    CHECK(are(false, false, false));
+
+    // How large it is: 0x451cb0 the picture itself, 0x451d50 its canvas, about whose middle it turns.
+    i.visible = true;
+    CHECK_EQ(i.canvasWidth(), 100);
+    CHECK_EQ(i.canvasHeight(), 60);
+    CHECK_EQ(i.placedWidth(), 130);
+    CHECK_EQ(i.placedHeight(), 80);
+}
+
 }  // namespace
 
 namespace luca_tests {
@@ -509,6 +559,8 @@ void imageUpdateTests() {
     standingStill();
     rows();
     early();
+    busyPictures();
+    shownBehindAPage();
 }
 
 }  // namespace luca_tests
