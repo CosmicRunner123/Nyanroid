@@ -386,9 +386,10 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &surface_.fbo);
         glDeleteTextures(1, &surface_.tex);
     }
-    if (masked_.fbo) {
-        glDeleteFramebuffers(1, &masked_.fbo);
-        glDeleteTextures(1, &masked_.tex);
+    for (Target* t : {&masked_, &flat_}) {
+        if (!t->fbo) continue;
+        glDeleteFramebuffers(1, &t->fbo);
+        glDeleteTextures(1, &t->tex);
     }
     for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_, &between_, &settled_}) {
         glDeleteFramebuffers(1, &t->fbo);
@@ -970,6 +971,8 @@ void StageRenderer::run(const DrawOp& op, const Vertex* vertices) {
         case DrawOp::Blend:
             glBlendFuncSeparate(static_cast<GLenum>(v[0]), static_cast<GLenum>(v[1]), GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             return;
+        case DrawOp::Compose: compose(v[0], v[1]); return;
+        case DrawOp::Composed: composeEnd(); return;
     }
     const Mode mode = static_cast<Mode>(op.mode);
     const bool plain = savings_ && mode == Mode::Texture && !op.premul && !op.multiply && !op.alphaTest && !op.mask;
@@ -1001,7 +1004,7 @@ void StageRenderer::run(const DrawOp& op, const Vertex* vertices) {
         glUniform1f(uMix_, op.mix);
     }
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, op.tex);
+    glBindTexture(GL_TEXTURE_2D, op.tex == kComposed ? flat_.tex : op.tex);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(op.count * sizeof(Vertex)), vertices, GL_STREAM_DRAW);
     if (op.grids > 0) {
         bindGridIndices(op.grids);
@@ -1010,6 +1013,47 @@ void StageRenderer::run(const DrawOp& op, const Vertex* vertices) {
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(op.count));
     }
     if (op.multiply) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+void StageRenderer::compose(int w, int h) {
+    auto& was = composeWas_;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &was.fbo);
+    glGetIntegerv(GL_VIEWPORT, was.viewport);
+    glGetIntegerv(GL_SCISSOR_BOX, was.scissor);
+    was.clip = glIsEnabled(GL_SCISSOR_TEST), was.stencil = glIsEnabled(GL_STENCIL_TEST);
+    was.w = targetW_, was.h = targetH_;
+    glActiveTexture(GL_TEXTURE0);
+    if (!flat_.fbo || flatW_ != w || flatH_ != h) {
+        if (flat_.fbo) {
+            glDeleteFramebuffers(1, &flat_.fbo);
+            glDeleteTextures(1, &flat_.tex);
+        }
+        glGenTextures(1, &flat_.tex);
+        glBindTexture(GL_TEXTURE_2D, flat_.tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        setTexParams(GL_LINEAR);
+        glGenFramebuffers(1, &flat_.fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, flat_.fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, flat_.tex, 0);
+        flatW_ = w, flatH_ = h;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, flat_.fbo);
+    glViewport(0, 0, w, h);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    begin(w, h);
+}
+
+void StageRenderer::composeEnd() {
+    const auto& was = composeWas_;
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(was.fbo));
+    glViewport(was.viewport[0], was.viewport[1], was.viewport[2], was.viewport[3]);
+    glScissor(was.scissor[0], was.scissor[1], was.scissor[2], was.scissor[3]);
+    if (was.clip) glEnable(GL_SCISSOR_TEST);
+    if (was.stencil) glEnable(GL_STENCIL_TEST);
+    begin(static_cast<int>(was.w), static_cast<int>(was.h));
 }
 
 void StageRenderer::state(DrawOp::Kind kind, int32_t a, int32_t b, int32_t c, int32_t d) {
@@ -2600,6 +2644,19 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
                       xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         }
     }
+    // The engine composes every plane's pictures into the plane's video memory and shows that at the
+    // plane's opacity (see maskedSurface). Drawn one by one at it they come out the same but where
+    // they overlap: there the lower one would show through (Sengoku Koihime X fades a plane in with a
+    // full-screen picture over the character).
+    const float opacity = xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f;
+    const auto shown = [&](const PlaneItem& it) { return it.img->visible && it.img->alpha.at(at) > 0; };
+    const bool together = opacity > 0 && opacity < 1 && std::count_if(items.begin(), items.end(), shown) > 1;
+    const auto drawItem = [&](const PlaneItem& it, const PlaneXform& through) {
+        auto sh = opt_.imageShift.find({it.layer, it.index});
+        float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
+        float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
+        drawImage(*it.img, at, through, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
+    };
     if (std::any_of(items.begin(), items.end(), [](const PlaneItem& it) { return it.img->maskChannel != 0; })) {
         flush();
         if (stencil) state(DrawOp::Disable, GL_STENCIL_TEST);
@@ -2616,13 +2673,26 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
                   xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f);
         flush();
         premul_ = false;
+    } else if (together) {
+        // As steps of the draw list, so that a picture that stays the same is still known to.
+        const auto win = vramWindow(stage, n);
+        const int32_t w = std::clamp(win ? (*win)[2] : opt_.virtualWidth, 1, 4096);
+        const int32_t h = std::clamp(win ? (*win)[3] : opt_.virtualHeight, 1, 4096);
+        const uint8_t blend = blendMode_;
+        flush();
+        state(DrawOp::Compose, w, h);
+        for (const auto& it : items) drawItem(it, PlaneXform{});
+        flush();
+        state(DrawOp::Composed);
+        setBlendMode(blend);
+        const float fw = static_cast<float>(w), fh = static_cast<float>(h);
+        const Vec2 c[4] = {{0, 0}, {fw, 0}, {fw, fh}, {0, fh}};
+        premul_ = true;
+        planeQuad(Mode::Texture, kComposed, xf, c, 0, 1, 1, 0, xf.color | 0xFF000000u, opacity);
+        flush();
+        premul_ = false;
     } else {
-        for (const auto& it : items) {
-            auto sh = opt_.imageShift.find({it.layer, it.index});
-            float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
-            float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-            drawImage(*it.img, at, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
-        }
+        for (const auto& it : items) drawItem(it, xf);
     }
     if (stencil || scissor) {
         flush();

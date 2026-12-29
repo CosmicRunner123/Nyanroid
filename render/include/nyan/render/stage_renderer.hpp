@@ -416,7 +416,7 @@ private:
     //   direct() first. The scene is then drawn as it goes from there on, and never kept: videos,
     //   particles, raster waves, mask pictures, a plane's own fade, the screens under the story.
     struct DrawOp {
-        enum Kind : int32_t { Draw, Enable, Disable, ClearStencil, StencilFunc, StencilOp, ColorMask, Scissor, Blend };
+        enum Kind : int32_t { Draw, Enable, Disable, ClearStencil, StencilFunc, StencilOp, ColorMask, Scissor, Blend, Compose, Composed };
         Kind kind = Draw;
         std::array<int32_t, 4> v{};  // what a state is set to
         int32_t mode = 0, premul = 0, multiply = 0, alphaTest = 0, maskChannel = 0;
@@ -665,6 +665,14 @@ private:
     bool haveBase_ = false;
     Texture baseTexture_;  // what texture() hands out for kBaseTexture
     Target surface_;  // a plane drawn flat for `raster`, sized to its mesh
+    // A half-transparent plane's pictures, composed flat (DrawOp::Compose .. Composed): what they are
+    // drawn into, and the target, viewport and clip to go back to.
+    Target flat_;
+    int flatW_ = 0, flatH_ = 0;
+    static constexpr GLuint kComposed = ~GLuint{0};  // DrawOp::tex: flat_'s, whatever it is by then
+    struct { GLint fbo = 0, viewport[4] = {}, scissor[4] = {}; GLboolean clip = 0, stencil = 0; float w = 0, h = 0; } composeWas_;
+    void compose(int w, int h);
+    void composeEnd();
     Target masked_;   // a plane with a mask image, composed flat (maskedSurface)
     int maskedW_ = 0, maskedH_ = 0;
     // A plane's own cross-fade (`draw ... <plane>`): its images before and after, and their mix.

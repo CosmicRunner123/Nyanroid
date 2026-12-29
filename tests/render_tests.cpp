@@ -166,6 +166,19 @@ struct StageRendererTest {
         const auto [first, second, unused] = basePixels(r, a, b, a);
         return {first, second};
     }
+    // The same of plane 1 as the stage has it, over black.
+    static std::array<uint32_t, 3> planePixels(StageRenderer& r, const cs2::Stage& stage, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c) {
+        const int width = r.opt_.virtualWidth, height = r.opt_.virtualHeight;
+        r.captureBase(cs2::Stage{}, 1, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, r.base_.fbo);
+        glViewport(0, 0, width, height);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        r.begin(width, height);
+        r.drawPlane(stage, 1, r.planeItems(stage).at(1), cs2::Moment{});
+        r.flush();
+        return basePixels(r, a, b, c);
+    }
     // Three pixels of the base image (captureBase), 0xRRGGBB.
     static std::array<uint32_t, 3> basePixels(StageRenderer& r, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c) {
         std::array<uint32_t, 3> out{};
@@ -502,6 +515,37 @@ void testMaskImage(nyan::render::StageRenderer& r) {
     CHECK(r.captureBase(stage, 1, 0));
     const auto [under, unused1, unused2] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
     CHECK_EQ(under & 0xFFFFFFu, 0u);
+}
+
+// A half-transparent plane shows its pictures composed first: what one hides does not show through it.
+void testPlaneOpacity(nyan::render::StageRenderer& r) {
+    using namespace nyan::cs2;
+    auto solid = [](int32_t width, uint32_t argb, float depth) {
+        StageImage img;
+        img.solid = true;
+        img.solidColor = argb;
+        img.solidWidth = width, img.solidHeight = 100;
+        img.plane = 1;
+        img.depth = depth;
+        return img;
+    };
+    Stage stage;
+    Plane p;
+    p.width = 640, p.height = 360;
+    p.alpha = Tween::constant(128);
+    stage.planes[1] = p;
+    stage.layer(Layer::Bg)[0] = solid(100, 0xFFFF0000u, 1);
+    stage.layer(Layer::Bg)[1] = solid(50, 0xFF00FF00u, 2);
+    for (const bool turned : {false, true}) {
+        if (turned) stage.planes[1].rotation = 180, stage.planes[1].x = Tween::constant(640), stage.planes[1].y = Tween::constant(360);
+        const auto spot = [&](int x, int y) { return turned ? std::pair{639 - x, 359 - y} : std::pair{x, y}; };
+        const auto [both, under, beside] = StageRendererTest::planePixels(r, stage, spot(25, 50), spot(75, 50), spot(150, 50));
+        CHECK(std::abs(static_cast<int>((both >> 8) & 0xFF) - 128) <= 2);
+        CHECK_EQ(both & 0xFF00FFu, 0u);  // no red
+        CHECK(std::abs(static_cast<int>(under >> 16) - 128) <= 2);
+        CHECK_EQ(under & 0xFFFFu, 0u);
+        CHECK_EQ(beside, 0u);
+    }
 }
 
 // An image slot's picture is drawn unturned: the engine's draw of an image slot (sscript's native 732)
@@ -2135,6 +2179,7 @@ int main() {
         testBreakPullBack(renderer);
         testRuby(renderer);
         testMaskChannel(renderer);
+        testPlaneOpacity(renderer);
         testMaskImage(renderer);
         testImageSlotUnturned(renderer);
         testPlanePerspective(renderer);
