@@ -43,6 +43,8 @@ bool lucaCursorHidden(Session& session);
 // milliseconds, without the wait for the display: by the clock, and of the processor's time for its thread.
 std::string lucaMemory(Session& session);
 std::pair<double, double> lucaFrameTime(Session& session);
+// For development: told of every sound that starts and stops.
+void lucaOnSound(Session& session, std::function<void(const std::string&)> told);
 
 // For tests and captures: once the title is open this script runs from the command at `place` on (Engine::playScript()). False if
 // the game has no script of that name.

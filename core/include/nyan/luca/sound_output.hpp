@@ -83,6 +83,8 @@ public:
 
     void setData(Data data) { data_ = std::move(data); }
     int outputRate() const { return shared_->rate; }
+    // For development: told of every sound that starts (archive, id) and stops (with the loudest level it had).
+    std::function<void(const std::string&)> onSound;
 
     // ---- SoundOutput. A sound begins with its first setLevel(): nothing of it is lost before.
     int start(const SoundFile& file, int id, bool loop) override;
@@ -134,6 +136,7 @@ private:
     static bool fill(Voice& voice, int frames);
 
     Data data_;
+    std::unordered_map<int, std::pair<int, float>> told_;  // for onSound: id and loudest level by handle
     std::shared_ptr<Shared> shared_;
     std::unordered_map<int, std::shared_ptr<Voice>> handles_;  // the engine's thread only
     int nextHandle_ = 1;

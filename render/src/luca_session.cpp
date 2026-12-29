@@ -272,6 +272,7 @@ public:
     }
 
     ~LucaSession() override {
+        sound_.onSound = nullptr;
         sound_.detach();
         // First the loop's stack, which stands in the middle of a frame, then the engine.
         loop_.destroy();
@@ -279,6 +280,7 @@ public:
     }
 
     luca::Engine& game() { return *engine_; }
+    void onSound(std::function<void(const std::string&)> told) { sound_.onSound = std::move(told); }
     std::pair<double, double> frameTime() const { return frameTime_; }
 
     // ---- Session
@@ -663,6 +665,7 @@ std::string lucaMemory(Session& session) {
     luca::Engine& engine = sessionOf(session).game();
     return engine.textures->list() + engine.loader->list();
 }
+void lucaOnSound(Session& session, std::function<void(const std::string&)> told) { sessionOf(session).onSound(std::move(told)); }
 std::pair<double, double> lucaFrameTime(Session& session) { return sessionOf(session).frameTime(); }
 bool lucaCursorHidden(Session& session) { return sessionOf(session).cursorHidden(); }
 

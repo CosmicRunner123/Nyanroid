@@ -93,6 +93,7 @@ struct Options {
     bool autoAdvance = false;
     uint64_t memory = 0;  // --memory <frames>: Luca System: lists every so often what it holds in memory
     double slow = 0;      // --slow <ms>: Luca System: names the frames whose work took longer
+    bool sounds = false;  // --sounds: Luca System: a line for every sound that starts and stops
     bool mix = false;  // --mix: captures keep the mixer, rendered silently in step with the frames
     bool touch = false;   // --touch: the left button is a finger (Luca System, which tells them apart)
     bool smooth = false;  // --smooth: smooth motion on (pictures between the game's frames)
@@ -147,6 +148,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--settle") o.settle = std::stoull(next());
         else if (a == "--saves") o.saveDir = next();
         else if (a == "--mix") o.mix = true;
+        else if (a == "--sounds") o.sounds = true;
         else if (a == "--smooth") o.smooth = true;
         else if (a == "--touch") o.touch = true;
         else if (a == "--memory") o.memory = std::stoull(next());
@@ -182,6 +184,16 @@ bool parseArgs(int argc, char** argv, Options& o) {
             c.button = -1;
             unsigned long long f = 0;
             if (std::sscanf(v.c_str(), "%llu:%i", &f, &c.vk) == 2) {
+                c.frame = f;
+                o.clicks.push_back(c);
+            }
+        } else if (a == "--suspend" || a == "--set-lang") {
+            // --suspend <frame>: into the background and back, as Android does; --set-lang <frame>:<index>: the app's menu.
+            std::string v = next();
+            Options::Click c{};
+            c.button = a == "--suspend" ? -9 : -10;
+            unsigned long long f = 0;
+            if (std::sscanf(v.c_str(), "%llu:%i", &f, &c.vk) >= 1) {
                 c.frame = f;
                 o.clicks.push_back(c);
             }
@@ -395,8 +407,8 @@ int main(int argc, char** argv) {
         capW = static_cast<int>(capW * std::atof(s)), capH = static_cast<int>(capH * std::atof(s));
     }
 
-    session->setLog([](const std::string& m) {
-        if (!m.starts_with("unhandled") && !m.starts_with("missing")) std::printf("%s\n", m.c_str());
+    session->setLog([all = session->engine() == Engine::Luca](const std::string& m) {
+        if (all || (!m.starts_with("unhandled") && !m.starts_with("missing"))) std::printf("%s\n", m.c_str());
     });
     if (catSystem2) {
         if (!opt.scene.empty()) {
@@ -408,6 +420,11 @@ int main(int argc, char** argv) {
     }
     session->setAuto(opt.autoAdvance);
     if (opt.touch && session->engine() == Engine::Luca) render::lucaSetPointer(*session, render::LucaPointer::Finger);
+    if (opt.sounds && session->engine() == Engine::Luca) {
+        render::lucaOnSound(*session, [&session](const std::string& line) {
+            std::printf("%llu: %s\n", static_cast<unsigned long long>(session->frameNumber()), line.c_str());
+        });
+    }
     if (opt.smooth) {
         if (session->supportsSmoothMotion()) {
             session->setSmoothMotion(true);
@@ -644,6 +661,10 @@ int main(int argc, char** argv) {
                     // Capture target is the virtual size, so virtual == framebuffer pixels.
                     if (c.button == -7 || c.button == -8) {
                         session->windowActive(c.button == -8);
+                    } else if (c.button == -9) {
+                        session->suspend();
+                    } else if (c.button == -10) {
+                        session->setLanguage(c.vk);
                     } else if (c.button == -2 || c.button == -3) {
                         session->key(c.vk, c.button == -2);
                     } else if (c.button == -1) {
