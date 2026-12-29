@@ -919,7 +919,7 @@ void ScriptCommands::earlyLog(Context& c) {
                                                 m.rewindMode != 0 || swiped() >= 0.6f);
         if (s.maySkipScene()) {
             voice = -1;
-            first.stop(0);  // 0x46bc70
+            first.fadeOutStop(8);  // 0x46bc70
         } else if (goesBack) {
             voice = -1;
         } else {
@@ -1117,10 +1117,13 @@ void ScriptCommands::earlySound(Context& c) {
             } else if (mode == 0) {
                 sounds.playMusic(id, 0, 1.0f);
             } else if (cross) {
-                sounds.crossFadeMusic(id, volumeOf(volume), frames);
+                sounds.crossFadeMusic(id, volumeOf(volume), 0);  // 0x48cdb3: the frames are not used
             } else {
-                sounds.playMusic(id, mode, frames != 0 ? 0.0f : volumeOf(volume));
-                if (frames != 0) sounds.music.volume.fadeTo(volumeOf(volume), frames);
+                sounds.playMusic(id, mode, volumeOf(volume));
+                if (frames != 0) {  // 0x48cd8c
+                    sounds.music.volume.set(0.0f);
+                    sounds.music.volume.fadeTo(volumeOf(volume), frames);
+                }
             }
             c.running = false;
             Walk after(c);

@@ -461,9 +461,8 @@ void EarlyConfigWin::playSample(int character) {
         id = 0xfdf7 + nextFemale_;
         nextFemale_ = (nextFemale_ + 1) % 3;
     }
-    const std::vector<int>& volumes = options().characterVolume;
     SoundChannel& voice = player.systemVoice(0);
-    voice.ownVolume = static_cast<size_t>(character) < volumes.size() ? volumes[static_cast<size_t>(character)] : Options::kFull;
+    voice.voiceOf = character;  // 0x512a4b: it follows the volume as it is moved, and the one of all voices
     voice.play({.id = id, .mode = -1});
 }
 

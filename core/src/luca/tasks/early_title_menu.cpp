@@ -199,7 +199,7 @@ void EarlyTitleMenu::fadeIn(Image* image) {
 void EarlyTitleMenu::playMusic() { engine_.scriptSounds().playMusic(kMusic, 2, 1.0f); }
 
 void EarlyTitleMenu::playTrack(int id, int delayMs) {
-    if (id == 0) engine_.scriptSounds().stopMusic(0, true);
+    if (id == 0) engine_.scriptSounds().stopMusic(0, false);
     else engine_.scriptSounds().playMusic(id, 2, 1.0f, delayMs);
 }
 
@@ -630,7 +630,7 @@ int EarlyTitleMenu::decide() {
     glowSince_ = counter() + 60;
     const bool story = cursor == 0;
     // (Two voices of the title would end here: +0x9498.)
-    if (look_ == Third) engine_.sound->effect(kLoopChannel).fadeOutStop(60);
+    if (look_ == Third) engine_.sound->effect(kLoopChannel).fadeOut(60);  // 0x53f9c6
     blinkFor();
     if (story && startedWithParents()) startStory();
     return cursor;
@@ -689,7 +689,7 @@ bool EarlyTitleMenu::skipAsked() {
 void EarlyTitleMenu::fadeToBlack() {
     black_.put(0xff);
     black_.rise(90, engine_.motionRules);
-    engine_.scriptSounds().stopMusic(90, true);
+    engine_.scriptSounds().stopMusic(90, false);  // 0x53fc88 to 0x53fdfa
     const Input& in = *engine_.input;
     RunMarks& marks = engine_.script().marks;
     while (busy(black_)) {

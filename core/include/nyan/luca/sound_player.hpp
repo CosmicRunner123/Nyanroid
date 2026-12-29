@@ -340,6 +340,9 @@ public:
     // 0x1400822d0 sets +0xb8 to 0 and glides the fader at +0x20; the page has that fader and puts its value here in every
     // frame). The title takes it away again (0x14031fdc0, +0xb8 = the options' number).
     std::optional<int> ownVolume;
+    // LITBUS_WIN32.exe +0x74 points to a character's volume: the one that a voice follows whose file names no character
+    // (0x46bf00). Only the page of the options that lets them be heard sets another one than the first (0x512a4b).
+    int voiceOf = 0;
 
 private:
     friend class SoundPlayer;
@@ -400,6 +403,7 @@ private:
     void step();
     void tick();
     void halt();
+    void haltEarly();
     void forgetRequest() { next_.id = 0; }
     void setGap();
     void updateLevel();

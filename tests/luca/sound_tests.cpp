@@ -1308,8 +1308,8 @@ void earlyTests() {
     t.go(0);
     CHECK_EQ(t.fake.volume(200001), 2891);
     t.player.effect(3).fadeOutStop(60);
-    t.go(250);
-    CHECK_EQ(t.fake.volume(200001), 1445 * 750 / 1000);
+    t.go(50);  // of 1000 ms, and of 8 frames
+    CHECK_EQ(t.fake.volume(200001), 2891 * 2 * 450 / 1000 * 83 / 133);
 
     // A loop that fades out starts again; while the script goes back its fade is taken back.
     Table u(SoundRules::littleBusters());
@@ -1332,6 +1332,59 @@ void earlyTests() {
     CHECK(u.player.effect(1).play(r));
     for (int i = 0; i < 4; ++i) u.go(10);
     CHECK_EQ(u.fake.next, 3);
+
+    // Stopping: what was asked for in place of the sound that plays still comes, and until the file has ended the channel
+    // counts as playing, so the same loop is not started again.
+    Table v(SoundRules::littleBusters());
+    SoundChannel& e = v.player.effect(2);
+    v.run(e, 200001, 2);
+    r.id = 200002;
+    CHECK(e.play(r));
+    e.stop(0);
+    CHECK_EQ(e.requestedId(), 200002);
+    for (int i = 0; i < 4; ++i) v.go(10);
+    CHECK_EQ(e.id(), 200002);
+    CHECK(e.playing());
+    e.stop(0);
+    CHECK(!e.halted());
+    CHECK(e.play(r));
+    for (int i = 0; i < 4; ++i) v.go(10);
+    CHECK(!e.busy());
+
+    // A fade for good lasts eight frames whatever the caller says, and no fade begins after it.
+    v.run(e, 200001, 2);
+    for (int i = 0; i < 4; ++i) v.go(10);
+    e.fadeOutStop(60);
+    e.fadeOut(60);
+    v.go(100);
+    CHECK_EQ(v.fake.volume(200001), 11520 * 33 / 133);
+    for (int i = 0; i < 3; ++i) v.go(17);
+    CHECK(v.fake.volume(200001) <= 0);
+
+    // The script's music stops at once if no frames are given; an effect that is stopped is at full volume again.
+    ScriptSounds sounds(v.player);
+    sounds.playMusic(100001, 2, 1.0f);
+    v.go();
+    v.go();
+    CHECK(v.player.music().playing());
+    sounds.stopMusic(0, false);
+    CHECK_EQ(sounds.music.id, 0);
+    v.go();
+    v.go();
+    CHECK(!v.player.music().busy());
+    sounds.playEffect({.channel = 5, .id = 200003, .mode = 2, .volume = 0.5f});
+    CHECK_EQ(sounds.effects[5].volume.value, 0.5f);
+    sounds.stopEffect(5, 10, 0);
+    CHECK_EQ(sounds.effects[5].volume.value, 1.0f);
+
+    // A voice that names no character is as loud as the one its channel stands for, and as all voices.
+    v.player.settings.characters = 2;
+    v.player.settings.characterVolume = {0x8000, 0x4000};
+    v.player.settings.voices = 0x2000;
+    SoundChannel& voice = v.player.systemVoice(0);
+    voice.voiceOf = 1;
+    v.run(voice, 1);
+    CHECK_EQ(voice.level(), 3840.0f);  // 0x4000 * 240 / 256, a quarter of it
 }
 
 void ruleTests() {
