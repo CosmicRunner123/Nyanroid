@@ -251,6 +251,7 @@ private:
 
     // Adds a page with a tab's name and rows. `prepare` sets what the makers of rows go by; `afterRow` is called when the
     // row of that number is made, before the next one.
+    std::vector<OptionsPage::Texts> languageWords() const;
     OptionsPage& makePage(OptionsTab tab, const std::function<void(OptionsPage&)>& prepare = {},
                           const std::function<void(OptionsPage&, size_t row)>& afterRow = {});
     void markStartValues(OptionsPage& page, OptionsTab tab);

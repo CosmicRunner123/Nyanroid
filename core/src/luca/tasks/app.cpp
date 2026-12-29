@@ -126,10 +126,17 @@ void App::afterAllInits() {
     // config.dat once more for the tasks' own records (0x1402cfce0): readSettings() gives them out when it is called with
     // the tasks there. (LITBUS_WIN32.exe reads it here only where it is not on a PC, 0x50f2d0; else its main thread has, 0x507970.
     // It is the same, as nothing else sets what the file holds.)
+    const Language asked = engine_.language;
     readSettings();
     if (systemDataRulesFor(engine_.game).earlyForm) {
         engine_.language = static_cast<Language>(engine_.options->language);
         engine_.fillSettings();
+    }
+    // Not the exe's: whoever started the engine may have asked for a language since the first reading (Engine::setLanguage),
+    // and the file still has the one before.
+    if (const auto inFile = static_cast<Language>(engine_.options->language); inFile != asked) {
+        engine_.language = inFile;
+        engine_.setLanguage(asked);
     }
 }
 

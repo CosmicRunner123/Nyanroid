@@ -17,6 +17,7 @@
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/screen.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/tasks/select_win.hpp"
 #include "nyan/luca/tasks/system_menu.hpp"
 
 namespace luca_tests {
@@ -495,6 +496,38 @@ void textOfCallerTests(LucaGame which) {
     CHECK(play.noFaults("a text of the calling script"));
 }
 
+// The newest undo step is asked about while the story stands in another script than that step's: the place in this script means
+// nothing in that one, and must not be looked at there.
+void undoStepOfAnotherScriptTests(LucaGame which) {
+    MadeGame game(which);
+    Assembler first(game.dialect), second(game.dialect);
+    first.message("One line, and a long one, so that a wrong place is in the middle of something and not at its start.");
+    first.choose(6001, "Go on$dGo on as well");  // what the undo step is made at
+    first.jump("second");
+    for (int i = 0; i < 12; ++i) second.message(std::string(static_cast<size_t>(3 + i), 'a'), 0, Assembler::kWait | Assembler::kFinish);
+    second.end();
+    game.script("opening", first);
+    game.script("second", second);
+    MadePlay play(game);
+    CHECK(play.toTitle() && play.play(game.number("opening")) && play.goOn());
+    CHECK(play.until([&] { return play->selectWin().startedWithParents() && play->selectWin().itemCount() == 2; }));
+    play.frames(30);
+    play.press(Key::Decide);
+    int asked = 0;
+    for (int i = 0; i < 10 && play.messageShown(); ++i) {
+        luca::Script& script = play->script();
+        if (script.mainContext.scriptNumber() == game.number("second") && script.undo.count > 0) {
+            CHECK(!script.undoWaitsForJumpPoint());
+            script.undoIsScenarioStart();
+            script.mayJumpBack();
+            ++asked;
+        }
+        if (!play.goOn()) break;
+    }
+    CHECK(asked > 0);
+    CHECK(play.noFaults(nameOf(which) + ", an undo step of another script"));
+}
+
 }  // namespace
 
 void gameScriptTests() {
@@ -513,6 +546,7 @@ void gameScriptTests() {
         sceneOverFilmTests(which);
         lastInputTests(which);
         textOfCallerTests(which);
+        undoStepOfAnotherScriptTests(which);
     }
 }
 
