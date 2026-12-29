@@ -19,6 +19,7 @@ struct Quiet : Host {
     int32_t values[0x4000] = {};
     int32_t variable(int number) override { return values[number]; }
     void setVariable(int number, int32_t value) override { values[number] = value; }
+    void playAtOnce(int sound) override { CHECK_EQ(sound, 0x314e0); }  // the only one, 0x5b28d5
 };
 
 void ground(Field& field) {
@@ -211,6 +212,25 @@ void gains() {
     CHECK_EQ(host.values[kWon + 3 + 15], 0);
 }
 
+// 0x5a64b4, 0x5a66a4: from the 10th to the 14th day only pitcher and catcher have a place on the field; a day before the first places everybody.
+void places() {
+    const auto there = [](int day) {
+        Quiet host;
+        RandomGenerator random(1);
+        uint32_t crt = 1;
+        Field field(host, random, crt);
+        field.day = day;
+        field.setUp();
+        int count = 0;
+        for (int i = 0; i < 10; ++i) count += field.figures[size_t(i)].present;
+        return count;
+    };
+    for (int day = 10; day <= 14; ++day) CHECK_EQ(there(day), 2);
+    CHECK(there(1) > 2);
+    CHECK(there(15) > 2);
+    CHECK(there(-1) >= there(1));
+}
+
 void menu() {
     Menu menu;
     menu.open();
@@ -277,6 +297,7 @@ void menu() {
 void litbusPracticeTests() {
     gains();
     menu();
+    places();
     Quiet host;
     RandomGenerator random(1);
     uint32_t crt = 1;

@@ -610,6 +610,13 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
         exe[0x7685f8] = Out().wideNul(u" ").data;
         for (const auto& [table, count] : {std::pair{0x769770, 32}, std::pair{0x7697f0, 274}, std::pair{0x769c38, 274}, std::pair{0x7a5a98, 8}, std::pair{0x769600, 10}})
             for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(kWord).data;
+        // The films of the batting practice (litbus_practice_scene.cpp, 0x59b100): each shows its first part for a while, and ends.
+        constexpr int64_t kFilm = 0x500100;
+        Out film;
+        for (const int part : {0, 1, -1}) film.i16(part).i16(0).i16(0).i16(60).i16(255).i16(0);
+        exe[kFilm] = film.data;
+        for (const auto& [from, to] : {std::pair{0x769628, 0x769770}, std::pair{0x7697e8, 0x7697f0}, std::pair{0x76a078, 0x76a240}, std::pair{0x80b730, 0x80b748}})
+            for (int at = from; at < to; at += 4) exe[static_cast<uint64_t>(at)] = Out().i32(kFilm).data;
         // The portraits of the battles' pages, by person: a picture that there is.
         for (const auto& [table, count] : {std::pair{0x769404, 15}, std::pair{0x7a5ac8, 14}, std::pair{0x7a5ed8, 14}, std::pair{0x7a5f10, 14}})
             for (int i = 0; i < count; ++i) exe[static_cast<uint64_t>(table + 4 * i)] = Out().i32(700).data;

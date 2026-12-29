@@ -504,7 +504,7 @@ void Second::flees() {
     Figure& a = me();
     play(frames);
     if (a.count == 0) {
-        f.host.playAtOnce(0);
+        f.host.playAtOnce(0x314e0);  // 0x5b28d5
         f.score(1, 5);
         f.score(3, 5);
         f.score(5, 5);

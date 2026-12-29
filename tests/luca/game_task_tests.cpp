@@ -295,8 +295,8 @@ void fullQuakeTest() {
     CHECK_EQ(zoom.quake, 0.0f);  // (as often again while it dies away: 0x4856b3)
 }
 
-// The batting practice: left for the title, begun again, its device lost, its language changed, its menu opened and closed. (The made-up
-// exe has none of the films the figures show later on, so it isn't played to its end here.)
+// The batting practice: left for the title, begun again, its device lost, its language changed, its menu opened and closed, and
+// played to its end.
 void practice() {
     MadeGame game(LucaGame::LittleBusters);
     game.tables["_task"] = Out().nul("task::PtParameterUp").data;  // with it the game's own tasks are numbered, and end with the story
@@ -344,6 +344,13 @@ void practice() {
     CHECK(play.open(*task));
     CHECK(play.toTitle());
     CHECK(noOtherFaults(play, "the practice, left again"));
+
+    // Played to its end: the story goes on after it.
+    begins();
+    int turns = 0;
+    for (; turns < 4000 && play.open(*task); ++turns) play.press(Key::Decide), play.frames(6);
+    CHECK(!play.open(*task));
+    CHECK(noOtherFaults(play, "the practice, played"));
 }
 
 }  // namespace

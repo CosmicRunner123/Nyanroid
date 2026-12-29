@@ -187,7 +187,7 @@ private:
     bool byKeys_ = false;                               // +0x12c8
     bool snaps_ = false;                                // +0x5fc0
 
-    std::array<int, 256> loops_{};                      // +0x5ad0: channel + 1
+    std::array<int, 256> loops_{};                      // +0x5ad0: 1 and 2 on the channel before it, 0x594bd0
 };
 
 }  // namespace nyan::luca
