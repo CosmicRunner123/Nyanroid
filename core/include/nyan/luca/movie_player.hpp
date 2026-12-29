@@ -65,6 +65,7 @@ public:
 
     const MovieInfo& info() const { return info_; }
 
+    // Kanon.exe's ring for a film has 60 (0x1402d1eb1, made in 0x1402a79c0): 59 ahead. Fewer here, for the memory.
     static constexpr int kAhead = 10;
 
     enum class Next { Picture, NotYet, End };
