@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,10 @@ public:
     // One frame at the bank's position; reads the dif sources from the player and sets its offsets.
     // `active` false (E-mote motion or inertia off) puts every spring at rest.
     void step(float x, float y, EmotePlayer& player, bool active);
+
+    // Smooth motion: the springs' variables, all or those an expression input among `sources` drives.
+    void variables(std::set<std::string>& out) const;
+    void variables(const std::set<std::string>& sources, std::set<std::string>& out) const;
 
 private:
     using Material = EmoteProfiles::Resolved::Material;

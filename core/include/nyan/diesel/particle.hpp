@@ -63,6 +63,9 @@ struct ParticleBatch {
     int32_t blendMode = 0;        // sprite.blend_mode (the batch's pipeline: 0x47ab20)
     int32_t colorMode = 0;        // sprite.color.culc_mode: 0 multiply, 1 add, 2 subtract
     std::vector<ParticleVertex> vertices;
+    // Smooth motion only: whose quad each four vertices are (the particle, and which of its lives), so
+    // that a picture between two frames moves each particle to its own next place (between.hpp).
+    std::vector<uint64_t> ids;
 };
 
 // One particle system (Diesel::CParticle, 0x6444 bytes; built by 0x476420 and 0x4776b0) as SQParticle
@@ -155,8 +158,9 @@ public:
     // The draw (0x478930, 0x478e30, then each particle's 0x4b6630 and 0x4b6d30; 0x478c80 begins and
     // ends the textures' batches in the order of the pool, +0x2088): one batch per texture of the
     // pool that has particles; none when not visible or faded out. `targetW` x `targetH` is what the
-    // system draws on (its aspect).
-    std::vector<std::shared_ptr<ParticleBatch>> buildBatches(int targetW, int targetH);
+    // system draws on (its aspect). `peek` (smooth motion's preview): nothing is written, the emitter's
+    // offset a particle takes when it first draws is only worked out.
+    std::vector<std::shared_ptr<ParticleBatch>> buildBatches(int targetW, int targetH, bool peek = false);
     // The first of them (a system of one texture has only that one), or null.
     std::shared_ptr<ParticleBatch> build(int targetW, int targetH);
     // The textures particles pick from (+0x2088, made by 0x4776b0), by their index in the file's list.

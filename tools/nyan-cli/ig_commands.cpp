@@ -1,6 +1,7 @@
 // nyan-cli's Innocent Grey (Flowers) commands: archives, pictures, sounds and movies.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -12,8 +13,11 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "commands.hpp"
@@ -28,6 +32,7 @@
 #include "nyan/ig/save_store.hpp"
 #include "nyan/ig/screens.hpp"
 #include "nyan/ig/script.hpp"
+#include "nyan/ig/smooth.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/media/mpeg_video.hpp"
 #include "stb_image_write.h"
@@ -1097,15 +1102,249 @@ struct ScriptRun {
     Diagnostics diag;
 };
 
+// NYAN_IG_MOTION=1 (playall): of the frames where something visible moves, fades or changes on the way to the real next
+// one, how many show it moving with smooth motion, and why the others do not. Each change of a frame is counted once
+// under "what-why": what is move, fade (one picture, another place or alpha), come, go, swap (another picture in its
+// place), cell (another part of a sheet), text, movie and trans (the transition's snapshot); why is smooth (.whole: by
+// whole pixels only), off (mixed, but not towards where the real frame has it), blind (the look ahead did not see it
+// come: the script's or the input's; .first from rest, .again of something already moving), jump (too large a step to be
+// motion), refused (small enough, and foreseen), none (nothing was foreseen for the frame) or held (what is held on
+// purpose); then the game's state. NYAN_IG_MOTION_LOG=<part of a kind> prints each such change.
+struct MotionCount {
+    FramePreview preview;
+    Frame was, ahead;
+    BetweenPlan plan;
+    bool have = false, foreseen = false;
+    std::unordered_set<std::string> movedLast;  // the pictures that moved in the step before
+    uint64_t frames = 0, changing = 0, covered = 0, partly = 0;
+    double previewUs = 0;
+    std::map<std::string, uint64_t> why;
+    double errorSum = 0, errorMost = 0;  // of the smooth ones: the mix's end off the real frame, a share of the step
+    uint64_t errors = 0;
+    // How even the noted motions are, by the notes the mixes are made of: a motion's steps of two frames in a row, their
+    // difference over their mean (`uneven`, a sum over `steps`), and `stalls`, a frame of standing still between two of
+    // moving. 0: the transitions' alpha, 1: places.
+    struct Even {
+        uint64_t steps = 0, stalls = 0;
+        double uneven = 0;
+        void step(std::array<double, 2>& last, double now) {
+            if (last[1] >= 0 && now > 0) {
+                if (last[1] > 0) ++steps, uneven += std::abs(now - last[1]) / (0.5 * (now + last[1]));
+                else if (last[0] > 0) ++stalls;
+            }
+            last = {last[1], now};
+        }
+    };
+    std::array<Even, 2> even;
+    std::array<double, 2> transLast{-1, -1};
+    struct Going {
+        Pose at;
+        std::array<double, 2> last{-1, -1};
+    };
+    std::unordered_map<uint64_t, Going> going;
+
+    void evenness(const Frame& now) {
+        if (now.transition && was.transition && !now.dropSnapshot)
+            even[0].step(transLast, was.transitionFine - now.transitionFine);
+        else
+            transLast = {-1, -1};
+        std::unordered_map<uint64_t, Going> next;
+        for (const DrawOp& op : now.ops) {
+            if (op.track.key == 0 || !seen(op)) continue;
+            Going g{poseOf(op)};
+            if (const auto it = going.find(op.track.key); it != going.end()) {
+                const Pose &a = it->second.at, &b = g.at;
+                g.last = it->second.last;
+                even[1].step(g.last, std::max({std::fabs(a.dx - b.dx), std::fabs(a.dy - b.dy), std::fabs(a.dw - b.dw),
+                                               std::fabs(a.dh - b.dh), std::fabs(a.sx - b.sx), std::fabs(a.sy - b.sy)}));
+            }
+            next[op.track.key] = g;
+        }
+        going = std::move(next);
+    }
+
+    static bool sameLook(const LayerSource& a, const LayerSource& b) {
+        return a.kind == b.kind && a.path == b.path && a.fill == b.fill && a.text == b.text && a.movie == b.movie &&
+               a.capture == b.capture && a.pixels == b.pixels && a.width == b.width && a.height == b.height;
+    }
+    static std::string name(const DrawOp& op) {
+        return std::to_string(static_cast<int>(op.source.kind)) + op.source.path + "/" +
+               std::to_string(op.source.fill) + "/" + std::to_string(op.sw) + "x" + std::to_string(op.sh);
+    }
+    static int place(const DrawOp& a, const DrawOp& b) {
+        return std::max({std::abs(a.dx - b.dx), std::abs(a.dy - b.dy), std::abs(a.dw - b.dw), std::abs(a.dh - b.dh)});
+    }
+    static int part(const DrawOp& a, const DrawOp& b) {
+        return std::max({std::abs(a.sx - b.sx), std::abs(a.sy - b.sy), std::abs(a.sw - b.sw), std::abs(a.sh - b.sh)});
+    }
+    static bool seen(const DrawOp& op) { return op.source.kind != LayerSource::Kind::None && op.alpha > 0; }
+    // The draw of `list` that is `op` in the other frame: the nearest one of its picture that no other has taken.
+    static const DrawOp* same(const DrawOp& op, const std::vector<DrawOp>& list, std::vector<char>& taken) {
+        size_t best = list.size();
+        int least = INT32_MAX;
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (taken[i] || !sameLook(op.source, list[i].source)) continue;
+            const int d = place(op, list[i]) + 4 * part(op, list[i]);
+            if (d < least) least = d, best = i;
+        }
+        if (best == list.size()) return nullptr;
+        taken[best] = 1;
+        return &list[best];
+    }
+
+    // After a frame of `g` and its clock's tick.
+    void frame(Game& g) {
+        const Frame& now = g.frame();
+        ++frames;
+        if (have) compare(now, g.state());
+        if (have) evenness(now);
+        was = now;
+        have = true;
+        const auto t = std::chrono::steady_clock::now();
+        const Frame* next = g.frameOpen() ? nullptr : preview.next(g);
+        foreseen = next != nullptr;
+        plan = next ? planBetween(g.frame(), *next) : BetweenPlan{};
+        previewUs += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count();
+        if (next) ahead = *next;
+    }
+
+    void compare(const Frame& now, uint8_t state) {
+        std::set<std::string> kinds;
+        std::unordered_set<std::string> moved;
+        char where[8];
+        std::snprintf(where, sizeof where, "@%02x", state);
+        if (now.transition && was.captureSnapshot) {
+            kinds.insert(std::string("trans-") + (plan.begins ? "smooth" : foreseen ? "blind" : "none"));
+        } else if (now.transition) {
+            if (now.transitionFine != was.transitionFine)
+                kinds.insert(std::string("trans-") + (plan.transition ? "smooth" : foreseen ? "blind" : "none"));
+        }
+        if (now.transition && was.captureSnapshot) {
+            // Another scene under the snapshot: the snapshot is all of the picture that moves.
+        } else {
+            std::vector<char> taken(now.ops.size(), 0), takenAhead(ahead.ops.size(), 0);
+            std::vector<const DrawOp*> gone;
+            for (size_t i = 0; i < was.ops.size(); ++i) {
+                const DrawOp& a = was.ops[i];
+                const DrawOp* b = same(a, now.ops, taken);
+                const DrawOp* q = foreseen ? same(a, ahead.ops, takenAhead) : nullptr;
+                if (!b) {
+                    if (seen(a)) gone.push_back(&a);
+                    continue;
+                }
+                if (!seen(a) && !seen(*b)) continue;
+                if (a.source.kind == LayerSource::Kind::Movie) kinds.insert("movie-held");
+                const int m = place(a, *b), s = part(a, *b), f = std::abs(int{a.alpha} - int{b->alpha});
+                if (m == 0 && s == 0 && f == 0) continue;
+                const std::string what = m || (s && s <= 12) ? "move" : s ? "cell" : "fade";
+                const std::string id = name(a);
+                std::string w;
+                const auto item =
+                    std::find_if(plan.items.begin(), plan.items.end(), [&](const auto& it) { return it.op == i; });
+                if (what == "cell") {
+                    w = "held";
+                } else if (item != plan.items.end()) {
+                    const Pose &p = item->to, r = poseOf(*b), z = item->from;
+                    const auto far = [](const Pose& x, const Pose& y) {
+                        return std::max({std::fabs(x.dx - y.dx), std::fabs(x.dy - y.dy), std::fabs(x.dw - y.dw),
+                                         std::fabs(x.dh - y.dh), std::fabs(x.sx - y.sx), std::fabs(x.sy - y.sy), std::fabs(x.alpha - y.alpha)});
+                    };
+                    const double step = far(z, r), off = far(p, r);
+                    w = off > 1.01 && off > 0.25 * step ? "off" : "smooth";
+                    if (w == "smooth" && step > 0) {
+                        errorSum += off / step, ++errors;
+                        errorMost = std::max(errorMost, off / step);
+                    }
+                    moved.insert(id);
+                } else if (!foreseen) {
+                    w = "none";
+                } else if (!q || (place(a, *q) == 0 && part(a, *q) == 0 && a.alpha == q->alpha)) {
+                    w = m > 32 || s > 12 || f > 48 ? "blindjump" : movedLast.count(id) ? "blind.again" : "blind.first";
+                    moved.insert(id);
+                } else {
+                    w = m > 32 || s > 12 || f > 48 ? "jump" : "refused";
+                    moved.insert(id);
+                }
+                if (what == "move" && w == "smooth" && !a.track.pose) w += ".whole";  // (by whole pixels only)
+                kinds.insert(what + "-" + w + where);
+                static const char* log = std::getenv("NYAN_IG_MOTION_LOG");
+                const std::string kind = what + "-" + w + where;
+                if (log && kind.find(log) != std::string::npos)
+                    std::printf("=. %s %s step %d part %d alpha %d->%d ahead %d\n", kind.c_str(), name(a).c_str(), m, s,
+                                a.alpha, b->alpha, q ? q->alpha : -1);
+            }
+            for (size_t j = 0; j < now.ops.size(); ++j) {
+                const DrawOp& b = now.ops[j];
+                if (taken[j] || !seen(b)) continue;
+                const auto it = std::find_if(gone.begin(), gone.end(), [&](const DrawOp* a) {
+                    return a && a->source.kind == b.source.kind && place(*a, b) == 0;
+                });
+                if (it != gone.end()) {
+                    *it = nullptr;
+                    const bool text = b.source.kind == LayerSource::Kind::Text;
+                    kinds.insert((text ? "text-held" : "swap-held") + std::string(where));
+                    continue;
+                }
+                const auto look = [&](const DrawOp& op) { return sameLook(op.source, b.source); };
+                const bool smooth = std::any_of(plan.entering.begin(), plan.entering.end(),
+                                                [&](const auto& e) { return look(e.op); });
+                const bool faint = b.alpha <= 48;
+                const bool known = foreseen && std::any_of(ahead.ops.begin(), ahead.ops.end(), look);
+                kinds.insert("come-" + std::string(smooth ? "smooth" : !faint ? "held" : known ? "refused" : "blind") + where);
+            }
+            for (const DrawOp* a : gone) {
+                if (!a) continue;
+                const size_t i = static_cast<size_t>(a - was.ops.data());
+                const bool smooth =
+                    std::any_of(plan.items.begin(), plan.items.end(), [&](const auto& it) { return it.op == i; });
+                kinds.insert("go-" + std::string(smooth ? "smooth" : a->alpha > 48 ? "held" : "blind") + where);
+            }
+        }
+        bool any = false, all = true;
+        for (const std::string& k : kinds) {
+            ++why[k];
+            const bool motion = k.compare(0, 4, "move") == 0 || k.compare(0, 4, "fade") == 0 || k.compare(0, 5, "trans") == 0;
+            if (!motion) continue;
+            any = true;
+            all = all && k.find("-smooth") != std::string::npos;
+        }
+        if (any) ++changing, ++(all ? covered : partly);
+        movedLast = std::move(moved);
+    }
+
+    void add(const MotionCount& o) {
+        frames += o.frames, changing += o.changing, covered += o.covered, partly += o.partly, previewUs += o.previewUs;
+        errorSum += o.errorSum, errors += o.errors, errorMost = std::max(errorMost, o.errorMost);
+        for (const auto& [k, n] : o.why) why[k] += n;
+        for (size_t i = 0; i < even.size(); ++i)
+            even[i].steps += o.even[i].steps, even[i].stalls += o.even[i].stalls, even[i].uneven += o.even[i].uneven;
+    }
+    void print() const {
+        std::printf("== motion: %llu frames, %llu with motion: %llu all of it smooth, %llu not (look ahead %.1f us a frame; the smooth "
+                    "steps end %.2f %% off the real frame, %.0f %% at most)\n",
+                    static_cast<unsigned long long>(frames), static_cast<unsigned long long>(changing),
+                    static_cast<unsigned long long>(covered), static_cast<unsigned long long>(partly),
+                    frames ? previewUs / static_cast<double>(frames) : 0, errors ? 100 * errorSum / static_cast<double>(errors) : 0,
+                    100 * errorMost);
+        for (size_t i = 0; i < even.size(); ++i)
+            std::printf("==   %s: %llu steps, %.2f %% from the one before on average, %llu stalls between two\n", i ? "places" : "transitions",
+                        static_cast<unsigned long long>(even[i].steps),
+                        even[i].steps ? 100 * even[i].uneven / static_cast<double>(even[i].steps) : 0,
+                        static_cast<unsigned long long>(even[i].stalls));
+        for (const auto& [k, n] : why) std::printf("==   %-28s %llu\n", k.c_str(), static_cast<unsigned long long>(n));
+    }
+};
+
 // The driver's input for one frame: the left button pressed on even frames and let go on odd ones;
 // in a choice, the first option clicked. The driver plays no movies: a movie ends as soon as it starts
 // (the front end's decoder reports the end through movieFinished).
-void driveInput(Game& g, uint64_t frame) {
+// `every` other than 2: a click once in so many frames, as a player reads.
+void driveInput(Game& g, uint64_t frame, uint64_t every = 2) {
     if (g.misc.moviePlaying()) g.misc.movieFinished(g);
     int x = 640, y = 360;
     if (g.state() == states::Choice) g.choice.firstOptionCentre(g, x, y);
     g.mouseMove(x, y);
-    g.mouseButtons(frame % 2 == 0 ? 1u : 0u, x, y);
+    g.mouseButtons(frame % every == 0 ? 1u : 0u, x, y);
 }
 
 // Whether Game::initialize left the game to start a script in: not when it ended the start (a crash), hung, or
@@ -1114,7 +1353,8 @@ bool startable(Game& g) { return g.diagnostics().errors.empty() && !g.crashed() 
 
 // Runs one script from its first instruction until it hands over (loads another script, ends the
 // route, halts) or makes no progress, on the virtual clock: the same course on every run.
-ScriptRun runScript(const std::shared_ptr<GameFiles>& files, const std::string& name, uint64_t maxFrames) {
+ScriptRun runScript(const std::shared_ptr<GameFiles>& files, const std::string& name, uint64_t maxFrames,
+                    MotionCount* motion = nullptr) {
     ScriptRun r;
     r.name = name;
     Game g(files);
@@ -1126,10 +1366,14 @@ ScriptRun runScript(const std::shared_ptr<GameFiles>& files, const std::string& 
     uint8_t lastState = g.state();
     uint64_t still = 0;
     const uint64_t stuckAfter = 30000;  // frames with no new pc and no new state: over 9 minutes of play
+    // NYAN_IG_CLICK=N (with NYAN_IG_MOTION): a click every N frames.
+    const char* click = motion ? std::getenv("NYAN_IG_CLICK") : nullptr;
+    const uint64_t every = click ? std::max(2ull, std::strtoull(click, nullptr, 10)) : 2;
     for (uint64_t f = 0;; ++f) {
-        driveInput(g, f);
+        driveInput(g, f, every);
         g.updateFrame();
         if (!g.frameOpen()) g.clock().tick();  // a long frame's slice is no new frame
+        if (motion && !g.frameOpen()) motion->frame(g);
         r.frames = f + 1;
         const Interpreter& in = g.interp();
         if (!g.diagnostics().errors.empty()) {
@@ -1191,10 +1435,19 @@ int cmdPlayAll(const std::string& dir, const std::string& only, unsigned threads
     if (names.empty()) fail("no script " + only);
     std::vector<ScriptRun> runs(names.size());
     std::atomic<size_t> next{0};
+    const bool countMotion = std::getenv("NYAN_IG_MOTION") != nullptr;
+    MotionCount allMotion;
+    std::mutex motionLock;
     auto worker = [&] {
         for (size_t i; (i = next.fetch_add(1)) < names.size();) {
             try {
-                runs[i] = runScript(files, names[i], 3000000);
+                std::unique_ptr<MotionCount> motion;
+                if (countMotion) motion = std::make_unique<MotionCount>();
+                runs[i] = runScript(files, names[i], 3000000, motion.get());
+                if (motion) {
+                    const std::lock_guard lock(motionLock);
+                    allMotion.add(*motion);
+                }
             } catch (const std::exception& e) {
                 runs[i].name = names[i];
                 runs[i].outcome = Outcome::Error;
@@ -1226,6 +1479,7 @@ int cmdPlayAll(const std::string& dir, const std::string& only, unsigned threads
         }
         for (const auto& m : r.diag.missingAssets) ++missing[m];
     }
+    if (countMotion) allMotion.print();
     std::printf("Ran %zu scripts, %zu stuck, %zu errors\n", runs.size(), stuck, errors);
     for (size_t i = 0; i < errorLines.size() && i < 60; ++i) std::printf("  %s\n", errorLines[i].c_str());
     std::printf("\nUnhandled opcodes (%zu kinds; scripts, times):\n", unhandled.size());

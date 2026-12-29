@@ -6,6 +6,7 @@
 #include <optional>
 #include <utility>
 
+#include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/mersenne_twister.hpp"
 
 namespace nyan::cs2 {
@@ -222,7 +223,7 @@ void afterCrop(AfterDraw& d, bool columns, float from, float to) {
 }  // namespace
 
 bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const AfterSnap& cur, const AfterSnap& next,
-               float w, float h, AfterDraw& out) {
+               float w, float h, AfterDraw& out, std::optional<float> way) {
     const int32_t n = a.steps();
     if (k < 1 || k > n) return false;
     out = AfterDraw{};
@@ -243,7 +244,7 @@ bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const Afte
         s.scaleX = afterLerp(cur.scaleX, a.scaleX, k, n);
         s.scaleY = afterLerp(cur.scaleY, a.scaleY, k, n);
         if (a.mode == 1 && k % 2 == 0) break;  // mode 1's snapshots on the interval
-        afterTurn(s, afterAngle(next, prev));
+        afterTurn(s, way.value_or(afterAngle(next, prev)));
         float d = afterDistance(next, prev);
         if (a.mode == 2) d *= 0.5f;  // 0x4e9008: times 0.5 (0x967afc)
         s.scaleX = (w + d) / w;
@@ -254,7 +255,7 @@ bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const Afte
         const bool columns = a.mode == 5;
         const AfterSplit sp = afterSplit(columns ? w : h);
         const float head = static_cast<float>(sp.head), strip = static_cast<float>(sp.strip);
-        afterTurn(s, afterAngle(cur, prev) - kAfterHalfPi);
+        afterTurn(s, way.value_or(afterAngle(cur, prev)) - kAfterHalfPi);
         s.scaleX = afterLerp(cur.scaleX, a.scaleX, k, n);
         s.scaleY = afterLerp(cur.scaleY, a.scaleY, k, n);
         if (k < n) {
@@ -277,13 +278,22 @@ bool afterCopy(const AfterImage& a, int32_t k, const AfterSnap& prev, const Afte
     return true;
 }
 
-AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h) {
+std::optional<float> afterWay(const AfterSnap& to, const AfterSnap& from, const AfterSnap& nextTo, const AfterSnap& nextFrom, float part) {
+    const float way = afterAngle(to, from);
+    auto stands = [](const AfterSnap& p, const AfterSnap& q) { return p.x == q.x && p.y == q.y; };
+    if (stands(to, from) || stands(nextTo, nextFrom)) return way;
+    const float bend = std::remainder(afterAngle(nextTo, nextFrom) - way, 2 * kPi);
+    if (std::fabs(bend) > kPi / 6) return std::nullopt;
+    return way + bend * part;
+}
+
+AfterDraw afterHead(const AfterImage& a, const AfterSnap& s0, const AfterSnap& s1, float w, float h, std::optional<float> way) {
     AfterDraw out;
     out.xf = s0;
     if (!a.splits()) return out;
     const bool columns = a.mode == 5;
     const AfterSplit sp = afterSplit(columns ? w : h);
-    afterTurn(out.xf, afterAngle(s1, s0) - kAfterHalfPi);
+    afterTurn(out.xf, way.value_or(afterAngle(s1, s0)) - kAfterHalfPi);
     afterCrop(out, columns, 0, static_cast<float>(sp.head));
     return out;
 }
@@ -302,15 +312,40 @@ float defaultDepth(Layer layer, int32_t i, int32_t mplFaceFrom) {
     return 0;
 }
 
-float Motion::phase(uint64_t now) const {
-    if (now <= start || period == 0) return 0;
-    uint64_t t = now - start;
+float Tween::at(Moment m) const {
+    if (m.part <= 0 || !moves(m.frame)) return static_cast<float>(value(m.frame));
+    auto curve = [&](float t) { return ease == 4 ? 1 - std::fabs(2 * t - 1) : easeCurve(t, ease); };
+    const float k = static_cast<float>(m.frame - start), n = static_cast<float>(frames);
+    // (There and back: the way between the two frames' own places, so that no frame's peak is passed.)
+    const float c = ease == 4 ? curve(k / n) + (curve((k + 1) / n) - curve(k / n)) * m.part : curve((k + m.part) / n);
+    return static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * c;
+}
+
+float Motion::phase(Moment m) const {
+    // (In time a loop is taken round by its whole frames: between the last of them and the first it runs
+    // on to its end.)
+    if (m.frame < start || period == 0 || (m.frame == start && m.part <= 0)) return 0;
+    uint64_t t = m.frame - start;
     if (loop) t %= period;
     else if (t >= period) return 1;
+    // A motion of one frame is a jump.
+    if (m.part > 0 && period > 1) return (static_cast<float>(t) + m.part) / static_cast<float>(period);
     return static_cast<float>(t) / static_cast<float>(period);
 }
 
-MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
+namespace {
+// A wave between two frames is on the way from the one's value to the other's: a jolt whose
+// swings take about a frame would otherwise show its peaks, which the game never does.
+template <class Wave>
+float swing(float part, const Wave& wave) {
+    const float w = wave(uint64_t{0});
+    return part > 0 ? w + (wave(uint64_t{1}) - w) * part : w;
+}
+}  // namespace
+
+MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
+    const uint64_t now = moment.frame;
+    const float part = moment.part;
     MotionState s;
     for (const Motion& m : motions) {
         if (m.kind == Motion::Kind::None) continue;
@@ -325,7 +360,7 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
         }
         // Finished one-shot motions hold their end state (phase clamps to 1): a 0->90 degree
         // arc leaves the object raised, while full arcs and shakes end back at zero offset.
-        float p = m.phase(now);
+        float p = m.phase(moment);
         switch (m.kind) {
         case Motion::Kind::Move:
             s.hasPos = true;
@@ -344,7 +379,8 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
         case Motion::Kind::ScaleCos: {
             // One full cosine cycle per period: from -> to -> from. Paired planes started half a
             // path apart (Fruit's highway lamp posts) then match in size at the same screen spot.
-            float k = (1.0f - std::cos(2.0f * kPi * p)) / 2.0f;
+            // (Between frames from the one's size to the other's: a cycle of a few frames has no peak there.)
+            const float k = swing(part, [&](uint64_t on) { return (1.0f - std::cos(2.0f * kPi * m.phase(now + on))) / 2.0f; });
             s.scaleX *= (m.a[0] + (m.a[2] - m.a[0]) * k) / 100.0f;
             s.scaleY *= (m.a[1] + (m.a[3] - m.a[1]) * k) / 100.0f;
             break;
@@ -355,7 +391,8 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             auto turn = [&](float signedPeriod) {
                 float period = std::fabs(signedPeriod);
                 if (period < 1) return 0.0f;
-                float t = std::fmod(static_cast<float>(now - m.start), period);
+                // (Turned by more than 30 degrees a frame it is a flicker, not a turn: held.)
+                float t = std::fmod(static_cast<float>(now - m.start) + (period >= 12 ? part : 0.0f), period);
                 return 360.0f * t / period * (signedPeriod < 0 ? -1.0f : 1.0f);
             };
             s.rotation += turn(m.a[0]);
@@ -370,8 +407,10 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             // sway (mcShake.kcs: t = time mod (frames + hold), the wave while t < frames).
             const float cycle = static_cast<float>(m.period);
             const float frames = std::max(1.0f, cycle - m.a[3]);
-            const float t = p * cycle;
-            float w = m.a[2] > 0 && t < frames ? triangle(t, 2.0f * frames / m.a[2]) : 0.0f;
+            const float w = swing(part, [&](uint64_t on) {
+                const float t = m.phase(now + on) * cycle;
+                return m.a[2] > 0 && t < frames ? triangle(t, 2.0f * frames / m.a[2]) : 0.0f;
+            });
             s.dx += m.a[0] * w;
             s.dy += m.a[1] * w;
             s.dz += m.a[4] * w;
@@ -427,6 +466,12 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
                 if (m.loop && xs.size() >= 3) {
                     float lapEnd = xs[xs.size() - 2], period = xs[(xs.size() - 1) / 2];
                     if (period > 0 && tf >= std::floor(lapEnd)) tf = std::fmod(tf, period) + period;
+                }
+                if (part > 0 && now >= m.start) {
+                    // (To a point given one frame, or none, it jumps.)
+                    size_t next = 1;
+                    while (next < xs.size() && xs[next] <= tf) ++next;
+                    if (next < xs.size() && xs[next] - xs[next - 1] > 1) tf += part;
                 }
                 if (m.a[3] == 2) {
                     // motSpline_r / mcSpline_r: the angle (degrees from where the object was) on
@@ -494,14 +539,16 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             // motPend runs `period` frames and then ends; mcPend repeats.
             uint64_t t = now - m.start;
             if (!m.loop && t >= m.period) break;
-            float tm = static_cast<float>(m.loop ? t % static_cast<uint64_t>(std::max(1.0f, m.a[0])) : t);
-            s.rotation += std::sin(triangle(tm, m.a[0]) * kPi / 2) * m.a[1];
+            const float w = swing(part, [&](uint64_t on) {
+                return triangle(static_cast<float>(m.loop ? (t + on) % static_cast<uint64_t>(std::max(1.0f, m.a[0])) : t + on), m.a[0]);
+            });
+            s.rotation += std::sin(w * kPi / 2) * m.a[1];
             break;
         }
         case Motion::Kind::ScaleSaw: {
             auto saw = [&](float from, float to, float len) {
                 uint64_t cycle = static_cast<uint64_t>(std::max(1.0f, len));
-                float t = static_cast<float>((now - m.start) % cycle);
+                float t = static_cast<float>((now - m.start) % cycle) + (cycle > 1 ? part : 0.0f);
                 return (from + (to - from) * t / static_cast<float>(cycle)) / 100.0f;
             };
             s.setScaleX = saw(m.a[0], m.a[2], m.a[4]);
@@ -512,8 +559,11 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             // mcFade: t = elapsed mod (P + hold); k = |triangle(t, 2P)| (0 -> 1 -> 0 over P) while
             // t < P, else 0; opacity round(from + (to - from) k), clamped.
             uint64_t cycle = static_cast<uint64_t>(std::max<uint32_t>(1, m.period)) + static_cast<uint64_t>(std::max(0.0f, m.a[2]));
-            uint64_t ti = (now - m.start) % cycle;
-            float k = ti < m.period ? std::fabs(triangle(static_cast<float>(ti), 2.0f * static_cast<float>(m.period))) : 0.0f;
+            const float k = swing(part, [&](uint64_t on) {
+                const uint64_t ti = (now + on - m.start) % cycle;
+                return ti < m.period ? std::fabs(triangle(static_cast<float>(ti), 2.0f * static_cast<float>(m.period))) : 0.0f;
+            });
+            s.fineAlpha = std::clamp(m.a[0] + (m.a[1] - m.a[0]) * k, 0.0f, 255.0f);
             s.setAlpha = std::clamp(static_cast<int32_t>(std::lround(m.a[0] + (m.a[1] - m.a[0]) * k)), 0, 255);
             break;
         }
@@ -535,8 +585,10 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             // mcCFade (mot.int): t = elapsed mod P; k = |triangle(t, 2P)|; each byte of the
             // object's colour (blue, green, red, alpha) round(from + (to - from) k), clamped. The
             // alpha byte is the opacity mcFade and pAlpha write.
-            const uint64_t ti = (now - m.start) % std::max<uint64_t>(1, m.period);
-            const float k = std::fabs(triangle(static_cast<float>(ti), 2.0f * static_cast<float>(m.period)));
+            const float k = swing(part, [&](uint64_t on) {
+                const uint64_t ti = (now + on - m.start) % std::max<uint64_t>(1, m.period);
+                return std::fabs(triangle(static_cast<float>(ti), 2.0f * static_cast<float>(m.period)));
+            });
             uint32_t c = 0;
             for (size_t b = 0; b < 4 && b < m.keys.size(); ++b) {
                 const auto& ch = m.keys[b];
@@ -546,12 +598,67 @@ MotionState evaluate(const std::vector<Motion>& motions, uint64_t now) {
             s.hasColor = true;
             s.color = c;
             s.setAlpha = static_cast<int32_t>(c >> 24);
+            s.fineAlpha = m.keys.size() > 3 ? std::clamp(m.keys[3][0] + (m.keys[3][1] - m.keys[3][0]) * k, 0.0f, 255.0f) : 0.0f;
             break;
         }
         case Motion::Kind::None: break;
         }
     }
     return s;
+}
+
+namespace {
+// Whether a motion moves the object on the way from this frame to the next. `turns`: it is drawn with
+// its motions' turns and scales (a plane, an E-mote bank; an image slot's picture is not).
+bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
+    if (frame < m.start || !m.active(frame)) return false;
+    switch (m.kind) {
+    case Motion::Kind::None:
+    case Motion::Kind::Disp: return false;
+    case Motion::Kind::Path: return m.a[0] != 0 && (turns || m.a[3] == 0);  // (a quake only jumps)
+    case Motion::Kind::ScaleCos:
+    case Motion::Kind::ScaleSaw:
+    case Motion::Kind::AddScale:
+    case Motion::Kind::Settle:
+    case Motion::Kind::Pendulum: return turns;
+    case Motion::Kind::Rotate:
+        return turns && std::any_of(m.a, m.a + 3, [](float period) { return std::fabs(period) >= 12; });
+    default: return true;
+    }
+}
+}  // namespace
+
+bool moves(const Stage& stage, uint64_t frame) {
+    const Transition& tr = stage.transition;
+    if (tr.active(frame) && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic) return true;
+    auto any = [&](const auto& object, uint64_t at, bool turns) {
+        return object.x.moves(at) || object.y.moves(at) || object.alpha.moves(at) ||
+               std::any_of(object.motions.begin(), object.motions.end(), [&](const Motion& m) { return motionMoves(m, at, turns); });
+    };
+    for (const auto& [n, p] : stage.planes) {
+        // (Its images may show through another plane's window, whatever it is itself: they are asked below.)
+        if (n != kCameraPlane && !p.visible && p.motions.empty()) continue;
+        if (any(p, frame, true) || (p.raster && p.wave.dir >= 0 && !p.shape.empty())) return true;
+        // The afterimages of a plane that stands go on to where it is.
+        for (int32_t k = p.after.count > 0 ? p.after.steps() : 0; k > 0; --k) {
+            const auto back = static_cast<uint64_t>(k);
+            if (frame >= back && any(p, frame - back, true)) return true;
+        }
+    }
+    for (size_t l = 0; l < stage.layers.size(); ++l) {
+        const bool bank = l == static_cast<size_t>(Layer::Mpl);
+        for (const auto& [i, img] : stage.layers[l]) {
+            if (!img.visible && img.motions.empty()) continue;
+            if (any(img, frame, bank)) return true;
+            if (!bank) continue;
+            if (img.scaleX.moves(frame) || img.scaleY.moves(frame) || img.emoteFading(frame)) return true;
+            // The pose, where it was foreseen (ScenePlayer::foreseeEmotes).
+            const EmoteAhead* way = img.emotePlayer ? img.emotePlayer->ahead(frame) : nullptr;
+            if (way && way->moves) return true;
+        }
+    }
+    return std::any_of(stage.particles.begin(), stage.particles.end(),
+                       [&](const auto& p) { return p.second.effect && p.second.alpha.moves(frame); });
 }
 
 void setImageMode(StageImage& img, uint8_t mode, bool eachFrame) {

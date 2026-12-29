@@ -73,9 +73,13 @@ public:
     // snapshot taken or let go, GetFrameImage's capture) runs once per serial; drawing the same serial again
     // only redraws it.
     void execute(const ig::Frame& frame, uint64_t serial);
+    // What comes before frame `serial`'s first draw, once per serial: the snapshot a transition is done with goes, and
+    // the frame's pictures are on the GPU. execute() does it; smooth motion does it alone when only drawBetween draws
+    // the frame.
+    void prepare(const ig::Frame& frame, uint64_t serial);
     // The serial last executed (none yet: UINT64_MAX).
     uint64_t executed() const { return executed_; }
-    // Smooth motion: the picture `f` of the way (0..1) from `frame`, the one last executed, to the next one, by `plan`
+    // Smooth motion: the picture `f` of the way (0..1) from `frame`, the one last prepared, to the next one, by `plan`
     // (ig::planBetween), in a buffer of its own; presentBetween shows it as present does the back buffer. It draws
     // what the frame drew, elsewhere, and does none of the frame-end work: the back buffer, the snapshot and the
     // captures stay the frame's.
@@ -142,6 +146,7 @@ private:
     GLuint betweenTex_ = 0, betweenFbo_ = 0;  // drawBetween's (made on first use)
     const ig::Pose* pose_ = nullptr;          // the place the next quads take instead of their op's (drawBetween)
     uint64_t serial_ = 0;  // the serial being drawn
+    uint64_t prepared_ = UINT64_MAX;
     uint64_t executed_ = UINT64_MAX;
     bool dropPending_ = false;
     std::unordered_map<std::string, Picture> pictures_;

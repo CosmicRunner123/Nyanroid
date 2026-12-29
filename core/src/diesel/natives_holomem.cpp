@@ -683,6 +683,22 @@ constexpr int kEdges[12][2] = {{0, 1}, {0, 2}, {2, 3}, {3, 1}, {4, 5}, {4, 6}, {
 // used list (0x529bc0 -> 0x530e10) and the menu (0x52dae0).
 void HoloMemObject::emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) {
     if (!ready || erase != 0) return;
+    // Smooth motion's preview: the view, the light and the cull are the frame's, which the natives read.
+    struct Kept {
+        HoloMemObject* o = nullptr;
+        Mat4 view;
+        V3 light{};
+        std::vector<int32_t> visible;
+        ~Kept() {
+            if (!o) return;
+            o->camView = view, o->lightPosition = light;
+            for (size_t i = 0; i < visible.size(); ++i) o->cubes[o->usedIds[i]].visible = visible[i];
+        }
+    } kept;
+    if (h.previewing) {
+        kept.o = this, kept.view = camView, kept.light = lightPosition;
+        for (int32_t id : usedIds) kept.visible.push_back(cubes[id].visible);
+    }
     setCamera(true);
     setLight();
     cull();
@@ -691,6 +707,7 @@ void HoloMemObject::emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) {
     for (int32_t id : usedIds) {
         HoloCube& c = cubes[id];
         if (!c.visible) continue;
+        const size_t first = out.size();
         const float s = c.scale.now[0];
         // The cube's matrix (+0x3c3): Scaling(scale) x RotationXYZ(rotation) x Translation(position).
         Mat4 rot = rotationXYZ(c.rotation.now);
@@ -775,6 +792,10 @@ void HoloMemObject::emit(ScriptHost::Impl& h, std::vector<DrawItem>& out) {
         // Fitted: the thumbnail's 3D sprite blend (+0x1c(2)) taken as BLEND_MODE 2, add.
         if (c.picture) pictureItem(out, c.thumb, c.picture, q, tc, 2, smoothId);
         else if (c.page < 0) pictureItem(out, names.voidPicture, picture(names.voidPicture), q, tc, 2, smoothId);
+        // Smooth motion's names: the cube and which of its lines or its picture (a line that ends on
+        // itself is left out, and the names after it pair with nothing that looks the same or with a
+        // line of the same cube for that one frame).
+        for (size_t i = first; i < out.size(); ++i) out[i].smoothPart = (static_cast<uint32_t>(id) + 1) << 6 | static_cast<uint32_t>(i - first);
     }
     // The menu (0x52dae0, the pictures as 0x52dc10 draws them into its 256 x 256 target): the
     // background, the lock sign when the cube is locked, then each item's roll-over (alpha 1 while

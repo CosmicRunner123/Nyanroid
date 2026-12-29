@@ -2520,32 +2520,33 @@ bool sameFrame(const SpriteImage::BlurFrame& a, const SpriteImage::BlurFrame& b)
 // alpha the fade's times power (times 1 − its place / their number with `fade`); this frame keeps
 // its own.
 void ScriptHost::Impl::emitBlur(SpriteImage& im, const DrawItem& d, std::vector<DrawItem>& out) {
-    if (previewing) {
-        // Smooth motion's preview: the history is the frames' own; this frame's quad only, held.
-        DrawItem copy = d;
-        copy.smoothHold |= DrawItem::kHoldTrail;
-        out.push_back(std::move(copy));
-        return;
-    }
     auto& b = im.blur;
     SpriteImage::BlurFrame now;
     now.quad = d.quad;
     for (size_t i = 0; i < 4; ++i) now.rgb[i] = {d.color[i][0], d.color[i][1], d.color[i][2]};
-    b.history.push_back(now);
-    if (b.history.size() > blurHistoryLimit(b) && b.history.size() > 1) b.history.pop_front();
-    size_t size = b.history.size();
-    auto pick = blurPicks(b, size, [&b](size_t i, size_t j) { return sameFrame(b.history[i], b.history[j]); });
+    // The history with this frame in it (smooth motion's preview only looks at what it will be).
+    size_t size = b.history.size() + 1, gone = size > blurHistoryLimit(b) && size > 1 ? 1 : 0;
+    size -= gone;
+    if (!previewing) {
+        b.history.push_back(now);
+        if (gone) b.history.pop_front();
+        gone = 0;
+    }
+    auto at = [&](size_t i) -> const SpriteImage::BlurFrame& { return i + gone < b.history.size() ? b.history[i + gone] : now; };
+    auto pick = blurPicks(b, size, [&at](size_t i, size_t j) { return sameFrame(at(i), at(j)); });
     float alpha = im.fade.now[0] * im.fade.power;
     for (size_t i = 0; i < pick.size(); ++i) {
         DrawItem copy = d;
         size_t idx = pick[i];
-        copy.smoothHold |= DrawItem::kHoldTrail;
-        if (idx != size - 1) copy.smoothPart = 0x40000000u + static_cast<uint32_t>(i);  // a ghost: never paired
         if (idx != size - 1) {
+            // Smooth motion: a ghost goes on to where the sprite was a frame later, which is the ghost
+            // of the same age in the next frame.
+            copy.smoothPart = 0x40000000u + static_cast<uint32_t>(size - 1 - idx);
             float a = std::clamp(alpha * blurWeight(b, i, pick.size()), 0.0f, 1.0f);
-            copy.quad = b.history[idx].quad;
+            const auto& ghost = at(idx);
+            copy.quad = ghost.quad;
             for (size_t c = 0; c < 4; ++c) {
-                copy.color[c] = {b.history[idx].rgb[c][0], b.history[idx].rgb[c][1], b.history[idx].rgb[c][2], a};
+                copy.color[c] = {ghost.rgb[c][0], ghost.rgb[c][1], ghost.rgb[c][2], a};
             }
         }
         out.push_back(std::move(copy));
@@ -2716,7 +2717,7 @@ void ScriptHost::Impl::layout() {
                 d.srcX = im->srcX, d.srcY = im->srcY, d.srcW = im->srcW, d.srcH = im->srcH;
                 d.quad = *quad;
                 d.smoothId = obj->smoothId;
-                if (previewEnabled) d.smoothHold = smoothHold(im, previewing);
+                if (previewEnabled) d.smoothHold = smoothHold(im);
                 // The alpha is the fade's (now times power: 0x456400); the corners' colours clamp to 0..1.
                 float alpha = std::clamp(im->fade.now[0] * im->fade.power, 0.0f, 1.0f);
                 for (size_t i = 0; i < 4; ++i) {
@@ -2859,7 +2860,7 @@ void ScriptHost::Impl::layout() {
         for (auto& c : d.color) c = {f.colour ? f.rgb[0] : 1.0f, f.colour ? f.rgb[1] : 1.0f, f.colour ? f.rgb[2] : 1.0f, alpha};
         d.blendMode = 1;
         d.smoothId = ~uint64_t{0};  // the app's own fade sprite
-        if (previewEnabled) d.smoothHold = tweenHold(f.fade, previewing);
+        if (previewEnabled) d.smoothHold = tweenHold(f.fade);
         drawItems.push_back(std::move(d));
     }
 }
@@ -2880,47 +2881,31 @@ void ScriptHost::Impl::buildPreview() {
         }
     } guard(*this);
     layout();
+    scriptMotion.correct(previewItems, drawItems);  // (swapped: the frame's list, and the preview's)
     previewSerial = layoutSerial;
 }
 
-// A tween whose next (or last) step a straight line would draw badly: shorter than 50 ms (an
-// eyelid's blink, a burst), or bending away from the chord through its two frames by more than a
-// quarter of their distance (elastic and bounce curves near their ends, sharp eases). The step is
-// the one the task update takes (Tween::step: the frame's milliseconds within the step limit).
-uint8_t ScriptHost::Impl::tweenHold(const Tween& t, bool after) const {
-    if (!t.active) return 0;
-    if (t.actionTime <= 50.0f) return DrawItem::kHoldTween;
-    float dt = clock.frameSpeed * 16.66666603088379f * t.timeScale;
-    float step = 0.0f;
-    if (dt >= 0.0f) step = std::min(dt, std::max(clock.maxFrameTime, 0.0f));
-    float a = after ? t.timer - step : t.timer;
-    float b = after ? t.timer : t.timer + step;
-    a = std::clamp(a, 0.0f, t.actionTime);
-    b = std::clamp(b, 0.0f, t.actionTime);
-    float m = (a + b) * 0.5f;
-    for (int i = 0; i < t.n; ++i) {
-        float va = easing(t.tempo, t.src[i], t.dst[i], t.actionTime, a);
-        float vb = easing(t.tempo, t.src[i], t.dst[i], t.actionTime, b);
-        float vm = easing(t.tempo, t.src[i], t.dst[i], t.actionTime, m);
-        float range = std::fabs(t.dst[i] - t.src[i]);
-        if (std::fabs(vm - (va + vb) * 0.5f) > 0.25f * std::fabs(vb - va) + 1e-4f * range + 1e-6f) return DrawItem::kHoldTween;
-    }
-    return 0;
+// A tween that begins and ends within one frame is a cut: the picture between would show a place, or a
+// mix of two pictures, that neither frame has. Any longer one, however short or sharply curved, goes on
+// its straight line from one frame's value to the next's: nearer the curve than standing still. The
+// frame's step is the one the task update takes (Tween::step: its milliseconds within the step limit).
+// (Read before that update, for the frame's own items: after it the cut is over.)
+uint8_t ScriptHost::Impl::tweenHold(const Tween& t) const {
+    if (!t.active || previewing) return 0;
+    const float dt = clock.frameSpeed * 16.66666603088379f * t.timeScale;
+    const float step = dt >= 0.0f ? std::min(dt, std::max(clock.maxFrameTime, 0.0f)) : 0.0f;
+    return t.timer <= 0.0f && t.actionTime <= step ? DrawItem::kHoldCut : 0;
 }
 
 // The holds of a sprite and of everything it hangs from (smooth motion only: reads, writes nothing).
-uint8_t ScriptHost::Impl::smoothHold(const SpriteImage* im, bool after) const {
+uint8_t ScriptHost::Impl::smoothHold(const SpriteImage* im) const {
     uint8_t hold = 0;
     for (int depth = 0; im && depth < 64; im = im->parent, ++depth) {
-        if (im->shake && im->shake->shaking()) hold |= DrawItem::kHoldShake;
-        if (im->camera) {
-            if (im->camera->shaking) hold |= DrawItem::kHoldShake;
-            hold |= after ? im->camera->holdAfter : im->camera->holdNext;
-        }
-        if (im->smoothSource) hold |= im->smoothSource->smoothHold(this, after);
+        if (im->camera && previewing) hold |= im->camera->cut;  // (its update ran before the preview)
+        if (im->smoothSource) hold |= im->smoothSource->smoothHold(this);
         // forEachTween is the update's own walk; the lambda only reads.
-        const_cast<SpriteImage*>(im)->forEachTween([&](Tween& t) { hold |= tweenHold(t, after); });
-        if (hold == (DrawItem::kHoldShake | DrawItem::kHoldTween)) break;
+        const_cast<SpriteImage*>(im)->forEachTween([&](Tween& t) { hold |= tweenHold(t); });
+        if (hold) break;
     }
     return hold;
 }

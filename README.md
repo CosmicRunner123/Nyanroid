@@ -11,6 +11,7 @@ Windows. The behaviour follows the engines' own executables, studied with Ghidra
 | White Album 2's engine | WHITE ALBUM2 Extended Edition (with the English patch) and its Special Contents |
 | Diesel Engine | Full Metal Daemon Muramasa; You and Me and Her; Phantom of Inferno; Mojika; The Song of Saya; Slow Damage; sweet pool |
 | Innocent Grey's engine | Flowers - Le Volume Sur Printemps, Ete, Automne and Hiver (the GOG English releases) |
+| Luca System | Kanon; AIR; Little Busters! English Edition; CARTAGRA; LUNARiA -Virtualized Moonchild- (the English Windows releases) |
 
 **No games are included.** Nyanroid contains no code or data from the games it runs: play your own
 copies, copied from their install folders. It is not affiliated with or endorsed by the games'
@@ -34,6 +35,7 @@ changes. The Android app itself runs on any arm64 device with Android 8.1 or lat
 | `core/include/nyan/cs2/` | CatSystem2: Blowfish, Mersenne Twister, V_CODE extraction, KIF archives, asset index, HG-2/HG-3 images, CST scenes, expressions, message markup, `ScenePlayer` (scene interpreter), and `Stage` (what to draw) |
 | `core/include/nyan/wa2/`, `core/include/nyan/diesel/` | White Album 2's engine and the Diesel Engine (Squirrel scripts) |
 | `core/include/nyan/ig/` | Innocent Grey's engine (Flowers): IGA archives, the script interpreter and Script.dll's screens, ported from FLOWERS.exe and its plugin DLLs |
+| `core/include/nyan/luca/` | Luca System (Prototype's engine): PAK archives, CZ images, the script commands and each game's screens, ported from the games' own executables |
 | `core/include/nyan/audio/` | Software mixer (Ogg Vorbis via stb_vorbis) |
 | `core/include/nyan/media/` | Movie decoding: MPEG-1 video + MP2 audio via pl_mpeg (`MpegVideo`); ASF with Windows Media Video 7-9 / VC-1 and Windows Media Audio 1, 2, and Pro via FFmpeg (`FfmpegVideo`, same API) |
 | `render/` | `nyan_render`: `Session`, the engine-neutral interface the front ends drive (`createSession()` makes the one for a game folder's engine), each engine's session, and the OpenGL ES 3.0 renderers |

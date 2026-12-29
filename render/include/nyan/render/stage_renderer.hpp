@@ -37,10 +37,11 @@ struct Rect {
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
 };
 
+class FrameAhead;
+class SideBySide;
+
 // Draws a cs2::Stage with OpenGL ES 3.0. Must be created, used and destroyed
 // on the thread that owns the GL context.
-class FrameAhead;
-
 class StageRenderer {
 public:
     struct Options {
@@ -85,9 +86,21 @@ public:
     // Renders a frame into framebuffer `target` (0 = the window) of size (width, height).
     // `overlay`: quads from a running FE script, drawn over the stage and under the message window.
     // `window`: the message window's own script output (art, buttons); replaces the reconstructed window art.
-    void render(const cs2::Stage& stage, uint64_t frame, int width, int height, GLuint target = 0,
+    // `at`: the frame, or with smooth motion a moment on the way to the next: then the story's pictures are
+    // where they are at that moment, E-mote characters posed for it (cs2::EmotePlayer::ahead), and all else
+    // (quads, window, text, particles) is the frame's.
+    // Such a picture is only shown: what the renderer keeps of the frames for later (a transition's start,
+    // thumbnails, a screen's wipe) is the frames' own, and settle() has to draw a frame shown by nothing
+    // else before the game goes on to where that may be wanted.
+    void render(const cs2::Stage& stage, cs2::Moment at, int width, int height, GLuint target = 0,
                 const std::vector<cs2::FesQuad>& overlay = {}, const std::vector<cs2::FesQuad>* window = nullptr,
                 const std::vector<cs2::FesQuad>* top = nullptr);
+    void settle(const cs2::Stage& stage, uint64_t frame, int width, int height, const std::vector<cs2::FesQuad>& overlay,
+                const std::vector<cs2::FesQuad>* window, const std::vector<cs2::FesQuad>* top);
+    // Whether an FE screen was over the stage in the last picture (each frame is kept then: lastFrame_).
+    bool hadOverlay() const { return !lastOverlay_.empty(); }
+    // The commit (Transition::id) the last picture was of.
+    uint64_t shownTransition() const { return lastTransitionId_; }
     // NVL pages: where the page's text ends (last line's top), relative to the text box; set by render().
     std::optional<std::pair<int32_t, int32_t>> novelTextEnd() const { return novelEnd_; }
     // `top`: engine screens over everything (the in-game options screen).
@@ -205,6 +218,13 @@ public:
     // mode's hit surfaces: sscript hides everything but the bank and captures the screen).
     std::vector<uint32_t> captureImage(const cs2::StageImage& img, uint64_t frame);
 
+    // Off: every scene is drawn and copied and every draw takes the long shader, as without the savings
+    // (DrawList, commit, run). The pictures are the same: for comparing (NYAN_CS2_PLAIN=1 starts so).
+    void setSavings(bool on);
+    // Scenes drawn, and those found drawn already.
+    uint64_t scenesDrawn() const { return scenesDrawn_; }
+    uint64_t scenesKept() const { return scenesKept_; }
+
     // Drops all cached textures (e.g. when the app goes to the background).
     void trimCache();
 
@@ -251,7 +271,7 @@ private:
     std::unique_ptr<LoadAhead<Picture>> picturesAhead_;  // the story's coming pictures (prepare)
     // The pictures a frame is about to draw that nobody has made yet, decoded side by side (after a
     // load, a jump or a skip a whole scene's come at once); texture() takes them from fetched_.
-    void fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
+    void fetch(const cs2::Stage& stage, cs2::Moment at, std::initializer_list<const std::vector<cs2::FesQuad>*> lists);
     std::map<std::string, Picture> fetched_;
     std::set<std::string> undrawn_;  // fetched once and not asked for, or not to be decoded: not fetched again
     // The texture name suffix of an image as its load leaves it ("|load=..|blur=..|mode=..").
@@ -268,9 +288,24 @@ private:
         GLuint tex = 0;
         int rows = 0;  // of the atlas sent to the texture so far (warm)
         uint64_t used = 0;  // the picture (pictures_) it was last drawn or wanted in
-        cs2::EmoteModel::Pose pose;  // as last drawn: kept while the values stay the same
+        cs2::EmoteModel::Pose pose;  // a crossfade's (drawEmoteFade)
     };
     std::list<EmoteEntry> emotes_;
+    // A bank's pose as last drawn, kept while its inputs stay the same.
+    struct BankPose {
+        std::weak_ptr<const cs2::EmotePlayer> player;
+        std::vector<float> inputs;
+        cs2::EmoteModel::Pose pose;
+        uint64_t used = 0;  // the picture (pictures_) it was last drawn in
+        // The bank's values at the moment: the player's, or between two frames those on the way.
+        void look(const cs2::EmotePlayer& p, cs2::Moment at);
+    };
+    std::list<BankPose> bankPoses_;
+    BankPose& bankPose(const std::shared_ptr<cs2::EmotePlayer>& player);
+    // Between frames every picture has other poses: those of the banks the last picture had are made side
+    // by side before this one is drawn (each is the same made here or there).
+    void poseAhead(const cs2::Stage& stage, cs2::Moment at);
+    std::unique_ptr<SideBySide> posers_;
     uint64_t pictures_ = 0;  // drawn so far
     EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);  // the whole texture there
     EmoteEntry newEmote(const std::shared_ptr<const cs2::EmoteModel>& model);  // its texture still empty
@@ -364,12 +399,51 @@ private:
     void planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const Vec2 p[4], float u0, float v0, float u1, float v1,
                    uint32_t argb, float alpha, float scale = 1, float ox = 0, float oy = 0);
     // The camera's part of a plane's transform (PlaneXform::camera).
-    void cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const;
-    PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, uint64_t frame) const;
+    void cameraXform(const cs2::Stage& stage, cs2::Moment at, PlaneXform& xf) const;
+    PlaneXform planeXform(const cs2::Stage& stage, int32_t plane, cs2::Moment at) const;
     void flush();
     void bindGridIndices(size_t grids);
 
-    void drawScene(const cs2::Stage& stage, uint64_t frame);
+    // A scene is first recorded, as all the GL is told to draw it: each batch with its textures, uniforms and
+    // vertices, and the state set between them. One like the picture scene_ or display_ still holds is not
+    // drawn again. It is the commands that are compared, not the stage, so a new field of the stage or of a
+    // plane needs nothing here; these do:
+    // - a uniform or texture flush() gives a batch goes in DrawOp (4-byte fields, no padding);
+    // - GL state the scene's drawing sets goes through state(), never straight to GL;
+    // - whatever writes a texture a scene can show (an upload, drawing into it) raises textureWrites_;
+    // - whatever draws into scene_ or display_ besides drawScene and composite clears kept_.tex;
+    // - drawing with targets of its own, reading GL state back or changing a texture's parameters calls
+    //   direct() first. The scene is then drawn as it goes from there on, and never kept: videos,
+    //   particles, raster waves, mask pictures, a plane's own fade, the screens under the story.
+    struct DrawOp {
+        enum Kind : int32_t { Draw, Enable, Disable, ClearStencil, StencilFunc, StencilOp, ColorMask, Scissor, Blend };
+        Kind kind = Draw;
+        std::array<int32_t, 4> v{};  // what a state is set to
+        int32_t mode = 0, premul = 0, multiply = 0, alphaTest = 0, maskChannel = 0;
+        GLuint tex = 0, tex2 = 0, mask = 0;
+        float mix = 0, maskBeside = 0;
+        std::array<float, 4> maskRect{};
+        std::array<float, 3> rhw{};
+        uint32_t grids = 0, first = 0, count = 0;  // vertices: from where in the list's, how many
+    };
+    struct DrawList {
+        std::vector<DrawOp> ops;
+        std::vector<Vertex> vertices;
+        GLuint tex = 0;       // the target's texture that holds its picture; 0: none does
+        uint64_t writes = 0;  // textureWrites_ then
+        bool same(const DrawList& o) const;
+    };
+    DrawList list_, kept_;  // being recorded; the last one drawn
+    bool recording_ = false;
+    bool savings_ = true;
+    uint64_t textureWrites_ = 0, scenesDrawn_ = 0, scenesKept_ = 0;
+    void run(const DrawOp& op, const Vertex* vertices);
+    void state(DrawOp::Kind kind, int32_t a = 0, int32_t b = 0, int32_t c = 0, int32_t d = 0);
+    void real();    // draws what is recorded and goes on without a record
+    void direct();  // the same, the batch being made included
+    void startScene();
+
+    void drawScene(const cs2::Stage& stage, cs2::Moment at);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
     struct PlaneItem {
         cs2::Layer layer;
@@ -382,10 +456,10 @@ private:
     void setBlendMode(uint8_t mode);
     uint8_t blendMode_ = 0;  // the mode setBlendMode last set
     // The plane's afterimage snapshots 0..steps() at a frame (cs2::AfterSnap), and a copy's transform.
-    void afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t frame, std::vector<cs2::AfterSnap>& out) const;
+    void afterSnaps(const cs2::Stage& stage, int32_t plane, cs2::Moment at, std::vector<cs2::AfterSnap>& out) const;
     static PlaneXform afterXform(const PlaneXform& like, const cs2::AfterDraw& d);
-    std::vector<cs2::AfterSnap> afterSnaps_;  // reused each frame
-    void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
+    std::vector<cs2::AfterSnap> afterSnaps_, afterWhole_, afterNext_;  // reused each frame
+    void drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
     // Each plane's images (with what other planes show through its VRAM window), in depth order.
     std::map<int32_t, std::vector<PlaneItem>> planeItems(const cs2::Stage& stage) const;
     // Each plane's own images; what of them lies in plane n's window w; a plane's in depth order.
@@ -393,38 +467,40 @@ private:
     std::vector<PlaneItem> windowItems(const cs2::Stage& stage, const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
                                        int32_t n, const std::array<int32_t, 4>& w) const;
     void sortByDepth(std::vector<PlaneItem>& items) const;
-    void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame);
+    void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
-    void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, uint64_t frame);
+    void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at);
     // The plane's images composed flat with its mask images applied (premultiplied, its first row at
     // v 1), and its size.
-    GLuint maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame,
+    GLuint maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at,
                          float& width, float& height);
     void drawPlaneContent(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, const PlaneXform& xf,
-                          uint64_t frame, bool clip = true);
+                          cs2::Moment at, bool clip = true);
     void drawRaster(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, const PlaneXform& xf,
-                    const cs2::Kx2Mesh& grid, const cs2::Raster& wave, uint64_t frame);
+                    const cs2::Kx2Mesh& grid, const cs2::Raster& wave, cs2::Moment at);
     // A mask image's texture and its screen rectangle (drawImage with `mask` set computes this
     // instead of drawing).
     struct ImageMask {
         GLuint tex = 0;
         Rect rect{};
     };
-    void drawImage(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale, float ox,
+    void drawImage(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale, float ox,
                    float oy, float shiftX = 0, float shiftY = 0, ImageMask* mask = nullptr);
-    void drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_t frame, const PlaneXform& plane, float scale,
+    void drawEmote(const cs2::StageImage& img, EmoteEntry& e, cs2::Moment at, const PlaneXform& plane, float scale,
                    float ox, float oy, float ax, float ay, float sx, float sy, float alpha);
     // A pose's images through `toScreen` (model space -> target), with blend modes and stencils.
     // toScreen takes a coordinate pair as floats or as fours of them and gives a pair of the same.
     template <class ToScreen>
-    void emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
-    void drawEmoteFade(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale, float ox,
+    void emitEmote(const EmoteEntry& e, const cs2::EmoteModel::Pose& pose, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
+    void drawEmoteFade(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale, float ox,
                        float oy, float ax, float ay, float sx, float sy, float alpha);
-    void composite(const cs2::Stage& stage, uint64_t frame);
+    void commit(const cs2::Transition& tr);
+    bool mixes(const cs2::Transition& tr, uint64_t frame) const;  // whether a screen transition is on
+    void composite(const cs2::Stage& stage, cs2::Moment at);
     void drawCellFlip(const cs2::Transition& tr, float t);
     void drawPageFlip(const cs2::Transition& tr, float t);
-    void drawBreak(const cs2::Transition& tr, uint64_t elapsed);
+    void drawBreak(const cs2::Transition& tr, uint64_t elapsed, float part);
     void drawNovelPage(const cs2::MessageWindow& w, const cs2::WindowLayout& L, const Rect& area, const float sizes[5],
                        float lineHeight, float alpha);
     void drawUi(const cs2::Stage& stage, uint64_t frame);
@@ -528,7 +604,9 @@ private:
     bool textProportional_ = false, nameProportional_ = false;
     FontAtlas* atlasFor(const std::string& key, int32_t weight = 0);  // weight 0: the config's
 
-    GLuint quadProgram_ = 0, transitionProgram_ = 0;
+    GLuint quadProgram_ = 0, plainProgram_ = 0, transitionProgram_ = 0;
+    GLuint program_ = 0;  // which of the first two is on
+    GLint uPlainTarget_ = -1, uPlainRhw_ = -1;
     GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
     GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1, uMaskBeside_ = -1;
     GLuint screenMask_ = 0;  // while set, drawing is limited by this texture over screenMaskRect_
@@ -563,9 +641,22 @@ private:
     // Offscreen targets at virtual resolution: scene being drawn, previous frame snapshot, composited output.
     struct Target {
         GLuint fbo = 0, tex = 0;
-        GLuint stencil = 0;  // scene target only: plane shapes are stencilled
+        GLuint stencil = 0;  // its own, for plane shapes and E-mote masks (the scene's: sceneStencil_)
+        bool scenes = false;  // sceneStencil_ is attached
     };
     Target scene_, prev_, display_;
+    // scene_, prev_ and display_ change places (commit, composite), so the stencil goes to the one the scene
+    // is drawn into, and is off the one two screens are mixed into: a driver may draw with one attached a
+    // little differently (llvmpipe does), and the mix never had it.
+    GLuint sceneStencil_ = 0;
+    void bindScene();
+    void bindPlain(Target& t);
+    Target between_;  // display_'s part for a mix between two frames, which display_ never holds
+    const Target* composed_ = &display_;  // where composite left the picture to show
+    bool settling_ = false;  // settle(): the frame is drawn to be kept, not shown
+    Target settled_;         // where that goes, with an FE screen over the stage
+    int settledW_ = 0, settledH_ = 0;
+    static void sizeTarget(Target& t, int w, int h);  // made (again) at this size
     // The window's E-mote faces (banks from mplFaceFrom_), drawn among the window script's planes.
     Target faces_;
     bool facesOver_ = false;  // this frame has them there, not in the scene
@@ -600,7 +691,7 @@ private:
     bool haveLastFrame_ = false;
     uint64_t wipeStart_ = UINT64_MAX;
     bool wipeFromSnapshot_ = false;
-    void drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uint64_t frame, float vw, float vh);
+    void drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, cs2::Moment at, float vw, float vh);
     int surfaceW_ = 0, surfaceH_ = 0;
     uint64_t lastTransitionId_ = 0;
     // `wbreak`'s pieces (see drawBreak): each triangle's centre, its offset so far, velocity, spin

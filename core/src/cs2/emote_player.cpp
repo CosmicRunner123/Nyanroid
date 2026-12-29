@@ -3,8 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace nyan::cs2 {
+
+void EmoteAhead::at(float part, std::vector<float>& out) const {
+    out = from;
+    for (size_t k = 0; k < out.size(); ++k) {
+        if (hold[k] == Hold::None && next[k] != from[k]) out[k] = from[k] + (next[k] - from[k]) * part;
+    }
+}
 
 EmotePlayer::EmotePlayer(std::shared_ptr<const EmoteModel> model, uint32_t seed) : model_(std::move(model)) {
     // The DLL's generator: XorShift128 with the classic first three words; the fourth is the time
@@ -188,6 +196,23 @@ void EmotePlayer::physics(float dt, float x, float y) {
     }
 }
 
+void EmotePlayer::physicsVariables(std::set<std::string>& out) const {
+    for (const auto& s : busts_) out.insert({s.c->varLR, s.c->varUD});
+    for (const auto& s : pends_) out.insert({s.c->varLR, s.c->varLRM, s.c->varUD});
+}
+
+bool EmotePlayer::anchorsApart(const std::map<std::string, float>& a, const std::map<std::string, float>& b, float distance) const {
+    if (busts_.empty() && pends_.empty()) return false;
+    std::vector<std::optional<std::array<float, 2>>> with, other;
+    model_->anchorPositions(a, with);
+    model_->anchorPositions(b, other);
+    for (size_t k = 0; k < with.size(); ++k) {
+        const auto p = with[k].value_or(std::array<float, 2>{}), q = other[k].value_or(std::array<float, 2>{});
+        if (std::fabs(p[0] - q[0]) > distance || std::fabs(p[1] - q[1]) > distance) return true;
+    }
+    return false;
+}
+
 float EmotePlayer::random01() {
     uint32_t t = rng_[0] ^ (rng_[0] << 11);
     rng_[0] = rng_[1], rng_[1] = rng_[2], rng_[2] = rng_[3];
@@ -206,6 +231,7 @@ float EmotePlayer::variable(const std::string& name) const {
 
 void EmotePlayer::applySelector(SelectorState& s, int32_t index) {
     // 0x1000d060: the index kept; each option's variable to onValue if chosen, else offValue.
+    if (s.index != index) jump(s.s->label);
     s.index = index;
     values_[s.s->label] = static_cast<float>(index);
     for (size_t i = 0; i < s.s->options.size(); ++i) {
@@ -218,6 +244,7 @@ void EmotePlayer::setVariable(const std::string& name, float value, float frames
     // A selector's own variable (SetVariable type 8, 0x1000d260): at once without frames, else
     // queued (a new request replaces what waits) and taken by the step, which then waits that many
     // frames before the next.
+    ++changes_;
     for (auto& s : selectors_) {
         if (s.s->label != name) continue;
         if (frames <= 0) {
@@ -230,7 +257,17 @@ void EmotePlayer::setVariable(const std::string& name, float value, float frames
         }
         return;
     }
-    if (sendTransition(transitions_[name], value, frames, easing)) values_[name] = value;
+    if (sendTransition(transitions_[name], value, frames, easing)) {
+        float& now = values_[name];
+        if (now != value) jump(name);
+        now = value;
+    }
+}
+
+void EmotePlayer::setSampled(const std::string& name, float value) {
+    auto* const jumps = std::exchange(jumps_, nullptr);
+    setVariable(name, value);
+    jumps_ = jumps;
 }
 
 bool EmotePlayer::sendTransition(Transition& tr, float to, float frames, float easing) {
@@ -248,11 +285,13 @@ bool EmotePlayer::sendTransition(Transition& tr, float to, float frames, float e
     return false;
 }
 
-void EmotePlayer::stepTransition(Transition& tr, float& value, float dt) {
+bool EmotePlayer::stepTransition(Transition& tr, float& value, float dt) {
+    bool atOnce = false;
     for (int guard = 0; guard < 64; ++guard) {
         if (tr.active) {
             tr.progress += tr.speed * dt;
             if (tr.progress - 1.0f >= -1e-4f) {
+                atOnce = atOnce || (tr.speed >= 0.999f && value != tr.to);
                 value = tr.to;
                 tr.progress = 1;
                 tr.active = false;
@@ -271,6 +310,7 @@ void EmotePlayer::stepTransition(Transition& tr, float& value, float dt) {
         tr.progress = 0;
         tr.active = true;
     }
+    return atOnce;
 }
 
 void EmotePlayer::sendKey(Playing& p, size_t i, float value, float frames, float easing) {
@@ -279,11 +319,15 @@ void EmotePlayer::sendKey(Playing& p, size_t i, float value, float frames, float
         return;
     }
     auto& d = p.diff[i];
-    if (sendTransition(d.tr, value, frames, easing)) d.value = value;
+    if (sendTransition(d.tr, value, frames, easing)) {
+        if (d.value != value) jump(p.tl->tracks[i].first);
+        d.value = value;
+    }
 }
 
 void EmotePlayer::playTimeline(const std::string& label, uint32_t flags) {
     // 0x1001d720: without the parallel flag everything playing stops first, known label or not.
+    ++changes_;
     if (!(flags & kTimelineParallel)) playing_.clear();
     const EmoteModel::Timeline* tl = model_->timeline(label);
     if (!tl) return;
@@ -319,6 +363,7 @@ bool EmotePlayer::animating() const {
 }
 
 void EmotePlayer::skip() {
+    ++changes_;
     for (const auto& [name, h] : hostTweens_) setVariable(name, h.to);
     hostTweens_.clear();
     for (size_t i = 0; i < playing_.size();) {
@@ -344,6 +389,7 @@ void EmotePlayer::skip() {
 }
 
 void EmotePlayer::stopTimeline(const std::string& label) {
+    ++changes_;
     std::erase_if(playing_, [&](const Playing& p) { return p.label == label; });
 }
 
@@ -391,6 +437,7 @@ void EmotePlayer::advanceTimeline(Playing& p, float time, bool inclusive) {
 }
 
 void EmotePlayer::setHostBlinks(std::vector<HostBlink> blinks) {
+    ++changes_;
     hostBlinks_.clear();
     for (auto& b : blinks) {
         values_[b.variable] = b.rest;
@@ -401,9 +448,13 @@ void EmotePlayer::setHostBlinks(std::vector<HostBlink> blinks) {
 void EmotePlayer::setBlink(bool on) {
     // 0x4e2b00: off puts each blink's variable at rest, on restarts the waits.
     if (on == blinkOn_) return;
+    ++changes_;
     blinkOn_ = on;
     for (auto& h : hostBlinks_) {
-        if (!on) values_[h.b.variable] = h.b.rest;
+        if (!on) {
+            jump(h.b.variable);
+            values_[h.b.variable] = h.b.rest;
+        }
         h.startAt = h.endAt = 0;
     }
 }
@@ -419,6 +470,8 @@ void EmotePlayer::stepHostBlinks() {
             h.endAt = static_cast<uint64_t>(std::max(0, h.b.frames)) + h.startAt;
         }
         if (h.startAt > now) continue;
+        // (It goes from where the blink starts and back to there: at rest elsewhere, it jumps.)
+        if (h.b.rest != h.b.start && (h.startAt == now || h.endAt <= now)) jump(h.b.variable);
         if (h.endAt <= now) {
             values_[h.b.variable] = h.b.rest;
             h.endAt = h.startAt;
@@ -431,6 +484,7 @@ void EmotePlayer::stepHostBlinks() {
 }
 
 void EmotePlayer::hostTween(const std::string& name, float to, int32_t frames, uint8_t curve) {
+    ++changes_;
     if (frames <= 0) {
         hostTweens_.erase(name);
         setVariable(name, to);
@@ -448,12 +502,15 @@ void EmotePlayer::stepHostTweens() {
         if (h.curve == 1) e = std::sin(kPi / 2 * p);
         else if (h.curve == 2) e = 1 - std::cos(kPi / 2 * p);
         else if (h.curve == 3) e = (1 - std::cos(kPi * p)) / 2;
-        setVariable(it->first, h.from + (h.to - h.from) * e);
+        const float v = h.from + (h.to - h.from) * e;
+        if (h.frames > 1) setSampled(it->first, v);
+        else setVariable(it->first, v);
         it = p >= 1.0f ? hostTweens_.erase(it) : std::next(it);
     }
 }
 
 void EmotePlayer::step(float dt, float x, float y) {
+    ++changes_;
     clock_ += static_cast<uint64_t>(std::max(0.0f, dt));
     // Selectors (0x1000d360): after the wait, the next queued choice at once, then its frames.
     for (auto& s : selectors_) {
@@ -490,8 +547,9 @@ void EmotePlayer::step(float dt, float x, float y) {
         }
         // A difference timeline's own values, after its keys (0x1001f8c0).
         if (p.flags & kTimelineDifference) {
-            for (auto& d : p.diff) {
-                if (d.on) stepTransition(d.tr, d.value, dt);
+            for (size_t k = 0; k < p.diff.size(); ++k) {
+                auto& d = p.diff[k];
+                if (d.on && stepTransition(d.tr, d.value, dt)) jump(tl->tracks[k].first);
             }
         }
         ++i;
@@ -499,7 +557,7 @@ void EmotePlayer::step(float dt, float x, float y) {
 
     // Variable transitions.
     for (auto& [name, tr] : transitions_) {
-        if (tr.active || !tr.queue.empty()) stepTransition(tr, values_[name], dt);
+        if ((tr.active || !tr.queue.empty()) && stepTransition(tr, values_[name], dt)) jump(name);
     }
 
     // Blinking.

@@ -440,6 +440,7 @@ std::unique_ptr<FesInstance> FesInstance::create(const AssetIndex& assets, VarSt
 FesInstance::FesInstance(const AssetIndex& assets, VarStore& globals, std::string name, FesScript script)
     : assets_(assets), globals_(globals), expr_(globals, '$'), name_(std::move(name)), script_(std::move(script)) {
     for (const auto& st : script_.code) {
+        wipes_ = wipes_ || beginsWipe(st);
         // First two words: object (maybe indexed) and method.
         const std::string& t = st.text;
         size_t a = t.find(' ');
@@ -848,7 +849,7 @@ void FesInstance::jump(const std::string& target, bool call) {
     state_ = State::Running;
 }
 
-int32_t FesInstance::exitCodeOfLaunched() {
+int32_t FesInstance::exitCodeOfLaunched() const {
     if (launched_ == Launched::Fes) return child_ && child_->exited() ? child_->exitCode() : -1;
     if (launched_ == Launched::Kcs) return host_ ? host_->kcsExitCode(kcsProgram_) : -1;
     return -1;
@@ -874,6 +875,53 @@ void FesInstance::skipBlock(bool toElse) {
             return;
         }
     }
+}
+
+bool FesInstance::beginsWipe(const FesScript::Statement& st) {
+    const auto& t = st.tokens;
+    if (t.empty()) return false;
+    return t[0] == "rwipe" || t[0] == "rdraw" || t[0] == "execfes" || (t.size() >= 2 && (t[1] == "draw" || t[1] == "wipe"));
+}
+
+bool FesInstance::mayWipeNext() const {
+    if (child_ && child_->mayWipeNext()) return true;
+    return !exited_ && wipes_ && !waitsForStory();
+}
+
+bool FesInstance::waitsForStory() const {
+    // The games' flow scripts stay up under the story they started (`execkcs sscript`) in a block that polls
+    // `_EXITCODE_`, -1 until it ends: what they do only then is not next.
+    if (launched_ != Launched::Kcs || exitCodeOfLaunched() != -1) return false;
+    if (state_ != State::WaitFrames || pc_ != blockStart_ || !callStack_.empty() || rehover_) return false;
+    // (A sound's end runs its `.STOP`.)
+    if (std::any_of(objects_.begin(), objects_.end(), [](const Object& o) { return o.soundOn || o.playing; })) return false;
+    auto endedOnly = [](const FesScript::Statement& st) {
+        std::string s = st.text;
+        std::erase_if(s, [](char c) { return c == ' ' || c == '\t'; });
+        constexpr std::string_view kNot = "if(_EXITCODE_!=-1)", kIs = "if(_EXITCODE_==";
+        if (s == kNot) return true;
+        if (!s.starts_with(kIs) || s.back() != ')') return false;
+        const std::string n = s.substr(kIs.size(), s.size() - kIs.size() - 1);
+        const size_t digits = n.starts_with('-') ? 1 : 0;
+        return n.size() > digits && n.find_first_not_of("0123456789", digits) == std::string::npos && std::atoi(n.c_str()) != -1;
+    };
+    for (size_t i = blockStart_; i < blockEnd_; ++i) {
+        const auto& t = script_.code[i].tokens;
+        if (t.empty()) continue;
+        if (endedOnly(script_.code[i])) {
+            // Past its statements, to its `else` (which does run) or `endif`.
+            int depth = 0;
+            for (++i; i < blockEnd_; ++i) {
+                const auto& u = script_.code[i].tokens;
+                if (u.empty()) continue;
+                if (u[0] == "if") ++depth;  // (as skipBlock)
+                else if ((u[0] == "endif" && depth-- == 0) || (u[0] == "else" && depth == 0)) break;
+            }
+            continue;
+        }
+        if (t[0] == "next" || t[0] == "call" || beginsWipe(script_.code[i])) return false;
+    }
+    return true;
 }
 
 bool FesInstance::moving(const Object& o, uint64_t at, int depth) const {

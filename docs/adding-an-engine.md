@@ -105,6 +105,6 @@ cd android && ./gradlew assembleDebug -PappIdSuffix=.<e>
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-This installs "`<E>` TEST" as `dev.nyanroid.<e>` next to the main app, with an amber TEST icon, a strip in the
-library that names the build and its commit, and its own library, saves, settings and `Android/data/dev.nyanroid.<e>/files/fonts` folder; game folders have to be
+This installs "Nyanroid `<e>`" as `dev.nyanroid.<e>` next to the main app, with its own library,
+saves, settings and `Android/data/dev.nyanroid.<e>/files/fonts` folder; game folders have to be
 added to its library separately. Without the property the build is `dev.nyanroid` again.

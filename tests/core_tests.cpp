@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "../core/src/cs2/emote_points.hpp"
+#include "emote_file.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
 #include "nyan/common/load_ahead.hpp"
@@ -1854,6 +1855,41 @@ void testFesPlaneDraw() {
         pressConfirm(*fes);
         for (; f <= 13; ++f) fes->tick(f);
         CHECK_EQ(vars.get(2), 12);  // skipped at 10: still at 11, on at 12
+    }
+}
+
+// Whether a script may begin a wipe in the next update (FesInstance::mayWipeNext): never without a statement that
+// does, and a flow script not while it only waits for the story it started to end.
+void testFesMayWipe() {
+    using namespace nyan::cs2;
+    struct TestHost final : FesInstance::Host {
+        int32_t code = -1;
+        void execKcs(const std::string&) override {}
+        void endKcs(const std::string&) override {}
+        int32_t kcsExitCode(const std::string&) override { return code; }
+    } host;
+    const AssetIndex assets;
+    VarStore vars;
+    const auto may = [&](const std::string& code, int32_t exit = -1) {
+        host.code = exit;
+        auto fes = FesInstance::create(assets, vars, "t", FesScript::parse("#DEFINE\nPLANE pl\n#OBJECT SIZE PRI DISP VRAM\npl 64,64 100 1 0,0\n" + code + "#END\n"),
+                                       0, nullptr, &host);
+        for (uint64_t f = 1; f <= 5; ++f) fes->tick(f);
+        return fes->mayWipeNext();
+    };
+    CHECK_EQ(may("#START\nnext A\n#A\npl move 10 5 5\nwait 3\n"), false);
+    for (const char* line : {"rwipe 10", "rdraw 5", "pl draw 5", "pl wipe 5", "execfes other"}) {
+        const std::string l = std::string(line) + "\n";
+        CHECK_EQ(may("#START\nnext A\n#A\nwait 3\n#B\n" + l), true);
+        // The story runs: what follows its end does not come next, unless the script asks for something else too.
+        const std::string start = "#START\nexeckcs sscript\nnext A\n", ended = "if (_EXITCODE_!=-1)\nif ($1==2)\n" + l + "else\nnext B\nendif\n";
+        CHECK_EQ(may(start + "#A\n" + ended + "endif\n#B\n" + l), false);
+        CHECK_EQ(may(start + "#A\nif (_EXITCODE_==0)\n" + l + "endif\nif (_EXITCODE_==-5)\n" + l + "endif\n$3 = 1\n#B\n" + l), false);
+        CHECK_EQ(may(start + "#A\n" + ended + "else\nif ($2==1)\n" + l + "endif\nendif\n#B\n" + l), true);
+        CHECK_EQ(may(start + "#A\nif (_EXITCODE_==-1)\nif ($2==1)\n" + l + "endif\nendif\n"), true);
+        CHECK_EQ(may(start + "#A\n" + ended + "endif\nif ($2==1)\nnext B\nendif\n#B\n" + l), true);
+        CHECK_EQ(may(start + "#A\nif (_EXITCODE_!=-1)\nwait 60\n" + l + "endif\n", 0), true);
+        CHECK_EQ(may("#START\nnext A\n#A\n" + ended + "endif\n#B\n" + l), true);  // it started none
     }
 }
 
@@ -7704,6 +7740,363 @@ void testLoadAhead() {
     CHECK_EQ(slow.value_or(""), std::string("9"));
 }
 
+// Smooth motion: a motion between two frames (Moment). At part 0 it is the frame's own; past it, it is on the
+// way to the next frame, evenly, and what jumps from one frame to the next stays.
+void testMoments() {
+    using namespace nyan::cs2;
+    using K = Motion::Kind;
+    auto motion = [](K kind, bool loop, uint32_t period, std::initializer_list<float> a, std::vector<std::array<float, 3>> keys = {}) {
+        Motion m;
+        m.kind = kind, m.loop = loop, m.start = 10, m.period = period, m.keys = std::move(keys);
+        std::copy(a.begin(), a.end(), m.a);
+        return m;
+    };
+    auto values = [](const Motion& m, Moment at) {
+        const MotionState s = evaluate({m}, at);
+        return std::array<float, 10>{s.hasPos ? s.x : s.dx, s.hasPos ? s.y : s.dy, s.scaleX, s.scaleY, s.addScaleX, s.rotation,
+                                     s.rotX,                s.setScaleX,           s.setScaleY, s.alpha(Tween::constant(255), at)};
+    };
+    struct Case {
+        const char* name;
+        Motion m;
+        float most;                     // the largest step from one frame to the next that is motion
+        std::vector<uint64_t> jumps{};  // frames after which it jumps
+        bool still = false;             // nothing between frames
+    };
+    const std::vector<Case> cases = {
+        {"move", motion(K::Move, true, 40, {0, 0, 200, 100}), 6, {49, 89}},
+        {"arc", motion(K::Arc, true, 60, {0, 360, 50, 80}), 9},
+        {"scalecos", motion(K::ScaleCos, true, 60, {100, 100, 150, 130}), 0.1f},
+        {"turn", motion(K::Rotate, true, 1, {60, 0, 0}), 7, {69}},
+        {"flicker", motion(K::Rotate, true, 1, {6, 0, 0}), 0, {}, true},
+        {"shake", motion(K::Shake, true, 40, {30, 0, 8, 0}), 13},
+        {"jolt", motion(K::Shake, false, 7, {30, 10, 5, 0}), 60},
+        {"settle", motion(K::Settle, false, 30, {1.5f, 1.5f, 30, 0, 0, 3}), 3},
+        {"spline", motion(K::Path, false, 60, {1, 0, 0, 0, 0, 0}, {{20, 100, 0}, {40, 50, 90}, {60, 0, 0}}), 12},
+        {"quake", motion(K::Path, true, 12, {0, 0, 0, 0}, {{4, 10, 0}, {4, -10, 0}, {4, 0, 0}}), 0, {}, true},
+        {"pendulum", motion(K::Pendulum, true, 40, {40, 20}), 5},
+        {"saw", motion(K::ScaleSaw, true, 40, {100, 100, 200, 200, 40, 40}), 0.03f, {49, 89}},
+        {"fade", motion(K::Fade, true, 30, {0, 255, 10}), 18},
+        {"addpos", motion(K::AddPos, false, 30, {90, -30, 0, 0, 0, 1}), 6},
+        {"cfade", motion(K::CFade, true, 30, {}, {{0, 255, 0}, {0, 255, 0}, {0, 255, 0}, {40, 200, 0}}), 12},
+        {"disp", motion(K::Disp, true, 20, {}, {{10, 0, 0}, {10, 0, 0}}), 0, {}, true},
+    };
+    for (const Case& c : cases) {
+        int wrong = 0, moved = 0;
+        for (uint64_t n = 10; n < 95; ++n) {
+            const auto a = values(c.m, {n}), b = values(c.m, {n + 1}), mid = values(c.m, {n, 0.5f}), end = values(c.m, {n, 0.999f});
+            const bool jump = std::find(c.jumps.begin(), c.jumps.end(), n) != c.jumps.end();
+            for (size_t i = 0; i < a.size(); ++i) {
+                moved += mid[i] != a[i];
+                if (c.still) {
+                    wrong += mid[i] != a[i] || end[i] != a[i];
+                } else if (jump) {
+                    // On the way it was going, not back to where the next lap starts.
+                    const float before = values(c.m, {n - 1})[i];
+                    wrong += std::fabs(end[i] - a[i]) > c.most || (end[i] - a[i]) * (a[i] - before) < 0;
+                } else {
+                    const float step = std::fabs(b[i] - a[i]);
+                    wrong += step > c.most || std::fabs(end[i] - b[i]) > 0.02f * c.most + 0.6f * (i == 9);
+                    wrong += std::fabs(mid[i] - 0.5f * (a[i] + b[i])) > 0.13f * c.most + 0.6f * (i == 9);
+                }
+            }
+        }
+        if (wrong) std::printf("moments: %s\n", c.name);
+        CHECK_EQ(wrong, 0);
+        CHECK_EQ(moved == 0, c.still);
+    }
+    // Tweens: the engine's whole numbers at the frames, the way itself between them; a change made at once
+    // or in one frame jumps.
+    const Tween slow{0, 10, 100, 40, 0};
+    CHECK_EQ(slow.at({103}), 0.0f);
+    CHECK_EQ(slow.at({103, 0.5f}), 0.875f);
+    CHECK_EQ(slow.at({99, 0.5f}), 0.0f);
+    CHECK_EQ(slow.at({140, 0.5f}), 10.0f);
+    CHECK_EQ((Tween{0, 10, 100, 1, 0}.at({100, 0.5f})), static_cast<float>(Tween{0, 10, 100, 1, 0}.value(100)));
+    CHECK_EQ((Tween{0, 10, 100, 0, 0}.at({99, 0.9f})), 0.0f + static_cast<float>(Tween{0, 10, 100, 0, 0}.value(99)));
+    const Tween peak{0, 100, 0, 5, 4};  // there and back: no peak the frames do not have
+    for (uint64_t n = 0; n < 5; ++n) CHECK_EQ(peak.at({n, 0.5f}) <= 81.0f, true);
+    // Nor has a scale's wave: between the frames of a cycle of a few it stays between their sizes.
+    for (const uint32_t cycle : {2u, 3u, 5u, 15u}) {
+        const Motion m = motion(K::ScaleCos, true, cycle, {100, 100, 150, 50});
+        int beyond = 0;
+        for (uint64_t n = 10; n < 60; ++n) {
+            const auto a = evaluate({m}, n), b = evaluate({m}, n + 1);
+            for (const float part : {0.25f, 0.5f, 0.9f}) {
+                const auto c = evaluate({m}, Moment{n, part});
+                beyond += c.scaleX > std::max(a.scaleX, b.scaleX) + 1e-5f || c.scaleX < std::min(a.scaleX, b.scaleX) - 1e-5f;
+                beyond += c.scaleY > std::max(a.scaleY, b.scaleY) + 1e-5f || c.scaleY < std::min(a.scaleY, b.scaleY) - 1e-5f;
+            }
+        }
+        CHECK_EQ(beyond, 0);
+    }
+    // A `raster fade` that changes the wave's length keeps the wave still between frames.
+    Raster wave;
+    wave.dir = 0, wave.amplitude = 20, wave.fromAmplitude = 0, wave.cycle = wave.fromCycle = 100, wave.fadeStart = 0, wave.fadeFrames = 10;
+    CHECK_EQ(wave.at(Moment{4, 0.5f}).amplitude, 9.0f);
+    wave.cycle = 50;
+    CHECK_EQ(wave.at(Moment{4, 0.5f}).amplitude, wave.at(4).amplitude);
+    // One of a single frame is a jump.
+    wave.cycle = 100, wave.fadeStart = 10, wave.fadeFrames = 1;
+    CHECK_EQ(wave.at(Moment{10, 0.5f}).amplitude, 0.0f);
+    CHECK_EQ(wave.at(Moment{11, 0.5f}).amplitude, 20.0f);
+    // What makes a picture between worth drawing.
+    Stage stage;
+    CHECK_EQ(moves(stage, 50), false);
+    Plane& p = stage.planes[1];
+    p.x = {0, 100, 40, 20, 0};
+    CHECK_EQ(moves(stage, 39), false);
+    CHECK_EQ(moves(stage, 40), true);
+    CHECK_EQ(moves(stage, 59), true);
+    CHECK_EQ(moves(stage, 60), false);
+    p.after.count = 3;
+    CHECK_EQ(moves(stage, 60), true);
+    CHECK_EQ(moves(stage, 60 + static_cast<uint64_t>(p.after.steps())), false);
+    p = Plane{};
+    p.motions = {motion(K::Disp, true, 20, {}, {{10, 0, 0}, {10, 0, 0}})};
+    CHECK_EQ(moves(stage, 50), false);
+    p.motions = {motion(K::Shake, true, 40, {30, 0, 8, 0})};
+    CHECK_EQ(moves(stage, 50), true);
+    p.motions.clear();
+    // An E-mote bank is drawn at its scale, either way of it.
+    StageImage& bank = stage.layer(Layer::Mpl)[0];
+    bank.scaleY = {100, 150, 10, 30, 0};
+    CHECK_EQ(moves(stage, 20), true);
+    CHECK_EQ(moves(stage, 40), false);
+    std::swap(bank.scaleX, bank.scaleY);
+    CHECK_EQ(moves(stage, 20), true);
+    stage.layer(Layer::Mpl).clear();
+    stage.transition.kind = Transition::Kind::Fade;
+    stage.transition.start = 100, stage.transition.frames = 10;
+    CHECK_EQ(moves(stage, 109), true);
+    CHECK_EQ(moves(stage, 110), false);
+}
+
+// Smooth motion of E-mote poses (ScenePlayer::foreseeEmotes) on a made-up character: what is foreseen is what the
+// next frame has, the game itself does not notice, what goes on goes evenly and what jumps is held.
+void testEmoteAhead() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using Hold = EmoteAhead::Hold;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-emote-ahead-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto files = testdata::emoteFiles();
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {"mpl 0 who,a,0,0,0", "mpl 0 pos 100 300"}) lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "Zero"});
+    lines.push_back({T::Input, ""});
+    for (const char* line : {
+                             "mpl 0 move 40 500 300", "wait 60",       // a slide pushes the springs
+                             "mpl 0 who,a,0,0,1", "wait 25",           // eased by the host
+                             "mpl 0 who,a,1,2,1", "wait 90",           // at once, and the quick blink
+                             "mpl 0 m2intmot nod", "wait 50",
+                             "mpl 0 mcshake 6 40 0 4", "wait 30", "mpl 0 stop", "mpl 0 arc 30 0 180 40 40", "wait 45",
+                             "mpl 0 who,b,0,0,0", "wait 60",           // another model: a crossfade
+                             "mpl 1 who,a,0,2,0", "mpl 1 pos 800 300", "mpl 1 mcshake 1 60 9 9", "wait 90"})
+        lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    files.push_back({"ch.cst", cstFile(lines)});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore varsOn, varsOff;
+        ScenePlayer on(assets, varsOn), off(assets, varsOff);
+        on.start("ch"), off.start("ch");
+        struct Was {
+            std::shared_ptr<EmotePlayer> player;
+            EmoteAhead way;
+        };
+        std::map<int32_t, Was> was;
+        size_t line = 0;
+        int different = 0, exact = 0, missed = 0, cuts = 0, fading = 0, still = 0, passed = 0, strange = 0, uneven = 0, compared = 0;
+        std::map<std::string, std::map<Hold, int>> held;
+        std::map<std::string, int> moving;
+        EmoteModel::Pose a, b, c, d;
+        std::optional<ScenePlayer::Resume> point, other;
+        for (int f = 0; f < 900; ++f) {
+            on.tick(), off.tick();
+            // Nothing of what was foreseen outlasts its players, which the load at 700 replaces.
+            if (f == 700) CHECK_EQ(on.foreseenPlayers(), size_t{2});
+            if (f == 701) CHECK_EQ(on.foreseenPlayers(), size_t{0});
+            // A load brings new players, which are foreseen as soon as they have been stepped.
+            if (f == 100) point = on.capture(), other = off.capture();
+            const auto& banks = on.stage().layer(Layer::Mpl);
+            const auto& others = off.stage().layer(Layer::Mpl);
+            CHECK_EQ(banks.size(), others.size());
+            for (const auto& [i, img] : banks) {
+                const EmotePlayer& p = *img.emotePlayer;
+                const EmoteModel& m = p.model();
+                different += p.values() != others.at(i).emotePlayer->values();
+                const auto w = was.find(i);
+                if (w == was.end() || w->second.player != img.emotePlayer) continue;
+                std::vector<float> now;
+                m.inputs(p.values(), now);
+                if (now == w->second.way.next) ++exact;
+                else ++(on.lineIndex() != line ? cuts : missed);
+            }
+            line = on.lineIndex();
+            was.clear();
+            on.foreseeEmotes();
+            on.foreseeEmotes();
+            for (const auto& [i, img] : banks) {
+                const EmoteAhead* way = img.emotePlayer->ahead(on.frame());
+                if (img.emoteFading(on.frame())) {
+                    CHECK_EQ((!way), true);
+                    ++fading;
+                    continue;
+                }
+                if (!way) {
+                    ++still;
+                    continue;
+                }
+                CHECK_EQ((moves(on.stage(), on.frame()) || !way->moves), true);
+                CHECK_EQ((!img.emotePlayer->ahead(on.frame() + 1)), true);
+                was[i] = {img.emotePlayer, *way};
+                const EmoteModel& m = img.emotePlayer->model();
+                std::vector<float> at;
+                way->at(0, at);
+                CHECK_EQ((at == way->from), true);
+                for (size_t k = 0; k < at.size(); ++k) {
+                    if (way->from[k] == way->next[k]) continue;
+                    if (way->hold[k] == Hold::None) ++moving[m.inputNames()[k]];
+                    else ++held[m.inputNames()[k]][way->hold[k]];
+                }
+                // On the way: no image that neither frame has, and each point goes evenly along its line.
+                m.evaluate(way->from, 0, a);
+                m.evaluate(way->next, 0, b);
+                std::set<const void*> images;
+                for (const auto* pose : {&a, &b}) {
+                    for (const auto& x : pose->draws) images.insert(x.icon);
+                }
+                way->at(1, at);
+                m.evaluate(at, 0, b);
+                for (float part : {0.25f, 0.5f, 0.75f}) {
+                    way->at(part, at);
+                    m.evaluate(at, 0, c);
+                    for (const auto& x : c.draws) strange += !images.count(x.icon);
+                    CHECK_EQ(c.draws.size(), a.draws.size());
+                    ++compared;
+                    for (size_t v = 0; v < a.draws.size() * EmoteModel::kStride; ++v) {
+                        if (v % EmoteModel::kStride >= static_cast<size_t>(EmoteModel::kPoints)) continue;
+                        if (std::fabs(c.xs[v] - (a.xs[v] + (b.xs[v] - a.xs[v]) * part)) > 0.01f || std::fabs(c.ys[v] - (a.ys[v] + (b.ys[v] - a.ys[v]) * part)) > 0.01f) {
+                            ++uneven;
+                            break;
+                        }
+                    }
+                }
+                ++passed;
+            }
+            if (f == 130 || f == 830) on.advance(), off.advance();
+            if (f == 700) {
+                CHECK_EQ(point.has_value(), true);
+                if (!point || !other) break;
+                on.load(*point, 0, 0), off.load(*other, 0, 0);
+            }
+        }
+        CHECK_EQ((on.foreseenPlayers() > 0), true);
+        on.stop();
+        CHECK_EQ(on.foreseenPlayers(), size_t{0});
+        CHECK_EQ(different, 0);
+        CHECK_EQ(missed, 0);
+        CHECK_EQ((exact > 700), true);
+        CHECK_EQ((cuts > 0 && cuts < 20), true);
+        CHECK_EQ((fading > 10 && fading < 20), true);
+        CHECK_EQ((still < 8), true);
+        CHECK_EQ((passed > 700), true);
+        CHECK_EQ(strange, 0);
+        CHECK_EQ(uneven, 0);
+        // The loop turns all the time, over its wrap too; the slow blink goes; the quick one is held, passing
+        // two pictures on its way there and jumping back; a key without frames; the springs where the bank jolts.
+        CHECK_EQ((moving["turn"] > 600), true);
+        CHECK_EQ((held["turn"].empty()), true);
+        CHECK_EQ((moving["eye"] > 40), true);
+        CHECK_EQ((held["eye"][Hold::Swaps] > 0), true);
+        CHECK_EQ((held["eye"][Hold::Set] > 0), true);
+        CHECK_EQ((held["lean"][Hold::Set] > 0), true);
+        // The brow runs past where it ends in a frame that changes its picture once; back it goes slowly.
+        CHECK_EQ((held["brow"][Hold::Swaps] > 0), true);
+        CHECK_EQ((moving["brow"] > 20), true);
+        CHECK_EQ((moving["lean"] > 200), true);
+        CHECK_EQ((moving["hair"] > 200), true);
+        CHECK_EQ((moving["sway"] > 50), true);
+        CHECK_EQ((held["sway"][Hold::Set] > 0), true);
+        CHECK_EQ((held["hair"][Hold::Place] > 0), true);
+    }
+    fs::remove_all(dir);
+}
+
+// The parts of it: a variable set at once, moved in one frame, read out frame by frame; the pictures passed.
+void testEmoteJumps() {
+    using namespace nyan::cs2;
+    const std::string file = testdata::emoteModel(255);
+    auto loaded = EmoteModel::load({reinterpret_cast<const uint8_t*>(file.data()), file.size()}, 0);
+    CHECK_EQ((loaded.has_value()), true);
+    if (!loaded) return;
+    const auto model = std::make_shared<const EmoteModel>(std::move(*loaded));
+    const auto swaps = model->swaps();
+    const auto input = [&](const char* name) { return static_cast<size_t>(model->input(name)); };
+    CHECK_EQ(model->input("nothing"), -1);
+    CHECK_EQ((swaps[input("turn")].empty()), true);
+    CHECK_EQ(swaps[input("eye")].size(), size_t{1});
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 0, 9.5f), 0);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 9.5f, 10), 1);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 10, 19), 0);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 25, 5), 2);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("arm")], 0, 3), 3);
+    {
+        std::array<EmoteModel::Pose, 3> room;
+        const auto strays = [&](const char* name, float a, float b, float distance) {
+            std::vector<float> from(model->inputNames().size(), 0);
+            from[input(name)] = a;
+            return model->straysAtSwaps(from, input(name), b, swaps[input(name)], distance, room);
+        };
+        CHECK_EQ(EmoteModel::swapsPassed(swaps[input("brow")], 5, 10), 1);
+        CHECK_EQ(strays("brow", 5, 10, 1.5f), true);   // from 25 over 30 to 0
+        CHECK_EQ(strays("brow", 10, 5, 1.5f), true);
+        CHECK_EQ(strays("brow", 5, 10, 6), false);
+        CHECK_EQ(strays("brow", 5.75f, 6, 1.5f), false);  // (it gets there with the next frame)
+        CHECK_EQ(strays("brow", 5.9f, 6.1f, 1.5f), false);
+        CHECK_EQ(strays("brow", 0, 5, 0), false);
+        CHECK_EQ(strays("eye", 9, 11, 0), false);  // another picture in the same place
+    }
+    const auto jumps = [&](auto&& before, auto&& then) {
+        EmotePlayer p(model);
+        before(p);
+        p.step();
+        EmotePlayer copy = p;
+        std::set<std::string> out;
+        copy.noteJumps(&out);
+        then(copy);
+        copy.step();
+        copy.noteJumps(nullptr);
+        return out;
+    };
+    using Names = std::set<std::string>;
+    const auto nothing = [](EmotePlayer&) {};
+    CHECK_EQ((jumps(nothing, nothing) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setVariable("eye", 7); }) == Names{"eye"}), true);
+    CHECK_EQ((jumps([](EmotePlayer& p) { p.setVariable("eye", 7); }, [](EmotePlayer& p) { p.setVariable("eye", 7); }) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setSampled("eye", 7); }) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setVariable("eye", 7, 5); }) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setVariable("eye", 7, 1); }) == Names{"eye"}), true);
+    CHECK_EQ((jumps([](EmotePlayer& p) { p.hostTween("eye", 7, 4, 1); }, nothing) == Names{}), true);
+    CHECK_EQ((jumps([](EmotePlayer& p) { p.step(), p.hostTween("eye", 7, 2, 0); }, nothing) == Names{}), true);
+    // Whatever touches the player ends what was foreseen of it.
+    EmotePlayer p(model);
+    p.step();
+    auto way = std::make_shared<EmoteAhead>();
+    way->frame = 5, way->changes = p.changes();
+    p.setAhead(way);
+    CHECK_EQ((p.ahead(5) == way.get()), true);
+    CHECK_EQ((!p.ahead(6)), true);
+    p.setVariable("eye", 0);
+    CHECK_EQ((!p.ahead(5)), true);
+}
+
 int main() {
     testAnm();
     testFontStyle();
@@ -7736,6 +8129,8 @@ int main() {
     testFesEmptyLabels();
     testTextIds();
     testEmotePoints();
+    testEmoteAhead();
+    testEmoteJumps();
     testLoadAhead();
     testFesFileFont();
     testFesWaitTiming();
@@ -7774,6 +8169,7 @@ int main() {
     testSArrow();
     testCFadeMotion();
     testDispMotion();
+    testMoments();
     testImageMode();
     testKcsNativeCalls();
     testParticleOrder();
@@ -7786,6 +8182,7 @@ int main() {
     testFesTables();
     testFesPictures();
     testFesPlaneDraw();
+    testFesMayWipe();
     testUndrawnObjects();
     testPeFileVersion();
     testHiddenPlaneThroughParent();

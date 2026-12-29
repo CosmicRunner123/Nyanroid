@@ -12,6 +12,7 @@
 #include <fstream>
 #include <map>
 #include <regex>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -662,6 +663,329 @@ int cmdPlay(const std::string& dir, const std::string& scene, uint64_t maxFrames
     return 0;
 }
 
+// NYAN_CS2_MOTION=1 (playall): how smooth motion's pictures between frames (Moment, moves()) sit between the story's
+// real frames. Each object's place, opacity, size and turn half way to the next frame, and just before it, against
+// where the next frame has it. Every change of a frame is counted once under "<object>.<what>-<why>": smooth (on its
+// way there), off (between, but not towards the real next frame), or why the frame is held: cut (new lines of the
+// scene ran: another stage), wrap (a loop starts again), quake, disp, flicker (turned by over 30 degrees a frame),
+// step (a change of a single frame), rounding (one unit: the frames' whole numbers) or held; "ahead" is a picture
+// between that moves where the next frame does not. Transitions are counted as "transition.<kind>". The evenness is
+// the two halves of a smooth step, their difference over their sum. NYAN_CS2_MOTION_LOG=<part of a kind> prints each.
+// E-mote poses (ScenePlayer::foreseeEmotes) are counted apart, by PoseCount.
+struct MotionCount {
+    using Values = std::array<float, 8>;  // x, y, opacity, scale x, y, turn, tilt x, y
+    struct Seen {
+        Values now{}, half{}, end{};
+        const char* why = "held";
+    };
+    std::map<std::string, Seen> was;  // by "plane 3", "cg 1", ...
+    uint64_t wasFrame = 0, wasId = 0;
+    std::string wasScene;
+    bool wasMoves = false;
+    uint64_t frames = 0, changing = 0, covered = 0, drawn = 0, idle = 0, steps = 0;
+    double uneven = 0, unevenMost = 0;
+    std::map<std::string, uint64_t> why, sceneMoves;
+
+    template <class Object>
+    static Values values(const Object& o, const Tween& sx, const Tween& sy, bool turns, Moment at) {
+        const MotionState m = evaluate(o.motions, at);
+        Values v{(m.hasPos ? m.x : o.x.at(at)) + m.dx, (m.hasPos ? m.y : o.y.at(at)) + m.dy, m.alpha(o.alpha, at), 1, 1, 0, 0, 0};
+        if (turns) {
+            v[3] = (m.setScaleX >= 0 ? m.setScaleX : sx.at(at) / 100.0f + m.addScaleX) * m.scaleX;
+            v[4] = (m.setScaleY >= 0 ? m.setScaleY : sy.at(at) / 100.0f + m.addScaleY) * m.scaleY;
+            v[5] = m.rotation, v[6] = m.rotX, v[7] = m.rotY;
+        }
+        return v;
+    }
+    template <class Object>
+    static const char* reason(const Object& o, uint64_t frame) {
+        const char* out = "held";
+        auto step = [&](const Tween& t) { return t.from != t.to && t.frames <= 1 && (t.start == frame || t.start == frame + 1); };
+        if (step(o.x) || step(o.y) || step(o.alpha)) out = "step";
+        for (const Motion& m : o.motions) {
+            if (!m.active(frame) && !m.active(frame + 1)) continue;
+            if (m.kind == Motion::Kind::Disp) out = "disp";
+            else if (m.kind == Motion::Kind::Path && m.a[0] == 0) out = "quake";
+            else if (m.kind == Motion::Kind::Rotate) out = "flicker";
+            else if (m.period <= 1 && m.kind != Motion::Kind::ScaleSaw) out = "step";
+        }
+        return out;
+    }
+    template <class Object>
+    static bool wraps(const Object& o, uint64_t frame) {
+        return std::any_of(o.motions.begin(), o.motions.end(), [&](const Motion& m) {
+            if (!m.loop || frame + 1 <= m.start) return false;
+            const uint64_t t = frame + 1 - m.start;
+            if (m.kind == Motion::Kind::ScaleSaw) {
+                return t % static_cast<uint64_t>(std::max(1.0f, m.a[4])) == 0 || t % static_cast<uint64_t>(std::max(1.0f, m.a[5])) == 0;
+            }
+            if (m.kind == Motion::Kind::Rotate) {
+                return std::any_of(m.a, m.a + 3, [&](float p) { return p != 0 && std::fmod(static_cast<float>(t), std::fabs(p)) < 1; });
+            }
+            if (m.kind == Motion::Kind::Path) return !m.keys.empty() && t % static_cast<uint64_t>(std::max(1.0f, m.keys.back()[0])) == 0;
+            return t % m.period == 0;
+        });
+    }
+
+    static std::map<std::string, Seen> look(const Stage& stage, uint64_t frame) {
+        std::map<std::string, Seen> out;
+        static const char* kLayers[] = {"bg", "cg", "eg", "fg", "fw", "bank"};
+        auto add = [&](const std::string& name, const auto& o, const Tween& sx, const Tween& sy, bool turns) {
+            Seen s;
+            s.now = values(o, sx, sy, turns, {frame});
+            s.half = values(o, sx, sy, turns, {frame, 0.5f});
+            s.end = values(o, sx, sy, turns, {frame, 0.999f});
+            s.why = reason(o, frame);
+            if (std::string_view(s.why) != "quake" && std::string_view(s.why) != "disp" && wraps(o, frame)) s.why = "wrap";
+            out[name] = s;
+        };
+        const Tween whole = Tween::constant(100);
+        for (const auto& [n, p] : stage.planes) {
+            if (n == kCameraPlane) add("camera", p, whole, whole, true);
+            else if (p.visible) add("plane " + std::to_string(n), p, whole, whole, true);
+        }
+        for (size_t l = 0; l < stage.layers.size(); ++l) {
+            for (const auto& [i, img] : stage.layers[l]) {
+                if (img.visible) add(kLayers[l] + (" " + std::to_string(i)), img, img.scaleX, img.scaleY, l == static_cast<size_t>(Layer::Mpl));
+            }
+        }
+        for (const auto& [i, p] : stage.particles) {
+            if (!p.effect) continue;
+            Seen s;
+            s.now[2] = p.alpha.at({frame}), s.half[2] = p.alpha.at({frame, 0.5f}), s.end[2] = p.alpha.at({frame, 0.999f});
+            out["particles " + std::to_string(i)] = s;
+        }
+        return out;
+    }
+
+    // After each tick (and each click's lines).
+    void frame(const ScenePlayer& player) {
+        const Stage& stage = player.stage();
+        const uint64_t now = player.frame();
+        auto seen = look(stage, now);
+        if (wasScene == player.sceneName() && now == wasFrame + 1) compare(seen, stage, player);
+        wasScene = player.sceneName();
+        was = std::move(seen);
+        wasFrame = now, wasId = stage.transition.id;
+        wasMoves = moves(stage, now);
+        const Transition& tr = stage.transition;
+        transition.clear();
+        if (tr.active(now)) {
+            static const char* kKinds[] = {"cut", "fade", "wipe", "mosaic", "pageflip", "break", "fademosaic", "cellflip"};
+            transition = std::string(kKinds[static_cast<size_t>(tr.kind)]) + (tr.plane >= 0 ? ".plane" : "") +
+                         (tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic ? "-smooth" : "-held");
+        }
+    }
+    std::string transition;
+
+    void compare(const std::map<std::string, Seen>& next, const Stage& stage, const ScenePlayer& player) {
+        ++frames;
+        std::set<std::string> kinds;
+        const bool cut = stage.transition.id != wasId;
+        if (!transition.empty()) kinds.insert("transition." + transition);
+        static const char* const kWhat[] = {"move", "move", "fade", "scale", "scale", "turn", "turn", "turn"};
+        static constexpr float kUnit[] = {1.01f, 1.01f, 1.01f, 0.0101f, 0.0101f, 0.01f, 0.01f, 0.01f};
+        bool anyBetween = !transition.empty() && transition.ends_with("smooth");
+        for (const auto& [name, a] : was) {
+            const auto it = next.find(name);
+            const std::string kind = name.substr(0, name.find(' '));
+            for (size_t i = 0; i < a.now.size(); ++i) {
+                anyBetween = anyBetween || a.half[i] != a.now[i];
+                if (it == next.end()) continue;  // gone or hidden: a cut
+                const float real = it->second.now[i] - a.now[i], half = a.half[i] - a.now[i], end = a.end[i] - a.now[i];
+                if (real == 0 && half == 0) continue;
+                const float off = std::fabs(end - real);
+                std::string w;
+                if (half != 0 && off <= std::max(kUnit[i], 0.1f * std::fabs(real))) {
+                    // (A step the whole numbers of the frames show unevenly is no measure of one.)
+                    w = "smooth";
+                    if (std::fabs(real) > 4 * kUnit[i]) {
+                        const double u = std::fabs(real - 2 * half) / std::fabs(real);
+                        ++steps, uneven += u, unevenMost = std::max(unevenMost, u);
+                    }
+                } else if (cut) w = "cut";
+                else if (std::string_view(a.why) == "wrap") w = "wrap";
+                else if (half != 0) w = real == 0 ? "ahead" : "off";
+                else if (std::fabs(real) <= kUnit[i]) w = "rounding";
+                else w = a.why;
+                const std::string key = kind + "." + kWhat[i] + "-" + w;
+                kinds.insert(key);
+                static const char* log = std::getenv("NYAN_CS2_MOTION_LOG");
+                if (log && key.find(log) != std::string::npos)
+                    std::printf("motion %s %s at %llu: %g by %g, half %g, end %g\n", player.sceneName().c_str(), (name + " " + key).c_str(),
+                                static_cast<unsigned long long>(wasFrame), static_cast<double>(a.now[i]), static_cast<double>(real),
+                                static_cast<double>(half), static_cast<double>(end));
+            }
+        }
+        bool any = false, all = true;
+        for (const std::string& k : kinds) {
+            ++why[k];
+            if (k.ends_with("-cut") || k.ends_with("-rounding") || k.ends_with("-ahead")) continue;
+            any = true, all = all && k.ends_with("-smooth");
+        }
+        if (any) ++changing, covered += all;
+        if (wasMoves) ++drawn, ++sceneMoves[player.sceneName()];
+        // Something the count sees between the frames that moves() does not: such frames would be shown whole.
+        if (anyBetween && !wasMoves) ++idle;
+    }
+
+    void print() const {
+        const auto n = [](uint64_t v) { return static_cast<unsigned long long>(v); };
+        std::printf("== motion: %llu frames, %llu with motion: %llu all of it smooth, %llu not; pictures between drawn for %llu, missed for %llu\n",
+                    n(frames), n(changing), n(covered), n(changing - covered), n(drawn), n(idle));
+        std::printf("==   %llu steps: their halves %.2f %% apart on average, %.0f %% at most\n", n(steps),
+                    steps ? 100 * uneven / static_cast<double>(steps) : 0, 100 * unevenMost);
+        for (const auto& [k, v] : why) std::printf("==   %-32s %llu\n", k.c_str(), n(v));
+        std::vector<std::pair<uint64_t, std::string>> most;
+        for (const auto& [k, v] : sceneMoves) most.push_back({v, k});
+        std::sort(most.rbegin(), most.rend());
+        for (size_t i = 0; i < most.size() && i < 8; ++i) std::printf("==   most motion: %s %llu\n", most[i].second.c_str(), n(most[i].first));
+    }
+};
+
+// The poses' half of it: each shown character's variables as foreseen for the next frame against what that frame
+// has: exact, or not (cut: lines of the scene ran, or a click). Then of the frames whose pose changes, which
+// variables are held and why, and for every fourth the poses at 1/4, 1/2 and 3/4 of the way, in the game's pixels:
+// how far their points are from the straight line at that part of it and how far they step back, and whether an
+// image shows that neither frame has.
+struct PoseCount {
+    struct Was {
+        std::weak_ptr<EmotePlayer> player;
+        EmoteAhead way;
+        float scale = 1;
+    };
+    std::map<const EmotePlayer*, Was> was;
+    std::string wasScene;
+    uint64_t wasFrame = 0, wasId = 0;
+    size_t wasLine = 0;
+    uint64_t frames = 0, exact = 0, cut = 0, missed = 0, fresh = 0, fading = 0, changing = 0, moving = 0;
+    uint64_t looked = 0, unlike = 0, third = 0, points = 0, bent = 0, back = 0;
+    double off = 0, offMost = 0, backMost = 0;
+    std::map<std::string, uint64_t> held, wrong;
+    EmoteModel::Pose from, to, between[3];
+
+    static const char* reason(EmoteAhead::Hold h) {
+        static const char* kNames[] = {"none", "set", "swaps", "place"};
+        return kNames[static_cast<size_t>(h)];
+    }
+
+    // After each tick, before any click.
+    void frame(ScenePlayer& player) {
+        const uint64_t now = player.frame();
+        const bool on = wasScene == player.sceneName() && now == wasFrame + 1;
+        const bool lines = player.stage().transition.id != wasId || player.lineIndex() != wasLine;
+        player.foreseeEmotes();
+        std::map<const EmotePlayer*, Was> seen;
+        for (const auto& [i, img] : player.stage().layer(Layer::Mpl)) {
+            const EmotePlayer* p = img.emotePlayer.get();
+            if (!p || !img.visible || seen.count(p)) continue;
+            ++frames;
+            fading += img.emoteFading(now);
+            if (const auto w = was.find(p); on && w != was.end() && w->second.player.lock() == img.emotePlayer) {
+                compare(w->second, *p, lines, player.sceneName(), now);
+            } else {
+                ++fresh;
+            }
+            const EmoteAhead* way = p->ahead(now);
+            if (!way) continue;  // a crossfade, or never stepped
+            const MotionState ms = evaluate(img.motions, now);
+            seen[p] = {img.emotePlayer, *way,
+                       img.emoteScale * (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.at({now}) / 100.0f + ms.addScaleX) * ms.scaleX};
+        }
+        was = std::move(seen);
+        wasScene = player.sceneName(), wasFrame = now, wasId = player.stage().transition.id, wasLine = player.lineIndex();
+    }
+
+    void compare(const Was& w, const EmotePlayer& p, bool lines, const std::string& scene, uint64_t now) {
+        const EmoteModel& m = p.model();
+        std::vector<float> real;
+        m.inputs(p.values(), real);
+        static const char* log = std::getenv("NYAN_CS2_MOTION_LOG");
+        const bool print = log && std::string_view("pose").find(log) != std::string_view::npos;
+        if (real == w.way.next) {
+            ++exact;
+        } else {
+            ++(lines ? cut : missed);
+            for (size_t k = 0; k < real.size() && !lines; ++k) {
+                if (real[k] == w.way.next[k]) continue;
+                ++wrong[m.inputNames()[k]];
+                if (print) std::printf("pose %s at %llu: %s %g -> %g, foreseen %g\n", scene.c_str(), static_cast<unsigned long long>(now),
+                                       m.inputNames()[k].c_str(), static_cast<double>(w.way.from[k]), static_cast<double>(real[k]), static_cast<double>(w.way.next[k]));
+            }
+        }
+        if (w.way.from == w.way.next) return;
+        ++changing, moving += w.way.moves;
+        std::set<std::string> why;
+        for (size_t k = 0; k < w.way.from.size(); ++k) {
+            if (w.way.from[k] != w.way.next[k] && w.way.hold[k] != EmoteAhead::Hold::None) why.insert(reason(w.way.hold[k]));
+        }
+        for (const auto& r : why) ++held[r];
+        if (!w.way.moves || now % 4 != 0) return;
+        ++looked;
+        // (Held ones stay: the straight way is to where the rest goes.)
+        std::vector<float> at;
+        m.evaluate(w.way.from, 0, from);
+        w.way.at(1, at);
+        m.evaluate(at, 0, to);
+        EmoteModel::Pose& next = between[0];  // (the next frame's own pose, for its images)
+        std::set<std::pair<int, const void*>> shown;
+        for (const auto& d : from.draws) shown.insert({d.label, d.icon});
+        for (const auto& d : to.draws) shown.insert({d.label, d.icon});
+        m.evaluate(w.way.next, 0, next);
+        for (const auto& d : next.draws) shown.insert({d.label, d.icon});
+        bool same = alike(from, to), strange = false;
+        for (int e = 0; e < 3; ++e) {
+            w.way.at(static_cast<float>(e + 1) / 4, at);
+            m.evaluate(at, 0, between[e]);
+            for (const auto& d : between[e].draws) strange = strange || !shown.count({d.label, d.icon});
+            same = same && alike(from, between[e]);
+        }
+        third += strange;
+        if (strange && print) std::printf("pose %s at %llu: an image of neither frame\n", scene.c_str(), static_cast<unsigned long long>(now));
+        if (!same) {
+            ++unlike;
+            return;
+        }
+        double most = 0, step = 0;
+        for (size_t v = 0; v < from.draws.size() * EmoteModel::kStride; ++v) {
+            if (v % EmoteModel::kStride >= static_cast<size_t>(EmoteModel::kPoints)) continue;
+            const double dx = to.xs[v] - from.xs[v], dy = to.ys[v] - from.ys[v], len = std::hypot(dx, dy);
+            double last = 0;
+            for (int e = 0; e < 4; ++e) {
+                const auto& b = e < 3 ? between[e] : to;
+                const double mx = b.xs[v] - from.xs[v], my = b.ys[v] - from.ys[v], g = (e + 1) / 4.0;
+                most = std::max(most, std::hypot(mx - g * dx, my - g * dy) * std::fabs(static_cast<double>(w.scale)));
+                if (len < 1e-3) continue;
+                const double t = (mx * dx + my * dy) / len * std::fabs(static_cast<double>(w.scale));
+                step = std::max(step, last - t);
+                last = t;
+            }
+        }
+        ++points, off += most, offMost = std::max(offMost, most), backMost = std::max(backMost, step);
+        bent += most > 0.5, back += step > 0.25;
+        if (print && most > 4) std::printf("pose %s at %llu: %.1f pixels off the straight line\n", scene.c_str(), static_cast<unsigned long long>(now), most);
+    }
+
+    // The same images in the same order, so that the points can be laid side by side.
+    static bool alike(const EmoteModel::Pose& a, const EmoteModel::Pose& b) {
+        return std::equal(a.draws.begin(), a.draws.end(), b.draws.begin(), b.draws.end(),
+                          [](const auto& x, const auto& y) { return x.icon == y.icon && x.label == y.label && x.blend == y.blend && x.slot == y.slot; });
+    }
+
+    void print() const {
+        const auto n = [](uint64_t v) { return static_cast<unsigned long long>(v); };
+        if (frames == 0) return;
+        std::printf("== poses: %llu character frames: %llu as foreseen, %llu cut by lines or clicks, %llu missed, %llu new or after a crossfade (%llu fade)\n",
+                    n(frames), n(exact), n(cut), n(missed), n(fresh), n(fading));
+        for (const auto& [k, v] : wrong) std::printf("==   missed %-25s %llu\n", k.c_str(), n(v));
+        std::printf("==   %llu change on the way to the next, %llu of them drawn between\n", n(changing), n(moving));
+        for (const auto& [k, v] : held) std::printf("==   with variables held, %-10s %llu\n", k.c_str(), n(v));
+        std::printf("==   %llu looked at: %llu with an image of neither frame, %llu with other images on the way\n", n(looked), n(third), n(unlike));
+        std::printf("==   off the straight line: %.3f pixels on average, %.1f at most, over 0.5 in %llu; back: %.2f at most, over 0.25 in %llu\n",
+                    points ? off / static_cast<double>(points) : 0, offMost, n(bent), backMost, n(back));
+    }
+};
+
 int cmdPlayAll(const std::string& dir) {
     // Through the game, so scenes see its configuration (vram.xml layout, language).
     Game game(std::make_unique<DirectoryGameFolder>(dir), nullptr);
@@ -673,6 +997,9 @@ int cmdPlayAll(const std::string& dir) {
     const bool atTrace = std::getenv("NYAN_AT_TRACE") != nullptr;  // the `@` trace (ScenePlayer::traceAt)
     const bool playTrace = std::getenv("NYAN_PLAYALL_TRACE") != nullptr;
     const bool unhandledTrace = std::getenv("NYAN_PLAYALL_UNHANDLED") != nullptr;
+    const bool countMotion = std::getenv("NYAN_CS2_MOTION") != nullptr;
+    MotionCount motion;
+    PoseCount poses;
     player.log = [&](const std::string& m) {
         if (playTrace) std::printf("[%7llu] %s\n", static_cast<unsigned long long>(player.frame()), m.c_str());
         if (atTrace && m.starts_with("at ")) std::printf("%s\n", m.c_str());
@@ -692,11 +1019,23 @@ int cmdPlayAll(const std::string& dir) {
             uint64_t limit = player.frame() + 3600 * 60;  // an hour of game time
             uint64_t overlaySince = UINT64_MAX;
             int sweep = 0;
+            size_t stayAt = SIZE_MAX;
+            uint64_t stayFrom = 0;
             while (player.state() != ScenePlayer::State::Ended && player.sceneName() == scene &&
                    player.frame() < limit) {
                 player.tick();
+                if (countMotion) poses.frame(player), motion.frame(player);
                 player.takeMedia();
-                if (player.state() == ScenePlayer::State::Input || player.state() == ScenePlayer::State::WaitKey) player.advance();
+                if (player.state() == ScenePlayer::State::Input || player.state() == ScenePlayer::State::WaitKey) {
+                    // NYAN_CS2_MOTION_STAY=<frames>: that long at each input, as someone who reads (the poses go on).
+                    static const uint64_t stay = std::getenv("NYAN_CS2_MOTION_STAY") ? std::strtoull(std::getenv("NYAN_CS2_MOTION_STAY"), nullptr, 10) : 0;
+                    if (countMotion && stay > 0) {
+                        if (stayAt != player.lineIndex()) stayAt = player.lineIndex(), stayFrom = player.frame();
+                        if (player.frame() < stayFrom + stay) continue;
+                        stayAt = SIZE_MAX;
+                    }
+                    player.advance();
+                }
                 if (player.state() == ScenePlayer::State::Movie) player.movieFinished();
                 if (player.state() == ScenePlayer::State::Choice) break;
                 // Dialogs (name entry) are accepted as they stand. Other screens the scene runs (`fes`,
@@ -773,6 +1112,7 @@ int cmdPlayAll(const std::string& dir) {
     std::printf("Ran %zu scenes, %zu stuck, %zu errors\n", scenes, stuck, errors.size());
     for (size_t i = 0; i < errors.size() && (i < 60 || std::getenv("NYAN_PLAYALL_MISSING")); ++i) std::printf("  %s\n", errors[i].c_str());
     printDiagnostics(player);
+    if (countMotion) motion.print(), poses.print();
     return 0;
 }
 

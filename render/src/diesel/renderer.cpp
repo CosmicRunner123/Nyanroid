@@ -9,20 +9,16 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <cstddef>
 
 #include "nyan/common/error.hpp"
+#include "nyan/diesel/between.hpp"
 #include "nyan/diesel/image.hpp"
 
 namespace nyan::render::dieselr {
 
 namespace {
-
-struct Vertex {
-    float x, y, w;  // game-screen pixels (y down) and the projective w
-    float u, v;
-    float r, g, b, a;
-};
 
 // A textured mesh's triangles (DrawItem::mesh: D3D11 clip space) as the sprite program's vertices
 // on a target of w x h: each triangle cut where D3D11 clips it in depth (0 <= z <= w; the program
@@ -560,6 +556,175 @@ GLuint makeSampler(GLint filter) {
     return s;
 }
 
+// A new picture is about to cover the whole colour buffer: what it holds need not be kept (a
+// tile-based GPU would read it back in first).
+void discardColor() {
+    const GLenum colour = GL_COLOR_ATTACHMENT0;
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &colour);
+}
+
+// The filters without the values of those that do not run (a phase goes on turning at power 0), so
+// that two that draw the same compare equal.
+diesel::TextureFilter runningFilters(const diesel::TextureFilter& f) {
+    const diesel::TextureFilter off;
+    diesel::TextureFilter r = f;
+    if (!f.radial()) r.radialCenter = off.radialCenter, r.radialPower = off.radialPower;
+    if (!f.directionalBlur()) r.directional = off.directional, r.directionalPower = off.directionalPower;
+    if (!f.ripple()) {
+        r.rippleCenter = off.rippleCenter;
+        r.ripplePhase = off.ripplePhase, r.rippleFrequency = off.rippleFrequency, r.ripplePower = off.ripplePower;
+    }
+    if (!f.raster()) {
+        r.rasterRotate = off.rasterRotate, r.rasterPhase = off.rasterPhase;
+        r.rasterFrequency = off.rasterFrequency, r.rasterPower = off.rasterPower;
+    }
+    if (!f.ripple() && !f.raster()) r.wrap = off.wrap;
+    if (!f.lens()) r.lensCenter = off.lensCenter, r.lensRadius = off.lensRadius, r.lensDistance = off.lensDistance;
+    if (!f.shading()) {
+        r.shadingPower = off.shadingPower, r.shadingLevel = off.shadingLevel, r.shadingDensity = off.shadingDensity;
+    }
+    if (!f.negaposiOn()) r.negaposi = off.negaposi;
+    if (!f.monochromeOn()) r.monochrome = off.monochrome;
+    if (!f.sepiaOn()) r.sepia = off.sepia;
+    return r;
+}
+
+bool sameFilters(const diesel::TextureFilter& a, const diesel::TextureFilter& b) {
+    return a.radialCenter == b.radialCenter && a.radialPower == b.radialPower && a.directional == b.directional &&
+           a.directionalPower == b.directionalPower && a.rippleCenter == b.rippleCenter && a.ripplePhase == b.ripplePhase &&
+           a.rippleFrequency == b.rippleFrequency && a.ripplePower == b.ripplePower && a.rasterRotate == b.rasterRotate &&
+           a.rasterPhase == b.rasterPhase && a.rasterFrequency == b.rasterFrequency && a.rasterPower == b.rasterPower &&
+           a.lensCenter == b.lensCenter && a.lensRadius == b.lensRadius && a.lensDistance == b.lensDistance &&
+           a.wrap == b.wrap && a.shadingPower == b.shadingPower && a.shadingLevel == b.shadingLevel &&
+           a.shadingDensity == b.shadingDensity && a.negaposi == b.negaposi && a.monochrome == b.monochrome &&
+           a.sepia == b.sepia && a.colorLevel == b.colorLevel && a.hsv == b.hsv;
+}
+
+int filterCount(const diesel::TextureFilter& f) {
+    return f.ripple() + f.raster() + f.radial() + f.directionalBlur() + f.shading() + f.negaposiOn() + f.monochromeOn() +
+           f.sepiaOn() + f.colorLevelOn() + f.hsvOn() + f.lens();
+}
+
+bool anyAlpha(const diesel::DrawItem& d) {
+    for (const auto& c : d.color) {
+        if (c[3] > 0.0f) return true;
+    }
+    return false;
+}
+
+bool opaquePicture(const diesel::Image& img) {
+    for (size_t i = 3; i < img.rgba.size(); i += 4) {
+        if (img.rgba[i] != 255) return false;
+    }
+    return !img.rgba.empty();
+}
+
+// Whether nothing but a picture that stays (a file's, one in memory) or a target's goes into the item.
+bool plainItem(const diesel::DrawItem& d) {
+    using Kind = diesel::DrawItem::Kind;
+    return (d.kind == Kind::Texture || d.kind == Kind::Color || d.kind == Kind::Target) && !d.mesh;
+}
+
+// Whether two plain items draw the same, with the same pictures behind their names: every field of
+// DrawItem that the renderer reads for them.
+bool sameDrawing(const diesel::DrawItem& a, const diesel::DrawItem& b) {
+    return a.kind == b.kind && a.target == b.target && a.texture == b.texture && a.picture == b.picture &&
+           a.subresource == b.subresource && a.subRect == b.subRect && a.srcX == b.srcX && a.srcY == b.srcY &&
+           a.srcW == b.srcW && a.srcH == b.srcH && a.quad.corner == b.quad.corner && a.partUv == b.partUv && a.uv == b.uv &&
+           a.color == b.color && a.blendMode == b.blendMode && a.filtering == b.filtering && a.uvOffsetX == b.uvOffsetX &&
+           a.uvOffsetY == b.uvOffsetY && sameFilters(a.filter, b.filter) && a.transitionRule == b.transitionRule &&
+           a.transitionNow == b.transitionNow && a.transitionRate == b.transitionRate && a.dither == b.dither &&
+           a.ditherTexture == b.ditherTexture && a.ditherX == b.ditherX && a.ditherY == b.ditherY &&
+           a.displacementMap == b.displacementMap && a.displacementScaleX == b.displacementScaleX &&
+           a.displacementScaleY == b.displacementScaleY && a.mask == b.mask && a.maskInverse == b.maskInverse &&
+           a.renderTarget == b.renderTarget;
+}
+
+// Whether the item leaves nothing of what was under it on a target of w x h (`opaque`: its texture has
+// no pixel that is not).
+bool coversAll(const diesel::DrawItem& d, int w, int h, bool opaque) {
+    if (!opaque || (d.blendMode != 0 && d.blendMode != 1) || d.mask || d.dither || !d.transitionRule.empty() || d.filter.any() || d.mesh)
+        return false;
+    for (const auto& c : d.color) {
+        if (c[3] != 1.0f) return false;
+    }
+    const auto& c = d.quad.corner;
+    return c[0][2] == 1.0f && c[1][2] == 1.0f && c[2][2] == 1.0f && c[3][2] == 1.0f && c[0][0] == c[2][0] && c[1][0] == c[3][0] &&
+           c[0][1] == c[1][1] && c[2][1] == c[3][1] && c[0][0] <= 0.0f && c[0][1] <= 0.0f && c[3][0] >= static_cast<float>(w) &&
+           c[3][1] >= static_cast<float>(h);
+}
+
+// Whether the frame takes that capture.
+bool takes(const std::vector<diesel::DrawItem>& items, uint32_t screen) {
+    return std::any_of(items.begin(), items.end(), [&](const auto& d) {
+        return d.kind == diesel::DrawItem::Kind::Screen && d.capture && d.screen == screen && d.target == 0;
+    });
+}
+
+// A target the frame draws from scratch: nothing of its last picture is in it.
+bool drawnAfresh(const diesel::RenderTarget& t) {
+    return t.draw && t.reset && !t.copyFrom && t.width > 0 && t.height > 0 && !t.delayed;
+}
+
+// Whether each target the frame draws is drawn before whatever reads it, so that nothing shows a
+// target's last picture by coming first: no delayed target, no two that read each other.
+bool targetsInOrder(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    std::set<uint32_t> open;  // not yet known to come before their readers
+    std::set<std::pair<uint32_t, uint32_t>> reads;
+    for (const auto& t : targets) {
+        if (t.delayed) return false;
+        open.insert(t.id);
+        if (t.copyFrom) reads.insert({t.id, t.copyFrom});
+    }
+    for (const auto& d : items) {
+        if (!d.target) continue;
+        if (d.kind == diesel::DrawItem::Kind::Target) reads.insert({d.target, d.renderTarget});
+        reads.insert({d.target, d.mask});
+        reads.insert({d.target, d.displacementMap});
+    }
+    for (bool found = true; found && !open.empty();) {
+        found = false;
+        for (auto it = open.begin(); it != open.end();) {
+            const bool waits = std::any_of(reads.begin(), reads.end(),
+                                           [&](const auto& r) { return r.first == *it && open.count(r.second); });
+            if (waits) {
+                ++it;
+            } else {
+                it = open.erase(it);
+                found = true;
+            }
+        }
+    }
+    return open.empty();
+}
+
+// The targets whose pictures can be seen in the frame: shown by, or masking or displacing, something
+// visible that is on the screen or in one of them. (What draws itself counts as visible.)
+std::set<uint32_t> seenTargets(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    using Kind = diesel::DrawItem::Kind;
+    std::map<uint32_t, std::vector<uint32_t>> reads;
+    for (const auto& t : targets) {
+        if (t.copyFrom) reads[t.id].push_back(t.copyFrom);
+    }
+    for (const auto& d : items) {
+        if (!anyAlpha(d) && d.kind != Kind::Shadow && d.kind != Kind::Particles && d.kind != Kind::Model) continue;
+        auto& r = reads[d.target];
+        if (d.kind == Kind::Target) r.push_back(d.renderTarget);
+        if (d.mask) r.push_back(d.mask);
+        if (d.displacementMap) r.push_back(d.displacementMap);
+    }
+    std::set<uint32_t> seen;
+    std::vector<uint32_t> open{0};
+    while (!open.empty()) {
+        const uint32_t id = open.back();
+        open.pop_back();
+        for (uint32_t t : reads[id]) {
+            if (t && seen.insert(t).second) open.push_back(t);
+        }
+    }
+    return seen;
+}
+
 }  // namespace
 
 Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile open)
@@ -567,17 +732,16 @@ Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile op
     if (open) movies_ = std::make_unique<diesel::MovieFrames>(std::move(open), log_);
     prog_ = link(kVs, kFs);
     progPresent_ = link(kPresentVs, kPresentFs);
-    uSize_ = glGetUniformLocation(prog_, "uSize");
-    uMode_ = glGetUniformLocation(prog_, "uMode");
-    uTextured_ = glGetUniformLocation(prog_, "uTextured");
-    uGlyph_ = glGetUniformLocation(prog_, "uGlyph");
-    uTransition_ = glGetUniformLocation(prog_, "uTransition");
-    uTransNow_ = glGetUniformLocation(prog_, "uTransNow");
-    uTransRate_ = glGetUniformLocation(prog_, "uTransRate");
-    uMasked_ = glGetUniformLocation(prog_, "uMasked");
-    uMaskInverse_ = glGetUniformLocation(prog_, "uMaskInverse");
-    spriteDither_ = {glGetUniformLocation(prog_, "uDither"), glGetUniformLocation(prog_, "uDitherSize"),
-                     glGetUniformLocation(prog_, "uDitherOffset")};
+    uSize_ = Uniform(prog_, "uSize");
+    uMode_ = Uniform(prog_, "uMode");
+    uTextured_ = Uniform(prog_, "uTextured");
+    uGlyph_ = Uniform(prog_, "uGlyph");
+    uTransition_ = Uniform(prog_, "uTransition");
+    uTransNow_ = Uniform(prog_, "uTransNow");
+    uTransRate_ = Uniform(prog_, "uTransRate");
+    uMasked_ = Uniform(prog_, "uMasked");
+    uMaskInverse_ = Uniform(prog_, "uMaskInverse");
+    spriteDither_ = {Uniform(prog_, "uDither"), Uniform(prog_, "uDitherSize"), Uniform(prog_, "uDitherOffset")};
     glUseProgram(prog_);
     glUniform1i(glGetUniformLocation(prog_, "uTex"), 0);
     glUniform1i(glGetUniformLocation(prog_, "uRule"), 1);
@@ -585,8 +749,8 @@ Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile op
     glUniform1i(glGetUniformLocation(prog_, "uDst"), 3);
     glUniform1i(glGetUniformLocation(prog_, "uDitherTex"), kDitherUnit);
     glUniform1i(glGetUniformLocation(prog_, "uDisplacement"), kDisplacementUnit);
-    uDisplaced_ = glGetUniformLocation(prog_, "uDisplaced");
-    uDisplaceScale_ = glGetUniformLocation(prog_, "uDisplaceScale");
+    uDisplaced_ = Uniform(prog_, "uDisplaced");
+    uDisplaceScale_ = Uniform(prog_, "uDisplaceScale");
     glUseProgram(progPresent_);
     glUniform1i(glGetUniformLocation(progPresent_, "uTex"), 0);
     progRipple_ = link(kFilterVs, kRippleFs);
@@ -609,11 +773,10 @@ Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile op
     progParticle_ = link(kParticleVs, kParticleFs);
     glUseProgram(progParticle_);
     glUniform1i(glGetUniformLocation(progParticle_, "uTex"), 0);
-    uParticleCalc_ = glGetUniformLocation(progParticle_, "uCalc");
-    uParticleGroup_ = glGetUniformLocation(progParticle_, "uGroup");
-    particleDither_ = {glGetUniformLocation(progParticle_, "uDither"),
-                       glGetUniformLocation(progParticle_, "uDitherSize"),
-                       glGetUniformLocation(progParticle_, "uDitherOffset")};
+    uParticleCalc_ = Uniform(progParticle_, "uCalc");
+    uParticleGroup_ = Uniform(progParticle_, "uGroup");
+    particleDither_ = {Uniform(progParticle_, "uDither"), Uniform(progParticle_, "uDitherSize"),
+                       Uniform(progParticle_, "uDitherOffset")};
     glUniform1i(glGetUniformLocation(progParticle_, "uDitherTex"), kDitherUnit);
     progModel_ = link(kModelVs, kModelFs);
     glUseProgram(progModel_);
@@ -644,6 +807,17 @@ Renderer::Renderer(int screenW, int screenH, ReadFile read, Log log, OpenFile op
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, u)));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, r)));
+    {
+        std::vector<uint16_t> index;
+        index.reserve(kStreamQuads * 6);
+        for (size_t q = 0; q < kStreamQuads; ++q) {
+            for (size_t k : {0u, 1u, 2u, 2u, 1u, 3u}) index.push_back(static_cast<uint16_t>(q * 4 + k));
+        }
+        glGenBuffers(1, &quadIndices_);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, quadIndices_);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(index.size() * sizeof(uint16_t)), index.data(),
+                     GL_STATIC_DRAW);
+    }
     glBindVertexArray(0);
 
     samplerNearest_ = makeSampler(GL_NEAREST);
@@ -715,6 +889,9 @@ Renderer::~Renderer() {
     glDeleteTextures(1, &backTex_);
     if (displayFbo_) glDeleteFramebuffers(1, &displayFbo_);
     if (displayTex_) glDeleteTextures(1, &displayTex_);
+    for (auto& [id, t] : displayScreens_) {
+        if (t.tex) glDeleteTextures(1, &t.tex);
+    }
     for (auto& [id, t] : displayTargets_) {
         if (t.tex) glDeleteTextures(1, &t.tex);
         if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
@@ -732,6 +909,7 @@ Renderer::~Renderer() {
     glDeleteSamplers(1, &samplerDither_);
     glDeleteTextures(1, &ditherDefault_);
     glDeleteBuffers(1, &vbo_);
+    glDeleteBuffers(1, &quadIndices_);
     glDeleteVertexArrays(1, &vao_);
     glDeleteBuffers(1, &particleVbo_);
     glDeleteVertexArrays(1, &particleVao_);
@@ -741,20 +919,26 @@ Renderer::~Renderer() {
     for (GLuint p : {progRipple_, progRaster_, progLens_, progBlur_, progColor_, progGauss_, progDown_, progCommit_}) {
         glDeleteProgram(p);
     }
-    releaseShading();
+    for (auto& r : filtered_) dropSurface(r.out);
+    for (auto& [size, b] : filterBuffers_) dropBuffers(b);
     glDeleteVertexArrays(1, &filterVao_);
-    for (int i = 0; i < 2; ++i) {
-        if (filterFbo_[i]) glDeleteFramebuffers(1, &filterFbo_[i]);
-        if (filterTex_[i]) glDeleteTextures(1, &filterTex_[i]);
-    }
 }
 
 Renderer::Texture* Renderer::texture(const std::string& path, const std::array<int, 4>* rect) {
+    // (A bitmap font's text asks for its page once a character.)
+    if (lastTexture_ && lastTextureWhole_ == !rect && (!rect || *rect == lastTextureRect_) && path == lastTexturePath_) {
+        lastTexture_->lastUsed = draws_;
+        return lastTexture_->failed ? nullptr : lastTexture_;
+    }
     std::string key = path;
     if (rect) key += "\x1f" + std::to_string((*rect)[0]) + "," + std::to_string((*rect)[1]) + "," + std::to_string((*rect)[2]) + "," + std::to_string((*rect)[3]);
     auto [it, fresh] = textures_.try_emplace(key);
     Texture& t = it->second;
     t.lastUsed = draws_;
+    lastTexture_ = &t;
+    lastTexturePath_ = path;
+    lastTextureWhole_ = !rect;
+    if (rect) lastTextureRect_ = *rect;
     if (!fresh) return t.failed ? nullptr : &t;
     try {
         auto data = read_(path);
@@ -792,6 +976,7 @@ Renderer::Texture* Renderer::texture(const std::string& path, const std::array<i
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bound));
         t.w = img.width;
         t.h = img.height;
+        t.opaque = opaquePicture(img);
     } catch (const std::exception& e) {
         t.failed = true;
         if (log_) log_("texture " + path + ": " + e.what());
@@ -827,6 +1012,7 @@ Renderer::MovieTexture* Renderer::movieTexture(const diesel::DrawItem& d) {
     MovieTexture& t = movieTextures_[d.movie];
     t.lastUsed = draws_;
     if (t.serial != p->serial) {
+        flushQuads();
         if (!t.tex) glGenTextures(1, &t.tex);
         glBindTexture(GL_TEXTURE_2D, t.tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -853,6 +1039,7 @@ const Renderer::GlyphSlot* Renderer::glyphSlot(const std::shared_ptr<const diese
     }
     if (atlasY_ + h + 1 > kAtlasSize) {
         // Full: start again (the glyphs still in use come back on demand).
+        flushQuads();
         glyphSlots_.clear();
         atlasX_ = atlasY_ = 1;
         atlasRow_ = 0;
@@ -878,21 +1065,26 @@ void Renderer::releaseIdle() {
             ++it;
         }
     }
-    for (auto it = targets_.begin(); it != targets_.end();) {
-        if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
-            if (it->second.tex) glDeleteTextures(1, &it->second.tex);
-            if (it->second.fbo) glDeleteFramebuffers(1, &it->second.fbo);
-            it = targets_.erase(it);
-        } else {
-            ++it;
+    // (Smooth motion's display copies too: they go once it is off or nothing moves in them any more.)
+    for (auto* list : {&targets_, &displayTargets_}) {
+        for (auto it = list->begin(); it != list->end();) {
+            if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
+                if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+                if (it->second.fbo) glDeleteFramebuffers(1, &it->second.fbo);
+                it = list->erase(it);
+            } else {
+                ++it;
+            }
         }
     }
-    for (auto it = screens_.begin(); it != screens_.end();) {
-        if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
-            if (it->second.tex) glDeleteTextures(1, &it->second.tex);
-            it = screens_.erase(it);
-        } else {
-            ++it;
+    for (auto* list : {&screens_, &displayScreens_}) {
+        for (auto it = list->begin(); it != list->end();) {
+            if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
+                if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+                it = list->erase(it);
+            } else {
+                ++it;
+            }
         }
     }
     for (auto it = movieTextures_.begin(); it != movieTextures_.end();) {
@@ -903,6 +1095,18 @@ void Renderer::releaseIdle() {
             ++it;
         }
     }
+    // (The filters' results before the textures they were made from.)
+    std::erase_if(filtered_, [&](Filtered& r) {
+        if (draws_ - r.lastUsed <= static_cast<uint64_t>(kFilterIdleDraws)) return false;
+        dropSurface(r.out);
+        return true;
+    });
+    std::erase_if(filterBuffers_, [&](auto& kept) {
+        if (draws_ - kept.second.lastUsed <= static_cast<uint64_t>(kFilterIdleDraws)) return false;
+        dropBuffers(kept.second);
+        return true;
+    });
+    lastTexture_ = nullptr;
     for (auto it = textures_.begin(); it != textures_.end();) {
         if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {
             if (it->second.tex) glDeleteTextures(1, &it->second.tex);
@@ -959,107 +1163,138 @@ void Renderer::setBlend(int mode) {
     }
 }
 
-// An item's rule picture on unit 1 and its threshold and softness, if it has a transition.
-bool Renderer::bindTransition(const diesel::DrawItem& d) {
-    if (d.transitionRule.empty()) return false;
-    Texture* rule = texture(d.transitionRule);
-    if (!rule || rule->w <= 0 || rule->h <= 0) return false;
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, rule->tex);
-    glBindSampler(1, samplerLinear_);
-    glActiveTexture(GL_TEXTURE0);
-    glUniform1f(uTransNow_, d.transitionNow);
-    glUniform1f(uTransRate_, d.transitionRate);
-    return true;
+GLuint Renderer::ditherPattern(const diesel::DrawItem& d, std::array<float, 4>& sizeOffset) {
+    if (!d.dither) return 0;
+    GLuint tex = ditherDefault_;
+    int w = 4, h = 4;
+    Texture* t = d.ditherTexture.empty() ? nullptr : texture(d.ditherTexture);
+    if (t && t->w > 0 && t->h > 0) tex = t->tex, w = t->w, h = t->h;
+    sizeOffset = {static_cast<float>(w), static_cast<float>(h), d.ditherX, d.ditherY};
+    return tex;
 }
 
-bool Renderer::bindDither(const diesel::DrawItem& d, const DitherUniforms& u) {
-    GLuint tex = 0;
-    int w = 0, h = 0;
-    if (d.dither) {
-        Texture* t = d.ditherTexture.empty() ? nullptr : texture(d.ditherTexture);
-        if (t && t->w > 0 && t->h > 0) {
-            tex = t->tex, w = t->w, h = t->h;
-        } else {
-            tex = ditherDefault_, w = h = 4;
-        }
-    }
-    glUniform1i(u.on, tex ? 1 : 0);
-    if (!tex) return false;
+void Renderer::bindDither(GLuint pattern, const std::array<float, 4>& sizeOffset, DitherUniforms& u) {
+    u.on.set(pattern ? 1 : 0);
+    if (!pattern) return;
     glActiveTexture(GL_TEXTURE0 + kDitherUnit);
-    glBindTexture(GL_TEXTURE_2D, tex);
+    glBindTexture(GL_TEXTURE_2D, pattern);
     glBindSampler(kDitherUnit, samplerDither_);
     glActiveTexture(GL_TEXTURE0);
-    glUniform2f(u.size, static_cast<float>(w), static_cast<float>(h));
-    glUniform2f(u.offset, d.ditherX, d.ditherY);
-    return true;
+    u.size.set(sizeOffset[0], sizeOffset[1]);
+    u.offset.set(sizeOffset[2], sizeOffset[3]);
 }
 
-bool Renderer::bindMask(const diesel::DrawItem& d) {
-    if (!d.mask) return false;
-    auto it = targets_.find(d.mask);
-    if (it == targets_.end() || it->second.w <= 0) return false;
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, it->second.tex);
-    glBindSampler(2, samplerLinear_);
-    glActiveTexture(GL_TEXTURE0);
-    glUniform1i(uMaskInverse_, d.maskInverse ? 1 : 0);
-    return true;
-}
-
-bool Renderer::bindDisplacement(const diesel::DrawItem& d) {
-    bool on = false;
-    if (d.displacementMap) {
-        auto it = targets_.find(d.displacementMap);
-        if (it != targets_.end() && it->second.w > 0) {
-            // The map with CSprite2D's point / clamp sampler (+0xfc, slot 5); the texture then with
-            // the linear / clamp one (+0x104), whatever its filtering.
-            glActiveTexture(GL_TEXTURE0 + kDisplacementUnit);
-            glBindTexture(GL_TEXTURE_2D, it->second.tex);
-            glBindSampler(kDisplacementUnit, samplerNearest_);
-            glActiveTexture(GL_TEXTURE0);
-            glBindSampler(0, samplerLinear_);
-            glUniform2f(uDisplaceScale_, d.displacementScaleX, d.displacementScaleY);
-            on = true;
+void Renderer::itemState(const diesel::DrawItem& d, SpriteState& s, bool displace) {
+    if (!d.transitionRule.empty()) {
+        if (Texture* rule = texture(d.transitionRule); rule && rule->w > 0 && rule->h > 0) {
+            s.rule = rule->tex;
+            s.transNow = d.transitionNow, s.transRate = d.transitionRate;
         }
     }
-    glUniform1i(uDisplaced_, on ? 1 : 0);
-    return on;
+    s.dither = ditherPattern(d, s.ditherSizeOffset);
+    auto targetPicture = [&](uint32_t id) -> GLuint {
+        if (!id) return 0;
+        auto it = targets_.find(id);
+        return it != targets_.end() && it->second.w > 0 ? it->second.tex : 0;
+    };
+    if (displace) s.displacement = targetPicture(d.displacementMap);
+    if (s.displacement) {
+        // The map with CSprite2D's point / clamp sampler (+0xfc, slot 5); the texture then with the
+        // linear / clamp one (+0x104), whatever its filtering.
+        s.sampler = samplerLinear_;
+        s.displaceScale = {d.displacementScaleX, d.displacementScaleY};
+    }
+    s.mask = targetPicture(d.mask);
+    s.maskInverse = s.mask && d.maskInverse;
 }
 
-bool Renderer::drawGlyph(const diesel::DrawItem& d, float dx, float dy, const float (*color)[4], const float* uv) {
-    if (!d.glyph && !uv) return false;
-    float u0, v0, u1, v1;
-    if (uv) {
-        u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
-    } else {
-        const GlyphSlot* s = glyphSlot(d.glyph);
-        if (!s) return false;
-        const float n = static_cast<float>(kAtlasSize);
-        u0 = static_cast<float>(s->x) / n, v0 = static_cast<float>(s->y) / n;
-        u1 = static_cast<float>(s->x + d.glyph->pitch) / n, v1 = static_cast<float>(s->y + d.glyph->rows) / n;
+void Renderer::applyState(const SpriteState& s) {
+    auto bind = [](int unit, GLuint tex, GLuint sampler) {
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(unit));
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glBindSampler(static_cast<GLuint>(unit), sampler);
+    };
+    uTransition_.set(s.rule ? 1 : 0);
+    if (s.rule) {
+        bind(1, s.rule, samplerLinear_);
+        uTransNow_.set(s.transNow);
+        uTransRate_.set(s.transRate);
     }
-    const float us[4] = {u0, u1, u0, u1}, vs[4] = {v0, v0, v1, v1};
-    Vertex v[4];
-    for (size_t i = 0; i < 4; ++i) {
-        const auto& q = d.quad.corner[i];
-        const float* c = color ? color[i] : d.color[i].data();
-        v[i] = {q[0] + dx, q[1] + dy, q[2], us[i], vs[i], c[0], c[1], c[2], c[3]};
+    uMasked_.set(s.mask ? 1 : 0);
+    if (s.mask) {
+        bind(2, s.mask, samplerLinear_);
+        uMaskInverse_.set(s.maskInverse ? 1 : 0);
     }
-    if (!uv) glBindTexture(GL_TEXTURE_2D, atlas_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    return true;
+    uDisplaced_.set(s.displacement ? 1 : 0);
+    if (s.displacement) {
+        bind(kDisplacementUnit, s.displacement, samplerNearest_);
+        uDisplaceScale_.set(s.displaceScale[0], s.displaceScale[1]);
+    }
+    bindDither(s.dither, s.ditherSizeOffset, spriteDither_);
+    glActiveTexture(GL_TEXTURE0);
+    if (s.tex) bind(0, s.tex, s.sampler);
+    uTextured_.set(s.textured ? 1 : 0);
+    uGlyph_.set(s.glyph ? 1 : 0);
+    uMode_.set(s.mode);
+    setBlend(s.mode);
+}
+
+GLint Renderer::stream(const Vertex* v, size_t count) {
+    constexpr size_t kRoom = kStreamQuads * 4;
+    if (count > kRoom) {
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(Vertex)), v, GL_STREAM_DRAW);
+        streamAt_ = kRoom;
+        return 0;
+    }
+    if (streamAt_ + count > kRoom) {
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kRoom * sizeof(Vertex)), nullptr, GL_STREAM_DRAW);
+        streamAt_ = 0;
+    }
+    const auto at = static_cast<GLintptr>(streamAt_ * sizeof(Vertex));
+    const auto bytes = static_cast<GLsizeiptr>(count * sizeof(Vertex));
+    void* p = glMapBufferRange(GL_ARRAY_BUFFER, at, bytes,
+                               GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+    if (p) std::memcpy(p, v, static_cast<size_t>(bytes));
+    // (Unmapping fails if the memory was lost meanwhile.)
+    if (!p || !glUnmapBuffer(GL_ARRAY_BUFFER)) glBufferSubData(GL_ARRAY_BUFFER, at, bytes, v);
+    const auto first = static_cast<GLint>(streamAt_);
+    streamAt_ += (count + 3) & ~static_cast<size_t>(3);  // quads begin at a multiple of 4, as quadIndices_ has them
+    return first;
+}
+
+void Renderer::drawQuads(const Vertex* v, size_t quads) {
+    const GLint first = stream(v, quads * 4);
+    if (quads == 1) {
+        glDrawArrays(GL_TRIANGLE_STRIP, first, 4);
+        return;
+    }
+    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(quads * 6), GL_UNSIGNED_SHORT,
+                   reinterpret_cast<void*>(static_cast<uintptr_t>(first) / 4 * 6 * sizeof(uint16_t)));
+}
+
+void Renderer::addQuad(const SpriteState& s, const Vertex (&v)[4]) {
+    if (!batch_.empty() && (batch_.size() >= kStreamQuads * 4 || !(s == batchState_))) flushQuads();
+    if (batch_.empty()) batchState_ = s;
+    batch_.insert(batch_.end(), v, v + 4);
+}
+
+void Renderer::flushQuads() {
+    if (batch_.empty()) return;
+    applyState(batchState_);
+    drawQuads(batch_.data(), batch_.size() / 4);
+    ++counts_.batches;
+    counts_.quads += batch_.size() / 4;
+    batch_.clear();
 }
 
 // The texture a glyph batch's material filters is the batch's own glyph texture (sweetpool.exe's
 // CSpriteList: one Mware sprite, +0x54, for all its quads, made by 0x50e1c0); Nyanroid filters each
 // glyph's coverage alone, white as the font atlases are drawn (Fitted: what lies round a glyph in
 // the exe's texture, which a blur (shading) would reach, is not known; here it is transparent).
-bool Renderer::bindFilteredGlyph(const diesel::DrawItem& d, float uv[4]) {
+GLuint Renderer::filteredGlyph(const diesel::DrawItem& d, float uv[4]) {
     const diesel::GlyphImage& g = *d.glyph;
     const size_t pitch = static_cast<size_t>(std::max(g.pitch, 0)), rows = static_cast<size_t>(std::max(g.rows, 0));
-    if (pitch == 0 || rows == 0 || g.alpha.size() < pitch * rows) return false;
+    if (pitch == 0 || rows == 0 || g.alpha.size() < pitch * rows) return 0;
     const size_t w = pitch + 2, h = rows + 2;
     glyphFilterPixels_.assign(w * h * 4, 255);
     for (size_t y = 0; y < h; ++y) {
@@ -1074,13 +1309,11 @@ bool Renderer::bindFilteredGlyph(const diesel::DrawItem& d, float uv[4]) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     const int iw = static_cast<int>(w), ih = static_cast<int>(h);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, iw, ih, 0, GL_RGBA, GL_UNSIGNED_BYTE, glyphFilterPixels_.data());
-    GLuint filtered = applyFilter(glyphFilterTex_, iw, ih, d.filter);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, filtered);
+    const GLuint filtered = applyFilter(glyphFilterTex_, iw, ih, d.filter, false, {0, 0, iw, ih});
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     uv[0] = 1.0f / fw, uv[1] = 1.0f / fh;
     uv[2] = (1.0f + static_cast<float>(pitch)) / fw, uv[3] = (1.0f + static_cast<float>(rows)) / fh;
-    return true;
+    return filtered;
 }
 
 // A text's shadow (CText 0x4d92a0 / 0x4d9300 / 0x4d94a0): its target cleared to white with alpha 0,
@@ -1095,8 +1328,34 @@ bool Renderer::bindFilteredGlyph(const diesel::DrawItem& d, float uv[4]) {
 // it to both): the mask clips the shadow's glyphs on the shadow's target, and the sprite laid over
 // the frame (+0x788, never given the mask) shows only what they left. Phantom's backlog hides the
 // lines scrolled out of its window this way.
-void Renderer::drawShadow(const diesel::DrawItem& d) {
+//
+// Only the part its glyphs lie in is drawn and laid over the frame: the rest has alpha 0, which the
+// sprite's shader drops (but not under a dither, whose pattern may be 0). Shadows whose parts lie apart
+// share the buffer: those are drawn before the target's pass begins (shadowsAhead), as each change of
+// framebuffer within it has a tile-based GPU store the target and load it again.
+bool Renderer::shadowPart(const diesel::DrawItem& d, int w, int h, Part& part) {
     const diesel::ShadowBatch& batch = *d.shadow;
+    part = {0, 0, w, h};
+    if (d.dither) return false;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (size_t i = 0; i < batch.glyphs.size() && i < batch.offsets.size(); ++i) {
+        if (batch.glyphs[i].filter.any()) return false;
+        for (const auto& q : batch.glyphs[i].quad.corner) {
+            if (!(q[2] > 0.0f)) return false;
+            for (const auto& o : batch.offsets[i]) {
+                x0 = std::min(x0, q[0] + o[0]), y0 = std::min(y0, q[1] + o[1]);
+                x1 = std::max(x1, q[0] + o[0]), y1 = std::max(y1, q[1] + o[1]);
+            }
+        }
+    }
+    auto within = [](float v, int most) { return static_cast<int>(std::clamp(v, 0.0f, static_cast<float>(most))); };
+    part = {within(std::floor(x0) - 1.0f, w), within(std::floor(y0) - 1.0f, h), within(std::ceil(x1) + 1.0f, w),
+            within(std::ceil(y1) + 1.0f, h)};
+    return true;
+}
+
+// The shadow buffer, large enough, cleared and bound for shadows of a target of the current size.
+void Renderer::beginShadows() {
     if (!shadowTex_ || shadowW_ < currentW_ || shadowH_ < currentH_) {
         if (!shadowTex_) glGenTextures(1, &shadowTex_);
         if (!shadowFbo_) glGenFramebuffers(1, &shadowFbo_);
@@ -1107,89 +1366,152 @@ void Renderer::drawShadow(const diesel::DrawItem& d) {
         glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, shadowTex_, 0);
     }
+    shadowsReady_.clear();
+    currentFbo_ = shadowFbo_;  // (a target: its alpha is written and adds up)
     glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
     glViewport(0, 0, currentW_, currentH_);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(1, 1, 1, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glUniform1i(uMasked_, bindMask(d) ? 1 : 0);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
-    glUniform1i(uGlyph_, 1);
-    glUniform1i(uTextured_, 0);
-    glUniform1i(uMode_, 1);
-    glUniform1i(uTransition_, 0);
-    glBindSampler(0, samplerNearest_);
+}
+
+void Renderer::shadowsAhead(const std::vector<const diesel::DrawItem*>& list, int w, int h) {
+    std::vector<std::pair<const diesel::DrawItem*, Part>> apart;
+    for (const auto* d : list) {
+        if (d->kind != diesel::DrawItem::Kind::Shadow || !d->shadow) continue;
+        Part p{};
+        const bool overlaps = !shadowPart(*d, w, h, p) || std::any_of(apart.begin(), apart.end(), [&](const auto& o) {
+            return p[0] < o.second[2] && o.second[0] < p[2] && p[1] < o.second[3] && o.second[1] < p[3];
+        });
+        if (overlaps) break;  // it and those after it when their turn comes, when these are on the frame
+        apart.emplace_back(d, p);
+    }
+    if (apart.empty()) return;
+    // The glyphs new to the atlas go in as the list has them, not the shadows' first: a glyph drawn
+    // between pixels can come out a level off from another place in the atlas. Where they might fill
+    // it, so that it starts again, everything is drawn in its turn.
+    std::vector<const std::shared_ptr<const diesel::GlyphImage>*> glyphs;
+    int wide = 0, tall = atlasRow_;
+    int64_t across = 0;
+    bool fresh = false;
+    auto see = [&](const diesel::DrawItem& g, bool shadows) {
+        if (g.kind == diesel::DrawItem::Kind::Texture || !g.glyph || g.filter.any() || glyphSlots_.count(g.glyph.get())) return;
+        glyphs.push_back(&g.glyph);
+        wide = std::max(wide, g.glyph->pitch), tall = std::max(tall, g.glyph->rows);
+        across += g.glyph->pitch + 1;
+        fresh = fresh || shadows;
+    };
+    for (const auto* d : list) {
+        if (d->kind == diesel::DrawItem::Kind::Glyph) see(*d, false);
+        if (d->kind != diesel::DrawItem::Kind::Shadow || !d->shadow) continue;
+        for (const auto& g : d->shadow->glyphs) see(g, true);
+        if (d == apart.back().first) break;
+    }
+    if (fresh) {
+        const int64_t rows = across / std::max(1, kAtlasSize - wide - 2) + 2;
+        if (atlasY_ + rows * (tall + 1) > kAtlasSize) return;
+        for (const auto* g : glyphs) glyphSlot(*g);
+    }
+    currentW_ = w, currentH_ = h;
+    uSize_.set(static_cast<float>(w), static_cast<float>(h));
+    beginShadows();
+    for (const auto& [d, p] : apart) {
+        if (p[2] > p[0] && p[3] > p[1]) shadowsReady_[d] = drawShadowGlyphs(*d);
+        else shadowsReady_[d] = samplerNearest_;
+    }
+}
+
+void Renderer::drawShadow(const diesel::DrawItem& d) {
+    Part p{};
+    const bool part = shadowPart(d, currentW_, currentH_, p);
+    if (p[2] <= p[0] || p[3] <= p[1]) return;
+    GLuint sampler = samplerNearest_;
+    if (auto ready = shadowsReady_.find(&d); ready != shadowsReady_.end()) {
+        sampler = ready->second;
+    } else {
+        const GLuint frame = currentFbo_;
+        beginShadows();
+        sampler = drawShadowGlyphs(d);
+        currentFbo_ = frame;
+        glBindFramebuffer(GL_FRAMEBUFFER, currentFbo_);
+        glViewport(0, 0, currentW_, currentH_);
+    }
+    // The corner of the buffer that is the target's size, laid over the whole target. The shadow's
+    // sprite (CText +0x788) has the text's dither too.
+    SpriteState s;
+    s.tex = shadowTex_;
+    s.sampler = sampler;
+    s.textured = true;
+    s.dither = ditherPattern(d, s.ditherSizeOffset);
+    const float w = static_cast<float>(currentW_), h = static_cast<float>(currentH_);
+    const float su = w / static_cast<float>(shadowW_), sv = h / static_cast<float>(shadowH_);
+    const auto& c = d.shadow->color;
+    const Vertex v[4] = {{0, 0, 1, 0, 0, c[0], c[1], c[2], c[3]},
+                         {w, 0, 1, su, 0, c[0], c[1], c[2], c[3]},
+                         {0, h, 1, 0, sv, c[0], c[1], c[2], c[3]},
+                         {w, h, 1, su, sv, c[0], c[1], c[2], c[3]}};
+    if (part) {
+        glScissor(p[0], p[1], p[2] - p[0], p[3] - p[1]);
+        glEnable(GL_SCISSOR_TEST);
+    }
+    addQuad(s, v);
+    flushQuads();
+    glDisable(GL_SCISSOR_TEST);
+}
+
+// The glyphs of a text's shadow into the shadow buffer; returns the sampler the last one was drawn
+// with, which its sprite keeps.
+GLuint Renderer::drawShadowGlyphs(const diesel::DrawItem& d) {
+    const diesel::ShadowBatch& batch = *d.shadow;
+    SpriteState masked;
+    itemState(d, masked, false);
+    GLuint sampler = samplerNearest_;
     for (size_t i = 0; i < batch.glyphs.size(); ++i) {
         const auto& g = batch.glyphs[i];
-        float white[4][4];
-        for (size_t k = 0; k < 4; ++k) white[k][0] = white[k][1] = white[k][2] = 1.0f, white[k][3] = g.color[k][3];
         // The glyph batches draw the shadow with their material, a transition's rule and dither
         // included, and their texture filters (sweetpool.exe: the shadow pass 0x499d20 draws the
         // batches through vtable +0x2c8, the Mware sprite's draw 0x10024830 -> 0x10020ee0, with the
         // colour override, white, whose vertex shader leaves out the balance).
-        float filteredUv[4];
-        const bool filtered = g.filter.any() && g.glyph && bindFilteredGlyph(g, filteredUv);
-        if (filtered) {
-            glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
-            glViewport(0, 0, currentW_, currentH_);
-            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
-            glUniform1i(uGlyph_, 0);
-            glUniform1i(uTextured_, 1);
-        }
-        glUniform1i(uTransition_, bindTransition(g) ? 1 : 0);
-        bindDither(g, spriteDither_);
+        SpriteState s;
+        float uv[4] = {};
         // A bitmap font's glyph (its page's part) goes through the same batch, its page the
         // batch's texture: drawn textured, white, as the coverage glyphs are.
         const bool page = g.kind == diesel::DrawItem::Kind::Texture;
-        float pageUv[4];
-        Texture* pageTex = nullptr;
         if (page) {
-            pageTex = g.picture ? pictureTexture(g.picture) : texture(g.texture, g.subresource ? &g.subRect : nullptr);
-            if (!pageTex || pageTex->w <= 0 || pageTex->h <= 0) continue;
-            pageUv[0] = static_cast<float>(g.srcX) / static_cast<float>(pageTex->w);
-            pageUv[1] = static_cast<float>(g.srcY) / static_cast<float>(pageTex->h);
-            pageUv[2] = static_cast<float>(g.srcX + g.srcW) / static_cast<float>(pageTex->w);
-            pageUv[3] = static_cast<float>(g.srcY + g.srcH) / static_cast<float>(pageTex->h);
+            Texture* t = itemTexture(g);
+            if (!t || t->w <= 0 || t->h <= 0) continue;
+            s.tex = t->tex;
+            s.textured = true;
+            uv[0] = static_cast<float>(g.srcX) / static_cast<float>(t->w);
+            uv[1] = static_cast<float>(g.srcY) / static_cast<float>(t->h);
+            uv[2] = static_cast<float>(g.srcX + g.srcW) / static_cast<float>(t->w);
+            uv[3] = static_cast<float>(g.srcY + g.srcH) / static_cast<float>(t->h);
+        } else if (g.glyph && g.filter.any() && (s.tex = filteredGlyph(g, uv))) {
+            s.textured = true;
+        } else {
+            const GlyphSlot* slot = g.glyph ? glyphSlot(g.glyph) : nullptr;
+            if (!slot) continue;
+            s.tex = atlas_;
+            s.glyph = true;
+            glyphUv(*slot, uv);
         }
-        if (!bindDisplacement(g)) glBindSampler(0, page && g.filtering ? samplerLinear_ : samplerNearest_);
-        if (page) {
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, pageTex->tex);
-            glUniform1i(uGlyph_, 0);
-            glUniform1i(uTextured_, 1);
-        }
-        if (i < batch.offsets.size()) {
-            for (const auto& o : batch.offsets[i]) drawGlyph(g, o[0], o[1], white, page ? pageUv : filtered ? filteredUv : nullptr);
-        }
-        if (filtered || page) {
-            glUniform1i(uGlyph_, 1);
-            glUniform1i(uTextured_, 0);
+        s.sampler = page && g.filtering ? samplerLinear_ : samplerNearest_;
+        itemState(g, s, true);
+        s.mask = masked.mask, s.maskInverse = masked.maskInverse;
+        sampler = s.sampler;
+        if (i >= batch.offsets.size()) continue;
+        const float us[4] = {uv[0], uv[2], uv[0], uv[2]}, vs[4] = {uv[1], uv[1], uv[3], uv[3]};
+        for (const auto& o : batch.offsets[i]) {
+            Vertex v[4];
+            for (size_t k = 0; k < 4; ++k) {
+                const auto& q = g.quad.corner[k];
+                v[k] = {q[0] + o[0], q[1] + o[1], q[2], us[k], vs[k], 1.0f, 1.0f, 1.0f, g.color[k][3]};
+            }
+            addQuad(s, v);
         }
     }
-    glUniform1i(uTransition_, 0);
-    glUniform1i(uDisplaced_, 0);
-    glUniform1i(uMasked_, 0);
-    // The shadow's sprite (CText +0x788) has the text's dither too.
-    bindDither(d, spriteDither_);
-    glBindFramebuffer(GL_FRAMEBUFFER, currentFbo_);
-    glViewport(0, 0, currentW_, currentH_);
-    setBlend(1);
-    glUniform1i(uGlyph_, 0);
-    glUniform1i(uTextured_, 1);
-    glBindTexture(GL_TEXTURE_2D, shadowTex_);
-    // The corner of the buffer that is the target's size, laid over the whole target.
-    const float w = static_cast<float>(currentW_), h = static_cast<float>(currentH_);
-    const float su = w / static_cast<float>(shadowW_), sv = h / static_cast<float>(shadowH_);
-    const auto& c = batch.color;
-    Vertex v[4] = {{0, 0, 1, 0, 0, c[0], c[1], c[2], c[3]},
-                   {w, 0, 1, su, 0, c[0], c[1], c[2], c[3]},
-                   {0, h, 1, 0, sv, c[0], c[1], c[2], c[3]},
-                   {w, h, 1, su, sv, c[0], c[1], c[2], c[3]}};
-    glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glUniform1i(spriteDither_.on, 0);
+    flushQuads();
+    return sampler;
 }
 
 // The picture under an item, copied from the target being drawn into the destination texture at
@@ -1228,7 +1550,7 @@ void Renderer::bindTarget(GLuint fbo, int w, int h) {
     currentH_ = h;
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);
-    glUniform2f(uSize_, static_cast<float>(w), static_cast<float>(h));
+    uSize_.set(static_cast<float>(w), static_cast<float>(h));
 }
 
 Renderer::TargetTexture* Renderer::targetTexture(const diesel::RenderTarget& t) {
@@ -1245,6 +1567,9 @@ Renderer::TargetTexture* Renderer::targetTexture(const diesel::RenderTarget& t) 
         glClear(GL_COLOR_BUFFER_BIT);
         tt.w = t.width;
         tt.h = t.height;
+        tt.ink = {};
+        tt.made.reset();
+        tt.serial = ++serials_;
     }
     return &tt;
 }
@@ -1309,12 +1634,15 @@ void Renderer::captureNow(const diesel::DrawItem& d, GLuint current) {
 bool Renderer::readScreen(uint32_t screen, int width, int height, std::vector<uint8_t>& rgba) {
     if (width <= 0 || height <= 0) return false;
     GLuint fbo = backFbo_, tmp = 0;
+    if (screen && waiting_.on && takes(waiting_.items, screen)) drawWaiting();
     auto it = screens_.find(screen);
     if (screen && it != screens_.end() && it->second.taken) {
         glGenFramebuffers(1, &tmp);
         glBindFramebuffer(GL_FRAMEBUFFER, tmp);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, it->second.tex, 0);
         fbo = tmp;
+    } else {
+        drawWaiting();
     }
     bool ok = readFramebuffer(fbo, screenW_, screenH_, width, height, rgba);
     if (tmp) glDeleteFramebuffers(1, &tmp);
@@ -1323,6 +1651,8 @@ bool Renderer::readScreen(uint32_t screen, int width, int height, std::vector<ui
 
 bool Renderer::readTarget(uint32_t target, int width, int height, std::vector<uint8_t>& rgba) {
     if (width <= 0 || height <= 0) return false;
+    drawWaiting();
+    if (std::any_of(putOff_.targets.begin(), putOff_.targets.end(), [&](const auto& t) { return t.id == target; })) settleTargets();
     auto it = targets_.find(target);
     if (it == targets_.end() || !it->second.fbo || it->second.w <= 0 || it->second.h <= 0) return false;
     return readFramebuffer(it->second.fbo, it->second.w, it->second.h, width, height, rgba);
@@ -1364,20 +1694,32 @@ bool Renderer::readFramebuffer(GLuint fbo, int screenW, int screenH, int width, 
 }
 
 void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
-    // (Smooth motion's in-between pass runs this with display_ set: no capture taken or loaded, no
-    // count, no idle release; it draws into the display buffer and the targets' display copies.)
-    if (!display_) {
+    // (Smooth motion's in-between pass runs this with display_ set: no last frame or saved picture put
+    // in, no count, no idle release; it draws into the display buffer and into the display copies of
+    // the targets in redraw_ and of the live captures.)
+    // (A frame that waited, drawn now, was counted when take() took it.)
+    const bool settling = settling_;
+    if (!display_ && !late_ && !settling) {
+        leaveWaiting(items, targets);
+        waiting_.items.clear();  // (its pictures are not held on to while no frame waits)
+        waiting_.targets.clear();
         ++draws_;
         showDisplay_ = false;
     }
+    if (!display_ && !settling) {
+        ++counts_.frames;
+        settleTargets(items, targets);
+    }
+    ++pass_;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     ++modelFrame_;
-    if (!display_) captureScreens(items);
+    if (!display_ && !settling) captureScreens(items);
     glUseProgram(prog_);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glActiveTexture(GL_TEXTURE0);
+    filterAhead(items, targets);
     std::map<uint32_t, const diesel::RenderTarget*> byId;
     for (const auto& t : targets) {
         if (t.width <= 0 || t.height <= 0) continue;
@@ -1386,37 +1728,43 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
     }
     std::map<uint32_t, std::vector<const diesel::DrawItem*>> lists;
     for (const auto& d : items) lists[d.target].push_back(&d);
-    std::vector<uint32_t> order;
-    std::map<uint32_t, int> state;  // 1 visiting (a loop is cut there), 2 done
-    std::function<void(uint32_t)> visit = [&](uint32_t id) {
-        if (state[id]) return;
-        state[id] = 1;
-        auto need = [&](uint32_t dep) {
-            if (dep && dep != id && byId.count(dep)) visit(dep);
-        };
-        if (auto it = byId.find(id); it != byId.end()) need(it->second->copyFrom);
-        if (auto it = lists.find(id); it != lists.end()) {
-            for (const auto* d : it->second) {
-                if (d->kind == diesel::DrawItem::Kind::Target) need(d->renderTarget);
-                need(d->mask);
-                need(d->displacementMap);
-            }
-        }
-        state[id] = 2;
-        if (id) order.push_back(id);
-    };
-    visit(0);
-    for (const auto& [id, t] : byId) visit(id);
+    const std::vector<uint32_t> order = diesel::targetOrder(items, targets);
     static const std::vector<const diesel::DrawItem*> kNone;
+    // (A delayed target may be a mask's: what it masks is drawn in its turn.)
+    const bool anyDelayed = std::any_of(targets.begin(), targets.end(), [](const auto& t) { return t.delayed; });
+    shadowsReady_.clear();
+    // The targets nothing visible shows are left for later (settling: that is now).
+    std::set<uint32_t> unseen;
+    if (!anyDelayed && !settling) {
+        if (display_) {
+            const std::set<uint32_t> seen = seenTargets(items, targets);
+            for (uint32_t id : redraw_) {
+                if (!seen.count(id)) unseen.insert(id);
+            }
+        } else {
+            unseen = putOff(items, targets);
+        }
+    }
     auto drawTarget = [&](uint32_t id) {
+        if (display_ && !redraw_.count(id)) return;  // read as the frame left it
+        if (unseen.count(id)) return;
         const diesel::RenderTarget& t = *byId[id];
+        if (!t.draw && !t.clear && !t.copyFrom) return;  // it stays as it is
         TargetTexture& tt = targets_[id];
+        {
+            auto it = lists.find(id);
+            if (madeAlready(tt, t, it != lists.end() ? it->second : kNone)) return;
+        }
+        ++counts_.targets;
+        if (auto it = lists.find(id); t.draw && it != lists.end() && !anyDelayed) shadowsAhead(it->second, tt.w, tt.h);
         bindTarget(tt.fbo, tt.w, tt.h);
         if (t.clear || (t.draw && t.reset)) {
             glClearColor(t.clearColor[0], t.clearColor[1], t.clearColor[2], t.clearColor[3]);
             glClear(GL_COLOR_BUFFER_BIT);
+            tt.ink = t.clearColor[3] == 0.0f ? Part{} : Part{0, 0, tt.w, tt.h};
         }
         if (t.copyFrom) {
+            tt.ink = {0, 0, tt.w, tt.h};
             auto src = targets_.find(t.copyFrom);
             if (src != targets_.end() && src->second.fbo) {
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, src->second.fbo);
@@ -1427,15 +1775,21 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
         }
         if (t.draw) {
             auto it = lists.find(id);
-            drawList(it != lists.end() ? it->second : kNone);
+            const auto& list = it != lists.end() ? it->second : kNone;
+            for (const auto* d : list) addInk(tt, *d);
+            drawList(list);
         }
     };
     for (uint32_t id : order) {
         if (!byId[id]->delayed) drawTarget(id);
     }
-    bindTarget(backFbo_, screenW_, screenH_);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (settling) lists.erase(0);
+    if (auto it = lists.find(0); it != lists.end() && !anyDelayed) shadowsAhead(it->second, screenW_, screenH_);
+    if (!settling) {
+        bindTarget(backFbo_, screenW_, screenH_);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     // The screen's pass (0x47ed90, the screen's level): before a capture is drawn it takes the screen
     // as drawn so far; before the item showing a delayed target the target is drawn.
     auto screen = lists.find(0);
@@ -1445,6 +1799,14 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
         if (!chunk.empty()) drawList(chunk);
         chunk.clear();
     };
+    // (A capture that no item's mask lets through is not taken for a picture between two frames.)
+    auto shows = [&](uint32_t id) {
+        return std::any_of(screen->second.begin(), screen->second.end(), [&](const auto* x) {
+            if (x->kind != diesel::DrawItem::Kind::Screen || x->screen != id || !anyAlpha(*x)) return false;
+            const Part p = maskedPart(*x);
+            return p[2] > p[0] && p[3] > p[1];
+        });
+    };
     for (const auto* d : screen != lists.end() ? screen->second : kNone) {
         if (d->kind == diesel::DrawItem::Kind::Target && byId.count(d->renderTarget) && byId[d->renderTarget]->delayed &&
             drawnLate.insert(d->renderTarget).second) {
@@ -1452,13 +1814,18 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
             drawTarget(d->renderTarget);
             bindTarget(backFbo_, screenW_, screenH_);
         }
-        if (d->kind == diesel::DrawItem::Kind::Screen && d->capture && d->screen && !display_) {
+        if (d->kind == diesel::DrawItem::Kind::Screen && d->capture && d->screen &&
+            (!display_ || (retake_.count(d->screen) && shows(d->screen)))) {
             flush();
             captureNow(*d, backFbo_);
         }
         chunk.push_back(d);
     }
     flush();
+    if (auto depth = depthBuffers_.find(backFbo_); depth != depthBuffers_.end() && depth->second.cleared == modelFrame_) {
+        const GLenum attachment = GL_DEPTH_ATTACHMENT;  // the next frame clears it: nothing to store
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &attachment);
+    }
     glBindSampler(0, 0);
     glBindSampler(1, 0);
     glBindSampler(2, 0);
@@ -1467,9 +1834,161 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
     glBlendEquation(GL_FUNC_ADD);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (display_) return;
+    if (display_ || late_ || settling) return;
     if (movies_) movies_->endFrame();
     if (draws_ % 60 == 0) releaseIdle();
+}
+
+// What shading's passes have to draw for a part of its picture: every texel that a later one of them can
+// read, one or two more for the linear sampling and the sums' rounding.
+Renderer::ShadeParts Renderer::shadeParts(int w, int h, const diesel::TextureFilter& f, const Part& out) {
+    // (The blurs' taps: eight steps to either side, a step the power in texels.)
+    const int reach = static_cast<int>(std::ceil(std::clamp(8.0f * f.shadingPower, 0.0f, 8192.0f))) + 2;
+    auto grow = [](const Part& p, int x, int y, int pw, int ph) {
+        return Part{std::max(p[0] - x, 0), std::max(p[1] - y, 0), std::min(p[2] + x, pw), std::min(p[3] + y, ph)};
+    };
+    // A part of a picture fw x fh as the texels of one tw x th that lie under it.
+    auto scaled = [&](const Part& p, int fw, int fh, int tw, int th) {
+        const double sx = static_cast<double>(tw) / fw, sy = static_cast<double>(th) / fh;
+        const Part q{static_cast<int>(std::floor(p[0] * sx)), static_cast<int>(std::floor(p[1] * sy)),
+                     static_cast<int>(std::ceil(p[2] * sx)), static_cast<int>(std::ceil(p[3] * sy))};
+        return grow(q, 2, 2, tw, th);
+    };
+    auto join = [](const Part& a, const Part& b) {
+        return Part{std::min(a[0], b[0]), std::min(a[1], b[1]), std::max(a[2], b[2]), std::max(a[3], b[3])};
+    };
+    ShadeParts r;
+    r.out = out;
+    r.across = grow(out, 0, reach, w, h);
+    r.source = grow(r.across, reach, 0, w, h);
+    int cw[4], ch[4];
+    for (int k = 0; k < 4; ++k) cw[k] = std::max(1, w >> (k + 1)), ch[k] = std::max(1, h >> (k + 1));
+    for (int k = 3; k >= 0; --k) {
+        const auto i = static_cast<size_t>(k);
+        r.level[i] = scaled(out, w, h, cw[k], ch[k]);
+        r.levelAcross[i] = grow(r.level[i], 0, reach, cw[k], ch[k]);
+        r.levelDown[i] = grow(r.levelAcross[i], reach, 0, cw[k], ch[k]);
+        // (The next smaller copy is made of this one.)
+        if (k < 3) r.levelDown[i] = join(r.levelDown[i], scaled(r.levelDown[i + 1], cw[k + 1], ch[k + 1], cw[k], ch[k]));
+    }
+    r.source = join(r.source, scaled(r.levelDown[0], cw[0], ch[0], w, h));
+    return r;
+}
+
+// Whether the target holds just what would be drawn in it now: the same plain items as when it was last
+// drawn, from the same pictures of other targets, from the same clear colour. If not, what it is about
+// to hold is noted.
+bool Renderer::madeAlready(TargetTexture& tt, const diesel::RenderTarget& t, const std::vector<const diesel::DrawItem*>& list) {
+    auto& m = tt.made;
+    if (!drawnAfresh(t) || !std::all_of(list.begin(), list.end(), [](const auto* d) { return plainItem(*d); })) {
+        m.reset();
+        tt.serial = ++serials_;
+        return false;
+    }
+    std::vector<uint64_t> reads;
+    auto read = [&](uint32_t id) {
+        auto it = targets_.find(id);
+        reads.push_back(it != targets_.end() ? it->second.serial : 0);
+        return id != t.id;
+    };
+    bool can = true;
+    for (const auto* d : list) {
+        if (d->kind == diesel::DrawItem::Kind::Target) can = read(d->renderTarget) && can;
+        if (d->mask) can = read(d->mask) && can;
+        if (d->displacementMap) can = read(d->displacementMap) && can;
+    }
+    if (m && can && m->clearColor == t.clearColor && m->reads == reads && m->items.size() == list.size() &&
+        std::equal(list.begin(), list.end(), m->items.begin(), [](const auto* a, const auto& b) { return sameDrawing(*a, b); })) {
+        for (const auto* d : list) usePictures(*d);
+        return true;
+    }
+    tt.serial = ++serials_;
+    if (!can) {
+        m.reset();
+        return false;
+    }
+    if (!m) m.emplace();
+    m->clearColor = t.clearColor;
+    m->reads = std::move(reads);
+    m->items.resize(list.size());
+    for (size_t i = 0; i < list.size(); ++i) m->items[i] = *list[i];
+    return false;
+}
+
+// An item that is not drawn: its pictures are loaded, and stay in use, as if it were.
+void Renderer::usePictures(const diesel::DrawItem& d) {
+    if (d.kind == diesel::DrawItem::Kind::Texture) itemTexture(d);
+    if (!d.transitionRule.empty()) texture(d.transitionRule);
+    if (d.dither && !d.ditherTexture.empty()) texture(d.ditherTexture);
+}
+
+// A frame's targets that nothing visible shows, and that need nothing but files and each other, are put
+// off: a later frame mostly draws them anew. What the frame would have drawn in them is kept, for when
+// something comes to want the picture (settleTargets, readTarget, a picture between two frames).
+std::set<uint32_t> Renderer::putOff(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    using Kind = diesel::DrawItem::Kind;
+    std::set<uint32_t> off;
+    if (targets.empty()) return off;
+    const std::set<uint32_t> seen = seenTargets(items, targets);
+    for (const auto& t : targets) {
+        if (drawnAfresh(t) && !seen.count(t.id)) off.insert(t.id);
+    }
+    if (off.empty() || !targetsInOrder(items, targets)) return {};
+    for (const auto& d : items) {
+        // (Text and shadows would come to other places in the atlas later, a capture or a movie would be another.)
+        if (d.target && !plainItem(d)) off.erase(d.target);
+    }
+    // One that a target still drawn reads is drawn too, and one that reads such a target.
+    std::vector<std::pair<uint32_t, uint32_t>> reads;
+    for (const auto& t : targets) {
+        if (t.copyFrom) reads.emplace_back(t.id, t.copyFrom);
+    }
+    for (const auto& d : items) {
+        if (!d.target) continue;
+        if (d.kind == Kind::Target) reads.emplace_back(d.target, d.renderTarget);
+        if (d.mask) reads.emplace_back(d.target, d.mask);
+        if (d.displacementMap) reads.emplace_back(d.target, d.displacementMap);
+    }
+    for (bool more = true; more;) {
+        more = false;
+        for (const auto& [reader, read] : reads) {
+            if (off.count(reader) != off.count(read)) more = off.erase(reader) + off.erase(read) > 0 || more;
+        }
+    }
+    for (const auto& t : targets) {
+        if (off.count(t.id)) putOff_.targets.push_back(t);
+    }
+    for (const auto& d : items) {
+        if (!off.count(d.target)) continue;
+        putOff_.items.push_back(d);
+        usePictures(d);
+    }
+    return off;
+}
+
+void Renderer::settleTargets() {
+    if (putOff_.targets.empty()) return;
+    Waiting w;
+    w.items.swap(putOff_.items);
+    w.targets.swap(putOff_.targets);
+    settling_ = true;
+    draw(w.items, w.targets);
+    settling_ = false;
+}
+
+void Renderer::settleTargets(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    if (putOff_.targets.empty()) return;
+    const bool again = std::all_of(putOff_.targets.begin(), putOff_.targets.end(), [&](const auto& p) {
+        auto t = std::find_if(targets.begin(), targets.end(), [&](const auto& x) { return x.id == p.id; });
+        return t != targets.end() && drawnAfresh(*t);
+    });
+    if (!again || !targetsInOrder(items, targets)) {
+        settleTargets();
+        return;
+    }
+    // (All drawn anew: what was put off is never wanted.)
+    putOff_.items.clear();
+    putOff_.targets.clear();
 }
 
 // Shading (CTextureFilter 0x1002b110): the picture and four copies of it, each half the size of the
@@ -1479,25 +1998,21 @@ void Renderer::draw(const std::vector<diesel::DrawItem>& items, const std::vecto
 // the level's spread and factor (SHADE_LEVEL 0, 2, 4: 3 and 0.05625, 5 and 0.15625, 10 and 0.625),
 // the density x 256 and the power, is at least 1 / 255 of its range. The result goes on as the
 // filtered picture (`next` the buffer the next pass draws into).
-GLuint Renderer::shade(GLuint src, int w, int h, const diesel::TextureFilter& f, int& next) {
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    if (shadeW_ != w || shadeH_ != h) {
-        releaseShading();
-        auto make = [](ShadeBuffer& b, int bw, int bh) {
-            b.w = std::max(1, bw), b.h = std::max(1, bh);
-            glGenTextures(1, &b.tex);
-            glBindTexture(GL_TEXTURE_2D, b.tex);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, b.w, b.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glGenFramebuffers(1, &b.fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, b.fbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.tex, 0);
-        };
-        make(shadeFull_, w, h);
+GLuint Renderer::shade(GLuint src, int w, int h, const diesel::TextureFilter& f, FilterBuffers& b, int& next,
+                       const Surface* out, const Part& part) {
+    const ShadeParts parts = shadeParts(w, h, f, part);
+    if (!b.shadeA[0].tex) {
         for (int k = 0; k < 4; ++k) {
-            make(shadeA_[k], w >> (k + 1), h >> (k + 1));
-            make(shadeB_[k], w >> (k + 1), h >> (k + 1));
+            makeSurface(b.shadeA[k], std::max(1, w >> (k + 1)), std::max(1, h >> (k + 1)));
+            makeSurface(b.shadeB[k], std::max(1, w >> (k + 1)), std::max(1, h >> (k + 1)));
         }
-        shadeW_ = w, shadeH_ = h;
+    }
+    if (!out) {
+        if (!b.shadeFull.tex) makeSurface(b.shadeFull, w, h);
+        out = &b.shadeFull;
+    }
+    for (Surface& p : b.pass) {
+        if (!p.tex) makeSurface(p, w, h);
     }
     // The copies' weights.
     float spread = 0.0f, factor = 1.0f;
@@ -1524,30 +2039,28 @@ GLuint Renderer::shade(GLuint src, int w, int h, const diesel::TextureFilter& f,
     }
     for (float& k : kernel) k *= 1.0f / (sum + sum);
 
-    auto bindTo = [](GLuint fbo, int bw, int bh) {
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glViewport(0, 0, bw, bh);
-    };
-    auto clear = [](GLuint fbo) {
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    // Each buffer is covered in its part, or cleared there where the pass drops pixels.
+    auto bindTo = [](const Surface& s, bool clear, const Part& p) {
+        glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
+        glViewport(0, 0, s.w, s.h);
+        discardColor();
+        glScissor(p[0], p[1], p[2] - p[0], p[3] - p[1]);
+        glEnable(GL_SCISSOR_TEST);
+        if (!clear) return;
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
     };
-    clear(shadeFull_.fbo);
-    for (int k = 0; k < 4; ++k) {
-        if (on[k]) clear(shadeA_[k].fbo), clear(shadeB_[k].fbo);
-    }
     glBindVertexArray(filterVao_);
     glActiveTexture(GL_TEXTURE0);
     auto draw = [] { glDrawArrays(GL_TRIANGLES, 0, 3); };
     // The copies: the first from the picture, each next from the one before.
     glUseProgram(progDown_);
-    GLint texel = glGetUniformLocation(progDown_, "uTexel");
+    const GLint texel = location(progDown_, "uTexel");
     for (int k = 0; k < 4; ++k) {
         if (!on[k]) continue;
-        GLuint from = k == 0 ? src : shadeA_[k - 1].tex;
-        int fw = k == 0 ? w : shadeA_[k - 1].w, fh = k == 0 ? h : shadeA_[k - 1].h;
-        bindTo(shadeA_[k].fbo, shadeA_[k].w, shadeA_[k].h);
+        GLuint from = k == 0 ? src : b.shadeA[k - 1].tex;
+        int fw = k == 0 ? w : b.shadeA[k - 1].w, fh = k == 0 ? h : b.shadeA[k - 1].h;
+        bindTo(b.shadeA[k], true, parts.levelDown[static_cast<size_t>(k)]);
         glBindTexture(GL_TEXTURE_2D, from);
         glBindSampler(0, samplerNearest_);
         glUniform2f(texel, 1.0f / static_cast<float>(fw), 1.0f / static_cast<float>(fh));
@@ -1555,75 +2068,243 @@ GLuint Renderer::shade(GLuint src, int w, int h, const diesel::TextureFilter& f,
     }
     // The blurs: across, then down.
     glUseProgram(progGauss_);
-    glUniform1fv(glGetUniformLocation(progGauss_, "uWeight"), 8, kernel);
-    GLint step = glGetUniformLocation(progGauss_, "uStep");
-    auto blur = [&](GLuint from, int fw, int fh, GLuint fbo, bool down) {
-        bindTo(fbo, fw, fh);
+    glUniform1fv(location(progGauss_, "uWeight"), 8, kernel);
+    const GLint step = location(progGauss_, "uStep");
+    auto blur = [&](GLuint from, const Surface& to, bool down, const Part& p) {
+        bindTo(to, false, p);
         glBindTexture(GL_TEXTURE_2D, from);
         glBindSampler(0, samplerLinear_);
-        if (down) glUniform2f(step, 0.0f, f.shadingPower / static_cast<float>(fh));
-        else glUniform2f(step, f.shadingPower / static_cast<float>(fw), 0.0f);
+        if (down) glUniform2f(step, 0.0f, f.shadingPower / static_cast<float>(to.h));
+        else glUniform2f(step, f.shadingPower / static_cast<float>(to.w), 0.0f);
         draw();
     };
-    GLuint across = filterTex_[next];
-    blur(src, w, h, filterFbo_[next], false);
+    const Surface& across = b.pass[next];
+    blur(src, across, false, parts.across);
     next ^= 1;
     for (int k = 3; k >= 0; --k) {
-        if (on[k]) blur(shadeA_[k].tex, shadeA_[k].w, shadeA_[k].h, shadeB_[k].fbo, false);
+        if (on[k]) blur(b.shadeA[k].tex, b.shadeB[k], false, parts.levelAcross[static_cast<size_t>(k)]);
     }
-    GLuint full = filterTex_[next];
-    blur(across, w, h, filterFbo_[next], true);
+    const Surface& full = b.pass[next];
+    blur(across.tex, full, true, parts.out);
     next ^= 1;
     for (int k = 3; k >= 0; --k) {
-        if (on[k]) blur(shadeB_[k].tex, shadeB_[k].w, shadeB_[k].h, shadeA_[k].fbo, true);
+        if (on[k]) blur(b.shadeB[k].tex, b.shadeA[k], true, parts.level[static_cast<size_t>(k)]);
     }
     // The commit into the cleared full-size buffer.
     glUseProgram(progCommit_);
-    bindTo(shadeFull_.fbo, w, h);
+    bindTo(*out, true, parts.out);
     for (int k = 0; k < 4; ++k) {
         glActiveTexture(static_cast<GLenum>(GL_TEXTURE2 + k));
-        glBindTexture(GL_TEXTURE_2D, shadeA_[k].tex);
+        glBindTexture(GL_TEXTURE_2D, b.shadeA[k].tex);
         glBindSampler(static_cast<GLuint>(2 + k), samplerLinear_);
     }
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, full);
+    glBindTexture(GL_TEXTURE_2D, full.tex);
     glBindSampler(0, samplerNearest_);
-    glUniform4f(glGetUniformLocation(progCommit_, "uWeights"), weight[0], weight[1], weight[2], weight[3]);
+    glUniform4f(location(progCommit_, "uWeights"), weight[0], weight[1], weight[2], weight[3]);
     draw();
     for (int k = 0; k < 4; ++k) glBindSampler(static_cast<GLuint>(2 + k), 0);
-    return shadeFull_.tex;
+    return out->tex;
 }
 
-void Renderer::releaseShading() {
-    auto drop = [](ShadeBuffer& b) {
-        if (b.tex) glDeleteTextures(1, &b.tex);
-        if (b.fbo) glDeleteFramebuffers(1, &b.fbo);
-        b = {};
+GLint Renderer::location(GLuint program, const char* name) {
+    auto& known = locations_[program];
+    auto it = known.find(std::string_view(name));
+    if (it == known.end()) it = known.emplace(name, glGetUniformLocation(program, name)).first;
+    return it->second;
+}
+
+void Renderer::makeSurface(Surface& s, int w, int h) {
+    s.w = w, s.h = h;
+    glGenTextures(1, &s.tex);
+    glBindTexture(GL_TEXTURE_2D, s.tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &s.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.tex, 0);
+}
+
+void Renderer::dropSurface(Surface& s) {
+    if (s.fbo) glDeleteFramebuffers(1, &s.fbo);
+    if (s.tex) glDeleteTextures(1, &s.tex);
+    s = {};
+}
+
+size_t Renderer::FilterBuffers::bytes() const {
+    size_t n = pass[0].bytes() + pass[1].bytes() + shadeFull.bytes();
+    for (int k = 0; k < 4; ++k) n += shadeA[k].bytes() + shadeB[k].bytes();
+    return n;
+}
+
+void Renderer::dropBuffers(FilterBuffers& b) {
+    dropSurface(b.pass[0]), dropSurface(b.pass[1]), dropSurface(b.shadeFull);
+    for (int k = 0; k < 4; ++k) dropSurface(b.shadeA[k]), dropSurface(b.shadeB[k]);
+}
+
+bool Renderer::offTarget(const diesel::DrawItem& d, int w, int h) {
+    bool left = true, right = true, above = true, below = true;
+    for (const auto& c : d.quad.corner) {
+        if (!(c[2] > 0.0f)) return false;  // a corner behind the eye: the quad is not between its corners
+        left = left && c[0] <= 0.0f, right = right && c[0] >= static_cast<float>(w);
+        above = above && c[1] <= 0.0f, below = below && c[1] >= static_cast<float>(h);
+    }
+    return left || right || above || below;
+}
+
+Renderer::Part Renderer::shownPart(const diesel::DrawItem& d, int w, int h, const Part& seen) {
+    const Part all{0, 0, w, h};
+    if (d.mesh || d.partUv || d.displacementMap || d.uvOffsetX != 0.0f || d.uvOffsetY != 0.0f) return all;
+    const auto& c = d.quad.corner;
+    // A parallelogram that is not turned in depth: the place in it goes evenly with the place on the target.
+    const double ax = c[1][0] - c[0][0], ay = c[1][1] - c[0][1], bx = c[2][0] - c[0][0], by = c[2][1] - c[0][1];
+    const double det = ax * by - ay * bx;
+    if (!(c[0][2] > 0.0f) || c[1][2] != c[0][2] || c[2][2] != c[0][2] || c[3][2] != c[0][2] || !(std::fabs(det) > 1.0) ||
+        !(std::fabs(c[1][0] + bx - c[3][0]) < 0.01) || !(std::fabs(c[1][1] + by - c[3][1]) < 0.01)) {
+        return all;
+    }
+    double s0 = 1.0, t0 = 1.0, s1 = 0.0, t1 = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        const double x = seen[k & 1 ? 2 : 0] - c[0][0], y = seen[k & 2 ? 3 : 1] - c[0][1];
+        const double s = (x * by - y * bx) / det, t = (y * ax - x * ay) / det;
+        s0 = std::min(s0, s), s1 = std::max(s1, s);
+        t0 = std::min(t0, t), t1 = std::max(t1, t);
+    }
+    // (Linear sampling takes the texel next to it; one more for the sums' rounding and the 0.01 above.)
+    auto texels = [](double from, double to, int at, int size, int most, int& lo, int& hi) {
+        const double a = at + std::clamp(from, 0.0, 1.0) * size, b = at + std::clamp(to, 0.0, 1.0) * size;
+        lo = static_cast<int>(std::clamp(std::floor(std::min(a, b)) - 3.0, 0.0, static_cast<double>(most)));
+        hi = static_cast<int>(std::clamp(std::ceil(std::max(a, b)) + 3.0, 0.0, static_cast<double>(most)));
     };
-    drop(shadeFull_);
-    for (int k = 0; k < 4; ++k) drop(shadeA_[k]), drop(shadeB_[k]);
-    shadeW_ = shadeH_ = 0;
+    Part p{};
+    texels(s0, s1, d.srcX, d.srcW, w, p[0], p[2]);
+    texels(t0, t1, d.srcY, d.srcH, h, p[1], p[3]);
+    return p[2] > p[0] && p[3] > p[1] ? p : all;
+}
+
+// (An item's pixels lie within its quad, a pixel more for the rounding of its corners.)
+void Renderer::addInk(TargetTexture& t, const diesel::DrawItem& d) {
+    using Kind = diesel::DrawItem::Kind;
+    if (!anyAlpha(d) && d.kind != Kind::Shadow && d.kind != Kind::Particles && d.kind != Kind::Model) return;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    bool all = d.mesh || d.kind == Kind::Shadow || d.kind == Kind::Particles || d.kind == Kind::Model;
+    for (const auto& c : d.quad.corner) {
+        all = all || !(c[2] > 0.0f);
+        x0 = std::min(x0, c[0]), y0 = std::min(y0, c[1]);
+        x1 = std::max(x1, c[0]), y1 = std::max(y1, c[1]);
+    }
+    if (all || !(x1 - x0 < 1e6f) || !(y1 - y0 < 1e6f)) {
+        t.ink = {0, 0, t.w, t.h};
+        return;
+    }
+    auto within = [](float v, int most) { return static_cast<int>(std::clamp(v, 0.0f, static_cast<float>(most))); };
+    const Part p{within(std::floor(x0) - 1.0f, t.w), within(std::floor(y0) - 1.0f, t.h), within(std::ceil(x1) + 1.0f, t.w),
+                 within(std::ceil(y1) + 1.0f, t.h)};
+    if (p[2] <= p[0] || p[3] <= p[1]) return;
+    if (t.ink[2] <= t.ink[0]) t.ink = p;
+    t.ink = {std::min(t.ink[0], p[0]), std::min(t.ink[1], p[1]), std::max(t.ink[2], p[2]), std::max(t.ink[3], p[3])};
+}
+
+Renderer::Part Renderer::maskedPart(const diesel::DrawItem& d) const {
+    const Part all{0, 0, currentW_, currentH_};
+    if (!d.mask || d.maskInverse || d.dither || d.blendMode < 0 || d.blendMode > 3) return all;
+    auto it = targets_.find(d.mask);
+    if (it == targets_.end() || it->second.w <= 0 || it->second.h <= 0) return all;
+    const TargetTexture& m = it->second;
+    if (m.ink[2] <= m.ink[0] || m.ink[3] <= m.ink[1]) return {0, 0, 0, 0};
+    // (Sampled linearly at the pixel's place: a texel round it, and a pixel for the sums' rounding.)
+    auto put = [](int from, int to, int size, int most, int& lo, int& hi) {
+        const double scale = static_cast<double>(most) / size;
+        lo = std::clamp(static_cast<int>(std::floor((from - 1) * scale)) - 1, 0, most);
+        hi = std::clamp(static_cast<int>(std::ceil((to + 1) * scale)) + 1, 0, most);
+    };
+    Part p{};
+    put(m.ink[0], m.ink[2], m.w, currentW_, p[0], p[2]);
+    put(m.ink[1], m.ink[3], m.h, currentH_, p[1], p[3]);
+    return p;
+}
+
+void Renderer::filterAhead(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    size_t bytes = 0;
+    for (const auto& d : items) {
+        if (d.kind != diesel::DrawItem::Kind::Texture || !d.filter.any() || !anyAlpha(d)) continue;
+        int w = screenW_, h = screenH_;
+        if (d.target) {
+            auto t = std::find_if(targets.begin(), targets.end(), [&](const auto& x) { return x.id == d.target; });
+            if (t == targets.end() || !t->draw) continue;
+            w = t->width, h = t->height;
+        }
+        if (!d.mesh && offTarget(d, w, h)) continue;
+        Texture* t = itemTexture(d);
+        if (!t || t->w <= 0 || t->h <= 0) continue;
+        bytes += static_cast<size_t>(t->w) * static_cast<size_t>(t->h) * 4;
+        if (bytes > kFilteredBytes) break;  // more than is kept: the others when their turn comes
+        currentFbo_ = 0, currentW_ = currentH_ = 0;  // no pass has begun
+        applyFilter(t->tex, t->w, t->h, d.filter, true, shownPart(d, t->w, t->h, {0, 0, w, h}));
+    }
 }
 
 // The material's filter chain (0x1002c440) on a texture: each active filter in its order draws the
 // picture so far into the next of two buffers the texture's size, with the constants
 // CPostEffectDX11 works out (ripple 0x10028240, raster 0x100283d0, radial blur 0x10028d00,
 // directional blur 0x10029050, lens 0x100285d0); the last buffer is what the sprite draws. The
-// exe filters again only when a parameter changes; Nyanroid every frame it is drawn.
-GLuint Renderer::applyFilter(GLuint src, int w, int h, const diesel::TextureFilter& f) {
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    if (w <= 0 || h <= 0) return src;
-    if (filterW_ != w || filterH_ != h) {
-        for (int i = 0; i < 2; ++i) {
-            if (!filterTex_[i]) glGenTextures(1, &filterTex_[i]);
-            if (!filterFbo_[i]) glGenFramebuffers(1, &filterFbo_[i]);
-            glBindTexture(GL_TEXTURE_2D, filterTex_[i]);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glBindFramebuffer(GL_FRAMEBUFFER, filterFbo_[i]);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, filterTex_[i], 0);
+// exe filters again only when a parameter changes; so does Nyanroid while it keeps the result.
+GLuint Renderer::applyFilter(GLuint src, int w, int h, const diesel::TextureFilter& given, bool fixed, Part part) {
+    if (w <= 0 || h <= 0 || !given.any()) return src;
+    const diesel::TextureFilter f = runningFilters(given);
+    if (fixed) {
+        auto kept = std::find_if(filtered_.begin(), filtered_.end(),
+                                 [&](const Filtered& r) { return r.src == src && sameFilters(r.filter, f); });
+        // (A result that shows more of the picture than before, as one that moves does, is made whole.)
+        if (kept != filtered_.end() && (kept->part[0] > part[0] || kept->part[1] > part[1] || kept->part[2] < part[2] ||
+                                        kept->part[3] < part[3])) {
+            part = {0, 0, w, h};
+            kept->src = 0;
+        } else if (kept != filtered_.end()) {
+            kept->pass = pass_;
+            kept->lastUsed = draws_;
+            std::rotate(kept, kept + 1, filtered_.end());
+            return filtered_.back().out.tex;
         }
-        filterW_ = w, filterH_ = h;
     }
+    flushQuads();
+    ++counts_.filtered;
+    // The result's texture: the longest unused one of this size that the picture being drawn has not
+    // used (a filter in motion takes the one its last picture had), else a new one, within the bound.
+    Filtered result;
+    auto old = std::find_if(filtered_.begin(), filtered_.end(),
+                            [&](const Filtered& r) { return r.pass != pass_ && r.out.w == w && r.out.h == h; });
+    if (old != filtered_.end()) {
+        result = *old;
+        filtered_.erase(old);
+    } else {
+        size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+        for (const auto& r : filtered_) bytes += r.out.bytes();
+        while (bytes > kFilteredBytes && !filtered_.empty()) {
+            bytes -= filtered_.front().out.bytes();
+            dropSurface(filtered_.front().out);
+            filtered_.erase(filtered_.begin());
+        }
+        makeSurface(result.out, w, h);
+    }
+    result.src = fixed ? src : 0;
+    result.filter = f;
+    result.part = part;
+    result.pass = pass_;
+    result.lastUsed = draws_;
+    FilterBuffers& b = filterBuffers_[{w, h}];
+    b.lastUsed = draws_;
+    for (;;) {
+        size_t bytes = 0;
+        auto oldest = filterBuffers_.end();
+        for (auto it = filterBuffers_.begin(); it != filterBuffers_.end(); ++it) {
+            bytes += it->second.bytes();
+            if (&it->second != &b && (oldest == filterBuffers_.end() || it->second.lastUsed < oldest->second.lastUsed)) oldest = it;
+        }
+        if (bytes <= kFilterBufferBytes || oldest == filterBuffers_.end()) break;
+        dropBuffers(oldest->second);
+        filterBuffers_.erase(oldest);
+    }
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const float invH = 1.0f / fh;
     constexpr float kTwoPi = 6.28318548f;            // 0x1019f674
@@ -1633,21 +2314,44 @@ GLuint Renderer::applyFilter(GLuint src, int w, int h, const diesel::TextureFilt
     glBindVertexArray(filterVao_);
     glViewport(0, 0, w, h);
     GLuint picture = src;
-    int next = 0;
+    int next = 0, left = filterCount(f);  // the last pass draws the result
+    // What each pass has to draw, by the passes still to come after it: the last one the part shown, one
+    // before it what the next reads of its picture (the colour filters the same texels, shading those its
+    // blurs reach; the others may read any).
+    const Part all{0, 0, w, h};
+    std::array<Part, 16> parts;
+    parts.fill(all);
+    parts[0] = part;
+    {
+        int after = 0;
+        const int colours = f.negaposiOn() + f.monochromeOn() + f.sepiaOn() + f.colorLevelOn() + f.hsvOn();
+        if (!f.lens()) {
+            for (; after < colours; ++after) parts[static_cast<size_t>(after) + 1] = parts[static_cast<size_t>(after)];
+            if (f.shading()) parts[static_cast<size_t>(after) + 1] = shadeParts(w, h, f, parts[static_cast<size_t>(after)]).source;
+        }
+    }
+    auto scissor = [](const Part& p) {
+        glScissor(p[0], p[1], p[2] - p[0], p[3] - p[1]);
+        glEnable(GL_SCISSOR_TEST);
+    };
     auto pass = [&](GLuint prog, bool displaces = false) {
-        glBindFramebuffer(GL_FRAMEBUFFER, filterFbo_[next]);
+        if (left > 1 && !b.pass[next].tex) makeSurface(b.pass[next], w, h);
+        glBindFramebuffer(GL_FRAMEBUFFER, left > 1 ? b.pass[next].fbo : result.out.fbo);
+        discardColor();
+        scissor(parts[static_cast<size_t>(left - 1)]);
         glUseProgram(prog);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, picture);
         glBindSampler(0, displaces && f.wrap ? samplerRepeat_ : samplerLinear_);
-        if (displaces) glUniform1i(glGetUniformLocation(prog, "uBorder"), f.wrap ? 0 : 1);
+        if (displaces) glUniform1i(location(prog, "uBorder"), f.wrap ? 0 : 1);
     };
     auto done = [&] {
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        picture = filterTex_[next];
+        picture = left > 1 ? b.pass[next].tex : result.out.tex;
         next ^= 1;
+        --left;
     };
-    auto u = [](GLuint p, const char* n) { return glGetUniformLocation(p, n); };
+    auto u = [this](GLuint p, const char* n) { return location(p, n); };
     if (f.ripple()) {
         pass(progRipple_, true);
         glUniform2f(u(progRipple_, "uAspect"), fw * invH, 1.0f);
@@ -1685,7 +2389,8 @@ GLuint Renderer::applyFilter(GLuint src, int w, int h, const diesel::TextureFilt
         done();
     }
     if (f.shading()) {
-        picture = shade(picture, w, h, f, next);
+        picture = shade(picture, w, h, f, b, next, left > 1 ? nullptr : &result.out, parts[static_cast<size_t>(left - 1)]);
+        --left;
         glBindVertexArray(filterVao_);
         glViewport(0, 0, w, h);
     }
@@ -1711,11 +2416,13 @@ GLuint Renderer::applyFilter(GLuint src, int w, int h, const diesel::TextureFilt
         done();
     }
     // Back to the frame's state.
+    glDisable(GL_SCISSOR_TEST);
     glBindVertexArray(vao_);
     glUseProgram(prog_);
     glBindFramebuffer(GL_FRAMEBUFFER, currentFbo_);
     glViewport(0, 0, currentW_, currentH_);
     glEnable(GL_BLEND);
+    filtered_.push_back(std::move(result));
     return picture;
 }
 
@@ -1741,10 +2448,12 @@ void Renderer::drawParticles(const diesel::DrawItem& d) {
     glBindTexture(GL_TEXTURE_2D, t->tex);
     glBindSampler(0, samplerLinear_);
     int mode = b.blendMode;
-    glUniform1i(uParticleCalc_, b.colorMode == 1 ? 1 : (b.colorMode == 2 ? 2 : 0));
-    glUniform1i(uParticleGroup_, mode == 4 ? 1 : (mode == 5 ? 2 : 0));
+    uParticleCalc_.set(b.colorMode == 1 ? 1 : (b.colorMode == 2 ? 2 : 0));
+    uParticleGroup_.set(mode == 4 ? 1 : (mode == 5 ? 2 : 0));
     // Dither: the system's (each CParticle3D's +0xac, its constants 0x1000d1a0 sets as the sprites').
-    bindDither(d, particleDither_);
+    std::array<float, 4> ditherSize{};
+    const GLuint pattern = ditherPattern(d, ditherSize);
+    bindDither(pattern, ditherSize, particleDither_);
     // The particles' modes as the sprites' blend states (alpha only into a render target, added).
     const bool intoTarget = currentFbo_ != backFbo_;
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, intoTarget ? GL_TRUE : GL_FALSE);
@@ -1834,7 +2543,7 @@ void Renderer::drawModel(const diesel::DrawItem& d) {
         db.cleared = modelFrame_;
     }
     glUseProgram(progModel_);
-    auto loc = [&](const char* n) { return glGetUniformLocation(progModel_, n); };
+    auto loc = [&](const char* n) { return location(progModel_, n); };
     setModelScene(b);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -1869,13 +2578,47 @@ void Renderer::drawModel(const diesel::DrawItem& d) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
 }
 
+Renderer::Texture* Renderer::itemTexture(const diesel::DrawItem& d) {
+    return d.picture ? pictureTexture(d.picture) : texture(d.texture, d.subresource ? &d.subRect : nullptr);
+}
+
+void Renderer::glyphUv(const GlyphSlot& slot, float uv[4]) {
+    const float n = static_cast<float>(kAtlasSize);
+    uv[0] = static_cast<float>(slot.x) / n, uv[1] = static_cast<float>(slot.y) / n;
+    uv[2] = static_cast<float>(slot.x + slot.glyph->pitch) / n, uv[3] = static_cast<float>(slot.y + slot.glyph->rows) / n;
+}
+
+// How many of the list's first items something opaque after them hides whole. (Only among those that
+// leave nothing behind but their pixels: a glyph takes a place in the atlas, a model a depth.)
+size_t Renderer::covered(const std::vector<const diesel::DrawItem*>& list) {
+    using Kind = diesel::DrawItem::Kind;
+    size_t n = 0;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const diesel::DrawItem& d = *list[i];
+        if (!plainItem(d) && d.kind != Kind::Screen) break;
+        bool opaque = d.kind == Kind::Color;
+        if (d.kind == Kind::Texture && coversAll(d, currentW_, currentH_, true)) {
+            const Texture* t = itemTexture(d);
+            opaque = t && t->opaque;
+        }
+        if (coversAll(d, currentW_, currentH_, opaque)) n = i;
+    }
+    return n;
+}
+
 void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
-    for (const diesel::DrawItem* item : list) {
-        const diesel::DrawItem& d = *item;
+    const size_t hidden = covered(list);
+    for (size_t i = 0; i < hidden; ++i) usePictures(*list[i]);
+    for (size_t i = hidden; i < list.size(); ++i) {
+        const diesel::DrawItem& d = *list[i];
         bool textured = false, glyph = false;
         float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+        SpriteState s;
         GLuint srcTex = 0;
         int srcW = 0, srcH = 0;
+        const bool drawsItself = d.kind == diesel::DrawItem::Kind::Shadow || d.kind == diesel::DrawItem::Kind::Particles ||
+                                 d.kind == diesel::DrawItem::Kind::Model;
+        if (drawsItself) flushQuads();
         if (d.kind == diesel::DrawItem::Kind::Shadow) {
             if (d.shadow) drawShadow(d);
             continue;
@@ -1892,28 +2635,24 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
             // A batch with texture filters (sweet pool's text colour filters): the glyph's filtered
             // picture drawn as a texture, its colour times the vertex colour.
             float uv[4];
-            if (!bindFilteredGlyph(d, uv)) continue;
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
+            if (!anyAlpha(d) || offTarget(d, currentW_, currentH_)) continue;
+            s.tex = filteredGlyph(d, uv);
+            if (!s.tex) continue;
             u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
             textured = true;
         } else if (d.kind == diesel::DrawItem::Kind::Glyph) {
             if (!d.glyph) continue;
-            const GlyphSlot* s = glyphSlot(d.glyph);
-            if (!s) continue;
-            glBindTexture(GL_TEXTURE_2D, atlas_);
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
-            const float n = static_cast<float>(kAtlasSize);
-            u0 = static_cast<float>(s->x) / n;
-            v0 = static_cast<float>(s->y) / n;
-            u1 = static_cast<float>(s->x + d.glyph->pitch) / n;
-            v1 = static_cast<float>(s->y + d.glyph->rows) / n;
+            const GlyphSlot* slot = glyphSlot(d.glyph);
+            if (!slot) continue;
+            s.tex = atlas_;
+            float uv[4];
+            glyphUv(*slot, uv);
+            u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
             glyph = true;
         } else if (d.kind == diesel::DrawItem::Kind::Texture) {
-            Texture* t = d.picture ? pictureTexture(d.picture) : texture(d.texture, d.subresource ? &d.subRect : nullptr);
+            Texture* t = itemTexture(d);
             if (!t || t->w <= 0 || t->h <= 0) continue;
-            glBindTexture(GL_TEXTURE_2D, t->tex);
             srcTex = t->tex, srcW = t->w, srcH = t->h;
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
             u0 = static_cast<float>(d.srcX) / static_cast<float>(t->w);
             v0 = static_cast<float>(d.srcY) / static_cast<float>(t->h);
             u1 = static_cast<float>(d.srcX + d.srcW) / static_cast<float>(t->w);
@@ -1922,9 +2661,7 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         } else if (d.kind == diesel::DrawItem::Kind::Movie) {
             MovieTexture* t = movieTexture(d);
             if (!t) continue;
-            glBindTexture(GL_TEXTURE_2D, t->tex);
             srcTex = t->tex, srcW = t->w, srcH = t->h;
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
             u0 = static_cast<float>(d.srcX) / static_cast<float>(t->w);
             v0 = static_cast<float>(d.srcY) / static_cast<float>(t->h);
             u1 = static_cast<float>(d.srcX + d.srcW) / static_cast<float>(t->w);
@@ -1933,9 +2670,7 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         } else if (d.kind == diesel::DrawItem::Kind::Target) {
             auto it = targets_.find(d.renderTarget);
             if (it == targets_.end() || it->second.w <= 0) continue;
-            glBindTexture(GL_TEXTURE_2D, it->second.tex);
             srcTex = it->second.tex, srcW = it->second.w, srcH = it->second.h;
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
             u0 = static_cast<float>(d.srcX) / static_cast<float>(it->second.w);
             v0 = static_cast<float>(d.srcY) / static_cast<float>(it->second.h);
             u1 = static_cast<float>(d.srcX + d.srcW) / static_cast<float>(it->second.w);
@@ -1944,9 +2679,7 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         } else if (d.kind == diesel::DrawItem::Kind::Screen) {
             auto it = screens_.find(d.screen);
             if (it == screens_.end() || !it->second.taken) continue;
-            glBindTexture(GL_TEXTURE_2D, it->second.tex);
             srcTex = it->second.tex, srcW = screenW_, srcH = screenH_;
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
             u0 = static_cast<float>(d.srcX) / static_cast<float>(screenW_);
             v0 = static_cast<float>(d.srcY) / static_cast<float>(screenH_);
             u1 = static_cast<float>(d.srcX + d.srcW) / static_cast<float>(screenW_);
@@ -1955,27 +2688,34 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
         } else if (d.kind != diesel::DrawItem::Kind::Color) {
             continue;
         }
-        bool visible = false;
-        for (const auto& c : d.color) visible = visible || c[3] > 0.0f;
         // Nothing at alpha 0, whatever the blend (Fitted: Phantom's lip sync keeps a BLEND_MODE_DISABLE
         // colour sprite, stimg_lip_N_trans, at alpha 0 over each mouth; drawn, it would cut a hole in
         // every face that is not speaking).
-        if (!visible) continue;
-        if (textured && srcTex && d.filter.any()) {
-            GLuint filtered = applyFilter(srcTex, srcW, srcH, d.filter);
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, filtered);
-            glBindSampler(0, d.filtering ? samplerLinear_ : samplerNearest_);
+        if (!anyAlpha(d)) continue;
+        const bool meshed = textured && d.mesh;
+        if (!meshed && offTarget(d, currentW_, currentH_)) continue;
+        // (Where its mask is clear the shader drops every pixel of it.)
+        const Part seen = textured && srcTex ? maskedPart(d) : Part{0, 0, currentW_, currentH_};
+        if (seen[2] <= seen[0] || seen[3] <= seen[1]) continue;
+        if (srcTex) {
+            s.tex = srcTex;
+            // (A file's or memory picture stays what it is; the others' pictures change under their names.)
+            if (d.filter.any()) {
+                s.tex = applyFilter(srcTex, srcW, srcH, d.filter, d.kind == diesel::DrawItem::Kind::Texture,
+                                    shownPart(d, srcW, srcH, seen));
+            }
         }
+        s.textured = textured;
+        s.glyph = glyph;
+        s.sampler = d.filtering ? samplerLinear_ : samplerNearest_;
         // The texture's sampler (CSprite2D's texture bind, Mware 0x10023100, also over a filtered
         // copy): wrapping while the UV offset (+0xa0 / +0xa4) or the pair at +0x154 is non-zero
         // (+0x108 linear / +0x100 point), else clamped (+0x104 / +0xfc); linear by the filtering
         // (+0x14c). A displacement map binds the linear / clamp one after it (0x10021fad).
         if (textured && (d.uvOffsetX != 0.0f || d.uvOffsetY != 0.0f)) {
-            glBindSampler(0, d.filtering ? samplerRepeat_ : samplerRepeatNearest_);
+            s.sampler = d.filtering ? samplerRepeat_ : samplerRepeatNearest_;
         }
         static std::vector<Vertex> meshVerts;  // a mesh's (reused: the renderer draws on one thread)
-        const bool meshed = textured && d.mesh;
         if (meshed) {
             const int alphaMode = d.blendMode == 8 ? 2 : d.blendMode;
             meshVertices(*d.mesh, static_cast<float>(currentW_), static_cast<float>(currentH_), d.uvOffsetX, d.uvOffsetY,
@@ -2004,28 +2744,34 @@ void Renderer::drawList(const std::vector<const diesel::DrawItem*>& list) {
             const auto& c = d.color[i];
             v[i] = {q[0], q[1], q[2], us[i], vs[i], c[0], c[1], c[2], c[3]};
         }
-        glUniform1i(uTransition_, bindTransition(d) ? 1 : 0);
-        const bool dithered = bindDither(d, spriteDither_);
-        const bool displaced = (textured || glyph) && bindDisplacement(d);
-        glUniform1i(uMasked_, bindMask(d) ? 1 : 0);
-        glUniform1i(uTextured_, textured ? 1 : 0);
-        glUniform1i(uGlyph_, glyph ? 1 : 0);
+        itemState(d, s, textured || glyph);
         // Mware's CSprite2D (0x10022180) draws linear dodge (8) as add (2).
-        const int mode = d.blendMode == 8 ? 2 : d.blendMode;
-        if (readsTarget(mode)) copyDestination(d);
-        glUniform1i(uMode_, mode);
-        setBlend(mode);
-        if (meshed) {
-            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(meshVerts.size() * sizeof(Vertex)), meshVerts.data(),
-                         GL_STREAM_DRAW);
-            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(meshVerts.size()));
-        } else {
-            glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        s.mode = d.blendMode == 8 ? 2 : d.blendMode;
+        // A mode that reads the picture so far needs all of it drawn, and is then drawn itself before
+        // the next copy.
+        const bool reads = readsTarget(s.mode);
+        if (reads) {
+            flushQuads();
+            copyDestination(d);
         }
-        if (dithered) glUniform1i(spriteDither_.on, 0);
-        if (displaced) glUniform1i(uDisplaced_, 0);
+        if (meshed) {
+            flushQuads();
+            applyState(s);
+            const GLint first = stream(meshVerts.data(), meshVerts.size());
+            glDrawArrays(GL_TRIANGLES, first, static_cast<GLsizei>(meshVerts.size()));
+        } else if (d.kind == diesel::DrawItem::Kind::Screen && seen != Part{0, 0, currentW_, currentH_}) {
+            flushQuads();
+            glScissor(seen[0], seen[1], seen[2] - seen[0], seen[3] - seen[1]);
+            glEnable(GL_SCISSOR_TEST);
+            addQuad(s, v);
+            flushQuads();
+            glDisable(GL_SCISSOR_TEST);
+        } else {
+            addQuad(s, v);
+            if (reads) flushQuads();
+        }
     }
+    flushQuads();
 }
 
 std::array<float, 4> Renderer::viewport(int width, int height) const {
@@ -2039,6 +2785,7 @@ std::array<float, 4> Renderer::viewport(int width, int height) const {
 }
 
 void Renderer::present(int width, int height, GLuint target) {
+    if (!showDisplay_) drawWaiting();
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, width, height);
@@ -2055,161 +2802,15 @@ void Renderer::present(int width, int height, GLuint target) {
     glUseProgram(progPresent_);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_STREAM_DRAW);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, showDisplay_ ? displayTex_ : backTex_);
     glBindSampler(0, samplerLinear_);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    drawQuads(v, 1);
     glBindSampler(0, 0);
     glBindVertexArray(0);
 }
 
 // ---- Smooth motion (presentation only) ------------------------------------------------------
-
-namespace {
-
-struct SmoothKey {
-    uint64_t id;
-    uint32_t part;
-    bool operator==(const SmoothKey& o) const { return id == o.id && part == o.part; }
-};
-struct SmoothKeyHash {
-    size_t operator()(const SmoothKey& k) const { return std::hash<uint64_t>()(k.id * 0x9e3779b97f4a7c15ull ^ k.part); }
-};
-
-// The items of `list` by their smooth-motion name; a name that comes twice pairs with nothing.
-std::unordered_map<SmoothKey, const diesel::DrawItem*, SmoothKeyHash> byKey(const std::vector<diesel::DrawItem>& list) {
-    std::unordered_map<SmoothKey, const diesel::DrawItem*, SmoothKeyHash> out;
-    out.reserve(list.size());
-    for (const auto& d : list) {
-        if (!d.smoothId) continue;
-        auto [it, fresh] = out.emplace(SmoothKey{d.smoothId, d.smoothPart}, &d);
-        if (!fresh) it->second = nullptr;
-    }
-    return out;
-}
-
-// What a mix cannot change: the same picture, part and way of drawing on both sides.
-bool sameLook(const diesel::DrawItem& a, const diesel::DrawItem& b) {
-    const auto &fa = a.filter, &fb = b.filter;
-    return a.kind == b.kind && a.texture == b.texture && a.picture == b.picture && a.subresource == b.subresource &&
-           a.subRect == b.subRect && a.glyph == b.glyph && a.textureWidth == b.textureWidth &&
-           a.textureHeight == b.textureHeight && a.srcX == b.srcX && a.srcY == b.srcY && a.srcW == b.srcW &&
-           a.srcH == b.srcH && a.partUv == b.partUv && a.uv == b.uv && a.blendMode == b.blendMode &&
-           a.filtering == b.filtering && a.transitionRule == b.transitionRule && a.dither == b.dither &&
-           a.ditherTexture == b.ditherTexture && a.displacementMap == b.displacementMap && a.target == b.target &&
-           a.mask == b.mask && a.maskInverse == b.maskInverse && a.renderTarget == b.renderTarget && a.screen == b.screen &&
-           a.capture == b.capture && a.takeLastFrame == b.takeLastFrame && a.screenPicture == b.screenPicture &&
-           a.movie == b.movie && a.movieAlpha == b.movieAlpha && fa.wrap == fb.wrap && fa.shadingLevel == fb.shadingLevel &&
-           fa.ripple() == fb.ripple() && fa.raster() == fb.raster() && fa.radial() == fb.radial() &&
-           fa.directionalBlur() == fb.directionalBlur() && fa.lens() == fb.lens() && fa.shading() == fb.shading() &&
-           fa.negaposiOn() == fb.negaposiOn() && fa.monochromeOn() == fb.monochromeOn() && fa.sepiaOn() == fb.sepiaOn() &&
-           fa.colorLevelOn() == fb.colorLevelOn() && fa.hsvOn() == fb.hsvOn();
-}
-
-float mixf(float a, float b, float f) { return a + (b - a) * f; }
-
-// A quad's signed area on the screen (corners: top left, top right, bottom left, bottom right).
-float quadArea(const diesel::SpriteQuad& q) {
-    const auto& c = q.corner;
-    const int order[4] = {0, 1, 3, 2};
-    float sum = 0.0f;
-    for (int i = 0; i < 4; ++i) {
-        const auto& p = c[static_cast<size_t>(order[i])];
-        const auto& n = c[static_cast<size_t>(order[(i + 1) % 4])];
-        sum += p[0] * n[1] - n[0] * p[1];
-    }
-    return sum * 0.5f;
-}
-
-// Motion a straight line would draw badly between the two frames: a turn of more than 30 degrees,
-// a flip, or corners whose midway quad shrinks below three quarters of both ends (a fast spin or
-// zoom burst): the exe shows those stepping, so they stay as the frame drew them.
-bool bendsTooMuch(const diesel::SpriteQuad& a, const diesel::SpriteQuad& b) {
-    auto edge = [](const diesel::SpriteQuad& q) {
-        return std::array<float, 2>{q.corner[1][0] - q.corner[0][0], q.corner[1][1] - q.corner[0][1]};
-    };
-    auto ea = edge(a), eb = edge(b);
-    float cross = ea[0] * eb[1] - ea[1] * eb[0], dot = ea[0] * eb[0] + ea[1] * eb[1];
-    if ((ea[0] != 0.0f || ea[1] != 0.0f) && (eb[0] != 0.0f || eb[1] != 0.0f) &&
-        std::fabs(std::atan2(cross, dot)) > 0.5235988f)
-        return true;
-    float aa = quadArea(a), ab = quadArea(b);
-    if ((aa > 0.0f && ab < 0.0f) || (aa < 0.0f && ab > 0.0f)) return true;
-    diesel::SpriteQuad m;
-    for (size_t i = 0; i < 4; ++i) {
-        for (size_t k = 0; k < 3; ++k) m.corner[i][k] = mixf(a.corner[i][k], b.corner[i][k], 0.5f);
-    }
-    float small = std::min(std::fabs(aa), std::fabs(ab));
-    return small > 1.0f && std::fabs(quadArea(m)) < 0.75f * small;
-}
-
-// A phase that wraps at 1, the shortest way round (none: too near half a turn to tell).
-std::optional<float> mixPhase(float a, float b, float f) {
-    float d = b - a;
-    d -= std::round(d);
-    if (std::fabs(d) > 0.45f) return std::nullopt;
-    return a + d * f;
-}
-
-// `a` moved `f` of the way towards `b` (sameLook): every value that changes smoothly.
-std::optional<diesel::DrawItem> mixItem(const diesel::DrawItem& a, const diesel::DrawItem& b, float f) {
-    diesel::DrawItem m = a;
-    for (size_t i = 0; i < 4; ++i) {
-        for (size_t k = 0; k < 3; ++k) m.quad.corner[i][k] = mixf(a.quad.corner[i][k], b.quad.corner[i][k], f);
-        for (size_t k = 0; k < 4; ++k) m.color[i][k] = mixf(a.color[i][k], b.color[i][k], f);
-    }
-    m.uvOffsetX = mixf(a.uvOffsetX, b.uvOffsetX, f);
-    m.uvOffsetY = mixf(a.uvOffsetY, b.uvOffsetY, f);
-    m.transitionNow = mixf(a.transitionNow, b.transitionNow, f);
-    m.transitionRate = mixf(a.transitionRate, b.transitionRate, f);
-    m.ditherX = mixf(a.ditherX, b.ditherX, f);
-    m.ditherY = mixf(a.ditherY, b.ditherY, f);
-    m.displacementScaleX = mixf(a.displacementScaleX, b.displacementScaleX, f);
-    m.displacementScaleY = mixf(a.displacementScaleY, b.displacementScaleY, f);
-    auto& o = m.filter;
-    const auto &x = a.filter, &y = b.filter;
-    for (size_t k = 0; k < 2; ++k) {
-        o.radialCenter[k] = mixf(x.radialCenter[k], y.radialCenter[k], f);
-        o.directional[k] = mixf(x.directional[k], y.directional[k], f);
-        o.rippleCenter[k] = mixf(x.rippleCenter[k], y.rippleCenter[k], f);
-        o.lensCenter[k] = mixf(x.lensCenter[k], y.lensCenter[k], f);
-    }
-    o.radialPower = mixf(x.radialPower, y.radialPower, f);
-    o.directionalPower = mixf(x.directionalPower, y.directionalPower, f);
-    o.rippleFrequency = mixf(x.rippleFrequency, y.rippleFrequency, f);
-    o.ripplePower = mixf(x.ripplePower, y.ripplePower, f);
-    o.rasterRotate = mixf(x.rasterRotate, y.rasterRotate, f);
-    o.rasterFrequency = mixf(x.rasterFrequency, y.rasterFrequency, f);
-    o.rasterPower = mixf(x.rasterPower, y.rasterPower, f);
-    o.lensRadius = mixf(x.lensRadius, y.lensRadius, f);
-    o.lensDistance = mixf(x.lensDistance, y.lensDistance, f);
-    o.shadingPower = mixf(x.shadingPower, y.shadingPower, f);
-    o.shadingDensity = mixf(x.shadingDensity, y.shadingDensity, f);
-    o.negaposi = mixf(x.negaposi, y.negaposi, f);
-    o.sepia = mixf(x.sepia, y.sepia, f);
-    for (size_t k = 0; k < 3; ++k) {
-        o.monochrome[k] = mixf(x.monochrome[k], y.monochrome[k], f);
-        o.colorLevel[k] = mixf(x.colorLevel[k], y.colorLevel[k], f);
-    }
-    for (size_t k = 0; k < 4; ++k) o.hsv[k] = mixf(x.hsv[k], y.hsv[k], f);
-    auto ripple = mixPhase(x.ripplePhase, y.ripplePhase, f), raster = mixPhase(x.rasterPhase, y.rasterPhase, f);
-    if (!ripple || !raster) return std::nullopt;
-    o.ripplePhase = *ripple;
-    o.rasterPhase = *raster;
-    return m;
-}
-
-// The item drawn between the frames: `a` as the frame drew it unless it pairs with `b` and may move.
-const diesel::DrawItem& pick(const diesel::DrawItem& a, const diesel::DrawItem* b, float f, diesel::DrawItem& scratch) {
-    if (!b || a.smoothHold || b->smoothHold || !sameLook(a, *b) || bendsTooMuch(a.quad, b->quad)) return a;
-    auto m = mixItem(a, *b, f);
-    if (!m) return a;
-    scratch = std::move(*m);
-    return scratch;
-}
-
-}  // namespace
 
 void Renderer::tick() {
     ++draws_;
@@ -2217,73 +2818,147 @@ void Renderer::tick() {
     if (draws_ % 60 == 0) releaseIdle();
 }
 
-bool Renderer::canDrawBetween(const std::vector<diesel::DrawItem>& from, const std::vector<diesel::RenderTarget>& targets) {
-    for (const auto& d : from) {
+// ---- A frame drawn only when needed ----
+
+namespace {
+
+// Whether the frame takes that capture before anything in it can show the one before.
+bool takesFirst(const std::vector<diesel::DrawItem>& items, uint32_t screen) {
+    bool taken = false;
+    for (const auto& d : items) {
+        if (d.kind != diesel::DrawItem::Kind::Screen || d.screen != screen) continue;
+        if (d.target != 0) return false;  // (a target is drawn before the screen, or in its midst)
+        if (d.capture) taken = true;
+        else if (!taken) return false;
+    }
+    return taken;
+}
+
+}  // namespace
+
+bool Renderer::canWait(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) const {
+    for (const auto& d : items) {
         if (d.takeLastFrame) return false;
-        if (d.kind == diesel::DrawItem::Kind::Screen && d.capture && d.screen) return false;
+        if (d.kind != diesel::DrawItem::Kind::Screen || !d.screen || d.capture) continue;
+        if (d.screenPicture) {  // one from a save, put in by captureScreens
+            // (And not when the frame before has yet to take over that capture: its picture would stay in.)
+            if (waiting_.on && takes(waiting_.items, d.screen)) return false;
+            auto it = screens_.find(d.screen);
+            if (it == screens_.end() || it->second.picture != d.screenPicture.get()) return false;
+        }
     }
     for (const auto& t : targets) {
-        if (t.copyFrom) return false;
+        // (Drawn afresh and not cleared by a request: what drawBetween draws again. The others it shows
+        // as the frame drew them.)
+        const bool untouched = !t.draw && !t.clear && !t.copyFrom;
+        if (!untouched && (t.clear || !drawnAfresh(t))) return false;
     }
-    return true;
+    return targetsInOrder(items, targets);
+}
+
+void Renderer::take(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    if (!canWait(items, targets)) {
+        draw(items, targets);
+        return;
+    }
+    leaveWaiting(items, targets);
+    settleTargets(items, targets);
+    ++draws_;
+    showDisplay_ = false;
+    // The pictures it shows from earlier frames stay in use, and its targets are there, as draw() has them.
+    for (const auto& d : items) {
+        if (d.kind == diesel::DrawItem::Kind::Screen && d.screen) screenTexture(d);
+    }
+    for (const auto& t : targets) {
+        if (t.width > 0 && t.height > 0) targetTexture(t);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    waiting_.on = true;
+    waiting_.items = items;  // (into the last one's memory)
+    waiting_.targets = targets;
+    if (movies_) movies_->endFrame();
+    if (draws_ % 60 == 0) releaseIdle();
+}
+
+void Renderer::drawWaiting() {
+    if (!waiting_.on) return;
+    waiting_.on = false;
+    late_ = true;
+    draw(waiting_.items, waiting_.targets);
+    late_ = false;
+}
+
+void Renderer::leaveWaiting(const std::vector<diesel::DrawItem>& items, const std::vector<diesel::RenderTarget>& targets) {
+    if (!waiting_.on) return;
+    bool needed = std::any_of(items.begin(), items.end(), [](const auto& d) { return d.takeLastFrame; });
+    // A target it would have drawn keeps that picture unless the new frame draws it afresh, before reading it.
+    for (const auto& w : waiting_.targets) {
+        if (needed) break;
+        if (!w.draw) continue;
+        auto t = std::find_if(targets.begin(), targets.end(), [&](const auto& x) { return x.id == w.id; });
+        needed = t == targets.end() || !drawnAfresh(*t);
+    }
+    // A capture it would have taken is kept too, unless the new frame takes that one before showing it.
+    for (const auto& d : waiting_.items) {
+        if (needed) break;
+        needed = d.kind == diesel::DrawItem::Kind::Screen && d.capture && d.screen && d.target == 0 && !takesFirst(items, d.screen);
+    }
+    if (needed || !targetsInOrder(items, targets)) drawWaiting();
+    waiting_.on = false;
 }
 
 void Renderer::drawBetween(const std::vector<diesel::DrawItem>& from, const std::vector<diesel::RenderTarget>& targets,
                            const std::vector<diesel::DrawItem>& to, float f) {
-    f = std::clamp(f, 0.0f, 1.0f);
-    // The mixed list: the frame's items in its order, each moved where it may.
-    auto next = byKey(to);
-    std::vector<diesel::DrawItem> mixed;
-    mixed.reserve(from.size());
-    for (const auto& a : from) {
-        const diesel::DrawItem* b = nullptr;
-        if (a.smoothId) {
-            auto it = next.find(SmoothKey{a.smoothId, a.smoothPart});
-            if (it != next.end()) b = it->second;
-        }
-        if (a.kind == diesel::DrawItem::Kind::Shadow && a.shadow && b && b->kind == a.kind && b->shadow && !a.smoothHold &&
-            !b->smoothHold) {
-            // A text's shadow: its glyphs pair by their own names, as the text's glyphs do.
-            auto batch = std::make_shared<diesel::ShadowBatch>(*a.shadow);
-            auto glyphs = byKey(b->shadow->glyphs);
-            for (auto& g : batch->glyphs) {
-                const diesel::DrawItem* h = nullptr;
-                if (auto it = glyphs.find(SmoothKey{g.smoothId, g.smoothPart}); g.smoothId && it != glyphs.end()) h = it->second;
-                diesel::DrawItem scratch;
-                const diesel::DrawItem& chosen = pick(g, h, f, scratch);
-                if (&chosen != &g) g = chosen;
-            }
-            for (size_t k = 0; k < 4; ++k) batch->color[k] = mixf(a.shadow->color[k], b->shadow->color[k], f);
-            diesel::DrawItem s = a;
-            s.shadow = std::move(batch);
-            mixed.push_back(std::move(s));
-            continue;
-        }
-        diesel::DrawItem scratch;
-        mixed.push_back(pick(a, b, f, scratch));
+    std::vector<bool> moved;
+    const std::vector<diesel::DrawItem> mixed = diesel::mixItems(from, to, std::clamp(f, 0.0f, 1.0f), moved);
+    if (std::find(moved.begin(), moved.end(), true) == moved.end()) {
+        showDrawn();  // the frame's own picture
+        return;
     }
-    // The targets the frame draws from scratch are drawn again into display copies (swapped in for
-    // the pass); the others keep the picture draw() left and are only read.
-    std::vector<diesel::RenderTarget> list = targets;
-    std::set<uint32_t> again;
-    for (auto& t : list) {
-        if (t.draw && t.reset && !t.copyFrom && !t.clear && t.width > 0 && t.height > 0) {
-            again.insert(t.id);
-        } else {
-            t.draw = false;
-            t.clear = false;
-            t.reset = false;
-            t.copyFrom = 0;
+    retake_ = diesel::capturesToRetake(mixed);
+    // A capture of the frame's that this picture cannot take again, but shows, is the frame's own.
+    if (waiting_.on && std::any_of(mixed.begin(), mixed.end(), [&](const auto& d) {
+            return d.kind == diesel::DrawItem::Kind::Screen && d.screen && anyAlpha(d) && !retake_.count(d.screen) &&
+                   takes(waiting_.items, d.screen);
+        })) {
+        drawWaiting();
+    }
+    // (While the frame itself is not drawn, a target in which nothing moved has no picture to show either.)
+    redraw_ = waiting_.on ? diesel::redrawableTargets(mixed, targets) : diesel::targetsToRedraw(mixed, targets, moved);
+    if (waiting_.on && std::any_of(targets.begin(), targets.end(), [&](const auto& t) { return t.draw && !redraw_.count(t.id); })) {
+        drawWaiting();
+        redraw_ = diesel::targetsToRedraw(mixed, targets, moved);
+    }
+    if (!putOff_.targets.empty()) {
+        const std::set<uint32_t> seen = seenTargets(mixed, targets);
+        if (std::any_of(putOff_.targets.begin(), putOff_.targets.end(),
+                        [&](const auto& t) { return seen.count(t.id) && !redraw_.count(t.id); })) {
+            settleTargets();
         }
     }
+    std::set<uint32_t> screens;
+    for (const auto& d : mixed) {
+        if (d.kind == diesel::DrawItem::Kind::Screen && d.screen) screens.insert(d.screen);
+    }
+    // The copies of targets and captures that are gone are let go.
+    std::set<uint32_t> ids;
+    for (const auto& t : targets) ids.insert(t.id);
     for (auto it = displayTargets_.begin(); it != displayTargets_.end();) {
-        if (again.count(it->first)) {
+        if (ids.count(it->first)) {
             ++it;
             continue;
         }
         if (it->second.tex) glDeleteTextures(1, &it->second.tex);
         if (it->second.fbo) glDeleteFramebuffers(1, &it->second.fbo);
         it = displayTargets_.erase(it);
+    }
+    for (auto it = displayScreens_.begin(); it != displayScreens_.end();) {
+        if (screens.count(it->first)) {
+            ++it;
+            continue;
+        }
+        if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+        it = displayScreens_.erase(it);
     }
     if (!displayTex_) {
         glGenTextures(1, &displayTex_);
@@ -2294,18 +2969,17 @@ void Renderer::drawBetween(const std::vector<diesel::DrawItem>& from, const std:
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, displayTex_, 0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
-    auto swapTargets = [&]() {
-        for (uint32_t id : again) std::swap(targets_[id], displayTargets_[id]);
+    auto swapCopies = [&]() {
+        for (uint32_t id : redraw_) std::swap(targets_[id], displayTargets_[id]);
+        for (uint32_t id : retake_) std::swap(screens_[id], displayScreens_[id]);
+        std::swap(backTex_, displayTex_);
+        std::swap(backFbo_, displayFbo_);
     };
-    swapTargets();
-    std::swap(backTex_, displayTex_);
-    std::swap(backFbo_, displayFbo_);
+    swapCopies();
     display_ = true;
-    draw(mixed, list);
+    draw(mixed, targets);
     display_ = false;
-    std::swap(backTex_, displayTex_);
-    std::swap(backFbo_, displayFbo_);
-    swapTargets();
+    swapCopies();
     showDisplay_ = true;
 }
 

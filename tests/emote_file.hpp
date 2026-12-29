@@ -1,0 +1,234 @@
+#pragma once
+
+// A made-up E-mote character for the tests: a small writer of the PSB format (read by nyan::cs2::Psb), a model
+// of a few coloured squares made with it, and the profile files a scene's `mpl` line finds it through.
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace testdata {
+
+// A value of a PSB tree.
+struct Psb {
+    enum class Kind { Number, Text, List, Object, Resource } kind = Kind::Number;
+    float number = 0;
+    std::string text;
+    std::vector<Psb> list;
+    std::map<std::string, Psb> object;
+
+    Psb(int v) : number(static_cast<float>(v)) {}
+    Psb(double v) : number(static_cast<float>(v)) {}
+    Psb(const char* s) : kind(Kind::Text), text(s) {}
+    Psb(std::string s) : kind(Kind::Text), text(std::move(s)) {}
+    Psb(std::vector<Psb> v) : kind(Kind::List), list(std::move(v)) {}
+    Psb(std::map<std::string, Psb> v) : kind(Kind::Object), object(std::move(v)) {}
+    static Psb resource(int index) {
+        Psb v(index);
+        v.kind = Kind::Resource;
+        return v;
+    }
+};
+using List = std::vector<Psb>;
+using Object = std::map<std::string, Psb>;
+
+inline void le32(std::string& out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i)));
+}
+
+// Four bytes for everything: the count and each entry.
+inline std::string psbArray(const std::vector<uint32_t>& v) {
+    std::string out(1, '\x10');
+    le32(out, static_cast<uint32_t>(v.size()));
+    out += '\x10';
+    for (uint32_t x : v) le32(out, x);
+    return out;
+}
+
+// A version 2 file (nothing encrypted) with one resource.
+inline std::string psbFile(const Psb& root, const std::string& resource) {
+    std::map<std::string, uint32_t> names;
+    std::vector<std::string> strings;
+    auto collect = [&](auto& self, const Psb& v) -> void {
+        for (const auto& x : v.list) self(self, x);
+        for (const auto& [k, x] : v.object) names[k] = 0, self(self, x);
+    };
+    collect(collect, root);
+    // The names' trie. A node's children sit at its offset plus their character, the end of a name at the offset
+    // itself (character 0); each node gets 256 places of its own, the root the first.
+    std::vector<uint32_t> offsets, nodes, ends;
+    auto place = [&](uint32_t at) {
+        if (offsets.size() <= at) offsets.resize(at + 1), nodes.resize(at + 1);
+        return at;
+    };
+    uint32_t blocks = 0, index = 0;
+    auto open = [&](uint32_t node) { offsets[place(node)] = 1 + 256 * blocks++; };
+    open(0);
+    std::map<std::string, uint32_t> prefixes{{"", 0}};
+    for (auto& [name, number] : names) {
+        uint32_t node = 0;
+        for (size_t n = 1; n <= name.size(); ++n) {
+            const auto [it, added] = prefixes.try_emplace(name.substr(0, n), 0);
+            if (added) {
+                it->second = place(offsets[node] + static_cast<uint8_t>(name[n - 1]));
+                nodes[it->second] = node;
+                open(it->second);
+            }
+            node = it->second;
+        }
+        const uint32_t end = place(offsets[node]);
+        nodes[end] = node;
+        ends.push_back(end);
+        number = index++;
+    }
+    auto write = [&](auto& self, const Psb& v) -> std::string {
+        std::string out;
+        switch (v.kind) {
+        case Psb::Kind::Number: {
+            uint32_t bits;
+            std::memcpy(&bits, &v.number, 4);
+            out = '\x1E';
+            le32(out, bits);
+            break;
+        }
+        case Psb::Kind::Text:
+            out = '\x18';
+            le32(out, static_cast<uint32_t>(strings.size()));
+            strings.push_back(v.text);
+            break;
+        case Psb::Kind::Resource:
+            out = {'\x19', static_cast<char>(v.number)};
+            break;
+        case Psb::Kind::List:
+        case Psb::Kind::Object: {
+            std::vector<uint32_t> keys, at;
+            std::string body;
+            auto add = [&](const Psb& x) {
+                at.push_back(static_cast<uint32_t>(body.size()));
+                body += self(self, x);
+            };
+            for (const auto& x : v.list) add(x);
+            for (const auto& [k, x] : v.object) keys.push_back(names[k]), add(x);
+            out = v.kind == Psb::Kind::List ? "\x20" + psbArray(at) + body : "\x21" + psbArray(keys) + psbArray(at) + body;
+            break;
+        }
+        }
+        return out;
+    };
+    const std::string tree = write(write, root);
+    std::vector<uint32_t> at;
+    std::string text;
+    for (const auto& s : strings) at.push_back(static_cast<uint32_t>(text.size())), text += s + '\0';
+    const std::string nameTable = psbArray(offsets) + psbArray(nodes) + psbArray(ends);
+    const std::string parts[] = {nameTable, psbArray(at), text, tree, psbArray({0}),
+                                 psbArray({static_cast<uint32_t>(resource.size())}), resource};
+    uint32_t start[8] = {56};
+    for (int k = 0; k < 7; ++k) start[k + 1] = start[k] + static_cast<uint32_t>(parts[k].size());
+    std::string out("PSB\0\2\0\0\0", 8);
+    // Its own length; the names, strings, their text; the resource's place and length, itself; the tree.
+    for (uint32_t v : {56u, start[0], start[1], start[2], start[4], start[5], start[6], start[3], 0u, 0u, 0u, 0u}) le32(out, v);
+    for (const auto& p : parts) out += p;
+    return out;
+}
+
+// The model. Its variables and what they do:
+//   turn -30..30   the whole of it (red) goes from 60 left to 60 right
+//   eye 0..30      a square of another colour from 10 on, and another from 20 on
+//   arm 0..3       held: another colour at 1, 2 and 3
+//   sway -40..40   a square goes left and right (a host's spring sets it)
+//   hair -40..40   the same, set by the model's own pendulum, which hangs from the body
+//   lean -10..10   the body up and down
+//   brow 0..10     a square of another colour from 6 on, and one that goes right until 6, then back: past where it ends
+// Timelines: `idle` turns to and fro (a loop of 80 frames, `lean` set at once in the middle of it), `nod` leans once and
+// raises the brow in two frames.
+inline std::string emoteModel(int red) {
+    // A texture of six 16 x 16 squares side by side.
+    const int kColours[6][3] = {{red, 0, 0}, {0, 255, 0}, {0, 160, 80}, {0, 80, 160}, {0, 0, 255}, {200, 200, 0}};
+    std::string pixels;
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 96; ++x) {
+            const int* c = kColours[x / 16];
+            pixels += {static_cast<char>(c[2]), static_cast<char>(c[1]), static_cast<char>(c[0]), '\xFF'};
+        }
+    }
+    Object icons;
+    for (int k = 0; k < 6; ++k) {
+        icons.emplace("c" + std::to_string(k), Object{{"left", 16 * k}, {"top", 0}, {"width", 16}, {"height", 16}, {"originX", 8}, {"originY", 8}});
+    }
+    auto key = [](double time, int type, const char* icon, double x, double y) {
+        Object content{{"coord", List{x, y, 0}}};
+        if (icon) content.emplace("src", "tex"), content.emplace("icon", icon);
+        return Psb(Object{{"time", time}, {"type", type}, {"content", content}});
+    };
+    auto layer = [](const char* label, int type, int parameter, List frames, List children = {}) {
+        Object o{{"label", label}, {"type", type}, {"frameList", std::move(frames)}, {"children", std::move(children)}};
+        if (parameter >= 0) o.emplace("parameterize", parameter);
+        return Psb(std::move(o));
+    };
+    auto parameter = [](const char* id, double begin, double end) {
+        return Psb(Object{{"id", id}, {"rangeBegin", begin}, {"rangeEnd", end}, {"division", end - begin}});
+    };
+    const Psb eye = layer("eye", 0, 1, {key(0, 2, "c1", -12, -30), key(10, 2, "c2", -12, -30), key(20, 2, "c3", -12, -30)});
+    const Psb arm = layer("arm", 0, 2, {key(0, 2, "c1", 30, 10), key(1, 2, "c2", 30, 10), key(2, 2, "c3", 30, 10), key(3, 2, "c4", 30, 10)});
+    const Psb sway = layer("sway", 0, 3, {key(0, 3, "c4", -40, 50), key(80, 2, "c4", 40, 50)});
+    const Psb hair = layer("hair", 0, 4, {key(0, 3, "c5", -40, -60), key(80, 2, "c5", 40, -60)});
+    const Psb brow = layer("brow", 0, 6, {key(0, 2, "c1", 0, -50), key(6, 2, "c2", 0, -50)});
+    const Psb bent = layer("bent", 0, 6, {key(0, 3, "c4", 0, -70), key(6, 3, "c4", 30, -70), key(10, 2, "c4", 0, -70)});
+    const Psb root = layer("root", 1, -1, {key(0, 2, nullptr, 0, -20)});
+    const Psb lean = layer("lean", 1, 5, {key(0, 3, nullptr, 0, -10), key(20, 2, nullptr, 0, 10)}, {root, eye, arm, sway, hair, brow, bent});
+    const Psb body = layer("body", 0, 0, {key(0, 3, "c0", -60, 0), key(60, 2, "c0", 60, 0)}, {lean});
+    const Object motion{{"parameter", List{parameter("turn", -30, 30), parameter("eye", 0, 30), parameter("arm", 0, 3),
+                                           parameter("sway", -40, 40), parameter("hair", -40, 40), parameter("lean", -10, 10), parameter("brow", 0, 10)}},
+                        {"layer", List{body}}};
+    auto at = [](double time, double value, double easing = 0) {
+        return Psb(Object{{"time", time}, {"type", 2}, {"content", Object{{"value", value}, {"easing", easing}}}});
+    };
+    auto end = [](double time) { return Psb(Object{{"time", time}, {"type", 0}}); };
+    auto track = [](const char* label, List keys) { return Psb(Object{{"label", label}, {"frameList", std::move(keys)}}); };
+    const Object idle{{"label", "idle"}, {"loopBegin", 0}, {"loopEnd", 80}, {"lastTime", 80},
+                      {"variableList", List{track("turn", {at(0, 24), at(40, -24, 1), end(80)}),
+                                            track("lean", {at(0, 0), at(49, 8), at(50, 0), end(80)})}}};
+    const Object nod{{"label", "nod"}, {"loopBegin", -1}, {"loopEnd", -1}, {"lastTime", 30},
+                     {"variableList", List{track("lean", {at(0, 9), at(15, 0), end(30)}),
+                                           track("brow", {at(0, 0), at(4, 10), at(7, 0), at(28, 0), end(30)})}}};
+    const Object pend{{"baseLayer", "root"}, {"var_lr", "hair"}, {"var_lrm", "hairM"}, {"var_ud", "hairU"},
+                      {"gravity", 1.2}, {"friction_x", 0.06}, {"friction_y", 0.06}, {"b_rate", 0.3}, {"v_bound", 0.5}, {"ud_eft", 1},
+                      {"length", List{40, 40}}, {"scale_x", List{1, 1}}, {"scale_y", List{1, 1}}, {"bend_spd", 0}, {"bend_vol", 0},
+                      {"param", Object{{"op", Object{{"x", 0}, {"y", 0}}},
+                                       {"p", List{Object{{"x", 0}, {"y", 40}}, Object{{"x", 0}, {"y", 80}}}},
+                                       {"pv", List{Object{{"x", 0}}, Object{{"x", 0}}}}}}};
+    List variables;
+    for (const char* v : {"turn", "eye", "arm", "sway", "hair", "lean", "brow"}) variables.push_back(Object{{"label", v}});
+    return psbFile(Object{{"source", Object{{"tex", Object{{"icon", icons},
+                                                          {"texture", Object{{"width", 96}, {"height", 16}, {"type", "RGBA8"},
+                                                                             {"pixel", Psb::resource(0)}}}}}}},
+                          {"object", Object{{"chara", Object{{"motion", Object{{"base", motion}}}}}}},
+                          {"metadata", Object{{"base", Object{{"chara", "chara"}, {"motion", "base"}}},
+                                              {"variableList", variables},
+                                              {"timelineControl", List{idle, nod}},
+                                              {"hairControl", List{pend}}}}},
+                   pixels);
+}
+
+// The files a game keeps it in: `mpl <bank> who,<a or b>,<eye>,<arm>,<face>`, a and b two models. Eye 0 blinks
+// slowly from where it rests, eye 1 in two frames and from elsewhere; another arm comes at once, another face over
+// 12 frames; `m2body <n>` nothing. A bank's moves and the face push `sway`.
+inline std::vector<std::pair<std::string, std::string>> emoteFiles() {
+    return {{"one.psz", emoteModel(255)},
+            {"two.psz", emoteModel(180)},
+            {"m2view.cnf", "#profile\nwho who.pfl\n#fade\n14\n"},
+            {"who.pfl", "#charaname\na x one\nb x two\n#motname\na 0 idle who.dif\nb 0 idle who.dif\n"},
+            {"who.dif", "#include\nwho.inc\n#position\n0 0\n#scale\n1\n"},
+            {"who.inc",
+             "#defval\nlean 0\n#dif\n1 eye\n2 arm\n3 face\n"
+             "#pattern\n%1 0\neye 0\n%1 1\neye 5\n%2 0\narm 0\n%2 2\narm 2\n%3 0\nturn 0\n%3 1\nturn 5\n"
+             "#chain\n1 fix 0\n2 fix 0\n3 linear 12\n"
+             "#blink\n1 0 0 25 10 20 21\n1 1 0 29 2 24 25\n"
+             "#material\nsway 1 0.25 0.2 0.8 60 0 30 0\n#inertia_lr\nsway\n#inertia_dif\nturn sway 0.5 30\nlean sway 1 30\n"}};
+}
+
+}  // namespace testdata

@@ -14,16 +14,57 @@ namespace nyan::render {
 // frames is a mix of the wrong moment. So the calls are taken for what they are, late looks at an even beat: the clock
 // steps by whole refresh periods and follows the calls' times slowly. It never leaves the real time by more than a part
 // of a refresh, so nothing runs faster or slower for it. The constants are fitted (tests/pacing_tests.cpp).
+//
+// Where the host knows the refresh each picture will be shown at (PresentPlan), nothing is guessed: show() steps by
+// exactly the time between them.
 class DisplayClock {
 public:
     using Time = std::chrono::steady_clock::time_point;
 
     void start(Time now) {
+        const bool remembers = remembers_;
         *this = DisplayClock{};
+        remembers_ = remembers;
         last_ = now;
+    }
+    // Whether the display's period is kept through missed refreshes and may be told (smooth motion). Without it the clock
+    // goes by the calls alone, exactly as it did up to 0.4.1.
+    void remember(bool on) {
+        if (on == remembers_) return;
+        remembers_ = on;
+        if (planned_) planned_ = locked_ = false, count_ = next_ = 0;
+        display_ = known_ = slowFor_ = 0;
+    }
+    // The display's period in seconds as the system states it (0: not known). It is only when the calls come steadily at
+    // another rate that they are believed instead.
+    void setKnownPeriod(double period) {
+        if (!remembers_ || std::abs(period - known_) <= 0.001 * known_) return;
+        known_ = period;
+        display_ = period;
+        locked_ = false;
+        count_ = next_ = 0;
+        slowFor_ = 0;
+    }
+    // A picture begun at `now` that will be on the display at `shown`, on a display of this period: the seconds of game
+    // time since the last one.
+    double show(Time now, Time shown, double period) {
+        // (The first one's distance to the calls before it is not motion: it steps by the calls.)
+        const double step = planned_ ? std::chrono::duration<double>(shown - shown_).count() : advance(now);
+        planned_ = true;
+        last_ = now;
+        shown_ = shown;
+        display_ = period;
+        ahead_ = 0;
+        return std::max(step, 0.0);
     }
     // A refresh, drawn from `now` on: the seconds of game time since the last one.
     double advance(Time now) {
+        if (planned_) {
+            // No longer told: the calls are measured from here on.
+            planned_ = locked_ = false;
+            count_ = next_ = 0;
+            slowFor_ = 0;
+        }
         const double raw = std::chrono::duration<double>(now - last_).count();
         last_ = now;
         ahead_ -= raw;
@@ -37,10 +78,16 @@ public:
             step = -ahead_;
         } else if (!locked_) {
             step = -ahead_;
+            // A beat lost to a few late pictures is taken up again as soon as the calls keep to it.
+            if (remembers_ && fits(display_)) {
+                beat_ = display_;
+                locked_ = true;
+                missed_ = 0;
+            }
             // (Only a beat is followed: calls without one keep their own times. On a display that is refreshed whenever a
             // picture is ready, pictures that take nearly the same time look like one, and are shown by their average.)
-            if (count_ == samples_.size() && steady()) {
-                beat_ = average(period());
+            else if (count_ == samples_.size() && steady()) {
+                beat_ = average(quantile(0.5));
                 locked_ = true;
                 missed_ = 0;
             }
@@ -60,14 +107,18 @@ public:
                 if (++missed_ >= 3) locked_ = false, count_ = next_ = 0;
             }
         }
+        believe(raw);
         step = std::max(step, 0.0);
         ahead_ += step;
         return step;
     }
-    // The display's refresh period in seconds: the beat the clock follows, before that the median of the last calls'
-    // intervals; 0 until enough were seen.
+    // The display's refresh period in seconds: what show() was told; else the beat the clock follows, or the last one
+    // while there is none (pictures that miss refreshes do not change the display); before the first, the median of the
+    // last calls' intervals, 0 until enough were seen.
     double period() const {
-        if (locked_) return beat_;
+        if (planned_) return display_;
+        if (locked_ && (display_ == 0 || std::abs(beat_ - display_) < 0.03 * display_)) return beat_;
+        if (display_ > 0) return display_;
         if (count_ < 8) return 0.0;
         return quantile(0.5);
     }
@@ -78,6 +129,38 @@ private:
         samples_[next_] = interval;
         next_ = (next_ + 1) % samples_.size();
         count_ = std::min(count_ + 1, samples_.size());
+    }
+    // The display's period from the beat. Calls that come faster than it, or at it, show the display's own. Slower ones
+    // are pictures that miss refreshes, or a display that slowed down: at a multiple of the period it makes no difference
+    // (framesDue counts the refreshes), at another rate it is the display's once it has lasted.
+    void believe(double raw) {
+        if (!remembers_ || !locked_) return;
+        const double times = display_ > 0 ? beat_ / display_ : 1;
+        if (times < 1.03) {
+            // (A stated period is kept while the calls agree with it.)
+            if (known_ == 0 || times < 0.97) display_ = beat_;
+            slowFor_ = 0;
+        } else if (std::abs(times - std::round(times)) < 0.03 * times && std::round(times) >= 2) {
+            slowFor_ = 0;
+        } else if ((slowFor_ += raw) > 2) {
+            display_ = beat_;
+            slowFor_ = 0;
+        }
+    }
+    // Whether the last calls keep to a beat of `p`, most of them one refresh after the one before.
+    bool fits(double p) const {
+        constexpr size_t kCalls = 8;
+        if (!(p > 0) || count_ < kCalls) return false;
+        double time = 0, refreshes = 0;
+        size_t single = 0;
+        for (size_t i = 0; i < kCalls; ++i) {
+            const double s = samples_[(next_ + samples_.size() - 1 - i) % samples_.size()];
+            const double n = std::round(s / p);
+            time += s;
+            refreshes += n;
+            single += n == 1;
+        }
+        return single >= 5 && std::abs(time - refreshes * p) < 0.04 * time;
     }
     double quantile(double q) const {
         std::array<double, 31> sorted = samples_;
@@ -92,7 +175,7 @@ private:
             time += samples_[i];
             refreshes += std::round(samples_[i] / beat);
         }
-        return time / refreshes;
+        return refreshes > 0 ? time / refreshes : time;
     }
     bool steady() const {
         // Late looks at an even beat average out to it; pictures that take now one refresh and now two do not.
@@ -104,6 +187,12 @@ private:
     double ahead_ = 0;  // the clock less the last call's time
     bool locked_ = false;
     double beat_ = 0;
+    double display_ = 0;  // the display's period, kept while no beat is followed
+    double known_ = 0;    // as the system states it
+    double slowFor_ = 0;  // seconds of calls at a slower rate than it
+    bool planned_ = false;
+    bool remembers_ = true;
+    Time shown_{};        // the last picture's time on the display (show)
     int missed_ = 0;
     std::array<double, 31> samples_{};
     size_t count_ = 0, next_ = 0;

@@ -12,6 +12,26 @@
 
 namespace nyan::cs2 {
 
+// Smooth motion: what a player's pose is on the way from a frame to the next, foreseen by stepping a copy
+// of it once with what the next frame will give it (ScenePlayer::foreseeEmotes). Only drawn from, never
+// saved. Between the frames the pose has the inputs' (EmoteModel::inputs) values in between, all at the
+// same part of the way, but for those that are held at the frame's own until the next frame. Nothing of
+// it is the engine's, which draws whole frames: the rules are fitted.
+struct EmoteAhead {
+    enum class Hold : uint8_t {
+        None,
+        Set,     // the next frame sets it at once (a key without frames, a selector, a blink's jump to its start)
+        Swaps,   // it passes more than one change of picture in a layer: those between are never shown; or one
+                 // that shows an image where it is in neither frame (EmoteModel::straysAtSwaps)
+        Place,   // a spring's, and what it hangs from jumps
+    };
+    uint64_t frame = 0, changes = 0;
+    std::vector<float> from, next;
+    std::vector<Hold> hold;
+    bool moves = false;  // whether any that is not held changes
+    void at(float part, std::vector<float>& out) const;
+};
+
 // The variable side of an E-mote character, as the SDK's player (emotedriver.dll 3.9.7) runs it,
 // stepped once per frame. Read from the DLL:
 //
@@ -72,7 +92,13 @@ public:
     void setVariable(const std::string& name, float value, float frames = 0, float easing = 0);
     float variable(const std::string& name) const;
     // A host's addition to a variable as drawn (cs2.exe's inertia, 0x5948f0), set each frame.
-    void setOffset(const std::string& name, float value) { offsets_[name] = value; }
+    void setOffset(const std::string& name, float value) {
+        ++changes_;
+        offsets_[name] = value;
+    }
+    // setVariable at once for a value that is one of a course the host reads out frame by frame (lip
+    // sync): the same, but no jump (noteJumps).
+    void setSampled(const std::string& name, float value);
 
     // The DLL's IsAnimating (emotedriver 0x10011dc0, which cs2's sender asks, 0x56d280): a playing
     // timeline that doesn't loop, or a variable still moving that no playing timeline has keys for.
@@ -114,7 +140,29 @@ public:
     // The values the pose is drawn with (blinking applied to the eye variable, pairs clamped).
     std::map<std::string, float> values() const;
 
+    // Smooth motion. The way to the next frame: ahead() is null unless it was foreseen from this frame
+    // and nothing has touched the player since.
+    void setAhead(std::shared_ptr<const EmoteAhead> ahead) { ahead_ = std::move(ahead); }
+    const EmoteAhead* ahead(uint64_t frame) const {
+        return ahead_ && ahead_->frame == frame && ahead_->changes == changes_ ? ahead_.get() : nullptr;
+    }
+    uint64_t changes() const { return changes_; }
+    bool stepped() const { return clock_ > 0; }
+    // For the copy that is stepped ahead: the variables that get another value at once from here on go
+    // into `out` (null: no more).
+    void noteJumps(std::set<std::string>* out) { jumps_ = out; }
+    // The variables the physics sets, and whether what they hang from is over `distance` (model units)
+    // elsewhere with the values `a` than with `b`.
+    void physicsVariables(std::set<std::string>& out) const;
+    bool anchorsApart(const std::map<std::string, float>& a, const std::map<std::string, float>& b, float distance) const;
+
 private:
+    std::shared_ptr<const EmoteAhead> ahead_;
+    uint64_t changes_ = 0;  // counts what alters the player
+    std::set<std::string>* jumps_ = nullptr;
+    void jump(const std::string& name) {
+        if (jumps_) jumps_->insert(name);
+    }
     // Selectors (EPSelectorControl): the chosen option, the changes waiting (value, frames) and the
     // frames left before the next one is taken (0x1000d360).
     struct SelectorState {
@@ -167,8 +215,9 @@ private:
 
     // A transition sent towards `to` (0x1000da10); true: no frames, the value is to be set at once.
     static bool sendTransition(Transition& tr, float to, float frames, float easing);
-    // One frame of a transition (0x1000dbb0); a queued one starts from `value`.
-    static void stepTransition(Transition& tr, float& value, float dt);
+    // One frame of a transition (0x1000dbb0); a queued one starts from `value`. True: one of a single
+    // frame changed it, at once.
+    static bool stepTransition(Transition& tr, float& value, float dt);
     // A key reached by track `i`: its variable, or the track's own value in a difference timeline.
     void sendKey(Playing& p, size_t i, float value, float frames, float easing);
     void resetTimeline(Playing& p, float time);

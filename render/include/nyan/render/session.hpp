@@ -6,11 +6,13 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/common/engine.hpp"
 #include "nyan/common/file_source.hpp"
+#include "nyan/render/display_clock.hpp"
 #include "nyan/render/gl.hpp"
 
 namespace nyan::audio {
@@ -77,6 +79,12 @@ public:
     // The clock frame() reads (steady_clock's now); a test gives its own, to run a display's refreshes in its own time.
     using Time = std::chrono::steady_clock::time_point;
     void setClock(std::function<Time()> clock) { clock_ = std::move(clock); }
+    // When the coming frame()'s picture will be on the display, and the display's period in seconds, where the host knows
+    // (PresentPlan). The game then moves by the time between its pictures on the display instead of the time between the
+    // calls. For that one call; a frame() without it goes by the calls.
+    void showAt(Time shown, double period) { showing_ = Showing{shown, period}; }
+    // The display's period alone, where only that is known (0: not known).
+    void setDisplayPeriod(double period) { displayPeriod_ = period; }
 
     // Smooth motion: at each display refresh between two of the game's frames, frame() shows the
     // picture that far between them (the engine's own states, not an image guess), so motion follows
@@ -147,9 +155,25 @@ public:
 
 protected:
     Time clockNow() const { return clock_ ? clock_() : std::chrono::steady_clock::now(); }
+    // The seconds of game time the frame() called at `now` stands for since the last one.
+    double refreshed(DisplayClock& clock, Time now) {
+        // (Only smooth motion is paced: without it a told time or period changes nothing.)
+        clock.remember(smoothMotion());
+        const auto s = std::exchange(showing_, std::nullopt);
+        if (!smoothMotion()) return clock.advance(now);
+        if (s) return clock.show(now, s->at, s->period);
+        clock.setKnownPeriod(displayPeriod_);
+        return clock.advance(now);
+    }
 
 private:
+    struct Showing {
+        Time at;
+        double period;
+    };
     std::function<Time()> clock_;
+    std::optional<Showing> showing_;
+    double displayPeriod_ = 0;
 };
 
 // Creates the session for the game in `folder`, of the engine detectEngine() finds there.

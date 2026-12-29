@@ -71,6 +71,16 @@ void EmoteInertia::nudge(const std::vector<std::string>& sources) {
     }
 }
 
+void EmoteInertia::variables(std::set<std::string>& out) const {
+    for (const auto& [name, s] : springs_) out.insert(name);
+}
+
+void EmoteInertia::variables(const std::set<std::string>& sources, std::set<std::string>& out) const {
+    for (const auto& d : difs_) {
+        if (sources.count(d.source)) out.insert(d.target);
+    }
+}
+
 void EmoteInertia::setPaused(const std::vector<std::string>& names) {
     for (auto& [name, s] : springs_) {
         const bool p = std::find(names.begin(), names.end(), name) != names.end();

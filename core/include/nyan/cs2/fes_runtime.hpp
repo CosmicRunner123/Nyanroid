@@ -644,6 +644,9 @@ public:
 
     // Everything to draw this frame, back to front.
     std::vector<FesQuad> draw(uint64_t frame) const;
+    // Whether the next update may begin a wipe or fade of the screen (`rwipe`, `rdraw`, a plane's `draw` or
+    // `wipe`), which starts from the picture before it. In doubt yes. The story, if any, goes on.
+    bool mayWipeNext() const;
     // One plane (or other container) as it shows now, nothing else (`baseimg <plane>`).
     std::vector<FesQuad> drawContainer(const std::string& name, uint64_t frame) const;
     // Sound requests from this script and its children.
@@ -741,6 +744,9 @@ private:
     int32_t stringDrawing(const Object& o) const;
     // Objects (base names) the script itself shows somewhere: `<name> disp <not 0>` or `<name> fade`.
     std::set<std::string> shownByScript_;
+    bool wipes_ = false;  // a statement of it begins a wipe, or a script that may (mayWipeNext)
+    static bool beginsWipe(const FesScript::Statement& st);
+    bool waitsForStory() const;
 
     enum class State : uint8_t { Running, WaitFrames, WaitFrameCount, WaitAnimation, WaitSound, WaitObject, Idle, Dialog };
     std::string waitSound_;  // WaitSound / WaitObject: the object `wait` named
@@ -977,7 +983,7 @@ private:
     std::string kcsProgram_;   // the program this script last started
     size_t blockStart_ = 0;  // start of the main block, re-run every frame when it ends
     size_t blockEnd_ = 0;    // and its end (an empty block, `#WAIT` right above `#EXIT`, stays empty)
-    int32_t exitCodeOfLaunched();
+    int32_t exitCodeOfLaunched() const;
     int32_t entryPri(const Object& o) const;  // its input entry's priority, in script terms
     EntryRank entryRank(const Object& o) const { return {entryPri(o), o.entrySeq}; }
     // press: a press or release (the rectangle and a TYPE button's shape) rather than the hover

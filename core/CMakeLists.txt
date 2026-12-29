@@ -114,6 +114,7 @@ add_library(nyan_core STATIC
   src/diesel/natives_camera.cpp
   src/diesel/natives_scene.cpp
   src/diesel/natives_particle.cpp
+  src/diesel/between.cpp
   src/diesel/particle.cpp
   src/diesel/smoke.cpp
   src/diesel/random.cpp
@@ -504,8 +505,9 @@ set_source_files_properties(src/diesel/action.cpp PROPERTIES COMPILE_OPTIONS "-f
 # on arm64 by default).
 set_source_files_properties(src/cs2/particle.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # E-mote's meshes: every way of computing a point must give the same bits (its fast paths are tested
-# against the plain one), which a fused multiply-add in only one of them breaks.
-set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# against the plain one), which a fused multiply-add in only one of them breaks. -O3 for speed: with
+# smooth motion the pose is made for every picture, and it is most of a character's cost.
+set_source_files_properties(src/cs2/emote.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;$<$<NOT:$<CONFIG:Debug>>:-O3>")
 # Innocent Grey's tweens and animated sprites: the Script.dlls' x87 double operations, unfused.
 set_source_files_properties(src/ig/ops_anim.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # Luca System: the exes' SSE float operations, unfused, in every file.

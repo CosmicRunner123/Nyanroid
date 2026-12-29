@@ -84,7 +84,7 @@ public:
     void setLog(std::function<void(const std::string&)> log) override { log_ = std::move(log); }
 
     void frame(int width, int height, GLuint target) override {
-        const double dt = display_.advance(clockNow());
+        const double dt = refreshed(display_, clockNow());
         host_->setMonitorSize(width, height);  // the display GetActiveMonitorInfo answers with
         int rate = std::max(1, host_->frameRate());
         accumulator_ += dt;
@@ -202,20 +202,19 @@ public:
     }
 
     // Whether the picture `f` of the way to the next frame can be shown: the host has the preview of
-    // the frame on screen, the last step laid it out, and the frame takes no screen capture, last-frame
-    // copy or target copy (those are the frame's own pictures). Near 0 the frame itself is shown, and
-    // so it is on every refresh of a display no faster than the game (`checkRate`: measured from the
-    // calls; a 60 Hz display shows exactly what it shows with smooth motion off).
+    // the frame on screen, and the last step laid it out. Near 0 the frame itself is shown, and so it
+    // is on every refresh of a display no faster than the game (`checkRate`: measured from the calls; a
+    // 60 Hz display shows exactly what it shows with smooth motion off).
     bool canShowBetween(float f, bool checkRate) const {
         if (checkRate && !fasterDisplay()) return false;
         return smooth_ && rebootSteps_ == 0 && renderer_ && !freshRenderer_ && !frozen_ && f >= 1.0f / 64.0f &&
-               host_->previewReady() && drawnSerial_ == host_->layoutSerial() &&
-               dieselr::Renderer::canDrawBetween(host_->drawItems(), host_->renderTargets());
+               host_->previewReady() && drawnSerial_ == host_->layoutSerial();
     }
 
-    // Smooth motion's refresh: the frame drawn as always when it is new (captures, kept targets and
-    // the readbacks come from that picture only), the idle counts kept per refresh otherwise, then the
-    // picture `f` of the way to the next frame when it can be shown.
+    // Smooth motion's refresh: one picture is drawn, the one shown. A new frame that is shown itself is
+    // drawn as always; one of which only a picture between it and the next is shown is taken by the
+    // renderer, which draws it as well only if something comes to need it (captures, kept targets and
+    // the readbacks are of the frames' own pictures). The idle counts are kept per refresh.
     void presentSmooth(int width, int height, GLuint target, float f) {
         // No new frame is coming (a message box, settings applying, the script ended) or there is no
         // renderer yet: each refresh draws the frame, as it does with smooth motion off.
@@ -223,13 +222,12 @@ public:
             renderFrame(width, height, target);
             return;
         }
-        if (drawnSerial_ != host_->layoutSerial()) {
-            renderer_->draw(host_->drawItems(), host_->renderTargets());
-            drawnSerial_ = host_->layoutSerial();
-        } else {
-            renderer_->tick();
-        }
+        const bool fresh = drawnSerial_ != host_->layoutSerial();
+        drawnSerial_ = host_->layoutSerial();
         betweenShown_ = canShowBetween(f, true) ? f : 0;
+        if (!fresh) renderer_->tick();
+        else if (betweenShown_ > 0) renderer_->take(host_->drawItems(), host_->renderTargets());
+        else renderer_->draw(host_->drawItems(), host_->renderTargets());
         if (betweenShown_ > 0) renderer_->drawBetween(host_->drawItems(), host_->renderTargets(), host_->previewItems(), f);
         else renderer_->showDrawn();
         renderer_->present(width, height, target);

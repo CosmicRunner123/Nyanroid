@@ -1241,7 +1241,7 @@ void hiverTimeline(Game& g, CreditsHiverRoll& o, const Names& n) {
     if (o.rolling != 0) {
         auto scroll = [&](size_t i, uint32_t start) {
             o.rollPos[i] = scaled(now, start, 0xad0, 39000);
-            o.rollAt[i] = static_cast<float>(static_cast<double>(now - start) * 0xad0 / 39000);
+            o.rollAt[i] = static_cast<float>(g.clock().even(now - start) * 0xad0 / 39000);
         };
         if (o.roll < 2) scroll(0, o.rollStart[0]);
         if (o.roll > 0 && o.roll < 3) scroll(1, o.rollStart[1]);
@@ -1407,7 +1407,8 @@ Track rollTrack(int index, int32_t pos, float at, int32_t x, int32_t top, int32_
     const auto f = [](int32_t v) { return static_cast<float>(v); };
     const float more = at - f(pos);
     Track note{.key = trackKey(TrackedThing::Roll, index)};
-    if (!(more >= 0.0f && more < 1.0f)) return note;
+    // (A little under or over: `at` is by the frames' own time, `pos` by the clock's whole milliseconds.)
+    if (!(more > -0.5f && more < 1.5f)) return note;
     if (pos < 0x2d0) note.pose = Pose{f(x), f(top) - more, f(w), f(h) + more, 0, 0, f(w), f(h) + more, 255};
     else if (h == 0x2d0) note.pose = Pose{f(x), 0, f(w), f(h), 0, f(sy) + more, f(w), f(h), 255};
     else note.pose = Pose{f(x), 0, f(w), f(h) - more, 0, f(sy) + more, f(w), f(h) - more, 255};
@@ -1511,7 +1512,7 @@ void printempsRollFrame(Game& g, const Names& n) {
     case 2: {  // FUN_10014e10
         auto scroll = [&](size_t i, uint32_t start) {
             o.rollPos[i] = scaled(g.now(), start, 0xad0, 0xe06a);
-            o.rollAt[i] = static_cast<float>(static_cast<double>(g.now() - start) * 0xad0 / 0xe06a);
+            o.rollAt[i] = static_cast<float>(g.clock().even(g.now() - start) * 0xad0 / 0xe06a);
         };
         if (o.roll < 2) scroll(0, o.t0);
         if (o.roll > 0 && o.roll < 3) scroll(1, o.rollStart[0]);

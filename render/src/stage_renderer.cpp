@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 
@@ -18,6 +19,7 @@
 #include "nyan/cs2/particle.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/mersenne_twister.hpp"
+#include "side_by_side.hpp"
 
 namespace nyan::render {
 namespace {
@@ -95,6 +97,19 @@ void main() {
     outColor.a *= screenMask();
     if (uOutPremul == 1) outColor.rgb *= outColor.a;
     if (uAlphaTest == 1 && outColor.a <= 64.0 / 255.0) discard;  // E-mote stencil masks (ALPHAREF 0x40)
+}
+)";
+
+// kQuadFs for what most draws are, a texture in its own colours with nothing else asked for (run()): the same
+// arithmetic without the branches, as those cost a full-screen draw a good part of its time.
+const char* kPlainFs = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec4 vColor;
+uniform sampler2D uTex;
+out vec4 outColor;
+void main() {
+    outColor = texture(uTex, vUv) * vColor;
 }
 )";
 
@@ -281,6 +296,7 @@ void engineColorMode(cs2::RgbaImage& img, int mode) {
 StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options options)
     : assets_(assets), opt_(options), font_(std::make_unique<FontAtlas>(std::move(font), opt_.fontFace)) {
     cur_ = font_.get();
+    savings_ = std::getenv("NYAN_CS2_PLAIN") == nullptr;
     textAround_ = opt_.textAround;
     textRightDown_ = opt_.textRightDown;
     quadProgram_ = link(kQuadVs, kQuadFs);
@@ -298,6 +314,11 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     uMaskRect_ = glGetUniformLocation(quadProgram_, "uMaskRect");
     uMaskChannel_ = glGetUniformLocation(quadProgram_, "uMaskChannel");
     uMaskBeside_ = glGetUniformLocation(quadProgram_, "uMaskBeside");
+    plainProgram_ = link(kQuadVs, kPlainFs);
+    uPlainTarget_ = glGetUniformLocation(plainProgram_, "uTarget");
+    uPlainRhw_ = glGetUniformLocation(plainProgram_, "uRhw");
+    glUseProgram(plainProgram_);
+    glUniform1i(glGetUniformLocation(plainProgram_, "uTex"), 0);
     transitionProgram_ = link(kTransitionVs, kTransitionFs);
     uPrev_ = glGetUniformLocation(transitionProgram_, "uPrev");
     uNext_ = glGetUniformLocation(transitionProgram_, "uNext");
@@ -326,6 +347,9 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     glBindVertexArray(0);
     glGenVertexArrays(1, &emptyVao_);
 
+    glGenRenderbuffers(1, &sceneStencil_);
+    glBindRenderbuffer(GL_RENDERBUFFER, sceneStencil_);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, opt_.virtualWidth, opt_.virtualHeight);
     for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_}) {
         glGenTextures(1, &t->tex);
         glBindTexture(GL_TEXTURE_2D, t->tex);
@@ -335,7 +359,9 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
         glGenFramebuffers(1, &t->fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
-        if (t == &scene_ || t == &fadeOld_ || t == &fadeNew_ || t == &faces_) {
+        if (t == &scene_) {
+            bindScene();
+        } else if (t == &fadeOld_ || t == &fadeNew_ || t == &faces_) {
             glGenRenderbuffers(1, &t->stencil);
             glBindRenderbuffer(GL_RENDERBUFFER, t->stencil);
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, opt_.virtualWidth, opt_.virtualHeight);
@@ -364,7 +390,7 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &masked_.fbo);
         glDeleteTextures(1, &masked_.tex);
     }
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_, &between_, &settled_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
         if (t->stencil) glDeleteRenderbuffers(1, &t->stencil);
@@ -374,6 +400,8 @@ StageRenderer::~StageRenderer() {
     glDeleteVertexArrays(1, &vao_);
     glDeleteVertexArrays(1, &emptyVao_);
     glDeleteProgram(quadProgram_);
+    glDeleteProgram(plainProgram_);
+    glDeleteRenderbuffers(1, &sceneStencil_);
     glDeleteProgram(transitionProgram_);
     glDeleteProgram(wipeProgram_);
     if (movieTex_) glDeleteTextures(1, &movieTex_);
@@ -393,6 +421,7 @@ void StageRenderer::trimCache() {
 }
 
 void StageRenderer::evict() {
+    if (textureBytes_ > opt_.textureBudgetBytes) direct();  // what is recorded may use them
     while (textureBytes_ > opt_.textureBudgetBytes && lru_.size() > 1) {
         const std::string& victim = lru_.back();
         auto it = textures_.find(victim);
@@ -427,7 +456,7 @@ bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t
     if (!win) return false;
     const int w = (*win)[2] - (*win)[0], h = (*win)[3] - (*win)[1];
     if (w <= 0 || h <= 0) return false;
-    const PlaneXform at = planeXform(stage, plane, frame);
+    const PlaneXform at = planeXform(stage, plane, cs2::Moment{frame});
     PlaneXform flat;
     flat.posX = std::trunc(at.posX) - std::trunc(at.baseX);
     flat.posY = std::trunc(at.posY) - std::trunc(at.baseY);
@@ -444,11 +473,12 @@ bool StageRenderer::captureBase(const cs2::Stage& stage, int32_t plane, uint64_t
     // planes 2 to 5's four.
     std::vector<PlaneItem> items = windowItems(stage, ownItems(stage), plane, *win);
     sortByDepth(items);
-    if (!items.empty()) drawPlaneContent(flatStage, plane, items, flat, frame, false);
+    if (!items.empty()) drawPlaneContent(flatStage, plane, items, flat, cs2::Moment{frame}, false);
     flush();
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     haveBase_ = true;
+    ++textureWrites_;
     return true;
 }
 
@@ -570,7 +600,7 @@ void StageRenderer::prepare(const std::vector<cs2::StageImage>& pictures, uint64
     picturesAhead_->want(std::move(jobs));
 }
 
-void StageRenderer::fetch(const cs2::Stage& stage, uint64_t frame, std::initializer_list<const std::vector<cs2::FesQuad>*> lists) {
+void StageRenderer::fetch(const cs2::Stage& stage, cs2::Moment at, std::initializer_list<const std::vector<cs2::FesQuad>*> lists) {
     std::vector<std::string> names;
     auto want = [&](const std::string& name) {
         if (name.empty() || name[0] == '@' || textures_.count(name) || missingTextures_.count(name) || undrawn_.count(name)) return;
@@ -581,17 +611,17 @@ void StageRenderer::fetch(const cs2::Stage& stage, uint64_t frame, std::initiali
         for (cs2::Layer layer : {cs2::Layer::Bg, cs2::Layer::Cg, cs2::Layer::Eg, cs2::Layer::Fg, cs2::Layer::Fw}) {
             for (const auto& [n, img] : stage.layer(layer)) {
                 if (img.parts.empty() || img.solid) continue;
-                const cs2::MotionState ms = cs2::evaluate(img.motions, frame);
+                const cs2::MotionState ms = cs2::evaluate(img.motions, at);
                 if (!(ms.setVisible >= 0 ? ms.setVisible != 0 : img.visible)) continue;
-                if (img.maskChannel == 0 && (ms.setAlpha >= 0 ? ms.setAlpha : img.alpha.value(frame)) <= 0) continue;
+                if (img.maskChannel == 0 && ms.alpha(img.alpha, at) <= 0) continue;
                 auto p = planes.find(img.plane);
                 if (p == planes.end()) {
-                    const PlaneXform xf = planeXform(stage, img.plane, frame);
+                    const PlaneXform xf = planeXform(stage, img.plane, at);
                     p = planes.emplace(img.plane, xf.visible && xf.alpha > 0).first;
                 }
                 if (!p->second) continue;
                 bool none = false;
-                const std::string suffix = loadSuffix(img, frame, nullptr, nullptr, &none);
+                const std::string suffix = loadSuffix(img, at.frame, nullptr, nullptr, &none);
                 if (none) continue;
                 for (const auto& part : img.parts) {
                     if (!animation(part)) want(part + suffix);
@@ -717,6 +747,7 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         setTexParams(GL_LINEAR);
+        ++textureWrites_;
         lru_.push_front(name);
         t.lru = lru_.begin();
         textureBytes_ += t.bytes;
@@ -805,6 +836,7 @@ const StageRenderer::Texture* StageRenderer::texture(const std::string& name) {
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pic.px.pixels.data());
         setTexParams(GL_LINEAR);
+        ++textureWrites_;
         cs2::recyclePixels(std::move(pic.px.pixels));
     } catch (const Error& e) {
         std::fprintf(stderr, "texture %s: %s\n", name.c_str(), e.what());
@@ -847,7 +879,7 @@ void StageRenderer::drawUserGlyph(const Texture& t, float x, float y, float cell
 void StageRenderer::begin(int targetW, int targetH) {
     targetW_ = static_cast<float>(targetW);
     targetH_ = static_cast<float>(targetH);
-    glUseProgram(quadProgram_);
+    glUseProgram(program_ = quadProgram_);
     glUniform2f(uTarget_, targetW_, targetH_);
     glUniform1i(uTex_, 0);
     glBindVertexArray(vao_);
@@ -883,45 +915,136 @@ void StageRenderer::bindGridIndices(size_t grids) {
 void StageRenderer::flush() {
     if (batch_.empty()) return;
     if (batchMode_ == Mode::Glyph) {  // upload glyphs rasterised for this batch (whichever font)
+        real();  // (an atlas changes as it goes: not for a record)
         font_->flush();
         for (auto& [k, a] : fonts_) {
             if (a) a->flush();
         }
     }
-    glUniform1i(uMode_, static_cast<int>(batchMode_));
-    glUniform3f(uRhw_, rhw_[0], rhw_[1], rhw_[2]);
-    glUniform1i(uPremul_, premul_ ? 1 : 0);
-    glUniform1i(uOutPremul_, multiply_ ? 1 : 0);
-    glUniform1i(uAlphaTest_, alphaTest_ ? 1 : 0);
-    if (multiply_) glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-    glUniform1i(uHasScreenMask_, screenMask_ ? 1 : 0);
+    DrawOp op;
+    op.kind = DrawOp::Draw;
+    op.mode = static_cast<int32_t>(batchMode_);
+    op.tex = batchTex_;
+    op.rhw = rhw_;
+    op.premul = premul_, op.multiply = multiply_, op.alphaTest = alphaTest_;
     if (screenMask_) {
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, screenMask_);
-        glUniform1i(uScreenMask_, 1);
-        glUniform4f(uMaskRect_, screenMaskRect_.x, screenMaskRect_.y, screenMaskRect_.w, screenMaskRect_.h);
-        glUniform1i(uMaskChannel_, screenMaskChannel_);
-        glUniform1f(uMaskBeside_, screenMaskBeside_);
+        op.mask = screenMask_;
+        op.maskRect = {screenMaskRect_.x, screenMaskRect_.y, screenMaskRect_.w, screenMaskRect_.h};
+        op.maskChannel = screenMaskChannel_;
+        op.maskBeside = screenMaskBeside_;
     }
-    if (batchMode_ == Mode::Mix) {
+    if (batchMode_ == Mode::Mix) op.tex2 = batchTex2_, op.mix = batchMix_;
+    op.grids = static_cast<uint32_t>(batchGrids_);
+    op.count = static_cast<uint32_t>(batch_.size());
+    if (recording_) {
+        op.first = static_cast<uint32_t>(list_.vertices.size());
+        list_.vertices.insert(list_.vertices.end(), batch_.begin(), batch_.end());
+        list_.ops.push_back(op);
+    } else {
+        run(op, batch_.data());
+    }
+    batchGrids_ = 0;
+    batch_.clear();
+}
+
+void StageRenderer::run(const DrawOp& op, const Vertex* vertices) {
+    const auto& v = op.v;
+    switch (op.kind) {
+        case DrawOp::Draw: break;
+        case DrawOp::Enable: glEnable(static_cast<GLenum>(v[0])); return;
+        case DrawOp::Disable: glDisable(static_cast<GLenum>(v[0])); return;
+        case DrawOp::ClearStencil:
+            glClearStencil(0);
+            glClear(GL_STENCIL_BUFFER_BIT);
+            return;
+        case DrawOp::StencilFunc: glStencilFunc(static_cast<GLenum>(v[0]), v[1], 0xFF); return;
+        case DrawOp::StencilOp:
+            glStencilOp(static_cast<GLenum>(v[0]), static_cast<GLenum>(v[1]), static_cast<GLenum>(v[2]));
+            return;
+        case DrawOp::ColorMask: {
+            const GLboolean on = v[0] ? GL_TRUE : GL_FALSE;
+            glColorMask(on, on, on, on);
+            return;
+        }
+        case DrawOp::Scissor: glScissor(v[0], v[1], v[2], v[3]); return;
+        case DrawOp::Blend:
+            glBlendFuncSeparate(static_cast<GLenum>(v[0]), static_cast<GLenum>(v[1]), GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            return;
+    }
+    const Mode mode = static_cast<Mode>(op.mode);
+    const bool plain = savings_ && mode == Mode::Texture && !op.premul && !op.multiply && !op.alphaTest && !op.mask;
+    if (const GLuint program = plain ? plainProgram_ : quadProgram_; program != program_) glUseProgram(program_ = program);
+    if (plain) {
+        glUniform2f(uPlainTarget_, targetW_, targetH_);
+        glUniform3f(uPlainRhw_, op.rhw[0], op.rhw[1], op.rhw[2]);
+    } else {
+        glUniform1i(uMode_, op.mode);
+        glUniform3f(uRhw_, op.rhw[0], op.rhw[1], op.rhw[2]);
+        glUniform1i(uPremul_, op.premul);
+        glUniform1i(uOutPremul_, op.multiply);
+        glUniform1i(uAlphaTest_, op.alphaTest);
+        glUniform1i(uHasScreenMask_, op.mask ? 1 : 0);
+    }
+    if (op.multiply) glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    if (op.mask) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, op.mask);
+        glUniform1i(uScreenMask_, 1);
+        glUniform4f(uMaskRect_, op.maskRect[0], op.maskRect[1], op.maskRect[2], op.maskRect[3]);
+        glUniform1i(uMaskChannel_, op.maskChannel);
+        glUniform1f(uMaskBeside_, op.maskBeside);
+    }
+    if (mode == Mode::Mix) {
         glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, batchTex2_);
+        glBindTexture(GL_TEXTURE_2D, op.tex2);
         glUniform1i(uTex2_, 2);
-        glUniform1f(uMix_, batchMix_);
+        glUniform1f(uMix_, op.mix);
     }
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, batchTex_);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_.size() * sizeof(Vertex)), batch_.data(),
-                 GL_STREAM_DRAW);
-    if (batchGrids_ > 0) {
-        bindGridIndices(batchGrids_);
-        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(batchGrids_ * kGridIndices), GL_UNSIGNED_SHORT, nullptr);
-        batchGrids_ = 0;
+    glBindTexture(GL_TEXTURE_2D, op.tex);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(op.count * sizeof(Vertex)), vertices, GL_STREAM_DRAW);
+    if (op.grids > 0) {
+        bindGridIndices(op.grids);
+        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(op.grids * kGridIndices), GL_UNSIGNED_SHORT, nullptr);
     } else {
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch_.size()));
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(op.count));
     }
-    if (multiply_) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    batch_.clear();
+    if (op.multiply) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+void StageRenderer::state(DrawOp::Kind kind, int32_t a, int32_t b, int32_t c, int32_t d) {
+    DrawOp op;
+    op.kind = kind;
+    op.v = {a, b, c, d};
+    if (recording_) list_.ops.push_back(op);
+    else run(op, nullptr);
+}
+
+void StageRenderer::real() {
+    if (!recording_) return;
+    recording_ = false;
+    startScene();
+    for (const DrawOp& op : list_.ops) run(op, list_.vertices.data() + op.first);
+}
+
+void StageRenderer::direct() {
+    if (!recording_) return;
+    flush();
+    real();
+}
+
+bool StageRenderer::DrawList::same(const DrawList& o) const {
+    // Byte for byte: what differs only in how a number is written (-0) counts as different.
+    static_assert(sizeof(DrawOp) == 25 * 4 && sizeof(Vertex) == 8 * 4, "no padding: compared as bytes");
+    const auto equal = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+    };
+    return equal(ops, o.ops) && equal(vertices, o.vertices);
+}
+
+void StageRenderer::setSavings(bool on) {
+    savings_ = on;
+    kept_.tex = 0;
 }
 
 void StageRenderer::quad(Mode mode, GLuint tex, const Rect& r, float u0, float v0, float u1, float v1, uint32_t argb,
@@ -1099,13 +1222,13 @@ void StageRenderer::planeQuad(Mode mode, GLuint tex, const PlaneXform& xf, const
     quadCorners(mode, tex, c, u0, v0, u1, v1, argb, alpha);
 }
 
-void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXform& xf) const {
+void StageRenderer::cameraXform(const cs2::Stage& stage, cs2::Moment at, PlaneXform& xf) const {
     auto it = stage.planes.find(cs2::kCameraPlane);
     if (it == stage.planes.end()) return;
     const cs2::Plane& c = it->second;
-    cs2::MotionState ms = cs2::evaluate(c.motions, frame);
-    xf.camX = (ms.hasPos ? ms.x : static_cast<float>(c.x.value(frame))) + ms.dx;
-    xf.camY = (ms.hasPos ? ms.y : static_cast<float>(c.y.value(frame))) + ms.dy;
+    cs2::MotionState ms = cs2::evaluate(c.motions, at);
+    xf.camX = (ms.hasPos ? ms.x : c.x.at(at)) + ms.dx;
+    xf.camY = (ms.hasPos ? ms.y : c.y.at(at)) + ms.dy;
     xf.camSX = (ms.setScaleX >= 0 ? ms.setScaleX : c.scaleX + ms.addScaleX) * ms.scaleX;
     xf.camSY = (ms.setScaleY >= 0 ? ms.setScaleY : c.scaleY + ms.addScaleY) * ms.scaleY;
     auto r = cs2::rotation2x2(c.rotX + ms.rotX, c.rotY + ms.rotY, c.rotation + ms.rotation);
@@ -1117,7 +1240,7 @@ void StageRenderer::cameraXform(const cs2::Stage& stage, uint64_t frame, PlaneXf
                 xf.c10 != 0 || xf.c11 != 1;
 }
 
-StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int32_t plane, uint64_t frame) const {
+StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int32_t plane, cs2::Moment at) const {
     PlaneXform xf;
     auto it = stage.planes.find(plane);
     if (it == stage.planes.end()) {
@@ -1126,16 +1249,16 @@ StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int
         auto o = off == opt_.planeOffsets.end() ? opt_.planeOffset : off->second;
         xf.posX = static_cast<float>(o.first);
         xf.posY = static_cast<float>(o.second);
-        cameraXform(stage, frame, xf);
+        cameraXform(stage, at, xf);
         return xf;
     }
-    cameraXform(stage, frame, xf);
+    cameraXform(stage, at, xf);
     const cs2::Plane& p = it->second;
-    cs2::MotionState ms = cs2::evaluate(p.motions, frame);
+    cs2::MotionState ms = cs2::evaluate(p.motions, at);
     xf.baseX = static_cast<float>(p.baseX);
     xf.baseY = static_cast<float>(p.baseY);
-    xf.posX = (ms.hasPos ? ms.x : static_cast<float>(p.x.value(frame))) + ms.dx;
-    xf.posY = (ms.hasPos ? ms.y : static_cast<float>(p.y.value(frame))) + ms.dy;
+    xf.posX = (ms.hasPos ? ms.x : p.x.at(at)) + ms.dx;
+    xf.posY = (ms.hasPos ? ms.y : p.y.at(at)) + ms.dy;
     const float rx = p.rotX + ms.rotX, ry = p.rotY + ms.rotY, rz = p.rotation + ms.rotation;
     auto r = cs2::rotation2x2(rx, ry, rz);
     xf.m00 = r[0], xf.m01 = r[1], xf.m10 = r[2], xf.m11 = r[3];
@@ -1148,7 +1271,7 @@ StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int
     }
     xf.scaleX = (ms.setScaleX >= 0 ? ms.setScaleX : p.scaleX + ms.addScaleX) * ms.scaleX;
     xf.scaleY = (ms.setScaleY >= 0 ? ms.setScaleY : p.scaleY + ms.addScaleY) * ms.scaleY;
-    xf.alpha = (ms.setAlpha >= 0 ? ms.setAlpha : std::clamp(p.alpha.value(frame), 0, 255)) / 255.0f;
+    xf.alpha = ms.alpha(p.alpha, at) / 255.0f;
     // An mccfade writes the colour outright, its alpha the opacity (setAlpha above).
     xf.color = ms.hasColor ? (ms.color | 0xFF000000u) : p.color;
     xf.visible = ms.setVisible >= 0 ? ms.setVisible != 0 : p.visible;  // an mcdisp sets it
@@ -1182,12 +1305,12 @@ std::string StageRenderer::loadSuffix(const cs2::StageImage& img, uint64_t frame
     return out;
 }
 
-void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale,
+void StageRenderer::drawImage(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale,
                               float ox, float oy, float shiftX, float shiftY, ImageMask* mask) {
     if (!plane.visible) return;
-    cs2::MotionState ms = cs2::evaluate(img.motions, frame);
+    cs2::MotionState ms = cs2::evaluate(img.motions, at);
     if (!(ms.setVisible >= 0 ? ms.setVisible != 0 : img.visible)) return;  // an mcdisp sets it
-    float alpha = (ms.setAlpha >= 0 ? ms.setAlpha : std::clamp(img.alpha.value(frame), 0, 255)) / 255.0f * plane.alpha *
+    float alpha = ms.alpha(img.alpha, at) / 255.0f * plane.alpha *
                   ((plane.color >> 24) & 0xFF) / 255.0f;
     if (alpha <= 0 && !mask) return;
     // An image slot's picture is as its load left it: resized by the scale its record had then and
@@ -1195,7 +1318,7 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
     // cs2::StageImage::loadScaleX); an E-mote bank is drawn at its scale as it goes.
     float loadDrawX = 1, loadDrawY = 1;
     bool none = false;
-    const std::string suffix = loadSuffix(img, frame, &loadDrawX, &loadDrawY, &none);
+    const std::string suffix = loadSuffix(img, at.frame, &loadDrawX, &loadDrawY, &none);
     // Resized to nothing: the engine's stretch makes an empty picture (grisaia.exe 0x5441a0 takes
     // the 0-wide result of 0x53d810; Cyanotype 0x594db0 of 0x58d700), which draws nothing.
     if (none) return;
@@ -1208,10 +1331,10 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
             shiftY += static_cast<float>(t0->baseY) * loadDrawY - static_cast<float>(img.baseY);
         }
     }
-    float ax = (ms.hasPos ? ms.x : static_cast<float>(img.x.value(frame))) + ms.dx + shiftX;
-    float ay = (ms.hasPos ? ms.y : static_cast<float>(img.y.value(frame))) + ms.dy + shiftY;
-    float sx = (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.value(frame) / 100.0f + ms.addScaleX) * ms.scaleX;
-    float sy = (ms.setScaleY >= 0 ? ms.setScaleY : img.scaleY.value(frame) / 100.0f + ms.addScaleY) * ms.scaleY;
+    float ax = (ms.hasPos ? ms.x : img.x.at(at)) + ms.dx + shiftX;
+    float ay = (ms.hasPos ? ms.y : img.y.at(at)) + ms.dy + shiftY;
+    float sx = (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.at(at) / 100.0f + ms.addScaleX) * ms.scaleX;
+    float sy = (ms.setScaleY >= 0 ? ms.setScaleY : img.scaleY.at(at) / 100.0f + ms.addScaleY) * ms.scaleY;
     if (img.loadScaled) sx = loadDrawX, sy = loadDrawY;
     // `tone`: each colour channel scaled as the image was loaded; values over 100% saturate (the
     // target clamps before blending, like the engine's min(255, c * pct / 100) table).
@@ -1242,13 +1365,13 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
     }
 
     if (!img.emote.empty()) {
-        sweepEmoteFades(frame);
-        if (img.emotePlayer && img.emoteFading(frame)) {
-            drawEmoteFade(img, frame, plane, scale, ox, oy, ax, ay, sx, sy, alpha);
+        sweepEmoteFades(at.frame);
+        if (img.emotePlayer && img.emoteFading(at.frame)) {
+            drawEmoteFade(img, at, plane, scale, ox, oy, ax, ay, sx, sy, alpha);
             return;
         }
         if (img.emotePlayer) {
-            if (EmoteEntry* e = emote(img.emotePlayer->modelPtr())) drawEmote(img, *e, frame, plane, scale, ox, oy, ax, ay, sx, sy, alpha);
+            if (EmoteEntry* e = emote(img.emotePlayer->modelPtr())) drawEmote(img, *e, at, plane, scale, ox, oy, ax, ay, sx, sy, alpha);
         }
         return;
     }
@@ -1290,7 +1413,7 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
         // after a blur too (not traced further; its blur is not drawn).
         float w = static_cast<float>(img.solidWidth), h = static_cast<float>(img.solidHeight);
         if (img.loadScaled) {
-            const cs2::ImageLoad l = cs2::imageLoad(img, frame, opt_.resizeAfterBlur);
+            const cs2::ImageLoad l = cs2::imageLoad(img, at.frame, opt_.resizeAfterBlur);
             if (l.width > 0) w = static_cast<float>(l.width), h = static_cast<float>(l.height);
             if (l.width2 > 0) w = static_cast<float>(l.width2), h = static_cast<float>(l.height2);
         }
@@ -1327,7 +1450,7 @@ void StageRenderer::drawImage(const cs2::StageImage& img, uint64_t frame, const 
         if (!player && !(img.anm && img.anm->parts == img.parts) && animation(part)) {
             auto& loose = looseAnm_[part];
             if (!loose) loose = std::make_unique<cs2::AnmPlayer>(animations_[part], 1);
-            loose->advance(frame);
+            loose->advance(at.frame);
             player = loose.get();
         }
         const Texture* t = nullptr;
@@ -1357,6 +1480,7 @@ StageRenderer::EmoteEntry* StageRenderer::emote(const std::shared_ptr<const cs2:
     emotes_.push_front(newEmote(model));
     uploadRows(emotes_.front(), model->textureHeight());
     // A scene shows at most a handful of characters; older textures are dropped.
+    if (emotes_.size() > kEmoteTextures) direct();  // what is recorded may use them
     while (emotes_.size() > kEmoteTextures) {
         if (emotes_.back().tex) glDeleteTextures(1, &emotes_.back().tex);
         emotes_.pop_back();
@@ -1388,9 +1512,50 @@ void StageRenderer::uploadRows(EmoteEntry& e, int rows) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, e.rows, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, px + static_cast<size_t>(e.rows) * w * 4);
     }
     e.rows += rows;
+    ++textureWrites_;
 }
 
-void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_t frame, const PlaneXform& plane,
+void StageRenderer::BankPose::look(const cs2::EmotePlayer& p, cs2::Moment at) {
+    const cs2::EmoteAhead* way = at.part > 0 ? p.ahead(at.frame) : nullptr;
+    if (way) way->at(at.part, inputs);
+    else p.model().inputs(p.values(), inputs);
+}
+
+StageRenderer::BankPose& StageRenderer::bankPose(const std::shared_ptr<cs2::EmotePlayer>& player) {
+    for (auto& b : bankPoses_) {
+        if (b.player.lock() == player) return b;
+    }
+    std::erase_if(bankPoses_, [&](const BankPose& b) { return b.player.expired() || b.used + 60 < pictures_; });
+    bankPoses_.emplace_front().player = player;
+    return bankPoses_.front();
+}
+
+void StageRenderer::poseAhead(const cs2::Stage& stage, cs2::Moment at) {
+    if (at.part <= 0) return;
+    struct Job {
+        BankPose* bank;
+        std::shared_ptr<const cs2::EmotePlayer> player;
+    };
+    std::vector<Job> jobs;
+    for (auto& b : bankPoses_) {
+        if (b.used + 1 != pictures_) continue;
+        auto player = b.player.lock();
+        const auto& banks = stage.layer(cs2::Layer::Mpl);
+        if (!player || std::none_of(banks.begin(), banks.end(), [&](const auto& i) {
+                return i.second.emotePlayer == player && i.second.visible && !i.second.emoteFading(at.frame);
+            })) {
+            continue;
+        }
+        b.look(*player, at);
+        if (!player->model().evaluated(b.inputs, 0, b.pose)) jobs.push_back({&b, std::move(player)});
+    }
+    if (jobs.size() < 2) return;
+    PhaseTimes::Scope timed(PhaseTimes::Pose);
+    if (!posers_) posers_ = std::make_unique<SideBySide>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u) - 1);
+    posers_->run(jobs.size(), [&](size_t k) { jobs[k].player->model().evaluate(jobs[k].bank->inputs, 0, jobs[k].bank->pose); });
+}
+
+void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, cs2::Moment at, const PlaneXform& plane,
                               float scale, float ox, float oy, float ax, float ay, float sx, float sy, float alpha) {
     // The pose, as triangles over each part's grid: model space -> screen (cs2.exe 0x574070: the
     // model at the anchor plus the profile's offset plus #scaleoffset x (1 - zoom), scaled by #scale
@@ -1402,12 +1567,15 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_
     const float k = img.emoteScale * zoom;
     // The bank's turn: the model's root layer turned about its origin (emotedriver 0x1001bb90:
     // degrees as node 0's angle, the layers' convention), before scale and placement.
-    const float deg = img.rotation + cs2::evaluate(img.motions, frame).rotation;
+    const float deg = img.rotation + cs2::evaluate(img.motions, at).rotation;
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
     PhaseTimes::Scope timed(PhaseTimes::Pose);
-    e.model->evaluate(img.emotePlayer->values(), 0, e.pose);
+    BankPose& b = bankPose(img.emotePlayer);
+    b.used = pictures_;
+    b.look(*img.emotePlayer, at);
+    e.model->evaluate(b.inputs, 0, b.pose);
     const Perspective tilted(*this, plane, scale, ox, oy);
-    emitEmote(e, [&](auto x, auto y) {
+    emitEmote(e, b.pose, [&](auto x, auto y) {
         const auto tx = rc * x - rs * y, ty = rs * x + rc * y;
         const auto [px, py] = plane.map(ax + ex + tx * k, ay + ey + ty * k);
         return std::pair(ox + px * scale, oy + py * scale);
@@ -1415,9 +1583,8 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, uint64_
 }
 
 template <class ToScreen>
-void StageRenderer::emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha,
-                              bool stencils) {
-    const cs2::EmoteModel::Pose& pose = e.pose;
+void StageRenderer::emitEmote(const EmoteEntry& e, const cs2::EmoteModel::Pose& pose, const ToScreen& toScreen,
+                              std::array<float, 3> tone, float alpha, bool stencils) {
     const float tw = static_cast<float>(e.model->textureWidth()), th = static_cast<float>(e.model->textureHeight());
     if (!batch_.empty() && (batchMode_ != Mode::Texture || batchTex_ != e.tex || batchGrids_ == 0)) flush();
     batchMode_ = Mode::Texture;
@@ -1464,17 +1631,16 @@ void StageRenderer::emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std
             flush();
             const bool mul = multiply_;
             multiply_ = false;
-            glEnable(GL_STENCIL_TEST);
-            glClearStencil(0);
-            glClear(GL_STENCIL_BUFFER_BIT);
-            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            state(DrawOp::Enable, GL_STENCIL_TEST);
+            state(DrawOp::ClearStencil);
+            state(DrawOp::ColorMask, 0);
             alphaTest_ = true;
             int ref = 0;
             for (uint32_t k = 0; k < d.stencilCount; ++k) {
                 const cs2::EmoteModel::Stencil& s = pose.stencils[d.stencilAt + k];
                 if (s.mode != 1) continue;
-                glStencilFunc(GL_EQUAL, ref, 0xFF);
-                glStencilOp(GL_KEEP, GL_INCR, GL_INCR);
+                state(DrawOp::StencilFunc, GL_EQUAL, ref);
+                state(DrawOp::StencilOp, GL_KEEP, GL_INCR, GL_INCR);
                 for (uint32_t q = 0; q < s.maskCount; ++q) {
                     const auto& m = pose.draws[pose.masks[s.maskAt + q]];
                     emit(m, alpha * m.opacity);
@@ -1483,13 +1649,13 @@ void StageRenderer::emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std
                 ++ref;
             }
             alphaTest_ = false;
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            glStencilFunc(GL_EQUAL, ref, 0xFF);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            state(DrawOp::ColorMask, 1);
+            state(DrawOp::StencilFunc, GL_EQUAL, ref);
+            state(DrawOp::StencilOp, GL_KEEP, GL_KEEP, GL_KEEP);
             multiply_ = mul;
             emit(d, a);
             flush();
-            glDisable(GL_STENCIL_TEST);
+            state(DrawOp::Disable, GL_STENCIL_TEST);
             continue;
         }
         emit(d, a);
@@ -1503,6 +1669,7 @@ void StageRenderer::emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std
 void StageRenderer::sweepEmoteFades(uint64_t frame) {
     for (auto it = emoteFades_.begin(); it != emoteFades_.end();) {
         if (it->used + 2 < frame || it->used > frame) {
+            direct();
             glDeleteTextures(1, &it->a);
             glDeleteTextures(1, &it->b);
             it = emoteFades_.erase(it);
@@ -1516,6 +1683,8 @@ GLuint StageRenderer::poseTexture(EmoteEntry& e, const cs2::EmotePlayer& player,
                                   float x0, float y0, float k, int w, int h) {
     // The pose over clear black, straight-alpha parts leaving premultiplied colour; rows go in
     // mirrored so the texture reads top row first.
+    direct();
+    ++textureWrites_;
     flush();
     GLint prevFbo = 0, vp[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
@@ -1547,7 +1716,7 @@ GLuint StageRenderer::poseTexture(EmoteEntry& e, const cs2::EmotePlayer& player,
     glClear(GL_COLOR_BUFFER_BIT);
     begin(w, h);
     e.model->evaluate(player.values(), 0, e.pose);
-    emitEmote(e, [&](auto x, auto y) {
+    emitEmote(e, e.pose, [&](auto x, auto y) {
         return std::pair((offX + x * modelScale - x0) * k, static_cast<float>(h) - (offY + y * modelScale - y0) * k);
     }, {1, 1, 1}, 1.0f, true);
     flush();
@@ -1565,7 +1734,7 @@ GLuint StageRenderer::poseTexture(EmoteEntry& e, const cs2::EmotePlayer& player,
     return tex;
 }
 
-void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, const PlaneXform& plane, float scale,
+void StageRenderer::drawEmoteFade(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale,
                                   float ox, float oy, float ax, float ay, float sx, float sy, float alpha) {
     // cs2.exe's bank crossfade (0x4dae30): the old pose and the new, both still, mixed by
     // min(t - start, frames) / frames (0x4f9430 lerps each channel).
@@ -1578,9 +1747,22 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, co
     }
     // Bank-local units: screen offset from the anchor over the zoom, so each pose sits at its
     // placement offset / zoom and is drawn at its #scale (see drawEmote).
-    (void)sy;
     const float zoom = sx;
     if (std::fabs(zoom) < 1e-4f) return;
+    if (!f && at.part > 0) {
+        // The poses' textures are the frame's, whichever picture they are first wanted for.
+        const cs2::Moment whole = at.whole();
+        const cs2::MotionState ms = cs2::evaluate(img.motions, whole);
+        const float wx = (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.at(whole) / 100.0f + ms.addScaleX) * ms.scaleX;
+        const float wy = (ms.setScaleY >= 0 ? ms.setScaleY : img.scaleY.at(whole) / 100.0f + ms.addScaleY) * ms.scaleY;
+        if (std::fabs(wx) < 1e-4f) return;
+        if (wx != sx || wy != sy) {
+            // (Drawn see-through for them alone.)
+            drawEmoteFade(img, whole, plane, scale, ox, oy, ax, ay, wx, wy, 0.0f);
+            drawEmoteFade(img, at, plane, scale, ox, oy, ax, ay, sx, sy, alpha);
+            return;
+        }
+    }
     const float oldX = (static_cast<float>(img.emoteFadeX) + img.emoteFadeScaleOffX * (1.0f - zoom)) / zoom;
     const float oldY = (static_cast<float>(img.emoteFadeY) + img.emoteFadeScaleOffY * (1.0f - zoom)) / zoom;
     const float newX = (static_cast<float>(img.emoteX) + img.emoteScaleOffX * (1.0f - zoom)) / zoom;
@@ -1616,8 +1798,9 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, co
         emoteFades_.push_back(nf);
         f = &emoteFades_.back();
     }
-    f->used = frame;
-    const float t = static_cast<float>(std::min<uint64_t>(frame - img.emoteFadeStart, static_cast<uint64_t>(img.emoteFadeFrames)));
+    f->used = at.frame;
+    const float t = std::min(static_cast<float>(std::min<uint64_t>(at.frame - img.emoteFadeStart, static_cast<uint64_t>(img.emoteFadeFrames))) + at.part,
+                             static_cast<float>(std::max(1, img.emoteFadeFrames)));
     const float mixT = t / static_cast<float>(std::max(1, img.emoteFadeFrames));
     flush();
     const Perspective tilted(*this, plane, scale, ox, oy);
@@ -1629,7 +1812,7 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, uint64_t frame, co
     const float ys[4] = {f->y0, f->y0, f->y0 + f->h, f->y0 + f->h};
     const float us[4] = {0, 1, 1, 0}, vs[4] = {0, 0, 1, 1};
     // The bank's turn (see drawEmote), about the new pose's origin.
-    const float deg = img.rotation + cs2::evaluate(img.motions, frame).rotation;
+    const float deg = img.rotation + cs2::evaluate(img.motions, at).rotation;
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
     Vertex c[4];
     for (int q = 0; q < 4; ++q) {
@@ -1668,6 +1851,8 @@ const StageRenderer::Texture* StageRenderer::partsTexture(const std::vector<std:
     int w = static_cast<int>(x1 - x0), h = static_cast<int>(y1 - y0);
     if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return nullptr;
 
+    direct();
+    ++textureWrites_;
     flush();
     GLint prevFbo = 0, vp[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
@@ -1805,6 +1990,7 @@ std::map<int32_t, std::vector<StageRenderer::PlaneItem>> StageRenderer::planeIte
 }
 
 StageRenderer::PlaneVideo* StageRenderer::planeVideo(int32_t n, const cs2::Plane& p, uint64_t frame) {
+    direct();
     PlaneVideo& v = planeVideos_[n];
     if (v.name != p.video) {
         v.name = p.video;
@@ -1854,12 +2040,22 @@ StageRenderer::PlaneVideo* StageRenderer::planeVideo(int32_t n, const cs2::Plane
     return &v;
 }
 
-void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+void StageRenderer::startScene() {
+    bindScene();
     glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
     glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    glClearStencil(0);
+    // All of it, though every user of the stencil clears it first: a tiled GPU then reads nothing back.
+    glClear(savings_ ? GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
     begin(opt_.virtualWidth, opt_.virtualHeight);
+}
+
+void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at) {
+    list_.ops.clear();
+    list_.vertices.clear();
+    recording_ = savings_;
+    if (recording_) targetW_ = static_cast<float>(opt_.virtualWidth), targetH_ = static_cast<float>(opt_.virtualHeight);
+    else startScene();
     // Each plane is its own surface, composited in plane order; inside a plane the layers go
     // bg, cg, eg, fg (a plane-0 white flash stays under the backdrop on plane 1).
     std::map<int32_t, std::vector<PlaneItem>> byPlane = planeItems(stage);
@@ -1870,7 +2066,7 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
     // A plane cross-fading on its own (`draw ... <plane>`) is drawn from its before and after,
     // in its place even when the after has nothing on it.
     const auto& tr = stage.transition;
-    bool planeFade = tr.plane >= 0 && tr.from && tr.active(frame);
+    bool planeFade = tr.plane >= 0 && tr.from && tr.active(at.frame);
     if (planeFade) byPlane[tr.plane];
     // Draw order is the engine's depth (base z), back to front: images by their slot's default or
     // `pri`, planes by 5000 + 1000 * plane or `pri`.
@@ -1924,16 +2120,16 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
             continue;
         }
         if (n <= kParticleKey) {
-            drawParticles(stage, stage.particles.at(kParticleKey - n), frame);
+            drawParticles(stage, stage.particles.at(kParticleKey - n), at);
             continue;
         }
         if (n <= kBankKey) {
             int32_t k = kBankKey - n;
-            drawImage(stage.layer(cs2::Layer::Mpl).at(k), frame, PlaneXform{}, 1.0f, 0, 0, 0, 0);
+            drawImage(stage.layer(cs2::Layer::Mpl).at(k), at, PlaneXform{}, 1.0f, 0, 0, 0, 0);
             continue;
         }
-        if (planeFade && n == tr.plane) drawPlaneFade(stage, n, byPlane[n], frame);
-        else drawPlane(stage, n, byPlane[n], frame);
+        if (planeFade && n == tr.plane) drawPlaneFade(stage, n, byPlane[n], at);
+        else drawPlane(stage, n, byPlane[n], at);
     }
     for (auto it = planeVideos_.begin(); it != planeVideos_.end();) {
         auto pit = stage.planes.find(it->first);
@@ -1947,10 +2143,29 @@ void StageRenderer::drawScene(const cs2::Stage& stage, uint64_t frame) {
         it = planeVideos_.erase(it);
     }
     flush();
+    if (!savings_) return;
+    if (recording_) {
+        if (kept_.tex && kept_.writes == textureWrites_ && kept_.same(list_) &&
+            (kept_.tex == scene_.tex || (kept_.tex == display_.tex && !mixes(stage.transition, at.frame)))) {
+            recording_ = false;
+            ++scenesKept_;
+            return;
+        }
+        real();
+        std::swap(list_, kept_);
+        kept_.tex = scene_.tex;
+        kept_.writes = textureWrites_;
+    } else {
+        kept_.tex = 0;  // parts of it went by the record
+    }
+    ++scenesDrawn_;
+    const GLenum unused = GL_DEPTH_STENCIL_ATTACHMENT;
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &unused);
 }
 
 void StageRenderer::drawUnder(size_t from, size_t to) {
     // In the scene's own pixels (the target is bound, begin() done).
+    direct();
     flush();
     const float x = viewX_, y = viewY_, scale = viewScale_;
     viewX_ = viewY_ = 0;
@@ -1960,7 +2175,7 @@ void StageRenderer::drawUnder(size_t from, size_t to) {
     viewX_ = x, viewY_ = y, viewScale_ = scale;
 }
 
-void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame) {
+void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at) {
     // Task_Eff2D_Fade: the plane's surface goes from its old pixels to its new ones, each pixel
     // old * (1 - t) + new * t, and the plane shows that. Both are drawn into surfaces of their own
     // (premultiplied, as drawing over clear black leaves them), mixed, then composited. The 2D
@@ -1970,8 +2185,11 @@ void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std:
     const auto& tr = stage.transition;
     const cs2::Stage& old = *tr.from;
     auto oldItems = planeItems(old);
-    float t = std::clamp(static_cast<float>(frame - tr.start) / static_cast<float>(std::max<uint32_t>(1, tr.frames)), 0.0f, 1.0f);
+    // (One of a single frame is a jump.)
+    const float gone = static_cast<float>(at.frame - tr.start) + (tr.frames > 1 ? at.part : 0.0f);
+    float t = std::clamp(gone / static_cast<float>(std::max<uint32_t>(1, tr.frames)), 0.0f, 1.0f);
     const int W = opt_.virtualWidth, H = opt_.virtualHeight;
+    direct();
     flush();
     auto into = [&](const Target& target) {
         glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
@@ -1981,10 +2199,10 @@ void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std:
         begin(W, H);
     };
     into(fadeOld_);
-    if (auto it = oldItems.find(n); it != oldItems.end()) drawPlane(old, n, it->second, frame);
+    if (auto it = oldItems.find(n); it != oldItems.end()) drawPlane(old, n, it->second, at);
     flush();
     into(fadeNew_);
-    drawPlane(stage, n, items, frame);
+    drawPlane(stage, n, items, at);
     flush();
     into(fadeMix_);
     if (tr.kind == cs2::Transition::Kind::Wipe) {
@@ -2019,7 +2237,7 @@ void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std:
         weighted(fadeOld_, 1.0f - t);
         weighted(fadeNew_, t);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    bindScene();
     glViewport(0, 0, W, H);
     begin(W, H);
     premul_ = true;
@@ -2052,18 +2270,18 @@ void StageRenderer::setBlendMode(uint8_t mode) {
         {GL_ZERO, GL_SRC_COLOR},                {GL_ONE_MINUS_DST_COLOR, GL_ZERO}, {GL_DST_COLOR, GL_ONE},
     };
     const auto& f = kFactors[mode < 6 ? mode : 0];
-    glBlendFuncSeparate(f[0], f[1], GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    state(DrawOp::Blend, static_cast<int32_t>(f[0]), static_cast<int32_t>(f[1]));
     blendMode_ = mode;
 }
 
-void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t frame,
+void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, cs2::Moment at,
                                std::vector<cs2::AfterSnap>& out) const {
     const cs2::AfterImage& a = stage.planes.at(plane).after;
     // Snapshot k: the plane k frames ago, pushed k steps further. The snapshots the updates have not
     // filled yet (k > age) trail back from where the plane was when it started (cs2.exe 0x4ea3c0
     // puts snapshot k k steps back, and each update, 0x4e70c0, moves them one on); their copies are
     // not shown (cs2::AfterImage::shows), but they are their shown neighbours' (modes 1-5).
-    const int64_t age = static_cast<int64_t>(frame - std::min(frame, a.start));
+    const int64_t age = static_cast<int64_t>(at.frame - std::min(at.frame, a.start));
     const int32_t n = a.steps();
     out.resize(static_cast<size_t>(n) + 1);
     PlaneXform first;
@@ -2078,12 +2296,12 @@ void StageRenderer::afterSnaps(const cs2::Stage& stage, int32_t plane, uint64_t 
         PlaneXform x;
         float steps;
         if (k <= age) {
-            x = planeXform(stage, plane, frame - static_cast<uint64_t>(k));
+            x = planeXform(stage, plane, at.before(static_cast<uint64_t>(k)));
             steps = static_cast<float>(k);
         } else {
-            if (!haveFirst) first = planeXform(stage, plane, a.start), haveFirst = true;
+            if (!haveFirst) first = planeXform(stage, plane, cs2::Moment{a.start}), haveFirst = true;
             x = first;
-            steps = static_cast<float>(2 * age - k);
+            steps = static_cast<float>(2 * age - k) + 2 * at.part;
         }
         cs2::AfterSnap& s = out[static_cast<size_t>(k)];
         s.x = x.posX + a.dx * steps;
@@ -2119,10 +2337,10 @@ StageRenderer::PlaneXform StageRenderer::afterXform(const PlaneXform& like, cons
     return x;
 }
 
-void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, uint64_t frame) {
+void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at) {
     auto pit = stage.planes.find(n);
     const cs2::Plane* p = pit == stage.planes.end() ? nullptr : &pit->second;
-    PlaneXform xf = planeXform(stage, n, frame);
+    PlaneXform xf = planeXform(stage, n, at);
     // A hidden plane's afterimage copies are hidden with it (cs2.exe 0x4e7450, messages 0x2f / 0x30:
     // 0x4eaa20(0) hides every copy and task +0x14c stops the updates).
     if (!xf.visible) return;
@@ -2142,22 +2360,45 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
         auto win = vramWindow(stage, n);
         const float w = win ? static_cast<float>((*win)[2]) : static_cast<float>(opt_.virtualWidth);
         const float h = win ? static_cast<float>((*win)[3]) : static_cast<float>(opt_.virtualHeight);
-        afterSnaps(stage, n, frame, afterSnaps_);
+        afterSnaps(stage, n, at, afterSnaps_);
         const auto& sn = afterSnaps_;
+        auto snap = [](const std::vector<cs2::AfterSnap>& s, int32_t i) -> const cs2::AfterSnap& { return s[static_cast<size_t>(i)]; };
         const int32_t last = a.steps();
-        for (int32_t k = last; k >= 1; --k) {
-            cs2::AfterDraw d;
-            const cs2::AfterSnap& next = sn[static_cast<size_t>(std::min(k + 1, last))];
-            if (sn[static_cast<size_t>(k)].shown &&
-                cs2::afterCopy(a, k, sn[static_cast<size_t>(k - 1)], sn[static_cast<size_t>(k)], next, w, h, d)) {
-                drawPlaneContent(stage, n, items, afterXform(xf, d), frame);
-            }
+        // Modes 1 to 5 turn a copy the way the plane went between two frames. Where it stood still at the
+        // frame, or that way bends sharply on to the next, a copy keeps standing until the next one turns it.
+        const bool turns = at.part > 0 && a.mode >= 1 && a.mode <= 5;
+        if (turns) {
+            afterSnaps(stage, n, at.whole(), afterWhole_);
+            afterSnaps(stage, n, cs2::Moment{at.frame + 1}, afterNext_);
         }
-        if (a.splits() && last >= 1) xf = afterXform(xf, cs2::afterHead(a, sn[0], sn[1], w, h));
+        // The way from snapshot j to i, if it is not the engine's own; false: held.
+        auto turned = [&](int32_t i, int32_t j, std::optional<float>& way) {
+            const cs2::AfterSnap &x = snap(afterWhole_, i), &y = snap(afterWhole_, j), &u = snap(sn, i), &v = snap(sn, j);
+            if (x.x == y.x && x.y == y.y && (u.x != v.x || u.y != v.y)) return false;
+            way = cs2::afterWay(x, y, snap(afterNext_, i), snap(afterNext_, j), at.part);
+            return way.has_value();
+        };
+        for (int32_t k = last; k >= 1; --k) {
+            if (!snap(sn, k).shown) continue;
+            cs2::AfterDraw d;
+            const int32_t next = std::min(k + 1, last);
+            std::optional<float> way;
+            // (Mode 1 leaves every other copy unturned.)
+            const bool held = turns && !(a.mode == 1 && k % 2 == 0) && !turned(a.splits() ? k : next, k - 1, way);
+            const auto& from = held ? afterWhole_ : sn;
+            if (cs2::afterCopy(a, k, snap(from, k - 1), snap(from, k), snap(from, next), w, h, d, way))
+                drawPlaneContent(stage, n, items, afterXform(xf, d), at);
+        }
+        if (a.splits() && last >= 1) {
+            // (The plane itself goes on all the same, with the frame's turn.)
+            std::optional<float> way;
+            if (turns && !turned(1, 0, way)) way = std::atan2(afterWhole_[1].y - afterWhole_[0].y, afterWhole_[1].x - afterWhole_[0].x);
+            xf = afterXform(xf, cs2::afterHead(a, sn[0], sn[1], w, h, way));
+        }
     }
     const cs2::Kx2Mesh* wave = p && p->raster && p->wave.dir >= 0 && !p->shape.empty() ? mesh(p->shape) : nullptr;
-    if (wave) drawRaster(stage, n, items, xf, *wave, p->wave, frame);
-    else drawPlaneContent(stage, n, items, xf, frame);
+    if (wave) drawRaster(stage, n, items, xf, *wave, p->wave, at);
+    else drawPlaneContent(stage, n, items, xf, at);
     if (mode) {
         flush();
         setBlendMode(0);
@@ -2180,11 +2421,12 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
 // 218) and clips all the plane's pictures to it (0x097efb, native 339 -> message 0x127; the same in
 // Fruit, Nekopara, Amakano 2, Hatsumira, Cyanotype and Yukikoi).
 GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
-                                    uint64_t frame, float& width, float& height) {
+                                    cs2::Moment at, float& width, float& height) {
     const auto win = vramWindow(stage, n);
     const int w = std::clamp(win ? (*win)[2] : opt_.virtualWidth, 1, 4096);
     const int h = std::clamp(win ? (*win)[3] : opt_.virtualHeight, 1, 4096);
     width = static_cast<float>(w), height = static_cast<float>(h);
+    direct();
     GLint fboWas = 0, vp[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fboWas);
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -2222,7 +2464,7 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
         auto sh = opt_.imageShift.find({it.layer, it.index});
         const float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
         const float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-        drawImage(*it.img, frame, flat, 1.0f, 0, 0, sx + it.offX, sy + it.offY, mask);
+        drawImage(*it.img, at, flat, 1.0f, 0, 0, sx + it.offX, sy + it.offY, mask);
     };
     float x0 = 0, y0 = 0, x1 = width, y1 = height;
     for (const auto& it : items) {
@@ -2268,7 +2510,7 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
 }
 
 void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
-                                     const PlaneXform& xf, uint64_t frame, bool clip) {
+                                     const PlaneXform& xf, cs2::Moment at, bool clip) {
     auto pit = stage.planes.find(n);
     const cs2::Plane* p = pit == stage.planes.end() ? nullptr : &pit->second;
     if (p && p->fill) {
@@ -2286,21 +2528,20 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         // Shaped planes (`pl N <mesh>`) draw only inside their mesh's triangles.
         if (const cs2::Kx2Mesh* shape = p->shape.empty() ? nullptr : mesh(p->shape)) {
             flush();
-            glEnable(GL_STENCIL_TEST);
-            glClearStencil(0);
-            glClear(GL_STENCIL_BUFFER_BIT);
-            glStencilFunc(GL_ALWAYS, 1, 0xFF);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            state(DrawOp::Enable, GL_STENCIL_TEST);
+            state(DrawOp::ClearStencil);
+            state(DrawOp::StencilFunc, GL_ALWAYS, 1);
+            state(DrawOp::StencilOp, GL_KEEP, GL_KEEP, GL_REPLACE);
+            state(DrawOp::ColorMask, 0);
             for (const auto& v : shape->vertices) {
                 Vec2 s = xf.apply(v.x, v.y);
                 batch_.push_back({s.x, s.y, 0, 0, 1, 1, 1, 1});
             }
             batchMode_ = Mode::Solid;
             flush();
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            glStencilFunc(GL_EQUAL, 1, 0xFF);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            state(DrawOp::ColorMask, 1);
+            state(DrawOp::StencilFunc, GL_EQUAL, 1);
+            state(DrawOp::StencilOp, GL_KEEP, GL_KEEP, GL_KEEP);
             stencil = true;
         }
         // Planes with their own size clip what is drawn on them to that surface.
@@ -2313,9 +2554,9 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
                 x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
             }
             // The scene target is drawn top row first; GL scissor counts from the bottom.
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(static_cast<GLint>(std::floor(x0)), static_cast<GLint>(std::floor(targetH_ - y1)),
-                      static_cast<GLsizei>(std::ceil(x1 - x0)), static_cast<GLsizei>(std::ceil(y1 - y0)));
+            state(DrawOp::Enable, GL_SCISSOR_TEST);
+            state(DrawOp::Scissor, static_cast<GLint>(std::floor(x0)), static_cast<GLint>(std::floor(targetH_ - y1)),
+                  static_cast<GLsizei>(std::ceil(x1 - x0)), static_cast<GLsizei>(std::ceil(y1 - y0)));
             scissor = true;
         }
     }
@@ -2324,16 +2565,15 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         // within the plane's shape when it has one (the stencil's 1 there goes up to 2).
         flush();
         if (!stencil) {
-            glEnable(GL_STENCIL_TEST);
-            glClearStencil(0);
-            glClear(GL_STENCIL_BUFFER_BIT);
-            glStencilFunc(GL_ALWAYS, 1, 0xFF);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+            state(DrawOp::Enable, GL_STENCIL_TEST);
+            state(DrawOp::ClearStencil);
+            state(DrawOp::StencilFunc, GL_ALWAYS, 1);
+            state(DrawOp::StencilOp, GL_KEEP, GL_KEEP, GL_REPLACE);
         } else {
-            glStencilFunc(GL_EQUAL, 1, 0xFF);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+            state(DrawOp::StencilFunc, GL_EQUAL, 1);
+            state(DrawOp::StencilOp, GL_KEEP, GL_KEEP, GL_INCR);
         }
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        state(DrawOp::ColorMask, 0);
         float cx0 = xf.cropX0, cy0 = xf.cropY0, cx1 = xf.cropX1, cy1 = xf.cropY1;
         if (xf.perspective) {
             // The strip is open along the plane; far points don't survive the perspective: to its ends.
@@ -2346,14 +2586,14 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         for (int i : {0, 1, 2, 0, 2, 3}) batch_.push_back({c[i].x, c[i].y, 0, 0, 1, 1, 1, 1});
         batchMode_ = Mode::Solid;
         flush();
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glStencilFunc(GL_EQUAL, stencil ? 2 : 1, 0xFF);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        state(DrawOp::ColorMask, 1);
+        state(DrawOp::StencilFunc, GL_EQUAL, stencil ? 2 : 1);
+        state(DrawOp::StencilOp, GL_KEEP, GL_KEEP, GL_KEEP);
         stencil = true;
     }
     if (p && !p->video.empty()) {
         // The clip is the plane's picture, its top-left at the plane's local origin.
-        if (PlaneVideo* v = planeVideo(n, *p, frame)) {
+        if (PlaneVideo* v = planeVideo(n, *p, at.frame)) {
             float w = static_cast<float>(v->video->width()), h = static_cast<float>(v->video->height());
             const Vec2 c[4] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
             planeQuad(Mode::Texture, v->tex, xf, c, 0, 0, 1, 1, xf.color | 0xFF000000u,
@@ -2362,14 +2602,14 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
     }
     if (std::any_of(items.begin(), items.end(), [](const PlaneItem& it) { return it.img->maskChannel != 0; })) {
         flush();
-        if (stencil) glDisable(GL_STENCIL_TEST);
-        if (scissor) glDisable(GL_SCISSOR_TEST);
+        if (stencil) state(DrawOp::Disable, GL_STENCIL_TEST);
+        if (scissor) state(DrawOp::Disable, GL_SCISSOR_TEST);
         const uint8_t blend = blendMode_;
         float w = 0, h = 0;
-        const GLuint tex = maskedSurface(stage, n, items, frame, w, h);
+        const GLuint tex = maskedSurface(stage, n, items, at, w, h);
         if (blend) setBlendMode(blend);
-        if (stencil) glEnable(GL_STENCIL_TEST);
-        if (scissor) glEnable(GL_SCISSOR_TEST);
+        if (stencil) state(DrawOp::Enable, GL_STENCIL_TEST);
+        if (scissor) state(DrawOp::Enable, GL_SCISSOR_TEST);
         const Vec2 c[4] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
         premul_ = true;
         planeQuad(Mode::Texture, tex, xf, c, 0, 1, 1, 0, xf.color | 0xFF000000u,
@@ -2381,17 +2621,17 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
             auto sh = opt_.imageShift.find({it.layer, it.index});
             float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
             float sy = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.second);
-            drawImage(*it.img, frame, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
+            drawImage(*it.img, at, xf, 1.0f, 0, 0, sx + it.offX, sy + it.offY);
         }
     }
     if (stencil || scissor) {
         flush();
-        glDisable(GL_STENCIL_TEST);
-        glDisable(GL_SCISSOR_TEST);
+        state(DrawOp::Disable, GL_STENCIL_TEST);
+        state(DrawOp::Disable, GL_SCISSOR_TEST);
     }
 }
 
-void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, uint64_t frame) {
+void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at) {
     // The engine's draw callback (Happiness 0x4fcf70, Amakano 2 0x586b90) works in screen terms
     // (cs2::projectParticles) and applies only what the layer is attached to: sscript attaches
     // every layer to the camera (native 1068 -> message 0x250, Happiness sscript 0x09f8e1), whose
@@ -2400,9 +2640,10 @@ void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLa
     // (ParticleEffect::setPlanePos). Nor are the plane's alpha, colour or visibility.
     const Texture* t = texture(p.texture + "|canvas");
     if (!t) return;
+    direct();
     PlaneXform xf;
-    cameraXform(stage, frame, xf);
-    int32_t alpha = cs2::particleLayerOpacity(p.alpha.value(frame));
+    cameraXform(stage, at, xf);
+    int32_t alpha = cs2::particleLayerOpacity(static_cast<int32_t>(std::lround(p.alpha.at(at))));
     auto quads = cs2::projectParticles(*p.effect, static_cast<float>(opt_.virtualWidth), static_cast<float>(opt_.virtualHeight), alpha);
     // The layer's own blend (the plugin's, cs2::ParticleEffect::blend()), then the one before.
     const uint8_t before = blendMode_;
@@ -2450,12 +2691,13 @@ void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLa
 
 void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
                                const PlaneXform& xf, const cs2::Kx2Mesh& grid, const cs2::Raster& raster,
-                               uint64_t frame) {
-    const cs2::Raster wave = raster.at(frame);  // through a `raster fade`
+                               cs2::Moment at) {
+    const cs2::Raster wave = raster.at(at);  // through a `raster fade`
     // The plane is drawn flat into its own surface, then through its mesh with the vertices swayed
     // (Task_Eff_Raster's vertex callback) and the texture coordinates left in place.
     int w = std::clamp(static_cast<int>(std::ceil(grid.x1)), 1, 4096);
     int h = std::clamp(static_cast<int>(std::ceil(grid.y1)), 1, 4096);
+    direct();
     flush();
     if (!surface_.fbo || surfaceW_ != w || surfaceH_ != h) {
         if (surface_.fbo) {
@@ -2483,7 +2725,7 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     begin(w, h);
     setBlendMode(0);  // the plane's own mode is the mesh's, below
     PlaneXform flat;
-    drawPlaneContent(stage, n, items, flat, frame, false);
+    drawPlaneContent(stage, n, items, flat, at, false);
     flush();
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
@@ -2494,7 +2736,9 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     const float kTwoPi = 6.2831853f;
     int32_t cycle = std::max(1, static_cast<int32_t>(wave.cycle));
     // Task_Eff_Raster counts its time at the `effspd` speed (setEffectSpeed).
-    float phase = std::fmod(std::floor(static_cast<float>(frame - std::min(frame, wave.start)) * effectSpeed_), static_cast<float>(cycle));
+    const float time = static_cast<float>(at.frame - std::min(at.frame, wave.start));
+    const bool between = at.part > 0 && at.frame >= wave.start && !raster.held(at.frame);
+    float phase = std::fmod(between ? (time + at.part) * effectSpeed_ : std::floor(time * effectSpeed_), static_cast<float>(cycle));
     const Perspective tilted(*this, xf);
     for (const auto& v : grid.vertices) {
         float x = v.x, y = v.y;
@@ -2510,22 +2754,68 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     premul_ = false;
 }
 
-void StageRenderer::composite(const cs2::Stage& stage, uint64_t frame) {
-    const auto& tr = stage.transition;
-    if (tr.id != lastTransitionId_) {
-        // A new commit: what was on screen becomes the transition's starting image.
-        std::swap(prev_, display_);
-        // Any screen shown before counts, whatever its id: loading a save restarts the stage's
-        // commit count at 0, and the next transition (a quick load's first `rdraw`) still fades
-        // out of what is on screen.
-        havePrev_ = displayed_;
-        lastTransitionId_ = tr.id;
+void StageRenderer::sizeTarget(Target& t, int w, int h) {
+    if (t.fbo) {
+        glDeleteFramebuffers(1, &t.fbo);
+        glDeleteTextures(1, &t.tex);
     }
+    glGenTextures(1, &t.tex);
+    glBindTexture(GL_TEXTURE_2D, t.tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    setTexParams(GL_LINEAR);
+    glGenFramebuffers(1, &t.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tex, 0);
+}
+
+void StageRenderer::bindScene() {
+    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    if (!std::exchange(scene_.scenes, true))
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sceneStencil_);
+}
+
+void StageRenderer::bindPlain(Target& t) {
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    if (std::exchange(t.scenes, false))
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+}
+
+void StageRenderer::commit(const cs2::Transition& tr) {
+    if (tr.id == lastTransitionId_) return;
+    // A new commit: what was on screen (the last frame: settle) becomes the transition's starting image.
+    std::swap(prev_, display_);
+    // Any screen shown before counts, whatever its id: loading a save restarts the stage's
+    // commit count at 0, and the next transition (a quick load's first `rdraw`) still fades
+    // out of what is on screen.
+    havePrev_ = displayed_;
+    lastTransitionId_ = tr.id;
+}
+
+bool StageRenderer::mixes(const cs2::Transition& tr, uint64_t frame) const {
+    // A `draw` on one plane fades that plane in drawScene; the screen itself cuts.
+    return havePrev_ && tr.plane < 0 && tr.kind != cs2::Transition::Kind::Cut && tr.frames > 0 && frame < tr.start + tr.frames;
+}
+
+void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
+    const auto& tr = stage.transition;
+    const bool mixing = mixes(tr, at.frame);
+    if (savings_ && !mixing) {
+        // The scene as it is: nothing to copy. A frame's becomes display_ by changing places with it (or
+        // is there already: drawScene); a picture between two frames is shown from where it was drawn.
+        const bool there = kept_.tex && kept_.tex == display_.tex;
+        if (!there && at.part <= 0) std::swap(scene_, display_);
+        composed_ = there || at.part <= 0 ? &display_ : &scene_;
+        if (at.part <= 0) displayed_ = true;
+        return;
+    }
+    if (at.part > 0 && !between_.fbo) sizeTarget(between_, opt_.virtualWidth, opt_.virtualHeight);
+    Target& mix = at.part > 0 ? between_ : display_;
+    composed_ = &mix;
     float t = 1.0f;
     int kind = 0;
-    // A `draw` on one plane fades that plane in drawScene; the screen itself cuts.
-    if (havePrev_ && tr.plane < 0 && tr.kind != cs2::Transition::Kind::Cut && tr.frames > 0 && frame < tr.start + tr.frames) {
-        t = static_cast<float>(frame - tr.start) / static_cast<float>(tr.frames);
+    if (mixing) {
+        // (One of a single frame is a jump.)
+        t = (static_cast<float>(at.frame - tr.start) + (tr.frames > 1 ? at.part : 0.0f)) / static_cast<float>(tr.frames);
         kind = tr.kind == cs2::Transition::Kind::Fade ? 1 : tr.kind == cs2::Transition::Kind::Mosaic ? 3
              : tr.kind == cs2::Transition::Kind::FadeMosaic ? 4 : 2;
     }
@@ -2537,8 +2827,12 @@ void StageRenderer::composite(const cs2::Stage& stage, uint64_t frame) {
     if (pageFlip || breaking || cellFlip) kind = 0;
     const Texture* mask = kind == 2 && !tr.mask.empty() ? texture(tr.mask) : nullptr;
 
-    glBindFramebuffer(GL_FRAMEBUFFER, display_.fbo);
+    bindPlain(mix);
     glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+    if (savings_) {  // all of it is drawn over
+        const GLenum old = GL_COLOR_ATTACHMENT0;
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &old);
+    }
     glDisable(GL_BLEND);
     glUseProgram(transitionProgram_);
     glActiveTexture(GL_TEXTURE0);
@@ -2556,7 +2850,7 @@ void StageRenderer::composite(const cs2::Stage& stage, uint64_t frame) {
         // kcTaskRenderFMosaic (cs2.exe 0x504a30): one level for each frame i where the block size
         // (int)(i / frames * (size - 1) + 1) changes, its alpha 255 - (int)(i / frames * 255) (the
         // first level: blocks of 1, 255); each frame shows the last level begun (0x505410).
-        const int32_t n = static_cast<int32_t>(tr.frames), i = static_cast<int32_t>(frame - tr.start);
+        const int32_t n = static_cast<int32_t>(tr.frames), i = static_cast<int32_t>(at.frame - tr.start);
         auto block = [&](int32_t j) {
             return static_cast<int32_t>(static_cast<float>(j) / static_cast<float>(n) * (static_cast<float>(tr.mosaic) - 1.0f) + 1.0f);
         };
@@ -2579,11 +2873,11 @@ void StageRenderer::composite(const cs2::Stage& stage, uint64_t frame) {
     glActiveTexture(GL_TEXTURE0);
     if (pageFlip) drawPageFlip(tr, t);
     if (cellFlip) drawCellFlip(tr, t);
-    if (breaking) drawBreak(tr, frame - tr.start);
-    displayed_ = true;
+    if (breaking) drawBreak(tr, at.frame - tr.start, tr.frames > 1 ? at.part : 0.0f);
+    if (at.part <= 0) displayed_ = true;
 }
 
-void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed) {
+void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed, float part) {
     // cs2.exe kcTaskRenderWBreak. Pass 0 clears to black and draws the layers to depth 45000 (the
     // new screen, drawn above), pass 1 the old screen's pieces, pass 2 the layers past it (the
     // window, drawn later here). Coordinates are D3D's pretransformed pixels (a corner at -0.5).
@@ -2652,21 +2946,25 @@ void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed) {
     // centre turned, plus the centre and the movement. Alpha 255 less elapsed x 255 / frames.
     const float dt = static_cast<float>(elapsed - breakElapsed_);
     breakElapsed_ = elapsed;
+    auto fly = [&](BreakPiece& p, float time) {
+        p.turn = mul(mul(mul(p.turn, rotX(p.spin[0] * time)), rotY(p.spin[1] * time)), rotZ(p.spin[2] * time));
+        for (int a = 0; a < 3; ++a) p.pos[static_cast<size_t>(a)] += p.vel[static_cast<size_t>(a)] * time;
+    };
     if (dt > 0) {
-        for (auto& p : breakPieces_) {
-            p.turn = mul(mul(mul(p.turn, rotX(p.spin[0] * dt)), rotY(p.spin[1] * dt)), rotZ(p.spin[2] * dt));
-            for (int a = 0; a < 3; ++a) p.pos[static_cast<size_t>(a)] += p.vel[static_cast<size_t>(a)] * dt;
-        }
+        for (auto& p : breakPieces_) fly(p, dt);
     }
     const uint64_t frames = std::max<uint64_t>(1, tr.frames);
-    const float alpha = static_cast<float>(255 - std::min<uint64_t>(255, elapsed * 255 / frames)) / 255.0f;
+    const float alpha = part > 0 ? std::max(0.0f, 1.0f - (static_cast<float>(elapsed) + part) / static_cast<float>(frames))
+                                 : static_cast<float>(255 - std::min<uint64_t>(255, elapsed * 255 / frames)) / 255.0f;
     // Seen from 1000 in front (0x5fea60): a corner with z 0 stays where it is; others scale by
     // 1000 / (1000 - z) about the texture's far corner (W, H; its size, the screen's where the
     // device takes any size), as the engine does. Nearer pieces drawn last (the engine tests depth).
     struct V { float x, y, u, v; };
     std::vector<std::pair<float, std::array<V, 3>>> tris;
     tris.reserve(breakPieces_.size());
-    for (const auto& p : breakPieces_) {
+    for (const auto& piece : breakPieces_) {
+        BreakPiece p = piece;
+        if (part > 0) fly(p, part);  // on from the frame's place, which stays the piece's
         std::array<V, 3> t{};
         float depth = 0;
         for (size_t k = 0; k < 3; ++k) {
@@ -3612,7 +3910,7 @@ void StageRenderer::drawWindowFaces(const cs2::Stage& stage, uint64_t frame) {
     glClear(GL_COLOR_BUFFER_BIT);
     begin(opt_.virtualWidth, opt_.virtualHeight);
     for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) {
-        if (k >= mplFaceFrom_ && std::isnan(img.depth)) drawImage(img, frame, PlaneXform{}, 1.0f, 0, 0, 0, 0);
+        if (k >= mplFaceFrom_ && std::isnan(img.depth)) drawImage(img, cs2::Moment{frame}, PlaneXform{}, 1.0f, 0, 0, 0, 0);
     }
     flush();
 }
@@ -3700,7 +3998,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                 }
             }
             for (const auto& [index, img] : stage.layer(cs2::Layer::Fw)) {
-                drawImage(img, frame, PlaneXform{}, viewScale_, viewX_, viewY_);
+                drawImage(img, cs2::Moment{frame}, PlaneXform{}, viewScale_, viewX_, viewY_);
             }
         }
 
@@ -3766,7 +4064,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                             }
                         }
                     }
-                    drawImage(img, frame, faceXf, viewScale_, viewX_, viewY_, sx, sy);
+                    drawImage(img, cs2::Moment{frame}, faceXf, viewScale_, viewX_, viewY_, sx, sy);
                 }
                 flush();
                 screenMask_ = 0;
@@ -4445,9 +4743,10 @@ Bytes StageRenderer::captureThumbnail(int w, int h) {
 }
 
 std::vector<uint32_t> StageRenderer::captureImage(const cs2::StageImage& img, uint64_t frame) {
-    // Drawn into the scene target, which the next frame draws afresh.
+    // Drawn into the scene target, which the next frame then draws afresh.
+    if (kept_.tex == scene_.tex) kept_.tex = 0;
     const int w = opt_.virtualWidth, h = opt_.virtualHeight;
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_.fbo);
+    bindScene();
     glViewport(0, 0, w, h);
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0, 0, 0, 1);
@@ -4455,7 +4754,7 @@ std::vector<uint32_t> StageRenderer::captureImage(const cs2::StageImage& img, ui
     begin(w, h);
     cs2::StageImage shown = img;
     shown.visible = true;
-    drawImage(shown, frame, PlaneXform{}, 1.0f, 0, 0, 0, 0);
+    drawImage(shown, cs2::Moment{frame}, PlaneXform{}, 1.0f, 0, 0, 0, 0);
     flush();
     Bytes px(static_cast<size_t>(w) * h * 4);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -4586,7 +4885,7 @@ void StageRenderer::drawQuads(const std::vector<cs2::FesQuad>& quads) {
     }
 }
 
-void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uint64_t frame, float vw, float vh) {
+void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, cs2::Moment at, float vw, float vh) {
     const cs2::FesQuad* w = nullptr;
     for (const auto& q : overlay) {
         if (q.texture.starts_with("@wipe:")) w = &q;
@@ -4606,7 +4905,7 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uin
         wipeStart_ = start;
         wipeFromSnapshot_ = haveLastFrame_ && lastFrameAt_ + 1 >= start;
     }
-    const float t = std::clamp(static_cast<float>(frame - start) / static_cast<float>(std::max(1ULL, frames)), 0.0f, 1.0f);
+    const float t = std::clamp(static_cast<float>(at.frame - start) / static_cast<float>(std::max(1ULL, frames)), 0.0f, 1.0f);
     const Texture* m = mask.empty() ? nullptr : texture(mask);
     flush();
     glViewport(static_cast<GLint>(viewX_), static_cast<GLint>(viewY_), static_cast<GLsizei>(vw), static_cast<GLsizei>(vh));
@@ -4618,7 +4917,7 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uin
     // `draw` (boxed) from the stage as it stands, under the script's own empty picture there (the
     // engine's DRAW starts from the FE layer's last composite, never the story before it; prev_
     // still holds the last story picture after the story ended, which flashed for a frame).
-    const GLuint from = wipeFromSnapshot_ ? lastFrame_.tex : w->clip ? display_.tex : prev_.tex;
+    const GLuint from = wipeFromSnapshot_ ? lastFrame_.tex : w->clip ? composed_->tex : prev_.tex;
     glBindTexture(GL_TEXTURE_2D, from);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, m ? m->id : lastFrame_.tex);
@@ -4643,11 +4942,12 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uin
     begin(static_cast<int>(targetW_), static_cast<int>(targetH_));
 }
 
-void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, int height, GLuint target,
+void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, int height, GLuint target,
                            const std::vector<cs2::FesQuad>& overlay, const std::vector<cs2::FesQuad>* window,
                            const std::vector<cs2::FesQuad>* top) {
-    ++pictures_;
-    fetch(stage, frame, {&overlay, window, top, &depthQuads_, &underQuads_});
+    const uint64_t frame = at.frame;
+    if (!settling_) ++pictures_;
+    fetch(stage, at, {&overlay, window, top, &depthQuads_, &underQuads_});
     struct Drop {
         StageRenderer& r;
         ~Drop() {  // what was not drawn after all
@@ -4661,12 +4961,13 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     // story's first transition starts from. Its first frame drawn may be past that transition's
     // start (a late frame runs several updates), which would fade from the last story's picture.
     if (!underQuads_.empty() && !hadUnder_) {
-        glBindFramebuffer(GL_FRAMEBUFFER, display_.fbo);
+        bindPlain(display_);
         glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         begin(opt_.virtualWidth, opt_.virtualHeight);
         drawUnder(0, underQuads_.size());
+        if (kept_.tex == display_.tex) kept_.tex = 0;
         displayed_ = true;
     }
     hadUnder_ = !underQuads_.empty();
@@ -4676,8 +4977,11 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
         opt_.theme->find(stage.window.style)) {
         for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) facesOver_ |= k >= mplFaceFrom_ && std::isnan(img.depth);
     }
-    drawScene(stage, frame);
-    composite(stage, frame);
+    commit(stage.transition);
+    poseAhead(stage, at);
+    drawScene(stage, at);
+    composite(stage, at);
+    if (settling_ && overlay.empty()) return;  // nothing else is kept
     if (facesOver_) drawWindowFaces(stage, frame);
 
     // Letterbox the virtual screen into the window.
@@ -4692,7 +4996,7 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     glClear(GL_COLOR_BUFFER_BIT);
     begin(width, height);
     // Framebuffer textures are bottom-up, hence the flipped V.
-    if (!storyHidden_) quad(Mode::Texture, display_.tex, {viewX_, viewY_, vw, vh}, 0, 1, 1, 0, 0xFFFFFFFF, 1.0f);
+    if (!storyHidden_) quad(Mode::Texture, composed_->tex, {viewX_, viewY_, vw, vh}, 0, 1, 1, 0, 0xFFFFFFFF, 1.0f);
     flush();
     glDisable(GL_BLEND);
     begin(width, height);
@@ -4703,7 +5007,7 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     if (!storyHidden_) {
         drawQuads(overlay);
         drawUi(stage, frame);
-        drawScreenWipe(overlay, frame, vw, vh);
+        drawScreenWipe(overlay, at, vw, vh);
     }
     if (!depthDrawn_) drawQuads(depthQuads_);  // no window script drawn: over all of it, as before
     if (top) drawQuads(*top);
@@ -4712,7 +5016,7 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     glDisable(GL_SCISSOR_TEST);
     // While an FE script shows (and no wipe runs), keep the finished game area: a `rwipe` starts
     // from it.
-    if (!overlay.empty() && wipeStart_ == UINT64_MAX) {
+    if (!overlay.empty() && wipeStart_ == UINT64_MAX && at.part <= 0) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, lastFrame_.fbo);
         glBlitFramebuffer(static_cast<GLint>(viewX_), static_cast<GLint>(viewY_), static_cast<GLint>(viewX_ + vw),
@@ -4722,6 +5026,19 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
         haveLastFrame_ = true;
         lastFrameAt_ = frame;
     }
+}
+
+void StageRenderer::settle(const cs2::Stage& stage, uint64_t frame, int width, int height, const std::vector<cs2::FesQuad>& overlay,
+                           const std::vector<cs2::FesQuad>* window, const std::vector<cs2::FesQuad>* top) {
+    if (width <= 0 || height <= 0) return;
+    if (!overlay.empty() && (!settled_.fbo || settledW_ != width || settledH_ != height)) {
+        // The whole picture is kept then (lastFrame_), drawn at the window's size as it would have been shown.
+        sizeTarget(settled_, width, height);
+        settledW_ = width, settledH_ = height;
+    }
+    settling_ = true;
+    render(stage, cs2::Moment{frame}, width, height, settled_.fbo, overlay, window, top);
+    settling_ = false;
 }
 
 void StageRenderer::renderMovie(const uint8_t* rgba, int w, int h, bool changed, int width, int height, GLuint target) {

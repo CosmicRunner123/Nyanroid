@@ -22,6 +22,7 @@
 #include "commands.hpp"
 #include "nyan/common/file_source.hpp"
 #include "nyan/common/sjis.hpp"
+#include "nyan/diesel/between.hpp"
 #include "nyan/diesel/crypto.hpp"
 #include "nyan/diesel/game_data.hpp"
 #include "nyan/diesel/image.hpp"
@@ -563,7 +564,7 @@ struct Eval {
     std::string code;
 };
 
-// NYAN_DIESEL_HASH=1 (boot): each frame's draw list and render targets hashed bit for bit (FNV-1a
+// NYAN_DIESEL_HASH=1 (boot; playall: a hash per scene): each frame's draw list and render targets hashed bit for bit (FNV-1a
 // over every field that reaches the screen; pictures by their size and contents), for comparing
 // runs (smooth motion's preview must leave every frame the same). Smooth motion's own fields are
 // left out.
@@ -600,6 +601,18 @@ struct DrawHash {
             str(d.particles->texture);
             pod(d.particles->textureWidth), pod(d.particles->textureHeight), pod(d.particles->blendMode), pod(d.particles->colorMode);
             for (const auto& v : d.particles->vertices) pod(v.x), pod(v.y), pod(v.z), pod(v.w), pod(v.u), pod(v.v), pod(v.color);
+        }
+        if (d.mesh) for (const auto& v : *d.mesh) pod(v.x), pod(v.y), pod(v.z), pod(v.w), pod(v.u), pod(v.v), pod(v.color);
+        if (d.model) {
+            const auto& b = *d.model;
+            pod(b.viewProjection), pod(b.eye), pod(b.lightColor), pod(b.lightDirection), pod(b.fog), pod(b.fogNear), pod(b.fogFar);
+            pod(b.fogColor), pod(b.color), pod(b.lights.size());
+            for (const auto& l : b.lights) pod(l.position), pod(l.color), pod(l.power), pod(l.size), pod(l.lookAt);
+            for (const auto& m : b.meshes) {
+                pod(m.mesh), pod(m.world);
+                for (const auto& s : m.subsets) str(s.texture), pod(s.diffuse), pod(s.ambient), pod(s.emissive), pod(s.uvOffset);
+                for (const auto& v : {m.positions, m.normals}) if (v) bytes(v->data(), v->size() * sizeof (*v)[0]);
+            }
         }
         pod(d.textureWidth), pod(d.textureHeight), pod(d.srcX), pod(d.srcY), pod(d.srcW), pod(d.srcH);
         pod(d.quad.corner), pod(d.partUv), pod(d.uv), pod(d.color), pod(d.blendMode), pod(d.filtering);
@@ -680,13 +693,30 @@ struct KeyPress {
 };
 
 
-// NYAN_DIESEL_MOTION=1 (playall, with NYAN_DIESEL_PREVIEW=1): of the frames where something visible moves or fades to the next one, how many smooth
-// motion shows moving (smooth), and why not the others (blocked: a live capture; shake, trail, tween: held; script: not foreseen).
+// NYAN_DIESEL_MOTION=1 (playall, with NYAN_DIESEL_PREVIEW=1): of the frames where something visible
+// moves or fades to the next one, how many smooth motion shows moving (smooth), and why not the others,
+// by the renderer's own rules (between.hpp): kept (in a target that cannot be drawn again), cut, look,
+// bends, nopair, unsteady (moved by the script, ScriptMotion),
+// script (not foreseen); overshoot: moved on though the script had stopped it. Particles, models and meshes (SQSmoke's)
+// are counted apart: the frames that draw some, those in which some move, and
+// those whose preview was further from the next frame than the frame itself (worse).
 struct MotionCount {
     std::vector<DrawItem> was, ahead;
-    bool wasBlocked = false;
-    uint64_t frames = 0, moving = 0, movie = 0, particles = 0;
+    std::set<uint32_t> keptTargets;
+    uint64_t frames = 0, moving = 0, movie = 0;
     std::map<std::string, uint64_t> why;
+    static const char* name(Between r) {
+        switch (r) {
+        case Between::Moved: return "moved";
+        case Between::Still: return "still";
+        case Between::Unpaired: return "nopair";
+        case Between::Cut: return "cut";
+        case Between::Script: return "unsteady";
+        case Between::Look: return "look";
+        case Between::Bends: return "bends";
+        }
+        return "";
+    }
     static bool shown(const DrawItem& d) { for (auto& c : d.color) if (c[3] > 0.02f) return true; return false; }
     static float moved(const DrawItem& a, const DrawItem& b) {
         float m = 0;
@@ -707,46 +737,92 @@ struct MotionCount {
         for (auto& c : d.quad.corner) x0 = std::min(x0, c[0]), x1 = std::max(x1, c[0]), y0 = std::min(y0, c[1]), y1 = std::max(y1, c[1]);
         return std::max(0.f, x1 - x0) * std::max(0.f, y1 - y0);
     }
+    // How far two states of a particle system, mesh or model are from each other (what both have).
+    static double apart(const DrawItem& a, const DrawItem& b) {
+        double sum = 0.0;
+        auto vertices = [&](const nyan::diesel::ParticleVertex* v, const nyan::diesel::ParticleVertex* w, size_t count) {
+            for (size_t i = 0; i < count; ++i) {
+                if (!(v[i].w > 0.0f) || !(w[i].w > 0.0f)) continue;
+                sum += std::fabs(v[i].x / v[i].w - w[i].x / w[i].w) + std::fabs(v[i].y / v[i].w - w[i].y / w[i].w);
+            }
+        };
+        if (a.particles && b.particles) {
+            std::map<uint64_t, size_t> at;
+            for (size_t i = 0; i < b.particles->ids.size(); ++i) at[b.particles->ids[i]] = i;
+            for (size_t i = 0; i < a.particles->ids.size(); ++i) {
+                if (auto it = at.find(a.particles->ids[i]); it != at.end())
+                    vertices(&a.particles->vertices[i * 4], &b.particles->vertices[it->second * 4], 4);
+            }
+        } else if (a.mesh && b.mesh) {
+            vertices(a.mesh->data(), b.mesh->data(), std::min(a.mesh->size(), b.mesh->size()));
+        } else if (a.model && b.model) {
+            // Where the origin of each mesh and a point beside it are on the target.
+            for (size_t i = 0; i < std::min(a.model->meshes.size(), b.model->meshes.size()); ++i) {
+                auto point = [i](const nyan::diesel::ModelBatch& m, size_t axis) {
+                    std::array<double, 4> p{};
+                    const auto &w = m.meshes[i].world, &c = m.viewProjection;
+                    for (size_t k = 0; k < 4; ++k) {
+                        for (size_t j = 0; j < 4; ++j) p[k] += (w[12 + j] + (axis < 3 ? 10.0 * w[axis * 4 + j] : 0.0)) * c[j * 4 + k];
+                    }
+                    return p;
+                };
+                for (size_t axis = 0; axis < 4; ++axis) {
+                    const auto x = point(*a.model, axis), y = point(*b.model, axis);
+                    if (x[3] > 0.0 && y[3] > 0.0) sum += std::fabs(x[0] / x[3] - y[0] / y[3]) + std::fabs(x[1] / x[3] - y[1] / y[3]);
+                }
+            }
+        }
+        return sum;
+    }
     void frame(ScriptHost& host) {
         const auto& now = host.drawItems();
         ++frames;
-        std::map<std::pair<uint64_t, uint32_t>, const DrawItem*> n, p;
-        for (auto& d : now) if (d.smoothId) n[{d.smoothId, d.smoothPart}] = &d;
-        for (auto& d : ahead) if (d.smoothId) p[{d.smoothId, d.smoothPart}] = &d;
+        const nyan::diesel::BetweenIndex n(now), p(ahead);
         std::set<std::string> kinds;
-        bool any = false, mov = false, part = false;
-        for (auto& d : now) mov |= d.kind == DrawItem::Kind::Movie, part |= (d.particles || d.mesh || d.model);
+        bool any = false, mov = false;
+        for (auto& d : now) mov |= d.kind == DrawItem::Kind::Movie;
         for (auto& a : was) {
+            DrawItem half;
+            if (a.particles || a.mesh || a.model) {
+                const std::string kind = a.particles ? "particles" : a.mesh ? "mesh" : "model";
+                kinds.insert(kind);
+                const Between r = mixItem(a, p.find(a), 0.5f, half);
+                kinds.insert(kind + "-" + (r == Between::Moved ? "smooth" : name(r)));
+                const DrawItem *b = n.find(a), *q = p.find(a);
+                if (r == Between::Moved && b && apart(*q, *b) > 1.05 * apart(a, *b) + 1e-3) kinds.insert(kind + "-worse");
+                continue;
+            }
             if (!a.smoothId || !shown(a) || area(a) < 400) continue;
-            auto it = n.find({a.smoothId, a.smoothPart});
-            if (it == n.end() || !look(a, *it->second)) continue;
-            const DrawItem& b = *it->second;
+            const DrawItem* found = n.find(a);
+            if (!found || !look(a, *found)) continue;
+            const DrawItem& b = *found;
             float m = moved(a, b), f = faded(a, b);
-            if (m < 0.2f && f < 0.004f) continue;
+            if (m < 0.2f && f < 0.004f) {
+                const DrawItem* q = p.find(a);
+                if (q && moved(a, *q) > 0.5f && mixItem(a, q, 0.5f, half) == Between::Moved) kinds.insert("overshoot");
+                continue;
+            }
             const char* what = m >= 0.2f ? "move" : "fade";
             any = true;
             std::string w;
-            auto pt = p.find({a.smoothId, a.smoothPart});
-            const DrawItem* q = pt == p.end() ? nullptr : pt->second;
+            const DrawItem* q = p.find(a);
+            const Between r = mixItem(a, q, 0.5f, half);
             if (m > 60 || f > 0.5f) w = "jump";
-            else if (wasBlocked) w = "blocked";
-            else if (!q) w = "nopair";
-            else if ((a.smoothHold | q->smoothHold) & 1) w = "shake";
-            else if ((a.smoothHold | q->smoothHold) & 4) w = "trail";
-            else if ((a.smoothHold | q->smoothHold) & 2) w = "tween";
+            else if (a.target && keptTargets.count(a.target)) w = "kept";
+            else if (r != Between::Moved && r != Between::Still) w = name(r);
             else if (moved(*q, b) > 0.25f * m + 0.05f || faded(*q, b) > 0.25f * f + 0.01f) w = "script";
             else w = "smooth";
             kinds.insert(w + "-" + what);
         }
         for (auto& k : kinds) ++why[k];
-        moving += any; movie += mov; particles += part;
+        moving += any; movie += mov;
         was = now; ahead = host.previewReady() ? host.previewItems() : std::vector<DrawItem>{};
-        wasBlocked = false;
-        for (const auto& d : now) if (d.takeLastFrame || (d.kind == DrawItem::Kind::Screen && d.capture && d.screen)) wasBlocked = true;
-        for (const auto& t : host.renderTargets()) if (t.copyFrom) wasBlocked = true;
+        keptTargets.clear();
+        const auto again = nyan::diesel::redrawableTargets(now, host.renderTargets());
+        for (const auto& t : host.renderTargets()) if (!again.count(t.id)) keptTargets.insert(t.id);
     }
     void print(const std::string& scene) const {
-        std::string s = "== motion " + scene + " frames " + std::to_string(frames) + " moving " + std::to_string(moving) + " movie " + std::to_string(movie) + " particles " + std::to_string(particles);
+        std::string s = "== motion " + scene + " frames " + std::to_string(frames) + " moving " + std::to_string(moving) + " movie " + std::to_string(movie);
         for (auto& [k, v] : why) s += " " + k + " " + std::to_string(v);
         std::printf("%s\n", s.c_str());
     }
@@ -1723,6 +1799,19 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
     static const bool countMotion = std::getenv("NYAN_DIESEL_MOTION") != nullptr;
     struct Printed { MotionCount m; std::string name; ~Printed() { if (countMotion) m.print(name); } } motion;
     motion.name = scene;
+    // NYAN_DIESEL_HASH=1: all the scene's frames in one hash (DrawHash), to compare runs of every scene.
+    static const bool hashFrames = std::getenv("NYAN_DIESEL_HASH") != nullptr;
+    struct Hashed {
+        DrawHash h;
+        uint64_t frames = 0;
+        std::string name;
+        ~Hashed() {
+            if (!hashFrames) return;
+            std::printf("== hash %s frames %llu %016llx\n", name.c_str(), static_cast<unsigned long long>(frames),
+                        static_cast<unsigned long long>(h.h));
+        }
+    } hashed;
+    hashed.name = scene;
     while (host.state() == ScriptHost::State::Suspended && host.frameNumber() < maxFrames) {
         uint64_t f = host.frameNumber();
         if (roundTripEvery && r.started && trip == Trip::Idle && f >= nextTrip) {
@@ -1794,6 +1883,11 @@ SceneRun runScene(const GameData& g, const std::string& scene, uint64_t maxFrame
                 host.frame();
             }
             if (countMotion) motion.m.frame(host);
+            if (hashFrames) {
+                for (const auto& d : host.drawItems()) hashed.h.item(d);
+                for (const auto& t : host.renderTargets()) hashed.h.target(t);
+                ++hashed.frames;
+            }
             // One scene's log: Tokyo Necro's 3D every 120 frames while the frame draws any (its
             // items, meshes, triangles, textured subsets and point lights).
             if (verbose && f % 120 == 0) {

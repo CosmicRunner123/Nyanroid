@@ -92,7 +92,8 @@ public:
     // Smooth motion (presentation only; the game runs the same with it on or off). On, each frame
     // also lays out, without changing anything, the state its task updates left: what the next frame
     // draws wherever its script changes nothing (the exe draws before those updates, so the frame
-    // after it already holds it). The pictures shown between two frames go from drawItems() towards
+    // after it already holds it), with what the script has added steadily to the last frames
+    // (between.hpp: ScriptMotion). The pictures shown between two frames go from drawItems() towards
     // previewItems(); the items pair by DrawItem::smoothId / smoothPart, and DrawItem::smoothHold says
     // which must stay as drawn. NYAN_DIESEL_PREVIEW=1 turns it on from the start (for tests).
     void setPreview(bool on);
