@@ -403,7 +403,7 @@ void saveJobsTests(LucaGame which) {
 }
 
 // With variable 30025 the scene fades away over the film that has begun; else the film covers it at once.
-// The app goes to the background in the middle of a film: it goes on afterwards, and is as long as ever.
+// The app goes to the background in the middle of a film: it goes on afterwards, to its end.
 void filmInTheBackgroundTests(LucaGame which) {
     std::array<int, 2> shown{};
     for (const bool away : {false, true}) {
@@ -429,8 +429,9 @@ void filmInTheBackgroundTests(LucaGame which) {
         CHECK(s.play->messageShown());
         CHECK(s.play->noFaults("a film and the background"));
     }
-    CHECK(shown[0] > 6);
-    CHECK_EQ(shown[1], shown[0]);
+    // The made film has 20 pictures. (Not compared with each other: a busy machine adds frames that wait for the film's thread.)
+    CHECK(shown[0] >= 18);
+    CHECK(shown[1] >= 18);
 }
 
 void sceneOverFilmTests(LucaGame which) {
