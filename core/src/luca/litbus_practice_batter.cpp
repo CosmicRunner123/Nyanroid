@@ -249,6 +249,7 @@ void Field::stepStruck() {
     batterSet = true;
 }
 
+// 0x5a0661, 0x5a0ef3: its film (+0x68) is left as it is.
 void ThrownBall::rest(Vec place) {
     seen = false;
     alpha = 255;
@@ -258,7 +259,7 @@ void ThrownBall::rest(Vec place) {
     speed = 0;
     whole = {place.x * 100.0f, place.y * 100.0f, place.z * 100.0f};
     base = place.y;
-    climb = time = spare = film = 0;
+    climb = time = spare = 0;
 }
 
 void Field::stepCount(const Input& in) {

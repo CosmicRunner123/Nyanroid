@@ -46,6 +46,14 @@ void flight(Field& field) {
     }
     CHECK(field.hit.speed < 400);  // it came down on the way
     CHECK(field.thrown.at.x == field.hit.at.x * 0.5f);
+
+    // A thrown ball that is laid down keeps the number of its film: the next that is seen gets its film anew if its speed asks for another.
+    ThrownBall thrown;
+    thrown.film = 4;
+    thrown.speed = 300;
+    thrown.time = 9;
+    thrown.rest({1, 2, 3});
+    CHECK(thrown.film == 4 && thrown.speed == 0 && thrown.time == 0 && thrown.whole.z == 300.0f);
 }
 
 struct Page : Quiet {
