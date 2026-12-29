@@ -68,6 +68,16 @@ struct GunNewsSize {
 // Which column the n-th of those who shoot back stands in, of as many as `used` has. 0x5e8ce0, 0x5ef461.
 int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& random);
 
+// What a shot can meet: a picture on the screen, as a part of a sheet, turned about a point of its own. In 0x5f43d0, 0x5fe290.
+struct ShotTarget {
+    int left = 0, top = 0, width = 0, height = 0;
+    int sourceX = 0, sourceY = 0, sheetWidth = 0;
+    float angle = 0.0f, centreX = 0.0f, centreY = 0.0f;  // degrees
+};
+// Five by five points about the aim: one of them has to lie on something of the picture (`pixels`: four bytes each, the last one is
+// its strength), or only inside its edges.
+bool shotMeets(const ShotTarget& target, std::span<const uint8_t> pixels, float aimX, float aimY, bool edgesOnly);
+
 // 0x80c0e8: the beaten ones, from the farthest row to the nearest: centre, place in the picture, size.
 extern const std::array<std::array<int, 6>, 6> kFallenCuts;
 
@@ -107,6 +117,7 @@ protected:
     bool shotAsked() const;                            // decide or one of the two shoulder buttons, or a click or touch
     // Where the player points. 0x5ea430.
     std::array<float, 2> pointer() const;
+    void showCursor();  // 0x4ef0b0(0)
     static void middleAt(Image& image, float x, float y);  // 0x453b60
     void whiten(Image& image, int amount) const;           // 0x576e90
     void playList(Image& image, const Image::ListKey* keys, const Image::ListPart* parts) const;  // 0x45ec00
@@ -114,6 +125,7 @@ protected:
     void quake(float size);                                   // 0x46adc0(1, 6, size, 0, 1, 1) on the scene
     void lifeBar(Image& bar) const;                           // variable 8003 of 1000
     void playShot(Image& image) const;                        // 0x8066f4, 0x80679c
+    static ShotTarget shotAt(const Image& image, float angle);
     static void cutOut(Image& image, const std::array<int, 6>& cut);  // 0x454600
     void moveAlong(Image& image, std::span<const MoveKey> keys) const;  // 0x45e290; they stay where they are
 

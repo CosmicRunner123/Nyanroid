@@ -239,19 +239,9 @@ void LitbusGunDuel::aim() {
 
 bool LitbusGunDuel::opponentHit() const {
     const Image& image = *images_[0];
-    if (!isThere(image) || !image.texture) return false;
-    const int width = whole(image.width), height = whole(image.height);
-    const int left = whole(image.place[2].x.value() + image.place[0].x.value()), top = whole(image.place[2].y.value() + image.place[0].y.value());
-    const int row = pixels_->header.width, first = whole(image.sourceY) * row + whole(image.sourceX);
-    for (int y = whole(aimY_ - 2.0f); y <= whole(aimY_ + 2.0f); ++y) {
-        for (int x = whole(aimX_ - 2.0f); x <= whole(aimX_ + 2.0f); ++x) {
-            const int px = x - left, py = y - top;
-            if (px < 0 || py < 0 || px >= width || py >= height) continue;
-            const size_t pixel = static_cast<size_t>(first + py * row + px) * 4 + 3;
-            if (pixel < pixels_->pixels.size() && pixels_->pixels[pixel] != 0) return true;
-        }
-    }
-    return false;  // (The exe can also look at a turned picture, but nothing turns him.)
+    if (!isThere(image) || !image.texture || !pixels_) return false;
+    // Here it is the angle where the turn began, +0x13b0.
+    return shotMeets(shotAt(image, image.turn[2].angle), pixels_->pixels, aimX_, aimY_, false);
 }
 
 void LitbusGunDuel::shoot() {
@@ -508,7 +498,7 @@ bool LitbusGunDuel::onContinue() {
             run_ = 100;
             [[fallthrough]];
         case 100:
-            engine_.input->setCursor(0);
+            showCursor();
             if (variable(kLife) == 0) {
                 setVariable(kLost, 1);
                 setVariable(kHowWell, 1);
@@ -531,7 +521,7 @@ bool LitbusGunDuel::onContinue() {
             if (changes(black_)) return true;
             forgetSpoken();
             screen.showPicture(kDark, 1);
-            black_.fall(0);
+            black_.leave(0);  // 0x5facc3
             takesInput = false;
             engine_.tasks->findActive();
             readAheadAgain();
@@ -652,7 +642,9 @@ void LitbusGunDuel::draw(DrawStep step) {
     words_.draw();
     if (isThere(*lifeFrame_)) drawHearts(*heart_, *lifeFrame_, run_ >= 200, false);
     drawSpoken();
-    plate(0, std::min(valueOf(black_), 255));
+    // Only its drawing steps it (0x5fc6f1 clears its mark, +0x2095): whoever asks it before sees what the last one left.
+    black_.stepOwn(engine_.motion, engine_.motionRules);
+    plate(0, std::min(black_.value(), 255));
 }
 
 }  // namespace nyan::luca

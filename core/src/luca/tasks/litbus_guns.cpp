@@ -128,6 +128,29 @@ constexpr std::array<Image::ListPart, 5> kHurtParts{{{43, 43, 0, 0, 85, 85}, {70
 const std::array<std::array<int, 6>, 6> kFallenCuts{{{26, -70, 272, 720, 54, 24}, {38, -98, 326, 720, 78, 32}, {52, -140, 404, 720, 108, 46},
                                                      {74, -196, 244, 762, 152, 64}, {100, -266, 244, 826, 204, 86}, {130, -352, 244, 912, 268, 112}}};
 
+bool shotMeets(const ShotTarget& target, std::span<const uint8_t> pixels, float aimX, float aimY, bool edgesOnly) {
+    const int first = target.sourceY * target.sheetWidth + target.sourceX;
+    const auto shows = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= target.width || y >= target.height) return false;
+        if (edgesOnly) return true;
+        const size_t strength = static_cast<size_t>(first + y * target.sheetWidth + x) * 4 + 3;
+        return strength < pixels.size() && pixels[strength] != 0;
+    };
+    const float back = (target.angle * -kPi) / 180.0f, c = static_cast<float>(std::cos(static_cast<double>(back))), s = sine(back);
+    const int lastX = static_cast<int>(aimX + 2.0f), lastY = static_cast<int>(aimY + 2.0f);
+    for (int y = static_cast<int>(aimY - 2.0f); y <= lastY; ++y) {
+        for (int x = static_cast<int>(aimX - 2.0f); x <= lastX; ++x) {
+            if (target.angle == 0.0f) {
+                if (shows(x - target.left, y - target.top)) return true;
+                continue;
+            }
+            const float dx = real(x - target.left) - target.centreX, dy = real(y - target.top) - target.centreY;
+            if (shows(static_cast<int>((c * dx - s * dy) + target.centreX), static_cast<int>((s * dx + c * dy) + target.centreY))) return true;
+        }
+    }
+    return false;
+}
+
 int gunColumnOf(int number, int before, std::span<bool> used, RandomGenerator& random) {
     int column = 0;
     const auto pair = [&](int first) { return random.next() % 2 + first; };
@@ -387,11 +410,20 @@ bool LitbusGuns::pressed(uint64_t keys) const { return engine_.input->keys.isPre
 
 bool LitbusGuns::shotAsked() const { return pressed(kShoot) || engine_.input->pointers.pressed(0); }
 
+// The exe looks at the finger while it is down and at the mouse otherwise (0x5ea46f, 0x5f764e). Windows moves the mouse along with a
+// finger, so there it still stands where the finger was let go.
 std::array<float, 2> LitbusGuns::pointer() const {
     const Input& input = *engine_.input;
     const Pointer& finger = input.pointers[0];
     if (finger.down && !finger.used) return {finger.position.x, finger.position.y};
+    if (const auto& last = input.pointers.lastTouch) return {last->x, last->y};
     return {input.mouse.x, input.mouse.y};
+}
+
+// While the mouse counts as what points, a finger that is let go is looked for at the mouse's place, and is no tap if that is elsewhere.
+void LitbusGuns::showCursor() {
+    engine_.input->setCursor(0);
+    if (engine_.input->pointers.lastTouch) engine_.input->pointers.isMouse = false;
 }
 
 void LitbusGuns::middleAt(Image& image, float x, float y) {
@@ -516,6 +548,9 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
         beat_ = beat_ + 1 < static_cast<int>(kBeats.size()) ? beat_ + 1 : -1;
     }
     heart.visible = true;
+    // Once where nobody sees it, 0x5f1677: this drawing takes the picture's step, which would put the first one's size back.
+    heart.setPlace(0, -100);
+    heart.draw(255);
     const int alpha = static_cast<int>(frame.params.color[0] >> 24);
     const int gathered = variable(kGathered), full = gathered / 4, part = gathered % 4;
     for (int i = 0; i < 5; ++i) {
@@ -528,7 +563,7 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
             if (gone < length) size = std::fabs(sine((real(gone) * kPi) / real(length)) * (real(i) * 0.4f + 2.0f)) * 0.5f + 1.0f;
             if (ofRange) whiten(heart, 32 - static_cast<int>(sine((real(gone) * kPi) / 1000.0f) * -32.0f));
         }
-        heart.setScale(size);  // 0x45e8e0: for this tick, its step is done already (0x458a30, +0x588)
+        heart.setScale(size);  // 0x45e8e0: for this tick, whose step is done (0x458a30, +0x588)
         if (i < full) {
             heart.draw(alpha);
             heart.setSource(0, 48, 44, 34);
@@ -542,6 +577,12 @@ void LitbusGuns::drawHearts(Image& heart, const Image& frame, bool beating, bool
 }
 
 void LitbusGuns::playShot(Image& image) const { playList(image, kFlashKeys.data(), kFlashParts.data()); }
+
+ShotTarget LitbusGuns::shotAt(const Image& image, float angle) {
+    return {static_cast<int>(image.place[2].x.value() + image.place[0].x.value()), static_cast<int>(image.place[2].y.value() + image.place[0].y.value()),
+            static_cast<int>(image.width), static_cast<int>(image.height), static_cast<int>(image.sourceX), static_cast<int>(image.sourceY),
+            image.canvasWidth(), angle, image.turn[2].centreX, image.turn[2].centreY};
+}
 
 void LitbusGuns::cutOut(Image& image, const std::array<int, 6>& cut) {
     image.setCentre(real(cut[0]), real(cut[1]));

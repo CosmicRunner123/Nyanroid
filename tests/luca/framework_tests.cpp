@@ -2108,6 +2108,11 @@ void fingersTap() {
     CHECK(pointers.flickX() == 0.0f && pointers.flickY() == 0.0f);
     hands.run();
     CHECK(!pointers.tapped() && !pointers.anyPress());
+    // Its place is kept until the mouse is used.
+    CHECK((pointers.lastTouch == Point{109.0f, 605.0f}));
+    input.mouse.moveTo(5.0f, 6.0f);
+    hands.run();
+    CHECK(!pointers.lastTouch.has_value() && pointers.isMouse);
 
     // A second one soon after and near by. Its last movement is just quick enough for a flick, too.
     pointers.touchDown(1, 120.0f, 610.0f);

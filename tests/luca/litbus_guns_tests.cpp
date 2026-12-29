@@ -27,6 +27,12 @@ void clock() {
     CHECK_EQ(hourAt(400, 320), 9);
     CHECK_EQ(hourAt(1240, 320), 0);  // too far away
     CHECK(gun_clock::aimAt(1240, 320).length > 500.0f);
+    // The clock of the lesson stands 50 higher: the same hour, 50 higher (0x5f7687 beside 0x5ea4ff).
+    for (const float y : {120.0f, 319.0f, 321.0f, 500.0f}) {
+        const gun_clock::Aim fight = gun_clock::aimAt(700.0f, y), lesson = gun_clock::aimAt(700.0f, y - 50.0f, gun_clock::kLessonMiddleY);
+        CHECK(fight.hour == lesson.hour && fight.dy == lesson.dy);
+    }
+    CHECK(gun_clock::aimAt(940.0f, 300.0f, gun_clock::kLessonMiddleY).hour != gun_clock::aimAt(940.0f, 300.0f).hour);
 
     // The rings meet on their hour, and stay there.
     const gun_clock::Rings three = gun_clock::ringsAt(3, 0), later = gun_clock::ringsAt(3, 400);
@@ -144,11 +150,29 @@ void wordsAndVoices() {
     CHECK(gun_words::readTexts(script)[3].english == u"bc");
 }
 
+// LITBUS_WIN32.exe 0x5f43d0, 0x5fe290: on a sheet of 40 x 30, whose part of 20 x 10 at (10, 5) has one solid point at (3, 4).
+void shots() {
+    std::vector<uint8_t> sheet(40 * 30 * 4, 0);
+    sheet[static_cast<size_t>((5 + 4) * 40 + 10 + 3) * 4 + 3] = 1;
+    ShotTarget target{.left = 100, .top = 200, .width = 20, .height = 10, .sourceX = 10, .sourceY = 5, .sheetWidth = 40};
+    CHECK(shotMeets(target, sheet, 103.0f, 204.0f, false));
+    CHECK(shotMeets(target, sheet, 105.0f, 206.0f, false));   // two points away
+    CHECK(!shotMeets(target, sheet, 106.0f, 204.0f, false));
+    CHECK(!shotMeets(target, sheet, 103.0f, 207.0f, false));
+    CHECK(shotMeets(target, sheet, 118.0f, 209.0f, true));    // the edges are enough
+    CHECK(shotMeets(target, sheet, 98.0f, 200.0f, true));
+    CHECK(!shotMeets(target, sheet, 97.0f, 200.0f, true));
+    CHECK(!shotMeets(target, sheet, 122.0f, 200.0f, true));
+    // Upside down about its middle the point lies at (17, 6).
+    target.angle = 180.0f, target.centreX = 10.0f, target.centreY = 5.0f;
+    CHECK(shotMeets(target, sheet, 117.0f, 206.0f, false));
+    CHECK(!shotMeets(target, sheet, 103.0f, 201.0f, false));
+}
+
 void noise() {
     RandomGenerator random(5);
     for (int i = 0; i < 50; ++i) {
-        const int any = gun_noise::waitOfAny(random), slow = gun_noise::waitOf(2, 0, random);
-        CHECK(any >= 100 && any <= 600);
+        const int slow = gun_noise::waitOf(2, 0, random);
         CHECK(slow >= 250 && slow <= 600);
     }
     CHECK_EQ(gun_noise::waitOf(9, 77, random), 77);
@@ -162,6 +186,7 @@ void litbusGunsTests() {
     range();
     duel();
     wordsAndVoices();
+    shots();
     noise();
 }
 

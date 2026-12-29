@@ -55,12 +55,6 @@ int hitChance(int mode) {
     return kChances[at(std::clamp(mode, 0, kModes - 1))];
 }
 
-int waitOfAny(RandomGenerator& random) {
-    constexpr std::array<std::array<int, 2>, 4> kWaits{{{100, 250}, {100, 250}, {250, 600}, {100, 120}}};  // 0x897c90
-    const auto& [least, most] = kWaits[at(random.next() % 4)];
-    return least + random.next() % (most - least + 1);
-}
-
 int waitOf(int mode, int before, RandomGenerator& random) {
     switch (mode) {
         case 0: return random.next() % 151 + 100;
@@ -188,10 +182,10 @@ bool LitbusGunLesson::point() {
     script.setRunMode(RunMarks::kNone);
     // (The exe looks nowhere while another window has the PC's keyboard.)
     const std::array<float, 2> place = pointer();
-    gun_clock::Aim aim = gun_clock::aimAt(place[0], place[1]);  // the same once more
+    gun_clock::Aim aim = gun_clock::aimAt(place[0], place[1], gun_clock::kLessonMiddleY);  // the same once more, at 0x5f7687
     if (aim.hour != 0.0f) {
         cross_->visible = true;
-        middleAt(*cross_, aim.dx + 640.0f, aim.dy + 270.0f);
+        middleAt(*cross_, aim.dx + 640.0f, aim.dy + gun_clock::kLessonMiddleY);
     } else {
         cross_->visible = ring_->visible = false;
     }
@@ -209,7 +203,7 @@ bool LitbusGunLesson::point() {
         const float size = 3.0f - real(frames % 15) / 7.0f;
         const int width = whole(real(ring_->canvasWidth()) * size), height = whole(real(ring_->canvasHeight()) * size);
         ring_->setSize(width, height);
-        ring_->setPlace((aim.dx + 640.0f) - real(width / 2), (aim.dy + 270.0f) - real(height / 2));
+        ring_->setPlace((aim.dx + 640.0f) - real(width / 2), (aim.dy + gun_clock::kLessonMiddleY) - real(height / 2));
         ring_->setColor(frames % 15 * 255 / 14, 255, 255, 255);
         if (frames > 90 || pressed(bit(Key::Decide)) || tapped()) {
             if (hit()) return true;
@@ -259,69 +253,7 @@ void LitbusGunLesson::draw(DrawStep step) {
     if (step == DrawStep::Scene) list_.draw();
 }
 
-// ---- shots are heard
-
-LitbusGunNoise::LitbusGunNoise(Engine& engine) : LitbusEffect(engine) {}
-
-void LitbusGunNoise::chooseFiles(FileList& list, int mode) {
-    if (mode == 0 || mode == 1 || mode == 3) {
-        for (const int id : {0x31331, 0x31334, 0x31335, 0x3133b, 0x31341, 0x31349}) list.add(FileKind::Effects, id);
-    } else if (mode == 2) {
-        list.add(FileKind::Voices, 0xa101);
-        for (int id = 0xa113; id < 0xa120; ++id) list.add(FileKind::Voices, id);
-        for (int id = 0xa0e2; id < 0xa0e7; ++id) list.add(FileKind::Voices, id);
-        for (const int id : {0x3133d, 0x3133e, 0x31340}) list.add(FileKind::Effects, id);
-    }
-}
-
-void LitbusGunNoise::listFiles(FileList& list) { chooseFiles(list, mode_); }
-
-void LitbusGunNoise::scriptCommand(ScriptVm& walker) {
-    FileList list;
-    chooseFiles(list, walker.operands().i16());
-    queueAll(engine_, list);
-}
-
-void LitbusGunNoise::startFromScript(ScriptVm& vm) {
-    mode_ = vm.operands().i16();
-    if (jumping()) return;
-    if (!startedWithParents()) start();
-    hold();
-}
-
-void LitbusGunNoise::onStart() {
-    random_.seed(seedNow());
-    shots_ = 0;
-}
-
-void LitbusGunNoise::main() {
-    playSound(0x31331);
-    int64_t since = milliseconds();
-    do {
-        if (hurried()) break;
-        Fiber::yield();
-    } while (milliseconds() - since < 300);
-    since = milliseconds();
-
-    if (mode_ != 2) {
-        int wait = 0;
-        for (bool first = true; shots_ < gun_noise::shots(mode_); first = false) {
-            if (!first) Fiber::yield();
-            if (hurried()) break;
-            if (milliseconds() - since < wait) continue;
-            since = milliseconds();
-            wait = gun_noise::waitOfAny(random_);
-            playSound(mode_ == 3 ? 0x31335 : 0x31334);
-            if (random_.next() % 100 <= gun_noise::hitChance(mode_)) playSound(0x3133b);
-            ++shots_;
-        }
-        if (!hurried()) Fiber::yield();
-    }
-    while (!hurried() && anyEffect(engine_)) Fiber::yield();
-    goOn();
-}
-
-// ---- the same with the end of a fight
+// ---- a fight that is only heard
 
 LitbusGunBehindScene::LitbusGunBehindScene(Engine& engine) : LitbusGuns(engine), words_(engine) { rule(TaskRule::NoSkipping) = false; }
 

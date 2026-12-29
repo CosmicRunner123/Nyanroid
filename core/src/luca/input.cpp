@@ -613,6 +613,8 @@ bool Pointers::update(const InputFrame& frame) {
         if (mouseMoved) input_->use(Device::Mouse);
     }
     if (first.down && !first.used) input_->use(isMouse ? Device::Mouse : Device::Touch);
+    if (touches_ > 0) lastTouch = first.position;
+    else if (mouse.moved || mouse.left.down() || mouse.right.down()) lastTouch.reset();
     if (input_->rules_.secondFingerStopsFlick && second.down && !second.used &&
         (first.down || first.tap || first.flick.x != 0.0f || first.flick.y != 0.0f)) {
         first.usedFlick = true;

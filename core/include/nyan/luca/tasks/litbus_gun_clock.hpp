@@ -27,7 +27,8 @@ struct Aim {
     float hour = 0.0f;    // 1 to below 13; 0 = nowhere
     float turn = 0.0f;
 };
-Aim aimAt(float x, float y);
+constexpr float kMiddleY = 320.0f, kLessonMiddleY = 270.0f;  // 0x5ea4ff; 0x5f7687: the clock that is explained stands higher
+Aim aimAt(float x, float y, float middleY = kMiddleY);
 
 // The two rings that close in on an hour, `since` milliseconds after they stand (negative before that). 0x5eb2ff.
 struct Rings {
@@ -81,7 +82,7 @@ private:
     void showSight();        // its second half
     void showHour(int n);    // 0x5eb610
     void appear();           // 0x5ea8c0
-    void comeOut(int n);
+    void comeOut(int n, int drawn);
     void shoot();
     void hitLands();
     bool anythingLeft() const;

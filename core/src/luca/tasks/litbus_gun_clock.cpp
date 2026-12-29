@@ -20,7 +20,8 @@ namespace nyan::luca {
 namespace {
 
 constexpr float kPi = 3.14159274f;
-constexpr float kMiddleX = 640.0f, kMiddleY = 320.0f;  // the clock's
+constexpr float kMiddleX = 640.0f;  // the clock's
+using gun_clock::kMiddleY;
 
 float real(int value) { return static_cast<float>(value); }
 size_t at(int index) { return static_cast<size_t>(index); }
@@ -46,7 +47,8 @@ constexpr std::array<std::array<int, 4>, 13> kNumbers{{{0, 0, 0, 0}, {406, 13, 1
                                                        {510, 197, 166, 105}, {418, 254, 186, 110}, {259, 289, 186, 84}, {99, 254, 188, 110},
                                                        {28, 197, 159, 105}, {24, 121, 125, 87}, {53, 50, 154, 80}, {150, 13, 148, 70},
                                                        {283, 7, 138, 51}}};
-// 0x7b9948: where the one behind an hour stands, of 800.
+// 0x7b9948: where the one who comes stands, of 800. The exe looks it up by the number it drew among the free hours, 0 to 11
+// (0x5eae12, 0x5eb225), not by the hour itself: so they do not always stand behind their hour.
 constexpr std::array<int, 13> kFigureX{0, 514, 620, 663, 642, 541, 394, 248, 153, 126, 175, 277, 400};
 
 // 0x80c388, 0x80c448: the number breaks and its pieces fall.
@@ -66,10 +68,10 @@ constexpr std::array<Image::ListPart, 15> kBreakParts = [] {
 
 namespace gun_clock {
 
-Aim aimAt(float x, float y) {
+Aim aimAt(float x, float y, float middleY) {
     Aim aim;
     aim.dx = x - kMiddleX;
-    aim.dy = y - kMiddleY;
+    aim.dy = y - middleY;
     float down = aim.dy;
     if (0.0f > down) down *= 2.0f;
     if (down > 0.0f) down *= 1.5f;
@@ -386,7 +388,7 @@ void LitbusGunClock::aim() {
         const float length = aim_.length;
         aim_ = {};
         aim_.length = length;
-        engine_.input->setCursor(0);
+        showCursor();
     }
     showSight();
 }
@@ -411,7 +413,7 @@ void LitbusGunClock::showSight() {
     sight_->setColor(frame * 255 / 14, 255, 255, 255);
 }
 
-void LitbusGunClock::comeOut(int n) {
+void LitbusGunClock::comeOut(int n, int drawn) {
     state_[at(n)] = Alive;
     showHour(n);
     for (ImageRef* ring : {inner_[at(n)], outer_[at(n)]}) {
@@ -431,7 +433,7 @@ void LitbusGunClock::comeOut(int n) {
     }
     ImageRef& figure = *figures_[at(came_)];
     showAs(figure, 24, 0, 0);
-    const int x = kFigureX[at(n)] * engine_.width / 800 - figure.canvasWidth() / 2;
+    const int x = kFigureX[at(drawn)] * engine_.width / 800 - figure.canvasWidth() / 2;
     const int from = random_.next() % 2 == 0 ? engine_.width : -engine_.width;
     figure.setPlace(from + x, engine_.height - figure.canvasHeight());
     slideX(figure, x, 24);
@@ -465,10 +467,11 @@ void LitbusGunClock::appear() {
     } else if (coming_ == 3 && wait_ <= milliseconds() - cameAt_) {
         const int free = static_cast<int>(std::count(state_.begin() + 1, state_.end(), static_cast<int>(Empty)));
         if (free != 0) {
-            int which = random_.next() % free;
+            const int drawn = random_.next() % free;
+            int which = drawn;
             for (int n = 1; n <= kHours; ++n) {
                 if (state_[at(n)] != Empty || which-- != 0) continue;
-                comeOut(n);
+                comeOut(n, drawn);
                 break;
             }
         }
@@ -580,7 +583,7 @@ bool LitbusGunClock::onContinue() {
                 --rest_;
                 return true;
             }
-            engine_.input->setCursor(0);
+            showCursor();
             screen.keepOldPicture(true, false);
             lifeFrame_->visible = life_->visible = false;
             list_.unlink();
@@ -594,7 +597,7 @@ bool LitbusGunClock::onContinue() {
             run_ = 3;
             [[fallthrough]];
         case 3:
-            if (screen.opening() && !screen.transition.running) return true;
+            if (screen.opening()) return true;  // 0x5e883a: until the dark stands, not only until it begins
             playSound(0x31343);
             until_ = milliseconds() + 300;
             run_ = 4;
@@ -733,8 +736,9 @@ void LitbusGunClock::prepareDraw() {
         const float below = ((low * 96.0f) / 150.0f) * 0.5f;
         gun_->setSize(gun_->canvasWidth(), gun_->canvasHeight() - static_cast<int>(low));
         const float y = (real(engine_.height - static_cast<int>(gun_->height)) + below) + 30.0f;
-        gun_->setPlace(real(640 - gun_->canvasWidth() / 2) + aim_.dx * 0.5f, y);
-        turnTo(*gun_, y / 9.0f, gun_->canvasWidth() / 2, gun_->canvasHeight());
+        const float across = aim_.dx * 0.5f;
+        gun_->setPlace(real(640 - gun_->canvasWidth() / 2) + across, y);
+        turnTo(*gun_, across / 9.0f, gun_->canvasWidth() / 2, gun_->canvasHeight());  // 0x5eb9f5
     }
     stepWord();
 }

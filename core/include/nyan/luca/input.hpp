@@ -575,6 +575,9 @@ public:
     int touches() const { return touches_; }
     bool isMouse = false;       // the first pointer is the mouse, and the mouse is what the player uses
     Point firstWhenSecondCame;  // where the first finger was when the second came
+    // Where the first finger was last, until the mouse is used. Windows moves the mouse along with a finger, so there an exe finds the
+    // mouse at that place; elsewhere no mouse follows.
+    std::optional<Point> lastTouch;
 
     bool pressed(int i = 0) const;    // 0x1402a5380
     bool down(int i = 0) const;       // 0x1402a53b0
