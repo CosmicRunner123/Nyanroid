@@ -23,7 +23,7 @@ class Engine;
 // Where the exes differ: Kanon.exe 0x1402fed70, 0x1402feee0, 0x1402fffa0, 0x1403004e0; LUNARiA.exe 0x1402fb760, 0x1402fb8e0,
 // 0x1402fca40, 0x1402fd060; AIR.exe 0x1402fdd00, 0x1402fde60, 0x1402feeb0, 0x1402ff410. Kanon.exe's stand here.
 struct LanguageListRules {
-    bool present = true;
+    bool present = true;  // not in CARTAGRA.exe, where the class is there without a user (0x1417c5680)
     // The rows.
     int nameSize = 35, nameRoom = 100;      // the widest name and so much more is their width
     int rowHeight = 70, rowStep = 74;

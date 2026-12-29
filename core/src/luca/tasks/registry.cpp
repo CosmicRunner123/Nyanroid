@@ -398,7 +398,8 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.dialog3 = make<Dialog>(engine, set, "task::Dialog3", Dialog::Which::Dialog3);
 
     // ---- children of the others (tasks-by-game.md 3); their parents register them
-    // Options: LanguageList in every game but CARTAGRA.exe, which has ShortcutMenuMinimum instead.
+    // Options: LanguageList in every game but CARTAGRA.exe, which has ShortcutMenuMinimum instead. CARTAGRA.exe builds a
+    // cLanguageList too (0x1417c5680, by 0x14001eca0), but nothing in it uses the object or registers a task for it.
     if (!cartagra) set.languageList = make<LanguageList>(engine, set, "task::LanguageList");
     else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
     set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers || litbus ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");

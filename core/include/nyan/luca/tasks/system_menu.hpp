@@ -33,7 +33,7 @@ struct SystemMenuRules {
     // The background is made as large as the screen, in this colour: alpha, red, green, blue.
     bool backgroundFills = false;
     std::array<int, 4> backgroundColour{255, 255, 255, 255};
-    int backgroundAlpha = 0xeb;  // what it is drawn with
+    int backgroundAlpha = 0xeb;  // what it is drawn with: Kanon.exe 0x14031ab30, AIR.exe 0x14031b330; the others 0xff
 
     // ---- the icons: cells of one picture
     bool chapterSelect = false;  // LUNARiA.exe: a ninth one behind "load"
