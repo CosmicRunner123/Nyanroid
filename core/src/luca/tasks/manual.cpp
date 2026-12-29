@@ -53,8 +53,9 @@ ManualRules manualRulesFor(LucaGame game) {
             rules.arrows = 0;
             rules.downFromNoneIsFirst = true;
             break;
+        case LucaGame::Loopers:  // Data: a sheet of the same name, size and cells as LUNARiA.exe's. guess: used as there
         case LucaGame::Lunaria:
-            rules.arrows = 0xfa6a;
+            rules.arrows = game == LucaGame::Loopers ? 63537 : 0xfa6a;
             rules.arrowLeft = 5;
             rules.arrowRight = 0x37;
             rules.arrowUp = 0x19;
@@ -68,9 +69,17 @@ ManualRules manualRulesFor(LucaGame game) {
         case LucaGame::SummerPocketsRB:
             // guess: as Kanon.exe but for this. Data: 0x14020d7c0 is as long as CARTAGRA.exe's 0x140227130, 111 bytes (Kanon.exe, AIR.exe: 107).
             rules.downFromNoneIsFirst = true;
+            // Data: 0x140063710 is as long as Kanon.exe's 0x140027040, so there are arrows, and the archive has a sheet of four, 60 x 60 each,
+            // named for the manual. guess: which are for the mouse, and the places, as LUNARiA.exe's.
+            rules.arrows = 64104;
+            rules.arrowLeft = 5;
+            rules.arrowRight = 65;
+            rules.arrowUp = 30;
+            rules.arrowPlain = {{{0, 0, 60, 60}, {60, 0, 60, 60}}};
+            rules.arrowOver = {{{120, 0, 60, 60}, {180, 0, 60, 60}}};
             break;
         default:
-            break;  // Kanon.exe. Also LOOPERS.exe: a guess, not checked
+            break;  // Kanon.exe
     }
     // guess: LOOPERS.exe as LUNARiA.exe, the nearest in time, in the pink of its other pages. Not checked in LOOPERS.exe.
     if (game == LucaGame::Cartagra || game == LucaGame::Lunaria || game == LucaGame::Loopers) {
