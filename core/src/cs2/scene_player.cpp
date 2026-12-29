@@ -1861,7 +1861,16 @@ void ScenePlayer::execute(const CstLine& line) {
         // The joined lines are one string to the text reader, so a line goes on in the style the
         // last one ended in (Hatsumira: blank lines, then a `\pc` line).
         const bool samePage = std::exchange(messageOpen_, true) && !w.text.empty();
-        MessageText msg = parseMessage(raw, line.utf8, samePage ? &w.text : nullptr, textStyles_);
+        MessageText start;
+        if (!samePage && readColor) {
+            // Its input line is the next one from here (sscript compares the message's number, 0x0a4641).
+            const auto& lines = scene_->lines();
+            size_t at = pc_;
+            while (at < lines.size() && lines[at].type != CstLineType::Input && lines[at].type != CstLineType::Page) ++at;
+            if (at < lines.size())
+                start.defaultColor = start.tail.color = readColor(toLowerAscii(sceneName_) + ":" + std::to_string(at));
+        }
+        MessageText msg = parseMessage(raw, line.utf8, samePage ? &w.text : &start, textStyles_);
         // A name that comes after the message's leading codes is still that paragraph's: the engine
         // adds it to the page's name column as it comes (cs2.exe 0x69dc70), after the run's breaks.
         bool lateName = samePage && w.novel && haveName_ && !w.novelLines.empty();

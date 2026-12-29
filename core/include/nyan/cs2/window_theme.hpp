@@ -21,7 +21,9 @@ struct IRect {
 struct WindowLayout {
     std::string image;            // window image, e.g. "sys_mwnd"
     std::string script;           // window FE script without extension (empty: not loadable, no window)
-    std::string images[3];        // img00..img02 without extension ($str900..$str902 in the script)
+    std::string images[3];        // img00..img02 without extension
+    std::string imageNames[3];    // the same as the XML has them, what $str900..$str902 hold: a script compares one
+                                  // with a full file name (sengokux.exe's game: which of its two looks it has)
     std::string logScript;        // message log screen script (<log>), images in $str910..$str912
     std::string logImages[3];
     std::string selectScript;     // choice screen script (<fselect>), images in $str920..$str923
@@ -114,6 +116,8 @@ std::string decodeFes(ByteSpan file);
 Bytes unpackFes(ByteSpan file);
 
 // Loads the message window theme (meswnd*.xml) for a game with the given virtual screen size.
-WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32_t screenHeight);
+// file: the theme's XML (adv.xml's sysstr/wndtheme names the string variable that holds it); without one, or
+// when it is no theme, the first XML that is.
+WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32_t screenHeight, const std::string& file = {});
 
 }  // namespace nyan::cs2

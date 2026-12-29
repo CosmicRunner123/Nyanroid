@@ -483,11 +483,12 @@ std::string decodeFes(ByteSpan file) {
     return out;
 }
 
-WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32_t screenHeight) {
+WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32_t screenHeight, const std::string& file) {
     WindowTheme theme;
     // The theme file is selected by the engine flow (sysstr/wndtheme). Rather than depend on a
     // per-game name, use the XML asset that has theme structure: <style><mes><script>...</script>.
     std::vector<std::string> candidates;
+    if (!file.empty()) candidates.push_back(file);
     for (const auto& archive : assets.archives()) {
         for (const auto& entry : archive->entries()) {
             if (AssetIndex::hasExtension(entry.name, ".xml")) candidates.push_back(entry.name);
@@ -510,7 +511,8 @@ WindowTheme loadWindowTheme(const AssetIndex& assets, int32_t screenWidth, int32
                 for (size_t i = 0; i < images.size(); ++i) images[i] = mes->value("img0" + std::to_string(i)).value_or("");
                 if (auto L = buildLayout(assets, mes->value("script").value_or(""), images, screenWidth, screenHeight)) {
                     for (int i = 0; i < 3; ++i) {
-                        L->images[i] = stripExt(mes->value("img0" + std::to_string(i)).value_or(""));
+                        L->imageNames[i] = images[static_cast<size_t>(i)];
+                        L->images[i] = stripExt(L->imageNames[i]);
                     }
                     // The style's message log screen: its script and images ($str910.. in the script).
                     if (const XmlNode* log = style->child("log")) {

@@ -596,6 +596,9 @@ private:
     // Whether the config lets voice `voice` be heard (sscript's mute test: Yukikoi 0xa7ae0 / 0xc2d8b).
     bool voiceAudible(const std::string& voice);
     void loadNameTable();
+    int32_t themeStr_ = -1;                   // sysstr/wndtheme: the string variable with the theme's file
+    std::string themeFile_;                   // the one loaded (empty: the first)
+    void syncTheme();
     uint32_t readColor_ = 0xFFB0E2FF;         // startup.xml GAME/read/color, as ARGB
     bool readEnabled_ = false;                // GAME/read/enable: enable_readcol's starting value
     bool readSelEnabled_ = false;             // GAME/readsel/enable: enable_readselcol's starting value

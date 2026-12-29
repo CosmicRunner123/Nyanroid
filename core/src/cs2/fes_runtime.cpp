@@ -527,6 +527,14 @@ std::string FesInstance::fontOf(const Object& o) const {
 }
 
 std::string FesInstance::str(const std::string& token) const {
+    // A picture named through a variable with its extension (a window theme's `$str900`): pictures go by
+    // their names without it here. Only a `strcmp` sees the whole name (wholeStr).
+    std::string out = wholeStr(token);
+    if (token.starts_with("$str") && out.size() > 4 && toLowerAscii(out.substr(out.size() - 4)) == ".hg3") out.resize(out.size() - 4);
+    return out;
+}
+
+std::string FesInstance::wholeStr(const std::string& token) const {
     // `$str50` -> string variable 50 (also `$str900:3`, whose ":3" the caller strips). Text after
     // the number is appended (`$str900_%LANG%` -> sys_meswnd_en), and language placeholders expand.
     // Every `$strN` in the text expands (saveload.fes: `str $str487$str481\_$str482`).
@@ -764,9 +772,9 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
             if (colon == std::string::npos) continue;
             if (const FrameInfo* f = frameInfo(str(v.substr(0, colon)), std::atoi(v.c_str() + colon + 1))) {
                 if (col == "POS2") {
-                    o.x = Tween::constant(f->x), o.y = Tween::constant(f->y);
                     o.pos2File = str(v.substr(0, colon));
                     o.pos2Id = std::atoi(v.c_str() + colon + 1);
+                    o.notedFile = o.pos2File, o.notedId = o.pos2Id;
                     if (o.type == "SLIDER" || o.type == "SCROLL" || o.type == "SCROLL2") o.width = f->w, o.height = f->h;  // the track
                 } else {
                     o.width = f->w, o.height = f->h;
@@ -961,6 +969,18 @@ bool FesInstance::animating(uint64_t at) const {
     return false;
 }
 
+void FesInstance::syncPos2() {
+    // POS2 and `pos2` only note the frame (sengokux.exe 0x5e0b50 -> 0x5bc360 / 0x5c1380 / 0x5c3a20; the
+    // same in grisaia.exe 0x5eb710, Nekopara's cs2.exe 0x7750f0 and YukikoiMelt.exe 0x6d3df0). The
+    // object's sync, after the statements or at a `decode`, sets the position from it once (0x517712,
+    // 0x51d4f7): over a `pos` given in between, and a `getpos` before it reads the old one.
+    for (Object& o : objects_) {
+        if (o.notedId < 0) continue;
+        if (const FrameInfo* f = frameInfo(o.notedFile, o.notedId)) o.x = Tween::constant(f->x), o.y = Tween::constant(f->y);
+        o.notedId = -1;
+    }
+}
+
 void FesInstance::tick(uint64_t frame) {
     frame_ = frame;
     if (!frameBase_) frameBase_ = frame - 1;
@@ -970,6 +990,7 @@ void FesInstance::tick(uint64_t frame) {
         FesInstance& fes;
         ~InTick() {
             fes.inTick_ = false;
+            if (!fes.asleep_) fes.syncPos2();
             if (!fes.asleep_ && !fes.spriteTwins_.empty()) fes.syncSprites();
         }
     } inTick{*this};
@@ -1326,9 +1347,11 @@ bool FesInstance::execute(const FesScript::Statement& st) {
     }
     if (k == "decode" || k == "force_redraw" || k == "restoremove" || k == "lockactive" || k == "config_open" ||
         k == "btnsimulate") {
-        // Nothing to do here (cs2.exe, the FE task's messages in 0x629840):
+        // Nothing more to do here (cs2.exe, the FE task's messages in 0x629840):
         // - `decode` (message 23) syncs and decodes every object at once; `force_redraw` (+0x824)
-        //   flushes the drawing after an engine call-back (0x62cd76). Both happen every frame here.
+        //   flushes the drawing after an engine call-back (0x62cd76). Both happen every frame here,
+        //   but a noted position counts from the `decode` on.
+        if (k == "decode") syncPos2();
         // - `restoremove` (message 10) moves the mouse cursor back, only with the auto-move
         //   setting (desktop pointer warping).
         // - `lockactive <n>` (message 22, +0x4a0) keeps the focused object after the pointer
@@ -1919,7 +1942,7 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         // Amakano 2, Cyanotype, Yukikoi, LSG) hold them as UTF-8, scene lines included (Happiness 2
         // cs2.exe 0x639740 converts every command line, 0x5ae5c0). The same characters in the two
         // encodings are the same text: a script's UTF-8 names match a scene's Shift-JIS ones.
-        const std::string a = str(t[2]), b = t.size() > 3 ? str(t[3]) : std::string();
+        const std::string a = wholeStr(t[2]), b = t.size() > 3 ? wholeStr(t[3]) : std::string();
         int c = a.compare(b);
         if (c != 0) {
             auto chars = [](const std::string& v) { return isValidUtf8(v) ? v : sjisToUtf8(v); };
@@ -2673,7 +2696,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             }
         }
     } else if (m == "pos2" && args.size() >= 2) {
-        if (const FrameInfo* f = frameInfo(str(args[0]), arg(1))) o.x = Tween::constant(f->x), o.y = Tween::constant(f->y);
+        o.notedFile = str(args[0]), o.notedId = arg(1);
     } else if (m == "load" && (o.type == "IMAGE" || o.type == "BUTTON" || o.type == "PANEL" || o.type == "SAVEPANEL" ||
                                 o.type == "IMGWND")) {
         // `load [file [id]]` (cs2.exe 0x76bae0): the file (none: emptied) and the index, 0 when not

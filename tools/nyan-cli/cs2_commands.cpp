@@ -1425,7 +1425,7 @@ int cmdTheme(const std::string& dir) {
         // The window script started with the theme images in $str900.. and no MES_POS (the engine sends
         // one, Game::placeWindowLayouts): where it puts its planes by itself.
         if (L.script.empty()) continue;
-        for (int i = 0; i < 3; ++i) game.vars().setStr(900 + i, L.images[i]);
+        for (int i = 0; i < 3; ++i) game.vars().setStr(900 + i, L.imageNames[i]);
         auto fes = FesInstance::load(game.assets(), game.vars(), L.script, 0, &game.config_store(), nullptr);
         if (!fes) continue;
         uint64_t f = 0;

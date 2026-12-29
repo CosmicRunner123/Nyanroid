@@ -488,6 +488,9 @@ public:
     // Whether a style's novel text object breaks its lines at `\r` (an NVSTRING8); unset: it does.
     std::function<bool(const std::string& style)> novelReturnBreaks;
     void setLogEscapes(bool on) { logEscapes_ = on; }  // GAME/log/escape
+    // The colour (ARGB) a message starts in because it was read before, 0 for the window's own; the key is the one
+    // messageKey() gives while the message waits.
+    std::function<uint32_t(const std::string& key)> readColor;
     // The message waiting for input: its scene and line (read-text tracking). Empty when not waiting.
     std::string messageKey() const;
     // Waiting at a novel page break (a `Page` line) rather than an input line: sscript tells the

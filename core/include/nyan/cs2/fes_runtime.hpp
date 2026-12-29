@@ -250,6 +250,9 @@ public:
         bool originPlane = false;  // no PL: drawn in the plane over video memory's origin
         std::string parent;  // PARENT: container this container is attached to
         Tween x, y;          // POS
+        // POS2 or `pos2`: the frame whose position the object takes at its next sync (syncPos2).
+        std::string notedFile;
+        int32_t notedId = -1;  // -1: nothing noted
         int32_t baseX = 0, baseY = 0;
         bool baseSet = false;  // BASE or `base` has set it
         bool baseSinceLoad = false;  // `base` came after the image's last `load` (BTYPE 1 keeps it)
@@ -709,6 +712,8 @@ private:
     int32_t numAt(const std::string& expr, int32_t current);
     float percent(const std::string& expr, float current);
     std::string str(const std::string& token) const;
+    std::string wholeStr(const std::string& token) const;
+    void syncPos2();
 
     struct Affine {
         float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;  // x' = a*x + c*y + tx, y' = b*x + d*y + ty

@@ -4310,6 +4310,30 @@ void testVoicesAndShake() {
         {
             // A return to an entry several steps grew: it is its first step's again, and they add to it
             // as they did, its text with its codes too.
+            // A message read before starts in the read colour, each message on a page in its own.
+            {
+                VarStore vars2;
+                ScenePlayer q(assets, vars2);
+                std::vector<std::string> asked;
+                q.readColor = [&](const std::string& key) {
+                    asked.push_back(key);
+                    return key == "jo:1" || key == "jo:7" ? 0xFF66DDFFu : 0u;
+                };
+                q.start("jo");
+                q.tick();
+                CHECK_EQ(q.messageKey(), std::string("jo:1"));
+                const auto colours = [&] {
+                    std::string out;
+                    for (const auto& sp : q.stage().window.text.spans) out += sp.text + (sp.color == 0xFF66DDFFu ? "+ " : sp.color ? "? " : "- ");
+                    return out;
+                };
+                CHECK_EQ(colours(), std::string("One+ "));
+                for (const char* want : {"One+ Two- ", "One+ Two- Three- ", "Four+ "}) {
+                    q.revealAll(), q.advance(), q.tick();
+                    CHECK_EQ(colours(), std::string(want));
+                }
+                CHECK_EQ(asked.size(), size_t{4});
+            }
             for (int seen : {2, 3}) {
                 VarStore vars2;
                 ScenePlayer q(assets, vars2);
@@ -6499,11 +6523,47 @@ void testWindowThemeMissingParts() {
                       "<scriptless><mes><script>lost.fes</script><img00>full.hg3</img00></mes></scriptless>"
                       "<textless><mes><script>bare.fes</script><img00>full.hg3</img00></mes></textless>"
                       "</document>"},
+        // A picture named through a variable with its extension: found as without, whole to a `strcmp`.
+        {"named.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT SIZE2 PRI DISP\npl $str900:1 10 1\n"
+                              "#START\nstrcmp 10 $str900 full.hg3\nstrcmp 11 $str900 full\npl getsize 12 13\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+        {"noted.fes", fesFile("#DEFINE\nPLANE pl\nPLANE q\n#OBJECT SIZE2 POS2 PRI DISP\npl full:1 full:2 10 1\nq full:1 full:2 11 1\n"
+                              "#START\nq getpos 20 21\npl pos 7 7\ndecode\npl getpos 22 23\npl pos 9 9\nq pos 3 3\nnext WAIT\n#WAIT\n"
+                              "pl getpos 24 25\n#END\n")},
+        {"theme2.xml", "<document><plain><mes><script>wnd.fes</script><img00>tiny.hg3</img00><img01>base</img01></mes></plain></document>"},
     });
     {
         nyan::DirectoryGameFolder folder(dir.string());
         const auto assets = AssetIndex::load(folder);
         const WindowTheme theme = loadWindowTheme(assets, 1280, 720);
+        {
+            VarStore vars;
+            vars.setStr(900, "full.hg3");
+            auto fes = FesInstance::load(assets, vars, "named", 0, nullptr, nullptr);
+            CHECK_EQ(fes != nullptr, true);
+            for (uint64_t f = 1; fes && f < 5; ++f) fes->tick(f);
+            CHECK_EQ(vars.get(10), 0);
+            CHECK_EQ(vars.get(11) != 0, true);
+            CHECK_EQ(vars.get(12), 800);
+            CHECK_EQ(vars.get(13), 120);
+        }
+        {
+            // A noted POS2 counts from the `decode`: over the `pos` before it, not the one after.
+            VarStore vars;
+            for (int i = 20; i < 26; ++i) vars.set(i, -1);
+            auto fes = FesInstance::load(assets, vars, "noted", 0, nullptr, nullptr);
+            CHECK_EQ(fes != nullptr, true);
+            for (uint64_t f = 1; fes && f < 5; ++f) fes->tick(f);
+            const int want[6] = {0, 0, 300, 520, 9, 9};
+            for (int i = 0; i < 6; ++i) CHECK_EQ(vars.get(20 + i), want[i]);
+        }
+        // The theme asked for by name, the first one without; what a script gets keeps the name as written.
+        for (const auto& [file, name] : std::map<std::string, std::string>{{"", "full.hg3"}, {"theme2.xml", "tiny.hg3"}, {"theme.xml", "full.hg3"}, {"none.xml", "full.hg3"}, {"wnd.fes", "full.hg3"}}) {
+            const WindowTheme named = loadWindowTheme(assets, 1280, 720, file);
+            const WindowLayout* p = named.find("plain");
+            CHECK_EQ(p ? p->imageNames[0] : "", name);
+            CHECK_EQ(p ? p->images[0] : "", name.substr(0, 4));
+            CHECK_EQ(p ? p->imageNames[1] : "", std::string(name == "tiny.hg3" ? "base" : ""));
+        }
         const WindowLayout* plain = theme.find("plain");
         CHECK_EQ(plain != nullptr, true);
         if (plain) {

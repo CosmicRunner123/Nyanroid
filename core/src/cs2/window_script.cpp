@@ -28,7 +28,7 @@ void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t
         scrollSpeed_ = INT32_MIN;
         if (L && !L->script.empty()) {
             // The theme's images are passed to the script in $str900.. before it starts.
-            for (int i = 0; i < 3; ++i) vars_.setStr(900 + i, L->images[i]);
+            for (int i = 0; i < 3; ++i) vars_.setStr(900 + i, L->imageNames[i]);
             instance_ = FesInstance::load(assets_, vars_, L->script, frame, &config_, host_);
             if (instance_) {
                 // The renderer lays out the message, the speaker and the sub text (the engine's

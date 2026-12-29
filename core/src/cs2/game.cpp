@@ -116,6 +116,12 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         const WindowLayout* L = theme_.find(style);
         return L && L->returnBreaks;
     };
+    // sscript puts `\cd<n>;\c<n>;` before the text of a message read before while `enable_readcol` is on, and a
+    // bare `\cd` before a new one (every sscript has it: sengokux.exe's 0x010f33 / 0x012539, Fruit's 0x00f6fa,
+    // Cyanotype's 0x01296f), whatever the window's script does with MES_SETNAMECOLOR.
+    player_.readColor = [this](const std::string& key) {
+        return conf("enable_readcol", 0) != 0 && isRead(key) ? readColor_ | 0xFF000000u : 0u;
+    };
     player_.skipTest = [this] {
         return (skipMode_ && skipModeCounts(autoMode_)) || (forceSkipKey_ && forceSkipCounts(autoMode_));
     };
@@ -257,7 +263,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         engineConfig_["lang_text_sub"] = -1;
     }
     applyLanguage();  // loads the window theme in the game's language
-    if (languages_.empty()) theme_ = loadWindowTheme(assets_, config_.width, config_.height);
+    if (languages_.empty()) theme_ = loadWindowTheme(assets_, config_.width, config_.height, themeFile_);
     placeWindowLayouts();
     window_ = std::make_unique<WindowScript>(assets_, vars_, theme_, engineConfig_, this);
     window_->log = [this](const std::string& m) {
@@ -272,6 +278,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         if (const XmlNode* doc = root->child("document")) {
             bootFlag_ = doc->intValue("sysflag/boot", bootFlag_);
             bootString_ = doc->intValue("sysstr/boot", bootString_);
+            themeStr_ = doc->intValue("sysstr/wndtheme", themeStr_);
             player_.setKaisouBase(doc->intValue("sysflag/kaisou", 900));
             chvolFlag_ = doc->intValue("sysflag/chvol", chvolFlag_);
             movieVolFlag_ = doc->intValue("sysflag/movie_vol", movieVolFlag_);
@@ -369,6 +376,18 @@ void Game::loadEngineVersion() {
     }
 }
 
+void Game::syncTheme() {
+    // The theme's file is the string variable adv.xml's sysstr/wndtheme names. sscript loads it with
+    // `config.int/%s` (sengokux.exe's 0x0045dc) as the story starts and at a load, and on the way back from
+    // the settings if the name is another by then (0x0cdd3a). A game that never sets it has one theme.
+    if (themeStr_ < 0) return;
+    const std::string& name = vars_.str(themeStr_);
+    if (name == themeFile_ || name.empty() || !assets_.find(name)) return;
+    themeFile_ = name;
+    theme_ = loadWindowTheme(assets_, config_.width, config_.height, themeFile_);
+    placeWindowLayouts();
+}
+
 void Game::placeWindowLayouts() {
     // The engine draws the message window where its script puts the window plane. sscript tells a
     // new window where it goes before the script starts (0x0038b3): with MES_POS when it has a
@@ -383,7 +402,7 @@ void Game::placeWindowLayouts() {
     // runner starts it (MES_POS, then START), and the layout, worked out with the window image at
     // the screen's bottom, moves to where the plane ends up.
     auto loadScript = [&](const WindowLayout& L, VarStore& vars, FesInstance::Config& config) {
-        for (int i = 0; i < 3; ++i) vars.setStr(900 + i, L.images[i]);
+        for (int i = 0; i < 3; ++i) vars.setStr(900 + i, L.imageNames[i]);
         return FesInstance::load(assets_, vars, L.script, 0, &config, nullptr);
     };
     std::optional<std::pair<int32_t, int32_t>> saved;
@@ -992,7 +1011,7 @@ void Game::applyLanguage() {
     assets_.setPlaceholder("LANG_M", main);
     loadDictionary();
     // Window images can be per language (`sys_meswnd_%LANG%`): measure the layout in this one.
-    theme_ = loadWindowTheme(assets_, config_.width, config_.height);
+    theme_ = loadWindowTheme(assets_, config_.width, config_.height, themeFile_);
 
     loadTextIds();
     // The title's `$8000-0001$` names a string of the language's table (language_en.txt: the id on
@@ -2958,6 +2977,7 @@ void Game::tick() {
         window_->setSuppressed(false);
     }
     if (sceneRunning_) {
+        if (menuStep_ != MenuStep::Open) syncTheme();
         for (const auto& label : player_.takeWindowCalls()) window_->callLabel(label);
         window_->update(w, waiting, player_.frame(), player_.waitingAtPage());
         if (window_->takeTextSkip()) {  // the window script's `str skip`
