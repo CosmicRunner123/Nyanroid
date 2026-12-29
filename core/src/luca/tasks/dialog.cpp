@@ -1070,11 +1070,11 @@ void Dialog::drawButton(Item& item, Cursor& cursor) {
             }
         } else {
             const int h = static_cast<int>(item.height) - 8;
-            if (on) {
+            // LUNARiA.exe 0x1402f3df2: the button itself stands under the glow, too, which goes down to nothing.
+            parts.windowFrame(picture, kLunariaButton, 0, x, y + 4, w, h, alpha);
+            if (on) {  // 0x1402f3e4a, 0x1402f3e6e
                 parts.windowFrame(picture, kLunariaGlow, 0, x, y + 4, w, h, list.glow(cursor) * alpha / 0xff);
                 parts.windowFrame(picture, kLunariaOver, 0, x, y + 4, w, h, alpha);
-            } else {
-                parts.windowFrame(picture, kLunariaButton, 0, x, y + 4, w, h, alpha);
             }
         }
     }
