@@ -34,6 +34,8 @@ public:
     // Runs a command the machine has no code for (all but 0-25, 28-35, 125 and 126; also EQUV and the game's own
     // ones). Its operands wait in vm.operands(). To wait it calls vm.repeat().
     virtual void command(ScriptVm& /*vm*/) {}
+    // The same for the commands of a game that work in every context, so also where somebody looks ahead. False: it is none.
+    virtual bool commandAnywhere(ScriptVm& /*vm*/) { return false; }
     // JUMPPOINT in the main context, its operand unread: takes note of the place for the way back, or, while a jump runs
     // through the script, ends the jump here (then it calls vm.repeat()). Kanon.exe in 0x14018b810, case 24.
     virtual void jumpPoint(ScriptVm& /*vm*/) {}

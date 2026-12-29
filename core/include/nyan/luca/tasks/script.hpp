@@ -345,6 +345,7 @@ public:
     // The rest of 0x14018de40 / 0x1401ee3f0 (U 0x140189c80, A 0x14018f3b0): the game's own commands first, then the switch over 26
     // to 134. Every command but SE clears SoundRecords::picked.
     void command(ScriptVm& vm) override;
+    bool commandAnywhere(ScriptVm& vm) override;  // commands_litbus.cpp
     // 0x14018b810 / 0x1401ec030, cases 24, 25 and 28; the start of 0x14018de40 for the END in a jump.
     void jumpPoint(ScriptVm& vm) override;
     bool atEnd(ScriptVm& vm) override;

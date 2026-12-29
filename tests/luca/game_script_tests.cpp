@@ -123,7 +123,7 @@ void stopTests(LucaGame which) {
 
 // LITBUS_WIN32.exe's own: what comes right behind a sound decides whether the script goes on in the same frame, and the machine's own
 // commands count (0x48d1a8, 0x48d74d, but not behind the music, 0x48cdff); the sixth number of SCALECOSSIN is the size of a quake in
-// hundredths (0x48b7f1); a look for voices ends at a BATTLE (0x5173f6).
+// hundredths (0x48b7f1); a look for voices ends at a BATTLE (0x5173f6), and any look runs GMFUNC.
 void earlyCommandTests() {
     {
         Scene s(LucaGame::LittleBusters);
@@ -177,6 +177,23 @@ void earlyCommandTests() {
         s.play->frames(30);
         s.play->eachFrame = nullptr;
         CHECK(!s.engine().loader->loaded(luca::FileKind::Voices, 7));
+    }
+    {
+        // 0x4894a0 asks 0x515190 first: a look ahead reckons the match itself, in its own variables.
+        Scene s(LucaGame::LittleBusters);
+        s.code.set(365, 1);
+        s.code.set(6229, 77);
+        s.code.message("Before.");
+        s.code.add(Op::GMFUNC, Out().i16(27));
+        s.code.message("After.");
+        s.begin();
+        CHECK(s.play->messageShown());
+        luca::Context look = luca::Context::light(s.context());
+        look.fetch();
+        CHECK(static_cast<Op>(look.command()) == Op::GMFUNC);
+        CHECK(look.runOwn());
+        CHECK(look.read(6229) == 0 || look.read(6229) == 1);
+        CHECK_EQ(s.context().read(6229), 77);
     }
 }
 
