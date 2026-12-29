@@ -432,7 +432,9 @@ void Script::main() {
             app.whiteOver().look(engine_.motion, engine_.motionRules);
             if (app.whiteOver().state != Fader<int>::Off && app.whiteOver().value() != 0) picture = kWhite;
         }
-        screen.showPicture(picture, 0);
+        // CARTAGRA.exe asks for no picture at all when neither cover is up and the start colour is 0 (0x14025d1a3); the others always
+        // ask (Kanon.exe 0x1401edcf0 is called with the 0).
+        if (picture != 0 || !rules().colour0RaisesNoCover) screen.showPicture(picture, 0);
         if (startColour == kWhite) c.records.picture(0, 0).picture = kWhite;
         coverOff(app.blackOver());
         coverOff(app.whiteOver());
