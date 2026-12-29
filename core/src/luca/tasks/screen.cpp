@@ -106,7 +106,8 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.listed = {1, 2, 3, 4, 5, 6};
             rules.aboveIsGroup = true;
             rules.layerScaleWaits = rules.filmsGoOnByVariable = rules.endsSnow = true;
-            rules.oldMovesBySecondVariable = true;  // screen_draw.cpp
+            // Data: 0x140237980 has 204 bytes like Kanon.exe's, LUNARiA.exe's and AIR.exe's, CARTAGRA.exe's 232.
+            rules.oldMovesBySecondVariable = false;
             rules.layerMoveKeptByBit = true;        // screen_requests.cpp
             rules.keepsSepia = false;
             rules.optionalPicture = -1;

@@ -135,6 +135,7 @@ ScriptRules scriptRulesFor(LucaGame game) {
         case LucaGame::Loopers: {  // guess: not checked in LOOPERS.exe
             ScriptRules r = lunariaScript();
             r.recordsNoPicture = 0;  // its pictures have other ids
+            r.jumpEndsWaits = false;  // Data: 0x1401b6820 has 731 bytes like the other three, LUNARiA.exe's with it 755
             return r;
         }
         case LucaGame::LittleBusters: return littleBustersScript();

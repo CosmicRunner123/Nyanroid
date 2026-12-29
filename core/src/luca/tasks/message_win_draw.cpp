@@ -101,14 +101,16 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.scrollWaitsForTyping = true;
         rules.jumpNotesUnread = true;
         rules.jumpEndsSkipping = true;
-        rules.jumpHasOwnText = true;
+        // Data: SummerPocketsRB.exe 0x140220910 has 454 bytes, Kanon.exe's 507, CARTAGRA.exe's with that question 1309.
+        rules.jumpHasOwnText = game == LucaGame::Cartagra;
         rules.menusByVariables = true;
         rules.runModesKnowWaits = true;
         rules.menusWithoutMessage = true;
         rules.endNeedsWait = true;
         rules.musicEndsLook = true;
         rules.typingSpeedUnset = true;
-        rules.savingNeedsRest = true;
+        // Data: SummerPocketsRB.exe 0x140218dd0 has 515 bytes like the other three, CARTAGRA.exe's 632.
+        rules.savingNeedsRest = game == LucaGame::Cartagra;
         rules.typingSpeedFromZero = true;
         rules.languageRestartsPages = true;
         rules.fastestSkipByPages = true;

@@ -240,13 +240,15 @@ GuideStyle guideStyleFor(LucaGame game) {
 GuideRules guideRulesFor(LucaGame game) {
     GuideRules r;
     switch (game) {
+        // Data: SummerPocketsRB.exe's functions are as long as CARTAGRA.exe's: 0x14026ac70 364 bytes (the others 347 to 374) and
+        // 0x140131490 2992 (CARTAGRA.exe 2993, the others 2613 to 2632).
+        case LucaGame::SummerPocketsRB:
         case LucaGame::Cartagra:
             r.zeroDelayIsLong = r.heavyRight = r.padWidthCounts = true;
             r.padDropsAt1920 = 1;
             break;
         case LucaGame::Kanon: r.laterFunctionKeys = true; break;
-        // (guess: as the other three; not checked in SummerPocketsRB.exe and LOOPERS.exe)
-        case LucaGame::SummerPocketsRB:
+        // (guess: as the other three; not checked in LOOPERS.exe. Data: 0x1400a05c0 has 2609 bytes, theirs 2613 to 2632, CARTAGRA.exe's 2993)
         case LucaGame::Loopers:
         case LucaGame::Air:
         case LucaGame::Lunaria:
