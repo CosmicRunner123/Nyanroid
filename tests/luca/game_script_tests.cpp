@@ -483,6 +483,41 @@ void textOfCallerTests(LucaGame which) {
     CHECK(play.noFaults("a text of the calling script"));
 }
 
+// The middle a picture was scaled around isn't the next picture's, neither in the record nor on the screen a save brings back:
+// LUNARiA.exe 0x140192ac0, CARTAGRA.exe 0x1401f7730. The other exes keep none in the record.
+void scaleCentreTests(LucaGame which) {
+    if (which != LucaGame::Lunaria && which != LucaGame::Cartagra) return;
+    Scene s(which);
+    const auto scale = [&](float size, int x, int y) {
+        s.code.add(Op::SCALE, Out().u8(0).u8(0).i16(0).f32(size).f32(size).u8(0).u8(0).i16(x).i16(y).i16(0).u8(0).u8(0).u8(0));
+    };
+    s.code.picture(0, 0, 700);
+    scale(1.25f, 60, 40);
+    s.code.draw(0);
+    s.code.message("Around a place of its own.");
+    s.code.picture(0, 0, 701);
+    scale(1.5f, 0, 0);
+    s.code.draw(0);
+    s.code.message("Around its middle.");
+    s.begin();
+    const auto record = [&]() -> luca::PictureRecord& { return s.context().records.picture(0, 0); };
+    CHECK(s.play->messageShown());
+    CHECK_EQ(int{record().scaleCentreX}, 60);
+    CHECK_EQ(int{record().scaleCentreY}, 40);
+    CHECK(s.play->goOn());
+    for (int round = 0; round < 2; ++round) {
+        CHECK_EQ(record().scaleX, 1.5f);
+        CHECK_EQ(int{record().scaleCentreX}, 0);
+        CHECK_EQ(int{record().scaleCentreY}, 0);
+        const luca::Zoom& zoom = s.engine().screen().picture(0, 0).scale;
+        CHECK_EQ(zoom.now.x, 1.5f);
+        CHECK_EQ(zoom.now.centreX, 0.0f);
+        CHECK_EQ(zoom.now.centreY, 0.0f);
+        if (round == 0) CHECK(s.play->quickSave() && s.play->quickLoad());
+    }
+    CHECK(s.play->noFaults("the centre of a scale"));
+}
+
 }  // namespace
 
 void gameScriptTests() {
@@ -501,6 +536,7 @@ void gameScriptTests() {
         sceneOverFilmTests(which);
         lastInputTests(which);
         textOfCallerTests(which);
+        scaleCentreTests(which);
     }
 }
 
