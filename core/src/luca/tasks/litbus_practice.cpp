@@ -202,9 +202,9 @@ void LitbusPractice::onStart() {
     step_ = 0;
     state_ = kPlay;
     closing_ = 0;
+    shown_ = {};  // the last practice's pictures went with its list (the exe's are the task's own, 0x5956c0 doesn't touch them)
     pause(false);
     loops_ = {};
-    shown_ = {};
     shade_.put(0);
     black_.put(255);
     script().marks.windowBusy = 1;
