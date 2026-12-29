@@ -628,6 +628,30 @@ void loaderTests() {
     twice.textureGone(kFirstPicture);
     twice.finish();
     CHECK(!twice.loaded(FileKind::Images, kFirstPicture));
+
+    // With the room full when it is read again it waits as it is stored, and is decoded as soon as there is room.
+    Loader reused(b.services, {.threads = 2, .pictureBytes = 4 * one});
+    for (const int i : {0, 1, 0}) reused.queue(FileKind::Images, kFirstPicture + i);
+    reused.finish();
+    reused.opened(FileKind::Images, kFirstPicture);
+    for (int i = 10; i < 18; ++i) {
+        CHECK(reused.request(FileKind::Images, kFirstPicture + i));
+        reused.finish();
+        reused.keep(FileKind::Images, kFirstPicture + i);
+    }
+    reused.forget(FileKind::Images, kFirstPicture);
+    reused.textureGone(kFirstPicture);
+    reused.finish();
+    const auto decoded = [&] {
+        const std::string list = reused.list();
+        const size_t at = list.find("file 1:" + std::to_string(kFirstPicture) + " ");
+        return at != std::string::npos && list.substr(at, list.find('\n', at) - at).find(" decoded") != std::string::npos;
+    };
+    CHECK(reused.loaded(FileKind::Images, kFirstPicture) && !decoded());
+    for (int i = 10; i < 18; ++i) reused.opened(FileKind::Images, kFirstPicture + i), reused.release(FileKind::Images, kFirstPicture + i);
+    reused.opened(FileKind::Images, kFirstPicture + 1);
+    for (int i = 0; i < 4; ++i) reused.finish(), reused.frame();
+    CHECK(decoded());
 }
 
 // Pictures are made in the renderer before they are opened, a piece in each frame.

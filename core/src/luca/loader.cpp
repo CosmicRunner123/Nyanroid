@@ -131,7 +131,9 @@ void Loader::work() {
         std::shared_ptr<const LoadedFile> file = make(key, decode);
         hold.lock();
         finishedBytes_ += file->bytes();
-        finished_.push_back({key, std::move(file), further, 0});
+        // One the story uses again (textureGone()) that found no room waits packed as well, and decodeFurther() has it decoded
+        // once there is some; accept() knows by its rank whether a task has asked for it.
+        finished_.push_back({key, std::move(file), further || !decode, 0});
         reading_.erase(std::find(reading_.begin(), reading_.end(), key));
         if (further) readingFurther_.erase(std::find(readingFurther_.begin(), readingFurther_.end(), key));
         done_.notify_all();
