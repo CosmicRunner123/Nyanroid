@@ -13,7 +13,8 @@
 namespace nyan::luca {
 
 void LitbusBattle::draw(DrawStep step) {
-    if (engine_.images->lookingAtCg || !shows_) return;
+    // Under a page that covers it nothing is drawn: [0xee00e2], 0x5750dd, 0x5753e0.
+    if (engine_.images->lookingAtCg || engine_.images->framesStandStill || !shows_) return;
     if (step == DrawStep::Scene) {
         drawBars();
         lettersRun();
