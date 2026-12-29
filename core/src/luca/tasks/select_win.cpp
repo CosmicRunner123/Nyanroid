@@ -216,6 +216,9 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.mouseFollows = 1;
         rules.skipMode = game == LucaGame::Loopers ? SelectWinRules::SkipMode::NotHere : SelectWinRules::SkipMode::ReadAnswer;
         rules.questionEndsSkipMode = false;
+        // Data: slot 3, which begins with the mouse in the others, is 317 bytes long in Kanon.exe, AIR.exe, CARTAGRA.exe and SummerPocketsRB.exe
+        // (0x140260a70), 190 in LUNARiA.exe, 129 in LOOPERS.exe (0x1401c2360): too short for it.
+        rules.placedForMouse = game != LucaGame::Loopers;
         if (game == LucaGame::SummerPocketsRB) {
             rules.look = SelectWinRules::Look::Plate;
             rules.barPicture = 64311;  // Data: it bears the name that Kanon.exe's and CARTAGRA.exe's pictures for this have

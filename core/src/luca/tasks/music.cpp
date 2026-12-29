@@ -202,7 +202,8 @@ MusicRules musicRulesFor(LucaGame game) {
                 rules.listY = 220;
                 rules.turnY = 385;
                 rules.pageMarks = rules.languageKey = true;
-                rules.textColour = rules.unheardColour = 0;
+                rules.textColour = 0xffffffff;  // Data: 0x1406dd170 for Kanon.exe's 0x140483980, though the titles are painted
+                rules.unheardColour = 0x50000000;
             }
             break;
     }

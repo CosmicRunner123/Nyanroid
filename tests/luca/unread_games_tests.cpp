@@ -34,6 +34,7 @@
 #include "nyan/luca/tasks/manual.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/text_tags.hpp"
+#include "nyan/luca/tasks/options_menu.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -50,6 +51,16 @@ void unreadGamesTests() {
             CHECK(places[i] >= 0 && places[i] != 31 && places[i] != 33 && places[i] != 99);
             CHECK(i == 0 || places[i - 1] < places[i]);
         }
+    }
+    // Both take the buttons that turn the options' pages from their own sheets: cells side by side that don't overlap, the pressed ones below.
+    for (const LucaGame game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        const OptionsMenuRules rules = optionsMenuRulesFor(game);
+        CHECK_EQ(rules.turnCut[0].x + rules.turnCut[0].w <= rules.turnCut[1].x, true);
+        CHECK(rules.turnCut[0].y + rules.turnCut[0].h <= rules.turnCutOver[0].y);
+        CHECK_EQ(rules.turnCutOver[1].x, rules.turnCut[1].x);
+        // The arrows of the two manuals are pictures of their own archives, not of the exes they are modelled on.
+        CHECK(manualRulesFor(game).arrows != manualRulesFor(LucaGame::Lunaria).arrows);
+        CHECK(manualRulesFor(game).arrows != 0);
     }
     CHECK(PlaceChoice::placesOf(-1).empty());
     CHECK(PlaceChoice::placesOf(PlaceChoice::kDays).empty());
