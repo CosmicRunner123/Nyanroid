@@ -101,7 +101,7 @@ public:
     bool onOpen() override;                             // 0x595f20
     bool onContinue() override;                         // 0x596980
     bool onClose() override;                            // 0x597ea0
-    void prepareDraw() override;
+    void pause(bool stands);
     void draw(DrawStep step) override;                  // 0x598be0
     void onEnd() override;                              // 0x59afc0
     bool rebuild() override { return false; }           // the plain one
@@ -136,7 +136,8 @@ private:
     void play(const practice::Sound& sound);
     practice::Input read();
     void takeHold();                                    // where a finger or the mouse has come down
-    int areaAt(float x, float y) const;                 // 0x4ff6f0
+    int buttonAt(float x, float y) const;               // 0x4ff6f0
+    int zoneAt(float x, float y) const;                 // the same with another list
     bool menuAsked();
     void menuOpens();
     void menuCloses(bool slides);
@@ -146,6 +147,7 @@ private:
     Image& openAt(int offset, int picture);
     void follow(int offset);                            // the picture of a slot, as Scene has it
     void drawSpeech();
+    void clearWords();
     static void wear(Image& image, const practice::Sprite& sprite, practice::Sprite& last);
 
     RandomGenerator random_, otherRandom_;              // +0x1ae0; the same of the object at 0x106cc30, which only counts
@@ -173,7 +175,7 @@ private:
     bool paused_ = false;                               // +0x9e8: its pictures stand still
     Fader<int> black_, shade_;                          // +0x1a10, +0x1a78
 
-    int zone_ = -1, touched_ = -1, letGo_ = -1;         // +0x1288, +0x128c, +0x12d4
+    int zone_ = -1, touched_ = -1, letGo_ = 0;          // +0x1288, +0x128c, +0x12d4
     int64_t steeredAt_ = 0;                             // +0x1280
     float holdX_ = 0, holdZ_ = 0, flingX_ = 0, flingZ_ = 0;  // +0x126c to +0x1278
 
@@ -186,7 +188,7 @@ private:
     bool byKeys_ = false;                               // +0x12c8
     bool snaps_ = false;                                // +0x5fc0
 
-    std::array<int, 256> loops_{};                      // +0x5ad0: channel + 1
+    std::array<int, 256> loops_{};                      // +0x5ad0: 1 and 2 on the channel before it, 0x594bd0
 };
 
 }  // namespace nyan::luca

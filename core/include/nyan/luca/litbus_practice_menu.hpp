@@ -37,6 +37,7 @@ public:
     Menu() = default;
 
     void reset();             // in 0x5956c0
+    void dim(const Field& field);  // in 0x5a6e80: 0x59bb50 marks the grey buttons with 4
     void open() { current = kEnd; }
 
     // From one button to the next that is there; `there` is 0x462880 of a button's picture.
@@ -52,7 +53,7 @@ public:
     // 0x59ab00: how strongly the lit half shines. `since`: 1/60 s since the cursor came, `left`: still to go when it was chosen.
     static int glow(int since, int left);
 
-    int current = -1;                   // +0x1290: -1 none
+    int current = 0;                    // +0x1290: -1 none
     bool second = false;                // +0x1294: the row it was in last
     std::array<int, 17> marks{};        // +0x5a58: 1 = the camera follows it
 

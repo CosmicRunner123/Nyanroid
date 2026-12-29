@@ -392,6 +392,33 @@ void lists() {
     CHECK_EQ(i.stateNow(), 5);
 }
 
+// LITBUS_WIN32.exe 0x458d23: while its task pauses, a picture's waits, move, cells and film stand still; its zoom goes on. The film's
+// next part is due as the pause ends (0x459469).
+void standingStill() {
+    static const std::array<Image::ListPart, 3> parts{{{}, {0, 0, 20, 30, 40, 50}, {0, 0, 21, 31, 41, 51}}};
+    static const std::array<Image::ListKey, 3> keys{{{0, 0, 0, 400, 255, 0}, {1, 0, 0, 400, 255, 0}, {-1, 0, 0, 20, 0, 1}}};
+    Stage s(ImageRules::littleBusters(), MotionRules::littleBusters());
+    Image& i = *s.image;
+    i.list.parts = parts.data(), i.list.firstPart = 1, i.list.next = keys.data(), i.list.until = s.services.motion.now;
+    s.step();
+    CHECK_EQ(i.sourceX, 20.0f);
+    i.standsStill = true;
+    for (int n = 0; n < 60; ++n) s.step();
+    CHECK_EQ(i.sourceX, 20.0f);
+    i.standsStill = false;
+    s.step();
+    CHECK_EQ(i.sourceX, 21.0f);  // at once, though its 0.4 s had only begun
+
+    Stage w(ImageRules::littleBusters(), MotionRules::littleBusters());
+    w.image->wait = 3.0f;
+    w.image->standsStill = true;
+    for (int n = 0; n < 9; ++n) w.step();
+    CHECK_EQ(w.image->wait, 3.0f);
+    w.image->standsStill = false;
+    w.step();
+    CHECK_EQ(w.image->wait, 2.0f);
+}
+
 void rows() {
     // A row of three pictures, two frames each, is counted also when none of them is there.
     Stage s;
@@ -479,6 +506,7 @@ void imageUpdateTests() {
     waiting();
     cells();
     lists();
+    standingStill();
     rows();
     early();
 }

@@ -10,7 +10,7 @@ namespace nyan::luca::practice {
 
 namespace {
 
-float whole(float value) { return static_cast<float>(static_cast<int>(value)); }
+float whole(float value) { return static_cast<float>(toInt(value)); }
 
 // ----------------------------------------------------------------------------------------------------------- CPTYAA (0x7aadb4)
 
@@ -203,7 +203,7 @@ float First::aimX() {
 }
 
 int First::speed() {
-    int value = static_cast<int>(((static_cast<float>(f.rand()) / 32767.0f) * 0.100000001f + 0.899999976f) * 400.0f);
+    int value = toInt(((static_cast<float>(f.rand()) / 32767.0f) * 0.100000001f + 0.899999976f) * 400.0f);
     if (f.ballKind == 7) {
         value = (value * 3) / 2;
     } else if (f.ballKind == 8) {
@@ -225,7 +225,7 @@ void First::throwIt() {
         const float x = aimX();
         const int fast = speed();
         const float time = 2000.0f / (static_cast<float>(fast) / 10.0f);
-        f.throwBall(a.at, x, -2000.0f, fast, static_cast<int>(time * 0.600000024f * 0.5f - 250.0f / time));
+        f.throwBall(a.at, x, -2000.0f, fast, toInt(time * 0.600000024f * 0.5f - 250.0f / time));
         f.sound(f.ballKind == 7 ? 8 : f.ballKind == 8 ? 9 : 6, 255);
         if (f.lesson == 6) f.sound(7, 255);
     }
@@ -283,7 +283,7 @@ void First::passes() {
         const float z = 2100.0f - whole(a.at.z + 0.0f), x = 0.0f - whole(a.at.x + 0.0f);
         const float far = static_cast<float>(std::sqrt(static_cast<double>(z * z + x * x)));
         const float climb = ((far - 240.0f) / 30.0f) * 1.20000005f * 0.5f * 10.0f;
-        throwHome({a.at.x + 0.0f, a.at.y + 200.0f, a.at.z + 0.0f}, 300, static_cast<int>(climb));
+        throwHome({a.at.x + 0.0f, a.at.y + 200.0f, a.at.z + 0.0f}, 300, toInt(climb));
         f.sound(6, 255);
     }
     if (++a.count == frames.length()) idle();
@@ -504,7 +504,7 @@ void Second::flees() {
     Figure& a = me();
     play(frames);
     if (a.count == 0) {
-        f.host.playAtOnce(0);
+        f.host.playAtOnce(0x314e0);  // 0x5b28d5
         f.score(1, 5);
         f.score(3, 5);
         f.score(5, 5);
@@ -527,7 +527,7 @@ void Second::flees() {
     int height = 0;
     if (width != 0.0f) {
         const float off = static_cast<float>(a.count - top / 2);
-        height = static_cast<int>(100.0f - ((off * off) / (width * width)) * 100.0f);
+        height = toInt(100.0f - ((off * off) / (width * width)) * 100.0f);
     }
     flyer.at.y = std::max(0.0f, static_cast<float>(height));
     ++a.count;
@@ -826,7 +826,7 @@ void Fourth::act() {
             ++a.count;
             a.busy = 0;
             break;
-        case 15: runHome(true, a.role == 0 ? 108 : 0); break;
+        case 15: runHome(true, a.role == 0 ? 108 : 0, false); break;  // 0x5b6970
         default: break;
     }
 }
@@ -853,7 +853,7 @@ void Fourth::slips() {
     a.at.x = static_cast<float>(std::min(a.count, frames.end(3)) * 3) + a.home.x;
     // two hops, the second lower
     const auto arch = [](float off, float half, float height) {
-        return half == 0.0f ? 0.0f : static_cast<float>(static_cast<int>(height - ((off * off) / (half * half)) * height));
+        return half == 0.0f ? 0.0f : static_cast<float>(toInt(height - ((off * off) / (half * half)) * height));
     };
     if (a.count < frames.end(1)) {
         const int half = frames.end(1) / 2;
@@ -885,7 +885,7 @@ void Fourth::slips() {
     right.at.z = a.at.z;
     const int middle = two.end(13) / 2;
     const float half = static_cast<float>(two.end(0) - middle), off = static_cast<float>(a.count - middle);
-    const int height = half == 0.0f ? 0 : static_cast<int>(400.0f - ((off * off) / (half * half)) * 400.0f);
+    const int height = half == 0.0f ? 0 : toInt(400.0f - ((off * off) / (half * half)) * 400.0f);
     right.at.y = std::max(100.0f, static_cast<float>(height + 400));
     ++a.count;
 }
@@ -922,7 +922,7 @@ void Fourth::leaps() {
     size_t index = 0;
     while (index < 4 && frames.end(index) <= a.count) ++index;
     a.index = static_cast<int>(index);
-    a.direction = viewDirection(a.goal.x - a.at.x, a.goal.z - a.at.z);
+    a.direction = viewDirection(a.goal.x - a.start.x, a.goal.z - a.start.z);  // 0x5b6168: from where it set out
     if (a.direction >= 0) picture(kPictures[index] + 4 * a.direction);
     walk(static_cast<float>(std::max(0, ((60 - a.count) * 10) / 60)));
     if (a.count == 0) f.say(31);

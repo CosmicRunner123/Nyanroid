@@ -1,6 +1,7 @@
 // The batting practice of Little Busters!: the field without its page. What stands here as numbers came out of LITBUS_WIN32.exe's own
 // functions, run beside these.
 
+#include <limits>
 #include <bit>
 
 #include "check.hpp"
@@ -19,6 +20,7 @@ struct Quiet : Host {
     int32_t values[0x4000] = {};
     int32_t variable(int number) override { return values[number]; }
     void setVariable(int number, int32_t value) override { values[number] = value; }
+    void playAtOnce(int sound) override { CHECK_EQ(sound, 0x314e0); }  // the only one, 0x5b28d5
 };
 
 void ground(Field& field) {
@@ -45,6 +47,14 @@ void flight(Field& field) {
     }
     CHECK(field.hit.speed < 400);  // it came down on the way
     CHECK(field.thrown.at.x == field.hit.at.x * 0.5f);
+
+    // A thrown ball that is laid down keeps the number of its film: the next that is seen gets its film anew if its speed asks for another.
+    ThrownBall thrown;
+    thrown.film = 4;
+    thrown.speed = 300;
+    thrown.time = 9;
+    thrown.rest({1, 2, 3});
+    CHECK(thrown.film == 4 && thrown.speed == 0 && thrown.time == 0 && thrown.whole.z == 300.0f);
 }
 
 struct Page : Quiet {
@@ -211,6 +221,55 @@ void gains() {
     CHECK_EQ(host.values[kWon + 3 + 15], 0);
 }
 
+// 0x5a64b4, 0x5a66a4: from the 10th to the 14th day only pitcher and catcher have a place on the field; a day before the first places everybody.
+// Who leaps out of the ball's way is seen from where he set out, also when he has come to where he leaps to.
+void leaps(Field& field) {
+    for (const auto& [who, state] : {std::pair<size_t, int>{1, 2}, {3, 8}}) {
+        Figure& a = field.figures[who];
+        a.start = {0, 0, 1000};
+        a.goal = a.at = {100, 0, 1000};
+        field.players[who]->setState(state, 0);
+        a.count = 20;
+        field.players[who]->act();
+        CHECK(a.direction == 2 && a.stillSet && a.at.x == 100.0f);
+    }
+    // on the run to the leap over the ground he is on it
+    Figure& far = field.figures[9];
+    far.start = far.at = {0, 80, 2000};
+    far.goal = {600, 400, 2600};
+    far.until = 90;
+    field.players[9]->setState(9, 0);
+    field.players[9]->act();
+    CHECK(far.at.y == 0.0f);
+    // the way home of one of them goes to the goal it was given
+    Figure& home = field.figures[3];
+    home.at = {0, 0, 1000};
+    home.goal = {0, 0, 5000};
+    home.home = {0, 0, 500};
+    field.players[3]->setState(15, 0);
+    field.players[3]->act();
+    CHECK(home.goal.z == 5000.0f && home.at.z == 1015.0f);
+    CHECK(toInt(-7.9) == -7 && toInt(std::numeric_limits<float>::quiet_NaN()) == std::numeric_limits<int>::min() && toInt(3e9f) == std::numeric_limits<int>::min());
+}
+
+void places() {
+    const auto there = [](int day) {
+        Quiet host;
+        RandomGenerator random(1);
+        uint32_t crt = 1;
+        Field field(host, random, crt);
+        field.day = day;
+        field.setUp();
+        int count = 0;
+        for (int i = 0; i < 10; ++i) count += field.figures[size_t(i)].present;
+        return count;
+    };
+    for (int day = 10; day <= 14; ++day) CHECK_EQ(there(day), 2);
+    CHECK(there(1) > 2);
+    CHECK(there(15) > 2);
+    CHECK(there(-1) >= there(1));
+}
+
 void menu() {
     Menu menu;
     menu.open();
@@ -277,6 +336,7 @@ void menu() {
 void litbusPracticeTests() {
     gains();
     menu();
+    places();
     Quiet host;
     RandomGenerator random(1);
     uint32_t crt = 1;
@@ -285,6 +345,7 @@ void litbusPracticeTests() {
     field.setUp();
     ground(field);
     flight(field);
+    leaps(field);
 
     announcements();
     curtain();

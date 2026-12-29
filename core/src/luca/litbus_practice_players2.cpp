@@ -10,7 +10,7 @@ namespace nyan::luca::practice {
 
 namespace {
 
-float whole(float value) { return static_cast<float>(static_cast<int>(value)); }
+float whole(float value) { return static_cast<float>(toInt(value)); }
 
 // ----------------------------------------------------------------------------------------------------------- CPTYEA (0x7aad14)
 
@@ -301,7 +301,7 @@ void Fifth::misses() {
         f.hit.stopped = true;
         const Vec way = f.hit.way;
         f.launch(f.hit.at, {whole(way.x * -1.0f), whole(way.y * -1.0f), whole(way.z * -1.0f)},
-                 static_cast<int>(static_cast<float>(f.hit.speed) * 0.100000001f), 0);
+                 toInt(static_cast<float>(f.hit.speed) * 0.100000001f), 0);
         f.sound(15, 255);
     }
     if (a.count == 120) f.say(44);
@@ -433,7 +433,7 @@ void Sixth::runs() {
     static constexpr Vec kFar{11500.0f, 310.0f, 4000.0f}, kNear{7500.0f, 310.0f, 2000.0f};  // 0x1077fb4, 0x1077fc0
     const float z = kNear.z - kFar.z, x = kNear.x - kFar.x;
     const float length = static_cast<float>(std::sqrt(static_cast<double>(z * z + x * x)));
-    const int round = static_cast<int>(length / 7.5f) * 2;
+    const int round = toInt(length / 7.5f) * 2;
     Figure& a = me();
     a.goal = a.clock % round < round / 2 ? kFar : kNear;
     face(0, 0);

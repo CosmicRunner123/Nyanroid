@@ -160,8 +160,8 @@ void Field::stepBat(const Input& in) {
         }
     }
     if (!struck && ballState == 1) {
-        const int x = static_cast<int>(thrown.at.x) - static_cast<int>(batter.x), z = static_cast<int>(thrown.at.z) - static_cast<int>(batter.z);
-        if (static_cast<int>(static_cast<float>(std::sqrt(static_cast<double>(z * z + x * x)))) < 35) {
+        const int x = toInt(thrown.at.x) - toInt(batter.x), z = toInt(thrown.at.z) - toInt(batter.z);
+        if (toInt(static_cast<float>(std::sqrt(static_cast<double>(z * z + x * x)))) < 35) {
             batterCount = 0;
             batterState = 4;
             thrown.rest(thrown.at);
@@ -194,8 +194,8 @@ void Field::stepBat(const Input& in) {
 // The bat has the ball.
 void Field::hitHim() {
     const float side = hit.way.x * 0.5f;
-    const float left = static_cast<float>(static_cast<int>(static_cast<float>(std::cos(2.356194496154785)) * 1000.0f));
-    const float right = static_cast<float>(static_cast<int>(static_cast<float>(std::cos(0.7853981852531433)) * 10000.0f));
+    const float left = static_cast<float>(toInt(static_cast<float>(std::cos(2.356194496154785)) * 1000.0f));
+    const float right = static_cast<float>(toInt(static_cast<float>(std::cos(0.7853981852531433)) * 10000.0f));
     if (side < left || right < side || hit.way.z <= 0.0f) {
         result = resultKind = 4;
         resultState = 1;
@@ -249,6 +249,7 @@ void Field::stepStruck() {
     batterSet = true;
 }
 
+// 0x5a0661, 0x5a0ef3: its film (+0x68) is left as it is.
 void ThrownBall::rest(Vec place) {
     seen = false;
     alpha = 255;
@@ -258,7 +259,7 @@ void ThrownBall::rest(Vec place) {
     speed = 0;
     whole = {place.x * 100.0f, place.y * 100.0f, place.z * 100.0f};
     base = place.y;
-    climb = time = spare = film = 0;
+    climb = time = spare = 0;
 }
 
 void Field::stepCount(const Input& in) {

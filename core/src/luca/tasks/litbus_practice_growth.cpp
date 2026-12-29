@@ -47,7 +47,7 @@ void LitbusPracticeEvent::show(LitbusPractice& practice, std::vector<practice::E
     practice_ = &practice;
     pages_ = std::move(pages);
     if (pages_.empty()) return;
-    for (int i = 0; i < 16; ++i) engine_.sound->effect(i).stop(0);  // 0x46ba90 from 0xa66dd0 on
+    for (int i = 0; i < SoundPlayer::kEffects; ++i) engine_.sound->effect(i).stop(0);  // 0x5c56d0: all from 0xa66dd0 to 0xa6acd0
     engine_.sound->voice(0).stop(0);
     page_ = 0;
     start();
@@ -94,10 +94,10 @@ void LitbusPracticeEvent::write(const practice::EventPage& page, bool always) {
 
 // What begins the next page: 0x5c5f00 on.
 bool LitbusPracticeEvent::goesOn() {
-    Keys& keys = engine_.input->keys;
+    const Keys& keys = engine_.input->keys;
     const bool goOn = keys.isPressed(Action::GoOn);
     if (!goOn && !keys.isPressed(bits(Key::Cancel, Key::PadR1)) && !tapped() && !hurried()) return false;
-    if (goOn) keys.use(keys.held);  // 0x4eefe0
+    if (goOn) engine_.input->hideCursor();  // 0x4eefe0
     return true;
 }
 
@@ -126,9 +126,8 @@ void LitbusPracticeEvent::main() {
         write(pages_[page_], true);
         if (!ended()) windowOpen_ = true;
     }
-    for (bool yields = true; !ended();) {
-        if (yields) Fiber::yield();
-        yields = true;
+    while (!ended()) {
+        pass();  // 0x5c5df0: the first look comes in the same frame
         if (ended()) break;
         if (!isThere(window.window) || window.window.fadesOut() || !hasFocus()) continue;  // its own, 0x5c5f02
         languageKey();
@@ -137,7 +136,8 @@ void LitbusPracticeEvent::main() {
             engine_.sound->voice(0).stop(0);
             break;
         }
-        script().setRunMode(RunMarks::kNone);
+        script().setRunMode(RunMarks::kNone);  // [0x8bbf68] alone
+        script().tellOthers();
         write(pages_[page_], false);
     }
     while (engine_.sound->voice(0).busy()) Fiber::yield();
@@ -164,7 +164,10 @@ void LitbusPracticeEvent::draw(DrawStep step) {
 
 // ---- cPtParameterUp
 
-LitbusPracticeGrowth::LitbusPracticeGrowth(Engine& engine) : LitbusEffect(engine), list_(engine), growing_(engine) {}
+LitbusPracticeGrowth::LitbusPracticeGrowth(Engine& engine) : LitbusEffect(engine), list_(engine), growing_(engine) {
+    stepsItself(black_);
+    black_.skips = true;  // +0x40: 0x5c665a
+}
 
 void LitbusPracticeGrowth::listFiles(FileList& list) { listFiles(list, light_); }
 
@@ -177,8 +180,7 @@ void LitbusPracticeGrowth::listFiles(FileList& list, int light) {
 }
 
 void LitbusPracticeGrowth::startFromScript(ScriptVm& vm) {
-    const int light = vm.asContext()->operands().i16();
-    vm.running = false;
+    const int light = vm.asContext()->operands().i16();  // 0x5c6820 leaves the context's +0xe4 as it is
     if (jumping()) return;  // it asks for its files alone
     light_ = light;
     if (!startedWithParents()) start();
@@ -195,7 +197,7 @@ void LitbusPracticeGrowth::scriptCommand(ScriptVm& vm) {
 void LitbusPracticeGrowth::beforeFibers() {
     if (!startedWithParents()) return;
     wholeKey();
-    focused();
+    languageKey();  // 0x5c6ae6
     if (jumping()) {
         book(-1, -1);
         end();
@@ -262,7 +264,7 @@ void LitbusPracticeGrowth::main() {
         stripes[1]->setPlace(0, 0x1ac);
         stripes[1]->show(0);
     }
-    // (The variable 0x4e makes the colour of the fourth plate white, which it is.)
+    // (The variable 0x4e makes the colour of the fifth plate white, which it is, 0x5c70f2; with fewer plates the exe writes to 0x460 and stops.)
     drawn_ = true;
     black_.put(255);
     black_.fall(30);
@@ -316,8 +318,11 @@ void LitbusPracticeGrowth::main() {
     script().marks.windowBusy = 0;
 }
 
+// 0x5c8560: "%3d", 12 to a place, a blank one too.
 void LitbusPracticeGrowth::drawNumber(int value, int x, int y, int alpha) {
-    for (const char digit : std::to_string(value)) {
+    std::string digits = std::to_string(value);
+    if (digits.size() < 3) digits.insert(0, 3 - digits.size(), ' ');
+    for (const char digit : digits) {
         if (digit >= '0' && digit <= '9') letters_->drawStrip(alpha, real(x), real(y), 14.0f, real(18 * (digit - '0')), 14, 18);  // 0x805cc0
         x += 12;
     }

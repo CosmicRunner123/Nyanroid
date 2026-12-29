@@ -10,7 +10,7 @@ namespace nyan::luca::practice {
 namespace {
 
 float root(float value) { return static_cast<float>(std::sqrt(static_cast<double>(value))); }
-float whole(float value) { return static_cast<float>(static_cast<int>(value)); }
+float whole(float value) { return static_cast<float>(toInt(value)); }
 
 }  // namespace
 
@@ -119,7 +119,7 @@ void Player::look() {
         const float half = ball.landing.x * 0.5f;
         if (ball.landing.x < 0.0f ? half + 8000.0f < ball.landing.z : 8000.0f - half < ball.landing.z) return;
     }
-    if (static_cast<int>(f.groundAt(static_cast<int>(ball.at.x), static_cast<int>(ball.at.z))) != 0) return;
+    if (toInt(f.groundAt(toInt(ball.at.x), toInt(ball.at.z))) != 0) return;
     const auto angle = [](float x, float z) { return static_cast<float>(std::atan2(static_cast<double>(x), static_cast<double>(z))); };
     const float off = angle(ball.at.x - ball.from.x, ball.at.z - ball.from.z) - angle(a.home.x - ball.from.x, a.home.z - ball.from.z);
     if (off < 0.523598790f || 5.75958681f < off) a.sees = 1;
@@ -153,12 +153,13 @@ void Player::playOn(const Frames& frames) {
     picture(frames.pictures[static_cast<size_t>(a.index < last ? a.index : last)]);
 }
 
+// 0x5b1d3f: seen from where it set out (+0x34), so the direction stays when it has come to its goal.
 void Player::playView(const Frames& frames) {
     Figure& a = me();
     size_t index = 0;
     while (index + 1 < frames.lasts.size() && frames.end(index) <= a.count) ++index;
     a.index = static_cast<int>(index);
-    a.direction = viewDirection(a.goal.x - a.at.x, a.goal.z - a.at.z);
+    a.direction = viewDirection(a.goal.x - a.start.x, a.goal.z - a.start.z);
     if (a.direction < 0) return;
     const bool mirrored = a.direction < 4;
     picture(frames.pictures[index] + 4 * (mirrored ? a.direction : 8 - a.direction), mirrored ? -100 : 100);
@@ -255,8 +256,8 @@ void Player::aimAtBall() {
     const Vec &from = f.path.front(), &to = f.path.back(), &landing = f.hit.landing;
     const Nearest near = nearest(from.x, from.z, to.x, to.z, a.at.x, a.at.z);
     const bool down = near.z < landing.z;
-    a.goal = {static_cast<float>(static_cast<int>(down ? landing.x : near.x)), 0,
-              static_cast<float>(static_cast<int>(down ? landing.z : near.z))};
+    a.goal = {static_cast<float>(toInt(down ? landing.x : near.x)), 0,
+              static_cast<float>(toInt(down ? landing.z : near.z))};
 }
 
 void Player::playScene(std::span<const Frames, 7> scenes) {
@@ -281,7 +282,7 @@ bool Player::runToCatch(int low, int high) {
         const float height = to.y - a.at.y;
         if (!(far < best) || !(far < static_cast<float>(reach)) || 600.0f <= height) continue;
         setState(height < 300.0f ? low : high, 0);
-        a.goal = {static_cast<float>(static_cast<int>(to.x)), 0, static_cast<float>(static_cast<int>(to.z))};
+        a.goal = {static_cast<float>(toInt(to.x)), 0, static_cast<float>(toInt(to.z))};
         a.until = step;
         f.hit.flying = false;
         a.sees = 2;
@@ -296,7 +297,7 @@ bool Player::ballComesBy(int state, int whose) {
     for (int step = 0; step < kPath; step += 3) {
         const Vec& to = f.path[static_cast<size_t>(step)];
         const float z = a.at.z - to.z, x = a.at.x - to.x;
-        if (25600.0f <= z * z + x * x || 600.0f <= to.y - a.at.y) continue;
+        if (!(z * z + x * x < 25600.0f) || !(to.y - a.at.y < 600.0f)) continue;
         nextState = state;
         nextWait = step;
         nextCount = 0;
@@ -310,7 +311,7 @@ bool Player::ballComesBy(int state, int whose) {
 
 void Player::pace(int from) {
     Figure& a = me();
-    const auto whole = [](float value) { return static_cast<float>(static_cast<int>(value)); };
+    const auto whole = [](float value) { return static_cast<float>(toInt(value)); };
     const float side = 0.0f < a.home.x ? 700.0f : a.home.x < 0.0f ? -700.0f : 0.0f;
     const Vec one{whole(a.home.x - 1400.0f), whole(a.home.y + 0.0f), whole(a.home.z + side)};
     const Vec other{whole(a.home.x + 1400.0f), whole(a.home.y + 0.0f), whole(a.home.z - side)};
@@ -348,7 +349,7 @@ void Player::catchRunning(int from, int waiting, int caught, int line, int next,
 }
 
 void Player::throwHome(Vec from, int speed, int climb) {
-    const auto whole = [](float value) { return static_cast<float>(static_cast<int>(value)); };
+    const auto whole = [](float value) { return static_cast<float>(toInt(value)); };
     const Vec start{whole(from.x), whole(from.y), whole(from.z)};
     const float x = whole(0.0f - start.x), z = whole(2100.0f - start.z);  // 0x84d114
     const float length = root(x * x + 0.0f + z * z);
@@ -371,7 +372,7 @@ void Player::hitHome(int speed, int climb) {
 void Player::bounceBack() {
     const HitBall ball = f.hit;
     f.launch(ball.at, {whole(ball.way.x * -1.0f), whole(ball.way.y * -1.0f), whole(ball.way.z * -1.0f)},
-             static_cast<int>(static_cast<float>(ball.speed) * 0.100000001f), 0);
+             toInt(static_cast<float>(ball.speed) * 0.100000001f), 0);
 }
 
 // Run to where the ball will be, up to it, on in the same direction down to the ground and a bit further on it. 0x5c0740 does it for
@@ -381,11 +382,11 @@ void Player::leapAcross(bool ball) {
     if (!ball) a.sees = 2;
     const Vec before = a.at;
     if (ball && a.count == a.until - 50) watchMe(50);
-    const int top = static_cast<int>(a.goal.y), low = std::min(300, top), time = std::max(1, a.until), count = a.count;
-    const int x = static_cast<int>(a.goal.x - a.start.x), z = static_cast<int>(a.goal.z - a.start.z);
+    const int top = toInt(a.goal.y), low = std::min(300, top), time = std::max(1, a.until), count = a.count;
+    const int x = toInt(a.goal.x - a.start.x), z = toInt(a.goal.z - a.start.z);
     const float length = static_cast<float>(time);
     const float rise = root(static_cast<float>(top - low) / 0.600000024f), fall = root(static_cast<float>(top) / 0.600000024f);
-    const int jump = static_cast<int>(length - rise), end = static_cast<int>(fall + length);
+    const int jump = toInt(length - rise), end = toInt(fall + length);
     const auto towards = [&](int way, float from) {
         return whole(whole(whole(whole(static_cast<float>(count) * static_cast<float>(way)) / length)) + from);
     };
@@ -401,6 +402,7 @@ void Player::leapAcross(bool ball) {
     if (count < jump) {
         if (count == 0) faceAll(0, 0, true);
         a.at.x = towards(x, a.start.x);
+        a.at.y = 0;  // 0x5c099d
         a.at.z = towards(z, a.start.z);
     } else if (count < time) {
         a.at.x = towards(x, a.start.x);
@@ -437,7 +439,7 @@ void Player::leapAcross(bool ball) {
     }
     if (ball) {
         // not up the bank
-        if (0 < static_cast<int>(f.groundAt(static_cast<int>(a.at.x), static_cast<int>(a.at.z)))) {
+        if (0 < toInt(f.groundAt(toInt(a.at.x), toInt(a.at.z)))) {
             a.at.x = whole(before.x);
             a.at.z = whole(before.z);
         }
@@ -455,14 +457,14 @@ void Player::leapAcross(bool ball) {
 
 void Player::kickOn() {
     const HitBall& ball = f.hit;
-    f.launch(ball.at, ball.way, static_cast<int>(static_cast<float>(ball.speed) * 0.300000012f),
-             static_cast<int>(static_cast<float>(ball.climb) * 0.300000012f));
+    f.launch(ball.at, ball.way, toInt(static_cast<float>(ball.speed) * 0.300000012f),
+             toInt(static_cast<float>(ball.climb) * 0.300000012f));
 }
 
 // 0x5b35c0
-void Player::runHome(bool eight, int from) {
+void Player::runHome(bool eight, int from, bool aims) {
     Figure& a = me();
-    a.goal = a.home;
+    if (aims) a.goal = a.home;
     if (eight) {
         faceAll(0, from);
     } else {

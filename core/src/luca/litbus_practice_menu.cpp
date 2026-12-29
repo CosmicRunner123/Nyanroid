@@ -16,6 +16,14 @@ Menu::Menu(const ExeImage& exe) {
 void Menu::reset() {
     second = false;
     marks = {};
+    marks[kFree] = 1;  // 0x595e00
+}
+
+void Menu::dim(const Field& field) {
+    for (size_t i = 0; i < figures_.size(); ++i)
+        if (const int f = figures_[i]; field.ending == 2 && (f == 13 || f == -1 || (f >= 0 && f < kFigures && field.figures[static_cast<size_t>(f)].present))) marks[i] = 4;
+    if (field.flag90) marks[kHold] = 4;
+    if (field.flag91) marks[kEnd] = 4;
 }
 
 // 0x597480

@@ -607,21 +607,21 @@ private:
     void takeShownSize(const PicturePlace& place);
     void takeAnchor(int x, int y);
     void startWaitingAlpha();
-    void stepPictures();
-    bool stepCells();
+    void stepPictures(bool still = false);
+    bool stepCells(bool still = false);
     bool stepList();
     bool stepMotions(double dt);
     struct Shape;
     // With ImageRules::early (image_early.cpp).
     void applyEarly();
     int updateEarly();
-    bool stepMotionsEarly(int step);
+    bool stepMotionsEarly(int step, bool still);
     void turnShapeEarly(Shape& shape);  // image_draw_early.cpp
     int drawTurnedEarly(int base);
     void drawAppearingEarly(int withAlpha, Shape& shape);
     void drawRowsEarly(int withAlpha);
     void showMergedEarly();
-    void stepMoveEarly(int step);
+    void stepMoveEarly(int step, bool still);
     void moveAgainEarly(int inFrames, float x, float y, int pauseFrames);
 
 private:
