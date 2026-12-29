@@ -471,6 +471,7 @@ void MovingPictures::draw(Slot& slot) {
     slot.shown = slot.newest;
     if (!slot.any) slot.start = now();
     slot.any = true;
+    slot.planes[size_t(slot.shown ^ 1)].reset();  // only what is shown is drawn again after a loss
     drawShown(slot);
 }
 
