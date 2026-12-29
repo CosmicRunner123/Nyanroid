@@ -239,7 +239,7 @@ bool SaveFile::write(SaveStorage& storage, const SaveRules& rules,
     if (!picture.empty()) written = storage.write(savePictureName(number_, rules.check), picture) && written;
     if (rules.info.plainRecord) {
         putSaveInfoRecord(info_, record_, number_ != save_number::kSystem && number_ != save_number::kVoiceCollection);
-        written = storage.write(saveInfoName(number_), record_) && written;
+        written = storage.write(saveInfoName(number_), saveInfoRecordFile(record_)) && written;
     } else {
         written = storage.write(saveInfoName(number_), writeSaveInfo(info_, rules.info)) && written;
     }

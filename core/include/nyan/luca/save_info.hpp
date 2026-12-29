@@ -55,8 +55,8 @@ struct SaveInfoFormat {
     // CARTAGRA.exe 0x1402ed120 writes {i16 mark; u16 n; n UTF-16 units of comment} after the date. Kanon.exe 0x140289ce0,
     // LUNARiA.exe 0x1402799c0, AIR.exe 0x14028a470 and SummerPocketsRB.exe (Data: its files) end with the date.
     bool comment = false;
-    // LITBUS_WIN32.exe has an older form: its record in memory as it is, always 0x5cc bytes, two languages, shorter fields,
-    // no lengths and no check value (writer 0x4f29c0, reader 0x4f1ef0). SaveInfo::kRecordSize and the functions below.
+    // LITBUS_WIN32.exe has an older form: u32 0x5cc and its record in memory as it is, two languages, shorter fields,
+    // no lengths of its own and no check value (writer 0x4f29c0, reader 0x4f1ef0). SaveInfo::kRecordSize and the functions below.
     bool plainRecord = false;
 
     static SaveInfoFormat littleBusters() { return {false, true}; }
@@ -83,7 +83,9 @@ std::optional<SaveInfo> readSaveInfo(ByteSpan file, const SaveInfoFormat& format
 // bytes}; 0x48 bytes; the date. A text that is too long is cut by bytes, so half a letter can be left at its end.
 // texts: false for the system data, which only gets its chapters (0x4f3800).
 void putSaveInfoRecord(const SaveInfo& info, Bytes& record, bool texts = true);
-// Of a longer file the first bytes are taken. Nothing if it is shorter. `record` becomes what the exe keeps.
+// The file: the record's length in front of it (0x4f29c0 with 0x434660). The reader takes no other number there (0x4f1ef0 with
+// 0x434550); behind the record it doesn't look. Nothing if the file is another or shorter. `record` becomes what the exe keeps.
+Bytes saveInfoRecordFile(ByteSpan record);
 std::optional<SaveInfo> readSaveInfoRecord(ByteSpan file, Bytes& record);
 
 // The second half of the same functions: whether the date makes sense and the save is this game's. The day is not

@@ -82,7 +82,7 @@ Bytes writeSaveInfo(const SaveInfo& info, const SaveInfoFormat& format) {
     if (format.plainRecord) {
         Bytes record;
         putSaveInfoRecord(info, record);
-        return record;
+        return saveInfoRecordFile(record);
     }
     SaveWriter out;
     out.u64(0);
@@ -194,8 +194,16 @@ void putSaveInfoRecord(const SaveInfo& info, Bytes& record, bool texts) {
     writeLE32(date, d.millisecond);
 }
 
+Bytes saveInfoRecordFile(ByteSpan record) {
+    Bytes file(4);
+    writeLE32(file.data(), static_cast<uint32_t>(SaveInfo::kRecordSize));
+    file.insert(file.end(), record.begin(), record.end());
+    return file;
+}
+
 std::optional<SaveInfo> readSaveInfoRecord(ByteSpan file, Bytes& record) {
-    if (file.size() < SaveInfo::kRecordSize) return std::nullopt;
+    if (file.size() < 4 + SaveInfo::kRecordSize || readLE32(file.data()) != SaveInfo::kRecordSize) return std::nullopt;
+    file = file.subspan(4);
     record.assign(file.begin(), file.begin() + static_cast<ptrdiff_t>(SaveInfo::kRecordSize));
     // Every text ends in its room: the exe puts a 0 at the last byte of each.
     record[4 + kPlainTitle - 1] = 0;

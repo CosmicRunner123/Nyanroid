@@ -88,10 +88,11 @@ void fileTests() {
     CHECK(std::equal(check.begin(), check.end(), dat.begin() + 9));
 
     const Bytes first = storage.files["data007.info"];
-    CHECK_EQ(first.size(), size_t{0x5cc});
-    CHECK(at(first, 4) == "A Game" && at(first, 0x2c4) == "Chapter" && at(first, 0x344) == "Some text");
-    CHECK(at(first, 0x44) == std::string(127, 'c') && at(first, 0xc4) == std::string(511, 't'));  // cut by bytes
-    CHECK(first[0x58c] == 0xe4 && first[0x58d] == 7 && first[0x596] == 58 && first[0x598] == 0xe7 && first[0x59c] == 0);
+    CHECK_EQ(first.size(), size_t{0x5d0});
+    CHECK(first[0] == 0xcc && first[1] == 5 && first[2] == 0 && first[3] == 0);  // the record's length, then the record
+    CHECK(at(first, 0x8) == "A Game" && at(first, 0x2c8) == "Chapter" && at(first, 0x348) == "Some text");
+    CHECK(at(first, 0x48) == std::string(127, 'c') && at(first, 0xc8) == std::string(511, 't'));  // cut by bytes
+    CHECK(first[0x590] == 0xe4 && first[0x591] == 7 && first[0x59a] == 58 && first[0x59c] == 0xe7 && first[0x5a0] == 0);
 
     SaveFile other(7);
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Valid);
@@ -101,23 +102,26 @@ void fileTests() {
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Valid);
 
     // What was in the record stays behind a shorter text, and where nothing is ever written.
-    storage.files["data007.info"][0x550] = 0x77;
+    storage.files["data007.info"][0x554] = 0x77;
     other.readInfo(storage, rules, 2020);
     pages[0] = {"New", ""};
     pages[1] = {"N", std::string(511, 'u')};
     CHECK(other.write(storage, rules, pages, content, picture, true, date));
     const Bytes& second = storage.files["data007.info"];
-    CHECK(at(second, 0x44) == "New" && second[0x48] == 0 && at(second, 0x49) == std::string(122, 'c'));
-    CHECK(second[0x550] == 0x77 && second[0xc4] == 0 && at(second, 0x344).size() == 511);
+    CHECK(at(second, 0x48) == "New" && second[0x4c] == 0 && at(second, 0x4d) == std::string(122, 'c'));
+    CHECK(second[0x554] == 0x77 && second[0xc8] == 0 && at(second, 0x348).size() == 511);
     // A text one letter shorter than its room takes the first letter of what follows.
     pages[0].text = std::string(511, 'v');
     other.write(storage, rules, pages, content, picture, true, date);
-    CHECK(at(storage.files["data007.info"], 0x2c4).empty() && at(storage.files["data007.info"], 0xc4).size() == 511);
+    CHECK(at(storage.files["data007.info"], 0x2c8).empty() && at(storage.files["data007.info"], 0xc8).size() == 511);
 
     // A longer .info is taken, a shorter one is broken; so is a save without its picture, number 0 as well.
     storage.files["data007.info"].push_back(1);
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Valid);
-    storage.files["data007.info"].resize(0x5cb);
+    storage.files["data007.info"][0] = 0xcd;  // no other length is taken
+    CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Broken);
+    storage.files["data007.info"][0] = 0xcc;
+    storage.files["data007.info"].resize(0x5cf);
     CHECK_EQ(other.readInfo(storage, rules, 2020), SaveState::Broken);
     SaveFile system;
     CHECK(system.write(storage, rules, pages, content, {}, false, date));
@@ -125,7 +129,7 @@ void fileTests() {
     system.write(storage, rules, pages, content, picture, false, date);
     CHECK_EQ(system.readInfo(storage, rules, 2020), SaveState::Valid);
     CHECK_EQ(storage.files["data000.dat"].size(), 25 + content.size());
-    CHECK_EQ(at(storage.files["data000.info"], 0x344), "");  // it only gets the chapters
+    CHECK_EQ(at(storage.files["data000.info"], 0x348), "");  // it only gets the chapters
     storage.files["data000.dat"][20] ^= 1;
     CHECK(!system.load(storage, rules) && system.state() == SaveState::Broken);
     system.remove(storage, rules);
