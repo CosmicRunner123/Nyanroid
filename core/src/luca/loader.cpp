@@ -766,7 +766,8 @@ bool Loader::urgentOpen() {
         const auto it = entries_.find(key);
         return it != entries_.end() && it->second.state != State::Loaded && it->second.rank == Rank::Urgent;
     };
-    return !urgent_.empty() || arriving() || std::any_of(reading_.begin(), reading_.end(), asked);
+    // What a thread has read already is none of its: the next frame() takes it.
+    return !urgent_.empty() || std::any_of(reading_.begin(), reading_.end(), asked);
 }
 
 bool Loader::emptying() {

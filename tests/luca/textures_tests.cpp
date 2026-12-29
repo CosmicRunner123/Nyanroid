@@ -656,7 +656,7 @@ void aheadTests() {
         settle();
         int frames = 0;
         for (; frames < 50 && !loader->loaded(FileKind::Images, kFirstPicture + 2); ++frames) {
-            CHECK(loader->urgentOpen() && !loader->resting());
+            CHECK(!loader->urgentOpen() && !loader->resting());  // no thread owes anything; it is on its way in all the same
             CHECK(!loader->idle() && (frames == 0 || loader->settled()));
             loader->frame();
         }

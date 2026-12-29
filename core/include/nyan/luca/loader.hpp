@@ -144,7 +144,8 @@ public:
     void cancelHistory();
     // Files that tasks have asked for wait to be read: the queue 2 isn't empty. Kanon.exe 0x1400d5000.
     bool urgentWaiting();
-    // The same with those that are being read: for runs that don't go by real time.
+    // The same with those that are being read: for runs that don't go by real time. (Not with those that are read and wait for
+    // frame(): whoever waited for them before the next frame() would wait for ever.)
     bool urgentOpen();
     // cancel() was called, and a thread is still at a file from before it. Kanon.exe 0x1400d50e0 (0x140633c9c, 0x140633c94).
     bool emptying();
