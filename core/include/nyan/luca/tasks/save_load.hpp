@@ -166,6 +166,8 @@ public:
     void onStart() override;                      // 14, 0x1401c5d80, 0x140228190
     void afterFibers() override;                  // 15, 0x1401ca390, 0x14022caf0
     void draw(DrawStep step) override;            // 18, 0x1401cbb40, 0x14022e460
+    // The page opens in a moment: the sheets of its letters are made until then (the exe has made all at its start).
+    void expectLetters();
     void resetFields() override;                  // 26, 0x1401ca670, 0x14022ceb0
     void requestFiles() override;                 // 34, 0x1401cc880, 0x14022f2b0
     // LITBUS_WIN32.exe alone, slots 53 and 54 there: config.dat keeps the place that was loaded last.

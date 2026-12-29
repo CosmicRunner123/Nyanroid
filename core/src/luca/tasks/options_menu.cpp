@@ -903,6 +903,16 @@ void OptionsMenu::resetFields() {
     engine_.saveLoad().opensFrom = {kUnset, kUnset};
 }
 
+// Those of the first tab and of the notes.
+void OptionsMenu::expectLetters() {
+    const int language = static_cast<int>(engine_.language);
+    const auto expect = [&](const OptionRow::Letters& letters) {
+        if (const int size = language == 1 ? letters.englishSize : letters.size; size != 0) engine_.fonts->find(size, language);
+    };
+    for (const OptionRow& row : optionsTabRows(engine_.game, OptionsTab::Basic).rows) expect(row.nameLetters), expect(row.choiceLetters);
+    engine_.fonts->find(rules.noteSize[static_cast<size_t>(language < 3 ? language : 0)], language);
+}
+
 // ---- the notes under the rows -------------------------------------------------------------------------------------------
 
 // In every maker of a page (Kanon.exe 0x140304340 and on): the three texts are made noteWidth less 28 wide, with the

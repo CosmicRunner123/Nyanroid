@@ -402,6 +402,8 @@ void TitleMenu::useList() {
         look_->effectIsOver();
         if (list.decided != ItemSelect::kNothing) {
             look_->deciding();
+            if (list.choice().task == &engine_.saveLoad()) engine_.saveLoad().expectLetters();
+            else if (engine_.game != LucaGame::LittleBusters && list.choice().task == &engine_.optionsMenu()) engine_.optionsMenu().expectLetters();
             if (startEffect_->startedWithParents()) startEffect_->end();
             while ((list.running || list.inCallback) && list.decided != ItemSelect::kNothing) Fiber::yield();
             if (!list.running && !list.inCallback) return;

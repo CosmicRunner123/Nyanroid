@@ -191,6 +191,8 @@ public:
     explicit OptionsMenu(Engine& engine);
     ~OptionsMenu() override;
 
+    void expectLetters();  // SaveLoad's
+
     // ---- slots (Kanon.exe, CARTAGRA.exe)
     void beforeFibers() override;     // 1: 0x140302240, 0x140363f30, LUNARiA.exe 0x1402ff240
     void init() override;             // 11: 0x140303b90, 0x140365f80, LUNARiA.exe 0x140300d00, AIR.exe 0x140302eb0
