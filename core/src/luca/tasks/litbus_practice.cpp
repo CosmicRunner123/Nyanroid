@@ -665,7 +665,7 @@ bool LitbusPractice::onClose() {
     goOn();
     script().marks.windowBusy = 0;
     script().marks.filmRuns = false;
-    script().startReadingAhead(true);  // 0x43dcb0, 0x485e10 to 0x5980ff
+    script().startReadingAhead();  // 0x43dcb0, 0x485e10 to 0x5980ff
     return false;
 }
 

@@ -446,7 +446,6 @@ constexpr std::array<FarCell, 6> kFarCells{{{0, 0, 48, 150}, {0, 150, 66, 208}, 
 
 LitbusTokikazeSentou::LitbusTokikazeSentou(Engine& engine) : LitbusEffect(engine), list_(engine) {
     stepsItself(flash_);
-    for (Fader<float>& each : stage) stepsItself(each);
     flash_.skips = true;
     for (Fader<float>& each : stage) each.skips = true;
 }
@@ -511,6 +510,7 @@ void LitbusTokikazeSentou::startFromScript(ScriptVm& script) {
             clearRecords(1, -1);
             recordPicture(0, 0, kStage, 0, 0);
             drawRecords(20);
+            storyStepsStage();
             stage[0].put(0.0f);
             stage[1].put(2.0f);
             stage[2].put(0.0f);
@@ -560,6 +560,16 @@ void LitbusTokikazeSentou::startFromScript(ScriptVm& script) {
             break;
         }
         default: break;
+    }
+}
+
+// A fade hangs on the task that runs when it is put for the first time (0x466c30): the stage's three are put by the command, in the story's
+// fiber (0x6080b5), so the story steps them (0x439840), also while the effect is still opening, and clears them at its own end (0x438540).
+void LitbusTokikazeSentou::storyStepsStage() {
+    if (std::exchange(stageHangs_, true)) return;
+    for (Fader<float>& each : stage) {
+        script().prepareDrawCalls.push_back([this, &each] { each.stepOwn(engine_.motion, engine_.motionRules); });
+        script().closeCalls.push_back([&each] { each.reset(); });
     }
 }
 

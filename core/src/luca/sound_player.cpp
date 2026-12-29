@@ -242,6 +242,11 @@ void SoundChannel::setGap() {
 }
 
 void SoundChannel::stop(int frames) {
+    if (player_.rules_.early) {
+        // LITBUS_WIN32.exe 0x46ba90. A sound that was asked for in place of the one that plays still comes.
+        0 < frames && state_ == 11 ? fadeOut(frames, 0) : haltEarly();
+        return;
+    }
     if (0 < frames && state_ == 11) {
         fadeOut(frames, 0);
         setGap();
@@ -255,6 +260,16 @@ void SoundChannel::stop(int frames) {
 }
 
 void SoundChannel::fadeOut(int frames, int delay) {
+    if (player_.rules_.early && delay <= 0) {  // LITBUS_WIN32.exe 0x46bb60, which knows no delay
+        if (frames < 1 || state_ != 11) {
+            haltEarly();
+            return;
+        }
+        for (Codec& c : codecs_) {
+            if (c.state != 0 && !c.fadesOut()) codecFadeOut(c, frames, 0);
+        }
+        return;
+    }
     const bool wait = player_.rules_.fadesWait;
     if (!wait && 0 < delay) {
         laterFadeOut_ = frames;
@@ -276,6 +291,16 @@ void SoundChannel::fadeOut(int frames, int delay) {
 }
 
 void SoundChannel::fadeOutStop(int frames, int delay) {
+    if (player_.rules_.early && delay == 0) {  // LITBUS_WIN32.exe 0x46bc70: 8 frames, whatever the caller says
+        if (state_ != 0 && state_ <= 10) {
+            haltEarly();
+            return;
+        }
+        for (Codec& c : codecs_) {
+            if (c.state != 0 && 0 <= c.stop && c.stop != 2) codecFadeStop(c, 8);
+        }
+        return;
+    }
     if (1 <= state_ && state_ <= 10) {
         halt();
     } else {
@@ -307,6 +332,17 @@ void SoundChannel::halt() {
     }
     laterFadeOut_ = -1;
     laterFadeStop_ = -1;
+}
+
+// LITBUS_WIN32.exe 0x46bea0. A channel that plays goes on counting as one until its files have ended: there is no state 12.
+void SoundChannel::haltEarly() {
+    if (state_ == 11) {
+        for (Codec& c : codecs_) {
+            if (c.state != 0 && 0 <= c.stop && c.stop != 2) codecStop(c);
+        }
+    } else if (0 < state_) {
+        state_ = -1;
+    }
 }
 
 void SoundChannel::cancelFadeOut() {
@@ -497,9 +533,9 @@ void SoundChannel::updateLevelEarly() {
             case Volume::Effects: volume = s.effects; break;
             case Volume::System: volume = s.system; break;
             case Volume::Music: volume = s.music; break;
-            case Volume::Voices: volume = at(s.characterVolume, 0, SoundSettings::kFull); break;
+            case Volume::Voices: volume = at(s.characterVolume, voiceOf, SoundSettings::kFull); break;
         }
-        if (follows_ == Volume::Voices && 0 < s.characters) all = s.voices;
+        if (follows_ == Volume::Voices && 0 <= voiceOf && voiceOf < s.characters) all = s.voices;
     }
     int64_t v = std::max<int64_t>(0, int64_t{volume} * (script * 32768 / 255) / 32768);
     v = v * all / 32768 * s.master / 32768;
@@ -574,7 +610,7 @@ void SoundChannel::step() {
         step_ = 1;
     }
     if (step_ == 1) {
-        if (player_.frame().pictureOpening) return;
+        if (!player_.rules_.early && player_.frame().pictureOpening) return;  // LITBUS_WIN32.exe 0x46c130 doesn't ask for it
         delay_.start(f.now, -static_cast<double>(next_.delayMs));  // counts from the frame in which the file is there
         if (next_.id != 0 && !player_.files_.load(next_.file, next_.id)) return;
         now_ = next_;
@@ -948,6 +984,12 @@ void clear(SoundRecord& record) {
     record.endMs = endMs;
 }
 
+// LITBUS_WIN32.exe 0x4339f0: full volume again, too.
+void clearWhole(SoundRecord& record) {
+    record = SoundRecord{};
+    record.volume.set(1.0f);
+}
+
 }  // namespace
 
 ScriptSounds::~ScriptSounds() {
@@ -1004,6 +1046,13 @@ void ScriptSounds::crossFadeMusic(int id, float volume, int frames) {
 
 void ScriptSounds::stopMusic(int frames, bool forGood) {
     SoundChannel& channel = player_.music();
+    if (player_.rules().early) {  // LITBUS_WIN32.exe 0x432940
+        if (channel.busy() && (music.id == 0 || !fastRun())) {
+            channel.stop(music.id != 0 && player_.frame().skipping ? 0 : frames);
+        }
+        music.id = 0;
+        return;
+    }
     if (frames == 0) {
         frames = 8;
         forGood = true;
@@ -1045,8 +1094,9 @@ int ScriptSounds::playEffect(const Effect& e) {
     const bool stays = e.mode == 2 || e.mode == 4;
     if (!stays && e.mode != 0 && e.mode != 1) return number;
 
+    const bool early = player_.rules().early;
     const auto note = [&] {
-        clear(record);
+        early ? clearWhole(record) : clear(record);
         record.id = e.id;
         record.mode = e.mode;
         if (0.0f <= e.volume) record.volume.set(e.volume);
@@ -1066,7 +1116,7 @@ int ScriptSounds::playEffect(const Effect& e) {
         if (channel.busy() && channel.id() == e.id) return number;
     } else {
         if (e.id == 0) {
-            if (e.mode == 1) clear(record);
+            if (e.mode == 1) early ? clearWhole(record) : clear(record);
             record.id = 0;
             channel.stop(0);
             return number;
@@ -1101,6 +1151,10 @@ void ScriptSounds::stopEffect(int number, int frames, int delay) {
         channel.fadeOut(frames, delay);
     }
     SoundRecord& record = effects[static_cast<size_t>(number)];
+    if (player_.rules().early) {  // LITBUS_WIN32.exe 0x432d30
+        clearWhole(record);
+        return;
+    }
     record.id = 0;
     record.mode = 0;
     record.pan = 0;

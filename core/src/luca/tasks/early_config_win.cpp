@@ -322,10 +322,12 @@ void EarlyConfigWin::main() {
         if (turnByTab()) continue;
         tabHeld_ = false;
         if (slide_.step(true)) {
+            engine_.images->framesStandStill = false;  // [0xee00e2], 0x52d19a
             if (slide_.state == SlideScreen::SlidingOut) break;
             continue;
         }
         if (snaps && options().snapPointer == 2) snaps = !snapToChoice();  // 0x52d1a1: also when it is chosen on the page
+        engine_.images->framesStandStill = true;  // 0x52d27a: the page covers what is behind it
         Page& page = *pages_[static_cast<size_t>(page_)];
         if (page.scrolling != 0 || page.barHeld != 0) {
             stepPage(page);
@@ -346,8 +348,9 @@ void EarlyConfigWin::main() {
     }
     sound(kCloseSound);
     row_ = pages_[static_cast<size_t>(page_)]->chosen;
+    engine_.images->framesStandStill = false;  // 0x52d67a
     SoundChannel& voice = engine_.sound->systemVoice(0);  // 0x46bb60(12)
-    if (voice.busy()) voice.fadeOutStop(12);
+    if (voice.busy()) voice.fadeOut(12);
     while (slide_.step(true)) Fiber::yield();
 }
 

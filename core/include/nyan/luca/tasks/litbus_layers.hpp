@@ -117,6 +117,7 @@ public:
 private:
     void comeNear(int easing, int picture);  // 0x607c55, 0x608143
     void shadows(int from, int to, bool leave);
+    void storyStepsStage();
 
     ImageList list_;
     Fader<int> flash_;     // +0xb94
@@ -124,6 +125,7 @@ private:
     int asked_ = 0;        // the mode whose files are listed
     int64_t since_ = 0;    // +0xc08
     int hits_ = 0;         // +0xc10
+    bool stageHangs_ = false;  // +0x1a of the three
 };
 
 }  // namespace nyan::luca

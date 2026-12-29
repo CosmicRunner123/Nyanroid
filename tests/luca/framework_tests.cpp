@@ -2357,6 +2357,23 @@ void earlyKeys() {
     hands.run(2);
     CHECK(hands.input.device == Device::Mouse && pointers.isMouse);
     keys.setKey(1, bit(Key::A), false);
+    // A finger that is down when the mouse's arrow comes back is still a finger.
+    pointers.touchDown(3, 200.0f, 200.0f);
+    hands.run();
+    hands.input.setCursor(0);
+    CHECK(!pointers.isMouse);
+    pointers.touchUp(3);
+    hands.run(2);
+    CHECK(pointers.tapped());
+    // A pad's stick is no more than its four keys: nothing below their mark.
+    keys.setStick(0.5f, 0.0f);
+    hands.run();
+    CHECK_EQ(keys.stick().x, 0.0f);
+    keys.setStick(0.95f, 0.0f);
+    hands.run();
+    CHECK(keys.stick().x > 0.0f);
+    keys.setStick(0.0f, 0.0f);
+    hands.run();
     // Outside of the picture the mouse is at its edge.
     hands.input.mouse.moveTo(-20.0f, 5000.0f);
     hands.run();

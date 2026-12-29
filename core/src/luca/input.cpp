@@ -374,7 +374,14 @@ void Keys::update(const InputFrame& frame, int wheel) {
 
     updateCodes(frame);
     updateRepeat(frame.units);
-    if (early_) moveEarlyStick();
+    if (early_) {
+        // LITBUS_WIN32.exe 0x4ef7c0 reads no pad's way: every frame the stick is back in the middle (0x7c0530), and only its four
+        // keys move it. A pad's stick that is pushed most of the way stands for those keys, above.
+        stick_ = {};
+        moveEarlyStick();
+        stickX = afterDeadZone(stick_.x);
+        stickY = afterDeadZone(stick_.y);
+    }
     if (stickXUsed && std::abs(stickX) < 0.5f) stickXUsed = false;
     if (stickYUsed && std::abs(stickY) < 0.5f) stickYUsed = false;
     updateActions(frame);
@@ -1192,7 +1199,9 @@ void Input::setCursor(int mode) {
     mouse.cursorMode = mode;
     mouse.showOrHide();
     if (device != Device::Keys) use(mode == 0 ? Device::Mouse : Device::Touch);
-    pointers.isMouse = mode == 0;
+    // LITBUS_WIN32.exe 0x4ef0b0 reads the mouse's place again, and on Windows the mouse goes along with a finger. No mouse does
+    // here, so a finger that is down stays one: let go elsewhere than the mouse is, it would be no tap.
+    pointers.isMouse = mode == 0 && !(rules_.early && pointers.lastTouch && pointers.down());
 }
 
 void Input::moveCursor(Point place) {

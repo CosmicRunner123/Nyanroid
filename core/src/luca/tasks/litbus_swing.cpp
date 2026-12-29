@@ -260,7 +260,7 @@ bool LitbusSwing::onContinue() {
             takesInput = false;
             tasks().findActive();
             goOn();
-            script().startReadingAhead(true);  // 0x4c1510
+            script().startReadingAhead();  // 0x4c1510
             ++phase_;
             return true;
         }

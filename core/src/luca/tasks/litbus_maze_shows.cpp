@@ -161,7 +161,6 @@ void LitbusLbFloorIO::showSign(int floor) {
     sign_->setPlace(kMiddle, engine_.height);
     slideY(*sign_, 0xfc, 0xf0);
     sign_->move[0].kind = 2;
-    sign_->smooth = 1;
 }
 
 void LitbusLbFloorIO::showPicture(int floor) {
@@ -174,7 +173,6 @@ void LitbusLbFloorIO::showPicture(int floor) {
     showAs(*picture_, 120, 0, 0);
     picture_->setPlace(way[0] * engine_.width / 800 + x, way[1] * engine_.height / 600 + y);
     picture_->moveSlotTo(0, static_cast<float>(way[2] * engine_.width / 800 + x), static_cast<float>(way[3] * engine_.height / 600 + y), 300, 0);
-    picture_->smooth = 1;
     const float cx = static_cast<float>(width / 2), cy = static_cast<float>(height / 2);
     zoomAt(picture_->scale, zoom[0], zoom[0], cx, cy);
     zoomOver(picture_->scale, zoom[1], zoom[1], cx, cy, 300, 0, 0);

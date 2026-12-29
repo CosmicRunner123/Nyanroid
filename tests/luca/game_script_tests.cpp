@@ -11,6 +11,7 @@
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/litbus_effect.hpp"
+#include "nyan/luca/tasks/litbus_layers.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/movie.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
@@ -280,6 +281,17 @@ void earlyEffectTests() {
         text.start();
         text.onPictureShown();
         CHECK(!text.startedWithParents());
+        // 0x6080b5: the command puts the duel's stage in the story's fiber, so it hangs on the story (0x466c30) and moves on without the effect.
+        auto& duel = dynamic_cast<luca::LitbusTokikazeSentou&>(*s.engine().findTask("task::TokikazeSentou"));
+        const nyan::Bytes bytes{20, 0};
+        const luca::OperandReader old = s.context().operands();
+        s.context().operands() = luca::OperandReader(nyan::ByteSpan(bytes.data(), bytes.size()), old.dialect());
+        duel.startFromScript(s.context());
+        s.context().operands() = old;
+        CHECK_EQ(duel.stage[1].value(), 2.0f);
+        duel.end();
+        s.play->frames(15);
+        CHECK_EQ(duel.stage[1].value(), 1.0f);
     }
     {
         // cPopup, 0x559a40, 0x559d70, 0x55a1b0: none of its phases says that the next one begins at once (+0xa50, 0x471870), so each takes a
