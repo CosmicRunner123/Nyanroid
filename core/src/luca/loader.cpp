@@ -50,8 +50,8 @@ bool Loader::hasTexture(Key key) const {
 
 const CzImage* LoadedFile::image(CzImage& into) const {
     if (picture) return &*picture;
-    if (!isCz(data)) return nullptr;
-    decodeCz(data, into, std::max(2u, std::thread::hardware_concurrency() / 2), rules);
+    if (!packed && !isCz(data)) return nullptr;
+    decodeCz(packed ? *packed : data, into, std::max(2u, std::thread::hardware_concurrency() / 2), rules);
     return &into;
 }
 
@@ -74,14 +74,14 @@ std::shared_ptr<const LoadedFile> Loader::make(Key key, bool decode) const {
         } else {
             out->data = files.read(key.kind, key.id);
         }
-        if (decode && pictures && isCz(out->data)) {
-            out->picture.emplace();
-            decodeCz(out->data, *out->picture, 1, out->rules);
+        if (pictures && isCz(out->data)) {
             out->packed = std::make_shared<const Bytes>(std::move(out->data));
             Bytes().swap(out->data);
+            if (decode) decodeCz(*out->packed, out->picture.emplace(), 1, out->rules);
         }
     } catch (const std::exception& e) {
         out->picture.reset();
+        out->packed.reset();
         out->error = e.what();
     }
     return out;
@@ -125,8 +125,8 @@ void Loader::work() {
         if (further) readingFurther_.push_back(key);
         // What is asked for or comes next is on the screen soon: decoded here, it costs the frame that opens it nothing (a
         // picture of 3840 x 2160 would hold a tablet up for a quarter of a second).
-        // With the room full it stays packed: makeRoom() lets others go for it.
-        const bool decode = !further && heldBytes_ + finishedBytes_ < setup_.pictureBytes;
+        // What is only ahead makes way for what a task waits for (makeRoom()). With the room full of others it stays packed.
+        const bool decode = !further && (&from == &urgent_ ? roomNow() : heldBytes_ + finishedBytes_ < setup_.pictureBytes);
         hold.unlock();
         std::shared_ptr<const LoadedFile> file = make(key, decode);
         hold.lock();
@@ -162,8 +162,7 @@ void Loader::forgetPacked(Key key) {
 }
 
 void Loader::keepPackedOf(Key key, const Entry& entry) {
-    if (key.kind == FileKind::Images && entry.file && !entry.file->data.empty() && !hasPacked(key))
-        keepPacked(key, std::make_shared<const Bytes>(entry.file->data));
+    if (entry.file && !hasPacked(key)) keepPacked(key, entry.file->packed);
 }
 
 void Loader::touch(Entry& entry) {
@@ -203,21 +202,20 @@ bool Loader::ask(Key key, Rank rank) {
             return true;
         }
         if (rank == Rank::Urgent && !threads_.empty() && hasPacked(key)) {
-            if (awaited(key)) return true;
+            // It counts as loaded (loaded()), as every file the exe has read does: whoever opens it now decodes it. Mostly a
+            // thread has done it by then, or is at it.
             const auto next = std::find_if(further_.begin(), further_.end(), [&](const Further& o) { return o.key == key; });
-            std::lock_guard hold(lock_);
-            const bool begun = std::any_of(unpack_.begin(), unpack_.end(), [&](const Unpack& job) { return job.key == key; }) ||
-                               std::find(unpacking_.begin(), unpacking_.end(), key) != unpacking_.end();
-            if (begun || (next != further_.end() && heldBytes_ + finishedBytes_ < setup_.pictureBytes)) {
-                // The frame that opens it is not held up by the decoding: it comes when a thread has done it.
-                if (!begun) {
-                    unpack_.push_front({key, packed_.find(key)->second.bytes, next->turn});
-                    further_.erase(next);
-                }
-                awaited_.insert(key);
-                work_.notify_one();
-                return true;
+            const uint64_t turn = next != further_.end() ? next->turn : 0;
+            if (next != further_.end()) further_.erase(next);
+            {
+                std::lock_guard hold(lock_);
+                const auto same = std::find_if(unpack_.begin(), unpack_.end(), [&](const Unpack& job) { return job.key == key; });
+                if (same != unpack_.end()) same->asked = true;
+                else if (std::find(unpacking_.begin(), unpacking_.end(), key) == unpacking_.end())
+                    unpack_.push_front({key, packed_.find(key)->second.bytes, turn, true});
             }
+            work_.notify_one();
+            return true;
         }
         it = entries_.emplace(key, Entry{}).first;
         it->second.rank = rank;
@@ -263,25 +261,10 @@ void Loader::queueHistory(FileKind kind, int id) {
     if (!services_.files->inMemory(kind, id)) ask({kind, id}, Rank::History);
 }
 
-bool Loader::awaited(Key key) {
-    const auto it = awaited_.find(key);
-    if (it == awaited_.end()) return false;
-    {
-        std::lock_guard hold(lock_);
-        const auto same = [&](const auto& job) { return job.key == key; };
-        if (std::any_of(unpack_.begin(), unpack_.end(), same) || std::any_of(unpacked_.begin(), unpacked_.end(), same) ||
-            std::find(unpacking_.begin(), unpacking_.end(), key) != unpacking_.end())
-            return true;
-    }
-    awaited_.erase(it);  // it is there, or there was no room for it: who opens it decodes it
-    return false;
-}
-
 bool Loader::loaded(FileKind kind, int id) {
     const Key key{kind, id};
     const auto it = entries_.find(key);
     if (it != entries_.end() && it->second.state == State::Loaded) return true;
-    if (awaited(key)) return false;
     return hasTexture(key) || hasPacked(key) || services_.files->inMemory(kind, id) || !services_.files->has(kind, id);
 }
 
@@ -365,7 +348,8 @@ std::shared_ptr<const LoadedFile> Loader::read(FileKind kind, int id) {
         auto again = std::make_shared<LoadedFile>();
         again->kind = kind;
         again->id = id;
-        again->data = *packed->second.bytes;
+        again->packed = packed->second.bytes;
+        again->rules.early = services_.files->rules().earlyPictures;
         file = std::move(again);
         packedOrder_.splice(packedOrder_.end(), packedOrder_, packed->second.place);
     }
@@ -434,10 +418,10 @@ void Loader::accept(Done done) {
     }
     auto [it, fresh] = entries_.try_emplace(done.key);
     Entry& e = it->second;
-    if (done.further && done.key.kind == FileKind::Images && e.state != State::Loaded && e.rank != Rank::Urgent && isCz(done.file->data)) {
+    if (done.further && done.key.kind == FileKind::Images && e.state != State::Loaded && e.rank != Rank::Urgent && done.file->packed) {
         const Further next{done.key, e.turn};
         const bool story = e.rank == Rank::Later;
-        keepPacked(done.key, std::make_shared<const Bytes>(done.file->data));
+        keepPacked(done.key, done.file->packed);
         if (hasPacked(done.key)) {
             entries_.erase(it);
             if (story) further_.push_back(next);
@@ -502,7 +486,7 @@ void Loader::letLeftGo() {
 // long: a quarter of the room holds the last ones decoded, the others are there as the exe has them, packed.
 void Loader::letIdleGo() {
     const auto idle = [&](Key key, const Entry& e) {
-        return e.file && e.file->picture && e.uses == 0 && !isAhead(e) && e.askedAt + kStillWanted < frame_ && !staysForGood(*services_.files, key.kind, key.id);
+        return e.file && e.file->decoded() && e.uses == 0 && !isAhead(e) && e.askedAt + kStillWanted < frame_ && !staysForGood(*services_.files, key.kind, key.id);
     };
     const size_t enough = setup_.pictureBytes / 4;
     if (pictureBytes_ <= enough) return;
@@ -520,6 +504,62 @@ void Loader::letIdleGo() {
     }
 }
 
+// Makes what is decoded and not opened yet in the renderer, as much as a frame doesn't feel: first what the story needs next,
+// then what was asked for a short time ago or is kept. (The exe has something like it for single scenes: Kanon.exe 0x14013caf0
+// with 0x14001f570 decodes pictures the script names on threads and makes their textures before they are opened, 0x14029cdc0.)
+void Loader::makeAhead(size_t bytes) {
+    std::vector<std::pair<uint64_t, Key>> next;
+    std::vector<Key> others, lost;
+    for (const Key& key : order_) {
+        const Entry& e = entries_.find(key)->second;
+        if (key.kind != FileKind::Images || !e.file) continue;
+        if (!e.file->picture) {
+            if (e.file->ahead && !services_.textures->stillThere(*e.file->ahead)) lost.push_back(key);
+        } else if (isAhead(e)) {
+            next.push_back({e.turn, key});
+        } else if (e.uses > 0 || (!isBehind(e) && e.askedAt + kStillWanted >= frame_)) {
+            others.push_back(key);
+        }
+    }
+    // The device has lost it: it is decoded once more.
+    for (const Key& key : lost) {
+        const auto it = entries_.find(key);
+        const std::shared_ptr<const Bytes> packed = it->second.file->packed;
+        if (isAhead(it->second)) {
+            const uint64_t turn = it->second.turn;
+            keepPacked(key, packed);
+            drop(it);
+            further_.push_front({key, turn});
+        } else {
+            auto again = std::make_shared<LoadedFile>();
+            again->kind = key.kind;
+            again->id = key.id;
+            again->packed = packed;
+            again->rules = it->second.file->rules;
+            setFile(key, it->second, std::move(again));
+        }
+    }
+    std::sort(next.begin(), next.end());
+    std::vector<Key> all;
+    for (const auto& [turn, key] : next) all.push_back(key);
+    all.insert(all.end(), others.rbegin(), others.rend());
+    for (const Key& key : all) {
+        if (bytes == 0) break;
+        Entry& e = entries_.find(key)->second;
+        std::shared_ptr<const LoadedFile> file = e.file;
+        services_.textures->makeAhead(file, bytes);
+        if (file != e.file) setFile(key, e, std::move(file));
+    }
+}
+
+// A thread is done with what a task has asked for, and it is still being made in the renderer.
+bool Loader::arriving() {
+    return std::any_of(finished_.begin(), finished_.end(), [this](const Done& d) {
+        const auto it = entries_.find(d.key);
+        return it != entries_.end() && it->second.state != State::Loaded && it->second.rank == Rank::Urgent;
+    });
+}
+
 // Read ahead once, and gone since: once more when there is room again.
 void Loader::readAgain(Key key, uint64_t turn) {
     Entry& again = entries_[key];
@@ -529,11 +569,38 @@ void Loader::readAgain(Key key, uint64_t turn) {
     later_.push_front(key);
 }
 
+// What the story needs next takes the room of what it needs later: files come in as the script is looked through again and
+// again, and not always the nearest first.
+void Loader::nearestFirst() {
+    std::stable_sort(further_.begin(), further_.end(), [](const Further& a, const Further& b) { return a.turn < b.turn; });
+    if (further_.empty() || pictureBytes_ < setup_.pictureBytes / 2) return;
+    const uint64_t next = further_.front().turn;
+    std::vector<std::pair<uint64_t, Key>> later;
+    size_t laterBytes = 0;
+    for (const Key& key : order_) {
+        const Entry& e = entries_.find(key)->second;
+        if (key.kind != FileKind::Images || !e.file || !e.file->decoded() || !isAhead(e) || e.turn <= next) continue;
+        later.push_back({e.turn, key});
+        laterBytes += e.file->bytes();
+    }
+    if (pictureBytes_ - laterBytes >= setup_.pictureBytes / 2) return;  // no room by that
+    std::sort(later.begin(), later.end());
+    while (!later.empty() && pictureBytes_ >= setup_.pictureBytes / 2) {
+        const auto [turn, key] = later.back();
+        later.pop_back();
+        const auto it = entries_.find(key);
+        keepPackedOf(key, it->second);
+        if (!hasPacked(key)) continue;  // it would only be read again
+        drop(it);
+        further_.push_back({key, turn});
+    }
+}
+
 void Loader::decodeFurther() {
     size_t packed = 0;
     std::erase_if(further_, [&](const Further& next) {
         const auto it = packed_.find(next.key);
-        if (entries_.contains(next.key) || hasTexture(next.key) || next.turn <= reached_) return true;
+        if (entries_.contains(next.key) || hasTexture(next.key) || passed(next.turn)) return true;
         if (it == packed_.end()) {
             readAgain(next.key, next.turn);
             return true;
@@ -541,6 +608,7 @@ void Loader::decodeFurther() {
         packed += it->second.bytes->size();
         return false;
     });
+    nearestFirst();
     // Sounds that were played already make room for the others (makeRoom()).
     size_t sounds = 0;
     for (const auto& [key, e] : entries_) {
@@ -550,9 +618,11 @@ void Loader::decodeFurther() {
     roomFurther_ = packed < setup_.packedBytes / 2 && sounds < setup_.soundBytes / 2;
     while (!further_.empty() && pictureBytes_ < setup_.pictureBytes / 2 && unpack_.size() + unpacking_.size() < threads_.size()) {
         const Further next = further_.front();
+        const auto packed = packed_.find(next.key);
+        if (packed == packed_.end()) break;  // the next frame reads it
         further_.pop_front();
         if (std::find(unpacking_.begin(), unpacking_.end(), next.key) == unpacking_.end())
-            unpack_.push_back({next.key, packed_.find(next.key)->second.bytes, next.turn});
+            unpack_.push_back({next.key, packed->second.bytes, next.turn});
     }
 }
 
@@ -566,7 +636,9 @@ void Loader::expectPage() {
     work_.notify_all();
 }
 
-bool Loader::canUnpack() const { return !unpack_.empty() && heldBytes_ + finishedBytes_ < setup_.pictureBytes; }
+bool Loader::canUnpack() const {
+    return !unpack_.empty() && (unpack_.front().asked ? roomNow() : heldBytes_ + finishedBytes_ < setup_.pictureBytes);
+}
 
 void Loader::frame() {
     ++frame_;
@@ -592,7 +664,20 @@ void Loader::frame() {
         unpacked.swap(unpacked_);
         finishedBytes_ = 0;
     }
-    for (Done& d : done) accept(std::move(d));
+    // What a task waits for is there for it once it is in the renderer, too: the frame that opens it is not held up then.
+    size_t bytes = services_.textures && services_.host ? services_.host->pictureBytesAFrame() : 0;
+    const size_t half = bytes / 2;
+    std::vector<Done> later;
+    const auto stillComing = [&](Done& d, bool waitedFor) {
+        if (half == 0 || !waitedFor || d.key.kind != FileKind::Images || !d.file->picture || services_.textures->makeAhead(d.file, bytes)) return false;
+        later.push_back(std::move(d));
+        return true;
+    };
+    for (Done& d : done) {
+        const auto it = entries_.find(d.key);
+        const bool waitedFor = it != entries_.end() && it->second.state != State::Loaded && it->second.rank == Rank::Urgent;
+        if (!stillComing(d, waitedFor)) accept(std::move(d));
+    }
     for (Done& d : unpacked) {
         if (entries_.contains(d.key) || !hasPacked(d.key) || hasTexture(d.key)) continue;
         accept(d);
@@ -600,21 +685,35 @@ void Loader::frame() {
         if (d.turn != 0) e.turn = d.turn;
         else e.rank = Rank::Urgent;
     }
+    if (!later.empty()) {
+        std::lock_guard hold(lock_);
+        for (const Done& d : later) finishedBytes_ += d.file->bytes();
+        finished_.insert(finished_.begin(), std::make_move_iterator(later.begin()), std::make_move_iterator(later.end()));
+    }
     makeRoom();
     letIdleGo();
+    if (half != 0) makeAhead(std::min(bytes, half));
     decodeFurther();
     bool wake = false;
     {
         std::lock_guard hold(lock_);
         letLeftGo();
         heldBytes_ = pictureBytes_;
+        aheadBytes_ = 0;
+        for (const Key& key : order_) {
+            const Entry& e = entries_.find(key)->second;
+            if (key.kind == FileKind::Images && e.file && isAhead(e) && !staysForGood(*services_.files, key.kind, key.id)) aheadBytes_ += e.file->bytes();
+        }
         if (heldBytes_ >= setup_.pictureBytes) {  // no room for more
+            // But what a task has asked for, if others make way. Without that it is opened as it is.
+            const bool some = roomNow();
             for (auto job = unpack_.rbegin(); job != unpack_.rend(); ++job)
-                if (job->turn != 0) further_.push_front({job->key, job->turn});
-            unpack_.clear();
+                if (job->turn != 0 && !(some && job->asked)) further_.push_front({job->key, job->turn});
+            std::erase_if(unpack_, [&](const Unpack& job) { return !(some && job.asked); });
         }
         // No further ahead than there is room for them decoded; the others follow as the first ones are used.
-        roomForLater_ = pictureBytes_ < setup_.pictureBytes / 2;
+        // While nearer ones wait packed, none that comes in now is decoded before them.
+        roomForLater_ = pictureBytes_ < setup_.pictureBytes / 2 && further_.empty();
         wake = laterGoesOn();
         wake = wake || canUnpack();
     }
@@ -648,8 +747,7 @@ void Loader::cancel() {
     }
     coming_.clear();
     further_.clear();
-    awaited_.clear();
-    reached_ = turn_;
+    reached_ = left_ = turn_;
     std::lock_guard hold(lock_);
     cancelled_ = reading_;
     std::erase_if(cancelled_, [this](const Key& key) { return std::find(readingFurther_.begin(), readingFurther_.end(), key) != readingFurther_.end(); });
@@ -663,14 +761,12 @@ bool Loader::urgentWaiting() {
 }
 
 bool Loader::urgentOpen() {
-    const std::set<Key> wanted = awaited_;
-    if (std::any_of(wanted.begin(), wanted.end(), [this](const Key& key) { return awaited(key); })) return true;
     std::lock_guard hold(lock_);
     const auto asked = [this](const Key& key) {
         const auto it = entries_.find(key);
         return it != entries_.end() && it->second.state != State::Loaded && it->second.rank == Rank::Urgent;
     };
-    return !urgent_.empty() || std::any_of(reading_.begin(), reading_.end(), asked);
+    return !urgent_.empty() || arriving() || std::any_of(reading_.begin(), reading_.end(), asked);
 }
 
 bool Loader::emptying() {
@@ -682,7 +778,7 @@ bool Loader::emptying() {
 bool Loader::resting() {
     std::lock_guard hold(lock_);
     // Reading further ahead goes on for long, and is not what anybody waits for unless he has asked for that very file.
-    return urgent_.empty() && std::none_of(reading_.begin(), reading_.end(), [this](const Key& key) {
+    return urgent_.empty() && !arriving() && std::none_of(reading_.begin(), reading_.end(), [this](const Key& key) {
         if (std::find(readingFurther_.begin(), readingFurther_.end(), key) == readingFurther_.end()) return true;
         const auto it = entries_.find(key);
         return it != entries_.end() && it->second.rank == Rank::Urgent;
@@ -697,7 +793,6 @@ bool Loader::roomToQueue() {
 void Loader::dropUnused() {
     idleGone_.clear();
     further_.clear();
-    awaited_.clear();
     {
         std::lock_guard hold(lock_);
         unpack_.clear();
@@ -746,10 +841,10 @@ std::string Loader::list() {
     size_t decoded = 0, stored = 0;
     for (const auto& [key, e] : entries_) {
         if (!e.file) continue;
-        const size_t pixels = e.file->picture ? e.file->bytes() : 0, bytes = e.file->bytes() - pixels;
+        const size_t pixels = e.file->decoded() ? e.file->bytes() : 0, bytes = e.file->bytes() - pixels;
         decoded += pixels, stored += bytes;
         std::string line = "file " + std::to_string(static_cast<int>(key.kind)) + ":" + std::to_string(key.id) + " " + std::to_string(pixels + bytes);
-        line += pixels != 0 ? " decoded" : " as stored";
+        line += pixels != 0 ? (e.file->picture ? " decoded" : " in the renderer") : " as stored";
         if (e.uses > 0) line += " kept " + std::to_string(e.uses);
         line += e.rank == Rank::Urgent ? " asked" : isAhead(e) ? " ahead" : " behind";
         if (e.left) line += " left";

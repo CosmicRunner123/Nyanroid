@@ -126,6 +126,7 @@ struct Options {
     // (the window losing or gaining the focus)
     std::vector<Click> clicks;
     uint64_t loseContext = 0;  // --lose-context <frame>: with a new, empty GL context from then on, as Android may do
+    uint64_t loseEvery = 0;
     // Answers to the game's dialogs (name entry, questions), in order: `--answer ok`, `--answer no`,
     // `--answer "ok:Text"`. Without one a dialog is accepted as it stands.
     std::vector<std::string> answers;
@@ -152,6 +153,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--memory") o.memory = std::stoull(next());
         else if (a == "--slow") o.slow = std::stod(next());
         else if (a == "--lose-context") o.loseContext = std::stoull(next());
+        else if (a == "--lose-every") o.loseEvery = std::stoull(next());  // from --lose-context on, or the start
         else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
         else if (a == "--no-bundled-fonts") o.noBundledFonts = true;
@@ -666,7 +668,9 @@ int main(int argc, char** argv) {
                 std::this_thread::sleep_until(next);
                 next = std::max(next, std::chrono::steady_clock::now() - std::chrono::milliseconds(17)) + std::chrono::microseconds(16667);
             }
-            if (opt.loseContext && opt.loseContext == session->frameNumber()) {
+            const uint64_t at = session->frameNumber();
+            if ((opt.loseContext && opt.loseContext == at) || (opt.loseEvery && at > opt.loseContext && at % opt.loseEvery == 0)) {
+                session->suspend();  // as the app does before it goes to the background
                 SDL_GL_DestroyContext(ctx);
                 ctx = SDL_GL_CreateContext(window);
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -686,8 +690,10 @@ int main(int argc, char** argv) {
             }
             uint64_t f = session->frameNumber();
             if (session->engine() == Engine::Luca && opt.slow > 0) {
-                const auto [passed, worked] = render::lucaFrameTime(*session);
-                if (passed >= opt.slow) std::printf("frame %llu took %.1f ms, %.1f of work\n", static_cast<unsigned long long>(f), passed, worked);
+                render::lucaPacePictures(*session, true);
+                const auto [passed, worked, decoding, sending] = render::lucaFrameTime(*session);
+                if (passed >= opt.slow)
+                    std::printf("frame %llu took %.1f ms, %.1f of work; decoding %.1f, sending %.1f\n", static_cast<unsigned long long>(f), passed, worked, decoding, sending);
             }
             if (session->engine() == Engine::Luca && opt.memory && f % opt.memory == 0)
                 std::printf("memory at frame %llu\n%s", static_cast<unsigned long long>(f), render::lucaMemory(*session).c_str());

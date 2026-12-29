@@ -279,7 +279,8 @@ public:
     }
 
     luca::Engine& game() { return *engine_; }
-    std::pair<double, double> frameTime() const { return frameTime_; }
+    LucaFrameTime frameTime() const { return frameTime_; }
+    void setPaced(bool on) { alwaysPaced_ = on; }
 
     // ---- Session
 
@@ -307,6 +308,7 @@ public:
         if (held_ && now - lastFrame_ > 100.0) time_.dropGap();
         if (held_ && now - *held_ > 1000.0) held_.reset();
         time_.setMadeUp(false);
+        paced_ = true;
         time_.frameBegins();
         turn();
         renderFrame(width, height, target);
@@ -317,6 +319,7 @@ public:
         // Nobody waits for the display here: the loader gets the time it would have had.
         for (int i = 0; i < 5000 && !engine_->loader->settled(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
         time_.setMadeUp(true);
+        paced_ = alwaysPaced_;
         time_.frameBegins();
         turn();
         time_.frameLeaves();
@@ -509,7 +512,8 @@ private:
         const double now = systemTime_.milliseconds();
         const bool gap = now - lastFrame_ > 100.0;  // it doesn't happen between one frame and the next
         lastFrame_ = now;
-        if (!gap || renderer_->alive()) return;
+        if (!gap) return;
+        if (renderer_->alive()) return engine_->textures->dropKept();
         renderer_->forget();
         renderer_ = std::make_unique<luca::Renderer>(shaders_);
         renderer_->setBackBuffer(engine_->width, engine_->height);
@@ -531,9 +535,10 @@ private:
         ++frames_;
         // Something in the engine that gives its frame away outside of the tasks does nothing in the exe.
         try {
-            const double began = systemTime_.milliseconds(), worked = threadTime();
+            const double began = systemTime_.milliseconds(), worked = threadTime(), decoded = engine_->textures->decodingTime();
+            sending_ = 0.0;
             while (!presented_ && loop_.canRun()) loop_.run();
-            frameTime_ = {systemTime_.milliseconds() - began, threadTime() - worked};
+            frameTime_ = {systemTime_.milliseconds() - began, threadTime() - worked, engine_->textures->decodingTime() - decoded, sending_};
         } catch (...) {
             // The caller is told. Should it go on all the same (the app does), the next frame begins the loop anew instead of
             // showing the same picture for ever.
@@ -563,10 +568,14 @@ private:
     // ---- EngineHost
 
     void createPicture(uint32_t id, int width, int height, int8_t format, const uint8_t* pixels) override {
+        const double began = systemTime_.milliseconds();
         renderer_->createPicture(id, width, height, format, pixels);
+        sending_ += systemTime_.milliseconds() - began;
     }
     void updatePicture(uint32_t id, int x, int y, int width, int height, const uint8_t* pixels, int pitch) override {
+        const double began = systemTime_.milliseconds();
         renderer_->updatePicture(id, x, y, width, height, pixels, pitch);
+        sending_ += systemTime_.milliseconds() - began;
     }
     void updateMoviePicture(uint32_t id, const MoviePlanes& p) override {
         renderer_->updateYuv(id, luca::YuvPicture{p.width, p.height, p.y, p.u, p.v, p.yPitch, p.uPitch, p.vPitch});
@@ -579,6 +588,10 @@ private:
         renderer_->run(passes);
     }
     bool preparesPictures() const override { return true; }
+    // A screen's worth. Runs that don't go by real time make their pictures in the frame that opens them.
+    size_t pictureBytesAFrame() const override {
+        return paced_ && engine_ ? static_cast<size_t>(engine_->width) * static_cast<size_t>(engine_->height) * 4 : 0;
+    }
     std::vector<uint8_t> readTarget(uint32_t id) override { return renderer_->read(id); }
 
     luca::SoundOutput& soundOutput() override { return sound_; }
@@ -628,7 +641,9 @@ private:
     std::optional<std::pair<int, int>> wanted_;  // a script to play and the place in it, once the title is open
     bool quit_ = false;
     uint64_t frames_ = 0;
-    std::pair<double, double> frameTime_;  // of the last turn's work
+    LucaFrameTime frameTime_;  // of the last turn's work
+    double sending_ = 0.0;     // of its pictures, in milliseconds
+    bool paced_ = false, alwaysPaced_ = false;
     int width_ = 0, height_ = 0;  // of the last picture
     float vibration_ = 0.0f;
 
@@ -663,7 +678,8 @@ std::string lucaMemory(Session& session) {
     luca::Engine& engine = sessionOf(session).game();
     return engine.textures->list() + engine.loader->list();
 }
-std::pair<double, double> lucaFrameTime(Session& session) { return sessionOf(session).frameTime(); }
+LucaFrameTime lucaFrameTime(Session& session) { return sessionOf(session).frameTime(); }
+void lucaPacePictures(Session& session, bool on) { sessionOf(session).setPaced(on); }
 bool lucaCursorHidden(Session& session) { return sessionOf(session).cursorHidden(); }
 
 }  // namespace nyan::render

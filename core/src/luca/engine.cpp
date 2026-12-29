@@ -695,6 +695,7 @@ void Engine::suspend() {
     }
     app.buildSettings(true);
     app.writeSettingsAtEnd();
+    textures->keepRenders();
     if (!s.asleep) tasks->sleep();
     s.asleep = true;
 }

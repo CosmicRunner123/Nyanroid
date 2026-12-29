@@ -5,6 +5,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -18,7 +19,9 @@ namespace nyan::luca {
 struct CzHeader;
 struct CzImage;
 struct LoadedFile;
+struct PictureAhead;
 class PngCache;
+class RenderPicture;
 class TextureStore;
 
 // What the exes do differently with textures.
@@ -178,6 +181,13 @@ public:
     // until then it doesn't make room for another.
     bool hasPicture(int picture) const;
 
+    // Makes up to `bytes` bytes more of a decoded picture that nobody has opened yet, and takes them off `bytes`. True when it is
+    // all there (or can't be made so): `file` is then one without the pixels. Opening it takes no time then.
+    bool makeAhead(std::shared_ptr<const LoadedFile>& file, size_t& bytes);
+    bool stillThere(const PictureAhead& ahead) const { return aheadLosses(ahead) == losses_; }
+    // The time opening pictures has taken so far, in milliseconds: decoding those that weren't. For logs.
+    double decodingTime() const { return decodingTime_; }
+
     // ---- pictures made here
 
     // One of its own. `format` as Texture::format; pixels tight, top row first; nullptr = all 0. A palette (256 x R, G, B,
@@ -214,6 +224,8 @@ public:
 
     // ---- renders: pictures that are drawn into (RenderPicture)
 
+    // The same for a picture that was made ahead.
+    void destroyAhead(const PictureAhead& ahead);
     // Gives a target back as soon as no pass can use it any more.
     void destroyLater(const RenderTarget& target);
     // Counts how often the device's pictures were lost: a target that was made before is gone.
@@ -240,6 +252,12 @@ public:
     static bool littleMemory();  // now
     // The device's pictures are lost (Android: the app was in the background): makes all of them again.
     void restore();
+    // The app goes to the background, and the device's pictures may be lost there. What was drawn into renders can't be made
+    // again from files (the scene behind a page, half of a wipe): it is read back, for restore(). dropKept(): nothing was lost.
+    void keepRenders();
+    void dropKept();
+    void addRender(RenderPicture* render) { renders_.insert(render); }
+    void forgetRender(RenderPicture* render) { renders_.erase(render); }
 
     // As the exe counts them, held ones included.
     uint64_t bytes() const { return bytes_; }
@@ -271,6 +289,9 @@ private:
     bool openMovie(TextureRef& ref, const LoadedFile& file, bool copy);
     void scaleMovie(Held& held);
     std::shared_ptr<Record> picture(int id, const LoadedFile* file);
+    static uint64_t aheadLosses(const PictureAhead& ahead);
+    void aheadRows(PictureAhead& ahead, const CzImage& image, int rows);
+    std::shared_ptr<Record> fromAhead(int id, const LoadedFile& file);
     std::shared_ptr<Record> fromFile(int id, const LoadedFile& file, FileKind kind);
     std::shared_ptr<const LoadedFile> read(FileKind kind, int id);
     void setTone(int index, const Bytes& curves);
@@ -287,7 +308,9 @@ private:
     std::unordered_map<int, std::shared_ptr<Record>> byPicture_, sheets_;
     std::vector<uint32_t> doomed_;
     std::vector<RenderTarget> doomedTargets_;
+    std::set<RenderPicture*> renders_;  // that have a target
     uint64_t losses_ = 0;
+    double decodingTime_ = 0;
     std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
     std::array<TextureRef, 256> tones_;
     std::array<Bytes, 256> toneBytes_;

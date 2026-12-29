@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "nyan/common/bytes.hpp"
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/services.hpp"
 
@@ -45,7 +46,7 @@ public:
     // Kanon.exe 0x140288070, CARTAGRA.exe 0x1402eb130.
     void end(bool reset = true);
     // Something was drawn into it and is still there: false before the first end(), after resize() and after the device's
-    // pictures were lost (TextureStore::restore). Renders that are made only once ask this and draw again.
+    // pictures were lost (TextureStore::restore) unless they had been kept. Renders that are made only once ask this and draw again.
     bool filled() const;
     // What was merged into it for a mask (+0x1f50 to +0x1f80; CARTAGRA.exe +0x2270 to +0x22b8, LUNARiA.exe +0x21b0 to +0x21f0,
     // AIR.exe +0x2198 to +0x21d8), for PictureEffects::mergeForMask(), which takes it again while all of it is as it was.
@@ -107,6 +108,11 @@ public:
     EffectPicture view() const;
     // The same as it was prepared last, for what reads +0xec8 as it is.
     EffectPicture viewAsIs() const;
+    // ---- when the device may lose its pictures (TextureStore::keepRenders())
+    void keepPixels();   // reads them back, if there are any
+    void dropPixels() { Bytes().swap(kept_); }
+    void bringBack();    // makes the lost target again with them
+
 private:
     void rest();
     bool there() const;
@@ -119,6 +125,7 @@ private:
     uint64_t losses_ = 0;  // TextureStore::losses() when the target was made
     std::weak_ptr<const bool> store_;
     uint64_t stamp_ = 0;
+    Bytes kept_;
     float scale_ = 1.0f, scaleX_ = 0.0f, scaleY_ = 0.0f;
     float turn_ = 0.0f, turnX_ = 0.0f;
 };

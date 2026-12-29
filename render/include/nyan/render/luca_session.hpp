@@ -40,9 +40,15 @@ std::optional<std::pair<int, int>> lucaTakePointerWarp(Session& session);
 bool lucaCursorHidden(Session& session);
 
 // For logs: what the engine holds in memory (textures and files, by size), and how long the last frame's work took in
-// milliseconds, without the wait for the display: by the clock, and of the processor's time for its thread.
+// milliseconds, without the wait for the display: by the clock, and of the processor's time for its thread; and of the first,
+// what went into decoding pictures that were opened and into sending pictures to the renderer.
+struct LucaFrameTime {
+    double passed = 0, worked = 0, decoding = 0, sending = 0;
+};
 std::string lucaMemory(Session& session);
-std::pair<double, double> lucaFrameTime(Session& session);
+LucaFrameTime lucaFrameTime(Session& session);
+// Captures that go by made-up time make pictures as frame() does, a piece in every frame, instead of when they are opened.
+void lucaPacePictures(Session& session, bool on);
 
 // For tests and captures: once the title is open this script runs from the command at `place` on (Engine::playScript()). False if
 // the game has no script of that name.

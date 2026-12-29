@@ -57,6 +57,9 @@ public:
     // True: run() calls TextureStore::prepare() with the passes first. Then the glyph sheets of a font are only made when a
     // text needs them; the exes make all of them when they start.
     virtual bool preparesPictures() const { return false; }
+    // How many bytes of pictures may be sent to the renderer in one frame besides what the frame shows: the loader makes the
+    // pictures it has decoded ahead in pieces of that size (Loader::frame()). 0: pictures are made when they are opened.
+    virtual size_t pictureBytesAFrame() const { return 0; }
     // R, G, B, A, top row first.
     virtual std::vector<uint8_t> readTarget(uint32_t target) = 0;
 

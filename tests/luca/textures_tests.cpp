@@ -269,7 +269,11 @@ public:
     int made = 0, wrong = 0;
     TextureStore* prepares = nullptr;  // it is told of passes first
 
+    size_t aFrame = 0;  // bytes of pictures
+    std::map<uint32_t, Bytes> read;  // what readTarget() gives
+
     bool preparesPictures() const override { return prepares != nullptr; }
+    size_t pictureBytesAFrame() const override { return aFrame; }
     void createPicture(uint32_t id, int width, int height, int8_t format, const uint8_t* pixels) override {
         if (id == 0 || pictures.count(id) || targets.count(id)) ++wrong;
         Made& m = pictures[id];
@@ -295,7 +299,7 @@ public:
     void createTarget(const RenderTarget& target) override {
         if (target.id == 0 || target.texture.id == 0 || targets.count(target.id) || pictures.count(target.id)) ++wrong;
         targets[target.id] = target;
-        pictures[target.texture.id] = {target.width, target.height, kFormatColor, {}, 0};
+        pictures[target.texture.id] = {target.width, target.height, kFormatColor, Bytes(static_cast<size_t>(target.width * target.height * 4)), 0};
     }
     void destroyTarget(const RenderTarget& target) override {
         wrong += targets.erase(target.id) != 1;
@@ -311,7 +315,7 @@ public:
             passes.push_back(p);
         }
     }
-    std::vector<uint8_t> readTarget(uint32_t) override { return {}; }
+    std::vector<uint8_t> readTarget(uint32_t id) override { return read.contains(id) ? read.at(id) : Bytes{}; }
     SoundOutput& soundOutput() override { fail("no sound here"); }
     void log(const std::string& line) override { lines.push_back(line); }
     int64_t wallClock() override { return 0; }
@@ -487,14 +491,11 @@ void loaderTests() {
         CHECK(story.bytes() <= 8 * one);
         CHECK(story.loaded(FileKind::Images, kFirstPicture + 22));  // read, though there was no room for it
         CHECK(story.resting() && !story.emptying());
-        // Asked for, it is loaded once a thread has decoded it, not on the thread that opens it.
+        // Asked for, it is still there, and a thread decodes it before what is nearer; whoever opens it meanwhile gets it, too.
         CHECK(story.request(FileKind::Images, kFirstPicture + 22));
-        if (!story.loaded(FileKind::Images, kFirstPicture + 22)) CHECK(story.urgentOpen());
-        for (int i = 0; i < 5000 && !story.loaded(FileKind::Images, kFirstPicture + 22); ++i) {
-            story.frame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
         CHECK(story.loaded(FileKind::Images, kFirstPicture + 22) && !story.urgentOpen());
+        story.finish();
+        CHECK(story.get(FileKind::Images, kFirstPicture + 22)->decoded());
         for (int i = 0; i < 24; i += 2) {
             CzImage into;
             const auto file = story.read(FileKind::Images, kFirstPicture + i);
@@ -627,6 +628,122 @@ void loaderTests() {
     twice.textureGone(kFirstPicture);
     twice.finish();
     CHECK(!twice.loaded(FileKind::Images, kFirstPicture));
+}
+
+// Pictures are made in the renderer before they are opened, a piece in each frame.
+void aheadTests() {
+    const auto pixelsOf = [](int i) { return decodeCz(cz0(16, 8, i % 2 ? 8 : 32, i)).pixels; };
+    const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+    Bench b;
+    b.host.aFrame = 2 * 16 * 4;  // two rows of a colour picture; half of that for what nobody waits for
+    {
+        auto loader = std::make_unique<Loader>(b.services, Loader::Setup{.threads = 2});
+        TextureStore store(b.services, {}, greyDecoders(), false);
+        b.services.textures = &store;
+        b.services.loader = loader.get();
+        const auto settle = [&] {
+            for (int i = 0; i < 5000 && !loader->settled(); ++i) wait();
+        };
+        const auto rowsOf = [&](uint32_t id, int i) {
+            const Bytes &now = b.host.pictures.at(id).pixels, all = pixelsOf(i);
+            size_t same = 0;
+            while (same < all.size() && now[same] == all[same]) ++same;
+            return same / (i % 2 ? 16 : 64);
+        };
+
+        // Asked for: it counts as loaded when all of it is there, and opening it makes nothing more.
+        CHECK(loader->request(FileKind::Images, kFirstPicture + 2));
+        settle();
+        int frames = 0;
+        for (; frames < 50 && !loader->loaded(FileKind::Images, kFirstPicture + 2); ++frames) {
+            CHECK(loader->urgentOpen() && !loader->resting());
+            CHECK(!loader->idle() && (frames == 0 || loader->settled()));
+            loader->frame();
+        }
+        CHECK_EQ(frames, 4);
+        CHECK(!loader->urgentOpen() && loader->resting());
+        CHECK_EQ(b.host.made, 1);
+        TextureRef a, c;
+        CHECK(store.open(a, kFirstPicture + 2));
+        CHECK_EQ(b.host.made, 1);
+        CHECK(b.host.pictures.at(a.texture()->id).pixels == pixelsOf(2));
+        CHECK_EQ(a.place().left, -3);
+        CHECK_EQ(store.bytes(), uint64_t(0x10000));
+
+        // The story ahead, the next one first; opened half way the rest is made at once.
+        loader->queue(FileKind::Images, kFirstPicture + 4);
+        loader->queue(FileKind::Images, kFirstPicture + 5);
+        settle();
+        for (int i = 0; i < 4; ++i) loader->frame();
+        CHECK_EQ(b.host.made, 2);
+        CHECK(store.open(c, kFirstPicture + 4));
+        CHECK_EQ(b.host.made, 2);
+        CHECK_EQ(rowsOf(c.texture()->id, 4), size_t(8));
+        for (int i = 0; i < 3; ++i) loader->frame();
+        CHECK_EQ(b.host.made, 4);  // with its palette
+        CHECK(store.open(c, kFirstPicture + 5));
+        CHECK_EQ(b.host.made, 4);
+        CHECK(b.host.pictures.at(c.texture()->id).pixels == pixelsOf(5));
+        CHECK_EQ(c.texture()->format, kFormatIndexed);
+        CHECK(b.host.pictures.at(c.texture()->palette).pixels.size() == 0x400);
+
+        // Whoever wants the pixels of one that is in the renderer gets them all the same.
+        loader->queue(FileKind::Images, kFirstPicture + 6);
+        settle();
+        for (int i = 0; i < 12; ++i) loader->frame();
+        const auto file = loader->get(FileKind::Images, kFirstPicture + 6);
+        CzImage into;
+        CHECK(file && !file->picture && file->decoded() && file->image(into) && into.pixels == pixelsOf(6));
+        CHECK_EQ(file->bytes(), size_t(16 * 8 * 4));
+
+        // What is let go unopened goes from the renderer, too.
+        const size_t before = b.host.pictures.size();
+        loader->queue(FileKind::Images, kFirstPicture + 8);
+        settle();
+        for (int i = 0; i < 12; ++i) loader->frame();
+        CHECK_EQ(b.host.pictures.size(), before + 1);
+        loader->cancel();
+        loader->dropUnused();
+        store.endFrame();
+        CHECK_EQ(b.host.pictures.size(), before);  // without the 8th; the 6th is held here
+
+        // The device's pictures are lost with one there, one half there: both come back whole.
+        loader->queue(FileKind::Images, kFirstPicture + 10);
+        loader->queue(FileKind::Images, kFirstPicture + 12);
+        settle();
+        for (int i = 0; i < 10; ++i) loader->frame();
+        b.host.lose();
+        store.restore();
+        CHECK(b.host.pictures.at(a.texture()->id).pixels == pixelsOf(2));
+        CHECK(store.open(a, kFirstPicture + 12));
+        CHECK(b.host.pictures.at(a.texture()->id).pixels == pixelsOf(12));
+        for (int i = 0; i < 12; ++i) loader->frame(), settle();
+        CHECK(store.open(a, kFirstPicture + 10));
+        CHECK(b.host.pictures.at(a.texture()->id).pixels == pixelsOf(10));
+
+        // What was drawn into a render is kept when the app goes to the background.
+        RenderPicture kept(b.services, 4, 2), lost(b.services, 4, 2);
+        for (RenderPicture* r : {&kept, &lost}) r->begin(), r->end();
+        b.host.read[kept.target().id] = Bytes(4 * 2 * 4, 0x77);
+        store.keepRenders();
+        b.host.lose();
+        store.restore();
+        CHECK(kept.filled() && !lost.filled());
+        CHECK(b.host.targets.contains(kept.target().id));
+        CHECK(b.host.pictures.at(kept.texture()->id).pixels == Bytes(4 * 2 * 4, 0x77));
+        store.keepRenders();
+        store.dropKept();
+        b.host.lose();
+        store.restore();
+        CHECK(!kept.filled());
+        CHECK_EQ(b.host.wrong, 0);
+        a.close(), c.close();
+        loader.reset();
+        b.services.loader = nullptr;
+    }
+    b.services.textures = nullptr;
+    CHECK_EQ(b.host.wrong, 0);
+    CHECK(b.host.pictures.empty());
 }
 
 // ---- texture store ----------------------------------------------------------------------------------------------------
@@ -2032,6 +2149,7 @@ namespace luca_tests {
 void texturesTests() {
     pngCacheTests();
     loaderTests();
+    aheadTests();
     storeTests();
     packetTests();
     movieTests();
