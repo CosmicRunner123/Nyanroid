@@ -125,6 +125,8 @@ public:
     }
 
 private:
+    // Kanon.exe has a ring of 10 in each of its two players (0x140015984 and 0x140015996, made in 0x1402a79c0), so that 9 are
+    // decoded ahead (0x1402aca50 waits with the 10th). Fewer here: 3 MB each at 1920 x 1080.
     static constexpr size_t kAhead = 3;
 
     // Decodes up to the next picture; nullptr at the end. A packet that can't be decoded is passed over, as the exe does.
@@ -471,6 +473,7 @@ void MovingPictures::draw(Slot& slot) {
     slot.shown = slot.newest;
     if (!slot.any) slot.start = now();
     slot.any = true;
+    slot.planes[size_t(slot.shown ^ 1)].reset();  // only what is shown is drawn again after a loss
     drawShown(slot);
 }
 

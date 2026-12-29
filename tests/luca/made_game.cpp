@@ -733,32 +733,40 @@ void MadeHost::Time::sleep(int milliseconds) {
 }
 
 void MadeHost::lose() {
-    pictures.clear();
-    targets.clear();
+    for (const auto& [id, size] : pictures)
+        if (!blank_.count(id)) empty.insert(id);
+    pictures.clear(), targets.clear(), blank_.clear();
 }
 
-void MadeHost::createPicture(uint32_t id, int width, int height, int8_t, const uint8_t*) {
+void MadeHost::createPicture(uint32_t id, int width, int height, int8_t, const uint8_t* pixels) {
     if (id == 0 || pictures.count(id)) faults.push_back("a picture is made twice");
     pictures[id] = {width, height};
+    if (pixels) empty.erase(id);
+    else blank_.insert(id);
 }
 void MadeHost::updatePicture(uint32_t id, int x, int y, int width, int height, const uint8_t*, int) {
     const auto it = pictures.find(id);
     if (it == pictures.end()) return void(faults.push_back("a picture that isn't there is filled"));
     if (x < 0 || y < 0 || x + width > it->second.first || y + height > it->second.second) faults.push_back("a picture is filled beside itself");
+    fill(id);
 }
 void MadeHost::updateMoviePicture(uint32_t id, const MoviePlanes&) {
     if (!pictures.count(id)) faults.push_back("a film's picture isn't there");
+    fill(id);
 }
 void MadeHost::destroyPicture(uint32_t id) {
     if (!pictures.erase(id)) faults.push_back("a picture that isn't there is let go");
+    fill(id);
 }
 void MadeHost::createTarget(const luca::RenderTarget& target) {
     if (target.id == 0 || targets.count(target.id) || pictures.count(target.texture.id)) faults.push_back("a target is made twice");
     targets[target.id] = target;
     pictures[target.texture.id] = {target.width, target.height};
+    blank_.insert(target.texture.id);
 }
 void MadeHost::destroyTarget(const luca::RenderTarget& target) {
     if (!targets.erase(target.id) || !pictures.erase(target.texture.id)) faults.push_back("a target that isn't there is let go");
+    fill(target.texture.id);
 }
 void MadeHost::run(const std::vector<luca::DrawPass>& more) {
     for (const luca::DrawPass& pass : more) {
@@ -766,6 +774,8 @@ void MadeHost::run(const std::vector<luca::DrawPass>& more) {
         for (const luca::DrawCommand& c : pass.commands)
             for (const uint32_t t : c.texture)
                 if (t != 0 && !pictures.count(t)) faults.push_back("something is drawn with a picture that isn't there");
+                else if (t != 0 && empty.count(t)) faults.push_back("something is drawn with a picture that came back empty");
+        if (const auto to = targets.find(pass.target); to != targets.end()) fill(to->second.texture.id);
         passes.push_back(pass);
     }
 }
@@ -817,6 +827,11 @@ void MadePlay::frame() {
     const auto reads = [&] { return !engine->loader->settled() || (engine->hasScript() && engine->saveLoad().decoding()); };
     for (int i = 0; i < 200000 && reads(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(50));
     host.passes.clear();
+    if (losesEvery != 0 && ++turns_ % losesEvery == 0) {
+        engine->textures->keepRenders();  // Engine::suspend()
+        host.lose();
+        engine->textures->restore();
+    }
     engine->frame();
 }
 

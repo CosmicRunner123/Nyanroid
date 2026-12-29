@@ -27,7 +27,13 @@ std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine)
 }
 
 void MessageWin::makeLook() { look_->make(); }
-void MessageWin::applyTextOptions() { look_->applyTextOptions(); }
+void MessageWin::applyTextOptions() {
+    look_->applyTextOptions();
+    // The exe has the sheets of all sizes made before the first scene (FontStore::load()); here this one is made some rows a
+    // frame from now on (FontStore::frame()), so that the frame with the first text need not make it.
+    const int language = static_cast<int>(engine_.language);
+    engine_.fonts->find(static_cast<int>(texts[language].baseSize), language);
+}
 void MessageWin::prepareLook() { look_->prepareDraw(); }
 void MessageWin::readySign() { look_->readySign(); }
 void MessageWin::drawSign(int alpha, bool ends) { look_->drawSign(alpha, ends); }

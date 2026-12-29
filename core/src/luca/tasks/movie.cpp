@@ -445,18 +445,20 @@ void Movie::run() {
 // The planes the last advance() took go into the picture that is not on show.
 void Movie::takePicture() {
     const MoviePlanes* planes = player_->takeNew();
-    if (!planes) return;
-    if (losses_ != engine_.textures->losses()) {  // the device's pictures are gone (TextureStore::restore())
+    const bool lost = losses_ != engine_.textures->losses();  // the device's pictures are gone (TextureStore::restore())
+    if (lost) {
         losses_ = engine_.textures->losses();
-        for (const Texture& lost : pictures_) engine_.host->createPicture(lost.id, lost.width, lost.height, lost.format, nullptr);
+        for (const Texture& t : pictures_) engine_.host->createPicture(t.id, t.width, t.height, t.format, nullptr);
+        planes = player_->planes();  // both get the last picture that was taken, so that the one on show is not empty
     }
-    const Texture& t = pictures_[static_cast<size_t>(player_->newest())];
+    if (!planes) return;
     engine_.host->run(engine_.canvas->takePasses());
     EngineHost::MoviePlanes view;
     view.width = planes->width, view.height = planes->height;
     view.y = planes->y, view.u = planes->u, view.v = planes->v;
     view.yPitch = planes->yPitch, view.uPitch = planes->uPitch, view.vPitch = planes->vPitch;
-    engine_.host->updateMoviePicture(t.id, view);
+    for (int i = 0; i < 2; ++i)
+        if (lost || i == player_->newest()) engine_.host->updateMoviePicture(pictures_[static_cast<size_t>(i)].id, view);
 }
 
 // One turn with a picture: the player's keys while nothing fades, else the level. Always true: the turn ends with a frame.

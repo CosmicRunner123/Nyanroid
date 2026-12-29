@@ -969,6 +969,14 @@ void renderTests() {
     }
     for (const DrawRules& rules : {DrawRules::kanon(), DrawRules::cartagra(), DrawRules::summerPockets(), DrawRules::littleBusters()}) {
         Board board(rules);
+        {
+            Renderer ahead(rules.shaders);  // one after the other, and what is made that way draws as well
+            int made = 0;
+            while (ahead.compileNext()) ++made;
+            CHECK(made > 40 && made < kProgramCount && !ahead.compileNext());
+            CHECK(glGetError() == GL_NO_ERROR);
+        }
+        while (board.renderer.compileNext()) {}
         board.renderer.compileAll();
         blendModes(board);
         colorMath(board);

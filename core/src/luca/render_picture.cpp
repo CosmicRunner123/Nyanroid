@@ -18,7 +18,9 @@ RenderPicture::~RenderPicture() { release(); }
 
 void RenderPicture::release() {
     if (made_ && !store_.expired() && losses_ == services_.textures->losses()) services_.textures->destroyLater(target_);
+    if (made_ && !store_.expired()) services_.textures->forgetRender(this);
     made_ = filled_ = false;
+    dropPixels();
     target_.id = target_.texture.id = 0;
 }
 
@@ -58,6 +60,7 @@ void RenderPicture::begin(bool reset) {
         target_.id = store.newNumber();
         target_.texture.id = store.newNumber();
         services_.host->createTarget(target_);
+        store.addRender(this);
         store_ = store.alive();
         losses_ = store.losses();
         made_ = true;
@@ -70,6 +73,20 @@ void RenderPicture::begin(bool reset) {
     }
     services_.canvas->beginPass(&target_);
     if (reset) rest();
+}
+
+void RenderPicture::keepPixels() {
+    if (!filled()) return;
+    kept_ = services_.host->readTarget(target_.id);
+    if (kept_.size() != static_cast<size_t>(target_.width) * static_cast<size_t>(target_.height) * 4) dropPixels();
+}
+
+void RenderPicture::bringBack() {
+    if (kept_.empty()) return;
+    services_.host->createTarget(target_);
+    services_.host->updatePicture(target_.texture.id, 0, 0, target_.width, target_.height, kept_.data(), target_.width * 4);
+    losses_ = services_.textures->losses();
+    dropPixels();
 }
 
 void RenderPicture::end(bool reset) {

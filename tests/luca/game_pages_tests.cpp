@@ -290,14 +290,18 @@ void languageTest(const MadeGame& game) {
 // ---- pages
 
 // Every page of the title and of the system menu, opened for itself, turned a little and closed again. `room`: for what is loaded.
-void menusTest(const MadeGame& game, size_t room) {
+// `losesEvery`: MadePlay's.
+void menusTest(const MadeGame& game, size_t room, int losesEvery = 0) {
     MadePlay play(game, nullptr, room);
+    play.losesEvery = losesEvery;
     CHECK(play.toTitle());
     play.frames(200);
     int opened = 0;
     for (FiberTask* child : play->titleMenu().children()) {
         luca::Task* const page = dynamic_cast<luca::Task*>(child);
         if (page == nullptr || (game.game == LucaGame::SummerPocketsRB && page->name() == "TitleMovie")) continue;  // its film isn't known
+        // It has no film here and closes itself; drawn before that, which it is when its files take longer, it divides by their number.
+        if (losesEvery != 0 && page->name() == "task::Movies") continue;
         page->start();
         play.frames(80);
         if (!play.open(*page)) continue;
@@ -604,6 +608,8 @@ void gamePagesTests() {
         noQuickSaveTest(game);
         menusTest(game, 0);
         menusTest(game, 0x8000);  // two small pictures
+        menusTest(game, 0, 7);
+        menusTest(game, 0x8000, 11);
         for (unsigned seed = 1; seed < 5; ++seed) anythingTest(game, seed);
     }
 }

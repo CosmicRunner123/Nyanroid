@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -183,6 +184,7 @@ public:
     MadeSounds sounds{time};
     std::map<uint32_t, std::pair<int, int>> pictures;  // with those of the targets
     std::map<uint32_t, luca::RenderTarget> targets;
+    std::set<uint32_t> empty;  // had something in them when they were lost, and nothing since
     std::vector<std::string> lines;
     std::vector<luca::DrawPass> passes;  // of the last frame
     std::vector<std::string> faults;
@@ -209,6 +211,10 @@ public:
     void vibrate(float strength) override { vibration = strength; }
     void setWindowTitle(const std::string&) override {}
     void screenshot(const std::string& name, const std::vector<uint8_t>&) override { screenshots.push_back(name); }
+
+private:
+    void fill(uint32_t id) { blank_.erase(id), empty.erase(id); }
+    std::set<uint32_t> blank_;  // made without pixels, and nothing drawn into them yet
 };
 
 // Plays a made-up game: the engine and its frames, keys, mouse and fingers.
@@ -221,6 +227,7 @@ public:
     MadeHost host;
     std::unique_ptr<luca::Engine> engine;
     std::function<void()> eachFrame;  // before each one
+    int losesEvery = 0;               // so many frames, the device's pictures are gone; 0: never
 
     luca::Engine* operator->() { return engine.get(); }
     void frames(int count);
@@ -253,6 +260,7 @@ public:
 private:
     void frame();
     void sayYes(int turn);
+    int turns_ = 0;
 };
 
 // The games the tests play: all there are rules for, or those main.cpp was asked for.

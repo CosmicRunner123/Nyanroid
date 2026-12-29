@@ -23,15 +23,36 @@
 
 namespace nyan::luca {
 
+// A picture that is made in the renderer before anything opens it, some rows a frame (TextureStore::makeAhead()). It goes with
+// the last file that holds it, unless the store has taken it over. The engine's thread's own.
+struct PictureAhead {
+    PictureAhead() = default;
+    ~PictureAhead();
+    PictureAhead(const PictureAhead&) = delete;
+    PictureAhead& operator=(const PictureAhead&) = delete;
+
+    TextureStore* store = nullptr;
+    std::weak_ptr<const bool> alive;  // the store
+    uint64_t losses = 0;              // of the device's pictures when it was begun: it is gone after another one
+    uint32_t id = 0, palette = 0;     // of the renderer
+    int8_t format = 0;
+    CzHeader header;
+    int rows = 0;  // that are there
+    bool taken = false;
+
+    bool complete() const { return rows >= header.height; }
+};
+
 // A file the loader has read. It stays as long as somebody holds it, whatever the loader does.
 struct LoadedFile {
     FileKind kind = FileKind::Images;
     int id = 0;
-    Bytes data;  // empty for a movie of BGMOVIE.PAK, which is read while it plays
-    std::shared_ptr<const Bytes> packed;  // the data of a picture that has been decoded ahead, for the loader's own keeping
-    // A CZ picture that has been decoded ahead; the data is then no longer kept. With little room left files stay packed:
-    // use image().
+    Bytes data;  // empty for a movie of BGMOVIE.PAK, which is read while it plays, and for a CZ picture, which is:
+    std::shared_ptr<const Bytes> packed;  // the loader keeps it on when the file goes
+    // A CZ picture that has been decoded ahead. With little room left files stay packed: use image().
     std::optional<CzImage> picture;
+    // It is being made in the renderer, or is there; then `picture` is empty, and image() decodes `packed` for whoever asks.
+    mutable std::shared_ptr<PictureAhead> ahead;
     std::optional<BgMovie> movie;
     CzRules rules;  // how a CZ picture is read
     std::shared_ptr<const RandomAccessFile> file;  // for a movie
@@ -41,7 +62,11 @@ struct LoadedFile {
     // it is damaged.
     const CzImage* image(CzImage& into) const;
 
-    size_t bytes() const { return data.size() + (picture ? picture->pixels.size() + picture->palette.size() : 0); }
+    bool decoded() const { return picture.has_value() || (ahead && ahead->complete()); }
+    size_t bytes() const {
+        if (!picture && decoded()) return static_cast<size_t>(ahead->header.width) * static_cast<size_t>(ahead->header.height) * (ahead->palette ? 1 : 4);
+        return data.size() + (picture ? picture->pixels.size() + picture->palette.size() : packed ? packed->size() : 0);
+    }
 };
 
 // The files that are read before they are used (Kanon.exe's file managers with their loader thread, 0x1400d1f10 and
@@ -179,6 +204,7 @@ private:
         Key key;
         std::shared_ptr<const Bytes> bytes;
         uint64_t turn = 0;  // 0: expectPage()'s
+        bool asked = false;  // by a task
     };
     struct Further {
         Key key;
@@ -195,10 +221,13 @@ private:
     std::deque<Key>& waiting(Rank rank) { return rank == Rank::Urgent ? urgent_ : rank == Rank::History ? history_ : later_; }
     void forgetWaiting(std::deque<Key>& queue);
     void letLeftGo();
+    // The story has come past this turn. Pictures of one scene are not opened quite in the order they were asked for in.
+    static constexpr uint64_t kOutOfOrder = 8;
+    bool passed(uint64_t turn) const { return turn <= left_ || turn + kOutOfOrder <= reached_; }
     // Read ahead for the story and not used yet.
-    bool isAhead(const Entry& e) const { return e.rank == Rank::Later && !e.left && e.uses == 0 && e.turn > reached_; }
+    bool isAhead(const Entry& e) const { return e.rank == Rank::Later && !e.left && e.uses == 0 && !passed(e.turn); }
     // And what the story has passed without it, or left.
-    bool isBehind(const Entry& e) const { return e.uses == 0 && (e.left || (e.rank == Rank::Later && e.turn <= reached_)); }
+    bool isBehind(const Entry& e) const { return e.uses == 0 && (e.left || (e.rank == Rank::Later && passed(e.turn))); }
     void eraseWaiting(const Key& key);  // with lock_ held
     void accept(Done done);
     void touch(Entry& entry);
@@ -206,9 +235,12 @@ private:
     void drop(std::map<Key, Entry>::iterator it);
     void makeRoom();
     void letIdleGo();
-    bool awaited(Key key);
+    void makeAhead(size_t bytes);
+    bool arriving();  // with lock_ held
     void decodeFurther();
+    void nearestFirst();
     void readAgain(Key key, uint64_t turn);
+    bool roomNow() const { return heldBytes_ - aheadBytes_ + finishedBytes_ < setup_.pictureBytes; }  // for such a file; with lock_ held
     bool canUnpack() const;  // with lock_ held
     bool laterGoesOn() const;  // with lock_ held
     bool quiet() const;  // with lock_ held: nothing is waiting or being read
@@ -224,6 +256,7 @@ private:
     std::map<int, std::vector<uint64_t>> coming_;  // where the story ahead uses each picture (Entry::turn)
     uint64_t reached_ = 0;                         // and how far it has come, by the last file that was opened
     uint64_t turn_ = 0;
+    uint64_t left_ = 0;  // turn_ at the last cancel(): nothing from before it is ahead
     size_t pictureBytes_ = 0, soundBytes_ = 0;
     uint64_t frame_ = 0;
     struct Packed {
@@ -243,6 +276,7 @@ private:
     std::vector<Done> finished_;
     size_t finishedBytes_ = 0;
     size_t heldBytes_ = 0;      // pictureBytes_ as of the last frame
+    size_t aheadBytes_ = 0;     // what of it makes way for a file a task waits for: makeRoom()
     bool roomForLater_ = true;  // files of queue() are only decoded while they don't push others out,
     bool roomFurther_ = true;   // and read while there is room for them packed
     bool stop_ = false;
@@ -250,7 +284,6 @@ private:
     // The engine's thread's own: pictures of the story ahead that are there packed, the next one first. They are decoded as
     // those before them are used.
     std::deque<Further> further_;
-    std::set<Key> awaited_;  // those of them that were asked for: loaded() waits for a thread to decode them
     std::set<Key> idleGone_;  // the engine's thread's own: what letIdleGo() has let go
     // With lock_ held: expectPage(). Apart from what is read, which the engine asks about (resting(), emptying()).
     std::deque<Unpack> unpack_;

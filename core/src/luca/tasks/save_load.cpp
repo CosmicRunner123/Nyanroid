@@ -596,6 +596,14 @@ void SaveLoad::afterFibers() {
     }
 }
 
+// The sizes of drawInfo().
+void SaveLoad::expectLetters() {
+    if (rules_.look == SaveLoadRules::Look::LittleBusters) return;
+    const int language = static_cast<int>(engine_.language);
+    engine_.fonts->find(textSize_[static_cast<size_t>(language < 3 ? language : 0)], language);
+    for (const int size : {32 * width / 0x500, width == 0x500 ? 0x18 : 0x26}) engine_.fonts->find(size);
+}
+
 // Slot 26, Kanon.exe 0x1401ca670.
 void SaveLoad::resetFields() {
     if (keepsScreen_) {

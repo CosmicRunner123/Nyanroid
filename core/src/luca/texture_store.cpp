@@ -1,6 +1,7 @@
 #include "nyan/luca/texture_store.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -15,6 +16,7 @@
 #include "nyan/luca/cz_image.hpp"
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/png_cache.hpp"
+#include "nyan/luca/render_picture.hpp"
 #include "stb_image.h"
 
 namespace nyan::luca {
@@ -404,13 +406,96 @@ static Bytes toRgba(const ThumbnailImage& image) {
     return out;
 }
 
+// ---- made before they are opened
+
+static int8_t formatOf(const CzImage& image) {
+    const int8_t format = static_cast<int8_t>(image.format);
+    return format != kFormatColor && format != kFormatAlpha ? kFormatIndexed : format;  // 4 bits have become 8
+}
+
+PictureAhead::~PictureAhead() {
+    if (store && !taken && !alive.expired()) store->destroyAhead(*this);
+}
+
+uint64_t TextureStore::aheadLosses(const PictureAhead& ahead) { return ahead.losses; }
+
+void TextureStore::destroyAhead(const PictureAhead& ahead) {
+    if (!stillThere(ahead)) return;
+    destroyLater(ahead.id);
+    destroyLater(ahead.palette);
+}
+
+void TextureStore::aheadRows(PictureAhead& ahead, const CzImage& image, int rows) {
+    const size_t pitch = static_cast<size_t>(ahead.header.width) * image.bytesPerPixel();
+    services_.host->updatePicture(ahead.id, 0, ahead.rows, ahead.header.width, rows, image.pixels.data() + static_cast<size_t>(ahead.rows) * pitch, static_cast<int>(pitch));
+    ahead.rows += rows;
+}
+
+bool TextureStore::makeAhead(std::shared_ptr<const LoadedFile>& file, size_t& bytes) {
+    if (!file->picture || !file->packed) return true;
+    const CzImage& image = *file->picture;
+    const CzHeader& h = image.header;
+    if (h.width <= 0 || h.height <= 0 || h.width > 0x7fff || h.height > 0x7fff) return true;  // opening it says so
+    const size_t pitch = static_cast<size_t>(h.width) * image.bytesPerPixel();
+    if (image.pixels.size() != pitch * static_cast<size_t>(h.height)) return true;
+    if (bytes == 0) return false;
+    if (!file->ahead || !stillThere(*file->ahead)) {
+        auto ahead = std::make_shared<PictureAhead>();
+        ahead->store = this;
+        ahead->alive = alive_;
+        ahead->losses = losses_;
+        ahead->format = formatOf(image);
+        ahead->header = h;
+        ahead->id = newNumber();
+        services_.host->createPicture(ahead->id, h.width, h.height, ahead->format, nullptr);
+        if (image.format != CzFormat::Color) {
+            ahead->palette = newNumber();
+            services_.host->createPicture(ahead->palette, 256, 1, kFormatColor, image.palette.data());
+        }
+        file->ahead = std::move(ahead);
+    }
+    PictureAhead& ahead = *file->ahead;
+    const int rows = static_cast<int>(std::min<size_t>(std::max<size_t>(bytes / pitch, 1), static_cast<size_t>(h.height - ahead.rows)));
+    aheadRows(ahead, image, rows);
+    bytes -= std::min(bytes, static_cast<size_t>(rows) * pitch);
+    if (!ahead.complete()) return false;
+    auto made = std::make_shared<LoadedFile>();
+    made->kind = file->kind;
+    made->id = file->id;
+    made->packed = file->packed;
+    made->rules = file->rules;
+    made->ahead = file->ahead;
+    file = std::move(made);
+    return true;
+}
+
+// Takes over what has been made of it, and makes the rest. nullptr if nothing has been.
+std::shared_ptr<TextureStore::Record> TextureStore::fromAhead(int id, const LoadedFile& file) {
+    if (!file.ahead || file.ahead->taken || !stillThere(*file.ahead)) return nullptr;
+    PictureAhead& ahead = *file.ahead;
+    if (!ahead.complete()) aheadRows(ahead, *file.picture, ahead.header.height - ahead.rows);
+    static constexpr uint8_t kNoPalette[0x400] = {};
+    auto r = make(id, ahead.header.width, ahead.header.height, ahead.format, nullptr, ahead.palette ? kNoPalette : nullptr, true);
+    r->promised = false;
+    r->id = ahead.id;
+    r->palette = ahead.palette;
+    r->place = placeOf(ahead.header);
+    ahead.taken = true;
+    return r;
+}
+
 // Kanon.exe 0x14029d050, CARTAGRA.exe 0x140301500, without the movies. nullptr if it is no picture.
 std::shared_ptr<TextureStore::Record> TextureStore::fromFile(int id, const LoadedFile& file, FileKind kind) {
     if (!file.error.empty()) return nullptr;  // the loader has said so
+    if (kind == FileKind::Images && id > 0) {
+        if (auto r = fromAhead(id, file)) return r;
+    }
     CzImage decoded;
-    if (const CzImage* image = file.image(decoded)) {
-        int8_t format = static_cast<int8_t>(image->format);
-        if (format != kFormatColor && format != kFormatAlpha) format = kFormatIndexed;  // 4 bits have become 8
+    const auto began = std::chrono::steady_clock::now();
+    const CzImage* image = file.image(decoded);
+    decodingTime_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    if (image) {
+        int8_t format = formatOf(*image);
         if (kind == FileKind::Fonts && format == kFormatIndexed) format = kFormatAlpha;
         return make(id, *image, format);
     }
@@ -887,7 +972,17 @@ void TextureStore::restore() {
         const auto r = weak.lock();
         if (r && r->refs > 0) upload(*r, r->pixels.data(), r->colors.empty() ? nullptr : r->colors.data());
     }
+    for (RenderPicture* render : renders_) render->bringBack();
     movies_.restore();
+}
+
+void TextureStore::keepRenders() {
+    if (services_.canvas && !services_.canvas->inPass()) services_.host->run(services_.canvas->takePasses());
+    for (RenderPicture* render : renders_) render->keepPixels();
+}
+
+void TextureStore::dropKept() {
+    for (RenderPicture* render : renders_) render->dropPixels();
 }
 
 }  // namespace nyan::luca
