@@ -751,7 +751,7 @@ void LitbusPractice::tell(const practice::Speech& speech) {
 }
 
 void LitbusPractice::showEvent(std::vector<practice::EventPage> pages) {
-    hideWords();
+    clearWords();
     for (Task* task : engine_.tasks->all())
         if (auto* event = dynamic_cast<LitbusPracticeEvent*>(task)) return event->show(*this, std::move(pages));
 }
@@ -759,12 +759,18 @@ void LitbusPractice::showEvent(std::vector<practice::EventPage> pages) {
 void LitbusPractice::showGuide(int slot, int cell) { scene_->showGuide(slot, cell); }
 void LitbusPractice::hideGuide(int slot) { scene_->hideGuide(slot); }
 
+// 0x5a6cb7
 void LitbusPractice::hideWords() {
+    speechLeft_ = 0;
+    clearWords();
+}
+
+// 0x5a79e0
+void LitbusPractice::clearWords() {
     scene_->at(kFace).shown = scene_->at(kBox).shown = false;
     follow(kFace);
     follow(kBox);
     for (Text& text : texts_) text.clear();
-    speechLeft_ = 0;
 }
 
 // ---- what is seen

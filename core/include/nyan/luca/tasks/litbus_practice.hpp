@@ -147,6 +147,7 @@ private:
     Image& openAt(int offset, int picture);
     void follow(int offset);                            // the picture of a slot, as Scene has it
     void drawSpeech();
+    void clearWords();
     static void wear(Image& image, const practice::Sprite& sprite, practice::Sprite& last);
 
     RandomGenerator random_, otherRandom_;              // +0x1ae0; the same of the object at 0x106cc30, which only counts
