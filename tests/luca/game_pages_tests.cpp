@@ -70,8 +70,10 @@ bool closed(MadePlay& play, const luca::Task& page) {
 // Changes the row under the cursor with a key. The boxes that some settings open go by themselves or with Enter; what they do
 // to the screen meanwhile is looked at.
 void turn(MadePlay& play, Key key, bool font) {
-    const int before = play->fonts->face(), wanted = play->options->font;
+    const int before = play->fonts->face(), wanted = play->options->font, second = play->options->secondFont;
     play.press(key, 2);
+    // The Chinese texts' own: the same box, and the next key counts only when it has gone.
+    if (font && play->options->secondFont != second) CHECK(play.until([&] { return !play.open(play->dialog()) && play->app().menuShade().value() == 0; }, 200));
     if (font && play->options->font != wanted) {
         // The box over the shade; the other face comes when both stand, not before.
         bool box = false, early = false;
@@ -86,6 +88,26 @@ void turn(MadePlay& play, Key key, bool font) {
     }
     for (int i = 0; i < 20 && play.open(play->dialog()); ++i) play.press(Key::Decide), play.frames(20);
     CHECK(!play.open(play->dialog()));
+}
+
+// A language that is asked for before the first frame, with settings on the disk that have another: the options have it too.
+void languageAskedAtStartTest(const MadeGame& game) {
+    MadePlay play(game);
+    CHECK(play.toTitle());
+    const std::vector<luca::Language> all = play->languages();
+    if (all.size() < 2) return;
+    play->setLanguage(all[1]);
+    play.frames(30);
+    CHECK(toOptions(play));
+    play.press(Key::Escape);
+    play.frames(60);
+    MadePlay later(game, play.saves);
+    CHECK(later->language == all[1]);
+    later->setLanguage(all.front());
+    CHECK(later.toTitle());
+    CHECK(later->language == all.front());
+    CHECK_EQ(later->options->language, static_cast<int>(all.front()));
+    CHECK_EQ(later->options->languageIndex, 0);
 }
 
 // Every row that can be changed changes with a key and goes back with the other one.
@@ -594,6 +616,7 @@ void gamePagesTests() {
             earlyDialogTest(game);
             earlySavePageTest(game);
         } else {
+            languageAskedAtStartTest(game);
             rowsTest(game, false);
             rowsTest(game, true);
             defaultsTest(game);
