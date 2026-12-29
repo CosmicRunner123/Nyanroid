@@ -17,8 +17,8 @@ class LitbusSwing final : public LitbusEffect {
 public:
     explicit LitbusSwing(Engine& engine);
     void startFromScript(ScriptVm& script) override;                   // 38: i16 mode, 0x592260
-    void scriptCommandAhead(ScriptVm& into, ScriptVm& look) override;  // slot 60: 0x5923e0
-    void listFiles(FileList& files) override { listFor(files, mode_); }  // 0x591d90
+    void filesOfWalk(Context& walker, FileList& list) override;  // slot 60: 0x5923e0
+    void listFiles(FileList& files) override { listFor(files, mode_, result()); }  // 0x591d90
     void onStart() override;             // 0x592510
     bool onOpen() override;              // 0x592560
     bool onContinue() override;          // 0x593250
@@ -47,7 +47,7 @@ public:
 private:
     static constexpr int kPictures = 5;
 
-    void listFor(FileList& files, int mode) const;  // 0x591db0
+    void listFor(FileList& files, int mode, int32_t result) const;  // 0x591db0
     int32_t result() const;
     void titles();          // the pictures' places at the beginning
     void standing();        // all of it as it is after a load

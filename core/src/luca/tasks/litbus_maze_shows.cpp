@@ -125,11 +125,7 @@ void LitbusLbFloorIO::startFromScript(ScriptVm& vm) {
     hold();
 }
 
-void LitbusLbFloorIO::scriptCommandAhead(ScriptVm& /*into*/, ScriptVm& look) {
-    FileList files;
-    addFiles(files, read(look));
-    files.request(*engine_.loader);
-}
+void LitbusLbFloorIO::filesOfWalk(Context& walker, FileList& files) { addFiles(files, read(walker)); }
 
 void LitbusLbFloorIO::onStart() { sign_ = picture_ = nullptr; }
 

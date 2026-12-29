@@ -439,7 +439,7 @@ int EarlyMessageLog::keywordUnderPointer() {
     int keyword = 0;
     if (input.pointers.down() || input.pointers.tapped())
         keyword = text_.keywordAt(input.pointers[0].position.x, input.pointers[0].position.y);
-    else if (input.device == Device::Mouse && !input.mouse.cursorHidden())
+    else if (input.pointers.isMouse && !input.mouse.cursorHidden())  // 0x4ef090
         keyword = text_.keywordAt(input.mouse.x, input.mouse.y);
     look.chosen = keyword;
     look.glow = keyword != 0 ? 0xff : 0;
@@ -519,10 +519,8 @@ bool EarlyMessageLog::chosenOnShow() { return chosenIsSeen(); }
 // 0x494777: a long press, pad X, Enter, the hint, a double click.
 bool EarlyMessageLog::wayBackAsked() {
     const Input& input = *engine_.input;
-    const Pointer& p0 = input.pointers[0];
     const auto& left = input.mouse.left;
-    return (closing_ == 0 && dragState_ == 0 && !(p0.stillFor < kLongPress || p0.used || p0.usedLongPress) &&
-            (input.device != Device::Mouse || input.options().mouseGestures)) ||
+    return (closing_ == 0 && dragState_ == 0 && input.pointers.longPress(kLongPress)) ||
            ((input.keys.held & ~bit(Key::PadX)) == 0 && input.keys.isPressed(bit(Key::PadX))) ||
            input.keys.codePressed(Keys::kCodeEnter) || hints_.pressed(kStartHint) ||
            (left.doubleClicked && !left.used && !input.mouse.lastWasRight);

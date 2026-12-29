@@ -21,6 +21,7 @@ public:
     explicit LitbusMeeting(Engine& engine);
     void startFromScript(ScriptVm& script) override;  // 38: 0x5858a0
     void listFiles(FileList& list) override;          // 0x585a80
+    void filesAhead(OperandReader& in, FileList& list) override { listWith(mode_, int{in.i16()}, list); }  // 0x585920
     void onStart() override;                          // 0x585bb0
     bool onOpen() override;                           // 0x585ea0
     bool onContinue() override;                       // 0x5875b0

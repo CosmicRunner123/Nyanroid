@@ -420,7 +420,7 @@ int EarlyMessageWin::keywordUnderPointer() {
     int keyword = 0;
     if (input.pointers.down() || input.pointers.tapped()) {
         keyword = text.keywordAt(input.pointers[0].position.x, input.pointers[0].position.y);
-    } else if (input.device == Device::Mouse && !input.mouse.cursorHidden()) {  // 0x4ef090
+    } else if (input.pointers.isMouse && !input.mouse.cursorHidden()) {  // 0x4ef090
         keyword = text.keywordAt(input.mouse.x, input.mouse.y);
     }
     look.chosen = keyword;
@@ -1007,8 +1007,7 @@ void EarlyMessageWin::autoModeKeys() {
     if (textReady() && state >= kLaidOut && text.hasText() && pointers.tapped() && engine_.fonts->keywords.marked && openKeyword &&
         text.keywordAt(finger.position.x, finger.position.y) != 0)
         return;
-    const bool rests = areas.under(pointers) == 1 && !(finger.stillFor < kLongPress) && !finger.used && !finger.usedLongPress &&
-                       !(engine_.input->device == Device::Mouse && engine_.options->gestures == 0);
+    const bool rests = areas.under(pointers) == 1 && pointers.longPress(kLongPress);
     if ((rests && !taskRuns(engine_.selectWin())) || keys.isPressedAlone(Action::AutoMode)) {
         if (m.autoMode == 0) autoSince = engine_.clock->counter();
         m.autoMode = m.autoMode == 0 ? 1 : 0;

@@ -99,9 +99,7 @@ void LitbusBattle::autoModeKeys() {
     RunMarks& marks = script().marks;
     Keys& keys = engine_.input->keys;
     Pointers& pointers = engine_.input->pointers;
-    const Pointer& finger = pointers[0];
-    const bool rests = marks.swipe == 0 && !finger.used && areas_.under(pointers) == 1 && !(finger.stillFor < kRestsFor) && !finger.usedLongPress &&
-                       !(engine_.input->device == Device::Mouse && engine_.options->gestures == 0);
+    const bool rests = marks.swipe == 0 && areas_.under(pointers) == 1 && pointers.longPress(kRestsFor);  // 0x572530
     if (!rests && !keys.isPressedAlone(Action::AutoMode)) return;
     if (marks.autoMode == 0) engine_.messageWin().autoSince = engine_.clock->counter();
     marks.autoMode = marks.autoMode == 0 ? 1 : 0;
@@ -288,7 +286,7 @@ void LitbusBattle::drumsStop() {
         }
     }
     ++state_;
-    script().startReadingAheadIn(script().context(), false);  // 0x4c1510(0): the main script's again
+    script().startReadingAhead(script().context(), false);  // 0x4c1510(0): the main script's again
     drumsTurn_ = false;
     drumsLeft_ = -3000;
     showAs(*mark_, 0, 0, 0);
@@ -330,7 +328,7 @@ void LitbusBattle::thingChosen(int side, int step) {
     own.write(0x4e2b, side);
     own.write(0x4e2c, person);
     // Its files are asked for before those of the main script (0x4c1640, 0x4c16d0).
-    script().startReadingAheadIn(own, false);
+    script().startReadingAhead(own, false);
     script().readAheadSome();
     if (thing >= 0 && thing <= 0x7f) {
         for (int l = 0; l < 2; ++l) {

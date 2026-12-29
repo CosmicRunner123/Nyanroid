@@ -323,6 +323,7 @@ private:
     void showOrHide();
 
     std::array<Raw, 5> raw_;
+    bool staysInside_ = false;  // LITBUS_WIN32.exe 0x4ee2c0: a place outside counts as the nearest one of the picture
     Point reported_;
     Point seen_;                // reported_ at the last update
     int rawWheel_ = 0;

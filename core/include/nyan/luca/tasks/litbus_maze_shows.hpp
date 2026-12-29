@@ -45,7 +45,7 @@ public:
     void beforeFibers() override { waits(); }                          // 1, 0x55a540
     void listFiles(FileList& list) override;                           // 24, 0x5dd0b0
     void startFromScript(ScriptVm& script) override;                   // 31, 0x5dd1c0: i16 kind, i16 from, i16 to
-    void scriptCommandAhead(ScriptVm& into, ScriptVm& look) override;  // 60, 0x5dd2c0
+    void filesOfWalk(Context& walker, FileList& files) override;  // 60, 0x5dd2c0
     void onStart() override;                                           // 12, 0x5dd490
     void main() override;                                              // 10, 0x5dd4b0
     void draw(DrawStep step) override;                                 // 14, 0x54d860

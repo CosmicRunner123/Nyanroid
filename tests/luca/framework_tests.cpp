@@ -2349,6 +2349,27 @@ void earlyKeys() {
     hands.input.setOptions(options);
     hands.run();
     CHECK(keys.of(Action::QuickSave) == bit(Key::F1));
+
+    // No key takes the mouse's place, and a press is a long one only if the option lets the mouse make gestures: a finger's, too.
+    Pointers& pointers = hands.input.pointers;
+    hands.input.setCursor(0);
+    keys.setKey(1, bit(Key::A), true);
+    hands.run(2);
+    CHECK(hands.input.device == Device::Mouse && pointers.isMouse);
+    keys.setKey(1, bit(Key::A), false);
+    // Outside of the picture the mouse is at its edge.
+    hands.input.mouse.moveTo(-20.0f, 5000.0f);
+    hands.run();
+    CHECK_EQ(hands.input.mouse.x, 0.0f);
+    CHECK_EQ(hands.input.mouse.y, 719.0f);
+    pointers.touchDown(1, 400.0f, 300.0f);
+    options.mouseGestures = false;
+    hands.input.setOptions(options);
+    hands.run(60);
+    CHECK(pointers.down() && !pointers.longPress(40.0f));
+    options.mouseGestures = true;
+    hands.input.setOptions(options);
+    CHECK(pointers.longPress(40.0f));
 }
 
 void twoFingers() {

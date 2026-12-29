@@ -26,7 +26,17 @@ void litbusMazeTests() {
     CHECK_EQ(maze::pictureOf(state, grounds, 5, 5, 0), 1000 + 4 + 1);       // the same cell with both ways at the sides
     CHECK_EQ(maze::pictureOf(state, grounds, 6, 5, 1), 1000 + 2 + 32);      // on the stairs
     CHECK_EQ(maze::pictureOf(state, grounds, 5, 4, 0), 0xc6);               // no cell
+    // The only way on: along the row; at its end there is none; back is none; and with a way to the side it is a choice.
+    CHECK_EQ(maze::onlyWay(state, 4, 5, 1, true), 1);
+    CHECK_EQ(maze::onlyWay(state, 4, 5, 0, true), 1);
+    CHECK_EQ(maze::onlyWay(state, 6, 5, 1, false), -1);
+    CHECK_EQ(maze::onlyWay(state, 6, 5, 3, false), 3);
+    const auto forked = [&](int x, int y) { return x == 5 && y == 4 ? 1 : state(x, y); };
+    CHECK_EQ(maze::onlyWay(forked, 5, 5, 1, false), -1);
+    CHECK_EQ(maze::onlyWay(forked, 5, 5, 1, true), 1);  // from where the player stands he may go straight on
+    CHECK_EQ(maze::onlyWay(forked, 5, 5, 2, true), -1);
     vars[maze::kState + 1] |= 0x40;
+    CHECK_EQ(maze::onlyWay(state, 5, 5, 1, true), -1);  // a wall
     CHECK_EQ(maze::pictureOf(state, grounds, 5, 5, 1), 1000 + 2);
 
     maze::Tables tables;

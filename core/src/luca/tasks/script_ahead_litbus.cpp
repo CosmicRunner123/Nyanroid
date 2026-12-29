@@ -132,6 +132,20 @@ void Script::earlyFindNextText(Context& walker, int32_t& number, int32_t& script
     }
 }
 
+// 0x4c1640.
+void Script::startReadingAhead(const Context& from, bool forgetRequests) {
+    readAheadRestarted = true;  // 0x9c4c80
+    if (forgetRequests) engine_.loader->cancel();
+    readAhead = from;
+    readAhead.notAtEnd = readAhead.started = true;
+    readAheadHeld = false;
+    readAhead.voicesToPass = mayShorten() ? 0 : 3;
+    readAhead.choice.passed = 0;
+    readAhead.choice.lastPassed = {-1, -1, -1};
+    readAheadIsNew = true;
+    rewindRequest = 0;
+}
+
 // 0x4c1310: up to the first MESSAGE or LOG_BEGIN, whether it goes on or not.
 void Script::earlyFindBlockEnd() {
     look.copyLight(mainContext);

@@ -16,6 +16,7 @@
 
 namespace nyan::luca {
 
+class Context;
 class Engine;
 class Script;
 
@@ -31,7 +32,8 @@ public:
     void scriptCommand(ScriptVm& walker) override;
     // Which files a command that lies ahead will need; what it says is in its operands, not in the task yet.
     virtual void filesAhead(OperandReader& /*operands*/, FileList& list) { listFiles(list); }
-    void askAhead(FileList& list);
+    // The same for those that also ask the variables, which are the walk's own.
+    virtual void filesOfWalk(Context& walker, FileList& list);
 
     // ---- arithmetic
     // Milliseconds of a script in frames of 1/60 s, cut towards 0. In 0x555380.

@@ -196,7 +196,7 @@ uint32_t LitbusMatch::whiteAs(const Image& image) { return (image.params.color[0
 
 // ---- files
 
-void LitbusMatch::listState(FileList& list, int state, int player, int pose) const {
+void LitbusMatch::listState(FileList& list, int state, int player, int pose, int opponents) const {
     const auto add = [&](int from, int to) {
         for (int id = from; id <= to; ++id) list.add(FileKind::Images, id);
     };
@@ -213,7 +213,7 @@ void LitbusMatch::listState(FileList& list, int state, int player, int pose) con
         case 200:
         case 201:
         case 205:
-            if (const int id = pictureOf(player, pose, variable(kVarOpponents)); id != 0) add(id, id);
+            if (const int id = pictureOf(player, pose, opponents); id != 0) add(id, id);
             break;
         case 400: add(0x7d7c, 0x7d88); break;
         default: break;
@@ -222,13 +222,12 @@ void LitbusMatch::listState(FileList& list, int state, int player, int pose) con
 
 void LitbusMatch::letGo(int state) {
     FileList list;
-    listState(list, state, player_, pose_);
+    listState(list, state, player_, pose_, variable(kVarOpponents));
     list.complete(*engine_.loader);
     for (const FileList::Entry& e : list.entries()) engine_.loader->release(e.kind, e.id);
 }
 
-void LitbusMatch::scriptCommandAhead(ScriptVm&, ScriptVm& look) {
-    Context& walker = *look.asContext();
+void LitbusMatch::filesOfWalk(Context& walker, FileList& list) {
     const int state = walker.operands().i16();
     int player = 0, pose = 0;
     if (state == 200 || state == 201) {
@@ -239,9 +238,7 @@ void LitbusMatch::scriptCommandAhead(ScriptVm&, ScriptVm& look) {
         pose = walker.value();
         player = walker.read(kVarShown);
     }
-    FileList list;
-    listState(list, state, player, pose);
-    list.requestOnly(*engine_.loader);
+    listState(list, state, player, pose, walker.read(kVarOpponents));
 }
 
 // ---- the script's states
@@ -251,7 +248,7 @@ void LitbusMatch::startFromScript(ScriptVm& vm) {
     state_ = context.operands().i16();
     files.clear(*engine_.loader);
     if (state_ == 0) {
-        listState(files, 0, 0, 0);
+        listState(files, 0, 0, 0, 0);
         if (!startedWithParents()) {
             files.complete(*engine_.loader);
             start();
@@ -284,7 +281,7 @@ bool LitbusMatch::runState(ScriptVm& vm) {
     const int player = state_ == 205 ? player_ : args[0], pose = state_ == 205 ? args[0] : args[1];
     {
         FileList list;
-        listState(list, state_, player, pose);
+        listState(list, state_, player, pose, variable(kVarOpponents));
         if (!list.empty() && !list.allLoaded(*engine_.loader)) {
             list.requestOnly(*engine_.loader);
             return false;

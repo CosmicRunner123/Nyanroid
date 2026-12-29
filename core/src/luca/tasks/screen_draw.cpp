@@ -222,6 +222,10 @@ void Screen::drawForCapture(DrawStep step) {
 void Screen::afterScene() {
     if (countdown <= 0 || --countdown != 0) return;
     Context& context = engine_.script().context();
+    if (rules_.early) {  // LITBUS_WIN32.exe 0x4b5510: every text that waits for it, and the numbers of the last one go
+        if (context.olderText > 0 || (context.textNumber >= 0 && ((context.textNumber >> 14) & 3) == 2)) context.leaveText();
+        return;
+    }
     if (context.olderText > 0) {  // the text before the picture (DRAW put it there)
         // The exe sets the flag in the record of the main context's script (0x1414d1e08) and leaves the number as it is.
         context.machine().readFlags.mark(context.scriptNumber(), context.olderText);

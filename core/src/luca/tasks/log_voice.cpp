@@ -23,7 +23,6 @@ constexpr EngineVar kLooksOnly{26021};    // a scene is only looked through: lin
 constexpr EngineVar kNoSystemMenu{26043};
 constexpr EngineVar kKeepsTexts{30009};   // the block of messages goes on after a line
 constexpr EngineVar kVoiceGap{30014};     // ms
-constexpr EngineVar kEarlyVoiceGap{28007};  // LITBUS_WIN32.exe 0x49cb2a
 
 constexpr int kQuickLoad = 3;            // SaveLoad's mode
 constexpr int kMenuSound = 2;            // of SYSSE.PAK
@@ -84,7 +83,6 @@ bool LogVoice::scriptHasFocus() const { return stage->script().hasFocus(); }
 bool LogVoice::somethingGoesOn() const {
     // (The exe also has a developers' switch that lets the voice be ignored, 0x140583b0c and 0x141642750.)
     if (services_.sound->voice(channel_).busy()) return true;
-    if (rules_.early) return false;
     const Task& screen = stage->screen();
     return screen.startedWithParents() && screen.usesPhases && screen.phase() == Phase::Open;
 }
@@ -118,6 +116,7 @@ void LogVoice::begin(int voice, bool endsAtOnce, bool tasksBetween) {
         }
     }
     keepsVoice_ = false;
+    if (rules_.early) return;  // 0x49c580 ends here
     wasFinishing_ = stage->finishing();
     state_ = 1;
     if (endsAtOnce || tasksBetween || !stage->finishing()) return;
@@ -141,6 +140,7 @@ void LogVoice::breakRun() {
 }
 
 void LogVoice::finish(int mode, int least, int perLetter, int rest) {
+    if (rules_.early) return earlyFinish(mode);
     if (marks.goesOn) return;
     ScriptVm& context = stage->context();
     if (mode < 0) {
@@ -215,7 +215,7 @@ void LogVoice::resetFields() {
 }
 
 void LogVoice::draw(DrawStep step) {
-    if (step != DrawStep::Message || !scriptHasFocus() || quiet()) return;
+    if (rules_.early || step != DrawStep::Message || !scriptHasFocus() || quiet()) return;
     if (mode_ == 3 && !stage->windowHidden() && !stage->autoMode()) stage->drawGoOnSign();
 }
 
@@ -223,6 +223,7 @@ void LogVoice::main() {
     if (!stage || !services_.sound || !services_.input || !services_.clock || !services_.options) {
         fail("Luca System: lines without a window without a stage");
     }
+    if (rules_.early) return earlyMain();
     ScriptVm& context = stage->context();
     began_ = now();
     if (!endsAtOnce_ && stage->finishing()) {
@@ -315,7 +316,6 @@ LogVoice::Next LogVoice::followVoice() {
         return Next::Wait;
     }
     if (rest_ > 0 && now() - voiceHeard_ < static_cast<double>(rest_)) return Next::Wait;
-    if (rules_.early) return static_cast<double>(frames(stage->context().read(kEarlyVoiceGap))) <= now() - lastActive_ ? Next::Over : Next::Menus;
     int gap = stage->context().read(kVoiceGap);
     if (const auto kind = services_.files ? services_.files->soundKind(voice_) : std::nullopt) {
         gap += static_cast<int>(services_.files->value(*kind, kVoiceExtraWait, voice_) * 60 / 1000);
@@ -340,8 +340,8 @@ bool LogVoice::playerGoesOn() {
 void LogVoice::menus() {
     Input& input = *services_.input;
     ScriptVm& context = stage->context();
-    constexpr uint64_t kStick = bits(Key::StickUp, Key::StickDown, Key::StickLeft, Key::StickRight);
-    const bool noKeyHeld = !input.keys.isHeld(~kStick);
+    const uint64_t stick = rules_.early ? 0 : bits(Key::StickUp, Key::StickDown, Key::StickLeft, Key::StickRight);
+    const bool noKeyHeld = !input.keys.isHeld(~stick);
     // LITBUS_WIN32.exe 0x49c790: only the right button, and the log always comes from above (0x492d90(0)).
     const auto menuButton = [&] {
         const int option = services_.options->rightClick;
@@ -419,6 +419,91 @@ void LogVoice::leaveLine() {
         stage->clearLineTimes();
         stage->forgetVoiceToRepeat();
     }
+}
+
+// ---- LITBUS_WIN32.exe -----------------------------------------------------------------------------------------------
+
+// 0x49c600. LOG_END has a mode only: 0 the line only goes into the log, 1 it is over with its voice, 2 when the player goes on. The
+// others are kept as they are, and then nothing but a quiet run ends the line.
+void LogVoice::earlyFinish(int mode) {
+    ScriptVm& context = stage->context();
+    const bool runs = stage->replayState() > 0;
+    if (mode != 0) {
+        if (startedWithParents()) {
+            context.running = context.notAtEnd = false;
+            mode_ = mode;
+            return;
+        }
+        if (runs && mode_ >= 0) mode_ = mode;
+    }
+    if (mode_ == 0) {
+        stage->decide(false);
+        if (context.read(kLooksOnly) == 0) stage->pushHistory();
+        stage->endMessageBlock();
+    }
+    end();
+    if (mode != 0 && runs && mode_ >= 0) {
+        stage->pushHistory();
+        stage->nextTextPlace();
+        if (context.read(kKeepsTexts) == 0) stage->endMessageBlock();
+        stage->forgetVoiceToRepeat();
+    }
+    mode_ = -1;
+    stage->markLogTexts();
+    stage->clearLineTimes();
+    if (context.read(kLooksOnly) != 0) stage->askNextWhole();
+}
+
+// 0x49c790.
+void LogVoice::earlyMain() {
+    if (stage->finishing()) {
+        while (stage->picturesPending() || stage->picturesMove()) Fiber::yield();
+        stage->stopFinishing();
+    }
+    stage->noteInput();
+    lastActive_ = now();
+    if (services_.options->skipAll == 0 && !mainTextRead(stage->context())) stage->endSkipping();
+    stage->context().notAtEnd = true;
+    stage->clearWindowTexts();
+    stage->endRestore();
+    if (stage->endQuickJump()) Fiber::yield();
+    while (earlyFrame()) Fiber::yield();
+    leaveLine();
+}
+
+bool LogVoice::earlyFrame() {
+    stage->stopNextWhole();
+    if (!scriptHasFocus()) return true;  // (or [0xa64dfc], which nothing in the exe writes)
+    const Input& input = *services_.input;
+    SoundChannel& voice = services_.sound->voice(0);
+    const bool looksOnly = stage->context().read(kLooksOnly) != 0;
+    const bool skips = services_.motion.skipping;
+    if (mode_ == 0) {
+        if (input.pointers.tapped() || goOnPressed()) stage->decide(true);
+        if (nextWholePressed()) stage->askNextWhole();
+        if (quiet()) return false;
+    }
+    if (mode_ == 1 && !looksOnly) {
+        if (voice.busy()) lastActive_ = now();
+        if (goOnPressed() || nextWholePressed() || input.pointers.tapped() || (stage->lineMayBeSkipped() && skips) || quiet()) {
+            if (services_.options->keepVoice == 0) voice.stop(0);  // 0x46ba90(0)
+            if (nextWholePressed()) stage->askNextWhole();
+            return false;
+        }
+        if (!voice.busy() && now() - lastActive_ >= static_cast<double>(frames(stage->context().read(kVoiceGap)))) return false;
+    }
+    if (mode_ == 2 || looksOnly) {
+        const bool alone = stage->autoMode();
+        if ((!alone && voice.busy()) || stage->windowQuestion() != 0) lastActive_ = now();
+        const int reading = alone ? readingTime_ : 0;  // 0x8bbf40, as the message window has set it last
+        if (goOnPressed() || nextWholePressed() || input.pointers.tapped() || skips ||
+            (reading != 0 && !voice.busy() && now() - lastActive_ >= static_cast<double>(reading)) || quiet()) {
+            if (nextWholePressed() || looksOnly) stage->askNextWhole();
+            return false;
+        }
+    }
+    if (!stage->loading()) menus();
+    return true;
 }
 
 // LUNARiA.exe 0x1402f9d8e to 0x1402f9e6c.

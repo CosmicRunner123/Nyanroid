@@ -197,6 +197,21 @@ void runFunction(int function, const std::function<int(int, int)>& number, const
 
 int bumpVoice(int bumps, bool deep) { return bumps % 4 != 0 ? -1 : std::min(bumps / 4 - 1, deep ? 8 : 6); }
 
+int onlyWay(const std::function<int(int, int)>& state, int x, int y, int direction, bool first) {
+    const auto open = [&](int way) {
+        return (state(x, y) & 0x80 >> way) == 0 && (state(x + kStepX[static_cast<size_t>(way)], y + kStepY[static_cast<size_t>(way)]) & 1) != 0;
+    };
+    if (first && open(direction)) return direction;
+    const int behind = (direction + 2) & 3;
+    int ways = 0, last = -1;
+    for (int way = 0; way < 4; ++way) {
+        if (way == behind || !open(way)) continue;
+        ++ways;
+        last = way;
+    }
+    return ways == 1 ? last : -1;
+}
+
 int arrowAlpha(int frames) {
     if (frames < 0) return 255;
     const double wave = std::cos(static_cast<double>(static_cast<float>(frames) * kPi / 30.0f));
@@ -227,6 +242,8 @@ LitbusLb::LitbusLb(Engine& engine) : LitbusEffect(engine), list_(engine), render
     atX_.skips = atY_.skips = turned_.skips = true;
 }
 
+LitbusLb::~LitbusLb() = default;
+
 LitbusLb* LitbusLb::of(Engine& engine) {
     for (Task* task : engine.tasks->gameTasks())
         if (auto* maze = dynamic_cast<LitbusLb*>(task)) return maze;
@@ -252,10 +269,14 @@ int LitbusLb::pictureAt(int x, int y, int direction) {
     return maze::pictureOf([this](int cellX, int cellY) { return view().stateAt(cellX, cellY); }, tables().grounds, x, y, direction);
 }
 
-void LitbusLb::listFiles(FileList& list) {
-    for (const int id : {kMapSheet, kBadges, kFrame + (variable(maze::kFloor) > 8 ? 1 : 0), kHearts, kBar, 0x659c, 0x103}) list.add(FileKind::Images, id);
+void LitbusLb::listFiles(FileList& list) { filesOf(variable(maze::kFloor), list); }
+
+void LitbusLb::filesOfWalk(Context& walker, FileList& list) { filesOf(walker.read(maze::kFloor), list); }
+
+void LitbusLb::filesOf(int floor, FileList& list) {
+    for (const int id : {kMapSheet, kBadges, kFrame + (floor > 8 ? 1 : 0), kHearts, kBar, 0x659c, 0x103}) list.add(FileKind::Images, id);
     for (int id = kStep; id <= kBump; ++id) list.add(FileKind::Effects, id);
-    const int voices = variable(maze::kFloor) < 9 ? 0x970e : 0x9713;
+    const int voices = floor < 9 ? 0x970e : 0x9713;
     for (int i = 0; i < 5; ++i) list.add(FileKind::Voices, voices + i);
 }
 
@@ -310,6 +331,72 @@ LitbusLb::Answer LitbusLb::whatIsAt(int x, int y, int direction) {
         }
         walker.runOwn();
     }
+}
+
+void LitbusLb::lookOn() {
+    if (look_ == Look::Rests) look_ = Look::Begins;
+}
+
+// While the player stands or walks, a copy of the script follows the only way there is and asks for the files of the scenes it
+// finds. The way ends at the first fork or where the player is. (The exe also counts the scenes after which the script comes
+// back to the maze and says at the fifth that this is enough, but takes that back at once: 0x5db31a, 0x5db33c.)
+void LitbusLb::readWayOn() {
+    if (look_ == Look::Rests) return;
+    constexpr double kMilliseconds = 4.0;  // 0x7bf850
+    constexpr int kMostSteps = 400;        // not in the exe, for a clock that stands still within a frame: as many as there are cells
+    TimeSource& time = engine_.clock->time();
+    const double began = time.milliseconds();
+    Script& s = script();
+    for (int steps = 0; steps < kMostSteps && time.milliseconds() - began <= kMilliseconds; ++steps) {
+        if (look_ == Look::Done) return askForMaze();
+        if (look_ == Look::Begins) {
+            wayOn_ = {std::make_unique<Context>(s.context()), 0, 0, 0, 0, true};
+            wayOn_.x = wayOn_.walker->read(maze::kX);
+            wayOn_.y = wayOn_.walker->read(maze::kY);
+            wayOn_.direction = wayOn_.walker->read(maze::kDirection);
+            look_ = Look::Walks;
+        }
+        if (look_ == Look::Walks) {
+            const int way = maze::onlyWay([this](int x, int y) { return view().stateAt(x, y); }, wayOn_.x, wayOn_.y, wayOn_.direction,
+                                          wayOn_.steps == 0);
+            if (way >= 0) {
+                wayOn_.direction = way;
+                wayOn_.x += maze::kStepX[static_cast<size_t>(way)];
+                wayOn_.y += maze::kStepY[static_cast<size_t>(way)];
+            }
+            if (way < 0 || (wayOn_.x == variable(maze::kX) && wayOn_.y == variable(maze::kY))) {
+                look_ = Look::Done;
+                continue;
+            }
+            Context& walker = *wayOn_.walker;
+            walker.write(maze::kX, wayOn_.x);
+            walker.write(maze::kY, wayOn_.y);
+            walker.write(maze::kDirection, wayOn_.direction);
+            walker.write(maze::kStartX, wayOn_.x);
+            walker.write(maze::kStartY, wayOn_.y);
+            if (whatIsAt(wayOn_.x, wayOn_.y, wayOn_.direction) != kNothing) {
+                s.startReadingAhead(walker, wayOn_.forgets);
+                look_ = Look::Reads;
+            }
+        } else if (look_ == Look::Reads) {
+            if (s.readAhead.started && !s.readAheadHeld) return;  // 0xee258e, 0xee258f: it is not at the end yet
+            wayOn_.forgets = false;
+            ++wayOn_.steps;
+            look_ = Look::Walks;
+        }
+    }
+}
+
+void LitbusLb::askForMaze() {
+    Loader& loader = *engine_.loader;
+    if (loader.emptying() || loader.urgentWaiting()) return;
+    for (int picture = 0xc7; picture <= 0xd6; ++picture) Image::askForFiles(engine_, picture);  // 0x4b58c0
+    const bool deep = variable(maze::kFloor) >= 9;
+    FileList voices;
+    for (int voice = deep ? 0x9713 : 0x970e; voice <= (deep ? 0x9718 : 0x9712); ++voice) voices.add(FileKind::Voices, voice);
+    voices.requestOnly(loader);  // 0x43ed70
+    requestFiles();  // 0x443310
+    look_ = Look::Rests;
 }
 
 void LitbusLb::enter() {
@@ -626,6 +713,7 @@ void LitbusLb::turn(int by) {
     setVariable(maze::kDirection, direction_);
     turned_.put(0.0f);
     recordOnly(kOwnView);
+    lookOn();
 }
 
 void LitbusLb::bump(bool back) {
@@ -658,6 +746,7 @@ bool LitbusLb::takesNext(bool back, int picture) {
         } else {
             enter();
             recordOnly(picture);
+            lookOn();
             bumpedForward_ = 0;
         }
         if (newly(key)) input.hideCursor();
@@ -673,6 +762,7 @@ bool LitbusLb::takesNext(bool back, int picture) {
     if (!back) {
         enter();
         recordOnly(picture);
+        lookOn();
     }
     if (newly(next == 3 ? Key::Left : Key::Right)) input.hideCursor();
     nextWay_ = next;
@@ -711,6 +801,7 @@ void LitbusLb::walk(bool back) {
     if (answer_ == kNothing) {
         enter();
         recordOnly(picture);
+        lookOn();
     } else if (stopsFor(answer_)) {
         step_ = 2;
     }
@@ -782,7 +873,9 @@ void LitbusLb::main() {
         if (!first) Fiber::yield();
         script().marks.emptyTexts = 0;  // 0x5d7b11
         script().tellOthers();          // the fades ask at every step, 0x437d52
+        readWayOn();
         if (step_ == 0) {
+            lookOn();
             beginMusic();
             step_ = 1;
         }

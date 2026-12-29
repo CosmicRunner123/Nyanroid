@@ -159,6 +159,7 @@ struct Stage final : LogVoiceStage {
     bool loading() override { return false; }
     bool finishing() override { return finishes; }
     void stopFinishing() override { finishes = false; }
+    void stopNextWhole() override {}
     void askNextWhole() override { note("next whole"); }
     void decide(bool on) override { note(on ? "decide" : "undecided"); }
     void endSkipping() override { note("end skipping"); }
@@ -503,7 +504,69 @@ struct Line {
     }
 };
 
+// LITBUS_WIN32.exe 0x49c600, 0x49c790.
+void earlyLines() {
+    const auto ends = [](Line& l, int most = 200) { return l.b.until([&] { return !open(l.line); }, most); };
+    {
+        // It waits for the pictures whatever comes next when the player wanted the last line to be over.
+        Line l(LucaGame::LittleBusters);
+        l.b.stage.finishes = l.b.stage.moves = true;
+        l.begin(200);
+        l.b.frame();
+        CHECK_EQ(l.b.stage.count("input"), 0);
+        l.b.stage.moves = false;
+        l.b.frame();
+        CHECK_EQ(l.b.stage.count("input"), 1);
+        CHECK(!l.b.stage.finishes);
+        // Mode 1: over with the voice; no shortest time.
+        l.line.finish(1, 0, 0, 0);
+        CHECK(!l.b.stage.main->running);
+        CHECK(ends(l) <= 15);
+        CHECK_EQ(l.b.stage.count("go on"), 1);
+        CHECK_EQ(l.b.stage.count("next place"), 1);
+        CHECK_EQ(l.b.stage.count("texts read"), 1);
+    }
+    {
+        // Mode 0 only asks the script to go on; LOG_END then puts the line into the log and ends the task.
+        Line l(LucaGame::LittleBusters);
+        l.begin(1);
+        l.b.frame();
+        l.press(Action::GoOn);
+        l.b.frame();
+        CHECK(open(l.line));
+        CHECK_EQ(l.b.stage.count("decide"), 1);
+        l.line.finish(0, 0, 0, 0);
+        CHECK(!open(l.line));
+        CHECK(l.b.stage.at("undecided") < l.b.stage.at("history"));
+        CHECK_EQ(l.b.stage.count("end block"), 1);
+    }
+    {
+        // Mode 2: the player goes on.
+        Line l(LucaGame::LittleBusters);
+        l.begin(1);
+        l.b.frame();
+        l.line.finish(2, 0, 0, 0);
+        for (int i = 0; i < 100; ++i) l.b.frame();
+        CHECK(open(l.line));
+        l.press(Action::NextWholeMessage);
+        l.b.frame();
+        CHECK(!open(l.line));
+        CHECK_EQ(l.b.stage.count("next whole"), 1);
+    }
+    {
+        // While the script runs through without showing anything the line is over at once.
+        Line l(LucaGame::LittleBusters);
+        l.b.stage.replay = 1;
+        l.begin(1);
+        l.line.finish(2, 0, 0, 0);
+        CHECK(!open(l.line));
+        CHECK_EQ(l.b.stage.count("next place"), 1);
+        CHECK_EQ(l.b.stage.count("history"), 1);
+    }
+}
+
 void lines() {
+    earlyLines();
     // LOG_END's reading time: letters * wait * 12 / 16 and quarters of a second; or the script's numbers.
     {
         Line l;

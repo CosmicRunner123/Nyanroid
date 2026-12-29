@@ -81,11 +81,9 @@ void LitbusRankWindow::filesOf(int mode, Context& c, FileList& files) const {
 void LitbusRankWindow::listFiles(FileList& files) { filesOf(mode_, script().context(), files); }
 
 // What the fighters are is asked of the walk's own variables, not of the script's: a battle ahead has others.
-void LitbusRankWindow::scriptCommand(ScriptVm& walker) {
-    Context& c = *walker.asContext();
-    FileList list;
-    filesOf(c.operands().i16(), c, list);
-    askAhead(list);
+void LitbusRankWindow::filesOfWalk(Context& walker, FileList& files) {
+    const int mode = walker.operands().i16();
+    filesOf(mode, walker, files);
 }
 
 void LitbusRankWindow::startFromScript(ScriptVm& vm) { startWithMode(vm.asContext()->operands().i16()); }
@@ -328,12 +326,9 @@ void LitbusBattleVs::filesOf(Context& c, FileList& files) const {
 
 void LitbusBattleVs::listFiles(FileList& files) { filesOf(script().context(), files); }
 
-void LitbusBattleVs::scriptCommand(ScriptVm& walker) {
-    Context& c = *walker.asContext();
-    c.operands().i16();  // (0x57981b reads it and does nothing with it)
-    FileList list;
-    filesOf(c, list);
-    askAhead(list);
+void LitbusBattleVs::filesOfWalk(Context& walker, FileList& files) {
+    walker.operands().i16();  // (0x57981b reads it and does nothing with it)
+    filesOf(walker, files);
 }
 
 // Two numbers; the first one is not used.

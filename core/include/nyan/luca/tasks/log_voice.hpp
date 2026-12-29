@@ -32,6 +32,7 @@ public:
     virtual void stopFinishing() = 0;       // both = 0
     // "Show the next message whole": 0x14008bdc0(1), which tells all tasks onSkipAsked().
     virtual void askNextWhole() = 0;
+    virtual void stopNextWhole() = 0;       // LITBUS_WIN32.exe 0x8bbf68 = 0
     virtual void decide(bool on) = 0;       // 0x140593b3c
     // Lines that haven't been read end skipping: 0x140095c80, then 0x14008bdc0 and 0x140583b10 with what 0x140bf6818 was.
     virtual void endSkipping() = 0;
@@ -175,6 +176,10 @@ private:
     void menus();
     void otherKeys();
     void leaveLine();
+    // LITBUS_WIN32.exe's own: 0x49c600, 0x49c790.
+    void earlyFinish(int mode);
+    void earlyMain();
+    bool earlyFrame();
 
     Services& services_;
     LogVoiceRules rules_;
