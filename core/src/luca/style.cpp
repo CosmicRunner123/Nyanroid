@@ -95,6 +95,7 @@ void summerPockets(Style& s) {
     s.windowTop = {755, 745, 755};
     s.windowX = {397, 397, 397};
     s.windowY = {869, 850, 869};
+    s.commaKeep = 35;                  // guess: as Kanon.exe, LUNARiA.exe and AIR.exe; the same in textDefaultsFor()
     s.jumpsTo = 1;                     // guess: Kanon.exe's, whose dialogs' texts it has
     s.box = {0xffaa9100, 0xffaa9100, 0xffaa9100, 0xffaa9100};  // the window's first tint (message_look_kanon.cpp), for the options' sample
 }

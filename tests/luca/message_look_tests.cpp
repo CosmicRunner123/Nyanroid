@@ -68,6 +68,18 @@ void testListRules() {
     CHECK_EQ(languageListRulesFor(LucaGame::Kanon).titleEdge, 0xff782800u);
     CHECK_EQ(languageListRulesFor(LucaGame::Lunaria).titleEdge, 0xc8696969u);
     CHECK_EQ(languageListRulesFor(LucaGame::Air).titleEdge, 0xffa5462du);
+    // One colour over another: over nothing it stays, as nothing at all; over white it lightens it.
+    CHECK_EQ(LanguageList::over(0, 0x28dacc8d), 0x28dacc8du);
+    CHECK_EQ(LanguageList::over(0, 0x00dacc8d), 0u);
+    CHECK_EQ(LanguageList::over(0xffffffff, 0x00123456), 0xffffffffu);
+    CHECK_EQ(LanguageList::over(0xffffffff, 0xff123456), 0xff123456u);
+    CHECK_EQ(LanguageList::over(0xffffffff, 0x80000000), 0xff7f7f7fu);
+    // Names that can be read on their rows: dark ones on a box, light ones where the window alone lies behind them.
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        const LanguageListRules rules = languageListRulesFor(game);
+        CHECK_EQ(rules.row >> 24 != 0, rules.nameColour == 0xff000000);
+        CHECK_EQ(rules.currentStays, game == LucaGame::SummerPocketsRB);
+    }
     // The music chooser has its numbers in every language.
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air})
         for (const int size : bgmSelectRulesFor(game).numberSize) CHECK(size > 0);

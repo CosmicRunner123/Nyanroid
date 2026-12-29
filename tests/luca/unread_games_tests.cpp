@@ -12,6 +12,7 @@
 #include "nyan/luca/font_store.hpp"
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/options_rows.hpp"
 #include "nyan/luca/screen_records.hpp"
 #include "nyan/luca/style.hpp"
@@ -34,6 +35,7 @@
 #include "nyan/luca/tasks/manual.hpp"
 #include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/text_tags.hpp"
+#include "nyan/luca/tasks/options_menu.hpp"
 #include "nyan/luca/tasks/unread_tasks.hpp"
 
 namespace luca_tests {
@@ -51,6 +53,25 @@ void unreadGamesTests() {
             CHECK(i == 0 || places[i - 1] < places[i]);
         }
     }
+    // Both take the buttons that turn the options' pages from their own sheets: cells side by side that don't overlap, the pressed ones below.
+    for (const LucaGame game : {LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
+        const OptionsMenuRules rules = optionsMenuRulesFor(game);
+        CHECK_EQ(rules.turnCut[0].x + rules.turnCut[0].w <= rules.turnCut[1].x, true);
+        CHECK(rules.turnCut[0].y + rules.turnCut[0].h <= rules.turnCutOver[0].y);
+        CHECK_EQ(rules.turnCutOver[1].x, rules.turnCut[1].x);
+        // The arrows of the two manuals are pictures of their own archives, not of the exes they are modelled on.
+        CHECK(manualRulesFor(game).arrows != manualRulesFor(LucaGame::Lunaria).arrows);
+        CHECK(manualRulesFor(game).arrows != 0);
+    }
+    // Summer Pockets has some of CARTAGRA's ways and some of the others': what the lengths of its functions say.
+    const MessageWinRules messages = messageWinRulesFor(LucaGame::SummerPocketsRB);
+    CHECK(!messages.savingNeedsRest && !messages.jumpHasOwnText && messages.messageEndsRunModes);
+    CHECK(messageWinRulesFor(LucaGame::Cartagra).savingNeedsRest && messageWinRulesFor(LucaGame::Cartagra).jumpHasOwnText);
+    CHECK(!screenRulesFor(LucaGame::SummerPocketsRB).oldMovesBySecondVariable);
+    CHECK(guideRulesFor(LucaGame::SummerPocketsRB).padWidthCounts && !guideRulesFor(LucaGame::Loopers).padWidthCounts);
+    CHECK(!effectRulesFor(LucaGame::SummerPocketsRB).framesAreSine && effectRulesFor(LucaGame::SummerPocketsRB).softEdgesFromSource);
+    CHECK(!scriptRulesFor(LucaGame::Loopers).jumpEndsWaits && scriptRulesFor(LucaGame::Lunaria).jumpEndsWaits);
+    CHECK(!selectWinRulesFor(LucaGame::Loopers).placedForMouse && selectWinRulesFor(LucaGame::SummerPocketsRB).placedForMouse);
     CHECK(PlaceChoice::placesOf(-1).empty());
     CHECK(PlaceChoice::placesOf(PlaceChoice::kDays).empty());
 

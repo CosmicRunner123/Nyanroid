@@ -125,6 +125,8 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.greyAlpha = 0x50;
             rules.greyHints = true;
             rules.closeText = {0x1406e2dc8, 0x1406e2dd4, 0x1406e2ddc};
+            // Data: its table of functions has slot 20 (0x140378940, 141 bytes, as LUNARiA.exe's and AIR.exe's) and none for slot 17.
+            rules.keepsAfterScene = true;
             // Data: a scenario of the game sets this variable together with the one against saving.
             rules.noTitleVariable = EngineVar{26045};
             return rules;
@@ -148,6 +150,9 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.greyHints = true;
             rules.hintGround = 0xff9600e6;  // alpha, blue, green, red
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
+            // Data: its table has no slot 17 of its own, so not Kanon.exe's way; nor a slot 20, but a longer slot 18 (240 bytes, LUNARiA.exe's
+            // 139 and 141 for the two). guess: the end of the scene, as LUNARiA.exe.
+            rules.keepsAfterScene = true;
             return rules;
         case LucaGame::LittleBusters: return rules;  // its menu is a class of its own: tasks/early_system_menu.hpp
         default: break;
@@ -305,8 +310,19 @@ void SystemMenu::switchEntriesOff(ItemSelect::Page& page) {
             }
         }
     };
-    for (ItemSelect::Item& item : page.items) {
-        if (!item.choice.task) item.usable = false;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        ItemSelect::Item& item = page.items[i];
+        if (item.choice.task) continue;
+        // The exe has the page, so its entry is lit (a PC screenshot of SummerPocketsRB.exe's menu); ours is missing, because that code can't be
+        // read. Deciding on it is answered like an entry that can't be chosen: Kanon.exe's list makes sound 5 and stays.
+        if (entries_[i] == Entry::ChapterSelect && rules_.third) {
+            item.mayDecide = [&page](ItemSelect::Item&) {
+                page.sound(5);
+                return false;
+            };
+        } else {
+            item.usable = false;  // Kanon.exe 0x14031584f
+        }
     }
     Script& script = engine_.script();
     // LUNARiA.exe 0x140319660 does it with the places 0, 1, 5 and 6: the same icons.

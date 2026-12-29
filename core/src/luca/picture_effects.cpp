@@ -71,7 +71,9 @@ EffectRules effectRulesFor(LucaGame game) {
         r.partsMustFit = true;
         r.faceMaskIsSine = true;
         r.softEdgesFromSource = true;
-        r.framesAreSine = true;
+        // Data: 0x140155f70 and 0x140156770 are as long as Kanon.exe's (2041, 2091 bytes; CARTAGRA.exe's 2108, 2102); the three soft edges
+        // (0x140153910, 0x140153bc0, 0x140153eb0) are longer than Kanon.exe's by what CARTAGRA.exe's start needs.
+        r.framesAreSine = game != LucaGame::SummerPocketsRB;
         r.setsMaskWidth = true;
         break;
     }

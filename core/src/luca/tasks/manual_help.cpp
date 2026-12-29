@@ -46,7 +46,9 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
         // guess: as LUNARiA.exe, its neighbour in date; not checked in LOOPERS.exe.
         case LucaGame::Loopers:
         case LucaGame::Lunaria:  // 0x1402fdb00
-            rules.turnPicture = 0xfa6a;
+            // Data: LOOPERS.exe has a slot 14 of its own for this page (0x140021b80, 50 bytes; its manual's has 282): as CARTAGRA.exe's
+            // 0x140031b30, 43 bytes, too short for opening a sheet of arrows.
+            rules.turnPicture = game == LucaGame::Loopers ? 0 : 0xfa6a;
             rules.turnX = 5;
             rules.turnFromRight = 0x37;
             rules.turnUp = 0x19;
@@ -60,6 +62,20 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
             break;
         case LucaGame::Air: rules.turnPicture = 0xfa79; break;  // 0x1402ffb20 has Kanon.exe's numbers
         // guess: SummerPocketsRB.exe as Kanon.exe, its neighbour in date; not checked in SummerPocketsRB.exe.
+        case LucaGame::SummerPocketsRB: {
+            // Data: slot 14 is the same function as its manual's (0x140063710). guess: the places, see manualRulesFor.
+            const ManualRules manual = manualRulesFor(game);
+            rules.turnPicture = manual.arrows;
+            rules.turnX = manual.arrowLeft;
+            rules.turnFromRight = manual.arrowRight;
+            rules.turnUp = manual.arrowUp;
+            rules.turnNormal = manual.arrowPlain;
+            rules.turnOver = manual.arrowOver;
+            rules.marksHeight = 0x2b;  // guess: LUNARiA.exe's and CARTAGRA.exe's
+            rules.marksGap = 0;
+            rules.marksWidest = 0xd6;
+            break;
+        }
         default: break;
     }
     return rules;

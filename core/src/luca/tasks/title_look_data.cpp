@@ -356,7 +356,15 @@ void DataTitleLook::layOut() {
                 break;
             default: item.choice.value = 0; break;
         }
-        if (!item.choice.task && cell.opens != Opens::NextPage && cell.opens != Opens::FirstPage) item.usable = false;
+        if (!item.choice.task && cell.opens == Opens::Records) {
+            // The exe has this page and ours is missing, see SystemMenu::switchEntriesOff. guess: that it is lit here as in the system menu.
+            item.mayDecide = [&page](ItemSelect::Item&) {
+                page.sound(5);
+                return false;
+            };
+        } else if (!item.choice.task && cell.opens != Opens::NextPage && cell.opens != Opens::FirstPage) {
+            item.usable = false;
+        }
         item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawEntry(one, cursor); };
     }
 
