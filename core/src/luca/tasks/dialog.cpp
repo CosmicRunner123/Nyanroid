@@ -161,8 +161,7 @@ DialogRules dialogRulesFor(LucaGame game) {
                 rules.framePicture = 64051;                    // Data: a picture named for it, as large as the screen
                 rules.listPicture = rules.listMask = 64311;    // Data: LUNARiA.exe's form, two rows of 1920 x 111
                 rules.plain = {0, 0xffc8b42f, 0xffffffff, 0xffc8b42f, 0xfffaf4c8, 0xffae8f00, 111};
-                rules.text = {0xff4c4020, 0, 0xff000000};
-                rules.button = {0xff4c4020, 0, 0xff000000};
+                rules.text = rules.button = {0xff000000, 0, 0xff000000};  // guess: Kanon.exe's black, for the picture is as light as its page
                 rules.slideMovesMouse = true;  // Kanon.exe's ways, a month older
                 rules.choiceTouch = true;
             } else {
