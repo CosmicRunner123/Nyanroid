@@ -87,6 +87,10 @@ LanguageListRules languageListRulesFor(LucaGame game) {
                 rules.window = 0xbf8b7f00;
                 rules.rowGlow = rules.shine = 0xffdacc8d;
                 rules.line = 0x00776b00;
+                rules.nameColour = 0xffffffff;  // Data: 0x1406dd28c for 0x14048029c
+                // guess: no box. The others keep their white in .data behind BGMSelect's colour of the shade (0x1407ef8fc in this exe),
+                // where nothing follows here, as with a variable that begins as 0.
+                rules.row = 0;
                 // Data: a row's drawing (0x140359eb0, 1314 bytes) is as long as CARTAGRA.exe's, and what a decision asks (0x14035abc0, 140) is
                 // like CARTAGRA.exe's 130 and not like the others' 77 to 79.
                 rules.currentStays = true;
@@ -212,7 +216,7 @@ void LanguageList::addRows() {
         // AIR.exe 0x1402fde60, CARTAGRA.exe 0x140360850: drawn as its own language, too (their lists alone look at this).
         caption.drawnAs.fill(language);
         caption.size.fill(rules_.nameSize);
-        caption.colour = 0xff000000;
+        caption.colour = rules_.nameColour;
         caption.style = 0;
         caption.backColour = 0xff000000;
         caption.alignX = -1;
@@ -306,10 +310,13 @@ uint32_t LanguageList::fainter(uint32_t colour, int amount) {
     return alpha << 24 | (colour & 0xffffff);
 }
 
-uint32_t LanguageList::overWhite(uint32_t colour, int amount) {
-    const uint32_t alpha = fainter(colour, amount) >> 24;
-    const uint32_t rest = (255 - alpha) * 255 / 255;  // of the white, 0x140507fdc
-    const auto mixed = [&](int shift) { return std::min<uint32_t>((255 * rest + (colour >> shift & 0xff) * alpha) / (alpha + rest), 255) << shift; };
+// Kanon.exe writes it out in 0x1402fffa0; CARTAGRA.exe 0x140362910.
+uint32_t LanguageList::over(uint32_t base, uint32_t colour) {
+    const uint32_t alpha = colour >> 24, rest = (255 - alpha) * (base >> 24) / 255;
+    if (alpha + rest == 0) return base & 0xffffff;
+    const auto mixed = [&](int shift) {
+        return std::min<uint32_t>(((base >> shift & 0xff) * rest + (colour >> shift & 0xff) * alpha) / (alpha + rest), 255) << shift;
+    };
     return (alpha + rest) << 24 | mixed(16) | mixed(8) | mixed(0);
 }
 
@@ -321,10 +328,10 @@ void LanguageList::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
                              static_cast<float>(down), style, colour);
     };
     if (item.index == cursor.item) {
-        box(1, overWhite(rules_.rowGlow, list_.glow(cursor) * rules_.rowGlowMost / 255));
+        box(1, over(rules_.row, fainter(rules_.rowGlow, list_.glow(cursor) * rules_.rowGlowMost / 255)));
         box(rules_.shineStyle, fainter(rules_.shine, list_.glow(cursor) * rules_.shineMost / 255));
     } else {
-        box(1, 0xffffffff);
+        box(1, rules_.row);
     }
 
     const int markX = (width << 4) / 1280 + left;

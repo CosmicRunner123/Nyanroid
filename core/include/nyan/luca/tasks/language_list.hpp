@@ -29,7 +29,9 @@ struct LanguageListRules {
     int rowHeight = 70, rowStep = 74;
     ItemSelect::Box captionEdge{68, 0, 32, 0};  // left, top, right, bottom: what stays free of a row
     int radius = 8;
-    uint32_t rowGlow = 0xfffaf0d7;          // laid over the white of the row under the cursor ...
+    uint32_t nameColour = 0xff000000;
+    uint32_t row = 0xffffffff;              // Kanon.exe 0x140507fdc, LUNARiA.exe 0x140509c8c
+    uint32_t rowGlow = 0xfffaf0d7;          // laid over that of the row under the cursor ...
     int rowGlowMost = 255;                  // ... at most so strong
     int shineStyle = 8;                     // and drawn over it once more
     uint32_t shine = 0xffdcbe78;
@@ -77,8 +79,8 @@ public:
     void draw(DrawStep step) override;  // 18, 0x1403004e0, 0x1402fd060, 0x1402ff410
     void resetFields() override;        // 26, 0x1403008d0, 0x1402fd4e0, 0x1402ff810
 
-    // A colour as strong as its alpha times amount / 255, over white. In 0x1402fffa0.
-    static uint32_t overWhite(uint32_t colour, int amount);
+    // One colour laid over another.
+    static uint32_t over(uint32_t base, uint32_t colour);
     // The colour alone, so much fainter.
     static uint32_t fainter(uint32_t colour, int amount);
 

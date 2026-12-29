@@ -143,6 +143,7 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             rules.shine = {0xe6ffffff, 0x64ffa564};
             rules.ring = rules.note = rules.number = 0xffdacc8d;
             rules.barGrooveColour = 0xff6d6100;
+            rules.barThumbColour = 0xffdacc8d;  // 0x1407ef8f8, between the groove's and the shade's, as in the others
             rules.shade = 0xbe000000;
             rules.window = 0xbf8b7f00;
             rules.headingUp = 63;
