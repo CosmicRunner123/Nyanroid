@@ -41,6 +41,10 @@ struct LanguageListRules {
     int tickPicture = 64033;                // the one for a picture 1280 pixels wide, the next one for larger ones
     int tickRight = 4;                      // the same
     uint32_t tickColour = 0xffd29600;
+    // CARTAGRA.exe 0x140361a00, 0x1403627b0: the language chosen in the options can't be taken off the list. Its tick is grey, and
+    // deciding on it sounds like a refusal and changes nothing.
+    bool currentStays = false;
+    uint32_t tickOfCurrent = 0xff808080;
     // The question above them.
     std::array<int, 3> titleSize{32, 30, 32};
     int titleLineSpacing = 12;
@@ -84,6 +88,7 @@ private:
     bool closeAsked();
     void drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x1402fffa0, 0x1402fca40, 0x1402feeb0
     ItemSelect::Box rows() const;
+    int chosenRow() const;  // the language that is on
 
     Engine& engine_;
     LanguageListRules rules_;

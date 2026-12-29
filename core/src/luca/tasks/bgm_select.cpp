@@ -132,11 +132,32 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             rules.window = 0xbfb9553c;
             break;
         case LucaGame::SummerPocketsRB:
-            // guess: as LUNARiA.exe, for its screen is as large; not checked in SummerPocketsRB.exe
-            return bgmSelectRulesFor(LucaGame::Lunaria);
+            // Not checked in SummerPocketsRB.exe, whose code can't be read. Data: the colours, at the places of its .rdata and .data that belong
+            // to those CARTAGRA.exe and LUNARiA.exe read (0x1406dd15c, 0x1406dd18c, 0x1406dd19c, 0x1406dd1ac, 0x1406dd25c, 0x1407fcd98,
+            // 0x1407fce28, 0x1407fdba0, 0x1407ef8fc, 0x1407e2c1c). Its drawing of the bar (0x140207510) is as long as CARTAGRA.exe's.
+            // guess: the sizes, which are the same in the two exes for 1920 pixels, but for headingUp (CARTAGRA.exe's); no box in the rows
+            // (nothing like CARTAGRA.exe's 0x14059fe38 is in its .data); the hints' plates, the game's own.
+            large();
+            rules.row = {0, 0};
+            rules.glow = {0x00ffa564, 0x78ffa564};
+            rules.shine = {0xe6ffffff, 0x64ffa564};
+            rules.ring = rules.note = rules.number = 0xffdacc8d;
+            rules.barGrooveColour = 0xff6d6100;
+            rules.shade = 0xbe000000;
+            rules.window = 0xbf8b7f00;
+            rules.headingUp = 63;
+            rules.heading = 0xfff8eabf;
+            rules.line = 0x00776b00;
+            rules.hintBox = guideStyleFor(game).box;
+            rules.hintGreyBox = guideStyleFor(game).greyBox;
+            rules.hintHighlight = 0xffdacc8d;
+            break;
         case LucaGame::Loopers:
-            // guess: the nearest in age; not checked in LOOPERS.exe
-            return bgmSelectRulesFor(LucaGame::Lunaria);
+            // guess: as LUNARiA.exe, the nearest in age, in the game's pink: 0x14042ea34 holds it three times in a row, as the others hold the
+            // colour of ring, number and note. Not checked in LOOPERS.exe.
+            rules = bgmSelectRulesFor(LucaGame::Lunaria);
+            rules.ring = rules.note = rules.number = rules.hintHighlight = 0xff9600e6;
+            break;
         default: break;
     }
     return rules;

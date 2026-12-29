@@ -30,7 +30,7 @@ constexpr int kLanguages = 3;
 constexpr int kCloseHint = 0;
 constexpr uint64_t kCloseKeys = 0x4000;       // the hint's picture
 constexpr uint64_t kClose = 0x4000800004000;  // Escape and the pad's buttons for it
-constexpr int kCloseSound = 2;                // of SYSSE.PAK
+constexpr int kCloseSound = 2, kRefused = 5;  // of SYSSE.PAK
 
 }  // namespace
 
@@ -40,6 +40,10 @@ LanguageListRules languageListRulesFor(LucaGame game) {
         case LucaGame::Cartagra:
             rules.present = false;
             break;
+        // Not checked in LOOPERS.exe and SummerPocketsRB.exe, whose code can't be read. guess: LUNARiA.exe's sizes, which are CARTAGRA.exe's
+        // (0x140360850, 0x140361a00, 0x140361f70), too: the readable exes for 1920 pixels.
+        case LucaGame::SummerPocketsRB:
+        case LucaGame::Loopers:
         case LucaGame::Lunaria:
             rules.nameSize = 52;
             rules.nameRoom = 150;
@@ -78,6 +82,30 @@ LanguageListRules languageListRulesFor(LucaGame game) {
             rules.hintHighlight = 0;
             rules.hintLineHeight = 57;
             rules.hintMayLeaveScreen = false;
+            if (game == LucaGame::SummerPocketsRB) {
+                // Data: 0x1406dd27c, 0x1406dd288, 0x1406dd280 for LUNARiA.exe's 0x14048027c, 0x140480298, 0x140480290.
+                rules.window = 0xbf8b7f00;
+                rules.rowGlow = rules.shine = 0xffdacc8d;
+                rules.line = 0x00776b00;
+                // Data: a row's drawing (0x140359eb0, 1314 bytes) is as long as CARTAGRA.exe's, and what a decision asks (0x14035abc0, 140) is
+                // like CARTAGRA.exe's 130 and not like the others' 77 to 79.
+                rules.currentStays = true;
+                rules.tickPicture = 64037;  // Data: the archive's names
+                rules.tickColour = 0xffc0b00b;  // guess: the options' own, the plate of a chosen one
+                // guess: the game's own hints
+                const GuideStyle style = guideStyleFor(game);
+                rules.hintBox = style.box;
+                rules.hintGreyBox = style.greyBox;
+                rules.hintText = style.text;
+                rules.hintGreyText = style.greyText;
+            }
+            if (game == LucaGame::Loopers) {
+                // Data: window and line are in 0x14042ea54 and 0x14042ea68, too. guess: that they are these, and the row's colour, 0x14042ea5c.
+                rules.rowGlow = rules.shine = 0xff5afac8;
+                rules.tickPicture = 63504;  // Data: the archive's names
+                rules.tickColour = 0xff9600e6;  // guess
+                rules.hintBox = {0xff9600e6, 0xff9600e6};  // guess: its other pages'
+            }
             break;
         case LucaGame::Air:
             rules.rowGlow = 0xfffaf0e1;
@@ -89,8 +117,7 @@ LanguageListRules languageListRulesFor(LucaGame game) {
             rules.titleBox = 0xc83c3c3c;
             rules.window = 0xd8be644b;
             break;
-        default:  // SummerPocketsRB.exe, LOOPERS.exe: guess, as Kanon.exe; not checked in either
-            break;
+        default: break;
     }
     return rules;
 }
@@ -131,6 +158,12 @@ void LanguageList::prepareDraw() {
 }
 
 void LanguageList::resetFields() { open_ = false; }
+
+// CARTAGRA.exe 0x140592a08, the place among the languages offered; the games with three of them keep the language itself.
+int LanguageList::chosenRow() const {
+    const auto at = std::find(languages_.begin(), languages_.end(), engine_.options->language);
+    return at != languages_.end() ? static_cast<int>(at - languages_.begin()) : kUnset;
+}
 
 ItemSelect::Box LanguageList::rows() const {
     const ItemSelect::Page& page = *list_.pages[static_cast<size_t>(list_.page)];
@@ -176,6 +209,8 @@ void LanguageList::addRows() {
         caption.clear();
         // Each in its own language, whichever the game's is.
         caption.text[static_cast<size_t>(language)] = names_[static_cast<size_t>(languageWithText(names_, language))];
+        // AIR.exe 0x1402fde60, CARTAGRA.exe 0x140360850: drawn as its own language, too (their lists alone look at this).
+        caption.drawnAs.fill(language);
         caption.size.fill(rules_.nameSize);
         caption.colour = 0xff000000;
         caption.style = 0;
@@ -186,6 +221,13 @@ void LanguageList::addRows() {
         caption.top = rules_.captionEdge.y;
         caption.right = rules_.captionEdge.w;
         caption.bottom = rules_.captionEdge.h;
+        if (rules_.currentStays) {
+            item.mayDecide = [this](ItemSelect::Item& one) {  // CARTAGRA.exe 0x1403627b0
+                const bool may = one.index != chosenRow();
+                engine_.sound->system().play({.id = may ? 6 : kRefused, .mode = -1});
+                return may;
+            };
+        }
         item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawRow(one, cursor); };
     }
     page.fitToItems();
@@ -292,7 +334,8 @@ void LanguageList::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     if (engine_.options->languageShown[static_cast<size_t>(item.index)]) {
         if (tick_.stateNow() == -1) tick_.load();
         tick_.setPlace(width * rules_.tickRight / 1280 + markX, boxY - width * 4 / 1280);
-        tick_.color.fill(rules_.tickColour);
+        const bool stays = rules_.currentStays && item.index == chosenRow();
+        tick_.color.fill(stays ? rules_.tickOfCurrent : rules_.tickColour);
         tick_.drawRect();
     }
     list_.drawCaption(item, item.caption);
