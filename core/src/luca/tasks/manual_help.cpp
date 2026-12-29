@@ -71,9 +71,9 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
             rules.turnUp = manual.arrowUp;
             rules.turnNormal = manual.arrowPlain;
             rules.turnOver = manual.arrowOver;
-            rules.marksHeight = manual.markHeight;
-            rules.marksGap = manual.markGap;
-            rules.marksWidest = manual.markWidest;
+            rules.marksHeight = 0x2b;  // guess: LUNARiA.exe's and CARTAGRA.exe's
+            rules.marksGap = 0;
+            rules.marksWidest = 0xd6;
             break;
         }
         default: break;

@@ -77,11 +77,12 @@ ManualRules manualRulesFor(LucaGame game) {
             rules.arrowUp = 30;
             rules.arrowPlain = {{{0, 0, 60, 60}, {60, 0, 60, 60}}};
             rules.arrowOver = {{{120, 0, 60, 60}, {180, 0, 60, 60}}};
-            // guess: Kanon.exe's row of marks half as large again, as the two readable exes for 1920 pixels have it (37, 18, 234).
+            // guess: the row of marks as large as in LUNARiA.exe and CARTAGRA.exe, the two readable exes for 1920 pixels. Data: its drawing
+            // (0x14035b820) has 797 bytes, LUNARiA.exe's 813, Kanon.exe's 987.
             rules.markHeight = 0x25;
             rules.markGap = 0x12;
             rules.markWidest = 0xea;
-            rules.marksDown = 12;
+            rules.marksDown = 0;
             break;
         default:
             break;  // Kanon.exe
