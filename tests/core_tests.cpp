@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "../core/src/cs2/emote_points.hpp"
+#include "emote_file.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
 #include "nyan/common/load_ahead.hpp"
@@ -7836,6 +7837,206 @@ void testMoments() {
     CHECK_EQ(moves(stage, 110), false);
 }
 
+// Smooth motion of E-mote poses (ScenePlayer::foreseeEmotes) on a made-up character: what is foreseen is what the
+// next frame has, the game itself does not notice, what goes on goes evenly and what jumps is held.
+void testEmoteAhead() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using Hold = EmoteAhead::Hold;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-emote-ahead-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto files = testdata::emoteFiles();
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {"mpl 0 who,a,0,0,0", "mpl 0 pos 100 300"}) lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "Zero"});
+    lines.push_back({T::Input, ""});
+    for (const char* line : {
+                             "mpl 0 move 40 500 300", "wait 60",       // a slide pushes the springs
+                             "mpl 0 who,a,0,0,1", "wait 25",           // eased by the host
+                             "mpl 0 who,a,1,2,1", "wait 90",           // at once, and the quick blink
+                             "mpl 0 m2intmot nod", "wait 50",
+                             "mpl 0 mcshake 6 40 0 4", "wait 30", "mpl 0 stop", "mpl 0 arc 30 0 180 40 40", "wait 45",
+                             "mpl 0 who,b,0,0,0", "wait 60",           // another model: a crossfade
+                             "mpl 1 who,a,0,2,0", "mpl 1 pos 800 300", "mpl 1 mcshake 1 60 9 9", "wait 90"})
+        lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    files.push_back({"ch.cst", cstFile(lines)});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore varsOn, varsOff;
+        ScenePlayer on(assets, varsOn), off(assets, varsOff);
+        on.start("ch"), off.start("ch");
+        struct Was {
+            std::shared_ptr<EmotePlayer> player;
+            EmoteAhead way;
+        };
+        std::map<int32_t, Was> was;
+        size_t line = 0;
+        int different = 0, exact = 0, missed = 0, cuts = 0, fading = 0, still = 0, passed = 0, strange = 0, uneven = 0, compared = 0;
+        std::map<std::string, std::map<Hold, int>> held;
+        std::map<std::string, int> moving;
+        EmoteModel::Pose a, b, c, d;
+        std::optional<ScenePlayer::Resume> point, other;
+        for (int f = 0; f < 900; ++f) {
+            on.tick(), off.tick();
+            // A load brings new players, which are foreseen as soon as they have been stepped.
+            if (f == 100) point = on.capture(), other = off.capture();
+            const auto& banks = on.stage().layer(Layer::Mpl);
+            const auto& others = off.stage().layer(Layer::Mpl);
+            CHECK_EQ(banks.size(), others.size());
+            for (const auto& [i, img] : banks) {
+                const EmotePlayer& p = *img.emotePlayer;
+                const EmoteModel& m = p.model();
+                different += p.values() != others.at(i).emotePlayer->values();
+                const auto w = was.find(i);
+                if (w == was.end() || w->second.player != img.emotePlayer) continue;
+                std::vector<float> now;
+                m.inputs(p.values(), now);
+                if (now == w->second.way.next) ++exact;
+                else ++(on.lineIndex() != line ? cuts : missed);
+            }
+            line = on.lineIndex();
+            was.clear();
+            on.foreseeEmotes();
+            on.foreseeEmotes();
+            for (const auto& [i, img] : banks) {
+                const EmoteAhead* way = img.emotePlayer->ahead(on.frame());
+                if (img.emoteFading(on.frame())) {
+                    CHECK_EQ((!way), true);
+                    ++fading;
+                    continue;
+                }
+                if (!way) {
+                    ++still;
+                    continue;
+                }
+                CHECK_EQ((moves(on.stage(), on.frame()) || !way->moves), true);
+                CHECK_EQ((!img.emotePlayer->ahead(on.frame() + 1)), true);
+                was[i] = {img.emotePlayer, *way};
+                const EmoteModel& m = img.emotePlayer->model();
+                std::vector<float> at;
+                way->at(0, at);
+                CHECK_EQ((at == way->from), true);
+                for (size_t k = 0; k < at.size(); ++k) {
+                    if (way->from[k] == way->next[k]) continue;
+                    if (way->hold[k] == Hold::None) ++moving[m.inputNames()[k]];
+                    else ++held[m.inputNames()[k]][way->hold[k]];
+                }
+                // On the way: no image that neither frame has, and each point goes evenly along its line.
+                m.evaluate(way->from, 0, a);
+                m.evaluate(way->next, 0, b);
+                std::set<const void*> images;
+                for (const auto* pose : {&a, &b}) {
+                    for (const auto& x : pose->draws) images.insert(x.icon);
+                }
+                way->at(1, at);
+                m.evaluate(at, 0, b);
+                for (float part : {0.25f, 0.5f, 0.75f}) {
+                    way->at(part, at);
+                    m.evaluate(at, 0, c);
+                    for (const auto& x : c.draws) strange += !images.count(x.icon);
+                    CHECK_EQ(c.draws.size(), a.draws.size());
+                    ++compared;
+                    for (size_t v = 0; v < a.draws.size() * EmoteModel::kStride; ++v) {
+                        if (v % EmoteModel::kStride >= static_cast<size_t>(EmoteModel::kPoints)) continue;
+                        if (std::fabs(c.xs[v] - (a.xs[v] + (b.xs[v] - a.xs[v]) * part)) > 0.01f || std::fabs(c.ys[v] - (a.ys[v] + (b.ys[v] - a.ys[v]) * part)) > 0.01f) {
+                            ++uneven;
+                            break;
+                        }
+                    }
+                }
+                ++passed;
+            }
+            if (f == 130 || f == 830) on.advance(), off.advance();
+            if (f == 700) {
+                CHECK_EQ(point.has_value(), true);
+                if (!point || !other) break;
+                on.load(*point, 0, 0), off.load(*other, 0, 0);
+            }
+        }
+        CHECK_EQ(different, 0);
+        CHECK_EQ(missed, 0);
+        CHECK_EQ((exact > 700), true);
+        CHECK_EQ((cuts > 0 && cuts < 20), true);
+        CHECK_EQ((fading > 10 && fading < 20), true);
+        CHECK_EQ((still < 8), true);
+        CHECK_EQ((passed > 700), true);
+        CHECK_EQ(strange, 0);
+        CHECK_EQ(uneven, 0);
+        // The loop turns all the time, over its wrap too; the slow blink goes; the quick one is held, passing
+        // two pictures on its way there and jumping back; a key without frames; the springs where the bank jolts.
+        CHECK_EQ((moving["turn"] > 600), true);
+        CHECK_EQ((held["turn"].empty()), true);
+        CHECK_EQ((moving["eye"] > 40), true);
+        CHECK_EQ((held["eye"][Hold::Swaps] > 0), true);
+        CHECK_EQ((held["eye"][Hold::Set] > 0), true);
+        CHECK_EQ((held["lean"][Hold::Set] > 0), true);
+        CHECK_EQ((moving["lean"] > 200), true);
+        CHECK_EQ((moving["hair"] > 200), true);
+        CHECK_EQ((moving["sway"] > 50), true);
+        CHECK_EQ((held["sway"][Hold::Set] > 0), true);
+        CHECK_EQ((held["hair"][Hold::Place] > 0), true);
+    }
+    fs::remove_all(dir);
+}
+
+// The parts of it: a variable set at once, moved in one frame, read out frame by frame; the pictures passed.
+void testEmoteJumps() {
+    using namespace nyan::cs2;
+    const std::string file = testdata::emoteModel(255);
+    auto loaded = EmoteModel::load({reinterpret_cast<const uint8_t*>(file.data()), file.size()}, 0);
+    CHECK_EQ((loaded.has_value()), true);
+    if (!loaded) return;
+    const auto model = std::make_shared<const EmoteModel>(std::move(*loaded));
+    const auto swaps = model->swaps();
+    const auto input = [&](const char* name) { return static_cast<size_t>(model->input(name)); };
+    CHECK_EQ(model->input("nothing"), -1);
+    CHECK_EQ((swaps[input("turn")].empty()), true);
+    CHECK_EQ(swaps[input("eye")].size(), size_t{1});
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 0, 9.5f), 0);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 9.5f, 10), 1);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 10, 19), 0);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("eye")], 25, 5), 2);
+    CHECK_EQ(EmoteModel::swapsPassed(swaps[input("arm")], 0, 3), 3);
+    const auto jumps = [&](auto&& before, auto&& then) {
+        EmotePlayer p(model);
+        before(p);
+        p.step();
+        EmotePlayer copy = p;
+        std::set<std::string> out;
+        copy.noteJumps(&out);
+        then(copy);
+        copy.step();
+        copy.noteJumps(nullptr);
+        return out;
+    };
+    using Names = std::set<std::string>;
+    const auto nothing = [](EmotePlayer&) {};
+    CHECK_EQ((jumps(nothing, nothing) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setVariable("eye", 7); }) == Names{"eye"}), true);
+    CHECK_EQ((jumps([](EmotePlayer& p) { p.setVariable("eye", 7); }, [](EmotePlayer& p) { p.setVariable("eye", 7); }) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setSampled("eye", 7); }) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setVariable("eye", 7, 5); }) == Names{}), true);
+    CHECK_EQ((jumps(nothing, [](EmotePlayer& p) { p.setVariable("eye", 7, 1); }) == Names{"eye"}), true);
+    CHECK_EQ((jumps([](EmotePlayer& p) { p.hostTween("eye", 7, 4, 1); }, nothing) == Names{}), true);
+    CHECK_EQ((jumps([](EmotePlayer& p) { p.step(), p.hostTween("eye", 7, 2, 0); }, nothing) == Names{}), true);
+    // Whatever touches the player ends what was foreseen of it.
+    EmotePlayer p(model);
+    p.step();
+    auto way = std::make_shared<EmoteAhead>();
+    way->frame = 5, way->changes = p.changes();
+    p.setAhead(way);
+    CHECK_EQ((p.ahead(5) == way.get()), true);
+    CHECK_EQ((!p.ahead(6)), true);
+    p.setVariable("eye", 0);
+    CHECK_EQ((!p.ahead(5)), true);
+}
+
 int main() {
     testAnm();
     testFontStyle();
@@ -7868,6 +8069,8 @@ int main() {
     testFesEmptyLabels();
     testTextIds();
     testEmotePoints();
+    testEmoteAhead();
+    testEmoteJumps();
     testLoadAhead();
     testFesFileFont();
     testFesWaitTiming();

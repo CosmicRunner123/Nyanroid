@@ -537,7 +537,7 @@ struct EmoteModel::Walk {
     }
 };
 
-void EmoteModel::gather(const std::map<std::string, float>& vars, std::vector<float>& out) const {
+void EmoteModel::inputs(const std::map<std::string, float>& vars, std::vector<float>& out) const {
     // Both in name order; a variable without a value is 0.
     out.assign(params_.size(), 0.0f);
     auto it = vars.begin();
@@ -553,9 +553,13 @@ void EmoteModel::gather(const std::map<std::string, float>& vars, std::vector<fl
 }
 
 void EmoteModel::evaluate(const std::map<std::string, float>& vars, float time, Pose& pose) const {
-    gather(vars, pose.next);
-    if (pose.model == this && pose.time == time && pose.vars == pose.next) return;
-    pose.vars.swap(pose.next);
+    inputs(vars, pose.next);
+    evaluate(pose.next, time, pose);
+}
+
+void EmoteModel::evaluate(const std::vector<float>& inputs, float time, Pose& pose) const {
+    if (evaluated(inputs, time, pose)) return;
+    pose.vars = inputs;
     pose.model = this, pose.time = time;
     pose.draws.clear(), pose.stencils.clear(), pose.masks.clear(), pose.items.clear(), pose.maskLabels.clear();
     Walk walk{*this, pose.vars.data(), &pose, nullptr, {}};
@@ -582,12 +586,96 @@ void EmoteModel::evaluate(const std::map<std::string, float>& vars, float time, 
     }
 }
 
+int EmoteModel::input(const std::string& name) const {
+    const auto it = std::lower_bound(params_.begin(), params_.end(), name);
+    return it != params_.end() && *it == name ? static_cast<int>(it - params_.begin()) : -1;
+}
+
+EmoteModel::Swaps EmoteModel::swaps() const {
+    Swaps out(params_.size());
+    // A layer's time as the walk has it: (v - begin) x rate + offset for an input's value v between low
+    // and high, or fixed (var -1).
+    struct Time {
+        int var = -1;
+        float begin = 0, rate = 0, offset = 0, low = 0, high = 0;
+        auto operator<=>(const Time&) const = default;
+    };
+    auto param = [](const Motion& m, int idx) {
+        Time t;
+        if (idx < 0 || idx >= static_cast<int>(m.params.size())) return t;
+        const Param& p = m.params[static_cast<size_t>(idx)];
+        if (p.end == p.begin || p.division == 0) return t;
+        return Time{p.var, p.begin, p.division / (p.end - p.begin), 0, std::min(p.begin, p.end), std::max(p.begin, p.end)};
+    };
+    auto add = [&](const Time& t, const std::vector<float>& times) {
+        std::vector<float> at;
+        for (float k : times) {
+            const float v = (k - t.offset) / t.rate + t.begin;
+            if (v >= t.low && v <= t.high) at.push_back(v);
+        }
+        if (at.empty()) return;
+        std::sort(at.begin(), at.end());
+        auto& layers = out[static_cast<size_t>(t.var)];
+        if (std::find(layers.begin(), layers.end(), at) == layers.end()) layers.push_back(std::move(at));
+    };
+    auto shows = [](const Frame& f) { return f.type != 0 && f.content; };
+    std::set<std::pair<int, Time>> seen;
+    std::vector<float> times;
+    auto motion = [&](auto& self, int index, Time t, int depth) -> void {
+        if (depth > 16 || index < 0) return;
+        const Motion& m = motions_[static_cast<size_t>(index)];
+        if (m.parameterize >= 0) t = param(m, m.parameterize);
+        if (!seen.insert({index, t}).second) return;
+        if (t.var >= 0 && m.priority.size() > 1) {
+            times.clear();
+            for (size_t k = 1; k < m.priority.size(); ++k) {
+                if (m.priority[k].second != m.priority[k - 1].second) times.push_back(m.priority[k].first);
+            }
+            add(t, times);
+        }
+        for (const Layer& L : m.layers) {
+            const Time lt = L.parameterize >= 0 ? param(m, L.parameterize) : t;
+            if (lt.var >= 0) {
+                times.clear();
+                for (size_t k = 1; k < L.frames.size(); ++k) {
+                    const Frame &a = L.frames[k - 1], &b = L.frames[k];
+                    const bool both = shows(a) && shows(b);
+                    const bool other = both ? a.icon != b.icon || a.motion != b.motion || a.bm != b.bm : shows(a) != shows(b);
+                    const bool jump = both && a.type != 3 && (a.x != b.x || a.y != b.y || a.z != b.z || a.angle != b.angle ||
+                                                             a.opa != b.opa || a.mesh != b.mesh || a.timeOffset != b.timeOffset);
+                    if (other || jump) times.push_back(L.times[k]);
+                }
+                add(lt, times);
+            }
+            if (L.type != 3) continue;
+            for (const Frame& f : L.frames) {
+                Time inner = lt;
+                inner.offset += f.timeOffset;
+                self(self, f.motion, inner, depth + 1);
+            }
+        }
+    };
+    motion(motion, base_, Time{}, 0);
+    return out;
+}
+
+int EmoteModel::swapsPassed(const std::vector<std::vector<float>>& layers, float a, float b) {
+    if (a > b) std::swap(a, b);
+    int most = 0;
+    for (const auto& at : layers) {
+        // (A key counts from its time on, with the walk's margin.)
+        const auto from = std::upper_bound(at.begin(), at.end(), a + 1e-4f), to = std::upper_bound(at.begin(), at.end(), b + 1e-4f);
+        most = std::max(most, static_cast<int>(to - from));
+    }
+    return most;
+}
+
 void EmoteModel::anchorPositions(const std::map<std::string, float>& vars,
                                  std::vector<std::optional<std::array<float, 2>>>& out) const {
     out.assign(anchors_.size(), std::nullopt);
     if (anchors_.empty()) return;
     std::vector<float> values;
-    gather(vars, values);
+    inputs(vars, values);
     Walk walk{*this, values.data(), nullptr, &out, {}};
     walk.motion<true>(base_, 0, nullptr, false, 0, 1, 0);
 }

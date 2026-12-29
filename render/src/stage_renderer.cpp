@@ -19,6 +19,7 @@
 #include "nyan/cs2/particle.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/mersenne_twister.hpp"
+#include "side_by_side.hpp"
 
 namespace nyan::render {
 namespace {
@@ -1514,6 +1515,46 @@ void StageRenderer::uploadRows(EmoteEntry& e, int rows) {
     ++textureWrites_;
 }
 
+void StageRenderer::BankPose::look(const cs2::EmotePlayer& p, cs2::Moment at) {
+    const cs2::EmoteAhead* way = at.part > 0 ? p.ahead(at.frame) : nullptr;
+    if (way) way->at(at.part, inputs);
+    else p.model().inputs(p.values(), inputs);
+}
+
+StageRenderer::BankPose& StageRenderer::bankPose(const std::shared_ptr<cs2::EmotePlayer>& player) {
+    for (auto& b : bankPoses_) {
+        if (b.player.lock() == player) return b;
+    }
+    std::erase_if(bankPoses_, [&](const BankPose& b) { return b.player.expired() || b.used + 60 < pictures_; });
+    bankPoses_.emplace_front().player = player;
+    return bankPoses_.front();
+}
+
+void StageRenderer::poseAhead(const cs2::Stage& stage, cs2::Moment at) {
+    if (at.part <= 0) return;
+    struct Job {
+        BankPose* bank;
+        std::shared_ptr<const cs2::EmotePlayer> player;
+    };
+    std::vector<Job> jobs;
+    for (auto& b : bankPoses_) {
+        if (b.used + 1 != pictures_) continue;
+        auto player = b.player.lock();
+        const auto& banks = stage.layer(cs2::Layer::Mpl);
+        if (!player || std::none_of(banks.begin(), banks.end(), [&](const auto& i) {
+                return i.second.emotePlayer == player && i.second.visible && !i.second.emoteFading(at.frame);
+            })) {
+            continue;
+        }
+        b.look(*player, at);
+        if (!player->model().evaluated(b.inputs, 0, b.pose)) jobs.push_back({&b, std::move(player)});
+    }
+    if (jobs.size() < 2) return;
+    PhaseTimes::Scope timed(PhaseTimes::Pose);
+    if (!posers_) posers_ = std::make_unique<SideBySide>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u) - 1);
+    posers_->run(jobs.size(), [&](size_t k) { jobs[k].player->model().evaluate(jobs[k].bank->inputs, 0, jobs[k].bank->pose); });
+}
+
 void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, cs2::Moment at, const PlaneXform& plane,
                               float scale, float ox, float oy, float ax, float ay, float sx, float sy, float alpha) {
     // The pose, as triangles over each part's grid: model space -> screen (cs2.exe 0x574070: the
@@ -1529,9 +1570,12 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, cs2::Mo
     const float deg = img.rotation + cs2::evaluate(img.motions, at).rotation;
     const float rc = std::cos(deg * 3.14159265f / 180.0f), rs = std::sin(deg * 3.14159265f / 180.0f);
     PhaseTimes::Scope timed(PhaseTimes::Pose);
-    e.model->evaluate(img.emotePlayer->values(), 0, e.pose);
+    BankPose& b = bankPose(img.emotePlayer);
+    b.used = pictures_;
+    b.look(*img.emotePlayer, at);
+    e.model->evaluate(b.inputs, 0, b.pose);
     const Perspective tilted(*this, plane, scale, ox, oy);
-    emitEmote(e, [&](auto x, auto y) {
+    emitEmote(e, b.pose, [&](auto x, auto y) {
         const auto tx = rc * x - rs * y, ty = rs * x + rc * y;
         const auto [px, py] = plane.map(ax + ex + tx * k, ay + ey + ty * k);
         return std::pair(ox + px * scale, oy + py * scale);
@@ -1539,9 +1583,8 @@ void StageRenderer::drawEmote(const cs2::StageImage& img, EmoteEntry& e, cs2::Mo
 }
 
 template <class ToScreen>
-void StageRenderer::emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha,
-                              bool stencils) {
-    const cs2::EmoteModel::Pose& pose = e.pose;
+void StageRenderer::emitEmote(const EmoteEntry& e, const cs2::EmoteModel::Pose& pose, const ToScreen& toScreen,
+                              std::array<float, 3> tone, float alpha, bool stencils) {
     const float tw = static_cast<float>(e.model->textureWidth()), th = static_cast<float>(e.model->textureHeight());
     if (!batch_.empty() && (batchMode_ != Mode::Texture || batchTex_ != e.tex || batchGrids_ == 0)) flush();
     batchMode_ = Mode::Texture;
@@ -1673,7 +1716,7 @@ GLuint StageRenderer::poseTexture(EmoteEntry& e, const cs2::EmotePlayer& player,
     glClear(GL_COLOR_BUFFER_BIT);
     begin(w, h);
     e.model->evaluate(player.values(), 0, e.pose);
-    emitEmote(e, [&](auto x, auto y) {
+    emitEmote(e, e.pose, [&](auto x, auto y) {
         return std::pair((offX + x * modelScale - x0) * k, static_cast<float>(h) - (offY + y * modelScale - y0) * k);
     }, {1, 1, 1}, 1.0f, true);
     flush();
@@ -4935,6 +4978,7 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
         for (const auto& [k, img] : stage.layer(cs2::Layer::Mpl)) facesOver_ |= k >= mplFaceFrom_ && std::isnan(img.depth);
     }
     commit(stage.transition);
+    poseAhead(stage, at);
     drawScene(stage, at);
     composite(stage, at);
     if (settling_ && overlay.empty()) return;  // nothing else is kept

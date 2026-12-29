@@ -32,8 +32,8 @@ public:
     void renderFrame(int width, int height, GLuint target = 0) override;
     uint64_t frameNumber() const override { return game_->player().frame(); }
 
-    // Smooth motion: the story's pictures, planes and transitions at the moment itself (cs2::Moment), all
-    // else as at the frame. Presentation only: the steps, and all that is kept of the frames, are the same
+    // Smooth motion: the story's pictures, planes, transitions and characters' poses at the moment itself
+    // (cs2::Moment), all else as at the frame. Presentation only: the steps, and all that is kept of the frames, are the same
     // with it on or off.
     bool supportsSmoothMotion() const override { return true; }
     bool smoothMotion() const override { return smooth_; }

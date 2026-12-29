@@ -19,6 +19,7 @@
 #include "nyan/cs2/dictionary.hpp"
 #include "nyan/common/load_ahead.hpp"
 #include "nyan/cs2/emote.hpp"
+#include "nyan/cs2/emote_inertia.hpp"
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/emote_profile.hpp"
 #include "nyan/cs2/expr.hpp"
@@ -223,6 +224,12 @@ public:
     // input's advance() apart. In doubt yes. For smooth motion: the frame up now is what a transition
     // starts from, so it has to be drawn then even where only pictures between frames were shown.
     bool mayCommitNext() const;
+    // Smooth motion: the shown E-mote banks' way from this frame to the next (EmotePlayer::ahead), foreseen
+    // by the step the next tick will give each player, on a copy. The players, their springs, random
+    // numbers and all else of the game stay as they are. Lines the next tick runs are not foreseen: what
+    // they change is a cut. Called for the first picture between two frames; again it costs nothing.
+    void foreseeEmotes();
+    void dropForeseen() { aheads_.clear(); }  // (smooth motion turned off)
     const std::string& sceneName() const { return sceneName_; }
     // `sysbtn` switches by window button slot (see WindowScript::Availability::buttons).
     const std::array<bool, 17>& systemButtons() const { return sysButtons_; }
@@ -632,6 +639,27 @@ private:
     void applyBody(StageImage& img, const std::string& digits, bool animate, bool all);
     static std::vector<EmotePlayer::HostBlink> hostBlinks(const EmoteProfiles::Resolved& r);
     void stepEmotes();
+    // Where a bank stands for its physics: its place with its motions, and that in model units (over its
+    // scale `s`).
+    struct BankPlace {
+        float ax = 0, ay = 0, x = 0, y = 0, s = 1;
+    };
+    BankPlace bankPlace(const StageImage& img, Moment at) const;
+    // A bank's update for `frame`: `p` and `inertia` are the bank's own, or copies stepped ahead with the
+    // lip flow `flow` and without a trace (foreseeEmotes). True: the values re-sent are through (emotePinned).
+    struct LipFlow;
+    bool stepBank(const StageImage& img, int32_t bank, uint64_t frame, EmotePlayer& p, EmoteInertia* inertia, LipFlow* flow);
+    // What foreseeEmotes keeps for a player: the copies (their memory is used again) and its way.
+    struct Ahead {
+        std::weak_ptr<EmotePlayer> player;
+        std::unique_ptr<EmotePlayer> copy;
+        std::unique_ptr<EmoteInertia> inertia;
+        std::shared_ptr<EmoteAhead> way;
+        EmoteModel::Swaps swaps;
+        uint64_t used = 0;
+    };
+    std::map<const EmotePlayer*, Ahead> aheads_;
+    void foresee(const StageImage& img, int32_t bank, Ahead& a);
     // Every image part's ANM script, once a frame (made when the image first needs them), with the
     // lip-synced images' mouth variable set from their voice first.
     void stepAnimations();
@@ -657,7 +685,8 @@ private:
     // A voice with no lip data: its levels per 50 ms (see voiceLevels) drive the expression's
     // #lip_flow (cs2.exe 0x574640 starts and stops it, 0x583f40 steps it). The value to set, or
     // nothing when the flow does not set the variable this frame.
-    std::optional<float> lipFlowValue(const StageImage& img, const EmotePlayer* player);
+    std::optional<float> lipFlowValue(const StageImage& img, LipFlow& f, uint64_t frame);
+    const EmoteProfiles::Resolved& lipSpec(const StageImage& img);
     const std::vector<float>& voiceLevels(const std::string& voice);
     void setImage(Layer layer, int32_t index, const std::string& spec, const std::vector<std::string>& args, size_t argStart);
     static bool isChoiceOption(const CstLine& line);  // "<id> <scene> <prompt>" after `fselect`

@@ -157,21 +157,23 @@ void bakeSplines(const std::vector<Motion>& motions, Tween& x, Tween& y, uint64_
     }
 }
 
-void dropFinishedArcs(Stage& st, uint64_t now) {
+bool finishedArc(const Motion& m, uint64_t now) {
+    return (m.kind == Motion::Kind::Arc || positionSpline(m)) && !m.loop && !m.active(now);
+}
+
+template <class Object>  // an image or a plane
+void dropFinishedArcs(Object& o, uint64_t now) {
     // A finished one-shot spline likewise: its last key goes into the position (bakeSplines).
-    auto finished = [now](const Motion& m) {
-        return (m.kind == Motion::Kind::Arc || positionSpline(m)) && !m.loop && !m.active(now);
-    };
+    auto finished = [now](const Motion& m) { return finishedArc(m, now); };
+    bakeSplines(o.motions, o.x, o.y, now, false, finished);
+    std::erase_if(o.motions, finished);
+}
+
+void dropFinishedArcs(Stage& st, uint64_t now) {
     for (auto& layer : st.layers) {
-        for (auto& [i, img] : layer) {
-            bakeSplines(img.motions, img.x, img.y, now, false, finished);
-            std::erase_if(img.motions, finished);
-        }
+        for (auto& [i, img] : layer) dropFinishedArcs(img, now);
     }
-    for (auto& [i, p] : st.planes) {
-        bakeSplines(p.motions, p.x, p.y, now, false, finished);
-        std::erase_if(p.motions, finished);
-    }
+    for (auto& [i, p] : st.planes) dropFinishedArcs(p, now);
 }
 
 bool isMoveWord(const std::string& w) {
@@ -5491,84 +5493,217 @@ void ScenePlayer::stepEmotes() {
             if (!p || !stepped.insert(p).second) continue;
             // During a crossfade the bank's update is skipped (0x4dae30 returns before it).
             if (img.emoteFading(frame_)) continue;
-            // The sender's mode-0 records, again (0x573d60 -> 0x56d280, before the player's update):
-            // immediate, so a timeline's move on them lasts at most the frame it starts. Then the
-            // records are dropped unless the player is animating (0x56d280's end: IsAnimating); a
-            // looping idle alone doesn't count, so they rarely outlive the frame they were sent.
-            for (const auto& name : img.emotePinned) {
-                if (auto v = img.emoteVars.find(name); v != img.emoteVars.end())
-                    p->setVariable(name, v->second * emoteVarScale(img, name));
-            }
-            if (!img.emotePinned.empty() && !p->animating()) img.emotePinned.clear();
-            p->setBlink(img.emoteBlink && emoteSettings_.motion && emoteSettings_.blink);
-            if (!img.emoteLipVar.empty()) {
-                // cs2.exe (0x4e2410): while the voice plays, the analyser's value for its position;
-                // otherwise the expression's rest value (StopLip, 0x4e2cc0).
-                float v = img.emoteLipRest;
-                if (img.emoteLip && emoteSettings_.motion && emoteSettings_.lip && !img.emoteVoice.empty() &&
-                    frame_ >= img.emoteVoiceStart) {
-                    const auto& table = lipTable(img.emoteVoice, img.emoteLipWeights, img.emoteLipSmooth);
-                    uint64_t t = frame_ - img.emoteVoiceStart;
-                    const bool levels = lipLevels_.count(lipKey(img.emoteVoice, img.emoteLipWeights, img.emoteLipSmooth)) != 0;
-                    if (table.empty()) v = lipFlowValue(img, p).value_or(img.emoteLipRest);  // no lip data: #lip_flow
-                    else if (t < static_cast<uint64_t>(std::max(0, img.emoteLipLatency))) v = levels ? img.emoteLipRest : 0;
-                    else if (t - static_cast<uint64_t>(std::max(0, img.emoteLipLatency)) < table.size()) v = 5.0f * table[t - static_cast<uint64_t>(std::max(0, img.emoteLipLatency))];
-                }
-                p->setVariable(img.emoteLipVar, v);
-                if (log && std::getenv("NYAN_LIP_TRACE") && !img.emoteVoice.empty()) {
-                    log("lip " + std::to_string(i) + " f" + std::to_string(frame_) + " " + img.emoteVoice + " +" + std::to_string(frame_ - img.emoteVoiceStart) + " " +
-                        img.emoteLipVar + "=" + std::to_string(v));
-                }
-            }
-            // Where the character stands, for the physics: cs2.exe sends the bank's position to the
-            // DLL every frame (kcTaskM2Plane message 0x33 -> 0x4d4080, SetCoord at 0x4d3c6c), which
-            // divides it by the scale (0x1000be30); here the anchor plus motions over the bank's scale.
-            MotionState ms = evaluate(img.motions, frame_);
-            float ax = (ms.hasPos ? ms.x : static_cast<float>(img.x.value(frame_))) + ms.dx;
-            float ay = (ms.hasPos ? ms.y : static_cast<float>(img.y.value(frame_))) + ms.dy;
-            float zoom = (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.value(frame_) / 100.0f + ms.addScaleX) * ms.scaleX;
-            // The coordinate and scale cs2.exe hands the DLL (0x574070): the bank's position plus the
-            // .dif's #position and #scaleoffset x (1 - zoom); #scale x zoom (the x zoom for both).
-            float cx = ax + static_cast<float>(img.emoteX - layout_.screenWidth / 2) + img.emoteScaleOffX * (1.0f - zoom);
-            float cy = ay + static_cast<float>(img.emoteY - layout_.screenHeight / 2) + img.emoteScaleOffY * (1.0f - zoom);
-            float s = img.emoteScale * zoom;
-            // The bank's touch action first (0x574070 -> 0x591940), then the model's update.
-            for (auto& [b, a] : actions_) {
-                if (a.player.lock().get() != p) continue;
-                const size_t before = a.next;
-                a.update(frame_, *p);
-                if (a.next != before && log && std::getenv("NYAN_TOUCH_TRACE"))
-                    log("touch: bank " + std::to_string(b) + " f" + std::to_string(frame_) + " step " + std::to_string(before));
-            }
-            p->step(1, std::fabs(s) > 1e-4f ? cx / s : cx, std::fabs(s) > 1e-4f ? cy / s : cy);
-            if (const char* v = std::getenv("NYAN_VAR_TRACE"); v && log) {
-                if (std::string(v) == "*") {  // every variable (after the springs: see "iner" below)
-                    std::string line = "vars " + std::to_string(i) + " f" + std::to_string(frame_);
-                    for (const auto& [name, value] : p->values()) line += " " + name + "=" + std::to_string(value);
-                    log(line);
-                } else {
-                    log("var " + std::to_string(i) + " f" + std::to_string(frame_) + " " + v + "=" + std::to_string(p->values()[v]));
-                }
-            }
-            // cs2.exe's springs (0x573d60 -> 0x5930c0) at the bank's coordinate (message 0x33: its
-            // position with its motions, quakes included); the group levels and switches first.
-            if (img.emoteInertia) {
-                for (const auto& [group, level] : emoteSettings_.inerLevel) img.emoteInertia->setLevel(group, level);
-                for (const auto& [group, on] : emoteSettings_.inerEnable) img.emoteInertia->setEnabled(group, on != 0);
-                img.emoteInertia->setPaused(img.emoteInerPaused);
-                img.emoteInertia->step(ax, ay, *p, emoteSettings_.motion && emoteSettings_.iner);
-                if (log && std::getenv("NYAN_PHYS_TRACE")) {
-                    log("iner " + std::to_string(i) + " f" + std::to_string(frame_) + " at " + std::to_string(ax) + "," + std::to_string(ay) +
-                        " bust_UD=" + std::to_string(p->values()["bust_UD"]) + " bust_LR=" + std::to_string(p->values()["bust_LR"]));
-                }
-            }
-            if (log && std::getenv("NYAN_PHYS_TRACE") && !p->model().busts().empty()) {
-                const auto& b = p->model().busts().front();
-                log("phys " + std::to_string(i) + " f" + std::to_string(frame_) + " at " + std::to_string(ax) + "," + std::to_string(ay) + " " + b.varLR + "=" +
-                    std::to_string(p->variable(b.varLR)) + " " + b.varUD + "=" + std::to_string(p->variable(b.varUD)));
-            }
+            if (stepBank(img, i, frame_, *p, img.emoteInertia.get(), nullptr)) img.emotePinned.clear();
         }
     }
+}
+
+ScenePlayer::BankPlace ScenePlayer::bankPlace(const StageImage& img, Moment at) const {
+    // Where the character stands, for the physics: cs2.exe sends the bank's position to the
+    // DLL every frame (kcTaskM2Plane message 0x33 -> 0x4d4080, SetCoord at 0x4d3c6c), which
+    // divides it by the scale (0x1000be30); here the anchor plus motions over the bank's scale.
+    MotionState ms = evaluate(img.motions, at);
+    float ax = (ms.hasPos ? ms.x : img.x.at(at)) + ms.dx;
+    float ay = (ms.hasPos ? ms.y : img.y.at(at)) + ms.dy;
+    float zoom = (ms.setScaleX >= 0 ? ms.setScaleX : img.scaleX.at(at) / 100.0f + ms.addScaleX) * ms.scaleX;
+    // The coordinate and scale cs2.exe hands the DLL (0x574070): the bank's position plus the
+    // .dif's #position and #scaleoffset x (1 - zoom); #scale x zoom (the x zoom for both).
+    float cx = ax + static_cast<float>(img.emoteX - layout_.screenWidth / 2) + img.emoteScaleOffX * (1.0f - zoom);
+    float cy = ay + static_cast<float>(img.emoteY - layout_.screenHeight / 2) + img.emoteScaleOffY * (1.0f - zoom);
+    float s = img.emoteScale * zoom;
+    return {ax, ay, std::fabs(s) > 1e-4f ? cx / s : cx, std::fabs(s) > 1e-4f ? cy / s : cy, s};
+}
+
+bool ScenePlayer::stepBank(const StageImage& img, int32_t bank, uint64_t frame, EmotePlayer& p, EmoteInertia* inertia,
+                           LipFlow* flow) {
+    const bool ahead = flow != nullptr, trace = log && !ahead;
+    // The sender's mode-0 records, again (0x573d60 -> 0x56d280, before the player's update):
+    // immediate, so a timeline's move on them lasts at most the frame it starts. Then the
+    // records are dropped unless the player is animating (0x56d280's end: IsAnimating); a
+    // looping idle alone doesn't count, so they rarely outlive the frame they were sent.
+    for (const auto& name : img.emotePinned) {
+        if (auto v = img.emoteVars.find(name); v != img.emoteVars.end())
+            p.setVariable(name, v->second * emoteVarScale(img, name));
+    }
+    const bool through = !img.emotePinned.empty() && !p.animating();
+    p.setBlink(img.emoteBlink && emoteSettings_.motion && emoteSettings_.blink);
+    if (!img.emoteLipVar.empty()) {
+        // cs2.exe (0x4e2410): while the voice plays, the analyser's value for its position;
+        // otherwise the expression's rest value (StopLip, 0x4e2cc0).
+        float v = img.emoteLipRest;
+        bool sampled = true;
+        // (Ahead: a voice no channel has any more is gone by then, see updateEmoteLips.)
+        const bool linked = !img.emoteVoice.empty() &&
+                            (!ahead || std::any_of(voiceChannels_.begin(), voiceChannels_.end(),
+                                                   [&](const auto& c) { return c.second.first == img.emoteVoice; }));
+        if (img.emoteLip && emoteSettings_.motion && emoteSettings_.lip && linked && frame >= img.emoteVoiceStart) {
+            const auto& table = lipTable(img.emoteVoice, img.emoteLipWeights, img.emoteLipSmooth);
+            uint64_t t = frame - img.emoteVoiceStart;
+            const bool levels = lipLevels_.count(lipKey(img.emoteVoice, img.emoteLipWeights, img.emoteLipSmooth)) != 0;
+            if (table.empty()) {  // no lip data: #lip_flow
+                v = lipFlowValue(img, ahead ? *flow : lipFlows_[&p], frame).value_or(img.emoteLipRest);
+                sampled = !ahead || lipSpec(img).lipInterp == 1;  // (held steps are jumps)
+            } else if (t < static_cast<uint64_t>(std::max(0, img.emoteLipLatency))) v = levels ? img.emoteLipRest : 0;
+            else if (t - static_cast<uint64_t>(std::max(0, img.emoteLipLatency)) < table.size()) v = 5.0f * table[t - static_cast<uint64_t>(std::max(0, img.emoteLipLatency))];
+        }
+        if (sampled) p.setSampled(img.emoteLipVar, v);
+        else p.setVariable(img.emoteLipVar, v);
+        if (trace && std::getenv("NYAN_LIP_TRACE") && !img.emoteVoice.empty()) {
+            log("lip " + std::to_string(bank) + " f" + std::to_string(frame) + " " + img.emoteVoice + " +" + std::to_string(frame - img.emoteVoiceStart) + " " +
+                img.emoteLipVar + "=" + std::to_string(v));
+        }
+    }
+    const BankPlace at = bankPlace(img, {frame});
+    // The bank's touch action first (0x574070 -> 0x591940), then the model's update.
+    for (auto& [b, a] : actions_) {
+        if (a.player.lock() != img.emotePlayer) continue;
+        if (ahead) {
+            ActionState copy = a;
+            copy.update(frame, p);
+            continue;
+        }
+        const size_t before = a.next;
+        a.update(frame, p);
+        if (a.next != before && trace && std::getenv("NYAN_TOUCH_TRACE"))
+            log("touch: bank " + std::to_string(b) + " f" + std::to_string(frame) + " step " + std::to_string(before));
+    }
+    p.step(1, at.x, at.y);
+    if (const char* v = std::getenv("NYAN_VAR_TRACE"); v && trace) {
+        if (std::string(v) == "*") {  // every variable (after the springs: see "iner" below)
+            std::string line = "vars " + std::to_string(bank) + " f" + std::to_string(frame);
+            for (const auto& [name, value] : p.values()) line += " " + name + "=" + std::to_string(value);
+            log(line);
+        } else {
+            log("var " + std::to_string(bank) + " f" + std::to_string(frame) + " " + v + "=" + std::to_string(p.values()[v]));
+        }
+    }
+    // cs2.exe's springs (0x573d60 -> 0x5930c0) at the bank's coordinate (message 0x33: its
+    // position with its motions, quakes included); the group levels and switches first.
+    if (inertia) {
+        for (const auto& [group, level] : emoteSettings_.inerLevel) inertia->setLevel(group, level);
+        for (const auto& [group, on] : emoteSettings_.inerEnable) inertia->setEnabled(group, on != 0);
+        inertia->setPaused(img.emoteInerPaused);
+        inertia->step(at.ax, at.ay, p, emoteSettings_.motion && emoteSettings_.iner);
+        if (trace && std::getenv("NYAN_PHYS_TRACE")) {
+            log("iner " + std::to_string(bank) + " f" + std::to_string(frame) + " at " + std::to_string(at.ax) + "," + std::to_string(at.ay) +
+                " bust_UD=" + std::to_string(p.values()["bust_UD"]) + " bust_LR=" + std::to_string(p.values()["bust_LR"]));
+        }
+    }
+    if (trace && std::getenv("NYAN_PHYS_TRACE") && !p.model().busts().empty()) {
+        const auto& b = p.model().busts().front();
+        log("phys " + std::to_string(bank) + " f" + std::to_string(frame) + " at " + std::to_string(at.ax) + "," + std::to_string(at.ay) + " " + b.varLR + "=" +
+            std::to_string(p.variable(b.varLR)) + " " + b.varUD + "=" + std::to_string(p.variable(b.varUD)));
+    }
+    return through;
+}
+
+void ScenePlayer::foreseeEmotes() {
+    bool swept = false;
+    std::vector<const EmotePlayer*> done;
+    for (auto* stage : {&pending_, &shown_}) {
+        for (auto& [i, img] : stage->layer(Layer::Mpl)) {
+            EmotePlayer* const p = img.emotePlayer.get();
+            if (!p || img.emote.empty() || p->ahead(frame_) || std::find(done.begin(), done.end(), p) != done.end()) continue;
+            // (The first of a player's banks is the one that steps it, as in stepEmotes.)
+            done.push_back(p);
+            // A crossfade's poses stand still, and the first step takes the physics out of the model's saved
+            // state: a jump.
+            if (img.emoteFading(frame_) || !p->stepped()) continue;
+            const auto& on = shown_.layer(Layer::Mpl);
+            if (std::none_of(on.begin(), on.end(), [&](const auto& s) {
+                    return s.second.emotePlayer == img.emotePlayer && (s.second.visible || !s.second.motions.empty());
+                })) {
+                continue;
+            }
+            if (!std::exchange(swept, true)) std::erase_if(aheads_, [](const auto& a) { return a.second.player.expired(); });
+            foresee(img, i, aheads_[p]);
+        }
+    }
+}
+
+void ScenePlayer::foresee(const StageImage& now, int32_t bank, Ahead& a) {
+    EmotePlayer& p = *now.emotePlayer;
+    const EmoteModel& model = p.model();
+    const uint64_t next = frame_ + 1;
+    if (a.player.lock() != now.emotePlayer) {
+        a = Ahead{now.emotePlayer, std::make_unique<EmotePlayer>(p), nullptr, std::make_shared<EmoteAhead>(), model.swaps()};
+    } else {
+        *a.copy = p;
+    }
+    if (!now.emoteInertia) a.inertia.reset();
+    else if (a.inertia) *a.inertia = *now.emoteInertia;
+    else a.inertia = std::make_unique<EmoteInertia>(*now.emoteInertia);
+    LipFlow flow;
+    if (auto f = lipFlows_.find(&p); f != lipFlows_.end()) flow = f->second;
+    // The tick first drops the arcs and splines that are over by then, whose end becomes the place.
+    std::optional<StageImage> after;
+    if (std::any_of(now.motions.begin(), now.motions.end(), [&](const Motion& m) { return finishedArc(m, next); })) {
+        after = now;
+        dropFinishedArcs(*after, next);
+    }
+    const StageImage& img = after ? *after : now;
+    std::set<std::string> jumps;
+    a.copy->noteJumps(&jumps);
+    stepBank(img, bank, next, *a.copy, a.inertia.get(), &flow);
+    a.copy->noteJumps(nullptr);
+
+    EmoteAhead& way = *a.way;
+    way.frame = frame_, way.changes = p.changes();
+    const auto was = p.values(), will = a.copy->values();
+    model.inputs(was, way.from);
+    model.inputs(will, way.next);
+    way.hold.assign(way.from.size(), EmoteAhead::Hold::None);
+    auto hold = [&](const std::set<std::string>& names, EmoteAhead::Hold why) {
+        for (const auto& name : names) {
+            const int k = model.input(name);
+            if (k >= 0 && way.hold[static_cast<size_t>(k)] == EmoteAhead::Hold::None) way.hold[static_cast<size_t>(k)] = why;
+        }
+    };
+    // The physics and the springs jump with the place they hang from (fitted: by more than a pixel and
+    // a half, as a slide's whole numbers may be one from where it is), or with an expression.
+    const BankPlace to = bankPlace(img, {next}), towards = bankPlace(now, {frame_, 0.999f});
+    constexpr float kJump = 1.5f;
+    const float unit = std::max(std::fabs(to.s), 1e-4f);
+    bool leaps = std::fabs(to.ax - towards.ax) > kJump || std::fabs(to.ay - towards.ay) > kJump ||
+                 std::fabs(to.x - towards.x) * unit > kJump || std::fabs(to.y - towards.y) * unit > kJump;
+    if (!jumps.empty()) {
+        for (const auto& c : model.clamps()) {  // (a pair's values depend on each other)
+            if (jumps.count(c.varLR) || jumps.count(c.varUD)) jumps.insert({c.varLR, c.varUD});
+        }
+        if (a.inertia) {
+            std::set<std::string> struck;
+            a.inertia->variables(jumps, struck);
+            jumps.insert(struck.begin(), struck.end());
+        }
+        if (!leaps) {
+            auto without = will;
+            for (const auto& name : jumps) {
+                const auto v = was.find(name);
+                without[name] = v == was.end() ? 0.0f : v->second;
+            }
+            if (p.anchorsApart(will, without, kJump / unit)) {
+                std::set<std::string> hung;
+                p.physicsVariables(hung);
+                hold(hung, EmoteAhead::Hold::Place);
+            }
+        }
+        hold(jumps, EmoteAhead::Hold::Set);
+    }
+    if (leaps) {
+        std::set<std::string> hung;
+        p.physicsVariables(hung);
+        if (a.inertia) a.inertia->variables(hung);
+        hold(hung, EmoteAhead::Hold::Place);
+    }
+    way.moves = false;
+    for (size_t k = 0; k < way.from.size(); ++k) {
+        if (way.from[k] == way.next[k]) continue;
+        if (way.hold[k] == EmoteAhead::Hold::None && EmoteModel::swapsPassed(a.swaps[k], way.from[k], way.next[k]) > 1) {
+            way.hold[k] = EmoteAhead::Hold::Swaps;
+        }
+        way.moves = way.moves || way.hold[k] == EmoteAhead::Hold::None;
+    }
+    p.setAhead(a.way);
 }
 
 std::string ScenePlayer::lipKey(const std::string& voice, const std::array<float, 6>& weights, int32_t smooth) {
@@ -5737,15 +5872,18 @@ const std::vector<float>& ScenePlayer::voiceLevels(const std::string& voice) {
     return voiceLevels_.emplace(voice, std::move(out)).first->second;
 }
 
-std::optional<float> ScenePlayer::lipFlowValue(const StageImage& img, const EmotePlayer* player) {
+const EmoteProfiles::Resolved& ScenePlayer::lipSpec(const StageImage& img) {
+    if (lipSpecs_.size() > 64 && !lipSpecs_.count(img.spec)) lipSpecs_.clear();
     auto& spec = lipSpecs_[img.spec];
     if (!spec) {
-        if (lipSpecs_.size() > 64) lipSpecs_.clear();
         auto r = emoteProfiles_.resolve(img.spec);
         spec = std::make_shared<const EmoteProfiles::Resolved>(r ? std::move(*r) : EmoteProfiles::Resolved{});
     }
-    const auto& R = *spec;
-    LipFlow& f = lipFlows_[player];
+    return *spec;
+}
+
+std::optional<float> ScenePlayer::lipFlowValue(const StageImage& img, LipFlow& f, uint64_t frame) {
+    const auto& R = lipSpec(img);
     if (R.lipFlow.empty() || R.lipPatterns.empty()) return std::nullopt;
     if (f.voice != img.emoteVoice || f.voiceStart != img.emoteVoiceStart) f = LipFlow{img.emoteVoice, img.emoteVoiceStart};
     auto pattern = [&](int32_t k) { return k >= 0 && static_cast<size_t>(k) < R.lipPatterns.size() ? R.lipPatterns[static_cast<size_t>(k)] : R.lipPatterns[0]; };
@@ -5756,7 +5894,7 @@ std::optional<float> ScenePlayer::lipFlowValue(const StageImage& img, const Emot
         if (steps.size() > 1) f.next = pattern(steps[1].pattern), f.nextFrames = steps[1].frames, f.nextCheck = steps[1].check;
     };
     const auto& levels = voiceLevels(img.emoteVoice);
-    const uint64_t t = frame_ - img.emoteVoiceStart;
+    const uint64_t t = frame - img.emoteVoiceStart;
     const size_t chunk = static_cast<size_t>(t * 1000 / 60 / 50);
     if (chunk + 1 >= levels.size()) {
         // The voice has ended (0x5748a0): the rest value at once, the flow off.
@@ -5786,8 +5924,8 @@ std::optional<float> ScenePlayer::lipFlowValue(const StageImage& img, const Emot
     }
     if (!f.active) return std::nullopt;
     // 0x583f40: each step for its frames, linear (or held) from its pattern to the next one's.
-    if (!f.stepStarted) f.stepStart = frame_, f.stepStarted = true;
-    const float k = f.frames > 0 ? static_cast<float>(frame_ - f.stepStart) / static_cast<float>(f.frames) : 1.0f;
+    if (!f.stepStarted) f.stepStart = frame, f.stepStarted = true;
+    const float k = f.frames > 0 ? static_cast<float>(frame - f.stepStart) / static_cast<float>(f.frames) : 1.0f;
     if (k >= 1.0f) {
         if (f.ended) {
             f.active = false, f.stop = false, f.ended = false;
@@ -5803,7 +5941,7 @@ std::optional<float> ScenePlayer::lipFlowValue(const StageImage& img, const Emot
             const size_t q = f.step + 1 < steps.size() ? f.step + 1 : 0;
             f.next = pattern(steps[q].pattern), f.nextFrames = steps[q].frames, f.nextCheck = steps[q].check;
         }
-        f.stepStart = frame_;
+        f.stepStart = frame;
         return f.cur;
     }
     return R.lipInterp == 1 ? f.cur + (f.next - f.cur) * k : f.cur;

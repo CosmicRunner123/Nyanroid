@@ -37,10 +37,11 @@ struct Rect {
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
 };
 
+class FrameAhead;
+class SideBySide;
+
 // Draws a cs2::Stage with OpenGL ES 3.0. Must be created, used and destroyed
 // on the thread that owns the GL context.
-class FrameAhead;
-
 class StageRenderer {
 public:
     struct Options {
@@ -86,7 +87,8 @@ public:
     // `overlay`: quads from a running FE script, drawn over the stage and under the message window.
     // `window`: the message window's own script output (art, buttons); replaces the reconstructed window art.
     // `at`: the frame, or with smooth motion a moment on the way to the next: then the story's pictures are
-    // where they are at that moment, and all else (quads, window, text, poses, particles) is the frame's.
+    // where they are at that moment, E-mote characters posed for it (cs2::EmotePlayer::ahead), and all else
+    // (quads, window, text, particles) is the frame's.
     // Such a picture is only shown: what the renderer keeps of the frames for later (a transition's start,
     // thumbnails, a screen's wipe) is the frames' own, and settle() has to draw a frame shown by nothing
     // else before the game goes on to where that may be wanted.
@@ -286,9 +288,24 @@ private:
         GLuint tex = 0;
         int rows = 0;  // of the atlas sent to the texture so far (warm)
         uint64_t used = 0;  // the picture (pictures_) it was last drawn or wanted in
-        cs2::EmoteModel::Pose pose;  // as last drawn: kept while the values stay the same
+        cs2::EmoteModel::Pose pose;  // a crossfade's (drawEmoteFade)
     };
     std::list<EmoteEntry> emotes_;
+    // A bank's pose as last drawn, kept while its inputs stay the same.
+    struct BankPose {
+        std::weak_ptr<const cs2::EmotePlayer> player;
+        std::vector<float> inputs;
+        cs2::EmoteModel::Pose pose;
+        uint64_t used = 0;  // the picture (pictures_) it was last drawn in
+        // The bank's values at the moment: the player's, or between two frames those on the way.
+        void look(const cs2::EmotePlayer& p, cs2::Moment at);
+    };
+    std::list<BankPose> bankPoses_;
+    BankPose& bankPose(const std::shared_ptr<cs2::EmotePlayer>& player);
+    // Between frames every picture has other poses: those of the banks the last picture had are made side
+    // by side before this one is drawn (each is the same made here or there).
+    void poseAhead(const cs2::Stage& stage, cs2::Moment at);
+    std::unique_ptr<SideBySide> posers_;
     uint64_t pictures_ = 0;  // drawn so far
     EmoteEntry* emote(const std::shared_ptr<const cs2::EmoteModel>& model);  // the whole texture there
     EmoteEntry newEmote(const std::shared_ptr<const cs2::EmoteModel>& model);  // its texture still empty
@@ -475,7 +492,7 @@ private:
     // A pose's images through `toScreen` (model space -> target), with blend modes and stencils.
     // toScreen takes a coordinate pair as floats or as fours of them and gives a pair of the same.
     template <class ToScreen>
-    void emitEmote(const EmoteEntry& e, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
+    void emitEmote(const EmoteEntry& e, const cs2::EmoteModel::Pose& pose, const ToScreen& toScreen, std::array<float, 3> tone, float alpha, bool stencils);
     void drawEmoteFade(const cs2::StageImage& img, cs2::Moment at, const PlaneXform& plane, float scale, float ox,
                        float oy, float ax, float ay, float sx, float sy, float alpha);
     void commit(const cs2::Transition& tr);

@@ -465,7 +465,7 @@ void GameSession::frame(int width, int height, GLuint target) {
     accumulator_ += dt;
     // Only a display faster than the game has refreshes between its frames. While pictures between them are
     // shown the frames need not keep to the refreshes: the time itself is shown. Else they do, as without
-    // smooth motion (E-mote poses, the text and the menus go by the frames).
+    // smooth motion (the text and the menus go by the frames).
     const double period = display_.period();
     const bool faster = smooth_ && period > 0 && period < 0.97 / 60;
     int steps = framesDue(accumulator_, dt, 1 / 60.0, faster && between_ > 0 && !game_->movie() ? 0 : period, sinceStep_);
@@ -494,12 +494,17 @@ bool GameSession::movesNow() const {
     if (!smooth_ || game_->movie() || !game_->sceneRunning() || game_->menuHidesStory()) return false;
     // (Skip begun since the last step: the picture that is up goes on to the next frame, not back to its own.)
     if (skipping() && !passed_) return false;
-    const auto& p = game_->player();
-    return cs2::moves(p.screenHidesStory() ? p.stage().withoutPictures() : p.stage(), p.frame());
+    auto& p = game_->player();
+    if (p.screenHidesStory()) return cs2::moves(p.stage().withoutPictures(), p.frame());
+    p.foreseeEmotes();
+    return cs2::moves(p.stage(), p.frame());
 }
 
 void GameSession::setSmoothMotion(bool on) {
-    if (!on) settle();
+    if (!on) {
+        settle();
+        game_->player().dropForeseen();
+    }
     smooth_ = on;
     between_ = 0;
 }

@@ -17,9 +17,11 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "emote_file.hpp"
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cst_scene.hpp"
+#include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/message_text.hpp"
 #include "nyan/ig/game.hpp"
 #include "nyan/ig/host.hpp"
@@ -1469,6 +1471,161 @@ void testStorySmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion of an E-mote character's pose, on a made-up one: a loop, blinks, springs, changes at once and
+// eased, a crossfade. Whole frames are those without smooth motion, whatever was shown between them; the
+// pictures between are the same however they came about; and the character turns evenly.
+void testCharacterSmooth(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-character-smooth-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto files = testdata::emoteFiles();
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {"mpl 0 who,a,0,0,0", "mpl 0 pos -450 -100", "wait 130", "mpl 0 move 40 -150 -100", "wait 60",
+                             "mpl 0 who,a,0,0,1", "wait 25", "mpl 0 who,a,1,2,1", "rdraw 10", "wait 40", "mpl 0 m2intmot nod", "wait 30",
+                             "mpl 1 who,a,0,0,0", "mpl 1 pos 150 -100", "mpl 1 mcshake 1 60 9 9", "wait 30",
+                             "mpl 0 who,b,0,0,0", "wait 50"})
+        lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    files.push_back({"start.cst", cstFile(lines)});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    constexpr int kW = 1024, kH = 576;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    int opened = 0;
+    const auto open = [&](bool smooth) {
+        Session::Options o;
+        o.fallbackFont = font;
+        o.saveDirectory = (dir / ("saves" + std::to_string(opened++))).string();
+        fs::create_directories(o.saveDirectory);
+        auto s = std::make_unique<GameSession>(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        s->setSmoothMotion(smooth);
+        return s;
+    };
+    const auto pixels = [&] {
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    const auto shown = [&](GameSession& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        return pixels();
+    };
+    // Where the red square (the character's body) is, by the weight of its pixels (its edges are on whole ones).
+    const auto red = [](const nyan::Bytes& px) {
+        double sum = 0, at = 0;
+        for (size_t k = 0; k < px.size(); k += 4) {
+            const int r = px[k] - px[k + 1];
+            if (r > 0) sum += r, at += r * static_cast<double>((k / 4) % kW);
+        }
+        return sum > 0 ? at / sum : -1;
+    };
+    {
+        auto off = open(false), both = open(true), alone = open(true), third = open(true), seen = open(true);
+        int wrong = 0, mixes = 0, moved = 0, uneven = 0, even = 0;
+        double before = -1, half = -1;
+        for (int f = 0; f < 430; ++f) {
+            for (auto* s : {off.get(), both.get(), alone.get(), third.get(), seen.get()}) {
+                nyan::cs2::fixRandomSeed(static_cast<uint32_t>(f));
+                s->step();
+            }
+            const nyan::Bytes frame = shown(*off, 0.5f);  // (off: always the frame itself)
+            wrong += shown(*both, 0) != frame;
+            if (f > 40 && f < 120) {  // standing, only its idle going on
+                const double x = red(frame);
+                if (before > 0 && half > 0) {
+                    ++even;
+                    uneven += std::fabs(half - (before + x) / 2) > 1;
+                }
+                before = x;
+            }
+            const nyan::Bytes mix = shown(*both, 0.5f);
+            half = f > 40 && f < 120 ? red(mix) : -1;
+            moved += mix != frame;
+            wrong += shown(*both, 0) != frame;
+            // Between frames alone; after another picture between; and only now and then.
+            mixes += shown(*alone, 0.5f) != mix;
+            shown(*third, 0.25f);
+            mixes += shown(*third, 0.5f) != mix;
+            if (f % 7 == 3) mixes += shown(*seen, 0.5f) != mix;
+            if (f % 11 == 5) wrong += shown(*seen, 0) != frame;
+            if (f % 50 == 20) {
+                both->setSmoothMotion(false);
+                wrong += shown(*both, 0.5f) != frame;
+                both->setSmoothMotion(true);
+                wrong += shown(*both, 0.5f) != mix;
+            }
+        }
+        CHECK_EQ(wrong, 0);
+        CHECK_EQ(mixes, 0);
+        CHECK(moved > 380);
+        CHECK(even > 70);
+        CHECK_EQ(uneven, 0);
+        for (auto* s : {both.get(), alone.get(), third.get(), seen.get()}) {
+            CHECK_EQ(s->missedStarts(), uint64_t{0});
+            for (const auto& [i, img] : off->game().player().stage().layer(nyan::cs2::Layer::Mpl)) {
+                CHECK(img.emotePlayer->values() == s->game().player().stage().layer(nyan::cs2::Layer::Mpl).at(i).emotePlayer->values());
+            }
+        }
+    }
+    // The live path: as many places as refreshes, evenly, and never back.
+    for (const double rate : {90.0, 120.0}) {
+        for (const bool smooth : {false, true}) {
+            auto s = open(smooth);
+            Session::Time now = std::chrono::steady_clock::now();
+            s->setClock([&] { return now; });
+            double last = -1, least = 1e9, most = -1e9;
+            while (s->frameNumber() < 116) {
+                now += std::chrono::nanoseconds(static_cast<int64_t>(1e9 / rate));
+                s->frame(kW, kH, fbo);
+                if (s->frameNumber() < 90) continue;  // (from here on it turns back at one speed)
+                const double x = red(pixels());
+                if (last > 0) least = std::min(least, x - last), most = std::max(most, x - last);
+                last = x;
+            }
+            const double step = 96.0 / 39 * 60 / rate;  // (pixels, each place up to half of one off)
+            if (smooth) CHECK(least > 0.5 && least > step - 1 && most < step + 1);
+            else CHECK(least < 0.1);
+        }
+    }
+    // Skip and a load in the middle of it: the same as without.
+    {
+        std::map<GameSession*, std::optional<nyan::cs2::ScenePlayer::Resume>> points;
+        auto on = open(true), off = open(false);
+        int wrong = 0;
+        for (int f = 0; f < 560; ++f) {
+            for (auto* s : {on.get(), off.get()}) {
+                auto& player = s->game().player();
+                if (f == 100) s->key(0x11, true);  // Ctrl
+                if (f == 130) s->key(0x11, false);
+                if (f == 450) points[s] = player.capture();
+                if (f == 500 && points[s]) player.load(*points[s], 0, 0);
+                s->step();
+            }
+            shown(*on, 0.5f);
+            const nyan::Bytes frame = shown(*off, 0.5f);
+            wrong += shown(*on, 0) != frame;
+        }
+        CHECK_EQ(wrong, 0);
+        CHECK(points[on.get()].has_value());
+        CHECK_EQ(on->game().player().frame(), off->game().player().frame());
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // Afterimages turned the way their plane goes (modes 1 to 5), of one that jolts to and fro: between two
 // frames, nothing lights up that is dark in both but the edges.
 void testAfterBends(const nyan::Bytes& font) {
@@ -1922,6 +2079,7 @@ int main() {
         testIgSession(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();

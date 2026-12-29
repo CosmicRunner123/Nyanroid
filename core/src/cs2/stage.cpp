@@ -6,6 +6,7 @@
 #include <optional>
 #include <utility>
 
+#include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/mersenne_twister.hpp"
 
 namespace nyan::cs2 {
@@ -649,7 +650,11 @@ bool moves(const Stage& stage, uint64_t frame) {
         for (const auto& [i, img] : stage.layers[l]) {
             if (!img.visible && img.motions.empty()) continue;
             if (any(img, frame, bank)) return true;
-            if (bank && (img.scaleX.moves(frame) || img.scaleY.moves(frame) || img.emoteFading(frame))) return true;
+            if (!bank) continue;
+            if (img.scaleX.moves(frame) || img.scaleY.moves(frame) || img.emoteFading(frame)) return true;
+            // The pose, where it was foreseen (ScenePlayer::foreseeEmotes).
+            const EmoteAhead* way = img.emotePlayer ? img.emotePlayer->ahead(frame) : nullptr;
+            if (way && way->moves) return true;
         }
     }
     return std::any_of(stage.particles.begin(), stage.particles.end(),

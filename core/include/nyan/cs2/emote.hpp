@@ -87,6 +87,23 @@ public:
 
     // The pose at `time` (frames of the base motion) with the given variables.
     void evaluate(const std::map<std::string, float>& vars, float time, Pose& pose) const;
+    // The same from the pose's inputs: the values of the variables the motions read, by name (0 without
+    // one). `input`: a variable's place among them, -1 if no motion reads it.
+    void inputs(const std::map<std::string, float>& vars, std::vector<float>& out) const;
+    void evaluate(const std::vector<float>& inputs, float time, Pose& pose) const;
+    bool evaluated(const std::vector<float>& inputs, float time, const Pose& pose) const {
+        return pose.model == this && pose.time == time && pose.vars == inputs;
+    }
+    const std::vector<std::string>& inputNames() const { return params_; }
+    int input(const std::string& name) const;
+
+    // Where along each input the pose changes at once instead of going on: a layer's key with another
+    // image, motion or blend mode, one where it comes or goes, a held key's end, another drawing order.
+    // By input, then for each layer (or motion, its orders) that has such places, the values, sorted.
+    using Swaps = std::vector<std::vector<std::vector<float>>>;
+    Swaps swaps() const;
+    // The most of them in one layer that a change of the input from `a` to `b` passes.
+    static int swapsPassed(const std::vector<std::vector<float>>& layers, float a, float b);
     const std::string& label(int id) const { return labels_[static_cast<size_t>(id)]; }
 
     int textureWidth() const { return texW_; }
@@ -227,7 +244,6 @@ private:
     struct Loader;
 
     void addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vector<int>& out);
-    void gather(const std::map<std::string, float>& vars, std::vector<float>& out) const;
 
     int texW_ = 0, texH_ = 0;
     Bytes rgba_;
