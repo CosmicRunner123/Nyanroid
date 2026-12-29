@@ -344,10 +344,17 @@ bool ScriptCommands::loadPicture(Context& c, int group, int index, int picture, 
                 r->layer = static_cast<int8_t>(layer);
                 r->flip = static_cast<uint8_t>(flip & 0x1f);
                 if (r->newAlpha < 0) r->alpha = 255;
-                if (std::isnan(r->newScaleX)) r->scaleX = 1.0f;
-                else r->scaleX = r->newScaleX, r->newScaleX = kNotGiven;
-                if (std::isnan(r->newScaleY)) r->scaleY = 1.0f;
-                else r->scaleY = r->newScaleY, r->newScaleY = kNotGiven;
+                // Where the record keeps the scale's centre, that goes back or is taken with it, half by half: LUNARiA.exe
+                // 0x140192ac0 (+0x68, +0x6a), CARTAGRA.exe 0x1401f7730 (+0x5c, +0x5e).
+                const bool centre = c.records.form().keepsScaleCentre;
+                const auto take = [centre](float& scale, float& next, int16_t& middle, float nextMiddle) {
+                    const bool given = !std::isnan(next);
+                    scale = given ? next : 1.0f;
+                    if (centre) middle = given ? static_cast<int16_t>(static_cast<int>(nextMiddle)) : int16_t{0};
+                    next = kNotGiven;
+                };
+                take(r->scaleX, r->newScaleX, r->scaleCentreX, r->newCentreX);
+                take(r->scaleY, r->newScaleY, r->scaleCentreY, r->newCentreY);
                 if (rules_.loadKeepsSecondPlace) r->x[1] = r->y[1] = kNotGiven;
                 r->centreMode = r->newBlend == kUnset ? 0 : static_cast<uint8_t>(r->newBlend & 0xf);  // +0xa0
                 r->custom = {};
