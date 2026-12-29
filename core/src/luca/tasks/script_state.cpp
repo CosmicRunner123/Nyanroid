@@ -668,13 +668,15 @@ void Script::dropUndo() {
 
 // Kanon.exe 0x1402062a0, CARTAGRA.exe 0x14026b970: the newest undo step, or the state that is kept ready, is the beginning of
 // a scenario.
+//
+// This one and the two below fetch an instruction last (0x1401e1e10, called at 0x14026ba9c), and what they answer with doesn't come
+// from it. The place it is fetched from is the main context's (+0xe00), in the state's script, which can be another: any bytes
+// then. The exe doesn't mind, as it tests no length; ScriptFile::at() does. So it is left out here.
 bool Script::undoIsScenarioStart() {
     if (marks.mayBeSaved == 0 || (undo.count <= 0 && mainContext.undoPending == 0)) return false;
     const SavedState& step = undo.count != 0 ? undo.newest() : pending;
     step.readInto(engine_, look, SavedState::Read::Alone, true);
     findPlace(look, nullptr, true);
-    look.next = mainContext.position;
-    look.fetch();
     return look.jumpPointKind == 2;
 }
 
@@ -684,8 +686,6 @@ bool Script::mayJumpBack() {
     for (int back = 0; back < undo.count; ++back) {
         undo.before(back).readInto(engine_, look, SavedState::Read::Alone, true);
         findPlace(look, nullptr, true);
-        look.next = mainContext.position;
-        look.fetch();
         if (look.jumpPointKind == 1) return true;
     }
     return false;
@@ -699,8 +699,6 @@ bool Script::undoWaitsForJumpPoint() {
     step.readInto(engine_, look, SavedState::Read::Alone, true);
     step.readInto(engine_, look, SavedState::Read::Alone, true);
     findPlace(look, nullptr, true);
-    look.next = mainContext.position;
-    look.fetch();
     return look.read(kVarJumpPointDue) != 0 && look.jumpPointKind == 2;
 }
 
