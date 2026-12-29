@@ -411,6 +411,10 @@ int SoundMixer::add(std::shared_ptr<Voice> v) {
 
 int SoundMixer::start(const SoundFile& file, int id, bool loop) {
     std::shared_ptr<const Bytes> data = data_ ? data_(file, id) : nullptr;
+    if (onSound) {
+        static constexpr const char* kArchives[] = {"music", "effect", "voice", "system"};
+        onSound(std::string(kArchives[static_cast<int>(file.archive)]) + " " + std::to_string(id) + (loop ? " loops" : "") + (data ? "" : ": can't be read"));
+    }
     if (!data) return 0;
     OggTags tags;
     try {
@@ -423,7 +427,9 @@ int SoundMixer::start(const SoundFile& file, int id, bool loop) {
     auto v = std::make_shared<Voice>(std::move(source), shared_->rate);
     v->tags = tags;
     v->noPan = file.ogg.early;
-    return add(std::move(v));
+    const int handle = add(std::move(v));
+    if (onSound) told_[handle] = {id, 0.0f};
+    return handle;
 }
 
 int SoundMixer::start(std::unique_ptr<SampleSource> source) {
@@ -449,6 +455,7 @@ OggTags SoundMixer::tags(int handle) {
 void SoundMixer::setLevel(int handle, float gain, float pan) {
     Voice* v = voice(handle);
     if (!v) return;
+    if (onSound) told_[handle].second = std::max(told_[handle].second, gain);
     DirectSoundLevel level = directSoundLevel(gain, pan);
     if (v->noPan) level.left = level.right = std::clamp(gain, 0.0f, 1.0f);
     std::lock_guard guard(v->lock);
@@ -473,6 +480,7 @@ double SoundMixer::playedMilliseconds(int handle) {
 void SoundMixer::stop(int handle) {
     const auto it = handles_.find(handle);
     if (it == handles_.end()) return;
+    if (onSound) onSound("  end of " + std::to_string(told_[handle].first) + ", at most " + std::to_string(told_[handle].second));
     {
         std::lock_guard guard(it->second->lock);
         it->second->leaving = true;

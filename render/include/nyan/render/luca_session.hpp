@@ -49,6 +49,8 @@ std::string lucaMemory(Session& session);
 LucaFrameTime lucaFrameTime(Session& session);
 // Captures that go by made-up time make pictures as frame() does, a piece in every frame, instead of when they are opened.
 void lucaPacePictures(Session& session, bool on);
+// For development: told of every sound that starts and stops.
+void lucaOnSound(Session& session, std::function<void(const std::string&)> told);
 
 // For tests and captures: once the title is open this script runs from the command at `place` on (Engine::playScript()). False if
 // the game has no script of that name.

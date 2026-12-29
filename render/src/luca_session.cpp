@@ -272,6 +272,7 @@ public:
     }
 
     ~LucaSession() override {
+        sound_.onSound = nullptr;
         sound_.detach();
         // First the loop's stack, which stands in the middle of a frame, then the engine.
         loop_.destroy();
@@ -281,6 +282,7 @@ public:
     luca::Engine& game() { return *engine_; }
     LucaFrameTime frameTime() const { return frameTime_; }
     void setPaced(bool on) { alwaysPaced_ = on; }
+    void onSound(std::function<void(const std::string&)> told) { sound_.onSound = std::move(told); }
 
     // ---- Session
 
@@ -681,6 +683,7 @@ std::string lucaMemory(Session& session) {
 }
 LucaFrameTime lucaFrameTime(Session& session) { return sessionOf(session).frameTime(); }
 void lucaPacePictures(Session& session, bool on) { sessionOf(session).setPaced(on); }
+void lucaOnSound(Session& session, std::function<void(const std::string&)> told) { sessionOf(session).onSound(std::move(told)); }
 bool lucaCursorHidden(Session& session) { return sessionOf(session).cursorHidden(); }
 
 }  // namespace nyan::render
