@@ -659,13 +659,15 @@ bool Screen::load(Image& image) {
     image.distance = 0.0f;
     const std::string name = files.name(FileKind::Images, id);
     if (!placesByName_.empty()) {
-        // CARTAGRA.exe 0x1403c3676: the map's key is the name with A to Z as small letters (its hash folds them, 0x14011b270).
-        // The whole name has to be the same, letters without regard to case (0x14011bb10).
-        std::string key = name;
-        for (char& c : key) c = lower(c);
+        // CARTAGRA.exe 0x1403c3676: the longest name of the map that the picture's name begins with (0x14011b270 looks the whole
+        // name up, then without its last letter, and so on), A to Z as small letters.
+        const std::pair<std::string, int>* longest = nullptr;
         for (const auto& entry : placesByName_) {
-            if (entry.first == key) image.place[1].x.put(static_cast<float>(entry.second));
+            const bool begins = !entry.first.empty() && name.size() >= entry.first.size() &&
+                                std::equal(entry.first.begin(), entry.first.end(), name.begin(), [](char a, char b) { return a == lower(b); });
+            if (begins && (!longest || entry.first.size() > longest->first.size())) longest = &entry;
         }
+        if (longest) image.place[1].x.put(static_cast<float>(longest->second));
     }
     if (const size_t at = rules_.early ? std::string::npos : findWord(name, "scale"); at != std::string::npos) {
         std::string_view text = std::string_view(name).substr(at + 5);

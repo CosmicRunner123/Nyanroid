@@ -65,8 +65,8 @@ struct ScreenRules {
     std::vector<int> orderedByNumber;
     // load(), CARTAGRA.exe 0x1403c34a0: the second part of the place of an EVENTCG picture gets half the screen's width as x.
     bool eventPicturesMiddle = false;
-    // load(), CARTAGRA.exe 0x1403c34a0: a picture whose name stands in a list gets the list's number as the x of the second
-    // part of its place. The list is written out in the exe's set-up (35 names, 0x1403c3151 to 0x1403c3476, into the map
+    // load(), CARTAGRA.exe 0x1403c34a0: a picture whose name begins with one of a list gets the number of the longest as the x
+    // of the second part of its place. The list is written out in the exe's set-up (35 names, 0x1403c3151 to 0x1403c3476, into the map
     // 0x14187cfd0) and read from the player's exe.
     bool placesByName = false;
     // load(), LUNARiA.exe 0x140352c30: the second part of the place of a picture of this group gets half the screen's width as

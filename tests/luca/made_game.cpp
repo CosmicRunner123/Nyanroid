@@ -504,7 +504,9 @@ MadeGame::MadeGame(LucaGame which) : game(which), dialect(ScriptDialect::forGame
     // The menus' pictures are kept in memory (an archive of parts) and there at once, the others have to be read.
     constexpr uint32_t kParts = 62000;
     const std::string images = early ? "files/" : "files/image/";
-    files[images + "BGCG.PAK"] = madeRow(1, kParts - 1, picture);
+    std::vector<std::string> pictures;
+    if (which == LucaGame::Cartagra) pictures.resize(803), pictures[799] = "PLACE12b", pictures[800] = "place3", pictures[801] = "plac";  // 800 to 802
+    files[images + "BGCG.PAK"] = madeRow(1, kParts - 1, picture, pictures);
     std::vector<std::string> parts;
     const auto part = [&](std::string name, const std::string& in = "", const std::string& more = "") {
         name.erase(0, std::string_view("PARTS/").size());

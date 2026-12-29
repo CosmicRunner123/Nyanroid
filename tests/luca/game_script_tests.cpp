@@ -403,6 +403,21 @@ void saveJobsTests(LucaGame which) {
 }
 
 // With variable 30025 the scene fades away over the film that has begun; else the film covers it at once.
+// CARTAGRA.exe puts a figure where the longest name of its list says that the picture's name begins with (made_game.cpp: place0
+// to place34, each with its number).
+void placesByNameTests() {
+    for (const auto& [picture, x] : {std::pair{800, 12.0f}, std::pair{801, 3.0f}, std::pair{802, 0.0f}}) {
+        Scene s(LucaGame::Cartagra);
+        s.code.picture(1, 0, picture);
+        s.code.draw(0);
+        s.code.message("A figure.");
+        s.begin();
+        CHECK(s.play->messageShown());
+        CHECK_EQ(s.engine().screen().picture(1, 0).picture, picture);
+        CHECK_EQ(s.engine().screen().picture(1, 0).place[1].x.value(), x);
+    }
+}
+
 // The app goes to the background in the middle of a film: it goes on afterwards, to its end.
 void filmInTheBackgroundTests(LucaGame which) {
     std::array<int, 2> shown{};
@@ -700,6 +715,7 @@ void gameScriptTests() {
         vibrationTests(which);
         stopTests(which);
         if (which == LucaGame::LittleBusters) earlyCommandTests(), earlyEffectTests();
+        if (which == LucaGame::Cartagra) placesByNameTests();
         pushTests(which);
         readByPictureTests(which);
         recordsOnlyTests(which);
