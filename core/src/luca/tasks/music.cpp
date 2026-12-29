@@ -84,6 +84,9 @@ int alphaOf(Services& services, ItemSelect::Item& item) {
 
 }  // namespace
 
+// Read in the four exes: the list in MAIN, Kanon.exe 0x1400822d0, AIR.exe 0x140082ca0, LUNARiA.exe 0x140082160, CARTAGRA.exe
+// 0x1400d9d40; the edges and shifts of its titles at 0x1404a5bc0, 0x14049d5f0, 0x1404a30e0, 0x140518a40, their colours at
+// 0x140483980, 0x14047a780, 0x140480180, 0x1404eea80; the page numbers under the list in slot 18 (Kanon.exe and AIR.exe).
 MusicRules musicRulesFor(LucaGame game) {
     MusicRules rules;
     const auto painted = [&] {
