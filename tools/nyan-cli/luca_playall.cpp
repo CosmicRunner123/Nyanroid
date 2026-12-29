@@ -225,7 +225,10 @@ private:
     }
 
     void toTitle() {
-        for (int i = 0; i < 20000; ++i) {
+        // Frames pass quicker here than files come from a busy disk (the glyph sheets have a thread of their own): by the clock, too.
+        const auto began = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20000 || std::chrono::steady_clock::now() - began < std::chrono::minutes(2); ++i) {
+            if (i >= 3000) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             if (engine_->hasScript() && engine_->titleMenu().startedWithParents() && !engine_->script().startedWithParents() &&
                 !engine_->backToTitle().startedWithParents() && engine_->tasks->active() == &engine_->titleMenu()) {
                 for (int n = 0; n < 5; ++n) frame();
