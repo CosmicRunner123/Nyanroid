@@ -403,6 +403,36 @@ void saveJobsTests(LucaGame which) {
 }
 
 // With variable 30025 the scene fades away over the film that has begun; else the film covers it at once.
+// The app goes to the background in the middle of a film: it goes on afterwards, and is as long as ever.
+void filmInTheBackgroundTests(LucaGame which) {
+    std::array<int, 2> shown{};
+    for (const bool away : {false, true}) {
+        Scene s(which);
+        s.code.picture(0, 0, 700);
+        s.code.draw(0);
+        s.code.message("A picture.");
+        s.code.add(Op::CLOSE_WINDOW);
+        s.code.wait(40);
+        Out film;
+        if (which == LucaGame::LittleBusters) film.nul("film").u8(0).u8(0).i16(700).i16(255).i16(0).i16(0).i16(0);
+        else film.text("film");
+        s.code.add(Op::MOVIE, film);
+        s.code.message("Behind the film.");
+        s.begin();
+        CHECK(s.play->goOn());
+        int& frames = shown[away];
+        CHECK(s.play->until([&] {
+            if (!s.engine().movie().shown()) return frames != 0;
+            if (++frames == 4 && away) s.engine().suspend();
+            return false;
+        }));
+        CHECK(s.play->messageShown());
+        CHECK(s.play->noFaults("a film and the background"));
+    }
+    CHECK(shown[0] > 6);
+    CHECK_EQ(shown[1], shown[0]);
+}
+
 void sceneOverFilmTests(LucaGame which) {
     const bool knows = which == LucaGame::Cartagra || which == LucaGame::SummerPocketsRB;
     CHECK(static_cast<bool>(luca::systemMenuRulesFor(which).noTitleVariable) == knows);
@@ -676,6 +706,7 @@ void gameScriptTests() {
         newGameTests(which);
         saveJobsTests(which);
         sceneOverFilmTests(which);
+        filmInTheBackgroundTests(which);
         lastInputTests(which);
         textOfCallerTests(which);
         undoStepOfAnotherScriptTests(which);

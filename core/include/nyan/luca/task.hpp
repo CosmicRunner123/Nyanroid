@@ -388,7 +388,7 @@ public:
     virtual bool rebuild() { return false; }
     virtual void unusedAfterLoad() {}    // 54 (called by a broadcast nobody listens to)
     virtual void onJump() {}             // 55: the scenario jumps (load, undo): drop what belongs to the old scene
-    virtual void onSleep() {}            // 56: the machine goes to sleep; here: the app is paused
+    virtual void onSleep() {}            // 56: the machine goes to sleep (not: the app is paused, Engine::suspend())
     virtual void onWake() {}             // 57: it is back, and so are the sound devices
     virtual void onScriptInit() {}       // 58
     virtual void onStateRestored() {}    // 59: last step of a load

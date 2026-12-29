@@ -178,7 +178,6 @@ struct Engine::State final : TaskHost, FrameHost {
     std::unique_ptr<ScriptSounds> scriptSounds;
 
     bool minimised = false;  // Kanon.exe 0x140ba2880, kept by runFrame()
-    bool asleep = false;     // suspend() was called; the next frame wakes everything
     bool madeCapture = false;
     bool clickEnds = false, clickMenu = false;  // CARTAGRA.exe: what a click asks for once the tasks have run
 
@@ -219,8 +218,8 @@ struct Engine::State final : TaskHost, FrameHost {
     void readKeysAndTouch(uint64_t ownKeys) override;
     void endSkipByInput() override;
     void afterTasks() override;
-    bool wentToSleep() override { return false; }  // suspend() tells the tasks itself, between two frames
-    bool wokeUp() override { return std::exchange(asleep, false); }
+    bool wentToSleep() override { return false; }  // see suspend()
+    bool wokeUp() override { return false; }
     Capture captureAsked() override;
     void beginCapture() override;
     void endCapture() override;
@@ -693,7 +692,10 @@ void Engine::State::present() {
 
 // ---- for the program around the engine ----------------------------------------------------------------------------------
 
-// What the exe does when its loop ends (0x1402bbc49 on) and what its tasks do when Windows goes to sleep (slot 56).
+// What the exe does when its loop ends (0x1402bbc49 on). The tasks hear nothing: slot 56, which ends a film and the end rolls, is
+// for a machine that goes to sleep alone (WM_POWERBROADCAST with PBT_APMSUSPEND: Kanon.exe 0x1402b5d90 and 0x14015eda0,
+// CARTAGRA.exe 0x140319dd0 and 0x1401bbec0, LUNARiA.exe 0x14029fed0 and 0x14015a300, AIR.exe 0x1402b53f0 and 0x14015fc10). An app
+// in the background is a minimised window, behind which a film goes on; here time stands still for all of it instead.
 void Engine::suspend() {
     State& s = *state_;
     App& app = *s.set.app;
@@ -706,8 +708,6 @@ void Engine::suspend() {
     app.buildSettings(true);
     app.writeSettingsAtEnd();
     textures->keepRenders();
-    if (!s.asleep) tasks->sleep();
-    s.asleep = true;
 }
 
 bool Engine::inStory() {

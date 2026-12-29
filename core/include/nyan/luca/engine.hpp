@@ -86,7 +86,7 @@ public:
     // ---- for the program around the engine (render's LucaSession), between two frames only. Nothing of this is in the
     // exes: it is what an app's menu and an app's life need.
     // The app goes to the background or ends, and may never come back: what the exe writes at its end is written now
-    // (data000.dat, config.dat, config2.dat), and the sounds' and tasks' sleep() begins. The next frame() wakes them.
+    // (data000.dat, config.dat, config2.dat). What runs, a film too, goes on with the next frame().
     void suspend();
     // The scenario runs, so that returnToTitle() and openOptions() make sense.
     bool inStory();
