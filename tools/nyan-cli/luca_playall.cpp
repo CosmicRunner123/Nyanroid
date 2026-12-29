@@ -434,7 +434,9 @@ private:
             }
             // One that is known to go round isn't waited for so long again.
             if (!set_.story && endless_.count(last_.script) && frames_ - newSince_ > 1500) return fresh();
-            if (!set_.story && frames_ - newSince_ > kLongestRound) {
+            // (A baseball match of Little Busters! says the same for many innings.)
+            const Task* match = engine_->findTask("task::Gm");
+            if (!set_.story && frames_ - newSince_ > kLongestRound * (match && match->startedWithParents() ? 5 : 1)) {
                 endless_.insert(last_.script);
                 fail("goes round and round at " + scripts().nameOf(last_.script) + " " + std::to_string(last_.at) + ": " + engine_->whatRuns().substr(0, 300));
             }
