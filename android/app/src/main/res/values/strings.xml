@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nyanroid</string>
-    <!-- Set for a branch build only (build.gradle.kts): the strip at the top of the library. -->
-    <string name="test_build" translatable="false"></string>
 </resources>

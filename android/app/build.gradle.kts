@@ -4,17 +4,10 @@ plugins {
 }
 
 // A branch build can be installed beside the main app: `./gradlew assembleDebug -PappIdSuffix=.engine2`
-// builds dev.nyanroid.engine2, named "Engine2 TEST", with saves and settings of its own. It looks different
-// so the two are not mixed up: an amber icon with a TEST band (src/branch/res) and a strip in the library
-// that names the build and its commit.
+// builds dev.nyanroid.engine2, named "Nyanroid engine2", with saves and settings of its own.
 val appIdSuffix = providers.gradleProperty("appIdSuffix").orNull.orEmpty().trim().let {
     if (it.isEmpty() || it.startsWith(".")) it else ".$it"
 }
-val branchName = appIdSuffix.removePrefix(".").replaceFirstChar { it.uppercase() }
-val branchCommit = if (appIdSuffix.isEmpty()) "" else providers.exec {
-    commandLine("git", "describe", "--always", "--dirty=+", "--exclude=*")
-    isIgnoreExitValue = true
-}.standardOutput.asText.get().trim()
 
 android {
     namespace = "dev.nyanroid"
@@ -23,10 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.nyanroid$appIdSuffix"
-        if (appIdSuffix.isNotEmpty()) {
-            resValue("string", "app_name", "$branchName TEST")
-            resValue("string", "test_build", "TEST BUILD: Nyanroid $branchName, commit $branchCommit")
-        }
+        if (appIdSuffix.isNotEmpty()) resValue("string", "app_name", "Nyanroid ${appIdSuffix.removePrefix(".")}")
         minSdk = 27  // Android 8.1, the first with a dependable AAudio; newer calls check the version
         targetSdk = 35
         versionCode = 12
@@ -57,7 +47,6 @@ android {
     sourceSets {
         getByName("debug") {
             assets.srcDir(file("../../fonts"))
-            if (appIdSuffix.isNotEmpty()) res.srcDir(file("src/branch/res"))
         }
     }
     androidResources {
