@@ -309,8 +309,19 @@ void SystemMenu::switchEntriesOff(ItemSelect::Page& page) {
             }
         }
     };
-    for (ItemSelect::Item& item : page.items) {
-        if (!item.choice.task) item.usable = false;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        ItemSelect::Item& item = page.items[i];
+        if (item.choice.task) continue;
+        // The exe has the page, so its entry is lit (a PC screenshot of SummerPocketsRB.exe's menu); ours is missing, because that code can't be
+        // read. Deciding on it is answered like an entry that can't be chosen: Kanon.exe's list makes sound 5 and stays.
+        if (entries_[i] == Entry::ChapterSelect && rules_.third) {
+            item.mayDecide = [&page](ItemSelect::Item&) {
+                page.sound(5);
+                return false;
+            };
+        } else {
+            item.usable = false;  // Kanon.exe 0x14031584f
+        }
     }
     Script& script = engine_.script();
     // LUNARiA.exe 0x140319660 does it with the places 0, 1, 5 and 6: the same icons.
