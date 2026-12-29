@@ -239,6 +239,27 @@ void aheadTest(const MadeGame& game) {
     CHECK(play.noFaults("reading ahead"));
 }
 
+// ---- the device's pictures lost
+
+// Again and again: the same story in the same frames.
+void lossTest(const MadeGame& game) {
+    std::vector<std::string> scenes[2];
+    for (const int lost : {0, 1}) {
+        MadePlay play(game);
+        play.losesEvery = lost != 0 ? 5 : 0;
+        CHECK(play.toTitle() && play.play(1));
+        for (int i = 0; i < 9; ++i) {
+            CHECK(play.messageShown());
+            play.frames(20);
+            scenes[lost].push_back(scene(play));
+            CHECK(play.goOn());
+        }
+        CHECK(play.quickSave() && play.quickLoad() && play.playToEnd());
+        CHECK(play.noFaults("pictures lost"));
+    }
+    CHECK(scenes[0] == scenes[1]);
+}
+
 // ---- little room
 
 // Hardly anything stays loaded: the same story in the same frames, only read again and again.
@@ -272,6 +293,7 @@ void gamePlayTests() {
         fingerTest(game);
         aheadTest(game);
         roomTest(game);
+        lossTest(game);
     }
 }
 
