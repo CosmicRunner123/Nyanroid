@@ -63,6 +63,7 @@ ScriptRules cartagraScript() {
     r.taskValuesKnowRunning = true;
     r.preparedIndexFollows = false;
     r.jumpKeepsTextNumber = true;
+    r.repeatedTextEmptiesPlace = true;
     r.skipStopMarksUnread = true;
     r.voiceWaitsForFastRewind = true;
     r.lineEndUsesRewindInput = true;

@@ -76,6 +76,9 @@ struct ScriptRules {
     // MESSAGE in a jump looks at the next command and puts its own text number back. CARTAGRA.exe alone; in the others the message
     // is written down with the number of the next text (exe slip).
     bool jumpKeepsTextNumber = false;
+    // MESSAGE with the text a restored state already holds in front of its place empties that place in every language.
+    // CARTAGRA.exe alone, up to 0x1401f23ca (0x140038c50); the others leave what is there.
+    bool repeatedTextEmptiesPlace = false;
     // LOG_BEGIN drops its voice also while RunMarks::hurrying. All but Kanon.exe: 0x1400ed7f0, LUNARiA.exe 0x140095410, AIR.exe
     // 0x140095d40.
     bool lineDropsVoiceWhenHurrying = false;
