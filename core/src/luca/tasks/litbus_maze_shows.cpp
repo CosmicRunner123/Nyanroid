@@ -586,11 +586,10 @@ void LitbusLbGameOver::menus() {
     TaskList& tasks = *engine_.tasks;
     if (keys.isPressed(Action::SystemMenu) || input.pointers.flicksUp() || (engine_.options->rightClick == 0 && input.mouse.right.clicked())) {
         if (!engine_.systemMenu().startedWithParents() && !tasks.anyTask(TaskRule::NoMenus)) engine_.systemMenu().start();
-    } else if (keys.isPressedAlone(Action::Log) || input.pointers.flicksDown()) {
-        if (!tasks.anyTask(TaskRule::NoLog)) {
-            input.pointers.use(0);
-            if (engine_.messageLog().open(true)) playSystemSound(2);
-        }
+    } else if (((keys.isPressedAlone(Action::Log) && !keys.isPressed(bit(Key::Up))) || input.pointers.flicksDown()) &&
+               !tasks.anyTask(TaskRule::NoLog)) {  // Up moves the question's cursor, whatever it does elsewhere: 0x5deba6
+        input.pointers.use(0);
+        if (engine_.messageLog().open(true)) playSystemSound(2);
     } else if (keys.isPressedAlone(Action::QuickLoad)) {
         if (!engine_.saveLoad().startedWithParents()) {
             const bool there = engine_.saveDataMan().quickLoad() == 1;  // [0xcac7c4]
