@@ -25,7 +25,8 @@ struct LookRules {
 
     // ---- the arrows of a swipe
     int arrowsX = 0xa0;
-    bool arrowsByLanguage = false;  // where the window's strip begins is looked up by language; else always the first
+    bool arrowsByLanguage = false;  // where the window's strip begins is looked up by language (LUNARiA.exe 0x140350690);
+                                    // else always the first
     std::array<int, 3> arrowsDown{};   // from there, by language
     int arrowsY = -1;                  // 0 or more: always there instead, wherever the window is (CARTAGRA.exe)
     // ---- the buttons beside the text (Kanon.exe and AIR.exe)

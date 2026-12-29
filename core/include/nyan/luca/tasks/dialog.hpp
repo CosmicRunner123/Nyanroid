@@ -155,12 +155,16 @@ struct DialogRules {
     int narrow = 800, medium = 0x492;  // a box narrower than these stands out further, twice ...
     int widening = 22;                 // ... or once so far on each side
     int choiceBottom = 0x28b;      // of the choices, with the option that has them at the bottom
-    bool choicesMerged = true;     // choices are always drawn into a picture first (+0xa2fc is 2)
-    bool choiceTouch = true;       // a choice reacts 154 pixels from its ends on
-    bool yesNoKeys = true;         // the keys Y and N answer a question
-    bool slideMovesMouse = true;   // the mouse goes to the button while the box comes from the side
-    bool framesCount = true;       // ask() listens to `frames`; else it is always 12
-    bool buttonsLift = false;      // with buttons the box is 8 lower and 16 less high
+    bool choicesMerged = true;     // choices are always drawn into a picture first: +0xa2fc is 2 (Kanon.exe 0x1401b8ca0, AIR.exe
+                                   // 0x1401bd390); 1 in CARTAGRA.exe 0x14021a0c0, LUNARiA.exe 0x1401b5bd0
+    bool choiceTouch = true;       // a choice reacts 154 pixels from its ends on (Kanon.exe 0x1401b73a0, AIR.exe 0x1401bbcf0)
+    bool yesNoKeys = true;         // the keys Y and N answer a question (Kanon.exe 0x1401b43ab, LUNARiA.exe 0x1401b1478, AIR.exe
+                                   // 0x1401b82d7; nothing of it in CARTAGRA.exe 0x1402146d0)
+    bool slideMovesMouse = true;   // the mouse goes to the button while the box comes from the side (Kanon.exe 0x1401b3c00, CARTAGRA.exe
+                                   // 0x1402146d0, AIR.exe 0x1401b7b00; not in LUNARiA.exe 0x1401b0f80)
+    bool framesCount = true;       // ask() listens to `frames` (Kanon.exe 0x1401b6800, CARTAGRA.exe 0x140217040, AIR.exe 0x1401ba7a0);
+                                   // else it is always 12 (LUNARiA.exe 0x1401b3750)
+    bool buttonsLift = false;      // with buttons the box is 8 lower and 16 less high (CARTAGRA.exe 0x1402166a5, 0x14035dd59)
     bool shadow = false;           // a soft shadow lies under the box
     struct Plain {
         uint32_t box = 0, line = 0;            // `box` 0: framePicture, stretched to the box

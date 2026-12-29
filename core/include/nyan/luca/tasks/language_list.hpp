@@ -56,7 +56,7 @@ struct LanguageListRules {
     std::array<uint32_t, 2> hintBox{0xfff0f0f0, 0xffe6e6e6}, hintGreyBox{0, 0};
     uint32_t hintText = 0xff000000;
     std::array<uint32_t, 3> hintGreyText{};  // only with ownGreyText
-    bool ownGreyText = false;
+    bool ownGreyText = false;                // LUNARiA.exe 0x1402fb760, where the hint has no shine and no box on top, too
     uint32_t hintHighlight = 0xffe6d296;    // 0 = the game's
     int hintLineHeight = 36;
     bool hintMayLeaveScreen = true;
