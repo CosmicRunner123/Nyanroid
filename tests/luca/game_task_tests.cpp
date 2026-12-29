@@ -14,6 +14,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 
 #include "nyan/luca/texture_store.hpp"
+#include "nyan/luca/tasks/text_sample.hpp"
 
 namespace luca_tests {
 
@@ -157,9 +158,18 @@ void popupTest() {
     CHECK(play.noFaults("Popup"));
 }
 
-// The key that goes back by itself ends that, too, and is used up by it: LITBUS_WIN32.exe 0x507970, 0x5089c0 on.
-void rewindSwitchTest() {
-    MadeGame game(LucaGame::LittleBusters);
+// The options' sample stands one pixel below the middle of its window in all but Kanon.exe: 0x14004b315 there, AIR.exe
+// 0x14004b569.
+void textSampleTest() {
+    CHECK_EQ(textSampleRulesFor(LucaGame::Kanon).textDown, 0);
+    for (const LucaGame which : {LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) CHECK_EQ(textSampleRulesFor(which).textDown, 1);
+    CHECK_EQ(textSampleRulesFor(LucaGame::Air).insetX, 15);
+}
+
+// The key that goes back by itself ends that, too, and is used up by it: LITBUS_WIN32.exe 0x507970, 0x5089c0 on; Kanon.exe
+// 0x1402b7310, whose two keys are 0x141074f20 and 0x141074f30.
+void rewindSwitchTest(LucaGame which) {
+    MadeGame game(which);
     Assembler s(game.dialect);
     s.picture(0, 0, 700);
     s.draw(4);
@@ -181,9 +191,9 @@ void rewindSwitchTest() {
     CHECK(marks.rewindMode == 0);
     play->options->skipAll = 1;
     play.press(Key::C);
-    CHECK(marks.skipping);
+    CHECK(marks.skipping || marks.skipAsked);  // in Kanon.exe the key only asks for it
     play.press(Key::C);
-    CHECK(!marks.skipping);
+    CHECK(!marks.skipping && !marks.skipAsked);
     CHECK(play.noFaults("the switches"));
 }
 
@@ -395,7 +405,8 @@ void gameTaskTests() {
     if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) {
         infoSelectTest();
         popupTest();
-        rewindSwitchTest();
+        textSampleTest();
+        for (const LucaGame which : {LucaGame::LittleBusters, LucaGame::Kanon}) rewindSwitchTest(which);
         goBackFromLogTest();
         pictureLeavesTest();
         fullQuakeTest();

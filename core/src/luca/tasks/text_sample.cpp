@@ -30,7 +30,8 @@ TextSampleRules textSampleRulesFor(LucaGame game) {
             rules.textDown = 1;
             rules.readTextsOff = 1;
             break;
-        default: break;  // Kanon.exe 0x140303b90, 0x14004ad00; AIR.exe 0x140302eb0, 0x14004af50 the same.
+        case LucaGame::Air: rules.textDown = 1; break;  // AIR.exe 0x140302eb0 as Kanon.exe, 0x14004af50 at 0x14004b569
+        default: break;  // Kanon.exe 0x140303b90, 0x14004ad00
                          // SummerPocketsRB.exe: guess, not checked there
     }
     return rules;
