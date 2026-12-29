@@ -98,6 +98,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             if (game == LucaGame::Loopers) {
                 // guess: LUNARiA.exe's looks. Not checked in LOOPERS.exe, whose options are of an older class (cConfig). Data: the
                 // words, and the faces, ten in a row.
+                r.noteColour = 0xffffffff;  // guess: 0x14042ea6c, white and black together before the turn buttons' cells, as the others' notes
                 r.facePicture = 0x441020;
                 r.faceSize = 96;
                 r.facesAcross = 10;
@@ -138,6 +139,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             r.faceSize = 74;
             if (game == LucaGame::SummerPocketsRB) {
                 // The words: Data. The rest is a guess, Kanon.exe's; not checked in SummerPocketsRB.exe
+                r.noteColour = 0xa0f5f5aa;  // Data: 0x1406dd2a8 for LUNARiA.exe's 0x1404802b8 and Kanon.exe's 0x140483aa8
                 r.mouseNotes = {{{0x6fb370, 0x6fb310, 0x6fb4e0}, {0x6fb420, 0x6fb5c0, 0x6fb550}}};
                 r.windowSizeNote = {0x6fb8c0, 0x6fb7a0, 0x6fba10};
                 r.versionWords = 0x6fb668;

@@ -107,9 +107,11 @@ void optionsMenuRulesOfSummerPockets(OptionsMenuRules& r) {
     r.tabWidths = {{{116, 188, 192, 167, 138, 205, 142, 141, 180},
                     {145, 143, 148, 155, 149, 221, 157, 143, 208},
                     {229, 172, 173, 150, 150, 150, 149, 151, 145}}};
-    r.turnCut = {ItemCut{425, 8, 46, 118}, ItemCut{493, 8, 46, 118}};
-    r.turnCutOver = {ItemCut{425, 136, 46, 118}, ItemCut{493, 136, 46, 118}};
-    r.turnBackX = 11, r.turnOnX = 1867, r.turnY = 505, r.turnRestAlpha = 97;  // fitted: a PC screenshot
+    // Data: SummerPocketsRB.exe 0x1406dd2b8, where LUNARiA.exe has 0x1404802c8. fitted: the places, a PC screenshot
+    r.turnCut = {ItemCut{0x19e, 1, 68, 130}, ItemCut{0x1e2, 1, 68, 130}};
+    r.turnCutOver = {ItemCut{0x19e, 0x83, 68, 130}, ItemCut{0x1e2, 0x83, 68, 130}};
+    r.turnBackX = 0, r.turnOnX = 1856, r.turnY = 498, r.turnRestAlpha = 97;
+    r.noteTextColour = 0xff001e1e;  // Data: 0x1406dd2ac for LUNARiA.exe's 0x1404802bc
     r.basic[0].text = at(0x6f8f60, 0x6f8eb0, 0x6f90d0);
     r.basic[2].text = at(0x6f9030, 0x6f91d0, 0x6f9170);
     r.basic[3].text = at(0x6f92a0, 0x6f9240, 0x6f93d0);
@@ -140,7 +142,9 @@ void optionsMenuRulesOfLoopers(OptionsMenuRules& r) {
                     {143, 140, 151, 162, 145, 220, 168, 159, 180},
                     {216, 174, 182, 153, 153, 153, 151, 153, 123}}};
     r.tabHeight = 120;
-    r.turnCut = {ItemCut{0x1a6, 0x20, 60, 60}, ItemCut{0x1e2, 0x20, 60, 60}};
+    // Data: LOOPERS.exe 0x14042ea78
+    r.turnCut = {ItemCut{0x1a6, 0x20, 52, 52}, ItemCut{0x1de, 0x20, 52, 52}};
+    r.turnCutOver = {ItemCut{0x1a6, 0x5c, 52, 52}, ItemCut{0x1de, 0x5c, 52, 52}};
     r.basic[0].text = at(0x4402e0, 0x440470, 0x4403d0);
     r.basic[2].text = at(0x440580, 0x440510, 0x4406b0);
     r.basic[3].text = at(0x440620, 0x440770, 0x440710);
@@ -157,11 +161,11 @@ void optionsMenuRulesOfLoopers(OptionsMenuRules& r) {
 // LUNARiA.exe 0x140300130: in the middle between the edges of the screen and those of the rows' window with its margin.
 // 0x140c026b0, which moves the right one, is 0: nothing writes it.
 void OptionsMenu::placeTurnButtonsInMargin() {
-    constexpr int kSize = 60;
+    const int size = rules.turnCut[0].w;  // 60; guess: LOOPERS.exe as its own cells are large
     const int left = layout_.viewLeft - layout_.marginX;
     const int rows = layout_.viewWidth + layout_.marginX * 2;
-    const int x = (left - kSize) / 2;
-    const int y = (height - kSize) / 2;
+    const int x = (left - size) / 2;
+    const int y = (height - size) / 2;
     turnBackAt_ = {x, y};
     turnOnAt_ = {rows + x + left, y};
     if (rules.turnOnX != 0) turnBackAt_ = {rules.turnBackX, rules.turnY}, turnOnAt_ = {rules.turnOnX, rules.turnY};
