@@ -429,7 +429,7 @@ void Field::placeEverybody() {
         if (day == 20) {
             figures[6].post = 13;
             figures[6].present = true;
-            if (part == 8) return;
+            if (part == 8 || part < 0 || part >= kFigures) return;  // (past the last the exe writes elsewhere)
             figures[static_cast<size_t>(part)].post = 2;
             figures[static_cast<size_t>(part)].present = true;
             return;
