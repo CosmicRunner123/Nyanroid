@@ -495,6 +495,7 @@ bool GameSession::movesNow() const {
     // (Skip begun since the last step: the picture that is up goes on to the next frame, not back to its own.)
     if (skipping() && !passed_) return false;
     auto& p = game_->player();
+    p.foreseeParticles();  // (they stay under a screen that hides the story)
     if (p.screenHidesStory()) return cs2::moves(p.stage().withoutPictures(), p.frame());
     p.foreseeEmotes();
     return cs2::moves(p.stage(), p.frame());

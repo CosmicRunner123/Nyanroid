@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,6 +43,9 @@ struct ParticleRecord {
     // draw skips a record holding 0 (Happiness 0x4fcf70, Amakano 2 0x586b90). Of the plugins
     // reimplemented only filmnoise writes it.
     int32_t draw = 1;
+    // Not the engine's: another number each time the effect puts the record somewhere else at once (a new start, a
+    // wrap round the screen, a flicker, a turn set back), for smooth motion (ParticleAhead).
+    uint32_t cut = 0;
 };
 
 struct ParticleParams {
@@ -78,7 +82,24 @@ private:
 // Of the plugins reimplemented only concent keeps state there; the others' globals are the CRT's.
 struct PluginGlobals {
     virtual ~PluginGlobals() = default;
+    virtual std::shared_ptr<PluginGlobals> copy() const = 0;
 };
+
+// How an effect's records go from one update to the next, for a picture between them (smooth motion; presentation
+// only and fitted, the engine draws whole updates). Place, scale and corners always go straight.
+struct ParticleMixing {
+    // A turn worked out from a direction comes back round at half a turn, so it goes the short way; the others go as
+    // far as the effect turns them, more than half a turn an update too.
+    std::array<bool, 3> shortTurn{};
+    bool alpha = true, colour = true;  // false: a new one at random each update, which stays the update's
+    bool bytesWrap = false;            // a colour's byte runs on past 255 to 0 (then it stays the update's)
+    int32_t stillTurn = -1;            // a record whose turn is a new one at random each update: that stays
+    // The texture's part: Own, a change of it is another picture (the record waits for the update). Frames, an
+    // animation's frames on a record that moves on under them. Scrolls, it moves over the texture.
+    enum class Uv : uint8_t { Own, Frames, Scrolls } uv = Uv::Own;
+};
+
+struct ParticleAhead;
 
 class ParticleEffect {
 public:
@@ -95,9 +116,17 @@ public:
 
     // One update covering `frames` of the layer clock.
     virtual void step(int32_t frames) = 0;
+    // The layer's update: step(), with the floats and the plane fields as they are by now.
+    void advance(int32_t frames) {
+        step(frames);
+        floatsSet_ = false;
+    }
     // The layer's 32 floats (+0x190), which the engine copies into each update's block
     // (Happiness 0x4fe5d0) after Init had them: `particle3 <n> set` replaces them (message 0x145).
-    void setFloats(const std::array<float, 32>& f) { params_.f = f; }
+    void setFloats(const std::array<float, 32>& f) {
+        floatsSet_ = floatsSet_ || params_.f != f;
+        params_.f = f;
+    }
     // The plane fields the engine fills in the plugin before each update (Happiness 0x4fe500,
     // Amakano 2 0x588120) from the render node of the layer's plane: +0x24 / +0x28, the plane's
     // position on screen (message 0x33: where its base point lands, 640, 360 at rest). sscript
@@ -124,8 +153,29 @@ public:
     };
     const std::vector<SamplerState>& samplerStates() const { return samplerStates_; }
 
+    // Smooth motion. The way from this update to the next, seen by a copy that is stepped one frame ahead: this
+    // effect, its random numbers and its globals stay as they are. `plane`: the plane fields of the next update;
+    // `leaps`: the plane jumps there. `globals`: the copies of the DLLs' globals, one for all effects of a pass, which
+    // are foreseen in the order they are stepped in.
+    using GlobalsAhead = std::map<const PluginGlobals*, std::shared_ptr<PluginGlobals>>;
+    const ParticleAhead& foresee(uint64_t frame, const std::array<float, 2>& plane, bool leaps, GlobalsAhead& globals);
+    // That way: null unless it was foreseen from this frame.
+    const ParticleAhead* ahead(uint64_t frame) const;
+    void dropAhead();
+    // Where the last update had its plane.
+    const std::array<float, 2>& lastPlane() const { return planePos_; }
+    const ParticleMixing& mixing() const { return mix_; }
+
 protected:
     explicit ParticleEffect(const ParticleParams& params, uint32_t seed);
+    ParticleEffect(const ParticleEffect&) = default;
+    ParticleEffect& operator=(const ParticleEffect&) = default;
+    // A copy as it is now, and one's state taken over by a copy of the same class (its memory is used again). The
+    // globals are the same object's until foresee gives the copy others.
+    virtual std::unique_ptr<ParticleEffect> copy() const = 0;
+    virtual void take(const ParticleEffect& e) = 0;
+    // The record is somewhere else from here on (ParticleRecord::cut).
+    static void jump(ParticleRecord& r) { ++r.cut; }
     ParticleParams params_;
     ParticleRandom rng_;
     std::vector<ParticleRecord> records_;
@@ -133,12 +183,44 @@ protected:
     int32_t blend_ = 0;
     std::vector<SamplerState> samplerStates_;
     std::array<float, 2> planePos_{};
+    ParticleMixing mix_;
+    // The plane fields, for an update that puts its records by them.
+    const std::array<float, 2>& planePos() {
+        followsPlane_ = true;
+        return planePos_;
+    }
     // The plane's move from the screen's centre, as most plugins work it out each update: +0x24 /
     // +0x28 less half the screen size, which their Init keeps (0 for a plane at rest).
-    std::array<float, 2> planeMove() const {
-        return {planePos_[0] - params_.screenW * 0.5f, planePos_[1] - params_.screenH * 0.5f};
+    std::array<float, 2> planeMove() {
+        const auto& at = planePos();
+        return {at[0] - params_.screenW * 0.5f, at[1] - params_.screenH * 0.5f};
     }
+
+private:
+    // What foresee keeps, which is no part of the effect's state: a copy has none.
+    struct Kept {
+        std::shared_ptr<ParticleAhead> way;
+        Kept() = default;
+        Kept(const Kept&) {}
+        Kept& operator=(const Kept&) { return *this; }
+    } ahead_;
+    bool floatsSet_ = false, followsPlane_ = false;
 };
+
+// An effect's way from one update to the next (ParticleEffect::foresee). A record is held, that is drawn as the
+// update left it until the next one, where it jumps (ParticleRecord::cut), where it is not seen on either side, where
+// its picture changes and where a corner goes past the eye; all of them are when the layer's floats were set since
+// the last update, and when the plane jumps that the effect follows.
+struct ParticleAhead {
+    uint64_t frame = 0;
+    std::unique_ptr<ParticleEffect> next;
+    std::vector<uint8_t> hold;  // by record
+    bool moves = false;         // whether one that is not held is anywhere else, or looks different, by then
+};
+
+inline const ParticleAhead* ParticleEffect::ahead(uint64_t frame) const {
+    return ahead_.way && ahead_.way->frame == frame ? ahead_.way.get() : nullptr;
+}
 
 // A record as the engine draws it: the four corners on screen (same order as the record), their
 // alpha after the layer's (A * layer >> 8), their colours (0xRRGGBB) and the texture rectangle.
@@ -158,7 +240,12 @@ struct ParticleQuad {
 // comparator 0x5888c0; Happiness 0x6b1a50) leaves them: it is not stable, so ties are reordered.
 // Records whose draw flag is 0 are left out. Each corner keeps its own colour and alpha, which the
 // renderer blends across the quad as D3D does (a two-triangle strip, 0x580bf0 type 5).
-std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha);
+//
+// `ahead` and `part`: a picture between two updates, that part of the way to the next. The records' own values are
+// mixed and then put on the screen (a turning quad's corners, mixed there, would shrink it), in the order of the
+// update that was drawn last.
+std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha,
+                                           const ParticleAhead* ahead = nullptr, float part = 0);
 // A layer's opacity as the engine keeps it for that: 255 and over made 0x100, so that a full layer
 // leaves its records' alpha whole (Happiness 2's cs2.exe 0x4fddf0 case 0x146, the same in Amakano 1's
 // 0x587a10, Cyanotype's 0x4fe5c0 and, as 0x134, REBELLIONS's 0x486310; a new layer starts at 0x100,

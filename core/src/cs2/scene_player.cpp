@@ -5607,6 +5607,14 @@ bool ScenePlayer::stepBank(const StageImage& img, int32_t bank, uint64_t frame, 
     return through;
 }
 
+void ScenePlayer::dropForeseen() {
+    aheads_.clear();
+    for (const auto& w : std::exchange(particlesAhead_, {})) {
+        if (auto e = w.lock()) e->dropAhead();
+    }
+    particlesAheadFrame_ = UINT64_MAX;
+}
+
 void ScenePlayer::foreseeEmotes() {
     std::vector<const EmotePlayer*> done;
     for (auto* stage : {&pending_, &shown_}) {
@@ -7141,7 +7149,7 @@ void ScenePlayer::startParticles(ParticleLayer& p, int32_t slot) {
     p.effect = ParticleEffect::create(p.plugin, params, seed, shared);
 }
 
-std::array<float, 2> ScenePlayer::particlePlanePos(int32_t n) const {
+std::array<float, 2> ScenePlayer::particlePlanePos(int32_t n, Moment at) const {
     // The plane fields the engine fills before a plugin's Init and each update
     // (ParticleEffect::setPlanePos): the plane's position as it is now (sscript sends it each
     // frame, message 0x33), for a plane vram.xml defines; 0 for none (-1) or one it leaves out
@@ -7150,10 +7158,17 @@ std::array<float, 2> ScenePlayer::particlePlanePos(int32_t n) const {
     if (n < 0 || d == layout_.planes.end()) return {0, 0};
     auto it = pending_.planes.find(n);
     if (it == pending_.planes.end()) return {static_cast<float>(d->second.posX), static_cast<float>(d->second.posY)};
-    const Plane& pl = it->second;
-    MotionState ms = evaluate(pl.motions, frame_);
-    return {(ms.hasPos ? ms.x : static_cast<float>(pl.x.value(frame_))) + ms.dx,
-            (ms.hasPos ? ms.y : static_cast<float>(pl.y.value(frame_))) + ms.dy};
+    const Plane* pl = &it->second;
+    // (The tick first drops the arcs and splines that are over by then, whose end becomes the place.)
+    std::optional<Plane> after;
+    if (at.frame > frame_ && std::any_of(pl->motions.begin(), pl->motions.end(), [&](const Motion& m) { return finishedArc(m, at.frame); })) {
+        after = *pl;
+        dropFinishedArcs(*after, at.frame);
+        pl = &*after;
+    }
+    const MotionState ms = evaluate(pl->motions, at);
+    auto own = [&](const Tween& t) { return at.part > 0 ? t.at(at) : static_cast<float>(t.value(at.frame)); };
+    return {(ms.hasPos ? ms.x : own(pl->x)) + ms.dx, (ms.hasPos ? ms.y : own(pl->y)) + ms.dy};
 }
 
 void ScenePlayer::stepParticles() {
@@ -7176,13 +7191,45 @@ void ScenePlayer::stepParticles() {
             if (p.effect && stepped.insert(p.effect.get()).second) {
                 const auto at = particlePlanePos(p.plane);
                 p.effect->setPlanePos(at[0], at[1]);
-                if (particleEvery_ <= 1) p.effect->step(1);
-                else if (frame_ % static_cast<uint64_t>(particleEvery_) == 0) p.effect->step(particleEvery_);
+                if (particleEvery_ <= 1) p.effect->advance(1);
+                else if (frame_ % static_cast<uint64_t>(particleEvery_) == 0) p.effect->advance(particleEvery_);
             }
         }
     }
 }
 
+std::vector<std::pair<std::shared_ptr<ParticleEffect>, int32_t>> ScenePlayer::particleEffects() const {
+    std::vector<std::pair<std::shared_ptr<ParticleEffect>, int32_t>> out;
+    for (const Stage* stage : {&pending_, &shown_}) {
+        for (const auto& [slot, p] : stage->particles) {
+            if (p.effect && std::none_of(out.begin(), out.end(), [&](const auto& o) { return o.first == p.effect; }))
+                out.push_back({p.effect, p.plane});
+        }
+    }
+    return out;
+}
+
+void ScenePlayer::foreseeParticles() {
+    if (particleEvery_ > 1 || particlesAheadFrame_ == frame_) return;
+    if (std::none_of(shown_.particles.begin(), shown_.particles.end(), [&](const auto& o) { return o.second.effect && o.second.alpha.value(frame_) > 0; })) return;
+    particlesAheadFrame_ = frame_;
+    const auto effects = particleEffects();
+    // What was foreseen of a layer that has left the stage since goes with it.
+    for (const auto& w : std::exchange(particlesAhead_, {})) {
+        auto e = w.lock();
+        if (e && std::none_of(effects.begin(), effects.end(), [&](const auto& o) { return o.first == e; })) e->dropAhead();
+    }
+    ParticleEffect::GlobalsAhead globals;
+    for (const auto& [effect, plane] : effects) {
+        // The plane jumps where a line has put it elsewhere since the last update, and where it is not on its way to
+        // its next place (a motion of a single frame, a quake). (Fitted, by as much as foresee's for a character.)
+        constexpr float kJump = 1.5f;
+        const auto now = particlePlanePos(plane), next = particlePlanePos(plane, {frame_ + 1}), towards = particlePlanePos(plane, {frame_, 0.999f});
+        auto apart = [](const auto& a, const auto& b) { return std::fabs(a[0] - b[0]) > kJump || std::fabs(a[1] - b[1]) > kJump; };
+        effect->foresee(frame_, next, apart(now, effect->lastPlane()) || apart(next, towards), globals);
+        particlesAhead_.push_back(effect);
+    }
+}
 
 std::vector<int32_t> ScenePlayer::touchBanks() const {
     // sscript 0x0c53e3 (the paw's MES_TOUCH_ENABLE) and 0x0da953 (the hit surfaces): objects 67-74

@@ -3,6 +3,7 @@
 // one (ctest sets it); without one the tests are skipped. Run via `ctest`.
 
 #include "diesel/renderer.hpp"  // (render/src: the renderer behind the Diesel session)
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,7 @@
 #include "nyan/cs2/cst_scene.hpp"
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/message_text.hpp"
+#include "nyan/cs2/particle.hpp"
 #include "nyan/ig/game.hpp"
 #include "nyan/ig/host.hpp"
 #include "nyan/render/game_session.hpp"
@@ -1536,6 +1538,148 @@ void testCardSmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// An HG-3 picture of one white square, `size` pixels to a side.
+std::string whitePicture(uint32_t size) {
+    const auto put = [](std::string& out, uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i))); };
+    // The bytes as differences from the ones before: 255 for the first pixel, then none, in four parts of two bits.
+    std::string data(static_cast<size_t>(size) * size * 4, '\0');
+    data[data.size() / 4 * 3] = 0x55;
+    // One run that is copied: a bit, then the length of all and the run's as Elias gamma codes.
+    std::vector<bool> bits{true};
+    for (int k = 0; k < 2; ++k) {
+        const int digits = std::bit_width(data.size()) - 1;
+        for (int b = 0; b < digits; ++b) bits.push_back(false);
+        for (int b = digits; b >= 0; --b) bits.push_back((data.size() >> b & 1) != 0);
+    }
+    std::string cmd((bits.size() + 7) / 8, '\0');
+    for (size_t b = 0; b < bits.size(); ++b) cmd[b / 8] = static_cast<char>(cmd[b / 8] | bits[b] << (b % 8));
+    const auto packed = [](const std::string& s) {
+        uLongf n = compressBound(static_cast<uLong>(s.size()));
+        std::string z(n, '\0');
+        compress(reinterpret_cast<Bytef*>(z.data()), &n, reinterpret_cast<const Bytef*>(s.data()), static_cast<uLong>(s.size()));
+        z.resize(n);
+        return z;
+    };
+    const std::string zd = packed(data), zc = packed(cmd);
+    std::string tags;
+    const auto tag = [&](std::string name, const std::string& body, bool last) {
+        name.resize(8, '\0');
+        tags += name;
+        put(tags, last ? 0 : static_cast<uint32_t>(16 + body.size()));
+        put(tags, static_cast<uint32_t>(body.size()));
+        tags += body;
+    };
+    std::string info, img;
+    for (uint32_t v : {size, size, 32u, 0u, 0u, size, size, 1u, 0u, 0u}) put(info, v);
+    for (size_t v : {size_t{0}, size_t{size}, zd.size(), data.size(), zc.size(), cmd.size()}) put(img, static_cast<uint32_t>(v));
+    tag("stdinfo", info, false);
+    tag("img0000", img + zd + zc, true);
+    std::string out = "HG-3";
+    put(out, 12), put(out, 0x300), put(out, 0), put(out, 0);
+    return out + tags;
+}
+
+// Smooth motion of the particles, on made-up layers: some alone and some at once, two on one plugin's globals, new
+// floats, fades, a stop, transitions among them. Whole frames are those without smooth motion, whatever was shown
+// between them; the pictures between are the same however they came about; no frame is drawn unseen that nothing
+// needs; and the layers' own state is never touched.
+void testParticlesSmooth(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-particles-smooth-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {
+             "particle3 0 sakura white 40 5000 -1 1 60 90 200 1", "wait 40",
+             // Twice the same plugin, over a slide.
+             "pl 2 $ff204060 200 100", "pl 2 base 0 0", "pl 2 pos 100 100", "pl 2 move 90 700 300",
+             "particle3 1 concent white 40 5100 -1 10 50 100 640 360 1500 900", "particle3 2 concent white 30 5200 -1 10 40 100 300 360 1500 900", "wait 50",
+             "rdraw 20", "pl 3 $ff802010 300 300", "pl 3 base 0 0", "pl 3 pos 500 150", "rdraw 20", "wait 30",
+             "particle3 2 stop", "particle3 1 fade 20 255 60", "wait 30", "particle3 stop",
+             "particle3 3 dark_tri white 36 5000 -1 640 250 550 425 730 425 20 200 90", "wait 60",
+             "particle3 3 set 200 100 300 200 900 500 20 200 150", "wait 30", "particle3 3 alpha 0", "wait 10", "particle3 3 alpha 255", "wait 10",
+             "particle2 4 snow white 30 5000 -1 -1500 300 10 40 5 20 40 80 20 300 100 60 1", "wait 40", "wbreak 30 64 64", "wait 40"})
+        lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({{"start.cst", cstFile(lines)}, {"white.hg3", whitePicture(32)}});
+    constexpr int kW = 640, kH = 360;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto open = [&](bool smooth) {
+        Session::Options o;
+        o.fallbackFont = font;
+        auto s = std::make_unique<GameSession>(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        s->setSmoothMotion(smooth);
+        return s;
+    };
+    const auto shown = [&](GameSession& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    auto off = open(false), both = open(true), alone = open(true), third = open(true), seen = open(true);
+    int wrong = 0, mixes = 0, moved = 0, apart = 0;
+    for (int f = 0; f < 470; ++f) {
+        for (auto* s : {off.get(), both.get(), alone.get(), third.get(), seen.get()}) {
+            nyan::cs2::fixRandomSeed(static_cast<uint32_t>(f));
+            s->step();
+        }
+        const nyan::Bytes frame = shown(*off, 0.5f);  // (off: always the frame itself)
+        wrong += shown(*both, 0) != frame;
+        const nyan::Bytes mix = shown(*both, 0.5f);
+        moved += mix != frame;
+        wrong += shown(*both, 0) != frame;
+        mixes += shown(*alone, 0.5f) != mix;
+        shown(*third, 0.25f);
+        mixes += shown(*third, 0.5f) != mix;
+        // (One that draws nothing for frames has no picture for a transition to start from.)
+        const bool fades = off->game().player().stage().transition.active(off->game().player().frame());
+        if (f % 7 == 3 && !fades) mixes += shown(*seen, 0.5f) != mix;
+        if (f % 11 == 5 && !fades) wrong += shown(*seen, 0) != frame;
+        if (f % 30 == 20) {
+            both->setSmoothMotion(false);
+            wrong += shown(*both, 0.5f) != frame;
+            both->setSmoothMotion(true);
+            wrong += shown(*both, 0.5f) != mix;
+        }
+        // The layers are where they are without it.
+        const auto& layers = off->game().player().stage().particles;
+        for (auto* s : {both.get(), alone.get(), third.get(), seen.get()}) {
+            const auto& own = s->game().player().stage().particles;
+            apart += own.size() != layers.size();
+            for (const auto& [slot, p] : layers) {
+                const auto it = own.find(slot);
+                if (it == own.end() || !p.effect || !it->second.effect) continue;
+                const auto a = nyan::cs2::projectParticles(*p.effect, 1280, 720, 256), b = nyan::cs2::projectParticles(*it->second.effect, 1280, 720, 256);
+                apart += !std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+                    return std::equal(x.c, x.c + 4, y.c) && std::equal(x.alpha, x.alpha + 4, y.alpha) && std::equal(x.rgb, x.rgb + 4, y.rgb);
+                });
+            }
+        }
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK_EQ(mixes, 0);
+    CHECK_EQ(apart, 0);
+    CHECK(moved > 330);
+    for (auto* s : {both.get(), alone.get(), third.get(), seen.get()}) CHECK_EQ(s->missedStarts(), uint64_t{0});
+    CHECK(alone->settledFrames() < 12);  // (once a transition or so)
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // Smooth motion of an E-mote character's pose, on a made-up one: a loop, blinks, springs, changes at once and
 // eased, a crossfade. Whole frames are those without smooth motion, whatever was shown between them; the
 // pictures between are the same however they came about; and the character turns evenly.
@@ -2146,6 +2290,7 @@ int main() {
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCardSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testParticlesSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();

@@ -12,6 +12,18 @@
 namespace nyan::cs2 {
 namespace {
 
+// What an effect's class says to be copied (ParticleEffect::copy, take). Its state is all in its members, and what
+// a DLL keeps in its globals is reached through globals_, so a copy with globals of its own touches nothing else.
+template <class T, class Base = ParticleEffect>
+class Copied : public Base {
+public:
+    using Base::Base;
+
+protected:
+    std::unique_ptr<ParticleEffect> copy() const override { return std::make_unique<T>(static_cast<const T&>(*this)); }
+    void take(const ParticleEffect& e) override { static_cast<T&>(*this) = static_cast<const T&>(e); }
+};
+
 using Mat = std::array<float, 16>;  // row-major; vectors are rows (D3DX)
 
 Mat identity() { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; }
@@ -89,9 +101,9 @@ void setUv(ParticleRecord& r, float u, float v, float du, float dv) {
 //   f0 f1: emitter (screen); f2 f3: overall x / y scale (percent); f4 + rand * f5: speed per update;
 //   f6 f7: spread in x / y; f8-f10: overall rotation (hundredths of a radian); f11: start half the
 //   particles already in flight; f12: additive (the layer's blend, blend()).
-class MatrixRain : public ParticleEffect {
+class MatrixRain : public Copied<MatrixRain> {
 public:
-    MatrixRain(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    MatrixRain(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         if (static_cast<int32_t>(f[12]) != 0) blend_ = 1;  // Init 0x10001e68: additive
         trans_ = {f[0], f[1], 0};
@@ -164,6 +176,7 @@ private:
         static constexpr float kU[4] = {0.0f, 0.25f, 0.5f, 0.75f};  // .data 0x100180b0
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         uint32_t k = rng_.next() & 3;
         setUv(r, kU[k], 0, 0.25f, 1.0f);
         setAlpha(r, 0);
@@ -296,9 +309,9 @@ struct SplinePath {
 //   f0: group size (1: single petals; groups' followers are not reimplemented); f1: size
 //   (hundredths of the texture); f2: path step; f3: life (frames); f4: start with half of them
 //   already on their way.
-class Sakura : public ParticleEffect {
+class Sakura : public Copied<Sakura> {
 public:
-    Sakura(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Sakura(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         int32_t group = static_cast<int32_t>(f[0]);
         size_t groups = group > 0 ? records_.size() / static_cast<size_t>(group) : records_.size();
@@ -365,6 +378,7 @@ private:
         static constexpr float kU[2] = {0.0f, 0.5f};  // .data 0x100160b0: the top two petals
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f;
         r.pivot[1] = params_.texH * 0.5f;
         uint32_t k = rng_.next() & 1;
@@ -431,9 +445,9 @@ float plugCos(float r) { return static_cast<float>(std::cos(static_cast<double>(
 // takes four more steps, each within 50 degrees of it; it fades in, holds and fades out over the
 // path's whole time, then starts again. One note at first; each update one more joins with
 // chance 1 in 51.
-class EmNote : public ParticleEffect {
+class EmNote : public Copied<EmNote> {
 public:
-    EmNote(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmNote(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         const int32_t per = static_cast<int32_t>(f[0]);
         groups_ = per != 0 ? static_cast<size_t>(std::max(0, p.count) / per) : static_cast<size_t>(std::max(0, p.count));
@@ -496,6 +510,7 @@ private:
     void spawn(size_t i) {
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         r.v[0].x = -hw, r.v[0].y = -hh;
         r.v[1].x = hw, r.v[1].y = -hh;
@@ -553,9 +568,9 @@ private:
 // to 256 high, else 1) over fade-in plus hold frames; it fades in, then stays where the path ends.
 // While it slides, each update leaves a copy of it one unit behind, at alpha 30 fading to 0 over
 // 22 frames and freed after 25.
-class EmSweat : public ParticleEffect {
+class EmSweat : public Copied<EmSweat> {
 public:
-    EmSweat(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmSweat(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         size_ = f[2] / 100.0f;
@@ -588,6 +603,7 @@ public:
             ParticleRecord& c = records_[j + 1];
             tr.pos = r.pos;
             c.pos = r.pos;
+            jump(c);
             c.pos[2] -= 1.0f;
             tr.active = true;
             break;
@@ -620,6 +636,7 @@ private:
 
     void spawn() {
         ParticleRecord& r = records_[0];
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f;
         r.pivot[1] = params_.texH * 0.5f;
         r.pos = emitter_;
@@ -671,9 +688,9 @@ float plugTriangle(float x, float p) {
 // 0.4 wide, squashes to half tall and 2.4 wide while fading in fully, and settles to its size.
 // em_question then waits and wobbles (each update its turn moves by cos(2 pi t / f8) / 50,
 // put back at the end) for good; em_question_a, which has no waiting state, stays still.
-class EmQuestion : public ParticleEffect {
+class EmQuestion : public Copied<EmQuestion> {
 public:
-    EmQuestion(const ParticleParams& p, uint32_t seed, bool wobble) : ParticleEffect(p, seed), wobble_(wobble) {
+    EmQuestion(const ParticleParams& p, uint32_t seed, bool wobble) : Copied(p, seed), wobble_(wobble) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         right_ = static_cast<int32_t>(f[2]) != 0;
@@ -721,7 +738,7 @@ public:
             case 4: {
                 const float c = plugCos(6.2831855f / static_cast<float>(frames_[4]) * ft);
                 r.rot[2] += c / 50.0f;
-                if (frames_[4] < t) st.st = 3, st.start = st.counter, r.rot[2] = st.lean;
+                if (frames_[4] < t) st.st = 3, st.start = st.counter, r.rot[2] = st.lean, jump(r);
                 break;
             }
             default:
@@ -742,6 +759,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         // As the plugin writes them: the third corner's y is the half width.
         r.v[0].x = -hw, r.v[0].y = -hh;
@@ -772,9 +790,9 @@ private:
 // The shake jumps between the four diagonals, one a frame, by up to 35 * size * k (k: 0.5 for a
 // texture up to 256 high, else 1); its state never ends, so the mark then stays put. (The state
 // after it, f6 frames, and the offset the spawn works out are never reached or read.)
-class EmDouble : public ParticleEffect {
+class EmDouble : public Copied<EmDouble> {
 public:
-    EmDouble(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmDouble(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         right_ = static_cast<int32_t>(f[2]) != 0;
@@ -804,6 +822,7 @@ public:
                 const float a = mapRange(size_ * 35.0f * k_, 0, 0, static_cast<float>(shake_), static_cast<float>(t));
                 static constexpr float kDx[4] = {-1, 1, 1, -1}, kDy[4] = {-1, 1, -1, 1};
                 const int32_t m = t % 4;
+                if (t <= std::max(shake_, 1)) jump(r);  // to another corner each frame, and back to the middle
                 if (m >= 0) r.pos[0] = emitter_[0] + kDx[m] * a, r.pos[1] = emitter_[1] + kDy[m] * a;
             } else if (st.st == 2) {
                 r.pos[0] = emitter_[0], r.pos[1] = emitter_[1];
@@ -823,6 +842,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         r.v[0].x = -hw, r.v[0].y = -hh;
         r.v[1].x = hw, r.v[1].y = -hh;
@@ -852,9 +872,9 @@ private:
 // The jitter steps x through 0, +A, 0, -A (A = 4 * size * k; k 0.5 for a texture up to 256 high,
 // else 1). Every update leaves a copy behind, one unit back, at alpha 30 fading to 0 over 29
 // frames and growing by 1% a frame; it is freed after 29.
-class EmAngry : public ParticleEffect {
+class EmAngry : public Copied<EmAngry> {
 public:
-    EmAngry(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmAngry(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         size_ = f[2] / 100.0f;
@@ -919,6 +939,7 @@ public:
             ParticleRecord& c = records_[j + 1];
             tr.pos = r.pos;
             c.pos = r.pos;
+            jump(c);
             c.pos[2] -= 1.0f;
             c.rot = r.rot;
             c.scale = r.scale;
@@ -950,6 +971,7 @@ private:
 
     void spawn() {
         ParticleRecord& r = records_[0];
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f;
         r.pivot[1] = params_.texH * 0.5f;
         r.pos = emitter_;
@@ -979,9 +1001,9 @@ private:
 //   shown, hidden, then shown for good.
 // The quad is the texture's size about its centre (the second corner of its lower edge at y = half
 // the width, as the DLL writes it), the mirror swapping left and right.
-class EmNotice : public ParticleEffect {
+class EmNotice : public Copied<EmNotice> {
 public:
-    EmNotice(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmNotice(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         mirror_ = static_cast<int32_t>(f[2]) != 0;
@@ -1013,6 +1035,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         const float l = mirror_ ? hw : -hw, rt = mirror_ ? -hw : hw;
         r.v[0].x = l, r.v[0].y = -hh;
@@ -1042,9 +1065,9 @@ private:
 // scaled 60-100% of the size and leaning 0.5-1 radian outwards (k: 0.5 for a texture up to 256
 // high, else 1); it moves 100-200 * size * k along its lean over fade-in plus hold (a two-point
 // Hermite path, tangents 10 long), fading in, holding and fading out, then starts again.
-class EmOko : public ParticleEffect {
+class EmOko : public Copied<EmOko> {
 public:
-    EmOko(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmOko(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         size_ = f[2] / 100.0f;
@@ -1099,6 +1122,7 @@ private:
     void spawn(size_t i) {
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         r.pivot = {params_.texW * 0.5f, params_.texH * 0.5f, 0};
         const float sc = static_cast<float>(static_cast<double>(rng_.unit() * size_) * 0.4) + size_ * 0.6f;  // x87Note
         r.scale = {sc, sc, 1};
@@ -1141,9 +1165,9 @@ private:
 // fading in to half, then comes back to 100 * size * k, shrinking to its size and fading in the
 // rest, and stays (k: 0.5 for a texture up to 256 high, else 1). The lean's direction is (sin a,
 // sin a * sin a - cos a), as the DLL works it out.
-class EmCommon : public ParticleEffect {
+class EmCommon : public Copied<EmCommon> {
 public:
-    EmCommon(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmCommon(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         right_ = static_cast<int32_t>(f[2]) != 0;
@@ -1194,6 +1218,7 @@ private:
     void spawn(size_t i) {
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         r.v[0].x = -hw, r.v[0].y = -hh;
         r.v[1].x = hw, r.v[1].y = -hh;
@@ -1233,9 +1258,9 @@ private:
 // in to 190, then back while settling and fading in the rest. Then record 1 flickers: every f6
 // frames it jumps to within 3 pixels of the emitter, turned at random and its mark flipped one of
 // four ways; the others stay.
-class EmDis : public ParticleEffect {
+class EmDis : public Copied<EmDis> {
 public:
-    EmDis(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmDis(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         mirror_ = static_cast<int32_t>(f[2]) != 0;
@@ -1280,6 +1305,7 @@ public:
                     const uint32_t q = rng_.next() & 3;
                     const bool fx = q == 1 || q == 3, fy = q >= 2;
                     quarter(r, 0.5f, fx, fy);
+                    jump(r);  // (the flicker)
                 }
                 r.pos[0] = s.at[0], r.pos[1] = s.at[1];
                 s.st = 3, s.start = s.counter;
@@ -1314,6 +1340,7 @@ private:
     void spawn(size_t i) {
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         r.pivot = {params_.texW * 0.5f, params_.texH * 0.5f, 0};
         quarter(r, i == 0 ? 0.0f : 0.5f, mirror_, false);
         const float lean = mirror_ ? 0.7f : -0.7f;
@@ -1340,9 +1367,9 @@ private:
 // It turns two whole turns while shrinking from three times its size and fading in, then jumps
 // between the four diagonals, one a frame, by up to 35 * size * k (k: 0.5 for a texture up to 256
 // high, else 1), and stays. The quad is as em_notice's.
-class EmSuprise : public ParticleEffect {
+class EmSuprise : public Copied<EmSuprise> {
 public:
-    EmSuprise(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmSuprise(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         side_ = static_cast<int32_t>(f[2]);
@@ -1371,11 +1398,12 @@ public:
                 r.scale[1] = sc;
                 r.scale[0] = mapRange(size_ * 3.0f, size_, 0, hi, ft);
                 setAlpha(r, static_cast<int32_t>(mapRange(0, 255, 0, hi, ft)));
-                if (spin_ < t) s.st = 1, r.rot[2] = 0, s.start = s.counter;
+                if (spin_ < t) s.st = 1, r.rot[2] = 0, s.start = s.counter, jump(r);
             } else if (s.st == 1) {
                 const float a = mapRange(size_ * 35.0f * k_, 0, 0, static_cast<float>(shake_), ft);
                 static constexpr float kDx[4] = {-1, 1, 1, -1}, kDy[4] = {-1, 1, -1, 1};
                 const int32_t m = t % 4;
+                if (t <= std::max(shake_, 1)) jump(r);  // to another corner each frame, and back to the middle
                 if (m >= 0) r.pos[0] = emitter_[0] + kDx[m] * a, r.pos[1] = emitter_[1] + kDy[m] * a;
                 if (shake_ < t) s.st = 10, s.start = s.counter;
             }
@@ -1391,6 +1419,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         const bool mirror = side_ != 0;
         const float l = mirror ? hw : -hw, rt = mirror ? -hw : hw;
@@ -1427,9 +1456,10 @@ float plugAcos(float x) { return static_cast<float>(std::acos(static_cast<double
 // right, less 0.8 radian (plus it when to the right); it fades in over f4 and stays where the path
 // ends. While it moves, each update leaves a trail copy where it is, one unit back, at alpha 30
 // fading to 0 over 20 frames and growing 0.5% a frame; a copy is free again after 20.
-class EmSigh : public ParticleEffect {
+class EmSigh : public Copied<EmSigh> {
 public:
-    EmSigh(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmSigh(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
+        mix_.shortTurn[2] = true;  // (its turn is worked out from its way, by an acos)
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         right_ = static_cast<int32_t>(f[2]) != 0;
@@ -1467,6 +1497,7 @@ public:
                 ParticleRecord& c = records_[k + 1];
                 trail_[k].at = r.pos;
                 c.pos = r.pos;
+                jump(c);
                 c.pos[2] -= 1.0f;
                 c.rot = r.rot;
                 c.scale = r.scale;
@@ -1507,6 +1538,7 @@ private:
 
     void spawn() {
         ParticleRecord& r = records_[0];
+        jump(r);
         r.pivot = {params_.texW * 0.5f, params_.texH * 0.5f, 0};
         quarter(r, 0, right_);
         const float lean = right_ ? 2.2f : -2.2f;
@@ -1553,9 +1585,9 @@ private:
 // hangs from 50 * i * size right of the emitter and up to 20 * size below it, by its top: it
 // widens from 2.5% to 25% and lengthens from 10% to 1.2 times the size while fading in over f5,
 // then shortens to 80-110% of the size over f6, and stays.
-class EmDown : public ParticleEffect {
+class EmDown : public Copied<EmDown> {
 public:
-    EmDown(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmDown(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         size_ = f[2] / 100.0f;
@@ -1673,9 +1705,9 @@ private:
 // more every 31 updates) sits at (300 i - 600) * size * k across and -10 * size * k down from the
 // emitter (k: 0.5 for a texture up to 256 high, else 1), growing from 10% to 1.2 times the size
 // while fading in over f4, then to 70% over f5.
-class EmSilent : public ParticleEffect {
+class EmSilent : public Copied<EmSilent> {
 public:
-    EmSilent(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmSilent(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         mirror_ = static_cast<int32_t>(f[2]) != 0;
@@ -1800,9 +1832,9 @@ private:
 // down and fading in to half; back to the emitter squashing to 180% / 50% and fading in the rest;
 // then out to 40 while settling to its size. Then it waits f8 frames and wobbles for f7 (its turn
 // growing by sin(pi t / f8) / 2 a frame), back to upright, and so on.
-class EmExclamation : public ParticleEffect {
+class EmExclamation : public Copied<EmExclamation> {
 public:
-    EmExclamation(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmExclamation(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         right_ = static_cast<int32_t>(f[2]) != 0;
@@ -1851,7 +1883,7 @@ public:
             case 4:
                 r.pos[0] = s.b[0], r.pos[1] = s.b[1];
                 r.rot[2] += plugSin(3.1415927f / static_cast<float>(frames_[4]) * ft) * 0.5f;
-                if (frames_[3] < t) s.st = 3, r.rot[2] = 0, s.start = s.counter;
+                if (frames_[3] < t) s.st = 3, r.rot[2] = 0, s.start = s.counter, jump(r);
                 break;
             default:
                 spawn(i);
@@ -1870,6 +1902,7 @@ private:
     void spawn(size_t i) {
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         const float hw = params_.texW * 0.5f, hh = params_.texH * 0.5f;
         r.v[0].x = -hw, r.v[0].y = -hh;
         r.v[1].x = hw, r.v[1].y = -hh;
@@ -1907,9 +1940,9 @@ private:
 // a random diagonal-ish direction to 31 r2 * that further out; it moves out along the host's curve
 // (x by cos from 90 to 0 degrees, y by sin from 180 to 270) and fades over as many frames as there
 // are sparkles.
-class EmKyupin : public ParticleEffect {
+class EmKyupin : public Copied<EmKyupin> {
 public:
-    EmKyupin(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmKyupin(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         size_ = f[3] / 100.0f;
@@ -1930,7 +1963,7 @@ public:
         case 0:
             both(mapRange(size_ * 0.1f, size_ * 1.1f, 0, static_cast<float>(frames_[0]), ft));
             setAlpha(r, static_cast<int32_t>(mapRange(0, 255, 0, static_cast<float>(frames_[0]), ft)));
-            if (frames_[0] < t) r.rot[2] = 0, st_ = 1, start_ = counter_;
+            if (frames_[0] < t) r.rot[2] = 0, st_ = 1, start_ = counter_, jump(r);
             break;
         case 1:
             both(mapRange(size_ * 1.1f, size_, 0, swell, ft));
@@ -1968,6 +2001,7 @@ public:
             c.pivot = r.pivot;
             c.pos = r.pos;
             c.scale[0] = c.scale[1] = size_ * 0.1f;
+            jump(c);
             sp.on = true;
             break;
         }
@@ -2011,6 +2045,7 @@ private:
 
     void spawn() {
         ParticleRecord& r = records_[0];
+        jump(r);
         r.pivot = {params_.texW * 0.5f, params_.texH * 0.5f, 0};
         r.pos = emitter_;
         r.scale = {size_ * 0.1f, size_ * 0.1f, 1};
@@ -2044,9 +2079,9 @@ private:
 // random point between them, but x is ±1 plus a random offset across their x gap (their x is the
 // same) and y one across their y gap, each gap the host's sqrt of its pow 2 (+0x44 / +0x48); then
 // made unit length (the CRT's sqrt). The distance is one random number r times f3, plus r.
-class Asease : public ParticleEffect {
+class Asease : public Copied<Asease> {
 public:
-    Asease(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Asease(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         emitter_ = {f[0], f[1], 0};
         size_ = f[2] / 100.0f;
@@ -2097,6 +2132,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         s.size = rng_.unit() * size_ * 0.2f + size_ * 0.8f;
@@ -2136,9 +2172,9 @@ private:
 // fading from 170 and turning 0.05 a frame, and starts again.
 //   f0 f1: centre; f2: size (percent; each 50-150% of it); f3 f4: reach in x / y; f5 f6: the least
 //   part of the reach (percent); f7 f8 f9 f10 f11: frames to grow, settle, wait, burst, fade.
-class Ohanaburst : public ParticleEffect {
+class Ohanaburst : public Copied<Ohanaburst> {
 public:
-    Ohanaburst(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Ohanaburst(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         centre_ = {f[0], f[1]};
         size_ = f[2] / 100.0f;
@@ -2207,6 +2243,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         static constexpr float kFlower[3][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}};
@@ -2250,9 +2287,9 @@ private:
 // of its life long, over its life): from its start, one leg along the line's normal turned by the
 // direction plus up to a quarter turn either way, then up to three shorter legs (0.9, 0.81, 0.72
 // of a distance, each kept 4 times in 5) within the spread. It rises 0.1 px a frame on top.
-class EmShy : public ParticleEffect {
+class EmShy : public Copied<EmShy> {
 public:
-    EmShy(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    EmShy(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         blend_ = 1;  // Init 0x100023d5: additive
         constexpr float kPi = 3.14159265f;
@@ -2331,6 +2368,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};
@@ -2391,9 +2429,9 @@ private:
 // records are all sparkles (the whole texture), 50-100% of f2, every other one to the left.
 // kirakira's Init sets +0x10, the layer's blend, to additive (as em_shy's and concent's do);
 // warukira's leaves it at 0.
-class Kirakira : public ParticleEffect {
+class Kirakira : public Copied<Kirakira> {
 public:
-    Kirakira(const ParticleParams& p, uint32_t seed, bool glow) : ParticleEffect(p, seed), glow_(glow) {
+    Kirakira(const ParticleParams& p, uint32_t seed, bool glow) : Copied(p, seed), glow_(glow) {
         const auto& f = p.f;
         if (glow) blend_ = 1;  // kirakira's Init: additive; warukira's leaves +0x10 at 0
         emitter_ = {f[0], f[1], 0};
@@ -2468,6 +2506,7 @@ private:
     void spawn(size_t i) {
         State& s = state_[i];
         ParticleRecord& r = records_[i];
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         if (glow_) setUv(r, 0.0f, 0.5f, 0.5f, 0.5f);
         r.pos = emitter_;
@@ -2514,6 +2553,7 @@ private:
 // A piece of a trail for a head's step from prev to r.pos, as concent's update (0x1000221d-
 // 0x100024b4) and radiate's (0x10002398-0x1000262b) both place it.
 void placeStreak(const ParticleRecord& r, const std::array<float, 3>& prev, ParticleRecord& c) {
+    ++c.cut;
     const float dx = r.pos[0] - prev[0], dy = r.pos[1] - prev[1], dz = r.pos[2] - prev[2];
     const float len = static_cast<float>(std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz)));  // host +0x44
     if (len == 0.0f) {
@@ -2558,16 +2598,16 @@ void placeStreak(const ParticleRecord& r, const std::array<float, 3>& prev, Part
 // writes it), so it starts afresh with each load of the DLL and layers running concent at once
 // share it (PluginGlobals). The pieces keep the record defaults' texture coordinates (the whole
 // texture).
-class Concent : public ParticleEffect {
+class Concent : public Copied<Concent> {
 public:
     struct Globals : PluginGlobals {
         uint32_t active = 1;
+        std::shared_ptr<PluginGlobals> copy() const override { return std::make_shared<Globals>(*this); }
     };
 
-    Concent(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : ParticleEffect(p, seed) {
+    Concent(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : Copied(p, seed) {
         auto g = std::dynamic_pointer_cast<Globals>(shared);
         if (!g) g = std::make_shared<Globals>();
-        dll_ = g.get();
         globals_ = std::move(g);
         blend_ = 1;  // Init 0x10002025: additive
         const auto& f = p.f;
@@ -2586,9 +2626,9 @@ public:
     }
 
     void step(int32_t frames) override {
-        if (rng_.next() % 10 == 0) dll_->active += 10;
-        dll_->active = std::min(dll_->active, groups_);
-        for (uint32_t i = 0; i < dll_->active; ++i) {
+        if (rng_.next() % 10 == 0) dll()->active += 10;
+        dll()->active = std::min(dll()->active, groups_);
+        for (uint32_t i = 0; i < dll()->active; ++i) {
             Head& h = heads_[i];
             ParticleRecord& r = records_[i];
             if (h.st == 0) {
@@ -2639,6 +2679,7 @@ private:
     // Spawn 0x10002660: random numbers in the order the DLL takes them (scale, x, y, life).
     void spawn(uint32_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         Head& h = heads_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         const float sc = rng_.unit() * size_ * 0.2f + size_ * 0.8f;
@@ -2671,7 +2712,7 @@ private:
         return static_cast<float>(static_cast<double>(d == 0 ? 0 : v % d));
     }
 
-    Globals* dll_ = nullptr;
+    Globals* dll() const { return static_cast<Globals*>(globals_.get()); }
     std::vector<Head> heads_;
     std::vector<Piece> pieces_;
     uint32_t groups_ = 0, trail_ = 0;
@@ -2694,9 +2735,9 @@ private:
 // length) times its speed, its alpha and its life. Each update it moves by its velocity and fades
 // from its alpha to 0 over its life, then waits; it starts again only while the emitter still
 // sweeps. Spreads are (u * 2 - 1) * spread + base.
-class Digi : public ParticleEffect {
+class Digi : public Copied<Digi> {
 public:
-    Digi(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Digi(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         from_ = {f[0], f[1]};
         emitter_ = from_;
@@ -2747,6 +2788,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         // .data 0x100150b0: the quarters' corners.
@@ -2800,9 +2842,10 @@ private:
 // ring's centre (the acos of the unit direction's -z, negated when that direction's -x is under
 // 0) and fades from its alpha to 0 over its life; it starts again only while the emitter sweeps.
 // The x87 parts (the speed, the start angle, x) are float steps (x87Note).
-class DigiRing : public ParticleEffect {
+class DigiRing : public Copied<DigiRing> {
 public:
-    DigiRing(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    DigiRing(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
+        mix_.shortTurn[1] = true;  // (to the middle, by an acos)
         const auto& f = p.f;
         from_ = {f[0], f[1]};
         emitter_ = from_;
@@ -2861,6 +2904,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         static const float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};  // .data 0x100140b0
@@ -2917,9 +2961,9 @@ private:
 // steps and constants) with one emitter: f0 f1 the emitter, f2 the fall, f3 the alpha, f4 the
 // size, f5 additive. It adds the plane's move (+0x24 / +0x28 less half the screen, +0x90 / +0x94)
 // rather than the plane's position, and takes no new floats.
-class DarkTri : public ParticleEffect {
+class DarkTri : public Copied<DarkTri> {
 public:
-    DarkTri(const ParticleParams& p, uint32_t seed, bool wcDark = false) : ParticleEffect(p, seed), wcDark_(wcDark) {
+    DarkTri(const ParticleParams& p, uint32_t seed, bool wcDark = false) : Copied(p, seed), wcDark_(wcDark) {
         const auto& f = p.f;
         const int b = wcDark ? 2 : 6;  // the first float after the emitters
         for (int k = 0; k < 3; ++k) emitter_[k] = wcDark ? std::array<float, 2>{f[0], f[1]} : std::array<float, 2>{f[k * 2], f[k * 2 + 1]};
@@ -2987,7 +3031,7 @@ public:
             // start) as it is, not less the screen's centre: 0 on planes 30 and 31, which Happiness
             // 2's vram.xml leaves out, and on plane 1 after the scripts' `pl 1 pos 0 0`. wc_dark
             // adds the move instead.
-            const std::array<float, 2> add = wcDark_ ? planeMove() : planePos_;
+            const std::array<float, 2> add = wcDark_ ? planeMove() : planePos();
             r.pos[0] = r.pos[0] + add[0];
             r.pos[1] = r.pos[1] + add[1];
             s.counter += frames;
@@ -3005,6 +3049,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         static const float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};
@@ -3062,9 +3107,9 @@ private:
 // (up to the count) and moves only the started ones, so the specks join one by one. Each record
 // counts the layer clock (+= the update's frames). The x87 parts (x, y, the turn, the specks'
 // scale) are float steps (x87Note); the scratch's x scale adds a double 0.1.
-class FilmNoise : public ParticleEffect {
+class FilmNoise : public Copied<FilmNoise> {
 public:
-    FilmNoise(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    FilmNoise(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         state_.resize(records_.size());
         for (size_t i = 0; i < records_.size(); ++i) spawn(i);
     }
@@ -3100,6 +3145,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         if (i < 2) {
@@ -3156,9 +3202,10 @@ private:
 // clock, which starts at the wait; every corner takes a new colour (each of b, g, r 56 + rand %
 // 200). It is unseen for the wait, fades in, then fades out shrinking by 0.997 an update, and stays
 // out: nothing starts it again.
-class Energy : public ParticleEffect {
+class Energy : public Copied<Energy> {
 public:
-    Energy(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Energy(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
+        mix_.colour = false;  // (new ones at random each update)
         const auto& f = p.f;
         from_ = {f[0], f[1], 0};
         to_ = {f[2], f[3], 0};
@@ -3217,6 +3264,7 @@ private:
     void spawn(size_t i) {
         static constexpr float kQuarter[3][2] = {{0, 0}, {0, 0.5f}, {0.5f, 0}};
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         const uint32_t q = rng_.next() % 3;
@@ -3270,9 +3318,10 @@ private:
 // puff's path takes energy's tangents (0x10001e50, SplinePath::finishMean, over the same frames);
 // and f19 not 0 turns each puff to its way every update (face). Its line's finish (0x100019d0)
 // also keeps a running sum and mean of the lengths, which only the finishes read.
-class Steam : public ParticleEffect {
+class Steam : public Copied<Steam> {
 public:
-    Steam(const ParticleParams& p, uint32_t seed, bool wc = false) : ParticleEffect(p, seed), wc_(wc) {
+    Steam(const ParticleParams& p, uint32_t seed, bool wc = false) : Copied(p, seed), wc_(wc) {
+        mix_.shortTurn[2] = true;  // (wc_steam's face: by an acos)
         const auto& f = p.f;
         if (!wc) blend_ = 1;
         constexpr float kPi = 3.14159274f;
@@ -3388,6 +3437,7 @@ private:
     void spawn(size_t i) {
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         const uint32_t q = rng_.next() & 3;
@@ -3457,16 +3507,16 @@ private:
 // (0x10017110, 1 in the file; nothing else writes it), so it starts afresh with each load of the
 // DLL and layers running dash at once share it (PluginGlobals). The trail pieces (f0 above 1) are
 // not reimplemented: they are left out of sight.
-class Dash : public ParticleEffect {
+class Dash : public Copied<Dash> {
 public:
     struct Globals : PluginGlobals {
         uint32_t active = 1;
+        std::shared_ptr<PluginGlobals> copy() const override { return std::make_shared<Globals>(*this); }
     };
 
-    Dash(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : ParticleEffect(p, seed) {
+    Dash(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : Copied(p, seed) {
         auto g = std::dynamic_pointer_cast<Globals>(shared);
         if (!g) g = std::make_shared<Globals>();
-        dll_ = g.get();
         globals_ = std::move(g);
         blend_ = 1;
         const auto& f = p.f;
@@ -3485,8 +3535,8 @@ public:
     }
 
     void step(int32_t frames) override {
-        dll_->active = std::min(dll_->active + 1, groups_);
-        for (uint32_t i = 0; i < dll_->active; ++i) {
+        dll()->active = std::min(dll()->active + 1, groups_);
+        for (uint32_t i = 0; i < dll()->active; ++i) {
             Head& h = heads_[i];
             ParticleRecord& r = records_[i];
             if (h.phase == 0) {
@@ -3514,6 +3564,7 @@ private:
     void spawn(uint32_t i) {
         static constexpr float kColumn[4] = {0, 0.25f, 0.5f, 0.75f};  // .data 0x100170b0
         ParticleRecord& r = records_[i];
+        jump(r);
         Head& h = heads_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         setUv(r, kColumn[rng_.next() & 3], 0, 0.25f, 1.0f);
@@ -3554,7 +3605,7 @@ private:
         }
     }
 
-    Globals* dll_ = nullptr;
+    Globals* dll() const { return static_cast<Globals*>(globals_.get()); }
     std::vector<Head> heads_;
     uint32_t groups_ = 0, trail_ = 0;
     float speed_ = 0, width_ = 0, angle_ = 0, half_ = 0, spread_ = 0;
@@ -3581,13 +3632,14 @@ private:
 // shrinks by 0.9 an update, follows its path by its clock and fades from 255 to 0 over count - 1
 // frames, then is free again (keeping its last alpha until it is used). Its own turn is never set:
 // it keeps the head's angle from when it was thrown.
-class Rising4 : public ParticleEffect {
+class Rising4 : public Copied<Rising4> {
 public:
-    Rising4(const ParticleParams& p, uint32_t seed, bool rising3 = false) : ParticleEffect(p, seed), rising3_(rising3) {
+    Rising4(const ParticleParams& p, uint32_t seed, bool rising3 = false) : Copied(p, seed), rising3_(rising3) {
         blend_ = 1;
         const uint32_t count = static_cast<uint32_t>(std::max(0, p.count));
         trail_ = count != 0 ? count - 1 : 0;
         if (count == 0) return;
+        if (trail_ > 0) mix_.stillTurn = 0;  // (the head: another turn at random with each piece, one an update)
         pieces_.resize(trail_);
         ParticleRecord& r = records_[0];
         const auto& f = p.f;
@@ -3619,6 +3671,7 @@ public:
         } else if (phase_ == 1) {
             const float lo = static_cast<float>(start_), hi = f[5] + lo, x = static_cast<float>(counter_);
             r.pos = {mapRange(f[0], f[6], lo, hi, x), mapRange(f[1], f[7], lo, hi, x), mapRange(f[2], f[8], lo, hi, x)};
+            if (f[5] <= 1) jump(r);  // there in one update
             r.rot[2] = spin_ + r.rot[2];
             if (hi < x) phase_ = 2, start_ = counter_;
         }
@@ -3627,6 +3680,7 @@ public:
             if (pc.on) continue;
             ParticleRecord& c = records_[1 + k];
             c.pos = r.pos;
+            jump(c);
             c.rot[2] = r.rot[2];
             pc.path = SplinePath{};
             pc.path.add(c.pos);
@@ -3695,9 +3749,9 @@ private:
 // 10 to 0 over 40 updates (its own count, one an update, not the clock); a copy is never freed.
 // Heads move with their plane's move (+0x24 / +0x28 less half the screen) once an update, after
 // their copies took their place: the copies stay at the centre.
-class RingWave : public ParticleEffect {
+class RingWave : public Copied<RingWave> {
 public:
-    RingWave(const ParticleParams& p, uint32_t seed, bool hadou) : ParticleEffect(p, seed), hadou_(hadou) {
+    RingWave(const ParticleParams& p, uint32_t seed, bool hadou) : Copied(p, seed), hadou_(hadou) {
         const auto& f = p.f;
         blend_ = 1;
         const uint32_t size = static_cast<uint32_t>(static_cast<int32_t>(f[0]));
@@ -3789,6 +3843,7 @@ private:
 
     void spawn(uint32_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         r.pos = {centre_[0], centre_[1], 0};
         r.scale = {from_, from_, 1};
@@ -3797,6 +3852,7 @@ private:
         for (uint32_t k = 0; k < trail_; ++k) {
             copies_[i * trail_ + k] = Copy{};
             ParticleRecord& c = records_[groups_ + i * trail_ + k];
+            jump(c);
             c.pivot[0] = r.pivot[0], c.pivot[1] = r.pivot[1];
             c.pos = r.pos;
             c.pos[2] = static_cast<float>(k + 1) + c.pos[2];
@@ -3829,9 +3885,10 @@ private:
 // axis - sin x radius, x87; z = cos x radius) turned about y to face the axis (as digiring's), fades
 // in, holds, fades out and starts again. One more shard runs each update, up to all of them. Shards
 // add their plane's move once an update.
-class WcMirror : public ParticleEffect {
+class WcMirror : public Copied<WcMirror> {
 public:
-    WcMirror(const ParticleParams& p, uint32_t seed, int corners) : ParticleEffect(p, seed), corners_(corners) {
+    WcMirror(const ParticleParams& p, uint32_t seed, int corners) : Copied(p, seed), corners_(corners) {
+        mix_.shortTurn[1] = true;  // (to the axis, by an acos)
         const auto& f = p.f;
         axis_ = {f[0], f[1]};
         const float t = plugRad(f[3]);
@@ -3900,6 +3957,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH;
         const float sz = (rng_.unit() * 2.0f - 1.0f) * sizeSpread_ + size_;
@@ -3969,14 +4027,15 @@ struct CrtRand {
 // turns by rand / 10 about each axis, and over the last tenth of its life fades from 255 to 0.
 // Its x87 arithmetic runs in single precision (x87Note): float steps here; its path code orders
 // its float steps differently from SplinePath's (a last bit's difference at most).
-class Paper : public ParticleEffect {
+class Paper : public Copied<Paper> {
 public:
-    struct Globals : PluginGlobals, CrtRand {};
+    struct Globals : PluginGlobals, CrtRand {
+        std::shared_ptr<PluginGlobals> copy() const override { return std::make_shared<Globals>(*this); }
+    };
 
-    Paper(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : ParticleEffect(p, seed) {
+    Paper(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : Copied(p, seed) {
         auto g = std::dynamic_pointer_cast<Globals>(shared);
         if (!g) g = std::make_shared<Globals>();
-        dll_ = g.get();
         globals_ = std::move(g);
         const auto& f = p.f;
         const uint32_t size = static_cast<uint32_t>(static_cast<int32_t>(f[0]));
@@ -4056,6 +4115,7 @@ private:
         static constexpr uint8_t kColour[7][3] = {  // b, g, r
             {240, 240, 240}, {110, 255, 255}, {255, 110, 255}, {255, 255, 110}, {110, 110, 255}, {110, 255, 110}, {255, 110, 110}};
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         const float sz = rng_.unit() * 0.05f + size_;
@@ -4072,7 +4132,7 @@ private:
         std::array<float, 3> d{rng_.unit() - 0.5f, 0, 0};
         d[1] = rng_.unit();
         d = unit3(d);
-        float len = stepLength(dll_->rand());
+        float len = stepLength(dll()->rand());
         std::array<float, 3> p{r.pos[0] + len * d[0], r.pos[1] + len * d[1], r.pos[2] + len * d[2]};
         s.path.add(p);
         const auto base = unit3(SplinePath::sub(p, r.pos));
@@ -4098,7 +4158,7 @@ private:
         for (uint32_t k = 0; k < trail_; ++k) setAlpha(records_[groups_ + i * trail_ + k], 0);
     }
 
-    Globals* dll_ = nullptr;
+    Globals* dll() const { return static_cast<Globals*>(globals_.get()); }
     std::vector<State> state_;
     uint32_t groups_ = 0, trail_ = 0;
     int32_t life_ = 0, rate_ = 1, amount_ = 0, active_ = 0;
@@ -4121,9 +4181,9 @@ private:
 // corners are set as they are: the record keeps the engine's pivot (half the texture) and its
 // place at 0, and is scaled by the size. Pieces fade in, hold, fade out and stay out; once every
 // record is used no more are left (the DLL's code to free a piece is not reached).
-class WcSlash : public ParticleEffect {
+class WcSlash : public Copied<WcSlash> {
 public:
-    WcSlash(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    WcSlash(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         const std::array<float, 3> a{f[0], f[1], f[2]}, b{f[3], f[4], f[5]}, c{f[6], f[7], f[8]};
         const std::array<float, 3> m{(c[0] + a[0]) * 0.5f, (c[1] + a[1]) * 0.5f, (c[2] + a[2]) * 0.5f};
@@ -4219,9 +4279,9 @@ private:
 // in over the first tenth of its life and, at its end, stays where it is: nothing starts it again.
 // Its x87 arithmetic runs in single precision (x87Note): float steps here; its path code orders
 // its float steps differently from SplinePath's (a last bit's difference at most).
-class Rubble : public ParticleEffect {
+class Rubble : public Copied<Rubble> {
 public:
-    Rubble(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Rubble(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         line_.add({f[0], f[1], f[2]});
         line_.add({f[3], f[4], f[5]});
@@ -4262,6 +4322,7 @@ private:
     void spawn(size_t i) {
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};  // .data 0x10011d10
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pos[2] = 0;
         const auto& q = kQuarter[rng_.next() & 3];
@@ -4307,14 +4368,15 @@ private:
 // starts every second update; each fades in and out at the place (moved with its plane) and is
 // done. Once all of them are done the plugin stops its layer's updates (host +4: the layer's
 // +0x344, which the update, 0x4fd420, tests), so the records stay as they were.
-class WcThunder : public ParticleEffect {
+class WcThunder : public Copied<WcThunder> {
 public:
-    struct Globals : PluginGlobals, CrtRand {};
+    struct Globals : PluginGlobals, CrtRand {
+        std::shared_ptr<PluginGlobals> copy() const override { return std::make_shared<Globals>(*this); }
+    };
 
-    WcThunder(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : ParticleEffect(p, seed) {
+    WcThunder(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : Copied(p, seed) {
         auto g = std::dynamic_pointer_cast<Globals>(shared);
         if (!g) g = std::make_shared<Globals>();
-        dll_ = g.get();
         globals_ = std::move(g);
         blend_ = 1;
         const auto& f = p.f;
@@ -4361,8 +4423,9 @@ private:
 
     void spawn(uint32_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
-        const float u = static_cast<float>(dll_->rand() & 3) * 0.25f;  // .data 0x100140b0
+        const float u = static_cast<float>(dll()->rand() & 3) * 0.25f;  // .data 0x100140b0
         setUv(r, u, 0, 0.25f, 1.0f);
         r.pos = {place_[0], place_[1], 0};
         r.scale[0] = rng_.unit() * 0.5f * size_ + static_cast<float>(static_cast<double>(size_) * 0.7);  // x87Note
@@ -4373,7 +4436,7 @@ private:
         for (uint32_t k = 0; k < trail_; ++k) setAlpha(records_[groups_ + i * trail_ + k], 0);
     }
 
-    Globals* dll_ = nullptr;
+    Globals* dll() const { return static_cast<Globals*>(globals_.get()); }
     std::vector<State> state_;
     uint32_t groups_ = 0, trail_ = 0, tick_ = 0, active_ = 0, done_ = 0;
     std::array<float, 2> place_{};
@@ -4458,9 +4521,10 @@ constexpr float kProtectUv[100][3] = {
 // The head's own record is not drawn (spawn sets its alpha to 0). The spawn puts the faces'
 // corners through the face's matrix, which is still the framework's zeros (and it reads the
 // head's corner fields, also zero), so they start at 0 until the first update.
-class Protect : public ParticleEffect {
+class Protect : public Copied<Protect> {
 public:
-    Protect(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Protect(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
+        mix_.uv = ParticleMixing::Uv::Scrolls;
         const auto& f = p.f;
         groups_ = static_cast<uint32_t>(std::max(0, p.count)) / 26;
         centre_ = {f[0], f[1], 0};
@@ -4620,9 +4684,9 @@ constexpr float kRoundyUv[16][2] = {{0.2f, 0.05f}, {0.8f, 0.05f}, {0.2f, 0.25f},
                                     {0.2f, 0.5f},  {0.8f, 0.5f},  {0.2f, 0.75f}, {0.8f, 0.75f},
                                     {0.2f, 0.75f}, {0.8f, 0.75f}, {0.2f, 0.95f}, {0.8f, 0.95f}};  // 0x100180b0
 
-class WcRound : public ParticleEffect {
+class WcRound : public Copied<WcRound> {
 public:
-    WcRound(const ParticleParams& p, uint32_t seed, bool roundy) : ParticleEffect(p, seed), roundy_(roundy) {
+    WcRound(const ParticleParams& p, uint32_t seed, bool roundy) : Copied(p, seed), roundy_(roundy) {
         const auto& f = p.f;
         faces_ = roundy ? 4 : 5;
         groups_ = static_cast<uint32_t>(std::max(0, p.count)) / (faces_ + 1);
@@ -4700,6 +4764,7 @@ private:
 
     void spawn(uint32_t i) {
         setAlpha(records_[i], 0);
+        for (uint32_t k = 0; k < faces_; ++k) jump(records_[groups_ + static_cast<size_t>(i) * faces_ + k]);
         Head& h = heads_[i];  // the alpha (+0x84) stays
         h.turn[0] = 0;
         const float a = rng_.unit() * 3.14159274f;
@@ -4768,9 +4833,10 @@ private:
 // Its x87 arithmetic runs in single precision (x87Note): float steps here, a double constant
 // taking part at its own value; its path code orders its float steps differently from
 // SplinePath's (a last bit's difference at most).
-class Star : public ParticleEffect {
+class Star : public Copied<Star> {
 public:
-    Star(const ParticleParams& p, uint32_t seed, bool o150102) : ParticleEffect(p, seed), o150102_(o150102) {
+    Star(const ParticleParams& p, uint32_t seed, bool o150102) : Copied(p, seed), o150102_(o150102) {
+        mix_.alpha = false;  // (a new part of it at random each update)
         blend_ = 1;
         const auto& f = p.f;
         const uint32_t count = static_cast<uint32_t>(std::max(0, p.count));
@@ -4949,6 +5015,7 @@ private:
         f.spin = rng_.unit() * 3.14159274f;
         f.alpha = static_cast<uint8_t>(rng_.next() % 200);
         f.phase = 1;
+        jump(r);
     }
 
     bool o150102_;
@@ -4974,16 +5041,17 @@ private:
 // whose cells it shows in turn over the whole f4 + f5 + f6 frames (the host's round of the clock
 // mapped onto 0-24); the cells' corners (.data 0x1000fd10) are column x 0.2f and row x 0.2f, all
 // 25 checked.
-class Exprode : public ParticleEffect {
+class Exprode : public Copied<Exprode> {
 public:
     struct Globals : PluginGlobals {
         uint32_t active = 1;
+        std::shared_ptr<PluginGlobals> copy() const override { return std::make_shared<Globals>(*this); }
     };
 
-    Exprode(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : ParticleEffect(p, seed) {
+    Exprode(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : Copied(p, seed) {
+        mix_.uv = ParticleMixing::Uv::Frames;
         auto g = std::dynamic_pointer_cast<Globals>(shared);
         if (!g) g = std::make_shared<Globals>();
-        dll_ = g.get();
         globals_ = std::move(g);
         const auto& f = p.f;
         centre_ = {f[0], f[1]};
@@ -4999,10 +5067,10 @@ public:
     }
 
     void step(int32_t frames) override {
-        const uint32_t active = dll_->active + 10;
-        dll_->active = active;
-        if (records_.size() < active) dll_->active = static_cast<uint32_t>(records_.size());
-        for (uint32_t i = 0; i < dll_->active; ++i) {
+        const uint32_t active = dll()->active + 10;
+        dll()->active = active;
+        if (records_.size() < active) dll()->active = static_cast<uint32_t>(records_.size());
+        for (uint32_t i = 0; i < dll()->active; ++i) {
             State& s = state_[i];
             ParticleRecord& r = records_[i];
             const float t = static_cast<float>(s.counter - s.start);
@@ -5045,6 +5113,7 @@ private:
 
     void spawn(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f;
         r.pivot[1] = 0.5f * params_.texH;
@@ -5059,7 +5128,7 @@ private:
         s.phase = s.counter = s.start = 0;
     }
 
-    Globals* dll_ = nullptr;
+    Globals* dll() const { return static_cast<Globals*>(globals_.get()); }
     std::vector<State> state_;
     std::array<float, 2> centre_{};
     float spread_ = 0, size_ = 0, in_ = 1, hold_ = 1, out_ = 1, total_ = 3;
@@ -5085,9 +5154,10 @@ private:
 // radial mode it circles the source. A particle whose life runs out is set up again and the last
 // one moved into its place (records and states, as Cocos does), or, once duration frames have
 // passed, hidden; when all are hidden the layer stops. Records then take the layer plane's move.
-class Cmnptcl : public ParticleEffect {
+class Cmnptcl : public Copied<Cmnptcl> {
 public:
-    Cmnptcl(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Cmnptcl(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
+        mix_.bytesWrap = true;
         const uint32_t count = static_cast<uint32_t>(std::max(0, p.count));
         state_.resize(count);
         all_ = static_cast<int32_t>(p.f[2]);
@@ -5126,7 +5196,8 @@ public:
     void step(int32_t frames) override {
         if (records_.empty() || !active_) return;
         const float dt = static_cast<float>(frames);
-        const std::array<float, 2> move{planePos_[0] - half_[0], planePos_[1] - half_[1]};
+        const auto plane = planePos();
+        const std::array<float, 2> move{plane[0] - half_[0], plane[1] - half_[1]};
         const uint32_t total = static_cast<uint32_t>(records_.size());
         if (!stopped_) {
             const float every = 1.0f / rate_;
@@ -5184,7 +5255,9 @@ public:
             } else {
                 setUp(i);
                 if (i != count_ - 1) {
+                    const uint32_t cut = r.cut;
                     records_[i] = records_[count_ - 1];
+                    r.cut = cut + 1;  // another particle's record from here on
                     state_[i] = state_[count_ - 1];
                     setUp(count_ - 1);
                 }
@@ -5316,6 +5389,7 @@ private:
         State& s = state_[i];
         ParticleRecord& r = records_[i];
         r.draw = 0;
+        jump(r);
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         s.done = false;
         float life = rnd() * lifeVar_ + life_;
@@ -5411,9 +5485,9 @@ private:
 // runs, each update its first free trail piece becomes a streak from where it was to where it is
 // (placeStreak, as concent's), which fades from 255 to 0 over f0 - 1 frames and is free again.
 // (A second phase, waiting f1 frames, is never entered: the run goes straight to the restart.)
-class Radiate : public ParticleEffect {
+class Radiate : public Copied<Radiate> {
 public:
-    Radiate(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Radiate(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         blend_ = 1;
         const auto& f = p.f;
         const uint32_t size = static_cast<uint32_t>(static_cast<int32_t>(f[0]));
@@ -5483,6 +5557,7 @@ private:
 
     void spawn(uint32_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         Head& h = heads_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         r.scale = {from_, from_, 1};
@@ -5528,9 +5603,9 @@ private:
 // f2) and an alpha of 100-169; it falls along (0, 1) turned by its slant (the library's turn,
 // three decimals: plugAngle) at 1020 / its frames a frame, fading in over 2 frames, and once 200
 // below the screen it starts again. Its x87 arithmetic is single precision (x87Note).
-class Rain : public ParticleEffect {
+class Rain : public Copied<Rain> {
 public:
-    Rain(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Rain(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         min_ = std::max(1, static_cast<int32_t>(f[0]));
         range_ = std::max(0, static_cast<int32_t>(f[1]));
@@ -5591,6 +5666,7 @@ private:
     void spawn(size_t i) {
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};  // .data 0x10011d10
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         const auto& q = kQuarter[rng_.next() & 3];
         setUv(r, q[0], q[1], 0.5f, 0.5f);
@@ -5636,9 +5712,9 @@ private:
 // step's direction by a random amount within +-50 degrees (the bounds' gaps, the host's sqrt of
 // pow 2) and as long as the first, over f6 + f7 + f8 frames. It fades in, holds and fades out on
 // its path, spinning, and starts again.
-class Spark2 : public ParticleEffect {
+class Spark2 : public Copied<Spark2> {
 public:
-    Spark2(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    Spark2(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         const auto& f = p.f;
         size_ = f[4] / 100.0f;
         if (0.01f > size_) size_ = 0.01f;
@@ -5721,6 +5797,7 @@ private:
     void spawn(size_t i) {
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};  // .data 0x100170b0
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         const auto& q = kQuarter[rng_.next() & 3];
@@ -5806,9 +5883,9 @@ private:
 // ((-15..15, -15..15), unit) and 1-4 more within +-20 degrees of it (as spark2's), over
 // f15 + f16 + f17 frames. It fades in, holds and fades out on its path and then stays done. Its x87
 // arithmetic is single precision (x87Note).
-class S040101 : public ParticleEffect {
+class S040101 : public Copied<S040101> {
 public:
-    S040101(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    S040101(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         blend_ = 1;
         const auto& f = p.f;
         for (int k = 0; k < 3; ++k) a_.add({f[1 + k * 2], f[2 + k * 2], 0});
@@ -5872,6 +5949,7 @@ private:
     void spawn(size_t i) {
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};  // .data 0x10012d10
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         r.pivot[0] = params_.texW * 0.5f, r.pivot[1] = params_.texH * 0.5f;
         const auto& q = kQuarter[rng_.next() & 3];
@@ -5939,9 +6017,9 @@ private:
 // from [-1, 1] onto 255-128, grey) and sets its alpha: 64 x f4 + 191 until f7, then down to 0 by
 // f8 (mapRange from the alpha it had). Then it stays out of sight: nothing starts it again.
 // Its x87 arithmetic runs in single precision (x87Note): float steps here.
-class SwordSpark : public ParticleEffect {
+class SwordSpark : public Copied<SwordSpark> {
 public:
-    SwordSpark(const ParticleParams& p, uint32_t seed) : ParticleEffect(p, seed) {
+    SwordSpark(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         if (p.f[4] < 1.0f) blend_ = 1;
         state_.resize(records_.size());
         for (size_t i = 0; i < records_.size(); ++i) spawn(i);
@@ -6002,6 +6080,7 @@ private:
         static constexpr float kQuarter[4][2] = {{0, 0}, {0.5f, 0}, {0, 0.5f}, {0.5f, 0.5f}};  // .data 0x10012d10
         const auto& f = params_.f;
         ParticleRecord& r = records_[i];
+        jump(r);
         State& s = state_[i];
         const auto k = static_cast<int32_t>(f[5]);
         if (k == 0) {
@@ -6060,16 +6139,16 @@ private:
 // (PluginGlobals), as dash's. Its x87 arithmetic runs in single precision (x87Note): float steps
 // here; its path code is star's (add 0x10001f40 and position 0x10002350 the same instructions;
 // its finish 0x10002000 a last bit's difference from SplinePath's at most).
-class SArrow : public ParticleEffect {
+class SArrow : public Copied<SArrow> {
 public:
     struct Globals : PluginGlobals {
         uint32_t active = 1;
+        std::shared_ptr<PluginGlobals> copy() const override { return std::make_shared<Globals>(*this); }
     };
 
-    SArrow(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : ParticleEffect(p, seed) {
+    SArrow(const ParticleParams& p, uint32_t seed, const std::shared_ptr<PluginGlobals>& shared) : Copied(p, seed) {
         auto g = std::dynamic_pointer_cast<Globals>(shared);
         if (!g) g = std::make_shared<Globals>();
-        dll_ = g.get();
         globals_ = std::move(g);
         const auto& f = p.f;
         const auto size = static_cast<uint32_t>(static_cast<int32_t>(f[0]));
@@ -6087,10 +6166,10 @@ public:
     }
 
     void step(int32_t frames) override {
-        if (rng_.next() % 10 == 0) ++dll_->active;
-        if (groups_ < dll_->active) dll_->active = groups_;
+        if (rng_.next() % 10 == 0) ++dll()->active;
+        if (groups_ < dll()->active) dll()->active = groups_;
         const float lot = static_cast<float>(trail_);
-        for (uint32_t i = 0; i < dll_->active; ++i) {
+        for (uint32_t i = 0; i < dll()->active; ++i) {
             Head& hs = heads_[i];
             ParticleRecord& h = records_[i];
             if (hs.phase == 0) {
@@ -6106,6 +6185,7 @@ public:
                 if (s.on) continue;
                 ParticleRecord& c = sparkRecord(i, k);
                 c.pos = h.pos;
+                jump(c);
                 s.path = SplinePath{};
                 s.path.add(c.pos);
                 float x = rng_.unit() * 60.0f + h.pos[0];
@@ -6180,7 +6260,7 @@ private:
         }
     }
 
-    Globals* dll_ = nullptr;
+    Globals* dll() const { return static_cast<Globals*>(globals_.get()); }
     uint32_t groups_ = 0, trail_ = 0;
     std::array<float, 3> from_{}, to_{};
     float size_ = 1;
@@ -6295,9 +6375,9 @@ private:
 // 200): y (cos f2 + cos c) y, z -sin c y; placed at x (2 rand - 0.5) x screen width, y -2 rand x
 // screen height, z 0. Update: each tick the fall added and the spins turned in; once its y is past
 // the screen's bottom at its depth by 100, a new start.
-class PFall2 final : public ScriptParticle {
+class PFall2 final : public Copied<PFall2, ScriptParticle> {
 public:
-    using ScriptParticle::ScriptParticle;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6311,6 +6391,7 @@ private:
 
     void start(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         const float wind = 3.14159265f * p(2) / 180.0f;
         const float a = 3.14159265f * 40.0f / 180.0f;
         for (float& v : spin_[i]) v = rand() * 0.1f;
@@ -6351,9 +6432,9 @@ private:
 // quad centred on the point and turned about z by 2 pi rand. Update, each tick: the move added (z by
 // f6), the speed times f4 / 100, the alpha less f5 (not below 0) on every corner; then, once the
 // clock reaches f7, the layer stops (native 32).
-class Burst03 final : public ScriptParticle {
+class Burst03 final : public Copied<Burst03, ScriptParticle> {
 public:
-    using ScriptParticle::ScriptParticle;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6396,9 +6477,9 @@ private:
 // height in it). Init also gives the speed (f0 + (f1 - f0) rand) and turns the quad (not centred)
 // about z by f2. Update: the move for the ticks since the last update (x by sin f2, y by -cos f2,
 // times the speed); once above its rectangle's top, a new start.
-class Wind2 final : public ScriptParticle {
+class Wind2 final : public Copied<Wind2, ScriptParticle> {
 public:
-    using ScriptParticle::ScriptParticle;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6412,6 +6493,7 @@ private:
 
     void start(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         const float z = rand() * 3000.0f - 2900.0f;
         box_[i] = screenAt(z);
         const auto& b = box_[i];
@@ -6450,6 +6532,13 @@ public:
 protected:
     static float fmodf32(float a, float b) { return static_cast<float>(std::fmod(static_cast<double>(a), static_cast<double>(b))); }
     void setBlend(int32_t b) { blend_ = b >= 1 && b <= 5 ? b : 0; }
+    // Marks a record whose x wrapped round since its last update: `x` before the wrap, `lap` how far it was moved
+    // then. (The moves there can be are 800 or more apart, no rounding is.)
+    void wraps(ParticleRecord& r, float x, float& lap) {
+        const float by = r.pos[0] - x;
+        if (std::fabs(by - lap) > 400.0f) jump(r);
+        lap = by;
+    }
 };
 
 // snow.kcs (Amakano 1, 8 loads: `particle2 0 snow <texture> 50 5000 -2500 10 5 10 1 5 20 40 2 2 300 300
@@ -6466,9 +6555,9 @@ protected:
 // the height falls under the threshold. Then the base moves by sin(wind) x fall x ticks, the sway by
 // its speed x ticks, x is the base plus width x sin(sway), y moves by cos(wind) x fall x ticks; x
 // wraps over the screen widened by 800 each side; below its rectangle, a new start.
-class SnowScript final : public ScriptParticle2 {
+class SnowScript final : public Copied<SnowScript, ScriptParticle2> {
 public:
-    using ScriptParticle2::ScriptParticle2;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6483,6 +6572,7 @@ private:
 
     void start(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         width_[i] = (p(3) - p(2)) * rand() + p(2);
         swaySpeed_[i] = radians((p(5) - p(4)) * rand() + p(4)) / 10.0f;
         fall_[i] = ((p(7) - p(6)) * rand() + p(6)) / 10.0f;
@@ -6498,6 +6588,7 @@ private:
         for (auto& v : r.v) v.z = z;
         turnZ(r, rand() * 2.0f * 3.14159265f);
         base_[i] = r.pos[0];
+        lap_[i] = 0;
     }
 
     void calm(size_t i) {
@@ -6524,14 +6615,17 @@ private:
         base_[i] += sine(wind_) * (ticks * fall_[i]);
         sway_[i] += swaySpeed_[i] * ticks;
         r.pos[0] = base_[i] + sine(sway_[i]) * width_[i];
+        const float x = r.pos[0];
         r.pos[1] += cosine(wind_) * (ticks * fall_[i]);
         r.pos[0] = fmodf32(r.pos[0] + 800.0f, params_.screenW + 1600.0f) - 800.0f;
         if (r.pos[0] < -800.0f) r.pos[0] += params_.screenW + 800.0f;
+        wraps(r, x, lap_[i]);
         if (r.pos[1] > box_[i][3]) start(i);
     }
 
     float wind_ = 0, threshold_ = 0;  // m[0x1358], m[0x135c]
     std::array<float, 300> width_{}, swaySpeed_{}, fall_{}, sway_{}, push_{}, base_{};  // m[0x98], 0x548, 0x9f8, 0xea8, 0x1810, 0x1cc0
+    std::array<float, 300> lap_{};  // ours (wraps)
     std::array<int32_t, 300> gust_{};                                                  // m[0x1360]
     std::array<std::array<float, 4>, 300> box_{};                                      // m[0x2170] on
 };
@@ -6545,9 +6639,9 @@ private:
 // rectangle as the drop's (its bottom lowered by the quad's height), a place across it; the x kept
 // as the base. Update: gusts as snow's; the base and y move with the wind and fall; x is the base
 // wrapped as snow's; below the rectangle, a new start, then up by the rectangle's height.
-class RainScript final : public ScriptParticle2 {
+class RainScript final : public Copied<RainScript, ScriptParticle2> {
 public:
-    using ScriptParticle2::ScriptParticle2;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6565,6 +6659,7 @@ private:
 
     void start(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         fall_[i] = ((p(7) - p(6)) * rand() + p(6)) / 10.0f;
         depth_ = rand() * 2.0f * 3.14159265f;
         const float k = cosine(depth_) * 0.5f + 0.5f;
@@ -6575,6 +6670,7 @@ private:
         r.pos[0] = (rand() * 2.0f - 0.5f) * (box_[2] - box_[0]) + box_[0];
         r.pos[1] = rand() * (y1_[i] - box_[1]) + box_[1];
         base_[i] = r.pos[0];
+        lap_[i] = 0;
     }
 
     void calm(size_t i) {
@@ -6602,6 +6698,7 @@ private:
         r.pos[1] += cosine(wind_) * (ticks * fall_[i]);
         r.pos[0] = fmodf32(base_[i] + 800.0f, params_.screenW + 1600.0f) - 800.0f;
         if (r.pos[0] < -800.0f) r.pos[0] += params_.screenW + 800.0f;
+        wraps(r, base_[i], lap_[i]);
         if (r.pos[1] > y1_[i]) {
             start(i);
             r.pos[1] -= y1_[i] - box_[1];
@@ -6611,6 +6708,7 @@ private:
     float wind_ = 0, threshold_ = 0, depth_ = 0;  // m[0x3f2c], m[0x3f30], m[0xa8]
     std::array<float, 4> box_{};                  // m[0x98] - m[0xa4]
     std::array<float, 1000> fall_{}, push_{}, base_{}, x0_{}, x1_{}, y0_{}, y1_{};  // m[8172], 20180, 24180, 28180, 32180, 36180, 40180
+    std::array<float, 1000> lap_{};  // ours (wraps)
     std::array<int32_t, 1000> gust_{};                                              // m[16180]
 };
 
@@ -6625,9 +6723,9 @@ private:
 // place is (sideways + wobble x sin(cycles x counter / f3), the rise lerped from 0 to -f1 over f2
 // ticks) turned about z by the way (native 24 on that vector), from the plane's position; its alpha
 // 255 down to 0 over f3 ticks.
-class SparkScript final : public ScriptParticle2 {
+class SparkScript final : public Copied<SparkScript, ScriptParticle2> {
 public:
-    using ScriptParticle2::ScriptParticle2;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6644,6 +6742,7 @@ private:
     }
 
     void start(size_t i) {
+        jump(records_[i]);
         side_[i] = p(1) * rand();
         side_[i] -= p(1) * 0.5f;
         from_[i] = {planePos_[0], planePos_[1]};
@@ -6706,9 +6805,9 @@ private:
 // step to 255 while y is over f11, else down by twice it to 0; the corners take the colour with
 // that alpha. Its opcode 0x1c is `&=` (Happiness 2's cs2.exe VM, handler table 0x99d430[0x1c] =
 // 0x830310: AND, then store).
-class Flame2Script final : public ScriptParticle2 {
+class Flame2Script final : public Copied<Flame2Script, ScriptParticle2> {
 public:
-    using ScriptParticle2::ScriptParticle2;
+    using Copied::Copied;
 
 private:
     void init(size_t i) override {
@@ -6734,6 +6833,7 @@ private:
 
     void start(size_t i) {
         ParticleRecord& r = records_[i];
+        jump(r);
         speed_[i] = ((p(4) - p(3)) * rand() + p(3)) * 0.1f;
         const float spread = (rand() * 2.0f - 1.0f) * p(10) * 0.002f;
         r.pos[0] = (rand() * 1500.0f + p(1)) - 750.0f;
@@ -6910,11 +7010,21 @@ namespace {
 // under it swapped forward one by one, then the left part by recursion and the right by the loop.
 // It is not stable, so records at one depth are drawn in its order, not theirs. The comparator
 // (0x4feca0 / 0x5888c0): -1 when the difference is below 0, 1 above, else 0.
-void engineSort(std::vector<size_t>& a, const std::vector<float>& key, int lo, int hi) {
+//
+// Records that all lie at one depth would cost it a walk over all that are left for each of them. What is right of a
+// pivot is no lower than it, so where the next pivot has the same key nothing is under it: the walk would move
+// nothing and is left out, the order is the same. (`finite`: every key is, so that the comparisons hold together.)
+void engineSort(std::vector<size_t>& a, const std::vector<float>& key, int lo, int hi, bool finite) {
+    float least = 0;
+    bool known = false;
     while (lo < hi) {
         const int mid = (lo + hi) / 2;
         const size_t pivot = a[static_cast<size_t>(mid)];
         a[static_cast<size_t>(mid)] = a[static_cast<size_t>(lo)];
+        if (known && key[pivot] == least) {
+            a[static_cast<size_t>(lo++)] = pivot;
+            continue;
+        }
         int last = lo;
         for (int i = lo + 1; i <= hi; ++i) {
             if (key[a[static_cast<size_t>(i)]] - key[pivot] < 0.0f) {
@@ -6924,36 +7034,161 @@ void engineSort(std::vector<size_t>& a, const std::vector<float>& key, int lo, i
         }
         a[static_cast<size_t>(lo)] = a[static_cast<size_t>(last)];
         a[static_cast<size_t>(last)] = pivot;
-        engineSort(a, key, lo, last - 1);
+        engineSort(a, key, lo, last - 1, finite);
         lo = last + 1;
+        least = key[pivot], known = finite;
     }
+}
+
+Mat recordMatrix(const ParticleRecord& r) {
+    Mat m = identity();
+    m = mul(m, scaling(r.scale[0], r.scale[1], r.scale[2]));
+    m = mul(m, rotationX(std::cos(r.rot[0]), std::sin(r.rot[0])));
+    m = mul(m, rotationY(std::cos(r.rot[1]), std::sin(r.rot[1])));
+    m = mul(m, rotationZ(std::cos(r.rot[2]), std::sin(r.rot[2])));
+    return mul(m, translation(r.pos[0], r.pos[1], r.pos[2]));
+}
+
+std::array<float, 3> cornerPlace(const ParticleRecord& r, size_t k, const Mat& m) {
+    return transform({r.v[k].x - r.pivot[0], r.v[k].y - r.pivot[1], r.v[k].z - r.pivot[2]}, m);
+}
+
+// The way a turn goes from one update to the next.
+float turnBy(float from, float to, bool shortWay) {
+    const float d = to - from;
+    return shortWay ? std::remainder(d, 6.2831853f) : d;
+}
+
+// The furthest a corner can be from its record's place.
+float reach(const ParticleRecord& r) {
+    float sum = 0;
+    for (size_t a = 0; a < 3; ++a) {
+        float most = 0;
+        for (const auto& v : r.v) most = std::max(most, std::fabs((a == 0 ? v.x : a == 1 ? v.y : v.z) - r.pivot[a]));
+        sum += most * std::fabs(r.scale[a]);
+    }
+    return sum;
+}
+
+// Whether a corner goes past the eye (1000 before the screen) on the way from one update to the next, or a turn may
+// take it there: the perspective would throw it across the screen. Both ends well before the eye, as nearly always,
+// need no matrices.
+bool passesEye(const ParticleRecord& a, const ParticleRecord& b, const ParticleMixing& mix) {
+    const float ra = reach(a), rb = reach(b);
+    if (a.pos[2] + ra < 1000.0f && b.pos[2] + rb < 1000.0f) return false;
+    // A turn's arc goes past the line between its ends by no more than this.
+    const float turn = std::fabs(turnBy(a.rot[0], b.rot[0], mix.shortTurn[0])) + std::fabs(turnBy(a.rot[1], b.rot[1], mix.shortTurn[1]));
+    const float bulge = std::max(ra, rb) * std::min(turn * turn / 8.0f, 2.0f);
+    const Mat ma = recordMatrix(a), mb = recordMatrix(b);
+    for (size_t k = 0; k < 4; ++k) {
+        const float da = 1000.0f - cornerPlace(a, k, ma)[2], db = 1000.0f - cornerPlace(b, k, mb)[2];
+        if (!(da > 0) != !(db > 0) || std::min(std::fabs(da), std::fabs(db)) < bulge) return true;
+    }
+    return false;
+}
+
+bool unseen(const ParticleRecord& r) { return r.draw == 0 || (r.v[0].alpha | r.v[1].alpha | r.v[2].alpha | r.v[3].alpha) == 0; }
+
+bool samePicture(const ParticleRecord& a, const ParticleRecord& b) {
+    for (size_t k = 0; k < 4; ++k) {
+        if (a.v[k].u != b.v[k].u || a.v[k].v != b.v[k].v) return false;
+    }
+    return true;
+}
+
+float mixed(float a, float b, float t) { return a + (b - a) * t; }
+uint8_t mixedByte(uint8_t a, uint8_t b, float t, bool wraps) {
+    if (wraps && std::abs(int{a} - int{b}) > 127) return a;
+    return static_cast<uint8_t>(mixed(a, b, t) + 0.5f);
+}
+
+// A record on the way from one update to the next: its own values, not where they put it on the screen.
+ParticleRecord mixedRecord(const ParticleRecord& a, const ParticleRecord& b, float t, const ParticleMixing& mix, bool turns) {
+    ParticleRecord r = a;
+    for (size_t k = 0; k < 3; ++k) {
+        r.pos[k] = mixed(a.pos[k], b.pos[k], t);
+        r.scale[k] = mixed(a.scale[k], b.scale[k], t);
+        if (turns) r.rot[k] = a.rot[k] + turnBy(a.rot[k], b.rot[k], mix.shortTurn[k]) * t;
+    }
+    for (size_t k = 0; k < 4; ++k) {
+        const ParticleVertex &from = a.v[k], &to = b.v[k];
+        ParticleVertex& v = r.v[k];
+        v.x = mixed(from.x, to.x, t), v.y = mixed(from.y, to.y, t), v.z = mixed(from.z, to.z, t);
+        if (mix.alpha) v.alpha = mixedByte(from.alpha, to.alpha, t, mix.bytesWrap);
+        if (mix.colour) {
+            v.r = mixedByte(from.r, to.r, t, mix.bytesWrap);
+            v.g = mixedByte(from.g, to.g, t, mix.bytesWrap);
+            v.b = mixedByte(from.b, to.b, t, mix.bytesWrap);
+        }
+        if (mix.uv == ParticleMixing::Uv::Scrolls) v.u = mixed(from.u, to.u, t), v.v = mixed(from.v, to.v, t);
+    }
+    return r;
+}
+
+// Whether anything mixedRecord takes from both differs.
+bool differ(const ParticleRecord& a, const ParticleRecord& b, const ParticleMixing& mix, bool turns) {
+    if (a.pos != b.pos || a.scale != b.scale || (turns && a.rot != b.rot)) return true;
+    for (size_t k = 0; k < 4; ++k) {
+        const ParticleVertex &x = a.v[k], &y = b.v[k];
+        if (x.x != y.x || x.y != y.y || x.z != y.z || (mix.alpha && x.alpha != y.alpha)) return true;
+        if (mix.colour && (x.r != y.r || x.g != y.g || x.b != y.b)) return true;
+    }
+    return mix.uv == ParticleMixing::Uv::Scrolls && !samePicture(a, b);
 }
 
 }  // namespace
 
-std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha) {
+const ParticleAhead& ParticleEffect::foresee(uint64_t frame, const std::array<float, 2>& plane, bool leaps, GlobalsAhead& globals) {
+    if (!ahead_.way) ahead_.way = std::make_shared<ParticleAhead>();
+    ParticleAhead& way = *ahead_.way;
+    if (way.next) way.next->take(*this);
+    else way.next = copy();
+    ParticleEffect& next = *way.next;
+    if (globals_) {
+        auto& shared = globals[globals_.get()];
+        if (!shared) shared = globals_->copy();
+        next.globals_ = shared;
+    }
+    next.setPlanePos(plane[0], plane[1]);
+    next.advance(1);
+    way.frame = frame;
+    way.moves = false;
+    const std::vector<ParticleRecord>& to = next.records_;
+    const bool still = floatsSet_ || (leaps && next.followsPlane_);
+    way.hold.assign(records_.size(), 1);
+    for (size_t i = 0; i < records_.size() && !still; ++i) {
+        const ParticleRecord &a = records_[i], &b = to[i];
+        if (a.cut != b.cut || unseen(a) || unseen(b) || (mix_.uv == ParticleMixing::Uv::Own && !samePicture(a, b))) continue;
+        if (passesEye(a, b, mix_)) continue;
+        way.hold[i] = 0;
+        way.moves = way.moves || differ(a, b, mix_, static_cast<int32_t>(i) != mix_.stillTurn);
+    }
+    return way;
+}
+
+void ParticleEffect::dropAhead() { ahead_.way.reset(); }
+
+std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha,
+                                           const ParticleAhead* ahead, float part) {
     const auto& recs = effect.records();
     std::vector<size_t> order(recs.size());
     std::iota(order.begin(), order.end(), 0);
     // Each record's depth (Amakano 2 0x5871ed, SSE floats): pivot z + position z + corner 0's z.
     std::vector<float> key(recs.size());
-    for (size_t i = 0; i < recs.size(); ++i) key[i] = recs[i].pivot[2] + recs[i].pos[2] + recs[i].v[0].z;
-    engineSort(order, key, 0, static_cast<int>(recs.size()) - 1);
+    bool finite = true;
+    for (size_t i = 0; i < recs.size(); ++i) {
+        key[i] = recs[i].pivot[2] + recs[i].pos[2] + recs[i].v[0].z;
+        finite = finite && std::isfinite(key[i]);
+    }
+    engineSort(order, key, 0, static_cast<int>(recs.size()) - 1, finite);
     const float cx = screenW * 0.5f, cy = screenH * 0.5f;
     std::vector<ParticleQuad> out;
     out.reserve(recs.size());
-    for (size_t i : order) {
-        const ParticleRecord& r = recs[i];
-        if (r.draw == 0) continue;  // the layer's +0x32c (Happiness 0x4fcf70)
-        Mat m = identity();
-        m = mul(m, scaling(r.scale[0], r.scale[1], r.scale[2]));
-        m = mul(m, rotationX(std::cos(r.rot[0]), std::sin(r.rot[0])));
-        m = mul(m, rotationY(std::cos(r.rot[1]), std::sin(r.rot[1])));
-        m = mul(m, rotationZ(std::cos(r.rot[2]), std::sin(r.rot[2])));
-        m = mul(m, translation(r.pos[0], r.pos[1], r.pos[2]));
+    auto put = [&](const ParticleRecord& r) {
+        const Mat m = recordMatrix(r);
         ParticleQuad q;
         for (size_t k = 0; k < 4; ++k) {
-            auto v = transform({r.v[k].x - r.pivot[0], r.v[k].y - r.pivot[1], r.v[k].z - r.pivot[2]}, m);
+            const auto v = cornerPlace(r, k, m);
             float den = 1000.0f - v[2];
             float s = std::max(0.0f, 1000.0f / (den == 0 ? 1.0f : den));
             q.c[k] = {(v[0] - cx) * s + cx, (v[1] - cy) * s + cy};
@@ -6962,6 +7197,13 @@ std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float s
         }
         q.u0 = r.v[0].u, q.v0 = r.v[0].v, q.u1 = r.v[3].u, q.v1 = r.v[3].v;
         out.push_back(q);
+    };
+    const bool between = ahead && part > 0;
+    for (size_t i : order) {
+        const ParticleRecord& r = recs[i];
+        if (r.draw == 0) continue;  // the layer's +0x32c (Happiness 0x4fcf70)
+        if (!between || ahead->hold[i]) put(r);
+        else put(mixedRecord(r, ahead->next->records()[i], part, effect.mixing(), static_cast<int32_t>(i) != effect.mixing().stillTurn));
     }
     return out;
 }

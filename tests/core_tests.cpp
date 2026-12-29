@@ -1,15 +1,20 @@
 // Unit tests for nyan_core that don't need game data. Run via `ctest`.
 
-#include <atomic>
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <numeric>
 #include <optional>
+#include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1514,7 +1519,9 @@ void testParticleOrder() {
             for (size_t i = 0; i < records_.size(); ++i) records_[i].v[0].u = static_cast<float>(i);
         }
         void step(int32_t) override {}
-        void sink(size_t i) { records_[i].pos[2] = -10; }
+        std::unique_ptr<ParticleEffect> copy() const override { return std::make_unique<Fixed>(*this); }
+        void take(const ParticleEffect& e) override { *this = static_cast<const Fixed&>(e); }
+        void sink(size_t i, float by = 10) { records_[i].pos[2] = -by; }
     };
     ParticleParams p;
     p.count = 5, p.texW = 16, p.texH = 16;
@@ -1527,6 +1534,294 @@ void testParticleOrder() {
     CHECK_EQ(order(), std::string("20314"));
     e.sink(3);
     CHECK_EQ(order().substr(0, 1), std::string("3"));
+    // The walks left out for equal depths change no order: against the engine's sort as it is, over few and many
+    // depths, among them one that is no number.
+    std::mt19937 dice(5);
+    for (int round = 0; round < 400; ++round) {
+        p.count = 1 + static_cast<int32_t>(dice() % 90);
+        Fixed many(p);
+        std::vector<float> key(static_cast<size_t>(p.count));
+        const uint32_t depths = 1 + dice() % (round % 2 ? 4 : 60);
+        for (size_t i = 0; i < key.size(); ++i) {
+            key[i] = -static_cast<float>(dice() % depths);
+            if (round % 10 == 9 && dice() % 8 == 0) key[i] = std::nanf("");
+            many.sink(i, -key[i]);
+        }
+        std::vector<size_t> want(key.size());
+        std::iota(want.begin(), want.end(), 0);
+        const std::function<void(int, int)> sort = [&](int lo, int hi) {
+            if (lo >= hi) return;
+            std::swap(want[static_cast<size_t>(lo)], want[static_cast<size_t>((lo + hi) / 2)]);
+            int last = lo;
+            for (int i = lo + 1; i <= hi; ++i) {
+                if (key[want[static_cast<size_t>(i)]] - key[want[static_cast<size_t>(lo)]] < 0) std::swap(want[static_cast<size_t>(++last)], want[static_cast<size_t>(i)]);
+            }
+            std::swap(want[static_cast<size_t>(lo)], want[static_cast<size_t>(last)]);
+            sort(lo, last - 1);
+            sort(last + 1, hi);
+        };
+        sort(0, static_cast<int>(want.size()) - 1);
+        std::vector<size_t> got;
+        for (const auto& q : projectParticles(many, 1280, 720, 256)) got.push_back(static_cast<size_t>(q.u0));
+        CHECK_EQ(got == want, true);
+    }
+}
+
+// Smooth motion of the particles (ParticleEffect::foresee), over every effect there is, with made-up floats and many
+// seeds: the copy's next update is the one the effect then makes, the effect goes on as one that was never copied, a
+// record that is not held stays between its two places and one that jumps is held.
+void testParticlesAhead() {
+    using namespace nyan::cs2;
+    struct Case {
+        const char* name;
+        int32_t count;
+        std::vector<float> f;
+        bool script = false;
+    };
+    const std::vector<Case> cases = {
+        {"matrix_rain", 60, {640, 360, 100, 100, 6, 4, 900, 500, 20, 30, 0, 1, 1}},
+        {"sakura", 60, {6, 60, 90, 200, 1}},
+        {"em_note", 6, {2, 600, 200, 0, 80, 20, 30, 20}},
+        {"em_sweat", 3, {600, 200, 80, 10, 30}},
+        {"em_question", 1, {600, 200, 0, 80}},
+        {"em_question_a", 1, {600, 200, 1, 80}},
+        {"em_double", 2, {600, 200, 0, 80, 10, 40, 50}},
+        {"em_angry", 1, {600, 200, 80}},
+        {"em_notice", 3, {600, 200, 0, 80}},
+        {"em_oko", 1, {600, 200, 80, 10, 40, 20}},
+        {"em_common", 1, {600, 200, 0, 80, 12, 8}},
+        {"em_dis", 2, {600, 200, 0, 80, 12, 8, 0, 6}},
+        {"em_suprise", 2, {600, 200, 1, 80, 10, 20}},
+        {"em_sigh", 1, {600, 200, 0, 80, 10, 30}},
+        {"em_down", 3, {600, 200, 80, 10, 20, 15, 10}},
+        {"em_silent", 3, {600, 200, 0, 80, 12, 8}},
+        {"em_exclamation", 1, {600, 200, 0, 80}},
+        {"em_kyupin", 1, {600, 200, 0, 80}},
+        {"em_shy", 30, {60, 20, 30, 40, 80, 30, 200, 40, 15, 20, 15, 500, 300, 700, 320, 50, 2}},
+        {"asease", 3, {600, 200, 80, 90, 60, 12, 8}},
+        {"ohanaburst", 40, {640, 360, 80, 300, 200, 30, 40}},
+        {"kirakira", 40, {500, 300, 60, 90, 40, 5, 10, 15}},
+        {"warukira", 40, {500, 300, 60, 90, 40, 5, 10, 15}},
+        {"concent", 40, {10, 50, 15, 640, 360, 1500, 900}},
+        {"digi", 60, {640, 730, 640, -50, 42, 50, 50, 100, 50, 250, 5, 20, 200, 1}},
+        {"digiring", 60, {640, 700, 600, 60, 200, 0, 0, 90, 30, 0, 20, 160, 30, 90, 1}},
+        {"dark_tri", 36, {640, 250, 550, 425, 730, 425, 20, 40, 50}},
+        {"wc_dark", 30, {570, 220, 20, 40, 50}},
+        {"filmnoise", 8, {}},
+        {"wc_filmnoise", 8, {}},
+        {"energy", 40, {-40, 390, 640, 780, 90, 30, 600, 120, 1, 20, 30}},
+        {"steam", 50, {120, 80, 80, 90, 100, 70, 60, 50, 40, 10, 60, 0, 720, 1250, 720, 55, 1, 1}},
+        {"wc_steam", 50, {30, 60, 60, 80, 100, 50, 200, 50, 40, 260, 180, 0, 570, 1050, 640, 50, 1, 0, 1, 1}},
+        {"dash", 60, {1, 100, 40, -90, 1280, 360, 50}},
+        {"rising4", 50, {580, 500, 0, 40, 0, 0, 580, -40, 0}},
+        {"rising3", 50, {580, 500, 0, 40, 30, 40, 580, -40, 0}},
+        {"ring", 20, {5, 640, 360, 1, 500, 5, 10, 25}},
+        {"wc_aoi", 20, {5, 640, 360, 1, 500, 5, 10, 25}},
+        {"hadou", 20, {5, 640, 360, 1, 500, 5, 200, 10, 25, 5}},
+        {"wc_hadou", 20, {5, 640, 360, 1, 500, 5, 200, 10, 25, 5}},
+        {"wc_mirror", 40, {640, 360, 90, 30, 2, 1, 400, 40, 100, 120, 30, 10, 30, 1}},
+        {"wc_prism", 40, {640, 360, 90, 30, 2, 1, 400, 40, 100, 120, 30, 10, 30, 1}},
+        {"paper", 60, {1, 90, 10, 50, 1, 1, 1}},
+        {"wc_paper", 60, {1, 90, 10, 50, 1, 1, 1}},
+        {"wc_slash", 60, {1200, 920, 1000, 640, 300, 0, -1000, 720, -1000, 110, 60, 0, 50, 130, 200, 1}},
+        {"rubble", 60, {1080, 230, 0, 280, 510, 1000, 10, 120, 50}},
+        {"wc_thunder", 8, {4, 400, 360, 150, 1, 10, 20}},
+        {"protect", 52, {390, 360, 170, 430, 400}},
+        {"star", 42, {100, 200, 900, 600, 80, 60, 90, 4}},
+        {"o_150102", 237, {210, 560, 900, -800, 15, 40}},
+        {"exprode", 50, {640, 300, 100, 50, 5, 20, 15}},
+        {"cmnptcl", 40, {3, 0}},
+        {"radiate", 60, {10, 10, 700, 50, 10, 100, 1500}},
+        {"rain", 60, {20, 10, 5, 10, 60, 5, 0}},
+        {"spark2", 60, {1920, -900, 200, 100, 32, 120, 20, 30, 40, 300, 10, 1, -550, 60, 60, 0, 1, 5, 10}},
+        {"s_040101", 60, {1, 834, 388, 795, 521, 731, 709, 834, 385, 795, 521, 731, 709, 5, 6, 5, 5, 30, 12, 0}},
+        {"wc_roundz", 60, {640, 1600, 1600}},
+        {"wc_roundy", 60, {640, 1010, 1200}},
+        {"swordspark", 60, {640, 360, 15, 18, 1, 1, 10, 80, 110}},
+        {"s_arrow", 60, {30, 0, 360, 1600, 360, 60, 48}},
+        {"p_fall2", 40, {67, 60, 5}, true},
+        {"burst03", 40, {340, 60, 10, 50, 95, 1, 2, 200, 360, 360}, true},
+        {"wind2", 40, {10, 30, 5}, true},
+        {"snow", 40, {-1500, 300, 10, 40, 5, 20, 40, 80, 20, 300, 100, 60, 1}, true},
+        {"rain", 40, {-850, -50, 0, 0, 0, 0, 600, 900, -30, 300, 100, 60, 1}, true},
+        {"spark", 40, {0, 300, 60, 90}, true},
+        {"flame2", 40, {40, 640, 760, 20, 60, 1000, 20, 60, 10, 30, 40, 500, 0, 1}, true},
+    };
+    const std::string plist = R"(<plist version="1.0"><dict>
+<key>angle</key><real>80</real><key>angleVariance</key><real>120</real><key>blendFuncDestination</key><integer>1</integer>
+<key>blendFuncSource</key><integer>770</integer><key>duration</key><real>-1</real><key>emitterType</key><real>0</real>
+<key>finishColorAlpha</key><real>0</real><key>finishColorBlue</key><real>0.25</real><key>finishColorGreen</key><real>0.5</real>
+<key>finishColorRed</key><real>1</real><key>finishParticleSize</key><real>20</real><key>gravityx</key><real>30</real>
+<key>gravityy</key><real>-60</real><key>maxParticles</key><real>90</real><key>particleLifespan</key><real>0.5</real>
+<key>particleLifespanVariance</key><real>0.3</real><key>rotationStart</key><real>0</real><key>sourcePositionx</key><real>640</real>
+<key>sourcePositiony</key><real>360</real><key>speed</key><real>200</real><key>speedVariance</key><real>100</real>
+<key>startColorAlpha</key><real>1</real><key>startColorBlue</key><real>0.9</real><key>startColorGreen</key><real>0.5</real>
+<key>startColorRed</key><real>1</real><key>startParticleSize</key><real>60</real><key>startColorVarianceRed</key><real>0.3</real>
+</dict></plist>)";
+    const auto bits = [](float a, float b) { return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b); };
+    const auto like = [&](const ParticleRecord& a, const ParticleRecord& b) {
+        for (size_t k = 0; k < 4; ++k) {
+            const auto &x = a.v[k], &y = b.v[k];
+            if (!bits(x.x, y.x) || !bits(x.y, y.y) || !bits(x.z, y.z) || !bits(x.u, y.u) || !bits(x.v, y.v)) return false;
+            if (x.alpha != y.alpha || x.r != y.r || x.g != y.g || x.b != y.b) return false;
+        }
+        for (size_t k = 0; k < 3; ++k) {
+            if (!bits(a.pivot[k], b.pivot[k]) || !bits(a.pos[k], b.pos[k]) || !bits(a.rot[k], b.rot[k]) || !bits(a.scale[k], b.scale[k])) return false;
+        }
+        return a.draw == b.draw && a.cut == b.cut;
+    };
+    const auto alike = [&](const ParticleEffect& a, const ParticleEffect& b) {
+        return a.blend() == b.blend() && std::equal(a.records().begin(), a.records().end(), b.records().begin(), b.records().end(), like);
+    };
+    const auto same = [&](const std::vector<ParticleQuad>& a, const std::vector<ParticleQuad>& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const ParticleQuad& x, const ParticleQuad& y) {
+            for (size_t k = 0; k < 4; ++k) {
+                if (!bits(x.c[k][0], y.c[k][0]) || !bits(x.c[k][1], y.c[k][1]) || x.alpha[k] != y.alpha[k] || x.rgb[k] != y.rgb[k]) return false;
+            }
+            return bits(x.u0, y.u0) && bits(x.v0, y.v0) && bits(x.u1, y.u1) && bits(x.v1, y.v1);
+        });
+    };
+    const bool print = std::getenv("NYAN_PARTICLES_AHEAD") != nullptr;
+    const int seeds = print ? 24 : 5;
+    for (const Case& c : cases) {
+        CHECK_EQ(c.script ? ParticleEffect::knownScript(c.name) : ParticleEffect::known(c.name), true);
+        int unlike = 0, touched = 0, outside = 0, whole = 0, astray = 0, streaks = 0;
+        uint64_t moves = 0, held = 0, between = 0;
+        for (int seed = 1; seed <= seeds; ++seed) {
+            std::mt19937 dice(static_cast<uint32_t>(seed) * 977);
+            ParticleParams p;
+            p.count = c.count, p.texW = 64, p.texH = 64, p.planePos = {640, 360};
+            p.readFile = [&](const std::string&) { return plist; };
+            for (size_t i = 0; i < c.f.size(); ++i) p.f[i] = c.f[i];
+            const auto vary = [&](std::array<float, 32>& f) {
+                for (size_t i = 0; i < c.f.size(); ++i) f[i] = std::round(c.f[i] * (0.5f + static_cast<float>(dice() % 100) / 100));
+            };
+            if (seed > 1 && std::string_view(c.name) != "cmnptcl") vary(p.f);
+            // Two layers of it, the second on the first's globals, and two that are never looked ahead of.
+            std::vector<std::unique_ptr<ParticleEffect>> e, plain;
+            for (auto* v : {&e, &plain}) {
+                for (uint32_t k = 0; k < 2; ++k) {
+                    v->push_back(c.script ? ParticleEffect::createScript(c.name, p, static_cast<uint32_t>(seed) + k)
+                                          : ParticleEffect::create(c.name, p, static_cast<uint32_t>(seed) + k, k ? (*v)[0]->globals() : nullptr));
+                }
+            }
+            std::array<float, 2> plane{640, 360};
+            std::vector<std::vector<std::array<float, 3>>> steps(2);
+            for (uint64_t f = 0; f < 240; ++f) {
+                plane = {640 + 2 * static_cast<float>(f % 50), 360 - static_cast<float>(f % 30)};
+                ParticleEffect::GlobalsAhead globals;
+                std::vector<bool> twin;
+                const bool leaps = f % 41 == 40;
+                for (size_t k = 0; k < 2; ++k) {
+                    ParticleEffect& x = *e[k];
+                    const auto frame = projectParticles(x, 1280, 720, 256);
+                    const ParticleAhead& way = x.foresee(f, plane, leaps, globals);
+                    touched += !alike(x, *plain[k]) || !same(frame, projectParticles(x, 1280, 720, 256));
+                    whole += !same(frame, projectParticles(x, 1280, 720, 256, &way, 0));
+                    CHECK_EQ(x.ahead(f) == &way && !x.ahead(f + 1), true);
+                    moves += way.moves;
+                    const auto &from = x.records(), &to = way.next->records();
+                    // The quads come in the order of the frame's own, those not drawn left out: its record by a mark in one.
+                    const auto end = projectParticles(x, 1280, 720, 256, &way, 1);
+                    const auto far = projectParticles(*way.next, 1280, 720, 256);
+                    if (!way.moves) whole += !same(frame, projectParticles(x, 1280, 720, 256, &way, 0.5f));
+                    size_t loose = 0;
+                    for (size_t i = 0; i < from.size(); ++i) {
+                        held += way.hold[i], between += !way.hold[i], loose += !way.hold[i];
+                        if (way.hold[i]) continue;
+                        outside += from[i].draw == 0 || to[i].draw == 0 || from[i].cut != to[i].cut;
+                        // One that is not marked goes on as it went: a lone long step among short ones is a jump.
+                        if (steps[k].size() == from.size()) {
+                            const auto& was = steps[k][i];
+                            const std::array<float, 3> by{to[i].pos[0] - from[i].pos[0], to[i].pos[1] - from[i].pos[1], to[i].pos[2] - from[i].pos[2]};
+                            const float now = std::hypot(by[0], by[1], by[2]), last = std::hypot(was[0], was[1], was[2]);
+                            if (was[0] != 1e9f && now > 120 && now > 6 * (last + 5)) {
+                                ++streaks;
+                                if (print) std::printf("  %s seed %d frame %d record %zu: %g after %g\n", c.name, seed, static_cast<int>(f), i,
+                                                       static_cast<double>(now), static_cast<double>(last));
+                            }
+                        }
+                    }
+                    steps[k].assign(from.size(), {1e9f, 0, 0});
+                    for (size_t i = 0; i < from.size(); ++i) {
+                        if (!way.hold[i]) steps[k][i] = {to[i].pos[0] - from[i].pos[0], to[i].pos[1] - from[i].pos[1], to[i].pos[2] - from[i].pos[2]};
+                    }
+                    CHECK_EQ(end.size(), frame.size());
+                    // All the way there is the next update's own quad (its corners; the turns that go the short way
+                    // end at the same one).
+                    size_t there = 0;
+                    if (f % 8 == 0 && way.moves) {
+                        std::vector<bool> used(far.size());
+                        for (size_t q = 0; q < end.size(); ++q) {
+                            for (size_t r = 0; r < far.size(); ++r) {
+                                bool on = !used[r];
+                                for (size_t n = 0; n < 4 && on; ++n) {
+                                    for (size_t a = 0; a < 2; ++a) on = on && std::fabs(end[q].c[n][a] - far[r].c[n][a]) <= 0.02f + 1e-4f * std::fabs(far[r].c[n][a]);
+                                }
+                                if (!on) continue;
+                                used[r] = true, ++there;
+                                break;
+                            }
+                        }
+                        astray += there + (x.mixing().stillTurn >= 0) < loose;  // (a turn that waits)
+                    }
+                    std::vector<std::vector<ParticleQuad>> parts;
+                    for (const float t : {0.25f, 0.5f, 0.75f, 0.999f}) parts.push_back(projectParticles(x, 1280, 720, 256, &way, t));
+                    for (size_t q = 0; q < frame.size(); ++q) {
+                        const auto middle = [](const ParticleQuad& s) {
+                            return std::array<float, 2>{(s.c[0][0] + s.c[1][0] + s.c[2][0] + s.c[3][0]) / 4, (s.c[0][1] + s.c[1][1] + s.c[2][1] + s.c[3][1]) / 4};
+                        };
+                        const auto wide = [&](const ParticleQuad& s) {
+                            float most = 0;
+                            for (const auto& corner : s.c) most = std::max(most, std::hypot(corner[0] - middle(s)[0], corner[1] - middle(s)[1]));
+                            return most;
+                        };
+                        const auto a = middle(frame[q]), b = middle(end[q]);
+                        // (The middle of a quad that turns toward the eye moves by a little of its size.)
+                        const float room = 0.05f + 0.35f * std::max(wide(frame[q]), wide(end[q]));
+                        for (const auto& part : parts) {
+                            const auto m = middle(part[q]);
+                            for (size_t n = 0; n < 2; ++n) {
+                                if (!std::isfinite(a[n]) || !std::isfinite(b[n])) continue;
+                                const bool in = m[n] >= std::min(a[n], b[n]) - room && m[n] <= std::max(a[n], b[n]) + room;
+                                outside += !in;
+                                if (!in && print) std::printf("  %s seed %d frame %d quad %zu: %g not in %g..%g\n", c.name, seed, static_cast<int>(f), q,
+                                                              static_cast<double>(m[n]), static_cast<double>(a[n]), static_cast<double>(b[n]));
+                            }
+                        }
+                    }
+                }
+                for (size_t k = 0; k < 2; ++k) {
+                    for (auto* v : {&e, &plain}) {
+                        (*v)[k]->setPlanePos(plane[0], plane[1]);
+                        (*v)[k]->advance(1);
+                    }
+                    unlike += !alike(*e[k], *e[k]->ahead(f)->next);
+                    touched += !alike(*e[k], *plain[k]);
+                }
+                if (f % 60 == 59 && std::string_view(c.name) != "cmnptcl") {
+                    // New floats from a line: the frame it runs in is held, the next goes on.
+                    auto g = p.f;
+                    vary(g);
+                    g[0] = p.f[0] + 1 + static_cast<float>(f);
+                    for (auto* v : {&e, &plain}) (*v)[0]->setFloats(g);
+                    ParticleEffect::GlobalsAhead none;
+                    CHECK_EQ(e[0]->foresee(f + 1, plane, false, none).moves, false);
+                }
+            }
+        }
+        if (print || unlike || touched || outside || whole || astray || streaks)
+            std::printf("%-15s%s unlike %d touched %d outside %d whole %d astray %d streaks %d; moves %llu held %llu between %llu\n", c.name, c.script ? "*" : " ",
+                        unlike, touched, outside, whole, astray, streaks, static_cast<unsigned long long>(moves), static_cast<unsigned long long>(held),
+                        static_cast<unsigned long long>(between));
+        CHECK_EQ(unlike, 0);
+        CHECK_EQ(touched, 0);
+        CHECK_EQ(outside, 0);
+        CHECK_EQ(whole, 0);
+        CHECK_EQ(astray, 0);
+        CHECK_EQ(streaks, 0);
+        CHECK_EQ(moves > 0, std::string_view(c.name).find("filmnoise") == std::string_view::npos);  // (it only flickers)
+    }
 }
 
 void testDarkTri() {
@@ -8173,6 +8468,7 @@ int main() {
     testImageMode();
     testKcsNativeCalls();
     testParticleOrder();
+    testParticlesAhead();
     testVCodeSeed();
     testBlowfish();
     testKifNameCipher();
