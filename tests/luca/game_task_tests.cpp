@@ -14,6 +14,7 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 
 #include "nyan/luca/texture_store.hpp"
+#include "nyan/luca/tasks/text_sample.hpp"
 
 namespace luca_tests {
 
@@ -155,6 +156,14 @@ void popupTest() {
     play.press(Key::Left);
     CHECK(play.until([&] { return !play.open(*task); }, 5) && play.messageShown());
     CHECK(play.noFaults("Popup"));
+}
+
+// The options' sample stands one pixel below the middle of its window in all but Kanon.exe: 0x14004b315 there, AIR.exe
+// 0x14004b569.
+void textSampleTest() {
+    CHECK_EQ(textSampleRulesFor(LucaGame::Kanon).textDown, 0);
+    for (const LucaGame which : {LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air}) CHECK_EQ(textSampleRulesFor(which).textDown, 1);
+    CHECK_EQ(textSampleRulesFor(LucaGame::Air).insetX, 15);
 }
 
 // The key that goes back by itself ends that, too, and is used up by it: LITBUS_WIN32.exe 0x507970, 0x5089c0 on; Kanon.exe
@@ -396,6 +405,7 @@ void gameTaskTests() {
     if (std::find(madeGames.begin(), madeGames.end(), LucaGame::LittleBusters) != madeGames.end()) {
         infoSelectTest();
         popupTest();
+        textSampleTest();
         for (const LucaGame which : {LucaGame::LittleBusters, LucaGame::Kanon}) rewindSwitchTest(which);
         goBackFromLogTest();
         pictureLeavesTest();

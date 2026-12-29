@@ -23,7 +23,7 @@ struct TextSampleRules {
     int radius = 4;                 // of the plain window. 0x140583ac8
     bool windowInset = false;       // the window's picture begins at the inset, not at the background's corner
     bool ownCorners = false;        // the plain window has all four colours of the message window's; else the first and the second
-    int textDown = 0;
+    int textDown = 0;               // below the middle of the window. 1 in all but Kanon.exe (0x14004b315)
     int readTextsOff = 0;           // Options::readTexts with this value: the text has no colour of its own
 };
 TextSampleRules textSampleRulesFor(LucaGame game);
