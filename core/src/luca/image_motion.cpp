@@ -1161,7 +1161,7 @@ void ShakeList::set(std::vector<Key> keys, bool loop, float motor) {
     if (keys.empty()) return;
     if (rumble) {
         if (vibration != 0.0f) rumble->stop();
-        vibration = rumble->noShakes ? 0.0f : motor;
+        vibration = rumble->noShakeLists ? 0.0f : motor;
         if (vibration != 0.0f) {
             int all = 0;
             for (const Key& key : keys) all += key.frames;

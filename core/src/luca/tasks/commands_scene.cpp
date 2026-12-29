@@ -2082,7 +2082,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
         return true;
     }
     case 65: {  // SHAKELIST
-        if (rules_.shakeListNotWhenSkipping && s.maySkipScene()) return true;
+        if (rules_.shakeListNotWhenSkipping && s.maySkipScene(false)) return true;
         const int group = in.s8(), index = in.s8(), on = in.i16(), list = in.i16(), vibration = in.i16();
         shakeList(c, group, index, on != 0, list, vibration);
         return true;

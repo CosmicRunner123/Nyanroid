@@ -41,6 +41,8 @@ public:
     // The text runs on quickly or a finger skips: a shake that begins now has no vibration (0x140095210, 0x1402a5cd0; in
     // 0x140154070).
     bool noShakes = false;
+    // The same for a list of shakes: AIR.exe asks something else there, see ScriptRules::shakeListNotWhenSkipping.
+    bool noShakeLists = false;
 
     // Kanon.exe 0x140286cb0, CARTAGRA.exe 0x1402e9db0, LUNARiA.exe 0x140276820, AIR.exe 0x140287550. delay: only
     // CARTAGRA.exe. keepSame: one that runs with as many loops goes on (not CARTAGRA.exe).
