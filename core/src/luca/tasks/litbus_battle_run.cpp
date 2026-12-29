@@ -62,12 +62,13 @@ std::u16string filled(std::u16string form, const std::u16string& first, const st
 
 }  // namespace
 
-bool LitbusBattle::nextPressed() const { return engine_.input->keys.isPressed(bits(Key::Right, Key::WheelDown)) || goOnPressed(); }
+// 0x573c91: the keys 0x4000 and, above, 0x40000 are asked for themselves, whatever the settings gave them.
+bool LitbusBattle::nextPressed() const { return engine_.input->keys.isPressed(bits(Key::Cancel, Key::X)) || goOnPressed(); }
 
 bool LitbusBattle::nextPressedWithWhole() const { return goOnPressed() || engine_.input->keys.isPressed(Action::NextWholeMessage); }
 
 void LitbusBattle::hideMark() {
-    if (mark_->visible) mark_->leavesAtEnd ? mark_->drop() : mark_->init();
+    if (mark_->visible) mark_->leavesAtEnd ? mark_->drop() : mark_->hide();  // 0x458710: its picture stays
 }
 
 void LitbusBattle::hideDescriptions() {
@@ -210,7 +211,7 @@ bool LitbusBattle::onContinue() {
         case kGauge: gaugeOne(); break;
         case kVictory: {
             const int64_t since = clock() - victorySince_;
-            const float x = since < 40 ? std::fabs(std::sin(static_cast<float>(since) * 3.141593f / 80.0f)) * 800.0f - 800.0f : 0.0f;
+            const float x = since < 40 ? std::fabs(static_cast<float>(std::sin(static_cast<double>(static_cast<float>(since) * 3.14159274f / 80.0f)))) * 800.0f - 800.0f : 0.0f;
             victoryWord_->place[2].x.put(x);
             if (!victoryRuns()) idle();
             break;
@@ -223,8 +224,9 @@ bool LitbusBattle::onContinue() {
 
 // ---- 10 to 12: the drums
 
+// 0x572d23, 0x572ff6: what the mark says already stays.
 void LitbusBattle::nextWholeMode() {
-    script().setRunMode(engine_.input->keys.isPressed(Action::NextWholeMessage) ? RunMarks::kNextWhole : RunMarks::kNone);
+    if (engine_.input->keys.isPressed(Action::NextWholeMessage)) script().setRunMode(RunMarks::kNextWhole);
 }
 
 void LitbusBattle::drumsRun() {
@@ -251,16 +253,15 @@ void LitbusBattle::drumsRun() {
 void LitbusBattle::drumsStop() {
     engine_.messageWin().runsDuring[1] = true;
     nextWholeMode();
-    const int frames = frameStep();
-    const int step = hurried() ? frames * 4 : frames;
+    const int step = hurried() ? frameStep() * 4 : frameStep();  // 0x57301e: of the waits and the braking as well
     reveal_.step(engine_.clock->units());
     for (size_t s = 0; s < 2; ++s) {
         if (drumSpeed_[s] == 0.0f || variable(kVarDrumCount + static_cast<int>(s)) == 0) {
             drumSpeed_[s] = 0.0f;
             continue;
         }
-        drumWaits_[s] -= frames;
-        if (drumWaits_[s] < 0) drumSpeed_[s] = battle_drum::slower(drumSpeed_[s], frames);
+        drumWaits_[s] -= step;
+        if (drumWaits_[s] < 0) drumSpeed_[s] = battle_drum::slower(drumSpeed_[s], step);
     }
     for (int side = 0; side < 2; ++side) {
         const size_t s = static_cast<size_t>(side);
@@ -287,6 +288,7 @@ void LitbusBattle::drumsStop() {
         }
     }
     ++state_;
+    script().startReadingAheadIn(script().context(), false);  // 0x4c1510(0): the main script's again
     drumsTurn_ = false;
     drumsLeft_ = -3000;
     showAs(*mark_, 0, 0, 0);
@@ -327,6 +329,9 @@ void LitbusBattle::thingChosen(int side, int step) {
     own.variables.callDepth = 0;
     own.write(0x4e2b, side);
     own.write(0x4e2c, person);
+    // Its files are asked for before those of the main script (0x4c1640, 0x4c16d0).
+    script().startReadingAheadIn(own, false);
+    script().readAheadSome();
     if (thing >= 0 && thing <= 0x7f) {
         for (int l = 0; l < 2; ++l) {
             Text& text = descriptionText(side, l);
@@ -369,7 +374,7 @@ bool LitbusBattle::playerGoesOn() {
         marks.autoMode = 0;
         return false;
     }
-    if (engine_.input->keys.isPressed(bits(Key::Right, Key::WheelDown))) script().setRunMode(RunMarks::kNextWhole);
+    if (engine_.input->keys.isPressed(bits(Key::Cancel, Key::X))) script().setRunMode(RunMarks::kNextWhole);
     return true;
 }
 
@@ -487,7 +492,7 @@ void LitbusBattle::givenUp() {
 
 void LitbusBattle::countOne() {
     if (countLeft_ <= 0) {
-        if (countArrow_->visible) countArrow_->leavesAtEnd ? countArrow_->drop() : countArrow_->init();
+        if (countArrow_->visible) countArrow_->leavesAtEnd ? countArrow_->drop() : countArrow_->hide();
         idle();
         return;
     }
@@ -500,7 +505,7 @@ void LitbusBattle::countOne() {
         value += countSign_;
     }
     setVariable(number, std::max(value, 0));
-    countArrow_->place[2].y.put(std::sin(static_cast<float>(milliseconds() - countSince_) * 3.141593f / 250.0f) * -8.0f);
+    countArrow_->place[2].y.put(static_cast<float>(std::sin(static_cast<double>(static_cast<float>(milliseconds() - countSince_) * 3.14159274f / 250.0f))) * -8.0f);
     --countLeft_;
 }
 

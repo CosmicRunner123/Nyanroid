@@ -80,6 +80,14 @@ void LitbusRankWindow::filesOf(int mode, Context& c, FileList& files) const {
 
 void LitbusRankWindow::listFiles(FileList& files) { filesOf(mode_, script().context(), files); }
 
+// What the fighters are is asked of the walk's own variables, not of the script's: a battle ahead has others.
+void LitbusRankWindow::scriptCommand(ScriptVm& walker) {
+    Context& c = *walker.asContext();
+    FileList list;
+    filesOf(c.operands().i16(), c, list);
+    askAhead(list);
+}
+
 void LitbusRankWindow::startFromScript(ScriptVm& vm) { startWithMode(vm.asContext()->operands().i16()); }
 
 int LitbusRankWindow::frames() const { return jumping() || engine_.motion.restoring ? 0 : 18; }
@@ -246,7 +254,7 @@ void LitbusRankWindow::refresh() {
             shows(side, true);
         } else if (!windows_[s]->leaving) {
             windows_[s]->drop();
-            if (plates_[s]->visible) plates_[s]->leavesAtEnd ? plates_[s]->drop() : plates_[s]->init();
+            if (plates_[s]->visible) plates_[s]->leavesAtEnd ? plates_[s]->drop() : plates_[s]->hide();
         }
     }
 }
@@ -319,6 +327,14 @@ void LitbusBattleVs::filesOf(Context& c, FileList& files) const {
 }
 
 void LitbusBattleVs::listFiles(FileList& files) { filesOf(script().context(), files); }
+
+void LitbusBattleVs::scriptCommand(ScriptVm& walker) {
+    Context& c = *walker.asContext();
+    c.operands().i16();  // (0x57981b reads it and does nothing with it)
+    FileList list;
+    filesOf(c, list);
+    askAhead(list);
+}
 
 // Two numbers; the first one is not used.
 void LitbusBattleVs::startFromScript(ScriptVm& vm) {
@@ -500,7 +516,7 @@ bool LitbusBattleVs::onOpen() {
 
 bool LitbusBattleVs::onContinue() {
     if (state_ == 0) {
-        if (goOnPressed() || engine_.input->keys.isPressed(bits(Key::Right, Key::WheelDown)) || hurried()) holds_ = 0;
+        if (goOnPressed() || engine_.input->keys.isPressed(bits(Key::Cancel, Key::X)) || hurried()) holds_ = 0;
         if (holds_ != 0) {
             --holds_;
             return true;
@@ -545,7 +561,10 @@ constexpr int kFirstOfRanks = 0x75d5, kSheetOfRanks = 0x75de;
 }  // namespace
 
 LitbusBattleRanking::LitbusBattleRanking(Engine& engine)
-    : LitbusEffect(engine), list_(engine), badges_(engine), titles_{Text(engine), Text(engine)} {}
+    : LitbusEffect(engine), list_(engine), badges_(engine), titles_{Text(engine), Text(engine)} {
+    stepsItself(black_);
+    black_.skips = true;  // 0x577050
+}
 
 int LitbusBattleRanking::personAt(int place) const {
     for (int person = 0; person < kPersons; ++person)
@@ -637,12 +656,11 @@ void LitbusBattleRanking::main() {
     makeTitles();
     shows_ = true;
     int y = 77;
-    for (int place = 0; place < count_; ++place) {
+    for (int place = 0; place < std::max(count_, 3); ++place) {  // the three large ones always come (0x5780b9)
         ImageRef& row = *rows_[static_cast<size_t>(place)];
         ImageRef& from = *plates_[place < 3 ? 0 : 1];
         row.refer(from);
         row.setSource(0, from.sourceY, from.sourceWidth, from.sourceHeight);
-        row.smooth = 1;
         showAs(row, 30, 0, 0);
         row.setPlace(0, engine_.height + y);
         slideY(row, y, 45);
@@ -709,7 +727,7 @@ void LitbusBattleRanking::drawRow(int place) {
             const int a = variable(kVarPlace + first_), b = variable(kVarPlace + second_);
             if (a != b) mark = (a < b) == (person == second_) ? 1 : 0;
         }
-        const float turn = static_cast<float>(milliseconds() + 1000) * 3.141593f / 1000.0f;
+        const float turn = static_cast<float>(milliseconds() + 1000) * 3.14159274f / 1000.0f;
         const int white = 128 - static_cast<int>(static_cast<float>(std::cos(static_cast<double>(turn))) * -127.0f);
         row.params.color2 = white == 0 ? 0 : static_cast<uint32_t>(std::min(white, 255)) << 24 | 0xffffff;
     }
@@ -747,8 +765,8 @@ void LitbusBattleRanking::drawRow(int place) {
     }
     Image& badge = *badge_[kind];
     cutTo(badge, cutAt(exe, large ? 0x8042b8 : 0x804188, person));
-    // The whole width of its sheet, whatever the table says.
-    badge.sourceWidth = badge.width = static_cast<float>(badge.canvasWidth());
+    // The whole width of what its sheet shows (+0x46c), whatever the table says: 0x578bfe, 0x578e5e.
+    badge.sourceWidth = badge.width = static_cast<float>(badge.ownWidth);
     badge.setPlace(badgeX, y + (large ? 36 : 2));
     badge.draw(alpha);
 }

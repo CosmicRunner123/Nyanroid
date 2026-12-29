@@ -102,7 +102,7 @@ void LitbusBattle::drawDrum(int side) {
         thing->prepare();
         for (const battle_drum::Line& line : battle_drum::lines(gone, next))
             thing->drawStrip(255, thing->drawX() + static_cast<float>(x + line.x), thing->drawY() + static_cast<float>(y + line.y), line.u, line.v,
-                             line.width, 1);
+                             std::max(line.width, 1), 1);  // a line of no width is one point (0x467cb5)
     };
     if (first >= battle_drum::kPlaces) return;
     strips(first, false);

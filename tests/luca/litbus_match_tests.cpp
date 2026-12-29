@@ -93,6 +93,8 @@ void match() {
     CHECK_EQ(LitbusMatch::heightOf(arc, 0, 0, 200), 0.0f);
     CHECK(std::abs(LitbusMatch::heightOf(arc, 100, 0, 200) - 100.0f) < 0.01f);
     CHECK(std::abs(LitbusMatch::heightOf(arc, 200, 0, 200)) < 0.01f);
+    // The exe's own pi (0x7bf930): what is left at the end is that float's own error.
+    CHECK_EQ(LitbusMatch::heightOf(arc, 200, 0, 200), static_cast<float>(std::sin(static_cast<double>(3.14159274f))) * 100.0f);
 
     const auto flight = LitbusMatch::flightOf(0, 200, 100, 10);
     CHECK_EQ(flight.windowX, 333);

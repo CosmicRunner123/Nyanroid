@@ -855,6 +855,19 @@ void Script::startReadingAhead(bool forgetRequests) {
     rewindRequest = 0;
 }
 
+void Script::startReadingAheadIn(const Context& from, bool forgetRequests) {
+    readAheadRestarted = true;
+    if (forgetRequests) engine_.loader->cancel();
+    readAhead = from;
+    readAhead.notAtEnd = readAhead.started = true;
+    readAhead.voicesToPass = mayShorten() ? 0 : 3;
+    readAhead.choice.passed = 0;
+    readAhead.choice.lastPassed = {-1, -1, -1};
+    readAheadIsNew = true;
+    readAheadHeld = false;
+    rewindRequest = 0;
+}
+
 // ---- the screen from the records: Kanon.exe 0x1401fbe30, first part -------------------------------------------------------
 // (CARTAGRA.exe 0x140260ce0, LUNARiA.exe 0x1401f8f90, AIR.exe 0x140201bb0.) The second part is script_show2.cpp; the header
 // says where the cut is. Read in Kanon.exe and compared with the other three (tasks-script-state.md, section 6). Not checked in

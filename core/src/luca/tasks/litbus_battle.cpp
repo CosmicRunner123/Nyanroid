@@ -54,6 +54,8 @@ LitbusBattle::LitbusBattle(Engine& engine)
     usesPhases = true;
     rule(TaskRule::NoRewinding) = true;
     scene_.smooth = front_.smooth = 0;  // 0x56fdea, 0x56fdf4
+    stepsItself(black_), stepsItself(white_);  // parts of the task: what it asks in its turn is what was drawn last
+    black_.skips = white_.skips = true;        // 0x56b1e2, 0x56b1fd
 }
 
 std::u16string LitbusBattle::wide(uint32_t address) const { return utf8ToUtf16(engine_.exe->wideString(address)); }
@@ -422,7 +424,7 @@ void LitbusBattle::placePictures() {
         const size_t s = static_cast<size_t>(side);
         const int thing = variable(kVarThing + side);
         if (thing >= 0) {
-            if (wideAt(kItemNames, thing * 2 + (english() ? 1 : 0)).empty() && things_[s]->visible) things_[s]->leavesAtEnd ? things_[s]->drop() : things_[s]->init();
+            if (wideAt(kItemNames, thing * 2 + (english() ? 1 : 0)).empty() && things_[s]->visible) things_[s]->leavesAtEnd ? things_[s]->drop() : things_[s]->hide();
             if (variable(kVarDrums) != 1) {
                 showThing(side, false);
                 for (int l = 0; l < 2; ++l) {
@@ -452,6 +454,7 @@ void LitbusBattle::showThing(int side, bool atOnce) {
 // In 0x571ef0 and 0x573b30: in the middle of the name plate above the drum.
 void LitbusBattle::placeName(int side, int language) {
     Text& text = nameText(side, language);
+    text.widest = text.width;  // in the middle of its box, not of itself (0x573b4c)
     const Image& plate = *drumPlates_[static_cast<size_t>(side)];
     text.y = static_cast<int>(plate.place[0].y.value()) - text.textHeight() / 2 + 30;
     text.x = static_cast<int>(plate.place[0].x.value()) + 4;
@@ -942,7 +945,7 @@ void LitbusBattle::lettersCome(int kind) {
         letter.move[0].delay = static_cast<float>(i * 4);
         letter.move[0].kind = 12;
         letter.followsSkipping = true;
-        letter.smooth = 1;
+        // (0x57ade3 sets +0x489, which 0x4547f0 works out anew before every draw.)
         x += static_cast<int>(letter.width);
     }
     lettersSince_ = clock();
@@ -958,7 +961,7 @@ void LitbusBattle::lettersRun() {
     };
     if (letterStep_ == 1) {
         const Keys& keys = engine_.input->keys;
-        if (keys.isPressed(bits(Key::Right, Key::WheelDown)) || goOnPressed() || hurried()) {
+        if (keys.isPressed(bits(Key::Cancel, Key::X)) || goOnPressed() || hurried()) {
             each([](Image& letter, int) {
                 letter.finishMove();
                 showAs(letter, 0, 0, 0);
@@ -1120,7 +1123,7 @@ void LitbusBattle::victoryBegins() {
     showAs(*victoryWord_, 0, 0, 0);
     victoryWord_->setPlaceMixed(-36, banner_->place[0].y.value() + 1.0f);
     slideX(*victoryWord_, 72, 240);
-    victoryWord_->smooth = 1;
+    // (0x56f4a0 sets its +0x489: 0x4547f0 works that out anew before every draw, so the word goes in whole pixels.)
     victoryWord_->place[2].x.put(-800.0f);
     const auto centred = [&](Image& image, int id) {
         take(image, id);
