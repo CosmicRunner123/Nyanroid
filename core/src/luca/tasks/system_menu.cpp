@@ -124,6 +124,8 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.greyAlpha = 0x50;
             rules.greyHints = true;
             rules.closeText = {0x1406e2dc8, 0x1406e2dd4, 0x1406e2ddc};
+            // Data: its table of functions has slot 20 (0x140378940, 141 bytes, as LUNARiA.exe's and AIR.exe's) and none for slot 17.
+            rules.keepsAfterScene = true;
             // Data: a scenario of the game sets this variable together with the one against saving.
             rules.noTitleVariable = EngineVar{26045};
             return rules;
@@ -147,6 +149,9 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.greyHints = true;
             rules.hintGround = 0xff9600e6;  // alpha, blue, green, red
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
+            // Data: its table has no slot 17 of its own, so not Kanon.exe's way; nor a slot 20, but a longer slot 18 (240 bytes, LUNARiA.exe's
+            // 139 and 141 for the two). guess: the end of the scene, as LUNARiA.exe.
+            rules.keepsAfterScene = true;
             return rules;
         case LucaGame::LittleBusters: return rules;  // its menu is a class of its own: tasks/early_system_menu.hpp
         default: break;
