@@ -27,6 +27,7 @@
 #include "nyan/cs2/cst_scene.hpp"
 #include "nyan/cs2/emote.hpp"
 #include "nyan/cs2/emote_player.hpp"
+#include "nyan/cs2/particle.hpp"
 #include "nyan/cs2/psb.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/save_data.hpp"
@@ -671,7 +672,8 @@ int cmdPlay(const std::string& dir, const std::string& scene, uint64_t maxFrames
 // step (a change of a single frame), rounding (one unit: the frames' whole numbers) or held; "ahead" is a picture
 // between that moves where the next frame does not. Transitions are counted as "transition.<kind>". The evenness is
 // the two halves of a smooth step, their difference over their sum. NYAN_CS2_MOTION_LOG=<part of a kind> prints each.
-// E-mote poses (ScenePlayer::foreseeEmotes) are counted apart, by PoseCount.
+// E-mote poses (ScenePlayer::foreseeEmotes) are counted apart, by PoseCount, and the particles
+// (ScenePlayer::foreseeParticles) by ParticleCount.
 struct MotionCount {
     using Values = std::array<float, 8>;  // x, y, opacity, scale x, y, turn, tilt x, y
     struct Seen {
@@ -986,6 +988,101 @@ struct PoseCount {
     }
 };
 
+// The particles' part of it, by effect (a script's name with a star): each shown layer's records as foreseen for
+// the next frame against what that frame has: exact, or not (cut: lines of the scene ran, or a click). Of the
+// layers' frames, those with a picture between; of the quads that are seen on the screen, those that go somewhere or
+// change, those held at a jump, and those that go further than a fifth of the screen in a frame.
+struct ParticleCount {
+    struct Was {
+        std::weak_ptr<ParticleEffect> effect;
+        std::vector<ParticleRecord> next;
+    };
+    struct Of {
+        uint64_t frames = 0, exact = 0, cut = 0, missed = 0, moving = 0, quads = 0, moved = 0, jumped = 0, far = 0;
+        std::map<std::string, uint64_t> scenes;
+    };
+    std::map<const ParticleEffect*, Was> was;
+    std::map<std::string, Of> of;
+    std::string wasScene;
+    uint64_t wasFrame = 0, wasId = 0;
+    size_t wasLine = 0;
+
+    static bool like(const ParticleRecord& a, const ParticleRecord& b) {
+        const auto look = [](const ParticleRecord& r) {
+            std::array<float, 32> v{};
+            std::array<uint32_t, 5> c{static_cast<uint32_t>(r.draw)};
+            for (size_t k = 0; k < 4; ++k) {
+                const auto& p = r.v[k];
+                const float at[5] = {p.x, p.y, p.z, p.u, p.v};
+                std::copy(at, at + 5, v.begin() + static_cast<std::ptrdiff_t>(5 * k));
+                c[1 + k] = static_cast<uint32_t>(p.alpha) << 24 | static_cast<uint32_t>(p.r) << 16 | static_cast<uint32_t>(p.g) << 8 | p.b;
+            }
+            for (size_t k = 0; k < 3; ++k) v[20 + k] = r.pivot[k], v[23 + k] = r.pos[k], v[26 + k] = r.rot[k], v[29 + k] = r.scale[k];
+            return std::pair(v, c);
+        };
+        const auto x = look(a), y = look(b);
+        return std::memcmp(x.first.data(), y.first.data(), sizeof x.first) == 0 && x.second == y.second;
+    }
+
+    // After each tick, before any click.
+    void frame(ScenePlayer& player, float w, float h) {
+        const uint64_t now = player.frame();
+        const bool on = wasScene == player.sceneName() && now == wasFrame + 1;
+        const bool lines = player.stage().transition.id != wasId || player.lineIndex() != wasLine;
+        player.foreseeParticles();
+        std::map<const ParticleEffect*, Was> seen;
+        for (const auto& [i, p] : player.stage().particles) {
+            const ParticleEffect* e = p.effect.get();
+            if (!e || p.alpha.value(now) <= 0) continue;
+            Of& o = of[p.plugin + (p.script ? "*" : "")];
+            ++o.frames;
+            if (const auto s = was.find(e); on && s != was.end() && s->second.effect.lock() == p.effect) {
+                const auto& next = s->second.next;
+                if (std::equal(next.begin(), next.end(), e->records().begin(), e->records().end(), like)) ++o.exact;
+                else ++(lines ? o.cut : o.missed);
+            }
+            const ParticleAhead* way = e->ahead(now);
+            if (!way) continue;
+            seen[e] = {p.effect, way->next->records()};
+            o.moving += way->moves;
+            const auto from = projectParticles(*e, w, h, 256), to = projectParticles(*e, w, h, 256, way, 1.0f);
+            uint64_t moved = 0;
+            for (size_t q = 0; q < from.size(); ++q) {
+                const auto &a = from[q], &b = to[q];
+                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, step = 0;
+                for (size_t k = 0; k < 4; ++k) {
+                    x0 = std::min(x0, a.c[k][0]), x1 = std::max(x1, a.c[k][0]), y0 = std::min(y0, a.c[k][1]), y1 = std::max(y1, a.c[k][1]);
+                    step = std::max(step, std::hypot(b.c[k][0] - a.c[k][0], b.c[k][1] - a.c[k][1]));
+                }
+                if (x1 <= 0 || y1 <= 0 || x0 >= w || y0 >= h || (a.alpha[0] | a.alpha[1] | a.alpha[2] | a.alpha[3]) == 0) continue;
+                ++o.quads;
+                moved += step > 0.01f || !std::equal(a.alpha, a.alpha + 4, b.alpha) || !std::equal(a.rgb, a.rgb + 4, b.rgb);
+                o.far += step > w / 5;
+            }
+            for (size_t r = 0; r < e->records().size(); ++r) {
+                const auto &a = e->records()[r], &b = way->next->records()[r];
+                o.jumped += a.cut != b.cut && a.draw != 0 && b.draw != 0 && a.v[0].alpha != 0 && b.v[0].alpha != 0;
+            }
+            o.moved += moved;
+            if (moved) o.scenes[player.sceneName()] += moved;
+        }
+        was = std::move(seen);
+        wasScene = player.sceneName(), wasFrame = now, wasId = player.stage().transition.id, wasLine = player.lineIndex();
+    }
+
+    void print() const {
+        const auto n = [](uint64_t v) { return static_cast<unsigned long long>(v); };
+        for (const auto& [name, o] : of) {
+            std::printf("== particles %-15s %llu layer frames: %llu as foreseen, %llu cut, %llu missed, %llu drawn between; of %llu quads %llu move, %llu far; %llu jumps\n",
+                        name.c_str(), n(o.frames), n(o.exact), n(o.cut), n(o.missed), n(o.moving), n(o.quads), n(o.moved), n(o.far), n(o.jumped));
+            std::vector<std::pair<uint64_t, std::string>> most;
+            for (const auto& [k, v] : o.scenes) most.push_back({v, k});
+            std::sort(most.rbegin(), most.rend());
+            for (size_t i = 0; i < most.size() && i < 3; ++i) std::printf("==   most of them: %s %llu\n", most[i].second.c_str(), n(most[i].first));
+        }
+    }
+};
+
 int cmdPlayAll(const std::string& dir) {
     // Through the game, so scenes see its configuration (vram.xml layout, language).
     Game game(std::make_unique<DirectoryGameFolder>(dir), nullptr);
@@ -1000,6 +1097,7 @@ int cmdPlayAll(const std::string& dir) {
     const bool countMotion = std::getenv("NYAN_CS2_MOTION") != nullptr;
     MotionCount motion;
     PoseCount poses;
+    ParticleCount particles;
     player.log = [&](const std::string& m) {
         if (playTrace) std::printf("[%7llu] %s\n", static_cast<unsigned long long>(player.frame()), m.c_str());
         if (atTrace && m.starts_with("at ")) std::printf("%s\n", m.c_str());
@@ -1024,7 +1122,10 @@ int cmdPlayAll(const std::string& dir) {
             while (player.state() != ScenePlayer::State::Ended && player.sceneName() == scene &&
                    player.frame() < limit) {
                 player.tick();
-                if (countMotion) poses.frame(player), motion.frame(player);
+                if (countMotion) {
+                    const auto [w, h] = game.screenSize();
+                    poses.frame(player), particles.frame(player, static_cast<float>(w), static_cast<float>(h)), motion.frame(player);
+                }
                 player.takeMedia();
                 if (player.state() == ScenePlayer::State::Input || player.state() == ScenePlayer::State::WaitKey) {
                     // NYAN_CS2_MOTION_STAY=<frames>: that long at each input, as someone who reads (the poses go on).
@@ -1112,7 +1213,7 @@ int cmdPlayAll(const std::string& dir) {
     std::printf("Ran %zu scenes, %zu stuck, %zu errors\n", scenes, stuck, errors.size());
     for (size_t i = 0; i < errors.size() && (i < 60 || std::getenv("NYAN_PLAYALL_MISSING")); ++i) std::printf("  %s\n", errors[i].c_str());
     printDiagnostics(player);
-    if (countMotion) motion.print(), poses.print();
+    if (countMotion) motion.print(), poses.print(), particles.print();
     return 0;
 }
 

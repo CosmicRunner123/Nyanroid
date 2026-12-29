@@ -87,8 +87,8 @@ public:
     // `overlay`: quads from a running FE script, drawn over the stage and under the message window.
     // `window`: the message window's own script output (art, buttons); replaces the reconstructed window art.
     // `at`: the frame, or with smooth motion a moment on the way to the next: then the story's pictures are
-    // where they are at that moment, E-mote characters posed for it (cs2::EmotePlayer::ahead), and all else
-    // (quads, window, text, particles) is the frame's.
+    // where they are at that moment, E-mote characters posed for it (cs2::EmotePlayer::ahead), the particles on
+    // their way too (cs2::ParticleEffect::ahead), and all else (quads, window, text) is the frame's.
     // Such a picture is only shown: what the renderer keeps of the frames for later (a transition's start,
     // thumbnails, a screen's wipe) is the frames' own, and settle() has to draw a frame shown by nothing
     // else before the game goes on to where that may be wanted.

@@ -229,7 +229,9 @@ public:
     // numbers and all else of the game stay as they are. Lines the next tick runs are not foreseen: what
     // they change is a cut. Called for the first picture between two frames; again it costs nothing.
     void foreseeEmotes();
-    void dropForeseen() { aheads_.clear(); }  // (smooth motion turned off, the story over)
+    // The same for the particle layers (ParticleEffect::foresee), all of them once a frame.
+    void foreseeParticles();
+    void dropForeseen();  // (smooth motion turned off, the story over)
     size_t foreseenPlayers() const { return aheads_.size(); }  // (for tests)
     const std::string& sceneName() const { return sceneName_; }
     // `sysbtn` switches by window button slot (see WindowScript::Availability::buttons).
@@ -661,6 +663,8 @@ private:
         uint64_t used = 0;
     };
     std::map<const EmotePlayer*, Ahead> aheads_;
+    std::vector<std::weak_ptr<ParticleEffect>> particlesAhead_;  // the layers that keep a way (foreseeParticles)
+    uint64_t particlesAheadFrame_ = UINT64_MAX;
     void foresee(const StageImage& img, int32_t bank, Ahead& a);
     // Every image part's ANM script, once a frame (made when the image first needs them), with the
     // lip-synced images' mouth variable set from their voice first.
@@ -680,7 +684,10 @@ private:
     void particleCommand(const std::vector<std::string>& args);
     void startParticles(ParticleLayer& p, int32_t slot);
     void stepParticles();
-    std::array<float, 2> particlePlanePos(int32_t plane) const;
+    std::array<float, 2> particlePlanePos(int32_t plane) const { return particlePlanePos(plane, {frame_}); }
+    std::array<float, 2> particlePlanePos(int32_t plane, Moment at) const;  // (a later frame: after its tick)
+    // The layers' effects in the order they are stepped, each once, with the plane it is on.
+    std::vector<std::pair<std::shared_ptr<ParticleEffect>, int32_t>> particleEffects() const;
     void stepSoundPositions();
     static std::string lipKey(const std::string& voice, const std::array<float, 6>& weights, int32_t smooth);
     const std::vector<float>& lipTable(const std::string& voice, const std::array<float, 6>& weights, int32_t smooth);

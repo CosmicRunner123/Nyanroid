@@ -728,9 +728,9 @@ struct Stage {
 
 // Whether anything smooth motion shows between frames changes on the way from this frame to the next:
 // a picture, plane, camera or E-mote bank on a motion, a fade, a transition, afterimages catching up, a
-// raster wave, an E-mote pose (where ScenePlayer::foreseeEmotes has looked ahead). (Particles, animations,
-// videos, the window and the FE screens keep the game's frames.) In doubt it says yes: the picture between
-// is then the frame's own.
+// raster wave, an E-mote pose or a particle (where ScenePlayer::foreseeEmotes and foreseeParticles have looked
+// ahead). (Animations, videos, the window and the FE screens keep the game's frames.) In doubt it says yes: the
+// picture between is then the frame's own.
 bool moves(const Stage& stage, uint64_t frame);
 
 }  // namespace nyan::cs2

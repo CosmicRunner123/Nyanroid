@@ -8,6 +8,7 @@
 
 #include "nyan/cs2/emote_player.hpp"
 #include "nyan/cs2/mersenne_twister.hpp"
+#include "nyan/cs2/particle.hpp"
 
 namespace nyan::cs2 {
 
@@ -657,8 +658,13 @@ bool moves(const Stage& stage, uint64_t frame) {
             if (way && way->moves) return true;
         }
     }
-    return std::any_of(stage.particles.begin(), stage.particles.end(),
-                       [&](const auto& p) { return p.second.effect && p.second.alpha.moves(frame); });
+    // The particles, where they were foreseen (ScenePlayer::foreseeParticles).
+    return std::any_of(stage.particles.begin(), stage.particles.end(), [&](const auto& o) {
+        const ParticleLayer& p = o.second;
+        if (!p.effect) return false;
+        const ParticleAhead* way = p.effect->ahead(frame);
+        return p.alpha.moves(frame) || (way && way->moves && p.alpha.value(frame) > 0);
+    });
 }
 
 void setImageMode(StageImage& img, uint8_t mode, bool eachFrame) {

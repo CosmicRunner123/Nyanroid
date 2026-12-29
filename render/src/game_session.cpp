@@ -496,9 +496,15 @@ bool GameSession::movesNow() const {
     // (Skip begun since the last step: the picture that is up goes on to the next frame, not back to its own.)
     if (skipping() && !passed_) return false;
     auto& p = game_->player();
-    if (p.screenHidesStory()) return cs2::moves(p.stage().withoutPictures(), p.frame());
-    p.foreseeEmotes();
-    return cs2::moves(p.stage(), p.frame());
+    const bool hides = p.screenHidesStory();  // (the particles stay under such a screen)
+    if (!hides) p.foreseeEmotes();
+    const auto moving = [&] { return cs2::moves(hides ? p.stage().withoutPictures() : p.stage(), p.frame()); };
+    // Under a menu the frames may be wanted whole (wholeNeeded), so that pictures between have each frame drawn once
+    // more, unseen. Particles hardly ever stand still: alone they are not worth that there and keep to the frames, as
+    // the menu itself does. (Those foreseen from this frame before it opened go on, not back to the frame's own.)
+    if (game_->systemScreen() && !moving()) return false;
+    p.foreseeParticles();
+    return moving();
 }
 
 void GameSession::setSmoothMotion(bool on) {
