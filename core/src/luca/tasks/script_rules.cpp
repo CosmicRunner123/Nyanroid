@@ -72,6 +72,7 @@ ScriptRules cartagraScript() {
     r.showsWithoutDrawInJump = true;
     r.looksRememberEachTask = true;
     r.restoreLooksAtFlip = true;
+    r.restoreEndsAllWaits = true;
     r.rebuildWaitsForPictures = true;
     r.preparesStateAgain = true;
     r.lineDropsVoiceWhenHurrying = true;

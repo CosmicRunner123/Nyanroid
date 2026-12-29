@@ -131,6 +131,9 @@ struct ScriptRules {
     bool showsWithoutDrawInJump = false;
 
     // ---- script_state2.cpp
+    // restore() ends the script's waits for pictures' frames and for time, too (+0x31e0, +0x3208). CARTAGRA.exe alone, 0x14026a720; in
+    // the others such a wait goes on after the state was put back.
+    bool restoreEndsAllWaits = false;
     // A jump forward begins with both counts of waiting frames (ScriptWaits::frames, pictureFrames) at 0. LUNARiA.exe alone,
     // the end of 0x1402059e0.
     bool jumpEndsWaits = false;
