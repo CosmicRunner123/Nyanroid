@@ -192,7 +192,7 @@ protected:
     void face(int row, int from, bool always = false);   // 0x5aea60: the same with an animation
     void faceAll(int row, int from, bool always = false);  // 0x5aebb0: eight views
     void walk(float speed);                              // towards the goal
-    void runHome(bool eight, int from);                  // 0x5b35c0
+    void runHome(bool eight, int from, bool aims = true);  // 0x5b35c0; 0x5b6970 keeps the goal it was given
     void mark(int kind);
     void finish();                                       // the next throw in half a second (+20, +24, +28, the request 7)
     void hold(bool stopped);                             // the ball is in somebody's hands

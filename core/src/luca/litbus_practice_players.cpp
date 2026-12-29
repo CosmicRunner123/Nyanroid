@@ -402,6 +402,7 @@ void Player::leapAcross(bool ball) {
     if (count < jump) {
         if (count == 0) faceAll(0, 0, true);
         a.at.x = towards(x, a.start.x);
+        a.at.y = 0;  // 0x5c099d
         a.at.z = towards(z, a.start.z);
     } else if (count < time) {
         a.at.x = towards(x, a.start.x);
@@ -461,9 +462,9 @@ void Player::kickOn() {
 }
 
 // 0x5b35c0
-void Player::runHome(bool eight, int from) {
+void Player::runHome(bool eight, int from, bool aims) {
     Figure& a = me();
-    a.goal = a.home;
+    if (aims) a.goal = a.home;
     if (eight) {
         faceAll(0, from);
     } else {

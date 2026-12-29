@@ -233,6 +233,22 @@ void leaps(Field& field) {
         field.players[who]->act();
         CHECK(a.direction == 2 && a.stillSet && a.at.x == 100.0f);
     }
+    // on the run to the leap over the ground he is on it
+    Figure& far = field.figures[9];
+    far.start = far.at = {0, 80, 2000};
+    far.goal = {600, 400, 2600};
+    far.until = 90;
+    field.players[9]->setState(9, 0);
+    field.players[9]->act();
+    CHECK(far.at.y == 0.0f);
+    // the way home of one of them goes to the goal it was given
+    Figure& home = field.figures[3];
+    home.at = {0, 0, 1000};
+    home.goal = {0, 0, 5000};
+    home.home = {0, 0, 500};
+    field.players[3]->setState(15, 0);
+    field.players[3]->act();
+    CHECK(home.goal.z == 5000.0f && home.at.z == 1015.0f);
     CHECK(toInt(-7.9) == -7 && toInt(std::numeric_limits<float>::quiet_NaN()) == std::numeric_limits<int>::min() && toInt(3e9f) == std::numeric_limits<int>::min());
 }
 

@@ -826,7 +826,7 @@ void Fourth::act() {
             ++a.count;
             a.busy = 0;
             break;
-        case 15: runHome(true, a.role == 0 ? 108 : 0); break;
+        case 15: runHome(true, a.role == 0 ? 108 : 0, false); break;  // 0x5b6970
         default: break;
     }
 }
