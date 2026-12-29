@@ -391,6 +391,11 @@ private:
                 engine_->input->keys.setKey(0x11, bit(Key::Ctrl), false);
                 engine_->input->keys.setKey(0x0d, bit(Key::Decide), false);
                 for (int i = 0; i < 40; ++i) frame();
+                if (engine_->selectWin().startedWithParents() && !engine_->selectWin().notChoosing() && engine_->selectWin().itemCount() <= 0) {
+                    // Begun behind the commands that say which answers there are: nobody could go on.
+                    report("a choice without answers");
+                    return fresh();
+                }
                 choose();
                 quietSince_ = frames_;
                 continue;
