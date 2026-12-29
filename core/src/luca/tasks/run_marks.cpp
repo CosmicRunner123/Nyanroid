@@ -102,13 +102,14 @@ bool Script::mayShorten() {
     return wants && !engine_.images->lookingAtCg;
 }
 
-// Kanon.exe 0x140095210, CARTAGRA.exe 0x1400ed1c0, LUNARiA.exe 0x140094e90, AIR.exe 0x140095610.
-bool Script::maySkipScene() {
+// Kanon.exe 0x140095210, CARTAGRA.exe 0x1400ed1c0, LUNARiA.exe 0x140094e90, AIR.exe 0x140095610. Without the run modes: AIR.exe 0x1400957e0,
+// which lists of shakes ask there (0x140191443, 0x1401531ca).
+bool Script::maySkipScene(bool runModes) {
     if (ctrlSkips(engine_)) return true;
     if (!startedWithParents() || !scriptShows(engine_)) return false;
     const bool swiped = marks.swipe != 0 && kSwipeSteps <= marks.skipSwipe;
     const bool wants = (marks.lineMayBeSkipped && (marks.skipKeyHeld || marks.skipAsked || swiped)) ||
-                       (rules().runModesSkipScene &&
+                       (runModes && rules().runModesSkipScene &&
                         (marks.runMode == RunMarks::kFinish || marks.runMode == RunMarks::kUntilMessage)) ||
                        marks.skipsAll || engine_.messageWin().quiet || marks.scopeSkipped == 1;
     return wants && !engine_.images->lookingAtCg;

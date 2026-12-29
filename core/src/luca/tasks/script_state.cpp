@@ -484,6 +484,10 @@ void Script::restore(const SavedState& state, bool findItsPlace) {
     lastScript = mainContext.scriptNumber();
     mainContext.waits.frames = 0.0;
     mainContext.waits.countMode = 0;
+    if (rules().restoreEndsAllWaits) {
+        mainContext.waits.pictureFrames = 0.0;
+        mainContext.waits.time = 0;
+    }
     mainContext.started = true;
     stateReady = false;
     if (startedWithParents() && usesPhases && phase() == Phase::Close) {

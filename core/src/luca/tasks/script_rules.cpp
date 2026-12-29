@@ -63,6 +63,7 @@ ScriptRules cartagraScript() {
     r.taskValuesKnowRunning = true;
     r.preparedIndexFollows = false;
     r.jumpKeepsTextNumber = true;
+    r.repeatedTextEmptiesPlace = true;
     r.skipStopMarksUnread = true;
     r.voiceWaitsForFastRewind = true;
     r.lineEndUsesRewindInput = true;
@@ -71,6 +72,7 @@ ScriptRules cartagraScript() {
     r.showsWithoutDrawInJump = true;
     r.looksRememberEachTask = true;
     r.restoreLooksAtFlip = true;
+    r.restoreEndsAllWaits = true;
     r.rebuildWaitsForPictures = true;
     r.preparesStateAgain = true;
     r.lineDropsVoiceWhenHurrying = true;

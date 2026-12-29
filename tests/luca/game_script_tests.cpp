@@ -8,6 +8,7 @@
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/loader.hpp"
 #include "nyan/luca/parts.hpp"
+#include "nyan/luca/rumble.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/litbus_effect.hpp"
@@ -563,6 +564,102 @@ void scaleCentreTests(LucaGame which) {
     CHECK(s.play->noFaults("the centre of a scale"));
 }
 
+// A scenario that begins with neither cover up and start colour 0: CARTAGRA.exe asks for no picture then (0x14025d1a3), so what
+// is on the screen stays; the other exes ask for picture 0, which empties the scene.
+void startWithoutCoverTests(LucaGame which) {
+    if (which == LucaGame::LittleBusters) return;  // its start is another function
+    Scene s(which);
+    s.code.wait(60);
+    s.code.message("The scenario runs.");
+    s.code.end();
+    s.game.script("opening", s.code);
+    MadePlay play(s.game);
+    CHECK(play.toTitle());
+    CHECK(play->playScript(1, 0));
+    play->script().openingAsked = 1;
+    play->script().startColour = 0;
+    // The covers never come up here, in any of them. A change that is asked for forgets what the last one was given.
+    play.eachFrame = [&] {
+        for (luca::Fader<int>* cover : {&play->app().blackOver(), &play->app().whiteOver()}) cover->put(0);
+        play->screen().transition.param1 = 77;
+    };
+    CHECK(play.until([&] { return play->script().openingAsked == 0; }, 200));
+    play.eachFrame = nullptr;
+    CHECK_EQ(play->screen().transition.param1 == 77, play->script().rules().colour0RaisesNoCover);
+}
+
+// The run modes "to the end of the message" and "to the next message" let a scene be skipped, but not a list of shakes in AIR.exe:
+// 0x1400957e0 is 0x140095610 without them.
+void shakesInRunModesTests(LucaGame which) {
+    if (which == LucaGame::LittleBusters) return;
+    Scene s(which);
+    s.code.message("Before.");
+    s.begin();
+    CHECK(s.play->messageShown());
+    luca::Script& script = s.engine().script();
+    CHECK(!script.maySkipScene() && !script.maySkipScene(false));
+    script.marks.runMode = luca::RunMarks::kFinish;
+    CHECK(script.maySkipScene() == script.rules().runModesSkipScene);
+    CHECK(!script.maySkipScene(false));
+    script.marks.runMode = luca::RunMarks::kNone;
+    script.marks.skipsAll = true;
+    CHECK(script.maySkipScene(false));
+    script.marks.skipsAll = false;
+    // The vibration of a list of shakes has its own mark, too.
+    luca::PadRumble& rumble = s.engine().rumble();
+    luca::ShakeList shakes;
+    shakes.rumble = &rumble;
+    for (const bool stands : {false, true}) {
+        rumble.noShakes = !stands, rumble.noShakeLists = stands;
+        shakes.set({{20, 4.0f, 0.0f}}, false, 0.5f);
+        CHECK_EQ(shakes.vibration, stands ? 0.0f : 0.5f);
+    }
+}
+
+// A state that is put back ends the script's waits for pictures' frames and for time in CARTAGRA.exe (0x14026a8de, 0x14026a8e5).
+void waitsAfterRestoreTests(LucaGame which) {
+    if (which == LucaGame::LittleBusters) return;  // its restoring is another function
+    Scene s(which);
+    s.code.message("One.");
+    s.code.message("Two.");
+    s.begin();
+    CHECK(s.play->goOn());
+    CHECK(s.play->messageShown());
+    luca::Script& script = s.engine().script();
+    CHECK(script.history.count > 0);
+    if (script.history.count == 0) return;
+    script.mainContext.waits.pictureFrames = 40.0;
+    script.mainContext.waits.time = 700;
+    const luca::SavedState state = script.history.newest();
+    script.restore(state, true);
+    const bool ends = which == LucaGame::Cartagra || which == LucaGame::SummerPocketsRB;
+    CHECK_EQ(script.mainContext.waits.pictureFrames, ends ? 0.0 : 40.0);
+    CHECK_EQ(script.mainContext.waits.time, ends ? 0 : 700);
+}
+
+// MESSAGE with the text a restored state already holds one place before: CARTAGRA.exe empties the place it would have got
+// (0x1401f23ca), the others leave there what is there.
+void repeatedTextTests(LucaGame which) {
+    if (which == LucaGame::LittleBusters) return;
+    Scene s(which);
+    s.code.message("One.");
+    s.code.message("Two.", 0, Assembler::kWait | Assembler::kCont);
+    s.code.message("Three.");
+    s.begin();
+    CHECK(s.play->messageShown());
+    luca::Script& script = s.engine().script();
+    luca::Context c(script.mainContext);
+    c.shown.index = 1;
+    c.shown.texts[1].text[0] = u"what is there";
+    script.restoring = true;
+    c.fetch();
+    CHECK(c.command() == static_cast<int>(Op::MESSAGE));
+    c.shown.numbers[0] = c.textNumber;
+    c.run();
+    const bool empties = which == LucaGame::Cartagra || which == LucaGame::SummerPocketsRB;
+    CHECK(c.shown.texts[1].text[0] == (empties ? u"" : u"what is there"));
+}
+
 }  // namespace
 
 void gameScriptTests() {
@@ -583,6 +680,10 @@ void gameScriptTests() {
         textOfCallerTests(which);
         undoStepOfAnotherScriptTests(which);
         scaleCentreTests(which);
+        startWithoutCoverTests(which);
+        shakesInRunModesTests(which);
+        waitsAfterRestoreTests(which);
+        repeatedTextTests(which);
     }
 }
 

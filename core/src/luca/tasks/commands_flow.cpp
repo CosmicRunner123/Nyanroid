@@ -375,6 +375,8 @@ void ScriptCommands::messageBegins(Context& c, ShownText& text, const MessageMar
         shown.texts[place()] = text;
         shown.numbers[place()] = c.textNumber;
         forgetNumbersBehind(shown, shown.index);
+    } else if (rules_.repeatedTextEmptiesPlace) {
+        for (std::u16string& t : shown.texts[place()].text) t.clear();
     }
     c.running = c.notAtEnd = false;
     // (The exe would set emptyTexts to 0 here for a text that is empty and begins with a U+3000: none does, 0x1401920bf.)

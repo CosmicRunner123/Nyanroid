@@ -76,6 +76,9 @@ struct ScriptRules {
     // MESSAGE in a jump looks at the next command and puts its own text number back. CARTAGRA.exe alone; in the others the message
     // is written down with the number of the next text (exe slip).
     bool jumpKeepsTextNumber = false;
+    // MESSAGE with the text a restored state already holds in front of its place empties that place in every language.
+    // CARTAGRA.exe alone, up to 0x1401f23ca (0x140038c50); the others leave what is there.
+    bool repeatedTextEmptiesPlace = false;
     // LOG_BEGIN drops its voice also while RunMarks::hurrying. All but Kanon.exe: 0x1400ed7f0, LUNARiA.exe 0x140095410, AIR.exe
     // 0x140095d40.
     bool lineDropsVoiceWhenHurrying = false;
@@ -128,6 +131,9 @@ struct ScriptRules {
     bool showsWithoutDrawInJump = false;
 
     // ---- script_state2.cpp
+    // restore() ends the script's waits for pictures' frames and for time, too (+0x31e0, +0x3208). CARTAGRA.exe alone, 0x14026a720; in
+    // the others such a wait goes on after the state was put back.
+    bool restoreEndsAllWaits = false;
     // A jump forward begins with both counts of waiting frames (ScriptWaits::frames, pictureFrames) at 0. LUNARiA.exe alone,
     // the end of 0x1402059e0.
     bool jumpEndsWaits = false;
@@ -191,7 +197,8 @@ struct ScriptRules {
     // SHAKE without its `now` waits until the screen's change is over. CARTAGRA.exe 0x1401f0291 only asks whether a jump runs and does
     // nothing with the answer.
     bool shakeWaitsForScreen = true;
-    // SHAKELIST does nothing at all while Script::maySkipScene(). AIR.exe alone, its case 65 (0x1400957e0).
+    // SHAKELIST does nothing at all while Script::maySkipScene(false), and one that begins doesn't vibrate then.
+    // AIR.exe alone, its case 65 (0x1400957e0) and 0x1401530c0; the others' lists ask maySkipScene() for the vibration only.
     bool shakeListNotWhenSkipping = false;
     // WIPE has a fifth operand, the width of the mask's soft edge, -1 when left out: case 75 in all but Kanon.exe (Summer Pockets'
     // scripts have it: Data).
@@ -738,7 +745,8 @@ public:
     // "Go on" was asked for: keys, a tap, a swipe. 0x140094cc0 / 0x1400ecc20.
     bool goOnAsked();
     bool mayShorten();        // skipA: 0x140094f70 / 0x1400ece30
-    bool maySkipScene();      // skipB: 0x140095210 / 0x1400ed1c0
+    bool maySkipScene(bool runModes);
+    bool maySkipScene() { return maySkipScene(true); }      // skipB: 0x140095210 / 0x1400ed1c0
     bool maySkipCommands();   // skipC: 0x1400953d0 / 0x1400ed390
     // `mindTasks`: not while a task forbids it (TaskRule::NoRewinding); only LITBUS_WIN32.exe 0x42ed00 can be asked without.
     bool rewindBegins(bool mindTasks = true);  // 0x1400955d0 / 0x1400ed640
