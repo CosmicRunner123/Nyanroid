@@ -136,7 +136,7 @@ public:
     Dialog& dialog3();
     Exit& exit();
     LanguageIndicator& languageIndicator();
-    LanguageList& languageList();  // not in CARTAGRA.exe
+    LanguageList& languageList();  // CARTAGRA.exe has the class, but its options have another child: see language_list.hpp
     LogVoice& logVoice();
     Manual& manual();
     ManualHelp& manualHelp();
