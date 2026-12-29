@@ -162,6 +162,7 @@ void MessageText::append(const MessageText& other) {
     rubyLevel = other.rubyLevel;
     rubyPx = other.rubyPx;
     rubyColor = other.rubyColor;
+    ids.insert(other.ids.begin(), other.ids.end());  // one text to the reader: a key's first value stays
 }
 
 MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* after, bool styles) {
@@ -331,6 +332,27 @@ MessageText parseMessage(std::string_view raw, bool utf8, const MessageText* aft
             }
             break;
         }
+        case 'i':
+        case 'I':
+            // `\id<key>:<value>;` gives the text a number (0 for one left out) and draws nothing;
+            // any other `\i` is glyph code 6, the indent's mark (sengokux.exe 0x540250; the same
+            // reader from there on, grisaia.exe 0x548bc0).
+            if ((next() | 0x20) == 'd') {
+                ++i;
+                uint32_t key = 0, value = 0;
+                if (const size_t n = readNumber(raw, i, key); n > 0) {
+                    i += n;
+                    if (next() == ':') {
+                        ++i;
+                        i += readNumber(raw, i, value);
+                    }
+                }
+                msg.ids.emplace(static_cast<int32_t>(key), static_cast<int32_t>(value));
+            } else {
+                flush();
+                addCode();
+            }
+            break;
         case 's':
         case 'S':
             // A full-width space, then a line break (glyphs 0x8140 and 0).

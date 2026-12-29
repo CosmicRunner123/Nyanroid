@@ -299,7 +299,7 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
     // mask image's first frame).
     if (!facePlane.empty()) {
         FrameInfo fpl;
-        if (frameRef(obj[facePlane]["POS2"], fpl)) {
+        if (engineFrameRef(obj[facePlane]["POS2"], fpl)) {
             L.faceClip = {L.originX + fpl.x, L.originY + fpl.y, fpl.w, fpl.h};
             FrameInfo size;
             auto sz = obj[facePlane].find("SIZE2");
@@ -328,6 +328,27 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             }
         }
     }
+    // The base point may be a frame of another image than the window's (Sengoku Koihime X: `fbase
+    // sys_meswnd 4001`, its window image one of two): the object outside any plane whose place
+    // (`fbase getpos2 850 851`, then `\120 = $850`) the script puts the faces at (`face[\0] pos
+    // \120+\2 \121+\3`).
+    if (!faceBase) {
+        std::string from, vx, faceVar;
+        std::map<std::string, std::string> placed;  // the script's variable: the object whose x it took
+        for (const auto& line : lines) {
+            const auto tok = split(line);
+            if (tok.size() >= 4 && tok[1] == "getpos2") from = tok[0], vx = "$" + tok[2];
+            else if (tok.size() == 3 && tok[1] == "=" && tok[2] == vx && !from.empty()) placed.emplace(tok[0], from);
+            else if (tok.size() >= 4 && tok[0].starts_with("face[") && tok[1] == "pos") faceVar = tok[2].substr(0, tok[2].find_first_of("+-"));
+        }
+        const auto base = placed.find(faceVar);
+        const auto row = base == placed.end() ? obj.end() : obj.find(base->second);
+        if (row != obj.end() && typeOf(row->first) == "IMAGE" && !row->second.count("PL") && row->second.count("FILE") && row->second.count("ID.0")) {
+            const auto& fm = framesOf(fileOf(row->second.at("FILE")));
+            if (auto f = fm.find(std::atoi(row->second.at("ID.0").c_str())); f != fm.end())
+                L.faceX = f->second.x, L.faceY = f->second.y, faceBase = true;
+        }
+    }
     // Otherwise the face objects' own position in the face plane (`face[0] getpos` -> \120 \121):
     // a frame of one of the style's images (Cyanotype: `face $str902:1`, the face mask's centre mark).
     if (!faceBase && !facePlane.empty()) {
@@ -339,7 +360,7 @@ std::optional<WindowLayout> buildLayout(const AssetIndex& assets, const std::str
             if (v != fr->second.end()) have = frameRef(v->second, ff);
             // A frame the image lacks leaves the object at its plane's origin: Amakano 1's
             // `face $str902:1` (its mask image has only frame 0).
-            if (frameRef(obj[facePlane]["POS2"], fpl)) L.faceX = fpl.x + (have ? ff.x : 0), L.faceY = fpl.y + (have ? ff.y : 0);
+            if (engineFrameRef(obj[facePlane]["POS2"], fpl)) L.faceX = fpl.x + (have ? ff.x : 0), L.faceY = fpl.y + (have ? ff.y : 0);
         }
     }
     // Face anchor: the face base point, shifted by MES_SETFACE's y offset ("face[\0] pos ... -160"),

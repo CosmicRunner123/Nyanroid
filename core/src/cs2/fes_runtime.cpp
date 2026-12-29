@@ -1706,6 +1706,28 @@ bool FesInstance::execute(const FesScript::Statement& st) {
             globals_.set(num(t[1]), saves->newest(num(t[2]), num(t[3])));
             return true;
         }
+        if ((k == "sortsave" && t.size() >= 4) || (k == "sortsave2" && t.size() >= 3)) {
+            // `sortsave <var> <from> <to>` (sengokux.exe 0x5eb8b0) and `sortsave2 <var> <slot>...`
+            // (0x5ebb50): the slots by the time their files were written, the newest first, into var
+            // on; a slot without a file counts as time 0 (0x5cbef0). `to` must be above `from`.
+            std::vector<int32_t> slots;
+            if (k == "sortsave") {
+                const int32_t from = num(t[2]), to = num(t[3]);
+                if (from < to && static_cast<int64_t>(to) - from < 10000)
+                    for (int32_t s = from; s <= to; ++s) slots.push_back(s);
+            } else {
+                for (size_t i = 2; i < t.size(); ++i) slots.push_back(num(t[i]));
+            }
+            std::vector<std::pair<int64_t, int32_t>> order;
+            for (int32_t s : slots) {
+                const SaveFile* f = saves->get(s);
+                order.emplace_back(f ? f->time : 0, s);
+            }
+            std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            const int32_t var = num(t[1]);
+            for (size_t i = 0; i < order.size(); ++i) globals_.set(var + static_cast<int32_t>(i), order[i].second);
+            return true;
+        }
         if (k == "saveexist" && t.size() >= 3) {
             globals_.set(num(t[2]), saves->exists(num(t[1])) ? 1 : 0);
             return true;
@@ -1847,6 +1869,16 @@ bool FesInstance::execute(const FesScript::Statement& st) {
     if (k == "cursormove" && t.size() >= 3) {
         // `cursormove <x> <y>` (Nekopara cs2.exe 0x784bb0, Yukikoi 0x6e47d0): `automove`'s request 9
         // with a point on the screen.
+        mouseX_ = static_cast<float>(num(t[1])), mouseY_ = static_cast<float>(num(t[2]));
+        pointerSeen_ = true;
+        if (host_) host_->warpPointer(mouseX_, mouseY_);
+        rehover_ = true;
+        return true;
+    }
+    if (k == "automoveex" && t.size() >= 3) {
+        // `automoveex <x> <y> [frames]` (sengokux.exe 0x5eb2b0, request 0x1e): the cursor to a point
+        // on the screen. The third number (8 without it) goes with the request; what it does there
+        // was not traced: the cursor moves at once here, as `automove`'s does.
         mouseX_ = static_cast<float>(num(t[1])), mouseY_ = static_cast<float>(num(t[2]));
         pointerSeen_ = true;
         if (host_) host_->warpPointer(mouseX_, mouseY_);
@@ -2493,6 +2525,32 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         }
         if (m == "isdraw") {
             locals_.set(0, o.type == "STRING" ? stringDrawing(o) : 0);
+            return;
+        }
+        if (m == "strid" && o.type == "LOGSTRING") {
+            // `strid <line> <key> <var>`: the same of the backlog entry on that line of the page
+            // (sengokux.exe 0x5cf670), 0 for a line without one.
+            const auto* log = host_ ? host_->backlog() : nullptr;
+            const int32_t line = args.empty() ? -1 : num(args[0]);
+            const int64_t at = static_cast<int64_t>(o.logPos) + line;
+            int32_t value = 0;
+            if (log && line >= 0 && line < o.logCount && at >= 0 && at < static_cast<int64_t>(log->size())) {
+                const auto& entry = (*log)[static_cast<size_t>(at)];
+                if (entry.styled && args.size() >= 2) value = entry.styled->id(num(args[1]));
+            }
+            if (args.size() >= 3) globals_.set(num(args[2]), value);
+            return;
+        }
+        if (m == "strid" && o.type == "STRING") {
+            // `strid <key> <var>` (sengokux.exe 0x5e3c80 -> 0x5c1bf0 -> 0x540cc0): the number the
+            // text's `\id<key>:<value>;` gives, 0 without one. The message's text is the host's.
+            if (args.size() >= 2) {
+                const int32_t key = num(args[0]);
+                int32_t value = 0;
+                if (!hostStrings_.count(o.name)) value = parseMessage(o.text, true).id(key);
+                else if (const auto it = hostIds_.find(key); it != hostIds_.end()) value = it->second;
+                globals_.set(num(args[1]), value);
+            }
             return;
         }
         if (m == "str" || m == "apend") {

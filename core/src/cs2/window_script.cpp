@@ -73,6 +73,7 @@ void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t
         sideInvoke("MES_SHOW", {sideShown ? 1 : 0});
     }
     if (!instance_) return;
+    instance_->setHostIds(w.text.ids);
     instance_->tick(frame);
     // Engine callbacks wait until the script's own initialisation has run (it sets the window up
     // hidden; a window shown straight away, e.g. after loading a save, would be hidden again).

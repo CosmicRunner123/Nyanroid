@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 43;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 44;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -51,6 +51,7 @@ constexpr uint32_t kVersion = 43;  // 2: read-message flags; 3: looping SE; 4: p
                                    // 41: afterimages' dz
                                    // 42: the older sscripts' SE / voice records still named
                                    // 43: the window's first style "default" (before: the old built-in name)
+                                   // 44: an image slot's default plane (`def`)
 
 class Writer {
 public:
@@ -172,6 +173,7 @@ public:
         for (const auto& k : img.emotePinned) str(k);
         f32(img.rotation);
         for (uint8_t g : {img.posGroup, img.alphaGroup, img.scaleGroup}) u8(g);
+        i32(img.planeDef);
     }
     void plane(const Plane& p) {
         tween(p.x);
@@ -541,6 +543,7 @@ public:
             img.alphaGroup = u8();
             img.scaleGroup = u8();
         }
+        if (version_ >= 44) img.planeDef = i32();
         return img;
     }
     Plane plane() {

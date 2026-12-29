@@ -2285,6 +2285,64 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(1), 1);
     }
     {
+        // `automoveex <x> <y>`: the pointer to a point on the screen.
+        nyan::cs2::VarStore vars;
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", nyan::cs2::FesScript::parse(
+            "#DEFINE\nBUTTON a\n#OBJECT SIZE POS ENABLE\na 100,40 0,0 1\n#START\nautomoveex 50 20 60\n"
+            "$5 = _MOUSE_X_\n$6 = _MOUSE_Y_\nnext WAIT\n#WAIT\n#a.FOCUS\n$1 += 1\n#END\n"), 0, nullptr, &host);
+        fes->tick(1);
+        CHECK_EQ(vars.get(5), 50);
+        CHECK_EQ(vars.get(6), 20);
+        fes->tick(2);
+        CHECK_EQ(vars.get(1), 1);
+    }
+    {
+        // `strid`: the numbers a string's text gives, those of the message for the host's string, and
+        // a backlog entry's. `sortsave` / `sortsave2`: slots by time, the newest first.
+        struct IdHost final : nyan::cs2::FesInstance::Host {
+            std::vector<nyan::cs2::ScenePlayer::LogEntry> log;
+            nyan::cs2::SaveStore store;
+            void execKcs(const std::string&) override {}
+            void endKcs(const std::string&) override {}
+            int32_t kcsExitCode(const std::string&) override { return -1; }
+            const std::vector<nyan::cs2::ScenePlayer::LogEntry>* backlog() override { return &log; }
+            nyan::cs2::SaveStore* saveStore() override { return &store; }
+        } ids;
+        for (int i = 0; i < 3; ++i) {
+            nyan::cs2::ScenePlayer::LogEntry e;
+            e.text = "x";
+            if (i == 1) e.styled = std::make_shared<const nyan::cs2::MessageText>(nyan::cs2::parseMessage("\\id0:77;x"));
+            ids.log.push_back(std::move(e));
+        }
+        for (const auto& [slot, time] : std::vector<std::pair<int32_t, int64_t>>{{10, 500}, {11, 900}, {13, 700}}) {
+            nyan::cs2::SaveFile f;
+            f.time = time;
+            ids.store.put(slot, f, 0);
+        }
+        nyan::cs2::VarStore vars;
+        for (int32_t v = 1; v <= 7; ++v) vars.set(v, -9);
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", nyan::cs2::FesScript::parse(
+            "#DEFINE\nSTRING own\nSTRING msg\nLOGSTRING log\n#OBJECT SIZE POS COUNT\nown 10,10 0,0 0\nmsg 10,10 0,0 0\nlog 10,10 0,0 2\n"
+            "#START\nnext A\n#A\nown str \\id0:12;\\id1:13;t\nown strid 1 1\nown strid 5 2\nmsg strid 0 3\nmsg strid 1 4\n"
+            "log setlog\nlog strid 0 0 5\nlog strid 1 0 6\nlog strid 2 0 7\n"
+            "sortsave 20 10 13\nsortsave 30 10 10\nsortsave2 40 13 11\n#END\n"), 0, nullptr, &ids);
+        fes->setHostStrings({"msg"});
+        fes->setHostIds({{0, 431}});
+        for (uint64_t f = 1; f <= 3; ++f) fes->tick(f);
+        CHECK_EQ(vars.get(1), 13);
+        CHECK_EQ(vars.get(2), 0);
+        CHECK_EQ(vars.get(3), 431);
+        CHECK_EQ(vars.get(4), 0);
+        CHECK_EQ(vars.get(5), 77);  // the page's first line is the second entry
+        CHECK_EQ(vars.get(6), 0);
+        CHECK_EQ(vars.get(7), 0);  // past the page
+        const std::vector<int32_t> order{vars.get(20), vars.get(21), vars.get(22), vars.get(23)};
+        CHECK_EQ(order == (std::vector<int32_t>{11, 13, 10, 12}), true);
+        CHECK_EQ(vars.get(30), 0);  // the last must be above the first
+        CHECK_EQ(vars.get(40), 11);
+        CHECK_EQ(vars.get(41), 13);
+    }
+    {
         // A SOUND object's sound that ended by itself runs its STOP; `stop` does not.
         nyan::cs2::VarStore vars;
         auto script = nyan::cs2::FesScript::parse(
@@ -2961,6 +3019,19 @@ void testMessage() {
     CHECK_EQ(m.spans[4].dpx, int16_t{4});
     CHECK_EQ(m.spans[5].dpx, int16_t{2});
 
+    // `\id<key>:<value>;` gives the text numbers and draws nothing; a key's first value stays, also
+    // over the lines joined to it. `\i` alone is a glyph code that draws nothing.
+    m = nyan::cs2::parseMessage("\\f20A\\id0:431;b\\ID1:0x10c\\id0:7;\\id2;d\\i[e]");
+    CHECK_EQ(m.plain(), std::string("Abde"));
+    CHECK_EQ(m.id(0), 431);
+    CHECK_EQ(m.id(1), 0x10c);
+    CHECK_EQ(m.id(2), 0);
+    CHECK_EQ(m.id(3), 0);
+    CHECK_EQ(m.ids.size(), size_t{3});
+    m.append(nyan::cs2::parseMessage("\\id0:5;\\id4:6;"));
+    CHECK_EQ(m.id(0), 431);
+    CHECK_EQ(m.id(4), 6);
+
     // The reveal clock (cs2.exe 0x694430 / 0x6937a0): strframe 5 tenths, frame 4: a character takes 2
     // frames, a line break none; `\w0` starts again with the text, `\w<n>` at n characters' 4
     // frames, `\wf<n>` n on (the clock's units, half a frame each here).
@@ -3196,7 +3267,7 @@ void testSaveRoundTrip() {
             b.erase(at, at + static_cast<std::ptrdiff_t>(n));
         };
         cut(le(bits(7.625f), 4), 2);                // group, marked
-        cut(le(bits(12.375f), 4), 3);               // position, opacity and scale groups
+        cut(le(bits(12.375f), 4), 3 + 4);           // position, opacity and scale groups; the default plane (44)
         cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4);  // 7 x (set, group, until, timed); the afterimage's dz (41)
         cut(le(0x1122334455667788ull, 8), 16);      // the counts of `fesds` slot records, loop positions and delays (0; 40),
                                                     // once-played sounds (42)
@@ -3704,6 +3775,22 @@ void testVoicesAndShake() {
                             {T::Message, "Three"}, {T::Input, ""}, {T::Message, "Four"}, {T::Input, ""}})},
         {"sb.cst", cstFile({{T::Command, "sysbtn 2 0"}, {T::Message, "Off"}, {T::Input, ""}})},
         {"sh.cst", cstFile({{T::Command, "cg 0 $ff0000ff 10 10 0 0"}, {T::Command, "cg 0 mcshake 10 1 5 0 0 20"}, {T::Input, ""}})},
+        // `def`: a slot's default plane, where it goes at once; a load with coordinates and no plane
+        // goes there from another one, a clear brings back the game's own.
+        {"df.cst", cstFile({{T::Command, "autostop"},
+                            {T::Command, "cg def 4"},
+                            {T::Command, "cg 1 def @+1"},
+                            {T::Command, "cg 1 $ff0000ff 10 10 0 7"},
+                            {T::Command, "cg 2 $ff0000ff 10 10 0 7"},
+                            {T::Command, "cg 2 $ff0000ff 10 10"},
+                            {T::Command, "cg 3 $ff0000ff 10 10 7"},
+                            {T::Command, "cg 3 $ff0000ff"},
+                            {T::Command, "cg 4"},
+                            {T::Command, "cg 4 $ff0000ff 10 10"},
+                            {T::Command, "cg 5 def"},
+                            {T::Input, ""},
+                            {T::Command, "cg 1 pl"},
+                            {T::Input, ""}})},
         // Amakano 2+'s motions: an angle spline on a plane, a looping scale spline, a slot's plane.
         {"sr.cst", cstFile({{T::Command, "pl 1 rot 0 0 10"},
                             {T::Command, "pl 1 m2spline_r 10,0,0,30 10,0,0,40"},
@@ -3716,7 +3803,7 @@ void testVoicesAndShake() {
                             // On an empty slot `pl` waits in the record for the next load; a clear
                             // puts the default back.
                             {T::Command, "cg 2 pl 4"},
-                            {T::Command, "cg 2 $ff0000ff 10 10"},
+                            {T::Command, "cg 2 $ff0000ff"},
                             {T::Command, "cg 3 pl 5"},
                             {T::Command, "cg 3"},
                             {T::Command, "cg 3 $ff0000ff 10 10"},
@@ -3942,6 +4029,32 @@ void testVoicesAndShake() {
             CHECK_EQ(q.stage().layer(Layer::Cg).at(1).plane, 0);
             CHECK_EQ(q.stage().layer(Layer::Cg).at(2).plane, 4);
             CHECK_EQ(q.stage().layer(Layer::Cg).at(3).plane, 0);
+        }
+        {
+            VarStore vars4;
+            ScenePlayer q(assets, vars4);
+            ScenePlayer::Layout layout;
+            for (int32_t i = 0; i < 6; ++i) layout.imagePlane[{Layer::Cg, i}] = 1;
+            q.setLayout(layout);
+            q.start("df");
+            q.tick();
+            CHECK_EQ(q.takeAutoStop(), true);
+            CHECK_EQ(q.takeAutoStop(), false);
+            const auto planeOf = [](const ScenePlayer& s, int32_t i) { return s.stage().layer(Layer::Cg).at(i).plane; };
+            CHECK_EQ(planeOf(q, 0), 4);  // every slot of the type, empty ones too
+            CHECK_EQ(planeOf(q, 1), 7);
+            CHECK_EQ(planeOf(q, 2), 4);
+            CHECK_EQ(planeOf(q, 3), 7);  // no numbers: it stays
+            CHECK_EQ(planeOf(q, 4), 1);
+            CHECK_EQ(planeOf(q, 5), 1);
+            // The default stays through a save.
+            nyan::cs2::SaveFile f;
+            f.resume = *q.capture();
+            ScenePlayer r(assets, vars4);
+            r.setLayout(layout);
+            r.load(nyan::cs2::decodeSave(nyan::cs2::encodeSave(f, q.frame()), r.frame()).resume, 0, 0);
+            CHECK_EQ(r.stage().layer(Layer::Cg).at(1).planeDef, 5);
+            CHECK_EQ(planeOf(r, 1), 7);
         }
     }
     fs::remove_all(dir);
@@ -5956,6 +6069,16 @@ void testWindowThemeMissingParts() {
                                "#START\nnext WAIT\n#WAIT\n#MES_SETSTRING\nstr apend $str1000\n#END\n";
     std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
         {"wnd.fes", fesFile(window)},
+        // Faces placed at an object outside any plane, a frame of another picture than the window's, on a
+        // plane whose own frame the picture lacks (0,0).
+        {"face.fes", fesFile("#DEFINE\nPLANE pl\nPLANE fpl\nSTRING str\nIMAGE fbase\nDIFIMAGE face[2]\n"
+                             "#OBJECT SIZE2 POS\npl $str900:0 0,0\n"
+                             "#OBJECT POS2 SIZE2\nfpl $str900:9 base:5\n"
+                             "#OBJECT POS2 SIZE2 PL\nstr $str900:1 $str900:1 pl\n"
+                             "#OBJECT FILE ID.0 DISP\nfbase base 6 0\n"
+                             "#OBJECT PL DISP\nface fpl 0\n"
+                             "#START\nfbase getpos2 850 851\n\\120 = $850\n\\121 = $851\nnext WAIT\n#WAIT\n"
+                             "#MES_SETSTRING\nstr apend $str1000\n#MES_SETFACE\nface[\\0] pos \\120+\\2 \\121+\\3\n#END\n")},
         {"bare.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT SIZE2 POS\npl $str900:0 0,0\n#START\nnext WAIT\n#WAIT\n#END\n")},
         {"clip.fes", fesFile("#DEFINE\nPLANE a\nPLANE z\nIMAGE in\nIMAGE out\nIMAGE gone\n"
                              "#OBJECT SIZE POS PRI\na 10,10 100,100 10\nz 0,0 300,300 20\n"
@@ -5965,11 +6088,13 @@ void testWindowThemeMissingParts() {
     std::ofstream(dir / "image.int", std::ios::binary) << kifFile({
         {"full.hg3", hg3({{0, 0, 420, 1280, 300}, {1, 300, 560, 800, 120}, {2, 300, 520, 200, 30}})},
         {"tiny.hg3", hg3({{0, 0, 0, 2, 2}})},
+        {"base.hg3", hg3({{5, 0, 430, 250, 290}, {6, 12, 284, 8, 8}})},
         {"pic.hg3", hg3({{0, 0, 0, 40, 40}})},
     });
     std::ofstream(dir / "theme.int", std::ios::binary) << kifFile({
         {"theme.xml", "<document>"
                       "<plain><mes><script>wnd.fes</script><img00>full.hg3</img00></mes></plain>"
+                      "<faced><mes><script>face.fes</script><img00>full.hg3</img00></mes></faced>"
                       "<frameless><mes><script>wnd.fes</script><img00>tiny.hg3</img00></mes></frameless>"
                       "<pictureless><mes><script>wnd.fes</script><img00>lost.hg3</img00></mes></pictureless>"
                       "<scriptless><mes><script>lost.fes</script><img00>full.hg3</img00></mes></scriptless>"
@@ -5987,6 +6112,13 @@ void testWindowThemeMissingParts() {
             CHECK_EQ(plain->text.x == 300 && plain->text.y == 560 && plain->text.w == 800 && plain->text.h == 120, true);
             CHECK_EQ(plain->name.w == 200 && plain->name.h == 30, true);
             CHECK_EQ(plain->nameHidden, false);
+        }
+        const WindowLayout* faced = theme.find("faced");
+        CHECK_EQ(faced != nullptr, true);
+        if (faced) {
+            CHECK_EQ(faced->faceClip.x == 0 && faced->faceClip.y == 0 && faced->faceClip.w == 250 && faced->faceClip.h == 290, true);
+            CHECK_EQ(faced->faceX, 12);
+            CHECK_EQ(faced->faceY, 284);
         }
         // Frames the picture lacks, or no picture: the script still runs, its strings of no size.
         for (const char* style : {"frameless", "pictureless"}) {

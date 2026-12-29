@@ -693,6 +693,7 @@ void ScenePlayer::retypeStep(size_t end) {
         if (!line.sub.empty()) sub.append(parseMessage(line.sub, true, nullptr, textStyles_));
     }
     if (rerunLogs_) logLines(from, to);
+    w.text.ids.insert(main.ids.begin(), main.ids.end());  // nor are its `\id` numbers
     // Where the step's own text starts in the text restored: that ends in it, but for line breaks a
     // novel page adds. A text that does not (another language's, an older version's) stays whole.
     const std::string allText = w.text.plain(), ownText = main.plain();
@@ -2927,6 +2928,13 @@ void ScenePlayer::command(const std::string& text) {
         skipStop_ = true;
         return;
     }
+    if (cmd == "autostop") {
+        // `autostop` (keyword 96; Sengoku Koihime X's sscript 0x07aacc): the same for the player's
+        // auto mode, MES_PUSH 1 0 and m[0x800000a4] = 0 after MES_MODE 0. The scene's own `auto on`
+        // (m[0x22d74]) goes on.
+        autoStop_ = true;
+        return;
+    }
     if (cmd == "strcmp" && args.size() >= 3) {
         // `strcmp <var> <a> [b]`: 0 when the two texts match (as C's strcmp), into #<var>.
         int c = args[2].compare(args.size() > 3 ? args[3] : std::string());
@@ -5133,6 +5141,23 @@ StageImage* ScenePlayer::slot(Layer layer, int32_t index, bool create) {
     return &slots.emplace(index, newSlot(layer, index)).first->second;
 }
 
+int32_t ScenePlayer::defaultPlane(Layer layer, int32_t index, const StageImage& img) const {
+    if (img.planeDef != INT32_MIN) return img.planeDef;
+    auto def = layout_.imagePlane.find({layer, index});
+    return def == layout_.imagePlane.end() ? 0 : def->second;
+}
+
+// The plane a load leaves its picture on, by the numbers after the name (the same code in every
+// sscript read, 0x01915f to 0x0199c4 in Sengoku Koihime X's, 0x016af1 on in Fruit's): the fourth of
+// four, the third of three; with only one or two and no word after them the slot's default (+268),
+// so a plane given before does not stay; without a number, or with a `\` word after one or two, the
+// plane the slot is on (+264).
+void ScenePlayer::loadPlane(Layer layer, int32_t index, StageImage& img, const std::vector<std::string>& args, size_t at, size_t numbers) {
+    if (numbers >= 4) img.plane = argNum(args, at + 3, img.plane);
+    else if (numbers == 3) img.plane = argNum(args, at + 2, img.plane);
+    else if (numbers > 0 && at + numbers >= args.size()) img.plane = defaultPlane(layer, index, img);
+}
+
 StageImage ScenePlayer::newSlot(Layer layer, int32_t index) const {
     StageImage img;
     auto def = layout_.imagePlane.find({layer, index});
@@ -6341,7 +6366,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // (`mpl m2body 5,5,...`: every bank).
         std::vector<int32_t> indices;
         for (const auto& [i, img] : slots) indices.push_back(i);
-        if (a1 == "pl" && layer != Layer::Mpl) {
+        if ((a1 == "pl" || a1 == "def") && layer != Layer::Mpl) {
             // The bare form's slot list is every slot of the type, loaded or not (amakano2SPlus.exe's
             // sscript 0x0182ff -> 0x018b53, by the type's first slot: six for bg / cg / fg / eg, as
             // vram.xml lists them), and `pl` sets the empty ones' records too (see imageCommand).
@@ -6434,7 +6459,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
     // scripts may set them first (`fg 0 blend 0` / `fg 0 scale 30%` / `fg 0 parts_x ...`).
     bool creates = what == "blend" || what == "scale" || what == "disp" || what == "mode" || what == "blur" ||
                    what == "tone" || what == "pri" || what == "pos" ||
-                   ((what == "pl" || what == "clone") && layer != Layer::Mpl);
+                   ((what == "pl" || what == "def" || what == "clone") && layer != Layer::Mpl);
     StageImage* img = slot(layer, index, creates);
     dirty_ = true;
     if (!img && what != "attr") return;  // effects on empty slots are no-ops
@@ -6782,9 +6807,15 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         // default back (0x00e584 at 0x00ea43, Amakano 2 0x00f0e0 at 0x00f79c: vram.xml's pl). Here the
         // empty slot is kept as a record without a picture (`creates`), which a load fills and a clear
         // erases.
-        auto def = layout_.imagePlane.find({layer, index});
-        const int32_t fallback = def == layout_.imagePlane.end() ? 0 : def->second;
-        img->plane = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane - 27) : fallback;
+        img->plane = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane - 27) : defaultPlane(layer, index, *img);
+    } else if (what == "def" && layer != Layer::Mpl) {
+        // `<type> <n> def [<plane>]` (Sengoku Koihime X's sscript 0x01d0c5 -> 0x0348ef): the slot's
+        // default plane (record +268), the calculator's value (`@`: the plane it is on) or without
+        // one vram.xml's; the slot goes there at once (+264 = +268). A load that gives coordinates
+        // and no plane puts its picture there (loadPlane), and a clear brings vram.xml's back
+        // (0x00e923, 0x00e97d).
+        img->planeDef = args.size() > 3 && !args[3].empty() ? engineCalc(args[3], vars_, calcPrivate_, img->plane) : INT32_MIN;
+        img->plane = defaultPlane(layer, index, *img);
     } else if (what == "after") {
         // sscript's `after` hands native 398 the object's engine plane (record +680: Happiness 2
         // 0x03bcb2, Amakano 1 0x036597), which only planes get (the set-up loops over objects
@@ -6847,8 +6878,7 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
         img->solidHeight = argNum(args, a + 1, layout_.planeBaseY * 2);
         img->x = Tween::constant(0);
         img->y = Tween::constant(0);
-        if (numbers >= 4) img->plane = argNum(args, a + 3, img->plane);
-        else if (numbers == 3) img->plane = argNum(args, a + 2, img->plane);
+        loadPlane(layer, index, *img, args, a, numbers);
         std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Move; });
         markLoad(layer, *img);
         dirty_ = true;
@@ -6885,11 +6915,9 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
     // The numbers after the name (sscript's load, Fruit 0x016af1 / 0x016cff): `<x> <y> <plane>` with
     // three (z 0), `<x> <y> <z> <plane>` with four (Fruit's `cg 3 <name> x y 1 0` puts the character
     // on plane 0 although slot cg3 defaults to 3; Amakano's `bg 1 <name> -300 -200 6` on plane 6).
-    // Without one the image keeps the object's plane: the slot's default after a clear.
     size_t numbers = 0;
     while (a + numbers < args.size() && isNumberLike(args[a + numbers])) ++numbers;
-    if (numbers >= 4) img->plane = argNum(args, a + 3, img->plane);
-    else if (numbers == 3) img->plane = argNum(args, a + 2, img->plane);
+    loadPlane(layer, index, *img, args, a, numbers);
     // Options after the numbers (sscript's load reads every `\` word: 0x01cd75 on): the mask
     // channel. Each load starts without one.
     img->maskChannel = 0;

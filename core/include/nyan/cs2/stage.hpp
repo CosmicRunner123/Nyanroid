@@ -229,6 +229,9 @@ struct StageImage {
     bool visible = true;
 
     int32_t plane = 0;                // plane this image is drawn through
+    // The slot's default plane from `cg 1 def 4` (record +268), until the slot is cleared.
+    // INT32_MIN: vram.xml's.
+    int32_t planeDef = INT32_MIN;
     // `\mr` `\mg` `\mb` `\ma` after the image's numbers (sscript's load, Amakano 0x01cfb6: object
     // field +760 = 1..4, native 728 -> kcImage +0x4c): the image is a mask on its plane, limiting
     // what the images under it show where it lies (StageRenderer::maskedSurface); it is not drawn

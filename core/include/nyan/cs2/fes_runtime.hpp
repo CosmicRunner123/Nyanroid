@@ -540,6 +540,10 @@ public:
     // Strings someone else draws (the message window's text, name and sub text, laid out by the
     // renderer); the script's other strings it draws itself (Nekopara's quick-save card).
     void setHostStrings(std::set<std::string> names) { hostStrings_ = std::move(names); }
+    // The numbers the message's text gives (MessageText::ids), for its `strid`.
+    void setHostIds(const std::map<int32_t, int32_t>& ids) {
+        if (ids != hostIds_) hostIds_ = ids;
+    }
     // Planes whose images show only within the plane's own size. The engine makes each plane a
     // surface of its size and draws its images into it (cs2.exe 0x65c810: the size from SIZE2 through
     // 0x62b310, the surface at 0x68c450; a plane of no size gets none, 0x68e960); Nyanroid draws a
@@ -839,6 +843,7 @@ private:
     std::optional<EntryRank> blockingLayer() const;  // the low button's entry when it keeps clicks
     bool drawStrings_ = true;
     std::set<std::string> hostStrings_;
+    std::map<int32_t, int32_t> hostIds_;
     std::set<std::string> sizeClip_;  // setSizeClip
     std::set<std::string> hostSkipped_;
     int32_t textEndX_ = 0, textEndY_ = 0;

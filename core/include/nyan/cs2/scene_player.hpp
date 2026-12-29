@@ -520,6 +520,7 @@ public:
     std::optional<BaseImageRequest> takeBaseImageRequest() { return std::exchange(baseImageRequest_, std::nullopt); }
     // `skipstop`: skip mode stops here (GameSession).
     bool takeSkipStop() { return std::exchange(skipStop_, false); }
+    bool takeAutoStop() { return std::exchange(autoStop_, false); }  // `autostop`, the player's auto mode
     // `callmestag <label>`: labels of the message window's script to run (see Game::tick).
     std::vector<std::string> takeWindowCalls() { return std::exchange(windowCalls_, {}); }
     // `rs <n> <params...>`: commands for resident script n (see Game::runResidentCommands), the
@@ -757,6 +758,8 @@ private:
     StageImage* slot(Layer layer, int32_t index, bool create);
     // A slot's record as a clear leaves it (its default plane and position).
     StageImage newSlot(Layer layer, int32_t index) const;
+    int32_t defaultPlane(Layer layer, int32_t index, const StageImage& img) const;
+    void loadPlane(Layer layer, int32_t index, StageImage& img, const std::vector<std::string>& args, size_t at, size_t numbers);
 
     // sscript queues `pos` and `scale` as motions (pPos, pScale through native 535) that the object
     // update runs next frame, while the relative motions (move, amoveN, mscale, ascaleN) measure from
@@ -1081,6 +1084,7 @@ private:
     bool globalSaveRequested_ = false;
     bool jumpStop_ = false;
     bool skipStop_ = false;
+    bool autoStop_ = false;
     std::vector<std::string> windowCalls_;
     std::vector<ResidentCall> residentCalls_;
     uint32_t loadCount_ = 0, jumpCount_ = 0, restoreCount_ = 0;

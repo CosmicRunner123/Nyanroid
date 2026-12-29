@@ -246,6 +246,7 @@ void GameSession::step() {
     stepJump();
     if (p.takeJumpStop()) jumping_ = false;  // a new scene: Skip to Next Option stops
     if (p.takeSkipStop()) skipping_ = false;  // `skipstop`
+    if (p.takeAutoStop()) auto_ = false;      // `autostop`
     p.setJumping(jumping_);
     // The held Force Skip key and skip mode skip only where sscript's skip test lets them
     // (forceSkipOn, skipModeOn).

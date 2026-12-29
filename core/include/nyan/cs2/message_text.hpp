@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,6 +60,13 @@ struct MessageText {
     // Word group ids used: groupBase (the first, the page's count before this line) up to groups.
     int16_t groupBase = 0;
     int16_t groups = 0;
+    // The numbers the text gives its window's script, `\id<key>:<value>;` (sengokux.exe 0x540250: a
+    // map, the first value of a key kept), which it reads with the string's `strid`.
+    std::map<int32_t, int32_t> ids;
+    int32_t id(int32_t key) const {
+        const auto it = ids.find(key);
+        return it == ids.end() ? 0 : it->second;  // 0x540cc0: 0 without it
+    }
 
     // The text without its ruby.
     std::string plain() const;
@@ -99,6 +107,7 @@ std::string splitRuby(const std::string& annotated, std::vector<RubySpan>& ruby)
 //   \t<b|i...>; bold / italic (`styles`: the 2.6.1.90 engines; older ones draw the `t`)
 //   [word groups] (brackets removed; a `[` inside a group and a `]` outside one are drawn); ` kept
 //   [base/reading] ruby: a `/` in a group starts its reading (spans with `ruby`)
+//   \id<key>:<value>; a number for the window's script (`ids`)   \i the indent's mark (nothing drawn)
 //   \fr<n> ruby size (bare: the normal one)   \cr<n> ruby colour (bare: the layout's)
 // `raw` is Shift-JIS (escapes are only recognised outside double-byte characters), or UTF-8 if
 // `utf8` (translated lines). `after`: the text this line is joined to in one string (the lines up to
