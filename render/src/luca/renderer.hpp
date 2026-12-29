@@ -37,6 +37,11 @@ public:
 
     // Compiles every program now (they are made when first used otherwise). Throws nyan::Error if one does not.
     void compileAll();
+    // One more of them, ahead of its first use: once in a frame, until it says false. (Kanon.exe makes all its programs along
+    // with the device, 0x140264b60 with the calls behind 0x140265f51 to 0x14026b56e; on a phone that would hold up the start.)
+    // The driver is asked for the result in the frame after, so that it can work beside the game. One that fails is left to
+    // its first use.
+    bool compileNext();
 
     // -- pictures. `format` as in Texture::format: kFormatColor is R, G, B, A; every other is one byte a pixel, seen by the
     //    programs as an alpha with black. Rows top first. pixels = nullptr: all 0.
@@ -88,6 +93,7 @@ private:
 
     GLuint program(int pair);
     GLuint makeProgram(VertexProgram vertex, bool is3D, PixelProgram pixel);
+    GLuint keepProgram(uint32_t key, GLuint program);
     void setConstants(const Matrices& matrices, const DrawPass& pass);
     void setBlend(Blend blend);
     void setDepth(Depth depth);
@@ -104,6 +110,9 @@ private:
     std::unordered_map<uint32_t, Picture> pictures_;
     std::unordered_map<uint32_t, Target> targets_;
     std::unordered_map<uint32_t, GLuint> programs_;  // by vertex program, 3D and pixel program
+    int nextPair_ = 0;         // compileNext()
+    GLuint begun_ = 0;         // given to the driver by it and not asked about yet; under this key
+    uint32_t begunKey_ = 0;
     size_t bytes_ = 0;
     bool forgotten_ = false;
     GLint maxTexture_ = 0;

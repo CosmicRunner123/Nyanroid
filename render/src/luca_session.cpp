@@ -538,6 +538,7 @@ private:
             const double began = systemTime_.milliseconds(), worked = threadTime(), decoded = engine_->textures->decodingTime();
             sending_ = 0.0;
             while (!presented_ && loop_.canRun()) loop_.run();
+            if (paced_) renderer_->compileNext();
             frameTime_ = {systemTime_.milliseconds() - began, threadTime() - worked, engine_->textures->decodingTime() - decoded, sending_};
         } catch (...) {
             // The caller is told. Should it go on all the same (the app does), the next frame begins the loop anew instead of

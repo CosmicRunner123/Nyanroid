@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <utility>
 
 #include "nyan/common/error.hpp"
 
@@ -45,6 +46,22 @@ GLuint link(const std::string& vertex, const std::string& pixel) {
         glDeleteProgram(program);
         fail(std::string("Luca System shader link failed: ") + log);
     }
+    return program;
+}
+
+// The same without waiting for the driver to say whether it is good.
+GLuint beginLink(const std::string& vertex, const std::string& pixel) {
+    const GLuint program = glCreateProgram();
+    const std::pair<GLenum, const std::string&> parts[] = {{GL_VERTEX_SHADER, vertex}, {GL_FRAGMENT_SHADER, pixel}};
+    for (const auto& [type, source] : parts) {
+        const GLuint shader = glCreateShader(type);
+        const char* text = source.c_str();
+        glShaderSource(shader, 1, &text, nullptr);
+        glCompileShader(shader);
+        glAttachShader(program, shader);
+        glDeleteShader(shader);
+    }
+    glLinkProgram(program);
     return program;
 }
 
@@ -151,6 +168,7 @@ Renderer::~Renderer() {
     glDeleteFramebuffers(1, &clearFramebuffer_);
     for (auto& [id, picture] : pictures_) glDeleteTextures(1, &picture.texture);
     for (auto& [key, program] : programs_) glDeleteProgram(program);
+    glDeleteProgram(begun_);
     const GLuint buffers[] = {constants_, light_, vertices_, wideVertices_, quadIndices_};
     glDeleteBuffers(5, buffers);
     glDeleteVertexArrays(GLsizei(layouts_.size()), layouts_.data());
@@ -167,11 +185,25 @@ Renderer::~Renderer() {
 
 // ---- Programs -------------------------------------------------------------------------------------------------------
 
+namespace {
+uint32_t programKey(VertexProgram vertex, bool is3D, PixelProgram pixel) { return uint32_t(vertex) << 16 | uint32_t(is3D) << 8 | uint32_t(pixel); }
+}  // namespace
+
 GLuint Renderer::makeProgram(VertexProgram vertex, bool is3D, PixelProgram pixel) {
-    uint32_t key = uint32_t(vertex) << 16 | uint32_t(is3D) << 8 | uint32_t(pixel);
+    const uint32_t key = programKey(vertex, is3D, pixel);
     auto found = programs_.find(key);
     if (found != programs_.end()) return found->second;
-    GLuint program = link(vertexShaderSource(vertex, is3D), pixelShaderSource(pixel, shaders_));
+    if (begun_ != 0 && begunKey_ == key) {
+        const GLuint program = std::exchange(begun_, 0);
+        GLint ok = 0;
+        glGetProgramiv(program, GL_LINK_STATUS, &ok);
+        if (ok) return keepProgram(key, program);
+        glDeleteProgram(program);
+    }
+    return keepProgram(key, link(vertexShaderSource(vertex, is3D), pixelShaderSource(pixel, shaders_)));
+}
+
+GLuint Renderer::keepProgram(uint32_t key, GLuint program) {
     GLuint block = glGetUniformBlockIndex(program, "Constants");
     if (block != GL_INVALID_INDEX) glUniformBlockBinding(program, block, 0);
     const GLuint light = glGetUniformBlockIndex(program, "Light");
@@ -191,6 +223,27 @@ GLuint Renderer::program(int pair) {
 void Renderer::compileAll() {
     for (int pair = 0; pair < kProgramCount; ++pair)
         if (pair != kPairMap || shaders_ == DrawRules::Shaders::LittleBusters) program(pair);
+}
+
+bool Renderer::compileNext() {
+    if (begun_ != 0) {
+        GLint ok = 0;
+        glGetProgramiv(begun_, GL_LINK_STATUS, &ok);
+        if (ok) keepProgram(begunKey_, begun_);
+        else glDeleteProgram(begun_);
+        begun_ = 0;
+    }
+    while (nextPair_ < kProgramCount) {
+        const int pair = nextPair_++;
+        if (pair == kPairMap && shaders_ != DrawRules::Shaders::LittleBusters) continue;
+        const ShaderPair p = shaderPair(pair);
+        const uint32_t key = programKey(p.vertex, p.is3D, p.pixel);
+        if (programs_.count(key)) continue;
+        begun_ = beginLink(vertexShaderSource(p.vertex, p.is3D), pixelShaderSource(p.pixel, shaders_));
+        begunKey_ = key;
+        return true;
+    }
+    return false;
 }
 
 // ---- Pictures -------------------------------------------------------------------------------------------------------
