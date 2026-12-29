@@ -507,7 +507,9 @@ void gameTaskTests() {
             first->textures->restore();
             int took = 0;
             first.eachFrame = [&] { ++took; };
-            if (!first.playToEnd()) { bad("doesn't end", first); first.toTitle(); continue; }
+            const bool ended = first.playToEnd();
+            first.eachFrame = nullptr;
+            if (!ended) { bad("doesn't end", first); first.toTitle(); continue; }
             CHECK(first.noFaults(name + ", played"));
 
             MadePlay second(game, first.saves);
