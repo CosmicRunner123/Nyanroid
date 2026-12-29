@@ -57,7 +57,8 @@ struct SaveLoadRules {
     int textWidth = 0x40c;
     // The pages stand so much lower than the middle between head and foot (Kanon.exe and AIR.exe: 1).
     int pagesDown = 1;
-    // The pictures of a broken save and of the marks' numbers go by number. 0 = as in the others.
+    // The pictures of a broken save and of the marks' numbers, where they go by another number. 0 = 0xfa1f, 0xfa20 at 1920 (Kanon.exe
+    // 0x1401c5ed5), and by the name in the exe.
     int brokenPicture = 0, numbersPicture = 0;
     int lightBoxPicture = 0;  // white cells for the head and the marks
     // The picture of an empty place is so much larger than the place at each side: LUNARiA.exe 0x1401c7230 2, CARTAGRA.exe
