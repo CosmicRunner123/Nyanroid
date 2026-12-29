@@ -64,11 +64,12 @@ struct SkipEndRules {
     // The marks of the first block beside skip and rewind mode: LUNARiA.exe, AIR.exe both of the fastest ones, CARTAGRA.exe only
     // the rewinding one.
     bool fastestSkip = false, fastestRewind = false;
-    // The keys that it uses up: of these actions, and decide and cancel.
-    std::vector<Action> runningUses = {Action::SkipSwitch, Action::FastestSkipSwitch};
+    // The keys that it uses up: of these actions, and decide and cancel. Kanon.exe 0x1402b7310 has 0x141074f20 and 0x141074f30 in both
+    // blocks, its actions 5 and 7: it has no fastest modes, so 7 is the switch for rewinding (0x1402120a0 asks the same).
+    std::vector<Action> runningUses = {Action::SkipSwitch, Action::RewindSwitch};
     bool usesDecideAndCancel = false;
     // The second block, for the skip mode that is asked for.
-    std::vector<Action> askedUses = {Action::SkipSwitch, Action::FastestSkipSwitch};
+    std::vector<Action> askedUses = {Action::SkipSwitch, Action::RewindSwitch};
     // CARTAGRA.exe: it is there for the fastest skip mode, too. A click ends them only after the frame's tasks have run, and may open
     // the system menu then; it doesn't count on a button of the message window, nor over a choice of the game's own.
     bool clickEndsLater = false;
