@@ -34,7 +34,8 @@ struct BGMSelectRules {
     int scrollRoom = 16;                    // for the scroll bar
     // ---- a row's look. A pair: for any row and for the chosen one
     int radius = 8, inset = 4;              // of the box in the row
-    std::array<uint32_t, 2> row{0x00ffffff, 0x00ffffff};    // 0x140522078; alpha 0 = no box
+    // Kanon.exe 0x140522078, CARTAGRA.exe 0x14059fe38, LUNARiA.exe 0x140523d38, AIR.exe 0x14051c288; alpha 0 = no box
+    std::array<uint32_t, 2> row{0x00ffffff, 0x00ffffff};
     std::array<uint32_t, 2> glow{0x4cffc850, 0x4cffc850};   // 0x1405225a8: under the cursor
     std::array<uint32_t, 2> shine{};        // and over that once more in style 9; hasShine
     bool hasShine = false;
