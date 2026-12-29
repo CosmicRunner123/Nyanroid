@@ -127,6 +127,7 @@ struct Options {
     std::vector<Click> clicks;
     uint64_t loseContext = 0;  // --lose-context <frame>: with a new, empty GL context from then on, as Android may do
     uint64_t loseEvery = 0;
+    bool loseAwake = false;  // --lose-awake: without telling the game to sleep first, which ends a film
     // Answers to the game's dialogs (name entry, questions), in order: `--answer ok`, `--answer no`,
     // `--answer "ok:Text"`. Without one a dialog is accepted as it stands.
     std::vector<std::string> answers;
@@ -153,6 +154,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--memory") o.memory = std::stoull(next());
         else if (a == "--slow") o.slow = std::stod(next());
         else if (a == "--lose-context") o.loseContext = std::stoull(next());
+        else if (a == "--lose-awake") o.loseAwake = true;
         else if (a == "--lose-every") o.loseEvery = std::stoull(next());  // from --lose-context on, or the start
         else if (a == "--between") o.between = std::atoi(next().c_str());
         else if (a == "--fallback-font") o.fallbackFont = next();
@@ -670,7 +672,7 @@ int main(int argc, char** argv) {
             }
             const uint64_t at = session->frameNumber();
             if ((opt.loseContext && opt.loseContext == at) || (opt.loseEvery && at > opt.loseContext && at % opt.loseEvery == 0)) {
-                session->suspend();  // as the app does before it goes to the background
+                if (!opt.loseAwake) session->suspend();  // as the app does before it goes to the background
                 SDL_GL_DestroyContext(ctx);
                 ctx = SDL_GL_CreateContext(window);
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
